@@ -424,7 +424,16 @@ function runPreview(
 			"after",
 			fileName,
 		);
-		const preview = parsed.batch ? unifiedDiff : boundPreviewLines(summaryLines, 20, "more changed values");
+		const transportWarnings = effectiveChanges.flatMap((change) => {
+			if (change.kind !== "connection") return [];
+			const next = candidate.connections.find((c) => c.id === change.id);
+			const warning = plainHttpWarning(next?.url, `connections.${change.id}`);
+			return warning === null ? [] : [`warning: ${warning}`];
+		});
+		const basePreview = parsed.batch ? unifiedDiff : boundPreviewLines(summaryLines, 20, "more changed values");
+		const warningBlock =
+			transportWarnings.length > 0 ? boundPreviewLines(transportWarnings, 10, "more transport warnings") : "";
+		const preview = warningBlock ? `${basePreview}\n${warningBlock}` : basePreview;
 		const routing = paths.some(isFleetRoutingPath) ? ` ${ROUTING_PIN_HINT}` : "";
 		if (blocked !== null) {
 			state.pending = null;
@@ -1039,8 +1048,6 @@ function diffSettingsChanges(
 			const next = after.connections.find((c) => c.id === entry.id);
 			if (settingsValuesEqual(prev, next)) continue;
 			lines.push(...changedSettingLines(`connections.${entry.id}`, prev, next));
-			const httpWarning = plainHttpWarning(next?.url, `connections.${entry.id}`);
-			if (httpWarning) lines.push(`warning: ${httpWarning}`);
 			if (prev !== undefined)
 				setNestedValue(beforeDoc, `connections.${entry.id}`, sanitizedConnectionDiffView(prev, next));
 			if (next !== undefined) setNestedValue(afterDoc, `connections.${entry.id}`, sanitizedConnectionDiffView(next, prev));

@@ -5,6 +5,7 @@ import { parse } from "yaml";
 import { settingsPath, withSettingsLock } from "../core/config.js";
 import { SETTINGS_FILE_MODE, SETTINGS_SCAFFOLD_YAML } from "../core/defaults.js";
 import { editTextExternally, resolveExternalEditor } from "../core/external-editor.js";
+import { plainHttpWarning } from "../core/project-connection-urls.js";
 import { safeResourceWrite } from "../core/safe-resource-write.js";
 import { SettingsValidationError } from "../core/settings-issues.js";
 import { validateSettings } from "../core/settings-validate.js";
@@ -27,8 +28,9 @@ export async function editSettings(prompts: ConfigurePrompts): Promise<boolean> 
 			prompts.output.write("Settings unchanged.\n");
 			return false;
 		}
+		let validated: ReturnType<typeof validateSettings>;
 		try {
-			const validated = validateSettings(parse(draft));
+			validated = validateSettings(parse(draft));
 			if (validated.issues.length) throw new SettingsValidationError(validated.issues);
 		} catch (error) {
 			prompts.output.write(`${error instanceof Error ? error.message : String(error)}\n`);
@@ -38,6 +40,21 @@ export async function editSettings(prompts: ConfigurePrompts): Promise<boolean> 
 			)
 				continue;
 			return false;
+		}
+		const previousUrls = new Map<string, string | undefined>();
+		if (original !== null) {
+			try {
+				for (const connection of validateSettings(parse(original)).settings.connections) {
+					previousUrls.set(connection.id, connection.url);
+				}
+			} catch {
+				// An unreadable original file has no baseline URLs; warn on every plaintext connection in the draft.
+			}
+		}
+		for (const connection of validated.settings.connections) {
+			if (previousUrls.has(connection.id) && previousUrls.get(connection.id) === connection.url) continue;
+			const warning = plainHttpWarning(connection.url, connection.id);
+			if (warning) prompts.output.write(`warning: ${warning}\n`);
 		}
 		const choice = await prompts.choose(
 			"Save validated settings?",

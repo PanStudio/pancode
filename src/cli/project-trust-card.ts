@@ -4,7 +4,7 @@ import { lstatSync, readdirSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { parse as parseYaml } from "yaml";
 import type { PancodeSettings } from "../core/config.js";
-import { isProjectKeyVariableName } from "../core/project-connection-urls.js";
+import { isProjectKeyVariableName, plainHttpWarning } from "../core/project-connection-urls.js";
 import {
 	captureProjectSurface,
 	type ProjectSurfaceSnapshot,
@@ -76,6 +76,8 @@ function settingsSummary(snapshot: ProjectSurfaceSnapshot): string[] {
 						? `connection ${name} sends $${variable} to ${clean(url)}`
 						: `connection ${name} → ${clean(url)}`,
 				);
+				const warning = plainHttpWarning(url, `connection ${name}`);
+				if (warning !== null) connections.push(`warning: ${clean(warning)}`);
 			}
 		}
 	}

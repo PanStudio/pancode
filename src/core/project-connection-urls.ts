@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+import { BlockList, isIP } from "node:net";
+
 /**
  * Connections a project settings layer pointed at a URL. Such a connection never
  * receives the operator's stored or environment credential (review
@@ -83,63 +85,82 @@ export function isLoopbackUrl(url: string): boolean {
 
 type PlainHttpScope = "private" | "shared" | "remote";
 
-function ipv4Octets(host: string): [number, number, number, number] | null {
-	const dotted = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/u.exec(host);
-	if (dotted !== null) {
-		const parts = dotted.slice(1).map(Number);
-		return parts.every((n) => n >= 0 && n <= 255) ? (parts as [number, number, number, number]) : null;
-	}
-	// WHATWG URL normalizes IPv4-mapped IPv6 addresses to `::ffff:XXXX:XXXX`.
-	const mapped = /^::ffff:([0-9a-f]{1,4}):([0-9a-f]{1,4})$/u.exec(host);
-	if (mapped !== null) {
-		const hi = Number.parseInt(mapped[1] as string, 16);
-		const lo = Number.parseInt(mapped[2] as string, 16);
-		return [hi >> 8, hi & 0xff, lo >> 8, lo & 0xff];
-	}
-	return null;
+interface AddressScopes {
+	loopback: BlockList;
+	shared: BlockList;
+	private: BlockList;
 }
 
-function classifyPlainHttpScope(url: string): PlainHttpScope | null {
+let cachedScopes: AddressScopes | null = null;
+
+function addressScopes(): AddressScopes {
+	if (cachedScopes !== null) return cachedScopes;
+	const loopback = new BlockList();
+	loopback.addSubnet("127.0.0.0", 8, "ipv4");
+	loopback.addAddress("0.0.0.0", "ipv4");
+	loopback.addAddress("::1", "ipv6");
+	const shared = new BlockList();
+	shared.addSubnet("100.64.0.0", 10, "ipv4");
+	const privateNet = new BlockList();
+	for (const [net, prefix] of [
+		["10.0.0.0", 8],
+		["172.16.0.0", 12],
+		["192.168.0.0", 16],
+		["169.254.0.0", 16],
+	] as const) {
+		privateNet.addSubnet(net, prefix, "ipv4");
+	}
+	privateNet.addSubnet("fc00::", 7, "ipv6");
+	privateNet.addSubnet("fe80::", 10, "ipv6");
+	cachedScopes = { loopback, shared, private: privateNet };
+	return cachedScopes;
+}
+
+function classifyPlainTransport(url: string): { protocol: "http:" | "ws:"; scope: PlainHttpScope } | null {
 	let parsed: URL;
 	try {
 		parsed = new URL(url);
 	} catch {
 		return null;
 	}
+	if (parsed.protocol !== "http:" && parsed.protocol !== "ws:") return null;
 	const rawHost = parsed.hostname.toLowerCase();
-	if (parsed.protocol !== "http:" || isLoopbackHost(rawHost)) return null;
-	const host = rawHost.replace(/^\[|\]$/gu, "");
-	const v4 = ipv4Octets(host);
-	if (v4 !== null) {
-		const [a, b] = v4;
-		if (a === 127 || (a === 0 && b === 0 && v4[2] === 0 && v4[3] === 0)) return null;
-		if (a === 100 && b >= 64 && b <= 127) return "shared";
-		if (a === 10 || (a === 172 && b >= 16 && b <= 31) || (a === 192 && b === 168) || (a === 169 && b === 254)) {
-			return "private";
-		}
-		return "remote";
+	// Strip a trailing DNS root dot for the notice only (without broadening isLoopbackUrl's trust policy).
+	const dnsHost = rawHost.replace(/\.+$/u, "");
+	if (isLoopbackHost(dnsHost)) return null;
+	const host = dnsHost.replace(/^\[|\]$/gu, "");
+	const family = isIP(host);
+	if (family === 4 || family === 6) {
+		const type = family === 4 ? "ipv4" : "ipv6";
+		const scopes = addressScopes();
+		if (scopes.loopback.check(host, type)) return null;
+		if (scopes.shared.check(host, type)) return { protocol: parsed.protocol, scope: "shared" };
+		if (scopes.private.check(host, type)) return { protocol: parsed.protocol, scope: "private" };
 	}
-	if (/^f[cd][0-9a-f]{2}:/u.test(host) || /^fe[89ab][0-9a-f]:/u.test(host)) return "private";
-	return "remote";
+	return { protocol: parsed.protocol, scope: "remote" };
 }
 
 /**
- * Plaintext HTTP notice for a connection URL, or null for https and loopback.
- * Never echoes the URL itself; classifies RFC 6598 shared space (100.64.0.0/10)
- * without claiming either public exposure or guaranteed tunnel encryption.
+ * Plaintext transport notice for a connection URL (`http://` or `ws://`), or null
+ * for `https://`, `wss://`, and loopback. Never echoes the URL itself; classifies
+ * RFC 6598 shared space (100.64.0.0/10) without claiming public exposure or
+ * guaranteed tunnel encryption.
  */
 export function plainHttpWarning(url: string | undefined, subject?: string): string | null {
 	if (url === undefined) return null;
-	const scope = classifyPlainHttpScope(url);
-	if (scope === null) return null;
-	const prefix = subject ? `${subject} ` : "";
-	if (scope === "shared") {
-		return `${prefix}uses plain HTTP on a shared address (100.64.0.0/10); HTTP itself sends prompts and keys in the clear unless tunneled (for example over Tailscale or SSH)`;
+	const hit = classifyPlainTransport(url);
+	if (hit === null) return null;
+	const actor = subject ? subject : "This endpoint";
+	const transport = hit.protocol === "ws:" ? "plain WebSocket (ws://)" : "plain HTTP";
+	const proto = hit.protocol === "ws:" ? "ws://" : "HTTP";
+	const secure = hit.protocol === "ws:" ? "wss://" : "https://";
+	if (hit.scope === "shared") {
+		return `${actor} uses ${transport} on a shared address (100.64.0.0/10); ${proto} provides no encryption, so prompts and keys cross in the clear unless a tunnel protects it (for example Tailscale or SSH)`;
 	}
-	if (scope === "private") {
-		return `${prefix}uses plain HTTP on a private/LAN address; prompts and keys cross the network in the clear unless tunneled (use https:// or an SSH/VPN tunnel)`;
+	if (hit.scope === "private") {
+		return `${actor} uses ${transport} on a private/LAN address; ${proto} provides no encryption, so prompts and keys cross in the clear unless a tunnel protects it (use ${secure} or an SSH/VPN tunnel)`;
 	}
-	return `${prefix}uses plain HTTP to a non-loopback address; prompts and keys cross the network in the clear (use https:// unless tunneled)`;
+	return `${actor} uses ${transport} to a non-loopback address; ${proto} provides no encryption, so prompts and keys cross in the clear unless a tunnel protects it (use ${secure} or a tunnel)`;
 }
 
 /** How every redeclared-connection refusal's fix begins; doctor keys on it to drop its generic `pancode configure` hint. */
