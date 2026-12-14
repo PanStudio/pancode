@@ -17,6 +17,7 @@ import {
 	readStderr,
 } from "../external-subprocess.js";
 import type { AgentEvent, AgentMessage, Usage } from "../types.js";
+import { formatTaskPrompt } from "../worker-run/task-prompt.js";
 import type { WorkerEventEmit, WorkerRunHandle, WorkerRunInput, WorkerRunResult } from "../worker-run-types.js";
 import { isClaudeCodeSessionId } from "./session-id.js";
 
@@ -53,7 +54,7 @@ function claudeSubprocessPermissionConfig(readOnly = false): ClaudeSubprocessPer
 
 export function buildClaudeCodePrompt(input: WorkerRunInput): string {
 	const parts = (input.dynamicPromptMessages ?? []).map((message) => message.body.trim()).filter(Boolean);
-	parts.push(input.task);
+	parts.push(formatTaskPrompt(input.task));
 	return parts.join("\n\n");
 }
 

@@ -7,7 +7,7 @@ import { ToolNames } from "../../core/tool-names.js";
 import { contractDeclaresTaskGates, extractTaskGates } from "../../tools/verify/task-gates.js";
 import { validateRecipeResult } from "../agents/result-contract.js";
 import {
-	builderReportCompletion,
+	builderReportFinish,
 	mutationReportFailures,
 	reportedCheckCommand,
 } from "../agents/result-contract-builder-report.js";
@@ -415,7 +415,8 @@ export async function gradeAttemptResult(
 		openLimitationCalls.length > 0
 			? openLimitationCalls.map((item) => item.reason)
 			: recordedLimitations.map(() => "unknown");
-	const rawCompletion = builderReportCompletion(appliedResultContract, finalText);
+	const report = builderReportFinish(appliedResultContract, finalText);
+	const rawCompletion = report?.completion ?? null;
 	const completion =
 		hostRemovals !== null && hostRemovals.refused.length > 0
 			? rawCompletion === null
@@ -514,6 +515,7 @@ export async function gradeAttemptResult(
 		appliedResultContract,
 		gradeContract,
 		gradeFacts,
+		reportsNoTask: report?.reportsNoTask ?? false,
 		applyGrade,
 		steering,
 		capturedOutput,

@@ -16,6 +16,7 @@ import {
 	readStderr,
 } from "../external-subprocess.js";
 import { type AgentEvent, type AgentMessage, type Usage, zeroUsage } from "../types.js";
+import { formatTaskPrompt } from "../worker-run/task-prompt.js";
 import type { WorkerEventEmit, WorkerRunHandle, WorkerRunInput, WorkerRunResult } from "../worker-run-types.js";
 
 type CliChild = ChildProcessByStdio<Writable, Readable, Readable>;
@@ -68,10 +69,11 @@ let usageParts = 0;
 
 /** The work order an external CLI reads on stdin: system prompt, dynamic messages, then the task. */
 export function cliWorkOrderPrompt(input: WorkerRunInput): string {
+	const task = input.task.trim();
 	return [
 		input.systemPrompt.trim(),
 		...(input.dynamicPromptMessages ?? []).map((message) => message.body.trim()),
-		input.task.trim(),
+		task && formatTaskPrompt(task),
 	]
 		.filter(Boolean)
 		.join("\n\n");

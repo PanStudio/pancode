@@ -1600,6 +1600,8 @@ describe("worker result contract enforcement", () => {
 		);
 		strictEqual(result.exitCode, 0, JSON.stringify(events.filter((event) => event.type === "pancode_run_outcome")));
 		strictEqual(bodies.length, 3);
+		const task = bodies[0]?.messages.filter((message) => message.role === "user").at(-1);
+		ok(JSON.stringify(task?.content ?? "").includes("# Your task\\n\\nReview plan.md."), JSON.stringify(task));
 		// Work rounds keep their tools and carry no schema.
 		ok((bodies[1]?.tools ?? []).length > 0);
 		strictEqual(bodies[1]?.response_format, undefined);
