@@ -427,11 +427,16 @@ export function createTerminalHost(options: TerminalHostOptions): TerminalHost {
 			legacy = true;
 			return { ok: true };
 		}
-		const reconnect = (): void => {
+		const reconnect = (why?: PantermControlFailure): void => {
 			watching = null;
 			listedSelf = null;
 			stopEvents = null;
-			if (disposed || retry) return;
+			if (
+				disposed ||
+				retry ||
+				(why !== undefined && (why.kind === "unavailable" || why.kind === "refused" || why.kind === "not-running"))
+			)
+				return;
 			retry = setTimeout(() => {
 				retry = undefined;
 				if (!disposed && !watching) void snapshot();
@@ -449,7 +454,7 @@ export function createTerminalHost(options: TerminalHostOptions): TerminalHost {
 				legacy = true;
 				return { ok: true };
 			}
-			reconnect();
+			reconnect(result);
 			return result;
 		}
 		if (disposed) result.unsubscribe();
