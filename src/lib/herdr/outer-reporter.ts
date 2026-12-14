@@ -46,7 +46,14 @@ interface ReportRequest extends SessionRequest {
 	state: ReportableState;
 }
 
+interface OuterHerdrPaneProcesses {
+	shellPid: number | null;
+	foregroundPids: ReadonlyArray<number>;
+}
+
 interface OuterHerdrSocket {
+	paneProcessInfo?(paneId: string, signal?: AbortSignal): Promise<OuterHerdrPaneProcesses>;
+	paneHasAgent?(paneId: string, signal?: AbortSignal): Promise<boolean>;
 	paneReportAgent(request: ReportRequest): Promise<void>;
 	paneReportAgentSession(request: SessionRequest): Promise<void>;
 	paneReleaseAgent(request: ReleaseRequest): Promise<void>;
@@ -64,8 +71,13 @@ function socketTransportPath(socketPath: string): string {
 }
 
 /** One request per connection: write one JSON line, settle on the reply with the same id, an error, or the budget. */
-function herdrCall(socketPath: string, method: string, params: Record<string, unknown>, signal?: AbortSignal) {
-	return new Promise<void>((resolve, reject) => {
+function herdrCall(
+	socketPath: string,
+	method: string,
+	params: Record<string, unknown>,
+	signal?: AbortSignal,
+): Promise<Record<string, unknown>> {
+	return new Promise<Record<string, unknown>>((resolve, reject) => {
 		if (signal?.aborted) {
 			reject(new Error(`herdr ${method} was cancelled`));
 			return;
@@ -73,12 +85,12 @@ function herdrCall(socketPath: string, method: string, params: Record<string, un
 		const id = `pancode-${process.pid}-${Date.now()}`;
 		const socket = net.connect({ path: socketTransportPath(socketPath) });
 		let buffer = "";
-		const finish = (error: Error | null): void => {
+		const finish = (error: Error | null, result?: Record<string, unknown>): void => {
 			clearTimeout(timer);
 			signal?.removeEventListener("abort", onAbort);
 			socket.destroy();
 			if (error) reject(error);
-			else resolve();
+			else resolve(result ?? {});
 		};
 		const onAbort = (): void => finish(new Error(`herdr ${method} was cancelled`));
 		// On quit the release is called at drain but connects only once the loop turns, so this budget also covers the
@@ -107,7 +119,11 @@ function herdrCall(socketPath: string, method: string, params: Record<string, un
 				const error = asRecord(reply?.error);
 				// herdr answers a request it could not parse with an empty id.
 				if (reply === null || (reply.id !== id && !(reply.id === "" && error))) continue;
-				finish(error ? new Error(`herdr ${method}: ${String(error.message ?? error.code ?? "failed")}`) : null);
+				if (error) {
+					finish(new Error(`herdr ${method}: ${String(error.message ?? error.code ?? "failed")}`));
+				} else {
+					finish(null, asRecord(reply.result) ?? {});
+				}
 				return;
 			}
 		});
@@ -121,9 +137,13 @@ function wireParams(entries: Record<string, unknown>): Record<string, unknown> {
 
 function createOuterHerdrSocket(socketPath: string): OuterHerdrSocket {
 	let closed = false;
-	const call = async (method: string, params: Record<string, unknown>, signal?: AbortSignal): Promise<void> => {
+	const call = async (
+		method: string,
+		params: Record<string, unknown>,
+		signal?: AbortSignal,
+	): Promise<Record<string, unknown>> => {
 		if (closed) throw new Error("herdr reporter is closed");
-		await herdrCall(socketPath, method, wireParams(params), signal);
+		return await herdrCall(socketPath, method, wireParams(params), signal);
 	};
 	const base = (request: ReleaseRequest) => ({
 		pane_id: request.paneId,
@@ -136,11 +156,36 @@ function createOuterHerdrSocket(socketPath: string): OuterHerdrSocket {
 		resume_argv: request.resumeArgv,
 	});
 	return {
-		paneReportAgent: (request) =>
-			call("pane.report_agent", { ...base(request), state: request.state, ...session(request) }, request.signal),
-		paneReportAgentSession: (request) =>
-			call("pane.report_agent_session", { ...base(request), ...session(request) }, request.signal),
-		paneReleaseAgent: (request) => call("pane.release_agent", base(request)),
+		async paneProcessInfo(paneId, signal) {
+			const result = await call("pane.process_info", { pane_id: paneId }, signal);
+			const info = asRecord(result.process_info);
+			const shellPid = typeof info?.shell_pid === "number" && info.shell_pid > 0 ? info.shell_pid : null;
+			const foregroundPids: number[] = [];
+			if (Array.isArray(info?.foreground_processes)) {
+				for (const proc of info.foreground_processes) {
+					const pid = asRecord(proc)?.pid;
+					if (typeof pid === "number" && pid > 0) foregroundPids.push(pid);
+				}
+			}
+			return { shellPid, foregroundPids };
+		},
+		async paneHasAgent(paneId, signal) {
+			const result = await call("agent.list", {}, signal);
+			if (!Array.isArray(result.agents)) return false;
+			return result.agents.some((entry) => {
+				const rec = asRecord(entry);
+				return rec?.pane_id === paneId && typeof rec.agent === "string" && rec.agent.length > 0;
+			});
+		},
+		paneReportAgent: async (request) => {
+			await call("pane.report_agent", { ...base(request), state: request.state, ...session(request) }, request.signal);
+		},
+		paneReportAgentSession: async (request) => {
+			await call("pane.report_agent_session", { ...base(request), ...session(request) }, request.signal);
+		},
+		paneReleaseAgent: async (request) => {
+			await call("pane.release_agent", base(request));
+		},
 		async close(): Promise<void> {
 			closed = true;
 		},
@@ -189,8 +234,14 @@ export function createOuterHerdrReporter(deps: OuterHerdrReporterDeps): OuterHer
 	let retryAttempt = 0;
 	let inFlight: Promise<void> | null = null;
 	let inFlightAbort: AbortController | null = null;
-	let inFlightKind: "report" | "session" | null = null;
+	let inFlightKind: "probe" | "report" | "session" | null = null;
 
+	/**
+	 * Pane ownership, checked before the first claim: a PanCode in the pane's foreground owns it; one that is not
+	 * (such as a nested tool PTY or a tmux pane) only claims a pane that has no existing agent.
+	 */
+	let ownership: "unknown" | "owned" | "foreign" =
+		client.paneProcessInfo === undefined && client.paneHasAgent === undefined ? "owned" : "unknown";
 	/** True once any `pane.report_agent` succeeded or was aborted in flight (server may have applied it). */
 	let mayHoldPane = false;
 	/** True initially and after any failed or ambiguous send so recovery reclaims with a full report. */
@@ -220,18 +271,43 @@ export function createOuterHerdrReporter(deps: OuterHerdrReporterDeps): OuterHer
 		retryTimer.unref?.();
 	};
 
+	const verifyOwnership = async (signal: AbortSignal): Promise<"owned" | "foreign"> => {
+		if (client.paneProcessInfo !== undefined) {
+			const info = await client.paneProcessInfo(deps.coords.paneId, signal);
+			if (info.shellPid === process.pid || info.foregroundPids.includes(process.pid)) return "owned";
+		}
+		if (client.paneHasAgent !== undefined) {
+			const occupied = await client.paneHasAgent(deps.coords.paneId, signal);
+			if (occupied) return "foreign";
+		}
+		return "owned";
+	};
+
 	const pump = (): Promise<void> => {
 		if (inFlight !== null) return inFlight;
 		const run = (async () => {
 			while (!stopped) {
+				if (ownership === "foreign") break;
 				const needState = needStateReport();
 				const needSession = needSessionReport();
 				if (!needState && !needSession) break;
 
 				const controller = new AbortController();
 				inFlightAbort = controller;
-				inFlightKind = needState ? "report" : "session";
 				try {
+					if (ownership === "unknown") {
+						inFlightKind = "probe";
+						ownership = await verifyOwnership(controller.signal);
+						if (ownership === "foreign") {
+							stop();
+							void client.close().catch(() => {
+								// Best-effort socket cleanup after declining a foreign pane.
+							});
+							break;
+						}
+						if (stopped) break;
+					}
+					inFlightKind = needState ? "report" : "session";
 					if (needState) {
 						const state = desiredState;
 						const sessionId = desiredSessionId;
@@ -318,9 +394,6 @@ export function createOuterHerdrReporter(deps: OuterHerdrReporterDeps): OuterHer
 		deps.bus.subscribe("session.reattached", onSession),
 	];
 
-	// Claim the pane immediately so sidebar state, agent list and session resume are active before the first turn.
-	void pump();
-
 	const stop = (): void => {
 		stopped = true;
 		if (idleTimer !== null) {
@@ -337,6 +410,9 @@ export function createOuterHerdrReporter(deps: OuterHerdrReporterDeps): OuterHer
 		inFlightKind = null;
 		for (const unsubscribe of unsubscribers) unsubscribe();
 	};
+
+	// Claim the pane immediately so sidebar state, agent list and session resume are active before the first turn.
+	void pump();
 
 	let closed = false;
 	let releasePromise: Promise<void> | null = null;
