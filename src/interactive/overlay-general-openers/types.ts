@@ -73,6 +73,7 @@ export interface OverlayGeneralOpenersDeps {
 	renderTaskIsland: () => void;
 	requestRender: () => void;
 	getTaskBoard?: Parameters<typeof openTasksOverlay>[1];
+	terminalHost?: import("../../session-control/terminal-host.js").TerminalHost;
 	editTaskBoard?: NonNullable<Parameters<typeof openTasksOverlay>[2]>["onEditBoard"];
 	userTasks?: UserTasksStore;
 	/** The live inbox an open /tasks overlay follows, so another terminal's edit shows without a key. */

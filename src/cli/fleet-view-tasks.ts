@@ -10,11 +10,13 @@ import { taskPresentation, taskStateClause, tasksInReadingOrder } from "../domai
 import { filterEntriesToActivePath } from "../domains/session/tree/active-path.js";
 import { findSessionDir, readSessionMetaFile } from "../engine/session.js";
 import { liveSessionView } from "../lib/heartbeat/heartbeat.js";
+import type { ViewOwner } from "../lib/panterm/view-owner.js";
 import { followBoard } from "./fleet-view-collective.js";
 import { sanitizeBounded } from "./fleet-view-model.js";
 
 /** Only the opener writes the ledger. The view follows its selected branch, even across /tree and compaction. */
-export function followTaskBoard(id: string): Promise<number> {
+export function followTaskBoard(owner: ViewOwner): Promise<number> {
+	const { id } = owner;
 	const dir = findSessionDir(id);
 	const index = new SessionEntriesIndex(join(dir, "current.jsonl"));
 	let prior: ReturnType<SessionEntriesIndex["read"]> | undefined;
@@ -58,6 +60,7 @@ export function followTaskBoard(id: string): Promise<number> {
 	}
 	pull();
 	return followBoard({
+		owner,
 		pull,
 		render(width) {
 			const limit = Math.max(1, (process.stdout.rows || 24) - 1);

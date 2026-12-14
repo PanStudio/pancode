@@ -35,7 +35,7 @@ import {
 	connectAttachSocket,
 } from "../domains/attach/socket.js";
 import { listLiveSessions } from "../lib/heartbeat/heartbeat.js";
-import { followViewOwner } from "../lib/panterm/view-owner.js";
+import { followViewOwner, viewOwner } from "../lib/panterm/view-owner.js";
 import { parseCommandFlags } from "./lib/flags.js";
 import { helpRequested, leafUsage } from "./lib/help.js";
 import { leaves as sessionLeaves } from "./specs/session.js";
@@ -96,7 +96,8 @@ export async function runSessionAttach(args: ReadonlyArray<string>): Promise<num
 		process.stdout.write(USAGE);
 		return 0;
 	}
-	const parsed = parseAttachArgs(args);
+	const owner = viewOwner(args);
+	const parsed = parseAttachArgs(owner ? args.slice(0, -1) : args);
 	if (typeof parsed === "string") {
 		process.stderr.write(`pancode session attach: ${parsed}\n${USAGE}`);
 		return 2;
@@ -157,7 +158,7 @@ export async function runSessionAttach(args: ReadonlyArray<string>): Promise<num
 			send({ v: ATTACH_PROTOCOL_VERSION, type: "bye" });
 			finish(0);
 		};
-		const stopOwner = followViewOwner(leave);
+		const stopOwner = followViewOwner(owner, leave);
 		process.on("SIGINT", leave);
 		process.on("SIGTERM", leave);
 

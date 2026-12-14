@@ -51,7 +51,7 @@ import {
 	PANTERM_TAB_ENV,
 } from "../lib/panterm/control.js";
 import { pantermTabTitle } from "../lib/panterm/thread-tabs.js";
-import { followViewOwner } from "../lib/panterm/view-owner.js";
+import { followViewOwner, type ViewOwner, viewOwner } from "../lib/panterm/view-owner.js";
 import { applyCliDirs, type CliDirs, parseCliDirFlag } from "./dir-flags.js";
 import { fleetInspectionScope, resolveFleetRootId } from "./fleet-project-scope.js";
 import {
@@ -230,7 +230,8 @@ function terminalWidth(): number {
 }
 
 export async function runFleetView(args: ReadonlyArray<string>): Promise<number> {
-	const parsed = parseViewArgs(args);
+	const owner = viewOwner(args);
+	const parsed = parseViewArgs(owner ? args.slice(0, -1) : args);
 	if (typeof parsed === "string") {
 		process.stderr.write(`pancode fleet view: ${parsed}\n`);
 		process.stderr.write(HELP);
@@ -247,9 +248,9 @@ export async function runFleetView(args: ReadonlyArray<string>): Promise<number>
 		return 2;
 	}
 	if (parsed.taskBoard) {
-		if (!parsed.follow || parsed.json || parsed.collective || parsed.runId !== process.env.PANCODE_VIEW_SESSION)
+		if (!parsed.follow || parsed.json || parsed.collective || !owner || parsed.runId !== owner.id)
 			return fail("the task board follows its opening session");
-		return (await import("./fleet-view-tasks.js")).followTaskBoard(parsed.runId);
+		return (await import("./fleet-view-tasks.js")).followTaskBoard(owner);
 	}
 	const collectiveTarget = parseCollectiveTarget(parsed.runId);
 	const requestedCollectiveId = parsed.collectiveId ?? collectiveTarget.collectiveId;
@@ -263,6 +264,7 @@ export async function runFleetView(args: ReadonlyArray<string>): Promise<number>
 					);
 		}
 		return runCollectiveView({
+			owner,
 			ledgerId: resolvedLedger.ledgerId,
 			...(requestedCollectiveId !== undefined ? { collectiveId: requestedCollectiveId } : {}),
 			follow: parsed.follow,
@@ -279,6 +281,7 @@ export async function runFleetView(args: ReadonlyArray<string>): Promise<number>
 			const fallbackLedger = resolveAgentLedgerId(parsed.runId);
 			if ("ledgerId" in fallbackLedger) {
 				return runCollectiveView({
+					owner,
 					ledgerId: fallbackLedger.ledgerId,
 					follow: parsed.follow,
 					json: parsed.json,
@@ -295,6 +298,7 @@ export async function runFleetView(args: ReadonlyArray<string>): Promise<number>
 			const ledgerForRoot = resolveAgentLedgerId(root.rootId);
 			if ("ledgerId" in ledgerForRoot) {
 				return runCollectiveView({
+					owner,
 					ledgerId: ledgerForRoot.ledgerId,
 					follow: true,
 					json: parsed.json,
@@ -335,6 +339,7 @@ export async function runFleetView(args: ReadonlyArray<string>): Promise<number>
 		const resolvedLedger = resolveAgentLedgerId(parsed.runId);
 		if ("ledgerId" in resolvedLedger) {
 			return runCollectiveView({
+				owner,
 				ledgerId: resolvedLedger.ledgerId,
 				follow: parsed.follow,
 				json: parsed.json,
@@ -369,7 +374,7 @@ export async function runFleetView(args: ReadonlyArray<string>): Promise<number>
 		return 0;
 	}
 	const laneMode = resolvePantermLaneFollowMode(parsed, process.env);
-	return followRun(runId, scope, laneMode);
+	return followRun(runId, scope, laneMode, owner);
 }
 
 function resolvePantermLaneFollowMode(
@@ -449,6 +454,7 @@ async function followRun(
 	runId: string,
 	scope: ReturnType<typeof fleetInspectionScope>,
 	laneMode: PantermLaneFollowMode | null,
+	owner: ViewOwner | undefined,
 ): Promise<number> {
 	const { PassiveProcessTerminal, TuiAltScreen } = await import("../engine/tui-primitives.js");
 	const terminal = new PassiveProcessTerminal();
@@ -597,7 +603,7 @@ async function followRun(
 			return undefined;
 		});
 
-		const stopOwner = followViewOwner(finish);
+		const stopOwner = followViewOwner(owner, finish);
 		tui.start();
 		syncLaneState();
 		tui.requestRender();

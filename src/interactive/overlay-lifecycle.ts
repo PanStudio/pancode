@@ -16,7 +16,6 @@ import { createOverlayResourceOpeners } from "./overlay-resource-openers.js";
 import { createOverlaySessionLifecycle, type OverlaySessionLifecycleDeps } from "./overlay-session-lifecycle.js";
 import { createOverlayTransitions } from "./overlay-transitions.js";
 import type { PermissionOverlayBodyHandle } from "./permission-overlay.js";
-import { taskBoardFloat } from "./task-board-float.js";
 
 export * from "./overlay-key-routing.js";
 
@@ -558,6 +557,22 @@ function localAskUserControlCallbacks(
 	};
 }
 
+function taskPorts({
+	terminalHost,
+	getTaskBoard,
+	editTaskBoard,
+	userTasks,
+	userTasksInbox,
+}: OverlayLifecycleApplicationDeps) {
+	return {
+		...(terminalHost ? { terminalHost } : {}),
+		...(getTaskBoard ? { getTaskBoard } : {}),
+		...(editTaskBoard ? { editTaskBoard } : {}),
+		...(userTasks ? { userTasks } : {}),
+		...(userTasksInbox ? { userTasksInbox } : {}),
+	};
+}
+
 export function createOverlayLifecycle(deps: OverlayLifecycleRuntimeDeps): OverlayLifecycleController {
 	const {
 		tui,
@@ -805,10 +820,7 @@ export function createOverlayLifecycle(deps: OverlayLifecycleRuntimeDeps): Overl
 		getSlashNotice: () => deps.getSlashContext().notice,
 		renderTaskIsland: () => interactiveTickers.renderTaskIsland(),
 		requestRender: () => tui.requestRender(),
-		...(deps.app.getTaskBoard ? { getTaskBoard: deps.app.getTaskBoard } : {}),
-		...(deps.app.editTaskBoard ? { editTaskBoard: deps.app.editTaskBoard } : {}),
-		...(deps.app.userTasks ? { userTasks: deps.app.userTasks } : {}),
-		...(deps.app.userTasksInbox ? { userTasksInbox: deps.app.userTasksInbox } : {}),
+		...taskPorts(deps.app),
 		...(deps.app.getDecisionBoard ? { getDecisionBoard: deps.app.getDecisionBoard } : {}),
 		...(deps.app.sessionFlowRestricted ? { sessionFlowRestricted: deps.app.sessionFlowRestricted } : {}),
 		...(footer.decisionHistory === undefined ? {} : { decisionHistory: footer.decisionHistory }),
@@ -878,9 +890,6 @@ export function createOverlayLifecycle(deps: OverlayLifecycleRuntimeDeps): Overl
 	};
 
 	const askTransient = overlayAskUser.transientHandler;
-	const tasks = taskBoardFloat(deps.app, overlayGeneralOpeners.openTasks, (text) =>
-		notify("warning", text, "tasks:window"),
-	);
 	return {
 		getState: () => overlayTransitions.state,
 		closeOverlay,
@@ -896,9 +905,7 @@ export function createOverlayLifecycle(deps: OverlayLifecycleRuntimeDeps): Overl
 		openContextResetOverlayState: overlayGeneralOpeners.openContextReset,
 		openThinkingLevelOverlayState: overlayGeneralOpeners.openThinkingLevel,
 		toggleFooterDashboardState: overlayGeneralOpeners.toggleFooter,
-		openTasksOverlayState: () => {
-			if (overlayTransitions.state === "closed") (tasks?.open ?? overlayGeneralOpeners.openTasks)();
-		},
+		openTasksOverlayState: overlayGeneralOpeners.openTasks,
 		openDecisionsOverlayState: overlayGeneralOpeners.openDecisions,
 		openMemoryOverlayState: overlayGeneralOpeners.openMemory,
 		openRewindOverlayState: overlayGeneralOpeners.openRewind,
@@ -1058,7 +1065,6 @@ export function createOverlayLifecycle(deps: OverlayLifecycleRuntimeDeps): Overl
 			overlayPermission?.dispose();
 			overlayModelSelectors.dispose();
 			overlayTransitions.dispose?.();
-			tasks?.dispose();
 			overlayGeneralOpeners.dispose?.();
 			permissionSettle.dispose();
 		},

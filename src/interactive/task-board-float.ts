@@ -6,22 +6,19 @@ import { safeResourceWrite } from "../core/safe-resource-write.js";
 import { errorText } from "../core/type-guards.js";
 import { isPantermControlAvailable } from "../lib/panterm/control.js";
 import { freeTerminalName } from "../tools/terminal-registry.js";
-import type { InteractiveDeps } from "./interactive-deps.js";
+import type { OverlayGeneralOpenersDeps } from "./overlay-general-openers/types.js";
 
 /** Only remember the person's choice. The window owns the board's rectangle. */
-export function taskBoardFloat(
-	app: Pick<InteractiveDeps, "terminalHost" | "session" | "stateDir" | "bus">,
-	fallback: () => void,
-	warn: (text: string) => void,
-) {
+export function taskBoardFloat(app: OverlayGeneralOpenersDeps, fallback: () => void) {
 	const host = app.terminalHost;
 	if (!host || !isPantermControlAvailable()) return null;
+	const warn = (text: string) => app.notify("warning", text, "tasks:window");
 	const marker = (meta: { id: string; cwdHash: string }) =>
 		join(app.stateDir, "sessions", meta.cwdHash, meta.id, "task-board.open");
 	let board: { session: string; pane: string } | null = null;
 	let disposed = false;
 	const stop = host.onChange(() => {
-		const meta = app.session?.current();
+		const meta = app.getSessionMeta();
 		const snapshot = host.current();
 		if (!meta || !snapshot?.find("self")) return;
 		const pane = snapshot.entries.find((e) => e.owned && e.taskBoard && !e.exited)?.paneId;
@@ -38,13 +35,14 @@ export function taskBoardFloat(
 		}
 	});
 	const open = async (restore: boolean) => {
-		const meta = app.session?.current();
+		if (!restore && app.transitions.state !== "closed") return;
+		const meta = app.getSessionMeta();
 		if (!meta || disposed || (restore && !existsSync(marker(meta)))) {
 			if (!restore && !disposed) fallback();
 			return;
 		}
 		const listed = await host.snapshot();
-		if (disposed || app.session?.current()?.id !== meta.id) return;
+		if (disposed || app.getSessionMeta()?.id !== meta.id) return;
 		if (!listed.ok || !listed.snapshot.find("self")?.place) {
 			if (!restore) fallback();
 			if (!listed.ok) warn(listed.error);

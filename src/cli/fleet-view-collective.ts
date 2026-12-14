@@ -14,7 +14,7 @@ import { GLYPH } from "../core/glyphs.js";
 import { pancodeStateDir } from "../core/xdg.js";
 import { agentivesRoot, formatVerdictScores, formatVerdictWinner } from "../domains/agentives/index.js";
 import { wrapTextWithAnsi } from "../engine/tui-primitives.js";
-import { followViewOwner } from "../lib/panterm/view-owner.js";
+import { followViewOwner, type ViewOwner } from "../lib/panterm/view-owner.js";
 import type {
 	CollectivesSnapshot,
 	CollectivesViewScope,
@@ -472,6 +472,7 @@ function renderCollectivesView(
 }
 
 interface RunCollectiveViewOptions {
+	readonly owner?: ViewOwner | undefined;
 	readonly ledgerId: string;
 	readonly collectiveId?: string;
 	readonly follow: boolean;
@@ -511,7 +512,7 @@ export async function runCollectiveView(options: RunCollectiveViewOptions): Prom
 		);
 		return 0;
 	}
-	return followCollectivesView(service, scope, options.collectiveId);
+	return followCollectivesView(service, scope, options);
 }
 
 /**
@@ -521,7 +522,7 @@ export async function runCollectiveView(options: RunCollectiveViewOptions): Prom
 async function followCollectivesView(
 	service: ReturnType<typeof createCollectivesViewService>,
 	scope: CollectivesViewScope,
-	collectiveId?: string,
+	{ collectiveId, owner }: RunCollectiveViewOptions,
 ): Promise<number> {
 	const recent: LedgerViewEntry[] = [];
 	const follower = createCollectivesViewFollower(service, scope, {
@@ -539,6 +540,7 @@ async function followCollectivesView(
 	};
 
 	return followBoard({
+		owner,
 		pull: () => follower.pull(),
 		stop: () => follower.stop(),
 		render(width: number): string[] {
@@ -561,6 +563,7 @@ async function followCollectivesView(
 }
 
 export async function followBoard(view: {
+	owner: ViewOwner | undefined;
 	render(width: number): string[];
 	pull(): boolean;
 	stop?(): void;
@@ -597,7 +600,7 @@ export async function followBoard(view: {
 			}
 			return undefined;
 		});
-		const stopOwner = followViewOwner(finish);
+		const stopOwner = followViewOwner(view.owner, finish);
 		tui.start();
 		tui.requestRender();
 	});

@@ -38,7 +38,7 @@ import type {
 	PantermWindowSurface,
 } from "../lib/panterm/control-types.js";
 import { pantermTabTitle } from "../lib/panterm/thread-tabs.js";
-import { viewOwnerEnv } from "../lib/panterm/view-owner.js";
+import { viewOwnerArg } from "../lib/panterm/view-owner.js";
 import {
 	DEFAULT_FLOAT_RECT,
 	freeTerminalName,
@@ -259,6 +259,100 @@ async function taskMail(task: string, sessionId: string): Promise<{ first: Launc
 	};
 }
 
+async function programFor(
+	plan: TerminalOpenPlan,
+	binding: TerminalBinding,
+	sessionId: string,
+): Promise<TerminalResult<{ program: TerminalProgram; taskId?: string; launchToken?: string; note?: string }>> {
+	const pancode = (args: readonly string[], title: string, env: Readonly<Record<string, string>> = {}) =>
+		binding.program(
+			[...binding.pancode, ...args, ...(TERMINAL_VIEW_KINDS.has(plan.kind) ? [viewOwnerArg(sessionId)] : [])],
+			{ cwd: plan.cwd, title: pantermTabTitle(title) },
+			{ ...binding.homeEnv, ...env },
+		);
+	let built: TerminalProgram | { readonly error: string };
+	let taskId: string | undefined;
+	let launchToken: string | undefined;
+	let note: string | undefined;
+	if (plan.kind === "panos") {
+		const task = plan.task?.trim() || undefined;
+		if (task !== undefined && task.length > TERMINAL_TASK_MAX)
+			return failure("refused", `task is over ${TERMINAL_TASK_MAX} characters; put the detail in a file and name it`);
+		const title = plan.title ?? task ?? (basename(plan.cwd) || plan.name);
+		let env: Readonly<Record<string, string>> = {};
+		// A resumed session already has its creator and its mail.
+		if (plan.args?.some(resumesSession)) {
+			if (task) return failure("refused", "a resumed session takes its task by mail; send it with the agents tool");
+		} else if (binding.stageLaunch === null) {
+			if (task)
+				return failure(
+					"unavailable",
+					"this PanCode build carries no cross-session mail, so a new session could not receive its task; open it without task",
+				);
+			note = "this build carries no cross-session mail, so the new session does not know who opened it";
+		} else {
+			let mail: { first: LaunchFirst; taskId: string } | undefined;
+			if (task) {
+				try {
+					mail = await taskMail(task, sessionId);
+				} catch (error) {
+					return failure("refused", error instanceof Error ? error.message : String(error));
+				}
+			}
+			const staged = await binding.stageLaunch(sessionId, mail?.first);
+			if (!staged.ok) return failure("failed", `the session launch could not be staged: ${staged.error}`);
+			env = staged.launch.env;
+			launchToken = staged.launch.token;
+			taskId = mail?.taskId;
+		}
+		built = pancode(plan.args ?? [], title, env);
+	} else if (plan.kind === "worker-view") {
+		const parent = binding.self.paneId ?? binding.self.tabId;
+		const lane = [
+			PANTERM_LANE_FLAG,
+			...(parent !== null ? [PANTERM_PARENT_TAB_FLAG, parent] : []),
+			...(plan.closesAfterRun ? [PANTERM_CLOSE_AFTER_RUN_FLAG] : []),
+		];
+		built = pancode(["fleet", "view", plan.run ?? "", "--follow", "--all", ...lane], plan.title ?? "Worker view");
+	} else if (plan.kind === "dashboard") {
+		built =
+			plan.where === "float"
+				? pancode(["fleet", "view", sessionId, "--task-board", "--follow"], "Task board")
+				: pancode(
+						["fleet", "view", plan.run ?? sessionId, "--collective", "--follow", "--all"],
+						plan.title ?? "Fleet board",
+					);
+	} else if (plan.kind === "pancode-view") {
+		const session = plan.session ?? "";
+		if (!isSafeId(session))
+			return failure("refused", `pancode-view needs a valid session id (got ${JSON.stringify(session)})`);
+		if (process.platform === "win32")
+			return failure("unavailable", "pancode-view needs a Unix attach socket, which this build does not use on Windows");
+		if (!attachSocketReady(session)) {
+			return failure(
+				"refused",
+				`session ${session} is not open for attach on this host; its operator must run /attach observe (or /attach approve or /attach pair) in that session first`,
+			);
+		}
+		built = pancode(["session", "attach", session, "--role", "observer"], plan.title ?? "Session view");
+	} else {
+		const command = plan.command ?? "";
+		built = binding.program(
+			["/bin/sh", "-c", command],
+			{ cwd: plan.cwd, title: pantermTabTitle(plan.title ?? command) },
+			{},
+		);
+	}
+	if ("error" in built) return failure("unavailable", built.error);
+	return {
+		ok: true,
+		program: built,
+		...(taskId !== undefined ? { taskId } : {}),
+		...(launchToken !== undefined ? { launchToken } : {}),
+		...(note !== undefined ? { note } : {}),
+	};
+}
+
 export function createTerminalHost(options: TerminalHostOptions): TerminalHost {
 	const surfaceUnavailable = options.surface === "tui" ? null : SURFACE_UNAVAILABLE[options.surface];
 	const registry = new TerminalRegistry();
@@ -401,109 +495,6 @@ export function createTerminalHost(options: TerminalHostOptions): TerminalHost {
 			disposeAbort.signal.addEventListener("abort", check);
 			check();
 		});
-
-	const programFor = async (
-		plan: TerminalOpenPlan,
-		binding: TerminalBinding,
-		sessionId: string,
-	): Promise<TerminalResult<{ program: TerminalProgram; taskId?: string; launchToken?: string; note?: string }>> => {
-		const pancode = (args: ReadonlyArray<string>, title: string, env: Readonly<Record<string, string>> = {}) =>
-			binding.program(
-				[...binding.pancode, ...args],
-				{ cwd: plan.cwd, title: pantermTabTitle(title) },
-				{
-					...binding.homeEnv,
-					...(TERMINAL_VIEW_KINDS.has(plan.kind) ? viewOwnerEnv(sessionId) : {}),
-					...env,
-				},
-			);
-		let built: TerminalProgram | { readonly error: string };
-		let taskId: string | undefined;
-		let launchToken: string | undefined;
-		let note: string | undefined;
-		if (plan.kind === "panos") {
-			const taskText = plan.task?.trim();
-			const task = taskText !== undefined && taskText.length > 0 ? taskText : undefined;
-			if (task !== undefined && task.length > TERMINAL_TASK_MAX)
-				return failure("refused", `task is over ${TERMINAL_TASK_MAX} characters; put the detail in a file and name it`);
-			const title = plan.title ?? (task !== undefined ? firstLine(task, 80) : basename(plan.cwd) || plan.name);
-			let env: Readonly<Record<string, string>> = {};
-			// A launch is claimed once by a new session; a resumed one already has its creator and its mail.
-			if (plan.args?.some(resumesSession) === true) {
-				if (task !== undefined)
-					return failure("refused", "a resumed session takes its task by mail; send it with the agents tool");
-			} else if (binding.stageLaunch === null) {
-				if (task !== undefined)
-					return failure(
-						"unavailable",
-						"this PanCode build carries no cross-session mail, so a new session could not receive its task; open it without task",
-					);
-				note = "this build carries no cross-session mail, so the new session does not know who opened it";
-			} else {
-				let mail: { first: LaunchFirst; taskId: string } | undefined;
-				if (task !== undefined) {
-					try {
-						mail = await taskMail(task, sessionId);
-					} catch (error) {
-						return failure("refused", error instanceof Error ? error.message : String(error));
-					}
-				}
-				const staged = await binding.stageLaunch(sessionId, mail?.first);
-				if (!staged.ok) return failure("failed", `the session launch could not be staged: ${staged.error}`);
-				env = staged.launch.env;
-				launchToken = staged.launch.token;
-				taskId = mail?.taskId;
-			}
-			built = pancode(plan.args ?? [], title, env);
-		} else if (plan.kind === "worker-view") {
-			const run = plan.run ?? "";
-			const parent = binding.self.paneId ?? binding.self.tabId;
-			const lane = [
-				PANTERM_LANE_FLAG,
-				...(parent !== null ? [PANTERM_PARENT_TAB_FLAG, parent] : []),
-				...(plan.closesAfterRun === true ? [PANTERM_CLOSE_AFTER_RUN_FLAG] : []),
-			];
-			built = pancode(["fleet", "view", run, "--follow", "--all", ...lane], plan.title ?? "Worker view");
-		} else if (plan.kind === "dashboard") {
-			built =
-				plan.where === "float"
-					? pancode(["fleet", "view", sessionId, "--task-board", "--follow"], "Task board")
-					: pancode(
-							["fleet", "view", plan.run ?? sessionId, "--collective", "--follow", "--all"],
-							plan.title ?? "Fleet board",
-						);
-		} else if (plan.kind === "pancode-view") {
-			const session = plan.session ?? "";
-			if (!isSafeId(session)) {
-				return failure("refused", `pancode-view needs a valid session id (got ${JSON.stringify(session)})`);
-			}
-			if (process.platform === "win32") {
-				return failure("unavailable", "pancode-view needs a Unix attach socket, which this build does not use on Windows");
-			}
-			if (!attachSocketReady(session)) {
-				return failure(
-					"refused",
-					`session ${session} is not open for attach on this host; its operator must run /attach observe (or /attach approve or /attach pair) in that session first`,
-				);
-			}
-			built = pancode(["session", "attach", session, "--role", "observer"], plan.title ?? `session ${session}`);
-		} else {
-			const command = plan.command ?? "";
-			built = binding.program(
-				["/bin/sh", "-c", command],
-				{ cwd: plan.cwd, title: pantermTabTitle(plan.title ?? command) },
-				{},
-			);
-		}
-		if ("error" in built) return failure("unavailable", built.error);
-		return {
-			ok: true,
-			program: built,
-			...(taskId !== undefined ? { taskId } : {}),
-			...(launchToken !== undefined ? { launchToken } : {}),
-			...(note !== undefined ? { note } : {}),
-		};
-	};
 
 	const launchSurface = async (
 		plan: TerminalOpenPlan,
