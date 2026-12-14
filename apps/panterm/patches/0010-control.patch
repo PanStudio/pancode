@@ -7,10 +7,10 @@ Subject: [PATCH] panterm: provide local control, WSL relay and atomic window
 
 diff --git a/frontends/rioterm/src/panterm_control.rs b/frontends/rioterm/src/panterm_control.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..fafcb6f93fa423e3cd512d4f6d481c8873c2cdbc
+index 0000000000000000000000000000000000000000..60d4829c80237e489e0bee7383e1deade95b05d0
 --- /dev/null
 +++ b/frontends/rioterm/src/panterm_control.rs
-@@ -0,0 +1,2085 @@
+@@ -0,0 +1,2088 @@
 +//! Local control channel: the PanTerm instance that owns `--config-dir` listens on
 +//! `<base>/pancode/control-<hash>.sock` (a 0600 unix socket inside a private user-owned directory
 +//! under `$XDG_RUNTIME_DIR`, or the macOS per-user temp dir, when it fits `sun_path`, falling
@@ -1855,7 +1855,10 @@ index 0000000000000000000000000000000000000000..fafcb6f93fa423e3cd512d4f6d481c88
 +                let status = TabStyle::default().updated("", status, "")?.status;
 +                let grid = screen.ctx_mut().grid_mut(tab).ok_or("no tab")?;
 +                let pane = grid.get_mut(node).ok_or("no pane")?.context_mut();
-+                if pane.exited || pane.exit_status.is_some() {
++                if pane.exited
++                    || pane.exit_status.is_some()
++                    || matches!(pane.workspace, Binding::Inactive { .. })
++                {
 +                    return Err("the pane's program has exited".into());
 +                }
 +                pane.status = status;
