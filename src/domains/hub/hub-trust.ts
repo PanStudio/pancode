@@ -196,6 +196,49 @@ function isTrustState(value: unknown): value is HubTrustState {
 	);
 }
 
+interface HubTrustFloor {
+	indexSequence: number;
+	certificateSequence: number;
+	indexSha256: string;
+	revoked: HubRevocation[];
+}
+
+/**
+ * Format-independent rollback and revocation floor read under lock when no v2 state is kept yet
+ * (for example, after an older shipped reader already accepted a newer dual-signed index). Never
+ * confers row admission or freshness; `readHubTrustState` remains strictly version 2.
+ */
+function readTrustFloor(stateDir: string): HubTrustFloor | undefined {
+	const file = hubTrustStatePath(stateDir);
+	try {
+		if (!existsSync(file)) return undefined;
+		const parsed = JSON.parse(readFileSync(file, "utf8")) as unknown;
+		if (!parsed || typeof parsed !== "object") return undefined;
+		const rec = parsed as Record<string, unknown>;
+		if (
+			typeof rec.indexSequence !== "number" ||
+			!Number.isSafeInteger(rec.indexSequence) ||
+			rec.indexSequence < 0 ||
+			typeof rec.certificateSequence !== "number" ||
+			!Number.isSafeInteger(rec.certificateSequence) ||
+			rec.certificateSequence < 0 ||
+			typeof rec.indexSha256 !== "string" ||
+			!SHA256.test(rec.indexSha256) ||
+			!Array.isArray(rec.revoked)
+		) {
+			return undefined;
+		}
+		return {
+			indexSequence: rec.indexSequence,
+			certificateSequence: rec.certificateSequence,
+			indexSha256: rec.indexSha256,
+			revoked: parseHubRevocations(rec.revoked),
+		};
+	} catch {
+		return undefined;
+	}
+}
+
 /** The kept dual-verified trust state, or undefined when none was accepted. */
 export function readHubTrustState(stateDir?: string): HubTrustState | undefined {
 	const file = hubTrustStatePath(stateDir);
@@ -304,10 +347,11 @@ export async function refreshRemoteIndex(options: HubTrustOptions = {}): Promise
 	];
 	return withStateFileLockSync(hubTrustStatePath(stateDir), () => {
 		const kept = readHubTrustState(stateDir);
+		const floor: HubTrustFloor | undefined = kept ?? readTrustFloor(stateDir);
 		const certificate = verifyKeyCertificate({
 			envelope: certificateBytes,
 			rootKeys,
-			minSequence: kept?.certificateSequence ?? 0,
+			minSequence: floor?.certificateSequence ?? 0,
 		});
 		if (!certificate.ok) return refuse(stateDir, url.href, certificate.reason, certificate.message, now);
 		const statement = verifyIndexStatement({
@@ -315,7 +359,7 @@ export async function refreshRemoteIndex(options: HubTrustOptions = {}): Promise
 			indexBytes,
 			certificate: certificate.value,
 			now,
-			minSequence: kept?.indexSequence ?? 0,
+			minSequence: floor?.indexSequence ?? 0,
 		});
 		if (!statement.ok) return refuse(stateDir, url.href, statement.reason, statement.message, now);
 		const pq = verifyPqIndexSidecar({
@@ -328,17 +372,19 @@ export async function refreshRemoteIndex(options: HubTrustOptions = {}): Promise
 			minPqCertificateSequence: kept?.pqCertificateSequence ?? 0,
 		});
 		if (!pq.ok) return refuse(stateDir, url.href, pq.reason, pq.message, now);
-		if (kept && statement.value.sequence === kept.indexSequence && statement.value.indexSha256 !== kept.indexSha256)
+		if (floor && statement.value.sequence === floor.indexSequence && statement.value.indexSha256 !== floor.indexSha256)
 			return refuse(
 				stateDir,
 				url.href,
 				"sequence-reused",
-				`index sequence ${kept.indexSequence} is already kept with sha256 ${kept.indexSha256}; ${statement.value.indexSha256} reuses it`,
+				`index sequence ${floor.indexSequence} is already kept with sha256 ${floor.indexSha256}; ${statement.value.indexSha256} reuses it`,
 				now,
 			);
 		let keptEntries: ReadonlyArray<{ kind: string; name: string; version?: string; sha256?: string }> | undefined;
-		if (kept) {
-			const keptBytes = readVerifiedIndexBytes(stateDir, kept);
+		if (floor) {
+			const keptBytes = kept
+				? readVerifiedIndexBytes(stateDir, kept)
+				: readVerifiedFloorIndexBytes(stateDir, floor.indexSha256);
 			if (keptBytes) {
 				try {
 					const parsedKept = parseYaml(keptBytes.toString("utf8")) as { entries?: unknown } | null;
@@ -355,12 +401,12 @@ export async function refreshRemoteIndex(options: HubTrustOptions = {}): Promise
 					// Repair is allowed for the known digest; advancing to different bytes requires a verified baseline.
 				}
 			}
-			if (keptEntries === undefined && statement.value.indexSha256 !== kept.indexSha256) {
+			if (keptEntries === undefined && statement.value.indexSha256 !== floor.indexSha256) {
 				return refuse(
 					stateDir,
 					url.href,
 					"malformed",
-					`kept hub index at sequence ${kept.indexSequence} (${kept.indexSha256}) is missing or damaged; cannot verify version immutability before advancing to ${statement.value.indexSha256}`,
+					`kept hub index at sequence ${floor.indexSequence} (${floor.indexSha256}) is missing or damaged; cannot verify version immutability before advancing to ${statement.value.indexSha256}`,
 					now,
 				);
 			}
@@ -371,11 +417,11 @@ export async function refreshRemoteIndex(options: HubTrustOptions = {}): Promise
 			const validated = validateHubCatalog(parsed, HUB_INDEX_ASSET, {
 				mode: "remote",
 				bytes: indexBytes,
-				...(kept
+				...(floor
 					? {
 							baseline: {
-								label: `kept sequence ${kept.indexSequence}`,
-								revoked: kept.revoked,
+								label: `kept sequence ${floor.indexSequence}`,
+								revoked: floor.revoked,
 								...(keptEntries ? { entries: keptEntries } : {}),
 							},
 						}
@@ -491,6 +537,14 @@ function readVerifiedIndexBytes(stateDir: string, state: HubTrustState): Buffer 
 	return (
 		readVerifiedFileBytes(path.join(dir, HUB_INDEX_ASSET), state.indexSha256) ??
 		readVerifiedFileBytes(path.join(dir, ".pending", pendingGenerationKey(state), HUB_INDEX_ASSET), state.indexSha256)
+	);
+}
+
+function readVerifiedFloorIndexBytes(stateDir: string, expectedSha256: string): Buffer | undefined {
+	const dir = hubIndexDir(stateDir);
+	return (
+		readVerifiedFileBytes(path.join(dir, HUB_INDEX_ASSET), expectedSha256) ??
+		readVerifiedFileBytes(path.join(dir, ".pending", expectedSha256, HUB_INDEX_ASSET), expectedSha256)
 	);
 }
 
