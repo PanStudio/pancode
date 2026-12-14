@@ -4,7 +4,8 @@ import { lstatSync, readdirSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { parse as parseYaml } from "yaml";
 import type { PancodeSettings } from "../core/config.js";
-import { isProjectKeyVariableName, plainHttpWarning } from "../core/project-connection-urls.js";
+import { plainHttpWarning } from "../core/plaintext-transport-warning.js";
+import { isProjectKeyVariableName } from "../core/project-connection-urls.js";
 import {
 	captureProjectSurface,
 	type ProjectSurfaceSnapshot,

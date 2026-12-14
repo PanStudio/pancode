@@ -2,7 +2,8 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import chalk from "chalk";
 import { readSettings } from "../core/config.js";
-import { isLoopbackUrl, plainHttpWarning } from "../core/project-connection-urls.js";
+import { plainHttpWarning } from "../core/plaintext-transport-warning.js";
+import { isLoopbackUrl } from "../core/project-connection-urls.js";
 import { routeOf } from "../core/route-layers.js";
 import { pancodeStateDir } from "../core/xdg.js";
 import { backgroundPackageRoot } from "../domains/install/install-plan.js";

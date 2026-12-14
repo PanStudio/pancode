@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { readSettings, updateSettings } from "../core/config.js";
 import { initializePancodeHome } from "../core/init.js";
-import { plainHttpWarning } from "../core/project-connection-urls.js";
+import { plainHttpWarning } from "../core/plaintext-transport-warning.js";
 import { agentsRoute, mainRoute } from "../core/route-layers.js";
 import { formatRouteTarget } from "../core/routes.js";
 import { SettingsValidationError } from "../core/settings-issues.js";

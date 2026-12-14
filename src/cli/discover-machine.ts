@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { updateSettings } from "../core/config.js";
-import { plainHttpWarning } from "../core/project-connection-urls.js";
+import { plainHttpWarning } from "../core/plaintext-transport-warning.js";
 import { qrMatrix } from "../core/qr.js";
 import { effectiveSettings } from "../core/settings-layers.js";
 import { terminalBackground } from "../core/terminal-background.js";

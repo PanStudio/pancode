@@ -10,7 +10,7 @@ import { isDeepStrictEqual } from "node:util";
 import { parse as parseYaml } from "yaml";
 import type { PancodeSettings } from "../core/config.js";
 import { readSettings, updateSettings } from "../core/config.js";
-import { plainHttpWarning } from "../core/project-connection-urls.js";
+import { plainHttpWarning } from "../core/plaintext-transport-warning.js";
 import { agentsRoute, applyCallRoutes, mainRoute } from "../core/route-layers.js";
 import { formatRouteTarget } from "../core/routes.js";
 import { validateSettings } from "../core/settings-validate.js";

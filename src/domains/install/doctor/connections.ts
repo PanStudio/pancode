@@ -5,7 +5,8 @@ import { type PancodeSettings, readSettings } from "../../../core/config.js";
 import { copilotKeychainOnlyDetail } from "../../../core/copilot-keychain.js";
 import { delegationAgentFor } from "../../../core/delegation-agents.js";
 import { formatCount } from "../../../core/format-time.js";
-import { plainHttpWarning, unsetKeyVariableSentence } from "../../../core/project-connection-urls.js";
+import { plainHttpWarning } from "../../../core/plaintext-transport-warning.js";
+import { unsetKeyVariableSentence } from "../../../core/project-connection-urls.js";
 import {
 	agentsRoute,
 	defaultModelLookup,
