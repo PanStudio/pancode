@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { canonicalizePath } from "../../../core/path-canonical.js";
+import { canonicalizePath, canonicalizeRawPath } from "../../../core/path-canonical.js";
+import { sandboxAvailability } from "../../../core/sandbox/availability.js";
 import { selfPancodeBinDir } from "../../../core/tool-env-controls.js";
 import { ToolNames } from "../../../core/tool-names.js";
-import type { Classification, ClassifierCall } from "../action-classifier.js";
+import { type Classification, type ClassifierCall, SCRATCH_SPECIAL } from "../action-classifier.js";
+import { readCommand } from "../command-reading.js";
 import { cleansIgnoredFiles, SNAPSHOT_RECOVERABLE_GIT_PATTERNS } from "../containment.js";
 import { CONFIRMED_POSTURE } from "../contract.js";
 import type { DamageControlMatch } from "../damage-control.js";
@@ -24,6 +26,7 @@ import type { DeferredAsk, SafetyPolicyDecision, SourcedRule } from "../policy-e
 import { SCRIPT_UNPLACEABLE_RULE_ID } from "../policy-floor-scripts.js";
 import { HUB_CONFIRM_RULE_ID } from "../routing-settings.js";
 import { SANDBOX_ESCAPE_RULE_ID } from "../sandbox-escape.js";
+import { parseShellScript, type ShellWord, staticCommandName, staticWordValue } from "../shell-syntax.js";
 import { isStandaloneHubStateMutation } from "../skill-mutation-commands.js";
 import { type DecisionBase, gateDecision } from "./decisions.js";
 
@@ -49,6 +52,100 @@ export const WORKER_SANDBOX_CONTAINED_RULE_ID = "worker-sandbox-contained";
  * A project command id cannot take them because its reason code is prefixed with `project-policy:`.
  */
 const SCRIPT_CONTENT_ASKS: ReadonlySet<string> = new Set([HIDDEN_CONTENT_RULE_ID, SCRIPT_UNPLACEABLE_RULE_ID]);
+
+/** A substitution runs code even inside a quoted word. Only a single path helper can supply a fixture name (#77). */
+function pathHelper(script: string, privateTmp: boolean): boolean {
+	const parsed = parseShellScript(script);
+	const item = parsed?.items.length === 1 ? parsed.items[0] : undefined;
+	const pipe = item?.andOr.pipelines.length === 1 && !item.background ? item.andOr.pipelines[0] : undefined;
+	const step = pipe?.commands.length === 1 && !pipe.negated ? pipe.commands[0] : undefined;
+	if (!step || step.assignments.length || step.redirects.length) return false;
+	const name = staticCommandName(step);
+	const args = step.words
+		.slice(1)
+		.map((word) => staticWordValue(word, (key) => (/^\d+$/u.test(key) ? "arg" : undefined)));
+	if (name === "pwd") return args.length === 0;
+	if (name === "mktemp") return privateTmp && args.length === 1 && args[0] === "-d";
+	return (name === "dirname" || name === "basename") && args.every((arg) => arg !== null);
+}
+
+function protectedPart(path: string): boolean {
+	return path.split("/").some((part) => ["..", ".git", ".pancode"].includes(part));
+}
+
+function localSuffix(word: ShellWord): boolean {
+	const suffix = word.parts[1];
+	return (
+		word.parts.length === 2 &&
+		suffix?.kind === "literal" &&
+		/^\/[\w./-]+$/u.test(suffix.text) &&
+		!protectedPart(suffix.text)
+	);
+}
+
+/** Prove the entire newly admitted call, including a script the call writes and runs. Unknown syntax keeps the ask. */
+export function workerFixture(command: string, scratch = false, body = false): boolean {
+	const parsed = readCommand(command).syntax;
+	if (!parsed) return false;
+	const privateTmp = sandboxAvailability().backend === "bwrap";
+	if (scratch && !privateTmp) return false;
+	const pins = new Map<string, "script" | "temp" | "other">();
+	for (const doc of parsed.heredocs) {
+		if (body || !doc.closed || !doc.quoted || !workerFixture(doc.body, false, true)) return false;
+	}
+	for (const item of parsed.items) {
+		if (item.background || item.andOr.ops.includes("||")) return false;
+		for (const pipe of item.andOr.pipelines) {
+			const [step] = pipe.commands;
+			if (!step || pipe.negated || pipe.commands.length !== 1) return false;
+			const [pin] = step.assignments;
+			if (pin) {
+				if (
+					step.assignments.length !== 1 ||
+					step.words.length ||
+					step.redirects.length ||
+					item.andOr.pipelines.length !== 1
+				)
+					return false;
+				if (pin.append || pins.has(pin.name) || SCRATCH_SPECIAL.test(pin.name)) return false;
+				const [part] = pin.value.parts;
+				if (part?.kind !== "command" || !pathHelper(part.script, privateTmp)) return false;
+				if (pin.value.parts.length === 1) pins.set(pin.name, part.script === "mktemp -d" ? "temp" : "other");
+				else if (part.script === "pwd" && localSuffix(pin.value)) pins.set(pin.name, "script");
+				else return false;
+				continue;
+			}
+			const name = staticCommandName(step);
+			if (!name || !["echo", "printf", "cat", "mkdir", "touch", "bash", "sh"].includes(name)) return false;
+			const shell = name === "bash" || name === "sh";
+			if (shell && (scratch || body || !step.words[1] || step.redirects.length)) return false;
+			for (const word of [...step.words.slice(1), ...step.redirects.map((r) => r.target)]) {
+				const [first] = word.parts;
+				if (first?.kind === "param") {
+					const pin = pins.get(first.name);
+					if (pin === "script" && shell && word === step.words[1] && word.parts.length === 1) continue;
+					if (pin === "temp" && first.quoted && localSuffix(word)) continue;
+					return false;
+				}
+				const operand = step.words.includes(word);
+				if (
+					first?.kind === "command" &&
+					name === "echo" &&
+					operand &&
+					word.parts.length === 1 &&
+					pathHelper(first.script, privateTmp)
+				)
+					continue;
+				const value = staticWordValue(word);
+				if (value === null || protectedPart(value) || ((name === "printf" || shell) && value.startsWith("-"))) return false;
+				const writes = name === "touch" || name === "mkdir" || !operand;
+				if (scratch && writes && !value.startsWith("-") && !value.startsWith("/tmp/")) return false;
+				if (value.startsWith("/tmp/") && (!privateTmp || canonicalizeRawPath(value, "/") !== value)) return false;
+			}
+		}
+	}
+	return true;
+}
 
 export function createEngineResort(
 	cwd: string,
@@ -131,10 +228,13 @@ export function createEngineResort(
 		posture: string | undefined,
 	): ReturnType<typeof evaluateBashPolicy> => {
 		if (!workerSandboxContained || command === null || posture === CONFIRMED_POSTURE) return bash;
-		if (bash.kind !== "allow" || bash.execRecognition !== "unrecognized") return bash;
+		if (bash.execRecognition !== "unrecognized") return bash;
 		if (call.tool !== ToolNames.Bash || !containedShellCall(call, classification, null)) return bash;
+		if (bash.kind !== "allow" && !(bash.reasonCode === "bash-command-substitution" && workerFixture(command)))
+			return bash;
 		return {
 			...bash,
+			kind: "allow",
 			ruleId: WORKER_SANDBOX_CONTAINED_RULE_ID,
 			reasonCode: WORKER_SANDBOX_CONTAINED_RULE_ID,
 			reasons: [

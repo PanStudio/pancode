@@ -22,6 +22,7 @@ import { operatorAuthorityTargets, pathPolicyTargets } from "../policy-bash-path
 import { bashCwdArg, commandArg, hasShellOperators, pathArg } from "../policy-call-args.js";
 import {
 	CONTAINED_REASON,
+	containedShellCall,
 	DEFAULT_RESORTED_REASON,
 	DELETE_WITHOUT_SNAPSHOT_RULE_ID,
 	deletesNeedingSnapshot,
@@ -60,7 +61,7 @@ import {
 import type { createEngineAuthority } from "./authority.js";
 import { allowDecision, baseDecision, type DecisionBase, gateDecision, resolveVerifyJudgment } from "./decisions.js";
 import type { EnginePathPolicies } from "./paths.js";
-import type { createEngineResort, DefaultResort } from "./resort.js";
+import { type createEngineResort, type DefaultResort, workerFixture } from "./resort.js";
 
 interface EngineNetDeps {
 	cwd: string;
@@ -131,7 +132,20 @@ export function createEngineNet(deps: EngineNetDeps) {
 		);
 		const hit = scans.length > 0 ? matchSourcedRule(scans, sourcedRules) : null;
 		const sorted = resort === undefined ? null : resortDamageControl(scans, rawClassification, command, resort);
-		const classification = sorted?.classification ?? effectiveClassification(rawClassification, hit?.match);
+		let classification = sorted?.classification ?? effectiveClassification(rawClassification, hit?.match);
+		if (
+			workerSandboxContained &&
+			call.tool === ToolNames.Bash &&
+			command !== null &&
+			classification.actionClass === "system_modify" &&
+			hit === null &&
+			classification.reasons.every(
+				(reason) => reason.startsWith("write-path-outside-cwd: /tmp/") || reason.startsWith("write-path-unknown-base: $"),
+			) &&
+			containedShellCall(call, classification, null) &&
+			workerFixture(command, true)
+		)
+			classification = { actionClass: "execute", reasons: classification.reasons };
 
 		// Verify carries no command argument; the resolved argv is what runs, and
 		// a refusal or audit row names it.

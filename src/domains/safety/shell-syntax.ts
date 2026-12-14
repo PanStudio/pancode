@@ -512,12 +512,12 @@ class Parser {
 			}
 			if (char === '"') {
 				// A substitution or an operator expansion nested in these quotes has its own quoting this count cannot
-				// follow; a plain `$NAME` or `${NAME}` holds no quote or bracket.
+				// follow; a plain `$NAME`, `${NAME}` or positional `$1` holds no quote or bracket.
 				index += 1;
 				while (index < this.src.length && this.src[index] !== '"') {
 					if (this.src[index] === "`") fail();
 					if (this.src[index] === "$") {
-						const plain = /^\$(?:[A-Za-z_][A-Za-z0-9_]*|\{[A-Za-z_][A-Za-z0-9_]*\})/u.exec(this.src.slice(index));
+						const plain = /^\$(?:\d|[A-Za-z_][A-Za-z0-9_]*|\{[A-Za-z_][A-Za-z0-9_]*\})/u.exec(this.src.slice(index));
 						if (plain === null) fail();
 						index += plain[0].length;
 						continue;

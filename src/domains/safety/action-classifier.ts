@@ -28,6 +28,7 @@ import { expandPath, normalizeToolPath, runScriptCwd } from "../../tools/path-ut
 import type { CommandPathEvent } from "./command-path-walks.js";
 import { extractCommandPathWalks } from "./command-path-walks.js";
 import { readCommand } from "./command-reading.js";
+import { outwardShellReason } from "./containment.js";
 import { classifyBashGit, gitDestructiveHit } from "./git-policy.js";
 import { matchesOnlyCommandText } from "./literal-exemption.js";
 import {
@@ -316,10 +317,15 @@ function bashPathReasons(
 	argCwd: string | undefined,
 	scratchRoots?: ReadonlyArray<string>,
 	memo: PathWalkMemo = createPathWalkMemo(),
+	unsandboxed = false,
 ): string[] {
 	const reasons = new Set<string>();
 	const scratch = resolveScratchDeleteOperands(command);
 	for (const walk of extractCommandPathWalks(scratch.command)) {
+		for (const event of walk) {
+			if (event.kind !== "write" || !event.literal || !isDynamicShellPath(event.target)) continue;
+			if (unsandboxed || outwardShellReason(command) !== null) reasons.add(`write-path-unknown-base: ${event.target}`);
+		}
 		for (const reason of walkPathReasons(walk, argCwd, scratchRoots, scratch.leadingCd, memo)) reasons.add(reason);
 	}
 	return [...reasons];
@@ -516,7 +522,7 @@ function spellTempDir(command: string, value: string): string {
  * Names the shell itself sets, rewrites (cd sets PWD and OLDPWD; read, getopts and mapfile set theirs), refuses
  * (readonly) or reads for its own behaviour; an assignment to one never proves the value a later reference sees.
  */
-const SCRATCH_SPECIAL =
+export const SCRATCH_SPECIAL =
 	/^(?:BASH\w*|CDPATH|CHILD_MAX|COLUMNS|COMP\w*|COPROC\w*|DIRSTACK|ENV|EPOCH\w*|EUID|EXECIGNORE|FCEDIT|FIGNORE|FUNCNAME|FUNCNEST|GLOB\w*|GROUPS|HIST\w*|histchars|HOME|HOST\w*|IFS|IGNOREEOF|INPUTRC|LANG|LANGUAGE|LC_\w*|LINENO|LINES|MACHTYPE|MAIL\w*|MAPFILE|OLDPWD|OPTARG|OPTERR|OPTIND|OSTYPE|PATH|PIPESTATUS|POSIXLY_CORRECT|PPID|PROMPT\w*|PS[0-4]|PWD|RANDOM|READLINE\w*|REPLY|SECONDS|SHELL|SHELLOPTS|SHLVL|SRANDOM|TEXTDOMAIN|TEXTDOMAINDIR|TIMEFORMAT|TMOUT|TMPDIR|UID|_|LD_\w*|DYLD_\w*|GCONV_PATH|GLIBC_TUNABLES|LOCPATH|NLSPATH|MALLOC_\w*|HOSTALIASES)$/u;
 const SCRATCH_DELETES: ReadonlySet<string> = new Set(["rm", "rmdir", "unlink"]);
 /** Options of a delete that leave where it deletes alone. */
@@ -914,18 +920,24 @@ function walkPathReasons(
 				.filter((root): root is string => root !== null)
 				.map((root) => path.join(root, ".git"));
 			const expandedWrite = expandShellHome(target);
-			if (expandedWrite !== null && !isDynamicShellPath(expandedWrite)) {
+			const dynamic = isDynamicShellPath(target) && !event.literal;
+			if (expandedWrite !== null && !dynamic) {
 				const from = path.isAbsolute(expandedWrite)
 					? ["/"]
 					: (bases ?? [process.cwd()]).map((base) => candidateBase(base, memo));
 				for (const base of from) {
 					const abs = path.resolve(base, expandedWrite);
 					if (gitDirs.some((git) => isUnderPrefix(abs, git))) writeReasons.add(`bash-write-target: git-metadata: ${abs}`);
+					if (event.literal && isDynamicShellPath(target)) {
+						const real = resolveCandidate(target, base);
+						if (real === null || /(?:^|\/)\.(?:git|pancode)(?:\/|$)/u.test(real))
+							writeReasons.add(`write-path-unknown-base: ${target}`);
+					}
 				}
 			}
 			// `> $HOME/x`, `> ${OUT}`, and `tee {a,b}` land where the shell says.
 			const anchored = target.startsWith("~") || path.isAbsolute(target);
-			if ((isDynamicShellPath(target) && !target.startsWith("/dev/")) || (!anchored && bases === null)) {
+			if ((dynamic && !target.startsWith("/dev/")) || (!anchored && bases === null)) {
 				writeReasons.add(`write-path-unknown-base: ${target}`);
 			} else {
 				for (const base of anchored ? [undefined] : (bases ?? [])) {
@@ -1301,7 +1313,7 @@ export function classify(rawCall: ClassifierCall, memo?: PathWalkMemo): Classifi
 		const command = typeof call.args?.command === "string" ? call.args.command : null;
 		const argCwd = typeof call.args?.cwd === "string" && call.args.cwd.length > 0 ? call.args.cwd : undefined;
 		if (command !== null) {
-			const targetReasons = bashPathReasons(command, argCwd, undefined, memo);
+			const targetReasons = bashPathReasons(command, argCwd, undefined, memo, call.args?.unsandboxed === true);
 			if (targetReasons.length > 0) {
 				return { actionClass: "system_modify", reasons: targetReasons };
 			}
