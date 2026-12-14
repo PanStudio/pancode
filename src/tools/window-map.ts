@@ -75,7 +75,8 @@ function surfaceOf(entry: TerminalEntry, selfSessionId: string | null, facts: Wi
 		return { entry, openedBy, content: { kind: "command" }, state };
 	}
 	const content: SurfaceContent = kind === null || kind === "panos" ? { kind: "unknown" } : { kind: "view" };
-	return { entry, openedBy, content, state: reported ?? null };
+	const state = reported ?? (entry.exited === undefined ? null : entry.exited.code === 0 ? "done" : "failed");
+	return { entry, openedBy, content, state };
 }
 
 /** Join the registry's surfaces to the facts, in the registry's order: each tab, then its panes. */
