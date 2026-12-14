@@ -6,7 +6,11 @@ import { relativePathEscapes } from "../../core/path-containment.js";
 import { ToolNames } from "../../core/tool-names.js";
 import { contractDeclaresTaskGates, extractTaskGates } from "../../tools/verify/task-gates.js";
 import { validateRecipeResult } from "../agents/result-contract.js";
-import { builderReportCompletion } from "../agents/result-contract-builder-report.js";
+import {
+	builderReportCompletion,
+	mutationReportFailures,
+	reportedCheckCommand,
+} from "../agents/result-contract-builder-report.js";
 import { nodeResultContractFilesystem } from "../agents/result-contract-filesystem.js";
 import type { ActionClass } from "../safety/action-classifier.js";
 import { workerHasNetworkPosture } from "./admission-scope.js";
@@ -328,10 +332,17 @@ export async function gradeAttemptResult(
 		settling.finalOutcome === "succeeded" &&
 		gradeContract.role === "builder" &&
 		appliedResultContract?.kind === "mutation-report" &&
-		observedRunEffects.mutationObserved &&
-		observedRunEffects.failedBashChecks
+		observedRunEffects.mutationObserved
 	) {
-		const baselineFailures = await confirmWorkerFailures(rt, attempt, observedRunEffects.failedBashChecks);
+		// A red inside a longer command line is known only from the report. The report picks the check the host runs; the
+		// host's own two runs decide (#77).
+		const { notRunChecks, checkOutcomes, failedBashChecks } = observedRunEffects;
+		const reported = mutationReportFailures(appliedResultContract, finalText, notRunChecks, checkOutcomes);
+		const failures = new Map([
+			...reported.map((name) => [name, reportedCheckCommand(name)] as const),
+			...(failedBashChecks ?? []),
+		]);
+		const baselineFailures = await confirmWorkerFailures(rt, attempt, failures);
 		if (baselineFailures.size) observedRunEffects = { ...observedRunEffects, baselineFailures };
 	}
 	const resultContract = validateRecipeResult({

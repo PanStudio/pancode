@@ -641,7 +641,9 @@ describe("settledByObservedPass: final-tree observed passes settle matching repo
 			mutatedPaths: ["input.txt"],
 			validations: [{ name: command, passed: false, evidence: "already broken", baseline: false }],
 		};
-		for (const state of ["fixed", "new", "dirty", "added-test"]) {
+		// "told": the red is known only from the report, under a name with a remark.
+		for (const state of ["fixed", "told", "new", "dirty", "added-test"]) {
+			for (const check of report.validations) check.name = state === "told" ? "unittest (all, after change)" : command;
 			writeFileSync(join(cwd, "input.txt"), state === "dirty" ? "dirty\n" : "base\n");
 			const { receipt } = await settleStubBuilder({
 				cwd,
@@ -652,11 +654,11 @@ describe("settledByObservedPass: final-tree observed passes settle matching repo
 				},
 				events: [
 					...toolCallEvents("edit", "edit", { path: "input.txt", edits: [] }),
-					...toolCallEvents("after", "bash", { command }, true),
+					...(state === "told" ? [] : toolCallEvents("after", "bash", { command }, true)),
 					{ type: "pancode_helper_result", payload: { version: 1, kind: "mutation-report", data: report } },
 				],
 			});
-			const known = state === "fixed" && sandboxAvailability().backend === "bwrap";
+			const known = (state === "fixed" || state === "told") && sandboxAvailability().backend === "bwrap";
 			strictEqual(receipt.outcome, known ? "succeeded" : "failed", receipt.outcomeDetail ?? state);
 			if (known) {
 				match(receipt.outcomeDetail ?? "", /already failing before the change: python3 -m unittest/u);

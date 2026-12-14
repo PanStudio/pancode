@@ -136,7 +136,7 @@ export function outputLines(output: string, roots: ReadonlyArray<string>, testFa
 		line = line.replace(/\s+/gu, " ").trim();
 		if (testFailures) {
 			// A fixed test changes progress and totals. Keep digits in names and assertions: case_2 is not case_1 (#77).
-			if (/^[.EFsxX]+(?: \[\s*\d+%\])?$|^Ran \d+ tests? in [\d.]+s$/u.test(line)) continue;
+			if (/^(?:\S+\.py )?[.EFsxX]+(?: \[\s*\d+%\])?$|^Ran \d+ tests? in [\d.]+s$/u.test(line)) continue;
 			if (/^\S+::.+ PASSED \[\s*\d+%\]$/u.test(line)) continue;
 			if (
 				/^FAILED \((?:failures|errors)=|^(?:=+ )?\d+ (?:failed|passed|skipped|errors?)\b.* in [\d.]+s(?: =+)?$/u.test(line)

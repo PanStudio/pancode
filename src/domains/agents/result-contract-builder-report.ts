@@ -161,11 +161,16 @@ function stripTrailingParenthetical(value: string): string {
 function stripTrailingValidationProse(name: string): string {
 	let current = name.trim();
 	for (;;) {
-		const withoutPhase = current.replace(TRAILING_PHASE_SUFFIX, "").trim();
-		const next = stripTrailingParenthetical(withoutPhase).trim();
+		// The parenthetical goes first: a phase inside it, `(full suite, after change)`, would leave it half open.
+		const next = stripTrailingParenthetical(current).replace(TRAILING_PHASE_SUFFIX, "").trim();
 		if (next === current) return current;
 		current = next;
 	}
+}
+
+/** The command a report's check name stands for: its trailing remark dropped, a bare test module run by python3 (#77). */
+export function reportedCheckCommand(name: string): string {
+	return stripTrailingValidationProse(name).replace(/^(?=(?:pytest|unittest)(?: |$))/u, "python3 -m ");
 }
 
 function confirmedOnBase(name: string, failures: ReadonlyMap<string, string> | undefined): boolean {
@@ -175,7 +180,7 @@ function confirmedOnBase(name: string, failures: ReadonlyMap<string, string> | u
 	// A report may name the same run by its module or with other verbosity. The files it selects stay, so a label for
 	// some files never stands for the suite (#77).
 	const run = (command: string) =>
-		command.replace(/^python3? (?:-B )?-m /u, "").replace(/ (?:-[qv]+|discover)(?= |$)/gu, "");
+		command.replace(/^python3? (?:-B )?-m /u, "").replace(/ (?:-[qv]+|-p no:cacheprovider|discover)(?= |$)/gu, "");
 	return [...failures.values()].some((command) => run(command) === run(check));
 }
 

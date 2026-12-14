@@ -185,7 +185,8 @@ async function runRefusedPackageChecks(
 
 /** Only replay plain test invocations with stable, named failure output. No wrappers, fail-fast or plugin flags (#77). */
 function replayArgv(command: string): string[] | null {
-	const argv = shellLikeArgv(command, { rejectComments: true });
+	// Workers often switch pytest's cache off; both host runs get a private one, so the flag changes nothing here.
+	const argv = shellLikeArgv(command.replace(/ -p no:cacheprovider(?= |$)/gu, ""), { rejectComments: true });
 	if (argv instanceof Error) return null;
 	const moduleFlag = argv[1] === "-B" ? 2 : 1;
 	const module = /^python3?$/u.test(argv[0] ?? "") && argv[moduleFlag] === "-m";
@@ -204,6 +205,7 @@ export async function confirmWorkerFailures(
 	failures: ReadonlyMap<string, string>,
 ): Promise<ReadonlyMap<string, string>> {
 	const confirmed = new Map<string, string>();
+	if (failures.size === 0) return confirmed;
 	const { lifecycle, req, checkoutBaseline, envelope, placed } = attempt;
 	if (placed.kind !== "local" || lifecycle.runtimeKind !== "http" || req.expect === "red" || req.readOnly || req.council)
 		return confirmed;
