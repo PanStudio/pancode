@@ -282,6 +282,12 @@ export async function servePancodeAcpAgent(options: PancodeAcpServerOptions): Pr
 	const questions = options.interviews?.questions;
 	const unbindScreen = options.chat.bindAttachScreen?.({
 		runPairTurn,
+		cancelTurn: (reason) => {
+			const id = scope.activeSessionId ?? scope.boundSessionId;
+			const session = id === null ? undefined : scope.sessions.get(id);
+			if (session !== undefined) control.cancelSession(session, reason);
+			else options.chat.cancel();
+		},
 		cards: () => permission.cards,
 		...(questions ? { questions: () => questions } : {}),
 	});

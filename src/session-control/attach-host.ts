@@ -102,6 +102,7 @@ export interface AttachQuestionScreenPort {
 /** Optional surface ports bound into the loop's attach host for notices, shown turns, cards, interviews and briefs. */
 export interface AttachScreenPorts {
 	runPairTurn?: (text: string, grant: { linkId: string; grantId: string }, submit: () => Promise<void>) => Promise<void>;
+	cancelTurn?: (reason: string) => void;
 	cards?: () => AttachApprovalScreenPort;
 	questions?: () => AttachQuestionScreenPort;
 	notice?: (level: "info" | "warn", text: string) => void;
@@ -769,7 +770,10 @@ function buildAttachSessionPort(input: {
 			if (!input.running()) return { status: "refused", detail: "no run is active" };
 			const refusal = input.deps.chat.interruptRefusal();
 			if (refusal !== null) return { status: "refused", detail: refusal };
-			input.deps.chat.cancel({ reason: `interrupted by ${attachActorName(by)}` });
+			const reason = `interrupted by ${attachActorName(by)}`;
+			const cancelTurn = input.getScreen().cancelTurn;
+			if (cancelTurn !== undefined) cancelTurn(reason);
+			else input.deps.chat.cancel({ reason });
 			return { status: "accepted", via: "cancelled" };
 		},
 		brief: input.composeBrief,

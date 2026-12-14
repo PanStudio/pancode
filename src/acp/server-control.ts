@@ -455,7 +455,7 @@ export function createAcpServerControl(scope: AcpServerScope, attachObserver?: A
 		scope.guards.requireInitialized();
 		const operationId = contextCancellationId(params);
 		const session = scope.guards.getSession(params);
-		if (extractControlMeta(params) !== null) scope.guards.requireInputGrant(params, "interrupt");
+		scope.guards.requireInputGrant(params, extractControlMeta(params) !== null ? "interrupt" : "control");
 		const cancelled = cancelSession(session, "prompt cancelled", operationId);
 		return operationId === undefined ? {} : { _meta: { [ACP_CONTEXT_META_KEY]: { operationId, cancelled } } };
 	};
@@ -488,9 +488,10 @@ export function createAcpServerControl(scope: AcpServerScope, attachObserver?: A
 		const session = id === null ? undefined : scope.sessions.get(id);
 		if (session) {
 			try {
+				scope.guards.requireInputGrant(params, extractControlMeta(params) !== null ? "interrupt" : "control");
 				cancelSession(session, "prompt cancelled", contextCancellationId(params));
 			} catch {
-				/* Malformed scoped notifications have no reply channel and must never become generic cancels. */
+				/* Malformed or unauthorized notifications have no reply channel and must never cancel another holder's turn. */
 			}
 		}
 	});
