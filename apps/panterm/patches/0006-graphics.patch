@@ -350,7 +350,7 @@ index bdf28ac822e13d0d6a8d5dfe91d5c5ff7cfec47e..46fed93a226d52439f8ae2f81c7a436c
      }
 
 diff --git a/sugarloaf/src/grid/vulkan.rs b/sugarloaf/src/grid/vulkan.rs
-index 23b74937ab0a40df2a23092e1783a80d7d7a641d..25bdda64133a7e0e8928a08bcfa313fb8f311dd7 100644
+index 23b74937ab0a40df2a23092e1783a80d7d7a641d..00e1e132f5362af8f9eaf307a199761f8651f5a9 100644
 --- a/sugarloaf/src/grid/vulkan.rs
 +++ b/sugarloaf/src/grid/vulkan.rs
 @@ -28,16 +28,14 @@ const TEXT_FRAG_SPV: &[u8] =
@@ -375,7 +375,214 @@ index 23b74937ab0a40df2a23092e1783a80d7d7a641d..25bdda64133a7e0e8928a08bcfa313fb
 
  /// One pending glyph upload — `bytes` were copied at insert time, so
  /// the rasterizer's buffer can be reused immediately. Drained by
-@@ -598,6 +596,125 @@ fn update_page_descriptor_set(
+@@ -124,8 +122,6 @@ pub struct VulkanGlyphAtlas {
+     sampler: vk::Sampler,
+     descriptor_pool: vk::DescriptorPool,
+     descriptor_set_layout: vk::DescriptorSetLayout,
+-    queue: vk::Queue,
+-    queue_family_index: u32,
+ }
+
+ impl VulkanGlyphAtlas {
+@@ -142,7 +138,6 @@ impl VulkanGlyphAtlas {
+             descriptor_pool,
+             descriptor_set_layout,
+             sampler,
+-            true,
+         )
+     }
+
+@@ -159,7 +154,6 @@ impl VulkanGlyphAtlas {
+             descriptor_pool,
+             descriptor_set_layout,
+             sampler,
+-            false,
+         )
+     }
+
+@@ -171,37 +165,18 @@ impl VulkanGlyphAtlas {
+         descriptor_pool: vk::DescriptorPool,
+         descriptor_set_layout: vk::DescriptorSetLayout,
+         sampler: vk::Sampler,
+-        eager_first_page: bool,
+     ) -> Self {
+-        let shared = ctx.shared().clone();
+-        let queue = ctx.queue;
+-        let queue_family_index = ctx.queue_family_index;
+-        let pages = if eager_first_page {
+-            vec![make_page(
+-                &shared,
+-                queue,
+-                queue_family_index,
+-                format,
+-                descriptor_pool,
+-                descriptor_set_layout,
+-                sampler,
+-            )]
+-        } else {
+-            Vec::new()
+-        };
+         Self {
+-            pages,
++            pages: Vec::new(),
+             slots: FxHashMap::default(),
+             format,
+             bytes_per_pixel,
+             staging: std::array::from_fn(|_| None),
+             staging_capacity: [0; FRAMES_IN_FLIGHT],
+-            shared,
++            shared: ctx.shared().clone(),
+             sampler,
+             descriptor_pool,
+             descriptor_set_layout,
+-            queue,
+-            queue_family_index,
+         }
+     }
+
+@@ -346,13 +321,14 @@ impl VulkanGlyphAtlas {
+         }
+
+         // No existing page fit — append a new one (within the cap).
+-        if self.pages.len() >= MAX_PAGES {
++        if self.pages.len() >= MAX_PAGES
++            || glyph.width > ATLAS_PAGE_SIZE
++            || glyph.height > ATLAS_PAGE_SIZE
++        {
+             return None;
+         }
+         let new_page = make_page(
+             &self.shared,
+-            self.queue,
+-            self.queue_family_index,
+             self.format,
+             self.descriptor_pool,
+             self.descriptor_set_layout,
+@@ -393,50 +369,21 @@ impl VulkanGlyphAtlas {
+     }
+ }
+
+-/// Allocate a fresh atlas page: create the image + view, transition
+-/// it to `SHADER_READ_ONLY_OPTIMAL` via a oneshot submit, allocate a
+-/// descriptor set from `pool`, and point that set at the image +
+-/// sampler.
++/// Allocate a fresh atlas page: create the image + view, allocate a
++/// descriptor set from `pool`, and point that set at the image + sampler.
+ ///
+-/// The transition + descriptor write are safe to do mid-frame because
+-/// the page is brand new — no submitted command buffer can reference
+-/// it yet, so there's no in-flight-frame hazard. Compare the previous
+-/// single-image atlas's `grow`, which had to either stall the device
+-/// or accept a use-after-free on every resize.
++/// The page starts `initialized = false` in `UNDEFINED` layout; the first
++/// `upload_to_page` in the same frame's command buffer transitions
++/// `UNDEFINED -> TRANSFER_DST_OPTIMAL -> SHADER_READ_ONLY_OPTIMAL` before
++/// `render_text` samples it, avoiding a synchronous oneshot fence wait.
+ fn make_page(
+     shared: &Arc<VkShared>,
+-    queue: vk::Queue,
+-    queue_family_index: u32,
+     format: vk::Format,
+     descriptor_pool: vk::DescriptorPool,
+     descriptor_set_layout: vk::DescriptorSetLayout,
+     sampler: vk::Sampler,
+ ) -> VulkanAtlasPage {
+     let image = allocate_atlas_page_image(shared, format);
+-    let img_handle = image.handle();
+-
+-    // Oneshot: UNDEFINED → SHADER_READ_ONLY so `upload_to_page`'s
+-    // `initialized` branch (SHADER_READ → TRANSFER_DST → SHADER_READ)
+-    // is correct from the very first upload, and so the layout matches
+-    // the `SHADER_READ_ONLY_OPTIMAL` declared in the descriptor write
+-    // below.
+-    submit_inline_oneshot(shared, queue, queue_family_index, |cmd| unsafe {
+-        let to_read = vk::ImageMemoryBarrier2::default()
+-            .src_stage_mask(vk::PipelineStageFlags2::TOP_OF_PIPE)
+-            .src_access_mask(vk::AccessFlags2::empty())
+-            .dst_stage_mask(vk::PipelineStageFlags2::FRAGMENT_SHADER)
+-            .dst_access_mask(vk::AccessFlags2::SHADER_READ)
+-            .old_layout(vk::ImageLayout::UNDEFINED)
+-            .new_layout(vk::ImageLayout::SHADER_READ_ONLY_OPTIMAL)
+-            .src_queue_family_index(vk::QUEUE_FAMILY_IGNORED)
+-            .dst_queue_family_index(vk::QUEUE_FAMILY_IGNORED)
+-            .image(img_handle)
+-            .subresource_range(color_subresource_range());
+-        let barriers = [to_read];
+-        let dep = vk::DependencyInfo::default().image_memory_barriers(&barriers);
+-        shared.raw.cmd_pipeline_barrier2(cmd, &dep);
+-    });
+-
+     let descriptor_set =
+         allocate_one_descriptor_set(&shared.raw, descriptor_pool, descriptor_set_layout);
+     update_page_descriptor_set(&shared.raw, descriptor_set, &image, sampler);
+@@ -445,7 +392,7 @@ fn make_page(
+         image,
+         allocator: AtlasAllocator::new(ATLAS_PAGE_SIZE, ATLAS_PAGE_SIZE),
+         pending: Vec::new(),
+-        initialized: true,
++        initialized: false,
+         descriptor_set,
+     }
+ }
+@@ -523,57 +470,6 @@ fn allocate_atlas_page_image(shared: &Arc<VkShared>, format: vk::Format) -> Vulk
+     }
+ }
+
+-/// Build, submit, and wait on a one-shot command buffer. Inline
+-/// equivalent of `VulkanContext::submit_oneshot` for callers that
+-/// only hold an `Arc<VkShared>` plus the queue handles — used by
+-/// `make_page` to do each new page's initial layout transition.
+-fn submit_inline_oneshot(
+-    shared: &Arc<VkShared>,
+-    queue: vk::Queue,
+-    queue_family_index: u32,
+-    record: impl FnOnce(vk::CommandBuffer),
+-) {
+-    unsafe {
+-        let pool_info = vk::CommandPoolCreateInfo::default()
+-            .queue_family_index(queue_family_index)
+-            .flags(vk::CommandPoolCreateFlags::TRANSIENT);
+-        let pool = shared
+-            .create_command_pool(&pool_info, None)
+-            .expect("oneshot: create_command_pool");
+-
+-        let alloc = vk::CommandBufferAllocateInfo::default()
+-            .command_pool(pool)
+-            .level(vk::CommandBufferLevel::PRIMARY)
+-            .command_buffer_count(1);
+-        let cmd = shared
+-            .allocate_command_buffers(&alloc)
+-            .expect("oneshot: allocate_command_buffers")[0];
+-
+-        let begin = vk::CommandBufferBeginInfo::default()
+-            .flags(vk::CommandBufferUsageFlags::ONE_TIME_SUBMIT);
+-        shared
+-            .begin_command_buffer(cmd, &begin)
+-            .expect("oneshot: begin");
+-        record(cmd);
+-        shared.end_command_buffer(cmd).expect("oneshot: end");
+-
+-        let fence = shared
+-            .create_fence(&vk::FenceCreateInfo::default(), None)
+-            .expect("oneshot: create_fence");
+-        let cmds = [cmd];
+-        let submit = vk::SubmitInfo::default().command_buffers(&cmds);
+-        shared
+-            .queue_submit(queue, &[submit], fence)
+-            .expect("oneshot: queue_submit");
+-        shared
+-            .wait_for_fences(&[fence], true, u64::MAX)
+-            .expect("oneshot: wait_for_fences");
+-
+-        shared.destroy_fence(fence, None);
+-        shared.destroy_command_pool(pool, None);
+-    }
+-}
+-
+ /// Write a page's combined-image-sampler binding (=0) to point at
+ /// `image` + `sampler`. Called exactly once when the page is created;
+ /// the set is brand new at that point, so the write has no in-flight
+@@ -598,6 +494,125 @@ fn update_page_descriptor_set(
      unsafe { device.update_descriptor_sets(&[write], &[]) };
  }
 
@@ -501,7 +708,7 @@ index 23b74937ab0a40df2a23092e1783a80d7d7a641d..25bdda64133a7e0e8928a08bcfa313fb
  pub struct VulkanGridRenderer {
      /// Shared device handle. Cloned from `VulkanContext` at
      /// construction so this renderer's `Drop` can call `destroy_*` on
-@@ -619,11 +736,12 @@ pub struct VulkanGridRenderer {
+@@ -619,11 +634,12 @@ pub struct VulkanGridRenderer {
 
      uniform_buffers: [VulkanBuffer; FRAMES_IN_FLIGHT],
 
@@ -517,7 +724,7 @@ index 23b74937ab0a40df2a23092e1783a80d7d7a641d..25bdda64133a7e0e8928a08bcfa313fb
 
      fg_rows: Vec<Vec<CellText>>,
      fg_staging: Vec<CellText>,
-@@ -637,18 +755,10 @@ pub struct VulkanGridRenderer {
+@@ -637,18 +653,10 @@ pub struct VulkanGridRenderer {
      /// by `render_text` to emit one draw per bucket.
      fg_buckets: [Vec<TextBucket>; FRAMES_IN_FLIGHT],
 
@@ -536,7 +743,7 @@ index 23b74937ab0a40df2a23092e1783a80d7d7a641d..25bdda64133a7e0e8928a08bcfa313fb
 
      pub atlas_grayscale: VulkanGlyphAtlas,
      pub atlas_color: VulkanGlyphAtlas,
-@@ -669,12 +779,12 @@ impl VulkanGridRenderer {
+@@ -669,12 +677,12 @@ impl VulkanGridRenderer {
              )
          });
 
@@ -551,7 +758,7 @@ index 23b74937ab0a40df2a23092e1783a80d7d7a641d..25bdda64133a7e0e8928a08bcfa313fb
          );
          for slot in 0..FRAMES_IN_FLIGHT {
              update_bg_descriptor_set(
-@@ -684,30 +794,16 @@ impl VulkanGridRenderer {
+@@ -684,30 +692,16 @@ impl VulkanGridRenderer {
                  &bg_buffers[slot],
              );
          }
@@ -584,7 +791,7 @@ index 23b74937ab0a40df2a23092e1783a80d7d7a641d..25bdda64133a7e0e8928a08bcfa313fb
          );
          for slot in 0..FRAMES_IN_FLIGHT {
              update_text_uniform_descriptor_set(
-@@ -720,36 +816,14 @@ impl VulkanGridRenderer {
+@@ -720,36 +714,14 @@ impl VulkanGridRenderer {
          let atlas_grayscale = VulkanGlyphAtlas::new_grayscale(
              ctx,
              text_descriptor_pool,
@@ -625,7 +832,7 @@ index 23b74937ab0a40df2a23092e1783a80d7d7a641d..25bdda64133a7e0e8928a08bcfa313fb
          );
 
          let bg_len = (cols as usize) * (rows as usize);
-@@ -761,11 +835,9 @@ impl VulkanGridRenderer {
+@@ -761,11 +733,9 @@ impl VulkanGridRenderer {
              bg_dirty: [true; FRAMES_IN_FLIGHT],
              bg_cpu: vec![CellBg::TRANSPARENT; bg_len],
              uniform_buffers,
@@ -638,7 +845,7 @@ index 23b74937ab0a40df2a23092e1783a80d7d7a641d..25bdda64133a7e0e8928a08bcfa313fb
              fg_rows: init_fg_rows(rows),
              fg_staging: Vec::new(),
              fg_buffers: std::array::from_fn(|_| None),
-@@ -773,13 +845,8 @@ impl VulkanGridRenderer {
+@@ -773,13 +743,8 @@ impl VulkanGridRenderer {
              fg_live_count: [0; FRAMES_IN_FLIGHT],
              fg_dirty: [true; FRAMES_IN_FLIGHT],
              fg_buckets: std::array::from_fn(|_| Vec::new()),
@@ -652,7 +859,7 @@ index 23b74937ab0a40df2a23092e1783a80d7d7a641d..25bdda64133a7e0e8928a08bcfa313fb
              atlas_grayscale,
              atlas_color,
              needs_full_rebuild: true,
-@@ -1009,12 +1076,12 @@ impl VulkanGridRenderer {
+@@ -1009,12 +974,12 @@ impl VulkanGridRenderer {
              self.shared.cmd_bind_pipeline(
                  cmd,
                  vk::PipelineBindPoint::GRAPHICS,
@@ -667,7 +874,7 @@ index 23b74937ab0a40df2a23092e1783a80d7d7a641d..25bdda64133a7e0e8928a08bcfa313fb
                  0,
                  &[self.bg_descriptor_sets[slot]],
                  &[],
-@@ -1097,13 +1164,13 @@ impl VulkanGridRenderer {
+@@ -1097,13 +1062,13 @@ impl VulkanGridRenderer {
              self.shared.cmd_bind_pipeline(
                  cmd,
                  vk::PipelineBindPoint::GRAPHICS,
@@ -683,7 +890,7 @@ index 23b74937ab0a40df2a23092e1783a80d7d7a641d..25bdda64133a7e0e8928a08bcfa313fb
                  0,
                  &[self.text_uniform_descriptor_sets[slot]],
                  &[],
-@@ -1124,7 +1191,7 @@ impl VulkanGridRenderer {
+@@ -1124,7 +1089,7 @@ impl VulkanGridRenderer {
                  self.shared.cmd_bind_descriptor_sets(
                      cmd,
                      vk::PipelineBindPoint::GRAPHICS,
@@ -692,7 +899,7 @@ index 23b74937ab0a40df2a23092e1783a80d7d7a641d..25bdda64133a7e0e8928a08bcfa313fb
                      1,
                      &[set],
                      &[],
-@@ -1136,7 +1203,7 @@ impl VulkanGridRenderer {
+@@ -1136,7 +1101,7 @@ impl VulkanGridRenderer {
                  };
                  self.shared.cmd_push_constants(
                      cmd,
@@ -701,7 +908,7 @@ index 23b74937ab0a40df2a23092e1783a80d7d7a641d..25bdda64133a7e0e8928a08bcfa313fb
                      vk::ShaderStageFlags::FRAGMENT,
                      0,
                      &is_color.to_ne_bytes(),
-@@ -1251,29 +1318,12 @@ impl Drop for VulkanGridRenderer {
+@@ -1251,29 +1216,12 @@ impl Drop for VulkanGridRenderer {
              // underlying device alive across this whole Drop —
              // `vkDestroyDevice` runs only after every clone is gone.
              let _ = self.shared.device_wait_idle();

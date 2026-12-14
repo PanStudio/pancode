@@ -3083,10 +3083,10 @@ index 0000000000000000000000000000000000000000..daf8c165379e85d3ef881af8aca9beab
 +}
 diff --git a/frontends/rioterm/src/panterm_workspace.rs b/frontends/rioterm/src/panterm_workspace.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..037b98816ee1a03ac3633782910c3a8830d24f08
+index 0000000000000000000000000000000000000000..14b47f42214c7929f37a8f4c13fbd36b3898c7bc
 --- /dev/null
 +++ b/frontends/rioterm/src/panterm_workspace.rs
-@@ -0,0 +1,768 @@
+@@ -0,0 +1,797 @@
 +//! One checkpoint per control owner. Restored tabs have no PTY until a person
 +//! chooses Resume or Reattach. The file is data, never a launch command,
 +//! capability, ticket, or environment.
@@ -3101,9 +3101,13 @@ index 0000000000000000000000000000000000000000..037b98816ee1a03ac3633782910c3a88
 +use serde::{Deserialize, Serialize};
 +use std::io::{self, Read, Write};
 +use std::path::{Path, PathBuf};
++use std::sync::Mutex;
++use std::time::{Duration, Instant};
 +
 +const FILE: &str = "workspace.json";
 +const TEMP: &str = ".workspace.json.tmp.";
++const SAVE_DEBOUNCE: Duration = Duration::from_millis(150);
++static DIRTY_SINCE: Mutex<Option<Instant>> = Mutex::new(None);
 +const MAX_BYTES: u64 = 1 << 20;
 +const MAX_TABS: usize = 128;
 +const MAX_PANES_PER_TAB: usize = 16;
@@ -3694,7 +3698,32 @@ index 0000000000000000000000000000000000000000..037b98816ee1a03ac3633782910c3a88
 +        Ok(Self { dir, saved })
 +    }
 +
++    pub fn mark_dirty(router: &mut Router<'_>) {
++        if router.workspace.is_some() {
++            let mut slot = DIRTY_SINCE.lock().unwrap_or_else(|e| e.into_inner());
++            slot.get_or_insert_with(Instant::now);
++        }
++    }
++
++    pub fn flush_due(router: &mut Router<'_>) -> Option<Instant> {
++        if router.workspace.is_none() {
++            *DIRTY_SINCE.lock().unwrap_or_else(|e| e.into_inner()) = None;
++            return None;
++        }
++        let deadline = {
++            let slot = DIRTY_SINCE.lock().unwrap_or_else(|e| e.into_inner());
++            (*slot).map(|since| since + SAVE_DEBOUNCE)?
++        };
++        if Instant::now() >= deadline {
++            Self::save(router);
++            None
++        } else {
++            Some(deadline)
++        }
++    }
++
 +    pub fn save(router: &mut Router<'_>) {
++        *DIRTY_SINCE.lock().unwrap_or_else(|e| e.into_inner()) = None;
 +        let Some(workspace) = &mut router.workspace else {
 +            return;
 +        };
