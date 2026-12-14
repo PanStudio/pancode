@@ -4,11 +4,11 @@
  * PanTerm control channel v2 (`apps/panterm/patches/0010-control.patch`): the wire contract and client types.
  *
  * Framing: each frame is a little-endian u32 byte length, then UTF-8 fields that each end in NUL; at most 1 MiB.
- * A connection carries one request and one reply, except `events`, which keeps its connection open. A reply is
+ * A connection carries one request and one reply, except streams (`events`, `watch-window`, `lane-ssh`). A reply is
  * `ok` and its values, or `error` and a message.
  *
  * Surfaces: tabs and the panes inside them. Every id is a decimal string, unique across tabs and panes for the
- * life of the PanTerm process and never reused. A pane's child sees `PANTERM_TAB` (its tab id), `PANTERM_PANE`
+ * life of the PanTerm process and never reused. A pane's child sees `PANTERM_TAB` (its launch tab id), `PANTERM_PANE`
  * (its pane id) and `PANTERM_CONTROL` (the socket path or pipe name).
  *
  * A surface record is nine fields: `kind, id, tab, focused, title, cwd, pid, exit, tag`.
@@ -40,6 +40,8 @@
  * | `resize, id, ratio`                                  | (none)            | Panes only: the pane's share of its split, 0.1..0.9. |
  * | `send, id, text`                                     | (none)            | Writes text as typed to the pane (a tab: its active pane). |
  * | `events`                                             | (none), then frames | One frame per event until the client disconnects. |
+ * | `place-pane, source, where, target, ratio, x, y, width, height, focus, ...` | `tab, pane` | Move a pane or start one in place. See below. |
+ * | `watch-window`                                       | (none), then frames | Initial snapshot followed by atomic batches. See below. |
  * | `workspace-target, pane`                             | (none) or `cwd, session` | Saved target for an activated tab's pane; empty `session` is folder-only. |
  * | `workspace-bind, pane, cwd, session`                 | (none)            | Records the pane's current folder and resumable session id. |
  * | `workspace-target-ssh, pane, cap`                    | `1, windowVersion, generation, id, peer, ref, cwd, member, ticket` | Saved or fresh remote-tab target for a marked pane. |
@@ -54,6 +56,32 @@
  *
  * Event frames: `opened` + a record; `closed, kind, id, tab`; `exited, pane, code`; `focus, kind, id` (a surface
  * became focused); `title, kind, id, title`; `hidden, tab` and `shown, tab` (a tab left or rejoined the strip).
+ *
+ * `place-pane`: all nine fields after the verb are mandatory; unused fields are empty strings.
+ * `source` is an existing pane id (no tail) or `new` followed AFTER `focus` by
+ * `cwd, title, tag, ref, n, env×n, program, args...` (same launch rules as open-tab). Title is for a new tab only;
+ * `ref` is a run/session id for a view, else empty; not a command or authorization. Use the usual creator tag.
+ * `where` is `tab` (new tab), `parked` (hidden singleton, never Panos), `right` or `down` (target tiled pane id;
+ * ratio as open-pane), or `float` (target tab id; x,y,width,height integer thousandths of its content box, positive
+ * size, entirely inside 0..1000; dashboard default 667,0,333,500). `focus` is `1` to select, `0` to preserve
+ * focus when possible; parked requires `0`. Same window, local only. A move keeps the pane id, tag and child;
+ * resolve its current tab by pane id, never from PANTERM_TAB. An old window refuses the verb; never emulate a move.
+ *
+ * `watch-window`: `ok`, then zero or more `surface` frames and `ready` alone, then batches of `surface` and
+ * `removed, id` ending in `sync` alone. Apply each batch as one change; a moved id is upserted, not closed.
+ * Discard incomplete batches and resubscribe for a full replacement on disconnect. No remote or offered panes.
+ * `surface, kind, id, tab, focused, title, cwd, pid, exit, tag, hidden, window, order, place, x, y, width, height, z, status, ref`
+ * starts with the ten list-all fields. `window` is an opaque id. `order` is zero-based within visible tabs,
+ * parked tabs or panes of a tab. `place` = `tab` on a strip tab, `tile` or `float` on its panes, `parked` on
+ * a hidden tab and its panes. Rect is as `layout` (physical pixels), four empties for tabs or parked panes.
+ * `z` = 1..N for floats back to front, 0 otherwise. `status` is one SurfaceState; `ref` as above or empty.
+ * Focus is local to window/tab as in list; parked surfaces never have effective focus.
+ *
+ * Disk only (PanTerm owns workspace.json): v3 = {version:3,tabs:[{title,custom,color,pinned,layout,group,floats}]}.
+ * `group` is null for automatic, "" for deliberately ungrouped, otherwise the chosen group key. `layout` is the
+ * v2 tiled SavedNode. `floats` is [{rect:{x,y,width,height},target}] back to front, in place-pane thousandths.
+ * Leaf and float targets keep v2 local/ssh shapes, or {origin:"inactive",kind,title,ref} for a non-replayable
+ * command/view. No commands, environments or capabilities. Parked tabs are omitted. v1/v2 remain readable.
  *
  * Errors carry PanTerm's message: an unknown id (`no surface <id>`), a malformed field, the last-tab refusal, a
  * pane that is not split, a surface that did not start, an unknown request. A change to a request's fields renames
@@ -137,6 +165,40 @@ export interface PantermSplitRequest extends PantermLaunch {
 	/** The new pane's share of the split space; absent is 0.5, PanTerm clamps to 0.1..0.9. */
 	readonly ratio?: number;
 }
+
+export interface PantermFloatRect {
+	readonly x: number;
+	readonly y: number;
+	readonly width: number;
+	readonly height: number;
+}
+
+export type PantermPlacement =
+	| { readonly where: "tab" | "parked" }
+	| { readonly where: PantermSplitDirection; readonly target: string; readonly ratio?: number }
+	| { readonly where: "float"; readonly target: string; readonly rect: PantermFloatRect };
+
+export type PantermPlaceRequest = PantermPlacement & {
+	readonly focus: boolean;
+} & (
+		| { readonly source: "new"; readonly launch: PantermLaunch & { readonly title?: string; readonly ref?: string } }
+		| { readonly source: string; readonly launch?: never }
+	);
+
+export interface PantermWindowSurface extends PantermSurface {
+	readonly windowId: string;
+	readonly order: number;
+	readonly place: "tab" | "tile" | "float" | "parked";
+	readonly rect?: PantermPaneRect;
+	readonly z: number;
+	readonly status: SurfaceState;
+	readonly ref?: string;
+}
+
+export type PantermWindowEvent =
+	| { readonly type: "surface"; readonly surface: PantermWindowSurface }
+	| { readonly type: "removed"; readonly id: string }
+	| { readonly type: "ready" | "sync" };
 
 export interface PantermWorkspaceTarget {
 	readonly cwd: string;
