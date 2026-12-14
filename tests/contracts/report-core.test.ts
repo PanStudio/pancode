@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { deepStrictEqual, ok, strictEqual, throws } from "node:assert/strict";
-import { createPrivateKey } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
@@ -32,23 +31,11 @@ import { openCallJournal } from "../../src/domains/telemetry/call-journal.js";
 
 describe("report share", () => {
 	const vector = JSON.parse(readFileSync(new URL("../fixtures/share-seal-vector.json", import.meta.url), "utf8")) as {
-		recipient: { publicKey: string; kid: string; privateKey: string };
-		ephemeralPrivateKey: string;
+		recipient: { seed: string; publicKey: string; kid: string };
 		nonce: string;
 		plaintext: SharePlaintext;
 		envelope: SealedShare;
 	};
-	// The vector stores the recipient's raw X25519 key; openShare takes it as PKCS#8 PEM.
-	const recipientPem = createPrivateKey({
-		key: Buffer.concat([
-			Buffer.from("302e020100300506032b656e04220420", "hex"),
-			Buffer.from(vector.recipient.privateKey, "base64"),
-		]),
-		format: "der",
-		type: "pkcs8",
-	})
-		.export({ format: "pem", type: "pkcs8" })
-		.toString();
 
 	async function sealedSession(stateDir: string, sessionId: string): Promise<void> {
 		const context: TelemetryContext = { sessionId, agent: { role: "main", id: sessionId } };
@@ -103,31 +90,72 @@ describe("report share", () => {
 
 	it("a fresh seal opens with the recipient key and names only its key id, share id and kind", () => {
 		const sealed = sealShare(vector.plaintext, { recipient: { publicKey: vector.recipient.publicKey } });
-		deepStrictEqual(Object.keys(sealed).sort(), ["ct", "epk", "format", "kid", "kind", "nonce", "shareId", "v"]);
+		deepStrictEqual(Object.keys(sealed).sort(), ["ct", "enc", "format", "kid", "kind", "nonce", "shareId", "v"]);
+		strictEqual(sealed.v, 2);
+		strictEqual(sealed.kid, vector.recipient.kid);
 		ok(!JSON.stringify(sealed).includes(vector.plaintext.archive));
-		deepStrictEqual(openShare(sealed, recipientPem), vector.plaintext);
-		// The shipped recipient is the maintainers' key, whose id the contract fixes.
-		strictEqual(sealShare(vector.plaintext).kid, "d7aad758f9cb9edc");
+		deepStrictEqual(openShare(sealed, vector.recipient.seed), vector.plaintext);
+		// The fixed cross-language v2 vector (IETF draft-connolly-cfrg-xwing-kem-11 Appendix C vector 1) opens directly.
+		deepStrictEqual(openShare(vector.envelope, vector.recipient.seed), vector.plaintext);
+		// Without a compiled recipient key, default sealing stays off.
+		throws(() => sealShare(vector.plaintext), /no share recipient/u);
+		// Multi-MiB archives round-trip without overflowing base64 validation.
+		const largePlain: SharePlaintext = {
+			...vector.plaintext,
+			archive: Buffer.alloc(5 * 1024 * 1024, 0x5a).toString("base64"),
+		};
+		const largeSealed = sealShare(largePlain, { recipient: { publicKey: vector.recipient.publicKey } });
+		deepStrictEqual(openShare(largeSealed, vector.recipient.seed), largePlain);
 	});
 
 	it("a key past its notAfter seals nothing (SF-20)", () => {
 		const expired = { publicKey: vector.recipient.publicKey, notAfter: "2026-01-01" };
-		const lastDay = new Date("2026-01-01T23:00:00Z");
+		const lastDay = new Date("2026-01-01T23:59:59.999Z");
 		strictEqual(sealShare(vector.plaintext, { recipient: expired, now: lastDay }).kid, vector.recipient.kid);
 		throws(() => sealShare(vector.plaintext, { recipient: expired, now: new Date("2026-01-02T00:00:00Z") }), /too old/u);
-		throws(() => sealShare(vector.plaintext, { now: new Date("2099-01-01T00:00:00Z") }), /too old/u);
+		// Leap days honor the full UTC day; impossible calendar days fail closed rather than normalizing.
+		const leap = { publicKey: vector.recipient.publicKey, notAfter: "2028-02-29" };
+		strictEqual(
+			sealShare(vector.plaintext, { recipient: leap, now: new Date("2028-02-29T23:59:59.999Z") }).kid,
+			vector.recipient.kid,
+		);
+		throws(
+			() =>
+				sealShare(vector.plaintext, {
+					recipient: { publicKey: vector.recipient.publicKey, notAfter: "2026-02-29" },
+					now: new Date("2026-01-15T00:00:00Z"),
+				}),
+			/too old/u,
+		);
+		throws(
+			() =>
+				sealShare(vector.plaintext, {
+					recipient: { publicKey: vector.recipient.publicKey, notAfter: "2026-04-31" },
+					now: new Date("2026-01-15T00:00:00Z"),
+				}),
+			/too old/u,
+		);
 	});
 
 	it("an altered envelope does not open", () => {
-		const pem = recipientPem;
+		const seed = vector.recipient.seed;
 		const ct = Buffer.from(vector.envelope.ct, "base64");
 		ct[0] = (ct[0] ?? 0) ^ 1;
-		throws(() => openShare({ ...vector.envelope, ct: ct.toString("base64") }, pem), /does not authenticate/u);
+		throws(() => openShare({ ...vector.envelope, ct: ct.toString("base64") }, seed), /does not authenticate/u);
+		const enc = Buffer.from(vector.envelope.enc, "base64");
+		enc[0] = (enc[0] ?? 0) ^ 1;
+		throws(() => openShare({ ...vector.envelope, enc: enc.toString("base64") }, seed), /does not authenticate/u);
 		// The share id is authenticated: moving the ciphertext under another id fails.
-		throws(() => openShare({ ...vector.envelope, shareId: "shr_ffffffffffffffff" }, pem), /does not authenticate/u);
-		throws(() => openShare({ ...vector.envelope, kind: "report-bundle" }, pem), /another share/u);
-		throws(() => openShare({ ...vector.envelope, kid: "0000000000000000" }, pem), /sealed to key/u);
-		throws(() => openShare({ ...vector.envelope, v: 2 }, pem), /not a version 1/u);
+		throws(() => openShare({ ...vector.envelope, shareId: "shr_ffffffffffffffff" }, seed), /does not authenticate/u);
+		throws(() => openShare({ ...vector.envelope, kind: "report-bundle" }, seed), /does not authenticate/u);
+		throws(() => openShare({ ...vector.envelope, kid: "0000000000000000" }, seed), /sealed to key/u);
+		// Version 1 (classical X25519) envelopes are refused unconditionally.
+		throws(() => openShare({ ...vector.envelope, v: 1 }, seed), /not a version 2/u);
+		const { enc: _drop, ...withoutEnc } = vector.envelope;
+		throws(
+			() => openShare({ ...withoutEnc, v: 1, epk: "t5W8RdqHanNNTdkqZ+Tbzvq0S7mejRWvtSrq6Awpagw=" }, seed),
+			/not a version 2/u,
+		);
 	});
 
 	it("telemetry share --send is turned off", async () => {
