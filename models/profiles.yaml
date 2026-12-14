@@ -1,8 +1,9 @@
-# Packaged upstream local model facts and recommendations.
-# Model context maxima are catalog claims, never loaded serving limits.
-# Tool parsing, structured output and sampling extensions depend on the runtime.
+# Packaged upstream facts and recommendations for general-purpose open-weight model families.
+# Each entry cites the publisher's model card; model context maxima are catalog claims, never loaded serving limits.
+# Tool parsing, structured output and sampling extensions depend on the runtime, and live discovery always wins.
+# An entry with empty claims names the family only, so the serving runtime's live report decides its capabilities.
 # Packaged entries also back the substring fallback for ids no profile matches (profile-knowledge.ts), in this
-# order and ahead of model-catalog.d overlays, so keep the first two entries first.
+# order and ahead of model-catalog.d overlays, so keep the family-only Llama 4 entries first.
 version: 1
 models:
   - id: meta-llama-4-maverick
@@ -13,10 +14,10 @@ models:
         - llama-4-maverick
     claims: {}
     provenance:
-      source: pancode-compatibility-catalog
-      notes: Ported from the retired ALCF compatibility catalog (cloud-models/alcf.yaml), which named this family for
-        the ALCF inference gateway. Its capability and limit fields were never served once profiles took over, so
-        the entry only names the family; the gateway's live report decides capabilities.
+      source: upstream-model-card
+      url: https://huggingface.co/meta-llama/Llama-4-Maverick-17B-128E-Instruct
+      notes: Family name only. Hosted gateways and local runtimes serve Llama 4 with differing windows, tool parsers
+        and image support, so the serving runtime's live report decides capabilities and limits (#66).
   - id: meta-llama-4-scout
     match:
       exactIds:
@@ -25,9 +26,9 @@ models:
         - llama-4-scout
     claims: {}
     provenance:
-      source: pancode-compatibility-catalog
-      notes: Ported from the retired ALCF compatibility catalog (cloud-models/alcf.yaml); family name only, as for
-        meta-llama-4-maverick.
+      source: upstream-model-card
+      url: https://huggingface.co/meta-llama/Llama-4-Scout-17B-16E-Instruct
+      notes: Family name only, as for meta-llama-4-maverick (#66).
   - id: openai-gpt-oss
     match:
       exactIds:
@@ -73,11 +74,10 @@ models:
           flags keep reasoning replay exact. Recovered reasoning replays as reasoning_content unless
           quirks.harmony.recoveredReasoningField names another field per runtime; which field vLLM reads back is
           unverified (#435).
-        alcfSophia: ALCF Sophia serves gpt-oss through vLLM (resource_server/sophia/vllm/v1) with flags the operator
-          does not control; probe it with --tools before relying on tool loops (#435).
-        alcfMetis: ALCF Metis (resource_server/metis/api/v1) is not vLLM. It returns structured tool calls and a
-          reasoning field, rejects chat_template_kwargs with 422, and answers a bare 400 to an assistant turn that
-          carries content, reasoning and tool_calls together, so tool turns replay with one analysis message (#414).
+        hostedGateway: A hosted gateway serves gpt-oss with server flags the operator does not control; probe it
+          with --tools before relying on tool loops (#435). A gateway that rejects chat_template_kwargs with 422 or
+          answers a bare 400 to an assistant turn carrying content, reasoning and tool_calls together gets tool turns
+          replayed as one analysis message (#414).
     provenance:
       source: upstream-model-card
       url: https://huggingface.co/openai/gpt-oss-20b

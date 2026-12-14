@@ -10,6 +10,7 @@
  */
 
 import {
+	BASH_DEFAULT_TIMEOUT_MS,
 	type BashCommandProgress,
 	type BashCommandResult,
 	bashSecretValues,
@@ -19,7 +20,7 @@ import { combineSafeOutput } from "../../core/safe-exec.js";
 import { CumulativeOutputMask, maskCommandOutput } from "../../lib/output-mask/output-mask.js";
 import type { SessionEntryInput } from "./contract.js";
 
-export const OPERATOR_SHELL_TIMEOUT_MS = 300_000;
+export const OPERATOR_SHELL_TIMEOUT_MS = BASH_DEFAULT_TIMEOUT_MS;
 
 type OperatorShellEntryInput = Extract<SessionEntryInput, { kind: "bashExecution" }>;
 

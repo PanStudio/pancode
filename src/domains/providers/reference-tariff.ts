@@ -4,11 +4,14 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { resolvePackageRoot } from "../../core/package-root.js";
 import { isRecord } from "../../core/type-guards.js";
+import { type ClassifiedModel, classifyModelId } from "./model-role-map.js";
 
 /**
  * Dated public API retail list prices per exact provider model id (`models/economy-rates.json`), quoted one request
  * at a time: what the request would cost at the publisher's list price. It is a reference, never a route price:
- * `resolveEffectivePricing`, cost caps and `connections[].pricing` stay per connection and never read it.
+ * `resolveEffectivePricing`, cost caps and `connections[].pricing` stay per connection and never read it. The one
+ * other reader is the compaction ceiling, which keeps a prompt below a published long-context price boundary
+ * (`referenceTierBoundaries`); a model with no shipped row stays unquoted (`pricedBy: none`).
  */
 
 type PromptBucket = "fresh" | "read" | "write";
@@ -271,6 +274,48 @@ function loadShipped(): LoadedCatalog {
 		shipped = { rows: [], errors: [`${path}: ${err instanceof Error ? err.message : String(err)}`] };
 	}
 	return shipped;
+}
+
+function sameRelease(a: ClassifiedModel, b: ClassifiedModel): boolean {
+	// A dated or bracketed suffix ranks half a step below its base release, so ceil compares the release itself.
+	return a.family === b.family && a.line === b.line && Math.ceil(a.rank) === Math.ceil(b.rank);
+}
+
+function priceBoundaries(row: TariffRow): number[] {
+	return row.tiering.tiers.filter((tier) => tier.rates.input > row.rates.input).map((tier) => tier.above);
+}
+
+const boundaryCache = new Map<string, readonly number[]>();
+
+/**
+ * Prompt sizes above which the publisher's list price rises, for a wire model id (#66). The shipped row of the same
+ * release answers first (snapshot and context-tag spellings included); otherwise a generation whose every shipped
+ * row publishes one shared boundary (OpenAI prices a whole generation by one context tier) lends it. A model the
+ * tariff does not cover gets none, so its ceiling is the window alone.
+ */
+export function referenceTierBoundaries(modelId: string): readonly number[] {
+	const cached = boundaryCache.get(modelId);
+	if (cached) return cached;
+	const target = classifyModelId(modelId);
+	let result: readonly number[] = [];
+	if (target) {
+		const rows = loadShipped()
+			.rows.filter((row) => row.kind === "standard" && row.effectiveTo === null)
+			.map((row) => ({ row, model: classifyModelId(row.model) }))
+			.filter((entry): entry is { row: TariffRow; model: ClassifiedModel } => entry.model !== null);
+		const release = rows.find((entry) => sameRelease(entry.model, target));
+		if (release) result = priceBoundaries(release.row);
+		else {
+			const major = Math.floor(Math.ceil(target.rank) / 1000);
+			const generation = rows
+				.filter((entry) => entry.model.family === target.family && Math.floor(Math.ceil(entry.model.rank) / 1000) === major)
+				.map((entry) => priceBoundaries(entry.row).join(","));
+			const shared = generation[0];
+			if (shared && generation.every((key) => key === shared)) result = shared.split(",").map(Number);
+		}
+	}
+	boundaryCache.set(modelId, result);
+	return result;
 }
 
 /**

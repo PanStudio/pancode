@@ -39,6 +39,7 @@ import { planSandboxedSpawn } from "./sandbox/worker-process.js";
 import { clampTimerDelayMs } from "./timers.js";
 import { applyToolEnvControls } from "./tool-env-controls.js";
 
+// Defaults for an internal tool subprocess whose caller names no bound; every caller with a budget passes its own (#66).
 export const SAFE_EXEC_DEFAULT_TIMEOUT_MS = 120_000;
 export const SAFE_EXEC_DEFAULT_MAX_OUTPUT_BYTES = 600_000;
 

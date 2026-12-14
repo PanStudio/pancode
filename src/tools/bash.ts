@@ -4,6 +4,7 @@ import path from "node:path";
 import { performance } from "node:perf_hooks";
 import { Type } from "typebox";
 import {
+	BASH_DEFAULT_TIMEOUT_MS,
 	BASH_HARD_CAP_BYTES,
 	type BashCommandResult,
 	type BashTimeoutLimit,
@@ -456,7 +457,8 @@ async function startBash(
 	options: ToolInvokeOptions | undefined,
 	signal: AbortSignal | undefined,
 ): Promise<ToolResult> {
-	const requested = typeof args.timeout_ms === "number" && args.timeout_ms > 0 ? args.timeout_ms : 300_000;
+	const requested =
+		typeof args.timeout_ms === "number" && args.timeout_ms > 0 ? args.timeout_ms : BASH_DEFAULT_TIMEOUT_MS;
 	// A headless run's --timeout bounds every wait it starts: no shell wait outlives the run (XR-12).
 	// The executor arms its timer against the deadline itself, after spawn preparation, and reports which limit armed it.
 	const deadlineAt = runDeadlineAt();
