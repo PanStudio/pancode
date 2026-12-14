@@ -2046,11 +2046,10 @@ describe("workflow policy", () => {
 		const hasCiChecks =
 			ciJob?.name === `ci (\${{ matrix.node }})` &&
 			Array.isArray(ciNodes) &&
-			ciNodes.length === 2 &&
-			ciNodes[0] === 22 &&
-			ciNodes[1] === 24 &&
+			ciNodes.length === 1 &&
+			ciNodes[0] === 24 &&
 			ciNeeds.includes("build-npm");
-		if (!hasCiChecks) problems.push("ci.yml has no ci (22) and ci (24) jobs");
+		if (!hasCiChecks) problems.push("ci.yml has no ci (24) job");
 		return problems;
 	}
 
@@ -2090,7 +2089,7 @@ describe("workflow policy", () => {
 			[
 				"renamed ci matrix job",
 				(w) => Object.assign(job(w, "ci.yml", "ci"), { name: `ci (node \${{ matrix.node }})` }),
-				/no ci \(22\) and ci \(24\) jobs/u,
+				/no ci \(24\) job/u,
 			],
 			[
 				"ignore-scripts",

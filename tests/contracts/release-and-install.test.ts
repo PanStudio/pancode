@@ -320,10 +320,10 @@ describe("contracts/launcher-guard", () => {
 		for (const [version, supported] of [
 			["18.20.8", false],
 			["20.19.5", false],
-			["22.18.9", false],
-			["22.19.0", true],
-			["v22.19.1", true],
-			["24.0.0", true],
+			["22.24.0", false],
+			["24.6.9", false],
+			["24.7.0", true],
+			["v24.7.1", true],
 			["garbage", false],
 		] as const) {
 			strictEqual(guard.isSupportedNode(version), supported, version);
