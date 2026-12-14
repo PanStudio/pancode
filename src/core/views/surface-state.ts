@@ -1,0 +1,32 @@
+// SPDX-License-Identifier: LicenseRef-PanCode-1.0
+// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+/**
+ * The one set of states a tab, pane, session or run shows (#65). The window's tab strip, the side rail and a worker
+ * tab each used their own names for the same five things; every reader now takes the state from here and keeps only
+ * how it draws it. Browser-safe: no imports.
+ */
+
+/** `waiting` is waiting on the person; `done` and `failed` say how the last work ended. */
+export type SurfaceState = "idle" | "working" | "waiting" | "done" | "failed";
+
+/**
+ * A session's state from the lane state its heartbeat publishes. One that publishes none, such as a headless run, is
+ * working; one that ended reads as done.
+ */
+export function sessionSurfaceState(
+	lane: "idle" | "working" | "awaiting-approval" | "awaiting-answer" | "ended" | undefined,
+): SurfaceState {
+	if (lane === "awaiting-approval" || lane === "awaiting-answer") return "waiting";
+	if (lane === "idle") return "idle";
+	return lane === "ended" ? "done" : "working";
+}
+
+/** A dispatched run's state: it waits while an ask is parked on the person, and ends done only when it ended clean. */
+export function runSurfaceState(run: {
+	readonly ended: boolean;
+	readonly clean: boolean;
+	readonly needsInput: boolean;
+}): SurfaceState {
+	if (!run.ended) return run.needsInput ? "waiting" : "working";
+	return run.clean ? "done" : "failed";
+}

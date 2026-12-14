@@ -11,6 +11,7 @@
 import { hostname } from "node:os";
 import path from "node:path";
 import { GLYPH } from "../core/glyphs.js";
+import { runSurfaceState, type SurfaceState, sessionSurfaceState } from "../core/views/surface-state.js";
 import { type AgentListing, treeOrder } from "../domains/agentives/index.js";
 import type { SessionMeta } from "../domains/session/contract.js";
 import type { MemberRef, Thread, ThreadLinks, ThreadRow, ThreadState } from "../domains/session/thread-contract.js";
@@ -242,10 +243,23 @@ function runDetail(row: DispatchBoardRow, needsInput: boolean): string {
 	return dispatchStatusPresentation(row.status, { compact: true }).label;
 }
 
+/** The rail's cell for each shared state (#65), so a session, a run and a tab in one state draw one mark. */
+const STATE_MARK: Readonly<Record<SurfaceState, RailMark>> = {
+	idle: "idle",
+	working: "live",
+	waiting: "needs",
+	done: "settled",
+	failed: "failed",
+};
+
 function runMark(row: DispatchBoardRow, needsInput: boolean): RailMark {
-	if (needsInput) return "needs";
-	if (!isTerminalStatus(row.status)) return "live";
-	return row.status === "completed" && completedRunFailure(row) === null ? "settled" : "failed";
+	return STATE_MARK[
+		runSurfaceState({
+			ended: isTerminalStatus(row.status),
+			clean: row.status === "completed" && completedRunFailure(row) === null,
+			needsInput,
+		})
+	];
 }
 
 const GOAL_STATE_ORDER: Readonly<Record<ThreadState, number>> = {
@@ -442,9 +456,7 @@ const AGENT_ORDER: Readonly<Record<AgentListing["relation"], number>> = {
 
 /** A session's mark from its heartbeat's activity; one that publishes none, such as a headless run, is working. */
 function agentMark(state: AgentListing["state"]): RailMark {
-	if (state === "awaiting-answer" || state === "awaiting-approval") return "needs";
-	if (state === "idle") return "idle";
-	return state === "ended" ? "settled" : "live";
+	return STATE_MARK[sessionSurfaceState(state)];
 }
 
 const AGENT_PREVIEW_MAX_CHARS = 80;

@@ -19,7 +19,7 @@ import { basename } from "node:path";
 import { isSafeId } from "../core/safe-id.js";
 import type { LaunchFirst, SessionLaunch } from "../domains/agentives/mail-ops.js";
 import { attachSocketReady } from "../domains/attach/index.js";
-import { PANTERM_LANE_FLAG, PANTERM_PARENT_TAB_FLAG } from "../lib/panterm/control.js";
+import { PANTERM_CLOSE_AFTER_RUN_FLAG, PANTERM_LANE_FLAG, PANTERM_PARENT_TAB_FLAG } from "../lib/panterm/control.js";
 import type {
 	PantermControlErrorKind,
 	PantermControlFailure,
@@ -349,9 +349,14 @@ export function createTerminalHost(options: TerminalHostOptions): TerminalHost {
 		} else if (plan.kind === "worker-view") {
 			const run = plan.run ?? "";
 			const parent = binding.self.paneId ?? binding.self.tabId;
+			// A view with a tab to itself marks that tab with the run's state; only one Panos opened closes itself.
 			const lane =
-				plan.closesAfterRun === true && plan.where === "tab"
-					? [PANTERM_LANE_FLAG, ...(parent !== null ? [PANTERM_PARENT_TAB_FLAG, parent] : [])]
+				plan.where === "tab"
+					? [
+							PANTERM_LANE_FLAG,
+							...(parent !== null ? [PANTERM_PARENT_TAB_FLAG, parent] : []),
+							...(plan.closesAfterRun === true ? [PANTERM_CLOSE_AFTER_RUN_FLAG] : []),
+						]
 					: [];
 			built = pancode(["fleet", "view", run, "--follow", "--all", ...lane], plan.title ?? `worker ${run}`);
 		} else if (plan.kind === "dashboard") {

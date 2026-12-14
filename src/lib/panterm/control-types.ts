@@ -66,10 +66,12 @@
  * `reportPantermAttachmentState`, `requestPantermLane`.
  */
 
+import type { SurfaceState } from "../../core/views/surface-state.js";
+
 export type PantermSurfaceKind = "tab" | "pane";
 
-/** The states a tab shows in the strip, one mark each (#65); the window draws nothing for `idle`. */
-export type PantermTabStatus = "idle" | "working" | "waiting" | "done" | "failed";
+/** The states a tab shows in the strip, one mark each: the shared set (#65); the window draws nothing for `idle`. */
+export type PantermTabStatus = SurfaceState;
 
 export type PantermSplitDirection = "right" | "down";
 
