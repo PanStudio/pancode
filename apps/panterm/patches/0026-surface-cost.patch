@@ -1,0 +1,92 @@
+Subject: [PATCH] panterm: make an idle tab and pane cheaper
+
+What PanCode gets:
+- A pane's PTY reader no longer zeroes a 1 MiB read buffer on its thread
+  stack. The buffer lives on the heap, starts at one 64 KiB read chunk,
+  doubles toward the same 1 MiB limit only while the terminal lock is
+  contended and unparsed bytes pile up, and returns to one chunk once the
+  PTY is drained. Read sizes and the forced-lock limit are unchanged.
+
+diff --git a/rio-vt/src/performer/mod.rs b/rio-vt/src/performer/mod.rs
+index 44b8e54..dec2c44 100644
+--- a/rio-vt/src/performer/mod.rs
++++ b/rio-vt/src/performer/mod.rs
+@@ -264,7 +264,11 @@ where
+     /// throughput; the confirming read that ends a burst costs a
+     /// single `EAGAIN`.
+     #[inline]
+-    fn pty_read(&mut self, state: &mut State, buf: &mut [u8]) -> io::Result<ReadOutcome> {
++    fn pty_read(
++        &mut self,
++        state: &mut State,
++        buf: &mut Vec<u8>,
++    ) -> io::Result<ReadOutcome> {
+         let mut unprocessed = 0;
+         let mut processed = 0;
+         let mut result = Ok(ReadOutcome::Budget);
+@@ -275,6 +279,13 @@ where
+         let mut held_before = None;
+ 
+         loop {
++            // Unparsed bytes pile up only while the terminal lock is
++            // contended: grow toward the limit then, so an idle pane
++            // holds one chunk instead of the whole megabyte.
++            if unprocessed + READ_CHUNK > buf.len() && buf.len() < READ_BUFFER_SIZE {
++                buf.resize((buf.len() * 2).min(READ_BUFFER_SIZE), 0);
++            }
++
+             // Read from the PTY.
+             let cap = (unprocessed + READ_CHUNK).min(buf.len());
+             let stopped = match self.pty.reader().read(&mut buf[unprocessed..cap]) {
+@@ -305,7 +316,7 @@ where
+                 Some(terminal) => terminal,
+                 None => terminal.insert(match self.terminal.try_lock_unfair() {
+                     // Force block if we are at the buffer size limit.
+-                    None if stopped || unprocessed == buf.len() => {
++                    None if stopped || unprocessed == READ_BUFFER_SIZE => {
+                         self.terminal.lock_unfair()
+                     }
+                     None => continue,
+@@ -327,6 +338,12 @@ where
+             }
+         }
+ 
++        // Give a burst's growth back once the PTY is drained.
++        if buf.len() > READ_CHUNK && !matches!(result, Ok(ReadOutcome::Budget)) {
++            buf.truncate(READ_CHUNK);
++            buf.shrink_to_fit();
++        }
++
+         // Notify renderer that new damage is available.
+         // Only send if no event is already in flight: the renderer will
+         // extract all accumulated damage when it locks the terminal.
+@@ -401,14 +418,18 @@ where
+     pub fn spawn(mut self) -> JoinHandle<(Self, State)> {
+         spawn_named("PTY reader", move || {
+             let mut state = State::default();
+-            let mut buf = [0u8; READ_BUFFER_SIZE];
++            let mut buf = vec![0u8; READ_CHUNK];
+             let reason = self.run(&mut state, &mut buf);
+             self.finish(&mut state, &mut buf, reason);
+             (self, state)
+         })
+     }
+ 
+-    fn run(&mut self, state: &mut State, buf: &mut [u8]) -> io::Result<ExitReason> {
++    fn run(
++        &mut self,
++        state: &mut State,
++        buf: &mut Vec<u8>,
++    ) -> io::Result<ExitReason> {
+         let mut tokens = (0..).map(Into::into);
+ 
+         // The channel is drained to empty on every wakeup, which clears
+@@ -559,7 +580,7 @@ where
+     fn finish(
+         &mut self,
+         state: &mut State,
+-        buf: &mut [u8],
++        buf: &mut Vec<u8>,
+         reason: io::Result<ExitReason>,
+     ) {
+         if matches!(reason, Ok(ExitReason::ChildExited(_))) {
