@@ -1,8 +1,8 @@
 {
 	"source": {
 		"path": "hub/index.yaml",
-		"sha256": "2af5bb5bd9304087c77bdd71355f429aaa3c0daf5cb87aa6513c3aed0f6b5141",
-		"rows": 50,
+		"sha256": "7ab91a62e68ef8723ac905aafa7efebdefa270cd0ab6d14af725ec11c47b578e",
+		"rows": 51,
 		"revoked": 0
 	},
 	"domains": [
@@ -305,6 +305,35 @@
 			],
 			"sha256": "51e73c736e655a8e3bc44ebb74d8cac84eb508c71ce4d7f6b8cbbbc8ee192fed",
 			"install": "pancode hub install skill:fix-issue"
+		},
+		{
+			"ref": "skill:harden",
+			"kind": "skill",
+			"name": "harden",
+			"publisher": "pancode",
+			"version": "0.1.0",
+			"description": "Audits a repository, runtime and optional hosts across five hardening surfaces (outbound traffic, listeners, trust roots, data at rest and agent boundaries), checks hybrid TLS and cryptographic primitives by call site, and delivers an evidence-grounded fix plan with verify and rollback steps. Not for general diff or PR review; use code-review.",
+			"domain": "developer-tools",
+			"lineage": {
+				"kind": "synthesized",
+				"upstreams": [
+					"https://github.com/disler/post-quantum-cryptography-migrator @ 9236dc1 (MIT)"
+				],
+				"contribution": "Synthesized surface-indexed hardening audit workflow and Node builtins TLS key-share probe for PanCode."
+			},
+			"tier": "core",
+			"licence": "LicenseRef-PanCode-1.0",
+			"source": {
+				"path": "hub/packs/skills/coding/harden"
+			},
+			"provides": [
+				{
+					"kind": "skill",
+					"name": "harden"
+				}
+			],
+			"sha256": "7cb3f7bb1b36d0e06b2fc694e731ae0abcdeecc4b3343d069c0901b405e1c309",
+			"install": "pancode hub install skill:harden"
 		},
 		{
 			"ref": "skill:herdr-contained",

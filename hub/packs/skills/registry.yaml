@@ -8,6 +8,10 @@ skills:
     path: coding/ast-grep
     version: 0.4.2
     sha256: 25f4cf8f63fea698a8a88b2141841df265f6946517df35c6f30910ee6549e2b6
+  - name: harden
+    path: coding/harden
+    version: 0.1.0
+    sha256: 526c8dcd6897072b08f579f6c9eb5f7f24a25b6ee6e7dc3715a784b0afbe927b
   - name: prototype
     path: coding/prototype
     version: 0.4.7

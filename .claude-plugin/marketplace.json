@@ -130,6 +130,14 @@
 			"license": "LicenseRef-PanCode-1.0"
 		},
 		{
+			"name": "harden",
+			"source": "./hub/packs/skills/coding/harden",
+			"description": "Audits a repository, runtime and optional hosts across five hardening surfaces (outbound traffic, listeners, trust roots, data at rest and agent boundaries), checks hybrid TLS and cryptographic primitives by call site, and delivers an evidence-grounded fix plan with verify and rollback steps. Not for general diff or PR review; use code-review.",
+			"version": "0.1.0",
+			"category": "developer-tools",
+			"license": "LicenseRef-PanCode-1.0"
+		},
+		{
 			"name": "herdr-contained",
 			"source": "./hub/packs/skills/meta/herdr-contained",
 			"description": "Reaches the operator's Herdr session (panes, tabs, workspaces, agents) from a sandboxed PanCode session, where herdr fails with Operation not permitted because contained commands cannot open Unix sockets. Use only when the operator asks to use Herdr.",

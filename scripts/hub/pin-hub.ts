@@ -450,6 +450,13 @@ const BUNDLED_CATALOG_ASSIGNMENTS: Readonly<Record<HubRequirementRef, { category
 		),
 	},
 	"skill:web-debug": { category: "developer-tools", lineage: NATIVE },
+	"skill:harden": {
+		category: "developer-tools",
+		lineage: synthesized(
+			"Synthesized surface-indexed hardening audit workflow and Node builtins TLS key-share probe for PanCode.",
+			["https://github.com/disler/post-quantum-cryptography-migrator @ 9236dc1 (MIT)"],
+		),
+	},
 	"skill:branch-closeout": {
 		category: "developer-tools",
 		lineage: synthesized(
