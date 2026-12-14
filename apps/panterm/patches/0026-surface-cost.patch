@@ -10,7 +10,35 @@ What PanCode gets:
   sampler per device. Every pane used to compile and hold its own two
   pipelines, which was most of a pane's memory and most of the time to
   open one. The first grid builds the set and the last one destroys it.
+- A closed pane's grid renderer is dropped on the next frame. The map of
+  renderers was only ever added to, so closing a pane returned none of
+  its drawing memory on any backend. Panes of other tabs keep theirs, so
+  switching tabs rebuilds nothing.
 
+diff --git a/frontends/rioterm/src/screen/mod.rs b/frontends/rioterm/src/screen/mod.rs
+index c3df6a9..cc0f2e4 100644
+--- a/frontends/rioterm/src/screen/mod.rs
++++ b/frontends/rioterm/src/screen/mod.rs
+@@ -4607,6 +4607,19 @@ impl Screen<'_> {
+                 self.ensure_grid(p.route_id, p.cols, p.rows);
+             }
+ 
++            // A closed pane's renderer goes with it. Panes of other
++            // tabs keep theirs, so switching back rebuilds nothing.
++            if self.grids.len() > panels.len() {
++                let live: rustc_hash::FxHashSet<usize> = self
++                    .context_manager
++                    .contexts_mut()
++                    .iter()
++                    .flat_map(|tab| tab.contexts().values())
++                    .map(|item| item.context().route_id)
++                    .collect();
++                self.grids.retain(|route_id, _| live.contains(route_id));
++            }
++
+             // --- emit cells + build uniforms per panel ---
+             let window_size = self.sugarloaf.window_size();
+             let font_library = self.sugarloaf.font_library().clone();
 diff --git a/rio-vt/src/performer/mod.rs b/rio-vt/src/performer/mod.rs
 index 44b8e54..dec2c44 100644
 --- a/rio-vt/src/performer/mod.rs
