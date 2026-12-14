@@ -7,6 +7,7 @@
  * the stage that builds it runs is a getter, read at call time, and each stage's output is a getter.
  */
 
+import type { TurnSurfaceState } from "../../core/views/surface-state.js";
 import type { ChatLoopEvent } from "../../session-control/chat-loop.js";
 import type { WorkerEntryState } from "../../session-control/worker-stream.js";
 import type { ApplicationController } from "../application-controller.js";
@@ -113,7 +114,7 @@ export interface ApplicationScope {
 	/** Managed-window Projects/Fleet side rail when host-eligible; null otherwise. */
 	readonly sidebarRail: SidebarRail | null;
 	/** This process's own turn: parked on the operator, in flight, or idle. The current thread's mark follows it. */
-	readonly turnState: () => "waiting" | "live" | "idle";
+	readonly turnState: () => TurnSurfaceState;
 	readonly contextBoard: ContextBoard | null;
 
 	readonly appExtensions: ReturnType<typeof createAppExtensions>;

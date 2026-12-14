@@ -26,6 +26,7 @@ import type { SessionFilter } from "./mission-control-model.js";
 import {
 	ACTIVITY,
 	activityLabel,
+	activityTone,
 	attentionLine,
 	cardOpenLabel,
 	SESSION_FILTERS,
@@ -283,7 +284,7 @@ const SessionCard = memo(function SessionCard({
 	const { requestClose } = useSessionCommands();
 	const intent = useSessionIntent(client, item.id, connected);
 	const control = controls.records.find((record) => record.sessionId === item.id);
-	const state = { ...ACTIVITY[item.activity], label: activityLabel(item) };
+	const state = { tone: activityTone(item), label: activityLabel(item) };
 	const attention = attentionLine(item);
 	const held = item.state === "open" || item.state === "parked" || item.state === "starting";
 	const busy = control !== undefined && control.stage !== "complete";

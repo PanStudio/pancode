@@ -40,6 +40,7 @@ import {
 	type TaskRow,
 	taskRows,
 	taskRowTitle,
+	taskSurfaceState,
 	visibleTaskCount,
 	workspacesByRecency,
 } from "./shell-model.js";
@@ -469,13 +470,12 @@ function TaskItem({
 	const age = shortAge(row.at, now);
 	const label = STATE_LABELS[row.state];
 	const busy = actions.resuming === row.id || actions.controlling(row.id);
+	const marked = actions.resuming === row.id ? "working" : taskSurfaceState(row.state);
 	const glyph =
-		row.state === "working" || row.state === "starting" || actions.resuming === row.id ? (
+		marked === "working" ? (
 			<PancodePulse size={PULSE_SIZE.row} />
-		) : row.state === "approval" || row.state === "question" || row.state === "unknown" ? (
-			<span className="wb-dot wb-dot--approval" aria-hidden="true" />
-		) : row.state === "failed" ? (
-			<span className="wb-dot wb-dot--failed" aria-hidden="true" />
+		) : marked === "waiting" || marked === "failed" ? (
+			<span className={`wb-dot wb-dot--${marked === "waiting" ? "approval" : "failed"}`} aria-hidden="true" />
 		) : null;
 	const body = (
 		<>

@@ -11,7 +11,12 @@
 import { hostname } from "node:os";
 import path from "node:path";
 import { GLYPH } from "../core/glyphs.js";
-import { runSurfaceState, type SurfaceState, sessionSurfaceState } from "../core/views/surface-state.js";
+import {
+	runSurfaceState,
+	type SurfaceState,
+	sessionSurfaceState,
+	type TurnSurfaceState,
+} from "../core/views/surface-state.js";
 import { type AgentListing, treeOrder } from "../domains/agentives/index.js";
 import type { SessionMeta } from "../domains/session/contract.js";
 import type { MemberRef, Thread, ThreadLinks, ThreadRow, ThreadState } from "../domains/session/thread-contract.js";
@@ -199,9 +204,9 @@ const GOAL_STATE_MARK: Readonly<Record<ThreadState, RailMark>> = {
  * here, so it reads as working only on a live run or `turn` in flight, as needs you while `turn` waits on the
  * operator, and otherwise as idle. Only the current goal's caller passes `turn`.
  */
-export function goalMark(row: ThreadRow, turn: "waiting" | "live" | "idle" = "idle"): RailMark {
+export function goalMark(row: ThreadRow, turn: TurnSurfaceState = "idle"): RailMark {
 	if (turn === "waiting" || row.state === "Needs you") return "needs";
-	if (turn === "live") return "live";
+	if (turn === "working") return "live";
 	if (row.state === "Active" && row.current && row.activeRuns === 0) return "idle";
 	return GOAL_STATE_MARK[row.state];
 }
