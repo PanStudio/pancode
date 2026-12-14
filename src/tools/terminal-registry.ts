@@ -14,7 +14,13 @@
  * Names: an owned surface goes by the name its session gave it, this PanCode's own pane by `self`, and every other
  * surface by `ext-<n>`, fixed per surface id for the life of the process (PanTerm never reuses an id).
  */
-import type { PantermEvent, PantermSurface, PantermSurfaceKind } from "../lib/panterm/control-types.js";
+import { isSafeId } from "../core/safe-id.js";
+import type {
+	PantermEvent,
+	PantermSurface,
+	PantermSurfaceKind,
+	PantermWindowSurface,
+} from "../lib/panterm/control-types.js";
 
 export const TERMINAL_KINDS = ["panos", "worker-view", "dashboard", "pancode-view", "command"] as const;
 export type TerminalKind = (typeof TERMINAL_KINDS)[number];
@@ -60,7 +66,7 @@ interface TerminalTag {
 function parseTerminalTag(tag: string | undefined): TerminalTag | null {
 	if (tag === undefined) return null;
 	const [session, kind, name, ...rest] = tag.split("/");
-	if (rest.length > 0 || session === undefined || session.length === 0 || name === undefined) return null;
+	if (rest.length > 0 || session === undefined || !isSafeId(session) || name === undefined) return null;
 	if (!(TERMINAL_KINDS as ReadonlyArray<string>).includes(kind ?? "") || terminalNameProblem(name) !== null) return null;
 	return { session, kind: kind as TerminalKind, name };
 }
@@ -81,6 +87,13 @@ export interface TerminalEntry {
 	readonly hasForeignPanes: boolean;
 	/** What this session opened it as, read from its tag; null when this session does not own it. */
 	readonly launch: TerminalKind | null;
+	/** Informational only. A foreign pane's tag and window metadata never confer ownership. */
+	readonly reportedKind?: TerminalKind;
+	readonly pid?: number | null;
+	readonly status?: PantermWindowSurface["status"];
+	readonly place?: PantermWindowSurface["place"];
+	readonly rect?: PantermWindowSurface["rect"];
+	readonly viewSession?: string;
 	/** This process opened it as `launch`, so the kind is its own record rather than a tag read back from PanTerm. */
 	readonly openedHere: boolean;
 	/** The session a foreign PanCode surface's tag names. */
@@ -109,7 +122,7 @@ export interface TerminalSnapshot {
 
 /** The registry one terminal host keeps: PanTerm's surfaces as last listed or evented, and the names it handed out. */
 export class TerminalRegistry {
-	private readonly surfaces = new Map<string, PantermSurface>();
+	private readonly surfaces = new Map<string, PantermSurface & Partial<PantermWindowSurface>>();
 	private readonly foreignNames = new Map<string, string>();
 	/** The tabs with no place in the strip, from `list-all` and the `hidden` and `shown` events (#63). */
 	private readonly hiddenTabs = new Set<string>();
@@ -208,9 +221,12 @@ export class TerminalRegistry {
 				hasForeignPanes: boolean;
 			},
 		): TerminalEntry => {
-			const tag = tags.get(surface.id);
+			const pane = fields.pane && this.surfaces.get(fields.pane.id);
+			const info = pane ?? this.surfaces.get(surface.id);
+			const tag = tags.get(info?.id ?? surface.id);
 			const exited = fields.pane?.exited ?? surface.exited;
-			const run = this.opened.get(fields.pane?.id ?? surface.id)?.run;
+			const ref = info?.ref && /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/u.test(info.ref) ? info.ref : undefined;
+			const run = this.opened.get(info?.id ?? surface.id)?.run ?? (tag?.kind === "worker-view" ? ref : undefined);
 			return {
 				name: fields.name,
 				kind: surface.kind,
@@ -222,15 +238,19 @@ export class TerminalRegistry {
 				self: fields.self,
 				hasForeignPanes: fields.hasForeignPanes,
 				launch: fields.owned?.kind ?? null,
-				openedHere:
-					fields.owned !== null &&
-					this.opened.get(surface.id)?.kind === fields.owned.kind &&
-					(fields.pane === null || this.opened.get(fields.pane.id)?.kind === fields.owned.kind),
+				openedHere: fields.owned !== null && !!pane && this.opened.get(pane.id)?.kind === fields.owned.kind,
+				pid: pane?.pid ?? null,
+				...(tag ? { reportedKind: tag.kind } : {}),
+				...(info?.status ? { status: info.status, place: info.place, rect: info.rect } : {}),
+				...(tag?.kind === "pancode-view" && ref ? { viewSession: ref } : {}),
 				ownerSession: tag && tag.session !== sessionId ? tag.session : null,
 				title: surface.title,
 				// Windows PanTerm starts a WSL PanCode through `wsl.exe --cd`, so it reports no folder; this process knows it.
 				cwd: fields.pane?.cwd || surface.cwd || this.opened.get(fields.pane?.id ?? surface.id)?.cwd || "",
-				focused: (this.surfaces.get(surface.tabId)?.focused ?? false) && (fields.pane ?? surface).focused,
+				focused:
+					!this.hiddenTabs.has(surface.tabId) &&
+					!!this.surfaces.get(surface.tabId)?.focused &&
+					(fields.pane ?? surface).focused,
 				...(this.hiddenTabs.has(surface.tabId) ? { hidden: true as const } : {}),
 				...(exited !== undefined ? { exited } : {}),
 				...(run !== undefined ? { run } : {}),
@@ -241,7 +261,7 @@ export class TerminalRegistry {
 			const panes = panesByTab.get(tab.id) ?? [];
 			let tabName: string | null = null;
 			let covered: PantermSurface | undefined;
-			const isSelfTab = tab.id === selfTabId || panes.some((pane) => pane.id === selfPaneId);
+			const isSelfTab = selfPaneId === null ? tab.id === selfTabId : panes.some((pane) => pane.id === selfPaneId);
 			const effectiveSelfPaneId =
 				isSelfTab && selfPaneId === null && panes.length === 1 ? (panes[0]?.id ?? null) : selfPaneId;
 			// This PanCode's own tab is reached through `self`; nothing else may close or retitle it by name.

@@ -5,19 +5,13 @@
  * PanTerm tab/pane, opening (resuming an ended child via `launchPancode`, focusing a live tab or opening an observer
  * / worker-view tab), and closing a PanTerm surface (confirming before closing a tab this session did not open).
  */
-import { readFileSync } from "node:fs";
-import { hostname } from "node:os";
-import { resolve } from "node:path";
-import { realpathOrNull } from "../core/path-canonical.js";
 import { attachSocketReady } from "../domains/attach/index.js";
 import { sanitizeCallTargetText } from "../lib/call-target/call-target.js";
-import { liveSessionView } from "../lib/heartbeat/heartbeat.js";
-import { isPantermControlAvailable, listPantermWindow } from "../lib/panterm/control.js";
-import type { PantermSurface } from "../lib/panterm/control-types.js";
+import { isPantermControlAvailable } from "../lib/panterm/control.js";
 import { pantermTabTitle } from "../lib/panterm/thread-tabs.js";
 import type { TerminalHost } from "../session-control/terminal-host.js";
-import type { TerminalEntry, TerminalSnapshot } from "../tools/terminal-registry.js";
-import { visibleSurface } from "../tools/window-map.js";
+import { freeTerminalName, type TerminalEntry, type TerminalSnapshot } from "../tools/terminal-registry.js";
+import { liveWindowFacts, visibleSurface, windowMap } from "../tools/window-map.js";
 import type { DispatchBoardView } from "./dispatch-board.js";
 import type { DispatchBoardRow } from "./dispatch-row-model.js";
 import type { AgentTabs, AgentTabTarget } from "./sidebar-agents.js";
@@ -43,172 +37,16 @@ interface AgentTabsDeps {
 	confirm?: (question: string, yes: string) => Promise<boolean>;
 }
 
-function canonicalDir(dir: string | undefined): string | null {
-	if (!dir) return null;
-	const real = realpathOrNull(dir) ?? resolve(dir);
-	// Windows PanTerm reports an OSC 7 folder as `C:/Users/...`; Windows paths compare without case or slash style.
-	if (process.platform === "win32") {
-		return real
-			.replaceAll("/", "\\")
-			.replace(/(?<!^[A-Za-z]:)\\+$/u, "")
-			.toLowerCase();
-	}
-	return real.length > 1 ? real.replace(/\/+$/u, "") : real;
-}
-
-/** `pid` and its ancestors on Linux (for matching a session started inside a tab's shell). */
-function ancestorPids(pid: number): Set<number> {
-	const seen = new Set<number>([pid]);
-	if (process.platform !== "linux") return seen;
-	let current = pid;
-	for (let depth = 0; depth < 12; depth += 1) {
-		let stat: string;
-		try {
-			stat = readFileSync(`/proc/${current}/stat`, "utf8");
-		} catch {
-			// Process exited or /proc is unavailable; keep the ancestors collected so far.
-			break;
-		}
-		const close = stat.lastIndexOf(")");
-		if (close < 0) break;
-		const ppid = Number(
-			stat
-				.slice(close + 1)
-				.trim()
-				.split(/\s+/u)[1],
-		);
-		if (!Number.isSafeInteger(ppid) || ppid <= 1 || seen.has(ppid)) break;
-		seen.add(ppid);
-		current = ppid;
-	}
-	return seen;
-}
-
 function safeNameBase(prefix: string, id: string): string {
 	const cleaned = id.replace(/[^A-Za-z0-9._-]/gu, "").slice(0, 24);
 	return `${prefix}-${cleaned || "item"}`;
 }
 
-function freeName(snapshot: TerminalSnapshot, base: string): string {
-	for (let index = 1; ; index += 1) {
-		const candidate = index === 1 ? base : `${base}-${index}`;
-		if (snapshot.find(candidate) === undefined) return candidate;
-	}
-}
-
 type MatchResult = { readonly entry: TerminalEntry } | { readonly reason: string };
 
-function uniqueMatch(matches: readonly TerminalEntry[], label: string): MatchResult | null {
-	if (matches.length === 1 && matches[0] !== undefined) return { entry: matches[0] };
-	if (matches.length > 1)
-		return { reason: `More than one tab matches "${label}"; switch to it from the PanCode window.` };
-	return null;
-}
-
-async function matchSessionEntry(
-	snapshot: TerminalSnapshot,
-	sessionId: string,
-	agent: AgentTabTarget,
-	rememberedId: string | undefined,
-): Promise<MatchResult> {
-	const candidates = snapshot.entries.filter((entry) => !entry.self);
-	if (rememberedId !== undefined) {
-		const remembered = candidates.find((entry) => entry.id === rememberedId);
-		if (remembered !== undefined) return { entry: remembered };
-	}
-
-	const live = liveSessionView(sessionId);
-	if (live !== null && !live.stale && live.record.host === hostname()) {
-		const raw = await listPantermWindow();
-		if (raw.ok) {
-			const paneById = new Map<string, PantermSurface>();
-			for (const surface of raw.surfaces) {
-				if (surface.kind === "pane") paneById.set(surface.id, surface);
-			}
-			if ([...paneById.values()].some((pane) => pane.pid !== null)) {
-				const withPane = candidates.filter((entry) => entry.paneId !== null);
-				const direct = withPane.find((entry) => paneById.get(entry.paneId as string)?.pid === live.record.pid);
-				if (direct !== undefined) return { entry: direct };
-				const ancestors = ancestorPids(live.record.pid);
-				const byAncestor = withPane.find((entry) => {
-					const pid = paneById.get(entry.paneId as string)?.pid;
-					return pid !== null && pid !== undefined && ancestors.has(pid);
-				});
-				if (byAncestor !== undefined) return { entry: byAncestor };
-				return { reason: `No tab found for "${agent.name}".` };
-			}
-			// Windows PanTerm reports no pid. The session's own pane names its tab once that pane reports the session's
-			// folder (OSC 7): an id alone may belong to another PanTerm, or to this one before it restarted.
-			const pane = live.record.pantermPane;
-			const folder = canonicalDir(live.record.cwd);
-			const byPane =
-				pane === undefined || folder === null
-					? undefined
-					: candidates.find(
-							(entry) =>
-								entry.exited === undefined && entry.paneId === pane && canonicalDir(paneById.get(pane)?.cwd) === folder,
-						);
-			if (byPane !== undefined) return { entry: byPane };
-		}
-	}
-
-	// Fallback when no pid or pane names the tab: require a unique match so we never act on the wrong tab.
-	const liveCandidates = candidates.filter((entry) => entry.exited === undefined);
-	const wantedTitle = pantermTabTitle(agent.name);
-	const wantedCwd = canonicalDir(agent.cwd ?? live?.record.cwd);
-	const byTitle = liveCandidates.filter((entry) => pantermTabTitle(entry.title) === wantedTitle);
-	const titlePick = uniqueMatch(byTitle, agent.name);
-	if (titlePick !== null && "entry" in titlePick) return titlePick;
-	if (byTitle.length > 1 && wantedCwd !== null) {
-		const narrowed = uniqueMatch(
-			byTitle.filter((entry) => canonicalDir(entry.cwd) === wantedCwd),
-			agent.name,
-		);
-		if (narrowed !== null) return narrowed;
-	}
-	if (titlePick !== null) return titlePick;
-
-	if (wantedCwd !== null) {
-		const byCwd = uniqueMatch(
-			liveCandidates.filter((entry) => canonicalDir(entry.cwd) === wantedCwd),
-			agent.name,
-		);
-		if (byCwd !== null) return byCwd;
-	}
-
-	return { reason: `No tab found for "${agent.name}".` };
-}
-
-function matchWorkerEntry(
-	snapshot: TerminalSnapshot,
-	runId: string,
-	agent: AgentTabTarget,
-	rememberedId: string | undefined,
-): MatchResult {
-	const candidates = snapshot.entries.filter((entry) => !entry.self);
-	if (rememberedId !== undefined) {
-		const remembered = candidates.find((entry) => entry.id === rememberedId);
-		if (remembered !== undefined) return { entry: remembered };
-	}
-	const base = safeNameBase("w", runId);
-	const byName = uniqueMatch(
-		candidates.filter(
-			(entry) =>
-				entry.launch === "worker-view" &&
-				(entry.name === base || entry.name.startsWith(`${base}-`) || entry.title.includes(runId)),
-		),
-		agent.name,
-	);
-	if (byName !== null) return byName;
-
-	const wantedTitle = pantermTabTitle(agent.name);
-	const byTitle = uniqueMatch(
-		candidates.filter((entry) => entry.exited === undefined && pantermTabTitle(entry.title) === wantedTitle),
-		agent.name,
-	);
-	if (byTitle !== null) return byTitle;
-
-	return { reason: `No tab is open for worker "${agent.name}"; choose Open tab.` };
+function matchWorkerEntry(snapshot: TerminalSnapshot, runId: string): TerminalEntry | undefined {
+	// Titles and truncated names can be identical for different runs.
+	return snapshot.entries.find((entry) => !entry.self && !entry.exited && entry.run === runId);
 }
 
 /**
@@ -218,6 +56,7 @@ function matchWorkerEntry(
 export function createAgentTabs(host: TerminalHost | undefined, deps: AgentTabsDeps): AgentTabs | null {
 	if (host === undefined || host.surfaceUnavailable !== null || !isPantermControlAvailable()) return null;
 	const openedByAddress = new Map<string, string>();
+	const opening = new Map<string, Promise<string | null>>();
 	const map = createWindowMapView(host, {
 		sessionId: deps.sessionId,
 		runState: (runId) => {
@@ -230,12 +69,25 @@ export function createAgentTabs(host: TerminalHost | undefined, deps: AgentTabsD
 	const find = async (agent: AgentTabTarget): Promise<MatchResult> => {
 		const listed = await host.snapshot();
 		if (!listed.ok) return { reason: listed.error };
-		const rememberedId = openedByAddress.get(agent.address);
 		if (agent.address.startsWith(WORKER_PREFIX)) {
-			return matchWorkerEntry(listed.snapshot, agent.address.slice(WORKER_PREFIX.length), agent, rememberedId);
+			const entry = matchWorkerEntry(listed.snapshot, agent.address.slice(WORKER_PREFIX.length));
+			return entry ? { entry } : { reason: `No tab is open for worker "${agent.name}"; choose Open tab.` };
 		}
 		if (agent.address.startsWith(SESSION_PREFIX)) {
-			return matchSessionEntry(listed.snapshot, agent.address.slice(SESSION_PREFIX.length), agent, rememberedId);
+			const id = agent.address.slice(SESSION_PREFIX.length);
+			const surfaces = windowMap(
+				listed.snapshot,
+				deps.sessionId(),
+				liveWindowFacts(() => null),
+			);
+			const remembered = openedByAddress.get(agent.address);
+			const entry =
+				surfaces.find(({ content, entry }) => !entry.self && content.kind === "session" && content.sessionId === id)
+					?.entry ??
+				listed.snapshot.entries.find(
+					(item) => !item.self && !item.exited && (item.viewSession === id || item.paneId === remembered),
+				);
+			return entry ? { entry } : { reason: `No tab found for "${agent.name}".` };
 		}
 		return { reason: `Unsupported agent address: ${agent.address}` };
 	};
@@ -254,6 +106,23 @@ export function createAgentTabs(host: TerminalHost | undefined, deps: AgentTabsD
 		return focused.ok ? null : focused.error;
 	};
 
+	const openWorker = async (agent: AgentTabTarget): Promise<string | null> => {
+		const listed = await host.snapshot();
+		if (!listed.ok) return listed.error;
+		const runId = agent.address.slice(WORKER_PREFIX.length);
+		const existing = matchWorkerEntry(listed.snapshot, runId);
+		if (existing) return focusEntry(existing);
+		const opened = await host.open({
+			name: freeTerminalName(listed.snapshot, safeNameBase("w", runId)),
+			kind: "worker-view",
+			where: "tab",
+			cwd: agent.cwd ?? deps.defaultCwd(),
+			run: runId,
+			title: pantermTabTitle(agent.name),
+		});
+		return opened.ok ? focusEntry(opened.entry) : opened.error;
+	};
+
 	const tabs: AgentTabs = {
 		hasSurface: map.hasSurface,
 		async focus(agent) {
@@ -264,22 +133,11 @@ export function createAgentTabs(host: TerminalHost | undefined, deps: AgentTabsD
 
 		async open(agent) {
 			if (agent.address.startsWith(WORKER_PREFIX)) {
-				const existing = await find(agent);
-				if ("entry" in existing) return await focusEntry(existing.entry);
-				const listed = await host.snapshot();
-				if (!listed.ok) return listed.error;
-				const runId = agent.address.slice(WORKER_PREFIX.length);
-				const opened = await host.open({
-					name: freeName(listed.snapshot, safeNameBase("w", runId)),
-					kind: "worker-view",
-					where: "tab",
-					cwd: agent.cwd ?? deps.defaultCwd(),
-					run: runId,
-					title: pantermTabTitle(agent.name),
-				});
-				if (!opened.ok) return opened.error;
-				openedByAddress.set(agent.address, opened.entry.id);
-				return await focusEntry(opened.entry);
+				const pending = opening.get(agent.address);
+				if (pending) return pending;
+				const result = openWorker(agent).finally(() => opening.delete(agent.address));
+				opening.set(agent.address, result);
+				return result;
 			}
 
 			if (!agent.address.startsWith(SESSION_PREFIX)) return `Unsupported agent address: ${agent.address}`;
@@ -293,7 +151,7 @@ export function createAgentTabs(host: TerminalHost | undefined, deps: AgentTabsD
 					args: ["--resume", sessionId],
 				});
 				if (!opened.ok) return opened.error;
-				openedByAddress.set(agent.address, opened.entry.id);
+				if (opened.entry.paneId) openedByAddress.set(agent.address, opened.entry.paneId);
 				return await focusEntry(opened.entry);
 			}
 
@@ -306,7 +164,7 @@ export function createAgentTabs(host: TerminalHost | undefined, deps: AgentTabsD
 			const listed = await host.snapshot();
 			if (!listed.ok) return listed.error;
 			const opened = await host.open({
-				name: freeName(listed.snapshot, safeNameBase("v", sessionId)),
+				name: freeTerminalName(listed.snapshot, safeNameBase("v", sessionId)),
 				kind: "pancode-view",
 				where: "tab",
 				cwd: agent.cwd ?? deps.defaultCwd(),
@@ -314,7 +172,7 @@ export function createAgentTabs(host: TerminalHost | undefined, deps: AgentTabsD
 				title: pantermTabTitle(agent.name),
 			});
 			if (!opened.ok) return opened.error;
-			openedByAddress.set(agent.address, opened.entry.id);
+			if (opened.entry.paneId) openedByAddress.set(agent.address, opened.entry.paneId);
 			return await focusEntry(opened.entry);
 		},
 
@@ -345,7 +203,7 @@ export function createAgentTabs(host: TerminalHost | undefined, deps: AgentTabsD
 	};
 	const runTab = (row: DispatchBoardRow): AgentTabTarget => ({
 		address: `${WORKER_PREFIX}${row.runId}`,
-		name: row.taskSummary ? `${row.agentId}: ${row.taskSummary}` : row.agentId,
+		name: row.taskSummary || row.agentId,
 		ended: false,
 	});
 	/** Run one of the hub's tab keys and say what went wrong, if anything did. */

@@ -141,22 +141,22 @@ function sessionAncestors(pid: number): Set<number> {
 	return seen;
 }
 
-function sameFolder(pane: PantermSurface, cwd: string): boolean {
+type PaneIdentity = Pick<PantermSurface, "id" | "pid" | "cwd">;
+
+function sameFolder(pane: PaneIdentity, cwd: string): boolean {
 	return pane.cwd !== "" && (pane.cwd === cwd || sameDirectory(pane.cwd, cwd));
 }
 
-function matchLivePane(panes: readonly PantermSurface[], record: LiveSessionRecord): PantermSurface | undefined {
+export function matchLivePane<T extends PaneIdentity>(panes: readonly T[], record: LiveSessionRecord): T | undefined {
 	const { pid, pantermPane, cwd } = record;
+	const direct = panes.find((p) => p.pid === pid);
+	if (direct) return direct;
 	const ancestors = sessionAncestors(pid);
 	// Pane numbers repeat across windows with different control channels. Prefer process identity;
 	// Windows has no pid, so corroborate its pane id with the session's OSC 7 folder when reported.
 	return (
-		panes.find((p) => p.pid === pid) ??
 		panes.find((p) => p.pid !== null && ancestors.has(p.pid)) ??
-		panes.find(
-			(p) =>
-				p.id === pantermPane && (p.pid === null || process.platform === "darwin") && (p.cwd === "" || sameFolder(p, cwd)),
-		)
+		panes.find((p) => p.id === pantermPane && (p.pid === null || process.platform === "darwin") && sameFolder(p, cwd))
 	);
 }
 
@@ -197,7 +197,7 @@ async function focusExisting(request: ThreadTabRequest, tag: string, open: OpenT
 	const listed = await listPantermSurfaces();
 	if (!listed.ok) return listed;
 	const self = process.env[PANTERM_PANE_ENV]?.trim();
-	const tab = process.env[PANTERM_TAB_ENV]?.trim();
+	const tab = self ? listed.surfaces.find((s) => s.id === self)?.tabId : process.env[PANTERM_TAB_ENV]?.trim();
 	const panes = listed.surfaces.filter(
 		(s) => s.kind === "pane" && !s.exited && (self ? s.id !== self : s.tabId !== tab),
 	);

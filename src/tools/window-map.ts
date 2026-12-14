@@ -16,9 +16,10 @@
 import { hostname } from "node:os";
 import { type SurfaceState, sessionSurfaceState } from "../core/views/surface-state.js";
 import { sanitizeCallTargetText } from "../lib/call-target/call-target.js";
-import { listLiveSessions } from "../lib/heartbeat/heartbeat.js";
+import { type LiveSessionRecord, listLiveSessions } from "../lib/heartbeat/heartbeat.js";
 import { isPantermControlAvailable, listPantermWindow } from "../lib/panterm/control.js";
 import type { PantermPaneRect } from "../lib/panterm/control-types.js";
+import { matchLivePane } from "../lib/panterm/thread-tabs.js";
 import { type TerminalEntry, TerminalRegistry, type TerminalSnapshot } from "./terminal-registry.js";
 
 /** What runs in a surface, as far as the window's tags, the heartbeats and this process's own opens can tell. */
@@ -42,24 +43,25 @@ export interface WindowSurface {
 /** What the map joins the surfaces to. Each answers null for something it does not know. */
 export interface WindowMapFacts {
 	/** The live session drawing into a pane, by the pane its heartbeat names. */
-	sessionInPane(paneId: string): { readonly id: string; readonly state: SurfaceState } | null;
+	sessionInPane(paneId: string, entry: TerminalEntry): { readonly id: string; readonly state: SurfaceState } | null;
 	runState(runId: string): SurfaceState | null;
 }
 
 function surfaceOf(entry: TerminalEntry, selfSessionId: string | null, facts: WindowMapFacts): WindowSurface {
 	const openedBy = entry.owned ? selfSessionId : entry.ownerSession;
-	const session = entry.paneId === null ? null : facts.sessionInPane(entry.paneId);
+	const session = entry.paneId === null || entry.exited ? null : facts.sessionInPane(entry.paneId, entry);
+	const reported = entry.status;
 	if (session !== null)
-		return { entry, openedBy, content: { kind: "session", sessionId: session.id }, state: session.state };
+		return { entry, openedBy, content: { kind: "session", sessionId: session.id }, state: reported ?? session.state };
 	if (entry.run !== undefined)
-		return { entry, openedBy, content: { kind: "run", runId: entry.run }, state: facts.runState(entry.run) };
-	if (entry.launch === "command") {
+		return { entry, openedBy, content: { kind: "run", runId: entry.run }, state: reported ?? facts.runState(entry.run) };
+	const kind = entry.reportedKind ?? entry.launch;
+	if (kind === "command") {
 		const state = entry.exited === undefined ? "working" : entry.exited.code === 0 ? "done" : "failed";
 		return { entry, openedBy, content: { kind: "command" }, state };
 	}
-	const content: SurfaceContent =
-		entry.launch === null || entry.launch === "panos" ? { kind: "unknown" } : { kind: "view" };
-	return { entry, openedBy, content, state: null };
+	const content: SurfaceContent = kind === null || kind === "panos" ? { kind: "unknown" } : { kind: "view" };
+	return { entry, openedBy, content, state: reported ?? null };
 }
 
 /** Join the registry's surfaces to the facts, in the registry's order: each tab, then its panes. */
@@ -73,13 +75,22 @@ export function windowMap(
 
 /** The live sessions of this machine by the pane their heartbeat names, joined to `runState` for the runs. */
 export function liveWindowFacts(runState: WindowMapFacts["runState"]): WindowMapFacts {
-	const byPane = new Map<string, { id: string; state: SurfaceState }>();
+	const byPane = new Map<string, LiveSessionRecord[]>();
 	for (const { record, stale } of listLiveSessions().sessions) {
-		// A pane id means this window only for a session on this machine that still beats.
 		if (stale || record.pantermPane === undefined || record.host !== hostname()) continue;
-		byPane.set(record.pantermPane, { id: record.id, state: sessionSurfaceState(record.activity?.state) });
+		const records = byPane.get(record.pantermPane) ?? [];
+		records.push(record);
+		byPane.set(record.pantermPane, records);
 	}
-	return { sessionInPane: (paneId) => byPane.get(paneId) ?? null, runState };
+	return {
+		sessionInPane(id, entry) {
+			const pane = { id, pid: entry.pid ?? null, cwd: entry.cwd };
+			const matches = byPane.get(id)?.filter((record) => matchLivePane([pane], record));
+			const record = matches?.length === 1 ? matches[0] : undefined;
+			return record ? { id: record.id, state: sessionSurfaceState(record.activity?.state) } : null;
+		},
+		runState,
+	};
 }
 
 export type PaneSide = "left" | "right" | "above" | "below";

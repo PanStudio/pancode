@@ -225,7 +225,10 @@ function tabRunsSession(tab: TerminalEntry, snapshot: TerminalSnapshot): boolean
 	return snapshot.entries.some(
 		(entry) =>
 			entry.tabId === tab.tabId &&
-			(entry.launch === "panos" || (entry.paneId !== null && live.sessionInPane(entry.paneId) !== null)),
+			(entry.self ||
+				entry.reportedKind === "panos" ||
+				entry.launch === "panos" ||
+				(entry.paneId !== null && live.sessionInPane(entry.paneId, entry) !== null)),
 	);
 }
 
