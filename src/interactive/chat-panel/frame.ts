@@ -58,7 +58,13 @@ function shouldResetColdRelayout(
 ): boolean {
 	if (scope.relayout?.cold !== true) return false;
 	if (layoutChanged) return true;
-	if (!scope.relayout.ready) return scope.dirty || viewport === undefined || viewport.fromEnd > 0;
+	if (!scope.relayout.ready) {
+		if (viewport === undefined || viewport.fromEnd > 0) return true;
+		// Tail appends and tail receipt updates leave the cold history placeholder untouched;
+		// only a mutation that split or removed that placeholder requires a synchronous fallback.
+		const coldRun = scope.relayout.coldRun;
+		return coldRun === undefined || !runList.includes(coldRun);
+	}
 	return runList.some((run) => run.key === COLD_KEY && !scope.relayout?.replacements.has(run));
 }
 
@@ -207,7 +213,7 @@ function createIdleLayout(scope: ChatPanelScope) {
 		// A card rendered ahead must read the view its cached siblings were checked against.
 		refreshReceipts();
 		const job = scope.prerender;
-		if (job === null || scope.receipts.hasPendingBacklog()) {
+		if (job === null || scope.relayout !== null || scope.receipts.hasPendingBacklog()) {
 			prerenderScheduled = false;
 			return false;
 		}
@@ -249,7 +255,13 @@ function createIdleLayout(scope: ChatPanelScope) {
 		return more;
 	};
 	const schedulePrerender = (width: number, terminalRows: number, style: OutputStyle): void => {
-		if (options.scheduleIdle === undefined || unboundedToolBodies || scope.receipts.hasPendingBacklog()) return;
+		if (
+			options.scheduleIdle === undefined ||
+			unboundedToolBodies ||
+			scope.relayout !== null ||
+			scope.receipts.hasPendingBacklog()
+		)
+			return;
 		if (
 			scope.prerender === null ||
 			scope.prerender.width !== width ||
@@ -381,7 +393,7 @@ export function createChatFrame(scope: ChatPanelScope) {
 					? { fromEnd: viewport.fromEnd, rows: viewport.rows > 0 ? viewport.rows : terminalRows }
 					: { fromEnd: 0, rows: terminalRows },
 			);
-		const startRelayout = (cold: boolean): void => {
+		const startRelayout = (cold: boolean, coldRun?: EntryRun): void => {
 			scope.relayout = {
 				key: baseKey,
 				heightKey,
@@ -393,6 +405,7 @@ export function createChatFrame(scope: ChatPanelScope) {
 				ready: false,
 				scheduled: false,
 				cold,
+				...(coldRun !== undefined ? { coldRun } : {}),
 			};
 		};
 		let entriesRendered = 0;
@@ -418,10 +431,17 @@ export function createChatFrame(scope: ChatPanelScope) {
 			const { tail, rendered } = coldTail(scope, width, nowMs, detail, terminalRows, baseKey, heightKey, viewport);
 			entriesRendered += rendered;
 			if (tail > 0) {
-				runs.replace([{ from: 0, to: tail, rows: [], starts: new Array<number>(tail).fill(0), key: COLD_KEY }]);
+				const coldRun: EntryRun = {
+					from: 0,
+					to: tail,
+					rows: [],
+					starts: new Array<number>(tail).fill(0),
+					key: COLD_KEY,
+				};
+				runs.replace([coldRun]);
 				freshFrom = tail;
 				freshTo = transcript.length;
-				startRelayout(true);
+				startRelayout(true, coldRun);
 			}
 		}
 		const pieces: (readonly string[])[] = [];

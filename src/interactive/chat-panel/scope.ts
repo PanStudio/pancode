@@ -91,6 +91,8 @@ export interface ChatPanelScope {
 		scheduled: boolean;
 		/** A first layout: the history above the viewport has no rows yet, only a run standing in for them. */
 		cold: boolean;
+		/** The placeholder run standing in for unlaid-out history while `cold` is true. */
+		coldRun?: EntryRun;
 	} | null;
 	/**
 	 * Settled entries are rendered ahead, in idle time, in the styles Alt+O
