@@ -6,7 +6,7 @@
  *
  * Ownership lives in PanTerm itself. A surface a session opens carries the tag `<sessionId>/<kind>/<name>` (session
  * ids carry no `/`), so any client sees who opened what, a restarted or resumed session rebuilds its names from
- * `list`, and a surface the operator closed drops out on the next `list` or `closed` event. A tag is only as
+ * `list-all`, and a surface the operator closed drops out on the next listing or `closed` event. A tag is only as
  * trustworthy as the processes that can reach the control channel: the main sandbox blocks the socket, but an
  * unsandboxed command the operator approved runs as the operator and could tag a surface. So the launch kind read
  * back from a tag never relaxes policy on its own; `openedHere` marks what this process opened itself.
@@ -14,7 +14,13 @@
  * Names: an owned surface goes by the name its session gave it, this PanCode's own pane by `self`, and every other
  * surface by `ext-<n>`, fixed per surface id for the life of the process (PanTerm never reuses an id).
  */
-import type { PantermEvent, PantermSurface, PantermSurfaceKind } from "../lib/panterm/control-types.js";
+import { isSafeId } from "../core/safe-id.js";
+import type {
+	PantermEvent,
+	PantermSurface,
+	PantermSurfaceKind,
+	PantermWindowSurface,
+} from "../lib/panterm/control-types.js";
 
 export const TERMINAL_KINDS = ["panos", "worker-view", "dashboard", "pancode-view", "command"] as const;
 export type TerminalKind = (typeof TERMINAL_KINDS)[number];
@@ -22,7 +28,8 @@ export type TerminalKind = (typeof TERMINAL_KINDS)[number];
 /** The kinds that run a read-only PanCode view, where typed keys only navigate it (`q` quits). */
 export const TERMINAL_VIEW_KINDS: ReadonlySet<TerminalKind> = new Set(["worker-view", "dashboard", "pancode-view"]);
 
-export const TERMINAL_PLACEMENTS = ["tab", "right", "down"] as const;
+export const TERMINAL_PLACEMENTS = ["tab", "right", "down", "float"] as const;
+export const DEFAULT_FLOAT_RECT = { x: 667, y: 0, width: 333, height: 500 } as const;
 export type TerminalPlacement = (typeof TERMINAL_PLACEMENTS)[number];
 /** The longest task a Panos launch carries: the task mail's note. */
 export const TERMINAL_TASK_MAX = 4000;
@@ -60,7 +67,7 @@ interface TerminalTag {
 function parseTerminalTag(tag: string | undefined): TerminalTag | null {
 	if (tag === undefined) return null;
 	const [session, kind, name, ...rest] = tag.split("/");
-	if (rest.length > 0 || session === undefined || session.length === 0 || name === undefined) return null;
+	if (rest.length > 0 || session === undefined || !isSafeId(session) || name === undefined) return null;
 	if (!(TERMINAL_KINDS as ReadonlyArray<string>).includes(kind ?? "") || terminalNameProblem(name) !== null) return null;
 	return { session, kind: kind as TerminalKind, name };
 }
@@ -81,6 +88,14 @@ export interface TerminalEntry {
 	readonly hasForeignPanes: boolean;
 	/** What this session opened it as, read from its tag; null when this session does not own it. */
 	readonly launch: TerminalKind | null;
+	/** Informational only. A foreign pane's tag and window metadata never confer ownership. */
+	readonly reportedKind?: TerminalKind;
+	readonly pid?: number | null;
+	readonly status?: PantermWindowSurface["status"];
+	readonly place?: PantermWindowSurface["place"];
+	readonly rect?: PantermWindowSurface["rect"];
+	readonly viewSession?: string;
+	readonly taskBoard?: true;
 	/** This process opened it as `launch`, so the kind is its own record rather than a tag read back from PanTerm. */
 	readonly openedHere: boolean;
 	/** The session a foreign PanCode surface's tag names. */
@@ -88,7 +103,11 @@ export interface TerminalEntry {
 	readonly title: string;
 	readonly cwd: string;
 	readonly focused: boolean;
+	/** A tab with no place in the strip, or a pane of one (#63): it runs, and nothing of it is on screen. */
+	readonly hidden?: true;
 	readonly exited?: { readonly code: number };
+	/** The run a worker view shows, known for a view this process opened. */
+	readonly run?: string;
 	/** Present only for surfaces backed by a restricted remote-tab lane (detach-only close, no global discovery). */
 	readonly remoteLane?: true;
 }
@@ -105,23 +124,37 @@ export interface TerminalSnapshot {
 
 /** The registry one terminal host keeps: PanTerm's surfaces as last listed or evented, and the names it handed out. */
 export class TerminalRegistry {
-	private readonly surfaces = new Map<string, PantermSurface>();
+	private readonly surfaces = new Map<string, PantermSurface & Partial<PantermWindowSurface>>();
 	private readonly foreignNames = new Map<string, string>();
+	/** The tabs with no place in the strip, from `list-all` and the `hidden` and `shown` events (#63). */
+	private readonly hiddenTabs = new Set<string>();
 	/** Exact surface ids this process opened, mapped to the kind it launched them as and the folder it launched them in. */
-	private readonly opened = new Map<string, { readonly kind: TerminalKind; readonly cwd: string }>();
+	private readonly opened = new Map<
+		string,
+		{ readonly kind: TerminalKind; readonly cwd: string; readonly run?: string; readonly taskBoard?: boolean }
+	>();
 	private nextForeign = 1;
+
+	hasPane(id: string, tabId?: string, place?: PantermWindowSurface["place"]): boolean {
+		const pane = this.surfaces.get(id);
+		return pane?.kind === "pane" && (!tabId || pane.tabId === tabId) && (!place || pane.place === place);
+	}
 
 	/** Replace the cached surfaces with a full `list` answer. */
 	reconcile(listed: ReadonlyArray<PantermSurface>): void {
 		this.surfaces.clear();
-		for (const surface of listed) this.surfaces.set(surface.id, surface);
+		this.hiddenTabs.clear();
+		for (const surface of listed) {
+			this.surfaces.set(surface.id, surface);
+			if (surface.kind === "tab" && surface.hidden === true) this.hiddenTabs.add(surface.id);
+		}
 		for (const id of this.opened.keys()) if (!this.surfaces.has(id)) this.opened.delete(id);
 		for (const id of this.foreignNames.keys()) if (!this.surfaces.has(id)) this.foreignNames.delete(id);
 	}
 
 	/** Record ids this process opened, their launch kind and folder, so tags read back never relax policy on their own. */
-	markOpened(kind: TerminalKind, cwd: string, ...ids: string[]): void {
-		for (const id of ids) this.opened.set(id, { kind, cwd });
+	markOpened(launch: { kind: TerminalKind; cwd: string; run?: string; taskBoard?: boolean }, ...ids: string[]): void {
+		for (const id of ids) this.opened.set(id, launch);
 	}
 
 	forget(id: string): void {
@@ -129,6 +162,7 @@ export class TerminalRegistry {
 		this.surfaces.delete(id);
 		this.opened.delete(id);
 		this.foreignNames.delete(id);
+		this.hiddenTabs.delete(id);
 		if (surface?.kind !== "tab") return;
 		for (const [paneId, pane] of this.surfaces) {
 			if (pane.tabId === id) this.forget(paneId);
@@ -139,6 +173,11 @@ export class TerminalRegistry {
 	apply(event: PantermEvent): void {
 		if (event.type === "closed") {
 			this.forget(event.id);
+			return;
+		}
+		if (event.type === "hidden" || event.type === "shown") {
+			if (event.type === "hidden") this.hiddenTabs.add(event.id);
+			else this.hiddenTabs.delete(event.id);
 			return;
 		}
 		const surface = event.type === "opened" ? event.surface : this.surfaces.get(event.id);
@@ -189,8 +228,12 @@ export class TerminalRegistry {
 				hasForeignPanes: boolean;
 			},
 		): TerminalEntry => {
-			const tag = tags.get(surface.id);
+			const pane = fields.pane && this.surfaces.get(fields.pane.id);
+			const info = pane ?? this.surfaces.get(surface.id);
+			const tag = tags.get(info?.id ?? surface.id);
 			const exited = fields.pane?.exited ?? surface.exited;
+			const ref = info?.ref && /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/u.test(info.ref) ? info.ref : undefined;
+			const run = pane ? (this.opened.get(pane.id)?.run ?? (tag?.kind === "worker-view" ? ref : undefined)) : undefined;
 			return {
 				name: fields.name,
 				kind: surface.kind,
@@ -202,16 +245,23 @@ export class TerminalRegistry {
 				self: fields.self,
 				hasForeignPanes: fields.hasForeignPanes,
 				launch: fields.owned?.kind ?? null,
-				openedHere:
-					fields.owned !== null &&
-					this.opened.get(surface.id)?.kind === fields.owned.kind &&
-					(fields.pane === null || this.opened.get(fields.pane.id)?.kind === fields.owned.kind),
+				openedHere: fields.owned !== null && !!pane && this.opened.get(pane.id)?.kind === fields.owned.kind,
+				pid: pane?.pid ?? null,
+				...(pane && this.opened.get(pane.id)?.taskBoard ? { taskBoard: true as const } : {}),
+				...(tag ? { reportedKind: tag.kind } : {}),
+				...(info?.status ? { status: info.status, place: info.place, rect: info.rect } : {}),
+				...(pane && tag?.kind === "pancode-view" && ref ? { viewSession: ref } : {}),
 				ownerSession: tag && tag.session !== sessionId ? tag.session : null,
 				title: surface.title,
 				// Windows PanTerm starts a WSL PanCode through `wsl.exe --cd`, so it reports no folder; this process knows it.
 				cwd: fields.pane?.cwd || surface.cwd || this.opened.get(fields.pane?.id ?? surface.id)?.cwd || "",
-				focused: (this.surfaces.get(surface.tabId)?.focused ?? false) && (fields.pane ?? surface).focused,
+				focused:
+					!this.hiddenTabs.has(surface.tabId) &&
+					!!this.surfaces.get(surface.tabId)?.focused &&
+					(fields.pane ?? surface).focused,
+				...(this.hiddenTabs.has(surface.tabId) ? { hidden: true as const } : {}),
 				...(exited !== undefined ? { exited } : {}),
+				...(run !== undefined ? { run } : {}),
 			};
 		};
 		for (const tab of this.surfaces.values()) {
@@ -219,7 +269,7 @@ export class TerminalRegistry {
 			const panes = panesByTab.get(tab.id) ?? [];
 			let tabName: string | null = null;
 			let covered: PantermSurface | undefined;
-			const isSelfTab = tab.id === selfTabId || panes.some((pane) => pane.id === selfPaneId);
+			const isSelfTab = selfPaneId === null ? tab.id === selfTabId : panes.some((pane) => pane.id === selfPaneId);
 			const effectiveSelfPaneId =
 				isSelfTab && selfPaneId === null && panes.length === 1 ? (panes[0]?.id ?? null) : selfPaneId;
 			// This PanCode's own tab is reached through `self`; nothing else may close or retitle it by name.

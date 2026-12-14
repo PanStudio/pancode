@@ -13,16 +13,21 @@ import { isManagedRemoteTabSession } from "../lib/herdr/remote-tab-host.js";
 import {
 	closePantermSurface,
 	focusPantermTab,
+	hidePantermTab,
 	isPantermControlAvailable,
-	listPantermSurfaces,
-	openPantermTab,
+	layoutPantermPanes,
+	listPantermWindow,
+	openLegacyPantermTab,
 	PANTERM_PANE_ENV,
 	PANTERM_TAB_ENV,
+	placePantermPane,
 	resizePantermPane,
 	sendPantermText,
+	showPantermTab,
 	splitPantermPane,
 	subscribePantermEvents,
 	titlePantermTab,
+	watchPantermWindow,
 } from "../lib/panterm/control.js";
 import { pantermTabLaunch } from "../lib/panterm/thread-tabs.js";
 import { createRemoteLaneClient } from "./remote-lane-client.js";
@@ -134,10 +139,15 @@ export async function bindTerminal(
 	}
 	const controlOptions = { env, platform };
 	const client: PantermClient = {
-		list: () => listPantermSurfaces(controlOptions),
-		open: (request) => openPantermTab(request, controlOptions),
+		list: () => listPantermWindow(controlOptions),
+		watch: (onSnapshot, onEnd) => watchPantermWindow(onSnapshot, { ...controlOptions, onEnd }),
+		place: (request) => placePantermPane(request, controlOptions),
+		layout: () => layoutPantermPanes(controlOptions),
+		open: (request) => openLegacyPantermTab(request, controlOptions),
 		split: (request) => splitPantermPane(request, controlOptions),
 		close: (id) => closePantermSurface(id, controlOptions),
+		hide: (id) => hidePantermTab(id, controlOptions),
+		show: (id) => showPantermTab(id, controlOptions),
 		focus: (id) => focusPantermTab(id, controlOptions),
 		title: (id, text) => titlePantermTab(id, text, controlOptions),
 		resize: (id, ratio) => resizePantermPane(id, ratio, controlOptions),

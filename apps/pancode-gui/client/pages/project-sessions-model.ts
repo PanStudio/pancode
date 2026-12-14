@@ -3,14 +3,16 @@
 import type { SessionOverviewItem } from "../../contracts/session-overview.js";
 import type { SessionSummary } from "../../contracts/sessions.js";
 import { matchesText } from "../design/text-match.js";
-import type { TaskRow } from "../shell/shell-model.js";
+import { type TaskRow, taskRowState } from "../shell/shell-model.js";
 
 export const PROJECT_SESSION_FILTERS = ["all", "open", "attention", "saved"] as const;
 export type ProjectSessionFilter = (typeof PROJECT_SESSION_FILTERS)[number];
 export const PROJECT_SESSION_SORTS = ["recent", "oldest", "name"] as const;
 export type ProjectSessionSort = (typeof PROJECT_SESSION_SORTS)[number];
-const needsAttention = (row: TaskRow) =>
-	row.state === "approval" || row.state === "question" || row.state === "unknown" || row.state === "failed";
+const needsAttention = (row: TaskRow) => {
+	const state = taskRowState(row);
+	return state === "waiting" || state === "failed";
+};
 
 export function projectSessionInventory(
 	rows: readonly TaskRow[],

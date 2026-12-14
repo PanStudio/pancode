@@ -149,6 +149,8 @@ export function createRemoteLaneHostAdapter(deps: RemoteLaneHostDeps): RemoteLan
 			if (plan.args !== undefined && plan.args.length > 0) {
 				return failure("refused", "remote tab lane allows only fixed PanCode launches without custom arguments");
 			}
+			if (plan.where === "float" || plan.hidden)
+				return failure("refused", "remote tab lane requires a visible tab or split");
 			if (plan.ratio !== undefined) {
 				return failure("refused", "remote tab lane splits do not accept ratio");
 			}

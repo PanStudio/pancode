@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 /**
- * PanTerm tabs that run PanCode: one tab per open thread (product spec §2) and the worker lane tabs beside it
- * (`src/interactive/panterm-lane-tabs.ts`). Opening a thread focuses its tab when one is open and otherwise opens
- * `pancode --resume <member>` in that member's own folder; a folder with no thread yet opens plain `pancode` there.
+ * PanTerm tabs that run PanCode: one tab per open thread (product spec §2). Opening a thread focuses its tab when one
+ * is open and otherwise opens `pancode --resume <member>` in that member's own folder; a folder with no thread yet
+ * opens plain `pancode` there.
  * Outside an attended PanTerm (herdr, other terminals, headless) nothing here runs and callers keep their notice.
  */
 
@@ -13,8 +13,10 @@ import { join } from "node:path";
 import { GLYPH } from "../../core/glyphs.js";
 import { sameDirectory } from "../../core/leading-cd.js";
 import { assertSafeId } from "../../core/safe-id.js";
+import { sanitizeCallTargetText } from "../call-target/call-target.js";
 import type { LiveSessionRecord } from "../heartbeat/heartbeat.js";
 import { listLiveSessions, liveSessionsDir, liveSessionView, ownerOnThisHost } from "../heartbeat/heartbeat.js";
+import { redactSecretString } from "../secrets/redaction.js";
 import {
 	focusPantermTab,
 	isPantermControlAvailable,
@@ -46,12 +48,15 @@ const processHost = (): PantermTabHost => ({
 	...(process.argv[1] !== undefined ? { entryScript: process.argv[1] } : {}),
 });
 
-/** One line, at most {@link MAX_TAB_TITLE_CHARS} characters, for PanTerm's tab strip. */
+/** Automatic titles name the task, not the agent or its group. Explicit renames bypass this. */
 export function pantermTabTitle(text: string): string {
-	const line = text
-		.replace(/\p{Cc}+/gu, " ")
-		.replace(/\s+/gu, " ")
-		.trim();
+	const line = redactSecretString(sanitizeCallTargetText(text))
+		.replace(/[\p{Cc}\p{Cf}]+/gu, " ")
+		.trim()
+		.replace(/^(?:please\s+|(?:can|could|would) you\s+)+/iu, "")
+		.split(/\s+/u, 3)
+		.join(" ")
+		.replace(/[.,:;!?]+$/u, "");
 	if (line.length <= MAX_TAB_TITLE_CHARS) return line;
 	const cut = TITLE_SEGMENTS.segment(line).containing(MAX_TAB_TITLE_CHARS - 1);
 	return `${line.slice(0, cut?.index).trimEnd()}${GLYPH.ellipsis}`;
@@ -141,22 +146,22 @@ function sessionAncestors(pid: number): Set<number> {
 	return seen;
 }
 
-function sameFolder(pane: PantermSurface, cwd: string): boolean {
+type PaneIdentity = Pick<PantermSurface, "id" | "pid" | "cwd">;
+
+function sameFolder(pane: PaneIdentity, cwd: string): boolean {
 	return pane.cwd !== "" && (pane.cwd === cwd || sameDirectory(pane.cwd, cwd));
 }
 
-function matchLivePane(panes: readonly PantermSurface[], record: LiveSessionRecord): PantermSurface | undefined {
+export function matchLivePane<T extends PaneIdentity>(panes: readonly T[], record: LiveSessionRecord): T | undefined {
 	const { pid, pantermPane, cwd } = record;
+	const direct = panes.find((p) => p.pid === pid);
+	if (direct) return direct;
 	const ancestors = sessionAncestors(pid);
 	// Pane numbers repeat across windows with different control channels. Prefer process identity;
 	// Windows has no pid, so corroborate its pane id with the session's OSC 7 folder when reported.
 	return (
-		panes.find((p) => p.pid === pid) ??
 		panes.find((p) => p.pid !== null && ancestors.has(p.pid)) ??
-		panes.find(
-			(p) =>
-				p.id === pantermPane && (p.pid === null || process.platform === "darwin") && (p.cwd === "" || sameFolder(p, cwd)),
-		)
+		panes.find((p) => p.id === pantermPane && (p.pid === null || process.platform === "darwin") && sameFolder(p, cwd))
 	);
 }
 
@@ -197,7 +202,7 @@ async function focusExisting(request: ThreadTabRequest, tag: string, open: OpenT
 	const listed = await listPantermSurfaces();
 	if (!listed.ok) return listed;
 	const self = process.env[PANTERM_PANE_ENV]?.trim();
-	const tab = process.env[PANTERM_TAB_ENV]?.trim();
+	const tab = self ? listed.surfaces.find((s) => s.id === self)?.tabId : process.env[PANTERM_TAB_ENV]?.trim();
 	const panes = listed.surfaces.filter(
 		(s) => s.kind === "pane" && !s.exited && (self ? s.id !== self : s.tabId !== tab),
 	);

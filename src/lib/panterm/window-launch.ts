@@ -23,11 +23,16 @@ export function windowSyncKey(path: string): WindowSyncKey | null {
 /** First tab folder for a new launcher window: newest project when `launchTarget` is `last-project`, else null. */
 export async function launchTargetFolder(home: string, env: NodeJS.ProcessEnv = process.env): Promise<string | null> {
 	if (readUserWindowSettings().launchTarget !== "last-project") return null;
-	const { isPantermControlAvailable, listPantermTabs, PANTERM_TAB_ENV } = await import("./control.js");
+	const { isPantermControlAvailable, listPantermSurfaces, PANTERM_PANE_ENV, PANTERM_TAB_ENV } = await import(
+		"./control.js"
+	);
 	if (isPantermControlAvailable(env)) {
-		const tabs = await listPantermTabs({ env });
-		const self = env[PANTERM_TAB_ENV]?.trim();
-		if (tabs?.some((tab) => tab.id !== self)) return null;
+		const listed = await listPantermSurfaces({ env });
+		if (listed.ok) {
+			const pane = env[PANTERM_PANE_ENV]?.trim();
+			const self = pane ? listed.surfaces.find((s) => s.id === pane)?.tabId : env[PANTERM_TAB_ENV]?.trim();
+			if (listed.surfaces.some((s) => s.kind === "tab" && s.id !== self)) return null;
+		}
 	}
 	return lastProjectFolder(home);
 }

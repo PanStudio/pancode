@@ -38,9 +38,9 @@ const GRAPHEME_SEGMENTER = new Intl.Segmenter(undefined, { granularity: "graphem
 
 const TITLE_SYSTEM_PROMPT = `You write ultra-concise live titles for an engineering agent session shown in a terminal tab and footer.
 Given the user's latest prompt and optional active task titles and recent tools, return ONLY one JSON object:
-{"title":"4 to 7 word action title","state":"optional 1 to 3 word phase"}
+{"title":"2 to 3 word action title","state":"optional 1 to 3 word phase"}
 Rules:
-- Start "title" with a capitalized gerund or action verb (e.g. "Fixing tile contrast on mid-gray grounds", "Auditing Pi SDK breaking changes").
+- Start "title" with a capitalized gerund or action verb (e.g. "Fixing tile contrast", "Auditing SDK changes").
 - Never include file paths with home directories, secrets, quotes, markdown, or trailing punctuation.
 - Keep "title" under 48 characters and "state" under 20 characters (omit "state" if nothing specific).`;
 

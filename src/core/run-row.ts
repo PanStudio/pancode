@@ -18,12 +18,12 @@
 
 import type { SemanticRole } from "./theme-roles.js";
 import { PARTIAL_WORK_LABEL, PARTIAL_WORK_SHORT_LABEL } from "./views/run-lifecycle.js";
+import type { SurfaceState } from "./views/surface-state.js";
 
 /** Glyph names from the shared glyph table; each is one cell wide in Unicode and ASCII mode. */
 type RunGlyph =
 	| "error"
 	| "warn"
-	| "phaseBlocked"
 	| "cancelled"
 	| "queued"
 	| "running"
@@ -35,9 +35,6 @@ type RunGlyph =
 	| "sep"
 	| "ellipsis"
 	| "rail";
-
-/** The state kinds of the status table, worst first in {@link runSortRank} order. */
-export type RunStateKind = "pending" | "error" | "warning" | "running" | "queued" | "cancelled" | "done";
 
 /** What the worker process did. `partial` kept partial changes as a warning; `blocked` and `guarded` stopped on a policy or a guard, which is a failure here. */
 export type RunOutcome =
@@ -145,7 +142,8 @@ export interface RunCell {
 }
 
 export interface RunState {
-	kind: RunStateKind;
+	kind: SurfaceState;
+	bucket: keyof RunCountBuckets;
 	glyph: RunGlyph;
 	role: SemanticRole;
 	/** The state word, always present: `failed`, `unverified`, `needs approval`, `running`, `done`. */
@@ -184,35 +182,17 @@ const SEPARATOR_CELLS = 3;
 const DEFAULT_ELAPSED_FLOOR = 32;
 const CARD_KEY = "[Enter] on the card";
 
-const STATE_GLYPH: Readonly<Record<RunStateKind, RunGlyph>> = {
-	pending: "phaseBlocked",
-	error: "error",
-	warning: "warn",
-	running: "running",
-	queued: "queued",
-	cancelled: "cancelled",
-	done: "ok",
-};
-
-const STATE_ROLE: Readonly<Record<RunStateKind, SemanticRole>> = {
-	pending: "attention",
-	error: "error",
-	warning: "warning",
-	running: "guidance",
-	queued: "annotation",
-	cancelled: "annotation",
-	done: "success",
-};
-
-const SORT_RANK: Readonly<Record<RunStateKind, number>> = {
-	pending: 0,
-	error: 1,
-	warning: 2,
-	running: 3,
-	queued: 4,
-	cancelled: 5,
-	done: 6,
-};
+/** The counts keep outcome detail (a cancellation is not a crash) without a second state vocabulary. */
+const RUN_MARK = {
+	waiting: { kind: "waiting", glyph: "warn", role: "attention", rank: 0 },
+	failed: { kind: "failed", glyph: "error", role: "error", rank: 1 },
+	unverified: { kind: "failed", glyph: "warn", role: "warning", rank: 2 },
+	partial: { kind: "failed", glyph: "warn", role: "warning", rank: 2 },
+	running: { kind: "working", glyph: "running", role: "guidance", rank: 3 },
+	queued: { kind: "working", glyph: "queued", role: "annotation", rank: 4 },
+	cancelled: { kind: "idle", glyph: "cancelled", role: "annotation", rank: 5 },
+	ok: { kind: "done", glyph: "ok", role: "success", rank: 6 },
+} as const satisfies Record<keyof RunCountBuckets, Pick<RunState, "kind" | "glyph" | "role"> & { rank: number }>;
 
 const ORIGIN_GLYPH: Readonly<Record<RunOrigin, RunGlyph>> = {
 	operator: "workerHuman",
@@ -237,36 +217,31 @@ function adverseWord(facts: RunFacts): string | null {
  * not fail and the record is verified. No check ran is not adverse.
  */
 function runState(facts: RunFacts): RunState {
-	const state = (kind: RunStateKind, word: string): RunState => ({
-		kind,
-		glyph: STATE_GLYPH[kind],
-		role: STATE_ROLE[kind],
-		word,
-	});
+	const state = (bucket: keyof RunCountBuckets, word: string): RunState => ({ ...RUN_MARK[bucket], bucket, word });
 	switch (facts.outcome) {
 		case "queued":
 			return state("queued", "queued");
 		case "running":
-			return waitsOnOperator(facts.approval) ? state("pending", "needs approval") : state("running", "running");
+			return waitsOnOperator(facts.approval) ? state("waiting", "needs approval") : state("running", "working");
 		case "cancelled":
 			return state("cancelled", "cancelled");
 		case "partial":
-			return state("warning", PARTIAL_WORK_LABEL);
+			return state("partial", PARTIAL_WORK_LABEL);
 		case "failed":
 		case "blocked":
 		case "guarded":
-			return state("error", facts.outcome);
+			return state("failed", facts.outcome);
 		case "succeeded": {
-			if (facts.validation === "failed" || facts.integrity === "compromised") return state("error", "failed");
+			if (facts.validation === "failed" || facts.integrity === "compromised") return state("failed", "failed");
 			const adverse = adverseWord(facts);
-			return adverse === null ? state("done", "done") : state("warning", adverse);
+			return adverse === null ? state("ok", "done") : state("unverified", adverse);
 		}
 	}
 }
 
 /** Lower sorts first: waiting on the operator, failed, warning, running, queued, cancelled, done. */
 function runSortRank(facts: RunFacts): number {
-	return SORT_RANK[runState(facts).kind];
+	return RUN_MARK[runState(facts).bucket].rank;
 }
 
 /** {@link runSortRank}, then oldest first inside a group; a run with no start time sorts last in its group. */
@@ -415,22 +390,21 @@ function textUnits(
 			return { units: [{ slot: "approval", text: withKey, role: "attention" }], tail: key };
 		return { units: [{ slot: "approval", text: approval.words(room), role: "attention" }] };
 	}
-	switch (state.kind) {
-		case "error":
+	switch (state.bucket) {
+		case "failed":
 			return { units: [{ slot: "reason", text: facts.reason ?? state.word, role: "error" }] };
 		case "cancelled":
 			return { units: facts.reason !== undefined ? [{ slot: "reason", text: facts.reason, role: "annotation" }] : [task] };
-		case "warning":
-			if (facts.outcome === "partial") {
-				return { units: [{ slot: "reason", text: facts.reason ?? state.word, role: "warning" }] };
-			}
+		case "partial":
+			return { units: [{ slot: "reason", text: facts.reason ?? state.word, role: "warning" }] };
+		case "unverified":
 			return { units: [{ slot: "trust", text: state.word, role: "warning" }, task] };
 		case "queued":
 			return { units: [facts.phase !== undefined ? phase : task] };
 		case "running":
-		case "pending":
+		case "waiting":
 			return { units: [phase, task] };
-		case "done":
+		case "ok":
 			return { units: [task] };
 	}
 }
@@ -489,7 +463,7 @@ export function runRow(facts: RunFacts, options: RunRowOptions): RunRowLayout {
 
 	const showElapsed = width >= (options.elapsedFloor ?? DEFAULT_ELAPSED_FLOOR);
 	if (showElapsed) {
-		const elapsed = state.kind === "queued" ? "" : clipText(facts.elapsed ?? "", ELAPSED_CELLS, measure);
+		const elapsed = state.bucket === "queued" ? "" : clipText(facts.elapsed ?? "", ELAPSED_CELLS, measure);
 		const blank = " ".repeat(ELAPSED_CELLS - measure(elapsed));
 		cells.push({ slot: "elapsed", lead: `${pad} ${blank}`, text: elapsed, role: "metadata" });
 	}
@@ -516,7 +490,7 @@ export function runRow(facts: RunFacts, options: RunRowOptions): RunRowLayout {
 			cells.push(...text);
 		}
 		if (broken !== null) {
-			const lead = subLineLead(options.rail ?? true, state.kind === "error");
+			const lead = subLineLead(options.rail ?? true, state.bucket === "failed");
 			const reference = facts.runId === undefined ? undefined : `/views dispatch:${facts.runId}`;
 			const rest = fitWithTail(
 				[{ slot: "reason", text: broken.rest, role: reasonRole }],
@@ -530,7 +504,7 @@ export function runRow(facts: RunFacts, options: RunRowOptions): RunRowLayout {
 	const telemetry =
 		facts.telemetry === undefined
 			? null
-			: telemetryLine(facts.telemetry, width, options.rail ?? true, state.kind === "error", measure);
+			: telemetryLine(facts.telemetry, width, options.rail ?? true, state.bucket === "failed", measure);
 	return { state, cells, continuation, telemetry };
 }
 
@@ -546,16 +520,6 @@ export interface RunCountBuckets {
 	ok: number;
 }
 
-const BUCKET_OF: Readonly<Record<RunStateKind, keyof RunCountBuckets>> = {
-	error: "failed",
-	pending: "waiting",
-	warning: "unverified",
-	running: "running",
-	queued: "queued",
-	cancelled: "cancelled",
-	done: "ok",
-};
-
 export function runCountBuckets(runs: readonly RunFacts[]): RunCountBuckets {
 	const buckets: RunCountBuckets = {
 		failed: 0,
@@ -567,7 +531,7 @@ export function runCountBuckets(runs: readonly RunFacts[]): RunCountBuckets {
 		cancelled: 0,
 		ok: 0,
 	};
-	for (const run of runs) buckets[run.outcome === "partial" ? "partial" : BUCKET_OF[runState(run).kind]] += 1;
+	for (const run of runs) buckets[runState(run).bucket] += 1;
 	return buckets;
 }
 
@@ -580,7 +544,7 @@ const BUCKET_ORDER: ReadonlyArray<{
 	shrinks: boolean;
 }> = [
 	{ key: "failed", glyph: "error", role: "error", shrinks: false },
-	{ key: "waiting", glyph: "phaseBlocked", role: "attention", shrinks: false },
+	{ key: "waiting", glyph: "warn", role: "attention", shrinks: false },
 	{ key: "partial", label: PARTIAL_WORK_SHORT_LABEL, glyph: "warn", role: "warning", shrinks: false },
 	{ key: "unverified", glyph: "warn", role: "warning", shrinks: false },
 	{ key: "running", glyph: "running", role: "activity", shrinks: true },

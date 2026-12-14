@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { match, ok, strictEqual } from "node:assert/strict";
+import { deepStrictEqual, match, ok, strictEqual } from "node:assert/strict";
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -11,9 +11,17 @@ import type { SafetyDecision } from "../../src/domains/safety/contract.js";
 import { operatorOnlyAsk } from "../../src/domains/safety/safety-judge.js";
 import { asksToLeaveSandbox } from "../../src/domains/safety/sandbox-escape.js";
 import { createWorkerSafety } from "../../src/engine/worker-tools.js";
+import { createAgentTabs } from "../../src/interactive/sidebar-agent-tabs.js";
 import { describeCallTarget } from "../../src/lib/call-target/call-target.js";
 import { TASK_RECEIPT_STATES } from "../../src/lib/mailbox/envelope.js";
-import type { PantermEvent, PantermOpenTabRequest, PantermSurface } from "../../src/lib/panterm/control-types.js";
+import type {
+	PantermEvent,
+	PantermOpenTabRequest,
+	PantermPlaceRequest,
+	PantermSurface,
+	PantermWindowSurface,
+} from "../../src/lib/panterm/control-types.js";
+import { followViewOwner, viewOwner, viewOwnerArg } from "../../src/lib/panterm/view-owner.js";
 import { mainApprovalRequestView } from "../../src/session-control/approval-request-facts.js";
 import {
 	createTerminalHost,
@@ -23,12 +31,14 @@ import {
 import { registerAllTools } from "../../src/tools/bootstrap.js";
 import { createRegistry } from "../../src/tools/registry.js";
 import { TERMINAL_OWNED_CAP } from "../../src/tools/terminal-registry.js";
+import { paneSides } from "../../src/tools/window-map.js";
 
 const tempRoots: string[] = [];
 
 interface FakePanterm {
 	readonly surfaces: Map<string, PantermSurface>;
 	readonly opened: PantermOpenTabRequest[];
+	readonly placed: PantermPlaceRequest[];
 	readonly sent: Array<{ id: string; text: string }>;
 	readonly closed: string[];
 	readonly focused: string[];
@@ -48,7 +58,7 @@ function makeWorkspace(): string {
 
 function createFakePanterm(
 	work: string,
-	options: { omitCwd?: boolean; awaitLaunch?: TerminalBinding["awaitLaunch"] } = {},
+	options: { omitCwd?: boolean; awaitLaunch?: TerminalBinding["awaitLaunch"]; places?: boolean } = {},
 ): FakePanterm {
 	let nextId = 10;
 	let onEvent: ((event: PantermEvent) => void) | null = null;
@@ -60,6 +70,7 @@ function createFakePanterm(
 	add({ id: "4", kind: "pane", tabId: "3", title: "zsh", cwd: "/home/u", pid: 101, focused: true });
 
 	const opened: PantermOpenTabRequest[] = [];
+	const placed: PantermPlaceRequest[] = [];
 	const sent: Array<{ id: string; text: string }> = [];
 	const closed: string[] = [];
 	const focused: string[] = [];
@@ -68,6 +79,7 @@ function createFakePanterm(
 	const fake: FakePanterm = {
 		surfaces,
 		opened,
+		placed,
 		sent,
 		closed,
 		focused,
@@ -105,6 +117,9 @@ function createFakePanterm(
 				});
 				return { ok: true, tabId, paneId };
 			},
+			layout: async () => ({ ok: true, panes: [] }),
+			hide: async () => ({ ok: true }),
+			show: async () => ({ ok: true }),
 			async split(request) {
 				fake.clientCalls += 1;
 				const target = surfaces.get(request.target ?? "");
@@ -163,8 +178,60 @@ function createFakePanterm(
 		binding: null as unknown as TerminalBinding,
 	};
 
+	// The window of this sprint: it pushes whole snapshots and answers place-pane. An older one knows neither verb.
+	let push = (): void => {};
+	const unknown = (verb: string) => ({ ok: false, kind: "refused", error: `unknown request ${verb}` }) as const;
+	const floating = new Set<string>();
+	const windowed = (surface: PantermSurface, order: number): PantermWindowSurface => ({
+		...surface,
+		windowId: "1",
+		order,
+		place: surface.kind === "tab" ? (surface.hidden ? "parked" : "tab") : floating.has(surface.id) ? "float" : "tile",
+		z: 0,
+		status: "idle",
+	});
+	const client: PantermClient = {
+		...fake.client,
+		async watch(onSnapshot) {
+			if (!options.places) return unknown("watch-window");
+			push = () => onSnapshot([...surfaces.values()].map(windowed));
+			push();
+			return { ok: true, unsubscribe() {} };
+		},
+		async place(request) {
+			if (!options.places) return unknown("place-pane");
+			placed.push(request);
+			const paneId = request.source === "new" ? String(nextId++) : request.source;
+			const before = surfaces.get(paneId);
+			const ownTab = !("target" in request);
+			const tabId = ownTab ? String(nextId++) : (surfaces.get(request.target)?.tabId ?? "");
+			const launch = request.launch;
+			const about = {
+				title: "",
+				cwd: launch?.cwd ?? before?.cwd ?? "",
+				focused: false,
+				...(launch?.tag ? { tag: launch.tag } : before?.tag ? { tag: before.tag } : {}),
+				...(request.where === "parked" ? { hidden: true as const } : {}),
+			};
+			if (ownTab) add({ ...about, id: tabId, kind: "tab", tabId, pid: null });
+			add({ ...about, id: paneId, kind: "pane", tabId, pid: null });
+			if (request.where === "float") floating.add(paneId);
+			push();
+			return { ok: true, tabId, paneId };
+		},
+		async show(id) {
+			for (const [key, surface] of surfaces)
+				if (surface.tabId === id) {
+					const { hidden: _hidden, ...shown } = surface;
+					surfaces.set(key, shown);
+				}
+			push();
+			return { ok: true };
+		},
+	};
+
 	const binding: TerminalBinding = {
-		client: fake.client,
+		client,
 		self: { tabId: "1", paneId: "2" },
 		pancode: ["/usr/bin/node", "/opt/pancode/dist/cli/index.js"],
 		homeEnv: {},
@@ -526,5 +593,123 @@ describe("terminal tool contract", () => {
 		strictEqual(timedOut.result.details?.session, undefined);
 		strictEqual(/It runs as /u.test(timedOut.result.output), false);
 		match(timedOut.result.output, /has not checked in after 10 s/u);
+	});
+
+	it("a command opens hidden and comes back, but a Panos is never hidden", async () => {
+		const work = makeWorkspace();
+		const fake = createFakePanterm(work, { places: true });
+		const { host, invoke } = makeHarness(fake, work);
+		const opened = await host.open({
+			kind: "command",
+			name: "tests",
+			where: "tab",
+			hidden: true,
+			command: "ls",
+			cwd: work,
+		});
+		ok(opened.ok, JSON.stringify(opened));
+		strictEqual(fake.placed[0]?.where, "parked");
+		strictEqual(fake.placed[0]?.focus, false);
+		const listed = await host.snapshot();
+		ok(listed.ok);
+		const tab = listed.snapshot.find("tests");
+		strictEqual(tab?.hidden, true);
+		ok(tab && (await host.show(tab)).ok);
+		strictEqual(host.current()?.find("tests")?.hidden ?? false, false);
+
+		const refused = { kind: "panos", name: "child", where: "tab", cwd: work } as const;
+		strictEqual((await host.open({ ...refused, hidden: true })).ok, false);
+		ok((await host.open(refused)).ok);
+		const hide = await invoke({ action: "hide", name: "child" });
+		ok(hide.kind === "ok" && hide.result.kind === "error");
+		match(hide.result.message, /may need input/u);
+	});
+
+	it("an older window still opens tabs, and says it has no floats instead of opening one", async () => {
+		const work = makeWorkspace();
+		const fake = createFakePanterm(work);
+		const { host } = makeHarness(fake, work);
+		const board = await host.open({ kind: "dashboard", name: "tasks", where: "float", cwd: work });
+		ok(!board.ok);
+		match(board.error, /does not support floating panes/u);
+		strictEqual(fake.opened.length, 0);
+		ok((await host.open({ kind: "worker-view", name: "w", where: "tab", run: "r1", cwd: work })).ok);
+		strictEqual(fake.opened.length, 1);
+	});
+
+	it("opening the task board again reuses its float", async () => {
+		const work = makeWorkspace();
+		const fake = createFakePanterm(work, { places: true });
+		const { host } = makeHarness(fake, work);
+		const plan = { kind: "dashboard", name: "tasks", where: "float", cwd: work } as const;
+		const [first, second] = [await host.open(plan), await host.open({ ...plan, name: "tasks-2" })];
+		ok(first.ok && second.ok, JSON.stringify([first, second]));
+		strictEqual(second.entry.paneId, first.entry.paneId);
+		strictEqual(fake.placed.length, 1);
+		strictEqual(first.entry.tabId, "1");
+	});
+
+	it("two workers with one task each go to their own tab", async () => {
+		const work = makeWorkspace();
+		const fake = createFakePanterm(work, { places: true });
+		const { host } = makeHarness(fake, work);
+		const { TERM_PROGRAM, PANTERM_CONTROL } = process.env;
+		Object.assign(process.env, { TERM_PROGRAM: "panterm", PANTERM_CONTROL: path.join(work, "control.sock") });
+		try {
+			const tabs = createAgentTabs(host, {
+				defaultCwd: () => work,
+				sessionId: () => "S1",
+				rows: () => [],
+				onMapChange() {},
+				board: { setWindowTabs() {} },
+				warn() {},
+			});
+			const agent = (run: string) => ({ address: `worker:${run}`, name: "check the tests", ended: false });
+			ok(tabs);
+			strictEqual(await tabs.open(agent("r1")), null);
+			strictEqual(await tabs.open(agent("r2")), null);
+			strictEqual(await tabs.open(agent("r1")), null);
+			strictEqual(fake.placed.length, 2);
+			strictEqual(new Set(fake.focused).size, 2);
+			strictEqual(fake.focused.at(-1), fake.focused[0]);
+		} finally {
+			for (const [name, value] of Object.entries({ TERM_PROGRAM, PANTERM_CONTROL }))
+				if (value === undefined) delete process.env[name];
+				else process.env[name] = value;
+		}
+	});
+
+	it("only touching panes of the tab count as neighbours", () => {
+		const rect = (paneId: string, x: number, y: number, width: number, height: number) => ({
+			paneId,
+			x,
+			y,
+			width,
+			height,
+		});
+		const layout = [rect("me", 500, 0, 500, 500), rect("l", 0, 0, 498, 1000), rect("b", 500, 502, 500, 498)];
+		const sides = paneSides("me", new Set(["me", "l", "b"]), [...layout, rect("other", 0, 0, 1000, 1000)]);
+		deepStrictEqual(
+			[...sides],
+			[
+				["l", "left"],
+				["b", "below"],
+			],
+		);
+	});
+
+	it("a view ends when the Panos that opened it is gone", async () => {
+		const owner = viewOwner([viewOwnerArg("S1")]);
+		ok(owner?.id === "S1" && owner.pid === process.pid);
+		strictEqual(viewOwner(["--view-owner=12:x:../../etc"]), undefined);
+		// No process has this pid, as after a crash of the opener.
+		await new Promise<void>((finish) => {
+			const held = setTimeout(() => {}, 5000);
+			const stop = followViewOwner({ ...owner, pid: 2 ** 22 + 1 }, () => {
+				clearTimeout(held);
+				stop();
+				finish();
+			});
+		});
 	});
 });

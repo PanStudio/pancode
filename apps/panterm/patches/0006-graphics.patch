@@ -1,0 +1,2112 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: akougkas <akougkas@users.noreply.github.com>
+Date: Mon, 14 Dec 2026 07:20:38 -0600
+Subject: [PATCH] panterm: select GPU backends and composite clipped pane
+ layers
+
+
+diff --git a/sugarloaf/src/context/mod.rs b/sugarloaf/src/context/mod.rs
+index 408f03de1edf497777b893213e6663c92f6c547b..69af9b9154dc6a5295d5be81b42a570d039a50f8 100644
+--- a/sugarloaf/src/context/mod.rs
++++ b/sugarloaf/src/context/mod.rs
+@@ -4,6 +4,8 @@ pub mod metal;
+ #[cfg(target_os = "linux")]
+ pub mod vulkan;
+ #[cfg(feature = "wgpu")]
++mod panterm_backend;
++#[cfg(feature = "wgpu")]
+ pub mod webgpu;
+
+ use crate::sugarloaf::{SugarloafBackend, SugarloafWindow};
+diff --git a/sugarloaf/src/context/panterm_backend.rs b/sugarloaf/src/context/panterm_backend.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..5e7e652bf1fd5c34082b7df597400abb2d0940b0
+--- /dev/null
++++ b/sugarloaf/src/context/panterm_backend.rs
+@@ -0,0 +1,103 @@
++//! Windows DX12-first wgpu backend selection with fallback to `Backends::all()`.
++//!
++//! `wgpu::Instance::new(Backends::all())` initializes Vulkan, DX12, and GLES
++//! sequentially (`wgpu_core::instance::Instance::new`), loading `vulkan-1.dll`,
++//! scanning Vulkan ICD manifests, and probing WGL/EGL before selecting an
++//! adapter (~140 ms startup cost measured on Windows 11 / Radeon 8060S).
++//!
++//! Requesting `Backends::DX12` alone avoids loading Vulkan/GLES drivers on the
++//! fast path while still honoring `WGPU_BACKEND` when explicitly set and
++//! falling back to `Backends::all()` if no DX12 adapter or device is available.
++
++use crate::sugarloaf::SugarloafWindow;
++
++#[cfg(target_os = "windows")]
++pub(crate) fn request_device(
++    adapter: &wgpu::Adapter,
++) -> Result<(wgpu::Device, wgpu::Queue), wgpu::RequestDeviceError> {
++    if let Ok(result) =
++        futures::executor::block_on(adapter.request_device(&wgpu::DeviceDescriptor::default()))
++    {
++        Ok((result.0, result.1))
++    } else {
++        futures::executor::block_on(adapter.request_device(&wgpu::DeviceDescriptor {
++            memory_hints: wgpu::MemoryHints::Performance,
++            label: None,
++            required_features: wgpu::Features::empty(),
++            required_limits: wgpu::Limits::downlevel_webgl2_defaults(),
++            ..Default::default()
++        }))
++        .map(|result| (result.0, result.1))
++    }
++}
++
++/// On Windows, try DX12 alone before probing `Backends::all()`.
++/// Returns `None` when `WGPU_BACKEND` is set (caller honors env var), when an
++/// alpha-capable surface is requested (`opacity < 1.0`, since DX12 HWND
++/// swapchains expose only `Opaque`), or when DX12 yields no usable device.
++#[cfg(target_os = "windows")]
++pub(crate) fn try_dx12_first<'a>(
++    window: SugarloafWindow,
++    default_backends: wgpu::Backends,
++    prefer_alpha_capable_adapter: bool,
++) -> Option<(wgpu::Surface<'a>, wgpu::Adapter, wgpu::Device, wgpu::Queue)> {
++    if wgpu::Backends::from_env().is_some()
++        || prefer_alpha_capable_adapter
++        || !default_backends.contains(wgpu::Backends::DX12)
++    {
++        return None;
++    }
++
++    let mut desc = wgpu::InstanceDescriptor::new_without_display_handle();
++    desc.backends = wgpu::Backends::DX12;
++    let instance = wgpu::Instance::new(desc);
++
++    let surface = match instance.create_surface(window) {
++        Ok(surface) => surface,
++        Err(err) => {
++            tracing::warn!(
++                "DX12 surface creation failed ({err}); falling back to {default_backends:?}"
++            );
++            return None;
++        }
++    };
++
++    let adapter = match futures::executor::block_on(instance.request_adapter(
++        &wgpu::RequestAdapterOptions {
++            power_preference: wgpu::PowerPreference::HighPerformance,
++            compatible_surface: Some(&surface),
++            force_fallback_adapter: false,
++            apply_limit_buckets: false,
++        },
++    )) {
++        Ok(adapter) => adapter,
++        Err(err) => {
++            tracing::warn!(
++                "no DX12 adapter available ({err}); falling back to {default_backends:?}"
++            );
++            return None;
++        }
++    };
++
++    match request_device(&adapter) {
++        Ok((device, queue)) => {
++            tracing::info!("selected DX12-first adapter: {:?}", adapter.get_info());
++            Some((surface, adapter, device, queue))
++        }
++        Err(err) => {
++            tracing::warn!(
++                "DX12 device creation failed ({err}); falling back to {default_backends:?}"
++            );
++            None
++        }
++    }
++}
++
++#[cfg(not(target_os = "windows"))]
++pub(crate) fn try_dx12_first<'a>(
++    _window: SugarloafWindow,
++    _default_backends: wgpu::Backends,
++    _prefer_alpha_capable_adapter: bool,
++) -> Option<(wgpu::Surface<'a>, wgpu::Adapter, wgpu::Device, wgpu::Queue)> {
++    None
++}
+diff --git a/sugarloaf/src/context/vulkan.rs b/sugarloaf/src/context/vulkan.rs
+index 6b3be34631ace419de464573970a1ca27747c979..35f2deecd841f13ca13dcdd69b30705031f9dbfa 100644
+--- a/sugarloaf/src/context/vulkan.rs
++++ b/sugarloaf/src/context/vulkan.rs
+@@ -1047,19 +1047,20 @@ impl Drop for VulkanContext {
+ // Pipeline cache (load on `new`, save on `Drop`)
+ // =======================================================================
+
+-/// Path to the on-disk pipeline cache. Returns `None` if neither
+-/// `XDG_CACHE_HOME` nor `HOME` is set.
++static VULKAN_CACHE_DIR: std::sync::OnceLock<std::path::PathBuf> =
++    std::sync::OnceLock::new();
++
++/// Direct the Vulkan pipeline cache into PanTerm's `--config-dir` so nothing is
++/// written under `~/.cache/rio` or `$XDG_CACHE_HOME/rio`.
++pub fn set_pipeline_cache_dir(dir: std::path::PathBuf) {
++    let _ = VULKAN_CACHE_DIR.set(dir);
++}
++
++/// Path to the on-disk pipeline cache inside PanTerm's `--config-dir`.
+ fn pipeline_cache_path() -> Option<std::path::PathBuf> {
+-    let dir = if let Some(xdg) = std::env::var_os("XDG_CACHE_HOME") {
+-        std::path::PathBuf::from(xdg)
+-    } else if let Some(home) = std::env::var_os("HOME") {
+-        let mut p = std::path::PathBuf::from(home);
+-        p.push(".cache");
+-        p
+-    } else {
+-        return None;
+-    };
+-    Some(dir.join("rio").join("sugarloaf-vulkan.cache"))
++    VULKAN_CACHE_DIR
++        .get()
++        .map(|dir| dir.join("sugarloaf-vulkan.cache"))
+ }
+
+ fn create_pipeline_cache(device: &Device) -> vk::PipelineCache {
+diff --git a/sugarloaf/src/context/webgpu.rs b/sugarloaf/src/context/webgpu.rs
+index 1e37f447bc073972da317982da18708abdb4e1b3..2e6a6ca8d2d8ade2dab7107a1ac984237ef38cfb 100644
+--- a/sugarloaf/src/context/webgpu.rs
++++ b/sugarloaf/src/context/webgpu.rs
+@@ -25,6 +25,24 @@ impl<'a> WgpuContext<'a> {
+         let size = sugarloaf_window.size;
+         let scale = sugarloaf_window.scale;
+
++        if let Some((surface, adapter, device, queue)) =
++            crate::context::panterm_backend::try_dx12_first(
++                sugarloaf_window,
++                wgpu_backend,
++                renderer_config.prefer_alpha_capable_adapter,
++            )
++        {
++            return Self::from_parts(
++                size,
++                scale,
++                renderer_config,
++                surface,
++                adapter,
++                device,
++                queue,
++            );
++        }
++
+         // The backend can be configured using the `WGPU_BACKEND`
+         // environment variable. If the variable is not set, the primary backend
+         // will be used. The following values are allowed:
+@@ -170,6 +188,18 @@ impl<'a> WgpuContext<'a> {
+             }
+         };
+
++        Self::from_parts(size, scale, renderer_config, surface, adapter, device, queue)
++    }
++
++    fn from_parts(
++        size: SugarloafWindowSize,
++        scale: f32,
++        renderer_config: SugarloafRenderer,
++        surface: wgpu::Surface<'a>,
++        adapter: wgpu::Adapter,
++        device: wgpu::Device,
++        queue: wgpu::Queue,
++    ) -> WgpuContext<'a> {
+         let adapter_info = adapter.get_info();
+         tracing::info!("Selected adapter: {:?}", adapter_info);
+
+diff --git a/sugarloaf/src/grid/cpu.rs b/sugarloaf/src/grid/cpu.rs
+index 4e53f99b16ace0fd08db7c2887a55fe1fe626fcb..5a7c23d5a9c1bb24f59997b6883083bea3047864 100644
+--- a/sugarloaf/src/grid/cpu.rs
++++ b/sugarloaf/src/grid/cpu.rs
+@@ -372,6 +372,7 @@ impl CpuGridRenderer {
+         buf_w: u32,
+         buf_h: u32,
+         uniforms: &GridUniforms,
++        [left, top, right, bottom]: [i32; 4],
+     ) {
+         let cell_w = uniforms.cell_size[0];
+         let cell_h = uniforms.cell_size[1];
+@@ -411,7 +412,16 @@ impl CpuGridRenderer {
+                 let y0 = (pad_top + (row as f32) * cell_h).round() as i32;
+                 let x1 = (pad_left + ((col + 1) as f32) * cell_w).round() as i32;
+                 let y1 = (pad_top + ((row + 1) as f32) * cell_h).round() as i32;
+-                fill_rect(buf, buf_w_i, buf_h_i, x0, y0, x1, y1, rgba);
++                fill_rect(
++                    buf,
++                    buf_w_i,
++                    buf_h_i,
++                    x0.max(left),
++                    y0.max(top),
++                    x1.min(right),
++                    y1.min(bottom),
++                    rgba,
++                );
+             }
+         }
+     }
+@@ -425,6 +435,7 @@ impl CpuGridRenderer {
+         buf_w: u32,
+         buf_h: u32,
+         uniforms: &GridUniforms,
++        [left, top, right, bottom]: [i32; 4],
+     ) {
+         let cell_w = uniforms.cell_size[0];
+         let cell_h = uniforms.cell_size[1];
+@@ -473,8 +484,17 @@ impl CpuGridRenderer {
+                     color = cursor_fg;
+                 }
+
+-                let ax = glyph.glyph_pos[0] as usize;
+-                let ay = glyph.glyph_pos[1] as usize;
++                let dx = (left - glyph_x).max(0);
++                let dy = (top - glyph_y).max(0);
++                let gw = gw.min(right - glyph_x) - dx;
++                let gh = gh.min(bottom - glyph_y) - dy;
++                if gw <= 0 || gh <= 0 {
++                    continue;
++                }
++                let ax = glyph.glyph_pos[0] as usize + dx as usize;
++                let ay = glyph.glyph_pos[1] as usize + dy as usize;
++                let glyph_x = glyph_x + dx;
++                let glyph_y = glyph_y + dy;
+
+                 if glyph.atlas == CellText::ATLAS_COLOR {
+                     blit_color(
+diff --git a/sugarloaf/src/grid/mod.rs b/sugarloaf/src/grid/mod.rs
+index bdf28ac822e13d0d6a8d5dfe91d5c5ff7cfec47e..46fed93a226d52439f8ae2f81c7a436c235f5cc7 100644
+--- a/sugarloaf/src/grid/mod.rs
++++ b/sugarloaf/src/grid/mod.rs
+@@ -34,6 +34,33 @@ use crate::context::{Context, ContextType};
+ pub use atlas::{AtlasSlot, GlyphKey, RasterizedGlyph};
+ pub use cell::{CellBg, CellText, GridUniforms};
+
++/// One ordered surface. A backdrop clears and clips its own physical pixel
++/// rectangle before any of the surface's images or cells are composited.
++pub struct GridFrame<'a> {
++    pub grid: &'a mut GridRenderer,
++    pub uniforms: GridUniforms,
++    pub route_id: usize,
++    pub backdrop: Option<GridBackdrop>,
++}
++
++#[derive(Clone, Copy)]
++pub struct GridBackdrop {
++    pub bounds: [u32; 4],
++    pub color: [f32; 4],
++}
++
++impl GridBackdrop {
++    pub(crate) fn clipped(self, width: u32, height: u32) -> [u32; 4] {
++        let [x, y, w, h] = self.bounds;
++        [
++            x,
++            y,
++            w.min(width.saturating_sub(x)),
++            h.min(height.saturating_sub(y)),
++        ]
++    }
++}
++
+ /// Backend-dispatching grid renderer. One of these lives per terminal
+ /// panel; it owns the per-panel cell buffers and submits grid draw
+ /// calls to the sugarloaf context's encoder / render pass.
+@@ -270,9 +297,10 @@ impl GridRenderer {
+         buf_w: u32,
+         buf_h: u32,
+         uniforms: &GridUniforms,
++        clip: [i32; 4],
+     ) {
+         if let GridRenderer::Cpu(r) = self {
+-            r.render_bg(buf, buf_w, buf_h, uniforms);
++            r.render_bg(buf, buf_w, buf_h, uniforms, clip);
+         }
+     }
+
+@@ -283,9 +311,10 @@ impl GridRenderer {
+         buf_w: u32,
+         buf_h: u32,
+         uniforms: &GridUniforms,
++        clip: [i32; 4],
+     ) {
+         if let GridRenderer::Cpu(r) = self {
+-            r.render_text(buf, buf_w, buf_h, uniforms);
++            r.render_text(buf, buf_w, buf_h, uniforms, clip);
+         }
+     }
+
+diff --git a/sugarloaf/src/grid/vulkan.rs b/sugarloaf/src/grid/vulkan.rs
+index 23b74937ab0a40df2a23092e1783a80d7d7a641d..bc430d2ac09b90d714c12d907f6712db1c9cfc76 100644
+--- a/sugarloaf/src/grid/vulkan.rs
++++ b/sugarloaf/src/grid/vulkan.rs
+@@ -598,6 +598,125 @@ fn update_page_descriptor_set(
+     unsafe { device.update_descriptor_sets(&[write], &[]) };
+ }
+
++/// What every grid on one device draws with: the descriptor set
++/// layouts, the two pipelines and the sampler depend only on the
++/// device and its swapchain format, so one set serves all panes
++/// instead of each pane compiling and holding its own. Built by the
++/// first grid, destroyed with the last.
++struct GridPipelines {
++    shared: Arc<VkShared>,
++    bg_descriptor_set_layout: vk::DescriptorSetLayout,
++    bg_pipeline_layout: vk::PipelineLayout,
++    bg_pipeline: vk::Pipeline,
++    text_uniform_descriptor_set_layout: vk::DescriptorSetLayout,
++    /// Layout for one atlas page's descriptor set (a single combined
++    /// image+sampler at binding 0). Shared across all pages of both
++    /// atlases — pages have identical descriptor shape.
++    text_atlas_descriptor_set_layout: vk::DescriptorSetLayout,
++    text_pipeline_layout: vk::PipelineLayout,
++    text_pipeline: vk::Pipeline,
++    sampler: vk::Sampler,
++}
++
++static GRID_PIPELINES: std::sync::Mutex<Vec<std::sync::Weak<GridPipelines>>> =
++    std::sync::Mutex::new(Vec::new());
++
++impl GridPipelines {
++    fn for_device(ctx: &VulkanContext) -> Arc<Self> {
++        let mut live = GRID_PIPELINES
++            .lock()
++            .unwrap_or_else(std::sync::PoisonError::into_inner);
++        live.retain(|entry| entry.strong_count() > 0);
++        if let Some(found) = live
++            .iter()
++            .filter_map(std::sync::Weak::upgrade)
++            .find(|entry| Arc::ptr_eq(&entry.shared, ctx.shared()))
++        {
++            return found;
++        }
++
++        let shared = ctx.shared().clone();
++        let device = &shared.raw;
++        let pipeline_cache = ctx.pipeline_cache();
++
++        let bg_descriptor_set_layout = create_bg_descriptor_set_layout(device);
++        let bg_pipeline_layout =
++            create_pipeline_layout(device, &[bg_descriptor_set_layout], &[]);
++        let bg_pipeline = create_bg_pipeline(
++            device,
++            pipeline_cache,
++            bg_pipeline_layout,
++            ctx.swapchain_format(),
++        );
++
++        let sampler = create_sampler(device);
++        let text_uniform_descriptor_set_layout =
++            create_text_uniform_descriptor_set_layout(device);
++        let text_atlas_descriptor_set_layout =
++            create_text_atlas_descriptor_set_layout(device);
++        // Push constant `is_color: u32` switches sampling mode per
++        // draw — see `grid_text.frag.glsl`. Fragment stage only;
++        // 4 bytes at offset 0.
++        let text_push_constants = [vk::PushConstantRange::default()
++            .stage_flags(vk::ShaderStageFlags::FRAGMENT)
++            .offset(0)
++            .size(4)];
++        let text_pipeline_layout = create_pipeline_layout(
++            device,
++            &[
++                text_uniform_descriptor_set_layout,
++                text_atlas_descriptor_set_layout,
++            ],
++            &text_push_constants,
++        );
++        let text_pipeline = create_text_pipeline(
++            device,
++            pipeline_cache,
++            text_pipeline_layout,
++            ctx.swapchain_format(),
++        );
++
++        let built = Arc::new(Self {
++            shared: shared.clone(),
++            bg_descriptor_set_layout,
++            bg_pipeline_layout,
++            bg_pipeline,
++            text_uniform_descriptor_set_layout,
++            text_atlas_descriptor_set_layout,
++            text_pipeline_layout,
++            text_pipeline,
++            sampler,
++        });
++        live.push(Arc::downgrade(&built));
++        built
++    }
++}
++
++impl Drop for GridPipelines {
++    fn drop(&mut self) {
++        // The last grid's own `Drop` idled the queue just before this.
++        unsafe {
++            self.shared.destroy_pipeline(self.text_pipeline, None);
++            self.shared
++                .destroy_pipeline_layout(self.text_pipeline_layout, None);
++            self.shared.destroy_descriptor_set_layout(
++                self.text_atlas_descriptor_set_layout,
++                None,
++            );
++            self.shared.destroy_descriptor_set_layout(
++                self.text_uniform_descriptor_set_layout,
++                None,
++            );
++            self.shared.destroy_sampler(self.sampler, None);
++            self.shared.destroy_pipeline(self.bg_pipeline, None);
++            self.shared
++                .destroy_pipeline_layout(self.bg_pipeline_layout, None);
++            self.shared
++                .destroy_descriptor_set_layout(self.bg_descriptor_set_layout, None);
++        }
++    }
++}
++
+ pub struct VulkanGridRenderer {
+     /// Shared device handle. Cloned from `VulkanContext` at
+     /// construction so this renderer's `Drop` can call `destroy_*` on
+@@ -619,11 +738,12 @@ pub struct VulkanGridRenderer {
+
+     uniform_buffers: [VulkanBuffer; FRAMES_IN_FLIGHT],
+
++    /// Layouts, pipelines and the sampler, shared by every grid on
++    /// this device.
++    pipelines: Arc<GridPipelines>,
++
+     bg_descriptor_pool: vk::DescriptorPool,
+-    bg_descriptor_set_layout: vk::DescriptorSetLayout,
+     bg_descriptor_sets: [vk::DescriptorSet; FRAMES_IN_FLIGHT],
+-    bg_pipeline_layout: vk::PipelineLayout,
+-    bg_pipeline: vk::Pipeline,
+
+     fg_rows: Vec<Vec<CellText>>,
+     fg_staging: Vec<CellText>,
+@@ -637,18 +757,10 @@ pub struct VulkanGridRenderer {
+     /// by `render_text` to emit one draw per bucket.
+     fg_buckets: [Vec<TextBucket>; FRAMES_IN_FLIGHT],
+
+-    text_uniform_descriptor_set_layout: vk::DescriptorSetLayout,
+-    /// Layout for one atlas page's descriptor set (a single combined
+-    /// image+sampler at binding 0). Shared across all pages of both
+-    /// atlases — pages have identical descriptor shape.
+-    text_atlas_descriptor_set_layout: vk::DescriptorSetLayout,
+     /// Pool sized for `FRAMES_IN_FLIGHT` uniform sets plus
+     /// `MAX_PAGES × 2` atlas page sets (grayscale + color atlases).
+     text_descriptor_pool: vk::DescriptorPool,
+     text_uniform_descriptor_sets: [vk::DescriptorSet; FRAMES_IN_FLIGHT],
+-    text_pipeline_layout: vk::PipelineLayout,
+-    text_pipeline: vk::Pipeline,
+-    sampler: vk::Sampler,
+
+     pub atlas_grayscale: VulkanGlyphAtlas,
+     pub atlas_color: VulkanGlyphAtlas,
+@@ -669,12 +781,12 @@ impl VulkanGridRenderer {
+             )
+         });
+
+-        let bg_descriptor_set_layout = create_bg_descriptor_set_layout(device);
++        let pipelines = GridPipelines::for_device(ctx);
+         let bg_descriptor_pool = create_bg_descriptor_pool(device);
+         let bg_descriptor_sets = allocate_descriptor_sets(
+             device,
+             bg_descriptor_pool,
+-            bg_descriptor_set_layout,
++            pipelines.bg_descriptor_set_layout,
+         );
+         for slot in 0..FRAMES_IN_FLIGHT {
+             update_bg_descriptor_set(
+@@ -684,30 +796,16 @@ impl VulkanGridRenderer {
+                 &bg_buffers[slot],
+             );
+         }
+-        let bg_pipeline_layout =
+-            create_pipeline_layout(device, &[bg_descriptor_set_layout], &[]);
+-        let pipeline_cache = ctx.pipeline_cache();
+-        let bg_pipeline = create_bg_pipeline(
+-            device,
+-            pipeline_cache,
+-            bg_pipeline_layout,
+-            ctx.swapchain_format(),
+-        );
+
+-        // Text pipeline plumbing — built BEFORE the atlases so each
++        // Text descriptor pool — built BEFORE the atlases so each
+         // atlas can allocate its initial page's descriptor set from
+         // the pool we hand it.
+-        let sampler = create_sampler(device);
+-        let text_uniform_descriptor_set_layout =
+-            create_text_uniform_descriptor_set_layout(device);
+-        let text_atlas_descriptor_set_layout =
+-            create_text_atlas_descriptor_set_layout(device);
+         let text_descriptor_pool = create_text_descriptor_pool(device);
+
+         let text_uniform_descriptor_sets = allocate_descriptor_sets(
+             device,
+             text_descriptor_pool,
+-            text_uniform_descriptor_set_layout,
++            pipelines.text_uniform_descriptor_set_layout,
+         );
+         for slot in 0..FRAMES_IN_FLIGHT {
+             update_text_uniform_descriptor_set(
+@@ -720,36 +818,14 @@ impl VulkanGridRenderer {
+         let atlas_grayscale = VulkanGlyphAtlas::new_grayscale(
+             ctx,
+             text_descriptor_pool,
+-            text_atlas_descriptor_set_layout,
+-            sampler,
++            pipelines.text_atlas_descriptor_set_layout,
++            pipelines.sampler,
+         );
+         let atlas_color = VulkanGlyphAtlas::new_color(
+             ctx,
+             text_descriptor_pool,
+-            text_atlas_descriptor_set_layout,
+-            sampler,
+-        );
+-
+-        // Push constant `is_color: u32` switches sampling mode per
+-        // draw — see `grid_text.frag.glsl`. Fragment stage only;
+-        // 4 bytes at offset 0.
+-        let text_push_constants = [vk::PushConstantRange::default()
+-            .stage_flags(vk::ShaderStageFlags::FRAGMENT)
+-            .offset(0)
+-            .size(4)];
+-        let text_pipeline_layout = create_pipeline_layout(
+-            device,
+-            &[
+-                text_uniform_descriptor_set_layout,
+-                text_atlas_descriptor_set_layout,
+-            ],
+-            &text_push_constants,
+-        );
+-        let text_pipeline = create_text_pipeline(
+-            device,
+-            pipeline_cache,
+-            text_pipeline_layout,
+-            ctx.swapchain_format(),
++            pipelines.text_atlas_descriptor_set_layout,
++            pipelines.sampler,
+         );
+
+         let bg_len = (cols as usize) * (rows as usize);
+@@ -761,11 +837,9 @@ impl VulkanGridRenderer {
+             bg_dirty: [true; FRAMES_IN_FLIGHT],
+             bg_cpu: vec![CellBg::TRANSPARENT; bg_len],
+             uniform_buffers,
++            pipelines,
+             bg_descriptor_pool,
+-            bg_descriptor_set_layout,
+             bg_descriptor_sets,
+-            bg_pipeline_layout,
+-            bg_pipeline,
+             fg_rows: init_fg_rows(rows),
+             fg_staging: Vec::new(),
+             fg_buffers: std::array::from_fn(|_| None),
+@@ -773,13 +847,8 @@ impl VulkanGridRenderer {
+             fg_live_count: [0; FRAMES_IN_FLIGHT],
+             fg_dirty: [true; FRAMES_IN_FLIGHT],
+             fg_buckets: std::array::from_fn(|_| Vec::new()),
+-            text_uniform_descriptor_set_layout,
+-            text_atlas_descriptor_set_layout,
+             text_descriptor_pool,
+             text_uniform_descriptor_sets,
+-            text_pipeline_layout,
+-            text_pipeline,
+-            sampler,
+             atlas_grayscale,
+             atlas_color,
+             needs_full_rebuild: true,
+@@ -1009,12 +1078,12 @@ impl VulkanGridRenderer {
+             self.shared.cmd_bind_pipeline(
+                 cmd,
+                 vk::PipelineBindPoint::GRAPHICS,
+-                self.bg_pipeline,
++                self.pipelines.bg_pipeline,
+             );
+             self.shared.cmd_bind_descriptor_sets(
+                 cmd,
+                 vk::PipelineBindPoint::GRAPHICS,
+-                self.bg_pipeline_layout,
++                self.pipelines.bg_pipeline_layout,
+                 0,
+                 &[self.bg_descriptor_sets[slot]],
+                 &[],
+@@ -1097,13 +1166,13 @@ impl VulkanGridRenderer {
+             self.shared.cmd_bind_pipeline(
+                 cmd,
+                 vk::PipelineBindPoint::GRAPHICS,
+-                self.text_pipeline,
++                self.pipelines.text_pipeline,
+             );
+             // Uniform set at slot 0 stays the same across every bucket.
+             self.shared.cmd_bind_descriptor_sets(
+                 cmd,
+                 vk::PipelineBindPoint::GRAPHICS,
+-                self.text_pipeline_layout,
++                self.pipelines.text_pipeline_layout,
+                 0,
+                 &[self.text_uniform_descriptor_sets[slot]],
+                 &[],
+@@ -1124,7 +1193,7 @@ impl VulkanGridRenderer {
+                 self.shared.cmd_bind_descriptor_sets(
+                     cmd,
+                     vk::PipelineBindPoint::GRAPHICS,
+-                    self.text_pipeline_layout,
++                    self.pipelines.text_pipeline_layout,
+                     1,
+                     &[set],
+                     &[],
+@@ -1136,7 +1205,7 @@ impl VulkanGridRenderer {
+                 };
+                 self.shared.cmd_push_constants(
+                     cmd,
+-                    self.text_pipeline_layout,
++                    self.pipelines.text_pipeline_layout,
+                     vk::ShaderStageFlags::FRAGMENT,
+                     0,
+                     &is_color.to_ne_bytes(),
+@@ -1251,29 +1320,12 @@ impl Drop for VulkanGridRenderer {
+             // underlying device alive across this whole Drop —
+             // `vkDestroyDevice` runs only after every clone is gone.
+             let _ = self.shared.device_wait_idle();
+-            self.shared.destroy_pipeline(self.text_pipeline, None);
+-            self.shared
+-                .destroy_pipeline_layout(self.text_pipeline_layout, None);
+             self.shared
+                 .destroy_descriptor_pool(self.text_descriptor_pool, None);
+-            self.shared.destroy_descriptor_set_layout(
+-                self.text_atlas_descriptor_set_layout,
+-                None,
+-            );
+-            self.shared.destroy_descriptor_set_layout(
+-                self.text_uniform_descriptor_set_layout,
+-                None,
+-            );
+-            self.shared.destroy_sampler(self.sampler, None);
+-
+-            self.shared.destroy_pipeline(self.bg_pipeline, None);
+-            self.shared
+-                .destroy_pipeline_layout(self.bg_pipeline_layout, None);
+             self.shared
+                 .destroy_descriptor_pool(self.bg_descriptor_pool, None);
+-            self.shared
+-                .destroy_descriptor_set_layout(self.bg_descriptor_set_layout, None);
+-            // Buffers + atlas images drop themselves.
++            // Buffers + atlas images drop themselves, and the shared
++            // pipelines go with the last grid.
+         }
+     }
+ }
+diff --git a/sugarloaf/src/grid/webgpu.rs b/sugarloaf/src/grid/webgpu.rs
+index 91a3c13544e2563e6d4af9b2bf1488608ac8e7b5..96aaf30124707131bc1ab94a5ca4966671c7c725 100644
+--- a/sugarloaf/src/grid/webgpu.rs
++++ b/sugarloaf/src/grid/webgpu.rs
+@@ -18,7 +18,7 @@ use crate::renderer::image_cache::atlas::AtlasAllocator;
+
+ const FRAMES_IN_FLIGHT: usize = 3;
+ const CURSOR_ROW_SLOTS: usize = 2;
+-const ATLAS_SIZE: u32 = 2048;
++const ATLAS_MAX_SIZE: u16 = 2048;
+
+ pub struct WgpuGlyphAtlas {
+     texture: wgpu::Texture,
+@@ -27,6 +27,7 @@ pub struct WgpuGlyphAtlas {
+     slots: FxHashMap<GlyphKey, AtlasSlot>,
+     queue: wgpu::Queue,
+     bytes_per_pixel: u32,
++    label: &'static str,
+ }
+
+ impl WgpuGlyphAtlas {
+@@ -36,6 +37,7 @@ impl WgpuGlyphAtlas {
+             queue,
+             wgpu::TextureFormat::R8Unorm,
+             1,
++            256,
+             "grid.atlas_grayscale",
+         )
+     }
+@@ -46,6 +48,7 @@ impl WgpuGlyphAtlas {
+             queue,
+             wgpu::TextureFormat::Rgba8Unorm,
+             4,
++            64,
+             "grid.atlas_color",
+         )
+     }
+@@ -55,31 +58,65 @@ impl WgpuGlyphAtlas {
+         queue: wgpu::Queue,
+         format: wgpu::TextureFormat,
+         bytes_per_pixel: u32,
++        side: u16,
+         label: &'static str,
+     ) -> Self {
+-        let texture = device.create_texture(&wgpu::TextureDescriptor {
++        let texture = Self::texture(device, format, side, label);
++        Self {
++            view: texture.create_view(&Default::default()),
++            texture,
++            allocator: AtlasAllocator::new(side, side),
++            slots: FxHashMap::default(),
++            queue,
++            bytes_per_pixel,
++            label,
++        }
++    }
++
++    fn texture(
++        device: &wgpu::Device,
++        format: wgpu::TextureFormat,
++        side: u16,
++        label: &'static str,
++    ) -> wgpu::Texture {
++        device.create_texture(&wgpu::TextureDescriptor {
+             label: Some(label),
+             size: wgpu::Extent3d {
+-                width: ATLAS_SIZE,
+-                height: ATLAS_SIZE,
++                width: side.into(),
++                height: side.into(),
+                 depth_or_array_layers: 1,
+             },
+             mip_level_count: 1,
+             sample_count: 1,
+             dimension: wgpu::TextureDimension::D2,
+             format,
+-            usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
++            usage: wgpu::TextureUsages::TEXTURE_BINDING
++                | wgpu::TextureUsages::COPY_DST
++                | wgpu::TextureUsages::COPY_SRC,
+             view_formats: &[],
+-        });
+-        let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+-        Self {
+-            texture,
+-            view,
+-            allocator: AtlasAllocator::new(ATLAS_SIZE as u16, ATLAS_SIZE as u16),
+-            slots: FxHashMap::default(),
+-            queue,
+-            bytes_per_pixel,
++        })
++    }
++
++    fn grow(&mut self, device: &wgpu::Device) -> bool {
++        let (side, _) = self.allocator.dimensions();
++        if side >= ATLAS_MAX_SIZE {
++            return false;
+         }
++        let side = side * 2;
++        let next = Self::texture(device, self.texture.format(), side, self.label);
++        // Queue submission orders pending glyph uploads before the blit. Texel
++        // coordinates stay valid, including rows not damaged in this frame.
++        let mut encoder = device.create_command_encoder(&Default::default());
++        encoder.copy_texture_to_texture(
++            self.texture.as_image_copy(),
++            next.as_image_copy(),
++            self.texture.size(),
++        );
++        self.queue.submit([encoder.finish()]);
++        self.texture = next;
++        self.view = self.texture.create_view(&Default::default());
++        self.allocator.grow_to(side, side);
++        true
+     }
+
+     #[inline]
+@@ -189,13 +226,10 @@ pub struct WgpuGridRenderer {
+     bg_bind_group: wgpu::BindGroup,
+     bg_pipeline: wgpu::RenderPipeline,
+
+-    // text pipeline. The bind-group-layout fields are retained for
+-    // Phase 2 (recreating the atlas bind group when we grow/rotate
+-    // the atlas texture); hence `#[allow(dead_code)]` for now.
++    // text pipeline
+     #[allow(dead_code)]
+     text_uniform_bgl: wgpu::BindGroupLayout,
+     text_uniform_bg: wgpu::BindGroup,
+-    #[allow(dead_code)]
+     text_atlas_bgl: wgpu::BindGroupLayout,
+     text_atlas_bg: wgpu::BindGroup,
+     text_pipeline: wgpu::RenderPipeline,
+@@ -419,20 +453,12 @@ impl WgpuGridRenderer {
+         self.bg_dirty = true;
+     }
+
+-    /// The wgpu atlas is fixed-size (no grow yet), so on atlas-full
+-    /// clear it once and rebuild every row.
+     pub fn insert_glyph(
+         &mut self,
+         key: GlyphKey,
+         glyph: RasterizedGlyph<'_>,
+     ) -> Option<AtlasSlot> {
+-        if let Some(slot) = self.atlas_grayscale.insert(key, glyph) {
+-            return Some(slot);
+-        }
+-        self.atlas_grayscale.clear();
+-        self.needs_full_rebuild = true;
+-        self.fg_dirty = true;
+-        self.atlas_grayscale.insert(key, glyph)
++        self.insert_into_atlas(key, glyph, false)
+     }
+
+     pub fn insert_glyph_color(
+@@ -440,13 +466,45 @@ impl WgpuGridRenderer {
+         key: GlyphKey,
+         glyph: RasterizedGlyph<'_>,
+     ) -> Option<AtlasSlot> {
+-        if let Some(slot) = self.atlas_color.insert(key, glyph) {
+-            return Some(slot);
++        self.insert_into_atlas(key, glyph, true)
++    }
++
++    fn insert_into_atlas(
++        &mut self,
++        key: GlyphKey,
++        glyph: RasterizedGlyph<'_>,
++        color: bool,
++    ) -> Option<AtlasSlot> {
++        if glyph.width.max(glyph.height) >= ATLAS_MAX_SIZE {
++            return None;
+         }
+-        self.atlas_color.clear();
+-        self.needs_full_rebuild = true;
+-        self.fg_dirty = true;
+-        self.atlas_color.insert(key, glyph)
++        let atlas = if color {
++            &mut self.atlas_color
++        } else {
++            &mut self.atlas_grayscale
++        };
++        let mut grew = false;
++        let slot = loop {
++            if let Some(slot) = atlas.insert(key, glyph) {
++                break Some(slot);
++            }
++            if !atlas.grow(&self.device) {
++                atlas.clear();
++                self.needs_full_rebuild = true;
++                self.fg_dirty = true;
++                break atlas.insert(key, glyph);
++            }
++            grew = true;
++        };
++        if grew {
++            self.text_atlas_bg = create_text_atlas_bg(
++                &self.device,
++                &self.text_atlas_bgl,
++                self.atlas_grayscale.view(),
++                self.atlas_color.view(),
++            );
++        }
++        slot
+     }
+
+     /// Record the cell-bg pass. Uploads the uniform buffer (cheap; the
+diff --git a/sugarloaf/src/renderer/batch.rs b/sugarloaf/src/renderer/batch.rs
+index 584bfb935e220f4c9750a918373e207e8345960a..829a5bc2a4f463d7360a73e975e245e6fbd8e4d4 100644
+--- a/sugarloaf/src/renderer/batch.rs
++++ b/sugarloaf/src/renderer/batch.rs
+@@ -234,6 +234,7 @@ impl Batch {
+         image: Option<i32>,
+         mask: Option<i32>,
+         subpix: bool,
++        clip_rect: [f32; 4],
+     ) -> bool {
+         if !self.is_empty() && subpix != self.subpix {
+             return false;
+@@ -259,7 +260,7 @@ impl Batch {
+             corner_radii: [0.0; 4],
+             rect_size: [0.0, 0.0],
+             underline_style: 0,
+-            clip_rect: [0.0; 4],
++            clip_rect,
+         });
+         self.vertices.push(Vertex {
+             pos: [x2, y2, depth],
+@@ -269,7 +270,7 @@ impl Batch {
+             corner_radii: [0.0; 4],
+             rect_size: [0.0, 0.0],
+             underline_style: 0,
+-            clip_rect: [0.0; 4],
++            clip_rect,
+         });
+         self.vertices.push(Vertex {
+             pos: [x3, y3, depth],
+@@ -279,7 +280,7 @@ impl Batch {
+             corner_radii: [0.0; 4],
+             rect_size: [0.0, 0.0],
+             underline_style: 0,
+-            clip_rect: [0.0; 4],
++            clip_rect,
+         });
+
+         true
+@@ -679,17 +680,19 @@ impl BatchManager {
+         color: [f32; 4],
+     ) {
+         let subpix = true;
++        let clip = self.clip_rect;
+         for batch in self.active.iter_mut() {
+             if batch.order == 0
+                 && batch.add_triangle(
+-                    x1, y1, x2, y2, x3, y3, color, depth, None, None, subpix,
++                    x1, y1, x2, y2, x3, y3, color, depth, None, None, subpix, clip,
+                 )
+             {
+                 return;
+             }
+         }
+-        self.alloc_batch(0)
+-            .add_triangle(x1, y1, x2, y2, x3, y3, color, depth, None, None, subpix);
++        self.alloc_batch(0).add_triangle(
++            x1, y1, x2, y2, x3, y3, color, depth, None, None, subpix, clip,
++        );
+     }
+
+     #[inline]
+diff --git a/sugarloaf/src/renderer/cpu.rs b/sugarloaf/src/renderer/cpu.rs
+index f20b4bb93d6dbd69169eefc77ef8b74cab800ec0..2db2e31db709aed085ce955fb700077014dca2a6 100644
+--- a/sugarloaf/src/renderer/cpu.rs
++++ b/sugarloaf/src/renderer/cpu.rs
+@@ -288,7 +288,7 @@ pub fn render_cpu(
+     renderer: &Renderer,
+     cache: &mut CpuCache,
+     background: Option<crate::sugarloaf::Color>,
+-    grids: &mut [(&mut crate::grid::GridRenderer, crate::grid::GridUniforms)],
++    grids: &mut [crate::grid::GridFrame<'_>],
+     text: &crate::text::Text,
+     images: &ImageLayers,
+ ) {
+@@ -299,7 +299,8 @@ pub fn render_cpu(
+     // and f32 bit patterns don't order correctly once negative.
+     let mut image_overlays: Vec<&GraphicOverlay> =
+         images.overlays.values().flatten().collect();
+-    image_overlays.sort_by_key(|o| (o.z_index, o.image_id));
++    image_overlays
++        .sort_by_key(|o| (crate::image_key_route(o.image_id), o.z_index, o.image_id));
+
+     let vertices = renderer.vertices();
+     let quad_instances = renderer.instances();
+@@ -329,9 +330,14 @@ pub fn render_cpu(
+         h.write(bytes);
+         let inst_bytes: &[u8] = bytemuck::cast_slice(quad_instances);
+         h.write(inst_bytes);
+-        for (grid, uniforms) in grids.iter() {
+-            h.write(bytemuck::bytes_of(uniforms));
+-            if let crate::grid::GridRenderer::Cpu(cpu_grid) = &**grid {
++        for pane in grids.iter() {
++            h.write_usize(pane.route_id);
++            h.write(bytemuck::bytes_of(&pane.uniforms));
++            if let Some(bg) = pane.backdrop {
++                h.write(bytemuck::bytes_of(&bg.bounds));
++                h.write(bytemuck::bytes_of(&bg.color));
++            }
++            if let crate::grid::GridRenderer::Cpu(cpu_grid) = &*pane.grid {
+                 cpu_grid.hash_state(&mut h);
+             }
+         }
+@@ -428,23 +434,59 @@ pub fn render_cpu(
+     // then cell backgrounds, below-text images, glyphs, above-text
+     // images.
+     {
+-        use crate::renderer::IMAGE_BG_LIMIT;
++        use super::grid_pass::{compose, Pass};
+         let buf_slice: &mut [u32] = &mut buffer;
+-        let split_below_bg =
+-            image_overlays.partition_point(|o| o.z_index < IMAGE_BG_LIMIT);
+-        let split_below_text = image_overlays.partition_point(|o| o.z_index < 0);
+-        let (below_bg, rest) = image_overlays.split_at(split_below_bg);
+-        let (below_text, above_text) = rest.split_at(split_below_text - split_below_bg);
+-
+-        draw_image_overlays(buf_slice, buf_w, buf_h, below_bg, images.data);
+-        for (grid, uniforms) in grids.iter() {
+-            grid.render_bg_cpu(buf_slice, ctx.width_px, ctx.height_px, uniforms);
+-        }
+-        draw_image_overlays(buf_slice, buf_w, buf_h, below_text, images.data);
+-        for (grid, uniforms) in grids.iter() {
+-            grid.render_text_cpu(buf_slice, ctx.width_px, ctx.height_px, uniforms);
+-        }
+-        draw_image_overlays(buf_slice, buf_w, buf_h, above_text, images.data);
++        let full = [0, 0, buf_w, buf_h];
++        let mut clip = full;
++        compose(
++            grids,
++            &image_overlays,
++            [ctx.width_px, ctx.height_px],
++            |pass| {
++                match pass {
++                    Pass::Backdrop(bg) => {
++                        let [x, y, w, h] = bg.bounds.map(|v| v as i32);
++                        clip = [x, y, x + w, y + h];
++                        let [r, g, b, _] =
++                            bg.color.map(|v| (v.clamp(0.0, 1.0) * 255.0) as u8);
++                        flush_fill(
++                            buf_slice,
++                            buf_w,
++                            &PendingFill {
++                                x0: x,
++                                y0: y,
++                                x1: x + w,
++                                y1: y + h,
++                                packed: pack_opaque(r, g, b),
++                            },
++                        );
++                    }
++                    Pass::ResetClip => clip = full,
++                    Pass::Background(grid, u) => grid.render_bg_cpu(
++                        buf_slice,
++                        ctx.width_px,
++                        ctx.height_px,
++                        u,
++                        clip,
++                    ),
++                    Pass::Text(grid, u) => grid.render_text_cpu(
++                        buf_slice,
++                        ctx.width_px,
++                        ctx.height_px,
++                        u,
++                        clip,
++                    ),
++                    Pass::Images(range) => draw_image_overlays(
++                        buf_slice,
++                        buf_w,
++                        buf_h,
++                        &image_overlays[range],
++                        images.data,
++                    ),
++                }
++                true
++            },
++        );
+     }
+
+     // QuadInstance pass: split borders, panel rects, scrollbar, dim
+diff --git a/sugarloaf/src/renderer/grid_pass.rs b/sugarloaf/src/renderer/grid_pass.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..b73a336131aafd507ea35c14cb26977f9119b854
+--- /dev/null
++++ b/sugarloaf/src/renderer/grid_pass.rs
+@@ -0,0 +1,88 @@
++use super::{ImageDraw, ImageLayer, IMAGE_BG_LIMIT};
++use crate::grid::{GridBackdrop, GridFrame, GridRenderer, GridUniforms};
++use crate::image_key_route;
++use std::ops::Range;
++
++pub(super) enum Pass<'a> {
++    Backdrop(GridBackdrop),
++    Images(Range<usize>),
++    Background(&'a mut GridRenderer, &'a GridUniforms),
++    Text(&'a mut GridRenderer, &'a GridUniforms),
++    ResetClip,
++}
++
++pub(super) trait Layered {
++    fn route(&self) -> usize;
++    fn layer(&self) -> ImageLayer;
++}
++
++impl Layered for ImageDraw {
++    fn route(&self) -> usize {
++        image_key_route(self.image_id)
++    }
++    fn layer(&self) -> ImageLayer {
++        self.layer
++    }
++}
++
++impl Layered for &crate::GraphicOverlay {
++    fn route(&self) -> usize {
++        image_key_route(self.image_id)
++    }
++    fn layer(&self) -> ImageLayer {
++        if self.z_index < IMAGE_BG_LIMIT {
++            ImageLayer::BelowBg
++        } else if self.z_index < 0 {
++            ImageLayer::BelowText
++        } else {
++            ImageLayer::AboveText
++        }
++    }
++}
++
++/// Images are sorted by (route, z, id) and keep distinct instance slots for
++/// the entire submission. Metal can abort and retry on buffer overflow.
++pub(super) fn compose(
++    grids: &mut [GridFrame<'_>],
++    images: &[impl Layered],
++    size: [u32; 2],
++    mut draw: impl FnMut(Pass<'_>) -> bool,
++) -> bool {
++    if grids.is_empty() {
++        return images.is_empty() || draw(Pass::Images(0..images.len()));
++    }
++    // Embedders can submit several unlayered grids in the same image namespace.
++    for group in grids.chunk_by_mut(|a, b| {
++        a.route_id == b.route_id && a.backdrop.is_none() && b.backdrop.is_none()
++    }) {
++        let route = group[0].route_id;
++        if let Some(mut bg) = group[0].backdrop {
++            bg.bounds = bg.clipped(size[0], size[1]);
++            if bg.bounds[2] == 0 || bg.bounds[3] == 0 {
++                continue;
++            }
++            if !draw(Pass::Backdrop(bg)) {
++                return false;
++            }
++        }
++        let start = images.partition_point(|d| d.route() < route);
++        let end = images.partition_point(|d| d.route() <= route);
++        let local = &images[start..end];
++        let bg = start + local.partition_point(|d| d.layer() == ImageLayer::BelowBg);
++        let text = start + local.partition_point(|d| d.layer() != ImageLayer::AboveText);
++        if (bg > start && !draw(Pass::Images(start..bg)))
++            || !group
++                .iter_mut()
++                .all(|p| draw(Pass::Background(p.grid, &p.uniforms)))
++            || (text > bg && !draw(Pass::Images(bg..text)))
++            || !group
++                .iter_mut()
++                .all(|p| draw(Pass::Text(p.grid, &p.uniforms)))
++            || (end > text && !draw(Pass::Images(text..end)))
++            || (group[0].backdrop.is_some() && !draw(Pass::ResetClip))
++        {
++            return false;
++        }
++    }
++    true
++}
+diff --git a/sugarloaf/src/renderer/image_cache/atlas.rs b/sugarloaf/src/renderer/image_cache/atlas.rs
+index 09352a70eadf7815aba356ad480b3e277896094d..6b1b5dcf459c8559271cda74ca16fed2d951ca46 100644
+--- a/sugarloaf/src/renderer/image_cache/atlas.rs
++++ b/sugarloaf/src/renderer/image_cache/atlas.rs
+@@ -155,6 +155,9 @@ impl AtlasAllocator {
+     /// texture in lock-step.
+     pub fn grow_to(&mut self, new_width: u16, new_height: u16) {
+         debug_assert!(new_width >= self.width && new_height >= self.height);
++        for shelf in &mut self.shelves {
++            shelf.width += new_width - self.width;
++        }
+         self.width = new_width;
+         self.height = new_height;
+     }
+@@ -275,6 +278,17 @@ mod tests {
+         assert_eq!(pos2, None);
+     }
+
++    #[test]
++    fn growing_keeps_old_places_and_opens_the_new_width() {
++        let mut atlas = AtlasAllocator::new(64, 64);
++        let first = atlas.allocate(60, 60).unwrap();
++        assert!(atlas.allocate(60, 60).is_none());
++        atlas.grow_to(128, 128);
++        let second = atlas.allocate(60, 60).unwrap();
++        assert_ne!(first, second);
++        assert!(second.0 >= 60 || second.1 >= 60);
++    }
++
+     #[test]
+     fn test_clear() {
+         let mut atlas = AtlasAllocator::new(100, 100);
+diff --git a/sugarloaf/src/renderer/mod.rs b/sugarloaf/src/renderer/mod.rs
+index 898ccb760ce6435abc6e4eff2d0237e53be681a0..64b0c9a5316d132c986ac57c3329252826c0e1d9 100644
+--- a/sugarloaf/src/renderer/mod.rs
++++ b/sugarloaf/src/renderer/mod.rs
+@@ -1,6 +1,7 @@
+ mod batch;
+ mod compositor;
+ pub mod cpu;
++mod grid_pass;
+ pub(crate) mod image_cache;
+ #[cfg(target_os = "linux")]
+ pub mod vulkan;
+@@ -14,6 +15,7 @@ use crate::layout::TextDimensions;
+ use crate::renderer::image_cache::ImageCache;
+ use crate::Graphics;
+ use compositor::{Compositor, Rect, Vertex};
++use grid_pass::{compose, Layered, Pass};
+ use rustc_hash::FxHashMap;
+ // Only the macOS Metal path and the wgpu path use bare `mem::` (they
+ // thread `mem::size_of::<Vertex>()` etc. into pipeline strides). The
+@@ -841,7 +843,7 @@ pub struct Renderer {
+     /// `Sugarloaf::take_frame_dropped` to schedule a retry.
+     pub(crate) frame_dropped: bool,
+     brush_type: RendererType,
+-    comp: Compositor,
++    pub(crate) comp: Compositor,
+     instances: Vec<batch::QuadInstance>,
+     vertices: Vec<Vertex>,
+     draw_cmds: Vec<batch::DrawCmd>,
+@@ -1096,8 +1098,11 @@ impl Renderer {
+         // overlays for hidden panels (callers `clear_image_overlays_for`
+         // on hide / panel removal). The renderer just drains whatever
+         // `image_overlays` currently holds.
+-        let overlays: Vec<_> = image_overlays.values().flat_map(|v| v.iter()).collect();
++        let mut overlays: Vec<_> = image_overlays.values().flatten().collect();
+         if !overlays.is_empty() {
++            overlays.sort_by_key(|o| {
++                (crate::image_key_route(o.image_id), o.z_index, o.image_id)
++            });
+             self.render_graphic_overlays(context, image_data, &overlays);
+         } else {
+             // No overlays visible — clear draw commands so stale images
+@@ -1412,13 +1417,7 @@ impl Renderer {
+                     dest_size: [overlay.width, overlay.height],
+                     source_rect: overlay.source_rect,
+                 },
+-                layer: if overlay.z_index < IMAGE_BG_LIMIT {
+-                    ImageLayer::BelowBg
+-                } else if overlay.z_index < 0 {
+-                    ImageLayer::BelowText
+-                } else {
+-                    ImageLayer::AboveText
+-                },
++                layer: overlay.layer(),
+             });
+         }
+     }
+@@ -1440,16 +1439,10 @@ impl Renderer {
+         image_textures: &FxHashMap<u64, ImageTextureEntry>,
+         brush: &MetalRenderer,
+         render_encoder: &metal::RenderCommandEncoderRef,
+-        layer: ImageLayer,
+         instance_buffer: &InstanceBuffer,
+         instance_offset: &mut usize,
+         globals: &Globals,
+     ) -> bool {
+-        let has_any = image_draws.iter().any(|d| d.layer == layer);
+-        if !has_any {
+-            return true;
+-        }
+-
+         render_encoder.set_render_pipeline_state(&brush.image_pipeline_state);
+         let globals_ptr = globals as *const Globals as *const std::ffi::c_void;
+         let globals_size = mem::size_of::<Globals>() as u64;
+@@ -1460,7 +1453,7 @@ impl Renderer {
+
+         let stride = mem::size_of::<ImageInstance>();
+
+-        for draw in image_draws.iter().filter(|d| d.layer == layer) {
++        for draw in image_draws {
+             let img = match image_textures.get(&draw.image_id) {
+                 Some(e) => e,
+                 None => continue,
+@@ -1663,9 +1656,20 @@ impl Renderer {
+     }
+
+     pub fn evict_route_textures(&mut self, route_id: usize) {
++        self.retain_textures(|id| id != route_id);
++    }
++
++    pub(crate) fn retain_drawable_textures(
++        &mut self,
++        live: &rustc_hash::FxHashSet<usize>,
++    ) {
++        self.retain_textures(|id| live.contains(&id));
++    }
++
++    fn retain_textures(&mut self, visible: impl Fn(usize) -> bool) {
+         let mut freed = 0;
+         self.image_textures.retain(|key, entry| {
+-            let keep = crate::sugarloaf::graphics::image_key_route(*key) != route_id;
++            let keep = visible(crate::sugarloaf::graphics::image_key_route(*key));
+             if !keep {
+                 freed += entry.bytes;
+             }
+@@ -1865,6 +1869,8 @@ impl Renderer {
+         &'pass mut self,
+         ctx: &mut WgpuContext,
+         rpass: &mut wgpu::RenderPass<'pass>,
++        grids: &mut [crate::grid::GridFrame<'_>],
++        size: [u32; 2],
+     ) {
+         // Destructure to get independent borrows of different fields
+         let Self {
+@@ -1883,15 +1889,6 @@ impl Renderer {
+             let color_views = images.get_texture_views();
+             let mask_texture_view = images.get_mask_texture_view();
+
+-            let has_images = !image_draws.is_empty();
+-            let has_background = background_image_texture.is_some();
+-            if (color_views.is_empty() || (instances.is_empty() && vertices.is_empty()))
+-                && !has_images
+-                && !has_background
+-            {
+-                return;
+-            }
+-
+             // Background image: drawn first so all subsequent text/rects
+             // composite on top. Single fullscreen instance, dedicated
+             // vertex buffer, reuses the kitty image pipeline + sampler.
+@@ -1930,68 +1927,17 @@ impl Renderer {
+                 }
+             }
+
+-            if has_images && image_draws.iter().any(|d| d.layer == ImageLayer::BelowText)
+-            {
+-                // Each draw must use a unique slot in the shared vertex
+-                // buffer. Writing every instance to offset 0 (the old
+-                // behaviour) made the GPU read only the last-written
+-                // instance, so a screen with N kitty placements only
+-                // ever rendered the most recent one. The buffer is
+-                // sized for `MAX_IMAGE_INSTANCES` instances; the same
+-                // index space is used by the AboveText pass below so
+-                // both layers see consistent instance data.
+-                // Bumped from 64 to accommodate kitty Unicode placeholders
+-                // which can produce up to cols*rows draws per visible image
+-                // (one per placeholder cell with its own source rect).
+-                const MAX_IMAGE_INSTANCES: usize = 1024;
+-                if image_draws.len() > MAX_IMAGE_INSTANCES {
+-                    tracing::warn!(
+-                        "image_draws ({}) exceeds vertex buffer capacity ({}); \
+-                         extra placements will not render this frame",
+-                        image_draws.len(),
+-                        MAX_IMAGE_INSTANCES
+-                    );
+-                }
+-                let limit = image_draws.len().min(MAX_IMAGE_INSTANCES);
+-                let stride = std::mem::size_of::<ImageInstance>() as u64;
+-
+-                rpass.set_pipeline(&brush.image_pipeline);
+-                rpass.set_bind_group(0, &brush.constant_bind_group, &[]);
+-                for (i, draw) in image_draws.iter().take(limit).enumerate() {
+-                    if draw.layer != ImageLayer::BelowText {
+-                        continue;
+-                    }
+-                    if let Some(img) = image_textures.get(&draw.image_id) {
+-                        if let ImageTexture::Wgpu { view, .. } = &img.gpu {
+-                            let bg = ctx.device.create_bind_group(
+-                                &wgpu::BindGroupDescriptor {
+-                                    label: None,
+-                                    layout: &brush.image_bind_group_layout,
+-                                    entries: &[wgpu::BindGroupEntry {
+-                                        binding: 0,
+-                                        resource: wgpu::BindingResource::TextureView(
+-                                            view,
+-                                        ),
+-                                    }],
+-                                },
+-                            );
+-                            let offset = i as u64 * stride;
+-                            ctx.queue.write_buffer(
+-                                &brush.image_vertex_buffer,
+-                                offset,
+-                                bytemuck::bytes_of(&draw.instance),
+-                            );
+-                            rpass.set_bind_group(1, &bg, &[]);
+-                            rpass.set_vertex_buffer(
+-                                0,
+-                                brush.image_vertex_buffer.slice(offset..offset + stride),
+-                            );
+-                            rpass.draw(0..4, 0..1);
+-                        }
+-                    }
++            let mut backdrop = instances.len();
++            for bg in grids.iter().filter_map(|pane| pane.backdrop) {
++                let [x, y, w, h] = bg.clipped(size[0], size[1]);
++                if w > 0 && h > 0 {
++                    instances.push(batch::QuadInstance {
++                        pos: [x as f32, y as f32, 0.0],
++                        size: [w as f32, h as f32],
++                        color: bg.color,
++                        ..bytemuck::Zeroable::zeroed()
++                    });
+                 }
+-                rpass.set_pipeline(&brush.pipeline);
+-                rpass.set_bind_group(0, &brush.constant_bind_group, &[]);
+             }
+
+             // Upload buffers once
+@@ -2038,6 +1984,77 @@ impl Renderer {
+                 );
+             }
+
++            let stride = mem::size_of::<ImageInstance>() as u64;
++            let bytes = image_draws.len() as u64 * stride;
++            if bytes > brush.image_vertex_buffer.size() {
++                brush.image_vertex_buffer =
++                    ctx.device.create_buffer(&wgpu::BufferDescriptor {
++                        label: Some("grid image instances"),
++                        size: bytes.next_power_of_two(),
++                        usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
++                        mapped_at_creation: false,
++                    });
++            }
++            compose(grids, image_draws, size, |pass| {
++                match pass {
++                    Pass::Backdrop(bg) => {
++                        let [x, y, w, h] = bg.bounds;
++                        rpass.set_scissor_rect(x, y, w, h);
++                        rpass.set_pipeline(&brush.instanced_pipeline);
++                        rpass.set_bind_group(0, &brush.constant_bind_group, &[]);
++                        rpass.set_bind_group(1, &brush.layout_bind_group, &[]);
++                        let offset =
++                            (backdrop * mem::size_of::<batch::QuadInstance>()) as u64;
++                        rpass.set_vertex_buffer(0, brush.instance_buffer.slice(offset..));
++                        rpass.draw(0..4, 0..1);
++                        backdrop += 1;
++                    }
++                    Pass::ResetClip => rpass.set_scissor_rect(0, 0, size[0], size[1]),
++                    Pass::Background(grid, uniforms) => {
++                        grid.render_bg_wgpu(rpass, uniforms)
++                    }
++                    Pass::Text(grid, uniforms) => grid.render_text_wgpu(rpass, uniforms),
++                    Pass::Images(range) => {
++                        rpass.set_pipeline(&brush.image_pipeline);
++                        rpass.set_bind_group(0, &brush.constant_bind_group, &[]);
++                        for i in range {
++                            let draw = &image_draws[i];
++                            if let ImageTexture::Wgpu { view, .. } =
++                                &image_textures[&draw.image_id].gpu
++                            {
++                                let bind = ctx.device.create_bind_group(
++                                    &wgpu::BindGroupDescriptor {
++                                        label: None,
++                                        layout: &brush.image_bind_group_layout,
++                                        entries: &[wgpu::BindGroupEntry {
++                                            binding: 0,
++                                            resource: wgpu::BindingResource::TextureView(
++                                                view,
++                                            ),
++                                        }],
++                                    },
++                                );
++                                let offset = i as u64 * stride;
++                                ctx.queue.write_buffer(
++                                    &brush.image_vertex_buffer,
++                                    offset,
++                                    bytemuck::bytes_of(&draw.instance),
++                                );
++                                rpass.set_bind_group(1, &bind, &[]);
++                                rpass.set_vertex_buffer(
++                                    0,
++                                    brush
++                                        .image_vertex_buffer
++                                        .slice(offset..offset + stride),
++                                );
++                                rpass.draw(0..4, 0..1);
++                            }
++                        }
++                    }
++                }
++                true
++            });
++
+             // Text pipeline: dispatch draw commands
+             let mut current_pipeline_instanced = false;
+             let mut pipeline_set = false;
+@@ -2100,55 +2117,6 @@ impl Renderer {
+                     }
+                 }
+             }
+-
+-            if has_images && image_draws.iter().any(|d| d.layer == ImageLayer::AboveText)
+-            {
+-                // See BelowText pass above for the rationale; both
+-                // passes share the same indexing into image_draws so
+-                // each placement always reads its own slot.
+-                // Bumped from 64 to accommodate kitty Unicode placeholders
+-                // which can produce up to cols*rows draws per visible image
+-                // (one per placeholder cell with its own source rect).
+-                const MAX_IMAGE_INSTANCES: usize = 1024;
+-                let limit = image_draws.len().min(MAX_IMAGE_INSTANCES);
+-                let stride = std::mem::size_of::<ImageInstance>() as u64;
+-
+-                rpass.set_pipeline(&brush.image_pipeline);
+-                rpass.set_bind_group(0, &brush.constant_bind_group, &[]);
+-                for (i, draw) in image_draws.iter().take(limit).enumerate() {
+-                    if draw.layer != ImageLayer::AboveText {
+-                        continue;
+-                    }
+-                    if let Some(img) = image_textures.get(&draw.image_id) {
+-                        if let ImageTexture::Wgpu { view, .. } = &img.gpu {
+-                            let bg = ctx.device.create_bind_group(
+-                                &wgpu::BindGroupDescriptor {
+-                                    label: None,
+-                                    layout: &brush.image_bind_group_layout,
+-                                    entries: &[wgpu::BindGroupEntry {
+-                                        binding: 0,
+-                                        resource: wgpu::BindingResource::TextureView(
+-                                            view,
+-                                        ),
+-                                    }],
+-                                },
+-                            );
+-                            let offset = i as u64 * stride;
+-                            ctx.queue.write_buffer(
+-                                &brush.image_vertex_buffer,
+-                                offset,
+-                                bytemuck::bytes_of(&draw.instance),
+-                            );
+-                            rpass.set_bind_group(1, &bg, &[]);
+-                            rpass.set_vertex_buffer(
+-                                0,
+-                                brush.image_vertex_buffer.slice(offset..offset + stride),
+-                            );
+-                            rpass.draw(0..4, 0..1);
+-                        }
+-                    }
+-                }
+-            }
+         }
+     }
+
+@@ -2169,7 +2137,7 @@ impl Renderer {
+         &mut self,
+         context: &MetalContext,
+         bg_color: Option<[f32; 4]>,
+-        grids: &mut [(&mut crate::grid::GridRenderer, crate::grid::GridUniforms)],
++        grids: &mut [crate::grid::GridFrame<'_>],
+         text: &mut crate::text::Text,
+     ) {
+         use block::ConcreteBlock;
+@@ -2236,7 +2204,10 @@ impl Renderer {
+             };
+
+             let physical_size = (context.size.width, context.size.height);
+-            let has_images = !self.image_draws.is_empty();
++            let size = [
++                surface_texture.texture.width() as u32,
++                surface_texture.texture.height() as u32,
++            ];
+
+             let ok = (|| {
+                 // Always draw the window bg fill. With the grid
+@@ -2273,78 +2244,55 @@ impl Renderer {
+                 }
+                 true
+             })();
+-            // Three-bucket image z-ordering:
+-            //
+-            //   bg fill / image (already drawn above)
+-            //   ↓
+-            //   kitty z < BG_LIMIT  (BelowBg)
+-            //   ↓
+-            //   grid bg pass (per panel)
+-            //   ↓
+-            //   kitty BG_LIMIT ≤ z < 0  (BelowText)
+-            //   ↓
+-            //   grid text pass (per panel)
+-            //   ↓
+-            //   kitty z >= 0  (AboveText)
+-            //   ↓
+-            //   rich-text UI overlays (brush.render)
+-            //   ↓
+-            //   UI text pass (labels)
+-            //
+-            // The two grid passes run inside a single iteration loop
+-            // per panel — for multi-panel layouts the bg/text
+-            // ordering is per-grid (one panel's text doesn't paint
+-            // over another panel's bg image, and vice versa).
+-            let ok = ok
+-                && (|| {
+-                    if has_images
+-                        && !Self::draw_images_metal(
+-                            &self.image_draws,
+-                            &self.image_textures,
+-                            brush,
+-                            render_encoder,
+-                            ImageLayer::BelowBg,
+-                            &instance_buffer,
+-                            &mut instance_offset,
+-                            &globals,
+-                        )
+-                    {
+-                        return false;
+-                    }
+-                    for (grid, uniforms) in grids.iter_mut() {
+-                        grid.render_bg_metal(render_encoder, frame, uniforms);
+-                    }
+-                    if has_images
+-                        && !Self::draw_images_metal(
+-                            &self.image_draws,
+-                            &self.image_textures,
+-                            brush,
+-                            render_encoder,
+-                            ImageLayer::BelowText,
+-                            &instance_buffer,
+-                            &mut instance_offset,
+-                            &globals,
+-                        )
+-                    {
+-                        return false;
+-                    }
+-                    for (grid, uniforms) in grids.iter_mut() {
+-                        grid.render_text_metal(render_encoder, frame, uniforms);
+-                    }
+-                    if has_images
+-                        && !Self::draw_images_metal(
+-                            &self.image_draws,
+-                            &self.image_textures,
+-                            brush,
+-                            render_encoder,
+-                            ImageLayer::AboveText,
+-                            &instance_buffer,
+-                            &mut instance_offset,
+-                            &globals,
+-                        )
+-                    {
+-                        return false;
++            let ok =
++                ok && compose(grids, &self.image_draws, size, |pass| {
++                    match pass {
++                        Pass::Backdrop(bg) => {
++                            let [x, y, width, height] = bg.bounds.map(u64::from);
++                            render_encoder.set_scissor_rect(MTLScissorRect {
++                                x,
++                                y,
++                                width,
++                                height,
++                            });
++                            return Self::draw_bg_fill_metal(
++                                brush,
++                                render_encoder,
++                                physical_size,
++                                bg.color,
++                                &instance_buffer,
++                                &mut instance_offset,
++                                &globals,
++                            );
++                        }
++                        Pass::ResetClip => {
++                            render_encoder.set_scissor_rect(MTLScissorRect {
++                                x: 0,
++                                y: 0,
++                                width: size[0].into(),
++                                height: size[1].into(),
++                            })
++                        }
++                        Pass::Background(grid, uniforms) => {
++                            grid.render_bg_metal(render_encoder, frame, uniforms)
++                        }
++                        Pass::Text(grid, uniforms) => {
++                            grid.render_text_metal(render_encoder, frame, uniforms)
++                        }
++                        Pass::Images(range) => {
++                            return Self::draw_images_metal(
++                                &self.image_draws[range],
++                                &self.image_textures,
++                                brush,
++                                render_encoder,
++                                &instance_buffer,
++                                &mut instance_offset,
++                                &globals,
++                            )
++                        }
+                     }
++                    true
++                }) && (|| {
+                     if !brush.render(
+                         &self.instances,
+                         &self.vertices,
+@@ -2465,22 +2413,7 @@ impl Renderer {
+         });
+     }
+
+-    /// Record sugarloaf's own draws inside the active dynamic-rendering
+-    /// pass that `Sugarloaf::render_vulkan` opens. Order:
+-    /// 1. Background image (full-screen quad).
+-    /// 2. BelowText image overlays (kitty / sixel placements with
+-    ///    `dest_pos.z < 0`).
+-    /// 3. Rich-text quad pass — `quad()` / `rect()` calls + cell
+-    ///    underline decorations (dashed/dotted/curly handled in
+-    ///    `quad.frag.glsl`).
+-    /// 4. Non-quad geometry — `polygon()` / `line()` / `triangle()`
+-    ///    / `arc()` calls (cursor underline shape, hint highlights).
+-    /// 5. AboveText image overlays.
+-    /// 6. Optional bootstrap rect (`RIO_VULKAN_BOOTSTRAP=1`).
+-    ///
+-    /// Glyph atlas sampling through this pipeline isn't ported —
+-    /// grid text + UI text overlay each own dedicated atlas
+-    /// pipelines, so the rich-text path doesn't need it.
++    /// Background image, ordered grid surfaces, then window chrome.
+     // `if let ImageTexture::Vulkan(...)` is irrefutable on Linux+no-wgpu
+     // because that's the only variant compiled in (Wgpu / Metal arms
+     // are cfg'd out). Keeping the `if let` form so the same code stays
+@@ -2489,9 +2422,12 @@ impl Renderer {
+     #[cfg(target_os = "linux")]
+     pub fn render_vulkan(
+         &mut self,
+-        cmd: ash::vk::CommandBuffer,
++        ctx: &crate::context::vulkan::VulkanContext,
+         frame: &crate::context::vulkan::VulkanFrame,
++        grids: &mut [crate::grid::GridFrame<'_>],
+     ) {
++        use ash::vk;
++        let cmd = frame.cmd_buffer;
+         let viewport = [frame.extent.width as f32, frame.extent.height as f32];
+         let slot = frame.slot;
+
+@@ -2500,30 +2436,13 @@ impl Renderer {
+         // texture lookup needs an immutable borrow on
+         // `self.image_textures` which would conflict with the
+         // brush's `&mut self`.
+-        let below: Vec<(ash::vk::DescriptorSet, ImageInstance)> = self
++        let draws: Vec<_> = self
+             .image_draws
+             .iter()
+-            .filter(|d| d.layer == ImageLayer::BelowText)
+-            .filter_map(|d| {
+-                let entry = self.image_textures.get(&d.image_id)?;
+-                if let ImageTexture::Vulkan(tex) = &entry.gpu {
+-                    Some((tex.descriptor_set, d.instance))
+-                } else {
+-                    None
+-                }
+-            })
+-            .collect();
+-        let above: Vec<(ash::vk::DescriptorSet, ImageInstance)> = self
+-            .image_draws
+-            .iter()
+-            .filter(|d| d.layer == ImageLayer::AboveText)
+-            .filter_map(|d| {
+-                let entry = self.image_textures.get(&d.image_id)?;
+-                if let ImageTexture::Vulkan(tex) = &entry.gpu {
+-                    Some((tex.descriptor_set, d.instance))
+-                } else {
+-                    None
+-                }
++            .map(|d| match &self.image_textures[&d.image_id].gpu {
++                ImageTexture::Vulkan(tex) => (tex.descriptor_set, d.instance),
++                #[cfg(feature = "wgpu")]
++                _ => unreachable!("texture does not belong to the Vulkan renderer"),
+             })
+             .collect();
+
+@@ -2539,10 +2458,63 @@ impl Renderer {
+                 }
+             }
+
+-            brush.render_image_overlays(cmd, slot, viewport, &below);
++            brush.prepare_image_overlays(slot, viewport, &draws);
++            let size = [frame.extent.width, frame.extent.height];
++            compose(grids, &self.image_draws, size, |pass| {
++                match pass {
++                    Pass::Backdrop(bg) => {
++                        let [x, y, width, height] = bg.bounds;
++                        let rect = vk::Rect2D {
++                            offset: vk::Offset2D {
++                                x: x as i32,
++                                y: y as i32,
++                            },
++                            extent: vk::Extent2D { width, height },
++                        };
++                        let clear = vk::ClearAttachment {
++                            aspect_mask: vk::ImageAspectFlags::COLOR,
++                            color_attachment: 0,
++                            clear_value: vk::ClearValue {
++                                color: vk::ClearColorValue { float32: bg.color },
++                            },
++                        };
++                        unsafe {
++                            ctx.device().cmd_set_scissor(cmd, 0, &[rect]);
++                            ctx.device().cmd_clear_attachments(
++                                cmd,
++                                &[clear],
++                                &[vk::ClearRect {
++                                    rect,
++                                    base_array_layer: 0,
++                                    layer_count: 1,
++                                }],
++                            );
++                        }
++                    }
++                    Pass::ResetClip => unsafe {
++                        ctx.device().cmd_set_scissor(
++                            cmd,
++                            0,
++                            &[vk::Rect2D {
++                                offset: Default::default(),
++                                extent: frame.extent,
++                            }],
++                        );
++                    },
++                    Pass::Images(range) => {
++                        brush.render_image_overlays(cmd, slot, &draws, range)
++                    }
++                    Pass::Background(grid, uniforms) => {
++                        grid.render_bg_vulkan(ctx, cmd, slot, uniforms)
++                    }
++                    Pass::Text(grid, uniforms) => {
++                        grid.render_text_vulkan(ctx, cmd, slot, uniforms)
++                    }
++                }
++                true
++            });
+             brush.render_quads(cmd, slot, viewport, &self.instances);
+             brush.render_geometry(cmd, slot, viewport, &self.vertices);
+-            brush.render_image_overlays(cmd, slot, viewport, &above);
+             brush.draw_bootstrap(cmd);
+         }
+     }
+@@ -3038,7 +3010,6 @@ impl WgpuRenderer {
+
+         let image_vertex_buffer = context.device.create_buffer(&wgpu::BufferDescriptor {
+             label: Some("image instance buffer"),
+-            // 1024 max — see `MAX_IMAGE_INSTANCES` comment in render path.
+             size: mem::size_of::<ImageInstance>() as u64 * 1024,
+             usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+             mapped_at_creation: false,
+diff --git a/sugarloaf/src/renderer/vulkan.rs b/sugarloaf/src/renderer/vulkan.rs
+index 65928ed2511314e5219d6fd9c0cc34f2571edf30..26f44554b38503b63407791aa1ce60ba9afe7466 100644
+--- a/sugarloaf/src/renderer/vulkan.rs
++++ b/sugarloaf/src/renderer/vulkan.rs
+@@ -383,20 +383,10 @@ impl VulkanRenderer {
+         }
+     }
+
+-    /// Draw a batch of image overlays (kitty / sixel placements) for
+-    /// one layer (BelowText or AboveText). Each `(descriptor_set,
+-    /// instance)` pair is one image placement — caller has resolved
+-    /// the per-image descriptor set ahead of time. Writes all
+-    /// instances into the per-slot ring buffer in order, then issues
+-    /// one `cmd_draw(4, 1, ...)` per placement, binding the buffer
+-    /// at the matching byte offset.
+-    ///
+-    /// Pre-binds the uniform set + image pipeline once, then loops
+-    /// per-image just to update the texture descriptor + vertex
+-    /// buffer offset.
+-    pub fn render_image_overlays(
++    /// Allocate once for all layers. Recorded draws keep reading their
++    /// original slot until the frame completes.
++    pub fn prepare_image_overlays(
+         &mut self,
+-        cmd: vk::CommandBuffer,
+         slot: usize,
+         viewport: [f32; 2],
+         draws: &[(vk::DescriptorSet, ImageInstance)],
+@@ -423,7 +413,6 @@ impl VulkanRenderer {
+         // Grow the per-slot kitty/sixel instance buffer if needed.
+         let count = draws.len();
+         let stride = std::mem::size_of::<ImageInstance>();
+-        let needed_bytes = count * stride;
+         if count > self.image_instance_capacity[slot] {
+             let new_cap = count.next_power_of_two().max(16);
+             self.image_instance_buffers[slot] = Some(allocate_host_visible_buffer_raw(
+@@ -441,7 +430,17 @@ impl VulkanRenderer {
+                 std::ptr::write(dst.add(i), *inst);
+             }
+         }
++    }
+
++    pub fn render_image_overlays(
++        &self,
++        cmd: vk::CommandBuffer,
++        slot: usize,
++        draws: &[(vk::DescriptorSet, ImageInstance)],
++        range: std::ops::Range<usize>,
++    ) {
++        let buf = self.image_instance_buffers[slot].as_ref().unwrap();
++        let stride = std::mem::size_of::<ImageInstance>();
+         unsafe {
+             self.shared.cmd_bind_pipeline(
+                 cmd,
+@@ -457,14 +456,15 @@ impl VulkanRenderer {
+                 &[self.image_uniform_descriptor_sets[slot]],
+                 &[],
+             );
+-            for (i, (texture_set, _inst)) in draws.iter().enumerate() {
++            for i in range {
++                let texture_set = draws[i].0;
+                 // Set 1 (texture) changes per-draw — rebind.
+                 self.shared.cmd_bind_descriptor_sets(
+                     cmd,
+                     vk::PipelineBindPoint::GRAPHICS,
+                     self.image_pipeline_layout,
+                     1,
+-                    &[*texture_set],
++                    &[texture_set],
+                     &[],
+                 );
+                 let byte_offset = (i * stride) as u64;
+@@ -474,7 +474,6 @@ impl VulkanRenderer {
+                     &[buf.handle()],
+                     &[byte_offset],
+                 );
+-                let _ = needed_bytes; // shut up unused warning
+                 self.shared.cmd_draw(cmd, 4, 1, 0, 0);
+             }
+         }
+diff --git a/sugarloaf/src/sugarloaf.rs b/sugarloaf/src/sugarloaf.rs
+index 4b5a21d07d253f3d9cd89075b4bdf61012bd3c8b..b9503f3b2e7f890655970167583f835aa1b53f6a 100644
+--- a/sugarloaf/src/sugarloaf.rs
++++ b/sugarloaf/src/sugarloaf.rs
+@@ -92,6 +92,7 @@ pub struct SugarloafWindowSize {
+     pub height: f32,
+ }
+
++#[derive(Copy, Clone)]
+ pub struct SugarloafWindow {
+     pub handle: raw_window_handle::RawWindowHandle,
+     pub display: raw_window_handle::RawDisplayHandle,
+@@ -697,6 +698,13 @@ impl Sugarloaf<'_> {
+         );
+     }
+
++    /// Scope the physical pixel clip for immediate-mode quads and triangles.
++    pub fn with_clip(&mut self, rect: [f32; 4], draw: impl FnOnce(&mut Self)) {
++        let old = std::mem::replace(&mut self.renderer.comp.batches.clip_rect, rect);
++        draw(self);
++        self.renderer.comp.batches.clip_rect = old;
++    }
++
+     /// Draw an anti-aliased polygon from a list of points.
+     /// Coordinates are in logical pixels (scaled internally).
+     #[inline]
+@@ -819,9 +827,7 @@ impl Sugarloaf<'_> {
+     /// placements are removed or the kitty graphics cache clears.
+     #[inline]
+     pub fn clear_image_overlays_for(&mut self, panel_id: usize) {
+-        if let Some(v) = self.image_overlays.get_mut(&panel_id) {
+-            v.clear();
+-        }
++        self.image_overlays.remove(&panel_id);
+     }
+
+     #[inline]
+@@ -881,6 +887,17 @@ impl Sugarloaf<'_> {
+         self.renderer.evict_route_textures(route_id);
+     }
+
++    /// Keep the sole source copy of sixel/iTerm2 output. Kitty pixels are
++    /// reconstructible from the terminal, and all GPU textures are caches.
++    pub fn retain_drawable_images(&mut self, live: &rustc_hash::FxHashSet<usize>) {
++        self.image_data.retain(|key, _| {
++            let route = image_key_route(*key);
++            live.contains(&route)
++                || *key >= graphics::route_image_key(route, graphics::atlas_image_key(0))
++        });
++        self.renderer.retain_drawable_textures(live);
++    }
++
+     /// Drop everything this frame's immediate-mode producers pushed
+     /// without submitting a draw. Callers use this when they
+     /// decided mid-frame to skip `render` / `render_with_grids`
+@@ -921,6 +938,19 @@ impl Sugarloaf<'_> {
+         &mut self,
+         grids: &mut [(&mut crate::grid::GridRenderer, crate::grid::GridUniforms)],
+     ) {
++        let mut frames: Vec<_> = grids
++            .iter_mut()
++            .map(|(grid, uniforms)| crate::grid::GridFrame {
++                grid,
++                uniforms: *uniforms,
++                route_id: 0,
++                backdrop: None,
++            })
++            .collect();
++        self.render_grid_frames(&mut frames);
++    }
++
++    pub fn render_grid_frames(&mut self, grids: &mut [crate::grid::GridFrame<'_>]) {
+         self.state.compute_dimensions();
+         self.state.compute_updates(
+             &mut self.renderer,
+@@ -952,10 +982,7 @@ impl Sugarloaf<'_> {
+     }
+
+     #[inline]
+-    pub fn render_cpu(
+-        &mut self,
+-        grids: &mut [(&mut crate::grid::GridRenderer, crate::grid::GridUniforms)],
+-    ) {
++    pub fn render_cpu(&mut self, grids: &mut [crate::grid::GridFrame<'_>]) {
+         let bg = self.background_color;
+         let cpu_ctx = match &mut self.ctx.inner {
+             crate::context::ContextType::Cpu(c) => c,
+@@ -984,10 +1011,7 @@ impl Sugarloaf<'_> {
+     /// overflow loop can see them all (mirrors zed's `MetalRenderer::draw`).
+     #[inline]
+     #[cfg(target_os = "macos")]
+-    pub fn render_metal(
+-        &mut self,
+-        grids: &mut [(&mut crate::grid::GridRenderer, crate::grid::GridUniforms)],
+-    ) {
++    pub fn render_metal(&mut self, grids: &mut [crate::grid::GridFrame<'_>]) {
+         let ctx = match &mut self.ctx.inner {
+             crate::context::ContextType::Metal(metal) => metal,
+             _ => return,
+@@ -1018,10 +1042,7 @@ impl Sugarloaf<'_> {
+     ///   8. `present_frame` (queue submit + present)
+     #[inline]
+     #[cfg(target_os = "linux")]
+-    pub fn render_vulkan(
+-        &mut self,
+-        grids: &mut [(&mut crate::grid::GridRenderer, crate::grid::GridUniforms)],
+-    ) {
++    pub fn render_vulkan(&mut self, grids: &mut [crate::grid::GridFrame<'_>]) {
+         use crate::renderer::vulkan as vkr;
+
+         let ctx = match &mut self.ctx.inner {
+@@ -1051,8 +1072,8 @@ impl Sugarloaf<'_> {
+         // atlas uploads. MUST happen before `cmd_begin_rendering` —
+         // `vkCmdCopyBufferToImage` is invalid inside a render pass.
+         self.text.init_vulkan(ctx);
+-        for (grid, _) in grids.iter_mut() {
+-            grid.prepare_vulkan(ctx, cmd, frame.slot);
++        for pane in grids.iter_mut() {
++            pane.grid.prepare_vulkan(ctx, cmd, frame.slot);
+         }
+         self.text.prepare_vulkan(ctx, cmd, frame.slot);
+
+@@ -1092,21 +1113,7 @@ impl Sugarloaf<'_> {
+             device.cmd_set_scissor(cmd, 0, &[scissor]);
+         }
+
+-        // Per-panel grid passes — draw cell backgrounds + grid text
+-        // underneath everything else. Vulkan doesn't yet interleave
+-        // kitty image layers around the bg/text split — same as the
+-        // wgpu path; follow-up.
+-        for (grid, uniforms) in grids.iter_mut() {
+-            grid.render_bg_vulkan(ctx, cmd, frame.slot, uniforms);
+-            grid.render_text_vulkan(ctx, cmd, frame.slot, uniforms);
+-        }
+-
+-        // Rich-text quad pass — `Sugarloaf::quad()` / `rect()` calls
+-        // (command palette background, search overlay panel,
+-        // assistant frame, etc.). Drawn AFTER grid so panel chrome
+-        // covers cells underneath, BEFORE the text overlay so labels
+-        // sit on top.
+-        self.renderer.render_vulkan(cmd, &frame);
++        self.renderer.render_vulkan(ctx, &frame, grids);
+
+         // UI text overlay (tab titles, search overlay labels,
+         // command palette items, etc.). Drawn last so labels sit on
+@@ -1129,10 +1136,7 @@ impl Sugarloaf<'_> {
+
+     #[inline]
+     #[cfg(feature = "wgpu")]
+-    pub fn render_wgpu(
+-        &mut self,
+-        grids: &mut [(&mut crate::grid::GridRenderer, crate::grid::GridUniforms)],
+-    ) {
++    pub fn render_wgpu(&mut self, grids: &mut [crate::grid::GridFrame<'_>]) {
+         let ctx = match &mut self.ctx.inner {
+             crate::context::ContextType::Wgpu(wgpu) => wgpu,
+             _ => return,
+@@ -1202,23 +1206,12 @@ impl Sugarloaf<'_> {
+                 multiview_mask: None,
+             });
+
+-            // Grid passes first — cell bg/text composite under
+-            // the rich-text UI overlays drawn below. Wgpu
+-            // doesn't yet interleave kitty image layers with
+-            // the grid bg/text split (BrushRenderer::render
+-            // owns kitty image draws inline), so for now the
+-            // bg+text passes run back-to-back per panel —
+-            // same visual result as the prior single render
+-            // call. Re-ordering kitty layers around the
+-            // bg/text split would require pulling image
+-            // draws out of BrushRenderer::render — Metal
+-            // already does that; wgpu follow-up.
+-            for (grid, uniforms) in grids.iter_mut() {
+-                grid.render_bg_wgpu(&mut rpass, uniforms);
+-                grid.render_text_wgpu(&mut rpass, uniforms);
+-            }
+-
+-            self.renderer.render(ctx, &mut rpass);
++            self.renderer.render(
++                ctx,
++                &mut rpass,
++                grids,
++                [frame.texture.width(), frame.texture.height()],
++            );
+
+             // UI text pass (swash-backed). Lazy-init the
+             // wgpu pipeline + atlases on the first frame.

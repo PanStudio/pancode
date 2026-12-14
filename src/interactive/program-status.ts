@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 /**
- * OSC 7501 program status: the terminal tab PanCode's TUI owns shows whether PanCode is working, idle, or blocked on a
- * permission.
+ * Program status: the terminal tab PanCode's TUI owns shows whether PanCode is working, idle, or blocked on a
+ * permission. The PanCode window is told over its control channel and marks the tab itself, adding how the last turn
+ * ended; every other terminal gets OSC 7501.
  *
  * pi-tui sends the support query and writes a status only after the terminal answers it, so a terminal without OSC
  * 7501 gets nothing. PanCode narrows that further. Under a multiplexer (herdr, tmux, screen, Zellij)
@@ -14,8 +15,17 @@
 
 import { selfStateFor } from "../core/agent-self-state.js";
 import type { TelemetryHub } from "../core/telemetry/hub.js";
+import type { AgentStatusChangedPayload } from "../core/telemetry/live-events.js";
 import { multiplexed } from "../engine/instrumented-tui.js";
 import type { Terminal } from "../engine/tui.js";
+import {
+	isPantermControlAvailable,
+	listPantermSurfaces,
+	markPantermTab,
+	PANTERM_PANE_ENV,
+	PANTERM_TAB_ENV,
+} from "../lib/panterm/control.js";
+import type { PantermTabStatus } from "../lib/panterm/control-types.js";
 
 type ProgramStatusMode = "off" | "query" | "on";
 
@@ -43,7 +53,77 @@ interface ProgramStatusReportDeps {
 	env?: NodeJS.ProcessEnv;
 }
 
+/** The tab this PanCode marks: its own in the PanCode window, when the control channel reaches it and status is on. */
+export function windowTab(env: NodeJS.ProcessEnv = process.env): string | undefined {
+	if (programStatusMode(env) === "off" || !isPantermControlAvailable(env)) return undefined;
+	return env[PANTERM_TAB_ENV]?.trim() || undefined;
+}
+
+/**
+ * The mark for this PanCode's tab. A finished turn leaves `done` or `failed` on the tab until the next one starts;
+ * a turn the person stopped leaves none, and idle never erases what the turn's end left.
+ */
+function tabStatusFor(payload: AgentStatusChangedPayload, shown: PantermTabStatus): PantermTabStatus {
+	if (payload.phase === "idle") return shown === "working" || shown === "waiting" ? "idle" : shown;
+	if (payload.phase === "ended") {
+		const reason = payload.metadata?.reason;
+		if (reason === "error" || reason === "no_answer" || reason === "generation_guard") return "failed";
+		return reason === undefined || reason === "aborted" || reason === "cancelled" ? "idle" : "done";
+	}
+	return selfStateFor(payload.phase, payload.metadata?.toolName) === "blocked" ? "waiting" : "working";
+}
+
+/**
+ * Marks this PanCode in the PanCode window's strip (#67). The mark goes on this PanCode's own pane, so a tab of several
+ * panes shows each one's state and the window rolls them up to the tab; a window that only marks whole tabs refuses a
+ * pane, and from then the tab is marked. One request is in flight at a time, latest wins.
+ */
+function createWindowTabReport(
+	bus: ProgramStatusReportDeps["bus"],
+	tabId: string,
+	env: NodeJS.ProcessEnv,
+): { dispose(): void } {
+	let target = env[PANTERM_PANE_ENV]?.trim() || tabId;
+	let wanted: PantermTabStatus = "idle";
+	let sent: PantermTabStatus | null = null;
+	let sending = false;
+	const pump = async (): Promise<void> => {
+		if (sending) return;
+		sending = true;
+		while (sent !== wanted) {
+			const next = wanted;
+			const marked = await markPantermTab(target, next, { env });
+			if (!marked.ok && marked.kind === "refused" && target === env[PANTERM_PANE_ENV]?.trim()) {
+				const listed = await listPantermSurfaces({ env });
+				const current = listed.ok && listed.surfaces.find((s) => s.kind === "pane" && s.id === target);
+				if (current) {
+					target = current.tabId;
+					continue;
+				}
+			}
+			// Any other refused or failed request is not retried: the window is gone or does not know this tab.
+			sent = next;
+		}
+		sending = false;
+	};
+	void pump();
+	const unsubscribe = bus.subscribe("agent.status_changed", (payload) => {
+		wanted = tabStatusFor(payload, wanted);
+		void pump();
+	});
+	return {
+		dispose: () => {
+			unsubscribe();
+			// The shell PanCode was started from can live on in this tab.
+			wanted = "idle";
+			void pump();
+		},
+	};
+}
+
 export function createProgramStatusReport(deps: ProgramStatusReportDeps): { dispose(): void } {
+	const tabId = windowTab(deps.env);
+	if (tabId !== undefined) return createWindowTabReport(deps.bus, tabId, deps.env ?? process.env);
 	if (programStatusMode(deps.env) === "off") return { dispose: () => undefined };
 	let reported: string | null = null;
 	const report = (state: ReturnType<typeof selfStateFor>): void => {

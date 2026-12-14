@@ -33,11 +33,13 @@ import {
 import {
 	isSettingsPath,
 	STATE_LABELS,
+	SURFACE_MARKS,
 	sessionIdFromPath,
 	shortAge,
 	showsSettingsRail,
 	systemDetail,
 	type TaskRow,
+	taskRowState,
 	taskRows,
 	taskRowTitle,
 	visibleTaskCount,
@@ -469,14 +471,8 @@ function TaskItem({
 	const age = shortAge(row.at, now);
 	const label = STATE_LABELS[row.state];
 	const busy = actions.resuming === row.id || actions.controlling(row.id);
-	const glyph =
-		row.state === "working" || row.state === "starting" || actions.resuming === row.id ? (
-			<PancodePulse size={PULSE_SIZE.row} />
-		) : row.state === "approval" || row.state === "question" || row.state === "unknown" ? (
-			<span className="wb-dot wb-dot--approval" aria-hidden="true" />
-		) : row.state === "failed" ? (
-			<span className="wb-dot wb-dot--failed" aria-hidden="true" />
-		) : null;
+	const marked = actions.resuming === row.id ? "working" : taskRowState(row);
+	const glyph = <span aria-hidden="true">{SURFACE_MARKS[marked]}</span>;
 	const body = (
 		<>
 			<span className="wb-task__glyph">{glyph}</span>
@@ -498,7 +494,7 @@ function TaskItem({
 		? liveElsewhereLabel(row.liveElsewhere, formatTime(row.liveElsewhere.since))
 		: null;
 	const title = taskRowTitle(row.title, elsewhere, label);
-	const working = row.state === "working" || row.state === "starting";
+	const working = marked === "working";
 	if (confirming)
 		return (
 			<div className="wb-task" data-selected={selected} data-state={row.state}>

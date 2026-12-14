@@ -15,6 +15,7 @@
 
 import { homedir } from "node:os";
 import { terminalHost } from "../core/terminal-host.js";
+import type { TurnSurfaceState } from "../core/views/surface-state.js";
 import type { Component, TuiMode, TuiMouseEvent, TuiMouseEventResult } from "../engine/tui.js";
 import { MouseRegion, matchesKey, truncateToWidth, visibleWidth } from "../engine/tui.js";
 import { sanitizeCallTargetText } from "../lib/call-target/call-target.js";
@@ -43,7 +44,6 @@ import {
 	type SidebarNavSnapshot,
 } from "./sidebar-nav-model.js";
 import { clipPlain, clipTail, railBand, railPopup, splitPlain } from "./sidebar-popup.js";
-import type { RailMark } from "./theme/glyphs.js";
 import { GLYPH, padAnsi, pancodeTheme, RAIL_GLYPH, RAIL_MARKS } from "./theme/index.js";
 import { skinEpoch } from "./theme/tokens.js";
 
@@ -95,8 +95,6 @@ type SidebarRailMenuTarget =
 type RailAction = SidebarMenuAction | HomeRailAction;
 type RailMenuItem = SidebarMenuItem | HomeRowMenuItem;
 
-type TurnState = "waiting" | "live" | "idle";
-
 interface SidebarRailOptions {
 	/** Initial visibility; defaults to collapsed (`false`) when omitted. */
 	readonly initialExpanded?: boolean;
@@ -118,7 +116,7 @@ interface SidebarRailOptions {
 	/** Lightweight count of fleet runs needing operator attention while collapsed, avoiding disk/IPC work. */
 	readonly getAttentionCount?: () => number;
 	/** This process's own turn, which the current thread's mark follows as the thread header's does. */
-	readonly turnState?: () => TurnState;
+	readonly turnState?: () => TurnSurfaceState;
 	readonly getTerminalColumns?: () => number;
 	readonly getViewportRows?: () => number;
 	readonly requestRender: () => void;
@@ -205,11 +203,6 @@ type RailHitTarget =
 			readonly endX: number;
 			readonly hit: FolderHit;
 	  };
-
-/** This session's own mark in the agents tree, from this process's turn as the current thread's is. */
-function turnMark(turn: TurnState): RailMark {
-	return turn === "waiting" ? "needs" : turn === "live" ? "live" : "idle";
-}
 
 /** A worker row's popup is keyed by its run, the same key the run inspector it carries uses. */
 function agentTarget(agent: SidebarAgentItem): SidebarRailMenuTarget {
@@ -665,13 +658,7 @@ function renderHomeRail(
 				const banded = frame.openMenu === null && frame.band === railActionKey(action);
 				const mark =
 					entry.kind === "resume" && entry.liveState !== undefined
-						? `${
-								entry.liveState === "waiting"
-									? RAIL_MARKS.needs.glyph
-									: entry.liveState === "idle"
-										? RAIL_MARKS.idle.glyph
-										: RAIL_MARKS.live.glyph
-							} `
+						? `${RAIL_MARKS[entry.liveState === "running" ? "working" : entry.liveState].glyph} `
 						: "";
 				const fullLabel = `${mark}${sanitizeCallTargetText(entry.label)}`;
 				// On the selection band, spill a clipped two-row title onto its subtitle row instead of clipping (#46).
@@ -735,7 +722,7 @@ function goalHasFacts(goal: SidebarGoalItem): boolean {
 
 /** The THREADS view: scrollable threads, then the agents tree, the rail menu's popup when open, and the footer. */
 function renderExpandedRail(
-	frame: RailFrame & { readonly loading: boolean; readonly turn: TurnState; readonly scrollTop: number },
+	frame: RailFrame & { readonly loading: boolean; readonly turn: TurnSurfaceState; readonly scrollTop: number },
 ): ScrollableRenderResult {
 	const { snapshot, openMenu, band } = frame;
 	const theme = pancodeTheme();
@@ -858,8 +845,8 @@ function renderExpandedRail(
 			let waiting = 0;
 			for (const agent of agents) {
 				if (!agent.reachable || agent.self === true) continue;
-				if (agent.mark === "needs") waiting += 1;
-				else if (agent.mark === "live") live += 1;
+				if (agent.mark === "waiting") waiting += 1;
+				else if (agent.mark === "working") live += 1;
 			}
 			const total = waiting + live;
 			const count = total > 0 ? `${theme.fg(waiting > 0 ? "warning" : "annotation", String(total))} ` : "";
@@ -884,10 +871,11 @@ function renderExpandedRail(
 				const indent = "  ".repeat(Math.min(agent.depth, MAX_AGENT_INDENT));
 				const width = Math.max(1, textWidth - indent.length);
 				const banded = action !== undefined && on(action);
-				const markKey = agent.self === true ? turnMark(frame.turn) : agent.mark;
+				// This session's own mark comes from this process's turn, as the current thread's does.
+				const markKey = agent.self === true ? frame.turn : agent.mark;
 				const paintTitle = (text: string): string =>
 					agent.reachable
-						? theme.style(markKey === "settled" ? "secondaryDescription" : "body", text, { bold: true })
+						? theme.style(markKey === "done" ? "secondaryDescription" : "body", text, { bold: true })
 						: theme.fg("annotation", text);
 				// On the selection band, spill a clipped agent label onto row 1 in the title's style (#46).
 				const spilled = banded && visibleWidth(agent.label) > width ? splitPlain(agent.label, width) : null;
@@ -1314,11 +1302,16 @@ interface RailRenderInput {
 	readonly hasSnapshot: boolean;
 	readonly cached: RailCacheEntry | null;
 	attentionCount(): number;
-	turnState(): TurnState;
+	turnState(): TurnSurfaceState;
 	band(): string | null;
 	keyedStops(): boolean;
 	resolveSelection(): boolean;
-	draw(width: number, height: number, turn: TurnState, shown: string | null): { lines: string[]; hits: RailHitTarget[] };
+	draw(
+		width: number,
+		height: number,
+		turn: TurnSurfaceState,
+		shown: string | null,
+	): { lines: string[]; hits: RailHitTarget[] };
 	onNarrowCollapse(): void;
 	onClearNarrow(): void;
 	onNeedsRefresh(): void;
@@ -1574,7 +1567,7 @@ function drawExpandedRail(input: {
 	readonly frame: RailFrame;
 	readonly view: SidebarRailView;
 	readonly focused: boolean;
-	readonly turn: TurnState;
+	readonly turn: TurnSurfaceState;
 	readonly scrollTop: Record<"home" | "threads", number>;
 	readonly data: ReturnType<typeof createRailData>;
 }): {
@@ -2205,7 +2198,7 @@ export function createSidebarRail(options: SidebarRailOptions): SidebarRail {
 	});
 
 	/** Draw the expanded rail on `band`. */
-	const draw = (width: number, height: number, turn: TurnState, shown: string | null) => {
+	const draw = (width: number, height: number, turn: TurnSurfaceState, shown: string | null) => {
 		const frame: RailFrame = {
 			width,
 			height,

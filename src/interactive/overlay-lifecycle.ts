@@ -43,6 +43,7 @@ type OverlayLifecycleApplicationDeps = Pick<
 	| "getSessionId"
 	| "getSettings"
 	| "getTaskBoard"
+	| "terminalHost"
 	| "editTaskBoard"
 	| "userTasks"
 	| "userTasksInbox"
@@ -556,6 +557,22 @@ function localAskUserControlCallbacks(
 	};
 }
 
+function taskPorts({
+	terminalHost,
+	getTaskBoard,
+	editTaskBoard,
+	userTasks,
+	userTasksInbox,
+}: OverlayLifecycleApplicationDeps) {
+	return {
+		...(terminalHost ? { terminalHost } : {}),
+		...(getTaskBoard ? { getTaskBoard } : {}),
+		...(editTaskBoard ? { editTaskBoard } : {}),
+		...(userTasks ? { userTasks } : {}),
+		...(userTasksInbox ? { userTasksInbox } : {}),
+	};
+}
+
 export function createOverlayLifecycle(deps: OverlayLifecycleRuntimeDeps): OverlayLifecycleController {
 	const {
 		tui,
@@ -803,10 +820,7 @@ export function createOverlayLifecycle(deps: OverlayLifecycleRuntimeDeps): Overl
 		getSlashNotice: () => deps.getSlashContext().notice,
 		renderTaskIsland: () => interactiveTickers.renderTaskIsland(),
 		requestRender: () => tui.requestRender(),
-		...(deps.app.getTaskBoard ? { getTaskBoard: deps.app.getTaskBoard } : {}),
-		...(deps.app.editTaskBoard ? { editTaskBoard: deps.app.editTaskBoard } : {}),
-		...(deps.app.userTasks ? { userTasks: deps.app.userTasks } : {}),
-		...(deps.app.userTasksInbox ? { userTasksInbox: deps.app.userTasksInbox } : {}),
+		...taskPorts(deps.app),
 		...(deps.app.getDecisionBoard ? { getDecisionBoard: deps.app.getDecisionBoard } : {}),
 		...(deps.app.sessionFlowRestricted ? { sessionFlowRestricted: deps.app.sessionFlowRestricted } : {}),
 		...(footer.decisionHistory === undefined ? {} : { decisionHistory: footer.decisionHistory }),

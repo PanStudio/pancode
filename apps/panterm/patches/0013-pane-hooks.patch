@@ -1,0 +1,1301 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: akougkas <akougkas@users.noreply.github.com>
+Date: Mon, 14 Dec 2026 07:20:38 -0600
+Subject: [PATCH] panterm: connect the layout, renderer, strip and input to Rio
+
+
+diff --git a/frontends/rioterm/src/layout/mod.rs b/frontends/rioterm/src/layout/mod.rs
+index 741eed67d56f1a463475f7c11f891d9ecbb63328..0c3af7a683d467fb76fb26ca1ebb810fa2dccf25 100644
+--- a/frontends/rioterm/src/layout/mod.rs
++++ b/frontends/rioterm/src/layout/mod.rs
+@@ -1,5 +1,7 @@
+ #[cfg(test)]
+ mod compute_tests;
++mod panterm;
++mod panterm_share;
+
+ use crate::context::Context;
+ use crate::mouse::Mouse;
+@@ -106,14 +108,24 @@ impl Default for BorderConfig {
+ }
+
+ pub struct ContextGrid<T: EventListener> {
++    pub tab_id: crate::context::panterm::TabId,
++    /// Back to front. Nodes are in inner, outside the tiled tree.
++    pub floats: Vec<crate::context::panterm::FloatingPane>,
++    focus_history: Vec<NodeId>,
++    /// None = automatic; Some("") = explicitly ungrouped; otherwise group key.
++    pub group_override: Option<String>,
+     pub width: f32,
+     pub height: f32,
+     pub current: NodeId,
++    pub tag: String,
++    pub startup: bool,
++    pub saved_title: Option<String>,
+     pub scaled_margin: Margin,
+     // custom_title has priority over the active panel's computed title.
+     pub custom_title: Option<String>,
+-    // custom_color is the tab's background override (tab color picker).
+-    pub custom_color: Option<[f32; 4]>,
++    pub style: crate::panterm_tab::TabStyle,
++    /// When the tab was last shown, as a count that only orders tabs.
++    pub seen: u64,
+     // bell is set when a pane in this tab rang while the tab was in the
+     // background; cleared once the tab is focused again.
+     pub bell: bool,
+@@ -129,6 +141,7 @@ pub struct ContextGrid<T: EventListener> {
+ pub struct ContextGridItem<T: EventListener> {
+     pub val: Context<T>,
+     pub layout_rect: [f32; 4],
++    float_header: f32,
+ }
+
+ impl<T: rio_backend::event::EventListener> ContextGridItem<T> {
+@@ -136,6 +149,7 @@ impl<T: rio_backend::event::EventListener> ContextGridItem<T> {
+         Self {
+             val: context,
+             layout_rect: [0.0; 4],
++            float_header: 0.0,
+         }
+     }
+
+@@ -219,6 +233,7 @@ impl<T: rio_backend::event::EventListener> ContextGrid<T> {
+
+         // Use NodeId as the key
+         let mut inner = FxHashMap::default();
++        let tab_id = context.tab_id;
+         inner.insert(panel_node, ContextGridItem::new(context));
+
+         let border_config = BorderConfig {
+@@ -227,11 +242,19 @@ impl<T: rio_backend::event::EventListener> ContextGrid<T> {
+         };
+
+         let mut grid = Self {
++            tab_id,
++            floats: Vec::new(),
++            focus_history: vec![panel_node],
++            group_override: None,
+             inner,
+             current: panel_node,
++            tag: String::new(),
++            startup: false,
++            saved_title: None,
+             scaled_margin,
+             custom_title: None,
+-            custom_color: None,
++            style: Default::default(),
++            seen: 0,
+             bell: false,
+             scale,
+             width,
+@@ -247,7 +270,11 @@ impl<T: rio_backend::event::EventListener> ContextGrid<T> {
+     }
+
+     #[inline]
+-    #[allow(dead_code)]
++    pub fn get(&self, key: NodeId) -> Option<&ContextGridItem<T>> {
++        self.inner.get(&key)
++    }
++
++    #[inline]
+     pub fn get_mut(&mut self, key: NodeId) -> Option<&mut ContextGridItem<T>> {
+         self.inner.get_mut(&key)
+     }
+@@ -264,10 +291,67 @@ impl<T: rio_backend::event::EventListener> ContextGrid<T> {
+     }
+
+     #[inline]
++    /// The status the strip shows for this tab: the most urgent of its own
++    /// and its live panes'.
++    pub fn status(&self) -> crate::panterm_tab::TabStatus {
++        let panes = self.inner.values().map(|item| &item.val);
++        crate::panterm_tab::TabStatus::most_urgent(
++            std::iter::once(self.style.status)
++                .chain(panes.map(|pane| pane.status)),
++        )
++    }
++
++    /// The session that opened this tab, from PanCode's terminal tag
++    /// `<session>/<kind>/<name>`. Any other tag names no opener: a thread
++    /// tab's bare tag is the session that runs in it.
++    pub fn opener(&self) -> Option<&str> {
++        let mut parts = self.tag.split('/');
++        let (session, kind) = (parts.next()?, parts.next()?);
++        let known = [
++            "panos",
++            "worker-view",
++            "dashboard",
++            "pancode-view",
++            "command",
++        ];
++        (parts.count() == 1 && !session.is_empty() && known.contains(&kind))
++            .then_some(session)
++    }
++
++    /// The strip group this tab belongs to: the one it was dropped into,
++    /// else the session that opened it, else the session a pane of it
++    /// hosts. A pinned tab stands alone.
++    pub fn group_key(&self) -> Option<String> {
++        if self.style.pinned {
++            return None;
++        }
++        if let Some(key) = &self.group_override {
++            return (!key.is_empty()).then(|| key.clone());
++        }
++        if let Some(opener) = self.opener() {
++            return Some(opener.to_owned());
++        }
++        self.inner
++            .values()
++            .filter_map(|item| Some(item.val.workspace.target()?.session.clone()))
++            .filter(|session| !session.is_empty())
++            .min()
++    }
++
+     pub fn len(&self) -> usize {
+         self.inner.len()
+     }
+
++    #[inline]
++    pub fn is_remote(&self) -> bool {
++        self.current().is_remote()
++    }
++
++    #[inline]
++    pub fn remote_host_id(&self) -> Option<&str> {
++        self.current().remote.as_ref().map(|r| r.target.id.as_str())
++    }
++
+     pub fn panel_count(&self) -> usize {
+         self.inner.len()
+     }
+@@ -298,6 +382,7 @@ impl<T: rio_backend::event::EventListener> ContextGrid<T> {
+         };
+         self.tree.compute_layout(self.root_node, available)?;
+         self.update_layout_rects();
++        self.layout_floats();
+         Ok(())
+     }
+
+@@ -330,13 +415,18 @@ impl<T: rio_backend::event::EventListener> ContextGrid<T> {
+     }
+
+     pub fn find_context_at_position(&self, x: f32, y: f32) -> Option<NodeId> {
++        self.float_at(x, y).or_else(|| self.tile_at(x, y))
++    }
++
++    pub fn tile_at(&self, x: f32, y: f32) -> Option<NodeId> {
+         // Adjust for window margin - layout_rect is relative to root container
+         let adj_x = x - self.scaled_margin.left;
+         let adj_y = y - self.scaled_margin.top;
+
+         for (&node_id, item) in &self.inner {
+             let [left, top, width, height] = item.layout_rect;
+-            if adj_x >= left
++            if !item.is_float()
++                && adj_x >= left
+                 && adj_x < left + width
+                 && adj_y >= top
+                 && adj_y < top + height
+@@ -350,7 +440,7 @@ impl<T: rio_backend::event::EventListener> ContextGrid<T> {
+     /// Find a draggable border near the given mouse position (physical pixels).
+     /// Returns None if no border is within the hit threshold.
+     pub fn find_border_at_position(&self, x: f32, y: f32) -> Option<PanelBorder> {
+-        if self.inner.len() <= 1 {
++        if self.inner.len() <= 1 || self.float_at(x, y).is_some() {
+             return None;
+         }
+
+@@ -751,7 +841,7 @@ impl<T: rio_backend::event::EventListener> ContextGrid<T> {
+                             }
+
+                             let _ = self.tree.remove_child(child, grandchild);
+-                            let _ = self.tree.remove_child(node, child);
++                            let _ = self.tree.remove(child);
+                             let _ =
+                                 self.tree.insert_child_at_index(node, idx, grandchild);
+                             collapsed = true;
+@@ -759,7 +849,7 @@ impl<T: rio_backend::event::EventListener> ContextGrid<T> {
+                         }
+                     } else if grandchildren.is_empty() {
+                         // Empty container — remove it
+-                        let _ = self.tree.remove_child(node, child);
++                        let _ = self.tree.remove(child);
+                         collapsed = true;
+                         break;
+                     } else {
+@@ -898,49 +988,13 @@ impl<T: rio_backend::event::EventListener> ContextGrid<T> {
+         None
+     }
+
+-    fn apply_taffy_layout(&mut self, sugarloaf: &mut Sugarloaf) -> bool {
++    fn apply_taffy_layout(&mut self, _sugarloaf: &mut Sugarloaf) -> bool {
+         if self.compute_layout().is_err() {
+             return false;
+         }
+
+-        let scale = sugarloaf.ctx.scale();
+-        let is_multi_panel = self.inner.len() > 1;
+-
+         for item in self.inner.values_mut() {
+-            let [abs_x, abs_y, width, height] = item.layout_rect;
+-
+-            let x = (abs_x + self.scaled_margin.left) / scale;
+-            let y = (abs_y + self.scaled_margin.top) / scale;
+-
+-            // Clear margin since Taffy layout already accounts for spacing
+-            item.val.dimension.margin = Margin::all(0.0);
+-            let resized =
+-                item.val.dimension.width != width || item.val.dimension.height != height;
+-            item.val.dimension.update_width(width);
+-            item.val.dimension.update_height(height);
+-
+-            // Update terminal size
+-            let mut terminal = item.val.terminal.lock();
+-            if resized {
+-                terminal.end_sync_update();
+-            }
+-            terminal.resize::<ContextDimension>(item.val.dimension);
+-            drop(terminal);
+-
+-            let winsize =
+-                crate::renderer::utils::terminal_dimensions(&item.val.dimension);
+-            let _ = item.val.messenger.send_resize(winsize);
+-
+-            // The reflow damages the Crosswords, but the present gate reads
+-            // `pending_update.is_dirty()` and skips the panel before reading
+-            // that. Mark it dirty so an idle terminal still presents.
+-            item.val.renderable_content.pending_update.set_dirty();
+-
+-            // Panel position / clipping bounds are tracked rio-side
+-            // now; the grid pass reads `panel_rect` from the renderer's
+-            // own per-panel iteration. Sugarloaf no longer carries
+-            // panel metadata.
+-            let _ = (x, y, abs_x, abs_y, width, height, is_multi_panel);
++            item.apply_size();
+         }
+         true
+     }
+@@ -987,9 +1041,9 @@ impl<T: rio_backend::event::EventListener> ContextGrid<T> {
+         let keys = self.get_ordered_keys();
+         if let Some(current_pos) = keys.iter().position(|&k| k == self.current) {
+             if current_pos >= keys.len() - 1 {
+-                self.current = keys[0];
++                self.focus_pane(keys[0]);
+             } else {
+-                self.current = keys[current_pos + 1];
++                self.focus_pane(keys[current_pos + 1]);
+             }
+         }
+     }
+@@ -1005,7 +1059,7 @@ impl<T: rio_backend::event::EventListener> ContextGrid<T> {
+             if current_pos >= keys.len() - 1 {
+                 return false;
+             } else {
+-                self.current = keys[current_pos + 1];
++                self.focus_pane(keys[current_pos + 1]);
+                 return true;
+             }
+         }
+@@ -1021,9 +1075,9 @@ impl<T: rio_backend::event::EventListener> ContextGrid<T> {
+         let keys = self.get_ordered_keys();
+         if let Some(current_pos) = keys.iter().position(|&k| k == self.current) {
+             if current_pos == 0 {
+-                self.current = keys[keys.len() - 1];
++                self.focus_pane(keys[keys.len() - 1]);
+             } else {
+-                self.current = keys[current_pos - 1];
++                self.focus_pane(keys[current_pos - 1]);
+             }
+         }
+     }
+@@ -1039,7 +1093,7 @@ impl<T: rio_backend::event::EventListener> ContextGrid<T> {
+             if current_pos == 0 {
+                 return false;
+             } else {
+-                self.current = keys[current_pos - 1];
++                self.focus_pane(keys[current_pos - 1]);
+                 return true;
+             }
+         }
+@@ -1095,6 +1149,36 @@ impl<T: rio_backend::event::EventListener> ContextGrid<T> {
+         }
+     }
+
++    #[inline]
++    pub fn current_node(&self) -> NodeId {
++        if self.inner.contains_key(&self.current) {
++            self.current
++        } else if let Some(root) = self.root {
++            root
++        } else {
++            self.current
++        }
++    }
++
++    pub fn context_with_computed_dimension(
++        &self,
++        node_id: NodeId,
++    ) -> Option<(&Context<T>, Margin)> {
++        let item = self.inner.get(&node_id)?;
++        let margin = if self.inner.len() <= 1 {
++            self.scaled_margin
++        } else {
++            let [abs_x, abs_y, _, _] = item.content_rect();
++            Margin {
++                left: self.scaled_margin.left + abs_x,
++                top: self.scaled_margin.top + abs_y,
++                right: self.scaled_margin.right,
++                bottom: self.scaled_margin.bottom,
++            }
++        };
++        Some((&item.val, margin))
++    }
++
+     pub fn current_context_with_computed_dimension(&self) -> (&Context<T>, Margin) {
+         let len = self.inner.len();
+         if len <= 1 {
+@@ -1113,7 +1197,7 @@ impl<T: rio_backend::event::EventListener> ContextGrid<T> {
+             // absolute offset so that mouse coordinates (which are relative
+             // to the window) are correctly translated to panel-local grid
+             // positions.
+-            let [abs_x, abs_y, _, _] = current_item.layout_rect;
++            let [abs_x, abs_y, _, _] = current_item.content_rect();
+             let margin = Margin {
+                 left: self.scaled_margin.left + abs_x,
+                 top: self.scaled_margin.top + abs_y,
+@@ -1146,7 +1230,7 @@ impl<T: rio_backend::event::EventListener> ContextGrid<T> {
+         // Use Taffy's find_context_at_position to find the panel
+         if let Some(context_id) = self.find_context_at_position(x, y) {
+             if context_id != self.current {
+-                self.current = context_id;
++                self.focus_pane(context_id);
+                 return true;
+             }
+         }
+@@ -1671,6 +1755,9 @@ impl<T: rio_backend::event::EventListener> ContextGrid<T> {
+     /// overlays and the images they drew.
+     pub fn remove_from_sugarloaf(&self, sugarloaf: &mut Sugarloaf) {
+         for item in self.inner.values() {
++            sugarloaf
++                .font_library()
++                .remove_glyph_registry(item.val.route_id);
+             sugarloaf.clear_image_overlays_for(item.val.rich_text_id);
+             sugarloaf.remove_route_images(item.val.route_id);
+         }
+diff --git a/frontends/rioterm/src/mouse/mod.rs b/frontends/rioterm/src/mouse/mod.rs
+index 0ab2eb9593e8d43d90a63d88af30004df1d51ed3..ee16c60bcc1fb6549cd0701d26291a068c1edeeb 100644
+--- a/frontends/rioterm/src/mouse/mod.rs
++++ b/frontends/rioterm/src/mouse/mod.rs
+@@ -27,6 +27,13 @@ pub struct Mouse {
+     pub last_click_button: MouseButton,
+     pub click_state: ClickState,
+     pub accumulated_scroll: AccumulatedScroll,
++    /// `route_id` of the pane that owns `accumulated_scroll`, so sub-cell
++    /// remainder never leaks when the pointer moves to a different pane.
++    pub accumulated_scroll_route: Option<usize>,
++    /// True after `CursorMoved` delivers coordinates inside the window and
++    /// until `CursorLeft`, so wheel events outside the window stay on the
++    /// selected pane.
++    pub inside_window: bool,
+     pub square_side: Side,
+     pub inside_text_area: bool,
+     /// Cursor X in physical pixels. `f64` so subpixel precision from
+@@ -67,6 +74,8 @@ impl Default for Mouse {
+             inside_text_area: Default::default(),
+             on_border: false,
+             accumulated_scroll: AccumulatedScroll::default(),
++            accumulated_scroll_route: None,
++            inside_window: false,
+             x: 0.0,
+             y: 0.0,
+             raw_y: 0.0,
+diff --git a/frontends/rioterm/src/renderer/island.rs b/frontends/rioterm/src/renderer/island.rs
+index 4953a9dc3a9c345a79148d2a25553cad442b943b..26b79fae9b014363c763e400518e2bfe5389133f 100644
+--- a/frontends/rioterm/src/renderer/island.rs
++++ b/frontends/rioterm/src/renderer/island.rs
+@@ -6,6 +6,10 @@
+ // island.rs was originally retired from boo editor
+ // which is licensed under MIT license.
+
++mod panterm;
++pub(crate) mod rail;
++pub use panterm::*;
++
+ use crate::context::ContextManager;
+ use crate::renderer::helpers::spring::Spring;
+ use rio_backend::event::{EventProxy, ProgressReport, ProgressState};
+diff --git a/frontends/rioterm/src/renderer/mod.rs b/frontends/rioterm/src/renderer/mod.rs
+index 829e32f83c1ef9a5ebe339528c469aae7f35e36a..8bde1a91b9ce97835bfbe9efefe653e15026639e 100644
+--- a/frontends/rioterm/src/renderer/mod.rs
++++ b/frontends/rioterm/src/renderer/mod.rs
+@@ -12,6 +12,7 @@ pub mod confirm_quit;
+ pub mod custom_cursor;
+ pub mod helpers;
+ pub mod island;
++pub(crate) mod panterm;
+ pub mod scrollbar;
+ pub mod search;
+ pub mod trail_cursor;
+@@ -159,7 +160,7 @@ pub struct Renderer {
+     pub colors: List,
+     pub navigation: Navigation,
+     pub margin: rio_backend::config::layout::Margin,
+-    pub island: Option<island::Island>,
++    pub island: Option<island::Strip>,
+     pub command_palette: command_palette::CommandPalette,
+     unfocused_split_opacity: f32,
+     unfocused_split_fill: Option<ColorArray>,
+@@ -227,12 +228,14 @@ impl Renderer {
+         }
+
+         let island = if config.navigation.is_enabled() {
+-            Some(island::Island::new(
++            let mut island = island::Strip::new(
+                 named_colors.tabs,
+                 named_colors.tabs_active,
+                 config.navigation.hide_if_single,
+                 config.navigation.max_tab_width,
+-            ))
++            );
++            island.status_colors = island::status_colors(&named_colors);
++            Some(island)
+         } else {
+             None
+         };
+@@ -445,6 +448,10 @@ impl Renderer {
+             && !self.command_palette.is_enabled()
+             && !self.search.is_active()
+             && !self.confirm_quit.is_active()
++            && !self
++                .island
++                .as_ref()
++                .is_some_and(|island| island.is_tab_chooser_open())
+     }
+
+     #[inline]
+@@ -465,7 +472,7 @@ impl Renderer {
+         }
+
+         for grid_context in grid.contexts_mut().values_mut() {
+-            let panel_rect = grid_context.layout_rect;
++            let panel_rect = grid_context.content_rect();
+             let context = grid_context.context_mut();
+
+             let force_full_damage = has_active_changed || self.is_game_mode_enabled;
+@@ -526,8 +533,10 @@ impl Renderer {
+                 // dividers onto neighbor panels.
+                 let clip_x0 = origin_x;
+                 let clip_y0 = origin_y;
+-                let clip_x1 = origin_x + rc.columns as f32 * cell_width;
+-                let clip_y1 = origin_y + rc.screen_lines as f32 * cell_height;
++                let clip_x1 =
++                    origin_x + (rc.columns as f32 * cell_width).min(panel_rect[2]);
++                let clip_y1 =
++                    origin_y + (rc.screen_lines as f32 * cell_height).min(panel_rect[3]);
+
+                 let overlays = sugarloaf
+                     .image_overlays
+@@ -632,6 +641,18 @@ impl Renderer {
+                         (clip_x0, clip_y0, clip_x1, clip_y1),
+                     );
+                 }
++                // After parking, restore only images that actually scroll into view.
++                for image in overlays.iter().map(|o| o.image_id) {
++                    if image < route_image_key(route_id, atlas_image_key(0)) {
++                        if let std::collections::hash_map::Entry::Vacant(entry) =
++                            sugarloaf.image_data.entry(image)
++                        {
++                            if let Some(stored) = rc.kitty_images.get(&(image as u32)) {
++                                entry.insert(rio_backend::sugarloaf::GraphicDataEntry::from_graphic_data(stored.data.clone()));
++                            }
++                        }
++                    }
++                }
+             } else if rc.kitty_graphics_dirty {
+                 // All placements (kitty and atlas) were removed, so drop
+                 // this panel's overlay vec.
+@@ -689,7 +710,7 @@ impl Renderer {
+         if self.scrollbar.is_enabled() {
+             self.scrollbar.clear_panel_states();
+             for grid_context in grid.contexts_mut().values() {
+-                let panel_rect = grid_context.layout_rect;
++                let panel_rect = grid_context.content_rect();
+                 let ctx = grid_context.context();
+                 let rc = &ctx.renderable_content;
+                 self.scrollbar
+@@ -724,7 +745,7 @@ impl Renderer {
+             // Within-grid comparison: taffy keys are only meaningful
+             // inside a single tab's tree.
+             let active_key = grid.current;
+-            for (key, grid_context) in grid.contexts_mut().iter() {
++            for (key, grid_context) in grid.contexts() {
+                 if &active_key == key {
+                     continue;
+                 }
+@@ -742,18 +763,25 @@ impl Renderer {
+                 let cell_h = dim.cell.cell_height as f32;
+                 let cols = dim.columns.max(1) as f32;
+                 let rows = dim.lines.max(1) as f32;
+-                let panel_left =
+-                    (grid_context.layout_rect[0] + grid_scaled_margin.left).round();
+-                let panel_top =
+-                    (grid_context.layout_rect[1] + grid_scaled_margin.top).round();
++                let [left, top, width, height] = grid_context.content_rect();
++                let panel_left = (left + grid_scaled_margin.left).round();
++                let panel_top = (top + grid_scaled_margin.top).round();
+                 let x = panel_left / scale_factor;
+                 let y = panel_top / scale_factor;
+-                let w = (cols * cell_w) / scale_factor;
+-                let h = (rows * cell_h) / scale_factor;
+-                sugarloaf.rect(None, x, y, w, h, dim_color, 0.0, 3);
++                let w = (cols * cell_w).min(width) / scale_factor;
++                let h = (rows * cell_h).min(height) / scale_factor;
++                panterm::exposed(
++                    grid,
++                    Some((grid_context.val.rich_text_id, grid_context.content_rect())),
++                    sugarloaf,
++                    |sl| {
++                        sl.rect(None, x, y, w, h, dim_color, 0.0, 3);
++                    },
++                );
+             }
+         }
+
++        panterm::frames(grid, sugarloaf, &self.named_colors);
+         if let Some(island) = &mut self.island {
+             let island_bg = self
+                 .last_window_bg
+@@ -811,15 +839,22 @@ impl Renderer {
+         let panel_count = self.scrollbar.panel_states().len();
+         for i in 0..panel_count {
+             let state = self.scrollbar.panel_states()[i];
+-            self.scrollbar.render(
++            panterm::exposed(
++                context_manager.current_grid(),
++                Some((state.rich_text_id, state.panel_rect)),
+                 sugarloaf,
+-                state.panel_rect,
+-                scale_factor,
+-                state.display_offset,
+-                state.history_size,
+-                state.screen_lines,
+-                state.rich_text_id,
+-                grid_margin_sb,
++                |sl| {
++                    self.scrollbar.render(
++                        sl,
++                        state.panel_rect,
++                        scale_factor,
++                        state.display_offset,
++                        state.history_size,
++                        state.screen_lines,
++                        state.rich_text_id,
++                        grid_margin_sb,
++                    )
++                },
+             );
+         }
+
+@@ -833,7 +868,9 @@ impl Renderer {
+             let y = (rect.y + grid_scaled_margin.top) / scale_factor;
+             let width = rect.width / scale_factor;
+             let height = rect.height / scale_factor;
+-            sugarloaf.rect(None, x, y, width, height, rect.color, 0.0, 1);
++            panterm::exposed(context_manager.current_grid(), None, sugarloaf, |sl| {
++                sl.rect(None, x, y, width, height, rect.color, 0.0, 1);
++            });
+         }
+
+         // Derive the window bg color from the currently-active panel's
+diff --git a/frontends/rioterm/src/screen/mod.rs b/frontends/rioterm/src/screen/mod.rs
+index 69df91016d0301b113e29188d1e320e9f720d9d4..1cfc9fff852f852327f14542c6732bd3b4b65c75 100644
+--- a/frontends/rioterm/src/screen/mod.rs
++++ b/frontends/rioterm/src/screen/mod.rs
+@@ -7,6 +7,7 @@
+ // which is licensed under Apache 2.0 license.
+
+ pub mod hint;
++pub mod panterm;
+ pub mod touch;
+
+ use crate::bindings::kitty_keyboard::build_key_sequence;
+@@ -98,6 +99,7 @@ pub struct Screen<'screen> {
+     /// still refreshes it. Reset on wheel scroll and highlight clears.
+     last_hint_probe: Option<(Pos, rio_window::keyboard::ModifiersState)>,
+     pub resize_state: Option<crate::layout::ResizeState>,
++    float_drag: Option<panterm::FloatDrag>,
+     #[cfg(target_os = "macos")]
+     pub allow_manual_dragging: bool,
+     last_chrome_press: Option<ChromePress>,
+@@ -246,6 +248,7 @@ impl Screen<'_> {
+         );
+
+         let context_manager_config = context::ContextManagerConfig {
++            launch_env: Vec::new(),
+             #[cfg(test)]
+             dead_pty: false,
+             cwd: config.navigation.current_working_directory,
+@@ -348,6 +351,7 @@ impl Screen<'_> {
+             bindings,
+             last_ime_cursor_pos: None,
+             resize_state: None,
++            float_drag: None,
+             #[cfg(target_os = "macos")]
+             allow_manual_dragging: config.navigation.is_enabled(),
+             last_chrome_press: None,
+@@ -466,6 +470,7 @@ impl Screen<'_> {
+     #[inline]
+     pub fn reset_mouse(&mut self) {
+         self.mouse.accumulated_scroll = crate::mouse::AccumulatedScroll::default();
++        self.mouse.accumulated_scroll_route = None;
+     }
+
+     #[inline]
+@@ -555,6 +560,7 @@ impl Screen<'_> {
+         self.renderer.is_window_focused = was_focused;
+         if let Some(mut island) = old_island {
+             island.update_colors(config.colors.tabs, config.colors.tabs_active);
++            island.status_colors = island::status_colors(&config.colors);
+             island.max_tab_width = config.navigation.max_tab_width;
+             self.renderer.island = Some(island);
+         }
+@@ -623,8 +629,6 @@ impl Screen<'_> {
+         } else {
+             self.sugarloaf.clear_background_image();
+         }
+-
+-        self.resize_all_contexts();
+     }
+
+     #[inline]
+@@ -654,7 +658,6 @@ impl Screen<'_> {
+             .update_dimensions(&mut self.sugarloaf);
+
+         self.mark_dirty();
+-        self.resize_all_contexts();
+         self.refresh_titles();
+         // Reflowed cursor displacement is layout, not travel.
+         self.renderer.trail_cursor.snap();
+@@ -820,6 +823,10 @@ impl Screen<'_> {
+         let mode = self.get_mode();
+         let mods = self.modifiers.state();
+
++        if self.recovery_key(key, mode, clipboard) {
++            return;
++        }
++
+         if key.state == ElementState::Released {
+             if !mode.contains(Mode::REPORT_EVENT_TYPES)
+                 || mode.contains(Mode::VI)
+@@ -1030,6 +1037,7 @@ impl Screen<'_> {
+             }
+
+             if binding.is_triggered_by(binding_mode.to_owned(), mods, &button)
++                && crate::panterm_policy::is_action_allowed(&binding.action)
+                 && binding.action == Act::PasteSelection
+             {
+                 let content = clipboard.get(ClipboardType::Selection);
+@@ -1087,6 +1095,9 @@ impl Screen<'_> {
+             };
+
+             if binding.is_triggered_by(binding_mode.to_owned(), mods, &key_match) {
++                if !crate::panterm_policy::is_action_allowed(&action) {
++                    continue;
++                }
+                 *ignore_chars.get_or_insert(true) &= action != Act::ReceiveChar;
+
+                 match &action {
+@@ -1277,10 +1288,10 @@ impl Screen<'_> {
+                         self.mark_dirty();
+                     }
+                     Act::SplitRight => {
+-                        self.split_right();
++                        self.panterm_split_right();
+                     }
+                     Act::SplitDown => {
+-                        self.split_down();
++                        self.panterm_split_down();
+                     }
+                     Act::MoveDividerUp => {
+                         // User wants divider to move up visually, which means expanding the bottom split
+@@ -1306,28 +1317,15 @@ impl Screen<'_> {
+                         self.context_manager.toggle_quake();
+                     }
+                     Act::CloseCurrentSplitOrTab => {
+-                        self.close_split_or_tab(clipboard);
++                        self.panterm_close_split_or_tab(clipboard);
+                     }
+                     Act::TabCreateNew => {
+-                        self.create_tab(clipboard);
++                        self.request_new_tab(clipboard);
+                     }
+                     Act::TabCloseCurrent => {
+-                        self.close_tab(clipboard);
+-                    }
+-                    Act::TabCloseUnfocused => {
+-                        self.clear_selection();
+-                        self.cancel_search(clipboard);
+-                        if self.ctx().len() <= 1 {
+-                            return true;
+-                        }
+-                        self.context_manager
+-                            .close_unfocused_tabs(&mut self.sugarloaf);
+-                        if let Some(ref mut island) = self.renderer.island {
+-                            island.dismiss_color_picker();
+-                        }
+-                        self.resize_top_or_bottom_line(1);
+-                        self.mark_dirty();
++                        self.panterm_close_tab(clipboard);
+                     }
++                    Act::TabCloseUnfocused => self.request_strip_close_others(),
+                     Act::Quit => {
+                         self.context_manager.quit();
+                     }
+@@ -1560,41 +1558,11 @@ impl Screen<'_> {
+                         );
+                         self.mark_dirty();
+                     }
+-                    Act::MoveCurrentTabToPrev => {
+-                        self.cancel_search(clipboard);
+-                        self.clear_selection();
+-                        let old_index = self.context_manager.current_index();
+-                        self.context_manager.move_current_to_prev();
+-                        let new_index = self.context_manager.current_index();
+-                        self.context_manager.switch_context_visibility(
+-                            &mut self.sugarloaf,
+-                            old_index,
+-                            new_index,
+-                        );
+-                        let tab_width =
+-                            self.island_tab_layout(self.context_manager.len()).tab_width;
+-                        if let Some(ref mut island) = self.renderer.island {
+-                            island.remap_tab_swap(old_index, new_index, tab_width);
+-                        }
+-                        self.mark_dirty();
+-                    }
+-                    Act::MoveCurrentTabToNext => {
+-                        self.cancel_search(clipboard);
+-                        self.clear_selection();
+-                        let old_index = self.context_manager.current_index();
+-                        self.context_manager.move_current_to_next();
+-                        let new_index = self.context_manager.current_index();
+-                        self.context_manager.switch_context_visibility(
+-                            &mut self.sugarloaf,
+-                            old_index,
+-                            new_index,
++                    Act::MoveCurrentTabToPrev | Act::MoveCurrentTabToNext => {
++                        self.move_strip_tab(
++                            action == Act::MoveCurrentTabToPrev,
++                            clipboard,
+                         );
+-                        let tab_width =
+-                            self.island_tab_layout(self.context_manager.len()).tab_width;
+-                        if let Some(ref mut island) = self.renderer.island {
+-                            island.remap_tab_swap(old_index, new_index, tab_width);
+-                        }
+-                        self.mark_dirty();
+                     }
+                     Act::SelectPrevTab => {
+                         self.cancel_search(clipboard);
+@@ -1775,6 +1743,7 @@ impl Screen<'_> {
+     }
+
+     pub fn resize_top_or_bottom_line(&mut self, num_tabs: usize) {
++        self.release_obsolete_grids();
+         let padding_y_top = padding_top_from_config(
+             &self.renderer.navigation,
+             self.renderer.margin.top,
+@@ -1919,13 +1888,20 @@ impl Screen<'_> {
+
+         #[cfg(target_os = "macos")]
+         let alt_send_esc = {
+-            let option_as_alt = &self.renderer.option_as_alt;
++            // PanTerm: the value rio-window applied to this very event, so `auto` and the
++            // window's character handling never disagree.
++            use rio_window::platform::macos::{KeyEventExtMacOS, OptionAsAlt};
+             self.modifiers.state().alt_key()
+-                && (option_as_alt == "both"
+-                    || (option_as_alt == "left"
+-                        && self.modifiers.lalt_state() == ModifiersKeyState::Pressed)
+-                    || (option_as_alt == "right"
+-                        && self.modifiers.ralt_state() == ModifiersKeyState::Pressed))
++                && match key.option_as_alt() {
++                    OptionAsAlt::Both => true,
++                    OptionAsAlt::OnlyLeft => {
++                        self.modifiers.lalt_state() == ModifiersKeyState::Pressed
++                    }
++                    OptionAsAlt::OnlyRight => {
++                        self.modifiers.ralt_state() == ModifiersKeyState::Pressed
++                    }
++                    OptionAsAlt::None | OptionAsAlt::Auto => false,
++                }
+         };
+
+         match key.logical_key {
+@@ -2077,6 +2053,9 @@ impl Screen<'_> {
+     #[inline]
+     /// Update hint highlighting based on mouse position and modifiers
+     pub fn update_highlighted_hints(&mut self) -> bool {
++        if self.context_manager.current().is_remote() || !self.pointer_on_current_pane() {
++            return self.clear_highlighted_hint();
++        }
+         // Check if any hint configuration has matching modifiers
+         let should_highlight = self.hints_config.iter().any(|hint_config| {
+             hint_config.mouse.enabled && self.modifiers_match(&hint_config.mouse.mods)
+@@ -2413,6 +2392,9 @@ impl Screen<'_> {
+         // (Copy) would otherwise leave the underline painted until
+         // unrelated output touches those rows.
+         self.clear_highlighted_hint();
++        if self.context_manager.current().is_remote() {
++            return;
++        }
+         self.execute_hint_action(&latched, clipboard);
+     }
+
+@@ -2514,6 +2496,12 @@ impl Screen<'_> {
+     #[inline]
+     pub fn contains_point(&self, x: f64, y: f64) -> bool {
+         let current_grid = self.context_manager.current_grid();
++        if !current_grid.floats.is_empty()
++            && current_grid.find_context_at_position(x as f32, y as f32)
++                != Some(current_grid.current)
++        {
++            return false;
++        }
+         let (context, margin) = current_grid.current_context_with_computed_dimension();
+         let layout = context.dimension;
+         // Canonical integer stride — same as the GPU paints with.
+@@ -2686,7 +2674,7 @@ impl Screen<'_> {
+     }
+
+     fn open_docs_url() {
+-        let url = "https://rioterm.com/docs/config";
++        let url = "https://pancode.dev";
+         #[cfg(target_os = "macos")]
+         {
+             let _ = std::process::Command::new("open").arg(url).spawn();
+@@ -2700,6 +2688,9 @@ impl Screen<'_> {
+     }
+
+     pub fn handle_scrollbar_click(&mut self) -> bool {
++        if !self.pointer_on_current_pane() {
++            return false;
++        }
+         let scale_factor = self.sugarloaf.scale_factor();
+         let mouse_x = self.mouse.x as f32 / scale_factor;
+         let mouse_y = self.mouse.y as f32 / scale_factor;
+@@ -2712,7 +2703,7 @@ impl Screen<'_> {
+             None => return false,
+         };
+
+-        let panel_rect = item.layout_rect;
++        let panel_rect = item.content_rect();
+         let rich_text_id = item.context().rich_text_id;
+
+         let terminal = item.context().terminal.lock();
+@@ -2778,7 +2769,7 @@ impl Screen<'_> {
+     }
+
+     pub fn is_hovering_scrollbar(&self) -> bool {
+-        if !self.renderer.scrollbar.is_enabled() {
++        if !self.renderer.scrollbar.is_enabled() || !self.pointer_on_current_pane() {
+             return false;
+         }
+         let scale_factor = self.sugarloaf.scale_factor();
+@@ -2793,7 +2784,7 @@ impl Screen<'_> {
+             None => return false,
+         };
+
+-        let panel_rect = item.layout_rect;
++        let panel_rect = item.content_rect();
+
+         let terminal = item.context().terminal.lock();
+         let display_offset = terminal.display_offset();
+@@ -3457,17 +3448,22 @@ impl Screen<'_> {
+         }
+     }
+
+-    fn sgr_mouse_report(&mut self, pos: Pos, button: u8, state: ElementState) {
++    fn sgr_mouse_report_for(
++        &mut self,
++        node_id: taffy::NodeId,
++        pos: Pos,
++        button: u8,
++        state: ElementState,
++    ) {
+         let c = match state {
+             ElementState::Pressed => 'M',
+             ElementState::Released => 'm',
+         };
+
+         let msg = format!("\x1b[<{};{};{}{}", button, pos.col + 1, pos.row + 1, c);
+-        self.ctx_mut()
+-            .current_mut()
+-            .messenger
+-            .send_write(msg.into_bytes());
++        if let Some(item) = self.context_manager.current_grid_mut().get_mut(node_id) {
++            item.context_mut().messenger.send_write(msg.into_bytes());
++        }
+     }
+
+     #[inline]
+@@ -3483,12 +3479,43 @@ impl Screen<'_> {
+
+     #[inline]
+     pub fn mouse_report(&mut self, button: u8, state: ElementState) {
+-        let terminal = self.ctx().current().terminal.lock();
++        if button == 35 && !self.pointer_on_current_pane() {
++            return;
++        }
++        let current = self.context_manager.current_grid().current_node();
++        self.mouse_report_for(current, button, state);
++    }
++
++    fn mouse_report_for(
++        &mut self,
++        node_id: taffy::NodeId,
++        button: u8,
++        state: ElementState,
++    ) {
++        let Some((context, margin)) = self
++            .context_manager
++            .current_grid()
++            .context_with_computed_dimension(node_id)
++        else {
++            return;
++        };
++        let context_dimension = context.dimension;
++        let terminal = context.terminal.lock();
+         let display_offset = terminal.display_offset();
+         let mode = terminal.mode();
+         drop(terminal);
+
+-        let pos = self.mouse_position(display_offset);
++        let pos = calculate_mouse_position(
++            &self.mouse,
++            display_offset,
++            (context_dimension.columns, context_dimension.lines),
++            margin.left,
++            margin.top,
++            (
++                context_dimension.cell.cell_width,
++                context_dimension.cell.cell_height,
++            ),
++        );
+
+         // Assure the mouse pos is not in the scrollback.
+         if pos.row < 0 {
+@@ -3504,9 +3531,9 @@ impl Screen<'_> {
+         if mode.contains(Mode::MOUSE_REPORT_X10) {
+             if state == ElementState::Pressed && button <= 2 {
+                 if mode.contains(Mode::SGR_MOUSE) {
+-                    self.sgr_mouse_report(pos, button, state);
++                    self.sgr_mouse_report_for(node_id, pos, button, state);
+                 } else {
+-                    self.normal_mouse_report(pos, button);
++                    self.normal_mouse_report_for(node_id, mode, pos, button);
+                 }
+             }
+
+@@ -3528,18 +3555,24 @@ impl Screen<'_> {
+
+         // Report mouse events.
+         if mode.contains(Mode::SGR_MOUSE) {
+-            self.sgr_mouse_report(pos, button + mods, state);
++            self.sgr_mouse_report_for(node_id, pos, button + mods, state);
+         } else if let ElementState::Released = state {
+-            self.normal_mouse_report(pos, 3 + mods);
++            self.normal_mouse_report_for(node_id, mode, pos, 3 + mods);
+         } else {
+-            self.normal_mouse_report(pos, button + mods);
++            self.normal_mouse_report_for(node_id, mode, pos, button + mods);
+         }
+     }
+
+     #[inline]
+-    fn normal_mouse_report(&mut self, position: Pos, button: u8) {
++    fn normal_mouse_report_for(
++        &mut self,
++        node_id: taffy::NodeId,
++        mode: Mode,
++        position: Pos,
++        button: u8,
++    ) {
+         let Pos { row, col } = position;
+-        let utf8 = self.get_mode().contains(Mode::UTF8_MOUSE);
++        let utf8 = mode.contains(Mode::UTF8_MOUSE);
+
+         let max_point = if utf8 { 2015 } else { 223 };
+
+@@ -3568,7 +3601,9 @@ impl Screen<'_> {
+             msg.push(32 + 1 + row.0 as u8);
+         }
+
+-        self.ctx_mut().current_mut().messenger.send_write(msg);
++        if let Some(item) = self.context_manager.current_grid_mut().get_mut(node_id) {
++            item.context_mut().messenger.send_write(msg);
++        }
+     }
+
+     #[inline]
+@@ -3578,6 +3613,7 @@ impl Screen<'_> {
+             self.mark_dirty();
+         }
+         if !is_focused {
++            self.float_drag = None;
+             let rc = &mut self.context_manager.current_mut().renderable_content;
+             if !rc.is_blinking_cursor_visible {
+                 rc.is_blinking_cursor_visible = true;
+@@ -3606,20 +3642,39 @@ impl Screen<'_> {
+         }
+     }
+
+-    #[inline]
+-    pub fn scroll(&mut self, new_scroll_x_px: f64, new_scroll_y_px: f64) {
++    fn scroll_node(
++        &mut self,
++        target: taffy::NodeId,
++        new_scroll_x_px: f64,
++        new_scroll_y_px: f64,
++    ) {
+         // Scrolling slides different text under the pointer while the
+         // viewport cell stays the same, so the hover-probe dedup key
+         // must not suppress the next probe.
+         self.last_hint_probe = None;
+
+-        let dim = self.context_manager.current().dimension.dimension;
++        let Some((dim, route_id, mode)) =
++            self.context_manager.current_grid().get(target).map(|item| {
++                let ctx = item.context();
++                (
++                    ctx.dimension.dimension,
++                    ctx.route_id,
++                    ctx.terminal.lock().mode(),
++                )
++            })
++        else {
++            return;
++        };
+         let width = dim.width as f64;
+         let height = dim.height as f64;
+         if !(width > 0.0 && height > 0.0) {
+             return;
+         }
+-        let mode = self.get_mode();
++
++        if self.mouse.accumulated_scroll_route != Some(route_id) {
++            self.mouse.accumulated_scroll = Default::default();
++            self.mouse.accumulated_scroll_route = Some(route_id);
++        }
+
+         const MOUSE_WHEEL_UP: u8 = 64;
+         const MOUSE_WHEEL_DOWN: u8 = 65;
+@@ -3638,7 +3693,7 @@ impl Screen<'_> {
+             let lines = (self.mouse.accumulated_scroll.y / height).abs() as usize;
+
+             for _ in 0..lines {
+-                self.mouse_report(code, ElementState::Pressed);
++                self.mouse_report_for(target, code, ElementState::Pressed);
+             }
+
+             let code = if new_scroll_x_px > 0. {
+@@ -3649,7 +3704,7 @@ impl Screen<'_> {
+             let columns = (self.mouse.accumulated_scroll.x / width).abs() as usize;
+
+             for _ in 0..columns {
+-                self.mouse_report(code, ElementState::Pressed);
++                self.mouse_report_for(target, code, ElementState::Pressed);
+             }
+         } else if mode.contains(Mode::ALT_SCREEN | Mode::ALTERNATE_SCROLL)
+             && !self.modifiers.state().shift_key()
+@@ -3682,7 +3737,11 @@ impl Screen<'_> {
+             }
+
+             if !content.is_empty() {
+-                self.ctx_mut().current_mut().messenger.send_write(content);
++                if let Some(item) =
++                    self.context_manager.current_grid_mut().get_mut(target)
++                {
++                    item.context_mut().messenger.send_write(content);
++                }
+             }
+         } else {
+             self.mouse.accumulated_scroll.y +=
+@@ -3690,12 +3749,17 @@ impl Screen<'_> {
+             let lines = (self.mouse.accumulated_scroll.y / height) as i32;
+
+             if lines != 0 {
+-                let current = self.context_manager.current_mut();
+-                let rich_text_id = current.rich_text_id;
+-                let mut terminal = current.terminal.lock();
+-                terminal.scroll_display(Scroll::Delta(lines));
+-                drop(terminal);
+-                self.renderer.scrollbar.notify_scroll(rich_text_id);
++                if let Some(item) =
++                    self.context_manager.current_grid_mut().get_mut(target)
++                {
++                    let ctx = item.context_mut();
++                    let rich_text_id = ctx.rich_text_id;
++                    let mut terminal = ctx.terminal.lock();
++                    terminal.scroll_display(Scroll::Delta(lines));
++                    drop(terminal);
++                    ctx.renderable_content.pending_update.set_dirty();
++                    self.renderer.scrollbar.notify_scroll(rich_text_id);
++                }
+             }
+         }
+
+@@ -3881,7 +3945,7 @@ impl Screen<'_> {
+     }
+
+     pub(crate) fn render(&mut self) -> Option<crate::context::renderable::WindowUpdate> {
+-        self.update_close_button_hover(self.mouse.x, self.mouse.y);
++        self.update_strip_hover(self.mouse.x, self.mouse.y);
+         if self.renderer.is_window_focused {
+             self.context_manager.clear_current_bell();
+         }
+@@ -3916,6 +3980,7 @@ impl Screen<'_> {
+             &mut self.context_manager,
+             search_dfas,
+         );
++        self.draw_dock_target();
+
+         if self.renderer.custom_mouse_cursor {
+             let scale = self.sugarloaf.scale_factor();
+@@ -3939,7 +4004,7 @@ impl Screen<'_> {
+                 let cell_height = layout.cell.cell_height as f32;
+                 let scale_factor = self.sugarloaf.scale_factor();
+
+-                let panel_rect = current_item.layout_rect;
++                let panel_rect = current_item.content_rect();
+                 let origin_x = panel_rect[0] + scaled_margin.left;
+                 let origin_y = panel_rect[1] + scaled_margin.top;
+
+@@ -3970,10 +4035,15 @@ impl Screen<'_> {
+                     &current.renderable_content.term_colors,
+                     current.renderable_content.is_vi_mode,
+                 );
+-                self.renderer.trail_cursor.draw(
++                crate::renderer::panterm::exposed(
++                    current_grid,
++                    Some((current.rich_text_id, current_item.content_rect())),
+                     &mut self.sugarloaf,
+-                    scale_factor,
+-                    cursor_color,
++                    |sl| {
++                        self.renderer
++                            .trail_cursor
++                            .draw(sl, scale_factor, cursor_color);
++                    },
+                 );
+             }
+         }
+@@ -4002,6 +4072,7 @@ impl Screen<'_> {
+             struct PanelFrame {
+                 route_id: usize,
+                 layout_rect: [f32; 4],
++                backdrop: Option<rio_backend::sugarloaf::grid::GridBackdrop>,
+                 cols: u32,
+                 rows: u32,
+                 cell_w: f32,
+@@ -4096,6 +4167,12 @@ impl Screen<'_> {
+                 .contexts_mut()
+                 .iter_mut()
+             {
++                let layout_rect = item.content_rect();
++                let backdrop = crate::renderer::panterm::backdrop(
++                    item,
++                    scaled_margin,
++                    self.renderer.named_colors.background.0,
++                );
+                 let ctx = &mut item.val;
+                 let dim = ctx.dimension;
+                 // Canonical integer cell stride — single source of
+@@ -4199,7 +4276,8 @@ impl Screen<'_> {
+                     .cursor_color(&term_colors, ctx.renderable_content.is_vi_mode);
+                 panels.push(PanelFrame {
+                     route_id: ctx.route_id,
+-                    layout_rect: item.layout_rect,
++                    layout_rect,
++                    backdrop,
+                     cols: ctx.renderable_content.columns.max(1) as u32,
+                     rows: ctx.renderable_content.screen_lines.max(1) as u32,
+                     cell_w,
+@@ -4234,6 +4312,13 @@ impl Screen<'_> {
+                 self.ensure_grid(p.route_id, p.cols, p.rows);
+             }
+
++            if self.grids.len() > panels.len()
++                || (!self.sugarloaf.image_data.is_empty()
++                    && !self.ctx().hidden_tabs().is_empty())
++            {
++                self.release_obsolete_grids();
++            }
++
+             // --- emit cells + build uniforms per panel ---
+             let window_size = self.sugarloaf.window_size();
+             let font_library = self.sugarloaf.font_library().clone();
+@@ -4245,10 +4330,7 @@ impl Screen<'_> {
+             // colors. single `load_color` path.
+             let input_colorspace = self.sugarloaf.input_colorspace();
+
+-            let mut frame_grids: Vec<(
+-                &mut rio_backend::sugarloaf::grid::GridRenderer,
+-                rio_backend::sugarloaf::grid::GridUniforms,
+-            )> = Vec::with_capacity(panels.len());
++            let mut frame_grids = Vec::with_capacity(panels.len());
+
+             let rasterizer = &mut self.grid_rasterizer;
+             let renderer_ref = &self.renderer;
+@@ -4615,14 +4697,29 @@ impl Screen<'_> {
+                     input_colorspace,
+                 };
+
+-                frame_grids.push((grid, uniforms));
++                frame_grids.push(rio_backend::sugarloaf::grid::GridFrame {
++                    grid,
++                    uniforms,
++                    route_id: p.route_id,
++                    backdrop: p.backdrop,
++                });
+             }
+
+             if should_present {
+                 if frame_grids.is_empty() {
+                     self.sugarloaf.render();
+                 } else {
+-                    self.sugarloaf.render_with_grids(&mut frame_grids);
++                    let tab = self.context_manager.current_grid();
++                    if !tab.floats.is_empty() {
++                        let order: rustc_hash::FxHashMap<_, _> = tab
++                            .drawable_panes()
++                            .into_iter()
++                            .enumerate()
++                            .map(|(i, node)| (tab.contexts()[&node].val.route_id, i))
++                            .collect();
++                        frame_grids.sort_unstable_by_key(|pane| order[&pane.route_id]);
++                    }
++                    self.sugarloaf.render_grid_frames(&mut frame_grids);
+                 }
+                 // A dropped frame (no drawable, e.g. right after wake)
+                 // already consumed this frame's damage; without a retry
+@@ -4770,7 +4867,7 @@ impl Screen<'_> {
+
+         // Panel origin: layout_rect is relative to root container,
+         // add scaled_margin to get absolute screen position
+-        let panel_rect = current_item.layout_rect;
++        let panel_rect = current_item.content_rect();
+         let origin_x = panel_rect[0] + scaled_margin.left;
+         let origin_y = panel_rect[1] + scaled_margin.top;
+
+@@ -4873,6 +4970,9 @@ impl Screen<'_> {
+         hint_match: &crate::hints::HintMatch,
+         clipboard: &mut Clipboard,
+     ) {
++        if self.context_manager.current().is_remote() {
++            return;
++        }
+         use rio_backend::config::hints::{HintAction, HintCommand, HintInternalAction};
+
+         match &hint_match.hint.action {

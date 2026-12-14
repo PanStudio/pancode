@@ -16,7 +16,7 @@ export function createContextToolSurface(
 	return {
 		name: ToolNames.Context,
 		description:
-			"Environment context. scope=workspace: git/project snapshot; settings: settings, routes and inventory; plan: default route plan; review: route/connection findings and fixes; keys: keymap; budget: request budget; skills: list/load; recall: evicted result." +
+			"Environment context. scope=workspace: git/project snapshot, and for a dispatched worker the PanCode window's tabs and panes; settings: settings, routes and inventory; plan: default route plan; review: route/connection findings and fixes; keys: keymap; budget: request budget; skills: list/load; recall: evicted result." +
 			(usable ? " semantic: source search by meaning (query required); inspect originals." : "") +
 			" Code/wiki: code_nav.",
 		parameters: Type.Object({

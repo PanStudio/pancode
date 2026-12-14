@@ -27585,6 +27585,9 @@
 													},
 													"stale": {
 														"type": "boolean"
+													},
+													"activity": {
+														"enum": ["idle", "working", "waiting", "done", "failed"]
 													}
 												},
 												"additionalProperties": false

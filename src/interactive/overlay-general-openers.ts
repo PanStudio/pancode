@@ -40,6 +40,7 @@ import { formatDecisionCorrectionTurn, openDecisionsOverlay } from "./overlays/d
 import { openQueueNavigatorOverlay } from "./overlays/queue-navigator.js";
 import { openThinkingLevelOverlay } from "./overlays/thinking-level.js";
 import { openResearchOverlay } from "./research/research-overlay.js";
+import { taskBoardFloat } from "./task-board-float.js";
 import { openTasksOverlay } from "./tasks-overlay.js";
 import { abbreviateModelId } from "./theme/labels.js";
 import { openUsageOverlay } from "./usage-overlay.js";
@@ -210,6 +211,7 @@ export function createOverlayGeneralOpeners(deps: OverlayGeneralOpenersDeps): Ov
 		deps.requestRender();
 	};
 
+	const tasks = taskBoardFloat(deps, openTasks);
 	const openDecisions = (): void => {
 		if (deps.transitions.state !== "closed") return;
 		deps.transitions.state = "decisions";
@@ -476,7 +478,7 @@ export function createOverlayGeneralOpeners(deps: OverlayGeneralOpenersDeps): Ov
 		openContextReset,
 		openThinkingLevel,
 		toggleFooter,
-		openTasks,
+		openTasks: tasks?.open ?? openTasks,
 		openDecisions,
 		openMemory,
 		openRewind,
@@ -492,6 +494,7 @@ export function createOverlayGeneralOpeners(deps: OverlayGeneralOpenersDeps): Ov
 		openDraft,
 		startFleetRun,
 		dispose: () => {
+			tasks?.dispose();
 			boardPanel.dispose();
 			disposeFleetRun();
 			void arenaRunner?.dispose();

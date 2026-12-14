@@ -12,13 +12,18 @@ import type {
 	TaskBoardTask,
 } from "../domains/session/task-board.js";
 import {
-	hasRunInFlight,
 	observedTaskChecks,
 	taskBoardCounts,
 	taskCompletionStanding,
-	taskRunsSummary,
 	unverifiedTaskChecks,
 } from "../domains/session/task-board.js";
+import {
+	taskIsLive,
+	taskIsWaiting,
+	taskPresentation,
+	taskStateClause,
+	tasksInReadingOrder,
+} from "../domains/session/task-rows.js";
 import type { UserTask } from "../domains/user-tasks/store.js";
 import type { Component, OverlayHandle, TUI } from "../engine/tui.js";
 import { Input, matchesKey, truncateToWidth, visibleWidth, wrapTextWithAnsi } from "../engine/tui.js";
@@ -46,105 +51,12 @@ import { roomyWorkPage, WORK_CARD_GAP, WORK_CARD_MIN_WIDTH, workPageDeck, workPa
 
 const REFRESH_MS = 1000;
 
-const STATUS_PRESENTATION: Record<TaskBoardTask["status"], { glyph: string; token: PancodeToken; label: string }> = {
-	pending: { glyph: GLYPH.queued, token: "annotation", label: "pending" },
-	active: { glyph: GLYPH.running, token: "activity", label: "active" },
-	completed: { glyph: GLYPH.ok, token: "success", label: "done" },
-	blocked: { glyph: GLYPH.warn, token: "warning", label: "blocked" },
-	cancelled: { glyph: GLYPH.cancelled, token: "annotation", label: "dropped" },
-};
-
 function dim(text: string): string {
 	return pancodeTheme().fg("annotation", text);
 }
 
 function muted(text: string): string {
 	return pancodeTheme().fg("menuOption", text);
-}
-
-/** An active row whose dispatched runs are still going: its work is with them until they report. */
-function taskIsWaiting(task: TaskBoardTask): boolean {
-	return task.status === "active" && hasRunInFlight(task);
-}
-
-/**
- * Current work first, then work waiting on its runs, what stands in its way and what is next, then what settled,
- * with a claim the record does not back above one it does. Ids keep the plan's order, so a row can still be placed
- * in it.
- */
-function taskReadingRank(task: TaskBoardTask): number {
-	if (task.status === "active") return taskIsWaiting(task) ? 1 : 0;
-	if (task.status === "blocked") return 2;
-	if (task.status === "pending") return 3;
-	if (task.status === "cancelled") return 7;
-	const standing = taskCompletionStanding(task);
-	return standing === "unverified" ? 4 : standing === "claim only" ? 5 : 6;
-}
-
-/** A row the operator can still drop: not yet settled. */
-function taskIsLive(task: TaskBoardTask): boolean {
-	return task.status === "pending" || task.status === "active" || task.status === "blocked";
-}
-
-function tasksInReadingOrder(tasks: ReadonlyArray<TaskBoardTask>): TaskBoardTask[] {
-	return tasks
-		.map((task, index) => ({ task, index }))
-		.sort((left, right) => taskReadingRank(left.task) - taskReadingRank(right.task) || left.index - right.index)
-		.map(({ task }) => task);
-}
-
-/** `waiting on 2 scout runs`: what an active row waits for while its dispatched runs are still going. */
-function waitingWords(task: TaskBoardTask): string {
-	const running = (task.runs ?? []).filter((run) => !run.outcome);
-	const agents = new Set(running.map((run) => run.agent));
-	const [only] = agents;
-	const who = agents.size === 1 && only ? `${only} ` : "";
-	return `waiting on ${running.length} ${who}${running.length === 1 ? "run" : "runs"}`;
-}
-
-/** A live row's runs in a few words; a settled row names them only when one ended other than succeeded. */
-function taskRunsClause(task: TaskBoardTask): string | null {
-	if (!taskIsLive(task) && (task.runs ?? []).every((run) => run.outcome === "succeeded")) return null;
-	return taskRunsSummary(task);
-}
-
-/**
- * The words after a task's title: its state, a check that backs or contradicts a done one, and whose it is. A done
- * row no check backs says only `done`: on a board whose checks run elsewhere every row would repeat `not checked`,
- * and the selected row's receipt still says no check is on record.
- */
-function taskStateClause(task: TaskBoardTask): string {
-	const standing = taskCompletionStanding(task);
-	const contradicted = standing === "unverified" && observedTaskChecks(task).failed.length > 0;
-	const waiting = taskIsWaiting(task);
-	return [
-		waiting ? waitingWords(task) : standing === "unverified" ? "claimed done" : STATUS_PRESENTATION[task.status].label,
-		standing === "checked"
-			? "checked"
-			: standing === "unverified"
-				? contradicted
-					? "check failed"
-					: "unverified"
-				: null,
-		// Only an operator's task says whose it is; on the agent's own board every other row would repeat `agent`.
-		task.origin === "user" ? `operator ${task.userTaskId ?? "step"}` : null,
-		waiting ? null : taskRunsClause(task),
-	]
-		.filter((part): part is string => part !== null)
-		.join(` ${GLYPH.sep} `);
-}
-
-/**
- * The status word renders beside the glyph so state never rests on shape or
- * color alone (NO_COLOR, screen readers). A done task only keeps the success
- * ink when a check backs it: a note alone is quiet, and an unverified one warns.
- */
-function taskPresentation(task: TaskBoardTask): { glyph: string; token: PancodeToken; label: string } {
-	const base = STATUS_PRESENTATION[task.status];
-	const standing = taskCompletionStanding(task);
-	if (standing === "unverified") return { ...base, glyph: GLYPH.warn, token: "warning" };
-	if (standing === "claim only") return { ...base, token: "annotation" };
-	return base;
 }
 
 /** A row a tight width cuts in its title, so the state beside the title stays readable. */

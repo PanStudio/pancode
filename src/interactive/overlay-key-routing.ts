@@ -113,6 +113,8 @@ interface DispatchBoardOverlayKeyDeps {
 	confirmCancelSelectedDispatch?: () => boolean;
 	/** Any key other than `x` keeps the run. */
 	disarmCancelSelectedDispatch?: () => void;
+	/** `h`, and `o` and `x` on a hidden tab's row (#63): true when the window's tabs took the key. */
+	dispatchWindowTabKey?: (data: string) => boolean;
 	/** Open or close the selected run's worker-progress detail. */
 	toggleSelectedDispatchDetail: () => void;
 	/** Whether the selected run's detail is open, so Esc folds it before it closes the board. */
@@ -132,6 +134,8 @@ interface DispatchBoardOverlayKeyDeps {
 	openCollectives?: () => void;
 	/** `r` marks every failure the board lists read. */
 	markDispatchFailuresRead?: () => void;
+	/** `o` opens the selected run in a window tab; absent outside a PanCode window with tab control. */
+	openSelectedDispatchTab?: () => void;
 }
 
 interface CloseOverlayKeyDeps {
@@ -302,6 +306,7 @@ function routeDispatchBoardOverlayKey(data: string, deps: DispatchBoardOverlayKe
 	}
 	if (isKeyRelease(data)) return false;
 	if (!matchesKey(data, "x")) deps.disarmCancelSelectedDispatch?.();
+	if (deps.dispatchWindowTabKey?.(data) === true) return true;
 	const takeover = deps.isDispatchTakeoverOpen?.() === true;
 	const detail = deps.isSelectedDispatchDetailOpen?.() === true;
 	const verb = isEscapeKey(data) ? "out" : pageVerb(data);
@@ -328,6 +333,7 @@ function routeDispatchBoardOverlayKey(data: string, deps: DispatchBoardOverlayKe
 	} else if (takeover) return false;
 	else if (deps.openCollectives !== undefined && matchesKey(data, "c")) deps.openCollectives();
 	else if (deps.markDispatchFailuresRead !== undefined && matchesKey(data, "r")) deps.markDispatchFailuresRead();
+	else if (deps.openSelectedDispatchTab !== undefined && matchesKey(data, "o")) deps.openSelectedDispatchTab();
 	else return false;
 	return true;
 }

@@ -1,0 +1,3838 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: akougkas <akougkas@users.noreply.github.com>
+Date: Mon, 14 Dec 2026 07:20:38 -0600
+Subject: [PATCH] panterm: own pane identity, placement, lifecycle and
+ workspace recovery
+
+
+diff --git a/frontends/rioterm/src/context/launch.rs b/frontends/rioterm/src/context/launch.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..b0e732d0876d1f4a53d7679e8206c58715811bf5
+--- /dev/null
++++ b/frontends/rioterm/src/context/launch.rs
+@@ -0,0 +1,158 @@
++use super::*;
++
++impl<T: EventListener + Clone + Send + 'static> ContextManager<T> {
++    pub(crate) fn spawn_config(&self, pane: &Context<T>) -> ContextManagerConfig {
++        if pane.is_remote() {
++            return ContextManagerConfig {
++                cwd: false,
++                working_dir: None,
++                launch_env: Vec::new(),
++                ..self.config.clone()
++            };
++        }
++        #[cfg(unix)]
++        if self.config.cwd && pane.has_live_child() {
++            if let Ok(path) =
++                teletypewriter::foreground_process_path(*pane.main_fd, pane.shell_pid)
++            {
++                return ContextManagerConfig {
++                    working_dir: Some(path.to_string_lossy().into_owned()),
++                    ..self.config.clone()
++                };
++            }
++        }
++        #[cfg(windows)]
++        let _ = pane;
++        self.config.clone()
++    }
++
++    pub fn split_at(
++        &mut self,
++        index: usize,
++        node: taffy::NodeId,
++        down: bool,
++        share: f32,
++        sugarloaf: &mut Sugarloaf,
++    ) -> Result<(), Box<dyn Error>> {
++        self.split_in(
++            self.contexts[index].tab_id,
++            node,
++            down,
++            share,
++            None,
++            sugarloaf,
++        )
++    }
++
++    pub fn split_in(
++        &mut self,
++        tab: usize,
++        node: taffy::NodeId,
++        down: bool,
++        share: f32,
++        launch: Option<&ContextManagerConfig>,
++        sugarloaf: &mut Sugarloaf,
++    ) -> Result<(), Box<dyn Error>> {
++        let grid = self.grid(tab).ok_or("no tab")?;
++        let pane = grid.get(node).ok_or("no pane")?.context();
++        if pane.workspace.restoring() || pane.is_remote_activatable() {
++            return Err("resume the saved tab before splitting it".into());
++        }
++        if grid.floats.iter().any(|f| f.node == node) {
++            return Err("dock the floating pane before splitting it".into());
++        }
++        let context = if let Some(remote) = pane.remote.as_ref() {
++            let (config, blinking) = self.configured_launcher_config()?;
++            let target = RemoteTarget::host_only(&remote.target.id)?;
++            let (remote_pane, cap_env) =
++                RemotePane::new_live(target, remote.lane.clone(), None, None)?;
++            Self::create_context(
++                (&pane.cursor_from_ref(), blinking),
++                self.event_proxy.clone(),
++                self.window_id,
++                next_rich_text_id(),
++                pane.dimension,
++                &config,
++                Some(pane.tab_id),
++                ContextLaunch::Ssh {
++                    pane: remote_pane,
++                    cap_env,
++                    binding: Binding::Unbound,
++                },
++            )?
++        } else {
++            Self::create_context(
++                (
++                    &pane.cursor_from_ref(),
++                    pane.renderable_content.has_blinking_enabled,
++                ),
++                self.event_proxy.clone(),
++                self.window_id,
++                next_rich_text_id(),
++                pane.dimension,
++                &launch.cloned().unwrap_or_else(|| self.spawn_config(pane)),
++                Some(pane.tab_id),
++                ContextLaunch::Local(Binding::Unbound),
++            )?
++        };
++        let id = context.route_id;
++        let grid = self.grid_mut(tab).ok_or("no tab")?;
++        let new_node = grid
++            .attach_tile(node, down, share, context, Some(sugarloaf))
++            .map_err(|(message, _)| message)?;
++        grid.focus_pane(new_node);
++        self.routes.insert(id, (tab, new_node));
++        let Some(index) = self.visible_index(tab) else {
++            crate::panterm_control::changed();
++            return Ok(());
++        };
++        if index != self.current_index {
++            self.switch_context_visibility(sugarloaf, self.current_index, index);
++        }
++        self.set_current(index);
++        Ok(())
++    }
++
++    /// Starts a tab's first pane with the current tab's size and puts
++    /// the tab at `index`. Leaves the tabs alone when the pane fails.
++    pub(super) fn push_context(&mut self, rich_text_id: usize, index: usize) {
++        match self.new_grid(rich_text_id) {
++            Ok(grid) => {
++                self.contexts.insert(index, grid);
++                self.index_tab(index);
++            }
++            Err(err) => tracing::error!("cannot create terminal: {err}"),
++        }
++    }
++
++    pub(crate) fn new_grid(&self, rich_text_id: usize) -> Result<ContextGrid<T>, String> {
++        let config = self.spawn_config(self.current());
++        let current = self.current();
++        let cursor = current.cursor_from_ref();
++        let mut dimension = current.dimension;
++
++        // If current has splits then shouldn't use that dimension
++        if self.current_grid().len() > 1 {
++            dimension = self.current_grid().grid_dimension();
++        }
++
++        let new_context = ContextManager::create_context(
++            (&cursor, current.renderable_content.has_blinking_enabled),
++            self.event_proxy.clone(),
++            self.window_id,
++            rich_text_id,
++            dimension,
++            &config,
++            None,
++            ContextLaunch::Local(Binding::Unbound),
++        )
++        .map_err(|e| e.to_string())?;
++        Ok(ContextGrid::new(
++            new_context,
++            self.current_grid().scaled_margin,
++            self.config.split_color,
++            self.config.split_active_color,
++            self.config.panel,
++        ))
++    }
++}
+diff --git a/frontends/rioterm/src/context/lifecycle.rs b/frontends/rioterm/src/context/lifecycle.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..e6fd060be3d7b2910af919228346a549a2a27501
+--- /dev/null
++++ b/frontends/rioterm/src/context/lifecycle.rs
+@@ -0,0 +1,341 @@
++use super::*;
++
++impl<T: EventListener> Context<T> {
++    pub fn session(&self) -> Option<&str> {
++        match &self.workspace {
++            Binding::Bound(target) if !target.session.is_empty() && !self.is_remote() => {
++                Some(&target.session)
++            }
++            _ => None,
++        }
++    }
++
++    pub fn release_views(&self) {
++        if let Some(session) = self.session() {
++            crate::panterm_control::session_ended(session);
++        }
++    }
++}
++
++impl<T: EventListener + Clone + Send + 'static> ContextManager<T> {
++    pub fn close_session_views(
++        &mut self,
++        sessions: &std::collections::BTreeSet<String>,
++        sugarloaf: &mut Sugarloaf,
++    ) -> bool {
++        let views: Vec<_> = self
++            .tabs()
++            .iter()
++            .chain(self.hidden_tabs())
++            .flat_map(|g| g.contexts().values())
++            .map(|item| item.context())
++            .filter(|p| {
++                p.is_view()
++                    && !p.is_panos()
++                    && p.tag
++                        .split_once('/')
++                        .is_some_and(|(owner, _)| sessions.contains(owner))
++            })
++            .map(|p| p.route_id)
++            .collect();
++        for &id in &views {
++            let Some((tab, _)) = self.route_location(id) else {
++                continue;
++            };
++            let last = self.len() == 1 && !self.is_parked(tab);
++            let Some(grid) = self.grid_mut(tab) else {
++                continue;
++            };
++            if grid.len() == 1 {
++                grid.style.pinned = false;
++                if last {
++                    grid.current_mut().messenger.shutdown();
++                    self.event_proxy
++                        .send_event(RioEvent::CloseTerminal(id), self.window_id);
++                    continue;
++                }
++            }
++            self.should_close_context_manager(id, sugarloaf);
++        }
++        !views.is_empty()
++    }
++
++    /// Record the child's exit status when `RioEvent::ChildExited` arrives so
++    /// the subsequent `RioEvent::CloseTerminal` can hold failed starts/crashes
++    /// open instead of discarding error output.
++    pub fn record_child_exit(&mut self, route_id: usize, raw_status: Option<i32>) {
++        if let Some(item) = self.get_by_route_id(route_id) {
++            let pane = item.context_mut();
++            pane.release_views();
++            pane.exit_status =
++                Some(crate::panterm_exit::ChildExitStatus::from_raw(raw_status));
++            if let Some(remote) = pane.remote.as_mut() {
++                // Revoke capability on exit so it can never be reused.
++                remote.revoke_capability();
++            }
++            // The reader returns its entire PTY and input queue through the join handle.
++            // A held pane needs only the screen. Retire the raw fd before it can be reused.
++            #[cfg(unix)]
++            {
++                pane.main_fd = Arc::new(-1);
++            }
++            pane.messenger.shutdown();
++            pane.io_thread = None;
++            crate::panterm_control::changed();
++        }
++    }
++
++    /// A pin keeps the last pane's scrollback, not a running child or a launch recipe.
++    pub fn hold_notice_for_close(
++        &mut self,
++        route_id: usize,
++        always_hold: bool,
++    ) -> Option<String> {
++        let (tab, node) = self.route_location(route_id)?;
++        let last_with_parked =
++            self.len() == 1 && !self.hidden_tabs().is_empty() && !self.is_parked(tab);
++        let grid = self.grid_mut(tab)?;
++        let exit_status = grid.get(node)?.val.exit_status;
++        let remote_hold = if let Some(item) = grid.get_by_route_id(route_id) {
++            let pane = item.context_mut();
++            if let Some(remote) = pane.remote.as_mut() {
++                remote.revoke_capability();
++                if remote.attachment == AttachmentState::Ended {
++                    // Never automatically restart ended sessions.
++                    let status =
++                        tab_status_for_remote(remote.attachment, remote.activity);
++                    Some((
++                        status,
++                        "Session ended. Press Enter for a new session or close the tab."
++                            .to_string(),
++                    ))
++                } else {
++                    // Lost link or launcher exit: retain even unpinned panes and keep
++                    // the last confirmed target (including host-only prebind) for Reattach.
++                    if matches!(
++                        remote.attachment,
++                        AttachmentState::Connecting | AttachmentState::Attached
++                    ) {
++                        remote.attachment = AttachmentState::Disconnected;
++                    }
++                    let banner = remote
++                        .status_banner()
++                        .unwrap_or("Disconnected · status unknown");
++                    let status =
++                        tab_status_for_remote(remote.attachment, remote.activity);
++                    Some((status, format!("{banner}. Press Enter to reattach.")))
++                }
++            } else {
++                None
++            }
++        } else {
++            None
++        };
++        if let Some((status, notice)) = remote_hold {
++            grid.style.status = status;
++            return Some(notice);
++        }
++        let pane = grid.get_mut(node)?.context_mut();
++        if let Binding::Opening(target) = &pane.workspace {
++            // The child never confirmed a bind. Keep the original reference
++            // and the child's diagnostic, including for an unpinned tab.
++            pane.workspace = Binding::Failed(target.clone());
++            grid.style.status = crate::panterm_tab::TabStatus::Failed;
++            return Some("Could not resume. Press Enter to retry.".into());
++        }
++        use crate::panterm_exit::{exit_description, ChildExitStatus};
++        use crate::panterm_tab::TabStatus;
++        let status = if exit_status == Some(ChildExitStatus::Success) {
++            TabStatus::Done
++        } else {
++            TabStatus::Failed
++        };
++        if !pane.exited {
++            pane.status = status;
++        }
++        if pane.command && !pane.exited {
++            if grid.len() == 1 {
++                grid.style.status = status;
++            }
++            return Some(format!(
++                "{} Close the pane to dismiss it.",
++                exit_description(exit_status)
++            ));
++        }
++        if last_with_parked && grid.len() == 1 && !grid.current().exited {
++            return Some("Process exited. Hidden work is still running.".into());
++        }
++        if grid.style.pinned && grid.len() == 1 {
++            if !grid.current().exited && grid.style.status != TabStatus::Failed {
++                grid.style.status = status;
++            }
++            return Some(format!(
++                "{} Unpin the tab to close it.",
++                exit_description(exit_status)
++            ));
++        }
++        crate::panterm_exit::hold_notice_for_close(always_hold, exit_status)
++    }
++
++    /// Holds the exited pane open with a note instead of closing it.
++    /// Returns false when the pane is gone or was already held, so the
++    /// close goes ahead.
++    #[cfg_attr(not(test), allow(dead_code))]
++    pub fn hold_exited(&mut self, route_id: usize) -> bool {
++        self.hold_exited_with_notice(
++            route_id,
++            "Process exited. Press any key to close the terminal.",
++        )
++    }
++
++    /// Holds the exited pane open with `notice` printed below the process output.
++    /// Returns false when the pane is gone or was already held, so the
++    /// close goes ahead.
++    pub fn hold_exited_with_notice(&mut self, route_id: usize, notice: &str) -> bool {
++        let Some(item) = self.get_by_route_id(route_id) else {
++            return false;
++        };
++        let context = item.context_mut();
++        if context.exited {
++            return false;
++        }
++        context.exited = true;
++        crate::panterm_control::changed();
++        let left_vi_mode = {
++            let mut terminal = context.terminal.lock();
++            let in_vi_mode = terminal.mode().contains(rio_backend::crosswords::Mode::VI);
++            if in_vi_mode {
++                terminal.toggle_vi_mode();
++            }
++            terminal.terminal_attribute(rio_backend::crosswords::attr::Attr::Reset);
++            terminal.configure_charset(CharsetIndex::G0, StandardCharset::Ascii);
++            terminal.set_active_charset(CharsetIndex::G0);
++            terminal.carriage_return();
++            terminal.linefeed();
++            terminal.input_str(notice);
++            for mode in [
++                NamedPrivateMode::ShowCursor,
++                NamedPrivateMode::ReportX10MouseClicks,
++                NamedPrivateMode::ReportMouseClicks,
++                NamedPrivateMode::ReportCellMouseMotion,
++                NamedPrivateMode::ReportAllMouseMotion,
++                NamedPrivateMode::ReportFocusInOut,
++            ] {
++                terminal.unset_private_mode(PrivateMode::Named(mode));
++            }
++            Handler::set_keyboard_mode(
++                &mut *terminal,
++                KeyboardModes::empty(),
++                KeyboardModesApplyBehavior::Replace,
++            );
++            in_vi_mode
++        };
++        if left_vi_mode {
++            context
++                .renderable_content
++                .pending_update
++                .set_terminal_damage(rio_backend::event::TerminalDamage::Full);
++        }
++        context.renderable_content.pending_update.set_dirty();
++        true
++    }
++
++    /// Consume input to a held pane. A pin or remote lifecycle hold prevents
++    /// dismissing the pane on arbitrary keypresses.
++    pub fn close_if_exited(&mut self) -> bool {
++        if self.current().workspace.offer().is_some()
++            || self.current().is_remote_activatable()
++        {
++            return true;
++        }
++        if !self.current().exited {
++            return false;
++        }
++        if self.current().command
++            || self.current_grid_len() == 1
++                && (self.current_grid().style.pinned
++                    || self.len() == 1 && !self.hidden_tabs().is_empty())
++        {
++            return true;
++        }
++        self.event_proxy.send_event(
++            RioEvent::CloseTerminal(self.current_route()),
++            self.window_id,
++        );
++        true
++    }
++
++    #[inline]
++    pub fn should_close_context_manager(
++        &mut self,
++        route_id: usize,
++        sugarloaf: &mut Sugarloaf,
++    ) -> bool {
++        // Called when terminal.exit() fires: a tab-close action (the
++        // context is already gone, nothing found below, return false)
++        // or a PTY that exited on its own. The exiting PTY can live
++        // ANYWHERE: a background tab, or a background split of any
++        // tab (`tmux new -X` SIGHUPs a shell the user is not even
++        // looking at), so the search covers every panel of every tab
++        // rather than assuming the focused one.
++        let Some((tab, node)) = self.route_location(route_id) else {
++            return self.len() == 0;
++        };
++
++        // A split dies: remove just that panel, keep the tab. When
++        // the tab is focused and its focused panel was the one that
++        // died, the sibling selection becomes the current route.
++        let Some(grid) = self.grid_mut(tab) else {
++            return false;
++        };
++        if grid.len() > 1 {
++            if !grid.destroy_pane(node, sugarloaf) {
++                tracing::error!("failed to remove pane {route_id}");
++                return false;
++            }
++            self.routes.remove(&route_id);
++            if self.current_grid().tab_id == tab {
++                self.sync_current_route();
++            }
++            crate::panterm_control::changed();
++            return false;
++        }
++        if let Some(grid) = self.unpark(tab) {
++            self.routes.remove(&route_id);
++            grid.remove_from_sugarloaf(sugarloaf);
++            return false;
++        }
++        self.visible_index(tab)
++            .is_some_and(|i| self.remove_tab(i, sugarloaf))
++    }
++
++    pub fn remove_tab(&mut self, tab_index: usize, sugarloaf: &mut Sugarloaf) -> bool {
++        if self.contexts[tab_index].style.pinned {
++            return false;
++        }
++        self.contexts[tab_index].remove_from_sugarloaf(sugarloaf);
++        let grid = self.contexts.remove(tab_index);
++        for item in grid.contexts().values() {
++            self.routes.remove(&item.val.route_id);
++        }
++
++        // The window goes with its last tab in the strip, hidden tabs too.
++        if self.len() == 0 {
++            return true;
++        }
++
++        // Removing a tab shifts every index after it. Adjusting only
++        // when the focused tab itself died leaves `current_index`
++        // past the end when a background tab exits first (the tmux
++        // SIGHUP crash: len 1, index 1).
++        let new_index = current_index_after_tab_removal(self.current_index, tab_index);
++        if tab_index == self.current_index {
++            self.set_current(new_index);
++        } else {
++            self.current_index = new_index;
++        }
++
++        self.keep_only_active_context_visible(sugarloaf);
++        false
++    }
++}
+diff --git a/frontends/rioterm/src/context/panterm.rs b/frontends/rioterm/src/context/panterm.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..77bba10f63a909c7438feab809d57ad2b112e6fa
+--- /dev/null
++++ b/frontends/rioterm/src/context/panterm.rs
+@@ -0,0 +1,548 @@
++use super::*;
++use crate::panterm_tab::{TabStatus, TabStyle};
++use crate::screen::Screen;
++use rustc_hash::FxHashMap;
++use serde::{Deserialize, Serialize};
++use taffy::NodeId;
++
++pub type TabId = usize;
++pub type PaneId = usize;
++
++pub fn may_park_launch(tag: &str, explicit: bool) -> bool {
++    explicit
++        && (tag.is_empty()
++            || matches!(
++                tag.split('/').nth(1),
++                Some("command" | "worker-view" | "dashboard" | "pancode-view")
++            ))
++}
++
++/// Thousandths of the tab content box, not window pixels.
++#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
++#[serde(deny_unknown_fields)]
++pub struct FloatRect {
++    pub x: u16,
++    pub y: u16,
++    pub width: u16,
++    pub height: u16,
++}
++
++impl FloatRect {
++    pub const DASHBOARD: Self = Self {
++        x: 667,
++        y: 0,
++        width: 333,
++        height: 500,
++    };
++
++    pub fn valid(self) -> bool {
++        self.width != 0
++            && self.height != 0
++            && self.x.saturating_add(self.width) <= 1000
++            && self.y.saturating_add(self.height) <= 1000
++    }
++}
++
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++pub struct FloatingPane {
++    pub node: NodeId,
++    pub rect: FloatRect,
++}
++
++#[derive(Clone, Copy, Debug, PartialEq)]
++pub enum Placement {
++    /// None creates a tab; Some splits the named tiled pane.
++    Tile {
++        near: Option<PaneId>,
++        down: bool,
++        share: f32,
++    },
++    Float {
++        tab: TabId,
++        rect: FloatRect,
++    },
++    Parked,
++}
++
++pub enum WindowOp {
++    Place {
++        pane: PaneId,
++        placement: Placement,
++    },
++    Focus(usize),
++    Hide(TabId),
++    Show(TabId),
++    /// The caller has obtained the person's decision to end live work.
++    Close(usize),
++    Rename(TabId, Option<String>),
++    Style(TabId, TabStyle),
++    MoveTab {
++        tab: TabId,
++        index: usize,
++    },
++    NextWaiting,
++}
++
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++pub enum CloseChoice {
++    Immediate,
++    HideOrEnd,
++    EndOrKeep,
++}
++
++pub(super) struct Parked<T: EventListener> {
++    pub grids: Vec<ContextGrid<T>>,
++    pub by_id: FxHashMap<TabId, (usize, TabStatus)>,
++    pub dirty: rustc_hash::FxHashSet<TabId>,
++    pub counts: [usize; 5],
++}
++
++impl<T: EventListener> Default for Parked<T> {
++    fn default() -> Self {
++        Self {
++            grids: Vec::new(),
++            by_id: FxHashMap::default(),
++            dirty: Default::default(),
++            counts: [0; 5],
++        }
++    }
++}
++
++impl<T: EventListener + Clone + Send + 'static> ContextManager<T> {
++    pub fn visible_index(&self, tab: TabId) -> Option<usize> {
++        self.tabs().iter().position(|grid| grid.tab_id == tab)
++    }
++
++    fn next_waiting(&self) -> Option<PaneId> {
++        let mut first = None;
++        let mut past_current = false;
++        for grid in self.tabs() {
++            let pane_waits = grid
++                .contexts()
++                .values()
++                .any(|i| !i.val.exited && i.val.status == TabStatus::Waiting);
++            for node in grid.drawable_panes() {
++                let pane = grid.get(node)?.context();
++                let waiting = if pane_waits {
++                    !pane.exited && pane.status == TabStatus::Waiting
++                } else {
++                    grid.current == node && grid.style.status == TabStatus::Waiting
++                };
++                if waiting {
++                    if past_current {
++                        return Some(pane.route_id);
++                    }
++                    first.get_or_insert(pane.route_id);
++                }
++                past_current |= pane.route_id == self.current_route();
++            }
++        }
++        first
++    }
++
++    fn close_surface(
++        &mut self,
++        id: usize,
++        sugarloaf: &mut Sugarloaf,
++    ) -> Result<(), String> {
++        let pane = self.route_location(id);
++        let tab = pane.map_or(id, |p| p.0);
++        let grid = self.grid(tab).ok_or_else(|| format!("no surface {id}"))?;
++        if pane.is_some() && grid.len() > 1 {
++            self.should_close_context_manager(id, sugarloaf);
++        } else if grid.style.pinned {
++            return Err("unpin the tab before closing it".into());
++        } else if let Some(index) = self.visible_index(tab) {
++            if self.len() == 1 {
++                return Err("the last tab closes the window".into());
++            }
++            self.remove_tab(index, sugarloaf);
++        } else if let Some(grid) = self.unpark(tab) {
++            for item in grid.contexts().values() {
++                self.routes.remove(&item.val.route_id);
++            }
++            grid.remove_from_sugarloaf(sugarloaf);
++        }
++        Ok(())
++    }
++
++    pub fn hidden_status(&self) -> TabStatus {
++        TabStatus::most_urgent(
++            [TabStatus::Working, TabStatus::Done, TabStatus::Failed]
++                .into_iter()
++                .filter(|&s| self.parked.counts[s as usize] != 0),
++        )
++    }
++
++    pub fn can_hide(&self, tab: TabId) -> bool {
++        self.visible_index(tab).is_some_and(|i| {
++            let grid = &self.tabs()[i];
++            self.len() > 1
++                && !grid.style.pinned
++                && !grid.is_remote()
++                && grid.contexts().values().all(|item| !item.val.is_panos())
++        })
++    }
++
++    pub fn close_choice(&self, tab: TabId) -> CloseChoice {
++        let Some(index) = self.visible_index(tab) else {
++            return CloseChoice::Immediate;
++        };
++        let grid = &self.tabs()[index];
++        if !grid
++            .contexts()
++            .values()
++            .any(|item| item.val.needs_close_decision(grid.style.status))
++        {
++            CloseChoice::Immediate
++        } else if self.can_hide(tab) {
++            CloseChoice::HideOrEnd
++        } else {
++            CloseChoice::EndOrKeep
++        }
++    }
++}
++
++impl<T: EventListener> Context<T> {
++    pub fn needs_close_decision(&self, tab_status: TabStatus) -> bool {
++        let busy = |s| matches!(s, TabStatus::Working | TabStatus::Waiting);
++        self.has_live_child()
++            && (self.command || busy(self.status) || busy(tab_status))
++    }
++
++    pub fn board_ref(&self) -> Option<&str> {
++        (!self.content_ref.is_empty() && self.tag.split('/').nth(1) == Some("dashboard"))
++            .then_some(self.content_ref.as_str())
++    }
++
++    pub fn is_panos(&self) -> bool {
++        if matches!(self.workspace, Binding::Inactive { .. }) {
++            return false;
++        }
++        self.is_remote()
++            || matches!(self.workspace, Binding::Bound(_) | Binding::Opening(_))
++            || !self.command && !self.is_view()
++    }
++
++    /// A board or a worker's view: it takes the mouse but has no menu of its own.
++    pub fn is_board(&self) -> bool {
++        matches!(
++            self.tag.split('/').nth(1),
++            Some("dashboard" | "worker-view")
++        )
++    }
++
++    pub fn is_view(&self) -> bool {
++        matches!(
++            self.tag.split('/').nth(1),
++            Some("dashboard" | "worker-view" | "pancode-view")
++        )
++    }
++
++    pub fn launch_metadata(
++        &mut self,
++        tag: &str,
++        cwd: &str,
++        explicit: bool,
++        reference: &str,
++    ) {
++        self.tag = tag.to_owned();
++        self.content_ref = reference.to_owned();
++        self.launch_dir = (!cwd.is_empty()).then(|| cwd.to_owned());
++        self.command =
++            explicit && (tag.split('/').nth(1) == Some("command") || tag.is_empty());
++    }
++}
++
++impl Screen<'_> {
++    /// Shared native/control entry point. IDs, never strip indices or Taffy keys.
++    pub fn window_op(&mut self, op: WindowOp) -> Result<(), String> {
++        let tabs = &mut self.context_manager;
++        let index = |tab| {
++            tabs.visible_index(tab)
++                .ok_or_else(|| format!("no visible tab {tab}"))
++        };
++        match op {
++            WindowOp::Hide(tab) => {
++                if !tabs.is_parked(tab) {
++                    tabs.hide_tab(index(tab)?, &mut self.sugarloaf)?;
++                }
++            }
++            WindowOp::Show(tab) => {
++                if tabs.visible_index(tab).is_none() {
++                    tabs.show_tab(tab, &mut self.sugarloaf)?;
++                }
++            }
++            WindowOp::Focus(id) => {
++                if tabs.is_parked(id) || tabs.route_parked(id) {
++                    return Err("show the tab before focusing it".into());
++                }
++                let node = tabs.route_location(id).map(|(_, node)| node);
++                let at = tabs
++                    .visible_index(id)
++                    .or_else(|| tabs.tab_index_for_route(id))
++                    .ok_or_else(|| format!("no visible surface {id}"))?;
++                tabs.select_tab(at);
++                if let Some(node) = node {
++                    let grid = tabs.current_grid_mut();
++                    grid.current = node;
++                    grid.raise_float(node);
++                    tabs.select_route_from_current_grid();
++                }
++            }
++            WindowOp::Rename(tab, title) => {
++                if let Some(at) = tabs.visible_index(tab) {
++                    tabs.set_custom_title(at, title);
++                } else {
++                    tabs.grid_mut(tab).ok_or("no tab")?.custom_title = title;
++                }
++            }
++            WindowOp::Style(tab, style) => {
++                if tabs.is_parked(tab) {
++                    if style.pinned {
++                        return Err("show the tab before pinning it".into());
++                    }
++                    tabs.grid_mut(tab).ok_or("no tab")?.style = style;
++                } else {
++                    tabs.set_tab_style(index(tab)?, style);
++                }
++            }
++            WindowOp::MoveTab { tab, index: to } => {
++                if to >= tabs.len() {
++                    return Err("the strip changed before the tab moved".into());
++                }
++                tabs.set_current(index(tab)?);
++                tabs.move_current_tab_to(to);
++            }
++            WindowOp::NextWaiting => {
++                let target = tabs.next_waiting().ok_or("no pane needs input")?;
++                return self.window_op(WindowOp::Focus(target));
++            }
++            WindowOp::Close(id) => tabs.close_surface(id, &mut self.sugarloaf)?,
++            WindowOp::Place { pane, placement } => {
++                tabs.move_pane(pane, placement, &mut self.sugarloaf)?;
++                if placement != Placement::Parked {
++                    return self.window_op(WindowOp::Focus(pane));
++                }
++            }
++        }
++        tabs.keep_only_active_context_visible(&mut self.sugarloaf);
++        let count = tabs.len();
++        self.resize_top_or_bottom_line(count);
++        self.mark_dirty();
++        crate::panterm_control::changed();
++        Ok(())
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    use crate::event::VoidListener;
++    use crate::panterm_workspace::{Binding, Target};
++    use rio_backend::event::WindowId;
++
++    const ME: &str = "s1";
++
++    /// A window of `tags.len()` tabs, each opened with its tag.
++    fn tabs(tags: &[&str]) -> ContextManager<VoidListener> {
++        let mut tabs =
++            ContextManager::start_with_capacity(20, VoidListener {}, WindowId::from(0))
++                .unwrap();
++        for _ in 1..tags.len() {
++            tabs.add_context(false, 0);
++        }
++        for (grid, tag) in tabs.contexts.iter_mut().zip(tags) {
++            grid.tag = tag.to_string();
++            grid.current_mut().launch_metadata(tag, "", !tag.is_empty(), "");
++        }
++        tabs
++    }
++
++    fn tags(tabs: &ContextManager<VoidListener>) -> Vec<&str> {
++        tabs.tabs().iter().map(|grid| grid.tag.as_str()).collect()
++    }
++
++    fn bind(pane: &mut Context<VoidListener>, session: &str) {
++        pane.workspace = Binding::Bound(Target::new("/work", session).unwrap());
++    }
++
++    #[test]
++    fn a_session_is_never_parked_and_commands_and_views_are() {
++        for kind in ["command", "worker-view", "dashboard", "pancode-view"] {
++            assert!(may_park_launch(&format!("{ME}/{kind}/x"), true), "{kind}");
++        }
++        assert!(may_park_launch("", true));
++        // The default shell is PanCode, whatever the tag claims.
++        assert!(!may_park_launch(&format!("{ME}/command/x"), false));
++        assert!(!may_park_launch(&format!("{ME}/panos/x"), true));
++        assert!(!may_park_launch(ME, true));
++
++        let mut tabs = tabs(&["", &format!("{ME}/command/x"), &format!("{ME}/command/y")]);
++        assert!(!tabs.can_hide(tabs.tabs()[0].tab_id));
++        assert!(tabs.can_hide(tabs.tabs()[1].tab_id));
++        // A session started by hand in a command's shell counts too.
++        bind(tabs.contexts[2].current_mut(), "s2");
++        assert!(!tabs.can_hide(tabs.tabs()[2].tab_id));
++    }
++
++    #[test]
++    fn parked_tabs_leave_the_strip_and_keep_counts_and_routes() {
++        let mut tabs = tabs(&["", "s1/command/a", "s1/command/b", "s1/command/c"]);
++        let ids: Vec<_> = tabs.tabs().iter().map(|grid| grid.tab_id).collect();
++        let route = tabs.tabs()[2].current().route_id;
++        for _ in 0..3 {
++            let grid = tabs.contexts.remove(1);
++            tabs.park(grid);
++        }
++        assert_eq!(tabs.len(), 1);
++        assert_eq!(tabs.hidden_tabs().len(), 3);
++        assert!(tabs.route_parked(route));
++        assert_eq!(tabs.hidden_status(), TabStatus::Idle);
++
++        tabs.get_by_route_id(route).unwrap().val.status = TabStatus::Failed;
++        let mut changed = Default::default();
++        tabs.flush_parked(&mut changed);
++        assert!(changed.contains(&ids[2]));
++        assert_eq!(tabs.hidden_status(), TabStatus::Failed);
++
++        // Taking one out moves another into its slot: ids still find the right tab.
++        tabs.unpark(ids[1]).unwrap();
++        for id in [ids[2], ids[3]] {
++            assert_eq!(tabs.grid(id).unwrap().tab_id, id);
++        }
++        tabs.unpark(ids[2]).unwrap();
++        assert_eq!(tabs.hidden_status(), TabStatus::Idle);
++        assert_eq!(tabs.hidden_tabs().len(), 1);
++    }
++
++    #[test]
++    fn groups_follow_the_opener_until_the_person_drags() {
++        let mut tabs = tabs(&["", "", "s1/command/a", "s1/command/b", "s2/command/c"]);
++        assert_eq!(tabs.strip_groups(), [(2, 2)]);
++
++        // The opener binds after its children opened: it joins the front of their run.
++        let owner = tabs.tabs()[0].tab_id;
++        bind(tabs.contexts[0].current_mut(), ME);
++        tabs.place_bound_owner(owner);
++        assert_eq!(tabs.visible_index(owner), Some(1));
++        assert_eq!(tabs.strip_groups(), [(1, 3)]);
++
++        // Out of the group: it stays out, also for the next placement.
++        tabs.set_current(3);
++        tabs.move_current_tab_to(4);
++        assert_eq!(tabs.tabs()[4].group_override.as_deref(), Some(""));
++        assert_eq!(tabs.strip_groups(), [(1, 2)]);
++        // Into it: another session's tab dropped between two members joins.
++        tabs.set_current(3);
++        tabs.move_current_tab_to(2);
++        assert_eq!(tags(&tabs)[2], "s2/command/c");
++        assert_eq!(tabs.tabs()[2].group_key().as_deref(), Some(ME));
++        assert_eq!(tabs.strip_groups(), [(1, 3)]);
++
++        // Too narrow for five: the group folds only while another tab is selected.
++        tabs.set_current(0);
++        assert_eq!(
++            tabs.strip_slots(3),
++            [
++                StripSlot::Tab(0),
++                StripSlot::Stack { first: 1, len: 3 },
++                StripSlot::Tab(4)
++            ]
++        );
++        tabs.set_current(2);
++        assert_eq!(tabs.strip_slots(3).len(), 5);
++    }
++
++    #[test]
++    fn next_waiting_walks_every_waiting_pane_and_wraps() {
++        let mut tabs = tabs(&["", "s1/command/a", "", ""]);
++        assert_eq!(tabs.next_waiting(), None);
++        for at in [1, 3] {
++            tabs.contexts[at].current_mut().status = TabStatus::Waiting;
++        }
++        let route = |tabs: &ContextManager<VoidListener>, at: usize| {
++            tabs.tabs()[at].current().route_id
++        };
++        let (first, last) = (route(&tabs, 1), route(&tabs, 3));
++        assert_eq!(tabs.next_waiting(), Some(first));
++        tabs.set_current(1);
++        assert_eq!(tabs.next_waiting(), Some(last));
++        tabs.set_current(3);
++        assert_eq!(tabs.next_waiting(), Some(first));
++        tabs.contexts[1].current_mut().exited = true;
++        assert_eq!(tabs.next_waiting(), Some(last));
++    }
++
++    #[test]
++    fn a_crash_shows_on_the_tab_and_a_saved_session_rejoins_its_group() {
++        let mut tabs = tabs(&["", &format!("{ME}/command/a")]);
++        let pane = tabs.contexts[0].current_mut();
++        pane.workspace = Binding::Offered(Target::new("/work", ME).unwrap());
++        pane.status = TabStatus::Done;
++        pane.exit_status = None;
++        let route = pane.route_id;
++        assert_eq!(tabs.strip_groups(), [(0, 2)]);
++
++        let notice = tabs.hold_notice_for_close(route, true).unwrap();
++        assert!(tabs.hold_exited_with_notice(route, &notice));
++        assert_eq!(tabs.tabs()[0].status(), TabStatus::Failed);
++    }
++
++    #[test]
++    fn floats_stay_in_the_tab_and_are_hit_front_to_back() {
++        let rect = |x, y, width, height| FloatRect {
++            x,
++            y,
++            width,
++            height,
++        };
++        assert!(FloatRect::DASHBOARD.valid());
++        assert!(!rect(900, 0, 200, 500).valid());
++        assert!(!rect(0, 0, 0, 500).valid());
++
++        let mut tabs = tabs(&["", "s1/dashboard/a", "s1/command/b"]);
++        let mut take = || {
++            let mut grid = tabs.contexts.pop().unwrap();
++            let pane = grid.current_mut();
++            let dead = create_dead_context(
++                VoidListener {},
++                WindowId::from(0),
++                usize::MAX,
++                usize::MAX,
++                ContextDimension::default(),
++            );
++            std::mem::replace(pane, dead)
++        };
++        let (b, a) = (take(), take());
++        let grid = &mut tabs.contexts[0];
++        grid.width = 1000.0;
++        grid.height = 1000.0;
++        grid.update_scaled_margin(grid.scaled_margin);
++        grid.calculate_positions();
++        let tile = grid.current;
++        let a = grid.attach_float(a, rect(600, 0, 400, 500), None).ok().unwrap();
++        let b = grid.attach_float(b, rect(500, 100, 400, 500), None).ok().unwrap();
++        assert_eq!(grid.current, tile, "a background launch keeps the focus");
++        assert_eq!(grid.drawable_panes(), [tile, a, b]);
++        assert_eq!(grid.find_context_at_position(700.0, 200.0), Some(b));
++        grid.focus_pane(a);
++        assert_eq!(grid.drawable_panes(), [tile, b, a]);
++        assert_eq!(grid.title_node(), tile, "a focused float does not name the tab");
++        assert_eq!(grid.find_context_at_position(700.0, 200.0), Some(a));
++        assert_eq!(grid.find_context_at_position(100.0, 900.0), Some(tile));
++
++        // A smaller window keeps every float inside it, then gives its place back.
++        let frame = grid.get(a).unwrap().layout_rect;
++        for side in [120.0, 1000.0] {
++            grid.width = side;
++            grid.height = side;
++            grid.calculate_positions();
++            for float in &grid.floats {
++                let [x, y, w, h] = grid.get(float.node).unwrap().layout_rect;
++                assert!(x >= 0.0 && y >= 0.0 && x + w <= side && y + h <= side);
++            }
++        }
++        assert_eq!(grid.get(a).unwrap().layout_rect, frame);
++    }
++}
+diff --git a/frontends/rioterm/src/context/placement.rs b/frontends/rioterm/src/context/placement.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..564eb4fb178add4f9979b96e760bf7653619e575
+--- /dev/null
++++ b/frontends/rioterm/src/context/placement.rs
+@@ -0,0 +1,276 @@
++use super::panterm::{PaneId, Placement, TabId};
++use super::*;
++use taffy::NodeId;
++
++impl<T: EventListener + Clone + Send + 'static> ContextManager<T> {
++    fn destination(&self, place: Placement) -> Result<Option<TabId>, String> {
++        let tab = match place {
++            Placement::Parked => return Ok(None),
++            Placement::Tile { near: None, .. } => {
++                if self.len() >= self.capacity {
++                    return Err("the tab strip is full".into());
++                }
++                return Ok(None);
++            }
++            Placement::Tile {
++                near: Some(id),
++                share,
++                ..
++            } => {
++                if !(0.1..=0.9).contains(&share) {
++                    return Err("invalid split ratio".into());
++                }
++                let (tab, node) = self.route_location(id).ok_or("no target pane")?;
++                let grid = self.grid(tab).ok_or("no target tab")?;
++                let pane = grid.get(node).ok_or("no target pane")?.context();
++                if grid.floats.iter().any(|f| f.node == node)
++                    || pane.is_workspace_placeholder()
++                {
++                    return Err("the split target must be a tiled terminal".into());
++                }
++                tab
++            }
++            Placement::Float { tab, rect } => {
++                if !rect.valid() {
++                    return Err("invalid floating rectangle".into());
++                }
++                tab
++            }
++        };
++        let grid = self.grid(tab).ok_or("no target tab")?;
++        if grid.is_remote() || self.is_parked(tab) {
++            return Err("the target must be a visible local tab".into());
++        }
++        Ok(Some(tab))
++    }
++
++    fn attach(
++        &mut self,
++        tab: TabId,
++        place: Placement,
++        pane: Context<T>,
++        sugarloaf: Option<&mut Sugarloaf>,
++    ) -> Result<NodeId, String> {
++        let result = match place {
++            Placement::Tile {
++                near: Some(id),
++                down,
++                share,
++            } => {
++                let (_, node) = self.route_location(id).ok_or("no target pane")?;
++                self.grid_mut(tab)
++                    .ok_or("no target tab")?
++                    .attach_tile(node, down, share, pane, sugarloaf)
++            }
++            Placement::Float { rect, .. } => self
++                .grid_mut(tab)
++                .ok_or("no target tab")?
++                .attach_float(pane, rect, sugarloaf),
++            _ => return Err("expected an existing destination tab".into()),
++        };
++        result.map_err(|(why, _)| why)
++    }
++
++    fn singleton(
++        &mut self,
++        pane: Context<T>,
++        parked: bool,
++        title: &str,
++        sugarloaf: &mut Sugarloaf,
++    ) -> TabId {
++        let tab = pane.tab_id;
++        let current = self.current_grid();
++        let mut grid = ContextGrid::new(
++            pane,
++            current.scaled_margin,
++            self.config.split_color,
++            self.config.split_active_color,
++            self.config.panel,
++        );
++        grid.tag = grid.current().tag.clone();
++        grid.custom_title = (!title.is_empty()).then(|| title.to_owned());
++        if parked {
++            self.park(grid);
++        } else {
++            grid.resize(current.width, current.height, sugarloaf);
++            self.contexts.push(grid);
++            self.index_tab(self.len() - 1);
++            self.place_by_opener(self.len() - 1);
++        }
++        tab
++    }
++
++    pub fn launch_placed(
++        &mut self,
++        place: Placement,
++        config: &ContextManagerConfig,
++        title: &str,
++        tag: &str,
++        cwd: &str,
++        reference: &str,
++        explicit: bool,
++        sugarloaf: &mut Sugarloaf,
++    ) -> Result<(TabId, PaneId), String> {
++        let dest = self.destination(place)?;
++        if place == Placement::Parked && !panterm::may_park_launch(tag, explicit) {
++            return Err("a Panos cannot be opened hidden".into());
++        }
++        let grid = dest
++            .and_then(|tab| self.grid(tab))
++            .unwrap_or_else(|| self.current_grid());
++        let current = grid.current();
++        let mut pane = Self::create_context(
++            (
++                &current.cursor_from_ref(),
++                current.renderable_content.has_blinking_enabled,
++            ),
++            self.event_proxy.clone(),
++            self.window_id,
++            next_rich_text_id(),
++            grid.grid_dimension(),
++            config,
++            dest,
++            ContextLaunch::Local(Binding::Unbound),
++        )
++        .map_err(|e| format!("the pane did not start: {e}"))?;
++        pane.launch_metadata(tag, cwd, explicit, reference);
++        let id = pane.route_id;
++        let Some(tab) = dest else {
++            return Ok((
++                self.singleton(pane, place == Placement::Parked, title, sugarloaf),
++                id,
++            ));
++        };
++        // Reopening a dormant view is explicit. Its saved location wins over the opener's default.
++        let dormant = if matches!(place, Placement::Float { .. }) && pane.is_view() {
++            grid.floats.iter().find_map(|f| {
++                let old = grid.get(f.node)?.context();
++                let Binding::Inactive { kind, .. } = &old.workspace else {
++                    return None;
++                };
++                (Some(kind.as_str()) == tag.split('/').nth(1)
++                    && old.content_ref == reference)
++                    .then_some(f.node)
++            })
++        } else {
++            None
++        };
++        let node = if let Some(node) = dormant {
++            let grid = self.grid_mut(tab).ok_or("no target tab")?;
++            let slot = grid.get_mut(node).ok_or("no saved view")?;
++            let old = std::mem::replace(&mut slot.val, pane);
++            grid.update_dimensions(sugarloaf);
++            self.routes.remove(&old.route_id);
++            node
++        } else {
++            let previous = grid.current;
++            let node = self.attach(tab, place, pane, Some(sugarloaf))?;
++            self.grid_mut(tab).ok_or("no target tab")?.current = previous;
++            node
++        };
++        self.routes.insert(id, (tab, node));
++        Ok((tab, id))
++    }
++
++    pub fn move_pane(
++        &mut self,
++        id: PaneId,
++        place: Placement,
++        sugarloaf: &mut Sugarloaf,
++    ) -> Result<TabId, String> {
++        let (source, node) = self.route_location(id).ok_or("no source pane")?;
++        let grid = self.grid(source).ok_or("no source tab")?;
++        let pane = grid.get(node).ok_or("no source pane")?.context();
++        if pane.is_remote() || pane.is_workspace_placeholder() {
++            return Err("cannot move a remote or offered pane".into());
++        }
++        if place == Placement::Parked && pane.is_panos() {
++            return Err("a Panos cannot be hidden".into());
++        }
++        if grid.len() == 1 {
++            match place {
++                Placement::Parked => {
++                    if let Some(index) = self.visible_index(source) {
++                        self.hide_tab(index, sugarloaf)?;
++                    }
++                    return Ok(source);
++                }
++                Placement::Tile { near: None, .. } => {
++                    if self.is_parked(source) {
++                        self.show_tab(source, sugarloaf)?;
++                    }
++                    return Ok(source);
++                }
++                _ if grid.style.pinned => {
++                    return Err("unpin the tab before moving its last pane".into())
++                }
++                _ => (),
++            }
++        }
++        if matches!(place, Placement::Tile { near: Some(near), .. } if near == id) {
++            return Err("cannot split a pane beside itself".into());
++        }
++        let dest = self.destination(place)?;
++        if let Placement::Float { tab, rect } = place {
++            if tab == source {
++                if grid.floats.iter().any(|f| f.node == node) {
++                    self.grid_mut(tab)
++                        .ok_or("no target tab")?
++                        .set_float_rect(node, rect, sugarloaf)?;
++                    return Ok(tab);
++                }
++                if grid.len() == 1 {
++                    return Err("a float needs another pane beneath it".into());
++                }
++            }
++        }
++        // Reserve the destination before extracting the live terminal. A failed
++        // attachment can drop only the inert reservation, never the real PTY.
++        let reserved = if let Some(tab) = dest {
++            let dead = create_dead_context(
++                self.event_proxy.clone(),
++                self.window_id,
++                ROUTE_ID_COUNTER.fetch_add(1, Ordering::SeqCst),
++                next_rich_text_id(),
++                ContextDimension::default(),
++            );
++            Some((tab, self.attach(tab, place, dead, None)?))
++        } else {
++            None
++        };
++        let grid = self.grid_mut(source).ok_or("no source tab")?;
++        let mut pane = match grid.extract_pane(node, sugarloaf) {
++            Ok(pane) => pane,
++            Err(e) => {
++                if let Some((tab, reserved)) = reserved {
++                    self.grid_mut(tab)
++                        .ok_or("no target tab")?
++                        .extract_pane(reserved, sugarloaf)?;
++                }
++                return Err(e);
++            }
++        };
++        if grid.len() == 0 {
++            if let Some(i) = self.visible_index(source) {
++                self.contexts.remove(i);
++                self.current_index =
++                    current_index_after_tab_removal(self.current_index, i);
++            } else {
++                self.unpark(source);
++            }
++        }
++        let tab = if let Some((tab, target)) = reserved {
++            pane.tab_id = tab;
++            let grid = self.grid_mut(tab).expect("reserved destination tab");
++            grid.get_mut(target).expect("reserved destination pane").val = pane;
++            grid.update_dimensions(sugarloaf);
++            self.routes.insert(id, (tab, target));
++            tab
++        } else {
++            pane.tab_id = ROUTE_ID_COUNTER.fetch_add(1, Ordering::SeqCst);
++            self.singleton(pane, place == Placement::Parked, "", sugarloaf)
++        };
++        self.sync_current_route();
++        Ok(tab)
++    }
++}
+diff --git a/frontends/rioterm/src/context/recovery.rs b/frontends/rioterm/src/context/recovery.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..069e7b3606d89951421a08a28ee83fc5afb4c65a
+--- /dev/null
++++ b/frontends/rioterm/src/context/recovery.rs
+@@ -0,0 +1,539 @@
++use super::*;
++
++impl<T: EventListener + Clone + Send + 'static> ContextManager<T> {
++    pub(super) fn configured_launcher_config(
++        &self,
++    ) -> Result<(ContextManagerConfig, bool), String> {
++        let mut configured = rio_backend::config::Config::try_load()
++            .map_err(|err| format!("cannot load the PanCode launcher: {err:?}"))?;
++        configured.overwrite_based_on_platform();
++        let blinking = configured.cursor.blinking;
++        let config = ContextManagerConfig {
++            shell: configured.shell,
++            cwd: false,
++            working_dir: None,
++            launch_env: Vec::new(),
++            #[cfg(not(target_os = "windows"))]
++            use_fork: false,
++            ..self.config.clone()
++        };
++        Ok((config, blinking))
++    }
++
++    fn build_dead_pane(
++        &self,
++        target: &SavedPaneTarget,
++        tab_id: usize,
++        lane: &str,
++        dimension: ContextDimension,
++        cursor: Cursor,
++    ) -> Result<Context<T>, String> {
++        let route_id = ROUTE_ID_COUNTER.fetch_add(1, Ordering::SeqCst);
++        let rich_text_id = next_rich_text_id();
++        let mut pane = match target {
++            SavedPaneTarget::Inactive {
++                kind,
++                title,
++                reference,
++            } => {
++                let mut pane = create_dead_context(
++                    self.event_proxy.clone(),
++                    self.window_id,
++                    route_id,
++                    rich_text_id,
++                    dimension,
++                );
++                pane.content_ref = reference.clone();
++                pane.workspace = Binding::Inactive {
++                    kind: kind.clone(),
++                    title: title.clone(),
++                };
++                pane.command = kind == "command";
++                pane.title.content = if title.is_empty() {
++                    kind.clone()
++                } else {
++                    title.clone()
++                };
++                pane.terminal
++                    .lock()
++                    .input_str(&format!("{} (not running)", pane.title.content));
++                pane
++            }
++            SavedPaneTarget::Local { cwd, session } => {
++                let mut pane = create_dead_context(
++                    self.event_proxy.clone(),
++                    self.window_id,
++                    route_id,
++                    rich_text_id,
++                    dimension,
++                );
++                pane.workspace = Binding::Offered(Target {
++                    cwd: cwd.clone(),
++                    session: session.clone(),
++                });
++                pane
++            }
++            SavedPaneTarget::Ssh {
++                id,
++                peer,
++                ref_id,
++                cwd,
++                member,
++            } => {
++                let remote_target =
++                    RemoteTarget::validated(id, peer, ref_id, cwd, member)?;
++                let remote = RemotePane::new_placeholder(remote_target, lane.to_owned());
++                create_dead_remote_context(
++                    self.event_proxy.clone(),
++                    self.window_id,
++                    route_id,
++                    rich_text_id,
++                    dimension,
++                    remote,
++                )
++            }
++        };
++        pane.tab_id = tab_id;
++        pane.renderable_content.cursor = cursor;
++        pane.terminal
++            .lock()
++            .unset_private_mode(PrivateMode::Named(NamedPrivateMode::ShowCursor));
++        Ok(pane)
++    }
++
++    fn populate_saved_node(
++        &self,
++        grid: &mut ContextGrid<T>,
++        node_id: taffy::NodeId,
++        saved: &SavedNode,
++        tab_id: usize,
++        lane: &str,
++        dimension: ContextDimension,
++        cursor: &Cursor,
++    ) -> Result<(), String> {
++        let SavedNode::Split {
++            direction,
++            ratio_milli,
++            first,
++            second,
++        } = saved
++        else {
++            return Ok(());
++        };
++        let second_pane = self.build_dead_pane(
++            second.first_leaf(),
++            tab_id,
++            lane,
++            dimension,
++            cursor.clone(),
++        )?;
++        let down = matches!(direction, SavedSplitDirection::Down);
++        let share = (f32::from(*ratio_milli) / 1000.0).clamp(0.1, 0.9);
++        let second_node = grid
++            .attach_tile(node_id, down, share, second_pane, None)
++            .map_err(|(message, _)| format!("cannot restore split layout: {message}"))?;
++        self.populate_saved_node(grid, node_id, first, tab_id, lane, dimension, cursor)?;
++        self.populate_saved_node(
++            grid,
++            second_node,
++            second,
++            tab_id,
++            lane,
++            dimension,
++            cursor,
++        )
++    }
++
++    pub fn offer_workspace(&mut self, saved: &[SavedTab]) -> Result<(), String> {
++        if saved.is_empty() {
++            return Ok(());
++        }
++        let dimension = self.current().dimension;
++        let margin = self.current_grid().scaled_margin;
++        let cursor = self.current().cursor_from_ref();
++        let mut restored = Vec::with_capacity(saved.len());
++        for tab in saved {
++            let tab_id = ROUTE_ID_COUNTER.fetch_add(1, Ordering::SeqCst);
++            let lane = next_lane();
++            let first_pane = self.build_dead_pane(
++                tab.layout.first_leaf(),
++                tab_id,
++                &lane,
++                dimension,
++                cursor.clone(),
++            )?;
++            let mut grid = ContextGrid::new(
++                first_pane,
++                margin,
++                self.config.split_color,
++                self.config.split_active_color,
++                self.config.panel,
++            );
++            let root_leaf = grid.current;
++            self.populate_saved_node(
++                &mut grid,
++                root_leaf,
++                &tab.layout,
++                tab_id,
++                &lane,
++                dimension,
++                &cursor,
++            )?;
++            for float in &tab.floats {
++                let pane = self.build_dead_pane(
++                    &float.target,
++                    tab_id,
++                    &lane,
++                    dimension,
++                    cursor.clone(),
++                )?;
++                grid.attach_float(pane, float.rect, None)
++                    .map_err(|(message, _)| {
++                        format!("cannot restore floating pane: {message}")
++                    })?;
++            }
++            grid.group_override = tab.group.clone();
++            grid.style = tab.style()?;
++            if tab.custom {
++                grid.custom_title = Some(tab.title.clone());
++            } else {
++                grid.saved_title = Some(tab.title.clone());
++            }
++            restored.push(grid);
++        }
++        for (index, grid) in restored.into_iter().enumerate() {
++            self.contexts.insert(index, grid);
++            self.index_tab(index);
++        }
++        self.capacity = self.capacity.max(saved.len() + 1);
++        self.set_current(saved.len());
++        Ok(())
++    }
++
++    /// Start a new remote SSH tab on `host_id` using ONLY the configured PanCode
++    /// launcher, stamping SSH origin, lane, generation and capability before
++    /// starting the PTY reader.
++    pub fn create_remote_tab(
++        &mut self,
++        host_id: &str,
++        sugarloaf: &mut Sugarloaf,
++    ) -> Result<(), String> {
++        let target = RemoteTarget::host_only(host_id)?;
++        let (config, blinking) = self.configured_launcher_config()?;
++        let (remote_pane, cap_env) =
++            RemotePane::new_live(target, next_lane(), None, None)?;
++        let old_index = self.current_index;
++        let current = self.current();
++        let cursor = current.cursor_from_ref();
++        let mut dimension = current.dimension;
++        if self.current_grid().len() > 1 {
++            dimension = self.current_grid().grid_dimension();
++        }
++        let margin = self.contexts[old_index].scaled_margin;
++        let pane = Self::create_context(
++            (&cursor, blinking),
++            self.event_proxy.clone(),
++            self.window_id,
++            next_rich_text_id(),
++            dimension,
++            &config,
++            None,
++            ContextLaunch::Ssh {
++                pane: remote_pane,
++                cap_env,
++                binding: Binding::Unbound,
++            },
++        )
++        .map_err(|err| format!("cannot start remote PanCode: {err}"))?;
++        let new_index = self.len();
++        self.capacity = self.capacity.max(new_index + 1);
++        self.contexts.insert(
++            new_index,
++            ContextGrid::new(
++                pane,
++                margin,
++                self.config.split_color,
++                self.config.split_active_color,
++                self.config.panel,
++            ),
++        );
++        self.index_tab(new_index);
++        self.current_index = new_index;
++        self.sync_current_route();
++        self.switch_context_visibility(sugarloaf, old_index, new_index);
++        self.current_grid_mut().update_dimensions(sugarloaf);
++        crate::panterm_control::changed();
++        Ok(())
++    }
++
++    /// Only the person's explicit activation reaches this method. Load the
++    /// managed launcher, never the window's `-e` override or a saved command.
++    pub fn resume_tab(&mut self, sugarloaf: &mut Sugarloaf) -> Result<(), String> {
++        if self.current().is_remote() {
++            return self.activate_remote_tab(None, sugarloaf);
++        }
++        let (config, blinking) = self.configured_launcher_config()?;
++        let keys = self.current_grid().get_ordered_keys();
++        let mut any = false;
++        for key in keys {
++            let Some(item) = self.current_grid().get(key) else {
++                continue;
++            };
++            let old = item.context();
++            let Some(target) = old.workspace.offer().cloned() else {
++                continue;
++            };
++            any = true;
++            let initial_binding = if !target.cwd.is_empty() {
++                Binding::Opening(target)
++            } else {
++                Binding::Unbound
++            };
++            let pane = Self::create_context(
++                (&old.cursor_from_ref(), blinking),
++                self.event_proxy.clone(),
++                self.window_id,
++                next_rich_text_id(),
++                old.dimension,
++                &config,
++                Some(old.tab_id),
++                ContextLaunch::Local(initial_binding),
++            )
++            .map_err(|err| format!("cannot start PanCode: {err}"))?;
++            if let Some(slot) = self.current_grid_mut().get_mut(key) {
++                let old = std::mem::replace(slot.context_mut(), pane);
++                self.routes.remove(&old.route_id);
++                self.index_tab(self.current_index);
++            }
++        }
++        if !any {
++            return Err("not a saved tab".into());
++        }
++        self.current_grid_mut().style.status = crate::panterm_tab::TabStatus::Idle;
++        self.current_grid_mut().update_dimensions(sugarloaf);
++        self.sync_current_route();
++        self.request_render();
++        Ok(())
++    }
++
++    /// Explicitly activate, reattach, or run a host action on the current remote tab.
++    /// Never spawns a second launcher while one is already running.
++    pub fn activate_remote_tab(
++        &mut self,
++        action: Option<RemoteAction>,
++        sugarloaf: &mut Sugarloaf,
++    ) -> Result<(), String> {
++        if !self.current().is_remote() {
++            return Err("not a remote tab".into());
++        }
++        let focused_key = self.current_grid().current;
++        let focused_is_ended_new_session = action.is_none()
++            && !self.current().has_live_child()
++            && self
++                .current()
++                .remote
++                .as_ref()
++                .is_some_and(|r| r.attachment == AttachmentState::Ended);
++        // Scope explicit host actions (End/Orphans) and New session after End to
++        // the focused pane only; ordinary Reattach restores all non-ended panes.
++        let keys = if action.is_some() || focused_is_ended_new_session {
++            vec![focused_key]
++        } else {
++            self.current_grid().get_ordered_keys()
++        };
++        let mut launcher_config: Option<(ContextManagerConfig, bool)> = None;
++        let mut launched = false;
++        for key in keys {
++            let pane_info = {
++                let Some(item) = self.current_grid().get(key) else {
++                    continue;
++                };
++                let old = item.context();
++                let Some(old_remote) = old.remote.as_ref() else {
++                    continue;
++                };
++                (
++                    old.has_live_child(),
++                    old_remote.target.clone(),
++                    old_remote.launch_target.clone(),
++                    old_remote.lane.clone(),
++                    old_remote.attachment,
++                    old.cursor_from_ref(),
++                    old.dimension,
++                    old.tab_id,
++                )
++            };
++            let (
++                has_live,
++                checkpoint_target,
++                mut launch_target,
++                lane,
++                attachment,
++                cursor,
++                dimension,
++                tab_id,
++            ) = pane_info;
++            if attachment == AttachmentState::Ended {
++                if key != focused_key {
++                    // Never auto-restart or target an ended sibling when activating another pane.
++                    continue;
++                }
++                if action == Some(RemoteAction::End) {
++                    // Already ended; keep End a no-op without queuing or spawning anything.
++                    continue;
++                }
++            }
++            if has_live {
++                // Launcher is already running (e.g. retrying on link loss);
++                // never spawn a second launcher. Queue any explicit host action.
++                if let Some(act) = action {
++                    if let Some(slot) = self.current_grid_mut().get_mut(key) {
++                        if let Some(remote) = slot.context_mut().remote.as_mut() {
++                            remote.pending_action = Some(act);
++                        }
++                    }
++                }
++                continue;
++            }
++            if attachment == AttachmentState::Ended {
++                // Explicit activation after an ended host session: preserve the last
++                // confirmed checkpoint target until a replacement bind, and offer a
++                // protocol-conforming fresh host-only launch target (never the ended ref).
++                launch_target = RemoteTarget::host_only(&checkpoint_target.id)?;
++            }
++            // Retry / reattach never replays a one-use child ticket.
++            if launcher_config.is_none() {
++                launcher_config = Some(self.configured_launcher_config()?);
++            }
++            let Some((config, blinking)) = launcher_config.as_ref() else {
++                continue;
++            };
++            let (mut remote_pane, cap_env) =
++                RemotePane::new_live(checkpoint_target, lane, None, action)?;
++            remote_pane.launch_target = launch_target;
++            let pane = Self::create_context(
++                (&cursor, *blinking),
++                self.event_proxy.clone(),
++                self.window_id,
++                next_rich_text_id(),
++                dimension,
++                config,
++                Some(tab_id),
++                ContextLaunch::Ssh {
++                    pane: remote_pane,
++                    cap_env,
++                    binding: Binding::Unbound,
++                },
++            )
++            .map_err(|err| format!("cannot start remote PanCode: {err}"))?;
++            if let Some(slot) = self.current_grid_mut().get_mut(key) {
++                let old = std::mem::replace(slot.context_mut(), pane);
++                self.routes.remove(&old.route_id);
++                self.index_tab(self.current_index);
++            }
++            launched = true;
++        }
++        if launched {
++            self.current_grid_mut().style.status = crate::panterm_tab::TabStatus::Idle;
++            self.current_grid_mut().update_dimensions(sugarloaf);
++            self.sync_current_route();
++            self.request_render();
++            crate::panterm_control::changed();
++        }
++        Ok(())
++    }
++
++    /// Detach a remote tab locally: hang up the local launcher PTY without
++    /// injecting keys or ending the host, keeping the tab ready to Reattach.
++    pub fn detach_remote_tab(&mut self, index: usize, sugarloaf: &mut Sugarloaf) {
++        let Some(grid) = self.contexts.get(index) else {
++            return;
++        };
++        if !grid.is_remote() {
++            return;
++        }
++        let keys = grid.get_ordered_keys();
++        for key in keys {
++            let Some(item) = self.contexts[index].get(key) else {
++                continue;
++            };
++            let old = item.context();
++            let Some(old_remote) = old.remote.as_ref() else {
++                continue;
++            };
++            let was_ended = old_remote.attachment == AttachmentState::Ended;
++            if !old.has_live_child() && was_ended {
++                continue;
++            }
++            let mut placeholder_remote = RemotePane::new_placeholder(
++                old_remote.target.clone(),
++                old_remote.lane.clone(),
++            );
++            placeholder_remote.launch_target = old_remote.launch_target.clone();
++            placeholder_remote.attachment = if was_ended {
++                AttachmentState::Ended
++            } else {
++                AttachmentState::Detached
++            };
++            placeholder_remote.activity = old_remote.activity;
++            let mut dead = create_dead_remote_context(
++                self.event_proxy.clone(),
++                self.window_id,
++                ROUTE_ID_COUNTER.fetch_add(1, Ordering::SeqCst),
++                next_rich_text_id(),
++                old.dimension,
++                placeholder_remote,
++            );
++            dead.tab_id = old.tab_id;
++            dead.title.content = old.title.content.clone();
++            dead.renderable_content.cursor = old.cursor_from_ref();
++            dead.terminal
++                .lock()
++                .unset_private_mode(PrivateMode::Named(NamedPrivateMode::ShowCursor));
++            if let Some(slot) = self.contexts[index].get_mut(key) {
++                let old = std::mem::replace(slot.context_mut(), dead);
++                self.routes.remove(&old.route_id);
++                self.index_tab(index);
++            }
++        }
++        let status = self.contexts[index]
++            .current()
++            .remote
++            .as_ref()
++            .map(|r| tab_status_for_remote(r.attachment, r.activity))
++            .unwrap_or(crate::panterm_tab::TabStatus::Idle);
++        self.contexts[index].style.status = status;
++        self.contexts[index].update_dimensions(sugarloaf);
++        if index == self.current_index {
++            self.sync_current_route();
++            self.request_render();
++        }
++        crate::panterm_control::changed();
++    }
++
++    pub fn trigger_remote_action(
++        &mut self,
++        index: usize,
++        action: RemoteAction,
++        sugarloaf: &mut Sugarloaf,
++    ) -> Result<(), String> {
++        if index >= self.contexts.len() || !self.contexts[index].is_remote() {
++            return Err("not a remote tab".into());
++        }
++        if action == RemoteAction::Detach {
++            self.detach_remote_tab(index, sugarloaf);
++            return Ok(());
++        }
++        let old = self.current_index;
++        if old != index {
++            self.set_current(index);
++            self.switch_context_visibility(sugarloaf, old, index);
++        }
++        let pass = if action == RemoteAction::Reattach {
++            None
++        } else {
++            Some(action)
++        };
++        self.activate_remote_tab(pass, sugarloaf)
++    }
++}
+diff --git a/frontends/rioterm/src/context/tabs.rs b/frontends/rioterm/src/context/tabs.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..38922aea89fa7d8b204fd999365bfe3dc832fc57
+--- /dev/null
++++ b/frontends/rioterm/src/context/tabs.rs
+@@ -0,0 +1,470 @@
++use super::*;
++
++/// One equal-width place in the tab strip: a tab, or a folded group's tabs
++/// `first..first + len` drawn as one stack.
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++pub enum StripSlot {
++    Tab(usize),
++    Stack { first: usize, len: usize },
++}
++
++impl StripSlot {
++    /// The slot that shows `tab`.
++    pub fn of(slots: &[StripSlot], tab: usize) -> Option<usize> {
++        slots.iter().position(|slot| match *slot {
++            StripSlot::Tab(at) => at == tab,
++            StripSlot::Stack { first, len } => (first..first + len).contains(&tab),
++        })
++    }
++}
++
++impl<T: EventListener + Clone + Send + 'static> ContextManager<T> {
++    pub(super) fn index_tab(&mut self, index: usize) {
++        let grid = &self.contexts[index];
++        for (&node, item) in grid.contexts() {
++            self.routes.insert(item.val.route_id, (grid.tab_id, node));
++        }
++    }
++
++    pub fn route_location(&self, id: usize) -> Option<(usize, taffy::NodeId)> {
++        self.routes.get(&id).copied()
++    }
++
++    pub fn route_parked(&self, id: usize) -> bool {
++        self.routes
++            .get(&id)
++            .is_some_and(|(tab, _)| self.is_parked(*tab))
++    }
++
++    pub fn is_parked(&self, tab: usize) -> bool {
++        self.parked.by_id.contains_key(&tab)
++    }
++
++    pub fn grid(&self, tab: usize) -> Option<&ContextGrid<T>> {
++        if let Some(&(i, _)) = self.parked.by_id.get(&tab) {
++            return self.parked.grids.get(i);
++        }
++        self.contexts.iter().find(|g| g.tab_id == tab)
++    }
++
++    pub fn grid_mut(&mut self, tab: usize) -> Option<&mut ContextGrid<T>> {
++        if let Some(&(i, _)) = self.parked.by_id.get(&tab) {
++            self.parked.dirty.insert(tab);
++            return self.parked.grids.get_mut(i);
++        }
++        self.contexts.iter_mut().find(|g| g.tab_id == tab)
++    }
++
++    pub fn all_grids_mut(&mut self) -> impl Iterator<Item = &mut ContextGrid<T>> {
++        self.contexts.iter_mut().chain(&mut self.parked.grids)
++    }
++
++    /// The tabs of the strip, in its order.
++    #[inline]
++    pub fn tabs(&self) -> &[ContextGrid<T>] {
++        &self.contexts
++    }
++
++    /// The tabs that run without a place in the strip.
++    #[inline]
++    pub fn hidden_tabs(&self) -> &[ContextGrid<T>] {
++        &self.parked.grids
++    }
++
++    pub fn parked_index(&self, tab: usize) -> Option<usize> {
++        self.parked.by_id.get(&tab).map(|&(i, _)| i)
++    }
++
++    pub fn flush_parked(&mut self, changed: &mut std::collections::BTreeSet<usize>) {
++        for tab in self.parked.dirty.drain() {
++            changed.insert(tab);
++            if let Some((index, previous)) = self.parked.by_id.get_mut(&tab) {
++                let next = self.parked.grids[*index].status();
++                self.parked.counts[*previous as usize] -= 1;
++                self.parked.counts[next as usize] += 1;
++                *previous = next;
++            }
++        }
++    }
++
++    pub(crate) fn park(&mut self, mut grid: ContextGrid<T>) {
++        let tab = grid.tab_id;
++        for (&node, item) in grid.contexts_mut() {
++            let pane = &mut item.val;
++            self.routes.insert(pane.route_id, (tab, node));
++            pane.terminal.lock().graphics.kitty_graphics_dirty = true;
++            let rc = &mut pane.renderable_content;
++            rc.visible_rows = Vec::new();
++            rc.row_styles = Vec::new();
++            rc.extras = Default::default();
++            rc.kitty_images = Default::default();
++            rc.kitty_placements = Vec::new();
++            rc.kitty_virtual_placements = Default::default();
++            rc.atlas_placements = Vec::new();
++            rc.pending_update
++                .set_terminal_damage(rio_backend::event::TerminalDamage::Full);
++        }
++        let status = grid.status();
++        self.parked.counts[status as usize] += 1;
++        self.parked
++            .by_id
++            .insert(tab, (self.parked.grids.len(), status));
++        self.parked.dirty.insert(tab);
++        self.parked.grids.push(grid);
++        crate::panterm_control::changed();
++    }
++
++    pub(super) fn unpark(&mut self, tab: usize) -> Option<ContextGrid<T>> {
++        let (at, status) = self.parked.by_id.remove(&tab)?;
++        self.parked.counts[status as usize] -= 1;
++        self.parked.dirty.insert(tab);
++        let grid = self.parked.grids.swap_remove(at);
++        if let Some(moved) = self.parked.grids.get(at) {
++            self.parked
++                .by_id
++                .get_mut(&moved.tab_id)
++                .expect("indexed parked tab")
++                .0 = at;
++            self.parked.dirty.insert(moved.tab_id);
++        }
++        crate::panterm_control::changed();
++        Some(grid)
++    }
++
++    /// Takes a tab out of the strip. It keeps running; a neighbour is
++    /// selected when it was the one shown.
++    pub fn hide_tab(
++        &mut self,
++        index: usize,
++        sugarloaf: &mut Sugarloaf,
++    ) -> Result<(), &'static str> {
++        if self.len() == 1 {
++            return Err("the last tab cannot be hidden");
++        }
++        if self.contexts[index].style.pinned {
++            return Err("unpin the tab before hiding it");
++        }
++        if self.contexts[index].is_remote() {
++            return Err("a remote tab cannot be hidden");
++        }
++        if !self.can_hide(self.contexts[index].tab_id) {
++            return Err("a Panos cannot be hidden");
++        }
++        let grid = self.contexts.remove(index);
++        grid.set_all_rich_text_visibility(sugarloaf, false);
++        self.park(grid);
++        let selected = current_index_after_tab_removal(self.current_index, index);
++        self.set_current(selected);
++        crate::panterm_control::changed();
++        Ok(())
++    }
++
++    /// Restore a parked tab to its group without selecting it.
++    pub fn show_tab(
++        &mut self,
++        tab: usize,
++        sugarloaf: &mut Sugarloaf,
++    ) -> Result<usize, &'static str> {
++        let place = self.len();
++        if place >= self.capacity {
++            return Err("the tab strip is full");
++        }
++        let mut grid = self.unpark(tab).ok_or("no parked tab")?;
++        let current = self.current_grid();
++        grid.update_scaled_margin(current.scaled_margin);
++        let scale = current.current().dimension.dimension.scale;
++        grid.update_scale(scale);
++        for item in grid.contexts_mut().values_mut() {
++            item.val.dimension.update_scale(scale);
++        }
++        grid.update_dimensions(sugarloaf);
++        grid.resize(current.width, current.height, sugarloaf);
++        self.contexts.push(grid);
++        self.place_by_opener(place);
++        crate::panterm_control::changed();
++        Ok(self.visible_index(tab).expect("shown tab"))
++    }
++
++    #[inline]
++    pub fn tab_style(&self, index: usize) -> crate::panterm_tab::TabStyle {
++        self.contexts[index].style
++    }
++
++    /// A tab's style as the strip shows it: its own, with the most urgent
++    /// status among the tab and its panes.
++    #[inline]
++    pub fn shown_tab_style(&self, index: usize) -> crate::panterm_tab::TabStyle {
++        let grid = &self.contexts[index];
++        crate::panterm_tab::TabStyle {
++            status: grid.status(),
++            ..grid.style
++        }
++    }
++
++    pub fn saved_target(&self, index: usize) -> Option<&Target> {
++        self.contexts[index].current().workspace.offer()
++    }
++
++    pub fn saved_remote_target(&self, index: usize) -> Option<&RemoteTarget> {
++        let pane = self.contexts[index].current();
++        if pane.is_remote_activatable() {
++            pane.remote.as_ref().map(|r| &r.target)
++        } else {
++            None
++        }
++    }
++
++    pub fn is_saved_or_remote_activatable(&self, index: usize) -> bool {
++        self.saved_target(index).is_some() || self.saved_remote_target(index).is_some()
++    }
++
++    pub fn is_remote_tab(&self, index: usize) -> bool {
++        self.contexts.get(index).is_some_and(|g| g.is_remote())
++    }
++
++    pub fn tab_has_live_child(&self, index: usize) -> bool {
++        self.contexts
++            .get(index)
++            .is_some_and(|g| g.current().has_live_child())
++    }
++
++    pub fn remote_status_banner(&self, index: usize) -> Option<&'static str> {
++        self.contexts
++            .get(index)
++            .and_then(|g| g.current().remote.as_ref())
++            .and_then(|r| r.status_banner())
++    }
++
++    pub fn remote_is_ended(&self, index: usize) -> bool {
++        self.contexts
++            .get(index)
++            .and_then(|g| g.current().remote.as_ref())
++            .is_some_and(|r| r.attachment == AttachmentState::Ended)
++    }
++
++    pub fn has_remote_tab(&self) -> bool {
++        self.contexts.iter().any(|g| g.is_remote())
++    }
++
++    pub fn tab_host_badge(&self, index: usize) -> Option<String> {
++        let grid = self.contexts.get(index)?;
++        if let Some(host_id) = grid.remote_host_id() {
++            return Some(host_id.to_owned());
++        }
++        if crate::panterm_remote::has_registered_peers() || self.has_remote_tab() {
++            Some(crate::panterm_remote::local_label())
++        } else {
++            None
++        }
++    }
++
++    pub(super) fn pinned_count(&self) -> usize {
++        self.contexts.iter().take_while(|g| g.style.pinned).count()
++    }
++
++    /// Join the end of the pinned group, or the start of the regular group.
++    /// Preserve selection by identity, even when pinning a background tab.
++    pub fn set_tab_style(
++        &mut self,
++        index: usize,
++        style: crate::panterm_tab::TabStyle,
++    ) -> usize {
++        let was_pinned = self.contexts[index].style.pinned;
++        let target = if was_pinned == style.pinned {
++            index
++        } else {
++            self.pinned_count() - usize::from(was_pinned)
++        };
++        self.contexts[index].style = style;
++        if index != target {
++            self.reorder_tab(index, target);
++        }
++        crate::panterm_control::changed();
++        target
++    }
++
++    /// How many pinned tabs the strip draws compact at its left. A lone
++    /// tab is a centred title, pinned or not.
++    pub fn strip_pinned(&self) -> usize {
++        if self.len() > 1 {
++            self.pinned_count()
++        } else {
++            0
++        }
++    }
++
++    /// Each strip tab's group.
++    fn strip_keys(&self) -> Vec<Option<String>> {
++        self.tabs().iter().map(|grid| grid.group_key()).collect()
++    }
++
++    /// Runs of two or more neighbouring tabs of one group, as (first, len).
++    pub fn strip_groups(&self) -> Vec<(usize, usize)> {
++        let keys = self.strip_keys();
++        let mut runs = Vec::new();
++        let mut first = 0;
++        for at in 1..=keys.len() {
++            if at == keys.len() || keys[at].is_none() || keys[at] != keys[first] {
++                if at - first > 1 {
++                    runs.push((first, at - first));
++                }
++                first = at;
++            }
++        }
++        runs
++    }
++
++    /// What the strip shows after its pinned tabs when only `fits` slots are
++    /// legible: every other tab, with background groups folded into one
++    /// stack each, least recently shown first, until the rest fits. The
++    /// current tab's group never folds.
++    pub fn strip_slots(&self, fits: usize) -> Vec<StripSlot> {
++        let last_seen = |&(first, len): &(usize, usize)| {
++            self.contexts[first..first + len]
++                .iter()
++                .map(|grid| grid.seen)
++                .max()
++        };
++        let mut groups = self.strip_groups();
++        let current = self.current_index;
++        groups.retain(|&(first, len)| !(first..first + len).contains(&current));
++        groups.sort_by_key(last_seen);
++        let pinned = self.strip_pinned();
++        let mut count = self.len() - pinned;
++        groups.retain(|&(_, len)| {
++            let fold = count > fits;
++            if fold {
++                count -= len - 1;
++            }
++            fold
++        });
++        let mut slots = Vec::with_capacity(count);
++        let mut at = pinned;
++        while at < self.len() {
++            match groups.iter().find(|&&(first, _)| first == at) {
++                Some(&(first, len)) => {
++                    slots.push(StripSlot::Stack { first, len });
++                    at += len;
++                }
++                None => {
++                    slots.push(StripSlot::Tab(at));
++                    at += 1;
++                }
++            }
++        }
++        slots
++    }
++
++    /// The tab a click on a stack lands on: one that waits for the person,
++    /// else one that failed, else the one shown most recently.
++    pub fn stack_target(&self, first: usize, len: usize) -> usize {
++        use crate::panterm_tab::TabStatus;
++        let tabs = first..first + len;
++        let with = |status| {
++            tabs.clone()
++                .find(|&at| self.contexts[at].status() == status)
++        };
++        with(TabStatus::Waiting)
++            .or_else(|| with(TabStatus::Failed))
++            .or_else(|| tabs.clone().max_by_key(|&at| self.contexts[at].seen))
++            .unwrap_or(first)
++    }
++
++    pub(super) fn remember_group(&mut self, at: usize) {
++        if self.contexts[at].style.pinned {
++            return;
++        }
++        let left = at.checked_sub(1).and_then(|i| self.contexts[i].group_key());
++        let right = self.contexts.get(at + 1).and_then(ContextGrid::group_key);
++        let grid = &mut self.contexts[at];
++        let old = grid.group_key();
++        if left.is_some() && left == right {
++            grid.group_override = left;
++        } else if old.is_some() && old != left && old != right {
++            grid.group_override = Some(String::new());
++        }
++        crate::panterm_control::changed();
++    }
++
++    /// The selected tab of the focused window is the one the person saw last.
++    pub fn mark_seen(&mut self, window_focused: bool) {
++        if window_focused && !self.contexts.is_empty() {
++            let newest = self.tabs().iter().map(|grid| grid.seen).max().unwrap_or(0);
++            let shown = &mut self.contexts[self.current_index];
++            if shown.seen != newest || newest == 0 {
++                shown.seen = newest + 1;
++            }
++        }
++    }
++
++    fn reorder_tab(&mut self, from: usize, to: usize) {
++        let selected = self.current_grid().tab_id;
++        let grid = self.contexts.remove(from);
++        self.contexts.insert(to, grid);
++        self.current_index = self.visible_index(selected).expect("selected tab retained");
++    }
++
++    /// The owner may bind after its children have already opened. Join their
++    /// run once, without undoing a manual drop or moving on every cwd report.
++    pub(crate) fn place_bound_owner(&mut self, tab: usize) {
++        let Some(from) = self.visible_index(tab) else {
++            return;
++        };
++        let owner = &self.contexts[from];
++        if owner.style.pinned
++            || owner.group_override.is_some()
++            || owner.opener().is_some()
++        {
++            return;
++        }
++        let Some(key) = owner.group_key() else { return };
++        let first =
++            self.contexts.iter().enumerate().find(|(at, grid)| {
++                *at != from && grid.group_key().as_ref() == Some(&key)
++            });
++        if let Some((first, _)) = first {
++            let to = if first > from { first - 1 } else { first };
++            if to != from {
++                self.reorder_tab(from, to);
++            }
++        }
++    }
++
++    /// Moves a tab a session opened to the end of that session's group.
++    pub(super) fn place_by_opener(&mut self, from: usize) {
++        let Some(key) = self.contexts[from].group_key() else {
++            return;
++        };
++        let same = |grid: &ContextGrid<T>| grid.group_key().as_ref() == Some(&key);
++        let Some(last) = (0..self.len())
++            .rev()
++            .find(|&at| at != from && same(&self.contexts[at]))
++        else {
++            return;
++        };
++        let to = if last < from { last + 1 } else { last };
++        if to != from {
++            self.reorder_tab(from, to);
++        }
++    }
++
++    /// A pane's OSC 9;4 progress report, as its tab's status mark.
++    pub fn set_progress_status(
++        &mut self,
++        route_id: usize,
++        status: crate::panterm_tab::TabStatus,
++    ) -> bool {
++        let pane = self.get_by_route_id(route_id).map(|item| &mut item.val);
++        // A held pane reports nothing more; its tab keeps the mark the exit left.
++        match pane {
++            Some(pane) if !pane.exited => {
++                let changed = std::mem::replace(&mut pane.status, status) != status;
++                if changed {
++                    crate::panterm_control::changed();
++                }
++                changed
++            }
++            _ => false,
++        }
++    }
++}
+diff --git a/frontends/rioterm/src/panterm_exit.rs b/frontends/rioterm/src/panterm_exit.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..a87867481a9dfe0bc0bc939785af186e17230065
+--- /dev/null
++++ b/frontends/rioterm/src/panterm_exit.rs
+@@ -0,0 +1,201 @@
++//! PanTerm failed-exit hold policy (issue I-3).
++//!
++//! When PanTerm's child process (typically PanCode or `wsl.exe ... pancode`)
++//! exits with a non-zero status, terminates by signal, or loses its PTY reader,
++//! holding the pane open preserves startup and crash diagnostics (for example
++//! an invalid `settings.yaml` report) instead of closing the window before the
++//! user can read or copy them. A clean exit (code 0) still closes immediately
++//! unless `--hold` / `hold = true` is configured or it would close a pinned tab.
++
++#[derive(Debug, Clone, Copy, PartialEq, Eq)]
++pub enum ChildExitStatus {
++    /// Clean exit (code 0).
++    Success,
++    /// Non-zero exit code.
++    Code(u32),
++    /// Terminated by a Unix signal.
++    #[cfg_attr(windows, allow(dead_code))]
++    Signal(i32),
++    /// Reader failed or wait status could not be retrieved.
++    Unknown,
++}
++
++impl ChildExitStatus {
++    /// Decode the platform-specific raw status delivered by `RioEvent::ChildExited`.
++    pub fn from_raw(raw: Option<i32>) -> Self {
++        let Some(raw) = raw else {
++            return Self::Unknown;
++        };
++        #[cfg(unix)]
++        {
++            Self::from_unix_wait_status(raw)
++        }
++        #[cfg(windows)]
++        {
++            Self::from_windows_exit_code(raw as u32)
++        }
++        #[cfg(not(any(unix, windows)))]
++        {
++            if raw == 0 {
++                Self::Success
++            } else {
++                Self::Code(raw as u32)
++            }
++        }
++    }
++
++    #[cfg_attr(not(unix), allow(dead_code))]
++    pub(crate) fn from_unix_wait_status(raw: i32) -> Self {
++        #[cfg(unix)]
++        {
++            use std::os::unix::process::ExitStatusExt;
++            let status = std::process::ExitStatus::from_raw(raw);
++            if status.success() {
++                Self::Success
++            } else if let Some(code) = status.code() {
++                Self::Code(code as u32)
++            } else if let Some(sig) = status.signal() {
++                Self::Signal(sig)
++            } else {
++                Self::Unknown
++            }
++        }
++        #[cfg(not(unix))]
++        {
++            let sig = raw & 0x7f;
++            let code = (raw >> 8) & 0xff;
++            if raw == 0 {
++                Self::Success
++            } else if sig == 0 {
++                Self::Code(code as u32)
++            } else {
++                Self::Signal(sig)
++            }
++        }
++    }
++
++    #[cfg_attr(not(windows), allow(dead_code))]
++    pub(crate) fn from_windows_exit_code(code: u32) -> Self {
++        if code == 0 {
++            Self::Success
++        } else {
++            Self::Code(code)
++        }
++    }
++
++    fn format_code(code: u32) -> String {
++        if code >= 0x8000_0000 {
++            format!("0x{code:08X}")
++        } else {
++            code.to_string()
++        }
++    }
++}
++
++pub fn exit_description(status: Option<ChildExitStatus>) -> String {
++    match status {
++        Some(ChildExitStatus::Code(code)) => {
++            format!(
++                "Process exited with code {}.",
++                ChildExitStatus::format_code(code)
++            )
++        }
++        Some(ChildExitStatus::Signal(sig)) => {
++            format!("Process terminated by signal {sig}.")
++        }
++        Some(ChildExitStatus::Unknown) => "Process exited unexpectedly.".into(),
++        Some(ChildExitStatus::Success) | None => "Process exited.".into(),
++    }
++}
++
++/// Decide whether closing a pane should hold it open and return the notice text
++/// to print below the process output.
++///
++/// - Clean exit (`Success`) closes immediately unless `always_hold` (`config.hold`) is set.
++/// - Any abnormal exit (`Code(n)`, `Signal(s)`, `Unknown`) always holds with a specific notice.
++/// - A close without a recorded `ChildExited` holds only when `always_hold` is set.
++pub fn hold_notice_for_close(
++    always_hold: bool,
++    exit_status: Option<ChildExitStatus>,
++) -> Option<String> {
++    if !always_hold && matches!(exit_status, Some(ChildExitStatus::Success) | None) {
++        return None;
++    }
++    Some(format!(
++        "{} Press any key to close the terminal.",
++        exit_description(exit_status)
++    ))
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn unix_wait_status_decoding() {
++        assert_eq!(
++            ChildExitStatus::from_unix_wait_status(0),
++            ChildExitStatus::Success
++        );
++        assert_eq!(
++            ChildExitStatus::from_unix_wait_status(1 << 8),
++            ChildExitStatus::Code(1)
++        );
++        assert_eq!(
++            ChildExitStatus::from_unix_wait_status(127 << 8),
++            ChildExitStatus::Code(127)
++        );
++        assert_eq!(
++            ChildExitStatus::from_unix_wait_status(9),
++            ChildExitStatus::Signal(9)
++        );
++    }
++
++    #[test]
++    fn windows_exit_code_decoding() {
++        assert_eq!(
++            ChildExitStatus::from_windows_exit_code(0),
++            ChildExitStatus::Success
++        );
++        assert_eq!(
++            ChildExitStatus::from_windows_exit_code(1),
++            ChildExitStatus::Code(1)
++        );
++        assert_eq!(
++            ChildExitStatus::from_windows_exit_code(0xC000_0135),
++            ChildExitStatus::Code(0xC000_0135)
++        );
++    }
++
++    #[test]
++    fn hold_policy_holds_failures_and_closes_clean_exits() {
++        assert_eq!(
++            hold_notice_for_close(false, Some(ChildExitStatus::Success)),
++            None
++        );
++        assert_eq!(hold_notice_for_close(false, None), None);
++        assert_eq!(
++            hold_notice_for_close(true, Some(ChildExitStatus::Success)).as_deref(),
++            Some("Process exited. Press any key to close the terminal.")
++        );
++        assert_eq!(
++            hold_notice_for_close(false, Some(ChildExitStatus::Code(1))).as_deref(),
++            Some("Process exited with code 1. Press any key to close the terminal.")
++        );
++        assert_eq!(
++            hold_notice_for_close(false, Some(ChildExitStatus::Code(0xC000_0135)))
++                .as_deref(),
++            Some(
++                "Process exited with code 0xC0000135. Press any key to close the terminal."
++            )
++        );
++        assert_eq!(
++            hold_notice_for_close(false, Some(ChildExitStatus::Signal(11))).as_deref(),
++            Some("Process terminated by signal 11. Press any key to close the terminal.")
++        );
++        assert_eq!(
++            hold_notice_for_close(false, Some(ChildExitStatus::Unknown)).as_deref(),
++            Some("Process exited unexpectedly. Press any key to close the terminal.")
++        );
++    }
++}
+diff --git a/frontends/rioterm/src/panterm_remote.rs b/frontends/rioterm/src/panterm_remote.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..daf8c165379e85d3ef881af8aca9beabe66ac468
+--- /dev/null
++++ b/frontends/rioterm/src/panterm_remote.rs
+@@ -0,0 +1,476 @@
++//! Remote SSH tab identity, per-launch capabilities, destination chooser list,
++//! and attachment lifecycle state. Capabilities stay strictly in memory and are
++//! never logged, persisted, exposed in list/events, or reused across launches.
++
++use crate::panterm_tab::TabStatus;
++use std::fmt;
++use std::sync::atomic::{AtomicU64, Ordering};
++use std::sync::{Mutex, MutexGuard, PoisonError};
++
++pub const REMOTE_PROTOCOL_VERSION: &str = "1";
++pub const REMOTE_ENV: &str = "PANTERM_REMOTE";
++const MAX_HOSTS: usize = 64;
++const MAX_LOCAL_LABEL_CHARS: usize = 64;
++const MAX_PEER_BYTES: usize = 256;
++const MAX_REF_BYTES: usize = 256;
++const MAX_CWD_BYTES: usize = 4096;
++const MAX_MEMBER_BYTES: usize = 256;
++
++static GENERATION_COUNTER: AtomicU64 = AtomicU64::new(1);
++static LANE_COUNTER: AtomicU64 = AtomicU64::new(1);
++
++fn next_generation() -> u64 {
++    GENERATION_COUNTER.fetch_add(1, Ordering::SeqCst)
++}
++
++pub fn next_lane() -> String {
++    format!("lane-{}", LANE_COUNTER.fetch_add(1, Ordering::SeqCst))
++}
++
++#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
++pub enum PaneOrigin {
++    #[default]
++    Local,
++    Ssh,
++}
++
++#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
++pub enum AttachmentState {
++    #[default]
++    Connecting,
++    Attached,
++    Disconnected,
++    Detached,
++    Ended,
++}
++
++impl AttachmentState {
++    pub fn parse(value: &str) -> Result<Self, String> {
++        match value {
++            "connecting" => Ok(Self::Connecting),
++            "attached" => Ok(Self::Attached),
++            "disconnected" => Ok(Self::Disconnected),
++            "detached" => Ok(Self::Detached),
++            "ended" => Ok(Self::Ended),
++            _ => Err(format!("bad attachment state {value:?}")),
++        }
++    }
++}
++
++#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
++pub enum ActivityState {
++    Idle,
++    Working,
++    Waiting,
++    Done,
++    Failed,
++    #[default]
++    Unknown,
++}
++
++impl ActivityState {
++    pub fn parse(value: &str) -> Result<Self, String> {
++        match value {
++            "idle" => Ok(Self::Idle),
++            "working" => Ok(Self::Working),
++            "waiting" => Ok(Self::Waiting),
++            "done" => Ok(Self::Done),
++            "failed" => Ok(Self::Failed),
++            "unknown" => Ok(Self::Unknown),
++            _ => Err(format!("bad activity state {value:?}")),
++        }
++    }
++}
++
++pub fn tab_status_for_remote(
++    attachment: AttachmentState,
++    activity: ActivityState,
++) -> TabStatus {
++    match attachment {
++        AttachmentState::Ended => match activity {
++            ActivityState::Failed => TabStatus::Failed,
++            _ => TabStatus::Done,
++        },
++        AttachmentState::Disconnected => match activity {
++            ActivityState::Failed => TabStatus::Failed,
++            _ => TabStatus::Waiting,
++        },
++        AttachmentState::Connecting
++        | AttachmentState::Attached
++        | AttachmentState::Detached => match activity {
++            ActivityState::Working => TabStatus::Working,
++            ActivityState::Waiting => TabStatus::Waiting,
++            ActivityState::Done => TabStatus::Done,
++            ActivityState::Failed => TabStatus::Failed,
++            ActivityState::Idle | ActivityState::Unknown => TabStatus::Idle,
++        },
++    }
++}
++
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++pub enum RemoteAction {
++    Reattach,
++    Detach,
++    End,
++    Orphans,
++}
++
++impl RemoteAction {
++    pub fn as_str(self) -> &'static str {
++        match self {
++            Self::Reattach => "reattach",
++            Self::Detach => "detach",
++            Self::End => "end",
++            Self::Orphans => "orphans",
++        }
++    }
++}
++
++/// 128-bit lowercase hex per-launch capability. Never formats its inner value.
++#[derive(Clone)]
++pub struct Capability(String);
++
++impl fmt::Debug for Capability {
++    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
++        f.write_str("Capability(<redacted>)")
++    }
++}
++
++impl Capability {
++    pub fn generate() -> Result<Self, String> {
++        let mut bytes = [0u8; 16];
++        fill_random(&mut bytes)?;
++        let mut hex = String::with_capacity(32);
++        const HEX: &[u8; 16] = b"0123456789abcdef";
++        for b in bytes {
++            hex.push(HEX[(b >> 4) as usize] as char);
++            hex.push(HEX[(b & 0x0f) as usize] as char);
++        }
++        Ok(Self(hex))
++    }
++
++    pub fn as_env_value(&self) -> &str {
++        &self.0
++    }
++
++    pub fn matches(&self, candidate: &str) -> bool {
++        let a = self.0.as_bytes();
++        let b = candidate.as_bytes();
++        if a.len() != 32 || b.len() != 32 {
++            return false;
++        }
++        let mut diff = 0u8;
++        for i in 0..32 {
++            diff |= a[i] ^ b[i];
++        }
++        diff == 0
++    }
++}
++
++#[cfg(unix)]
++fn fill_random(buf: &mut [u8]) -> Result<(), String> {
++    use std::io::Read;
++    let mut file = std::fs::File::open("/dev/urandom")
++        .map_err(|err| format!("cannot open /dev/urandom: {err}"))?;
++    file.read_exact(buf)
++        .map_err(|err| format!("cannot read /dev/urandom: {err}"))
++}
++
++#[cfg(windows)]
++fn fill_random(buf: &mut [u8]) -> Result<(), String> {
++    #[link(name = "bcrypt")]
++    extern "system" {
++        fn BCryptGenRandom(
++            h_algorithm: *mut std::ffi::c_void,
++            pb_buffer: *mut u8,
++            cb_buffer: u32,
++            dw_flags: u32,
++        ) -> i32;
++    }
++    const BCRYPT_USE_SYSTEM_PREFERRED_RNG: u32 = 0x0000_0002;
++    let status = unsafe {
++        BCryptGenRandom(
++            std::ptr::null_mut(),
++            buf.as_mut_ptr(),
++            buf.len() as u32,
++            BCRYPT_USE_SYSTEM_PREFERRED_RNG,
++        )
++    };
++    if status == 0 {
++        Ok(())
++    } else {
++        Err(format!("BCryptGenRandom failed: 0x{status:08x}"))
++    }
++}
++
++pub fn validate_host_id(id: &str) -> Result<(), String> {
++    let bytes = id.as_bytes();
++    if bytes.is_empty() || bytes.len() > 64 {
++        return Err(format!("bad host id {id:?}"));
++    }
++    if !bytes[0].is_ascii_alphanumeric() {
++        return Err(format!("bad host id {id:?}"));
++    }
++    if !bytes[1..]
++        .iter()
++        .all(|b| b.is_ascii_alphanumeric() || *b == b'_' || *b == b'-')
++    {
++        return Err(format!("bad host id {id:?}"));
++    }
++    if id.eq_ignore_ascii_case("local") {
++        return Err("host id \"local\" is reserved".into());
++    }
++    Ok(())
++}
++
++fn validate_local_label(label: &str) -> Result<String, String> {
++    if label.chars().count() > MAX_LOCAL_LABEL_CHARS
++        || label.chars().any(char::is_control)
++    {
++        return Err("invalid local label".into());
++    }
++    let trimmed = label.trim();
++    if trimmed.is_empty() {
++        Ok("Local".into())
++    } else {
++        Ok(trimmed.into())
++    }
++}
++
++fn validate_peer(peer: &str) -> Result<(), String> {
++    if peer.is_empty()
++        || peer.len() > MAX_PEER_BYTES
++        || peer.chars().any(|c| c.is_control() || c.is_whitespace())
++    {
++        return Err("invalid remote peer digest".into());
++    }
++    Ok(())
++}
++
++fn validate_ref(ref_id: &str) -> Result<(), String> {
++    if ref_id.is_empty()
++        || ref_id.len() > MAX_REF_BYTES
++        || ref_id
++            .chars()
++            .any(|c| c.is_control() || c.is_whitespace() || matches!(c, '/' | '\\'))
++    {
++        return Err("invalid remote attachment reference".into());
++    }
++    Ok(())
++}
++
++fn validate_remote_cwd_member(cwd: &str, member: &str) -> Result<(), String> {
++    if cwd.is_empty() && member.is_empty() {
++        return Ok(());
++    }
++    if cwd.is_empty() {
++        return Err("remote workspace member requires an absolute Linux folder".into());
++    }
++    if !cwd.starts_with('/')
++        || cwd.len() > MAX_CWD_BYTES
++        || cwd.chars().any(char::is_control)
++    {
++        return Err("remote workspace folder must be an absolute Linux path".into());
++    }
++    if member.len() > MAX_MEMBER_BYTES
++        || matches!(member, "." | "..")
++        || member.contains(['/', '\\'])
++        || member.chars().any(char::is_control)
++    {
++        return Err("invalid remote workspace member".into());
++    }
++    Ok(())
++}
++
++#[derive(Clone, Debug, PartialEq, Eq)]
++pub struct RemoteTarget {
++    pub id: String,
++    pub peer: String,
++    pub ref_id: String,
++    pub cwd: String,
++    pub member: String,
++}
++
++impl RemoteTarget {
++    pub fn host_only(id: &str) -> Result<Self, String> {
++        validate_host_id(id)?;
++        Ok(Self {
++            id: id.into(),
++            peer: String::new(),
++            ref_id: String::new(),
++            cwd: String::new(),
++            member: String::new(),
++        })
++    }
++
++    pub fn bound(
++        id: &str,
++        peer: &str,
++        ref_id: &str,
++        cwd: &str,
++        member: &str,
++    ) -> Result<Self, String> {
++        validate_host_id(id)?;
++        validate_peer(peer)?;
++        validate_ref(ref_id)?;
++        validate_remote_cwd_member(cwd, member)?;
++        Ok(Self {
++            id: id.into(),
++            peer: peer.into(),
++            ref_id: ref_id.into(),
++            cwd: cwd.into(),
++            member: member.into(),
++        })
++    }
++
++    pub fn validated(
++        id: &str,
++        peer: &str,
++        ref_id: &str,
++        cwd: &str,
++        member: &str,
++    ) -> Result<Self, String> {
++        if peer.is_empty() && ref_id.is_empty() && cwd.is_empty() && member.is_empty() {
++            Self::host_only(id)
++        } else {
++            Self::bound(id, peer, ref_id, cwd, member)
++        }
++    }
++}
++
++#[derive(Debug)]
++pub struct RemotePane {
++    pub lane: String,
++    pub generation: u64,
++    cap: Option<Capability>,
++    pub last_seq: u64,
++    pub target: RemoteTarget,
++    /// Target offered via workspace-target-ssh; differs from `target` during
++    /// a fresh replacement launch until workspace-bind-ssh confirms a new bind.
++    pub launch_target: RemoteTarget,
++    pub bound: bool,
++    pub ticket: Option<String>,
++    pub attachment: AttachmentState,
++    pub activity: ActivityState,
++    pub pending_action: Option<RemoteAction>,
++}
++
++impl RemotePane {
++    pub fn new_live(
++        target: RemoteTarget,
++        lane: String,
++        ticket: Option<String>,
++        pending_action: Option<RemoteAction>,
++    ) -> Result<(Self, String), String> {
++        let cap = Capability::generate()?;
++        let env_value = cap.as_env_value().to_owned();
++        let launch_target = target.clone();
++        let pane = Self {
++            lane,
++            generation: next_generation(),
++            cap: Some(cap),
++            last_seq: 0,
++            target,
++            launch_target,
++            bound: false,
++            ticket,
++            attachment: AttachmentState::Connecting,
++            activity: ActivityState::Unknown,
++            pending_action,
++        };
++        Ok((pane, env_value))
++    }
++
++    pub fn new_placeholder(target: RemoteTarget, lane: String) -> Self {
++        let launch_target = target.clone();
++        Self {
++            lane,
++            generation: 0,
++            cap: None,
++            last_seq: 0,
++            target,
++            launch_target,
++            bound: false,
++            ticket: None,
++            attachment: AttachmentState::Detached,
++            activity: ActivityState::Idle,
++            pending_action: None,
++        }
++    }
++
++    pub fn verify_cap(&self, candidate: &str) -> bool {
++        self.cap
++            .as_ref()
++            .is_some_and(|cap| cap.matches(candidate))
++    }
++
++    pub fn revoke_capability(&mut self) {
++        self.cap = None;
++        self.ticket = None;
++    }
++
++    pub fn status_banner(&self) -> Option<&'static str> {
++        match self.attachment {
++            AttachmentState::Disconnected => Some("Disconnected · status unknown"),
++            AttachmentState::Detached => {
++                if matches!(self.activity, ActivityState::Working | ActivityState::Waiting)
++                {
++                    Some("Detached · running · may spend")
++                } else {
++                    Some("Detached")
++                }
++            }
++            AttachmentState::Ended => Some("Session ended"),
++            AttachmentState::Connecting | AttachmentState::Attached => None,
++        }
++    }
++}
++
++#[derive(Clone, Debug)]
++pub struct TabHosts {
++    pub local_label: String,
++    pub ids: Vec<String>,
++}
++
++static TAB_HOSTS: Mutex<Option<TabHosts>> = Mutex::new(None);
++
++fn lock_hosts() -> MutexGuard<'static, Option<TabHosts>> {
++    TAB_HOSTS.lock().unwrap_or_else(PoisonError::into_inner)
++}
++
++pub fn replace_tab_hosts(local_label: &str, ids: &[String]) -> Result<(), String> {
++    if ids.len() > MAX_HOSTS {
++        return Err(format!("too many host ids (max {MAX_HOSTS})"));
++    }
++    let label = validate_local_label(local_label)?;
++    let mut validated = Vec::with_capacity(ids.len());
++    for id in ids {
++        validate_host_id(id)?;
++        if validated.iter().any(|seen| seen == id) {
++            return Err(format!("duplicate host id {id:?}"));
++        }
++        validated.push(id.clone());
++    }
++    *lock_hosts() = Some(TabHosts {
++        local_label: label,
++        ids: validated,
++    });
++    Ok(())
++}
++
++pub fn tab_hosts_snapshot() -> TabHosts {
++    lock_hosts().clone().unwrap_or_else(|| TabHosts {
++        local_label: "Local".into(),
++        ids: Vec::new(),
++    })
++}
++
++pub fn local_label() -> String {
++    tab_hosts_snapshot().local_label
++}
++
++pub fn has_registered_peers() -> bool {
++    lock_hosts()
++        .as_ref()
++        .is_some_and(|hosts| !hosts.ids.is_empty())
++}
+diff --git a/frontends/rioterm/src/panterm_workspace.rs b/frontends/rioterm/src/panterm_workspace.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..037b98816ee1a03ac3633782910c3a8830d24f08
+--- /dev/null
++++ b/frontends/rioterm/src/panterm_workspace.rs
+@@ -0,0 +1,768 @@
++//! One checkpoint per control owner. Restored tabs have no PTY until a person
++//! chooses Resume or Reattach. The file is data, never a launch command,
++//! capability, ticket, or environment.
++
++use crate::context::panterm::FloatRect;
++use crate::context::{Context, ContextManager};
++use crate::panterm_remote::{PaneOrigin, RemoteTarget};
++use crate::panterm_tab::TabStyle;
++use crate::router::Router;
++use rio_backend::error::{RioError, RioErrorLevel, RioErrorType};
++use rio_backend::event::{EventListener, EventProxy};
++use serde::{Deserialize, Serialize};
++use std::io::{self, Read, Write};
++use std::path::{Path, PathBuf};
++
++const FILE: &str = "workspace.json";
++const TEMP: &str = ".workspace.json.tmp.";
++const MAX_BYTES: u64 = 1 << 20;
++const MAX_TABS: usize = 128;
++const MAX_PANES_PER_TAB: usize = 16;
++const MAX_SPLIT_DEPTH: usize = 8;
++
++pub fn is_state_path(path: &Path) -> bool {
++    path.file_name()
++        .and_then(|name| name.to_str())
++        .is_some_and(|name| name == FILE || name.starts_with(TEMP))
++}
++
++#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
++#[serde(deny_unknown_fields)]
++pub struct Target {
++    pub cwd: String,
++    pub session: String,
++}
++
++impl Target {
++    pub fn new(cwd: &str, session: &str) -> Result<Self, String> {
++        // Windows PanTerm also hosts WSL: only the child can check existence.
++        if !(Path::new(cwd).is_absolute() || cwd.starts_with('/'))
++            || cwd.len() > 4096
++            || cwd.chars().any(char::is_control)
++        {
++            return Err("workspace folder must be an absolute path".into());
++        }
++        if session.len() > 256
++            || matches!(session, "." | "..")
++            || session.contains(['/', '\\'])
++            || session.chars().any(char::is_control)
++        {
++            return Err("invalid workspace session id".into());
++        }
++        Ok(Self {
++            cwd: cwd.into(),
++            session: session.into(),
++        })
++    }
++}
++
++#[derive(Default)]
++pub enum Binding {
++    #[default]
++    Unbound,
++    Bound(Target),
++    Offered(Target),
++    Opening(Target),
++    Failed(Target),
++    Inactive {
++        kind: String,
++        title: String,
++    },
++}
++
++impl Binding {
++    pub fn offer(&self) -> Option<&Target> {
++        match self {
++            Self::Offered(target) | Self::Failed(target) => Some(target),
++            _ => None,
++        }
++    }
++
++    pub fn restoring(&self) -> bool {
++        !matches!(self, Self::Unbound | Self::Bound(_))
++    }
++
++    pub fn target(&self) -> Option<&Target> {
++        match self {
++            Self::Unbound | Self::Inactive { .. } => None,
++            Self::Bound(t) | Self::Offered(t) | Self::Opening(t) | Self::Failed(t) => {
++                Some(t)
++            }
++        }
++    }
++}
++
++#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
++#[serde(rename_all = "snake_case")]
++pub enum SavedSplitDirection {
++    Right,
++    Down,
++}
++
++#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
++#[serde(tag = "origin", rename_all = "snake_case", deny_unknown_fields)]
++pub enum SavedPaneTarget {
++    Inactive {
++        kind: String,
++        title: String,
++        #[serde(rename = "ref")]
++        reference: String,
++    },
++    Local {
++        cwd: String,
++        session: String,
++    },
++    Ssh {
++        id: String,
++        peer: String,
++        #[serde(rename = "ref")]
++        ref_id: String,
++        cwd: String,
++        member: String,
++    },
++}
++
++impl SavedPaneTarget {
++    fn validate(&self) -> Result<(PaneOrigin, Option<&str>), String> {
++        match self {
++            Self::Inactive {
++                kind,
++                title,
++                reference,
++            } => {
++                if !matches!(
++                    kind.as_str(),
++                    "command" | "dashboard" | "worker-view" | "pancode-view"
++                ) || !valid_label(title)
++                    || !valid_label(reference)
++                {
++                    return Err("invalid inactive terminal reference".into());
++                }
++                Ok((PaneOrigin::Local, None))
++            }
++            Self::Local { cwd, session } => {
++                if !cwd.is_empty() || !session.is_empty() {
++                    Target::new(cwd, session)?;
++                }
++                Ok((PaneOrigin::Local, None))
++            }
++            Self::Ssh {
++                id,
++                peer,
++                ref_id,
++                cwd,
++                member,
++            } => {
++                RemoteTarget::validated(id, peer, ref_id, cwd, member)?;
++                Ok((PaneOrigin::Ssh, Some(id.as_str())))
++            }
++        }
++    }
++}
++
++#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
++#[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
++pub enum SavedNode {
++    Pane {
++        target: SavedPaneTarget,
++    },
++    Split {
++        direction: SavedSplitDirection,
++        ratio_milli: u16,
++        first: Box<SavedNode>,
++        second: Box<SavedNode>,
++    },
++}
++
++impl SavedNode {
++    fn validate_inner(
++        &self,
++        depth: usize,
++        panes: &mut usize,
++        expected: &mut Option<(PaneOrigin, Option<String>)>,
++    ) -> Result<(), String> {
++        if depth > MAX_SPLIT_DEPTH {
++            return Err(format!(
++                "a tab's panes are split more than {MAX_SPLIT_DEPTH} levels deep"
++            ));
++        }
++        match self {
++            Self::Pane { target } => {
++                *panes += 1;
++                if *panes > MAX_PANES_PER_TAB {
++                    return Err(format!("a tab has more than {MAX_PANES_PER_TAB} panes"));
++                }
++                let (origin, host) = target.validate()?;
++                match expected {
++                    None => {
++                        *expected = Some((origin, host.map(str::to_owned)));
++                    }
++                    Some((exp_origin, exp_host)) => {
++                        if *exp_origin != origin || exp_host.as_deref() != host {
++                            return Err(
++                                "workspace tab mixes incompatible origins or hosts"
++                                    .into(),
++                            );
++                        }
++                    }
++                }
++                Ok(())
++            }
++            Self::Split {
++                ratio_milli,
++                first,
++                second,
++                ..
++            } => {
++                if !(100..=900).contains(ratio_milli) {
++                    return Err("invalid workspace split ratio".into());
++                }
++                first.validate_inner(depth + 1, panes, expected)?;
++                second.validate_inner(depth + 1, panes, expected)
++            }
++        }
++    }
++
++    pub fn first_leaf(&self) -> &SavedPaneTarget {
++        match self {
++            Self::Pane { target } => target,
++            Self::Split { first, .. } => first.first_leaf(),
++        }
++    }
++}
++
++fn valid_label(value: &str) -> bool {
++    value.chars().count() <= 256 && !value.chars().any(char::is_control)
++}
++
++#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
++#[serde(deny_unknown_fields)]
++pub struct SavedFloat {
++    pub rect: FloatRect,
++    pub target: SavedPaneTarget,
++}
++
++#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
++#[serde(deny_unknown_fields)]
++pub struct SavedTab {
++    pub title: String,
++    pub custom: bool,
++    pub color: String,
++    pub pinned: bool,
++    pub layout: SavedNode,
++    pub group: Option<String>,
++    pub floats: Vec<SavedFloat>,
++}
++
++#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
++#[serde(deny_unknown_fields)]
++struct SavedTabV1 {
++    title: String,
++    custom: bool,
++    color: String,
++    pinned: bool,
++    target: Target,
++}
++
++#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
++#[serde(deny_unknown_fields)]
++struct SavedTabV2 {
++    title: String,
++    custom: bool,
++    color: String,
++    pinned: bool,
++    layout: SavedNode,
++}
++
++impl SavedTab {
++    fn validate(&self) -> Result<(), String> {
++        if !valid_label(&self.title)
++            || self.group.as_deref().is_some_and(|s| !valid_label(s))
++        {
++            return Err("invalid tab title or group".into());
++        }
++        self.style()?;
++        let mut panes = 0;
++        let mut origin = None;
++        self.layout.validate_inner(0, &mut panes, &mut origin)?;
++        if panes + self.floats.len() > MAX_PANES_PER_TAB {
++            return Err(format!("a tab has more than {MAX_PANES_PER_TAB} panes"));
++        }
++        for float in &self.floats {
++            if !float.rect.valid()
++                || origin != Some((PaneOrigin::Local, None))
++                || float.target.validate()?.0 != PaneOrigin::Local
++            {
++                return Err("invalid floating pane or remote placement".into());
++            }
++        }
++        Ok(())
++    }
++
++    pub fn style(&self) -> Result<TabStyle, String> {
++        TabStyle::default().updated(
++            &self.color,
++            "idle",
++            if self.pinned { "1" } else { "0" },
++        )
++    }
++
++    fn capture_pane<T: EventListener>(pane: &Context<T>) -> SavedPaneTarget {
++        if let Some(remote) = &pane.remote {
++            // Never infer SSH target from OSC 7, pid, launch_dir or title.
++            return SavedPaneTarget::Ssh {
++                id: remote.target.id.clone(),
++                peer: remote.target.peer.clone(),
++                ref_id: remote.target.ref_id.clone(),
++                cwd: remote.target.cwd.clone(),
++                member: remote.target.member.clone(),
++            };
++        }
++        if let Binding::Inactive { kind, title } = &pane.workspace {
++            return SavedPaneTarget::Inactive {
++                kind: kind.clone(),
++                title: title.clone(),
++                reference: pane.content_ref.clone(),
++            };
++        }
++        if pane.command || pane.is_view() {
++            let kind = if pane.command {
++                "command"
++            } else {
++                pane.tag.split('/').nth(1).unwrap_or("command")
++            };
++            return SavedPaneTarget::Inactive {
++                kind: kind.to_owned(),
++                title: pane
++                    .title
++                    .content
++                    .chars()
++                    .filter(|c| !c.is_control())
++                    .take(256)
++                    .collect(),
++                reference: pane.content_ref.clone(),
++            };
++        }
++        let target = pane.workspace.target().cloned().unwrap_or_else(|| {
++            crate::panterm_control::reported_directory(pane)
++                .or_else(|| pane.launch_dir.clone())
++                .and_then(|folder| Target::new(&folder, "").ok())
++                .unwrap_or_default()
++        });
++        SavedPaneTarget::Local {
++            cwd: target.cwd,
++            session: target.session,
++        }
++    }
++
++    fn capture<T: EventListener + Clone + Send + 'static>(
++        tabs: &mut ContextManager<T>,
++        index: usize,
++    ) -> Result<Option<Self>, String> {
++        let title = tabs.displayed_title_for_tab(index);
++        let grid = &tabs.contexts_mut()[index];
++        let is_remote = grid.is_remote();
++        if !is_remote && grid.len() == 1 {
++            let current = grid.current();
++            let target = current.workspace.target();
++            if grid.startup
++                && target.is_none()
++                && grid.custom_title.is_none()
++                && !grid.style.pinned
++                && grid.style.color.is_none()
++                && grid.group_override.is_none()
++                && !current.command
++                && !current.is_view()
++                && !matches!(current.workspace, Binding::Inactive { .. })
++            {
++                return Ok(None);
++            }
++        }
++        let layout = grid
++            .capture_layout(&mut |pane| Self::capture_pane(pane))
++            .ok_or("could not capture the tab's split tree")?;
++        let mut floats = Vec::new();
++        for float in &grid.floats {
++            let pane = grid
++                .get(float.node)
++                .ok_or("floating pane is missing")?
++                .context();
++            if pane.board_ref().is_none() {
++                floats.push(SavedFloat {
++                    rect: float.rect,
++                    target: Self::capture_pane(pane),
++                });
++            }
++        }
++        Ok(Some(Self {
++            title: title
++                .chars()
++                .filter(|c| !c.is_control())
++                .take(256)
++                .collect(),
++            custom: grid.custom_title.is_some(),
++            color: grid.style.color_name()?.into(),
++            pinned: grid.style.pinned,
++            layout,
++            group: grid
++                .group_override
++                .clone()
++                .or_else(|| grid.opener().map(str::to_owned)),
++            floats,
++        }))
++    }
++}
++
++#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
++#[serde(deny_unknown_fields)]
++struct SnapshotV1 {
++    version: u8,
++    tabs: Vec<SavedTabV1>,
++}
++
++#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
++#[serde(deny_unknown_fields)]
++struct SnapshotV2 {
++    version: u8,
++    tabs: Vec<SavedTabV2>,
++}
++
++#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
++#[serde(deny_unknown_fields)]
++struct BoardPlace {
++    #[serde(rename = "ref")]
++    reference: String,
++    rect: FloatRect,
++}
++
++#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
++#[serde(deny_unknown_fields)]
++struct Snapshot {
++    version: u8,
++    tabs: Vec<SavedTab>,
++    #[serde(default)]
++    boards: Vec<BoardPlace>,
++    #[serde(default)]
++    last_board: Option<FloatRect>,
++}
++
++impl Snapshot {
++    fn empty() -> Self {
++        Self {
++            version: 3,
++            tabs: Vec::new(),
++            boards: Vec::new(),
++            last_board: None,
++        }
++    }
++
++    fn remember_board(&mut self, reference: &str, rect: FloatRect) {
++        if let Some(i) = self.boards.iter().position(|b| b.reference == reference) {
++            if self.boards[i].rect == rect {
++                return;
++            }
++            self.boards.remove(i);
++            self.last_board = Some(rect);
++        } else if self.boards.len() == MAX_TABS {
++            self.boards.remove(0);
++        }
++        self.boards.push(BoardPlace {
++            reference: reference.to_owned(),
++            rect,
++        });
++    }
++
++    fn validate_boards(&self) -> Result<(), String> {
++        if self.boards.len() > MAX_TABS
++            || self.last_board.is_some_and(|r| !r.valid())
++            || self.boards.iter().any(|b| {
++                b.reference.is_empty() || !valid_label(&b.reference) || !b.rect.valid()
++            })
++        {
++            return Err("invalid task board placement".into());
++        }
++        Ok(())
++    }
++
++    fn read(dir: &Path) -> Result<Self, String> {
++        let file = match std::fs::File::open(dir.join(FILE)) {
++            Ok(file) => file,
++            Err(err) if err.kind() == io::ErrorKind::NotFound => {
++                return Ok(Self::empty());
++            }
++            Err(err) => return Err(err.to_string()),
++        };
++        let mut bytes = Vec::new();
++        file.take(MAX_BYTES + 1)
++            .read_to_end(&mut bytes)
++            .map_err(|e| e.to_string())?;
++        if bytes.len() as u64 > MAX_BYTES {
++            return Err("workspace too large".into());
++        }
++        #[derive(Deserialize)]
++        struct Header {
++            version: u8,
++        }
++        let header: Header = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
++        let mut snapshot = Self::empty();
++        let mut tabs = match header.version {
++            1 => {
++                let raw: SnapshotV1 =
++                    serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
++                raw.tabs
++                    .into_iter()
++                    .map(|tab| SavedTab {
++                        title: tab.title,
++                        custom: tab.custom,
++                        color: tab.color,
++                        pinned: tab.pinned,
++                        group: None,
++                        floats: Vec::new(),
++                        layout: SavedNode::Pane {
++                            target: SavedPaneTarget::Local {
++                                cwd: tab.target.cwd,
++                                session: tab.target.session,
++                            },
++                        },
++                    })
++                    .collect::<Vec<_>>()
++            }
++            2 => {
++                let raw: SnapshotV2 =
++                    serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
++                raw.tabs
++                    .into_iter()
++                    .map(|tab| SavedTab {
++                        title: tab.title,
++                        custom: tab.custom,
++                        color: tab.color,
++                        pinned: tab.pinned,
++                        group: None,
++                        floats: Vec::new(),
++                        layout: tab.layout,
++                    })
++                    .collect::<Vec<_>>()
++            }
++            3 => {
++                snapshot = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
++                snapshot.validate_boards()?;
++                std::mem::take(&mut snapshot.tabs)
++            }
++            _ => return Err("unsupported workspace version or tab count".into()),
++        };
++        if tabs.len() > MAX_TABS {
++            return Err("unsupported workspace version or tab count".into());
++        }
++        for tab in &tabs {
++            tab.validate()?;
++        }
++        tabs.sort_by_key(|tab| !tab.pinned);
++        snapshot.tabs = tabs;
++        Ok(snapshot)
++    }
++
++    fn write(&self, dir: &Path) -> io::Result<()> {
++        if self.tabs.len() > MAX_TABS {
++            return Err(io::Error::other(format!(
++                "more than {MAX_TABS} tabs are open"
++            )));
++        }
++        for tab in &self.tabs {
++            tab.validate().map_err(io::Error::other)?;
++        }
++        self.validate_boards().map_err(io::Error::other)?;
++        let bytes = serde_json::to_vec(self)?;
++        if bytes.len() as u64 > MAX_BYTES {
++            return Err(io::Error::other("the layout is larger than 1 MiB"));
++        }
++        let mut tmp = tempfile::Builder::new().prefix(TEMP).tempfile_in(dir)?;
++        tmp.write_all(&bytes)?;
++        tmp.as_file().sync_all()?;
++        tmp.persist(dir.join(FILE)).map_err(|e| e.error)?;
++        Ok(())
++    }
++}
++
++pub struct Workspace {
++    dir: PathBuf,
++    saved: Snapshot,
++}
++
++impl Workspace {
++    pub fn board_rect(&self, reference: &str) -> Option<FloatRect> {
++        self.saved
++            .boards
++            .iter()
++            .find(|b| b.reference == reference)
++            .map(|b| b.rect)
++            .or(self.saved.last_board)
++    }
++
++    pub fn load(tabs: &mut ContextManager<EventProxy>) -> Result<Self, String> {
++        let dir = rio_backend::config::config_dir_path();
++        let saved = Snapshot::read(&dir)?;
++        tabs.offer_workspace(&saved.tabs)?;
++        Ok(Self { dir, saved })
++    }
++
++    pub fn save(router: &mut Router<'_>) {
++        let Some(workspace) = &mut router.workspace else {
++            return;
++        };
++        // Dropping the last window must not turn the checkpoint into an empty one.
++        if router.routes.is_empty() {
++            return;
++        }
++        let mut windows: Vec<_> = router.routes.iter_mut().collect();
++        windows.sort_by_key(|(id, _)| **id);
++        // Hidden tabs have no place in the strip and none in the saved layout.
++        let mut snapshot = Snapshot {
++            boards: workspace.saved.boards.clone(),
++            last_board: workspace.saved.last_board,
++            ..Snapshot::empty()
++        };
++        let mut saved = Ok(());
++        'capture: for (_, route) in &mut windows {
++            let tabs = route.window.screen.ctx_mut();
++            for index in 0..tabs.len() {
++                let grid = &tabs.tabs()[index];
++                for float in &grid.floats {
++                    if let Some(reference) =
++                        grid.get(float.node).and_then(|item| item.val.board_ref())
++                    {
++                        snapshot.remember_board(reference, float.rect);
++                    }
++                }
++                match SavedTab::capture(tabs, index) {
++                    Ok(Some(tab)) => snapshot.tabs.push(tab),
++                    Ok(None) => (),
++                    Err(err) => {
++                        saved = Err(err);
++                        break 'capture;
++                    }
++                }
++            }
++        }
++        snapshot.tabs.sort_by_key(|tab| !tab.pinned);
++        if saved.is_ok() && snapshot != workspace.saved {
++            saved = snapshot
++                .write(&workspace.dir)
++                .map_err(|err| err.to_string());
++            if saved.is_ok() {
++                workspace.saved = snapshot;
++            }
++        }
++        if let Err(err) = saved {
++            // In PanCode's words: the person reads this in the window.
++            let message = format!("PanCode could not save this window's layout:\n{err}");
++            tracing::warn!("{message}");
++            if let Some((_, first)) = windows.first_mut() {
++                first.report_error(&RioError {
++                    report: RioErrorType::Notice(message),
++                    level: RioErrorLevel::Warning,
++                });
++                first.request_overlay_redraw();
++            }
++        }
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    use crate::event::VoidListener;
++    use rio_backend::event::WindowId;
++
++    fn read(json: &str) -> Result<Snapshot, String> {
++        let dir = tempfile::tempdir().unwrap();
++        std::fs::write(dir.path().join(FILE), json).unwrap();
++        Snapshot::read(dir.path())
++    }
++
++    const V3: &str = r#"{"version":3,"tabs":[
++      {"title":"Fix build","custom":true,"color":"blue","pinned":true,"group":null,"floats":[],
++       "layout":{"kind":"pane","target":{"origin":"local","cwd":"/work","session":"s1"}}},
++      {"title":"Checks","custom":false,"color":"default","pinned":false,"group":"s1",
++       "layout":{"kind":"split","direction":"right","ratio_milli":300,
++         "first":{"kind":"pane","target":{"origin":"local","cwd":"/work","session":"s2"}},
++         "second":{"kind":"split","direction":"down","ratio_milli":600,
++           "first":{"kind":"pane","target":{"origin":"inactive","kind":"command","title":"pnpm test","ref":""}},
++           "second":{"kind":"pane","target":{"origin":"local","cwd":"/other","session":""}}}},
++       "floats":[{"rect":{"x":100,"y":200,"width":300,"height":400},
++         "target":{"origin":"inactive","kind":"worker-view","title":"Review","ref":"run-1"}}]}],
++      "boards":[{"ref":"s1","rect":{"x":10,"y":20,"width":300,"height":400}}],"last_board":null}"#;
++
++    #[test]
++    fn a_restart_returns_places_and_runs_nothing() {
++        let saved = read(V3).unwrap();
++        let mut tabs =
++            ContextManager::start_with_capacity(5, VoidListener {}, WindowId::from(0))
++                .unwrap();
++        tabs.offer_workspace(&saved.tabs).unwrap();
++        assert_eq!(tabs.len(), 3);
++        for grid in &tabs.tabs()[..2] {
++            for item in grid.contexts().values() {
++                assert!(!item.val.has_live_child(), "nothing starts by itself");
++            }
++        }
++        // What is written next is what was read: splits, shares, groups and floats.
++        for (at, tab) in saved.tabs.iter().enumerate() {
++            assert_eq!(SavedTab::capture(&mut tabs, at).unwrap().as_ref(), Some(tab));
++        }
++        // The tab the window itself started stays out until the person changes it.
++        tabs.contexts_mut()[2].startup = true;
++        assert_eq!(SavedTab::capture(&mut tabs, 2).unwrap(), None);
++        tabs.contexts_mut()[2].custom_title = Some("Mine".into());
++        assert!(SavedTab::capture(&mut tabs, 2).unwrap().is_some());
++
++        let dir = tempfile::tempdir().unwrap();
++        saved.write(dir.path()).unwrap();
++        assert_eq!(Snapshot::read(dir.path()).unwrap(), saved);
++    }
++
++    #[test]
++    fn older_layouts_load_and_a_damaged_one_is_refused() {
++        let target = r#"{"cwd":"/work","session":"s1"}"#;
++        let one = read(&format!(
++            r#"{{"version":1,"tabs":[{{"title":"a","custom":false,"color":"default","pinned":false,"target":{target}}}]}}"#
++        ))
++        .unwrap();
++        let two = read(
++            r#"{"version":2,"tabs":[{"title":"a","custom":false,"color":"default","pinned":false,
++               "layout":{"kind":"pane","target":{"origin":"local","cwd":"/work","session":"s1"}}}]}"#,
++        )
++        .unwrap();
++        assert_eq!(one, two);
++        for (from, to) in [
++            (r#""version":3"#, r#""version":4"#),
++            (r#""x":100"#, r#""x":900"#),
++            (r#""kind":"command""#, r#""kind":"panos""#),
++            (r#""cwd":"/other""#, r#""cwd":"other""#),
++            (r#""group":null"#, r#""group":null,"command":"rm""#),
++        ] {
++            assert!(V3.contains(from));
++            assert!(read(&V3.replace(from, to)).is_err(), "{to}");
++        }
++    }
++
++    #[test]
++    fn a_board_returns_where_the_person_left_it() {
++        let mut saved = Snapshot::empty();
++        let moved = FloatRect {
++            x: 50,
++            ..FloatRect::DASHBOARD
++        };
++        saved.remember_board("s1", FloatRect::DASHBOARD);
++        saved.remember_board("s2", FloatRect::DASHBOARD);
++        assert_eq!(saved.last_board, None, "opening one is not a choice of place");
++        saved.remember_board("s1", moved);
++        assert_eq!(saved.last_board, Some(moved));
++        let workspace = Workspace {
++            dir: PathBuf::new(),
++            saved,
++        };
++        assert_eq!(workspace.board_rect("s1"), Some(moved));
++        assert_eq!(workspace.board_rect("s2"), Some(FloatRect::DASHBOARD));
++        assert_eq!(workspace.board_rect("new"), Some(moved));
++    }
++}

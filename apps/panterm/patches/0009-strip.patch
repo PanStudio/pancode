@@ -1,0 +1,3575 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: akougkas <akougkas@users.noreply.github.com>
+Date: Mon, 14 Dec 2026 07:20:38 -0600
+Subject: [PATCH] panterm: own the strip, groups, menus, status marks and
+ recovery rail
+
+
+diff --git a/frontends/rioterm/src/panterm_tab.rs b/frontends/rioterm/src/panterm_tab.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..9ce0d139a4662787c3b086405c8fef9fec8a8a50
+--- /dev/null
++++ b/frontends/rioterm/src/panterm_tab.rs
+@@ -0,0 +1,126 @@
++//! Tab decorations shared by the picker and control channel, separate from the title.
++
++pub const SWATCHES: [(&str, [f32; 4]); 6] = [
++    ("red", [0.86, 0.26, 0.27, 1.0]),
++    ("orange", [0.90, 0.57, 0.22, 1.0]),
++    ("yellow", [0.85, 0.78, 0.25, 1.0]),
++    ("green", [0.34, 0.70, 0.38, 1.0]),
++    ("blue", [0.30, 0.55, 0.85, 1.0]),
++    ("purple", [0.68, 0.40, 0.80, 1.0]),
++];
++
++#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
++pub enum TabStatus {
++    #[default]
++    Idle,
++    Working,
++    Waiting,
++    Done,
++    Failed,
++}
++
++impl TabStatus {
++    /// The state that most needs the person: waiting, then failed, working,
++    /// done. A tab shows this over its panes, a stack over its tabs.
++    pub fn most_urgent(states: impl IntoIterator<Item = TabStatus>) -> TabStatus {
++        let urgency = |status: &TabStatus| match status {
++            TabStatus::Idle => 0,
++            TabStatus::Done => 1,
++            TabStatus::Working => 2,
++            TabStatus::Failed => 3,
++            TabStatus::Waiting => 4,
++        };
++        states.into_iter().max_by_key(urgency).unwrap_or_default()
++    }
++}
++
++/// An OSC 9;4 report with no successor for this long is taken back.
++pub const PROGRESS_STALE_AFTER: std::time::Duration =
++    std::time::Duration::from_secs(15);
++
++/// What a pane's OSC 9;4 progress report says about its tab.
++impl From<rio_backend::event::ProgressState> for TabStatus {
++    fn from(state: rio_backend::event::ProgressState) -> Self {
++        use rio_backend::event::ProgressState;
++        match state {
++            ProgressState::Remove => TabStatus::Idle,
++            ProgressState::Set | ProgressState::Indeterminate => TabStatus::Working,
++            ProgressState::Pause => TabStatus::Waiting,
++            ProgressState::Error => TabStatus::Failed,
++        }
++    }
++}
++
++#[derive(Clone, Copy, Default)]
++pub struct TabStyle {
++    pub color: Option<[f32; 4]>,
++    pub status: TabStatus,
++    pub pinned: bool,
++}
++
++impl TabStyle {
++    /// Parse the entire change before spawning a child or mutating a live tab.
++    pub fn updated(
++        mut self,
++        color: &str,
++        status: &str,
++        pinned: &str,
++    ) -> Result<Self, String> {
++        self.color = match color {
++            "" => self.color,
++            "default" => None,
++            name => {
++                let (_, rgba) = SWATCHES
++                    .iter()
++                    .find(|(key, _)| *key == name)
++                    .ok_or_else(|| format!("bad tab color {name:?}"))?;
++                Some(*rgba)
++            }
++        };
++        self.status = match status {
++            "" => self.status,
++            "idle" => TabStatus::Idle,
++            "working" => TabStatus::Working,
++            "waiting" => TabStatus::Waiting,
++            "done" => TabStatus::Done,
++            "failed" => TabStatus::Failed,
++            _ => return Err(format!("bad tab status {status:?}")),
++        };
++        self.pinned = match pinned {
++            "" => self.pinned,
++            "0" => false,
++            "1" => true,
++            _ => return Err(format!("bad tab pin {pinned:?}")),
++        };
++        Ok(self)
++    }
++
++    pub fn color_name(self) -> Result<&'static str, String> {
++        Ok(match self.color {
++            None => "default",
++            Some(color) => {
++                SWATCHES
++                    .iter()
++                    .find(|(_, rgba)| *rgba == color)
++                    .ok_or("tab color is not a picker swatch")?
++                    .0
++            }
++        })
++    }
++
++    pub fn fields(self) -> Result<Vec<String>, String> {
++        let color = self.color_name()?;
++        let status = match self.status {
++            TabStatus::Idle => "idle",
++            TabStatus::Working => "working",
++            TabStatus::Waiting => "waiting",
++            TabStatus::Done => "done",
++            TabStatus::Failed => "failed",
++        };
++        Ok(vec![
++            color.into(),
++            status.into(),
++            if self.pinned { "1" } else { "0" }.into(),
++        ])
++    }
++}
+diff --git a/frontends/rioterm/src/renderer/island/panterm/badge.rs b/frontends/rioterm/src/renderer/island/panterm/badge.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..a2dea992661333e756a8f01890a6a87fa13bf841
+--- /dev/null
++++ b/frontends/rioterm/src/renderer/island/panterm/badge.rs
+@@ -0,0 +1,99 @@
++use super::*;
++
++fn prepare_host_badge<'a>(
++    sugarloaf: &mut Sugarloaf,
++    badge: &'a str,
++    max_avail: f32,
++) -> (Cow<'a, str>, f32, f32) {
++    if badge.is_empty() || max_avail <= BADGE_PAD_X * 2.0 + 4.0 {
++        return (Cow::Borrowed(""), 0.0, 0.0);
++    }
++    let badge_cap = if max_avail < 56.0 {
++        max_avail
++    } else {
++        (max_avail * 0.55).max(36.0).min(max_avail)
++    };
++    let max_text_w = (badge_cap - BADGE_PAD_X * 2.0).max(0.0);
++    let attrs = Attributes::default();
++    let fitted = fit_title_with_widths(badge, max_text_w, |c| {
++        sugarloaf.char_advance(c, attrs, BADGE_FONT_SIZE)
++    });
++    let opts = DrawOpts {
++        font_size: BADGE_FONT_SIZE,
++        ..DrawOpts::default()
++    };
++    let text_w = sugarloaf.text_mut().measure(&fitted, &opts);
++    let pill_w = (text_w + BADGE_PAD_X * 2.0).min(badge_cap);
++    let total_w = if pill_w + BADGE_GAP <= max_avail {
++        pill_w + BADGE_GAP
++    } else {
++        pill_w
++    };
++    (fitted, pill_w, total_w)
++}
++
++#[allow(clippy::too_many_arguments)]
++pub(super) fn draw_host_badge(
++    sugarloaf: &mut Sugarloaf,
++    fitted: &str,
++    x: f32,
++    pill_w: f32,
++    text_color: [f32; 4],
++    order: u8,
++) {
++    if fitted.is_empty() || pill_w <= 0.0 {
++        return;
++    }
++    let pill_y = (ISLAND_HEIGHT - BADGE_HEIGHT) / 2.0;
++    let fill = [text_color[0], text_color[1], text_color[2], 0.16];
++    sugarloaf.rounded_rect(None, x, pill_y, pill_w, BADGE_HEIGHT, fill, 0.0, 4.0, order);
++    let opts = DrawOpts {
++        font_size: BADGE_FONT_SIZE,
++        color: color_u8(text_color),
++        ..DrawOpts::default()
++    };
++    let text_y = pill_y + (BADGE_HEIGHT - BADGE_FONT_SIZE) / 2.0;
++    sugarloaf
++        .text_mut()
++        .draw(x + BADGE_PAD_X, text_y, fitted, &opts);
++}
++
++pub(super) struct FittedTabLabel<'a> {
++    pub(super) badge: Cow<'a, str>,
++    pub(super) badge_pill_w: f32,
++    pub(super) badge_total_w: f32,
++    pub(super) title: Cow<'a, str>,
++    pub(super) title_w: f32,
++}
++
++pub(super) fn fit_tab_badge_and_title<'a>(
++    sugarloaf: &mut Sugarloaf,
++    badge: Option<&'a str>,
++    raw_title: &'a str,
++    avail_width: f32,
++    title_opts: &DrawOpts,
++    has_leading_mark: bool,
++) -> FittedTabLabel<'a> {
++    let (badge, badge_pill_w, badge_total_w) = match badge {
++        Some(label) => prepare_host_badge(sugarloaf, label, avail_width),
++        None => (Cow::Borrowed(""), 0.0, 0.0),
++    };
++    let max_text_width = (avail_width - badge_total_w).max(0.0);
++    let title = if (has_leading_mark || badge_total_w > 0.0) && max_text_width == 0.0 {
++        Cow::Borrowed("")
++    } else {
++        fit_title_to_width(sugarloaf, raw_title, max_text_width)
++    };
++    let title_w = if title.is_empty() {
++        0.0
++    } else {
++        sugarloaf.text_mut().measure(&title, title_opts)
++    };
++    FittedTabLabel {
++        badge,
++        badge_pill_w,
++        badge_total_w,
++        title,
++        title_w,
++    }
++}
+diff --git a/frontends/rioterm/src/renderer/island/panterm/chooser.rs b/frontends/rioterm/src/renderer/island/panterm/chooser.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..59101532fb57d81efbff60ccca7bfaa7c23dcdea
+--- /dev/null
++++ b/frontends/rioterm/src/renderer/island/panterm/chooser.rs
+@@ -0,0 +1,236 @@
++use super::*;
++
++const CHOOSER_WIDTH: f32 = 264.0;
++const CHOOSER_ROW_HEIGHT: f32 = 30.0;
++const CHOOSER_PADDING: f32 = 8.0;
++
++#[derive(Clone, Debug)]
++pub struct TabChooser {
++    pub local_label: String,
++    pub hosts: Vec<String>,
++    pub selected: usize,
++}
++
++impl TabChooser {
++    fn count(&self) -> usize {
++        1 + self.hosts.len()
++    }
++
++    fn label_at(&self, idx: usize) -> Option<&str> {
++        if idx == 0 {
++            Some(&self.local_label)
++        } else {
++            self.hosts.get(idx - 1).map(String::as_str)
++        }
++    }
++
++    fn destination_at(&self, idx: usize) -> Option<Option<String>> {
++        if idx == 0 {
++            Some(None)
++        } else {
++            self.hosts.get(idx - 1).map(|id| Some(id.clone()))
++        }
++    }
++}
++
++pub enum TabChooserClick {
++    Selected(Option<String>),
++    Dismissed,
++    Ignored,
++}
++
++impl Strip {
++    pub fn is_tab_chooser_open(&self) -> bool {
++        self.tab_chooser.is_some()
++    }
++
++    pub fn open_tab_chooser(&mut self, local_label: String, hosts: Vec<String>) {
++        self.color_picker_tab = None;
++        self.tab_chooser = Some(TabChooser {
++            local_label,
++            hosts,
++            selected: 0,
++        });
++    }
++
++    pub fn close_tab_chooser(&mut self) {
++        self.tab_chooser = None;
++    }
++
++    pub fn move_tab_chooser(&mut self, down: bool) {
++        let Some(chooser) = self.tab_chooser.as_mut() else {
++            return;
++        };
++        let count = chooser.count();
++        if count == 0 {
++            return;
++        }
++        chooser.selected = if down {
++            (chooser.selected + 1) % count
++        } else if chooser.selected == 0 {
++            count - 1
++        } else {
++            chooser.selected - 1
++        };
++    }
++
++    pub fn selected_tab_chooser_destination(&self) -> Option<Option<String>> {
++        self.tab_chooser
++            .as_ref()
++            .and_then(|c| c.destination_at(c.selected))
++    }
++
++    fn chooser_window(chooser: &TabChooser) -> (usize, usize) {
++        let count = chooser.count();
++        let rows = count.min(12);
++        let start = chooser
++            .selected
++            .saturating_sub(rows / 2)
++            .min(count.saturating_sub(rows));
++        (start, rows)
++    }
++
++    fn chooser_rect(
++        chooser: &TabChooser,
++        width: f32,
++        height: f32,
++    ) -> (f32, f32, f32, f32) {
++        let (_, rows) = Self::chooser_window(chooser);
++        let h = CHOOSER_PADDING * 2.0 + 24.0 + rows as f32 * CHOOSER_ROW_HEIGHT + 22.0;
++        let w = CHOOSER_WIDTH.min((width - 24.0).max(160.0));
++        let x = (width - w) / 2.0;
++        let y = (ISLAND_HEIGHT + 12.0).min((height - h - 8.0).max(ISLAND_HEIGHT));
++        (x, y, w, h)
++    }
++
++    pub fn handle_tab_chooser_click(
++        &mut self,
++        mx: f32,
++        my: f32,
++        width: f32,
++        height: f32,
++    ) -> TabChooserClick {
++        let Some(chooser) = self.tab_chooser.as_ref() else {
++            return TabChooserClick::Ignored;
++        };
++        let (x, y, w, h) = Self::chooser_rect(chooser, width, height);
++        if !(x..=x + w).contains(&mx) || !(y..=y + h).contains(&my) {
++            self.tab_chooser = None;
++            return TabChooserClick::Dismissed;
++        }
++        let list_y = y + CHOOSER_PADDING + 24.0;
++        let (start, rows) = Self::chooser_window(chooser);
++        if my >= list_y {
++            let slot = ((my - list_y) / CHOOSER_ROW_HEIGHT) as usize;
++            if slot < rows {
++                if let Some(dest) = chooser.destination_at(start + slot) {
++                    self.tab_chooser = None;
++                    return TabChooserClick::Selected(dest);
++                }
++            }
++        }
++        TabChooserClick::Ignored
++    }
++
++    pub(super) fn render_tab_chooser(
++        &self,
++        sugarloaf: &mut Sugarloaf,
++        width: f32,
++        height: f32,
++        bg: [f32; 4],
++    ) {
++        let Some(chooser) = self.tab_chooser.as_ref() else {
++            return;
++        };
++        let (x, y, w, h) = Self::chooser_rect(chooser, width, height);
++        let light = luminance(bg) > 0.5;
++        let panel_bg = if light {
++            [0.96, 0.97, 0.98, 0.98]
++        } else {
++            [0.13, 0.14, 0.16, 0.98]
++        };
++        let accent = if light {
++            [0.02, 0.40, 0.47, 1.0]
++        } else {
++            [0.27, 0.83, 0.86, 1.0]
++        };
++        let ink = if light {
++            [22, 30, 36, 255]
++        } else {
++            [233, 242, 244, 255]
++        };
++        let mut quiet = ink;
++        quiet[3] = 175;
++        sugarloaf.rounded_rect(
++            None,
++            x - 1.0,
++            y - 1.0,
++            w + 2.0,
++            h + 2.0,
++            accent,
++            0.0,
++            9.0,
++            14,
++        );
++        sugarloaf.rounded_rect(None, x, y, w, h, panel_bg, 0.0, 8.0, 14);
++        let title_opts = DrawOpts {
++            font_size: TITLE_FONT_SIZE,
++            color: ink,
++            ..DrawOpts::default()
++        };
++        let quiet_opts = DrawOpts {
++            font_size: BADGE_FONT_SIZE,
++            color: quiet,
++            ..DrawOpts::default()
++        };
++        sugarloaf.text_mut().draw(
++            x + CHOOSER_PADDING + 4.0,
++            y + CHOOSER_PADDING + 2.0,
++            "New tab destination",
++            &title_opts,
++        );
++        let list_y = y + CHOOSER_PADDING + 24.0;
++        let (start, rows) = Self::chooser_window(chooser);
++        for slot in 0..rows {
++            let idx = start + slot;
++            let Some(label) = chooser.label_at(idx) else {
++                continue;
++            };
++            let ry = list_y + slot as f32 * CHOOSER_ROW_HEIGHT;
++            let row_opts = if idx == chooser.selected {
++                sugarloaf.rounded_rect(
++                    None,
++                    x + CHOOSER_PADDING,
++                    ry + 1.0,
++                    w - CHOOSER_PADDING * 2.0,
++                    CHOOSER_ROW_HEIGHT - 2.0,
++                    accent,
++                    0.0,
++                    5.0,
++                    15,
++                );
++                DrawOpts {
++                    font_size: TITLE_FONT_SIZE,
++                    color: color_u8(swatch_ink(accent)),
++                    ..DrawOpts::default()
++                }
++            } else {
++                title_opts.clone()
++            };
++            let line =
++                fit_title_to_width(sugarloaf, label, w - CHOOSER_PADDING * 2.0 - 16.0);
++            sugarloaf.text_mut().draw(
++                x + CHOOSER_PADDING + 8.0,
++                ry + 8.0,
++                &line,
++                &row_opts,
++            );
++        }
++        sugarloaf.text_mut().draw(
++            x + CHOOSER_PADDING + 4.0,
++            y + h - 18.0,
++            "Enter to open · Esc to cancel",
++            &quiet_opts,
++        );
++    }
++}
+diff --git a/frontends/rioterm/src/renderer/island/panterm/geometry.rs b/frontends/rioterm/src/renderer/island/panterm/geometry.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..b3e9a3a4bf0807aaa90f4651eec9294e29fac945
+--- /dev/null
++++ b/frontends/rioterm/src/renderer/island/panterm/geometry.rs
+@@ -0,0 +1,210 @@
++use super::*;
++
++const NEW_TAB_BUTTON_WIDTH: f32 = 24.0;
++const NEW_TAB_BUTTON_GAP: f32 = 4.0;
++/// Below this a title is a sliver; background groups fold before tabs get here.
++const TAB_MIN_WIDTH: f32 = 96.0;
++/// A pinned tab's compact place at the left of the strip.
++pub(super) const PINNED_TAB_WIDTH: f32 = 80.0;
++/// The count of hidden tabs at the right of the strip, and its gap to the new-tab button.
++pub(super) const HIDDEN_COUNT_WIDTH: f32 = 48.0;
++const HIDDEN_COUNT_GAP: f32 = 6.0;
++
++pub(crate) enum StripHit {
++    Tab(TabId),
++    Close(TabId),
++    Stack(TabId),
++    Hidden,
++    New,
++    Chrome,
++}
++
++pub(super) fn new_tab_button_rect(
++    layout: &TabStripLayout,
++    window_width: f32,
++    scale_factor: f32,
++    num_tabs: usize,
++) -> (f32, f32, f32, f32) {
++    let logical_w = window_width / scale_factor;
++    let max_x =
++        (logical_w - ISLAND_MARGIN_RIGHT - NEW_TAB_BUTTON_WIDTH).max(layout.left_margin);
++    let x = if num_tabs <= 1 {
++        max_x
++    } else {
++        (layout.left_margin + layout.tabs_width + NEW_TAB_BUTTON_GAP).min(max_x)
++    };
++    let y = TAB_INSET_Y;
++    let h = ISLAND_HEIGHT - TAB_INSET_Y * 2.0;
++    (x, y, NEW_TAB_BUTTON_WIDTH, h)
++}
++
++pub fn new_tab_button_hit(
++    layout: &TabStripLayout,
++    window_width: f32,
++    scale_factor: f32,
++    num_tabs: usize,
++    mx: f32,
++    my: f32,
++) -> bool {
++    let (x, y, w, h) = new_tab_button_rect(layout, window_width, scale_factor, num_tabs);
++    (x..=x + w).contains(&mx) && (y..=y + h).contains(&my)
++}
++
++/// The strip's parts: compact pinned tabs at the left, the equal slots
++/// after them, and the hidden-tab count at the right when a tab is hidden.
++#[derive(Clone, Copy, PartialEq)]
++pub struct StripGeometry {
++    /// The pinned zone, one `PINNED_TAB_WIDTH` place per pinned tab. A
++    /// pinned tab's place is its tab index.
++    pub pins: TabStripLayout,
++    pub slots: TabStripLayout,
++    /// The window width the new-tab button may use, in physical px: all
++    /// of it but the hidden-tab count.
++    pub button_width: f32,
++}
++
++impl StripGeometry {
++    pub(crate) fn hit(
++        &self,
++        tabs: &ContextManager<EventProxy>,
++        slots: &[StripSlot],
++        scale: f32,
++        x: f32,
++        y: f32,
++    ) -> StripHit {
++        let count = tabs.len();
++        if !tabs.hidden_tabs().is_empty()
++            && (self.hidden_x(scale)..self.hidden_x(scale) + HIDDEN_COUNT_WIDTH)
++                .contains(&x)
++            && (TAB_INSET_Y..ISLAND_HEIGHT - TAB_INSET_Y).contains(&y)
++        {
++            return StripHit::Hidden;
++        }
++        if new_tab_button_hit(&self.slots, self.button_width, scale, count, x, y) {
++            return StripHit::New;
++        }
++        if let Some(pin) = self.pin_at(x) {
++            return StripHit::Tab(tabs.tabs()[pin].tab_id);
++        }
++        let offset = x - self.slots.left_margin;
++        if count == 1 && offset >= 0.0 {
++            return StripHit::Tab(tabs.current_grid().tab_id);
++        }
++        if !(0.0..self.slots.tabs_width).contains(&offset) {
++            return StripHit::Chrome;
++        }
++        let at = ((offset / self.slots.tab_width) as usize).min(slots.len() - 1);
++        match slots[at] {
++            StripSlot::Tab(index) => {
++                let id = tabs.tabs()[index].tab_id;
++                if index == tabs.current_index() && close_button_hit(&self.slots, at, x) {
++                    StripHit::Close(id)
++                } else {
++                    StripHit::Tab(id)
++                }
++            }
++            StripSlot::Stack { first, len } => {
++                StripHit::Stack(tabs.tabs()[tabs.stack_target(first, len)].tab_id)
++            }
++        }
++    }
++
++    pub(super) fn hidden_x(&self, scale: f32) -> f32 {
++        self.button_width / scale - ISLAND_MARGIN_RIGHT + HIDDEN_COUNT_GAP
++    }
++
++    pub fn pinned(&self) -> usize {
++        (self.pins.tabs_width / PINNED_TAB_WIDTH).round() as usize
++    }
++
++    /// The pinned tab under `x`, in logical px.
++    pub fn pin_at(&self, x: f32) -> Option<usize> {
++        let at = x - self.pins.left_margin;
++        (0.0..self.pins.tabs_width)
++            .contains(&at)
++            .then(|| (at / PINNED_TAB_WIDTH) as usize)
++    }
++
++    /// The zone and place of a tab or its folded stack.
++    pub fn zone(
++        &self,
++        slots: &[StripSlot],
++        tab: usize,
++    ) -> Option<(TabStripLayout, usize)> {
++        if tab < self.pinned() {
++            Some((self.pins, tab))
++        } else {
++            Some((self.slots, StripSlot::of(slots, tab)?))
++        }
++    }
++
++    /// Where `tab` is drawn: its left edge and width.
++    pub(super) fn place(&self, slots: &[StripSlot], tab: usize) -> Option<(f32, f32)> {
++        let (layout, at) = self.zone(slots, tab)?;
++        Some((
++            layout.left_margin + at as f32 * layout.tab_width,
++            layout.tab_width,
++        ))
++    }
++
++    pub(crate) fn drop_index(
++        &self,
++        slots: &[StripSlot],
++        tab: usize,
++        center: f32,
++    ) -> Option<usize> {
++        let (zone, old) = self.zone(slots, tab)?;
++        let pinned = tab < self.pinned();
++        let places = if pinned { self.pinned() } else { slots.len() };
++        if zone.tab_width <= 0.0 {
++            return None;
++        }
++        let target =
++            (((center - zone.left_margin) / zone.tab_width) as usize).min(places - 1);
++        if old == target {
++            return None;
++        }
++        Some(if pinned {
++            target
++        } else {
++            match slots[target] {
++                StripSlot::Tab(index) => index,
++                StripSlot::Stack { first, .. } if target < old => first,
++                StripSlot::Stack { first, len } => first + len - 1,
++            }
++        })
++    }
++}
++
++/// What the strip shows and where. The pinned zone and the hidden-tab count
++/// come off the width the slots share, so groups fold for them too.
++pub fn strip(
++    window_width: f32,
++    scale_factor: f32,
++    max_tab_width: f32,
++    tabs: &ContextManager<EventProxy>,
++) -> (Vec<StripSlot>, StripGeometry) {
++    let zone = tabs.strip_pinned() as f32 * PINNED_TAB_WIDTH;
++    let count = if tabs.hidden_tabs().is_empty() {
++        0.0
++    } else {
++        HIDDEN_COUNT_WIDTH + HIDDEN_COUNT_GAP
++    };
++    let shared = window_width
++        - (zone + count + NEW_TAB_BUTTON_GAP + NEW_TAB_BUTTON_WIDTH) * scale_factor;
++    let room = tab_strip_layout(shared, scale_factor, 1, f32::MAX).tab_width;
++    let slots = tabs.strip_slots(((room / TAB_MIN_WIDTH) as usize).max(1));
++    let mut layout = tab_strip_layout(shared, scale_factor, slots.len(), max_tab_width);
++    let pins = TabStripLayout {
++        left_margin: layout.left_margin,
++        tab_width: PINNED_TAB_WIDTH,
++        tabs_width: zone,
++    };
++    layout.left_margin += zone;
++    let geometry = StripGeometry {
++        pins,
++        slots: layout,
++        button_width: window_width - count * scale_factor,
++    };
++    (slots, geometry)
++}
+diff --git a/frontends/rioterm/src/renderer/island/panterm/menu.rs b/frontends/rioterm/src/renderer/island/panterm/menu.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..5b9ac66cf8dfa9d13a41dd99f63958fb36fe129e
+--- /dev/null
++++ b/frontends/rioterm/src/renderer/island/panterm/menu.rs
+@@ -0,0 +1,243 @@
++use super::*;
++use crate::context::panterm::{PaneId, Placement};
++use rio_window::event::{ElementState, MouseButton, MouseScrollDelta, WindowEvent};
++use rio_window::keyboard::{Key, NamedKey};
++
++pub(crate) enum MenuAction {
++    Edit(TabId),
++    Pin(TabId, bool),
++    Show(TabId),
++    Move(PaneId, Placement),
++    Remote(TabId, RemoteAction),
++    Close(Vec<usize>),
++    Hide(Vec<usize>),
++    End(Vec<usize>),
++    Dismiss,
++}
++
++const ROW: f32 = 28.0;
++const PAD: f32 = 6.0;
++
++pub(crate) struct Menu {
++    title: String,
++    anchor: Option<(f32, f32)>,
++    rows: Vec<(String, MenuAction)>,
++    selected: Option<usize>,
++    start: usize,
++}
++
++struct Bounds {
++    x: f32,
++    y: f32,
++    width: f32,
++    height: f32,
++    count: usize,
++}
++
++impl Bounds {
++    fn row_y(&self, row: usize) -> f32 {
++        self.y + PAD + (row + 1) as f32 * ROW
++    }
++
++    fn hit(&self, (x, y): (f32, f32)) -> Option<usize> {
++        if !(self.x + PAD..self.x + self.width - PAD).contains(&x)
++            || !(self.row_y(0)..self.row_y(self.count)).contains(&y)
++        {
++            return None;
++        }
++        let row = ((y - self.row_y(0)) / ROW) as usize;
++        (row < self.count).then_some(row)
++    }
++}
++
++impl Menu {
++    pub(crate) fn new(title: String, anchor: Option<(f32, f32)>) -> Self {
++        Self {
++            title,
++            anchor,
++            rows: Vec::new(),
++            selected: None,
++            start: 0,
++        }
++    }
++
++    pub(crate) fn add(&mut self, label: impl Into<String>, action: MenuAction) {
++        self.rows.push((label.into(), action));
++    }
++
++    fn bounds(&self, (w, h): (f32, f32)) -> Bounds {
++        let width = w.min(240.0);
++        let room = (h - ISLAND_HEIGHT - PAD * 2.0 - ROW) / ROW;
++        let count = self.rows.len().min((room as usize).clamp(1, 12));
++        let height = PAD * 2.0 + ROW * (count + 1) as f32;
++        let (x, y) = self
++            .anchor
++            .unwrap_or(((w - width) / 2.0, (h - height) / 2.0));
++        Bounds {
++            x: x.clamp(0.0, (w - width).max(0.0)),
++            y: y.max(ISLAND_HEIGHT).min((h - height).max(0.0)),
++            width,
++            height,
++            count,
++        }
++    }
++
++    pub(crate) fn input(
++        &mut self,
++        event: &WindowEvent,
++        pointer: (f32, f32),
++        size: (f32, f32),
++    ) -> Option<MenuAction> {
++        let bounds = self.bounds(size);
++        let count = self.rows.len();
++        let last = count - bounds.count;
++        self.start = self.start.min(last);
++        let hit = |start| bounds.hit(pointer).map(|row| start + row);
++        let chosen = match event {
++            WindowEvent::CursorMoved { .. } => {
++                self.selected = hit(self.start);
++                return None;
++            }
++            WindowEvent::CursorLeft { .. } => {
++                self.selected = None;
++                return None;
++            }
++            WindowEvent::MouseWheel { delta, .. } => {
++                let dy = match delta {
++                    MouseScrollDelta::LineDelta(_, y) => *y,
++                    MouseScrollDelta::PixelDelta(p) => p.y as f32,
++                };
++                if dy > 0.0 {
++                    self.start = self.start.saturating_sub(1);
++                } else if dy < 0.0 {
++                    self.start = (self.start + 1).min(last);
++                }
++                self.selected = hit(self.start);
++                return None;
++            }
++            WindowEvent::MouseInput {
++                state: ElementState::Pressed,
++                button,
++                ..
++            } => {
++                if *button == MouseButton::Left {
++                    hit(self.start)
++                } else {
++                    None
++                }
++            }
++            WindowEvent::KeyboardInput { event, .. }
++                if event.state == ElementState::Pressed =>
++            {
++                match event.logical_key {
++                    Key::Named(NamedKey::Escape) => None,
++                    Key::Named(NamedKey::Enter) if !event.repeat => Some(self.selected?),
++                    Key::Named(NamedKey::ArrowDown | NamedKey::ArrowUp) => {
++                        let down = event.logical_key == Key::Named(NamedKey::ArrowDown);
++                        let next = match self.selected {
++                            Some(i) if down => (i + 1) % count,
++                            Some(i) => (i + count - 1) % count,
++                            None if down => 0,
++                            None => count - 1,
++                        };
++                        self.selected = Some(next);
++                        self.start = self
++                            .start
++                            .min(next)
++                            .max((next + 1).saturating_sub(bounds.count));
++                        return None;
++                    }
++                    _ => return None,
++                }
++            }
++            _ => return None,
++        };
++        Some(match chosen {
++            Some(i) => self.rows.swap_remove(i).1,
++            None => MenuAction::Dismiss,
++        })
++    }
++
++    pub(super) fn draw(&self, sugarloaf: &mut Sugarloaf, size: (f32, f32), bg: [f32; 4]) {
++        let bounds = self.bounds(size);
++        let Bounds {
++            x,
++            y,
++            width,
++            height,
++            count,
++        } = bounds;
++        let start = self.start.min(self.rows.len() - count);
++        let light = luminance(bg) > 0.5;
++        let panel = if light {
++            [0.96, 0.97, 0.98, 1.0]
++        } else {
++            [0.13, 0.14, 0.16, 1.0]
++        };
++        let ink = swatch_ink(panel);
++        let accent = if light {
++            [0.02, 0.40, 0.47, 1.0]
++        } else {
++            [0.27, 0.83, 0.86, 1.0]
++        };
++        sugarloaf.rounded_rect(
++            None,
++            x - 1.0,
++            y - 1.0,
++            width + 2.0,
++            height + 2.0,
++            accent,
++            0.0,
++            8.0,
++            14,
++        );
++        sugarloaf.rounded_rect(None, x, y, width, height, panel, 0.0, 7.0, 14);
++        let mut opts = DrawOpts {
++            font_size: TITLE_FONT_SIZE,
++            color: color_u8(accent),
++            ..DrawOpts::default()
++        };
++        let budget = (width - PAD * 4.0).max(0.0);
++        let title = fit_title_to_width(sugarloaf, &self.title, budget);
++        let text_x = x + PAD * 2.0;
++        let inset = (ROW - TITLE_FONT_SIZE) / 2.0;
++        sugarloaf
++            .text_mut()
++            .draw(text_x, y + PAD + inset, &title, &opts);
++        for row in 0..count {
++            let i = start + row;
++            let ry = bounds.row_y(row);
++            opts.color = if self.selected == Some(i) {
++                sugarloaf.rounded_rect(
++                    None,
++                    x + PAD,
++                    ry,
++                    width - 2.0 * PAD,
++                    ROW,
++                    accent,
++                    0.0,
++                    4.0,
++                    15,
++                );
++                color_u8(swatch_ink(accent))
++            } else {
++                color_u8(ink)
++            };
++            let text = fit_title_to_width(sugarloaf, &self.rows[i].0, budget);
++            sugarloaf.text_mut().draw(text_x, ry + inset, &text, &opts);
++        }
++        if count < self.rows.len() {
++            let step = count as f32 * ROW / self.rows.len() as f32;
++            sugarloaf.rect(
++                None,
++                x + width - 4.0,
++                bounds.row_y(0) + start as f32 * step,
++                2.0,
++                count as f32 * step,
++                accent,
++                0.0,
++                15,
++            );
++        }
++    }
++}
+diff --git a/frontends/rioterm/src/renderer/island/panterm/mod.rs b/frontends/rioterm/src/renderer/island/panterm/mod.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..6597c6faf06c1e959209fda9fca2b8d8b0759420
+--- /dev/null
++++ b/frontends/rioterm/src/renderer/island/panterm/mod.rs
+@@ -0,0 +1,1083 @@
++// Copyright (c) 2023-present, Raphael Amorim.
++//
++// This source code is licensed under the MIT license found in the
++// LICENSE file in the root directory of this source tree.
++//
++// island.rs was originally retired from boo editor
++// which is licensed under MIT license.
++
++mod badge;
++mod chooser;
++mod geometry;
++mod menu;
++mod picker;
++mod recovery;
++
++use super::*;
++use super::Island as RioIsland;
++use crate::context::{panterm::TabId, StripSlot};
++use crate::panterm_remote::{AttachmentState, RemoteAction};
++use crate::panterm_tab::{TabStatus, TabStyle, SWATCHES};
++use crate::panterm_workspace::Binding;
++use badge::*;
++pub use chooser::*;
++pub use geometry::*;
++pub(crate) use menu::*;
++pub use picker::*;
++pub use recovery::*;
++
++const RESUME_WIDTH: f32 = 184.0;
++const RESUME_HEIGHT: f32 = 34.0;
++const REMOTE_ACTION_WIDTH: f32 = 88.0;
++const REMOTE_ACTION_HEIGHT: f32 = 26.0;
++const REMOTE_ACTION_GAP: f32 = 8.0;
++const BADGE_FONT_SIZE: f32 = 10.5;
++const BADGE_PAD_X: f32 = 5.0;
++const BADGE_GAP: f32 = 5.0;
++const BADGE_HEIGHT: f32 = 17.0;
++fn luminance(bg: [f32; 4]) -> f32 {
++    0.2126 * bg[0] + 0.7152 * bg[1] + 0.0722 * bg[2]
++}
++#[inline]
++fn with_alpha(color: [f32; 4], alpha: f32) -> [f32; 4] {
++    [color[0], color[1], color[2], color[3] * alpha]
++}
++
++/// Black or white, whichever contrasts more with `fill` by WCAG relative
++/// luminance. The better of the two is never below 4.58:1, so a title on
++/// any tab colour clears 4.5:1; the old luminance cut gave red 4.29:1.
++fn swatch_ink(fill: [f32; 4]) -> [f32; 4] {
++    let linear = |c: f32| {
++        if c <= 0.04045 {
++            c / 12.92
++        } else {
++            ((c + 0.055) / 1.055).powf(2.4)
++        }
++    };
++    let lit = luminance([linear(fill[0]), linear(fill[1]), linear(fill[2]), 1.0]) + 0.05;
++    // (lit / 0.05) against black versus (1.05 / lit) against white.
++    if lit * lit > 0.05 * 1.05 {
++        [0.0, 0.0, 0.0, 1.0]
++    } else {
++        [1.0; 4]
++    }
++}
++
++/// The theme colours of the working, waiting, done and failed marks.
++pub fn status_colors(colors: &rio_backend::config::colors::Colors) -> [[f32; 4]; 4] {
++    [colors.cyan, colors.yellow, colors.green, colors.red]
++}
++
++// Use the title gutters, not glyphs in the title run. No timer, fallback
++// font, or change to the text reported to the window manager or subscribers.
++//
++// `mark` paints the status: its theme colour on a plain tab, the title ink on
++// a coloured one, where a hue would fight the fill. Each state keeps its own
++// shape, so the marks read without colour too.
++fn draw_tab_marks(
++    sugarloaf: &mut Sugarloaf,
++    style: TabStyle,
++    left: f32,
++    right: f32,
++    ink: [f32; 4],
++    mark: [f32; 4],
++    order: u8,
++) {
++    let y = ISLAND_HEIGHT / 2.0;
++    match style.status {
++        TabStatus::Idle => {}
++        TabStatus::Working => {
++            for dx in [-5.0, 0.0, 5.0] {
++                sugarloaf.rounded_rect(
++                    None,
++                    left + dx - 1.5,
++                    y - 1.5,
++                    3.0,
++                    3.0,
++                    mark,
++                    0.0,
++                    1.5,
++                    order,
++                );
++            }
++        }
++        TabStatus::Waiting => {
++            for dx in [-3.5, 1.0] {
++                sugarloaf.rect(None, left + dx, y - 4.5, 2.5, 9.0, mark, 0.0, order);
++            }
++        }
++        TabStatus::Done => {
++            sugarloaf.line(left - 4.0, y, left - 1.0, y + 3.0, 2.0, 0.0, mark, order);
++            sugarloaf.line(
++                left - 1.0,
++                y + 3.0,
++                left + 5.0,
++                y - 4.0,
++                2.0,
++                0.0,
++                mark,
++                order,
++            );
++        }
++        TabStatus::Failed => {
++            sugarloaf.rect(None, left - 1.25, y - 5.0, 2.5, 6.5, mark, 0.0, order);
++            sugarloaf.rect(None, left - 1.25, y + 3.0, 2.5, 2.5, mark, 0.0, order);
++        }
++    }
++    if style.pinned {
++        sugarloaf.rect(None, right - 2.5, y - 5.0, 5.0, 5.0, ink, 0.0, order);
++        sugarloaf.rect(None, right - 4.0, y, 8.0, 1.5, ink, 0.0, order);
++        sugarloaf.rect(None, right - 0.75, y + 1.5, 1.5, 4.0, ink, 0.0, order);
++    }
++}
++
++fn draw_island_marks(
++    sugarloaf: &mut Sugarloaf,
++    style: TabStyle,
++    x: f32,
++    width: f32,
++    ink: [f32; 4],
++    mark: [f32; 4],
++    order: u8,
++) {
++    // Leave room for a centred ellipsis even when the close button no longer fits.
++    if width >= 36.0 {
++        let inset = CLOSE_MARGIN_RIGHT.min(width * 0.24);
++        draw_tab_marks(
++            sugarloaf,
++            style,
++            x + inset,
++            x + width - inset,
++            ink,
++            mark,
++            order,
++        );
++    }
++}
++
++pub struct Strip {
++    rio: RioIsland,
++    pub(crate) recovery_view: rail::View,
++    /// Working, waiting, done and failed mark colours, see `status_colors`.
++    pub status_colors: [[f32; 4]; 4],
++    color_picker_tab: Option<TabId>,
++    rename_edited: bool,
++    pinned_drag: bool,
++    pub(crate) drag_tab: Option<TabId>,
++    pub(crate) captured_button: Option<rio_window::event::MouseButton>,
++    pub(crate) captured_key: Option<rio_window::keyboard::PhysicalKey>,
++    pub(crate) menu: Option<Menu>,
++    /// Open destination chooser for native New Tab when remote hosts exist.
++    tab_chooser: Option<TabChooser>,
++}
++
++// Rio owns the drawing primitives and transient slot animations. Surface
++// identity lives here, never in the indices Rio rotates with those slots.
++impl std::ops::Deref for Strip {
++    type Target = RioIsland;
++    fn deref(&self) -> &RioIsland {
++        &self.rio
++    }
++}
++
++impl std::ops::DerefMut for Strip {
++    fn deref_mut(&mut self) -> &mut RioIsland {
++        &mut self.rio
++    }
++}
++
++impl Strip {
++    pub fn new(
++        inactive_text_color: [f32; 4],
++        active_text_color: [f32; 4],
++        hide_if_single: bool,
++        max_tab_width: f32,
++    ) -> Self {
++        Self {
++            recovery_view: rail::View::Home,
++            rio: RioIsland::new(
++                inactive_text_color,
++                active_text_color,
++                hide_if_single,
++                max_tab_width,
++            ),
++            status_colors: [active_text_color; 4],
++            color_picker_tab: None,
++            rename_edited: false,
++            pinned_drag: false,
++            drag_tab: None,
++            captured_button: None,
++            captured_key: None,
++            menu: None,
++            tab_chooser: None,
++        }
++    }
++
++    /// The status mark's colour on a tab whose title is drawn in `ink`.
++    fn mark_color(&self, style: TabStyle, ink: [f32; 4]) -> [f32; 4] {
++        match (style.color, style.status) {
++            (None, TabStatus::Working) => self.status_colors[0],
++            (None, TabStatus::Waiting) => self.status_colors[1],
++            (None, TabStatus::Done) => self.status_colors[2],
++            (None, TabStatus::Failed) => self.status_colors[3],
++            _ => ink,
++        }
++    }
++
++    /// A pinned tab in its compact place: status mark, a short title and
++    /// the pin. `order` 11 lifts it for a drag. It has no close button.
++    #[allow(clippy::too_many_arguments)]
++    fn draw_pinned(
++        &self,
++        sugarloaf: &mut Sugarloaf,
++        context_manager: &ContextManager<EventProxy>,
++        tab: usize,
++        slot_x: f32,
++        fills: &IslandFills,
++        bg_color: [f32; 4],
++        order: u8,
++    ) {
++        let style = context_manager.shown_tab_style(tab);
++        let active = tab == context_manager.current_index();
++        let lifted = order > 0;
++        let swatch = style.color.map(|color| {
++            let mute = if active || lifted {
++                1.0
++            } else {
++                INACTIVE_CUSTOM_MUTE
++            };
++            with_alpha(color, mute)
++        });
++        let ink = match swatch {
++            Some(fill) => swatch_ink(over(bg_color, fill)),
++            None if active || lifted => self.active_text_color,
++            None => self.inactive_text_color,
++        };
++        let fill = swatch.unwrap_or(if active || lifted {
++            fills.active
++        } else {
++            fills.inactive
++        });
++        let (ix, iy, iw, ih, radius) = island_rect(slot_x, PINNED_TAB_WIDTH);
++        if lifted {
++            sugarloaf.rounded_rect(None, ix, iy, iw, ih, bg_color, 0.05, radius, order);
++        }
++        draw_island(
++            sugarloaf,
++            ix,
++            iy,
++            iw,
++            ih,
++            radius,
++            fill,
++            fills.outline,
++            (!lifted).then_some(bg_color),
++            order,
++        );
++        let gutter = 11.0;
++        let mark = self.mark_color(style, ink);
++        draw_tab_marks(
++            sugarloaf,
++            style,
++            ix + gutter,
++            ix + iw - gutter,
++            ink,
++            mark,
++            order + 1,
++        );
++
++        let opts = DrawOpts {
++            font_size: TITLE_FONT_SIZE,
++            color: color_u8(ink),
++            ..DrawOpts::default()
++        };
++        let title = self.get_title_for_tab(context_manager, tab);
++        let room = (iw - gutter * 4.0).max(0.0);
++        let fitted = fit_tab_badge_and_title(sugarloaf, None, &title, room, &opts, false);
++        if !fitted.title.is_empty() {
++            sugarloaf.text_mut().draw(
++                ix + (iw - fitted.title_w) / 2.0,
++                (ISLAND_HEIGHT - TITLE_FONT_SIZE) / 2.0,
++                &fitted.title,
++                &opts,
++            );
++        }
++    }
++
++    /// How many tabs are hidden, with the state among them that most needs
++    /// the person: an outline with no fill, since nothing in it is in the
++    /// strip. Parked work never asks for input.
++    fn draw_hidden_count(
++        &self,
++        sugarloaf: &mut Sugarloaf,
++        hidden: usize,
++        status: TabStatus,
++        x: f32,
++        bg_color: [f32; 4],
++    ) {
++        let style = TabStyle {
++            status,
++            ..TabStyle::default()
++        };
++        let ink = self.inactive_text_color;
++        let mark = self.mark_color(style, ink);
++        let ring = with_alpha(ink, 0.45);
++        let (y, height) = (TAB_INSET_Y, ISLAND_HEIGHT - TAB_INSET_Y * 2.0);
++        draw_island(
++            sugarloaf,
++            x,
++            y,
++            HIDDEN_COUNT_WIDTH,
++            height,
++            TAB_RADIUS,
++            [0.0; 4],
++            Some(ring),
++            Some(bg_color),
++            0,
++        );
++        let marked = status != TabStatus::Idle;
++        if marked {
++            draw_tab_marks(sugarloaf, style, x + 13.0, x, ink, mark, 1);
++        }
++        let opts = DrawOpts {
++            font_size: TITLE_FONT_SIZE,
++            color: color_u8(ink),
++            ..DrawOpts::default()
++        };
++        let number = hidden.to_string();
++        let number_w = sugarloaf.text_mut().measure(&number, &opts);
++        let left = if marked { x + 22.0 } else { x };
++        sugarloaf.text_mut().draw(
++            left + (x + HIDDEN_COUNT_WIDTH - left - number_w) / 2.0,
++            (ISLAND_HEIGHT - TITLE_FONT_SIZE) / 2.0,
++            &number,
++            &opts,
++        );
++    }
++
++    fn stack_title(tabs: &ContextManager<EventProxy>, first: usize) -> String {
++        let owner = tabs.tabs()[first].group_key().and_then(|key| {
++            tabs.tabs().iter().position(|grid| {
++                grid.tag == key
++                    || grid.contexts().values().any(|item| {
++                        matches!(&item.val.workspace,
++                        Binding::Bound(target) | Binding::Opening(target)
++                        | Binding::Offered(target) | Binding::Failed(target)
++                        if target.session == key)
++                    })
++            })
++        });
++        tabs.displayed_title_for_tab(owner.unwrap_or(first))
++    }
++
++    /// A folded group shows the owner's title, its total and its most urgent state.
++    fn draw_stack(
++        &self,
++        sugarloaf: &mut Sugarloaf,
++        context_manager: &ContextManager<EventProxy>,
++        tabs: std::ops::Range<usize>,
++        (ix, iy, iw, ih, radius): (f32, f32, f32, f32, f32),
++        fills: &IslandFills,
++        bg_color: [f32; 4],
++    ) {
++        let mut waiting = 0;
++        let mut working = 0;
++        let status = TabStatus::most_urgent(tabs.clone().map(|at| {
++            let status = context_manager.shown_tab_style(at).status;
++            waiting += usize::from(status == TabStatus::Waiting);
++            working += usize::from(status == TabStatus::Working);
++            status
++        }));
++        let style = TabStyle {
++            status,
++            ..TabStyle::default()
++        };
++        let ink = self.inactive_text_color;
++        let mark = self.mark_color(style, ink);
++
++        for back in [2.0, 1.0] {
++            let (dx, dy) = (back * 5.0, back * 2.0);
++            let card = (ix + dx, iy - dy, iw - dx * 2.0, ih);
++            sugarloaf.rounded_rect(
++                None, card.0, card.1, card.2, card.3, bg_color, 0.05, radius, 0,
++            );
++            draw_island(
++                sugarloaf,
++                card.0,
++                card.1,
++                card.2,
++                card.3,
++                radius,
++                fills.inactive,
++                fills.outline,
++                None,
++                0,
++            );
++        }
++        let ring = (status == TabStatus::Waiting)
++            .then_some(mark)
++            .or(fills.outline);
++        sugarloaf.rounded_rect(None, ix, iy, iw, ih, bg_color, 0.05, radius, 0);
++        draw_island(
++            sugarloaf,
++            ix,
++            iy,
++            iw,
++            ih,
++            radius,
++            fills.inactive,
++            ring,
++            Some(bg_color),
++            0,
++        );
++        let opts = DrawOpts {
++            font_size: TITLE_FONT_SIZE,
++            color: color_u8(ink),
++            ..DrawOpts::default()
++        };
++        let text_y = (ISLAND_HEIGHT - TITLE_FONT_SIZE) / 2.0;
++
++        // Members that wait and members that work are counted beside their
++        // marks. With none of either the stack carries the mark of what
++        // finished or failed, where a tab has its own.
++        let small = DrawOpts {
++            font_size: BADGE_FONT_SIZE,
++            ..opts
++        };
++        let mut title_left = ix + TAB_PADDING_X - TAB_GAP / 2.0;
++        let mut at = ix + CLOSE_MARGIN_RIGHT.min(iw * 0.24);
++        for (counted, members) in
++            [(TabStatus::Waiting, waiting), (TabStatus::Working, working)]
++        {
++            if members == 0 || iw < 36.0 {
++                continue;
++            }
++            let style = TabStyle {
++                status: counted,
++                ..TabStyle::default()
++            };
++            let mark = self.mark_color(style, ink);
++            draw_tab_marks(sugarloaf, style, at, at, ink, mark, 1);
++            let number = members.to_string();
++            let number_w = sugarloaf.text_mut().measure(&number, &small);
++            sugarloaf.text_mut().draw(
++                at + 9.0,
++                (ISLAND_HEIGHT - BADGE_FONT_SIZE) / 2.0,
++                &number,
++                &small,
++            );
++            at += 9.0 + number_w + 11.0;
++            title_left = title_left.max(at - 5.0);
++        }
++        if !matches!(status, TabStatus::Waiting | TabStatus::Working) {
++            draw_island_marks(sugarloaf, style, ix, iw, ink, mark, 1);
++        }
++
++        // The total sits where a tab has its close button.
++        let count = tabs.len().to_string();
++        let count_w = sugarloaf.text_mut().measure(&count, &opts);
++        if let Some(cx) = close_button_center(ix, iw) {
++            sugarloaf
++                .text_mut()
++                .draw(cx - count_w / 2.0, text_y, &count, &opts);
++        }
++        let title = Self::stack_title(context_manager, tabs.start);
++        let room = (ix + iw - TAB_PADDING_X + TAB_GAP / 2.0 - title_left).max(0.0);
++        let fitted = fit_tab_badge_and_title(sugarloaf, None, &title, room, &opts, false);
++        if !fitted.title.is_empty() {
++            sugarloaf.text_mut().draw(
++                title_left + (room - fitted.title_w) / 2.0,
++                text_y,
++                &fitted.title,
++                &opts,
++            );
++        }
++    }
++
++    /// Arm a tab drag at mouse press. The drag only `started`s once the
++    /// pointer moves past `DRAG_THRESHOLD`.
++    pub fn start_strip_drag(
++        &mut self,
++        tab_index: usize,
++        grab_offset: f32,
++        x: f32,
++        pinned: bool,
++    ) {
++        self.pinned_drag = pinned;
++        self.rio.start_drag(tab_index, grab_offset, x);
++    }
++
++    /// Whether the armed drag is a pinned tab's, which stays in its zone.
++    pub fn drag_pinned(&self) -> bool {
++        self.is_dragging() && self.pinned_drag
++    }
++
++    pub fn end_drag(&mut self, layout: &TabStripLayout) {
++        self.drag_tab = None;
++        if self.drag_pinned() {
++            self.cancel_drag();
++        } else {
++            self.rio.end_drag(layout);
++        }
++    }
++
++    pub fn cancel_drag(&mut self) {
++        self.drag_tab = None;
++        self.rio.cancel_drag();
++    }
++
++    /// The dragged pinned tab took another place in its zone. Pinned tabs
++    /// do not slide.
++    pub fn set_drag_place(&mut self, place: usize) {
++        if let Some(drag) = &mut self.drag {
++            drag.tab_index = place;
++        }
++    }
++
++    /// Render tabs using equal-width layout
++    #[inline]
++    pub fn render(
++        &mut self,
++        sugarloaf: &mut Sugarloaf,
++        dimensions: (f32, f32, f32),
++        context_manager: &ContextManager<EventProxy>,
++        bg_color: [f32; 4],
++    ) {
++        let (window_width, window_height, scale_factor) = dimensions;
++        let num_tabs = context_manager.len();
++        let current_tab_index = context_manager.current_index();
++        let (slots, geometry) = strip(
++            window_width,
++            scale_factor,
++            self.max_tab_width,
++            context_manager,
++        );
++        if self.menu.is_none()
++            && !self.is_color_picker_open()
++            && !self.is_tab_chooser_open()
++        {
++            draw_resume(
++                sugarloaf,
++                context_manager,
++                self.recovery_view,
++                window_width / scale_factor,
++                window_height / scale_factor,
++                bg_color,
++            );
++            draw_remote_live_banner(
++                sugarloaf,
++                context_manager,
++                window_width / scale_factor,
++                bg_color,
++            );
++        }
++
++        // macOS keeps the titlebar band even when the single title is hidden.
++        let hidden = context_manager.hidden_tabs();
++        let hide_title = self.hide_if_single && num_tabs == 1;
++        if !hidden.is_empty() && (!hide_title || cfg!(target_os = "macos")) {
++            self.draw_hidden_count(
++                sugarloaf,
++                hidden.len(),
++                context_manager.hidden_status(),
++                geometry.hidden_x(scale_factor),
++                bg_color,
++            );
++        }
++        if num_tabs == 1 {
++            self.cancel_drag();
++            self.slide_springs.clear();
++            if hide_title {
++                return self.render_overlays(
++                    sugarloaf,
++                    dimensions,
++                    context_manager,
++                    bg_color,
++                    &geometry,
++                    &slots,
++                );
++            }
++        }
++
++        if self.is_dragging() {
++            let grid = context_manager.current_grid();
++            if self.drag_tab != Some(grid.tab_id)
++                || self.drag_pinned() != grid.style.pinned
++            {
++                self.cancel_drag();
++            } else if let Some((_, place)) = geometry.zone(&slots, current_tab_index) {
++                self.set_drag_place(place);
++            }
++        }
++
++        // Advance the slide springs (drag-reorder animation) by this
++        // frame's dt; settled springs drop out of the map.
++        let now = Instant::now();
++        let dt = now
++            .duration_since(self.last_anim_frame)
++            .as_secs_f32()
++            .min(DRAG_MAX_DT);
++        self.last_anim_frame = now;
++        self.slide_springs
++            .retain(|_, s| s.update(dt, DRAG_ANIMATION_LENGTH));
++
++        let layout = geometry.slots;
++        let TabStripLayout {
++            left_margin,
++            tab_width,
++            ..
++        } = layout;
++
++        // Active drag: the dragged tab is skipped in its zone's loop and
++        // drawn floating (after the loops, on a higher layer) instead. A
++        // pinned tab floats within the pinned zone, any other within the slots.
++        let drag_pin = self.drag_index().filter(|_| self.drag_pinned());
++        let drag_index = self.drag_index().filter(|_| !self.drag_pinned());
++        let floating_left = self.drag_floating_left(if drag_pin.is_some() {
++            &geometry.pins
++        } else {
++            &layout
++        });
++
++        // Adaptive island fills, derived from the effective window bg
++        // each frame so OSC 11 and theme changes stay coherent. The
++        // strip itself keeps the plain window background — the islands
++        // float directly on it, with no strip tint or border lines.
++        let fills = island_fills(bg_color);
++
++        for pin in (0..geometry.pinned()).filter(|pin| Some(*pin) != drag_pin) {
++            let x = geometry.pins.left_margin + pin as f32 * PINNED_TAB_WIDTH;
++            self.draw_pinned(sugarloaf, context_manager, pin, x, &fills, bg_color, 0);
++        }
++
++        // A group's tabs sit on one tray: the session and what it opened.
++        for (first, len) in context_manager.strip_groups() {
++            let shown = slots.iter().position(|slot| *slot == StripSlot::Tab(first));
++            if let Some(slot) = shown {
++                let inset = TAB_INSET_Y - 4.0;
++                draw_island(
++                    sugarloaf,
++                    left_margin + slot as f32 * tab_width + 1.0,
++                    inset,
++                    len as f32 * tab_width - 2.0,
++                    ISLAND_HEIGHT - inset * 2.0,
++                    TAB_RADIUS + 3.0,
++                    fills.inactive,
++                    Some(with_alpha(self.inactive_text_color, 0.3)),
++                    Some(bg_color),
++                    0,
++                );
++            }
++        }
++
++        // Render each slot
++        for (slot_index, slot) in slots.iter().enumerate() {
++            let x_position = left_margin + slot_index as f32 * tab_width;
++            let tab_index = match *slot {
++                StripSlot::Tab(tab_index) => tab_index,
++                StripSlot::Stack { first, len } => {
++                    let tabs = first..first + len;
++                    self.draw_stack(
++                        sugarloaf,
++                        context_manager,
++                        tabs,
++                        island_rect(x_position, tab_width),
++                        &fills,
++                        bg_color,
++                    );
++                    continue;
++                }
++            };
++            // The dragged tab floats — drawn after the loop instead.
++            if Some(slot_index) == drag_index {
++                continue;
++            }
++
++            let is_active = tab_index == current_tab_index;
++
++            // Slot position plus any slide-spring offset (tab still
++            // animating into its slot after a reorder).
++            let tab_x = x_position
++                + self
++                    .slide_springs
++                    .get(&slot_index)
++                    .map_or(0.0, |s| s.position);
++
++            // Get title for this tab, then truncate with a trailing
++            // ellipsis so overflowing titles can't bleed into the next
++            // tab or past the left edge (issue #1508).
++            let raw_title = self.get_title_for_tab(context_manager, tab_index);
++            if raw_title.is_empty() {
++                continue;
++            }
++            // A lone tab has nothing to be distinguished from, so it gets no
++            // island at all: just its title, centred across the strip. That
++            // leaves the width of the window to spend on the title, and no
++            // fill to carry a custom colour, which moves to the text.
++            let single = num_tabs == 1;
++            let style = context_manager.shown_tab_style(tab_index);
++            let mut swatch = style.color;
++            if !is_active {
++                if let Some(color) = &mut swatch {
++                    color[3] *= INACTIVE_CUSTOM_MUTE;
++                }
++            }
++
++            let text_color = if single {
++                style.color.unwrap_or(self.active_text_color)
++            } else if let Some(fill) = swatch {
++                swatch_ink(over(bg_color, fill))
++            } else if is_active {
++                self.active_text_color
++            } else {
++                self.inactive_text_color
++            };
++
++            let title_opts = DrawOpts {
++                font_size: TITLE_FONT_SIZE,
++                color: color_u8(text_color),
++                ..DrawOpts::default()
++            };
++
++            // The bell mark is its own text run: the UI text layer resolves
++            // a single font per draw from the run's first char, so gluing it
++            // onto the title would shape the whole title in the emoji font.
++            let bell = context_manager.bell(tab_index);
++            let bell_width = if bell { BELL_DOT_SIZE + BELL_GAP } else { 0.0 };
++            let badge_raw = context_manager.tab_host_badge(tab_index);
++
++            let avail_width = if single {
++                single_title_budget(geometry.button_width, scale_factor, left_margin)
++                    - bell_width
++            } else {
++                tab_width - TAB_PADDING_X * 2.0 - bell_width
++            }
++            .max(0.0);
++            let fitted = fit_tab_badge_and_title(
++                sugarloaf,
++                badge_raw.as_deref(),
++                &raw_title,
++                avail_width,
++                &title_opts,
++                bell,
++            );
++
++            // UI text always paints in a final pass above every rect,
++            // so the floating tab's opaque background can't occlude
++            // titles passing underneath it — skip a title once the
++            // floating tab intrudes past the slot's text padding (the
++            // widest a centered title can reach).
++            let hidden_by_drag = floating_left.is_some_and(|fl| {
++                let overlap = (tab_x + tab_width).min(fl + tab_width) - tab_x.max(fl);
++                overlap > TAB_PADDING_X
++            });
++
++            if !hidden_by_drag {
++                // Measure → centre → draw. Immediate mode, no cached
++                // text_id bookkeeping. The bell mark, noneditable host badge,
++                // and title are centred as one group.
++                let text_width = bell_width + fitted.badge_total_w + fitted.title_w;
++                let text_x = if single {
++                    single_title_x(
++                        geometry.button_width,
++                        scale_factor,
++                        text_width,
++                        left_margin,
++                    )
++                } else {
++                    tab_x + (tab_width - text_width) / 2.0
++                };
++                let text_y = (ISLAND_HEIGHT / 2.0) - (TITLE_FONT_SIZE / 2.);
++                if single {
++                    draw_tab_marks(
++                        sugarloaf,
++                        style,
++                        text_x - 12.0,
++                        text_x + text_width + 12.0,
++                        self.active_text_color,
++                        self.mark_color(
++                            TabStyle {
++                                color: None,
++                                ..style
++                            },
++                            self.active_text_color,
++                        ),
++                        1,
++                    );
++                }
++                if bell {
++                    // Centered on the title's lowercase body, not the strip:
++                    // the em box hangs from `text_y` with its optical middle
++                    // about two thirds down, so a strip-centered dot rides
++                    // visibly high next to lowercase titles.
++                    let dot_y =
++                        text_y + TITLE_FONT_SIZE * (2.0 / 3.0) - BELL_DOT_SIZE / 2.0;
++                    sugarloaf.rounded_rect(
++                        None,
++                        text_x,
++                        dot_y,
++                        BELL_DOT_SIZE,
++                        BELL_DOT_SIZE,
++                        text_color,
++                        0.0,
++                        BELL_DOT_SIZE / 2.0,
++                        BELL_DOT_ORDER,
++                    );
++                }
++                if fitted.badge_pill_w > 0.0 {
++                    draw_host_badge(
++                        sugarloaf,
++                        &fitted.badge,
++                        text_x + bell_width,
++                        fitted.badge_pill_w,
++                        text_color,
++                        1,
++                    );
++                }
++                if !fitted.title.is_empty() {
++                    sugarloaf.text_mut().draw(
++                        text_x + bell_width + fitted.badge_total_w,
++                        text_y,
++                        &fitted.title,
++                        &title_opts,
++                    );
++                }
++            }
++
++            // Nothing is drawn behind a lone title.
++            if single {
++                continue;
++            }
++
++            // Rounded island for this tab. A custom color (picker /
++            // color-automation) becomes the island fill: the active
++            // tab keeps it vivid while inactive siblings are muted
++            // toward the strip — a white "active" overlay would
++            // bleach custom colors to pastel on light themes, so the
++            // hierarchy is carried by the mute instead.
++            let (ix, iy, iw, ih, radius) = island_rect(tab_x, tab_width);
++            let fill = swatch.unwrap_or(if is_active {
++                fills.active
++            } else {
++                fills.inactive
++            });
++            draw_island(
++                sugarloaf,
++                ix,
++                iy,
++                iw,
++                ih,
++                radius,
++                fill,
++                fills.outline,
++                Some(bg_color),
++                0,
++            );
++
++            let mark = self.mark_color(style, text_color);
++            draw_island_marks(sugarloaf, style, ix, iw, text_color, mark, 1);
++            if context_manager.is_saved_or_remote_activatable(tab_index) && iw >= 14.0 {
++                let center = ix + iw / 2.0;
++                sugarloaf.line(
++                    center - 4.0,
++                    iy + ih - 3.0,
++                    center + 4.0,
++                    iy + ih - 3.0,
++                    1.5,
++                    0.0,
++                    text_color,
++                    1,
++                );
++            }
++            if is_active && !style.pinned {
++                if let Some(cx) = close_button_center(ix, iw) {
++                    if self.close_hover {
++                        sugarloaf.rounded_rect(
++                            None,
++                            cx - CLOSE_HOVER_HALF,
++                            ISLAND_HEIGHT / 2.0 - CLOSE_HOVER_HALF,
++                            CLOSE_HOVER_HALF * 2.0,
++                            CLOSE_HOVER_HALF * 2.0,
++                            fills.close_hover,
++                            0.05,
++                            CLOSE_HOVER_CORNER_RADIUS,
++                            1,
++                        );
++                    }
++                    draw_close_button(sugarloaf, cx, text_color, self.close_hover, 2);
++                }
++            }
++        }
++
++        // Draw native '+' New Tab button in the strip.
++        {
++            let (bx, by, bw, bh) = new_tab_button_rect(
++                &layout,
++                geometry.button_width,
++                scale_factor,
++                num_tabs,
++            );
++            let cx = bx + bw / 2.0;
++            let cy = by + bh / 2.0;
++            let arm = 4.5;
++            let plus_color = self.inactive_text_color;
++            sugarloaf.line(cx - arm, cy, cx + arm, cy, 1.5, 0.0, plus_color, 2);
++            sugarloaf.line(cx, cy - arm, cx, cy + arm, 1.5, 0.0, plus_color, 2);
++        }
++
++        // Draw the floating (dragged) tab above the slot tabs.
++        if let (Some(pin), Some(x)) = (drag_pin, floating_left) {
++            self.draw_pinned(sugarloaf, context_manager, pin, x, &fills, bg_color, 11);
++        }
++        let dragged = drag_index.and_then(|slot| slots.get(slot).copied());
++        if let (Some(StripSlot::Tab(drag_idx)), Some(floating_x)) =
++            (dragged, floating_left)
++        {
++            let (ix, iy, iw, ih, radius) = island_rect(floating_x, tab_width);
++
++            // Soft elevation: a slightly inflated dark halo behind the
++            // lifted island so it reads as floating over the strip.
++            sugarloaf.rounded_rect(
++                None,
++                ix - 2.0,
++                iy - 1.0,
++                iw + 4.0,
++                ih + 3.0,
++                [0.0, 0.0, 0.0, 0.18],
++                0.05,
++                radius + 2.0,
++                11,
++            );
++
++            let fill = match context_manager.custom_color(drag_idx) {
++                Some(mut custom) => {
++                    custom[3] = 1.0;
++                    custom
++                }
++                None => {
++                    let mut base = bg_color;
++                    base[3] = 1.0;
++                    over(base, fills.active)
++                }
++            };
++            draw_island(
++                sugarloaf,
++                ix,
++                iy,
++                iw,
++                ih,
++                radius,
++                fill,
++                fills.outline,
++                None,
++                11,
++            );
++
++            let style = context_manager.shown_tab_style(drag_idx);
++            let ink = style
++                .color
++                .map(swatch_ink)
++                .unwrap_or(self.active_text_color);
++            let mark = self.mark_color(style, ink);
++            draw_island_marks(sugarloaf, style, ix, iw, ink, mark, 12);
++            if !style.pinned {
++                if let Some(cx) = close_button_center(ix, iw) {
++                    draw_close_button(sugarloaf, cx, ink, false, 12);
++                }
++            }
++
++            let raw_title = self.get_title_for_tab(context_manager, drag_idx);
++            let badge_raw = context_manager.tab_host_badge(drag_idx);
++            if !raw_title.is_empty() || badge_raw.is_some() {
++                let avail = (tab_width - TAB_PADDING_X * 2.0).max(0.0);
++                let title_opts = DrawOpts {
++                    font_size: TITLE_FONT_SIZE,
++                    color: color_u8(ink),
++                    ..DrawOpts::default()
++                };
++                let fitted = fit_tab_badge_and_title(
++                    sugarloaf,
++                    badge_raw.as_deref(),
++                    &raw_title,
++                    avail,
++                    &title_opts,
++                    false,
++                );
++                let text_width = fitted.badge_total_w + fitted.title_w;
++                let text_x = floating_x + (tab_width - text_width) / 2.0;
++                let text_y = (ISLAND_HEIGHT / 2.0) - (TITLE_FONT_SIZE / 2.);
++                if fitted.badge_pill_w > 0.0 {
++                    draw_host_badge(
++                        sugarloaf,
++                        &fitted.badge,
++                        text_x,
++                        fitted.badge_pill_w,
++                        ink,
++                        12,
++                    );
++                }
++                if !fitted.title.is_empty() {
++                    sugarloaf.text_mut().draw(
++                        text_x + fitted.badge_total_w,
++                        text_y,
++                        &fitted.title,
++                        &title_opts,
++                    );
++                }
++            }
++        }
++
++        self.render_overlays(
++            sugarloaf,
++            dimensions,
++            context_manager,
++            bg_color,
++            &geometry,
++            &slots,
++        );
++    }
++
++    fn render_overlays(
++        &mut self,
++        sugarloaf: &mut Sugarloaf,
++        (window_width, window_height, scale_factor): (f32, f32, f32),
++        context_manager: &ContextManager<EventProxy>,
++        bg_color: [f32; 4],
++        geometry: &StripGeometry,
++        slots: &[StripSlot],
++    ) {
++        if let Some(menu) = &self.menu {
++            menu.draw(
++                sugarloaf,
++                (window_width / scale_factor, window_height / scale_factor),
++                bg_color,
++            );
++            return;
++        }
++        if let Some(id) = self.color_picker_tab {
++            if let Some(picker_tab) = context_manager.visible_index(id) {
++                let x = geometry.picker_x(slots, picker_tab, window_width / scale_factor);
++                self.render_color_picker(
++                    sugarloaf,
++                    x,
++                    context_manager.tab_style(picker_tab),
++                    context_manager.is_remote_tab(picker_tab),
++                    context_manager.tab_has_live_child(picker_tab),
++                    context_manager.remote_is_ended(picker_tab),
++                );
++            } else {
++                self.dismiss_color_picker();
++            }
++        }
++
++        // Render destination chooser overlay if open
++        if self.is_tab_chooser_open() {
++            self.render_tab_chooser(
++                sugarloaf,
++                window_width / scale_factor,
++                window_height / scale_factor,
++                bg_color,
++            );
++        }
++    }
++}
+diff --git a/frontends/rioterm/src/renderer/island/panterm/picker.rs b/frontends/rioterm/src/renderer/island/panterm/picker.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..e62d405733e9e3696c64839c74cb866162357424
+--- /dev/null
++++ b/frontends/rioterm/src/renderer/island/panterm/picker.rs
+@@ -0,0 +1,354 @@
++use super::*;
++
++pub enum ColorPickerOutcome {
++    Consumed,
++    Ignored,
++    RemoteAction(usize, RemoteAction),
++}
++
++pub(crate) fn remote_actions(
++    live: bool,
++    ended: bool,
++) -> [(&'static str, RemoteAction); 3] {
++    let first = if live {
++        ("Detach", RemoteAction::Detach)
++    } else if ended {
++        ("New session", RemoteAction::Reattach)
++    } else {
++        ("Reattach", RemoteAction::Reattach)
++    };
++    [
++        first,
++        ("End session", RemoteAction::End),
++        ("Manage orphans", RemoteAction::Orphans),
++    ]
++}
++
++const PICKER_WIDTH: f32 =
++    SWATCHES.len() as f32 * (PICKER_SWATCH_SIZE + PICKER_SWATCH_GAP) + PICKER_SWATCH_SIZE;
++const PICKER_PIN_Y: f32 = ISLAND_HEIGHT
++    + PICKER_TOP_PADDING
++    + PICKER_SWATCH_SIZE
++    + PICKER_PADDING * 2.0
++    + PICKER_INPUT_MARGIN_TOP
++    + PICKER_INPUT_HEIGHT;
++const PICKER_HEIGHT: f32 =
++    PICKER_PIN_Y - ISLAND_HEIGHT + PICKER_INPUT_HEIGHT + PICKER_PADDING;
++const PICKER_REMOTE_ROW_GAP: f32 = 4.0;
++const PICKER_REMOTE_ROWS: usize = 3;
++const PICKER_REMOTE_EXTRA_HEIGHT: f32 =
++    PICKER_REMOTE_ROWS as f32 * (PICKER_INPUT_HEIGHT + PICKER_REMOTE_ROW_GAP);
++
++fn picker_height_for(is_remote: bool) -> f32 {
++    if is_remote {
++        PICKER_HEIGHT + PICKER_REMOTE_EXTRA_HEIGHT
++    } else {
++        PICKER_HEIGHT
++    }
++}
++
++fn picker_remote_row_y(row: usize) -> f32 {
++    PICKER_PIN_Y
++        + PICKER_INPUT_HEIGHT
++        + PICKER_REMOTE_ROW_GAP
++        + row as f32 * (PICKER_INPUT_HEIGHT + PICKER_REMOTE_ROW_GAP)
++}
++
++impl StripGeometry {
++    pub(super) fn picker_x(
++        &self,
++        slots: &[StripSlot],
++        tab: usize,
++        logical_width: f32,
++    ) -> f32 {
++        let (x, width) = self.place(slots, tab).unwrap_or((0.0, logical_width));
++        (x + (width - PICKER_WIDTH) / 2.0).clamp(
++            PICKER_PADDING,
++            (logical_width - PICKER_WIDTH - PICKER_PADDING).max(PICKER_PADDING),
++        )
++    }
++}
++
++impl Strip {
++    pub fn toggle_color_picker(
++        &mut self,
++        tab_index: usize,
++        current_title: &str,
++        context_manager: &mut ContextManager<EventProxy>,
++    ) {
++        let id = context_manager.tabs()[tab_index].tab_id;
++        if self.color_picker_tab == Some(id) {
++            self.apply_rename(context_manager);
++            self.color_picker_tab = None;
++        } else {
++            self.color_picker_tab = Some(id);
++            self.rename_edited = false;
++            // Initialize rename input with custom title or current displayed title
++            self.rename_input = context_manager
++                .custom_title(tab_index)
++                .map(str::to_string)
++                .unwrap_or_else(|| current_title.to_string());
++            self.rename_caret_time = Instant::now();
++        }
++    }
++
++    /// Close the color picker, applying any pending rename
++    pub fn close_color_picker(
++        &mut self,
++        context_manager: &mut ContextManager<EventProxy>,
++    ) {
++        if self.color_picker_tab.is_some() {
++            self.apply_rename(context_manager);
++        }
++        self.color_picker_tab = None;
++    }
++
++    /// Dismiss without committing a pending rename.
++    pub fn dismiss_color_picker(&mut self) {
++        self.color_picker_tab = None;
++    }
++
++    /// Apply the rename input as a custom title for the current picker tab
++    fn apply_rename(&mut self, context_manager: &mut ContextManager<EventProxy>) {
++        // A pin or swatch click must not freeze an automatic title or undo a remote rename.
++        if !self.rename_edited {
++            return;
++        }
++        if let Some(tab) = self
++            .color_picker_tab
++            .and_then(|id| context_manager.visible_index(id))
++        {
++            let trimmed = self.rename_input.trim().to_string();
++            let title = (!trimmed.is_empty()).then_some(trimmed);
++            context_manager.set_custom_title(tab, title);
++            crate::panterm_control::changed();
++        }
++    }
++
++    pub fn handle_rename_input(
++        &mut self,
++        key_event: &rio_window::event::KeyEvent,
++        context_manager: &mut ContextManager<EventProxy>,
++    ) {
++        use rio_window::event::ElementState;
++        use rio_window::keyboard::{Key, NamedKey};
++
++        if key_event.state != ElementState::Pressed {
++            return; // consume release events too
++        }
++
++        match &key_event.logical_key {
++            Key::Named(NamedKey::Escape) => {
++                // Cancel — discard input, close picker
++                self.color_picker_tab = None;
++            }
++            Key::Named(NamedKey::Enter) => {
++                // Confirm — apply rename and close
++                self.apply_rename(context_manager);
++                self.color_picker_tab = None;
++            }
++            Key::Named(NamedKey::Backspace) => {
++                self.rename_input.pop();
++                self.rename_edited = true;
++                self.rename_caret_time = Instant::now();
++            }
++            _ => {
++                if let Some(text) = key_event.text.as_ref() {
++                    self.append_rename_text(text.as_str());
++                }
++            }
++        }
++    }
++
++    /// Append committed or typed text to the rename input, applying
++    /// the shared overlay input policy (`is_printable_text`) so the
++    /// key path and the IME commit path can never drift. Returns
++    /// whether text was actually appended (same contract as
++    /// `CommandPalette::append_query`).
++    pub fn append_rename_text(&mut self, text: &str) -> bool {
++        if self.color_picker_tab.is_none() || !crate::renderer::is_printable_text(text) {
++            return false;
++        }
++        self.rename_input.push_str(text);
++        self.rename_edited = true;
++        self.rename_caret_time = Instant::now();
++        true
++    }
++
++    pub fn handle_strip_picker_click(
++        &mut self,
++        mouse_x: f32,
++        mouse_y: f32,
++        scale_factor: f32,
++        window_width: f32,
++        _num_tabs: usize,
++        context_manager: &mut ContextManager<EventProxy>,
++    ) -> ColorPickerOutcome {
++        let Some(id) = self.color_picker_tab else {
++            return ColorPickerOutcome::Ignored;
++        };
++        let Some(picker_tab) = context_manager.visible_index(id) else {
++            self.dismiss_color_picker();
++            return ColorPickerOutcome::Consumed;
++        };
++
++        let mouse_x_unscaled = mouse_x / scale_factor;
++        let mouse_y_unscaled = mouse_y / scale_factor;
++        let is_remote = context_manager.is_remote_tab(picker_tab);
++        let picker_height = picker_height_for(is_remote);
++
++        // Compute the same tab layout as render()
++        let (slots, geometry) = strip(
++            window_width,
++            scale_factor,
++            self.max_tab_width,
++            context_manager,
++        );
++        let picker_start_x =
++            geometry.picker_x(&slots, picker_tab, window_width / scale_factor);
++
++        // Picker is rendered just below the island
++        let picker_y = ISLAND_HEIGHT;
++
++        // Check if click is within picker vertical range
++        if mouse_y_unscaled < picker_y
++            || mouse_y_unscaled > picker_y + picker_height
++            || !(picker_start_x - PICKER_PADDING
++                ..=picker_start_x + PICKER_WIDTH + PICKER_PADDING)
++                .contains(&mouse_x_unscaled)
++        {
++            // Click outside picker — apply rename and close
++            self.apply_rename(context_manager);
++            self.color_picker_tab = None;
++            return ColorPickerOutcome::Ignored;
++        }
++
++        if (picker_start_x..=picker_start_x + PICKER_WIDTH).contains(&mouse_x_unscaled)
++            && (PICKER_PIN_Y..=PICKER_PIN_Y + PICKER_INPUT_HEIGHT)
++                .contains(&mouse_y_unscaled)
++        {
++            let mut style = context_manager.tab_style(picker_tab);
++            style.pinned = !style.pinned;
++            self.close_color_picker(context_manager);
++            // The tab changes zone and width; nothing slides.
++            context_manager.set_tab_style(picker_tab, style);
++            self.cancel_drag();
++            return ColorPickerOutcome::Consumed;
++        }
++
++        if is_remote
++            && (picker_start_x..=picker_start_x + PICKER_WIDTH)
++                .contains(&mouse_x_unscaled)
++        {
++            let actions = remote_actions(
++                context_manager.tab_has_live_child(picker_tab),
++                context_manager.remote_is_ended(picker_tab),
++            );
++            for (row, (_, action)) in actions.into_iter().enumerate() {
++                let ry = picker_remote_row_y(row);
++                if (ry..=ry + PICKER_INPUT_HEIGHT).contains(&mouse_y_unscaled) {
++                    self.close_color_picker(context_manager);
++                    return ColorPickerOutcome::RemoteAction(picker_tab, action);
++                }
++            }
++        }
++
++        // Rio draws one reset swatch immediately after the colours.
++        let swatch_y = picker_y + PICKER_PADDING + PICKER_TOP_PADDING;
++        let offset = mouse_x_unscaled - picker_start_x;
++        let pitch = PICKER_SWATCH_SIZE + PICKER_SWATCH_GAP;
++        if (swatch_y..=swatch_y + PICKER_SWATCH_SIZE).contains(&mouse_y_unscaled)
++            && (0.0..=PICKER_WIDTH).contains(&offset)
++            && offset % pitch <= PICKER_SWATCH_SIZE
++        {
++            let color = SWATCHES
++                .get((offset / pitch) as usize)
++                .map(|&(_, color)| color);
++            context_manager.set_custom_color(picker_tab, color);
++            self.close_color_picker(context_manager);
++        }
++        ColorPickerOutcome::Consumed
++    }
++
++    pub(super) fn render_color_picker(
++        &mut self,
++        sugarloaf: &mut Sugarloaf,
++        content_x: f32,
++        style: TabStyle,
++        is_remote: bool,
++        has_live_child: bool,
++        is_ended: bool,
++    ) {
++        let text_inset = PICKER_PADDING;
++        let inner_width = PICKER_WIDTH;
++        sugarloaf.rounded_rect(
++            None,
++            content_x - PICKER_PADDING,
++            ISLAND_HEIGHT,
++            inner_width + 2.0 * PICKER_PADDING,
++            picker_height_for(is_remote),
++            [0.15, 0.15, 0.15, 1.0],
++            0.0,
++            4.0,
++            10,
++        );
++        self.rio
++            .render_color_picker(sugarloaf, content_x, inner_width, style.color);
++        sugarloaf.rounded_rect(
++            None,
++            content_x,
++            PICKER_PIN_Y,
++            inner_width,
++            PICKER_INPUT_HEIGHT,
++            [0.24, 0.24, 0.24, 1.0],
++            0.0,
++            3.0,
++            10,
++        );
++        sugarloaf.text_mut().draw(
++            content_x + text_inset,
++            PICKER_PIN_Y + (PICKER_INPUT_HEIGHT - PICKER_INPUT_FONT_SIZE) / 2.0,
++            if style.pinned { "Unpin tab" } else { "Pin tab" },
++            &DrawOpts {
++                font_size: PICKER_INPUT_FONT_SIZE,
++                color: [240, 240, 240, 255],
++                ..DrawOpts::default()
++            },
++        );
++        if is_remote {
++            let row_opts = DrawOpts {
++                font_size: PICKER_INPUT_FONT_SIZE,
++                color: [240, 240, 240, 255],
++                ..DrawOpts::default()
++            };
++            for (row, (label, _)) in remote_actions(has_live_child, is_ended)
++                .into_iter()
++                .enumerate()
++            {
++                let ry = picker_remote_row_y(row);
++                sugarloaf.rounded_rect(
++                    None,
++                    content_x,
++                    ry,
++                    inner_width,
++                    PICKER_INPUT_HEIGHT,
++                    [0.24, 0.24, 0.24, 1.0],
++                    0.0,
++                    3.0,
++                    10,
++                );
++                sugarloaf.text_mut().draw(
++                    content_x + text_inset,
++                    ry + (PICKER_INPUT_HEIGHT - PICKER_INPUT_FONT_SIZE) / 2.0,
++                    label,
++                    &row_opts,
++                );
++            }
++        }
++    }
++
++    /// Whether the color picker is currently open
++    pub fn is_color_picker_open(&self) -> bool {
++        self.color_picker_tab.is_some()
++    }
++}
+diff --git a/frontends/rioterm/src/renderer/island/panterm/recovery.rs b/frontends/rioterm/src/renderer/island/panterm/recovery.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..5dfcef8a66ab4bf939ae06dc6d25c2c76b38273f
+--- /dev/null
++++ b/frontends/rioterm/src/renderer/island/panterm/recovery.rs
+@@ -0,0 +1,221 @@
++use super::*;
++
++fn resume_position(left: f32, width: f32, height: f32) -> (f32, f32) {
++    let x = (left + width - RESUME_WIDTH) / 2.0;
++    let y = ((height + ISLAND_HEIGHT) / 2.0 + 16.0).max(ISLAND_HEIGHT + 64.0);
++    (x, y.min((height - RESUME_HEIGHT - 44.0).max(ISLAND_HEIGHT)))
++}
++
++pub fn resume_hit(left: f32, width: f32, height: f32, mx: f32, my: f32) -> bool {
++    let (x, y) = resume_position(left, width, height);
++    (x..=x + RESUME_WIDTH).contains(&mx) && (y..=y + RESUME_HEIGHT).contains(&my)
++}
++
++fn remote_action_rects(
++    left: f32,
++    width: f32,
++    height: f32,
++) -> [(RemoteAction, &'static str, f32, f32, f32, f32); 2] {
++    let (rx, ry) = resume_position(left, width, height);
++    let total_w = REMOTE_ACTION_WIDTH * 2.0 + REMOTE_ACTION_GAP;
++    let start_x = rx + (RESUME_WIDTH - total_w) / 2.0;
++    let y = ry + RESUME_HEIGHT + 10.0;
++    [
++        (
++            RemoteAction::End,
++            "End",
++            start_x,
++            y,
++            REMOTE_ACTION_WIDTH,
++            REMOTE_ACTION_HEIGHT,
++        ),
++        (
++            RemoteAction::Orphans,
++            "Orphans",
++            start_x + REMOTE_ACTION_WIDTH + REMOTE_ACTION_GAP,
++            y,
++            REMOTE_ACTION_WIDTH,
++            REMOTE_ACTION_HEIGHT,
++        ),
++    ]
++}
++
++pub fn remote_card_action_hit(
++    left: f32,
++    width: f32,
++    height: f32,
++    mx: f32,
++    my: f32,
++) -> Option<RemoteAction> {
++    for (action, _, x, y, w, h) in remote_action_rects(left, width, height) {
++        if (x..=x + w).contains(&mx) && (y..=y + h).contains(&my) {
++            return Some(action);
++        }
++    }
++    None
++}
++
++pub(super) fn draw_remote_live_banner(
++    sugarloaf: &mut Sugarloaf,
++    tabs: &ContextManager<EventProxy>,
++    width: f32,
++    bg: [f32; 4],
++) {
++    let current = tabs.current();
++    if !current.has_live_child() {
++        return;
++    }
++    let Some(remote) = current.remote.as_ref() else {
++        return;
++    };
++    let Some(banner) = remote.status_banner() else {
++        return;
++    };
++    let light = luminance(bg) > 0.5;
++    let fill = if light {
++        [0.92, 0.87, 0.72, 0.96]
++    } else {
++        [0.24, 0.20, 0.12, 0.96]
++    };
++    let ink = if light {
++        [30, 26, 18, 255]
++    } else {
++        [244, 232, 200, 255]
++    };
++    let text = format!("[{}] {}", remote.target.id, banner);
++    let opts = DrawOpts {
++        font_size: TITLE_FONT_SIZE,
++        color: ink,
++        ..DrawOpts::default()
++    };
++    let bar_h = 26.0;
++    sugarloaf.rect(None, 0.0, ISLAND_HEIGHT, width, bar_h, fill, 0.0, 6);
++    let line = fit_title_to_width(sugarloaf, &text, (width - 24.0).max(0.0));
++    let ui = sugarloaf.text_mut();
++    let w = ui.measure(&line, &opts);
++    ui.draw((width - w) / 2.0, ISLAND_HEIGHT + 6.0, &line, &opts);
++}
++
++pub(super) fn draw_resume(
++    sugarloaf: &mut Sugarloaf,
++    tabs: &ContextManager<EventProxy>,
++    view: rail::View,
++    width: f32,
++    height: f32,
++    bg: [f32; 4],
++) {
++    let current = tabs.current();
++    let remote_activatable = current.is_remote_activatable();
++    let binding = &current.workspace;
++    let local_offer = binding.offer();
++    if local_offer.is_none() && !remote_activatable {
++        return;
++    }
++    let failed =
++        matches!(binding, Binding::Failed(_)) || (remote_activatable && current.exited);
++    let left = rail::width(tabs, width, height);
++    let (x, y) = resume_position(left, width, height);
++    let light = luminance(bg) > 0.5;
++    let ink = if light {
++        [22, 30, 36, 255]
++    } else {
++        [233, 242, 244, 255]
++    };
++    let accent = if light {
++        [0.02, 0.40, 0.47, 1.0]
++    } else {
++        [0.27, 0.83, 0.86, 1.0]
++    };
++    let title = tabs.displayed_title_for_current_tab();
++    let (heading, detail, label) = if let Some(remote) = remote_activatable
++        .then(|| current.remote.as_ref())
++        .flatten()
++    {
++        let heading = format!("[{}] {}", remote.target.id, title);
++        let status = remote.status_banner().unwrap_or("Saved remote tab");
++        let loc = if remote.target.cwd.is_empty() {
++            "Remote Home"
++        } else {
++            remote.target.cwd.as_str()
++        };
++        let detail = format!("{status} · {loc}");
++        let label = if remote.attachment == AttachmentState::Ended {
++            "New session (Enter)"
++        } else {
++            "Reattach (Enter)"
++        };
++        (heading, detail, label)
++    } else {
++        let Some(target) = local_offer else {
++            return;
++        };
++        let label = if failed {
++            "Retry (Enter)"
++        } else if target.cwd.is_empty() {
++            "Open PanCode (Enter)"
++        } else if target.session.is_empty() {
++            "Open folder (Enter)"
++        } else {
++            "Resume (Enter)"
++        };
++        let detail = if failed {
++            "Could not resume. Check the folder and conversation.".to_string()
++        } else if target.cwd.is_empty() {
++            "New session only. The previous command was not saved.".to_string()
++        } else {
++            target.cwd.clone()
++        };
++        (title, detail, label)
++    };
++    let opts = DrawOpts {
++        font_size: TITLE_FONT_SIZE,
++        color: ink,
++        ..DrawOpts::default()
++    };
++    if left > 0.0 {
++        rail::draw(sugarloaf, tabs, view, height, bg, &opts, accent);
++    }
++    let budget = (width - left - 48.0).clamp(0.0, 580.0);
++    if failed {
++        // Leave the child's original diagnostic visible outside the retry card.
++        let card_h = if remote_activatable { 150.0 } else { 115.0 };
++        sugarloaf.rounded_rect(
++            None,
++            (left + width - budget) / 2.0 - 12.0,
++            y - 64.0,
++            budget + 24.0,
++            card_h,
++            bg,
++            0.0,
++            9.0,
++            4,
++        );
++    }
++    for (text, dy) in [(heading.as_str(), -53.0), (detail.as_str(), -30.0)] {
++        let line = fit_title_to_width(sugarloaf, text, budget);
++        let ui = sugarloaf.text_mut();
++        let w = ui.measure(&line, &opts);
++        ui.draw((left + width - w) / 2.0, y + dy, &line, &opts);
++    }
++    sugarloaf.rounded_rect(None, x, y, RESUME_WIDTH, RESUME_HEIGHT, accent, 0.0, 7.0, 5);
++    let button = DrawOpts {
++        color: color_u8(swatch_ink(accent)),
++        ..opts
++    };
++    let ui = sugarloaf.text_mut();
++    let w = ui.measure(label, &button);
++    ui.draw((left + width - w) / 2.0, y + 9.0, label, &button);
++    if remote_activatable {
++        let secondary_fill = if light {
++            [0.0, 0.0, 0.0, 0.09]
++        } else {
++            [1.0, 1.0, 1.0, 0.12]
++        };
++        for (_, btn_label, bx, by, bw, bh) in remote_action_rects(left, width, height) {
++            sugarloaf.rounded_rect(None, bx, by, bw, bh, secondary_fill, 0.0, 6.0, 5);
++            let ui = sugarloaf.text_mut();
++            let tw = ui.measure(btn_label, &opts);
++            ui.draw(bx + (bw - tw) / 2.0, by + 6.0, btn_label, &opts);
++        }
++    }
++}
+diff --git a/frontends/rioterm/src/renderer/island/rail.rs b/frontends/rioterm/src/renderer/island/rail.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..61741b51de8194f6af6600ff8a8e28f81270c49a
+--- /dev/null
++++ b/frontends/rioterm/src/renderer/island/rail.rs
+@@ -0,0 +1,277 @@
++//! Navigation for saved and detached tabs, grouped by host and folder.
++//! Never draws an overlay over a live terminal or failed child's output.
++use super::{fit_title_to_width, island_fills, ContextManager, DrawOpts, EventProxy};
++use super::{Sugarloaf, ISLAND_HEIGHT};
++use crate::panterm_tab::TabStatus;
++
++const WIDTH: f32 = 272.0;
++const FIRST: f32 = ISLAND_HEIGHT + 48.0;
++const ROW: f32 = 46.0;
++const SEGMENT: f32 = (WIDTH - 16.0) / 3.0;
++
++#[derive(Clone, Copy, PartialEq, Eq)]
++pub(crate) enum View {
++    Home,
++    Threads,
++    Projects,
++}
++
++const VIEWS: [(View, &str); 3] = [
++    (View::Home, "Home"),
++    (View::Threads, "Threads"),
++    (View::Projects, "Projects"),
++];
++
++impl View {
++    pub(crate) fn step(self, right: bool) -> Self {
++        let offset = if right { 1 } else { VIEWS.len() - 1 };
++        VIEWS[(self as usize + offset) % VIEWS.len()].0
++    }
++
++    pub(crate) fn at(x: f32, y: f32) -> Option<Self> {
++        if !(8.0..WIDTH - 8.0).contains(&x) || !(FIRST - 40.0..FIRST - 8.0).contains(&y) {
++            return None;
++        }
++        VIEWS.get(((x - 8.0) / SEGMENT) as usize).map(|v| v.0)
++    }
++}
++
++pub(crate) fn width(tabs: &ContextManager<EventProxy>, w: f32, h: f32) -> f32 {
++    // Preserve the original single card on small screens and the diagnostic
++    // output after a failed child exits.
++    if tabs.current().is_workspace_placeholder() && w >= WIDTH + 380.0 && h >= 300.0 {
++        WIDTH
++    } else {
++        0.0
++    }
++}
++
++struct RowMeta<'a> {
++    host_id: &'a str,
++    cwd: &'a str,
++    has_conversation: bool,
++    status_note: Option<&'static str>,
++}
++
++fn row_meta(tabs: &ContextManager<EventProxy>, index: usize) -> Option<RowMeta<'_>> {
++    if let Some(target) = tabs.saved_target(index) {
++        return Some(RowMeta {
++            host_id: "",
++            cwd: target.cwd.as_str(),
++            has_conversation: !target.session.is_empty(),
++            status_note: None,
++        });
++    }
++    let remote = tabs.saved_remote_target(index)?;
++    let status_note = tabs.remote_status_banner(index);
++    Some(RowMeta {
++        host_id: remote.id.as_str(),
++        cwd: remote.cwd.as_str(),
++        has_conversation: !remote.member.is_empty(),
++        status_note,
++    })
++}
++
++fn rows(tabs: &ContextManager<EventProxy>, view: View) -> Vec<usize> {
++    let mut rows: Vec<_> = (0..tabs.len())
++        .filter(|&i| {
++            row_meta(tabs, i).is_some_and(|meta| match view {
++                View::Home => true,
++                View::Threads => meta.has_conversation,
++                View::Projects => !meta.cwd.is_empty(),
++            })
++        })
++        .collect();
++    // Group recovery rows by host + folder; on Home bring failed/disconnected rows forward.
++    rows.sort_by(|&a, &b| {
++        let ma = row_meta(tabs, a);
++        let mb = row_meta(tabs, b);
++        let prio_a = view == View::Home
++            && !matches!(
++                tabs.shown_tab_style(a).status,
++                TabStatus::Failed | TabStatus::Waiting
++            );
++        let prio_b = view == View::Home
++            && !matches!(
++                tabs.shown_tab_style(b).status,
++                TabStatus::Failed | TabStatus::Waiting
++            );
++        let key_a = (
++            prio_a,
++            ma.as_ref().map_or("", |m| m.host_id),
++            ma.as_ref().map_or("", |m| m.cwd),
++        );
++        let key_b = (
++            prio_b,
++            mb.as_ref().map_or("", |m| m.host_id),
++            mb.as_ref().map_or("", |m| m.cwd),
++        );
++        key_a.cmp(&key_b)
++    });
++    rows
++}
++
++pub(crate) fn adjacent(
++    tabs: &ContextManager<EventProxy>,
++    view: View,
++    down: bool,
++) -> Option<usize> {
++    let rows = rows(tabs, view);
++    let Some(at) = rows.iter().position(|&i| i == tabs.current_index()) else {
++        return if down { rows.first() } else { rows.last() }.copied();
++    };
++    let next = if down { at + 1 } else { at.checked_sub(1)? };
++    rows.get(next).copied()
++}
++
++fn visible(rows: &[usize], selected: usize, height: f32) -> &[usize] {
++    let count = ((height - FIRST - 36.0) / ROW) as usize;
++    let at = rows.iter().position(|&i| i == selected).unwrap_or(0);
++    let start = at
++        .saturating_sub(count / 2)
++        .min(rows.len().saturating_sub(count));
++    &rows[start..(start + count).min(rows.len())]
++}
++
++pub(crate) fn hit(
++    tabs: &ContextManager<EventProxy>,
++    view: View,
++    height: f32,
++    y: f32,
++) -> Option<usize> {
++    if y < FIRST {
++        return None;
++    }
++    let rows = rows(tabs, view);
++    visible(&rows, tabs.current_index(), height)
++        .get(((y - FIRST) / ROW) as usize)
++        .copied()
++}
++
++pub(super) fn draw(
++    surface: &mut Sugarloaf,
++    tabs: &ContextManager<EventProxy>,
++    view: View,
++    height: f32,
++    bg: [f32; 4],
++    ink: &DrawOpts,
++    accent: [f32; 4],
++) {
++    let rows = rows(tabs, view);
++    let selected = tabs.current_index();
++    let fills = island_fills(bg);
++    surface.rect(
++        None,
++        0.0,
++        ISLAND_HEIGHT,
++        WIDTH,
++        height - ISLAND_HEIGHT,
++        fills.inactive,
++        0.0,
++        1,
++    );
++    let mut quiet = DrawOpts {
++        font_size: ink.font_size,
++        color: ink.color,
++        ..DrawOpts::default()
++    };
++    quiet.color[3] = 185;
++    for (i, (choice, name)) in VIEWS.into_iter().enumerate() {
++        let x = 8.0 + i as f32 * SEGMENT;
++        let opts = if choice == view {
++            surface.rect(
++                None,
++                x + 8.0,
++                FIRST - 10.0,
++                SEGMENT - 16.0,
++                2.0,
++                accent,
++                0.0,
++                2,
++            );
++            ink
++        } else {
++            &quiet
++        };
++        let text = surface.text_mut();
++        let w = text.measure(name, opts);
++        text.draw(x + (SEGMENT - w) / 2.0, FIRST - 33.0, name, opts);
++    }
++    if rows.is_empty() {
++        let empty = match view {
++            View::Threads => "No saved conversations",
++            View::Projects => "No saved folders",
++            View::Home => "No saved tabs",
++        };
++        surface.text_mut().draw(20.0, FIRST + 8.0, empty, &quiet);
++        return;
++    }
++    for (slot, &index) in visible(&rows, selected, height).iter().enumerate() {
++        let Some(meta) = row_meta(tabs, index) else {
++            continue;
++        };
++        let y = FIRST + slot as f32 * ROW;
++        let style = tabs.shown_tab_style(index);
++        if selected == index {
++            surface.rounded_rect(
++                None,
++                8.0,
++                y,
++                WIDTH - 16.0,
++                ROW - 2.0,
++                fills.active,
++                0.0,
++                6.0,
++                2,
++            );
++        }
++        if let Some(color) = style.color.or((selected == index).then_some(accent)) {
++            surface.rounded_rect(None, 16.0, y + 9.0, 4.0, 26.0, color, 0.0, 2.0, 3);
++        }
++        let name = tabs.displayed_title_for_tab(index);
++        let folder = meta
++            .cwd
++            .rsplit(['/', '\\'])
++            .find(|part| !part.is_empty())
++            .unwrap_or(meta.cwd);
++        let kind = if let Some(note) = meta.status_note {
++            note
++        } else if meta.has_conversation {
++            "Conversation"
++        } else if !meta.cwd.is_empty() {
++            "Folder"
++        } else if !meta.host_id.is_empty() {
++            "Remote Home"
++        } else {
++            "New session"
++        };
++        let (title, subtitle) = match view {
++            View::Home => (name.as_str(), kind),
++            View::Threads => (
++                name.as_str(),
++                if folder.is_empty() { "Home" } else { folder },
++            ),
++            View::Projects => (folder, name.as_str()),
++        };
++        let host_prefix = tabs
++            .tab_host_badge(index)
++            .map(|h| format!("{h} · "))
++            .unwrap_or_default();
++        let pin = if style.pinned { "Pinned / " } else { "" };
++        let retry = if style.status == TabStatus::Failed {
++            "Retry / "
++        } else {
++            ""
++        };
++        let detail = format!("{host_prefix}{retry}{pin}{subtitle}");
++        let title = fit_title_to_width(surface, title, WIDTH - 48.0);
++        let detail = fit_title_to_width(surface, &detail, WIDTH - 48.0);
++        let text = surface.text_mut();
++        text.draw(28.0, y + 6.0, &title, ink);
++        text.draw(28.0, y + 23.0, &detail, &quiet);
++    }
++    let footer = format!("{} saved   /   Up or Down to select", rows.len());
++    surface
++        .text_mut()
++        .draw(20.0, height - 26.0, &footer, &quiet);
++}
+diff --git a/frontends/rioterm/src/screen/panterm/strip.rs b/frontends/rioterm/src/screen/panterm/strip.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..2bc4682a09c6fbfd4d6421b2f3b41784297d499c
+--- /dev/null
++++ b/frontends/rioterm/src/screen/panterm/strip.rs
+@@ -0,0 +1,659 @@
++use super::*;
++use crate::context::panterm::{
++    CloseChoice, FloatRect, PaneId, Placement, TabId, WindowOp,
++};
++use crate::context::Context;
++use crate::renderer::island::{
++    remote_actions, Menu, MenuAction, StripHit, ISLAND_HEIGHT,
++};
++use rio_backend::event::EventProxy;
++use rio_window::event::{ElementState, MouseButton};
++use rio_window::keyboard::{KeyCode, ModifiersState};
++use rio_window::window::CursorIcon;
++
++impl Screen<'_> {
++    pub(super) fn strip_input(
++        &mut self,
++        event: &WindowEvent,
++        window: &Window,
++        clipboard: &mut Clipboard,
++    ) -> bool {
++        let Some(strip) = self.renderer.island.as_mut() else {
++            return false;
++        };
++        if let WindowEvent::KeyboardInput { event, .. } = event {
++            if event.state == ElementState::Released
++                && strip.captured_key == Some(event.physical_key)
++            {
++                strip.captured_key = None;
++                return true;
++            }
++        }
++        if let WindowEvent::MouseInput {
++            state: ElementState::Released,
++            button,
++            ..
++        } = event
++        {
++            if strip.captured_button == Some(*button) {
++                strip.captured_button = None;
++                if strip.drag_tab.is_some() {
++                    self.strip_drag(None);
++                }
++                return true;
++            }
++        }
++        if self.renderer.confirm_quit.is_active()
++            || self.renderer.assistant.is_active()
++            || self.renderer.command_palette.is_enabled()
++            || self.renderer.search.is_active()
++        {
++            return false;
++        }
++
++        let scale = self.sugarloaf.scale_factor();
++        if let Some(menu) = &mut strip.menu {
++            match event {
++                WindowEvent::CursorMoved { position, .. } => {
++                    self.mouse.x = position.x;
++                    self.mouse.y = position.y;
++                    self.mouse.raw_y = position.y;
++                    self.mouse.inside_window = true;
++                    window.set_cursor_visible(true);
++                    window.set_cursor(CursorIcon::Default);
++                }
++                WindowEvent::CursorLeft { .. } => self.mouse.inside_window = false,
++                WindowEvent::MouseInput {
++                    state: ElementState::Pressed,
++                    button,
++                    ..
++                } => {
++                    strip.captured_button = Some(*button);
++                }
++                WindowEvent::KeyboardInput { event, .. }
++                    if event.state == ElementState::Pressed =>
++                {
++                    strip.captured_key = Some(event.physical_key);
++                }
++                _ => {}
++            }
++            let size = self.sugarloaf.window_size();
++            let point = (self.mouse.x as f32 / scale, self.mouse.y as f32 / scale);
++            if let Some(action) =
++                menu.input(event, point, (size.width / scale, size.height / scale))
++            {
++                strip.menu = None;
++                if let Err(err) = self.strip_action(action, clipboard) {
++                    tracing::error!("Window action failed: {err}");
++                }
++            }
++            self.mark_dirty();
++            return true;
++        }
++        let editing = strip.is_color_picker_open() || strip.is_tab_chooser_open();
++        match event {
++            WindowEvent::KeyboardInput {
++                event,
++                is_synthetic: false,
++                ..
++            } if !editing
++                && event.physical_key == KeyCode::KeyN
++                && self.modifiers.state()
++                    == ModifiersState::CONTROL
++                        | ModifiersState::SHIFT
++                        | ModifiersState::ALT
++                && event.state == ElementState::Pressed =>
++            {
++                strip.captured_key = Some(event.physical_key);
++                if !event.repeat {
++                    strip.cancel_drag();
++                    if let Err(err) = self.window_op(WindowOp::NextWaiting) {
++                        tracing::debug!("{err}");
++                    }
++                }
++                true
++            }
++            WindowEvent::CursorMoved { position, .. }
++                if editing || strip.drag_tab.is_some() =>
++            {
++                self.mouse.x = position.x;
++                self.mouse.y = position.y;
++                self.mouse.raw_y = position.y;
++                self.mouse.inside_window = true;
++                window.set_cursor_visible(true);
++                window.set_cursor(CursorIcon::Default);
++                if !editing {
++                    self.strip_drag(Some(position.x as f32 / scale));
++                }
++                true
++            }
++            WindowEvent::MouseInput {
++                state: ElementState::Pressed,
++                button,
++                ..
++            } if matches!(button, MouseButton::Left | MouseButton::Right) => {
++                let x = self.mouse.x as f32 / scale;
++                let y = self.mouse.y as f32 / scale;
++                let right = *button == MouseButton::Right;
++                let in_strip = y <= ISLAND_HEIGHT
++                    && self
++                        .renderer
++                        .navigation
++                        .chrome_band_reserved(self.context_manager.len());
++                let handled = if strip.is_tab_chooser_open() || (editing && !in_strip) {
++                    let prev = self.take_chrome_press();
++                    self.handle_strip_click(window, clipboard, right, prev);
++                    true
++                } else if in_strip {
++                    if editing {
++                        strip.close_color_picker(&mut self.context_manager);
++                        self.mark_dirty();
++                    }
++                    self.strip_press(x, y, right, clipboard)
++                } else if right {
++                    let grid = self.ctx().current_grid();
++                    let (px, py) = (self.mouse.x as f32, self.mouse.y as f32);
++                    let node = grid.find_context_at_position(px, py);
++                    match node.and_then(|n| grid.get(n)) {
++                        // PanCode's rail and header have right-click menus of their own.
++                        // Shift, a floating pane's header and the tab reach the window's.
++                        Some(item)
++                            if !self.modifiers.state().shift_key()
++                                && !item.val.is_board()
++                                && item.reports_mouse_at(
++                                    px - grid.scaled_margin.left,
++                                    py - grid.scaled_margin.top,
++                                ) =>
++                        {
++                            false
++                        }
++                        Some(item) => {
++                            let pane = item.val.route_id;
++                            self.surface_menu(grid.tab_id, Some(pane), (x, y));
++                            true
++                        }
++                        None => false,
++                    }
++                } else {
++                    false
++                };
++                if handled {
++                    self.take_chrome_press();
++                    if let Some(strip) = &mut self.renderer.island {
++                        strip.captured_button = Some(*button);
++                    }
++                    self.mark_dirty();
++                }
++                handled
++            }
++            WindowEvent::MouseWheel { .. } if editing => true,
++            _ => false,
++        }
++    }
++
++    fn strip_press(
++        &mut self,
++        x: f32,
++        y: f32,
++        right: bool,
++        clipboard: &mut Clipboard,
++    ) -> bool {
++        let (slots, geometry, _) = self.island_strip();
++        let hit = geometry.hit(self.ctx(), &slots, self.sugarloaf.scale_factor(), x, y);
++        if matches!(hit, StripHit::Hidden) {
++            let mut menu = Menu::new("Hidden tabs".into(), Some((x, ISLAND_HEIGHT)));
++            for grid in self.ctx().hidden_tabs() {
++                let title = grid
++                    .custom_title
++                    .as_ref()
++                    .or(grid.saved_title.as_ref())
++                    .unwrap_or(&grid.current().title.content);
++                let title = if title.is_empty() { "Command" } else { title };
++                menu.add(title, MenuAction::Show(grid.tab_id));
++            }
++            self.open_strip_menu(menu);
++            return true;
++        }
++        if !self.renderer.navigation.island_visible(self.ctx().len()) {
++            return false;
++        }
++        if right {
++            match hit {
++                StripHit::Tab(id) | StripHit::Close(id) | StripHit::Stack(id) => {
++                    self.surface_menu(id, None, (x, ISLAND_HEIGHT));
++                }
++                _ => {}
++            }
++            return true;
++        }
++        #[cfg(target_os = "macos")]
++        if self.modifiers.state().super_key() {
++            return false;
++        }
++        if self.modifiers.state().control_key() {
++            if let StripHit::Tab(id) | StripHit::Close(id) = hit {
++                if let Err(err) = self.strip_action(MenuAction::Edit(id), clipboard) {
++                    tracing::error!("{err}");
++                }
++                return true;
++            }
++        }
++        if self.is_close_press_tail(x) && !matches!(hit, StripHit::Close(_)) {
++            return true;
++        }
++        match hit {
++            StripHit::Tab(id) if self.ctx().len() > 1 => {
++                self.select_strip_id(id, clipboard);
++                #[cfg(target_os = "macos")]
++                if !self.allow_manual_dragging {
++                    return true;
++                }
++                // Focusing a member can unfold its stack and fold another one.
++                let (slots, geometry, _) = self.island_strip();
++                let index = self.ctx().current_index();
++                if let (Some((zone, place)), Some(strip)) =
++                    (geometry.zone(&slots, index), &mut self.renderer.island)
++                {
++                    let left = zone.left_margin + place as f32 * zone.tab_width;
++                    strip.start_strip_drag(place, x - left, x, index < geometry.pinned());
++                    strip.drag_tab = Some(id);
++                }
++            }
++            StripHit::Stack(id) => self.select_strip_id(id, clipboard),
++            StripHit::New => self.request_new_tab(clipboard),
++            StripHit::Close(id) => {
++                self.last_close_press = Some((std::time::Instant::now(), x));
++                self.request_strip_close(id);
++            }
++            _ => return false,
++        }
++        true
++    }
++
++    fn open_strip_menu(&mut self, menu: Menu) {
++        if let Some(strip) = &mut self.renderer.island {
++            strip.cancel_drag();
++            strip.dismiss_color_picker();
++            strip.close_tab_chooser();
++            strip.menu = Some(menu);
++            self.mark_dirty();
++        }
++    }
++
++    fn surface_menu(&mut self, tab: TabId, pane: Option<PaneId>, anchor: (f32, f32)) {
++        let tabs = self.ctx();
++        let Some(index) = tabs.visible_index(tab) else {
++            return;
++        };
++        let grid = &tabs.tabs()[index];
++        let separate = pane.is_some() && grid.len() > 1;
++        let source = pane.unwrap_or(grid.current().route_id);
++        let id = if separate { source } else { tab };
++        let title = if separate {
++            grid.contexts()
++                .values()
++                .find(|p| p.val.route_id == source)
++                .map(|p| p.val.title.content.clone())
++                .filter(|title| !title.is_empty())
++        } else {
++            None
++        };
++        let mut menu = Menu::new(
++            title.unwrap_or_else(|| tabs.displayed_title_for_tab(index)),
++            Some(anchor),
++        );
++        menu.add("Rename / Colour tab", MenuAction::Edit(tab));
++        let pinned = grid.style.pinned;
++        menu.add(
++            if pinned { "Unpin tab" } else { "Pin tab" },
++            MenuAction::Pin(tab, !pinned),
++        );
++        if grid.is_remote() {
++            for (label, action) in remote_actions(
++                tabs.tab_has_live_child(index),
++                tabs.remote_is_ended(index),
++            ) {
++                menu.add(label, MenuAction::Remote(tab, action));
++            }
++        } else {
++            if self.can_park_surface(id) {
++                menu.add("Hide", MenuAction::Hide(vec![id]));
++            }
++            self.placement_actions(&mut menu, index, source);
++        }
++        if separate || (!pinned && tabs.len() > 1) {
++            menu.add(
++                if separate { "Close pane" } else { "Close tab" },
++                MenuAction::Close(vec![id]),
++            );
++        }
++        if pane.is_none() {
++            if let Some((first, len)) =
++                tabs.strip_groups().into_iter().find(|&(first, len)| {
++                    (first..first + len).contains(&index) && len < tabs.len()
++                })
++            {
++                let group = tabs.tabs()[first..first + len]
++                    .iter()
++                    .map(|g| g.tab_id)
++                    .collect();
++                menu.add("Close group", MenuAction::Close(group));
++            }
++        }
++        self.open_strip_menu(menu);
++    }
++
++    fn placement_actions(&self, menu: &mut Menu, index: usize, pane: PaneId) {
++        let tabs = self.ctx();
++        let grid = &tabs.tabs()[index];
++        if grid.style.pinned && grid.len() == 1 {
++            return;
++        }
++        let Some((&node, source)) = grid
++            .contexts()
++            .iter()
++            .find(|(_, item)| item.val.route_id == pane)
++        else {
++            return;
++        };
++        if source.val.is_workspace_placeholder() {
++            return;
++        }
++        let floating = grid.floats.iter().any(|f| f.node == node);
++        let tile = |i: usize| {
++            let other = &tabs.tabs()[i];
++            let [x, y, w, h] = source.layout_rect;
++            other
++                .get_ordered_keys()
++                .into_iter()
++                .filter(|&key| !other.floats.iter().any(|f| f.node == key))
++                .filter_map(|key| {
++                    let item = other.get(key)?;
++                    let [l, t, width, height] = item.layout_rect;
++                    let distance =
++                        (l - x + (width - w) / 2.0).hypot(t - y + (height - h) / 2.0);
++                    (item.val.route_id != pane && !item.val.is_workspace_placeholder())
++                        .then_some((key != other.current, distance, item.val.route_id))
++                })
++                .min_by(|a, b| a.0.cmp(&b.0).then_with(|| a.1.total_cmp(&b.1)))
++                .map(|(_, _, id)| id)
++        };
++        // Keep the pane in its tab when possible. A singleton needs another
++        // local tab: prefer the one in view, then the closest neighbour.
++        let destination = if floating || grid.len() > grid.floats.len() + 1 {
++            Some(index)
++        } else {
++            (0..tabs.len())
++                .filter(|&i| i != index && !tabs.tabs()[i].is_remote())
++                .min_by_key(|&i| (i != tabs.current_index(), i.abs_diff(index)))
++        };
++        let mut add =
++            |label: &str, placement| menu.add(label, MenuAction::Move(pane, placement));
++        if !floating {
++            if let Some(i) = destination {
++                let rect = if source.val.tag.split('/').nth(1) == Some("dashboard") {
++                    FloatRect::DASHBOARD
++                } else {
++                    FloatRect {
++                        x: 250,
++                        y: 200,
++                        width: 500,
++                        height: 600,
++                    }
++                };
++                add(
++                    "Pop out",
++                    Placement::Float {
++                        tab: tabs.tabs()[i].tab_id,
++                        rect,
++                    },
++                );
++            }
++        }
++        if grid.len() > 1 {
++            add(
++                "Dock as tab",
++                Placement::Tile {
++                    near: None,
++                    down: false,
++                    share: 0.5,
++                },
++            );
++        }
++        if let Some(target) = destination.and_then(tile) {
++            for (label, down) in [("Dock right", false), ("Dock down", true)] {
++                add(
++                    label,
++                    Placement::Tile {
++                        near: Some(target),
++                        down,
++                        share: 0.5,
++                    },
++                );
++            }
++        }
++    }
++
++    fn strip_action(
++        &mut self,
++        action: MenuAction,
++        clipboard: &mut Clipboard,
++    ) -> Result<(), String> {
++        match action {
++            MenuAction::Edit(tab) => {
++                let index = self.ctx().visible_index(tab).ok_or("tab closed")?;
++                let title = self.ctx().displayed_title_for_tab(index);
++                if let Some(strip) = &mut self.renderer.island {
++                    strip.toggle_color_picker(index, &title, &mut self.context_manager);
++                }
++            }
++            MenuAction::Pin(tab, pinned) => {
++                let index = self.ctx().visible_index(tab).ok_or("tab closed")?;
++                let mut style = self.ctx().tab_style(index);
++                style.pinned = pinned;
++                self.window_op(WindowOp::Style(tab, style))?;
++            }
++            MenuAction::Show(tab) => {
++                self.window_op(WindowOp::Show(tab))?;
++                self.select_strip_id(tab, clipboard);
++            }
++            MenuAction::Move(pane, placement) => {
++                self.window_op(WindowOp::Place { pane, placement })?
++            }
++            MenuAction::Remote(tab, action) => {
++                let index = self.ctx().visible_index(tab).ok_or("tab closed")?;
++                self.context_manager.trigger_remote_action(
++                    index,
++                    action,
++                    &mut self.sugarloaf,
++                )?;
++            }
++            MenuAction::Close(ids) => self.request_close_set(ids),
++            MenuAction::End(ids) => self.finish_close(ids, false)?,
++            MenuAction::Hide(ids) => self.finish_close(ids, true)?,
++            MenuAction::Dismiss => {}
++        }
++        Ok(())
++    }
++
++    fn visible_pane(&self, id: PaneId) -> Option<(usize, &Context<EventProxy>)> {
++        self.ctx()
++            .tabs()
++            .iter()
++            .enumerate()
++            .find_map(|(index, grid)| {
++                grid.contexts()
++                    .values()
++                    .find(|p| p.val.route_id == id)
++                    .map(|p| (index, &p.val))
++            })
++    }
++
++    fn can_park_surface(&self, id: usize) -> bool {
++        let tabs = self.ctx();
++        if tabs.visible_index(id).is_some() {
++            return tabs.can_hide(id);
++        }
++        self.visible_pane(id).is_some_and(|(index, pane)| {
++            tabs.tabs()[index].len() > 1
++                && !pane.is_panos()
++                && !pane.is_workspace_placeholder()
++        })
++    }
++
++    pub(crate) fn request_strip_close(&mut self, id: usize) {
++        self.request_close_set(vec![id]);
++    }
++
++    pub(crate) fn request_strip_close_others(&mut self) {
++        let current = self.ctx().current_grid().tab_id;
++        let others = self
++            .ctx()
++            .tabs()
++            .iter()
++            .filter(|g| g.tab_id != current && !g.style.pinned)
++            .map(|g| g.tab_id)
++            .collect();
++        self.request_close_set(others);
++    }
++
++    fn request_close_set(&mut self, ids: Vec<usize>) {
++        let tabs = self.ctx();
++        if ids.is_empty() {
++            return;
++        }
++        let mut running = false;
++        let mut title = format!("{} tabs", ids.len());
++        for &id in &ids {
++            if let Some(at) = tabs.visible_index(id) {
++                if tabs.tabs()[at].style.pinned || tabs.len() <= ids.len() {
++                    return;
++                }
++                running |= tabs.close_choice(id) != CloseChoice::Immediate;
++                if ids.len() == 1 {
++                    title = tabs.displayed_title_for_tab(at);
++                }
++            } else {
++                let Some((index, pane)) = self.visible_pane(id) else {
++                    return;
++                };
++                let grid = &tabs.tabs()[index];
++                if grid.len() == 1 {
++                    return self.request_strip_close(grid.tab_id);
++                }
++                running |= pane.needs_close_decision(grid.style.status);
++                title = pane.title.content.clone();
++            }
++        }
++        if !running {
++            if let Err(err) = self.finish_close(ids, false) {
++                tracing::error!("{err}");
++            }
++            return;
++        }
++        let mut menu = Menu::new(format!("Still running: {title}"), None);
++        if ids.iter().all(|&id| self.can_park_surface(id)) {
++            menu.add("Hide", MenuAction::Hide(ids.clone()));
++        } else {
++            menu.add("Keep", MenuAction::Dismiss);
++        }
++        menu.add("End", MenuAction::End(ids));
++        self.open_strip_menu(menu);
++    }
++
++    fn finish_close(&mut self, ids: Vec<usize>, hide: bool) -> Result<(), String> {
++        if hide && !ids.iter().all(|&id| self.can_park_surface(id)) {
++            return Err("the selection can no longer be hidden".into());
++        }
++        let tabs = self.ctx();
++        if ids.iter().any(|&id| match tabs.visible_index(id) {
++            Some(at) => tabs.len() <= ids.len() || tabs.tab_style(at).pinned,
++            None => ids.len() != 1 || self.visible_pane(id).is_none(),
++        }) {
++            return Err("the tabs changed before confirmation".into());
++        }
++        for id in ids {
++            let op = if !hide {
++                WindowOp::Close(id)
++            } else if self.ctx().visible_index(id).is_some() {
++                WindowOp::Hide(id)
++            } else {
++                WindowOp::Place {
++                    pane: id,
++                    placement: Placement::Parked,
++                }
++            };
++            self.window_op(op)?;
++        }
++        self.refresh_titles();
++        Ok(())
++    }
++
++    fn select_strip_id(&mut self, id: TabId, clipboard: &mut Clipboard) {
++        if self.ctx().current_grid().tab_id != id {
++            self.stop_hint_mode_if_active();
++            self.cancel_search(clipboard);
++            self.clear_selection();
++            if let Err(err) = self.window_op(WindowOp::Focus(id)) {
++                tracing::error!("{err}");
++            }
++        }
++    }
++
++    pub(super) fn strip_drag(&mut self, x: Option<f32>) {
++        let (slots, geometry, _) = self.island_strip();
++        let index = self.ctx().current_index();
++        let tab = self.ctx().current_grid().tab_id;
++        let Some(strip) = &mut self.renderer.island else {
++            return;
++        };
++        let pinned = index < geometry.pinned();
++        if strip.drag_tab != Some(tab)
++            || strip.drag_pinned() != pinned
++            || self.context_manager.len() < 2
++        {
++            strip.cancel_drag();
++            return;
++        }
++        let Some((zone, place)) = geometry.zone(&slots, index) else {
++            strip.cancel_drag();
++            return;
++        };
++        strip.set_drag_place(place);
++        let Some(x) = x else {
++            strip.end_drag(&zone);
++            self.mark_dirty();
++            return;
++        };
++        if !strip.update_drag(x) {
++            return;
++        }
++        self.mark_dirty();
++        let Some(target) = self
++            .renderer
++            .island
++            .as_ref()
++            .and_then(|strip| strip.drag_center(&zone))
++            .and_then(|center| geometry.drop_index(&slots, index, center))
++        else {
++            return;
++        };
++        if let Err(err) = self.window_op(WindowOp::MoveTab { tab, index: target }) {
++            tracing::error!("{err}");
++            return;
++        }
++        let (slots, geometry, _) = self.island_strip();
++        let Some(index) = self.ctx().visible_index(tab) else {
++            return;
++        };
++        if let (Some((_, new)), Some(strip)) =
++            (geometry.zone(&slots, index), &mut self.renderer.island)
++        {
++            if pinned {
++                strip.set_drag_place(new);
++            } else {
++                strip.remap_tab_move(place, new, zone.tab_width);
++            }
++        }
++    }
++}

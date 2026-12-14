@@ -82,6 +82,11 @@ function themeColors(mode: ThemeBackground): Record<string, string> {
 		foreground: BRAND_GROUND[mode].ink,
 		cursor: hex("cyanFocal"),
 		"selection-background": hex("selectionSurface"),
+		// Tab titles (#67). Unset, the window falls back to its own #424040, 1.65:1 on the dark strip. On the tab fills
+		// the window composites over the ground, the reading ink measures 11.2:1 dark and 11.1:1 light for a background
+		// tab, and the strong ink 9.6:1 dark and 19.1:1 light for the selected one.
+		tabs: hex("neutralReading"),
+		"tabs-active": hex("neutralStrong"),
 		// Black stays the darkest slot on either ground; bright black is the subdued gray. White is the reading ink and
 		// bright white the stronger one; on a light ground the strongest ink is black's, so bright white takes the next.
 		black: hex(mode === "dark" ? "surface" : "neutralStrong"),

@@ -14,6 +14,7 @@ import { isAbsolute, normalize, resolve } from "node:path";
 import { expandHome } from "../core/expand-home.js";
 import { GLYPH } from "../core/glyphs.js";
 import { type ThreadConfig, threadConfigIssue } from "../core/thread-config.js";
+import type { TurnSurfaceState } from "../core/views/surface-state.js";
 import type { SessionMeta } from "../domains/session/contract.js";
 import { editMemberGoal, sessionActivityAt } from "../domains/session/index.js";
 import type { ThreadEdit } from "../domains/session/thread-contract.js";
@@ -56,7 +57,7 @@ interface ThreadHeaderDeps {
 	/** True while no modal, prompt or menu owns the screen. */
 	canInteract(): boolean;
 	/** This process's own turn: a wait on the operator reads as needs you, a turn in flight as working. */
-	turnState(): "waiting" | "live" | "idle";
+	turnState(): TurnSurfaceState;
 	notify(text: string): void;
 	requestRender(): void;
 	subscribe(listener: (rescan?: boolean) => void): () => void;

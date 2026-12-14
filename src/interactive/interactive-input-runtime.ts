@@ -184,6 +184,9 @@ export interface InteractiveInputRuntimeDeps {
 		armCancel?(on: boolean): void;
 		isInlineSteerOpen?(): boolean;
 		markFailuresRead?(): void;
+		offersTab?(): boolean;
+		openTab?(): void;
+		windowTabKey?(data: string): boolean;
 	};
 	/** Enter in the workers view; false falls through to the detail toggle. */
 	steerSelectedDispatch: () => void;
@@ -359,6 +362,18 @@ function buildOverlayKeyDeps(
 					},
 				}
 			: {}),
+		...(deps.dispatchBoard.offersTab
+			? {
+					openSelectedDispatchTab: () => {
+						if (deps.dispatchBoard.offersTab?.() === true) deps.dispatchBoard.openTab?.();
+					},
+				}
+			: {}),
+		dispatchWindowTabKey: (data) => {
+			const took = deps.dispatchBoard.windowTabKey?.(data) === true;
+			if (took) deps.requestRender();
+			return took;
+		},
 		steerSelectedDispatch: deps.steerSelectedDispatch,
 		cancelSelectedDispatch: deps.cancelSelectedDispatch,
 		...(deps.dispatchBoard.isInlineSteerOpen

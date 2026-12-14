@@ -1,0 +1,1618 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: akougkas <akougkas@users.noreply.github.com>
+Date: Mon, 14 Dec 2026 07:20:38 -0600
+Subject: [PATCH] panterm: own tiled and floating pane geometry, drawing and
+ input
+
+
+diff --git a/frontends/rioterm/src/layout/panterm.rs b/frontends/rioterm/src/layout/panterm.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..f08c62c59b7b02ac872f4f9176ff083a8f1006b3
+--- /dev/null
++++ b/frontends/rioterm/src/layout/panterm.rs
+@@ -0,0 +1,325 @@
++use super::*;
++use crate::context::panterm::{FloatRect, FloatingPane};
++
++impl<T: EventListener> ContextGridItem<T> {
++    pub fn is_float(&self) -> bool {
++        self.float_header > 0.0
++    }
++
++    /// The wire and hit testing use the frame; cells, IME and the PTY use its interior.
++    pub fn content_rect(&self) -> [f32; 4] {
++        let [x, y, w, h] = self.layout_rect;
++        if !self.is_float() {
++            return self.layout_rect;
++        }
++        let top = self.float_header.min(h);
++        [
++            x + 1.0,
++            y + top,
++            (w - 2.0).max(0.0),
++            (h - top - 1.0).max(0.0),
++        ]
++    }
++
++    /// Whether the program in this pane asked for the mouse at a point of the tab's content box.
++    pub fn reports_mouse_at(&self, x: f32, y: f32) -> bool {
++        use rio_backend::crosswords::Mode;
++        let [left, top, width, height] = self.content_rect();
++        let mode = self.val.terminal.lock().mode();
++        (left..left + width).contains(&x)
++            && (top..top + height).contains(&y)
++            && mode.intersects(Mode::MOUSE_MODE)
++            && !mode.contains(Mode::VI)
++    }
++
++    pub(super) fn apply_size(&mut self) {
++        let [_, _, width, height] = self.content_rect();
++        let dim = &mut self.val.dimension;
++        let resized = dim.width != width || dim.height != height;
++        dim.margin = Margin::all(0.0);
++        dim.update_width(width);
++        dim.update_height(height);
++        let mut terminal = self.val.terminal.lock();
++        if resized {
++            terminal.end_sync_update();
++        }
++        terminal.resize::<ContextDimension>(*dim);
++        drop(terminal);
++        self.val
++            .messenger
++            .send_resize(crate::renderer::utils::terminal_dimensions(dim));
++        self.val.renderable_content.pending_update.set_dirty();
++    }
++}
++
++impl<T: EventListener> ContextGrid<T> {
++    pub(crate) fn destroy_pane(&mut self, node: NodeId, sugarloaf: &mut Sugarloaf) -> bool {
++        if self.inner.len() <= 1 {
++            tracing::warn!("Cannot remove the last remaining context");
++            return false;
++        }
++        match self.extract_pane(node, sugarloaf) {
++            Ok(pane) => {
++                sugarloaf
++                    .font_library()
++                    .remove_glyph_registry(pane.route_id);
++                sugarloaf.remove_route_images(pane.route_id);
++                true
++            }
++            Err(err) => {
++                tracing::error!("Cannot remove pane: {err}");
++                false
++            }
++        }
++    }
++
++    /// Never drop a live Context on transfer. A singleton source may be empty
++    /// only until the caller removes its grid.
++    pub fn extract_pane(
++        &mut self,
++        node: NodeId,
++        sugarloaf: &mut Sugarloaf,
++    ) -> Result<Context<T>, String> {
++        let floating = self.inner.get(&node).ok_or("no pane")?.is_float();
++        let next = if self.current != node {
++            Some(self.current)
++        } else if floating {
++            self.focus_history
++                .iter()
++                .rev()
++                .copied()
++                .find(|&n| n != node)
++                .or(self.root)
++        } else {
++            let keys = self.get_ordered_keys();
++            let mut tiles = keys.iter().copied().filter(|n| !self.inner[n].is_float());
++            let previous = tiles.by_ref().take_while(|&n| n != node).last();
++            tiles
++                .next()
++                .or(previous)
++                .or_else(|| self.floats.first().map(|f| f.node))
++        };
++
++        self.tree.remove(node).map_err(|e| e.to_string())?;
++        let item = self.inner.remove(&node).expect("validated pane");
++        self.focus_history.retain(|&n| n != node);
++        if floating {
++            self.floats.retain(|f| f.node != node);
++        } else {
++            self.collapse_single_child_containers();
++            if !self.inner.is_empty() && self.inner.len() == self.floats.len() {
++                let promoted = self.floats.remove(0).node;
++                self.inner.get_mut(&promoted).unwrap().float_header = 0.0;
++                self.tree
++                    .set_style(promoted, self.create_panel_style())
++                    .expect("live float");
++                self.tree
++                    .add_child(self.root_node, promoted)
++                    .expect("live root");
++            }
++            if self.root == Some(node) {
++                self.root = self
++                    .get_ordered_keys()
++                    .into_iter()
++                    .find(|n| !self.inner[n].is_float());
++            }
++            if self.inner.len() == self.floats.len() + 1 {
++                self.reset_panel_styles_to_flexible();
++            }
++            if self.root.is_some() {
++                self.apply_taffy_layout(sugarloaf);
++            }
++        }
++        if let Some(next) = next {
++            if self.current == node {
++                self.focus_pane(next);
++            }
++            self.current_mut()
++                .renderable_content
++                .pending_update
++                .set_dirty();
++        }
++        sugarloaf.clear_image_overlays_for(item.val.rich_text_id);
++        Ok(item.val)
++    }
++
++    /// A failed insertion returns ownership to the caller. None means restore
++    /// before a drawable exists; preserve current in that case.
++    pub fn attach_tile(
++        &mut self,
++        near: NodeId,
++        down: bool,
++        share: f32,
++        mut pane: Context<T>,
++        sugarloaf: Option<&mut Sugarloaf>,
++    ) -> Result<NodeId, (String, Context<T>)> {
++        let node = match self.split_leaf(near, down, share) {
++            Ok(node) => node,
++            Err(err) => return Err((err.to_string(), pane)),
++        };
++        pane.tab_id = self.tab_id;
++        self.inner.insert(node, ContextGridItem::new(pane));
++        if let Some(sugarloaf) = sugarloaf {
++            self.remember_focus();
++            self.current = node;
++            self.apply_taffy_layout(sugarloaf);
++        } else {
++            self.calculate_positions();
++        }
++        Ok(node)
++    }
++
++    pub fn attach_float(
++        &mut self,
++        mut pane: Context<T>,
++        rect: FloatRect,
++        sugarloaf: Option<&mut Sugarloaf>,
++    ) -> Result<NodeId, (String, Context<T>)> {
++        if !rect.valid() || self.root.is_none() {
++            return Err((
++                "a float needs a valid rectangle and a tiled pane".into(),
++                pane,
++            ));
++        }
++        // Reserve a collision-free NodeId, but never link this leaf into the root.
++        let node = match self.tree.new_leaf(Style::default()) {
++            Ok(node) => node,
++            Err(err) => return Err((err.to_string(), pane)),
++        };
++        pane.tab_id = self.tab_id;
++        self.inner.insert(node, ContextGridItem::new(pane));
++        self.floats.push(FloatingPane { node, rect });
++        self.layout_floats();
++        if sugarloaf.is_some() {
++            // The model can restore the prior selection for a background launch.
++            // Only record this node when the model actually focuses it.
++            self.remember_focus();
++            self.current = node;
++            self.inner.get_mut(&node).unwrap().apply_size();
++        }
++        Ok(node)
++    }
++
++    pub fn set_float_rect(
++        &mut self,
++        node: NodeId,
++        rect: FloatRect,
++        _sugarloaf: &mut Sugarloaf,
++    ) -> Result<(), String> {
++        if !rect.valid() {
++            return Err("invalid floating rectangle".into());
++        }
++        let float = self
++            .floats
++            .iter_mut()
++            .find(|f| f.node == node)
++            .ok_or("not a float")?;
++        float.rect = rect;
++        let old = self.inner[&node].layout_rect;
++        self.layout_floats();
++        let item = self.inner.get_mut(&node).unwrap();
++        if old[2..] != item.layout_rect[2..] {
++            item.apply_size();
++        } else if old != item.layout_rect {
++            item.val.renderable_content.pending_update.set_dirty();
++        }
++        Ok(())
++    }
++
++    pub fn content_size(&self) -> [f32; 2] {
++        let m = self.scaled_margin;
++        [
++            (self.width - m.left - m.right).floor().max(0.0),
++            (self.height - m.top - m.bottom).floor().max(0.0),
++        ]
++    }
++
++    pub fn float_min_size(&self, node: NodeId) -> [f32; 2] {
++        let cell = self.inner[&node].val.dimension.cell;
++        let [w, h] = self.content_size();
++        [
++            (20.0 * cell.cell_width.max(1) as f32 + 2.0).min(w),
++            (5.0 * cell.cell_height.max(1) as f32 + self.header_height() + 1.0).min(h),
++        ]
++    }
++
++    fn header_height(&self) -> f32 {
++        (18.0 * self.scale).round().max(1.0)
++    }
++
++    pub(super) fn layout_floats(&mut self) {
++        let [w, h] = self.content_size();
++        let header = self.header_height();
++        for &FloatingPane { node, rect } in &self.floats {
++            let [min_w, min_h] = self.float_min_size(node);
++            let px = |v: u16, span: f32| (v as f32 * span / 1000.0).round();
++            let width = px(rect.width, w).max(min_w);
++            let height = px(rect.height, h).max(min_h);
++            let item = self.inner.get_mut(&node).unwrap();
++            item.float_header = header;
++            item.layout_rect = [
++                px(rect.x, w).min(w - width),
++                px(rect.y, h).min(h - height),
++                width,
++                height,
++            ];
++        }
++    }
++
++    pub fn float_at(&self, x: f32, y: f32) -> Option<NodeId> {
++        let x = x - self.scaled_margin.left.round();
++        let y = y - self.scaled_margin.top.round();
++        self.floats.iter().rev().find_map(|f| {
++            let [l, t, w, h] = self.inner[&f.node].layout_rect;
++            (x >= l && x < l + w && y >= t && y < t + h).then_some(f.node)
++        })
++    }
++
++    /// The pane that names the tab: the tiled one used last. A float never does.
++    pub fn title_node(&self) -> NodeId {
++        std::iter::once(&self.current)
++            .chain(self.focus_history.iter().rev())
++            .copied()
++            .find(|node| self.inner.get(node).is_some_and(|item| !item.is_float()))
++            .or(self.root)
++            .unwrap_or(self.current)
++    }
++
++    fn remember_focus(&mut self) {
++        if self.focus_history.last() != Some(&self.current)
++            && self.inner.contains_key(&self.current)
++        {
++            self.focus_history.retain(|&n| n != self.current);
++            self.focus_history.push(self.current);
++        }
++    }
++
++    pub fn focus_pane(&mut self, node: NodeId) {
++        if !self.inner.contains_key(&node) {
++            return;
++        }
++        if self.current != node {
++            self.remember_focus();
++            self.current = node;
++        }
++        self.raise_float(node);
++    }
++
++    pub fn raise_float(&mut self, node: NodeId) {
++        if node == self.current {
++            self.remember_focus();
++        }
++        if let Some(at) = self.floats.iter().position(|f| f.node == node) {
++            let pane = self.floats.remove(at);
++            self.floats.push(pane);
++        }
++    }
++
++    /// Paint order; hit-testing traverses this in reverse.
++    pub fn drawable_panes(&self) -> Vec<NodeId> {
++        let mut nodes = self.get_ordered_keys();
++        nodes.retain(|node| !self.inner[node].is_float());
++        nodes.extend(self.floats.iter().map(|f| f.node));
++        nodes
++    }
++}
+diff --git a/frontends/rioterm/src/layout/panterm_share.rs b/frontends/rioterm/src/layout/panterm_share.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..02be8b9e4f86d9c06cb4bb6f170aff3444395ecf
+--- /dev/null
++++ b/frontends/rioterm/src/layout/panterm_share.rs
+@@ -0,0 +1,150 @@
++//! PanTerm control: split share adjustments and workspace split-tree snapshots.
++
++use super::ContextGrid;
++use crate::context::Context;
++use crate::panterm_workspace::{SavedNode, SavedPaneTarget, SavedSplitDirection};
++use rio_backend::event::EventListener;
++use rio_backend::sugarloaf::Sugarloaf;
++use taffy::{
++    geometry, style_helpers::length, Display, FlexDirection, NodeId, Style, TaffyError,
++};
++
++impl<T: EventListener> ContextGrid<T> {
++    // Each split wraps exactly two children, even when a child is itself a split.
++    pub(super) fn set_split_weights(
++        &mut self,
++        node: NodeId,
++        other: NodeId,
++        share: f32,
++    ) -> Result<(), TaffyError> {
++        self.set_panel_size(node, Some(share), None)?;
++        self.set_panel_size(other, Some(1.0 - share), None)
++    }
++
++    pub fn set_share(
++        &mut self,
++        node: NodeId,
++        share: f32,
++        sugarloaf: &mut Sugarloaf,
++    ) -> Result<(), String> {
++        let parent = self
++            .tree
++            .parent(node)
++            .filter(|&parent| parent != self.root_node)
++            .ok_or("the pane is not split")?;
++        let siblings = self.tree.children(parent).map_err(|err| err.to_string())?;
++        let [a, b] = siblings.as_slice() else {
++            return Err("the pane is not split".into());
++        };
++        self.set_split_weights(node, if *a == node { *b } else { *a }, share)
++            .map_err(|err| err.to_string())?;
++        self.apply_taffy_layout(sugarloaf);
++        Ok(())
++    }
++
++    /// Capture this tab's binary split layout and each leaf pane's workspace target.
++    pub fn capture_layout(
++        &self,
++        leaf: &mut impl FnMut(&Context<T>) -> SavedPaneTarget,
++    ) -> Option<SavedNode> {
++        let children = self.tree.children(self.root_node).ok()?;
++        let &top = children.first()?;
++        self.capture_subtree(top, leaf)
++    }
++
++    fn capture_subtree(
++        &self,
++        node: NodeId,
++        leaf: &mut impl FnMut(&Context<T>) -> SavedPaneTarget,
++    ) -> Option<SavedNode> {
++        if let Some(item) = self.inner.get(&node) {
++            return Some(SavedNode::Pane {
++                target: leaf(item.context()),
++            });
++        }
++        let children = self.tree.children(node).ok()?;
++        if children.len() == 1 {
++            return self.capture_subtree(children[0], leaf);
++        }
++        let [first_id, second_id] = children.as_slice() else {
++            return None;
++        };
++        let style = self.tree.style(node).ok()?;
++        let direction = match style.flex_direction {
++            FlexDirection::Column | FlexDirection::ColumnReverse => {
++                SavedSplitDirection::Down
++            }
++            _ => SavedSplitDirection::Right,
++        };
++        let w1 = self
++            .tree
++            .style(*first_id)
++            .map(|s| s.flex_grow.max(0.0))
++            .unwrap_or(1.0);
++        let w2 = self
++            .tree
++            .style(*second_id)
++            .map(|s| s.flex_grow.max(0.0))
++            .unwrap_or(1.0);
++        let total = w1 + w2;
++        let ratio = if total > 0.0 { w2 / total } else { 0.5 };
++        let ratio_milli = (ratio * 1000.0).round().clamp(100.0, 900.0) as u16;
++        let first = self.capture_subtree(*first_id, leaf)?;
++        let second = self.capture_subtree(*second_id, leaf)?;
++        Some(SavedNode::Split {
++            direction,
++            ratio_milli,
++            first: Box::new(first),
++            second: Box::new(second),
++        })
++    }
++
++    pub(super) fn split_leaf(
++        &mut self,
++        current_node: NodeId,
++        down: bool,
++        share: f32,
++    ) -> Result<NodeId, TaffyError> {
++        if !self.inner.contains_key(&current_node) {
++            return Err(TaffyError::InvalidInputNode(current_node));
++        }
++        let parent_node = self
++            .tree
++            .parent(current_node)
++            .ok_or(TaffyError::InvalidInputNode(current_node))?;
++        let current_style = self.tree.style(current_node)?.clone();
++        let scale = self.scale;
++        let container_style = Style {
++            display: Display::Flex,
++            flex_direction: if down {
++                FlexDirection::Column
++            } else {
++                FlexDirection::Row
++            },
++            flex_basis: current_style.flex_basis,
++            flex_grow: current_style.flex_grow,
++            flex_shrink: current_style.flex_shrink,
++            gap: geometry::Size {
++                width: length(self.panel_config.column_gap * scale),
++                height: length(self.panel_config.row_gap * scale),
++            },
++            ..Default::default()
++        };
++        let container_node = self.tree.new_leaf(container_style)?;
++        let new_node = self.tree.new_leaf(self.create_panel_style())?;
++        self.set_split_weights(new_node, current_node, share)?;
++
++        let children = self.tree.children(parent_node)?;
++        let current_index = children.iter().position(|&n| n == current_node);
++        self.tree.remove_child(parent_node, current_node)?;
++        self.tree.add_child(container_node, current_node)?;
++        self.tree.add_child(container_node, new_node)?;
++        if let Some(idx) = current_index {
++            self.tree
++                .insert_child_at_index(parent_node, idx, container_node)?;
++        } else {
++            self.tree.add_child(parent_node, container_node)?;
++        }
++        Ok(new_node)
++    }
++}
+diff --git a/frontends/rioterm/src/renderer/panterm.rs b/frontends/rioterm/src/renderer/panterm.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..7d7778943dc14001520f625168c2022c8f2c165c
+--- /dev/null
++++ b/frontends/rioterm/src/renderer/panterm.rs
+@@ -0,0 +1,138 @@
++use super::*;
++use crate::layout::{ContextGrid, ContextGridItem};
++use rio_backend::sugarloaf::grid::GridBackdrop;
++
++pub(crate) fn backdrop(
++    item: &ContextGridItem<EventProxy>,
++    margin: rio_backend::config::layout::Margin,
++    background: ColorArray,
++) -> Option<GridBackdrop> {
++    if !item.is_float() {
++        return None;
++    }
++    let [x, y, w, h] = item.content_rect();
++    let color = match &item.val.renderable_content.background {
++        Some(crate::context::renderable::BackgroundState::Set(c)) => {
++            [c.r as f32, c.g as f32, c.b as f32, 1.0]
++        }
++        _ => [background[0], background[1], background[2], 1.0],
++    };
++    Some(GridBackdrop {
++        bounds: [
++            (x + margin.left).round() as u32,
++            (y + margin.top).round() as u32,
++            w as u32,
++            h as u32,
++        ],
++        color,
++    })
++}
++
++// Panel decorations run in the later UI pass. Intersect each with its
++// exposed rectangles so they cannot leak through a higher surface.
++pub(crate) fn exposed(
++    grid: &ContextGrid<EventProxy>,
++    panel: Option<(usize, [f32; 4])>,
++    sugarloaf: &mut Sugarloaf,
++    mut draw: impl FnMut(&mut Sugarloaf),
++) {
++    if grid.floats.is_empty() {
++        draw(sugarloaf);
++        return;
++    }
++    let margin = grid.scaled_margin;
++    let [width, height] = grid.content_size();
++    let [x, y, w, h] = panel.map_or([0.0, 0.0, width, height], |(_, rect)| rect);
++    let mut visible: smallvec::SmallVec<[[f32; 4]; 4]> =
++        smallvec::smallvec![[x, y, x + w, y + h]];
++    for float in grid.floats.iter().rev() {
++        let item = &grid.contexts()[&float.node];
++        if panel.is_some_and(|(id, _)| id == item.val.rich_text_id) {
++            break;
++        }
++        let [x, y, w, h] = item.layout_rect;
++        for i in (0..visible.len()).rev() {
++            let [l, t, r, b] = visible[i];
++            let (x0, y0, x1, y1) = (l.max(x), t.max(y), r.min(x + w), b.min(y + h));
++            if x0 < x1 && y0 < y1 {
++                visible.swap_remove(i);
++                visible.extend(
++                    [
++                        [l, t, r, y0],
++                        [l, y1, r, b],
++                        [l, y0, x0, y1],
++                        [x1, y0, r, y1],
++                    ]
++                    .into_iter()
++                    .filter(|[l, t, r, b]| l < r && t < b),
++                );
++            }
++        }
++    }
++    for [l, t, r, b] in visible {
++        if l < r && t < b {
++            sugarloaf.with_clip(
++                [
++                    l + margin.left.round(),
++                    t + margin.top.round(),
++                    r - l,
++                    b - t,
++                ],
++                &mut draw,
++            );
++        }
++    }
++}
++
++pub(super) fn frames(
++    grid: &ContextGrid<EventProxy>,
++    sugarloaf: &mut Sugarloaf,
++    colors: &Colors,
++) {
++    let s = sugarloaf.scale_factor();
++    let margin = grid.scaled_margin;
++    for float in &grid.floats {
++        let item = &grid.contexts()[&float.node];
++        let [left, top, w, h] = item.layout_rect;
++        if w < 2.0 || h < 1.0 {
++            continue;
++        }
++        let x = left + margin.left.round();
++        let y = top + margin.top.round();
++        let header = item.content_rect()[1] - top;
++        let mut edge = if grid.current == float.node {
++            colors.split_active
++        } else {
++            colors.split
++        };
++        edge[3] = 1.0;
++        let mut fill = colors.background.0;
++        for (channel, ink) in fill.iter_mut().zip(colors.foreground) {
++            *channel = 0.9 * *channel + 0.1 * ink;
++        }
++        fill[3] = 1.0;
++        exposed(
++            grid,
++            Some((item.val.rich_text_id, item.layout_rect)),
++            sugarloaf,
++            |sl| {
++                let mut rect = |x: f32, y: f32, w: f32, h: f32, c| {
++                    sl.rect(None, x / s, y / s, w / s, h / s, c, 0.0, 1);
++                };
++                rect(x, y, w, header, fill);
++                rect(x, y, w, 1.0, edge);
++                rect(x, y, 1.0, h, edge);
++                rect(x + w - 1.0, y, 1.0, h, edge);
++                rect(x, y + h - 1.0, w, 1.0, edge);
++                let grip = (30.0 * s).min(w * 0.4);
++                rect(
++                    x + (w - grip) * 0.5,
++                    y + header * 0.5,
++                    grip,
++                    (2.0 * s).min(header * 0.5),
++                    colors.foreground,
++                );
++            },
++        );
++    }
++}
+diff --git a/frontends/rioterm/src/screen/panterm/chrome.rs b/frontends/rioterm/src/screen/panterm/chrome.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..e0e36dea3124974f5489b9c2e4064a5ba34547d0
+--- /dev/null
++++ b/frontends/rioterm/src/screen/panterm/chrome.rs
+@@ -0,0 +1,316 @@
++use super::*;
++use crate::context::StripSlot;
++use crate::crosswords::Mode;
++use crate::renderer::island::{self, StripGeometry, ISLAND_HEIGHT};
++use crate::screen::ChromePress;
++use rio_window::event::{ElementState, KeyEvent};
++use rio_window::keyboard::{Key, NamedKey};
++
++impl Screen<'_> {
++    pub(in crate::screen) fn recovery_key(
++        &mut self,
++        key: &KeyEvent,
++        mode: Mode,
++        clipboard: &mut Clipboard,
++    ) -> bool {
++        if key.state != ElementState::Pressed
++            || !self.modifiers.state().is_empty()
++            || self.search_active()
++            || self.hint_state.is_active()
++            || mode.contains(Mode::VI)
++            || !self.recovery_active()
++        {
++            return false;
++        }
++        match key.logical_key {
++            Key::Named(NamedKey::Enter) => {
++                if !key.repeat {
++                    self.resume_saved_tab();
++                }
++            }
++            Key::Named(NamedKey::ArrowUp | NamedKey::ArrowDown) => {
++                let down = key.logical_key == Key::Named(NamedKey::ArrowDown);
++                let view = self.recovery_view().unwrap_or(island::rail::View::Home);
++                if let Some(index) = island::rail::adjacent(self.ctx(), view, down) {
++                    self.focus_strip_tab(index, clipboard);
++                }
++            }
++            Key::Named(NamedKey::ArrowLeft | NamedKey::ArrowRight) => {
++                let Some(view) = self.recovery_view() else {
++                    return false;
++                };
++                let right = key.logical_key == Key::Named(NamedKey::ArrowRight);
++                self.show_recovery_view(view.step(right));
++            }
++            _ => return false,
++        }
++        true
++    }
++
++    pub(super) fn recovery_active(&self) -> bool {
++        let current = self.ctx().current();
++        current.workspace.offer().is_some() || current.is_remote_activatable()
++    }
++
++    fn recovery_view(&self) -> Option<island::rail::View> {
++        let size = self.sugarloaf.window_size();
++        let scale = self.sugarloaf.scale_factor();
++        if island::rail::width(self.ctx(), size.width / scale, size.height / scale) == 0.0
++        {
++            return None;
++        }
++        self.renderer.island.as_ref().map(|i| i.recovery_view)
++    }
++
++    fn show_recovery_view(&mut self, view: island::rail::View) {
++        if let Some(island) = &mut self.renderer.island {
++            island.recovery_view = view;
++            self.mark_dirty();
++        }
++    }
++
++    fn resume_saved_tab(&mut self) {
++        if let Err(err) = self.context_manager.resume_tab(&mut self.sugarloaf) {
++            tracing::error!("{err}");
++            let pane = self.context_manager.current_mut();
++            if let Some(target) = pane.workspace.offer() {
++                pane.workspace =
++                    crate::panterm_workspace::Binding::Failed(target.clone());
++            }
++            self.context_manager.current_grid_mut().style.status =
++                crate::panterm_tab::TabStatus::Failed;
++        }
++        self.mark_dirty();
++    }
++
++    /// The slots the strip shows, where its zones are, and the current
++    /// tab's slot. A pinned tab has a place in the pinned zone and no slot.
++    pub(super) fn island_strip(&self) -> (Vec<StripSlot>, StripGeometry, Option<usize>) {
++        let max_tab_width = self
++            .renderer
++            .island
++            .as_ref()
++            .map(|island| island.max_tab_width)
++            .unwrap_or_else(rio_backend::config::navigation::default_max_tab_width);
++        let (slots, geometry) = island::strip(
++            self.sugarloaf.window_size().width,
++            self.sugarloaf.scale_factor(),
++            max_tab_width,
++            &self.context_manager,
++        );
++        let current = StripSlot::of(&slots, self.context_manager.current_index());
++        (slots, geometry, current)
++    }
++
++    pub fn update_strip_hover(&mut self, mouse_x: f64, mouse_y: f64) -> bool {
++        let num_tabs = self.context_manager.len();
++        let scale_factor = self.sugarloaf.scale_factor();
++
++        let hovering = num_tabs > 1
++            && self.renderer.navigation.island_visible(num_tabs)
++            && mouse_y <= (ISLAND_HEIGHT * scale_factor) as f64
++            && {
++                let (_, geometry, current) = self.island_strip();
++                let x = mouse_x as f32 / scale_factor;
++                current.is_some_and(|slot| {
++                    island::close_button_hit(&geometry.slots, slot, x)
++                })
++            };
++
++        self.apply_close_hover(hovering)
++    }
++
++    fn focus_strip_tab(&mut self, index: usize, clipboard: &mut Clipboard) {
++        if self.ctx().current_index() != index {
++            self.stop_hint_mode_if_active();
++            self.cancel_search(clipboard);
++            self.clear_selection();
++            let tab = self.ctx().tabs()[index].tab_id;
++            if let Err(err) =
++                self.window_op(crate::context::panterm::WindowOp::Focus(tab))
++            {
++                tracing::error!("{err}");
++            }
++        }
++    }
++
++    pub fn handle_strip_click(
++        &mut self,
++        window: &rio_window::window::Window,
++        clipboard: &mut Clipboard,
++        is_right_click: bool,
++        chrome_press: Option<ChromePress>,
++    ) -> bool {
++        // Only handle if navigation is enabled
++        if !self.renderer.navigation.is_enabled() {
++            return false;
++        }
++
++        let mouse_x = self.mouse.x;
++        let mouse_y = self.mouse.y;
++
++        let scale_factor = self.sugarloaf.scale_factor();
++        let island_height_px = (ISLAND_HEIGHT * scale_factor) as f64;
++
++        let window_width = self.sugarloaf.window_size().width;
++        let num_tabs = self.context_manager.len();
++        let island_visible = self.renderer.navigation.island_visible(num_tabs);
++
++        if self
++            .renderer
++            .island
++            .as_ref()
++            .is_some_and(|i| i.is_tab_chooser_open())
++        {
++            let width = window_width / scale_factor;
++            let height = self.sugarloaf.window_size().height / scale_factor;
++            let x = mouse_x as f32 / scale_factor;
++            let y = mouse_y as f32 / scale_factor;
++            let click = if is_right_click {
++                if let Some(ref mut island) = self.renderer.island {
++                    island.close_tab_chooser();
++                }
++                island::TabChooserClick::Dismissed
++            } else if let Some(ref mut island) = self.renderer.island {
++                island.handle_tab_chooser_click(x, y, width, height)
++            } else {
++                island::TabChooserClick::Ignored
++            };
++            if let island::TabChooserClick::Selected(dest) = click {
++                match dest {
++                    Some(host_id) => self.create_remote_tab(&host_id, clipboard),
++                    None => self.create_tab(clipboard),
++                }
++            }
++            self.mark_dirty();
++            return true;
++        }
++
++        let picking = self
++            .renderer
++            .island
++            .as_ref()
++            .is_some_and(|i| i.is_color_picker_open());
++        if !picking && !is_right_click && self.recovery_active() {
++            let width = window_width / scale_factor;
++            let height = self.sugarloaf.window_size().height / scale_factor;
++            let x = mouse_x as f32 / scale_factor;
++            let y = mouse_y as f32 / scale_factor;
++            let left = island::rail::width(self.ctx(), width, height);
++            if (0.0..left).contains(&x) && y > ISLAND_HEIGHT {
++                if let Some(choice) = island::rail::View::at(x, y) {
++                    self.show_recovery_view(choice);
++                } else if let Some(view) = self.recovery_view() {
++                    if let Some(index) = island::rail::hit(self.ctx(), view, height, y) {
++                        self.focus_strip_tab(index, clipboard);
++                    }
++                }
++                return true;
++            }
++            if island::resume_hit(left, width, height, x, y) {
++                self.resume_saved_tab();
++                return true;
++            }
++            if self.ctx().current().is_remote_activatable() {
++                if let Some(action) =
++                    island::remote_card_action_hit(left, width, height, x, y)
++                {
++                    let idx = self.context_manager.current_index();
++                    if let Err(err) = self.context_manager.trigger_remote_action(
++                        idx,
++                        action,
++                        &mut self.sugarloaf,
++                    ) {
++                        tracing::error!("{err}");
++                    }
++                    self.mark_dirty();
++                    return true;
++                }
++            }
++        }
++
++        let picker_outcome = if let Some(ref mut island) = self.renderer.island {
++            if island.is_color_picker_open() {
++                island.handle_strip_picker_click(
++                    mouse_x as f32,
++                    mouse_y as f32,
++                    scale_factor,
++                    window_width,
++                    num_tabs,
++                    &mut self.context_manager,
++                )
++            } else {
++                island::ColorPickerOutcome::Ignored
++            }
++        } else {
++            island::ColorPickerOutcome::Ignored
++        };
++        match picker_outcome {
++            island::ColorPickerOutcome::Consumed => {
++                self.mark_dirty();
++                return true;
++            }
++            island::ColorPickerOutcome::RemoteAction(tab, action) => {
++                if let Err(err) = self.context_manager.trigger_remote_action(
++                    tab,
++                    action,
++                    &mut self.sugarloaf,
++                ) {
++                    tracing::error!("{err}");
++                }
++                self.mark_dirty();
++                return true;
++            }
++            island::ColorPickerOutcome::Ignored => {}
++        }
++
++        // Check if click is within island height
++        if mouse_y > island_height_px {
++            // Close picker if clicking outside
++            if let Some(ref mut island) = self.renderer.island {
++                if island.is_color_picker_open() {
++                    island.close_color_picker(&mut self.context_manager);
++                    self.mark_dirty();
++                }
++            }
++            return false;
++        }
++
++        let mouse_x_unscaled = mouse_x as f32 / scale_factor;
++
++        // Island isn't painted (hide_if_single + single tab). On macOS the
++        // terminal still starts below this band, so it remains custom window
++        // chrome and must keep the same drag/double-click behavior as a
++        // visible island. Other platforms render the terminal from the top
++        // when the island is hidden, so their clicks keep falling through.
++        if !island_visible {
++            // …unless a ×-close just hid the strip (2 tabs → 1 with
++            // hide-if-single): the tail press of a double-click on the
++            // × would otherwise leak into the terminal as a selection,
++            // or start a window drag via the band fallback.
++            if self.is_close_press_tail(mouse_x_unscaled) {
++                return true;
++            }
++
++            if self.renderer.navigation.chrome_band_reserved(num_tabs) {
++                // Same contract as the visible island's chrome regions:
++                // left starts a drag / validates a double-click, right
++                // is consumed without an action. Letting a right-click
++                // fall through would act on the first terminal row
++                // while the pointer is over window chrome.
++                if !is_right_click {
++                    self.on_chrome_press(window, chrome_press);
++                }
++                return true;
++            }
++
++            return false;
++        }
++
++        // Tab and menu presses have already been offered to strip_input.
++        if !is_right_click {
++            self.on_chrome_press(window, chrome_press);
++        }
++        true
++    }
++}
+diff --git a/frontends/rioterm/src/screen/panterm/commands.rs b/frontends/rioterm/src/screen/panterm/commands.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..f89ab0627d5ad5750960fb200c7b8609b7255efe
+--- /dev/null
++++ b/frontends/rioterm/src/screen/panterm/commands.rs
+@@ -0,0 +1,105 @@
++use super::*;
++
++impl Screen<'_> {
++    pub(in crate::screen) fn move_strip_tab(
++        &mut self,
++        previous: bool,
++        clipboard: &mut Clipboard,
++    ) {
++        self.cancel_search(clipboard);
++        self.clear_selection();
++        let old_index = self.ctx().current_index();
++        let old_slot = self.island_strip().2;
++        if previous {
++            self.context_manager.move_current_to_prev();
++        } else {
++            self.context_manager.move_current_to_next();
++        }
++        let new_index = self.ctx().current_index();
++        self.context_manager.switch_context_visibility(
++            &mut self.sugarloaf,
++            old_index,
++            new_index,
++        );
++        let (_, geometry, new_slot) = self.island_strip();
++        if let (Some(old), Some(new), Some(island)) =
++            (old_slot, new_slot, &mut self.renderer.island)
++        {
++            island.remap_tab_swap(old, new, geometry.slots.tab_width);
++        }
++        self.mark_dirty();
++    }
++
++    pub fn panterm_split_right(&mut self) {
++        self.split_current(false);
++    }
++
++    pub fn panterm_split_down(&mut self) {
++        self.split_current(true);
++    }
++
++    fn split_current(&mut self, down: bool) {
++        let tabs = &mut self.context_manager;
++        let index = tabs.current_index();
++        let node = tabs.current_grid().current;
++        if let Err(err) = tabs.split_at(index, node, down, 0.5, &mut self.sugarloaf) {
++            tracing::error!("cannot split pane: {err}");
++            return;
++        }
++        self.refresh_titles();
++        self.mark_dirty();
++    }
++
++    pub fn request_new_tab(&mut self, clipboard: &mut Clipboard) {
++        let hosts = crate::panterm_remote::tab_hosts_snapshot();
++        if hosts.ids.is_empty() {
++            self.create_tab(clipboard);
++            return;
++        }
++        if let Some(ref mut island) = self.renderer.island {
++            island.open_tab_chooser(hosts.local_label, hosts.ids);
++            self.mark_dirty();
++        } else {
++            self.create_tab(clipboard);
++        }
++    }
++
++    pub fn create_remote_tab(&mut self, host_id: &str, clipboard: &mut Clipboard) {
++        let num_tabs = self.ctx().len();
++        let old_index = self.context_manager.current_index();
++        self.resize_top_or_bottom_line(num_tabs + 1);
++
++        #[cfg(not(target_os = "macos"))]
++        self.context_manager.contexts_mut()[old_index]
++            .update_dimensions(&mut self.sugarloaf);
++
++        if let Err(err) = self
++            .context_manager
++            .create_remote_tab(host_id, &mut self.sugarloaf)
++        {
++            tracing::error!("{err}");
++            self.resize_top_or_bottom_line(self.ctx().len());
++        }
++        self.cancel_search(clipboard);
++        self.mark_dirty();
++    }
++
++    pub fn panterm_close_split_or_tab(&mut self, clipboard: &mut Clipboard) {
++        if self.context_manager.current_grid_len() > 1 {
++            self.cancel_search(clipboard);
++            self.request_strip_close(self.ctx().current().route_id);
++        } else {
++            self.panterm_close_tab(clipboard);
++        }
++    }
++
++    pub fn panterm_close_tab(&mut self, clipboard: &mut Clipboard) {
++        self.cancel_search(clipboard);
++        if self.ctx().len() == 1 {
++            // Rio's rule for the last tab: macOS closes the window, others keep it.
++            self.context_manager.close_current_context(&mut self.sugarloaf);
++            return;
++        }
++        self.request_strip_close(self.ctx().current_grid().tab_id);
++    }
++}
+diff --git a/frontends/rioterm/src/screen/panterm/floating.rs b/frontends/rioterm/src/screen/panterm/floating.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..c66652f26c80e93fa45aa5c49ce977bd640925e2
+--- /dev/null
++++ b/frontends/rioterm/src/screen/panterm/floating.rs
+@@ -0,0 +1,387 @@
++use super::*;
++use crate::context::panterm::{FloatRect, PaneId, Placement, TabId, WindowOp};
++use crate::renderer::island::{self, ISLAND_HEIGHT};
++use rio_window::event::{ElementState, MouseButton};
++use rio_window::window::CursorIcon;
++
++#[derive(Clone, Copy)]
++pub(in crate::screen) struct FloatDrag {
++    tab: TabId,
++    pane: PaneId,
++    start: [f32; 2],
++    frame: [f32; 4],
++    rect: FloatRect,
++    // -1 grabs the leading edge, 1 the trailing edge, [0, 0] the header.
++    edges: [i8; 2],
++    dock: Option<(Placement, [f32; 4])>,
++}
++
++fn cursor(edges: [i8; 2]) -> CursorIcon {
++    match edges {
++        [0, 0] => CursorIcon::Grab,
++        [0, _] => CursorIcon::NsResize,
++        [_, 0] => CursorIcon::EwResize,
++        [a, b] if a == b => CursorIcon::NwseResize,
++        _ => CursorIcon::NeswResize,
++    }
++}
++
++impl FloatDrag {
++    fn update(self, point: [f32; 2], size: [f32; 2], min: [f32; 2]) -> FloatRect {
++        let mut rect = self.rect;
++        for i in 0..2 {
++            let span = size[i];
++            if span <= 0.0 {
++                continue;
++            }
++            let (pos, length) = if i == 0 {
++                (&mut rect.x, &mut rect.width)
++            } else {
++                (&mut rect.y, &mut rect.height)
++            };
++            let delta = point[i] - self.start[i];
++            let units = |px: f32| (px * 1000.0 / span).round().clamp(0.0, 1000.0) as u16;
++            let start = self.frame[i].min(span - min[i]);
++            let end = (self.frame[i] + self.frame[i + 2]).clamp(min[i], span);
++            if self.edges == [0, 0] {
++                // Never round-trip the size through pixels on a move.
++                *pos = units(start + delta).min(1000 - *length);
++            } else if self.edges[i] < 0 {
++                let x = (start + delta).clamp(0.0, end - min[i]);
++                *length = units(end - x).max(1);
++                *pos = units(end).saturating_sub(*length);
++            } else if self.edges[i] > 0 {
++                *pos = units(start).min(999);
++                *length = units((end + delta - start).max(min[i])).clamp(1, 1000 - *pos);
++            }
++        }
++        rect
++    }
++}
++
++impl Screen<'_> {
++    pub(in crate::screen) fn pointer_on_current_pane(&self) -> bool {
++        let grid = self.ctx().current_grid();
++        grid.floats.is_empty()
++            || grid.find_context_at_position(self.mouse.x as f32, self.mouse.y as f32)
++                == Some(grid.current)
++    }
++
++    pub(super) fn window_overlay_active(&self) -> bool {
++        self.renderer.confirm_quit.is_active()
++            || self.renderer.command_palette.is_enabled()
++            || self.renderer.assistant.is_active()
++            || self.renderer.search.is_active()
++            || self.renderer.island.as_ref().is_some_and(|i| {
++                i.menu.is_some() || i.is_color_picker_open() || i.is_tab_chooser_open()
++            })
++    }
++
++    pub(super) fn float_input(&mut self, event: &WindowEvent, window: &Window) -> bool {
++        let grid = self.ctx().current_grid();
++        if grid.floats.is_empty()
++            || self.window_overlay_active()
++            || self
++                .renderer
++                .island
++                .as_ref()
++                .is_some_and(|i| i.captured_button.is_some() || i.is_dragging())
++            || self.resize_state.is_some()
++            || self.renderer.scrollbar.is_dragging()
++        {
++            return false;
++        }
++        let (x, y, button) = match event {
++            WindowEvent::CursorMoved { position, .. }
++                if self.mouse.left_button_state != ElementState::Pressed
++                    && self.mouse.middle_button_state != ElementState::Pressed
++                    && self.mouse.right_button_state != ElementState::Pressed =>
++            {
++                (position.x, position.y, None)
++            }
++            WindowEvent::MouseInput {
++                state: ElementState::Pressed,
++                button:
++                    button @ (MouseButton::Left | MouseButton::Right | MouseButton::Middle),
++                ..
++            } => (self.mouse.x, self.mouse.y, Some(*button)),
++            _ => return false,
++        };
++        let point = [x as f32, y as f32];
++        let Some(node) = grid.float_at(point[0], point[1]) else {
++            return false;
++        };
++        let scale = self.sugarloaf.scale_factor();
++        if point[1] <= ISLAND_HEIGHT * scale
++            && self
++                .renderer
++                .navigation
++                .chrome_band_reserved(self.ctx().len())
++        {
++            return false;
++        }
++        if self.recovery_active() {
++            let size = self.sugarloaf.window_size();
++            let (width, height) = (size.width / scale, size.height / scale);
++            let rail = island::rail::width(self.ctx(), width, height);
++            if point[0] < rail * scale
++                || island::resume_hit(
++                    rail,
++                    width,
++                    height,
++                    point[0] / scale,
++                    point[1] / scale,
++                )
++            {
++                return false;
++            }
++        }
++        let item = &grid.contexts()[&node];
++        let [left, top, width, height] = item.layout_rect;
++        let dx = point[0] - grid.scaled_margin.left.round() - left;
++        let dy = point[1] - grid.scaled_margin.top.round() - top;
++        let edge = 4.0 * scale;
++        let hit = |p: f32, extent: f32| {
++            if p < edge {
++                -1
++            } else if extent - p <= edge {
++                1
++            } else {
++                0
++            }
++        };
++        let edges = [hit(dx, width), hit(dy, height)];
++        let chrome = edges != [0, 0] || dy < item.content_rect()[1] - top;
++        if button.is_none() {
++            if !chrome && grid.current == node {
++                return false;
++            }
++            self.mouse.x = x;
++            self.mouse.y = y;
++            self.mouse.raw_y = y;
++            self.mouse.inside_window = true;
++            self.mouse.inside_text_area = false;
++            self.mouse.last_cell = None;
++            if self.clear_highlighted_hint() {
++                self.mark_dirty();
++            }
++            self.clear_close_button_hover();
++            window.set_cursor_visible(true);
++            window.set_cursor(if chrome {
++                cursor(edges)
++            } else {
++                CursorIcon::Text
++            });
++            return true;
++        }
++
++        // Rio handles content selection and mouse reporting. Intercept its
++        // focusing click before any underlying scrollbar or hint can act.
++        let drag = FloatDrag {
++            tab: grid.tab_id,
++            pane: item.val.route_id,
++            start: point,
++            frame: item.layout_rect,
++            rect: grid.floats.iter().find(|f| f.node == node).unwrap().rect,
++            edges,
++            dock: None,
++        };
++        if grid.current != node || grid.floats.last().is_some_and(|f| f.node != node) {
++            self.clear_highlighted_hint();
++            self.stop_hint_mode_if_active();
++            self.context_manager.current_grid_mut().focus_pane(node);
++            self.context_manager.select_route_from_current_grid();
++            self.last_hint_probe = None;
++            self.mouse.last_cell = None;
++            self.mark_dirty();
++            self.context_manager.request_render();
++            crate::panterm_control::changed();
++        }
++        if !chrome || button != Some(MouseButton::Left) {
++            return false;
++        }
++        self.take_chrome_press();
++        self.mouse.hint_click_latched = None;
++        self.float_drag = Some(drag);
++        window.set_cursor(if edges == [0, 0] {
++            CursorIcon::Grabbing
++        } else {
++            cursor(edges)
++        });
++        true
++    }
++
++    pub(super) fn captured_pointer(
++        &mut self,
++        event: &WindowEvent,
++        window: &Window,
++    ) -> bool {
++        let Some(mut drag) = self.float_drag else {
++            return false;
++        };
++        match event {
++            WindowEvent::CursorMoved { position, .. } => {
++                self.mouse.x = position.x;
++                self.mouse.y = position.y;
++                self.mouse.raw_y = position.y;
++                self.mouse.inside_window = true;
++                let grid = self.ctx().current_grid();
++                if grid.tab_id != drag.tab
++                    || grid.current().route_id != drag.pane
++                    || !grid.contexts()[&grid.current].is_float()
++                {
++                    self.float_drag = None;
++                    self.mark_dirty();
++                    return true;
++                }
++                let point = [position.x as f32, position.y as f32];
++                let node = grid.current;
++                let rect =
++                    drag.update(point, grid.content_size(), grid.float_min_size(node));
++                if drag.edges == [0, 0]
++                    && (point[0] - drag.start[0]).hypot(point[1] - drag.start[1])
++                        >= 4.0 * self.sugarloaf.scale_factor()
++                {
++                    drag.dock = self.dock_target(point);
++                } else {
++                    drag.dock = None;
++                }
++                self.float_drag = Some(drag);
++                if let Err(err) = self.context_manager.current_grid_mut().set_float_rect(
++                    node,
++                    rect,
++                    &mut self.sugarloaf,
++                ) {
++                    tracing::error!("Cannot update floating pane: {err}");
++                    self.float_drag = None;
++                }
++                self.renderer.trail_cursor.snap();
++                self.mark_dirty();
++                crate::panterm_control::changed();
++            }
++            WindowEvent::MouseInput {
++                state: ElementState::Released,
++                button: MouseButton::Left,
++                ..
++            } => {
++                self.float_drag = None;
++                window.set_cursor(CursorIcon::Default);
++                if let Some((placement, _)) = drag.dock {
++                    let grid = self.ctx().current_grid();
++                    if grid.tab_id == drag.tab
++                        && grid.current().route_id == drag.pane
++                        && grid.contexts()[&grid.current].is_float()
++                    {
++                        if let Err(err) = self.window_op(WindowOp::Place {
++                            pane: drag.pane,
++                            placement,
++                        }) {
++                            tracing::error!("Cannot dock floating pane: {err}");
++                        }
++                    }
++                }
++                self.mark_dirty();
++            }
++            WindowEvent::CursorLeft { .. } => {
++                self.mouse.inside_window = false;
++                drag.dock = None;
++                self.float_drag = Some(drag);
++                self.mark_dirty();
++            }
++            WindowEvent::MouseInput { .. } | WindowEvent::MouseWheel { .. } => {}
++            _ => return false,
++        }
++        true
++    }
++
++    fn dock_target(&self, [x, y]: [f32; 2]) -> Option<(Placement, [f32; 4])> {
++        let s = self.sugarloaf.scale_factor();
++        let grid = self.ctx().current_grid();
++        if self.renderer.navigation.island_visible(self.ctx().len())
++            && y >= 0.0
++            && y < ISLAND_HEIGHT * s
++        {
++            return Some((
++                Placement::Tile {
++                    near: None,
++                    down: false,
++                    share: 0.5,
++                },
++                [0.0, 0.0, grid.width, ISLAND_HEIGHT * s],
++            ));
++        }
++        let m = grid.scaled_margin;
++        let [w, h] = grid.content_size();
++        let x = x.min(m.left + w - 1.0);
++        let y = y.min(m.top + h - 1.0);
++        let item = grid.get(grid.tile_at(x, y)?)?;
++        let [left, top, w, h] = item.layout_rect;
++        let l = left + m.left;
++        let t = top + m.top;
++        let dx = l + w - x;
++        let dy = t + h - y;
++        if dx.min(dy) > 14.0 * s {
++            return None;
++        }
++        let down = dy < dx;
++        let preview = if down {
++            [l, t + h * 0.5, w, h * 0.5]
++        } else {
++            [l + w * 0.5, t, w * 0.5, h]
++        };
++        Some((
++            Placement::Tile {
++                near: Some(item.val.route_id),
++                down,
++                share: 0.5,
++            },
++            preview,
++        ))
++    }
++
++    pub(in crate::screen) fn draw_dock_target(&mut self) {
++        if let Some((_, bounds)) = self.float_drag.and_then(|d| d.dock) {
++            let s = self.sugarloaf.scale_factor();
++            let [x, y, w, h] = bounds.map(|p| p / s);
++            let mut color = self.renderer.named_colors.split_active;
++            color[3] = 0.35;
++            self.sugarloaf.rect(None, x, y, w, h, color, 0.0, 9);
++        }
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn a_dragged_float_keeps_its_size_and_a_resized_one_its_far_edge() {
++        let drag = |edges| FloatDrag {
++            tab: 1,
++            pane: 2,
++            start: [700.0, 10.0],
++            frame: [667.0, 0.0, 333.0, 500.0],
++            rect: FloatRect::DASHBOARD,
++            edges,
++            dock: None,
++        };
++        let (size, min) = ([1000.0, 1000.0], [200.0, 100.0]);
++        let to = |edges, point| drag(edges).update(point, size, min);
++
++        let moved = to([0, 0], [400.0, 110.0]);
++        assert_eq!((moved.x, moved.y), (367, 100));
++        assert_eq!((moved.width, moved.height), (333, 500));
++        // Past every edge of the tab it stops there, still whole.
++        for point in [[-900.0, -900.0], [4000.0, 4000.0]] {
++            let rect = to([0, 0], point);
++            assert!(rect.valid());
++            assert_eq!((rect.width, rect.height), (333, 500));
++        }
++        let wider = to([-1, 0], [500.0, 10.0]);
++        assert_eq!((wider.x, wider.x + wider.width), (467, 1000));
++        assert_eq!((wider.y, wider.height), (0, 500));
++        let smallest = to([-1, 1], [4000.0, -4000.0]);
++        assert_eq!((smallest.width, smallest.height), (200, 100));
++        assert_eq!(smallest.x + smallest.width, 1000);
++    }
++}
+diff --git a/frontends/rioterm/src/screen/panterm/mod.rs b/frontends/rioterm/src/screen/panterm/mod.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..8b754c5028dbb4fa86f0e54fa76cd5289c6141b3
+--- /dev/null
++++ b/frontends/rioterm/src/screen/panterm/mod.rs
+@@ -0,0 +1,63 @@
++mod chrome;
++mod commands;
++mod floating;
++pub mod strip;
++mod wheel;
++
++use super::Screen;
++pub(super) use floating::FloatDrag;
++use rio_backend::clipboard::Clipboard;
++use rio_window::{event::WindowEvent, window::Window};
++
++impl Screen<'_> {
++    pub fn handle_strip_drag_move(&mut self, x: f32) {
++        self.strip_drag(Some(x));
++    }
++
++    pub fn handle_strip_drag_release(&mut self) -> bool {
++        let started = self
++            .renderer
++            .island
++            .as_ref()
++            .is_some_and(|i| i.drag_index().is_some());
++        self.strip_drag(None);
++        started
++    }
++
++    pub(super) fn release_obsolete_grids(&mut self) {
++        let images = !self.sugarloaf.image_data.is_empty();
++        if self.grids.is_empty() && !images {
++            return;
++        }
++        let live: rustc_hash::FxHashSet<_> = self
++            .context_manager
++            .tabs()
++            .iter()
++            .flat_map(|tab| tab.contexts().values())
++            .map(|item| item.val.route_id)
++            .collect();
++        self.grids.retain(|id, _| live.contains(id));
++        if images {
++            self.sugarloaf.retain_drawable_images(&live);
++        }
++    }
++
++    /// Called before Rio dispatch. CursorMoved carries the new position;
++    /// consume the event only when the window owns it.
++    pub fn panterm_input(
++        &mut self,
++        event: &WindowEvent,
++        window: &Window,
++        clipboard: &mut Clipboard,
++    ) -> bool {
++        if self.float_drag.is_some() {
++            if self.window_overlay_active() {
++                self.float_drag = None;
++                self.mark_dirty();
++            } else if self.captured_pointer(event, window) {
++                return true;
++            }
++        }
++        self.float_input(event, window) || self.strip_input(event, window, clipboard)
++    }
++}
+diff --git a/frontends/rioterm/src/screen/panterm/wheel.rs b/frontends/rioterm/src/screen/panterm/wheel.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..e93462c4350499538eee49fd87ef7fe19cf9086f
+--- /dev/null
++++ b/frontends/rioterm/src/screen/panterm/wheel.rs
+@@ -0,0 +1,79 @@
++use super::Screen;
++use rio_window::event::ElementState;
++
++impl Screen<'_> {
++    fn scroll_target_node(&self) -> taffy::NodeId {
++        let grid = self.context_manager.current_grid();
++        let current = grid.current_node();
++        if grid.len() <= 1 || !self.mouse.inside_window {
++            return current;
++        }
++
++        if self.resize_state.is_some()
++            || self.renderer.scrollbar.is_dragging()
++            || self
++                .renderer
++                .island
++                .as_ref()
++                .is_some_and(|i| i.is_dragging())
++        {
++            return current;
++        }
++
++        // Keep an in-progress drag selection anchored to the pane it started in.
++        let drag_button_pressed = self.mouse.left_button_state == ElementState::Pressed
++            || self.mouse.right_button_state == ElementState::Pressed;
++        if drag_button_pressed
++            && (self.modifiers.state().shift_key()
++                || !self.mouse_mode()
++                || !self.selection_is_empty())
++        {
++            return current;
++        }
++
++        use crate::renderer::island::ISLAND_HEIGHT;
++        let island_height_px = (ISLAND_HEIGHT * self.sugarloaf.scale_factor()) as f64;
++        if self
++            .renderer
++            .navigation
++            .chrome_band_reserved(self.context_manager.len())
++            && self.mouse.y <= island_height_px
++        {
++            return current;
++        }
++
++        let x = self.mouse.x as f32;
++        let y = self.mouse.y as f32;
++        if grid.find_border_at_position(x, y).is_some() {
++            return current;
++        }
++
++        grid.find_context_at_position(x, y).unwrap_or(current)
++    }
++
++    #[inline]
++    pub fn scroll_lines(&mut self, columns: f32, lines: f32) {
++        // One wheel notch is one line/column. Convert with the target pane's
++        // cell size so panes with different zoom levels scroll cleanly (#1350).
++        let target = self.scroll_target_node();
++        let Some(cell) = self
++            .context_manager
++            .current_grid()
++            .get(target)
++            .map(|item| item.context().dimension.dimension)
++        else {
++            return;
++        };
++        if cell.width > 0.0 && cell.height > 0.0 {
++            let new_scroll_px_x = columns as f64 * cell.width as f64;
++            let new_scroll_px_y = lines as f64 * cell.height as f64;
++            self.scroll_node(target, new_scroll_px_x, new_scroll_px_y);
++        }
++    }
++
++    #[inline]
++    pub fn scroll(&mut self, new_scroll_x_px: f64, new_scroll_y_px: f64) {
++        let target = self.scroll_target_node();
++        self.scroll_node(target, new_scroll_x_px, new_scroll_y_px);
++    }
++}

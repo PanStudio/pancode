@@ -14,6 +14,7 @@ import { GLYPH } from "../core/glyphs.js";
 import { pancodeStateDir } from "../core/xdg.js";
 import { agentivesRoot, formatVerdictScores, formatVerdictWinner } from "../domains/agentives/index.js";
 import { wrapTextWithAnsi } from "../engine/tui-primitives.js";
+import { followViewOwner, type ViewOwner } from "../lib/panterm/view-owner.js";
 import type {
 	CollectivesSnapshot,
 	CollectivesViewScope,
@@ -471,6 +472,7 @@ function renderCollectivesView(
 }
 
 interface RunCollectiveViewOptions {
+	readonly owner?: ViewOwner | undefined;
 	readonly ledgerId: string;
 	readonly collectiveId?: string;
 	readonly follow: boolean;
@@ -510,7 +512,7 @@ export async function runCollectiveView(options: RunCollectiveViewOptions): Prom
 		);
 		return 0;
 	}
-	return followCollectivesView(service, scope, options.collectiveId);
+	return followCollectivesView(service, scope, options);
 }
 
 /**
@@ -520,17 +522,8 @@ export async function runCollectiveView(options: RunCollectiveViewOptions): Prom
 async function followCollectivesView(
 	service: ReturnType<typeof createCollectivesViewService>,
 	scope: CollectivesViewScope,
-	collectiveId?: string,
+	{ collectiveId, owner }: RunCollectiveViewOptions,
 ): Promise<number> {
-	const { PassiveProcessTerminal, TuiAltScreen } = await import("../engine/tui-primitives.js");
-	const terminal = new PassiveProcessTerminal();
-	const tui = new TuiAltScreen(terminal, undefined, undefined, {
-		copySelection: (text) =>
-			import("../engine/clipboard.js")
-				.then(({ copyToSystemClipboard }) => copyToSystemClipboard(text, (sequence) => terminal.write(sequence)))
-				.catch(() => "Copy failed: clipboard module did not load"),
-	});
-
 	const recent: LedgerViewEntry[] = [];
 	const follower = createCollectivesViewFollower(service, scope, {
 		onUpdate: (update) => {
@@ -546,7 +539,10 @@ async function followCollectivesView(
 		return target.length > 0 && target.every((c) => isCollectiveSettled(c));
 	};
 
-	const view = {
+	return followBoard({
+		owner,
+		pull: () => follower.pull(),
+		stop: () => follower.stop(),
 		render(width: number): string[] {
 			const snap = follower.snapshot();
 			const lines = renderCollectivesView(snap, {
@@ -563,21 +559,38 @@ async function followCollectivesView(
 			);
 			return lines;
 		},
-		invalidate(): void {},
-	};
-	tui.addChild(view);
+	});
+}
+
+export async function followBoard(view: {
+	owner: ViewOwner | undefined;
+	title?: string;
+	render(width: number): string[];
+	pull(): boolean;
+	stop?(): void;
+}): Promise<number> {
+	const { PassiveProcessTerminal, TuiAltScreen } = await import("../engine/tui-primitives.js");
+	const terminal = new PassiveProcessTerminal();
+	const tui = new TuiAltScreen(terminal, undefined, undefined, {
+		copySelection: (text) =>
+			import("../engine/clipboard.js")
+				.then(({ copyToSystemClipboard }) => copyToSystemClipboard(text, (sequence) => terminal.write(sequence)))
+				.catch(() => "Copy failed: clipboard module did not load"),
+	});
+	tui.addChild({ render: view.render, invalidate() {} });
 
 	return await new Promise<number>((resolve) => {
 		let finished = false;
 		const timer = setInterval(() => {
-			if (follower.pull()) tui.requestRender();
+			if (view.pull()) tui.requestRender();
 		}, FOLLOW_POLL_MS);
 		const finish = (): void => {
 			if (finished) return;
 			finished = true;
 			clearInterval(timer);
+			stopOwner();
 			removeInput();
-			follower.stop();
+			view.stop?.();
 			tui.stop();
 			resolve(0);
 		};
@@ -588,7 +601,9 @@ async function followCollectivesView(
 			}
 			return undefined;
 		});
+		const stopOwner = followViewOwner(view.owner, finish);
 		tui.start();
+		if (view.title) terminal.write(`\u001B]0;${sanitizeBounded(view.title, 44)}\u0007`);
 		tui.requestRender();
 	});
 }

@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { GLYPH } from "../../core/glyphs.js";
+import { GLYPH, SURFACE_GLYPH } from "../../core/glyphs.js";
 import { asciiOnly, motionEnabled } from "../../core/terminal-preferences.js";
+import type { SurfaceState } from "../../core/views/surface-state.js";
 import type { PancodeToken } from "./tokens.js";
 
 /** The chrome glyph table lives in core so the pane process shares it; the TUI keeps the spinner. */
@@ -37,18 +38,18 @@ export function activityCue(nowMs: number, animate = true): string {
 }
 
 /** What a goal or run row's lead says: one still cell, so the rail never asks the ticker for frames. */
-export type RailMark = "live" | "needs" | "idle" | "parked" | "settled" | "failed" | "archived";
+export type RailMark = SurfaceState | "parked" | "archived";
 
-const HOLLOW = { glyph: GLYPH.hollow, tone: "annotation" } as const;
+const HOLLOW = { glyph: SURFACE_GLYPH.idle, tone: "annotation" } as const;
 
 /** One cell and the role that inks it: idle and parked share the hollow mark. */
 export const RAIL_MARKS: Readonly<Record<RailMark, { readonly glyph: string; readonly tone: PancodeToken }>> = {
-	live: { glyph: GLYPH.running, tone: "accent" },
-	needs: { glyph: GLYPH.warn, tone: "warning" },
+	working: { glyph: SURFACE_GLYPH.working, tone: "accent" },
+	waiting: { glyph: SURFACE_GLYPH.waiting, tone: "warning" },
 	idle: HOLLOW,
 	parked: HOLLOW,
-	settled: { glyph: GLYPH.ok, tone: "success" },
-	failed: { glyph: GLYPH.error, tone: "error" },
+	done: { glyph: SURFACE_GLYPH.done, tone: "success" },
+	failed: { glyph: SURFACE_GLYPH.failed, tone: "error" },
 	archived: { glyph: GLYPH.dot, tone: "annotation" },
 };
 

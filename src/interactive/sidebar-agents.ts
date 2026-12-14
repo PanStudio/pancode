@@ -32,6 +32,7 @@ export interface AgentTabs {
 	focus(agent: AgentTabTarget): Promise<string | null>;
 	open(agent: AgentTabTarget): Promise<string | null>;
 	close(agent: AgentTabTarget): Promise<string | null>;
+	surface: NonNullable<SidebarAgentsInput["surface"]>;
 }
 
 interface AgentNavDeps {
@@ -144,7 +145,11 @@ export function createAgentNav(deps: AgentNavDeps): AgentNav {
 			timer = setInterval(beat, HEARTBEAT_INTERVAL_MS);
 			timer.unref();
 		}
-		return { listings: listed ?? [], hasTabControl };
+		return {
+			listings: listed ?? [],
+			hasTabControl,
+			...(deps.tabs !== null ? { surface: deps.tabs.surface } : {}),
+		};
 	};
 
 	const message = async (address: string, name: string): Promise<SidebarGoalActionResult> => {

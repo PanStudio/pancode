@@ -273,27 +273,6 @@ function waitingOnFromApprovalView(view: ApprovalRequestView, previous?: LiveWai
 	};
 }
 
-function sameWaitingOn(a: LiveWaitingOn | undefined, b: LiveWaitingOn | undefined): boolean {
-	if (a === b) return true;
-	if (!a || !b) return false;
-	if (
-		a.tool !== b.tool ||
-		a.text !== b.text ||
-		a.kind !== b.kind ||
-		a.requestId !== b.requestId ||
-		a.actionClass !== b.actionClass ||
-		a.origin !== b.origin ||
-		a.agentId !== b.agentId ||
-		a.requestedBy !== b.requestedBy ||
-		a.reason !== b.reason ||
-		a.target !== b.target
-	)
-		return false;
-	const aOpts = a.options ?? [];
-	const bOpts = b.options ?? [];
-	return aOpts.length === bOpts.length && aOpts.every((value, index) => value === bOpts[index]);
-}
-
 function pendingArgsForApproval(pending: ReadonlyMap<string, { tool: string; args: unknown }>, tool: string): unknown {
 	let matched: unknown;
 	for (const call of pending.values()) {
@@ -386,6 +365,9 @@ export function createSessionFileRecorder(deps: {
 		turns,
 		lastTurn,
 		...(waitingOn ? { waitingOn } : {}),
+		...(waitingOn
+			? { decisions: [...pendingApprovals.values(), ...(askRounds.size ? askRounds : askToolCalls).values()].slice(0, 16) }
+			: {}),
 		pendingInput: { queued: pendingInput.queued, queuedTurns: pendingInput.queuedTurns },
 	});
 	const notifyLive = (snapshot: ExitSummarySnapshot | null, effectiveSince: string): void => {
@@ -432,7 +414,7 @@ export function createSessionFileRecorder(deps: {
 					? "working"
 					: "idle";
 		const nextWaiting = approvalWaiting ?? askWaiting;
-		if (!boundary && next === state && since !== "" && sameWaitingOn(nextWaiting, waitingOn)) return;
+		if (!boundary && next === state && since !== "" && !nextWaiting && !waitingOn) return;
 		if (next !== state || since === "") since = now().toISOString();
 		state = next;
 		waitingOn = nextWaiting;

@@ -18,6 +18,7 @@
  */
 
 import { formatCount, formatElapsed } from "../../core/format-time.js";
+import { SURFACE_GLYPH } from "../../core/glyphs.js";
 import type { JobRecord } from "../../core/job-types.js";
 import { jobPollFailure } from "../../core/job-types.js";
 import { readPancodeVersion } from "../../core/package-root.js";
@@ -604,7 +605,7 @@ export function renderDeckDrawer(
 	if (statusPills.length === 0) {
 		const cachePill =
 			cacheShare !== null && policy.evidence ? `${sep}${theme.fg("annotation", `${cacheShare} cache`)}` : "";
-		statusPills.push(`${theme.fg("success", `${GLYPH.ok} idle`)}${cachePill}`);
+		statusPills.push(`${theme.fg("annotation", `${SURFACE_GLYPH.idle} idle`)}${cachePill}`);
 		if (w >= 92) {
 			const voiceTrigger = actionKeyLabel("pancode.dictation.toggle");
 			if (voiceTrigger !== null) statusPills.push(theme.fg("keyboardHint", `${voiceTrigger} dictate`));

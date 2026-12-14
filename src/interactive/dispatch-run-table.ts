@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
 import { formatElapsed } from "../core/format-time.js";
+import { SURFACE_GLYPH } from "../core/glyphs.js";
 /** The run table: columns by tier and width, the status and activity cells, and the table rows. */
 import { type BoardColumn, tierPolicy } from "../core/presentation-tier.js";
 import { isPartialWorkOutcomeCode } from "../core/views/run-lifecycle.js";
@@ -35,6 +36,7 @@ import {
 import { classifySettledFailures } from "./footer/fleet-band.js";
 import type { QuotaProviders } from "./quota-view.js";
 import { routeWeeklyQuota } from "./quota-view.js";
+import { rowNeedsInput } from "./sidebar-nav-model.js";
 import type { PancodeTheme } from "./theme/index.js";
 import {
 	GLYPH,
@@ -98,13 +100,6 @@ const COMPACT_CAVEAT_WORD: Readonly<Record<CompletedRunCaveat["kind"], string>> 
 	"no-tools": "no tools",
 };
 
-/** A live run parked on an ask that this session's operator answers: its state is the wait (2.7), not `running`. */
-function waitsOnOperator(row: Pick<DispatchBoardRow, "status" | "progress">): boolean {
-	if (row.status !== "running" || row.progress?.awaitingApproval !== true) return false;
-	const window = row.progress.approvalWindow;
-	return window === undefined || (window.decider === "operator" && window.owner === undefined);
-}
-
 /**
  * The status cell: the outcome glyph in its tone, then the word, the same pair every surface uses. `glyphOnly` is the
  * one-column form under 44 cells, where running, queued and a clean done keep only their glyph; a failure, a warning
@@ -137,7 +132,7 @@ export function runStatusCell(
 					: COMPACT_CAVEAT_WORD[failure.kind];
 		return theme.fg(mark.token, `${mark.glyph} ${words}`);
 	}
-	if (waitsOnOperator(row)) return theme.fg("attention", `${GLYPH.phaseBlocked} needs approval`);
+	if (rowNeedsInput(row)) return theme.fg("attention", `${SURFACE_GLYPH.waiting} needs approval`);
 	const outcomeCode = rowOutcomeCode(row);
 	const full = dispatchStatusPresentation(row.status, {
 		...(row.status === "running" && tick !== undefined ? { tick } : {}),

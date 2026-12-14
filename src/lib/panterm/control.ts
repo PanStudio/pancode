@@ -22,6 +22,7 @@ import { readBoundedFileSync } from "../../core/bounded-file.js";
 import { isSafeId } from "../../core/safe-id.js";
 import { terminalHost } from "../../core/terminal-host.js";
 import { errorText } from "../../core/type-guards.js";
+import { isSurfaceState } from "../../core/views/surface-state.js";
 import { resolvePancodeDirs } from "../../core/xdg.js";
 import { statOrNull } from "../programs/paths.js";
 import { findExecutableOnPath } from "../programs/resolve.js";
@@ -39,6 +40,8 @@ import type {
 	PantermLaneRequest,
 	PantermLaneResult,
 	PantermOpenTabRequest,
+	PantermPaneRect,
+	PantermPlaceRequest,
 	PantermRemoteActionName,
 	PantermRemoteActionResult,
 	PantermSplitRequest,
@@ -46,6 +49,9 @@ import type {
 	PantermSshWorkspaceTargetResult,
 	PantermSurface,
 	PantermSurfaceKind,
+	PantermTabStatus,
+	PantermWindowEvent,
+	PantermWindowSurface,
 	PantermWorkspaceTarget,
 	PantermWorkspaceTargetResult,
 } from "./control-types.js";
@@ -58,8 +64,16 @@ export const PANTERM_TAB_ENV = "PANTERM_TAB";
 export const PANTERM_PANE_ENV = "PANTERM_PANE";
 /** Per-launch 128-bit hex capability handed only to the local launcher for marked SSH panes. */
 export const PANTERM_REMOTE_ENV = "PANTERM_REMOTE";
-/** Internal `fleet view` flag activating PanTerm lane-tab ergonomics (title updates, auto-close, parent jump). */
+/**
+ * Internal `fleet view` flag for a view that has a window tab to itself: it marks the tab with the run's state
+ * (#65), titles it and jumps to Panos on `p`.
+ */
 export const PANTERM_LANE_FLAG = "--panterm-lane";
+/**
+ * Internal `fleet view` flag beside {@link PANTERM_LANE_FLAG} for a worker tab Panos opened itself (#68): the view
+ * closes its tab once the run has ended and the person is not looking at it.
+ */
+export const PANTERM_CLOSE_AFTER_RUN_FLAG = "--close-after-run";
 /** Internal `fleet view` flag naming the Panos tab id to focus on `p` or approval-needed. */
 export const PANTERM_PARENT_TAB_FLAG = "--parent-tab";
 /** Maximum control frame payload, matching `MAX_FRAME` in `0010-control.patch`. */
@@ -98,12 +112,6 @@ const WINDOWS_NAMED_PIPE_PREFIX = "\\\\.\\pipe\\";
 // The channel belongs to the PanTerm process, so a missing one means that PanTerm has exited.
 const CHANNEL_GONE = "the PanCode window is no longer running";
 const UTF8_DECODER = new TextDecoder("utf-8", { fatal: true });
-
-export interface PantermTabInfo {
-	readonly id: string;
-	readonly selected: boolean;
-	readonly title: string;
-}
 
 export interface PantermControlOptions {
 	readonly env?: NodeJS.ProcessEnv;
@@ -430,7 +438,7 @@ async function relayFor(
 					if (!sinks.delete(seq)) return;
 					// The relay has no cancel verb. EOF releases its event pipe once all
 					// one-shot replies drain; a subsequent subscriber gets a fresh bridge.
-					if (fields[0] === "events" && relays.get(key) === transport) relays.delete(key);
+					if ((fields[0] === "events" || fields[0] === "watch-window") && relays.get(key) === transport) relays.delete(key);
 					if (!sinks.size && relays.get(key) !== transport) child.stdin.end();
 				},
 			};
@@ -632,12 +640,14 @@ function isSurfaceKind(value: string | undefined): value is PantermSurfaceKind {
 	return value === "tab" || value === "pane";
 }
 
-function parseSurfaces(values: ReadonlyArray<string>): PantermSurface[] | null {
-	if (values.length % RECORD_FIELDS !== 0) return null;
+/** Records of `fields` fields each: the nine `list` answers, or `list-all`'s ten, which end in the hidden flag. */
+function parseSurfaces(values: ReadonlyArray<string>, fields: number = RECORD_FIELDS): PantermSurface[] | null {
+	if (values.length % fields !== 0) return null;
 	const surfaces: PantermSurface[] = [];
-	for (let at = 0; at < values.length; at += RECORD_FIELDS) {
-		const [kind, id, tabId, focused, title, cwd, pid, exit, tag] = values.slice(at, at + RECORD_FIELDS);
+	for (let at = 0; at < values.length; at += fields) {
+		const [kind, id, tabId, focused, title, cwd, pid, exit, tag, hidden] = values.slice(at, at + fields);
 		if (!isSurfaceKind(kind) || !id || !tabId || (focused !== "0" && focused !== "1")) return null;
+		if (fields > RECORD_FIELDS && hidden !== "0" && hidden !== "1") return null;
 		if (title === undefined || cwd === undefined || tag === undefined) return null;
 		if (pid === undefined || (pid !== "" && !/^\d+$/u.test(pid))) return null;
 		if (exit === undefined || (exit !== "" && !INTEGER.test(exit))) return null;
@@ -651,9 +661,80 @@ function parseSurfaces(values: ReadonlyArray<string>): PantermSurface[] | null {
 			focused: focused === "1",
 			...(exit !== "" ? { exited: { code: Number(exit) } } : {}),
 			...(tag !== "" ? { tag } : {}),
+			...(hidden === "1" ? { hidden: true as const } : {}),
 		});
 	}
 	return surfaces;
+}
+
+function parseWindowEvent(fields: string[]): PantermWindowEvent | null {
+	const [type, id] = fields;
+	if (type === "ready" || type === "sync") return fields.length === 1 ? { type } : null;
+	if (type === "removed") return fields.length === 2 && id && /^\d+$/u.test(id) ? { type, id } : null;
+	if (type !== "surface" || fields.length !== 21) return null;
+	const base = parseSurfaces(fields.slice(1, 11), 10)?.[0];
+	const [windowId, order, place, x, y, width, height, z, status, ref] = fields.slice(11);
+	if (!base || !/^\d+$/u.test(base.id) || !/^\d+$/u.test(base.tabId) || !windowId || !isSurfaceState(status))
+		return null;
+	if (place !== "tab" && place !== "tile" && place !== "float" && place !== "parked") return null;
+	if (base.hidden ? place !== "parked" : base.kind === "tab" ? place !== "tab" : place !== "tile" && place !== "float")
+		return null;
+	const natural = (s: string | undefined) => /^\d+$/u.test(s ?? "") && Number.isSafeInteger(Number(s));
+	if (!natural(order) || !natural(z) || (place === "float" ? Number(z) === 0 : Number(z) !== 0)) return null;
+	let rect: PantermPaneRect | undefined;
+	if (place === "tile" || place === "float") {
+		if (![x, y, width, height].every(natural)) return null;
+		rect = { paneId: base.id, x: Number(x), y: Number(y), width: Number(width), height: Number(height) };
+	} else if (x || y || width || height) return null;
+	return {
+		type,
+		surface: {
+			...base,
+			windowId,
+			order: Number(order),
+			place,
+			z: Number(z),
+			status,
+			...(rect ? { rect } : {}),
+			...(ref ? { ref } : {}),
+		},
+	};
+}
+
+type WindowUpdate = { type: "snapshot"; surfaces: readonly PantermWindowSurface[] };
+
+/** Never publish a partial batch. A removal only names one id; its children may have moved. */
+function windowBatches() {
+	const records = new Map<string, PantermWindowSurface>();
+	let ready = false;
+	return (event: PantermWindowEvent): WindowUpdate | null | false => {
+		if (event.type === "surface") {
+			records.set(event.surface.id, event.surface);
+			return null;
+		}
+		if (event.type === "removed") {
+			if (!ready) return false;
+			records.delete(event.id);
+			return null;
+		}
+		if (ready !== (event.type === "sync")) return false;
+		ready = true;
+		const byTab = new Map<string, PantermWindowSurface[]>();
+		const tabs: PantermWindowSurface[] = [];
+		for (const surface of records.values()) {
+			if (surface.kind === "tab") tabs.push(surface);
+			else {
+				const panes = byTab.get(surface.tabId) ?? [];
+				panes.push(surface);
+				byTab.set(surface.tabId, panes);
+			}
+		}
+		tabs.sort(
+			(a, b) => a.windowId.localeCompare(b.windowId) || Number(!!a.hidden) - Number(!!b.hidden) || a.order - b.order,
+		);
+		const surfaces = tabs.flatMap((tab) => [tab, ...(byTab.get(tab.id) ?? []).sort((a, b) => a.order - b.order)]);
+		return surfaces.length === records.size ? { type: "snapshot", surfaces } : false;
+	};
 }
 
 function parseEvent(fields: ReadonlyArray<string>): PantermEvent | null {
@@ -666,6 +747,7 @@ function parseEvent(fields: ReadonlyArray<string>): PantermEvent | null {
 		const [id, code] = rest;
 		return rest.length === 2 && id && INTEGER.test(code ?? "") ? { type, id, code: Number(code) } : null;
 	}
+	if (type === "hidden" || type === "shown") return rest.length === 1 && rest[0] ? { type, id: rest[0] } : null;
 	const [kind, id, value] = rest;
 	if (!isSurfaceKind(kind) || !id) return null;
 	if (type === "focus" && rest.length === 2) return { type, kind, id };
@@ -684,13 +766,77 @@ export async function listPantermSurfaces(
 	return surfaces !== null ? { ok: true, surfaces } : failure("failed", "malformed window control reply");
 }
 
-/** Every open PanTerm tab in tab order across windows, or `null` when unavailable or malformed. */
-export async function listPantermTabs(options: PantermControlOptions = {}): Promise<PantermTabInfo[] | null> {
-	const reply = await listPantermSurfaces(options);
-	if (!reply.ok) return null;
-	return reply.surfaces
-		.filter((surface) => surface.kind === "tab")
-		.map((tab) => ({ id: tab.id, selected: tab.focused, title: tab.title }));
+/**
+ * Every tab and pane with the hidden ones (#63): `list`, then each hidden tab with its panes, marked `hidden`. A
+ * window that knows no hidden tabs refuses the request and is listed as it always was.
+ */
+export async function listPantermWindow(
+	options: PantermControlOptions = {},
+): Promise<PantermControlResult<{ surfaces: PantermSurface[] }>> {
+	const reply = await sendPantermControl(["list-all"], options);
+	if (!reply.ok) return unknownPantermRequest(reply) ? await listPantermSurfaces(options) : reply;
+	const surfaces = parseSurfaces(reply.value, RECORD_FIELDS + 1);
+	return surfaces !== null ? { ok: true, surfaces } : failure("failed", "malformed window control reply");
+}
+
+const RECT_FIELDS = 5;
+
+/** Where every pane of every visible tab sits in its tab, for telling what is left of, right of, above or below what. */
+export async function layoutPantermPanes(
+	options: PantermControlOptions = {},
+): Promise<PantermControlResult<{ panes: PantermPaneRect[] }>> {
+	const reply = await sendPantermControl(["layout"], options);
+	if (!reply.ok) return reply;
+	const panes: PantermPaneRect[] = [];
+	for (let at = 0; at < reply.value.length; at += RECT_FIELDS) {
+		const [paneId, ...numbers] = reply.value.slice(at, at + RECT_FIELDS);
+		if (!paneId || numbers.length !== RECT_FIELDS - 1 || numbers.some((value) => !/^\d+$/u.test(value)))
+			return failure("failed", "malformed window control reply");
+		const [x, y, width, height] = numbers.map(Number) as [number, number, number, number];
+		panes.push({ paneId, x, y, width, height });
+	}
+	return { ok: true, panes };
+}
+
+/** Only an unknown verb permits retrying a launch on the old protocol. */
+export function unknownPantermRequest(result: PantermControlFailure): boolean {
+	return result.kind === "refused" && /^unknown request\b/iu.test(result.error);
+}
+
+export async function placePantermPane(
+	input: PantermPlaceRequest,
+	options: PantermControlOptions = {},
+): Promise<PantermControlResult<{ tabId: string; paneId: string }>> {
+	const rect = input.where === "float" ? input.rect : undefined;
+	const fields = [
+		"place-pane",
+		input.source,
+		input.where,
+		"target" in input ? input.target : "",
+		"ratio" in input && input.ratio !== undefined ? String(input.ratio) : "",
+		...(rect ? [rect.x, rect.y, rect.width, rect.height].map(String) : ["", "", "", ""]),
+		input.focus ? "1" : "0",
+	];
+	if (input.launch) {
+		const launch = launchFields(input.launch);
+		if (!launch.ok) return launch;
+		const { cwd, title, tag, ref, program } = input.launch;
+		fields.push(cwd ?? "", title ?? "", tag ?? "", ref ?? "", ...launch.fields);
+		if (!program) fields.push("");
+	} else if (!/^\d+$/u.test(input.source)) return failure("refused", "a move requires a pane id");
+	const reply = await sendPantermControl(fields, options);
+	if (!reply.ok) return reply;
+	const [tabId, paneId] = reply.value;
+	if (
+		reply.value.length !== 2 ||
+		!tabId ||
+		!paneId ||
+		!/^\d+$/u.test(tabId) ||
+		!/^\d+$/u.test(paneId) ||
+		(!input.launch && paneId !== input.source)
+	)
+		return failure("failed", "malformed place-pane reply");
+	return { ok: true, tabId, paneId };
 }
 
 /** `n`, `NAME=value` x `n`, then the program and its arguments, as `open-tab` and `open-pane` end. */
@@ -712,15 +858,37 @@ function launchFields(
 	return { ok: true, fields: [String(env.length), ...env, ...command] };
 }
 
-/** Open a tab in the focused PanTerm window; answers the tab's id and its first pane's. */
+/** Open a tab in the focused PanTerm window, in the strip or hidden; answers the tab's id and its first pane's. */
 export async function openPantermTab(
+	input: PantermOpenTabRequest,
+	options: PantermControlOptions = {},
+): Promise<PantermControlResult<{ tabId: string; paneId: string }>> {
+	const placed = await placePantermPane(
+		{
+			source: "new",
+			where: input.hidden ? "parked" : "tab",
+			focus: !input.hidden,
+			launch: input,
+		},
+		options,
+	);
+	return !placed.ok && unknownPantermRequest(placed) ? openLegacyPantermTab(input, options) : placed;
+}
+
+export async function openLegacyPantermTab(
 	input: PantermOpenTabRequest,
 	options: PantermControlOptions = {},
 ): Promise<PantermControlResult<{ tabId: string; paneId: string }>> {
 	const launch = launchFields(input);
 	if (!launch.ok) return launch;
 	const reply = await sendPantermControl(
-		["open-tab", input.cwd ?? "", input.title ?? "", input.tag ?? "", ...launch.fields],
+		[
+			input.hidden === true ? "open-tab-hidden" : "open-tab",
+			input.cwd ?? "",
+			input.title ?? "",
+			input.tag ?? "",
+			...launch.fields,
+		],
 		options,
 	);
 	if (!reply.ok) return reply;
@@ -770,6 +938,16 @@ export function closePantermSurface(id: string, options: PantermControlOptions =
 	return sendSurfaceRequest("close", id, [], options);
 }
 
+/** Take a tab out of the strip; what runs in it keeps running (#63). PanTerm refuses a window's last visible tab. */
+export function hidePantermTab(tabId: string, options: PantermControlOptions = {}): Promise<PantermControlResult> {
+	return sendSurfaceRequest("hide", tabId, [], options);
+}
+
+/** Put a hidden tab back in the strip, without selecting it. */
+export function showPantermTab(tabId: string, options: PantermControlOptions = {}): Promise<PantermControlResult> {
+	return sendSurfaceRequest("show", tabId, [], options);
+}
+
 /** Select a tab or pane and raise its PanTerm window, unless that window is hidden (tray or `--hidden`). */
 export function focusPantermTab(id: string, options: PantermControlOptions = {}): Promise<PantermControlResult> {
 	return sendSurfaceRequest("focus", id, [], options);
@@ -782,6 +960,18 @@ export function titlePantermTab(
 	options: PantermControlOptions = {},
 ): Promise<PantermControlResult> {
 	return sendSurfaceRequest("title", tabId, [title], options);
+}
+
+/**
+ * Set the status mark a tab carries in the strip, leaving its color and pin alone. `id` is a tab, or one pane of it:
+ * the window then shows the tab the most urgent state among its panes.
+ */
+export function markPantermTab(
+	id: string,
+	status: PantermTabStatus,
+	options: PantermControlOptions = {},
+): Promise<PantermControlResult> {
+	return sendSurfaceRequest("style-tab", id, ["", status, ""], options);
 }
 
 /** Set a pane's share of its split (PanTerm clamps to 0.1..0.9). */
@@ -1262,15 +1452,17 @@ export async function bindPantermWorkspace(
 }
 
 interface EventSubscriber {
-	readonly onEvent: (event: PantermEvent) => void;
+	readonly onEvent: (event: PantermEvent | WindowUpdate) => void;
 	readonly onEnd: ((why: PantermControlFailure) => void) | undefined;
 	confirmed: boolean;
+	delivered?: true;
 }
 
-/** One `events` connection per channel, shared by every subscriber in this process. */
+/** One stream per channel and verb, shared by every subscriber in this process. */
 interface EventStream {
 	readonly subscribers: Set<EventSubscriber>;
-	/** Null once PanTerm answered `ok`, else why the stream never opened. */
+	latest?: WindowUpdate;
+	/** Null at `ready` (`ok` for legacy events), else why the stream never opened. */
 	readonly opened: Promise<PantermControlFailure | null>;
 	ended: boolean;
 	endReason: PantermControlFailure | null;
@@ -1279,19 +1471,25 @@ interface EventStream {
 
 const eventStreams = new Map<string, EventStream>();
 
-function openEventStream(transport: Transport, timeoutMs: number): EventStream {
+function openEventStream(
+	transport: Transport,
+	timeoutMs: number,
+	verb: "events" | "watch-window",
+	key: string,
+): EventStream {
 	const subscribers = new Set<EventSubscriber>();
 	let announce: (why: PantermControlFailure | null) => void = () => undefined;
 	const opened = new Promise<PantermControlFailure | null>((resolve) => {
 		announce = resolve;
 	});
 	let streaming = false;
+	const batch = verb === "watch-window" ? windowBatches() : null;
 	const close = (): void => {
 		if (stream.ended) return;
 		stream.ended = true;
 		clearTimeout(timer);
 		request.close();
-		if (eventStreams.get(transport.key) === stream) eventStreams.delete(transport.key);
+		if (eventStreams.get(key) === stream) eventStreams.delete(key);
 	};
 	const stream: EventStream = {
 		subscribers,
@@ -1304,7 +1502,7 @@ function openEventStream(transport: Transport, timeoutMs: number): EventStream {
 		if (stream.ended) return;
 		stream.endReason = why;
 		close();
-		if (!streaming) {
+		if (!streaming || (batch && !stream.latest)) {
 			announce(why);
 			return;
 		}
@@ -1319,24 +1517,40 @@ function openEventStream(transport: Transport, timeoutMs: number): EventStream {
 			}
 		}
 	};
-	const request = transport.open(["events"], {
+	const request = transport.open([verb], {
 		onFrame: (fields) => {
 			if (stream.ended) return;
 			if (!streaming) {
-				clearTimeout(timer);
 				const reply = parseControlReply(fields);
 				if (!reply.ok) {
 					end(reply);
 					return;
 				}
 				streaming = true;
-				announce(null);
+				if (!batch) {
+					clearTimeout(timer);
+					announce(null);
+				}
 				return;
 			}
-			const event = parseEvent(fields);
+			let event: PantermEvent | WindowUpdate | null;
+			if (batch) {
+				const parsed = parseWindowEvent(fields);
+				const update = parsed && batch(parsed);
+				if (!parsed || update === false) {
+					end(failure("failed", "malformed watch-window batch"));
+					return;
+				}
+				if (!update) return;
+				stream.latest = update;
+				clearTimeout(timer);
+				announce(null);
+				event = update;
+			} else event = parseEvent(fields);
 			if (event === null) return;
 			for (const subscriber of [...subscribers]) {
 				try {
+					if (event.type === "snapshot") subscriber.delivered = true;
 					subscriber.onEvent(event);
 				} catch {
 					// One subscriber's failure must not end the stream for the others.
@@ -1350,22 +1564,51 @@ function openEventStream(transport: Transport, timeoutMs: number): EventStream {
 }
 
 /**
- * Hear PanTerm's events (opened, closed, exited, focus, title) until `unsubscribe` or the stream ends, when
+ * Hear PanTerm's events (opened, closed, exited, focus, title, hidden, shown) until `unsubscribe` or the stream ends, when
  * `onEnd` says why (PanTerm exited, the relay died). Subscribe before listing, so the list misses no change.
  * The stream never holds PanCode's event loop open.
  */
-export async function subscribePantermEvents(
+export function subscribePantermEvents(
 	onEvent: (event: PantermEvent) => void,
 	options: PantermControlOptions & { readonly onEnd?: (why: PantermControlFailure) => void } = {},
+): Promise<PantermControlResult<{ unsubscribe: () => void }>> {
+	return subscribeStream(
+		"events",
+		(event) => {
+			if (event.type !== "snapshot") onEvent(event);
+		},
+		options,
+	);
+}
+
+/** The initial callback runs before the promise resolves. Late subscribers get the latest complete snapshot. */
+export function watchPantermWindow(
+	onSnapshot: (surfaces: readonly PantermWindowSurface[]) => void,
+	options: PantermControlOptions & { readonly onEnd?: (why: PantermControlFailure) => void } = {},
+): Promise<PantermControlResult<{ unsubscribe: () => void }>> {
+	return subscribeStream(
+		"watch-window",
+		(event) => {
+			if (event.type === "snapshot") onSnapshot(event.surfaces);
+		},
+		options,
+	);
+}
+
+async function subscribeStream(
+	verb: "events" | "watch-window",
+	onEvent: EventSubscriber["onEvent"],
+	options: PantermControlOptions & { readonly onEnd?: (why: PantermControlFailure) => void },
 ): Promise<PantermControlResult<{ unsubscribe: () => void }>> {
 	try {
 		const connected = await connectTransport(options);
 		if (!connected.ok) return connected;
 		const { transport } = connected;
-		let stream = eventStreams.get(transport.key);
+		const key = `${verb}\0${transport.key}`;
+		let stream = eventStreams.get(key);
 		if (stream === undefined || stream.ended) {
-			stream = openEventStream(transport, clampTimeoutMs(options.timeoutMs));
-			if (!stream.ended) eventStreams.set(transport.key, stream);
+			stream = openEventStream(transport, clampTimeoutMs(options.timeoutMs), verb, key);
+			if (!stream.ended) eventStreams.set(key, stream);
 		}
 		const subscriber: EventSubscriber = { onEvent, onEnd: options.onEnd, confirmed: false };
 		stream.subscribers.add(subscriber);
@@ -1379,6 +1622,15 @@ export async function subscribePantermEvents(
 			return stream.endReason ?? failure("failed", "the PanCode window closed the control connection");
 		}
 		subscriber.confirmed = true;
+		if (stream.latest && !subscriber.delivered) {
+			try {
+				onEvent(stream.latest);
+			} catch (error) {
+				stream.subscribers.delete(subscriber);
+				if (stream.subscribers.size === 0) stream.close();
+				return failure("failed", errorText(error));
+			}
+		}
 		const joined = stream;
 		let active = true;
 		return {
