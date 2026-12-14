@@ -101,6 +101,7 @@ interface GlobalCliFlags {
 	/** `--resume [id]`/`-r` or `--continue`/`-c` before any subcommand: the session the interactive app opens on. */
 	resume?: StartupResume;
 	attach?: StartupAttach;
+	persistentArgs?: readonly string[];
 	/** `--route role=target` (repeatable), `--routes <set>`, `--model <ref>` and `--thinking <level>` before any subcommand. */
 	route?: CallRouteFlags;
 	/**
@@ -174,6 +175,7 @@ export function extractGlobalFlags(
 	let maxContextTokens: number | undefined;
 	let resume: StartupResume | undefined;
 	let attach: StartupAttach | undefined;
+	let persistIndex: number | undefined;
 	let route: CallRouteFlags | undefined;
 	let fork = false;
 	const skillPaths: string[] = [];
@@ -234,6 +236,11 @@ export function extractGlobalFlags(
 			if (names === null || "error" in names) return failed(names?.error ?? `${arg} requires a value`);
 			toolLimits = { ...toolLimits, ...toolLimitConstraints(arg, names) };
 			i += 1;
+			continue;
+		}
+		if (arg === "--persist") {
+			if (persistIndex !== undefined) return failed("--persist may be given only once");
+			persistIndex = i;
 			continue;
 		}
 		const admission = parseAttachFlag(argv, i, attach);
@@ -339,6 +346,9 @@ export function extractGlobalFlags(
 	}
 	const toolConflict = toolLimits === undefined ? undefined : toolLimitConflict(toolLimits);
 	if (toolConflict !== undefined) return failed(toolConflict);
+	// The managed launcher is a file on disk. Never write a command-line credential into it (#73).
+	if (persistIndex !== undefined && apiKey !== undefined)
+		return failed("--persist cannot store --api-key; use a configured connection instead");
 	return {
 		noContextFiles,
 		noSkills,
@@ -354,6 +364,7 @@ export function extractGlobalFlags(
 		...(maxContextTokens === undefined ? {} : { maxContextTokens }),
 		...(resume === undefined ? {} : { resume }),
 		...(attach === undefined ? {} : { attach }),
+		...(persistIndex !== undefined ? { persistentArgs: argv.filter((_, index) => index !== persistIndex) } : {}),
 		...(route === undefined ? {} : { route }),
 	};
 }

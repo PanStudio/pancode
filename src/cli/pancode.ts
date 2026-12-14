@@ -344,8 +344,17 @@ async function applyStartupPantermWorkspace(
 	return { ok: true, options, launchCwd, savedWorkspaceTarget: false, notice: null };
 }
 
+async function startPersistentTerminal(args: readonly string[], remotePane: boolean): Promise<number> {
+	if (remotePane) {
+		process.stderr.write("pancode: --persist cannot launch inside a remote tab request\n");
+		return 2;
+	}
+	const { runPersistentTerminal } = await import("./remote-tab.js");
+	return runPersistentTerminal({ args });
+}
+
 export async function runPancodeCommand(
-	requested: BootOptions = {},
+	requested: BootOptions & { persistentArgs?: readonly string[] } = {},
 	dependencies: Partial<PancodeCommandDependencies> = {},
 ): Promise<number> {
 	const deps = { ...DEFAULT_DEPENDENCIES, ...dependencies };
@@ -360,6 +369,7 @@ export async function runPancodeCommand(
 	const pantermHost = terminalHost(process.env).panterm !== null;
 	let pendingLauncherNotice = consumeLauncherNotice(process.env);
 	let launchCwd = process.cwd();
+	if (requested.persistentArgs) return startPersistentTerminal(requested.persistentArgs, remotePaneMarker.present);
 	let options = requested;
 	if (options.attach !== undefined && process.platform === "win32") {
 		const { ATTACH_WINDOWS_ERROR } = await import("../domains/attach/socket.js");

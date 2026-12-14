@@ -88,7 +88,7 @@ Usage:
   pancode version [--json]     print the PanCode version (also --version, -v)
 
 Sessions and fleet runs:
-  pancode session <verb>       list, inspect, show, export, fork, compact, rename, remove or terminate sessions
+  pancode session <verb>       list, attach, reattach, inspect, show, export, fork, compact, rename, remove or terminate sessions
   pancode fleet <verb>         run playbooks; list, wait on, verify, land or cancel runs; admission
   pancode playbook <verb>      list, author, validate, and graph playbooks
   pancode evidence list|inspect <runId>  list runs or inspect one run's sealed evidence
@@ -117,6 +117,7 @@ Project and hub:
   pancode <verb> [--json]      a verb an installed extension declares; built-in names always win
 
 Interactive options:
+  --persist  Keep the full terminal running after disconnect (Linux with herdr). Return with pancode session reattach <id>.
   --resume, -r [id]  --continue, -c  --fork  --session-file <path>  --no-context-files, -nc
   --attach observe|approve|pair  Open the owner-only attach socket at launch (Unix only; off by default).
   --autonomy default|yolo  --allow-tools|--deny-tools|--delegate-tools <names>  --max-context-tokens <N>
@@ -265,6 +266,7 @@ async function main(argv: string[]): Promise<number> {
 		maxContextTokens,
 		resume,
 		attach,
+		persistentArgs,
 		route,
 		bootFlags,
 		rootFlags,
@@ -301,6 +303,10 @@ async function main(argv: string[]): Promise<number> {
 	}
 
 	const subArgs = subcommandIndex === -1 ? [] : rest.slice(subcommandIndex + 1);
+	if (persistentArgs && subcommand) {
+		printError("--persist starts the interactive terminal only; start pancode without a subcommand.");
+		return 2;
+	}
 	const bootOptions = {
 		...(apiKey === undefined ? {} : { apiKey }),
 		...(noContextFiles ? { noContextFiles: true } : {}),
@@ -396,6 +402,7 @@ async function main(argv: string[]): Promise<number> {
 			...(maxContextTokens === undefined ? {} : { maxContextTokens }),
 			...(resume === undefined ? {} : { resume }),
 			...(attach === undefined ? {} : { attach }),
+			...(persistentArgs ? { persistentArgs } : {}),
 			...(route === undefined ? {} : { route }),
 		});
 	}

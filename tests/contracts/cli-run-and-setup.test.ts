@@ -72,8 +72,24 @@ import {
 	seedOpenAICompatToolOrchestrator,
 	startOpenAICompatFixture,
 } from "../harness/openai-compat-fixture.js";
-import { isolatePancodeEnv, isolatePancodeEnvForTest, scratchPancodeEnvVars } from "../harness/scratch-env.js";
+import {
+	isolatePancodeEnv,
+	isolatePancodeEnvForTest,
+	makeScratchHome,
+	scratchPancodeEnvVars,
+} from "../harness/scratch-env.js";
 import { telemetryCall, telemetryViewOf } from "../harness/telemetry-view.js";
+
+test("persistent terminal commands refuse a missing host instead of starting ordinary chat", async (t) => {
+	const home = makeScratchHome();
+	t.after(home.cleanup);
+	const env = { ...process.env, ...home.env, PATH: home.dir };
+	for (const args of [["--persist"], ["session", "reattach", "not-live"]]) {
+		const result = await runCli(args, { cwd: home.dir, env });
+		strictEqual(result.code, 1, result.stderr);
+		match(result.stderr, process.platform === "linux" ? /herdr.*not found/u : /require Linux/u);
+	}
+});
 
 test("run --agent --json carries an admission_refused frame for a refused dispatch", () => {
 	const frame = admissionRefusedFrame({ json: true, agentId: "coder" }, "admission refused: no route", true, 2);
