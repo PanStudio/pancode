@@ -11,6 +11,7 @@ import {
 	collectRedirectTargets,
 	hasSedInPlaceFlag,
 	isInterestingWriteTarget,
+	quotedLiteralPath,
 	sedFileOperands,
 } from "./command-write-targets.js";
 import type { HeredocReader } from "./heredoc-bodies.js";
@@ -96,7 +97,7 @@ export type CommandPathEvent =
 			/** True when emitted from `env -C` / `--chdir` rather than a plain `cd`/`pushd`. */
 			viaEnv?: true;
 	  }
-	| { kind: "write"; target: string }
+	| { kind: "write"; target: string; literal?: true }
 	| {
 			kind: "link";
 			symbolic: boolean;
@@ -401,7 +402,13 @@ function collectSegmentPathEvents(
 	collectRedirectTargets(segment, writes);
 	collectInvokedWriteTargets(argv, writes);
 	collectInPlaceEditTargets(argv, writes);
-	for (const target of writes.filter(isInterestingWriteTarget)) walk.events.push({ kind: "write", target });
+	if (writes.length > 0) {
+		// A synthesized target, or a spelling also used unquoted, has no unambiguous quote provenance (#77).
+		const literal = new Map<string, boolean>();
+		for (const word of segment) literal.set(word.value, literal.get(word.value) !== false && quotedLiteralPath(word));
+		for (const target of writes.filter(isInterestingWriteTarget))
+			walk.events.push({ kind: "write", target, ...(literal.get(target) ? { literal: true } : {}) });
+	}
 	collectLinkEvents(argv, walk.events);
 	const deletesFrom = walk.events.length;
 	collectDeleteEvents(argv, walk.events);

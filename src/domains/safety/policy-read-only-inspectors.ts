@@ -6,6 +6,7 @@ import path from "node:path";
 import { canonicalizePath, type PathWalkMemo } from "../../core/path-canonical.js";
 import type { ShellToken } from "../../core/shell-scan.js";
 import { scanShellLike } from "../../core/shell-scan.js";
+import { quotedLiteralPath, redirectWriteTarget } from "./command-write-targets.js";
 import { quotedStep, rgConfigRefusal } from "./policy-command-tables.js";
 import type { ReadScopeExemptRoot } from "./read-scope.js";
 import { readScopeEscape } from "./read-scope.js";
@@ -234,7 +235,7 @@ const EXIT_STATUS_PARAMETER = /\$(?:\?|\{\?\})/gu;
 const PRINT_ONLY_COMMANDS: ReadonlySet<string> = new Set(["echo", "printf"]);
 
 /**
- * The command with each `$?` that is an `echo` or `printf` operand replaced
+ * Hide literal write targets from the variable rail (#77), and replace each `$?` that is an `echo` or `printf` operand
  * by `0`. Bash expands `$?` to a decimal integer, so as a printed operand it
  * hides no path or option, and `pytest -q; echo $?` is how a model reads an
  * exit code. Fleet repair workers had that compound refused as hidden content
@@ -246,12 +247,22 @@ export function maskPrintedExitStatus(command: string): string {
 	let segmentHead: string | undefined;
 	let masked = "";
 	let cursor = 0;
-	for (const token of scanShellLike(command)) {
+	const tokens = scanShellLike(command);
+	for (const [index, token] of tokens.entries()) {
 		if (token.operator) {
 			segmentHead = undefined;
 			continue;
 		}
 		if (segmentHead === undefined) {
+			if (
+				token.value.includes("$") &&
+				quotedLiteralPath(token) &&
+				redirectWriteTarget(tokens[index - 1], token) !== null
+			) {
+				masked += `${command.slice(cursor, token.start)}_`;
+				cursor = token.end;
+				continue;
+			}
 			segmentHead = token.value;
 			continue;
 		}

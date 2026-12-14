@@ -56,7 +56,7 @@ type ShellInvocation =
  */
 const NEXT_WORD_OPTION_SHELLS: ReadonlySet<string> = new Set(["sh", "bash", "dash"]);
 
-function segmentShellInvocation(segment: ReadonlyArray<string>): ShellInvocation {
+export function segmentShellInvocation(segment: ReadonlyArray<string>): ShellInvocation {
 	const commandIndex = commandTokenIndex(segment);
 	if (commandIndex === null) return { kind: "none" };
 	const shell = shellName(segment[commandIndex]);

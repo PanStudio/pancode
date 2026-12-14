@@ -8,6 +8,8 @@ import { gitExecFileAsync, gitExecFileSync } from "../../core/internal-git-run.j
 
 export interface CheckoutSnapshot {
 	root: string;
+	/** The commit behind a clean, pre-spawn checkout. A dirty tree cannot be reconstructed from HEAD (#77). */
+	cleanHead?: string;
 	paths: ReadonlyMap<string, string>;
 }
 
@@ -122,13 +124,16 @@ async function observeCheckout(cwd: string, reference: CheckoutSnapshot | null):
 	// Taken before any file is read, so the tick window covers every read this snapshot makes.
 	const startedNs = BigInt(Date.now()) * 1_000_000n;
 	let root: string;
+	let head: string | undefined;
 	let status: Buffer;
 	try {
-		const top = await gitExecFileAsync(["-C", cwd, ...ROOT_ARGS], {
+		const top = await gitExecFileAsync(["-C", cwd, ...ROOT_ARGS, "--revs-only", "HEAD"], {
 			timeout: 10_000,
 			encoding: "buffer",
 		});
-		root = await realpath(top.stdout.toString("utf8").trim());
+		const lines = top.stdout.toString("utf8").trimEnd().split("\n");
+		if (lines.length === 2 && /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/u.test(lines[1] ?? "")) head = lines.pop();
+		root = await realpath(lines.join("\n"));
 		status = (await gitExecFileAsync(["-C", root, ...STATUS_ARGS], { ...STATUS_OPTIONS, encoding: "buffer" })).stdout;
 	} catch {
 		return null;
@@ -192,7 +197,7 @@ async function observeCheckout(cwd: string, reference: CheckoutSnapshot | null):
 		else racy.delete(name);
 		paths.set(name, entry.identity);
 	});
-	const snapshot = { root, paths };
+	const snapshot = { root, paths, ...(reference === null && head && status.length === 0 ? { cleanHead: head } : {}) };
 	observations.set(snapshot, { stats, racy });
 	return snapshot;
 }

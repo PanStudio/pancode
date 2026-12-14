@@ -115,6 +115,7 @@ export async function sealAttemptReceipt(rt: DispatchRuntime, attempt: Finalizin
 		steering,
 		sealedResultContractFact,
 		validationGrounding === null ? null : cloneValidationGrounding(validationGrounding),
+		observedRunEffects,
 	);
 	receiptDraft.verdict = runVerdict;
 	// What the run's limitation calls recorded, which its own report can leave out (row 371).

@@ -9,6 +9,19 @@ import { pathArgs } from "./validation-check-match.js";
 
 const STANDARD_DEV_TARGETS = new Set(["/dev/null", "/dev/stdout", "/dev/stderr", "/dev/tty", "/dev/zero"]);
 
+export function quotedLiteralPath(word: ShellToken): boolean {
+	return (
+		!word.hiddenContent &&
+		!word.unterminated &&
+		!word.substitutions &&
+		!word.homeRelative &&
+		!word.unquotedBrace &&
+		word.spans?.every(
+			({ text, kind }) => kind === "literal" || (kind === "double" ? !/[$`]/u.test(text) : !/[$`*?[]/u.test(text)),
+		) === true
+	);
+}
+
 export function collectRedirectTargets(segment: ReadonlyArray<ShellToken>, out: string[]): void {
 	for (let index = 0; index < segment.length - 1; index += 1) {
 		const target = redirectWriteTarget(segment[index], segment[index + 1]);

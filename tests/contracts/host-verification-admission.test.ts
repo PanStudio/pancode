@@ -8,6 +8,7 @@ import { afterEach, beforeEach, describe, it } from "node:test";
 import { projectDispatchedRunOutcome } from "../../src/cli/modes/headless-dispatched-runs.js";
 import { DEFAULT_SETTINGS } from "../../src/core/defaults.js";
 import { appendHostHandoffNotes } from "../../src/core/host-verification.js";
+import { sandboxAvailability } from "../../src/core/sandbox/availability.js";
 import { mutationReportFailures, validateMutation } from "../../src/domains/agents/result-contract-builder-report.js";
 import type { ObservedRunEffects, ResultContract } from "../../src/domains/agents/result-contract-types.js";
 import { stopSisterRepositoryRefreshes } from "../../src/domains/context/sister-repository.js";
@@ -616,6 +617,54 @@ describe("settledByObservedPass: final-tree observed passes settle matching repo
 			},
 		];
 	}
+
+	it("host replay excuses a remaining old failure, not a new one or a dirty baseline", async () => {
+		const cwd = project([]);
+		const test = join(cwd, "test_legacy.py");
+		writeFileSync(
+			test,
+			[
+				"from pathlib import Path",
+				"import unittest",
+				"state = Path('input.txt').read_text().strip()",
+				"class Cases(unittest.TestCase):",
+				"    def test_1(self): self.fail('old')",
+				"    def test_2(self): self.assertNotEqual(state, 'base')",
+				"    def test_3(self): self.assertNotEqual(state, 'new')",
+			].join("\n"),
+		);
+		execFileSync("git", ["-C", cwd, "add", "test_legacy.py"]);
+		execFileSync("git", ["-C", cwd, "commit", "-qm", "tests"]);
+		const command = "python3 -m unittest -q";
+		const report = {
+			completion: { state: "done", limitations: [], unverified: [] },
+			mutatedPaths: ["input.txt"],
+			validations: [{ name: command, passed: false, evidence: "already broken", baseline: false }],
+		};
+		for (const state of ["fixed", "new", "dirty", "added-test"]) {
+			writeFileSync(join(cwd, "input.txt"), state === "dirty" ? "dirty\n" : "base\n");
+			const { receipt } = await settleStubBuilder({
+				cwd,
+				report,
+				beforeExit: () => {
+					writeFileSync(join(cwd, "input.txt"), state);
+					if (state === "added-test") writeFileSync(join(cwd, "test_added.py"), "\n");
+				},
+				events: [
+					...toolCallEvents("edit", "edit", { path: "input.txt", edits: [] }),
+					...toolCallEvents("after", "bash", { command }, true),
+					{ type: "pancode_helper_result", payload: { version: 1, kind: "mutation-report", data: report } },
+				],
+			});
+			const known = state === "fixed" && sandboxAvailability().backend === "bwrap";
+			strictEqual(receipt.outcome, known ? "succeeded" : "failed", receipt.outcomeDetail ?? state);
+			if (known) {
+				match(receipt.outcomeDetail ?? "", /already failing before the change: python3 -m unittest/u);
+				strictEqual(receipt.verification.state, "unverified");
+				deepStrictEqual(receipt.quality.typedValidations, []);
+			}
+		}
+	});
 
 	function assertCleared(
 		label: string,

@@ -11,6 +11,7 @@ import { nodeResultContractFilesystem } from "../agents/result-contract-filesyst
 import type { ActionClass } from "../safety/action-classifier.js";
 import { workerHasNetworkPosture } from "./admission-scope.js";
 import type { AttemptSettlementState, FinalizingAttempt } from "./attempt-state.js";
+import { confirmWorkerFailures } from "./attempt-verify.js";
 import type { DispatchRuntime } from "./bundle-runtime.js";
 import { awaitEventDrain, recordFinalRunTimingAndDrops } from "./bundle-support.js";
 import { reportDispatchDiagnostic } from "./dispatch-diagnostic.js";
@@ -323,6 +324,16 @@ export async function gradeAttemptResult(
 	const steering = snapshotSteeringProvenance();
 	const capturedOutput = outputCapture.snapshot();
 	const finalText = capturedOutput?.state === "final" ? capturedOutput.text : null;
+	if (
+		settling.finalOutcome === "succeeded" &&
+		gradeContract.role === "builder" &&
+		appliedResultContract?.kind === "mutation-report" &&
+		observedRunEffects.mutationObserved &&
+		observedRunEffects.failedBashChecks
+	) {
+		const baselineFailures = await confirmWorkerFailures(rt, attempt, observedRunEffects.failedBashChecks);
+		if (baselineFailures.size) observedRunEffects = { ...observedRunEffects, baselineFailures };
+	}
 	const resultContract = validateRecipeResult({
 		contract: appliedResultContract,
 		reachedTerminalResult: resultContractWasDue(

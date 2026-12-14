@@ -19,6 +19,7 @@ import { after, afterEach, before, beforeEach, describe, it, test } from "node:t
 import { AcpToolMediator } from "../../src/acp/tool-mediator.js";
 import { runBashCommand } from "../../src/core/bash-exec.js";
 import { sha256Hex } from "../../src/core/hash.js";
+import { sandboxAvailability } from "../../src/core/sandbox/availability.js";
 import { scanShellLike } from "../../src/core/shell-scan.js";
 import { ToolNames } from "../../src/core/tool-names.js";
 import {
@@ -177,6 +178,55 @@ describe("safety gate boundary", () => {
 			? mapAutonomy(level, decision.actionClass, { executeRecognized: decision.execRecognition !== "unrecognized" })
 			: decision.kind;
 	}
+
+	it("keeps dynamic writes classified and admits workspace-wide sandbox findings only", () => {
+		const worker = createSafetyPolicyEngine({ workerSandboxConfinesWrites: true });
+		const rooted = createSafetyPolicyEngine({
+			workerSandboxConfinesWrites: true,
+			writeRoots: ["pkg/"],
+			writeRootsOsConfined: true,
+		});
+		const unconfined = engine();
+		for (const target of ["'t/*star*.txt'", '"a[1].txt"', "'$x.txt'"]) {
+			const call = bashCall(`echo 1 > ${target}`);
+			strictEqual(unconfined.evaluate(call).kind, "allow", target);
+			strictEqual(worker.evaluate(call).ruleId, "worker-sandbox-contained", target);
+		}
+		for (const command of ["echo 1 > *x*.txt", "echo 1 > $x", 'echo 1 > "$x"', 'echo 1 > "x"*'])
+			strictEqual(classify(bashCall(command)).actionClass, "system_modify", command);
+		const commands = [
+			`cat > bind.sh <<'EOF'\ndir=$(dirname -- "$1")\nEOF\nbash bind.sh /dev/null`,
+			"B=$(pwd)/bind.sh; bash $B LIST",
+			"mkdir -p /tmp/mk && cp Makefile /tmp/mk/ && cd /tmp/mk && make",
+			'd=$(mktemp -d); echo 1 > "$d/a"',
+			"for f in 00 05 10; do sed -i 's/a/b/' pkg/mod$f.py; done",
+			`actual=$(bash ./bind.sh t/LIST); [ "$actual" = 'X' ]`,
+		];
+		for (const command of commands) {
+			const call = bashCall(command);
+			const decision = worker.evaluate(call);
+			if (sandboxAvailability().backend !== "bwrap") strictEqual(decision.kind, "ask", command);
+			else deepStrictEqual([decision.kind, decision.ruleId], ["allow", "worker-sandbox-contained"], command);
+			strictEqual(unconfined.evaluate(call).kind, "ask", command);
+			strictEqual(rooted.evaluate(call).kind, "ask", command);
+			strictEqual(worker.evaluate({ tool: ToolNames.Bash, args: { command, unsandboxed: true } }).kind, "ask", command);
+		}
+		for (const command of [
+			"trap 'git push' EXIT; x=$(pwd)",
+			"cat > x.sh <<'EOF'\nx=$(pwd)\ncat .env\nEOF",
+			"echo 1 > '.git/*'",
+			"echo 1 > /tmp/../x",
+			'd=$(mktemp -d); echo 1 > "$d/../../x"',
+			"echo $(git push)",
+			"echo `npm publish`",
+			`cat > x <<'EOF'\nx=$(pwd)\ngit push\nEOF\nbash x`,
+			`x=$(bash -c 'git push')`,
+			"x=$(cat .env)",
+			"x=$(echo 1 > .pancode/notes)",
+			"cmd=git; x=$($cmd push)",
+		])
+			strictEqual(worker.evaluate(bashCall(command)).kind === "allow", false, command);
+	});
 
 	it("hard-blocks zero-access paths before confirmation or ordinary ask rails", () => {
 		const policy = engine();

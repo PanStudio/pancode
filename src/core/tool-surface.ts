@@ -270,7 +270,7 @@ export function gatewayChainReceipts(toolName: string, result: unknown): Gateway
 					...(typeof admission.ruleId === "string" ? { ruleId: admission.ruleId } : {}),
 					...(typeof admission.reasonCode === "string" ? { reasonCode: admission.reasonCode } : {}),
 					...(typeof admission.blockReason === "string" ? { blockReason: admission.blockReason } : {}),
-					...(admission.outcome === "error" && admission.unresolved === true ? { unresolved: true as const } : {}),
+					...(admission.unresolved === true ? { unresolved: true as const } : {}),
 				},
 			},
 		];

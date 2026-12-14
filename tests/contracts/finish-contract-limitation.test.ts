@@ -6,7 +6,16 @@ import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:f
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it, type TestContext } from "node:test";
+import type { CompletionDeclaration } from "../../src/core/completion.js";
 import { ToolNames } from "../../src/core/tool-names.js";
+import { grade } from "../../src/domains/dispatch/grading.js";
+import {
+	deriveRunVerification,
+	typedValidationFactsFromObservedEffects,
+} from "../../src/domains/dispatch/run-findings.js";
+import { recordToolFinish } from "../../src/domains/dispatch/tool-stats.js";
+import type { ToolCallStat } from "../../src/domains/dispatch/types.js";
+import { countCheckingCalls } from "../../src/domains/dispatch/worker-event-fold.js";
 import { composeTrustStatus } from "../../src/domains/evidence/trust-status.js";
 import { classifyCall, settleCheckCall } from "../../src/domains/safety/check-classifier.js";
 import type { CompletionEvaluationInput } from "../../src/domains/safety/decision-events.js";
@@ -24,6 +33,9 @@ import { createFinishContractRegistration } from "../../src/domains/safety/finis
 import { runCheckFacts } from "../../src/domains/safety/observed-checks.js";
 import { checkOutputReader, createRunEffectsRecorder } from "../../src/domains/safety/run-effects.js";
 import { turnSettlementFromCalls } from "../../src/domains/telemetry/call-facts.js";
+import { createWorkerSafety } from "../../src/engine/worker-tools.js";
+import { resolveAgentTools } from "../../src/tools/agent-tools.js";
+import { bashTool } from "../../src/tools/bash.js";
 import { builtin } from "../../src/tools/builtin-tool-catalog.js";
 import {
 	completionOfToolResult,
@@ -36,6 +48,7 @@ import {
 import { LIMITATION_REASONS, limitationTool } from "../../src/tools/limitation.js";
 import { validateBuiltinToolPolicy } from "../../src/tools/policy.js";
 import { prepareToolArgs } from "../../src/tools/registry/call-prep.js";
+import { createRegistry } from "../../src/tools/registry.js";
 import { verifyTool } from "../../src/tools/verify/index.js";
 
 const SOURCE = { source: "builtin" } as never;
@@ -112,6 +125,42 @@ function workspace(t: TestContext, prefix: string) {
 }
 
 describe("finish contract: the limitation receipt replaces the prose regex", () => {
+	it("keeps only typed no-runner and out-of-scope notes on a declared done, unchanged answer", () => {
+		const done: CompletionDeclaration = { state: "done", limitations: [], unverified: [] };
+		const outcome = (reasons: string[], completion: CompletionDeclaration | null = done) =>
+			grade(
+				{ role: "builder", obligation: "change-or-declared", contractKind: "mutation", toolLaneObserved: true },
+				{
+					termination: { outcome: "succeeded", detail: null },
+					workerCode: { code: null },
+					finishGateEngaged: false,
+					blockedWrites: null,
+					work: {
+						activity: { executed: 2, observations: 1, mutatingSucceeded: false, storeWritten: false },
+						mutatedPathCount: 0,
+						blockedStateChanging: 0,
+						escalations: { denied: 0, timedOut: 0 },
+						recordedLimitations: ["no-runner", "out-of-scope"],
+						recordedLimitationReasons: reasons,
+						writeRootRequest: null,
+						completion,
+						ungroundedChecks: [],
+						gateVerdict: null,
+					},
+				},
+			).outcome;
+		strictEqual(outcome(["no-runner", "out-of-scope"]), "succeeded");
+		strictEqual(outcome(["no-runner", "out-of-scope"], null), "failed");
+		strictEqual(outcome(["no-runner", "out-of-scope"], { ...done, remaining: ["edit"] }), "failed");
+		strictEqual(
+			outcome(["no-runner", "out-of-scope"], { ...done, limitations: [{ what: "edit", why: "blocked_by_policy" }] }),
+			"failed",
+		);
+		strictEqual(outcome(["no-runner"]), "failed");
+		for (const reason of ["blocked", "environment", "write-root", "remove", "other"])
+			strictEqual(outcome(["no-runner", reason]), "failed", reason);
+	});
+
 	it("does not demand code checks for PanCode settings and fleet definitions", () => {
 		for (const path of [".pancode/settings.yaml", ".pancode/settings.local.yaml", ".pancode/playbooks/review-sol.md"]) {
 			const entries = mutationWindow(path);
@@ -937,6 +986,64 @@ describe("finish contract: the limitation receipt replaces the prose regex", () 
 			rmSync(hook);
 		}
 		strictEqual(classifyCall(ToolNames.Bash, { command: "git add src/thing.ts" }, { cwd: repo }).changesTree, false);
+	});
+
+	it("does not credit a check when only the missing launcher's status printer ran", async (t) => {
+		const root = workspace(t, "finish-echo-");
+		const stats = new Map<string, ToolCallStat>();
+		const registry = createRegistry({ safety: createWorkerSafety(), autonomy: () => "yolo" });
+		registry.register(builtin(bashTool, SOURCE));
+		const tool = resolveAgentTools({
+			registry,
+			telemetry: { onFinish: (event) => recordToolFinish(stats, event) },
+		}).find((entry) => entry.name === ToolNames.Bash);
+		ok(tool);
+		await tool.execute("missing", { command: `${root}/python -m pytest -q; echo "EXIT:$?"` });
+		strictEqual(countCheckingCalls(stats, []), 0);
+	});
+
+	it("distinguishes a missing or non-executable bash check from one that ran and returned 127", async (t) => {
+		const root = workspace(t, "finish-launch-");
+		const launcher = join(root, "python");
+		const check = `${launcher} -m pytest test_slug.py -q`;
+		const recorder = createRunEffectsRecorder(root);
+		const run = async (command: string) => {
+			recorder.start("b", ToolNames.Bash, { command });
+			const result = await bashTool.run({ command });
+			const failed = result.kind === "error";
+			recorder.checkOutcome("b", failed ? "error" : "ok", result.details?.unresolved === true);
+			recorder.finish("b", failed, result);
+			return recorder.snapshot();
+		};
+		for (const suffix of ["", " 2>&1 | tail -5", '; echo "EXIT:$?"']) {
+			const effects = await run(check + suffix);
+			ok(effects.notRunChecks.has(check));
+			const typedValidations = typedValidationFactsFromObservedEffects(effects);
+			deepStrictEqual(typedValidations, []);
+			strictEqual(deriveRunVerification({ toolStats: [], typedValidations }).state, "unverified");
+		}
+		writeFileSync(launcher, "#!/bin/bash\nmissing_dependency_for_check\n", { mode: 0o600 });
+		strictEqual((await run(check)).checkOutcomes.size, 0);
+		chmodSync(launcher, 0o755);
+		const red = await run(check);
+		strictEqual(red.checkOutcomes.get(check), false);
+		strictEqual(red.notRunChecks.size, 0);
+		chmodSync(launcher, 0o600);
+		strictEqual((await run(check)).checkOutcomes.get(check), false);
+		strictEqual(recorder.snapshot().notRunChecks.size, 0);
+		recorder.start("edit", ToolNames.Write, { path: "slug.py", content: "fixed" });
+		recorder.finish("edit", false);
+		await run(check);
+		recorder.start("next", ToolNames.Edit, { path: "slug.py" });
+		recorder.finish("next", false);
+		strictEqual(recorder.snapshot().notRunChecks.size, 0);
+		await run(check);
+		writeFileSync(`${launcher}3`, "#!/bin/bash\nexit 0\n", { mode: 0o755 });
+		const green = await run(`${launcher}3 -m pytest test_slug.py -q`);
+		deepStrictEqual(
+			typedValidationFactsFromObservedEffects(green).map((fact) => fact.passed),
+			[true],
+		);
 	});
 
 	it("a verify call that could not run is no failed check; one that ran red is (L10)", (t) => {

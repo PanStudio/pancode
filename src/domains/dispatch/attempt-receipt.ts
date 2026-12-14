@@ -92,6 +92,7 @@ export function createAttemptReceiptDraft(rt: DispatchRuntime, attempt: RunningA
 		steering: ReadonlyArray<RunSteeringProvenance>,
 		resultContract: RunResultContractFact | null,
 		validationGrounding: RunValidationGrounding | null,
+		effectsSnapshot: ReturnType<typeof runEffects.snapshot>,
 	): RunResultDraft => {
 		// A canceled run seals status "interrupted" and must not report exit 0:
 		// the terminal state disagrees with a success code. This mirrors the ACP
@@ -104,7 +105,6 @@ export function createAttemptReceiptDraft(rt: DispatchRuntime, attempt: RunningA
 		for (const wrapper of gatewayFinishes.values()) recordToolFinish(toolStats, wrapper);
 		gatewayFinishes.clear();
 		const checkFreshness = runEffects.checkFreshness();
-		const effectsSnapshot = runEffects.snapshot();
 		const rawToolActivity = summarizeToolActivity(toolStats, (tool) => safety.classify({ tool }).actionClass);
 		const toolActivity =
 			!rawToolActivity.mutatingSucceeded && effectsSnapshot.mutatedPaths.size > 0

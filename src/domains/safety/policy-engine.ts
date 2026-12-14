@@ -16,7 +16,7 @@ import { createEngineFloor } from "./policy/floor.js";
 import { compileEngineInformationFlow } from "./policy/flow.js";
 import { createEngineNet } from "./policy/net.js";
 import { createEnginePathPolicies } from "./policy/paths.js";
-import { createEngineResort } from "./policy/resort.js";
+import { createEngineResort, workerContainedAsk } from "./policy/resort.js";
 import { createEngineScoped } from "./policy/scoped.js";
 import { createEngineTaskGate } from "./policy/task-gate.js";
 import { flowSourceCallFor } from "./policy-bash-paths.js";
@@ -370,8 +370,19 @@ export function createSafetyPolicyEngine(options: SafetyPolicyEngineOptions = {}
 			});
 		}
 		const gate = rawCall.tool === ToolNames.Verify ? taskGateUnderJudgment(rawCall) : null;
-		const decision =
+		let decision =
 			gate === null ? evaluateScoped(rawCall, posture, scope) : evaluateTaskGate(rawCall, gate, posture, scope);
+		if (
+			workerSandboxContained &&
+			writeRoots.length === 0 &&
+			scope === undefined &&
+			rawCall.tool === ToolNames.Bash &&
+			decision.kind === "ask" &&
+			!projectPolicy.commands.some((entry) => entry.requireConfirmation)
+		)
+			decision = workerContainedAsk(rawCall, decision, cwd, (command) =>
+				evaluateScoped({ ...rawCall, args: { ...rawCall.args, command } }, undefined, undefined),
+			);
 		// A judge's allow runs the asked call without a second admission, so an
 		// ask counts as well as an allow; the refresh waits for the next typed write.
 		if (decision.kind !== "block" && mayRewriteGitConfig(rawCall, decision, cwd)) gitControls.markStale();

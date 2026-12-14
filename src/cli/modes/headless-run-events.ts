@@ -342,8 +342,9 @@ export function recordToolEnd(stats: HeadlessMainAgentRunStats, event: ChatLoopE
 		const durationMs = durationMsFromEvent(event);
 		if (durationMs !== undefined) stat.totalDurationMs += durationMs;
 		// A notice the spent observation pool returned in place of the call is withheld, not ok (C-17).
-		const withheld = resultNotExecuted(event.result) === "observation_budget";
 		const rawDetails = (event.result as { details?: unknown } | null | undefined)?.details;
+		const withheld =
+			resultNotExecuted(event.result) === "observation_budget" || (isRecord(rawDetails) && rawDetails.unresolved === true);
 		const refusedError =
 			(outcome === "error" || (outcome === undefined && event.isError)) &&
 			isRefusedToolError({

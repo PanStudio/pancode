@@ -1,10 +1,16 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { canonicalizePath } from "../../../core/path-canonical.js";
+import path from "node:path";
+import { canonicalizePath, canonicalizeRawPath } from "../../../core/path-canonical.js";
+import { isSameOrDescendant } from "../../../core/path-containment.js";
+import { sandboxAvailability } from "../../../core/sandbox/availability.js";
+import { workerSandboxWritesNothing } from "../../../core/sandbox/worker-process.js";
 import { selfPancodeBinDir } from "../../../core/tool-env-controls.js";
 import { ToolNames } from "../../../core/tool-names.js";
 import type { Classification, ClassifierCall } from "../action-classifier.js";
-import { cleansIgnoredFiles, SNAPSHOT_RECOVERABLE_GIT_PATTERNS } from "../containment.js";
+import { extractCommandPathWalks } from "../command-path-walks.js";
+import { readCommand, stepsOf } from "../command-reading.js";
+import { cleansIgnoredFiles, outwardShellReason, SNAPSHOT_RECOVERABLE_GIT_PATTERNS } from "../containment.js";
 import { CONFIRMED_POSTURE } from "../contract.js";
 import type { DamageControlMatch } from "../damage-control.js";
 import type { evaluateBashPolicy } from "../policy-bash-net.js";
@@ -24,8 +30,9 @@ import type { DeferredAsk, SafetyPolicyDecision, SourcedRule } from "../policy-e
 import { SCRIPT_UNPLACEABLE_RULE_ID } from "../policy-floor-scripts.js";
 import { HUB_CONFIRM_RULE_ID } from "../routing-settings.js";
 import { SANDBOX_ESCAPE_RULE_ID } from "../sandbox-escape.js";
+import { INNER_SHELL_MAX_DEPTH, segmentShellInvocation } from "../shell-segments.js";
 import { isStandaloneHubStateMutation } from "../skill-mutation-commands.js";
-import { type DecisionBase, gateDecision } from "./decisions.js";
+import { allowDecision, baseDecision, type DecisionBase, gateDecision } from "./decisions.js";
 
 /** What {@link OperatorDefaultScope} resolves to for one evaluation. */
 export interface DefaultResort {
@@ -49,6 +56,120 @@ export const WORKER_SANDBOX_CONTAINED_RULE_ID = "worker-sandbox-contained";
  * A project command id cannot take them because its reason code is prefixed with `project-policy:`.
  */
 const SCRIPT_CONTENT_ASKS: ReadonlySet<string> = new Set([HIDDEN_CONTENT_RULE_ID, SCRIPT_UNPLACEABLE_RULE_ID]);
+
+function containedFinding(decision: SafetyPolicyDecision): boolean {
+	if (decision.kind !== "ask" || decision.match) return false;
+	if (decision.reasonCode === "bash-command-substitution") return true;
+	return (
+		decision.reasonCode === "system-modify-confirm" &&
+		decision.classification.reasons.length > 0 &&
+		decision.classification.reasons.every((reason) =>
+			/^(?:write-path-unknown-base: |(?:write-path-outside-cwd|bash-cd-outside-workspace): \/tmp(?:\/|$))/u.test(reason),
+		)
+	);
+}
+
+/** The sandbox bounds writes, not a nested command's other effects. Judge each body as a new call (#77). */
+function containedBodies(
+	command: string,
+	cwd: string,
+	judge: (body: string) => SafetyPolicyDecision,
+	depth = 0,
+): boolean {
+	if (depth > INNER_SHELL_MAX_DEPTH || outwardShellReason(command) !== null) return false;
+	const reading = readCommand(command);
+	if (
+		reading.tokens.some((t) => t.unterminated || t.hiddenContent || /(?:^|[^\w])\.(?:git|pancode)(?:\/|$)/u.test(t.value))
+	)
+		return false;
+	for (const walk of extractCommandPathWalks(command)) {
+		for (const event of walk) {
+			if (event.kind === "link" && event.symbolic) return false;
+			if (event.kind !== "write" && event.kind !== "cd") continue;
+			const target = event.target;
+			// The shell, not this walk, expands a home path or a wildcard that can match `.git`.
+			if (/[\r\n]|^~|(?:^|\/)\.[^/]*[*?[{]/u.test(target) || target.split("/").includes("..")) return false;
+			const real = canonicalizeRawPath(target, cwd);
+			if (!real || /\/\.(?:git|pancode)(?:\/|$)/u.test(real)) return false;
+			if (
+				!isSameOrDescendant(real, cwd) &&
+				!(path.isAbsolute(target) && isSameOrDescendant(target, "/tmp") && isSameOrDescendant(real, "/tmp"))
+			)
+				return false;
+		}
+	}
+	const bodies = new Set<string>();
+	if (reading.tokens.some((t) => t.operator && t.value === "<<")) {
+		if (!reading.syntax) return false;
+		for (const doc of reading.syntax.heredocs) {
+			if (!doc.closed) return false;
+			bodies.add(doc.body);
+		}
+	}
+	for (const step of stepsOf(reading.bodyless)) {
+		const name = step.index === null ? "" : (step.argv[step.index] ?? "");
+		if (/[$`*?{]|\[.+\]/u.test(name) || name === "eval") return false;
+		if (outwardShellReason(command.slice(step.tokens[0]?.start, step.tokens.at(-1)?.end)) !== null) return false;
+		if (name === "trap") {
+			const body = step.args[step.args[0] === "--" ? 1 : 0];
+			if (!body || !readCommand(body).syntax) return false;
+			bodies.add(body);
+		}
+		if (name === "echo" || name === "printf") {
+			for (const arg of step.args) {
+				if (!/\s/u.test(arg)) continue;
+				if (outwardShellReason(arg) !== null || judge(arg).kind === "block") return false;
+			}
+		}
+		const shell = segmentShellInvocation(step.argv);
+		if (shell.kind === "opaque" || shell.kind === "stdin") return false;
+		if (shell.kind === "inline") {
+			if (!shell.script || !readCommand(shell.script).syntax) return false;
+			bodies.add(shell.script);
+		}
+		for (const token of step.tokens) {
+			if (token.commandSubstitution && !token.substitutions?.length) return false;
+			for (const body of token.substitutions ?? []) {
+				if (!readCommand(body).syntax) return false;
+				bodies.add(body);
+			}
+		}
+	}
+	for (const body of bodies) {
+		if (!body.trim()) continue;
+		const decision = judge(body);
+		if (decision.kind !== "allow" && !containedFinding(decision)) return false;
+		if (!containedBodies(body, cwd, judge, depth + 1)) return false;
+	}
+	return true;
+}
+
+export function workerContainedAsk(
+	call: ClassifierCall,
+	decision: SafetyPolicyDecision,
+	cwd: string,
+	judge: (body: string) => SafetyPolicyDecision,
+): SafetyPolicyDecision {
+	const command = decision.command;
+	if (
+		!command ||
+		!containedFinding(decision) ||
+		!containedShellCall(call, decision.classification, null) ||
+		workerSandboxWritesNothing() ||
+		sandboxAvailability().backend !== "bwrap" ||
+		!isSameOrDescendant(decision.cwd, cwd) ||
+		!containedBodies(command, cwd, judge)
+	)
+		return decision;
+	const classification: Classification = { actionClass: "execute", reasons: decision.classification.reasons };
+	return allowDecision(baseDecision(call, classification, decision.cwd, decision.posture, command), {
+		ruleId: WORKER_SANDBOX_CONTAINED_RULE_ID,
+		reasonCode: WORKER_SANDBOX_CONTAINED_RULE_ID,
+		reasons: ["this worker's OS sandbox confines writes to the workspace and its private /tmp"],
+		policySource: "builtin-classifier",
+		execRecognition: "recognized",
+	});
+}
 
 export function createEngineResort(
 	cwd: string,

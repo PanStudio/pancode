@@ -105,7 +105,7 @@ export function lintScriptFollowUpChecks(check: ResolvedCheck): ResolvedCheck[] 
 }
 
 /** Absolute paths of the files a task worktree changed against its base, or null when Git cannot say. */
-function taskChangedPaths(worktree: { path: string; base: string }): string[] | null {
+export function taskChangedPaths(worktree: { path: string; base: string }, includeDeleted = false): string[] | null {
 	const git = (args: string[]) =>
 		gitExecFileSync(["-C", worktree.path, ...args], {
 			encoding: "utf8",
@@ -123,7 +123,7 @@ function taskChangedPaths(worktree: { path: string; base: string }): string[] | 
 			if (name === "") continue;
 			const path = resolve(worktree.path, name);
 			// A deleted file has nothing left to lint.
-			if (statSync(path, { throwIfNoEntry: false })?.isFile() === true) paths.add(path);
+			if (includeDeleted || statSync(path, { throwIfNoEntry: false })?.isFile() === true) paths.add(path);
 		}
 		return [...paths].sort();
 	} catch {

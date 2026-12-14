@@ -252,11 +252,11 @@ const VALIDATION_TOOLS: ReadonlySet<string> = new Set(["verify"]);
  * effects still keep earlier checks as execution evidence in `verificationCommands`, which no verdict reads as a pass.
  */
 export function typedValidationFactsFromObservedEffects(
-	effects: Pick<RunEffects, "validationCommands" | "validationOutcomes">,
+	effects: Pick<RunEffects, "validationCommands" | "validationOutcomes" | "baselineFailures">,
 ): RunResultTypedValidationFact[] {
 	const observations: Array<[string, boolean]> = [
 		...[...effects.validationCommands].map((command): [string, boolean] => [command, true]),
-		...[...effects.validationOutcomes].filter(([, passed]) => !passed),
+		...[...effects.validationOutcomes].filter(([name, passed]) => !passed && !effects.baselineFailures?.has(name)),
 	];
 	return observations.map(([command, passed]) => ({
 		// Trust references are bounded identifiers; the digest still commits to the entire command and outcome.

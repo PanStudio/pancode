@@ -215,9 +215,7 @@ interface ResolvedCheckRun {
 	signal?: AbortSignal;
 }
 
-export async function runResolvedCheck(
-	input: ResolvedCheckRun,
-): Promise<{ check: RunHostVerificationCheck; outputExcerpt: string }> {
+export async function runResolvedCheck(input: ResolvedCheckRun): Promise<ResolvedCheckResult> {
 	try {
 		input.signal?.throwIfAborted();
 		const outcome = await checkInSlot(input);
@@ -242,9 +240,14 @@ export async function runResolvedCheck(
 	}
 }
 
-async function checkInSlot(
-	input: ResolvedCheckRun,
-): Promise<{ check: RunHostVerificationCheck; outputExcerpt: string }> {
+interface ResolvedCheckResult {
+	check: RunHostVerificationCheck;
+	outputExcerpt: string;
+	/** Available only on a completed, uncapped execution. Never compare a tail to excuse a worker failure (#77). */
+	completeOutput?: string;
+}
+
+async function checkInSlot(input: ResolvedCheckRun): Promise<ResolvedCheckResult> {
 	const resolvedCheck = input.resolvedCheck;
 	const note = `host verification ${resolvedCheck.check} for run ${input.runId}`;
 	if (resolvedCheck.kind === "reproduce") {
@@ -336,7 +339,7 @@ async function spawnResolvedCheck(
 	judgmentKey: string,
 	key: string | null,
 	checkout: ReturnType<typeof checkedTree>,
-): Promise<{ check: RunHostVerificationCheck; outputExcerpt: string }> {
+): Promise<ResolvedCheckResult> {
 	const tree = checkout?.tree;
 	const resolvedCheck = input.resolvedCheck;
 	const judged = resolvedCheck.kind === "numeric-compare" || resolvedCheck.kind === "perf-budget";
@@ -492,7 +495,12 @@ async function spawnResolvedCheck(
 	// The 8KB tail of the raw capture, not the redacted excerpt or 2KB receipt tail:
 	// attribution stays in memory, needs the runner's full failure summary, and must
 	// not lose file paths behind an unterminated redaction match.
-	return { check, outputExcerpt: attributionExcerpt };
+	const complete = outcome.launched && !outcome.record.timedOut && !rawCaptureTruncated && !outcome.record.commandRuns;
+	return {
+		check,
+		outputExcerpt: attributionExcerpt,
+		...(complete && check.exitCode === 1 ? { completeOutput: outcome.rawOutput } : {}),
+	};
 }
 
 /** Identity shared by memo reuse and batch deduplication, including the declared judgment and its input files. */
