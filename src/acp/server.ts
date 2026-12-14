@@ -195,6 +195,7 @@ export async function servePancodeAcpAgent(options: PancodeAcpServerOptions): Pr
 	const permissionWindowMs = (): number => scope.handshake.permissionRequestTimeoutMs ?? permissionTimeoutMs;
 	const interviewWindowMs = (): number => scope.handshake.interviewTimeoutMs ?? permissionTimeoutMs;
 	const permission = installPermissionBridge({
+		...(options.chat.attach ? { attach: options.chat.attach } : {}),
 		transport: options.transport,
 		toolRegistry: options.toolRegistry,
 		...(options.bus ? { bus: options.bus } : {}),
@@ -277,7 +278,13 @@ export async function servePancodeAcpAgent(options: PancodeAcpServerOptions): Pr
 	const control = createAcpServerControl(scope, attachObserver);
 	registerAcpServerShell(scope);
 	const machine = createAcpServerMachine(scope);
-	registerAcpServerPrompt(scope);
+	const runPairTurn = registerAcpServerPrompt(scope);
+	const questions = options.interviews?.questions;
+	const unbindScreen = options.chat.bindAttachScreen?.({
+		runPairTurn,
+		cards: () => permission.cards,
+		...(questions ? { questions: () => questions } : {}),
+	});
 
 	// Pushed only after initialize, and only for sessions this server holds; the model coalesces to 10 Hz (#434).
 	const unsubscribeTelemetryUpdates = options.telemetryReadModel
@@ -368,6 +375,7 @@ export async function servePancodeAcpAgent(options: PancodeAcpServerOptions): Pr
 			readoutFeed.unsubscribeReadouts();
 			readoutFeed.unsubscribeAdmission();
 			readoutFeed.unsubscribeToolBodyStart();
+			unbindScreen?.();
 			control.disposeHostControl();
 			control.unsubscribePromptCancel();
 			control.unsubscribeShellCancel();

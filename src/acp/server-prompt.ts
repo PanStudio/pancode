@@ -5,6 +5,7 @@
 import { missingRuntimeComponent } from "../domains/install/components.js";
 import type { TelemetryView } from "../domains/telemetry/contract.js";
 import { RATE_MIN_WINDOW_MS } from "../session-control/assistant-generation-timing.js";
+import type { AttachScreenPorts } from "../session-control/attach-host.js";
 import { tokenizeLoopLine } from "../session-control/loop-command.js";
 import { ACP_TURN_FAILED_MESSAGE, AcpRequestError, acpErrorMessage } from "./errors.js";
 import { compactUsage, sessionUsageTotals, turnUsageMeta } from "./live-telemetry.js";
@@ -32,7 +33,13 @@ import {
 	settleOpenToolCalls,
 } from "./server-tool-updates.js";
 import type { AcpErrorDetail, AcpPromptResponse } from "./types.js";
-import { ACP_MAX_CHUNK_BYTES, ACP_NOTICE_META_KEY, ACP_TURN_META_KEY, ACP_USAGE_META_KEY } from "./types.js";
+import {
+	ACP_CONTROL_META_KEY,
+	ACP_MAX_CHUNK_BYTES,
+	ACP_NOTICE_META_KEY,
+	ACP_TURN_META_KEY,
+	ACP_USAGE_META_KEY,
+} from "./types.js";
 
 /** PromptResponse is `{ stopReason, _meta? }`; usage is not an ACP v1 field. */
 function promptResponse(
@@ -87,11 +94,13 @@ function preModelFailureData(active: ActivePrompt): Pick<AcpErrorDetail, "reason
 	};
 }
 
-export function registerAcpServerPrompt(scope: AcpServerScope): void {
+export function registerAcpServerPrompt(scope: AcpServerScope): NonNullable<AttachScreenPorts["runPairTurn"]> {
 	const { options } = scope;
-	options.transport.onRequest("session/prompt", async (params): Promise<AcpPromptResponse> => {
+	const runPrompt = async (params: unknown, pairSubmit?: () => Promise<void>): Promise<AcpPromptResponse> => {
 		scope.guards.requireInitialized();
 		const session = scope.guards.getSession(params);
+		if (scope.closingSessions.has(session.id))
+			throw new AcpRequestError(-32002, "session is closing", { code: "session_not_bound" });
 		const capturedGrant = scope.guards.requireInputGrant(params, "message");
 		const promptCeiling = requestCeiling(params, "ACP prompt ceiling");
 		assertCeilingEnforceable(options, promptCeiling);
@@ -129,7 +138,8 @@ export function registerAcpServerPrompt(scope: AcpServerScope): void {
 				{ code: "invalid_params" },
 			);
 		}
-		const screened = text.length === 0 || command !== undefined ? undefined : options.commands?.screenPrompt?.(text);
+		const screened =
+			pairSubmit || text.length === 0 || command !== undefined ? undefined : options.commands?.screenPrompt?.(text);
 		if (screened?.kind === "refuse") throw new AcpRequestError(-32602, screened.message, { code: screened.code });
 		const sentText = screened?.kind === "send" ? screened.text : text;
 		if (images.length > 0 && options.expandPrompt === undefined)
@@ -197,7 +207,10 @@ export function registerAcpServerPrompt(scope: AcpServerScope): void {
 				}
 			}
 			scope.events.runtimeNotices.flush(session.id);
-			if (screened?.kind === "reference") {
+			if (pairSubmit) {
+				// Keep the pair's literal text, attribution and admission callback inside ACP's prompt lifetime (#72).
+				await pairSubmit();
+			} else if (screened?.kind === "reference") {
 				// A display-only template is for the operator: no turn, no session entry, no tokens.
 				sendTextChunks(options.transport, session.id, active, "agent_message_chunk", screened.lines.join("\n"));
 				active.sawTurnEnd = true;
@@ -239,6 +252,7 @@ export function registerAcpServerPrompt(scope: AcpServerScope): void {
 					result = await options.commands?.invoke({
 						command,
 						argv,
+						...(command === "attach" && capturedGrant ? { holder: capturedGrant } : {}),
 						...(rawArgs !== undefined ? { rawArgs } : {}),
 						askConsent: reportConsentAsk(options.transport, session.id),
 					});
@@ -431,5 +445,16 @@ export function registerAcpServerPrompt(scope: AcpServerScope): void {
 		)
 			return respond("max_turn_requests");
 		return respond(active.stopReason);
-	});
+	};
+	options.transport.onRequest("session/prompt", (params) => runPrompt(params));
+	return async (text, grant, submit) => {
+		await runPrompt(
+			{
+				sessionId: scope.boundSessionId,
+				prompt: [{ type: "text", text }],
+				_meta: { [ACP_CONTROL_META_KEY]: grant },
+			},
+			submit,
+		);
+	};
 }

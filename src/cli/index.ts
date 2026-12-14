@@ -327,7 +327,7 @@ async function main(argv: string[]): Promise<number> {
 		return 2;
 	}
 	if (attach !== undefined && subcommand) {
-		printError("--attach applies to the interactive session only; start pancode without a subcommand.");
+		printError("--attach applies to the interactive session or goes after the run or acp subcommand.");
 		return 2;
 	}
 	if (sessionFile !== undefined && subcommand) {

@@ -85,6 +85,7 @@ export function acpCommandHost(input: AcpCommandHostInput): Parameters<typeof ac
 		userTasks,
 	} = input;
 	return {
+		...(chat.attach ? { attach: chat.attach } : {}),
 		jobs: jobHost.operations,
 		dispatch,
 		bus,

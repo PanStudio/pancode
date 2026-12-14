@@ -12,7 +12,7 @@ import {
 	projectExtensions,
 } from "./extensions.js";
 import { boundString } from "./server-bounds.js";
-import { assertParamKeys } from "./server-guards.js";
+import { assertParamKeys, extractControlMeta } from "./server-guards.js";
 import type { AcpServerScope } from "./server-scope.js";
 import { reportConsentAsk } from "./server-tool-updates.js";
 import { ACP_COMMANDS_INVOKE_METHOD, ACP_COMMANDS_LIST_METHOD } from "./types.js";
@@ -131,7 +131,19 @@ export function createAcpServerCommands(scope: AcpServerScope) {
 		scope.guards.requireInitialized();
 		const request = assertParamKeys(params, new Set(["sessionId", "command", "argv"]));
 		const session = scope.guards.getSession(request);
-		scope.guards.requireInputGrant(request, "message");
+		if (request.command === "attach" && (session.id !== scope.boundSessionId || scope.closingSessions.has(session.id))) {
+			throw new AcpRequestError(-32002, "session is not open", { code: "session_not_bound" });
+		}
+		// The local owner has no grant after holder loss. Only reclaim can mint the replacement (#72).
+		const reclaim =
+			request.command === "attach" &&
+			Array.isArray(request.argv) &&
+			request.argv[0] === "reclaim" &&
+			request.argv.length === 1 &&
+			extractControlMeta(request) === null;
+		const holder = reclaim
+			? null
+			: scope.guards.requireInputGrant(request, request.command === "attach" ? "control" : "message");
 		if (request.command === "context" || request.command === "compact")
 			scope.guards.requireIdle(session, "run a context operation");
 		if (options.commands === undefined) {
@@ -172,6 +184,7 @@ export function createAcpServerCommands(scope: AcpServerScope) {
 			return options.commands.invoke({
 				command: request.command,
 				argv: request.argv,
+				...(request.command === "attach" && holder ? { holder } : {}),
 				askConsent: reportConsentAsk(options.transport, session.id),
 			});
 		if (session.id !== scope.boundSessionId)

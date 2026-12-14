@@ -642,6 +642,7 @@ async function executeRunCommand(
 					takeOverStdout();
 					try {
 						const code = await runPancodeCommand({
+							...(parsed.attach !== undefined ? { attach: parsed.attach } : {}),
 							...(options.apiKey === undefined ? {} : { apiKey: options.apiKey }),
 							...(options.noContextFiles ? { noContextFiles: true } : {}),
 							...(noSkills ? { noSkills: true } : {}),

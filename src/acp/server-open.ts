@@ -71,6 +71,11 @@ export interface PreparedRestore {
 
 export function createAcpServerOpen(scope: AcpServerScope) {
 	const { options } = scope;
+	const admitAttach = async (): Promise<void> => {
+		if (!options.startupAttach) return;
+		const result = await options.chat.attach?.admit(options.startupAttach);
+		options.diagnostics?.(result?.text ?? "attach is unavailable on this host");
+	};
 	options.transport.onRequest("session/new", async (params) => {
 		scope.guards.requireInitialized();
 		return scope.guards.withSessionSlot(async () => {
@@ -118,6 +123,7 @@ export function createAcpServerOpen(scope: AcpServerScope) {
 			scope.boundSessionId = id;
 			options.bindTelemetrySession?.(id);
 			const ceilingEcho = scope.guards.applySessionCeiling(session);
+			await admitAttach();
 			scope.commands.announceCommands(id);
 			scope.telemetry.bind(false);
 			const listed = await scope.config.listConnectionModels(session.connection);
@@ -189,9 +195,11 @@ export function createAcpServerOpen(scope: AcpServerScope) {
 	};
 	/** Bind `session` as the one this process hosts, then replay its branch to the client. */
 	const bindRestored = async (session: AcpServerSession, replay: PreparedAcpReplay | undefined): Promise<void> => {
+		const opening = scope.boundSessionId === null;
 		scope.sessions.set(session.id, session);
 		scope.boundSessionId = session.id;
 		options.bindTelemetrySession?.(session.id);
+		if (opening) await admitAttach();
 		await announceAndReplay(session.id, replay);
 		if (options.transport.closed || scope.boundSessionId !== session.id) return;
 		// A restored session's meter goes out even when no history replays (session/resume), as session/load sends it.

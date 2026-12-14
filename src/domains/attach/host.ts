@@ -123,7 +123,11 @@ export interface AttachSessionPort {
 	/** Approval cards waiting for an answer, the one on screen first. */
 	pendingApprovals(): ReadonlyArray<AttachApprovalView>;
 	/** Answer one card by id. A card already answered, or never shown, is stale. */
-	resolveApproval(requestId: string, decision: "approve" | "deny", by: AttachActor): AttachApprovalOutcome;
+	resolveApproval(
+		requestId: string,
+		decision: "approve" | "deny",
+		by: AttachActor,
+	): AttachApprovalOutcome | Promise<AttachApprovalOutcome>;
 	/** Open `ask_user` question rounds waiting for an answer, the active one first. */
 	pendingQuestions?(): ReadonlyArray<AttachQuestionView>;
 	/** Answer one open `ask_user` round by id (all-or-nothing). A round already answered or gone is stale. */
@@ -349,7 +353,7 @@ function oneLine(text: string): string {
 	return flat.length <= NOTICE_TEXT_MAX ? flat : `${flat.slice(0, NOTICE_TEXT_MAX - 1)}…`;
 }
 
-function handleApprovalCommand(
+async function handleApprovalCommand(
 	deps: AttachHostDeps,
 	client: Client,
 	actor: AttachActor,
@@ -364,7 +368,7 @@ function handleApprovalCommand(
 		denialCode?: SessionControlDenialCode,
 		cmdId?: string,
 	) => void,
-): void {
+): Promise<void> {
 	const card = deps.session.pendingApprovals().find((request) => request.requestId === command.requestId);
 	if (deps.control !== undefined) {
 		if (client.linkId === null || actor.grantId === undefined) {
@@ -392,10 +396,11 @@ function handleApprovalCommand(
 	}
 	const verb = command.type === "approve" ? "approved" : "denied";
 	// Only a card the session lists as waiting can be answered; the port is the last word on whether it still is.
-	const outcome =
+	const decision =
 		card === undefined
 			? { status: "stale" as const }
 			: deps.session.resolveApproval(command.requestId, command.type, actor);
+	const outcome = decision instanceof Promise ? await decision : decision;
 	if (outcome.status === "stale" || card === undefined) {
 		error(
 			client,
@@ -866,7 +871,17 @@ export function createAttachHost(deps: AttachHostDeps): AttachHost {
 	};
 
 	const answer = (client: Client, actor: AttachActor, command: Extract<AttachCommand, { type: "approve" | "deny" }>) =>
-		handleApprovalCommand(deps, client, actor, command, send, error);
+		handleApprovalCommand(deps, client, actor, command, send, error).catch((err: unknown) =>
+			error(
+				client,
+				"internal",
+				err instanceof Error ? err.message : String(err),
+				command.type,
+				undefined,
+				undefined,
+				command.cmdId,
+			),
+		);
 
 	const reply = (client: Client, actor: AttachActor, command: Extract<AttachCommand, { type: "reply" }>) =>
 		handleReplyCommand(deps, client, actor, command, send, error);

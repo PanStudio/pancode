@@ -24,6 +24,7 @@ Flags:
   --routes <set>            activate a named route set from routeSets for this run
   --model <wireId>          one-run main model override
   --thinking <level>        one-run main thinking level: off|minimal|low|medium|high|xhigh|max
+  --attach observe|approve|pair  Admit local attach clients to the main run (Unix only). Permission asks stay denied.
   --autonomy <level>        main-agent autonomy: default|yolo. At default the safety judge (safety.judge.enabled)
                             settles each ask first: it runs a call the task names, even a write outside the
                             workspace, recorded as safety-judge:allow:operator-named under

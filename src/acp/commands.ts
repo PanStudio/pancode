@@ -142,6 +142,7 @@ export const ACP_COMMAND_RULES: ReadonlyArray<AcpCommandRule> = BUILTIN_SLASH_CO
 
 /** Host capabilities required by each advertised operation. Grammar stays in the slash registry. */
 const COMMAND_REQUIREMENTS: Record<string, ReadonlyArray<keyof AcpCommandHost>> = {
+	attach: ["attach"],
 	eggs: ["eggsCommand"],
 	// Advertised only where the session can switch: a listing alone would offer a switch that cannot happen.
 	routes: ["getRouting", "applyPreset"],
@@ -332,6 +333,7 @@ export type AcpCommandHost = Pick<SlashCommandContext, "dispatch" | "bus" | "pro
 	Partial<
 		Pick<
 			SlashCommandContext,
+			| "attach"
 			| "eggsCommand"
 			| "clearSkillSurface"
 			| "exportShareArchive"
@@ -794,6 +796,7 @@ function sessionCommandContext(
 		dispatch: host.dispatch,
 		bus: host.bus,
 		providers: host.providers,
+		...(host.attach ? { attach: host.attach } : {}),
 		...(host.getDecisionBoard ? { getDecisionBoard: host.getDecisionBoard } : {}),
 		...(host.getAgentRoleFacts ? { getAgentRoleFacts: host.getAgentRoleFacts } : {}),
 		...(host.submitOperatorNote ? { submitOperatorNote: host.submitOperatorNote } : {}),
@@ -934,6 +937,7 @@ export interface AcpCommandControl {
 	invoke(request: {
 		command: unknown;
 		argv: unknown;
+		holder?: { linkId: string; grantId: string };
 		/** A `session/prompt` line's typed argument text; `_pancode/commands/invoke` never sets it. */
 		rawArgs?: string;
 		/** Asks the client before a diagnostic bundle is attached; absent means nothing is attached. */
@@ -1070,6 +1074,11 @@ export function acpCommandControl(host: AcpCommandHost): AcpCommandControl {
 			if (!rule) throw invalid("command_unavailable", "command is not available in this host");
 			if (rule.subcommands && (!Array.isArray(request.argv) || !rule.subcommands.includes(request.argv[0])))
 				throw invalid("subcommand_not_exposed", "subcommand is not available in this host");
+			const holder = request.holder;
+			if (request.command === "attach" && host.attach && holder) {
+				const attach = { ...host.attach, localLinkId: () => holder.linkId, localGrantId: () => holder.grantId };
+				return invokeAcpCommandWithJobs(request, { ...host, attach }, activeJobs());
+			}
 			return invokeAcpCommandWithJobs(request, host, activeJobs());
 		},
 		injectsUserTurn: (command, argv) => {

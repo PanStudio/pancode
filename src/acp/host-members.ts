@@ -27,10 +27,12 @@ import { DEFAULT_DELEGATION_PERMISSION_TIMEOUT_MS } from "../core/settings-schem
 import { ToolNames } from "../core/tool-names.js";
 import type { TurnConstraints } from "../core/turn-constraints.js";
 import { isRecord } from "../core/type-guards.js";
+import type { AttachQuestionViewInput } from "../domains/attach/protocol.js";
 import type { McpElicitationHost, McpElicitResult, McpElicitValue } from "../domains/mcp/index.js";
 import { proposeTaskBankPromotion, type TaskMemorySnapshot } from "../domains/memory/index.js";
 import type { DecisionBoardStore } from "../domains/session/decision-board.js";
 import { sanitizeCallTargetText } from "../lib/call-target/call-target.js";
+import type { AttachQuestionScreenPort } from "../session-control/attach-host.js";
 import { formatDecisionCorrectionTurn } from "../session-control/decision-correction.js";
 import { councilShortfall, councilSkippedSeats, voteTally } from "../session-control/poll.js";
 import type { CouncilDispatchOutcome } from "../session-control/slash-command-types.js";
@@ -338,6 +340,7 @@ export function createAcpInterviewChannel(
 	const unattendedWindow = (): number | undefined => channelOptions.unattendedWindowMs?.();
 	const pending = new Set<() => void>();
 	interface PendingInterview {
+		readonly view: AttachQuestionViewInput;
 		readonly interviewId: string;
 		readonly operatorOnly: boolean;
 		readonly answer: (
@@ -345,6 +348,8 @@ export function createAcpInterviewChannel(
 		) => { readonly ok: true } | { readonly ok: false; readonly code: string; readonly reason: string };
 	}
 	const openInterviews = new Map<string, PendingInterview>();
+	const opened = new Set<Parameters<AttachQuestionScreenPort["onQuestionOpened"]>[0]>();
+	const closed = new Set<Parameters<AttachQuestionScreenPort["onQuestionClosed"]>[0]>();
 	const cancel = (): void => {
 		for (const abort of pending) abort();
 	};
@@ -398,7 +403,17 @@ export function createAcpInterviewChannel(
 		signal?.addEventListener("abort", onAbort, { once: true });
 		pending.add(onAbort);
 		const originalSlice = questions.slice(0, MAX_QUESTIONS);
+		const view = {
+			requestId: interviewId,
+			operatorOnly,
+			questions: wire.map(({ multi_select, ...item }, index) => ({
+				...item,
+				allowFreeText: !item.options?.length || originalSlice[index]?.fixedChoices !== true,
+				multiSelect: multi_select === true,
+			})),
+		};
 		openInterviews.set(interviewId, {
+			view,
 			interviewId,
 			operatorOnly,
 			answer(submission) {
@@ -412,7 +427,9 @@ export function createAcpInterviewChannel(
 				return { ok: true };
 			},
 		});
+		for (const listener of opened) listener(view);
 		bound.onPendingChanged?.();
+		let status: "answered" | "cancelled" | "expired" = "cancelled";
 		try {
 			void Promise.resolve()
 				.then(() =>
@@ -467,6 +484,7 @@ export function createAcpInterviewChannel(
 				);
 			const outcome = await finalPromise;
 			if (outcome.kind === "answered") {
+				status = outcome.result.cancelled ? "cancelled" : "answered";
 				if (outcome.notifyWithdraw) {
 					bound.transport.notify(ACP_INTERVIEW_CANCEL_METHOD, {
 						sessionId,
@@ -478,6 +496,7 @@ export function createAcpInterviewChannel(
 				return outcome.result;
 			}
 			if (outcome.kind === "timeout") {
+				status = "expired";
 				bound.transport.notify(ACP_INTERVIEW_CANCEL_METHOD, { sessionId, interviewId, status: "expired" });
 				if (operatorOnly || fallback) {
 					return { answers: [], timedOut: { afterSeconds: Math.round(timeoutMs / 1000) } };
@@ -492,6 +511,7 @@ export function createAcpInterviewChannel(
 		} finally {
 			clearTimeout(deadlineTimer);
 			openInterviews.delete(interviewId);
+			for (const listener of closed) listener({ requestId: interviewId, status });
 			signal?.removeEventListener("abort", onAbort);
 			pending.delete(onAbort);
 			bound.onPendingChanged?.();
@@ -500,6 +520,37 @@ export function createAcpInterviewChannel(
 	return {
 		ask,
 		cancel,
+		questions: {
+			questionOnScreen: () => openInterviews.values().next().value?.view ?? null,
+			onQuestionOpened(listener) {
+				opened.add(listener);
+				return () => opened.delete(listener);
+			},
+			onQuestionClosed(listener) {
+				closed.add(listener);
+				return () => closed.delete(listener);
+			},
+			answerOnScreen(id, replies) {
+				const entry = openInterviews.get(id);
+				if (!entry) return { status: "stale" };
+				if (
+					replies.some(
+						(reply, index) => !entry.view.questions[index]?.allowFreeText && (reply.text?.trim() || !reply.options?.length),
+					)
+				) {
+					return { status: "refused", detail: "choose one of the offered options" };
+				}
+				const answers = replies.map(({ options, text }, index) => ({
+					question: entry.view.questions[index]?.question,
+					answer: [...(options ?? []), ...(text?.trim() ? [text.trim()] : [])].join("; "),
+					options,
+					value: text,
+				}));
+				const result = entry.answer({ answers });
+				if (result.ok) return { status: "resolved", answers: answers.map((item) => item.answer) };
+				return result.code === "stale-request" ? { status: "stale" } : { status: "refused", detail: result.reason };
+			},
+		},
 		pendingIds: () =>
 			[...openInterviews.values()].map((entry) => ({
 				requestId: entry.interviewId,

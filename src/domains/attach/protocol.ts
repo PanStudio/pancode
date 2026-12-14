@@ -39,6 +39,8 @@ export function attachRegister(command: "say" | "ask", label: string | undefined
 export const ATTACH_ROLES = ["observer", "approver", "pair"] as const;
 export type AttachRole = (typeof ATTACH_ROLES)[number];
 
+export const ATTACH_CEILING = { observe: "observer", approve: "approver", pair: "pair" } as const;
+
 const ROLE_RANK: Readonly<Record<AttachRole, number>> = { observer: 0, approver: 1, pair: 2 };
 
 /** A client line larger than this is refused unread; a pair message's own bound is below it. */

@@ -270,6 +270,7 @@ export function registerAcpServerCatalog(scope: AcpServerScope): void {
 		// cancellation hooks so no hook can admit a fresh notice while close is in progress.
 		scope.closingSessions.set(id, close);
 		void (async (): Promise<Record<string, never>> => {
+			if (session.id === scope.boundSessionId) await options.chat.attach?.admit(null);
 			if (session.id === scope.boundSessionId || session.id === scope.activeSessionId)
 				scope.events.cancelQueuedJobNotices();
 			const aside = scope.asideRound?.sessionId === session.id ? scope.asideRound : null;

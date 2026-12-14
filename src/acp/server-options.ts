@@ -11,6 +11,8 @@ import type { SandboxMode } from "../core/sandbox/types.js";
 import type { TelemetryHub } from "../core/telemetry/hub.js";
 import type { TurnConstraints } from "../core/turn-constraints.js";
 import type { ThinkingLevel } from "../core/views/thinking-levels.js";
+import type { AttachOperations } from "../domains/attach/host.js";
+import type { AttachRole } from "../domains/attach/protocol.js";
 import type { StartupHint } from "../domains/context/contract.js";
 import type { McpElicitationHost } from "../domains/mcp/index.js";
 import type { ProvidersContract } from "../domains/providers/contract.js";
@@ -23,7 +25,11 @@ import type { WorkspaceSnapshot } from "../domains/session/workspace/index.js";
 import type { TelemetryReadModel } from "../domains/telemetry/contract.js";
 import type { AgentMessage, ImageContent } from "../engine/types.js";
 import type { AutonomyLevel } from "../lib/autonomy/autonomy.js";
-import type { AttachControlSurface } from "../session-control/attach-host.js";
+import type {
+	AttachControlSurface,
+	AttachQuestionScreenPort,
+	AttachScreenPorts,
+} from "../session-control/attach-host.js";
 import type { MachineTurnProjectionHost } from "../session-control/job-turn-types.js";
 import type { AskUserHandler } from "../tools/ask-user.js";
 import type { McpCapabilitySource } from "../tools/gateway/mcp-capability-types.js";
@@ -122,6 +128,7 @@ export interface AcpElicitationChannel {
 }
 
 export interface AcpInterviewChannel {
+	questions?: AttachQuestionScreenPort;
 	/** The handler the orchestrator installs as its ask_user handler. */
 	ask: AskUserHandler;
 	cancel(): void;
@@ -224,7 +231,8 @@ export interface AcpServerChat {
 	/** The skills armed for the next turn, by name, for the readouts. */
 	activeSkillSurface?(): ReadonlyArray<string>;
 	/** Host-authoritative session control surface owned by the chat loop. */
-	attach?: AttachControlSurface;
+	attach?: AttachControlSurface & AttachOperations;
+	bindAttachScreen?(ports: AttachScreenPorts): () => void;
 	dispose?(): void;
 }
 
@@ -359,6 +367,7 @@ export interface PancodeAcpServerOptions {
 	refreshQuota?: () => Promise<void>;
 	/** Bind the domain projection and its live read model to the hosted session (#434). */
 	bindTelemetrySession?: (sessionId: string) => void;
+	startupAttach?: AttachRole;
 	/**
 	 * The plugin-resource reload /reload hub runs, so a hub change made
 	 * elsewhere reaches this open session. Absent means the method refuses.
