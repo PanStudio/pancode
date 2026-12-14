@@ -63,9 +63,12 @@
  * `ref` is a run/session id for a view, else empty; not a command or authorization. Use the usual creator tag.
  * `where` is `tab` (new tab), `parked` (hidden singleton, never Panos), `right` or `down` (target tiled pane id;
  * ratio as open-pane), or `float` (target tab id; x,y,width,height integer thousandths of its content box, positive
- * size, entirely inside 0..1000; dashboard default 667,0,333,500). `focus` is `1` to select, `0` to preserve
+ * size, entirely inside 0..1000). `focus` is `1` to select, `0` to preserve
  * focus when possible; parked requires `0`. Same window, local only. A move keeps the pane id, tag and child;
  * resolve its current tab by pane id, never from PANTERM_TAB. An old window refuses the verb; never emulate a move.
+ * Session task board: `place-pane, new, float` with tag `<session>/dashboard/<name>` and ref `<session>`.
+ * Use that ref's saved rectangle, else the last rectangle the person gave a board, else the requested rectangle
+ * (default 667,0,333,500). PanCode alone remembers whether to reopen the board when that Panos resumes.
  *
  * `watch-window`: `ok`, then zero or more `surface` frames and `ready` alone, then batches of `surface` and
  * `removed, id` ending in `sync` alone. Apply each batch as one change; a moved id is upserted, not closed.
@@ -77,7 +80,8 @@
  * `z` = 1..N for floats back to front, 0 otherwise. `status` is one SurfaceState; `ref` as above or empty.
  * Focus is local to window/tab as in list; parked surfaces never have effective focus.
  *
- * Disk only (PanTerm owns workspace.json): v3 = {version:3,tabs:[{title,custom,color,pinned,layout,group,floats}]}.
+ * Disk only (PanTerm owns workspace.json): v3 = {version:3,tabs:[{title,custom,color,pinned,layout,group,floats}],
+ * boards:[{ref,rect}],last_board:rect|null}. Floating task boards save only their rectangles, not a float target.
  * `group` is null for automatic, "" for deliberately ungrouped, otherwise the chosen group key. `layout` is the
  * v2 tiled SavedNode. `floats` is [{rect:{x,y,width,height},target}] back to front, in place-pane thousandths.
  * Leaf and float targets keep v2 local/ssh shapes, or {origin:"inactive",kind,title,ref} for a non-replayable
