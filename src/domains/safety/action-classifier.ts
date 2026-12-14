@@ -522,7 +522,7 @@ function spellTempDir(command: string, value: string): string {
  * Names the shell itself sets, rewrites (cd sets PWD and OLDPWD; read, getopts and mapfile set theirs), refuses
  * (readonly) or reads for its own behaviour; an assignment to one never proves the value a later reference sees.
  */
-export const SCRATCH_SPECIAL =
+const SCRATCH_SPECIAL =
 	/^(?:BASH\w*|CDPATH|CHILD_MAX|COLUMNS|COMP\w*|COPROC\w*|DIRSTACK|ENV|EPOCH\w*|EUID|EXECIGNORE|FCEDIT|FIGNORE|FUNCNAME|FUNCNEST|GLOB\w*|GROUPS|HIST\w*|histchars|HOME|HOST\w*|IFS|IGNOREEOF|INPUTRC|LANG|LANGUAGE|LC_\w*|LINENO|LINES|MACHTYPE|MAIL\w*|MAPFILE|OLDPWD|OPTARG|OPTERR|OPTIND|OSTYPE|PATH|PIPESTATUS|POSIXLY_CORRECT|PPID|PROMPT\w*|PS[0-4]|PWD|RANDOM|READLINE\w*|REPLY|SECONDS|SHELL|SHELLOPTS|SHLVL|SRANDOM|TEXTDOMAIN|TEXTDOMAINDIR|TIMEFORMAT|TMOUT|TMPDIR|UID|_|LD_\w*|DYLD_\w*|GCONV_PATH|GLIBC_TUNABLES|LOCPATH|NLSPATH|MALLOC_\w*|HOSTALIASES)$/u;
 const SCRATCH_DELETES: ReadonlySet<string> = new Set(["rm", "rmdir", "unlink"]);
 /** Options of a delete that leave where it deletes alone. */

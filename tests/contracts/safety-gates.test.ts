@@ -179,33 +179,41 @@ describe("safety gate boundary", () => {
 			: decision.kind;
 	}
 
-	it("places quoted fixture names literally and admits only local path helpers in a confined worker", () => {
+	it("keeps dynamic writes classified and admits workspace-wide sandbox findings only", () => {
 		const worker = createSafetyPolicyEngine({ workerSandboxConfinesWrites: true });
+		const rooted = createSafetyPolicyEngine({
+			workerSandboxConfinesWrites: true,
+			writeRoots: ["pkg/"],
+			writeRootsOsConfined: true,
+		});
 		const unconfined = engine();
 		for (const target of ["'t/*star*.txt'", '"a[1].txt"', "'$x.txt'"]) {
 			const call = bashCall(`echo 1 > ${target}`);
 			strictEqual(unconfined.evaluate(call).kind, "allow", target);
 			strictEqual(worker.evaluate(call).ruleId, "worker-sandbox-contained", target);
 		}
+		for (const command of ["echo 1 > *x*.txt", "echo 1 > $x", 'echo 1 > "$x"', 'echo 1 > "x"*'])
+			strictEqual(classify(bashCall(command)).actionClass, "system_modify", command);
 		const commands = [
-			"mkdir -p t && echo 1 > 't/*star*.txt' && bash bind.sh t/LIST",
 			`cat > bind.sh <<'EOF'\ndir=$(dirname -- "$1")\nEOF\nbash bind.sh /dev/null`,
 			"B=$(pwd)/bind.sh; bash $B LIST",
+			"mkdir -p /tmp/mk && cp Makefile /tmp/mk/ && cd /tmp/mk && make",
+			'd=$(mktemp -d); echo 1 > "$d/a"',
+			"for f in 00 05 10; do sed -i 's/a/b/' pkg/mod$f.py; done",
+			`actual=$(bash ./bind.sh t/LIST); [ "$actual" = 'X' ]`,
 		];
-		const scratchCommands = ["mkdir -p /tmp/t2 && echo 1 > /tmp/t2/a", 'd=$(mktemp -d); echo 1 > "$d/a"'];
-		for (const command of [...commands, ...scratchCommands]) {
+		for (const command of commands) {
 			const call = bashCall(command);
 			const decision = worker.evaluate(call);
-			if (scratchCommands.includes(command) && sandboxAvailability().backend !== "bwrap")
-				strictEqual(decision.kind, "ask", command);
+			if (sandboxAvailability().backend !== "bwrap") strictEqual(decision.kind, "ask", command);
 			else deepStrictEqual([decision.kind, decision.ruleId], ["allow", "worker-sandbox-contained"], command);
 			strictEqual(unconfined.evaluate(call).kind, "ask", command);
+			strictEqual(rooted.evaluate(call).kind, "ask", command);
+			strictEqual(worker.evaluate({ tool: ToolNames.Bash, args: { command, unsandboxed: true } }).kind, "ask", command);
 		}
 		for (const command of [
-			"echo 1 > *x*.txt",
-			"echo 1 > $x",
-			'echo 1 > "$x"',
-			'echo 1 > "x"*',
+			"trap 'git push' EXIT; x=$(pwd)",
+			"cat > x.sh <<'EOF'\nx=$(pwd)\ncat .env\nEOF",
 			"echo 1 > '.git/*'",
 			"echo 1 > /tmp/../x",
 			'd=$(mktemp -d); echo 1 > "$d/../../x"',
