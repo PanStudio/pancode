@@ -578,7 +578,10 @@ async function openMailHostNow(options: MailHostOptions): Promise<MailHost> {
 				if (current.deadline !== undefined && current.deadline > Date.now()) return armDeadline(current);
 				const deadline = new Date(current.deadline ?? Date.now()).toISOString();
 				let stopped: string | null = null;
-				if ((current.state === "claimed" || current.state === "blocked") && options.interruptTask !== undefined) {
+				if (
+					(current.state === "ready" || current.state === "claimed" || current.state === "blocked") &&
+					options.interruptTask !== undefined
+				) {
 					const notice = `[PanCode mail host] Task ${current.taskId} from ${current.assigner} reached its deadline (${deadline}). PanCode stopped the turn working on it and sent its assigner a timeout receipt; do not resume the task.`;
 					try {
 						stopped = await options.interruptTask(key, notice);
