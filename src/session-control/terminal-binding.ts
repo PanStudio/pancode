@@ -15,6 +15,7 @@ import {
 	focusPantermTab,
 	hidePantermTab,
 	isPantermControlAvailable,
+	layoutPantermPanes,
 	listPantermWindow,
 	openPantermTab,
 	PANTERM_PANE_ENV,
@@ -137,6 +138,7 @@ export async function bindTerminal(
 	const controlOptions = { env, platform };
 	const client: PantermClient = {
 		list: () => listPantermWindow(controlOptions),
+		layout: () => layoutPantermPanes(controlOptions),
 		open: (request) => openPantermTab(request, controlOptions),
 		split: (request) => splitPantermPane(request, controlOptions),
 		close: (id) => closePantermSurface(id, controlOptions),

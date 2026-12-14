@@ -26,6 +26,7 @@ import type {
 	PantermControlResult,
 	PantermEvent,
 	PantermOpenTabRequest,
+	PantermPaneRect,
 	PantermSplitRequest,
 	PantermSurface,
 } from "../lib/panterm/control-types.js";
@@ -50,6 +51,8 @@ export type TerminalResult<T extends object = object> = ({ readonly ok: true } &
 /** The PanTerm control v2 client (`src/lib/panterm/control.ts`) as the binding hands it over; no call throws. */
 export interface PantermClient {
 	list(): Promise<PantermControlResult<{ surfaces: ReadonlyArray<PantermSurface> }>>;
+	/** Where each pane of each strip tab sits in its tab (#65). A window without the request refuses it. */
+	layout(): Promise<PantermControlResult<{ panes: ReadonlyArray<PantermPaneRect> }>>;
 	open(request: PantermOpenTabRequest): Promise<PantermControlResult<{ tabId: string; paneId: string }>>;
 	split(request: PantermSplitRequest): Promise<PantermControlResult<{ paneId: string }>>;
 	close(id: string): Promise<PantermControlResult>;
@@ -166,6 +169,8 @@ export interface TerminalHost {
 	 * until the first {@link snapshot}. What the window map reads (#65).
 	 */
 	current(): TerminalSnapshot | null;
+	/** Where each pane of each strip tab sits in its tab, by PanTerm id, for telling a pane's neighbours (#65). */
+	layout(): Promise<TerminalResult<{ panes: ReadonlyArray<PantermPaneRect> }>>;
 	open(plan: TerminalOpenPlan, signal?: AbortSignal): Promise<TerminalResult<TerminalOpened>>;
 	/** Open a PanCode session in a tab or split: the one launch path the terminal tool and the rail share. */
 	launchPancode(request: PancodeLaunchRequest, signal?: AbortSignal): Promise<TerminalResult<TerminalOpened>>;
@@ -612,6 +617,11 @@ export function createTerminalHost(options: TerminalHostOptions): TerminalHost {
 		},
 		focus: (entry) =>
 			actLocal((client) => client.focus(entry.paneId ?? entry.id), "remote tab lane does not support focus"),
+		async layout() {
+			const bound = await bind();
+			if (!bound.ok) return bound;
+			return bound.mode === "local" ? await bound.client.layout() : failure("refused", "a remote tab lane has no layout");
+		},
 		hide: (entry) => onTab(entry, "hide", (client) => client.hide(entry.id)),
 		show: (entry) => onTab(entry, "show", (client) => client.show(entry.id)),
 		title: (entry, text) => onTab(entry, "title", (client) => client.title(entry.id, text)),

@@ -459,7 +459,7 @@ function shellCall(shell: ShellEffect): ClassifierCall {
 }
 
 const DESCRIPTION =
-	"Manage tabs and panes in the PanCode window by name. list shows every surface of the window, what runs in it, who opened it and its state: the ones this session opened by the names it gave them, this PanCode's own pane as self, others as ext-<n>. " +
+	"Manage tabs and panes in the PanCode window by name. list shows every surface of the window, what runs in it, who opened it and its state: the ones this session opened by the names it gave them, this PanCode's own pane as self, others as ext-<n>. A pane next to this PanCode's own is listed as left of, right of, above or below it. " +
 	"open starts kind=panos (a PanCode session in cwd; its task arrives by mail with receipts back to this session), worker-view (a dispatched run; as a tab it closes itself after the run ends, and the run stays on the agent board), dashboard (an agent board, this session's by default), pancode-view (watch a live session that has /attach open) or command (a shell command that runs outside the sandbox as the operator, so it asks like unsandboxed bash), as a new tab or a split right of or below near (default self). " +
 	"A tab opened with hidden=true runs with no place in the tab strip: hide takes a tab out of the strip and show puts it back, nothing restarts, and list marks the hidden ones. Open work the person does not need to watch hidden, and show it when they ask about it. " +
 	`focus, show, hide, title, resize and close are free on what this session opened, up to ${TERMINAL_OWNED_CAP} open at once; close all closes them all. ` +
