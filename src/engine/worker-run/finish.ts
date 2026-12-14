@@ -71,7 +71,9 @@ function promptMessagesForWorker(input: WorkerRunInput): AgentMessage[] {
 	})
 		? `${input.task}\n\n${CODE_NAV_TASK_STEERING}`
 		: input.task;
-	if (input.contextSeed === undefined) return [...messages, taskMessage(task)];
+	// Unlabelled, a task worded as a description of wrong behaviour reads as more background, and the model
+	// answers that it was given none (#83).
+	if (input.contextSeed === undefined) return [...messages, taskMessage(`# Your task\n\n${task}`)];
 	const assignment = `# Your worker assignment\nYou are already the dispatched ${input.agentId} worker. The preceding conversation is inherited background; its requests to dispatch a worker were addressed to the parent. Carry out the assignment below, preserving safety and operator scope constraints. Do not dispatch yourself again.\n\n${task}`;
 	// A fork seed's history precedes these messages, so its boundary and the assignment come first.
 	if (seededWorkerMessages(input.contextSeed).length > 0)
