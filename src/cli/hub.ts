@@ -56,7 +56,7 @@ import {
 	inspectHubCopy,
 	readHubInventory,
 } from "../domains/hub/hub-inventory.js";
-import { HUB_PQ_ROOT_PUBLIC_KEYS, HUB_ROOT_PUBLIC_KEYS } from "../domains/hub/hub-keys.js";
+import { HUB_ROOT_PUBLIC_KEYS } from "../domains/hub/hub-keys.js";
 import {
 	installedCopiesNamed,
 	listHubDriftTargets,
@@ -1306,18 +1306,12 @@ async function executeHubCommand(
 			if (parsed.positional.length) throw new Error("hub status takes no arguments");
 			const state = readHubTrustState();
 			const refusal = readHubTrustRefusal();
-			const edRoot = HUB_ROOT_PUBLIC_KEYS.length > 0;
-			const pqRoot = HUB_PQ_ROOT_PUBLIC_KEYS.length > 0;
 			const status = {
 				url: configuredHubIndexUrl(),
-				rootKey: edRoot && pqRoot,
-				ed25519RootKey: edRoot,
-				mlDsa65RootKey: pqRoot,
+				rootKey: HUB_ROOT_PUBLIC_KEYS.length > 0,
 				indexSequence: state?.indexSequence ?? null,
 				certificateSequence: state?.certificateSequence ?? null,
-				pqCertificateSequence: state?.pqCertificateSequence ?? null,
 				keyId: state?.keyId ?? null,
-				pqKeyId: state?.pqKeyId ?? null,
 				commit: state?.commit ?? null,
 				expires: state?.expires ?? null,
 				expired: state ? !(Date.now() < Date.parse(state.expires)) : null,
@@ -1327,21 +1321,12 @@ async function executeHubCommand(
 			};
 			if (parsed.json) emit(status);
 			else {
-				const rootLabel = status.rootKey
-					? "Ed25519 + ML-DSA-65 present"
-					: edRoot
-						? "Ed25519 present, ML-DSA-65 missing (remote index off until supplied)"
-						: pqRoot
-							? "ML-DSA-65 present, Ed25519 missing (remote index off)"
-							: "none in this build";
 				const rows: Array<[string, string]> = [
 					["index", status.url || "off"],
-					["root key", rootLabel],
+					["root key", status.rootKey ? "present" : "none in this build"],
 					["index sequence", status.indexSequence === null ? "none verified" : String(status.indexSequence)],
 					["certificate sequence", status.certificateSequence === null ? "none" : String(status.certificateSequence)],
-					["pq certificate sequence", status.pqCertificateSequence === null ? "none" : String(status.pqCertificateSequence)],
 					["signing key", status.keyId ?? "none"],
-					["pq signing key", status.pqKeyId ?? "none"],
 					["commit", status.commit ?? "none"],
 					["expires", status.expires ? `${status.expires}${status.expired ? " (expired)" : ""}` : "none"],
 					["verified at", status.verifiedAt ?? "never"],
