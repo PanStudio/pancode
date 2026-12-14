@@ -812,6 +812,17 @@ export function createTurnQueues(deps: TurnQueuesDeps): TurnQueues {
 		announceHeld();
 	};
 
+	/** Return entries handed to the engine that the settled run never injected so they are never lost or wiped. */
+	const reclaimInFlight = (why: QueueReturnReason): boolean => {
+		if (inFlight.length === 0) return false;
+		reportReturned(inFlight, why);
+		tombstones.restore(handed.drain());
+		queue.unshift(...inFlight.splice(0, inFlight.length));
+		state.runtime?.agent.clearAllQueues();
+		mail.syncGrace();
+		return true;
+	};
+
 	return {
 		steer: (text, display, options) => enqueue(text, "steer", display, options),
 		queueFollowUp: (text, display, options) => enqueue(text, "follow-up", display, options),
@@ -1005,6 +1016,7 @@ export function createTurnQueues(deps: TurnQueuesDeps): TurnQueues {
 		requeueUnstarted: (entry, options) => requeueAtHead([owned(entry)], options?.holdOperator),
 		reportDropped,
 		settleSubmit(promptStarted) {
+			if (reclaimInFlight("run-cancelled")) publishChange();
 			// Tombstones clear when a run settles, but survive a prompt that never started and requeued its batch.
 			if (promptStarted || queue.length === 0) tombstones.clear();
 			if (!promptStarted && queue.length > 0) {
@@ -1042,6 +1054,7 @@ export function createTurnQueues(deps: TurnQueuesDeps): TurnQueues {
 			return batch;
 		},
 		async resubmitStranded(): Promise<boolean> {
+			if (reclaimInFlight("run-cancelled")) publishChange();
 			if (heldFor === "interrupt") return false;
 			const afterStop = heldFor === "operator";
 			const start = heldFor === null ? 0 : queue.findIndex((entry) => typedAfterStop.has(entry));
