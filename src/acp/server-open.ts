@@ -399,11 +399,12 @@ export function createAcpServerOpen(scope: AcpServerScope) {
 
 			// Read and validate the client replay before MCP or session ownership changes.
 			let entries: ReadonlyArray<SessionEntry>;
+			let preLeaf: string | null;
 			let replay: PreparedAcpReplay | undefined;
 			try {
 				entries = options.readSessionEntries(id);
-				const leaf = options.session.leafId(id);
-				replay = replayToClient ? prepareAcpReplay(entries, leaf, id, scope.canonicalCwd, stored.connection) : undefined;
+				preLeaf = options.session.leafId(id);
+				replay = replayToClient ? prepareAcpReplay(entries, preLeaf, id, scope.canonicalCwd, stored.connection) : undefined;
 			} catch (error) {
 				throw loadFailure(error);
 			}
@@ -423,9 +424,19 @@ export function createAcpServerOpen(scope: AcpServerScope) {
 					},
 					id,
 				);
-				replay = replayToClient
-					? prepareAcpReplay(restored.entries, restored.leafTurnId, id, scope.canonicalCwd, stored.connection)
-					: undefined;
+				const sameEntries =
+					restored.leafTurnId === preLeaf &&
+					restored.entries.length === entries.length &&
+					restored.entries.every(
+						(item, idx) =>
+							item === entries[idx] ||
+							(item.kind === entries[idx]?.kind &&
+								item.turnId === entries[idx]?.turnId &&
+								item.timestamp === entries[idx]?.timestamp),
+					);
+				if (replayToClient && !sameEntries) {
+					replay = prepareAcpReplay(restored.entries, restored.leafTurnId, id, scope.canonicalCwd, stored.connection);
+				}
 			} catch (error) {
 				await rollbackOpen(id);
 				// Another process claimed the session between the check above and the
