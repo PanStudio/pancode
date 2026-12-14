@@ -34,11 +34,29 @@ export function attachSocketPath(sessionId: string): string {
 	return join(liveSessionsDir(), `${sessionId}.attach.sock`);
 }
 
+/** Removes a leftover attach socket only when its host owner process is proven gone on this host. */
+export function pruneStaleAttachSocket(sessionId: string, knownOwner?: AttachOwnerIdentity | null): boolean {
+	if (process.platform === "win32") return false;
+	try {
+		const path = attachSocketPath(sessionId);
+		if (lstatSync(path, { throwIfNoEntry: false })?.isSocket() !== true) return false;
+		const live = listLiveSessions().sessions.find((view) => view.record.id === sessionId);
+		const ownerGone =
+			live !== undefined ? ownerOnThisHost(live) === "gone" : knownOwner != null && hostOwnerState(knownOwner) === "gone";
+		if (!ownerGone) return false;
+		rmSync(path, { force: true });
+		return true;
+	} catch {
+		return false;
+	}
+}
+
 /** Whether `sessionId` currently has a live Unix attach socket open on this host. */
 export function attachSocketReady(sessionId: string): boolean {
 	if (process.platform === "win32") return false;
 	try {
-		return lstatSync(attachSocketPath(sessionId), { throwIfNoEntry: false })?.isSocket() === true;
+		if (lstatSync(attachSocketPath(sessionId), { throwIfNoEntry: false })?.isSocket() !== true) return false;
+		return !pruneStaleAttachSocket(sessionId);
 	} catch {
 		// Invalid id or unreadable state dir means attach is unavailable.
 		return false;
