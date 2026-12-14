@@ -6,6 +6,10 @@ What PanCode gets:
   doubles toward the same 1 MiB limit only while the terminal lock is
   contended and unparsed bytes pile up, and returns to one chunk once the
   PTY is drained. Read sizes and the forced-lock limit are unchanged.
+- Vulkan grids share one set of descriptor set layouts, pipelines and
+  sampler per device. Every pane used to compile and hold its own two
+  pipelines, which was most of a pane's memory and most of the time to
+  open one. The first grid builds the set and the last one destroys it.
 
 diff --git a/rio-vt/src/performer/mod.rs b/rio-vt/src/performer/mod.rs
 index 44b8e54..dec2c44 100644
@@ -90,3 +94,365 @@ index 44b8e54..dec2c44 100644
          reason: io::Result<ExitReason>,
      ) {
          if matches!(reason, Ok(ExitReason::ChildExited(_))) {
+diff --git a/sugarloaf/src/grid/vulkan.rs b/sugarloaf/src/grid/vulkan.rs
+index 23b7493..bc430d2 100644
+--- a/sugarloaf/src/grid/vulkan.rs
++++ b/sugarloaf/src/grid/vulkan.rs
+@@ -598,6 +598,125 @@ fn update_page_descriptor_set(
+     unsafe { device.update_descriptor_sets(&[write], &[]) };
+ }
+ 
++/// What every grid on one device draws with: the descriptor set
++/// layouts, the two pipelines and the sampler depend only on the
++/// device and its swapchain format, so one set serves all panes
++/// instead of each pane compiling and holding its own. Built by the
++/// first grid, destroyed with the last.
++struct GridPipelines {
++    shared: Arc<VkShared>,
++    bg_descriptor_set_layout: vk::DescriptorSetLayout,
++    bg_pipeline_layout: vk::PipelineLayout,
++    bg_pipeline: vk::Pipeline,
++    text_uniform_descriptor_set_layout: vk::DescriptorSetLayout,
++    /// Layout for one atlas page's descriptor set (a single combined
++    /// image+sampler at binding 0). Shared across all pages of both
++    /// atlases — pages have identical descriptor shape.
++    text_atlas_descriptor_set_layout: vk::DescriptorSetLayout,
++    text_pipeline_layout: vk::PipelineLayout,
++    text_pipeline: vk::Pipeline,
++    sampler: vk::Sampler,
++}
++
++static GRID_PIPELINES: std::sync::Mutex<Vec<std::sync::Weak<GridPipelines>>> =
++    std::sync::Mutex::new(Vec::new());
++
++impl GridPipelines {
++    fn for_device(ctx: &VulkanContext) -> Arc<Self> {
++        let mut live = GRID_PIPELINES
++            .lock()
++            .unwrap_or_else(std::sync::PoisonError::into_inner);
++        live.retain(|entry| entry.strong_count() > 0);
++        if let Some(found) = live
++            .iter()
++            .filter_map(std::sync::Weak::upgrade)
++            .find(|entry| Arc::ptr_eq(&entry.shared, ctx.shared()))
++        {
++            return found;
++        }
++
++        let shared = ctx.shared().clone();
++        let device = &shared.raw;
++        let pipeline_cache = ctx.pipeline_cache();
++
++        let bg_descriptor_set_layout = create_bg_descriptor_set_layout(device);
++        let bg_pipeline_layout =
++            create_pipeline_layout(device, &[bg_descriptor_set_layout], &[]);
++        let bg_pipeline = create_bg_pipeline(
++            device,
++            pipeline_cache,
++            bg_pipeline_layout,
++            ctx.swapchain_format(),
++        );
++
++        let sampler = create_sampler(device);
++        let text_uniform_descriptor_set_layout =
++            create_text_uniform_descriptor_set_layout(device);
++        let text_atlas_descriptor_set_layout =
++            create_text_atlas_descriptor_set_layout(device);
++        // Push constant `is_color: u32` switches sampling mode per
++        // draw — see `grid_text.frag.glsl`. Fragment stage only;
++        // 4 bytes at offset 0.
++        let text_push_constants = [vk::PushConstantRange::default()
++            .stage_flags(vk::ShaderStageFlags::FRAGMENT)
++            .offset(0)
++            .size(4)];
++        let text_pipeline_layout = create_pipeline_layout(
++            device,
++            &[
++                text_uniform_descriptor_set_layout,
++                text_atlas_descriptor_set_layout,
++            ],
++            &text_push_constants,
++        );
++        let text_pipeline = create_text_pipeline(
++            device,
++            pipeline_cache,
++            text_pipeline_layout,
++            ctx.swapchain_format(),
++        );
++
++        let built = Arc::new(Self {
++            shared: shared.clone(),
++            bg_descriptor_set_layout,
++            bg_pipeline_layout,
++            bg_pipeline,
++            text_uniform_descriptor_set_layout,
++            text_atlas_descriptor_set_layout,
++            text_pipeline_layout,
++            text_pipeline,
++            sampler,
++        });
++        live.push(Arc::downgrade(&built));
++        built
++    }
++}
++
++impl Drop for GridPipelines {
++    fn drop(&mut self) {
++        // The last grid's own `Drop` idled the queue just before this.
++        unsafe {
++            self.shared.destroy_pipeline(self.text_pipeline, None);
++            self.shared
++                .destroy_pipeline_layout(self.text_pipeline_layout, None);
++            self.shared.destroy_descriptor_set_layout(
++                self.text_atlas_descriptor_set_layout,
++                None,
++            );
++            self.shared.destroy_descriptor_set_layout(
++                self.text_uniform_descriptor_set_layout,
++                None,
++            );
++            self.shared.destroy_sampler(self.sampler, None);
++            self.shared.destroy_pipeline(self.bg_pipeline, None);
++            self.shared
++                .destroy_pipeline_layout(self.bg_pipeline_layout, None);
++            self.shared
++                .destroy_descriptor_set_layout(self.bg_descriptor_set_layout, None);
++        }
++    }
++}
++
+ pub struct VulkanGridRenderer {
+     /// Shared device handle. Cloned from `VulkanContext` at
+     /// construction so this renderer's `Drop` can call `destroy_*` on
+@@ -619,11 +738,12 @@ pub struct VulkanGridRenderer {
+ 
+     uniform_buffers: [VulkanBuffer; FRAMES_IN_FLIGHT],
+ 
++    /// Layouts, pipelines and the sampler, shared by every grid on
++    /// this device.
++    pipelines: Arc<GridPipelines>,
++
+     bg_descriptor_pool: vk::DescriptorPool,
+-    bg_descriptor_set_layout: vk::DescriptorSetLayout,
+     bg_descriptor_sets: [vk::DescriptorSet; FRAMES_IN_FLIGHT],
+-    bg_pipeline_layout: vk::PipelineLayout,
+-    bg_pipeline: vk::Pipeline,
+ 
+     fg_rows: Vec<Vec<CellText>>,
+     fg_staging: Vec<CellText>,
+@@ -637,18 +757,10 @@ pub struct VulkanGridRenderer {
+     /// by `render_text` to emit one draw per bucket.
+     fg_buckets: [Vec<TextBucket>; FRAMES_IN_FLIGHT],
+ 
+-    text_uniform_descriptor_set_layout: vk::DescriptorSetLayout,
+-    /// Layout for one atlas page's descriptor set (a single combined
+-    /// image+sampler at binding 0). Shared across all pages of both
+-    /// atlases — pages have identical descriptor shape.
+-    text_atlas_descriptor_set_layout: vk::DescriptorSetLayout,
+     /// Pool sized for `FRAMES_IN_FLIGHT` uniform sets plus
+     /// `MAX_PAGES × 2` atlas page sets (grayscale + color atlases).
+     text_descriptor_pool: vk::DescriptorPool,
+     text_uniform_descriptor_sets: [vk::DescriptorSet; FRAMES_IN_FLIGHT],
+-    text_pipeline_layout: vk::PipelineLayout,
+-    text_pipeline: vk::Pipeline,
+-    sampler: vk::Sampler,
+ 
+     pub atlas_grayscale: VulkanGlyphAtlas,
+     pub atlas_color: VulkanGlyphAtlas,
+@@ -669,12 +781,12 @@ impl VulkanGridRenderer {
+             )
+         });
+ 
+-        let bg_descriptor_set_layout = create_bg_descriptor_set_layout(device);
++        let pipelines = GridPipelines::for_device(ctx);
+         let bg_descriptor_pool = create_bg_descriptor_pool(device);
+         let bg_descriptor_sets = allocate_descriptor_sets(
+             device,
+             bg_descriptor_pool,
+-            bg_descriptor_set_layout,
++            pipelines.bg_descriptor_set_layout,
+         );
+         for slot in 0..FRAMES_IN_FLIGHT {
+             update_bg_descriptor_set(
+@@ -684,30 +796,16 @@ impl VulkanGridRenderer {
+                 &bg_buffers[slot],
+             );
+         }
+-        let bg_pipeline_layout =
+-            create_pipeline_layout(device, &[bg_descriptor_set_layout], &[]);
+-        let pipeline_cache = ctx.pipeline_cache();
+-        let bg_pipeline = create_bg_pipeline(
+-            device,
+-            pipeline_cache,
+-            bg_pipeline_layout,
+-            ctx.swapchain_format(),
+-        );
+ 
+-        // Text pipeline plumbing — built BEFORE the atlases so each
++        // Text descriptor pool — built BEFORE the atlases so each
+         // atlas can allocate its initial page's descriptor set from
+         // the pool we hand it.
+-        let sampler = create_sampler(device);
+-        let text_uniform_descriptor_set_layout =
+-            create_text_uniform_descriptor_set_layout(device);
+-        let text_atlas_descriptor_set_layout =
+-            create_text_atlas_descriptor_set_layout(device);
+         let text_descriptor_pool = create_text_descriptor_pool(device);
+ 
+         let text_uniform_descriptor_sets = allocate_descriptor_sets(
+             device,
+             text_descriptor_pool,
+-            text_uniform_descriptor_set_layout,
++            pipelines.text_uniform_descriptor_set_layout,
+         );
+         for slot in 0..FRAMES_IN_FLIGHT {
+             update_text_uniform_descriptor_set(
+@@ -720,36 +818,14 @@ impl VulkanGridRenderer {
+         let atlas_grayscale = VulkanGlyphAtlas::new_grayscale(
+             ctx,
+             text_descriptor_pool,
+-            text_atlas_descriptor_set_layout,
+-            sampler,
++            pipelines.text_atlas_descriptor_set_layout,
++            pipelines.sampler,
+         );
+         let atlas_color = VulkanGlyphAtlas::new_color(
+             ctx,
+             text_descriptor_pool,
+-            text_atlas_descriptor_set_layout,
+-            sampler,
+-        );
+-
+-        // Push constant `is_color: u32` switches sampling mode per
+-        // draw — see `grid_text.frag.glsl`. Fragment stage only;
+-        // 4 bytes at offset 0.
+-        let text_push_constants = [vk::PushConstantRange::default()
+-            .stage_flags(vk::ShaderStageFlags::FRAGMENT)
+-            .offset(0)
+-            .size(4)];
+-        let text_pipeline_layout = create_pipeline_layout(
+-            device,
+-            &[
+-                text_uniform_descriptor_set_layout,
+-                text_atlas_descriptor_set_layout,
+-            ],
+-            &text_push_constants,
+-        );
+-        let text_pipeline = create_text_pipeline(
+-            device,
+-            pipeline_cache,
+-            text_pipeline_layout,
+-            ctx.swapchain_format(),
++            pipelines.text_atlas_descriptor_set_layout,
++            pipelines.sampler,
+         );
+ 
+         let bg_len = (cols as usize) * (rows as usize);
+@@ -761,11 +837,9 @@ impl VulkanGridRenderer {
+             bg_dirty: [true; FRAMES_IN_FLIGHT],
+             bg_cpu: vec![CellBg::TRANSPARENT; bg_len],
+             uniform_buffers,
++            pipelines,
+             bg_descriptor_pool,
+-            bg_descriptor_set_layout,
+             bg_descriptor_sets,
+-            bg_pipeline_layout,
+-            bg_pipeline,
+             fg_rows: init_fg_rows(rows),
+             fg_staging: Vec::new(),
+             fg_buffers: std::array::from_fn(|_| None),
+@@ -773,13 +847,8 @@ impl VulkanGridRenderer {
+             fg_live_count: [0; FRAMES_IN_FLIGHT],
+             fg_dirty: [true; FRAMES_IN_FLIGHT],
+             fg_buckets: std::array::from_fn(|_| Vec::new()),
+-            text_uniform_descriptor_set_layout,
+-            text_atlas_descriptor_set_layout,
+             text_descriptor_pool,
+             text_uniform_descriptor_sets,
+-            text_pipeline_layout,
+-            text_pipeline,
+-            sampler,
+             atlas_grayscale,
+             atlas_color,
+             needs_full_rebuild: true,
+@@ -1009,12 +1078,12 @@ impl VulkanGridRenderer {
+             self.shared.cmd_bind_pipeline(
+                 cmd,
+                 vk::PipelineBindPoint::GRAPHICS,
+-                self.bg_pipeline,
++                self.pipelines.bg_pipeline,
+             );
+             self.shared.cmd_bind_descriptor_sets(
+                 cmd,
+                 vk::PipelineBindPoint::GRAPHICS,
+-                self.bg_pipeline_layout,
++                self.pipelines.bg_pipeline_layout,
+                 0,
+                 &[self.bg_descriptor_sets[slot]],
+                 &[],
+@@ -1097,13 +1166,13 @@ impl VulkanGridRenderer {
+             self.shared.cmd_bind_pipeline(
+                 cmd,
+                 vk::PipelineBindPoint::GRAPHICS,
+-                self.text_pipeline,
++                self.pipelines.text_pipeline,
+             );
+             // Uniform set at slot 0 stays the same across every bucket.
+             self.shared.cmd_bind_descriptor_sets(
+                 cmd,
+                 vk::PipelineBindPoint::GRAPHICS,
+-                self.text_pipeline_layout,
++                self.pipelines.text_pipeline_layout,
+                 0,
+                 &[self.text_uniform_descriptor_sets[slot]],
+                 &[],
+@@ -1124,7 +1193,7 @@ impl VulkanGridRenderer {
+                 self.shared.cmd_bind_descriptor_sets(
+                     cmd,
+                     vk::PipelineBindPoint::GRAPHICS,
+-                    self.text_pipeline_layout,
++                    self.pipelines.text_pipeline_layout,
+                     1,
+                     &[set],
+                     &[],
+@@ -1136,7 +1205,7 @@ impl VulkanGridRenderer {
+                 };
+                 self.shared.cmd_push_constants(
+                     cmd,
+-                    self.text_pipeline_layout,
++                    self.pipelines.text_pipeline_layout,
+                     vk::ShaderStageFlags::FRAGMENT,
+                     0,
+                     &is_color.to_ne_bytes(),
+@@ -1251,29 +1320,12 @@ impl Drop for VulkanGridRenderer {
+             // underlying device alive across this whole Drop —
+             // `vkDestroyDevice` runs only after every clone is gone.
+             let _ = self.shared.device_wait_idle();
+-            self.shared.destroy_pipeline(self.text_pipeline, None);
+-            self.shared
+-                .destroy_pipeline_layout(self.text_pipeline_layout, None);
+             self.shared
+                 .destroy_descriptor_pool(self.text_descriptor_pool, None);
+-            self.shared.destroy_descriptor_set_layout(
+-                self.text_atlas_descriptor_set_layout,
+-                None,
+-            );
+-            self.shared.destroy_descriptor_set_layout(
+-                self.text_uniform_descriptor_set_layout,
+-                None,
+-            );
+-            self.shared.destroy_sampler(self.sampler, None);
+-
+-            self.shared.destroy_pipeline(self.bg_pipeline, None);
+-            self.shared
+-                .destroy_pipeline_layout(self.bg_pipeline_layout, None);
+             self.shared
+                 .destroy_descriptor_pool(self.bg_descriptor_pool, None);
+-            self.shared
+-                .destroy_descriptor_set_layout(self.bg_descriptor_set_layout, None);
+-            // Buffers + atlas images drop themselves.
++            // Buffers + atlas images drop themselves, and the shared
++            // pipelines go with the last grid.
+         }
+     }
+ }
