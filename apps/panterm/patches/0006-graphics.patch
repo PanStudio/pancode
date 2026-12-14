@@ -165,10 +165,19 @@ index 6b3be34631ace419de464573970a1ca27747c979..35f2deecd841f13ca13dcdd69b307050
 
  fn create_pipeline_cache(device: &Device) -> vk::PipelineCache {
 diff --git a/sugarloaf/src/context/webgpu.rs b/sugarloaf/src/context/webgpu.rs
-index 1e37f447bc073972da317982da18708abdb4e1b3..2e6a6ca8d2d8ade2dab7107a1ac984237ef38cfb 100644
+index 1e37f447bc073972da317982da18708abdb4e1b3..16c134d2c51871f389e3a88e1c7310c548ee98ab 100644
 --- a/sugarloaf/src/context/webgpu.rs
 +++ b/sugarloaf/src/context/webgpu.rs
-@@ -25,6 +25,24 @@ impl<'a> WgpuContext<'a> {
+@@ -14,6 +14,8 @@ pub struct WgpuContext<'a> {
+     pub supports_f16: bool,
+     pub colorspace: Colorspace,
+     pub max_texture_dimension_2d: u32,
++    pub(crate) grid_pipelines:
++        std::sync::OnceLock<std::sync::Arc<crate::grid::webgpu::WgpuGridPipelines>>,
+ }
+
+ impl<'a> WgpuContext<'a> {
+@@ -25,6 +27,24 @@ impl<'a> WgpuContext<'a> {
          let size = sugarloaf_window.size;
          let scale = sugarloaf_window.scale;
 
@@ -193,7 +202,7 @@ index 1e37f447bc073972da317982da18708abdb4e1b3..2e6a6ca8d2d8ade2dab7107a1ac98423
          // The backend can be configured using the `WGPU_BACKEND`
          // environment variable. If the variable is not set, the primary backend
          // will be used. The following values are allowed:
-@@ -170,6 +188,18 @@ impl<'a> WgpuContext<'a> {
+@@ -170,6 +190,18 @@ impl<'a> WgpuContext<'a> {
              }
          };
 
@@ -211,6 +220,14 @@ index 1e37f447bc073972da317982da18708abdb4e1b3..2e6a6ca8d2d8ade2dab7107a1ac98423
 +    ) -> WgpuContext<'a> {
          let adapter_info = adapter.get_info();
          tracing::info!("Selected adapter: {:?}", adapter_info);
+
+@@ -251,6 +283,7 @@ impl<'a> WgpuContext<'a> {
+             supports_f16: false,
+             colorspace: renderer_config.colorspace,
+             max_texture_dimension_2d,
++            grid_pipelines: std::sync::OnceLock::new(),
+         }
+     }
 
 diff --git a/sugarloaf/src/grid/cpu.rs b/sugarloaf/src/grid/cpu.rs
 index 4e53f99b16ace0fd08db7c2887a55fe1fe626fcb..5a7c23d5a9c1bb24f59997b6883083bea3047864 100644
@@ -333,10 +350,32 @@ index bdf28ac822e13d0d6a8d5dfe91d5c5ff7cfec47e..46fed93a226d52439f8ae2f81c7a436c
      }
 
 diff --git a/sugarloaf/src/grid/vulkan.rs b/sugarloaf/src/grid/vulkan.rs
-index 23b74937ab0a40df2a23092e1783a80d7d7a641d..bc430d2ac09b90d714c12d907f6712db1c9cfc76 100644
+index 23b74937ab0a40df2a23092e1783a80d7d7a641d..25bdda64133a7e0e8928a08bcfa313fb8f311dd7 100644
 --- a/sugarloaf/src/grid/vulkan.rs
 +++ b/sugarloaf/src/grid/vulkan.rs
-@@ -598,6 +598,125 @@ fn update_page_descriptor_set(
+@@ -28,16 +28,14 @@ const TEXT_FRAG_SPV: &[u8] =
+ /// Metal layout so the CPU emit code is byte-identical.
+ const CURSOR_ROW_SLOTS: usize = 2;
+
+-/// Per-page atlas side. 2048² @ R8 = 4 MiB; @ RGBA8 = 16 MiB. Pages
++/// Per-page atlas side. 512² @ R8 = 256 KiB; @ RGBA8 = 1 MiB. Pages
+ /// are never resized at runtime; this is the side every page is
+ /// created at.
+-const ATLAS_PAGE_SIZE: u16 = 2048;
++const ATLAS_PAGE_SIZE: u16 = 512;
+
+-/// Cap on pages per kind. 16 pages × 2048² = 64 M pixels, matching the
+-/// effective area of an 8192² atlas while keeping each page small
+-/// enough to allocate on demand without ever touching an in-use image.
+-/// Memory is lazy — typical sessions use 1–2 pages.
+-const MAX_PAGES: usize = 16;
++/// Cap on pages per kind. 32 pages × 512² = 8 M pixels per pane,
++/// allocated on demand without pinning 4 MiB per idle split.
++const MAX_PAGES: usize = 32;
+
+ /// One pending glyph upload — `bytes` were copied at insert time, so
+ /// the rasterizer's buffer can be reused immediately. Drained by
+@@ -598,6 +596,125 @@ fn update_page_descriptor_set(
      unsafe { device.update_descriptor_sets(&[write], &[]) };
  }
 
@@ -462,7 +501,7 @@ index 23b74937ab0a40df2a23092e1783a80d7d7a641d..bc430d2ac09b90d714c12d907f6712db
  pub struct VulkanGridRenderer {
      /// Shared device handle. Cloned from `VulkanContext` at
      /// construction so this renderer's `Drop` can call `destroy_*` on
-@@ -619,11 +738,12 @@ pub struct VulkanGridRenderer {
+@@ -619,11 +736,12 @@ pub struct VulkanGridRenderer {
 
      uniform_buffers: [VulkanBuffer; FRAMES_IN_FLIGHT],
 
@@ -478,7 +517,7 @@ index 23b74937ab0a40df2a23092e1783a80d7d7a641d..bc430d2ac09b90d714c12d907f6712db
 
      fg_rows: Vec<Vec<CellText>>,
      fg_staging: Vec<CellText>,
-@@ -637,18 +757,10 @@ pub struct VulkanGridRenderer {
+@@ -637,18 +755,10 @@ pub struct VulkanGridRenderer {
      /// by `render_text` to emit one draw per bucket.
      fg_buckets: [Vec<TextBucket>; FRAMES_IN_FLIGHT],
 
@@ -497,7 +536,7 @@ index 23b74937ab0a40df2a23092e1783a80d7d7a641d..bc430d2ac09b90d714c12d907f6712db
 
      pub atlas_grayscale: VulkanGlyphAtlas,
      pub atlas_color: VulkanGlyphAtlas,
-@@ -669,12 +781,12 @@ impl VulkanGridRenderer {
+@@ -669,12 +779,12 @@ impl VulkanGridRenderer {
              )
          });
 
@@ -512,7 +551,7 @@ index 23b74937ab0a40df2a23092e1783a80d7d7a641d..bc430d2ac09b90d714c12d907f6712db
          );
          for slot in 0..FRAMES_IN_FLIGHT {
              update_bg_descriptor_set(
-@@ -684,30 +796,16 @@ impl VulkanGridRenderer {
+@@ -684,30 +794,16 @@ impl VulkanGridRenderer {
                  &bg_buffers[slot],
              );
          }
@@ -545,7 +584,7 @@ index 23b74937ab0a40df2a23092e1783a80d7d7a641d..bc430d2ac09b90d714c12d907f6712db
          );
          for slot in 0..FRAMES_IN_FLIGHT {
              update_text_uniform_descriptor_set(
-@@ -720,36 +818,14 @@ impl VulkanGridRenderer {
+@@ -720,36 +816,14 @@ impl VulkanGridRenderer {
          let atlas_grayscale = VulkanGlyphAtlas::new_grayscale(
              ctx,
              text_descriptor_pool,
@@ -586,7 +625,7 @@ index 23b74937ab0a40df2a23092e1783a80d7d7a641d..bc430d2ac09b90d714c12d907f6712db
          );
 
          let bg_len = (cols as usize) * (rows as usize);
-@@ -761,11 +837,9 @@ impl VulkanGridRenderer {
+@@ -761,11 +835,9 @@ impl VulkanGridRenderer {
              bg_dirty: [true; FRAMES_IN_FLIGHT],
              bg_cpu: vec![CellBg::TRANSPARENT; bg_len],
              uniform_buffers,
@@ -599,7 +638,7 @@ index 23b74937ab0a40df2a23092e1783a80d7d7a641d..bc430d2ac09b90d714c12d907f6712db
              fg_rows: init_fg_rows(rows),
              fg_staging: Vec::new(),
              fg_buffers: std::array::from_fn(|_| None),
-@@ -773,13 +847,8 @@ impl VulkanGridRenderer {
+@@ -773,13 +845,8 @@ impl VulkanGridRenderer {
              fg_live_count: [0; FRAMES_IN_FLIGHT],
              fg_dirty: [true; FRAMES_IN_FLIGHT],
              fg_buckets: std::array::from_fn(|_| Vec::new()),
@@ -613,7 +652,7 @@ index 23b74937ab0a40df2a23092e1783a80d7d7a641d..bc430d2ac09b90d714c12d907f6712db
              atlas_grayscale,
              atlas_color,
              needs_full_rebuild: true,
-@@ -1009,12 +1078,12 @@ impl VulkanGridRenderer {
+@@ -1009,12 +1076,12 @@ impl VulkanGridRenderer {
              self.shared.cmd_bind_pipeline(
                  cmd,
                  vk::PipelineBindPoint::GRAPHICS,
@@ -628,7 +667,7 @@ index 23b74937ab0a40df2a23092e1783a80d7d7a641d..bc430d2ac09b90d714c12d907f6712db
                  0,
                  &[self.bg_descriptor_sets[slot]],
                  &[],
-@@ -1097,13 +1166,13 @@ impl VulkanGridRenderer {
+@@ -1097,13 +1164,13 @@ impl VulkanGridRenderer {
              self.shared.cmd_bind_pipeline(
                  cmd,
                  vk::PipelineBindPoint::GRAPHICS,
@@ -644,7 +683,7 @@ index 23b74937ab0a40df2a23092e1783a80d7d7a641d..bc430d2ac09b90d714c12d907f6712db
                  0,
                  &[self.text_uniform_descriptor_sets[slot]],
                  &[],
-@@ -1124,7 +1193,7 @@ impl VulkanGridRenderer {
+@@ -1124,7 +1191,7 @@ impl VulkanGridRenderer {
                  self.shared.cmd_bind_descriptor_sets(
                      cmd,
                      vk::PipelineBindPoint::GRAPHICS,
@@ -653,7 +692,7 @@ index 23b74937ab0a40df2a23092e1783a80d7d7a641d..bc430d2ac09b90d714c12d907f6712db
                      1,
                      &[set],
                      &[],
-@@ -1136,7 +1205,7 @@ impl VulkanGridRenderer {
+@@ -1136,7 +1203,7 @@ impl VulkanGridRenderer {
                  };
                  self.shared.cmd_push_constants(
                      cmd,
@@ -662,7 +701,7 @@ index 23b74937ab0a40df2a23092e1783a80d7d7a641d..bc430d2ac09b90d714c12d907f6712db
                      vk::ShaderStageFlags::FRAGMENT,
                      0,
                      &is_color.to_ne_bytes(),
-@@ -1251,29 +1320,12 @@ impl Drop for VulkanGridRenderer {
+@@ -1251,29 +1318,12 @@ impl Drop for VulkanGridRenderer {
              // underlying device alive across this whole Drop —
              // `vkDestroyDevice` runs only after every clone is gone.
              let _ = self.shared.device_wait_idle();
@@ -695,19 +734,75 @@ index 23b74937ab0a40df2a23092e1783a80d7d7a641d..bc430d2ac09b90d714c12d907f6712db
      }
  }
 diff --git a/sugarloaf/src/grid/webgpu.rs b/sugarloaf/src/grid/webgpu.rs
-index 91a3c13544e2563e6d4af9b2bf1488608ac8e7b5..96aaf30124707131bc1ab94a5ca4966671c7c725 100644
+index 91a3c13544e2563e6d4af9b2bf1488608ac8e7b5..2ccbcfd98de506d9e14fc7bc86053a37dfa282c8 100644
 --- a/sugarloaf/src/grid/webgpu.rs
 +++ b/sugarloaf/src/grid/webgpu.rs
-@@ -18,7 +18,7 @@ use crate::renderer::image_cache::atlas::AtlasAllocator;
+@@ -10,15 +10,62 @@
+ //! `CellText`, grayscale glyph atlas, instanced quad draws.
 
- const FRAMES_IN_FLIGHT: usize = 3;
+ use rustc_hash::FxHashMap;
++use std::sync::Arc;
+
+ use super::atlas::{AtlasSlot, GlyphKey, RasterizedGlyph};
+ use super::cell::{CellBg, CellText, GridUniforms};
+ use crate::context::webgpu::WgpuContext;
+ use crate::renderer::image_cache::atlas::AtlasAllocator;
+
+-const FRAMES_IN_FLIGHT: usize = 3;
  const CURSOR_ROW_SLOTS: usize = 2;
 -const ATLAS_SIZE: u32 = 2048;
 +const ATLAS_MAX_SIZE: u16 = 2048;
++
++pub(crate) struct WgpuGridPipelines {
++    bg_bind_group_layout: wgpu::BindGroupLayout,
++    bg_pipeline: wgpu::RenderPipeline,
++    text_uniform_bgl: wgpu::BindGroupLayout,
++    text_atlas_bgl: wgpu::BindGroupLayout,
++    text_pipeline: wgpu::RenderPipeline,
++}
++
++impl WgpuGridPipelines {
++    fn for_context(ctx: &WgpuContext<'_>) -> Arc<Self> {
++        ctx.grid_pipelines
++            .get_or_init(|| {
++                let device = &ctx.device;
++                let bg_bind_group_layout = create_bg_bind_group_layout(device);
++                let text_uniform_bgl = create_text_uniform_bgl(device);
++                let text_atlas_bgl = create_text_atlas_bgl(device);
++                let shader =
++                    device.create_shader_module(wgpu::ShaderModuleDescriptor {
++                        label: Some("grid.wgsl"),
++                        source: wgpu::ShaderSource::Wgsl(
++                            include_str!("shaders/grid.wgsl").into(),
++                        ),
++                    });
++                let bg_pipeline = build_bg_pipeline(
++                    device,
++                    ctx.format,
++                    &bg_bind_group_layout,
++                    &shader,
++                );
++                let text_pipeline = build_text_pipeline(
++                    device,
++                    ctx.format,
++                    &[Some(&text_uniform_bgl), Some(&text_atlas_bgl)],
++                    &shader,
++                );
++                Arc::new(Self {
++                    bg_bind_group_layout,
++                    bg_pipeline,
++                    text_uniform_bgl,
++                    text_atlas_bgl,
++                    text_pipeline,
++                })
++            })
++            .clone()
++    }
++}
 
  pub struct WgpuGlyphAtlas {
      texture: wgpu::Texture,
-@@ -27,6 +27,7 @@ pub struct WgpuGlyphAtlas {
+@@ -27,6 +74,7 @@ pub struct WgpuGlyphAtlas {
      slots: FxHashMap<GlyphKey, AtlasSlot>,
      queue: wgpu::Queue,
      bytes_per_pixel: u32,
@@ -715,7 +810,7 @@ index 91a3c13544e2563e6d4af9b2bf1488608ac8e7b5..96aaf30124707131bc1ab94a5ca49666
  }
 
  impl WgpuGlyphAtlas {
-@@ -36,6 +37,7 @@ impl WgpuGlyphAtlas {
+@@ -36,6 +84,7 @@ impl WgpuGlyphAtlas {
              queue,
              wgpu::TextureFormat::R8Unorm,
              1,
@@ -723,7 +818,7 @@ index 91a3c13544e2563e6d4af9b2bf1488608ac8e7b5..96aaf30124707131bc1ab94a5ca49666
              "grid.atlas_grayscale",
          )
      }
-@@ -46,6 +48,7 @@ impl WgpuGlyphAtlas {
+@@ -46,6 +95,7 @@ impl WgpuGlyphAtlas {
              queue,
              wgpu::TextureFormat::Rgba8Unorm,
              4,
@@ -731,7 +826,7 @@ index 91a3c13544e2563e6d4af9b2bf1488608ac8e7b5..96aaf30124707131bc1ab94a5ca49666
              "grid.atlas_color",
          )
      }
-@@ -55,31 +58,65 @@ impl WgpuGlyphAtlas {
+@@ -55,31 +105,65 @@ impl WgpuGlyphAtlas {
          queue: wgpu::Queue,
          format: wgpu::TextureFormat,
          bytes_per_pixel: u32,
@@ -810,22 +905,201 @@ index 91a3c13544e2563e6d4af9b2bf1488608ac8e7b5..96aaf30124707131bc1ab94a5ca49666
      }
 
      #[inline]
-@@ -189,13 +226,10 @@ pub struct WgpuGridRenderer {
-     bg_bind_group: wgpu::BindGroup,
-     bg_pipeline: wgpu::RenderPipeline,
+@@ -162,15 +246,15 @@ pub struct WgpuGridRenderer {
+     cols: u32,
+     rows: u32,
 
+-    bg_cpu: [Vec<CellBg>; FRAMES_IN_FLIGHT],
+-    bg_buffers: [wgpu::Buffer; FRAMES_IN_FLIGHT],
++    bg_cpu: Vec<CellBg>,
++    bg_buffer: wgpu::Buffer,
+
+     fg_rows: Vec<Vec<CellText>>,
+-    fg_buffers: [wgpu::Buffer; FRAMES_IN_FLIGHT],
+-    fg_capacity: [usize; FRAMES_IN_FLIGHT],
++    fg_buffer: wgpu::Buffer,
++    fg_capacity: usize,
+     fg_staging: Vec<CellText>,
+
+-    /// GPU-resident instance count in `fg_buffers[0]` from the last
++    /// GPU-resident instance count in `fg_buffer` from the last
+     /// flush. Reused on Noop/CursorOnly frames to skip the concat
+     /// and `write_buffer` call. Same pattern as `MetalGridRenderer`.
+     fg_live_count: u32,
+@@ -179,26 +263,12 @@ pub struct WgpuGridRenderer {
+     /// `bg_cpu` changed since the last `write_buffer`.
+     bg_dirty: bool,
+
+-    #[allow(dead_code)]
+-    frame: usize,
+-
+     uniform_buffer: wgpu::Buffer,
+
+-    // bg pipeline
+-    bg_bind_group_layout: wgpu::BindGroupLayout,
++    pipelines: Arc<WgpuGridPipelines>,
+     bg_bind_group: wgpu::BindGroup,
+-    bg_pipeline: wgpu::RenderPipeline,
+-
 -    // text pipeline. The bind-group-layout fields are retained for
 -    // Phase 2 (recreating the atlas bind group when we grow/rotate
 -    // the atlas texture); hence `#[allow(dead_code)]` for now.
-+    // text pipeline
-     #[allow(dead_code)]
-     text_uniform_bgl: wgpu::BindGroupLayout,
+-    #[allow(dead_code)]
+-    text_uniform_bgl: wgpu::BindGroupLayout,
      text_uniform_bg: wgpu::BindGroup,
 -    #[allow(dead_code)]
-     text_atlas_bgl: wgpu::BindGroupLayout,
+-    text_atlas_bgl: wgpu::BindGroupLayout,
      text_atlas_bg: wgpu::BindGroup,
-     text_pipeline: wgpu::RenderPipeline,
-@@ -419,20 +453,12 @@ impl WgpuGridRenderer {
+-    text_pipeline: wgpu::RenderPipeline,
+
+     atlas_grayscale: WgpuGlyphAtlas,
+     atlas_color: WgpuGlyphAtlas,
+@@ -214,12 +284,11 @@ impl WgpuGridRenderer {
+         let queue = ctx.queue.clone();
+
+         let bg_len = (cols as usize) * (rows as usize);
+-        let bg_cpu = std::array::from_fn(|_| vec![CellBg::TRANSPARENT; bg_len]);
+-        let bg_buffers = std::array::from_fn(|_| alloc_bg_buffer(&device, cols, rows));
++        let bg_cpu = vec![CellBg::TRANSPARENT; bg_len];
++        let bg_buffer = alloc_bg_buffer(&device, cols, rows);
+
+         let initial_fg_capacity = bg_len.max(1);
+-        let fg_buffers =
+-            std::array::from_fn(|_| alloc_fg_buffer(&device, initial_fg_capacity));
++        let fg_buffer = alloc_fg_buffer(&device, initial_fg_capacity);
+
+         let uniform_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+             label: Some("grid.uniforms"),
+@@ -228,67 +297,47 @@ impl WgpuGridRenderer {
+             mapped_at_creation: false,
+         });
+
+-        // bg pipeline — uniforms + storage buffer.
+-        let bg_bind_group_layout = create_bg_bind_group_layout(&device);
++        let pipelines = WgpuGridPipelines::for_context(ctx);
+         let bg_bind_group = create_bg_bind_group(
+             &device,
+-            &bg_bind_group_layout,
++            &pipelines.bg_bind_group_layout,
+             &uniform_buffer,
+-            &bg_buffers[0],
++            &bg_buffer,
+         );
+
+-        // text pipeline — uniforms in group(0), atlas textures in group(1).
+         let atlas_grayscale = WgpuGlyphAtlas::new_grayscale(&device, queue.clone());
+         let atlas_color = WgpuGlyphAtlas::new_color(&device, queue.clone());
+-        let text_uniform_bgl = create_text_uniform_bgl(&device);
+-        let text_uniform_bg =
+-            create_text_uniform_bg(&device, &text_uniform_bgl, &uniform_buffer);
+-        let text_atlas_bgl = create_text_atlas_bgl(&device);
++        let text_uniform_bg = create_text_uniform_bg(
++            &device,
++            &pipelines.text_uniform_bgl,
++            &uniform_buffer,
++        );
+         let text_atlas_bg = create_text_atlas_bg(
+             &device,
+-            &text_atlas_bgl,
++            &pipelines.text_atlas_bgl,
+             atlas_grayscale.view(),
+             atlas_color.view(),
+         );
+
+-        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+-            label: Some("grid.wgsl"),
+-            source: wgpu::ShaderSource::Wgsl(include_str!("shaders/grid.wgsl").into()),
+-        });
+-
+-        let bg_pipeline =
+-            build_bg_pipeline(&device, ctx.format, &bg_bind_group_layout, &shader);
+-        let text_pipeline = build_text_pipeline(
+-            &device,
+-            ctx.format,
+-            &[Some(&text_uniform_bgl), Some(&text_atlas_bgl)],
+-            &shader,
+-        );
+-
+         Self {
+             device,
+             queue,
+             cols,
+             rows,
+             bg_cpu,
+-            bg_buffers,
++            bg_buffer,
+             fg_rows: init_fg_rows(rows),
+-            fg_buffers,
+-            fg_capacity: [initial_fg_capacity; FRAMES_IN_FLIGHT],
++            fg_buffer,
++            fg_capacity: initial_fg_capacity,
+             fg_staging: Vec::new(),
+             fg_live_count: 0,
+             fg_dirty: true,
+             bg_dirty: true,
+-            frame: 0,
+             uniform_buffer,
+-            bg_bind_group_layout,
++            pipelines,
+             bg_bind_group,
+-            bg_pipeline,
+-            text_uniform_bgl,
+             text_uniform_bg,
+-            text_atlas_bgl,
+             text_atlas_bg,
+-            text_pipeline,
+             atlas_grayscale,
+             atlas_color,
+             needs_full_rebuild: true,
+@@ -317,23 +366,21 @@ impl WgpuGridRenderer {
+         self.cols = cols;
+         self.rows = rows;
+         let bg_len = (cols as usize) * (rows as usize);
+-        self.bg_cpu = std::array::from_fn(|_| vec![CellBg::TRANSPARENT; bg_len]);
+-        self.bg_buffers =
+-            std::array::from_fn(|_| alloc_bg_buffer(&self.device, cols, rows));
++        self.bg_cpu = vec![CellBg::TRANSPARENT; bg_len];
++        self.bg_buffer = alloc_bg_buffer(&self.device, cols, rows);
+         self.fg_rows = init_fg_rows(rows);
+         let initial_fg_capacity = bg_len.max(1);
+-        self.fg_buffers =
+-            std::array::from_fn(|_| alloc_fg_buffer(&self.device, initial_fg_capacity));
+-        self.fg_capacity = [initial_fg_capacity; FRAMES_IN_FLIGHT];
++        self.fg_buffer = alloc_fg_buffer(&self.device, initial_fg_capacity);
++        self.fg_capacity = initial_fg_capacity;
+         self.needs_full_rebuild = true;
+         self.fg_dirty = true;
+         self.bg_dirty = true;
+         self.fg_live_count = 0;
+         self.bg_bind_group = create_bg_bind_group(
+             &self.device,
+-            &self.bg_bind_group_layout,
++            &self.pipelines.bg_bind_group_layout,
+             &self.uniform_buffer,
+-            &self.bg_buffers[0],
++            &self.bg_buffer,
+         );
+     }
+
+@@ -350,7 +397,7 @@ impl WgpuGridRenderer {
+         }
+         let row_start = (row as usize) * (self.cols as usize);
+         let row_len = (self.cols as usize).min(bg.len());
+-        let cpu = &mut self.bg_cpu[0];
++        let cpu = &mut self.bg_cpu;
+         cpu[row_start..row_start + row_len].copy_from_slice(&bg[..row_len]);
+         for slot in &mut cpu[row_start + row_len..row_start + self.cols as usize] {
+             *slot = CellBg::TRANSPARENT;
+@@ -370,7 +417,7 @@ impl WgpuGridRenderer {
+             return;
+         }
+         let row_start = (row as usize) * (self.cols as usize);
+-        let cpu = &mut self.bg_cpu[0];
++        let cpu = &mut self.bg_cpu;
+         for slot in &mut cpu[row_start..row_start + self.cols as usize] {
+             *slot = CellBg::TRANSPARENT;
+         }
+@@ -419,20 +466,12 @@ impl WgpuGridRenderer {
          self.bg_dirty = true;
      }
 
@@ -847,7 +1121,7 @@ index 91a3c13544e2563e6d4af9b2bf1488608ac8e7b5..96aaf30124707131bc1ab94a5ca49666
      }
 
      pub fn insert_glyph_color(
-@@ -440,13 +466,45 @@ impl WgpuGridRenderer {
+@@ -440,13 +479,45 @@ impl WgpuGridRenderer {
          key: GlyphKey,
          glyph: RasterizedGlyph<'_>,
      ) -> Option<AtlasSlot> {
@@ -890,7 +1164,7 @@ index 91a3c13544e2563e6d4af9b2bf1488608ac8e7b5..96aaf30124707131bc1ab94a5ca49666
 +        if grew {
 +            self.text_atlas_bg = create_text_atlas_bg(
 +                &self.device,
-+                &self.text_atlas_bgl,
++                &self.pipelines.text_atlas_bgl,
 +                self.atlas_grayscale.view(),
 +                self.atlas_color.view(),
 +            );
@@ -899,6 +1173,62 @@ index 91a3c13544e2563e6d4af9b2bf1488608ac8e7b5..96aaf30124707131bc1ab94a5ca49666
      }
 
      /// Record the cell-bg pass. Uploads the uniform buffer (cheap; the
+@@ -464,20 +535,20 @@ impl WgpuGridRenderer {
+
+         if self.bg_dirty {
+             self.queue.write_buffer(
+-                &self.bg_buffers[0],
++                &self.bg_buffer,
+                 0,
+-                bytemuck::cast_slice(&self.bg_cpu[0]),
++                bytemuck::cast_slice(&self.bg_cpu),
+             );
+             self.bg_dirty = false;
+         }
+
+-        render_pass.set_pipeline(&self.bg_pipeline);
++        render_pass.set_pipeline(&self.pipelines.bg_pipeline);
+         render_pass.set_bind_group(0, &self.bg_bind_group, &[]);
+         render_pass.draw(0..3, 0..1);
+     }
+
+     /// Record the cell-text pass. Lazily flushes per-row CPU vecs to
+-    /// `fg_buffers[0]` only when `fg_dirty` — saves ~(rows × cols ×
++    /// `fg_buffer` only when `fg_dirty` — saves ~(rows × cols ×
+     /// 32 B) of memcpy on Noop/CursorOnly damage frames.
+     pub fn render_text(
+         &mut self,
+@@ -490,13 +561,13 @@ impl WgpuGridRenderer {
+                 self.fg_staging.extend_from_slice(row);
+             }
+
+-            if self.fg_staging.len() > self.fg_capacity[0] {
++            if self.fg_staging.len() > self.fg_capacity {
+                 let new_cap = self.fg_staging.len().next_power_of_two();
+-                self.fg_buffers[0] = alloc_fg_buffer(&self.device, new_cap);
+-                self.fg_capacity[0] = new_cap;
++                self.fg_buffer = alloc_fg_buffer(&self.device, new_cap);
++                self.fg_capacity = new_cap;
+             }
+             self.queue.write_buffer(
+-                &self.fg_buffers[0],
++                &self.fg_buffer,
+                 0,
+                 bytemuck::cast_slice(&self.fg_staging),
+             );
+@@ -509,10 +580,10 @@ impl WgpuGridRenderer {
+             return;
+         }
+
+-        render_pass.set_pipeline(&self.text_pipeline);
++        render_pass.set_pipeline(&self.pipelines.text_pipeline);
+         render_pass.set_bind_group(0, &self.text_uniform_bg, &[]);
+         render_pass.set_bind_group(1, &self.text_atlas_bg, &[]);
+-        render_pass.set_vertex_buffer(0, self.fg_buffers[0].slice(..));
++        render_pass.set_vertex_buffer(0, self.fg_buffer.slice(..));
+         render_pass.draw(0..4, 0..instance_count as u32);
+     }
+ }
 diff --git a/sugarloaf/src/renderer/batch.rs b/sugarloaf/src/renderer/batch.rs
 index 584bfb935e220f4c9750a918373e207e8345960a..829a5bc2a4f463d7360a73e975e245e6fbd8e4d4 100644
 --- a/sugarloaf/src/renderer/batch.rs

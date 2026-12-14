@@ -1487,10 +1487,10 @@ index 0000000000000000000000000000000000000000..520d5d5b11f7acfb5470f2d84f811eea
 +}
 diff --git a/frontends/rioterm/src/screen/panterm/mod.rs b/frontends/rioterm/src/screen/panterm/mod.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..94dab08fafab3d9b6bf2c232639c1868b8e28e70
+index 0000000000000000000000000000000000000000..23e1d1c92675772ecb8dcf7cb3a57561459b84c9
 --- /dev/null
 +++ b/frontends/rioterm/src/screen/panterm/mod.rs
-@@ -0,0 +1,87 @@
+@@ -0,0 +1,96 @@
 +mod chrome;
 +mod commands;
 +mod floating;
@@ -1522,15 +1522,24 @@ index 0000000000000000000000000000000000000000..94dab08fafab3d9b6bf2c232639c1868
 +        if self.grids.is_empty() && !images {
 +            return;
 +        }
-+        let live: rustc_hash::FxHashSet<_> = self
-+            .context_manager
-+            .tabs()
-+            .iter()
-+            .flat_map(|tab| tab.contexts().values())
-+            .map(|item| item.val.route_id)
-+            .collect();
-+        self.grids.retain(|id, _| live.contains(id));
++        if !self.grids.is_empty() {
++            let active: rustc_hash::FxHashSet<_> = self
++                .context_manager
++                .current_grid()
++                .contexts()
++                .values()
++                .map(|item| item.val.route_id)
++                .collect();
++            self.grids.retain(|id, _| active.contains(id));
++        }
 +        if images {
++            let live: rustc_hash::FxHashSet<_> = self
++                .context_manager
++                .tabs()
++                .iter()
++                .flat_map(|tab| tab.contexts().values())
++                .map(|item| item.val.route_id)
++                .collect();
 +            self.sugarloaf.retain_drawable_images(&live);
 +        }
 +    }
