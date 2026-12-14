@@ -81,6 +81,8 @@ export interface AcpServerScope {
 	/** The session the startup notices went to; a load of a session that already took a prompt counts as shown. */
 	startupHintsSessionId: string | null;
 	promptSettled: Promise<void> | null;
+	/** In-flight `session/new`, `session/load`, or `session/resume` opening work that shutdown waits to settle. */
+	openingSession: Promise<unknown> | null;
 	/** The one operator shell line this process runs at a time, as the terminal runs one. */
 	activeShell: AcpSideWork | null;
 	contextActivity: ContextActivityPayload | null;

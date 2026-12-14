@@ -6,12 +6,10 @@
  */
 
 import { randomUUID } from "node:crypto";
-import { isAbsolute } from "node:path";
 import { ACP_CONTEXT_STATUS_METHOD } from "../core/context-operation.js";
 import { isRecord } from "../core/type-guards.js";
-import { mcpDeclaredHeaderRefusal, mcpHeaderValueRefusal, mcpRemoteEndpoint } from "../domains/mcp/index.js";
+import { SESSION_COST_CEILING_SETTING } from "../domains/scheduling/budget.js";
 import { OPERATOR_SHELL_TIMEOUT_MS } from "../domains/session/operator-shell.js";
-import type { McpClientServerSpec } from "../tools/gateway/mcp-capability-types.js";
 import {
 	ACP_ARTIFACT_CATEGORIES,
 	ACP_ARTIFACTS_LIST_METHOD,
@@ -19,27 +17,14 @@ import {
 	ACP_ARTIFACTS_PER_CATEGORY,
 	ACP_ARTIFACTS_READ_METHOD,
 } from "./artifacts.js";
-import {
-	ACP_ASIDE_ASK_METHOD,
-	ACP_ASIDE_CANCEL_METHOD,
-	ACP_ASIDE_DRAFT_COUNTS,
-	ACP_ASIDE_DRAFT_METHOD,
-	ACP_ASIDE_META_KEY,
-} from "./aside.js";
 import { ACP_BOARD_META_KEY, ACP_BOARD_METHOD } from "./board.js";
-import { ACP_BUDGET_CAPABILITY, ACP_BUDGET_META_KEY } from "./budget-notice.js";
-import { ACP_CONTEXT_LEDGER_METHOD, ACP_CONTEXT_META_KEY } from "./context-ledger.js";
 import { AcpRequestError } from "./errors.js";
 import {
-	ACP_EXTENSIONS_LIST_METHOD,
-	ACP_EXTENSIONS_META_KEY,
-	ACP_EXTENSIONS_RELOAD_METHOD,
-	ACP_HUB_META_KEY,
-	ACP_HUB_RELOAD_METHOD,
-} from "./extensions.js";
-import { ACP_FLEET_META_KEY, ACP_FLEET_PREVIEW_METHOD, ACP_FLEET_RUN_METHOD } from "./fleet-run.js";
-import { ACP_WORKSPACE_META_KEY } from "./live-telemetry.js";
-import { hasControlCharacters, utf8Bytes } from "./server-bounds.js";
+	ACP_ASIDE_DRAFT_COUNTS,
+	ACP_PERMISSION_OPTION_IDS,
+	ACP_QUEUE_EDIT_OPS,
+	ACP_STEERING_MODES,
+} from "./handshake-constants.js";
 import type {
 	AcpClientSurface,
 	AcpForwardableEventKind,
@@ -47,8 +32,6 @@ import type {
 	AcpHandshakeFeatures,
 } from "./server-options.js";
 import { ACP_FORWARDABLE_EVENT_KINDS } from "./server-options.js";
-import { ACP_PERMISSION_OPTION_IDS } from "./server-permissions.js";
-import { ACP_QUEUE_EDIT_OPS, ACP_STEERING_MODES } from "./server-session-input.js";
 import { ACP_SESSION_FORK_METHOD, ACP_SESSION_SWITCH_TURN_METHOD, ACP_SESSION_TREE_METHOD } from "./session-tree.js";
 import {
 	ACP_TELEMETRY_META_KEY,
@@ -59,11 +42,16 @@ import { ACP_TRUST_CAPABILITY, ACP_TRUST_META_KEY } from "./trust-notice.js";
 import type { AcpInitializeResponse } from "./types.js";
 import {
 	ACP_AGENT_META_KEY,
+	ACP_ASIDE_ASK_METHOD,
+	ACP_ASIDE_CANCEL_METHOD,
+	ACP_ASIDE_DRAFT_METHOD,
+	ACP_ASIDE_META_KEY,
 	ACP_ATTACH_JOIN_METHOD,
 	ACP_ATTACH_LEAVE_METHOD,
 	ACP_ATTACH_META_KEY,
 	ACP_ATTACH_UPDATE_NOTIFICATION,
 	ACP_BRANCHES_META_KEY,
+	ACP_BUDGET_META_KEY,
 	ACP_CEILING_FIELDS,
 	ACP_CEILING_META_KEY,
 	ACP_COLLECTIVES_DELTAS_METHOD,
@@ -72,8 +60,11 @@ import {
 	ACP_COLLECTIVES_SNAPSHOT_METHOD,
 	ACP_COLLECTIVES_UPDATE_NOTIFICATION,
 	ACP_COMMANDS_INVOKE_METHOD,
+	ACP_COMMANDS_LIST_METHOD,
 	ACP_COMMANDS_META_KEY,
 	ACP_CONNECTIONS_META_KEY,
+	ACP_CONTEXT_LEDGER_METHOD,
+	ACP_CONTEXT_META_KEY,
 	ACP_CONTROL_ANSWER_ELICITATION_METHOD,
 	ACP_CONTROL_ANSWER_INTERVIEW_METHOD,
 	ACP_CONTROL_DECIDE_PERMISSION_METHOD,
@@ -93,10 +84,18 @@ import {
 	ACP_ELICITATION_REQUEST_METHOD,
 	ACP_EVENT_NOTIFICATION,
 	ACP_EVENTS_META_KEY,
+	ACP_EXTENSIONS_LIST_METHOD,
+	ACP_EXTENSIONS_META_KEY,
+	ACP_EXTENSIONS_RELOAD_METHOD,
+	ACP_FLEET_META_KEY,
+	ACP_FLEET_PREVIEW_METHOD,
+	ACP_FLEET_RUN_METHOD,
 	ACP_HANDOFF_CANCEL_METHOD,
 	ACP_HANDOFF_COMMIT_METHOD,
 	ACP_HANDOFF_META_KEY,
 	ACP_HANDOFF_PREPARE_METHOD,
+	ACP_HUB_META_KEY,
+	ACP_HUB_RELOAD_METHOD,
 	ACP_INTERVIEW_CANCEL_METHOD,
 	ACP_INTERVIEW_REQUEST_METHOD,
 	ACP_INTERVIEWS_META_KEY,
@@ -130,102 +129,33 @@ import {
 	ACP_TOOLS_META_KEY,
 	ACP_USAGE_META_KEY,
 	ACP_WORKER_PERMISSIONS_META_KEY,
+	ACP_WORKSPACE_META_KEY,
 } from "./types.js";
-import { checkAcpAgentCapabilitiesMeta } from "./types-capabilities.js";
+import {
+	type AcpBudgetCapability,
+	type AcpCommandsCapability,
+	checkAcpAgentCapabilitiesMeta,
+} from "./types-capabilities.js";
 import { ACP_READOUTS_CAPABILITY, ACP_READOUTS_META_KEY } from "./types-readouts.js";
+import { hasControlCharacters, utf8Bytes } from "./wire-text.js";
+
+const ACP_BUDGET_CAPABILITY: AcpBudgetCapability = {
+	version: 1,
+	meta: ACP_BUDGET_META_KEY,
+	update: "agent_message_chunk",
+	setting: SESSION_COST_CEILING_SETTING,
+	replay: true,
+};
+
+export const ACP_DEFAULT_COMMANDS_CAPABILITY: AcpCommandsCapability = {
+	version: 1,
+	list: ACP_COMMANDS_LIST_METHOD,
+	invoke: ACP_COMMANDS_INVOKE_METHOD,
+	promptTurns: true,
+};
 
 /** A client may name at most this many kinds; an over-long list refuses the whole opt-in. */
 const ACP_MAX_REQUESTED_EVENT_KINDS = 16;
-
-/** An ACP client's Streamable HTTP server: https (http on localhost), with at most 16 header values. */
-function parseClientHttpServer(raw: Record<string, unknown>): McpClientServerSpec {
-	const endpoint = typeof raw.url === "string" && Buffer.byteLength(raw.url) <= 2048 ? mcpRemoteEndpoint(raw.url) : null;
-	if (
-		typeof raw.name !== "string" ||
-		raw.name.trim().length === 0 ||
-		Buffer.byteLength(raw.name) > 128 ||
-		!(endpoint instanceof URL) ||
-		!Array.isArray(raw.headers) ||
-		raw.headers.length > 16
-	) {
-		throw new AcpRequestError(
-			-32602,
-			`invalid http MCP server declaration${typeof endpoint === "string" ? `: its url ${endpoint}` : ""}`,
-			{ code: "invalid_params" },
-		);
-	}
-	const headers: Record<string, string> = {};
-	for (const entry of raw.headers) {
-		if (
-			!isRecord(entry) ||
-			typeof entry.name !== "string" ||
-			mcpDeclaredHeaderRefusal(entry.name) !== null ||
-			Object.keys(headers).some((name) => name.toLowerCase() === (entry.name as string).toLowerCase()) ||
-			typeof entry.value !== "string" ||
-			mcpHeaderValueRefusal(entry.value) !== null
-		) {
-			throw new AcpRequestError(-32602, "invalid http MCP server header", { code: "invalid_params" });
-		}
-		headers[entry.name] = entry.value;
-	}
-	return { name: raw.name, url: endpoint.href, headers };
-}
-
-/** ACP stdio and http declarations are client authority for one session, never saved settings. */
-export function parseClientMcpServers(value: unknown, required: boolean): McpClientServerSpec[] {
-	if (value === undefined && !required) return [];
-	if (value === undefined)
-		throw new AcpRequestError(-32602, "mcpServers is required; send [] for none", { code: "invalid_params" });
-	if (!Array.isArray(value) || value.length > 32) {
-		throw new AcpRequestError(-32602, "mcpServers must be an array of at most 32 stdio or http servers", {
-			code: "invalid_params",
-		});
-	}
-	return value.map((raw: unknown) => {
-		if (isRecord(raw) && raw.type === "http") return parseClientHttpServer(raw);
-		if (isRecord(raw) && raw.type === "sse") {
-			throw new AcpRequestError(-32602, "the 2024 HTTP+SSE MCP transport is not supported; use type http", {
-				code: "invalid_params",
-			});
-		}
-		if (
-			!isRecord(raw) ||
-			(raw.type !== undefined && raw.type !== "stdio") ||
-			typeof raw.name !== "string" ||
-			raw.name.trim().length === 0 ||
-			Buffer.byteLength(raw.name) > 128 ||
-			typeof raw.command !== "string" ||
-			!isAbsolute(raw.command) ||
-			Buffer.byteLength(raw.command) > 512 ||
-			!Array.isArray(raw.args) ||
-			raw.args.length > 64 ||
-			!raw.args.every((arg: unknown) => typeof arg === "string" && Buffer.byteLength(arg) <= 4096) ||
-			!Array.isArray(raw.env) ||
-			raw.env.length > 64
-		) {
-			throw new AcpRequestError(-32602, "invalid stdio MCP server declaration", { code: "invalid_params" });
-		}
-		const env: Record<string, string> = {};
-		for (const entry of raw.env) {
-			if (
-				!isRecord(entry) ||
-				typeof entry.name !== "string" ||
-				!/^[A-Za-z_][A-Za-z0-9_]*$/.test(entry.name) ||
-				typeof entry.value !== "string" ||
-				Buffer.byteLength(entry.value) > 4096
-			) {
-				throw new AcpRequestError(-32602, "invalid stdio MCP server environment", { code: "invalid_params" });
-			}
-			env[entry.name] = entry.value;
-		}
-		return { name: raw.name, command: raw.command, args: raw.args as string[], env };
-	});
-}
-
-export function assertNoAdditionalDirectories(value: unknown): void {
-	if (value === undefined || (Array.isArray(value) && value.length === 0)) return;
-	throw new AcpRequestError(-32602, "additionalDirectories are not supported by this host", { code: "invalid_params" });
-}
 
 /**
  * An opt-in's optional `timeoutMs`: absent, or a whole number of milliseconds

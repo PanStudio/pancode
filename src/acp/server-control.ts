@@ -7,6 +7,7 @@ import { isRecord } from "../core/type-guards.js";
 import type { SessionLinkSurface, SessionPrincipalKind } from "../core/views/session-control.js";
 import { ACP_CONTEXT_META_KEY } from "./context-ledger.js";
 import { AcpRequestError, acpErrorMessage } from "./errors.js";
+import { ACP_QUEUE_EDIT_OPS, ACP_STEERING_MODES } from "./handshake-constants.js";
 import type { AcpAttachObserverHandle } from "./server-attach.js";
 import { boundString, requireBoundedClientString } from "./server-bounds.js";
 import { ACP_MAX_DISPATCH_ID_BYTES } from "./server-event-frames.js";
@@ -19,8 +20,6 @@ import {
 	ACP_MAX_QUEUE_ENTRY_ID_BYTES,
 	ACP_MAX_RESTORED_MESSAGES,
 	ACP_MAX_STEER_TEXT_BYTES,
-	ACP_QUEUE_EDIT_OPS,
-	ACP_STEERING_MODES,
 	boundedQueueTexts,
 	dispatchSteerReason,
 	projectQueueEntries,
@@ -40,6 +39,7 @@ import {
 	ACP_CONTROL_STOP_METHOD,
 	ACP_CONTROL_UPDATE_NOTIFICATION,
 	ACP_DISPATCH_STEER_METHOD,
+	ACP_NOTICE_META_KEY,
 	ACP_QUEUE_EDIT_METHOD,
 	ACP_SESSION_CANCEL_METHOD,
 	ACP_SESSION_INTERRUPT_METHOD,
@@ -451,11 +451,34 @@ export function createAcpServerControl(scope: AcpServerScope, attachObserver?: A
 		return true;
 	};
 
+	const notifyIgnoredCancel = (sessionId: string, reason: string): void => {
+		options.diagnostics?.(`ignored cancel while another link holds input control: ${reason}`);
+		options.transport.notify("session/update", {
+			sessionId,
+			update: {
+				sessionUpdate: "session_info_update",
+				_meta: {
+					[ACP_NOTICE_META_KEY]: {
+						level: "warning",
+						text: "Cancel ignored because another link currently holds input control.",
+					},
+				},
+			},
+		});
+	};
+	const checkRequestCancelGrant = (params: unknown): { ok: true } | { ok: false; reason: string } => {
+		const attach = options.chat.attach;
+		if (attach === undefined) return { ok: true };
+		const meta = extractControlMeta(params);
+		const check = meta === null ? attach.checkLocalInputGrant() : attach.checkInputGrant(meta.linkId, meta.grantId);
+		return check.ok ? { ok: true } : { ok: false, reason: check.reason };
+	};
+
 	const cancel = (params: unknown): Record<string, unknown> => {
 		scope.guards.requireInitialized();
 		const operationId = contextCancellationId(params);
 		const session = scope.guards.getSession(params);
-		if (extractControlMeta(params) !== null) scope.guards.requireInputGrant(params, "interrupt");
+		scope.guards.requireInputGrant(params, extractControlMeta(params) !== null ? "interrupt" : "control");
 		const cancelled = cancelSession(session, "prompt cancelled", operationId);
 		return operationId === undefined ? {} : { _meta: { [ACP_CONTEXT_META_KEY]: { operationId, cancelled } } };
 	};
@@ -468,6 +491,11 @@ export function createAcpServerControl(scope: AcpServerScope, attachObserver?: A
 			if (!scope.handshake.initialized || !isRecord(params) || typeof params.sessionId !== "string") return false;
 			const session = scope.sessions.get(params.sessionId);
 			if (session === undefined || session.activePrompt === null) return false;
+			const grant = checkRequestCancelGrant(params);
+			if (!grant.ok) {
+				notifyIgnoredCancel(session.id, grant.reason);
+				return true;
+			}
 			cancelSession(session, "prompt cancelled");
 			return true;
 		}) ?? (() => {});
@@ -477,18 +505,36 @@ export function createAcpServerControl(scope: AcpServerScope, attachObserver?: A
 		options.transport.onRequestCancel?.(ACP_SESSION_SHELL_METHOD, (params) => {
 			if (!scope.handshake.initialized || !isRecord(params) || typeof params.sessionId !== "string") return false;
 			if (scope.activeShell === null || scope.activeShell.sessionId !== params.sessionId) return false;
+			const grant = checkRequestCancelGrant(params);
+			if (!grant.ok) {
+				notifyIgnoredCancel(params.sessionId, grant.reason);
+				return true;
+			}
 			scope.activeShell.abort.abort();
 			return true;
 		}) ?? (() => {});
 	options.transport.onNotification("session/cancel", (params) => {
-		// A notification has no reply channel, so an ordering or identity error
-		// has nowhere to go. Dropping it silently is the only conformant option.
+		// A notification has no reply channel, so a malformed one is dropped silently; an unauthorized one for a live
+		// session notifies the local client so its Stop button never fails in silence.
 		if (!scope.handshake.initialized) return;
 		const id = isRecord(params) && typeof params.sessionId === "string" ? params.sessionId : null;
 		const session = id === null ? undefined : scope.sessions.get(id);
 		if (session) {
 			try {
-				cancelSession(session, "prompt cancelled", contextCancellationId(params));
+				const operationId = contextCancellationId(params);
+				const meta = extractControlMeta(params);
+				const attach = options.chat.attach;
+				if (attach !== undefined) {
+					const check =
+						meta === null
+							? attach.checkLocalInputGrant()
+							: attach.authorizeInput({ linkId: meta.linkId, grantId: meta.grantId, kind: "interrupt" });
+					if (!check.ok) {
+						notifyIgnoredCancel(session.id, check.reason);
+						return;
+					}
+				}
+				cancelSession(session, "prompt cancelled", operationId);
 			} catch {
 				/* Malformed scoped notifications have no reply channel and must never become generic cancels. */
 			}

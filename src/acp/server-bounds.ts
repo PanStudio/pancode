@@ -11,6 +11,7 @@ import { redactCommandOutputSecrets } from "../lib/secrets/redact.js";
 import { redactSecretString, redactToolArgs, redactUrlCredentials } from "../lib/secrets/redaction.js";
 import { AcpRequestError } from "./errors.js";
 import { ACP_MAX_RAW_DIFF_BYTES, ACP_MAX_RAW_RECORD_BYTES, ACP_MAX_STRING_BYTES } from "./types.js";
+import { hasControlCharacters, utf8Bytes } from "./wire-text.js";
 
 const ACP_TRUNCATION_SUFFIX_BYTES = Buffer.byteLength(ACP_TRUNCATION_SUFFIX, "utf8");
 
@@ -173,18 +174,6 @@ export function redactCallText(value: string): string {
  */
 export function boundRawInput(args: unknown): Record<string, unknown> {
 	return boundRawRecord(redactToolArgs(args), redactCallText);
-}
-
-export function utf8Bytes(value: string): number {
-	return Buffer.byteLength(value, "utf8");
-}
-
-export function hasControlCharacters(value: string): boolean {
-	for (const character of value) {
-		const codePoint = character.codePointAt(0);
-		if (codePoint !== undefined && (codePoint <= 0x1f || codePoint === 0x7f)) return true;
-	}
-	return false;
 }
 
 export function requireBoundedClientString(

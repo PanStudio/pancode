@@ -13,11 +13,11 @@ import { DEFAULT_AUTONOMY_LEVEL } from "../lib/autonomy/autonomy.js";
 import { SessionLiveError, sessionLiveOwner } from "../lib/heartbeat/live-owner.js";
 import { restoreSession as restoreControlledSession } from "../session-control/index.js";
 import type { McpClientServerSpec } from "../tools/gateway/mcp-capability-types.js";
+import { assertNoAdditionalDirectories, parseClientMcpServers } from "./client-mcp-servers.js";
 import { AcpRequestError, acpErrorMessage } from "./errors.js";
 import { safeConfiguredIdentifier, safeStoredIdentifier } from "./server-bounds.js";
 import { replayDispatchTerminals } from "./server-event-frames.js";
 import { ACP_MAX_SESSION_ID_BYTES, assertCeilingEnforceable, assertParamKeys, sessionIdOf } from "./server-guards.js";
-import { assertNoAdditionalDirectories, parseClientMcpServers } from "./server-handshake.js";
 import { modelsResultMeta, sessionConfig } from "./server-models.js";
 import type { AcpRoutingSnapshot, PancodeAcpServerOptions } from "./server-options.js";
 import { requestCeiling } from "./server-prompt-input.js";
@@ -72,9 +72,36 @@ export interface PreparedRestore {
 export function createAcpServerOpen(scope: AcpServerScope) {
 	const { options } = scope;
 	const admitAttach = async (): Promise<void> => {
-		if (!options.startupAttach) return;
+		if (!options.startupAttach || options.transport.closed) return;
 		const result = await options.chat.attach?.admit(options.startupAttach);
+		if (options.transport.closed) {
+			await options.chat.attach?.admit(null);
+			return;
+		}
 		options.diagnostics?.(result?.text ?? "attach is unavailable on this host");
+	};
+	const rollbackOpen = async (id: string): Promise<void> => {
+		scope.sessions.delete(id);
+		if (scope.boundSessionId === id) scope.boundSessionId = null;
+		scope.sessionCreated = false;
+		await options.chat.attach?.admit(null);
+		options.chat.attach?.closeSession?.("open aborted");
+		await options.mcpCapabilities?.detachClientServers();
+		if (options.session?.current()?.id === id) {
+			try {
+				await options.session.close();
+			} catch {
+				// Best effort: nothing was appended so there is no boundary to checkpoint.
+			}
+		}
+	};
+	const assertSessionStillOpen = (id: string): void => {
+		if (options.transport.closed) {
+			throw new AcpRequestError(-32000, "ACP transport closed", { code: "transport_closed" });
+		}
+		if (scope.closingSessions.has(id) || !scope.sessions.has(id)) {
+			throw new AcpRequestError(-32002, "session is closing", { code: "session_not_bound" });
+		}
 	};
 	options.transport.onRequest("session/new", async (params) => {
 		scope.guards.requireInitialized();
@@ -90,6 +117,10 @@ export function createAcpServerOpen(scope: AcpServerScope) {
 			if (route.connection !== null) createInput.connection = route.connection;
 			if (route.model !== null) createInput.model = route.model;
 			await attachClientMcpServers(options, clientMcpServers, ceiling);
+			if (options.transport.closed) {
+				await options.mcpCapabilities?.detachClientServers();
+				throw new AcpRequestError(-32000, "ACP transport closed", { code: "transport_closed" });
+			}
 			let meta: SessionMeta | undefined;
 			try {
 				meta = options.session?.create(createInput);
@@ -99,7 +130,7 @@ export function createAcpServerOpen(scope: AcpServerScope) {
 			}
 			const id = meta?.id ?? randomUUID();
 			if (safeStoredIdentifier(id, ACP_MAX_SESSION_ID_BYTES) === null) {
-				await options.mcpCapabilities?.detachClientServers();
+				await rollbackOpen(id);
 				throw new AcpRequestError(-32603, "session creation failed", { code: "internal_error" });
 			}
 			options.chat.resetForSession?.(null);
@@ -118,18 +149,27 @@ export function createAcpServerOpen(scope: AcpServerScope) {
 				activePrompt: null,
 				...(ceiling !== undefined ? { ceiling } : {}),
 			};
-			scope.sessionCreated = true;
-			scope.sessions.set(id, session);
-			scope.boundSessionId = id;
-			options.bindTelemetrySession?.(id);
-			const ceilingEcho = scope.guards.applySessionCeiling(session);
-			await admitAttach();
-			scope.commands.announceCommands(id);
-			scope.telemetry.bind(false);
-			const listed = await scope.config.listConnectionModels(session.connection);
-			scope.config.refreshThinkingOption(session, listed);
-			const prefix = sessionOpenPrefix(session, ceilingEcho, false);
-			return finishSessionOpen(session, prefix, await scope.guards.workspaceResultMeta(), { sessionId: id });
+			try {
+				scope.sessionCreated = true;
+				scope.sessions.set(id, session);
+				scope.boundSessionId = id;
+				options.bindTelemetrySession?.(id);
+				const ceilingEcho = scope.guards.applySessionCeiling(session);
+				await admitAttach();
+				assertSessionStillOpen(id);
+				scope.commands.announceCommands(id);
+				scope.telemetry.bind(false);
+				const listed = await scope.config.listConnectionModels(session.connection);
+				assertSessionStillOpen(id);
+				scope.config.refreshThinkingOption(session, listed);
+				const prefix = sessionOpenPrefix(session, ceilingEcho, false);
+				const workspaceMeta = await scope.guards.workspaceResultMeta();
+				assertSessionStillOpen(id);
+				return finishSessionOpen(session, prefix, workspaceMeta, { sessionId: id });
+			} catch (error) {
+				if (!scope.closingSessions.has(id) && !scope.closedSessionIds.has(id)) await rollbackOpen(id);
+				throw error;
+			}
 		});
 	});
 
@@ -277,6 +317,11 @@ export function createAcpServerOpen(scope: AcpServerScope) {
 		) {
 			throw new AcpRequestError(-32601, "method not found", { code: "method_not_found" });
 		}
+		const durable = options.session;
+		const readEntries = options.readSessionEntries;
+		if (scope.openingSession !== null) {
+			throw new AcpRequestError(-32602, "a session open or replay is already in progress", { code: "session_open" });
+		}
 		if (session.activePrompt !== null || options.chat.isStreaming() || scope.contextCommandInFlight !== null) {
 			throw new AcpRequestError(-32602, "this session already has an active prompt", { code: "prompt_active" });
 		}
@@ -285,27 +330,38 @@ export function createAcpServerOpen(scope: AcpServerScope) {
 				code: "shell_active",
 			});
 		}
-		let replay: PreparedAcpReplay | undefined;
-		if (replayToClient) {
-			try {
-				replay = prepareAcpReplay(
-					options.readSessionEntries(session.id),
-					options.session.leafId(session.id),
-					session.id,
-					scope.canonicalCwd,
-					scope.guards.workspaceMeta(session.id).connection,
-				);
-			} catch (error) {
-				throw loadFailure(error);
+		const running = (async () => {
+			let replay: PreparedAcpReplay | undefined;
+			if (replayToClient) {
+				try {
+					replay = prepareAcpReplay(
+						readEntries(session.id),
+						durable.leafId(session.id),
+						session.id,
+						scope.canonicalCwd,
+						scope.guards.workspaceMeta(session.id).connection,
+					);
+				} catch (error) {
+					throw loadFailure(error);
+				}
 			}
+			// The hosted session's live view, read in the same tick as the prompt check above.
+			if (replay !== undefined)
+				replay = withReplayUsage(replay, scope.guards.liveSessionView(), scope.handshake.fullUsageEnabled);
+			const ceilingEcho = scope.guards.applySessionCeiling(session);
+			await announceAndReplay(session.id, replay);
+			assertSessionStillOpen(session.id);
+			const prefix = sessionOpenPrefix(session, ceilingEcho, true, replay);
+			const workspaceMeta = await scope.guards.workspaceResultMeta();
+			assertSessionStillOpen(session.id);
+			return finishSessionOpen(session, prefix, workspaceMeta, {});
+		})();
+		scope.openingSession = running;
+		try {
+			return await running;
+		} finally {
+			if (scope.openingSession === running) scope.openingSession = null;
 		}
-		// The hosted session's live view, read in the same tick as the prompt check above.
-		if (replay !== undefined)
-			replay = withReplayUsage(replay, scope.guards.liveSessionView(), scope.handshake.fullUsageEnabled);
-		const ceilingEcho = scope.guards.applySessionCeiling(session);
-		await announceAndReplay(session.id, replay);
-		const prefix = sessionOpenPrefix(session, ceilingEcho, true, replay);
-		return finishSessionOpen(session, prefix, await scope.guards.workspaceResultMeta(), {});
 	};
 	const restoreSession = async (params: unknown, replayToClient: boolean) => {
 		scope.guards.requireInitialized();
@@ -343,16 +399,21 @@ export function createAcpServerOpen(scope: AcpServerScope) {
 
 			// Read and validate the client replay before MCP or session ownership changes.
 			let entries: ReadonlyArray<SessionEntry>;
+			let preLeaf: string | null;
 			let replay: PreparedAcpReplay | undefined;
 			try {
 				entries = options.readSessionEntries(id);
-				const leaf = options.session.leafId(id);
-				replay = replayToClient ? prepareAcpReplay(entries, leaf, id, scope.canonicalCwd, stored.connection) : undefined;
+				preLeaf = options.session.leafId(id);
+				replay = replayToClient ? prepareAcpReplay(entries, preLeaf, id, scope.canonicalCwd, stored.connection) : undefined;
 			} catch (error) {
 				throw loadFailure(error);
 			}
 			const recordedRoute = resumedSessionRoute(stored, entries);
 			await attachClientMcpServers(options, clientMcpServers, ceiling);
+			if (options.transport.closed) {
+				await options.mcpCapabilities?.detachClientServers();
+				throw new AcpRequestError(-32000, "ACP transport closed", { code: "transport_closed" });
+			}
 			try {
 				const restored = restoreControlledSession(
 					{
@@ -363,19 +424,21 @@ export function createAcpServerOpen(scope: AcpServerScope) {
 					},
 					id,
 				);
-				replay = replayToClient
-					? prepareAcpReplay(restored.entries, restored.leafTurnId, id, scope.canonicalCwd, stored.connection)
-					: undefined;
-			} catch (error) {
-				await options.mcpCapabilities?.detachClientServers();
-				// The session never loaded: nothing was bound or appended, so there is no boundary to checkpoint.
-				if (options.session.current()?.id === id) {
-					try {
-						await options.session.close();
-					} catch {
-						// Best effort: no replay has been emitted and the slot remains unused.
-					}
+				const sameEntries =
+					restored.leafTurnId === preLeaf &&
+					restored.entries.length === entries.length &&
+					restored.entries.every(
+						(item, idx) =>
+							item === entries[idx] ||
+							(item.kind === entries[idx]?.kind &&
+								item.turnId === entries[idx]?.turnId &&
+								item.timestamp === entries[idx]?.timestamp),
+					);
+				if (replayToClient && !sameEntries) {
+					replay = prepareAcpReplay(restored.entries, restored.leafTurnId, id, scope.canonicalCwd, stored.connection);
 				}
+			} catch (error) {
+				await rollbackOpen(id);
 				// Another process claimed the session between the check above and the
 				// resume's locked claim, which refused it. The client gets the same
 				// code as the early check rather than a generic load failure.
@@ -398,16 +461,27 @@ export function createAcpServerOpen(scope: AcpServerScope) {
 				activePrompt: null,
 				...(ceiling !== undefined ? { ceiling } : {}),
 			};
-			scope.sessionCreated = true;
-			// Its first prompt, in whichever process took it, carried the startup notices; a reload does not repeat them.
-			if (entries.some((entry) => entry.kind === "message" && entry.role === "user")) scope.startupHintsSessionId = id;
-			const ceilingEcho = scope.guards.applySessionCeiling(session);
-			replay = await replayWithUsage(replay, id);
-			// The first usage frame and the ledger read the view the next request would publish, not the saved snapshot.
-			await options.chat.nextRequestReady?.();
-			await bindRestored(session, replay);
-			const prefix = sessionOpenPrefix(session, ceilingEcho, true, replay);
-			return finishSessionOpen(session, prefix, await scope.guards.workspaceResultMeta(), {});
+			try {
+				// Its first prompt, in whichever process took it, carried the startup notices; a reload does not repeat them.
+				if (entries.some((entry) => entry.kind === "message" && entry.role === "user")) scope.startupHintsSessionId = id;
+				const ceilingEcho = scope.guards.applySessionCeiling(session);
+				replay = await replayWithUsage(replay, id);
+				// The first usage frame and the ledger read the view the next request would publish, not the saved snapshot.
+				await options.chat.nextRequestReady?.();
+				if (options.transport.closed) {
+					throw new AcpRequestError(-32000, "ACP transport closed", { code: "transport_closed" });
+				}
+				scope.sessionCreated = true;
+				await bindRestored(session, replay);
+				assertSessionStillOpen(id);
+				const prefix = sessionOpenPrefix(session, ceilingEcho, true, replay);
+				const workspaceMeta = await scope.guards.workspaceResultMeta();
+				assertSessionStillOpen(id);
+				return finishSessionOpen(session, prefix, workspaceMeta, {});
+			} catch (error) {
+				if (!scope.closingSessions.has(id) && !scope.closedSessionIds.has(id)) await rollbackOpen(id);
+				throw error;
+			}
 		});
 	};
 	options.transport.onRequest("session/load", (params) => restoreSession(params, true));

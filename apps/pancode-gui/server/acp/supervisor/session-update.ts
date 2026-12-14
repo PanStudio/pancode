@@ -2,7 +2,6 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
 import { randomUUID } from "node:crypto";
-import { Value } from "typebox/value";
 import { boundedText } from "../../../contracts/session-projection.js";
 import { BudgetBlock, MemoryCapture } from "../../../contracts/session-telemetry.js";
 import { Provenance, type TimelineItem, TurnDetails, Usage } from "../../../contracts/sessions.js";
@@ -17,7 +16,7 @@ import {
 	ACP_TURN_META_KEY,
 	ACP_USAGE_META_KEY,
 } from "../../../contracts/wire.js";
-import { AppProblem, checkSchema } from "../../services/problem.js";
+import { AppProblem, cleanSchema } from "../../services/problem.js";
 import type { Entry } from "../child-entry.js";
 import { FrameFault } from "../child-lifecycle.js";
 import { record } from "../client.js";
@@ -124,20 +123,19 @@ export function update(host: SessionUpdateHost, entry: Entry, value: unknown) {
 		begin(host, entry, "", "replay", `replay-${replay}`, 0, 0, false, startedAt);
 	}
 	if (entry.replay !== null && meta[ACP_TURN_META_KEY] !== undefined) {
-		const details = Value.Clean(TurnDetails, { ...record(meta[ACP_TURN_META_KEY]) });
-		if (checkSchema(TurnDetails, details)) entry.replayDetails = details;
+		const details = cleanSchema(TurnDetails, record(meta[ACP_TURN_META_KEY]), { clone: true });
+		if (details !== undefined) entry.replayDetails = details;
 	}
 	if (entry.replay !== null && meta[ACP_USAGE_META_KEY] !== undefined) {
-		const usage = Value.Clean(Usage, meta[ACP_USAGE_META_KEY]);
-		if (checkSchema(Usage, usage)) entry.replayUsage = usage;
+		const usage = cleanSchema(Usage, meta[ACP_USAGE_META_KEY]);
+		if (usage !== undefined) entry.replayUsage = usage;
 	}
 	if (!entry.turnId) throw new FrameFault("no active turn", "ACP update arrived without a turn.");
 	const origin = entry.replay === null ? ("live" as const) : ("replay" as const);
 	const attribution = meta[ACP_AGENT_META_KEY];
-	const projected = attribution === undefined ? undefined : Value.Clean(Provenance, attribution);
-	if (projected !== undefined && !checkSchema(Provenance, projected))
+	const provenance = attribution === undefined ? undefined : cleanSchema(Provenance, attribution);
+	if (attribution !== undefined && provenance === undefined)
 		throw new FrameFault("attribution", "ACP agent attribution is invalid.");
-	const provenance = projected;
 	const common = {
 		resource: entry.id,
 		revision: host.revision(entry.id),

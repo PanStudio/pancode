@@ -12,7 +12,6 @@
  * arrive and sends each stdin line as one command.
  */
 
-import { lstatSync } from "node:fs";
 import type { Socket } from "node:net";
 import { createInterface } from "node:readline";
 import {
@@ -32,7 +31,9 @@ import {
 	attachClientLineReader,
 	attachOwnerState,
 	attachSocketPath,
+	attachSocketReady,
 	connectAttachSocket,
+	pruneStaleAttachSocket,
 } from "../domains/attach/socket.js";
 import { listLiveSessions } from "../lib/heartbeat/heartbeat.js";
 import { followViewOwner, viewOwner } from "../lib/panterm/view-owner.js";
@@ -110,7 +111,7 @@ export async function runSessionAttach(args: ReadonlyArray<string>): Promise<num
 		return 2;
 	}
 	const view = createAttachClientView();
-	if (lstatSync(path, { throwIfNoEntry: false })?.isSocket() !== true) {
+	if (!attachSocketReady(parsed.id)) {
 		process.stderr.write(
 			`pancode session attach: session ${parsed.id} is not open for attach on this host (${path}); its operator runs /attach observe, /attach approve or /attach pair first\n`,
 		);
@@ -199,6 +200,7 @@ export async function runSessionAttach(args: ReadonlyArray<string>): Promise<num
 
 		const scheduleReconnect = (): void => {
 			if (attachOwnerState(parsed.id, ownerIdentity) === "stopped") {
+				pruneStaleAttachSocket(parsed.id, ownerIdentity);
 				process.stderr.write(`attach: session ${parsed.id} owner stopped\n`);
 				finish(1);
 				return;

@@ -609,6 +609,7 @@ export function startSessionHeartbeat(input: {
 		publish();
 	};
 
+	const priorOwner = readLiveRecord(meta.id);
 	// Publish this owner's live record before clearing prior control files and
 	// installing the fence probe: resuming after a dead owner leaves that owner's
 	// stale live/<id>.json on disk, and checking writer.fenced inside publish()
@@ -617,9 +618,12 @@ export function startSessionHeartbeat(input: {
 		const existing = readLiveRecord(meta.id);
 		if (existing !== null && !sameOwner(existing, owner)) removeQuietly(liveRecordPath(meta.id));
 	}
-	// A request or fence left by an earlier owner of this id does not apply to this open.
+	// A request, fence, or attach socket left by an earlier owner of this id does not apply to this open.
 	removeQuietly(terminateRequestPath(meta.id));
 	removeQuietly(releasedFencePath(meta.id));
+	if (priorOwner === null || !sameOwner(priorOwner, owner)) {
+		removeQuietly(join(liveSessionsDir(), `${meta.id}.attach.sock`));
+	}
 	// Checked again at every ledger write, not only on the beat: after SIGCONT
 	// queued I/O or a compaction can run before the next timer tick (#439).
 	const fencePath = releasedFencePath(meta.id);

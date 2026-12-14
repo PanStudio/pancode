@@ -556,13 +556,27 @@ function readSocketIdentity(socketPath: string): { readonly dev: string; readonl
 	}
 }
 
+/** True only when this host has a real kernel birth-token source and `token` is a non-synthetic token. */
+function hasVerifiedBirthToken(token: string | null): token is string {
+	return BIRTH_TOKEN_SOURCE_AVAILABLE && token !== null && !token.startsWith("pid-");
+}
+
+function captureSpawnedHerdrServerIdentity(serverPid: number | undefined): HerdrServerIdentity | undefined {
+	if (serverPid === undefined || !Number.isInteger(serverPid) || serverPid <= 0) return undefined;
+	const birthToken = processBirthToken(serverPid);
+	if (!hasVerifiedBirthToken(birthToken)) return undefined;
+	const proc: OwnerIdentity = { ...ownerIdentity(), pid: serverPid, birthToken };
+	if (liveOwnerState(proc) !== "alive") return undefined;
+	return { process: proc, apiSocketDev: "0", apiSocketIno: "0" };
+}
+
 function captureHerdrServerIdentity(
 	serverPid: number | undefined,
 	apiSocketPath: string,
 ): HerdrServerIdentity | undefined {
 	if (serverPid === undefined || !Number.isInteger(serverPid) || serverPid <= 0) return undefined;
 	const birthToken = processBirthToken(serverPid);
-	if (BIRTH_TOKEN_SOURCE_AVAILABLE && birthToken === null) return undefined;
+	if (!hasVerifiedBirthToken(birthToken)) return undefined;
 	const proc: OwnerIdentity = { ...ownerIdentity(), pid: serverPid, birthToken };
 	if (liveOwnerState(proc) !== "alive") return undefined;
 	const socketId = readSocketIdentity(apiSocketPath);
@@ -573,7 +587,7 @@ function captureHerdrServerIdentity(
 function verifyManagedHerdrServerIdentity(meta: RemoteTabHostMetadata, env: NodeJS.ProcessEnv): string | null {
 	const expected = meta.herdrServer;
 	if (expected === undefined) return "managed herdr server identity is unavailable";
-	if (BIRTH_TOKEN_SOURCE_AVAILABLE && expected.process.birthToken === null) {
+	if (!hasVerifiedBirthToken(expected.process.birthToken)) {
 		return "managed herdr server birth token is unavailable";
 	}
 	const serverState = liveOwnerState(expected.process);
@@ -588,6 +602,16 @@ function verifyManagedHerdrServerIdentity(meta: RemoteTabHostMetadata, env: Node
 		return "managed herdr API socket does not match original server instance";
 	}
 	return null;
+}
+
+/** True when a `creating` metadata record's recorded herdr server matches the live process with a verified birth token. */
+function abandonedCreationServerVerified(meta: RemoteTabHostMetadata, env: NodeJS.ProcessEnv): boolean {
+	const expected = meta.herdrServer;
+	if (expected === undefined || !hasVerifiedBirthToken(expected.process.birthToken)) return false;
+	if (expected.apiSocketDev !== "0" || expected.apiSocketIno !== "0") {
+		return verifyManagedHerdrServerIdentity(meta, env) === null;
+	}
+	return liveOwnerState(expected.process) === "alive";
 }
 
 function findHostPidInNamespace(
@@ -644,7 +668,7 @@ function resolveLiveOwner(identity: OwnerIdentity): { readonly state: OwnerState
 
 function resolveVerifiedSignalPid(identity: OwnerIdentity): number | null {
 	if (ownerIsThisProcess(identity)) return null;
-	if (BIRTH_TOKEN_SOURCE_AVAILABLE && identity.birthToken === null) return null;
+	if (!hasVerifiedBirthToken(identity.birthToken)) return null;
 	const resolved = resolveLiveOwner(identity);
 	if (resolved.state !== "alive" || resolved.hostPid === null || resolved.hostPid === process.pid) return null;
 	return resolved.hostPid;
@@ -1084,7 +1108,7 @@ export async function createRemoteTabHostSession(options: RemoteTabCreateOptions
 	chmodSync(ownerAuthPath, 0o600);
 
 	const createdAt = new Date().toISOString();
-	writeMetadata({
+	const creatingMetaBase: RemoteTabHostMetadata = {
 		version: REMOTE_TAB_PROTOCOL_VERSION,
 		ref,
 		herdrSession,
@@ -1096,7 +1120,8 @@ export async function createRemoteTabHostSession(options: RemoteTabCreateOptions
 		creator: ownerIdentity(),
 		createdAt,
 		state: "creating",
-	});
+	};
+	writeMetadata(creatingMetaBase);
 
 	const abortCreate = async (error: string): Promise<RemoteTabCreateResult> => {
 		const stopped = await stopAndDeleteManagedHerdrSession(ref, herdrBinary, env);
@@ -1115,6 +1140,8 @@ export async function createRemoteTabHostSession(options: RemoteTabCreateOptions
 			// Readiness poll reports startup failure.
 		});
 		serverChild.unref();
+		const spawnedServer = captureSpawnedHerdrServerIdentity(serverChild.pid);
+		if (spawnedServer !== undefined) writeMetadata({ ...creatingMetaBase, herdrServer: spawnedServer });
 
 		const ready = await pollUntil(
 			HERDR_SERVER_READY_TIMEOUT_MS,
@@ -1123,6 +1150,7 @@ export async function createRemoteTabHostSession(options: RemoteTabCreateOptions
 		);
 		if (!ready) return await abortCreate(`herdr server for ${herdrSession} did not become ready`);
 		const herdrServer = captureHerdrServerIdentity(serverChild.pid, sockets.api);
+		if (herdrServer !== undefined) writeMetadata({ ...creatingMetaBase, herdrServer });
 
 		const created = await herdrSocketRpc(sockets.api, "workspace.create", {
 			cwd: validated.cwd,
@@ -1210,8 +1238,12 @@ export async function inspectRemoteTabHostSession(
 	if (meta.state === "ended") return statusReport(identity, ref, "ended", { meta });
 	if (meta.state === "creating") {
 		if (meta.creator !== undefined && liveOwnerState(meta.creator) === "gone") {
+			if (meta.herdrServer !== undefined && !hasVerifiedBirthToken(meta.herdrServer.process.birthToken)) {
+				return statusReport(identity, ref, "unknown", { meta, reason: "abandoned-creation" });
+			}
 			const ping = await herdrSocketRpc(herdrSocketPaths(ref, env).api, "ping", {}, 1_000);
-			const state = !ping.ok && ping.error.code === "server_not_running" ? "ended" : "unknown";
+			const serverGone = !ping.ok && ping.error.code === "server_not_running";
+			const state = serverGone || abandonedCreationServerVerified(meta, env) ? "ended" : "unknown";
 			return statusReport(identity, ref, state, { meta, reason: "abandoned-creation" });
 		}
 		return statusReport(identity, ref, "unknown", { meta, reason: "creating" });
@@ -1223,14 +1255,13 @@ export async function inspectRemoteTabHostSession(
 
 	if (probe.kind === "rpc-error") {
 		const localBootId = ownerIdentity().bootId;
-		if (
-			probe.code === "server_not_running" &&
-			ownerLiveness === "gone" &&
-			typeof meta.ownerBootId === "string" &&
-			localBootId !== null &&
-			meta.ownerBootId !== localBootId
-		) {
-			return statusReport(identity, ref, "ended", { meta, reason: "host-rebooted" });
+		if (probe.code === "server_not_running" && ownerLiveness === "gone") {
+			if (typeof meta.ownerBootId === "string" && localBootId !== null && meta.ownerBootId !== localBootId) {
+				return statusReport(identity, ref, "ended", { meta, reason: "host-rebooted" });
+			}
+			if (meta.herdrServer !== undefined && liveOwnerState(meta.herdrServer.process) === "gone") {
+				return statusReport(identity, ref, "ended", { meta, reason: "herdr-server-exited" });
+			}
 		}
 		return statusReport(identity, ref, "unknown", { meta, reason: `herdr-rpc-${probe.code}` });
 	}
@@ -1319,7 +1350,12 @@ export async function attachRemoteTabHostSession(
 	if (status.status === "ended" || status.herdrSession === null || status.paneId === null || status.livePid === null) {
 		return reply(false, "ended", REMOTE_TAB_EXIT_CODES.ended, `remote tab '${ref}' has ended`);
 	}
-	const owner = { host: ownerIdentity().host, pid: status.livePid, birth: processBirthToken(status.livePid) };
+	const metaSnapshot = readMetadataState(ref);
+	const owner = {
+		host: metaSnapshot.kind === "valid" ? (metaSnapshot.meta.ownerHost ?? ownerIdentity().host) : ownerIdentity().host,
+		pid: status.livePid,
+		birth: metaSnapshot.kind === "valid" ? metaSnapshot.meta.ownerBirthToken : processBirthToken(status.livePid),
+	};
 
 	const leaseResult = await acquireRemoteTabLease(ref);
 	if (!leaseResult.acquired) {
@@ -1337,67 +1373,75 @@ export async function attachRemoteTabHostSession(
 	const { lease, fencedStale, staleViewerChild } = leaseResult;
 	activeFencingSeq = lease.fencingSeq;
 
-	// Fence any orphaned stale herdr attach process before spawning the replacement viewer so it cannot race on the PTY.
-	await fenceStaleViewerChild(staleViewerChild);
-
-	const attachArgs = [
-		"--session",
-		status.herdrSession,
-		"agent",
-		"attach",
-		status.paneId,
-		...(fencedStale ? ["--takeover"] : []),
-	];
-	const configPath = join(remoteTabDir(ref, false), "herdr.toml");
-	const childEnv = buildHerdrHostEnv(env, existsSync(configPath) ? { HERDR_CONFIG_PATH: configPath } : {});
-
 	let fenced = false;
 	let signalReceived: NodeJS.Signals | null = null;
+	let childExit: { code: number | null; signal: NodeJS.Signals | null; error?: Error };
+	let deliberateDetach = false;
 
-	const child = spawn(herdrBinary, attachArgs, { env: childEnv, stdio: "inherit" });
-	if (child.pid !== undefined) await recordViewerChildOnLease(ref, lease.clientId, lease.fencingSeq, child.pid);
+	try {
+		// Fence any orphaned stale herdr attach process before spawning the replacement viewer so it cannot race on the PTY.
+		await fenceStaleViewerChild(staleViewerChild);
 
-	const stopViewerChild = (): void => {
-		if (child.exitCode === null && child.signalCode === null) child.kill("SIGTERM");
-	};
+		const attachArgs = [
+			"--session",
+			status.herdrSession,
+			"agent",
+			"attach",
+			status.paneId,
+			...(fencedStale ? ["--takeover"] : []),
+		];
+		const configPath = join(remoteTabDir(ref, false), "herdr.toml");
+		const childEnv = buildHerdrHostEnv(env, existsSync(configPath) ? { HERDR_CONFIG_PATH: configPath } : {});
 
-	const heartbeat = setInterval(() => {
-		void refreshRemoteTabLease(ref, lease.clientId, lease.fencingSeq)
-			.then((stillOwned) => {
-				if (!stillOwned) {
-					fenced = true;
-					stopViewerChild();
-				}
-			})
-			.catch(() => {
-				// Transient lock contention retries on next tick.
-			});
-	}, LEASE_HEARTBEAT_INTERVAL_MS);
-	heartbeat.unref();
+		const child = spawn(herdrBinary, attachArgs, { env: childEnv, stdio: "inherit" });
+		// Attach exit and signal listeners synchronously before awaiting lease lock I/O so an early child exit cannot hang.
+		const childExitPromise = new Promise<{ code: number | null; signal: NodeJS.Signals | null; error?: Error }>(
+			(resolveExit) => {
+				child.once("error", (error) => resolveExit({ code: null, signal: null, error }));
+				child.once("exit", (code, signal) => resolveExit({ code, signal }));
+			},
+		);
 
-	const onTerm = (): void => {
-		signalReceived = "SIGTERM";
-		stopViewerChild();
-	};
-	const onHup = (): void => {
-		signalReceived = "SIGHUP";
-		stopViewerChild();
-	};
-	process.on("SIGTERM", onTerm);
-	process.on("SIGHUP", onHup);
+		const stopViewerChild = (): void => {
+			if (child.exitCode === null && child.signalCode === null) child.kill("SIGTERM");
+		};
 
-	const childExit = await new Promise<{ code: number | null; signal: NodeJS.Signals | null; error?: Error }>(
-		(resolveExit) => {
-			child.once("error", (error) => resolveExit({ code: null, signal: null, error }));
-			child.once("exit", (code, signal) => resolveExit({ code, signal }));
-		},
-	);
+		const onTerm = (): void => {
+			signalReceived = "SIGTERM";
+			stopViewerChild();
+		};
+		const onHup = (): void => {
+			signalReceived = "SIGHUP";
+			stopViewerChild();
+		};
+		process.on("SIGTERM", onTerm);
+		process.on("SIGHUP", onHup);
 
-	clearInterval(heartbeat);
-	process.off("SIGTERM", onTerm);
-	process.off("SIGHUP", onHup);
+		const heartbeat = setInterval(() => {
+			void refreshRemoteTabLease(ref, lease.clientId, lease.fencingSeq)
+				.then((stillOwned) => {
+					if (!stillOwned) {
+						fenced = true;
+						stopViewerChild();
+					}
+				})
+				.catch(() => {
+					// Transient lock contention retries on next tick.
+				});
+		}, LEASE_HEARTBEAT_INTERVAL_MS);
+		heartbeat.unref();
 
-	const deliberateDetach = await releaseRemoteTabLease(ref, lease.clientId, lease.fencingSeq).catch(() => false);
+		try {
+			if (child.pid !== undefined) await recordViewerChildOnLease(ref, lease.clientId, lease.fencingSeq, child.pid);
+			childExit = await childExitPromise;
+		} finally {
+			clearInterval(heartbeat);
+			process.off("SIGTERM", onTerm);
+			process.off("SIGHUP", onHup);
+		}
+	} finally {
+		deliberateDetach = await releaseRemoteTabLease(ref, lease.clientId, lease.fencingSeq).catch(() => false);
+	}
 	if (childExit.error !== undefined) {
 		return reply(false, "failed", REMOTE_TAB_EXIT_CODES.failed, childExit.error.message);
 	}
@@ -1591,6 +1635,9 @@ async function waitForOwnerGone(meta: RemoteTabHostMetadata): Promise<boolean> {
 function markRemoteTabEnded(meta: RemoteTabHostMetadata): void {
 	const dir = remoteTabDir(meta.ref, false);
 	for (const name of ["lease.json", "launch.sh", "herdr.toml"]) removeQuietly(join(dir, name));
+	removeQuietly(remoteTabLaneSocketPath(meta.ref));
+	removeQuietly(mailLaunchTokenPathFor(meta.ref));
+	removeQuietly(ownerAuthTokenPathFor(meta.ref));
 	writeMetadata({ ...meta, state: "ended", endedAt: meta.endedAt ?? new Date().toISOString() });
 }
 
@@ -1627,6 +1674,36 @@ export function findManagedRemoteTabForOwner(owner: VerifiedSessionOwner): strin
 }
 
 /**
+ * Lazy once-per-command lookup of live managed remote-tab refs by verified owner identity,
+ * avoiding an O(sessions * remote-tabs) metadata rescan in `pancode session list`.
+ */
+export function createManagedRemoteTabOwnerLookup(): (owner: VerifiedSessionOwner) => string | null {
+	let byOwner: Map<string, string> | null = null;
+	const keyOf = (host: string, pid: number, birth: string | null): string =>
+		BIRTH_TOKEN_SOURCE_AVAILABLE ? `${host}\0${pid}\0${birth ?? ""}` : `${host}\0${pid}`;
+	const load = (): Map<string, string> => {
+		if (byOwner !== null) return byOwner;
+		byOwner = new Map();
+		const localHost = ownerIdentity().host;
+		for (const ref of listRemoteTabRefs()) {
+			const metaState = readMetadataState(ref);
+			if (metaState.kind !== "valid") continue;
+			const meta = metaState.meta;
+			if (meta.state !== "live" || meta.ownerPid <= 0) continue;
+			if (BIRTH_TOKEN_SOURCE_AVAILABLE && meta.ownerBirthToken === null) continue;
+			const key = keyOf(meta.ownerHost ?? localHost, meta.ownerPid, meta.ownerBirthToken);
+			if (!byOwner.has(key)) byOwner.set(key, meta.ref);
+		}
+		return byOwner;
+	};
+	return (owner) => {
+		if (owner.pid <= 0) return null;
+		if (BIRTH_TOKEN_SOURCE_AVAILABLE && owner.birth === null) return null;
+		return load().get(keyOf(owner.host, owner.pid, owner.birth)) ?? null;
+	};
+}
+
+/**
  * Tear down only the private `pc-<ref>` herdr host owned by a verified owner
  * after that owner was terminated or exited. Delegates to the live-owner end
  * path if the owner is still alive, and refuses on any identity mismatch or
@@ -1653,6 +1730,19 @@ export async function finalizeManagedRemoteTabForOwner(
 	const liveness = liveOwnerState(storedOwnerIdentity(meta));
 	if (liveness === "alive") return endRemoteTabHostSession(ref, options);
 	if (liveness !== "gone") return fail(`remote tab '${ref}' owner liveness could not be verified`);
+
+	const serverAlreadyGone = meta.herdrServer !== undefined && liveOwnerState(meta.herdrServer.process) === "gone";
+	if (serverAlreadyGone) {
+		const ping = await herdrSocketRpc(herdrSocketPaths(ref, env).api, "ping", {}, 1_000);
+		if (ping.ok || ping.error.code !== "server_not_running") {
+			return fail(`remote tab '${ref}' managed herdr server is no longer the original instance`);
+		}
+		await fenceDeadRemoteTabViewer(ref);
+		const stopped = await stopAndDeleteManagedHerdrSession(ref, herdrBinary, env);
+		if (!stopped.confirmed) return fail(stopped.error ?? `failed to delete ended herdr session for '${ref}'`);
+		markRemoteTabEnded(meta);
+		return { ok: true, ref, status: "ended", livePid: null };
+	}
 
 	const checkServer = (): RemoteTabActionResult | null => {
 		const mismatch = verifyManagedHerdrServerIdentity(meta, env);
@@ -1761,9 +1851,6 @@ export async function endRemoteTabHostSession(
 
 	const finalMemberId = stoppedMemberId ?? meta.memberId;
 	markRemoteTabEnded(finalMemberId !== undefined ? { ...meta, memberId: finalMemberId } : meta);
-	removeQuietly(remoteTabLaneSocketPath(ref));
-	removeQuietly(mailLaunchTokenPathFor(ref));
-	removeQuietly(ownerAuthTokenPathFor(ref));
 	return { ok: true, ref, status: "ended", livePid: null };
 }
 
@@ -1824,7 +1911,17 @@ export async function cleanupManagedRemoteTabs(
 
 		const herdrSessionDir = dirname(herdrSocketPaths(entry.ref, env).api);
 		if (meta.state !== "ended" || existsSync(herdrSessionDir)) {
-			const stopped = await stopAndDeleteManagedHerdrSession(entry.ref, herdrBinary, env);
+			let stopped = await stopAndDeleteManagedHerdrSession(entry.ref, herdrBinary, env);
+			if (!stopped.confirmed && meta.state === "creating" && abandonedCreationServerVerified(meta, env)) {
+				const serverProc = meta.herdrServer?.process;
+				if (serverProc !== undefined && signalVerifiedOwner(serverProc, "SIGTERM")) {
+					await pollUntil(1_000, 40, () => liveOwnerState(serverProc) === "gone");
+					if (signalVerifiedOwner(serverProc, "SIGKILL")) {
+						await pollUntil(500, 25, () => liveOwnerState(serverProc) === "gone");
+					}
+					stopped = await stopAndDeleteManagedHerdrSession(entry.ref, herdrBinary, env);
+				}
+			}
 			if (!stopped.confirmed) continue;
 			if (stopped.stopped) stoppedSessions.push(entry.herdrSession);
 		}

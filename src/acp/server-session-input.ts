@@ -5,11 +5,6 @@
  * messages and queue edits, and shell lines, each bounded for the wire.
  */
 import { AcpRequestError } from "./errors.js";
-import { boundString, hasControlCharacters, utf8Bytes } from "./server-bounds.js";
-import type { AcpQueuedEntry } from "./server-options.js";
-import { ACP_MAX_CHUNK_BYTES } from "./types.js";
-import type { AcpQueueEntry } from "./types-session.js";
-
 /**
  * Where a steer lands. `interrupt` is deliberately not admitted here: the
  * engine's interrupt mode cancels the run and resubmits the text as a fresh
@@ -17,7 +12,13 @@ import type { AcpQueueEntry } from "./types-session.js";
  * so that second turn would have no request to carry its stop reason. A client
  * that wants it cancels through `_pancode/session/interrupt` and prompts again.
  */
-export const ACP_STEERING_MODES = ["next-slot", "end-of-turn"] as const;
+import type { ACP_QUEUE_EDIT_OPS, ACP_STEERING_MODES } from "./handshake-constants.js";
+import { boundString } from "./server-bounds.js";
+import type { AcpQueuedEntry } from "./server-options.js";
+import { ACP_MAX_CHUNK_BYTES } from "./types.js";
+import type { AcpQueueEntry } from "./types-session.js";
+import { hasControlCharacters, utf8Bytes } from "./wire-text.js";
+
 export type AcpSteeringMode = (typeof ACP_STEERING_MODES)[number];
 
 /** Model-facing steer prose. Wider than a label, far under the transport's line bound. */
@@ -61,7 +62,7 @@ export function restorableWhole(texts: ReadonlyArray<string>): boolean {
 }
 
 /** The queue navigator's per-entry keys: x, e, Shift+Up/Down, t and Enter. */
-export const ACP_QUEUE_EDIT_OPS = ["remove", "restore", "move", "set_kind", "send_now"] as const;
+/** Operations supported by `_pancode/queue/edit`. */
 export type AcpQueueEditOp = (typeof ACP_QUEUE_EDIT_OPS)[number];
 /** Entry ids are minted by the chat loop (`steer_<8 hex>_<n>`); anything wider is not one. */
 export const ACP_MAX_QUEUE_ENTRY_ID_BYTES = 128;

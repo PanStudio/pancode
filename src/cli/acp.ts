@@ -10,7 +10,6 @@ import { parseToolLimitList, toolLimitConflict, toolLimitConstraints } from "../
 import type { StartupAttach } from "../entry/boot-options.js";
 import { parseAttachFlag, printError } from "./argv.js";
 import { restoreStdout, takeOverStdout, writeRawStdout } from "./output-guard.js";
-import { runPancodeCommand } from "./pancode.js";
 import { leaves as acpLeaves, spec as acpSpec } from "./specs/acp.js";
 
 const HELP = `pancode ${acpSpec.usage}
@@ -175,9 +174,8 @@ export async function runAcpCommand(
 		});
 		process.stdin.pause();
 		try {
-			const [{ ACP_COMMANDS_CAPABILITY }, { serveDeferredAcp }, { createAcpHandshake }, { readPancodeVersionLabel }] =
+			const [{ serveDeferredAcp }, { ACP_DEFAULT_COMMANDS_CAPABILITY, createAcpHandshake }, { readPancodeVersionLabel }] =
 				await Promise.all([
-					import("../acp/commands.js"),
 					import("../acp/deferred-boot.js"),
 					import("../acp/server-handshake.js"),
 					import("../core/build-info.js"),
@@ -188,7 +186,7 @@ export async function runAcpCommand(
 				loadSession: true,
 				settings: true,
 				providers: true,
-				commandsCapability: { ...ACP_COMMANDS_CAPABILITY, promptTurns: true },
+				commandsCapability: ACP_DEFAULT_COMMANDS_CAPABILITY,
 				steer: true,
 				dispatch: true,
 				toolRegistry: true,
@@ -222,8 +220,9 @@ export async function runAcpCommand(
 				launchCwd,
 				...(flags.cwd !== undefined ? { pinned: true } : {}),
 				diagnostic: (line) => process.stderr.write(`[pancode:acp] ${line}\n`),
-				boot: (_cwd, ready) =>
-					runPancodeCommand({
+				boot: async (_cwd, ready) => {
+					const { runPancodeCommand } = await import("./pancode.js");
+					return runPancodeCommand({
 						...(options.apiKey === undefined ? {} : { apiKey: options.apiKey }),
 						...(options.noContextFiles ? { noContextFiles: true } : {}),
 						...(options.noSkills ? { noSkills: true } : {}),
@@ -241,7 +240,8 @@ export async function runAcpCommand(
 							...(flags.permissionTimeoutMs === undefined ? {} : { permissionTimeoutMs: flags.permissionTimeoutMs }),
 							...(flags.autonomyCeiling === undefined ? {} : { autonomyCeiling: flags.autonomyCeiling }),
 						},
-					}),
+					});
+				},
 			});
 			process.stdin.resume();
 			return await serving;

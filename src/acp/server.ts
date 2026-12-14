@@ -135,6 +135,7 @@ export async function servePancodeAcpAgent(options: PancodeAcpServerOptions): Pr
 		promptSerial: 0,
 		startupHintsSessionId: null,
 		promptSettled: null,
+		openingSession: null,
 		activeShell: null,
 		contextActivity: null,
 		contextCommandInFlight: null,
@@ -282,6 +283,12 @@ export async function servePancodeAcpAgent(options: PancodeAcpServerOptions): Pr
 	const questions = options.interviews?.questions;
 	const unbindScreen = options.chat.bindAttachScreen?.({
 		runPairTurn,
+		cancelTurn: (reason) => {
+			const id = scope.activeSessionId ?? scope.boundSessionId;
+			const session = id === null ? undefined : scope.sessions.get(id);
+			if (session !== undefined) control.cancelSession(session, reason);
+			else options.chat.cancel();
+		},
 		cards: () => permission.cards,
 		...(questions ? { questions: () => questions } : {}),
 	});
@@ -307,12 +314,16 @@ export async function servePancodeAcpAgent(options: PancodeAcpServerOptions): Pr
 	): { readonly ok: true } | { readonly ok: false; readonly code: string; readonly reason: string } => {
 		const attach = options.chat.attach;
 		if (attach === undefined) return { ok: true };
-		let creds = captured;
+		let creds: { readonly linkId: string; readonly grantId: string } | null = null;
 		try {
 			const meta = extractControlMeta(value);
 			if (meta !== null) creds = meta;
 		} catch {
 			return { ok: false, code: "invalid-input", reason: "malformed control metadata on reply" };
+		}
+		if (creds === null) {
+			const liveGrant = attach.localGrantId();
+			creds = liveGrant !== null ? { linkId: attach.localLinkId(), grantId: liveGrant } : captured;
 		}
 		if (creds === null) {
 			return { ok: false, code: "not-holder", reason: "no host control grant captured for direct reply" };
@@ -359,6 +370,7 @@ export async function servePancodeAcpAgent(options: PancodeAcpServerOptions): Pr
 	options.onReady?.();
 	return await new Promise<number>((resolve) => {
 		options.transport.onClose(() => {
+			void options.chat.attach?.admit(null);
 			scope.telemetry.dispose();
 			attachObserver.dispose();
 			collectives.dispose();
@@ -387,6 +399,8 @@ export async function servePancodeAcpAgent(options: PancodeAcpServerOptions): Pr
 				scope.activeShell?.settled ?? null,
 				scope.contextCommandInFlight,
 				aside?.settled ?? null,
+				scope.openingSession,
+				...scope.closingSessions.values(),
 			].filter((pending): pending is Promise<unknown> => pending !== null);
 			// Accepted out-of-turn work owns its finalization just as a prompt does.
 			void settleAcpWork(settling).then(() => resolve(0));

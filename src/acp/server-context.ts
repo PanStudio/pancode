@@ -19,7 +19,6 @@ import {
 import {
 	ACP_ASIDE_ASK_METHOD,
 	ACP_ASIDE_CANCEL_METHOD,
-	ACP_ASIDE_DRAFT_COUNTS,
 	ACP_ASIDE_DRAFT_METHOD,
 	ACP_ASIDE_QUESTION_MAX_CHARS,
 	projectAsideAnswer,
@@ -27,6 +26,7 @@ import {
 } from "./aside.js";
 import { ACP_CONTEXT_LEDGER_METHOD, projectContextLedger } from "./context-ledger.js";
 import { AcpRequestError, acpErrorMessage } from "./errors.js";
+import { ACP_ASIDE_DRAFT_COUNTS } from "./handshake-constants.js";
 import { assertParamKeys } from "./server-guards.js";
 import type { PancodeAcpServerOptions } from "./server-options.js";
 import type { AcpServerScope } from "./server-scope.js";

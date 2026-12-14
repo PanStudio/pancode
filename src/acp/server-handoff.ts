@@ -4,7 +4,7 @@
 
 import { randomUUID } from "node:crypto";
 import { AcpRequestError, acpErrorMessage } from "./errors.js";
-import { boundString, requireBoundedClientString, safeStoredIdentifier, utf8Bytes } from "./server-bounds.js";
+import { boundString, requireBoundedClientString, safeStoredIdentifier } from "./server-bounds.js";
 import { requireBranches, successorCeiling } from "./server-branches.js";
 import { checkpointBeforeClose, resetBoundSessionState } from "./server-catalog.js";
 import { ACP_MAX_SESSION_ID_BYTES, assertParamKeys } from "./server-guards.js";
@@ -21,6 +21,7 @@ import {
 	ACP_SESSION_META_KEY,
 } from "./types.js";
 import type { AcpHandoffCancelResult, AcpHandoffCommitResult, AcpHandoffPrepareResult } from "./types-session.js";
+import { utf8Bytes } from "./wire-text.js";
 
 const ACP_MAX_HANDOFF_GOAL_BYTES = 2048;
 

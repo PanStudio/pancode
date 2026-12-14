@@ -53,7 +53,6 @@ import {
 	chunkText,
 	safeStoredIdentifier,
 	safeStoredString,
-	utf8Bytes,
 } from "./server-bounds.js";
 import type { AcpEventRecord, AcpServerEvent } from "./server-options.js";
 import { ACP_MAX_PROMPT_IMAGES } from "./server-prompt-input.js";
@@ -79,6 +78,7 @@ import {
 	ACP_TOOL_TIMING_META_KEY,
 	type AcpAdmissionReason,
 } from "./types.js";
+import { utf8Bytes } from "./wire-text.js";
 
 export interface AcpServerSession {
 	id: string;

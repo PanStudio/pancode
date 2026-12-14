@@ -2,7 +2,6 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
 import type { SessionSnapshot } from "../../../contracts/sessions.js";
-import { ACP_SESSION_CANCEL_METHOD } from "../../../contracts/wire.js";
 import { childRunning } from "../../process-policy.js";
 import { AppProblem } from "../../services/problem.js";
 import type { Entry } from "../child-entry.js";
@@ -34,29 +33,24 @@ export function retireDetached(host: RetirementHost, entry: Entry) {
 	});
 }
 
+/** Covers a slow-to-stop provider stream (cut after 5 s) plus checkpoint and close, without slowing idle closes. */
+const BUSY_CLOSE_TIMEOUT_MS = 7_000;
+
 async function retireEntry(host: RetirementHost, entry: Entry) {
 	entry.closing = true;
 	clearTimeout(entry.jobTimer);
 	try {
-		if (
-			(entry.turnId || entry.contextCommand || host.snapshot(entry.id).contextWork?.active) &&
+		const busy =
+			Boolean(entry.turnId || entry.contextCommand || host.snapshot(entry.id).contextWork?.active) &&
 			!entry.queued &&
-			!entry.client.transport.closed
-		) {
-			await entry.client.request(ACP_SESSION_CANCEL_METHOD, { sessionId: entry.id }, 2000);
+			!entry.client.transport.closed;
+		if (busy) {
 			entry.permissions?.cancel();
 			entry.interviews?.cancel();
 			entry.elicitations?.cancel();
-			let timer: ReturnType<typeof setTimeout> | undefined;
-			await Promise.race([
-				entry.contextCommand ?? entry.prompt,
-				new Promise<void>((resolve) => {
-					timer = setTimeout(resolve, 2000);
-				}),
-			]);
-			if (timer) clearTimeout(timer);
 		}
-		await entry.client.close(entry.id);
+		// Closing is the owner's right whoever holds input control; session/close cancels and settles active work before checkpointing.
+		await (busy ? entry.client.close(entry.id, BUSY_CLOSE_TIMEOUT_MS) : entry.client.close(entry.id));
 	} catch {
 		await entry.client.transport.forceTerminate();
 	}

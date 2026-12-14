@@ -81,13 +81,30 @@ async function detachedBatchesOf(sessionId: string): Promise<string[]> {
 	}
 }
 
+function runCarriedText(event: Extract<ChatLoopEvent, { type: "agent_end" }>, text: string): boolean {
+	return event.messages.some((message) => {
+		if (message?.role !== "user") return false;
+		if (typeof message.content === "string") return message.content === text;
+		return (
+			Array.isArray(message.content) &&
+			message.content.some((part) => part !== null && typeof part === "object" && "text" in part && part.text === text)
+		);
+	});
+}
+
+interface QueuedTask {
+	entry: string;
+	text: string;
+	phase: "queued" | "injected" | "resubmitting";
+}
+
 export function createMailDelivery(deps: MailDeliveryDeps): () => void {
 	let sessionId: string | null = null;
 	let host: MailHost | null = null;
 	let disposed = false;
 	let pending: MailDelivery[] = [];
-	/** Tasks handed to the running run through a queue, by task, with their queue entry; settled when that run ends. */
-	const inRun = new Map<string, string>();
+	/** Tasks handed to the running run through a queue, with their entry and injection phase. */
+	const inRun = new Map<string, QueuedTask>();
 	/** Tasks the machine turn in flight carries, and that turn's own stop. */
 	const inTurn = new Set<string>();
 	let turnStop: AbortController | null = null;
@@ -101,14 +118,8 @@ export function createMailDelivery(deps: MailDeliveryDeps): () => void {
 
 	const taskIdOf = (task: string): string => task.slice(task.indexOf("\n") + 1);
 	const spareSiblings = (expired: string): void => {
-		const queued = new Set(
-			deps
-				.api()
-				.queueEntries()
-				.map((entry) => entry.id),
-		);
 		for (const task of inTurn) if (task !== expired) spared.add(task);
-		for (const [task, entry] of inRun) if (task !== expired && !queued.has(entry)) spared.add(task);
+		for (const [task, info] of inRun) if (task !== expired && info.phase === "injected") spared.add(task);
 	};
 	/** Settle a task whose turn ended, or hand a spared one back to the model as still open. */
 	const settle = (owner: MailHost | null, task: string, outcome: "done" | "failed", note: string): void => {
@@ -126,10 +137,13 @@ export function createMailDelivery(deps: MailDeliveryDeps): () => void {
 	};
 
 	const interruptTask = async (task: string, notice: string): Promise<string> => {
+		const before = pending.length;
+		pending = pending.filter((delivery) => delivery.task !== task);
+		if (pending.length < before) return "it was still waiting to start on the assignee and was withdrawn before it ran";
 		const api = deps.api();
-		const entry = inRun.get(task);
-		if (entry !== undefined && api.queueEntries().some((queued) => queued.id === entry)) {
-			if (api.removeQueuedEntry(entry, "cancelled") !== null) {
+		const info = inRun.get(task);
+		if (info !== undefined && api.queueEntries().some((queued) => queued.id === info.entry)) {
+			if (api.removeQueuedEntry(info.entry, "cancelled") !== null) {
 				inRun.delete(task);
 				return "it was still queued on the assignee and was withdrawn before it ran";
 			}
@@ -141,7 +155,7 @@ export function createMailDelivery(deps: MailDeliveryDeps): () => void {
 			// Aborting the machine turn's signal cancels through `loop.api.cancel` while preserving queued successors.
 			turnStop.abort(new JobClockExpired(`Task ${taskId} reached its deadline`));
 			if (!streaming) return "the assignee stopped the turn it was starting for it";
-		} else if ((entry === undefined && !inTurn.has(task)) || !deps.isStreaming()) {
+		} else if ((info === undefined && !inTurn.has(task)) || !deps.isStreaming()) {
 			return "no turn on the assignee was working on it";
 		} else {
 			spareSiblings(task);
@@ -160,29 +174,52 @@ export function createMailDelivery(deps: MailDeliveryDeps): () => void {
 	};
 
 	const onEvent = (event: ChatLoopEvent): void => {
+		if (event.type === "queued_user_turn") {
+			for (const info of inRun.values()) {
+				if (info.text === event.text && info.phase === "queued") {
+					info.phase = deps.isStreaming() ? "injected" : "resubmitting";
+					break;
+				}
+			}
+			return;
+		}
 		if (event.type === "agent_start") {
+			for (const info of inRun.values()) if (info.phase === "resubmitting") info.phase = "injected";
 			if (!disposed && pending.length > 0) setImmediate(pump);
 			return;
 		}
 		if (event.type !== "agent_end" || event.retryPending !== undefined) return;
 		const failure = runFailureNote(event);
 		const eventHost = host;
-		// The loop resubmits stranded entries from the same settle; read the state once that has run.
+		const carried = new Set<string>();
+		for (const [task, info] of inRun) {
+			if (info.phase === "injected" || runCarriedText(event, info.text)) carried.add(task);
+		}
+		// The loop resubmits stranded entries from the same settle; read remaining queue state once that has run.
 		setImmediate(() => {
-			if (disposed || deps.isStreaming() || host === null || host !== eventHost || deps.sessionId() !== host.sessionId)
-				return;
+			if (disposed || host === null || host !== eventHost || deps.sessionId() !== host.sessionId) return;
 			const outcome = failure === null ? "done" : "failed";
 			const note = (failure ?? "the run that carried it ended without a status report").slice(0, 2000);
+			const unrunNote = (failure ?? "the task was removed from the queue before it ran").slice(0, 2000);
 			const stillQueued = new Set(
 				deps
 					.api()
 					.queueEntries()
 					.map((entry) => entry.id),
 			);
-			for (const [task, entry] of [...inRun]) {
-				if (stillQueued.has(entry)) continue;
+			for (const [task, info] of [...inRun]) {
+				if (carried.has(task)) {
+					inRun.delete(task);
+					settle(host, task, outcome, note);
+					continue;
+				}
+				if (stillQueued.has(info.entry)) {
+					info.phase = "queued";
+					continue;
+				}
+				if (info.phase !== "queued") continue;
 				inRun.delete(task);
-				settle(host, task, outcome, note);
+				settle(host, task, "failed", unrunNote);
 			}
 			pending.push(...afterCancel);
 			afterCancel = [];
@@ -260,7 +297,7 @@ export function createMailDelivery(deps: MailDeliveryDeps): () => void {
 					: deps.queueFollowUp(delivery.text, delivery.origin);
 				if (entry !== null && delivery.task !== undefined) {
 					current.claimed(delivery.task);
-					inRun.set(delivery.task, entry);
+					inRun.set(delivery.task, { entry, text: delivery.text, phase: "queued" });
 				}
 				return entry === null;
 			});
@@ -277,9 +314,11 @@ export function createMailDelivery(deps: MailDeliveryDeps): () => void {
 		const controller = new AbortController();
 		turnStop = controller;
 		turnInFlight = true;
+		for (const task of tasks) inTurn.add(task);
 		// A refused turn stays refused while YOLO is paused or the projection is deferred; the 1 s reconcile retries it
 		// instead of an immediate re-pump that would spin.
 		let refused = false;
+		let expiredBeforeStart = false;
 		void api
 			.submitMachineTurn({
 				jobId: "mail",
@@ -292,10 +331,11 @@ export function createMailDelivery(deps: MailDeliveryDeps): () => void {
 				signal: controller.signal,
 				isAdmissionCurrent: () => !disposed && host === current && deps.sessionId() === owner,
 				onStarting: () => {
-					for (const task of tasks) {
-						current.claimed(task);
-						inTurn.add(task);
+					if (tasks.some((task) => !current.taskOpen(task))) {
+						expiredBeforeStart = true;
+						return false;
 					}
+					for (const task of tasks) current.claimed(task);
 					return true;
 				},
 			})
@@ -325,7 +365,7 @@ export function createMailDelivery(deps: MailDeliveryDeps): () => void {
 				}
 				if (turnStop === controller) turnStop = null;
 				turnInFlight = false;
-				if (!refused) setImmediate(pump);
+				if (!refused || expiredBeforeStart || controller.signal.aborted) setImmediate(pump);
 			});
 	};
 

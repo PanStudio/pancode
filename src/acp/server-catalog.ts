@@ -8,7 +8,7 @@ import { isRecord } from "../core/type-guards.js";
 import { sessionRemovalRefusal } from "../domains/session/index.js";
 import { SessionLiveError } from "../lib/heartbeat/live-owner.js";
 import { AcpRequestError } from "./errors.js";
-import { requireBoundedClientString, safeIso, safeStoredString, utf8Bytes } from "./server-bounds.js";
+import { requireBoundedClientString, safeIso, safeStoredString } from "./server-bounds.js";
 import { assertParamKeys, sessionIdOf } from "./server-guards.js";
 import { ACP_MAX_SESSION_LIST_RESULT_BYTES } from "./server-models.js";
 import type { PancodeAcpServerOptions } from "./server-options.js";
@@ -23,6 +23,7 @@ import {
 	ACP_UNREADABLE_SESSIONS_META_KEY,
 } from "./types.js";
 import type { AcpSessionList, AcpSessionListRow, AcpUnreadableSession } from "./types-session.js";
+import { utf8Bytes } from "./wire-text.js";
 
 /** How long teardown waits for accepted work to finish after cancellation. */
 const ACP_PROMPT_SETTLE_BOUND_MS = 5000;
@@ -270,7 +271,13 @@ export function registerAcpServerCatalog(scope: AcpServerScope): void {
 		// cancellation hooks so no hook can admit a fresh notice while close is in progress.
 		scope.closingSessions.set(id, close);
 		void (async (): Promise<Record<string, never>> => {
-			if (session.id === scope.boundSessionId) await options.chat.attach?.admit(null);
+			if (scope.openingSession !== null && session.id === scope.boundSessionId) {
+				await scope.openingSession.catch(() => undefined);
+			}
+			if (session.id === scope.boundSessionId) {
+				await options.chat.attach?.admit(null);
+				options.chat.attach?.closeSession?.("session closed");
+			}
 			if (session.id === scope.boundSessionId || session.id === scope.activeSessionId)
 				scope.events.cancelQueuedJobNotices();
 			const aside = scope.asideRound?.sessionId === session.id ? scope.asideRound : null;

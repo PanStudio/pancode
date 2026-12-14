@@ -53,7 +53,7 @@ import {
 	terminateRequestPath,
 } from "../lib/heartbeat/heartbeat.js";
 import { cleanupManagedRemoteTabForOwner, stopLiveSessionOwner } from "../lib/heartbeat/session-stop.js";
-import { findManagedRemoteTabForOwner } from "../lib/herdr/remote-tab-host.js";
+import { createManagedRemoteTabOwnerLookup, findManagedRemoteTabForOwner } from "../lib/herdr/remote-tab-host.js";
 import { parseCommandFlags } from "./lib/flags.js";
 import { leafUsage } from "./lib/help.js";
 import { jsonDocument, jsonFailure, writeJson } from "./lib/json-out.js";
@@ -137,17 +137,15 @@ export async function runSessionCommand(args: ReadonlyArray<string>): Promise<nu
 	return 2;
 }
 
-function persistent(view: LiveSessionView): boolean {
-	return (
-		view.record.surface === "tui" &&
-		ownerOnThisHost(view) === "alive" &&
-		findManagedRemoteTabForOwner(view.record) !== null
-	);
+type PersistentHostLookup = ReturnType<typeof createManagedRemoteTabOwnerLookup>;
+
+function persistent(view: LiveSessionView, lookup: PersistentHostLookup = findManagedRemoteTabForOwner): boolean {
+	return view.record.surface === "tui" && ownerOnThisHost(view) === "alive" && lookup(view.record) !== null;
 }
 
-function stateOf(view: LiveSessionView): string {
+function stateOf(view: LiveSessionView, lookup: PersistentHostLookup = findManagedRemoteTabForOwner): string {
 	const state = view.terminateRequested ? "terminating" : view.stale ? `stale ${formatWaitClock(view.ageMs)}` : "live";
-	const label = persistent(view) ? `${state} persistent` : state;
+	const label = persistent(view, lookup) ? `${state} persistent` : state;
 	return view.skewMs > HEARTBEAT_SKEW_MS ? `${label} skew ${formatWaitClock(view.skewMs)}` : label;
 }
 
@@ -172,7 +170,7 @@ function listFailure(json: boolean, slug: ErrorSlug, message: string, code: numb
 	return code;
 }
 
-function projectUnifiedSessionRow(entry: WorkspaceSessionEntry): Record<string, unknown> {
+function projectUnifiedSessionRow(entry: WorkspaceSessionEntry, lookup: PersistentHostLookup): Record<string, unknown> {
 	const { live, saved, owner } = entry;
 	const liveRecord = live?.record ?? null;
 	const isLive = owner !== null;
@@ -197,7 +195,7 @@ function projectUnifiedSessionRow(entry: WorkspaceSessionEntry): Record<string, 
 		live: isLive,
 		saved: saved !== null,
 		attachAvailable: live !== null ? attachSocketReady(entry.id) : false,
-		persistent: live !== null && persistent(live),
+		persistent: live !== null && persistent(live, lookup),
 		startedAt: liveRecord?.startedAt ?? saved?.createdAt ?? entry.lastActivityAt,
 		createdAt: saved?.createdAt ?? liveRecord?.startedAt ?? entry.lastActivityAt,
 		endedAt: saved?.endedAt ?? null,
@@ -276,6 +274,7 @@ function runUnifiedList(options: { canonicalCwd: string | null; staleOnly: boole
 	const clockOffsetMs = filtered.some((entry) => entry.live && entry.live.record.host !== hostname())
 		? stateDirClockOffsetMs()
 		: 0;
+	const persistentLookup = createManagedRemoteTabOwnerLookup();
 	if (json) {
 		writeJson(
 			process.stdout,
@@ -283,7 +282,7 @@ function runUnifiedList(options: { canonicalCwd: string | null; staleOnly: boole
 				stateDir: pancodeStateDir(),
 				staleAfterMs: HEARTBEAT_STALE_MS,
 				...(canonicalCwd !== null ? { cwd: canonicalCwd } : {}),
-				sessions: filtered.map(projectUnifiedSessionRow),
+				sessions: filtered.map((entry) => projectUnifiedSessionRow(entry, persistentLookup)),
 				unreadable,
 				malformed,
 				clockOffsetMs,
@@ -302,7 +301,7 @@ function runUnifiedList(options: { canonicalCwd: string | null; staleOnly: boole
 				const control = liveOwnerControl(entry.live, entry.owner);
 				return [
 					entry.id,
-					entry.live ? stateOf(entry.live) : entry.owner ? "live" : "saved",
+					entry.live ? stateOf(entry.live, persistentLookup) : entry.owner ? "live" : "saved",
 					control ? `${control.surface}:${control.pid}@${control.host}` : "-",
 					entry.live ? activitySummaryOf(entry.live) : "-",
 					entry.cwd,
@@ -355,6 +354,7 @@ function runList(args: ReadonlyArray<string>): number {
 			(canonicalCwd === null || canonicalDirOrResolve(view.record.cwd) === canonicalCwd) &&
 			ownerOnThisHost(view) !== "gone",
 	);
+	const persistentLookup = createManagedRemoteTabOwnerLookup();
 	if (json) {
 		writeJson(
 			process.stdout,
@@ -368,7 +368,7 @@ function runList(args: ReadonlyArray<string>): number {
 					skewMs: Math.round(view.skewMs),
 					state: view.terminateRequested ? "terminating" : view.stale ? "stale" : "live",
 					attachAvailable: attachSocketReady(view.record.id),
-					persistent: persistent(view),
+					persistent: persistent(view, persistentLookup),
 					control: liveOwnerControl(view, {
 						host: view.record.host,
 						pid: view.record.pid,
@@ -407,7 +407,7 @@ function runList(args: ReadonlyArray<string>): number {
 				view.record.surface,
 				view.record.startedAt.replace(/\.\d+Z$/, "Z"),
 				`${formatWaitClock(view.ageMs)} ago`,
-				stateOf(view),
+				stateOf(view, persistentLookup),
 				activitySummaryOf(view),
 				view.record.cwd,
 			])

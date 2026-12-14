@@ -12,7 +12,7 @@ import type { AutonomyLevel } from "../lib/autonomy/autonomy.js";
 import { isAutonomyLevel } from "../lib/autonomy/autonomy.js";
 import { clampThinkingLevel, selectModel } from "../session-control/index.js";
 import { AcpRequestError } from "./errors.js";
-import { requireBoundedClientString, safeStoredIdentifier, utf8Bytes } from "./server-bounds.js";
+import { requireBoundedClientString, safeStoredIdentifier } from "./server-bounds.js";
 import { assertParamKeys } from "./server-guards.js";
 import type { AcpSafeConnectionProjection } from "./server-models.js";
 import {
@@ -63,6 +63,7 @@ import type {
 	AcpSafeSettingsPatch,
 } from "./types-settings.js";
 import { ACP_ROUTE_SCOPES, ACP_SAFE_SETTINGS_KEYS } from "./types-settings.js";
+import { utf8Bytes } from "./wire-text.js";
 
 function refuseYolo(options: PancodeAcpServerOptions, level: AutonomyLevel): void {
 	const refusal = level === "yolo" ? (options.yoloRefusal?.() ?? null) : null;

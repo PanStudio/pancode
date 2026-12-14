@@ -101,6 +101,8 @@ export function registerAcpServerPrompt(scope: AcpServerScope): NonNullable<Atta
 		const session = scope.guards.getSession(params);
 		if (scope.closingSessions.has(session.id))
 			throw new AcpRequestError(-32002, "session is closing", { code: "session_not_bound" });
+		if (scope.openingSession !== null)
+			throw new AcpRequestError(-32602, "session is still opening", { code: "session_open" });
 		const capturedGrant = scope.guards.requireInputGrant(params, "message");
 		const promptCeiling = requestCeiling(params, "ACP prompt ceiling");
 		assertCeilingEnforceable(options, promptCeiling);
