@@ -556,6 +556,15 @@ function readSocketIdentity(socketPath: string): { readonly dev: string; readonl
 	}
 }
 
+function captureSpawnedHerdrServerIdentity(serverPid: number | undefined): HerdrServerIdentity | undefined {
+	if (serverPid === undefined || !Number.isInteger(serverPid) || serverPid <= 0) return undefined;
+	const birthToken = processBirthToken(serverPid);
+	if (BIRTH_TOKEN_SOURCE_AVAILABLE && birthToken === null) return undefined;
+	const proc: OwnerIdentity = { ...ownerIdentity(), pid: serverPid, birthToken };
+	if (liveOwnerState(proc) !== "alive") return undefined;
+	return { process: proc, apiSocketDev: "0", apiSocketIno: "0" };
+}
+
 function captureHerdrServerIdentity(
 	serverPid: number | undefined,
 	apiSocketPath: string,
@@ -588,6 +597,17 @@ function verifyManagedHerdrServerIdentity(meta: RemoteTabHostMetadata, env: Node
 		return "managed herdr API socket does not match original server instance";
 	}
 	return null;
+}
+
+/** True when a `creating` metadata record's recorded herdr server matches the live process (or socket once bound). */
+function abandonedCreationServerVerified(meta: RemoteTabHostMetadata, env: NodeJS.ProcessEnv): boolean {
+	const expected = meta.herdrServer;
+	if (expected === undefined) return false;
+	if (expected.apiSocketDev !== "0" || expected.apiSocketIno !== "0") {
+		return verifyManagedHerdrServerIdentity(meta, env) === null;
+	}
+	if (BIRTH_TOKEN_SOURCE_AVAILABLE && expected.process.birthToken === null) return false;
+	return liveOwnerState(expected.process) === "alive";
 }
 
 function findHostPidInNamespace(
@@ -1084,7 +1104,7 @@ export async function createRemoteTabHostSession(options: RemoteTabCreateOptions
 	chmodSync(ownerAuthPath, 0o600);
 
 	const createdAt = new Date().toISOString();
-	writeMetadata({
+	const creatingMetaBase: RemoteTabHostMetadata = {
 		version: REMOTE_TAB_PROTOCOL_VERSION,
 		ref,
 		herdrSession,
@@ -1096,7 +1116,8 @@ export async function createRemoteTabHostSession(options: RemoteTabCreateOptions
 		creator: ownerIdentity(),
 		createdAt,
 		state: "creating",
-	});
+	};
+	writeMetadata(creatingMetaBase);
 
 	const abortCreate = async (error: string): Promise<RemoteTabCreateResult> => {
 		const stopped = await stopAndDeleteManagedHerdrSession(ref, herdrBinary, env);
@@ -1115,6 +1136,8 @@ export async function createRemoteTabHostSession(options: RemoteTabCreateOptions
 			// Readiness poll reports startup failure.
 		});
 		serverChild.unref();
+		const spawnedServer = captureSpawnedHerdrServerIdentity(serverChild.pid);
+		if (spawnedServer !== undefined) writeMetadata({ ...creatingMetaBase, herdrServer: spawnedServer });
 
 		const ready = await pollUntil(
 			HERDR_SERVER_READY_TIMEOUT_MS,
@@ -1123,6 +1146,7 @@ export async function createRemoteTabHostSession(options: RemoteTabCreateOptions
 		);
 		if (!ready) return await abortCreate(`herdr server for ${herdrSession} did not become ready`);
 		const herdrServer = captureHerdrServerIdentity(serverChild.pid, sockets.api);
+		if (herdrServer !== undefined) writeMetadata({ ...creatingMetaBase, herdrServer });
 
 		const created = await herdrSocketRpc(sockets.api, "workspace.create", {
 			cwd: validated.cwd,
@@ -1211,7 +1235,8 @@ export async function inspectRemoteTabHostSession(
 	if (meta.state === "creating") {
 		if (meta.creator !== undefined && liveOwnerState(meta.creator) === "gone") {
 			const ping = await herdrSocketRpc(herdrSocketPaths(ref, env).api, "ping", {}, 1_000);
-			const state = !ping.ok && ping.error.code === "server_not_running" ? "ended" : "unknown";
+			const serverGone = !ping.ok && ping.error.code === "server_not_running";
+			const state = serverGone || abandonedCreationServerVerified(meta, env) ? "ended" : "unknown";
 			return statusReport(identity, ref, state, { meta, reason: "abandoned-creation" });
 		}
 		return statusReport(identity, ref, "unknown", { meta, reason: "creating" });
@@ -1879,7 +1904,17 @@ export async function cleanupManagedRemoteTabs(
 
 		const herdrSessionDir = dirname(herdrSocketPaths(entry.ref, env).api);
 		if (meta.state !== "ended" || existsSync(herdrSessionDir)) {
-			const stopped = await stopAndDeleteManagedHerdrSession(entry.ref, herdrBinary, env);
+			let stopped = await stopAndDeleteManagedHerdrSession(entry.ref, herdrBinary, env);
+			if (!stopped.confirmed && meta.state === "creating" && abandonedCreationServerVerified(meta, env)) {
+				const serverProc = meta.herdrServer?.process;
+				if (serverProc !== undefined && signalVerifiedOwner(serverProc, "SIGTERM")) {
+					await pollUntil(1_000, 40, () => liveOwnerState(serverProc) === "gone");
+					if (signalVerifiedOwner(serverProc, "SIGKILL")) {
+						await pollUntil(500, 25, () => liveOwnerState(serverProc) === "gone");
+					}
+					stopped = await stopAndDeleteManagedHerdrSession(entry.ref, herdrBinary, env);
+				}
+			}
 			if (!stopped.confirmed) continue;
 			if (stopped.stopped) stoppedSessions.push(entry.herdrSession);
 		}
