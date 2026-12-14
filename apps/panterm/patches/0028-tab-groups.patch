@@ -1,0 +1,897 @@
+Subject: [PATCH] panterm: group a session's tabs and fold background groups
+
+A session and the tabs it opened were unrelated tabs in a flat strip, and
+with enough of them every title shrank to a sliver. A tab's group is now
+the session that opened it (PanCode's `<session>/<kind>/<name>` tag) or
+the session one of its panes hosts (workspace-bind), so the window needs
+nothing new on the control channel. Neighbouring tabs of one group share
+a tray. A tab a session opens moves to the end of its group; a tab
+dropped between two tabs of a group joins it and leaves when it has no
+neighbour from it. A pinned tab stands alone.
+
+The strip is laid out in equal slots, one per tab or one per folded
+group. When tabs would go under 96 px, background groups fold into one
+stack each, least recently shown first, never the current tab's group. A
+stack shows its first tab's title and how many tabs it holds, counts its
+waiting and its working members beside their marks (else the mark of
+what finished or failed), and is ringed while a member waits for input;
+a click lands on that member. Dragging a tab past a stack passes every
+tab in it.
+
+The new-tab button has its own room at the right, so a full strip no
+longer puts it on the last tab; the two layout expectations that pinned
+the old width follow.
+---
+ frontends/rioterm/src/context/mod.rs     | 154 +++++++++++++++++++
+ frontends/rioterm/src/layout/mod.rs      |  46 ++++++
+ frontends/rioterm/src/renderer/island.rs | 242 +++++++++++++++++++++++++++---
+ frontends/rioterm/src/screen/mod.rs      | 112 +++++++++-----
+ 4 files changed, 494 insertions(+), 60 deletions(-)
+
+diff --git a/frontends/rioterm/src/context/mod.rs b/frontends/rioterm/src/context/mod.rs
+index 4dd20e9557b8a7641123acda8f64e3ca09cb4623..5a6b0c261bb85e721a8f4ef3dde852854e33da4e 100644
+--- a/frontends/rioterm/src/context/mod.rs
++++ b/frontends/rioterm/src/context/mod.rs
+@@ -182,6 +182,24 @@ pub struct ContextManagerConfig {
+ 
+ const DEFAULT_CONTEXT_CAPACITY: usize = 28;
+ 
++/// One equal-width place in the tab strip: a tab, or a folded group's tabs
++/// `first..first + len` drawn as one stack.
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++pub enum StripSlot {
++    Tab(usize),
++    Stack { first: usize, len: usize },
++}
++
++impl StripSlot {
++    /// The slot that shows `tab`.
++    pub fn of(slots: &[StripSlot], tab: usize) -> Option<usize> {
++        slots.iter().position(|slot| match *slot {
++            StripSlot::Tab(at) => at == tab,
++            StripSlot::Stack { first, len } => (first..first + len).contains(&tab),
++        })
++    }
++}
++
+ pub struct ContextManager<T: EventListener> {
+     contexts: SmallVec<[ContextGrid<T>; DEFAULT_CONTEXT_CAPACITY]>,
+     current_index: usize,
+@@ -1797,6 +1815,142 @@ impl<T: EventListener + Clone + std::marker::Send + 'static> ContextManager<T> {
+         std::mem::replace(&mut grid.bell, false)
+     }
+ 
++    /// Runs of two or more neighbouring tabs of one group, as (first, len).
++    pub fn strip_groups(&self) -> Vec<(usize, usize)> {
++        let keys: Vec<_> = self.contexts.iter().map(|grid| grid.group_key()).collect();
++        let mut runs = Vec::new();
++        let mut first = 0;
++        for at in 1..=keys.len() {
++            if at == keys.len() || keys[at].is_none() || keys[at] != keys[first] {
++                if at - first > 1 {
++                    runs.push((first, at - first));
++                }
++                first = at;
++            }
++        }
++        runs
++    }
++
++    /// What the strip shows when only `fits` slots are legible: every tab,
++    /// with background groups folded into one stack each, least recently
++    /// shown first, until the rest fits. The current tab's group never folds.
++    pub fn strip_slots(&self, fits: usize) -> Vec<StripSlot> {
++        let last_seen = |&(first, len): &(usize, usize)| {
++            self.contexts[first..first + len].iter().map(|grid| grid.seen).max()
++        };
++        let mut groups = self.strip_groups();
++        let current = self.current_index;
++        groups.retain(|&(first, len)| !(first..first + len).contains(&current));
++        groups.sort_by_key(last_seen);
++        let mut count = self.contexts.len();
++        groups.retain(|&(_, len)| {
++            let fold = count > fits;
++            if fold {
++                count -= len - 1;
++            }
++            fold
++        });
++        let mut slots = Vec::with_capacity(count);
++        let mut at = 0;
++        while at < self.contexts.len() {
++            match groups.iter().find(|&&(first, _)| first == at) {
++                Some(&(first, len)) => {
++                    slots.push(StripSlot::Stack { first, len });
++                    at += len;
++                }
++                None => {
++                    slots.push(StripSlot::Tab(at));
++                    at += 1;
++                }
++            }
++        }
++        slots
++    }
++
++    /// The tab a click on a stack lands on: one that waits for the person,
++    /// else one that failed, else the one shown most recently.
++    pub fn stack_target(&self, first: usize, len: usize) -> usize {
++        use crate::panterm_tab::TabStatus;
++        let tabs = first..first + len;
++        let with = |status| {
++            tabs.clone()
++                .find(|&at| self.contexts[at].style.status == status)
++        };
++        with(TabStatus::Waiting)
++            .or_else(|| with(TabStatus::Failed))
++            .or_else(|| tabs.clone().max_by_key(|&at| self.contexts[at].seen))
++            .unwrap_or(first)
++    }
++
++    /// Keeps the groups in step with the tabs, once a frame. A tab opened
++    /// by a session moves next to that session's group; a tab dropped
++    /// between two tabs of a group joins it, and leaves once it has no
++    /// neighbour from it. Answers whether a tab moved.
++    pub fn settle_strip(&mut self, window_focused: bool) -> bool {
++        if window_focused {
++            let newest = self.contexts.iter().map(|grid| grid.seen).max().unwrap_or(0);
++            let shown = &mut self.contexts[self.current_index];
++            if shown.seen != newest || newest == 0 {
++                shown.seen = newest + 1;
++            }
++        }
++        let keys: Vec<_> = self.contexts.iter().map(|grid| grid.group_key()).collect();
++        for at in 0..keys.len() {
++            let left = at.checked_sub(1).and_then(|l| keys[l].as_ref());
++            let right = keys.get(at + 1).and_then(|key| key.as_ref());
++            let grid = &mut self.contexts[at];
++            if left.is_some() && left == right && keys[at].as_ref() != left {
++                if !grid.style.pinned {
++                    grid.adopted = left.cloned();
++                }
++            } else if grid.adopted.is_some()
++                && grid.adopted.as_ref() != left
++                && grid.adopted.as_ref() != right
++            {
++                grid.adopted = None;
++            }
++        }
++        let mut moved = false;
++        while let Some(from) = self.contexts.iter().position(|grid| !grid.placed) {
++            self.contexts[from].placed = true;
++            moved |= self.place_by_opener(from);
++        }
++        moved
++    }
++
++    /// Moves a tab a session opened to the end of that session's group.
++    fn place_by_opener(&mut self, from: usize) -> bool {
++        if self.contexts[from].opener().is_none() {
++            return false;
++        }
++        let key = self.contexts[from].group_key();
++        let same = |grid: &ContextGrid<T>| grid.group_key() == key;
++        let Some(last) = (0..self.contexts.len())
++            .rev()
++            .find(|&at| at != from && same(&self.contexts[at]))
++        else {
++            return false;
++        };
++        let to = if last < from { last + 1 } else { last };
++        if to == from {
++            return false;
++        }
++        let grid = self.contexts.remove(from);
++        self.contexts.insert(to, grid);
++        let current = self.current_index;
++        self.current_index = if current == from {
++            to
++        } else if from < current && current <= to {
++            current - 1
++        } else if to <= current && current < from {
++            current + 1
++        } else {
++            current
++        };
++        self.sync_current_route();
++        true
++    }
++
+     /// A pane's OSC 9;4 progress report, as its tab's status mark.
+     pub fn set_progress_status(
+         &mut self,
+diff --git a/frontends/rioterm/src/layout/mod.rs b/frontends/rioterm/src/layout/mod.rs
+index 234245fa15cc224f143afaae318fa56431d8ce0c..91e5f5809b37e367471b4e6251dd6985c132b10d 100644
+--- a/frontends/rioterm/src/layout/mod.rs
++++ b/frontends/rioterm/src/layout/mod.rs
+@@ -117,6 +117,13 @@ pub struct ContextGrid<T: EventListener> {
+     // custom_title has priority over the active panel's computed title.
+     pub custom_title: Option<String>,
+     pub style: crate::panterm_tab::TabStyle,
++    /// The strip group this tab was dropped into, over the one its tag or
++    /// its session gives it.
++    pub adopted: Option<String>,
++    /// Set once the tab has been moved next to the group that opened it.
++    pub placed: bool,
++    /// When the tab was last shown, as a count that only orders tabs.
++    pub seen: u64,
+     // bell is set when a pane in this tab rang while the tab was in the
+     // background; cleared once the tab is focused again.
+     pub bell: bool,
+@@ -238,6 +245,9 @@ impl<T: rio_backend::event::EventListener> ContextGrid<T> {
+             scaled_margin,
+             custom_title: None,
+             style: Default::default(),
++            adopted: None,
++            placed: false,
++            seen: 0,
+             bell: false,
+             scale,
+             width,
+@@ -274,6 +284,42 @@ impl<T: rio_backend::event::EventListener> ContextGrid<T> {
+     }
+ 
+     #[inline]
++    /// The session that opened this tab, from PanCode's terminal tag
++    /// `<session>/<kind>/<name>`. Any other tag names no opener: a thread
++    /// tab's bare tag is the session that runs in it.
++    pub fn opener(&self) -> Option<&str> {
++        let mut parts = self.tag.split('/');
++        let (session, kind) = (parts.next()?, parts.next()?);
++        let known = ["panos", "worker-view", "dashboard", "pancode-view", "command"];
++        (parts.count() == 1 && !session.is_empty() && known.contains(&kind))
++            .then_some(session)
++    }
++
++    /// The strip group this tab belongs to: the one it was dropped into,
++    /// else the session that opened it, else the session a pane of it
++    /// hosts. A pinned tab stands alone.
++    pub fn group_key(&self) -> Option<String> {
++        if self.style.pinned {
++            return None;
++        }
++        if self.adopted.is_some() {
++            return self.adopted.clone();
++        }
++        if let Some(opener) = self.opener() {
++            return Some(opener.to_owned());
++        }
++        self.inner
++            .values()
++            .filter_map(|item| match &item.val.workspace {
++                crate::panterm_workspace::Binding::Bound(target) => {
++                    Some(target.session.clone())
++                }
++                _ => None,
++            })
++            .filter(|session| !session.is_empty())
++            .min()
++    }
++
+     pub fn len(&self) -> usize {
+         self.inner.len()
+     }
+diff --git a/frontends/rioterm/src/renderer/island.rs b/frontends/rioterm/src/renderer/island.rs
+index afc2c8de62ab2cb3050f35a7f30d628cfd4d8a82..e295ed91cbc34c4568cbb9dbbb3ebd3722260ee6 100644
+--- a/frontends/rioterm/src/renderer/island.rs
++++ b/frontends/rioterm/src/renderer/island.rs
+@@ -8,7 +8,7 @@
+ 
+ pub(crate) mod rail;
+ 
+-use crate::context::ContextManager;
++use crate::context::{ContextManager, StripSlot};
+ use crate::panterm_remote::{AttachmentState, RemoteAction};
+ use crate::panterm_tab::{TabStatus, TabStyle, SWATCHES};
+ use crate::panterm_workspace::Binding;
+@@ -49,6 +49,9 @@ const REMOTE_ACTION_WIDTH: f32 = 88.0;
+ const REMOTE_ACTION_HEIGHT: f32 = 26.0;
+ const REMOTE_ACTION_GAP: f32 = 8.0;
+ const NEW_TAB_BUTTON_WIDTH: f32 = 24.0;
++const NEW_TAB_BUTTON_GAP: f32 = 4.0;
++/// Below this a title is a sliver; background groups fold before tabs get here.
++const TAB_MIN_WIDTH: f32 = 96.0;
+ const BADGE_FONT_SIZE: f32 = 10.5;
+ const BADGE_PAD_X: f32 = 5.0;
+ const BADGE_GAP: f32 = 5.0;
+@@ -109,7 +112,7 @@ fn new_tab_button_rect(
+     let x = if num_tabs <= 1 {
+         max_x
+     } else {
+-        (layout.left_margin + layout.tabs_width + 4.0).min(max_x)
++        (layout.left_margin + layout.tabs_width + NEW_TAB_BUTTON_GAP).min(max_x)
+     };
+     let y = TAB_INSET_Y;
+     let h = ISLAND_HEIGHT - TAB_INSET_Y * 2.0;
+@@ -569,13 +572,7 @@ pub fn tab_strip_layout(
+     num_tabs: usize,
+     max_tab_width: f32,
+ ) -> TabStripLayout {
+-    #[cfg(target_os = "macos")]
+-    let left_margin = ISLAND_MARGIN_LEFT_MACOS;
+-    #[cfg(not(target_os = "macos"))]
+-    let left_margin = 0.0;
+-
+-    let available_width =
+-        (window_width / scale_factor) - ISLAND_MARGIN_RIGHT - left_margin;
++    let (left_margin, available_width) = strip_room(window_width, scale_factor);
+     let tab_width =
+         (available_width / num_tabs.max(1) as f32).clamp(0.0, max_tab_width.max(0.0));
+     TabStripLayout {
+@@ -585,6 +582,23 @@ pub fn tab_strip_layout(
+     }
+ }
+ 
++/// Where the tabs start and the width they share. The new-tab button keeps
++/// its own room at the right, so a full strip never puts it on the last tab.
++fn strip_room(window_width: f32, scale_factor: f32) -> (f32, f32) {
++    #[cfg(target_os = "macos")]
++    let left_margin = ISLAND_MARGIN_LEFT_MACOS;
++    #[cfg(not(target_os = "macos"))]
++    let left_margin = 0.0;
++    let button = NEW_TAB_BUTTON_GAP + NEW_TAB_BUTTON_WIDTH;
++    let room = window_width / scale_factor - ISLAND_MARGIN_RIGHT - left_margin - button;
++    (left_margin, room)
++}
++
++/// How many slots the strip holds before titles stop being legible.
++pub fn strip_capacity(window_width: f32, scale_factor: f32) -> usize {
++    ((strip_room(window_width, scale_factor).1 / TAB_MIN_WIDTH) as usize).max(1)
++}
++
+ struct IslandFills {
+     inactive: [f32; 4],
+     active: [f32; 4],
+@@ -614,6 +628,11 @@ fn island_fills(bg: [f32; 4]) -> IslandFills {
+     }
+ }
+ 
++#[inline]
++fn with_alpha(color: [f32; 4], alpha: f32) -> [f32; 4] {
++    [color[0], color[1], color[2], color[3] * alpha]
++}
++
+ #[inline]
+ fn over(dst: [f32; 4], src: [f32; 4]) -> [f32; 4] {
+     let a = src[3];
+@@ -1113,6 +1132,137 @@ impl Island {
+         }
+     }
+ 
++    /// A folded group: how many tabs it holds and its first tab's title, on
++    /// a card with two more behind it. Its mark is the state that most needs
++    /// the person, and a member waiting for input rings the card.
++    fn draw_stack(
++        &self,
++        sugarloaf: &mut Sugarloaf,
++        context_manager: &ContextManager<EventProxy>,
++        tabs: std::ops::Range<usize>,
++        (ix, iy, iw, ih, radius): (f32, f32, f32, f32, f32),
++        fills: &IslandFills,
++        bg_color: [f32; 4],
++    ) {
++        let urgency = [
++            TabStatus::Waiting,
++            TabStatus::Failed,
++            TabStatus::Working,
++            TabStatus::Done,
++        ];
++        let status = urgency
++            .into_iter()
++            .find(|status| {
++                tabs.clone()
++                    .any(|at| context_manager.tab_style(at).status == *status)
++            })
++            .unwrap_or(TabStatus::Idle);
++        let style = TabStyle {
++            status,
++            ..TabStyle::default()
++        };
++        let ink = self.inactive_text_color;
++        let mark = self.mark_color(style, ink);
++
++        for back in [2.0, 1.0] {
++            let (dx, dy) = (back * 5.0, back * 2.0);
++            let card = (ix + dx, iy - dy, iw - dx * 2.0, ih);
++            sugarloaf.rounded_rect(
++                None, card.0, card.1, card.2, card.3, bg_color, 0.05, radius, 0,
++            );
++            draw_island(
++                sugarloaf,
++                card.0,
++                card.1,
++                card.2,
++                card.3,
++                radius,
++                fills.inactive,
++                fills.outline,
++                None,
++                0,
++            );
++        }
++        let ring = (status == TabStatus::Waiting).then_some(mark).or(fills.outline);
++        sugarloaf.rounded_rect(None, ix, iy, iw, ih, bg_color, 0.05, radius, 0);
++        draw_island(
++            sugarloaf,
++            ix,
++            iy,
++            iw,
++            ih,
++            radius,
++            fills.inactive,
++            ring,
++            Some(bg_color),
++            0,
++        );
++        let opts = DrawOpts {
++            font_size: TITLE_FONT_SIZE,
++            color: color_u8(ink),
++            ..DrawOpts::default()
++        };
++        let text_y = (ISLAND_HEIGHT - TITLE_FONT_SIZE) / 2.0;
++
++        // Members that wait and members that work are counted beside their
++        // marks. With none of either the stack carries the mark of what
++        // finished or failed, where a tab has its own.
++        let small = DrawOpts {
++            font_size: BADGE_FONT_SIZE,
++            ..opts
++        };
++        let mut title_left = ix + TAB_PADDING_X - TAB_GAP / 2.0;
++        let mut at = ix + CLOSE_MARGIN_RIGHT.min(iw * 0.24);
++        for counted in [TabStatus::Waiting, TabStatus::Working] {
++            let members = tabs
++                .clone()
++                .filter(|&tab| context_manager.tab_style(tab).status == counted)
++                .count();
++            if members == 0 || iw < 36.0 {
++                continue;
++            }
++            let style = TabStyle {
++                status: counted,
++                ..TabStyle::default()
++            };
++            let mark = self.mark_color(style, ink);
++            draw_tab_marks(sugarloaf, style, at, at, ink, mark, 1);
++            let number = members.to_string();
++            let number_w = sugarloaf.text_mut().measure(&number, &small);
++            sugarloaf.text_mut().draw(
++                at + 9.0,
++                (ISLAND_HEIGHT - BADGE_FONT_SIZE) / 2.0,
++                &number,
++                &small,
++            );
++            at += 9.0 + number_w + 11.0;
++            title_left = title_left.max(at - 5.0);
++        }
++        if !matches!(status, TabStatus::Waiting | TabStatus::Working) {
++            draw_island_marks(sugarloaf, style, ix, iw, ink, mark, 1);
++        }
++
++        // The total sits where a tab has its close button.
++        let count = tabs.len().to_string();
++        let count_w = sugarloaf.text_mut().measure(&count, &opts);
++        if let Some(cx) = close_button_center(ix, iw) {
++            sugarloaf
++                .text_mut()
++                .draw(cx - count_w / 2.0, text_y, &count, &opts);
++        }
++        let title = self.get_title_for_tab(context_manager, tabs.start);
++        let room = (ix + iw - TAB_PADDING_X + TAB_GAP / 2.0 - title_left).max(0.0);
++        let fitted = fit_tab_badge_and_title(sugarloaf, None, &title, room, &opts, false);
++        if !fitted.title.is_empty() {
++            sugarloaf.text_mut().draw(
++                title_left + (room - fitted.title_w) / 2.0,
++                text_y,
++                &fitted.title,
++                &opts,
++            );
++        }
++    }
++
+     pub fn set_close_hover(&mut self, hover: bool) -> bool {
+         let changed = self.close_hover != hover;
+         self.close_hover = hover;
+@@ -1329,6 +1479,8 @@ impl Island {
+         let (window_width, window_height, scale_factor) = dimensions;
+         let num_tabs = context_manager.len();
+         let current_tab_index = context_manager.current_index();
++        let slots =
++            context_manager.strip_slots(strip_capacity(window_width, scale_factor));
+         if !self.is_color_picker_open() && !self.is_tab_chooser_open() {
+             draw_resume(
+                 sugarloaf,
+@@ -1370,10 +1522,11 @@ impl Island {
+         // shell exit, keyboard move) breaks the drag.tab_index ==
+         // current_index invariant — drop the drag instead of floating
+         // a phantom tab over the wrong slot.
++        let current_slot = StripSlot::of(&slots, current_tab_index);
+         if self
+             .drag
+             .as_ref()
+-            .is_some_and(|d| d.tab_index != current_tab_index)
++            .is_some_and(|d| Some(d.tab_index) != current_slot)
+         {
+             self.drag = None;
+         }
+@@ -1390,7 +1543,7 @@ impl Island {
+             .retain(|_, s| s.update(dt, DRAG_ANIMATION_LENGTH));
+ 
+         let layout =
+-            tab_strip_layout(window_width, scale_factor, num_tabs, self.max_tab_width);
++            tab_strip_layout(window_width, scale_factor, slots.len(), self.max_tab_width);
+         let TabStripLayout {
+             left_margin,
+             tab_width,
+@@ -1411,10 +1564,46 @@ impl Island {
+         // float directly on it, with no strip tint or border lines.
+         let fills = island_fills(bg_color);
+ 
+-        // Render each tab
+-        for tab_index in 0..num_tabs {
++        // A group's tabs sit on one tray: the session and what it opened.
++        for (first, len) in context_manager.strip_groups() {
++            let shown = slots.iter().position(|slot| *slot == StripSlot::Tab(first));
++            if let Some(slot) = shown {
++                let inset = TAB_INSET_Y - 4.0;
++                draw_island(
++                    sugarloaf,
++                    left_margin + slot as f32 * tab_width + 1.0,
++                    inset,
++                    len as f32 * tab_width - 2.0,
++                    ISLAND_HEIGHT - inset * 2.0,
++                    TAB_RADIUS + 3.0,
++                    fills.inactive,
++                    Some(with_alpha(self.inactive_text_color, 0.3)),
++                    Some(bg_color),
++                    0,
++                );
++            }
++        }
++
++        // Render each slot
++        for (slot_index, slot) in slots.iter().enumerate() {
++            let tab_index = match *slot {
++                StripSlot::Tab(tab_index) => tab_index,
++                StripSlot::Stack { first, len } => {
++                    let tabs = first..first + len;
++                    self.draw_stack(
++                        sugarloaf,
++                        context_manager,
++                        tabs,
++                        island_rect(x_position, tab_width),
++                        &fills,
++                        bg_color,
++                    );
++                    x_position += tab_width;
++                    continue;
++                }
++            };
+             // The dragged tab floats — drawn after the loop instead.
+-            if Some(tab_index) == drag_index {
++            if Some(slot_index) == drag_index {
+                 x_position += tab_width;
+                 continue;
+             }
+@@ -1426,7 +1615,7 @@ impl Island {
+             let tab_x = x_position
+                 + self
+                     .slide_springs
+-                    .get(&tab_index)
++                    .get(&slot_index)
+                     .map_or(0.0, |s| s.position);
+ 
+             // Get title for this tab, then truncate with a trailing
+@@ -1647,7 +1836,10 @@ impl Island {
+         }
+ 
+         // Draw the floating (dragged) tab above the slot tabs.
+-        if let (Some(drag_idx), Some(floating_x)) = (drag_index, floating_left) {
++        let dragged = drag_index.and_then(|slot| slots.get(slot).copied());
++        if let (Some(StripSlot::Tab(drag_idx)), Some(floating_x)) =
++            (dragged, floating_left)
++        {
+             let (ix, iy, iw, ih, radius) = island_rect(floating_x, tab_width);
+ 
+             // Soft elevation: a slightly inflated dark halo behind the
+@@ -1744,8 +1936,9 @@ impl Island {
+ 
+         // Render color picker if open
+         if let Some(picker_tab) = self.color_picker_tab {
+-            if picker_tab < num_tabs {
+-                let picker_tab_x = left_margin + picker_tab as f32 * tab_width;
++            let slot = StripSlot::of(&slots, picker_tab);
++            if let Some(slot) = slot.filter(|_| picker_tab < num_tabs) {
++                let picker_tab_x = left_margin + slot as f32 * tab_width;
+                 let x = picker_content_x(
+                     picker_tab_x,
+                     tab_width,
+@@ -1909,12 +2102,15 @@ impl Island {
+         let picker_height = picker_height_for(is_remote);
+ 
+         // Compute the same tab layout as render()
++        let slots =
++            context_manager.strip_slots(strip_capacity(window_width, scale_factor));
+         let TabStripLayout {
+             left_margin,
+             tab_width,
+             ..
+-        } = tab_strip_layout(window_width, scale_factor, num_tabs, self.max_tab_width);
+-        let tab_x = left_margin + picker_tab as f32 * tab_width;
++        } = tab_strip_layout(window_width, scale_factor, slots.len(), self.max_tab_width);
++        let slot = StripSlot::of(&slots, picker_tab).unwrap_or(picker_tab);
++        let tab_x = left_margin + slot as f32 * tab_width;
+ 
+         // Picker is rendered just below the island
+         let picker_y = ISLAND_HEIGHT;
+@@ -2531,14 +2727,14 @@ mod tests {
+         #[cfg(target_os = "macos")]
+         {
+             assert_eq!(layout.left_margin, ISLAND_MARGIN_LEFT_MACOS);
+-            assert_eq!(layout.tab_width, (500.0 - 8.0 - 76.0) / 4.0);
++            assert_eq!(layout.tab_width, (500.0 - 8.0 - 76.0 - 28.0) / 4.0);
+             assert_eq!(layout.tabs_width, layout.tab_width * 4.0);
+         }
+         #[cfg(not(target_os = "macos"))]
+         {
+             assert_eq!(layout.left_margin, 0.0);
+-            assert_eq!(layout.tab_width, 123.0);
+-            assert_eq!(layout.tabs_width, 492.0);
++            assert_eq!(layout.tab_width, 116.0);
++            assert_eq!(layout.tabs_width, 464.0);
+         }
+         // Zero tabs clamps the divisor.
+         assert!(tab_strip_layout(1000.0, 2.0, 0, 240.0)
+diff --git a/frontends/rioterm/src/screen/mod.rs b/frontends/rioterm/src/screen/mod.rs
+index 6454c27a867b1354c6479075145c09782bb2e0f9..a897e20fd45efb2c9fb67c9ffb7f03a472d2e458 100644
+--- a/frontends/rioterm/src/screen/mod.rs
++++ b/frontends/rioterm/src/screen/mod.rs
+@@ -16,7 +16,7 @@ use crate::bindings::{
+ };
+ use crate::context;
+ use crate::context::renderable::{Cursor, RenderableContent};
+-use crate::context::{next_rich_text_id, process_open_url, ContextManager};
++use crate::context::{next_rich_text_id, process_open_url, ContextManager, StripSlot};
+ use crate::crosswords::{
+     grid::{Dimensions, Scroll},
+     pos::{Column, Pos, Side},
+@@ -1615,6 +1615,7 @@ impl Screen<'_> {
+                         self.cancel_search(clipboard);
+                         self.clear_selection();
+                         let old_index = self.context_manager.current_index();
++                        let old_slot = self.island_strip().2;
+                         self.context_manager.move_current_to_prev();
+                         let new_index = self.context_manager.current_index();
+                         self.context_manager.switch_context_visibility(
+@@ -1622,10 +1623,9 @@ impl Screen<'_> {
+                             old_index,
+                             new_index,
+                         );
+-                        let tab_width =
+-                            self.island_tab_layout(self.context_manager.len()).tab_width;
++                        let (_, layout, new_slot) = self.island_strip();
+                         if let Some(ref mut island) = self.renderer.island {
+-                            island.remap_tab_swap(old_index, new_index, tab_width);
++                            island.remap_tab_swap(old_slot, new_slot, layout.tab_width);
+                         }
+                         self.mark_dirty();
+                     }
+@@ -1633,6 +1633,7 @@ impl Screen<'_> {
+                         self.cancel_search(clipboard);
+                         self.clear_selection();
+                         let old_index = self.context_manager.current_index();
++                        let old_slot = self.island_strip().2;
+                         self.context_manager.move_current_to_next();
+                         let new_index = self.context_manager.current_index();
+                         self.context_manager.switch_context_visibility(
+@@ -1640,10 +1641,9 @@ impl Screen<'_> {
+                             old_index,
+                             new_index,
+                         );
+-                        let tab_width =
+-                            self.island_tab_layout(self.context_manager.len()).tab_width;
++                        let (_, layout, new_slot) = self.island_strip();
+                         if let Some(ref mut island) = self.renderer.island {
+-                            island.remap_tab_swap(old_index, new_index, tab_width);
++                            island.remap_tab_swap(old_slot, new_slot, layout.tab_width);
+                         }
+                         self.mark_dirty();
+                     }
+@@ -1837,10 +1837,14 @@ impl Screen<'_> {
+     pub fn set_tab_style(&mut self, index: usize, style: crate::panterm_tab::TabStyle) {
+         let target = self.context_manager.set_tab_style(index, style);
+         if target != index {
+-            let width = self.island_tab_layout(self.ctx().len()).tab_width;
++            let (slots, layout, _) = self.island_strip();
++            let flat = slots.len() == self.context_manager.len();
+             if let Some(island) = &mut self.renderer.island {
+                 island.cancel_drag();
+-                island.remap_tab_move(index, target, width);
++                // Slots are tabs only while nothing is folded; a stack skips the slide.
++                if flat {
++                    island.remap_tab_move(index, target, layout.tab_width);
++                }
+             }
+         }
+         self.mark_dirty();
+@@ -2931,6 +2935,17 @@ impl Screen<'_> {
+             .is_some()
+     }
+ 
++    /// The slots the strip shows, their layout, and the current tab's slot.
++    fn island_strip(&self) -> (Vec<StripSlot>, TabStripLayout, usize) {
++        let slots = self.context_manager.strip_slots(island::strip_capacity(
++            self.sugarloaf.window_size().width,
++            self.sugarloaf.scale_factor(),
++        ));
++        let layout = self.island_tab_layout(slots.len());
++        let current = StripSlot::of(&slots, self.context_manager.current_index());
++        (slots, layout, current.unwrap_or(0))
++    }
++
+     #[inline]
+     fn island_tab_layout(&self, num_tabs: usize) -> TabStripLayout {
+         let max_tab_width = self
+@@ -3010,11 +3025,10 @@ impl Screen<'_> {
+             && !self.context_manager.current_grid().style.pinned
+             && self.renderer.navigation.island_visible(num_tabs)
+             && mouse_y <= (ISLAND_HEIGHT * scale_factor) as f64
+-            && island::close_button_hit(
+-                &self.island_tab_layout(num_tabs),
+-                self.context_manager.current_index(),
+-                mouse_x as f32 / scale_factor,
+-            );
++            && {
++                let (_, layout, current) = self.island_strip();
++                island::close_button_hit(&layout, current, mouse_x as f32 / scale_factor)
++            };
+ 
+         self.apply_close_hover(hovering)
+     }
+@@ -3213,7 +3227,7 @@ impl Screen<'_> {
+             return false;
+         }
+ 
+-        let layout = self.island_tab_layout(num_tabs);
++        let (slots, layout, current_slot) = self.island_strip();
+         let x_in_tabs = mouse_x_unscaled - layout.left_margin;
+         let mouse_y_unscaled = mouse_y as f32 / scale_factor;
+ 
+@@ -3233,11 +3247,7 @@ impl Screen<'_> {
+ 
+         if !is_right_click
+             && self.is_close_press_tail(mouse_x_unscaled)
+-            && !island::close_button_hit(
+-                &layout,
+-                self.context_manager.current_index(),
+-                mouse_x_unscaled,
+-            )
++            && !island::close_button_hit(&layout, current_slot, mouse_x_unscaled)
+         {
+             return true;
+         }
+@@ -3255,8 +3265,20 @@ impl Screen<'_> {
+         }
+ 
+         // `.min` guards the float edge where x_in_tabs / tab_width
+-        // lands exactly on num_tabs despite x_in_tabs < tabs_width.
+-        let clicked_tab = ((x_in_tabs / layout.tab_width) as usize).min(num_tabs - 1);
++        // lands exactly on the slot count despite x_in_tabs < tabs_width.
++        let clicked_slot = ((x_in_tabs / layout.tab_width) as usize).min(slots.len() - 1);
++        let clicked_tab = match slots[clicked_slot] {
++            StripSlot::Tab(tab) => tab,
++            // A stack opens on the member that most needs the person. It
++            // has no picker and is not dragged.
++            StripSlot::Stack { first, len } => {
++                if !is_right_click {
++                    let tab = self.context_manager.stack_target(first, len);
++                    self.focus_strip_tab(tab, clipboard);
++                }
++                return true;
++            }
++        };
+ 
+         #[cfg(target_os = "macos")]
+         if !is_right_click && self.modifiers.state().super_key() {
+@@ -3288,7 +3310,7 @@ impl Screen<'_> {
+ 
+         if clicked_tab == self.context_manager.current_index()
+             && !self.context_manager.current_grid().style.pinned
+-            && island::close_button_hit(&layout, clicked_tab, mouse_x_unscaled)
++            && island::close_button_hit(&layout, clicked_slot, mouse_x_unscaled)
+         {
+             self.stop_hint_mode_if_active();
+             self.last_close_press = Some((std::time::Instant::now(), mouse_x_unscaled));
+@@ -3311,12 +3333,14 @@ impl Screen<'_> {
+         let can_reorder = true;
+         if num_tabs > 1 && can_reorder {
+             if let Some(ref mut island) = self.renderer.island {
+-                let tab_left = layout.left_margin + clicked_tab as f32 * layout.tab_width;
+-                island.start_drag(
+-                    clicked_tab,
+-                    mouse_x_unscaled - tab_left,
+-                    mouse_x_unscaled,
+-                );
++                // Selecting the tab can fold or unfold a group: read its slot again.
++                let slots = self.context_manager.strip_slots(island::strip_capacity(
++                    window_width,
++                    scale_factor,
++                ));
++                let slot = StripSlot::of(&slots, clicked_tab).unwrap_or(clicked_slot);
++                let tab_left = layout.left_margin + slot as f32 * layout.tab_width;
++                island.start_drag(slot, mouse_x_unscaled - tab_left, mouse_x_unscaled);
+             }
+         }
+ 
+@@ -3334,7 +3358,7 @@ impl Screen<'_> {
+             return;
+         }
+ 
+-        let layout = self.island_tab_layout(num_tabs);
++        let (slots, layout, old_slot) = self.island_strip();
+ 
+         let (drag_idx, center) = match self.renderer.island.as_mut() {
+             Some(island) => {
+@@ -3351,7 +3375,7 @@ impl Screen<'_> {
+         };
+ 
+         let old_index = self.context_manager.current_index();
+-        if drag_idx != old_index {
++        if drag_idx != old_slot {
+             if let Some(ref mut island) = self.renderer.island {
+                 island.cancel_drag();
+             }
+@@ -3359,9 +3383,15 @@ impl Screen<'_> {
+             return;
+         }
+ 
+-        let target = (((center - layout.left_margin) / layout.tab_width) as usize)
+-            .min(num_tabs - 1);
+-        if target != old_index {
++        let target_slot = (((center - layout.left_margin) / layout.tab_width) as usize)
++            .min(slots.len() - 1);
++        if target_slot != old_slot {
++            // Past a stack means past every tab folded into it.
++            let target = match slots[target_slot] {
++                StripSlot::Tab(tab) => tab,
++                StripSlot::Stack { first, .. } if target_slot < old_slot => first,
++                StripSlot::Stack { first, len } => first + len - 1,
++            };
+             self.context_manager.move_current_tab_to(target);
+             let new_index = self.context_manager.current_index();
+             if new_index == old_index {
+@@ -3373,16 +3403,16 @@ impl Screen<'_> {
+                 old_index,
+                 new_index,
+             );
++            let new_slot = self.island_strip().2;
+             if let Some(ref mut island) = self.renderer.island {
+-                island.remap_tab_move(old_index, new_index, layout.tab_width);
++                island.remap_tab_move(old_slot, new_slot, layout.tab_width);
+             }
+         }
+         self.mark_dirty();
+     }
+ 
+     pub fn handle_tab_drag_release(&mut self) -> bool {
+-        let num_tabs = self.context_manager.len();
+-        let layout = self.island_tab_layout(num_tabs);
++        let layout = self.island_strip().1;
+ 
+         if let Some(ref mut island) = self.renderer.island {
+             let started = island.drag_index().is_some();
+@@ -4259,6 +4289,14 @@ impl Screen<'_> {
+         if self.renderer.is_window_focused {
+             self.context_manager.clear_current_bell();
+         }
++        if self
++            .context_manager
++            .settle_strip(self.renderer.is_window_focused)
++        {
++            if let Some(island) = &mut self.renderer.island {
++                island.cancel_drag();
++            }
++        }
+ 
+         let is_search_active = self.search_active();
+         if is_search_active {
