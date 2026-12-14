@@ -113,6 +113,8 @@ interface DispatchBoardOverlayKeyDeps {
 	confirmCancelSelectedDispatch?: () => boolean;
 	/** Any key other than `x` keeps the run. */
 	disarmCancelSelectedDispatch?: () => void;
+	/** `h`, and `o` and `x` on a hidden tab's row (#63): true when the window's tabs took the key. */
+	dispatchWindowTabKey?: (data: string) => boolean;
 	/** Open or close the selected run's worker-progress detail. */
 	toggleSelectedDispatchDetail: () => void;
 	/** Whether the selected run's detail is open, so Esc folds it before it closes the board. */
@@ -304,6 +306,7 @@ function routeDispatchBoardOverlayKey(data: string, deps: DispatchBoardOverlayKe
 	}
 	if (isKeyRelease(data)) return false;
 	if (!matchesKey(data, "x")) deps.disarmCancelSelectedDispatch?.();
+	if (deps.dispatchWindowTabKey?.(data) === true) return true;
 	const takeover = deps.isDispatchTakeoverOpen?.() === true;
 	const detail = deps.isSelectedDispatchDetailOpen?.() === true;
 	const verb = isEscapeKey(data) ? "out" : pageVerb(data);

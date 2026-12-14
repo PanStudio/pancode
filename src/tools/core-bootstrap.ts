@@ -146,6 +146,8 @@ export interface CoreToolBootstrapDeps {
 	workerRecall?: WorkerRecall;
 	/** A worker's run-scoped workspace probe for context(scope=workspace); absent in session registries. */
 	workerWorkspace?: () => WorkspaceSnapshot;
+	/** A worker's read of what runs in the PanCode window, for the same scope (#65). */
+	workerWindow?: () => Promise<Array<Record<string, unknown>> | null>;
 	session?: SessionContract;
 	/** Full ledger of the current session; context(scope=recall) folds it. Absent in worker registries. */
 	readSessionEntries?: () => ReadonlyArray<SessionEntry>;
@@ -382,6 +384,7 @@ export function registerCoreTools(registry: ToolRegistry, deps: CoreToolBootstra
 		...(deps.getRouteBreakers ? { getRouteBreakers: deps.getRouteBreakers } : {}),
 		...(deps.workerRecall ? { workerRecall: deps.workerRecall } : {}),
 		...(deps.workerWorkspace ? { workerWorkspace: deps.workerWorkspace } : {}),
+		...(deps.workerWindow ? { workerWindow: deps.workerWindow } : {}),
 		getCwd,
 		...(deps.getSkillLoaderOptions ? { getSkillLoaderOptions: deps.getSkillLoaderOptions } : {}),
 		...(deps.skillMarketplace !== undefined ? { skillMarketplace: deps.skillMarketplace } : {}),

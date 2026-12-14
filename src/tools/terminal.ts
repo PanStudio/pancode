@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import type { SurfaceState } from "../core/views/surface-state.js";
 import { type LedgerSnapshot, readLedgerSnapshot } from "../domains/dispatch/state.js";
+import type { PantermPaneRect } from "../lib/panterm/control-types.js";
 import type { TerminalFailure } from "../session-control/terminal-host.js";
 import type { BuiltinToolSurface } from "./builtin-tool-catalog.js";
 import { TERMINAL_OWNED_CAP, type TerminalEntry, type TerminalSnapshot } from "./terminal-registry.js";
@@ -13,7 +14,14 @@ import {
 	terminalToolSurface,
 } from "./terminal-surface.js";
 import type { ToolResult } from "./tool-spec.js";
-import { liveWindowFacts, type VisibleSurface, visibleSurface, type WindowMapFacts, windowMap } from "./window-map.js";
+import {
+	liveWindowFacts,
+	paneSides,
+	type VisibleSurface,
+	visibleSurface,
+	type WindowMapFacts,
+	windowMap,
+} from "./window-map.js";
 
 /**
  * The `terminal` tool's body. Admission (`terminal-surface.ts`) resolved every name to a surface and the operator
@@ -53,21 +61,33 @@ function entryLine(entry: TerminalEntry, seen: VisibleSurface): string {
 		...(seen.state !== null ? [seen.state === "waiting" ? "waiting for input" : seen.state] : []),
 		...(entry.exited !== undefined ? [`exited ${entry.exited.code}`] : []),
 		...(entry.focused ? ["focused"] : []),
-		...(seen.sameTab && !entry.self ? ["in your tab"] : []),
+		...(seen.hidden ? ["hidden"] : []),
+		...(seen.side !== null
+			? [seen.side === "left" || seen.side === "right" ? `${seen.side} of your pane` : `${seen.side} your pane`]
+			: seen.sameTab && !entry.self
+				? ["in your tab"]
+				: []),
 	];
 	const cwd = seen.folder.length > 0 ? ` in ${seen.folder}` : "";
 	return `${describeTerminalEntry(entry)} (${facts.join(", ")})${cwd}`;
 }
 
-/** The whole window as any agent may see it (#65): the window map through its one rule, by the names this session uses. */
+/**
+ * The whole window as any agent may see it (#65): the window map through its one rule, by the names this session uses.
+ * `layout` places the panes of the caller's tab left of, right of, above or below its own; a window that answers no
+ * layout leaves them as in its tab.
+ */
 function listOutput(
 	snapshot: TerminalSnapshot,
 	sessionId: string | null,
 	runState: WindowMapFacts["runState"],
+	layout: ReadonlyArray<PantermPaneRect>,
 ): ToolResult {
 	const lines: string[] = [];
 	const rows: Array<Record<string, unknown>> = [];
-	const asking = { sessionId, tabId: snapshot.entries.find((entry) => entry.self)?.tabId ?? null };
+	const self = snapshot.entries.find((entry) => entry.self);
+	const tabPanes = new Set(snapshot.entries.filter((entry) => entry.tabId === self?.tabId).map((entry) => entry.id));
+	const asking = { sessionId, tabId: self?.tabId ?? null, sides: paneSides(self?.id ?? null, tabPanes, layout) };
 	for (const surface of windowMap(snapshot, sessionId, liveWindowFacts(runState))) {
 		const { entry } = surface;
 		const seen = visibleSurface(surface, asking);
@@ -81,6 +101,8 @@ function listOutput(
 			self: entry.self,
 			...(entry.tabName !== null ? { tab: entry.tabName } : {}),
 			...(seen.sameTab ? { sameTab: true } : {}),
+			...(seen.side !== null ? { side: seen.side } : {}),
+			...(seen.hidden ? { hidden: true } : {}),
 			...(seen.runs !== null ? { runs: seen.runs } : {}),
 			...(seen.state !== null ? { state: seen.state } : {}),
 			...(seen.openedBy !== null ? { openedBy: seen.openedBy } : {}),
@@ -113,7 +135,9 @@ export function createTerminalTool(deps: TerminalToolDeps): BuiltinToolSurface {
 			if (admission.kind === "refused") return { kind: "error", message: `terminal: ${admission.message}` };
 			if (admission.kind === "list") {
 				const listed = await host.snapshot();
-				return listed.ok ? listOutput(listed.snapshot, deps.sessionId(), runState) : failed(listed, "list");
+				if (!listed.ok) return failed(listed, "list");
+				const layout = await host.layout();
+				return listOutput(listed.snapshot, deps.sessionId(), runState, layout.ok ? layout.panes : []);
 			}
 			if (admission.kind === "close-all") {
 				const result = await host.closeOwned();
@@ -139,7 +163,9 @@ export function createTerminalTool(deps: TerminalToolDeps): BuiltinToolSurface {
 				}
 				const placement =
 					plan.where === "tab"
-						? "as a new tab"
+						? plan.hidden === true
+							? "as a hidden tab"
+							: "as a new tab"
 						: `as a split ${plan.where === "right" ? "right of" : "below"} ${admission.near?.name ?? "self"}`;
 				const whereHost = plan.destination !== undefined ? ` on ${plan.destination}` : "";
 				const location = plan.cwd.length > 0 ? ` in ${plan.cwd}` : "";
@@ -164,28 +190,23 @@ export function createTerminalTool(deps: TerminalToolDeps): BuiltinToolSurface {
 			}
 			const { action, entry } = admission;
 			const result =
-				action === "close"
-					? await host.close(entry)
-					: action === "focus"
-						? await host.focus(entry)
-						: action === "title"
-							? await host.title(entry, admission.text ?? "")
-							: action === "resize"
-								? await host.resize(entry, admission.ratio ?? 0.5)
-								: await host.send(entry, admission.text ?? "");
+				action === "title"
+					? await host.title(entry, admission.text ?? "")
+					: action === "resize"
+						? await host.resize(entry, admission.ratio ?? 0.5)
+						: action === "send"
+							? await host.send(entry, admission.text ?? "")
+							: await host[action](entry);
 			if (!result.ok) return failed(result, `${action} ${entry.name}`);
-			const done =
-				action === "close"
-					? `${entry.remoteLane === true ? "detached" : "closed"} ${entry.name}`
-					: action === "focus"
-						? `focused ${entry.name}`
-						: action === "title"
-							? (admission.text ?? "").length === 0
-								? `restored ${entry.name}'s automatic title`
-								: `retitled ${entry.name}`
-							: action === "resize"
-								? `resized ${entry.name} to ${admission.ratio}`
-								: `typed into ${entry.name}`;
+			const done = {
+				close: `${entry.remoteLane === true ? "detached" : "closed"} ${entry.name}`,
+				focus: `focused ${entry.name}`,
+				hide: `hid ${entry.name}; it keeps running and show brings it back`,
+				show: `put ${entry.name} back in the tab strip`,
+				title: (admission.text ?? "").length === 0 ? `restored ${entry.name}'s automatic title` : `retitled ${entry.name}`,
+				resize: `resized ${entry.name} to ${admission.ratio}`,
+				send: `typed into ${entry.name}`,
+			}[action];
 			return { kind: "ok", output: `terminal: ${done}.`, details: { action, name: entry.name } };
 		},
 	};

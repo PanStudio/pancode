@@ -2,7 +2,8 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 /**
  * The window map as this session's own views read it (#65): the side rail and the Agents hub ask it which agent has a
- * tab, and it marks the tabs of commands this session opened, which have no process of their own to report a state.
+ * tab and which tabs are hidden (#63), and it marks the tabs of commands this session opened, which have no process of
+ * their own to report a state.
  *
  * Nothing is asked of the window until a view first reads the map. From then the terminal host's event stream keeps
  * it current, and the heartbeats are re-read at most once a second.
@@ -24,6 +25,8 @@ interface WindowMapViewDeps {
 export interface WindowMapView {
 	/** Whether a `session:<id>` or `worker:<run>` address has a surface in the window; null until that is known. */
 	hasSurface(address: string): boolean | null;
+	/** The tabs with no place in the strip (#63), in the window's order; empty until the window was listed. */
+	hiddenTabs(): ReadonlyArray<WindowSurface>;
 	dispose(): void;
 }
 
@@ -81,6 +84,7 @@ export function createWindowMapView(host: TerminalHost, deps: WindowMapViewDeps)
 					(kind === "worker" && content.kind === "run" && content.runId === id),
 			);
 		},
+		hiddenTabs: () => (read() ?? []).filter(({ entry }) => entry.kind === "tab" && entry.hidden === true),
 		dispose: stop,
 	};
 }

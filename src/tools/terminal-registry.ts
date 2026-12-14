@@ -6,7 +6,7 @@
  *
  * Ownership lives in PanTerm itself. A surface a session opens carries the tag `<sessionId>/<kind>/<name>` (session
  * ids carry no `/`), so any client sees who opened what, a restarted or resumed session rebuilds its names from
- * `list`, and a surface the operator closed drops out on the next `list` or `closed` event. A tag is only as
+ * `list-all`, and a surface the operator closed drops out on the next listing or `closed` event. A tag is only as
  * trustworthy as the processes that can reach the control channel: the main sandbox blocks the socket, but an
  * unsandboxed command the operator approved runs as the operator and could tag a surface. So the launch kind read
  * back from a tag never relaxes policy on its own; `openedHere` marks what this process opened itself.
@@ -88,6 +88,8 @@ export interface TerminalEntry {
 	readonly title: string;
 	readonly cwd: string;
 	readonly focused: boolean;
+	/** A tab with no place in the strip, or a pane of one (#63): it runs, and nothing of it is on screen. */
+	readonly hidden?: true;
 	readonly exited?: { readonly code: number };
 	/** The run a worker view shows, known for a view this process opened. */
 	readonly run?: string;
@@ -109,6 +111,8 @@ export interface TerminalSnapshot {
 export class TerminalRegistry {
 	private readonly surfaces = new Map<string, PantermSurface>();
 	private readonly foreignNames = new Map<string, string>();
+	/** The tabs with no place in the strip, from `list-all` and the `hidden` and `shown` events (#63). */
+	private readonly hiddenTabs = new Set<string>();
 	/** Exact surface ids this process opened, mapped to the kind it launched them as and the folder it launched them in. */
 	private readonly opened = new Map<
 		string,
@@ -119,7 +123,11 @@ export class TerminalRegistry {
 	/** Replace the cached surfaces with a full `list` answer. */
 	reconcile(listed: ReadonlyArray<PantermSurface>): void {
 		this.surfaces.clear();
-		for (const surface of listed) this.surfaces.set(surface.id, surface);
+		this.hiddenTabs.clear();
+		for (const surface of listed) {
+			this.surfaces.set(surface.id, surface);
+			if (surface.kind === "tab" && surface.hidden === true) this.hiddenTabs.add(surface.id);
+		}
 		for (const id of this.opened.keys()) if (!this.surfaces.has(id)) this.opened.delete(id);
 		for (const id of this.foreignNames.keys()) if (!this.surfaces.has(id)) this.foreignNames.delete(id);
 	}
@@ -134,6 +142,7 @@ export class TerminalRegistry {
 		this.surfaces.delete(id);
 		this.opened.delete(id);
 		this.foreignNames.delete(id);
+		this.hiddenTabs.delete(id);
 		if (surface?.kind !== "tab") return;
 		for (const [paneId, pane] of this.surfaces) {
 			if (pane.tabId === id) this.forget(paneId);
@@ -144,6 +153,11 @@ export class TerminalRegistry {
 	apply(event: PantermEvent): void {
 		if (event.type === "closed") {
 			this.forget(event.id);
+			return;
+		}
+		if (event.type === "hidden" || event.type === "shown") {
+			if (event.type === "hidden") this.hiddenTabs.add(event.id);
+			else this.hiddenTabs.delete(event.id);
 			return;
 		}
 		const surface = event.type === "opened" ? event.surface : this.surfaces.get(event.id);
@@ -217,6 +231,7 @@ export class TerminalRegistry {
 				// Windows PanTerm starts a WSL PanCode through `wsl.exe --cd`, so it reports no folder; this process knows it.
 				cwd: fields.pane?.cwd || surface.cwd || this.opened.get(fields.pane?.id ?? surface.id)?.cwd || "",
 				focused: (this.surfaces.get(surface.tabId)?.focused ?? false) && (fields.pane ?? surface).focused,
+				...(this.hiddenTabs.has(surface.tabId) ? { hidden: true as const } : {}),
 				...(exited !== undefined ? { exited } : {}),
 				...(run !== undefined ? { run } : {}),
 			};

@@ -17,7 +17,9 @@ import { hostname } from "node:os";
 import { type SurfaceState, sessionSurfaceState } from "../core/views/surface-state.js";
 import { sanitizeCallTargetText } from "../lib/call-target/call-target.js";
 import { listLiveSessions } from "../lib/heartbeat/heartbeat.js";
-import type { TerminalEntry, TerminalSnapshot } from "./terminal-registry.js";
+import { isPantermControlAvailable, listPantermWindow } from "../lib/panterm/control.js";
+import type { PantermPaneRect } from "../lib/panterm/control-types.js";
+import { type TerminalEntry, TerminalRegistry, type TerminalSnapshot } from "./terminal-registry.js";
 
 /** What runs in a surface, as far as the window's tags, the heartbeats and this process's own opens can tell. */
 export type SurfaceContent =
@@ -80,6 +82,49 @@ export function liveWindowFacts(runState: WindowMapFacts["runState"]): WindowMap
 	return { sessionInPane: (paneId) => byPane.get(paneId) ?? null, runState };
 }
 
+export type PaneSide = "left" | "right" | "above" | "below";
+
+/** Dividers and rounding keep two neighbours' edges a few of the window's units apart. */
+const EDGE_SLACK = 6;
+
+/**
+ * Which side of the pane `self` its neighbours sit on, from the window's `layout`: per side, the nearest panes of
+ * `tabPanes` (the panes of the same tab, whose rectangles share one origin) that run alongside it.
+ */
+export function paneSides(
+	self: string | null,
+	tabPanes: ReadonlySet<string>,
+	layout: ReadonlyArray<PantermPaneRect>,
+): Map<string, PaneSide> {
+	const sides = new Map<string, PaneSide>();
+	const me = layout.find((rect) => rect.paneId === self);
+	if (me === undefined) return sides;
+	const near: Record<PaneSide, Array<{ id: string; gap: number }>> = { left: [], right: [], above: [], below: [] };
+	for (const rect of layout) {
+		if (rect === me || !tabPanes.has(rect.paneId)) continue;
+		const alongside = (from: number, size: number, otherFrom: number, otherSize: number): boolean =>
+			Math.min(from + size, otherFrom + otherSize) > Math.max(from, otherFrom);
+		const gaps: Record<PaneSide, number> = {
+			left: me.x - (rect.x + rect.width),
+			right: rect.x - (me.x + me.width),
+			above: me.y - (rect.y + rect.height),
+			below: rect.y - (me.y + me.height),
+		};
+		for (const side of ["left", "right", "above", "below"] as const) {
+			const sideways = side === "left" || side === "right";
+			const shares = sideways
+				? alongside(me.y, me.height, rect.y, rect.height)
+				: alongside(me.x, me.width, rect.x, rect.width);
+			if (shares && gaps[side] >= -EDGE_SLACK) near[side].push({ id: rect.paneId, gap: gaps[side] });
+		}
+	}
+	for (const side of ["left", "right", "above", "below"] as const) {
+		const nearest = Math.min(...near[side].map((pane) => pane.gap));
+		for (const pane of near[side]) if (pane.gap <= nearest + EDGE_SLACK) sides.set(pane.id, side);
+	}
+	return sides;
+}
+
 /** What an agent is told about one surface: where it is, what runs in it, who opened it and how it stands. */
 export interface VisibleSurface {
 	readonly name: string;
@@ -88,7 +133,11 @@ export interface VisibleSurface {
 	readonly tab: string | null;
 	/** In the same tab as the asking session: what runs next to it. */
 	readonly sameTab: boolean;
+	/** The side of the asking session's pane this pane sits on, when it is a direct neighbour there. */
+	readonly side: PaneSide | null;
 	readonly focused: boolean;
+	/** A tab with no place in the strip, or a pane of one (#63). */
+	readonly hidden: boolean;
 	readonly title: string;
 	readonly folder: string;
 	/** A session id, `you` for the asking session, or null when the person opened it. */
@@ -103,7 +152,11 @@ const TITLE_MAX = 60;
 /** One surface as any agent may see it: the rule above, applied. */
 export function visibleSurface(
 	surface: WindowSurface,
-	asking: { readonly sessionId: string | null; readonly tabId: string | null },
+	asking: {
+		readonly sessionId: string | null;
+		readonly tabId: string | null;
+		readonly sides?: ReadonlyMap<string, PaneSide>;
+	},
 ): VisibleSurface {
 	const { entry, content } = surface;
 	const runs =
@@ -119,11 +172,41 @@ export function visibleSurface(
 		kind: entry.kind,
 		tab: entry.tabName,
 		sameTab: asking.tabId !== null && entry.tabId === asking.tabId,
+		side: (entry.kind === "pane" ? asking.sides?.get(entry.id) : undefined) ?? null,
 		focused: entry.focused,
+		hidden: entry.hidden === true,
 		title: sanitizeCallTargetText(entry.title).replace(/\s+/gu, " ").trim().slice(0, TITLE_MAX),
 		folder: sanitizeCallTargetText(entry.cwd),
 		openedBy: surface.openedBy !== null && surface.openedBy === asking.sessionId ? "you" : surface.openedBy,
 		runs,
 		state: surface.state,
 	};
+}
+
+/**
+ * The whole window as a dispatched worker may see it (#65), from the worker's own `list-all`: each tab, then its
+ * panes, through the rule above. Read-only by construction: a worker opened nothing, so it gets no names to act on
+ * and no surface reads as its own. Null where the worker reaches no window, because its dispatcher draws into none or
+ * the worker's own sandbox hides the channel.
+ */
+export async function workerWindowView(): Promise<Array<Record<string, unknown>> | null> {
+	if (!isPantermControlAvailable()) return null;
+	const listed = await listPantermWindow();
+	if (!listed.ok) return null;
+	const registry = new TerminalRegistry();
+	registry.reconcile(listed.surfaces);
+	const facts = liveWindowFacts(() => null);
+	return windowMap(registry.snapshot(null, null), null, facts).map((surface) => {
+		const seen = visibleSurface(surface, { sessionId: null, tabId: null });
+		return {
+			kind: seen.kind,
+			title: seen.title,
+			...(seen.folder.length > 0 ? { folder: seen.folder } : {}),
+			...(seen.openedBy !== null ? { openedBy: seen.openedBy } : {}),
+			...(seen.runs !== null ? { runs: seen.runs } : {}),
+			...(seen.state !== null ? { state: seen.state } : {}),
+			...(seen.focused ? { focused: true } : {}),
+			...(seen.hidden ? { hidden: true } : {}),
+		};
+	});
 }
