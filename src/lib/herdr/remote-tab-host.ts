@@ -1642,6 +1642,36 @@ export function findManagedRemoteTabForOwner(owner: VerifiedSessionOwner): strin
 }
 
 /**
+ * Lazy once-per-command lookup of live managed remote-tab refs by verified owner identity,
+ * avoiding an O(sessions * remote-tabs) metadata rescan in `pancode session list`.
+ */
+export function createManagedRemoteTabOwnerLookup(): (owner: VerifiedSessionOwner) => string | null {
+	let byOwner: Map<string, string> | null = null;
+	const keyOf = (host: string, pid: number, birth: string | null): string =>
+		BIRTH_TOKEN_SOURCE_AVAILABLE ? `${host}\0${pid}\0${birth ?? ""}` : `${host}\0${pid}`;
+	const load = (): Map<string, string> => {
+		if (byOwner !== null) return byOwner;
+		byOwner = new Map();
+		const localHost = ownerIdentity().host;
+		for (const ref of listRemoteTabRefs()) {
+			const metaState = readMetadataState(ref);
+			if (metaState.kind !== "valid") continue;
+			const meta = metaState.meta;
+			if (meta.state !== "live" || meta.ownerPid <= 0) continue;
+			if (BIRTH_TOKEN_SOURCE_AVAILABLE && meta.ownerBirthToken === null) continue;
+			const key = keyOf(meta.ownerHost ?? localHost, meta.ownerPid, meta.ownerBirthToken);
+			if (!byOwner.has(key)) byOwner.set(key, meta.ref);
+		}
+		return byOwner;
+	};
+	return (owner) => {
+		if (owner.pid <= 0) return null;
+		if (BIRTH_TOKEN_SOURCE_AVAILABLE && owner.birth === null) return null;
+		return load().get(keyOf(owner.host, owner.pid, owner.birth)) ?? null;
+	};
+}
+
+/**
  * Tear down only the private `pc-<ref>` herdr host owned by a verified owner
  * after that owner was terminated or exited. Delegates to the live-owner end
  * path if the owner is still alive, and refuses on any identity mismatch or
