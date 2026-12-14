@@ -3,7 +3,6 @@
 
 import { existsSync } from "node:fs";
 import { isAbsolute } from "node:path";
-import { ownerInSameEnvironment, ownerState } from "../../core/process-identity.js";
 import { effectiveSettings } from "../../core/settings-layers.js";
 import { pancodeStateDir } from "../../core/xdg.js";
 import { telemetryBundlePath, telemetryJournalPath, telemetryRunDirectory } from "../telemetry/index.js";
@@ -57,20 +56,10 @@ export function createStartupRecovery(deps: StartupRecoveryDeps) {
 					),
 				);
 			}
-			// Only rows whose recorded owner is proven gone in this environment enter the broad seated scan;
-			// live processes whose heartbeat went stale (laptop sleep, SIGSTOP) and legacy ownerless rows are not touched here.
-			const goneOwners = new Map<string, boolean>();
-			const isOwnerGoneHere = (owner: NonNullable<ReturnType<RunRegistry["list"]>[number]["owner"]>): boolean => {
-				const key = `${owner.host}\0${owner.env ?? ""}\0${owner.pid}\0${owner.birthToken ?? ""}\0${owner.pidNs ?? ""}\0${owner.bootId ?? ""}`;
-				let gone = goneOwners.get(key);
-				if (gone === undefined) {
-					gone = ownerInSameEnvironment(owner) && ownerState(owner) === "gone";
-					goneOwners.set(key, gone);
-				}
-				return gone;
-			};
+			// Pass seated rows with a recorded owner; `endRecoveredAttempts` enforces the single
+			// `ownerState === "gone"` check (returning "unknown" for other environments) and spares live/stale-heartbeat owners.
 			const seated = runLedger
-				.list({ where: (row) => row.ledgerLocator !== null && row.owner !== undefined && isOwnerGoneHere(row.owner) })
+				.list({ where: (row) => row.ledgerLocator !== null && row.owner !== undefined })
 				.map(({ id }) => id);
 			const recovery = recoverAbandonedRuns(runLedger, {
 				journalUnsealed: (runId) => {
