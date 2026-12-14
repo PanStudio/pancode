@@ -6,6 +6,7 @@ import { chmodSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:f
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, it, type TestContext } from "node:test";
+import type { CompletionDeclaration } from "../../src/core/completion.js";
 import { ToolNames } from "../../src/core/tool-names.js";
 import { grade } from "../../src/domains/dispatch/grading.js";
 import {
@@ -119,7 +120,8 @@ function workspace(t: TestContext, prefix: string) {
 
 describe("finish contract: the limitation receipt replaces the prose regex", () => {
 	it("keeps only typed no-runner and out-of-scope notes on a declared done, unchanged answer", () => {
-		const outcome = (reasons: string[], done = true) =>
+		const done: CompletionDeclaration = { state: "done", limitations: [], unverified: [] };
+		const outcome = (reasons: string[], completion: CompletionDeclaration | null = done) =>
 			grade(
 				{ role: "builder", obligation: "change-or-declared", contractKind: "mutation", toolLaneObserved: true },
 				{
@@ -135,14 +137,19 @@ describe("finish contract: the limitation receipt replaces the prose regex", () 
 						recordedLimitations: ["no-runner", "out-of-scope"],
 						recordedLimitationReasons: reasons,
 						writeRootRequest: null,
-						completion: done ? { state: "done", limitations: [], unverified: [] } : null,
+						completion,
 						ungroundedChecks: [],
 						gateVerdict: null,
 					},
 				},
 			).outcome;
 		strictEqual(outcome(["no-runner", "out-of-scope"]), "succeeded");
-		strictEqual(outcome(["no-runner", "out-of-scope"], false), "failed");
+		strictEqual(outcome(["no-runner", "out-of-scope"], null), "failed");
+		strictEqual(outcome(["no-runner", "out-of-scope"], { ...done, remaining: ["edit"] }), "failed");
+		strictEqual(
+			outcome(["no-runner", "out-of-scope"], { ...done, limitations: [{ what: "edit", why: "blocked_by_policy" }] }),
+			"failed",
+		);
 		strictEqual(outcome(["no-runner"]), "failed");
 		for (const reason of ["blocked", "environment", "write-root", "remove", "other"])
 			strictEqual(outcome(["no-runner", reason]), "failed", reason);

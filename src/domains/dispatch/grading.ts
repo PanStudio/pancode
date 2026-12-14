@@ -276,7 +276,12 @@ function checkChangeOrDeclared(facts: WorkFacts, contract: GradeContract): RuleC
 		unchanged(facts) &&
 		activity?.storeWritten !== true &&
 		facts.recordedLimitations.length > 0 &&
-		!(completion?.state === "done" && recordedLimitationsOnly(facts, "no-runner", "out-of-scope"))
+		!(
+			completion?.state === "done" &&
+			!completion.remaining?.length &&
+			completion.limitations.every(({ why }) => why === "out_of_scope" || why === "tool_unavailable") &&
+			recordedLimitationsOnly(facts, "no-runner", "out-of-scope")
+		)
 	)
 		return {
 			status: "fail",
