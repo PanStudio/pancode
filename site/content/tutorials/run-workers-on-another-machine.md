@@ -6,7 +6,7 @@ Written for PanCode 0.9.9. Hosts use the SSH access you already have. They do no
 
 ::: needs
 - Key-based, noninteractive SSH from this machine to the host, with the host key already in `known_hosts`.
-- Node.js 22.19 or newer and npm on the host's noninteractive SSH `PATH`, or PanCode already installed there at your exact version.
+- Node.js 24.7 or newer and npm on the host's noninteractive SSH `PATH`, or PanCode already installed there at your exact version.
 - The project at the same absolute path on both machines, on shared storage or as matching clean Git checkouts.
 - A model route the worker can reach from the host.
 :::

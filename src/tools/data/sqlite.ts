@@ -23,7 +23,7 @@ import { layeredSandboxMode } from "../../core/settings-layers.js";
 /**
  * Read-only SQLite access for the `data` tool. Every statement runs in a
  * child `node` process, not in-process: node:sqlite is synchronous and has no
- * interrupt or progress handler on Node 22 or 24, so an expensive query run
+ * interrupt or progress handler on Node 24, so an expensive query run
  * here would freeze the TUI with no way to cancel it. The child is killed on
  * timeout or abort, and launching it with --disable-warning keeps the SQLite
  * ExperimentalWarning off every stream PanCode owns.

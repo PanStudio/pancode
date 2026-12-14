@@ -49,7 +49,7 @@ PowerShell shows `PS C:\>` at the prompt. If `curl ... | sh` reports that `sh` i
 
 ### npm
 
-With your own **Node.js 22.19 or newer** on `PATH`:
+With your own **Node.js 24.7 or newer** on `PATH`:
 
 ```sh
 npm install -g @panstudio/pancode
@@ -61,7 +61,7 @@ npm install -g @panstudio/pancode
 bun add -g @panstudio/pancode
 ```
 
-bun installs the package, but `pancode` still runs on Node.js, so it needs **Node.js 22.19 or newer** on `PATH` too.
+bun installs the package, but `pancode` still runs on Node.js, so it needs **Node.js 24.7 or newer** on `PATH` too.
 :::
 
 ## Confirm the installation

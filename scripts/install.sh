@@ -37,7 +37,7 @@ trap '' PIPE
 
 NPM_PACKAGE="@panstudio/pancode"
 # Mirrors package.json engines.node, for the advice printed where no bundle fits.
-NODE_MIN="22.19.0"
+NODE_MIN="24.7.0"
 RELEASE_BASE="https://github.com/PanStudio/pancode/releases/download"
 CHANNEL_BASE="https://pancode.dev/channel"
 LAUNCHER_MARK="# pancode-installer launcher"

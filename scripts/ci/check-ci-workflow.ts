@@ -84,9 +84,9 @@ export function checkCiWorkflow(): void {
 	if (
 		ciJob?.name !== `ci (\${{ matrix.node }})` ||
 		ciJob?.strategy?.["fail-fast"] !== false ||
-		!isDeepStrictEqual(ciJob?.strategy?.matrix?.node, [22, 24])
+		!isDeepStrictEqual(ciJob?.strategy?.matrix?.node, [24])
 	)
-		fail("ci-scripts", "preserve the branch-protection check names ci (22) and ci (24)");
+		fail("ci-scripts", "preserve the ci (24) check name");
 	const ciNeeds = Array.isArray(ciJob?.needs) ? ciJob.needs : ciJob?.needs ? [ciJob.needs] : [];
 	if (!ciNeeds.includes("build-npm") || !ciNeeds.includes("classify") || !ciNeeds.includes("check"))
 		fail("ci-scripts", "ci must consume classify, check and build-npm");

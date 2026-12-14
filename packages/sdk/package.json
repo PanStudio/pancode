@@ -11,6 +11,6 @@
 		"directory": "packages/sdk"
 	},
 	"engines": {
-		"node": ">=22.19.0"
+		"node": ">=24.7.0"
 	}
 }

@@ -21,7 +21,7 @@ A version with no suffix (`0.9.9`) or ending in `-rc.N` (`0.9.9-rc.2`) publishes
 
 ## The pipeline
 
-`.github/workflows/ci.yml` is the only pipeline. It runs on every push to a version branch, on every pull request, and when dispatched. A pull request runs `check`, `build-npm`, `ci (22)` and `ci (24)`. A version-branch push, or a dispatch without `release`, also runs `test`, `panterm (macos)`, `panterm (linux, windows)`, `build` and the `install` jobs:
+`.github/workflows/ci.yml` is the only pipeline. It runs on every push to a version branch, on every pull request, and when dispatched. A pull request runs `check`, `build-npm` and `ci (24)`. A version-branch push, or a dispatch without `release`, also runs `test`, `panterm (macos)`, `panterm (linux, windows)`, `build` and the `install` jobs:
 
 | Job | What it proves |
 | --- | --- |
@@ -31,7 +31,7 @@ A version with no suffix (`0.9.9`) or ending in `-rc.N` (`0.9.9-rc.2`) publishes
 | `panterm (macos)` | `apps/panterm/macos/build.sh --target aarch64-apple-darwin` builds, ad-hoc signs and checks the `darwin-arm64` PanTerm archive and uploads it as `panterm-macos`. The archive and the compiled Rust packages are cached under the tree hash of `apps/panterm`: an unchanged window restores the archive and builds nothing, and a changed window recompiles only what changed. Caches belong to the branch that wrote them, so the first push of a new version branch builds from nothing |
 | `panterm (linux, windows)` | `apps/panterm/build.sh` and `apps/panterm/scripts/pack-archive.py` build, verify and pack `linux-x64` and `win-x64` PanTerm archives and upload them as `panterm-linux-win` |
 | `build` | `scripts/release/build.mjs --from-npm` builds every bundle, ingests the `panterm-macos` and `panterm-linux-win` artifacts via `--panterm-dir`, writes the installers, `SHA256SUMS` and the website from `npm-tarball`, and uploads them as the `release` artifact, kept for 14 days |
-| `ci (22)`, `ci (24)` | The package tier and the packed npm install of `npm-tarball` on Node 22 and Node 24. They run even when `build-npm` fails and fail first in that case, because GitHub counts a skipped required check as passed. These are the branch-protection check names |
+| `ci (24)` | The package tier and the packed npm install of `npm-tarball` on Node 24. It runs even when `build-npm` fails and fails first in that case, because GitHub counts a skipped required check as passed. This is the required CI check name |
 | `install (<target>)` | `scripts/release/smoke.mjs` installs that target's bundle with the release's own installer in a throwaway home, runs the three commands, upgrades to a next version through `pancode upgrade`, rolls back and uninstalls. It runs on Linux x64, Apple Silicon macOS and Windows x64 |
 
 A dispatch with `release` checked builds and tests nothing. It runs two jobs, and publishes the files the push run of the same commit built and tested:
@@ -43,7 +43,7 @@ A dispatch with `release` checked builds and tests nothing. It runs two jobs, an
 
 Provenance for every release asset, including `SHA256SUMS`, names the approved release run that publishes the push run's tested files.
 
-Node 22 runs only the package tier in CI; the core and GUI tiers run on Node 24. Coverage and the browser suites are not CI gates. `pnpm run ci` runs the checks beside the build, every test tier against the built tarball, then the install smoke of this machine's bundle; `pnpm run test:local` runs the core, GUI and package tiers from the checkout. `pnpm run release:build -- --out <dir>` and `pnpm run release:smoke -- <dir>/assets` run the two halves alone.
+All CI tiers run on Node 24. Coverage and the browser suites are not CI gates. `pnpm run ci` runs the checks beside the build, every test tier against the built tarball, then the install smoke of this machine's bundle; `pnpm run test:local` runs the core, GUI and package tiers from the checkout. `pnpm run release:build -- --out <dir>` and `pnpm run release:smoke -- <dir>/assets` run the two halves alone.
 
 ## Cutting a release
 
@@ -129,7 +129,7 @@ Then set the package to require two-factor authentication and disallow tokens. N
 
 **The GitHub App `pancode-agent`** has Contents read and write, Workflows read and write and Metadata read, no webhook, is owned by the PanStudio organization and is installed on this repository only. Its bot is also the identity PanCode's commit attribution names, and `publish` commits to `gh-pages` as that bot. `publish` mints its installation token after approval and uses it for the release, the tag, `main` and `gh-pages`. Workflows permission lets the `main` promotion carry workflow changes, and the App's `gh-pages` push starts the Pages build, which a `GITHUB_TOKEN` push does not.
 
-**Rulesets.** `main` cannot be deleted or force-pushed by anyone. Changes reach `main` by pull request with `ci (22)` and `ci (24)`, and the App bypasses that to promote a release whose run passed them. Only the App creates `v*` tags. Nobody updates or deletes a `v*` tag. A version branch matching either Branch rule above cannot be deleted or force-pushed.
+**Rulesets.** `main` cannot be deleted or force-pushed by anyone. Changes reach `main` by pull request with `ci (24)`, and the App bypasses that to promote a release whose run passed it. Only the App creates `v*` tags. Nobody updates or deletes a `v*` tag. A version branch matching either Branch rule above cannot be deleted or force-pushed.
 
 **Release immutability** (Settings, Releases) seals a published release's tag and assets. `publish` attaches every asset to a draft and then publishes it, which is the order immutability needs.
 

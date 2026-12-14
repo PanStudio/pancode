@@ -357,7 +357,7 @@ export default defineConfig({
 		buildIdPlugin,
 	],
 	format: ["esm"],
-	target: "node22",
+	target: "node24",
 	platform: "node",
 	// Code splitting is what makes cli/index.ts's dynamic `await import("./x.js")`
 	// per-subcommand loading pay off: each command module (and its transitive
@@ -402,7 +402,7 @@ export default defineConfig({
 	minifySyntax: true,
 	minifyIdentifiers: false,
 	keepNames: true,
-	// Node 22.19 ships `node:sqlite`; retaining the protocol prevents tsup from
+	// Node 24 ships `node:sqlite`; retaining the protocol prevents tsup from
 	// turning that newer builtin into a lookup for the nonexistent `sqlite` package.
 	removeNodeProtocol: false,
 	outDir: "dist",

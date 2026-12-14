@@ -116,7 +116,7 @@ async function buildOne(root: string, directory: string): Promise<PluginServerBu
 		minify: true,
 		platform: "node",
 		format: "esm",
-		target: "node22",
+		target: "node24",
 		tsconfig: path.join(root, "tsconfig.json"),
 		banner: { js: BANNER },
 		legalComments: "none",

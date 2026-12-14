@@ -200,16 +200,11 @@ function fillOf(value: unknown, dtype: Dtype): Scalar {
 	return null;
 }
 
-function zstdDecoder(): ((bytes: Buffer) => Buffer) | null {
-	const decompress = (zlib as unknown as { zstdDecompressSync?: (bytes: Buffer) => Buffer }).zstdDecompressSync;
-	return typeof decompress === "function" ? (bytes) => decompress(bytes) : null;
-}
-
 /** The decode step for one compressor name, or a reason it cannot run here. */
 function compressorStep(id: string): ((bytes: Buffer) => Buffer) | string {
 	if (id === "zlib") return (bytes) => zlib.inflateSync(bytes);
 	if (id === "gzip") return (bytes) => zlib.gunzipSync(bytes);
-	if (id === "zstd") return zstdDecoder() ?? "zstd needs Node 22.15 or later";
+	if (id === "zstd") return (bytes) => zlib.zstdDecompressSync(bytes);
 	return `the ${id} codec is not built into Node`;
 }
 

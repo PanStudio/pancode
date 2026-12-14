@@ -358,7 +358,7 @@ The [machine switcher](gui.md#switching-machines) uses the SSH host list of the 
 
 ### Exact client installation
 
-The host needs Node.js >=22.19 and npm on its noninteractive SSH PATH. PanCode can
+The host needs Node.js >=24.7 and npm on its noninteractive SSH PATH. PanCode can
 install the exact package this client runs at user level:
 
 ```sh

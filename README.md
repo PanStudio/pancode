@@ -62,7 +62,7 @@ installer's `PATH` instruction, then run
 <details>
 <summary><strong>npm, building from source, HPC login nodes</strong></summary>
 
-With Node.js 22.19 or newer already installed:
+With Node.js 24.7 or newer already installed:
 
 ```bash
 npm install -g @panstudio/pancode

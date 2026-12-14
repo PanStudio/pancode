@@ -215,7 +215,7 @@ export function parseJsonRpcLine(line: Buffer): JsonRpcMessage | McpError {
 	}
 	let parsed: unknown;
 	try {
-		// Node >=22.19 supports source-aware revivers and rawJSON. Keep numeric
+		// Node >=24.7 supports source-aware revivers and rawJSON. Keep numeric
 		// source tokens without changing protocol IDs, schemas, or other fields.
 		const sources = new WeakMap<object, Map<string, string>>();
 		parsed = JSON.parse(text, function (this: object, key: string, value: unknown, context?: { source: string }) {

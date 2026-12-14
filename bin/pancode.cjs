@@ -14,7 +14,7 @@
  */
 "use strict";
 
-var MIN_NODE = [22, 19, 0];
+var MIN_NODE = [24, 7, 0];
 var INSTALLER = "curl -fsSL https://pancode.dev/install.sh | sh";
 var REEXEC_MARK = "PANCODE_NODE_GUARD";
 
@@ -28,7 +28,7 @@ function parseVersion(text) {
 	return out;
 }
 
-/** True when `version` (such as "22.19.0" or "v24.1.0") is at least `min`. */
+/** True when `version` (such as "24.7.0" or "v24.9.0") is at least `min`. */
 function isSupportedNode(version, min) {
 	var have = parseVersion(version);
 	var want = min || MIN_NODE;
@@ -55,18 +55,19 @@ function tooOldAdvice(version) {
 		"pancode requires Node.js >=" + MIN_NODE.join(".") + "; this is " + version + " (" + process.execPath + ").",
 		"Install PanCode with its own Node, no root needed:",
 		"  " + INSTALLER,
-		"Or point PanCode at a newer Node you already have:",
-		"  export PANCODE_NODE=/path/to/node22-or-newer/bin/node",
+		"Or upgrade Node to 24.7+ and reinstall PanCode with that Node's npm:",
+		"  nvm install 24 && npm install -g @panstudio/pancode",
+		"  (or fnm install 24, or conda-forge 'nodejs>=24.7')",
+		"Or point PanCode at a Node 24.7+ binary you already have:",
+		"  export PANCODE_NODE=/path/to/node24-or-newer/bin/node",
 	];
 	var glibc = process.platform === "linux" ? glibcVersion() : null;
 	if (glibc && !isSupportedNode(glibc, [2, 28, 0])) {
 		lines.push(
 			"This system has glibc " +
 				glibc +
-				"; official Node 22+ builds, the installer's included, need glibc 2.28. Use conda-forge nodejs, then reinstall with that Node's npm.",
+				"; official Node 24+ builds, the installer's included, need glibc 2.28. Use conda-forge 'nodejs>=24.7', then reinstall with that Node's npm.",
 		);
-	} else {
-		lines.push("Other user-space options: nvm, fnm, or conda-forge nodejs; then reinstall with that Node's npm.");
 	}
 	return lines.join("\n");
 }

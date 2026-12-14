@@ -153,7 +153,7 @@ export function describeFleetHostInstall(plan: FleetHostInstallPlan): string {
 		`Install client PanCode ${plan.version} on ${plan.host.id} (${plan.host.host}).`,
 		`Transfer ${(plan.bytes / 1024 / 1024).toFixed(1)} MiB; SHA-256 ${plan.sha256}.`,
 		`Create workers/${plan.sha256} under the host's PanCode data directory (PANCODE_DATA_DIR, else PANCODE_HOME/data, else the platform data root such as ~/.local/share/pancode) with the package, npm dependencies, private cache and temporary files.`,
-		"Use the host's existing Node >=22.19 and npm. Optional SDK dependencies are omitted.",
+		"Use the host's existing Node >=24.7 and npm. Optional SDK dependencies are omitted.",
 		"Update this client's host worker entry after verifying the installed version.",
 		"Record this client's active install on the host and remove earlier unreferenced installs under workers/ in the host's PanCode data directory that are a week old, not among the newest three, and not used by any client or running worker.",
 		"No sudo, system packages, services, shell profile edits or existing launcher replacement.",
@@ -167,7 +167,7 @@ export async function executeFleetHostInstall(plan: FleetHostInstallPlan): Promi
 	if (sha256Hex(payload) !== plan.sha256) throw new Error("client package changed since the preview");
 	const checkAndRootScript =
 		'const v=process.versions.node.split(".").map(Number);' +
-		"if(v[0]<22||(v[0]===22&&v[1]<19))process.exit(2);" +
+		"if(v[0]<24||(v[0]===24&&v[1]<7))process.exit(2);" +
 		`${REMOTE_WORKERS_ROOT_SNIPPET}process.stdout.write(root+"\\n");`;
 	const check = await runCommandVector(
 		"ssh",
@@ -183,7 +183,7 @@ export async function executeFleetHostInstall(plan: FleetHostInstallPlan): Promi
 	if (check.exitCode !== 0) {
 		const sshTarget = `${plan.host.user !== undefined ? `${plan.host.user}@` : ""}${plan.host.host}${plan.host.port !== undefined ? ` -p ${plan.host.port}` : ""}`;
 		throw new Error(
-			`host needs Node >=22.19.0 and npm on its noninteractive SSH PATH; install Node 22 at user level on the host (for example with fnm: curl -fsSL https://fnm.vercel.app/install | bash, then fnm install 22; or from https://nodejs.org/en/download) and make sure node and npm are on the noninteractive SSH PATH (verify with: ssh ${sshTarget} 'node -v && npm -v')`,
+			`host needs Node >=24.7.0 and npm on its noninteractive SSH PATH; install Node 24 at user level on the host (for example with fnm: curl -fsSL https://fnm.vercel.app/install | bash, then fnm install 24; or with nvm: nvm install 24; or from https://nodejs.org/en/download) and make sure node and npm are on the noninteractive SSH PATH (verify with: ssh ${sshTarget} 'node -v && npm -v')`,
 		);
 	}
 	const workersRoot = parseRemoteWorkersRoot(check.stdout);
