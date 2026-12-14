@@ -7,13 +7,10 @@
  * Nothing is asked of the window until a view first reads the map. From then the terminal host's event stream keeps
  * it current, and the heartbeats are re-read at most once a second.
  */
-import { hostname } from "node:os";
-import { sessionSurfaceState } from "../core/views/surface-state.js";
-import { listLiveSessions } from "../lib/heartbeat/heartbeat.js";
 import { markPantermTab } from "../lib/panterm/control.js";
 import type { PantermTabStatus } from "../lib/panterm/control-types.js";
 import type { TerminalHost } from "../session-control/terminal-host.js";
-import { type WindowMapFacts, type WindowSurface, windowMap } from "../session-control/window-map.js";
+import { liveWindowFacts, type WindowMapFacts, type WindowSurface, windowMap } from "../tools/window-map.js";
 
 const FACTS_MAX_AGE_MS = 1_000;
 
@@ -68,16 +65,7 @@ export function createWindowMapView(host: TerminalHost, deps: WindowMapViewDeps)
 			}
 			return null;
 		}
-		const byPane = new Map<string, { id: string; state: ReturnType<typeof sessionSurfaceState> }>();
-		for (const { record, stale } of listLiveSessions().sessions) {
-			// A pane id means this window only for a session on this machine that still beats.
-			if (stale || record.pantermPane === undefined || record.host !== hostname()) continue;
-			byPane.set(record.pantermPane, { id: record.id, state: sessionSurfaceState(record.activity?.state) });
-		}
-		const surfaces = windowMap(snapshot, deps.sessionId(), {
-			sessionInPane: (paneId) => byPane.get(paneId) ?? null,
-			runState: deps.runState,
-		});
+		const surfaces = windowMap(snapshot, deps.sessionId(), liveWindowFacts(deps.runState));
 		memo = { at: now, surfaces };
 		return surfaces;
 	};
