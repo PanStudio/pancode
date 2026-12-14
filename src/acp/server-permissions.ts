@@ -45,7 +45,12 @@ import type { AcpToolCallSnapshot } from "./server-tool-updates.js";
 import { ACP_MAX_TOOL_TITLE_BYTES, permissionTitle, toolKind } from "./server-tool-updates.js";
 import type { AcpJsonRpcPeerTransport } from "./transport.js";
 import type { AcpRequestPermissionResponse } from "./types.js";
-import { ACP_DECISION_META_KEY, ACP_PERMISSION_ASK_META_KEY, ACP_WORKER_ASK_META_KEY } from "./types.js";
+import {
+	ACP_DECISION_META_KEY,
+	ACP_NOTICE_META_KEY,
+	ACP_PERMISSION_ASK_META_KEY,
+	ACP_WORKER_ASK_META_KEY,
+} from "./types.js";
 
 /** Withdrawal outcome metadata for `_pancode/permission/withdraw`. */
 export interface AcpPermissionWithdrawMeta {
@@ -81,8 +86,31 @@ interface DirectDecision {
 
 interface DirectDecisionSlot {
 	readonly promise: Promise<DirectDecision>;
-	readonly clientReply: <T>(response: T) => { kind: "response"; response: T } | Promise<never>;
+	readonly awaitClientResponse: <T>(
+		sendRequest: (remainingMs: number) => Promise<T>,
+	) => Promise<{ kind: "response"; response: T } | { kind: "failed"; err: unknown }>;
 	readonly closeUnanswered: () => void;
+}
+
+function notifyIgnoredLocalPermissionReply(
+	transport: AcpJsonRpcPeerTransport,
+	sessionId: string,
+	label: string,
+	diagnostics: ((line: string) => void) | undefined,
+): void {
+	diagnostics?.(`ignored ${label} reply from local client while another link holds input control`);
+	transport.notify("session/update", {
+		sessionId,
+		update: {
+			sessionUpdate: "session_info_update",
+			_meta: {
+				[ACP_NOTICE_META_KEY]: {
+					level: "warning",
+					text: "Permission reply ignored because another link currently holds input control.",
+				},
+			},
+		},
+	});
 }
 
 function createDirectDecisionSlot(
@@ -91,25 +119,56 @@ function createDirectDecisionSlot(
 	timeoutMs: number,
 	isOptionValid: (optionId: string) => boolean,
 	isAlreadyClosed: () => boolean,
+	onIgnoredReply?: () => void,
 ): DirectDecisionSlot {
 	const { requestId } = card;
 	let taken = false;
+	let closed = false;
 	let replyWaiter: ((outcome: DirectDecisionOutcome) => void) | null = null;
 	let resolveSlot: (value: DirectDecision) => void = () => {};
 	const promise = new Promise<DirectDecision>((resolve) => {
 		resolveSlot = resolve;
 	});
-	const grant = queue.attach?.localGrantId();
 	const deadline = performance.now() + timeoutMs;
-	let expiry: NodeJS.Timeout | undefined;
+	let stopWaitingForGrant: (() => void) | null = null;
+
+	const waitForLocalGrantOrDeadline = (): Promise<boolean> => {
+		const attach = queue.attach;
+		if (closed || taken || isAlreadyClosed()) return Promise.resolve(false);
+		if (!attach || attach.checkLocalInputGrant().ok) return Promise.resolve(true);
+		const remaining = deadline - performance.now();
+		if (remaining <= 0) return Promise.resolve(false);
+		return new Promise<boolean>((resolve) => {
+			let done = false;
+			const finish = (regained: boolean): void => {
+				if (done) return;
+				done = true;
+				clearTimeout(expiry);
+				unsubscribe();
+				if (stopWaitingForGrant === cancel) stopWaitingForGrant = null;
+				resolve(regained);
+			};
+			const cancel = (): void => finish(false);
+			const expiry = setTimeout(() => finish(false), Math.max(1, remaining));
+			expiry.unref();
+			const unsubscribe = attach.onControlChanged(() => {
+				if (closed || taken || isAlreadyClosed()) finish(false);
+				else if (attach.checkLocalInputGrant().ok) finish(true);
+			});
+			stopWaitingForGrant = cancel;
+			if (attach.checkLocalInputGrant().ok) finish(true);
+		});
+	};
+
 	const decide: PendingPermissionDecision = (optionId, decidedBy) => {
-		if (taken || isAlreadyClosed()) {
+		if (taken || closed || isAlreadyClosed()) {
 			return Promise.resolve({ ok: false, code: "stale-request", reason: "approval request is already settled" });
 		}
 		if (!isOptionValid(optionId)) {
 			return Promise.resolve({ ok: false, code: "invalid-input", reason: `unsupported permission option ${optionId}` });
 		}
 		taken = true;
+		stopWaitingForGrant?.();
 		return new Promise<DirectDecisionOutcome>((resolveReply) => {
 			let replied = false;
 			const reply = (outcome: DirectDecisionOutcome): void => {
@@ -127,21 +186,38 @@ function createDirectDecisionSlot(
 	queue.onPendingChanged?.();
 	return {
 		promise,
-		clientReply(response) {
-			if (!queue.attach || (grant && grant === queue.attach.localGrantId())) return { kind: "response", response };
-			// A late stdio reply cannot beat the new holder or end the original decision window (#72).
-			return new Promise<never>((_resolve, reject) => {
-				if (taken) return;
-				expiry = setTimeout(
-					() => reject(new AcpTimeoutError("permission approval expired")),
-					Math.max(1, deadline - performance.now()),
-				);
-				expiry.unref();
-			});
+		async awaitClientResponse<T>(
+			sendRequest: (remainingMs: number) => Promise<T>,
+		): Promise<{ kind: "response"; response: T } | { kind: "failed"; err: unknown }> {
+			for (;;) {
+				const remaining = deadline - performance.now();
+				if (remaining <= 0) return { kind: "failed", err: new AcpTimeoutError("permission approval expired") };
+				let response: T;
+				try {
+					response = await sendRequest(Math.max(1, remaining));
+				} catch (err) {
+					return { kind: "failed", err };
+				}
+				if (closed || taken || isAlreadyClosed()) {
+					return { kind: "failed", err: new Error("permission approval already settled") };
+				}
+				if (!queue.attach || queue.attach.checkLocalInputGrant().ok) {
+					return { kind: "response", response };
+				}
+				// A stdio reply while another link holds input control cannot beat the current holder (#72).
+				// Tell the local client, keep the original window running, and re-ask if the local link regains control.
+				onIgnoredReply?.();
+				const regained = await waitForLocalGrantOrDeadline();
+				if (closed || taken || isAlreadyClosed()) {
+					return { kind: "failed", err: new Error("permission approval already settled") };
+				}
+				if (!regained) return { kind: "failed", err: new AcpTimeoutError("permission approval expired") };
+			}
 		},
 		closeUnanswered: () => {
-			clearTimeout(expiry);
+			closed = true;
 			taken = true;
+			stopWaitingForGrant?.();
 			replyWaiter?.({ ok: false, code: "stale-request", reason: "approval request was already settled" });
 			replyWaiter = null;
 		},
@@ -353,35 +429,6 @@ function installWorkerAskBridge(
 				const cancelled = new Promise<{ kind: "cancelled"; reason: string }>((resolveCancelled) => {
 					queue.cancel = (reason: string) => resolveCancelled({ kind: "cancelled", reason });
 				});
-				const answered = Promise.resolve()
-					.then(() =>
-						input.transport.request<AcpRequestPermissionResponse>(
-							"session/request_permission",
-							{
-								sessionId,
-								toolCall: {
-									toolCallId,
-									title: snapshot.title,
-									kind: snapshot.kind,
-									status: "in_progress",
-									rawInput: snapshot.rawInput,
-									...(snapshot.locations !== undefined ? { locations: snapshot.locations } : {}),
-								},
-								options: [
-									{ optionId: "allow-once", name: approveAction?.label ?? "Approve once", kind: "allow_once" },
-									{ optionId: "reject-once", name: denyAction?.label ?? "Deny this request", kind: "reject_once" },
-									{ optionId: "reject-and-stop", name: stopAction?.label ?? "Deny and stop", kind: "reject_once" },
-								],
-								_meta: {
-									...decisionMeta(facts, presentation, typeof payload.target === "string" ? payload.target : "", consequence),
-									[ACP_WORKER_ASK_META_KEY]: workerMeta,
-								},
-							},
-							Math.max(1, giveUpAt - performance.now()),
-						),
-					)
-					.then((response) => directSlot.clientReply(response))
-					.catch((err: unknown) => ({ kind: "failed" as const, err }));
 				const axis = workerAskAxis(payload);
 				const directSlot = createDirectDecisionSlot(
 					queue,
@@ -398,6 +445,39 @@ function installWorkerAskBridge(
 					Math.max(1, giveUpAt - performance.now()),
 					(optionId) => ["allow-once", "reject-once", "reject-and-stop"].includes(optionId),
 					() => settledElsewhere || performance.now() >= giveUpAt,
+					() =>
+						notifyIgnoredLocalPermissionReply(
+							input.transport,
+							sessionId,
+							`worker permission ${ask.requestId}`,
+							input.diagnostics,
+						),
+				);
+				const answered = directSlot.awaitClientResponse((remainingMs) =>
+					input.transport.request<AcpRequestPermissionResponse>(
+						"session/request_permission",
+						{
+							sessionId,
+							toolCall: {
+								toolCallId,
+								title: snapshot.title,
+								kind: snapshot.kind,
+								status: "in_progress",
+								rawInput: snapshot.rawInput,
+								...(snapshot.locations !== undefined ? { locations: snapshot.locations } : {}),
+							},
+							options: [
+								{ optionId: "allow-once", name: approveAction?.label ?? "Approve once", kind: "allow_once" },
+								{ optionId: "reject-once", name: denyAction?.label ?? "Deny this request", kind: "reject_once" },
+								{ optionId: "reject-and-stop", name: stopAction?.label ?? "Deny and stop", kind: "reject_once" },
+							],
+							_meta: {
+								...decisionMeta(facts, presentation, typeof payload.target === "string" ? payload.target : "", consequence),
+								[ACP_WORKER_ASK_META_KEY]: workerMeta,
+							},
+						},
+						remainingMs,
+					),
 				);
 				try {
 					const outcome = await Promise.race([answered, cancelled, settled, directSlot.promise]);
@@ -945,110 +1025,108 @@ export function installPermissionBridge(input: {
 					ACP_PERMISSION_OPTION_IDS.some((id) => id === optionId) &&
 					(optionId !== "allow-session-scope" || meta.escapeScope !== undefined),
 				() => input.toolRegistry !== undefined && !input.toolRegistry.isParked(meta.requestId),
+				() =>
+					notifyIgnoredLocalPermissionReply(input.transport, sessionId, `permission ${meta.requestId}`, input.diagnostics),
 			);
 			// Settled elsewhere: the parked call left the registry without this ask
 			// answering it (its turn aborted, or another path stopped it). The registry
 			// has no event for that, so the park is polled while the request is out.
 			let settledPoll: ReturnType<typeof setInterval> | undefined;
 			const registry = input.toolRegistry;
-			const settledElsewhere = withdrawable
-				? new Promise<{ kind: "settled" }>((resolveSettled) => {
-						settledPoll = setInterval(() => {
-							if (!registry?.isParked(meta.requestId)) resolveSettled({ kind: "settled" });
-						}, ACP_MAIN_ASK_SETTLED_POLL_MS);
-						settledPoll.unref?.();
-					})
-				: new Promise<never>(() => {});
+			const settledElsewhere =
+				registry !== undefined
+					? new Promise<{ kind: "settled" }>((resolveSettled) => {
+							settledPoll = setInterval(() => {
+								if (!registry.isParked(meta.requestId)) resolveSettled({ kind: "settled" });
+							}, ACP_MAIN_ASK_SETTLED_POLL_MS);
+							settledPoll.unref?.();
+						})
+					: new Promise<never>(() => {});
 			try {
-				const answered = Promise.resolve()
-					.then(() =>
-						input.transport.request<unknown>(
-							"session/request_permission",
-							{
-								sessionId,
-								toolCall: {
-									toolCallId,
-									// A generic client shows only the title, so it names the call: the clipped, scrubbed command for a
-									// shell call as refusals word it, a dispatch plan's headline, the tool and its target otherwise.
-									title: boundString(
-										redactUrlCredentials(
-											readScope ??
-												(decision.kind === "ask" && decision.confirmationRuleId === SHELL_EGRESS_RULE_ID
-													? decision.rejection.short
-													: (planTitle ?? permissionTitle(call.tool, clippedCallCommand(call, decision)))),
-										),
-										ACP_MAX_TOOL_TITLE_BYTES,
-									),
-									// Permission asks always reflect decision.classification.actionClass so metadata.readOnly
-									// can never understate an ask.
-									kind: askKind,
-									status: "pending",
-									rawInput: snapshot.rawInput,
-									...(snapshot.locations !== undefined ? { locations: snapshot.locations } : {}),
-								},
-								options: [
-									{
-										optionId: "allow-once",
-										name: approveAction?.label ?? "Approve once",
-										kind: "allow_once",
-									},
-									{
-										optionId: "reject-once",
-										name: denyAction?.label ?? "Deny this request",
-										kind: "reject_once",
-									},
-									// The TUI's third action, which the wire had no
-									// equivalent for. It is `reject_once` and not
-									// `reject_always`: it grants no standing denial, it
-									// ends this run. A client that renders only the spec
-									// kinds shows it as a second deny, which is a true
-									// reading of what it does.
-									{
-										optionId: "reject-and-stop",
-										name: stopAction?.label ?? "Deny and stop",
-										kind: "reject_once",
-									},
-									// A sandbox escape's session option (M-7): its label is the scope it grants.
-									...(meta.escapeScope !== undefined
-										? [
-												{
-													optionId: "allow-session-scope",
-													name: escapeScopeOptionLabel(meta.escapeScope),
-													kind: "allow_always",
-												},
-											]
-										: []),
-								],
-								_meta: {
-									...decisionMeta(
-										facts,
-										presentation,
-										readScope ?? planTitle ?? describeCallTarget(call.tool, call.args),
-										[
-											...describeMainCallConsequences(call),
-											...(meta.consequence ?? []),
-											...((note) => (note !== null ? [note] : []))(sandboxEscapeLongRunningWarning(call, decision)),
-										],
-										mutationFacts(call.tool, call.args),
-										sessionApprovalTask(input.session, meta.turnId),
-									),
-									// The plan admission rendered, whose hash a plan-scale run seals.
-									...(meta.dispatchPlan !== undefined
-										? { [ACP_DISPATCH_PLAN_META_KEY]: projectDispatchPlanMeta(meta.dispatchPlan) }
-										: {}),
-									// A model-started playbook carries the card the terminal approves.
-									...(meta.dispatchPlan?.fleetRun !== undefined
-										? { [ACP_FLEET_META_KEY]: projectFleetCard(meta.dispatchPlan.fleetRun) }
-										: {}),
-									...(withdrawable ? { [ACP_PERMISSION_ASK_META_KEY]: { version: 1, requestId: meta.requestId } } : {}),
-								},
-							},
-							input.permissionTimeoutMs(),
+				const requestParams = {
+					sessionId,
+					toolCall: {
+						toolCallId,
+						// A generic client shows only the title, so it names the call: the clipped, scrubbed command for a
+						// shell call as refusals word it, a dispatch plan's headline, the tool and its target otherwise.
+						title: boundString(
+							redactUrlCredentials(
+								readScope ??
+									(decision.kind === "ask" && decision.confirmationRuleId === SHELL_EGRESS_RULE_ID
+										? decision.rejection.short
+										: (planTitle ?? permissionTitle(call.tool, clippedCallCommand(call, decision)))),
+							),
+							ACP_MAX_TOOL_TITLE_BYTES,
 						),
-					)
-					.then(directSlot.clientReply)
-					.catch((err: unknown) => ({ kind: "failed" as const, err }));
+						// Permission asks always reflect decision.classification.actionClass so metadata.readOnly
+						// can never understate an ask.
+						kind: askKind,
+						status: "pending",
+						rawInput: snapshot.rawInput,
+						...(snapshot.locations !== undefined ? { locations: snapshot.locations } : {}),
+					},
+					options: [
+						{
+							optionId: "allow-once",
+							name: approveAction?.label ?? "Approve once",
+							kind: "allow_once",
+						},
+						{
+							optionId: "reject-once",
+							name: denyAction?.label ?? "Deny this request",
+							kind: "reject_once",
+						},
+						// The TUI's third action, which the wire had no
+						// equivalent for. It is `reject_once` and not
+						// `reject_always`: it grants no standing denial, it
+						// ends this run. A client that renders only the spec
+						// kinds shows it as a second deny, which is a true
+						// reading of what it does.
+						{
+							optionId: "reject-and-stop",
+							name: stopAction?.label ?? "Deny and stop",
+							kind: "reject_once",
+						},
+						// A sandbox escape's session option (M-7): its label is the scope it grants.
+						...(meta.escapeScope !== undefined
+							? [
+									{
+										optionId: "allow-session-scope",
+										name: escapeScopeOptionLabel(meta.escapeScope),
+										kind: "allow_always",
+									},
+								]
+							: []),
+					],
+					_meta: {
+						...decisionMeta(
+							facts,
+							presentation,
+							readScope ?? planTitle ?? describeCallTarget(call.tool, call.args),
+							[
+								...describeMainCallConsequences(call),
+								...(meta.consequence ?? []),
+								...((note) => (note !== null ? [note] : []))(sandboxEscapeLongRunningWarning(call, decision)),
+							],
+							mutationFacts(call.tool, call.args),
+							sessionApprovalTask(input.session, meta.turnId),
+						),
+						// The plan admission rendered, whose hash a plan-scale run seals.
+						...(meta.dispatchPlan !== undefined
+							? { [ACP_DISPATCH_PLAN_META_KEY]: projectDispatchPlanMeta(meta.dispatchPlan) }
+							: {}),
+						// A model-started playbook carries the card the terminal approves.
+						...(meta.dispatchPlan?.fleetRun !== undefined
+							? { [ACP_FLEET_META_KEY]: projectFleetCard(meta.dispatchPlan.fleetRun) }
+							: {}),
+						...(withdrawable ? { [ACP_PERMISSION_ASK_META_KEY]: { version: 1, requestId: meta.requestId } } : {}),
+					},
+				};
+				const answered = directSlot.awaitClientResponse((remainingMs) =>
+					input.transport.request<unknown>("session/request_permission", requestParams, remainingMs),
+				);
 				const outcome = await Promise.race([answered, cancelled, settledElsewhere, directSlot.promise]);
+				if (outcome.kind !== "direct") directSlot.closeUnanswered();
 				if (outcome.kind === "direct") {
 					if (input.toolRegistry !== undefined && !input.toolRegistry.isParked(meta.requestId)) {
 						withdraw({ status: "expired" });
@@ -1059,9 +1137,9 @@ export function installPermissionBridge(input: {
 					const decidedBy = outcome.decidedBy ?? answerer.decidedBy;
 					const status = opt === "allow-once" || opt === "allow-session-scope" ? "granted" : "denied";
 					if (opt === "reject-and-stop") {
-						const reason = `${answerer.name} denied this tool call and stopped the run`;
+						const reason = `${outcome.decidedBy ?? answerer.name} denied this tool call and stopped the run`;
 						input.cancelActivePrompt(reason);
-						await resolve({ status: "denied", decidedBy: answerer.decidedBy, reason }, "stop", () => {
+						await resolve({ status: "denied", decidedBy, reason }, "stop", () => {
 							queuedRequestIds.clear();
 							queuedRequestDetails.clear();
 						});

@@ -307,12 +307,16 @@ export async function servePancodeAcpAgent(options: PancodeAcpServerOptions): Pr
 	): { readonly ok: true } | { readonly ok: false; readonly code: string; readonly reason: string } => {
 		const attach = options.chat.attach;
 		if (attach === undefined) return { ok: true };
-		let creds = captured;
+		let creds: { readonly linkId: string; readonly grantId: string } | null = null;
 		try {
 			const meta = extractControlMeta(value);
 			if (meta !== null) creds = meta;
 		} catch {
 			return { ok: false, code: "invalid-input", reason: "malformed control metadata on reply" };
+		}
+		if (creds === null) {
+			const liveGrant = attach.localGrantId();
+			creds = liveGrant !== null ? { linkId: attach.localLinkId(), grantId: liveGrant } : captured;
 		}
 		if (creds === null) {
 			return { ok: false, code: "not-holder", reason: "no host control grant captured for direct reply" };
