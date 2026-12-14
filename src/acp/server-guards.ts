@@ -201,15 +201,17 @@ export function createAcpServerGuards(scope: AcpServerScope) {
 	};
 	const requireInputGrant = (
 		params: unknown,
-		kind: "message" | "steer" | "interrupt",
+		kind: "message" | "steer" | "interrupt" | "control",
 	): { readonly linkId: string; readonly grantId: string } | null => {
 		const attach = options.chat.attach;
 		if (attach === undefined) return null;
 		const meta = extractControlMeta(params);
 		const check =
-			meta !== null
-				? attach.authorizeInput({ linkId: meta.linkId, grantId: meta.grantId, kind })
-				: attach.checkLocalInputGrant();
+			meta === null
+				? attach.checkLocalInputGrant()
+				: kind === "control"
+					? attach.checkInputGrant(meta.linkId, meta.grantId)
+					: attach.authorizeInput({ linkId: meta.linkId, grantId: meta.grantId, kind });
 		if (!check.ok) {
 			throw new AcpRequestError(-32002, check.reason, { code: check.code });
 		}

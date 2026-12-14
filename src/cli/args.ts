@@ -8,8 +8,9 @@ import { parseRouteFlag } from "../core/route-layers.js";
 import { MAX_TIMER_DELAY_MS } from "../core/timers.js";
 import { parseToolLimitList, toolLimitConflict, toolLimitConstraints } from "../core/tool-limit-flags.js";
 import type { TurnConstraints } from "../core/turn-constraints.js";
+import type { StartupAttach } from "../entry/boot-options.js";
 import { type AutonomyLevel, autonomyFromUserInput } from "../lib/autonomy/autonomy.js";
-import { globalFlagPositionHint, parseMaxContextTokens } from "./argv.js";
+import { globalFlagPositionHint, parseAttachFlag, parseMaxContextTokens } from "./argv.js";
 import { didYouMean } from "./lib/did-you-mean.js";
 import type { ErrorSlug } from "./lib/slugs.js";
 import type { RunLimitsV2 } from "./modes/run-json-schema-v2.js";
@@ -42,6 +43,7 @@ export interface RunSamplingArgs {
 }
 
 export interface RunCliArgs {
+	attach?: StartupAttach;
 	/** Explicit display capture for --agent dispatch; omitted preserves the default. */
 	record?: boolean;
 	constraints?: TurnConstraints;
@@ -201,6 +203,8 @@ function runModeMatrixErrors(parsed: RunCliArgs): CliArgDiagnostic[] {
 		});
 	}
 	if (parsed.agentId === undefined) {
+		if (parsed.attach === "pair" && parsed.steerChannel !== undefined)
+			conflict("--attach pair and --steer-channel both control the run; choose one input source");
 		const dispatchOnly = dispatchOnlyFlagConflict(parsed);
 		if (dispatchOnly !== null) conflict(dispatchOnly);
 		return errors;
@@ -222,6 +226,7 @@ function runModeMatrixErrors(parsed: RunCliArgs): CliArgDiagnostic[] {
 		conflict("--resume, --continue, --fork and --name apply to the main agent; a worker has its own transcript");
 	}
 	const mainOnly: Array<[boolean, string]> = [
+		[parsed.attach !== undefined, "--attach"],
 		[parsed.failOnNoop, "--fail-on-noop"],
 		[parsed.failOnVerify === true, "--fail-on-verify"],
 		[parsed.exitCodeVerdict === true, "--exit-code"],
@@ -434,6 +439,15 @@ export function parseRunCliArgs(argv: ReadonlyArray<string>): RunCliArgs {
 						type: "error",
 						message: "--thinking must be one of: off|minimal|low|medium|high|xhigh|max",
 					});
+			}
+			continue;
+		}
+		const admission = parseAttachFlag(argv, i, parsed.attach);
+		if (admission) {
+			if ("error" in admission) parsed.diagnostics.push({ type: "error", message: admission.error });
+			else {
+				parsed.attach = admission.value;
+				i = admission.index;
 			}
 			continue;
 		}

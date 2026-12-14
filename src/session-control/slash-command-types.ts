@@ -640,7 +640,7 @@ interface SessionCommandContext {
 	openBoard?: (action: "toggle" | "hide" | "close" | { view: string }) => BoardSlashOutcome;
 	/** Open `/views`, the full observability artifact viewer. */
 	openView?: (filter?: string) => void;
-	/** The attach socket behind `/attach`. Absent outside the interactive terminal. */
+	/** The host's socket and grant operations behind `/attach`. */
 	attach?: AttachOperations & Partial<AttachControlSurface>;
 	/** Local dictation control behind `/voice`. Absent outside the interactive terminal. */
 	voice?: (action: VoiceSlashAction) => void;

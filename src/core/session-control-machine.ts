@@ -432,6 +432,15 @@ export function createSessionControlMachine(config: SessionControlMachineConfig)
 				canRescueHeadless: input.canRescueHeadless,
 				canStop: input.canStop,
 			});
+			// A headless starter has no operator to hand over. Never displace a live rescuer (#72).
+			if (
+				config.starter.surface === "headless" &&
+				input.canRescueHeadless &&
+				input.inputEligible &&
+				(m.grant.state === "reserved" || (m.grant.state === "held" && m.grant.linkId === initialLinkId))
+			) {
+				m.grant = { state: "held", grantId: nextGrantId(m), linkId, principalId: input.principalId };
+			}
 			notifyChanged(m);
 			return { ok: true, linkId, control: buildControlView(m, linkId) };
 		},

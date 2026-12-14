@@ -58,6 +58,7 @@ export const RUN_FLAGS: ReadonlyArray<ManifestFlag> = [
 	{ name: "--no-skills", value: "boolean", placement: "both" },
 	{ name: "--systemone", value: "string", appliesTo: main },
 	{ name: "--autonomy", value: ["default", "yolo"], appliesTo: main },
+	{ name: "--attach", value: ["observe", "approve", "pair"], appliesTo: main },
 	{ name: "--turn-mode", value: ["answer", "proposal", "change"], appliesTo: main },
 	{ name: "--allow-tools", value: "string", appliesTo: main },
 	{ name: "--deny-tools", value: "string", appliesTo: main },

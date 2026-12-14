@@ -7,7 +7,8 @@ import { parseDuration } from "../core/duration.js";
 import { MAX_TIMER_DELAY_MS } from "../core/timers.js";
 import type { SessionToolLimits } from "../core/tool-limit-flags.js";
 import { parseToolLimitList, toolLimitConflict, toolLimitConstraints } from "../core/tool-limit-flags.js";
-import { printError } from "./argv.js";
+import type { StartupAttach } from "../entry/boot-options.js";
+import { parseAttachFlag, printError } from "./argv.js";
 import { restoreStdout, takeOverStdout, writeRawStdout } from "./output-guard.js";
 import { runPancodeCommand } from "./pancode.js";
 import { leaves as acpLeaves, spec as acpSpec } from "./specs/acp.js";
@@ -24,6 +25,7 @@ Serve PanCode as an Agent Client Protocol v1 agent over stdio.
                                    (bare number: milliseconds). Defaults to the configured
                                    integrations.externalAgents.defaults.permissionTimeoutMs.
                                    A client's negotiated timeoutMs never overrides this flag.
+  --attach observe|approve|pair  Admit local attach clients when a session opens (Unix only).
   --autonomy LEVEL         The most autonomy any session may run at: default or yolo.
                            It lowers the configured level, never raises it; with
                            default, a client's attempt to choose yolo is refused.
@@ -43,6 +45,7 @@ terminal, delegation runs through /hub agents, /run and the dispatch board.
 `;
 
 interface AcpFlags {
+	attach?: StartupAttach;
 	cwd?: string;
 	permissionTimeoutMs?: number;
 	autonomyCeiling?: "default" | "yolo";
@@ -56,6 +59,13 @@ function parseAcpFlags(args: ReadonlyArray<string>): AcpFlags | string {
 	for (let index = 0; index < args.length; index += 1) {
 		const arg = args[index];
 		const value = args[index + 1];
+		const admission = parseAttachFlag(args, index, flags.attach);
+		if (admission) {
+			if ("error" in admission) return admission.error;
+			flags.attach = admission.value;
+			index = admission.index;
+			continue;
+		}
 		if (arg === "--cwd") {
 			if (value === undefined) return "--cwd needs a directory";
 			flags.cwd = path.resolve(value);
@@ -133,6 +143,10 @@ export async function runAcpCommand(
 	if (typeof flags === "string") {
 		printError(flags);
 		process.stderr.write(HELP);
+		return 2;
+	}
+	if (terminalAuth && flags.attach !== undefined) {
+		printError("--attach requires an ACP session, not auth login");
 		return 2;
 	}
 	// An explicit root is entered here and pinned on the front. Without one, the
@@ -218,6 +232,7 @@ export async function runAcpCommand(
 						...(flags.toolLimits === undefined && !flags.readOnly
 							? {}
 							: { toolLimits: { ...flags.toolLimits, ...(flags.readOnly ? { readOnly: true as const } : {}) } }),
+						...(flags.attach !== undefined ? { attach: flags.attach } : {}),
 						acp: {
 							transport,
 							handshake,

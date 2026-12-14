@@ -7,7 +7,7 @@ export const spec = defineCommandSpec({
 	summary: "serve PanCode as an ACP v1 agent over stdio",
 	hidden: false,
 	usage:
-		"acp [--cwd PATH] [--permission-timeout <duration>] [--autonomy LEVEL] [--allow-tools NAMES] [--delegate-tools NAMES] [--deny-tools NAMES] [--read-only]",
+		"acp [--cwd PATH] [--attach observe|approve|pair] [--permission-timeout <duration>] [--autonomy LEVEL] [--allow-tools NAMES] [--delegate-tools NAMES] [--deny-tools NAMES] [--read-only]",
 	effects: ["read", "write-local", "network", "model"],
 	longRunning: true,
 });

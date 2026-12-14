@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
 import type { SettingsAreaId } from "../core/settings-areas.js";
+import { ATTACH_CEILING } from "../domains/attach/protocol.js";
 import { isExtensionCommandToken } from "../domains/extensions/operator-commands.js";
 import type { ExtensionReloadOutcome } from "../entry/extension-reload.js";
 import type { NoticeLevel } from "./notice-source.js";
@@ -77,7 +78,7 @@ const SURFACE_SLASH_COMMANDS: ReadonlyArray<BuiltinSlashCommand> = [
 	{
 		name: "attach",
 		rank: 3,
-		acp: false,
+		acp: { reads: [""], sessionOnly: ["observe", "approve", "pair", "off", "handover", "reclaim"] },
 		description: "Let another terminal watch this session, answer its approvals, or pair",
 		group: "PanCode",
 		kinds: ["attach"],
@@ -117,7 +118,7 @@ const SURFACE_SLASH_COMMANDS: ReadonlyArray<BuiltinSlashCommand> = [
 		handle(command, ctx) {
 			if (command.kind !== "attach") return;
 			if (!ctx.attach) {
-				ctx.notice("warn", "attach is available only in the interactive terminal");
+				ctx.notice("warn", "attach is unavailable on this host");
 				return "rejected";
 			}
 			if (command.action === "status") {
@@ -134,7 +135,7 @@ const SURFACE_SLASH_COMMANDS: ReadonlyArray<BuiltinSlashCommand> = [
 					ctx.notice("warn", `attach reclaim refused (${res.code}): ${res.reason}`);
 					return "rejected";
 				}
-				ctx.notice("info", "reclaimed input control for this terminal");
+				ctx.notice("info", "reclaimed input control for this host");
 				return;
 			}
 			if (command.action === "handover") {
@@ -144,7 +145,7 @@ const SURFACE_SLASH_COMMANDS: ReadonlyArray<BuiltinSlashCommand> = [
 				}
 				const grantId = ctx.attach.localGrantId();
 				if (grantId === null) {
-					ctx.notice("warn", "attach handover refused (not-holder): this terminal does not currently hold input control");
+					ctx.notice("warn", "attach handover refused (not-holder): this link does not currently hold input control");
 					return "rejected";
 				}
 				const res = ctx.attach.handoverControl(ctx.attach.localLinkId(), grantId, command.targetLinkId);
@@ -155,15 +156,9 @@ const SURFACE_SLASH_COMMANDS: ReadonlyArray<BuiltinSlashCommand> = [
 				ctx.notice("info", `handed input control to ${res.holderLinkId}`);
 				return;
 			}
-			const ceiling =
-				command.action === "off"
-					? null
-					: command.action === "observe"
-						? "observer"
-						: command.action === "approve"
-							? "approver"
-							: "pair";
-			void ctx.attach.admit(ceiling).then((result) => ctx.notice(result.level, result.text));
+			const ceiling = command.action === "off" ? null : ATTACH_CEILING[command.action];
+			const opened = ctx.attach.admit(ceiling).then((result) => ctx.notice(result.level, result.text));
+			ctx.holdReplyFor?.(opened);
 		},
 	},
 	{

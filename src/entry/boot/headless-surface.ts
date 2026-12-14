@@ -8,6 +8,7 @@ import { recordPackActivity } from "../../core/pack-activity.js";
 import { narrowTurnConstraints, templateTurnConstraints } from "../../core/turn-constraints.js";
 import { pancodeStateDir } from "../../core/xdg.js";
 import { heldLedger, onHostLedgerAppend } from "../../domains/agentives/index.js";
+import { ATTACH_CEILING } from "../../domains/attach/protocol.js";
 import { runUsageFromCallRecords } from "../../domains/dispatch/index.js";
 import { installedExtensionClaims } from "../../domains/extensions/index.js";
 import { expandSubmitReferences, submitDisplay } from "../../domains/hub/submit-expansion.js";
@@ -228,6 +229,14 @@ export async function runHeadlessSurface(
 		);
 		// A headless template and its flags bind once for the whole run (#423).
 		chat.setToolCeiling?.([constraints]);
+		if (surface.options.attach !== undefined) {
+			const admission = await chat.attach?.admit(ATTACH_CEILING[surface.options.attach]);
+			writeRunDiagnostic(`pancode run: ${admission?.text ?? "attach is unavailable on this host"}\n`);
+			if (!admission || admission.level === "error") {
+				await termination.shutdown(1);
+				return { exitCode: 1, bootTimeMs: timer.snapshot().totalMs };
+			}
+		}
 		const images = [...(headless.images ?? []), ...fileExpansion.images];
 		const workingContextPaths = [...(headless.workingContextPaths ?? []), ...fileExpansion.referencedPaths];
 		// prompt_submit hooks judge the line the operator typed, as in the TUI and ACP.

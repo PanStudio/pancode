@@ -392,7 +392,7 @@ export async function runPancodeCommand(
 		process.env.PANCODE_INTERACTIVE = "1";
 	}
 	const interactive = terminalLeaseEligible(options);
-	if (options.attach !== undefined && !interactive) {
+	if (options.attach !== undefined && !interactive && !options.headless && !options.acp) {
 		process.stderr.write("pancode: --attach requires an interactive terminal\n");
 		return 2;
 	}

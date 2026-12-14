@@ -77,7 +77,11 @@ const REFRESH_MS = 1_000;
 /** Thin approval-card port injected by an attended surface (no interactive imports below TUI). */
 export interface AttachApprovalScreenPort {
 	cardOnScreen(): ApprovalRequestView | null;
-	answerOnScreen(requestId: string, decision: "approve" | "deny", by: { decidedBy: string; name: string }): boolean;
+	answerOnScreen(
+		requestId: string,
+		decision: "approve" | "deny",
+		by: { decidedBy: string; name: string },
+	): boolean | Promise<boolean>;
 	onCardShown(listener: (view: ApprovalRequestView) => void): () => void;
 }
 
@@ -97,6 +101,7 @@ export interface AttachQuestionScreenPort {
 
 /** Optional surface ports bound into the loop's attach host for notices, shown turns, cards, interviews and briefs. */
 export interface AttachScreenPorts {
+	runPairTurn?: (text: string, grant: { linkId: string; grantId: string }, submit: () => Promise<void>) => Promise<void>;
 	cards?: () => AttachApprovalScreenPort;
 	questions?: () => AttachQuestionScreenPort;
 	notice?: (level: "info" | "warn", text: string) => void;
@@ -112,6 +117,7 @@ export interface AttachScreenPorts {
 }
 
 export interface AttachControllerDeps extends AttachScreenPorts {
+	surface?: "headless" | "acp" | "tui";
 	bus: Pick<TelemetryHub, "subscribe">;
 	chat: Pick<
 		ChatLoop,
@@ -120,6 +126,7 @@ export interface AttachControllerDeps extends AttachScreenPorts {
 		| "isStreaming"
 		| "turnPreparation"
 		| "getSessionId"
+		| "onEvent"
 		| "onSessionReset"
 		| "askSideQuestion"
 		| "interruptRefusal"
@@ -394,15 +401,16 @@ function recordOperatorPageEntry(session: AttachControllerDeps["session"], text:
 const HOST_OWNER_PRINCIPAL = "host-owner";
 
 function buildHostControlMachine(input: {
+	surface: AttachControllerDeps["surface"];
 	sessionId: string;
 	readFacts: () => SessionControlRuntimeFacts;
 	onChange: () => void;
 }): SessionControlMachine {
 	const starter: SessionControlLinkConfig = {
 		principalId: HOST_OWNER_PRINCIPAL,
-		principalKind: "human",
-		surface: "tui",
-		label: "tui",
+		principalKind: input.surface === "headless" ? "headless-job" : "human",
+		surface: input.surface ?? "tui",
+		label: input.surface ?? "tui",
 		inputEligible: true,
 		canApprove: true,
 		canAnswerOperatorOnly: true,
@@ -420,6 +428,7 @@ function buildHostControlMachine(input: {
 }
 
 function createHostControlFacade(input: {
+	surface: AttachControllerDeps["surface"];
 	sessionId: () => string | null;
 	readFacts: () => SessionControlRuntimeFacts;
 	getOpenHost: () => AttachHost | null;
@@ -438,8 +447,14 @@ function createHostControlFacade(input: {
 		const extraQ = decisionSource.pendingQuestions();
 		const extraA = decisionSource.pendingApprovals();
 		if (extraQ.length === 0 && extraA.length === 0) return base;
-		const pendingQuestions = [...base.pendingQuestions, ...extraQ];
-		const pendingApprovals = [...base.pendingApprovals, ...extraA];
+		const pendingQuestions = [
+			...base.pendingQuestions,
+			...extraQ.filter((q) => !base.pendingQuestions.some((item) => item.requestId === q.requestId)),
+		];
+		const pendingApprovals = [
+			...base.pendingApprovals,
+			...extraA.filter((a) => !base.pendingApprovals.some((item) => item.requestId === a.requestId)),
+		];
 		return {
 			work: "waiting-decision",
 			pendingQuestions,
@@ -468,6 +483,7 @@ function createHostControlFacade(input: {
 		if (machine !== null && id !== "pending" && machine.adoptSessionId(id)) return machine;
 		if (machine !== null && machine.sessionId !== "pending") machine.endSession("session switched");
 		machine = buildHostControlMachine({
+			surface: input.surface,
 			sessionId: id,
 			readFacts: readCombinedFacts,
 			onChange: notifyChanged,
@@ -645,6 +661,8 @@ function executeAttachSay(input: {
 			? taken("steer")
 			: { status: "refused", detail: "the session is between runs; send it again in a moment" };
 	}
+	if (deps.surface === "headless")
+		return { status: "refused", detail: "a headless run only accepts steering during its turn" };
 	const at = input.getOpen();
 	return new Promise((resolve) => {
 		let settled = false;
@@ -653,8 +671,8 @@ function executeAttachSay(input: {
 			settled = true;
 			resolve(outcome);
 		};
-		deps.chat
-			.submit(sent, {
+		const submit = () =>
+			deps.chat.submit(sent, {
 				display: { text, note: origin },
 				origin,
 				operatorAuthored: true,
@@ -672,15 +690,16 @@ function executeAttachSay(input: {
 					screen.showTurn?.(text, origin);
 					settle(taken("turn"));
 				},
-			})
-			.then(
-				() => settle({ status: "refused", detail: "the session's admission declined the turn" }),
-				(error: unknown) =>
-					settle({
-						status: "refused",
-						detail: `the turn was not admitted: ${error instanceof Error ? error.message : String(error)}`,
-					}),
-			);
+			});
+		const turn = screen.runPairTurn ? screen.runPairTurn(sent, grantCheck, submit) : submit();
+		turn.then(
+			() => settle({ status: "refused", detail: "the session's admission declined the turn" }),
+			(error: unknown) =>
+				settle({
+					status: "refused",
+					detail: `the turn was not admitted: ${error instanceof Error ? error.message : String(error)}`,
+				}),
+		);
 	});
 }
 
@@ -701,16 +720,17 @@ function buildAttachSessionPort(input: {
 			const card = input.getScreen().cards?.().cardOnScreen() ?? null;
 			return card === null ? [] : [attachApprovalView(card)];
 		},
-		resolveApproval: (requestId, decision, by) =>
-			input
+		resolveApproval: (requestId, decision, by) => {
+			const result = input
 				.getScreen()
 				.cards?.()
 				.answerOnScreen(requestId, decision, {
 					decidedBy: `attach:${by.clientId}`,
 					name: attachActorName(by),
-				})
-				? { status: "resolved" }
-				: { status: "stale" },
+				});
+			const outcome = (ok = false) => (ok ? { status: "resolved" as const } : { status: "stale" as const });
+			return result instanceof Promise ? result.then(outcome) : outcome(result);
+		},
 		pendingQuestions: () => {
 			const question = input.getScreen().questions?.().questionOnScreen() ?? null;
 			return question === null ? [] : [attachQuestionView(question)];
@@ -763,12 +783,14 @@ function buildAttachSessionPort(input: {
 }
 
 export function createAttachController(deps: AttachControllerDeps): AttachController {
+	const surface = deps.surface ?? "tui";
 	let screen: AttachScreenPorts = deps;
 	let ceiling: AttachRole | null = null;
 	const consentListeners = new Set<() => void>();
 	let pagingChanged = (): void => {};
 	let open: Open | null = null;
 	let opening = false;
+	let admissionGeneration = 0;
 	let disposed = false;
 	let lastPhase = "idle";
 	/** Epoch ms the current phase (idle spell, wait, or run) began, set on `agent.status_changed`. */
@@ -787,6 +809,7 @@ export function createAttachController(deps: AttachControllerDeps): AttachContro
 	const sessionId = (): string | null => deps.chat.getSessionId() ?? deps.session?.current()?.id ?? null;
 	const running = (): boolean => deps.chat.isStreaming() || deps.chat.turnPreparation().phase !== "idle";
 	const controlFacade = createHostControlFacade({
+		surface,
 		sessionId: () => open?.sessionId ?? sessionId(),
 		getOpenHost: () => open?.host ?? null,
 		readFacts: () => {
@@ -1056,6 +1079,20 @@ export function createAttachController(deps: AttachControllerDeps): AttachContro
 		deps.bus.subscribe("session.reattached", sessionEntered),
 		deps.bus.subscribe("session.created", sessionEntered),
 	];
+	// Only the TUI emits agent.status_changed. A run can exit before the next ledger poll (#72).
+	if (surface !== "tui") {
+		unsubscribers.push(
+			deps.chat.onEvent((event) => {
+				if (event.type !== "agent_start" && event.type !== "agent_end") return;
+				lastPhase = event.type === "agent_start" ? "thinking" : "ended";
+				phaseSinceAt = now();
+				if (open === null) return;
+				refresh();
+				open.host.publish({ type: "status", status: currentStatus() });
+				controlFacade.bumpControlView();
+			}),
+		);
+	}
 	const unsubscribeReset = deps.chat.onSessionReset?.(() => {
 		if (open?.sessionId !== sessionId()) sessionLeft();
 	});
@@ -1076,8 +1113,19 @@ export function createAttachController(deps: AttachControllerDeps): AttachContro
 		const host = createAttachHost({
 			session: port,
 			control: controlFacade.ensure(id),
+			...(surface === "headless"
+				? { onSessionStopped: (reason?: string) => deps.chat.cancel({ reason: reason ?? "stopped by attach" }) }
+				: {}),
 			consent: {
 				ceiling: () => ceiling,
+				...(surface === "headless"
+					? {
+							linkRights: (_id: string, role: AttachRole) => {
+								const rescue = attachRoleAllows(role, "say");
+								return { inputEligible: rescue, canApprove: false, canRescueHeadless: rescue, canStop: rescue };
+							},
+						}
+					: {}),
 				subscribe: (listener) => {
 					consentListeners.add(listener);
 					return () => consentListeners.delete(listener);
@@ -1194,6 +1242,7 @@ export function createAttachController(deps: AttachControllerDeps): AttachContro
 		async admit(role) {
 			if (disposed) return { level: "error", text: "attach is unavailable while the terminal shuts down" };
 			if (role === null) {
+				admissionGeneration++;
 				ceiling = null;
 				left = null;
 				if (open === null) return { level: "info", text: "attach is already off" };
@@ -1201,8 +1250,10 @@ export function createAttachController(deps: AttachControllerDeps): AttachContro
 				return { level: "info", text: "attach off: the socket is closed and every client was dropped" };
 			}
 			try {
+				const generation = admissionGeneration;
 				const pending = deps.session?.pendingCreate();
 				if (pending) await pending;
+				if (generation !== admissionGeneration) return { level: "info", text: "attach off" };
 				if (disposed) return { level: "error", text: "attach is unavailable while the terminal shuts down" };
 				const id = sessionId() ?? deps.session?.reserveId?.();
 				if (!id) return { level: "error", text: "attach requires the session service" };
@@ -1221,7 +1272,8 @@ export function createAttachController(deps: AttachControllerDeps): AttachContro
 			if (disposed) return;
 			disposed = true;
 			unbindLocalScreen();
-			stop("the host terminal is exiting");
+			if (open !== null && surface !== "tui") refresh();
+			stop("the host is exiting");
 			controlFacade.dispose();
 			for (const unsubscribe of unsubscribers) unsubscribe();
 			consentListeners.clear();

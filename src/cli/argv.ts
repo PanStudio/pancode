@@ -21,6 +21,16 @@ import type { AutonomyLevel } from "../lib/autonomy/autonomy.js";
 // presenter (first-run configure, select lists). The CLI follows the same rule the TUI theme does.
 if (colorDisabled()) chalk.level = 0;
 
+export function parseAttachFlag(argv: readonly string[], index: number, previous?: StartupAttach) {
+	const arg = argv[index];
+	if (arg !== "--attach" && !arg?.startsWith("--attach=")) return null;
+	if (previous !== undefined) return { error: "--attach may be given only once" } as const;
+	const value = arg === "--attach" ? argv[index + 1] : arg.slice("--attach=".length);
+	if (value !== "observe" && value !== "approve" && value !== "pair")
+		return { error: "--attach requires observe, approve or pair" } as const;
+	return { value, index: arg === "--attach" ? index + 1 : index } as const;
+}
+
 export function printError(message: string, detail?: string): void {
 	const head = chalk.red("error:");
 	process.stderr.write(`${head} ${message}\n`);
@@ -226,12 +236,11 @@ export function extractGlobalFlags(
 			i += 1;
 			continue;
 		}
-		if (arg === "--attach" || arg.startsWith("--attach=")) {
-			if (attach !== undefined) return failed("--attach may be given only once");
-			const value = arg === "--attach" ? argv[++i] : arg.slice("--attach=".length);
-			if (value !== "observe" && value !== "approve" && value !== "pair")
-				return failed("--attach requires observe, approve or pair");
-			attach = value;
+		const admission = parseAttachFlag(argv, i, attach);
+		if (admission) {
+			if ("error" in admission) return failed(admission.error);
+			attach = admission.value;
+			i = admission.index;
 			continue;
 		}
 		if (arg === "--session-file") {

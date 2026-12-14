@@ -12,6 +12,7 @@ import type { PluginsReloadedPayload } from "../../core/telemetry/live-events.js
 import { pancodeDataDir, pancodeStateDir } from "../../core/xdg.js";
 import { heldLedger, onHostLedgerAppend } from "../../domains/agentives/index.js";
 import { isUserVisibleAgent } from "../../domains/agents/spec.js";
+import { ATTACH_CEILING } from "../../domains/attach/protocol.js";
 import { createMeasuredRouteOrderer } from "../../domains/dispatch/index.js";
 import { expandSubmitText } from "../../domains/hub/submit-expansion.js";
 import { routeTableOptions } from "../../domains/providers/index.js";
@@ -237,6 +238,7 @@ export async function runAcpSurface(
 		const transport = acp.transport ?? createStdioServerTransport();
 		const code = await servePancodeAcpAgent({
 			transport,
+			...(options.attach !== undefined ? { startupAttach: ATTACH_CEILING[options.attach] } : {}),
 			...(acp.handshake ? { handshake: acp.handshake } : {}),
 			...(acp.onReady ? { onReady: acp.onReady } : {}),
 			...(acpInterviewChannel ? { interviews: acpInterviewChannel } : {}),

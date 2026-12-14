@@ -750,6 +750,7 @@ export interface CreateChatLoopDeps {
 	 * approval ask, so the session prompt says so instead of promising a pause.
 	 */
 	headless?: boolean;
+	attachSurface?: "acp" | "tui";
 	/** False when no operator message can arrive mid-run (a headless run without a steer channel). */
 	liveSteering?: boolean;
 	/** This host's sandbox backend; absent, the session prompt claims no sandbox. */
@@ -1233,6 +1234,7 @@ export function createChatLoop(deps: CreateChatLoopDeps): ChatLoop {
 	Object.assign(api, createChatLoopMachineTurn(loop, state));
 	if (deps.bus !== undefined) {
 		const attach = createAttachController({
+			surface: deps.headless ? "headless" : (deps.attachSurface ?? "tui"),
 			bus: deps.bus,
 			chat: api,
 			...(deps.session ? { session: deps.session } : {}),
