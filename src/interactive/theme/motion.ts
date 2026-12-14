@@ -41,9 +41,68 @@ function roleColor(theme: PancodeTheme, role: PancodeToken): Color | null {
 	return rgb === null ? null : rgbColor(rgb[0], rgb[1], rgb[2]);
 }
 
-function liftOklchLightness(color: Color, deltaL: number): Color {
-	const lch = colorToOklch(color);
+function liftOklchLightnessFrom(lch: { l: number; c: number; h: number }, deltaL: number): Color {
 	return oklchColor(Math.min(0.96, Math.max(0.05, lch.l + deltaL)), lch.c * 0.85, lch.h);
+}
+
+function mixOklabFrom(
+	a: { l: number; c: number; h: number },
+	b: { l: number; c: number; h: number },
+	t: number,
+): Color {
+	const clamped = Math.max(0, Math.min(1, t));
+	const aRad = (a.h * Math.PI) / 180;
+	const bRad = (b.h * Math.PI) / 180;
+	const ma = a.c * Math.cos(aRad) * (1 - clamped) + b.c * Math.cos(bRad) * clamped;
+	const mb = a.c * Math.sin(aRad) * (1 - clamped) + b.c * Math.sin(bRad) * clamped;
+	return oklchColor(a.l + (b.l - a.l) * clamped, Math.hypot(ma, mb), (Math.atan2(mb, ma) * 180) / Math.PI);
+}
+
+interface CachedBrandRamp {
+	readonly oklch: ReadonlyArray<{ l: number; c: number; h: number }>;
+	readonly prefixes: ReadonlyArray<string>;
+	readonly deltaL: number;
+}
+
+const brandRampCache = new Map<string, CachedBrandRamp>();
+const BRAND_RAMP_CACHE_MAX = 16;
+
+function truecolorFgPrefix(color: Color): string {
+	const styled = styleText("\0", { fg: color }, "truecolor");
+	const nul = styled.indexOf("\0");
+	return nul >= 0 ? styled.slice(0, nul) : "";
+}
+
+function getCachedBrandRamp(
+	panRgb: readonly [number, number, number],
+	codeRgb: readonly [number, number, number],
+	steps: number,
+): CachedBrandRamp {
+	const key = `${panRgb[0]},${panRgb[1]},${panRgb[2]}|${codeRgb[0]},${codeRgb[1]},${codeRgb[2]}|${steps}`;
+	const hit = brandRampCache.get(key);
+	if (hit !== undefined) return hit;
+	const pan = rgbColor(panRgb[0], panRgb[1], panRgb[2]);
+	const code = rgbColor(codeRgb[0], codeRgb[1], codeRgb[2]);
+	const panOklch = colorToOklch(pan);
+	const denom = Math.max(1, steps - 1);
+	const oklch: Array<{ l: number; c: number; h: number }> = [];
+	const prefixes: string[] = [];
+	for (let i = 0; i < steps; i += 1) {
+		const color = mixColors(pan, code, i / denom, "oklch");
+		oklch.push(colorToOklch(color));
+		prefixes.push(truecolorFgPrefix(color));
+	}
+	const entry: CachedBrandRamp = {
+		oklch,
+		prefixes,
+		deltaL: panOklch.l > 0.65 ? 0.16 : 0.2,
+	};
+	if (brandRampCache.size >= BRAND_RAMP_CACHE_MAX) {
+		const oldest = brandRampCache.keys().next().value;
+		if (oldest !== undefined) brandRampCache.delete(oldest);
+	}
+	brandRampCache.set(key, entry);
+	return entry;
 }
 
 function cosineEase(t: number): number {
@@ -276,40 +335,62 @@ export function paintWelcomeSweep(
 	horizontal = false,
 ): string[] | null {
 	if (!tuiMotionAllowed() || !theme.truecolor || progress <= 0 || progress >= 1) return null;
-	const pan = roleColor(theme, "wordmark");
-	const code = roleColor(theme, "wordmarkCode");
-	if (pan === null || code === null) return null;
+	const panRgb = roleRgb(theme, "wordmark");
+	const codeRgb = roleRgb(theme, "wordmarkCode");
+	if (panRgb === null || codeRgb === null) return null;
 	const spark = roleColor(theme, "warning");
+	const sparkOklch = spark === null ? null : colorToOklch(spark);
 	const eased = easePancode(progress);
 	const maxCols = lines.reduce((max, line) => Math.max(max, [...line].length), 0);
 	const diagMax = maxCols + lines.length * 1.6;
 	const head = eased * (diagMax + 12) - 6;
-	const deltaL = colorToOklch(pan).l > 0.65 ? 0.16 : 0.2;
+	const verticalRamp = horizontal ? null : getCachedBrandRamp(panRgb, codeRgb, Math.max(1, lines.length));
 
 	return lines.map((line, rowIdx) => {
 		if (line.trim() === "") return line;
 		const chars = [...line];
-		const rowU = rowIdx / Math.max(1, lines.length - 1);
+		const ramp = verticalRamp ?? getCachedBrandRamp(panRgb, codeRgb, Math.max(1, chars.length));
+		const deltaL = ramp.deltaL;
 		let out = "";
+		let runPrefix = "";
+		let runText = "";
+		const flushRun = (): void => {
+			if (runText.length === 0) return;
+			out += `${runPrefix}${runText}\x1b[39m`;
+			runPrefix = "";
+			runText = "";
+		};
 		for (let col = 0; col < chars.length; col += 1) {
 			const glyph = chars[col] as string;
 			if (glyph === " ") {
+				flushRun();
 				out += " ";
 				continue;
 			}
-			const baseU = horizontal ? col / Math.max(1, chars.length - 1) : rowU;
-			const base = mixColors(pan, code, baseU, "oklch");
+			const rampIdx = horizontal ? col : rowIdx;
 			const distance = Math.abs(col + rowIdx * 1.6 - head);
+			let prefix: string;
 			if (distance > 6) {
-				out += styleText(glyph, { fg: base }, "truecolor");
-				continue;
+				prefix = ramp.prefixes[rampIdx] as string;
+			} else {
+				const envelope = 0.5 * (1 + Math.cos((Math.PI * distance) / 6));
+				const baseLch = ramp.oklch[rampIdx] as { l: number; c: number; h: number };
+				const isForAllBar = !horizontal && rowIdx === 1 && col >= 6 && col <= Math.min(14, Math.floor(chars.length * 0.65));
+				const lit =
+					isForAllBar && sparkOklch !== null
+						? mixOklabFrom(baseLch, sparkOklch, envelope * 0.7)
+						: liftOklchLightnessFrom(baseLch, envelope * deltaL);
+				prefix = truecolorFgPrefix(lit);
 			}
-			const envelope = 0.5 * (1 + Math.cos((Math.PI * distance) / 6));
-			const isForAllBar = !horizontal && rowIdx === 1 && col >= 6 && col <= Math.min(14, Math.floor(chars.length * 0.65));
-			const lit =
-				isForAllBar && spark !== null ? mixOklab(base, spark, envelope * 0.7) : liftOklchLightness(base, envelope * deltaL);
-			out += styleText(glyph, { fg: lit }, "truecolor");
+			if (prefix === runPrefix) {
+				runText += glyph;
+			} else {
+				flushRun();
+				runPrefix = prefix;
+				runText = glyph;
+			}
 		}
+		flushRun();
 		return out;
 	});
 }
@@ -323,6 +404,42 @@ export function paintBrandRamp(theme: PancodeTheme, text: string, position: numb
 	const code = roleColor(theme, "wordmarkCode");
 	if (pan === null || code === null) return theme.fg(position < 0.5 ? "wordmark" : "wordmarkCode", text);
 	return styleText(text, { fg: mixColors(pan, code, Math.max(0, Math.min(1, position)), "oklch") }, "truecolor");
+}
+
+/** Paint a single horizontal wordmark row using the cached OKLCH brand ramp, coalescing identical adjacent colors. */
+export function paintHorizontalBrandRampRow(theme: PancodeTheme, line: string): string {
+	const panRgb = theme.truecolor ? roleRgb(theme, "wordmark") : null;
+	const codeRgb = theme.truecolor ? roleRgb(theme, "wordmarkCode") : null;
+	if (panRgb === null || codeRgb === null) return line;
+	const chars = [...line];
+	const ramp = getCachedBrandRamp(panRgb, codeRgb, Math.max(1, chars.length));
+	let out = "";
+	let runPrefix = "";
+	let runText = "";
+	const flushRun = (): void => {
+		if (runText.length === 0) return;
+		out += `${runPrefix}${runText}\x1b[39m`;
+		runPrefix = "";
+		runText = "";
+	};
+	for (let col = 0; col < chars.length; col += 1) {
+		const glyph = chars[col] as string;
+		if (glyph === " ") {
+			flushRun();
+			out += " ";
+			continue;
+		}
+		const prefix = ramp.prefixes[col] as string;
+		if (prefix === runPrefix) {
+			runText += glyph;
+		} else {
+			flushRun();
+			runPrefix = prefix;
+			runText = glyph;
+		}
+	}
+	flushRun();
+	return out;
 }
 
 /** Full-width horizontal rule painted across PanCode's OKLCH Brand Emerald -> Teal -> Brand Azure spectrum. */

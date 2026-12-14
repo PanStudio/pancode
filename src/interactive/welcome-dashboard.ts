@@ -37,6 +37,7 @@ import {
 	paintWelcomeRowWordmark,
 	paintWelcomeWordmark,
 	WELCOME_WORDMARK,
+	WELCOME_WORDMARK_ROW_WIDTH,
 	WELCOME_WORDMARK_WIDE,
 } from "./welcome-art.js";
 
@@ -674,17 +675,36 @@ function launchpadFacts(
 	return [...header, ...blockerRows, ...body];
 }
 
-function buildWelcomeDashboardLines(
+type CachedWelcomeStatic =
+	| { readonly kind: "session"; readonly lines: string[] }
+	| {
+			readonly kind: "stacked";
+			readonly template: readonly string[];
+			readonly artWidth: number;
+			readonly gap: string;
+			readonly rightLines: readonly string[];
+			readonly offset: number;
+			readonly safeWidth: number;
+			readonly needsTruncate: boolean;
+	  }
+	| {
+			readonly kind: "vertical";
+			readonly form: "band-above" | "mark";
+			readonly markLines: readonly string[];
+			readonly tailLines: readonly string[];
+			readonly safeWidth: number;
+			readonly needsArtTruncate: boolean;
+	  };
+
+function buildWelcomeStaticLayout(
 	stats: WelcomeDashboardStats,
 	versionLabel: string,
 	width: number,
 	mode: WelcomeDashboardMode,
 	tagline?: string,
 	terminalRows?: number,
-	sweepProgress?: number,
-	/** Draw the Panos mark as a Kitty image above the header row; the caller knows the terminal draws them. */
 	markImage = false,
-): string[] {
+): CachedWelcomeStatic {
 	const version = versionLabel.replace(/ \(unreleased(?: · ([^)]+))?\)$/u, (_match, commit: string | undefined) =>
 		commit ? ` ${GLYPH.sep} ${commit}` : "",
 	);
@@ -697,24 +717,15 @@ function buildWelcomeDashboardLines(
 					safeWidth,
 				)
 			: [];
-		return [padAnsi(sessionRow(theme, stats, version, safeWidth), safeWidth), ...coverage];
+		return { kind: "session", lines: [padAnsi(sessionRow(theme, stats, version, safeWidth), safeWidth), ...coverage] };
 	}
 	const rows = terminalRows ?? Number.MAX_SAFE_INTEGER;
 	const short = rows < SHORT_TERMINAL_ROWS;
 	const policy = tierPolicy(short ? "compact" : (stats.outputStyle ?? "standard"));
 	const firstBoot = stats.firstBoot === true;
 	const form = brandForm(firstBoot, safeWidth, rows, policy.evidence);
-	const art =
-		form === "stacked"
-			? paintWelcomeWordmark(
-					safeWidth >= WIDE_ART_MIN_WIDTH ? WELCOME_WORDMARK_WIDE : WELCOME_WORDMARK,
-					theme,
-					sweepProgress,
-				)
-			: form === "band-above"
-				? paintWelcomeRowWordmark(theme, sweepProgress)
-				: [];
-	const artWidth = form === "stacked" ? visibleWidth(art[0] ?? "") : 0;
+	const stackedTemplate = safeWidth >= WIDE_ART_MIN_WIDTH ? WELCOME_WORDMARK_WIDE : WELCOME_WORDMARK;
+	const artWidth = form === "stacked" ? (stackedTemplate[0]?.length ?? 0) : 0;
 	const image = markImage && form !== "stacked" && !short ? markImageRows(MARK_IMAGE_ROWS) : null;
 	const factStart = artWidth > 0 ? artWidth + COLUMN_GAP : 0;
 	const factWidth = Math.max(1, safeWidth - factStart);
@@ -740,13 +751,6 @@ function buildWelcomeDashboardLines(
 						`${taglineIndent}${truncateToWidth(theme.fg("annotation", effectiveTagline), taglineRoom, GLYPH.ellipsis, false)}`,
 					]
 				: wrapTextWithAnsi(theme.fg("annotation", effectiveTagline), taglineRoom).map((row) => `${taglineIndent}${row}`);
-	const besideArt = (lines: readonly string[], offset: number): string[] =>
-		Array.from({ length: Math.max(art.length, lines.length + offset) }, (_, index) => {
-			const fact = lines[index - offset] ?? "";
-			const mark = art[index] ?? "";
-			return fact === "" ? mark : `${padAnsi(mark, artWidth)}${" ".repeat(COLUMN_GAP)}${fact}`;
-		});
-	let lines: string[];
 	if (form === "stacked") {
 		const withGap =
 			policy.evidence && taglineRows.length > 0 && block.length + 1 + taglineRows.length <= STACKED_ROWS
@@ -754,19 +758,83 @@ function buildWelcomeDashboardLines(
 				: block.length + taglineRows.length <= STACKED_ROWS
 					? [...block, ...taglineRows]
 					: block;
-		lines = besideArt(withGap, Math.max(0, Math.floor((STACKED_ROWS - withGap.length) / 2)));
-	} else {
-		const head = art.length > 0 ? [...art, ""] : [];
-		const fitsGap = head.length + block.length + 1 + taglineRows.length <= STACKED_ROWS;
-		const gap = policy.evidence && fitsGap ? [""] : [];
-		const withTagline = !short && taglineRows.length > 0 ? [...block, ...gap, ...taglineRows] : block;
-		// The mark stands centred over the wordmark band, or over `PanCode <version>` without one.
-		const over = visibleWidth(art[0] ?? `PanCode ${version.split(" ")[0]}`);
-		const indent = " ".repeat(Math.max(0, Math.floor((over - (image?.columns ?? 0)) / 2)));
-		const mark = image === null ? [] : image.lines.map((row, index) => (index === 0 ? `${indent}${row}` : row));
-		lines = [...mark, ...head, ...withTagline];
+		return {
+			kind: "stacked",
+			template: stackedTemplate,
+			artWidth,
+			gap: " ".repeat(COLUMN_GAP),
+			rightLines: withGap,
+			offset: Math.max(0, Math.floor((STACKED_ROWS - withGap.length) / 2)),
+			safeWidth,
+			needsTruncate: artWidth + COLUMN_GAP + factWidth > safeWidth,
+		};
 	}
-	return lines.map((line) => truncateToWidth(line, safeWidth, GLYPH.ellipsis, false));
+	const headLength = form === "band-above" ? 6 : 0;
+	const fitsGap = headLength + block.length + 1 + taglineRows.length <= STACKED_ROWS;
+	const gap = policy.evidence && fitsGap ? [""] : [];
+	const withTagline = !short && taglineRows.length > 0 ? [...block, ...gap, ...taglineRows] : block;
+	// The mark stands centred over the wordmark band, or over `PanCode <version>` without one.
+	const over = form === "band-above" ? WELCOME_WORDMARK_ROW_WIDTH : visibleWidth(`PanCode ${version.split(" ")[0]}`);
+	const indent = " ".repeat(Math.max(0, Math.floor((over - (image?.columns ?? 0)) / 2)));
+	const markLines =
+		image === null
+			? []
+			: image.lines.map((row, index) =>
+					truncateToWidth(index === 0 ? `${indent}${row}` : row, safeWidth, GLYPH.ellipsis, false),
+				);
+	return {
+		kind: "vertical",
+		form,
+		markLines,
+		tailLines: withTagline,
+		safeWidth,
+		needsArtTruncate: WELCOME_WORDMARK_ROW_WIDTH > safeWidth,
+	};
+}
+
+function renderWelcomeFromStatic(layout: CachedWelcomeStatic, sweepProgress?: number): string[] {
+	if (layout.kind === "session") return layout.lines;
+	const theme = pancodeTheme();
+	if (layout.kind === "stacked") {
+		const art = paintWelcomeWordmark(layout.template, theme, sweepProgress);
+		const total = Math.max(art.length, layout.rightLines.length + layout.offset);
+		const lines = Array.from({ length: total }, (_, index) => {
+			const fact = layout.rightLines[index - layout.offset] ?? "";
+			const mark = art[index] ?? "";
+			if (fact === "") return mark;
+			// Stacked art rows all have exact cell width `layout.artWidth` when present, else blank pad.
+			const left = mark === "" ? " ".repeat(layout.artWidth) : mark;
+			return `${left}${layout.gap}${fact}`;
+		});
+		return layout.needsTruncate
+			? lines.map((line) => truncateToWidth(line, layout.safeWidth, GLYPH.ellipsis, false))
+			: lines;
+	}
+	if (layout.form === "band-above") {
+		const painted = paintWelcomeRowWordmark(theme, sweepProgress);
+		const art = layout.needsArtTruncate
+			? painted.map((line) => truncateToWidth(line, layout.safeWidth, GLYPH.ellipsis, false))
+			: painted;
+		return [...layout.markLines, ...art, "", ...layout.tailLines];
+	}
+	return [...layout.markLines, ...layout.tailLines];
+}
+
+function buildWelcomeDashboardLines(
+	stats: WelcomeDashboardStats,
+	versionLabel: string,
+	width: number,
+	mode: WelcomeDashboardMode,
+	tagline?: string,
+	terminalRows?: number,
+	sweepProgress?: number,
+	/** Draw the Panos mark as a Kitty image above the header row; the caller knows the terminal draws them. */
+	markImage = false,
+): string[] {
+	return renderWelcomeFromStatic(
+		buildWelcomeStaticLayout(stats, versionLabel, width, mode, tagline, terminalRows, markImage),
+		sweepProgress,
+	);
 }
 
 /**
@@ -846,6 +914,7 @@ interface ProjectContextReading {
 }
 
 class WelcomeDashboard implements WelcomeDashboardComponent {
+	private cachedStatic: { width: number; signature: string; layout: CachedWelcomeStatic } | null = null;
 	private cachedRender: { width: number; signature: string; lines: string[] } | null = null;
 	private context: ProjectContextReading | null = null;
 	/** Single-flight latch: a read slower than the TTL must not stack refreshes. */
@@ -890,10 +959,20 @@ class WelcomeDashboard implements WelcomeDashboardComponent {
 		const sweep = this.activeSweepProgress(mode, width, terminalRows, stats.firstBoot === true);
 		const sweepBucket = sweep === undefined ? "" : `\0s:${Math.floor(sweep * 60)}`;
 		const markImage = mode === "launchpad" && kittyReachesScreen();
-		const signature = `${skinEpoch()}\0${tierRevision()}\0${mode}\0${statsSignature(stats)}\0${terminalRows}${sweepBucket}\0${markImage}`;
+		const staticSig = `${skinEpoch()}\0${tierRevision()}\0${mode}\0${statsSignature(stats)}\0${terminalRows}\0${markImage}`;
+		const signature = `${staticSig}${sweepBucket}`;
 		const cached = this.cachedRender;
 		if (cached !== null && cached.width === width && cached.signature === signature) return cached.lines;
-		const lines = buildWelcomeDashboardLines(stats, this.version, width, mode, undefined, terminalRows, sweep, markImage);
+		let staticEntry = this.cachedStatic;
+		if (staticEntry === null || staticEntry.width !== width || staticEntry.signature !== staticSig) {
+			staticEntry = {
+				width,
+				signature: staticSig,
+				layout: buildWelcomeStaticLayout(stats, this.version, width, mode, undefined, terminalRows, markImage),
+			};
+			this.cachedStatic = staticEntry;
+		}
+		const lines = renderWelcomeFromStatic(staticEntry.layout, sweep);
 		this.cachedRender = { width, signature, lines };
 		if (mode === "launchpad") noteLaunchpadPainted();
 		return lines;
@@ -958,6 +1037,7 @@ class WelcomeDashboard implements WelcomeDashboardComponent {
 		this.finishSweep();
 		if (this.mode === "session") return false;
 		this.mode = "session";
+		this.cachedStatic = null;
 		this.cachedRender = null;
 		return true;
 	}
@@ -971,6 +1051,7 @@ class WelcomeDashboard implements WelcomeDashboardComponent {
 		this.last = null;
 		this.lastReading = false;
 		this.lastEpoch += 1;
+		this.cachedStatic = null;
 		this.cachedRender = null;
 		return true;
 	}
@@ -982,6 +1063,7 @@ class WelcomeDashboard implements WelcomeDashboardComponent {
 	 * `checking` for a fact that had not changed.
 	 */
 	invalidate(): void {
+		this.cachedStatic = null;
 		this.cachedRender = null;
 	}
 

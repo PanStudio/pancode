@@ -1,8 +1,13 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { GLYPH } from "./theme/glyphs.js";
-import { hasTruecolorMotionPalette, paintBrandRamp, paintWelcomeSweep } from "./theme/motion.js";
-import type { PancodeTheme } from "./theme/tokens.js";
+import {
+	hasTruecolorMotionPalette,
+	paintBrandRamp,
+	paintHorizontalBrandRampRow,
+	paintWelcomeSweep,
+} from "./theme/motion.js";
+import { type PancodeTheme, skinEpoch } from "./theme/tokens.js";
 
 /** A font written with `#` for a filled cell, drawn in the mode's full block. */
 function inked(font: Record<string, readonly string[]>): Record<string, readonly string[]> {
@@ -56,6 +61,17 @@ const WELCOME_WORDMARK_ROW: readonly string[] = Array.from({ length: 5 }, (_, ro
 	["PAN", "CODE"].map((text) => [...text].map((letter) => LETTERS[letter]?.[row] ?? "").join(" ")).join(BAND_GAP),
 );
 
+/** Plain cell width of the compact one-band wordmark. */
+export const WELCOME_WORDMARK_ROW_WIDTH = WELCOME_WORDMARK_ROW[0]?.length ?? 0;
+
+let cachedStaticRow: { theme: PancodeTheme; epoch: number; lines: string[] } | null = null;
+let cachedStaticStacked: {
+	theme: PancodeTheme;
+	epoch: number;
+	template: readonly string[];
+	lines: string[];
+} | null = null;
+
 /** The one-band mark runs from green PAN at left to azure CODE at right; below truecolor the two words are two flat tones. */
 export function paintWelcomeRowWordmark(theme: PancodeTheme, sweepProgress?: number): string[] {
 	if (theme.depth === "none") return [...WELCOME_WORDMARK_ROW];
@@ -63,18 +79,18 @@ export function paintWelcomeRowWordmark(theme: PancodeTheme, sweepProgress?: num
 		const swept = paintWelcomeSweep(theme, WELCOME_WORDMARK_ROW, sweepProgress, true);
 		if (swept !== null) return swept;
 	}
-	if (!hasTruecolorMotionPalette(theme))
-		return WELCOME_WORDMARK_ROW.map(
-			(line) =>
-				`${theme.fg("wordmark", line.slice(0, BAND_PAN_WIDTH))}${BAND_GAP}${theme.fg("wordmarkCode", line.slice(BAND_PAN_WIDTH + BAND_GAP.length))}`,
-		);
-	return WELCOME_WORDMARK_ROW.map((line) =>
-		[...line]
-			.map((glyph, column) =>
-				glyph === " " ? glyph : paintBrandRamp(theme, glyph, column / Math.max(1, line.length - 1)),
+	const epoch = skinEpoch();
+	if (cachedStaticRow !== null && cachedStaticRow.theme === theme && cachedStaticRow.epoch === epoch) {
+		return cachedStaticRow.lines;
+	}
+	const painted = !hasTruecolorMotionPalette(theme)
+		? WELCOME_WORDMARK_ROW.map(
+				(line) =>
+					`${theme.fg("wordmark", line.slice(0, BAND_PAN_WIDTH))}${BAND_GAP}${theme.fg("wordmarkCode", line.slice(BAND_PAN_WIDTH + BAND_GAP.length))}`,
 			)
-			.join(""),
-	);
+		: WELCOME_WORDMARK_ROW.map((line) => paintHorizontalBrandRampRow(theme, line));
+	cachedStaticRow = { theme, epoch, lines: painted };
+	return painted;
 }
 
 /** One vertical green-to-azure ramp: PAN above, CODE below. Below truecolor the two words are two flat tones. */
@@ -85,10 +101,21 @@ export function paintWelcomeWordmark(lines: readonly string[], theme: PancodeThe
 		const swept = paintWelcomeSweep(theme, lines, sweepProgress, false);
 		if (swept !== null) return swept;
 	}
+	const epoch = skinEpoch();
+	if (
+		cachedStaticStacked !== null &&
+		cachedStaticStacked.theme === theme &&
+		cachedStaticStacked.epoch === epoch &&
+		cachedStaticStacked.template === lines
+	) {
+		return cachedStaticStacked.lines;
+	}
 	const truecolorRamp = hasTruecolorMotionPalette(theme);
-	return lines.map((line, row) => {
+	const painted = lines.map((line, row) => {
 		if (line.trim() === "") return line;
 		if (!truecolorRamp) return theme.fg(row < STACKED_PAN_ROWS ? "wordmark" : "wordmarkCode", line);
 		return paintBrandRamp(theme, line, row / Math.max(1, lines.length - 1));
 	});
+	cachedStaticStacked = { theme, epoch, template: lines, lines: painted };
+	return painted;
 }
