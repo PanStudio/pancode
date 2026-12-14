@@ -495,9 +495,9 @@ export class AcpClient {
 			...(projected._meta[ACP_TURN_META_KEY] ? { details: projected._meta[ACP_TURN_META_KEY] } : {}),
 		};
 	}
-	async close(sessionId: string) {
+	async close(sessionId: string, timeoutMs = 2000) {
 		try {
-			if (!this.transport.closed) await this.request("session/close", { sessionId }, 2000);
+			if (!this.transport.closed) await this.request("session/close", { sessionId }, timeoutMs);
 		} finally {
 			this.transport.close();
 			if (!(await this.transport.waitForExit(500))) await this.transport.forceTerminate();

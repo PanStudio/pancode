@@ -33,21 +33,24 @@ export function retireDetached(host: RetirementHost, entry: Entry) {
 	});
 }
 
+/** Covers a slow-to-stop provider stream (cut after 5 s) plus checkpoint and close, without slowing idle closes. */
+const BUSY_CLOSE_TIMEOUT_MS = 7_000;
+
 async function retireEntry(host: RetirementHost, entry: Entry) {
 	entry.closing = true;
 	clearTimeout(entry.jobTimer);
 	try {
-		if (
-			(entry.turnId || entry.contextCommand || host.snapshot(entry.id).contextWork?.active) &&
+		const busy =
+			Boolean(entry.turnId || entry.contextCommand || host.snapshot(entry.id).contextWork?.active) &&
 			!entry.queued &&
-			!entry.client.transport.closed
-		) {
+			!entry.client.transport.closed;
+		if (busy) {
 			entry.permissions?.cancel();
 			entry.interviews?.cancel();
 			entry.elicitations?.cancel();
 		}
 		// Closing is the owner's right whoever holds input control; session/close cancels and settles active work before checkpointing.
-		await entry.client.close(entry.id);
+		await (busy ? entry.client.close(entry.id, BUSY_CLOSE_TIMEOUT_MS) : entry.client.close(entry.id));
 	} catch {
 		await entry.client.transport.forceTerminate();
 	}
