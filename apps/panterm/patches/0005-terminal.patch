@@ -91,7 +91,7 @@ index 0c01d373d1bd77aa8648c16d7c92234909fc365b..56325604da0deddd0c1ae1714bb786b2
 
  /// Mode for clearing line.
 diff --git a/rio-vt/src/crosswords/mod.rs b/rio-vt/src/crosswords/mod.rs
-index 51733b3574a673c9cbd2a4df50a48f04a6de4003..324905245c78e481f7fb8f3b303bcc0b03f147d8 100644
+index 51733b3574a673c9cbd2a4df50a48f04a6de4003..143f2bbb8b88dbcf9722ca108ef5dace71fd49ac 100644
 --- a/rio-vt/src/crosswords/mod.rs
 +++ b/rio-vt/src/crosswords/mod.rs
 @@ -110,6 +110,8 @@ bitflags! {
@@ -256,7 +256,7 @@ index 51733b3574a673c9cbd2a4df50a48f04a6de4003..324905245c78e481f7fb8f3b303bcc0b
                      .cursor
                      .template
                      .set_extras_id(new_id.filter(|&id| id != 0));
-@@ -2515,8 +2545,8 @@ impl<U: EventListener> Crosswords<U> {
+@@ -2515,13 +2545,15 @@ impl<U: EventListener> Crosswords<U> {
              self.grid.saved_cursor = self.grid.cursor.clone();
 
              // Reset alternate screen contents.
@@ -267,7 +267,16 @@ index 51733b3574a673c9cbd2a4df50a48f04a6de4003..324905245c78e481f7fb8f3b303bcc0b
 
              // The alt screen starts blank: sixel/iTerm2 placements
              // stashed from a previous alt session die with its
-@@ -2546,7 +2576,18 @@ impl<U: EventListener> Crosswords<U> {
+-            // contents (DEC grid-plane semantics; kitty state
+-            // intentionally persists per screen).
++            // contents (DEC grid-plane semantics; non-virtual kitty
++            // placements are dropped with the alt grid on exit to match
++            // kitty's mode-1049 `alt_grman.clear(true)`, while kitty
++            // images and virtual placements persist per screen).
+             let stale = &mut self.graphics.kitty_inactive_screen;
+             if !stale.atlas_placements.is_empty() {
+                 let keys: Vec<u64> = stale.atlas_key_refs.keys().copied().collect();
+@@ -2546,7 +2578,21 @@ impl<U: EventListener> Crosswords<U> {
              &mut self.inactive_keyboard_mode_idx,
          );
 
@@ -281,13 +290,16 @@ index 51733b3574a673c9cbd2a4df50a48f04a6de4003..324905245c78e481f7fb8f3b303bcc0b
 +            );
 +        } else if let Some(primary) = self.inactive_grid.take() {
 +            // Leaving alt screen restores the primary grid and drops the
-+            // discarded alt grid immediately (next entry always resets it).
++            // discarded alt grid along with its non-virtual kitty placements
++            // (matching kitty's mode-1049 `alt_grman.clear(true)` so no
++            // placement outlives the grid whose `lines_evicted` anchored it).
 +            self.grid = primary;
++            self.graphics.kitty_placements.clear();
 +        }
          self.mode ^= Mode::ALT_SCREEN;
          self.selection = None;
 
-@@ -2830,6 +2871,10 @@ impl<U: EventListener> Crosswords<U> {
+@@ -2830,6 +2876,10 @@ impl<U: EventListener> Crosswords<U> {
  }
 
  impl<U: EventListener> Handler for Crosswords<U> {
@@ -298,7 +310,7 @@ index 51733b3574a673c9cbd2a4df50a48f04a6de4003..324905245c78e481f7fb8f3b303bcc0b
      #[inline]
      fn set_mode(&mut self, mode: AnsiMode) {
          let mode = match mode {
-@@ -2978,6 +3023,13 @@ impl<U: EventListener> Handler for Crosswords<U> {
+@@ -2978,6 +3028,13 @@ impl<U: EventListener> Handler for Crosswords<U> {
                  self.mode.insert(Mode::SYNC_UPDATE);
                  self.sync_update_started = Some(crate::time::Instant::now());
              }
@@ -312,7 +324,7 @@ index 51733b3574a673c9cbd2a4df50a48f04a6de4003..324905245c78e481f7fb8f3b303bcc0b
          }
      }
 
-@@ -3047,6 +3099,9 @@ impl<U: EventListener> Handler for Crosswords<U> {
+@@ -3047,6 +3104,9 @@ impl<U: EventListener> Handler for Crosswords<U> {
              }
              NamedPrivateMode::GraphemeCluster => self.mode.remove(Mode::GRAPHEME_CLUSTER),
              NamedPrivateMode::SyncUpdate => self.end_sync_update(),
@@ -322,7 +334,7 @@ index 51733b3574a673c9cbd2a4df50a48f04a6de4003..324905245c78e481f7fb8f3b303bcc0b
          }
      }
 
-@@ -3105,6 +3160,9 @@ impl<U: EventListener> Handler for Crosswords<U> {
+@@ -3105,6 +3165,9 @@ impl<U: EventListener> Handler for Crosswords<U> {
                  NamedPrivateMode::SyncUpdate => {
                      self.mode.contains(Mode::SYNC_UPDATE).into()
                  }
@@ -332,7 +344,7 @@ index 51733b3574a673c9cbd2a4df50a48f04a6de4003..324905245c78e481f7fb8f3b303bcc0b
                  NamedPrivateMode::ColumnMode => ModeState::NotSupported,
              },
              PrivateMode::Unknown(_) => ModeState::NotSupported,
-@@ -3272,6 +3330,9 @@ impl<U: EventListener> Handler for Crosswords<U> {
+@@ -3272,6 +3335,9 @@ impl<U: EventListener> Handler for Crosswords<U> {
 
      #[inline]
      fn push_title(&mut self) {
@@ -342,7 +354,7 @@ index 51733b3574a673c9cbd2a4df50a48f04a6de4003..324905245c78e481f7fb8f3b303bcc0b
          trace!("Pushing '{:?}' onto title stack", self.title);
 
          if self.title_stack.len() >= TITLE_STACK_MAX_DEPTH {
-@@ -3287,6 +3348,9 @@ impl<U: EventListener> Handler for Crosswords<U> {
+@@ -3287,6 +3353,9 @@ impl<U: EventListener> Handler for Crosswords<U> {
 
      #[inline]
      fn pop_title(&mut self) {
@@ -352,7 +364,7 @@ index 51733b3574a673c9cbd2a4df50a48f04a6de4003..324905245c78e481f7fb8f3b303bcc0b
          trace!("Attempting to pop title from stack...");
 
          if let Some(popped) = self.title_stack.pop() {
-@@ -3433,12 +3497,14 @@ impl<U: EventListener> Handler for Crosswords<U> {
+@@ -3433,12 +3502,14 @@ impl<U: EventListener> Handler for Crosswords<U> {
      #[inline]
      fn reset_state(&mut self) {
          if self.mode.contains(Mode::ALT_SCREEN) {
@@ -369,7 +381,7 @@ index 51733b3574a673c9cbd2a4df50a48f04a6de4003..324905245c78e481f7fb8f3b303bcc0b
          self.scroll_region = Line(0)..Line(self.grid.screen_lines() as i32);
          self.tabs = TabStops::new(self.grid.columns());
          self.title_stack = Vec::new();
-@@ -3570,7 +3636,15 @@ impl<U: EventListener> Handler for Crosswords<U> {
+@@ -3570,7 +3641,15 @@ impl<U: EventListener> Handler for Crosswords<U> {
      }
 
      fn set_title(&mut self, title: Option<String>) {
@@ -386,7 +398,7 @@ index 51733b3574a673c9cbd2a4df50a48f04a6de4003..324905245c78e481f7fb8f3b303bcc0b
          if title != self.title {
              self.title = title;
              self.event_proxy.send_event(
-@@ -3581,12 +3655,17 @@ impl<U: EventListener> Handler for Crosswords<U> {
+@@ -3581,12 +3660,17 @@ impl<U: EventListener> Handler for Crosswords<U> {
      }
 
      fn set_progress_report(&mut self, report: crate::event::ProgressReport) {
@@ -407,7 +419,7 @@ index 51733b3574a673c9cbd2a4df50a48f04a6de4003..324905245c78e481f7fb8f3b303bcc0b
              return;
          }
          self.program_status_seen = true;
-@@ -3597,7 +3676,7 @@ impl<U: EventListener> Handler for Crosswords<U> {
+@@ -3597,7 +3681,7 @@ impl<U: EventListener> Handler for Crosswords<U> {
      }
 
      fn report_program_status_support(&mut self, terminator: &str) {
@@ -416,7 +428,7 @@ index 51733b3574a673c9cbd2a4df50a48f04a6de4003..324905245c78e481f7fb8f3b303bcc0b
              return;
          }
          // The reply only ever carries this fixed list, never anything a
-@@ -3611,6 +3690,9 @@ impl<U: EventListener> Handler for Crosswords<U> {
+@@ -3611,6 +3695,9 @@ impl<U: EventListener> Handler for Crosswords<U> {
      }
 
      fn prompt_start(&mut self) {
@@ -426,7 +438,7 @@ index 51733b3574a673c9cbd2a4df50a48f04a6de4003..324905245c78e481f7fb8f3b303bcc0b
          // A running command stays open across `A`: a program that
          // draws prompts of its own (a shell on an `ssh` host, a nested
          // shell) must not make the shell's eventual `D` go unreported.
-@@ -3625,12 +3707,18 @@ impl<U: EventListener> Handler for Crosswords<U> {
+@@ -3625,12 +3712,18 @@ impl<U: EventListener> Handler for Crosswords<U> {
      }
 
      fn command_start(&mut self) {
@@ -445,7 +457,7 @@ index 51733b3574a673c9cbd2a4df50a48f04a6de4003..324905245c78e481f7fb8f3b303bcc0b
          // Without a `C` there is no command to report: the shell is
          // closing a command line it never ran, or marks only ends.
          let Some(started) = self.command_started_at.take() else {
-@@ -3647,6 +3735,9 @@ impl<U: EventListener> Handler for Crosswords<U> {
+@@ -3647,6 +3740,9 @@ impl<U: EventListener> Handler for Crosswords<U> {
      }
 
      fn set_current_directory(&mut self, path: Option<std::path::PathBuf>) {
@@ -455,7 +467,7 @@ index 51733b3574a673c9cbd2a4df50a48f04a6de4003..324905245c78e481f7fb8f3b303bcc0b
          trace!("Setting working directory {:?}", path);
          if self.current_directory == path {
              return;
-@@ -3699,6 +3790,9 @@ impl<U: EventListener> Handler for Crosswords<U> {
+@@ -3699,6 +3795,9 @@ impl<U: EventListener> Handler for Crosswords<U> {
      /// Store data into clipboard.
      #[inline]
      fn clipboard_store(&mut self, clipboard: u8, base64: &[u8]) {
@@ -465,7 +477,7 @@ index 51733b3574a673c9cbd2a4df50a48f04a6de4003..324905245c78e481f7fb8f3b303bcc0b
          let clipboard_type = match clipboard {
              b'c' => ClipboardType::Clipboard,
              b'p' | b's' => ClipboardType::Selection,
-@@ -4120,8 +4214,9 @@ impl<U: EventListener> Handler for Crosswords<U> {
+@@ -4120,8 +4219,9 @@ impl<U: EventListener> Handler for Crosswords<U> {
      #[inline]
      fn report_version(&mut self) {
          trace!("Reporting terminal version (XTVERSION)");
@@ -477,7 +489,7 @@ index 51733b3574a673c9cbd2a4df50a48f04a6de4003..324905245c78e481f7fb8f3b303bcc0b
          self.event_proxy
              .send_event(RioEvent::PtyWrite(self.route_id, text), self.window_id);
      }
-@@ -4383,6 +4478,9 @@ impl<U: EventListener> Handler for Crosswords<U> {
+@@ -4383,6 +4483,9 @@ impl<U: EventListener> Handler for Crosswords<U> {
 
      #[inline]
      fn set_hyperlink(&mut self, hyperlink: Option<Hyperlink>) {
@@ -487,7 +499,7 @@ index 51733b3574a673c9cbd2a4df50a48f04a6de4003..324905245c78e481f7fb8f3b303bcc0b
          // OSC 8 hyperlinks live in `Grid::extras_table` after the cell
          // repack. Setting one allocates a side-table slot holding the
          // Hyperlink and stores its id on the cursor template, so every
-@@ -4451,12 +4549,18 @@ impl<U: EventListener> Handler for Crosswords<U> {
+@@ -4451,12 +4554,18 @@ impl<U: EventListener> Handler for Crosswords<U> {
 
      #[inline]
      fn bell(&mut self) {
@@ -506,7 +518,7 @@ index 51733b3574a673c9cbd2a4df50a48f04a6de4003..324905245c78e481f7fb8f3b303bcc0b
          self.event_proxy.send_event(
              RioEvent::DesktopNotification { title, body },
              self.window_id,
-@@ -4470,6 +4574,9 @@ impl<U: EventListener> Handler for Crosswords<U> {
+@@ -4470,6 +4579,9 @@ impl<U: EventListener> Handler for Crosswords<U> {
 
      #[inline]
      fn clipboard_load(&mut self, clipboard: u8, terminator: &str) {
@@ -516,7 +528,7 @@ index 51733b3574a673c9cbd2a4df50a48f04a6de4003..324905245c78e481f7fb8f3b303bcc0b
          let clipboard_type = match clipboard {
              b'c' => ClipboardType::Clipboard,
              b'p' | b's' => ClipboardType::Selection,
-@@ -4771,6 +4878,9 @@ impl<U: EventListener> Handler for Crosswords<U> {
+@@ -4771,6 +4883,9 @@ impl<U: EventListener> Handler for Crosswords<U> {
 
      #[inline]
      fn sixel_graphic_start(&mut self, params: &Params) {
@@ -526,7 +538,7 @@ index 51733b3574a673c9cbd2a4df50a48f04a6de4003..324905245c78e481f7fb8f3b303bcc0b
          let palette = self.graphics.sixel_shared_palette.take();
          self.graphics.sixel_parser = Some(Box::new(sixel::Parser::new(params, palette)));
      }
-@@ -4818,6 +4928,9 @@ impl<U: EventListener> Handler for Crosswords<U> {
+@@ -4818,6 +4933,9 @@ impl<U: EventListener> Handler for Crosswords<U> {
          palette: Option<Vec<ColorRgb>>,
          cursor_movement: Option<u8>,
      ) {
@@ -536,7 +548,7 @@ index 51733b3574a673c9cbd2a4df50a48f04a6de4003..324905245c78e481f7fb8f3b303bcc0b
          debug!(
              "insert_graphic called: id={}, {}x{}, format={:?}, cursor_movement={:?}",
              graphic.id.get(),
-@@ -5471,6 +5584,9 @@ impl<U: EventListener> Handler for Crosswords<U> {
+@@ -5471,6 +5589,9 @@ impl<U: EventListener> Handler for Crosswords<U> {
          width: u8,
          layout: rio_graphics::glyph_layout::GlyphLayout,
      ) -> Result<(), crate::ansi::glyph_protocol::RegisterError> {
@@ -546,7 +558,7 @@ index 51733b3574a673c9cbd2a4df50a48f04a6de4003..324905245c78e481f7fb8f3b303bcc0b
          use crate::ansi::glyph_protocol::{is_pua, GlyphPayload, RegisterError};
          use rio_graphics::glyph::glyf_decode;
          use rio_graphics::glyph::glyph_registry::{
-@@ -5592,6 +5708,9 @@ impl<U: EventListener> Handler for Crosswords<U> {
+@@ -5592,6 +5713,9 @@ impl<U: EventListener> Handler for Crosswords<U> {
      #[cfg(feature = "graphics")]
      #[cfg(feature = "graphics")]
      fn glyph_clear(&mut self, cp: Option<u32>) {
@@ -556,7 +568,7 @@ index 51733b3574a673c9cbd2a4df50a48f04a6de4003..324905245c78e481f7fb8f3b303bcc0b
          // Nothing to clear if nothing was ever registered.
          let Some(registry) = self.glyph_registry.as_ref() else {
              return;
-@@ -5606,6 +5725,9 @@ impl<U: EventListener> Handler for Crosswords<U> {
+@@ -5606,6 +5730,9 @@ impl<U: EventListener> Handler for Crosswords<U> {
      }
 
      fn glyph_query(&mut self, cp: u32) {
@@ -566,7 +578,7 @@ index 51733b3574a673c9cbd2a4df50a48f04a6de4003..324905245c78e481f7fb8f3b303bcc0b
          // Defer to the frontend: only it has access to both the per-
          // route registry and the FontLibrary, so only it can compute
          // the System / Glossary / Both bits accurately. The frontend
-@@ -5624,6 +5746,9 @@ impl<U: EventListener> Handler for Crosswords<U> {
+@@ -5624,6 +5751,9 @@ impl<U: EventListener> Handler for Crosswords<U> {
      fn kitty_chunking_state_mut(
          &mut self,
      ) -> Option<&mut crate::ansi::kitty_graphics_protocol::KittyGraphicsState> {
@@ -576,7 +588,7 @@ index 51733b3574a673c9cbd2a4df50a48f04a6de4003..324905245c78e481f7fb8f3b303bcc0b
          Some(&mut self.graphics.kitty_chunking_state)
      }
  }
-@@ -8444,17 +8569,17 @@ mod tests {
+@@ -8444,17 +8574,17 @@ mod tests {
          // Verify the event is PtyWrite with the correct format
          match &captured_events[0] {
              RioEvent::PtyWrite(_route_id, text) => {
@@ -599,7 +611,7 @@ index 51733b3574a673c9cbd2a4df50a48f04a6de4003..324905245c78e481f7fb8f3b303bcc0b
                  assert_eq!(
                      text, &expected,
                      "XTVERSION response should match expected format"
-@@ -9755,6 +9880,81 @@ mod tests {
+@@ -9755,6 +9885,81 @@ mod tests {
          assert!(!cw.mode().contains(Mode::GRAPHEME_CLUSTER));
      }
 
