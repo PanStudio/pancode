@@ -38,9 +38,9 @@ entries:
     category: developer-tools
     lineage: &a1
       kind: native
-    version: 0.1.3
+    version: 0.1.4
     sourceUrl: packs/extensions/arena
-    sha256: a8bcff5a6824ec3e0776cee50f27f50495abaa4846ccfed311060ce356fe68cd
+    sha256: 026ccbd9207af24b6bc1ae4ca253836838cb2f6916ab7c544323a0da646ba80c
     license: LicenseRef-PanCode-1.0
     tier: core
     envelopeDigest: 7e656e63c5f05e76e019d4a108aead6e5de6e8cf5ccd7aa1a25141b63738fc04
@@ -107,25 +107,6 @@ entries:
     provides:
       - kind: skill
         name: ast-grep
-  - kind: plugin
-    publisher: panstudio
-    name: autotldr
-    description: Point it at anything. Get back what it means, in the shape you asked for.
-    category: documents-and-knowledge
-    lineage:
-      kind: native
-    version: 0.2.2
-    source:
-      repo: https://github.com/PanStudio/pantldr
-      commit: 916f00889ad511c920ba1792049d46119e487c14
-      subdir: pancode
-    sha256: 38506f59891251d77a6fa77dcc64048e0525f59c732fb04b10249873cb10f4ac
-    license: Apache-2.0
-    tier: verified
-    mcpDigest: bbc89a38c0b5b7ff00604044c9d4a027ed81bfa87b2c6af62a9b72b6c568c921
-    provides:
-      - kind: mcp
-        name: autotldr
   - kind: skill
     publisher: pancode
     name: backlog
@@ -189,9 +170,9 @@ entries:
       each run ended, its gates, refusals and tokens.
     category: developer-tools
     lineage: *a1
-    version: 0.1.10
+    version: 0.1.11
     sourceUrl: packs/extensions/campaign
-    sha256: 373af931b6decd55e809a7535f814b9954ff55d72b3d2de6a6d02b0c6668c7fb
+    sha256: b36f03c60290fc4ea57efec832cccdfaf7ba05c7d9a961c3b4a708069130dc68
     license: LicenseRef-PanCode-1.0
     tier: core
     envelopeDigest: 827cbbda78d92d54088426155b695ff126f9b2907d5945e2cad79fa05594879e
@@ -447,9 +428,9 @@ entries:
       - add an extension hook
       - create an extension workspace
       - debug extension reload
-    version: 0.1.13
+    version: 0.1.14
     sourceUrl: packs/skills/meta/extension-authoring
-    sha256: 16a14066ee765f7cbca2bbbeec527a402b81284a9f9d6952731a59a929431de4
+    sha256: ec5d1f104383a89b2dbda2636a4ae2cf7607228f18a1cf9ad5532a9ba66ff7bc
     license: LicenseRef-PanCode-1.0
     tier: core
     provides:
@@ -617,15 +598,15 @@ entries:
     category: documents-and-knowledge
     lineage:
       kind: native
-    version: 1.3.0
+    version: 1.4.0
     source:
       repo: https://github.com/PanStudio/keepindex
-      commit: b72b1f9e13a095cf1138308dd301c3cf90cae998
+      commit: 6d3ccdfc6ccc8ae31f21a563148ce4226fa57082
       subdir: pancode
-    sha256: a733389700c12ff43bb16d364844b71eca5ade988dea7c39dd15c6fb07e9fd51
+    sha256: 105883566d8ffc8f4403acede397ed5816dc10cc506a59feac7d38c0d99ebbc6
     license: Apache-2.0
     tier: verified
-    mcpDigest: 4a01f57bb55fe31cdc9a48c1174f99b3f618355e955ae0a27181b2d524bcfa06
+    mcpDigest: a14221a16be2ad1219fd2503e7f1521227074b7f08c673a8b8ee2a4e4781e707
     provides:
       - kind: mcp
         name: keepindex
@@ -751,15 +732,15 @@ entries:
     category: papers-and-writing
     lineage:
       kind: native
-    version: 0.4.0
+    version: 0.5.0
     source:
       repo: https://github.com/PanStudio/pancite
-      commit: d1a950efca44d5d9a490d98df6dc0d66782c6442
+      commit: d5178dd9dd585bea3fa7609d980e5d84c8f7b1ea
       subdir: pancode
-    sha256: 4c9e59442bfefe8143137e7f12f82e14d047ddc6557dfa0f172f24894e95edd6
+    sha256: a008377087601fb22dfa9f2cfdb00b324d0786c4fbc40cf945df68a313a35069
     license: Apache-2.0
     tier: verified
-    mcpDigest: 6529ec220ab74fe47e482e9d93b91f5b77d607f2f1d9c22241955bff78de8516
+    mcpDigest: affae6e86ff7f5fb938ff172c83e00581debebc7d6fb475a25587e47d67dc9e2
     provides:
       - kind: mcp
         name: pancite
@@ -799,14 +780,39 @@ entries:
       - smoke the candidate build
       - check the live smoke route
       - choose a focused PanCode test
-    version: 0.6.3
+    version: 0.6.4
     sourceUrl: packs/skills/meta/pancode-test
-    sha256: fd5e91d0a0e39b5fdda9e653bc69607a9fa1ff53160d001ea4634348e659ef58
+    sha256: 5554028865004dde218878ce8ae295bc20b4bf0d18543d2ee1049d1118eea8c5
     license: LicenseRef-PanCode-1.0
     tier: core
     provides:
       - kind: skill
         name: pancode-test
+  - kind: plugin
+    publisher: panstudio
+    name: pantldr
+    description: Point it at anything. Get back what it means, in the shape you asked for.
+    category: documents-and-knowledge
+    lineage:
+      kind: native
+    version: 0.4.0
+    source:
+      repo: https://github.com/PanStudio/pantldr
+      commit: 4aea86d27e292a3306873f4638d76753d3f13bc0
+      subdir: pancode
+    sha256: 6981d5dbcb3646181e50daf5cac7948256b6f32a8efd75746736e3145b46acae
+    license: Apache-2.0
+    tier: verified
+    mcpDigest: 377f99bdb60f79cda519680af348b3f64a833f7d1b71105bc59b945c73c68158
+    provides:
+      - kind: mcp
+        name: pantldr
+      - kind: skill
+        name: pantldr
+        description: "Grounded evidence for local files, folders and mixed-format
+          collections from PanTLDR's native extractors: spreadsheet formula
+          graphs, dataset structure, document and code units, cross-file links,
+          and named gaps, every unit addressed to its source, under…"
   - kind: skill
     publisher: pancode
     name: panvoice
@@ -824,9 +830,9 @@ entries:
       - voice line to this session
       - phone approvals
       - push notifications for approvals
-    version: 0.1.0
+    version: 0.1.1
     sourceUrl: packs/skills/workflow/panvoice
-    sha256: f780195a4dbc3ace13e835587a8c8cbc0cda10a5b0526ed2360ffef5c87d8aee
+    sha256: de57a603fe64f5776e0908cdb0c50ec41d507b462f2be06acd9488955526fd10
     license: LicenseRef-PanCode-1.0
     tier: core
     provides:
@@ -839,14 +845,15 @@ entries:
     category: papers-and-writing
     lineage:
       kind: native
-    version: 1.2.0
+    version: 1.4.0
     source:
       repo: https://github.com/PanStudio/panwrite
-      commit: 92114d4d060c2f4eb0cb6482d3f63fc25dd24a95
+      commit: 503a5d79ac901c622880ca9df0e5770cdcbb5d22
       subdir: pancode/plugin
-    sha256: ed40607b531b437754238b3e3bf6ec109a108d7de3e1bf14bec93bb3af75804c
+    sha256: 508a5ef195ca3c52baa2b39246bd1c571994cae06b4dfd243ff1599d69555457
     license: Apache-2.0
     tier: verified
+    mcpDigest: ffd3388a51af0c2f1936177f29eb3e51e094be2950420fece32a2e6181c68e7a
     provides:
       - kind: agent
         name: panwrite-argument-verifier
@@ -914,6 +921,8 @@ entries:
           prose or the explicitly requested scaffold. Preserve the author’s
           epistemic authority, make only supported claims, and leave an
           auditable account of what was produced and what remains…
+      - kind: mcp
+        name: pancite
       - kind: playbook
         name: panwrite-draft-review
         description: Draft one approved section and independently review its argument
@@ -1115,15 +1124,15 @@ entries:
     category: papers-and-writing
     lineage:
       kind: native
-    version: 1.2.0
+    version: 1.4.0
     source:
       repo: https://github.com/PanStudio/panwrite
-      commit: 92114d4d060c2f4eb0cb6482d3f63fc25dd24a95
+      commit: 503a5d79ac901c622880ca9df0e5770cdcbb5d22
       subdir: pancode/extension
-    sha256: ad233fae22a5c21ebc02dfb12a6f98ea7abcba8b40719cffc5bd9752c1364486
+    sha256: c370ea903a5b05d066cd7fbc941ac3f362fb616d4b3f61b4712171b48ff7e7be
     license: Apache-2.0
     tier: verified
-    envelopeDigest: fb148854107ba21895764ff285b4a98c37e8b558dc61abb4f3b21f9c825f5e7d
+    envelopeDigest: 5d06c768d38243c5c8405a9150cc431ec023a5862f573dc1ebdb1164452fced2
     plugin: panwrite
     provides:
       - kind: extension
@@ -1256,9 +1265,9 @@ entries:
       and kept only on a clear improvement.
     category: developer-tools
     lineage: *a1
-    version: 0.1.10
+    version: 0.1.11
     sourceUrl: packs/extensions/research
-    sha256: 171642ba86792ef64152d93eec32385af26180dd279cd2032a5e9a4b79f41595
+    sha256: 3e747dac50316560f9de2b4cfc0876ac2e7ce807558b1368e1561ef0b6315276
     license: LicenseRef-PanCode-1.0
     tier: core
     envelopeDigest: fa961ebce45f2f7d84fbea580ec531dc2e4153c537d5e5adb8786c238f97ab3f
