@@ -696,8 +696,11 @@ export const URL_STEP: Step = {
 		}
 		answers.url = url;
 		if (!recheck) wizard.answer("URL", url);
-		const httpWarning = plainHttpWarning(url);
-		if (httpWarning) wizard.presenter.warn(httpWarning);
+		// Terminal rails retain the initial URL warning across credential rechecks; hosted wizards clear messages between steps.
+		if (!recheck || wizard.host !== undefined) {
+			const httpWarning = plainHttpWarning(url);
+			if (httpWarning) wizard.presenter.warn(httpWarning);
+		}
 		const authenticated = await reportReachability(wizard, answers, runtime, url, bareHost);
 		if (!authenticated && runtime.auth === "api-key") {
 			answers.keyRequested = true;

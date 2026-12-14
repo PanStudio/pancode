@@ -161,8 +161,11 @@ export async function runQuickConnect(prompts: ConfigurePrompts): Promise<"conne
 				connection = undefined;
 			} else if (step === "key") {
 				presenter.note(`Endpoint: ${url}`);
-				const httpWarning = plainHttpWarning(url);
-				if (httpWarning) presenter.warn(httpWarning);
+				// clearScreen() only redraws on interactive terminals; avoid repeating the address warning on non-TTY streams.
+				if (prompts.interactive) {
+					const httpWarning = plainHttpWarning(url);
+					if (httpWarning) presenter.warn(httpWarning);
+				}
 				if (optionalKey)
 					presenter.note("Some APIs publish models publicly but require a key for chat. Leave blank for a keyless server.");
 				key = (await prompts.text("API key (saved locally when you choose Connect)", "", true)) || undefined;
