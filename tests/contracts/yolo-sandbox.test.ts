@@ -1858,8 +1858,8 @@ describe("true yolo", () => {
 			["pancode config trust plugins", /pancode config trust plugins/u],
 			["pancode config set safety.autonomy yolo", /pancode config set safety\.autonomy yolo/u],
 			["pancode fleet hosts setup node-a", /pancode fleet hosts setup node-a/u],
-			// F5 (2901edrtr8gd): raw-text settings-authority excerpt skips `pancode-gym` in TMPDIR and centers on the launcher verb.
-			["pancode fleet hosts setup node-a", /pancode fleet hosts setup node-a/u, "TMPDIR=/tmp/pancode-gym "],
+			// F5 (2901edrtr8gd): raw-text settings-authority excerpt skips a scratch directory in TMPDIR and centers on the launcher verb.
+			["pancode fleet hosts setup node-a", /pancode fleet hosts setup node-a/u, "TMPDIR=/tmp/pancode-scratch "],
 		] as ReadonlyArray<readonly [string, RegExp, string?]>) {
 			const hit = judge(`${prefix}H=$(mktemp -d); node -e '\n${longPadding}${snippet}\n${longPadding}'`);
 			strictEqual(hit.ruleId, "yolo-floor-raw-text", snippet);

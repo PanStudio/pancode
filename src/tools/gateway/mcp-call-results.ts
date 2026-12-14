@@ -36,12 +36,16 @@ import type { ToolInvokeOptions } from "../registry/contract.js";
 import { nestedBlockedResult } from "../registry/nested-calls.js";
 import { imageOmissionNotice, offloadPointer, writeToolOffload } from "../result-shaping.js";
 import type { ToolResult } from "../tool-spec.js";
+import { DEFAULT_MAX_BYTES } from "../truncate.js";
 import { byteLength } from "../truncate-utf8.js";
 import type { GatewayMcpServer, ServerState } from "./mcp-capability-types.js";
 import { catalogRemedy } from "./mcp-catalog-change.js";
 
-/** Model-visible bytes of one MCP result before the rest is offloaded. */
-export const MCP_RESULT_CONTEXT_BYTES = 16 * 1024;
+/**
+ * Tool-policy ceiling for one MCP result's model-visible bytes. The registry's hard cap takes the smaller of this
+ * and the session's `context.toolResultMaxBytes`, so the setting is what bounds MCP output (#66).
+ */
+export const MCP_RESULT_CONTEXT_BYTES = DEFAULT_MAX_BYTES;
 
 /** Shortest gap between two progress redraws of one call, however often its server reports. */
 const MCP_PROGRESS_INTERVAL_MS = 250;
@@ -276,7 +280,7 @@ export async function boundedImageResult(
 	try {
 		let budget =
 			Math.min(reservation.callCapBytes, options?.toolResultMaxBytes ?? readMaxBytes()) -
-			Math.min(byteLength(output), MCP_RESULT_CONTEXT_BYTES) -
+			Math.min(byteLength(output), options?.toolResultMaxBytes ?? MCP_RESULT_CONTEXT_BYTES) -
 			512;
 		const bounded: ImageContent[] = [];
 		for (const image of images) {

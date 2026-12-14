@@ -8,7 +8,7 @@ type LocalModelFamily =
 	| "gemma-4"
 	| "unknown";
 
-export function normalizeModelIdForFamily(modelId: string | null | undefined): string {
+function normalizeModelIdForFamily(modelId: string | null | undefined): string {
 	return (modelId ?? "").trim().toLowerCase().replace(/_/g, "-");
 }
 
@@ -27,8 +27,6 @@ export function inferLocalModelFamily(modelId: string | null | undefined): Local
 		return "nemotron-3-nano-omni";
 	}
 	if (normalized.includes("qwen3")) return "qwen3";
-	if (normalized.includes("gemma-4") || normalized.includes("gemma4") || normalized.includes("gemopus")) {
-		return "gemma-4";
-	}
+	if (normalized.includes("gemma-4") || normalized.includes("gemma4")) return "gemma-4";
 	return "unknown";
 }

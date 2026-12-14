@@ -5,7 +5,7 @@ description: Implements bounded code changes, repairs, and refactors. Behavior-p
 tools:
   required: [read, {anyOf: [write, edit]}, context]
   optional: [grep, find, ls, web_fetch, git, verify, code_nav, bash, ledger, limitation, store, data]
-skills: [fix-issue, ship]
+skills: [fix-issue, ts-standards, ast-grep]
 audience: base
 category: implement
 capabilityClass: workspace-edit

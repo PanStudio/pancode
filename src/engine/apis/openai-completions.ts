@@ -32,7 +32,6 @@ import type { ResponseModelIdObservation } from "../../core/response-model-id.js
 import type { CacheReadField, CacheWriteField, ReasoningTokensField } from "../../core/token-split.js";
 import { stripDeadToolCallMarkup } from "../../core/tool-call-markup.js";
 import { isRecord } from "../../core/type-guards.js";
-import { normalizeModelIdForFamily } from "../../domains/providers/model-family.js";
 import {
 	type ResolvedModelRuntimeCapabilities,
 	reasoningClassForMechanism,
@@ -786,16 +785,15 @@ function harmonyToolTurnsWithOneAnalysis(context: Context, resolved: ResolvedMod
 }
 
 /**
- * Qwopus copies reasoning replayed on its own tool turns and so re-emits the
- * call that reasoning led to. Replaying captured first-repeat requests through
- * litellm repeated the prior call 12 of 18 times as sent and 0 of 18 with the
- * reasoning removed. The tool call and its result carry the loop forward, so
- * only the thinking goes. Other families stay as they are: Harmony and
- * providers that require the field depend on this replay. Request only; the
- * saved transcript never changes.
+ * Some local checkpoints copy reasoning replayed on their own tool turns and so
+ * re-emit the call that reasoning led to. A profile declares that with
+ * `quirks.toolTurnReasoning: drop`; the tool call and its result carry the loop
+ * forward, so only the thinking goes. Everything else keeps the replay: Harmony
+ * and providers that require the field depend on it. Request only; the saved
+ * transcript never changes (#66).
  */
-function qwopusToolTurnsWithoutReasoning(context: Context, resolved: ResolvedModelRuntimeCapabilities): Context {
-	if (!normalizeModelIdForFamily(resolved.modelId).includes("qwopus")) return context;
+function toolTurnsWithoutDeclaredReasoning(context: Context, resolved: ResolvedModelRuntimeCapabilities): Context {
+	if (resolved.quirks?.toolTurnReasoning !== "drop") return context;
 	return {
 		...context,
 		messages: context.messages.map((message) =>
@@ -1610,7 +1608,7 @@ function streamCompletions<TOptions extends StreamOptions>(
 	const resolved = resolvedCapabilitiesForModel(model, level);
 	const effectiveContext = stripsThinking(resolved)
 		? stripThinkingFromContext(context)
-		: qwopusToolTurnsWithoutReasoning(harmonyToolTurnsWithOneAnalysis(context, resolved), resolved);
+		: toolTurnsWithoutDeclaredReasoning(harmonyToolTurnsWithOneAnalysis(context, resolved), resolved);
 	// Pi's credential check reads request headers, while its HTTP client also
 	// reads model headers. Forward both so header-authenticated connections pass both.
 	const transportOptions = model.headers

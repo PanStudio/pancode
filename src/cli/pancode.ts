@@ -739,7 +739,8 @@ export async function runPancodeCommand(
 		const trustCheck = precheckProjectTrust(process.cwd());
 		if (trustCheck.hasUntrustedSurface) {
 			const managedLaunch =
-				managedHerdrRef() !== null && (await import("../lib/herdr/remote-tab-host.js")).isManagedRemoteTabSession();
+				(process.env.PANCODE_MAIL_LAUNCH?.trim() ?? "").length > 0 ||
+				(managedHerdrRef() !== null && (await import("../lib/herdr/remote-tab-host.js")).isManagedRemoteTabSession());
 			const { launchTrustNotices, runProjectTrustCard } = await import("./project-trust-card.js");
 			const outcome = managedLaunch ? "skipped" : await runProjectTrustCard(process.cwd());
 			// Quitting the card opens no session, like declining the workspace check.

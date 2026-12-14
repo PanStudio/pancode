@@ -318,8 +318,8 @@ function appendThinkingDiagnostics(
 ): void {
 	const thinking = resolved.thinking;
 	if (thinking.effectiveLevel !== requested) {
-		// A profile that lacks the requested rung and carries a higher one maps up to it (the
-		// Qwopus route rejects `high` and serves `xhigh`). The operator cannot act on that, so it
+		// A profile that lacks the requested rung and carries a higher one maps up to it (a
+		// route that rejects `high` and serves `xhigh`). The operator cannot act on that, so it
 		// stays info and out of start-up notices; a mapping down or to a switch still warns.
 		// An explicit `off` mapped to an always-on level warns, whereas an implicit default `off` stays info.
 		const order: ReadonlyArray<ThinkingLevel> = THINKING_LEVELS;

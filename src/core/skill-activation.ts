@@ -275,7 +275,21 @@ export function withModelSkillActivation(
 }
 
 /** Omission from a workflow allow-list never takes away its coordination tools. Effects and explicit denials still apply. */
-const SKILL_COORDINATION_TOOLS = ["finish", "limitation", "tasks", "monitor", "ask_user", "context", "job", "gateway"];
+const SKILL_COORDINATION_TOOLS = [
+	"finish",
+	"limitation",
+	"tasks",
+	"monitor",
+	"ask_user",
+	"context",
+	"job",
+	"gateway",
+	"agents",
+	"decide",
+	"terminal",
+	"steer",
+	"ledger",
+];
 
 /** The same declaration-only ceiling for an immediate call and a job that may outlive this turn. */
 export function skillToolLimits(policy: PendingSkillToolPolicy | undefined) {

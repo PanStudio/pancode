@@ -1,6 +1,6 @@
 # Contributing to PanCode
 
-PanCode is systems software for coding agents, maintained by Anthony Kougkas ([@akougkas](https://github.com/akougkas)). PanCode is pre-1.0, so public interfaces can change between minor releases. User-visible changes go in [CHANGELOG.md](CHANGELOG.md).
+PanCode is systems software for coding agents, maintained by [PanStudio](https://github.com/PanStudio). PanCode is pre-1.0, so public interfaces can change between minor releases. User-visible changes go in [CHANGELOG.md](CHANGELOG.md).
 
 ## Contributing and validation
 
@@ -41,7 +41,7 @@ All package scripts are indexed in `scripts/README.md`, and the release process 
 
 ## Conduct
 
-Everyone is welcome to ask questions, report bugs or propose changes. Be direct, factual and constructive: critique code and decisions, not people, keep issues and pull requests on topic, disclose conflicts of interest, and never post secrets, private logs or spam. Respect maintainer decisions on scope and release timing; the maintainer may moderate or ban behavior that violates these rules. Report conduct concerns privately to `a.kougkas@gmail.com`.
+Everyone is welcome to ask questions, report bugs or propose changes. Be direct, factual and constructive: critique code and decisions, not people, keep issues and pull requests on topic, disclose conflicts of interest, and never post secrets, private logs or spam. Respect maintainer decisions on scope and release timing; the maintainer may moderate or ban behavior that violates these rules. Report conduct concerns privately to `contact@pancode.dev`.
 
 ## Reporting a vulnerability
 

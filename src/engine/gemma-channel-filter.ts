@@ -12,7 +12,7 @@ import type { RelayStage } from "./stream-relay.js";
  * Keyed on the wire model id rather than on the resolved family, because
  * `capabilityFamily` returns the knowledge-base family whenever the catalog
  * matches an id and every Gemma entry there names a build (`gemma4-26b-a4b`,
- * `gemma-4-31b-it-qat-mtp`, `gemopus-4-31b-it`), never the literal `gemma-4`
+ * `gemma-4-31b-it-qat-mtp`), never the literal `gemma-4`
  * that `inferLocalModelFamily` produces for an id the catalog does not match.
  * Gating on the family therefore ran the filter only for Gemma ids the catalog
  * did not know, so naming `gemma4-26b-moe` and `gemma4-31b-dense` in it (issue

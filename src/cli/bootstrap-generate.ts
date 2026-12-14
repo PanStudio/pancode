@@ -381,7 +381,7 @@ async function generateBootstrapWithModel(
 	const thinkingLevel = route?.thinkingLevel ?? "off";
 	const timeoutMs = bootstrapTimeoutMs(policy.timeoutMs, thinkingLevel);
 	const assignmentDeadlineAt = Date.now() + timeoutMs;
-	// The last quarter of the ceiling is held for the terminal round; Qwopus 3.8 needed
+	// The last quarter of the ceiling is held for the terminal round; a local 27B model needed
 	// about 35 s for a whole draft and was aborted mid-exploration without one.
 	const synthesisAt = assignmentDeadlineAt - Math.round(timeoutMs * BOOTSTRAP_SYNTHESIS_RESERVE);
 	const dispatchBootstrap = (nativeSchema: boolean) =>

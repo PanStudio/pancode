@@ -2,7 +2,7 @@
 name: ast-grep
 description: "Structural code search with ast-grep rules: finds code by shape when grep on text is too noisy, and never rewrites it. Not for plain string or filename lookups; use grep or find."
 license: LicenseRef-PanCode-1.0
-allowed-tools: bash read write edit grep ls
+allowed-tools: bash read write edit grep ls git verify find code_nav
 metadata:
   pancode-triggers: "structural code search; ast-grep rule; find calls with this argument shape; find code inside a function; grep returns too much noise"
   pancode-model-size: "any"

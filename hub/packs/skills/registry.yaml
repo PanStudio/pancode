@@ -6,20 +6,20 @@ skills:
   # ── coding ──
   - name: ast-grep
     path: coding/ast-grep
-    version: 0.4.1
-    sha256: 71e52c18910c68b94535d3d400db0f09cf78234fdabe4ab64f63df2d54db9af7
+    version: 0.4.2
+    sha256: 25f4cf8f63fea698a8a88b2141841df265f6946517df35c6f30910ee6549e2b6
   - name: prototype
     path: coding/prototype
     version: 0.4.7
     sha256: b989445114e980f6cc74b28749aa4110bbcdbc9fa388929f810d6bb6ed35c592
   - name: tdd
     path: coding/tdd
-    version: 0.5.1
-    sha256: 708a6c5452aada6b27ebb4952d7d79e926833a0e84a973a6a3a63cda80c1c96e
+    version: 0.5.2
+    sha256: 3411eeea5ccaf7259bfaf517c5cd74ea9e9e413ff60dcb42dedd549d2c309430
   - name: ts-standards
     path: coding/ts-standards
-    version: 0.5.1
-    sha256: 66e3b1e9cfbc99dcb7770e24693467980a70acc584e94d78a2ab77e772f3f071
+    version: 0.5.2
+    sha256: e2c42ca0afc08eec4dffd3456323911940fefc646bfbee81910351084e7f2373
   - name: web-debug
     path: coding/web-debug
     version: 0.2.0
@@ -52,8 +52,8 @@ skills:
     sha256: f1638472c21951f59ccddfaebd45b3a69c50011fa3f01ccd78adf8c7a39f168c
   - name: fix-issue
     path: git/fix-issue
-    version: 0.5.0
-    sha256: e379abb2e600e48a599a525952217eb1ce63b2e8c272909ab940197d651e2b0c
+    version: 0.5.1
+    sha256: 7cc3089c907fff54a51df6b95c63f5914d336d6f3f33df7d6dd1e6df6ba02d8d
   - name: resolve-merge-conflicts
     path: git/resolve-merge-conflicts
     version: 0.5.1
@@ -64,8 +64,8 @@ skills:
     sha256: 0f7b3612280661bead12cc97eb375b3df31fac344dbf8760eda62d1f1db1e875
   - name: worktree-create
     path: git/worktree-create
-    version: 0.7.1
-    sha256: 10af037b0a9a2137b43db25f67502d9edcecb5038fdc5ce7e4669c45be9c1d3c
+    version: 0.7.2
+    sha256: 783b4962328b8326ced727598b5e6610b3a0abd3eadc66ad3eee0ae0b52b2069
   # ── meta ──
   - name: extension-authoring
     path: meta/extension-authoring

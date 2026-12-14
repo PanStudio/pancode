@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+import { DEFAULT_SETTINGS } from "../../../core/defaults.js";
 /**
  * Pure context-pressure policy (shadow mode).
  *
@@ -167,8 +168,9 @@ export interface PressureDecision {
 	policy: ResolvedPressurePolicy;
 }
 
-export const DEFAULT_REDUCE_THRESHOLD = 0.8;
-export const DEFAULT_WORKING_SET_TARGET = 0.6;
+// The schema defaults of `context.compaction.threshold` and `context.workingSet.target`, never a copy (#66).
+export const DEFAULT_REDUCE_THRESHOLD = DEFAULT_SETTINGS.context.compaction.threshold;
+export const DEFAULT_WORKING_SET_TARGET = DEFAULT_SETTINGS.context.workingSet.target;
 
 /**
  * Candidate advisory levels are 0.65 and 0.72 against the default 0.8 reduce

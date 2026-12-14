@@ -3,9 +3,9 @@ version: 1
 name: Tester
 description: Adds focused deterministic regression and coverage tests.
 tools:
-  required: [read, {anyOf: [write, edit]}]
+  required: [read, {anyOf: [write, edit]}, context]
   optional: [grep, find, ls, git, verify, bash, code_nav, ledger, limitation]
-skills: []
+skills: [tdd]
 audience: base
 category: quality
 capabilityClass: workspace-edit

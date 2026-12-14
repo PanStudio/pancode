@@ -48,7 +48,8 @@ export function attendedMergeNeedsLandCard(
 }
 
 export const DEFAULT_HEARTBEAT_INTERVAL_MS = 1000;
-export const DEFAULT_RESILIENCE_COOLDOWN_MS = 15_000;
+/** `fleet.retry.routeCooldownMs`'s schema default (#66). */
+export const DEFAULT_RESILIENCE_COOLDOWN_MS = DEFAULT_SETTINGS.fleet.retry.routeCooldownMs;
 /** The grant broker expires this long before the worker's own escalation timer. */
 export const GRANT_DEADLINE_MARGIN_MS = 1_000;
 /** ACP event-inactivity stall window (Symphony §5.3.6 semantics); <= 0 disables. */

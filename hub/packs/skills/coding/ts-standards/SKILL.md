@@ -2,7 +2,7 @@
 name: ts-standards
 description: Correct-by-construction TypeScript rules (errors as values, parse don't validate, illegal states unrepresentable, deep modules) for writing or refactoring TypeScript when the project has not pinned its own standards.
 license: LicenseRef-PanCode-1.0
-allowed-tools: read grep find ls code_nav bash write edit
+allowed-tools: read grep find ls code_nav bash write edit git verify
 metadata:
   pancode-triggers: "TypeScript coding standards; errors as values; parse don't validate; illegal states unrepresentable; functional core imperative shell"
   pancode-model-size: "any"
@@ -24,9 +24,9 @@ request. **The host project's own documented standards always win over
 this file.**
 
 This skill's tool surface covers the whole write-code loop (read, grep,
-find, ls, code_nav, bash, write, edit) so a solo run can apply the rules
-it names. When it rides along with another skill, the surfaces merge as a
-union, so it never narrows the tools the task in flight needs.
+find, ls, code_nav, bash, write, edit, git, verify) so a solo run can apply
+the rules it names. When it rides along with another skill, the surfaces merge
+as a union, so it never narrows the tools the task in flight needs.
 
 ## Arguments
 
