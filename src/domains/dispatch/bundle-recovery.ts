@@ -3,6 +3,7 @@
 
 import { existsSync } from "node:fs";
 import { isAbsolute } from "node:path";
+import { ownerInSameEnvironment, ownerState } from "../../core/process-identity.js";
 import { effectiveSettings } from "../../core/settings-layers.js";
 import { pancodeStateDir } from "../../core/xdg.js";
 import { telemetryBundlePath, telemetryJournalPath, telemetryRunDirectory } from "../telemetry/index.js";
@@ -56,7 +57,21 @@ export function createStartupRecovery(deps: StartupRecoveryDeps) {
 					),
 				);
 			}
-			const seated = runLedger.list({ where: (row) => row.ledgerLocator !== null }).map(({ id }) => id);
+			// Only rows whose recorded owner is proven gone in this environment enter the broad seated scan;
+			// live processes whose heartbeat went stale (laptop sleep, SIGSTOP) and legacy ownerless rows are not touched here.
+			const goneOwners = new Map<string, boolean>();
+			const isOwnerGoneHere = (owner: NonNullable<ReturnType<RunRegistry["list"]>[number]["owner"]>): boolean => {
+				const key = `${owner.host}\0${owner.env ?? ""}\0${owner.pid}\0${owner.birthToken ?? ""}\0${owner.pidNs ?? ""}\0${owner.bootId ?? ""}`;
+				let gone = goneOwners.get(key);
+				if (gone === undefined) {
+					gone = ownerInSameEnvironment(owner) && ownerState(owner) === "gone";
+					goneOwners.set(key, gone);
+				}
+				return gone;
+			};
+			const seated = runLedger
+				.list({ where: (row) => row.ledgerLocator !== null && row.owner !== undefined && isOwnerGoneHere(row.owner) })
+				.map(({ id }) => id);
 			const recovery = recoverAbandonedRuns(runLedger, {
 				journalUnsealed: (runId) => {
 					const directory = telemetryRunDirectory(pancodeStateDir(), runId);
@@ -100,12 +115,17 @@ export function createStartupRecovery(deps: StartupRecoveryDeps) {
 			);
 			// Their ledger attempts end once each run's record has landed, citing it,
 			// before persisting terminal rows so a second crash cannot strand open seats.
+			// Failures here are reported without blocking `runLedger.persist()` below.
 			await trackDurableWrite(
 				Promise.all(sealing)
 					.then(() =>
 						endRecoveredAttempts(
 							runLedger,
-							new Set([...seated, ...recovery.unsealed.map(({ runId }) => runId)]),
+							new Set([
+								...seated,
+								...recovery.unsettled.map(({ runId }) => runId),
+								...recovery.unsealed.map(({ runId }) => runId),
+							]),
 							pancodeStateDir(),
 						),
 					)
@@ -113,7 +133,8 @@ export function createStartupRecovery(deps: StartupRecoveryDeps) {
 					.then((sealed) => {
 						if (sealed > 0 && process.env.PANCODE_INTERACTIVE !== "1")
 							process.stderr.write(`[dispatch] fleet recovery: sealed=${sealed} orphaned root(s)\n`);
-					}),
+					})
+					.catch((error) => reportDispatchDiagnostic("recovered ledger and fleet cleanup", error)),
 			);
 			if (recovery.abandoned > 0 || recovery.sealed > 0) {
 				await runLedger.persist();
