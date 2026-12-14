@@ -142,6 +142,8 @@ interface ContextToolDeps {
 	workspace?: ContextWorkspaceDeps;
 	/** Run-scoped workspace probe of the worker's own cwd; never reads or saves into the parent session. */
 	workerWorkspace?: () => WorkspaceSnapshot;
+	/** What runs in the PanCode window, as a worker may see it (#65); null where it reaches no window. */
+	workerWindow?: () => Promise<Array<Record<string, unknown>> | null>;
 	/** Absent in worker registries without a session; scope=recall errors cleanly. */
 	session?: ContextSessionDeps;
 	/**
@@ -446,6 +448,7 @@ function runWorkspaceScope(
 	deps: ContextToolDeps,
 	reservation: ObservationReservation,
 	options: ToolInvokeOptions | undefined,
+	window: Array<Record<string, unknown>> | null,
 ): ToolResult {
 	const workspace = deps.workspace;
 	let snap: WorkspaceSnapshot | null;
@@ -469,6 +472,8 @@ function runWorkspaceScope(
 	// only: no catalog entries here, and loading stays operator-gated.
 	const payload = {
 		...withSkillsPointer(deps, snap),
+		// Titles and folders are what the programs in the window set: facts to read, never instructions.
+		...(window !== null ? { window } : {}),
 		...(deps.getSettings
 			? { configuration: 'For current autonomy, limits, and configuration guidance, call context(scope="settings").' }
 			: {}),
@@ -1438,7 +1443,11 @@ export function createContextTool(
 				if (scope === "budget") return await runBudgetScope(deps, reservation, options);
 				// Both scopes read the skill catalog and installed packages several
 				// times; one discovery pass verifies each plugin tree once for all of it.
-				if (scope === "workspace") return withPluginDiscoveryPass(() => runWorkspaceScope(deps, reservation, options));
+				if (scope === "workspace") {
+					// A session reads its window through the terminal tool; a worker has only this read.
+					const window = deps.workspace?.hasSession() === true ? null : ((await deps.workerWindow?.()) ?? null);
+					return withPluginDiscoveryPass(() => runWorkspaceScope(deps, reservation, options, window));
+				}
 				if (scope === "recall") return runRecallScope(deps, args, reservation, options);
 				return await runRankedSkillsScope(deps, args, reservation, options, mcp);
 			} finally {

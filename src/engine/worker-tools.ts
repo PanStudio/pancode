@@ -288,6 +288,8 @@ export function createWorkerToolRegistry(
 		...(budgetEconomics ? { getBudgetEconomics: budgetEconomics } : {}),
 		// A fresh probe of the worker's own cwd; nothing is saved into the dispatching session.
 		workerWorkspace: () => probeWorkspace(process.cwd()),
+		// The worker asks the window itself: under the default isolation only its commands are sandboxed.
+		workerWindow: async () => (await import("../tools/window-map.js")).workerWindowView(),
 		...(agentLedger ? { agentLedger } : {}),
 		// A worker cannot install a skill or reach the operator who could, so
 		// its skill listing carries installed (or bound) skills only; the

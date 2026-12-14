@@ -17,8 +17,9 @@ import { hostname } from "node:os";
 import { type SurfaceState, sessionSurfaceState } from "../core/views/surface-state.js";
 import { sanitizeCallTargetText } from "../lib/call-target/call-target.js";
 import { listLiveSessions } from "../lib/heartbeat/heartbeat.js";
+import { isPantermControlAvailable, listPantermWindow } from "../lib/panterm/control.js";
 import type { PantermPaneRect } from "../lib/panterm/control-types.js";
-import type { TerminalEntry, TerminalSnapshot } from "./terminal-registry.js";
+import { type TerminalEntry, TerminalRegistry, type TerminalSnapshot } from "./terminal-registry.js";
 
 /** What runs in a surface, as far as the window's tags, the heartbeats and this process's own opens can tell. */
 export type SurfaceContent =
@@ -180,4 +181,32 @@ export function visibleSurface(
 		runs,
 		state: surface.state,
 	};
+}
+
+/**
+ * The whole window as a dispatched worker may see it (#65), from the worker's own `list-all`: each tab, then its
+ * panes, through the rule above. Read-only by construction: a worker opened nothing, so it gets no names to act on
+ * and no surface reads as its own. Null where the worker reaches no window, because its dispatcher draws into none or
+ * the worker's own sandbox hides the channel.
+ */
+export async function workerWindowView(): Promise<Array<Record<string, unknown>> | null> {
+	if (!isPantermControlAvailable()) return null;
+	const listed = await listPantermWindow();
+	if (!listed.ok) return null;
+	const registry = new TerminalRegistry();
+	registry.reconcile(listed.surfaces);
+	const facts = liveWindowFacts(() => null);
+	return windowMap(registry.snapshot(null, null), null, facts).map((surface) => {
+		const seen = visibleSurface(surface, { sessionId: null, tabId: null });
+		return {
+			kind: seen.kind,
+			title: seen.title,
+			...(seen.folder.length > 0 ? { folder: seen.folder } : {}),
+			...(seen.openedBy !== null ? { openedBy: seen.openedBy } : {}),
+			...(seen.runs !== null ? { runs: seen.runs } : {}),
+			...(seen.state !== null ? { state: seen.state } : {}),
+			...(seen.focused ? { focused: true } : {}),
+			...(seen.hidden ? { hidden: true } : {}),
+		};
+	});
 }
