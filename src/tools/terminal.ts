@@ -62,6 +62,7 @@ function entryLine(entry: TerminalEntry, seen: VisibleSurface): string {
 		...(entry.exited !== undefined ? [`exited ${entry.exited.code}`] : []),
 		...(entry.focused ? ["focused"] : []),
 		...(seen.hidden ? ["hidden"] : []),
+		...(entry.place === "float" ? ["floating"] : []),
 		...(seen.side !== null
 			? [seen.side === "left" || seen.side === "right" ? `${seen.side} of your pane` : `${seen.side} your pane`]
 			: seen.sameTab && !entry.self
@@ -96,6 +97,9 @@ function listOutput(
 		rows.push({
 			name: entry.name,
 			kind: entry.kind,
+			title: seen.title,
+			folder: seen.folder,
+			...(entry.place ? { place: entry.place } : {}),
 			...(entry.launch !== null ? { launch: entry.launch } : {}),
 			owned: entry.owned,
 			self: entry.self,
@@ -136,7 +140,9 @@ export function createTerminalTool(deps: TerminalToolDeps): BuiltinToolSurface {
 			if (admission.kind === "list") {
 				const listed = await host.snapshot();
 				if (!listed.ok) return failed(listed, "list");
-				const layout = await host.layout();
+				const layout = listed.snapshot.entries.some((e) => e.place)
+					? { ok: true, panes: listed.snapshot.entries.flatMap((e) => (e.place === "tile" && e.rect ? [e.rect] : [])) }
+					: await host.layout();
 				return listOutput(listed.snapshot, deps.sessionId(), runState, layout.ok ? layout.panes : []);
 			}
 			if (admission.kind === "close-all") {
@@ -148,6 +154,17 @@ export function createTerminalTool(deps: TerminalToolDeps): BuiltinToolSurface {
 				if (result.failed.length === 0) return { kind: "ok", output: `terminal: ${closed}.`, details };
 				const left = result.failed.map((item) => `${item.name} (${item.error})`);
 				return { kind: "error", message: `terminal: ${closed}; could not close ${left.join(", ")}.`, details };
+			}
+			if (admission.kind === "move") {
+				const { entry, placement } = admission;
+				const moved = await host.move(entry, placement);
+				if (!moved.ok) return failed(moved, `move ${entry.name}`);
+				const where = placement.where === "parked" ? "hidden" : placement.where;
+				return {
+					kind: "ok",
+					output: `terminal: moved ${entry.name} to ${where}.`,
+					details: { action: "move", name: entry.name, where },
+				};
 			}
 			if (admission.kind === "open") {
 				const { plan } = admission;
@@ -166,7 +183,9 @@ export function createTerminalTool(deps: TerminalToolDeps): BuiltinToolSurface {
 						? plan.hidden === true
 							? "as a hidden tab"
 							: "as a new tab"
-						: `as a split ${plan.where === "right" ? "right of" : "below"} ${admission.near?.name ?? "self"}`;
+						: plan.where === "float"
+							? `as a float over ${admission.near?.name ?? "self"}`
+							: `as a split ${plan.where === "right" ? "right of" : "below"} ${admission.near?.name ?? "self"}`;
 				const whereHost = plan.destination !== undefined ? ` on ${plan.destination}` : "";
 				const location = plan.cwd.length > 0 ? ` in ${plan.cwd}` : "";
 				const target = `${placement}${whereHost}${location}`;

@@ -7,7 +7,12 @@
  */
 
 /** `waiting` is waiting on the person; `done` and `failed` say how the last work ended. */
-export type SurfaceState = "idle" | "working" | "waiting" | "done" | "failed";
+export const SURFACE_STATES = ["idle", "working", "waiting", "done", "failed"] as const;
+export type SurfaceState = (typeof SURFACE_STATES)[number];
+
+export function isSurfaceState(value: string | undefined): value is SurfaceState {
+	return SURFACE_STATES.some((state) => state === value);
+}
 
 /** A session's own turn in the same set: in flight, parked on the person, or neither. */
 export type TurnSurfaceState = Extract<SurfaceState, "idle" | "working" | "waiting">;

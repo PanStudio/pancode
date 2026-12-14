@@ -28,7 +28,8 @@ export type TerminalKind = (typeof TERMINAL_KINDS)[number];
 /** The kinds that run a read-only PanCode view, where typed keys only navigate it (`q` quits). */
 export const TERMINAL_VIEW_KINDS: ReadonlySet<TerminalKind> = new Set(["worker-view", "dashboard", "pancode-view"]);
 
-export const TERMINAL_PLACEMENTS = ["tab", "right", "down"] as const;
+export const TERMINAL_PLACEMENTS = ["tab", "right", "down", "float"] as const;
+export const DEFAULT_FLOAT_RECT = { x: 667, y: 0, width: 333, height: 500 } as const;
 export type TerminalPlacement = (typeof TERMINAL_PLACEMENTS)[number];
 /** The longest task a Panos launch carries: the task mail's note. */
 export const TERMINAL_TASK_MAX = 4000;
@@ -132,6 +133,10 @@ export class TerminalRegistry {
 		{ readonly kind: TerminalKind; readonly cwd: string; readonly run?: string }
 	>();
 	private nextForeign = 1;
+
+	has(id: string): boolean {
+		return this.surfaces.has(id);
+	}
 
 	/** Replace the cached surfaces with a full `list` answer. */
 	reconcile(listed: ReadonlyArray<PantermSurface>): void {

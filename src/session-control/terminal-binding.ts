@@ -20,12 +20,14 @@ import {
 	openPantermTab,
 	PANTERM_PANE_ENV,
 	PANTERM_TAB_ENV,
+	placePantermPane,
 	resizePantermPane,
 	sendPantermText,
 	showPantermTab,
 	splitPantermPane,
 	subscribePantermEvents,
 	titlePantermTab,
+	watchPantermWindow,
 } from "../lib/panterm/control.js";
 import { pantermTabLaunch } from "../lib/panterm/thread-tabs.js";
 import { createRemoteLaneClient } from "./remote-lane-client.js";
@@ -138,6 +140,8 @@ export async function bindTerminal(
 	const controlOptions = { env, platform };
 	const client: PantermClient = {
 		list: () => listPantermWindow(controlOptions),
+		watch: (onSnapshot, onEnd) => watchPantermWindow(onSnapshot, { ...controlOptions, onEnd }),
+		place: (request) => placePantermPane(request, controlOptions),
 		layout: () => layoutPantermPanes(controlOptions),
 		open: (request) => openPantermTab(request, controlOptions),
 		split: (request) => splitPantermPane(request, controlOptions),

@@ -17,7 +17,12 @@ import { hostname } from "node:os";
 import { type SurfaceState, sessionSurfaceState } from "../core/views/surface-state.js";
 import { sanitizeCallTargetText } from "../lib/call-target/call-target.js";
 import { type LiveSessionRecord, listLiveSessions } from "../lib/heartbeat/heartbeat.js";
-import { isPantermControlAvailable, listPantermWindow } from "../lib/panterm/control.js";
+import {
+	isPantermControlAvailable,
+	listPantermWindow,
+	unknownPantermRequest,
+	watchPantermWindow,
+} from "../lib/panterm/control.js";
 import type { PantermPaneRect } from "../lib/panterm/control-types.js";
 import { matchLivePane } from "../lib/panterm/thread-tabs.js";
 import { type TerminalEntry, TerminalRegistry, type TerminalSnapshot } from "./terminal-registry.js";
@@ -202,10 +207,15 @@ export function visibleSurface(
  */
 export async function workerWindowView(): Promise<Array<Record<string, unknown>> | null> {
 	if (!isPantermControlAvailable()) return null;
-	const listed = await listPantermWindow();
-	if (!listed.ok) return null;
 	const registry = new TerminalRegistry();
-	registry.reconcile(listed.surfaces);
+	const watched = await watchPantermWindow((surfaces) => registry.reconcile(surfaces));
+	if (watched.ok) watched.unsubscribe();
+	else {
+		if (!unknownPantermRequest(watched)) return null;
+		const listed = await listPantermWindow();
+		if (!listed.ok) return null;
+		registry.reconcile(listed.surfaces);
+	}
 	const facts = liveWindowFacts(() => null);
 	return windowMap(registry.snapshot(null, null), null, facts).map((surface) => {
 		const seen = visibleSurface(surface, { sessionId: null, tabId: null });
@@ -218,6 +228,7 @@ export async function workerWindowView(): Promise<Array<Record<string, unknown>>
 			...(seen.state !== null ? { state: seen.state } : {}),
 			...(seen.focused ? { focused: true } : {}),
 			...(seen.hidden ? { hidden: true } : {}),
+			...(surface.entry.place === "float" ? { floating: true } : {}),
 		};
 	});
 }

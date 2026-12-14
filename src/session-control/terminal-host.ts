@@ -19,7 +19,12 @@ import { basename } from "node:path";
 import { isSafeId } from "../core/safe-id.js";
 import type { LaunchFirst, SessionLaunch } from "../domains/agentives/mail-ops.js";
 import { attachSocketReady } from "../domains/attach/index.js";
-import { PANTERM_CLOSE_AFTER_RUN_FLAG, PANTERM_LANE_FLAG, PANTERM_PARENT_TAB_FLAG } from "../lib/panterm/control.js";
+import {
+	PANTERM_CLOSE_AFTER_RUN_FLAG,
+	PANTERM_LANE_FLAG,
+	PANTERM_PARENT_TAB_FLAG,
+	unknownPantermRequest,
+} from "../lib/panterm/control.js";
 import type {
 	PantermControlErrorKind,
 	PantermControlFailure,
@@ -27,10 +32,14 @@ import type {
 	PantermEvent,
 	PantermOpenTabRequest,
 	PantermPaneRect,
+	PantermPlacement,
+	PantermPlaceRequest,
 	PantermSplitRequest,
 	PantermSurface,
+	PantermWindowSurface,
 } from "../lib/panterm/control-types.js";
 import {
+	DEFAULT_FLOAT_RECT,
 	freeTerminalName,
 	TERMINAL_TASK_MAX,
 	type TerminalEntry,
@@ -51,6 +60,11 @@ export type TerminalResult<T extends object = object> = ({ readonly ok: true } &
 /** The PanTerm control v2 client (`src/lib/panterm/control.ts`) as the binding hands it over; no call throws. */
 export interface PantermClient {
 	list(): Promise<PantermControlResult<{ surfaces: ReadonlyArray<PantermSurface> }>>;
+	watch?(
+		onSnapshot: (surfaces: readonly PantermWindowSurface[]) => void,
+		onEnd: (why: PantermControlFailure) => void,
+	): Promise<PantermControlResult<{ unsubscribe(): void }>>;
+	place?(request: PantermPlaceRequest): Promise<PantermControlResult<{ tabId: string; paneId: string }>>;
 	/** Where each pane of each strip tab sits in its tab (#65). A window without the request refuses it. */
 	layout(): Promise<PantermControlResult<{ panes: ReadonlyArray<PantermPaneRect> }>>;
 	open(request: PantermOpenTabRequest): Promise<PantermControlResult<{ tabId: string; paneId: string }>>;
@@ -172,6 +186,7 @@ export interface TerminalHost {
 	/** Where each pane of each strip tab sits in its tab, by PanTerm id, for telling a pane's neighbours (#65). */
 	layout(): Promise<TerminalResult<{ panes: ReadonlyArray<PantermPaneRect> }>>;
 	open(plan: TerminalOpenPlan, signal?: AbortSignal): Promise<TerminalResult<TerminalOpened>>;
+	move(entry: TerminalEntry, placement: PantermPlacement): Promise<TerminalResult>;
 	/** Open a PanCode session in a tab or split: the one launch path the terminal tool and the rail share. */
 	launchPancode(request: PancodeLaunchRequest, signal?: AbortSignal): Promise<TerminalResult<TerminalOpened>>;
 	close(entry: TerminalEntry): Promise<TerminalResult>;
@@ -250,6 +265,9 @@ export function createTerminalHost(options: TerminalHostOptions): TerminalHost {
 	let bound: Promise<TerminalBinding | { readonly unavailable: string }> | null = null;
 	let remoteAdapter: RemoteLaneHostAdapter | null = null;
 	let stopEvents: (() => void) | null = null;
+	let watching: Promise<TerminalResult> | null = null;
+	let retry: ReturnType<typeof setTimeout> | undefined;
+	let legacy = false;
 	let eventsBroken = false;
 	let disposed = false;
 	/** This PanCode's own tab and pane as of the last list; null before it. */
@@ -290,7 +308,7 @@ export function createTerminalHost(options: TerminalHostOptions): TerminalHost {
 		return { ok: true, mode: "local", binding, client: binding.client };
 	};
 
-	const watch = (client: PantermClient): void => {
+	const watchLegacy = (client: PantermClient): void => {
 		if (stopEvents !== null || eventsBroken || disposed) return;
 		stopEvents = client.subscribe(
 			(event) => {
@@ -306,22 +324,81 @@ export function createTerminalHost(options: TerminalHostOptions): TerminalHost {
 		);
 	};
 
+	const connectWindow = async (client: PantermClient, self: TerminalBinding["self"]): Promise<TerminalResult> => {
+		if (!client.watch) {
+			legacy = true;
+			return { ok: true };
+		}
+		const reconnect = (): void => {
+			watching = null;
+			listedSelf = null;
+			stopEvents = null;
+			if (disposed || retry) return;
+			retry = setTimeout(() => {
+				retry = undefined;
+				if (!disposed && !watching) void snapshot();
+			}, 1000);
+			retry.unref();
+		};
+		const result = await client.watch((surfaces) => {
+			if (disposed) return;
+			registry.reconcile(surfaces);
+			listedSelf = self;
+			notifyListeners();
+		}, reconnect);
+		if (!result.ok) {
+			if (unknownPantermRequest(result)) {
+				legacy = true;
+				return { ok: true };
+			}
+			reconnect();
+			return result;
+		}
+		if (disposed) result.unsubscribe();
+		else stopEvents = result.unsubscribe;
+		return { ok: true };
+	};
+
 	const snapshot = async (): Promise<TerminalResult<{ snapshot: TerminalSnapshot }>> => {
 		const bound = await bind();
 		if (!bound.ok) return bound;
 		if (bound.mode === "remote-lane") {
 			return { ok: true, snapshot: bound.remote.snapshot() };
 		}
-		const listed = await bound.client.list();
-		if (!listed.ok) return listed;
-		registry.reconcile(listed.surfaces);
-		listedSelf = bound.binding.self;
-		watch(bound.client);
+		watching ??= connectWindow(bound.client, bound.binding.self);
+		const connected = await watching;
+		if (!connected.ok) return connected;
+		if (legacy) {
+			watchLegacy(bound.client);
+			const listed = await bound.client.list();
+			if (!listed.ok) return listed;
+			registry.reconcile(listed.surfaces);
+			listedSelf = bound.binding.self;
+		}
+		if (disposed || !listedSelf) return failure("unavailable", "window watch ended");
 		return {
 			ok: true,
 			snapshot: registry.snapshot(options.sessionId(), bound.binding.self.paneId, bound.binding.self.tabId),
 		};
 	};
+
+	// Control replies and watch batches travel on separate connections. Either can arrive first.
+	const waitForPane = (id: string): Promise<boolean> =>
+		new Promise((resolve) => {
+			const finish = (found: boolean): void => {
+				clearTimeout(timer);
+				listeners.delete(check);
+				disposeAbort.signal.removeEventListener("abort", check);
+				resolve(found);
+			};
+			const check = (): void => {
+				if (disposed || registry.has(id)) finish(!disposed);
+			};
+			const timer = setTimeout(() => finish(false), 5000);
+			listeners.add(check);
+			disposeAbort.signal.addEventListener("abort", check);
+			check();
+		});
 
 	const programFor = async (
 		plan: TerminalOpenPlan,
@@ -425,9 +502,19 @@ export function createTerminalHost(options: TerminalHostOptions): TerminalHost {
 			return failure("refused", "this PanCode has no addressable session yet, so nothing it opened could be owned");
 		const nameProblem = terminalNameProblem(plan.name);
 		if (nameProblem !== null) return failure("refused", nameProblem);
-		const target = plan.where === "tab" ? undefined : (plan.nearId ?? binding.self.paneId ?? undefined);
-		if (plan.where !== "tab" && target === undefined)
-			return failure("refused", "this PanCode does not know its own pane, so name the surface to split with near");
+		if (plan.hidden && plan.kind === "panos") return failure("refused", "a PanCode session cannot be hidden");
+		const listed = await snapshot();
+		if (!listed.ok) return listed;
+		const self = listed.snapshot.find("self");
+		const target = plan.nearId ?? (plan.where === "float" ? self?.tabId : self?.paneId);
+		if (plan.where !== "tab" && !target)
+			return failure("refused", "this PanCode does not know its own pane, so name a surface with near");
+		const placement: PantermPlacement =
+			plan.where === "tab"
+				? { where: plan.hidden ? "parked" : "tab" }
+				: plan.where === "float"
+					? { where: "float", target: target ?? "", rect: DEFAULT_FLOAT_RECT }
+					: { where: plan.where, target: target ?? "", ...(plan.ratio !== undefined ? { ratio: plan.ratio } : {}) };
 		const built = await programFor(plan, binding, sessionId);
 		if (!built.ok) return built;
 		const { program } = built;
@@ -443,30 +530,55 @@ export function createTerminalHost(options: TerminalHostOptions): TerminalHost {
 			cwd: plan.cwd,
 			...(plan.kind === "worker-view" && plan.run !== undefined ? { run: plan.run } : {}),
 		};
-		let openedId: string;
-		if (plan.where === "tab") {
+		let paneId: string;
+		const placed =
+			client.place && !legacy
+				? await client.place({
+						...placement,
+						source: "new",
+						focus: false,
+						launch: {
+							...launch,
+							...(plan.where === "tab" ? { title: program.title } : {}),
+							...(plan.kind === "dashboard"
+								? { ref: plan.run ?? sessionId }
+								: plan.run
+									? { ref: plan.run }
+									: plan.session
+										? { ref: plan.session }
+										: {}),
+						},
+					})
+				: null;
+		if (placed && !placed.ok && !unknownPantermRequest(placed)) return placed;
+		if (placed?.ok) {
+			paneId = placed.paneId;
+		} else if (plan.where === "float") {
+			return failure("refused", "this window does not support floating panes");
+		} else if (plan.where === "tab") {
 			const opened = await client.open({
 				...launch,
 				title: program.title,
 				...(plan.hidden === true ? { hidden: true } : {}),
 			});
 			if (!opened.ok) return opened;
-			registry.markOpened(launched, opened.tabId, opened.paneId);
-			openedId = opened.tabId;
+			paneId = opened.paneId;
 		} else {
 			const split = await client.split({
 				...launch,
 				direction: plan.where,
-				...(target !== undefined ? { target } : {}),
+				...(target ? { target } : {}),
 				...(plan.ratio !== undefined ? { ratio: plan.ratio } : {}),
 			});
 			if (!split.ok) return split;
-			registry.markOpened(launched, split.paneId);
-			openedId = split.paneId;
+			paneId = split.paneId;
 		}
+		if (!legacy && !(await waitForPane(paneId)))
+			return failure("failed", `'${plan.name}' opened but was not reported by the window`);
+		registry.markOpened(launched, paneId);
 		// PanTerm selects what it opens in the strip; the operator's keyboard stays with this PanCode, as worker lane tabs do.
 		const home = binding.self.paneId ?? binding.self.tabId;
-		if (home !== null && plan.hidden !== true) await client.focus(home);
+		if (!placed?.ok && home !== null && plan.hidden !== true) await client.focus(home);
 		// The child is listed before it claims its launch; until then this session's own mail host calls it foreign.
 		let session: string | undefined;
 		let note = built.note;
@@ -496,7 +608,7 @@ export function createTerminalHost(options: TerminalHostOptions): TerminalHost {
 				note = `the new session has not checked in after ${LAUNCH_CHECK_IN_MS / 1000} s; the agents list action shows it as a child once it does`;
 		}
 		const refreshed = await snapshot();
-		const entry = refreshed.ok ? refreshed.snapshot.entries.find((item) => item.id === openedId) : undefined;
+		const entry = refreshed.ok ? refreshed.snapshot.entries.find((item) => item.paneId === paneId) : undefined;
 		if (entry === undefined)
 			return failure(
 				"failed",
@@ -525,7 +637,7 @@ export function createTerminalHost(options: TerminalHostOptions): TerminalHost {
 		if (!bound.ok) return bound;
 		if (bound.mode === "remote-lane") return await bound.remote.close(entry);
 		const closed = await bound.client.close(entry.id);
-		if (closed.ok) registry.forget(entry.id);
+		if (closed.ok && legacy) registry.forget(entry.id);
 		return closed;
 	};
 	/** A request only a tab takes. `moved` says where the tab went, for a window whose events are not heard. */
@@ -540,7 +652,7 @@ export function createTerminalHost(options: TerminalHostOptions): TerminalHost {
 				`'${entry.name}' is a pane; only a tab ${verb === "title" ? "has a title" : "is hidden or shown"}`,
 			);
 		const result = await actLocal(call, `remote tab lane does not support ${verb}`);
-		if (result.ok && verb !== "title") {
+		if (result.ok && legacy && verb !== "title") {
 			registry.apply({ type: verb === "hide" ? "hidden" : "shown", id: entry.id });
 			notifyListeners();
 		}
@@ -555,6 +667,16 @@ export function createTerminalHost(options: TerminalHostOptions): TerminalHost {
 		surfaceUnavailable,
 		snapshot,
 		open,
+		async move(entry, placement) {
+			const pane = paneOf(entry);
+			if (!pane.ok) return pane;
+			if (placement.where === "parked" && (entry.self || entry.reportedKind === "panos" || entry.launch === "panos"))
+				return failure("refused", "a PanCode session cannot be hidden");
+			return actLocal(async (client) => {
+				if (!client.place || legacy) return failure("refused", "this window does not support moving panes");
+				return client.place({ ...placement, source: pane.paneId, focus: false });
+			}, "remote tab lane does not support moving panes");
+		},
 		async launchPancode(request, signal) {
 			const listed = await snapshot();
 			if (!listed.ok) return listed;
@@ -602,7 +724,7 @@ export function createTerminalHost(options: TerminalHostOptions): TerminalHost {
 					if (entry.paneId === null) continue;
 					const result = await bound.client.close(entry.paneId);
 					if (result.ok) {
-						registry.forget(entry.paneId);
+						if (legacy) registry.forget(entry.paneId);
 						closed.push(entry.name);
 					} else failed.push({ name: entry.name, error: result.error });
 					continue;
@@ -646,6 +768,7 @@ export function createTerminalHost(options: TerminalHostOptions): TerminalHost {
 		},
 		dispose() {
 			disposed = true;
+			clearTimeout(retry);
 			disposeAbort.abort();
 			stopEvents?.();
 			stopEvents = null;
