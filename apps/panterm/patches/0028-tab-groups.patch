@@ -12,20 +12,21 @@ neighbour from it. A pinned tab stands alone.
 The strip is laid out in equal slots, one per tab or one per folded
 group. When tabs would go under 96 px, background groups fold into one
 stack each, least recently shown first, never the current tab's group. A
-stack shows its first tab's title, how many tabs it holds and the state
-that most needs the person, and is ringed while a member waits for
-input; a click lands on that member. Dragging a tab past a stack passes
-every tab in it.
+stack shows its first tab's title and how many tabs it holds, counts its
+waiting and its working members beside their marks (else the mark of
+what finished or failed), and is ringed while a member waits for input;
+a click lands on that member. Dragging a tab past a stack passes every
+tab in it.
 
 The new-tab button has its own room at the right, so a full strip no
 longer puts it on the last tab; the two layout expectations that pinned
 the old width follow.
 ---
- frontends/rioterm/src/context/mod.rs     | 154 ++++++++++++++++++++++
- frontends/rioterm/src/layout/mod.rs      |  46 +++++++
- frontends/rioterm/src/renderer/island.rs | 205 ++++++++++++++++++++++++++----
- frontends/rioterm/src/screen/mod.rs      | 112 ++++++++++------
- 4 files changed, 457 insertions(+), 60 deletions(-)
+ frontends/rioterm/src/context/mod.rs     | 154 +++++++++++++++++++
+ frontends/rioterm/src/layout/mod.rs      |  46 ++++++
+ frontends/rioterm/src/renderer/island.rs | 242 +++++++++++++++++++++++++++---
+ frontends/rioterm/src/screen/mod.rs      | 112 +++++++++-----
+ 4 files changed, 494 insertions(+), 60 deletions(-)
 
 diff --git a/frontends/rioterm/src/context/mod.rs b/frontends/rioterm/src/context/mod.rs
 index 4dd20e9557b8a7641123acda8f64e3ca09cb4623..5a6b0c261bb85e721a8f4ef3dde852854e33da4e 100644
@@ -271,7 +272,7 @@ index 234245fa15cc224f143afaae318fa56431d8ce0c..91e5f5809b37e367471b4e6251dd6985
          self.inner.len()
      }
 diff --git a/frontends/rioterm/src/renderer/island.rs b/frontends/rioterm/src/renderer/island.rs
-index afc2c8de62ab2cb3050f35a7f30d628cfd4d8a82..f6906910f6156c34e7ab176159c9fe4bf91d90ab 100644
+index afc2c8de62ab2cb3050f35a7f30d628cfd4d8a82..e295ed91cbc34c4568cbb9dbbb3ebd3722260ee6 100644
 --- a/frontends/rioterm/src/renderer/island.rs
 +++ b/frontends/rioterm/src/renderer/island.rs
 @@ -8,7 +8,7 @@
@@ -353,7 +354,7 @@ index afc2c8de62ab2cb3050f35a7f30d628cfd4d8a82..f6906910f6156c34e7ab176159c9fe4b
  #[inline]
  fn over(dst: [f32; 4], src: [f32; 4]) -> [f32; 4] {
      let a = src[3];
-@@ -1113,6 +1132,100 @@ impl Island {
+@@ -1113,6 +1132,137 @@ impl Island {
          }
      }
  
@@ -422,15 +423,52 @@ index afc2c8de62ab2cb3050f35a7f30d628cfd4d8a82..f6906910f6156c34e7ab176159c9fe4b
 +            Some(bg_color),
 +            0,
 +        );
-+        draw_island_marks(sugarloaf, style, ix, iw, ink, mark, 1);
-+
-+        // The count sits where a tab has its close button; the title keeps a tab's room.
 +        let opts = DrawOpts {
 +            font_size: TITLE_FONT_SIZE,
 +            color: color_u8(ink),
 +            ..DrawOpts::default()
 +        };
 +        let text_y = (ISLAND_HEIGHT - TITLE_FONT_SIZE) / 2.0;
++
++        // Members that wait and members that work are counted beside their
++        // marks. With none of either the stack carries the mark of what
++        // finished or failed, where a tab has its own.
++        let small = DrawOpts {
++            font_size: BADGE_FONT_SIZE,
++            ..opts
++        };
++        let mut title_left = ix + TAB_PADDING_X - TAB_GAP / 2.0;
++        let mut at = ix + CLOSE_MARGIN_RIGHT.min(iw * 0.24);
++        for counted in [TabStatus::Waiting, TabStatus::Working] {
++            let members = tabs
++                .clone()
++                .filter(|&tab| context_manager.tab_style(tab).status == counted)
++                .count();
++            if members == 0 || iw < 36.0 {
++                continue;
++            }
++            let style = TabStyle {
++                status: counted,
++                ..TabStyle::default()
++            };
++            let mark = self.mark_color(style, ink);
++            draw_tab_marks(sugarloaf, style, at, at, ink, mark, 1);
++            let number = members.to_string();
++            let number_w = sugarloaf.text_mut().measure(&number, &small);
++            sugarloaf.text_mut().draw(
++                at + 9.0,
++                (ISLAND_HEIGHT - BADGE_FONT_SIZE) / 2.0,
++                &number,
++                &small,
++            );
++            at += 9.0 + number_w + 11.0;
++            title_left = title_left.max(at - 5.0);
++        }
++        if !matches!(status, TabStatus::Waiting | TabStatus::Working) {
++            draw_island_marks(sugarloaf, style, ix, iw, ink, mark, 1);
++        }
++
++        // The total sits where a tab has its close button.
 +        let count = tabs.len().to_string();
 +        let count_w = sugarloaf.text_mut().measure(&count, &opts);
 +        if let Some(cx) = close_button_center(ix, iw) {
@@ -439,11 +477,11 @@ index afc2c8de62ab2cb3050f35a7f30d628cfd4d8a82..f6906910f6156c34e7ab176159c9fe4b
 +                .draw(cx - count_w / 2.0, text_y, &count, &opts);
 +        }
 +        let title = self.get_title_for_tab(context_manager, tabs.start);
-+        let room = (iw + TAB_GAP - TAB_PADDING_X * 2.0).max(0.0);
++        let room = (ix + iw - TAB_PADDING_X + TAB_GAP / 2.0 - title_left).max(0.0);
 +        let fitted = fit_tab_badge_and_title(sugarloaf, None, &title, room, &opts, false);
 +        if !fitted.title.is_empty() {
 +            sugarloaf.text_mut().draw(
-+                ix + (iw - fitted.title_w) / 2.0,
++                title_left + (room - fitted.title_w) / 2.0,
 +                text_y,
 +                &fitted.title,
 +                &opts,
@@ -454,7 +492,7 @@ index afc2c8de62ab2cb3050f35a7f30d628cfd4d8a82..f6906910f6156c34e7ab176159c9fe4b
      pub fn set_close_hover(&mut self, hover: bool) -> bool {
          let changed = self.close_hover != hover;
          self.close_hover = hover;
-@@ -1329,6 +1442,8 @@ impl Island {
+@@ -1329,6 +1479,8 @@ impl Island {
          let (window_width, window_height, scale_factor) = dimensions;
          let num_tabs = context_manager.len();
          let current_tab_index = context_manager.current_index();
@@ -463,7 +501,7 @@ index afc2c8de62ab2cb3050f35a7f30d628cfd4d8a82..f6906910f6156c34e7ab176159c9fe4b
          if !self.is_color_picker_open() && !self.is_tab_chooser_open() {
              draw_resume(
                  sugarloaf,
-@@ -1370,10 +1485,11 @@ impl Island {
+@@ -1370,10 +1522,11 @@ impl Island {
          // shell exit, keyboard move) breaks the drag.tab_index ==
          // current_index invariant — drop the drag instead of floating
          // a phantom tab over the wrong slot.
@@ -476,7 +514,7 @@ index afc2c8de62ab2cb3050f35a7f30d628cfd4d8a82..f6906910f6156c34e7ab176159c9fe4b
          {
              self.drag = None;
          }
-@@ -1390,7 +1506,7 @@ impl Island {
+@@ -1390,7 +1543,7 @@ impl Island {
              .retain(|_, s| s.update(dt, DRAG_ANIMATION_LENGTH));
  
          let layout =
@@ -485,7 +523,7 @@ index afc2c8de62ab2cb3050f35a7f30d628cfd4d8a82..f6906910f6156c34e7ab176159c9fe4b
          let TabStripLayout {
              left_margin,
              tab_width,
-@@ -1411,10 +1527,46 @@ impl Island {
+@@ -1411,10 +1564,46 @@ impl Island {
          // float directly on it, with no strip tint or border lines.
          let fills = island_fills(bg_color);
  
@@ -535,7 +573,7 @@ index afc2c8de62ab2cb3050f35a7f30d628cfd4d8a82..f6906910f6156c34e7ab176159c9fe4b
                  x_position += tab_width;
                  continue;
              }
-@@ -1426,7 +1578,7 @@ impl Island {
+@@ -1426,7 +1615,7 @@ impl Island {
              let tab_x = x_position
                  + self
                      .slide_springs
@@ -544,7 +582,7 @@ index afc2c8de62ab2cb3050f35a7f30d628cfd4d8a82..f6906910f6156c34e7ab176159c9fe4b
                      .map_or(0.0, |s| s.position);
  
              // Get title for this tab, then truncate with a trailing
-@@ -1647,7 +1799,10 @@ impl Island {
+@@ -1647,7 +1836,10 @@ impl Island {
          }
  
          // Draw the floating (dragged) tab above the slot tabs.
@@ -556,7 +594,7 @@ index afc2c8de62ab2cb3050f35a7f30d628cfd4d8a82..f6906910f6156c34e7ab176159c9fe4b
              let (ix, iy, iw, ih, radius) = island_rect(floating_x, tab_width);
  
              // Soft elevation: a slightly inflated dark halo behind the
-@@ -1744,8 +1899,9 @@ impl Island {
+@@ -1744,8 +1936,9 @@ impl Island {
  
          // Render color picker if open
          if let Some(picker_tab) = self.color_picker_tab {
@@ -568,7 +606,7 @@ index afc2c8de62ab2cb3050f35a7f30d628cfd4d8a82..f6906910f6156c34e7ab176159c9fe4b
                  let x = picker_content_x(
                      picker_tab_x,
                      tab_width,
-@@ -1909,12 +2065,15 @@ impl Island {
+@@ -1909,12 +2102,15 @@ impl Island {
          let picker_height = picker_height_for(is_remote);
  
          // Compute the same tab layout as render()
@@ -586,7 +624,7 @@ index afc2c8de62ab2cb3050f35a7f30d628cfd4d8a82..f6906910f6156c34e7ab176159c9fe4b
  
          // Picker is rendered just below the island
          let picker_y = ISLAND_HEIGHT;
-@@ -2531,14 +2690,14 @@ mod tests {
+@@ -2531,14 +2727,14 @@ mod tests {
          #[cfg(target_os = "macos")]
          {
              assert_eq!(layout.left_margin, ISLAND_MARGIN_LEFT_MACOS);
