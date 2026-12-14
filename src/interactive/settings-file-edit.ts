@@ -144,11 +144,8 @@ export function editSettingsFile(scope: SettingsFileScope, deps: SettingsFileEdi
 		if (warning) httpWarnings.push(warning);
 	}
 	if (unpinned) {
-		const parts = [
-			`Saved ${file}, but the project settings on disk no longer match what was written, so trust was not carried forward. Review them before they apply.`,
-			...httpWarnings,
-		];
-		deps.notice("warning", parts.join(" "));
+		const trustNotice = `Saved ${file}, but the project settings on disk no longer match what was written, so trust was not carried forward. Review them before they apply.`;
+		deps.notice("warning", httpWarnings.length > 0 ? `${httpWarnings.join(" ")}. ${trustNotice}` : trustNotice);
 		return;
 	}
 	const diff = before.ok ? diffSettings(before.settings, checked.settings) : null;
@@ -159,7 +156,7 @@ export function editSettingsFile(scope: SettingsFileScope, deps: SettingsFileEdi
 	if (restart.length > 0) parts.push(`restart to apply: ${restart.join(", ")}`);
 	const summary = parts.join(". ");
 	if (httpWarnings.length > 0) {
-		deps.notice("warning", `${summary}. ${httpWarnings.join(" ")}`);
+		deps.notice("warning", `${httpWarnings.join(" ")}. ${summary}`);
 		return;
 	}
 	deps.notice("success", summary);

@@ -295,7 +295,7 @@ pancode hub refresh [--json]
 pancode hub status [--json]
 ```
 
-`hub refresh` fetches the three files and keeps them under the state directory only when every check passes. It refuses a certificate or statement that does not verify (`bad-root-signature`, `bad-signature`, `unknown-key`, `revoked-key`, `key-not-valid-now`), index bytes that differ from the statement (`index-hash-mismatch`), an expired statement (`expired`), a certificate or index sequence lower than the kept one (`certificate-rollback`, `index-rollback`), the kept sequence with different bytes (`sequence-reused`), a malformed or unreachable asset (`malformed`, `unreachable`), and a build with no root key (`no-root-key`). A refusal leaves the kept index, its sequences and its revocations as they were, prints one line, and exits 1:
+`hub refresh` fetches `signing.json`, `index.envelope.json` and `index.yaml` (omitting `index.mldsa65.json` in this release) and keeps them under the state directory only when every check passes. It refuses a certificate or statement that does not verify (`bad-root-signature`, `bad-signature`, `unknown-key`, `revoked-key`, `key-not-valid-now`), index bytes that differ from the statement (`index-hash-mismatch`), an expired statement (`expired`), a certificate or index sequence lower than the kept one (`certificate-rollback`, `index-rollback`), the kept sequence with different bytes (`sequence-reused`), a malformed or unreachable asset (`malformed`, `unreachable`), and a build with no root key (`no-root-key`). A refusal leaves the kept index, its sequences and its revocations as they were, prints one line, and exits 1:
 
 ```text
 The hub index not refreshed (<reason>): <message>; keeping sequence <n>
