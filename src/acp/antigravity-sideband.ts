@@ -65,7 +65,7 @@ const API_ERROR =
 const STATUS_ERROR = /(?<![A-Z_])([A-Z_]+) \(code (\d{3})\): \P{Cc}/u;
 const STATUS_NAME = /^[A-Z_]{1,64}$/u;
 const MAX_URL_CHARS = 2048;
-/** The exact text Node 22 emits once when node:sqlite loads. */
+/** The exact text early Node 24 releases (before node:sqlite left experimental) emit once when node:sqlite loads. */
 const SQLITE_EXPERIMENTAL_WARNING = "SQLite is an experimental feature and might change at any time";
 
 export type AntigravitySidebandSignal =
@@ -131,7 +131,7 @@ interface AntigravitySidebandQuery {
 const requireModule = createRequire(import.meta.url);
 let sqliteModule: SqliteModule | null | undefined;
 
-/** Node 22 warns on stderr when node:sqlite loads; a terminal frame is no place for it, so that one warning is muted. */
+/** Early Node 24 releases (e.g. 24.7–24.9) warn on stderr when node:sqlite loads; mute that one warning for terminal frames. */
 function loadSqlite(): SqliteModule | null {
 	if (sqliteModule !== undefined) return sqliteModule;
 	const emitWarning = process.emitWarning;

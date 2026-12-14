@@ -558,6 +558,7 @@ export async function main(args = process.argv.slice(2)) {
 					? `[pancode:gui] Also listening at ${reached}.`
 					: `[pancode:gui] From another machine: ${reached}${values.path}${values.tokenStdin ? "" : `#ticket=${clients.launchTicket(true).ticket}`}`,
 			);
+			warnPlaintextListen();
 			void log.write(`Listening at ${reached}.`).catch(failLog);
 		}
 		if (tailnetManager && persistent) await tailnetManager.start(port, true);
@@ -588,6 +589,14 @@ export async function main(args = process.argv.slice(2)) {
 				},
 			);
 	};
+	let warnedPlaintextListen = false;
+	const warnPlaintextListen = () => {
+		if (warnedPlaintextListen) return;
+		warnedPlaintextListen = true;
+		console.error(
+			"[pancode:gui] warning: --listen serves plain HTTP on the network without encryption unless tunneled (e.g. Tailscale); use --tailnet for HTTPS.",
+		);
+	};
 	if (remote && address) {
 		remote.on("close", () => {
 			network = [];
@@ -601,7 +610,10 @@ export async function main(args = process.argv.slice(2)) {
 					remote.once("listening", () => {
 						const { port } = remote.address() as AddressInfo;
 						network = networkHosts(address, port, hostname());
-						if (!closing) console.log(`[pancode:gui] Also listening at http://${network[0]}.`);
+						if (!closing) {
+							console.log(`[pancode:gui] Also listening at http://${network[0]}.`);
+							warnPlaintextListen();
+						}
 					});
 				}
 				setTimeout(() => {
