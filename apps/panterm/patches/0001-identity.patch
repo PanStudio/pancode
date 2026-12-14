@@ -1,61 +1,67 @@
-From cac456a9fb7d24ebe4a88de24859f0e6d9277aa5 Mon Sep 17 00:00:00 2001
-From: PanTerm Builder <panterm@pancode.dev>
-Date: Sun, 6 Dec 2026 17:57:22 -0600
-Subject: [PATCH] panterm: rebrand identity, version source, and cross-host
- Windows resources
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: akougkas <akougkas@users.noreply.github.com>
+Date: Mon, 14 Dec 2026 07:20:37 -0600
+Subject: [PATCH] panterm: build identity, dependencies and native resources
 
-What PanCode gets:
-- Every user- and program-visible surface reports PanCode or PanTerm with no
-  remaining Rio identity: binary name `panterm`, XTVERSION `<product_name> <version>`,
-  `TERM_PROGRAM=<product_name>`, window title `PanCode`, desktop app id
-  `dev.pancode.PanCode` (case preserved so Linux desktop shells match PanCode's
-  `.desktop` entry), notifications, and panic dialogs.
-- Single source of truth: `rio-vt/build.rs`, `rio-notifier/build.rs`, and
-  `frontends/rioterm/panterm_build.rs` read `[panterm]` from `panterm.lock`
-  (staged from `apps/panterm/upstream.lock`).
-- Host-independent Windows PE resources: `panterm_build.rs` compiles the
-  8-frame PanCode icon and VERSIONINFO via `llvm-rc` (or `rc.exe`) whenever
-  `CARGO_CFG_TARGET_OS == "windows"`, failing the build if the resource cannot
-  be produced so cross-built binaries never ship without an exe/taskbar icon.
 
----
- frontends/rioterm/Cargo.toml                  |   2 +-
- frontends/rioterm/build.rs                    |  27 +--
- frontends/rioterm/panterm_build.rs            | 225 ++++++++++++++++++
- frontends/rioterm/src/cli.rs                  |   2 +-
- frontends/rioterm/src/main.rs                 |  21 +-
- frontends/rioterm/src/panic.rs                |   2 +-
- frontends/rioterm/src/renderer/assistant.rs   |   2 +-
- frontends/rioterm/src/router/mod.rs           |   4 +-
- frontends/rioterm/src/router/window.rs        |   8 +-
- frontends/rioterm/src/screen/mod.rs           |   2 +-
- rio-backend/src/config/defaults.rs            |  12 +-
- rio-notifier/build.rs                         |  49 ++++
- rio-notifier/src/lib.rs                       |  14 +-
- rio-vt/build.rs                               |  49 ++++
- rio-vt/src/crosswords/mod.rs                  |   5 +-
- .../src/platform_impl/macos/app_delegate.rs   |   2 +-
- .../src/platform_impl/windows/event_loop.rs   |   2 +-
- 17 files changed, 358 insertions(+), 70 deletions(-)
- create mode 100644 frontends/rioterm/panterm_build.rs
- create mode 100644 rio-notifier/build.rs
- create mode 100644 rio-vt/build.rs
-
+diff --git a/Cargo.lock b/Cargo.lock
+index de52ae7b6521575d0307c6b0d2ec778eba028903..a27dc698308c19b8a546e5f62a9f7e567ca5c77e 100644
+--- a/Cargo.lock
++++ b/Cargo.lock
+@@ -4100,10 +4100,12 @@ dependencies = [
+  "rio-window",
+  "rustc-hash 2.1.3",
+  "serde",
++ "serde_json",
+  "smallvec",
+  "sugarloaf",
+  "taffy",
+  "teletypewriter",
++ "tempfile",
+  "tinyvec",
+  "tracing",
+  "tracing-subscriber",
+@@ -4629,6 +4631,7 @@ dependencies = [
+  "criterion",
+  "dashmap",
+  "deflate",
++ "dwrote",
+  "font-kit",
+  "fontconfig-parser",
+  "futures",
 diff --git a/frontends/rioterm/Cargo.toml b/frontends/rioterm/Cargo.toml
-index 760d916..3514420 100644
+index 760d916e52cd35c2a7a8f631cb21b24f7bc20051..63fef683ea542e91c5fcf51aee320e117eef5d8e 100644
 --- a/frontends/rioterm/Cargo.toml
 +++ b/frontends/rioterm/Cargo.toml
 @@ -13,7 +13,7 @@ documentation.workspace = true
  readme.workspace = true
- 
+
  [[bin]]
 -name = "rio"
 +name = "panterm"
  path = "src/main.rs"
- 
+
  [dependencies]
+@@ -46,6 +46,8 @@ image_rs = { workspace = true }
+ libc = { workspace = true }
+ parking_lot = { workspace = true }
+ serde = { workspace = true }
++serde_json = "1"
++tempfile = "3"
+ taffy = { version = "0.10.1", features = ["flexbox","grid"] }
+ teletypewriter = { workspace = true }
+ rio-unicode = { workspace = true }
+@@ -79,6 +81,8 @@ windows-sys = { version = "0.60.2", features = [
+     "Win32_System_Threading",
+     "Win32_System_WindowsProgramming",
+     "Win32_System_IO",
++    "Win32_System_Pipes",
++    "Win32_Storage_FileSystem",
+     "Win32_Graphics_Gdi",
+     "Win32_UI_Shell",
+     "Win32_UI_WindowsAndMessaging",
 diff --git a/frontends/rioterm/build.rs b/frontends/rioterm/build.rs
-index 93e2722..bc7426b 100644
+index 93e27228190dada18633b18cbfc56895500b4c31..bc7426b304d8815ab409e60c8d88ed30c7c155fb 100644
 --- a/frontends/rioterm/build.rs
 +++ b/frontends/rioterm/build.rs
 @@ -1,3 +1,5 @@
@@ -67,7 +73,7 @@ index 93e2722..bc7426b 100644
 @@ -28,28 +30,5 @@ fn main() {
          println!("cargo:rustc-link-arg-bins=CoreGraphics");
      }
- 
+
 -    #[cfg(windows)]
 -    load_app_icon();
 -}
@@ -96,7 +102,7 @@ index 93e2722..bc7426b 100644
  }
 diff --git a/frontends/rioterm/panterm_build.rs b/frontends/rioterm/panterm_build.rs
 new file mode 100644
-index 0000000..99525bb
+index 0000000000000000000000000000000000000000..6e9ee1c7ffdf23399b2cfc423bcdd6e768e94577
 --- /dev/null
 +++ b/frontends/rioterm/panterm_build.rs
 @@ -0,0 +1,225 @@
@@ -325,71 +331,8 @@ index 0000000..99525bb
 +        compile_windows_resources(&manifest_dir, &id);
 +    }
 +}
-diff --git a/frontends/rioterm/src/cli.rs b/frontends/rioterm/src/cli.rs
-index e6742a9..5226015 100644
---- a/frontends/rioterm/src/cli.rs
-+++ b/frontends/rioterm/src/cli.rs
-@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
- use std::path::PathBuf;
- 
- #[derive(Parser, Default, Debug)]
--#[clap(author, about, version)]
-+#[clap(name = "panterm", version = env!("PANTERM_VERSION"), about = "PanCode terminal window")]
- pub struct Cli {
-     /// Options which can be passed via IPC.
-     #[clap(flatten)]
-diff --git a/frontends/rioterm/src/main.rs b/frontends/rioterm/src/main.rs
-index 1545a1b..d24e910 100644
---- a/frontends/rioterm/src/main.rs
-+++ b/frontends/rioterm/src/main.rs
-@@ -41,22 +41,12 @@ use windows_sys::Win32::System::Console::{
-     AttachConsole, FreeConsole, ATTACH_PARENT_PROCESS,
- };
- 
--const LOG_LEVEL_ENV: &str = "RIO_LOG_LEVEL";
-+const LOG_LEVEL_ENV: &str = "PANTERM_LOG_LEVEL";
- 
- pub fn setup_environment_variables(config: &rio_backend::config::Config) {
-     #[cfg(unix)]
-     {
--        let terminfo = match (
--            teletypewriter::terminfo_exists("xterm-rio"),
--            teletypewriter::terminfo_exists("rio"),
--        ) {
--            // In case `xterm-rio` exists we prioritize it
--            (true, _) => "xterm-rio",
--            // If is only `rio` installed (which was the default for versions under 0.2.27)
--            (false, true) => "rio",
--            // If none, then fallback to `xterm-256color`
--            (false, false) => "xterm-256color",
--        };
-+        let terminfo = "xterm-256color";
- 
-         let span = tracing::span!(tracing::Level::INFO, "setup_environment_variables");
-         let _guard = span.enter();
-@@ -64,9 +54,8 @@ pub fn setup_environment_variables(config: &rio_backend::config::Config) {
-         std::env::set_var("TERM", terminfo);
-     }
- 
--    // https://github.com/raphamorim/rio/issues/200
--    std::env::set_var("TERM_PROGRAM", "rio");
--    std::env::set_var("TERM_PROGRAM_VERSION", env!("CARGO_PKG_VERSION"));
-+    std::env::set_var("TERM_PROGRAM", env!("PANTERM_PRODUCT_NAME"));
-+    std::env::set_var("TERM_PROGRAM_VERSION", env!("PANTERM_VERSION"));
- 
-     std::env::set_var("COLORTERM", "truecolor");
-     std::env::remove_var("DESKTOP_STARTUP_ID");
-@@ -109,7 +98,7 @@ fn setup_logs_by_filter_level(
-     let mut log_file_path = PathBuf::new();
-     if log_file {
-         let log_dir_path = config_dir_path().join("log");
--        log_file_path = log_dir_path.join("rio.log");
-+        log_file_path = log_dir_path.join("panterm.log");
-         std::fs::create_dir_all(&log_dir_path)?;
-         let log_file = std::fs::File::create(&log_file_path)?;
-         let file_subscriber = tracing_subscriber::fmt::layer()
 diff --git a/frontends/rioterm/src/panic.rs b/frontends/rioterm/src/panic.rs
-index ca222dc..1755cde 100644
+index ca222dceebf0b2db8da680fe95680820e7466378..46a6d26fbf91dbc3e3950eeed755225e46b9176b 100644
 --- a/frontends/rioterm/src/panic.rs
 +++ b/frontends/rioterm/src/panic.rs
 @@ -25,7 +25,7 @@ pub fn attach_handler() {
@@ -402,127 +345,21 @@ index ca222dc..1755cde 100644
              );
          }
 diff --git a/frontends/rioterm/src/renderer/assistant.rs b/frontends/rioterm/src/renderer/assistant.rs
-index a24041d..a1679d8 100644
+index a24041ded96f90cb8ff4c130ca3198f4b78614c0..a1679d8e74d40d56b7c3d72902a85144c3751a07 100644
 --- a/frontends/rioterm/src/renderer/assistant.rs
 +++ b/frontends/rioterm/src/renderer/assistant.rs
 @@ -39,7 +39,7 @@ const HEADING_HEIGHT: f32 = 28.0;
  const LINK_ROW_HEIGHT: f32 = 24.0;
  const MAX_VISIBLE_LINES: usize = 16;
- 
+
 -const DOCS_URL: &str = "rioterm.com/docs/config";
 +const DOCS_URL: &str = "pancode.dev";
- 
+
  // Colors
  const BACKDROP_COLOR: [f32; 4] = [0.0, 0.0, 0.0, 0.35];
-diff --git a/frontends/rioterm/src/router/mod.rs b/frontends/rioterm/src/router/mod.rs
-index d421a74..25fe9eb 100644
---- a/frontends/rioterm/src/router/mod.rs
-+++ b/frontends/rioterm/src/router/mod.rs
-@@ -30,7 +30,7 @@ use std::time::{Duration, Instant};
- // #[cfg(any(target_os = "macos", target_os = "windows"))]
- // const RIO_TITLE: &str = "𜱭𜱭";
- // #[cfg(not(any(target_os = "macos", target_os = "windows")))]
--const RIO_TITLE: &str = "▲";
-+const RIO_TITLE: &str = env!("PANTERM_WINDOW_TITLE");
- 
- /// The modal overlays that can own keyboard/IME input, in dispatch
- /// priority order (see [`Route::active_modal`]).
-@@ -591,7 +591,7 @@ impl Router<'_> {
-             event_proxy,
-             &new_config,
-             &self.font_library,
--            "Rio Settings",
-+            "PanCode Settings",
-             None,
-             None,
-             None,
-diff --git a/frontends/rioterm/src/router/window.rs b/frontends/rioterm/src/router/window.rs
-index 043535d..04a2773 100644
---- a/frontends/rioterm/src/router/window.rs
-+++ b/frontends/rioterm/src/router/window.rs
-@@ -4,7 +4,7 @@ use rio_window::window::{
-     CursorIcon, Fullscreen, Icon, ImePurpose, Window, WindowAttributes,
- };
- 
--pub const LOGO_ICON: &[u8; 410598] = include_bytes!("./resources/images/rio-logo.ico");
-+pub const LOGO_ICON: &[u8] = include_bytes!("./resources/images/panterm-logo.ico");
- // Terminal W/H constraints
- pub const DEFAULT_MINIMUM_WINDOW_HEIGHT: i32 = 200;
- pub const DEFAULT_MINIMUM_WINDOW_WIDTH: i32 = 300;
-@@ -13,7 +13,7 @@ pub const DEFAULT_MINIMUM_WINDOW_WIDTH: i32 = 300;
-     any(feature = "wayland", feature = "x11"),
-     not(any(target_os = "macos", windows))
- ))]
--pub const APPLICATION_ID: &str = "Rio";
-+pub const APPLICATION_ID: &str = env!("PANTERM_APP_ID");
- 
- pub fn create_window_builder(
-     title: &str,
-@@ -73,14 +73,14 @@ pub fn create_window_builder(
-     {
-         use rio_window::platform::x11::WindowAttributesExtX11;
-         let app_name = app_id.unwrap_or(APPLICATION_ID);
--        window_builder = window_builder.with_name(app_name.to_lowercase(), app_name);
-+        window_builder = window_builder.with_name(app_name, app_name);
-     }
- 
-     #[cfg(all(feature = "wayland", not(any(target_os = "macos", windows))))]
-     {
-         use rio_window::platform::wayland::WindowAttributesExtWayland;
-         let app_name = app_id.unwrap_or(APPLICATION_ID);
--        window_builder = window_builder.with_name(app_name.to_lowercase(), app_name);
-+        window_builder = window_builder.with_name(app_name, app_name);
-     }
- 
-     #[cfg(target_os = "windows")]
-diff --git a/frontends/rioterm/src/screen/mod.rs b/frontends/rioterm/src/screen/mod.rs
-index 69df910..493c2ff 100644
---- a/frontends/rioterm/src/screen/mod.rs
-+++ b/frontends/rioterm/src/screen/mod.rs
-@@ -2686,7 +2686,7 @@ impl Screen<'_> {
-     }
- 
-     fn open_docs_url() {
--        let url = "https://rioterm.com/docs/config";
-+        let url = "https://pancode.dev";
-         #[cfg(target_os = "macos")]
-         {
-             let _ = std::process::Command::new("open").arg(url).spawn();
-diff --git a/rio-backend/src/config/defaults.rs b/rio-backend/src/config/defaults.rs
-index 7ac50ad..672679f 100644
---- a/rio-backend/src/config/defaults.rs
-+++ b/rio-backend/src/config/defaults.rs
-@@ -22,16 +22,12 @@ pub fn default_scrollback_history_limit() -> usize {
- 
- #[inline]
- pub fn default_title_placeholder() -> Option<String> {
--    Some(String::from("▲"))
-+    Some(String::from("PanCode"))
- }
- 
- #[inline]
- pub fn default_title_content() -> String {
--    #[cfg(unix)]
--    return String::from("{{ TITLE || RELATIVE_PATH }}");
--
--    #[cfg(not(unix))]
--    return String::from("{{ TITLE || PROGRAM }}");
-+    String::from("PanCode")
- }
- 
- #[inline]
-@@ -159,7 +155,5 @@ pub fn default_forward_to_ime_modifier_mask() -> Vec<String> {
- }
- 
- pub fn default_config_file_content() -> String {
--    String::from(
--        "# See the full configuration reference: https://rioterm.com/docs/config\n",
--    )
-+    String::from("# PanCode terminal configuration\n")
- }
 diff --git a/rio-notifier/build.rs b/rio-notifier/build.rs
 new file mode 100644
-index 0000000..fe9bb25
+index 0000000000000000000000000000000000000000..fe9bb25dff35cd7d2f86b16a83697b1fe2a115a7
 --- /dev/null
 +++ b/rio-notifier/build.rs
 @@ -0,0 +1,49 @@
@@ -575,55 +412,9 @@ index 0000000..fe9bb25
 +    println!("cargo:rustc-env=PANTERM_APP_ID={app_id}");
 +    println!("cargo:rustc-env=PANTERM_WINDOW_TITLE={window_title}");
 +}
-diff --git a/rio-notifier/src/lib.rs b/rio-notifier/src/lib.rs
-index c4fd813..277d84c 100644
---- a/rio-notifier/src/lib.rs
-+++ b/rio-notifier/src/lib.rs
-@@ -15,7 +15,7 @@ pub fn request_authorization() {
- /// Spawns a background thread so the caller is never blocked.
- pub fn send_notification(title: &str, body: &str) {
-     let title = if title.is_empty() {
--        "Rio".to_string()
-+        env!("PANTERM_WINDOW_TITLE").to_string()
-     } else {
-         title.to_string()
-     };
-@@ -79,7 +79,7 @@ mod platform {
-             content.setTitle(&NSString::from_str(title));
-             content.setBody(&NSString::from_str(body));
- 
--            let identifier = NSString::from_str("rio-notification");
-+            let identifier = NSString::from_str("panterm-notification");
-             let request = UNNotificationRequest::requestWithIdentifier_content_trigger(
-                 &identifier,
-                 &content,
-@@ -111,9 +111,9 @@ mod platform {
-         let _: Result<u32, _> = proxy.call(
-             "Notify",
-             &(
--                "Rio",          // app_name
--                0u32,           // replaces_id
--                "rio",          // app_icon
-+                env!("PANTERM_WINDOW_TITLE"), // app_name
-+                0u32,                         // replaces_id
-+                env!("PANTERM_APP_ID"),       // app_icon
-                 title,          // summary
-                 body,           // body
-                 &[] as &[&str], // actions
-@@ -145,7 +145,9 @@ mod platform {
-             return;
-         };
-         let Ok(notifier) =
--            ToastNotificationManager::CreateToastNotifierWithId(&HSTRING::from("Rio"))
-+            ToastNotificationManager::CreateToastNotifierWithId(&HSTRING::from(env!(
-+                "PANTERM_APP_ID"
-+            )))
-         else {
-             return;
-         };
 diff --git a/rio-vt/build.rs b/rio-vt/build.rs
 new file mode 100644
-index 0000000..19a40ba
+index 0000000000000000000000000000000000000000..19a40baaf49aa323d9b44a14f53de1b588886e75
 --- /dev/null
 +++ b/rio-vt/build.rs
 @@ -0,0 +1,49 @@
@@ -676,45 +467,3 @@ index 0000000..19a40ba
 +    println!("cargo:rustc-env=PANTERM_VERSION={version}");
 +    println!("cargo:rustc-env=PANTERM_PRODUCT_NAME={product_name}");
 +}
-diff --git a/rio-vt/src/crosswords/mod.rs b/rio-vt/src/crosswords/mod.rs
-index 51733b3..898d96c 100644
---- a/rio-vt/src/crosswords/mod.rs
-+++ b/rio-vt/src/crosswords/mod.rs
-@@ -4120,8 +4120,9 @@ impl<U: EventListener> Handler for Crosswords<U> {
-     #[inline]
-     fn report_version(&mut self) {
-         trace!("Reporting terminal version (XTVERSION)");
--        let version = env!("CARGO_PKG_VERSION");
--        let text = format!("\x1bP>|Rio {version}\x1b\\");
-+        let product = env!("PANTERM_PRODUCT_NAME");
-+        let version = env!("PANTERM_VERSION");
-+        let text = format!("\x1bP>|{product} {version}\x1b\\");
-         self.event_proxy
-             .send_event(RioEvent::PtyWrite(self.route_id, text), self.window_id);
-     }
-diff --git a/rio-window/src/platform_impl/macos/app_delegate.rs b/rio-window/src/platform_impl/macos/app_delegate.rs
-index 201dbfc..5a24c96 100644
---- a/rio-window/src/platform_impl/macos/app_delegate.rs
-+++ b/rio-window/src/platform_impl/macos/app_delegate.rs
-@@ -113,7 +113,7 @@ declare_class!(
-                 let panel: *mut Object = msg_send![class!(NSAlert), new];
- 
-                 let prompt = "All sessions will be closed";
--                let title = "Quit Rio terminal?";
-+                let title = "Quit PanCode?";
-                 let yes = "Yes";
-                 let no = "No";
-                 let cancel = "Cancel";
-diff --git a/rio-window/src/platform_impl/windows/event_loop.rs b/rio-window/src/platform_impl/windows/event_loop.rs
-index fd9d615..35ddcd8 100644
---- a/rio-window/src/platform_impl/windows/event_loop.rs
-+++ b/rio-window/src/platform_impl/windows/event_loop.rs
-@@ -2931,7 +2931,7 @@ unsafe fn confirm_close_native(hwnd: HWND) -> bool {
-     use std::iter::once;
-     use std::os::windows::ffi::OsStrExt;
- 
--    let title: Vec<u16> = OsStr::new("Close Rio terminal?")
-+    let title: Vec<u16> = OsStr::new("Close PanCode?")
-         .encode_wide()
-         .chain(once(0))
-         .collect();
