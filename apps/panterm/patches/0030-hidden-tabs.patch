@@ -1,0 +1,1067 @@
+Subject: [PATCH] panterm: hidden tabs
+
+A tab can run without a place in the strip (#63). Hidden tabs sit after
+the strip's tabs in the window's list, are never selected and never
+drawn, and every strip index, the tab limit and the saved layout count
+the strip's tabs only.
+
+Control requests: `open-tab-hidden` opens a tab that starts hidden,
+`hide` and `show` move a tab out of and back into the strip without
+restarting what runs in it, `list-all` is `list` with the hidden tabs and
+a tenth `hidden` field per record, and `layout` answers each strip pane's
+place in its tab in whole pixels. `list` leaves hidden tabs out, `focus`
+and pinning refuse one, `close` and `send` work on one. Events gain
+`hidden, tab` and `shown, tab`; a tab opened hidden sends `opened`, then
+`hidden`. The last strip tab, a pinned tab and a remote tab are not
+hidden.
+
+A hidden tab holds no drawing memory: its grid renderers are dropped on
+the next frame and built again when it is shown and selected. The strip
+shows how many tabs are hidden with their most urgent state, at the
+right, in room taken from the slots.
+
+A layout that cannot be saved is reported as "PanCode could not save
+this window's layout" with the reason in plain words, through a new
+`Notice` report that is shown as written and not under the "Error
+initializing Rio terminal" heading.
+---
+ frontends/rioterm/src/context/mod.rs       | 218 +++++++++++++++++++++-------
+ frontends/rioterm/src/panterm_control.rs   | 170 ++++++++++++++++++----
+ frontends/rioterm/src/panterm_workspace.rs |  51 +++----
+ frontends/rioterm/src/renderer/island.rs   |  96 +++++++++++-
+ frontends/rioterm/src/screen/mod.rs        |  10 +-
+ rio-vt/src/error/mod.rs                    |   4 +
+ 6 files changed, 429 insertions(+), 120 deletions(-)
+
+diff --git a/frontends/rioterm/src/context/mod.rs b/frontends/rioterm/src/context/mod.rs
+index b738cf019d791d5865e650e329161b154806ecb9..2873d8a249f19f2f8fafc88855a7aff13b69ee2a 100644
+--- a/frontends/rioterm/src/context/mod.rs
++++ b/frontends/rioterm/src/context/mod.rs
+@@ -204,7 +204,12 @@ impl StripSlot {
+ }
+ 
+ pub struct ContextManager<T: EventListener> {
++    /// The strip's tabs, then the hidden ones: `hidden` tabs at the end
++    /// run without a place in the strip, are never selected and never
++    /// drawn. Every strip index, `len()` and `capacity` count the tabs
++    /// before them only.
+     contexts: SmallVec<[ContextGrid<T>; DEFAULT_CONTEXT_CAPACITY]>,
++    hidden: usize,
+     current_index: usize,
+     #[allow(unused)]
+     capacity: usize,
+@@ -661,6 +666,7 @@ impl<T: EventListener + Clone + std::marker::Send + 'static> ContextManager<T> {
+         }
+ 
+         let mut manager = ContextManager {
++            hidden: 0,
+             current_index: 0,
+             contexts: smallvec![ContextGrid::new(
+                 initial_context,
+@@ -868,15 +874,18 @@ impl<T: EventListener + Clone + std::marker::Send + 'static> ContextManager<T> {
+             },
+         )
+         .map_err(|err| format!("cannot start remote PanCode: {err}"))?;
+-        let new_index = self.contexts.len();
++        let new_index = self.len();
+         self.capacity = self.capacity.max(new_index + 1);
+-        self.contexts.push(ContextGrid::new(
+-            pane,
+-            margin,
+-            self.config.split_color,
+-            self.config.split_active_color,
+-            self.config.panel,
+-        ));
++        self.contexts.insert(
++            new_index,
++            ContextGrid::new(
++                pane,
++                margin,
++                self.config.split_color,
++                self.config.split_active_color,
++                self.config.panel,
++            ),
++        );
+         self.current_index = new_index;
+         self.sync_current_route();
+         self.switch_context_visibility(sugarloaf, old_index, new_index);
+@@ -1171,6 +1180,7 @@ impl<T: EventListener + Clone + std::marker::Send + 'static> ContextManager<T> {
+         )?;
+ 
+         Ok(ContextManager {
++            hidden: 0,
+             current_index: 0,
+             contexts: smallvec![ContextGrid::new(
+                 initial_context,
+@@ -1378,7 +1388,7 @@ impl<T: EventListener + Clone + std::marker::Send + 'static> ContextManager<T> {
+         // looking at), so the search covers every panel of every tab
+         // rather than assuming the focused one.
+         let Some(tab_index) = self.tab_index_for_route(route_id) else {
+-            return self.contexts.is_empty();
++            return self.len() == 0;
+         };
+ 
+         // A split dies: remove just that panel, keep the tab. When
+@@ -1400,9 +1410,16 @@ impl<T: EventListener + Clone + std::marker::Send + 'static> ContextManager<T> {
+             return false;
+         }
+         self.contexts[tab_index].remove_from_sugarloaf(sugarloaf);
++        let was_hidden = self.is_hidden(tab_index);
+         self.contexts.remove(tab_index);
++        if was_hidden {
++            self.hidden -= 1;
++            crate::panterm_control::changed();
++            return false;
++        }
+ 
+-        if self.contexts.is_empty() {
++        // The window goes with its last tab in the strip, hidden tabs too.
++        if self.len() == 0 {
+             return true;
+         }
+ 
+@@ -1479,8 +1496,12 @@ impl<T: EventListener + Clone + std::marker::Send + 'static> ContextManager<T> {
+             .iter()
+             .filter(|grid| grid.style.pinned)
+             .count();
++        let mut hidden = self.contexts.len() - self.hidden;
+         self.contexts.retain(|ctx| {
+-            let keep = ctx.style.pinned || ctx.current().route_id == current_route_id;
++            let keep = hidden == 0
++                || ctx.style.pinned
++                || ctx.current().route_id == current_route_id;
++            hidden = hidden.saturating_sub(1);
+             if !keep {
+                 ctx.remove_from_sugarloaf(sugarloaf);
+             }
+@@ -1611,7 +1632,7 @@ impl<T: EventListener + Clone + std::marker::Send + 'static> ContextManager<T> {
+             return;
+         }
+ 
+-        self.set_current(self.contexts.len() - 1);
++        self.set_current(self.len() - 1);
+     }
+ 
+     #[inline]
+@@ -1627,9 +1648,86 @@ impl<T: EventListener + Clone + std::marker::Send + 'static> ContextManager<T> {
+ 
+     #[inline]
+     pub fn len(&self) -> usize {
++        self.contexts.len() - self.hidden
++    }
++
++    /// Every tab, the hidden ones included: the indexes surface lookups use.
++    #[inline]
++    pub fn total(&self) -> usize {
+         self.contexts.len()
+     }
+ 
++    #[inline]
++    pub fn is_hidden(&self, index: usize) -> bool {
++        index >= self.len()
++    }
++
++    /// The tabs of the strip, in its order.
++    #[inline]
++    pub fn tabs(&self) -> &[ContextGrid<T>] {
++        &self.contexts[..self.len()]
++    }
++
++    /// The tabs that run without a place in the strip.
++    #[inline]
++    pub fn hidden_tabs(&self) -> &[ContextGrid<T>] {
++        &self.contexts[self.len()..]
++    }
++
++    /// Opens a tab that runs without a place in the strip, last among
++    /// the hidden ones. Nothing is selected, nothing is drawn for it, and
++    /// the strip's capacity does not bound it.
++    pub fn add_hidden_context(&mut self, rich_text_id: usize) {
++        let before = self.total();
++        self.push_context(rich_text_id, before);
++        if self.total() > before {
++            self.hidden += 1;
++            crate::panterm_control::changed();
++        }
++    }
++
++    /// Takes a tab out of the strip. It keeps running; a neighbour is
++    /// selected when it was the one shown.
++    pub fn hide_tab(&mut self, index: usize) -> Result<(), &'static str> {
++        if self.is_hidden(index) {
++            return Ok(());
++        }
++        if self.len() == 1 {
++            return Err("the last tab cannot be hidden");
++        }
++        if self.contexts[index].style.pinned {
++            return Err("unpin the tab before hiding it");
++        }
++        if self.contexts[index].is_remote() {
++            return Err("a remote tab cannot be hidden");
++        }
++        let grid = self.contexts.remove(index);
++        self.contexts.push(grid);
++        self.hidden += 1;
++        let selected = current_index_after_tab_removal(self.current_index, index);
++        self.set_current(selected);
++        crate::panterm_control::changed();
++        Ok(())
++    }
++
++    /// Gives a hidden tab the last place in the strip, without selecting
++    /// it. Answers its new index.
++    pub fn show_tab(&mut self, index: usize) -> Result<usize, &'static str> {
++        if !self.is_hidden(index) {
++            return Ok(index);
++        }
++        let place = self.len();
++        if place >= self.capacity {
++            return Err("the tab strip is full");
++        }
++        let mut grid = self.contexts.remove(index);
++        grid.placed = false;
++        self.contexts.insert(place, grid);
++        self.hidden -= 1;
++        crate::panterm_control::changed();
++        Ok(place)
++    }
++
+     #[cfg(test)]
+     pub fn title(&self, index: usize) -> Option<&ContextTitle> {
+         self.contexts.get(index).map(|grid| &grid.current().title)
+@@ -1748,7 +1846,7 @@ impl<T: EventListener + Clone + std::marker::Send + 'static> ContextManager<T> {
+         style: crate::panterm_tab::TabStyle,
+     ) -> usize {
+         let was_pinned = self.contexts[index].style.pinned;
+-        let target = if was_pinned == style.pinned {
++        let target = if was_pinned == style.pinned || self.is_hidden(index) {
+             index
+         } else {
+             self.pinned_count() - usize::from(was_pinned)
+@@ -1851,7 +1949,7 @@ impl<T: EventListener + Clone + std::marker::Send + 'static> ContextManager<T> {
+ 
+     /// Each strip tab's group.
+     fn strip_keys(&self) -> Vec<Option<String>> {
+-        self.contexts.iter().map(|grid| grid.group_key()).collect()
++        self.tabs().iter().map(|grid| grid.group_key()).collect()
+     }
+ 
+     /// Runs of two or more neighbouring tabs of one group, as (first, len).
+@@ -1929,7 +2027,7 @@ impl<T: EventListener + Clone + std::marker::Send + 'static> ContextManager<T> {
+     /// neighbour from it. Answers whether a tab moved.
+     pub fn settle_strip(&mut self, window_focused: bool) -> bool {
+         if window_focused {
+-            let newest = self.contexts.iter().map(|grid| grid.seen).max().unwrap_or(0);
++            let newest = self.tabs().iter().map(|grid| grid.seen).max().unwrap_or(0);
+             let shown = &mut self.contexts[self.current_index];
+             if shown.seen != newest || newest == 0 {
+                 shown.seen = newest + 1;
+@@ -1952,7 +2050,7 @@ impl<T: EventListener + Clone + std::marker::Send + 'static> ContextManager<T> {
+             }
+         }
+         let mut moved = false;
+-        while let Some(from) = self.contexts.iter().position(|grid| !grid.placed) {
++        while let Some(from) = self.tabs().iter().position(|grid| !grid.placed) {
+             self.contexts[from].placed = true;
+             moved |= self.place_by_opener(from);
+         }
+@@ -2253,7 +2351,7 @@ impl<T: EventListener + Clone + std::marker::Send + 'static> ContextManager<T> {
+ 
+     #[inline]
+     pub fn set_current(&mut self, context_id: usize) {
+-        if context_id < self.contexts.len() {
++        if context_id < self.len() {
+             self.current_index = context_id;
+             self.sync_current_route();
+         }
+@@ -2261,7 +2359,7 @@ impl<T: EventListener + Clone + std::marker::Send + 'static> ContextManager<T> {
+ 
+     #[inline]
+     pub fn close_current_context(&mut self, sugarloaf: &mut Sugarloaf) {
+-        if self.contexts.len() == 1 {
++        if self.len() == 1 {
+             // MacOS: Close last tab will work, leading to hide and
+             // keep Rio running in background.
+             #[cfg(target_os = "macos")]
+@@ -2303,7 +2401,7 @@ impl<T: EventListener + Clone + std::marker::Send + 'static> ContextManager<T> {
+             return;
+         }
+ 
+-        if self.contexts.len() - 1 == self.current_index {
++        if self.len() - 1 == self.current_index {
+             self.current_index = 0;
+         } else {
+             self.current_index += 1;
+@@ -2321,7 +2419,7 @@ impl<T: EventListener + Clone + std::marker::Send + 'static> ContextManager<T> {
+         }
+ 
+         if self.current_index == 0 {
+-            self.current_index = self.contexts.len() - 1;
++            self.current_index = self.len() - 1;
+         } else {
+             self.current_index -= 1;
+         }
+@@ -2331,7 +2429,7 @@ impl<T: EventListener + Clone + std::marker::Send + 'static> ContextManager<T> {
+ 
+     #[inline]
+     pub fn move_current_to_prev(&mut self) {
+-        let len = self.contexts.len();
++        let len = self.len();
+         if len <= 1 {
+             return;
+         }
+@@ -2347,7 +2445,7 @@ impl<T: EventListener + Clone + std::marker::Send + 'static> ContextManager<T> {
+ 
+     #[inline]
+     pub fn move_current_to_next(&mut self) {
+-        let len = self.contexts.len();
++        let len = self.len();
+         if len <= 1 {
+             return;
+         }
+@@ -2368,7 +2466,7 @@ impl<T: EventListener + Clone + std::marker::Send + 'static> ContextManager<T> {
+         }
+ 
+         let current = self.current_index;
+-        if target == current || target >= self.contexts.len() {
++        if target == current || target >= self.len() {
+             return;
+         }
+ 
+@@ -2539,47 +2637,55 @@ impl<T: EventListener + Clone + std::marker::Send + 'static> ContextManager<T> {
+             return;
+         }
+ 
+-        let size = self.contexts.len();
+-        if size < self.capacity {
+-            let last_index = self.contexts.len();
++        let last_index = self.len();
++        if last_index < self.capacity {
++            self.push_context(rich_text_id, last_index);
++            if redirect && self.len() > last_index {
++                self.current_index = last_index;
++                self.sync_current_route();
++            }
++        }
++    }
+ 
+-            let current = self.current();
+-            let cursor = current.cursor_from_ref();
+-            let mut dimension = current.dimension;
++    /// Starts a tab's first pane with the current tab's size and puts
++    /// the tab at `index`. Leaves the tabs alone when the pane fails.
++    fn push_context(&mut self, rich_text_id: usize, index: usize) {
++        let config = self.spawn_config(self.current());
++        let current = self.current();
++        let cursor = current.cursor_from_ref();
++        let mut dimension = current.dimension;
+ 
+-            // If current has splits then shouldn't use that dimension
+-            if self.current_grid().len() > 1 {
+-                dimension = self.current_grid().grid_dimension();
+-            }
++        // If current has splits then shouldn't use that dimension
++        if self.current_grid().len() > 1 {
++            dimension = self.current_grid().grid_dimension();
++        }
+ 
+-            match ContextManager::create_context(
+-                (&cursor, current.renderable_content.has_blinking_enabled),
+-                self.event_proxy.clone(),
+-                self.window_id,
+-                rich_text_id,
+-                dimension,
+-                &config,
+-                None,
+-                ContextLaunch::Local(Binding::Unbound),
+-            ) {
+-                Ok(new_context) => {
+-                    let previous_scaled_margin =
+-                        self.contexts[self.current_index].scaled_margin;
+-                    self.contexts.push(ContextGrid::new(
++        match ContextManager::create_context(
++            (&cursor, current.renderable_content.has_blinking_enabled),
++            self.event_proxy.clone(),
++            self.window_id,
++            rich_text_id,
++            dimension,
++            &config,
++            None,
++            ContextLaunch::Local(Binding::Unbound),
++        ) {
++            Ok(new_context) => {
++                let previous_scaled_margin =
++                    self.contexts[self.current_index].scaled_margin;
++                self.contexts.insert(
++                    index,
++                    ContextGrid::new(
+                         new_context,
+                         previous_scaled_margin,
+                         self.config.split_color,
+                         self.config.split_active_color,
+                         self.config.panel,
+-                    ));
+-                    if redirect {
+-                        self.current_index = last_index;
+-                        self.sync_current_route();
+-                    }
+-                }
+-                Err(..) => {
+-                    tracing::error!("not able to create a new context");
+-                }
++                    ),
++                );
++            }
++            Err(..) => {
++                tracing::error!("not able to create a new context");
+             }
+         }
+     }
+diff --git a/frontends/rioterm/src/panterm_control.rs b/frontends/rioterm/src/panterm_control.rs
+index d76944d27151bf07f148ddaba1b759e6f7f1ccbf..c46d678301b7f363a0a04927520ea5746a15a063 100644
+--- a/frontends/rioterm/src/panterm_control.rs
++++ b/frontends/rioterm/src/panterm_control.rs
+@@ -16,6 +16,18 @@
+ //! string).
+ //!
+ //! - `list`: `ok` then a record per surface: per window, each tab then its panes in view order.
++//!   Hidden tabs are left out.
++//! - `list-all`: as `list`, each record with a tenth field `hidden` (`1`/`0`), and after a
++//!   window's tabs its hidden tabs, each followed by its panes, which carry `1` too.
++//! - `layout`: `ok` then `pane`, `x`, `y`, `width`, `height` per pane, in whole physical pixels
++//!   from the top left of its tab's content area: every pane of every tab of the strip.
++//! - `open-tab-hidden`, `cwd`, `title`, `tag`, `n`, `env`..., `program`, `args`...: as `open-tab`,
++//!   but the tab runs without a place in the strip: nothing is selected, nothing is drawn for
++//!   it, it does not count against the strip's tab limit and the saved layout leaves it out.
++//! - `hide`, `id`: take a tab out of the strip; it keeps running and gives up its drawing
++//!   memory. The last tab of the strip, a pinned tab and a remote tab are refused.
++//! - `show`, `id`: give a hidden tab the last place in the strip without selecting it; refused
++//!   when the strip is full.
+ //! - `open-tab`, `cwd`, `title`, `tag`, `n`, `env`..., `program`, `args`...: open a tab in the
+ //!   focused window running the command (the configured `[shell]` when none) in `cwd`; empty
+ //!   means default. `ok`, tab, pane.
+@@ -35,14 +47,18 @@
+ //! - `open-pane`, `target`, `dir`, `ratio`, `cwd`, `tag`, `n`, `env`..., `program`, `args`...:
+ //!   split `target` (a pane, a tab's active pane, or the focused one when empty) `right` or
+ //!   `down`, the new pane taking `ratio` (0.1..0.9, empty is half). `ok`, pane.
+-//! - `close`, `id`: close a pane or a whole tab; the last tab and pinned tabs are refused.
++//! - `close`, `id`: close a pane or a whole tab; the last tab of the strip and pinned tabs are
++//!   refused.
+ //! - `focus`, `id`: select the tab (and pane) and raise its window; a hidden window (closed to the
+-//!   tray, or started `--hidden`) stays hidden, so no request ever shows PanTerm unasked.
++//!   tray, or started `--hidden`) stays hidden, so no request ever shows PanTerm unasked. A
++//!   hidden tab is refused: `show` it first.
+ //! - `title`, `id`, `text`: name a tab; empty restores the automatic title.
+ //! - `resize`, `id`, `ratio`: set a pane's share of its split.
+ //! - `send`, `id`, `text`: write `text` to the pane (a tab's active pane) as typed (`\r` is Enter).
+ //! - `events`: `ok`, then one frame per event on the same connection: `opened` and a record,
+-//!   `closed`/`kind`/`id`/`tab`, `exited`/`pane`/`code`, `focus`/`kind`/`id`, `title`/`kind`/`id`/`title`.
++//!   `closed`/`kind`/`id`/`tab`, `exited`/`pane`/`code`, `focus`/`kind`/`id`, `title`/`kind`/`id`/`title`,
++//!   `hidden`/`tab` and `shown`/`tab`. A tab opened hidden sends `opened` for itself and its
++//!   pane, then `hidden`; hidden surfaces send no `focus`.
+ //!
+ //! Each change to a launch request's fields renames its verb, so a client never has
+ //! an older PanTerm run a field as the program: it answers the
+@@ -111,6 +127,7 @@ struct Seen {
+     kind: &'static str,
+     tab: usize,
+     focused: bool,
++    hidden: bool,
+     title: String,
+ }
+ 
+@@ -769,6 +786,8 @@ struct Record {
+     id: usize,
+     tab: usize,
+     focused: bool,
++    /// The tab has no place in the strip. Not one of the nine wire fields.
++    hidden: bool,
+     title: String,
+     cwd: String,
+     pid: String,
+@@ -817,15 +836,16 @@ fn pane_process<T: EventListener>(pane: &Context<T>) -> (String, String) {
+     (reported_directory(pane).unwrap_or_default(), String::new())
+ }
+ 
+-/// Every surface, per window: each tab, then its panes in view order. `details` names the panes
+-/// whose directory and pid are needed.
++/// Every surface, per window: each tab, then its panes in view order, hidden tabs last.
++/// `details` names the panes whose directory and pid are needed.
+ fn surfaces(router: &mut Router<'_>, details: impl Fn(usize) -> bool) -> Vec<Record> {
+     let mut out = Vec::new();
+     for route in router.routes.values_mut() {
+         let tabs = route.window.screen.ctx_mut();
+         tabs.render_dirty_titles();
+         let selected = tabs.current_index();
+-        for index in 0..tabs.len() {
++        for index in 0..tabs.total() {
++            let hidden = tabs.is_hidden(index);
+             if tabs.contexts_mut()[index].is_remote() {
+                 // Never expose remote tabs/panes as candidates for local cwd/title matching.
+                 continue;
+@@ -838,6 +858,7 @@ fn surfaces(router: &mut Router<'_>, details: impl Fn(usize) -> bool) -> Vec<Rec
+                 id: tab,
+                 tab,
+                 focused: index == selected,
++                hidden,
+                 title,
+                 cwd: String::new(),
+                 pid: String::new(),
+@@ -873,6 +894,7 @@ fn surfaces(router: &mut Router<'_>, details: impl Fn(usize) -> bool) -> Vec<Rec
+                     id: pane.route_id,
+                     tab,
+                     focused: key == grid.current,
++                    hidden,
+                     title: pane.title.content.clone(),
+                     cwd,
+                     pid,
+@@ -917,19 +939,29 @@ pub fn sync(router: &mut Router<'_>) {
+         previous.as_ref().is_some_and(|seen| !seen.contains_key(&id))
+     });
+     let mut frames: Vec<Vec<String>> = Vec::new();
++    // A tab opened hidden says so once it and its panes are announced.
++    let mut born_hidden: Vec<Vec<String>> = Vec::new();
+     let mut seen = BTreeMap::new();
+     for record in now {
+         let (id, kind, tab, focused) = (record.id, record.kind, record.tab, record.focused);
++        let hidden = record.hidden;
+         let title = match previous.as_ref().map(|previous| previous.get(&id)) {
+             Some(None) => {
+                 let title = record.title.clone();
+                 let mut opened = vec!["opened".to_string()];
+                 opened.extend(record_fields(record));
+                 frames.push(opened);
++                if hidden && kind == "tab" {
++                    born_hidden.push(vec!["hidden".into(), id.to_string()]);
++                }
+                 title
+             }
+             Some(Some(old)) => {
+-                if focused && !old.focused {
++                if kind == "tab" && hidden != old.hidden {
++                    let change = if hidden { "hidden" } else { "shown" };
++                    frames.push(vec![change.into(), id.to_string()]);
++                }
++                if focused && !old.focused && !hidden {
+                     frames.push(vec!["focus".into(), kind.into(), id.to_string()]);
+                 }
+                 if record.title != old.title {
+@@ -950,10 +982,12 @@ pub fn sync(router: &mut Router<'_>) {
+                 kind,
+                 tab,
+                 focused,
++                hidden,
+                 title,
+             },
+         );
+     }
++    frames.append(&mut born_hidden);
+     for (id, old) in previous.into_iter().flatten() {
+         if !seen.contains_key(&id) {
+             frames.push(vec![
+@@ -1182,8 +1216,64 @@ fn run(router: &mut Router<'_>, request: &[String]) -> Result<Vec<String>, Strin
+     match (verb.as_str(), args) {
+         ("list", []) => Ok(surfaces(router, |_| true)
+             .into_iter()
++            .filter(|record| !record.hidden)
+             .flat_map(record_fields)
+             .collect()),
++        ("list-all", []) => Ok(surfaces(router, |_| true)
++            .into_iter()
++            .flat_map(|record| {
++                let hidden = if record.hidden { "1" } else { "0" };
++                let mut fields = record_fields(record);
++                fields.push(hidden.into());
++                fields
++            })
++            .collect()),
++        ("layout", []) => {
++            let mut out = Vec::new();
++            for route in router.routes.values_mut() {
++                for grid in route.window.screen.ctx().tabs() {
++                    for key in grid.get_ordered_keys() {
++                        let Some(item) = grid.contexts().get(&key) else {
++                            continue;
++                        };
++                        let pane = item.context();
++                        if pane.is_workspace_placeholder() || pane.is_remote() {
++                            continue;
++                        }
++                        out.push(pane.route_id.to_string());
++                        let sides = item.layout_rect.map(|side| side.max(0.0).round() as u64);
++                        out.extend(sides.map(|side| side.to_string()));
++                    }
++                }
++            }
++            Ok(out)
++        }
++        ("hide" | "show", [id]) => {
++            let (route, index, node) = find(router, id)?;
++            if node.is_some() {
++                return Err(format!("{verb} names a tab"));
++            }
++            let screen = &mut route.window.screen;
++            if verb == "hide" {
++                screen.context_manager.hide_tab(index)?;
++                // Its images leave the screen now; its grid renderers go on the next frame.
++                screen
++                    .context_manager
++                    .keep_only_active_context_visible(&mut screen.sugarloaf);
++            } else {
++                screen.context_manager.show_tab(index)?;
++            }
++            if let Some(island) = &mut screen.renderer.island {
++                island.cancel_drag();
++                island.dismiss_color_picker();
++            }
++            screen.refresh_titles();
++            let count = screen.context_manager.len();
++            screen.resize_top_or_bottom_line(count);
++            screen.mark_dirty();
++            route.request_redraw();
++            Ok(Vec::new())
++        }
+         ("tab-hosts", [local_label, ids @ ..]) => {
+             replace_tab_hosts(local_label, ids)?;
+             for route in router.routes.values_mut() {
+@@ -1297,7 +1387,8 @@ fn run(router: &mut Router<'_>, request: &[String]) -> Result<Vec<String>, Strin
+             route.request_overlay_redraw();
+             Ok(Vec::new())
+         }
+-        ("open-tab" | "open-tab-styled", [cwd, title, tag, rest @ ..]) => {
++        ("open-tab" | "open-tab-styled" | "open-tab-hidden", [cwd, title, tag, rest @ ..]) => {
++            let hidden = verb == "open-tab-hidden";
+             let (style, launch) = if verb == "open-tab-styled" {
+                 let [color, status, pinned, launch @ ..] = rest else {
+                     return Err("missing tab style".into());
+@@ -1315,23 +1406,41 @@ fn run(router: &mut Router<'_>, request: &[String]) -> Result<Vec<String>, Strin
+             } = &mut *router;
+             let route = focused(routes.values_mut())?;
+             let screen = &mut route.window.screen;
+-            let before = screen.context_manager.len();
+-            with_launch(screen, cwd, env, command, |screen| screen.create_tab(clipboard));
+-            if screen.context_manager.len() == before {
+-                screen.resize_top_or_bottom_line(before);
++            let before = screen.context_manager.total();
++            with_launch(screen, cwd, env, command, |screen| {
++                if hidden {
++                    // No place in the strip: nothing is selected or resized for it.
++                    let id = crate::context::next_rich_text_id();
++                    screen.context_manager.add_hidden_context(id);
++                } else {
++                    screen.create_tab(clipboard);
++                }
++            });
++            let tabs = &mut screen.context_manager;
++            if tabs.total() == before {
++                let count = tabs.len();
++                screen.resize_top_or_bottom_line(count);
+                 return Err("the tab did not start".into());
+             }
+-            let tabs = &mut screen.context_manager;
++            let index = if hidden {
++                tabs.total() - 1
++            } else {
++                tabs.current_index()
++            };
+             if !title.is_empty() {
+-                tabs.set_custom_title(tabs.current_index(), Some(title.clone()));
++                tabs.set_custom_title(index, Some(title.clone()));
++            }
++            let grid = &mut tabs.contexts_mut()[index];
++            grid.tag = tag.clone();
++            let pane = grid.current_mut();
++            pane.tag = tag.clone();
++            pane.launch_dir = (!cwd.is_empty()).then(|| cwd.clone());
++            let ids = vec![pane.tab_id.to_string(), pane.route_id.to_string()];
++            if !hidden {
++                screen.set_tab_style(index, style);
+             }
+-            let (tab, pane) = (tabs.current().tab_id, tabs.current().route_id);
+-            tabs.current_grid_mut().tag = tag.clone();
+-            tabs.current_mut().tag = tag.clone();
+-            tabs.current_mut().launch_dir = (!cwd.is_empty()).then(|| cwd.clone());
+-            screen.set_tab_style(screen.ctx().current_index(), style);
+             route.request_redraw();
+-            Ok(vec![tab.to_string(), pane.to_string()])
++            Ok(ids)
+         }
+         ("tab-style", [id]) | ("style-tab", [id, _, _, _]) => {
+             let (route, index, node) = find(router, id)?;
+@@ -1356,8 +1465,11 @@ fn run(router: &mut Router<'_>, request: &[String]) -> Result<Vec<String>, Strin
+                 route.request_redraw();
+                 return Ok(Vec::new());
+             }
+-            let style = screen.ctx().tab_style(index);
+-            screen.set_tab_style(index, style.updated(color, status, pinned)?);
++            let style = screen.ctx().tab_style(index).updated(color, status, pinned)?;
++            if style.pinned && screen.ctx().is_hidden(index) {
++                return Err("show the tab before pinning it".into());
++            }
++            screen.set_tab_style(index, style);
+             route.request_redraw();
+             Ok(Vec::new())
+         }
+@@ -1386,10 +1498,11 @@ fn run(router: &mut Router<'_>, request: &[String]) -> Result<Vec<String>, Strin
+                 tabs.split_at(index, node, down, share, &mut screen.sugarloaf)
+             })
+             .map_err(|err| format!("the pane did not start: {err}"))?;
+-            screen.context_manager.current_mut().tag = tag.clone();
+-            screen.context_manager.current_mut().launch_dir =
+-                (!cwd.is_empty()).then(|| cwd.clone());
+-            let pane = screen.context_manager.current().route_id;
++            // The new pane is its tab's current one; a hidden tab is not selected by a split.
++            let opened = screen.context_manager.contexts_mut()[index].current_mut();
++            opened.tag = tag.clone();
++            opened.launch_dir = (!cwd.is_empty()).then(|| cwd.clone());
++            let pane = opened.route_id;
+             screen.refresh_titles();
+             screen.mark_dirty();
+             route.request_redraw();
+@@ -1407,7 +1520,7 @@ fn run(router: &mut Router<'_>, request: &[String]) -> Result<Vec<String>, Strin
+                 if grid.style.pinned {
+                     return Err("unpin the tab before closing it".into());
+                 }
+-                if tabs.len() == 1 {
++                if tabs.len() == 1 && !tabs.is_hidden(index) {
+                     return Err("the last tab closes the window".into());
+                 }
+                 tabs.remove_tab(index, &mut screen.sugarloaf);
+@@ -1424,6 +1537,9 @@ fn run(router: &mut Router<'_>, request: &[String]) -> Result<Vec<String>, Strin
+         }
+         ("focus", [id]) => {
+             let (route, index, node) = find(router, id)?;
++            if route.window.screen.ctx().is_hidden(index) {
++                return Err("show the tab before focusing it".into());
++            }
+             select(&mut route.window.screen, index, node);
+             if route.window.winit_window.is_visible().unwrap_or(true) {
+                 reveal(route);
+diff --git a/frontends/rioterm/src/panterm_workspace.rs b/frontends/rioterm/src/panterm_workspace.rs
+index 3a9ac7bc7ae883e1b45592118d5787c3de6bb7ae..4fa22b70c64cdd53179fafc7d710cccc15774adf 100644
+--- a/frontends/rioterm/src/panterm_workspace.rs
++++ b/frontends/rioterm/src/panterm_workspace.rs
+@@ -162,13 +162,15 @@ impl SavedNode {
+         expected: &mut Option<(PaneOrigin, Option<String>)>,
+     ) -> Result<(), String> {
+         if depth > MAX_SPLIT_DEPTH {
+-            return Err("workspace split depth exceeds limit".into());
++            return Err(format!(
++                "a tab's panes are split more than {MAX_SPLIT_DEPTH} levels deep"
++            ));
+         }
+         match self {
+             Self::Pane { target } => {
+                 *panes += 1;
+                 if *panes > MAX_PANES_PER_TAB {
+-                    return Err("workspace tab exceeds pane limit".into());
++                    return Err(format!("a tab has more than {MAX_PANES_PER_TAB} panes"));
+                 }
+                 let (origin, host) = target.validate()?;
+                 match expected {
+@@ -410,12 +412,14 @@ impl Snapshot {
+ 
+     fn write(&self, dir: &Path) -> io::Result<()> {
+         if self.tabs.len() > MAX_TABS {
+-            return Err(io::Error::other("workspace exceeds checkpoint limits"));
++            return Err(io::Error::other(format!("more than {MAX_TABS} tabs are open")));
+         }
+         for tab in &self.tabs {
+             if tab.title.chars().count() > 256 || tab.title.chars().any(char::is_control)
+             {
+-                return Err(io::Error::other("invalid workspace title"));
++                return Err(io::Error::other(
++                    "a tab title is too long or holds control characters",
++                ));
+             }
+             tab.layout.validate().map_err(io::Error::other)?;
+             tab.style().map_err(io::Error::other)?;
+@@ -458,7 +462,7 @@ impl Snapshot {
+             })?
+         };
+         if bytes.len() as u64 > MAX_BYTES {
+-            return Err(io::Error::other("workspace exceeds checkpoint limits"));
++            return Err(io::Error::other("the layout is larger than 1 MiB"));
+         }
+         let mut tmp = tempfile::Builder::new().prefix(TEMP).tempfile_in(dir)?;
+         tmp.write_all(&bytes)?;
+@@ -491,8 +495,9 @@ impl Workspace {
+         }
+         let mut windows: Vec<_> = router.routes.iter_mut().collect();
+         windows.sort_by_key(|(id, _)| **id);
++        // Hidden tabs have no place in the strip and none in the saved layout.
+         let mut snapshot = Snapshot { tabs: Vec::new() };
+-        let mut capture_err = None;
++        let mut saved = Ok(());
+         'capture: for (_, route) in &mut windows {
+             let tabs = route.window.screen.ctx_mut();
+             for index in 0..tabs.len() {
+@@ -500,39 +505,31 @@ impl Workspace {
+                     Ok(Some(tab)) => snapshot.tabs.push(tab),
+                     Ok(None) => (),
+                     Err(err) => {
+-                        capture_err = Some(format!("Cannot capture PanTerm workspace: {err}"));
++                        saved = Err(err);
+                         break 'capture;
+                     }
+                 }
+             }
+         }
+-        if let Some(message) = capture_err {
++        snapshot.tabs.sort_by_key(|tab| !tab.pinned);
++        if saved.is_ok() && snapshot != workspace.saved {
++            saved = snapshot.write(&workspace.dir).map_err(|err| err.to_string());
++            if saved.is_ok() {
++                workspace.saved = snapshot;
++            }
++        }
++        if let Err(err) = saved {
++            // In PanCode's words: the person reads this in the window.
++            let message =
++                format!("PanCode could not save this window's layout:\n{err}");
+             tracing::warn!("{message}");
+             if let Some((_, first)) = windows.first_mut() {
+                 first.report_error(&RioError {
+-                    report: RioErrorType::InitializationError(message),
++                    report: RioErrorType::Notice(message),
+                     level: RioErrorLevel::Warning,
+                 });
+                 first.request_overlay_redraw();
+             }
+-            return;
+-        }
+-        snapshot.tabs.sort_by_key(|tab| !tab.pinned);
+-        if snapshot != workspace.saved {
+-            match snapshot.write(&workspace.dir) {
+-                Ok(()) => workspace.saved = snapshot,
+-                Err(err) => {
+-                    let message = format!("Cannot save PanTerm workspace: {err}");
+-                    tracing::warn!("{message}");
+-                    if let Some((_, first)) = windows.first_mut() {
+-                        first.report_error(&RioError {
+-                            report: RioErrorType::InitializationError(message),
+-                            level: RioErrorLevel::Warning,
+-                        });
+-                        first.request_overlay_redraw();
+-                    }
+-                }
+-            }
+         }
+     }
+ }
+diff --git a/frontends/rioterm/src/renderer/island.rs b/frontends/rioterm/src/renderer/island.rs
+index 4aac3b99a85bcf7241b5f554b5a07f7f99cd17a6..fba335d13d3784c7f1f48356135579b29866ba73 100644
+--- a/frontends/rioterm/src/renderer/island.rs
++++ b/frontends/rioterm/src/renderer/island.rs
+@@ -54,6 +54,9 @@ const NEW_TAB_BUTTON_GAP: f32 = 4.0;
+ const TAB_MIN_WIDTH: f32 = 96.0;
+ /// A pinned tab's compact place at the left of the strip.
+ const PINNED_TAB_WIDTH: f32 = 80.0;
++/// The count of hidden tabs at the right of the strip, and its gap to the new-tab button.
++const HIDDEN_COUNT_WIDTH: f32 = 48.0;
++const HIDDEN_COUNT_GAP: f32 = 6.0;
+ const BADGE_FONT_SIZE: f32 = 10.5;
+ const BADGE_PAD_X: f32 = 5.0;
+ const BADGE_GAP: f32 = 5.0;
+@@ -604,13 +607,16 @@ fn strip_capacity(window_width: f32, scale_factor: f32) -> usize {
+ }
+ 
+ /// The strip's parts: compact pinned tabs at the left, the equal slots
+-/// after them.
++/// after them, and the hidden-tab count at the right when a tab is hidden.
+ #[derive(Clone, Copy, PartialEq)]
+ pub struct StripGeometry {
+     /// The pinned zone, one `PINNED_TAB_WIDTH` place per pinned tab. A
+     /// pinned tab's place is its tab index.
+     pub pins: TabStripLayout,
+     pub slots: TabStripLayout,
++    /// The window width the new-tab button may use, in physical px: all
++    /// of it but the hidden-tab count.
++    pub button_width: f32,
+ }
+ 
+ impl StripGeometry {
+@@ -643,8 +649,8 @@ impl StripGeometry {
+     }
+ }
+ 
+-/// What the strip shows and where. The pinned zone comes off the width the
+-/// slots share, so groups fold for it too.
++/// What the strip shows and where. The pinned zone and the hidden-tab count
++/// come off the width the slots share, so groups fold for them too.
+ pub fn strip(
+     window_width: f32,
+     scale_factor: f32,
+@@ -652,7 +658,12 @@ pub fn strip(
+     tabs: &ContextManager<EventProxy>,
+ ) -> (Vec<StripSlot>, StripGeometry) {
+     let zone = tabs.strip_pinned() as f32 * PINNED_TAB_WIDTH;
+-    let shared = window_width - zone * scale_factor;
++    let count = if tabs.hidden_tabs().is_empty() {
++        0.0
++    } else {
++        HIDDEN_COUNT_WIDTH + HIDDEN_COUNT_GAP
++    };
++    let shared = window_width - (zone + count) * scale_factor;
+     let slots = tabs.strip_slots(strip_capacity(shared, scale_factor));
+     let mut layout = tab_strip_layout(shared, scale_factor, slots.len(), max_tab_width);
+     let pins = TabStripLayout {
+@@ -664,6 +675,7 @@ pub fn strip(
+     let geometry = StripGeometry {
+         pins,
+         slots: layout,
++        button_width: window_width - count * scale_factor,
+     };
+     (slots, geometry)
+ }
+@@ -1281,6 +1293,61 @@ impl Island {
+         }
+     }
+ 
++    /// How many tabs are hidden, with the state among them that most needs
++    /// the person: an outline with no fill, since nothing in it is in the
++    /// strip. It is ringed while a hidden tab waits for input.
++    fn draw_hidden_count(
++        &self,
++        sugarloaf: &mut Sugarloaf,
++        hidden: usize,
++        status: TabStatus,
++        x: f32,
++        bg_color: [f32; 4],
++    ) {
++        let style = TabStyle {
++            status,
++            ..TabStyle::default()
++        };
++        let ink = self.inactive_text_color;
++        let mark = self.mark_color(style, ink);
++        let ring = if status == TabStatus::Waiting {
++            mark
++        } else {
++            with_alpha(ink, 0.45)
++        };
++        let (y, height) = (TAB_INSET_Y, ISLAND_HEIGHT - TAB_INSET_Y * 2.0);
++        draw_island(
++            sugarloaf,
++            x,
++            y,
++            HIDDEN_COUNT_WIDTH,
++            height,
++            TAB_RADIUS,
++            [0.0; 4],
++            Some(ring),
++            Some(bg_color),
++            0,
++        );
++        let marked = status != TabStatus::Idle;
++        if marked {
++            draw_tab_marks(sugarloaf, style, x + 13.0, x, ink, mark, 1);
++        }
++        let opts = DrawOpts {
++            font_size: TITLE_FONT_SIZE,
++            color: color_u8(ink),
++            ..DrawOpts::default()
++        };
++        let number = hidden.to_string();
++        let number_w = sugarloaf.text_mut().measure(&number, &opts);
++        let left = if marked { x + 22.0 } else { x };
++        sugarloaf.text_mut().draw(
++            left + (x + HIDDEN_COUNT_WIDTH - left - number_w) / 2.0,
++            (ISLAND_HEIGHT - TITLE_FONT_SIZE) / 2.0,
++            &number,
++            &opts,
++        );
++    }
++
+     /// A folded group: how many tabs it holds and its first tab's title, on
+     /// a card with two more behind it. Its mark is the state that most needs
+     /// the person, and a member waiting for input rings the card.
+@@ -1994,8 +2061,12 @@ impl Island {
+ 
+         // Draw native '+' New Tab button in the strip.
+         {
+-            let (bx, by, bw, bh) =
+-                new_tab_button_rect(&layout, window_width, scale_factor, num_tabs);
++            let (bx, by, bw, bh) = new_tab_button_rect(
++                &layout,
++                geometry.button_width,
++                scale_factor,
++                num_tabs,
++            );
+             let cx = bx + bw / 2.0;
+             let cy = by + bh / 2.0;
+             let arm = 4.5;
+@@ -2004,6 +2075,19 @@ impl Island {
+             sugarloaf.line(cx, cy - arm, cx, cy + arm, 1.5, 0.0, plus_color, 2);
+         }
+ 
++        // The tabs kept out of the strip stay counted in it.
++        let hidden = context_manager.hidden_tabs();
++        if !hidden.is_empty() {
++            let status = TabStatus::most_urgent(hidden.iter().map(|grid| grid.status()));
++            self.draw_hidden_count(
++                sugarloaf,
++                hidden.len(),
++                status,
++                window_width / scale_factor - ISLAND_MARGIN_RIGHT - HIDDEN_COUNT_WIDTH,
++                bg_color,
++            );
++        }
++
+         // Draw the floating (dragged) tab above the slot tabs.
+         if let (Some(pin), Some(x)) = (drag_pin, floating_left) {
+             self.draw_pinned(sugarloaf, context_manager, pin, x, &fills, bg_color, 11);
+diff --git a/frontends/rioterm/src/screen/mod.rs b/frontends/rioterm/src/screen/mod.rs
+index 1458d9dee1b505a993df065e50e7d2214eb343a9..0a7658299b03bbb1bfaec5bf1ff8f73ddbfe54b2 100644
+--- a/frontends/rioterm/src/screen/mod.rs
++++ b/frontends/rioterm/src/screen/mod.rs
+@@ -3216,7 +3216,7 @@ impl Screen<'_> {
+         if !is_right_click
+             && island::new_tab_button_hit(
+                 &layout,
+-                window_width,
++                geometry.button_width,
+                 scale_factor,
+                 num_tabs,
+                 mouse_x_unscaled,
+@@ -4649,12 +4649,14 @@ impl Screen<'_> {
+                 self.ensure_grid(p.route_id, p.cols, p.rows);
+             }
+ 
+-            // A closed pane's renderer goes with it. Panes of other
+-            // tabs keep theirs, so switching back rebuilds nothing.
++            // A closed pane's renderer goes with it, and so does a
++            // hidden tab's: it holds no drawing memory until it is shown
++            // and selected. Panes of the strip's other tabs keep theirs,
++            // so switching back rebuilds nothing.
+             if self.grids.len() > panels.len() {
+                 let live: rustc_hash::FxHashSet<usize> = self
+                     .context_manager
+-                    .contexts_mut()
++                    .tabs()
+                     .iter()
+                     .flat_map(|tab| tab.contexts().values())
+                     .map(|item| item.context().route_id)
+diff --git a/rio-vt/src/error/mod.rs b/rio-vt/src/error/mod.rs
+index f0deafd07ab58a7eeef3c7048eda519869a8c17e..2b37410303b1759d510d69e2283cc9362737e4ed 100644
+--- a/rio-vt/src/error/mod.rs
++++ b/rio-vt/src/error/mod.rs
+@@ -62,6 +62,9 @@ pub enum RioErrorType {
+     // background image referenced in config could not be loaded
+     BackgroundImageLoadFailure(String),
+ 
++    // a report in the reporter's own words, shown as it is
++    Notice(String),
++
+     // reports that are ignored by RioErrorType
+     IgnoredReport,
+ }
+@@ -87,6 +90,7 @@ impl std::fmt::Display for RioErrorType {
+             RioErrorType::InitializationError(message) => {
+                 write!(f, "Error initializing Rio terminal:\n{message}")
+             }
++            RioErrorType::Notice(message) => write!(f, "{message}"),
+             RioErrorType::IgnoredReport => write!(f, ""),
+             RioErrorType::InvalidConfigurationFormat(message) => {
+                 write!(f, "Found an issue loading the configuration file:\n\n{message}\n\nRio will proceed with the default configuration")
