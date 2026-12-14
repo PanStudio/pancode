@@ -539,11 +539,17 @@ export function createTerminalHost(options: TerminalHostOptions): TerminalHost {
 		if (taskBoard && placement.where === "float") {
 			const existing = listed.snapshot.entries.find((e) => e.owned && e.taskBoard && !e.exited);
 			if (existing) {
+				let entry = existing;
 				if (existing.hidden || existing.tabId !== placement.target || existing.place !== "float") {
 					const moved = await move(existing, placement);
 					if (!moved.ok) return moved;
+					const refreshed = await snapshot();
+					const updated = refreshed.ok
+						? refreshed.snapshot.entries.find((item) => item.paneId === existing.paneId)
+						: undefined;
+					if (updated) entry = updated;
 				}
-				return { ok: true, entry: existing, note: "The task board was already open." };
+				return { ok: true, entry, note: "The task board was already open." };
 			}
 		}
 		const built = await programFor(plan, binding, sessionId);
