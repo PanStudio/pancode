@@ -353,6 +353,24 @@ async function programFor(
 	};
 }
 
+function paneOf(entry: TerminalEntry): TerminalResult<{ paneId: string }> {
+	return entry.paneId !== null
+		? { ok: true, paneId: entry.paneId }
+		: failure("refused", `'${entry.name}' is a tab of several panes; name one of its panes`);
+}
+
+/** An unprompted close of an owned tab must not destroy a foreign pane added after admission. */
+function resolveCloseTarget(entry: TerminalEntry, current: TerminalSnapshot): TerminalResult<{ targetId: string }> {
+	if (entry.kind === "tab" && entry.owned && !entry.hasForeignPanes) {
+		const latest = current.entries.find((item) => item.kind === "tab" && item.id === entry.id);
+		if (latest?.hasForeignPanes) {
+			if (entry.paneId === null) return failure("refused", `'${entry.name}' now holds surfaces this session did not open`);
+			return { ok: true, targetId: entry.paneId };
+		}
+	}
+	return { ok: true, targetId: entry.id };
+}
+
 export function createTerminalHost(options: TerminalHostOptions): TerminalHost {
 	const surfaceUnavailable = options.surface === "tui" ? null : SURFACE_UNAVAILABLE[options.surface];
 	const registry = new TerminalRegistry();
@@ -684,8 +702,13 @@ export function createTerminalHost(options: TerminalHostOptions): TerminalHost {
 		const bound = await bind();
 		if (!bound.ok) return bound;
 		if (bound.mode === "remote-lane") return await bound.remote.close(entry);
-		const closed = await bound.client.close(entry.id);
-		if (closed.ok && legacy) registry.forget(entry.id);
+		const target = resolveCloseTarget(
+			entry,
+			registry.snapshot(options.sessionId(), bound.binding.self.paneId, bound.binding.self.tabId),
+		);
+		if (!target.ok) return target;
+		const closed = await bound.client.close(target.targetId);
+		if (closed.ok && legacy) registry.forget(target.targetId);
 		return closed;
 	};
 	/** A request only a tab takes. `moved` says where the tab went, for a window whose events are not heard. */
@@ -706,10 +729,6 @@ export function createTerminalHost(options: TerminalHostOptions): TerminalHost {
 		}
 		return result;
 	};
-	const paneOf = (entry: TerminalEntry): TerminalResult<{ paneId: string }> =>
-		entry.paneId !== null
-			? { ok: true, paneId: entry.paneId }
-			: failure("refused", `'${entry.name}' is a tab of several panes; name one of its panes`);
 
 	const move: TerminalHost["move"] = async (entry, placement) => {
 		const pane = paneOf(entry);
