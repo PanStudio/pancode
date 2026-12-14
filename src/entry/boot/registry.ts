@@ -11,6 +11,7 @@ import { mainShellContained, mainShellSandboxSettings } from "../../core/sandbox
 import { emitApproval } from "../../core/telemetry/approvals.js";
 import type { TelemetryHub } from "../../core/telemetry/hub.js";
 import { pancodeStateDir } from "../../core/xdg.js";
+import { sessionAncestorIds } from "../../domains/dispatch/ownership.js";
 import { parseMcpConfigText } from "../../domains/mcp/index.js";
 import type { MiddlewareContract } from "../../domains/middleware/contract.js";
 import type { MiddlewareToolChoiceControl } from "../../domains/middleware/tool-choice-control.js";
@@ -27,6 +28,7 @@ import type { SessionCodeConsent } from "../../domains/safety/session-code-conse
 import type { SessionContract } from "../../domains/session/contract.js";
 import { activeDecisionRefs, createDecisionBoardStore } from "../../domains/session/decision-board.js";
 import type { SessionEntry } from "../../domains/session/entries.js";
+import { forkParentSessionId } from "../../domains/session/fork-journal.js";
 import { foldDispatchSkillActivations } from "../../domains/session/skill-activation-recording.js";
 import { createTaskBoardStore } from "../../domains/session/task-board.js";
 import { createUserTasksStore } from "../../domains/user-tasks/store.js";
@@ -374,17 +376,28 @@ export function buildBootRegistry(stageInput: BootRegistryInput) {
 		taskBoard.attachRun(payload.runId, payload.agentId, payload.parentToolCallId, origin);
 	});
 	// The receipt's flow label is absorbed the moment a run settles (its landed record, then its live end), so any
-	// later injection of its output (a collect, a continuation, a resume) already finds the session ledger carrying it.
+	// later injection of its output (a collect, a continuation, a resume) already finds the owning session ledger
+	// carrying it. A current session forked from the owner inherits its ancestors' runs and absorbs the label too.
 	const absorbDispatchFlow = (
 		payload: { runId?: unknown; sessionId?: string | null; flowRestrictions?: unknown } | undefined,
 	): void => {
-		if (
-			typeof payload?.runId !== "string" ||
-			!runBelongsToCurrentSession(payload.sessionId) ||
-			!isFlowRestrictionSet(payload.flowRestrictions)
-		)
+		if (typeof payload?.runId !== "string" || !isFlowRestrictionSet(payload.flowRestrictions)) return;
+		const origin = { tool: "dispatch", toolCallId: payload.runId };
+		const ownerId = typeof payload.sessionId === "string" && payload.sessionId.length > 0 ? payload.sessionId : null;
+		if (ownerId === null) {
+			flowLedger.absorb(payload.flowRestrictions, origin);
 			return;
-		flowLedger.absorb(payload.flowRestrictions, { tool: "dispatch", toolCallId: payload.runId });
+		}
+		flowLedger.absorb(payload.flowRestrictions, origin, ownerId);
+		const current = session?.current() ?? null;
+		if (current !== null && current.id !== ownerId) {
+			const ancestors = sessionAncestorIds(current.id, current.parentSessionId, (id) =>
+				forkParentSessionId(pancodeStateDir(), id),
+			);
+			if (ancestors.includes(ownerId)) {
+				flowLedger.absorb(payload.flowRestrictions, origin, current.id);
+			}
+		}
 	};
 	bus.subscribe("run.settled", (data, ctx) =>
 		absorbDispatchFlow({
@@ -396,15 +409,15 @@ export function buildBootRegistry(stageInput: BootRegistryInput) {
 	bus.subscribe("run.completed", (payload) => {
 		if (typeof payload?.runId !== "string") return;
 		taskBoard.detachRun(payload.runId, payload.outcome);
-		if (!runBelongsToCurrentSession(payload.sessionId)) return;
 		absorbDispatchFlow(payload);
+		if (!runBelongsToCurrentSession(payload.sessionId)) return;
 		foldDispatchSkillActivations(session, payload);
 	});
 	bus.subscribe("run.failed", (payload) => {
 		if (typeof payload?.runId !== "string") return;
 		taskBoard.detachRun(payload.runId, payload.outcome);
-		if (!runBelongsToCurrentSession(payload.sessionId)) return;
 		absorbDispatchFlow(payload);
+		if (!runBelongsToCurrentSession(payload.sessionId)) return;
 		// A run that failed after loading a skill is the case the operator most
 		// needs the provenance for, and the receipt already carried it here.
 		foldDispatchSkillActivations(session, payload);

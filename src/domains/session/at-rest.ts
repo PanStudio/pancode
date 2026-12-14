@@ -24,8 +24,8 @@ import {
 	SessionLiveError,
 	sessionLiveOwner,
 } from "../../lib/heartbeat/live-owner.js";
-import type { SessionMeta } from "./contract.js";
-import type { SessionInfoEntry } from "./entries.js";
+import type { SessionEntryInput, SessionMeta } from "./contract.js";
+import type { SessionEntry, SessionInfoEntry } from "./entries.js";
 import { newTurnId } from "./manager.js";
 import { appendEntryToSessionFile, readSessionMetaLenient, removeSessionDirectory } from "./tree/manager.js";
 
@@ -75,6 +75,26 @@ export function renameSessionAtRest(sessionId: string, name: string): PancodeSes
 export function nameOtherSession(sessionId: string, name: string): void {
 	const owner = renameSessionAtRest(sessionId, name);
 	if (owner) throw new SessionLiveError(liveSessionRefusal(sessionId, owner));
+}
+
+/**
+ * Append a structured entry to a session at rest under its state lock.
+ * Returns false without writing when another live process owns the session
+ * (SPEC L3) so its writer cannot diverge from the file.
+ */
+export function appendSessionEntryAtRest(sessionId: string, input: SessionEntryInput): boolean {
+	const metaPath = sessionPaths(readSessionMeta(sessionId)).meta;
+	return withStateFileLockSync(metaPath, () => {
+		const meta = readSessionMeta(sessionId) as SessionMeta;
+		if (sessionLiveOwner(meta)) return false;
+		const entry = {
+			...input,
+			turnId: input.turnId ?? newTurnId(),
+			timestamp: input.timestamp ?? new Date().toISOString(),
+		} as SessionEntry;
+		appendEntryToSessionFile(sessionId, entry);
+		return true;
+	});
 }
 
 /** The ledger's name entry and meta.json's name, written together under the caller's state lock (#443). */

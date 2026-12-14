@@ -11,7 +11,7 @@ import type { SkillActivation } from "../../core/skill-activation.js";
 import { sessionTelemetryContext } from "../../core/telemetry/context.js";
 import type { SessionParkReason as ParkReason } from "../../core/telemetry/live-events.js";
 import { cwdHash, noteSessionDeleted, type PancodeSessionWriter } from "../../engine/session.js";
-import { nameOtherSession } from "./at-rest.js";
+import { appendSessionEntryAtRest, nameOtherSession } from "./at-rest.js";
 import type { CheckpointMetaUpdates } from "./checkpoint.js";
 import { performCheckpoint, prepareCheckpoint } from "./checkpoint.js";
 import type {
@@ -573,6 +573,14 @@ export function createSessionBundle(context: DomainContext): DomainBundle<Sessio
 		appendEntry(entry: SessionEntryInput) {
 			if (!state) throw new Error("session.appendEntry: no current session");
 			return appendEntry(state, entry);
+		},
+		appendEntryToOther(sessionId: string, entry: SessionEntryInput): boolean {
+			if (state && state.meta.id === sessionId) {
+				appendEntry(state, entry);
+				return true;
+			}
+			if (closingWriters.has(sessionId)) return false;
+			return appendSessionEntryAtRest(sessionId, entry);
 		},
 		recordSkillActivation: (activation) => recordSkillActivation(activation),
 		recordHostSkillActivation(activation, turnId, body) {
