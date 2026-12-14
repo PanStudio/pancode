@@ -56,18 +56,24 @@ each distinct path:
 - Check user-facing docs for claims contradicted by the emission map (such as
   claiming zero outbound traffic while running an automatic update check).
 
-## 4. Wire probes
+## 4. Wire probes (only when in scope)
 
-- Run `node <skill_dir>/scripts/tls-probe.mjs --self` to read this runtime's
-  first ClientHello `key_share` on loopback (`supported_groups` alone or a
+- When local runtime probes are in scope, run
+  `node <skill_dir>/scripts/tls-probe.mjs --self` to read this runtime's first
+  ClientHello `key_share` on loopback (`supported_groups` alone or a
   server-triggered retry is not proof of hybrid-first client behavior).
-- Only when the operator explicitly names hosts, run
+- Only when the operator explicitly names remote hosts, run
   `node <skill_dir>/scripts/tls-probe.mjs --host <host[:port]>` (control,
   hybrid-only and default offer, with no credentials and no HTTP request).
-  Check SSH hosts with `ssh -o KexAlgorithms=mlkem768x25519-sha256` only when
-  explicitly named and outside a sandbox that masks `~/.ssh`.
-- Failed control handshake, proxy refusal, reset, timeout or unrecognized group
-  is always `unknown`, never `vendor-owned` or `needs-work`.
+  The probe returns `hybrid-refused` on a proven peer TLS alert; map that to
+  `vendor-owned` only when a vendor owns the host (`needs-work` when you own
+  it). Never run bare SSH login commands against remote hosts; inspect local
+  SSH client capabilities (`ssh -Q kex`) when local probes are in scope, or
+  rely on operator-provided `sshd -T` / `ssh -vv` observations, else `unknown`.
+- Do not perform external web lookups when scope is repository-only; record
+  `unknown` for any perishable version floor that cannot be verified locally.
+- Failed control handshake, proxy refusal, reset, timeout, contradictory
+  outcomes or unrecognized group is always `unknown`, never a refusal finding.
 
 ## Fix guidance
 

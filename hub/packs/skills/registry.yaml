@@ -11,7 +11,7 @@ skills:
   - name: harden
     path: coding/harden
     version: 0.1.0
-    sha256: 526c8dcd6897072b08f579f6c9eb5f7f24a25b6ee6e7dc3715a784b0afbe927b
+    sha256: 6cb322b2cf241e0660c5a517646ad91820b53f591674044069b01b04d9bcf140
   - name: prototype
     path: coding/prototype
     version: 0.4.7

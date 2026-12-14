@@ -17,11 +17,12 @@ Search by cryptographic primitive across languages (`diffieHellman`, `ecdh`,
   `RSA`), because once enabled, anyone with the ciphertext can record it and
   decrypt it later. Changing the format before first enablement avoids
   migration debt.
-- **Hybrid construction rule**: recommend a published, standardized hybrid KEM
-  construction (such as X-Wing combining `X25519` + `ML-KEM-768`, verified
-  against its specification test vector), never a bespoke ad-hoc combiner.
-  Verify domain separation, AEAD associated data (authenticating version, IDs,
-  key ID and kind), strict length/encoding validation and key-expiry checks.
+- **Hybrid construction rule**: recommend a published hybrid KEM specification
+  such as X-Wing (IETF `draft-connolly-cfrg-xwing-kem`, combining `X25519` +
+  `ML-KEM-768` and verified against its test vectors), never a bespoke ad-hoc
+  combiner. Verify domain separation, AEAD associated data (authenticating
+  version, IDs, key ID and kind), strict length/encoding validation and
+  key-expiry checks.
 
 ## 2. Credentials and tokens at rest
 

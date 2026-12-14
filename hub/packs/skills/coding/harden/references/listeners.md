@@ -35,8 +35,9 @@ For each listener in scope, verify from source:
 - **Unix domain sockets**: parent directory owned by the current UID and mode
   `0700`, socket mode `0600`, bounded frame/line sizes, path length check and
   removal on exit.
-- **OAuth redirect listeners**: bound strictly to `127.0.0.1` (never wildcard),
-  ephemeral lifetime, PKCE S256 and `state`/`iss` validation.
+- **OAuth redirect listeners**: bound strictly to loopback (`127.0.0.1` or
+  `[::1]` per RFC 8252 §7.3, never wildcard `0.0.0.0` or `::`), ephemeral
+  lifetime, PKCE S256 and `state`/`iss` validation.
 
 ## Fix guidance
 

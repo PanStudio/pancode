@@ -7,8 +7,10 @@
  *   node tls-probe.mjs --self                 inspect this Node runtime's first ClientHello key_share on loopback
  *   node tls-probe.mjs --host <host[:port]>   probe one explicitly named host (control, hybrid-only, default)
  *
- * Sends no credentials and no application-layer request. Any inconclusive transport error,
- * timeout, reset, proxy refusal or unknown group reports `unknown`, never a refusal finding.
+ * Sends no credentials and no application-layer request. Reports wire facts only:
+ * `verified`, `needs-work`, `hybrid-refused` (operator context decides vendor vs owned),
+ * or `unknown`. Any inconclusive or contradictory transport/TLS outcome returns `unknown`.
+ * Usage errors exit 2 with fixed messages (never echoing raw argv or URLs).
  */
 import * as crypto from "node:crypto";
 import * as net from "node:net";
@@ -24,6 +26,9 @@ const NAMED_GROUPS = new Map([
 	[0x0019, "secp521r1"],
 	[0x001d, "X25519"],
 	[0x001e, "X448"],
+	[0x0100, "ffdhe2048"],
+	[0x0101, "ffdhe3072"],
+	[0x0102, "ffdhe4096"],
 	[0x11eb, "SecP256r1MLKEM768"],
 	[0x11ec, "X25519MLKEM768"],
 	[0x11ed, "SecP384r1MLKEM1024"],
@@ -40,8 +45,39 @@ const CLASSICAL_OR_DRAFT_GROUPS = new Set([
 	"X25519Kyber768Draft00",
 ]);
 
+/** Specific peer TLS alerts indicating key-exchange/protocol refusal (excludes INTERNAL_ERROR, UNKNOWN_CA, etc.). */
+const PEER_REFUSAL_CODES = new Set([
+	"ERR_SSL_TLSV1_ALERT_HANDSHAKE_FAILURE",
+	"ERR_SSL_TLSV1_ALERT_PROTOCOL_VERSION",
+	"ERR_SSL_TLSV1_ALERT_ILLEGAL_PARAMETER",
+	"ERR_SSL_TLSV1_ALERT_INAPPROPRIATE_FALLBACK",
+	"ERR_SSL_SSLV3_ALERT_HANDSHAKE_FAILURE",
+	"ERR_SSL_SSLV3_ALERT_ILLEGAL_PARAMETER",
+]);
+
+const PEER_REFUSAL_ALERT_RE =
+	/(?:ssl\/tls|tlsv1|sslv3) alert (?:handshake failure|protocol version|illegal parameter|inappropriate fallback)/iu;
+
+class UsageError extends Error {
+	constructor(message) {
+		super(message);
+		this.name = "UsageError";
+	}
+}
+
 function groupName(id) {
 	return NAMED_GROUPS.get(id) ?? `0x${id.toString(16).padStart(4, "0")}`;
+}
+
+/** Return a bounded, sanitized diagnostic token/summary without raw URLs or control characters. */
+function safeErrorSummary(err) {
+	const code = typeof err?.code === "string" && /^[A-Z0-9_]{1,64}$/u.test(err.code) ? err.code : null;
+	const msg = typeof err?.message === "string" ? err.message : "";
+	const alert = PEER_REFUSAL_ALERT_RE.exec(msg)?.[0]?.toLowerCase() ?? null;
+	if (code && alert) return `${code} (${alert})`;
+	if (code) return code;
+	if (alert) return alert;
+	return "tls/transport error";
 }
 
 /** Parse key_share (0x0033) and supported_groups (0x000a) from the first TLS ClientHello record. */
@@ -127,78 +163,92 @@ function checkCryptoPrimitives() {
 }
 
 async function probeSelf(timeoutMs) {
-	const chunks = [];
-	let total = 0;
-	let settled = false;
+	const primitives = checkCryptoPrimitives();
+	const capture = await new Promise((resolve) => {
+		const chunks = [];
+		const accepted = new Set();
+		let total = 0;
+		let settled = false;
+		let client = null;
+		let timer = null;
 
-	const raw = await new Promise((resolve, reject) => {
+		const settle = (outcome) => {
+			if (settled) return;
+			settled = true;
+			if (timer !== null) clearTimeout(timer);
+			if (client !== null) client.destroy();
+			for (const sock of accepted) sock.destroy();
+			accepted.clear();
+			server.close();
+			server.unref();
+			resolve(outcome);
+		};
+
 		const server = net.createServer((socket) => {
+			accepted.add(socket);
+			socket.on("close", () => accepted.delete(socket));
+			socket.on("error", () => {});
 			socket.on("data", (chunk) => {
 				if (settled) return;
 				total += chunk.length;
 				if (total > MAX_CLIENT_HELLO_BYTES) {
-					settled = true;
-					socket.destroy();
-					server.close();
-					reject(new Error("ClientHello exceeded byte cap"));
+					settle({ ok: false, reason: "ClientHello exceeded byte cap" });
 					return;
 				}
 				chunks.push(chunk);
 				const buf = Buffer.concat(chunks, total);
 				if (buf.length >= 5) {
 					const needed = 5 + buf.readUInt16BE(3);
-					if (buf.length >= needed) {
-						settled = true;
-						socket.destroy();
-						server.close();
-						resolve(buf);
-					}
+					if (buf.length >= needed) settle({ ok: true, buf });
 				}
 			});
-			socket.on("error", () => {});
 		});
 
-		const timer = setTimeout(() => {
-			if (settled) return;
-			settled = true;
-			server.close();
-			reject(new Error(`loopback ClientHello capture timed out after ${timeoutMs}ms`));
+		timer = setTimeout(() => {
+			settle({ ok: false, reason: `loopback ClientHello capture timed out after ${timeoutMs}ms` });
 		}, timeoutMs);
+		timer.unref();
 
 		server.on("error", (err) => {
-			if (settled) return;
-			settled = true;
-			clearTimeout(timer);
-			reject(err);
+			settle({ ok: false, reason: `loopback listener unavailable (${safeErrorSummary(err)})` });
 		});
 
 		server.listen(0, "127.0.0.1", () => {
+			if (settled) return;
 			const addr = server.address();
 			const port = typeof addr === "object" && addr ? addr.port : 0;
-			const client = tls.connect({
+			client = tls.connect({
 				host: "127.0.0.1",
 				port,
 				servername: "localhost",
 				rejectUnauthorized: false,
 			});
-			client.on("error", () => {});
-			server.once("close", () => {
-				clearTimeout(timer);
-				client.destroy();
+			client.on("error", (err) => {
+				if (!settled) settle({ ok: false, reason: `loopback client failed (${safeErrorSummary(err)})` });
 			});
 		});
 	});
 
-	const parsed = parseClientHello(raw);
-	const primitives = checkCryptoPrimitives();
+	if (!capture.ok) {
+		return {
+			mode: "self",
+			node: process.version,
+			openssl: process.versions.openssl ?? "unknown",
+			cryptoPrimitives: primitives,
+			verdict: "unknown",
+			reason: capture.reason,
+		};
+	}
+
+	const parsed = parseClientHello(capture.buf);
 	if (parsed.error) {
 		return {
 			mode: "self",
 			node: process.version,
 			openssl: process.versions.openssl ?? "unknown",
+			cryptoPrimitives: primitives,
 			verdict: "unknown",
 			reason: parsed.error,
-			cryptoPrimitives: primitives,
 		};
 	}
 	const firstKeyShare = parsed.keyShares[0]?.name ?? null;
@@ -228,21 +278,26 @@ async function probeSelf(timeoutMs) {
 
 function parseHostTarget(raw) {
 	const trimmed = raw.trim();
-	if (!trimmed || /[\s/?#@]/u.test(trimmed)) throw new Error(`invalid host target: ${raw}`);
-	const url = new URL(`https://${trimmed}`);
+	const invalid = () =>
+		new UsageError("invalid --host value; expected hostname or hostname:port without scheme, userinfo, path, or query");
+	if (!trimmed || /[\s/?#@]/u.test(trimmed) || trimmed.includes("://")) throw invalid();
+	let url;
+	try {
+		url = new URL(`https://${trimmed}`);
+	} catch {
+		throw invalid();
+	}
+	if (url.username || url.password || url.pathname !== "/" || url.search || url.hash) throw invalid();
 	const host = url.hostname.replace(/^\[|\]$/gu, "");
 	const port = url.port ? Number(url.port) : 443;
-	if (!host || !Number.isInteger(port) || port < 1 || port > 65535) throw new Error(`invalid host target: ${raw}`);
+	if (!host || !Number.isInteger(port) || port < 1 || port > 65535) throw invalid();
 	return { host, port };
 }
 
-function isTlsHandshakeRefusal(err) {
-	const code = String(err?.code ?? "");
-	const msg = String(err?.message ?? "");
-	return (
-		/ERR_SSL_TLSV1_ALERT_|ERR_SSL_SSLV3_ALERT_|ERR_SSL_UNSUPPORTED_PROTOCOL/u.test(code) ||
-		/handshake failure|illegal parameter|protocol version|inappropriate fallback|no shared cipher|unsupported/iu.test(msg)
-	);
+function isSpecificPeerHybridRefusal(err) {
+	const code = typeof err?.code === "string" ? err.code : "";
+	const msg = typeof err?.message === "string" ? err.message : "";
+	return PEER_REFUSAL_CODES.has(code) || PEER_REFUSAL_ALERT_RE.test(msg);
 }
 
 function singleHandshake(host, port, options, timeoutMs) {
@@ -260,7 +315,7 @@ function singleHandshake(host, port, options, timeoutMs) {
 				host,
 				port,
 				servername: net.isIP(host) ? undefined : host,
-				rejectUnauthorized: options.rejectUnauthorized ?? true,
+				rejectUnauthorized: true,
 				...(options.ecdhCurve ? { ecdhCurve: options.ecdhCurve } : {}),
 				...(options.minVersion ? { minVersion: options.minVersion } : {}),
 			},
@@ -278,21 +333,20 @@ function singleHandshake(host, port, options, timeoutMs) {
 		const timer = setTimeout(() => {
 			finish({ ok: false, kind: "timeout", error: `timed out after ${timeoutMs}ms` });
 		}, timeoutMs);
+		timer.unref();
 		socket.on("error", (err) => {
 			finish({
 				ok: false,
-				kind: isTlsHandshakeRefusal(err) ? "tls-refusal" : "transport-error",
-				code: err?.code ?? null,
-				error: (err instanceof Error ? err.message : String(err)).trim(),
+				kind: isSpecificPeerHybridRefusal(err) ? "tls-refusal" : "transport-error",
+				error: safeErrorSummary(err),
 			});
 		});
 	});
 }
 
-async function probeHost(target, timeoutMs, insecure) {
+async function probeHost(target, timeoutMs) {
 	const { host, port } = parseHostTarget(target);
-	const common = { rejectUnauthorized: !insecure };
-	const control = await singleHandshake(host, port, { ...common, ecdhCurve: "X25519:P-256" }, timeoutMs);
+	const control = await singleHandshake(host, port, { ecdhCurve: "X25519:P-256" }, timeoutMs);
 	if (!control.ok) {
 		return {
 			mode: "host",
@@ -306,13 +360,13 @@ async function probeHost(target, timeoutMs, insecure) {
 	const hybridOnly = await singleHandshake(
 		host,
 		port,
-		{ ...common, ecdhCurve: "X25519MLKEM768", minVersion: "TLSv1.3" },
+		{ ecdhCurve: "X25519MLKEM768", minVersion: "TLSv1.3" },
 		timeoutMs,
 	);
-	const defaultOffer = await singleHandshake(host, port, common, timeoutMs);
+	const defaultOffer = await singleHandshake(host, port, {}, timeoutMs);
 
 	let verdict = "unknown";
-	let reason = "inconclusive handshake outcome";
+	let reason = "inconclusive or contradictory handshake outcomes";
 	if (hybridOnly.ok) {
 		if (defaultOffer.ok && defaultOffer.group !== null && STANDARD_HYBRID_GROUPS.has(defaultOffer.group)) {
 			verdict = "verified";
@@ -321,29 +375,39 @@ async function probeHost(target, timeoutMs, insecure) {
 			verdict = "needs-work";
 			reason = `accepted hybrid-only offer, but default handshake negotiated ${defaultOffer.group}`;
 		} else {
-			reason = `hybrid-only succeeded, but default handshake group was inconclusive (${defaultOffer.group ?? defaultOffer.error ?? "none"})`;
+			reason = `hybrid-only succeeded, but default handshake was inconclusive (${defaultOffer.group ?? defaultOffer.error ?? "none"})`;
 		}
 	} else if (hybridOnly.kind === "tls-refusal") {
-		verdict = "vendor-owned";
-		reason = `control succeeded (${control.protocol} ${control.group ?? "unknown"}), hybrid-only cleanly refused (${hybridOnly.error})`;
+		if (defaultOffer.ok && defaultOffer.group !== null && CLASSICAL_OR_DRAFT_GROUPS.has(defaultOffer.group)) {
+			verdict = "hybrid-refused";
+			reason = `control (${control.protocol} ${control.group ?? "unknown"}) and default (${defaultOffer.group}) succeeded; hybrid-only refused with peer TLS alert (${hybridOnly.error})`;
+		} else {
+			reason = `hybrid-only received TLS alert (${hybridOnly.error}), but default offer was inconclusive or contradictory (${defaultOffer.group ?? defaultOffer.error ?? "none"})`;
+		}
 	} else {
-		reason = `hybrid-only probe ended without a clean TLS refusal (${hybridOnly.kind}: ${hybridOnly.error})`;
+		reason = `hybrid-only probe ended without a specific peer TLS refusal (${hybridOnly.kind}: ${hybridOnly.error})`;
 	}
 	return { mode: "host", host, port, control, hybridOnly, defaultOffer, verdict, reason };
 }
 
 async function main() {
-	const { values } = parseArgs({
-		options: {
-			self: { type: "boolean", default: false },
-			host: { type: "string" },
-			timeout: { type: "string", default: String(DEFAULT_TIMEOUT_MS) },
-			insecure: { type: "boolean", default: false },
-		},
-	});
+	let values;
+	try {
+		({ values } = parseArgs({
+			options: {
+				self: { type: "boolean", default: false },
+				host: { type: "string" },
+				timeout: { type: "string", default: String(DEFAULT_TIMEOUT_MS) },
+			},
+			strict: true,
+			allowPositionals: false,
+		}));
+	} catch {
+		throw new UsageError("usage: tls-probe.mjs [--self] [--host <host[:port]>] [--timeout <ms>]");
+	}
 	const timeoutMs = Number(values.timeout);
 	if (!Number.isFinite(timeoutMs) || timeoutMs < 200 || timeoutMs > 30_000) {
-		throw new Error("--timeout must be between 200 and 30000 ms");
+		throw new UsageError("--timeout must be a number between 200 and 30000 ms");
 	}
 	if (!values.self && !values.host) {
 		process.stdout.write(`${JSON.stringify(await probeSelf(timeoutMs), null, 2)}\n`);
@@ -351,11 +415,16 @@ async function main() {
 	}
 	const results = [];
 	if (values.self) results.push(await probeSelf(timeoutMs));
-	if (values.host) results.push(await probeHost(values.host, timeoutMs, values.insecure));
+	if (values.host) results.push(await probeHost(values.host, timeoutMs));
 	process.stdout.write(`${JSON.stringify(results.length === 1 ? results[0] : results, null, 2)}\n`);
 }
 
 main().catch((err) => {
-	process.stderr.write(`tls-probe: ${err instanceof Error ? err.message : String(err)}\n`);
+	if (err instanceof UsageError) {
+		process.stderr.write(`tls-probe: ${err.message}\n`);
+		process.exitCode = 2;
+		return;
+	}
+	process.stderr.write(`tls-probe: probe failed (${safeErrorSummary(err)})\n`);
 	process.exitCode = 1;
 });

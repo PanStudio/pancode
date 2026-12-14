@@ -1,7 +1,7 @@
 {
 	"source": {
 		"path": "hub/index.yaml",
-		"sha256": "7ab91a62e68ef8723ac905aafa7efebdefa270cd0ab6d14af725ec11c47b578e",
+		"sha256": "033d3999dd788a4818782847d62eda92aa5d1c412a5791e4918c0b2faa71baa5",
 		"rows": 51,
 		"revoked": 0
 	},
@@ -332,7 +332,7 @@
 					"name": "harden"
 				}
 			],
-			"sha256": "7cb3f7bb1b36d0e06b2fc694e731ae0abcdeecc4b3343d069c0901b405e1c309",
+			"sha256": "66a7eeb7b11b79d7ab36b0c9e225f63ccb0361b7c130d1a144b9245ddb8ecb22",
 			"install": "pancode hub install skill:harden"
 		},
 		{

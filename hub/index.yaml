@@ -552,7 +552,7 @@ entries:
       - check plaintext HTTP and stored secrets
     version: 0.1.0
     sourceUrl: packs/skills/coding/harden
-    sha256: 7cb3f7bb1b36d0e06b2fc694e731ae0abcdeecc4b3343d069c0901b405e1c309
+    sha256: 66a7eeb7b11b79d7ab36b0c9e225f63ccb0361b7c130d1a144b9245ddb8ecb22
     license: LicenseRef-PanCode-1.0
     tier: core
     provides:
