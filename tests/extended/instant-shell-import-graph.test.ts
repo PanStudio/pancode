@@ -97,7 +97,9 @@ test("production Stage 0 static closure stays within its measured bundle budget"
 	// experience needs, and a leak through a render module still shows here at several times this number.
 	// 0.9.9 raised it to 525,000 by maintainer ruling after the pre-release Stage 0 closure reached 521,553 B;
 	// raised to 530,000 by maintainer ruling on 2026-12-10 for the PanTerm home boot, home rail and first-run tour.
-	ok(pancodeBytes <= 530_000, `Stage 0 PanCode source bytes: ${pancodeBytes} > 530,000`);
+	// 0.9.12 raised it to 640,000 by maintainer ruling on 2026-12-14: marking the tab from the first frame loads the
+	// window's control client. The cap keeps growth visible; it is not a speed budget.
+	ok(pancodeBytes <= 640_000, `Stage 0 PanCode source bytes: ${pancodeBytes} > 640,000`);
 });
 
 test("run --help answers from a module that does not load the run command", () => {
