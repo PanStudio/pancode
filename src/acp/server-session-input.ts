@@ -13,12 +13,12 @@ import { AcpRequestError } from "./errors.js";
  * that wants it cancels through `_pancode/session/interrupt` and prompts again.
  */
 import type { ACP_QUEUE_EDIT_OPS, ACP_STEERING_MODES } from "./handshake-constants.js";
-import { boundString, hasControlCharacters, utf8Bytes } from "./server-bounds.js";
+import { boundString } from "./server-bounds.js";
 import type { AcpQueuedEntry } from "./server-options.js";
 import { ACP_MAX_CHUNK_BYTES } from "./types.js";
 import type { AcpQueueEntry } from "./types-session.js";
+import { hasControlCharacters, utf8Bytes } from "./wire-text.js";
 
-export { ACP_QUEUE_EDIT_OPS, ACP_STEERING_MODES } from "./handshake-constants.js";
 export type AcpSteeringMode = (typeof ACP_STEERING_MODES)[number];
 
 /** Model-facing steer prose. Wider than a label, far under the transport's line bound. */

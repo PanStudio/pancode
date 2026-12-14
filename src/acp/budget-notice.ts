@@ -20,8 +20,6 @@ import { describeBudgetBlock, readBudgetBlock, SESSION_COST_CEILING_SETTING } fr
 import type { CustomEntry } from "../domains/session/entries.js";
 import { BUDGET_BLOCK_ENTRY } from "../domains/session/entries.js";
 
-export { ACP_BUDGET_CAPABILITY } from "./handshake-constants.js";
-
 interface AcpBudgetFrame {
 	update: { sessionUpdate: "agent_message_chunk"; content: { type: "text"; text: string } };
 	meta: { [ACP_NOTICE_META_KEY]: { level: "warning" | "error" }; [ACP_BUDGET_META_KEY]: AcpBudgetBlock };

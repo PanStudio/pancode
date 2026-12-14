@@ -651,8 +651,6 @@ export interface AcpPermissionBridge {
 
 import { ACP_PERMISSION_OPTION_IDS } from "./handshake-constants.js";
 
-export { ACP_PERMISSION_OPTION_IDS } from "./handshake-constants.js";
-
 /** Bound for one line of decision copy. The longest of them is well under this. */
 const ACP_MAX_DECISION_COPY_BYTES = 512;
 

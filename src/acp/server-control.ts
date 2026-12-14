@@ -7,6 +7,7 @@ import { isRecord } from "../core/type-guards.js";
 import type { SessionLinkSurface, SessionPrincipalKind } from "../core/views/session-control.js";
 import { ACP_CONTEXT_META_KEY } from "./context-ledger.js";
 import { AcpRequestError, acpErrorMessage } from "./errors.js";
+import { ACP_QUEUE_EDIT_OPS, ACP_STEERING_MODES } from "./handshake-constants.js";
 import type { AcpAttachObserverHandle } from "./server-attach.js";
 import { boundString, requireBoundedClientString } from "./server-bounds.js";
 import { ACP_MAX_DISPATCH_ID_BYTES } from "./server-event-frames.js";
@@ -19,8 +20,6 @@ import {
 	ACP_MAX_QUEUE_ENTRY_ID_BYTES,
 	ACP_MAX_RESTORED_MESSAGES,
 	ACP_MAX_STEER_TEXT_BYTES,
-	ACP_QUEUE_EDIT_OPS,
-	ACP_STEERING_MODES,
 	boundedQueueTexts,
 	dispatchSteerReason,
 	projectQueueEntries,

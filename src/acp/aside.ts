@@ -17,7 +17,6 @@ export { ACP_ASIDE_ASK_METHOD, ACP_ASIDE_CANCEL_METHOD, ACP_ASIDE_DRAFT_METHOD, 
  * candidates.
  */
 
-export { ACP_ASIDE_DRAFT_COUNTS } from "./handshake-constants.js";
 export const ACP_ASIDE_QUESTION_MAX_CHARS = 8_000;
 const MAX_ANSWER_BYTES = 64 * 1024;
 const MAX_REASON_BYTES = 1024;

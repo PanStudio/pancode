@@ -20,13 +20,7 @@ import { DEFAULT_AUTONOMY_LEVEL, isAutonomyLevel, type YoloConfinement } from ".
 import { sanitizeCallTargetText } from "../lib/call-target/call-target.js";
 import { redactSecretString } from "../lib/secrets/redaction.js";
 import { AcpRequestError } from "./errors.js";
-import {
-	boundString,
-	safeConfiguredIdentifier,
-	safeStoredIdentifier,
-	safeStoredString,
-	utf8Bytes,
-} from "./server-bounds.js";
+import { boundString, safeConfiguredIdentifier, safeStoredIdentifier, safeStoredString } from "./server-bounds.js";
 import type { AcpSafeSettingsSnapshot, PancodeAcpServerOptions } from "./server-options.js";
 import type { AcpServerSession } from "./server-tool-updates.js";
 import {
@@ -40,6 +34,7 @@ import {
 } from "./types.js";
 import type { AcpConnection, AcpPickerRow, AcpSafeSettings } from "./types-settings.js";
 import { ACP_SAFE_SETTINGS_KEYS } from "./types-settings.js";
+import { utf8Bytes } from "./wire-text.js";
 
 export const ACP_THINKING_LEVEL_SET = new Set<ThinkingLevel>(THINKING_LEVELS);
 // The frozen client reader ceiling is 256 KiB per JSON-RPC line. Reserve

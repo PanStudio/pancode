@@ -8,6 +8,7 @@
 import { randomUUID } from "node:crypto";
 import { ACP_CONTEXT_STATUS_METHOD } from "../core/context-operation.js";
 import { isRecord } from "../core/type-guards.js";
+import { SESSION_COST_CEILING_SETTING } from "../domains/scheduling/budget.js";
 import { OPERATOR_SHELL_TIMEOUT_MS } from "../domains/session/operator-shell.js";
 import {
 	ACP_ARTIFACT_CATEGORIES,
@@ -20,8 +21,6 @@ import { ACP_BOARD_META_KEY, ACP_BOARD_METHOD } from "./board.js";
 import { AcpRequestError } from "./errors.js";
 import {
 	ACP_ASIDE_DRAFT_COUNTS,
-	ACP_BUDGET_CAPABILITY,
-	ACP_DEFAULT_COMMANDS_CAPABILITY,
 	ACP_PERMISSION_OPTION_IDS,
 	ACP_QUEUE_EDIT_OPS,
 	ACP_STEERING_MODES,
@@ -61,6 +60,7 @@ import {
 	ACP_COLLECTIVES_SNAPSHOT_METHOD,
 	ACP_COLLECTIVES_UPDATE_NOTIFICATION,
 	ACP_COMMANDS_INVOKE_METHOD,
+	ACP_COMMANDS_LIST_METHOD,
 	ACP_COMMANDS_META_KEY,
 	ACP_CONNECTIONS_META_KEY,
 	ACP_CONTEXT_LEDGER_METHOD,
@@ -131,22 +131,28 @@ import {
 	ACP_WORKER_PERMISSIONS_META_KEY,
 	ACP_WORKSPACE_META_KEY,
 } from "./types.js";
-import { checkAcpAgentCapabilitiesMeta } from "./types-capabilities.js";
+import {
+	type AcpBudgetCapability,
+	type AcpCommandsCapability,
+	checkAcpAgentCapabilitiesMeta,
+} from "./types-capabilities.js";
 import { ACP_READOUTS_CAPABILITY, ACP_READOUTS_META_KEY } from "./types-readouts.js";
+import { hasControlCharacters, utf8Bytes } from "./wire-text.js";
 
-export { ACP_DEFAULT_COMMANDS_CAPABILITY };
+const ACP_BUDGET_CAPABILITY: AcpBudgetCapability = {
+	version: 1,
+	meta: ACP_BUDGET_META_KEY,
+	update: "agent_message_chunk",
+	setting: SESSION_COST_CEILING_SETTING,
+	replay: true,
+};
 
-function utf8Bytes(value: string): number {
-	return Buffer.byteLength(value, "utf8");
-}
-
-function hasControlCharacters(value: string): boolean {
-	for (let i = 0; i < value.length; i += 1) {
-		const code = value.charCodeAt(i);
-		if (code <= 0x1f || code === 0x7f) return true;
-	}
-	return false;
-}
+export const ACP_DEFAULT_COMMANDS_CAPABILITY: AcpCommandsCapability = {
+	version: 1,
+	list: ACP_COMMANDS_LIST_METHOD,
+	invoke: ACP_COMMANDS_INVOKE_METHOD,
+	promptTurns: true,
+};
 
 /** A client may name at most this many kinds; an over-long list refuses the whole opt-in. */
 const ACP_MAX_REQUESTED_EVENT_KINDS = 16;
