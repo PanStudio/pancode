@@ -35,7 +35,9 @@ export function createLoopGuardEvidence(onStateChange: () => void) {
 	 * and commit, and extension calls not declared read-only, and how many each
 	 * call identity made. A call's repeat key counts only the others', so a
 	 * mutating call repeated verbatim still loops while it resets every other
-	 * call's count (F-C13).
+	 * call's count (F-C13). A fast bash result that repeats its previous
+	 * outcome does not re-key other calls, so alternating unchanged commands
+	 * cannot keep resetting each other's epoch (#78).
 	 */
 	const stateChangesByTurn = new Map<string, number>();
 	const stateChangesByIdentityByTurn = new Map<string, Map<string, number>>();
@@ -108,12 +110,16 @@ export function createLoopGuardEvidence(onStateChange: () => void) {
 
 	/**
 	 * Grant the next repeat of this call a new epoch when its result changed, or
-	 * when a bash call ran long; true when the bash call ran long enough to clear
-	 * the stagnation streak too.
+	 * when a bash call ran long; reports both `ranLong` (for stagnation clearing
+	 * and slow-poll re-keying) and `repeatedResult` (so unchanged fast bash
+	 * calls do not re-key other calls, #78).
 	 */
-	const recordRepeatCredit = (input: MiddlewareHookInput, now: number): boolean => {
+	const recordRepeatCredit = (
+		input: MiddlewareHookInput,
+		now: number,
+	): { ranLong: boolean; repeatedResult: boolean } => {
 		const tool = input.toolName;
-		if (typeof tool !== "string" || tool.length === 0) return false;
+		if (typeof tool !== "string" || tool.length === 0) return { ranLong: false, repeatedResult: false };
 		const key = repeatCreditKey(input.turnId ?? NO_TURN_BUCKET, tool, input.toolArgs);
 		const previous = repeatCredit.get(key);
 		const elapsedMs = input.toolResultDetails?.elapsedMs;
@@ -124,19 +130,20 @@ export function createLoopGuardEvidence(onStateChange: () => void) {
 			previous !== undefined && previous.lastResult !== null && lastResult !== null && previous.lastResult !== lastResult;
 		// Runs and peers change what a monitor or ledger read answers, so it never claims a repeated result (307).
 		const shared = tool === ToolNames.Monitor || (tool === ToolNames.Ledger && input.toolArgs?.action === "read");
+		const repeatedResult = !shared && previous !== undefined && lastResult !== null && previous.lastResult === lastResult;
 		setBoundedEntry(
 			repeatCredit,
 			key,
 			{
 				epoch: (previous?.epoch ?? 0) + (ranLong || changed ? 1 : 0),
 				lastResult,
-				repeatedResult: !shared && previous !== undefined && lastResult !== null && previous.lastResult === lastResult,
+				repeatedResult,
 				answeredAt: shared && input.metadata?.resultKind === "ok" ? now : null,
 				waited: previous?.waited ?? 0,
 			},
 			SUCCEEDED_FINGERPRINT_LIMIT,
 		);
-		return ranLong;
+		return { ranLong, repeatedResult };
 	};
 
 	/**
@@ -177,7 +184,10 @@ export function createLoopGuardEvidence(onStateChange: () => void) {
 	// after_tool touchpoint: the parent workspace changed. A failed dispatch can
 	// still carry a verified receipt for work already applied to that workspace.
 	// Also records the wider state changes the repeat key counts (F-C13).
-	const recordWorkspaceMutation = (input: MiddlewareHookInput): boolean => {
+	const recordWorkspaceMutation = (
+		input: MiddlewareHookInput,
+		repeat: { ranLong: boolean; repeatedResult: boolean },
+	): boolean => {
 		const ok = input.metadata?.resultKind === "ok";
 		const directWrite = ok && (input.toolName === ToolNames.Write || input.toolName === ToolNames.Edit);
 		const delegatedWrite =
@@ -189,12 +199,13 @@ export function createLoopGuardEvidence(onStateChange: () => void) {
 		// typed git add or commit, direct or through the gateway (Astra r2-4).
 		// These re-key repeats and forget read coverage; the workspace epoch the
 		// registry's denial memory keys on still moves for file writes alone.
+		const bashStateChange = ok && input.toolName === ToolNames.Bash && !shellCommandOnlyReads(input.toolArgs?.command);
 		const stateChange =
-			ok &&
-			input.toolName !== undefined &&
-			((input.toolName === ToolNames.Bash && !shellCommandOnlyReads(input.toolArgs?.command)) ||
-				(input.toolName === ToolNames.Git && gitCallIdentity(input.toolArgs ?? {}) === null) ||
-				(isHarnessExtensionToolName(input.toolName) && input.metadata?.toolReadOnly !== true));
+			bashStateChange ||
+			(ok &&
+				input.toolName !== undefined &&
+				((input.toolName === ToolNames.Git && gitCallIdentity(input.toolArgs ?? {}) === null) ||
+					(isHarnessExtensionToolName(input.toolName) && input.metadata?.toolReadOnly !== true)));
 		// A write that republished identical bytes changed nothing. Counting it
 		// as a mutation re-keys every later repeat, so a worker that rewrites a
 		// committed file and re-runs `git commit` between each attempt never
@@ -202,11 +213,17 @@ export function createLoopGuardEvidence(onStateChange: () => void) {
 		const workspaceWrite = delegatedWrite || (directWrite && input.toolResultDetails?.unchanged !== true);
 		if (!workspaceWrite && !stateChange) return false;
 		const turnKey = input.turnId ?? NO_TURN_BUCKET;
-		bumpBoundedCounter(stateChangesByTurn, turnKey);
-		if (input.toolName !== undefined) {
-			const byIdentity = getOrCreateBoundedMap(stateChangesByIdentityByTurn, turnKey);
-			// Evicting an identity only raises its epoch, which admits more, never less.
-			bumpBoundedCounter(byIdentity, callIdentity(input.toolName, input.toolArgs), SUCCEEDED_FINGERPRINT_LIMIT);
+		// Alternating fast bash commands whose outputs never change would each
+		// bump the other's repeatEpoch and evade repeat detection forever (#78).
+		// Read coverage still clears below because identical output does not
+		// prove untouched files.
+		if (!(bashStateChange && repeat.repeatedResult && !repeat.ranLong)) {
+			bumpBoundedCounter(stateChangesByTurn, turnKey);
+			if (input.toolName !== undefined) {
+				const byIdentity = getOrCreateBoundedMap(stateChangesByIdentityByTurn, turnKey);
+				// Evicting an identity only raises its epoch, which admits more, never less.
+				bumpBoundedCounter(byIdentity, callIdentity(input.toolName, input.toolArgs), SUCCEEDED_FINGERPRINT_LIMIT);
+			}
 		}
 		// Coverage keys on size and mtime, which a state change can keep
 		// (an equal-length sed -i in one mtime tick, cp -p, git checkout), and

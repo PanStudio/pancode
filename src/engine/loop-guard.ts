@@ -341,12 +341,13 @@ export function createLoopGuardRegistration(options: CreateLoopGuardRegistration
 					}
 				}
 				lockout.resetIdenticalBlockStreak(input, turnKey);
-				const workspaceMutated = evidence.recordWorkspaceMutation(input);
+				const repeat = evidence.recordRepeatCredit(input, options.now?.() ?? Date.now());
+				const workspaceMutated = evidence.recordWorkspaceMutation(input, repeat);
 				evidence.recordMonitorCollectProgress(input);
 				lockout.recordRecovery(input, turnKey, workspaceMutated);
 				evidence.recordSuccessfulResult(input);
 				evidence.recordResultForStagnation(input);
-				if (evidence.recordRepeatCredit(input, options.now?.() ?? Date.now())) evidence.clearStagnation(turnKey);
+				if (repeat.ranLong) evidence.clearStagnation(turnKey);
 				const effects = [
 					...evidence.crossArgumentResultEffects(input),
 					...readCoverage.readCoverageEffects(input),
