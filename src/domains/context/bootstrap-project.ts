@@ -341,6 +341,8 @@ function pythonVerificationLines(cwd: string, tomlFiles: TomlFileReader): string
 /** CI steps that prepare the machine rather than judge the change. */
 const CI_SETUP_RE =
 	/^(?:uv\s+(?:sync|venv|pip|python\s+install)|pip3?\s+install|python3?\s+-m\s+pip\b|(?:npm|pnpm|yarn|bun)\s+(?:ci|install)\b|yarn$|corepack\b|sudo\b|apt(?:-get)?\b|brew\b|curl\b|wget\b|git\s+(?:config|fetch|clone|submodule)\b|cd\b|echo\b|export\b|mkdir\b|cp\b|mv\b|rm\b|ls\b|cat\b)/;
+/** A line of assignments alone runs nothing; keep env-prefixed commands such as `CI=true npm test` (#82). */
+const CI_ASSIGNMENT_RE = /^(?:[A-Za-z_]\w*=(?:[^\s"';|&]*|'[^']*'|"(?:[^"\\]|\\.)*")(?:\s+|$))+(?:#.*)?$/;
 const MAX_CI_GATE_COMMANDS = 8;
 
 /**
@@ -358,7 +360,7 @@ function ciGateLines(cwd: string): string[] {
 		if (isReleaseOnlyWorkflow(triggers)) continue;
 		const steps = commands
 			.filter((command) => !CI_SETUP_RE.test(command) && !command.includes("$") && !command.includes("`"))
-			.filter((command) => !named.has(command))
+			.filter((command) => !CI_ASSIGNMENT_RE.test(command) && !named.has(command))
 			.slice(0, MAX_CI_GATE_COMMANDS - named.size);
 		if (steps.length === 0) continue;
 		for (const command of steps) named.add(command);

@@ -61,6 +61,7 @@ export function ciRunCommands(text: string): string[] {
 		}
 		const blockScalar = value.length > 0;
 		let pending = "";
+		let assignmentQuote: string | undefined;
 		for (let next = index + 1; next < lines.length; next += 1) {
 			const line = lines[next] ?? "";
 			if (line.trim().length === 0) continue;
@@ -75,9 +76,18 @@ export function ciRunCommands(text: string): string[] {
 				if (command.length > 0 && !command.startsWith("#")) commands.push(command);
 				continue;
 			}
+			// Keep quoted assignment values together before deduplication loses repeated closing quotes (#82).
+			const opening = pending ? null : /^(?:export\s+)?[A-Za-z_]\w*=(["'])/.exec(trimmed);
+			assignmentQuote ??= opening?.[1];
 			if (pending.length > 0) pending = `${pending} ${trimmed}`;
 			else if (trimmed.startsWith("#")) continue;
 			else pending = trimmed;
+			if (assignmentQuote) {
+				const part = trimmed.slice(opening?.[0].length ?? 0);
+				const closed = assignmentQuote === "'" ? part.includes("'") : /^(?:[^"\\]|\\.)*"/.test(part);
+				if (!closed) continue;
+				assignmentQuote = undefined;
+			}
 			if (pending.endsWith("\\")) {
 				pending = pending.slice(0, -1).trimEnd();
 				continue;
@@ -86,7 +96,7 @@ export function ciRunCommands(text: string): string[] {
 			if (command) commands.push(command);
 			pending = "";
 		}
-		const command = pending.length > 0 ? shellCommand(pending) : null;
+		const command = pending.length > 0 && !assignmentQuote ? shellCommand(pending) : null;
 		if (command) commands.push(command);
 	}
 	return commands;
