@@ -24,6 +24,7 @@ import { dispatchInteractiveAction } from "../interactive-key-actions.js";
 import { resolveAvailableThinkingLevels } from "../interactive-slash-runtime.js";
 import type { RailFocusOwner } from "../keyboard-owner.js";
 import { releaseRegularDock } from "../layout.js";
+import { createPantermShellLauncher, isPantermShellShortcut } from "../panterm-shell.js";
 import { suspendProcessUntilContinued } from "../process-suspend.js";
 import { isPointerPress } from "../terminal-reports.js";
 import { REPORT_OFFER_NOTICE_KEY } from "./overlays.js";
@@ -581,6 +582,10 @@ export function createAppInput(scope: ApplicationScope) {
 	};
 	const focusRail = (side: "left" | "right"): boolean => focusOwner(railAt(side));
 	const voice = createVoiceController(scope);
+	const pantermShell = createPantermShellLauncher({
+		getCwd: () => scope.sidebarNav.getCwd?.() ?? deps.session?.current()?.cwd ?? process.cwd(),
+		notify,
+	});
 	// ApplicationInputTui consumes key releases before the application policy runs, so watch them on the pre-drop
 	// report lane only while voice is active and return undefined to let the gate swallow them inertly.
 	const removeVoiceReleaseListener = tui.addTerminalReportListener((data) => {
@@ -862,6 +867,7 @@ export function createAppInput(scope: ApplicationScope) {
 				removeOwnerPressListener();
 				unsubscribeSessionVoice?.();
 				voice.dispose();
+				pantermShell.dispose();
 				detachedBatchWake.dispose();
 				interactiveSubscriptions.dispose();
 				exitSummary.dispose();
@@ -935,7 +941,17 @@ export function createAppInput(scope: ApplicationScope) {
 				}
 				const overlayState = scope.overlayLifecycle.getState();
 				try {
-					return listener(data);
+					const result = listener(data);
+					if (result !== undefined) return result;
+					if (
+						scope.overlayLifecycle.getState() === "closed" &&
+						!(tui instanceof TuiAltScreen && tui.isSearchFocused) &&
+						isPantermShellShortcut(data, keybindings.matchesKey)
+					) {
+						pantermShell.open();
+						return { consume: true };
+					}
+					return undefined;
 				} catch (error) {
 					if (overlayState === "closed") throw error;
 					scope.overlayLifecycle.closeOverlay();
