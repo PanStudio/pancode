@@ -1019,7 +1019,26 @@ export function createInteractiveInputRuntime(deps: InteractiveInputRuntimeDeps)
 				owner().keyboardScope === "edit";
 			if (editable && (decodePrintableKey(data) !== undefined || deps.keybindings.matches(data, "tui.input.newLine")))
 				return true;
-			const navigation = ["up", "down", "left", "right", "home", "end", "pageUp", "pageDown"] as const;
+			const navigation = [
+				"up",
+				"down",
+				"left",
+				"right",
+				"home",
+				"end",
+				"pageUp",
+				"pageDown",
+				"shift+up",
+				"shift+down",
+				"shift+left",
+				"shift+right",
+				"shift+home",
+				"shift+end",
+				"shift+ctrl+left",
+				"shift+alt+left",
+				"shift+ctrl+right",
+				"shift+alt+right",
+			] as const;
 			if (navigation.some((key) => matchesKey(data, key))) return true;
 			if (
 				deps.overlay.getState() !== "closed" &&
@@ -1054,6 +1073,8 @@ export function createInteractiveInputRuntime(deps: InteractiveInputRuntimeDeps)
 					"deleteWordForward",
 					"deleteToLineStart",
 					"deleteToLineEnd",
+					"pageUp",
+					"pageDown",
 					"historyPrevious",
 					"historyNext",
 				].some((name) => deps.keybindings.matches(data, `tui.editor.${name}` as Keybinding))

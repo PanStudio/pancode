@@ -26,6 +26,7 @@ import { explainProtectedExit } from "../interactive-exit-explanation.js";
 import { createInteractiveInputRuntime } from "../interactive-input-runtime.js";
 import { dispatchInteractiveAction } from "../interactive-key-actions.js";
 import { resolveAvailableThinkingLevels } from "../interactive-slash-runtime.js";
+import { actionKeyLabel } from "../keybinding-manager.js";
 import type { RailFocusOwner } from "../keyboard-owner.js";
 import { releaseRegularDock } from "../layout.js";
 import { createPantermShellShortcut } from "../panterm-shell.js";
@@ -638,6 +639,11 @@ function wireFooterAndDockChrome(params: {
 	});
 }
 
+function draftClearedNoticeText(): string {
+	const resolvedUndo = actionKeyLabel("tui.editor.undo");
+	return resolvedUndo ? `Draft cleared ${GLYPH.sep} ${resolvedUndo} brings it back` : "Draft cleared";
+}
+
 export function createAppInput(scope: ApplicationScope) {
 	const { deps, tui, shell, lease, exitSummary, sessionFile, renderTrace } = scope;
 	const { updateAbort, extensionKeys, operatorExtensions, devSession, workspaceSurfaces, ambientSurfaces } =
@@ -787,6 +793,10 @@ export function createAppInput(scope: ApplicationScope) {
 	const removeOwnerPressListener = tui.addTerminalReportListener((data) => {
 		settlePress();
 		if (!isPointerPress(data)) return undefined;
+		if (editor.hasSelection()) {
+			editor.clearSelection();
+			tui.requestRender();
+		}
 		pressChecks = rails().flatMap((rail) => (rail.isFocused() && rail.watchPress ? [rail.watchPress()] : []));
 		if (pressChecks.length > 0) queueMicrotask(settlePress);
 		return undefined;
@@ -841,13 +851,8 @@ export function createAppInput(scope: ApplicationScope) {
 		explainSlashUnderApproval: (command) =>
 			notify("info", `${command} runs after you answer the card.`, "permission:slash-steer"),
 		hasActiveEditorBash: () => editorSubmit.hasActiveEditorBash(),
-		noteDraftCleared: (undoKey) =>
-			notifications.add({
-				level: "info",
-				key: "keyboard:draft-cleared",
-				text: `Draft cleared ${GLYPH.sep} ${undoKey} brings it back`,
-				ttlMs: 4_000,
-			}),
+		noteDraftCleared: () =>
+			notifications.add({ level: "info", key: "keyboard:draft-cleared", text: draftClearedNoticeText(), ttlMs: 4_000 }),
 		cancelSteerDraft: () => {
 			const agent = editor.dropSteerTarget();
 			if (agent === null) return false;

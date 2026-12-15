@@ -6,8 +6,10 @@ import { tierPolicy, tierRevision } from "../core/presentation-tier.js";
 import { asciiOnly } from "../core/terminal-preferences.js";
 import {
 	type ApplicationInputTui,
+	copyMark,
 	Editor,
 	getKeybindings,
+	leadingCopyMark,
 	stripTerminalSequences,
 	type TUI,
 	TuiMainScreen,
@@ -325,11 +327,20 @@ export class PancodeEditor extends Editor {
 	private loopFireInitialized = false;
 	private loopSweepMotion: { startedAt: number; tone: PancodeToken } | null = null;
 
+	private cachedLineCount: { revision: number; hasPaste: boolean; expanded: number; raw: number } | null = null;
+
 	constructor(
 		tui: ApplicationInputTui,
 		private readonly chrome: EditorChrome,
 	) {
-		super(tui, editorTheme(pancodeTheme()), { autocompleteMaxVisible: PancodeEditor.suggestionListRows(tui) });
+		super(
+			tui,
+			{
+				...editorTheme(pancodeTheme()),
+				selectionStyle: (text) => pancodeTheme().style("onSelection", text, { bg: "selectionBadge" }),
+			},
+			{ autocompleteMaxVisible: PancodeEditor.suggestionListRows(tui) },
+		);
 		this.dockHost = tui;
 		this.dockSpring = dockSpringFor(tui);
 		if (latestRail === undefined) {
@@ -619,6 +630,37 @@ export class PancodeEditor extends Editor {
 		return "";
 	}
 
+	protected override formatVisualLine(
+		line: string,
+		info: { logicalLine: number; chunkIndex: number; isContinuation: boolean; tight: boolean; paddingX: number },
+	): string {
+		// Regular-screen mode does not strip APC copy marks, docked approval drafts prepend a gutter before each row,
+		// and empty-prompt placeholder rows should stay unmarked.
+		if (this.dockHost instanceof TuiMainScreen || dockTop(this.dockHost) !== null || this.getText().length === 0) {
+			return line;
+		}
+		const kind = !info.isContinuation ? "row" : info.tight ? "tight" : "join";
+		return `${copyMark(kind, info.paddingX)}${line}`;
+	}
+
+	private readLogicalLineCounts(text: string): { expanded: number; raw: number } {
+		const hasPaste = text.includes("[paste #");
+		if (this.cachedLineCount?.revision === this.revision && this.cachedLineCount.hasPaste === hasPaste) {
+			return { expanded: this.cachedLineCount.expanded, raw: this.cachedLineCount.raw };
+		}
+		const raw = this.getLines().length;
+		let expanded = raw;
+		if (hasPaste && this.pasteExpansion !== null) {
+			const full = this.pasteExpansion.text;
+			expanded = 1;
+			for (let i = 0; i < full.length; i += 1) {
+				if (full.charCodeAt(i) === 10) expanded += 1;
+			}
+		}
+		this.cachedLineCount = { revision: this.revision, hasPaste, expanded, raw };
+		return { expanded, raw };
+	}
+
 	private readFrame(width: number, completing: boolean, docked: boolean) {
 		const text = this.getText();
 		const submitted = this.getTextForSubmit(text);
@@ -806,8 +848,8 @@ export class PancodeEditor extends Editor {
 		const leadShellKind = draftOp === "shell" ? (submitted.startsWith("!!") ? "private" : "shared") : "";
 		let leadLineCount = 0;
 		if (hiddenTotal > 0 || text.includes("[paste #")) {
-			const count = (this.pasteExpansion?.text ?? text).split("\n").length;
-			if (hiddenTotal > 0 || count > this.getLines().length) leadLineCount = count;
+			const counts = this.readLogicalLineCounts(text);
+			if (hiddenTotal > 0 || counts.expanded > counts.raw) leadLineCount = counts.expanded;
 		}
 		const cacheKey = showingAutocomplete
 			? null
@@ -1443,6 +1485,18 @@ export class PancodeEditor extends Editor {
 				if (dockResult !== undefined) return dockResult;
 			}
 		}
+		if (event.type === "wheel") {
+			if (docked !== null || this.isShowingAutocomplete() || this.autocompleteRowMap !== null) return undefined;
+			const metrics = this.getViewportMetrics();
+			if (event.y < 1 || event.y > metrics.visibleLineCount || !metrics.overflowing) return undefined;
+			const delta = event.wheelDelta ?? 0;
+			const moved = delta !== 0 ? this.scrollBy(delta) : false;
+			if (moved) {
+				this.surfaceCache = null;
+				this.revision += 1;
+			}
+			return { handled: true, render: moved };
+		}
 		this.surfaceCache = null;
 		const rowMap = this.autocompleteRowMap;
 		if (rowMap === null) return super.handleMouse(event);
@@ -1490,7 +1544,12 @@ export class PancodeEditor extends Editor {
 			paint = createComposerSurfacePainter(theme, width, baseRole);
 			this.surfacePainters.set(key, paint);
 		}
-		return lines.map((line, index) => (index >= bodyStart && index < bodyEnd ? paint(line) : line));
+		return lines.map((line, index) => {
+			if (index < bodyStart || index >= bodyEnd) return line;
+			const mark = leadingCopyMark(line);
+			if (mark === undefined) return paint(line);
+			return `${line.slice(0, mark.length)}${paint(line.slice(mark.length))}`;
+		});
 	}
 
 	override invalidate(): void {
@@ -1578,8 +1637,12 @@ export class PancodeEditor extends Editor {
 			!this.dockSpring.isAnimating()
 		) {
 			const cursor = this.getCursor();
+			const selection = this.getSelection();
+			const selectionKey = selection
+				? `${selection.start.line}:${selection.start.col}-${selection.end.line}:${selection.end.col}`
+				: "";
 			const terminalRows = this.dockHost.terminal?.rows ?? 0;
-			surfaceKey = `${frame.topKey}|${frame.bottomKey}|${terminalRows}|${this.revision}|${this.focused}|${cursor.line}:${cursor.col}|${compactDoor}|${text}`;
+			surfaceKey = `${frame.topKey}|${frame.bottomKey}|${terminalRows}|${this.revision}|${this.focused}|${cursor.line}:${cursor.col}|${this.getScrollOffset()}|${selectionKey}|${compactDoor}`;
 			if (this.surfaceCache?.key === surfaceKey) return this.surfaceCache.lines;
 		}
 		this.setAutocompleteMaxVisible(PancodeEditor.suggestionListRows(this.dockHost));

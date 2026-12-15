@@ -56,11 +56,65 @@ index 129d94a2223d6957b2eb79962f65b3adbdd4e9fc..05357b515c3b23a1e3f75953eeeee09f
      }
      dispose() {
 diff --git a/dist/components/editor.d.ts b/dist/components/editor.d.ts
-index 577a578a838815382d14447f8581826e618f1f1d..b00039690e2f5167b069377982a2933dce83051a 100644
+index 577a578..886c0c7 100644
 --- a/dist/components/editor.d.ts
 +++ b/dist/components/editor.d.ts
-@@ -100,6 +100,7 @@ export declare class Editor implements Component, Focusable {
+@@ -25,6 +25,7 @@ export declare function wordWrapLine(line: string, maxWidth: number, preSegmente
+ export interface EditorTheme {
+     borderColor: (str: string) => string;
+     selectList: SelectListTheme;
++    selectionStyle?: (str: string) => string;
+ }
+ export interface EditorOptions {
+     paddingX?: number;
+@@ -43,6 +44,10 @@ export declare class Editor implements Component, Focusable {
+     private renderedVisibleLineCount;
+     private renderedAutocompleteHeight;
+     private scrollOffset;
++    private userScrolled;
++    private selectionAnchor;
++    private wrapCache;
++    private pasteVersion;
+     borderColor: (str: string) => string;
+     private autocompleteProvider?;
+     private autocompleteTriggerCharacters;
+@@ -98,8 +103,42 @@ export declare class Editor implements Component, Focusable {
+     invalidate(): void;
+     protected renderTopBorder(width: number, hiddenLineCount: number): string;
      protected renderBottomBorder(width: number, hiddenLineCount: number): string;
++    protected formatVisualLine(line: string, info: {
++        logicalLine: number;
++        chunkIndex: number;
++        isContinuation: boolean;
++        tight: boolean;
++        paddingX: number;
++    }): string;
++    getScrollOffset(): number;
++    isOverflowing(): boolean;
++    getViewportMetrics(): {
++        scrollOffset: number;
++        maxVisibleLines: number;
++        totalVisualLines: number;
++        visibleLineCount: number;
++        overflowing: boolean;
++    };
++    scrollBy(delta: number): boolean;
++    hasSelection(): boolean;
++    getSelection(): {
++        start: {
++            line: number;
++            col: number;
++        };
++        end: {
++            line: number;
++            col: number;
++        };
++    } | null;
++    clearSelection(): void;
++    getSelectedText(): string;
++    private extendSelection;
++    private deleteSelectionInternal;
++    private getWrappedLines;
      render(width: number): string[];
      handleMouse(event: TuiMouseEvent): TuiMouseEventResult | undefined;
 +    applyEdit(operation: "undo" | "deleteCharBackward" | "deleteCharForward" | "deleteWordBackward" | "deleteWordForward" | "deleteToLineStart" | "deleteToLineEnd"): void;
@@ -68,15 +122,296 @@ index 577a578a838815382d14447f8581826e618f1f1d..b00039690e2f5167b069377982a2933d
      private layoutText;
      getText(): string;
 diff --git a/dist/components/editor.js b/dist/components/editor.js
-index 536dfcc7669c5085d8c37ade91effea86d17f3f8..0795766f28bbd02b05075539f3f389c3deb3db85 100644
+index 536dfcc..371c02a 100644
 --- a/dist/components/editor.js
 +++ b/dist/components/editor.js
-@@ -550,6 +550,18 @@ export class Editor {
+@@ -219,6 +219,10 @@ export class Editor {
+     renderedAutocompleteHeight = 0;
+     // Vertical scrolling support
+     scrollOffset = 0;
++    userScrolled = false;
++    selectionAnchor = null;
++    wrapCache = [];
++    pasteVersion = 0;
+     // Border color (can be changed dynamically)
+     borderColor;
+     // Autocomplete support
+@@ -338,6 +342,8 @@ export class Editor {
+     }
+     navigateHistory(direction) {
+         this.lastAction = null;
++        this.userScrolled = false;
++        this.selectionAnchor = null;
+         if (this.history.length === 0)
+             return;
+         const newIndex = this.historyIndex - direction; // Up(-1) increases index, Down(1) decreases
+@@ -380,12 +386,14 @@ export class Editor {
+         this.setCursorCol(cursorPlacement === "start" ? 0 : this.state.lines[this.state.cursorLine]?.length || 0);
+         // Reset scroll - render() will adjust to show cursor
+         this.scrollOffset = 0;
++        this.userScrolled = false;
++        this.selectionAnchor = null;
+         if (this.onChange) {
+             this.onChange(this.getText());
+         }
+     }
+     invalidate() {
+-        // No cached state to invalidate currently
++        this.wrapCache.length = 0;
+     }
+     renderTopBorder(width, hiddenLineCount) {
+         const border = hiddenLineCount > 0 ? createScrollBorder("↑", hiddenLineCount, width) : "─".repeat(width);
+@@ -395,6 +403,138 @@ export class Editor {
+         const border = hiddenLineCount > 0 ? createScrollBorder("↓", hiddenLineCount, width) : "─".repeat(width);
+         return this.borderColor(border);
+     }
++    formatVisualLine(line, _info) {
++        return line;
++    }
++    getScrollOffset() {
++        return this.scrollOffset;
++    }
++    getViewportMetrics() {
++        const terminalRows = this.tui.terminal.rows;
++        const maxVisibleLines = Math.max(5, Math.floor(terminalRows * 0.3));
++        const totalVisualLines = this.buildVisualLineMap(this.lastWidth).length;
++        return {
++            scrollOffset: this.scrollOffset,
++            maxVisibleLines,
++            totalVisualLines,
++            visibleLineCount: this.renderedVisibleLineCount,
++            overflowing: totalVisualLines > maxVisibleLines,
++        };
++    }
++    isOverflowing() {
++        return this.getViewportMetrics().overflowing;
++    }
++    scrollBy(delta) {
++        if (!Number.isFinite(delta) || delta === 0)
++            return false;
++        const { maxVisibleLines, totalVisualLines } = this.getViewportMetrics();
++        const maxScrollOffset = Math.max(0, totalVisualLines - maxVisibleLines);
++        const next = Math.max(0, Math.min(this.scrollOffset + Math.trunc(delta), maxScrollOffset));
++        this.userScrolled = true;
++        if (next === this.scrollOffset)
++            return false;
++        this.scrollOffset = next;
++        return true;
++    }
++    hasSelection() {
++        return (this.selectionAnchor !== null &&
++            (this.selectionAnchor.line !== this.state.cursorLine || this.selectionAnchor.col !== this.state.cursorCol));
++    }
++    getSelection() {
++        if (!this.hasSelection() || this.selectionAnchor === null)
++            return null;
++        const a = this.selectionAnchor;
++        const b = { line: this.state.cursorLine, col: this.state.cursorCol };
++        if (a.line < b.line || (a.line === b.line && a.col <= b.col)) {
++            return { start: { line: a.line, col: a.col }, end: b };
++        }
++        return { start: b, end: { line: a.line, col: a.col } };
++    }
++    clearSelection() {
++        this.selectionAnchor = null;
++    }
++    getSelectedText() {
++        const sel = this.getSelection();
++        if (!sel)
++            return "";
++        if (sel.start.line === sel.end.line) {
++            return this.expandPasteMarkers((this.state.lines[sel.start.line] || "").slice(sel.start.col, sel.end.col));
++        }
++        const parts = [(this.state.lines[sel.start.line] || "").slice(sel.start.col)];
++        for (let i = sel.start.line + 1; i < sel.end.line; i++) {
++            parts.push(this.state.lines[i] || "");
++        }
++        parts.push((this.state.lines[sel.end.line] || "").slice(0, sel.end.col));
++        return this.expandPasteMarkers(parts.join("\n"));
++    }
++    extendSelection(moveFn) {
++        if (this.selectionAnchor === null) {
++            this.selectionAnchor = { line: this.state.cursorLine, col: this.state.cursorCol };
++        }
++        moveFn();
++        if (this.selectionAnchor &&
++            this.selectionAnchor.line === this.state.cursorLine &&
++            this.selectionAnchor.col === this.state.cursorCol) {
++            this.selectionAnchor = null;
++        }
++    }
++    deleteSelectionInternal() {
++        const sel = this.getSelection();
++        if (!sel) {
++            this.selectionAnchor = null;
++            return false;
++        }
++        const startLineText = this.state.lines[sel.start.line] || "";
++        const endLineText = this.state.lines[sel.end.line] || "";
++        const merged = startLineText.slice(0, sel.start.col) + endLineText.slice(sel.end.col);
++        this.state.lines.splice(sel.start.line, sel.end.line - sel.start.line + 1, merged);
++        this.state.cursorLine = sel.start.line;
++        this.setCursorCol(sel.start.col);
++        this.selectionAnchor = null;
++        this.userScrolled = false;
++        return true;
++    }
++    getWrappedLines(width) {
++        let slotIndex = this.wrapCache.findIndex((s) => s.width === width && s.pasteVersion === this.pasteVersion);
++        let slot;
++        if (slotIndex >= 0) {
++            slot = this.wrapCache[slotIndex];
++            if (slotIndex === 1) {
++                this.wrapCache[1] = this.wrapCache[0];
++                this.wrapCache[0] = slot;
++            }
++        }
++        else {
++            slot = { width, pasteVersion: this.pasteVersion, lines: [], visualLines: null };
++            this.wrapCache.unshift(slot);
++            if (this.wrapCache.length > 2)
++                this.wrapCache.pop();
++        }
++        let changed = slot.lines.length !== this.state.lines.length;
++        slot.lines.length = this.state.lines.length;
++        for (let i = 0; i < this.state.lines.length; i++) {
++            const line = this.state.lines[i] || "";
++            const cached = slot.lines[i];
++            if (cached && cached.text === line)
++                continue;
++            changed = true;
++            const lineVisWidth = visibleWidth(line);
++            let chunks;
++            if (line.length === 0) {
++                chunks = [{ text: "", startIndex: 0, endIndex: 0 }];
++            }
++            else if (lineVisWidth <= width) {
++                chunks = [{ text: line, startIndex: 0, endIndex: line.length }];
++            }
++            else {
++                chunks = wordWrapLine(line, width, [...this.segment(line, "grapheme")]);
++            }
++            slot.lines[i] = { text: line, chunks };
++        }
++        if (changed)
++            slot.visualLines = null;
++        return slot;
++    }
+     render(width) {
+         const maxPadding = Math.max(0, Math.floor((width - 1) / 2));
+         const paddingX = Math.min(this.paddingX, maxPadding);
+@@ -414,11 +554,13 @@ export class Editor {
+         if (cursorLineIndex === -1)
+             cursorLineIndex = 0;
+         // Adjust scroll offset to keep cursor visible
+-        if (cursorLineIndex < this.scrollOffset) {
+-            this.scrollOffset = cursorLineIndex;
+-        }
+-        else if (cursorLineIndex >= this.scrollOffset + maxVisibleLines) {
+-            this.scrollOffset = cursorLineIndex - maxVisibleLines + 1;
++        if (!this.userScrolled) {
++            if (cursorLineIndex < this.scrollOffset) {
++                this.scrollOffset = cursorLineIndex;
++            }
++            else if (cursorLineIndex >= this.scrollOffset + maxVisibleLines) {
++                this.scrollOffset = cursorLineIndex - maxVisibleLines + 1;
++            }
+         }
+         // Clamp scroll offset to valid range
+         const maxScrollOffset = Math.max(0, layoutLines.length - maxVisibleLines);
+@@ -436,10 +578,38 @@ export class Editor {
+         // hardware cursor for IME candidate-window placement even while
+         // autocomplete (e.g. slash-command menu) is visible.
+         const emitCursorMarker = this.focused;
++        const selection = this.getSelection();
++        const styleSelection = this.theme.selectionStyle;
+         for (const layoutLine of visibleLines) {
+             let displayText = layoutLine.text;
+             let lineVisibleWidth = visibleWidth(layoutLine.text);
+             let cursorInPadding = false;
++            let selStart = -1;
++            let selEnd = -1;
++            if (selection &&
++                styleSelection &&
++                layoutLine.logicalLine >= selection.start.line &&
++                layoutLine.logicalLine <= selection.end.line) {
++                const lineSelStart = layoutLine.logicalLine === selection.start.line ? selection.start.col : 0;
++                const lineSelEnd = layoutLine.logicalLine === selection.end.line
++                    ? selection.end.col
++                    : (this.state.lines[layoutLine.logicalLine]?.length ?? 0);
++                const localStart = Math.max(0, lineSelStart - layoutLine.startIndex);
++                const localEnd = Math.min(layoutLine.text.length, lineSelEnd - layoutLine.startIndex);
++                if (localEnd > localStart) {
++                    selStart = localStart;
++                    selEnd = localEnd;
++                }
++            }
++            const applySelectionRange = (str, baseOffset) => {
++                if (selStart < 0 || !styleSelection)
++                    return str;
++                const s = Math.max(0, selStart - baseOffset);
++                const e = Math.min(str.length, selEnd - baseOffset);
++                if (e <= s)
++                    return str;
++                return str.slice(0, s) + styleSelection(str.slice(s, e)) + str.slice(e);
++            };
+             // Add cursor if this line has it
+             if (layoutLine.hasCursor && layoutLine.cursorPos !== undefined) {
+                 const before = displayText.slice(0, layoutLine.cursorPos);
+@@ -453,13 +623,13 @@ export class Editor {
+                     const firstGrapheme = afterGraphemes[0]?.segment || "";
+                     const restAfter = after.slice(firstGrapheme.length);
+                     const cursor = renderFakeCursor(firstGrapheme);
+-                    displayText = before + marker + cursor + restAfter;
++                    displayText = applySelectionRange(before, 0) + marker + cursor + applySelectionRange(restAfter, layoutLine.cursorPos + firstGrapheme.length);
+                     // lineVisibleWidth stays the same - we're replacing, not adding
+                 }
+                 else {
+                     // Cursor is at the end - add highlighted space
+                     const cursor = renderFakeCursor(" ");
+-                    displayText = before + marker + cursor;
++                    displayText = applySelectionRange(before, 0) + marker + cursor;
+                     lineVisibleWidth = lineVisibleWidth + 1;
+                     // If cursor overflows content width into the padding, flag it
+                     if (lineVisibleWidth > contentWidth && paddingX > 0) {
+@@ -467,11 +637,21 @@ export class Editor {
+                     }
+                 }
+             }
++            else if (selStart >= 0 && styleSelection) {
++                displayText = displayText.slice(0, selStart) + styleSelection(displayText.slice(selStart, selEnd)) + displayText.slice(selEnd);
++            }
+             // Calculate padding based on actual visible width
+             const padding = " ".repeat(Math.max(0, contentWidth - lineVisibleWidth));
+             const lineRightPadding = cursorInPadding ? rightPadding.slice(1) : rightPadding;
+             // Render the line (no side borders, just horizontal lines above and below)
+-            result.push(`${leftPadding}${displayText}${padding}${lineRightPadding}`);
++            const renderedLine = `${leftPadding}${displayText}${padding}${lineRightPadding}`;
++            result.push(this.formatVisualLine(renderedLine, {
++                logicalLine: layoutLine.logicalLine,
++                chunkIndex: layoutLine.chunkIndex,
++                isContinuation: layoutLine.isContinuation,
++                tight: layoutLine.tight,
++                paddingX,
++            }));
+         }
+         // Render bottom border (with scroll indicator if more content below)
+         const linesBelow = layoutLines.length - (this.scrollOffset + visibleLines.length);
+@@ -544,12 +724,27 @@ export class Editor {
+             targetIndex = lastGraphemeIndex;
+         this.state.cursorLine = visualLine.logicalLine;
+         this.setCursorCol(visualLine.startCol + targetIndex);
++        this.selectionAnchor = null;
++        this.userScrolled = false;
+         this.lastAction = null;
+         this.exitHistoryBrowsing();
+         if (this.autocompleteState)
              this.updateAutocomplete();
          return { handled: true, focus: true };
      }
 +    /** Semantic edits bypass submit and all keybinding resolution. */
 +    applyEdit(operation) {
++        this.userScrolled = false;
 +        switch (operation) {
 +            case "undo": this.undo(); break;
 +            case "deleteCharBackward": this.handleBackspace(); break;
@@ -90,6 +425,569 @@ index 536dfcc7669c5085d8c37ade91effea86d17f3f8..0795766f28bbd02b05075539f3f389c3
      handleInput(data) {
          const kb = getKeybindings();
          // Handle character jump mode (awaiting next character to jump to)
+@@ -628,6 +823,44 @@ export class Editor {
+                 // "submit" or "none": fall through to submit
+             }
+         }
++        // Escape clears active keyboard selection when autocomplete is not open
++        if (!this.autocompleteState && this.hasSelection() && matchesKey(data, "escape")) {
++            this.clearSelection();
++            return;
++        }
++        // Shift keyboard selection (preserves all existing shortcuts)
++        if (matchesKey(data, "shift+left")) {
++            this.extendSelection(() => this.moveCursor(0, -1, true));
++            return;
++        }
++        if (matchesKey(data, "shift+right")) {
++            this.extendSelection(() => this.moveCursor(0, 1, true));
++            return;
++        }
++        if (matchesKey(data, "shift+up")) {
++            this.extendSelection(() => this.moveCursor(-1, 0, true));
++            return;
++        }
++        if (matchesKey(data, "shift+down")) {
++            this.extendSelection(() => this.moveCursor(1, 0, true));
++            return;
++        }
++        if (matchesKey(data, "shift+ctrl+left") || matchesKey(data, "shift+alt+left")) {
++            this.extendSelection(() => this.moveWordBackwards(true));
++            return;
++        }
++        if (matchesKey(data, "shift+ctrl+right") || matchesKey(data, "shift+alt+right")) {
++            this.extendSelection(() => this.moveWordForwards(true));
++            return;
++        }
++        if (matchesKey(data, "shift+home")) {
++            this.extendSelection(() => this.moveToLineStart(true));
++            return;
++        }
++        if (matchesKey(data, "shift+end")) {
++            this.extendSelection(() => this.moveToLineEnd(true));
++            return;
++        }
+         // Tab - trigger completion
+         if (kb.matches(data, "tui.input.tab") && !this.autocompleteState) {
+             this.handleTabCompletion();
+@@ -727,6 +960,7 @@ export class Editor {
+         }
+         // Arrow key navigation (with history support)
+         if (kb.matches(data, "tui.editor.cursorUp")) {
++            this.clearSelection();
+             if (this.isOnFirstVisualLine() &&
+                 (this.isEditorEmpty() || this.historyIndex > -1 || this.state.cursorCol === 0)) {
+                 this.navigateHistory(-1);
+@@ -741,6 +975,7 @@ export class Editor {
+             return;
+         }
+         if (kb.matches(data, "tui.editor.cursorDown")) {
++            this.clearSelection();
+             if (this.historyIndex > -1 && this.isOnLastVisualLine()) {
+                 this.navigateHistory(1);
+             }
+@@ -802,76 +1037,97 @@ export class Editor {
+                 text: "",
+                 hasCursor: true,
+                 cursorPos: 0,
++                logicalLine: 0,
++                chunkIndex: 0,
++                startIndex: 0,
++                endIndex: 0,
++                isContinuation: false,
++                tight: false,
+             });
+             return layoutLines;
+         }
+-        // Process each logical line
+-        for (let i = 0; i < this.state.lines.length; i++) {
+-            const line = this.state.lines[i] || "";
++        const wrappedSlot = this.getWrappedLines(contentWidth);
++        // Process each logical line using the incremental wrap cache
++        for (let i = 0; i < wrappedSlot.lines.length; i++) {
++            const entry = wrappedSlot.lines[i];
++            const line = entry.text;
++            const chunks = entry.chunks;
+             const isCurrentLine = i === this.state.cursorLine;
+-            const lineVisibleWidth = visibleWidth(line);
+-            if (lineVisibleWidth <= contentWidth) {
+-                // Line fits in one layout line
+-                if (isCurrentLine) {
+-                    layoutLines.push({
+-                        text: line,
++            if (chunks.length === 1) {
++                const chunk = chunks[0];
++                layoutLines.push(isCurrentLine
++                    ? {
++                        text: chunk.text,
+                         hasCursor: true,
+                         cursorPos: this.state.cursorCol,
+-                    });
+-                }
+-                else {
+-                    layoutLines.push({
+-                        text: line,
++                        logicalLine: i,
++                        chunkIndex: 0,
++                        startIndex: chunk.startIndex,
++                        endIndex: chunk.endIndex,
++                        isContinuation: false,
++                        tight: false,
++                    }
++                    : {
++                        text: chunk.text,
+                         hasCursor: false,
++                        logicalLine: i,
++                        chunkIndex: 0,
++                        startIndex: chunk.startIndex,
++                        endIndex: chunk.endIndex,
++                        isContinuation: false,
++                        tight: false,
+                     });
+-                }
++                continue;
+             }
+-            else {
+-                // Line needs wrapping - use word-aware wrapping
+-                const chunks = wordWrapLine(line, contentWidth, [...this.segment(line, "grapheme")]);
+-                for (let chunkIndex = 0; chunkIndex < chunks.length; chunkIndex++) {
+-                    const chunk = chunks[chunkIndex];
+-                    if (!chunk)
+-                        continue;
+-                    const cursorPos = this.state.cursorCol;
+-                    const isLastChunk = chunkIndex === chunks.length - 1;
+-                    // Determine if cursor is in this chunk
+-                    // For word-wrapped chunks, we need to handle the case where
+-                    // cursor might be in trimmed whitespace at end of chunk
+-                    let hasCursorInChunk = false;
+-                    let adjustedCursorPos = 0;
+-                    if (isCurrentLine) {
+-                        if (isLastChunk) {
+-                            // Last chunk: cursor belongs here if >= startIndex
+-                            hasCursorInChunk = cursorPos >= chunk.startIndex;
++            for (let chunkIndex = 0; chunkIndex < chunks.length; chunkIndex++) {
++                const chunk = chunks[chunkIndex];
++                if (!chunk)
++                    continue;
++                const cursorPos = this.state.cursorCol;
++                const isLastChunk = chunkIndex === chunks.length - 1;
++                const isContinuation = chunkIndex > 0;
++                const tight = isContinuation && (chunk.startIndex === 0 || !isWhitespaceChar(line[chunk.startIndex - 1] || ""));
++                let hasCursorInChunk = false;
++                let adjustedCursorPos = 0;
++                if (isCurrentLine) {
++                    if (isLastChunk) {
++                        hasCursorInChunk = cursorPos >= chunk.startIndex;
++                        adjustedCursorPos = cursorPos - chunk.startIndex;
++                    }
++                    else {
++                        hasCursorInChunk = cursorPos >= chunk.startIndex && cursorPos < chunk.endIndex;
++                        if (hasCursorInChunk) {
+                             adjustedCursorPos = cursorPos - chunk.startIndex;
+-                        }
+-                        else {
+-                            // Non-last chunk: cursor belongs here if in range [startIndex, endIndex)
+-                            // But we need to handle the visual position in the trimmed text
+-                            hasCursorInChunk = cursorPos >= chunk.startIndex && cursorPos < chunk.endIndex;
+-                            if (hasCursorInChunk) {
+-                                adjustedCursorPos = cursorPos - chunk.startIndex;
+-                                // Clamp to text length (in case cursor was in trimmed whitespace)
+-                                if (adjustedCursorPos > chunk.text.length) {
+-                                    adjustedCursorPos = chunk.text.length;
+-                                }
++                            if (adjustedCursorPos > chunk.text.length) {
++                                adjustedCursorPos = chunk.text.length;
+                             }
+                         }
+                     }
+-                    if (hasCursorInChunk) {
+-                        layoutLines.push({
+-                            text: chunk.text,
+-                            hasCursor: true,
+-                            cursorPos: adjustedCursorPos,
+-                        });
+-                    }
+-                    else {
+-                        layoutLines.push({
+-                            text: chunk.text,
+-                            hasCursor: false,
+-                        });
+-                    }
++                }
++                if (hasCursorInChunk) {
++                    layoutLines.push({
++                        text: chunk.text,
++                        hasCursor: true,
++                        cursorPos: adjustedCursorPos,
++                        logicalLine: i,
++                        chunkIndex,
++                        startIndex: chunk.startIndex,
++                        endIndex: chunk.endIndex,
++                        isContinuation,
++                        tight,
++                    });
++                }
++                else {
++                    layoutLines.push({
++                        text: chunk.text,
++                        hasCursor: false,
++                        logicalLine: i,
++                        chunkIndex,
++                        startIndex: chunk.startIndex,
++                        endIndex: chunk.endIndex,
++                        isContinuation,
++                        tight,
++                    });
+                 }
+             }
+         }
+@@ -912,6 +1168,7 @@ export class Editor {
+         }
+         this.pastes.clear();
+         this.pasteCounter = 0;
++        this.pasteVersion++;
+         this.setTextInternal(normalized);
+     }
+     /**
+@@ -926,6 +1183,10 @@ export class Editor {
+         this.pushUndoSnapshot();
+         this.lastAction = null;
+         this.exitHistoryBrowsing();
++        this.userScrolled = false;
++        if (this.hasSelection()) {
++            this.deleteSelectionInternal();
++        }
+         this.insertTextAtCursorInternal(text);
+     }
+     /**
+@@ -944,6 +1205,7 @@ export class Editor {
+     insertTextAtCursorInternal(text) {
+         if (!text)
+             return;
++        this.userScrolled = false;
+         // Normalize line endings and tabs
+         const normalized = this.normalizeText(text);
+         const insertedLines = normalized.split("\n");
+@@ -979,17 +1241,22 @@ export class Editor {
+     // All the editor methods from before...
+     insertCharacter(char, skipUndoCoalescing) {
+         this.exitHistoryBrowsing();
++        this.userScrolled = false;
+         // Undo coalescing (fish-style):
+         // - Consecutive word chars coalesce into one undo unit
+         // - Space captures state before itself (so undo removes space+following word together)
+         // - Each space is separately undoable
+         // Skip coalescing when called from atomic operations (e.g., handlePaste)
++        const hadSelection = this.hasSelection();
+         if (!skipUndoCoalescing) {
+-            if (isWhitespaceChar(char) || this.lastAction !== "type-word") {
++            if (hadSelection || isWhitespaceChar(char) || this.lastAction !== "type-word") {
+                 this.pushUndoSnapshot();
+             }
+             this.lastAction = "type-word";
+         }
++        if (hadSelection) {
++            this.deleteSelectionInternal();
++        }
+         const line = this.state.lines[this.state.cursorLine] || "";
+         const before = line.slice(0, this.state.cursorCol);
+         const after = line.slice(this.state.cursorCol);
+@@ -1034,7 +1301,11 @@ export class Editor {
+         this.cancelAutocomplete();
+         this.exitHistoryBrowsing();
+         this.lastAction = null;
++        this.userScrolled = false;
+         this.pushUndoSnapshot();
++        if (this.hasSelection()) {
++            this.deleteSelectionInternal();
++        }
+         // Some terminals (e.g. tmux popups with extended-keys-format=csi-u) re-encode
+         // control bytes inside bracketed paste as CSI-u Ctrl+<letter> sequences
+         // (ESC [ <codepoint> ; 5 u). Decode those back to their literal byte so the
+@@ -1073,6 +1344,7 @@ export class Editor {
+             this.pasteCounter++;
+             const pasteId = this.pasteCounter;
+             this.pastes.set(pasteId, filteredText);
++            this.pasteVersion++;
+             // Insert marker like "[paste #1 +123 lines]" or "[paste #1 1234 chars]"
+             const marker = pastedLines.length > 10
+                 ? `[paste #${pasteId} +${pastedLines.length} lines]`
+@@ -1092,7 +1364,11 @@ export class Editor {
+         this.cancelAutocomplete();
+         this.exitHistoryBrowsing();
+         this.lastAction = null;
++        this.userScrolled = false;
+         this.pushUndoSnapshot();
++        if (this.hasSelection()) {
++            this.deleteSelectionInternal();
++        }
+         const currentLine = this.state.lines[this.state.cursorLine] || "";
+         const before = currentLine.slice(0, this.state.cursorCol);
+         const after = currentLine.slice(this.state.cursorCol);
+@@ -1124,8 +1400,11 @@ export class Editor {
+         this.state = { lines: [""], cursorLine: 0, cursorCol: 0 };
+         this.pastes.clear();
+         this.pasteCounter = 0;
++        this.pasteVersion++;
+         this.exitHistoryBrowsing();
+         this.scrollOffset = 0;
++        this.userScrolled = false;
++        this.selectionAnchor = null;
+         this.undoStack.clear();
+         this.lastAction = null;
+         if (this.onChange)
+@@ -1136,6 +1415,18 @@ export class Editor {
+     handleBackspace() {
+         this.exitHistoryBrowsing();
+         this.lastAction = null;
++        this.userScrolled = false;
++        if (this.hasSelection()) {
++            this.pushUndoSnapshot();
++            this.deleteSelectionInternal();
++            if (this.onChange) {
++                this.onChange(this.getText());
++            }
++            if (this.autocompleteState) {
++                this.updateAutocomplete();
++            }
++            return;
++        }
+         if (this.state.cursorCol > 0) {
+             this.pushUndoSnapshot();
+             // Delete grapheme before cursor (handles emojis, combining characters, etc.)
+@@ -1151,6 +1442,7 @@ export class Editor {
+                 const targetId = Number(isPastedSegmented[1]);
+                 this.pastes.delete(targetId);
+                 this.pasteCounter--;
++                this.pasteVersion++;
+                 // Shift registry entries down in ascending id order, independent
+                 // of marker order in the text ([paste #3] becomes [paste #2] when
+                 // [paste #1] is removed).
+@@ -1212,12 +1504,14 @@ export class Editor {
+         this.state.cursorCol = col;
+         this.preferredVisualCol = null;
+         this.snappedFromCursorCol = null;
++        this.userScrolled = false;
+     }
+     /**
+      * Move cursor to a target visual line, applying sticky column logic.
+      * Shared by moveCursor() and pageScroll().
+      */
+     moveToVisualLine(visualLines, currentVisualLine, targetVisualLine) {
++        this.userScrolled = false;
+         const currentVL = visualLines[currentVisualLine];
+         const targetVL = visualLines[targetVisualLine];
+         if (!(currentVL && targetVL))
+@@ -1329,17 +1623,23 @@ export class Editor {
+         this.preferredVisualCol = null;
+         return result;
+     }
+-    moveToLineStart() {
++    moveToLineStart(keepSelection = false) {
+         this.lastAction = null;
++        if (!keepSelection)
++            this.selectionAnchor = null;
+         this.setCursorCol(0);
+     }
+-    moveToLineEnd() {
++    moveToLineEnd(keepSelection = false) {
+         this.lastAction = null;
++        if (!keepSelection)
++            this.selectionAnchor = null;
+         const currentLine = this.state.lines[this.state.cursorLine] || "";
+         this.setCursorCol(currentLine.length);
+     }
+     deleteToStartOfLine() {
+         this.exitHistoryBrowsing();
++        this.userScrolled = false;
++        this.selectionAnchor = null;
+         const currentLine = this.state.lines[this.state.cursorLine] || "";
+         if (this.state.cursorCol > 0) {
+             this.pushUndoSnapshot();
+@@ -1368,6 +1668,8 @@ export class Editor {
+     }
+     deleteToEndOfLine() {
+         this.exitHistoryBrowsing();
++        this.userScrolled = false;
++        this.selectionAnchor = null;
+         const currentLine = this.state.lines[this.state.cursorLine] || "";
+         if (this.state.cursorCol < currentLine.length) {
+             this.pushUndoSnapshot();
+@@ -1393,6 +1695,8 @@ export class Editor {
+     }
+     deleteWordBackwards() {
+         this.exitHistoryBrowsing();
++        this.userScrolled = false;
++        this.selectionAnchor = null;
+         const currentLine = this.state.lines[this.state.cursorLine] || "";
+         // If at start of line, behave like backspace at column 0 (merge with previous line)
+         if (this.state.cursorCol === 0) {
+@@ -1429,6 +1733,8 @@ export class Editor {
+     }
+     deleteWordForward() {
+         this.exitHistoryBrowsing();
++        this.userScrolled = false;
++        this.selectionAnchor = null;
+         const currentLine = this.state.lines[this.state.cursorLine] || "";
+         // If at end of line, merge with next line (delete the newline)
+         if (this.state.cursorCol >= currentLine.length) {
+@@ -1463,6 +1769,18 @@ export class Editor {
+     handleForwardDelete() {
+         this.exitHistoryBrowsing();
+         this.lastAction = null;
++        this.userScrolled = false;
++        if (this.hasSelection()) {
++            this.pushUndoSnapshot();
++            this.deleteSelectionInternal();
++            if (this.onChange) {
++                this.onChange(this.getText());
++            }
++            if (this.autocompleteState) {
++                this.updateAutocomplete();
++            }
++            return;
++        }
+         const currentLine = this.state.lines[this.state.cursorLine] || "";
+         if (this.state.cursorCol < currentLine.length) {
+             this.pushUndoSnapshot();
+@@ -1511,29 +1829,21 @@ export class Editor {
+      * - length: length of this visual line segment
+      */
+     buildVisualLineMap(width) {
++        const slot = this.getWrappedLines(width);
++        if (slot.visualLines !== null)
++            return slot.visualLines;
+         const visualLines = [];
+-        for (let i = 0; i < this.state.lines.length; i++) {
+-            const line = this.state.lines[i] || "";
+-            const lineVisWidth = visibleWidth(line);
+-            if (line.length === 0) {
+-                // Empty line still takes one visual line
+-                visualLines.push({ logicalLine: i, startCol: 0, length: 0 });
+-            }
+-            else if (lineVisWidth <= width) {
+-                visualLines.push({ logicalLine: i, startCol: 0, length: line.length });
+-            }
+-            else {
+-                // Line needs wrapping - use word-aware wrapping
+-                const chunks = wordWrapLine(line, width, [...this.segment(line, "grapheme")]);
+-                for (const chunk of chunks) {
+-                    visualLines.push({
+-                        logicalLine: i,
+-                        startCol: chunk.startIndex,
+-                        length: chunk.endIndex - chunk.startIndex,
+-                    });
+-                }
++        for (let i = 0; i < slot.lines.length; i++) {
++            const chunks = slot.lines[i].chunks;
++            for (const chunk of chunks) {
++                visualLines.push({
++                    logicalLine: i,
++                    startCol: chunk.startIndex,
++                    length: chunk.endIndex - chunk.startIndex,
++                });
+             }
+         }
++        slot.visualLines = visualLines;
+         return visualLines;
+     }
+     /**
+@@ -1560,8 +1870,22 @@ export class Editor {
+     findCurrentVisualLine(visualLines) {
+         return this.findVisualLineAt(visualLines, this.state.cursorLine, this.state.cursorCol);
+     }
+-    moveCursor(deltaLine, deltaCol) {
++    moveCursor(deltaLine, deltaCol, keepSelection = false) {
+         this.lastAction = null;
++        this.userScrolled = false;
++        if (!keepSelection && this.hasSelection()) {
++            const sel = this.getSelection();
++            this.selectionAnchor = null;
++            if (sel && deltaLine === 0 && deltaCol !== 0) {
++                const target = deltaCol < 0 ? sel.start : sel.end;
++                this.state.cursorLine = target.line;
++                this.setCursorCol(target.col);
++                if (this.autocompleteState) {
++                    this.updateAutocomplete();
++                }
++                return;
++            }
++        }
+         const visualLines = this.buildVisualLineMap(this.lastWidth);
+         const currentVisualLine = this.findCurrentVisualLine(visualLines);
+         if (deltaLine !== 0) {
+@@ -1627,6 +1951,8 @@ export class Editor {
+      */
+     pageScroll(direction) {
+         this.lastAction = null;
++        this.userScrolled = false;
++        this.selectionAnchor = null;
+         const terminalRows = this.tui.terminal.rows;
+         const pageSize = Math.max(5, Math.floor(terminalRows * 0.3));
+         const visualLines = this.buildVisualLineMap(this.lastWidth);
+@@ -1634,8 +1960,11 @@ export class Editor {
+         const targetVisualLine = Math.max(0, Math.min(visualLines.length - 1, currentVisualLine + direction * pageSize));
+         this.moveToVisualLine(visualLines, currentVisualLine, targetVisualLine);
+     }
+-    moveWordBackwards() {
++    moveWordBackwards(keepSelection = false) {
+         this.lastAction = null;
++        this.userScrolled = false;
++        if (!keepSelection)
++            this.selectionAnchor = null;
+         const currentLine = this.state.lines[this.state.cursorLine] || "";
+         // If at start of line, move to end of previous line
+         if (this.state.cursorCol === 0) {
+@@ -1657,6 +1986,8 @@ export class Editor {
+     yank() {
+         if (this.killRing.length === 0)
+             return;
++        this.userScrolled = false;
++        this.selectionAnchor = null;
+         this.pushUndoSnapshot();
+         const text = this.killRing.peek();
+         this.insertYankedText(text);
+@@ -1670,6 +2001,8 @@ export class Editor {
+         // Only works if we just yanked and have more than one entry
+         if (this.lastAction !== "yank" || this.killRing.length <= 1)
+             return;
++        this.userScrolled = false;
++        this.selectionAnchor = null;
+         this.pushUndoSnapshot();
+         // Delete the previously yanked text (still at end of ring before rotation)
+         this.deleteYankedText();
+@@ -1763,6 +2096,9 @@ export class Editor {
+         Object.assign(this.state, snapshot.state);
+         this.pastes = snapshot.pastes;
+         this.pasteCounter = snapshot.pasteCounter;
++        this.pasteVersion++;
++        this.userScrolled = false;
++        this.selectionAnchor = null;
+         this.lastAction = null;
+         this.preferredVisualCol = null;
+         if (this.onChange) {
+@@ -1775,6 +2111,8 @@ export class Editor {
+      */
+     jumpToChar(char, direction) {
+         this.lastAction = null;
++        this.userScrolled = false;
++        this.selectionAnchor = null;
+         const isForward = direction === "forward";
+         const lines = this.state.lines;
+         const end = isForward ? lines.length : -1;
+@@ -1797,8 +2135,11 @@ export class Editor {
+         }
+         // No match found - cursor stays in place
+     }
+-    moveWordForwards() {
++    moveWordForwards(keepSelection = false) {
+         this.lastAction = null;
++        this.userScrolled = false;
++        if (!keepSelection)
++            this.selectionAnchor = null;
+         const currentLine = this.state.lines[this.state.cursorLine] || "";
+         // If at end of line, move to start of next line
+         if (this.state.cursorCol >= currentLine.length) {
 diff --git a/dist/components/input.d.ts b/dist/components/input.d.ts
 index 8a75e5b767da13edfaef6e40e54a4fb5f284f64c..7cabccbb4a488777ff9b368c2cf9ac147b897b89 100644
 --- a/dist/components/input.d.ts
