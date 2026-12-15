@@ -21,7 +21,10 @@ import { isSafeId } from "../../core/safe-id.js";
 import { asRecord } from "../../core/type-guards.js";
 import { pancodeStateDir, pancodeStatePath } from "../../core/xdg.js";
 import { hasControlChars, isSafeRemoteTabRef } from "../herdr/remote-tab-host.js";
+import { rememberBoundedId } from "./bounded-id-set.js";
+import { isPositiveSafeInt, LANE_ID_RE, LANE_INCARNATION_RE } from "./remote-lane-fields.js";
 import {
+	isValidLaneReason,
 	isValidRemoteLaneSendText,
 	REMOTE_LANE_MAX_FRAME_BYTES,
 	REMOTE_LANE_PROTOCOL_VERSION,
@@ -37,11 +40,8 @@ const PARENT_ACK_GRACE_MS = 600;
 const CANCEL_ACK_GRACE_MS = 500;
 const CANCEL_CONFIRM_TIMEOUT_MS = 2_000;
 const MAX_RETIRED_DELIVERY_IDS = 1024;
-const MAX_CANCEL_REASON_CHARS = 256;
 const RENDEZVOUS_TICKET_RE = /^rtrv1:([0-9a-f]{16}):([0-9a-f]{32})$/u;
 const DECIMAL_GEN_RE = /^\d+$/u;
-const INCARNATION_RE = /^[0-9a-f]{16,64}$/u;
-const SAFE_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/u;
 
 export interface BoundTargetSnapshot {
 	readonly childGeneration: string;
@@ -157,22 +157,10 @@ function attachNdjsonReader(socket: Socket, onRecord: (rec: Record<string, unkno
 	});
 }
 
-function isPositiveInt(value: unknown): value is number {
-	return typeof value === "number" && Number.isSafeInteger(value) && value > 0;
-}
-
 function secretsEqual(a: string, b: string): boolean {
 	const bufA = Buffer.from(a, "utf8");
 	const bufB = Buffer.from(b, "utf8");
 	return bufA.byteLength === bufB.byteLength && timingSafeEqual(bufA, bufB);
-}
-
-function rememberRetiredId(set: Set<string>, id: string): void {
-	set.add(id);
-	if (set.size > MAX_RETIRED_DELIVERY_IDS) {
-		const oldest = set.values().next().value;
-		if (oldest !== undefined) set.delete(oldest);
-	}
 }
 
 /** True when `ticket` carries a launcher-local rendezvous correlation token (`rtrv1:...`). */
@@ -339,11 +327,11 @@ export function createPendingChildRendezvous(options: {
 						typeof ref !== "string" ||
 						!isSafeRemoteTabRef(ref) ||
 						typeof incarnation !== "string" ||
-						!INCARNATION_RE.test(incarnation) ||
+						!LANE_INCARNATION_RE.test(incarnation) ||
 						typeof sessionId !== "string" ||
 						!isSafeId(sessionId) ||
-						!isPositiveInt(viewerPid) ||
-						!isPositiveInt(fencingSeq)
+						!isPositiveSafeInt(viewerPid) ||
+						!isPositiveSafeInt(fencingSeq)
 					) {
 						liveTarget = null;
 						cancelAllDeliveries("malformed child target update");
@@ -365,13 +353,8 @@ export function createPendingChildRendezvous(options: {
 				}
 				if (rec.type === "child.unready") {
 					liveTarget = null;
-					const reason =
-						typeof rec.reason === "string" &&
-						rec.reason.length > 0 &&
-						rec.reason.length <= MAX_CANCEL_REASON_CHARS &&
-						!hasControlChars(rec.reason)
-							? rec.reason
-							: "target became unready";
+					const rawReason = rec.reason;
+					const reason = isValidLaneReason(rawReason) ? rawReason : "target became unready";
 					cancelAllDeliveries(reason);
 					return;
 				}
@@ -455,7 +438,7 @@ export function createPendingChildRendezvous(options: {
 			if (retiredDeliveryIds.has(input.deliveryId) || pendingDeliveries.has(input.deliveryId)) {
 				return { ok: false, outcome: "denied", reason: "duplicate delivery id" };
 			}
-			rememberRetiredId(retiredDeliveryIds, input.deliveryId);
+			rememberBoundedId(retiredDeliveryIds, input.deliveryId, MAX_RETIRED_DELIVERY_IDS);
 			const totalTimeoutMs = Math.max(
 				1,
 				Math.min(MAX_DELIVER_TIMEOUT_MS, Math.floor(input.timeoutMs ?? DEFAULT_DELIVER_TIMEOUT_MS)),
@@ -641,17 +624,10 @@ export async function redeemChildRendezvous(options: {
 				if (rec.type === "child.deliver.cancel") {
 					const deliveryId = rec.deliveryId;
 					const reason = rec.reason;
-					if (
-						typeof deliveryId !== "string" ||
-						!SAFE_ID_RE.test(deliveryId) ||
-						typeof reason !== "string" ||
-						reason.length === 0 ||
-						reason.length > MAX_CANCEL_REASON_CHARS ||
-						hasControlChars(reason)
-					) {
+					if (typeof deliveryId !== "string" || !LANE_ID_RE.test(deliveryId) || !isValidLaneReason(reason)) {
 						return;
 					}
-					rememberRetiredId(retiredDeliveryIds, deliveryId);
+					rememberBoundedId(retiredDeliveryIds, deliveryId, MAX_RETIRED_DELIVERY_IDS);
 					const controller = inFlightDeliveries.get(deliveryId);
 					if (controller !== undefined && !controller.signal.aborted) {
 						controller.abort(reason);
@@ -669,21 +645,21 @@ export async function redeemChildRendezvous(options: {
 					const deadlineMs = rec.deadlineMs;
 					if (
 						typeof deliveryId !== "string" ||
-						!SAFE_ID_RE.test(deliveryId) ||
+						!LANE_ID_RE.test(deliveryId) ||
 						typeof incarnation !== "string" ||
-						!INCARNATION_RE.test(incarnation) ||
+						!LANE_INCARNATION_RE.test(incarnation) ||
 						typeof sessionId !== "string" ||
 						!isSafeId(sessionId) ||
-						!isPositiveInt(expectedViewerPid) ||
-						!isPositiveInt(expectedFencingSeq) ||
+						!isPositiveSafeInt(expectedViewerPid) ||
+						!isPositiveSafeInt(expectedFencingSeq) ||
 						typeof origin !== "string" ||
 						origin.length === 0 ||
 						hasControlChars(origin) ||
 						typeof text !== "string" ||
 						!isValidRemoteLaneSendText(text) ||
-						!isPositiveInt(deadlineMs)
+						!isPositiveSafeInt(deadlineMs)
 					) {
-						if (typeof deliveryId === "string" && SAFE_ID_RE.test(deliveryId)) {
+						if (typeof deliveryId === "string" && LANE_ID_RE.test(deliveryId)) {
 							writeJsonLine(socket, {
 								v: REMOTE_LANE_PROTOCOL_VERSION,
 								type: "child.deliver.ack",
@@ -717,7 +693,7 @@ export async function redeemChildRendezvous(options: {
 						});
 						return;
 					}
-					rememberRetiredId(retiredDeliveryIds, deliveryId);
+					rememberBoundedId(retiredDeliveryIds, deliveryId, MAX_RETIRED_DELIVERY_IDS);
 					const deliveryAbort = new AbortController();
 					inFlightDeliveries.set(deliveryId, deliveryAbort);
 					const remainingMs = Math.max(1, Math.min(MAX_DELIVER_TIMEOUT_MS, Math.floor(deadlineMs)));

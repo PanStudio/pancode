@@ -12,6 +12,7 @@
 
 import { randomBytes } from "node:crypto";
 import { yoloConfinementPinned } from "../autonomy/autonomy.js";
+import { rememberBoundedId } from "./bounded-id-set.js";
 import { type PantermLaneControlOptions, requestPantermLane } from "./control.js";
 import type { PantermLaneRequest, PantermLaneResult } from "./control-types.js";
 import {
@@ -756,11 +757,7 @@ export function createRemoteLaneCoordinator(options: RemoteLaneCoordinatorOption
 			if (seenRequestIds.has(request.requestId)) {
 				return response(request.requestId, "denied", "duplicate lane request id");
 			}
-			seenRequestIds.add(request.requestId);
-			if (seenRequestIds.size > 4096) {
-				const oldest = seenRequestIds.values().next().value;
-				if (oldest !== undefined) seenRequestIds.delete(oldest);
-			}
+			rememberBoundedId(seenRequestIds, request.requestId, 4096);
 			const localAuth = syncLocalAuth();
 			const controller = new AbortController();
 			inFlight.set(request.requestId, controller);

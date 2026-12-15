@@ -314,30 +314,34 @@ interface PantermLaneRequestBase {
 	readonly policy: PantermLanePolicy;
 }
 
-export type PantermLaneRequest =
-	| (PantermLaneRequestBase & {
+export type PantermLaneAction =
+	| {
 			readonly op: "open";
+			/** Target host: `""` means the origin remote host, `"local"` means local PanTerm, else a fleet host id. */
 			readonly destination: string;
 			readonly cwd: string;
+			/** Optional one-use same-host `PANCODE_MAIL_LAUNCH` token; never allowed cross-host. */
 			readonly ticket: string;
-	  })
-	| (PantermLaneRequestBase & {
+	  }
+	| {
 			readonly op: "split";
 			/** Owned opaque handle, or `""` for self. */
 			readonly handle: string;
 			readonly direction: PantermSplitDirection;
 			readonly cwd: string;
 			readonly ticket: string;
-	  })
-	| (PantermLaneRequestBase & {
+	  }
+	| {
 			readonly op: "close";
 			readonly handle: string;
-	  })
-	| (PantermLaneRequestBase & {
+	  }
+	| {
 			readonly op: "send";
 			readonly handle: string;
 			readonly text: string;
-	  });
+	  };
+
+export type PantermLaneRequest = PantermLaneRequestBase & PantermLaneAction;
 
 export type PantermLaneResult = PantermControlResult<{
 	readonly requestId: string;

@@ -55,6 +55,7 @@ import type {
 	PantermWorkspaceTarget,
 	PantermWorkspaceTargetResult,
 } from "./control-types.js";
+import { LANE_HOST_ID_RE, LANE_ID_RE } from "./remote-lane-fields.js";
 
 /** Environment variable naming the PanTerm Unix socket path or Windows named pipe. */
 export const PANTERM_CONTROL_ENV = "PANTERM_CONTROL";
@@ -87,9 +88,6 @@ const DEFAULT_LANE_TIMEOUT_MS = 120_000;
 const MAX_LANE_TIMEOUT_MS = 300_000;
 const RECORD_FIELDS = 9;
 const REMOTE_CAPABILITY_RE = /^[0-9a-f]{32}$/u;
-const TAB_HOST_ID_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/u;
-const LANE_REQUEST_ID_RE = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/u;
-const LANE_OPAQUE_HANDLE_RE = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/u;
 const VALID_LANE_POLICIES: ReadonlySet<PantermLanePolicy> = new Set(["tailnet-yolo", "normal", "outside"]);
 const VALID_LANE_OUTCOMES: ReadonlySet<PantermLaneOutcome> = new Set(["opened", "allowed", "denied", "failed"]);
 const VALID_ATTACHMENT_STATES: ReadonlySet<PantermAttachmentState> = new Set([
@@ -1007,7 +1005,7 @@ function isPantermRemoteCapability(value: string): boolean {
 }
 
 function isPantermTabHostId(id: string): boolean {
-	return id.toLowerCase() !== "local" && TAB_HOST_ID_RE.test(id);
+	return id.toLowerCase() !== "local" && LANE_HOST_ID_RE.test(id);
 }
 
 /**
@@ -1218,7 +1216,7 @@ function buildLaneFields(
 		return failure("refused", "lane-ssh requires a valid launch capability");
 	}
 	if (!DECIMAL_PANE_ID.test(request.generation)) return failure("refused", "lane-ssh requires a decimal generation");
-	if (!LANE_REQUEST_ID_RE.test(request.requestId)) return failure("refused", "lane-ssh requires a valid request id");
+	if (!LANE_ID_RE.test(request.requestId)) return failure("refused", "lane-ssh requires a valid request id");
 	if (!VALID_LANE_POLICIES.has(request.policy)) return failure("refused", "lane-ssh requires a valid local policy");
 
 	const prefix = [
@@ -1244,7 +1242,7 @@ function buildLaneFields(
 			return { ok: true, fields: [...prefix, "", request.destination, request.cwd, request.ticket] };
 		}
 		case "split": {
-			if (request.handle.length > 0 && !LANE_OPAQUE_HANDLE_RE.test(request.handle)) {
+			if (request.handle.length > 0 && !LANE_ID_RE.test(request.handle)) {
 				return failure("refused", "lane-ssh split requires an empty or opaque target handle");
 			}
 			if (request.direction !== "right" && request.direction !== "down") {
@@ -1259,13 +1257,13 @@ function buildLaneFields(
 			return { ok: true, fields: [...prefix, request.handle, request.direction, request.cwd, request.ticket] };
 		}
 		case "close": {
-			if (!LANE_OPAQUE_HANDLE_RE.test(request.handle)) {
+			if (!LANE_ID_RE.test(request.handle)) {
 				return failure("refused", "lane-ssh close requires a non-empty opaque handle");
 			}
 			return { ok: true, fields: [...prefix, request.handle] };
 		}
 		case "send": {
-			if (!LANE_OPAQUE_HANDLE_RE.test(request.handle)) {
+			if (!LANE_ID_RE.test(request.handle)) {
 				return failure("refused", "lane-ssh send requires a non-empty opaque handle");
 			}
 			if (request.text.length === 0 || request.text.includes("\0")) {
@@ -1359,7 +1357,7 @@ export async function requestPantermLane(
 						return;
 					}
 					if (outcome === "opened") {
-						if (!LANE_OPAQUE_HANDLE_RE.test(value)) {
+						if (!LANE_ID_RE.test(value)) {
 							settle(failure("failed", "lane-result opened returned an invalid handle"));
 							return;
 						}
