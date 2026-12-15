@@ -36,7 +36,7 @@ import {
 } from "../../domains/mcp/index.js";
 import type { WorkerMcpAttestation } from "../../domains/safety/worker-permit.js";
 import { readMaxBytes } from "../read.js";
-import { invocationToolResultMaxBytes } from "../result-shaping.js";
+import { invocationToolResultMaxBytes, markSourceTruncatedResult } from "../result-shaping.js";
 import type { ToolResult, ToolSpec } from "../tool-spec.js";
 import {
 	boundedImageResult,
@@ -394,11 +394,11 @@ export function resourceCapabilitySpecs(host: McpResourceHost, state: ServerStat
 					options: invokeOptions,
 					followUpHint: MCP_RESOURCE_FOLLOW_UP_HINT,
 				});
-				return {
+				return markSourceTruncatedResult({
 					kind: "ok",
 					output: fitted.text,
 					details: fitted.resultSize !== undefined ? { ...details, resultSize: fitted.resultSize } : details,
-				};
+				});
 			}
 			return { kind: "ok", output, details };
 		},

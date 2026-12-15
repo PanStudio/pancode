@@ -642,31 +642,117 @@ export function mixedMediaObservationCeiling(result: ToolResult): MixedMediaObse
 
 interface ChainObservationStep {
 	readonly result: ToolResult;
-	readonly textBytes: number;
+	/** Exact UTF-8 byte span `[startByte, endByte)` of `row.output` inside `renderedOutput` (#66). */
+	readonly startByte: number;
+	readonly endByte: number;
+	/** True when the chain's per-step allowance already truncated this row (#66). */
+	readonly truncated: boolean;
 	readonly images: ReadonlyArray<ImageContent>;
 }
 
-const chainObservationSteps = new WeakMap<object, ReadonlyArray<ChainObservationStep>>();
+interface ChainObservationRecord {
+	readonly renderedOutput: string;
+	readonly steps: ReadonlyArray<ChainObservationStep>;
+}
+
+const chainObservationSteps = new WeakMap<object, ChainObservationRecord>();
 
 /**
- * Bind a gateway chain's settled step observations to its `details.chainResults` array so outer
- * registry settlement reconciles each step once against delivered text and surviving images (#66).
+ * Bind a gateway chain's rendered text and exact row byte spans to its `details.chainResults`
+ * array so outer registry settlement attributes only retained row bytes and surviving images (#66).
  */
 export function registerChainObservationSteps(
 	chainResult: ToolResult,
+	renderedOutput: string,
 	steps: ReadonlyArray<ChainObservationStep>,
 ): ToolResult {
 	const chainResults = chainResult.details?.chainResults;
 	if (Array.isArray(chainResults) && steps.length > 0) {
-		chainObservationSteps.set(chainResults, steps);
+		chainObservationSteps.set(chainResults, { renderedOutput, steps });
 	}
 	return chainResult;
+}
+
+/**
+ * Shrink a deferred mixed-media observation's committed pool hold to its shaped payload size while
+ * keeping final settlement deferred until outer gateway reconciliation (#66). Prevents small mixed
+ * chain steps from holding their full reservation cap and starving later steps in the same chain.
+ */
+export function shrinkPendingObservationHold(result: ToolResult): void {
+	const rawObservation = result.details?.observation;
+	if (rawObservation === null || typeof rawObservation !== "object") return;
+	const pending = pendingCharges.get(rawObservation);
+	if (pending === undefined || !pending.deferred) return;
+	const { reservation } = pending;
+	if (!reservation.committed || reservation.settled || reservation.key === null) return;
+	const state = turnBudgets.get(reservation.key);
+	if (state === undefined) return;
+	const mixed = mixedMediaCeilings.get(rawObservation);
+	const images = result.kind === "ok" ? (result.images ?? []) : [];
+	const shapedBytes =
+		mixed?.withheld === true
+			? 0
+			: byteLength(toolResultContextText(result)) + images.reduce((bytes, image) => bytes + byteLength(image.data), 0);
+	const targetHold = Math.min(reservation.callCapBytes, shapedBytes);
+	const delta = reservation.callCapBytes - targetHold;
+	if (delta <= 0) return;
+	reservation.callCapBytes = targetHold;
+	state.reservedBytes = Math.max(0, state.reservedBytes - delta);
+	state.lastSeenAt = Date.now();
+}
+
+const OUTER_TRUNCATION_MARKER = "\n[tool result truncated]";
+
+/**
+ * Compute how many leading UTF-8 bytes of `renderedOutput` survived inside `finalText`, excluding
+ * prepended wrapper lines (approval notes, warnings, image omission or catalog lines) and appended
+ * notices or outer truncation receipts (#66).
+ */
+function renderedChainRetainedBytes(finalText: string, renderedOutput: string, outerTruncated: boolean): number {
+	if (renderedOutput.length === 0 || finalText.length === 0) return 0;
+	const firstNl = renderedOutput.indexOf("\n");
+	const headLine = firstNl < 0 ? renderedOutput : renderedOutput.slice(0, firstNl);
+	let startChar = -1;
+	if (finalText.startsWith(headLine)) {
+		startChar = 0;
+	} else {
+		const idx = finalText.indexOf(`\n${headLine}`);
+		if (idx >= 0) startChar = idx + 1;
+	}
+	if (startChar < 0) return 0;
+	const tail = finalText.slice(startChar);
+	const limit = Math.min(tail.length, renderedOutput.length);
+	let lcp = 0;
+	while (lcp < limit && tail.charCodeAt(lcp) === renderedOutput.charCodeAt(lcp)) lcp += 1;
+	if (outerTruncated && lcp < renderedOutput.length && lcp < tail.length) {
+		const lastMarker = tail.lastIndexOf(OUTER_TRUNCATION_MARKER);
+		if (lastMarker >= 0 && lastMarker < lcp && tail.indexOf("\n", lastMarker + OUTER_TRUNCATION_MARKER.length + 2) < 0) {
+			lcp = lastMarker;
+		} else {
+			// Guard against a hard-cut prefix of the outer truncation marker overlapping renderedOutput (#66).
+			const maxPrefix = Math.min(OUTER_TRUNCATION_MARKER.length - 1, tail.length);
+			for (let len = maxPrefix; len >= 1; len -= 1) {
+				const start = tail.length - len;
+				if (start >= lcp) continue;
+				if (tail.endsWith(OUTER_TRUNCATION_MARKER.slice(0, len))) {
+					lcp = start;
+					break;
+				}
+			}
+		}
+	}
+	if (lcp > 0) {
+		const code = renderedOutput.charCodeAt(lcp - 1);
+		if (code >= 0xd800 && code <= 0xdbff) lcp -= 1;
+	}
+	return byteLength(renderedOutput.slice(0, lcp));
 }
 
 function settleSingleObservationCharge(
 	result: ToolResult,
 	deliveredBytes?: number,
 	retainedImagesOverride?: number,
+	forcedTruncated?: boolean,
 ): void {
 	const rawObservation = result.details?.observation;
 	if (rawObservation === null || typeof rawObservation !== "object") return;
@@ -688,6 +774,7 @@ function settleSingleObservationCharge(
 			? (result.details.resultDisposition as Record<string, unknown>)
 			: null;
 	const shapedTruncated =
+		forcedTruncated === true ||
 		resultSize?.truncated === true ||
 		resultDisposition?.contextTruncated === true ||
 		survivingImageCount < pending.initialImages ||
@@ -754,10 +841,10 @@ function settleSingleObservationCharge(
 export function settleObservationCharge(result: ToolResult, deliveredBytes?: number): void {
 	const chainResults = result.details?.chainResults;
 	if (Array.isArray(chainResults)) {
-		const steps = chainObservationSteps.get(chainResults);
-		if (steps !== undefined) {
+		const record = chainObservationSteps.get(chainResults);
+		if (record !== undefined) {
 			if (deliveredBytes === 0) {
-				for (const step of steps) settleSingleObservationCharge(step.result, 0, 0);
+				for (const step of record.steps) settleSingleObservationCharge(step.result, 0, 0, true);
 				return;
 			}
 			const survivingImages = new Set<ImageContent>(result.kind === "ok" ? (result.images ?? []) : []);
@@ -766,12 +853,15 @@ export function settleObservationCharge(result: ToolResult, deliveredBytes?: num
 					? (result.details.resultSize as Record<string, unknown>)
 					: null;
 			const outerTextTruncated = resultSize?.truncated === true;
-			let remainingOuterText = outerTextTruncated ? byteLength(toolResultContextText(result)) : Number.POSITIVE_INFINITY;
-			for (const step of steps) {
-				const stepTextBytes = outerTextTruncated
-					? Math.min(step.textBytes, Math.max(0, remainingOuterText))
-					: step.textBytes;
-				if (outerTextTruncated) remainingOuterText -= stepTextBytes;
+			const retainedEndByte = renderedChainRetainedBytes(
+				toolResultContextText(result),
+				record.renderedOutput,
+				outerTextTruncated,
+			);
+			for (const step of record.steps) {
+				// Intersect each row's trusted byte span with the retained body range, excluding wrapper framing (#66).
+				const stepTextBytes = Math.max(0, Math.min(step.endByte, retainedEndByte) - step.startByte);
+				const stepTruncated = step.truncated || retainedEndByte < step.endByte;
 				let retainedImageBytes = 0;
 				let retainedImageCount = 0;
 				for (const image of step.images) {
@@ -779,7 +869,7 @@ export function settleObservationCharge(result: ToolResult, deliveredBytes?: num
 					retainedImageBytes += byteLength(image.data);
 					retainedImageCount += 1;
 				}
-				settleSingleObservationCharge(step.result, stepTextBytes + retainedImageBytes, retainedImageCount);
+				settleSingleObservationCharge(step.result, stepTextBytes + retainedImageBytes, retainedImageCount, stepTruncated);
 			}
 			return;
 		}

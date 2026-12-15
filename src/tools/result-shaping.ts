@@ -60,6 +60,22 @@ export interface ResolvedResultSizing {
 	readonly delegated?: true;
 	/** Model-facing approval fact line to fit inside the byte bound for scoped results (#66). */
 	readonly approvalNote?: string;
+	/** True when upstream MCP rendering already truncated source bytes, so pointers stay retained-only (#66). */
+	readonly sourceTruncated?: true;
+}
+
+/** Trusted in-process marker for MCP results whose upstream 1 MiB source rendering was truncated (#66). */
+const sourceTruncatedResults = new WeakSet<ToolResult>();
+
+/** Mark an MCP result whose upstream rendering was truncated so later refits keep retained-only pointers (#66). */
+export function markSourceTruncatedResult<T extends ToolResult>(result: T): T {
+	sourceTruncatedResults.add(result);
+	return result;
+}
+
+/** True when a tool result was marked in-process as upstream source-truncated (#66). */
+export function isSourceTruncatedResult(result: ToolResult): boolean {
+	return sourceTruncatedResults.has(result);
 }
 
 /**
@@ -133,6 +149,7 @@ export function resolveResultSizing(
 		collectedShell?: CollectedShellRecord;
 		nested?: ResolvedResultSizing;
 		mixedMediaMaxBytes?: number;
+		sourceTruncated?: true;
 	},
 ): ResolvedResultSizing {
 	const mixedCap = extras?.mixedMediaMaxBytes;
@@ -167,6 +184,7 @@ export function resolveResultSizing(
 			maxBytes,
 			strictFit: true,
 			...(imageMaxBytes === undefined ? {} : { imageMaxBytes }),
+			...(extras.sourceTruncated === true ? { sourceTruncated: true as const } : {}),
 			delegated: true,
 		};
 	}
@@ -193,6 +211,7 @@ export function resolveResultSizing(
 		maxBytes,
 		strictFit: scoped,
 		...(imageMaxBytes === undefined ? {} : { imageMaxBytes }),
+		...(extras?.sourceTruncated === true ? { sourceTruncated: true as const } : {}),
 		followUpHint: followUpHint(spec),
 		offloadMaxBytes: offloadMaxBytesFor(spec),
 	};
@@ -412,10 +431,16 @@ export function writeToolOffload(
  * costs a few tokens on truncated results and removes that reading.
  */
 const OFFLOAD_POINTER_NOTE = "overflow copy, read-only; not the workspace";
+const RETAINED_OFFLOAD_POINTER_NOTE = "retained rendering only, read-only; not the workspace";
 
 /** `full: <path> (<note>)`, the exact form every truncation notice carries. */
 export function offloadPointer(offloadPath: string): string {
 	return `full: ${offloadPath} (${OFFLOAD_POINTER_NOTE})`;
+}
+
+/** `retained: <path> (<note>)`, used when upstream source bytes were already truncated so no full copy exists (#66). */
+export function retainedOffloadPointer(offloadPath: string): string {
+	return `retained: ${offloadPath} (${RETAINED_OFFLOAD_POINTER_NOTE})`;
 }
 
 /**
@@ -432,15 +457,19 @@ export function isSessionOffloadPath(filePath: string, sessionId: string | undef
 	return rel.length > 0 && !relativePathEscapes(rel);
 }
 
-function bracketedHintText(hint: string, offload: ToolOffloadOutcome): string {
+function bracketedHintText(hint: string, offload: ToolOffloadOutcome, sourceTruncated = false): string {
 	if (offload.ok) {
-		return `${hint} ${offloadPointer(offload.path)}; read it with offset and limit to inspect the rest.`;
+		return sourceTruncated
+			? `${hint} ${retainedOffloadPointer(offload.path)}; read it with offset and limit to inspect the retained rendering.`
+			: `${hint} ${offloadPointer(offload.path)}; read it with offset and limit to inspect the rest.`;
 	}
-	return `${hint} Could not save full output: ${offload.error}.`;
+	return sourceTruncated
+		? `${hint} Could not save retained output: ${offload.error}.`
+		: `${hint} Could not save full output: ${offload.error}.`;
 }
 
 function bracketedHint(spec: ToolSpec, offload: ToolOffloadOutcome, sizing?: ResolvedResultSizing): string {
-	return bracketedHintText(followUpHint(spec, sizing), offload);
+	return bracketedHintText(followUpHint(spec, sizing), offload, sizing?.sourceTruncated === true);
 }
 
 function reuseOrWriteOffload(
@@ -455,21 +484,23 @@ function reuseOrWriteOffload(
 }
 
 /** Build a parseable JSON overflow stub that fits strictly inside `maxBytes` without cutting mid-document (#66). */
-function fitScopedJsonStub(maxBytes: number, offload: ToolOffloadOutcome, next: string): string {
+function fitScopedJsonStub(
+	maxBytes: number,
+	offload: ToolOffloadOutcome,
+	next: string,
+	sourceTruncated = false,
+): string {
 	if (maxBytes <= 0) return "";
+	const offloadNote = sourceTruncated ? RETAINED_OFFLOAD_POINTER_NOTE : OFFLOAD_POINTER_NOTE;
 	const candidates = [
 		JSON.stringify({
 			error: `result exceeded ${maxBytes} bytes`,
-			...(offload.ok
-				? { offloadPath: offload.path, offloadPathNote: OFFLOAD_POINTER_NOTE }
-				: { offloadError: offload.error }),
+			...(offload.ok ? { offloadPath: offload.path, offloadPathNote: offloadNote } : { offloadError: offload.error }),
 			next,
 		}),
 		JSON.stringify({
 			error: `result exceeded ${maxBytes} bytes`,
-			...(offload.ok
-				? { offloadPath: offload.path, offloadPathNote: OFFLOAD_POINTER_NOTE }
-				: { offloadError: offload.error }),
+			...(offload.ok ? { offloadPath: offload.path, offloadPathNote: offloadNote } : { offloadError: offload.error }),
 		}),
 		JSON.stringify({
 			error: `result exceeded ${maxBytes} bytes`,
@@ -515,8 +546,11 @@ function fitScopedTextWithNotice(input: {
 	approvalPrefix?: string;
 	leadingPrefix?: string;
 	omitOffloadInSuffix?: boolean;
+	/** Keep retained-only receipts when upstream MCP rendering already truncated source bytes (#66). */
+	sourceTruncated?: boolean;
 }): string {
 	const { maxBytes, overflow, hint, offload } = input;
+	const sourceTruncated = input.sourceTruncated === true;
 	if (maxBytes <= 0) return "";
 	const warning = INSTRUCTION_SHAPED_NOTE;
 	const hasWarning = input.text.includes(warning) || (input.leadingPrefix?.includes(warning) ?? false);
@@ -537,16 +571,22 @@ function fitScopedTextWithNotice(input: {
 	const fullCandidate = `${prefix}${strippedText}`;
 	if (byteLength(fullCandidate) <= maxBytes) return fullCandidate;
 
+	const pointer = (offloadPath: string): string =>
+		sourceTruncated ? retainedOffloadPointer(offloadPath) : offloadPointer(offloadPath);
+	const shortPointer = (offloadPath: string): string =>
+		sourceTruncated ? `retained: ${offloadPath}` : `full: ${offloadPath}`;
 	const receiptBody = input.omitOffloadInSuffix
 		? `truncated to fit ${maxBytes} bytes`
 		: offload.ok
-			? offloadPointer(offload.path)
-			: `Could not save full output: ${offload.error}.`;
+			? pointer(offload.path)
+			: sourceTruncated
+				? `Could not save retained output: ${offload.error}.`
+				: `Could not save full output: ${offload.error}.`;
 	const suffixes = [
-		`${RESULT_TRUNCATION_MARKER}\n\n[${input.omitOffloadInSuffix ? `${hint} Output truncated to fit ${maxBytes} bytes.` : bracketedHintText(hint, offload)}]`,
+		`${RESULT_TRUNCATION_MARKER}\n\n[${input.omitOffloadInSuffix ? `${hint} Output truncated to fit ${maxBytes} bytes.` : bracketedHintText(hint, offload, sourceTruncated)}]`,
 		`${RESULT_TRUNCATION_MARKER}\n\n[${receiptBody}]`,
 		`\n[truncated; ${receiptBody}]`,
-		offload.ok && !input.omitOffloadInSuffix ? `\n[truncated; full: ${offload.path}]` : "\n[truncated]",
+		offload.ok && !input.omitOffloadInSuffix ? `\n[truncated; ${shortPointer(offload.path)}]` : "\n[truncated]",
 	];
 	const prefixBytes = byteLength(prefix);
 	for (const suffix of suffixes) {
@@ -564,9 +604,11 @@ function fitScopedTextWithNotice(input: {
 		}
 	}
 	const compactReceipt = offload.ok
-		? `[truncated; ${offloadPointer(offload.path)}]`
-		: `[truncated; full output unavailable]`;
-	const minReceipt = offload.ok ? `[truncated; full: ${offload.path}]` : "[truncated]";
+		? `[truncated; ${pointer(offload.path)}]`
+		: sourceTruncated
+			? "[truncated; retained output unavailable]"
+			: "[truncated; full output unavailable]";
+	const minReceipt = offload.ok ? `[truncated; ${shortPointer(offload.path)}]` : "[truncated]";
 	const compactCandidates: string[] = [];
 	if (approvalPrefix.length > 0) {
 		if (hasWarning) compactCandidates.push(`${approvalPrefix}${warning}\n${compactReceipt}`);
@@ -609,18 +651,22 @@ function shapeJsonOverflow(
 		: writeToolOffloadWithError(text, context, offloadMaxBytes);
 	const next =
 		typeof observation?.next === "string" && observation.next.length > 0 ? observation.next : followUpHint(spec, sizing);
+	const sourceTruncated = sizing?.sourceTruncated === true;
 	const notePrefix = sizing?.strictFit && sizing.approvalNote !== undefined ? `${sizing.approvalNote}\n` : "";
 	const noteBytes = byteLength(notePrefix);
 	const stub = sizing?.strictFit
 		? noteBytes > 0 && noteBytes < maxBytes
-			? `${notePrefix}${fitScopedJsonStub(maxBytes - noteBytes, offload, next)}`
+			? `${notePrefix}${fitScopedJsonStub(maxBytes - noteBytes, offload, next, sourceTruncated)}`
 			: noteBytes > 0 && noteBytes === maxBytes
 				? notePrefix
-				: fitScopedJsonStub(maxBytes, offload, next)
+				: fitScopedJsonStub(maxBytes, offload, next, sourceTruncated)
 		: JSON.stringify({
 				error: `result exceeded ${maxBytes} bytes`,
 				...(offload.ok
-					? { offloadPath: offload.path, offloadPathNote: OFFLOAD_POINTER_NOTE }
+					? {
+							offloadPath: offload.path,
+							offloadPathNote: sourceTruncated ? RETAINED_OFFLOAD_POINTER_NOTE : OFFLOAD_POINTER_NOTE,
+						}
 					: { offloadError: offload.error }),
 				next,
 			});
@@ -631,6 +677,7 @@ function shapeJsonOverflow(
 		truncated: true,
 		policy: spec.metadata?.resultSizePolicy?.kind ?? "truncate",
 		followUpHint: followUpHint(spec, sizing),
+		...(sourceTruncated ? { sourceTruncated: true } : {}),
 		...(offload.ok ? { offloadPath: offload.path } : { offloadError: offload.error }),
 	};
 	if (result.kind === "ok") {
@@ -649,6 +696,7 @@ function shapeTailOverflow(
 	offloadMaxBytes: number,
 	sizing?: ResolvedResultSizing,
 ): ToolResult {
+	const sourceTruncated = sizing?.sourceTruncated === true;
 	const offload = sizing?.strictFit
 		? reuseOrWriteOffload(text, result.details, context, offloadMaxBytes)
 		: writeToolOffloadWithError(text, context, offloadMaxBytes);
@@ -658,8 +706,12 @@ function shapeTailOverflow(
 			? `last ${formatSize(truncation.outputBytes)} of line ${startLine} (line is large)`
 			: `lines ${startLine}-${truncation.totalLines} of ${truncation.totalLines}`;
 		const location = offload.ok
-			? ` Full output saved to ${offload.path}; ${OFFLOAD_POINTER_NOTE}; read it with offset/limit.`
-			: ` Could not save full output: ${offload.error}.`;
+			? sourceTruncated
+				? ` Retained output saved to ${offload.path}; ${RETAINED_OFFLOAD_POINTER_NOTE}; read it with offset/limit.`
+				: ` Full output saved to ${offload.path}; ${OFFLOAD_POINTER_NOTE}; read it with offset/limit.`
+			: sourceTruncated
+				? ` Could not save retained output: ${offload.error}.`
+				: ` Could not save full output: ${offload.error}.`;
 		return `[Output tail-truncated: showing ${scope} (${formatSize(maxBytes)} display limit).${location}]`;
 	};
 	let displayed: string;
@@ -698,6 +750,7 @@ function shapeTailOverflow(
 							hint: followUpHint(spec, sizing),
 							offload,
 							...(notePrefix.length > 0 ? { approvalPrefix: notePrefix } : {}),
+							...(sourceTruncated ? { sourceTruncated: true } : {}),
 						});
 			shownBytes = byteLength(displayed);
 		} else {
@@ -708,6 +761,7 @@ function shapeTailOverflow(
 				hint: followUpHint(spec, sizing),
 				offload,
 				...(notePrefix.length > 0 ? { approvalPrefix: notePrefix } : {}),
+				...(sourceTruncated ? { sourceTruncated: true } : {}),
 			});
 			shownBytes = byteLength(displayed);
 		}
@@ -727,6 +781,7 @@ function shapeTailOverflow(
 		truncated: true,
 		policy: "tail",
 		followUpHint: followUpHint(spec, sizing),
+		...(sourceTruncated ? { sourceTruncated: true } : {}),
 		...(offload.ok ? { offloadPath: offload.path } : { offloadError: offload.error }),
 	};
 	if (result.kind === "ok") return { ...result, output: displayed, details: mergeDetails(result.details, resultSize) };
@@ -784,6 +839,7 @@ function shapeByteCappedToolResult(
 	// Scoped strict path (#66): reuse existing offloads without skipping final size checks,
 	// fit notices and any approval fact line inside `maxBytes`, and check `modelContext`
 	// independently of operator display.
+	const sourceTruncated = sizing?.sourceTruncated === true;
 	const notePrefix = sizing?.approvalNote === undefined ? "" : `${sizing.approvalNote}\n`;
 	const textCandidate = notePrefix.length > 0 ? `${notePrefix}${text}` : text;
 	const modelCandidate =
@@ -797,7 +853,11 @@ function shapeByteCappedToolResult(
 		const existingSize = detailsRecord(result.details, "resultSize");
 		const nextDetails =
 			existingSize !== null
-				? mergeDetails(result.details, { ...existingSize, shownBytes: byteLength(textCandidate) })
+				? mergeDetails(result.details, {
+						...existingSize,
+						shownBytes: byteLength(textCandidate),
+						...(sourceTruncated ? { sourceTruncated: true } : {}),
+					})
 				: result.details;
 		if (result.kind === "ok") {
 			return {
@@ -837,6 +897,7 @@ function shapeByteCappedToolResult(
 				hint,
 				offload,
 				...(notePrefix.length > 0 ? { approvalPrefix: notePrefix } : {}),
+				...(sourceTruncated ? { sourceTruncated: true } : {}),
 			});
 	const fittedModel =
 		modelCandidate === undefined
@@ -850,6 +911,7 @@ function shapeByteCappedToolResult(
 						hint,
 						offload,
 						...(notePrefix.length > 0 ? { approvalPrefix: notePrefix } : {}),
+						...(sourceTruncated ? { sourceTruncated: true } : {}),
 					});
 	const currentSize = detailsRecord(result.details, "resultSize");
 	const resultSize = {
@@ -859,6 +921,7 @@ function shapeByteCappedToolResult(
 		truncated: true,
 		policy: spec.metadata?.resultSizePolicy?.kind ?? "truncate",
 		followUpHint: hint,
+		...(sourceTruncated ? { sourceTruncated: true } : {}),
 		...(offload.ok ? { offloadPath: offload.path } : { offloadError: offload.error }),
 	};
 	if (result.kind === "ok") {

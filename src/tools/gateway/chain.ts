@@ -79,6 +79,8 @@ function chainStepHeader(row: Pick<ChainStepRow, "id" | "capability" | "kind" | 
  * The aggregate text: a status line, the boundary that stopped scheduling,
  * then every settled step in plan order. File contents and command output
  * stay byte-exact so the model can read them and quote them into an edit.
+ * Also returns each row's exact UTF-8 byte span `[startByte, endByte)` inside
+ * the rendered output so chain observation settlement excludes wrapper framing (#66).
  */
 function renderChainOutput(input: {
 	status: ChainStatus;
@@ -86,13 +88,25 @@ function renderChainOutput(input: {
 	rows: ReadonlyArray<ChainStepRow>;
 	pending: ReadonlyArray<string>;
 	boundary?: string;
-}): string {
+}): { output: string; spans: ReadonlyMap<string, { startByte: number; endByte: number }> } {
 	const noun = input.total === 1 ? "step" : "steps";
 	const pending = input.pending.length > 0 ? ` Pending: ${input.pending.join(", ")}.` : "";
 	const head = [`Chain ${input.status}: ${input.rows.length} of ${input.total} ${noun} settled.${pending}`];
 	if (input.boundary !== undefined) head.push(`Boundary: ${input.boundary}`);
-	const sections = input.rows.map((row) => `${chainStepHeader(row)}\n${row.output}`);
-	return [head.join("\n"), ...sections].join("\n\n");
+	const headerBlock = head.join("\n");
+	const parts: string[] = [headerBlock];
+	let offsetBytes = byteLength(headerBlock);
+	const spans = new Map<string, { startByte: number; endByte: number }>();
+	for (const row of input.rows) {
+		const sectionHeader = `${chainStepHeader(row)}\n`;
+		// `join("\n\n")` inserts two newline bytes before each step section.
+		offsetBytes += 2 + byteLength(sectionHeader);
+		const startByte = offsetBytes;
+		offsetBytes += byteLength(row.output);
+		spans.set(row.id, { startByte, endByte: offsetBytes });
+		parts.push(`${sectionHeader}${row.output}`);
+	}
+	return { output: parts.join("\n\n"), spans };
 }
 
 function references(value: unknown, depth = 0): string[] {
@@ -367,13 +381,14 @@ export async function runGatewayChain(
 		});
 		const pending = steps.filter((step) => !results.has(step.id)).map((step) => step.id);
 		const failed = rows.some((row) => row.kind === "error");
-		const output = renderChainOutput({
+		const rendered = renderChainOutput({
 			status: failed ? "failed" : terminal ? "complete" : boundary ? "paused" : "complete",
 			total: steps.length,
 			rows,
 			pending,
 			...(boundary ? { boundary } : {}),
 		});
+		const { output, spans } = rendered;
 		// Each step's notes were appended and recorded by its own nested registry
 		// call; the chain hands on those its projected section still carries, and
 		// the registry keeps them only because it delegated this chain itself.
@@ -430,21 +445,22 @@ export async function runGatewayChain(
 				];
 			}),
 		};
+		// Preserve original completion-order image enumeration so greedy image acceptance keeps its order (#66).
 		const chainImages = failed
 			? []
-			: steps.flatMap((step) => {
-					const result = results.get(step.id);
-					return result?.kind === "ok" ? (result.images ?? []) : [];
-				});
-		// Reconcile every step's observation once in the outer registry against its projected text and
-		// actually surviving images (zero images when the chain failed or outer shaping omits them) (#66).
+			: [...results.values()].flatMap((result) => (result.kind === "ok" ? (result.images ?? []) : []));
+		// Reconcile every step's observation once in the outer registry against its exact retained row byte span,
+		// row truncation fact and surviving images matched by identity (#66).
 		const observationSteps = rows.flatMap((row) => {
 			const result = results.get(row.id);
-			if (result === undefined) return [];
+			const span = spans.get(row.id);
+			if (result === undefined || span === undefined) return [];
 			return [
 				{
 					result,
-					textBytes: byteLength(row.output),
+					startByte: span.startByte,
+					endByte: span.endByte,
+					truncated: row.truncated,
 					images: !failed && result.kind === "ok" ? (result.images ?? []) : [],
 				},
 			];
@@ -458,7 +474,7 @@ export async function runGatewayChain(
 					images: chainImages,
 					...(terminal ? { terminate: true } : {}),
 				};
-		return registerChainObservationSteps(chainResult, observationSteps);
+		return registerChainObservationSteps(chainResult, output, observationSteps);
 	} catch (error) {
 		// Release any deferred step observation holds if aggregation threw unexpectedly (#66).
 		for (const result of results.values()) settleObservationCharge(result, 0);

@@ -23,9 +23,14 @@ import { DEFAULT_AUTONOMY_LEVEL } from "../../lib/autonomy/autonomy.js";
 import { type ApprovalNoteInput, approvalGiver, approvalNote, withApprovalNote } from "../approval-note.js";
 import { collectedShellRecord } from "../background-work.js";
 import { type Edit, projectEditedFileContent } from "../edit-diff.js";
-import { mixedMediaObservationCeiling, settleObservationCharge } from "../observation.js";
+import { mixedMediaObservationCeiling, settleObservationCharge, shrinkPendingObservationHold } from "../observation.js";
 import type { ToolResultDigest } from "../result-disposition.js";
-import { resolveResultSizing, shapeToolResult, toolResultDigestFor } from "../result-shaping.js";
+import {
+	isSourceTruncatedResult,
+	resolveResultSizing,
+	shapeToolResult,
+	toolResultDigestFor,
+} from "../result-shaping.js";
 import type { ToolResult, ToolSpec } from "../tool-spec.js";
 import {
 	admittedPathLanding,
@@ -476,6 +481,7 @@ export function createRegistryRun(reg: RegistryScope) {
 				// Read trusted in-process records before flow labeling or hook effects clone `result` (#66).
 				const collectedShell = collectedShellRecord(result);
 				const mixedMedia = mixedMediaObservationCeiling(result);
+				const sourceTruncated = isSourceTruncatedResult(result);
 				if (nestedBlocked !== null) execution = recordedExecution(nestedBlocked);
 				else if (nested !== undefined) {
 					decision = nested.decision;
@@ -507,6 +513,7 @@ export function createRegistryRun(reg: RegistryScope) {
 					...(collectedShell !== undefined ? { collectedShell } : {}),
 					...(nested?.sizing !== undefined ? { nested: nested.sizing } : {}),
 					...(mixedMedia !== undefined ? { mixedMediaMaxBytes: mixedMedia.maxBytes } : {}),
+					...(sourceTruncated ? { sourceTruncated: true as const } : {}),
 				});
 				const after = afterEffects(labeled, toolResultDigestFor(spec, labeled, resultDisposition, options, sizing));
 				// Fit approval notes inside the byte bound for scoped results and record trusted sizing on the
@@ -530,8 +537,11 @@ export function createRegistryRun(reg: RegistryScope) {
 					!sizing.strictFit && approvalNoteInput !== undefined ? withApprovalNote(shaped, approvalNoteInput) : shaped;
 				const finalResult = sizing.strictFit ? recordResolvedResultSizing(noted, sizing) : noted;
 				// The turn pool pays for what the model receives once shaping has cut the result (C-17).
-				// A gateway child (single call or chain step) with a mixed-media MCP observation settles once in the outer registry (#66).
-				if (!(mixedMedia !== undefined && options?.gatewayInner === true)) {
+				// A gateway child (single call or chain step) with a mixed-media MCP observation shrinks its
+				// pending hold to its shaped payload now and settles once in the outer registry (#66).
+				if (mixedMedia !== undefined && options?.gatewayInner === true) {
+					shrinkPendingObservationHold(finalResult);
+				} else {
 					settleObservationCharge(finalResult);
 				}
 				return { kind: "ok", result: finalResult, decision, ...execution };
