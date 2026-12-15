@@ -21,6 +21,7 @@ import { isSafeId } from "../../core/safe-id.js";
 import { asRecord } from "../../core/type-guards.js";
 import { pancodeStateDir, pancodeStatePath } from "../../core/xdg.js";
 import { hasControlChars, isSafeRemoteTabRef } from "../herdr/remote-tab-host.js";
+import { rememberBoundedId } from "./bounded-id-set.js";
 import {
 	isValidRemoteLaneSendText,
 	REMOTE_LANE_MAX_FRAME_BYTES,
@@ -165,14 +166,6 @@ function secretsEqual(a: string, b: string): boolean {
 	const bufA = Buffer.from(a, "utf8");
 	const bufB = Buffer.from(b, "utf8");
 	return bufA.byteLength === bufB.byteLength && timingSafeEqual(bufA, bufB);
-}
-
-function rememberRetiredId(set: Set<string>, id: string): void {
-	set.add(id);
-	if (set.size > MAX_RETIRED_DELIVERY_IDS) {
-		const oldest = set.values().next().value;
-		if (oldest !== undefined) set.delete(oldest);
-	}
 }
 
 /** True when `ticket` carries a launcher-local rendezvous correlation token (`rtrv1:...`). */
@@ -455,7 +448,7 @@ export function createPendingChildRendezvous(options: {
 			if (retiredDeliveryIds.has(input.deliveryId) || pendingDeliveries.has(input.deliveryId)) {
 				return { ok: false, outcome: "denied", reason: "duplicate delivery id" };
 			}
-			rememberRetiredId(retiredDeliveryIds, input.deliveryId);
+			rememberBoundedId(retiredDeliveryIds, input.deliveryId, MAX_RETIRED_DELIVERY_IDS);
 			const totalTimeoutMs = Math.max(
 				1,
 				Math.min(MAX_DELIVER_TIMEOUT_MS, Math.floor(input.timeoutMs ?? DEFAULT_DELIVER_TIMEOUT_MS)),
@@ -651,7 +644,7 @@ export async function redeemChildRendezvous(options: {
 					) {
 						return;
 					}
-					rememberRetiredId(retiredDeliveryIds, deliveryId);
+					rememberBoundedId(retiredDeliveryIds, deliveryId, MAX_RETIRED_DELIVERY_IDS);
 					const controller = inFlightDeliveries.get(deliveryId);
 					if (controller !== undefined && !controller.signal.aborted) {
 						controller.abort(reason);
@@ -717,7 +710,7 @@ export async function redeemChildRendezvous(options: {
 						});
 						return;
 					}
-					rememberRetiredId(retiredDeliveryIds, deliveryId);
+					rememberBoundedId(retiredDeliveryIds, deliveryId, MAX_RETIRED_DELIVERY_IDS);
 					const deliveryAbort = new AbortController();
 					inFlightDeliveries.set(deliveryId, deliveryAbort);
 					const remainingMs = Math.max(1, Math.min(MAX_DELIVER_TIMEOUT_MS, Math.floor(deadlineMs)));

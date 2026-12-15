@@ -25,6 +25,7 @@ import {
 	verifyRemoteTabOwnerLeaseNow,
 	withRemoteTabTargetSendLock,
 } from "../lib/herdr/remote-tab-host.js";
+import { rememberBoundedId } from "../lib/panterm/bounded-id-set.js";
 import {
 	isValidRemoteLaneSendText,
 	parseRemoteLaneLocalMessage,
@@ -117,14 +118,6 @@ interface InFlightDelivery {
 	readonly abort: AbortController;
 	cancelledReason: string | null;
 	committed: boolean;
-}
-
-function rememberBoundedSet(set: Set<string>, id: string, limit: number): void {
-	set.add(id);
-	if (set.size > limit) {
-		const oldest = set.values().next().value;
-		if (oldest !== undefined) set.delete(oldest);
-	}
 }
 
 function rememberBoundedMap<V>(map: Map<string, V>, key: string, value: V, limit: number): void {
@@ -229,7 +222,7 @@ export function createRemoteLaneReceiver(deps: RemoteLaneReceiverDeps): RemoteLa
 	let disposed = false;
 
 	const recordCancelled = (deliveryId: string, reason: string): void => {
-		rememberBoundedSet(seenDeliveryIds, deliveryId, MAX_SEEN_DELIVERY_IDS);
+		rememberBoundedId(seenDeliveryIds, deliveryId, MAX_SEEN_DELIVERY_IDS);
 		rememberBoundedMap(cancelledDeliveryIds, deliveryId, reason, MAX_CANCELLED_DELIVERY_IDS);
 	};
 
@@ -457,7 +450,7 @@ export function createRemoteLaneReceiver(deps: RemoteLaneReceiverDeps): RemoteLa
 			sendAck({ accepted: false, reason: "duplicate delivery id" });
 			return;
 		}
-		rememberBoundedSet(seenDeliveryIds, msg.deliveryId, MAX_SEEN_DELIVERY_IDS);
+		rememberBoundedId(seenDeliveryIds, msg.deliveryId, MAX_SEEN_DELIVERY_IDS);
 		if (!isValidRemoteLaneSendText(msg.text)) {
 			sendAck({ accepted: false, reason: "send text must be non-empty plain text without controls within 200 chars" });
 			return;

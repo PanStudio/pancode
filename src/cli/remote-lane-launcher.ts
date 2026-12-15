@@ -27,6 +27,7 @@ import {
 	type RemoteTabHostIdentity,
 	type RemoteTabLifecycleState,
 } from "../lib/herdr/remote-tab-host.js";
+import { rememberBoundedId } from "../lib/panterm/bounded-id-set.js";
 import {
 	bindPantermSshWorkspace,
 	queryPantermRemoteAction,
@@ -315,14 +316,6 @@ function startSshLaneBridge(
 		{ readonly resolve: (result: ChildTargetDeliverResult) => void; readonly cleanup: () => void }
 	>();
 
-	const rememberRetiredDeliveryId = (id: string): void => {
-		retiredDeliveryIds.add(id);
-		if (retiredDeliveryIds.size > 1024) {
-			const oldest = retiredDeliveryIds.values().next().value;
-			if (oldest !== undefined) retiredDeliveryIds.delete(oldest);
-		}
-	};
-
 	const failBridgeDeliveries = (reason: string, sendCancel: boolean): void => {
 		const entries = [...pendingDeliveries.entries()];
 		pendingDeliveries.clear();
@@ -473,7 +466,7 @@ function startSshLaneBridge(
 			if (remainingMs <= 0) {
 				return Promise.resolve({ ok: false, outcome: "denied", reason: "target delivery deadline expired" });
 			}
-			rememberRetiredDeliveryId(frame.deliveryId);
+			rememberBoundedId(retiredDeliveryIds, frame.deliveryId, 1024);
 			const deadlineAt = performance.now() + remainingMs;
 			return new Promise<ChildTargetDeliverResult>((resolveDeliver) => {
 				let done = false;
