@@ -1,6 +1,12 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { type ApplicationInputTui, type TUI, TuiAltScreen } from "../engine/tui.js";
+import {
+	type ApplicationInputTui,
+	type TUI,
+	TuiAltScreen,
+	type TuiMouseEvent,
+	type TuiMouseEventResult,
+} from "../engine/tui.js";
 import {
 	MOTION_BASE_MS,
 	type MotionClock,
@@ -43,8 +49,13 @@ export interface DockFrame {
 	setRailRoom?(cells: number): void;
 	/** Body rows currently displayed on screen (may be smaller than target `bodyRows` during canvas opening animation). */
 	setDisplayedBodyRows?(rows: number): void;
+	/** Forward a translated pointer event inside the docked body to a mouse-aware child. */
+	handleDockMouse?(event: TuiMouseEvent): TuiMouseEventResult | undefined;
 	invalidate(): void;
 }
+
+/** Unified dock size tier from the TUI layout table (#56). */
+export type DockSizeTier = "full" | "half" | "small";
 
 export interface DockEntry {
 	frame: DockFrame;
@@ -62,6 +73,8 @@ export interface DockEntry {
 	 * other menu changes height.
 	 */
 	adaptive?: boolean;
+	/** Unified size tier (`full` / `half` / `small`) when declared by the opener. */
+	size?: DockSizeTier;
 	/** The most body rows this surface has needed in its current layout, which is the height it keeps. */
 	rowsUsed?: number;
 	/** The width, row budget and tier `rowsUsed` was measured in; a change starts the count again. */
@@ -87,6 +100,12 @@ export const DOCK_BODY_ROWS_MAX = 16;
 const DOCK_RESERVED_ROWS = 5;
 const DOCK_BODY_ROWS_MIN = 3;
 const DEFAULT_TERMINAL_ROWS = 24;
+/** Height breakpoint thresholds matching the unified TUI layout table (#56). */
+export const DOCK_H3_ROWS = 30;
+export const DOCK_H2_ROWS = 20;
+const DOCK_HALF_H2_MAX = 12;
+const DOCK_SMALL_H3_MAX = 10;
+const DOCK_SMALL_H2_MAX = 6;
 
 const registries = new WeakMap<object, DockEntry[]>();
 const footerHeights = new WeakMap<object, number>();
@@ -112,6 +131,7 @@ export function dockMount(
 	markerId?: string,
 	island = false,
 	canvas = false,
+	size?: DockSizeTier,
 ): DockEntry {
 	const entry: DockEntry = {
 		frame,
@@ -124,6 +144,7 @@ export function dockMount(
 		...(markerId ? { markerId } : {}),
 		...(island ? { island } : {}),
 		...(canvas ? { canvas } : {}),
+		...(size !== undefined ? { size } : {}),
 	};
 	entriesFor(tui).push(entry);
 	return entry;
@@ -192,6 +213,32 @@ export function decisionRows(tui: object): number {
 	return Math.max(DOCK_BODY_ROWS_MIN, dockCanvasRows(tui));
 }
 
+function resolveRowBudget(source: object | number): { rows: number; canvas: number } {
+	if (typeof source === "number") {
+		const rows = Number.isFinite(source) && source > 0 ? Math.floor(source) : DEFAULT_TERMINAL_ROWS;
+		return { rows, canvas: Math.max(1, rows - DOCK_RESERVED_ROWS - 2) };
+	}
+	return { rows: terminalRows(source), canvas: dockCanvasRows(source) };
+}
+
+/**
+ * Maximum body rows for a unified dock size tier (`full` / `half` / `small`) at
+ * the terminal's current height breakpoint (`H3 >= 30`, `H2 = 20-29`, `H1 < 20`).
+ */
+export function dockTierRows(source: object | number, size: DockSizeTier): number {
+	const { rows, canvas } = resolveRowBudget(source);
+	if (size === "full") return canvas;
+	if (rows < DOCK_H2_ROWS) return Math.max(DOCK_BODY_ROWS_MIN, canvas);
+	if (size === "half") {
+		return rows >= DOCK_H3_ROWS
+			? Math.min(canvas, Math.max(DOCK_BODY_ROWS_MAX, Math.floor(rows * 0.5)))
+			: Math.min(DOCK_HALF_H2_MAX, canvas);
+	}
+	return rows >= DOCK_H3_ROWS
+		? Math.min(DOCK_SMALL_H3_MAX, Math.floor(rows * 0.35), canvas)
+		: Math.min(DOCK_SMALL_H2_MAX, canvas);
+}
+
 /**
  * The most rows an adaptive surface may take: half the terminal when that is
  * more than the shared budget, never more than the terminal can hold, and never
@@ -201,20 +248,25 @@ export function decisionRows(tui: object): number {
  * lines at a time in a quarter-screen pane under an auto-pick timer.
  */
 export function dockGrowthRows(tui: object, fill = false): number {
+	const top = dockTop(tui);
+	const available = decisionRows(tui);
+	if (fill) return Math.max(dockBodyRows(tui), available);
+	const floor = growthFloors.get(tui);
+	const extra = floor && top?.markerId === floor.markerId ? Math.min(floor.rows, available) : 0;
+	if (top?.size !== undefined) {
+		return Math.max(dockTierRows(tui, top.size), extra);
+	}
 	const rows = terminalRows(tui);
 	const shared = dockBodyRows(tui);
-	const available = decisionRows(tui);
-	if (fill) return Math.max(shared, available);
 	const half = Math.min(Math.floor(rows / 2), available);
-	const floor = growthFloors.get(tui);
-	const extra = floor && dockTop(tui)?.markerId === floor.markerId ? Math.min(floor.rows, available) : 0;
 	return Math.max(shared, half, extra);
 }
 
 /** An adaptive body's height for `wanted` content rows. */
 export function dockAdaptiveRows(tui: object, wanted: number, fill = false): number {
 	const ceiling = dockGrowthRows(tui, fill);
-	return Math.max(Math.min(DOCK_COMPACT_ROWS, ceiling), Math.min(ceiling, Math.floor(wanted)));
+	const minFloor = dockTop(tui)?.size === "small" ? DOCK_BODY_ROWS_MIN : DOCK_COMPACT_ROWS;
+	return Math.max(Math.min(minFloor, ceiling), Math.min(ceiling, Math.floor(wanted)));
 }
 
 /** Height of the footer below the editor, for translating pointer reports over a modal dock. */

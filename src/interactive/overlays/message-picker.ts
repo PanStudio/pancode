@@ -276,6 +276,7 @@ export function openMessagePickerOverlay(tui: TUI, deps: OpenMessagePickerOverla
 	);
 	return showPancodeOverlayFrame(tui, box, {
 		markerId: "message-picker",
+		size: "small",
 		title: "Fork into a new session; workspace files stay unchanged",
 		footerHint: buildResponsiveHint(
 			rows.length > 0 ? [{ key: "Enter", verb: "fork after this reply", short: "fork" }] : [],

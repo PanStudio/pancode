@@ -1685,6 +1685,7 @@ export function openSettingsOverlay(tui: TUI, deps: OpenSettingsOverlayDeps): Se
 		// two-column compositor margin exposes arbitrary transcript and footer
 		// fragments beside the frame, where they read as modal content.
 		markerId: "settings",
+		size: "full",
 		title: "Settings",
 		// A submenu's keys and where Esc lands from it both ride this rail.
 		footerHint: (innerWidth) => center.railHint(innerWidth),

@@ -474,6 +474,7 @@ export function openRoutesOverlay(tui: TUI, deps: OpenRoutesOverlayDeps): Overla
 	const view = new RoutesOverlayView(deps, () => tui.requestRender());
 	return showPancodeOverlayFrame(tui, view, {
 		markerId: "routes",
+		size: "half",
 		title: "Routes",
 		footerHint: (innerWidth) => view.railHint(innerWidth),
 	});

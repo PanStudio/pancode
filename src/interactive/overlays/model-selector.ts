@@ -746,6 +746,7 @@ export function openModelOverlay(tui: TUI, deps: OpenModelOverlayDeps): OverlayH
 	else if (activeConnection && activeModel) view.setSelectedValue(`${activeConnection}/${activeModel}`);
 	const handle = showPancodeOverlayFrame(tui, view, {
 		markerId: "model",
+		size: "half",
 		title: deps.title ?? "Models",
 		footerHint: (innerWidth) => view.railHint(innerWidth),
 	});

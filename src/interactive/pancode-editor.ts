@@ -3,6 +3,7 @@
 import { performance } from "node:perf_hooks";
 import type { JobRecord } from "../core/job-types.js";
 import { tierPolicy, tierRevision } from "../core/presentation-tier.js";
+import { asciiOnly } from "../core/terminal-preferences.js";
 import {
 	type ApplicationInputTui,
 	Editor,
@@ -22,9 +23,11 @@ import {
 	dockAdaptiveRows,
 	dockBodyRows,
 	dockCanvasRows,
+	dockFooterRows,
 	dockGrowthRows,
 	dockSpringFor,
 	dockTop,
+	MIN_EDITOR_ROWS,
 } from "./dock.js";
 import { guardPastedEditorOperator, remapPastedBangOffsets, unguardPastedEditorOperator } from "./editor-bash.js";
 import type { SuggestionEngine } from "./editor-completion.js";
@@ -904,10 +907,49 @@ export class PancodeEditor extends Editor {
 		return this.dockLatest === "top" || (this.showLatest && this.topBorderCache?.latest) ? 0 : -1;
 	}
 
+	private dockCloseSpan: { readonly width: number; readonly start: number; readonly end: number } | null = null;
+	private dockCloseHandler: ((markerId?: string) => void) | null = null;
+
+	/** Wire the callback invoked when the operator clicks `[×]` on a non-blocking dock top rail (#56). */
+	setDockCloseHandler(handler: (markerId?: string) => void): void {
+		this.dockCloseHandler = handler;
+	}
+
+	/** Rendered height in terminal rows of the active dock surface, or 0 when no dock is mounted. */
+	dockRenderedHeight(): number {
+		if (dockTop(this.dockHost) === null) return 0;
+		return Math.max(MIN_EDITOR_ROWS, this.autocompleteRowMap?.length ?? 0);
+	}
+
 	/** The modal gate sees screen coordinates. The editor checks the local cell again after layout dispatch. */
 	dockLatestAt(x: number, y: number): boolean {
 		if (!this.dockLatest || !latestRail) return false;
 		return latestRail.latestAtScreen(this.dockHost, this.autocompleteRowMap?.length ?? 0, this.latestRow(), x, y);
+	}
+
+	/** True when screen coordinate `(x, y)` hits the `[×]` close target on a non-blocking dock top rail (#56). */
+	dockCloseAt(x: number, y: number): boolean {
+		const span = this.dockCloseSpan;
+		if (span === null) return false;
+		const docked = dockTop(this.dockHost);
+		if (
+			docked === null ||
+			docked.approval === true ||
+			docked.keepComposer === true ||
+			docked.island === true ||
+			docked.frame.dockAwaitingInput?.() === true
+		) {
+			return false;
+		}
+		const rows = this.dockHost.terminal?.rows ?? 0;
+		if (rows <= 0) return false;
+		const editorRows = this.autocompleteRowMap?.length ?? 0;
+		const top = rows - dockFooterRows(this.dockHost) - Math.max(MIN_EDITOR_ROWS, editorRows);
+		if (y !== top) return false;
+		const cols = this.dockHost.terminal?.columns ?? span.width;
+		const leftOffset = Math.max(0, cols - span.width);
+		const localX = x - leftOffset;
+		return localX >= span.start && localX < span.end;
 	}
 
 	/**
@@ -923,10 +965,15 @@ export class PancodeEditor extends Editor {
 		title: { plain: (room: number) => string; paint: (text: string) => string },
 		pending: RuleUnit | null,
 		hasTopRail: boolean,
+		closeable = false,
 	): string {
 		const separator = theme.fg("separator", ` ${GLYPH.sep} `);
 		const yolo = rail.yolo ? { text: "YOLO", paint: (text: string) => theme.fg("yoloLabel", text) } : null;
-		const required = yolo ? [yolo] : [];
+		const closeGlyph = asciiOnly() ? "[x]" : "[×]";
+		const closeUnit: RuleUnit | null = closeable
+			? { text: closeGlyph, paint: (text: string) => theme.fg("keyboardHint", text) }
+			: null;
+		const required = [yolo, closeUnit].filter((unit): unit is RuleUnit => unit !== null);
 		const choices = pending ? [[pending, ...required], required] : [required];
 		const cells = (units: readonly RuleUnit[]): number =>
 			units.reduce((sum, unit, index) => sum + visibleWidth(unit.text) + (index === 0 ? 0 : 3), 0);
@@ -948,12 +995,27 @@ export class PancodeEditor extends Editor {
 		};
 		const units = shown.units.map((unit) => unit.paint(unit.text)).join(separator);
 		const right = hasTopRail ? this.dockRight(width, shown.title, units, "top") : units;
-		return renderEditorRail(
+		const line = renderEditorRail(
 			theme,
 			width,
 			{ left: shown.title ? title.paint(shown.title) : "", leftRaw: true, leftLead: 1, right, rightRaw: true },
 			rail,
 		);
+		if (closeable && hasTopRail) {
+			const plain = stripTerminalSequences(line);
+			const idx = plain.lastIndexOf(closeGlyph);
+			this.dockCloseSpan =
+				idx >= 0
+					? {
+							width,
+							start: visibleWidth(plain.slice(0, idx)),
+							end: visibleWidth(plain.slice(0, idx + closeGlyph.length)),
+						}
+					: null;
+		} else {
+			this.dockCloseSpan = null;
+		}
+		return line;
 	}
 
 	/** A docked command or menu: its title and keys on the composer's rails, its body between them. */
@@ -1018,6 +1080,11 @@ export class PancodeEditor extends Editor {
 		const hint = keyRoom > 0 ? entry.frame.dockHint(keyRoom + 4) : "";
 		const keys = hint?.trim() ? theme.base("keyboardHint", truncateToWidth(hint, keyRoom, GLYPH.ellipsis, false)) : "";
 		const right = [keys, mode].filter(Boolean).join(theme.fg("separator", ` ${GLYPH.sep} `));
+		const closeable =
+			!entry.island &&
+			entry.approval !== true &&
+			entry.keepComposer !== true &&
+			entry.frame.dockAwaitingInput?.() !== true;
 		const topRail = this.overlayRule(
 			width,
 			theme,
@@ -1028,6 +1095,7 @@ export class PancodeEditor extends Editor {
 			},
 			pending,
 			!entry.island,
+			closeable,
 		);
 		const paddedBody = body.map((row) => padAnsi(`${pad}${row}${pad}`, width));
 		// The dock's keys get the hint role like every other rail; unpainted, they took the terminal's own
@@ -1330,6 +1398,22 @@ export class PancodeEditor extends Editor {
 	}
 
 	override handleMouse(event: Parameters<Editor["handleMouse"]>[0]): ReturnType<Editor["handleMouse"]> {
+		if (
+			this.dockCloseSpan !== null &&
+			event.y === 0 &&
+			event.x >= this.dockCloseSpan.start &&
+			event.x < this.dockCloseSpan.end &&
+			event.button === "left" &&
+			!event.shift &&
+			!event.ctrl &&
+			!event.alt
+		) {
+			if (event.type === "press") {
+				this.dockCloseHandler?.(dockTop(this.dockHost)?.markerId);
+				return { handled: true, render: true };
+			}
+			return { handled: true, render: false };
+		}
 		const marker = latestRail;
 		if (
 			marker &&
@@ -1340,6 +1424,24 @@ export class PancodeEditor extends Editor {
 			marker.returnToLatest(this.dockHost)
 		) {
 			return { handled: true, render: false };
+		}
+		const docked = dockTop(this.dockHost);
+		if (docked !== null && !docked.keepComposer) {
+			const topOffset = docked.island ? 0 : 1;
+			const bodyY = event.y - topOffset;
+			const bodyX = event.x - PancodeEditor.DOCK_GUTTER;
+			const contentWidth = Math.max(1, event.width - PancodeEditor.DOCK_GUTTER * 2);
+			const bodyHeight = Math.max(0, event.height - topOffset - 1);
+			if (bodyY >= 0 && bodyY < bodyHeight && bodyX >= 0 && bodyX < contentWidth) {
+				const dockResult = docked.frame.handleDockMouse?.({
+					...event,
+					x: bodyX,
+					y: bodyY,
+					width: contentWidth,
+					height: bodyHeight,
+				});
+				if (dockResult !== undefined) return dockResult;
+			}
 		}
 		this.surfaceCache = null;
 		const rowMap = this.autocompleteRowMap;
@@ -1446,6 +1548,7 @@ export class PancodeEditor extends Editor {
 			this.dockSpring.cancelCollapse();
 		}
 		if (docked === null && !completing) {
+			this.dockCloseSpan = null;
 			const closing = this.dockSpring.closingLines(width, Math.max(1, this.getLines().length));
 			if (closing !== null) {
 				this.autocompleteRowMap = closing.map(() => -1);

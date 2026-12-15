@@ -105,6 +105,15 @@ export interface FleetFailureReview {
 export interface FleetBand extends Component, FleetFailureReview {
 	/** Visibility check for coordinating Row 1 worker counts without rendering. */
 	isVisible(): boolean;
+	/** True when any live worker currently waits on an operator approval. */
+	hasPendingApproval?(): boolean;
+	/** Render only pending-approval workers for the collapsed footer stack (#56). */
+	renderPendingApprovals?(width: number): string[];
+	/** Render live workers + recently settled failures for the Expanded Footer `Fleet` board (#56, preserves #70 TTL). */
+	renderBoardRows?(
+		width: number,
+		maxRows: number,
+	): { readonly rows: string[]; readonly count: number; readonly nextExpiryAt: number | null };
 	/** Earliest monotonic deadline (`performance.now()` domain) when a currently listed settled failure will expire, or null when none is expiring (#70). */
 	nextExpiryAt?(): number | null;
 	/** Cancel any pending expiry redraw timer (#70). */
@@ -702,8 +711,82 @@ export function createFleetBand(deps: FleetBandDeps): FleetBand {
 		return currentFeed().runs.length > 0;
 	};
 
+	const hasPendingApproval = (): boolean => {
+		const terminalRows = deps.getTerminalRows?.() ?? 40;
+		if (terminalRows < BAND_MIN_TERMINAL_ROWS) return false;
+		if (deps.isDockOpen?.() === true || deps.isFleetBoardOpen?.() === true) return false;
+		const now = deps.now?.() ?? Date.now();
+		return currentFeed(now).runs.some((row) => approvalOf(row, now) !== undefined);
+	};
+
+	const renderPendingApprovals = (width: number): string[] => {
+		const terminalRows = deps.getTerminalRows?.() ?? 40;
+		if (terminalRows < BAND_MIN_TERMINAL_ROWS) return EMPTY_BAND_LINES;
+		if (deps.isDockOpen?.() === true || deps.isFleetBoardOpen?.() === true) return EMPTY_BAND_LINES;
+		const now = deps.now?.() ?? Date.now();
+		const monoNow = monotonicNow();
+		const { runs, nextExpiryAt } = currentFeed(now, monoNow);
+		syncExpiryTimer(nextExpiryAt, monoNow);
+		const waiting = runs
+			.map((row) => ({ row, fact: runFactsOf(row, now) }))
+			.filter((entry) => entry.fact.approval !== undefined)
+			.sort((a, b) => compareRuns(a.fact, b.fact));
+		if (waiting.length === 0) return EMPTY_BAND_LINES;
+		const safeWidth = Math.max(1, Math.floor(width));
+		const policy = tierPolicy(presentationTier());
+		const showTelemetry = policy.provenance || safeWidth >= TELEMETRY_WIDE_COLS;
+		const listed = waiting.slice(0, MAX_LISTED_WORKERS);
+		const hidden = waiting.slice(MAX_LISTED_WORKERS);
+		return [
+			renderHeaderRule(waiting, safeWidth),
+			...listed.map((entry) => renderWorkerRow(entry.row, entry.fact, safeWidth, showTelemetry)),
+			...(hidden.length > 0 ? [renderOverflowRow(hidden, safeWidth)] : []),
+		];
+	};
+
+	const renderBoardRows = (
+		width: number,
+		maxRows: number,
+	): { readonly rows: string[]; readonly count: number; readonly nextExpiryAt: number | null } => {
+		const now = deps.now?.() ?? Date.now();
+		const monoNow = monotonicNow();
+		const { runs, nextExpiryAt } = currentFeed(now, monoNow);
+		syncExpiryTimer(nextExpiryAt, monoNow);
+		const safeWidth = Math.max(1, Math.floor(width));
+		const limit = Math.max(1, maxRows);
+		if (runs.length === 0) {
+			return {
+				rows: [pancodeTheme().fg("annotation", "No active workers or recent failures.")],
+				count: 0,
+				nextExpiryAt: null,
+			};
+		}
+		const ordered = runs
+			.map((row) => ({ row, fact: runFactsOf(row, now) }))
+			.sort(
+				(a, b) =>
+					Number(isTerminalStatus(a.row.status)) - Number(isTerminalStatus(b.row.status)) ||
+					(isTerminalStatus(a.row.status) ? Number(isPartialWorkRow(a.row)) - Number(isPartialWorkRow(b.row)) : 0) ||
+					compareRuns(a.fact, b.fact),
+			);
+		const policy = tierPolicy(presentationTier());
+		const showTelemetry = policy.provenance || safeWidth >= TELEMETRY_WIDE_COLS;
+		const hasOverflow = ordered.length > limit;
+		const sliceCount = hasOverflow ? Math.max(1, limit - 1) : limit;
+		const listed = ordered.slice(0, sliceCount);
+		const hidden = ordered.slice(sliceCount);
+		const rows = [
+			...listed.map((entry) => renderWorkerRow(entry.row, entry.fact, safeWidth, showTelemetry)),
+			...(hidden.length > 0 ? [renderOverflowRow(hidden, safeWidth)] : []),
+		];
+		return { rows, count: ordered.length, nextExpiryAt };
+	};
+
 	return {
 		isVisible,
+		hasPendingApproval,
+		renderPendingApprovals,
+		renderBoardRows,
 		nextExpiryAt: () => feed?.nextExpiryAt ?? null,
 		unreadAttention,
 		acknowledgeFailure(row) {

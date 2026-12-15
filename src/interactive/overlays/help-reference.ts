@@ -453,6 +453,7 @@ export function openHelpOverlay(
 
 	const handle = openListOverlay(tui, {
 		markerId: "help",
+		size: "full",
 		title: "Help center",
 		tall: true,
 		items: allItems(),

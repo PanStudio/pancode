@@ -426,8 +426,8 @@ export function createQuickHelp(
 			handle = showPancodeOverlayFrame(tui, component, {
 				title: "Keys",
 				markerId: "quick-help",
+				size: "small",
 				nonCapturing: true,
-				adaptiveHeight: true,
 				footerHint: "any key closes",
 			});
 			tui.requestRender();

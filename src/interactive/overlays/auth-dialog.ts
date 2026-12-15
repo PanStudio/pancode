@@ -456,6 +456,7 @@ export function openAuthDialog(tui: TUI, title: string, onCancel: () => void): A
 	const { box, controller, getHint } = createAuthDialogController(tui, title, onCancel);
 	const handle = showPancodeOverlayFrame(tui, box, {
 		markerId: "auth",
+		size: "small",
 		title: "Authentication",
 		footerHint: getHint,
 	});

@@ -126,6 +126,7 @@ export function openModelScopeOverlay(tui: TUI, deps: OpenModelScopeOverlayDeps)
 
 	return showPancodeOverlayFrame(tui, new FocusBox([effect, list], { inputTarget: list }), {
 		markerId: "model-scope",
+		size: "small",
 		// A narrow rail keeps the model being applied and gives up the connection's name first.
 		title: (context?: { room: number }) => {
 			const thinking = deps.ref.thinkingLevel ? ` with thinking ${deps.ref.thinkingLevel}` : "";

@@ -1206,6 +1206,7 @@ export function openUsageOverlay(
 	if (options?.tab) body.tab = Math.max(0, USAGE_TAB_NAMES.indexOf(options.tab));
 	const handle = showPancodeOverlayFrame(tui, body, {
 		markerId: "usage",
+		size: "half",
 		title: "Usage",
 		// The scroll keys are named only while the open view has more than it shows.
 		footerHint: (innerWidth) =>

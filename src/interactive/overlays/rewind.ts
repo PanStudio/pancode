@@ -222,6 +222,7 @@ export function openRewindListOverlay(tui: TUI, options: OpenRewindListOptions):
 	const turnRunning = options.turnRunning ?? ((): boolean => false);
 	const handle = openListOverlay(tui, {
 		markerId: "rewind",
+		size: "half",
 		title: "Rewind workspace files",
 		items: rewindListItems(options.records, "pending", turnRunning),
 		layout: "split",
@@ -425,7 +426,7 @@ export function openRewindConfirmOverlay(tui: TUI, options: OpenRewindConfirmOpt
 	});
 	return showPancodeOverlayFrame(tui, focus, {
 		markerId: "rewind-confirm",
-		adaptiveHeight: true,
+		size: "half",
 		island: true,
 		title: `Rewind to snapshot #${options.record.n}`,
 		...(actionable ? { approval: true, awaitingInput: true, tone: "decisionCue" as const } : {}),

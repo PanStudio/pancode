@@ -621,6 +621,7 @@ export function openDecisionsOverlay(
 	});
 	return showPancodeOverlayFrame(tui, body, {
 		markerId: "decisions",
+		size: "half",
 		title: () => "Decisions",
 		footerHint: (innerWidth) => body.footerHint(innerWidth),
 	});

@@ -14,16 +14,20 @@ import {
 	type SelectListTheme,
 	stripTerminalSequences,
 	type TUI,
+	type TuiMouseEvent,
+	type TuiMouseEventResult,
 	truncateToWidth,
 	visibleWidth,
 	wrapTextWithAnsi,
 } from "../engine/tui.js";
 import {
+	type DockSizeTier,
 	type DockTitleContext,
 	dockBodyRows,
 	dockCanvasRows,
 	dockMount,
 	dockRaise,
+	dockTierRows,
 	dockUnmount,
 	dockViewportRows,
 } from "./dock.js";
@@ -1089,6 +1093,10 @@ export class PancodeOverlayFrame implements Component {
 		this.child.handleInput?.(data);
 	}
 
+	handleDockMouse(event: TuiMouseEvent): TuiMouseEventResult | undefined {
+		return this.child.handleMouse?.(event);
+	}
+
 	invalidate(): void {
 		this.cachedRender = undefined;
 		this.cachedDock = undefined;
@@ -1111,38 +1119,42 @@ export class PancodeOverlayFrame implements Component {
  * This is also where the modal marker is claimed and released: the same call
  * that takes the keyboard takes the marker, so the two cannot drift.
  */
+export type PancodeOverlayFrameOptions = Pick<OverlayOptions, "visible" | "nonCapturing"> & {
+	title: string | ((context?: DockTitleContext) => string);
+	footerHint?: string | ((innerWidth: number) => string | undefined);
+	/** Border and title token; omitted leaves the informational frame. */
+	tone?: OverlayTone;
+	/**
+	 * Stable id for the modal marker, published on the terminal title while
+	 * this overlay owns the keys. Required, and deliberately not defaulted
+	 * from `title`: several titles carry a session id, a decision
+	 * classification, or the active tab, and an id that moves with the
+	 * content is not an identifier. Use `modalMarkerId(...)` where the title
+	 * really is fixed and surface-specific.
+	 */
+	markerId: string;
+	/** Keep the composer's draft editable beneath the body (the permission card). */
+	keepComposer?: boolean;
+	/** An approval: the editor's rails take the attention tone while it is open. */
+	approval?: boolean;
+	/** Size the dock to the body between the compact floor and half the terminal (option-heavy lists). */
+	adaptiveHeight?: boolean;
+	/** A full-height editor page, distinct from a content-sized menu. */
+	canvas?: boolean;
+	/** Unified size tier (`full` / `half` / `small`) from the TUI layout table (#56). */
+	size?: DockSizeTier;
+	/** Only unanswered decisions receive the small attention cue. */
+	awaitingInput?: boolean | (() => boolean);
+	/** The body states the run's lifecycle itself, so no live-work line joins it. */
+	ownsStatus?: boolean;
+	/** The body is a decision island (`decision-island.ts`): its own frame and wait, no rule above it. */
+	island?: boolean;
+};
+
 export function showPancodeOverlayFrame(
 	tui: TUI,
 	child: Component,
-	options: Pick<OverlayOptions, "visible" | "nonCapturing"> & {
-		title: string | ((context?: DockTitleContext) => string);
-		footerHint?: string | ((innerWidth: number) => string | undefined);
-		/** Border and title token; omitted leaves the informational frame. */
-		tone?: OverlayTone;
-		/**
-		 * Stable id for the modal marker, published on the terminal title while
-		 * this overlay owns the keys. Required, and deliberately not defaulted
-		 * from `title`: several titles carry a session id, a decision
-		 * classification, or the active tab, and an id that moves with the
-		 * content is not an identifier. Use `modalMarkerId(...)` where the title
-		 * really is fixed and surface-specific.
-		 */
-		markerId: string;
-		/** Keep the composer's draft editable beneath the body (the permission card). */
-		keepComposer?: boolean;
-		/** An approval: the editor's rails take the attention tone while it is open. */
-		approval?: boolean;
-		/** Size the dock to the body between the compact floor and half the terminal (option-heavy lists). */
-		adaptiveHeight?: boolean;
-		/** A full-height editor page, distinct from a content-sized menu. */
-		canvas?: boolean;
-		/** Only unanswered decisions receive the small attention cue. */
-		awaitingInput?: boolean | (() => boolean);
-		/** The body states the run's lifecycle itself, so no live-work line joins it. */
-		ownsStatus?: boolean;
-		/** The body is a decision island (`decision-island.ts`): its own frame and wait, no rule above it. */
-		island?: boolean;
-	},
+	options: PancodeOverlayFrameOptions,
 ): OverlayHandle {
 	const {
 		title,
@@ -1153,23 +1165,28 @@ export function showPancodeOverlayFrame(
 		keepComposer,
 		adaptiveHeight,
 		canvas,
+		size,
 		awaitingInput,
 		approval,
 		ownsStatus,
 		island,
 		nonCapturing,
 	} = options;
+	const resolvedCanvas = size === "full" || (size === undefined && canvas === true);
+	const resolvedAdaptive =
+		size === "half" || size === "small" ? true : size === "full" ? false : adaptiveHeight === true;
 	const frame = new PancodeOverlayFrame(child, title, footerHint, 0, "left", tone, awaitingInput);
 	const entry = dockMount(
 		tui,
 		frame,
 		keepComposer === true,
-		adaptiveHeight === true,
+		resolvedAdaptive,
 		approval === true,
 		ownsStatus === true,
 		markerId,
 		island === true,
-		canvas === true,
+		resolvedCanvas,
+		size,
 	);
 	// The engine keeps this overlay for focus and input routing only. It paints
 	// nothing: the composer draws the frame inline, in normal flow, so the
@@ -1202,10 +1219,17 @@ export function showPancodeOverlayFrame(
 		width: "100%",
 		margin: 0,
 		visible: (termWidth) => {
-			frame.setRowBudget((canvas ? dockCanvasRows(tui) : dockBodyRows(tui)) + 2);
+			const budgetRows = resolvedCanvas
+				? dockCanvasRows(tui)
+				: size !== undefined
+					? dockTierRows(tui, size)
+					: dockBodyRows(tui);
+			frame.setRowBudget(budgetRows + 2);
 			// A body that lays itself out from the terminal height gets the dock's
 			// height instead, so it windows itself to the rows it will actually get.
-			return visible ? visible(termWidth, canvas ? dockCanvasRows(tui) + 2 : dockViewportRows(tui)) : true;
+			return visible
+				? visible(termWidth, resolvedCanvas || size !== undefined ? budgetRows + 2 : dockViewportRows(tui))
+				: true;
 		},
 	});
 	const marker = enterModal(markerId, modalMarkerSink(tui));

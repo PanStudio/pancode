@@ -301,6 +301,7 @@ export function openDraftOverlay(tui: TUI, options: OpenDraftOverlayOptions): Dr
 
 	const handle = showPancodeOverlayFrame(tui, focus, {
 		markerId: "draft",
+		size: "small",
 		title: DRAFT_OVERLAY_TITLE,
 		footerHint: (innerWidth) =>
 			buildResponsiveHint(

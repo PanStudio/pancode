@@ -13,6 +13,9 @@ import { getTerminationCoordinator } from "../../core/termination.js";
 import type { ThinkingLevel } from "../../domains/providers/index.js";
 import { isKeyRelease, type KeyId, TuiAltScreen } from "../../engine/tui.js";
 import { autonomyRank } from "../../lib/autonomy/autonomy.js";
+import { isManagedRemoteTabSession } from "../../lib/herdr/remote-tab-host.js";
+import { isPantermControlAvailable, PANTERM_REMOTE_ENV } from "../../lib/panterm/control.js";
+import { directPantermWorkspacePaneId } from "../../lib/panterm/workspace-recovery.js";
 import type { VoiceSlashAction } from "../../session-control/slash-command-types.js";
 import type { ApplicationInputResult } from "../application-controller.js";
 import { toggleContextBoard } from "../context-board.js";
@@ -519,6 +522,122 @@ function registerApplicationInputListener(
 	else tui.setApplicationInputPolicy(handleInput);
 }
 
+const SYNTHETIC_PANTERM_SHELL = "\x00pancode:panterm-shell";
+
+function isLocalPantermShellAvailable(): boolean {
+	return (
+		process.stdout.isTTY === true &&
+		!process.env.SSH_CONNECTION &&
+		!process.env.SSH_TTY &&
+		!process.env.SSH_CLIENT &&
+		!process.env[PANTERM_REMOTE_ENV]?.trim() &&
+		!isManagedRemoteTabSession(process.env) &&
+		isPantermControlAvailable(process.env) &&
+		directPantermWorkspacePaneId(process.env) !== null
+	);
+}
+
+interface ChromeControls {
+	readonly toggleLeaderMenu: () => void;
+	readonly openQuickHelp: () => void;
+	readonly closeNonCapturingDock: (markerId?: string) => boolean;
+}
+
+function wireFooterAndDockChrome(params: {
+	readonly scope: ApplicationScope;
+	readonly rails: () => RailFocusOwner[];
+	readonly runToggleAutonomy: (review?: (raise: import("../keyboard-owner.js").AutonomyRaise) => void) => void;
+	readonly openPantermShell: () => void;
+	readonly getChromeControls: () => ChromeControls | null;
+}): void {
+	const { scope, rails, runToggleAutonomy, openPantermShell, getChromeControls } = params;
+	const { deps, tui } = scope;
+	const { footer, editor, notify, settingActions, panelRouter } = scope.appPresentation;
+	const { cycleOutputStyle } = scope.appTurnSources;
+	const openContextFromChip = (): void => {
+		const refusal = toggleContextBoard(scope.contextBoard);
+		if (!refusal) return;
+		// Single fallback (#56): regular mode or < 81 main cols -> Expanded Footer Context board; < 44x20 -> /context.
+		if (footer.focusOwner.canFocus()) {
+			footer.openBoard("context", { focus: true });
+			tui.requestRender();
+			return;
+		}
+		scope.overlayLifecycle.openContextViewOverlayState();
+	};
+	footer.setFocusChangedHandler(() => {
+		if (footer.focusOwner.isFocused()) {
+			for (const rail of rails()) if (rail !== footer.focusOwner) rail.blur();
+		}
+		footer.refresh();
+		tui.requestRender();
+	});
+	footer.setPantermShellAvailable(isLocalPantermShellAvailable);
+	footer.setActionHandler((action) => {
+		switch (action.kind) {
+			case "dismiss-alert":
+				scope.applicationController.dismissNotifications();
+				break;
+			case "autonomy":
+				runToggleAutonomy((raise) => scope.overlayLifecycle.reviewAutonomyRaise(raise));
+				break;
+			case "workers":
+				panelRouter.toggle("agents");
+				break;
+			case "context":
+				openContextFromChip();
+				break;
+			case "thinking": {
+				const available = availableInteractiveThinkingLevels(deps);
+				if (!(available.length === 1 && available[0] === "off")) settingActions.onCycleThinking?.();
+				else notify("info", "Thinking is not adjustable on this model", "keyboard:thinking");
+				footer.refresh();
+				tui.requestRender();
+				break;
+			}
+			case "model":
+				scope.overlayLifecycle.openModelOverlayState();
+				break;
+			case "toggle-deck":
+				scope.overlayLifecycle.toggleFooterDashboardState();
+				break;
+			case "actions-menu":
+				getChromeControls()?.toggleLeaderMenu();
+				break;
+			case "panel":
+				panelRouter.toggle(action.panel);
+				break;
+			case "hub":
+				scope.overlayLifecycle.openSkillsHubState();
+				break;
+			case "style":
+				cycleOutputStyle();
+				break;
+			case "shell":
+				openPantermShell();
+				break;
+			case "help":
+				getChromeControls()?.openQuickHelp();
+				break;
+			case "deck-promote": {
+				const board = footer.activeBoard();
+				if (board === "details") scope.overlayLifecycle.openUsageOverlayState();
+				else if (board === "fleet") panelRouter.toggle("agents");
+				else if (board === "context") scope.overlayLifecycle.openContextViewOverlayState();
+				else scope.overlayLifecycle.openDecisionsOverlayState();
+				break;
+			}
+			case "deck-tab":
+			case "deck-close":
+				break;
+		}
+	});
+	editor.setDockCloseHandler((markerId) => {
+		if (getChromeControls()?.closeNonCapturingDock(markerId) === true) return;
+		scope.overlayLifecycle.closeOverlay();
+	});
+}
+
 export function createAppInput(scope: ApplicationScope) {
 	const { deps, tui, shell, lease, exitSummary, sessionFile, renderTrace } = scope;
 	const { updateAbort, extensionKeys, operatorExtensions, devSession, workspaceSurfaces, ambientSurfaces } =
@@ -602,12 +721,14 @@ export function createAppInput(scope: ApplicationScope) {
 			.queueEntries()
 			.filter((entry) => entry.origin === undefined)
 			.map((entry) => entry.display?.text ?? entry.text);
-	// One rail or the thread header holds the keyboard at a time: focusing one gives the others' focus back first
-	// (keys spec row F).
+	// One rail, the thread header, or the Expanded Footer holds the keyboard at a time:
+	// focusing one gives the others' focus back first (keys spec row F, #56).
 	const railAt = (side: "left" | "right"): RailFocusOwner | null =>
 		side === "left" ? scope.sidebarRail : scope.contextBoard;
 	const rails = (): RailFocusOwner[] =>
-		[scope.sidebarRail, scope.contextBoard, scope.appPresentation.threadHeader].filter((rail) => rail !== null);
+		[scope.sidebarRail, scope.contextBoard, scope.appPresentation.threadHeader, footer.focusOwner].filter(
+			(rail): rail is RailFocusOwner => rail !== null && rail !== undefined,
+		);
 	const focusOwner = (target: RailFocusOwner | null): boolean => {
 		if (!target?.canFocus()) return false;
 		for (const rail of rails()) if (rail !== target) rail.blur();
@@ -618,9 +739,37 @@ export function createAppInput(scope: ApplicationScope) {
 	const pantermShell = createPantermShellShortcut({
 		canHandle: () =>
 			scope.overlayLifecycle.getState() === "closed" && !(tui instanceof TuiAltScreen && tui.isSearchFocused),
-		matchesKey: (data, keyId) => keybindings.matchesKey(data, keyId),
+		matchesKey: (data, keyId) => data === SYNTHETIC_PANTERM_SHELL || keybindings.matchesKey(data, keyId),
 		getCwd: () => scope.sidebarNav.getCwd?.() ?? deps.session?.current()?.cwd ?? process.cwd(),
 		notify,
+	});
+	const openPantermShell = (): void => {
+		pantermShell.handleInput(SYNTHETIC_PANTERM_SHELL);
+	};
+	let chromeControls: ChromeControls | null = null;
+	const runToggleAutonomy = (review?: (raise: import("../keyboard-owner.js").AutonomyRaise) => void): void => {
+		const from = deps.getSettings?.()?.safety.autonomy;
+		if (from === undefined || !settingActions.commitSetting) return;
+		const to = from === "yolo" ? "default" : "yolo";
+		const commit = (): void => {
+			const settings = deps.getSettings?.();
+			if (!settings || settings.safety.autonomy !== from) return;
+			const next = structuredClone(settings) as PancodeSettings;
+			next.safety.autonomy = to;
+			settingActions.commitSetting?.("safety.autonomy", next, "session", "keybinding");
+			footer.refresh();
+			tui.requestRender();
+		};
+		if (autonomyRank(to) < autonomyRank(from)) commit();
+		else if (review) review({ from, to, commit });
+		else notify("info", "Raising autonomy needs its review card, which is unavailable here", "keyboard:autonomy");
+	};
+	wireFooterAndDockChrome({
+		scope,
+		rails,
+		runToggleAutonomy,
+		openPantermShell,
+		getChromeControls: () => chromeControls,
 	});
 	// ApplicationInputTui consumes key releases before the application policy runs, so watch them on the pre-drop
 	// report lane only while voice is active and return undefined to let the gate swallow them inertly.
@@ -726,25 +875,7 @@ export function createAppInput(scope: ApplicationScope) {
 			recordFeature,
 			openQueueNavigator: () => scope.overlayLifecycle.openQueueNavigatorState(),
 			cycleOutputStyle,
-			toggleAutonomy: (review) => {
-				const from = deps.getSettings?.()?.safety.autonomy;
-				if (from === undefined || !settingActions.commitSetting) return;
-				const to = from === "yolo" ? "default" : "yolo";
-				const commit = (): void => {
-					const settings = deps.getSettings?.();
-					// A review answered after the level moved some other way changes nothing.
-					if (!settings || settings.safety.autonomy !== from) return;
-					const next = structuredClone(settings) as PancodeSettings;
-					next.safety.autonomy = to;
-					settingActions.commitSetting?.("safety.autonomy", next, "session", "keybinding");
-					footer.refresh();
-					tui.requestRender();
-				};
-				// Lowering is immediate; raising waits for the review's explicit confirmation (keyboard spec row Y).
-				if (autonomyRank(to) < autonomyRank(from)) commit();
-				else if (review) review({ from, to, commit });
-				else notify("info", "Raising autonomy needs its review card, which is unavailable here", "keyboard:autonomy");
-			},
+			toggleAutonomy: runToggleAutonomy,
 			availableThinkingLevels: () => availableInteractiveThinkingLevels(deps),
 			onCycleThinking: () => settingActions.onCycleThinking?.(),
 			cycleScopedModelForward: () => {
@@ -783,6 +914,12 @@ export function createAppInput(scope: ApplicationScope) {
 			dictate: voice.press,
 			isDictationActive: voice.isActive,
 			cancelDictation: voice.cancel,
+			isPantermShellAvailable: isLocalPantermShellAvailable,
+			openPantermShell,
+			getFooterHeight: () => footer.renderedHeight(),
+		},
+		onChromeControlsReady: (controls) => {
+			chromeControls = controls;
 		},
 		overlay: scope.overlayLifecycle,
 		refreshFooter: () => footer.refresh(),

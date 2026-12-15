@@ -308,6 +308,7 @@ export function openInteropOverlay(tui: TUI, ctx: SlashCommandContext, onClose: 
 		layout: "split",
 		tall: true,
 		fullScreen: true,
+		size: "full",
 		onSelect: (item) => {
 			if (actionFor(item.id)?.key === "Enter") approve(item);
 			else if (versions.length) handle.openDetail();

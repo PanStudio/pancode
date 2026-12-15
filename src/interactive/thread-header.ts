@@ -10,9 +10,10 @@
  */
 
 import { realpathSync } from "node:fs";
-import { isAbsolute, normalize, resolve } from "node:path";
+import { basename, isAbsolute, normalize, resolve } from "node:path";
 import { expandHome } from "../core/expand-home.js";
 import { GLYPH } from "../core/glyphs.js";
+import { tierPolicy } from "../core/presentation-tier.js";
 import { type ThreadConfig, threadConfigIssue } from "../core/thread-config.js";
 import type { TurnSurfaceState } from "../core/views/surface-state.js";
 import type { SessionMeta } from "../domains/session/contract.js";
@@ -40,6 +41,9 @@ import { collapseHomePath, fitPathLabel } from "./theme/labels.js";
 
 const SESSION_CHIPS = 3;
 const ATTACH_LABEL = "+ attach";
+const COMPACT_ATTACH_LABEL = "+";
+/** Below W1 (44 cols), the thread header collapses to 1 row while keeping all interactive stops reachable. */
+const THREAD_HEADER_W1_COLS = 44;
 
 interface ThreadHeaderDeps {
 	/** The current thread with its live projection, or null before a session exists. May read the disk. */
@@ -173,13 +177,20 @@ function collectFolders(
 	return folders;
 }
 
+function shortFolderName(folderPath: string): string {
+	const name = basename(folderPath);
+	return name.length > 0 ? name : collapseHomePath(folderPath);
+}
+
 /** Path-label cell budgets for each displayed folder, accounting for icons, tags, gaps and `+ attach`. */
-function folderLabelRooms(folders: readonly DisplayedFolder[], folderRoom: number): number[] {
+function folderLabelRooms(folders: readonly DisplayedFolder[], folderRoom: number, compact = false): number[] {
 	if (folders.length === 0) return [];
 	const prefixWidth = visibleWidth(GLYPH.threadFolder) + 1;
-	const attachExtra = 2 + visibleWidth(ATTACH_LABEL);
-	const rawWidths = folders.map((folder) => visibleWidth(collapseHomePath(folder.path)));
-	const chromeWidths = folders.map((folder) => prefixWidth + visibleWidth(folderTag(folder)));
+	const attachExtra = 2 + visibleWidth(compact ? COMPACT_ATTACH_LABEL : ATTACH_LABEL);
+	const rawWidths = folders.map((folder) =>
+		visibleWidth(compact ? shortFolderName(folder.path) : collapseHomePath(folder.path)),
+	);
+	const chromeWidths = folders.map((folder) => prefixWidth + (compact ? 0 : visibleWidth(folderTag(folder))));
 	let fitCount = Math.min(folders.length, 3);
 	let labelBudget = 0;
 	for (; fitCount >= 1; fitCount -= 1) {
@@ -254,6 +265,93 @@ function enterWord(action: HeaderAction | undefined, currentId: string | undefin
 		case "session":
 			return action.sessionId === currentId ? null : "resume";
 	}
+}
+
+interface CompactHeaderRowInput {
+	width: number;
+	title: string;
+	glyph: string;
+	glyphWidth: number;
+	configured: boolean;
+	hasOpenWeb: boolean;
+	primaryFolder: DisplayedFolder | undefined;
+	primarySession: SessionMeta | undefined;
+	currentId: string | undefined;
+	theme: ReturnType<typeof pancodeTheme>;
+	banded: (key: string, text: string) => string;
+	stops: Stop[];
+}
+
+/** W1 (< 44 cols): collapse to 1 row keeping compact `⚙` + folder + `+` + session tokens reachable via Ctrl+G e & mouse. */
+function renderCompactHeaderRow(input: CompactHeaderRowInput): string {
+	const {
+		width,
+		title,
+		glyph,
+		glyphWidth,
+		configured,
+		hasOpenWeb,
+		primaryFolder,
+		primarySession,
+		currentId,
+		theme,
+		banded,
+		stops,
+	} = input;
+	const rightSegments: Segment[] = [
+		{
+			text: banded("config", theme.fg(configured ? "accent" : "metadata", GLYPH.threadConfig)),
+			stop: { key: "config", action: { kind: "config" } },
+		},
+	];
+	if (hasOpenWeb) {
+		rightSegments.push({ text: " " });
+		rightSegments.push({
+			text: banded("web", theme.fg("commandHint", "web")),
+			stop: { key: "web", action: { kind: "web" } },
+		});
+	}
+	if (primaryFolder) {
+		const maxFolderChars = Math.max(4, Math.min(10, Math.floor((width - 14) / 2)));
+		const folderName = truncateToWidth(shortFolderName(primaryFolder.path), maxFolderChars, GLYPH.ellipsis, false);
+		const folderStopKey = `folder:${primaryFolder.key}`;
+		rightSegments.push({ text: " " });
+		rightSegments.push({
+			text: banded(folderStopKey, theme.fg("workspacePath", `${GLYPH.threadFolder}${folderName}`)),
+			stop: { key: folderStopKey, action: { kind: "folder", path: primaryFolder.path } },
+		});
+	}
+	rightSegments.push({ text: " " });
+	rightSegments.push({
+		text: banded("attach", theme.fg("commandHint", COMPACT_ATTACH_LABEL)),
+		stop: { key: "attach", action: { kind: "attach" } },
+	});
+	if (primarySession) {
+		const sessionStopKey = `session:${primarySession.id}`;
+		rightSegments.push({ text: " " });
+		rightSegments.push({
+			text: banded(
+				sessionStopKey,
+				theme.fg(primarySession.id === currentId ? "selectedOption" : "metadata", `#${short(primarySession.id)}`),
+			),
+			stop: { key: sessionStopKey, action: { kind: "session", sessionId: primarySession.id } },
+		});
+	}
+	const rightWidth = rightSegments.reduce((sum, segment) => sum + visibleWidth(segment.text), 0);
+	const goalRoom = Math.max(1, width - glyphWidth - 1 - rightWidth - 1);
+	const goalText = truncateToWidth(theme.style("heading", title, { bold: true }), goalRoom, GLYPH.ellipsis);
+	const goalWidth = visibleWidth(goalText);
+	const left = `${glyph}${banded("goal", goalText)}`;
+	const leftWidth = visibleWidth(left);
+	stops.push({ key: "state", y: 0, start: 0, end: glyphWidth });
+	stops.push({ key: "goal", y: 0, start: glyphWidth + 1, end: glyphWidth + 1 + goalWidth });
+	const rightStart = Math.max(leftWidth + 1, width - rightWidth);
+	const right = lay(rightSegments, Math.max(0, width - rightStart), 0, stops, rightStart);
+	return truncateToWidth(
+		`${left}${" ".repeat(Math.max(1, rightStart - leftWidth))}${right.line}`,
+		width,
+		GLYPH.ellipsis,
+	);
 }
 
 export function createThreadHeader(deps: ThreadHeaderDeps): ThreadHeader {
@@ -511,24 +609,64 @@ export function createThreadHeader(deps: ThreadHeaderDeps): ThreadHeader {
 		const banded = (key: string, text: string): string =>
 			focused && key === selectedKey ? railBand(text, visibleWidth(text)) : text;
 		const { row } = thread;
+		const policy = tierPolicy();
+		const compact = !policy.evidence;
+		const detailed = policy.provenance;
 		const config = thread.thread.config;
 		const effective = deps.settings();
 		const configured = config !== undefined && Object.keys(config).length > 0;
 		const extraRoutes = Object.keys(config?.routes ?? {}).filter((key) => key !== "main").length;
 		const mainEntry = config?.routes?.main;
 		const mainText = typeof mainEntry === "string" ? mainEntry : undefined;
-		const chipText = [
-			`${GLYPH.threadConfig} ${modelWord(mainText) ?? modelWord(effective?.model) ?? "no model"}`,
-			config?.autonomy ?? effective?.autonomy ?? "default",
-			...(extraRoutes > 0 ? [`${extraRoutes} route${extraRoutes === 1 ? "" : "s"}`] : []),
-		].join(` ${GLYPH.sep} `);
-		const chip = banded("config", theme.fg(configured ? "accent" : "metadata", chipText));
-		const chipWidth = visibleWidth(chipText);
-		const webLabel = deps.openWeb ? "Open on the web" : "";
-		const right1Width = chipWidth + (webLabel ? 2 + webLabel.length : 0);
 		const mark = RAIL_MARKS[goalMark(row, deps.turnState())];
 		const glyphWidth = visibleWidth(mark.glyph);
 		const glyph = `${banded("state", theme.fg(mark.tone, mark.glyph))} `;
+
+		const currentId = current?.id;
+		const existingCurrent = currentId === undefined ? undefined : row.members.find((meta) => meta.id === currentId);
+		const currentMember = current ? (existingCurrent ? { ...existingCurrent, ...current } : current) : undefined;
+		const otherMembers = row.members
+			.filter((meta) => meta.id !== currentId)
+			.sort((a, b) => sessionActivityAt(b).localeCompare(sessionActivityAt(a)));
+		const shownMembers = currentMember
+			? [currentMember, ...otherMembers.slice(0, SESSION_CHIPS - 1)]
+			: otherMembers.slice(0, SESSION_CHIPS);
+		const folders = collectFolders(thread.thread.resources?.folders ?? [], row.folders, current?.cwd, folderKey);
+
+		// W1 (< 44 cols): collapse to 1 row keeping compact `⚙` + folder + `+` + session tokens reachable via Ctrl+G e & mouse.
+		if (width < THREAD_HEADER_W1_COLS) {
+			return [
+				renderCompactHeaderRow({
+					width,
+					title: row.title,
+					glyph,
+					glyphWidth,
+					configured,
+					hasOpenWeb: Boolean(deps.openWeb),
+					primaryFolder: folders[0],
+					primarySession: shownMembers[0],
+					currentId,
+					theme,
+					banded,
+					stops,
+				}),
+			];
+		}
+
+		const modelLabel = detailed
+			? (mainText ?? effective?.model ?? "no model")
+			: (modelWord(mainText) ?? modelWord(effective?.model) ?? "no model");
+		const chipText = compact
+			? `${GLYPH.threadConfig} ${modelLabel}`
+			: [
+					`${GLYPH.threadConfig} ${modelLabel}`,
+					config?.autonomy ?? effective?.autonomy ?? "default",
+					...(extraRoutes > 0 ? [`${extraRoutes} route${extraRoutes === 1 ? "" : "s"}`] : []),
+				].join(` ${GLYPH.sep} `);
+		const chip = banded("config", theme.fg(configured ? "accent" : "metadata", chipText));
+		const chipWidth = visibleWidth(chipText);
+		const webLabel = deps.openWeb ? (compact ? "web" : "Open on the web") : "";
+		const right1Width = chipWidth + (webLabel ? 2 + webLabel.length : 0);
 		const goalRoom = Math.max(1, width - glyphWidth - 1 - right1Width - 2);
 		const goalText = truncateToWidth(theme.style("heading", row.title, { bold: true }), goalRoom, GLYPH.ellipsis);
 		const goalWidth = visibleWidth(goalText);
@@ -546,22 +684,14 @@ export function createThreadHeader(deps: ThreadHeaderDeps): ThreadHeader {
 		const webChip = webLabel ? `  ${banded("web", theme.fg("commandHint", webLabel))}` : "";
 		const row1 = truncateToWidth(`${left1}${" ".repeat(gap1)}${chip}${webChip}`, width, GLYPH.ellipsis);
 
-		const currentId = current?.id;
-		const existingCurrent = currentId === undefined ? undefined : row.members.find((meta) => meta.id === currentId);
-		const currentMember = current ? (existingCurrent ? { ...existingCurrent, ...current } : current) : undefined;
-		const otherMembers = row.members
-			.filter((meta) => meta.id !== currentId)
-			.sort((a, b) => sessionActivityAt(b).localeCompare(sessionActivityAt(a)));
-		const shownMembers = currentMember
-			? [currentMember, ...otherMembers.slice(0, SESSION_CHIPS - 1)]
-			: otherMembers.slice(0, SESSION_CHIPS);
 		const sessionSegments: Segment[] =
-			shownMembers.length > 0
+			shownMembers.length > 0 && !compact
 				? [{ text: theme.fg("metadata", shownMembers.length === 1 ? "session " : "sessions ") }]
 				: [];
 		for (const [index, meta] of shownMembers.entries()) {
 			const isLive = meta.id === currentId || live.has(meta.id);
-			const word = `#${short(meta.id)}${isLive ? " live" : ""}`;
+			const idToken = detailed ? meta.id : short(meta.id);
+			const word = compact ? `#${idToken}` : `#${idToken}${isLive ? " live" : ""}`;
 			const key = `session:${meta.id}`;
 			if (index > 0) sessionSegments.push({ text: theme.fg("separator", ` ${GLYPH.sep} `) });
 			sessionSegments.push({
@@ -570,29 +700,34 @@ export function createThreadHeader(deps: ThreadHeaderDeps): ThreadHeader {
 			});
 		}
 		const runs = row.activeRuns + row.completedRuns;
-		if (runs > 0) {
+		if (runs > 0 && !compact) {
 			const sep = sessionSegments.length > 0 ? ` ${GLYPH.sep} ` : "";
-			sessionSegments.push({ text: theme.fg("metadata", `${sep}${runs} run${runs === 1 ? "" : "s"}`) });
+			const runText =
+				detailed && row.activeRuns > 0
+					? `${row.activeRuns} active/${runs} run${runs === 1 ? "" : "s"}`
+					: `${runs} run${runs === 1 ? "" : "s"}`;
+			sessionSegments.push({ text: theme.fg("metadata", `${sep}${runText}`) });
 		}
 		const sessionsWidth = sessionSegments.reduce((sum, segment) => sum + visibleWidth(segment.text), 0);
 		const folderRoom = Math.max(0, width - sessionsWidth - 2);
-		const folders = collectFolders(thread.thread.resources?.folders ?? [], row.folders, current?.cwd, folderKey);
-		const labelRooms = folderLabelRooms(folders, folderRoom);
+		const labelRooms = folderLabelRooms(folders, folderRoom, compact);
 		const folderSegments: Segment[] = [];
 		for (const [index, folder] of folders.entries()) {
-			const label = fitPathLabel(collapseHomePath(folder.path), labelRooms[index] ?? 12);
+			const rawLabel = compact ? shortFolderName(folder.path) : collapseHomePath(folder.path);
+			const label = fitPathLabel(rawLabel, labelRooms[index] ?? 12);
 			const key = `folder:${folder.key}`;
 			const tone = folder.liveHere && (folders.length > 1 || !folder.home) ? "selectedOption" : "workspacePath";
-			const tag = folderTag(folder);
+			const tag = compact ? "" : folderTag(folder);
 			folderSegments.push({
 				text: banded(key, `${theme.fg(tone, `${GLYPH.threadFolder} ${label}`)}${tag ? theme.fg("annotation", tag) : ""}`),
 				stop: { key, action: { kind: "folder", path: folder.path } },
 			});
 			folderSegments.push({ text: "  " });
 		}
-		if (folders.length === 0) folderSegments.push({ text: theme.fg("annotation", "no folder  ") });
+		if (folders.length === 0)
+			folderSegments.push({ text: theme.fg("annotation", compact ? `${GLYPH.none}  ` : "no folder  ") });
 		folderSegments.push({
-			text: banded("attach", theme.fg("commandHint", ATTACH_LABEL)),
+			text: banded("attach", theme.fg("commandHint", compact ? COMPACT_ATTACH_LABEL : ATTACH_LABEL)),
 			stop: { key: "attach", action: { kind: "attach" } },
 		});
 		const left2 = lay(folderSegments, folderRoom, 1, stops);

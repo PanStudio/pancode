@@ -77,6 +77,7 @@ export function openProjectTrustOverlay(
 		: "This project has its own PanCode configuration. It applies only after you trust it.";
 	const handle = openListOverlay(tui, {
 		markerId: "project-trust",
+		size: "half",
 		title: "Project configuration",
 		unit: "rows",
 		status: () => statusLine,
