@@ -12,6 +12,8 @@ import {
 	findTaskGate,
 	taskGateCheck,
 	taskGateFallbackHint,
+	taskGates,
+	taskGatesActive,
 	taskGatesConfined,
 	taskGatesContainable,
 } from "./task-gates.js";
@@ -148,27 +150,79 @@ export function createRootVerifyResolver(workspaceRoot: string): (check: string)
 	return (check) => resolveWithDiscovery(workspaceRoot, { check }, cache);
 }
 
-export function resolveVerifyCall(workspaceRoot: string, args: Record<string, unknown>): VerifyResolution {
-	return resolveTaskGate(args) ?? resolveWithDiscovery(workspaceRoot, args);
+type MatchedTaskGate = NonNullable<ReturnType<typeof findTaskGate>>;
+
+type TaskGateCallMatch = { gate: MatchedTaskGate } | { gate: null; ordinary?: VerifyResolution };
+
+function argvEquals(left: ReadonlyArray<string>, right: ReadonlyArray<string>): boolean {
+	return left.length === right.length && left.every((word, index) => word === right[index]);
+}
+
+function isPlainTaskGateAliasArgs(args: Record<string, unknown>): boolean {
+	return args.cwd === undefined && (args.args === undefined || (Array.isArray(args.args) && args.args.length === 0));
 }
 
 /**
- * A verify call naming a gate of the dispatched task. Only verify calls see
- * gates; the quality policy's root resolver does not, so a task cannot satisfy
- * a repository's own quality rule. A gate runs exactly as the task wrote it.
+ * Single matching function for a verify call against the active checker's task
+ * gates, shared by `resolveVerifyCall` and `isTaskGateCall` so admission,
+ * worker permissions, the safety policy scan and tool execution agree (#80).
+ *
+ * Matches either:
+ * 1. A direct gate id or exact command text via `findTaskGate` (runnable or
+ *    rejected), or
+ * 2. In an active checker worker, an unqualified call (no `cwd` key and no
+ *    non-empty `args`) whose ordinary `resolveWithDiscovery` result is
+ *    `kind: "package"` with `packageRoot` equal to `process.cwd()` (the cwd
+ *    `runTaskGateCheck` runs from) and whose `verifyResolutionArgv` equals a
+ *    runnable gate's `command` element for element. Rejected gates never match.
+ *
+ * When discovery runs for the alias check and does not match a gate, the
+ * already-computed `ordinary` resolution is returned so `resolveVerifyCall`
+ * avoids running discovery twice.
  */
-function resolveTaskGate(rawArgs: Record<string, unknown>): VerifyResolution | null {
+export function matchTaskGateCall(workspaceRoot: string, rawArgs: Record<string, unknown>): TaskGateCallMatch {
 	const args = prepareVerifyArguments(rawArgs);
 	const check = typeof args.check === "string" ? args.check.trim() : "";
-	if (check.length === 0) return null;
-	const gate = findTaskGate(check);
-	if (gate === null) return null;
+	if (check.length === 0) return { gate: null };
+	const direct = findTaskGate(check);
+	if (direct !== null) return { gate: direct };
+	if (!taskGatesActive() || !isPlainTaskGateAliasArgs(args)) return { gate: null };
+	const runnable = taskGates().gates;
+	if (runnable.length === 0) return { gate: null };
+	const ordinary = resolveWithDiscovery(workspaceRoot, args);
+	// A task gate always executes from process.cwd(); an alias must not reroute
+	// a quality-policy-shifted or foreign-root package check to a different cwd (#80).
+	if (ordinary.kind !== "package" || path.resolve(ordinary.packageRoot) !== path.resolve(process.cwd())) {
+		return { gate: null, ordinary };
+	}
+	const argv = verifyResolutionArgv(ordinary, args, workspaceRoot);
+	if (argv === null) return { gate: null, ordinary };
+	const aliased = runnable.find((gate) => argvEquals(gate.command, argv));
+	return aliased !== undefined ? { gate: aliased } : { gate: null, ordinary };
+}
+
+export function resolveVerifyCall(workspaceRoot: string, args: Record<string, unknown>): VerifyResolution {
+	const matched = matchTaskGateCall(workspaceRoot, args);
+	if (matched.gate !== null) return resolveTaskGate(args, matched.gate);
+	return matched.ordinary ?? resolveWithDiscovery(workspaceRoot, args);
+}
+
+/**
+ * Project a matched task gate into a verify resolution. Only verify calls see
+ * gates; the quality policy's root resolver does not, so a task cannot satisfy
+ * a repository's own quality rule. A gate runs exactly as the task wrote it,
+ * whether named by id, exact command text, or (in an active checker worker) an
+ * unqualified package-script alias whose ordinary resolution is `kind: "package"`
+ * at `process.cwd()` with the exact same argv (#80).
+ */
+function resolveTaskGate(rawArgs: Record<string, unknown>, gate: MatchedTaskGate): VerifyResolution {
 	if (!("id" in gate)) {
 		return {
 			kind: "unresolved",
 			message: `the task names \`${gate.text}\`, but it cannot run as a gate: ${gate.reason}. Report it unverified with that reason.`,
 		};
 	}
+	const args = prepareVerifyArguments(rawArgs);
 	if (extraArgs(args).length > 0) {
 		return {
 			kind: "unresolved",

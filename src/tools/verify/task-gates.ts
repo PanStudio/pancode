@@ -5,6 +5,7 @@ import { mainShellContained } from "../../core/sandbox/main-session.js";
 import { workerSandboxConfinesWrites } from "../../core/sandbox/worker-process.js";
 import { shellLikeArgv } from "../../core/shell-argv.js";
 import { type DeclaredCheck, defaultVerifyTimeoutMs } from "./catalog.js";
+import { matchTaskGateCall } from "./resolve.js";
 
 /**
  * Gate commands a checker's dispatched task names, run through verify. A
@@ -226,6 +227,10 @@ export function taskGateFallbackHint(): string {
 	);
 }
 
+export function taskGatesActive(): boolean {
+	return state.active;
+}
+
 export function taskGates(): { gates: ReadonlyArray<TaskGate>; rejected: ReadonlyArray<RejectedTaskGate> } {
 	return { gates: state.gates, rejected: state.rejected };
 }
@@ -238,7 +243,12 @@ export function taskGatesContainable(): boolean {
 	return state.containable;
 }
 
-/** A gate named by its id or by its exact command text, backticks tolerated. */
+/**
+ * A gate named directly by its id or by its exact command text, backticks
+ * tolerated. Package-script alias matching (#80) lives in `matchTaskGateCall`
+ * (`resolve.ts`), shared by `resolveVerifyCall` and `isTaskGateCall`, because
+ * it depends on ordinary package-script discovery at `process.cwd()`.
+ */
 export function findTaskGate(check: string): TaskGate | RejectedTaskGate | null {
 	const wanted = collapse(check.replace(/^`+|`+$/gu, ""));
 	if (wanted.length === 0) return null;
@@ -249,11 +259,17 @@ export function findTaskGate(check: string): TaskGate | RejectedTaskGate | null 
 	);
 }
 
-/** True for a verify call that names one of this worker's task gates, runnable or not. */
+/**
+ * True for a verify call that names one of this worker's task gates. A call
+ * matches either directly by id or exact text (runnable or rejected), or as an
+ * unqualified package script alias matching a runnable gate's argv at
+ * `process.cwd()` (#80). Delegates to `matchTaskGateCall` at `process.cwd()`
+ * (the root a task gate runs from) so safety admission, worker permissions and
+ * `resolveVerifyCall` never disagree.
+ */
 export function isTaskGateCall(tool: string, args: Record<string, unknown> | undefined): boolean {
-	if (!state.active || tool !== "verify") return false;
-	const check = args?.check;
-	return typeof check === "string" && findTaskGate(check) !== null;
+	if (!state.active || tool !== "verify" || args === undefined) return false;
+	return matchTaskGateCall(process.cwd(), args).gate !== null;
 }
 
 /** The check projection a gate runs as; its evidence names the task as its source. */
