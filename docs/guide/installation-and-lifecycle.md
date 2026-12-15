@@ -75,7 +75,7 @@ a package registry when you install. A bundle is about 85 MB and unpacks to abou
 
 On any other system (Linux on ARM, an older glibc or musl, an Intel Mac, Windows on ARM) the installer stops and names the npm route: install Node.js 24.7 or newer yourself, then `npm install -g @panstudio/pancode`.
 
-Every bundle comes with the PanCode window: `linux-x64` on native Linux, `win-x64` on native Windows and for a `linux-x64` install under WSL, and `darwin-arm64` on macOS. An npm install runs PanCode in your own terminal.
+Every bundle comes with the PanCode window: `linux-x64` on native Linux, `win-x64` on native Windows and for a `linux-x64` install under WSL, and `darwin-arm64` on macOS. On a headless native Linux SSH session (with neither `DISPLAY` nor `WAYLAND_DISPLAY` set), `install.sh` skips the PanCode window and its shell prompt hook unless you pass `--gui` (or `PANCODE_INSTALL_GUI=1`). An npm install runs PanCode in your own terminal.
 
 Before unpacking, the installer reads that release's `SHA256SUMS` and compares the
 bundle's SHA-256 with the line for it. A mismatch stops the install with
