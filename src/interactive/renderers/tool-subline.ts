@@ -227,7 +227,7 @@ function refusalTail(reason: string): string {
 	return blocked ? `${actionClassWords(blocked[1] ?? "")}${blocked[2] ?? ""}` : clause;
 }
 
-function statusGlyph(status: HeaderStatus, meta: StatusMeta = {}): string {
+function statusGlyph(status: HeaderStatus, meta: StatusMeta = {}, omitGlyph = false): string {
 	if (status === undefined) return "";
 	const budget = meta.policy?.toolDurations;
 	const live = meta.live === undefined ? "" : toolMeta(`${SEP}${meta.live}`);
@@ -253,16 +253,34 @@ function statusGlyph(status: HeaderStatus, meta: StatusMeta = {}): string {
 			: duration
 		: overheadNotes.join(", ");
 	const durationSuffix = durationText ? toolMeta(`${SEP}${durationText}`) : "";
-	if (status === "ok") return ` ${green(STATUS_OK_GLYPH)}${durationSuffix}`;
-	if (status === "partial") return `${durationSuffix} ${yellow(`${GLYPH.warn} ${PARTIAL_WORK_LABEL}`)}`;
-	if (status === "unfinished") return ` ${yellow(GLYPH.warn)}${durationSuffix}`;
-	if (status === "cancelled") return ` ${toolMeta(GLYPH.cancelled)}${durationSuffix}`;
-	if (status === "not_run") return ` ${yellow(GLYPH.warn)}${toolMeta(" output limit")}`;
-	if (status === "no_checks") return `${durationSuffix} ${toolMeta("no checks declared")}`;
+	if (status === "ok") return omitGlyph ? durationSuffix : ` ${green(STATUS_OK_GLYPH)}${durationSuffix}`;
+	if (status === "partial") {
+		return omitGlyph
+			? durationSuffix
+				? `${durationSuffix} ${yellow(PARTIAL_WORK_LABEL)}`
+				: yellow(PARTIAL_WORK_LABEL)
+			: `${durationSuffix} ${yellow(`${GLYPH.warn} ${PARTIAL_WORK_LABEL}`)}`;
+	}
+	if (status === "unfinished") return omitGlyph ? durationSuffix : ` ${yellow(GLYPH.warn)}${durationSuffix}`;
+	if (status === "cancelled") return omitGlyph ? durationSuffix : ` ${toolMeta(GLYPH.cancelled)}${durationSuffix}`;
+	if (status === "not_run") {
+		return omitGlyph ? toolMeta("output limit") : ` ${yellow(GLYPH.warn)}${toolMeta(" output limit")}`;
+	}
+	if (status === "no_checks") {
+		return omitGlyph
+			? durationSuffix
+				? `${durationSuffix} ${toolMeta("no checks declared")}`
+				: toolMeta("no checks declared")
+			: `${durationSuffix} ${toolMeta("no checks declared")}`;
+	}
 	// A failed row ends on its state, glyph and word, in the error role: `✗ failed`, or the outcome that stands for it
 	// (`✗ aborted`, `✗ blocked`). The exit status and a refusal's reason are facts on the row, never a suffix, and a
 	// row that states a nonzero exit has said it failed, so it ends on the mark alone (`exit 1 ✗`).
 	const word = meta.outcome ?? (meta.exitStated === true ? null : "failed");
+	if (omitGlyph) {
+		if (word === null) return durationSuffix;
+		return durationSuffix ? `${durationSuffix} ${red(word)}` : red(word);
+	}
 	return `${durationSuffix} ${red(word === null ? STATUS_ERROR_GLYPH : `${STATUS_ERROR_GLYPH} ${word}`)}`;
 }
 
@@ -313,6 +331,26 @@ export function classMark(
 	// A finish reports the model's claim. Only the receipt knows the assessed outcome.
 	const mark = `${toolName === ToolNames.Finish ? GLYPH.info : CLASS_MARKS[toolClass]} `;
 	return failed ? theme.fg("error", mark) : verbMark(theme, category, mark);
+}
+
+/**
+ * The 2-cell left-edge mark for a tool row: semantic outcome glyph once settled
+ * (when `useOutcomeLead` is true), or the tool's class mark while unsettled or preserved.
+ */
+function settledLeadMark(
+	toolClass: ToolClass,
+	status: HeaderStatus,
+	category = classCategory(toolClass),
+	toolName?: string,
+	useOutcomeLead = true,
+): string {
+	if (!useOutcomeLead || status === undefined || status === "forming" || status === "ready" || status === "running") {
+		return classMark(toolClass, status === "error", category, toolName);
+	}
+	if (status === "ok") return `${green(STATUS_OK_GLYPH)} `;
+	if (status === "error") return `${red(STATUS_ERROR_GLYPH)} `;
+	if (status === "cancelled") return `${toolMeta(GLYPH.cancelled)} `;
+	return `${yellow(GLYPH.warn)} `;
 }
 
 /** The category a row's mark and verb read in: its class, unless the call is a skill read or names an outside tool. */
@@ -490,6 +528,12 @@ export function inlinePair(row: ResolvedToolRow, pairs: readonly ToolRowPair[]):
 	return display.full === displayText(only.question) || display.full === header ? only : null;
 }
 
+/** Ensure a non-empty tail attaches to `lead` with one separating space when it does not already begin with one. */
+function attachedTail(tail: string): string {
+	if (tail.length === 0) return "";
+	return stripTerminalSequences(tail).startsWith(" ") ? tail : ` ${tail}`;
+}
+
 export function headerLine(
 	call: ToolExecutionStart | ToolExecutionFinished,
 	status: HeaderStatus,
@@ -497,7 +541,7 @@ export function headerLine(
 	width: number,
 ): string {
 	const parts = sublineParts(call, status, meta, width);
-	return `${parts.lead}${parts.tail}`;
+	return `${parts.lead}${attachedTail(parts.tail)}`;
 }
 
 interface SublineParts {
@@ -533,9 +577,10 @@ export function sublineParts(
 	width?: number,
 	objectBudget?: number,
 	omitRequester = false,
+	preserveClassMark = false,
 ): SublineParts {
 	const finished = "result" in call ? call : null;
-	if (isChainCall(call)) return chainSublineParts(call, finished, status, meta);
+	if (isChainCall(call)) return chainSublineParts(call, finished, status, meta, !preserveClassMark);
 	const row = resolveRow(call);
 	// A refused skill load reads as plainly as a load: what did not load, why,
 	// and the move that changes it.
@@ -546,8 +591,9 @@ export function sublineParts(
 		return { lead, tail: "" };
 	}
 	if (refusal !== null) {
-		const lead = `${classMark("knowledge", status === "error")}${toolMeta("skill")} ${theme.fg("skillIdentity", sanitizeCallTargetText(refusal.name))} ${verbText(theme, "knowledge", "not loaded")}${toolMeta(SEP)}${refusalFact(refusal)}${refusalReason(status, meta)}`;
-		return { lead, tail: statusGlyph(status, meta) };
+		const useOutcomeLead = !preserveClassMark;
+		const lead = `${settledLeadMark("knowledge", status, "knowledge", row.toolName, useOutcomeLead)}${toolMeta("skill")} ${theme.fg("skillIdentity", sanitizeCallTargetText(refusal.name))} ${verbText(theme, "knowledge", "not loaded")}${toolMeta(SEP)}${refusalFact(refusal)}${refusalReason(status, meta)}`;
+		return { lead, tail: statusGlyph(status, meta, useOutcomeLead) };
 	}
 	const settled =
 		status === "ok" ||
@@ -619,7 +665,10 @@ export function sublineParts(
 			: "";
 	// Arguments the row does not consume never ride the header; detailed states them as the card's `args` row.
 	const category = rowCategory(row);
-	const head = `${classMark(row.spec.class, status === "error", category, row.toolName)}${actor}${notRun || failedChange ? theme.fg("warning", verb) : verbText(theme, category, verb)}${object.length > 0 ? ` ${object}` : ""}${requestedBy}${scope}${answer}${resource}`;
+	const useOutcomeLead =
+		!preserveClassMark &&
+		!(status === "ok" && (row.context.cardAttached === true || tallied || row.toolName === ToolNames.Finish));
+	const head = `${settledLeadMark(row.spec.class, status, category, row.toolName, useOutcomeLead)}${actor}${notRun || failedChange ? theme.fg("warning", verb) : verbText(theme, category, verb)}${object.length > 0 ? ` ${object}` : ""}${requestedBy}${scope}${answer}${resource}`;
 	const provenance = meta.policy === undefined || meta.policy.runSubRows > 0;
 	const ledger = finished === null ? null : ledgerTail(finished, row, provenance);
 	const local = call.excludeFromContext === true ? toolMeta(`${SEP}not sent to model`) : "";
@@ -630,7 +679,7 @@ export function sublineParts(
 	// The batch's elapsed time is the run's own fact, so it shows at every tier, a failed batch's included.
 	const cardDuration = timeoutStated ? null : optionalCompactMs(meta.durationMs);
 	const tail =
-		status === "ok" && (row.context.cardAttached === true || tallied)
+		status === "ok" && (row.context.cardAttached === true || tallied || row.toolName === ToolNames.Finish)
 			? cardDuration === null
 				? ""
 				: toolMeta(`${SEP}${cardDuration}`)
@@ -645,6 +694,7 @@ export function sublineParts(
 							(status === "error" || status === "partial") && tallied
 								? { ...meta, policy: undefined, timeoutStated }
 								: { ...meta, exitStated: failedExit, timeoutStated },
+							useOutcomeLead,
 						);
 	const reason = refusalReason(status, meta);
 	return ledger !== null
@@ -724,7 +774,8 @@ function singleRowRightRail(parts: SublineParts): string {
 
 /** Live previews keep the phase beside the target even when arguments grow. */
 export function singleActionLine(lead: string, tail: string, width: number): string {
-	const status = truncateToWidth(tail, Math.max(0, width - 1), GLYPH.ellipsis);
+	const joinedTail = attachedTail(tail);
+	const status = truncateToWidth(joinedTail, Math.max(0, width - 1), GLYPH.ellipsis);
 	const budget = Math.max(1, width - visibleWidth(status));
 	return theme.base("toolSummary", releaseSpaces(`${truncateToWidth(lead, budget, GLYPH.ellipsis)}${status}`));
 }
@@ -760,18 +811,22 @@ export function previewActionRows(
 	const directRight = tryRightAligned(parts);
 	if (directRight !== null) return [directRight];
 	// A narrow row gives up who requested the call before any of the command it ran.
-	if (visibleWidth(`${parts.lead}${parts.tail}`) > width || ("result" in call && parts.head !== undefined)) {
+	if (
+		visibleWidth(`${parts.lead}${attachedTail(parts.tail)}`) > width ||
+		("result" in call && parts.head !== undefined)
+	) {
 		const withoutRequester = sublineParts(call, status, meta, width, undefined, true);
 		const rightNoReq = tryRightAligned(withoutRequester);
 		if (rightNoReq !== null) return [rightNoReq];
-		if (visibleWidth(`${parts.lead}${parts.tail}`) > width) parts = withoutRequester;
+		if (visibleWidth(`${parts.lead}${attachedTail(parts.tail)}`) > width) parts = withoutRequester;
 	}
-	const overflow = visibleWidth(`${parts.lead}${parts.tail}`) - width;
+	const joinedTail = attachedTail(parts.tail);
+	const overflow = visibleWidth(`${parts.lead}${joinedTail}`) - width;
 	// Under 60 columns the row would have to give up the command it names or cut
 	// a fact in half to stay on one line, so it wraps between its facts instead.
 	// A path or URL keeps its own tail when cut, so only a command wraps.
 	if (overflow > 0 && width < 60 && objectDisplay(resolveRow(call), width)?.style === "code")
-		return cardHead(parts.lead, parts.tail, width).map((line) => theme.base("toolSummary", line));
+		return cardHead(parts.lead, joinedTail, width).map((line) => theme.base("toolSummary", line));
 	if (overflow > 0 || ("result" in call && parts.head !== undefined && singleRowRightRail(parts).length > 0)) {
 		const row = resolveRow(call);
 		const finished = "result" in call ? call : null;
@@ -815,7 +870,7 @@ export function renderToolSubline(
 	// A failed call always shows its bounded body, which carries the diagnosis;
 	// the row states the outcome once and never excerpts the body onto itself.
 	const parts = sublineParts(call, status, meta, width);
-	return cardHead(parts.lead, parts.tail, width).map((line) => theme.base("toolSummary", line));
+	return cardHead(parts.lead, attachedTail(parts.tail), width).map((line) => theme.base("toolSummary", line));
 }
 
 /**
@@ -828,7 +883,7 @@ export function toolRowTitle(wire: ToolExecutionStart | ToolExecutionFinished): 
 	const call = presentedCall(wire);
 	const status = sublineStatus(call);
 	const meta: StatusMeta = "result" in call ? { outcome: call.outcome } : {};
-	return releaseSpaces(stripTerminalSequences(sublineParts(call, status, meta, undefined, undefined, true).lead));
+	return releaseSpaces(stripTerminalSequences(sublineParts(call, status, meta, undefined, undefined, true, true).lead));
 }
 
 /**
@@ -840,6 +895,7 @@ function chainSublineParts(
 	finished: ToolExecutionFinished | null,
 	status: HeaderStatus,
 	meta: StatusMeta,
+	useOutcomeLead = true,
 ): SublineParts {
 	const settled =
 		status === "ok" ||
@@ -870,7 +926,7 @@ function chainSublineParts(
 	const factText =
 		facts.length > 0 ? toolMeta(joinFacts(["", ...facts.map((fact) => sanitizeCallTargetText(fact))])) : "";
 	return {
-		lead: `${classMark(CHAIN_ROW.class, status === "error")}${verbText(theme, classCategory(CHAIN_ROW.class), verb)}${object}${factText}${refusalReason(status, meta)}`,
-		tail: statusGlyph(status, meta),
+		lead: `${settledLeadMark(CHAIN_ROW.class, status, classCategory(CHAIN_ROW.class), call.toolName, useOutcomeLead)}${verbText(theme, classCategory(CHAIN_ROW.class), verb)}${object}${factText}${refusalReason(status, meta)}`,
+		tail: statusGlyph(status, meta, useOutcomeLead),
 	};
 }

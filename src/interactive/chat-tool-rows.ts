@@ -9,7 +9,6 @@ import { visibleWidth } from "../engine/tui.js";
 import { sanitizeCallTargetText } from "../lib/call-target/call-target.js";
 import { holdUnresolvedStrings, redactSecretString } from "../lib/secrets/redaction.js";
 import type { WorkerEntryState } from "../session-control/worker-stream.js";
-import { cardRail } from "./card.js";
 import type { AssistantSegment, ToolSegment, WorkerTranscriptEntry } from "./chat-transcript-model.js";
 import { LiveToolView } from "./renderers/live-tool-view.js";
 import { previewBudget } from "./renderers/preview.js";
@@ -66,8 +65,11 @@ export function renderToolSegmentLines(
 		...shellActor(seg, nameRequester),
 	};
 	const options = { unbounded, diffStyle: seg.replayed ? ("plain" as const) : ("color" as const) };
-	if (unbounded && seg.finished) return renderToolExecution(finished, width, options);
-	if (seg.finished) return renderToolPreview(finished, width, detail, { ...options, terminalRows });
+	if (seg.finished) {
+		return unbounded
+			? renderToolExecution(finished, width, options)
+			: renderToolPreview(finished, width, detail, { ...options, terminalRows });
+	}
 	seg.live ??= new LiveToolView();
 	// A command the model asked for keeps running until its process exits, so a stop that went out is its own row.
 	const stopRow =
@@ -189,19 +191,17 @@ export function foldFamily(seg: AssistantSegment | undefined): ToolFoldFamily | 
 
 /**
  * Whether a tool block opens a blank row on both sides. Compact stacks every tool row. Elsewhere a body (arguments,
- * output, a diff) opens a gap, except a failure's own reason rows, which belong to its row as its wrap does.
+ * output, a diff) or a failed call opens a gap so failures and multi-row actions stand apart from clean reads.
  */
 export function toolBlockGap(
 	body: boolean,
-	lines: readonly string[],
+	_lines: readonly string[],
 	failed: boolean,
 	detail: TranscriptDetailPolicy,
 ): boolean {
-	if (!body) return false;
 	if (!detail.evidence) return false;
-	if (!failed) return true;
-	const rail = cardRail();
-	return lines.some((line) => line.startsWith(rail));
+	if (failed) return true;
+	return body;
 }
 
 /** A settled call that failed or was refused, whose reason rows hang under its row. */
