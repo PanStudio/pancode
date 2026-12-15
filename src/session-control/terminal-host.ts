@@ -14,7 +14,8 @@
  * Read-only views follow their opener's lifecycle. Commands and peer sessions live independently.
  */
 import { randomBytes } from "node:crypto";
-import { basename } from "node:path";
+import { existsSync } from "node:fs";
+import { basename, dirname, join } from "node:path";
 import { isSafeId } from "../core/safe-id.js";
 import type { LaunchFirst, SessionLaunch } from "../domains/agentives/mail-ops.js";
 import { attachSocketReady } from "../domains/attach/index.js";
@@ -259,6 +260,21 @@ async function taskMail(task: string, sessionId: string): Promise<{ first: Launc
 	};
 }
 
+function resolveWorkerViewEntry(pancode: ReadonlyArray<string>): string | null {
+	if (pancode.length < 2) return null;
+	const entryScript = pancode[1];
+	if (entryScript === undefined || entryScript.length === 0) return null;
+	const normalized = entryScript.replaceAll("\\", "/");
+	let candidate: string | null = null;
+	if (normalized.endsWith("/dist/cli/index.js") || normalized === "dist/cli/index.js") {
+		candidate = join(dirname(dirname(entryScript)), "interactive", "worker-view", "entry.js");
+	} else if (normalized.endsWith("/bin/pancode.cjs") || normalized === "bin/pancode.cjs") {
+		candidate = join(dirname(dirname(entryScript)), "dist", "interactive", "worker-view", "entry.js");
+	}
+	if (candidate === null || !existsSync(candidate)) return null;
+	return candidate;
+}
+
 async function programFor(
 	plan: TerminalOpenPlan,
 	binding: TerminalBinding,
@@ -313,7 +329,16 @@ async function programFor(
 			...(parent !== null ? [PANTERM_PARENT_TAB_FLAG, parent] : []),
 			...(plan.closesAfterRun ? [PANTERM_CLOSE_AFTER_RUN_FLAG] : []),
 		];
-		built = pancode(["fleet", "view", plan.run ?? "", "--follow", "--all", ...lane], plan.title ?? "Worker view");
+		const workerViewEntry = resolveWorkerViewEntry(binding.pancode);
+		const title = plan.title ?? "Worker view";
+		built =
+			workerViewEntry !== null && binding.pancode[0] !== undefined
+				? binding.program(
+						[binding.pancode[0], workerViewEntry, plan.run ?? "", "--all", ...lane, viewOwnerArg(sessionId)],
+						{ cwd: plan.cwd, title: pantermTabTitle(title) },
+						binding.homeEnv,
+					)
+				: pancode(["fleet", "view", plan.run ?? "", "--follow", "--all", ...lane], title);
 	} else if (plan.kind === "dashboard") {
 		built =
 			plan.where === "float"
