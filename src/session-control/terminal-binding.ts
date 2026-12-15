@@ -29,7 +29,7 @@ import {
 	titlePantermTab,
 	watchPantermWindow,
 } from "../lib/panterm/control.js";
-import { pantermTabLaunch } from "../lib/panterm/thread-tabs.js";
+import { pancodeLaunchCommand, pantermTabLaunch } from "../lib/panterm/thread-tabs.js";
 import { createRemoteLaneClient } from "./remote-lane-client.js";
 import type { PantermClient, StageSessionLaunch, TerminalBinding, TerminalProgram } from "./terminal-host.js";
 
@@ -118,8 +118,6 @@ export async function bindTerminal(
 	platform: NodeJS.Platform = process.platform,
 ): Promise<TerminalBinding | { readonly unavailable: string }> {
 	if (process.stdout.isTTY !== true) return { unavailable: "tab and pane control is unavailable in this session" };
-	const entry = process.argv[1];
-	const pancode = entry !== undefined && entry !== process.execPath ? [process.execPath, entry] : [process.execPath];
 	const mailHooks = createMailLaunchHooks();
 
 	if (!isPantermControlAvailable(env)) {
@@ -129,7 +127,9 @@ export async function bindTerminal(
 				client: null,
 				remoteLane: createRemoteLaneClient(remoteRef),
 				self: { tabId: null, paneId: null },
-				pancode,
+				get pancode() {
+					return pancodeLaunchCommand();
+				},
 				homeEnv: homeEnv(env),
 				...mailHooks,
 				program: () => ({ error: "remote tab lane launches fixed PanCode tabs through the local window bridge only" }),
@@ -184,7 +184,9 @@ export async function bindTerminal(
 	return {
 		client,
 		self: { tabId: idFrom(env, PANTERM_TAB_ENV), paneId: idFrom(env, PANTERM_PANE_ENV) },
-		pancode,
+		get pancode() {
+			return pancodeLaunchCommand();
+		},
 		homeEnv: homeEnv(env),
 		...mailHooks,
 		program(vector, tab, extraEnv): TerminalProgram | { readonly error: string } {

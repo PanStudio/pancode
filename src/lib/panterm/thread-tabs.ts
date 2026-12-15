@@ -12,6 +12,8 @@ import { userInfo } from "node:os";
 import { join } from "node:path";
 import { GLYPH } from "../../core/glyphs.js";
 import { sameDirectory } from "../../core/leading-cd.js";
+import { resolvePackageRoot } from "../../core/package-root.js";
+import { activatedNativeSwitch } from "../../core/running-build.js";
 import { assertSafeId } from "../../core/safe-id.js";
 import { sanitizeCallTargetText } from "../call-target/call-target.js";
 import type { LiveSessionRecord } from "../heartbeat/heartbeat.js";
@@ -41,12 +43,26 @@ export interface PantermTabHost {
 	readonly entryScript?: string;
 }
 
-const processHost = (): PantermTabHost => ({
-	env: process.env,
-	platform: process.platform,
-	execPath: process.execPath,
-	...(process.argv[1] !== undefined ? { entryScript: process.argv[1] } : {}),
-});
+/**
+ * Resolves the PanCode launch vector from `<prefix>/install.json` so tabs opened after a native upgrade run the
+ * activated version's Node and entry instead of the running process's old executable.
+ */
+export function pancodeLaunchCommand(): [string, ...string[]] {
+	const next = activatedNativeSwitch(resolvePackageRoot());
+	if (next !== null && next.node !== null) return [next.node, next.entry];
+	const entry = process.argv[1];
+	return entry !== undefined && entry !== process.execPath ? [process.execPath, entry] : [process.execPath];
+}
+
+const processHost = (): PantermTabHost => {
+	const [execPath, entryScript] = pancodeLaunchCommand();
+	return {
+		env: process.env,
+		platform: process.platform,
+		execPath,
+		...(entryScript !== undefined ? { entryScript } : {}),
+	};
+};
 
 /** Automatic titles name the task, not the agent or its group. Explicit renames bypass this. */
 export function pantermTabTitle(text: string): string {
