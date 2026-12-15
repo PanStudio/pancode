@@ -6,9 +6,11 @@ import { formatCount } from "../core/format-time.js";
 import { ConfigDomainModule } from "../domains/config/module.js";
 import { ensurePancodeState } from "../domains/install/index.js";
 import type { ConnectionStatus, ProvidersContract } from "../domains/providers/contract.js";
+import type { PassiveLocalCandidate } from "../domains/providers/index.js";
 import {
 	modelCandidatesForStatus,
 	modelListNoteForStatus,
+	readPassiveLocalModels,
 	resolveModelCapabilities,
 	resolveRuntimeConnection,
 } from "../domains/providers/index.js";
@@ -40,7 +42,9 @@ const HELP = `pancode models [<search>] [--connection <id>] [--json] [--offline]
 
 List the models each configured connection serves. A connection whose provider lists
 its models live is asked; when it cannot be asked or does not answer, the list
-is the cached list or the provider catalog, with a note saying why.
+is the cached list or the provider catalog, with a note saying why. In an attended
+terminal without --json, --offline, or --connection, also show candidate IDs from
+detected unconfigured local servers.
 
 Options:
   --offline   use cached/configured/catalog model hints without probing connections
@@ -94,6 +98,10 @@ export async function runModelsCommand(args: ReadonlyArray<string>): Promise<num
 		await loaded.stop();
 		return 1;
 	}
+	// Run the passive loopback scan in parallel with configured probes only in attended table listings (#66).
+	const passivePromise: Promise<PassiveLocalCandidate[]> = shouldScanPassiveLocal(parsed)
+		? readPassiveLocalModels(providers.list().map((entry) => entry.connection.url)).catch(() => [])
+		: Promise.resolve([]);
 	if (!parsed.offline) {
 		try {
 			await providers.probeAllLive();
@@ -109,16 +117,27 @@ export async function runModelsCommand(args: ReadonlyArray<string>): Promise<num
 	}
 	const filtered = parsed.connection ? entries.filter((e) => e.connection.id === parsed.connection) : entries;
 	const rows = collectRows(filtered, providers).filter((row) => matchesSearch(row, parsed.search));
+	const detected = (await passivePromise).filter((row) => matchesDetectedSearch(row, parsed.search));
 
 	if (parsed.json) {
 		process.stdout.write(`${JSON.stringify(rows, null, 2)}\n`);
-	} else if (rows.length === 0) {
+	} else if (rows.length === 0 && detected.length === 0) {
 		process.stdout.write(`${emptyModelsMessage(parsed, entries.length, filtered.length)}\n`);
 	} else {
-		renderRows(rows);
+		if (rows.length > 0) renderRows(rows);
+		if (detected.length > 0) {
+			if (rows.length > 0) process.stdout.write("\n");
+			renderDetectedRows(detected);
+		}
 	}
 	await loaded.stop();
 	return 0;
+}
+
+function shouldScanPassiveLocal(parsed: ModelArgs): boolean {
+	if (parsed.json || parsed.offline || parsed.connection !== undefined) return false;
+	if (process.env.PANCODE_INTERACTIVE === "0") return false;
+	return process.stdin.isTTY === true && process.stdout.isTTY === true;
 }
 
 function collectRows(entries: ReadonlyArray<ConnectionStatus>, providers: ProvidersContract): ModelRow[] {
@@ -293,6 +312,27 @@ function renderRows(rows: ReadonlyArray<ModelRow>): void {
 	}
 }
 
+function detectedTableLines(rows: ReadonlyArray<PassiveLocalCandidate>): string[] {
+	const headers = ["URL", "RUNTIME", "MODEL"];
+	const cells = rows.map((row) => [row.url, row.runtimeId, row.modelId]);
+	const widths = headers.map((h, col) => Math.max(h.length, ...cells.map((cell) => cell[col]?.length ?? 0)));
+	const formatLine = (values: ReadonlyArray<string>): string =>
+		values
+			.map((value, col) => value.padEnd(widths[col] ?? 0))
+			.join(COLUMN_GAP)
+			.trimEnd();
+	return [formatLine(headers), ...cells.map(formatLine)];
+}
+
+function renderDetectedRows(rows: ReadonlyArray<PassiveLocalCandidate>): void {
+	const [header, ...body] = detectedTableLines(rows);
+	process.stdout.write(`${chalk.bold("Detected, not configured")}\n`);
+	process.stdout.write(`${chalk.bold(header ?? "")}\n`);
+	for (const line of body) {
+		process.stdout.write(`${line}\n`);
+	}
+}
+
 function matchesSearch(row: ModelRow, search: string | undefined): boolean {
 	if (!search) return true;
 	const needle = search.toLowerCase();
@@ -301,5 +341,15 @@ function matchesSearch(row: ModelRow, search: string | undefined): boolean {
 		row.runtimeId.toLowerCase().includes(needle) ||
 		(row.modelId ?? "").toLowerCase().includes(needle) ||
 		(row.state ?? "").toLowerCase().includes(needle)
+	);
+}
+
+function matchesDetectedSearch(row: PassiveLocalCandidate, search: string | undefined): boolean {
+	if (!search) return true;
+	const needle = search.toLowerCase();
+	return (
+		row.url.toLowerCase().includes(needle) ||
+		row.runtimeId.toLowerCase().includes(needle) ||
+		row.modelId.toLowerCase().includes(needle)
 	);
 }

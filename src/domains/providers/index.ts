@@ -110,6 +110,8 @@ export {
 } from "./model-runtime-capabilities.js";
 export type { PickerEntry, PickerRowsInput } from "./picker-rows.js";
 export { buildPickerEntries, pickerEntries, pickerRows, warmPickerRows } from "./picker-rows.js";
+export type { PassiveLocalCandidate, PassiveLocalRuntimeId, PassiveLocalScanOptions } from "./probe/passive-local.js";
+export { normalizePassiveOriginKey, PASSIVE_LOCAL_PORTS, readPassiveLocalModels } from "./probe/passive-local.js";
 export { probeOpenAICompatReasoningControl } from "./probe/reasoning.js";
 export {} from "./probe/reasoning-cache.js";
 export { getRuntimeRegistry } from "./registry.js";
