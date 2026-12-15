@@ -284,7 +284,22 @@ export function createPresentationFacts(scope: PresentationScope) {
 			if (payload.tool === "tasks") harnessFacts.bump();
 		}),
 	];
+	const fleetBand: FleetBand = createFleetBand({
+		facts: harnessFacts,
+		isDockOpen: () =>
+			dockTop(deps.tui) !== null || (deps.getOverlayState !== undefined && deps.getOverlayState() !== "closed"),
+		isFleetBoardOpen: () => deps.getOverlayState?.() === "dispatch-board",
+		getTerminalRows: () => deps.terminal.rows ?? process.stdout.rows ?? 40,
+		onExpiry: () => {
+			if (scope.tickersStopped) return;
+			scope.footer?.refresh();
+			requestRender();
+		},
+		...(deps.now ? { now: deps.now } : {}),
+	});
+	scope.fleetBandRef = fleetBand;
 	const unsubscribeStatusFacts = (): void => {
+		fleetBand.dispose?.();
 		unsubscribeStatus?.();
 		unsubscribeTitle();
 		unsubscribeSessionSwitch();
@@ -292,15 +307,6 @@ export function createPresentationFacts(scope: PresentationScope) {
 		unsubscribeSessionRenamed();
 		for (const stop of unsubscribeBadgeEvents) stop();
 	};
-	const fleetBand: FleetBand = createFleetBand({
-		facts: harnessFacts,
-		isDockOpen: () =>
-			dockTop(deps.tui) !== null || (deps.getOverlayState !== undefined && deps.getOverlayState() !== "closed"),
-		isFleetBoardOpen: () => deps.getOverlayState?.() === "dispatch-board",
-		getTerminalRows: () => deps.terminal.rows ?? process.stdout.rows ?? 40,
-		...(deps.now ? { now: deps.now } : {}),
-	});
-	scope.fleetBandRef = fleetBand;
 	const contextProgress = createContextProgressRail(
 		() => contextActivityStore.current(),
 		(activity) =>

@@ -13,8 +13,9 @@
  *   `dockRuns` (0/3/5), `hintRow`, `evidence`, and `provenance` — never literal tier comparisons.
  * - One continuous motion owner per screen: the activity row above the composer owns `activityMark`
  *   and `paintBrandShimmer`; this deck stays calm and high-density.
- * - Red is reserved strictly for unresolved worker failures (`classifySettledFailures`); recovered
- *   retries fold to a quiet provenance count in `STANDING`.
+ * - Transient settled worker failures belong to the Fleet band and durable history belongs to `/fleet`,
+ *   so the deck keeps only retry state (`retrying` in the header, `recovered (/fleet)` in `STANDING`)
+ *   and does not repeat transient worker failures; separate operator-started notifications remain intentional (#70).
  */
 
 import { formatCount, formatElapsed } from "../../core/format-time.js";
@@ -55,7 +56,7 @@ import { skinEpoch } from "../theme/tokens.js";
 import { type ContextOccupancyFacts, contextBreakdownForBar, contextReadingQualifier } from "./context-rail.js";
 import type { FooterDashboardRenderState } from "./dashboard.js";
 import { extensionFactsKey, renderExtensionsIsland } from "./extension-facts.js";
-import { classifySettledFailures, type FleetAttentionCounts, formatAttentionCounts } from "./fleet-band.js";
+import { classifySettledFailures } from "./fleet-band.js";
 import { formatNotificationPanel } from "./notifications.js";
 import { contextOccupancyFrom, footerRateSpeed, isMainBusy } from "./status-line.js";
 
@@ -63,7 +64,6 @@ const PACKAGE_VERSION = readPancodeVersion();
 const TAG_COL_WIDTH = 10;
 const TAG_COL_NARROW = 8;
 const NARROW_TAGS: Readonly<Record<string, string>> = {
-	"NEEDS YOU": "ALERT",
 	"BG AGENT": "AGENT",
 	STANDING: "SETUP",
 	"LAST TURN": "TURN",
@@ -235,7 +235,7 @@ function formatCompactionStepper(theme: PancodeTheme, activity: ContextActivityS
 function buildStandingSummary(
 	theme: PancodeTheme,
 	state: FooterDashboardRenderState,
-	quietedFailures: { readonly succeededRetryCount: number; readonly earlier: FleetAttentionCounts },
+	succeededRetryCount: number,
 ): { activeTaskLine: string | null; standingLine: string } {
 	const sep = theme.fg("separator", ` ${GLYPH.sep} `);
 	const parts: string[] = [];
@@ -281,12 +281,8 @@ function buildStandingSummary(
 			`${theme.fg("fieldName", "hooks")} ${theme.fg("counter", `${ext.hooks}`)} ${theme.fg("annotation", "active")}`,
 		);
 	}
-	if (quietedFailures.succeededRetryCount > 0) {
-		parts.push(theme.fg("metadata", `${quietedFailures.succeededRetryCount} recovered (/fleet)`));
-	}
-	const earlierText = formatAttentionCounts(quietedFailures.earlier, "earlier");
-	if (earlierText !== null) {
-		parts.push(theme.fg("metadata", `${earlierText} (/fleet)`));
+	if (succeededRetryCount > 0) {
+		parts.push(theme.fg("metadata", `${succeededRetryCount} recovered (/fleet)`));
 	}
 	if (parts.length === 0) {
 		parts.push(theme.fg("annotation", "ready for turns, workers, or background agents"));
@@ -502,11 +498,8 @@ export function renderDeckDrawer(
 	const sep = theme.fg("separator", ` ${GLYPH.sep} `);
 	const innerW = Math.max(16, w - 4); // `paintRaisedSurfaceRow` pads 1 col each side + `┃ ` (2)
 
-	const { unresolved, succeededRetryCount, retryingCount, earlier } = classifySettledFailures(
-		activeWorkers,
-		state.settledWorkerRows ?? [],
-		state.lastCleanTurnSettledAt ?? null,
-	);
+	// Transient worker failures belong to the Fleet band and `/fleet`, so the deck reads only retry counts here (#70).
+	const { succeededRetryCount, retryingCount } = classifySettledFailures(activeWorkers, state.settledWorkerRows ?? []);
 	const telemetry = state.telemetry;
 	const ready = telemetry.kind === "ready" ? telemetry : null;
 	const speed = footerRateSpeed(state);
@@ -542,15 +535,6 @@ export function renderDeckDrawer(
 			theme.style(voice.phase === "listening" ? "wordmark" : "warning", `${GLYPH.running} ${voiceLabel}`, {
 				bold: true,
 			}),
-		);
-	}
-	if (unresolved.length > 0) {
-		statusPills.push(
-			theme.style(
-				"error",
-				`${GLYPH.error} ${unresolved.length} unresolved ${unresolved.length === 1 ? "failure" : "failures"}`,
-				{ bold: true },
-			),
 		);
 	}
 	if (retryingCount > 0) {
@@ -621,18 +605,7 @@ export function renderDeckDrawer(
 
 	const rows: string[] = [lrLine(headerLeft, statusPills.join(sep), innerW)];
 
-	// 1. UNRESOLVED FAILURES BAND (red strictly earned)
-	const top = unresolved[0];
-	if (top !== undefined) {
-		const reason = clean(top.outcomeDetail ?? top.validationFailure ?? top.status);
-		const more = unresolved.length > 1 ? `${sep}${theme.fg("error", `+${unresolved.length - 1} more`)}` : "";
-		const errBody = `${theme.fg("error", GLYPH.error)} ${theme.style("error", clean(top.agentId), { bold: true })} ${theme.fg("fieldValue", reason)}${sep}${theme.fg("counter", formatElapsed(top.elapsedMs))}${more}`;
-		const model = clean(top.wireModelId.split("/").at(-1) ?? top.wireModelId);
-		const errRight = `${theme.fg("metadata", model)}${sep}${theme.fg("keyboardHint", "/fleet")}`;
-		rows.push(taggedRow(theme, "NEEDS YOU", "error", errBody, errRight, innerW));
-	}
-
-	// 2. COMPACTION BAND (live pipeline stepper + token reclaim delta from real ContextActivitySnapshot)
+	// 1. COMPACTION BAND (live pipeline stepper + token reclaim delta from real ContextActivitySnapshot)
 	if (compacting) {
 		const stepper =
 			ctxSnapshot !== null
@@ -663,7 +636,7 @@ export function renderDeckDrawer(
 		}
 	}
 
-	// 3. FLEET / WORKERS BAND (bounded by policy.dockRuns)
+	// 2. FLEET / WORKERS BAND (bounded by policy.dockRuns)
 	if (activeWorkers.length > 0 && policy.dockRuns > 0) {
 		const shown = activeWorkers.slice(0, Math.min(3, policy.dockRuns));
 		for (const [i, worker] of shown.entries()) {
@@ -685,7 +658,7 @@ export function renderDeckDrawer(
 		}
 	}
 
-	// 4. BACKGROUND AGENTS BAND (real BackgroundCall + non-compaction ContextActivitySnapshot)
+	// 3. BACKGROUND AGENTS BAND (real BackgroundCall + non-compaction ContextActivitySnapshot)
 	for (const call of bgCalls.slice(0, 2)) {
 		const elapsed = formatElapsed(Math.max(0, state.now - call.startedAt));
 		const model = clean(call.model.split("/").at(-1) ?? call.model);
@@ -715,7 +688,7 @@ export function renderDeckDrawer(
 		);
 	}
 
-	// 5. ACTIVE TOOL EXECUTION BAND
+	// 4. ACTIVE TOOL EXECUTION BAND
 	if (busy && state.status.phase === "tool_running" && !compacting) {
 		const tool = state.status.tool;
 		const elapsed = formatElapsed(Math.max(0, state.now - (state.status.toolStartedAt ?? state.status.since)));
@@ -738,7 +711,7 @@ export function renderDeckDrawer(
 		rows.push(taggedRow(theme, "EXEC", "wordmark", execBody, tallyRight, innerW));
 	}
 
-	// 6. LIVE STREAMING TELEMETRY BAND
+	// 5. LIVE STREAMING TELEMETRY BAND
 	if (streaming && !compacting) {
 		const elapsed = formatElapsed(Math.max(0, state.now - (state.status.phaseSince ?? state.status.since)));
 		const phaseWord =
@@ -758,7 +731,7 @@ export function renderDeckDrawer(
 		rows.push(taggedRow(theme, "STREAM", "wordmark", joinParts(theme, streamParts, innerW - 24), right, innerW));
 	}
 
-	// 7. BUDGET ROW (always shown: high-density context + breakdown + cache + perf; the STREAM row owns live speed)
+	// 6. BUDGET ROW (always shown: high-density context + breakdown + cache + perf; the STREAM row owns live speed)
 	const streamOwnsSpeed = streaming && !compacting;
 	const ctxFacts = contextOccupancyFrom(state);
 	const cacheText =
@@ -775,7 +748,7 @@ export function renderDeckDrawer(
 	const budgetRow = formatBudgetRow(theme, state, ctxFacts, cacheText, perfText, innerW - TAG_COL_WIDTH);
 	rows.push(taggedRow(theme, "BUDGET", "metricValue", budgetRow.body, budgetRow.right, innerW));
 
-	// 8. STANDING / BOARD / LAST TURN / SESSION / TRACE ROWS — strictly bounded by TierPolicy (one labeled period per row)
+	// 7. STANDING / BOARD / LAST TURN / SESSION / TRACE ROWS — strictly bounded by TierPolicy (one labeled period per row)
 	const workerExpansion = activeWorkers.length > 0 && policy.dockRuns > 0 ? Math.min(2, activeWorkers.length) : 0;
 	const baseMaxRows = Math.max(2, policy.dashboardRows + workerExpansion);
 	const shellSlot = activeShells.length > 0 ? 1 : 0;
@@ -783,7 +756,7 @@ export function renderDeckDrawer(
 		shellSlot > 0 ? Math.max(baseMaxRows, rows.length + shellSlot + (policy.provenance ? 1 : 0)) : baseMaxRows;
 	const preTraceLimit = policy.provenance ? Math.max(2, maxRows - 1) : maxRows;
 
-	// 7b. LOOP, SHELL and YOLO rows follow BUDGET, so the row under the header never moves with them.
+	// 6b. LOOP, SHELL and YOLO rows follow BUDGET, so the row under the header never moves with them.
 	const activeLoops = loops.filter((job) => job.state !== "terminal");
 	if (activeLoops.length > 0 && rows.length + shellSlot < preTraceLimit) {
 		const loopRow = formatLoopRow(theme, activeLoops, state.now);
@@ -799,10 +772,7 @@ export function renderDeckDrawer(
 		rows.push(taggedRow(theme, "YOLO", "yoloLabel", yoloRow.body, yoloRow.right, innerW));
 	}
 
-	const { activeTaskLine, standingLine } = buildStandingSummary(theme, state, {
-		succeededRetryCount,
-		earlier,
-	});
+	const { activeTaskLine, standingLine } = buildStandingSummary(theme, state, succeededRetryCount);
 	const toolsLine = buildToolTallyLine(theme, state);
 
 	if (policy.evidence && rows.length < preTraceLimit) {
@@ -853,7 +823,7 @@ export function renderDeckDrawer(
 		}
 	}
 
-	// 9. TRACE ROW (Detailed tier: `policy.provenance === true` — strictly whole-session provenance & #434 invariants)
+	// 8. TRACE ROW (Detailed tier: `policy.provenance === true` — strictly whole-session provenance & #434 invariants)
 	if (policy.provenance && rows.length < maxRows) {
 		const traceParts: string[] = [];
 		if (telemetry.kind === "ready") {
@@ -907,8 +877,7 @@ export function renderDeckDrawer(
 		activeWorkers.length > 0 ||
 		bgCalls.length > 0 ||
 		hasRunningShell ||
-		ctxActivityRunning ||
-		unresolved.length > 0;
+		ctxActivityRunning;
 	const topRail = paintRaisedSurfaceRow(
 		baseTheme,
 		paintSpectrumRule(baseTheme, Math.max(1, w - 2), live ? GLYPH.laneRule : GLYPH.rule),
