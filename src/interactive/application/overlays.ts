@@ -168,6 +168,7 @@ export function createAppOverlays(scope: ApplicationScope) {
 			editorSubmit.submitEditorText(prompt);
 		},
 		getSidebarRailWidth: () => scope.sidebarRail?.renderedWidth() ?? 0,
+		captureSidebarRailFocusRelease: () => scope.sidebarRail?.captureFocusRelease() ?? null,
 	});
 	// Bind attach screen ports only after `scope.overlayLifecycle` exists so `bindControlScreen`
 	// and `--attach` startup never dereference `overlayLifecycle` before it is constructed.

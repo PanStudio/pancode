@@ -125,7 +125,7 @@ export interface ApplicationControllerDeps {
 	forwardFocusedInput: (data: string) => void;
 	cancelFocusedOwner: () => void;
 	/** The rail holding the keyboard beside the composer, or null (keys spec row F). */
-	focusedRail: () => Pick<RailFocusOwner, "handleFocusKey"> | null;
+	focusedRail: () => Pick<RailFocusOwner, "handleFocusKey" | "blur"> | null;
 	isAutocompleteVisible: () => boolean;
 	matchesRepeatableInput: (data: string) => boolean;
 	routeComposerKey: (data: string) => boolean;
@@ -464,9 +464,20 @@ export function createApplicationController(deps: ApplicationControllerDeps): Ap
 		const closesSuggestions = before === "closed" && deps.isAutocompleteVisible();
 		// The leader menu is a surface too: a second Esc right after the one that closed it must not reach the run.
 		const closesLeader = deps.leaderKeys.isPending();
+		const closesSearch = deps.isSearchFocused();
 		const result = routeInput(data);
-		if (closesSuggestions || closesLeader || (before !== "closed" && deps.getOverlayState() === "closed")) {
+		const after = deps.getOverlayState();
+		if (closesSuggestions || closesLeader || (before !== "closed" && after === "closed")) {
 			lastOwnerEscapeAt = deps.clock.now();
+		}
+		// Closing top-level Agents or Tasks with Esc returns input to chat even when opened from a focused rail (#85).
+		if (
+			!closesLeader &&
+			!closesSearch &&
+			(before === "dispatch-board" || before === "tasks") &&
+			(after === "closed" || after === "permission-confirm")
+		) {
+			deps.focusedRail()?.blur();
 		}
 		return result;
 	};
