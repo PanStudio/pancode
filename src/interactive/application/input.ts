@@ -11,7 +11,7 @@ import { GLYPH } from "../../core/glyphs.js";
 import { flushHarnessProfile } from "../../core/harness-profile.js";
 import { getTerminationCoordinator } from "../../core/termination.js";
 import type { ThinkingLevel } from "../../domains/providers/index.js";
-import { isKeyRelease, type KeyId, TuiAltScreen } from "../../engine/tui.js";
+import { type ApplicationInputResult, isKeyRelease, type KeyId, TuiAltScreen } from "../../engine/tui.js";
 import { autonomyRank } from "../../lib/autonomy/autonomy.js";
 import type { VoiceSlashAction } from "../../session-control/slash-command-types.js";
 import { toggleContextBoard } from "../context-board.js";
@@ -24,7 +24,7 @@ import { dispatchInteractiveAction } from "../interactive-key-actions.js";
 import { resolveAvailableThinkingLevels } from "../interactive-slash-runtime.js";
 import type { RailFocusOwner } from "../keyboard-owner.js";
 import { releaseRegularDock } from "../layout.js";
-import { createPantermShellLauncher, isPantermShellShortcut } from "../panterm-shell.js";
+import { createPantermShellShortcut } from "../panterm-shell.js";
 import { suspendProcessUntilContinued } from "../process-suspend.js";
 import { isPointerPress } from "../terminal-reports.js";
 import { REPORT_OFFER_NOTICE_KEY } from "./overlays.js";
@@ -486,6 +486,38 @@ function createVoiceController(scope: ApplicationScope) {
 	};
 }
 
+function registerApplicationInputListener(
+	scope: ApplicationScope,
+	handlePantermShellInput: (data: string) => ApplicationInputResult,
+	listener: (data: string) => ApplicationInputResult,
+): void {
+	const { tui, lease } = scope;
+	const { notify } = scope.appPresentation;
+	const handleInput = (data: string): ApplicationInputResult => {
+		if (scope.arcade?.isOpen()) {
+			scope.arcade.handleInput(data);
+			return { consume: true };
+		}
+		const overlayState = scope.overlayLifecycle.getState();
+		try {
+			const result = listener(data);
+			if (result !== undefined) return result;
+			return handlePantermShellInput(data);
+		} catch (error) {
+			if (overlayState === "closed") throw error;
+			scope.overlayLifecycle.closeOverlay();
+			notify(
+				"error",
+				`Overlay closed after an input error: ${error instanceof Error ? error.message : String(error)}`,
+				"overlay:input-error",
+			);
+			return { consume: true };
+		}
+	};
+	if (lease) lease.registerApplicationInput(handleInput);
+	else tui.setApplicationInputPolicy(handleInput);
+}
+
 export function createAppInput(scope: ApplicationScope) {
 	const { deps, tui, shell, lease, exitSummary, sessionFile, renderTrace } = scope;
 	const { updateAbort, extensionKeys, operatorExtensions, devSession, workspaceSurfaces, ambientSurfaces } =
@@ -582,7 +614,10 @@ export function createAppInput(scope: ApplicationScope) {
 	};
 	const focusRail = (side: "left" | "right"): boolean => focusOwner(railAt(side));
 	const voice = createVoiceController(scope);
-	const pantermShell = createPantermShellLauncher({
+	const pantermShell = createPantermShellShortcut({
+		canHandle: () =>
+			scope.overlayLifecycle.getState() === "closed" && !(tui instanceof TuiAltScreen && tui.isSearchFocused),
+		matchesKey: (data, keyId) => keybindings.matchesKey(data, keyId),
 		getCwd: () => scope.sidebarNav.getCwd?.() ?? deps.session?.current()?.cwd ?? process.cwd(),
 		notify,
 	});
@@ -933,39 +968,7 @@ export function createAppInput(scope: ApplicationScope) {
 				else await shell.settle();
 			}
 		},
-		registerInputListener: (listener) => {
-			const handleInput: typeof listener = (data) => {
-				if (scope.arcade?.isOpen()) {
-					scope.arcade.handleInput(data);
-					return { consume: true };
-				}
-				const overlayState = scope.overlayLifecycle.getState();
-				try {
-					const result = listener(data);
-					if (result !== undefined) return result;
-					if (
-						scope.overlayLifecycle.getState() === "closed" &&
-						!(tui instanceof TuiAltScreen && tui.isSearchFocused) &&
-						isPantermShellShortcut(data, keybindings.matchesKey)
-					) {
-						pantermShell.open();
-						return { consume: true };
-					}
-					return undefined;
-				} catch (error) {
-					if (overlayState === "closed") throw error;
-					scope.overlayLifecycle.closeOverlay();
-					notify(
-						"error",
-						`Overlay closed after an input error: ${error instanceof Error ? error.message : String(error)}`,
-						"overlay:input-error",
-					);
-					return { consume: true };
-				}
-			};
-			if (lease) lease.registerApplicationInput(handleInput);
-			else tui.setApplicationInputPolicy(handleInput);
-		},
+		registerInputListener: (listener) => registerApplicationInputListener(scope, pantermShell.handleInput, listener),
 		onOperatorKey: () => {
 			scope.lastOperatorInputAt = Date.now();
 			scope.reportOffers?.poke();
