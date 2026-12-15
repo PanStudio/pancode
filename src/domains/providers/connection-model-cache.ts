@@ -26,6 +26,7 @@ import {
 } from "./types/connection-descriptor.js";
 import type { ProbeResult, RuntimeDescriptor } from "./types/runtime-descriptor.js";
 
+// Default freshness of discovered models; unchanged snapshots are checked at half this age.
 export const CONNECTION_MODEL_CACHE_TTL_MS = 24 * 60 * 60 * 1_000;
 const CONNECTION_MODEL_CACHE_VERSION = 1;
 const CONNECTION_MODEL_CACHE_MAX_MODELS = 4_096;
