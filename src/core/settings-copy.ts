@@ -305,10 +305,11 @@ export const SETTINGS_COPY: Readonly<Partial<Record<SettingsLeafPath | SettingsC
 	},
 	"context.toolResultMaxBytes": {
 		label: "Maximum tool result size",
-		description: "Maximum bytes returned from one tool result before the full text spills to scratch.",
+		description:
+			"Maximum final model bytes for one tool result, including headers, notices and framing, through background shell collection and single gateway calls.",
 		help:
-			"At least 4 KB. The Tool output per turn limit still caps the whole turn, even if this per-result limit is higher.",
-		values: { "*": "keep each tool result up to {value}; the rest goes to a file" },
+			"At least 4 KB. Tighter per-tool, source, media or Tool output per turn limits still apply; oversize retained text spills to scratch when the tool offloads.",
+		values: { "*": "cap each tool result's model payload at {value}" },
 	},
 	"context.workingSet.enabled": {
 		label: "Clear old tool output",
@@ -575,9 +576,10 @@ export const SETTINGS_COPY: Readonly<Partial<Record<SettingsLeafPath | SettingsC
 	},
 	"safety.limits.observationBytesPerTurn": {
 		label: "Tool output per turn",
-		description: "Combined tool output PanCode may read during one turn.",
+		description:
+			"Combined observation tool output PanCode may read during one turn; PanCode grants at least one 1024-byte slice even if set lower.",
 		help:
-			"Shared by every tool in the turn. At the default, the pool grows with the model's context window above 128K tokens, up to 1 MB. Any other value applies exactly. Enter a whole number of bytes, at least 1.",
+			"Shared by observation tools in the turn; dispatched workers use their own run pool first. At the default, the pool grows with the model's context window above 128K tokens, up to 1 MB. Any other value disables scaling down to the 1024-byte minimum grant (values below 1024 emit a warning). Enter a whole number of bytes, at least 1.",
 		values: {
 			"196608": "192 KB per turn, growing to 1 MB for wide contexts",
 			"*": "keep up to {value} of tool output per turn",
@@ -595,7 +597,7 @@ export const SETTINGS_COPY: Readonly<Partial<Record<SettingsLeafPath | SettingsC
 	"safety.limits.templateObservationBytesPerTurnMax": {
 		label: "Template tool output ceiling",
 		description:
-			"How many bytes of tool output a prompt template's budget may give its turn when it asks for more than Tool output per turn. Empty lets a template only lower that limit.",
+			"How many bytes of tool output a prompt template's budget may give its turn when it asks for more than Tool output per turn. Empty lets a template only lower that limit. Any applicable template pool still has a 1024-byte minimum grant (values below 1024 emit a warning).",
 		values: {
 			"": "let templates only lower the tool output limit",
 			"*": "let templates raise the turn output limit to {value}",
@@ -625,7 +627,7 @@ export const SETTINGS_COPY: Readonly<Partial<Record<SettingsLeafPath | SettingsC
 	"safety.limits.bashIdleTimeoutMs": {
 		label: "Bash idle timeout",
 		description:
-			"Milliseconds a foreground bash command may run with no output and under 1% of one CPU core before it is stopped as idle; 0 turns this off.",
+			"Milliseconds a foreground or background bash command may run with no output and under 1% of one CPU core before it is stopped as idle; 0 turns this off.",
 		values: { "0": "no limit", "*": "stop a silent command using no CPU after {value}" },
 	},
 	"safety.review.enabled": {

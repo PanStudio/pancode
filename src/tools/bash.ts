@@ -635,7 +635,9 @@ async function startBash(
 				message: output.length > 0 ? `${output}\n\n${status}` : status,
 				details: {
 					...bashResultDetails(result, rawOutput, "timeout", elapsedMs),
-					...(stopLimit.by === "idle" ? { timedOutBy: "idle", idleMs: stopLimit.ms } : {}),
+					// Expose the winning timeout cause on every timeout outcome so shortened and metadata-only results keep it (#66).
+					timedOutBy: stopLimit.by,
+					...(stopLimit.by === "idle" ? { idleMs: stopLimit.ms } : {}),
 					...(lastActiveTest === null ? {} : { lastActiveTest }),
 					...(result.shellExitedBeforeTimeout === undefined
 						? {}
@@ -691,7 +693,7 @@ async function startBash(
 export const bashTool: BuiltinToolSurface = {
 	name: ToolNames.Bash,
 	description:
-		"Run bash in a fresh child at the workspace root (or cwd); shell state does not persist. Not for what verify, grep, find, git, run_script or data cover. Output has a 16 MiB hard cap that stops the child; run_script streams unbounded output. Default timeout 300s; use panes for long-lived processes or an explicit timeout_ms. background=true for a command that runs minutes; it returns at once and PanCode hands back the result. Networking follows the host and OS isolation; disabling web_fetch does not isolate bash networking. At autonomy default it runs unasked in an OS sandbox when available (workspace and scratch roots writable, secrets hidden); otherwise read-only inspection runs and other commands are reviewed.",
+		"Run bash in a fresh child at the workspace root (or cwd); shell state does not persist. Not for what verify, grep, find, git, run_script or data cover. Output has a 16 MiB hard cap that stops the child; run_script streams unbounded output. Default timeout 300s. Before a long install or build, set timeout_ms explicitly (1800000 for 30 min) and confirm the remaining run allows that plus time to collect and report. Headless --timeout or the worker wall clock can stop it sooner. If unsure, defer to the operator. background=true returns at once, not extra time. Use panes for long-lived processes. Networking follows the host and OS isolation; disabling web_fetch does not isolate bash networking. At autonomy default it runs unasked in an OS sandbox when available (workspace and scratch roots writable, secrets hidden); otherwise read-only inspection runs and other commands are reviewed.",
 	parameters: Type.Object({
 		command: Type.String({ description: "Bash command to execute." }),
 		cwd: Type.Optional(
@@ -706,11 +708,16 @@ export const bashTool: BuiltinToolSurface = {
 			}),
 		),
 		unsandboxed_reason: Type.Optional(Type.String({ description: UNSANDBOXED_REASON_DESCRIPTION })),
-		timeout_ms: Type.Optional(Type.Number({ description: "Timeout in milliseconds." })),
+		timeout_ms: Type.Optional(
+			Type.Number({
+				description:
+					"Command wall time in milliseconds (default 300000). Set a positive value for a long command, including in background. It cannot extend the run or worker deadline.",
+			}),
+		),
 		background: Type.Optional(
 			Type.Boolean({
 				description:
-					"Start in the background and return at once; PanCode names the id when it finishes and monitor(mode=collect) returns its exit code and output.",
+					'Requires a session collector. After the completion notice use monitor(mode="collect", batch_id="<id>"). If still running, wait or collect again with the same id; do not resubmit the command.',
 			}),
 		),
 		output_policy: Type.Optional(

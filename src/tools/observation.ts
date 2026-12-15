@@ -78,6 +78,9 @@ export const OBSERVE_SELF_CAPS = {
 	contextHub: 16 * 1024,
 } as const;
 
+// Smallest grantable observation slice (#66). Reservations refuse a remaining pool below this size, so
+// `operatorObservationLimit`, template-derived pools and worker run pools all floor their effective pool
+// here even though settings accept values from 1 (which `reportSettingsWarnings` flags).
 const MIN_BUDGET_SLICE_BYTES = 1024;
 const BUDGET_TRACK_LIMIT = 256;
 
@@ -206,10 +209,11 @@ function boundContinuation(next: string | undefined): string | undefined {
 // The default pool follows the active window at 1.5 bytes per window token,
 // about 37% of the window at four bytes a token. 128K is the smallest window
 // real work assumes, so the pool never drops below the 192 KB that window gets,
-// and it stops at 1 MB. A configured value other than the default is the
-// operator's own choice and applies exactly. A wide-parallel route's default
-// pool grows with its measured width, at most 1.5 times and still under 1 MB
-// (`turn-budget-width.ts`).
+// and it stops at 1 MB. Any other configured value disables automatic scaling
+// and applies as configured down to `MIN_BUDGET_SLICE_BYTES` (1024 bytes),
+// because the allocator cannot grant a smaller slice (#66). A wide-parallel
+// route's default pool grows with its measured width, at most 1.5 times and
+// still under 1 MB (`turn-budget-width.ts`).
 const OBSERVATION_POOL_BYTES_PER_WINDOW_TOKEN = 1.5;
 const OBSERVATION_POOL_CEILING_BYTES = 1024 * 1024;
 
