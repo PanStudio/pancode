@@ -20,6 +20,7 @@ import {
 	remoteTabLaneSocketPath,
 	verifyRemoteTabOwnerRegistration,
 } from "../lib/herdr/remote-tab-host.js";
+import { rememberBoundedId } from "../lib/panterm/bounded-id-set.js";
 import {
 	parseRemoteLaneHostMessage,
 	parseRemoteLaneLocalMessage,
@@ -55,14 +56,6 @@ interface PendingDelivery {
 	readonly timer: ReturnType<typeof setTimeout>;
 	graceTimer: ReturnType<typeof setTimeout> | null;
 	cancelSent: boolean;
-}
-
-function rememberSeenDeliveryId(set: Set<string>, id: string): void {
-	set.add(id);
-	if (set.size > MAX_SEEN_DELIVERY_IDS) {
-		const oldest = set.values().next().value;
-		if (oldest !== undefined) set.delete(oldest);
-	}
 }
 
 function writeNdjson(
@@ -415,7 +408,7 @@ export async function runRemoteLaneBridge(ref: string): Promise<number> {
 						return;
 					}
 					if (incoming.type === "lane.deliver.cancel") {
-						rememberSeenDeliveryId(seenDeliveryIds, incoming.deliveryId);
+						rememberBoundedId(seenDeliveryIds, incoming.deliveryId, MAX_SEEN_DELIVERY_IDS);
 						const entry = pendingDeliveries.get(incoming.deliveryId);
 						if (entry === undefined) return;
 						clearTimeout(entry.timer);
@@ -469,7 +462,7 @@ export async function runRemoteLaneBridge(ref: string): Promise<number> {
 							rejectDelivery("target delivery deadline expired");
 							return;
 						}
-						rememberSeenDeliveryId(seenDeliveryIds, incoming.deliveryId);
+						rememberBoundedId(seenDeliveryIds, incoming.deliveryId, MAX_SEEN_DELIVERY_IDS);
 						const ownerSocket = registeredOwner.socket;
 						const deadlineAt = performance.now() + remainingMs;
 						const entry: PendingDelivery = {

@@ -27,6 +27,7 @@ import {
 	type RemoteTabHostIdentity,
 	type RemoteTabLifecycleState,
 } from "../lib/herdr/remote-tab-host.js";
+import { rememberBoundedId } from "../lib/panterm/bounded-id-set.js";
 import {
 	bindPantermSshWorkspace,
 	queryPantermRemoteAction,
@@ -315,14 +316,6 @@ function startSshLaneBridge(
 		{ readonly resolve: (result: ChildTargetDeliverResult) => void; readonly cleanup: () => void }
 	>();
 
-	const rememberRetiredDeliveryId = (id: string): void => {
-		retiredDeliveryIds.add(id);
-		if (retiredDeliveryIds.size > 1024) {
-			const oldest = retiredDeliveryIds.values().next().value;
-			if (oldest !== undefined) retiredDeliveryIds.delete(oldest);
-		}
-	};
-
 	const failBridgeDeliveries = (reason: string, sendCancel: boolean): void => {
 		const entries = [...pendingDeliveries.entries()];
 		pendingDeliveries.clear();
@@ -473,7 +466,7 @@ function startSshLaneBridge(
 			if (remainingMs <= 0) {
 				return Promise.resolve({ ok: false, outcome: "denied", reason: "target delivery deadline expired" });
 			}
-			rememberRetiredDeliveryId(frame.deliveryId);
+			rememberBoundedId(retiredDeliveryIds, frame.deliveryId, 1024);
 			const deadlineAt = performance.now() + remainingMs;
 			return new Promise<ChildTargetDeliverResult>((resolveDeliver) => {
 				let done = false;
@@ -724,6 +717,10 @@ type ResolvedSessionOutcome =
 			readonly activity: PantermAttachmentActivity;
 	  };
 
+function disconnectedFailure(message: string, exitCode: number): ResolvedSessionOutcome {
+	return { ok: false, message, exitCode, state: "disconnected", activity: "failed" };
+}
+
 async function openOrInspectRemoteTabSession(
 	target: PantermSshWorkspaceTarget,
 	endpoint: RemoteTabSshEndpoint,
@@ -767,35 +764,17 @@ async function openOrInspectRemoteTabSession(
 		);
 		if (!created.ok) {
 			childChannel?.dispose();
-			return {
-				ok: false,
-				message: created.error,
-				exitCode: REMOTE_TAB_EXIT_CODES.failed,
-				state: "disconnected",
-				activity: "failed",
-			};
+			return disconnectedFailure(created.error, REMOTE_TAB_EXIT_CODES.failed);
 		}
 		const identityError = validateRemoteReplyIdentity(target.hostId, created.data);
 		if (identityError !== null) {
 			childChannel?.dispose();
-			return {
-				ok: false,
-				message: identityError,
-				exitCode: REMOTE_TAB_EXIT_CODES.failed,
-				state: "disconnected",
-				activity: "failed",
-			};
+			return disconnectedFailure(identityError, REMOTE_TAB_EXIT_CODES.failed);
 		}
 		if (created.data.ok !== true || typeof created.data.ref !== "string" || !isSafeRemoteTabRef(created.data.ref)) {
 			childChannel?.dispose();
 			const errMsg = typeof created.data.error === "string" ? created.data.error : "remote session creation failed";
-			return {
-				ok: false,
-				message: errMsg,
-				exitCode: REMOTE_TAB_EXIT_CODES.failed,
-				state: "disconnected",
-				activity: "failed",
-			};
+			return disconnectedFailure(errMsg, REMOTE_TAB_EXIT_CODES.failed);
 		}
 		return {
 			ok: true,
@@ -807,33 +786,15 @@ async function openOrInspectRemoteTabSession(
 	}
 
 	if (!isSafeRemoteTabRef(target.ref)) {
-		return {
-			ok: false,
-			message: `saved remote tab ref '${target.ref}' is invalid`,
-			exitCode: REMOTE_TAB_EXIT_CODES.usage,
-			state: "disconnected",
-			activity: "failed",
-		};
+		return disconnectedFailure(`saved remote tab ref '${target.ref}' is invalid`, REMOTE_TAB_EXIT_CODES.usage);
 	}
 	const inspected = await runSshJsonControl(endpoint, verifiedPeer, { kind: "status", ref: target.ref }, env);
 	if (!inspected.ok) {
-		return {
-			ok: false,
-			message: inspected.error,
-			exitCode: REMOTE_TAB_EXIT_CODES.failed,
-			state: "disconnected",
-			activity: "failed",
-		};
+		return disconnectedFailure(inspected.error, REMOTE_TAB_EXIT_CODES.failed);
 	}
 	const identityError = validateRemoteReplyIdentity(target.hostId, inspected.data);
 	if (identityError !== null) {
-		return {
-			ok: false,
-			message: identityError,
-			exitCode: REMOTE_TAB_EXIT_CODES.failed,
-			state: "disconnected",
-			activity: "failed",
-		};
+		return disconnectedFailure(identityError, REMOTE_TAB_EXIT_CODES.failed);
 	}
 	const status = parseLifecycleState(inspected.data.status);
 	if (status === "ended" || status === "unknown") {

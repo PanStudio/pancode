@@ -43,13 +43,13 @@ import {
 	focusPantermTab,
 	isPantermControlAvailable,
 	listPantermWindow,
-	markPantermTab,
 	PANTERM_CLOSE_AFTER_RUN_FLAG,
 	PANTERM_LANE_FLAG,
 	PANTERM_PANE_ENV,
 	PANTERM_PARENT_TAB_FLAG,
 	PANTERM_TAB_ENV,
 } from "../lib/panterm/control.js";
+import { createTabMarkPump, type TabMarkPump } from "../lib/panterm/tab-mark-pump.js";
 import { pantermTabTitle } from "../lib/panterm/thread-tabs.js";
 import { followViewOwner, type ViewOwner, viewOwner } from "../lib/panterm/view-owner.js";
 import { applyCliDirs, type CliDirs, parseCliDirFlag } from "./dir-flags.js";
@@ -491,7 +491,8 @@ async function followRun(
 		let autoCloseTimer: ReturnType<typeof setTimeout> | null = null;
 		let lastEmittedTitle: string | null = null;
 		let wasAwaitingApproval = false;
-		let markedStatus: LaneStatus | null = null;
+		const tabMarkPump: TabMarkPump | null =
+			laneMode !== null ? createTabMarkPump(laneMode.selfId, process.env, { reassertAfterUncertain: true }) : null;
 
 		const emitTitle = (): void => {
 			if (laneMode === null) return;
@@ -542,11 +543,8 @@ async function followRun(
 			const nextStatus = laneStatusOf(model);
 			currentLaneStatus = nextStatus;
 			emitTitle();
-			if (nextStatus !== markedStatus) {
-				markedStatus = nextStatus;
-				// Best effort: a window that does not answer leaves the tab unmarked, never the view broken.
-				void markPantermTab(laneMode.selfId, nextStatus);
-			}
+			// Best effort: a window that does not answer leaves the tab unmarked, never the view broken.
+			tabMarkPump?.set(nextStatus);
 			if (nextStatus === "waiting" && !wasAwaitingApproval) {
 				wasAwaitingApproval = true;
 				focusParentIfSelected();
@@ -570,6 +568,7 @@ async function followRun(
 			clearInterval(timer);
 			stopOwner();
 			cancelAutoClose();
+			tabMarkPump?.stop();
 			removeInput();
 			tui.stop();
 			resolve(0);

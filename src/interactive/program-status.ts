@@ -17,20 +17,13 @@ import { selfStateFor } from "../core/agent-self-state.js";
 import type { TelemetryHub } from "../core/telemetry/hub.js";
 import type { AgentStatusChangedPayload } from "../core/telemetry/live-events.js";
 import type { Terminal } from "../engine/tui.js";
-import {
-	isPantermControlAvailable,
-	listPantermSurfaces,
-	markPantermTab,
-	PANTERM_PANE_ENV,
-	PANTERM_TAB_ENV,
-} from "../lib/panterm/control.js";
+import { isPantermControlAvailable, PANTERM_PANE_ENV, PANTERM_TAB_ENV } from "../lib/panterm/control.js";
 import type { PantermTabStatus } from "../lib/panterm/control-types.js";
+import { createTabMarkPump } from "../lib/panterm/tab-mark-pump.js";
 import { programStatusMode } from "./program-status-policy.js";
 
 /** How long idle must hold before the tab says so, so the gap between turns does not flicker it. */
 const IDLE_SETTLE_MS = 250;
-/** Growing retry delays for transient control transport failures (`timeout` or dropped socket). */
-const TAB_MARK_RETRY_MS = [250, 500, 1_000] as const;
 
 interface ProgramStatusReportDeps {
 	bus: Pick<TelemetryHub, "subscribe">;
@@ -70,83 +63,21 @@ function createWindowTabReport(
 	tabId: string,
 	env: NodeJS.ProcessEnv,
 ): { dispose(): void } {
-	let target = env[PANTERM_PANE_ENV]?.trim() || tabId;
+	const target = env[PANTERM_PANE_ENV]?.trim() || tabId;
 	let wanted: PantermTabStatus = "idle";
-	let sent: PantermTabStatus | null = null;
-	let sending = false;
-	let disposed = false;
-	let retries = 0;
-	let retryTimer: ReturnType<typeof setTimeout> | undefined;
-
-	const clearRetry = (): void => {
-		if (retryTimer !== undefined) {
-			clearTimeout(retryTimer);
-			retryTimer = undefined;
-		}
-	};
-
-	const pump = async (): Promise<void> => {
-		if (sending) return;
-		sending = true;
-		clearRetry();
-		try {
-			while (sent !== wanted) {
-				const next = wanted;
-				const marked = await markPantermTab(target, next, { env });
-				if (!marked.ok && marked.kind === "refused" && target === env[PANTERM_PANE_ENV]?.trim()) {
-					const listed = await listPantermSurfaces({ env });
-					const current = listed.ok && listed.surfaces.find((s) => s.kind === "pane" && s.id === target);
-					if (current) {
-						target = current.tabId;
-						continue;
-					}
-				}
-				if (marked.ok) {
-					sent = next;
-					retries = 0;
-					continue;
-				}
-				if (wanted !== next) {
-					retries = 0;
-					continue;
-				}
-				const transient = marked.kind === "timeout" || marked.kind === "failed";
-				const delay = TAB_MARK_RETRY_MS[retries];
-				if (!transient || disposed || delay === undefined) {
-					// Refused, missing window, disposed, or retries exhausted: do not retry further.
-					sent = next;
-					retries = 0;
-					continue;
-				}
-				retries += 1;
-				retryTimer = setTimeout(() => {
-					retryTimer = undefined;
-					void pump();
-				}, delay);
-				retryTimer.unref?.();
-				break;
-			}
-		} finally {
-			sending = false;
-		}
-	};
-	void pump();
+	const pump = createTabMarkPump(target, env);
+	pump.set("idle");
 	const unsubscribe = bus.subscribe("agent.status_changed", (payload) => {
 		const next = tabStatusFor(payload, wanted);
 		if (next === wanted) return;
 		wanted = next;
-		retries = 0;
-		clearRetry();
-		void pump();
+		pump.set(next);
 	});
 	return {
 		dispose: () => {
-			disposed = true;
 			unsubscribe();
-			clearRetry();
 			// The shell PanCode was started from can live on in this tab.
-			wanted = "idle";
-			void pump();
+			pump.drain("idle");
 		},
 	};
 }
