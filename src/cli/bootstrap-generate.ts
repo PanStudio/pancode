@@ -23,6 +23,7 @@ import type {
 	BootstrapStructuredOutput,
 } from "../domains/context/index.js";
 import { fallbackBootstrapOutput } from "../domains/context/index.js";
+import { DispatchAdmissionError } from "../domains/dispatch/admission-error.js";
 import type { DispatchContract } from "../domains/dispatch/contract.js";
 import { declaredScopeIntent } from "../domains/dispatch/intent.js";
 import { newRunId } from "../domains/dispatch/state.js";
@@ -259,9 +260,10 @@ async function attemptBootstrapDispatch(
 	try {
 		handle = await dispatchBootstrap(nativeSchema);
 	} catch (err) {
-		// An admission refusal of the schema is the caller's to act on, so it
-		// travels untouched. Everything else is this attempt's failure.
-		if (nativeSchema && err instanceof UnsupportedResponseSchemaError) throw err;
+		// Dispatch may wrap the typed schema refusal before a worker starts.
+		// Surface only that cause for retry; keep every other admission error intact.
+		const refusal = err instanceof DispatchAdmissionError ? err.cause : err;
+		if (nativeSchema && refusal instanceof UnsupportedResponseSchemaError) throw refusal;
 		const error = err instanceof Error ? err : new Error(String(err));
 		throw new BootstrapAttemptError(
 			error,
