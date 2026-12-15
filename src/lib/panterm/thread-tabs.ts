@@ -12,7 +12,6 @@ import { userInfo } from "node:os";
 import { join } from "node:path";
 import { GLYPH } from "../../core/glyphs.js";
 import { sameDirectory } from "../../core/leading-cd.js";
-import { resolvePackageRoot } from "../../core/package-root.js";
 import { activatedNativeSwitch } from "../../core/running-build.js";
 import { assertSafeId } from "../../core/safe-id.js";
 import { sanitizeCallTargetText } from "../call-target/call-target.js";
@@ -48,7 +47,7 @@ export interface PantermTabHost {
  * activated version's Node and entry instead of the running process's old executable.
  */
 export function pancodeLaunchCommand(): [string, ...string[]] {
-	const next = activatedNativeSwitch(resolvePackageRoot());
+	const next = activatedNativeSwitch();
 	if (next !== null && next.node !== null) return [next.node, next.entry];
 	const entry = process.argv[1];
 	return entry !== undefined && entry !== process.execPath ? [process.execPath, entry] : [process.execPath];
