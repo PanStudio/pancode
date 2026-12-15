@@ -807,6 +807,8 @@ export function createAppInput(scope: ApplicationScope) {
 			footer.refresh();
 		},
 		dispatchBoard: {
+			selectedRow: () => dispatchBoard.selectedRow(),
+			selectedHiddenTab: () => dispatchBoard.selectedHiddenTab(),
 			selectPrevious: () => {
 				dispatchBoard.selectPrevious();
 			},

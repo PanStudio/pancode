@@ -64,6 +64,7 @@ export function followTaskBoard(owner: ViewOwner): Promise<number> {
 	return followBoard({
 		owner,
 		title: "Task board",
+		closeOnLeft: true,
 		pull,
 		render(width) {
 			const limit = Math.max(1, (process.stdout.rows || 24) - 1);

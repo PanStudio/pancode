@@ -565,11 +565,14 @@ async function followCollectivesView(
 export async function followBoard(view: {
 	owner: ViewOwner | undefined;
 	title?: string;
+	closeOnLeft?: boolean;
 	render(width: number): string[];
 	pull(): boolean;
 	stop?(): void;
 }): Promise<number> {
-	const { PassiveProcessTerminal, TuiAltScreen } = await import("../engine/tui-primitives.js");
+	const { isKeyRelease, isKeyRepeat, matchesKey, PassiveProcessTerminal, TuiAltScreen } = await import(
+		"../engine/tui-primitives.js"
+	);
 	const terminal = new PassiveProcessTerminal();
 	const tui = new TuiAltScreen(terminal, undefined, undefined, {
 		copySelection: (text) =>
@@ -595,7 +598,12 @@ export async function followBoard(view: {
 			resolve(0);
 		};
 		const removeInput = tui.addInputListener((data: string) => {
-			if (data === "q" || data === QUIT_CTRL_C || data === QUIT_ESCAPE) {
+			if (
+				data === "q" ||
+				data === QUIT_CTRL_C ||
+				data === QUIT_ESCAPE ||
+				(view.closeOnLeft === true && !isKeyRelease(data) && !isKeyRepeat(data) && matchesKey(data, "left"))
+			) {
 				finish();
 				return { consume: true };
 			}

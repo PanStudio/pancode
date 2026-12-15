@@ -26,7 +26,15 @@ import {
 } from "../domains/session/task-rows.js";
 import type { UserTask } from "../domains/user-tasks/store.js";
 import type { Component, OverlayHandle, TUI } from "../engine/tui.js";
-import { Input, matchesKey, truncateToWidth, visibleWidth, wrapTextWithAnsi } from "../engine/tui.js";
+import {
+	Input,
+	isKeyRelease,
+	isKeyRepeat,
+	matchesKey,
+	truncateToWidth,
+	visibleWidth,
+	wrapTextWithAnsi,
+} from "../engine/tui.js";
 import type { RowBudgetedBody } from "./overlay-frame.js";
 import {
 	buildHint,
@@ -1142,6 +1150,7 @@ class TasksOverlayBody implements Component, RowBudgetedBody {
 	}
 
 	handleInput(data: string): void {
+		if (isKeyRelease(data)) return;
 		if (this.addInput) {
 			// Esc leaves the field and keeps what was typed; `a` brings it back, even after the board closes.
 			if (matchesKey(data, "esc")) {
@@ -1164,6 +1173,10 @@ class TasksOverlayBody implements Component, RowBudgetedBody {
 		this.armedDrop = undefined;
 		if (armed && !matchesKey(data, "x")) {
 			this.requestRender();
+			return;
+		}
+		if (matchesKey(data, "left") && !isKeyRepeat(data)) {
+			this.options.onClose?.();
 			return;
 		}
 		if (matchesKey(data, "r")) {
