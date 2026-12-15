@@ -15,7 +15,6 @@ import type { RuntimeDescriptor } from "../types/runtime-descriptor.js";
 import antigravity from "./antigravity.js";
 import claudeCode from "./claude/claude-code.js";
 import claudeSdk from "./claude/claude-sdk.js";
-import alcf from "./cloud/alcf.js";
 import anthropic from "./cloud/anthropic.js";
 import anthropicMax from "./cloud/anthropic-max.js";
 import deepseek from "./cloud/deepseek.js";
@@ -44,7 +43,6 @@ import openaiCompat from "./protocol/openai-compat.js";
 import systemOne from "./protocol/systemone.js";
 
 const BUILTIN_RUNTIMES: ReadonlyArray<RuntimeDescriptor> = [
-	alcf,
 	anthropic,
 	anthropicMax,
 	deepseek,

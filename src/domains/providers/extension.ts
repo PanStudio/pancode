@@ -11,7 +11,6 @@ import { effectiveSettings } from "../../core/settings-layers.js";
 import { ensurePiAiRegistered } from "../../engine/ai.js";
 import { registerPancodeApiProviders, setGlobalDefaultMaxOutputTokens } from "../../engine/apis/index.js";
 import { releaseModelsLoadedDuring, releaseScopeFor } from "../../engine/apis/residency.js";
-import { registerPancodeOAuthProviders } from "../../engine/oauth.js";
 
 import { authNotRequiredStatus, connectionRequiresAuth, openAuthStorage, resolveAuthConnection } from "./auth/index.js";
 import { hintCapabilities, mergeCapabilities } from "./capabilities.js";
@@ -1183,7 +1182,6 @@ export function createProvidersBundle(
 			stopped = false;
 			ensurePiAiRegistered();
 			registerPancodeApiProviders();
-			registerPancodeOAuthProviders();
 			registerBuiltinRuntimes(registry);
 			const settings = readConfig();
 			setGlobalDefaultMaxOutputTokens(settings.chat.maxOutputTokens);

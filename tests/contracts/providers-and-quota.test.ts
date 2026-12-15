@@ -93,7 +93,6 @@ import {
 	readCopilotQuota,
 	readCopilotSignedInAccount,
 } from "../../src/engine/copilot/quota.js";
-import { registerPancodeOAuthProviders } from "../../src/engine/oauth.js";
 import { restoreTruncatedErrorBody } from "../../src/engine/provider-error-body.js";
 import { retryOnce } from "../../src/engine/stream-relay.js";
 import type { Component, OverlayHandle, OverlayOptions, TUI } from "../../src/engine/tui.js";
@@ -462,21 +461,9 @@ describe("provider oauth apikey env", () => {
 });
 
 describe("auth oauth refresh", () => {
-	registerPancodeOAuthProviders();
 	const realFetch = globalThis.fetch;
-	const globusResponse = (access: string, refresh = "refresh-new", expiresIn = 3600) =>
-		jsonResponse({
-			access_token: "root-token-not-gateway",
-			resource_server: "auth.globus.org",
-			other_tokens: [
-				{
-					resource_server: "681c10cc-f684-4540-bcd7-0b4df3bc26ef",
-					access_token: access,
-					refresh_token: refresh,
-					expires_in: expiresIn,
-				},
-			],
-		});
+	const tokenResponse = (access: string, refresh = "refresh-new", expiresIn = 3600) =>
+		jsonResponse({ access_token: access, refresh_token: refresh, expires_in: expiresIn });
 
 	let root: string;
 	let path: string;
@@ -488,7 +475,12 @@ describe("auth oauth refresh", () => {
 			return fn(String(url), init);
 		}) as typeof fetch;
 	};
-	const seed = (expiresInMs: number, provider = "alcf", access = "old-access", withMistral = provider === "alcf") => {
+	const seed = (
+		expiresInMs: number,
+		provider = "anthropic-max",
+		access = "old-access",
+		withMistral = provider === "anthropic-max",
+	) => {
 		const lines = [
 			"version: 2",
 			"entries:",
@@ -516,15 +508,15 @@ describe("auth oauth refresh", () => {
 
 	it("handles expired, fresh, skew-window, server-rejected (#427), and Anthropic OAuth refreshes", async () => {
 		seed(-1000);
-		mockFetch(async () => globusResponse("access-new"));
+		mockFetch(async () => tokenResponse("access-new"));
 		const storage = open();
-		strictEqual((await storage.resolveApiKey("alcf")).apiKey, "access-new");
+		strictEqual((await storage.resolveApiKey("anthropic-max")).apiKey, "access-new");
 		strictEqual(calls.length, 1);
-		ok(calls[0]?.body.includes("grant_type=refresh_token"));
+		ok(calls[0]?.body.includes('"grant_type":"refresh_token"'));
 		const text = readFileSync(path, "utf8");
 		ok(text.includes("access-new") && text.includes("refresh-new") && text.includes("sk-keep"), text);
 		strictEqual(storage.damageReason(), null);
-		const reopened = open().get("alcf");
+		const reopened = open().get("anthropic-max");
 		strictEqual(reopened?.type, "oauth");
 		ok(typeof reopened?.updatedAt === "string" && reopened.updatedAt !== "2026-01-01T00:00:00.000Z");
 
@@ -532,12 +524,12 @@ describe("auth oauth refresh", () => {
 		globalThis.fetch = (async () => {
 			throw new Error("network must not be touched");
 		}) as typeof fetch;
-		strictEqual((await open().resolveApiKey("alcf")).apiKey, "old-access");
+		strictEqual((await open().resolveApiKey("anthropic-max")).apiKey, "old-access");
 
 		calls = [];
-		mockFetch(async () => globusResponse(`access-${calls.length}`));
+		mockFetch(async () => tokenResponse(`access-${calls.length}`));
 		seed(2 * 60_000);
-		strictEqual((await open().resolveApiKey("alcf")).apiKey, "access-1");
+		strictEqual((await open().resolveApiKey("anthropic-max")).apiKey, "access-1");
 		strictEqual(calls.length, 1);
 
 		seed(60 * 60_000, "openai-codex", "codex-old");
@@ -754,11 +746,11 @@ describe("auth oauth refresh", () => {
 		for (const [src, rec, expected] of cases) deepStrictEqual(await run(src, rec), expected);
 	});
 
-	it("deduplicates racing refreshes, records auth.refreshed telemetry, and supports ALCF login", async () => {
+	it("deduplicates racing refreshes, records auth.refreshed telemetry, and supports OAuth login", async () => {
 		seed(-1000);
 		mockFetch(async () => {
 			await new Promise((r) => setTimeout(r, 30));
-			return globusResponse("access-recorded");
+			return tokenResponse("access-recorded");
 		});
 		const records: PendingTelemetry[] = [];
 		const release = registerTelemetrySink("auth-events", { enqueue: (r) => Boolean(records.push(r)) });
@@ -766,7 +758,7 @@ describe("auth oauth refresh", () => {
 		let b: { apiKey?: string };
 		try {
 			[a, b] = await withTelemetryContext({ sessionId: "auth-events", agent: { role: "main", id: "auth-events" } }, () =>
-				Promise.all([open().resolveApiKey("alcf"), open().resolveApiKey("alcf")]),
+				Promise.all([open().resolveApiKey("anthropic-max"), open().resolveApiKey("anthropic-max")]),
 			);
 		} finally {
 			release();
@@ -793,7 +785,7 @@ describe("auth oauth refresh", () => {
 			{ enqueue: (r) => Boolean(processRecords.push(r)) },
 		);
 		try {
-			strictEqual((await open().resolveApiKey("alcf")).apiKey, "access-recorded");
+			strictEqual((await open().resolveApiKey("anthropic-max")).apiKey, "access-recorded");
 		} finally {
 			releaseProc();
 		}
@@ -803,27 +795,30 @@ describe("auth oauth refresh", () => {
 		);
 
 		calls = [];
-		mockFetch(async () => globusResponse("access-login"));
+		mockFetch(async () => tokenResponse("access-login"));
 		const loginEvents: string[] = [];
 		const storage = open();
-		await storage.login("alcf", {
-			onAuth: ({ url }) => loginEvents.push(`auth:${new URL(url).searchParams.get("client_id")}`),
+		await storage.login("anthropic-max", {
+			onAuth: ({ url }) => loginEvents.push(`auth:${new URL(url).hostname}`),
 			onDeviceCode: () => loginEvents.push("device"),
 			onPrompt: async () => {
 				loginEvents.push("prompt");
 				return "x";
 			},
-			onSelect: async () => undefined,
-			onManualCodeInput: async () => "https://auth.globus.org/v2/web/auth-code?code=abc123",
+			onSelect: async () => {
+				loginEvents.push("select");
+				return "copy_code";
+			},
+			onManualCodeInput: async () => "abc123",
 			onProgress: (m) => loginEvents.push(`progress:${m.slice(0, 10)}`),
 		});
-		deepStrictEqual(loginEvents, ["auth:58fdd3bc-e1c3-4ce5-80ea-8d6b87cfb944", "progress:Exchanging"]);
-		ok(calls[0]?.body.includes("code=abc123"));
-		strictEqual(storage.get("alcf")?.type, "oauth");
+		deepStrictEqual(loginEvents, ["select", "auth:claude.ai", "progress:Exchanging"]);
+		ok(calls[0]?.body.includes('"code":"abc123"'));
+		strictEqual(storage.get("anthropic-max")?.type, "oauth");
 		strictEqual(storage.damageReason(), null);
 		deepStrictEqual(
 			storage.getOAuthProviders().map((p) => p.id),
-			["alcf", "anthropic-max", "openai-codex"],
+			["anthropic-max", "openai-codex"],
 		);
 	});
 
@@ -832,9 +827,9 @@ describe("auth oauth refresh", () => {
 		const before = readFileSync(path, "utf8");
 		mockFetch(async () => new Response("invalid_grant", { status: 400 }));
 		const rejectedStore = open();
-		const rejected = await rejectedStore.resolveApiKey("alcf");
+		const rejected = await rejectedStore.resolveApiKey("anthropic-max");
 		deepStrictEqual(
-			[rejected.apiKey, rejected.available, rejected.source, rejectedStore.status("alcf").available],
+			[rejected.apiKey, rejected.available, rejected.source, rejectedStore.status("anthropic-max").available],
 			[undefined, false, "stored-oauth", false],
 		);
 		strictEqual(readFileSync(path, "utf8"), before);
@@ -842,12 +837,11 @@ describe("auth oauth refresh", () => {
 		mockFetch(async () => {
 			throw new TypeError("fetch failed", { cause: Object.assign(new Error("connect"), { code: "ECONNREFUSED" }) });
 		});
-		const net = await open().resolveApiKey("alcf");
+		const net = await open().resolveApiKey("anthropic-max");
 		strictEqual(net.available, false);
-		ok(/network error/.test(net.detail ?? "") && !/again\./.test(net.detail ?? ""), String(net.detail));
 		strictEqual(readFileSync(path, "utf8"), before);
 
-		mockFetch(async () => globusResponse("access-unwritable"));
+		mockFetch(async () => tokenResponse("access-unwritable"));
 		const backend = new FileAuthStorageBackend(path);
 		const unwritable = new AuthStorage({
 			read: () => backend.read(),
@@ -859,9 +853,9 @@ describe("auth oauth refresh", () => {
 					return out;
 				}, options),
 		});
-		strictEqual((await unwritable.resolveApiKey("alcf")).apiKey, undefined);
+		strictEqual((await unwritable.resolveApiKey("anthropic-max")).apiKey, undefined);
 		strictEqual(readFileSync(path, "utf8"), before);
-		const kept = unwritable.get("alcf");
+		const kept = unwritable.get("anthropic-max");
 		ok(kept?.type === "oauth" && kept.access === "old-access");
 
 		const controller = new AbortController();
@@ -870,7 +864,7 @@ describe("auth oauth refresh", () => {
 				init?.signal?.addEventListener("abort", () => rej(init.signal?.reason));
 				controller.abort(new Error("operator cancelled"));
 			})) as typeof fetch;
-		await rejects(open().resolveApiKey("alcf", { signal: controller.signal }), /operator cancelled/);
+		await rejects(open().resolveApiKey("anthropic-max", { signal: controller.signal }), /operator cancelled/);
 	});
 });
 

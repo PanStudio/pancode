@@ -548,7 +548,7 @@ export async function runDoctorModelChecks(
 										ok: credentialAvailable || !active,
 										...(!credentialAvailable && !active ? { level: "warn" as const } : {}),
 										name,
-										detail: `${runtime.id === "alcf" ? "ALCF catalog reachable; configured inference URL not checked" : `${where} reachable`}${
+										detail: `${where} reachable${
 											observation.probe.latencyMs === undefined ? "" : ` in ${observation.probe.latencyMs}ms`
 										}; ${credentialDetail}; passive metadata only, no generation was attempted${
 											observation.advertised.length > 0
@@ -581,10 +581,7 @@ export async function runDoctorModelChecks(
 			const wireModels = connection.wireModels ?? [];
 			const catalogSource = "provider catalog, not this account's live model list";
 			const [advertised, source]: [readonly string[], string] = live
-				? [
-						observation.advertised,
-						`live list from ${runtime.id === "alcf" ? "the ALCF catalog (inference URL not checked)" : where}`,
-					]
+				? [observation.advertised, `live list from ${where}`]
 				: !runtimeListsModelsLive(runtime) && catalog.length > 0
 					? [catalog, catalogSource]
 					: cachedModels.length > 0

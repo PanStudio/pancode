@@ -30,9 +30,7 @@ function verificationSummary(answers: Answers): string[] {
 	const endpoint = !probe
 		? "Endpoint: no passive check available"
 		: probe.ok
-			? answers.runtime?.id === "alcf"
-				? "ALCF catalog reachable; URL untested"
-				: "Endpoint: reachable (metadata only)"
+			? "Endpoint: reachable (metadata only)"
 			: "Endpoint: did not answer when checked";
 	const inventory = answers.inventory;
 	const models =

@@ -305,11 +305,6 @@ function reviewFacts(lines: readonly string[]): { facts: ReviewFact[]; notes: st
 			else facts.push({ key, label: "Local workers", text, tone: "info" });
 			continue;
 		}
-		if (/^ALCF catalog reachable/iu.test(line)) {
-			endpointOk = true;
-			facts.push({ key: "Endpoint", label: "Endpoint", text: line, tone: "ok" });
-			continue;
-		}
 		notes.push(line);
 	}
 	return { facts, notes, verified: endpointOk && modelsLive };
