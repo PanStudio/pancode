@@ -251,6 +251,16 @@ const TOOL_METADATA: Readonly<Record<string, ToolMetadata>> = {
 			followUpHint: "The result names the note's id; memory_recall shows it.",
 		},
 	},
+	[ToolNames.Scratchpad]: {
+		objective:
+			"List, read, set, or retire Panos's per-repository working scratchpad notes (separate from operator memory).",
+		uiLabel: "Scratchpad",
+		resultSizePolicy: {
+			kind: "bounded",
+			maxBytes: 32_768,
+			followUpHint: "Use get with a specific key or id to inspect one entry.",
+		},
+	},
 	// MUTATE: write-class, sequential, file-mutation queue.
 	[ToolNames.Write]: {
 		objective: "Create a file, or replace all of an existing file.",

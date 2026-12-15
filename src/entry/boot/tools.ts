@@ -360,6 +360,7 @@ export function registerBootTools(input: BootToolsInput) {
 		requestSelfCompact: (note, toolCallId, signal) => cells.chat.requestSelfCompact(note, toolCallId, signal),
 		memoryRecall,
 		...memoryOwner.noteTool(),
+		scratchpad: { cwd: memoryWorkspaceRoot, enabled: memoryEnabledNow },
 		getSettings: () => getCurrentSettings(),
 		getRoutePlan: () => providers.planRoutes?.() ?? null,
 		getKeymap: () => projectKeymap(getCurrentSettings()),

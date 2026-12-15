@@ -20,6 +20,7 @@ export const ToolNames = {
 	Data: "data",
 	Store: "store",
 	MemoryRecall: "memory_recall",
+	Scratchpad: "scratchpad",
 	// MUTATE
 	Write: "write",
 	Edit: "edit",

@@ -67,6 +67,27 @@ export { type RecallUseEntry, readRecallUseLedger } from "./recall-use.js";
 export { markMemoryOffRecording } from "./recording-marker.js";
 export { MemoryRuntime } from "./runtime.js";
 export {
+	clearScratchpadEntries,
+	exportScratchpadEntries,
+	getScratchpadEntry,
+	listScratchpadEntries,
+	retireScratchpadEntry,
+	type ScratchpadClearInput,
+	type ScratchpadClearResult,
+	type ScratchpadEntry,
+	type ScratchpadEvictedEntry,
+	type ScratchpadGetResult,
+	type ScratchpadListResult,
+	type ScratchpadOptions,
+	type ScratchpadRepositoryIdentity,
+	type ScratchpadRetireResult,
+	type ScratchpadSelector,
+	type ScratchpadSetInput,
+	type ScratchpadSetResult,
+	type ScratchpadStoreFile,
+	setScratchpadEntry,
+} from "./scratchpad.js";
+export {
 	generateSemanticSessionTitle,
 	prepareSemanticTitleInput,
 	type SemanticSessionTitle,

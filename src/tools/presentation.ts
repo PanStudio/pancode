@@ -449,6 +449,20 @@ const TOOL_ROWS: Readonly<Record<string, ToolRowSpec>> = {
 		object: shared(ToolNames.MemoryNote),
 		consumes: ["note", "command", "path", "applies_when"],
 	},
+	[ToolNames.Scratchpad]: {
+		class: "observe",
+		verbs: ["using scratchpad", "used scratchpad"],
+		verbsFor: (args) => {
+			const op = argText(args, "op");
+			if (op === "list") return ["listing scratchpad", "listed scratchpad"];
+			if (op === "get") return ["reading scratchpad", "read scratchpad"];
+			if (op === "set") return ["updating scratchpad", "updated scratchpad"];
+			if (op === "retire") return ["retiring scratchpad", "retired scratchpad"];
+			return null;
+		},
+		object: (args) => code(argText(args, "key") ?? argText(args, "id")),
+		consumes: ["op", "id", "key", "text", "expiresAt"],
+	},
 	[ToolNames.CredentialPresent]: {
 		class: "observe",
 		verbs: ["checking", "checked"],
