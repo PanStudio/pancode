@@ -454,11 +454,21 @@ const SDK_COMPONENT_PROMPTS = {
 		foundLine: "GitHub Copilot CLI was found on this machine.",
 		missingLine: "The copilot-sdk runtime needs the official GitHub Copilot SDK component.",
 		installLine: `Install ${COPILOT_SDK_PACKAGE}@${COPILOT_SDK_VERSION} (about 250 MB) as a separate PanCode component and connect your existing Copilot login?`,
+		installLineNoLogin: `Install ${COPILOT_SDK_PACKAGE}@${COPILOT_SDK_VERSION} (about 250 MB) as a separate PanCode component, then check for a Copilot login?`,
 		confirmHint: "installs the PanCode component and connects your Copilot login",
+		confirmHintNoLogin: "installs the PanCode component, then checks Copilot sign-in",
 		waitingStep: "Installing the Copilot SDK component and connecting...",
 		waitingHost: "Installing the Copilot SDK component and connecting…",
 	},
 } as const;
+
+function copilotLoginDetected(answers: Answers | undefined): boolean {
+	if (!answers) return false;
+	if (answers.detectedChatRoute?.runtime.id === "copilot-sdk") {
+		return answers.detectedChatRoute.detectedLogin !== undefined;
+	}
+	return answers.offered.some((route) => route.runtime.id === "copilot-sdk" && route.detectedLogin !== undefined);
+}
 
 async function confirmSdkComponentInstall(
 	wizard: Wizard,
@@ -469,10 +479,13 @@ async function confirmSdkComponentInstall(
 	if (inspect(componentId).state === "installed") return "installed";
 	const copy = SDK_COMPONENT_PROMPTS[componentId];
 	const cliFound = Boolean(answers?.detectedBinary || findExecutableOnPath(copy.binary));
+	const noLogin = componentId === "copilot-sdk" && !copilotLoginDetected(answers);
+	const installLine = noLogin ? SDK_COMPONENT_PROMPTS["copilot-sdk"].installLineNoLogin : copy.installLine;
+	const confirmHint = noLogin ? SDK_COMPONENT_PROMPTS["copilot-sdk"].confirmHintNoLogin : copy.confirmHint;
 	const confirm = await wizard.select<boolean>({
-		heading: ["", chalk.bold(copy.title), cliFound ? copy.foundLine : copy.missingLine, copy.installLine],
+		heading: ["", chalk.bold(copy.title), cliFound ? copy.foundLine : copy.missingLine, installLine],
 		choices: [
-			{ value: true, label: "Install and connect", hint: copy.confirmHint },
+			{ value: true, label: "Install and connect", hint: confirmHint },
 			{ value: false, label: "Not now", hint: "go back without installing" },
 		],
 		initialIndex: 0,
