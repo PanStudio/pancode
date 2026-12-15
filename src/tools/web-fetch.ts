@@ -10,6 +10,8 @@ import type { WebFetchNetworkDependencies } from "./web-fetch-network.js";
 import { fetchWebUrl } from "./web-fetch-network.js";
 import { webFetchToolSurface, webReadToolSurface } from "./web-fetch-surface.js";
 
+// Fixed per-call argument defaults and maxima (#66): network wait (30 s default, 600 s max) and pre-shaping
+// transfer size (600,000 bytes default, 5,000,000 bytes max), overridable per call within these ceilings.
 const DEFAULT_TIMEOUT_MS = 30_000;
 const MAX_TIMEOUT_MS = 600_000;
 const DEFAULT_MAX_BYTES = 600_000;

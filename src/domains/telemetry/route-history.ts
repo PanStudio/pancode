@@ -189,9 +189,8 @@ export interface RouteHistoryFold {
 	warm?(stopped: () => boolean): Promise<void>;
 }
 
-// A read bound on the fold, documented in docs/architecture/telemetry.md, not a retention policy:
-// `fleet.history.maxRuns` decides which finished runs stay on disk, and the fold reads at most this many of
-// whatever remains, so it never exceeds the setting's effect and keeps reads bounded when the setting is raised (#66).
+// Fold at most the newest 2,000 telemetry scopes within 30 days. `fleet.history.maxRuns` trims the dispatch ledger,
+// not these journals (#66).
 const HISTORY_MAX_RUNS = 2_000;
 const HISTORY_MAX_AGE_MS = 30 * 24 * 60 * 60 * 1000;
 

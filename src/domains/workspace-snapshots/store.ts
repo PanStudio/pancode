@@ -43,6 +43,8 @@ const SNAPSHOT_REF_PREFIX = "refs/pancode/snapshots";
 /** Untracked files above this are left out of a snapshot and listed as skipped. */
 const SNAPSHOT_MAX_UNTRACKED_BYTES = 16 * 1024 * 1024;
 const SNAPSHOT_TIMEOUT_MS = 20_000;
+// Fixed per-session snapshot retention bounds (keep 50 snapshots, expire after 14 days); separate from
+// `safety.snapshots` enablement (#66).
 const SNAPSHOT_KEEP = 50;
 const SNAPSHOT_MAX_AGE_MS = 14 * 24 * 60 * 60 * 1000;
 const LOG_FILE = "log.json";

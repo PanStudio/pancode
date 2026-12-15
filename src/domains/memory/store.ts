@@ -27,6 +27,7 @@ import {
 } from "./types.js";
 import { validateMemoryRecord } from "./validate.js";
 
+// Fixed per-store record cap (500 records) bounding durable memory store growth independently of prompt limits (#66).
 const MEMORY_STORE_MAX_RECORDS = 500;
 /** Prompt compilation fails closed above this read ceiling; store writers are unchanged. */
 const MEMORY_PROMPT_STORE_MAX_BYTES = 16 * 1024 * 1024;

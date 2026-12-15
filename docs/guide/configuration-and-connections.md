@@ -353,7 +353,7 @@ To configure a different model for workers, use `/routes` in the TUI or `pancode
 
 | Key | Default | When it applies |
 | --- | --- | --- |
-| `context.toolResultMaxBytes` | `65536` | next turn; a live session change applies to the next tool result |
+| `context.toolResultMaxBytes` | `65536` | next turn; a live session change applies to the next tool result; bounds final model-visible bytes including headers, notices and framing through delivery (including single `gateway(op="call")` wrapping and background shell collection), while tighter per-tool, source, media or observation limits still apply |
 | `context.workingSet.enabled` | `true` | next turn |
 | `context.workingSet.policy` | `structural-v2` | next turn |
 | `context.workingSet.profile` | `default` | next turn |
@@ -413,14 +413,14 @@ The safety-limit leaves have no one-process `PANCODE_*` overrides. Resolution fo
 | `safety.limits.sessionCostUsd` | `5` | immediately; per-session spend cap for pay-per-token routes only (subscription-funded and local/free routes carry no USD spend ceiling); a parked request re-reads it every 250 ms; a project layer can only tighten it |
 | `safety.limits.chatToolCallsPerTurn` | `60` | next turn; a project layer can only tighten it |
 | `safety.limits.readBytesPerCall` | `51200` | next turn; a project layer can only tighten it |
-| `safety.limits.observationBytesPerTurn` | `196608` | next turn; a project layer can only tighten it |
+| `safety.limits.observationBytesPerTurn` | `196608` | next turn; a project layer can only tighten it; values below 1,024 still grant at least one 1,024-byte slice with a warning, and a dispatched worker's own run pool takes precedence first |
 | `safety.limits.templateToolCallsPerTurnMax` | `null` | next turn; a project layer can only lower it below the user value |
-| `safety.limits.templateObservationBytesPerTurnMax` | `null` | next turn; a project layer can only lower it below the user value |
+| `safety.limits.templateObservationBytesPerTurnMax` | `null` | next turn; a project layer can only lower it below the user value; a template-derived pool is floored at 1,024 bytes and values below 1,024 emit a warning |
 | `safety.limits.workerResponseTimeoutMs` | `600000` | next turn; a project layer can only tighten it |
 | `safety.limits.autonomousToolCalls` | `600` | next turn; a project layer can only tighten it |
 | `safety.limits.autonomousMinutes` | `120` | next turn; a project layer can only tighten it |
 | `safety.limits.autonomousTokens` | `5000000` | next turn; a project layer can only tighten it |
-| `safety.limits.bashIdleTimeoutMs` | `0` | immediately; the next foreground bash call reads it; `0` is off; a project layer can only tighten it |
+| `safety.limits.bashIdleTimeoutMs` | `0` | immediately; the next main-session bash call (foreground or background) reads it; `0` is off; a project layer can only tighten it |
 | `safety.review.enabled` | `false` | immediately; a project layer can only turn review on or lower the cadence |
 | `safety.review.cadenceToolCalls` | unset | immediately; a project layer can only turn review on or lower the cadence |
 | `safety.sandbox` | `auto` | next turn; `auto` runs native worker bash, run_script and verify, and the main session's bash, run_script and command-running verify checks at autonomy `default`, under bubblewrap on Linux when available, or under a `sandbox-exec` seatbelt profile on macOS, whose profile is unverified; `required` refuses worker commands without a sandbox; unconfined yolo never sandboxes; `off` never sandboxes; a project layer can only tighten it |

@@ -105,7 +105,10 @@ export function localHostIdentity(): RunHostIdentity {
 	return { id: LOCAL_HOST_ID, kind: "local" };
 }
 
-// Defaults only (#66): a fleet host's `connectTimeoutSec` and the caller's reconnect budget override them.
+// Transport-only defaults (#66), not `fleet.hosts` YAML keys: callers override `connectTimeoutSec` on
+// `SshHostEndpoint` and `reconnectBudgetMs` / `reconnectInitialDelayMs` on `SshTransportOptions`; doubled reconnect
+// delays cap at `MAX_RECONNECT_DELAY_MS`, attach announce waits `min(15000, reconnectBudgetMs)` ms, and keepalive
+// values (`ServerAliveInterval`, `ServerAliveCountMax`) are fixed.
 const DEFAULT_SSH_CONNECT_TIMEOUT_SEC = 10;
 const DEFAULT_SSH_SERVER_ALIVE_INTERVAL_SEC = 15;
 const DEFAULT_SSH_SERVER_ALIVE_COUNT_MAX = 3;

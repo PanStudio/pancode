@@ -790,6 +790,7 @@ async function enterReviewSubject(parsed: RunCliArgs, agentId: string): Promise<
 	return subject;
 }
 
+// Fixed `--verify-timeout` fallback (300 s) shared by run planning and execution, separate from interactive bash (#66).
 const DEFAULT_VERIFY_TIMEOUT_SECONDS = 300;
 
 /** `--verify` commands as this run's checks: run-acceptance, then run-acceptance-2 and on. */

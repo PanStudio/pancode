@@ -14,6 +14,7 @@ import type {
 } from "../dispatch-types.js";
 import { resolveVerifyCall } from "../verify/resolve.js";
 
+// Fixed multiplicative work bounds for review loops (2 default, 4 max cycles), not fleet slot capacity (#66).
 const REVIEW_MAX_CYCLES_DEFAULT = 2;
 const REVIEW_MAX_CYCLES_LIMIT = 4;
 export const REVIEW_SINGLE_TASK_MESSAGE =
@@ -22,6 +23,8 @@ export const COMPETE_SINGLE_TASK_MESSAGE = "dispatch: compete requires exactly o
 export const COMPETE_NO_REVIEW_MESSAGE = "dispatch: compete has its own judge and cannot combine with review";
 export const COMPETE_SELECT_ONLY_MESSAGE =
 	"dispatch: select is supported only for compete or parallel worktree dispatch";
+// Fixed multiplicative work bounds for compete fan-out (2 to 4 candidates, 1 to 4 per team, 8 workers total), not
+// fleet slot capacity (#66).
 const COMPETE_MIN_CANDIDATES = 2;
 export const COMPETE_MAX_CANDIDATES = 4;
 const COMPETE_MIN_TEAM = 1;
