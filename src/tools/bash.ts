@@ -39,37 +39,39 @@ import {
 	type ToolResultContextDisposition,
 	type ToolResultDisposition,
 } from "./result-disposition.js";
-import { shapeToolResult, writeToolOffloadWithError } from "./result-shaping.js";
+import { invocationToolResultMaxBytes, shapeToolResult, writeToolOffloadWithError } from "./result-shaping.js";
 import { shellExitSpeaksForCommand } from "./shell-exit-scope.js";
 import type { ToolResult, ToolResultDetails } from "./tool-spec.js";
-import { DEFAULT_MAX_BYTES, DEFAULT_MAX_LINES, truncateTailAtToken } from "./truncate.js";
+import { DEFAULT_MAX_LINES, truncateTailAtToken } from "./truncate.js";
 import { byteLength, truncateUtf8 } from "./truncate-utf8.js";
 
 // Operator presentation cap, tail-biased because diagnostics usually land last. Display only: what reaches the
 // model is bounded by `context.toolResultMaxBytes` (#66).
 export const BASH_DISPLAY_MAX_BYTES = 16 * 1024;
-// A context disposition defers to the registry's hard cap, the smaller of the tool policy and the session's
-// `context.toolResultMaxBytes`, so no bash-only constant caps the setting from below (#66). A bounded result keeps
-// head and tail: a tail alone kept the least useful end of a search.
-const BASH_CONTEXT_MAX_BYTES = DEFAULT_MAX_BYTES;
 type BashOutputPolicy = "full" | "bounded" | "summary" | "metadata-only";
 
 const BASH_OUTPUT_POLICIES = new Set<BashOutputPolicy>(["full", "bounded", "summary", "metadata-only"]);
 
-function bashContextDisposition(policy: BashOutputPolicy): ToolResultContextDisposition & { maxBytes: number } {
+// A context disposition declares the 16 MiB capture guard as its source ceiling and defers to the registry's
+// invocation budget (`context.toolResultMaxBytes`, default 65536), so higher presets are not silently cut at
+// 64 KiB (#66). A bounded result keeps head and tail: a tail alone kept the least useful end of a search.
+function bashContextDisposition(
+	policy: BashOutputPolicy,
+	maxBytes: number = BASH_HARD_CAP_BYTES,
+): ToolResultContextDisposition & { maxBytes: number } {
 	if (policy === "full") {
-		return { mode: "full", maxBytes: BASH_CONTEXT_MAX_BYTES, downgradeExcerpt: "tail" };
+		return { mode: "full", maxBytes, downgradeExcerpt: "tail" };
 	}
 	if (policy === "summary") {
 		return {
 			mode: "summary",
-			maxBytes: BASH_CONTEXT_MAX_BYTES,
+			maxBytes,
 			strategy: "diagnostic",
 			redact: true,
 		};
 	}
-	if (policy === "metadata-only") return { mode: "metadata-only", maxBytes: BASH_CONTEXT_MAX_BYTES };
-	return { mode: "bounded", maxBytes: BASH_CONTEXT_MAX_BYTES, excerpt: "head-tail" };
+	if (policy === "metadata-only") return { mode: "metadata-only", maxBytes };
+	return { mode: "bounded", maxBytes, excerpt: "head-tail" };
 }
 
 /** Canonical default attached by the builtin catalog and reused by direct registries. */
@@ -103,10 +105,16 @@ function resolveBashResultDisposition(
 	return { presentation: base.presentation, context: bashContextDisposition(policy) };
 }
 
-function normalizedBashDisposition(policy: BashOutputPolicy): NormalizedToolResultDisposition {
+function normalizedBashDisposition(
+	policy: BashOutputPolicy,
+	maxBytes: number = BASH_HARD_CAP_BYTES,
+): NormalizedToolResultDisposition {
 	return {
-		presentation: { ...BASH_DEFAULT_RESULT_DISPOSITION.presentation, maxBytes: BASH_DISPLAY_MAX_BYTES },
-		context: bashContextDisposition(policy),
+		presentation: {
+			...BASH_DEFAULT_RESULT_DISPOSITION.presentation,
+			maxBytes: Math.min(BASH_DISPLAY_MAX_BYTES, maxBytes),
+		},
+		context: bashContextDisposition(policy, maxBytes),
 	};
 }
 
@@ -264,7 +272,11 @@ function observedLinesDetail(
 	cwd: string,
 	toolResultMaxBytes: number | undefined,
 ): { observedLines?: Record<string, number[]> } {
-	const contextMaxBytes = Math.min(BASH_CONTEXT_MAX_BYTES, toolResultMaxBytes ?? BASH_CONTEXT_MAX_BYTES);
+	// Follow the effective invocation budget up to the 16 MiB capture ceiling, keeping the 1024-byte header reserve (#66).
+	const contextMaxBytes = Math.min(
+		BASH_HARD_CAP_BYTES,
+		invocationToolResultMaxBytes(toolResultMaxBytes === undefined ? undefined : { toolResultMaxBytes }),
+	);
 	if ((policy !== "bounded" && policy !== "full") || byteLength(rawOutput) > contextMaxBytes - 1024) return {};
 	const observedLines = bashObservedLines(command, rawOutput, cwd);
 	return observedLines === undefined ? {} : { observedLines };
@@ -278,7 +290,7 @@ export function bashOutputCapResult(
 ): ToolResult {
 	const raw = combineSafeOutput(result);
 	const bytes = byteLength(raw);
-	const cap = Math.min(BASH_DISPLAY_MAX_BYTES, context?.toolResultMaxBytes ?? BASH_DISPLAY_MAX_BYTES);
+	const cap = Math.min(BASH_DISPLAY_MAX_BYTES, invocationToolResultMaxBytes(context));
 	const bodyBudget = Math.max(0, cap - 2048);
 	const showBody = policy === "full" || policy === "bounded";
 	const inline = showBody && bytes <= bodyBudget;
@@ -312,7 +324,7 @@ export function bashOutputCapResult(
 	}
 	const status = `bash: command output exceeded the ${BASH_HARD_CAP_BYTES}-byte (16 MiB) hard cap and was stopped. Observed stdout: ${result.observedStdoutBytes ?? "unavailable"} bytes, stderr: ${result.observedStderrBytes ?? "unavailable"} bytes; retained stream stdout: ${result.retainedStdoutBytes ?? "unavailable"} bytes, stderr: ${result.retainedStderrBytes ?? "unavailable"} bytes. ${retention} Use run_script to stream unbounded output to .pancode/runs/<runId>/ instead.`;
 	const message = preview.length > 0 ? `${neutralizeFraming(preview)}\n\n${status}` : status;
-	const disposition = normalizedBashDisposition(policy);
+	const disposition = normalizedBashDisposition(policy, cap);
 	return {
 		kind: "error",
 		message,
@@ -783,10 +795,13 @@ export const bashTool: BuiltinToolSurface = {
 		const moveToBackground = () => {
 			moved = true;
 			parentSignal?.removeEventListener("abort", forwardAbort);
+			// Carry the launching invocation's effective model-result cap into the background store (#66).
+			const launchMaxBytes = Math.min(BASH_HARD_CAP_BYTES, invocationToolResultMaxBytes(childOptions));
 			const shell = backgroundWork.startShell({
 				sessionId: options.sessionId ?? null,
 				command,
 				...(typeof args.cwd === "string" && args.cwd.length > 0 ? { cwd: args.cwd } : {}),
+				maxOutputBytes: launchMaxBytes,
 				abort: (why) => {
 					cause = why;
 					controller.abort();

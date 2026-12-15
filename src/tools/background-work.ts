@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+import { DEFAULT_SETTINGS } from "../core/defaults.js";
 import type { DetachedBatchNudgeView } from "../domains/dispatch/nudges/dispatch-nudge.js";
 import type { ToolResult } from "./tool-spec.js";
 import { byteLength, truncateUtf8 } from "./truncate-utf8.js";
@@ -60,11 +61,14 @@ export interface BackgroundWork {
 	dispatchCount(): number;
 	/**
 	 * Record a `bash` call that just left the turn. `abort` stops its process; `retire` calls it with the reason.
+	 * `maxOutputBytes` carries the launching invocation's effective model-result budget internally so settled
+	 * projections are never silently re-cut below it (#66).
 	 */
 	startShell(input: {
 		sessionId: string | null;
 		command: string;
 		cwd?: string;
+		maxOutputBytes?: number;
 		abort: (why: string) => void;
 	}): BackgroundShell;
 	/** Store the settled result of a background shell. A retired or unknown id is ignored. */
@@ -88,28 +92,54 @@ export interface BackgroundWork {
 export const BACKGROUND_SHELL_PREFIX = "sh-";
 
 const COMMAND_LABEL_CHARS = 48;
-const BACKGROUND_SHELL_MAX_OUTPUT_BYTES = 64 * 1024;
+// Retain at most 20 collected shell records; pending and finished shells are outside this ring (#66).
 const BACKGROUND_SHELL_MAX_COLLECTED = 20;
-const BACKGROUND_SHELL_TRUNCATION_MARKER = "\n[background shell output truncated at 64 KiB]";
 
-function capShellText(text: string): string {
-	if (byteLength(text) <= BACKGROUND_SHELL_MAX_OUTPUT_BYTES) return text;
-	const markerBytes = byteLength(BACKGROUND_SHELL_TRUNCATION_MARKER);
-	return truncateUtf8(
-		text,
-		Math.max(0, BACKGROUND_SHELL_MAX_OUTPUT_BYTES - markerBytes),
-		BACKGROUND_SHELL_TRUNCATION_MARKER,
-	);
+/**
+ * Trusted in-process record bound to a completed shell result returned by `collectBackgroundShell` (#66).
+ * Registry shaping reads this before any clone so only actual completed shell results inherit the shell
+ * projection policy instead of monitor's worker-batch cap; forged `sh-` strings or details cannot create one.
+ */
+export interface CollectedShellRecord {
+	readonly shell: BackgroundShell;
+	readonly storedResult: ToolResult;
+	readonly header: string;
+	readonly launchCapBytes: number;
 }
 
-function capShellResult(result: ToolResult): ToolResult {
-	const modelContext = result.modelContext === undefined ? undefined : capShellText(result.modelContext);
+const shellLaunchCaps = new WeakMap<BackgroundShell, number>();
+const collectedShellRecords = new WeakMap<ToolResult, CollectedShellRecord>();
+
+function resolvedLaunchCap(value: number | undefined): number {
+	if (typeof value === "number" && Number.isFinite(value)) {
+		if (value === 0) return 0;
+		if (value > 0) return Math.floor(value);
+	}
+	return DEFAULT_SETTINGS.context.toolResultMaxBytes;
+}
+
+function capShellText(text: string, maxBytes: number): string {
+	if (maxBytes <= 0) return "";
+	if (byteLength(text) <= maxBytes) return text;
+	const marker = `\n[background shell output truncated at ${maxBytes} bytes]`;
+	const markerBytes = byteLength(marker);
+	if (markerBytes >= maxBytes) return truncateUtf8(marker.trimStart(), maxBytes, "");
+	return truncateUtf8(text, maxBytes - markerBytes, marker);
+}
+
+/**
+ * Bound a settled background shell result to its launching invocation allowance (#66).
+ * Results shaped by `bash.ts` already keep `modelContext` within `launchCapBytes` and operator `output`
+ * within the 16 KiB display cap, so no second cut occurs; direct callers still respect the launching cap.
+ */
+function capShellResult(result: ToolResult, maxBytes: number): ToolResult {
+	const modelContext = result.modelContext === undefined ? undefined : capShellText(result.modelContext, maxBytes);
 	if (result.kind === "ok") {
-		const output = capShellText(result.output);
+		const output = capShellText(result.output, maxBytes);
 		if (output === result.output && modelContext === result.modelContext) return result;
 		return { ...result, output, ...(modelContext === undefined ? {} : { modelContext }) };
 	}
-	const message = capShellText(result.message);
+	const message = capShellText(result.message, maxBytes);
 	if (message === result.message && modelContext === result.modelContext) return result;
 	return { ...result, message, ...(modelContext === undefined ? {} : { modelContext }) };
 }
@@ -134,10 +164,35 @@ export function backgroundShellOutcome(shell: BackgroundShell): string {
 	return shell.state === "running" ? `${shell.id} running` : `${shell.id} finished: ${exitWords(shell.result)}`;
 }
 
+/** One-line collected header naming shell id, outcome and short command label. */
+function backgroundShellHeader(shell: BackgroundShell, result: ToolResult): string {
+	return `${backgroundShellOutcome({ ...shell, state: "finished", result })} (${backgroundShellLabel(shell.command)})`;
+}
+
 /** A collected shell as text for the model: a header naming id, command and exit, then the stored output. */
 export function renderBackgroundShellResult(shell: BackgroundShell, result: ToolResult): string {
 	const body = result.modelContext ?? (result.kind === "ok" ? result.output : result.message);
-	return `${backgroundShellOutcome({ ...shell, state: "finished", result })} (${backgroundShellLabel(shell.command)})\n${body}`;
+	return `${backgroundShellHeader(shell, result)}\n${body}`;
+}
+
+/** Bind a completed shell collection result to its trusted in-process record before returning to the registry (#66). */
+export function markCollectedShellResult(
+	result: ToolResult,
+	shell: BackgroundShell,
+	storedResult: ToolResult,
+): ToolResult {
+	collectedShellRecords.set(result, {
+		shell,
+		storedResult,
+		header: backgroundShellHeader(shell, storedResult),
+		launchCapBytes: shellLaunchCaps.get(shell) ?? DEFAULT_SETTINGS.context.toolResultMaxBytes,
+	});
+	return result;
+}
+
+/** Read the trusted collected-shell record for a direct `monitor` return, before the registry clones it (#66). */
+export function collectedShellRecord(result: ToolResult): CollectedShellRecord | undefined {
+	return collectedShellRecords.get(result);
 }
 
 export function createBackgroundWork(): BackgroundWork {
@@ -206,6 +261,7 @@ export function createBackgroundWork(): BackgroundWork {
 				startedAt: Date.now(),
 				state: "running",
 			};
+			shellLaunchCaps.set(shell, resolvedLaunchCap(input.maxOutputBytes));
 			shells.set(shell.id, shell);
 			aborts.set(shell.id, input.abort);
 			emit(shell, "started");
@@ -216,7 +272,7 @@ export function createBackgroundWork(): BackgroundWork {
 			if (shell === undefined || shell.state !== "running") return;
 			aborts.delete(id);
 			shell.state = "finished";
-			shell.result = capShellResult(result);
+			shell.result = capShellResult(result, shellLaunchCaps.get(shell) ?? DEFAULT_SETTINGS.context.toolResultMaxBytes);
 			emit(shell, "finished");
 			wakeWaiters(id);
 		},

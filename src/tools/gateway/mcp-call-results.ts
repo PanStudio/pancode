@@ -28,30 +28,34 @@ import { prepareBoundedImage } from "../file-references.js";
 import {
 	commitObservationReservation,
 	finalizeObservation,
+	registerMixedMediaCeiling,
 	releaseObservation,
 	reserveObservation,
+	settleObservationCharge,
 } from "../observation.js";
 import { readMaxBytes } from "../read.js";
 import type { ToolInvokeOptions } from "../registry/contract.js";
 import { nestedBlockedResult } from "../registry/nested-calls.js";
-import { imageOmissionNotice, offloadPointer, writeToolOffload } from "../result-shaping.js";
+import {
+	imageOmissionNotice,
+	invocationToolResultMaxBytes,
+	offloadPointer,
+	writeToolOffload,
+} from "../result-shaping.js";
 import type { ToolResult } from "../tool-spec.js";
-import { DEFAULT_MAX_BYTES } from "../truncate.js";
-import { byteLength } from "../truncate-utf8.js";
+import { formatSize } from "../truncate.js";
+import { byteLength, utf8Prefix } from "../truncate-utf8.js";
 import type { GatewayMcpServer, ServerState } from "./mcp-capability-types.js";
 import { catalogRemedy } from "./mcp-catalog-change.js";
-
-/**
- * Tool-policy ceiling for one MCP result's model-visible bytes. The registry's hard cap takes the smaller of this
- * and the session's `context.toolResultMaxBytes`, so the setting is what bounds MCP output (#66).
- */
-export const MCP_RESULT_CONTEXT_BYTES = DEFAULT_MAX_BYTES;
 
 /** Shortest gap between two progress redraws of one call, however often its server reports. */
 const MCP_PROGRESS_INTERVAL_MS = 250;
 
 /** Base64 of one audio or binary resource block written whole to the offload directory; a larger one is only described. */
 const MCP_BINARY_OFFLOAD_BYTES = 10 * 1024 * 1024;
+
+/** Reserved margin for base64/JSON framing inside a mixed text+image MCP payload (#66). */
+const MIXED_IMAGE_ENCODING_MARGIN_BYTES = 512;
 
 /** The server's own read-only or destructive annotation, which PanCode reports but never enforces. */
 export function serverHintOf(
@@ -264,9 +268,9 @@ export function imageBlocks(result: McpToolCallResult): ImageContent[] {
 }
 
 /**
- * An MCP image (a browser screenshot) gets the image budget and pool charge `read` gives an image file: each one is
- * encoded through prepareBoundedImage into what remains of that budget, and one that still cannot fit is omitted
- * with the shaping notice. Shaping settles the charge to what the model receives.
+ * An MCP image (a browser screenshot) shares one combined cap `min(effective, reservation.callCapBytes)` with its
+ * accompanying text and notices, even when every image is omitted (#66). Plain text MCP results stay outside the
+ * observation pool; only this image path reserves `readMaxBytes()` and reconciles once against final delivered bytes.
  */
 export async function boundedImageResult(
 	tool: string,
@@ -275,24 +279,76 @@ export async function boundedImageResult(
 	images: ImageContent[],
 	options: ToolInvokeOptions | undefined,
 ): Promise<ToolResult> {
+	const effectiveMaxBytes = Math.min(DEFAULT_RESULT_TEXT_BYTES, invocationToolResultMaxBytes(options));
 	const reservation = reserveObservation(readMaxBytes(), options);
 	commitObservationReservation(reservation);
 	try {
+		if (reservation.exhausted || effectiveMaxBytes === 0) {
+			const offloadPath = output.length > 0 ? writeToolOffload(output, options, DEFAULT_RESULT_TEXT_BYTES) : null;
+			const pointer = offloadPath !== null ? `; ${offloadPointer(offloadPath)}` : "";
+			const fullNotice =
+				`[${tool} already ran; payload (${byteLength(output)} text bytes, ${images.length} image(s)) withheld because ` +
+				`${reservation.exhausted ? `the per-turn observation budget (${formatSize(reservation.limitBytes)}) is exhausted` : "no tool result byte budget remains"}. ` +
+				`Do not replay this MCP call${pointer}.]`;
+			const compactNotice = `[${tool} already ran; payload withheld (observation budget exhausted); do not replay${pointer}.]`;
+			const notice =
+				effectiveMaxBytes <= 0
+					? ""
+					: byteLength(fullNotice) <= effectiveMaxBytes
+						? fullNotice
+						: byteLength(compactNotice) <= effectiveMaxBytes
+							? compactNotice
+							: utf8Prefix(compactNotice, effectiveMaxBytes);
+			const withheld = registerMixedMediaCeiling(
+				finalizeObservation({
+					tool,
+					unit: "results",
+					output: notice,
+					images: [],
+					shownCount: 0,
+					totalCount: 1,
+					truncated: true,
+					omitNotice: true,
+					details,
+					reservation,
+					...(options ? { options } : {}),
+				}),
+				{ maxBytes: effectiveMaxBytes, withheld: true },
+			);
+			// Payload was withheld, so the turn pool pays zero bytes (#66).
+			settleObservationCharge(withheld, 0);
+			return withheld;
+		}
+		const combinedCap = Math.min(effectiveMaxBytes, reservation.callCapBytes);
+		const limitedByPool = reservation.limited && reservation.callCapBytes < effectiveMaxBytes;
+		const limitedByReadCap = !limitedByPool && reservation.callCapBytes < effectiveMaxBytes;
+		const capNote = limitedByPool
+			? `[mixed MCP text+image result bounded to ${combinedCap} bytes by the per-turn observation pool (${formatSize(reservation.limitBytes)} turn limit; smaller than context.toolResultMaxBytes=${effectiveMaxBytes}).]\n`
+			: limitedByReadCap
+				? `[mixed MCP text+image result bounded to ${combinedCap} bytes by the image/read observation cap (${formatSize(reservation.selfCapBytes)}; smaller than context.toolResultMaxBytes=${effectiveMaxBytes}).]\n`
+				: "";
+		const textBytes = byteLength(output);
+		const rawImageBytes = images.reduce((sum, image) => sum + byteLength(image.data), 0);
+		const maxOmissionNoticeBytes = byteLength(imageOmissionNotice(images.length));
+		// Charge actual text, notices and the 512-byte encoding margin with no implicit 64 KiB text debit (#66).
 		let budget =
-			Math.min(reservation.callCapBytes, options?.toolResultMaxBytes ?? readMaxBytes()) -
-			Math.min(byteLength(output), options?.toolResultMaxBytes ?? MCP_RESULT_CONTEXT_BYTES) -
-			512;
+			combinedCap - textBytes - byteLength(capNote) - maxOmissionNoticeBytes - MIXED_IMAGE_ENCODING_MARGIN_BYTES;
 		const bounded: ImageContent[] = [];
 		for (const image of images) {
 			const encoded = budget > 0 ? await prepareBoundedImage(Buffer.from(image.data, "base64"), budget) : null;
 			if (encoded === null) continue;
+			const encodedBytes = byteLength(encoded.data);
+			if (encodedBytes > budget) continue;
 			bounded.push(encoded);
-			budget -= byteLength(encoded.data);
+			budget -= encodedBytes;
 		}
-		return finalizeObservation({
+		const includeCapNote =
+			capNote.length > 0 && (bounded.length < images.length || textBytes + rawImageBytes > combinedCap);
+		const prefix = imageOmissionNotice(images.length - bounded.length) + (includeCapNote ? capNote : "");
+		const finalized = finalizeObservation({
 			tool,
 			unit: "results",
-			output: imageOmissionNotice(images.length - bounded.length) + output,
+			output: prefix + output,
 			images: bounded,
 			shownCount: 1,
 			totalCount: 1,
@@ -300,6 +356,14 @@ export async function boundedImageResult(
 			details,
 			reservation,
 			...(options ? { options } : {}),
+		});
+		return registerMixedMediaCeiling(finalized, {
+			maxBytes: combinedCap,
+			...(limitedByPool
+				? { capReason: "per-turn observation pool" }
+				: limitedByReadCap
+					? { capReason: "image/read observation cap" }
+					: {}),
 		});
 	} finally {
 		releaseObservation(reservation);

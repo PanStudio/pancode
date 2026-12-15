@@ -38,13 +38,7 @@ import { acceptsImageInput } from "../../domains/providers/image-input.js";
 import type { WorkerMcpAttestation } from "../../domains/safety/worker-permit.js";
 import { readMaxBytes } from "../read.js";
 import type { ToolResult, ToolSpec } from "../tool-spec.js";
-import {
-	boundedImageResult,
-	imageBlocks,
-	MCP_RESULT_CONTEXT_BYTES,
-	mcpCallFailureText,
-	offloadedBinaryText,
-} from "./mcp-call-results.js";
+import { boundedImageResult, imageBlocks, mcpCallFailureText, offloadedBinaryText } from "./mcp-call-results.js";
 import type { McpLaunchOptions, McpPromptCommand, McpSourceAnswer, ServerState } from "./mcp-capability-types.js";
 
 /** How long a legacy server's resource list answers completion; a modern one says itself with ttlMs. */
@@ -273,9 +267,11 @@ export function resourceCapabilitySpecs(host: McpResourceHost, state: ServerStat
 			objective: `list MCP server ${declaration.id}'s resources`,
 			uiLabel: `${declaration.id}/${MCP_RESOURCE_CAPABILITIES.list}`,
 			repeatableRead: true,
+			// Reuse `DEFAULT_RESULT_TEXT_BYTES` as the numeric policy ceiling so `context.toolResultMaxBytes`
+			// governs resource listings uniformly (listings format via `renderResourceListing`, not `renderMcpContent`) (#66).
 			resultSizePolicy: {
 				kind: "bounded",
-				maxBytes: MCP_RESULT_CONTEXT_BYTES,
+				maxBytes: DEFAULT_RESULT_TEXT_BYTES,
 				followUpHint: "Call again with a query that narrows the list, or read the offloaded file in windows.",
 			},
 		},
@@ -314,9 +310,10 @@ export function resourceCapabilitySpecs(host: McpResourceHost, state: ServerStat
 			objective: `read a resource from MCP server ${declaration.id}`,
 			uiLabel: `${declaration.id}/${MCP_RESOURCE_CAPABILITIES.read}`,
 			repeatableRead: true,
+			// Match the 1 MiB `renderMcpContent` ceiling at line 351; `context.toolResultMaxBytes` bounds model context (#66).
 			resultSizePolicy: {
 				kind: "bounded",
-				maxBytes: MCP_RESULT_CONTEXT_BYTES,
+				maxBytes: DEFAULT_RESULT_TEXT_BYTES,
 				imageMaxBytes: readMaxBytes(),
 				followUpHint: "Read the offloaded file in windows.",
 			},

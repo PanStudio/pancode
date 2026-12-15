@@ -7,7 +7,7 @@ import { neutralizeFraming } from "../../../core/reminder-framing.js";
 import { shellQuote } from "../../../core/shell-quote.js";
 import type { DynamicToolName } from "../../../core/tool-names.js";
 import { mcpToolActionClass, mcpToolConfirmationRule } from "../../../domains/mcp/action-classes.js";
-import { McpError, type McpToolDescriptor } from "../../../domains/mcp/index.js";
+import { DEFAULT_RESULT_TEXT_BYTES, McpError, type McpToolDescriptor } from "../../../domains/mcp/index.js";
 import { acceptsImageInput } from "../../../domains/providers/image-input.js";
 import type { ClassifierCall } from "../../../domains/safety/action-classifier.js";
 import { readMaxBytes } from "../../read.js";
@@ -18,7 +18,6 @@ import {
 	boundedImageResult,
 	elicitationNote,
 	imageBlocks,
-	MCP_RESULT_CONTEXT_BYTES,
 	mcpCallFailureText,
 	mcpProgressReporter,
 	offloadedBinaryText,
@@ -135,12 +134,11 @@ export function buildMcpToolSpec(
 			uiLabel: `${declaration.id}/${tool.name}`,
 			repeatableRead:
 				trustClass === "read" && tool.annotations?.readOnlyHint === true && tool.annotations?.idempotentHint === true,
-			// `context.toolResultMaxBytes` bounds MCP output, so an operator on a small
-			// window lowers that one setting (#66); the full text is offloaded and
-			// stays readable by path.
+			// Reuse the 1 MiB MCP block renderer ceiling as the tool policy max; `context.toolResultMaxBytes`
+			// (default 65536) bounds model context via the invocation helper so higher presets are honored (#66).
 			resultSizePolicy: {
 				kind: "bounded",
-				maxBytes: MCP_RESULT_CONTEXT_BYTES,
+				maxBytes: DEFAULT_RESULT_TEXT_BYTES,
 				// An image is bounded by read's image budget, never by the text bound its base64 cannot fit.
 				imageMaxBytes: readMaxBytes(),
 				followUpHint:

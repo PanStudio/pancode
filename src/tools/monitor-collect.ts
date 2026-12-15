@@ -33,7 +33,7 @@ import { inspectRunTrustStatus, type RunIntegrity } from "../domains/evidence/tr
 import { mergeFlowRestrictions } from "../domains/safety/information-flow.js";
 import { readRunRecord, readVerifiedRun } from "../domains/telemetry/index.js";
 import type { BackgroundShell, BackgroundWork } from "./background-work.js";
-import { backgroundShellLabel, renderBackgroundShellResult } from "./background-work.js";
+import { backgroundShellLabel, markCollectedShellResult, renderBackgroundShellResult } from "./background-work.js";
 import {
 	earlierFailedAttempts,
 	fitBatchResult,
@@ -337,26 +337,32 @@ export async function collectBackgroundShell(
 	if (result === null) {
 		return { kind: "error", message: `monitor: unknown background command '${batchId}'` };
 	}
-	return {
-		kind: "ok",
-		output: renderBackgroundShellResult(shell, result),
-		details: {
-			mode: "collect-shell",
-			batchId,
-			complete: true,
-			shellCollected: true,
-			timedOut: false,
-			waitedMs,
-			command: shell.command,
-			...(shell.cwd !== undefined ? { cwd: shell.cwd } : {}),
-			...(result.details?.exitCode !== undefined ? { exitCode: result.details.exitCode } : {}),
-			...(result.details?.outcome !== undefined ? { outcome: result.details.outcome } : {}),
-			...(result.kind === "error" ? { shellFailed: true } : {}),
-			...(result.details?.checkExitCode !== undefined ? { checkExitCode: result.details.checkExitCode } : {}),
-			...(result.details?.timedOut === true ? { shellTimedOut: true } : {}),
-			...(result.details?.aborted === true ? { shellAborted: true } : {}),
+	// Bind this completed shell return to its trusted in-process record so registry shaping applies
+	// the shell projection policy rather than monitor's worker-batch cap (#66).
+	return markCollectedShellResult(
+		{
+			kind: "ok",
+			output: renderBackgroundShellResult(shell, result),
+			details: {
+				mode: "collect-shell",
+				batchId,
+				complete: true,
+				shellCollected: true,
+				timedOut: false,
+				waitedMs,
+				command: shell.command,
+				...(shell.cwd !== undefined ? { cwd: shell.cwd } : {}),
+				...(result.details?.exitCode !== undefined ? { exitCode: result.details.exitCode } : {}),
+				...(result.details?.outcome !== undefined ? { outcome: result.details.outcome } : {}),
+				...(result.kind === "error" ? { shellFailed: true } : {}),
+				...(result.details?.checkExitCode !== undefined ? { checkExitCode: result.details.checkExitCode } : {}),
+				...(result.details?.timedOut === true ? { shellTimedOut: true } : {}),
+				...(result.details?.aborted === true ? { shellAborted: true } : {}),
+			},
 		},
-	};
+		shell,
+		result,
+	);
 }
 
 /**

@@ -584,9 +584,40 @@ function trackCharge(observation: Observation, reservation: ObservationReservati
 }
 
 /**
+ * Trusted in-process mixed-media observation ceiling (MCP text+image results) (#66).
+ * Bound to the `observation` object reference so it travels across result clones,
+ * middleware effects and single-call gateway wrapping without changing generic
+ * `finalizeObservation` text semantics or trusting forgeable result fields.
+ */
+export interface MixedMediaObservationCeiling {
+	readonly maxBytes: number;
+	readonly withheld?: true;
+	readonly capReason?: string;
+}
+
+const mixedMediaCeilings = new WeakMap<object, MixedMediaObservationCeiling>();
+
+/** Bind a mixed-media MCP observation's effective combined cap to its trusted observation object (#66). */
+export function registerMixedMediaCeiling(result: ToolResult, ceiling: MixedMediaObservationCeiling): ToolResult {
+	const observation = result.details?.observation;
+	if (observation !== null && typeof observation === "object") {
+		mixedMediaCeilings.set(observation, ceiling);
+	}
+	return result;
+}
+
+/** Read the trusted mixed-media ceiling for an observation result, if one was registered (#66). */
+export function mixedMediaObservationCeiling(result: ToolResult): MixedMediaObservationCeiling | undefined {
+	const observation = result.details?.observation;
+	if (observation === null || typeof observation !== "object") return undefined;
+	return mixedMediaCeilings.get(observation);
+}
+
+/**
  * Settle an observation's pool charge to the bytes of the shaped result the model receives (C-17): its context text
  * and any images it still carries. Called on every shaped result; one that carries no tracked envelope is left alone.
- * A charge only ever falls, so a result shaped twice (a gateway call's inner and outer pass) settles at the smaller.
+ * A charge only ever falls for generic observations, while mixed-media MCP observations reconcile once against their
+ * exact final delivered bytes (0 when withheld) (#66).
  * `deliveredBytes` names what reached the model when a later layer cut the shaped result again (a gateway chain's
  * aggregate cap) or withheld it whole (a flow restriction, 0).
  */
@@ -595,13 +626,24 @@ export function settleObservationCharge(result: ToolResult, deliveredBytes?: num
 	if (observation === null || typeof observation !== "object") return;
 	const pending = pendingCharges.get(observation);
 	if (pending === undefined || pending.reservation.key === null) return;
+	const mixed = mixedMediaCeilings.get(observation);
 	const images = result.kind === "ok" ? (result.images ?? []) : [];
 	const delivered =
-		deliveredBytes ??
-		byteLength(toolResultContextText(result)) + images.reduce((bytes, image) => bytes + byteLength(image.data), 0);
-	if (delivered >= pending.chargedBytes) return;
+		mixed?.withheld === true
+			? 0
+			: (deliveredBytes ??
+				byteLength(toolResultContextText(result)) + images.reduce((bytes, image) => bytes + byteLength(image.data), 0));
 	const state = turnBudgets.get(pending.reservation.key);
 	if (state === undefined) return;
+	if (mixed !== undefined) {
+		const delta = delivered - pending.chargedBytes;
+		if (delta === 0) return;
+		state.usedBytes = Math.max(0, state.usedBytes + delta);
+		state.lastSeenAt = Date.now();
+		pending.chargedBytes = delivered;
+		return;
+	}
+	if (delivered >= pending.chargedBytes) return;
 	state.usedBytes = Math.max(0, state.usedBytes - (pending.chargedBytes - delivered));
 	state.lastSeenAt = Date.now();
 	pending.chargedBytes = delivered;

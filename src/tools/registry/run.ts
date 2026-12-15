@@ -21,10 +21,11 @@ import { SAFETY_JUDGE_ALLOW_REASON_CODE } from "../../domains/safety/safety-judg
 import { shellCommandVerdict } from "../../domains/safety/shell-command-verdict.js";
 import { DEFAULT_AUTONOMY_LEVEL } from "../../lib/autonomy/autonomy.js";
 import { approvalGiver } from "../approval-note.js";
+import { collectedShellRecord } from "../background-work.js";
 import { type Edit, projectEditedFileContent } from "../edit-diff.js";
-import { settleObservationCharge } from "../observation.js";
+import { mixedMediaObservationCeiling, settleObservationCharge } from "../observation.js";
 import type { ToolResultDigest } from "../result-disposition.js";
-import { shapeToolResult, toolResultDigestFor } from "../result-shaping.js";
+import { resolveResultSizing, shapeToolResult, toolResultDigestFor } from "../result-shaping.js";
 import type { ToolResult, ToolSpec } from "../tool-spec.js";
 import {
 	admittedPathLanding,
@@ -36,7 +37,13 @@ import {
 } from "./call-prep.js";
 import type { ExecutionProvenance, RegistryDeps, RegistryVerdict, ToolInvokeOptions } from "./contract.js";
 import { applyToolResultEffects, firstBlockToolEffect, guardRuleIds } from "./hook-effects.js";
-import { nestedBlockedVerdict, nestedChainResults, nestedExecutions, recordedExecution } from "./nested-calls.js";
+import {
+	nestedBlockedVerdict,
+	nestedChainResults,
+	nestedExecutions,
+	recordedExecution,
+	recordResolvedResultSizing,
+} from "./nested-calls.js";
 import type { RegistryScope } from "./scope.js";
 import {
 	blockedVerdict,
@@ -463,6 +470,9 @@ export function createRegistryRun(reg: RegistryScope) {
 				// call to the capability would have produced.
 				const nestedBlocked = nestedBlockedVerdict(result);
 				const nested = nestedExecutions.get(result);
+				// Read trusted in-process records before flow labeling or hook effects clone `result` (#66).
+				const collectedShell = collectedShellRecord(result);
+				const mixedMedia = mixedMediaObservationCeiling(result);
 				if (nestedBlocked !== null) execution = recordedExecution(nestedBlocked);
 				else if (nested !== undefined) {
 					decision = nested.decision;
@@ -489,19 +499,32 @@ export function createRegistryRun(reg: RegistryScope) {
 				// exactly as it would label a result.
 				if (nestedBlocked !== null) return nestedBlocked;
 				const labeled = withFlowRestrictions(result, sourceRestrictions);
-				const after = afterEffects(labeled, toolResultDigestFor(spec, labeled, resultDisposition, options));
-				const finalResult = shapeToolResult(
-					spec,
-					applyToolResultEffects(
-						labeled,
-						[...beforeEffects, ...(after instanceof Promise ? await after : after)],
-						nestedExecutions.has(result) ? "call" : nestedChainResults.has(result) ? "chain" : null,
+				// Use one resolved sizing view for both digest and final shaping (#66).
+				const sizing = resolveResultSizing(spec, options, {
+					...(collectedShell !== undefined ? { collectedShell } : {}),
+					...(nested?.sizing !== undefined ? { nested: nested.sizing } : {}),
+					...(mixedMedia !== undefined ? { mixedMediaMaxBytes: mixedMedia.maxBytes } : {}),
+				});
+				const after = afterEffects(labeled, toolResultDigestFor(spec, labeled, resultDisposition, options, sizing));
+				const finalResult = recordResolvedResultSizing(
+					shapeToolResult(
+						spec,
+						applyToolResultEffects(
+							labeled,
+							[...beforeEffects, ...(after instanceof Promise ? await after : after)],
+							nestedExecutions.has(result) ? "call" : nestedChainResults.has(result) ? "chain" : null,
+						),
+						options,
+						resultDisposition,
+						sizing,
 					),
-					options,
-					resultDisposition,
+					sizing,
 				);
 				// The turn pool pays for what the model receives once shaping has cut the result (C-17).
-				settleObservationCharge(finalResult);
+				// A single-call gateway child with a mixed-media MCP observation reconciles once in the outer registry (#66).
+				if (!(mixedMedia !== undefined && options?.gatewayInner === true && options?.nested === true)) {
+					settleObservationCharge(finalResult);
+				}
 				return { kind: "ok", result: finalResult, decision, ...execution };
 			} catch (err) {
 				const message = err instanceof Error ? err.message : String(err);

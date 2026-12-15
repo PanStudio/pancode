@@ -171,7 +171,9 @@ export function normalizeToolResultDisposition(
 	requested: ToolResultDisposition | undefined = spec.metadata?.resultDisposition,
 ): NormalizedToolResultDisposition | null {
 	if (requested === undefined) return null;
-	const hardCap = positiveByteCap(hardMaxBytes, 1);
+	// Zero remaining room is exhaustion, not a missing setting (#66).
+	const hardCap =
+		typeof hardMaxBytes === "number" && Number.isFinite(hardMaxBytes) && hardMaxBytes >= 0 ? Math.floor(hardMaxBytes) : 1;
 	const presentationCap = Math.min(positiveByteCap(requested.presentation.maxBytes, hardCap), hardCap);
 	const contextCap = Math.min(positiveByteCap(requested.context.maxBytes, hardCap), hardCap);
 	return {
@@ -470,6 +472,7 @@ function contextHeader(
 	truncated: boolean,
 	provenance?: ToolResultSummaryProvenance,
 	displayedBytes = input.displayedBytes,
+	includeFollowUp = true,
 ): string {
 	const lines = [
 		`[tool-result ${appliedMode}]`,
@@ -477,7 +480,7 @@ function contextHeader(
 		...(truncated
 			? [
 					retrievalLine(input.offloadPath, input.followUpHint, input.offloadError),
-					`followUp=${JSON.stringify(input.followUpHint)}`,
+					...(includeFollowUp ? [`followUp=${JSON.stringify(input.followUpHint)}`] : []),
 				]
 			: []),
 	];
@@ -492,12 +495,29 @@ function contextHeader(
 	return lines.join("\n");
 }
 
+/** Drop the optional followUp hint first when a tight budget cannot hold the full header (#66). */
+function fittedContextHeader(
+	input: ProjectToolResultContextInput,
+	appliedMode: AppliedToolResultContextMode,
+	truncated: boolean,
+	maxBytes: number,
+	provenance?: ToolResultSummaryProvenance,
+	displayedBytes = input.displayedBytes,
+): string {
+	const full = contextHeader(input, appliedMode, truncated, provenance, displayedBytes, true);
+	if (byteLength(full) <= maxBytes || !truncated) return full;
+	const withoutFollowUp = contextHeader(input, appliedMode, truncated, provenance, displayedBytes, false);
+	if (byteLength(withoutFollowUp) <= maxBytes) return withoutFollowUp;
+	return withoutFollowUp;
+}
+
 function joinHeaderAndBody(
 	header: string,
 	body: string,
 	maxBytes: number,
 	bias: ToolResultExcerptBias = "head-tail",
 ): { text: string; body: string } {
+	if (maxBytes <= 0) return { text: "", body: "" };
 	if (body.length === 0) return { text: utf8Prefix(header, maxBytes), body: "" };
 	const headerBytes = byteLength(header);
 	if (headerBytes + 1 >= maxBytes) return { text: utf8Prefix(header, maxBytes), body: "" };
@@ -538,7 +558,7 @@ function projectToolResultContextWithBody(input: ProjectToolResultContextInput):
 		if (capturedTextIsComplete && byteLength(candidate) <= maxBytes) {
 			return { projection: { text: candidate, appliedMode: "full", truncated: false }, body };
 		}
-		const header = contextHeader(input, "bounded", true);
+		const header = fittedContextHeader(input, "bounded", true, maxBytes);
 		const joined = joinHeaderAndBody(header, body, maxBytes, input.disposition.context.downgradeExcerpt);
 		return {
 			projection: {
@@ -551,9 +571,10 @@ function projectToolResultContextWithBody(input: ProjectToolResultContextInput):
 		};
 	}
 	if (requestedMode === "metadata-only") {
+		const header = fittedContextHeader(input, "metadata-only", input.capturedBytes > 0, maxBytes);
 		return {
 			projection: {
-				text: utf8Prefix(contextHeader(input, "metadata-only", input.capturedBytes > 0), maxBytes),
+				text: maxBytes <= 0 ? "" : utf8Prefix(header, maxBytes),
 				appliedMode: "metadata-only",
 				truncated: input.capturedBytes > 0,
 			},
@@ -584,7 +605,7 @@ function projectToolResultContextWithBody(input: ProjectToolResultContextInput):
 		const fits = byteLength(completeHeader) + 1 + summaryBytes <= maxBytes;
 		const truncated = input.capturedBytes > 0 && !(capturedTextIsComplete && selected.complete && fits);
 		const provisional = joinHeaderAndBody(
-			contextHeader(input, "summary", truncated, provenance, summaryBytes),
+			fittedContextHeader(input, "summary", truncated, maxBytes, provenance, summaryBytes),
 			selected.text,
 			maxBytes,
 		);
@@ -593,7 +614,7 @@ function projectToolResultContextWithBody(input: ProjectToolResultContextInput):
 			emittedBytes === summaryBytes
 				? provisional
 				: joinHeaderAndBody(
-						contextHeader(input, "summary", truncated, provenance, emittedBytes),
+						fittedContextHeader(input, "summary", truncated, maxBytes, provenance, emittedBytes),
 						provisional.body,
 						maxBytes,
 					);
@@ -609,7 +630,7 @@ function projectToolResultContextWithBody(input: ProjectToolResultContextInput):
 	}
 	const completeHeader = contextHeader(input, "bounded", false);
 	const truncated = byteLength(completeHeader) + 1 + byteLength(body) > maxBytes || !capturedTextIsComplete;
-	const header = contextHeader(input, "bounded", truncated);
+	const header = fittedContextHeader(input, "bounded", truncated, maxBytes);
 	const joined = joinHeaderAndBody(header, body, maxBytes, input.disposition.context.excerpt);
 	return {
 		projection: {

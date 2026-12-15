@@ -9,7 +9,7 @@ import { classify } from "../../../domains/safety/action-classifier.js";
 import { validateEngineToolArguments } from "../../../engine/ai.js";
 import { prepareToolArgs } from "../../registry/call-prep.js";
 import type { ToolInvokeOptions, ToolRegistry } from "../../registry/contract.js";
-import { nestedBlockedResult, nestedExecutedResult } from "../../registry/nested-calls.js";
+import { nestedBlockedResult, nestedExecutedResult, resolvedResultSizing } from "../../registry/nested-calls.js";
 import { toolResultContextText } from "../../result-disposition.js";
 import type { ToolResult, ToolSpec } from "../../tool-spec.js";
 import { gatewayExamples } from "../guidance.js";
@@ -266,9 +266,12 @@ export async function runGatewayCall(
 		},
 	};
 	const lined = changed !== null && !allowDirect ? withModelLine(executed, changed) : executed;
+	// Carry the child's resolved sizing only for a single `op=call`, never for chain step aggregates (#66).
+	const childSizing = !allowDirect ? resolvedResultSizing(verdict.result) : undefined;
 	// The forward is a normalization (fleet design 4.7): the result says so once, so the next call goes direct.
 	return nestedExecutedResult(
 		!allowDirect && spec.name === ToolNames.Dispatch ? withModelLine(lined, GATEWAY_DISPATCH_FORWARD_NOTICE) : lined,
 		verdict,
+		childSizing,
 	);
 }
