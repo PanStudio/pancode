@@ -4,7 +4,7 @@
  * Hybrid B->A transient Fleet band mounted in the footer stack above the deck/status line. Loops are not
  * listed here: their one live home is the composer's bottom rail (`renderers/loop-rail.ts`).
  *
- * Auto-folds to 0 rows when no run is live or unread, when `/fleet` overlay is open, at compact tier (which keeps
+ * Auto-folds to 0 rows when no run is live or recently failed, when `/fleet` overlay is open, at compact tier (which keeps
  * worker counts on its 2-row ceiling), or under H1 (< 20 terminal rows).
  */
 
@@ -14,6 +14,7 @@ import { presentationTier, tierPolicy, tierRevision } from "../../core/presentat
 import {
 	compareRuns,
 	type RunApprovalFacts,
+	type RunCell,
 	type RunCountBuckets,
 	type RunFacts,
 	type RunOrigin,
@@ -36,6 +37,7 @@ import {
 	type DispatchBoardRow,
 	isPartialWorkRow,
 	isTerminalStatus,
+	rowOutcomeCode,
 } from "../dispatch-row-model.js";
 import { ACTIVE_DISPATCH_STATUSES } from "../footer-panel.js";
 import type { HarnessFactsSource } from "../harness-facts.js";
@@ -56,6 +58,8 @@ const BAND_MIN_TERMINAL_ROWS = 20;
 const MAX_LISTED_WORKERS = 3;
 const RULE_MIN_FILL = 3;
 const TELEMETRY_WIDE_COLS = 112;
+/** Transient visibility window for settled failures in the Fleet band (#70). */
+const SETTLED_FAILURE_TTL_MS = 10_000;
 
 export interface FleetBandDeps {
 	/** Shared harness facts source; when supplied, work rows and loops read from it. */
@@ -67,7 +71,11 @@ export interface FleetBandDeps {
 	/** True while the `/fleet` overlay owns the surface, so the band folds. */
 	isFleetBoardOpen?: () => boolean;
 	getTerminalRows?: () => number;
+	/** Invoked once when the earliest listed settled failure reaches its expiry deadline, so an idle host can repaint (#70). */
+	onExpiry?: () => void;
 	now?: () => number;
+	/** Monotonic millisecond clock used for transient expiry spans; defaults to `performance.now()` (#70). */
+	monotonicNow?: () => number;
 }
 
 export interface FleetAttentionCounts {
@@ -97,6 +105,10 @@ export interface FleetFailureReview {
 export interface FleetBand extends Component, FleetFailureReview {
 	/** Visibility check for coordinating Row 1 worker counts without rendering. */
 	isVisible(): boolean;
+	/** Earliest monotonic deadline (`performance.now()` domain) when a currently listed settled failure will expire, or null when none is expiring (#70). */
+	nextExpiryAt?(): number | null;
+	/** Cancel any pending expiry redraw timer (#70). */
+	dispose?(): void;
 }
 
 function validationOf(row: DispatchBoardRow): RunValidation {
@@ -121,6 +133,16 @@ function settledFailure(row: DispatchBoardRow): boolean {
 	return (
 		row.status === "completed" &&
 		(validationOf(row) === "failed" || runIntegrityOf(row.trust?.axes.artifactIntegrity) === "compromised")
+	);
+}
+
+/** Only failures requiring direct operator action (live approvals or ACP auth/account intervention) earn red; ordinary validation failures stay neutral (#70). */
+function requiresOperatorAction(row: DispatchBoardRow): boolean {
+	const code = rowOutcomeCode(row);
+	return (
+		row.progress?.awaitingApproval === true ||
+		code === "acp_auth_required" ||
+		code === "acp_account_verification_required"
 	);
 }
 
@@ -186,9 +208,8 @@ export interface SettledFailureClassification {
 }
 
 /**
- * Partition settled worker failures into unresolved failures that still need the operator (earn red)
- * vs. quieted failures, preserving the exact reason breakdown so the live deck never mislabels
- * in-flight retries or parent-moved-on failures as `/fleet`-recovered:
+ * Partition settled worker failures into unresolved vs. quieted failures, preserving the exact reason
+ * breakdown so callers can distinguish `/fleet`-recovered retries from in-flight retries or earlier turns:
  *   - `succeededRetryCount`: terminally successful retry of the same work item (exact `/fleet` recovery predicate)
  *   - `retryingCount`: same-work-item retry still in flight (`enqueued` / `running` / `cancelling` / `retrying` / `stale`)
  *   - `earlier`: hard failures and partial-work runs with no retry, quieted only because `lastCleanTurnSettledAt > settledAtMs`
@@ -249,8 +270,11 @@ function bandRuns(rows: ReadonlyArray<DispatchBoardRow>): DispatchBoardRow[] {
 	const own = rows.filter(isOwnBandRow);
 	const planLive = own.some((row) => row.plan !== undefined && !isTerminalStatus(row.status));
 	if (!planLive) return own;
+	// Collapse live plan steps into the plan summary row, while keeping approvals and recently failed
+	// phased workers visible for their transient window even when the plan root continues (#70).
 	return own.filter(
-		(row) => row.plan !== undefined || row.phase === undefined || row.progress?.awaitingApproval === true,
+		(row) =>
+			row.plan !== undefined || row.phase === undefined || row.progress?.awaitingApproval === true || settledFailure(row),
 	);
 }
 
@@ -386,13 +410,22 @@ function renderHeaderRule(entries: readonly { row: DispatchBoardRow; fact: RunFa
 	const actionFull = theme.fg("keyboardHint", `${key} detail`);
 	const actionShort = theme.fg("keyboardHint", key);
 	const buckets = runCountBuckets(entries.map((entry) => entry.fact));
+	const hasActionRequiredFailure = entries.some(
+		(entry) => settledFailure(entry.row) && requiresOperatorAction(entry.row),
+	);
+	const paintCounts = (cells: readonly RunCell[]): string =>
+		paintRunCells(
+			hasActionRequiredFailure
+				? cells
+				: cells.map((cell): RunCell => (cell.role === "error" ? { ...cell, role: "annotation" } : cell)),
+		);
 
 	const tryBuild = (action: string): string | null => {
 		const rightText = action;
 		const roomForCounts =
 			width - visibleWidth(title) - RULE_MIN_FILL - 1 - visibleWidth(rightText) - 3 - visibleWidth(tail);
 		const counts = roomForCounts > 0 ? runCountRow(buckets, roomForCounts) : [];
-		const meta = counts.length > 0 ? `${paintRunCells(counts)}${sep}${rightText}` : rightText;
+		const meta = counts.length > 0 ? `${paintCounts(counts)}${sep}${rightText}` : rightText;
 		const fill = width - visibleWidth(title) - 1 - visibleWidth(meta) - visibleWidth(tail);
 		if (fill < RULE_MIN_FILL) return null;
 		return `${title}${theme.fg("divider", GLYPH.rule.repeat(fill))} ${meta}${tail}`;
@@ -401,7 +434,7 @@ function renderHeaderRule(entries: readonly { row: DispatchBoardRow; fact: RunFa
 	return (
 		tryBuild(actionFull) ??
 		tryBuild(actionShort) ??
-		truncateToWidth(`${title}${paintRunCells(runCountRow(buckets, width))} ${actionShort}`, width, GLYPH.ellipsis, false)
+		truncateToWidth(`${title}${paintCounts(runCountRow(buckets, width))} ${actionShort}`, width, GLYPH.ellipsis, false)
 	);
 }
 
@@ -425,7 +458,8 @@ function renderWorkerRow(row: DispatchBoardRow, fact: RunFacts, width: number, s
 	const isFailed =
 		!isPartial && (fact.outcome === "failed" || fact.validation === "failed" || fact.integrity === "compromised");
 	const isWaiting = fact.approval !== undefined;
-	const glyphTone = isFailed ? "error" : isPartial || isWaiting ? "warning" : "workerIdentity";
+	const failureTone = requiresOperatorAction(row) ? "error" : "annotation";
+	const glyphTone = isFailed ? failureTone : isPartial || isWaiting ? "warning" : "workerIdentity";
 	const agentText = theme.fg("workerIdentity", padRightVisible(fact.agent, agentWidth));
 	const timeText = theme.fg("counter", padLeftVisible(fact.elapsed ?? "", 6));
 	const lead = `  ${theme.fg(glyphTone, originGlyph)} ${agentText} ${timeText}  `;
@@ -454,7 +488,7 @@ function renderWorkerRow(row: DispatchBoardRow, fact: RunFacts, width: number, s
 		phaseText = theme.fg("warning", truncateToWidth(`${GLYPH.warn} ${headline}`, phaseRoom, GLYPH.ellipsis, false));
 	} else if (isFailed) {
 		const headline = fact.reason ?? "failed";
-		phaseText = theme.fg("error", truncateToWidth(`${GLYPH.error} ${headline}`, phaseRoom, GLYPH.ellipsis, false));
+		phaseText = theme.fg(failureTone, truncateToWidth(`${GLYPH.error} ${headline}`, phaseRoom, GLYPH.ellipsis, false));
 	} else if (isWaiting && fact.approval) {
 		const waitWords = fact.approval.words(Math.max(1, phaseRoom - 2));
 		phaseText = truncateToWidth(
@@ -517,57 +551,126 @@ function renderOverflowRow(hidden: readonly { row: DispatchBoardRow; fact: RunFa
 	return truncateToWidth(`${count}${sep}${theme.fg("metadata", nextDetail)}`, Math.max(1, width), GLYPH.ellipsis, false);
 }
 
-function earlierAttentionCue(counts: FleetAttentionCounts, width: number): string[] {
-	const summary = formatAttentionCounts(counts, "earlier");
-	if (summary === null) return EMPTY_BAND_LINES;
-	const text = `${summary} ${GLYPH.sep} ${fleetKeyLabel()}`;
-	return [pancodeTheme().fg("annotation", truncateToWidth(text, width, GLYPH.ellipsis))];
-}
-
 interface FleetBandMemo {
 	key: string;
 	lines: string[];
+	nextExpiryAt: number | null;
 }
 
 const EMPTY_BAND_LINES: string[] = [];
 
 export function createFleetBand(deps: FleetBandDeps): FleetBand {
 	const acknowledged = new Set<string>();
+	// Monotonic expiry deadline per settled failure runId, pruned once a run leaves the settled set (#70).
+	const expiryDeadlineByRunId = new Map<string, number>();
+	const monotonicNow = (): number => deps.monotonicNow?.() ?? performance.now();
 	let memo: FleetBandMemo | null = null;
-	let feed: { key: string | null; runs: DispatchBoardRow[]; folded: FleetAttentionCounts } | null = null;
+	let feed: { key: string | null; runs: DispatchBoardRow[]; nextExpiryAt: number | null } | null = null;
 	let unreadMemo: { revision: number; counts: FleetAttentionCounts } | null = null;
+	let expiryTimer: ReturnType<typeof setTimeout> | null = null;
+	let scheduledExpiryAt: number | null = null;
+	let disposed = false;
+
+	const clearExpiryTimer = (): void => {
+		if (expiryTimer !== null) {
+			clearTimeout(expiryTimer);
+			expiryTimer = null;
+		}
+		scheduledExpiryAt = null;
+	};
+
+	const syncExpiryTimer = (nextExpiryAt: number | null, monoNow: number): void => {
+		if (disposed || deps.onExpiry === undefined || nextExpiryAt === null) {
+			clearExpiryTimer();
+			return;
+		}
+		if (expiryTimer !== null && scheduledExpiryAt === nextExpiryAt) return;
+		clearExpiryTimer();
+		if (typeof setTimeout !== "function") return;
+		scheduledExpiryAt = nextExpiryAt;
+		const delay = Math.max(0, Math.ceil(nextExpiryAt - monoNow));
+		expiryTimer = setTimeout(() => {
+			expiryTimer = null;
+			scheduledExpiryAt = null;
+			if (disposed) return;
+			// Node timers can wake slightly before the monotonic deadline; re-arm until reached so onExpiry fires once (#70).
+			const nowMono = monotonicNow();
+			if (nowMono < nextExpiryAt) {
+				syncExpiryTimer(nextExpiryAt, nowMono);
+				return;
+			}
+			memo = null;
+			feed = null;
+			deps.onExpiry?.();
+		}, delay);
+		expiryTimer.unref?.();
+	};
+
+	// Measure the transient window on the monotonic clock after taking initial epoch age once from
+	// persisted settledAtMs, so a wall-clock rollback cannot extend or resurrect a failure (#70).
+	const expiryAtOf = (row: DispatchBoardRow, wallNow: number, monoNow: number): number => {
+		const recorded = expiryDeadlineByRunId.get(row.runId);
+		if (recorded !== undefined) return recorded;
+		const initialAgeMs =
+			typeof row.settledAtMs === "number" && Number.isFinite(row.settledAtMs) && row.settledAtMs >= 0
+				? Math.max(0, wallNow - row.settledAtMs)
+				: 0;
+		const deadline = monoNow + Math.max(0, SETTLED_FAILURE_TTL_MS - initialAgeMs);
+		expiryDeadlineByRunId.set(row.runId, deadline);
+		return deadline;
+	};
 
 	// One feed per facts revision and second serves isVisible and render in a frame; the second is in the key because a
 	// live plan row's elapsed time is read from the clock, which no revision follows, nor does a `getRows` band's input.
-	const currentFeed = () => {
+	const currentFeed = (wallNow = deps.now?.() ?? Date.now(), monoNow = monotonicNow()) => {
 		const revision = deps.getRows === undefined ? deps.facts?.currentRevision : undefined;
-		const key = revision === undefined ? null : `${revision}|${Math.floor((deps.now?.() ?? Date.now()) / 1000)}`;
-		if (key !== null && feed?.key === key) return feed;
+		const key = revision === undefined ? null : `${revision}|${Math.floor(wallNow / 1000)}`;
+		if (key !== null && feed?.key === key && (feed.nextExpiryAt === null || monoNow < feed.nextExpiryAt)) return feed;
 		const facts = deps.facts;
 		let rawLive: ReadonlyArray<DispatchBoardRow>;
 		let rawSettled: ReadonlyArray<DispatchBoardRow>;
-		let lastCleanTurnSettledAt: number | null;
-		if (facts?.liveDispatchRows && facts.settledWorkerRows && facts.lastCleanTurnSettledAt) {
+		if (facts?.liveDispatchRows && facts.settledWorkerRows) {
 			rawLive = deps.getRows?.() ?? facts.liveDispatchRows();
 			rawSettled = facts.settledWorkerRows();
-			lastCleanTurnSettledAt = facts.lastCleanTurnSettledAt();
 		} else {
 			const work = facts?.work();
 			rawLive = deps.getRows?.() ?? work?.liveRows ?? [];
 			rawSettled = work?.settledWorkerRows ?? rawLive;
-			lastCleanTurnSettledAt = work?.lastCleanTurnSettledAt ?? null;
 		}
 		const live = rawLive.filter(isOwnBandRow);
 		const settled = rawSettled.filter((row) => isOwnBandRow(row) && !acknowledged.has(row.runId));
-		const { unresolved, earlier } = classifySettledFailures(live, settled, lastCleanTurnSettledAt);
-		// The live council feed includes settled siblings. Their failures follow the same review and quieting rules.
+		if (expiryDeadlineByRunId.size > 0) {
+			if (settled.length === 0) {
+				expiryDeadlineByRunId.clear();
+			} else {
+				const settledIds = new Set<string>();
+				for (const row of settled) settledIds.add(row.runId);
+				for (const runId of expiryDeadlineByRunId.keys()) {
+					if (!settledIds.has(runId)) expiryDeadlineByRunId.delete(runId);
+				}
+			}
+		}
+		// Omit lastCleanTurnSettledAt so an early clean turn stop does not cut the transient failure window short (#70).
+		const { unresolved } = classifySettledFailures(live, settled);
+		// Live runs (including live waiting approvals) persist; settled siblings follow the same review and expiry rules.
 		const listed = live.filter((row) => !settledFailure(row));
-		const listedIds = new Set(listed.map((row) => row.runId));
-		const kept = unresolved.filter((row) => !listedIds.has(row.runId));
+		const kept: DispatchBoardRow[] = [];
+		let nextExpiryAt: number | null = null;
+		if (unresolved.length > 0) {
+			const listedIds = listed.length > 0 ? new Set(listed.map((row) => row.runId)) : null;
+			for (const row of unresolved) {
+				if (listedIds?.has(row.runId)) continue;
+				const expiresAt = expiryAtOf(row, wallNow, monoNow);
+				if (monoNow >= expiresAt) continue;
+				kept.push(row);
+				if (nextExpiryAt === null || expiresAt < nextExpiryAt) nextExpiryAt = expiresAt;
+			}
+		}
+		const runs = bandRuns(kept.length === 0 ? listed : [...listed, ...kept]);
 		feed = {
 			key,
-			runs: bandRuns(kept.length === 0 ? listed : [...listed, ...kept]),
-			folded: earlier,
+			runs,
+			nextExpiryAt,
 		};
 		return feed;
 	};
@@ -596,19 +699,21 @@ export function createFleetBand(deps: FleetBandDeps): FleetBand {
 		if (terminalRows < BAND_MIN_TERMINAL_ROWS) return false;
 		if (deps.isDockOpen?.() === true || deps.isFleetBoardOpen?.() === true) return false;
 		// Loops live on the composer's bottom rail; the band is for runs only.
-		const { runs, folded } = currentFeed();
-		return runs.length > 0 || folded.failures > 0 || folded.partials > 0;
+		return currentFeed().runs.length > 0;
 	};
 
 	return {
 		isVisible,
+		nextExpiryAt: () => feed?.nextExpiryAt ?? null,
 		unreadAttention,
 		acknowledgeFailure(row) {
 			if (isOwnBandRow(row) && settledFailure(row)) {
 				acknowledged.add(row.runId);
+				expiryDeadlineByRunId.delete(row.runId);
 				memo = null;
 				feed = null;
 				unreadMemo = null;
+				clearExpiryTimer();
 			}
 		},
 		render(width) {
@@ -617,11 +722,15 @@ export function createFleetBand(deps: FleetBandDeps): FleetBand {
 			const dockOpen = deps.isDockOpen?.() === true || deps.isFleetBoardOpen?.() === true;
 			if (!policy.hintRow || terminalRows < BAND_MIN_TERMINAL_ROWS || dockOpen) {
 				memo = null;
+				feed = null;
+				clearExpiryTimer();
 				return EMPTY_BAND_LINES;
 			}
-			const { runs, folded } = currentFeed();
-			const safeWidth = Math.max(1, Math.floor(width));
 			const now = deps.now?.() ?? Date.now();
+			const monoNow = monotonicNow();
+			const { runs, nextExpiryAt } = currentFeed(now, monoNow);
+			syncExpiryTimer(nextExpiryAt, monoNow);
+			const safeWidth = Math.max(1, Math.floor(width));
 			const secondBucket = Math.floor(now / 1000);
 			const factsRev = deps.getRows === undefined ? deps.facts?.currentRevision : undefined;
 
@@ -629,14 +738,20 @@ export function createFleetBand(deps: FleetBandDeps): FleetBand {
 				factsRev !== undefined
 					? [safeWidth, terminalRows, policy.tier, tierRevision(), skinEpoch(), factsRev, secondBucket].join("|")
 					: null;
-			if (memoKey !== null && memo !== null && memo.key === memoKey) return memo.lines;
+			if (
+				memoKey !== null &&
+				memo !== null &&
+				memo.key === memoKey &&
+				(memo.nextExpiryAt === null || monoNow < memo.nextExpiryAt)
+			) {
+				return memo.lines;
+			}
 			if (runs.length === 0) {
-				const cue = earlierAttentionCue(folded, safeWidth);
-				if (memoKey !== null) memo = { key: memoKey, lines: cue };
-				return cue;
+				if (memoKey !== null) memo = { key: memoKey, lines: EMPTY_BAND_LINES, nextExpiryAt: null };
+				return EMPTY_BAND_LINES;
 			}
 
-			// Live workers hold the listed rows; a settled failure waiting for `/fleet` follows them (fleet finding 14).
+			// Live workers hold the listed rows; a recently settled failure follows them until its brief window ends.
 			const ordered = runs
 				.map((row) => ({ row, fact: runFactsOf(row, now) }))
 				.sort(
@@ -653,16 +768,21 @@ export function createFleetBand(deps: FleetBandDeps): FleetBand {
 				header,
 				...listed.map((entry) => renderWorkerRow(entry.row, entry.fact, safeWidth, showTelemetry)),
 				...(hidden.length > 0 ? [renderOverflowRow(hidden, safeWidth)] : []),
-				...earlierAttentionCue(folded, safeWidth),
 			];
 
-			if (memoKey !== null) memo = { key: memoKey, lines };
+			if (memoKey !== null) memo = { key: memoKey, lines, nextExpiryAt };
 			return lines;
 		},
 		invalidate() {
 			memo = null;
 			feed = null;
 			unreadMemo = null;
+			clearExpiryTimer();
+		},
+		dispose() {
+			disposed = true;
+			clearExpiryTimer();
+			expiryDeadlineByRunId.clear();
 		},
 	};
 }

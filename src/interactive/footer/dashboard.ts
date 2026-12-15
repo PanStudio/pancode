@@ -132,6 +132,8 @@ export interface FooterDashboardDeps {
 	isApprovalDocked?: () => boolean;
 	dismissKeyLabel?: string;
 	now?: () => number;
+	/** Monotonic millisecond clock paired with `fleetBand.nextExpiryAt()`; defaults to `performance.now()` (#70). */
+	monotonicNow?: () => number;
 	resolveCurrentBranch?: (cwd: string) => Promise<string | null>;
 }
 
@@ -386,7 +388,8 @@ export function buildFooterDashboard(deps: FooterDashboardDeps): FooterDashboard
 	};
 	let deckOverrideRev = 0;
 	// Tracks whether the last composed state had any time-driven element (busy spinner/clock, loop countdown,
-	// background call, or expiring notice) so idle keystrokes return `"0"` in O(1) without reading `Date.now()`.
+	// background call, expiring notice, or transient Fleet failure) so idle keystrokes return `"0"` in O(1)
+	// without reading clocks once nothing is pending expiry (#70).
 	// Latch Date.now() for the current synchronous render turn so activity.render,
 	// measureHeight, and view.render inside one doRender() share one timestamp and
 	// compose the footer once instead of multiple times per frame.
@@ -401,17 +404,33 @@ export function buildFooterDashboard(deps: FooterDashboardDeps): FooterDashboard
 		}
 		return frameNow;
 	};
+	let frameMonoNow: number | null = null;
+	const currentMonotonicNow = (): number => {
+		if (deps.monotonicNow !== undefined) return deps.monotonicNow();
+		if (frameMonoNow === null) {
+			frameMonoNow = performance.now();
+			queueMicrotask(() => {
+				frameMonoNow = null;
+			});
+		}
+		return frameMonoNow;
+	};
 	let lastTimeKind: "none" | "second" | "animate" = "none";
+	let lastFleetExpiryAt: number | null = null;
 	let activityLines: string[] = [];
+	// Check Fleet failure expiry on the monotonic clock so a wall-clock rollback cannot keep a stale footer
+	// cache entry alive past the transient deadline (#70).
 	const timeBucket = (): string => {
-		if (lastTimeKind === "none") return "0";
+		if (lastTimeKind === "none" && lastFleetExpiryAt === null) return "0";
+		const expired = lastFleetExpiryAt !== null && currentMonotonicNow() >= lastFleetExpiryAt ? ":expired" : "";
+		if (lastTimeKind === "none") return `0${expired}`;
 		const now = currentNow();
 		const sec = Math.floor(now / 1000);
 		if (lastTimeKind === "animate" && continuousMotionAllowed()) {
 			const step = hasTruecolorMotionPalette(pancodeTheme()) ? now : animationStep(now);
-			return `${sec}:${step}`;
+			return `${sec}:${step}${expired}`;
 		}
-		return `${sec}`;
+		return `${sec}${expired}`;
 	};
 	const extKey = (width: number): string => {
 		const extFacts = deps.getExtensionFacts?.();
@@ -600,6 +619,7 @@ export function buildFooterDashboard(deps: FooterDashboardDeps): FooterDashboard
 		const { activityRows, alertRows, bodyRows } = renderStatusLineParts(current, width, rows);
 		if (activityLines[0] !== activityRows[0]) activityLines = activityRows;
 		const fleetRows = deps.fleetBand ? deps.fleetBand.render(width) : [];
+		lastFleetExpiryAt = fleetRows.length > 0 ? (deps.fleetBand?.nextExpiryAt?.() ?? null) : null;
 		const contextProgressRows = deps.contextProgress && rows >= 20 ? deps.contextProgress.render(width) : [];
 		if (contextProgressRows.length > 0 && lastTimeKind !== "animate") {
 			lastTimeKind = "animate";
@@ -687,6 +707,7 @@ export function buildFooterDashboard(deps: FooterDashboardDeps): FooterDashboard
 		},
 		dispose() {
 			disposed = true;
+			deps.fleetBand?.dispose?.();
 		},
 	};
 }
