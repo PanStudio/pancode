@@ -33,6 +33,7 @@
  * renderer read too.
  */
 
+import type { DiffBody, DiffContentKind, DiffDocument } from "../../../../src/core/views/diff-model.js";
 import {
 	DIFF_SKIPPED_NOTE,
 	DIFF_TRUNCATION_MARKER,
@@ -69,10 +70,6 @@ export function refusalResult(resultText: string | null | undefined): boolean {
 const MAX_RENDERED_DIFF_ROWS = 2_000;
 /** A synthesized "proposed" block is local, so it needs its own bound. */
 export const MAX_PROPOSED_ROWS = 400;
-/** Above this many rows the view opens collapsed around the first change. */
-const COLLAPSE_THRESHOLD_ROWS = 40;
-/** Context rows kept either side of the first change when collapsed. */
-const COLLAPSE_CONTEXT_ROWS = 3;
 
 export type DiffRowKind = "add" | "del" | "ctx" | "elision" | "hunk";
 
@@ -314,10 +311,42 @@ export interface DiffPanel {
 	/** Short label above the block: "Applied", "Proposed · not yet applied", … */
 	readonly label: string;
 	readonly diff: ParsedDiff | null;
+	/** Structured DiffDocument from `details.diffDoc`, when the tool emitted one. */
+	readonly doc?: DiffDocument | null;
 	/** A sentence to show instead of, or beside, the block. Never model prose. */
 	readonly note: string | null;
 	readonly firstChangedLine: number | null;
 	readonly path: string | null;
+}
+
+const VALID_DIFF_KINDS = new Set<DiffContentKind>(["code", "prose", "structured", "table", "binary", "empty", "text"]);
+const VALID_BODY_KINDS = new Set<DiffBody["kind"]>(["code", "prose", "structured", "table", "fallback"]);
+
+/** Type guard for a wire-safe `DiffDocument` carried on `details.diffDoc`. */
+export function isDiffDocument(value: unknown): value is DiffDocument {
+	if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
+	const doc = value as Record<string, unknown>;
+	if (doc.version !== 1) return false;
+	if (typeof doc.kind !== "string" || !VALID_DIFF_KINDS.has(doc.kind as DiffContentKind)) return false;
+	if (typeof doc.summary !== "object" || doc.summary === null || Array.isArray(doc.summary)) return false;
+	const summary = doc.summary as Record<string, unknown>;
+	if (
+		typeof summary.addedLines !== "number" ||
+		!Number.isFinite(summary.addedLines) ||
+		typeof summary.removedLines !== "number" ||
+		!Number.isFinite(summary.removedLines)
+	) {
+		return false;
+	}
+	if (typeof doc.body !== "object" || doc.body === null || Array.isArray(doc.body)) return false;
+	const body = doc.body as Record<string, unknown>;
+	if (typeof body.kind !== "string" || !VALID_BODY_KINDS.has(body.kind as DiffBody["kind"])) return false;
+	if (body.kind === "code" && !Array.isArray(body.rows)) return false;
+	if (body.kind === "prose" && !Array.isArray(body.blocks)) return false;
+	if (body.kind === "structured" && !Array.isArray(body.entries)) return false;
+	if (body.kind === "table" && (!Array.isArray(body.headers) || !Array.isArray(body.rows))) return false;
+	if (body.kind === "fallback" && typeof body.reason !== "string") return false;
+	return typeof doc.truncated === "boolean";
 }
 
 const PROVENANCE_LABEL: Readonly<Record<DiffProvenance, string>> = {
@@ -415,16 +444,19 @@ export interface DiffInputs {
  * decision lives here so the component is a switch over `provenance`.
  */
 export function diffPanel(inputs: DiffInputs): DiffPanel {
-	const path = text(inputs.rawInput?.path);
 	const details =
 		typeof inputs.result?.details === "object" && inputs.result.details !== null
 			? (inputs.result.details as Record<string, unknown>)
 			: undefined;
+	const rawDoc = details !== undefined && isDiffDocument(details.diffDoc) ? details.diffDoc : null;
+	const path = text(inputs.rawInput?.path) ?? rawDoc?.filePath ?? null;
 	const raw = details === undefined ? null : text(details.diff);
 	const firstChangedLine =
 		typeof details?.firstChangedLine === "number" && Number.isInteger(details.firstChangedLine)
 			? details.firstChangedLine
-			: null;
+			: rawDoc?.summary.firstChangedLine !== undefined && Number.isInteger(rawDoc.summary.firstChangedLine)
+				? rawDoc.summary.firstChangedLine
+				: null;
 	// Only a COMPLETED call has earned the right to say there is nothing to show.
 	// A refused or failed write produced no diff precisely because it never ran,
 	// and suppressing the proposal there erases the evidence of what the operator
@@ -437,6 +469,49 @@ export function diffPanel(inputs: DiffInputs): DiffPanel {
 	// "not approved"; everything else stays neutral about what reached disk.
 	const refused = refusalResult(inputs.resultText);
 	const settled = inputs.status === "failed" || inputs.status === "cancelled" || inputs.status === "unknown";
+
+	if (rawDoc !== null) {
+		const parsed = raw !== null ? parseDiff(raw) : null;
+		if (rawDoc.body.kind === "fallback" && rawDoc.body.reason === "too-large") {
+			return {
+				provenance: "skipped",
+				label: PROVENANCE_LABEL.skipped,
+				diff: parsed,
+				doc: rawDoc,
+				note:
+					rawDoc.body.message ??
+					rawDoc.summary.skippedReason ??
+					"The file is larger than 1 MiB, so PanCode did not render a diff. The change itself still happened.",
+				firstChangedLine,
+				path,
+			};
+		}
+		if (
+			rawDoc.kind === "empty" &&
+			rawDoc.summary.addedLines === 0 &&
+			rawDoc.summary.removedLines === 0 &&
+			rawDoc.summary.newFile !== true
+		) {
+			return {
+				provenance: "unchanged",
+				label: PROVENANCE_LABEL.unchanged,
+				diff: parsed,
+				doc: rawDoc,
+				note: "The tool reported success and produced an empty diff, so the file's text is unchanged.",
+				firstChangedLine,
+				path,
+			};
+		}
+		return {
+			provenance: "applied",
+			label: PROVENANCE_LABEL.applied,
+			diff: parsed,
+			doc: rawDoc,
+			note: null,
+			firstChangedLine,
+			path,
+		};
+	}
 
 	if (raw !== null) {
 		const parsed = parseDiff(raw);
@@ -502,94 +577,6 @@ export function diffPanel(inputs: DiffInputs): DiffPanel {
 	};
 }
 
-export interface CollapsePlan {
-	/** Inclusive row index range to render when collapsed. */
-	readonly start: number;
-	readonly end: number;
-	readonly collapsed: boolean;
-	readonly hiddenRows: number;
-}
-
-/**
- * A diff of more than COLLAPSE_THRESHOLD_ROWS rows opens around the first
- * change; anything shorter opens whole. Returned as indices so the component
- * slices without re-deriving the policy.
- */
-export function collapsePlan(diff: ParsedDiff, firstChangedLine: number | null): CollapsePlan {
-	const total = diff.rows.length;
-	if (total <= COLLAPSE_THRESHOLD_ROWS)
-		return { start: 0, end: Math.max(0, total - 1), collapsed: false, hiddenRows: 0 };
-	let anchor = diff.rows.findIndex((entry) => entry.kind === "add" || entry.kind === "del");
-	if (firstChangedLine !== null) {
-		const exact = diff.rows.findIndex((entry) => entry.newLine === firstChangedLine);
-		if (exact >= 0) anchor = exact;
-	}
-	if (anchor < 0) anchor = 0;
-	const half = Math.floor(COLLAPSE_THRESHOLD_ROWS / 2);
-	let start = Math.max(0, anchor - COLLAPSE_CONTEXT_ROWS);
-	let end = Math.min(total - 1, start + COLLAPSE_THRESHOLD_ROWS - 1);
-	if (end - start + 1 < COLLAPSE_THRESHOLD_ROWS) start = Math.max(0, end - COLLAPSE_THRESHOLD_ROWS + 1);
-	if (anchor > end) {
-		start = Math.max(0, anchor - half);
-		end = Math.min(total - 1, start + COLLAPSE_THRESHOLD_ROWS - 1);
-	}
-	return { start, end, collapsed: true, hiddenRows: total - (end - start + 1) };
-}
-
-/** The part of one changed line that differs from the line it replaced, or that replaced it. */
-export interface ChangeSpan {
-	readonly start: number;
-	readonly end: number;
-}
-
-/** Past this many lines a run is a rewrite, and pairing its lines by position would be a guess. */
-const PAIRED_RUN_MAX = 40;
-
-/**
- * Where a rewritten line actually changed. A run of removed lines followed by as many added lines is
- * read as line-for-line edits: each pair keeps its common start and end, and the middle is the change.
- * A pair that shares less than a third of its shorter line is two different lines, not an edit, and
- * gets no span, so the emphasis never claims a relation the text does not show.
- */
-export function changeSpans(rows: readonly DiffRow[]): ReadonlyMap<string, ChangeSpan> {
-	const spans = new Map<string, ChangeSpan>();
-	let index = 0;
-	while (index < rows.length) {
-		if (rows[index]?.kind !== "del") {
-			index += 1;
-			continue;
-		}
-		let adds = index;
-		while (rows[adds]?.kind === "del") adds += 1;
-		let end = adds;
-		while (rows[end]?.kind === "add") end += 1;
-		const count = adds - index;
-		if (count === end - adds && count <= PAIRED_RUN_MAX)
-			for (let offset = 0; offset < count; offset += 1) {
-				const before = rows[index + offset];
-				const after = rows[adds + offset];
-				if (before === undefined || after === undefined || before.lineCapped || after.lineCapped) continue;
-				const shorter = Math.min(before.text.length, after.text.length);
-				let prefix = 0;
-				while (prefix < shorter && before.text[prefix] === after.text[prefix]) prefix += 1;
-				let suffix = 0;
-				while (
-					suffix < shorter - prefix &&
-					before.text[before.text.length - 1 - suffix] === after.text[after.text.length - 1 - suffix]
-				)
-					suffix += 1;
-				if (before.text.trim() === "" || after.text.trim() === "") continue;
-				const shared =
-					before.text.slice(0, prefix).trim().length + before.text.slice(before.text.length - suffix).trim().length;
-				if (shared * 3 < Math.min(before.text.trim().length, after.text.trim().length)) continue;
-				if (before.text.length - suffix > prefix) spans.set(before.id, { start: prefix, end: before.text.length - suffix });
-				if (after.text.length - suffix > prefix) spans.set(after.id, { start: prefix, end: after.text.length - suffix });
-			}
-		index = Math.max(end, index + 1);
-	}
-	return spans;
-}
-
 /**
  * `+12 −3` for the header strip, with the real minus sign. A diff cut short is partial, so it states no count rather
  * than a low one, as the terminal's folded row does.
@@ -601,10 +588,61 @@ export function diffCounts(diff: ParsedDiff): string | null {
 	return `+${diff.adds} −${diff.dels}`;
 }
 
-/** The text an operator copies: code only, no markers, no line numbers. */
-export function diffCopyText(diff: ParsedDiff): string {
-	return diff.rows
-		.filter((entry) => entry.kind !== "elision" && entry.kind !== "hunk")
-		.map((entry) => `${entry.kind === "add" ? "+" : entry.kind === "del" ? "-" : " "}${entry.text}`)
-		.join("\n");
+function pluralize(count: number, singular: string, plural = `${singular}s`): string {
+	return `${count} ${count === 1 ? singular : plural}`;
 }
+
+function semanticDigestParts(doc: DiffDocument): string[] {
+	const s = doc.summary;
+	const parts: string[] = [];
+	if (doc.kind === "structured") {
+		if ((s.addedKeys ?? 0) > 0) parts.push(`+${pluralize(s.addedKeys ?? 0, "key")}`);
+		if ((s.removedKeys ?? 0) > 0) parts.push(`-${pluralize(s.removedKeys ?? 0, "key")}`);
+		if ((s.changedKeys ?? 0) > 0) parts.push(`~${pluralize(s.changedKeys ?? 0, "key")}`);
+		if ((s.movedKeys ?? 0) > 0) parts.push(`${pluralize(s.movedKeys ?? 0, "moved key")}`);
+	} else if (doc.kind === "table") {
+		if ((s.addedRows ?? 0) > 0) parts.push(`+${pluralize(s.addedRows ?? 0, "row")}`);
+		if ((s.removedRows ?? 0) > 0) parts.push(`-${pluralize(s.removedRows ?? 0, "row")}`);
+		if ((s.changedRows ?? 0) > 0) parts.push(`~${pluralize(s.changedRows ?? 0, "row")}`);
+		if ((s.changedCells ?? 0) > 0) parts.push(pluralize(s.changedCells ?? 0, "cell"));
+	} else if (doc.kind === "prose") {
+		if ((s.changedParagraphs ?? 0) > 0) parts.push(pluralize(s.changedParagraphs ?? 0, "changed block"));
+		if ((s.reflowedParagraphs ?? 0) > 0) parts.push(pluralize(s.reflowedParagraphs ?? 0, "reflowed paragraph"));
+	}
+	return parts;
+}
+
+/** Semantic summary string for a `DiffDocument` (used in card digests and diff headers). */
+export function diffDocCounts(doc: DiffDocument): string | null {
+	const s = doc.summary;
+	let headline: string;
+	if (s.newFile === true) {
+		if (s.binary) {
+			headline = "new file · binary file";
+		} else if (s.skippedReason !== undefined) {
+			headline = `new file · ${s.skippedReason}`;
+		} else if (doc.kind === "empty" && s.addedLines === 0 && s.removedLines === 0) {
+			headline = "new file (empty)";
+		} else {
+			const parts = semanticDigestParts(doc);
+			headline =
+				parts.length > 0
+					? `new file · ${parts.join(", ")} (+${s.addedLines})`
+					: `new file · +${pluralize(s.addedLines, "line")}`;
+		}
+	} else if (s.binary) {
+		headline = "Binary file differs";
+	} else if (s.skippedReason !== undefined) {
+		headline = s.skippedReason;
+	} else if (doc.kind === "empty" && s.addedLines === 0 && s.removedLines === 0) {
+		headline = "No changes";
+	} else {
+		const parts = semanticDigestParts(doc);
+		const lineStat = `+${s.addedLines} -${s.removedLines}`;
+		headline = parts.length > 0 ? `${parts.join(", ")} (${lineStat})` : `${lineStat} lines`;
+	}
+	const trimmed = headline.trim();
+	return trimmed.length > 0 ? trimmed : null;
+}
+
+export type { DiffDocument };

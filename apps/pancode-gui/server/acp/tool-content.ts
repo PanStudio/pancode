@@ -117,10 +117,127 @@ function rawOutputWithoutImageData(rawOutput: unknown): Record<string, unknown> 
 		: output;
 }
 
+const RAW_RECORD_MAX_BYTES = 32_768;
+const DIFF_DOC_TRUNCATION_NOTE = "Diff truncated to fit wire budget.";
+
+function isDiffDocRecord(value: unknown): value is Record<string, unknown> {
+	if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
+	const doc = value as Record<string, unknown>;
+	if (doc.version !== 1 || typeof doc.kind !== "string") return false;
+	const summary = record(doc.summary);
+	const body = record(doc.body);
+	if (Object.keys(summary).length === 0) return false;
+	return (
+		body.kind === "code" ||
+		body.kind === "prose" ||
+		body.kind === "structured" ||
+		body.kind === "table" ||
+		body.kind === "fallback"
+	);
+}
+
+function diffDocArrayKey(body: Record<string, unknown>): "rows" | "blocks" | "entries" | null {
+	if (body.kind === "prose" && Array.isArray(body.blocks)) return "blocks";
+	if (body.kind === "structured" && Array.isArray(body.entries)) return "entries";
+	if ((body.kind === "code" || body.kind === "table" || body.kind === "fallback") && Array.isArray(body.rows)) {
+		return "rows";
+	}
+	return null;
+}
+
+function trimDiffDocTail(
+	doc: Record<string, unknown>,
+	fraction: number,
+): { doc: Record<string, unknown>; shed: boolean } {
+	const body = record(doc.body);
+	const key = diffDocArrayKey(body);
+	if (key === null) return { doc, shed: false };
+	const items = body[key] as unknown[];
+	if (items.length === 0) return { doc, shed: false };
+	const drop = Math.max(1, Math.ceil(items.length * fraction));
+	const nextItems = items.slice(0, Math.max(0, items.length - drop));
+	return {
+		shed: true,
+		doc: {
+			...doc,
+			body: { ...body, [key]: nextItems },
+			truncated: true,
+			truncationNote: typeof doc.truncationNote === "string" ? doc.truncationNote : DIFF_DOC_TRUNCATION_NOTE,
+		},
+	};
+}
+
+/**
+ * If an oversize `rawOutput` carries native `diffDoc` payload(s) at `result.details.diffDoc` or
+ * `result.details.chainResults[i].result.details.diffDoc`, shed body rows/blocks/entries from the
+ * tail so the valid `DiffDocument` shape and `summary` survive inside the 32 KiB bound.
+ */
+function fitRawWithDiffDocs(value: Record<string, unknown>): Record<string, unknown> | null {
+	const rawResult = value.result;
+	if (typeof rawResult !== "object" || rawResult === null || Array.isArray(rawResult)) return null;
+	const rawDetails = (rawResult as Record<string, unknown>).details;
+	if (typeof rawDetails !== "object" || rawDetails === null || Array.isArray(rawDetails)) return null;
+
+	const detailsCopy: Record<string, unknown> = { ...(rawDetails as Record<string, unknown>) };
+	const slots: Array<{ container: Record<string, unknown>; doc: Record<string, unknown> }> = [];
+	if (isDiffDocRecord(detailsCopy.diffDoc)) {
+		slots.push({ container: detailsCopy, doc: detailsCopy.diffDoc });
+	}
+	if (Array.isArray(detailsCopy.chainResults)) {
+		detailsCopy.chainResults = detailsCopy.chainResults.map((entry) => {
+			if (typeof entry !== "object" || entry === null || Array.isArray(entry)) return entry;
+			const step = { ...(entry as Record<string, unknown>) };
+			if (typeof step.result !== "object" || step.result === null || Array.isArray(step.result)) return step;
+			const stepResult = { ...(step.result as Record<string, unknown>) };
+			if (typeof stepResult.details !== "object" || stepResult.details === null || Array.isArray(stepResult.details)) {
+				return step;
+			}
+			const stepDetails = { ...(stepResult.details as Record<string, unknown>) };
+			if (isDiffDocRecord(stepDetails.diffDoc)) {
+				slots.push({ container: stepDetails, doc: stepDetails.diffDoc });
+			}
+			stepResult.details = stepDetails;
+			step.result = stepResult;
+			return step;
+		});
+	}
+	if (slots.length === 0) return null;
+
+	const root: Record<string, unknown> = {
+		...value,
+		result: { ...(rawResult as Record<string, unknown>), details: detailsCopy },
+	};
+	let bytes = Buffer.byteLength(JSON.stringify(root));
+	while (bytes > RAW_RECORD_MAX_BYTES) {
+		let best: { container: Record<string, unknown>; doc: Record<string, unknown> } | null = null;
+		let bestLen = 0;
+		for (const slot of slots) {
+			const body = record(slot.doc.body);
+			const key = diffDocArrayKey(body);
+			const len = key === null ? 0 : (body[key] as unknown[]).length;
+			if (len > bestLen) {
+				bestLen = len;
+				best = slot;
+			}
+		}
+		if (best === null || bestLen === 0) return null;
+		const res = trimDiffDocTail(best.doc, bytes > RAW_RECORD_MAX_BYTES * 1.5 ? 0.5 : 0.25);
+		if (!res.shed) return null;
+		best.doc = res.doc;
+		best.container.diffDoc = res.doc;
+		bytes = Buffer.byteLength(JSON.stringify(root));
+	}
+	return root;
+}
+
 /** A tool record kept whole up to 32 KiB; past that only a bounded snippet of its JSON stays. */
 function raw(value: unknown) {
 	const text = JSON.stringify(value);
-	return Buffer.byteLength(text) <= 32768 ? record(value) : { truncated: true, snippet: boundedText(text, 32000) };
+	if (Buffer.byteLength(text) <= RAW_RECORD_MAX_BYTES) return record(value);
+	const rec = record(value);
+	const fitted = fitRawWithDiffDocs(rec);
+	if (fitted !== null) return fitted;
+	return { truncated: true, snippet: boundedText(text, 32000) };
 }
 
 /** One `tool_call` or `tool_call_update` frame projected onto the row it updates (`previous`, when the turn has one). */

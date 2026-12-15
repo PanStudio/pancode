@@ -34,12 +34,14 @@ import { AnchoredApproval } from "./approval-lazy.js";
 import { observeStart } from "./chat-turn.js";
 import { MAX_PROPOSED_ROWS, type ProposalBaseline, wholeFileWritePath } from "./diff-model.js";
 import { toolNameOf } from "./gateway-model.js";
+import type { OutputDetail } from "./output-detail-model.js";
 import { isAwaitingAnswer } from "./permission-state.js";
 import { ReasoningDisclosure } from "./Reasoning.js";
 import { WorkerRunRecord } from "./RunRecordLine.js";
 import { ToolCard } from "./tool-cards.js";
 import { describeTool, statusGlyph } from "./tool-presentation.js";
 import { activityRows, soloActivity } from "./transcript-view-model.js";
+import { useOutputDetail } from "./use-output-detail.js";
 import "./chat-turn.css";
 
 export interface ActivityGroupProps {
@@ -110,6 +112,7 @@ const ActivityRow = memo(function ActivityRow({
 	workspaceRoot,
 	nowMs,
 	decision,
+	outputDetail,
 }: ActivityRowProps) {
 	const turnStartedAt = session.turns.find((turn) => turn.id === item.turnId)?.startedAt;
 	const startedAtMs = observeStart(item.id, nowMs, turnStartedAt ? Date.parse(turnStartedAt) : Number.NaN);
@@ -130,6 +133,7 @@ const ActivityRow = memo(function ActivityRow({
 					options={options}
 					agent={workerLabel(item.provenance)}
 					elapsed={showElapsed(item, elapsedMs) ? formatDuration(elapsedMs) : null}
+					detail={outputDetail}
 				/>
 			) : (
 				<p className="activity__notice">
@@ -163,6 +167,7 @@ function sameActivityRow(previous: ActivityRowProps, next: ActivityRowProps): bo
 		previous.workspaceRoot === next.workspaceRoot &&
 		previous.nowMs === next.nowMs &&
 		previous.decision === next.decision &&
+		previous.outputDetail === next.outputDetail &&
 		sameSessionFor(previous.session, next.session, [next.item])
 	);
 }
@@ -175,6 +180,8 @@ interface ActivityRowProps {
 	readonly nowMs: number;
 	/** The status of the newest approval request for this call, which names a declined change. */
 	readonly decision: string | undefined;
+	/** Current transcript output detail tier, passed through so diff cards react immediately. */
+	readonly outputDetail: OutputDetail;
 }
 
 function sameActivityGroup(previous: ActivityGroupProps, next: ActivityGroupProps): boolean {
@@ -202,6 +209,7 @@ export const ActivityGroup = memo(function ActivityGroup({
 }: ActivityGroupProps) {
 	// Null means "nobody has touched this". Once the operator toggles, their choice wins forever.
 	const [userOpen, setUserOpen] = useState<boolean | null>(null);
+	const [outputDetail] = useOutputDetail();
 	const decisions = useMemo(() => callDecisions(session.permissions), [session.permissions]);
 	const summary = summarizeActivity(items, decisions);
 	const running = runningItem(items);
@@ -242,6 +250,7 @@ export const ActivityGroup = memo(function ActivityGroup({
 							workspaceRoot={workspaceRoot}
 							nowMs={item.status === "in_progress" ? nowMs : 0}
 							decision={item.toolCallId === undefined ? undefined : decisions.get(item.toolCallId)}
+							outputDetail={outputDetail}
 						/>
 					))}
 				</ul>

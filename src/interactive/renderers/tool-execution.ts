@@ -14,11 +14,13 @@
  * two surfaces stay byte-identical.
  */
 
+import type { OutputStyle } from "../../core/defaults.js";
 import { formatElapsed, formatWaitClock } from "../../core/format-time.js";
 import { UNICODE_GLYPH } from "../../core/glyphs.js";
 import { tierPolicy } from "../../core/presentation-tier.js";
 import { ToolNames } from "../../core/tool-names.js";
 import { isRecord } from "../../core/type-guards.js";
+import { projectDiff } from "../../core/views/diff-presentation.js";
 import { withoutModelRejectionAdvice } from "../../domains/safety/rejection-feedback.js";
 import { stripTerminalSequences, truncateToWidth, visibleWidth } from "../../engine/tui.js";
 import { sanitizeCallTargetText } from "../../lib/call-target/call-target.js";
@@ -74,14 +76,11 @@ import {
 } from "./tool-live-payload.js";
 import {
 	asBashArgs,
-	diffLines,
 	exitMeansKilled,
-	foldUnchangedRuns,
-	fromFirstChange,
 	renderBashResultBlock,
 	renderMutationDiffBlock,
 	renderResultBlock,
-	resultDiff,
+	resultDiffDoc,
 	resultText,
 	splitModelNotes,
 	unwrapResultEnvelope,
@@ -148,19 +147,19 @@ export function renderToolExecution(
 	out.push(...cardHead(headerLine(finished, status, statusMeta, width), "", width));
 	out.push(...approvalReceiptRows(finished, width, errorTone));
 
-	// A mutation produces one bounded numbered diff on result.details. It is the
-	// authority because canonical edit args can contain multiple replacements
-	// and fuzzy matching can change the actual base text. Live rows receive
-	// Pi's word-level styling; replay and export request plain rows.
-	if (row.spec.class === "mutate" && finished.isError === false) {
-		const diff = resultDiff(finished.result);
-		if (diff !== null) {
-			out.push(...renderToolArguments(finished.args, width, false));
-			out.push(...renderOutputMeta(finished, width, false, "change"));
-			out.push(...renderMutationDiffBlock(diff, width, opts.diffStyle !== "plain"));
-			out.push(...renderOutputFooter(finished, width, false));
-			return out;
+	// A mutation (or settings preview/apply) produces a structured DiffDocument on
+	// result.details.diffDoc (or falls back to plain-text details.diff). Live rows
+	// receive syntax + non-color word-level styling; replay/export request plain rows.
+	const diffDoc = finished.isError === false ? resultDiffDoc(finished.result) : null;
+	if (diffDoc !== null) {
+		out.push(...renderToolArguments(finished.args, width, false));
+		out.push(...renderOutputMeta(finished, width, false, row.spec.class === "mutate" ? "change" : "output"));
+		out.push(...renderMutationDiffBlock(diffDoc, width, opts.diffStyle !== "plain", { style: "detailed" }));
+		if (row.spec.class !== "mutate") {
+			out.push(...renderResultBlock(finished.result, false, width, opts));
 		}
+		out.push(...renderOutputFooter(finished, width, false));
+		return out;
 	}
 
 	// A command echoes as `$ <cmd>` above its output, so the display command
@@ -503,16 +502,15 @@ export function renderToolPreview(
 	);
 	if (payload !== null) {
 		if (payload.tool === "edit" && options.previewDiff !== undefined && detail.diffRows > 0) {
-			rows.push(
-				...previewLines(
-					diffLines(renderMutationDiffBlock(redactSecretString(options.previewDiff), width, true)),
-					previewBudget(detail.diffRows, options.terminalRows),
-					width,
-					false,
-					RAIL_NORMAL(),
-					BODY_INDENT_VISIBLE_WIDTH,
-				),
-			);
+			const budget = previewBudget(detail.diffRows, options.terminalRows);
+			if (budget > 0) {
+				rows.push(
+					...renderMutationDiffBlock(redactSecretString(options.previewDiff), width, options.diffStyle !== "plain", {
+						style: detail.diffRows > 8 || detail.style === "detailed" ? "detailed" : "standard",
+						maxRows: Math.max(1, budget),
+					}),
+				);
+			}
 		} else {
 			rows.push(...livePayloadRows(payload, view, limit, width));
 		}
@@ -575,20 +573,31 @@ export function renderToolPreview(
 		);
 	}
 	const result = finished?.result ?? options.partialResult;
-	const diff = finished && !failure ? resultDiff(result) : null;
-	if (diff !== null && detail.diffRows > 0) {
-		const diffRows = renderMutationDiffBlock(redactSecretString(diff), width, options.diffStyle !== "plain");
-		const budget = previewBudget(detail.diffRows, options.terminalRows);
-		rows.push(
-			...previewLines(
-				diffRows.length > budget ? foldUnchangedRuns(diffLines(fromFirstChange(diffRows))) : diffLines(diffRows),
-				budget,
-				width,
-				false,
-				RAIL_NORMAL(),
-				BODY_INDENT_VISIBLE_WIDTH,
-			),
-		);
+	const diffDoc = finished && !failure ? resultDiffDoc(result) : null;
+	if (diffDoc !== null) {
+		if (detail.diffRows === 0) {
+			const compactView = projectDiff(diffDoc, "compact");
+			const bodyWidth = Math.max(1, width - BODY_INDENT_VISIBLE_WIDTH);
+			const color = options.diffStyle !== "plain";
+			const compactLines = [compactView.headline, ...(compactView.subline ? [compactView.subline] : [])]
+				.slice(0, 2)
+				.map((line) => {
+					const cut = truncateToWidth(line, bodyWidth, GLYPH.ellipsis);
+					return `${RAIL_NORMAL()}${color ? theme.fg("toolMetadata", cut) : cut}`;
+				});
+			rows.push(...compactLines);
+		} else {
+			const budget = previewBudget(detail.diffRows, options.terminalRows);
+			if (budget > 0) {
+				const style: OutputStyle = detail.diffRows > 8 || detail.style === "detailed" ? "detailed" : "standard";
+				rows.push(
+					...renderMutationDiffBlock(diffDoc, width, options.diffStyle !== "plain", {
+						style,
+						maxRows: budget,
+					}),
+				);
+			}
+		}
 	} else if (
 		limit > 0 &&
 		result !== undefined &&

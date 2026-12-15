@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { type PancodeToken, pancodeTheme } from "../theme/index.js";
+import { pancodeTheme, type SemanticRole } from "../theme/index.js";
 
 /**
  * Code ink: quiet syntax highlighting for fenced code blocks. Code inside a
@@ -12,14 +12,22 @@ import { type PancodeToken, pancodeTheme } from "../theme/index.js";
  * plain: under-highlighting is correct behavior, mis-highlighting is a defect.
  */
 
-type InkKind = "comment" | "string" | "keyword" | "number";
+type InkKind = "comment" | "string" | "keyword" | "number" | "key";
 
-const INK_TOKEN: Record<InkKind, PancodeToken> = {
+const INK_TOKEN: Record<InkKind, SemanticRole> = {
 	keyword: "syntaxKeyword",
+	key: "syntaxKey",
 	string: "syntaxString",
 	number: "syntaxLiteral",
 	comment: "syntaxComment",
 };
+
+/** One syntax-highlighted span within a single line, using only the five syntax roles. */
+export interface CodeInkSpan {
+	readonly start: number;
+	readonly end: number;
+	readonly role: SemanticRole;
+}
 
 /**
  * Lexer state carried from one line to the next inside a single fence. Only
@@ -339,7 +347,13 @@ function scanLine(line: string, spec: LangSpec, carry: Carry): { spans: Span[]; 
 			// An unterminated single-line string colors to the end of the line and
 			// does not carry: only templates and triples legally span lines.
 			const end = close < 0 ? line.length : close + 1;
-			spans.push({ start: i, end, kind: "string" });
+			let kind: InkKind = "string";
+			if (spec === JSON_SPEC && close >= 0) {
+				let after = end;
+				while (after < line.length && (line[after] === " " || line[after] === "\t")) after += 1;
+				if (line[after] === ":") kind = "key";
+			}
+			spans.push({ start: i, end, kind });
 			i = end;
 			continue;
 		}
@@ -414,6 +428,43 @@ export function codeInk(lang: string | undefined, lines: ReadonlyArray<string>):
 
 /** The lexer's position between two lines of one fence. Opaque to callers. */
 export type CodeInkCarry = Carry;
+
+const START_CARRY: Carry = { kind: "none" };
+
+/**
+ * Pure line tokenizer returning syntax spans in the five #43 syntax roles
+ * (`syntaxKeyword`, `syntaxKey`, `syntaxString`, `syntaxLiteral`, `syntaxComment`).
+ */
+export function codeInkSpans(
+	line: string,
+	language: string | undefined,
+	carry: CodeInkCarry = START_CARRY,
+): { spans: readonly CodeInkSpan[]; carry: CodeInkCarry } {
+	const spec = resolveSpec((language ?? "").trim().toLowerCase());
+	if (spec === null || spec === "diff") {
+		return { spans: [], carry };
+	}
+	if (spec.shellPrompt && carry.kind === "none" && line.startsWith("$ ")) {
+		const scanned = scanLine(line.slice(2), spec, carry);
+		return {
+			spans: scanned.spans.map((span) => ({
+				start: span.start + 2,
+				end: span.end + 2,
+				role: INK_TOKEN[span.kind],
+			})),
+			carry: scanned.carry,
+		};
+	}
+	const scanned = scanLine(line, spec, carry);
+	return {
+		spans: scanned.spans.map((span) => ({
+			start: span.start,
+			end: span.end,
+			role: INK_TOKEN[span.kind],
+		})),
+		carry: scanned.carry,
+	};
+}
 
 /**
  * Line-at-a-time access to the same lexer, for text that grows while it is on

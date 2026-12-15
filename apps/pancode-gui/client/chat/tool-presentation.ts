@@ -21,8 +21,17 @@ import { formatDuration } from "../api/clock.js";
 import { finite as num, record, text as str } from "../api/narrow.js";
 import { STATUS_GLYPHS, type StatusTone } from "../design/status-model.js";
 import { hasStyle, stripAnsi } from "../render/ansi.js";
-import { type DiffPanel, diffCounts, diffPanel, type ProposalBaseline, refusalResult } from "./diff-model.js";
+import {
+	type DiffPanel,
+	diffCounts,
+	diffDocCounts,
+	diffPanel,
+	isDiffDocument,
+	type ProposalBaseline,
+	refusalResult,
+} from "./diff-model.js";
 import { type ChainStepStatus, readGateway, toolNameOf } from "./gateway-model.js";
+import type { OutputDetail } from "./output-detail-model.js";
 
 /** Generic tool-label aliases from PanCode. */
 const SAFE_TOOL_TITLES: Readonly<Record<string, string>> = {
@@ -56,6 +65,8 @@ export interface ToolStep {
 	readonly name: string;
 	readonly headline: string;
 	readonly status: ChainStepStatus;
+	/** Structured diff panel when the chain step's result carries `details.diffDoc` or `details.diff`. */
+	readonly diff?: DiffPanel | null;
 }
 
 export interface ToolFact {
@@ -669,6 +680,9 @@ function digestFor(
 			return { text: size?.value ?? null, tone: null };
 		}
 		case "diff":
+			if (diff?.doc !== undefined && diff.doc !== null) {
+				return { text: diffDocCounts(diff.doc), tone: null };
+			}
 			return diff?.diff ? { text: diffCounts(diff.diff), tone: null } : { text: null, tone: null };
 		case "matches": {
 			if (!settled) return { text: null, tone: null };
@@ -805,16 +819,48 @@ export interface PresentOptions {
 	readonly baseline?: ProposalBaseline;
 }
 
-/** A chain's steps with the headline each would carry as a direct call. */
+/** Extract per-step settled results from `rawOutput.result.details.chainResults` keyed by step id. */
+function chainStepResultsById(rawOutput: unknown): Map<string, Record<string, unknown>> {
+	const out = new Map<string, Record<string, unknown>>();
+	const details = record(record(record(rawOutput)?.result)?.details);
+	if (details?.op !== "chain" || !Array.isArray(details.chainResults)) return out;
+	for (const entry of details.chainResults.slice(0, 16)) {
+		const child = record(entry);
+		if (child !== undefined && typeof child.id === "string") {
+			out.set(child.id, child);
+		}
+	}
+	return out;
+}
+
+/** A chain's steps with the headline each would carry as a direct call, plus any step-level diff. */
 function chainStepsFor(item: TimelineItem, options: PresentOptions): ToolStep[] {
-	return (readGateway(item).steps ?? []).map((step) => ({
-		id: step.id,
-		name: step.capability,
-		headline: truncateHeadline(
-			presentable(headlineFor(step.capability, step.args, step.capability), options.workspaceRoot),
-		),
-		status: step.status,
-	}));
+	const resultsById = chainStepResultsById(item.rawOutput);
+	return (readGateway(item).steps ?? []).map((step) => {
+		const child = resultsById.get(step.id);
+		const stepResult = record(child?.result);
+		const stepDetails = record(stepResult?.details);
+		const hasDiff =
+			stepDetails !== undefined && (isDiffDocument(stepDetails.diffDoc) || typeof stepDetails.diff === "string");
+		const stepDiff = hasDiff
+			? diffPanel({
+					rawInput: step.args,
+					result: stepResult,
+					resultText: str(stepResult?.output) ?? str(stepResult?.message) ?? contentText(stepResult?.content),
+					status: step.status === "failed" ? "failed" : step.status === "done" ? "completed" : "pending",
+					isError: step.status === "failed",
+				})
+			: undefined;
+		return {
+			id: step.id,
+			name: step.capability,
+			headline: truncateHeadline(
+				presentable(headlineFor(step.capability, step.args, step.capability), options.workspaceRoot),
+			),
+			status: step.status,
+			...(stepDiff !== undefined ? { diff: stepDiff } : {}),
+		};
+	});
 }
 
 /** `3 steps · grep, read, bash`. */
@@ -831,10 +877,14 @@ export function presentTool(item: TimelineItem, options: PresentOptions = {}): T
 	const wire = { ...readWire(item), input: gateway.input };
 	const name = gateway.name ?? toolNameOf(item) ?? item.toolKind ?? "tool";
 	const steps = gateway.steps === null ? [] : chainStepsFor(item, options);
-	const kind =
+	const baseKind =
 		gateway.steps !== null
 			? CHAIN_KIND
 			: (KINDS[name] ?? KIND_HINT[item.toolKind ?? "other"] ?? { chip: item.toolKind ?? "tool", body: "json" });
+	const kind: Kind =
+		name === "configure_pancode" && isDiffDocument(wire.details?.diffDoc)
+			? { chip: baseKind.chip, body: "diff" }
+			: baseKind;
 	const fallback = SAFE_TOOL_TITLES[name] ?? SAFE_TOOL_TITLES[item.toolKind ?? "other"] ?? SAFE_TOOL_TITLES.other;
 	const rawHeadline =
 		gateway.steps !== null
@@ -870,7 +920,8 @@ export function presentTool(item: TimelineItem, options: PresentOptions = {}): T
 			});
 			// The diff panel prints its own note and +/- counts. Repeating them as card facts said
 			// everything twice and painted "removed 0" as a failure.
-			if (diff.diff?.truncated === true) facts.push({ label: "diff", value: "cut short by a cap", tone: "warn" });
+			if (diff.diff?.truncated === true || diff.doc?.truncated === true)
+				facts.push({ label: "diff", value: "cut short by a cap", tone: "warn" });
 			break;
 		case "terminal":
 			facts.push(...terminalFacts(wire.details));
@@ -1002,6 +1053,16 @@ export function toolOpensAtMount(card: Pick<ToolPresentation, "body" | "settled"
 	if (card.body === "diff") return true;
 	if (card.settled) return false;
 	return card.body === "terminal" || card.body === "ask";
+}
+
+/**
+ * Whether a tool row should be open at the given `OutputDetail` tier:
+ * closed in `compact`, open for `body === "diff"` in `standard`/`detailed`
+ * (and unsettled live terminal/ask rows, matching `toolOpensAtMount`).
+ */
+export function toolOpensAtDetail(card: Pick<ToolPresentation, "body" | "settled">, detail: OutputDetail): boolean {
+	if (detail === "compact") return false;
+	return toolOpensAtMount(card);
 }
 
 /**

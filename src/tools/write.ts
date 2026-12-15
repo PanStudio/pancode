@@ -5,7 +5,7 @@ import { Type } from "typebox";
 import { ToolNames } from "../core/tool-names.js";
 import { DIFF_SKIPPED_NOTE } from "../core/views/diff-rows.js";
 import type { BuiltinToolSurface } from "./builtin-tool-catalog.js";
-import { type EditDiffResult, generateDiffString } from "./edit-diff.js";
+import { type EditDiffDocumentResult, generateEditDiffDocument } from "./edit-diff.js";
 import { PublishError, publishFileAtomically, withFileMutationQueue } from "./file-mutation-queue.js";
 import { harnessRecipeWriteNote } from "./harness-note.js";
 import { absolutePathMissingRoot, resolveMutationTarget } from "./path-utils.js";
@@ -22,7 +22,7 @@ const PARTIAL_REWRITE_MIN_LINES = 20;
  * every line each time. The note steers the next change to edit without
  * refusing this write: a deliberate full rewrite stays legitimate.
  */
-function partialRewriteNote(previousContent: string, diff: EditDiffResult): string | null {
+function partialRewriteNote(previousContent: string, diff: EditDiffDocumentResult): string | null {
 	const oldLines = previousContent.split("\n").length - (previousContent.endsWith("\n") ? 1 : 0);
 	if (oldLines < PARTIAL_REWRITE_MIN_LINES) return null;
 	const kept = oldLines - diff.removedLines;
@@ -57,7 +57,7 @@ export const writeTool: BuiltinToolSurface = {
 		const admitTarget = publishTargetAdmission("write", options?.hookLanding, options?.writeTargetViolation);
 		try {
 			const bytes = Buffer.byteLength(content, "utf8");
-			const { file, diff, previousEndedWithNewline, skipDiff, unchanged, partialRewrite } = await withFileMutationQueue(
+			const { file, diffDoc, previousEndedWithNewline, skipDiff, unchanged, partialRewrite } = await withFileMutationQueue(
 				filePath,
 				async () => {
 					const previous = await stat(filePath).catch((error: NodeJS.ErrnoException) => {
@@ -85,14 +85,16 @@ export const writeTool: BuiltinToolSurface = {
 							await handle.close();
 						}
 					}
-					const diffResult = skipDiff ? undefined : generateDiffString(previousContent, content);
-					const diff = diffResult?.diff;
+					const diffResult = skipDiff
+						? undefined
+						: generateEditDiffDocument(previousContent, content, { filePath, newFile: previous === null });
+					const diffDoc = diffResult?.diffDoc;
 					const file = await publishFileAtomically(filePath, content, admitTarget ? { admitTarget } : {});
 					// Only a diffed overwrite can prove the bytes did not change.
 					const unchanged = previous !== null && !skipDiff && previousContent === content;
 					return {
 						file,
-						diff,
+						diffDoc,
 						previousEndedWithNewline: previousContent.endsWith("\n"),
 						skipDiff,
 						unchanged,
@@ -122,7 +124,7 @@ export const writeTool: BuiltinToolSurface = {
 				output,
 				details: {
 					file: { before: file.before, after: file.after },
-					diff,
+					...(diffDoc ? { diffDoc } : {}),
 					paths: [filePath],
 					...(unchanged ? { unchanged: true } : {}),
 					observation: { shownBytes: bytes },
