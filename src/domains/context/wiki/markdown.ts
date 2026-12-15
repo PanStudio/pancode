@@ -168,6 +168,33 @@ export function repairWikiCitations(
 	);
 }
 
+/**
+ * Marked gives us raw tokens but not source offsets. Tag exact candidates in a temporary copy
+ * and let Marked identify the inline ones, even if the same text also occurs in a code fence.
+ */
+export function quoteWikiCitations(body: string, invalid: ReadonlySet<string>): string {
+	const prefix = "panwiki-quote-offset-";
+	if (body.includes(prefix)) return body;
+	const candidates = new Map<string, { start: number; end: number; value: string }>();
+	const tagged = body.replace(/(?<!`)(`+)([^`\r\n]+)/g, (raw: string, ticks: string, text: string, start: number) => {
+		// CommonMark strips just one padding space on each side of a code span.
+		const value = text.startsWith(" ") && text.endsWith(" ") ? text.slice(1, -1) : text;
+		if (!invalid.has(value) || !body.startsWith(ticks, start + raw.length) || candidates.size >= 512) return raw;
+		const tag = `${ticks}${prefix}${start}`;
+		candidates.set(tag + ticks, { start, end: start + raw.length + ticks.length, value });
+		return tag;
+	});
+	let result = body;
+	for (const token of inspectWikiMarkdown(tagged).citations.reverse()) {
+		const patch = candidates.get(token.raw);
+		if (!patch) continue;
+		// Text that was literal inside backticks must not introduce HTML, links, or table cells.
+		const quoted = `"${patch.value.replace(/[\\*_[\]<>|&~"]/g, "\\$&")}"`;
+		result = result.slice(0, patch.start) + quoted + result.slice(patch.end);
+	}
+	return result;
+}
+
 export function decodeWikiDestination(href: string): { path: string; suffix: string } | null {
 	const decoded = decodeHTMLStrict(href);
 	if (/^(?:[a-z][a-z\d+.-]*:|\/\/|#)/i.test(decoded)) return null;

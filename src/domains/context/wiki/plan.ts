@@ -60,6 +60,8 @@ export interface WikiPlanPage {
 	 * page is rewritten normally or leaves the written state.
 	 */
 	completedAfterCap?: true;
+	/** Harness-owned, non-gating limitation reported by the author of this draft. */
+	limitation?: string;
 }
 
 export interface WikiPlan {
@@ -93,10 +95,9 @@ export interface WikiGenerationPlan {
 /**
  * How finely a repository is decomposed at each depth.
  *
- * `areaDepth` is how many directory segments make an area, so depth changes the
- * granularity of the decomposition itself: at 1 the whole of `src` is one area,
- * at 3 each `src/domains/<name>` is. `areaShare` and `minAreaLines` then drop
- * areas too small to carry a page, folding them into the nearest ancestor.
+ * `areaDepth` is the minimum directory depth for grouping files. A shared
+ * package prefix never hides the first real branch. `areaShare` and
+ * `minAreaLines` fold small areas into a larger owner.
  *
  * Both are decomposition thresholds, not page targets. Granularity is what
  * scales with repository size; the resulting page count is whatever the
@@ -151,6 +152,19 @@ function areaForPath(path: string, maxDepth: number): string {
 	const directories = path.split("/").filter(Boolean).slice(0, -1);
 	if (directories.length === 0) return ".";
 	return directories.slice(0, Math.max(1, maxDepth)).join("/");
+}
+
+/** Direct package files stay with the package; its child directories get separate keys. */
+function productAreaDepth(files: readonly CodewikiFile[], minimum: number): number {
+	const prefix = files[0]?.path.split("/").slice(0, -1) ?? [];
+	for (const file of files) {
+		if (prefix.length < minimum) return minimum;
+		const parts = file.path.split("/");
+		let shared = 0;
+		while (shared < prefix.length && shared < parts.length - 1 && parts[shared] === prefix[shared]) shared++;
+		prefix.length = shared;
+	}
+	return Math.max(minimum, prefix.length + 1);
 }
 
 function classifyDepth(sourceFiles: number, sourceLines: number): ResolvedWikiDepth {
@@ -303,16 +317,15 @@ function flatOwners(dir: string, files: ReadonlyArray<CodewikiFile>): { groups: 
 	return { groups, rest: files.filter((file) => !claimed.has(file.path)) };
 }
 
-function boundedOwnership(areas: Area[], threshold: number, bounds: OwnershipBounds): Area[] {
+function boundedOwnership(areas: Area[], productAreas: Area[], bounds: OwnershipBounds): Area[] {
 	const { maxOwners } = bounds;
 	const splitLines = Math.max(
 		bounds.minSplitLines,
 		Math.ceil(areas.reduce((sum, area) => sum + area.lines, 0) / bounds.divisor),
 	);
 	// A small test directory is not a subject of its own; its lines fold into the parent's page.
-	const included = areas.filter(
-		(area) => area.lines >= threshold && (area.lines >= splitLines || area.files.some((file) => file.role !== "test")),
-	);
+	const main = new Set(productAreas);
+	const included = areas.filter((area) => main.has(area) || area.lines >= splitLines);
 	const selected = included.length > 0 ? included : areas.slice(0, 1);
 	const owned = new Map(selected.slice(0, maxOwners - 1).map((area) => [area.key, { ...area, files: [...area.files] }]));
 	const selectedKeys = new Set(owned.keys());
@@ -473,11 +486,19 @@ function candidateWithScopes(
 ): { plan: WikiPlan; scopes: ReadonlyArray<ReadonlyArray<CodewikiFile>> } {
 	const source = codewiki.files.filter((file) => file.lang !== "config");
 	// A test tree is often as large as the product; it must not raise the bar a product area clears.
-	const totalLines = source.reduce((total, file) => total + (file.role === "test" ? 0 : Math.max(0, file.loc)), 0);
-	const { areaDepth, areaShare, minAreaLines } = WIKI_DEPTH_STRATEGY[depth];
-	const threshold = Math.max(minAreaLines, Math.floor(totalLines * areaShare));
+	const product = source.filter((file) => file.role !== "test");
+	const totalLines = sumLines(product);
+	const strategy = WIKI_DEPTH_STRATEGY[depth];
+	const areaDepth = productAreaDepth(product, strategy.areaDepth);
+	const share = Math.max(1, Math.floor(totalLines * strategy.areaShare));
 	const areas = collectAreas(source, areaDepth);
-	const included = areas.filter((area) => area.lines >= threshold);
+	const broad = totalLines >= strategy.minAreaLines || product.length > MAX_PAGE_SOURCES;
+	const included = areas.filter((area) => {
+		const files = area.files.filter((file) => file.role !== "test");
+		const lines = sumLines(files);
+		// A multi-file area can be a substantial share of a small product even below the standalone line floor.
+		return lines >= share && (lines >= strategy.minAreaLines || (broad && files.length > 1));
+	});
 	// If every area is below threshold, the largest hosts the folded coverage.
 	// At simple depth a single ownership group shares the architecture page.
 	const selected =
@@ -485,7 +506,7 @@ function candidateWithScopes(
 			? included.length > 0
 				? included
 				: areas.slice(0, 1)
-			: boundedOwnership(areas, threshold, OWNERSHIP_BOUNDS[depth]);
+			: boundedOwnership(areas, included, OWNERSHIP_BOUNDS[depth]);
 	const selectedKeys = new Set(selected.map((area) => area.key));
 	const extras = new Map<string, CodewikiFile[]>();
 	for (const area of areas) {

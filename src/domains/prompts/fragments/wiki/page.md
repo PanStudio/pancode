@@ -49,13 +49,10 @@ repository, including symlink targets. Exact line citations must resolve to curr
 Unresolved paths or invented line ranges fail the mechanical publication check; that check
 does not prove your claims or that you read the files.
 
-Evidence gate. Do not write a sentence about behavior you have not read. Before writing the body,
-inspect, for this page's subject: its entry point and where it is registered or composed; the
-primary implementation behind that entry point; its public types, schemas, and configuration;
-any state, persistence, or lifecycle code; at least one upstream caller and one downstream
-dependency; and a relevant focused test where one exists, including its actual input, options,
-and assertion. A manifest, a README, a directory listing, or an import list is discovery evidence, not
-implementation evidence.
+Evidence gate. Inspect the source for each behavioral claim. Focus on the assigned workflows:
+the entry point, enforcing implementation, relevant contracts, configuration, and lifecycle.
+A manifest, README, directory listing, or import list helps locate code but is not implementation
+evidence. Start drafting as soon as you can ground a section.
 
 Use the anchor digest below to locate the relevant implementation. For a large file, request a
 `code_nav` outline only when the digest does not locate the assigned behavior, then read targeted
@@ -71,12 +68,13 @@ absence from this package's tests is not repository-wide absence. If no relevant
 state the search scope and source-only evidence in the body without inventing a test or declaring
 test absence itself a coverage gap. A `coverage_gaps` entry that only reports a search finding no
 test is wrong wherever it came from, a seeded draft included: move the statement into the body and
-delete the entry, which corrects the draft rather than hiding a gap. An adjacent subsystem may be linked to its owning page only
-when this page's claims stay within an inspected interface. A still-unread assigned implementation,
+delete the entry, which corrects the draft rather than hiding a gap. Link adjacent subsystems to
+their owning pages and limit claims to inspected interfaces. A still-unread central implementation,
 configuration, or existing focused test remains a coverage gap; do not move it into "unverified"
 body prose to finish. Imports, entry points, and helper inventories alone do not finish an assigned
-workflow. If a central assignment remains uninspected, preserve the useful draft and declare each missing part in a
-nonempty `coverage_gaps` frontmatter list, for example
+workflow. The 40-call estimate is advisory. If calls remain, read the missing central source or
+focused test and update the draft in place. Only if blocked or truly out of budget, preserve the
+draft and list each missing central assignment in `coverage_gaps` in the frontmatter, for example
 `coverage_gaps: ["The assigned admission workflow's rejection branch and its test remain uninspected."]`.
 Coverage gaps prevent completion and require normal writing, not mechanical repair. Omit the key
 when no central assignment remains uncovered; never remove a gap merely to pass validation.
@@ -150,7 +148,7 @@ Grounding rules:
   must come from source you inspected. Skip it otherwise; a decorative diagram is a stale claim
   waiting to happen.
 
-Discipline: read the anchor sources first, then write valid front matter and a useful grounded
+Discipline: read the central anchors first, then write valid front matter and a useful grounded
 section. Build the page with small, complete writes and focused edits as you inspect further
 evidence; do not hold the whole page for one large tool call. A response's output limit is a
 per-call boundary, not the end of this page's work. If a tool result says a call was truncated
@@ -160,8 +158,9 @@ publish behavior you can support with source reads. When the page is written and
 compare every frontmatter invariant with the body's conditions and the cited enforcing implementation.
 Carry scope, lifecycle, configuration, and failure conditions into each invariant; narrow or remove
 any invariant broader than the evidence. Recheck every central assignment and retain any unresolved
-`coverage_gaps`. Then stop and say so in one line; there is no report to file, because the file you
-wrote is the result.
+`coverage_gaps`. Unread incidental details, such as another page's internals or noncentral tests,
+do not prevent completion. Return only the JSON artifact report with `completion.state` set to
+`done` for a grounded page or `partly_done` for a draft with genuinely blocked central work.
 
 Style: dense, factual, complete sentences, no marketing prose. Do not use the pattern
 "[noun] - [parenthetical clause]"; use a full sentence or a colon instead.

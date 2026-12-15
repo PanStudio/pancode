@@ -27,16 +27,19 @@ import { ALL_TOOL_NAMES, ToolNames } from "../core/tool-names.js";
 import { isRecord } from "../core/type-guards.js";
 import type { ThinkingLevel } from "../core/views/thinking-levels.js";
 import { pancodeStateDir } from "../core/xdg.js";
+import { builderReportFinish } from "../domains/agents/result-contract-builder-report.js";
 import { ConfigDomainModule } from "../domains/config/module.js";
 import { pageSourceIndex } from "../domains/context/wiki/assemble.js";
 import { inspectWikiPageEvidence } from "../domains/context/wiki/evidence.js";
 import type { WikiGenerate, WikiGenerateInput } from "../domains/context/wiki/generate.js";
+import { WIKI_PLAN_FILE } from "../domains/context/wiki/layout.js";
 import type { WikiPlan, WikiPlanPage } from "../domains/context/wiki/plan.js";
 import {
 	MAX_PAGE_ATTEMPTS,
 	pendingPages,
 	readAuthoredWikiPlan,
 	validateWikiPlanAnchors,
+	wikiLimitationNote,
 	writeWikiPlanFile,
 } from "../domains/context/wiki/plan-store.js";
 import { buildWikiPagePrompt, buildWikiPlanPrompt, buildWikiRepairPrompt } from "../domains/context/wiki/prompts.js";
@@ -609,14 +612,31 @@ async function runWikiDispatch(input: {
 
 function receiptFailure(receipt: RunResult): string {
 	const code = receipt.outcomeCode ? ` (${receipt.outcomeCode})` : "";
-	const detail = receipt.outcomeDetail?.replace(/\s+/gu, " ").slice(0, 350);
+	const detail = wikiLimitationNote(receipt.outcomeDetail ?? "").slice(0, 350);
 	return `exit ${receipt.exitCode}${code}${detail ? `: ${detail}` : ""}`;
+}
+
+/** The grader uses worker_partial_work for both partly_done and not_done when a worker mutated files. */
+function wikiDispatchReport(outcome: WikiDispatchOutcome) {
+	const receipt = outcome.phase === "writer" ? outcome.receipt : undefined;
+	const completion = builderReportFinish({ kind: "artifact-report" }, receipt?.output?.text ?? null)?.completion;
+	const partial = receipt?.outcomeCode === "worker_partial_work";
+	const notes = new Set([
+		...(completion?.limitations.map(({ what, why }) => `${what} (${why})`) ?? []),
+		...(receipt?.recordedLimitations?.map(({ scope, reason }) => `${scope} (${reason})`) ?? []),
+	]);
+	if (partial && notes.size === 0) notes.add(receipt.outcomeDetail || "worker reported partial work");
+	return {
+		partlyDone: partial && completion?.state === "partly_done",
+		capped: receipt?.outcomeCode === "worker_tool_call_cap_exhausted",
+		limitation: wikiLimitationNote([...notes].join("; ")),
+	};
 }
 
 /**
  * The planning pass. It rewrites a plan file that already holds a usable
- * candidate, so nothing here can fail the generation: a planner that errors,
- * times out, or writes unparseable JSON simply leaves the candidate in place.
+ * candidate. A usable revision survives a planner failure; otherwise the
+ * harness keeps the candidate.
  */
 async function runPlanPhase(
 	dispatch: DispatchContract,
@@ -625,6 +645,15 @@ async function runPlanPhase(
 	deadline: WikiDeadline | undefined,
 	receipts: WikiReceipts,
 ): Promise<WikiPlan> {
+	// The pre-seeded candidate also parses as a valid plan, even if dispatch never started.
+	const planHash = (): string | undefined => {
+		try {
+			return sha256Hex(readFileSync(join(input.outputDir, WIKI_PLAN_FILE)));
+		} catch {
+			return undefined;
+		}
+	};
+	const seedHash = planHash();
 	input.progress?.({ phase: "generate", status: "started", message: "planning wiki pages" });
 	const outcome = await runWikiDispatch({
 		dispatch,
@@ -651,15 +680,18 @@ async function runPlanPhase(
 			}),
 	});
 	const revised = readAuthoredWikiPlan(input.outputDir, input.plan);
-	const plan = revised ?? input.plan;
+	const accepted = revised !== null && (outcome.ok || planHash() !== seedHash);
+	const plan = accepted ? revised : input.plan;
 	const usage = dispatchUsage(outcome, receipts);
+	const { limitation } = wikiDispatchReport(outcome);
+	const count = `${plan.pages.length} page${plan.pages.length === 1 ? "" : "s"}`;
 	input.progress?.({
 		phase: "generate",
 		status: "completed",
-		message: outcome.ok
-			? `plan has ${plan.pages.length} page${plan.pages.length === 1 ? "" : "s"}`
-			: "planner did not finish; using the indexed candidate plan",
-		detail: outcome.detail + usage,
+		message: accepted
+			? `${outcome.ok ? "plan has" : "accepted authored plan with"} ${count}`
+			: "planner supplied no usable revision; using the indexed candidate plan",
+		detail: `${limitation ? `limitation: ${limitation}; ` : ""}${outcome.detail}${usage}`,
 	});
 	return plan;
 }
@@ -758,37 +790,27 @@ async function runPagePhase(
 					: { detail: `page estimate ${Math.round(PAGE_ESTIMATE_MS / 60000)}m; healthy work may continue longer` }),
 			}),
 	});
-	// A tool-call cap hit after a successful write or edit can still leave a draft on disk. Only the
-	// evidence gate can judge it, and discarding it forces a full writer where a validation or bounded
-	// repair costs a fraction. mutatingSucceeded only proves the writer mutated something under its
-	// write roots, which is the whole staging dir, so this page must also have changed during the run.
-	// Otherwise the gate would judge a stale seeded draft the run never touched. The receipt keeps the
-	// cap in the run detail.
-	const pageChangedByRun = (): boolean => {
-		const file = join(input.outputDir, page.path);
-		if (!existsSync(file)) return false;
-		if (!seeded || !draftHash) return true;
-		try {
-			return sha256Hex(readFileSync(file)) !== draftHash;
-		} catch {
-			// An unreadable page cannot be judged, so the writer failure stands.
-			return false;
-		}
-	};
-	const delivered =
-		outcome.ok ||
-		(outcome.phase === "writer" &&
-			outcome.receipt?.outcomeCode === "worker_tool_call_cap_exhausted" &&
-			outcome.receipt.toolActivity?.mutatingSucceeded === true &&
-			pageChangedByRun());
-	const evidence = delivered
-		? inspectWikiPageEvidence({
-				pagePath: page.path,
-				outputDir: input.outputDir,
-				sourceRoot: input.cwd,
-				plan,
-			})
-		: undefined;
+	// Mutation alone covers the whole staging tree. Interrupted writers must also have changed
+	// this particular draft; check those same bounded, contained bytes at the publication gate.
+	const report = wikiDispatchReport(outcome);
+	const interrupted =
+		outcome.phase === "writer" &&
+		(report.capped || report.partlyDone) &&
+		outcome.receipt?.toolActivity?.mutatingSucceeded === true &&
+		(!seeded || draftHash !== "");
+	const evidence =
+		outcome.ok || interrupted
+			? inspectWikiPageEvidence({
+					pagePath: page.path,
+					outputDir: input.outputDir,
+					sourceRoot: input.cwd,
+					plan,
+					...(!outcome.ok ? { changedFrom: draftHash } : {}),
+					...(repair ? { quoteInvalidInline: true as const } : {}),
+				})
+			: undefined;
+	const delivered = outcome.ok || evidence?.draftHash !== undefined;
+	const limitation = wikiLimitationNote([repair && page.limitation, report.limitation].filter(Boolean).join("; "));
 	const written = delivered && evidence?.ok === true && (!repair || stable(evidence.dependencies));
 	// dispatch() returns the first attempt's id; after a transient retry the page was authored by the terminal run.
 	const authorRunId = outcome.phase === "writer" ? (outcome.attempts?.terminalRunId ?? outcome.runId) : undefined;
@@ -848,13 +870,14 @@ async function runPagePhase(
 	}
 	const receiptIndex = receipts.length;
 	const usage = dispatchUsage(outcome, receipts, kind);
-	const completedAfterCap = written && !outcome.ok;
+	const completedAfterCap = written && report.capped;
 	const capReceipt = receipts[receiptIndex];
 	if (completedAfterCap && capReceipt) capReceipt.completedAfterCapPage = page.path;
+	const validation = repair && !delivered ? diagnostic : evidence;
 	const detail =
-		evidence && !evidence.ok
+		validation && !validation.ok
 			? // Reasons lead because lastFailure.detail is cut to 500 chars, and elapsed time or tool mix must not push them out.
-				`evidence check failed: ${JSON.stringify(evidence.reasons)}; ${outcome.detail}`
+				`evidence check failed: ${JSON.stringify(validation.reasons)}; ${outcome.detail}`
 			: delivered && repair && !written
 				? `${outcome.detail}; source baseline changed during repair; full writer required next invocation`
 				: outcome.detail;
@@ -875,6 +898,8 @@ async function runPagePhase(
 					: {}),
 				attempts: entry.attempts + (outcome.phase === "writer" ? 1 : 0),
 			};
+			if (delivered && limitation) nextPage.limitation = limitation;
+			else delete nextPage.limitation;
 			if (completedAfterCap) nextPage.completedAfterCap = true;
 			else delete nextPage.completedAfterCap;
 			if (written) delete nextPage.lastFailure;
@@ -890,6 +915,8 @@ async function runPagePhase(
 		}),
 	};
 	writeWikiPlanFile(input.outputDir, next);
+	const note = written && limitation ? `limitation: ${limitation}; ` : "";
+	const relevance = evidence?.relevance ? `; ${redactSecretString(evidence.relevance.summary)}` : "";
 	input.progress?.({
 		phase: "generate",
 		status: "completed",
@@ -897,7 +924,7 @@ async function runPagePhase(
 		current: position.index,
 		total: position.total,
 		// The non-gating relevance note rides the progress line only; it never enters lastFailure or retries.
-		detail: `${repair ? "repair; " : ""}${detail}${usage}${evidence?.relevance ? `; ${redactSecretString(evidence.relevance.summary)}` : ""}`,
+		detail: `${repair ? "repair; " : ""}${note}${detail}${usage}${relevance}`,
 	});
 	if (
 		!repair &&

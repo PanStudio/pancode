@@ -16,6 +16,7 @@ import { isAbsolute, join, relative, resolve } from "node:path";
 import { relativePathEscapes } from "../../../core/path-containment.js";
 import { safeResourceWrite } from "../../../core/safe-resource-write.js";
 import { isRecord } from "../../../core/type-guards.js";
+import { redactSecretString } from "../../../lib/secrets/redaction.js";
 import type { Codewiki } from "../codewiki/schema.js";
 import { isGeneratedWikiFile, WIKI_PLAN_FILE } from "./layout.js";
 import type { ResolvedWikiDepth, WikiPageFailure, WikiPageStatus, WikiPlan, WikiPlanPage } from "./plan.js";
@@ -89,6 +90,13 @@ function parsedFailure(value: unknown): WikiPageFailure | undefined {
 	return { phase, detail: detail.replace(/\s+/gu, " ").slice(0, 500), ...(runId ? { runId } : {}) };
 }
 
+export function wikiLimitationNote(text: string): string {
+	return redactSecretString(text)
+		.replace(/[\s\p{Cc}\p{Cf}]+/gu, " ")
+		.trim()
+		.slice(0, 500);
+}
+
 interface SanitizeWikiPlanOptions {
 	/**
 	 * Whether the recorded progress in this document may be believed.
@@ -107,7 +115,9 @@ function keepsOwnedCoverage(previous: readonly WikiPlanPage[], revised: readonly
 	const claims = revised.filter((page) => page.path !== "architecture.md").flatMap((page) => page.sources.map(trim));
 	const surviving = new Set(revised.map((page) => page.path));
 	return previous.every((page) => {
-		if (page.path === "architecture.md" || surviving.has(page.path)) return true;
+		if (page.path === "architecture.md") return true;
+		// Retaining a filename alone cannot stand in for its area, even at simple depth.
+		if (page.sources.length === 0) return surviving.has(page.path);
 		return page.sources.some((source) => {
 			const path = trim(source);
 			return claims.some((claim) => claim === path || path.startsWith(`${claim}/`));
@@ -149,6 +159,7 @@ export function sanitizeWikiPlan(
 		// Harness-owned like attempts: an authored plan never sets it, and it only describes a written page.
 		const capMarked = prior ? prior.completedAfterCap === true : options.trustStatus && entry.completedAfterCap === true;
 		const status = changedSpec ? "pending" : (prior?.status ?? recorded ?? "pending");
+		const limitation = prior ? prior.limitation : options.trustStatus && usableString(entry.limitation);
 		const dependencies =
 			prior?.dependencies ?? (options.trustStatus ? stringList(entry.dependencies, Number.POSITIVE_INFINITY) : []);
 		seen.add(path);
@@ -162,6 +173,7 @@ export function sanitizeWikiPlan(
 			attempts: changedSpec ? 0 : (prior?.attempts ?? recordedAttempts ?? 0),
 			...(!changedSpec && (prior?.status ?? recorded) !== "written" && lastFailure ? { lastFailure } : {}),
 			...(status === "written" && capMarked ? { completedAfterCap: true as const } : {}),
+			...(!changedSpec && limitation ? { limitation: wikiLimitationNote(limitation) } : {}),
 		});
 	}
 	if (pages.length === 0) return null;

@@ -4,9 +4,7 @@ version: 1
 description: >-
   Wiki plan-revision worker prompt, one dispatch per generation. context/wiki/prompts.ts
   substitutes {{planPath}} per dispatch. The body's leading and trailing standalone
-  `---` lines predate this frontmatter and are kept as ordinary body text, unchanged,
-  so the substituted prompt this fragment produces stays byte-identical to before it
-  had an id.
+  `---` lines are ordinary body text.
 ---
 ---
 You are planning a repository wiki. You are not writing it. Your entire job this pass is to
@@ -24,7 +22,7 @@ What you may change:
 - Split a page whose subject is really several independent subjects, giving each a distinct
   path and a distinct set of anchor sources.
 - Rename a page whose title or path does not describe what lives there.
-- Drop a page that documents nothing a reader would look for.
+- Fold thin subjects into related area pages, retaining their sources.
 - Add a page for a component, workflow, or contract the index did not surface as its own area.
 - Re-anchor a page's `sources` onto the files that actually define its subject.
 - Sharpen a page's `intent` so the writer knows what to cover and what to leave out.
@@ -40,6 +38,9 @@ Rules:
 - `sources` are repository-relative paths to files that exist. They tell the page writer where
   to start; they do not have to be exhaustive.
 - Verify every changed anchor against the current repository before saving the plan.
+- At simple, medium, and detailed depth, keep every main candidate area covered by a page other
+  than `architecture.md`. Merge only into another non-architecture page that retains source anchors
+  for each merged area. Never collapse a multi-area plan into `architecture.md` alone.
 - Split independently substantial subjects; do not assign many domains to one page's detailed coverage.
 - Do not target a page count. Depth follows what the repository contains. A substantial service,
   package, domain, or cross-cutting workflow earns its own page; a thin one does not.
@@ -55,12 +56,12 @@ Rules:
   navigation or explanation is missing. A wiki does not replace reading current source.
 
 Discipline:
-- You have one deliverable. Read enough to ground its grouping and coverage: the instruction files
-  named below, the manifests, the entry points in the digest, and enough of the largest areas to
-  judge whether the proposed grouping matches reality.
+- Plan only. Use the digest, manifests, and targeted lookups to ground the grouping and overview.
+  Leave detailed source and test inspection to page writers; do not read every module or test.
 - Use `code_nav` to navigate. Do not read files wholesale when an outline answers the question.
 - Never read `.env` files or other secret-bearing files, and never quote their contents.
-- Write the file once, near the end. Writing it repeatedly spends budget for no gain.
+- Once you have verified changed anchors and written the JSON plan, return the artifact report
+  with `completion.state` set to `done`. Unread implementation details are not unfinished plan work.
 
 Style for `intent` and `overview`: dense, factual, complete sentences, no marketing prose. Do not
 use the pattern "[noun] - [parenthetical clause]"; use a full sentence or a colon instead.
