@@ -68,15 +68,17 @@ export interface ConnectionStatus {
 	probeNotes?: ReadonlyArray<string>;
 	/** Inference and management surfaces selected by the last successful probe. */
 	probeSurfaces?: Readonly<ProbeSurfaceMap>;
-	/** Ids returned by the last successful probeModels() call. */
+	/** Exact wire ids from the last verified listing (possibly empty), cached snapshot, or runtime catalog (#66). */
 	discoveredModels: ReadonlyArray<string>;
 	/** Human-readable live/cache labels keyed by exact model slug. */
 	discoveredModelLabels?: Readonly<Record<string, string>>;
 	discoveredModelCreatedAt?: Readonly<Record<string, string>>;
 	/**
-	 * Source for `discoveredModels`. `probe` means the connection just returned a
-	 * live catalog, `cache` is a previously probed catalog preserved across a
-	 * config-only refresh, and `runtime` is static descriptor knowledge.
+	 * Source for `discoveredModels` (#66): `probe` means a complete, valid live
+	 * listing was read (including an authoritative empty `[]`); `cache` is a
+	 * fresh persisted snapshot or prior listing kept across a refresh or failed
+	 * probe (also possibly `[]`); `runtime` is static descriptor knowledge; `none`
+	 * means no listing or snapshot is available.
 	 */
 	discoveredModelsSource?: "probe" | "cache" | "runtime" | "none";
 	/** Probe-only per-model load state keyed by wire model id. */

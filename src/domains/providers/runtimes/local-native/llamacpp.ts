@@ -120,10 +120,18 @@ const llamacppRuntime: RuntimeDescriptor = {
 		const resident = status.loadState === undefined || status.loadState === "loaded";
 		const props = await probeLlamaCppProps(base, ctx, resident ? (status.modelId ?? connection.defaultModel) : undefined);
 		const catalog = await probeOpenAIModelCatalog(base, ctx);
-		const result: ProbeResult = { ok: true };
-		if (catalog.models.length > 0) result.models = catalog.models;
-		if (Object.keys(catalog.modelCapabilities).length > 0) result.modelCapabilities = catalog.modelCapabilities;
-		if (Object.keys(catalog.modelStates).length > 0) result.modelStates = catalog.modelStates;
+		// Propagate explicit listing provenance so a verified empty `data: []` clears stale inventory (#66).
+		const result: ProbeResult = {
+			ok: true,
+			modelsSource: catalog.modelsSource,
+			...(catalog.modelsSource === "probe" ? { models: catalog.models } : {}),
+		};
+		if (catalog.modelsSource === "probe" && Object.keys(catalog.modelCapabilities).length > 0) {
+			result.modelCapabilities = catalog.modelCapabilities;
+		}
+		if (catalog.modelsSource === "probe" && Object.keys(catalog.modelStates).length > 0) {
+			result.modelStates = catalog.modelStates;
+		}
 		if (typeof health.latencyMs === "number") result.latencyMs = health.latencyMs;
 		const discoveredCapabilities = {
 			...(props.discoveredCapabilities ?? {}),

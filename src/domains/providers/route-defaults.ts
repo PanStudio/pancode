@@ -38,12 +38,7 @@ import { safeResourceWrite } from "../../core/safe-resource-write.js";
 import { pancodeStateDir, pancodeStatePath } from "../../core/xdg.js";
 import { connectionRequiresAuth, openAuthStorage, resolveAuthConnection } from "./auth/index.js";
 import { hintCapabilities, mergeCapabilities } from "./capabilities.js";
-import {
-	capabilitiesFromCatalogModel,
-	getCatalogModelForRuntime,
-	listCatalogModelsForRuntime,
-	resolveEffectivePricing,
-} from "./catalog.js";
+import { capabilitiesFromCatalogModel, getCatalogModelForRuntime, resolveEffectivePricing } from "./catalog.js";
 import { readConnectionModelSnapshot } from "./connection-model-cache.js";
 import type { ConnectionStatus } from "./contract.js";
 import {
@@ -54,12 +49,12 @@ import {
 import { canonicalEndpointKey } from "./endpoint-capacity.js";
 import { connectionFundingEvidence } from "./funding-evidence.js";
 import { acceptsImageInput, supportsVisionSidecarRuntime, visionSidecarRuntimeRefusal } from "./image-input.js";
-import { offeredAsChatModel } from "./model-discovery.js";
+import type { SelectableModelInventorySource } from "./model-discovery.js";
+import { offeredAsChatModel, runtimeListsModelsLive, selectConnectionModelInventory } from "./model-discovery.js";
 import { modelLineage } from "./model-lineage.js";
 import {
 	type ClassifiedModel,
 	classifyModelId,
-	listTierModels,
 	type SubscriptionVendor,
 	servesFleetWorkersOnly,
 	subscriptionVendorForRuntime,
@@ -100,6 +95,8 @@ export interface RouteInventoryConnection {
 	readonly available: boolean;
 	readonly subscriptionVendor?: SubscriptionVendor | null;
 	readonly verbs: ReadonlyArray<RoleVerb>;
+	/** Source that produced `models`; used to keep verified empty listings from falling back (#66). */
+	readonly modelSource?: SelectableModelInventorySource;
 	readonly models: ReadonlyArray<RouteInventoryModel>;
 }
 
@@ -200,6 +197,27 @@ const SINGLE_MODEL_RUNTIMES = new Set(["lmstudio", "llamacpp", "llamacpp-anthrop
 const PARAMETER_HINT = /(?:^|[^a-z0-9.])(\d+(?:\.\d+)?)b(?![a-z0-9])/gu;
 const DECLINES_FILE = "route-proposal-declines.json";
 
+/**
+ * Per-connection explicit target lookup attached by `buildRouteInventory` (#66).
+ * Keeps unlisted configured pins addressable for route validation and `main` inspection
+ * without polluting `conn.models` (automatic selectable inventory) or breaking plain-data equality.
+ */
+const explicitModelResolvers = new WeakMap<
+	RouteInventoryConnection,
+	(requestedModelId: string | null) => RouteInventoryModel | null
+>();
+
+function lookupExplicitInventoryModel(
+	conn: RouteInventoryConnection,
+	requestedModelId: string | null,
+): RouteInventoryModel | null {
+	if (requestedModelId !== null) {
+		const listed = conn.models.find((m) => m.id === requestedModelId);
+		if (listed) return listed;
+	}
+	return explicitModelResolvers.get(conn)?.(requestedModelId) ?? null;
+}
+
 interface Candidate {
 	readonly conn: RouteInventoryConnection;
 	readonly model: RouteInventoryModel;
@@ -243,7 +261,13 @@ export function defaultRoutes(inventory: RouteInventory, main: RouteTarget | nul
 	if (main === null) unrouted.push({ role: "main", reason: "operator choice; not defaulted" });
 
 	const mainConn = main !== null ? (inventory.connections.find((c) => c.id === main.connection) ?? null) : null;
-	const mainModel = mainConn?.models.find((m) => main?.model === null || m.id === main?.model) ?? null;
+	// Explicit `main` lookup keeps an unlisted pin's endpoint/lineage/verbs visible without adding it to `auto` (#66).
+	const mainModel =
+		mainConn !== null && main !== null
+			? main.model !== null
+				? lookupExplicitInventoryModel(mainConn, main.model)
+				: (lookupExplicitInventoryModel(mainConn, null) ?? mainConn.models[0] ?? null)
+			: null;
 	const mainEndpoint = mainModel?.endpoint ?? mainConn?.models[0]?.endpoint ?? null;
 	const mainLineage = mainModel?.lineage ?? modelLineage(main?.model);
 	const mainSub = main?.model ? classifyModelId(main.model) : null;
@@ -482,7 +506,10 @@ export function defaultRoutes(inventory: RouteInventory, main: RouteTarget | nul
 					model,
 					target: { connection: conn.id, model: model.id, thinkingLevel: null } as RouteTarget,
 				}));
-			return conn.verbs.includes(verb)
+			const hasAuthoritativeListing = conn.modelSource === "probe" || conn.modelSource === "cache";
+			// Never auto-pick a model-less fallback over an authoritative (possibly empty) listing or when enumerated
+			// models lack the verb; preserve genuinely listless verb endpoints (#66).
+			return conn.verbs.includes(verb) && !hasAuthoritativeListing && conn.models.length === 0
 				? [
 						{
 							conn,
@@ -537,8 +564,10 @@ export function findSingleModelSwapWarnings(
 ): SingleModelSwapWarning[] {
 	const modelEp = new Map<string, string | null>();
 	const connEp = new Map<string, string>();
+	const connById = new Map<string, RouteInventoryConnection>();
 	const connRuntime = new Map<string, string>();
 	for (const conn of inventory.connections) {
+		connById.set(conn.id, conn);
 		connRuntime.set(conn.id, conn.runtimeId);
 		for (const m of conn.models) {
 			const ep = m.singleModelEndpoint ? m.endpoint : null;
@@ -559,8 +588,12 @@ export function findSingleModelSwapWarnings(
 	const byEp = new Map<string, Array<{ role: string; target: RouteTarget }>>();
 	for (const item of resolvedRoles) {
 		const key = item.target.model !== null ? `${item.target.connection}\0${item.target.model}` : null;
-		const ep =
-			key !== null && modelEp.has(key) ? (modelEp.get(key) ?? null) : (connEp.get(item.target.connection) ?? null);
+		let ep = key !== null && modelEp.has(key) ? (modelEp.get(key) ?? null) : (connEp.get(item.target.connection) ?? null);
+		if (ep === null) {
+			const conn = connById.get(item.target.connection);
+			const explicit = conn ? lookupExplicitInventoryModel(conn, item.target.model) : null;
+			if (explicit?.singleModelEndpoint && explicit.endpoint !== null) ep = explicit.endpoint;
+		}
 		if (ep === null) continue;
 		const list = byEp.get(ep) ?? [];
 		list.push({ role: item.role, target: item.target });
@@ -608,7 +641,8 @@ export function routeUnusableForInventory(inventory: RouteInventory): RouteUnusa
 		if (role.images && !supportsVisionSidecarRuntime(conn.runtimeId)) {
 			return visionSidecarRuntimeRefusal(target.connection, conn.runtimeId);
 		}
-		const model = target.model !== null ? conn.models.find((m) => m.id === target.model) : undefined;
+		// Explicit target lookup validates unlisted pins and connection defaults without adding them to selectable inventory (#66).
+		const model = lookupExplicitInventoryModel(conn, target.model);
 		if (model) {
 			if (role.verbs.length > 0 && !role.verbs.some((v) => model.verbs.includes(v))) {
 				return `model ${model.id} does not support ${role.verbs.join(" or ")}`;
@@ -634,14 +668,17 @@ export function routeTableOptions(
 	canonicalizeModel?: (connectionId: string, model: string) => string;
 } {
 	const probes = options.statuses !== undefined ? routeProbeSnapshot(options.statuses, breakers) : undefined;
-	// Without live probes, still match dispatch's canonicalization over configured and cached model ids.
+	// Without live probes, mirror `canonicalizeWireModelId`: a fresh cache snapshot (including `[]`) is exclusive (#66).
+	const registry = probes === undefined ? getRuntimeRegistry() : null;
 	const cachedById =
 		probes === undefined
 			? new Map(
-					options.settings.connections.map((conn) => [
-						conn.id,
-						[...(conn.wireModels ?? []), conn.defaultModel ?? "", ...(readConnectionModelSnapshot(conn)?.models ?? [])],
-					]),
+					options.settings.connections.map((conn) => {
+						const rt = registry?.get(conn.runtime) ?? null;
+						const snap = !rt || runtimeListsModelsLive(rt) ? readConnectionModelSnapshot(conn) : null;
+						const candidates = snap !== null ? snap.models : [...(conn.wireModels ?? []), conn.defaultModel ?? ""];
+						return [conn.id, candidates] as const;
+					}),
 				)
 			: null;
 	return {
@@ -709,9 +746,9 @@ function connectionPricing(
 	conn: ConnectionDescriptor,
 	rt: RuntimeDescriptor | null,
 	defs?: Readonly<FundingDefinitions>,
-	model?: string,
 ): RoutePricingKind {
-	// Price comes from declared pricing, funding or resolved rates, never from runtime tier alone (#50).
+	// Price comes from declared pricing, funding or resolved rates for the connection/default path, never from
+	// a discovered list's first row so reversing returned models cannot change pricing classification (#50, #66).
 	if (conn.pricing === "free") return "flat-rate";
 	const observation =
 		defs && conn.funding && Object.hasOwn(defs, conn.funding.pool) && defs[conn.funding.pool]?.scheme === "detected"
@@ -721,7 +758,7 @@ function connectionPricing(
 	const f = { runtime: rt ?? conn.runtime, funding };
 	if (isSubscriptionFundedRoute(f) || isLocalFundedRoute(f)) return "flat-rate";
 	if (!rt) return "metered";
-	const { pricedBy } = resolveEffectivePricing(conn, rt, model ?? conn.defaultModel ?? "");
+	const { pricedBy } = resolveEffectivePricing(conn, rt, conn.defaultModel ?? "");
 	return pricedBy === "free" ||
 		(pricedBy !== "connection-rates" && pricedBy !== "catalog" && !rt.reportsCallCost && rt.tier === "protocol")
 		? "flat-rate"
@@ -751,27 +788,39 @@ function buildRouteInventory(options: PlanRoutesOptions): RouteInventory {
 			if (rt.decide !== undefined || rt.defaultCapabilities.decisions === true) connVerbs.push("decide");
 			if (rt.embed !== undefined || rt.defaultCapabilities.embeddings === true) connVerbs.push("embed");
 		}
-		const snap = readConnectionModelSnapshot(conn);
-		const idSet = new Set<string>();
-		const add = (ids?: ReadonlyArray<string>) => {
-			for (const id of ids ?? []) if (id.trim()) idSet.add(id.trim());
-		};
-		add(status?.discoveredModels.length ? status.discoveredModels : snap?.models);
-		add(conn.wireModels);
-		if (conn.defaultModel) add([conn.defaultModel]);
-		if (idSet.size === 0 && vendor) add(listTierModels(vendor, vendor === "codex" ? "plus" : "pro").map((m) => m.id));
-		if (idSet.size === 0 && rt) {
-			add(rt.knownModels);
-			if (idSet.size === 0) add(listCatalogModelsForRuntime(rt.id).map((m) => m.id));
-		}
 
-		const modelIds = [...idSet];
+		// Feed the shared source selector: explicit `probe`/`cache` listings (including `[]`) are exclusive (#66).
+		// Preserve legacy/synthetic `RouteStatusSnapshot` inputs that omit `discoveredModelsSource` with nonempty models.
+		const probeModels =
+			status?.discoveredModelsSource === "probe" ||
+			(status !== undefined && status.discoveredModelsSource === undefined && status.discoveredModels.length > 0)
+				? status.discoveredModels
+				: null;
+		const statusCachedModels = status?.discoveredModelsSource === "cache" ? status.discoveredModels : null;
+		const snap = probeModels === null && (!rt || runtimeListsModelsLive(rt)) ? readConnectionModelSnapshot(conn) : null;
+		const cachedModels = statusCachedModels ?? (snap !== null ? snap.models : null);
+		const selected = selectConnectionModelInventory({
+			runtimeId: conn.runtime,
+			runtime: rt,
+			connection: conn,
+			probeModels,
+			cachedModels,
+			preferSubscriptionTierHints: true,
+		});
+
 		const baseEp = canonicalEndpointKey(conn);
-		const models: RouteInventoryModel[] = modelIds.map((modelId) => {
+		// Rejoin cached per-model metadata only when the active source is `cache`, and residency only when `probe` (#66).
+		const cacheSnap = selected.source === "cache" ? snap : null;
+		const buildInventoryModel = (modelId: string): RouteInventoryModel => {
 			const catalogModel = rt ? getCatalogModelForRuntime(rt.id, modelId) : undefined;
 			const baseCaps = rt ? capabilitiesFromCatalogModel(rt.defaultCapabilities, catalogModel, rt.id) : null;
 			const kbHit = rt && options.knowledgeBase ? options.knowledgeBase.lookup(modelId, rt.id) : null;
-			const probeCaps = status?.probeModelCapabilities?.[modelId] ?? snap?.modelCapabilities?.[modelId] ?? null;
+			const probeCaps =
+				(selected.source === "probe" || selected.source === "cache"
+					? status?.probeModelCapabilities?.[modelId]
+					: undefined) ??
+				cacheSnap?.modelCapabilities?.[modelId] ??
+				null;
 			const caps = baseCaps
 				? mergeCapabilities(baseCaps, hintCapabilities(kbHit?.entry), probeCaps, conn.capabilities ?? null)
 				: null;
@@ -784,8 +833,13 @@ function buildRouteInventory(options: PlanRoutesOptions): RouteInventory {
 			if (connVerbs.includes("decide")) verbs.push("decide");
 			if (connVerbs.includes("embed") && (caps?.embeddings === true || !supportsChat)) verbs.push("embed");
 
-			const endpoint = status?.discoveredModelEndpoints?.[modelId] ?? snap?.modelEndpoints?.[modelId] ?? baseEp;
-			const modelState = status?.discoveredModelStates?.[modelId];
+			const endpoint =
+				(selected.source === "probe" || selected.source === "cache"
+					? status?.discoveredModelEndpoints?.[modelId]
+					: undefined) ??
+				cacheSnap?.modelEndpoints?.[modelId] ??
+				baseEp;
+			const modelState = selected.source === "probe" ? status?.discoveredModelStates?.[modelId] : undefined;
 			const ctrl = caps?.thinkingControlRuntime;
 			const singleModelEndpoint =
 				(rt !== null && SINGLE_MODEL_RUNTIMES.has(rt.id)) ||
@@ -815,21 +869,34 @@ function buildRouteInventory(options: PlanRoutesOptions): RouteInventory {
 				residency: modelState?.state === "loaded" ? "loaded" : modelState?.state === "unloaded" ? "unloaded" : "unknown",
 				dataClass: dataClassOf(conn, modelId, rt?.tier).class,
 			};
-		});
+		};
 
-		return {
+		const models: RouteInventoryModel[] = selected.models.map(buildInventoryModel);
+		const invConn: RouteInventoryConnection = {
 			id: conn.id,
 			runtimeId: conn.runtime,
 			runtimeTier: rt?.tier ?? "unknown",
 			...(conn.modelRouter !== undefined ? { modelRouter: conn.modelRouter } : {}),
-			pricing: connectionPricing(conn, rt, options.settings.funding, modelIds[0]),
+			pricing: connectionPricing(conn, rt, options.settings.funding),
 			chatEligible: rt !== null && isOrchestratorEligibleRuntime(rt) && !workerOnly,
 			agentEligible: rt !== null && isFleetDefaultEligibleRuntime(rt) && !workerOnly,
 			available,
 			subscriptionVendor: vendor,
 			verbs: connVerbs,
+			modelSource: selected.source,
 			models,
 		};
+		const explicitCache = new Map<string, RouteInventoryModel>(models.map((m) => [m.id, m]));
+		explicitModelResolvers.set(invConn, (requestedModelId) => {
+			const effectiveId = requestedModelId?.trim() || conn.defaultModel?.trim() || "";
+			if (effectiveId.length === 0) return null;
+			const cached = explicitCache.get(effectiveId);
+			if (cached) return cached;
+			const built = buildInventoryModel(effectiveId);
+			explicitCache.set(effectiveId, built);
+			return built;
+		});
+		return invConn;
 	});
 
 	return { connections, ...(options.agents !== undefined ? { agents: options.agents } : {}) };

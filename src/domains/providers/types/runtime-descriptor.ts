@@ -104,8 +104,13 @@ export interface ProbeResult {
 	authFailed?: boolean;
 	serverVersion?: string;
 	models?: string[];
-	/** #416: an SDK snapshot is usable inventory, without claiming a fresh provider answer. */
-	modelsSource?: "cache";
+	/**
+	 * Listing provenance (#66, #416): `"probe"` means a complete, valid live listing was read
+	 * (including an authoritative empty `[]`); `"cache"` is a usable cached/SDK snapshot rather
+	 * than a fresh provider answer; `"none"` means listing was attempted and no usable list came
+	 * back. Omitted on legacy adapters that cannot distinguish empty from failure.
+	 */
+	modelsSource?: "probe" | "cache" | "none";
 	/** Human-readable labels keyed by the exact wire id returned in `models`. */
 	modelLabels?: Record<string, string>;
 	/** Provider-reported creation timestamps keyed by exact wire id (#416). */

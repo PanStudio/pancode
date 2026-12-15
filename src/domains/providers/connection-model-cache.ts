@@ -395,16 +395,31 @@ export function recordConnectionModelSnapshot(
 }
 
 /**
- * Record what a successful probe listed, with everything the listing said. A probe that answered from this cache
- * records nothing, and a partial rewrite would drop the capabilities a later process needs to answer from it.
+ * Whether `probe` carries a confirmed live listing that may write or clear a persisted snapshot (#66).
+ * Only `modelsSource: "probe"` (including a verified empty `[]`) or a nonempty legacy listing with
+ * omitted `modelsSource` qualifies; health-only (`"none"`), failures, SDK cache (`"cache"`), and
+ * legacy bare `[]` never write or renew a snapshot.
+ */
+export function hasConfirmedLiveListing(probe: ProbeResult | null | undefined): boolean {
+	if (!probe?.ok || probe.models === undefined) return false;
+	if (probe.modelsSource === "cache" || probe.modelsSource === "none") return false;
+	const models = normalizedModels(probe.models);
+	if (probe.modelsSource === "probe") return probe.models.length === 0 || models.length > 0;
+	return models.length > 0;
+}
+
+/**
+ * Record what a confirmed live probe listed, with everything the listing said (#66).
+ * A verified empty `probe` listing atomically replaces the matching snapshot with `models: []`.
+ * Health-only, failed, SDK-cache, and legacy bare-empty results never write or renew a snapshot.
  */
 export function recordProbedModelSnapshot(
 	connection: Pick<ConnectionDescriptor, "id" | "runtime" | "url"> & Partial<Pick<ConnectionDescriptor, "contextTier">>,
 	runtime: Pick<RuntimeDescriptor, "listsModelCapabilities">,
 	probe: ProbeResult,
-): void {
-	if (!probe.ok || probe.modelsSource === "cache" || probe.models === undefined || probe.models.length === 0) return;
-	recordConnectionModelSnapshot(connection, probe.models, {
+): boolean {
+	if (!hasConfirmedLiveListing(probe) || probe.models === undefined) return false;
+	return recordConnectionModelSnapshot(connection, probe.models, {
 		...(probe.modelLabels ? { modelLabels: probe.modelLabels } : {}),
 		...(probe.modelCreatedAt ? { modelCreatedAt: probe.modelCreatedAt } : {}),
 		...(runtime.listsModelCapabilities && probe.modelCapabilities ? { modelCapabilities: probe.modelCapabilities } : {}),

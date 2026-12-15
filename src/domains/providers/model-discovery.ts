@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { listedModelOffers, modelRouteGuarded } from "../../core/response-model-id.js";
-import { getCatalogModelForRuntime } from "./catalog.js";
+import { getCatalogModelForRuntime, listCatalogModelsForRuntime } from "./catalog.js";
 import type { ConnectionStatus } from "./contract.js";
+import { listTierModels, subscriptionVendorForRuntime } from "./model-role-map.js";
 import { listKnownModelsForRuntime } from "./support.js";
 import type { CapabilityFlags } from "./types/capability-flags.js";
 import type { ConnectionDescriptor } from "./types/connection-descriptor.js";
@@ -10,6 +11,35 @@ import type { ContextWindowSlots } from "./types/context-window-slots.js";
 import type { ProbeContext, RuntimeDescriptor } from "./types/runtime-descriptor.js";
 
 export type ProviderModelSource = "configured" | "live" | "cache" | "catalog" | "default";
+
+/** Authoritative or fallback source selected by `selectConnectionModelInventory` (#66). */
+export type SelectableModelInventorySource = "probe" | "cache" | "configured" | "catalog" | "subscription" | "none";
+
+export interface SelectableModelEntry {
+	readonly id: string;
+	readonly source: ProviderModelSource;
+}
+
+export interface SelectableModelInventory {
+	readonly source: SelectableModelInventorySource;
+	readonly models: string[];
+	readonly entries: SelectableModelEntry[];
+}
+
+export interface SelectConnectionModelInventoryInput {
+	readonly runtimeId: string;
+	readonly runtime?: Pick<RuntimeDescriptor, "id" | "knownModels"> | null;
+	readonly connection?: Pick<ConnectionDescriptor, "wireModels" | "defaultModel"> | null;
+	/** Verified live probe listing (possibly empty `[]`). Present iff a live listing exists. */
+	readonly probeModels?: ReadonlyArray<string> | null;
+	/** Fresh cached listing (possibly empty `[]`). Present iff a valid cached listing exists. */
+	readonly cachedModels?: ReadonlyArray<string> | null;
+	/**
+	 * Prefer shipped vendor subscription tier hints over runtime/Pi catalogs when falling back
+	 * without a live, cached, or configured `wireModels` list (cold route planning; #66).
+	 */
+	readonly preferSubscriptionTierHints?: boolean;
+}
 
 interface ProviderModelCandidate {
 	id: string;
@@ -125,15 +155,115 @@ export function unverifiedModelListNote(
 	return input.reason ? `${list}, not verified live: ${input.reason}` : `${list}, not verified live`;
 }
 
+function catalogModelsForRuntime(
+	runtimeId: string,
+	runtime: Pick<RuntimeDescriptor, "id" | "knownModels"> | null | undefined,
+): string[] {
+	const id = runtime?.id ?? runtimeId;
+	const catalog = listCatalogModelsForRuntime(id);
+	if (catalog.length > 0) return uniqueModels(catalog.map((model) => model.id));
+	// Read `knownModels` from the descriptor in hand so unregistered test runtimes still resolve (#66).
+	if (runtime !== undefined) return uniqueModels(runtime?.knownModels ?? []);
+	return uniqueModels(listKnownModelsForRuntime(id));
+}
+
+/**
+ * Shared selectable-inventory source choice for `models`, pickers, route planning and setup (#66).
+ *
+ * Precedence:
+ * 1. Verified live `probe` listing — exclusive, including zero IDs, never unioned with pins or catalogs.
+ * 2. Fresh `cache` listing — exclusive, including zero IDs, never unioned with pins or catalogs.
+ * 3. Only when no valid listing exists: explicit configured `wireModels` (with `defaultModel`),
+ *    then applicable runtime/Pi catalog or subscription tier hints, then a standalone `defaultModel`.
+ *
+ * Unlisted pins remain addressable through explicit target lookups but never enter automatic inventory.
+ */
+export function selectConnectionModelInventory(input: SelectConnectionModelInventoryInput): SelectableModelInventory {
+	if (input.probeModels !== undefined && input.probeModels !== null) {
+		const models = uniqueModels(input.probeModels);
+		return {
+			source: "probe",
+			models,
+			entries: models.map((id) => ({ id, source: "live" })),
+		};
+	}
+
+	if (input.cachedModels !== undefined && input.cachedModels !== null) {
+		const models = uniqueModels(input.cachedModels);
+		return {
+			source: "cache",
+			models,
+			entries: models.map((id) => ({ id, source: "cache" })),
+		};
+	}
+
+	const wireModels = uniqueModels(input.connection?.wireModels ?? []);
+	const defaultModel = input.connection?.defaultModel?.trim() ?? "";
+	if (wireModels.length > 0) {
+		const wireSet = new Set(wireModels);
+		const models = uniqueModels([...wireModels, defaultModel]);
+		return {
+			source: "configured",
+			models,
+			entries: models.map((id) => ({ id, source: wireSet.has(id) ? "configured" : "default" })),
+		};
+	}
+
+	const runtimeId = input.runtime?.id ?? input.runtimeId;
+	if (input.preferSubscriptionTierHints) {
+		const vendor = subscriptionVendorForRuntime(runtimeId);
+		if (vendor !== null) {
+			const tierModels = uniqueModels(listTierModels(vendor, vendor === "codex" ? "plus" : "pro").map((m) => m.id));
+			if (tierModels.length > 0) {
+				return {
+					source: "subscription",
+					models: tierModels,
+					entries: tierModels.map((id) => ({ id, source: "catalog" })),
+				};
+			}
+		}
+	}
+
+	const catalog = catalogModelsForRuntime(runtimeId, input.runtime);
+	if (catalog.length > 0) {
+		return {
+			source: "catalog",
+			models: catalog,
+			entries: catalog.map((id) => ({ id, source: "catalog" })),
+		};
+	}
+
+	if (defaultModel.length > 0) {
+		return {
+			source: "configured",
+			models: [defaultModel],
+			entries: [{ id: defaultModel, source: "default" }],
+		};
+	}
+
+	return { source: "none", models: [], entries: [] };
+}
+
+function selectStatusModelInventory(status: ConnectionStatus): SelectableModelInventory {
+	return selectConnectionModelInventory({
+		runtimeId: status.connection.runtime,
+		runtime: status.runtime,
+		connection: status.connection,
+		probeModels: status.discoveredModelsSource === "probe" ? status.discoveredModels : null,
+		cachedModels: status.discoveredModelsSource === "cache" ? status.discoveredModels : null,
+	});
+}
+
 /** The note for the list `modelCandidatesForStatus` returns, or null when that list is the live answer. */
 export function modelListNoteForStatus(status: ConnectionStatus): string | null {
-	const candidates = modelCandidatesForStatus(status);
-	if (candidates.length === 0 || candidates.some((candidate) => candidate.source === "live")) return null;
-	const origin: UnverifiedModelListOrigin = candidates.some((candidate) => candidate.source === "cache")
-		? "cache"
-		: candidates.some((candidate) => candidate.source === "catalog")
-			? "catalog"
-			: "configured";
+	const selected = selectStatusModelInventory(status);
+	if (selected.models.length === 0 || selected.source === "probe") return null;
+	const origin: UnverifiedModelListOrigin =
+		selected.source === "cache"
+			? "cache"
+			: selected.source === "catalog" || selected.source === "subscription"
+				? "catalog"
+				: "configured";
 	return unverifiedModelListNote(origin, {
 		runtimeId: status.runtime?.id ?? status.connection.runtime,
 		listsLive: status.runtime !== null && runtimeListsModelsLive(status.runtime),
@@ -142,65 +272,30 @@ export function modelListNoteForStatus(status: ConnectionStatus): string | null 
 }
 
 /**
- * Enumerate selectable wire model ids for a connection. Before a live catalog is
- * known, PanCode keeps useful configured/default/catalog hints. Once the connection
- * returns a live catalog, it supplies the current selectable candidates. Cached
- * catalogs remain useful hints alongside configured/default ids, never live proof.
+ * Enumerate selectable wire model ids for a connection using the shared source selection (#66).
+ * Verified live (`probe`) and fresh `cache` listings are exclusive (including empty `[]`);
+ * configured/default/catalog fallbacks apply only when no valid listing exists.
  */
 export function modelCandidatesForStatus(status: ConnectionStatus): ProviderModelCandidate[] {
-	const configured = uniqueModels(status.connection.wireModels ?? []);
-	const discovered = uniqueModels(status.discoveredModels);
-	const defaultModel = status.connection.defaultModel?.trim() ?? "";
+	const selected = selectStatusModelInventory(status);
+	const isLive = selected.source === "probe";
+	const useDiscoveredMetadata = selected.source === "probe" || selected.source === "cache";
 	const out: ProviderModelCandidate[] = [];
-	const seen = new Set<string>();
-	const add = (id: string, source: ProviderModelSource): void => {
-		const trimmed = id.trim();
-		if (trimmed.length === 0 || seen.has(trimmed)) return;
-		seen.add(trimmed);
-		const state = hasLiveModelCatalog(status) ? status.discoveredModelStates?.[trimmed] : undefined;
+	for (const entry of selected.entries) {
+		const state = isLive ? status.discoveredModelStates?.[entry.id] : undefined;
 		const label =
-			status.discoveredModelLabels?.[trimmed] ??
-			(status.runtime ? getCatalogModelForRuntime(status.runtime.id, trimmed)?.name : undefined);
+			(useDiscoveredMetadata ? status.discoveredModelLabels?.[entry.id] : undefined) ??
+			(status.runtime ? getCatalogModelForRuntime(status.runtime.id, entry.id)?.name : undefined);
+		const createdAt = useDiscoveredMetadata ? status.discoveredModelCreatedAt?.[entry.id] : undefined;
 		out.push({
-			id: trimmed,
+			id: entry.id,
 			...(label ? { label } : {}),
-			...(status.discoveredModelCreatedAt?.[trimmed] ? { createdAt: status.discoveredModelCreatedAt[trimmed] } : {}),
-			source,
+			...(createdAt ? { createdAt } : {}),
+			source: entry.source,
 			...(state ? { loadState: state.state } : {}),
 			...(state?.detail ? { loadStateDetail: state.detail } : {}),
 		});
-	};
-
-	if (hasLiveModelCatalog(status) && discovered.length > 0) {
-		for (const id of discovered) add(id, "live");
-		return out;
 	}
-
-	// A cached catalog is still useful for selection, but it cannot exclude an
-	// explicitly configured model or claim that an instance is currently loaded.
-	if (status.discoveredModelsSource === "cache") {
-		for (const id of configured) add(id, "configured");
-		if (defaultModel) add(defaultModel, "default");
-		for (const id of discovered) add(id, "cache");
-		if (out.length > 0) return out;
-	}
-
-	if (configured.length > 0) {
-		for (const id of configured) add(id, "configured");
-		if (defaultModel) add(defaultModel, "default");
-		return out;
-	}
-
-	const knownModels = listKnownModelsForRuntime(status.runtime?.id ?? status.connection.runtime);
-	if (knownModels.length > 0) {
-		const knownSet = new Set(knownModels);
-		for (const id of uniqueModels([defaultModel, ...knownModels])) {
-			add(id, knownSet.has(id) ? "catalog" : "default");
-		}
-		return out;
-	}
-
-	if (defaultModel) add(defaultModel, "default");
 	return out;
 }
 
@@ -279,8 +374,9 @@ export async function probedModelOffer(
 	try {
 		const result = runtime.probe ? await runtime.probe(connection, probeCtx) : null;
 		if (result !== null && !result.ok) return { kind: "unknown" };
-		if (result?.models)
-			return result.modelsSource === "cache" ? { kind: "unknown" } : modelOfferForListing(runtime, result.models, modelId);
+		// Never treat cached or explicit `none` outcomes as live proof, and never retry an explicit outcome via `probeModels` (#66).
+		if (result?.modelsSource === "cache" || result?.modelsSource === "none") return { kind: "unknown" };
+		if (result?.models) return modelOfferForListing(runtime, result.models, modelId);
 		return runtime.probeModels
 			? modelOfferForListing(runtime, await runtime.probeModels(connection, probeCtx), modelId)
 			: { kind: "unknown" };
@@ -293,15 +389,11 @@ export async function probedModelOffer(
 export function canonicalizeWireModelId(status: ConnectionStatus, requested: string): string {
 	const trimmedRequested = requested.trim();
 	if (trimmedRequested.length === 0) return requested;
-	// Prefer live wire ids; otherwise retain configured ids and cached hints.
+	// Live and cached listings are exclusive; an explicit unlisted id still passes through unchanged (#66).
 	const candidates = uniqueModels(
-		hasLiveModelCatalog(status)
+		hasLiveModelCatalog(status) || status.discoveredModelsSource === "cache"
 			? status.discoveredModels
-			: [
-					...(status.connection.wireModels ?? []),
-					status.connection.defaultModel ?? "",
-					...(status.discoveredModelsSource === "cache" ? status.discoveredModels : []),
-				],
+			: [...(status.connection.wireModels ?? []), status.connection.defaultModel ?? ""],
 	);
 	if (candidates.includes(trimmedRequested)) return trimmedRequested;
 

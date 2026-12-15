@@ -13,7 +13,7 @@ import type {
 	RuntimeTier,
 } from "../../types/runtime-descriptor.js";
 import { connectionBaseUrl, synthLocalModel, withAsIs } from "../common/local-synth.js";
-import { probeOpenAIModels, probeUrl } from "../common/probe-helpers.js";
+import { probeOpenAIModelCatalog, probeOpenAIModels, probeUrl } from "../common/probe-helpers.js";
 
 interface AnthropicCompatSpec {
 	id: string;
@@ -68,7 +68,29 @@ export function makeAnthropicCompatRuntime(spec: AnthropicCompatSpec): RuntimeDe
 		async probe(connection: ConnectionDescriptor, ctx: ProbeContext): Promise<ProbeResult> {
 			const base = connectionBaseUrl(connection);
 			if (!base) return { ok: false, error: "connection has no url" };
-			return probeUrl(`${base}${messagesPath}`, ctx, "HEAD", headers(connection, ctx));
+			const reqHeaders = headers(connection, ctx);
+			const health = await probeUrl(`${base}${messagesPath}`, ctx, "HEAD", reqHeaders);
+			if (!health.ok) return health;
+			// Fetch the catalog inside probe() so a verified empty `data: []` stays distinct from a failed or absent listing (#66).
+			const catalog = await probeOpenAIModelCatalog(base, ctx, modelsPath, reqHeaders);
+			const result: ProbeResult = {
+				...health,
+				modelsSource: catalog.modelsSource,
+				...(catalog.modelsSource === "probe" ? { models: catalog.models } : {}),
+			};
+			if (catalog.modelsSource === "probe" && Object.keys(catalog.modelStates).length > 0) {
+				result.modelStates = catalog.modelStates;
+			}
+			if (catalog.modelsSource === "probe" && Object.keys(catalog.modelCapabilities).length > 0) {
+				result.modelCapabilities = catalog.modelCapabilities;
+				const selected = connection.defaultModel?.trim();
+				const selectedCaps = selected ? catalog.modelCapabilities[selected] : undefined;
+				if (selected && selectedCaps) {
+					result.discoveredCapabilities = selectedCaps;
+					result.capabilityModelId = selected;
+				}
+			}
+			return result;
 		},
 		async probeModels(connection: ConnectionDescriptor, ctx: ProbeContext): Promise<string[]> {
 			const base = connectionBaseUrl(connection);

@@ -20,6 +20,7 @@ import { getCatalogModelForRuntime } from "../domains/providers/catalog.js";
 import { credentialsPresent } from "../domains/providers/credentials.js";
 import { connectionFundingEvidence, FUNDING_SIGNAL_LABELS } from "../domains/providers/funding-evidence.js";
 import {
+	hasConfirmedLiveListing,
 	isOrchestratorEligibleRuntime,
 	listKnownModelsForRuntime,
 	type ProviderSupportEntry,
@@ -28,6 +29,7 @@ import {
 	recordProbedModelSnapshot,
 	resolveRuntimeAuthConnection,
 	runtimeListsModelsLive,
+	selectConnectionModelInventory,
 	unverifiedModelListNote,
 } from "../domains/providers/index.js";
 import { probeCapabilitiesForModel } from "../domains/providers/model-capabilities.js";
@@ -649,51 +651,77 @@ export async function resolveSupportedWireModels(
 	authToken?: string,
 ): Promise<WireModelInventory> {
 	let probeError: string | undefined;
+	let probeModels: ReadonlyArray<string> | null = null;
+	let sdkCachedModels: ReadonlyArray<string> | null = null;
+	let probe: ProbeResult | null = null;
 	const listsLive = runtimeListsModelsLive(runtime);
 	// A runtime that can list its models live is asked first, and its answer
-	// replaces the static catalog. The catalog, like the cache, is what the
-	// screen falls back to when that answer does not come, labeled with why.
+	// replaces the static catalog (including a verified empty `[]`; #66).
 	if (listsLive) {
 		// The full probe carries load state alongside the ids; a runtime that
 		// lists models only through probeModels still gets its ids checked.
 		// The model is refused or saved on this answer, so a runtime that keeps
 		// a cached listing is asked live.
-		const probe = await runtimeProbe(runtime, connection, authToken, { fresh: true });
-		if (probe?.ok && probe.models && probe.models.length > 0) {
+		probe = await runtimeProbe(runtime, connection, authToken, { fresh: true });
+		if (hasConfirmedLiveListing(probe) && probe?.models !== undefined) {
 			recordProbedModelSnapshot(connection, runtime, probe);
-			return {
-				models: [...probe.models],
-				source: probe.modelsSource ?? "probe",
-				modelStates: probe.modelStates,
-				...(probe.modelLabels ? { labels: probe.modelLabels } : {}),
-				...(probe.modelCapabilities ? { modelCapabilities: probe.modelCapabilities } : {}),
-			};
+			probeModels = probe.models;
+		} else if (probe?.ok && probe.modelsSource === "cache" && probe.models && probe.models.length > 0) {
+			// SDK-cached answers never write or renew a live probe snapshot (#66).
+			sdkCachedModels = probe.models;
+		} else {
+			probeError = probe?.error ?? (probe?.ok ? "the provider listed no models" : undefined);
+			// Never retry an explicit listing outcome (`probe`, `cache`, or `none`) via `probeModels` (#66).
+			const canFallbackToProbeModels =
+				probe === null || (probe.ok && probe.modelsSource === undefined && probe.models === undefined);
+			if (canFallbackToProbeModels) {
+				const discovered = await runtimeProbeModels(runtime, connection, authToken);
+				if (discovered.length > 0) {
+					recordConnectionModelSnapshot(connection, discovered);
+					probeModels = discovered;
+				}
+			}
 		}
-		probeError = probe?.error ?? (probe?.ok ? "the provider listed no models" : undefined);
-		const discovered = await runtimeProbeModels(runtime, connection, authToken);
-		if (discovered.length > 0) {
-			recordConnectionModelSnapshot(connection, discovered);
-			return { models: discovered, source: "probe" };
-		}
 	}
-	const known = listKnownModelsForRuntime(runtime.id);
-	// A runtime that cannot list live never cached a live answer, so its catalog outranks the cache.
-	if (!listsLive && known.length > 0) return { models: known, source: "catalog" };
-	const cached = readConnectionModelSnapshot(connection);
-	if (cached && cached.models.length > 0) {
-		return {
-			models: [...cached.models],
-			source: "cache",
-			...(cached.modelLabels ? { labels: cached.modelLabels } : {}),
-			...(probeError ? { probeError } : {}),
-		};
-	}
-	if (known.length > 0) return { models: known, source: "catalog", ...(probeError ? { probeError } : {}) };
-	if (existing?.wireModels && existing.wireModels.length > 0) {
-		recordConnectionModelSnapshot(connection, existing.wireModels);
-		return { models: [...existing.wireModels], source: "existing", ...(probeError ? { probeError } : {}) };
-	}
-	return { models: [], source: "none", ...(probeError ? { probeError } : {}) };
+	// Only runtimes that list models live can have a valid cached listing; carry snapshot presence (even `[]`; #66).
+	const diskCache =
+		listsLive && probeModels === null && sdkCachedModels === null ? readConnectionModelSnapshot(connection) : null;
+	const cachedModels = sdkCachedModels ?? (diskCache !== null ? diskCache.models : null);
+	// Share the providers domain's source choice; never persist configured hints as probe snapshots (#66).
+	const selected = selectConnectionModelInventory({
+		runtimeId: runtime.id,
+		runtime,
+		connection: existing ?? null,
+		probeModels,
+		cachedModels,
+	});
+	const source: WireModelInventory["source"] =
+		selected.source === "configured" ? "existing" : selected.source === "subscription" ? "catalog" : selected.source;
+	const isLive = selected.source === "probe";
+	const labels = isLive
+		? probe?.modelLabels
+		: selected.source === "cache"
+			? sdkCachedModels !== null
+				? probe?.modelLabels
+				: diskCache?.modelLabels
+			: undefined;
+	const modelCapabilities = isLive
+		? probe?.modelCapabilities
+		: selected.source === "cache"
+			? sdkCachedModels !== null
+				? probe?.modelCapabilities
+				: runtime.listsModelCapabilities
+					? diskCache?.modelCapabilities
+					: undefined
+			: undefined;
+	return {
+		models: selected.models,
+		source,
+		...(isLive && probe?.modelStates ? { modelStates: probe.modelStates } : {}),
+		...(labels ? { labels } : {}),
+		...(modelCapabilities ? { modelCapabilities } : {}),
+		...(!isLive && probeError ? { probeError } : {}),
+	};
 }
 
 /**
@@ -714,21 +742,20 @@ export function inventoryNote(runtime: RuntimeDescriptor, inventory: WireModelIn
 
 /**
  * The model to preselect from an inventory, or undefined when nothing in it is
- * worth recommending. A curated default the provider still lists wins. A live
+ * worth recommending. A curated default wins only when present in the active
+ * selectable inventory; an absent curated ID is never preselected (#66). A
  * list's head is taken only where list order means something, and a provider's
- * order, live or catalog, does not: Gemini's first entry is whatever sorts first.
+ * catalog order does not: Gemini's first entry is whatever sorts first.
  */
 export function preferredModelFor(
 	inventory: Pick<WireModelInventory, "models" | "source" | "modelCapabilities">,
 	support: Pick<ProviderSupportEntry, "defaultModel" | "modelSource">,
 ): string | undefined {
 	const models = chatPickerModels(inventory);
+	if (models.length === 0) return undefined;
 	const curated = support.defaultModel;
-	if (inventory.source === "probe") {
-		if (curated !== undefined && models.includes(curated)) return curated;
-		return support.modelSource === "catalog" ? undefined : models[0];
-	}
-	return curated ?? (support.modelSource === "catalog" ? undefined : models[0]);
+	if (curated !== undefined && models.includes(curated)) return curated;
+	return support.modelSource === "catalog" ? undefined : models[0];
 }
 
 /** Why a connection offered no model list, in the words the screen shows. */

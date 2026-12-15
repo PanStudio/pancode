@@ -17,6 +17,7 @@
  * what the served checkpoint actually reads.
  */
 
+import { isRecord } from "../../../../core/type-guards.js";
 import type { Api, Model } from "../../../../engine/types.js";
 import { probeJson } from "../../probe/http.js";
 import type { CapabilityFlags } from "../../types/capability-flags.js";
@@ -65,13 +66,25 @@ async function probe(connection: ConnectionDescriptor, ctx: ProbeContext): Promi
 		const opts = { url, timeoutMs: ctx.httpTimeoutMs, headers } as const;
 		return ctx.signal ? probeJson<T>({ ...opts, signal: ctx.signal }) : probeJson<T>(opts);
 	};
-	const configured = [...(connection.wireModels ?? []), ...(connection.defaultModel ? [connection.defaultModel] : [])];
-	const listed = await get<{ models?: Array<{ name?: unknown }> }>(`${base}/models`);
+	const listed = await get<{ models?: unknown }>(`${base}/models`);
 	if (listed.ok) {
-		const models = (listed.data?.models ?? [])
-			.map((row) => (typeof row?.name === "string" ? row.name : null))
-			.filter((id): id is string => id !== null);
-		const out: ProbeResult = { ok: true, models: models.length > 0 ? models : [...new Set(configured)] };
+		const validStatus = listed.status === undefined || (listed.status >= 200 && listed.status < 300);
+		const rawModels =
+			validStatus && isRecord(listed.data) && Array.isArray(listed.data.models) ? listed.data.models : null;
+		if (rawModels !== null) {
+			const models = rawModels
+				.map((row) => (isRecord(row) && typeof row.name === "string" && row.name.trim().length > 0 ? row.name : null))
+				.filter((id): id is string => id !== null);
+			// Return only actual `models[].name` from a valid list (including `[]`); never substitute configured pins,
+			// and never certify zero when a nonempty array was stripped of invalid entries (#66).
+			if (rawModels.length === 0 || models.length > 0) {
+				const out: ProbeResult = { ok: true, models, modelsSource: "probe" };
+				if (listed.latencyMs !== undefined) out.latencyMs = listed.latencyMs;
+				return out;
+			}
+		}
+		// Reachable `/models` without a usable list array is health-only (#66).
+		const out: ProbeResult = { ok: true, modelsSource: "none" };
 		if (listed.latencyMs !== undefined) out.latencyMs = listed.latencyMs;
 		return out;
 	}
@@ -79,7 +92,8 @@ async function probe(connection: ConnectionDescriptor, ctx: ProbeContext): Promi
 	const root = base.endsWith("/v1") ? base.slice(0, -"/v1".length) : base;
 	const health = await get<unknown>(`${root}/health`);
 	if (!health.ok) return health;
-	const out: ProbeResult = { ok: true, models: [...new Set(configured)] };
+	// A root `/health` fallback proves liveness only and must never manufacture model IDs from configuration (#66).
+	const out: ProbeResult = { ok: true, modelsSource: "none" };
 	if (health.latencyMs !== undefined) out.latencyMs = health.latencyMs;
 	return out;
 }

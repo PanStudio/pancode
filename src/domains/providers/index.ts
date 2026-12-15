@@ -36,6 +36,7 @@ export {
 export { connectionCatalogRow, pinConnectionCatalogRow } from "./connection-catalog-rows.js";
 export { recordConnectionCheck } from "./connection-check-record.js";
 export {
+	hasConfirmedLiveListing,
 	readConnectionModelSnapshot,
 	recordConnectionModelSnapshot,
 	recordProbedModelSnapshot,
@@ -89,6 +90,11 @@ export {
 	type ProviderModelSource,
 	probedModelOffer,
 	runtimeListsModelsLive,
+	type SelectableModelEntry,
+	type SelectableModelInventory,
+	type SelectableModelInventorySource,
+	type SelectConnectionModelInventoryInput,
+	selectConnectionModelInventory,
 	unverifiedModelListNote,
 } from "./model-discovery.js";
 export { modelLineage } from "./model-lineage.js";
