@@ -84,9 +84,14 @@ pi-tui runtime package remains installed for its Darwin and Windows native
 helpers; PanCode does not modify consumer dependencies during installation.
 
 PanCode retains its own credential storage, OAuth provider registry and locked
-refresh lifecycle. Anthropic, OpenAI Codex and GitHub Copilot OAuth flows
-delegate to Pi; the ALCF OAuth integration remains PanCode-owned. Pi's
+refresh lifecycle. Anthropic and OpenAI Codex OAuth login and token-refresh
+flows delegate to the @earendil-works/pi-ai library; the library's
 CredentialStore and Models.getAuth are not used for stored OAuth.
+
+Subscription-backed connections are used solely at the operator's discretion
+and subject to each provider's terms of service. PanCode and PanStudio are not
+responsible for account restrictions, suspensions, or bans imposed by any
+vendor.
 
 Copied Pi utility code
 ----------------------
