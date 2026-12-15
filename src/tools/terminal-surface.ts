@@ -256,8 +256,7 @@ function parseRemoteDestination(
 	if (typeof raw !== "string") {
 		return { ok: false, message: "destination must be 'local' or a fleet host id" };
 	}
-	if (raw === "local") return { ok: true, destination: "local" };
-	if (raw.toLowerCase() !== "local" && DESTINATION_HOST_RE.test(raw)) {
+	if (raw === "local" || (raw.toLowerCase() !== "local" && DESTINATION_HOST_RE.test(raw))) {
 		return { ok: true, destination: raw };
 	}
 	return {

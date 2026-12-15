@@ -97,10 +97,7 @@ async function readTicketFromStdin(): Promise<string | null> {
 		if (total > 512) return null;
 		chunks.push(buf);
 	}
-	const raw = Buffer.concat(chunks)
-		.toString("utf8")
-		.replace(/\r?\n$/u, "")
-		.trim();
+	const raw = Buffer.concat(chunks).toString("utf8").trim();
 	return raw.length > 0 && raw.length <= 256 ? raw : null;
 }
 
