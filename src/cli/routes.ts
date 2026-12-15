@@ -24,7 +24,7 @@ import {
 	formatRouteEntryText,
 	formatRowOrigin,
 	formatRowTarget,
-	inferPlanMain,
+	planWithInferredMain,
 	type RouteRow,
 	routeConnectionLookup,
 } from "../core/route-rows.js";
@@ -53,8 +53,6 @@ import { ensurePancodeState } from "../domains/install/index.js";
 import { readServedPlugins } from "../domains/plugins/index.js";
 import { PluginsDomainModule } from "../domains/plugins/module.js";
 import {
-	isOrchestratorEligibleRuntime,
-	offeredAsChatModel,
 	type ProvidersContract,
 	planRoutes,
 	type RouteInventoryAgent,
@@ -476,30 +474,16 @@ async function runPlan(args: ReadonlyArray<string>, cwd: string): Promise<number
 	const apply = flags.apply === true;
 	return withRouteEnv(cwd, path, json, (env) => {
 		const registry = getRuntimeRegistry();
-		const statusById = new Map(env.statuses.map((s) => [s.connection.id, s]));
-		const plan = planRoutes({
-			settings: env.settings,
-			main: inferPlanMain(
-				env.settings,
-				env.statuses,
-				(id) => {
-					const rt = registry.get(id);
-					return rt === null || (isOrchestratorEligibleRuntime(rt) && rt.defaultCapabilities.chat !== false);
-				},
-				(connectionId, modelId) => {
-					const status = statusById.get(connectionId);
-					const caps =
-						status?.discoveredModelsSource === "probe" || status?.discoveredModelsSource === "cache"
-							? status.probeModelCapabilities?.[modelId]
-							: undefined;
-					return offeredAsChatModel(modelId, caps);
-				},
-			),
-			statuses: env.statuses,
-			runtimeFor: (id) => registry.get(id),
-			agents: env.agents,
-			...(env.knowledgeBase !== undefined ? { knowledgeBase: env.knowledgeBase } : {}),
-		});
+		const plan = planWithInferredMain(env.settings, (main) =>
+			planRoutes({
+				settings: env.settings,
+				main,
+				statuses: env.statuses,
+				runtimeFor: (id) => registry.get(id),
+				agents: env.agents,
+				...(env.knowledgeBase !== undefined ? { knowledgeBase: env.knowledgeBase } : {}),
+			}),
+		);
 		const applied: string[] = [];
 		if (apply) {
 			// A routed or explicitly disabled main is the operator's own: rewriting it from an inferred target would drop

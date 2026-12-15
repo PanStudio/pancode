@@ -32,7 +32,7 @@ import {
 	unverifiedModelListNote,
 } from "../domains/providers/index.js";
 import { probeCapabilitiesForModel } from "../domains/providers/model-capabilities.js";
-import { loadedContextWindowForModel, offeredAsChatModel } from "../domains/providers/model-discovery.js";
+import { loadedContextWindowForModel, offeredAsChatModel, uniqueModels } from "../domains/providers/model-discovery.js";
 import { getRuntimeRegistry } from "../domains/providers/registry.js";
 import { runtimeNotRegistered } from "../domains/providers/runtime-not-registered.js";
 import type { CapabilityFlags } from "../domains/providers/types/capability-flags.js";
@@ -648,7 +648,7 @@ function liveInventoryFor(
 const MAX_LISTING_MODELS = 4_096;
 const MAX_LISTING_MODEL_ID_CHARS = 1_024;
 
-/** Mirror `connection-model-cache.ts` normalization so accepted IDs match what the snapshot persists (#66). */
+/** Mirror `connection-model-cache.ts` normalization for legacy `probeModels` results (#66). */
 function normalizeListingModels(models: ReadonlyArray<string>): string[] {
 	const seen = new Set<string>();
 	const out: string[] = [];
@@ -682,12 +682,10 @@ export async function resolveSupportedWireModels(
 		// a cached listing is asked live.
 		probe = await runtimeProbe(runtime, connection, authToken, { fresh: true });
 		const sdkCached =
-			probe?.ok && probe.modelsSource === "cache" && probe.models !== undefined
-				? normalizeListingModels(probe.models)
-				: null;
+			probe?.ok && probe.modelsSource === "cache" && probe.models !== undefined ? uniqueModels(probe.models) : null;
 		if (hasConfirmedLiveListing(probe) && probe?.models !== undefined) {
 			recordProbedModelSnapshot(connection, runtime, probe);
-			probeModels = normalizeListingModels(probe.models);
+			probeModels = probe.models;
 		} else if (sdkCached !== null && sdkCached.length > 0) {
 			// SDK-cached answers never write or renew a live probe snapshot (#66).
 			sdkCachedModels = sdkCached;
@@ -719,11 +717,10 @@ export async function resolveSupportedWireModels(
 		probeModels,
 		cachedModels,
 	});
-	// Existing configured defaults/wireModels are fallback hints, not provider-verified evidence: never expose
-	// them as a nonempty inventory that refuses an explicit `connections use <id> --model <other>` change (#66).
+	// Keep configured defaults/wireModels as an unconfirmed `"existing"` inventory so setup pickers offer them,
+	// while callers refuse explicit model overrides only against `confirmed: true` listings (#66).
 	const source: WireModelInventory["source"] =
-		selected.source === "configured" ? "none" : selected.source === "subscription" ? "catalog" : selected.source;
-	const models = selected.source === "configured" ? [] : selected.models;
+		selected.source === "configured" ? "existing" : selected.source === "subscription" ? "catalog" : selected.source;
 	const isLive = selected.source === "probe";
 	const labels = isLive
 		? probe?.modelLabels
@@ -742,7 +739,7 @@ export async function resolveSupportedWireModels(
 					: undefined
 			: undefined;
 	return {
-		models,
+		models: selected.models,
 		source,
 		confirmed: selected.confirmed,
 		...(isLive && probe?.modelStates ? { modelStates: probe.modelStates } : {}),

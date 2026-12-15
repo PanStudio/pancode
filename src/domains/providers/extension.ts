@@ -144,23 +144,26 @@ function contextWindowProvenanceOf(
 }
 
 function usableCatalogProbe(probe: ProbeResult | null): ProbeResult | null {
-	if (!probe?.ok || probe.models === undefined) return null;
-	if (probe.modelsSource === "none") return null;
-	if (probe.modelsSource === "cache") return probe.models.length > 0 ? probe : null;
 	return hasConfirmedLiveListing(probe) ? probe : null;
+}
+
+function usableCachedCatalogProbe(probe: ProbeResult | null): ProbeResult | null {
+	if (!probe?.ok || probe.modelsSource !== "cache" || probe.models === undefined) return null;
+	return uniqueModels(probe.models).length > 0 ? probe : null;
 }
 
 function discoveredModelsSource(
 	catalogProbe: ProbeResult | null,
 	previousHasListing: boolean,
 	cachedSnapshot: ConnectionModelSnapshot | null,
+	cachedProbe: ProbeResult | null,
 	desc: RuntimeDescriptor,
 ): "probe" | "cache" | "runtime" | "none" {
-	if (catalogProbe !== null) return catalogProbe.modelsSource === "cache" ? "cache" : "probe";
+	if (catalogProbe !== null) return "probe";
 	// Preserve a prior verified listing (including empty `[]`) as cached across failure or health-only probes (#66).
 	if (previousHasListing) return "cache";
 	// Carry snapshot presence rather than `models.length` so a fresh valid empty snapshot reads back as `cache` (#66).
-	if (cachedSnapshot !== null) return "cache";
+	if (cachedSnapshot !== null || cachedProbe !== null) return "cache";
 	if (desc.knownModels && desc.knownModels.length > 0) return "runtime";
 	return "none";
 }
@@ -197,11 +200,12 @@ interface ProbeMerge {
  * for an unchanged connection while it remains within the cache TTL. Failed and
  * health-only probes clear resident state; a transient outage keeps models as
  * `cache` (including a verified empty `[]`), while health and availability
- * reflect the probe. A newer valid disk snapshot supersedes an older retained
- * status, while an unwritten live listing stands over an older or missing
- * snapshot until it ages out. A confirmed live listing (`modelsSource: "probe"`,
- * even empty `[]`, or nonempty legacy output) replaces earlier list-specific
- * metadata completely instead of rejoining stale rows (#66).
+ * reflect the probe. A newer valid disk snapshot (or an SDK cache probe carrying
+ * it) supersedes an older retained status, while an unwritten live listing stands
+ * over an older, missing, or undated SDK cache until it ages out. A confirmed live
+ * listing (`modelsSource: "probe"`, even empty `[]`, or nonempty legacy output)
+ * replaces earlier list-specific metadata completely instead of rejoining stale
+ * rows (#66).
  */
 function mergeProbeResult(
 	desc: RuntimeDescriptor,
@@ -211,13 +215,10 @@ function mergeProbeResult(
 	cachedSnapshot: ConnectionModelSnapshot | null = null,
 	nowMs = Date.now(),
 ): ProbeMerge {
-	const probeSucceeded = probe?.ok ?? false;
 	const preserveCatalog = previous !== undefined && sameProbeIdentity(previous.connection, connection);
-	// Successful metadata replaces the factual snapshot, including absent fields.
-	// Only a prior verified listing survives a failed or health-only probe (#66).
-	const preservePrevious = !probeSucceeded && preserveCatalog;
 	// Explicit `modelsSource: "probe"` certifies even `[]`; legacy bare `[]` without it remains unknown (#66).
 	const catalogProbe = usableCatalogProbe(probe);
+	const cachedProbe = catalogProbe === null ? usableCachedCatalogProbe(probe) : null;
 	const previousHadListing =
 		preserveCatalog && (previous.discoveredModelsSource === "probe" || previous.discoveredModelsSource === "cache");
 	const previousObservedMs = previousHadListing
@@ -225,61 +226,101 @@ function mergeProbeResult(
 		: null;
 	const snapshotObservedMs =
 		cachedSnapshot !== null ? freshConnectionModelObservedMs(cachedSnapshot.observedAt, nowMs) : null;
-	// Expire retained in-memory listings at the cache TTL, prefer a strictly newer valid disk snapshot,
-	// and keep an unwritten live listing over an older or missing snapshot until it ages out (#66).
+	// An SDK cache probe only borrows the disk snapshot's observation time when it carries that same listing;
+	// an unmatched SDK disk cache has no observation time and is treated as older than any dated listing (#66).
+	const matchedCachedSnapshot =
+		cachedProbe !== null &&
+		cachedSnapshot !== null &&
+		snapshotObservedMs !== null &&
+		sameStringArray(uniqueModels(cachedProbe.models ?? []), uniqueModels(cachedSnapshot.models))
+			? { observedAt: cachedSnapshot.observedAt, observedMs: snapshotObservedMs }
+			: null;
+	const cachedProbeObservedAt = matchedCachedSnapshot?.observedAt;
+	const cachedProbeObservedMs = matchedCachedSnapshot?.observedMs ?? null;
+	// Expire retained in-memory listings at the cache TTL, prefer a strictly newer valid disk snapshot
+	// (or an SDK cache probe carrying it), and keep an unwritten live listing over an older, missing,
+	// or undated SDK cache until it ages out (#66).
+	const preferCachedProbe =
+		catalogProbe === null &&
+		cachedProbe !== null &&
+		(cachedProbeObservedMs !== null
+			? previousObservedMs === null || cachedProbeObservedMs > previousObservedMs
+			: previousObservedMs === null && snapshotObservedMs === null);
 	const preferSnapshot =
 		catalogProbe === null &&
+		!preferCachedProbe &&
 		cachedSnapshot !== null &&
 		snapshotObservedMs !== null &&
 		(previousObservedMs === null || snapshotObservedMs > previousObservedMs);
-	const retainedPrevious =
-		catalogProbe === null && !preferSnapshot && previousObservedMs !== null && previous !== undefined ? previous : null;
+	const retainedCachedProbe = preferCachedProbe ? cachedProbe : null;
 	const retainedSnapshot = preferSnapshot ? cachedSnapshot : null;
+	const retainedPrevious =
+		catalogProbe === null &&
+		retainedCachedProbe === null &&
+		retainedSnapshot === null &&
+		previousObservedMs !== null &&
+		previous !== undefined
+			? previous
+			: null;
+	const chosenProbe = catalogProbe ?? retainedCachedProbe;
+	// A rejected SDK cache probe must not overwrite live metadata or clear retained state.
+	const activeProbe = probe?.modelsSource === "cache" ? retainedCachedProbe : probe;
+	const probeSucceeded = activeProbe?.ok ?? false;
+	// Successful metadata replaces the factual snapshot, including absent fields.
+	// Only a prior verified listing survives a failed or health-only probe (#66).
+	const preservePrevious = !probeSucceeded && preserveCatalog;
 	const keepPreviousListMetadata =
-		preservePrevious && retainedSnapshot === null && (!previousHadListing || retainedPrevious !== null);
+		preservePrevious &&
+		retainedSnapshot === null &&
+		retainedCachedProbe === null &&
+		(!previousHadListing || retainedPrevious !== null);
 	const cachedModelCapabilities = desc.listsModelCapabilities ? retainedSnapshot?.modelCapabilities : undefined;
 	const cachedModelContextWindows = desc.listsModelCapabilities ? retainedSnapshot?.modelContextWindows : undefined;
 	let probeCapabilities =
-		probe?.discoveredCapabilities ?? (preservePrevious ? previous.probeCapabilities : null) ?? null;
+		activeProbe?.discoveredCapabilities ?? (preservePrevious ? previous.probeCapabilities : null) ?? null;
 	// A confirmed listing replaces list-specific metadata completely instead of rejoining stale rows (#66).
 	let probeModelCapabilities: Readonly<Record<string, Partial<CapabilityFlags>>> | null =
-		catalogProbe !== null
-			? (catalogProbe.modelCapabilities ?? null)
-			: (probe?.modelCapabilities ??
+		chosenProbe !== null
+			? (chosenProbe.modelCapabilities ?? null)
+			: (activeProbe?.modelCapabilities ??
 				(keepPreviousListMetadata ? (previous?.probeModelCapabilities ?? null) : null) ??
 				(cachedModelCapabilities ? { ...cachedModelCapabilities } : null) ??
 				null);
 	const discoveredModelEndpoints =
-		catalogProbe !== null
-			? (catalogProbe.modelEndpoints ?? null)
-			: (probe?.modelEndpoints ??
+		chosenProbe !== null
+			? (chosenProbe.modelEndpoints ?? null)
+			: (activeProbe?.modelEndpoints ??
 				retainedPrevious?.discoveredModelEndpoints ??
 				(retainedSnapshot?.modelEndpoints ? { ...retainedSnapshot.modelEndpoints } : null) ??
 				null);
 	const probeModelContextWindows =
-		catalogProbe !== null
-			? (catalogProbe.modelContextWindows ?? null)
-			: (probe?.modelContextWindows ??
+		chosenProbe !== null
+			? (chosenProbe.modelContextWindows ?? null)
+			: (activeProbe?.modelContextWindows ??
 				retainedPrevious?.probeModelContextWindows ??
 				(cachedModelContextWindows ? { ...cachedModelContextWindows } : null) ??
 				null);
 	const probeModelId =
-		probe?.discoveredCapabilities !== undefined
-			? (probe.capabilityModelId ?? null)
+		activeProbe?.discoveredCapabilities !== undefined
+			? (activeProbe.capabilityModelId ?? null)
 			: ((preservePrevious ? previous.probeModelId : null) ?? null);
 	let probeNotes =
-		probe?.notes && probe.notes.length > 0 ? probe.notes : preservePrevious ? previous.probeNotes : undefined;
-	const probeSurfaces = probe?.surfaces ?? (preservePrevious ? previous.probeSurfaces : undefined);
+		activeProbe?.notes && activeProbe.notes.length > 0
+			? activeProbe.notes
+			: preservePrevious
+				? previous.probeNotes
+				: undefined;
+	const probeSurfaces = activeProbe?.surfaces ?? (preservePrevious ? previous.probeSurfaces : undefined);
 	const discoveredModels = uniqueModels(
-		catalogProbe?.models ?? retainedPrevious?.discoveredModels ?? retainedSnapshot?.models ?? desc.knownModels ?? [],
+		chosenProbe?.models ?? retainedPrevious?.discoveredModels ?? retainedSnapshot?.models ?? desc.knownModels ?? [],
 	);
 	const discoveredModelStates =
-		probe === null
+		activeProbe === null
 			? keepPreviousListMetadata
 				? (previous?.discoveredModelStates ?? null)
 				: null
-			: probe.ok
-				? (probe.modelStates ?? null)
+			: activeProbe.ok
+				? (activeProbe.modelStates ?? null)
 				: null;
 	// A hosted account window does not move with a network blip, and dropping it
 	// disables threshold compaction for the turn (p6/U1: `36.2K/unknown` on a
@@ -288,13 +329,13 @@ function mergeProbeResult(
 	// windowless read; a local server can restart at another window, so it
 	// still goes unknown.
 	const keepsReportedWindow = preserveCatalog && desc.tier === "cloud" && typeof desc.probeServingWindows === "function";
-	if (keepsReportedWindow && probe?.ok === true && previous !== undefined) {
+	if (keepsReportedWindow && activeProbe?.ok === true && previous !== undefined) {
 		const reported = (caps: Partial<CapabilityFlags> | undefined): number | undefined =>
 			typeof caps?.contextWindow === "number" && caps.contextWindow > 0 ? caps.contextWindow : undefined;
 		if (previous.probeModelCapabilities) {
 			const carried: Record<string, Partial<CapabilityFlags>> = { ...(probeModelCapabilities ?? {}) };
 			for (const [modelId, caps] of Object.entries(previous.probeModelCapabilities)) {
-				if (catalogProbe !== null && !discoveredModels.includes(modelId)) continue;
+				if (chosenProbe !== null && !discoveredModels.includes(modelId)) continue;
 				const window = reported(caps);
 				if (window !== undefined && reported(carried[modelId]) === undefined) {
 					carried[modelId] = { ...(carried[modelId] ?? {}), contextWindow: window };
@@ -307,7 +348,7 @@ function mergeProbeResult(
 			probeCapabilities = { ...(probeCapabilities ?? {}), contextWindow: previousWindow };
 		}
 	}
-	if (probe?.ok === false && !keepsReportedWindow) {
+	if (activeProbe?.ok === false && !keepsReportedWindow) {
 		// A failed refresh cannot renew live serving windows or slots. Slot priors have their own expiry.
 		if (probeCapabilities) {
 			const { contextWindow: _staleWindow, parallelSlots: _staleSlots, ...rest } = probeCapabilities;
@@ -329,21 +370,25 @@ function mergeProbeResult(
 		];
 	}
 	const discoveredModelLabels =
-		catalogProbe !== null
-			? (catalogProbe.modelLabels ?? {})
+		chosenProbe !== null
+			? (chosenProbe.modelLabels ?? {})
 			: (retainedPrevious?.discoveredModelLabels ?? retainedSnapshot?.modelLabels ?? {});
 	const discoveredModelsObservedAt =
 		catalogProbe !== null
-			? catalogProbe.modelsSource === "cache"
-				? cachedSnapshot !== null && snapshotObservedMs !== null
-					? cachedSnapshot.observedAt
-					: new Date(nowMs).toISOString()
-				: new Date(nowMs).toISOString()
-			: (retainedPrevious?.discoveredModelsObservedAt ?? retainedSnapshot?.observedAt);
+			? new Date(nowMs).toISOString()
+			: retainedCachedProbe !== null
+				? cachedProbeObservedAt
+				: (retainedPrevious?.discoveredModelsObservedAt ?? retainedSnapshot?.observedAt);
 	const merge: ProbeMerge = {
 		discoveredModels,
 		discoveredModelLabels,
-		discoveredModelsSource: discoveredModelsSource(catalogProbe, retainedPrevious !== null, retainedSnapshot, desc),
+		discoveredModelsSource: discoveredModelsSource(
+			catalogProbe,
+			retainedPrevious !== null,
+			retainedSnapshot,
+			retainedCachedProbe,
+			desc,
+		),
 		...(discoveredModelsObservedAt !== undefined ? { discoveredModelsObservedAt } : {}),
 		discoveredModelStates,
 		discoveredModelEndpoints,
@@ -353,8 +398,8 @@ function mergeProbeResult(
 		probeModelId,
 	};
 	const discoveredModelCreatedAt =
-		catalogProbe !== null
-			? catalogProbe.modelCreatedAt
+		chosenProbe !== null
+			? chosenProbe.modelCreatedAt
 			: (retainedPrevious?.discoveredModelCreatedAt ?? retainedSnapshot?.modelCreatedAt);
 	if (discoveredModelCreatedAt !== undefined) merge.discoveredModelCreatedAt = discoveredModelCreatedAt;
 	if (probeNotes && probeNotes.length > 0) merge.probeNotes = probeNotes;
@@ -546,10 +591,7 @@ function buildConnectionStatus(
 	}
 	const availability = availabilityFor(desc, connection, (t, r) => authStatusFor(authStore, t, r));
 	const catalogProbe = usableCatalogProbe(probe);
-	const cachedSnapshot =
-		catalogProbe !== null && catalogProbe.modelsSource !== "cache"
-			? null
-			: readConnectionModelSnapshot(connection, { nowMs });
+	const cachedSnapshot = catalogProbe !== null ? null : readConnectionModelSnapshot(connection, { nowMs });
 	const merge = mergeProbeResult(desc, connection, probe, previous, cachedSnapshot, nowMs);
 	const { capabilities, contextWindowProvenance } = capabilitiesFor(desc, connection, merge, kb);
 	const healthProbe = probe?.modelsSource === "cache" ? null : probe;

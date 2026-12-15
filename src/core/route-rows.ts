@@ -20,6 +20,7 @@ import {
 	RESERVED_ROUTE_NAMES,
 	ROLE_WANTS,
 	type RoleSpec,
+	type RoleVerb,
 	type RoleWant,
 	type RouteEntry,
 	type RouteOrder,
@@ -212,51 +213,61 @@ export function formatRowOrigin(row: Pick<RouteRow, "originText" | "hosts">): st
 	return row.hosts.length > 0 ? `${row.originText} [${row.hosts.join(",")}]` : row.originText;
 }
 
-/** Infer a `main` target for `planRoutes()` when `routes.main` is unset, picking the first eligible connection. */
-export function inferPlanMain(
-	settings: RouteSettingsView & {
-		readonly connections: ReadonlyArray<{
-			readonly id: string;
-			readonly runtime: string;
-			readonly defaultModel?: string | null;
-			readonly wireModels?: ReadonlyArray<string>;
-		}>;
-	},
-	statuses: ReadonlyArray<{
-		readonly connection: { readonly id: string };
-		readonly available?: boolean;
-		readonly health?: { readonly status: string };
-		readonly discoveredModels: ReadonlyArray<string>;
-		readonly discoveredModelsSource?: "probe" | "cache" | "runtime" | "none" | undefined;
-	}>,
-	isEligibleRuntime: (runtimeId: string) => boolean,
-	isEligibleModel?: (connectionId: string, modelId: string) => boolean,
-): RouteTarget | null {
+export interface PlanMainInventoryModel {
+	readonly id: string;
+	readonly verbs: ReadonlyArray<RoleVerb>;
+	readonly tools: boolean;
+}
+
+export interface PlanMainInventoryConnection {
+	readonly id: string;
+	readonly available: boolean;
+	readonly chatEligible: boolean;
+	readonly verbs: ReadonlyArray<RoleVerb>;
+	readonly models: ReadonlyArray<PlanMainInventoryModel>;
+}
+
+export interface PlanMainInventory {
+	readonly connections: ReadonlyArray<PlanMainInventoryConnection>;
+}
+
+/**
+ * Infer a `main` target for `planRoutes()` when `routes.main` is unset, picking the first available
+ * chat-eligible connection with a selectable model that satisfies `MAIN_ROLE` (`chat` + `tools`).
+ */
+function inferPlanMain(settings: RouteSettingsView, inventory: PlanMainInventory): RouteTarget | null {
 	const existing = mainRoute(settings);
 	if (existing !== null) return existing;
-	const statusById = new Map(statuses.map((s) => [s.connection.id, s]));
-	for (const conn of settings.connections) {
-		if (!isEligibleRuntime(conn.runtime)) continue;
-		const status = statusById.get(conn.id);
-		if (status !== undefined && (status.available === false || status.health?.status === "down")) continue;
-		// Live (`probe`) and cached (`cache`) listings are exclusive, including verified empty `[]` (#66).
-		const listedModels =
-			status !== undefined &&
-			(status.discoveredModelsSource === "probe" ||
-				status.discoveredModelsSource === "cache" ||
-				(status.discoveredModelsSource === undefined && status.discoveredModels.length > 0))
-				? status.discoveredModels
-				: null;
-		const defaultModel = conn.defaultModel?.trim() || null;
-		const selectable =
-			listedModels !== null
-				? uniqueTrimmedModels(listedModels)
-				: uniqueTrimmedModels([...(conn.wireModels ?? []), defaultModel, ...(status?.discoveredModels ?? [])]);
-		const eligible = isEligibleModel ? selectable.filter((id) => isEligibleModel(conn.id, id)) : selectable;
-		const model = defaultModel !== null && eligible.includes(defaultModel) ? defaultModel : (eligible[0] ?? null);
-		if (model !== null) return { connection: conn.id, model, thinkingLevel: null };
+	const defaultModelById = new Map(
+		settings.connections.map((conn) => [conn.id, conn.defaultModel?.trim() || null] as const),
+	);
+	for (const conn of inventory.connections) {
+		if (!conn.available || !conn.chatEligible || !conn.verbs.includes("chat")) continue;
+		const eligible = conn.models.filter((model) => model.verbs.includes("chat") && (!MAIN_ROLE.tools || model.tools));
+		if (eligible.length === 0) continue;
+		const defaultModel = defaultModelById.get(conn.id) ?? null;
+		const chosen =
+			defaultModel !== null && eligible.some((model) => model.id === defaultModel)
+				? defaultModel
+				: (eligible[0]?.id ?? null);
+		if (chosen !== null) return { connection: conn.id, model: chosen, thinkingLevel: null };
 	}
 	return null;
+}
+
+/**
+ * Plan routes with an explicitly configured `main` kept as-is, or an inferred `main` drawn from the
+ * planner's own eligible inventory when `routes.main` is unset.
+ */
+export function planWithInferredMain<TPlan extends { readonly inventory: PlanMainInventory }>(
+	settings: RouteSettingsView,
+	buildPlan: (main: RouteTarget | null) => TPlan,
+): TPlan {
+	const explicit = mainRoute(settings);
+	const initial = buildPlan(explicit);
+	if (explicit !== null) return initial;
+	const inferred = inferPlanMain(settings, initial.inventory);
+	return inferred !== null ? buildPlan(inferred) : initial;
 }
 
 const MODEL_CANONICAL_SEPARATORS = ["-", ":", ".", "/"] as const;

@@ -270,7 +270,8 @@ async function runUse(args: ReadonlyArray<string>): Promise<number> {
 	}
 	if (parsed.model !== undefined) {
 		const inventory = await resolveSupportedWireModels(runtime, connection, connection);
-		if (inventory.models.length > 0 && !inventory.models.includes(parsed.model)) {
+		const listed = inventory.models.includes(parsed.model);
+		if (inventory.confirmed === true && inventory.models.length > 0 && !listed) {
 			printError(
 				`connection '${connection.id}' does not list model '${parsed.model}' (${inventory.source} inventory). Use an exact listed model id: ${inventory.models.slice(0, 10).join(", ")}`,
 			);
@@ -280,6 +281,10 @@ async function runUse(args: ReadonlyArray<string>): Promise<number> {
 		if (inventory.models.length === 0) {
 			process.stderr.write(
 				`warning: could not verify model '${parsed.model}': connection '${connection.id}' returned no model list; saving the id as written\n`,
+			);
+		} else if (!listed) {
+			process.stderr.write(
+				`warning: could not verify model '${parsed.model}': model list for connection '${connection.id}' is the ${note ?? inventory.source}; saving the id as written\n`,
 			);
 		} else if (note !== null && (inventory.source !== "catalog" || runtimeListsModelsLive(runtime))) {
 			process.stderr.write(`warning: model list for connection '${connection.id}' is the ${note}\n`);

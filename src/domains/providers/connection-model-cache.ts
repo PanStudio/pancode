@@ -428,11 +428,10 @@ export function recordProbedModelSnapshot(
 	connection: Pick<ConnectionDescriptor, "id" | "runtime" | "url"> & Partial<Pick<ConnectionDescriptor, "contextTier">>,
 	runtime: Pick<RuntimeDescriptor, "listsModelCapabilities">,
 	probe: ProbeResult,
-	options: Pick<ConnectionModelCacheOptions, "cacheDir" | "nowMs"> = {},
+	options: Pick<ConnectionModelCacheOptions, "nowMs"> = {},
 ): boolean {
 	if (!hasConfirmedLiveListing(probe) || probe.models === undefined) return false;
 	return recordConnectionModelSnapshot(connection, probe.models, {
-		...(options.cacheDir !== undefined ? { cacheDir: options.cacheDir } : {}),
 		...(options.nowMs !== undefined ? { nowMs: options.nowMs } : {}),
 		...(probe.modelLabels ? { modelLabels: probe.modelLabels } : {}),
 		...(probe.modelCreatedAt ? { modelCreatedAt: probe.modelCreatedAt } : {}),
