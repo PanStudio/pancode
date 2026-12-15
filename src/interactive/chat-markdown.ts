@@ -25,7 +25,7 @@ import {
 	redactStreamingUrlCredentials,
 	redactUrlCredentials,
 } from "../lib/secrets/redaction.js";
-import { SECONDARY } from "./chat-ink.js";
+import { dimText } from "./chat-ink.js";
 import type {
 	OpenFence,
 	RowChunkAccumulator,
@@ -38,7 +38,7 @@ import { type CodeInkCarry, codeInk, codeInkLexer } from "./renderers/code-ink.j
 import { holdInlineMath, mathFenceAfter } from "./renderers/inline-math.js";
 import { settledMarkdownHead } from "./renderers/markdown-blocks.js";
 import { createMermaidMarkdownTransform } from "./renderers/mermaid.js";
-import { GLYPH, markdownTheme, pancodeTheme, SGR_RESET, wrapPaths } from "./theme/index.js";
+import { GLYPH, markdownTheme, pancodeTheme, wrapPaths } from "./theme/index.js";
 import { skinEpoch } from "./theme/tokens.js";
 
 // Every fenced code block, top level or nested in a list or quote, reaches the
@@ -112,13 +112,13 @@ function renderDiffusionFrameLines(seg: TextSegment, settled: number, width: num
 	const headLines = head.split("\n");
 	const tailLines = tail.split("\n");
 	// The line the boundary falls on carries both tones.
-	const joinLine = `${headLines[headLines.length - 1] ?? ""}${tail.length > 0 ? `${SECONDARY()}${tailLines[0] ?? ""}${SGR_RESET}` : ""}`;
+	const joinLine = `${headLines[headLines.length - 1] ?? ""}${tail.length > 0 ? dimText(tailLines[0] ?? "") : ""}`;
 	for (let i = 0; i < headLines.length - 1; i += 1) {
 		for (const line of wrapTextWithAnsi(headLines[i] ?? "", width)) lines.push(line);
 	}
 	for (const line of wrapTextWithAnsi(joinLine, width)) lines.push(line);
 	for (let i = 1; i < tailLines.length; i += 1) {
-		for (const line of wrapTextWithAnsi(`${SECONDARY()}${tailLines[i] ?? ""}${SGR_RESET}`, width)) lines.push(line);
+		for (const line of wrapTextWithAnsi(dimText(tailLines[i] ?? ""), width)) lines.push(line);
 	}
 	return lines.map((line) => pancodeTheme().base("assistantProse", line));
 }
