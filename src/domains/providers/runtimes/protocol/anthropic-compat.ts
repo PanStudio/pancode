@@ -48,7 +48,7 @@ function synthesizeAnthropicCompatModel(input: AnthropicCompatSynthesisInput): M
 	});
 }
 
-export function makeAnthropicCompatRuntime(spec: AnthropicCompatSpec): RuntimeDescriptor {
+function makeAnthropicCompatRuntime(spec: AnthropicCompatSpec): RuntimeDescriptor {
 	const messagesPath = spec.messagesPath ?? "/v1/messages";
 	const modelsPath = spec.modelsPath ?? "/v1/models";
 	const headers = (connection: ConnectionDescriptor, ctx: ProbeContext): Record<string, string> => ({
@@ -109,7 +109,7 @@ export function makeAnthropicCompatRuntime(spec: AnthropicCompatSpec): RuntimeDe
 	};
 }
 
-export function defaultAnthropicCompatCapabilities(): CapabilityFlags {
+function defaultAnthropicCompatCapabilities(): CapabilityFlags {
 	return {
 		chat: true,
 		tools: true,

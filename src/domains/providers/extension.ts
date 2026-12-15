@@ -222,7 +222,7 @@ function mergeProbeResult(
 	let probeCapabilities =
 		probe?.discoveredCapabilities ?? (preservePrevious ? previous.probeCapabilities : null) ?? null;
 	// A confirmed listing replaces list-specific metadata completely instead of rejoining stale rows (#66).
-	let probeModelCapabilities =
+	let probeModelCapabilities: Readonly<Record<string, Partial<CapabilityFlags>>> | null =
 		catalogProbe !== null
 			? (catalogProbe.modelCapabilities ?? null)
 			: (probe?.modelCapabilities ??
