@@ -158,6 +158,8 @@ export interface ApplicationControllerDeps {
 	isStreaming: () => boolean;
 	cancelActiveRun: () => void;
 	getEditorText: () => string;
+	/** Empty the composer; false when there was no draft. */
+	clearDraft: () => boolean;
 	requestRender: () => void;
 	/**
 	 * Ctrl+C armed the double-tap and is waiting for the second press, or the
@@ -401,6 +403,12 @@ export function createApplicationController(deps: ApplicationControllerDeps): Ap
 			setShutdownArmed(false);
 			return;
 		}
+		// Clear a non-empty draft before cancelling a stream or arming quit (#75); the next press sees an empty composer.
+		if (deps.clearDraft()) {
+			lastCtrlCAt = 0;
+			setShutdownArmed(false);
+			return;
+		}
 		const action = resolveApplicationCtrlCAction({
 			streaming: deps.isStreaming(),
 			lastCtrlCAt,
@@ -435,9 +443,7 @@ export function createApplicationController(deps: ApplicationControllerDeps): Ap
 			deps.explainProtectedExit();
 			return;
 		}
-		// arm-shutdown, with or without a draft. A first press used to clear the
-		// draft in silence, so an unsent prompt was lost to the gesture that also
-		// quits; the draft now stays and the second press is what leaves.
+		// arm-shutdown on an empty composer; any draft was already cleared above (#75).
 		setShutdownArmed(true);
 	};
 

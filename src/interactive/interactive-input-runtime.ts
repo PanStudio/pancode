@@ -442,6 +442,7 @@ function createChromePointerGate(
 function buildKeyActionDeps(
 	deps: InteractiveInputRuntimeDeps,
 	getController: () => ApplicationController,
+	clearDraft: () => boolean,
 	fromLeader = false,
 ): InteractiveInputKeyActionDeps {
 	return {
@@ -488,15 +489,7 @@ function buildKeyActionDeps(
 		openExternalEditor: deps.editorSubmit.openExternalEditorForInput,
 		...(deps.actions.copyCommand ? { copyCommand: deps.actions.copyCommand } : {}),
 		...(deps.actions.dictate ? { dictate: deps.actions.dictate } : {}),
-		clearDraft: () => {
-			if (deps.editor.getText().length === 0) return false;
-			// The editor's setText keeps an undo snapshot, pasted blocks included, so undo restores the draft whole.
-			deps.editor.setText("");
-			deps.noteDraftCleared?.(deps.keybindings.actionLabel?.("tui.editor.undo") ?? "Ctrl+_");
-			deps.refreshFooter();
-			deps.requestRender();
-			return true;
-		},
+		clearDraft,
 		interruptWithMessage: deps.editorSubmit.interruptFromEditor,
 		restoreQueuedFollowUps: deps.editorSubmit.restoreQueuedFollowUpsToEditor,
 		openQueueNavigator: deps.actions.openQueueNavigator,
@@ -541,8 +534,17 @@ function dispatchAltScreenLeaderAction(
 /** Compose the main-editor input boundary without booting a terminal or provider. */
 export function createInteractiveInputRuntime(deps: InteractiveInputRuntimeDeps): ApplicationController {
 	let controller: ApplicationController;
+	const clearDraft = (): boolean => {
+		if (deps.editor.getText().length === 0) return false;
+		// The editor's setText keeps an undo snapshot, pasted blocks included, so undo restores the draft whole.
+		deps.editor.setText("");
+		deps.noteDraftCleared?.(deps.keybindings.actionLabel?.("tui.editor.undo") ?? "Ctrl+_");
+		deps.refreshFooter();
+		deps.requestRender();
+		return true;
+	};
 	const keyActionDeps = (fromLeader = false): InteractiveInputKeyActionDeps =>
-		buildKeyActionDeps(deps, () => controller, fromLeader);
+		buildKeyActionDeps(deps, () => controller, clearDraft, fromLeader);
 	const focused = () => (deps.tui ? focusedComponent(deps.tui) : null);
 	const search = () => (deps.tui instanceof TuiAltScreen && deps.tui.isSearchFocused ? deps.tui : null);
 	const owner = () => keyboardOwner(focused());
@@ -929,6 +931,7 @@ export function createInteractiveInputRuntime(deps: InteractiveInputRuntimeDeps)
 		isStreaming: deps.isStreaming,
 		cancelActiveRun: deps.cancelActiveRun,
 		getEditorText: () => deps.editor.getText(),
+		clearDraft,
 		requestRender: deps.requestRender,
 		// The footer pulls the flag when it refreshes, so the refresh has to land
 		// before the controller asks for the frame. The controller owns the render
