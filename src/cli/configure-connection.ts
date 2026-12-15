@@ -55,8 +55,6 @@ export const DEFAULT_PORTS: Readonly<Record<string, number>> = {
 	ollama: 11434,
 	vllm: 8000,
 	sglang: 30000,
-	"lemonade-anthropic": 8000,
-	lemonade: 8000,
 	"anthropic-compat": 8000,
 	"openai-compat": 8000,
 	litellm: 4000,
@@ -766,7 +764,7 @@ export function inventoryGap(
 		: `${where} answered with no model list`;
 }
 
-export const LOCAL_APP_RUNTIME_IDS: ReadonlySet<string> = new Set(["ollama", "lmstudio", "lemonade"]);
+export const LOCAL_APP_RUNTIME_IDS: ReadonlySet<string> = new Set(["ollama", "lmstudio"]);
 
 // Generic protocol-compatible runtimes. They are classified local-http (they
 // carry a probe and no cloud catalog entry), but a hosted endpoint such as

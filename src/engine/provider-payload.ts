@@ -717,7 +717,6 @@ const DETERMINISTIC_SAMPLING_RUNTIMES = new Set([
 	"llamacpp-completion",
 	"lmstudio",
 	"litellm",
-	"lemonade",
 	"sglang",
 	"vllm",
 	"openai-compat",

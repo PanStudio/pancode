@@ -5,7 +5,7 @@ import type { RouteSamplingSpec } from "../../domains/providers/types/capability
 import type { LocalModelQuirks, SamplingProfile } from "../../domains/providers/types/local-model-quirks.js";
 
 /** Runtimes whose OpenAI-compatible surface accepts llama-style sampler extensions (top_k, min_p, repeat_penalty). */
-const EXTENDED_SAMPLER_RUNTIMES: ReadonlySet<string> = new Set(["llamacpp", "ollama", "vllm", "sglang", "lemonade"]);
+const EXTENDED_SAMPLER_RUNTIMES: ReadonlySet<string> = new Set(["llamacpp", "ollama", "vllm", "sglang"]);
 
 export function pickSamplingProfile(
 	quirks: LocalModelQuirks | undefined,

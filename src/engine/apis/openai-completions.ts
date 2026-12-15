@@ -192,14 +192,7 @@ function backendTimingsSourceForModel(model: Model<Api>): BackendTimingsSource |
  * cache-write bucket. Gateways (`litellm`, `openrouter`, `openai-compat`) are
  * excluded because their served upstream can differ and carry chargeable writes.
  */
-const NO_CACHE_WRITE_RUNTIMES: ReadonlySet<string> = new Set([
-	"llamacpp",
-	"lmstudio",
-	"ollama",
-	"vllm",
-	"sglang",
-	"lemonade",
-]);
+const NO_CACHE_WRITE_RUNTIMES: ReadonlySet<string> = new Set(["llamacpp", "lmstudio", "ollama", "vllm", "sglang"]);
 
 function isNoCacheWriteRuntime(model: Model<Api>): boolean {
 	const metadata = modelRoute(model);
@@ -915,7 +908,7 @@ function runtimeBodyFields(
 	}
 	const kwargsAllowed = routeControl.chatTemplateKwargsAllowed && !chatTemplateKwargsUnsupported(model);
 	if (!kwargsAllowed) {
-		// LM Studio, FLM, and routes that reject chat_template_kwargs drop or refuse
+		// LM Studio and routes that reject chat_template_kwargs drop or refuse
 		// this field; undefined also removes Pi's own compat-emitted field.
 		fields.chat_template_kwargs = undefined;
 	} else {

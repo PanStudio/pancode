@@ -69,8 +69,8 @@ export type WorkerRosters = Record<string, { members: WorkerRosterMember[] }>;
 
 /**
  * What answers a System One question. `systemone` is any `POST /v1/systemone`
- * server (TypeSafe Jev, Laya, OpenJev, Kev). `llm` asks an ordinary chat connection
- * every question of an ask in one schema-bound request.
+ * server (such as a hosted endpoint, `laya-serve`, or `clm-serve`). `llm` asks
+ * an ordinary chat connection every question of an ask in one schema-bound request.
  */
 type SystemOneEngineKind = "systemone" | "llm";
 

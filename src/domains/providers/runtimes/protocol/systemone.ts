@@ -1,16 +1,15 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 /**
- * A self-hosted System One server: anything that answers `POST /v1/systemone`
- * the way TypeSafe's Jev does, such as `laya-serve` or `clm-serve`.
+ * A `systemone` protocol server: any hosted or self-hosted endpoint that answers
+ * `POST /v1/systemone`, such as `laya-serve`, `clm-serve`, or a hosted typed
+ * decision API.
  *
- * `typesafe-jev` reached these servers only by accident. It is cloud tier,
- * reads `TYPESAFE_API_KEY`, asks for a Jev build when no model is set (CLM
- * answers that with 422) and probes `/models` (Laya has no such route). This
- * runtime sends a model only when one is configured, needs no key, and
- * accepts a `/health` answer as a live server.
+ * This runtime sends a model only when one is configured, sends a Bearer key
+ * only when credentials are configured, probes `/models`, and accepts a root
+ * `/health` answer when `/models` is absent.
  *
- * The default decision window is small on purpose. These servers truncate
+ * The default decision window is small on purpose. Some servers truncate
  * oversized state silently (Laya keeps the head, CLM the tail), and the
  * smallest known checkpoint reads 512 tokens including its options. Too small
  * a window only makes a site abstain; too large a one lets a server answer a

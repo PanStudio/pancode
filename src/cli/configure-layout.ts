@@ -33,7 +33,7 @@ export const CONFIGURE_CATEGORY_CHOICES: readonly CategoryChoice[] = [
 	{
 		category: "local-app",
 		label: "An app on this computer",
-		summary: "Ollama, LM Studio, or Lemonade",
+		summary: "Ollama or LM Studio",
 		aliases: ["local", "app"],
 	},
 	{

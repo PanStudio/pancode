@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 /**
- * An engine over any connection whose runtime implements `decide()`: TypeSafe's
- * hosted Jev, `laya-serve`, `clm-serve`, OpenJev, Kev. The wire parsing lives
- * in `postSystemOne`; this converts what it returns into contract answers.
+ * An engine over any connection whose runtime implements `decide()`, such as
+ * a `systemone` server (`laya-serve`, `clm-serve`, or a hosted `/v1/systemone`
+ * endpoint) or Inception's `mercury-decide`. The wire parsing lives in
+ * `postSystemOne`; this converts what it returns into contract answers.
  */
 
 import { classifyCallFailure } from "../../../core/call-failure.js";
@@ -52,7 +53,7 @@ export function createSystemOneEngine(input: SystemOneEngineInput): DecisionEngi
 	const { name, connection, runtime, model, host } = input;
 	const decide = runtime.decide;
 	if (decide === undefined) throw new Error(`runtime '${runtime.id}' does not answer typed decisions`);
-	const asked = model ?? connection.defaultModel ?? runtime.decisionAlias?.defaultModel ?? null;
+	const asked = model ?? connection.defaultModel ?? null;
 	const profile = profileFor(input.profile);
 	// A profile's tokenizer counts options once it is cached; until then its byte proof applies.
 	void profile.tokenizer?.load().catch(() => {

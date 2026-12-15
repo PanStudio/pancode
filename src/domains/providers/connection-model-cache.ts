@@ -161,11 +161,7 @@ function cachedCapabilities(value: unknown): CachedModelCapabilities | null {
 	}
 	if (typeof row.reasoningNumericEffort === "boolean") out.reasoningNumericEffort = row.reasoningNumericEffort;
 	if (positiveInteger(row.reasoningBudgetCap)) out.reasoningBudgetCap = row.reasoningBudgetCap;
-	if (
-		row.thinkingControlRuntime === "lmstudio" ||
-		row.thinkingControlRuntime === "llamacpp" ||
-		row.thinkingControlRuntime === "flm"
-	) {
+	if (row.thinkingControlRuntime === "lmstudio" || row.thinkingControlRuntime === "llamacpp") {
 		out.thinkingControlRuntime = row.thinkingControlRuntime;
 	}
 	if (

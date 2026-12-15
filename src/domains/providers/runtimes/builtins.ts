@@ -26,12 +26,9 @@ import mistral from "./cloud/mistral.js";
 import openai from "./cloud/openai.js";
 import openaiCodex from "./cloud/openai-codex.js";
 import openrouter from "./cloud/openrouter.js";
-import typesafeJev from "./cloud/typesafe-jev.js";
 import codexCli from "./codex/codex-cli.js";
 import copilotSdk from "./copilot/copilot-sdk.js";
 import { opencodeCliRuntime, piCliRuntime } from "./external-cli-peers.js";
-import lemonadeAnthropic from "./local-native/lemonade-anthropic.js";
-import lemonadeOpenai from "./local-native/lemonade-openai.js";
 import llamacpp from "./local-native/llamacpp.js";
 import llamacppAnthropic from "./local-native/llamacpp-anthropic.js";
 import llamacppCompletion from "./local-native/llamacpp-completion.js";
@@ -58,9 +55,6 @@ const BUILTIN_RUNTIMES: ReadonlyArray<RuntimeDescriptor> = [
 	openai,
 	openaiCodex,
 	openrouter,
-	typesafeJev,
-	lemonadeAnthropic,
-	lemonadeOpenai,
 	llamacpp,
 	llamacppAnthropic,
 	llamacppCompletion,

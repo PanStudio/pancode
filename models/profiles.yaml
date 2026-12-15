@@ -397,8 +397,7 @@ models:
         mechanism: on-off
         guidance: The upstream template defaults to thinking on. Disable it with
           chat_template_kwargs.enable_thinking:false; intermediate effort levels resolve to on. Tools use
-          <tool_call><function=...><parameter=...> XML and <tool_response> replies. FLM uses top-level
-          reasoning_effort:none for off and low for on; higher efforts do not select a finer depth.
+          <tool_call><function=...><parameter=...> XML and <tool_response> replies.
     recommendations:
       sampling:
         thinking:
@@ -419,9 +418,6 @@ models:
         llamaCpp: Use the checkpoint chat template with --jinja and the OpenAI-compatible chat-completions endpoint.
           Send template controls through chat_template_kwargs. Choose the loaded context for available memory;
           the model maximum does not size the server.
-        flm: FastFlowLM v1.0.5 reads top-level reasoning_effort none/low as an off/on toggle for Qwen3.5. It does not
-          read chat_template_kwargs. A gateway must explicitly declare thinking_control_runtime:flm so PanCode
-          sends the supported control.
     provenance:
       source: upstream-model-card
       url: https://huggingface.co/Qwen/Qwen3.5-4B
@@ -435,4 +431,3 @@ models:
       runtimeSources:
         - https://github.com/ggml-org/llama.cpp/blob/master/tools/server/README.md
         - https://docs.litellm.ai/docs/providers/openai_compatible
-        - https://github.com/FastFlowLM/FastFlowLM/blob/v1.0.5/src/include/AutoModel/modeling_qwen3_5vl.hpp

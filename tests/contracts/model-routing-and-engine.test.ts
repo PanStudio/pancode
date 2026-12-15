@@ -317,7 +317,7 @@ describe("model role map and default routes", () => {
 			{
 				connections: [
 					claudeConn,
-					conn("jev", [], { runtimeId: "typesafe-jev", chatEligible: false, agentEligible: false, verbs: ["decide"] }),
+					conn("decider", [], { runtimeId: "systemone", chatEligible: false, agentEligible: false, verbs: ["decide"] }),
 					conn("emb", [model("nomic-embed", "small", "unknown", { verbs: ["embed"], tools: false })], {
 						runtimeId: "llamacpp-embed",
 						runtimeTier: "local-native",
@@ -329,7 +329,7 @@ describe("model role map and default routes", () => {
 			},
 			{ connection: "claude", model: "claude-opus-5-5", thinkingLevel: null },
 		);
-		strictEqual(first(verbRes, "decide"), "jev");
+		strictEqual(first(verbRes, "decide"), "decider");
 		strictEqual(first(verbRes, "embed"), "emb/nomic-embed");
 
 		// Single-model swap warnings trigger when concurrent roles target different models on one single-model endpoint.

@@ -196,15 +196,7 @@ const DEFAULT_VERIFIERS: ReadonlyArray<RouteInventoryAgent> = [
 	{ id: "reviewer", wants: "balanced", capabilityClass: "verification" },
 	{ id: "verifier", wants: "fast", capabilityClass: "verification" },
 ];
-const SINGLE_MODEL_RUNTIMES = new Set([
-	"lmstudio",
-	"llamacpp",
-	"llamacpp-anthropic",
-	"ollama",
-	"lemonade",
-	"lemonade-openai",
-	"lemonade-anthropic",
-]);
+const SINGLE_MODEL_RUNTIMES = new Set(["lmstudio", "llamacpp", "llamacpp-anthropic", "ollama"]);
 const PARAMETER_HINT = /(?:^|[^a-z0-9.])(\d+(?:\.\d+)?)b(?![a-z0-9])/gu;
 const DECLINES_FILE = "route-proposal-declines.json";
 
@@ -799,7 +791,6 @@ function buildRouteInventory(options: PlanRoutesOptions): RouteInventory {
 				(rt !== null && SINGLE_MODEL_RUNTIMES.has(rt.id)) ||
 				ctrl === "lmstudio" ||
 				ctrl === "llamacpp" ||
-				ctrl === "flm" ||
 				modelState !== undefined ||
 				(rt?.id === "litellm" && endpoint !== null && endpoint !== baseEp && isLocalOrPrivateEndpoint(endpoint));
 			return {

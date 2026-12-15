@@ -122,14 +122,13 @@ export interface RouteReasoningOffTranslation {
 }
 
 /** Runtimes whose OpenAI-compatible surface drops `chat_template_kwargs` and reads only `reasoning_effort`. */
-const EFFORT_ONLY_CONTROL_RUNTIMES: ReadonlySet<string> = new Set(["lmstudio", "flm"]);
+const EFFORT_ONLY_CONTROL_RUNTIMES: ReadonlySet<string> = new Set(["lmstudio"]);
 
 /** Runtimes whose OpenAI-compatible surface forwards `chat_template_kwargs` to a Jinja template. */
 const TEMPLATE_KWARGS_CONTROL_RUNTIMES: ReadonlySet<string> = new Set([
 	"llamacpp",
 	"vllm",
 	"sglang",
-	"lemonade",
 	"litellm",
 	"openai-compat",
 ]);
@@ -620,11 +619,11 @@ export function translateThinkingOffForRoute(input: {
 					? "always-on"
 					: "on-off"));
 
-	// When a multi-backend proxy (lemonade, litellm, openai-compat) has NO declared
+	// When a multi-backend proxy (litellm, openai-compat) has NO declared
 	// thinkingControlRuntime and NO probe evidence, keep the dual-spelling fallback
 	// only if reasoning is not known to be off/unattainable.
 	const ambiguousProxy =
-		(input.runtimeId === "lemonade" || input.runtimeId === "litellm" || input.runtimeId === "openai-compat") &&
+		(input.runtimeId === "litellm" || input.runtimeId === "openai-compat") &&
 		input.capabilities?.thinkingControlRuntime === undefined &&
 		input.probeEvidence?.workingOffControl === undefined &&
 		input.probeEvidence?.offReachable === undefined &&

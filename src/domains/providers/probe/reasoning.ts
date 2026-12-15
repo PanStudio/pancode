@@ -315,7 +315,7 @@ function runSingleProbeLeg(
 	);
 }
 
-const EFFORT_ONLY_CONTROLS: ReadonlySet<string> = new Set(["lmstudio", "flm"]);
+const EFFORT_ONLY_CONTROLS: ReadonlySet<string> = new Set(["lmstudio"]);
 const DELIMITER_CONFIRM_MAX_TOKENS = 4;
 
 function workingControlForLegLabel(

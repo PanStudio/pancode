@@ -143,7 +143,7 @@ export async function probeOpenAIModelCatalog(
 		const splitContext = contextSlots ? Math.floor(contextSlots.totalContextSize / contextSlots.slots) : undefined;
 		const loadedContext =
 			rawLoadedContext === undefined ? undefined : Math.min(rawLoadedContext, splitContext ?? rawLoadedContext);
-		// Lemonade and LM Studio may put the loaded instance in the detail row
+		// LM Studio may put the loaded instance in the detail row
 		// while the listing carries a larger model catalog maximum. The instance
 		// is the limit the next request actually faces.
 		if (loadedContext !== undefined) caps.contextWindow = loadedContext;
@@ -308,7 +308,7 @@ function capabilitiesFromOpenAIModelEntry(row: Record<string, unknown>): Partial
 		loadedContextFromEntry(row) ??
 		llamaCppRequestContextWindow(flags)?.contextWindow ??
 		// `max_model_len` is the window vLLM and SGLang enforce. A bare `context_length` is the
-		// window OpenAI-compatible gateways (OpenRouter, Together, Lemonade) serve; the model's own
+		// window OpenAI-compatible gateways (OpenRouter, Together) serve; the model's own
 		// maximum travels separately as `max_context_length` or `max_context_window`.
 		firstPositiveNumber(row, [
 			"context_window",
@@ -354,18 +354,6 @@ function capabilitiesFromOpenAIModelEntry(row: Record<string, unknown>): Partial
 	if (modalities) {
 		caps.vision = modalities.some((entry) => entry === "image" || entry === "vision");
 		if (modalities.some((entry) => entry === "audio")) caps.audio = true;
-	}
-	// Lemonade's catalog declares task and modality support as labels. Without
-	// these, embedding models inherit the runtime's chat/tool defaults and
-	// vision models lose their image input when no family catalog entry exists.
-	if (row.owned_by === "lemonade" && Array.isArray(row.labels)) {
-		const labels = new Set(row.labels.filter((label): label is string => typeof label === "string"));
-		caps.chat = labels.has("chat");
-		caps.tools = labels.has("tool-calling");
-		caps.reasoning = labels.has("reasoning");
-		caps.vision = labels.has("vision");
-		caps.embeddings = labels.has("embeddings");
-		caps.rerank = labels.has("reranking");
 	}
 	return caps;
 }

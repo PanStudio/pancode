@@ -184,8 +184,8 @@ export function resolveEffectivePricing(
 			: { rates, pricedBy: "connection-rates" };
 	}
 	if (connection.pricing === "free") return { rates: { ...FREE_RATES }, pricedBy: "free", freeRule: "declared" };
-	// A runtime that is local by kind (LM Studio, llama.cpp, Ollama, vLLM, SGLang,
-	// Lemonade) bills nothing: 109 of 142 campaign receipts read "unknown" only
+	// A runtime that is local by kind (LM Studio, llama.cpp, Ollama, vLLM, SGLang)
+	// bills nothing: 109 of 142 campaign receipts read "unknown" only
 	// because those connections declare no price. Proxies such as LiteLLM are protocol
 	// tier and can front paid cloud models, so they stay unknown until priced.
 	if (runtime.tier === "local-native") return { rates: { ...FREE_RATES }, pricedBy: "free", freeRule: "local-native" };

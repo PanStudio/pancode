@@ -81,13 +81,13 @@ export interface DecideOptions {
 	state: string | object | ReadonlyArray<unknown>;
 	/** Questions keyed by caller-chosen id; answers come back under the same ids. */
 	questions: Record<string, DecisionQuestion>;
-	/** Overrides the connection's default model (e.g. `jev-preview`). */
+	/** Overrides the connection's default model. */
 	model?: string;
 	signal?: AbortSignal;
 }
 
 export interface DecideResult {
-	/** Resolved model build, e.g. `jev-1.14.0` when `jev-latest` was asked for. */
+	/** Resolved model build reported by the server (for example, a pinned build when an alias was asked for). */
 	model: string;
 	answers: Record<string, DecisionAnswer>;
 	tokensUsed?: { input: number; output: number };

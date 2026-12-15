@@ -266,7 +266,7 @@ The words you meet first, each in a sentence or two, with the guide that explain
 - **Owning Type**: `ReadoutKind` in [contract.ts](../../src/domains/system-one/contract.ts).
 
 ### 55. Decide Route
-- **Definition**: One target or ordered failover list in `routes.decide` (or `routes.triage` for steering triage): a `connection[/model]`, `main`, or `off`. Connections on a `decide` runtime (`typesafe-jev`, `systemone`, `inception/mercury-decide`) run as `kind: systemone`, using any matching `systemOne.engines` profile; other chat connections run as `kind: llm`. Targets are tried in order, and one engine answers one ask.
+- **Definition**: One target or ordered failover list in `routes.decide` (or `routes.triage` for steering triage): a `connection[/model]`, `main`, or `off`. Connections on a `decide` runtime (`systemone`, `inception/mercury-decide`) run as `kind: systemone`, using any matching `systemOne.engines` profile; other chat connections run as `kind: llm`. Targets are tried in order, and one engine answers one ask.
 - **Owning Type**: `resolveDecideRoutes` and `DecideRouteResolution` in [selection.ts](../../src/domains/system-one/selection.ts).
 
 ### 56. Laya

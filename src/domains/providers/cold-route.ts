@@ -140,8 +140,7 @@ function runtimeImplementsVerb(
 		if (runtime !== null) return runtime.defaultCapabilities?.chat !== false || connection.capabilities?.chat === true;
 		if (bootMeta === null) return false;
 		return (
-			connection.capabilities?.chat === true ||
-			!["typesafe-jev", "systemone", "llamacpp-embed", "llamacpp-rerank"].includes(bootMeta.id)
+			connection.capabilities?.chat === true || !["systemone", "llamacpp-embed", "llamacpp-rerank"].includes(bootMeta.id)
 		);
 	}
 	if (verb === "decide") {

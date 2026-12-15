@@ -239,7 +239,7 @@ const BUILTIN_RUNTIMES: ReadonlyArray<RuntimeDescriptor> = [
 ];
 ```
 
-Add a matching row to `BUILTIN_RUNTIME_BOOT_MANIFEST` in [boot-manifest.ts](../../src/core/runtimes/boot-manifest.ts). That data-only projection (`id`, `aliases`, `kind`, `tier`, `auth`, `credentialsEnvVar`, `oauthProviderId`, and `decides` plus `decisionAlias` for a runtime that implements `decide`) lets the first interactive frame classify the saved chat connection without importing every descriptor, and a contract test compares it with the canonical descriptors. A user-facing runtime may add a one-line summary to `SUMMARY_BY_RUNTIME_ID` in [support.ts](../../src/domains/providers/support.ts); without one the wizard shows the descriptor's `displayName`. A runtime whose models PanCode should offer in a stable order sets `knownModels`, and one with a curated chat choice sets `defaultModel`.
+Add a matching row to `BUILTIN_RUNTIME_BOOT_MANIFEST` in [boot-manifest.ts](../../src/core/runtimes/boot-manifest.ts). That data-only projection (`id`, `aliases`, `kind`, `tier`, `auth`, `credentialsEnvVar`, `oauthProviderId`, and `decides` for a runtime that implements `decide`) lets the first interactive frame classify the saved chat connection without importing every descriptor, and a contract test compares it with the canonical descriptors. A user-facing runtime may add a one-line summary to `SUMMARY_BY_RUNTIME_ID` in [support.ts](../../src/domains/providers/support.ts); without one the wizard shows the descriptor's `displayName`. A runtime whose models PanCode should offer in a stable order sets `knownModels`, and one with a curated chat choice sets `defaultModel`.
 
 ### 5.2 Dynamic Plugin Loading
 PanCode's `RuntimeRegistry` can load custom runtimes dynamically at startup:

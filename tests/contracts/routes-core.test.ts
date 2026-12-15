@@ -305,7 +305,7 @@ describe("routes", () => {
 	});
 
 	it("resolveSideRoute accepts vision on OpenAI-compatible gateways with vision capability and refuses text-only or unsupported runtimes", () => {
-		for (const runtime of ["llamacpp", "litellm", "openai-compat", "lmstudio", "vllm", "sglang", "lemonade"]) {
+		for (const runtime of ["llamacpp", "litellm", "openai-compat", "lmstudio", "vllm", "sglang"]) {
 			strictEqual(supportsVisionSidecarRuntime(runtime), true, runtime);
 		}
 		for (const runtime of ["anthropic", "ollama", "claude-code", "alcf"]) {

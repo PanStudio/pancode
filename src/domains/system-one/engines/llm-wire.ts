@@ -46,7 +46,6 @@ const CHAT_WIRES: Readonly<Record<string, BaseStyle>> = {
 	vllm: "v1",
 	sglang: "v1",
 	lmstudio: "v1",
-	lemonade: "v1",
 	"openai-compat": "v1",
 	openrouter: { fallback: "https://openrouter.ai/api/v1" },
 	deepseek: { fallback: "https://api.deepseek.com" },

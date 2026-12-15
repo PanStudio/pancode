@@ -177,7 +177,6 @@ export function capabilitiesFromLiteLLMModelInfo(
 	const controlRuntime = info.thinking_control_runtime ?? info.runtime;
 	if (controlRuntime === "lmstudio" || controlRuntime === "lm-studio") caps.thinkingControlRuntime = "lmstudio";
 	else if (controlRuntime === "llamacpp" || controlRuntime === "llama.cpp") caps.thinkingControlRuntime = "llamacpp";
-	else if (controlRuntime === "flm") caps.thinkingControlRuntime = "flm";
 	// max_tokens may be catalog training metadata. The gateway's route-specific
 	// max_input_tokens is the serving limit PanCode can admit a request against.
 	const contextWindow = positiveInteger(info.max_input_tokens);

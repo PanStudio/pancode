@@ -462,9 +462,10 @@ function pythonDigest(source: string, room: number): string | null {
 
 /**
  * What a file is for, inside `room`: its leading comment, exported names and imported
- * modules. A live trial on Jev read these better than a head of any size, and no better on
- * behavior inside a body (recall .58 at best, 0 for a global with no import), so that stays
- * grep's. Null for a language not read here, or a file showing none of the three: its head goes.
+ * modules. A live trial on a `systemone` decision model read these better than a head of
+ * any size, and no better on behavior inside a body (recall .58 at best, 0 for a global
+ * with no import), so that stays grep's. Null for a language not read here, or a file
+ * showing none of the three: its head goes.
  * Regular expressions on purpose: code_nav's index is a built artifact a filter must not wait on.
  */
 function fileDigest(path: string, source: string, room: number): string | null {
