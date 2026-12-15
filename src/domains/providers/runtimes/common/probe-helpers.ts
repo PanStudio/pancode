@@ -19,7 +19,7 @@ export function probeWithModelListing(
 		probe,
 		async probeModels(connection, ctx) {
 			const result = await probe(connection, ctx);
-			return result.ok && result.models ? [...result.models] : [];
+			return result.ok && result.modelsSource !== "none" && result.models ? [...result.models] : [];
 		},
 	};
 }
@@ -48,10 +48,17 @@ export async function probeOpenAIModels(
 	modelsPath = "/v1/models",
 	headers: Record<string, string> = bearerHeaders(ctx),
 ): Promise<string[]> {
-	return (await probeOpenAIModelCatalog(base, ctx, modelsPath, headers)).models;
+	const catalog = await probeOpenAIModelCatalog(base, ctx, modelsPath, headers);
+	return catalog.modelsSource === "probe" ? catalog.models : [];
 }
 
-interface OpenAIModelCatalogProbe {
+export interface OpenAIModelCatalogProbe {
+	/**
+	 * Explicit listing outcome (#66): `"probe"` only for a complete 2xx JSON body with a valid
+	 * `data` array (including an actual empty `data: []`), `"none"` on failure, abort, timeout,
+	 * parse error, missing/non-array `data`, or a nonempty array whose rows all lacked valid IDs.
+	 */
+	modelsSource: "probe" | "none";
 	models: string[];
 	modelCapabilities: Record<string, Partial<CapabilityFlags>>;
 	modelStates: Record<string, ProbeModelStatus>;
@@ -122,13 +129,27 @@ export async function probeOpenAIModelCatalog(
 		(await (ctx.signal
 			? probeJson<OpenAIModelsResponse>({ ...opts, signal: ctx.signal })
 			: probeJson<OpenAIModelsResponse>(opts)));
-	if (!result.ok || !result.data?.data) return { models: [], modelCapabilities: {}, modelStates: {} };
+	const validStatus = result.status === undefined || (result.status >= 200 && result.status < 300);
+	if (
+		!result.ok ||
+		!validStatus ||
+		result.bodyAborted === true ||
+		!isRecord(result.data) ||
+		!Array.isArray(result.data.data)
+	) {
+		return { modelsSource: "none", models: [], modelCapabilities: {}, modelStates: {} };
+	}
+	const rawRows = result.data.data;
+	// A complete 2xx `data: []` certifies zero served models; skip optional detail lookups (#66).
+	if (rawRows.length === 0) {
+		return { modelsSource: "probe", models: [], modelCapabilities: {}, modelStates: {} };
+	}
 	const detail = await probeModelDetailRows(base, ctx, modelsPath, headers);
 	const models: string[] = [];
 	const modelCapabilities: Record<string, Partial<CapabilityFlags>> = {};
 	const modelStates: Record<string, ProbeModelStatus> = {};
-	for (const row of result.data.data) {
-		if (typeof row?.id !== "string" || row.id.length === 0) continue;
+	for (const row of rawRows) {
+		if (!isRecord(row) || typeof row.id !== "string" || row.id.trim().length === 0) continue;
 		models.push(row.id);
 		const detailRow = detail.get(row.id);
 		// The listing row wins on any field it fills. It is the endpoint the
@@ -143,7 +164,7 @@ export async function probeOpenAIModelCatalog(
 		const splitContext = contextSlots ? Math.floor(contextSlots.totalContextSize / contextSlots.slots) : undefined;
 		const loadedContext =
 			rawLoadedContext === undefined ? undefined : Math.min(rawLoadedContext, splitContext ?? rawLoadedContext);
-		// Lemonade and LM Studio may put the loaded instance in the detail row
+		// LM Studio may put the loaded instance in the detail row
 		// while the listing carries a larger model catalog maximum. The instance
 		// is the limit the next request actually faces.
 		if (loadedContext !== undefined) caps.contextWindow = loadedContext;
@@ -169,7 +190,11 @@ export async function probeOpenAIModelCatalog(
 			};
 		}
 	}
-	return { models, modelCapabilities, modelStates };
+	// A nonempty response stripped of invalid IDs must never certify zero (#66).
+	if (models.length === 0) {
+		return { modelsSource: "none", models: [], modelCapabilities: {}, modelStates: {} };
+	}
+	return { modelsSource: "probe", models, modelCapabilities, modelStates };
 }
 
 function positiveNumber(value: unknown): number | undefined {
@@ -308,7 +333,7 @@ function capabilitiesFromOpenAIModelEntry(row: Record<string, unknown>): Partial
 		loadedContextFromEntry(row) ??
 		llamaCppRequestContextWindow(flags)?.contextWindow ??
 		// `max_model_len` is the window vLLM and SGLang enforce. A bare `context_length` is the
-		// window OpenAI-compatible gateways (OpenRouter, Together, Lemonade) serve; the model's own
+		// window OpenAI-compatible gateways (OpenRouter, Together) serve; the model's own
 		// maximum travels separately as `max_context_length` or `max_context_window`.
 		firstPositiveNumber(row, [
 			"context_window",
@@ -354,18 +379,6 @@ function capabilitiesFromOpenAIModelEntry(row: Record<string, unknown>): Partial
 	if (modalities) {
 		caps.vision = modalities.some((entry) => entry === "image" || entry === "vision");
 		if (modalities.some((entry) => entry === "audio")) caps.audio = true;
-	}
-	// Lemonade's catalog declares task and modality support as labels. Without
-	// these, embedding models inherit the runtime's chat/tool defaults and
-	// vision models lose their image input when no family catalog entry exists.
-	if (row.owned_by === "lemonade" && Array.isArray(row.labels)) {
-		const labels = new Set(row.labels.filter((label): label is string => typeof label === "string"));
-		caps.chat = labels.has("chat");
-		caps.tools = labels.has("tool-calling");
-		caps.reasoning = labels.has("reasoning");
-		caps.vision = labels.has("vision");
-		caps.embeddings = labels.has("embeddings");
-		caps.rerank = labels.has("reranking");
 	}
 	return caps;
 }

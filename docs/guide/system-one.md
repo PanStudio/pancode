@@ -11,29 +11,41 @@ Experimental means that the keys and the tool may change between releases. Every
 
 ## Bring a decision model
 
-Declare a connection for the decision server or chat model, then route `routes.decide` to it (or run `pancode routes set decide <target>`):
+Declare a connection for the decision server or chat model, bind a capability profile under `systemOne.engines` when the served model has one, and route `routes.decide` to it (or run `pancode routes set decide <target>`):
 
 ```yaml
 connections:
-  - id: jev
-    runtime: typesafe-jev
+  - id: typesafe
+    runtime: systemone
+    url: https://api.typesafe.ai/v1
+    auth:
+      apiKeyEnvVar: TYPESAFE_API_KEY
+    defaultModel: jev-1.14.0
+    capabilities:
+      contextWindow: 32000
+systemOne:
+  engines:
+    hosted-decider:
+      kind: systemone
+      connection: typesafe
+      profile: jev
 routes:
-  decide: jev
+  decide: typesafe
 ```
 
-That is the opt-in, and it takes effect on the next start because `consult` registers only when `routes.decide` resolves at startup. The same choice from the command line:
+Supply `TYPESAFE_API_KEY` in your environment for a hosted connection like the one above. That is the opt-in, and it takes effect on the next start because `consult` registers only when `routes.decide` resolves at startup. The same choice from the command line:
 
 ```bash
-pancode systemone use jev
-pancode systemone check jev --live
-pancode run --systemone jev "<task>"
+pancode systemone use typesafe
+pancode systemone check typesafe --live
+pancode run --systemone typesafe "<task>"
 ```
 
 `routes.decide` takes one target or an ordered failover list (`connection[/model]` or `main`), or `off`. It never inherits `routes.side`.
 
 | Route target | What answers | What it needs |
 | --- | --- | --- |
-| a connection on a `decide` runtime (`typesafe-jev`, `systemone`, or `inception` with `mercury-decide`) | Runs as `kind: systemone`. `typesafe-jev` uses `TYPESAFE_API_KEY`, default model `jev-1.14.0` and profile `jev`. A `systemone` connection uses its matching `systemOne.engines` profile (or `generic` when none matches). | The connection in `connections` plus its credential if required. |
+| a connection on a `decide` runtime (`systemone`, or `inception` with `mercury-decide`) | Runs as `kind: systemone`. A `systemone` connection uses its configured URL, default model, `capabilities.contextWindow`, and matching `systemOne.engines` profile (or `generic` when none matches). | The connection in `connections` plus its credential if required. |
 | a chat connection (`connection[/model]`) | Runs as `kind: llm`, returning labels rather than probabilities. | The connection in `connections` plus its credential. |
 | `main` | The resolved `routes.main` target, read as labels (`kind: llm`). | A routed `routes.main`. |
 
@@ -41,7 +53,7 @@ A list is a failover order:
 
 ```yaml
 routes:
-  decide: [jev, local-fast]
+  decide: [typesafe, local-fast]
 ```
 
 Routes are tried in order, each under its own timeout, and one engine answers one ask. `routes.decide: off` turns System One off. A route you did not name is never used, and a route that cannot run says why at `pancode systemone status` and sends nothing.
@@ -107,7 +119,7 @@ The screen skips any route without declared real probabilities, a route on the j
 
 ## Steering triage
 
-`chat.steering.triage.enabled` stays `false` by default. When it is on, the first target of `routes.triage` (which falls back to `routes.side`, not `routes.decide`) chooses the wire. When that first target is a `decide` runtime (such as `systemone` or `typesafe-jev`), each message queued during a run gets two typed picks: how it relates to the work and how soon it should land. One queued message is enough to start a round, so a lone stop is read. `chat.steering.triage.timeoutMs` bounds the ask. An ask that returns nothing falls back to the chat side-model round under `chat.steering.triage.minQueued`, and a chat target on `routes.triage` runs the side-model round directly. See [Commands and Modes](commands-and-modes.md) for how a queue is read.
+`chat.steering.triage.enabled` stays `false` by default. When it is on, the first target of `routes.triage` (which falls back to `routes.side`, not `routes.decide`) chooses the wire. When that first target is a `decide` runtime (such as `systemone` or `inception` with `mercury-decide`), each message queued during a run gets two typed picks: how it relates to the work and how soon it should land. One queued message is enough to start a round, so a lone stop is read. `chat.steering.triage.timeoutMs` bounds the ask. An ask that returns nothing falls back to the chat side-model round under `chat.steering.triage.minQueued`, and a chat target on `routes.triage` runs the side-model round directly. See [Commands and Modes](commands-and-modes.md) for how a queue is read.
 
 A new task moves to the follow-up slot unless it reads as now. A stop can interrupt only with real mass of at least 0.8 on an unpinned entry under 30 seconds old and with `chat.steering.triage.autoInterrupt` on, so a label route marks and moves entries and never interrupts.
 
@@ -147,7 +159,7 @@ Name the profile. A bound `generic` engine answers `consult` and triage, but its
 
 ### `kind: systemone`
 
-The connection's runtime must implement typed decisions: `typesafe-jev` (a hosted engine, 32,000 tokens counted over the whole request), `systemone` (a server you run that answers `POST /v1/systemone`, with a default 480-token window that `capabilities.contextWindow` raises) or `inception` with `model: mercury-decide` (credential `INCEPTION_API_KEY`). Set `capabilities.contextWindow` to what the served checkpoint actually reads: 4096 for the Strands Decider, 1024 for Julia-1 at the window its published accuracy used.
+The connection's runtime must implement typed decisions: `systemone` (any hosted or self-hosted server that answers `POST /v1/systemone`, with a default 480-token window that `capabilities.contextWindow` raises) or `inception` with `model: mercury-decide` (credential `INCEPTION_API_KEY`). Set `capabilities.contextWindow` to what the served checkpoint actually reads: 32000 for `jev-1.14.0` (counted over the whole request under `profile: jev`), 4096 for the Strands Decider, or 1024 for Julia-1 at the window its published accuracy used.
 
 Each typed-wire ask passes the same request admission as a `kind: llm` engine, including the session cost ceiling, and opens a journal call recorded under `system-one`. The call carries the input and output tokens the wire reports. Its cache read and cache write are recorded as zero, because the typed wire has no prompt cache. `pancode telemetry tokens`, cost readers and `/usage` count these calls.
 
@@ -163,7 +175,7 @@ On an `anthropic-max` connection an ask holds its reply through the Messages API
 
 ```bash
 pancode systemone status
-pancode systemone use jev,local-fast --scope project
+pancode systemone use typesafe,local-fast --scope project
 pancode systemone off
 pancode systemone check <connection> --live
 ```

@@ -40,7 +40,6 @@ import { registerBuiltinRuntimes } from "../domains/providers/runtimes/builtins.
 import { greetLmStudio } from "../domains/providers/runtimes/common/lmstudio-http.js";
 import type { ConnectionDescriptor } from "../domains/providers/types/connection-descriptor.js";
 import type { ProbeResult, RuntimeDescriptor } from "../domains/providers/types/runtime-descriptor.js";
-import { registerPancodeOAuthProviders } from "../engine/oauth.js";
 import { printError, printOk } from "./argv.js";
 import { ask, askYesNo } from "./ask.js";
 import type { ParsedArgs } from "./configure-args.js";
@@ -85,7 +84,6 @@ import { credentialFileProtection, credentialWriteFailed, printPlaintextCredenti
 import { terminalColumns } from "./text-layout.js";
 
 export function ensureRegistryPopulated(): void {
-	registerPancodeOAuthProviders();
 	const registry = getRuntimeRegistry();
 	if (registry.list().length === 0) registerBuiltinRuntimes(registry);
 }

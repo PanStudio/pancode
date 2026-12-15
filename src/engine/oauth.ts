@@ -21,7 +21,6 @@ import type {
 } from "@earendil-works/pi-ai";
 import { anthropicProvider } from "@earendil-works/pi-ai/providers/anthropic";
 import { openaiCodexProvider } from "@earendil-works/pi-ai/providers/openai-codex";
-import { alcfOAuthProvider } from "./alcf-oauth.js";
 import { withCodexCallbackHandoff, withPancodeAnthropicBrowserLogin } from "./oauth-browser.js";
 
 export type { OAuthLoginCallbacks, OAuthSelectPrompt };
@@ -152,18 +151,6 @@ export function getEngineOAuthProvider(providerId: string): EngineOAuthProvider 
 
 export function listEngineOAuthProviders(): EngineOAuthProvider[] {
 	return [...registry().values()];
-}
-
-function registerEngineOAuthProvider(provider: EngineOAuthProvider): void {
-	registry().set(provider.id, provider);
-}
-
-let pancodeOAuthProvidersRegistered = false;
-
-export function registerPancodeOAuthProviders(): void {
-	if (pancodeOAuthProvidersRegistered) return;
-	pancodeOAuthProvidersRegistered = true;
-	registerEngineOAuthProvider(alcfOAuthProvider);
 }
 
 export async function loginWithEngineOAuthProvider(

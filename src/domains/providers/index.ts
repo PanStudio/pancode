@@ -36,6 +36,7 @@ export {
 export { connectionCatalogRow, pinConnectionCatalogRow } from "./connection-catalog-rows.js";
 export { recordConnectionCheck } from "./connection-check-record.js";
 export {
+	hasConfirmedLiveListing,
 	readConnectionModelSnapshot,
 	recordConnectionModelSnapshot,
 	recordProbedModelSnapshot,
@@ -89,6 +90,11 @@ export {
 	type ProviderModelSource,
 	probedModelOffer,
 	runtimeListsModelsLive,
+	type SelectableModelEntry,
+	type SelectableModelInventory,
+	type SelectableModelInventorySource,
+	type SelectConnectionModelInventoryInput,
+	selectConnectionModelInventory,
 	unverifiedModelListNote,
 } from "./model-discovery.js";
 export { modelLineage } from "./model-lineage.js";
@@ -104,6 +110,8 @@ export {
 } from "./model-runtime-capabilities.js";
 export type { PickerEntry, PickerRowsInput } from "./picker-rows.js";
 export { buildPickerEntries, pickerEntries, pickerRows, warmPickerRows } from "./picker-rows.js";
+export type { PassiveLocalCandidate } from "./probe/passive-local.js";
+export { readPassiveLocalModels } from "./probe/passive-local.js";
 export { probeOpenAICompatReasoningControl } from "./probe/reasoning.js";
 export {} from "./probe/reasoning-cache.js";
 export { getRuntimeRegistry } from "./registry.js";

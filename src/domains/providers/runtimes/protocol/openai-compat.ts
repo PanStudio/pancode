@@ -92,10 +92,16 @@ export function makeOpenAICompatRuntime(spec: OpenAICompatSpec): RuntimeDescript
 			const listing =
 				both && (Array.isArray(both.listing.data?.data) || both.listing.bodyAborted === true) ? both.listing : undefined;
 			const catalog = await probeOpenAIModelCatalog(base, ctx, modelsPath, headers(connection, ctx), listing);
-			const result: ProbeResult = { ...health };
-			if (catalog.models.length > 0) result.models = catalog.models;
-			if (Object.keys(catalog.modelStates).length > 0) result.modelStates = catalog.modelStates;
-			if (Object.keys(catalog.modelCapabilities).length > 0) {
+			// Carry the parser's explicit listing outcome so a verified empty `data: []` replaces stale inventory (#66).
+			const result: ProbeResult = {
+				...health,
+				modelsSource: catalog.modelsSource,
+				...(catalog.modelsSource === "probe" ? { models: catalog.models } : {}),
+			};
+			if (catalog.modelsSource === "probe" && Object.keys(catalog.modelStates).length > 0) {
+				result.modelStates = catalog.modelStates;
+			}
+			if (catalog.modelsSource === "probe" && Object.keys(catalog.modelCapabilities).length > 0) {
 				result.modelCapabilities = catalog.modelCapabilities;
 				const selected = connection.defaultModel?.trim();
 				const selectedCaps = selected ? catalog.modelCapabilities[selected] : undefined;

@@ -13,7 +13,7 @@ Already know the URL? Use `pancode configure --quick` for endpoint-first setup. 
 
 ## Use a local model server
 
-Start LM Studio, Ollama, llama.cpp, vLLM, SGLang or Lemonade with a model that can call tools, then run `pancode`. It finds a server on its default port, such as Ollama on 11434, and offers it. On another address, run `pancode configure` and choose **A model server or gateway**. `pancode connections --probe --tools --connection <id>` checks that the model really calls tools.
+Start LM Studio, Ollama, llama.cpp, vLLM or SGLang with a model that can call tools, then run `pancode`. It finds a server on its default port, such as Ollama on 11434, and offers it. On another address, run `pancode configure` and choose **A model server or gateway**. `pancode connections --probe --tools --connection <id>` checks that the model really calls tools.
 
 ## Routes and route sets
 
@@ -52,7 +52,7 @@ Every connection names a runtime, which fixes how PanCode talks to the server. `
 
 | Kind of server | Runtimes |
 | --- | --- |
-| Local model servers | `lmstudio`, `ollama`, `llamacpp`, `vllm`, `sglang`, `lemonade` |
+| Local model servers | `lmstudio`, `ollama`, `llamacpp`, `vllm`, `sglang` |
 | Cloud providers | `openai`, `anthropic`, `google`, `mistral`, `groq`, `deepseek`, `openrouter`, and others |
 | Any compatible endpoint | `openai-compat`, `anthropic-compat`, `litellm` |
 | Another agent's login | `claude-code`, `codex-cli`, `opencode-cli`, `pi-cli`, and others; workers only |

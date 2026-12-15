@@ -764,9 +764,7 @@ async function reportReachability(
 	if (probe !== null) {
 		if (probe.ok) {
 			const readings = probeReadings(probe);
-			wizard.presenter.step(
-				`${runtime.id === "alcf" ? "ALCF catalog reachable; inference URL not checked" : "reachable"}, ${readings.length > 0 ? readings.join(", ") : "no model list offered"}`,
-			);
+			wizard.presenter.step(`reachable, ${readings.length > 0 ? readings.join(", ") : "no model list offered"}`);
 		} else if (refusedCredential(probe)) {
 			warnRefused(wizard, answers);
 			return false;

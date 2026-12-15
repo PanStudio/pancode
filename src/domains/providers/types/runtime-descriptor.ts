@@ -4,7 +4,6 @@ import type { CatalogRow } from "../../../core/catalog-row.js";
 import type { RuntimeApiFamily, RuntimeAuth, RuntimeKind } from "../../../core/runtime-vocabulary.js";
 import type { ThinkingLevel } from "../../../core/views/thinking-levels.js";
 import type { Api, Model } from "../../../engine/types.js";
-import type { ProfileId } from "../../system-one/profiles.js";
 import type { CapabilityFlags } from "./capability-flags.js";
 import type { ConnectionDescriptor, CopilotModelContextWindows } from "./connection-descriptor.js";
 import type { ContextWindowSlots } from "./context-window-slots.js";
@@ -48,7 +47,7 @@ export interface ProbeContext {
 
 /**
  * Map of which inference surfaces a probe found at the connection.
- * Composite local descriptors (llamacpp, lemonade) populate this from a
+ * Composite local descriptors (such as llamacpp) populate this from a
  * batched HEAD/GET sweep; fields are absent when the surface did not respond.
  * Values are the path the probe used so callers can cite it in errors.
  */
@@ -105,8 +104,13 @@ export interface ProbeResult {
 	authFailed?: boolean;
 	serverVersion?: string;
 	models?: string[];
-	/** #416: an SDK snapshot is usable inventory, without claiming a fresh provider answer. */
-	modelsSource?: "cache";
+	/**
+	 * Listing provenance (#66, #416): `"probe"` means a complete, valid live listing was read
+	 * (including an authoritative empty `[]`); `"cache"` is a usable cached/SDK snapshot rather
+	 * than a fresh provider answer; `"none"` means listing was attempted and no usable list came
+	 * back. Omitted on legacy adapters that cannot distinguish empty from failure.
+	 */
+	modelsSource?: "probe" | "cache" | "none";
 	/** Human-readable labels keyed by the exact wire id returned in `models`. */
 	modelLabels?: Record<string, string>;
 	/** Provider-reported creation timestamps keyed by exact wire id (#416). */
@@ -174,13 +178,6 @@ export interface RuntimeEnforcement {
 	grantPauseResume: boolean;
 	/** A live run can be cancelled. */
 	cancellation: boolean;
-}
-
-/** A short `routes.decide` route name a decision runtime answers to, which brings its own connection. */
-export interface DecisionAlias {
-	readonly name: string;
-	readonly defaultModel: string;
-	readonly profile: ProfileId;
 }
 
 /**
@@ -368,5 +365,4 @@ export interface RuntimeDescriptor {
 	 * prose. Every question is independent, so a batch costs one round trip.
 	 */
 	decide?(connection: ConnectionDescriptor, opts: DecideOptions, ctx: ProbeContext): Promise<DecideResult>;
-	decisionAlias?: DecisionAlias;
 }

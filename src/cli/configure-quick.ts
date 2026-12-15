@@ -237,12 +237,7 @@ export async function runQuickConnect(prompts: ConfigurePrompts): Promise<"conne
 			presenter.fields([
 				["Endpoint", url],
 				["Model", model],
-				[
-					"Connection",
-					connection.runtime.id === "alcf"
-						? "ALCF catalog read live; inference URL not checked; no generation request sent"
-						: "reachable; model list read live; no generation request sent",
-				],
+				["Connection", "reachable; model list read live; no generation request sent"],
 				["Machine", describeHostCapacity(hostFacts, resolveLocalConcurrency("auto", hostFacts))],
 			]);
 			if (first) {

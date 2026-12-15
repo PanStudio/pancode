@@ -20,6 +20,7 @@ import {
 	RESERVED_ROUTE_NAMES,
 	ROLE_WANTS,
 	type RoleSpec,
+	type RoleVerb,
 	type RoleWant,
 	type RouteEntry,
 	type RouteOrder,
@@ -212,29 +213,61 @@ export function formatRowOrigin(row: Pick<RouteRow, "originText" | "hosts">): st
 	return row.hosts.length > 0 ? `${row.originText} [${row.hosts.join(",")}]` : row.originText;
 }
 
-/** Infer a `main` target for `planRoutes()` when `routes.main` is unset, picking the first eligible connection. */
-export function inferPlanMain(
-	settings: RouteSettingsView & {
-		readonly connections: ReadonlyArray<{
-			readonly id: string;
-			readonly runtime: string;
-			readonly defaultModel?: string | null;
-		}>;
-	},
-	statuses: ReadonlyArray<{
-		readonly connection: { readonly id: string };
-		readonly discoveredModels: ReadonlyArray<string>;
-	}>,
-	isEligibleRuntime: (runtimeId: string) => boolean,
-): RouteTarget | null {
+export interface PlanMainInventoryModel {
+	readonly id: string;
+	readonly verbs: ReadonlyArray<RoleVerb>;
+	readonly tools: boolean;
+}
+
+export interface PlanMainInventoryConnection {
+	readonly id: string;
+	readonly available: boolean;
+	readonly chatEligible: boolean;
+	readonly verbs: ReadonlyArray<RoleVerb>;
+	readonly models: ReadonlyArray<PlanMainInventoryModel>;
+}
+
+export interface PlanMainInventory {
+	readonly connections: ReadonlyArray<PlanMainInventoryConnection>;
+}
+
+/**
+ * Infer a `main` target for `planRoutes()` when `routes.main` is unset, picking the first available
+ * chat-eligible connection with a selectable model that satisfies `MAIN_ROLE` (`chat` + `tools`).
+ */
+function inferPlanMain(settings: RouteSettingsView, inventory: PlanMainInventory): RouteTarget | null {
 	const existing = mainRoute(settings);
 	if (existing !== null) return existing;
-	for (const conn of settings.connections) {
-		if (!isEligibleRuntime(conn.runtime)) continue;
-		const model = conn.defaultModel ?? statuses.find((s) => s.connection.id === conn.id)?.discoveredModels[0] ?? null;
-		if (model !== null) return { connection: conn.id, model, thinkingLevel: null };
+	const defaultModelById = new Map(
+		settings.connections.map((conn) => [conn.id, conn.defaultModel?.trim() || null] as const),
+	);
+	for (const conn of inventory.connections) {
+		if (!conn.available || !conn.chatEligible || !conn.verbs.includes("chat")) continue;
+		const eligible = conn.models.filter((model) => model.verbs.includes("chat") && (!MAIN_ROLE.tools || model.tools));
+		if (eligible.length === 0) continue;
+		const defaultModel = defaultModelById.get(conn.id) ?? null;
+		const chosen =
+			defaultModel !== null && eligible.some((model) => model.id === defaultModel)
+				? defaultModel
+				: (eligible[0]?.id ?? null);
+		if (chosen !== null) return { connection: conn.id, model: chosen, thinkingLevel: null };
 	}
 	return null;
+}
+
+/**
+ * Plan routes with an explicitly configured `main` kept as-is, or an inferred `main` drawn from the
+ * planner's own eligible inventory when `routes.main` is unset.
+ */
+export function planWithInferredMain<TPlan extends { readonly inventory: PlanMainInventory }>(
+	settings: RouteSettingsView,
+	buildPlan: (main: RouteTarget | null) => TPlan,
+): TPlan {
+	const explicit = mainRoute(settings);
+	const initial = buildPlan(explicit);
+	if (explicit !== null) return initial;
+	const inferred = inferPlanMain(settings, initial.inventory);
+	return inferred !== null ? buildPlan(inferred) : initial;
 }
 
 const MODEL_CANONICAL_SEPARATORS = ["-", ":", ".", "/"] as const;
@@ -255,11 +288,14 @@ function uniqueTrimmedModels(ids: ReadonlyArray<string | null | undefined>): str
 export function canonicalizeRouteModelId(
 	requested: string,
 	rawCandidates: ReadonlyArray<string | null | undefined>,
+	rawExactPins: ReadonlyArray<string | null | undefined> = [],
 ): string {
 	const trimmed = requested.trim();
 	if (trimmed.length === 0) return requested;
 	const candidates = uniqueTrimmedModels(rawCandidates);
 	if (candidates.includes(trimmed)) return trimmed;
+	// Preserve exact configured pins before alias/prefix expansion against a listing (#66).
+	if (uniqueTrimmedModels(rawExactPins).includes(trimmed)) return trimmed;
 	const lower = trimmed.toLowerCase();
 	const matches = candidates.filter((candidate) => {
 		if (candidate.toLowerCase() === lower) return true;
@@ -276,14 +312,9 @@ function canonicalizeRouteModel(
 	const live =
 		probeConn?.models !== undefined &&
 		(probeConn.modelsSource === "probe" || (probeConn.modelsSource === undefined && probeConn.models.length > 0));
-	const candidates = live
-		? (probeConn?.models ?? [])
-		: [
-				...(conn.wireModels ?? []),
-				conn.defaultModel,
-				...(probeConn?.modelsSource === "cache" ? (probeConn.models ?? []) : []),
-			];
-	return canonicalizeRouteModelId(requested, candidates);
+	const configured = [...(conn.wireModels ?? []), conn.defaultModel];
+	const candidates = live || probeConn?.modelsSource === "cache" ? (probeConn?.models ?? []) : configured;
+	return canonicalizeRouteModelId(requested, candidates, configured);
 }
 
 export function routeConnectionLookup(

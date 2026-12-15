@@ -402,21 +402,20 @@ function unknownModelDiagnostic(
 	const live = probed ? status.discoveredModels : null;
 	if (configured.length === 0 && live === null) return null;
 	if (configured.includes(wireModelId) || (probed && liveCatalogListsModel(status, wireModelId))) return null;
-	const sources = [
-		...(configured.length > 0 ? ["configured wireModels"] : []),
-		...(live !== null && live.length > 0 ? ["live model catalog"] : []),
-	];
-	// A catalog that came back empty is a read that failed, not a server that
-	// serves nothing. Reporting it as a catalog the model is missing from sends
-	// the user to fix the settings entry or add the model to the server, and
-	// both of those are the wrong place to look.
-	if (sources.length === 0) {
+	// `discoveredModelsSource === "probe"` with `[]` is a confirmed zero-model
+	// listing; an unavailable or unreadable listing stays `"none"` (or `"cache"`)
+	// and never enters `live`.
+	if (live !== null && live.length === 0 && configured.length === 0) {
 		return diagnostic(
 			"warning",
-			"model-catalog-unreadable",
-			`connection '${connection.id}' returned no model list, so PanCode could not check whether '${wireModelId}' is served there; requests will send the id as-is. Re-read the catalog with: pancode connections --probe`,
+			"model-catalog-empty",
+			`connection '${connection.id}' confirmed an empty live model catalog, so '${wireModelId}' is not currently advertised there; requests will send the id as-is. Load or expose the model on the server, or re-probe with: pancode connections --probe`,
 		);
 	}
+	const sources = [
+		...(configured.length > 0 ? ["configured wireModels"] : []),
+		...(live !== null ? [live.length > 0 ? "live model catalog" : "confirmed empty live model catalog"] : []),
+	];
 	return diagnostic(
 		"warning",
 		"model-not-in-catalog",

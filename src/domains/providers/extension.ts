@@ -11,14 +11,19 @@ import { effectiveSettings } from "../../core/settings-layers.js";
 import { ensurePiAiRegistered } from "../../engine/ai.js";
 import { registerPancodeApiProviders, setGlobalDefaultMaxOutputTokens } from "../../engine/apis/index.js";
 import { releaseModelsLoadedDuring, releaseScopeFor } from "../../engine/apis/residency.js";
-import { registerPancodeOAuthProviders } from "../../engine/oauth.js";
 
 import { authNotRequiredStatus, connectionRequiresAuth, openAuthStorage, resolveAuthConnection } from "./auth/index.js";
 import { hintCapabilities, mergeCapabilities } from "./capabilities.js";
 import { capabilitiesFromCatalogModel, getCatalogModelForRuntime } from "./catalog.js";
 import { releaseResidentColdRoutes } from "./cold-route.js";
 import { readConnectionCheck } from "./connection-check-record.js";
-import { readConnectionModelSnapshot, recordProbedModelSnapshot } from "./connection-model-cache.js";
+import {
+	type ConnectionModelSnapshot,
+	freshConnectionModelObservedMs,
+	hasConfirmedLiveListing,
+	readConnectionModelSnapshot,
+	recordProbedModelSnapshot,
+} from "./connection-model-cache.js";
 import {
 	type ConnectionHealth,
 	type ConnectionStatus,
@@ -46,7 +51,7 @@ import { registerBuiltinRuntimes } from "./runtimes/builtins.js";
 import { LOCAL_API_KEY_FALLBACK } from "./side-call-auth.js";
 import type { CapabilityFlags } from "./types/capability-flags.js";
 import { EMPTY_CAPABILITIES } from "./types/capability-flags.js";
-import type { ConnectionDescriptor, CopilotModelContextWindows } from "./types/connection-descriptor.js";
+import type { ConnectionDescriptor } from "./types/connection-descriptor.js";
 import type { KnowledgeBase } from "./types/knowledge-base.js";
 import type { ProbeContext, ProbeResult, RuntimeDescriptor } from "./types/runtime-descriptor.js";
 
@@ -137,18 +142,27 @@ function contextWindowProvenanceOf(
 	return "runtime-default";
 }
 
+function usableCatalogProbe(probe: ProbeResult | null): ProbeResult | null {
+	return hasConfirmedLiveListing(probe) ? probe : null;
+}
+
+function usableCachedCatalogProbe(probe: ProbeResult | null): ProbeResult | null {
+	if (!probe?.ok || probe.modelsSource !== "cache" || probe.models === undefined) return null;
+	return uniqueModels(probe.models).length > 0 ? probe : null;
+}
+
 function discoveredModelsSource(
-	probe: ProbeResult | null,
-	preservePreviousProbe: boolean,
-	previous: ConnectionStatus | undefined,
-	cachedModels: ReadonlyArray<string>,
+	catalogProbe: ProbeResult | null,
+	previousHasListing: boolean,
+	cachedSnapshot: ConnectionModelSnapshot | null,
+	cachedProbe: ProbeResult | null,
 	desc: RuntimeDescriptor,
 ): "probe" | "cache" | "runtime" | "none" {
-	if (probe?.ok && probe.models !== undefined) return probe.modelsSource ?? "probe";
-	if (preservePreviousProbe && previous?.discoveredModels && previous.discoveredModels.length > 0) {
-		return previous.discoveredModelsSource === "runtime" ? "runtime" : "cache";
-	}
-	if (cachedModels.length > 0) return "cache";
+	if (catalogProbe !== null) return "probe";
+	// Preserve a prior verified listing (including empty `[]`) as cached across failure or health-only probes (#66).
+	if (previousHasListing) return "cache";
+	// Carry snapshot presence rather than `models.length` so a fresh valid empty snapshot reads back as `cache` (#66).
+	if (cachedSnapshot !== null || cachedProbe !== null) return "cache";
 	if (desc.knownModels && desc.knownModels.length > 0) return "runtime";
 	return "none";
 }
@@ -167,6 +181,7 @@ interface ProbeMerge {
 	discoveredModelLabels: Readonly<Record<string, string>>;
 	discoveredModelCreatedAt?: Readonly<Record<string, string>>;
 	discoveredModelsSource: "probe" | "cache" | "runtime" | "none";
+	discoveredModelsObservedAt?: string;
 	discoveredModelStates: NonNullable<ConnectionStatus["discoveredModelStates"]> | null;
 	discoveredModelEndpoints: NonNullable<ConnectionStatus["discoveredModelEndpoints"]> | null;
 	probeCapabilities: NonNullable<ConnectionStatus["probeCapabilities"]> | null;
@@ -179,68 +194,132 @@ interface ProbeMerge {
 
 /**
  * Merge a fresh probe result with the previous known status. A probe that was
- * not attempted (`probe === null`) or that failed (`probe.ok === false`) must
- * not discard the last successful catalog for an unchanged connection. Failed
- * probes clear resident state; a transient outage keeps models selectable from
- * `cache`, while health and availability (decided by the caller from `probe`)
- * reflect the failure. Only a successful nonempty catalog replaces the cached candidates.
+ * not attempted (`probe === null`), failed (`probe.ok === false`), or returned
+ * health-only (`modelsSource: "none"`) must not discard the last verified catalog
+ * for an unchanged connection while it remains within the cache TTL. Failed and
+ * health-only probes clear resident state; a transient outage keeps models as
+ * `cache` (including a verified empty `[]`), while health and availability
+ * reflect the probe. A newer valid disk snapshot (or an SDK cache probe carrying
+ * it) supersedes an older retained status, while an unwritten live listing stands
+ * over an older, missing, or undated SDK cache until it ages out. A confirmed live
+ * listing (`modelsSource: "probe"`, even empty `[]`, or nonempty legacy output)
+ * replaces earlier list-specific metadata completely instead of rejoining stale
+ * rows (#66).
  */
 function mergeProbeResult(
 	desc: RuntimeDescriptor,
 	connection: ConnectionDescriptor,
 	probe: ProbeResult | null,
 	previous: ConnectionStatus | undefined,
-	cachedModels: ReadonlyArray<string> = [],
-	cachedModelLabels: Readonly<Record<string, string>> = {},
-	cachedModelCreatedAt?: Readonly<Record<string, string>>,
-	cachedModelCapabilities?: Readonly<Record<string, Partial<CapabilityFlags>>>,
-	cachedModelContextWindows?: Readonly<CopilotModelContextWindows>,
-	cachedModelEndpoints?: Readonly<Record<string, string>>,
+	cachedSnapshot: ConnectionModelSnapshot | null = null,
+	nowMs = Date.now(),
 ): ProbeMerge {
-	const probeSucceeded = probe?.ok ?? false;
 	const preserveCatalog = previous !== undefined && sameProbeIdentity(previous.connection, connection);
+	// Explicit `modelsSource: "probe"` certifies even `[]`; legacy bare `[]` without it remains unknown (#66).
+	const catalogProbe = usableCatalogProbe(probe);
+	const cachedProbe = catalogProbe === null ? usableCachedCatalogProbe(probe) : null;
+	const previousHadListing =
+		preserveCatalog && (previous.discoveredModelsSource === "probe" || previous.discoveredModelsSource === "cache");
+	const previousObservedMs = previousHadListing
+		? freshConnectionModelObservedMs(previous?.discoveredModelsObservedAt, nowMs)
+		: null;
+	const snapshotObservedMs =
+		cachedSnapshot !== null ? freshConnectionModelObservedMs(cachedSnapshot.observedAt, nowMs) : null;
+	// An SDK cache probe only borrows the disk snapshot's observation time when it carries that same listing;
+	// an unmatched SDK disk cache has no observation time and is treated as older than any dated listing (#66).
+	const matchedCachedSnapshot =
+		cachedProbe !== null &&
+		cachedSnapshot !== null &&
+		snapshotObservedMs !== null &&
+		sameStringArray(uniqueModels(cachedProbe.models ?? []), uniqueModels(cachedSnapshot.models))
+			? { observedAt: cachedSnapshot.observedAt, observedMs: snapshotObservedMs }
+			: null;
+	const cachedProbeObservedAt = matchedCachedSnapshot?.observedAt;
+	const cachedProbeObservedMs = matchedCachedSnapshot?.observedMs ?? null;
+	// Expire retained in-memory listings at the cache TTL, prefer a strictly newer valid disk snapshot
+	// (or an SDK cache probe carrying it), and keep an unwritten live listing over an older, missing,
+	// or undated SDK cache until it ages out (#66).
+	const preferCachedProbe =
+		catalogProbe === null &&
+		cachedProbe !== null &&
+		(cachedProbeObservedMs !== null
+			? previousObservedMs === null || cachedProbeObservedMs > previousObservedMs
+			: previousObservedMs === null && snapshotObservedMs === null);
+	const preferSnapshot =
+		catalogProbe === null &&
+		!preferCachedProbe &&
+		cachedSnapshot !== null &&
+		snapshotObservedMs !== null &&
+		(previousObservedMs === null || snapshotObservedMs > previousObservedMs);
+	const retainedCachedProbe = preferCachedProbe ? cachedProbe : null;
+	const retainedSnapshot = preferSnapshot ? cachedSnapshot : null;
+	const retainedPrevious =
+		catalogProbe === null &&
+		retainedCachedProbe === null &&
+		retainedSnapshot === null &&
+		previousObservedMs !== null &&
+		previous !== undefined
+			? previous
+			: null;
+	const chosenProbe = catalogProbe ?? retainedCachedProbe;
+	// A rejected SDK cache probe must not overwrite live metadata or clear retained state.
+	const activeProbe = probe?.modelsSource === "cache" ? retainedCachedProbe : probe;
+	const probeSucceeded = activeProbe?.ok ?? false;
 	// Successful metadata replaces the factual snapshot, including absent fields.
-	// Only catalog candidates may survive a successful but empty metadata read.
+	// Only a prior verified listing survives a failed or health-only probe (#66).
 	const preservePrevious = !probeSucceeded && preserveCatalog;
-	// Several catalog adapters return [] when metadata cannot be read. It is
-	// not sufficient evidence to erase the last useful catalog.
-	const catalogProbe = probeSucceeded && probe?.models && probe.models.length > 0 ? probe : null;
+	const keepPreviousListMetadata =
+		preservePrevious &&
+		retainedSnapshot === null &&
+		retainedCachedProbe === null &&
+		(!previousHadListing || retainedPrevious !== null);
+	const cachedModelCapabilities = desc.listsModelCapabilities ? retainedSnapshot?.modelCapabilities : undefined;
+	const cachedModelContextWindows = desc.listsModelCapabilities ? retainedSnapshot?.modelContextWindows : undefined;
 	let probeCapabilities =
-		probe?.discoveredCapabilities ?? (preservePrevious ? previous.probeCapabilities : null) ?? null;
-	let probeModelCapabilities =
-		probe?.modelCapabilities ??
-		(preservePrevious ? previous.probeModelCapabilities : null) ??
-		(catalogProbe === null && cachedModelCapabilities ? { ...cachedModelCapabilities } : null) ??
-		null;
+		activeProbe?.discoveredCapabilities ?? (preservePrevious ? previous.probeCapabilities : null) ?? null;
+	// A confirmed listing replaces list-specific metadata completely instead of rejoining stale rows (#66).
+	let probeModelCapabilities: Readonly<Record<string, Partial<CapabilityFlags>>> | null =
+		chosenProbe !== null
+			? (chosenProbe.modelCapabilities ?? null)
+			: (activeProbe?.modelCapabilities ??
+				(keepPreviousListMetadata ? (previous?.probeModelCapabilities ?? null) : null) ??
+				(cachedModelCapabilities ? { ...cachedModelCapabilities } : null) ??
+				null);
 	const discoveredModelEndpoints =
-		probe?.modelEndpoints ??
-		(preservePrevious ? previous.discoveredModelEndpoints : null) ??
-		(catalogProbe === null && cachedModelEndpoints ? { ...cachedModelEndpoints } : null) ??
-		null;
+		chosenProbe !== null
+			? (chosenProbe.modelEndpoints ?? null)
+			: (activeProbe?.modelEndpoints ??
+				retainedPrevious?.discoveredModelEndpoints ??
+				(retainedSnapshot?.modelEndpoints ? { ...retainedSnapshot.modelEndpoints } : null) ??
+				null);
 	const probeModelContextWindows =
-		probe?.modelContextWindows ??
-		(preservePrevious ? previous.probeModelContextWindows : null) ??
-		(catalogProbe === null && cachedModelContextWindows ? { ...cachedModelContextWindows } : null) ??
-		null;
+		chosenProbe !== null
+			? (chosenProbe.modelContextWindows ?? null)
+			: (activeProbe?.modelContextWindows ??
+				retainedPrevious?.probeModelContextWindows ??
+				(cachedModelContextWindows ? { ...cachedModelContextWindows } : null) ??
+				null);
 	const probeModelId =
-		probe?.discoveredCapabilities !== undefined
-			? (probe.capabilityModelId ?? null)
+		activeProbe?.discoveredCapabilities !== undefined
+			? (activeProbe.capabilityModelId ?? null)
 			: ((preservePrevious ? previous.probeModelId : null) ?? null);
 	let probeNotes =
-		probe?.notes && probe.notes.length > 0 ? probe.notes : preservePrevious ? previous.probeNotes : undefined;
-	const probeSurfaces = probe?.surfaces ?? (preservePrevious ? previous.probeSurfaces : undefined);
+		activeProbe?.notes && activeProbe.notes.length > 0
+			? activeProbe.notes
+			: preservePrevious
+				? previous.probeNotes
+				: undefined;
+	const probeSurfaces = activeProbe?.surfaces ?? (preservePrevious ? previous.probeSurfaces : undefined);
 	const discoveredModels = uniqueModels(
-		catalogProbe?.models ??
-			(preserveCatalog ? previous.discoveredModels : undefined) ??
-			(cachedModels.length > 0 ? cachedModels : undefined) ??
-			desc.knownModels ??
-			[],
+		chosenProbe?.models ?? retainedPrevious?.discoveredModels ?? retainedSnapshot?.models ?? desc.knownModels ?? [],
 	);
 	const discoveredModelStates =
-		probe === null
-			? ((preservePrevious ? previous.discoveredModelStates : null) ?? null)
-			: probe.ok
-				? (probe.modelStates ?? null)
+		activeProbe === null
+			? keepPreviousListMetadata
+				? (previous?.discoveredModelStates ?? null)
+				: null
+			: activeProbe.ok
+				? (activeProbe.modelStates ?? null)
 				: null;
 	// A hosted account window does not move with a network blip, and dropping it
 	// disables threshold compaction for the turn (p6/U1: `36.2K/unknown` on a
@@ -249,12 +328,13 @@ function mergeProbeResult(
 	// windowless read; a local server can restart at another window, so it
 	// still goes unknown.
 	const keepsReportedWindow = preserveCatalog && desc.tier === "cloud" && typeof desc.probeServingWindows === "function";
-	if (keepsReportedWindow && probe?.ok === true && previous !== undefined) {
+	if (keepsReportedWindow && activeProbe?.ok === true && previous !== undefined) {
 		const reported = (caps: Partial<CapabilityFlags> | undefined): number | undefined =>
 			typeof caps?.contextWindow === "number" && caps.contextWindow > 0 ? caps.contextWindow : undefined;
 		if (previous.probeModelCapabilities) {
 			const carried: Record<string, Partial<CapabilityFlags>> = { ...(probeModelCapabilities ?? {}) };
 			for (const [modelId, caps] of Object.entries(previous.probeModelCapabilities)) {
+				if (chosenProbe !== null && !discoveredModels.includes(modelId)) continue;
 				const window = reported(caps);
 				if (window !== undefined && reported(carried[modelId]) === undefined) {
 					carried[modelId] = { ...(carried[modelId] ?? {}), contextWindow: window };
@@ -267,7 +347,7 @@ function mergeProbeResult(
 			probeCapabilities = { ...(probeCapabilities ?? {}), contextWindow: previousWindow };
 		}
 	}
-	if (probe?.ok === false && !keepsReportedWindow) {
+	if (activeProbe?.ok === false && !keepsReportedWindow) {
 		// A failed refresh cannot renew live serving windows or slots. Slot priors have their own expiry.
 		if (probeCapabilities) {
 			const { contextWindow: _staleWindow, parallelSlots: _staleSlots, ...rest } = probeCapabilities;
@@ -289,14 +369,26 @@ function mergeProbeResult(
 		];
 	}
 	const discoveredModelLabels =
-		catalogProbe?.modelLabels ??
-		(catalogProbe === null && preserveCatalog ? previous.discoveredModelLabels : undefined) ??
-		(catalogProbe === null && cachedModels.length > 0 ? cachedModelLabels : undefined) ??
-		{};
+		chosenProbe !== null
+			? (chosenProbe.modelLabels ?? {})
+			: (retainedPrevious?.discoveredModelLabels ?? retainedSnapshot?.modelLabels ?? {});
+	const discoveredModelsObservedAt =
+		catalogProbe !== null
+			? new Date(nowMs).toISOString()
+			: retainedCachedProbe !== null
+				? cachedProbeObservedAt
+				: (retainedPrevious?.discoveredModelsObservedAt ?? retainedSnapshot?.observedAt);
 	const merge: ProbeMerge = {
 		discoveredModels,
 		discoveredModelLabels,
-		discoveredModelsSource: discoveredModelsSource(catalogProbe, preserveCatalog, previous, cachedModels, desc),
+		discoveredModelsSource: discoveredModelsSource(
+			catalogProbe,
+			retainedPrevious !== null,
+			retainedSnapshot,
+			retainedCachedProbe,
+			desc,
+		),
+		...(discoveredModelsObservedAt !== undefined ? { discoveredModelsObservedAt } : {}),
 		discoveredModelStates,
 		discoveredModelEndpoints,
 		probeCapabilities,
@@ -305,9 +397,9 @@ function mergeProbeResult(
 		probeModelId,
 	};
 	const discoveredModelCreatedAt =
-		catalogProbe?.modelCreatedAt ??
-		(catalogProbe === null && preserveCatalog ? previous.discoveredModelCreatedAt : undefined) ??
-		(catalogProbe === null ? cachedModelCreatedAt : undefined);
+		chosenProbe !== null
+			? chosenProbe.modelCreatedAt
+			: (retainedPrevious?.discoveredModelCreatedAt ?? retainedSnapshot?.modelCreatedAt);
 	if (discoveredModelCreatedAt !== undefined) merge.discoveredModelCreatedAt = discoveredModelCreatedAt;
 	if (probeNotes && probeNotes.length > 0) merge.probeNotes = probeNotes;
 	if (probeSurfaces && Object.keys(probeSurfaces).length > 0) merge.probeSurfaces = probeSurfaces;
@@ -462,9 +554,15 @@ function buildConnectionStatus(
 	desc: RuntimeDescriptor | null,
 	probe: ProbeResult | null,
 	previous?: ConnectionStatus,
+	nowMs = Date.now(),
 ): ConnectionStatus {
 	if (previous && !sameProbeIdentity(previous.connection, connection)) previous = undefined;
 	if (!desc) {
+		const previousHadListing =
+			previous !== undefined &&
+			(previous.discoveredModelsSource === "probe" || previous.discoveredModelsSource === "cache");
+		const keepListing =
+			!previousHadListing || freshConnectionModelObservedMs(previous?.discoveredModelsObservedAt, nowMs) !== null;
 		const out: ConnectionStatus = {
 			connection,
 			runtime: null,
@@ -473,12 +571,17 @@ function buildConnectionStatus(
 			health: previous?.health ?? emptyHealth(),
 			capabilities: previous?.capabilities ?? EMPTY_CAPABILITIES,
 			probeCapabilities: previous?.probeCapabilities ?? null,
-			probeModelCapabilities: previous?.probeModelCapabilities ?? null,
-			...(previous?.probeModelContextWindows ? { probeModelContextWindows: previous.probeModelContextWindows } : {}),
+			probeModelCapabilities: keepListing ? (previous?.probeModelCapabilities ?? null) : null,
+			...(keepListing && previous?.probeModelContextWindows
+				? { probeModelContextWindows: previous.probeModelContextWindows }
+				: {}),
 			probeModelId: previous?.probeModelId ?? null,
-			discoveredModels: previous?.discoveredModels ?? [],
-			discoveredModelsSource: previous?.discoveredModelsSource ?? "none",
-			discoveredModelStates: previous?.discoveredModelStates ?? null,
+			discoveredModels: keepListing ? (previous?.discoveredModels ?? []) : [],
+			discoveredModelsSource: keepListing ? (previous?.discoveredModelsSource ?? "none") : "none",
+			...(keepListing && previous?.discoveredModelsObservedAt !== undefined
+				? { discoveredModelsObservedAt: previous.discoveredModelsObservedAt }
+				: {}),
+			discoveredModelStates: keepListing ? (previous?.discoveredModelStates ?? null) : null,
 		};
 		if (previous?.probeNotes && previous.probeNotes.length > 0) out.probeNotes = previous.probeNotes;
 		if (previous?.probeSurfaces) out.probeSurfaces = previous.probeSurfaces;
@@ -486,20 +589,9 @@ function buildConnectionStatus(
 		return out;
 	}
 	const availability = availabilityFor(desc, connection, (t, r) => authStatusFor(authStore, t, r));
-	const cachedSnapshot = readConnectionModelSnapshot(connection);
-	const cachedModels = cachedSnapshot?.models ?? [];
-	const merge = mergeProbeResult(
-		desc,
-		connection,
-		probe,
-		previous,
-		cachedModels,
-		cachedSnapshot?.modelLabels ?? {},
-		cachedSnapshot?.modelCreatedAt,
-		desc.listsModelCapabilities ? cachedSnapshot?.modelCapabilities : undefined,
-		desc.listsModelCapabilities ? cachedSnapshot?.modelContextWindows : undefined,
-		cachedSnapshot?.modelEndpoints,
-	);
+	const catalogProbe = usableCatalogProbe(probe);
+	const cachedSnapshot = catalogProbe !== null ? null : readConnectionModelSnapshot(connection, { nowMs });
+	const merge = mergeProbeResult(desc, connection, probe, previous, cachedSnapshot, nowMs);
 	const { capabilities, contextWindowProvenance } = capabilitiesFor(desc, connection, merge, kb);
 	const healthProbe = probe?.modelsSource === "cache" ? null : probe;
 	const healthy = healthProbe !== null ? healthProbe.ok : null;
@@ -518,7 +610,7 @@ function buildConnectionStatus(
 			? (previous?.health ?? startingHealth(connection))
 			: {
 					status: healthy ? (unservedDefault === null ? "healthy" : "degraded") : catalogOnlyFailure ? "degraded" : "down",
-					lastCheckAt: new Date().toISOString(),
+					lastCheckAt: new Date(nowMs).toISOString(),
 					lastError: healthProbe.error ?? unservedDefault,
 					latencyMs: healthProbe.latencyMs ?? null,
 					...(!healthProbe.ok && probeRefusedCredential(healthProbe) ? { credentialRefused: true } : {}),
@@ -541,6 +633,9 @@ function buildConnectionStatus(
 		discoveredModels: merge.discoveredModels,
 		discoveredModelLabels: merge.discoveredModelLabels,
 		discoveredModelsSource: merge.discoveredModelsSource,
+		...(merge.discoveredModelsObservedAt !== undefined
+			? { discoveredModelsObservedAt: merge.discoveredModelsObservedAt }
+			: {}),
 		discoveredModelStates: merge.discoveredModelStates,
 	};
 	if (merge.probeNotes && merge.probeNotes.length > 0) out.probeNotes = merge.probeNotes;
@@ -629,6 +724,7 @@ function connectionStatusDiffers(previous: ConnectionStatus | undefined, next: C
 		previous.reason !== next.reason ||
 		previous.contextWindowProvenance !== next.contextWindowProvenance ||
 		previous.discoveredModelsSource !== next.discoveredModelsSource ||
+		previous.discoveredModelsObservedAt !== next.discoveredModelsObservedAt ||
 		previous.health.status !== next.health.status ||
 		previous.health.lastCheckAt !== next.health.lastCheckAt ||
 		previous.health.lastError !== next.health.lastError ||
@@ -756,8 +852,9 @@ export function createProvidersBundle(
 		desc: RuntimeDescriptor | null,
 		probe: ProbeResult | null,
 		previous?: ConnectionStatus,
+		nowMs?: number,
 	): ConnectionStatus {
-		return buildConnectionStatus(authStore, kb, connection, desc, probe, previous);
+		return buildConnectionStatus(authStore, kb, connection, desc, probe, previous, nowMs);
 	}
 
 	async function probeConnectionInternal(
@@ -845,10 +942,17 @@ export function createProvidersBundle(
 			}
 			options?.signal?.throwIfAborted();
 			if (!currentProbeConnection(connection)) return null;
-			if (probeResult.ok && typeof desc.probeModels === "function" && !probeResult.models) {
+			// Never retry an explicit listing outcome (`probe`, `cache`, or `none`) via `probeModels` (#66).
+			if (
+				probeResult.ok &&
+				probeResult.modelsSource === undefined &&
+				probeResult.models === undefined &&
+				typeof desc.probeModels === "function"
+			) {
 				try {
 					const ids = await desc.probeModels(connection, probeCtx);
-					probeResult = { ...probeResult, models: ids };
+					// A bare `[]` from `probeModels` cannot distinguish empty from failure; keep only nonempty legacy lists (#66).
+					if (ids.length > 0) probeResult = { ...probeResult, models: ids };
 				} catch {
 					// model discovery is best-effort; keep probe as-is.
 				}
@@ -937,11 +1041,18 @@ export function createProvidersBundle(
 			options?.signal?.throwIfAborted();
 			const current = currentProbeConnection(connection);
 			if (!current) return null;
-			const status = buildStatus(current, desc, probeResult, previous);
+			const nowMs = Date.now();
+			const latest = statuses.get(connection.id) ?? previous;
+			const prior = latest && sameProbeIdentity(latest.connection, current) ? latest : undefined;
+			const status = buildStatus(current, desc, probeResult, prior, nowMs);
 			if (toolProbe) status.toolProbe = toolProbe;
 			statuses.set(connection.id, status);
 			catalogRevision++;
-			recordProbedModelSnapshot(connection, desc, probeResult);
+			if (hasConfirmedLiveListing(probeResult) && !recordProbedModelSnapshot(connection, desc, probeResult, { nowMs })) {
+				writeDiagnostic(
+					`[providers:cache] failed to persist model snapshot for connection '${connection.id}'; live view is updated, stale disk cache may remain (#66)`,
+				);
+			}
 			// The residency probe is what resumes a role a cold slot stopped (cold-route.ts).
 			releaseResidentColdRoutes(status);
 			// Durable so the next process resolves this endpoint's real slot count
@@ -1073,7 +1184,6 @@ export function createProvidersBundle(
 			stopped = false;
 			ensurePiAiRegistered();
 			registerPancodeApiProviders();
-			registerPancodeOAuthProviders();
 			registerBuiltinRuntimes(registry);
 			const settings = readConfig();
 			setGlobalDefaultMaxOutputTokens(settings.chat.maxOutputTokens);

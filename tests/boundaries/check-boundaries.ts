@@ -1111,7 +1111,7 @@ const STAGE0_SEAMS: ReadonlyArray<Stage0Seam> = [
 	{
 		module: "src/engine/oauth.ts",
 		reason:
-			"OAuth provider registration for `auth`/`configure` and the prompt shape `oauth-select` renders. Reaches only alcf-oauth, none of it terminal rendering.",
+			"OAuth flows for `auth`/`configure` (via providers auth storage) and the prompt shape `oauth-select` renders. Reaches only oauth-browser and Pi OAuth providers, none of it terminal rendering.",
 	},
 	{
 		module: "src/engine/session.ts",

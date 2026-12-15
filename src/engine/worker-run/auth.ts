@@ -11,7 +11,6 @@ import { requestModelRouteRefresh } from "../../core/sandbox/egress/model-route-
 import { openAuthStorage } from "../../domains/providers/auth/index.js";
 import type { AuthResolution } from "../../domains/providers/auth/storage.js";
 import type { EngineAgentOptions } from "../agent.js";
-import { registerPancodeOAuthProviders } from "../oauth.js";
 import type { WorkerRunInput } from "../worker-run-types.js";
 import type { WorkerRunScope } from "./scope.js";
 
@@ -66,7 +65,6 @@ export function createWorkerAuth(scope: WorkerRunScope) {
 		scope.workerTelemetry?.stage("auth", "start");
 		let refreshed: boolean | undefined;
 		try {
-			registerPancodeOAuthProviders();
 			const resolved = await openAuthStorage().resolveApiKey(input.authProfile, {
 				includeFallback: false,
 				...(input.signal ? { signal: input.signal } : {}),

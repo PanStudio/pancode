@@ -10,7 +10,6 @@
 
 import type { PancodeSettings } from "../../core/config.js";
 import { formatRouteTarget } from "../../core/routes.js";
-import { findBuiltinRuntimeBootMetadata } from "../../core/runtimes/boot-manifest.js";
 import type { CallRouteOrigin } from "../../core/telemetry/schemas.js";
 import { connectionImplementsDecide, resolveSideRoute, type SideRouteResolution } from "../providers/cold-route.js";
 import type { ProvidersContract } from "../providers/contract.js";
@@ -76,18 +75,13 @@ export function resolveDecideRoutes(
 		if (connection === undefined) continue;
 		const decides = connectionImplementsDecide(providers, connection);
 		const declared = matchingDeclaredEngine(settings, connection.id, entry.model);
-		const bootMeta = findBuiltinRuntimeBootMetadata(connection.runtime);
 		const kind: EngineSettings["kind"] = declared?.kind ?? (decides ? "systemone" : "llm");
-		const model =
-			entry.model ?? declared?.model ?? (kind === "systemone" ? bootMeta?.decisionAlias?.defaultModel : undefined);
-		const profile =
-			kind === "systemone"
-				? ((declared?.kind === "systemone" ? declared.profile : undefined) ?? bootMeta?.decisionAlias?.profile)
-				: undefined;
+		const model = entry.model ?? declared?.model;
+		const profile = kind === "systemone" && declared?.kind === "systemone" ? declared.profile : undefined;
 		const engine: EngineSettings = {
 			kind,
 			connection: connection.id,
-			...(model !== undefined && model !== null ? { model } : {}),
+			...(model !== undefined ? { model } : {}),
 			...(profile !== undefined ? { profile } : {}),
 		};
 		engines.push({

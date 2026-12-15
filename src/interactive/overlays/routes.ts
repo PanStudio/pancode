@@ -17,7 +17,7 @@ import {
 	formatRowOrigin,
 	formatRowTarget,
 	hasSessionOnlyRoute,
-	inferPlanMain,
+	planWithInferredMain,
 	type RouteProbeState,
 	type RouteRow,
 	routeConnectionLookup,
@@ -27,7 +27,6 @@ import { dataClassWord } from "../../core/views/data-class-words.js";
 import type { RouteBreakerView } from "../../domains/dispatch/contract.js";
 import { createMeasuredRouteOrderer } from "../../domains/dispatch/index.js";
 import {
-	isOrchestratorEligibleRuntime,
 	type ProvidersContract,
 	planRoutes,
 	type RouteInventoryAgent,
@@ -351,16 +350,16 @@ class RoutesOverlayView implements Component {
 		const registry = getRuntimeRegistry();
 		const statuses = this.deps.providers.list();
 		const agents = this.deps.agents?.() ?? [];
-		const plan = planRoutes({
-			settings,
-			main: inferPlanMain(settings, statuses, (id) => {
-				const rt = registry.get(id);
-				return rt === null || isOrchestratorEligibleRuntime(rt);
+		const plan = planWithInferredMain(settings, (main) =>
+			planRoutes({
+				settings,
+				main,
+				statuses,
+				runtimeFor: (id) => this.deps.providers.getRuntime(id) ?? registry.get(id),
+				...(agents.length > 0 ? { agents } : {}),
+				knowledgeBase: this.deps.providers.knowledgeBase,
 			}),
-			statuses,
-			runtimeFor: (id) => registry.get(id),
-			...(agents.length > 0 ? { agents } : {}),
-		});
+		);
 		const entries: Array<{ role: string; text: string; value: Parameters<typeof setRoute>[2]; reason: string }> = [
 			// A routed or explicitly disabled main is the operator's own; saving an inferred target would drop fallbacks or overwrite `off`.
 			...(plan.main && routeOf(settings, "main").status === "unrouted"

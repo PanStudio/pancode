@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 /**
- * The typed wire at `/v1/systemone` (TypeSafe Jev, laya-serve, clm-serve)
- * and Inception's `/v1/decisions`. One parser for all of them, so an
- * answer that would mislead a gate is dropped the same way whoever sent it.
+ * The typed wire at `/v1/systemone` (`systemone` servers such as `laya-serve`,
+ * `clm-serve`, or hosted `/v1/systemone` endpoints) and Inception's `/v1/decisions`.
+ * One parser for all of them, so an answer that would mislead a gate is dropped
+ * the same way whoever sent it.
  */
 
 import { probeJson } from "../../probe/http.js";
@@ -101,8 +102,8 @@ function parseAnswer(raw: unknown, question: DecisionQuestion): DecisionAnswer |
 	if (score !== undefined) answer.score = score;
 	const legend = stringMap(row.legend);
 	if (legend) answer.legend = legend;
-	// A noul's certainty is read from its probability (`answerCertainty`). Jev
-	// sends no confidence on a noul; laya-serve, which speaks this wire, sends
+	// A noul's certainty is read from its probability (`answerCertainty`). Some
+	// `/v1/systemone` servers omit confidence on a noul, while `laya-serve` sends
 	// max(p, 1 - p), a scale that never falls below 0.5 and so would clear every
 	// abstention floor with a coin-flip.
 	const confidence = type === "noul" ? undefined : numberOrUndefined(row.confidence);

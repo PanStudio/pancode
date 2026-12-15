@@ -95,7 +95,7 @@ export function warnRefused(wizard: Wizard, answers: Answers): void {
 }
 
 /**
- * An app on this computer (LM Studio, Lemonade) takes no key unless its owner turned one on, and asking
+ * An app on this computer (LM Studio) takes no key unless its owner turned one on, and asking
  * before the address reads as a question about something the user never set up. The address step routes
  * back to the credential step when the app refuses the request, and the missing-list screen offers it, so
  * the question waits for either. A server or gateway stays asked first: those are often shared and keyed.

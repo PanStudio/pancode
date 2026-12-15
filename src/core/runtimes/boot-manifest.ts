@@ -11,13 +11,7 @@
  * is copied here by hand.
  */
 
-import type {
-	DecisionAlias,
-	RuntimeAuth,
-	RuntimeKind,
-	RuntimeTier,
-} from "../../domains/providers/types/runtime-descriptor.js";
-import { TYPESAFE_DEFAULT_MODEL } from "./typesafe-model.js";
+import type { RuntimeAuth, RuntimeKind, RuntimeTier } from "../../domains/providers/types/runtime-descriptor.js";
 
 export interface RuntimeBootMetadata {
 	id: string;
@@ -31,11 +25,9 @@ export interface RuntimeBootMetadata {
 	decides?: true;
 	/** The descriptor declares `defaultCapabilities.chat: false`. */
 	chat?: false;
-	decisionAlias?: DecisionAlias;
 }
 
 export const BUILTIN_RUNTIME_BOOT_MANIFEST: ReadonlyArray<RuntimeBootMetadata> = [
-	{ id: "alcf", kind: "http", tier: "cloud", auth: "oauth" },
 	{ id: "anthropic", kind: "http", tier: "cloud", auth: "api-key", credentialsEnvVar: "ANTHROPIC_API_KEY" },
 	{ id: "anthropic-max", kind: "http", tier: "cloud", auth: "oauth" },
 	{ id: "deepseek", kind: "http", tier: "cloud", auth: "api-key", credentialsEnvVar: "DEEPSEEK_API_KEY" },
@@ -53,18 +45,6 @@ export const BUILTIN_RUNTIME_BOOT_MANIFEST: ReadonlyArray<RuntimeBootMetadata> =
 	{ id: "openai", kind: "http", tier: "cloud", auth: "api-key", credentialsEnvVar: "OPENAI_API_KEY" },
 	{ id: "openai-codex", kind: "http", tier: "cloud", auth: "oauth" },
 	{ id: "openrouter", kind: "http", tier: "cloud", auth: "api-key", credentialsEnvVar: "OPENROUTER_API_KEY" },
-	{
-		id: "typesafe-jev",
-		kind: "http",
-		tier: "cloud",
-		auth: "api-key",
-		credentialsEnvVar: "TYPESAFE_API_KEY",
-		decides: true,
-		chat: false,
-		decisionAlias: { name: "jev", defaultModel: TYPESAFE_DEFAULT_MODEL, profile: "jev" },
-	},
-	{ id: "lemonade-anthropic", kind: "http", tier: "local-native", auth: "api-key" },
-	{ id: "lemonade", kind: "http", tier: "local-native", auth: "api-key" },
 	{ id: "llamacpp", kind: "http", tier: "local-native", auth: "api-key" },
 	{ id: "llamacpp-anthropic", kind: "http", tier: "local-native", auth: "api-key" },
 	{ id: "llamacpp-completion", kind: "http", tier: "local-native", auth: "api-key", chat: false },

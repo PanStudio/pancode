@@ -12,7 +12,6 @@ export const VISION_SIDECAR_RUNTIME_IDS: ReadonlySet<string> = new Set([
 	"lmstudio",
 	"vllm",
 	"sglang",
-	"lemonade",
 ]);
 
 /** Whether a connection runtime can serve the `vision` sidecar role. */

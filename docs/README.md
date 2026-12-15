@@ -83,7 +83,6 @@ in your browser.
 | Connecting a model: connections, providers, auth, the settings center and inventory, live routing versus saved defaults, scoped routes and route sets, model profiles, and local runtime settings | [Configuration and Connections](guide/configuration-and-connections.md) |
 | Settings keys with defaults, project files, local stdio MCP trust, and CLI flag and tool argument contracts | [Configuration Reference](guide/configuration-reference.md) |
 | Runtime discovery, model capabilities, local overlays, and field notes | [Model Catalog](architecture/model-catalog.md) |
-| Argonne ALCF Sophia and Metis connections over Globus OAuth | [ALCF Provider](architecture/alcf-provider.md) |
 | Context windows, output reserves and request fit, compaction against a window threshold and a token ceiling, fold stages, small-window rules and step checkpoints, prefix caching, project handbooks, and the codemap | [Context Engine](architecture/context-engine.md) |
 | Codemap, bounded orientation, current project evidence, and artifact compatibility | [Project Context](architecture/project-context.md) |
 | Choose compaction and recover interrupted handoffs | [Context Continuity](guide/context-continuity.md) |

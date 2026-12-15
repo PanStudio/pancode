@@ -26,6 +26,7 @@ import {
 } from "./types/connection-descriptor.js";
 import type { ProbeResult, RuntimeDescriptor } from "./types/runtime-descriptor.js";
 
+// Default freshness of discovered models; unchanged snapshots are checked at half this age.
 export const CONNECTION_MODEL_CACHE_TTL_MS = 24 * 60 * 60 * 1_000;
 const CONNECTION_MODEL_CACHE_VERSION = 1;
 const CONNECTION_MODEL_CACHE_MAX_MODELS = 4_096;
@@ -161,11 +162,7 @@ function cachedCapabilities(value: unknown): CachedModelCapabilities | null {
 	}
 	if (typeof row.reasoningNumericEffort === "boolean") out.reasoningNumericEffort = row.reasoningNumericEffort;
 	if (positiveInteger(row.reasoningBudgetCap)) out.reasoningBudgetCap = row.reasoningBudgetCap;
-	if (
-		row.thinkingControlRuntime === "lmstudio" ||
-		row.thinkingControlRuntime === "llamacpp" ||
-		row.thinkingControlRuntime === "flm"
-	) {
+	if (row.thinkingControlRuntime === "lmstudio" || row.thinkingControlRuntime === "llamacpp") {
 		out.thinkingControlRuntime = row.thinkingControlRuntime;
 	}
 	if (
@@ -317,6 +314,19 @@ export function readConnectionModelSnapshot(
 	return snapshot;
 }
 
+/** Parse a listing's ISO observation timestamp and return its epoch ms only while within the cache TTL. */
+export function freshConnectionModelObservedMs(
+	observedAt: string | null | undefined,
+	nowMs = Date.now(),
+	ttlMs = CONNECTION_MODEL_CACHE_TTL_MS,
+): number | null {
+	if (typeof observedAt !== "string") return null;
+	const observedMs = Date.parse(observedAt);
+	if (!Number.isFinite(observedMs)) return null;
+	if (observedMs > nowMs || nowMs - observedMs >= ttlMs) return null;
+	return observedMs;
+}
+
 function readSnapshotFile(
 	connection: Pick<ConnectionDescriptor, "id" | "runtime" | "url"> & Partial<Pick<ConnectionDescriptor, "contextTier">>,
 	options: ConnectionModelCacheOptions,
@@ -328,10 +338,7 @@ function readSnapshotFile(
 		if (snapshot === null) return null;
 		if (snapshot.connectionId !== connection.id || snapshot.runtimeId !== connection.runtime) return null;
 		if (snapshot.url !== (connection.url ?? null)) return null;
-		const observedMs = Date.parse(snapshot.observedAt);
-		const nowMs = options.nowMs ?? Date.now();
-		const ttlMs = options.ttlMs ?? CONNECTION_MODEL_CACHE_TTL_MS;
-		if (observedMs > nowMs || nowMs - observedMs >= ttlMs) return null;
+		if (freshConnectionModelObservedMs(snapshot.observedAt, options.nowMs, options.ttlMs) === null) return null;
 		return projectToReaderTier(snapshot, connection);
 	} catch {
 		return null;
@@ -399,16 +406,33 @@ export function recordConnectionModelSnapshot(
 }
 
 /**
- * Record what a successful probe listed, with everything the listing said. A probe that answered from this cache
- * records nothing, and a partial rewrite would drop the capabilities a later process needs to answer from it.
+ * Whether `probe` carries a confirmed live listing that may write or clear a persisted snapshot (#66).
+ * Only `modelsSource: "probe"` (including a verified empty `[]`) or a nonempty legacy listing with
+ * omitted `modelsSource` qualifies; health-only (`"none"`), failures, SDK cache (`"cache"`), and
+ * legacy bare `[]` never write or renew a snapshot.
+ */
+export function hasConfirmedLiveListing(probe: ProbeResult | null | undefined): boolean {
+	if (!probe?.ok || probe.models === undefined) return false;
+	if (probe.modelsSource === "cache" || probe.modelsSource === "none") return false;
+	const models = normalizedModels(probe.models);
+	if (probe.modelsSource === "probe") return probe.models.length === 0 || models.length > 0;
+	return models.length > 0;
+}
+
+/**
+ * Record what a confirmed live probe listed, with everything the listing said (#66).
+ * A verified empty `probe` listing atomically replaces the matching snapshot with `models: []`.
+ * Health-only, failed, SDK-cache, and legacy bare-empty results never write or renew a snapshot.
  */
 export function recordProbedModelSnapshot(
 	connection: Pick<ConnectionDescriptor, "id" | "runtime" | "url"> & Partial<Pick<ConnectionDescriptor, "contextTier">>,
 	runtime: Pick<RuntimeDescriptor, "listsModelCapabilities">,
 	probe: ProbeResult,
-): void {
-	if (!probe.ok || probe.modelsSource === "cache" || probe.models === undefined || probe.models.length === 0) return;
-	recordConnectionModelSnapshot(connection, probe.models, {
+	options: Pick<ConnectionModelCacheOptions, "nowMs"> = {},
+): boolean {
+	if (!hasConfirmedLiveListing(probe) || probe.models === undefined) return false;
+	return recordConnectionModelSnapshot(connection, probe.models, {
+		...(options.nowMs !== undefined ? { nowMs: options.nowMs } : {}),
 		...(probe.modelLabels ? { modelLabels: probe.modelLabels } : {}),
 		...(probe.modelCreatedAt ? { modelCreatedAt: probe.modelCreatedAt } : {}),
 		...(runtime.listsModelCapabilities && probe.modelCapabilities ? { modelCapabilities: probe.modelCapabilities } : {}),

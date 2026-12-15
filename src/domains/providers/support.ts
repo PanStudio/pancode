@@ -43,7 +43,6 @@ export interface ResolvedProviderReference {
 }
 
 const SUMMARY_BY_RUNTIME_ID: Readonly<Record<string, string>> = {
-	alcf: "ALCF inference gateway (Sophia/Metis) via Globus",
 	anthropic: "Anthropic API",
 	"anthropic-max": "Claude Pro/Max subscription via Anthropic OAuth",
 	"claude-code": "Claude Code subscription via installed claude CLI",
@@ -105,7 +104,7 @@ function classifyGroup(runtime: RuntimeDescriptor): ProviderSupportGroup {
 	// hosted API with unusually good discovery, while generic compatible
 	// endpoints can be either hosted or self-managed. Deployment tier is the
 	// honest classifier when the descriptor knows it.
-	if (runtime.tier === "cloud" || runtime.id === "alcf") return "cloud-api";
+	if (runtime.tier === "cloud") return "cloud-api";
 	if (runtime.auth === "oauth" || runtime.auth === "claude-cli") return "subscription";
 	if (catalogProviderForRuntime(runtime.id) || (runtime.auth === "api-key" && !runtime.probe)) return "cloud-api";
 	return "local-http";
@@ -191,10 +190,7 @@ export function buildProviderSupportEntry(runtime: RuntimeDescriptor): ProviderS
 		connectable: runtime.auth === "oauth" || runtime.auth === "api-key",
 		supportsCustomUrl:
 			runtime.kind === "http" &&
-			(classifyGroup(runtime) === "local-http" ||
-				runtime.id === "openai-compat" ||
-				runtime.id === "anthropic-compat" ||
-				runtime.id === "alcf"),
+			(classifyGroup(runtime) === "local-http" || runtime.id === "openai-compat" || runtime.id === "anthropic-compat"),
 	};
 }
 

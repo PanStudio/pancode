@@ -6,8 +6,8 @@
  * Some OpenAI-compatible servers return the model's raw chat-template text
  * instead of normalized `content`, `reasoning_content` and `tool_calls` fields.
  * vLLM does so whenever it runs without `--reasoning-parser openai_gptoss` or
- * `--tool-call-parser openai`, and ALCF Sophia is such a vLLM deployment whose
- * flags the operator does not control (#435). In that mode gpt-oss leaks frames
+ * `--tool-call-parser openai`, such as a hosted deployment whose flags the
+ * operator does not control (#435). In that mode gpt-oss leaks frames
  * such as `<|start|>assistant<|channel|>final<|message|>` into visible output
  * (#23) and addresses tool calls to `functions.<name>` on the commentary
  * channel. This parser reads the header grammar

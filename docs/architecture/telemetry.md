@@ -275,7 +275,7 @@ Cost is a `Pricing`: `usd` is a `Fact<number>`, `pricedBy` says where the rates 
 
 1. A connection's declared `pricing` rate map gives `connection-rates`, or `free` (`zero-rates`) when every declared rate is 0. An omitted `cacheRead` takes the `input` rate, so a connection priced with only input and output bills cached prompt tokens at its input price, and an omitted `cacheWrite` counts as 0.
 2. `pricing: free` gives `free` (`declared`).
-3. A runtime whose tier is `local-native` (`llamacpp` and its variants, `lmstudio`, `ollama`, `vllm`, `sglang`, `lemonade`) gives `free` (`local-native`).
+3. A runtime whose tier is `local-native` (`llamacpp` and its variants, `lmstudio`, `ollama`, `vllm`, `sglang`) gives `free` (`local-native`).
 4. A PanCode catalog row for the runtime and wire model, or else a `pi-ai` catalog entry for the runtime's catalog provider and wire model, gives `catalog`, with an estimated amount.
 5. Otherwise `pricedBy` is `none` and the amount is unknown.
 

@@ -52,7 +52,7 @@ export interface CapabilityFlags {
 	reasoning: boolean;
 	thinkingFormat?: ThinkingFormat;
 	/** Probe-declared upstream control dialect only; never changes gateway routing or residency. */
-	thinkingControlRuntime?: "lmstudio" | "llamacpp" | "flm";
+	thinkingControlRuntime?: "lmstudio" | "llamacpp";
 	/**
 	 * Levels the server itself enumerates for this model (LM Studio `allowed_options`
 	 * mapped onto PanCode's vocabulary). A live report only: no profile or catalog sets it,

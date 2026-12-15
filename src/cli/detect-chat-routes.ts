@@ -27,7 +27,7 @@ import type { Candidate } from "../domains/install/setup-status.js";
 import { connectionRequiresAuth, openAuthStorage, resolveAuthConnection } from "../domains/providers/auth/index.js";
 import { copilotCliHint, detectCopilotLogin } from "../domains/providers/copilot-setup.js";
 import { isOrchestratorEligibleRuntime } from "../domains/providers/eligibility.js";
-import { offeredAsChatModel, planRoutes } from "../domains/providers/index.js";
+import { offeredAsChatModel, planRoutes, readPassiveLocalModels } from "../domains/providers/index.js";
 import { getRuntimeRegistry } from "../domains/providers/registry.js";
 import { registerBuiltinRuntimes } from "../domains/providers/runtimes/builtins.js";
 import { buildProviderSupportEntry } from "../domains/providers/support.js";
@@ -109,13 +109,26 @@ function readModelListJson(url: string, signal: AbortSignal): Promise<unknown> {
 	});
 }
 
+/** Adapt a caller-supplied `readJson` hook to `fetch` for `readPassiveLocalModels`. */
+function fetchFromReadJson(readJson: typeof readModelListJson): typeof globalThis.fetch {
+	return async (input, init) => {
+		const url = typeof input === "string" ? input : input instanceof URL ? input.toString() : input.url;
+		const signal = init?.signal ?? new AbortController().signal;
+		const body = await readJson(url, signal);
+		return new Response(JSON.stringify(body), {
+			status: 200,
+			headers: { "content-type": "application/json" },
+		});
+	};
+}
+
 interface ServedModel {
 	model: string;
 	ownedBy?: string;
 }
 
 /** Server-reported `owned_by` values that identify a specific runtime when several share a default port. */
-const OWNED_BY_RUNTIME_IDS = new Set(["vllm", "sglang", "llamacpp", "lemonade"]);
+const OWNED_BY_RUNTIME_IDS = new Set(["vllm", "sglang", "llamacpp"]);
 
 /** Passive discovery only: one deadline, fixed origins, no redirects or credentials. */
 async function localModels(
@@ -146,13 +159,17 @@ async function localModels(
 							models?: { name?: string }[];
 						};
 						// The first chat model: a server's list can start with an embedding model.
-						const ids = url.endsWith("/api/tags")
-							? (body.models ?? []).map((entry) => entry?.name)
-							: (body.data ?? []).map((entry) => entry?.id);
-						const model = ids.find(
-							(id) => typeof id === "string" && id.trim() !== "" && !UNSHOWABLE.test(id) && offeredAsChatModel(id),
-						);
-						const rawOwnedBy = url.endsWith("/api/tags") ? undefined : body.data?.[0]?.owned_by;
+						const isEligible = (id: unknown): id is string =>
+							typeof id === "string" && id.trim() !== "" && !UNSHOWABLE.test(id) && offeredAsChatModel(id);
+						let model: string | undefined;
+						let rawOwnedBy: string | undefined;
+						if (url.endsWith("/api/tags")) {
+							model = (body.models ?? []).find((entry) => isEligible(entry?.name))?.name;
+						} else {
+							const row = (body.data ?? []).find((entry) => isEligible(entry?.id));
+							model = row?.id;
+							rawOwnedBy = row?.owned_by;
+						}
 						const ownedBy =
 							typeof rawOwnedBy === "string" && rawOwnedBy.trim() !== "" ? rawOwnedBy.trim().toLowerCase() : undefined;
 						if (!controller.signal.aborted && typeof model === "string" && model.trim()) {
@@ -202,9 +219,15 @@ function routesFromServedModels(
 		const { model, ownedBy } = entry;
 		const byOwner =
 			ownedBy && OWNED_BY_RUNTIME_IDS.has(ownedBy) ? sharing.find((candidate) => candidate.id === ownedBy) : undefined;
+		const onlyLlamaCpp = sharing.every(
+			(candidate) => candidate.id === "llamacpp" || candidate.id.startsWith("llamacpp-"),
+		);
 		const runtime =
 			sharing.length > 1
-				? (byOwner ?? sharing.find((candidate) => candidate.id === "openai-compat") ?? sharing[0])
+				? (byOwner ??
+					sharing.find((candidate) => candidate.id === "openai-compat") ??
+					(onlyLlamaCpp ? runtimes.find((candidate) => candidate.id === "openai-compat") : undefined) ??
+					sharing[0])
 				: sharing[0];
 		if (!runtime || !model) continue;
 		const id = deriveConnectionId(idPrefix(runtime), [
@@ -271,12 +294,13 @@ interface RouteDiscovery {
 async function detectChatRoutes(
 	settings: Readonly<PancodeSettings>,
 	{
-		readJson = readModelListJson,
+		readJson,
 		headless = false,
 		env,
 		inspectComponent,
 		copilotCheck = "models",
-	}: RouteDiscovery & { copilotCheck?: "status" | "models" | "hint" } = {},
+		localScanMode = "startup",
+	}: RouteDiscovery & { copilotCheck?: "status" | "models" | "hint"; localScanMode?: "startup" | "setup" } = {},
 ): Promise<DetectedChatRoute[]> {
 	const registry = getRuntimeRegistry();
 	registerBuiltinRuntimes(registry);
@@ -331,11 +355,21 @@ async function detectChatRoutes(
 	}
 	// Headless keeps the Copilot keychain closed and must not send prompts to whoever owns a loopback port.
 	if (headless) return routes;
-	const loopbackOrigins = Object.keys(DEFAULT_PORTS).map((runtimeId) => ({
-		runtimeId,
-		url: defaultUrlFor(runtimeId),
-	}));
-	const local = localModels(readJson, loopbackOrigins, 400);
+	const loopbackOrigins =
+		localScanMode === "setup"
+			? null
+			: Object.keys(DEFAULT_PORTS).map((runtimeId) => ({
+					runtimeId,
+					url: defaultUrlFor(runtimeId),
+				}));
+	const local = loopbackOrigins !== null ? localModels(readJson ?? readModelListJson, loopbackOrigins, 400) : null;
+	const passiveLocal =
+		localScanMode === "setup"
+			? readPassiveLocalModels(
+					settings.connections.map((connection) => connection.url),
+					readJson !== undefined ? { fetch: fetchFromReadJson(readJson) } : {},
+				)
+			: null;
 	const copilot = runtimes.find((entry) => entry.id === "copilot-sdk");
 	if (
 		!interopDisabled(env) &&
@@ -366,10 +400,30 @@ async function detectChatRoutes(
 			});
 		}
 	}
-	const served = await local;
-	routes.push(
-		...routesFromServedModels(runtimes, loopbackOrigins, served, settings.connections, (runtime) => runtime.id),
-	);
+	if (passiveLocal !== null) {
+		const candidates = await passiveLocal;
+		const localRoutes: DetectedChatRoute[] = [];
+		const seenUrls = new Set<string>();
+		const fallbackRuntime = runtimes.find((entry) => entry.id === "openai-compat");
+		for (const candidate of candidates) {
+			if (seenUrls.has(candidate.url)) continue;
+			const runtime = runtimes.find((entry) => entry.id === candidate.runtimeId) ?? fallbackRuntime;
+			if (!runtime) continue;
+			seenUrls.add(candidate.url);
+			const id = deriveConnectionId(runtime.id, [
+				...settings.connections,
+				...localRoutes.map((route) => route.connection),
+			]);
+			const connection = buildDescriptor(runtime, id, { url: candidate.url, model: candidate.modelId });
+			localRoutes.push({ source: candidate.url, runtime, connection, model: candidate.modelId });
+		}
+		routes.push(...localRoutes);
+	} else if (local !== null && loopbackOrigins !== null) {
+		const served = await local;
+		routes.push(
+			...routesFromServedModels(runtimes, loopbackOrigins, served, settings.connections, (runtime) => runtime.id),
+		);
+	}
 	return routes;
 }
 
@@ -473,7 +527,7 @@ async function rankChatRoutes(
 	options: RouteDiscovery,
 	copilotCheck: "status" | "hint",
 ): Promise<OnboardingOfferedRoute[]> {
-	const routes = await detectChatRoutes(settings, { ...options, copilotCheck });
+	const routes = await detectChatRoutes(settings, { ...options, copilotCheck, localScanMode: "setup" });
 	const ranked = routes.map((route) => ({ ...route, kind: candidateSource(route) }));
 	ranked.sort((a, b) => CANDIDATE_RANK[a.kind] - CANDIDATE_RANK[b.kind]);
 	const seen = new Set<string>();

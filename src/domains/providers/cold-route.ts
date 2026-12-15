@@ -78,6 +78,7 @@ const stoppedSlots = new Map<string, StoppedSlot>();
 const unreachableRefusals = new WeakSet<object>();
 /** When route resolution last asked for a probe of each skipped connection, on the monotonic clock. */
 const resolutionReprobes = new Map<string, number>();
+// Throttle resolution probes per skipped connection, independently of dispatch retry cooldown.
 const RESOLUTION_REPROBE_INTERVAL_MS = 30_000;
 /** `connection\0model\0session\0role\0target` for each fallback already announced. */
 const announcedFallbacks = new Set<string>();
@@ -140,8 +141,7 @@ function runtimeImplementsVerb(
 		if (runtime !== null) return runtime.defaultCapabilities?.chat !== false || connection.capabilities?.chat === true;
 		if (bootMeta === null) return false;
 		return (
-			connection.capabilities?.chat === true ||
-			!["typesafe-jev", "systemone", "llamacpp-embed", "llamacpp-rerank"].includes(bootMeta.id)
+			connection.capabilities?.chat === true || !["systemone", "llamacpp-embed", "llamacpp-rerank"].includes(bootMeta.id)
 		);
 	}
 	if (verb === "decide") {
