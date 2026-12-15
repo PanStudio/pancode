@@ -90,6 +90,7 @@ export function createAcpRuntimeNoticeRelay(
 				key: notice.key,
 			};
 			if (sessionId !== null) send(sessionId, relayed);
+			else if (relayed.key.startsWith("context:wiki-landing-offer:")) return;
 			else if (held.has(relayed.key) || held.size < MAX_HELD_NOTICES)
 				held.set(relayed.key, { notice: relayed, dedupe: false });
 		},
@@ -118,7 +119,15 @@ export function subscribeAcpNotices(
 	};
 	const unsubscribers = [
 		bus.subscribe("runtime.notice_raised", (payload) => relay.raise(payload, boundSession())),
-		subscribeSessionNotices(bus, (notice) => relay.session(notice, boundSession())),
+		subscribeSessionNotices(
+			bus,
+			(notice, fact) => {
+				const sessionId = boundSession();
+				if (fact === "context.wiki_landing_offer" && sessionId === null) return;
+				relay.session(notice, sessionId);
+			},
+			{ boundSession },
+		),
 		bus.subscribe("session.reloaded", announce),
 		// A deferred extensions or MCP reload can change extension commands or MCP prompts after the report went out.
 		bus.subscribe("reload.applied", announce),

@@ -3,6 +3,7 @@
 import type { AcpHostReport, acpCommandControl } from "../../acp/commands.js";
 import { mainRoute, setRoute } from "../../core/route-layers.js";
 import { sessionTelemetryContext } from "../../core/telemetry/context.js";
+import { formatWikiRead, readWikiSnapshot } from "../../domains/context/index.js";
 import { runOperatorRecall } from "../../domains/context/working-set/operator-recall.js";
 import { agentRoleFactsResolver } from "../../domains/dispatch/execution-role.js";
 import { mcpPromptSlashRows } from "../../domains/hub/submit-expansion.js";
@@ -195,6 +196,10 @@ export function acpCommandHost(input: AcpCommandHostInput): Parameters<typeof ac
 			: {}),
 		// The context verbs the TUI reaches through its hub. Each answers the
 		// wire client with how it ended, because nothing else reaches one.
+		runContextWiki: async (query?: string): Promise<AcpHostReport> => {
+			const snapshot = await readWikiSnapshot(process.cwd());
+			return { level: "info", text: formatWikiRead(snapshot, query).join("\n") };
+		},
 		...(session
 			? {
 					runCompact: async (instructions: string | undefined): Promise<AcpHostReport> => {

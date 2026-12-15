@@ -1,12 +1,13 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+import { createHash } from "node:crypto";
 import { existsSync } from "node:fs";
 import { resolve } from "node:path";
 import { Worker } from "node:worker_threads";
 import { withStateFileLock } from "../../../core/state-file-lock.js";
 import type { Fingerprint } from "../fingerprint.js";
 import { sourceWorkerUrl } from "../source-worker-url.js";
-import { type WikiStaleness, wikiStaleness } from "../wiki/staleness.js";
+import type { ReadWikiSnapshotOptions, WikiGitState, WikiIntegrityIssue, WikiSnapshot } from "../wiki/reader-types.js";
 import { codemapPath, codewikiArtifactSummary, readCodewiki, writeCodewiki } from "./artifact.js";
 import type {
 	CodewikiArtifactRef,
@@ -22,6 +23,7 @@ import type {
 	NavWorkerOutcome,
 	NavWorkerRequest,
 	NavWorkerResponse,
+	WikiReadWorkerResponse,
 } from "./build-worker-protocol.js";
 import { type NavIndex, unpackNavIndex } from "./nav-index.js";
 import type { Codewiki } from "./schema.js";
@@ -46,12 +48,12 @@ function buildWorkerUrl(): URL {
 	return sourceWorkerUrl(new URL("./build-worker.ts", import.meta.url));
 }
 
-function startBuildWorker(workerData: CodewikiBuildWorkerData): Worker {
+function startBuildWorker(workerData: CodewikiBuildWorkerData, maxOldGenerationSizeMb = 1024): Worker {
 	// Do not inherit test-runner/application `--import` hooks. In particular,
 	// `--import tsx` would be re-resolved from a hermetic fixture cwd before the
 	// source bootstrap can install its absolute loader.
 	// A runaway read or parse fails the worker, not the host process.
-	return new Worker(buildWorkerUrl(), { workerData, execArgv: [], resourceLimits: { maxOldGenerationSizeMb: 1024 } });
+	return new Worker(buildWorkerUrl(), { workerData, execArgv: [], resourceLimits: { maxOldGenerationSizeMb } });
 }
 
 function artifactRef(current: Codewiki): CodewikiArtifactRef {
@@ -437,15 +439,6 @@ export async function loadPancodeNavIndex(packageRoot: string): Promise<NavIndex
 	return unpackNavIndex(outcome.navIndex);
 }
 
-/** Check wiki staleness off the main thread in the resident nav worker. */
-export async function checkWikiStaleness(cwd: string): Promise<WikiStaleness> {
-	const workspace = resolve(cwd);
-	if (inProcessForTesting) return wikiStaleness(workspace);
-	const outcome = await runInNavWorker({ kind: "wiki-staleness", cwd: workspace });
-	if (!outcome.wikiStaleness) throw new Error("codewiki nav worker returned no wiki staleness result");
-	return outcome.wikiStaleness;
-}
-
 type CodewikiWorkerCommitRequest =
 	| { kind: "commit-incremental"; paths: string[]; previous: Fingerprint | null }
 	| { kind: "commit-ensure"; language?: Codewiki["language"]; previous: Fingerprint | null };
@@ -533,4 +526,214 @@ export async function drainCodewikiWrites(cwd: string): Promise<void> {
 		await tail;
 		if (workspaceTails.get(codemapPath(workspace)) === tail) return;
 	}
+}
+
+const DEFAULT_WIKI_READ_TIMEOUT_MS = 15_000;
+const MIN_WIKI_READ_TIMEOUT_MS = 1;
+const MAX_WIKI_READ_TIMEOUT_MS = 60_000;
+const MAX_CONCURRENT_WIKI_READS = 2;
+const WIKI_READ_WORKER_HEAP_MB = 512;
+
+const inFlightWikiReads = new Map<string, Promise<WikiSnapshot>>();
+let activeWikiReads = 0;
+const wikiReadWaiters: Array<() => void> = [];
+
+function resolveWikiReadTimeoutMs(raw: number | undefined): number {
+	if (raw === undefined || Number.isNaN(raw)) return DEFAULT_WIKI_READ_TIMEOUT_MS;
+	if (raw === Number.POSITIVE_INFINITY) return MAX_WIKI_READ_TIMEOUT_MS;
+	if (raw <= 0) return MIN_WIKI_READ_TIMEOUT_MS;
+	return Math.min(MAX_WIKI_READ_TIMEOUT_MS, Math.max(MIN_WIKI_READ_TIMEOUT_MS, Math.trunc(raw)));
+}
+
+/**
+ * Nonfatal failure snapshot returned when the read-only worker errors, exits
+ * early, or hits its deadline. Marks publication and integrity `"invalid"` and
+ * git/completeness unknown so a failed read never certifies absence or freshness.
+ */
+function buildFailedWikiSnapshot(message: string): WikiSnapshot {
+	const git: WikiGitState = {
+		state: "unavailable",
+		recordedHead: null,
+		currentHead: null,
+		reason: message,
+	};
+	const issues: WikiIntegrityIssue[] = [{ code: "read_error", message }];
+	const hash = createHash("sha256");
+	const feed = (value: string): void => {
+		const bytes = Buffer.from(value, "utf8");
+		hash.update(`${bytes.byteLength}:`);
+		hash.update(bytes);
+		hash.update("\0");
+	};
+	feed("pancode-wiki-snapshot-v1");
+	feed("invalid");
+	feed("meta:absent");
+	feed("inventoryCapped:false");
+	feed(`git:${git.state}::`);
+	feed("enumComplete:false:recordedComplete:false");
+	feed(`issue:read_error::${message}`);
+	return {
+		identity: hash.digest("hex"),
+		publication: "invalid",
+		updatedAt: null,
+		model: null,
+		integrity: {
+			state: "invalid",
+			contentHashMatches: null,
+			recordedContentHash: null,
+			computedContentHash: null,
+			metaValid: false,
+			inventoryCapped: false,
+			issues,
+		},
+		git,
+		completeness: {
+			state: "unknown",
+			pagesPlanned: 0,
+			pagesWritten: 0,
+			pagesPending: 0,
+			pendingPaths: [],
+			missingWrittenPaths: [],
+			unplannedPaths: [],
+		},
+		pages: [],
+		pagesTruncated: false,
+	};
+}
+
+function acquireWikiReadSlot(deadlineMs: number): Promise<boolean> {
+	if (activeWikiReads < MAX_CONCURRENT_WIKI_READS) {
+		activeWikiReads += 1;
+		return Promise.resolve(true);
+	}
+	const remainingMs = deadlineMs - Date.now();
+	if (remainingMs <= 0) return Promise.resolve(false);
+	return new Promise<boolean>((resolveSlot) => {
+		let settled = false;
+		const grant = (): void => {
+			if (settled) return;
+			settled = true;
+			clearTimeout(timer);
+			resolveSlot(true);
+		};
+		const timer = setTimeout(() => {
+			if (settled) return;
+			settled = true;
+			const index = wikiReadWaiters.indexOf(grant);
+			if (index !== -1) wikiReadWaiters.splice(index, 1);
+			resolveSlot(false);
+		}, remainingMs);
+		timer.unref();
+		wikiReadWaiters.push(grant);
+	});
+}
+
+function releaseWikiReadSlot(): void {
+	const next = wikiReadWaiters.shift();
+	if (next) {
+		next();
+		return;
+	}
+	activeWikiReads = Math.max(0, activeWikiReads - 1);
+}
+
+async function runWikiReadWorker(workspace: string, timeoutMs: number, remainingMs: number): Promise<WikiSnapshot> {
+	let worker: Worker;
+	try {
+		worker = startBuildWorker({ wikiRead: { cwd: workspace } }, WIKI_READ_WORKER_HEAP_MB);
+	} catch (error) {
+		const message = error instanceof Error ? error.message : String(error);
+		return buildFailedWikiSnapshot(`wiki read worker failed to start: ${message}`);
+	}
+	let exited = false;
+	const exit = new Promise<void>((resolveExit) => {
+		worker.once("exit", () => {
+			exited = true;
+			resolveExit();
+		});
+	});
+	let timedOut = false;
+	try {
+		return await new Promise<WikiSnapshot>((resolveSnapshot) => {
+			let settled = false;
+			const finish = (snapshot: WikiSnapshot): void => {
+				if (settled) return;
+				settled = true;
+				clearTimeout(timer);
+				resolveSnapshot(snapshot);
+			};
+			const timer = setTimeout(() => {
+				timedOut = true;
+				finish(buildFailedWikiSnapshot(`wiki read worker exceeded ${timeoutMs} ms timeout`));
+			}, remainingMs);
+			timer.unref();
+			worker.once("message", (message: WikiReadWorkerResponse) => {
+				if (message.ok) {
+					finish(message.snapshot ?? buildFailedWikiSnapshot("wiki read worker returned no snapshot"));
+					return;
+				}
+				finish(buildFailedWikiSnapshot(`wiki read worker failed: ${message.error}`));
+			});
+			worker.once("messageerror", (error) => {
+				finish(buildFailedWikiSnapshot(`wiki read worker message error: ${error.message}`));
+			});
+			worker.on("error", (error) => {
+				finish(buildFailedWikiSnapshot(`wiki read worker failed: ${error.message}`));
+			});
+			worker.once("exit", (code) => {
+				finish(buildFailedWikiSnapshot(`wiki read worker exited with code ${code} before returning a snapshot`));
+			});
+		});
+	} finally {
+		if (timedOut && !exited) {
+			await worker.terminate().catch(() => undefined);
+		} else if (!exited) {
+			let grace: NodeJS.Timeout | undefined;
+			await Promise.race([
+				exit,
+				new Promise<void>((resolveGrace) => {
+					grace = setTimeout(resolveGrace, 250);
+					grace.unref();
+				}),
+			]);
+			clearTimeout(grace);
+			if (!exited) await worker.terminate().catch(() => undefined);
+		}
+	}
+}
+
+/**
+ * Read a bounded, strictly read-only wiki snapshot in a dedicated short-lived
+ * worker thread via the existing build-worker entry, bypassing the resident nav
+ * queue and all codewiki write locks. Coalesces concurrent requests for the same
+ * resolved workspace, bounds concurrency and timeout, and discards settled state
+ * so no persistent cache is retained.
+ */
+export function readWikiSnapshotInWorker(cwd: string, options?: ReadWikiSnapshotOptions): Promise<WikiSnapshot> {
+	const workspace = resolve(cwd);
+	const existing = inFlightWikiReads.get(workspace);
+	if (existing) return existing;
+	const timeoutMs = resolveWikiReadTimeoutMs(options?.timeoutMs);
+	const deadlineMs = Date.now() + timeoutMs;
+	const run = (async (): Promise<WikiSnapshot> => {
+		const acquired = await acquireWikiReadSlot(deadlineMs);
+		if (!acquired) {
+			return buildFailedWikiSnapshot(`wiki read exceeded ${timeoutMs} ms deadline waiting for a worker slot`);
+		}
+		try {
+			const remainingMs = deadlineMs - Date.now();
+			if (remainingMs <= 0) {
+				return buildFailedWikiSnapshot(`wiki read exceeded ${timeoutMs} ms deadline`);
+			}
+			return await runWikiReadWorker(workspace, timeoutMs, remainingMs);
+		} finally {
+			releaseWikiReadSlot();
+		}
+	})().finally(() => {
+		if (inFlightWikiReads.get(workspace) === run) {
+			inFlightWikiReads.delete(workspace);
+		}
+	});
+	inFlightWikiReads.set(workspace, run);
+	return run;
 }

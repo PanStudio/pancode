@@ -6,7 +6,7 @@ import { promisify } from "node:util";
 import { parentPort, workerData } from "node:worker_threads";
 import { gunzip } from "node:zlib";
 import { buildProjectOrientation } from "../orientation.js";
-import { wikiStaleness } from "../wiki/staleness.js";
+import { readWikiSnapshotSync } from "../wiki/reader-snapshot.js";
 import { codemapPath, codewikiArtifactSummary, parseCodewikiRaw, readCodewiki, writeCodewiki } from "./artifact.js";
 import { executeCodewikiBuildOutcome } from "./build-operation.js";
 import type {
@@ -16,6 +16,7 @@ import type {
 	NavWorkerOutcome,
 	NavWorkerRequest,
 	NavWorkerResponse,
+	WikiReadWorkerResponse,
 } from "./build-worker-protocol.js";
 import { packNavIndex } from "./nav-index.js";
 import { packageRootResolvedPath } from "./paths.js";
@@ -67,9 +68,6 @@ if ("resident" in data) {
 		}
 	};
 	const handle = async (request: NavWorkerRequest): Promise<{ result: NavWorkerOutcome; transfer?: [ArrayBuffer] }> => {
-		if (request.kind === "wiki-staleness") {
-			return { result: { navIndex: null, wikiStaleness: wikiStaleness(request.cwd) } };
-		}
 		if (request.kind === "pancode") {
 			const parsed = parseCodewikiRaw(await readPancodeCodewikiText(request.packageRoot));
 			if (!parsed) throw new Error("bundled artifact is not a valid codemap");
@@ -182,6 +180,15 @@ if ("resident" in data) {
 			(error: unknown) => port.postMessage({ id: call.id, ...errorFields(error) } satisfies NavWorkerResponse),
 		);
 	});
+} else if ("wikiRead" in data) {
+	try {
+		const snapshot = readWikiSnapshotSync(data.wikiRead.cwd);
+		port.postMessage({ ok: true, snapshot } satisfies WikiReadWorkerResponse);
+	} catch (error: unknown) {
+		port.postMessage(errorFields(error) satisfies WikiReadWorkerResponse);
+	} finally {
+		port.close();
+	}
 } else {
 	let lastProgressAt = 0;
 	let lastStage = "";

@@ -36,6 +36,7 @@ export interface InteractiveEventProjectionDeps {
 	};
 	initialNotices?: ReadonlyArray<string>;
 	getSettings?: () => Readonly<PancodeSettings>;
+	getSessionId?: () => string | null;
 	isReloadReporting?: () => boolean;
 	getTerminalColumns: () => number;
 	now?: () => number;
@@ -473,6 +474,7 @@ export function createInteractiveEventProjection(deps: InteractiveEventProjectio
 			{
 				skip: ["approval.foreign_changed"],
 				...(deps.isReloadReporting ? { reloadReporting: deps.isReloadReporting } : {}),
+				...(deps.getSessionId ? { boundSession: deps.getSessionId } : {}),
 			},
 		),
 	);

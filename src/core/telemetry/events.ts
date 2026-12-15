@@ -45,6 +45,7 @@ import type {
 	ContextActivityPayload,
 	ContextSourcesChangedPayload,
 	ContextWarningPayload,
+	ContextWikiLandingOfferPayload,
 	DeclaredRuntimeNotice,
 	DispatchCompletedPayload,
 	DispatchEnqueuedPayload,
@@ -605,6 +606,7 @@ export const EVENTS = {
 	"session.reloaded": live<SessionReloadedPayload>(),
 	"context.activity_changed": live<ContextActivityPayload>(),
 	"context.sources_changed": live<ContextSourcesChangedPayload>(),
+	"context.wiki_landing_offer": live<ContextWikiLandingOfferPayload>(),
 	/** `/reload prompts`: re-read fragments, recipes and session prompt sources now. */
 	"prompts.reload_requested": live<{ cwd: string; failures?: string[] }>(),
 	"context.warning_raised": journal(ContextWarningRaisedSchema, {

@@ -169,6 +169,7 @@ const CONTEXT_REQUIREMENTS: Record<string, keyof AcpCommandHost> = {
 	refresh: "runContextRefresh",
 	reset: "runContextClear",
 	recover: "runHandoffRecovery",
+	wiki: "runContextWiki",
 };
 function availableRules(host?: AcpCommandHost): ReadonlyArray<AcpCommandRule> {
 	if (!host) return ACP_COMMAND_RULES;
@@ -364,6 +365,7 @@ export type AcpCommandHost = Pick<SlashCommandContext, "dispatch" | "bus" | "pro
 		runCompact?: AcpHostOperation<Parameters<SlashCommandContext["runCompact"]>>;
 		runContextRecall?: AcpHostOperation<[ref: string]>;
 		runContextRefresh?: AcpHostOperation<[]>;
+		runContextWiki?: AcpHostOperation<[query?: string]>;
 		/** Write the session transcript, or only its prompts; the reply says where, or why not. */
 		exportTranscript?: AcpHostOperation<Parameters<SlashCommandContext["exportTranscript"]>>;
 		/** Reset generated project context; the options carry the operator's confirmation. */
@@ -788,6 +790,7 @@ function sessionCommandContext(
 	};
 	const runContextRecall = host.runContextRecall;
 	const runContextRefresh = host.runContextRefresh;
+	const runContextWiki = host.runContextWiki;
 	const reloadClasses = host.reloadClasses;
 	const jobs = jobsOverride ?? host.jobs;
 	return {
@@ -822,6 +825,9 @@ function sessionCommandContext(
 			: {}),
 		...(runContextRefresh
 			? { runContextRefresh: () => awaited("context refresh", () => runContextRefresh(), true) }
+			: {}),
+		...(runContextWiki
+			? { runContextWiki: (query?: string) => awaited("context wiki", () => runContextWiki(query), true) }
 			: {}),
 		...(host.runLocalOperation ? { runLocalOperation: host.runLocalOperation } : {}),
 		// The reply waits for a command's own long work, so `/oracle` answers with

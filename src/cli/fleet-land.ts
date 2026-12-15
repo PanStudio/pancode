@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { readSettings } from "../core/config.js";
 import { configureGitCommitAttribution } from "../core/git-commit-attribution.js";
+import { evaluateWikiLandingOffer } from "../domains/context/index.js";
 import { releaseKeptRemoteTaskWorktree } from "../domains/dispatch/fleet-change-return.js";
 import { sanitizeCallTargetText } from "../lib/call-target/call-target.js";
 import { cleanupCompeteGroup } from "../tools/compete-worktrees.js";
@@ -143,6 +144,7 @@ export async function runFleetLand(args: ReadonlyArray<string>): Promise<number>
 		const result = await executeTaskLand(plan, {
 			...(message !== undefined ? { message } : {}),
 			keep: flags.has("--keep"),
+			deferWikiOffer: true,
 		});
 		const destination = sanitizeCallTargetText(plan.destination);
 		notes.write(
@@ -151,6 +153,14 @@ export async function runFleetLand(args: ReadonlyArray<string>): Promise<number>
 		// --keep keeps the task's worktrees for more work, the one on its host included.
 		const stayed = flags.has("--keep") ? null : await releaseKeptRemoteTaskWorktree(plan.worktree, remote);
 		if (stayed !== null) notes.write(`Note: ${sanitizeCallTargetText(stayed)}.\n`);
+		if (!flags.has("--json") && result.wikiLanding != null) {
+			try {
+				const offer = await evaluateWikiLandingOffer(result.wikiLanding);
+				if (offer !== null) notes.write(`${offer.message}\n`);
+			} catch {
+				// Post-landing offer is advisory; never fail a completed landing.
+			}
+		}
 		return 0;
 	} catch (error) {
 		process.stderr.write(

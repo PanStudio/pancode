@@ -68,6 +68,18 @@ export {
 } from "./state.js";
 export { runWikiGenerate } from "./wiki/generate.js";
 export {
+	captureWikiLandingAfter,
+	captureWikiLandingBefore,
+	emitWikiLandingOffer,
+	evaluateWikiLandingOffer,
+	formatWikiLandingOfferMessage,
+	scheduleWikiLandingOffer,
+	type WikiLandingBefore,
+	type WikiLandingCapture,
+	type WikiLandingExpected,
+	wikiLandingOfferDedupKey,
+} from "./wiki/landing.js";
+export {
 	listWikiPages,
 	wikiDir,
 } from "./wiki/layout.js";
@@ -75,6 +87,28 @@ export {
 	currentWikiGitHead,
 	readWikiMeta,
 } from "./wiki/meta.js";
+export {
+	formatWikiRead,
+	type ReadWikiSnapshotOptions,
+	readWikiSnapshot,
+	resolveWikiPage,
+	type WikiCompletenessState,
+	type WikiDependencyChange,
+	type WikiDependencyChangeKind,
+	type WikiGitState,
+	type WikiGitStatus,
+	type WikiIntegrity,
+	type WikiIntegrityIssue,
+	type WikiIntegrityIssueCode,
+	type WikiIntegrityState,
+	type WikiPageResolution,
+	type WikiPublicationState,
+	type WikiReadPageStatus,
+	type WikiSnapshot,
+	type WikiSnapshotCompleteness,
+	type WikiSnapshotPage,
+	wikiPageId,
+} from "./wiki/reader.js";
 export { foldWorkingSet } from "./working-set/fold.js";
 export {
 	canonicalize,

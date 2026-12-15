@@ -125,6 +125,8 @@ type SlashCommandVariant =
 	| { kind: "init"; options: InitCommandOptions }
 	| { kind: "context-clear"; options: ContextClearCommandOptions }
 	| { kind: "context-refresh" }
+	/** `query` is omitted for the catalog, `"--changed"` for drifted pages, or a page ID/path/title/cursor token. */
+	| { kind: "context-wiki"; query?: string }
 	/** `ref` is the turnId an `[evicted ...]` marker names. */
 	| { kind: "context-recall"; ref: string }
 	| { kind: "context-recover"; handoffId: string; action: "reduce" | "deliver" }
@@ -459,6 +461,12 @@ interface SessionCommandContext {
 	 * Optional until the host wires onContextRefresh.
 	 */
 	runContextRefresh?: () => void;
+	/**
+	 * Read `.pancode/wiki` and show a bounded, display-only catalog, changed-pages
+	 * view, or page detail. Never submits a turn, mutates model context, or
+	 * journals a session entry. Optional until the host wires it.
+	 */
+	runContextWiki?: (query?: string) => void;
 	/**
 	 * Read an evicted tool-result body back into the transcript by ref, and
 	 * record the `contextRecall` entry. Transcript-only: an operator recall

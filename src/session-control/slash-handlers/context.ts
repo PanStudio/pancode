@@ -52,8 +52,9 @@ export const CONTEXT_SLASH_COMMANDS: ReadonlyArray<BuiltinSlashCommand> = [
 		// Deliberate familiarity alias for people coming from other agents, not compatibility code.
 		aliases: [{ name: "init", args: "init" }],
 		acp: {
-			subcommands: ["compact", "recall", "init", "refresh", "reset", "recover"],
+			subcommands: ["compact", "recall", "init", "refresh", "reset", "recover", "wiki"],
 			promptTurnSubcommands: ["recover"],
+			reads: ["wiki"],
 			// Reset deletes project context files, so a ceiling refuses it.
 			sessionOnly: ["compact", "recall"],
 		},
@@ -68,6 +69,7 @@ export const CONTEXT_SLASH_COMMANDS: ReadonlyArray<BuiltinSlashCommand> = [
 			"init",
 			"context-clear",
 			"context-refresh",
+			"context-wiki",
 		],
 		subcommandDescriptions: {
 			board: "Show or hide the context board beside the fullscreen transcript",
@@ -77,6 +79,7 @@ export const CONTEXT_SLASH_COMMANDS: ReadonlyArray<BuiltinSlashCommand> = [
 			init: "Initialize project context",
 			refresh: "Refresh project context",
 			reset: "Reset project context",
+			wiki: "Read published project wiki pages or check for source drift",
 		},
 		args: {
 			subcommands: {
@@ -100,6 +103,10 @@ export const CONTEXT_SLASH_COMMANDS: ReadonlyArray<BuiltinSlashCommand> = [
 				// The terminal confirms a reset in its own chooser. A host with no chooser
 				// takes the confirmation as flags, and refuses a reset that carries none.
 				reset: { flags: [{ name: "--yes" }, { name: "--all" }] },
+				wiki: {
+					flags: [{ name: "--changed" }],
+					positionals: [{ name: "token", required: false }],
+				},
 			},
 		},
 		fromArgs(parsed) {
@@ -144,6 +151,20 @@ export const CONTEXT_SLASH_COMMANDS: ReadonlyArray<BuiltinSlashCommand> = [
 						},
 					};
 				}
+				case "wiki": {
+					const changed = parsed.flags.has("--changed");
+					const token = parsed.positionals[0];
+					if (changed && token !== undefined) {
+						return {
+							kind: "usage-error",
+							command: "context",
+							subcommand: "wiki",
+							reason: "Use either /context wiki --changed or /context wiki <token>",
+						};
+					}
+					const query = changed ? "--changed" : token;
+					return query !== undefined ? { kind: "context-wiki", query } : { kind: "context-wiki" };
+				}
 				default:
 					return { kind: "context-view" };
 			}
@@ -186,6 +207,13 @@ export const CONTEXT_SLASH_COMMANDS: ReadonlyArray<BuiltinSlashCommand> = [
 						ctx.runContextRefresh();
 					} else {
 						ctx.notice("error", "context refresh is not wired in this session");
+					}
+					return;
+				case "context-wiki":
+					if (ctx.runContextWiki) {
+						ctx.runContextWiki(command.query);
+					} else {
+						ctx.notice("error", "context wiki is not wired in this session");
 					}
 					return;
 				default:

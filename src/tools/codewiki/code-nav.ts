@@ -2,9 +2,11 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { readFile } from "node:fs/promises";
 import { join, normalize, resolve } from "node:path";
+import { sha256Hex } from "../../core/hash.js";
 import { resolvePackageRoot } from "../../core/package-root.js";
 import { ToolNames } from "../../core/tool-names.js";
-import { checkWikiStaleness, loadPancodeNavIndex } from "../../domains/context/codewiki/coordinator.js";
+import { isRecord } from "../../core/type-guards.js";
+import { loadPancodeNavIndex } from "../../domains/context/codewiki/coordinator.js";
 import { missingGrammarNote } from "../../domains/context/codewiki/fetched-grammars.js";
 import {
 	indexSingleFile,
@@ -17,10 +19,12 @@ import type { NavIndex } from "../../domains/context/codewiki/nav-index.js";
 import { languageForPath, packageRootResolvedPath } from "../../domains/context/codewiki/paths.js";
 import type { CodewikiFile, CodewikiSymbol } from "../../domains/context/codewiki/schema.js";
 import { computeFingerprint } from "../../domains/context/fingerprint.js";
-import { readWikiPage } from "../../domains/context/wiki/frontmatter.js";
-import { listWikiPages } from "../../domains/context/wiki/layout.js";
-import { readWikiMeta } from "../../domains/context/wiki/meta.js";
-import { wikiCompletenessFromMeta } from "../../domains/context/wiki/staleness.js";
+import {
+	readWikiSnapshot,
+	resolveWikiPage,
+	type WikiSnapshot,
+	type WikiSnapshotPage,
+} from "../../domains/context/index.js";
 import type { BuiltinToolSurface } from "../builtin-tool-catalog.js";
 import { compileGlobRegex, emptySearchText } from "../ignore-policy.js";
 import {
@@ -34,7 +38,7 @@ import {
 import { resolveReadPath } from "../path-utils.js";
 import { writeToolOffload } from "../result-shaping.js";
 import type { ToolResult } from "../tool-spec.js";
-import { byteLength } from "../truncate-utf8.js";
+import { byteLength, utf8Prefix } from "../truncate-utf8.js";
 import {
 	codeNavToolSurface,
 	CODE_NAV_DEFAULT_ENTRY_LIMIT as DEFAULT_ENTRY_LIMIT,
@@ -791,119 +795,364 @@ function runOutlineRelated(
 	);
 }
 
-const WIKI_UPDATE_COMMAND = "pancode context wiki --update";
+const WIKI_UPDATE_CMD = "pancode context wiki --update";
+const WIKI_MAX_PAYLOAD_BYTES = 16 * 1024;
+const WIKI_MAX_ERROR_BYTES = 512;
+const WIKI_CURSOR_PREFIX = "cursor:v1:";
+const WIKI_MAX_CURSOR_CHARS = 200;
+// 16 ("mode=wiki query=") + 10 ("cursor:v1:") + ceil(130 * 4 / 3) = 200 chars.
+const WIKI_MAX_CURSOR_JSON_BYTES = 130;
+const WIKI_MAX_CURSOR_OFFSET = 999_999_999;
+const WIKI_SHA256_RE = /^[0-9a-f]{64}$/u;
+const WIKI_B64URL_RE = /^[A-Za-z0-9_-]+$/u;
+const WIKI_UTF8_FATAL = new TextDecoder("utf-8", { fatal: true });
+const WIKI_ESCAPE_RE =
+	// biome-ignore lint/suspicious/noControlCharactersInRegex: intentional terminal escape neutralization
+	/\x1b(?:\][^\x07\x1b]*(?:\x07|\x1b\\)?|[PX^_][^\x1b]*(?:\x1b\\)?|\[[0-?]*[ -/]*[@-~]?|[ -/]*[0-~])|\x1b|\u009b[0-?]*[ -/]*[@-~]?|\u009d[^\u0007\u009c\x1b]*(?:\u0007|\u009c|\x1b\\)?|[\u0090\u0098\u009e\u009f][^\u009c\x1b]*(?:\u009c|\x1b\\)?/gu;
+const WIKI_CTRL_RE =
+	// biome-ignore lint/suspicious/noControlCharactersInRegex: intentional control and bidi neutralization
+	/[\u0000-\u001f\u007f-\u009f\u061c\u200e\u200f\u2028\u2029\u202a-\u202e\u2066-\u2069]/gu;
+const WIKI_FORBIDDEN_RE =
+	// biome-ignore lint/suspicious/noControlCharactersInRegex: reject control and bidi chars in cursor fields
+	/[\u0000-\u001f\u007f-\u009f\u061c\u200e\u200f\u2028\u2029\u202a-\u202e\u2066-\u2069]/u;
 
-function wikiPageId(path: string): string {
-	return path.replace(/\.md$/i, "");
+type WikiCursorTarget = { kind: "list" | "changed"; offset: number } | { kind: "amb"; query: string; offset: number };
+type ParsedWikiCursor =
+	| { ok: true; snapshot: string; kind: "list" | "changed"; offset: number }
+	| { ok: true; snapshot: string; kind: "amb"; query: string; offset: number }
+	| { ok: false; message: string };
+
+function boundWikiText(text: string, maxBytes: number): string {
+	if (maxBytes <= 0) return "";
+	const clean = text
+		.replace(WIKI_ESCAPE_RE, "")
+		.replace(/[\r\n\u2028\u2029]+/gu, " ")
+		.replace(/\t/gu, "  ")
+		.replace(WIKI_CTRL_RE, "")
+		.trim();
+	if (byteLength(clean) <= maxBytes) return clean;
+	return maxBytes <= 3 ? utf8Prefix(clean, maxBytes) : `${utf8Prefix(clean, maxBytes - 3).trimEnd()}...`;
 }
 
-async function wikiPageSummary(cwd: string, path: string): Promise<string> {
-	let text = "";
+const wikiError = (message: string, capBytes: number): ToolResult => ({
+	kind: "error",
+	message: boundWikiText(message, Math.max(0, Math.min(WIKI_MAX_ERROR_BYTES, capBytes))),
+});
+
+const normalizeWikiId = (id: string): string => (WIKI_SHA256_RE.test(id) ? id : sha256Hex(id));
+
+function encodeWikiCursor(snapshot: WikiSnapshot, target: WikiCursorTarget): string | null {
+	const s = normalizeWikiId(snapshot.identity);
+	const o = Math.max(0, Math.min(WIKI_MAX_CURSOR_OFFSET, Math.trunc(target.offset)));
+	const body = target.kind === "amb" ? { v: 1, s, k: "amb", q: target.query, o } : { v: 1, s, k: target.kind, o };
+	const json = JSON.stringify(body);
+	if (byteLength(json) > WIKI_MAX_CURSOR_JSON_BYTES) return null;
+	const token = `${WIKI_CURSOR_PREFIX}${Buffer.from(json, "utf8").toString("base64url")}`;
+	return token.length <= WIKI_MAX_CURSOR_CHARS ? token : null;
+}
+
+function parseWikiCursor(token: string): ParsedWikiCursor {
+	const fail = (message: string): ParsedWikiCursor => ({ ok: false, message });
+	if (token.length > WIKI_MAX_CURSOR_CHARS) return fail(`wiki cursor exceeds ${WIKI_MAX_CURSOR_CHARS} chars`);
+	if (!token.startsWith(WIKI_CURSOR_PREFIX)) return fail(`malformed wiki cursor; expected ${WIKI_CURSOR_PREFIX}<b64>`);
+	const raw = token.slice(WIKI_CURSOR_PREFIX.length);
+	if (raw.length === 0 || !WIKI_B64URL_RE.test(raw)) return fail("malformed wiki cursor encoding");
+	const bytes = Buffer.from(raw, "base64url");
+	if (bytes.byteLength === 0 || bytes.toString("base64url") !== raw) return fail("non-canonical wiki cursor encoding");
+	let parsed: unknown;
 	try {
-		text = await readFile(join(cwd, ".pancode", "wiki", path), "utf8");
+		parsed = JSON.parse(WIKI_UTF8_FATAL.decode(bytes));
 	} catch {
-		return "Summary unavailable; read the page for details.";
+		return fail("wiki cursor is not valid UTF-8 JSON");
 	}
-	return (
-		readWikiPage({ pagePath: path, content: text, sourceRoot: cwd }).metadata.summary || "Read the page for details."
+	if (!isRecord(parsed) || parsed.v !== 1) return fail("unsupported wiki cursor version");
+	const { s, k, o, q } = parsed;
+	if (typeof s !== "string" || !WIKI_SHA256_RE.test(s)) return fail("invalid wiki cursor snapshot");
+	if (typeof o !== "number" || !Number.isSafeInteger(o) || o < 0 || o > WIKI_MAX_CURSOR_OFFSET) {
+		return fail("invalid wiki cursor offset");
+	}
+	const keys = Object.keys(parsed);
+	if (k === "list" || k === "changed") {
+		const valid = keys.length === 4 && keys.every((x) => x === "v" || x === "s" || x === "k" || x === "o");
+		return valid ? { ok: true, snapshot: s, kind: k, offset: o } : fail("unexpected wiki cursor fields");
+	}
+	if (k === "amb") {
+		const valid =
+			keys.length === 5 &&
+			keys.every((x) => x === "v" || x === "s" || x === "k" || x === "q" || x === "o") &&
+			typeof q === "string" &&
+			q.length > 0 &&
+			!WIKI_FORBIDDEN_RE.test(q);
+		return valid ? { ok: true, snapshot: s, kind: "amb", query: q, offset: o } : fail("invalid wiki ambiguity cursor");
+	}
+	return fail("wiki cursor kind must be list, changed, or amb");
+}
+
+function wikiStatusCounts(pages: readonly WikiSnapshotPage[]): Record<WikiSnapshotPage["status"], number> {
+	const counts: Record<WikiSnapshotPage["status"], number> = { verified: 0, changed: 0, pending: 0, unknown: 0 };
+	for (const page of pages) counts[page.status] += 1;
+	return counts;
+}
+
+const wikiSummaryText = (page: WikiSnapshotPage, compact: boolean): string =>
+	boundWikiText(page.summary.length > 0 ? page.summary : "Read the page for details.", compact ? 160 : 240);
+
+function wikiWarning(snapshot: WikiSnapshot, compact: boolean, page?: WikiSnapshotPage): string {
+	if (snapshot.publication === "absent") {
+		return `Warning: No wiki under .pancode/wiki; operator-only: run \`${WIKI_UPDATE_CMD}\`. Inspect current code.`;
+	}
+	const caveats: string[] = [];
+	if (page) {
+		if (page.status === "changed") {
+			caveats.push(`${page.changedDependencies.length}${page.changedDependenciesTruncated ? "+" : ""} changed dep(s)`);
+		} else if (page.status !== "verified") {
+			caveats.push(page.status === "pending" ? "pending validation" : "freshness unverified");
+		}
+	} else {
+		const c = wikiStatusCounts(snapshot.pages);
+		for (const k of ["changed", "unknown", "pending"] as const) if (c[k] > 0) caveats.push(`${c[k]} ${k}`);
+		if (snapshot.completeness.missingWrittenPaths.length > 0) {
+			caveats.push(`${snapshot.completeness.missingWrittenPaths.length} missing`);
+		}
+	}
+	if (snapshot.git.state !== "same") caveats.push(`git ${snapshot.git.state}`);
+	if (snapshot.integrity.state !== "ok") caveats.push(`integrity ${snapshot.integrity.state}`);
+	if (snapshot.pagesTruncated) caveats.push("inventory capped");
+	const pub = snapshot.updatedAt !== null ? boundWikiText(snapshot.updatedAt, 64) : "unrecorded";
+	const note = caveats.length > 0 ? ` (${caveats.join("; ")})` : "";
+	return boundWikiText(
+		`Warning: Historical wiki from ${pub} (page dates not recorded)${note}; verify against current code. ` +
+			`Operator-only: \`${WIKI_UPDATE_CMD}\`.`,
+		compact ? 200 : 320,
 	);
 }
 
-function wikiPageCatalog(pages: ReadonlyArray<{ path: string; title: string }>): string {
-	return pages.map((page) => `${wikiPageId(page.path)} (${page.title})`).join(", ");
-}
-
-function resolveWikiPage(
-	pages: ReadonlyArray<{ path: string; title: string }>,
-	query: string,
-): { path: string; title: string } | { kind: "error"; message: string } {
-	const needle = query.toLocaleLowerCase();
-	const exact = pages.filter(
-		(page) => wikiPageId(page.path).toLocaleLowerCase() === needle || page.title.toLocaleLowerCase() === needle,
-	);
-	const matches =
-		exact.length > 0
-			? exact
-			: pages.filter(
-					(page) =>
-						wikiPageId(page.path).toLocaleLowerCase().includes(needle) || page.title.toLocaleLowerCase().includes(needle),
-				);
-	if (matches.length === 1 && matches[0]) return matches[0];
-	const catalog = wikiPageCatalog(pages) || "none";
-	if (matches.length === 0) {
-		return { kind: "error", message: `code_nav: no wiki page matches '${query}'; pages are: ${catalog}` };
-	}
+function wikiHeader(s: WikiSnapshot, view: string, compact: boolean, page?: WikiSnapshotPage): Record<string, unknown> {
+	const { git, integrity: ig, completeness: c } = s;
+	const codes = compact ? [] : [...new Set(ig.issues.map((i) => i.code))].slice(0, 6);
 	return {
-		kind: "error",
-		message: `code_nav: wiki query '${query}' is ambiguous; matching pages are: ${wikiPageCatalog(matches)}`,
+		view,
+		snapshot: normalizeWikiId(s.identity),
+		publication: s.publication,
+		publishedAt: s.updatedAt,
+		pageDatesRecorded: false,
+		git: {
+			state: git.state,
+			recordedHead: git.recordedHead,
+			currentHead: git.currentHead,
+			...(!compact && git.reason ? { reason: boundWikiText(git.reason, 120) } : {}),
+		},
+		integrity: {
+			state: ig.state,
+			metaValid: ig.metaValid,
+			contentHashMatches: ig.contentHashMatches,
+			issueCount: ig.issues.length,
+			...(codes.length > 0 ? { issueCodes: codes } : {}),
+		},
+		completeness: {
+			state: c.state,
+			planned: c.pagesPlanned,
+			written: c.pagesWritten,
+			pending: c.pagesPending,
+			missing: c.missingWrittenPaths.length,
+			unplanned: c.unplannedPaths.length,
+		},
+		...(s.pagesTruncated ? { pagesTruncated: true } : {}),
+		...(page ? { status: page.status } : { statusCounts: wikiStatusCounts(s.pages) }),
+		warning: wikiWarning(s, compact, page),
 	};
 }
 
-async function runWiki(cwd: string, query: string): Promise<NavPayload | ToolResult> {
-	const meta = readWikiMeta(cwd);
-	if (!meta) {
-		if (query.length > 0) {
-			return {
-				kind: "error",
-				message:
-					`code_nav: no wiki page matches '${query}'; pages are: none; ` +
-					`wiki generation is operator-only: run \`${WIKI_UPDATE_COMMAND}\``,
-			};
+function wikiPageRow(page: WikiSnapshotPage, compact: boolean, detail: boolean): Record<string, unknown> {
+	const counts = {
+		sources: page.sources.length,
+		tests: page.tests.length,
+		dependencies: page.dependencies.length,
+		changedDependencies: page.changedDependencies.length,
+		...(page.changedDependenciesTruncated ? { changedDependenciesTruncated: true } : {}),
+		unknownDependencies: page.unknownDependencies.length,
+		reasons: page.reasons.length,
+	};
+	return {
+		id: page.id,
+		path: `.pancode/wiki/${page.path}`,
+		status: page.status,
+		generated: page.generated,
+		...(detail ? { sha256: page.sha256, counts } : { changedDeps: page.changedDependencies.length }),
+		...(detail && page.bodyTruncated ? { bodyTruncated: true } : {}),
+		title: boundWikiText(page.title, compact ? 100 : 200),
+		summary: wikiSummaryText(page, compact),
+		...(detail && !compact && page.reasons.length > 0
+			? { reasons: page.reasons.slice(0, 3).map((r) => boundWikiText(r, 120)) }
+			: {}),
+		...(detail && !compact && page.lastFailure
+			? { lastFailure: { phase: page.lastFailure.phase, detail: boundWikiText(page.lastFailure.detail, 120) } }
+			: {}),
+	};
+}
+
+function fitWikiOne(
+	build: (c: boolean) => NavPayload,
+	fits: NavFits,
+	cap: number,
+	refusal: string,
+): NavPayload | ToolResult {
+	for (const compact of [false, true]) {
+		const nav = build(compact);
+		if (fits(nav)) return nav;
+	}
+	return wikiError(refusal, cap);
+}
+
+function runWikiSlice(
+	snapshot: WikiSnapshot,
+	view: "catalog" | "changed" | "ambiguous",
+	pages: readonly WikiSnapshotPage[],
+	offset: number,
+	limit: number,
+	capBytes: number,
+	fits: NavFits,
+	cursorTarget: (nextOffset: number) => WikiCursorTarget,
+	extra?: Record<string, unknown>,
+): NavPayload | ToolResult {
+	if (pages.length === 0) {
+		if (offset > 0) {
+			return wikiError(`code_nav: wiki cursor offset ${offset} out of range; restart with mode=wiki.`, capBytes);
 		}
-		return {
-			payload: {
-				pages: [],
-				staleness: { state: "absent" },
-				message: `no wiki exists; wiki generation is operator-only: run \`${WIKI_UPDATE_COMMAND}\``,
-			},
-			shownCount: 0,
-			totalCount: 0,
-		};
-	}
-	// The tree on disk is the wiki. Metadata is a record of the run that wrote
-	// it, not a competing page list to fall back to.
-	const onDiskPages = listWikiPages(cwd);
-	const pages = onDiskPages;
-	const staleness = await checkWikiStaleness(cwd);
-	const messages: string[] = [];
-	if (staleness.state !== "fresh") {
-		messages.push(`Wiki pages may be outdated; wiki regeneration is operator-only: run \`${WIKI_UPDATE_COMMAND}\`.`);
-	}
-	const owed = wikiCompletenessFromMeta(meta)?.owed ?? 0;
-	if (owed > 0) {
-		messages.push(
-			`${owed} planned page${owed === 1 ? " is" : "s are"} await successful generation/validation; run \`${WIKI_UPDATE_COMMAND}\` to finish them.`,
+		return fitWikiOne(
+			(compact) => ({
+				payload: { ...wikiHeader(snapshot, view, compact), ...extra, offset: 0, total: 0, omitted: 0, pages: [] },
+				shownCount: 0,
+				totalCount: 0,
+			}),
+			fits,
+			capBytes,
+			"code_nav: wiki response exceeded observation byte cap.",
 		);
 	}
-	if (query.length > 0) {
-		const resolved = resolveWikiPage(onDiskPages, query);
-		if ("kind" in resolved) {
-			return staleness.state === "fresh" ? resolved : { ...resolved, message: `${resolved.message}; ${messages[0]}` };
+	if (offset < 0 || offset >= pages.length) {
+		return wikiError(`code_nav: wiki cursor offset ${offset} out of range for ${pages.length} pages.`, capBytes);
+	}
+	const listKey = view === "ambiguous" ? "matches" : "pages";
+	const wanted = Math.min(limit, pages.length - offset);
+	for (const compact of [false, true]) {
+		const hit = largestFit(
+			(rows) => {
+				const shown = pages.slice(offset, offset + rows);
+				const nextOffset = offset + rows;
+				const nextCursor = nextOffset < pages.length ? encodeWikiCursor(snapshot, cursorTarget(nextOffset)) : null;
+				const next = nextCursor !== null ? `mode=wiki query=${nextCursor}` : undefined;
+				return {
+					payload: {
+						...wikiHeader(snapshot, view, compact),
+						...extra,
+						offset,
+						total: pages.length,
+						omitted: pages.length - nextOffset,
+						[listKey]: shown.map((p) => wikiPageRow(p, compact, false)),
+						...(nextCursor !== null ? { nextCursor } : {}),
+						...(next !== undefined ? { next } : {}),
+					},
+					shownCount: shown.length,
+					totalCount: pages.length,
+					...(next !== undefined ? { next } : {}),
+				};
+			},
+			wanted,
+			fits,
+		);
+		if (hit.rows > 0) return hit.nav;
+	}
+	return wikiError("code_nav: wiki response cannot fit even one row within observation byte cap.", capBytes);
+}
+
+async function runWiki(
+	cwd: string,
+	query: string,
+	limit: number,
+	capBytes: number,
+	fits: NavFits,
+): Promise<NavPayload | ToolResult> {
+	let snapshot: WikiSnapshot;
+	try {
+		snapshot = await readWikiSnapshot(cwd);
+	} catch (err) {
+		const msg = err instanceof Error ? err.message : String(err);
+		return wikiError(`code_nav: wiki snapshot unavailable: ${msg}`, capBytes);
+	}
+	const rank = (p: WikiSnapshotPage): number => (p.path === "quickstart.md" ? 0 : p.generated ? 2 : 1);
+	const list = (kind: "list" | "changed", offset: number): NavPayload | ToolResult => {
+		const view = kind === "changed" ? "changed" : "catalog";
+		const target = (o: number): WikiCursorTarget => ({ kind, offset: o });
+		if (snapshot.publication === "absent") {
+			const extra = { message: `no wiki exists; operator-only: run \`${WIKI_UPDATE_CMD}\`` };
+			return runWikiSlice(snapshot, view, [], offset, limit, capBytes, fits, target, extra);
 		}
-		return {
+		const ordered = [...snapshot.pages].sort((a, b) => rank(a) - rank(b) || a.path.localeCompare(b.path));
+		const pages = kind === "changed" ? ordered.filter((p) => p.status === "changed") : ordered;
+		return runWikiSlice(snapshot, view, pages, offset, limit, capBytes, fits, target);
+	};
+	const ambiguous = (q: string, matches: readonly WikiSnapshotPage[], offset: number): NavPayload | ToolResult =>
+		runWikiSlice(
+			snapshot,
+			"ambiguous",
+			matches,
+			offset,
+			limit,
+			capBytes,
+			fits,
+			(o) => ({ kind: "amb", query: q, offset: o }),
+			{
+				ambiguous: true,
+				query: boundWikiText(q, 160),
+				message: `matched ${matches.length} pages; re-run mode=wiki with query=<id>.`,
+			},
+		);
+
+	if (query.length === 0) return list("list", 0);
+	if (query === "--changed") return list("changed", 0);
+	if (query.startsWith("cursor:")) {
+		const parsed = parseWikiCursor(query);
+		if (!parsed.ok) return wikiError(`code_nav: ${parsed.message}; restart with mode=wiki.`, capBytes);
+		const cur = normalizeWikiId(snapshot.identity);
+		if (parsed.snapshot !== cur) {
+			const drift = `${parsed.snapshot.slice(0, 16)} != ${cur.slice(0, 16)}`;
+			return wikiError(`code_nav: wiki cursor snapshot drift (${drift}); restart with mode=wiki.`, capBytes);
+		}
+		if (parsed.kind === "amb") {
+			const resolved = resolveWikiPage(snapshot, parsed.query);
+			if (!resolved.ok && resolved.kind === "ambiguous") return ambiguous(parsed.query, resolved.matches, parsed.offset);
+			return wikiError("code_nav: wiki ambiguity cursor is no longer ambiguous; restart with mode=wiki.", capBytes);
+		}
+		return list(parsed.kind, parsed.offset);
+	}
+	if (snapshot.publication === "absent") {
+		return wikiError(
+			`code_nav: no wiki page matches '${boundWikiText(query, 80)}'; operator-only: run \`${WIKI_UPDATE_CMD}\`.`,
+			capBytes,
+		);
+	}
+	const resolved = resolveWikiPage(snapshot, query);
+	if (!resolved.ok) {
+		if (resolved.kind === "ambiguous") return ambiguous(query, resolved.matches, 0);
+		return wikiError(
+			`code_nav: no wiki page matches '${boundWikiText(query, 80)}' (${snapshot.pages.length} pages); run mode=wiki.`,
+			capBytes,
+		);
+	}
+	return fitWikiOne(
+		(compact) => ({
 			payload: {
-				page: {
-					id: wikiPageId(resolved.path),
-					title: resolved.title,
-					summary: await wikiPageSummary(cwd, resolved.path),
-					path: `.pancode/wiki/${resolved.path}`,
-				},
-				staleness,
-				...(messages.length > 0 ? { message: messages.join(" ") } : {}),
+				...wikiHeader(snapshot, "detail", compact, resolved.page),
+				page: wikiPageRow(resolved.page, compact, true),
 			},
 			shownCount: 1,
 			totalCount: 1,
-		};
-	}
-	return {
-		payload: {
-			pages,
-			staleness,
-			...(messages.length > 0 ? { message: messages.join(" ") } : {}),
-		},
-		shownCount: pages.length,
-		totalCount: pages.length,
-	};
+		}),
+		fits,
+		capBytes,
+		`code_nav: wiki detail for ${resolved.page.id} exceeded observation byte cap.`,
+	);
 }
 
 const MODES: readonly string[] = ["symbol", "path", "entries", "outline", "deps", "dependents", "wiki", "project"];
@@ -1009,7 +1258,11 @@ export const codeNavTool: BuiltinToolSurface = {
 					kind: "error",
 					message: `code_nav: mode must be symbol, path, entries, outline, deps, dependents, wiki, or project; got '${mode}'`,
 				};
-			if (mode === "wiki") return close(await runWiki(process.cwd(), query));
+			if (mode === "wiki") {
+				const wikiCapBytes = Math.min(WIKI_MAX_PAYLOAD_BYTES, reservation.callCapBytes);
+				const wikiFits: NavFits = (nav) => byteLength(JSON.stringify(present(nav).payload)) <= wikiCapBytes;
+				return close(await runWiki(process.cwd(), query, limit, wikiCapBytes, wikiFits));
+			}
 			if (source === "workspace") {
 				const cwd = process.cwd();
 				if (mode === "project") return close(await runWorkspaceProjectLazy(cwd));

@@ -8,6 +8,7 @@
 
 import { mainRoute, setRoute } from "../../core/route-layers.js";
 import { formatRouteTarget } from "../../core/routes.js";
+import { formatWikiRead, readWikiSnapshot } from "../../domains/context/index.js";
 import { agentRoleFactsResolver } from "../../domains/dispatch/execution-role.js";
 import {
 	resolveModelRuntimeCapabilitiesForProviders,
@@ -18,6 +19,7 @@ import {
 import { archiveCommandHost } from "../../domains/share/index.js";
 import type { UserTaskAcceptance } from "../../domains/user-tasks/acceptance.js";
 import type { UserTaskEdit, UserTaskPlacement } from "../../domains/user-tasks/store.js";
+import { wrapTextWithAnsi } from "../../engine/tui.js";
 import type { SlashCommandContext } from "../../session-control/slash-command-types.js";
 import { dispatchSlashCommand } from "../../session-control/slash-dispatch.js";
 import { runCompactWithNotice } from "../command-fallbacks.js";
@@ -345,6 +347,28 @@ export function createSlashContext(scope: SlashRuntimeScope): SlashCommandContex
 				.catch((error) =>
 					appendCommandNotice("error", `[/context recover] ${error instanceof Error ? error.message : String(error)}`),
 				);
+		},
+		runContextWiki: (query) => {
+			const workspaceCwd = cwd();
+			const dispatchedSessionId = deps.chat.getSessionId();
+			const dispatchedMetaId = deps.session?.current()?.id ?? null;
+			const isStaleSession = (): boolean =>
+				deps.chat.getSessionId() !== dispatchedSessionId || (deps.session?.current()?.id ?? null) !== dispatchedMetaId;
+			void readWikiSnapshot(workspaceCwd)
+				.then((snapshot) => {
+					if (isStaleSession()) return;
+					const lines = formatWikiRead(snapshot, query);
+					if (lines.length === 0) return;
+					deps.chatPanel.appendReplayBlock((width) => {
+						const safeWidth = Math.max(1, width);
+						return lines.flatMap((line) => wrapTextWithAnsi(line, safeWidth));
+					});
+					deps.requestRender();
+				})
+				.catch((error: unknown) => {
+					if (isStaleSession()) return;
+					appendCommandNotice("error", `[/context wiki] ${error instanceof Error ? error.message : String(error)}`);
+				});
 		},
 		runCompact: (instructions) => {
 			runCompactWithNotice(deps.onCompact, appendCommandNotice, instructions);

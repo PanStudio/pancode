@@ -8,7 +8,11 @@
  */
 import { formatElapsed, formatLimit } from "../core/format-time.js";
 import type { TelemetryHub } from "../core/telemetry/hub.js";
-import type { MiddlewareHookFailedPayload, PermissionRequestedPayload } from "../core/telemetry/live-events.js";
+import type {
+	ContextWikiLandingOfferPayload,
+	MiddlewareHookFailedPayload,
+	PermissionRequestedPayload,
+} from "../core/telemetry/live-events.js";
 import { actionClassWords } from "../core/views/approval-words.js";
 import { HOOK_BUDGET_STALL_FACTOR } from "../domains/middleware/budget.js";
 import type { NoticeSource } from "./notice-source.js";
@@ -32,13 +36,16 @@ type SessionNoticeFact =
 	| "extension.load_failed"
 	| "middleware.hook_failed"
 	| "approval.foreign_changed"
-	| "reload.applied";
+	| "reload.applied"
+	| "context.wiki_landing_offer";
 
 interface SessionNoticeOptions {
 	/** A `/reload` report in progress states restart-bound settings itself. */
 	reloadReporting?: () => boolean;
 	/** Facts this surface already reports another way. */
 	skip?: ReadonlyArray<SessionNoticeFact>;
+	/** Currently bound session id when the surface tracks it directly. */
+	boundSession?: () => string | null;
 }
 
 /** Restart-required settings changed under a running session. */
@@ -166,6 +173,30 @@ function foreignApprovalNotice(request: PermissionRequestedPayload, refusal: str
 	return `[approval] Worker ${worker}${runId ? ` (run ${runId})` : ""} of another PanCode process asks to run ${request.tool}, which ${actionClassWords(request.actionClass)}. Answer it in that process or in a PanCode terminal on this workspace.${refused}`;
 }
 
+const MAX_SEEN_WIKI_OFFERS = 256;
+
+function isWikiLandingOfferPayload(value: unknown): value is ContextWikiLandingOfferPayload {
+	if (!value || typeof value !== "object") return false;
+	const p = value as Record<string, unknown>;
+	return (
+		typeof p.sessionId === "string" &&
+		p.sessionId.length > 0 &&
+		typeof p.workspace === "string" &&
+		p.workspace.length > 0 &&
+		typeof p.ref === "string" &&
+		p.ref.length > 0 &&
+		typeof p.after === "string" &&
+		p.after.length > 0 &&
+		typeof p.snapshot === "string" &&
+		p.snapshot.length > 0 &&
+		typeof p.affectedPages === "number" &&
+		Number.isInteger(p.affectedPages) &&
+		p.affectedPages > 0 &&
+		typeof p.message === "string" &&
+		p.message.length > 0
+	);
+}
+
 /** Subscribes one surface to every session notice fact; returns the unsubscribe. */
 export function subscribeSessionNotices(
 	bus: Pick<TelemetryHub, "subscribe">,
@@ -175,6 +206,7 @@ export function subscribeSessionNotices(
 	const skipped = new Set(options.skip ?? []);
 	const seenBudgetWarnings = new Set<string>();
 	const seenForeignAsks = new Set<string>();
+	const seenWikiLandingOffers = new Set<string>();
 	const raise = (fact: SessionNoticeFact, notice: SessionNotice | null): void => {
 		if (notice !== null && !skipped.has(fact)) sink(notice, fact);
 	};
@@ -259,6 +291,25 @@ export function subscribeSessionNotices(
 				level: payload.failed ? "warn" : "info",
 				text: payload.text,
 				key: `reload:${payload.target}`,
+				surface: "transcript",
+			});
+		}),
+		bus.subscribe("context.wiki_landing_offer", (payload) => {
+			if (!isWikiLandingOfferPayload(payload)) return;
+			const boundSession = options.boundSession?.() ?? null;
+			// Suppress unless the landing's session is currently bound; never queue for a future session.
+			if (boundSession === null || boundSession !== payload.sessionId) return;
+			const dedupKey = [payload.sessionId, payload.workspace, payload.ref, payload.after, payload.snapshot].join("\u0000");
+			if (seenWikiLandingOffers.has(dedupKey)) return;
+			if (seenWikiLandingOffers.size >= MAX_SEEN_WIKI_OFFERS) {
+				const oldest = seenWikiLandingOffers.values().next().value;
+				if (oldest !== undefined) seenWikiLandingOffers.delete(oldest);
+			}
+			seenWikiLandingOffers.add(dedupKey);
+			raise("context.wiki_landing_offer", {
+				level: "info",
+				text: payload.message,
+				key: `context:wiki-landing-offer:${payload.ref}:${payload.after}:${payload.snapshot}`,
 				surface: "transcript",
 			});
 		}),

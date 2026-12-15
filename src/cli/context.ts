@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { formatContextOperationResult } from "../core/context-operation.js";
+import type { WikiSnapshot } from "../domains/context/index.js";
 import { refreshOperationFacts } from "../domains/context/operation-result.js";
 import type { BootstrapGenerationState } from "../domains/context/state.js";
 import type { RunWikiGenerateResult } from "../domains/context/wiki/generate.js";
@@ -213,37 +214,202 @@ async function runRefreshCommand(args: string[]): Promise<number> {
 	}
 }
 
+function pluralize(count: number, singular: string, plural = `${singular}s`): string {
+	return `${count} ${count === 1 ? singular : plural}`;
+}
+
+function formatWikiGitStatusLine(snapshot: WikiSnapshot): string {
+	const { git } = snapshot;
+	if (git.state === "same") return `git: same (${git.currentHead ?? "none"})`;
+	if (git.state === "advanced") {
+		return `git: advanced (recorded ${git.recordedHead ?? "none"} -> current ${git.currentHead ?? "none"}; HEAD advance alone is not page drift)`;
+	}
+	return `git: unavailable${git.reason ? ` (${git.reason})` : ""}`;
+}
+
+function formatWikiIntegrityLines(snapshot: WikiSnapshot): string[] {
+	const { integrity } = snapshot;
+	const lines = [
+		`integrity: ${integrity.state}${integrity.issues.length > 0 ? ` (${pluralize(integrity.issues.length, "issue")})` : ""}`,
+	];
+	for (const issue of integrity.issues.slice(0, 8)) {
+		lines.push(`  - ${issue.code}${issue.path ? ` (${issue.path})` : ""}: ${issue.message}`);
+	}
+	if (integrity.issues.length > 8) {
+		lines.push(`  - ${integrity.issues.length - 8} more integrity issue(s)`);
+	}
+	return lines;
+}
+
+function formatWikiCompletenessLine(snapshot: WikiSnapshot): string {
+	const { completeness } = snapshot;
+	if (completeness.state === "unknown") return "completeness: unknown";
+	const parts = [`${completeness.pagesWritten}/${completeness.pagesPlanned} written`];
+	if (completeness.pagesPending > 0) parts.push(`${completeness.pagesPending} owed`);
+	if (completeness.missingWrittenPaths.length > 0) {
+		parts.push(`${completeness.missingWrittenPaths.length} missing on disk`);
+	}
+	if (completeness.unplannedPaths.length > 0) parts.push(`${completeness.unplannedPaths.length} unplanned`);
+	return `completeness: ${completeness.state} (${parts.join(", ")})`;
+}
+
 async function runWikiStatusCommand(): Promise<number> {
 	const context = await import("../domains/context/index.js");
 	const cwd = process.cwd();
-	const meta = context.readWikiMeta(cwd);
-	if (!meta) {
-		const pageCount = context.listWikiPages(cwd).length;
-		process.stdout.write(`wiki: absent (${pageCount} page${pageCount === 1 ? "" : "s"})\n`);
+	const snapshot = await context.readWikiSnapshot(cwd);
+	if (snapshot.publication === "absent") {
+		process.stdout.write("wiki: absent (0 pages)\n");
 		return 0;
 	}
-	const currentHead = context.currentWikiGitHead(cwd);
+
+	const pageCountSuffix = snapshot.pagesTruncated ? "+" : "";
+	const pageUnit = snapshot.pages.length === 1 && !snapshot.pagesTruncated ? "page" : "pages";
+	const contentPages = snapshot.pages.filter((page) => !page.generated);
+
+	if (
+		snapshot.publication === "unindexed" ||
+		snapshot.publication === "invalid" ||
+		snapshot.integrity.state === "invalid"
+	) {
+		const label = snapshot.publication === "unindexed" ? "unindexed" : "corrupt";
+		const lines = [
+			`wiki: ${label} (${snapshot.pages.length}${pageCountSuffix} ${pageUnit} on disk)`,
+			`updatedAt: ${snapshot.updatedAt ?? "none"}`,
+			`gitHead: ${snapshot.git.recordedHead ?? "none"}`,
+			formatWikiGitStatusLine(snapshot),
+			...formatWikiIntegrityLines(snapshot),
+			snapshot.publication === "unindexed"
+				? "Run `pancode context wiki` to build an indexed wiki."
+				: "Run `pancode context wiki --replan` to rebuild the wiki.",
+		];
+		process.stdout.write(`${lines.join("\n")}\n`);
+		return 0;
+	}
+
+	const pageSummary =
+		contentPages.length > 0 && contentPages.length !== snapshot.pages.length
+			? `${snapshot.pages.length}${pageCountSuffix} ${pageUnit}; ${contentPages.length} content`
+			: `${snapshot.pages.length}${pageCountSuffix} ${pageUnit}`;
+
 	const lines = [
-		`wiki: present (${meta.pages.length} page${meta.pages.length === 1 ? "" : "s"})`,
-		`updatedAt: ${meta.updatedAt}`,
-		`gitHead: ${meta.gitHead ?? "none"}`,
+		`wiki: present (${pageSummary})`,
+		`updatedAt: ${snapshot.updatedAt ?? "none"}`,
+		`gitHead: ${snapshot.git.recordedHead ?? "none"}`,
+		formatWikiGitStatusLine(snapshot),
+		...formatWikiIntegrityLines(snapshot),
 	];
-	if (meta.generation) {
+
+	const meta = snapshot.integrity.metaValid ? context.readWikiMeta(cwd) : null;
+	if (meta?.generation) {
 		const { depth, requestedDepth, sourceFiles, pagesPlanned, pagesWritten } = meta.generation;
 		lines.push(
 			`depth: ${depth} (requested ${requestedDepth}; ${sourceFiles} source files; ` +
 				`${pagesWritten}/${pagesPlanned} planned pages written)`,
 		);
-		if (pagesWritten < pagesPlanned && !meta.plan) {
-			lines.push(`pending: ${pagesPlanned - pagesWritten} page(s); run \`pancode context wiki --update\` to finish`);
+	}
+
+	lines.push(formatWikiCompletenessLine(snapshot));
+	if (snapshot.completeness.missingWrittenPaths.length > 0) {
+		const shown = snapshot.completeness.missingWrittenPaths.slice(0, 8).join(", ");
+		const extra =
+			snapshot.completeness.missingWrittenPaths.length > 8
+				? ` (+${snapshot.completeness.missingWrittenPaths.length - 8} more)`
+				: "";
+		lines.push(
+			`missing: ${pluralize(snapshot.completeness.missingWrittenPaths.length, "written page")} absent from disk (${shown}${extra})`,
+		);
+	}
+
+	const recovery = wikiRecoveryLines(meta);
+	if (recovery.length > 0) {
+		lines.push(...recovery);
+	} else if (snapshot.completeness.pagesPending > 0) {
+		lines.push(
+			`pending: ${snapshot.completeness.pagesPending} page(s) owed; run \`pancode context wiki --update\` to finish`,
+		);
+	}
+
+	const inspectedPages = contentPages.length > 0 ? contentPages : snapshot.pages;
+	const verifiedCount = inspectedPages.filter((page) => page.status === "verified").length;
+	const changedPages = inspectedPages.filter((page) => page.status === "changed");
+	const unknownPages = inspectedPages.filter((page) => page.status === "unknown");
+	const pendingCount = inspectedPages.filter((page) => page.status === "pending").length;
+	lines.push(
+		`pages: ${verifiedCount} verified, ${changedPages.length} changed, ${unknownPages.length} unknown, ${pendingCount} pending`,
+	);
+
+	const stalenessParts: string[] = [];
+	if (changedPages.length > 0) {
+		const changedDeps = new Set<string>();
+		let depsTruncated = false;
+		for (const page of changedPages) {
+			if (page.changedDependenciesTruncated) depsTruncated = true;
+			for (const dep of page.changedDependencies) changedDeps.add(dep.path);
+		}
+		const depPart =
+			changedDeps.size > 0
+				? `, ${changedDeps.size}${depsTruncated ? "+" : ""} changed dep${changedDeps.size === 1 ? "" : "s"}`
+				: "";
+		stalenessParts.push(`stale (${pluralize(changedPages.length, "page")} changed${depPart})`);
+	}
+
+	const hasUnknown =
+		unknownPages.length > 0 ||
+		snapshot.integrity.state !== "ok" ||
+		snapshot.git.state === "unavailable" ||
+		snapshot.pagesTruncated;
+	if (hasUnknown) {
+		const unknownDetails: string[] = [];
+		if (unknownPages.length > 0) unknownDetails.push(`${pluralize(unknownPages.length, "page")} unverified`);
+		if (snapshot.integrity.state !== "ok") unknownDetails.push(`integrity ${snapshot.integrity.state}`);
+		if (snapshot.git.state === "unavailable") unknownDetails.push(snapshot.git.reason ?? "git unavailable");
+		if (snapshot.pagesTruncated) unknownDetails.push("inventory capped");
+		stalenessParts.push(`unknown (${unknownDetails.join("; ")})`);
+	}
+
+	if (stalenessParts.length > 0) {
+		lines.push(`staleness: ${stalenessParts.join("; ")}`);
+	} else if (snapshot.git.state === "advanced") {
+		lines.push("staleness: fresh (no page drift; git HEAD advanced)");
+	} else {
+		lines.push("staleness: fresh (no page drift)");
+	}
+
+	for (const page of changedPages.slice(0, 8)) {
+		const depSample = page.changedDependencies
+			.slice(0, 4)
+			.map((dep) => `${dep.path} [${dep.kind}]`)
+			.join(", ");
+		const remainingDeps = page.changedDependencies.length - 4;
+		const extraDeps =
+			remainingDeps > 0
+				? ` (+${remainingDeps}${page.changedDependenciesTruncated ? "+" : ""} more)`
+				: page.changedDependenciesTruncated
+					? " (+more)"
+					: "";
+		lines.push(
+			`  changed: ${page.path} (${page.changedDependencies.length}${page.changedDependenciesTruncated ? "+" : ""} dep(s)${depSample ? `: ${depSample}${extraDeps}` : ""})`,
+		);
+	}
+	if (changedPages.length > 8) {
+		lines.push(`  changed: ${changedPages.length - 8} more changed page(s)`);
+	}
+
+	if (unknownPages.length > 0) {
+		const unknownReasons: string[] = [];
+		for (const page of unknownPages) {
+			for (const reason of page.reasons) {
+				if (!unknownReasons.includes(reason)) unknownReasons.push(reason);
+			}
+		}
+		for (const reason of unknownReasons.slice(0, 6)) {
+			lines.push(`  unknown reason: ${reason}`);
+		}
+		if (unknownReasons.length > 6) {
+			lines.push(`  unknown reason: ${unknownReasons.length - 6} more reason(s)`);
 		}
 	}
-	lines.push(...wikiRecoveryLines(meta));
-	if (meta.gitHead === null) {
-		lines.push("staleness: no fully validated publication baseline; current HEAD alone cannot establish freshness");
-	} else if (currentHead !== meta.gitHead) {
-		lines.push(`staleness: gitHead differs from current HEAD (${currentHead ?? "none"})`);
-	}
+
 	process.stdout.write(`${lines.join("\n")}\n`);
 	return 0;
 }

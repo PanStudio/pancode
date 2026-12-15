@@ -12,6 +12,8 @@ import { isSameOrDescendant } from "../../core/path-containment.js";
 import { findBuiltinRuntimeBootMetadata } from "../../core/runtimes/boot-manifest.js";
 import { effectiveSettings } from "../../core/settings-layers.js";
 import { pancodeCacheDir, pancodeDataDir, pancodeStateDir } from "../../core/xdg.js";
+import type { WikiSnapshot } from "../context/index.js";
+import { readWikiSnapshot } from "../context/index.js";
 import { readRunRecording } from "../dispatch/index.js";
 import { inspectRunEvidence, type RunEvidence } from "../evidence/index.js";
 import { canonicalMemoryRepositoryIdentity, loadMemoryRecordsSync } from "../memory/index.js";
@@ -29,6 +31,7 @@ import {
 import { resolveSideRoute } from "../providers/index.js";
 import { createSafetyPolicyEngine } from "../safety/policy-engine.js";
 import {
+	createVerifiedWikiGate,
 	type ExtractionResult,
 	eligibleSemanticMemory,
 	extractInbox,
@@ -37,6 +40,7 @@ import {
 	type InboxRegistration,
 	previewInbox,
 	type SampledMediaPiece,
+	type VerifiedWikiGate,
 } from "./ingestion.js";
 import { SemanticIndex } from "./service.js";
 import { embeddingProfileToSemanticProfile, SemanticStorage } from "./storage.js";
@@ -361,6 +365,30 @@ export async function reembedSemanticFrom(
 	return app.index.reembed(records, signal ? { signal } : {});
 }
 
+function hasCandidateWikiRecords(filters: Omit<SemanticFilters, "projectId">, index: SemanticIndex): boolean {
+	if (filters.kinds && !filters.kinds.includes("wiki")) return false;
+	if (index.status().records === 0) return false;
+	return index
+		.canonicalRecords()
+		.some(
+			(record) =>
+				record.kind === "wiki" &&
+				(!filters.visibility || filters.visibility.includes(record.visibility)) &&
+				(!filters.runId || record.runId === filters.runId) &&
+				(!filters.mediaType || record.mediaType === filters.mediaType) &&
+				(!filters.after || (record.updatedAt !== undefined && record.updatedAt >= filters.after)) &&
+				(!filters.before || (record.updatedAt !== undefined && record.updatedAt <= filters.before)),
+		);
+}
+
+async function readWikiSnapshotSafe(projectRoot: string): Promise<WikiSnapshot | null> {
+	try {
+		return await readWikiSnapshot(projectRoot);
+	} catch {
+		return null;
+	}
+}
+
 export async function searchSemantic(
 	options: SemanticAppOptions,
 	query: string,
@@ -376,6 +404,7 @@ export async function searchSemantic(
 		app = await openSemanticApp({ ...options, offline: true });
 	}
 	const policy = createSafetyPolicyEngine({ cwd: app.projectId });
+	const allowPath = (path: string) => policy.readablePath(path);
 	const records = loadMemoryRecordsSync(pancodeDataDir());
 	const { telemetryRunsDirectory } = await import("../../core/telemetry/paths.js");
 	const evidenceRoot = telemetryRunsDirectory(pancodeStateDir());
@@ -387,7 +416,16 @@ export async function searchSemantic(
 		activeRepository: canonicalMemoryRepositoryIdentity(app.projectId),
 	});
 	const eligibleMemoryHashes = new Map(eligibleMemories.map((record) => [record.id, sha256Hex(JSON.stringify(record))]));
-	return app.index.search(
+	let preSnapshot: WikiSnapshot | null = null;
+	let preWikiGate: VerifiedWikiGate | null = null;
+	if (hasCandidateWikiRecords(filters, app.index)) {
+		signal?.throwIfAborted();
+		preSnapshot = await readWikiSnapshotSafe(app.projectId);
+		signal?.throwIfAborted();
+		if (preSnapshot) preWikiGate = createVerifiedWikiGate(app.projectId, preSnapshot, allowPath);
+	}
+	const admittedWikiHashes = new Map<string, string>();
+	const result = await app.index.search(
 		query,
 		{
 			...filters,
@@ -395,9 +433,14 @@ export async function searchSemantic(
 			// User-scope inboxes and global memories are stamped global; roots and eligibility below still gate them.
 			includeGlobal: true,
 			eligibleMemoryIds: eligibleMemories.map((record) => record.id),
-			allowsPath: (path) => policy.readablePath(path),
+			allowsPath: allowPath,
 			allowsRecord: (record) => {
 				if (record.kind === "memory") return record.contentHash === eligibleMemoryHashes.get(record.memoryId ?? "");
+				if (record.kind === "wiki") {
+					if (!preWikiGate?.allows(record.path, record.contentHash)) return false;
+					admittedWikiHashes.set(record.id, record.contentHash);
+					return true;
+				}
 				const roots =
 					record.kind === "evidence" || record.kind === "recording"
 						? evidenceRoots
@@ -409,6 +452,21 @@ export async function searchSemantic(
 		},
 		signal,
 	);
+	signal?.throwIfAborted();
+	if (!result.hits.some((hit) => hit.kind === "wiki")) return result;
+	const postSnapshot = preSnapshot ? await readWikiSnapshotSafe(app.projectId) : null;
+	signal?.throwIfAborted();
+	const postWikiGate =
+		preSnapshot && postSnapshot && postSnapshot.identity === preSnapshot.identity
+			? createVerifiedWikiGate(app.projectId, postSnapshot, allowPath)
+			: null;
+	const hits = result.hits.filter((hit) => {
+		if (hit.kind !== "wiki") return true;
+		if (!postWikiGate) return false;
+		const contentHash = admittedWikiHashes.get(hit.id);
+		return contentHash !== undefined && postWikiGate.allows(hit.path, contentHash);
+	});
+	return { ...result, hits };
 }
 
 export async function statusSemantic(options: SemanticAppOptions) {
