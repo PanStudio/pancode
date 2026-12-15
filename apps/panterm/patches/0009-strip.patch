@@ -954,7 +954,7 @@ new file mode 100644
 index 0000000000000000000000000000000000000000..0b60b50d79c8958e364fb59be1bb0aa3776925b1
 --- /dev/null
 +++ b/frontends/rioterm/src/renderer/island/panterm/mod.rs
-@@ -0,0 +1,1116 @@
+@@ -0,0 +1,1152 @@
 +// Copyright (c) 2023-present, Raphael Amorim.
 +//
 +// This source code is licensed under the MIT license found in the
@@ -992,6 +992,9 @@ index 0000000000000000000000000000000000000000..0b60b50d79c8958e364fb59be1bb0aa3
 +const BADGE_PAD_X: f32 = 5.0;
 +const BADGE_GAP: f32 = 5.0;
 +const BADGE_HEIGHT: f32 = 17.0;
++const STATUS_FILL_ACTIVE_ALPHA: f32 = 0.24;
++const STATUS_FILL_INACTIVE_ALPHA: f32 = 0.16;
++const STATUS_RING_ALPHA: f32 = 0.75;
 +fn luminance(bg: [f32; 4]) -> f32 {
 +    0.2126 * bg[0] + 0.7152 * bg[1] + 0.0722 * bg[2]
 +}
@@ -1022,7 +1025,7 @@ index 0000000000000000000000000000000000000000..0b60b50d79c8958e364fb59be1bb0aa3
 +
 +/// The theme colours of the working, waiting, done and failed marks.
 +pub fn status_colors(colors: &rio_backend::config::colors::Colors) -> [[f32; 4]; 4] {
-+    [colors.cyan, colors.yellow, colors.green, colors.red]
++    [colors.cyan, colors.yellow, colors.blue, colors.red]
 +}
 +
 +// Use the title gutters, not glyphs in the title run. No timer, fallback
@@ -1183,6 +1186,29 @@ index 0000000000000000000000000000000000000000..0b60b50d79c8958e364fb59be1bb0aa3
 +        }
 +    }
 +
++    /// Tint fill and outline ring for waiting, done and failed plain tabs.
++    /// Idle and working tabs stay neutral; custom-coloured tabs keep their swatch.
++    fn status_surface(&self, style: TabStyle, active: bool) -> Option<([f32; 4], [f32; 4])> {
++        if style.color.is_some() {
++            return None;
++        }
++        let color = match style.status {
++            TabStatus::Waiting => self.status_colors[1],
++            TabStatus::Done => self.status_colors[2],
++            TabStatus::Failed => self.status_colors[3],
++            TabStatus::Idle | TabStatus::Working => return None,
++        };
++        let fill_alpha = if active {
++            STATUS_FILL_ACTIVE_ALPHA
++        } else {
++            STATUS_FILL_INACTIVE_ALPHA
++        };
++        Some((
++            with_alpha(color, fill_alpha),
++            with_alpha(color, STATUS_RING_ALPHA),
++        ))
++    }
++
 +    /// A pinned tab in its compact place: status mark, a short title and
 +    /// the pin. `order` 11 lifts it for a drag. It has no close button.
 +    #[allow(clippy::too_many_arguments)]
@@ -1212,11 +1238,15 @@ index 0000000000000000000000000000000000000000..0b60b50d79c8958e364fb59be1bb0aa3
 +            None if active || lifted => self.active_text_color,
 +            None => self.inactive_text_color,
 +        };
-+        let fill = swatch.unwrap_or(if active || lifted {
-+            fills.active
-+        } else {
-+            fills.inactive
-+        });
++        let surface = self.status_surface(style, active || lifted);
++        let fill = swatch
++            .or(surface.map(|(fill, _)| fill))
++            .unwrap_or(if active || lifted {
++                fills.active
++            } else {
++                fills.inactive
++            });
++        let outline = surface.map(|(_, ring)| ring).or(fills.outline);
 +        let (ix, iy, iw, ih, radius) = island_rect(slot_x, PINNED_TAB_WIDTH);
 +        if lifted {
 +            sugarloaf.rounded_rect(None, ix, iy, iw, ih, bg_color, 0.05, radius, order);
@@ -1229,7 +1259,7 @@ index 0000000000000000000000000000000000000000..0b60b50d79c8958e364fb59be1bb0aa3
 +            ih,
 +            radius,
 +            fill,
-+            fills.outline,
++            outline,
 +            (!lifted).then_some(bg_color),
 +            order,
 +        );
@@ -1373,9 +1403,9 @@ index 0000000000000000000000000000000000000000..0b60b50d79c8958e364fb59be1bb0aa3
 +                0,
 +            );
 +        }
-+        let ring = (status == TabStatus::Waiting)
-+            .then_some(mark)
-+            .or(fills.outline);
++        let surface = self.status_surface(style, false);
++        let fill = surface.map_or(fills.inactive, |(fill, _)| fill);
++        let ring = surface.map(|(_, ring)| ring).or(fills.outline);
 +        sugarloaf.rounded_rect(None, ix, iy, iw, ih, bg_color, 0.05, radius, 0);
 +        draw_island(
 +            sugarloaf,
@@ -1384,7 +1414,7 @@ index 0000000000000000000000000000000000000000..0b60b50d79c8958e364fb59be1bb0aa3
 +            iw,
 +            ih,
 +            radius,
-+            fills.inactive,
++            fill,
 +            ring,
 +            Some(bg_color),
 +            0,
@@ -1846,11 +1876,15 @@ index 0000000000000000000000000000000000000000..0b60b50d79c8958e364fb59be1bb0aa3
 +            // bleach custom colors to pastel on light themes, so the
 +            // hierarchy is carried by the mute instead.
 +            let (ix, iy, iw, ih, radius) = island_rect(tab_x, tab_width);
-+            let fill = swatch.unwrap_or(if is_active {
-+                fills.active
-+            } else {
-+                fills.inactive
-+            });
++            let surface = self.status_surface(style, is_active);
++            let fill = swatch
++                .or(surface.map(|(fill, _)| fill))
++                .unwrap_or(if is_active {
++                    fills.active
++                } else {
++                    fills.inactive
++                });
++            let outline = surface.map(|(_, ring)| ring).or(fills.outline);
 +            draw_island(
 +                sugarloaf,
 +                ix,
@@ -1859,7 +1893,7 @@ index 0000000000000000000000000000000000000000..0b60b50d79c8958e364fb59be1bb0aa3
 +                ih,
 +                radius,
 +                fill,
-+                fills.outline,
++                outline,
 +                Some(bg_color),
 +                0,
 +            );
@@ -1939,7 +1973,9 @@ index 0000000000000000000000000000000000000000..0b60b50d79c8958e364fb59be1bb0aa3
 +                11,
 +            );
 +
-+            let fill = match context_manager.custom_color(drag_idx) {
++            let style = context_manager.shown_tab_style(drag_idx);
++            let surface = self.status_surface(style, true);
++            let fill = match style.color {
 +                Some(mut custom) => {
 +                    custom[3] = 1.0;
 +                    custom
@@ -1947,9 +1983,10 @@ index 0000000000000000000000000000000000000000..0b60b50d79c8958e364fb59be1bb0aa3
 +                None => {
 +                    let mut base = bg_color;
 +                    base[3] = 1.0;
-+                    over(base, fills.active)
++                    over(base, surface.map_or(fills.active, |(fill, _)| fill))
 +                }
 +            };
++            let outline = surface.map(|(_, ring)| ring).or(fills.outline);
 +            draw_island(
 +                sugarloaf,
 +                ix,
@@ -1958,12 +1995,11 @@ index 0000000000000000000000000000000000000000..0b60b50d79c8958e364fb59be1bb0aa3
 +                ih,
 +                radius,
 +                fill,
-+                fills.outline,
++                outline,
 +                None,
 +                11,
 +            );
 +
-+            let style = context_manager.shown_tab_style(drag_idx);
 +            let ink = style
 +                .color
 +                .map(swatch_ink)
