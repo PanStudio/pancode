@@ -30,7 +30,7 @@ const nestedBlockedExecutions = new WeakMap<object, ExecutionProvenance>();
 const resolvedResultSizings = new WeakMap<ToolResult, ResolvedResultSizing>();
 
 /** Record the resolved sizing of a completed registry invocation for single-call delegation (#66). */
-export function recordResolvedResultSizing(result: ToolResult, sizing: ResolvedResultSizing): ToolResult {
+export function recordResolvedResultSizing<T extends ToolResult>(result: T, sizing: ResolvedResultSizing): T {
 	resolvedResultSizings.set(result, sizing);
 	return result;
 }

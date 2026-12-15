@@ -581,10 +581,34 @@ function recordSpentBytes(reservation: ObservationReservation, bytes: number): v
  * shaped the result for the model (C-17). A session cap (`context.toolResultMaxBytes`) or a disposition can cut a
  * result after its tool finalized it; the pool must pay for what the model received, not for what the tool rendered.
  */
-const pendingCharges = new WeakMap<object, { reservation: ObservationReservation; chargedBytes: number }>();
+interface PendingObservationCharge {
+	reservation: ObservationReservation;
+	chargedBytes: number;
+	/** True while a mixed-media MCP reservation is held until final registry settlement (#66). */
+	deferred: boolean;
+	/** Images attached when `finalizeObservation` ran, so settlement detects later omissions (#66). */
+	initialImages: number;
+	/** Pre-shape shown bytes recorded by `finalizeObservation`, so settlement detects truncation (#66). */
+	initialShownBytes: number;
+}
 
-function trackCharge(observation: Observation, reservation: ObservationReservation, chargedBytes: number): void {
-	if (reservation.key !== null) pendingCharges.set(observation, { reservation, chargedBytes });
+const pendingCharges = new WeakMap<object, PendingObservationCharge>();
+
+function trackCharge(
+	observation: Observation,
+	reservation: ObservationReservation,
+	chargedBytes: number,
+	deferred = false,
+	initialImages = 0,
+	initialShownBytes = chargedBytes,
+): void {
+	pendingCharges.set(observation, {
+		reservation,
+		chargedBytes,
+		deferred,
+		initialImages,
+		initialShownBytes,
+	});
 }
 
 /**
@@ -596,7 +620,6 @@ function trackCharge(observation: Observation, reservation: ObservationReservati
 export interface MixedMediaObservationCeiling {
 	readonly maxBytes: number;
 	readonly withheld?: true;
-	readonly capReason?: string;
 }
 
 const mixedMediaCeilings = new WeakMap<object, MixedMediaObservationCeiling>();
@@ -617,40 +640,151 @@ export function mixedMediaObservationCeiling(result: ToolResult): MixedMediaObse
 	return mixedMediaCeilings.get(observation);
 }
 
+interface ChainObservationStep {
+	readonly result: ToolResult;
+	readonly textBytes: number;
+	readonly images: ReadonlyArray<ImageContent>;
+}
+
+const chainObservationSteps = new WeakMap<object, ReadonlyArray<ChainObservationStep>>();
+
+/**
+ * Bind a gateway chain's settled step observations to its `details.chainResults` array so outer
+ * registry settlement reconciles each step once against delivered text and surviving images (#66).
+ */
+export function registerChainObservationSteps(
+	chainResult: ToolResult,
+	steps: ReadonlyArray<ChainObservationStep>,
+): ToolResult {
+	const chainResults = chainResult.details?.chainResults;
+	if (Array.isArray(chainResults) && steps.length > 0) {
+		chainObservationSteps.set(chainResults, steps);
+	}
+	return chainResult;
+}
+
+function settleSingleObservationCharge(
+	result: ToolResult,
+	deliveredBytes?: number,
+	retainedImagesOverride?: number,
+): void {
+	const rawObservation = result.details?.observation;
+	if (rawObservation === null || typeof rawObservation !== "object") return;
+	const observation = rawObservation as Observation;
+	const pending = pendingCharges.get(observation);
+	if (pending === undefined) return;
+	const mixed = mixedMediaCeilings.get(observation);
+	const images = result.kind === "ok" ? (result.images ?? []) : [];
+	const survivingImageCount = retainedImagesOverride ?? images.length;
+	const measuredBytes =
+		byteLength(toolResultContextText(result)) + images.reduce((bytes, image) => bytes + byteLength(image.data), 0);
+	const delivered = deliveredBytes ?? measuredBytes;
+	const resultSize =
+		result.details?.resultSize !== null && typeof result.details?.resultSize === "object"
+			? (result.details.resultSize as Record<string, unknown>)
+			: null;
+	const resultDisposition =
+		result.details?.resultDisposition !== null && typeof result.details?.resultDisposition === "object"
+			? (result.details.resultDisposition as Record<string, unknown>)
+			: null;
+	const shapedTruncated =
+		resultSize?.truncated === true ||
+		resultDisposition?.contextTruncated === true ||
+		survivingImageCount < pending.initialImages ||
+		delivered < pending.initialShownBytes ||
+		deliveredBytes === 0 ||
+		result.kind === "error";
+	// Recount the observation envelope in place so telemetry and renderers see final delivered bytes
+	// without losing the WeakMap charge identity (#66).
+	observation.shownBytes = delivered;
+	observation.totalBytes = Math.max(observation.totalBytes, delivered);
+	if (shapedTruncated) observation.truncated = true;
+	if (
+		observation.offloadPath === undefined &&
+		typeof resultSize?.offloadPath === "string" &&
+		resultSize.offloadPath.length > 0
+	) {
+		observation.offloadPath = resultSize.offloadPath;
+	}
+
+	if (pending.reservation.key === null) {
+		if (pending.deferred) {
+			pending.deferred = false;
+			pending.chargedBytes = mixed?.withheld === true ? 0 : delivered;
+		}
+		return;
+	}
+	const poolCharge = mixed?.withheld === true ? 0 : delivered;
+	if (pending.deferred) {
+		pending.deferred = false;
+		pending.chargedBytes = poolCharge;
+		// Withheld or aborted results release their committed hold without charging or emitting delivery events (#66).
+		if (mixed?.withheld === true || deliveredBytes === 0) {
+			releaseObservation(pending.reservation);
+			return;
+		}
+		recordSpentBytes(pending.reservation, poolCharge);
+		reportPoolDelivery(pending.reservation);
+		return;
+	}
+	const state = turnBudgets.get(pending.reservation.key);
+	if (state === undefined) return;
+	if (mixed !== undefined) {
+		const delta = poolCharge - pending.chargedBytes;
+		if (delta === 0) return;
+		state.usedBytes = Math.max(0, state.usedBytes + delta);
+		state.lastSeenAt = Date.now();
+		pending.chargedBytes = poolCharge;
+		return;
+	}
+	if (poolCharge >= pending.chargedBytes) return;
+	state.usedBytes = Math.max(0, state.usedBytes - (pending.chargedBytes - poolCharge));
+	state.lastSeenAt = Date.now();
+	pending.chargedBytes = poolCharge;
+}
+
 /**
  * Settle an observation's pool charge to the bytes of the shaped result the model receives (C-17): its context text
  * and any images it still carries. Called on every shaped result; one that carries no tracked envelope is left alone.
- * A charge only ever falls for generic observations, while mixed-media MCP observations reconcile once against their
- * exact final delivered bytes (0 when withheld) (#66).
+ * A charge only ever falls for generic observations, while mixed-media MCP observations hold their reservation until
+ * settlement, charge once from final delivered bytes (0 when withheld) and emit pool events from that charge (#66).
  * `deliveredBytes` names what reached the model when a later layer cut the shaped result again (a gateway chain's
  * aggregate cap) or withheld it whole (a flow restriction, 0).
  */
 export function settleObservationCharge(result: ToolResult, deliveredBytes?: number): void {
-	const observation = result.details?.observation;
-	if (observation === null || typeof observation !== "object") return;
-	const pending = pendingCharges.get(observation);
-	if (pending === undefined || pending.reservation.key === null) return;
-	const mixed = mixedMediaCeilings.get(observation);
-	const images = result.kind === "ok" ? (result.images ?? []) : [];
-	const delivered =
-		mixed?.withheld === true
-			? 0
-			: (deliveredBytes ??
-				byteLength(toolResultContextText(result)) + images.reduce((bytes, image) => bytes + byteLength(image.data), 0));
-	const state = turnBudgets.get(pending.reservation.key);
-	if (state === undefined) return;
-	if (mixed !== undefined) {
-		const delta = delivered - pending.chargedBytes;
-		if (delta === 0) return;
-		state.usedBytes = Math.max(0, state.usedBytes + delta);
-		state.lastSeenAt = Date.now();
-		pending.chargedBytes = delivered;
-		return;
+	const chainResults = result.details?.chainResults;
+	if (Array.isArray(chainResults)) {
+		const steps = chainObservationSteps.get(chainResults);
+		if (steps !== undefined) {
+			if (deliveredBytes === 0) {
+				for (const step of steps) settleSingleObservationCharge(step.result, 0, 0);
+				return;
+			}
+			const survivingImages = new Set<ImageContent>(result.kind === "ok" ? (result.images ?? []) : []);
+			const resultSize =
+				result.details?.resultSize !== null && typeof result.details?.resultSize === "object"
+					? (result.details.resultSize as Record<string, unknown>)
+					: null;
+			const outerTextTruncated = resultSize?.truncated === true;
+			let remainingOuterText = outerTextTruncated ? byteLength(toolResultContextText(result)) : Number.POSITIVE_INFINITY;
+			for (const step of steps) {
+				const stepTextBytes = outerTextTruncated
+					? Math.min(step.textBytes, Math.max(0, remainingOuterText))
+					: step.textBytes;
+				if (outerTextTruncated) remainingOuterText -= stepTextBytes;
+				let retainedImageBytes = 0;
+				let retainedImageCount = 0;
+				for (const image of step.images) {
+					if (!survivingImages.has(image)) continue;
+					retainedImageBytes += byteLength(image.data);
+					retainedImageCount += 1;
+				}
+				settleSingleObservationCharge(step.result, stepTextBytes + retainedImageBytes, retainedImageCount);
+			}
+			return;
+		}
 	}
-	if (delivered >= pending.chargedBytes) return;
-	state.usedBytes = Math.max(0, state.usedBytes - (pending.chargedBytes - delivered));
-	state.lastSeenAt = Date.now();
-	pending.chargedBytes = delivered;
+	settleSingleObservationCharge(result, deliveredBytes);
 }
 
 function budgetDetails(reservation: ObservationReservation): ObservationBudgetDetails | null {
@@ -801,6 +935,12 @@ interface ObservationInput {
 	 * record the truncation; "exactly one notice line" stays true.
 	 */
 	omitNotice?: boolean;
+	/**
+	 * Hold a committed reservation until `settleObservationCharge` reconciles final delivered bytes (#66).
+	 * Used only by mixed-media MCP results so pre-shape text never drains the turn pool or triggers
+	 * premature headless pool events before hooks and shaping produce the final payload.
+	 */
+	deferSettlement?: boolean;
 	/** Extra details merged beside `observation` (the skill-activation contract). */
 	details?: Record<string, unknown>;
 	reservation: ObservationReservation;
@@ -931,17 +1071,25 @@ export function finalizeObservation(input: ObservationInput): ToolResult {
 	if (format === "text") {
 		if (truncated && input.omitNotice !== true)
 			output += `\n\n${noticeLine(input, bodyBytes, totalBytes, offloadPath, next)}`;
-		if (input.reservation.limited && !input.reservation.exhausted) {
+		if (
+			input.reservation.limited &&
+			!input.reservation.exhausted &&
+			!(input.deferSettlement === true && input.omitNotice === true)
+		) {
 			output += `\n\n${limitedBudgetNote(input.reservation)}`;
 		}
 	}
 
 	if ((input.withheldPaths ?? 0) > 0 && format === "text")
 		output += `\n\n[${input.withheldPaths} protected paths withheld by zero-access policy]`;
+	const initialImages = input.images?.length ?? 0;
 	const shownBytes =
 		byteLength(output) + (input.images ?? []).reduce((bytes, image) => bytes + byteLength(image.data), 0);
-	recordSpentBytes(input.reservation, shownBytes);
-	reportPoolDelivery(input.reservation);
+	const deferred = input.deferSettlement === true;
+	if (!deferred) {
+		recordSpentBytes(input.reservation, shownBytes);
+		reportPoolDelivery(input.reservation);
+	}
 	const budget = budgetDetails(input.reservation);
 	const observation: Observation = {
 		tool: input.tool,
@@ -952,15 +1100,16 @@ export function finalizeObservation(input: ObservationInput): ToolResult {
 		// shownBytes counts the appended notice/limited-budget lines; totalBytes
 		// measured only the pre-notice rendering (and equals it when a count-limited
 		// tool like ls offloads nothing). Floor the full-rendering size at the bytes
-		// actually returned so the envelope invariant totalBytes >= shownBytes holds.
-		totalBytes: Math.max(totalBytes, shownBytes),
+		// actually returned so the envelope invariant totalBytes >= shownBytes holds
+		// (deferred mixed-media envelopes floor against final delivered bytes at settlement, #66).
+		totalBytes: deferred ? totalBytes : Math.max(totalBytes, shownBytes),
 		truncated,
 		format,
 		...(next !== undefined && next.length > 0 ? { next } : {}),
 		...(offloadPath !== null ? { offloadPath } : {}),
 		...(budget !== null ? { budget } : {}),
 	};
-	trackCharge(observation, input.reservation, shownBytes);
+	trackCharge(observation, input.reservation, deferred ? 0 : shownBytes, deferred, initialImages, shownBytes);
 	return {
 		kind: "ok",
 		output,

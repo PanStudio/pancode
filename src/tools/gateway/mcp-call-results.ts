@@ -21,6 +21,7 @@ import {
 	McpError,
 	renderMcpContent,
 } from "../../domains/mcp/index.js";
+import { acceptsImageInput } from "../../domains/providers/image-input.js";
 import type { SafetyDecision } from "../../domains/safety/contract.js";
 import { mcpServerPolicyRefusal } from "../../domains/safety/denial.js";
 import type { ImageContent } from "../../engine/types.js";
@@ -31,7 +32,6 @@ import {
 	registerMixedMediaCeiling,
 	releaseObservation,
 	reserveObservation,
-	settleObservationCharge,
 } from "../observation.js";
 import { readMaxBytes } from "../read.js";
 import type { ToolInvokeOptions } from "../registry/contract.js";
@@ -41,6 +41,7 @@ import {
 	invocationToolResultMaxBytes,
 	offloadPointer,
 	writeToolOffload,
+	writeToolOffloadWithError,
 } from "../result-shaping.js";
 import type { ToolResult } from "../tool-spec.js";
 import { formatSize } from "../truncate.js";
@@ -56,6 +57,101 @@ const MCP_BINARY_OFFLOAD_BYTES = 10 * 1024 * 1024;
 
 /** Reserved margin for base64/JSON framing inside a mixed text+image MCP payload (#66). */
 const MIXED_IMAGE_ENCODING_MARGIN_BYTES = 512;
+
+const RETAINED_OFFLOAD_POINTER_NOTE = "retained rendering only, read-only; not the workspace";
+const MCP_TRUNCATION_MARKER = "\n[tool result truncated]";
+
+function retainedOffloadPointer(offloadPath: string): string {
+	return `retained: ${offloadPath} (${RETAINED_OFFLOAD_POINTER_NOTE})`;
+}
+
+function mcpSourceTruncatedNotice(): string {
+	return `[mcp source text truncated at ${DEFAULT_RESULT_TEXT_BYTES} bytes (${formatSize(DEFAULT_RESULT_TEXT_BYTES)} renderer limit); bytes beyond the retained rendering were not stored.]`;
+}
+
+/**
+ * Fit MCP text whose upstream 1 MiB rendering was already truncated strictly inside `maxBytes` (#66).
+ * Reserves a trusted source-truncation notice inside the bound so head-cutting never hides upstream
+ * data loss, and words any scratch pointer as retained output only rather than a full offload.
+ */
+export function fitSourceTruncatedMcpText(input: {
+	text: string;
+	maxBytes: number;
+	options: ToolInvokeOptions | undefined;
+	followUpHint: string;
+	leadingPrefix?: string;
+}): { text: string; resultSize?: Record<string, unknown> } {
+	const { text, maxBytes, options, followUpHint } = input;
+	const leadingPrefix = input.leadingPrefix ?? "";
+	if (maxBytes <= 0) return { text: "" };
+	const sourceNotice = mcpSourceTruncatedNotice();
+	const compactSourceNotice = `[mcp source truncated at ${DEFAULT_RESULT_TEXT_BYTES} bytes]`;
+	const prefix = `${leadingPrefix}${sourceNotice}\n`;
+	const fullCandidate = `${prefix}${text}`;
+	if (byteLength(fullCandidate) <= maxBytes) {
+		return { text: fullCandidate };
+	}
+	const rawBytes = byteLength(text);
+	const offload = writeToolOffloadWithError(text, options, DEFAULT_RESULT_TEXT_BYTES);
+	const receiptBody = offload.ok
+		? retainedOffloadPointer(offload.path)
+		: `Could not save retained output: ${offload.error}.`;
+	const fullHint = offload.ok
+		? `${followUpHint} ${retainedOffloadPointer(offload.path)}; read it with offset and limit to inspect the retained rendering.`
+		: `${followUpHint} Could not save retained output: ${offload.error}.`;
+	const suffixes = [
+		`${MCP_TRUNCATION_MARKER}\n\n[${fullHint}]`,
+		`${MCP_TRUNCATION_MARKER}\n\n[${receiptBody}]`,
+		`\n[truncated; ${receiptBody}]`,
+		offload.ok ? `\n[truncated; retained: ${offload.path}]` : "\n[truncated]",
+	];
+	const prefixBytes = byteLength(prefix);
+	let fitted: string | null = null;
+	for (const suffix of suffixes) {
+		const suffixBytes = byteLength(suffix);
+		if (prefixBytes + suffixBytes <= maxBytes) {
+			const bodyBudget = maxBytes - prefixBytes - suffixBytes;
+			const body = bodyBudget > 0 ? utf8Prefix(text, bodyBudget) : "";
+			if (body.length === 0) {
+				const trimmedSuffix = suffix.replace(/^\n+/u, "");
+				const joined = `${prefix}${trimmedSuffix}`;
+				if (byteLength(joined) <= maxBytes) {
+					fitted = joined;
+					break;
+				}
+			}
+			fitted = `${prefix}${body}${suffix}`;
+			break;
+		}
+	}
+	if (fitted === null) {
+		const fallbacks = [
+			`[mcp source truncated at ${DEFAULT_RESULT_TEXT_BYTES} bytes; ${receiptBody}]`,
+			...(offload.ok ? [`[mcp source truncated at ${DEFAULT_RESULT_TEXT_BYTES} bytes; retained: ${offload.path}]`] : []),
+			compactSourceNotice,
+		];
+		for (const candidate of fallbacks) {
+			if (byteLength(candidate) <= maxBytes) {
+				fitted = candidate;
+				break;
+			}
+		}
+		fitted ??= utf8Prefix(compactSourceNotice, maxBytes);
+	}
+	return {
+		text: fitted,
+		resultSize: {
+			bytes: rawBytes,
+			shownBytes: byteLength(fitted),
+			maxBytes,
+			truncated: true,
+			policy: "bounded",
+			followUpHint,
+			sourceTruncated: true,
+			...(offload.ok ? { offloadPath: offload.path } : { offloadError: offload.error }),
+		},
+	};
+}
 
 /** The server's own read-only or destructive annotation, which PanCode reports but never enforces. */
 export function serverHintOf(
@@ -269,8 +365,9 @@ export function imageBlocks(result: McpToolCallResult): ImageContent[] {
 
 /**
  * An MCP image (a browser screenshot) shares one combined cap `min(effective, reservation.callCapBytes)` with its
- * accompanying text and notices, even when every image is omitted (#66). Plain text MCP results stay outside the
- * observation pool; only this image path reserves `readMaxBytes()` and reconciles once against final delivered bytes.
+ * accompanying text and notices, even when every image is omitted or vision is unsupported (#66). Plain text MCP
+ * results stay outside the observation pool; only this image path reserves `readMaxBytes()`, holds the reservation
+ * through hooks and shaping, and reconciles once against final delivered bytes.
  */
 export async function boundedImageResult(
 	tool: string,
@@ -278,19 +375,28 @@ export async function boundedImageResult(
 	details: Record<string, unknown>,
 	images: ImageContent[],
 	options: ToolInvokeOptions | undefined,
+	sourceTruncated = false,
+	followUpHint = "Call again with a narrower query or read the offloaded file in windows.",
 ): Promise<ToolResult> {
 	const effectiveMaxBytes = Math.min(DEFAULT_RESULT_TEXT_BYTES, invocationToolResultMaxBytes(options));
+	const textBytes = byteLength(output);
+	const rawImageBytes = images.reduce((sum, image) => sum + byteLength(image.data), 0);
 	const reservation = reserveObservation(readMaxBytes(), options);
 	commitObservationReservation(reservation);
+	let deferred = false;
 	try {
 		if (reservation.exhausted || effectiveMaxBytes === 0) {
 			const offloadPath = output.length > 0 ? writeToolOffload(output, options, DEFAULT_RESULT_TEXT_BYTES) : null;
-			const pointer = offloadPath !== null ? `; ${offloadPointer(offloadPath)}` : "";
+			const pointer =
+				offloadPath !== null
+					? `; ${sourceTruncated ? retainedOffloadPointer(offloadPath) : offloadPointer(offloadPath)}`
+					: "";
+			const sourceClause = sourceTruncated ? ` (source text was truncated at ${DEFAULT_RESULT_TEXT_BYTES} bytes)` : "";
 			const fullNotice =
-				`[${tool} already ran; payload (${byteLength(output)} text bytes, ${images.length} image(s)) withheld because ` +
+				`[${tool} already ran; payload (${textBytes} text bytes${sourceClause}, ${images.length} image(s)) withheld because ` +
 				`${reservation.exhausted ? `the per-turn observation budget (${formatSize(reservation.limitBytes)}) is exhausted` : "no tool result byte budget remains"}. ` +
 				`Do not replay this MCP call${pointer}.]`;
-			const compactNotice = `[${tool} already ran; payload withheld (observation budget exhausted); do not replay${pointer}.]`;
+			const compactNotice = `[${tool} already ran; payload withheld${sourceTruncated ? " (source truncated)" : ""} (observation budget exhausted); do not replay${pointer}.]`;
 			const notice =
 				effectiveMaxBytes <= 0
 					? ""
@@ -299,7 +405,9 @@ export async function boundedImageResult(
 						: byteLength(compactNotice) <= effectiveMaxBytes
 							? compactNotice
 							: utf8Prefix(compactNotice, effectiveMaxBytes);
-			const withheld = registerMixedMediaCeiling(
+			// Defer charge so finalizeObservation never bumps pool spend or emits delivery events for a
+			// withheld payload; the finally block releases any committed hold immediately (#66).
+			return registerMixedMediaCeiling(
 				finalizeObservation({
 					tool,
 					unit: "results",
@@ -307,17 +415,16 @@ export async function boundedImageResult(
 					images: [],
 					shownCount: 0,
 					totalCount: 1,
+					totalBytes: textBytes + rawImageBytes,
 					truncated: true,
 					omitNotice: true,
+					deferSettlement: true,
 					details,
 					reservation,
 					...(options ? { options } : {}),
 				}),
 				{ maxBytes: effectiveMaxBytes, withheld: true },
 			);
-			// Payload was withheld, so the turn pool pays zero bytes (#66).
-			settleObservationCharge(withheld, 0);
-			return withheld;
 		}
 		const combinedCap = Math.min(effectiveMaxBytes, reservation.callCapBytes);
 		const limitedByPool = reservation.limited && reservation.callCapBytes < effectiveMaxBytes;
@@ -327,46 +434,75 @@ export async function boundedImageResult(
 			: limitedByReadCap
 				? `[mixed MCP text+image result bounded to ${combinedCap} bytes by the image/read observation cap (${formatSize(reservation.selfCapBytes)}; smaller than context.toolResultMaxBytes=${effectiveMaxBytes}).]\n`
 				: "";
-		const textBytes = byteLength(output);
-		const rawImageBytes = images.reduce((sum, image) => sum + byteLength(image.data), 0);
+		const visionSupported = acceptsImageInput({ vision: options?.supportsImages });
 		const maxOmissionNoticeBytes = byteLength(imageOmissionNotice(images.length));
-		// Charge actual text, notices and the 512-byte encoding margin with no implicit 64 KiB text debit (#66).
-		let budget =
-			combinedCap - textBytes - byteLength(capNote) - maxOmissionNoticeBytes - MIXED_IMAGE_ENCODING_MARGIN_BYTES;
+		const sourceNoticeReserve = sourceTruncated ? byteLength(`${mcpSourceTruncatedNotice()}\n`) : 0;
 		const bounded: ImageContent[] = [];
-		for (const image of images) {
-			const encoded = budget > 0 ? await prepareBoundedImage(Buffer.from(image.data, "base64"), budget) : null;
-			if (encoded === null) continue;
-			const encodedBytes = byteLength(encoded.data);
-			if (encodedBytes > budget) continue;
-			bounded.push(encoded);
-			budget -= encodedBytes;
+		// Skip image encoding when vision is unsupported while still enforcing the mixed reservation cap (#66).
+		if (visionSupported) {
+			// Charge actual text, notices and the 512-byte encoding margin with no implicit 64 KiB text debit (#66).
+			let budget =
+				combinedCap -
+				textBytes -
+				byteLength(capNote) -
+				maxOmissionNoticeBytes -
+				sourceNoticeReserve -
+				MIXED_IMAGE_ENCODING_MARGIN_BYTES;
+			for (const image of images) {
+				const encoded = budget > 0 ? await prepareBoundedImage(Buffer.from(image.data, "base64"), budget) : null;
+				if (encoded === null) continue;
+				const encodedBytes = byteLength(encoded.data);
+				if (encodedBytes > budget) continue;
+				bounded.push(encoded);
+				budget -= encodedBytes;
+			}
 		}
+		const omittedImages = images.length - bounded.length;
+		const omissionNotice = imageOmissionNotice(omittedImages);
 		const includeCapNote =
-			capNote.length > 0 && (bounded.length < images.length || textBytes + rawImageBytes > combinedCap);
-		const prefix = imageOmissionNotice(images.length - bounded.length) + (includeCapNote ? capNote : "");
+			capNote.length > 0 &&
+			(visionSupported
+				? omittedImages > 0 || textBytes + rawImageBytes > combinedCap
+				: textBytes + byteLength(omissionNotice) + sourceNoticeReserve > combinedCap);
+		const prefix = omissionNotice + (includeCapNote ? capNote : "");
+		let finalOutput = prefix + output;
+		let finalDetails = details;
+		if (sourceTruncated) {
+			const survivingImageBytes = bounded.reduce((sum, image) => sum + byteLength(image.data), 0);
+			const textAllowance = Math.max(0, combinedCap - survivingImageBytes);
+			const fitted = fitSourceTruncatedMcpText({
+				text: output,
+				maxBytes: textAllowance,
+				options,
+				followUpHint,
+				leadingPrefix: prefix,
+			});
+			finalOutput = fitted.text;
+			if (fitted.resultSize !== undefined) {
+				finalDetails = { ...details, resultSize: fitted.resultSize };
+			}
+		}
+		// Hold the committed reservation until final registry settlement after hooks and shaping (#66).
 		const finalized = finalizeObservation({
 			tool,
 			unit: "results",
-			output: prefix + output,
+			output: finalOutput,
 			images: bounded,
 			shownCount: 1,
 			totalCount: 1,
-			truncated: false,
-			details,
+			totalBytes: textBytes + rawImageBytes,
+			truncated: omittedImages > 0 || sourceTruncated,
+			omitNotice: true,
+			deferSettlement: true,
+			details: finalDetails,
 			reservation,
 			...(options ? { options } : {}),
 		});
-		return registerMixedMediaCeiling(finalized, {
-			maxBytes: combinedCap,
-			...(limitedByPool
-				? { capReason: "per-turn observation pool" }
-				: limitedByReadCap
-					? { capReason: "image/read observation cap" }
-					: {}),
-		});
+		const registered = registerMixedMediaCeiling(finalized, { maxBytes: combinedCap });
+		deferred = true;
+		return registered;
 	} finally {
-		releaseObservation(reservation);
+		if (!deferred) releaseObservation(reservation);
 	}
 }
 

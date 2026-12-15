@@ -9,7 +9,7 @@ import { skillActivationFromToolDetails } from "../../core/skill-activation.js";
 import { ToolNames } from "../../core/tool-names.js";
 import { CHAIN_OUTPUT_TRUNCATED_MARKER } from "../../core/tool-surface.js";
 import { isRecord } from "../../core/type-guards.js";
-import { settleObservationCharge } from "../observation.js";
+import { registerChainObservationSteps, settleObservationCharge } from "../observation.js";
 import type { ToolInvokeOptions } from "../registry/contract.js";
 import { boundedToolResultExcerpt, toolResultContextText } from "../result-disposition.js";
 import type { ToolResult, ToolSpec } from "../tool-spec.js";
@@ -313,130 +313,155 @@ export async function runGatewayChain(
 			durations.set(step.id, Math.round(Math.max(0, performance.now() - started)));
 		}
 	};
-	while (results.size < steps.length && boundary === undefined) {
-		if (options?.signal?.aborted) {
-			boundary = "chain cancelled";
-			break;
-		}
-		const ready = steps.filter(
-			(step) => !results.has(step.id) && step.after.every((id) => results.get(id)?.kind === "ok"),
-		);
-		const first = ready[0];
-		if (!first) break;
-		if (parallel(first)) await Promise.all(ready.filter(parallel).slice(0, 4).map(execute));
-		else await execute(first);
-	}
-	// The context tool already budgets activation instructions. Preserve that
-	// projection so it can be read before another operation; the other settled
-	// steps share the aggregate budget, measured before anything is cut.
-	const exempt = (step: Step, result: ToolResult): boolean =>
-		step.capability === ToolNames.Context && activationDetails === result.details;
-	const budgeted = steps.flatMap((step) => {
-		const result = results.get(step.id);
-		return result === undefined || exempt(step, result) ? [] : [step.id];
-	});
-	const allowances = chainStepAllowances(
-		budgeted.map((id) => byteLength(toolResultContextText(results.get(id) as ToolResult))),
-		CHAIN_RESULT_BYTES,
-	);
-	const allowanceOf = new Map(budgeted.map((id, index) => [id, allowances[index] ?? 0]));
-	const markerBytes = byteLength(CHAIN_OUTPUT_TRUNCATED_MARKER);
-	const projectedOutput = (step: Step, result: ToolResult): string => {
-		const output = toolResultContextText(result);
-		const allowance = allowanceOf.get(step.id);
-		if (allowance === undefined || byteLength(output) <= allowance) return output;
-		// A failure's diagnostic (the assertion, the file and line) sits at its end.
-		if (result.kind === "error") return boundedToolResultExcerpt(output, allowance);
-		return truncateUtf8(output, Math.max(0, allowance - markerBytes), CHAIN_OUTPUT_TRUNCATED_MARKER);
-	};
-	const rows = steps.flatMap((step): ChainStepRow[] => {
-		const result = results.get(step.id);
-		if (result === undefined) return [];
-		const output = projectedOutput(step, result);
-		const truncated = output !== toolResultContextText(result);
-		// The chain's aggregate cap cut this step after its own call settled; the pool pays for what is shown (C-17).
-		if (truncated) settleObservationCharge(result, byteLength(output));
-		return [
-			{
-				id: step.id,
-				capability: step.capability,
-				kind: result.kind,
-				output,
-				truncated,
-			},
-		];
-	});
-	const pending = steps.filter((step) => !results.has(step.id)).map((step) => step.id);
-	const failed = rows.some((row) => row.kind === "error");
-	const output = renderChainOutput({
-		status: failed ? "failed" : terminal ? "complete" : boundary ? "paused" : "complete",
-		total: steps.length,
-		rows,
-		pending,
-		...(boundary ? { boundary } : {}),
-	});
-	// Each step's notes were appended and recorded by its own nested registry
-	// call; the chain hands on those its projected section still carries, and
-	// the registry keeps them only because it delegated this chain itself.
-	const hostNotes = rows.flatMap((row) =>
-		recordedToolResultNotes(results.get(row.id)?.details).filter((note) => carriesToolResultNote(row.output, note)),
-	);
-	const details = {
-		...activationDetails,
-		...(activationDetails ? { capability: ToolNames.Context } : {}),
-		...(hostNotes.length > 0 ? { [TOOL_RESULT_HOST_NOTES_KEY]: hostNotes } : {}),
-		op: "chain",
-		// `truncated` lets a consumer tell a complete step from a cut one
-		// without reading the model-facing text.
-		steps: rows.map(({ id, capability, kind, truncated }) => ({ id, capability, kind, truncated })),
-		pending,
-		chainResults: [...results].flatMap(([id, result]): Array<Record<string, unknown>> => {
-			const step = steps.find((candidate) => candidate.id === id);
-			if (!step) return [];
-			const bindingError = bindingErrors.get(step.id);
-			if (bindingError !== undefined) {
-				// A failed binding is a settled failure that never ran. It carries no
-				// `args`, because no arguments were ever resolved or executed, so every
-				// consumer that counts executed operations skips it; displays and
-				// eviction still see the failure through `bindingError`.
-				return [
-					{
-						id: step.id,
-						capability: step.capability,
-						isError: true,
-						bindingError,
-						durationMs: 0,
-						requestedArgs: step.args,
-						result: {
-							content: [{ type: "text", text: projectedOutput(step, result) }],
-							details: { kind: "error" },
-						},
-					},
-				];
+	try {
+		while (results.size < steps.length && boundary === undefined) {
+			if (options?.signal?.aborted) {
+				boundary = "chain cancelled";
+				break;
 			}
-			const args = executedArgs.get(step.id);
-			if (!result || !args) return [];
+			const ready = steps.filter(
+				(step) => !results.has(step.id) && step.after.every((id) => results.get(id)?.kind === "ok"),
+			);
+			const first = ready[0];
+			if (!first) break;
+			if (parallel(first)) await Promise.all(ready.filter(parallel).slice(0, 4).map(execute));
+			else await execute(first);
+		}
+		// The context tool already budgets activation instructions. Preserve that
+		// projection so it can be read before another operation; the other settled
+		// steps share the aggregate budget, measured before anything is cut.
+		const exempt = (step: Step, result: ToolResult): boolean =>
+			step.capability === ToolNames.Context && activationDetails === result.details;
+		const budgeted = steps.flatMap((step) => {
+			const result = results.get(step.id);
+			return result === undefined || exempt(step, result) ? [] : [step.id];
+		});
+		const allowances = chainStepAllowances(
+			budgeted.map((id) => byteLength(toolResultContextText(results.get(id) as ToolResult))),
+			CHAIN_RESULT_BYTES,
+		);
+		const allowanceOf = new Map(budgeted.map((id, index) => [id, allowances[index] ?? 0]));
+		const markerBytes = byteLength(CHAIN_OUTPUT_TRUNCATED_MARKER);
+		const projectedOutput = (step: Step, result: ToolResult): string => {
+			const output = toolResultContextText(result);
+			const allowance = allowanceOf.get(step.id);
+			if (allowance === undefined || byteLength(output) <= allowance) return output;
+			// A failure's diagnostic (the assertion, the file and line) sits at its end.
+			if (result.kind === "error") return boundedToolResultExcerpt(output, allowance);
+			return truncateUtf8(output, Math.max(0, allowance - markerBytes), CHAIN_OUTPUT_TRUNCATED_MARKER);
+		};
+		const rows = steps.flatMap((step): ChainStepRow[] => {
+			const result = results.get(step.id);
+			if (result === undefined) return [];
+			const output = projectedOutput(step, result);
+			const truncated = output !== toolResultContextText(result);
 			return [
 				{
 					id: step.id,
 					capability: step.capability,
-					args,
-					isError: result.kind === "error",
-					durationMs: durations.get(step.id) ?? 0,
-					result: {
-						content: [{ type: "text", text: projectedOutput(step, result) }],
-						details: { ...result.details, kind: result.kind },
-					},
+					kind: result.kind,
+					output,
+					truncated,
 				},
 			];
-		}),
-	};
-	if (failed) return { kind: "error", message: output, details };
-	return {
-		kind: "ok",
-		output,
-		details,
-		images: [...results.values()].flatMap((result) => (result.kind === "ok" ? (result.images ?? []) : [])),
-		...(terminal ? { terminate: true } : {}),
-	};
+		});
+		const pending = steps.filter((step) => !results.has(step.id)).map((step) => step.id);
+		const failed = rows.some((row) => row.kind === "error");
+		const output = renderChainOutput({
+			status: failed ? "failed" : terminal ? "complete" : boundary ? "paused" : "complete",
+			total: steps.length,
+			rows,
+			pending,
+			...(boundary ? { boundary } : {}),
+		});
+		// Each step's notes were appended and recorded by its own nested registry
+		// call; the chain hands on those its projected section still carries, and
+		// the registry keeps them only because it delegated this chain itself.
+		const hostNotes = rows.flatMap((row) =>
+			recordedToolResultNotes(results.get(row.id)?.details).filter((note) => carriesToolResultNote(row.output, note)),
+		);
+		const details = {
+			...activationDetails,
+			...(activationDetails ? { capability: ToolNames.Context } : {}),
+			...(hostNotes.length > 0 ? { [TOOL_RESULT_HOST_NOTES_KEY]: hostNotes } : {}),
+			op: "chain",
+			// `truncated` lets a consumer tell a complete step from a cut one
+			// without reading the model-facing text.
+			steps: rows.map(({ id, capability, kind, truncated }) => ({ id, capability, kind, truncated })),
+			pending,
+			chainResults: [...results].flatMap(([id, result]): Array<Record<string, unknown>> => {
+				const step = steps.find((candidate) => candidate.id === id);
+				if (!step) return [];
+				const bindingError = bindingErrors.get(step.id);
+				if (bindingError !== undefined) {
+					// A failed binding is a settled failure that never ran. It carries no
+					// `args`, because no arguments were ever resolved or executed, so every
+					// consumer that counts executed operations skips it; displays and
+					// eviction still see the failure through `bindingError`.
+					return [
+						{
+							id: step.id,
+							capability: step.capability,
+							isError: true,
+							bindingError,
+							durationMs: 0,
+							requestedArgs: step.args,
+							result: {
+								content: [{ type: "text", text: projectedOutput(step, result) }],
+								details: { kind: "error" },
+							},
+						},
+					];
+				}
+				const args = executedArgs.get(step.id);
+				if (!result || !args) return [];
+				return [
+					{
+						id: step.id,
+						capability: step.capability,
+						args,
+						isError: result.kind === "error",
+						durationMs: durations.get(step.id) ?? 0,
+						result: {
+							content: [{ type: "text", text: projectedOutput(step, result) }],
+							details: { ...result.details, kind: result.kind },
+						},
+					},
+				];
+			}),
+		};
+		const chainImages = failed
+			? []
+			: steps.flatMap((step) => {
+					const result = results.get(step.id);
+					return result?.kind === "ok" ? (result.images ?? []) : [];
+				});
+		// Reconcile every step's observation once in the outer registry against its projected text and
+		// actually surviving images (zero images when the chain failed or outer shaping omits them) (#66).
+		const observationSteps = rows.flatMap((row) => {
+			const result = results.get(row.id);
+			if (result === undefined) return [];
+			return [
+				{
+					result,
+					textBytes: byteLength(row.output),
+					images: !failed && result.kind === "ok" ? (result.images ?? []) : [],
+				},
+			];
+		});
+		const chainResult: ToolResult = failed
+			? { kind: "error", message: output, details }
+			: {
+					kind: "ok",
+					output,
+					details,
+					images: chainImages,
+					...(terminal ? { terminate: true } : {}),
+				};
+		return registerChainObservationSteps(chainResult, observationSteps);
+	} catch (error) {
+		// Release any deferred step observation holds if aggregation threw unexpectedly (#66).
+		for (const result of results.values()) settleObservationCharge(result, 0);
+		throw error;
+	}
 }

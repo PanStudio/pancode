@@ -26,6 +26,7 @@ import { hashToolCall } from "../../domains/safety/loop-detector.js";
 import { detectValidationCommand } from "../../domains/safety/protected-artifacts.js";
 import type { ToolResultDigest } from "../result-disposition.js";
 import { toolResultContextText } from "../result-disposition.js";
+import { carryDispositionProjection } from "../result-shaping.js";
 import { shellExitSpeaksForCommand } from "../shell-exit-scope.js";
 import type { ToolMetadata, ToolResult, ToolResultDetails, ToolSpec } from "../tool-spec.js";
 import type { ToolInvokeOptions } from "./contract.js";
@@ -197,7 +198,11 @@ export function applyToolResultEffects(
 ): ToolResult {
 	const inherited = inheritedHostNotes(result, nested);
 	const annotations = annotationMessages(effects);
-	if (annotations.length === 0) return withHostNotes(result, inherited);
+	if (annotations.length === 0) {
+		const out = withHostNotes(result, inherited);
+		carryDispositionProjection(result, out);
+		return out;
+	}
 	const warning = INSTRUCTION_SHAPED_NOTE;
 	const prefix = annotations.includes(warning) ? `${warning}\n\n` : "";
 	const remaining = annotations.filter((annotation) => annotation !== warning);
@@ -211,12 +216,16 @@ export function applyToolResultEffects(
 		if (projected.modelContext !== undefined) annotated.modelContext = projected.modelContext;
 		if (result.terminate === true) annotated.terminate = true;
 		if (result.images !== undefined) annotated.images = result.images;
-		return withHostNotes(annotated, [...inherited, ...remaining]);
+		const out = withHostNotes(annotated, [...inherited, ...remaining]);
+		carryDispositionProjection(result, out);
+		return out;
 	}
 	const annotated: ToolResult = { kind: "error", message: `${prefix}${result.message}${suffix}` };
 	if (projected.details !== undefined) annotated.details = projected.details;
 	if (projected.modelContext !== undefined) annotated.modelContext = projected.modelContext;
-	return withHostNotes(annotated, [...inherited, ...remaining]);
+	const out = withHostNotes(annotated, [...inherited, ...remaining]);
+	carryDispositionProjection(result, out);
+	return out;
 }
 
 function annotatedProjection(

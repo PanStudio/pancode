@@ -34,11 +34,17 @@ import {
 	renderMcpContent,
 	resourceLinkLine,
 } from "../../domains/mcp/index.js";
-import { acceptsImageInput } from "../../domains/providers/image-input.js";
 import type { WorkerMcpAttestation } from "../../domains/safety/worker-permit.js";
 import { readMaxBytes } from "../read.js";
+import { invocationToolResultMaxBytes } from "../result-shaping.js";
 import type { ToolResult, ToolSpec } from "../tool-spec.js";
-import { boundedImageResult, imageBlocks, mcpCallFailureText, offloadedBinaryText } from "./mcp-call-results.js";
+import {
+	boundedImageResult,
+	fitSourceTruncatedMcpText,
+	imageBlocks,
+	mcpCallFailureText,
+	offloadedBinaryText,
+} from "./mcp-call-results.js";
 import type { McpLaunchOptions, McpPromptCommand, McpSourceAnswer, ServerState } from "./mcp-capability-types.js";
 
 /** How long a legacy server's resource list answers completion; a modern one says itself with ttlMs. */
@@ -47,6 +53,8 @@ const LEGACY_RESOURCE_LIST_FRESH_MS = 60_000;
 const PROMPT_TEXT_CHARS = 200;
 /** A prompt name that reads as one slash token after `/<id>:`. */
 const PROMPT_COMMAND_NAME = /^[A-Za-z0-9_][A-Za-z0-9_.:-]{0,63}$/u;
+
+const MCP_RESOURCE_FOLLOW_UP_HINT = "Read the offloaded file in windows.";
 
 /** Whether a server-declared prompt name is carried as a `/<id>:<prompt>` slash command. */
 export function isMcpPromptCommandName(name: string): boolean {
@@ -315,7 +323,7 @@ export function resourceCapabilitySpecs(host: McpResourceHost, state: ServerStat
 				kind: "bounded",
 				maxBytes: DEFAULT_RESULT_TEXT_BYTES,
 				imageMaxBytes: readMaxBytes(),
-				followUpHint: "Read the offloaded file in windows.",
+				followUpHint: MCP_RESOURCE_FOLLOW_UP_HINT,
 			},
 		},
 		async run(args, invokeOptions): Promise<ToolResult> {
@@ -366,8 +374,32 @@ export function resourceCapabilitySpecs(host: McpResourceHost, state: ServerStat
 			};
 			const output = neutralizeFraming(shown.text);
 			const images = imageBlocks(result);
-			if (images.length > 0 && acceptsImageInput({ vision: invokeOptions?.supportsImages }))
-				return await boundedImageResult(names.read, output, details, images, invokeOptions);
+			// Route every mixed text+image resource through the observation reservation even when vision is off (#66).
+			if (images.length > 0) {
+				return await boundedImageResult(
+					names.read,
+					output,
+					details,
+					images,
+					invokeOptions,
+					shown.truncated,
+					MCP_RESOURCE_FOLLOW_UP_HINT,
+				);
+			}
+			if (shown.truncated) {
+				const effectiveMaxBytes = Math.min(DEFAULT_RESULT_TEXT_BYTES, invocationToolResultMaxBytes(invokeOptions));
+				const fitted = fitSourceTruncatedMcpText({
+					text: output,
+					maxBytes: effectiveMaxBytes,
+					options: invokeOptions,
+					followUpHint: MCP_RESOURCE_FOLLOW_UP_HINT,
+				});
+				return {
+					kind: "ok",
+					output: fitted.text,
+					details: fitted.resultSize !== undefined ? { ...details, resultSize: fitted.resultSize } : details,
+				};
+			}
 			return { kind: "ok", output, details };
 		},
 	};

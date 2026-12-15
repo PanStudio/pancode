@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
+import { basename } from "node:path";
 import { sha256Hex } from "../core/hash.js";
 import { isRecord } from "../core/type-guards.js";
 import { createRedactionTally, redactSecretsText } from "../lib/secrets/redact.js";
@@ -118,6 +119,10 @@ interface ToolResultContextProjection {
 	truncated: boolean;
 	downgrade?: ToolResultDispositionMetadata["downgrade"];
 	summaryProvenance?: ToolResultSummaryProvenance;
+	/** Trusted header/body boundary and retrieval state captured at projection time so refits never parse stdout (#66). */
+	headerLines: ReadonlyArray<string>;
+	body: string;
+	hasRetrieval: boolean;
 }
 
 interface ProjectToolResultContextInput {
@@ -130,6 +135,8 @@ interface ProjectToolResultContextInput {
 	offloadPath: string | null;
 	offloadError?: string;
 	followUpHint: string;
+	/** Host-owned lines (approval note, warning) fitted ahead of the disposition header (#66). */
+	prefixLines?: ReadonlyArray<string>;
 }
 
 const ESSENTIAL_DETAIL_KEYS = new Set([
@@ -153,7 +160,7 @@ const ESSENTIAL_DETAIL_KEYS = new Set([
 	"signal",
 	"terminate",
 	"timedOut",
-	// Which limit ended a timed-out call when it was not its own timeout (FX-32).
+	// Which limit ended a timed-out call: the command's own timeout, the run deadline, or idle (#66).
 	"timedOutBy",
 	"retainedBytes",
 	"stderrBytes",
@@ -466,6 +473,79 @@ function retrievalLine(offloadPath: string | null, followUpHint: string, offload
 	return `retrieve=${JSON.stringify(instruction)}`;
 }
 
+/** Input to {@link fitDispositionHeader}, shared by initial projection and later refits (#66). */
+export interface DispositionHeaderInput {
+	readonly appliedMode: AppliedToolResultContextMode;
+	readonly kind: ToolResult["kind"];
+	readonly capturedBytes: number;
+	readonly displayedBytes: number;
+	readonly truncated: boolean;
+	readonly details: ToolResultDetails | undefined;
+	readonly offloadPath: string | null;
+	readonly offloadError?: string;
+	readonly followUpHint: string;
+	readonly provenance?: ToolResultSummaryProvenance;
+	readonly fallback?: ToolResultDispositionFallback;
+	/** Mandatory host prefix lines (warning, approval note, catalog notice) placed before the receipt (#66). */
+	readonly prefixLines?: ReadonlyArray<string>;
+	/** Full collected-shell header line and its shorter outcome-only fallback (#66). */
+	readonly shellHeader?: string;
+	readonly compactShellHeader?: string;
+	/** Optional informational lines (e.g. launch cap note) dropped before outcome and stop facts (#66). */
+	readonly optionalLines?: ReadonlyArray<string>;
+}
+
+/** A complete disposition header or compact receipt guaranteed to fit within its byte budget (#66). */
+export interface FittedDispositionHeader {
+	readonly text: string;
+	readonly lines: ReadonlyArray<string>;
+	readonly hasRetrieval: boolean;
+}
+
+const PRIORITY_FACT_KEYS: ReadonlyArray<string> = [
+	"outcome",
+	"exitCode",
+	"exitStatus",
+	"signal",
+	"timedOut",
+	"timedOutBy",
+	"aborted",
+	"outputCapped",
+	"status",
+	"decision",
+	"safetyDecision",
+	"terminate",
+	"confinement",
+	"error",
+	"errors",
+	"exitScope",
+	"safety",
+];
+
+function buildContextHeaderLines(input: DispositionHeaderInput, includeFollowUp: boolean): string[] {
+	const lines = [
+		`[tool-result ${input.appliedMode}]`,
+		`kind=${input.kind} capturedBytes=${input.capturedBytes} displayedBytes=${input.displayedBytes} truncated=${String(input.truncated)}`,
+		...(input.truncated
+			? [
+					retrievalLine(input.offloadPath, input.followUpHint, input.offloadError),
+					...(includeFollowUp ? [`followUp=${JSON.stringify(input.followUpHint)}`] : []),
+				]
+			: []),
+	];
+	if (input.provenance !== undefined) {
+		lines.push(
+			`summary=code/${input.provenance.algorithm} sha256=${input.provenance.sourceSha256} lines=${input.provenance.sourceLines}`,
+		);
+	}
+	if (input.fallback !== undefined) {
+		lines.push(`fallback=${input.fallback.reason} ${JSON.stringify(input.fallback.message)}`);
+	}
+	const facts = essentialFacts(input.details);
+	if (facts !== null) lines.push(`facts=${stableJson(facts)}`);
+	return lines;
+}
+
 function contextHeader(
 	input: ProjectToolResultContextInput,
 	appliedMode: AppliedToolResultContextMode,
@@ -474,28 +554,199 @@ function contextHeader(
 	displayedBytes = input.displayedBytes,
 	includeFollowUp = true,
 ): string {
-	const lines = [
-		`[tool-result ${appliedMode}]`,
-		`kind=${input.kind} capturedBytes=${input.capturedBytes} displayedBytes=${displayedBytes} truncated=${String(truncated)}`,
-		...(truncated
-			? [
-					retrievalLine(input.offloadPath, input.followUpHint, input.offloadError),
-					...(includeFollowUp ? [`followUp=${JSON.stringify(input.followUpHint)}`] : []),
-				]
-			: []),
-	];
-	if (provenance !== undefined) {
-		lines.push(`summary=code/${provenance.algorithm} sha256=${provenance.sourceSha256} lines=${provenance.sourceLines}`);
-	}
-	if (input.disposition.fallback !== undefined) {
-		lines.push(`fallback=${input.disposition.fallback.reason} ${JSON.stringify(input.disposition.fallback.message)}`);
-	}
-	const facts = essentialFacts(input.details);
-	if (facts !== null) lines.push(`facts=${stableJson(facts)}`);
-	return lines.join("\n");
+	const prefix = input.prefixLines ?? [];
+	const headerLines = buildContextHeaderLines(
+		{
+			appliedMode,
+			kind: input.kind,
+			capturedBytes: input.capturedBytes,
+			displayedBytes,
+			truncated,
+			details: input.details,
+			offloadPath: input.offloadPath,
+			...(input.offloadError === undefined ? {} : { offloadError: input.offloadError }),
+			followUpHint: input.followUpHint,
+			...(provenance === undefined ? {} : { provenance }),
+			...(input.disposition.fallback === undefined ? {} : { fallback: input.disposition.fallback }),
+		},
+		includeFollowUp,
+	);
+	return [...prefix, ...headerLines].join("\n");
 }
 
-/** Drop the optional followUp hint first when a tight budget cannot hold the full header (#66). */
+function compactFactsLine(facts: Record<string, unknown> | null, maxBytes: number): string | null {
+	if (facts === null || maxBytes <= 0) return null;
+	const full = `facts=${stableJson(facts)}`;
+	if (byteLength(full) <= maxBytes) return full;
+	const orderedKeys = [
+		...PRIORITY_FACT_KEYS.filter((key) => Object.hasOwn(facts, key)),
+		...Object.keys(facts)
+			.sort()
+			.filter((key) => !PRIORITY_FACT_KEYS.includes(key)),
+	];
+	const selected: Record<string, unknown> = {};
+	let best: string | null = null;
+	for (const key of orderedKeys) {
+		selected[key] = facts[key];
+		const candidate = `facts=${stableJson(selected)}`;
+		if (byteLength(candidate) <= maxBytes) {
+			best = candidate;
+		} else {
+			delete selected[key];
+		}
+	}
+	if (best !== null) return best;
+	const tokens: string[] = [];
+	for (const key of orderedKeys) {
+		const value = facts[key];
+		if (typeof value !== "string" && typeof value !== "number" && typeof value !== "boolean") continue;
+		const token = `${key}=${String(value)}`;
+		const candidate = [...tokens, token].join(" ");
+		if (byteLength(candidate) <= maxBytes) tokens.push(token);
+	}
+	return tokens.length > 0 ? tokens.join(" ") : null;
+}
+
+function compactRetrievalCandidates(input: DispositionHeaderInput): string[] {
+	if (!input.truncated) return [];
+	const candidates: string[] = [];
+	if (input.offloadPath !== null) {
+		candidates.push(retrievalLine(input.offloadPath, input.followUpHint, input.offloadError));
+		candidates.push(`retrieve=${JSON.stringify(input.offloadPath)}`);
+		const base = basename(input.offloadPath);
+		if (base.length > 0) {
+			candidates.push(`offload=${JSON.stringify(base)}`);
+			const stem = base.endsWith(".txt") ? base.slice(0, -4) : base;
+			if (stem.length > 0) candidates.push(`offloadId=${stem.slice(0, 16)}`);
+		}
+	} else {
+		candidates.push(retrievalLine(null, input.followUpHint, input.offloadError));
+		candidates.push(input.offloadError !== undefined ? 'retrieve="offload-failed"' : 'retrieve="unstored"');
+	}
+	if (input.offloadPath === null && input.provenance !== undefined) {
+		candidates.push(`sha256=${input.provenance.sourceSha256.slice(0, 16)}`);
+	}
+	return candidates;
+}
+
+/**
+ * Fit a disposition header strictly inside `maxBytes` without ever clipping a serialized header line (#66).
+ * Drops the optional `followUp=` line and informational notes first; when the header still does not fit
+ * (for example due to a long offload path or save error), emits a compact complete receipt prioritizing
+ * outcome, stop facts (`timedOutBy`, `exitCode`, etc.) and a usable lookup id.
+ */
+export function fitDispositionHeader(input: DispositionHeaderInput, maxBytes: number): FittedDispositionHeader {
+	if (maxBytes <= 0) return { text: "", lines: [], hasRetrieval: false };
+	const prefix = input.prefixLines ?? [];
+	const shell = input.shellHeader === undefined ? [] : [input.shellHeader];
+	const optional = input.optionalLines ?? [];
+
+	const fullHeaderLines = buildContextHeaderLines(input, true);
+	const fullLines = [...prefix, ...shell, ...optional, ...fullHeaderLines];
+	const fullText = fullLines.join("\n");
+	if (byteLength(fullText) <= maxBytes) {
+		return { text: fullText, lines: fullLines, hasRetrieval: input.truncated };
+	}
+
+	const noFollowUpHeaderLines = input.truncated ? buildContextHeaderLines(input, false) : fullHeaderLines;
+	if (input.truncated) {
+		const noFollowUpLines = [...prefix, ...shell, ...optional, ...noFollowUpHeaderLines];
+		const noFollowUpText = noFollowUpLines.join("\n");
+		if (byteLength(noFollowUpText) <= maxBytes) {
+			return { text: noFollowUpText, lines: noFollowUpLines, hasRetrieval: true };
+		}
+	}
+	if (optional.length > 0) {
+		const withoutOptionalLines = [...prefix, ...shell, ...noFollowUpHeaderLines];
+		const withoutOptionalText = withoutOptionalLines.join("\n");
+		if (byteLength(withoutOptionalText) <= maxBytes) {
+			return { text: withoutOptionalText, lines: withoutOptionalLines, hasRetrieval: input.truncated };
+		}
+	}
+
+	// Build a compact complete receipt prioritizing prefix, shell id, outcome, stop facts and lookup id (#66).
+	const lines: string[] = [];
+	let remaining = maxBytes;
+	const lineCost = (line: string): number => (lines.length === 0 ? byteLength(line) : 1 + byteLength(line));
+	const tryAppend = (line: string): boolean => {
+		const cost = lineCost(line);
+		if (cost > remaining) return false;
+		lines.push(line);
+		remaining -= cost;
+		return true;
+	};
+
+	for (const line of prefix) {
+		if (line.length === 0 && lines.length === 0) continue;
+		tryAppend(line);
+	}
+
+	let shellLineIndex = -1;
+	const compactShell = input.compactShellHeader ?? input.shellHeader;
+	if (compactShell !== undefined) {
+		const shellIdToken = compactShell.split(/\s+/u)[0];
+		if (tryAppend(compactShell)) {
+			shellLineIndex = lines.length - 1;
+		} else if (shellIdToken !== undefined && shellIdToken.length > 0 && tryAppend(shellIdToken)) {
+			shellLineIndex = lines.length - 1;
+		}
+	}
+
+	const statusCandidates = [
+		`[tool-result ${input.appliedMode}] kind=${input.kind} truncated=${String(input.truncated)}`,
+		`[${input.appliedMode} ${input.kind}${input.truncated ? " truncated" : ""}]`,
+		`kind=${input.kind}`,
+	];
+	for (const candidate of statusCandidates) {
+		if (tryAppend(candidate)) break;
+	}
+
+	const lookupCandidates = compactRetrievalCandidates(input);
+	const smallestLookup = lookupCandidates[lookupCandidates.length - 1];
+	const smallestLookupCost = smallestLookup === undefined ? 0 : 1 + byteLength(smallestLookup);
+
+	const facts = essentialFacts(input.details);
+	if (facts !== null && remaining > 0) {
+		const sep = lines.length === 0 ? 0 : 1;
+		const reservedBudget =
+			smallestLookupCost > 0 && remaining - sep > smallestLookupCost
+				? remaining - sep - smallestLookupCost
+				: remaining - sep;
+		const factsLine = compactFactsLine(facts, reservedBudget) ?? compactFactsLine(facts, remaining - sep);
+		if (factsLine !== null) tryAppend(factsLine);
+	}
+
+	let hasRetrieval = false;
+	for (const candidate of lookupCandidates) {
+		if (tryAppend(candidate)) {
+			hasRetrieval = true;
+			break;
+		}
+	}
+
+	if (shellLineIndex >= 0 && input.shellHeader !== undefined && lines[shellLineIndex] !== input.shellHeader) {
+		const currentShell = lines[shellLineIndex] ?? "";
+		const delta = byteLength(input.shellHeader) - byteLength(currentShell);
+		if (delta <= remaining) {
+			lines[shellLineIndex] = input.shellHeader;
+			remaining -= delta;
+		}
+	}
+
+	if (input.fallback !== undefined) {
+		tryAppend(`fallback=${input.fallback.reason}`);
+	}
+
+	if (lines.length === 0) {
+		const minimal = [`[${input.kind}]`, input.kind === "ok" ? "ok" : "err"];
+		for (const candidate of minimal) {
+			if (tryAppend(candidate)) break;
+		}
+	}
+
+	return { text: lines.join("\n"), lines, hasRetrieval };
+}
+
 function fittedContextHeader(
 	input: ProjectToolResultContextInput,
 	appliedMode: AppliedToolResultContextMode,
@@ -503,12 +754,24 @@ function fittedContextHeader(
 	maxBytes: number,
 	provenance?: ToolResultSummaryProvenance,
 	displayedBytes = input.displayedBytes,
-): string {
-	const full = contextHeader(input, appliedMode, truncated, provenance, displayedBytes, true);
-	if (byteLength(full) <= maxBytes || !truncated) return full;
-	const withoutFollowUp = contextHeader(input, appliedMode, truncated, provenance, displayedBytes, false);
-	if (byteLength(withoutFollowUp) <= maxBytes) return withoutFollowUp;
-	return withoutFollowUp;
+): FittedDispositionHeader {
+	return fitDispositionHeader(
+		{
+			appliedMode,
+			kind: input.kind,
+			capturedBytes: input.capturedBytes,
+			displayedBytes,
+			truncated,
+			details: input.details,
+			offloadPath: input.offloadPath,
+			...(input.offloadError === undefined ? {} : { offloadError: input.offloadError }),
+			followUpHint: input.followUpHint,
+			...(provenance === undefined ? {} : { provenance }),
+			...(input.disposition.fallback === undefined ? {} : { fallback: input.disposition.fallback }),
+			...(input.prefixLines !== undefined && input.prefixLines.length > 0 ? { prefixLines: input.prefixLines } : {}),
+		},
+		maxBytes,
+	);
 }
 
 function joinHeaderAndBody(
@@ -517,10 +780,10 @@ function joinHeaderAndBody(
 	maxBytes: number,
 	bias: ToolResultExcerptBias = "head-tail",
 ): { text: string; body: string } {
-	if (maxBytes <= 0) return { text: "", body: "" };
-	if (body.length === 0) return { text: utf8Prefix(header, maxBytes), body: "" };
+	if (maxBytes <= 0 || header.length === 0) return { text: "", body: "" };
+	if (body.length === 0) return { text: header, body: "" };
 	const headerBytes = byteLength(header);
-	if (headerBytes + 1 >= maxBytes) return { text: utf8Prefix(header, maxBytes), body: "" };
+	if (headerBytes + 1 >= maxBytes) return { text: header, body: "" };
 	const excerpt = rawResultExcerpt(body, maxBytes - headerBytes - 1, bias);
 	return { text: `${header}\n${excerpt}`, body: excerpt };
 }
@@ -553,19 +816,35 @@ function projectToolResultContextWithBody(input: ProjectToolResultContextInput):
 	// bytes the operator surface still holds. Either way content is omitted.
 	const capturedTextIsComplete = input.capturedBytes <= byteLength(input.text) && sanitized.stripped === 0;
 	if (requestedMode === "full") {
+		const prefixLines = input.prefixLines ?? [];
+		const prefixBlock = prefixLines.length > 0 ? `${prefixLines.join("\n")}\n` : "";
 		const facts = essentialFacts(input.details);
-		const candidate = facts === null ? body : `${body}\n\n[tool-result metadata]\nfacts=${stableJson(facts)}`;
+		const bodyWithMeta = facts === null ? body : `${body}\n\n[tool-result metadata]\nfacts=${stableJson(facts)}`;
+		const candidate = `${prefixBlock}${bodyWithMeta}`;
 		if (capturedTextIsComplete && byteLength(candidate) <= maxBytes) {
-			return { projection: { text: candidate, appliedMode: "full", truncated: false }, body };
+			return {
+				projection: {
+					text: candidate,
+					appliedMode: "full",
+					truncated: false,
+					headerLines: prefixLines,
+					body,
+					hasRetrieval: false,
+				},
+				body,
+			};
 		}
 		const header = fittedContextHeader(input, "bounded", true, maxBytes);
-		const joined = joinHeaderAndBody(header, body, maxBytes, input.disposition.context.downgradeExcerpt);
+		const joined = joinHeaderAndBody(header.text, body, maxBytes, input.disposition.context.downgradeExcerpt);
 		return {
 			projection: {
 				text: joined.text,
 				appliedMode: "bounded",
 				truncated: true,
 				downgrade: { from: "full", to: "bounded", reason: "hard-budget" },
+				headerLines: header.lines,
+				body: joined.body,
+				hasRetrieval: header.hasRetrieval,
 			},
 			body: joined.body,
 		};
@@ -574,9 +853,12 @@ function projectToolResultContextWithBody(input: ProjectToolResultContextInput):
 		const header = fittedContextHeader(input, "metadata-only", input.capturedBytes > 0, maxBytes);
 		return {
 			projection: {
-				text: maxBytes <= 0 ? "" : utf8Prefix(header, maxBytes),
+				text: header.text,
 				appliedMode: "metadata-only",
 				truncated: input.capturedBytes > 0,
+				headerLines: header.lines,
+				body: "",
+				hasRetrieval: header.hasRetrieval,
 			},
 			body: "",
 		};
@@ -590,10 +872,10 @@ function projectToolResultContextWithBody(input: ProjectToolResultContextInput):
 			sourceLines: sourceLineCount(input.text),
 		};
 		const redact = input.disposition.context.redact !== false;
-		// Budget against the truncated header, which adds the retrieve and followUp
+		// Budget against the fitted truncated header, which adds the retrieve and followUp
 		// lines; a complete selection drops them below, so this only ever over-reserves.
-		const budgetHeader = contextHeader(input, "summary", true, provenance);
-		const bodyBudget = Math.max(0, maxBytes - byteLength(budgetHeader) - 1);
+		const budgetHeader = fittedContextHeader(input, "summary", true, maxBytes, provenance);
+		const bodyBudget = Math.max(0, maxBytes - byteLength(budgetHeader.text) - 1);
 		const selected = diagnostic
 			? deterministicDiagnosticSummary(body, bodyBudget, redact)
 			: deterministicHeadTailSummary(body, redact);
@@ -604,26 +886,24 @@ function projectToolResultContextWithBody(input: ProjectToolResultContextInput):
 		const completeHeader = contextHeader(input, "summary", false, provenance, summaryBytes);
 		const fits = byteLength(completeHeader) + 1 + summaryBytes <= maxBytes;
 		const truncated = input.capturedBytes > 0 && !(capturedTextIsComplete && selected.complete && fits);
-		const provisional = joinHeaderAndBody(
-			fittedContextHeader(input, "summary", truncated, maxBytes, provenance, summaryBytes),
-			selected.text,
-			maxBytes,
-		);
+		const initialHeader = fittedContextHeader(input, "summary", truncated, maxBytes, provenance, summaryBytes);
+		const provisional = joinHeaderAndBody(initialHeader.text, selected.text, maxBytes);
 		const emittedBytes = byteLength(provisional.body);
-		const joined =
+		const finalHeader =
 			emittedBytes === summaryBytes
-				? provisional
-				: joinHeaderAndBody(
-						fittedContextHeader(input, "summary", truncated, maxBytes, provenance, emittedBytes),
-						provisional.body,
-						maxBytes,
-					);
+				? initialHeader
+				: fittedContextHeader(input, "summary", truncated, maxBytes, provenance, emittedBytes);
+		const joined =
+			emittedBytes === summaryBytes ? provisional : joinHeaderAndBody(finalHeader.text, provisional.body, maxBytes);
 		return {
 			projection: {
 				text: joined.text,
 				appliedMode: "summary",
 				truncated,
 				summaryProvenance: provenance,
+				headerLines: finalHeader.lines,
+				body: joined.body,
+				hasRetrieval: finalHeader.hasRetrieval,
 			},
 			body: joined.body,
 		};
@@ -631,12 +911,15 @@ function projectToolResultContextWithBody(input: ProjectToolResultContextInput):
 	const completeHeader = contextHeader(input, "bounded", false);
 	const truncated = byteLength(completeHeader) + 1 + byteLength(body) > maxBytes || !capturedTextIsComplete;
 	const header = fittedContextHeader(input, "bounded", truncated, maxBytes);
-	const joined = joinHeaderAndBody(header, body, maxBytes, input.disposition.context.excerpt);
+	const joined = joinHeaderAndBody(header.text, body, maxBytes, input.disposition.context.excerpt);
 	return {
 		projection: {
 			text: joined.text,
 			appliedMode: "bounded",
 			truncated,
+			headerLines: header.lines,
+			body: joined.body,
+			hasRetrieval: header.hasRetrieval,
 		},
 		body: joined.body,
 	};

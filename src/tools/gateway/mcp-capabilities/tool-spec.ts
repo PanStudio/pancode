@@ -8,15 +8,15 @@ import { shellQuote } from "../../../core/shell-quote.js";
 import type { DynamicToolName } from "../../../core/tool-names.js";
 import { mcpToolActionClass, mcpToolConfirmationRule } from "../../../domains/mcp/action-classes.js";
 import { DEFAULT_RESULT_TEXT_BYTES, McpError, type McpToolDescriptor } from "../../../domains/mcp/index.js";
-import { acceptsImageInput } from "../../../domains/providers/image-input.js";
 import type { ClassifierCall } from "../../../domains/safety/action-classifier.js";
 import { readMaxBytes } from "../../read.js";
-import { MCP_DOWNLOADS_DIR, toolOffloadDir } from "../../result-shaping.js";
+import { invocationToolResultMaxBytes, MCP_DOWNLOADS_DIR, toolOffloadDir } from "../../result-shaping.js";
 import type { ToolResult, ToolSpec } from "../../tool-spec.js";
 import { formatSize } from "../../truncate.js";
 import {
 	boundedImageResult,
 	elicitationNote,
+	fitSourceTruncatedMcpText,
 	imageBlocks,
 	mcpCallFailureText,
 	mcpProgressReporter,
@@ -47,6 +47,9 @@ import {
 } from "../mcp-store-references.js";
 import { surfaceRefusalFor } from "./catalog-view.js";
 import { actionClassFor, type McpCapabilityScope, objectiveOf, toolFilePresentation } from "./scope.js";
+
+const MCP_TOOL_FOLLOW_UP_HINT =
+	"Call again with a narrower query or the server's own limit/page arguments, or read the offloaded file in windows.";
 
 export type BuildMcpToolSpecScope = Pick<
 	McpCapabilityScope,
@@ -139,10 +142,10 @@ export function buildMcpToolSpec(
 			resultSizePolicy: {
 				kind: "bounded",
 				maxBytes: DEFAULT_RESULT_TEXT_BYTES,
-				// An image is bounded by read's image budget, never by the text bound its base64 cannot fit.
+				// Mixed text+image results are bounded by min(effective, reservation.callCapBytes) through the mixed
+				// observation reservation; this policy field keeps the read image ceiling on the spec (#66).
 				imageMaxBytes: readMaxBytes(),
-				followUpHint:
-					"Call again with a narrower query or the server's own limit/page arguments, or read the offloaded file in windows.",
+				followUpHint: MCP_TOOL_FOLLOW_UP_HINT,
 			},
 		},
 		async run(args, invokeOptions): Promise<ToolResult> {
@@ -330,14 +333,29 @@ export function buildMcpToolSpec(
 					...(result.elicitations !== undefined ? { elicitations: result.elicitations } : {}),
 				};
 				const note = neutralizeFraming(elicitationNote(declaration.id, result.elicitations));
+				const fitSourceTruncated = (raw: string): { text: string; details: Record<string, unknown> } => {
+					if (!rendered.truncated) return { text: raw, details };
+					const effectiveMaxBytes = Math.min(DEFAULT_RESULT_TEXT_BYTES, invocationToolResultMaxBytes(invokeOptions));
+					const fitted = fitSourceTruncatedMcpText({
+						text: raw,
+						maxBytes: effectiveMaxBytes,
+						options: invokeOptions,
+						followUpHint: MCP_TOOL_FOLLOW_UP_HINT,
+					});
+					return {
+						text: fitted.text,
+						details: fitted.resultSize !== undefined ? { ...details, resultSize: fitted.resultSize } : details,
+					};
+				};
 				if (result.isError) {
 					const refusal = serverPolicyRefusalResult(state, tool, name, trustClass, result);
 					if (refusal !== null) return refusal;
 					const text = neutralizeFraming(rendered.text) || "tool error";
+					const fitted = fitSourceTruncated(`${name}: ${note.length > 0 ? `${note}\n${text}` : text}`);
 					return withCatalogChange(state, {
 						kind: "error",
-						message: `${name}: ${note.length > 0 ? `${note}\n${text}` : text}`,
-						details,
+						message: fitted.text,
+						details: fitted.details,
 					});
 				}
 				const images = imageBlocks(result);
@@ -365,10 +383,13 @@ export function buildMcpToolSpec(
 					details.store = commit.stored;
 					const stored = storedLines(commit.stored);
 					if (commit.error !== undefined) {
+						const fitted = fitSourceTruncated(
+							`${name}: ${[output, stored, commit.error].filter((part) => part.length > 0).join("\n")}`,
+						);
 						return {
 							kind: "error",
-							message: `${name}: ${[output, stored, commit.error].filter((part) => part.length > 0).join("\n")}`,
-							details,
+							message: fitted.text,
+							details: fitted.details,
 						};
 					}
 					output = output.length > 0 ? `${output}\n${stored}` : stored;
@@ -397,13 +418,23 @@ export function buildMcpToolSpec(
 					);
 					if (lines.length > 0) output = output.length > 0 ? `${output}\n${lines}` : lines;
 				}
-				if (images.length > 0 && acceptsImageInput({ vision: invokeOptions?.supportsImages }))
-					return await boundedImageResult(name, output, details, images, invokeOptions);
+				// Route every mixed text+image result through the observation reservation even when vision is off (#66).
+				if (images.length > 0) {
+					return await boundedImageResult(
+						name,
+						output,
+						details,
+						images,
+						invokeOptions,
+						rendered.truncated,
+						MCP_TOOL_FOLLOW_UP_HINT,
+					);
+				}
+				const fitted = fitSourceTruncated(output);
 				return {
 					kind: "ok",
-					output,
-					details,
-					...(images.length > 0 ? { images } : {}),
+					output: fitted.text,
+					details: fitted.details,
 				};
 			} catch (error) {
 				if (headerMismatchResult !== null) return headerMismatchResult;

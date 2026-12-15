@@ -20,7 +20,7 @@ import { PROJECT_SETTINGS_CONFIRM_RULE_ID } from "../../domains/safety/routing-s
 import { SAFETY_JUDGE_ALLOW_REASON_CODE } from "../../domains/safety/safety-judge.js";
 import { shellCommandVerdict } from "../../domains/safety/shell-command-verdict.js";
 import { DEFAULT_AUTONOMY_LEVEL } from "../../lib/autonomy/autonomy.js";
-import { approvalGiver } from "../approval-note.js";
+import { type ApprovalNoteInput, approvalGiver, approvalNote, withApprovalNote } from "../approval-note.js";
 import { collectedShellRecord } from "../background-work.js";
 import { type Edit, projectEditedFileContent } from "../edit-diff.js";
 import { mixedMediaObservationCeiling, settleObservationCharge } from "../observation.js";
@@ -212,6 +212,7 @@ export function createRegistryRun(reg: RegistryScope) {
 		decision: SafetyDecision,
 		options?: ToolInvokeOptions,
 		admittedLanding?: ToolCallLanding,
+		approvalNoteInput?: ApprovalNoteInput,
 	): Promise<RegistryVerdict> => {
 		let resultDisposition = spec.metadata?.resultDisposition;
 		// Admission prepared these arguments; a rewrite never takes over their cleanup.
@@ -369,6 +370,7 @@ export function createRegistryRun(reg: RegistryScope) {
 				return verdict;
 			}
 			if (snapshot.note !== null) beforeEffects = [...beforeEffects, snapshot.note];
+			let bodyResult: ToolResult | undefined;
 			try {
 				const preparedArgs = prepareToolArgs(spec, call.args ?? {});
 				resultDisposition = resolveToolResultDisposition(spec, preparedArgs);
@@ -456,6 +458,7 @@ export function createRegistryRun(reg: RegistryScope) {
 				execution = { executionStarted: true };
 				notifyBodyStart(options);
 				const result = await spec.run(preparedArgs, executionOptions);
+				bodyResult = result;
 				if (
 					WORKSPACE_WRITING_TOOLS.has(spec.name) &&
 					(spec.name !== ToolNames.Bash || bashResultMayHaveWritten(preparedArgs, result))
@@ -506,27 +509,35 @@ export function createRegistryRun(reg: RegistryScope) {
 					...(mixedMedia !== undefined ? { mixedMediaMaxBytes: mixedMedia.maxBytes } : {}),
 				});
 				const after = afterEffects(labeled, toolResultDigestFor(spec, labeled, resultDisposition, options, sizing));
-				const finalResult = recordResolvedResultSizing(
-					shapeToolResult(
-						spec,
-						applyToolResultEffects(
-							labeled,
-							[...beforeEffects, ...(after instanceof Promise ? await after : after)],
-							nestedExecutions.has(result) ? "call" : nestedChainResults.has(result) ? "chain" : null,
-						),
-						options,
-						resultDisposition,
-						sizing,
+				// Fit approval notes inside the byte bound for scoped results and record trusted sizing on the
+				// final returned object so gateway single-call delegation never loses WeakMap identity (#66).
+				const shapingSizing =
+					sizing.strictFit && approvalNoteInput !== undefined
+						? { ...sizing, approvalNote: approvalNote(approvalNoteInput) }
+						: sizing;
+				const shaped = shapeToolResult(
+					spec,
+					applyToolResultEffects(
+						labeled,
+						[...beforeEffects, ...(after instanceof Promise ? await after : after)],
+						nestedExecutions.has(result) ? "call" : nestedChainResults.has(result) ? "chain" : null,
 					),
-					sizing,
+					options,
+					resultDisposition,
+					shapingSizing,
 				);
+				const noted =
+					!sizing.strictFit && approvalNoteInput !== undefined ? withApprovalNote(shaped, approvalNoteInput) : shaped;
+				const finalResult = sizing.strictFit ? recordResolvedResultSizing(noted, sizing) : noted;
 				// The turn pool pays for what the model receives once shaping has cut the result (C-17).
-				// A single-call gateway child with a mixed-media MCP observation reconciles once in the outer registry (#66).
-				if (!(mixedMedia !== undefined && options?.gatewayInner === true && options?.nested === true)) {
+				// A gateway child (single call or chain step) with a mixed-media MCP observation settles once in the outer registry (#66).
+				if (!(mixedMedia !== undefined && options?.gatewayInner === true)) {
 					settleObservationCharge(finalResult);
 				}
 				return { kind: "ok", result: finalResult, decision, ...execution };
 			} catch (err) {
+				// A held mixed-media reservation is released, not left pending, when shaping or a hook throws (#66).
+				if (bodyResult !== undefined) settleObservationCharge(bodyResult, 0);
 				const message = err instanceof Error ? err.message : String(err);
 				// A body that threw may have read the source before failing, so
 				// its message carries the same label as a result would.
@@ -534,15 +545,27 @@ export function createRegistryRun(reg: RegistryScope) {
 				const errorWithheld = withheld(thrownRestrictions, "error");
 				if (errorWithheld !== null) return errorWithheld;
 				const result: ToolResult = withFlowRestrictions({ kind: "error", message }, thrownRestrictions);
-				const after = afterEffects(result, toolResultDigestFor(spec, result, resultDisposition, options));
+				const errorSizing = resolveResultSizing(spec, options);
+				const after = afterEffects(result, toolResultDigestFor(spec, result, resultDisposition, options, errorSizing));
+				const errorShapingSizing =
+					errorSizing.strictFit && approvalNoteInput !== undefined
+						? { ...errorSizing, approvalNote: approvalNote(approvalNoteInput) }
+						: errorSizing;
+				const shapedError = shapeToolResult(
+					spec,
+					applyToolResultEffects(result, [...beforeEffects, ...(after instanceof Promise ? await after : after)]),
+					options,
+					resultDisposition,
+					errorShapingSizing,
+				);
+				const notedError =
+					!errorSizing.strictFit && approvalNoteInput !== undefined
+						? withApprovalNote(shapedError, approvalNoteInput)
+						: shapedError;
+				const finalError = errorSizing.strictFit ? recordResolvedResultSizing(notedError, errorSizing) : notedError;
 				return {
 					kind: "ok",
-					result: shapeToolResult(
-						spec,
-						applyToolResultEffects(result, [...beforeEffects, ...(after instanceof Promise ? await after : after)]),
-						options,
-						resultDisposition,
-					),
+					result: finalError,
 					decision,
 					...execution,
 				};
