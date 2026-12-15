@@ -1042,7 +1042,9 @@ export function createProvidersBundle(
 			const current = currentProbeConnection(connection);
 			if (!current) return null;
 			const nowMs = Date.now();
-			const status = buildStatus(current, desc, probeResult, previous, nowMs);
+			const latest = statuses.get(connection.id) ?? previous;
+			const prior = latest && sameProbeIdentity(latest.connection, current) ? latest : undefined;
+			const status = buildStatus(current, desc, probeResult, prior, nowMs);
 			if (toolProbe) status.toolProbe = toolProbe;
 			statuses.set(connection.id, status);
 			catalogRevision++;

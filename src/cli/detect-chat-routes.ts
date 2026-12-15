@@ -159,13 +159,17 @@ async function localModels(
 							models?: { name?: string }[];
 						};
 						// The first chat model: a server's list can start with an embedding model.
-						const ids = url.endsWith("/api/tags")
-							? (body.models ?? []).map((entry) => entry?.name)
-							: (body.data ?? []).map((entry) => entry?.id);
-						const model = ids.find(
-							(id) => typeof id === "string" && id.trim() !== "" && !UNSHOWABLE.test(id) && offeredAsChatModel(id),
-						);
-						const rawOwnedBy = url.endsWith("/api/tags") ? undefined : body.data?.[0]?.owned_by;
+						const isEligible = (id: unknown): id is string =>
+							typeof id === "string" && id.trim() !== "" && !UNSHOWABLE.test(id) && offeredAsChatModel(id);
+						let model: string | undefined;
+						let rawOwnedBy: string | undefined;
+						if (url.endsWith("/api/tags")) {
+							model = (body.models ?? []).find((entry) => isEligible(entry?.name))?.name;
+						} else {
+							const row = (body.data ?? []).find((entry) => isEligible(entry?.id));
+							model = row?.id;
+							rawOwnedBy = row?.owned_by;
+						}
 						const ownedBy =
 							typeof rawOwnedBy === "string" && rawOwnedBy.trim() !== "" ? rawOwnedBy.trim().toLowerCase() : undefined;
 						if (!controller.signal.aborted && typeof model === "string" && model.trim()) {

@@ -815,6 +815,8 @@ describe("auth oauth refresh", () => {
 		deepStrictEqual(loginEvents, ["select", "auth:claude.ai", "progress:Exchanging"]);
 		ok(calls[0]?.body.includes('"code":"abc123"'));
 		strictEqual(storage.get("anthropic-max")?.type, "oauth");
+		const loggedIn = open().get("anthropic-max");
+		ok(loggedIn?.type === "oauth" && loggedIn.access === "access-login");
 		strictEqual(storage.damageReason(), null);
 		deepStrictEqual(
 			storage.getOAuthProviders().map((p) => p.id),
@@ -834,12 +836,23 @@ describe("auth oauth refresh", () => {
 		);
 		strictEqual(readFileSync(path, "utf8"), before);
 
+		seed(-1000, "openai-codex");
+		const beforeCodex = readFileSync(path, "utf8");
 		mockFetch(async () => {
-			throw new TypeError("fetch failed", { cause: Object.assign(new Error("connect"), { code: "ECONNREFUSED" }) });
+			const cause = Object.assign(new Error("connect"), { code: "ECONNREFUSED" });
+			const response = new Response("", { status: 200 });
+			Object.defineProperty(response, "json", {
+				value: async () => {
+					throw new TypeError("fetch failed", { cause });
+				},
+			});
+			return response;
 		});
-		const net = await open().resolveApiKey("anthropic-max");
+		const net = await open().resolveApiKey("openai-codex");
 		strictEqual(net.available, false);
-		strictEqual(readFileSync(path, "utf8"), before);
+		ok(/network error/.test(net.detail ?? "") && !/again\./.test(net.detail ?? ""), String(net.detail));
+		strictEqual(readFileSync(path, "utf8"), beforeCodex);
+		writeFileSync(path, before, "utf8");
 
 		mockFetch(async () => tokenResponse("access-unwritable"));
 		const backend = new FileAuthStorageBackend(path);

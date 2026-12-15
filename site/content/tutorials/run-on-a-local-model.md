@@ -1,7 +1,7 @@
 Load a tool-calling model on your own server and point PanCode at its address. A local connection needs no provider account or API key.
 
 ::: note Version scope
-Supported local servers include Ollama, LM Studio, llama.cpp, vLLM, SGLang, and Lemonade. Whether a given model handles long agentic work is yours to test, and setup does not test it for you.
+Supported local servers include Ollama, LM Studio, llama.cpp, vLLM, and SGLang. Whether a given model handles long agentic work is yours to test, and setup does not test it for you.
 :::
 
 ::: needs
