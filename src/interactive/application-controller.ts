@@ -459,18 +459,21 @@ export function createApplicationController(deps: ApplicationControllerDeps): Ap
 	/** When an Esc last closed an overlay or a suggestion list. */
 	let lastOwnerEscapeAt = 0;
 	const handleInput = (data: string): ApplicationInputResult => {
-		if (!isEscapeKey(data) || isKeyRelease(data)) return routeInput(data);
+		if (isKeyRelease(data)) return routeInput(data);
+		const isEsc = isEscapeKey(data);
+		const isReturnArrow = !isKeyRepeat(data) && (matchesKey(data, "left") || matchesKey(data, "up"));
+		if (!isEsc && !isReturnArrow) return routeInput(data);
 		const before = deps.getOverlayState();
-		const closesSuggestions = before === "closed" && deps.isAutocompleteVisible();
+		const closesSuggestions = isEsc && before === "closed" && deps.isAutocompleteVisible();
 		// The leader menu is a surface too: a second Esc right after the one that closed it must not reach the run.
 		const closesLeader = deps.leaderKeys.isPending();
 		const closesSearch = deps.isSearchFocused();
 		const result = routeInput(data);
 		const after = deps.getOverlayState();
-		if (closesSuggestions || closesLeader || (before !== "closed" && after === "closed")) {
+		if (isEsc && (closesSuggestions || closesLeader || (before !== "closed" && after === "closed"))) {
 			lastOwnerEscapeAt = deps.clock.now();
 		}
-		// Closing top-level Agents or Tasks with Esc returns input to chat even when opened from a focused rail (#85).
+		// Closing top-level Agents or Tasks with Esc or return arrows returns input to chat even when opened from a focused rail (#85, #84).
 		if (
 			!closesLeader &&
 			!closesSearch &&

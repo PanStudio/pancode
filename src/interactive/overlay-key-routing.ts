@@ -104,11 +104,15 @@ interface PermissionOverlayKeyDeps {
 
 interface DispatchBoardOverlayKeyDeps {
 	closeOverlay: () => void;
+	/** Current selection identity (hidden tab id or run id) so fresh Up knows whether `selectPreviousDispatch` moved. */
+	selectedDispatchKey?: () => string | null;
 	selectPreviousDispatch: () => void;
 	selectNextDispatch: () => void;
 	selectDispatchEdge?: (edge: "first" | "last") => void;
 	steerSelectedDispatch: () => void;
 	cancelSelectedDispatch: () => void;
+	/** Whether a cancel/close confirmation is currently armed on the selected run or hidden tab. */
+	isCancelArmed?: () => boolean;
 	/** First `x` asks: false arms the selected run and holds the key; true means it was armed, so cancel. */
 	confirmCancelSelectedDispatch?: () => boolean;
 	/** Any key other than `x` keeps the run. */
@@ -305,6 +309,7 @@ function routeDispatchBoardOverlayKey(data: string, deps: DispatchBoardOverlayKe
 		return true;
 	}
 	if (isKeyRelease(data)) return false;
+	const wasCancelArmed = deps.isCancelArmed?.() === true;
 	if (!matchesKey(data, "x")) deps.disarmCancelSelectedDispatch?.();
 	if (deps.dispatchWindowTabKey?.(data) === true) return true;
 	const takeover = deps.isDispatchTakeoverOpen?.() === true;
@@ -313,7 +318,9 @@ function routeDispatchBoardOverlayKey(data: string, deps: DispatchBoardOverlayKe
 	if (verb === "out") {
 		if (takeover) deps.closeDispatchTakeover?.();
 		else if (detail) deps.toggleSelectedDispatchDetail();
-		else if (isEscapeKey(data)) deps.closeOverlay();
+		else if (isEscapeKey(data) || (!wasCancelArmed && matchesKey(data, "left") && !isKeyRepeat(data))) {
+			deps.closeOverlay();
+		}
 	} else if (verb === "select" || verb === "in") {
 		if (!detail) deps.toggleSelectedDispatchDetail();
 		else if (!takeover) deps.openDispatchTakeover?.();
@@ -324,8 +331,19 @@ function routeDispatchBoardOverlayKey(data: string, deps: DispatchBoardOverlayKe
 		deps.scrollSelectedDispatchDetail?.(verb === "pageUp" ? -1 : 1);
 	} else if (!takeover && (verb === "first" || verb === "last")) deps.selectDispatchEdge?.(verb);
 	else if (!takeover && (verb === "up" || verb === "down")) {
-		if (verb === "up") deps.selectPreviousDispatch();
-		else deps.selectNextDispatch();
+		if (verb === "up") {
+			const canCloseOnUnmovedUp =
+				!detail &&
+				!wasCancelArmed &&
+				matchesKey(data, "up") &&
+				!isKeyRepeat(data) &&
+				deps.selectedDispatchKey !== undefined;
+			const before = canCloseOnUnmovedUp ? deps.selectedDispatchKey?.() : undefined;
+			deps.selectPreviousDispatch();
+			if (canCloseOnUnmovedUp && deps.selectedDispatchKey?.() === before) deps.closeOverlay();
+		} else {
+			deps.selectNextDispatch();
+		}
 	} else if (verb === "toggle" && deps.openInlineSteer !== undefined) deps.openInlineSteer();
 	else if (matchesKey(data, "m")) deps.steerSelectedDispatch();
 	else if (matchesKey(data, "x")) {

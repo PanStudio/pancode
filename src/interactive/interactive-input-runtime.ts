@@ -169,6 +169,8 @@ export interface InteractiveInputRuntimeDeps {
 	/** Armed/disarmed transitions of the Ctrl+C double tap, for the same indicator row. */
 	onShutdownArmedChange?: (armed: boolean, detail?: import("./application-controller.js").ShutdownArmDetail) => void;
 	dispatchBoard: {
+		selectedRow?(): { readonly runId: string } | null;
+		selectedHiddenTab?(): { readonly tab: { readonly id: string }; readonly armed: boolean } | null;
 		selectPrevious(): void;
 		selectNext(): void;
 		selectEdge?(edge: "first" | "last"): void;
@@ -310,6 +312,16 @@ function buildOverlayKeyDeps(
 		scrollTranscript: (direction) => (deps.tui ? scrollTranscriptPage(deps.tui, direction) : false),
 		canToggleOwner,
 		closeOverlay: () => deps.overlay.closeOverlay(),
+		...(deps.dispatchBoard.selectedRow !== undefined || deps.dispatchBoard.selectedHiddenTab !== undefined
+			? {
+					selectedDispatchKey: () => {
+						const hidden = deps.dispatchBoard.selectedHiddenTab?.() ?? null;
+						if (hidden !== null) return `tab:${hidden.tab.id}`;
+						const row = deps.dispatchBoard.selectedRow?.() ?? null;
+						return row !== null ? `run:${row.runId}` : null;
+					},
+				}
+			: {}),
 		selectPreviousDispatch: () => {
 			deps.dispatchBoard.selectPrevious();
 			deps.requestRender();
@@ -381,6 +393,8 @@ function buildOverlayKeyDeps(
 			: {}),
 		...(deps.openInlineSteer ? { openInlineSteer: deps.openInlineSteer } : {}),
 		...(deps.handleInlineSteerInput ? { handleInlineSteerInput: deps.handleInlineSteerInput } : {}),
+		isCancelArmed: () =>
+			deps.dispatchBoard.cancelArmed?.() === true || deps.dispatchBoard.selectedHiddenTab?.()?.armed === true,
 		confirmCancelSelectedDispatch: () => {
 			const board = deps.dispatchBoard;
 			if (board.armCancel === undefined || board.cancelArmed === undefined) return true;
@@ -389,7 +403,12 @@ function buildOverlayKeyDeps(
 			if (!armed) deps.requestRender();
 			return armed;
 		},
-		disarmCancelSelectedDispatch: () => deps.dispatchBoard.armCancel?.(false),
+		disarmCancelSelectedDispatch: () => {
+			const wasArmed =
+				deps.dispatchBoard.cancelArmed?.() === true || deps.dispatchBoard.selectedHiddenTab?.()?.armed === true;
+			deps.dispatchBoard.armCancel?.(false);
+			if (wasArmed) deps.requestRender();
+		},
 		cancelAskUser: () => deps.overlay.cancelAskUser(),
 	};
 }

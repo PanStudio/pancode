@@ -24,6 +24,7 @@ import { ProcessTerminal as PiProcessTerminal } from "@earendil-works/pi-tui";
 
 export {
 	isKeyRelease,
+	isKeyRepeat,
 	matchesKey,
 	sliceByColumn,
 	TuiAltScreen,
