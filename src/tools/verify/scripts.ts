@@ -18,15 +18,18 @@ import {
 	readOnlyMainSandboxPolicy,
 } from "../../core/sandbox/main-session.js";
 import type { ResourceLimits } from "../../core/sandbox/types.js";
+import { shellJoin } from "../../core/shell-quote.js";
 import { declaredVerificationScripts } from "../../core/verification-scripts.js";
 import {
 	maxOutputArg,
 	runVectorTool,
 	safeCommandDetails,
+	trimOutputHeadTail,
 	type VerifyTimeoutMode,
 	verifyTimeoutStatus,
 } from "../safe-exec.js";
 import type { ToolResult } from "../tool-spec.js";
+import { byteLength, utf8Prefix, utf8Suffix } from "../truncate-utf8.js";
 import {
 	type DeclaredCheck,
 	type DeclaredCheckSource,
@@ -284,6 +287,7 @@ export async function runToolchainCheck(
 	const cwd = resolveProjectVerifierExecutionCwd(check.cwd, baseRoot);
 	if (cwd instanceof Error) return { kind: "error", message: `verify: ${cwd.message}` };
 	const { timeoutMs, verifyTimeoutMode } = resolveVerifyTimeout(args, check.timeoutMs);
+	const maxOutputBytes = maxOutputArg(args);
 	const result = await runVectorTool(
 		"verify",
 		file,
@@ -291,10 +295,14 @@ export async function runToolchainCheck(
 		{ ...args, cwd, timeout_ms: timeoutMs },
 		{ ...options, env: verifyCheckEnv(), truncateOutputOnly: true, verifyTimeoutMode },
 	);
-	return withDeclaredEvidence(await withRunnerUsageEvidence(result, argv, cwd, options), {
-		...check,
-		command: [...argv],
-	});
+	return withDeclaredEvidence(
+		await withRunnerUsageEvidence(result, argv, cwd, options),
+		{
+			...check,
+			command: [...argv],
+		},
+		maxOutputBytes,
+	);
 }
 
 /**
@@ -310,6 +318,7 @@ export async function runTaskGateCheck(
 	const [file, ...vector] = check.command;
 	if (file === undefined) return { kind: "error", message: `verify: task gate '${check.id}' has empty argv` };
 	const { timeoutMs, verifyTimeoutMode } = resolveVerifyTimeout(args, check.timeoutMs, TASK_GATE_MAX_TIMEOUT_MS);
+	const maxOutputBytes = Math.min(maxOutputArg(args), SAFE_EXEC_DEFAULT_MAX_OUTPUT_BYTES);
 	const result = await runVectorTool(
 		"verify",
 		file,
@@ -317,14 +326,147 @@ export async function runTaskGateCheck(
 		{
 			cwd: process.cwd(),
 			timeout_ms: timeoutMs,
-			max_output_bytes: Math.min(maxOutputArg(args), SAFE_EXEC_DEFAULT_MAX_OUTPUT_BYTES),
+			max_output_bytes: maxOutputBytes,
 		},
 		{ ...options, env: verifyCheckEnv(), truncateOutputOnly: true, verifyTimeoutMode },
 	);
-	return withDeclaredEvidence(await withRunnerUsageEvidence(result, check.command, process.cwd(), options), {
-		...check,
-		timeoutMs,
-	});
+	return withDeclaredEvidence(
+		await withRunnerUsageEvidence(result, check.command, process.cwd(), options),
+		{
+			...check,
+			timeoutMs,
+		},
+		maxOutputBytes,
+	);
+}
+
+interface TrimmedOutputParts {
+	head: string;
+	tail: string;
+	total: number;
+}
+
+const HEAD_TAIL_START_MARKER = /^\[\.\.\. ([1-9]\d*) bytes omitted \.\.\.\]\n/u;
+const HEAD_TAIL_INLINE_MARKER = /\n\[\.\.\. ([1-9]\d*) bytes omitted \.\.\.\]\n/gu;
+
+/**
+ * Compute the head and tail byte caps `trimOutputHeadTail` assigns for a
+ * combined output of `total` bytes under `maxBytes` (#81).
+ */
+function headTailCaps(total: number, maxBytes: number): { headCap: number; tailCap: number } {
+	const markerAllowance = byteLength(`\n[... ${total} bytes omitted ...]\n`);
+	const bodyBudget = Math.max(0, maxBytes - markerAllowance);
+	const headCap = Math.floor(bodyBudget / 3);
+	return { headCap, tailCap: bodyBudget - headCap };
+}
+
+/**
+ * Check whether a `(head, omitted, tail)` split matches what
+ * `trimOutputHeadTail` produces for `total` bytes under `cap` (#81).
+ * A genuine `utf8Prefix` or `utf8Suffix` cut leaves at most 3 unused bytes
+ * (the maximum remainder before a 4-byte UTF-8 sequence), which rejects
+ * literal marker text embedded inside raw command output.
+ */
+function validateTrimmedParts(head: string, omittedText: string, tail: string, cap: number): TrimmedOutputParts | null {
+	const omitted = Number(omittedText);
+	if (!Number.isSafeInteger(omitted) || omitted <= 0) return null;
+	const headBytes = byteLength(head);
+	const tailBytes = byteLength(tail);
+	const total = headBytes + omitted + tailBytes;
+	if (!Number.isSafeInteger(total) || total <= cap) return null;
+	const { headCap, tailCap } = headTailCaps(total, cap);
+	if (headBytes > headCap || headCap - headBytes > 3) return null;
+	if (tailBytes > tailCap || tailCap - tailBytes > 3) return null;
+	return { head, tail, total };
+}
+
+/**
+ * Recover the retained head, retained tail and true original byte length from
+ * a `trimOutputHeadTail(combined, cap)` output, or null when `output` is raw
+ * command output (#81).
+ */
+function parseTrimmedOutput(output: string, cap: number): TrimmedOutputParts | null {
+	const startMatch = HEAD_TAIL_START_MARKER.exec(output);
+	if (startMatch?.[1] !== undefined) {
+		const candidate = validateTrimmedParts("", startMatch[1], output.slice(startMatch[0].length), cap);
+		if (candidate !== null) return candidate;
+	}
+	for (const match of output.matchAll(HEAD_TAIL_INLINE_MARKER)) {
+		const index = match.index;
+		const omittedText = match[1];
+		if (index === undefined || index === 0 || omittedText === undefined) continue;
+		const candidate = validateTrimmedParts(
+			output.slice(0, index),
+			omittedText,
+			output.slice(index + match[0].length),
+			cap,
+		);
+		if (candidate !== null) return candidate;
+	}
+	return null;
+}
+
+/**
+ * Re-trim a previously `trimOutputHeadTail`-trimmed output to a smaller byte
+ * budget while preserving the true omitted-byte count against `parts.total`
+ * (#81).
+ */
+function rebuildTrimmedOutput(parts: TrimmedOutputParts, budget: number): string {
+	const { headCap, tailCap } = headTailCaps(parts.total, budget);
+	const headText = utf8Prefix(parts.head, headCap);
+	const tailText = utf8Suffix(parts.tail, tailCap);
+	const omitted = parts.total - byteLength(headText) - byteLength(tailText);
+	const marker = `[... ${omitted} bytes omitted ...]`;
+	return headText.length > 0 ? `${headText}\n${marker}\n${tailText}` : `${marker}\n${tailText}`;
+}
+
+/**
+ * Combine the passing status line with `output` without exceeding the byte cap
+ * the command output was trimmed to (#81). Raw output that no longer fits gets
+ * head/tail trimmed to the remaining budget; output already trimmed by
+ * `runVectorTool` is re-trimmed against its recovered original length so the
+ * omission marker still reports the true bytes omitted from the real output.
+ */
+function formatCommandPassOutput(status: string, output: string, cap: number): string {
+	if (output.length === 0) return utf8Prefix(status, cap);
+	const prefix = `${status}\n\n`;
+	const budget = cap - byteLength(prefix);
+	if (budget <= 0) return utf8Prefix(status, cap);
+	if (byteLength(output) <= budget) return `${prefix}${output}`;
+	const trimmed = parseTrimmedOutput(output, cap);
+	const body = trimmed !== null ? rebuildTrimmedOutput(trimmed, budget) : trimOutputHeadTail(output, budget);
+	if (byteLength(body) > budget) return utf8Prefix(status, cap);
+	return `${prefix}${body}`;
+}
+
+/**
+ * Prefix a passing `command` check's output with one status line naming the
+ * executed argv and exit 0 (#81). Failed checks already open with
+ * `verify: exited with code N: ...` from safe-exec, while passing runs emitted
+ * only raw command output with no exit status. Runs only on `kind: "ok"`
+ * results after unavailable/usage classification, leaving errors, non-command
+ * / judged / proof checks, and details untouched, and keeps the combined
+ * output within the byte cap `runVectorTool` trimmed the command output to.
+ */
+function withCommandPassStatus(result: ToolResult, maxOutputBytes: number): ToolResult {
+	if (result.kind !== "ok") return result;
+	const details = result.details;
+	if (
+		details === undefined ||
+		details.exitCode !== 0 ||
+		details.aborted === true ||
+		details.timedOut === true ||
+		details.outputCapped === true ||
+		details.proof !== undefined
+	) {
+		return result;
+	}
+	const argv = details.argv;
+	if (!Array.isArray(argv) || argv.length === 0 || !argv.every((word): word is string => typeof word === "string")) {
+		return result;
+	}
+	const status = `verify: ${shellJoin(argv)} passed (exit 0)`;
+	return { ...result, output: formatCommandPassOutput(status, result.output, maxOutputBytes) };
 }
 
 /**
@@ -333,7 +475,7 @@ export async function runTaskGateCheck(
  * Judged checks attach their own facts before reaching here and keep them; a
  * result without exec facts (a refusal before anything ran) gets none.
  */
-function withCommandJudgement(result: ToolResult): ToolResult {
+function withCommandJudgement(result: ToolResult, maxOutputBytes?: number): ToolResult {
 	const details = result.details ?? {};
 	if (details.judgement !== undefined) return result;
 	// The exec record always names exitCode (a number, or null for a signal
@@ -346,12 +488,15 @@ function withCommandJudgement(result: ToolResult): ToolResult {
 		exitCode: typeof details.exitCode === "number" ? details.exitCode : null,
 	});
 	const validation = execution === "succeeded" || execution === "failed" ? "exit-code" : "not-run";
-	return { ...result, details: { ...details, judgement: judgement(execution, validation) } };
+	return withCommandPassStatus(
+		{ ...result, details: { ...details, judgement: judgement(execution, validation) } },
+		maxOutputBytes ?? SAFE_EXEC_DEFAULT_MAX_OUTPUT_BYTES,
+	);
 }
 
-function withDeclaredEvidence(result: ToolResult, check: DeclaredCheck): ToolResult {
+function withDeclaredEvidence(result: ToolResult, check: DeclaredCheck, maxOutputBytes?: number): ToolResult {
 	const classified = classifyUnavailable(result, check.id, check.command);
-	const judged = check.kind === "command" ? withCommandJudgement(classified) : classified;
+	const judged = check.kind === "command" ? withCommandJudgement(classified, maxOutputBytes) : classified;
 	return {
 		...judged,
 		details: {
@@ -1069,7 +1214,11 @@ export async function runProjectCheck(check: DeclaredCheck, options?: VerifyRunO
 		{ cwd, timeout_ms: check.timeoutMs },
 		{ ...rootOptions, env: verifyCheckEnv(), verifyTimeoutMode: "declared" },
 	);
-	return withDeclaredEvidence(await withRunnerUsageEvidence(result, check.command, cwd, rootOptions), check);
+	return withDeclaredEvidence(
+		await withRunnerUsageEvidence(result, check.command, cwd, rootOptions),
+		check,
+		SAFE_EXEC_DEFAULT_MAX_OUTPUT_BYTES,
+	);
 }
 
 /**
@@ -1272,6 +1421,7 @@ export async function runScriptCheck(
 	const vector = ["run", check];
 	if (extraArgs.length > 0) vector.push("--", ...extraArgs);
 	const { timeoutMs, verifyTimeoutMode } = resolveVerifyTimeout(args, defaultVerifyTimeoutMs(check));
+	const maxOutputBytes = maxOutputArg(args);
 	return withCommandJudgement(
 		classifyUnavailable(
 			await runVectorTool(
@@ -1285,6 +1435,7 @@ export async function runScriptCheck(
 			["npm", ...vector],
 			{ path: packagePath, script: String(pkg.scripts[check] ?? ""), deps: pkg.dependencies },
 		),
+		maxOutputBytes,
 	);
 }
 
