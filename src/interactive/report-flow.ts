@@ -24,6 +24,7 @@ import {
 	previewBundle,
 	REPORT_DRAFT_SAVED,
 	type ReportDraft,
+	type ReportDraftSnapshot,
 	type ReportOfferPrefill,
 	type ReportPlanTransport,
 	type ReportSessionFacts,
@@ -42,7 +43,9 @@ import {
 	saveReportDraft,
 	sentLine,
 	setReplyCheck,
+	snapshotReportDraft,
 	updateOutbox,
+	verifyReportDraftSnapshot,
 } from "../domains/report/index.js";
 import { detectHostReportTransport } from "../domains/report/plan.js";
 import type { TUI } from "../engine/tui.js";
@@ -129,7 +132,12 @@ export function createReportHost(deps: ReportHostDeps): ReportHost {
 		saveReportDraft(deps.stateDir, draft);
 		// A `sending` entry stays so: its last create may have filed, and the next send checks for it first.
 		const state = outboxEntry(deps.stateDir, draft.id)?.state === "sending" ? "sending" : "draft";
-		updateOutbox(deps.stateDir, draft.id, { kind: draft.kind, title, state });
+		updateOutbox(deps.stateDir, draft.id, {
+			kind: draft.kind,
+			title,
+			state,
+			...(draft.sessionId !== null ? { sessionId: draft.sessionId } : {}),
+		});
 	};
 
 	const edit = (draft: ReportDraft): ReportDraft | null => {
@@ -148,6 +156,10 @@ export function createReportHost(deps: ReportHostDeps): ReportHost {
 	};
 
 	const announce = (done: ReportReviewDone): void => {
+		if (done.kind === "forgotten") {
+			deps.notify("success", `report: ${done.message}`, "report:forgotten");
+			return;
+		}
 		if (done.kind === "error") {
 			deps.notify("warning", `report not sent: ${done.message}; ${REPORT_DRAFT_SAVED}`, "report:failed");
 			return;
@@ -170,8 +182,25 @@ export function createReportHost(deps: ReportHostDeps): ReportHost {
 	async function review(composed: ReportDraft, request: SlashReportRequest, options?: OpenReportOptions): Promise<void> {
 		opening = true;
 		try {
+			const isSavedDraft = request.kind === "draft";
 			const identity: LocalIdentity = await localIdentity(cwd(), deps.identitySettings?.() ?? {}, { env });
 			const draft = rememberIdentity(composed, identity);
+			let expectedSnapshot: ReportDraftSnapshot | null = null;
+			if (isSavedDraft) {
+				if (JSON.stringify(draft) !== JSON.stringify(composed)) saveReportDraft(deps.stateDir, draft);
+				expectedSnapshot = snapshotReportDraft(deps.stateDir, draft.id);
+			}
+			const onDraftChange = (updated: ReportDraft): void => {
+				if (expectedSnapshot === null) return;
+				const check = verifyReportDraftSnapshot(deps.stateDir, updated.id, expectedSnapshot);
+				if (!check.ok) return;
+				saveReportDraft(deps.stateDir, updated);
+				expectedSnapshot = snapshotReportDraft(deps.stateDir, updated.id);
+			};
+			const forgetDraft = (current: ReportDraft): { ok: true; message: string } | { ok: false; reason: string } => {
+				if (expectedSnapshot === null) return { ok: false, reason: "draft changed since review; reopen review to confirm" };
+				return forgetReport(deps.stateDir, current.id, expectedSnapshot);
+			};
 			// Opened against what is on this machine. Who gh is signed in as is asked only after `s`, the reporter's consent.
 			const gh = await findGh();
 			let shown: ReportPlanTransport =
@@ -224,9 +253,17 @@ export function createReportHost(deps: ReportHostDeps): ReportHost {
 				plan: (current) => planReport(current, { identity, transport: shown, stateDir: deps.stateDir }),
 				prepare,
 				edit,
+				...(isSavedDraft ? { forget: forgetDraft, onDraftChange } : {}),
 				...(draft.sessionId !== null ? { bundle } : {}),
 				send: (current, plan, choose, choices) => {
 					if (detected === null) throw new Error("the send step did not learn how to send");
+					if (isSavedDraft) {
+						const check =
+							expectedSnapshot === null
+								? { ok: false as const, reason: "draft changed since review; reopen review to confirm" }
+								: verifyReportDraftSnapshot(deps.stateDir, current.id, expectedSnapshot);
+						if (!check.ok) throw new Error(check.reason);
+					}
 					const kept = choices.bundle !== null ? bundles.get(choices.bundle.sha256) : undefined;
 					if (choices.bundle !== null && kept === undefined) throw new Error("the attached bundle was not built here");
 					if (kept !== undefined) saveBuiltBundle(deps.stateDir, current, kept);
@@ -242,6 +279,12 @@ export function createReportHost(deps: ReportHostDeps): ReportHost {
 				onCancel: (current, plan) => {
 					deps.transitions.close();
 					try {
+						if (isSavedDraft) {
+							if (expectedSnapshot === null || !verifyReportDraftSnapshot(deps.stateDir, current.id, expectedSnapshot).ok) {
+								deps.notify("info", "report review closed; draft already updated on disk.", "report:cancelled");
+								return;
+							}
+						}
 						keepDraft(current, plan.rendered.title);
 					} catch (error) {
 						// The overlay's key handler has no try, so a damaged or newer outbox would end the TUI here.
@@ -348,7 +391,7 @@ export function createReportHost(deps: ReportHostDeps): ReportHost {
 					...(row.state === "sent" ? [`reply check: ${row.replyCheck ? "on, once a day" : "off"}`] : []),
 					...(row.lastSeen !== null ? [`GitHub: ${row.lastSeen}`] : []),
 					`id: ${row.id}`,
-					...(row.state === "draft" ? ["", "Enter reviews it; /report forget <id> deletes it."] : []),
+					...(row.state === "draft" ? ["", "Enter reviews it (send or forget); /report forget <id> deletes it."] : []),
 					...(row.replyCheck ? ["", "r turns the daily reply check off."] : []),
 				],
 				detailFormat: "rows" as const,

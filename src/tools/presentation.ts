@@ -699,9 +699,27 @@ const TOOL_ROWS: Readonly<Record<string, ToolRowSpec>> = {
 	[ToolNames.Report]: {
 		class: "interaction",
 		verbs: ["drafting", "drafted"],
-		verbsFor: (args) => (args.action === "offer" ? ["offering", "offered"] : null),
+		verbsFor: (args) =>
+			args.action === "offer"
+				? ["offering", "offered"]
+				: args.action === "status"
+					? ["checking", "checked"]
+					: args.action === "review"
+						? ["queuing review of", "queued review of"]
+						: null,
 		object: shared(ToolNames.Report),
-		consumes: ["action", "kind", "title", "happened", "operator_words", "expected", "reproduce", "not_known", "area"],
+		consumes: [
+			"action",
+			"kind",
+			"title",
+			"happened",
+			"operator_words",
+			"expected",
+			"reproduce",
+			"not_known",
+			"area",
+			"draft_id",
+		],
 		dropsUnknownArgs: true,
 	},
 	[ToolNames.Decide]: {

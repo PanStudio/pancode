@@ -162,7 +162,12 @@ export function createReportTextHost(deps: ReportTextDeps): ReportTextHost {
 			}
 			const plan = planReport(draft, { identity: who, transport: await offline(), stateDir: deps.stateDir });
 			saveReportDraft(deps.stateDir, draft);
-			updateOutbox(deps.stateDir, draft.id, { kind: draft.kind, title: plan.rendered.title, state: "draft" });
+			updateOutbox(deps.stateDir, draft.id, {
+				kind: draft.kind,
+				title: plan.rendered.title,
+				state: "draft",
+				...(draft.sessionId !== null ? { sessionId: draft.sessionId } : {}),
+			});
 			shown.set(draft.id, digest(plan.rendered));
 			if (built !== undefined) bundles.set(draft.id, built);
 			else bundles.delete(draft.id);

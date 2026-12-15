@@ -28,7 +28,7 @@ import {
 } from "../telemetry/index.js";
 import { canaryRefusal, canaryScan } from "./canary.js";
 import { REPORT_ID, type ReportDraft } from "./draft.js";
-import { outboxEntry, readOutbox, updateOutbox } from "./outbox.js";
+import { outboxEntry, readOutbox, updateOutboxUnlocked, withOutboxLockSync } from "./outbox.js";
 import { type LocalIdentity, scrubText } from "./scrub.js";
 import { reportBundlePath, reportBundlesDirectory } from "./store.js";
 import { REPORT_AUTONOMY, REPORT_INSTALL_KINDS, REPORT_KINDS, REPORT_SURFACES, REPORT_TRIGGERS } from "./vocabulary.js";
@@ -547,14 +547,16 @@ export function saveBuiltBundle(
 ): BuiltBundle {
 	if (built.envelope.reportId !== draft.id)
 		throw new Error(`the bundle is for ${built.envelope.reportId}, not ${draft.id}`);
-	sweepReportBundles(stateDir, now);
-	deleteReportBundle(stateDir, draft.id);
 	const path = reportBundlePath(stateDir, draft.id);
-	safeResourceWrite(path, built.bytes, { mode: 0o600 });
-	updateOutbox(stateDir, draft.id, {
-		kind: draft.kind,
-		title: draft.title,
-		bundle: { sha256: built.sha256, scopes: built.summary.scopesGranted, content: built.envelope.consent.content },
+	withOutboxLockSync(stateDir, () => {
+		sweepReportBundlesUnlocked(stateDir, now);
+		deleteReportBundleUnlocked(stateDir, draft.id);
+		safeResourceWrite(path, built.bytes, { mode: 0o600 });
+		updateOutboxUnlocked(stateDir, draft.id, {
+			kind: draft.kind,
+			title: draft.title,
+			bundle: { sha256: built.sha256, scopes: built.summary.scopesGranted, content: built.envelope.consent.content },
+		});
 	});
 	return { ...built, path };
 }
@@ -622,18 +624,22 @@ export function readReportBundle(stateDir: string, id: string): Buffer | null {
 	return bytes;
 }
 
-/** Remove a report's bundle file and its outbox record. True when a file was removed. */
-export function deleteReportBundle(stateDir: string, id: string): boolean {
+/** Remove a report's bundle file and its outbox record. Caller must hold {@link withOutboxLockSync}. */
+export function deleteReportBundleUnlocked(stateDir: string, id: string): boolean {
 	const path = reportBundlePath(stateDir, id);
 	const removed = existsSync(path);
 	rmSync(path, { force: true });
 	const entry = outboxEntry(stateDir, id);
-	if (entry?.bundle) updateOutbox(stateDir, id, { kind: entry.kind, title: entry.title, bundle: null });
+	if (entry?.bundle) updateOutboxUnlocked(stateDir, id, { kind: entry.kind, title: entry.title, bundle: null });
 	return removed;
 }
 
-/** Delete bundles sent or written more than {@link BUNDLE_RETENTION_DAYS} days ago, or withdrawn. Returns the report ids. */
-export function sweepReportBundles(stateDir: string, now = new Date()): string[] {
+/** Remove a report's bundle file and its outbox record. True when a file was removed. */
+function deleteReportBundle(stateDir: string, id: string): boolean {
+	return withOutboxLockSync(stateDir, () => deleteReportBundleUnlocked(stateDir, id));
+}
+
+function sweepReportBundlesUnlocked(stateDir: string, now = new Date()): string[] {
 	let names: string[];
 	try {
 		names = readdirSync(reportBundlesDirectory(stateDir));
@@ -663,9 +669,14 @@ export function sweepReportBundles(stateDir: string, now = new Date()): string[]
 					? now.getTime() - stat.mtimeMs
 					: Number.NaN;
 		if (entry.state === "withdrawn" || age >= BUNDLE_RETENTION_DAYS * DAY_MS) {
-			deleteReportBundle(stateDir, id);
+			deleteReportBundleUnlocked(stateDir, id);
 			swept.push(id);
 		}
 	}
 	return swept;
+}
+
+/** Delete bundles sent or written more than {@link BUNDLE_RETENTION_DAYS} days ago, or withdrawn. Returns the report ids. */
+export function sweepReportBundles(stateDir: string, now = new Date()): string[] {
+	return withOutboxLockSync(stateDir, () => sweepReportBundlesUnlocked(stateDir, now));
 }
