@@ -922,6 +922,7 @@ function openReviewOverlay(tui: TUI, spec: ReviewOverlaySpec): OverlayHandle {
 
 	const handle = showPancodeOverlayFrame(tui, focus, {
 		markerId: "hub-review",
+		size: "half",
 		title: () => (body.outcome ? "Hub outcome" : spec.title),
 		footerHint: (innerWidth: number) =>
 			body.outcome

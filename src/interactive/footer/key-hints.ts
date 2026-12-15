@@ -195,23 +195,3 @@ function fitWhole(entries: readonly string[], width: number): string[] {
 	}
 	return kept;
 }
-
-/**
- * The empty composer's arrow destinations that are live now, `↓ workers  → tasks  ← rail` (keys spec row E). Narrow,
- * the labels close up; narrower still, nothing is drawn rather than a cut hint.
- */
-export function edgeKeyHint(edges: KeyHintFacts["edges"], width: number): string | null {
-	if (!edges) return null;
-	const live = (
-		[
-			[edges.workers, GLYPH.down, "workers"],
-			[edges.tasks, GLYPH.right, "tasks"],
-			[edges.rail, GLYPH.left, "rail"],
-		] as const
-	).filter(([on]) => on);
-	if (live.length === 0) return null;
-	const full = live.map(([, arrow, word]) => `${arrow} ${word}`).join("  ");
-	if (visibleWidth(full) <= width) return full;
-	const compact = live.map(([, arrow, word]) => `${arrow}${word}`).join(" ");
-	return visibleWidth(compact) <= width ? compact : null;
-}

@@ -589,8 +589,8 @@ export function openContextOverlay(
 	);
 	const handle = showPancodeOverlayFrame(tui, body, {
 		markerId: "context-view",
+		size: "half",
 		title: "Context window",
-		adaptiveHeight: true,
 		// The scroll keys are named only while they move something; /compact and /context refresh stay discoverable.
 		footerHint: (innerWidth) =>
 			buildResponsiveHint([

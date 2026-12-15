@@ -421,6 +421,7 @@ export function openExtensionsOverlay(
 
 	return openListOverlay(tui, {
 		markerId: "extensions",
+		size: "half",
 		title: "Extensions",
 		items: buildItems(),
 		filterable: true,

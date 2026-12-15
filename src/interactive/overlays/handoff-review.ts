@@ -262,7 +262,7 @@ export function openHandoffReviewOverlay(
 	});
 	const handle = showPancodeOverlayFrame(tui, focus, {
 		markerId: "handoff-review",
-		adaptiveHeight: true,
+		size: "half",
 		island: true,
 		awaitingInput: () => !preparing,
 		title: () => (preparing ? HANDOFF_PREPARING_OVERLAY_TITLE : HANDOFF_REVIEW_OVERLAY_TITLE),

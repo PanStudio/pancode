@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { tierPolicy } from "../../core/presentation-tier.js";
 import { type Component, Input, matchesKey, type OverlayHandle, type TUI } from "../../engine/tui.js";
+import type { DockSizeTier } from "../dock.js";
 import { backOutOneLayer, type EscapeLayers, escapeHintEntry, innermostEscapeLayer } from "../escape-layers.js";
 import { localKey } from "../keyboard-owner.js";
 import {
@@ -21,8 +22,10 @@ import type { ListOverlayItem, ListOverlayTab } from "./list-overlay-model.js";
 
 export interface ListOverlayOptions {
 	title: string;
-	/** Allow long lists to use the full body budget; the outer frame keeps a fixed height. */
+	/** Allow long lists to use the full body budget; maps to `size: "full"`. */
 	fullScreen?: boolean;
+	/** Unified size tier (`full` / `half` / `small`); overrides `fullScreen` when provided. */
+	size?: DockSizeTier;
 	/**
 	 * A reference the operator reads through rather than a menu they pick from:
 	 * on a tall terminal the dock gives it up to half the screen instead of the
@@ -736,15 +739,13 @@ export interface ListOverlayHandle extends OverlayHandle {
  */
 export function openListOverlay(tui: TUI, options: ListOverlayOptions & { markerId: string }): ListOverlayHandle {
 	const view = new ListOverlayView(options, () => tui.requestRender());
+	const size: DockSizeTier = options.size ?? (options.fullScreen ? "full" : "half");
 	const handle = showPancodeOverlayFrame(tui, view, {
-		...(options.fullScreen
-			? {
-					visible: (_width: number, rows: number) => {
-						view.setViewportRows(rows);
-						return true;
-					},
-				}
-			: {}),
+		size,
+		visible: (_width: number, rows: number) => {
+			view.setViewportRows(rows);
+			return true;
+		},
 		markerId: options.markerId,
 		// A function, not the string: on a tabbed overlay the title names the tab
 		// and must be re-read after every switch.

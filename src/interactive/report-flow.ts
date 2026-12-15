@@ -356,6 +356,7 @@ export function createReportHost(deps: ReportHostDeps): ReportHost {
 		deps.transitions.state = "report-status";
 		const handle = openListOverlay(deps.tui, {
 			markerId: "report-status",
+			size: "small",
 			title: "Your reports",
 			unit: "reports",
 			layout: "split",

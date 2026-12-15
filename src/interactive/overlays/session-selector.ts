@@ -842,6 +842,7 @@ export function openSessionOverlay(tui: TUI, deps: OpenSessionOverlayDeps): Over
 	);
 	const handle = showPancodeOverlayFrame(tui, box, {
 		markerId: "resume",
+		size: "half",
 		title: "Sessions",
 		footerHint: (innerWidth) =>
 			buildResponsiveHint(

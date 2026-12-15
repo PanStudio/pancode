@@ -97,6 +97,7 @@ export function openCwdFallbackOverlay(tui: TUI, deps: OpenCwdFallbackOverlayDep
 	});
 	return showPancodeOverlayFrame(tui, new FocusBox(list), {
 		markerId: "cwd-fallback",
+		size: "small",
 		title: "Session working directory",
 		// Esc leaves this choice for the session list it was opened from, so the rail says so.
 		footerHint: buildResponsiveHint([{ key: "Enter", verb: "select" }], {

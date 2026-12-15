@@ -7,6 +7,7 @@ import { peekHarnessProfile, recordLessonShown } from "../../core/harness-profil
 import type { JobRecord } from "../../core/job-types.js";
 import { presentationTier, tierPolicy, tierRevision } from "../../core/presentation-tier.js";
 import type { ContextActivityStatus } from "../../core/telemetry/session-vocabulary.js";
+import { asciiOnly } from "../../core/terminal-preferences.js";
 import { runInOwnTurn } from "../../core/timers.js";
 import type { LiveBudgetView } from "../../domains/context/budget/live-view.js";
 import type { ContextState } from "../../domains/context/index.js";
@@ -20,7 +21,15 @@ import type { TaskBoardSnapshot } from "../../domains/session/task-board.js";
 import type { WorkspaceSnapshot } from "../../domains/session/workspace/index.js";
 import type { TelemetryView } from "../../domains/telemetry/contract.js";
 import type { TokenThroughputSnapshot } from "../../domains/telemetry/index.js";
-import { type Component, Text, visibleWidth } from "../../engine/tui.js";
+import {
+	type Component,
+	MouseRegion,
+	matchesKey,
+	Text,
+	type TuiMouseEvent,
+	truncateToWidth,
+	visibleWidth,
+} from "../../engine/tui.js";
 import type { BackgroundShell } from "../../tools/background-work.js";
 import type { BackgroundCall } from "../background-calls.js";
 import type { DispatchBoardRow } from "../dispatch-row-model.js";
@@ -33,6 +42,7 @@ import type {
 } from "../harness-facts.js";
 import { createHarnessFactsSource } from "../harness-facts.js";
 import { actionKeyLabel } from "../keybinding-manager.js";
+import type { RailFocusHint, RailFocusOwner } from "../keyboard-owner.js";
 import { continuousMotionAllowed } from "../motion.js";
 import type { QuotaProviders } from "../quota-view.js";
 import type { AgentStatus, TurnSummary } from "../status/index.js";
@@ -47,20 +57,24 @@ import {
 import { skinEpoch } from "../theme/tokens.js";
 import { projectFooterRenderState } from "./chrome-projection.js";
 import type { ThinkingRailFacts } from "./context-rail.js";
-import { renderDecisionHistory } from "./decision-history.js";
+import { renderDecisionHistory, renderDecisionHistoryRows } from "./decision-history.js";
 import { renderDeckDrawer } from "./deck-drawer.js";
 import { type ExtensionFact, extensionFactsKey } from "./extension-facts.js";
 import type { FleetBand } from "./fleet-band.js";
 import type { ComposerKeyContext, KeyHintFacts } from "./key-hints.js";
 import type { Notification } from "./notifications.js";
 import type { FooterTelemetry } from "./spend.js";
-import { renderStatusLineParts } from "./status-line.js";
+import { type FooterClickAction, type FooterHitSpan, renderStatusLineParts } from "./status-line.js";
 import { COMPACT_KEYS_DOOR_LIFETIME, selectContextualMoment, selectWhisperCue } from "./teaching.js";
 import type { AgentWorkFacts, ContextEngineFacts, SessionFacts, ToolTallySnapshot, WorkspaceFacts } from "./widgets.js";
 import { fitDashboardLine } from "./widgets.js";
 
 /** Whether Alt+U has opened the dashboard; never a presentation tier. */
 type FooterDashboardMode = "closed" | "open";
+
+export type ExpandedFooterBoard = "details" | "fleet" | "context" | "decisions";
+
+const EXPANDED_FOOTER_BOARDS: readonly ExpandedFooterBoard[] = ["details", "fleet", "context", "decisions"];
 
 export interface FooterDashboardDeps {
 	/** Shared harness facts source; when supplied, all harness facts read from it. */
@@ -130,6 +144,12 @@ export interface FooterDashboardDeps {
 	/** True while `/fleet` owns the dock (auto-hides deck and suppresses footer worker count). */
 	isFleetBoardOpen?: () => boolean;
 	isApprovalDocked?: () => boolean;
+	/** True when local PanTerm quick-shell split (`Alt+~`) is available for Row 2 `Shell` chip. */
+	isPantermShellAvailable?: () => boolean;
+	/** Handler for clickable footer status-line and Expanded Footer actions (#56). */
+	onFooterAction?: (action: FooterClickAction) => void;
+	/** Notified when Expanded Footer rail focus changes so the host can repaint Row 2 focus hints. */
+	onFocusChanged?: () => void;
 	dismissKeyLabel?: string;
 	now?: () => number;
 	/** Monotonic millisecond clock paired with `fleetBand.nextExpiryAt()`; defaults to `performance.now()` (#70). */
@@ -203,14 +223,28 @@ export interface FooterDashboardRenderState {
 	lastCleanTurnSettledAt?: number | null;
 	/** Live semantic session title produced asynchronously by the `memory` role route. */
 	semanticTitle?: { readonly title: string; readonly state?: string } | null;
+	/** True when local PanTerm quick-shell split (`Alt+~`) is available for Row 2 `Shell` chip. */
+	pantermShellAvailable?: boolean;
 }
 
-export interface FooterDashboardPanel extends FooterPanel {
+export interface FooterDashboardPanel extends Omit<FooterPanel, "view"> {
+	view: Component;
 	readonly activity: Component;
+	readonly focusOwner: RailFocusOwner;
 	mode(): FooterDashboardMode;
+	activeBoard(): ExpandedFooterBoard;
+	openBoard(board: ExpandedFooterBoard, options?: { readonly focus?: boolean }): boolean;
 	isExpanded(): boolean;
 	setExpanded(expanded: boolean): void;
 	toggleExpanded(): FooterDashboardMode;
+	/** Late-bind the footer click action handler after input/overlay wiring completes (#56). */
+	setActionHandler(handler: (action: FooterClickAction) => void): void;
+	/** Late-bind the focus-change callback so Row 2 focus hints repaint immediately (#56). */
+	setFocusChangedHandler(handler: () => void): void;
+	/** Late-bind the local PanTerm shell availability probe for Row 2 `Shell` chip (#56). */
+	setPantermShellAvailable(probe: () => boolean): void;
+	/** Last composed footer stack height in terminal rows (for screen-space pointer gating). */
+	renderedHeight(): number;
 	decisionHistory?: { available(): boolean; pinned(): boolean; toggle(): void };
 	dispose(): void;
 }
@@ -345,12 +379,211 @@ class FooterView extends Text {
 
 const DECK_MIN_COLS = 44;
 const DECK_MIN_ROWS = 20;
+const DECK_H2_ROWS = 30;
 
-/**
- * One-line raised hint shown when the operator explicitly toggles `Alt+U` on a terminal
- * too small to fit the Session-Aware Harness Deck (`< 44` cols or `< 20` rows), so `Alt+U`
- * never toggles invisibly.
- */
+function formatCompactTokens(tokens: number): string {
+	if (!Number.isFinite(tokens) || tokens <= 0) return "0";
+	if (tokens >= 1_000_000) return `${(tokens / 1_000_000).toFixed(1)}M`;
+	if (tokens >= 1_000) return `${Math.round(tokens / 1_000)}k`;
+	return String(Math.round(tokens));
+}
+
+function boardPromoteLabel(board: ExpandedFooterBoard): string {
+	switch (board) {
+		case "details":
+			return "open /usage";
+		case "fleet":
+			return "open Agents";
+		case "context":
+			return "open /context";
+		case "decisions":
+			return "open /decisions";
+	}
+}
+
+function renderContextBoardRows(state: FooterDashboardRenderState, width: number, maxRows: number): string[] {
+	const theme = onRaisedTheme(pancodeTheme());
+	const sep = theme.fg("separator", ` ${GLYPH.sep} `);
+	const ledger = state.context.ledger;
+	const used = ledger?.usedTokens ?? state.context.used;
+	const windowTokens = ledger?.contextWindow ?? state.context.contextWindow;
+	const pct =
+		ledger?.percent ??
+		(used !== null && windowTokens !== null && windowTokens > 0 ? Math.round((used / windowTokens) * 100) : null);
+	const ready = state.telemetry.kind === "ready" ? state.telemetry : null;
+	const cacheShare = ready?.promptCache?.share ?? null;
+	const threshold = ledger?.compactionThreshold ?? state.context.compactionThreshold ?? null;
+	const autoCompact = ledger?.compactionAuto ?? state.context.compactionAuto ?? true;
+
+	const summaryParts: string[] = [];
+	if (used !== null && windowTokens !== null && windowTokens > 0) {
+		summaryParts.push(
+			`${theme.fg("fieldName", "used")} ${theme.fg("metricValue", `${formatCompactTokens(used)}/${formatCompactTokens(windowTokens)}`)}${pct !== null ? theme.fg("annotation", ` (${Math.round(pct)}%)`) : ""}`,
+		);
+	} else {
+		summaryParts.push(theme.fg("annotation", "Context usage pending"));
+	}
+	if (cacheShare !== null) {
+		summaryParts.push(`${theme.fg("fieldName", "cache")} ${theme.fg("metricValue", cacheShare)}`);
+	}
+	if (threshold !== null && threshold > 0) {
+		const triggerPct = Math.round(threshold <= 1 ? threshold * 100 : threshold);
+		summaryParts.push(
+			`${theme.fg("fieldName", "compact")} ${theme.fg("annotation", autoCompact ? `auto ${triggerPct}%` : `manual (${triggerPct}%)`)}`,
+		);
+	} else {
+		summaryParts.push(`${theme.fg("fieldName", "compact")} ${theme.fg("annotation", autoCompact ? "auto" : "manual")}`);
+	}
+	const rows: string[] = [fitDashboardLine(summaryParts.join(sep), width)];
+	const groups = ledger?.groups ?? [];
+	const roomForCategories = Math.max(0, maxRows - 1);
+	if (groups.length > 0 && roomForCategories > 0) {
+		const sorted = [...groups].filter((g) => g.tokens > 0).sort((a, b) => b.tokens - a.tokens);
+		// Pack categories cleanly into the available body rows (2 per row when wide, 1 per row when narrow).
+		const perRow = width >= 68 ? 2 : 1;
+		for (let r = 0; r < roomForCategories && r * perRow < sorted.length; r += 1) {
+			const chunk = sorted.slice(r * perRow, (r + 1) * perRow);
+			const line = chunk
+				.map((g) => {
+					const pctText = g.percent !== null ? theme.fg("annotation", ` ${Math.round(g.percent)}%`) : "";
+					return `${theme.fg("fieldName", g.label)} ${theme.fg("counter", formatCompactTokens(g.tokens))}${pctText}`;
+				})
+				.join(sep);
+			rows.push(fitDashboardLine(line, width));
+		}
+	}
+	return rows.slice(0, Math.max(1, maxRows));
+}
+
+function renderBoardSwitcherBar(
+	activeBoard: ExpandedFooterBoard,
+	focused: boolean,
+	counts: { readonly workers: number; readonly contextPct: number | null; readonly decisions: number },
+	width: number,
+	rowIndex: number,
+): { readonly line: string; readonly hits: FooterHitSpan[] } {
+	const baseTheme = pancodeTheme();
+	const theme = onRaisedTheme(baseTheme);
+	const leftPad = width >= 4 ? 1 : 0;
+	const innerW = Math.max(16, width - (width >= 4 ? 2 : 0));
+	const railPrefix = `${theme.fg("separator", GLYPH.rail)} `;
+	const railW = visibleWidth(railPrefix);
+	const bodyW = Math.max(1, innerW - railW);
+	const promoteGlyph = asciiOnly() ? "[^]" : "[⤢]";
+	const closeGlyph = asciiOnly() ? "[x]" : "[×]";
+
+	const buildRight = (ctrlGap: number, key: string | null) => {
+		const controls: ReadonlyArray<{ readonly text: string; readonly action: FooterClickAction }> = [
+			{ text: theme.fg("keyboardHint", promoteGlyph), action: { kind: "deck-promote" } },
+			{
+				text: theme.fg("keyboardHint", key ? `${closeGlyph} ${key}` : closeGlyph),
+				action: { kind: "deck-close" },
+			},
+		];
+		const text = controls.map((c) => c.text).join(" ".repeat(ctrlGap));
+		return { controls, text, width: visibleWidth(text), ctrlGap };
+	};
+
+	const measureTabs = (
+		defs: ReadonlyArray<{ readonly id: ExpandedFooterBoard; readonly label: string }>,
+		tabSep: string,
+	) => {
+		const painted = defs.map((tab) => {
+			const isActive = tab.id === activeBoard;
+			const text = isActive
+				? theme.style(focused ? "accent" : "sectionHeading", `[${tab.label}]`, { bold: true })
+				: theme.fg("annotation", tab.label);
+			return { id: tab.id, text, width: visibleWidth(text) };
+		});
+		const tabSepW = visibleWidth(tabSep);
+		const totalWidth = painted.reduce((sum, item, idx) => sum + item.width + (idx > 0 ? tabSepW : 0), 0);
+		return { painted, totalWidth, tabSep, tabSepW };
+	};
+
+	const fullWithCounts: ReadonlyArray<{ readonly id: ExpandedFooterBoard; readonly label: string }> = [
+		{ id: "details", label: "Details" },
+		{ id: "fleet", label: counts.workers > 0 ? `Fleet (${counts.workers})` : "Fleet" },
+		{ id: "context", label: counts.contextPct !== null ? `Context ${counts.contextPct}%` : "Context" },
+		{ id: "decisions", label: counts.decisions > 0 ? `Decisions (${counts.decisions})` : "Decisions" },
+	];
+	const fullNoCounts: ReadonlyArray<{ readonly id: ExpandedFooterBoard; readonly label: string }> = [
+		{ id: "details", label: "Details" },
+		{ id: "fleet", label: "Fleet" },
+		{ id: "context", label: "Context" },
+		{ id: "decisions", label: "Decisions" },
+	];
+	const compactWithCounts: ReadonlyArray<{ readonly id: ExpandedFooterBoard; readonly label: string }> = [
+		{ id: "details", label: "Det" },
+		{ id: "fleet", label: counts.workers > 0 ? `Flt(${counts.workers})` : "Flt" },
+		{ id: "context", label: counts.contextPct !== null ? `Ctx ${counts.contextPct}%` : "Ctx" },
+		{ id: "decisions", label: counts.decisions > 0 ? `Dec(${counts.decisions})` : "Dec" },
+	];
+	const compactNoCounts: ReadonlyArray<{ readonly id: ExpandedFooterBoard; readonly label: string }> = [
+		{ id: "details", label: "Det" },
+		{ id: "fleet", label: "Flt" },
+		{ id: "context", label: "Ctx" },
+		{ id: "decisions", label: "Dec" },
+	];
+
+	const deckKey = width >= 72 ? actionKeyLabel("pancode.status.toggle") : null;
+	const rightWideKey = deckKey ? buildRight(2, deckKey) : null;
+	const rightWide = buildRight(2, null);
+	const rightCompact = buildRight(1, null);
+
+	const fallback = { tabs: measureTabs(compactNoCounts, " "), right: rightCompact };
+	const candidates = [
+		...(rightWideKey ? [{ tabs: measureTabs(fullWithCounts, "  "), right: rightWideKey }] : []),
+		{ tabs: measureTabs(fullWithCounts, "  "), right: rightWide },
+		{ tabs: measureTabs(fullWithCounts, " "), right: rightCompact },
+		{ tabs: measureTabs(fullNoCounts, " "), right: rightCompact },
+		{ tabs: measureTabs(compactWithCounts, " "), right: rightCompact },
+		fallback,
+	];
+	const chosen = candidates.find((c) => c.tabs.totalWidth <= Math.max(1, bodyW - c.right.width - 1)) ?? fallback;
+
+	const hits: FooterHitSpan[] = [];
+	let leftText = "";
+	let col = leftPad + railW;
+	for (const tab of chosen.tabs.painted) {
+		if (leftText.length > 0) {
+			leftText += chosen.tabs.tabSep;
+			col += chosen.tabs.tabSepW;
+		}
+		hits.push({
+			row: rowIndex,
+			start: col,
+			end: Math.min(leftPad + innerW, col + tab.width),
+			action: { kind: "deck-tab", tab: tab.id },
+		});
+		leftText += tab.text;
+		col += tab.width;
+	}
+
+	const leftW = chosen.tabs.totalWidth;
+	const rightW = chosen.right.width;
+	const gap = Math.max(1, bodyW - leftW - rightW);
+	const rightStart = leftPad + railW + leftW + gap;
+	let ctrlCol = rightStart;
+	for (const ctrl of chosen.right.controls) {
+		const w = visibleWidth(ctrl.text);
+		if (ctrlCol < leftPad + innerW) {
+			hits.push({
+				row: rowIndex,
+				start: ctrlCol,
+				end: Math.min(leftPad + innerW, ctrlCol + w),
+				action: ctrl.action,
+			});
+		}
+		ctrlCol += w + chosen.right.ctrlGap;
+	}
+
+	const content =
+		leftW + 1 + rightW <= bodyW
+			? `${railPrefix}${leftText}${" ".repeat(gap)}${chosen.right.text}`
+			: `${railPrefix}${truncateToWidth(`${leftText} ${chosen.right.text}`, bodyW, GLYPH.ellipsis, false)}`;
+	return { line: paintRaisedSurfaceRow(baseTheme, content, width), hits };
+}
+
 function renderDeckTooSmallHint(width: number, rows: number): string {
 	const baseTheme = pancodeTheme();
 	const theme = onRaisedTheme(baseTheme);
@@ -373,6 +606,198 @@ function renderDeckTooSmallHint(width: number, rows: number): string {
 				? short
 				: fitDashboardLine(theme.fg("annotation", `Need ${need}`), inner);
 	return paintRaisedSurfaceRow(baseTheme, content, width);
+}
+
+function renderExpandedFooterPanel(params: {
+	readonly current: FooterDashboardRenderState;
+	readonly dispatch: ReadonlyArray<DispatchBoardRow>;
+	readonly activeBoard: ExpandedFooterBoard;
+	readonly deckFocused: boolean;
+	readonly width: number;
+	readonly rows: number;
+	readonly panelRowStart: number;
+	readonly historySessionId: string | null;
+	readonly fleetBand?: FleetBand;
+}): { readonly lines: string[]; readonly hits: FooterHitSpan[]; readonly nextExpiryAt: number | null } {
+	const { current, dispatch, activeBoard, deckFocused, width, rows, panelRowStart, historySessionId, fleetBand } =
+		params;
+	const baseTheme = pancodeTheme();
+	const theme = onRaisedTheme(baseTheme);
+	const policy = tierPolicy(current.outputStyle ?? presentationTier());
+	const bodyBudget = rows < DECK_H2_ROWS ? Math.min(policy.dashboardRows, 3) : policy.dashboardRows;
+	const innerW = Math.max(16, width - 4);
+	const liveWorkerCount = dispatch.filter(
+		(row) => row.plan === undefined && ACTIVE_DISPATCH_STATUSES.has(row.status),
+	).length;
+	const ctxPct =
+		current.context.ledger?.percent ??
+		(current.context.used !== null && current.context.contextWindow !== null && current.context.contextWindow > 0
+			? Math.round((current.context.used / current.context.contextWindow) * 100)
+			: null);
+	const decisionData = renderDecisionHistoryRows(historySessionId, innerW, bodyBudget);
+	const deckRows = activeBoard === "details" ? renderDeckDrawer(current, width, rows) : null;
+	const switcherRow = deckRows !== null && deckRows.length < 2 ? panelRowStart : panelRowStart + 1;
+	const switcher = renderBoardSwitcherBar(
+		activeBoard,
+		deckFocused,
+		{
+			workers: liveWorkerCount,
+			contextPct: ctxPct !== null ? Math.round(ctxPct) : null,
+			decisions: decisionData.total,
+		},
+		width,
+		switcherRow,
+	);
+	if (deckRows !== null) {
+		const lines =
+			deckRows.length >= 2 ? [deckRows[0] ?? "", switcher.line, ...deckRows.slice(1)] : [switcher.line, ...deckRows];
+		return { lines, hits: switcher.hits, nextExpiryAt: null };
+	}
+	const rule = baseTheme.fg("separator", GLYPH.rule.repeat(Math.max(1, width)));
+	let nextExpiryAt: number | null = null;
+	let boardBody: string[];
+	if (activeBoard === "fleet") {
+		const board = fleetBand?.renderBoardRows?.(innerW, bodyBudget);
+		if (board !== undefined) {
+			boardBody = board.rows;
+			nextExpiryAt = board.nextExpiryAt;
+		} else {
+			boardBody = [
+				theme.fg(
+					"annotation",
+					liveWorkerCount > 0 ? `${liveWorkerCount} active worker${liveWorkerCount === 1 ? "" : "s"}` : "No active workers.",
+				),
+			];
+		}
+	} else if (activeBoard === "context") {
+		boardBody = renderContextBoardRows(current, innerW, bodyBudget);
+	} else {
+		boardBody = decisionData.rows;
+	}
+	const paintedBody = boardBody.map((row) =>
+		paintRaisedSurfaceRow(baseTheme, `${theme.fg("separator", GLYPH.rail)} ${fitDashboardLine(row, innerW)}`, width),
+	);
+	return { lines: [rule, switcher.line, ...paintedBody, rule], hits: switcher.hits, nextExpiryAt };
+}
+
+function createExpandedFooterFocusOwner(controls: {
+	readonly isFocused: () => boolean;
+	readonly isExpanded: () => boolean;
+	readonly canFocus: () => boolean;
+	readonly focus: () => boolean;
+	readonly blur: () => void;
+	readonly activeBoard: () => ExpandedFooterBoard;
+	readonly selectBoard: (board: ExpandedFooterBoard) => void;
+	readonly notifyFocusChanged: () => void;
+	readonly promote: () => void;
+	readonly watchPress: () => () => void;
+}): RailFocusOwner {
+	return {
+		isFocused: () => controls.isFocused() && controls.canFocus() && controls.isExpanded(),
+		canFocus: controls.canFocus,
+		focus: controls.focus,
+		blur: controls.blur,
+		handleFocusKey(data: string): boolean {
+			if (!controls.isFocused() || !controls.canFocus() || !controls.isExpanded()) return false;
+			if (matchesKey(data, "escape") || matchesKey(data, "up")) {
+				controls.blur();
+				return true;
+			}
+			const index = EXPANDED_FOOTER_BOARDS.indexOf(controls.activeBoard());
+			if (matchesKey(data, "left")) {
+				if (index <= 0) {
+					controls.blur();
+					return true;
+				}
+				const prev = EXPANDED_FOOTER_BOARDS[index - 1];
+				if (prev) controls.selectBoard(prev);
+				controls.notifyFocusChanged();
+				return true;
+			}
+			if (matchesKey(data, "right") || matchesKey(data, "tab")) {
+				const next = EXPANDED_FOOTER_BOARDS[(index + 1) % EXPANDED_FOOTER_BOARDS.length];
+				if (next) controls.selectBoard(next);
+				controls.notifyFocusChanged();
+				return true;
+			}
+			if (matchesKey(data, "shift+tab")) {
+				const prev = EXPANDED_FOOTER_BOARDS[(index - 1 + EXPANDED_FOOTER_BOARDS.length) % EXPANDED_FOOTER_BOARDS.length];
+				if (prev) controls.selectBoard(prev);
+				controls.notifyFocusChanged();
+				return true;
+			}
+			if (data === "1" || data === "2" || data === "3" || data === "4") {
+				const target = EXPANDED_FOOTER_BOARDS[Number(data) - 1];
+				if (target) {
+					controls.selectBoard(target);
+					controls.notifyFocusChanged();
+				}
+				return true;
+			}
+			if (matchesKey(data, "enter")) {
+				controls.promote();
+				return true;
+			}
+			return false;
+		},
+		focusHint(): RailFocusHint {
+			return {
+				owner: "Footer",
+				moves: `${GLYPH.left}${GLYPH.right}/1-4`,
+				enter: boardPromoteLabel(controls.activeBoard()),
+				escBack: false,
+			};
+		},
+		watchPress: controls.watchPress,
+	};
+}
+
+function createFooterMouseHandler(controls: {
+	readonly getDeckRowRange: () => readonly [number, number] | null;
+	readonly getComposedHits: () => ReadonlyArray<FooterHitSpan>;
+	readonly isDeckFocused: () => boolean;
+	readonly markPressLandedInDeck: () => void;
+	readonly focusDeck: () => boolean;
+	readonly blurDeck: () => void;
+	readonly selectBoard: (board: ExpandedFooterBoard) => void;
+	readonly setExpanded: (expanded: boolean) => void;
+	readonly dispatchAction: (action: FooterClickAction) => void;
+}) {
+	return (event: TuiMouseEvent) => {
+		if (event.shift || event.ctrl || event.alt) return undefined;
+		if (event.button !== "left") return undefined;
+		const range = controls.getDeckRowRange();
+		const inDeck = range !== null && event.y >= range[0] && event.y < range[1];
+		const hit = controls
+			.getComposedHits()
+			.find((span) => span.row === event.y && event.x >= span.start && event.x < span.end);
+		if (!inDeck && hit === undefined) return undefined;
+		if (event.type !== "press") return { handled: true, render: false };
+		if (inDeck) {
+			controls.markPressLandedInDeck();
+			if (!controls.isDeckFocused() && hit?.action.kind !== "deck-close" && hit?.action.kind !== "deck-promote") {
+				controls.focusDeck();
+			}
+		}
+		if (hit !== undefined) {
+			if (hit.action.kind === "deck-tab") {
+				controls.selectBoard(hit.action.tab);
+				controls.focusDeck();
+				return { handled: true, render: true };
+			}
+			if (hit.action.kind === "deck-close") {
+				controls.setExpanded(false);
+				return { handled: true, render: true };
+			}
+			if (hit.action.kind === "deck-promote") {
+				controls.blurDeck();
+				controls.dispatchAction(hit.action);
+				return { handled: true, render: true };
+			}
+			controls.dispatchAction(hit.action);
+		}
+		return { handled: true, render: true };
+	};
 }
 
 export function buildFooterDashboard(deps: FooterDashboardDeps): FooterDashboardPanel {
@@ -464,10 +889,18 @@ export function buildFooterDashboard(deps: FooterDashboardDeps): FooterDashboard
 		uiKey: string;
 		state: FooterDashboardRenderState;
 	} | null = null;
-	// Explicit operator toggle per tier; switching tiers resets to the new tier's default
-	// (detailed = open, except auto-folded while the Welcome Launchpad is visible).
-	let explicitDeckOverride: { tier: OutputStyle; open: boolean } | null = null;
-	let observedTier: OutputStyle | null = null;
+	// Output style purity (#56): Expanded Footer is opened/closed strictly by explicit operator action
+	// (`Alt+U` / `Ctrl+G u` / click), never auto-opened by `detailed` and never reset on tier switches.
+	let explicitDeckOpen = false;
+	let activeBoard: ExpandedFooterBoard = "details";
+	let deckFocused = false;
+	let pressLandedInDeck = false;
+	let composedHits: FooterHitSpan[] = [];
+	let deckRowRange: readonly [number, number] | null = null;
+	let lastComposedHeight = 1;
+	let actionHandler: ((action: FooterClickAction) => void) | undefined = deps.onFooterAction;
+	let focusChangedHandler: (() => void) | undefined = deps.onFocusChanged;
+	let pantermShellProbe: (() => boolean) | undefined = deps.isPantermShellAvailable;
 	let disposed = false;
 	let compactDoorCounted = false;
 	// Whisper rotation advances calmly after each completed turn (never on a timer).
@@ -477,25 +910,17 @@ export function buildFooterDashboard(deps: FooterDashboardDeps): FooterDashboard
 	let activeMoment: { id: string; turn: TurnSummary | null; busy: boolean } | null = null;
 	const recordedMoments = new Set<string>();
 
-	const currentTier = (): OutputStyle => deps.getSettings?.().interface?.outputDetail ?? presentationTier();
-	const syncTier = (tier: OutputStyle): void => {
-		if (observedTier !== null && observedTier !== tier) explicitDeckOverride = null;
-		observedTier = tier;
+	const notifyFocusChanged = (): void => {
+		deckOverrideRev += 1;
+		view.markDirty();
+		focusChangedHandler?.();
 	};
-	const desiredDeckOpen = (tier: OutputStyle, welcomeVisible: boolean): boolean => {
-		syncTier(tier);
-		return explicitDeckOverride !== null && explicitDeckOverride.tier === tier
-			? explicitDeckOverride.open
-			: tierPolicy(tier).provenance && !welcomeVisible;
-	};
+	const desiredDeckOpen = (): boolean => explicitDeckOpen;
 	const isDeckSuppressedByDock = (keyContext: ComposerKeyContext | undefined): boolean =>
 		keyContext === "surface" || fleetBoardOpenProbe();
 	const isViewportTooSmallForDeck = (width: number, rows: number): boolean =>
 		rows < DECK_MIN_ROWS || width < DECK_MIN_COLS;
-	const explicitDeckRequested = (tier: OutputStyle): boolean => {
-		syncTier(tier);
-		return explicitDeckOverride !== null && explicitDeckOverride.tier === tier && explicitDeckOverride.open;
-	};
+	const explicitDeckRequested = (): boolean => explicitDeckOpen;
 
 	function composeFooter(width: number, refreshFacts = true): string[] {
 		const now = currentNow();
@@ -525,8 +950,9 @@ export function buildFooterDashboard(deps: FooterDashboardDeps): FooterDashboard
 		const fleetBoardOpen = fleetBoardOpenProbe();
 		const suppressed = isDeckSuppressedByDock(keyContext);
 		const tooSmall = isViewportTooSmallForDeck(width, rows);
-		const deckOpen = desiredDeckOpen(snapshot.tier, welcomeVisible) && !suppressed && !tooSmall;
-		const smallViewportHint = explicitDeckRequested(snapshot.tier) && !suppressed && tooSmall;
+		const deckOpen = desiredDeckOpen() && !suppressed && !tooSmall;
+		if (!deckOpen && deckFocused) deckFocused = false;
+		const smallViewportHint = explicitDeckRequested() && !suppressed && tooSmall;
 		const mainBusy = status.phase !== "idle" && status.phase !== "ended";
 		if (snapshot.activity.lastTurn !== null && snapshot.activity.lastTurn !== seenLastTurn) {
 			if (seenLastTurn !== null) whisperSeed += 1;
@@ -552,15 +978,26 @@ export function buildFooterDashboard(deps: FooterDashboardDeps): FooterDashboard
 			compactDoorCounted = true;
 			setImmediate(() => recordLessonShown("compact:keys"));
 		}
-		const fleetBandVisible = deps.fleetBand?.isVisible() === true;
+		// Collapsed worker count & pending approvals (#56): when `renderPendingApprovals` is available,
+		// only pending-approval workers expand above the status line, so `fleetBandVisible` stays false
+		// and non-waiting running workers remain visible as `[● N]` on Row 1.
+		const fleetBandVisible =
+			deps.fleetBand?.renderPendingApprovals !== undefined ? false : deps.fleetBand?.isVisible() === true;
+		const pantermShellAvailable = pantermShellProbe?.() === true;
 		const workspace = deps.getWorkspaceLine?.(width) ?? null;
 		const extensionFacts = deps.getExtensionFacts?.() ?? [];
 		const approvalDocked = deps.isApprovalDocked?.() === true;
 		const fleetDenied = settings?.fleet.permissions.mode === "deny";
-		const keyHintFacts = deps.getKeyHintFacts?.(snapshot);
+		const rawKeyHintFacts = deps.getKeyHintFacts?.(snapshot);
+		const effectiveKeyContext: ComposerKeyContext | undefined =
+			deckFocused && deckOpen && keyContext !== "surface" ? "focus" : keyContext;
+		const keyHintFacts: KeyHintFacts | undefined =
+			deckFocused && deckOpen && keyContext !== "surface"
+				? { ...rawKeyHintFacts, focus: focusOwner.focusHint() }
+				: rawKeyHintFacts;
 		const uiKey =
 			backgroundShells.length === 0
-				? `${width}|${rows}|${welcomeVisible ? 1 : 0}|${deckOpen ? 1 : 0}|${fleetBandVisible ? 1 : 0}|${fleetBoardOpen ? 1 : 0}|${approvalDocked ? 1 : 0}|${fleetDenied ? 1 : 0}|${compactKeysDoor ? 1 : 0}|${keyContext ?? ""}|${workspace ?? ""}|${extensionFactsKey(extensionFacts)}|${keyHintFacts?.queued ?? 0}|${keyHintFacts?.backgroundable ? 1 : 0}|${keyHintFacts?.focus ?? ""}|${keyHintFacts?.edges ? `${keyHintFacts.edges.workers ? 1 : 0}${keyHintFacts.edges.tasks ? 1 : 0}${keyHintFacts.edges.rail ? 1 : 0}` : ""}`
+				? `${width}|${rows}|${welcomeVisible ? 1 : 0}|${deckOpen ? 1 : 0}|${activeBoard}|${deckFocused ? 1 : 0}|${fleetBandVisible ? 1 : 0}|${fleetBoardOpen ? 1 : 0}|${approvalDocked ? 1 : 0}|${fleetDenied ? 1 : 0}|${compactKeysDoor ? 1 : 0}|${pantermShellAvailable ? 1 : 0}|${effectiveKeyContext ?? ""}|${workspace ?? ""}|${extensionFactsKey(extensionFacts)}|${keyHintFacts?.queued ?? 0}|${keyHintFacts?.backgroundable ? 1 : 0}|${keyHintFacts?.focus ? `${keyHintFacts.focus.owner}:${keyHintFacts.focus.enter ?? ""}` : ""}|${keyHintFacts?.edges ? `${keyHintFacts.edges.workers ? 1 : 0}${keyHintFacts.edges.tasks ? 1 : 0}${keyHintFacts.edges.rail ? 1 : 0}` : ""}`
 				: null;
 		let current: FooterDashboardRenderState;
 		if (
@@ -584,12 +1021,13 @@ export function buildFooterDashboard(deps: FooterDashboardDeps): FooterDashboard
 				fleetBoardOpen,
 				...(extensionFacts.length > 0 ? { extensionFacts } : {}),
 				...(workspace ? { workspaceLine: workspace } : {}),
-				...(keyContext ? { keyContext } : {}),
+				...(effectiveKeyContext ? { keyContext: effectiveKeyContext } : {}),
 				...(keyHintFacts ? { keyHintFacts } : {}),
 			});
 			const baseState: FooterDashboardRenderState = {
 				...projected,
 				...(approvalDocked ? { approvalDocked: true } : {}),
+				...(pantermShellAvailable ? { pantermShellAvailable: true } : {}),
 				...(backgroundShells.length > 0 ? { backgroundShells } : {}),
 			};
 			const moment = !deckOpen
@@ -614,26 +1052,66 @@ export function buildFooterDashboard(deps: FooterDashboardDeps): FooterDashboard
 		}
 		const lifecycleHint = snapshot.extensions.lifecycleHint;
 		const lifecycleLine = lifecycleHint ? [fitDashboardLine(pancodeTheme().fg("annotation", lifecycleHint), width)] : [];
-		// Footer stack order (top to bottom): Alert row -> Fleet band -> Context progress -> Deck drawer -> Status bar / Row 2.
-		// Workspace leave chord slots into the bottom bar (`workspaceLine`); extension facts get the deck's Extensions island.
-		const { activityRows, alertRows, bodyRows } = renderStatusLineParts(current, width, rows);
+		// Footer stack order (top to bottom): Alert row -> Pending-approval Fleet band -> Context progress -> Expanded Footer -> Status bar / Row 2.
+		const { activityRows, alertRows, bodyRows, alertHits, bodyHits } = renderStatusLineParts(current, width, rows);
 		if (activityLines[0] !== activityRows[0]) activityLines = activityRows;
-		const fleetRows = deps.fleetBand ? deps.fleetBand.render(width) : [];
-		lastFleetExpiryAt = fleetRows.length > 0 ? (deps.fleetBand?.nextExpiryAt?.() ?? null) : null;
+		const fleetRows =
+			deps.fleetBand?.renderPendingApprovals !== undefined
+				? deckOpen && activeBoard === "fleet"
+					? []
+					: deps.fleetBand.renderPendingApprovals(width)
+				: deps.fleetBand
+					? deps.fleetBand.render(width)
+					: [];
+		let nextExpiry: number | null = fleetRows.length > 0 ? (deps.fleetBand?.nextExpiryAt?.() ?? null) : null;
 		const contextProgressRows = deps.contextProgress && rows >= 20 ? deps.contextProgress.render(width) : [];
 		if (contextProgressRows.length > 0 && lastTimeKind !== "animate") {
 			lastTimeKind = "animate";
 		}
-		const panel = deckOpen
-			? renderDeckDrawer(current, width, rows)
-			: smallViewportHint
-				? [renderDeckTooSmallHint(width, rows)]
-				: [];
+
+		const nextHits: FooterHitSpan[] = [];
+		const offsetHits = (spans: ReadonlyArray<FooterHitSpan> | undefined, rowOffset: number): void => {
+			if (!spans) return;
+			for (const span of spans) {
+				nextHits.push({ row: span.row + rowOffset, start: span.start, end: span.end, action: span.action });
+			}
+		};
+		offsetHits(alertHits, 0);
+
+		const panelRowStart = alertRows.length + fleetRows.length + contextProgressRows.length;
+		let panel: string[];
+		if (deckOpen) {
+			const rendered = renderExpandedFooterPanel({
+				current,
+				dispatch,
+				activeBoard,
+				deckFocused,
+				width,
+				rows,
+				panelRowStart,
+				historySessionId: deps.getHistorySessionId?.() ?? null,
+				...(deps.fleetBand ? { fleetBand: deps.fleetBand } : {}),
+			});
+			panel = rendered.lines;
+			nextHits.push(...rendered.hits);
+			if (rendered.nextExpiryAt !== null && (nextExpiry === null || rendered.nextExpiryAt < nextExpiry)) {
+				nextExpiry = rendered.nextExpiryAt;
+			}
+			deckRowRange = [panelRowStart, panelRowStart + panel.length];
+		} else {
+			deckRowRange = null;
+			panel = smallViewportHint ? [renderDeckTooSmallHint(width, rows)] : [];
+		}
+		lastFleetExpiryAt = nextExpiry;
+
 		const historyId = historySession();
 		const history =
-			historyId !== null && rows >= 20 && width >= 40 && current.approvalDocked !== true
+			!deckOpen && historyId !== null && rows >= 20 && width >= 40 && current.approvalDocked !== true
 				? renderDecisionHistory(historyId, width)
 				: [];
+		const bodyRowStart = panelRowStart + panel.length + history.length;
+		offsetHits(bodyHits, bodyRowStart);
+		composedHits = nextHits;
 		const lines = [
 			...alertRows,
 			...fleetRows,
@@ -643,8 +1121,9 @@ export function buildFooterDashboard(deps: FooterDashboardDeps): FooterDashboard
 			...bodyRows,
 			...lifecycleLine,
 		];
+		lastComposedHeight = Math.max(1, lines.length);
 		// Report combined footer stack height (alert + fleet band + deck + status line) so docks above size accurately.
-		deps.onHeightChange?.(Math.max(1, lines.length));
+		deps.onHeightChange?.(lastComposedHeight);
 		return lines;
 	}
 	const refresh = (): void => {
@@ -652,19 +1131,97 @@ export function buildFooterDashboard(deps: FooterDashboardDeps): FooterDashboard
 		view.markDirty();
 	};
 	const isExpanded = (): boolean => {
-		const tier = currentTier();
 		const width = deps.getTerminalColumns?.() ?? process.stdout.columns ?? 80;
 		const rows = terminalRows();
 		const keyContext = deps.getKeyContext?.();
 		if (isDeckSuppressedByDock(keyContext)) return false;
-		if (isViewportTooSmallForDeck(width, rows)) return explicitDeckRequested(tier);
-		return desiredDeckOpen(tier, welcomeOpen());
+		if (isViewportTooSmallForDeck(width, rows)) return explicitDeckRequested();
+		return desiredDeckOpen();
 	};
 	const setExpanded = (expanded: boolean): void => {
-		explicitDeckOverride = { tier: currentTier(), open: expanded };
+		explicitDeckOpen = expanded;
+		if (!expanded && deckFocused) {
+			deckFocused = false;
+			focusChangedHandler?.();
+		}
 		deckOverrideRev += 1;
 		refresh();
 	};
+	const selectBoard = (board: ExpandedFooterBoard): void => {
+		if (activeBoard === board) return;
+		activeBoard = board;
+		deckOverrideRev += 1;
+		refresh();
+	};
+	const canFocusDeck = (): boolean => {
+		if (disposed) return false;
+		const width = deps.getTerminalColumns?.() ?? process.stdout.columns ?? 80;
+		const rows = terminalRows();
+		return !isDeckSuppressedByDock(deps.getKeyContext?.()) && !isViewportTooSmallForDeck(width, rows);
+	};
+	const blurDeck = (): void => {
+		if (!deckFocused) return;
+		deckFocused = false;
+		notifyFocusChanged();
+	};
+	const focusDeck = (): boolean => {
+		if (!canFocusDeck()) return false;
+		if (!explicitDeckOpen) explicitDeckOpen = true;
+		if (!deckFocused) {
+			deckFocused = true;
+			notifyFocusChanged();
+		} else {
+			deckOverrideRev += 1;
+			refresh();
+		}
+		return true;
+	};
+	const openBoard = (board: ExpandedFooterBoard, options?: { readonly focus?: boolean }): boolean => {
+		activeBoard = board;
+		explicitDeckOpen = true;
+		if (options?.focus === true && canFocusDeck()) {
+			deckFocused = true;
+			notifyFocusChanged();
+			return true;
+		}
+		deckOverrideRev += 1;
+		refresh();
+		return isExpanded();
+	};
+	const focusOwner = createExpandedFooterFocusOwner({
+		isFocused: () => deckFocused,
+		isExpanded,
+		canFocus: canFocusDeck,
+		focus: focusDeck,
+		blur: blurDeck,
+		activeBoard: () => activeBoard,
+		selectBoard,
+		notifyFocusChanged,
+		promote: () => {
+			blurDeck();
+			actionHandler?.({ kind: "deck-promote" });
+		},
+		watchPress() {
+			pressLandedInDeck = false;
+			return () => {
+				if (!pressLandedInDeck) blurDeck();
+			};
+		},
+	});
+	const handleMouse = createFooterMouseHandler({
+		getDeckRowRange: () => deckRowRange,
+		getComposedHits: () => composedHits,
+		isDeckFocused: () => deckFocused,
+		markPressLandedInDeck: () => {
+			pressLandedInDeck = true;
+		},
+		focusDeck,
+		blurDeck,
+		selectBoard,
+		setExpanded,
+		dispatchAction: (action) => actionHandler?.(action),
+	});
+	const mouseView = new MouseRegion(view, handleMouse);
 	refresh();
 	// Workspace facts own the Git branch probe; only an explicit caller-supplied resolver populates the fallback slot.
 	if (deps.resolveCurrentBranch !== undefined) {
@@ -677,7 +1234,8 @@ export function buildFooterDashboard(deps: FooterDashboardDeps): FooterDashboard
 		});
 	}
 	return {
-		view,
+		view: mouseView,
+		focusOwner,
 		activity: {
 			render(width) {
 				// Both sides of the composer use the same frame, whichever the layout measures first.
@@ -690,12 +1248,32 @@ export function buildFooterDashboard(deps: FooterDashboardDeps): FooterDashboard
 		mode() {
 			return isExpanded() ? "open" : "closed";
 		},
+		activeBoard() {
+			return activeBoard;
+		},
+		openBoard,
 		isExpanded,
 		setExpanded,
 		toggleExpanded() {
-			const next = !isExpanded();
-			setExpanded(next);
+			if (isExpanded()) {
+				setExpanded(false);
+			} else if (!focusDeck()) {
+				setExpanded(true);
+			}
 			return isExpanded() ? "open" : "closed";
+		},
+		setActionHandler(handler) {
+			actionHandler = handler;
+		},
+		setFocusChangedHandler(handler) {
+			focusChangedHandler = handler;
+		},
+		setPantermShellAvailable(probe) {
+			pantermShellProbe = probe;
+			refresh();
+		},
+		renderedHeight() {
+			return lastComposedHeight;
 		},
 		decisionHistory: {
 			available: () => (deps.getHistorySessionId?.() ?? null) !== null,
@@ -707,6 +1285,7 @@ export function buildFooterDashboard(deps: FooterDashboardDeps): FooterDashboard
 		},
 		dispose() {
 			disposed = true;
+			deckFocused = false;
 			deps.fleetBand?.dispose?.();
 		},
 	};

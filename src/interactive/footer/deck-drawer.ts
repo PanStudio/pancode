@@ -61,6 +61,7 @@ import { formatNotificationPanel } from "./notifications.js";
 import { contextOccupancyFrom, footerRateSpeed, isMainBusy } from "./status-line.js";
 
 const PACKAGE_VERSION = readPancodeVersion();
+const DECK_H2_ROWS = 30;
 const TAG_COL_WIDTH = 10;
 const TAG_COL_NARROW = 8;
 const NARROW_TAGS: Readonly<Record<string, string>> = {
@@ -637,8 +638,10 @@ export function renderDeckDrawer(
 	}
 
 	// 2. FLEET / WORKERS BAND (bounded by policy.dockRuns)
+	const isH2 = terminalRows < DECK_H2_ROWS;
 	if (activeWorkers.length > 0 && policy.dockRuns > 0) {
-		const shown = activeWorkers.slice(0, Math.min(3, policy.dockRuns));
+		const workerLimit = isH2 ? Math.min(1, policy.dockRuns) : Math.min(3, policy.dockRuns);
+		const shown = activeWorkers.slice(0, workerLimit);
 		for (const [i, worker] of shown.entries()) {
 			const role = padAnsi(
 				theme.style(
@@ -749,11 +752,14 @@ export function renderDeckDrawer(
 	rows.push(taggedRow(theme, "BUDGET", "metricValue", budgetRow.body, budgetRow.right, innerW));
 
 	// 7. STANDING / BOARD / LAST TURN / SESSION / TRACE ROWS — strictly bounded by TierPolicy (one labeled period per row)
-	const workerExpansion = activeWorkers.length > 0 && policy.dockRuns > 0 ? Math.min(2, activeWorkers.length) : 0;
+	const workerExpansion =
+		!isH2 && activeWorkers.length > 0 && policy.dockRuns > 0 ? Math.min(2, activeWorkers.length) : 0;
 	const baseMaxRows = Math.max(2, policy.dashboardRows + workerExpansion);
 	const shellSlot = activeShells.length > 0 ? 1 : 0;
-	const maxRows =
+	const rawMaxRows =
 		shellSlot > 0 ? Math.max(baseMaxRows, rows.length + shellSlot + (policy.provenance ? 1 : 0)) : baseMaxRows;
+	const h2Cap = Math.min(policy.dashboardRows, 3);
+	const maxRows = isH2 ? Math.min(rawMaxRows, h2Cap) : rawMaxRows;
 	const preTraceLimit = policy.provenance ? Math.max(2, maxRows - 1) : maxRows;
 
 	// 6b. LOOP, SHELL and YOLO rows follow BUDGET, so the row under the header never moves with them.

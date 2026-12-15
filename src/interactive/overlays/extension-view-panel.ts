@@ -116,6 +116,7 @@ class ExtensionViewPanel implements Component {
 export function openExtensionViewPanel(tui: TUI, owner: string, deps: Omit<PanelDeps, "refresh">): OverlayHandle {
 	return showPancodeOverlayFrame(tui, new ExtensionViewPanel({ ...deps, refresh: () => tui.requestRender() }), {
 		markerId: "extension-panel",
+		size: "half",
 		title: () => `${extensionOwnerLabel(owner)} ${GLYPH.sep} ${deps.panel()?.title ?? "expired"}`,
 		footerHint: buildHint([
 			{ key: `${GLYPH.upDown}/Tab`, verb: "select" },

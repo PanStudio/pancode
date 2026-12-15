@@ -774,6 +774,7 @@ export function openMemoryOverlay(
 	);
 	const handle = showPancodeOverlayFrame(tui, view, {
 		markerId: "memory",
+		size: "half",
 		title: () => `Memory ${GLYPH.sep} inspection`,
 		footerHint: (innerWidth) => view.getHint(innerWidth),
 	});

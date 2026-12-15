@@ -39,6 +39,7 @@ export function openThinkingLevelOverlay(tui: TUI, deps: OpenThinkingLevelOverla
 	});
 	return showPancodeOverlayFrame(tui, new FocusBox(list), {
 		markerId: "thinking-level",
+		size: "small",
 		title: "Thinking level",
 		footerHint: buildResponsiveHint([{ key: "Enter", verb: "use" }]),
 	});

@@ -384,7 +384,7 @@ export function openFleetRunApprovalOverlay(tui: TUI, options: OpenFleetRunAppro
 	const closeHint = buildResponsiveHint([], esc);
 	const handle = showPancodeOverlayFrame(tui, focus, {
 		markerId: "fleet-run-approval",
-		adaptiveHeight: true,
+		size: "half",
 		island: true,
 		title: FLEET_RUN_APPROVAL_OVERLAY_TITLE,
 		// A plan that can dispatch is a decision, so the rails carry the approval

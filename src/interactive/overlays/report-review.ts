@@ -694,6 +694,7 @@ export function openReportReviewOverlay(
 	const focus = new FocusBox(body, { onInput: (data) => review.handleInput(data) });
 	const handle = showPancodeOverlayFrame(tui, focus, {
 		markerId: "report-review",
+		size: "small",
 		title: () => review.title(),
 		footerHint: (innerWidth) => fitHintEntries(review.hints(), innerWidth - 3),
 	});

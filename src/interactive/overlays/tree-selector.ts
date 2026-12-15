@@ -775,6 +775,7 @@ export function openTreeOverlay(tui: TUI, deps: OpenTreeOverlayDeps): OverlayHan
 	const view = new TreeOverlayView(deps, initial);
 	return showPancodeOverlayFrame(tui, view, {
 		markerId: "tree",
+		size: "half",
 		title: "Session tree",
 		footerHint: (innerWidth: number) => view.getHint(innerWidth),
 	});
