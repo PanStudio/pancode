@@ -206,7 +206,8 @@ export async function runConnectionsCommand(args: ReadonlyArray<string>): Promis
 		const rows = filtered.map((status) => {
 			const candidate = candidateFor(status);
 			const detectedReasoning = candidate ? providers.getDetectedReasoning(status.connection.id, candidate) : null;
-			return serializeStatus(status, { detectedReasoning, candidateModelId: candidate });
+			const authDiagnostic = expiredAuthDiagnostic(providers, status);
+			return serializeStatus(status, { detectedReasoning, candidateModelId: candidate, authDiagnostic });
 		});
 		process.stdout.write(`${JSON.stringify({ connections: rows }, null, 2)}\n`);
 	} else if (filtered.length === 0) {
@@ -422,7 +423,9 @@ const TABLE_COLUMNS: ReadonlyArray<ConnectionTableColumn> = [
 const TABLE_GAP = 1;
 
 /**
- * The order the columns give room back in, each down to the floor beside it.
+ * The order the columns give room back in, each down to the floor beside it
+ * (`tableWidths` raises `auth` to 7 when any row is `"expired"` so the word is
+ * not cut).
  *
  * `id` and `caps` are absent on purpose. A cut id is not an id: it cannot be
  * passed back to `pancode connections use`, so shortening it turns the column into
@@ -455,7 +458,10 @@ function tableWidths(rows: ReadonlyArray<ConnectionTableRow>, width: number): Co
 		natural[key] = rows.reduce((widest, row) => Math.max(widest, row[key].length), key.length);
 	}
 	const widths = { ...natural };
-	for (const [key, floor] of TABLE_SHRINK_ORDER) widths[key] = Math.min(widths[key], floor);
+	for (const [key, base] of TABLE_SHRINK_ORDER) {
+		const floor = key === "auth" && rows.some((row) => row.auth === "expired") ? Math.max(base, 7) : base;
+		widths[key] = Math.min(widths[key], floor);
+	}
 	// A terminal too narrow for even the minimum keeps it and takes the row cut
 	// that formatConnectionTable applies; there is nothing left to give back.
 	let surplus = width - tableWidth(widths);
@@ -625,18 +631,27 @@ function connectionTableRow(
 	status: ConnectionStatus,
 	dataFact: DataClassFact,
 ): ConnectionTableRow {
+	const authDiagnostic = expiredAuthDiagnostic(providers, status);
 	return {
 		id: status.connection.id,
 		runtime: status.runtime ? status.runtime.id : status.connection.runtime,
-		auth: formatAuth(providers, status),
+		auth: formatAuth(providers, status, authDiagnostic),
 		url: formatUrl(status),
 		model: status.connection.defaultModel ?? "-",
 		// The cell sits beside the default model it describes; other models get their own classes in the notes (#50).
 		data: dataClassWord(dataFact),
-		health: status.health.status,
+		health: shownHealth(status, authDiagnostic).status,
 		caps: capabilityBadges(status.capabilities),
-		notes: formatNotes(status),
+		notes: formatNotes(status, authDiagnostic),
 	};
+}
+
+/** Seeded health predates the expired sign-in, so show unknown instead of healthy. */
+function shownHealth(status: ConnectionStatus, authDiagnostic: string | null = null): ConnectionStatus["health"] {
+	if (authDiagnostic && status.health.status === "healthy") {
+		return { ...status.health, status: "unknown" };
+	}
+	return status.health;
 }
 
 function healthColor(status: string): (text: string) => string {
@@ -657,11 +672,31 @@ function formatUrl(status: ConnectionStatus): string {
 	return "(built-in)";
 }
 
-function formatAuth(providers: ProvidersContract, status: ConnectionStatus): string {
+/**
+ * Read-only expiry check matching `pancode doctor`: a stored OAuth credential
+ * whose expiry has passed needs operator sign-in. Never refreshes or writes.
+ */
+function expiredAuthDiagnostic(providers: ProvidersContract, status: ConnectionStatus): string | null {
+	if (!status.runtime) return null;
+	const auth = providers.auth.statusForConnection(status.connection, status.runtime);
+	if (auth.source !== "stored-oauth") return null;
+	const stored = providers.auth.getStored(auth.providerId);
+	if (stored?.type === "oauth" && stored.expires <= Date.now()) {
+		return `stored sign-in expired; operator sign-in required: run \`pancode auth login ${status.connection.id}\``;
+	}
+	return null;
+}
+
+function formatAuth(
+	providers: ProvidersContract,
+	status: ConnectionStatus,
+	authDiagnostic: string | null = expiredAuthDiagnostic(providers, status),
+): string {
 	if (!status.runtime) return "-";
 	if (status.runtime.externalAgentLoop !== undefined && status.runtime.auth !== "claude-cli") return "operator session";
 	if (status.runtime.auth !== "api-key" && status.runtime.auth !== "oauth")
 		return status.runtime.externalLogin ?? status.runtime.auth;
+	if (authDiagnostic !== null) return "expired";
 	const auth = providers.auth.statusForConnection(status.connection, status.runtime);
 	if (!auth.available) return "disconnected";
 	if (auth.source === "environment") return auth.detail ? `env:${auth.detail}` : "environment";
@@ -755,11 +790,12 @@ function routerModelDataSummary(status: ConnectionStatus): string | null {
 	return `model data: ${entries.join(", ")}`;
 }
 
-function formatNotes(status: ConnectionStatus): string {
+function formatNotes(status: ConnectionStatus, authDiagnostic: string | null = null): string {
 	const parts: string[] = [];
+	// An expired sign-in leads, then the health diagnosis, because the next step
+	// the operator must take comes before gateway, context, and residency facts.
+	if (authDiagnostic) parts.push(`${authDiagnostic}.`);
 	const diagnostic = healthDiagnostic(status);
-	// The health diagnosis leads because gateway, context, and residency facts
-	// are supplementary once the connection says it cannot serve its default model.
 	if (diagnostic) parts.push(diagnostic);
 	const endpoint = endpointCapacityForStatus(status);
 	if (endpoint) parts.push(`slots ${endpoint.limit}`);
@@ -861,21 +897,26 @@ interface SerializedStatus {
 	detectedReasoning: boolean | null;
 	reasoningCandidateModelId: string | null;
 	endpointCapacity?: ReturnType<typeof endpointCapacityForStatus>;
+	authExpired?: true;
+	authDiagnostic?: string;
+}
+
+interface SerializeStatusExtras {
+	detectedReasoning: boolean | null;
+	candidateModelId: string | null;
+	authDiagnostic?: string | null;
 }
 
 function serializeStatus(
 	status: ConnectionStatus,
-	extras: { detectedReasoning: boolean | null; candidateModelId: string | null } = {
-		detectedReasoning: null,
-		candidateModelId: null,
-	},
+	extras: SerializeStatusExtras = { detectedReasoning: null, candidateModelId: null },
 ): SerializedStatus {
 	const out: SerializedStatus = {
 		connection: status.connection,
 		runtime: status.runtime,
 		available: status.available,
 		reason: status.reason,
-		health: status.health,
+		health: shownHealth(status, extras.authDiagnostic),
 		capabilities: status.capabilities,
 		discoveredModels: status.discoveredModels,
 		tier: statusTier(status),
@@ -909,6 +950,10 @@ function serializeStatus(
 	}
 	if (status.toolProbe !== undefined) {
 		out.toolProbe = status.toolProbe;
+	}
+	if (extras.authDiagnostic) {
+		out.authExpired = true;
+		out.authDiagnostic = extras.authDiagnostic;
 	}
 	return out;
 }
