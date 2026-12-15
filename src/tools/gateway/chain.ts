@@ -9,7 +9,11 @@ import { skillActivationFromToolDetails } from "../../core/skill-activation.js";
 import { ToolNames } from "../../core/tool-names.js";
 import { CHAIN_OUTPUT_TRUNCATED_MARKER } from "../../core/tool-surface.js";
 import { isRecord } from "../../core/type-guards.js";
-import { registerChainObservationSteps, settleObservationCharge } from "../observation.js";
+import {
+	registerChainObservationSteps,
+	settleObservationCharge,
+	shrinkPendingObservationHold,
+} from "../observation.js";
 import type { ToolInvokeOptions } from "../registry/contract.js";
 import { boundedToolResultExcerpt, toolResultContextText } from "../result-disposition.js";
 import type { ToolResult, ToolSpec } from "../tool-spec.js";
@@ -50,6 +54,31 @@ function chainStepAllowances(sizes: ReadonlyArray<number>, budget: number): numb
 		remaining -= allowance;
 	});
 	return allowances;
+}
+
+/**
+ * Compute each settled non-exempt step's max-min fair text share of `CHAIN_RESULT_BYTES`.
+ * Reused before scheduling each next wave to shrink deferred mixed-media holds and at final projection (#66).
+ */
+function budgetedStepAllowances(
+	steps: ReadonlyArray<Step>,
+	results: ReadonlyMap<string, ToolResult>,
+	activationDetails: Record<string, unknown> | undefined,
+): Map<string, number> {
+	const budgeted = steps.flatMap((step) => {
+		const result = results.get(step.id);
+		if (result === undefined) return [];
+		if (step.capability === ToolNames.Context && activationDetails === result.details) return [];
+		return [step.id];
+	});
+	const allowances = chainStepAllowances(
+		budgeted.map((id) => {
+			const result = results.get(id);
+			return result === undefined ? 0 : byteLength(toolResultContextText(result));
+		}),
+		CHAIN_RESULT_BYTES,
+	);
+	return new Map(budgeted.map((id, index) => [id, allowances[index] ?? 0]));
 }
 
 /** One settled step as the model reads it: raw output under its header, never JSON-escaped. */
@@ -338,23 +367,23 @@ export async function runGatewayChain(
 			);
 			const first = ready[0];
 			if (!first) break;
+			if (results.size > 0) {
+				// Before scheduling the next wave, shrink each deferred mixed-media text hold to its current
+				// share of CHAIN_RESULT_BYTES (keeping pending image bytes) so oversized text cannot starve
+				// later steps before final outer settlement (#66).
+				const currentAllowances = budgetedStepAllowances(steps, results, activationDetails);
+				for (const [id, allowance] of currentAllowances) {
+					const settled = results.get(id);
+					if (settled !== undefined) shrinkPendingObservationHold(settled, allowance);
+				}
+			}
 			if (parallel(first)) await Promise.all(ready.filter(parallel).slice(0, 4).map(execute));
 			else await execute(first);
 		}
 		// The context tool already budgets activation instructions. Preserve that
 		// projection so it can be read before another operation; the other settled
 		// steps share the aggregate budget, measured before anything is cut.
-		const exempt = (step: Step, result: ToolResult): boolean =>
-			step.capability === ToolNames.Context && activationDetails === result.details;
-		const budgeted = steps.flatMap((step) => {
-			const result = results.get(step.id);
-			return result === undefined || exempt(step, result) ? [] : [step.id];
-		});
-		const allowances = chainStepAllowances(
-			budgeted.map((id) => byteLength(toolResultContextText(results.get(id) as ToolResult))),
-			CHAIN_RESULT_BYTES,
-		);
-		const allowanceOf = new Map(budgeted.map((id, index) => [id, allowances[index] ?? 0]));
+		const allowanceOf = budgetedStepAllowances(steps, results, activationDetails);
 		const markerBytes = byteLength(CHAIN_OUTPUT_TRUNCATED_MARKER);
 		const projectedOutput = (step: Step, result: ToolResult): string => {
 			const output = toolResultContextText(result);

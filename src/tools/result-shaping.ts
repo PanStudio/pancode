@@ -79,6 +79,17 @@ export function isSourceTruncatedResult(result: ToolResult): boolean {
 }
 
 /**
+ * Chain results (`details.chainResults` identity) whose model-facing text had
+ * `INSTRUCTION_SHAPED_NOTE` stripped from the body and relocated to the head (#66).
+ */
+const relocatedWarningChains = new WeakSet<object>();
+
+/** True when warning preservation relocated `INSTRUCTION_SHAPED_NOTE` out of a chain body (#66). */
+export function chainWarningRelocated(chainResults: object): boolean {
+	return relocatedWarningChains.has(chainResults);
+}
+
+/**
  * Resolve the invocation's effective `context.toolResultMaxBytes` allowance (#66).
  * Missing or invalid values fall back to `DEFAULT_SETTINGS.context.toolResultMaxBytes` (65536).
  * Positive finite values floor to an integer without clamping up to 4096 so internal
@@ -1738,32 +1749,32 @@ function shapeTextToolResult(
 	const previous = existingDisposition(shaped.details);
 	const expectedPrefix =
 		resolved.strictFit && resolved.approvalNote !== undefined ? `${resolved.approvalNote}\n${warning}` : warning;
-	const preserve = (text: string, cap: number, tail: boolean): string => {
-		if (cap <= 0) return "";
-		if (text.startsWith(expectedPrefix) && byteLength(text) <= cap) return text;
+	const preserve = (text: string, cap: number, tail: boolean): { text: string; relocated: boolean } => {
+		if (cap <= 0) return { text: "", relocated: false };
+		if (text.startsWith(expectedPrefix) && byteLength(text) <= cap) return { text, relocated: false };
 		const approvalPrefix = resolved.strictFit && resolved.approvalNote !== undefined ? `${resolved.approvalNote}\n` : "";
 		const prefix = `${approvalPrefix}${warning}\n\n`;
 		const withoutApproval =
 			approvalPrefix.length > 0 && text.startsWith(approvalPrefix) ? text.slice(approvalPrefix.length) : text;
 		const remainder = withoutApproval.split(warning).join("").trimStart();
 		const allowance = Math.max(0, cap - byteLength(prefix));
-		if (allowance === 0) return truncateUtf8(`${approvalPrefix}${warning}`, cap, "");
+		if (allowance === 0) return { text: truncateUtf8(`${approvalPrefix}${warning}`, cap, ""), relocated: true };
 		const body = tail
 			? truncateTail(remainder, { maxBytes: allowance, maxLines: Number.MAX_SAFE_INTEGER }).content
 			: truncateUtf8(remainder, allowance, "");
-		return prefix + body;
+		return { text: prefix + body, relocated: true };
 	};
 	const displayCap = Math.min(
 		hardMaxBytes,
 		disposition?.presentation.maxBytes ?? previous?.presentation.maxBytes ?? hardMaxBytes,
 	);
 	const modelCap = Math.min(hardMaxBytes, disposition?.context.maxBytes ?? previous?.context.maxBytes ?? hardMaxBytes);
-	const output = preserve(
+	const preservedOutput = preserve(
 		resultText(shaped),
 		displayCap,
 		(disposition?.presentation.overflow ?? previous?.presentation.overflow) === "tail",
 	);
-	const modelContext =
+	const preservedModel =
 		shaped.modelContext === undefined
 			? undefined
 			: preserve(
@@ -1771,6 +1782,14 @@ function shapeTextToolResult(
 					modelCap,
 					disposition?.context.mode === "bounded" && disposition.context.excerpt === "tail",
 				);
+	const output = preservedOutput.text;
+	const modelContext = preservedModel?.text;
+	// Record trusted warning relocation on the chain identity so observation settlement excludes only stripped
+	// warning spans instead of stopping its prefix scan at the first relocated warning (#66).
+	const modelRelocated = preservedModel !== undefined ? preservedModel.relocated : preservedOutput.relocated;
+	if (modelRelocated && Array.isArray(shaped.details?.chainResults)) {
+		relocatedWarningChains.add(shaped.details.chainResults);
+	}
 	if (output === resultText(shaped) && modelContext === shaped.modelContext) return shaped;
 	const details = { ...shaped.details };
 	if (previous !== null)

@@ -7,11 +7,12 @@ import {
 	templateBudgetLimit,
 } from "../core/guardrails.js";
 import { OBSERVATION_WIDTH_SCALE_CEILING } from "../core/turn-budget-width.js";
+import { INSTRUCTION_SHAPED_NOTE } from "../core/untrusted-content.js";
 import { createSafetyPolicyEngine } from "../domains/safety/policy-engine.js";
 import type { ImageContent } from "../engine/types.js";
 import type { ObservationPoolEvent, ToolInvokeOptions } from "./registry/contract.js";
 import { toolResultContextText } from "./result-disposition.js";
-import { offloadPointer, writeToolOffload } from "./result-shaping.js";
+import { chainWarningRelocated, offloadPointer, writeToolOffload } from "./result-shaping.js";
 import type { ToolResult } from "./tool-spec.js";
 import { formatSize } from "./truncate.js";
 import { byteLength } from "./truncate-utf8.js";
@@ -677,8 +678,10 @@ export function registerChainObservationSteps(
  * Shrink a deferred mixed-media observation's committed pool hold to its shaped payload size while
  * keeping final settlement deferred until outer gateway reconciliation (#66). Prevents small mixed
  * chain steps from holding their full reservation cap and starving later steps in the same chain.
+ * When `maxTextBytes` is given (a gateway chain's current per-step share of `CHAIN_RESULT_BYTES`),
+ * cap the held text bytes to what the chain can still deliver while preserving pending image bytes (#66).
  */
-export function shrinkPendingObservationHold(result: ToolResult): void {
+export function shrinkPendingObservationHold(result: ToolResult, maxTextBytes?: number): void {
 	const rawObservation = result.details?.observation;
 	if (rawObservation === null || typeof rawObservation !== "object") return;
 	const pending = pendingCharges.get(rawObservation);
@@ -689,10 +692,10 @@ export function shrinkPendingObservationHold(result: ToolResult): void {
 	if (state === undefined) return;
 	const mixed = mixedMediaCeilings.get(rawObservation);
 	const images = result.kind === "ok" ? (result.images ?? []) : [];
+	const textBytes = byteLength(toolResultContextText(result));
+	const boundedTextBytes = maxTextBytes === undefined ? textBytes : Math.min(textBytes, Math.max(0, maxTextBytes));
 	const shapedBytes =
-		mixed?.withheld === true
-			? 0
-			: byteLength(toolResultContextText(result)) + images.reduce((bytes, image) => bytes + byteLength(image.data), 0);
+		mixed?.withheld === true ? 0 : boundedTextBytes + images.reduce((bytes, image) => bytes + byteLength(image.data), 0);
 	const targetHold = Math.min(reservation.callCapBytes, shapedBytes);
 	const delta = reservation.callCapBytes - targetHold;
 	if (delta <= 0) return;
@@ -746,6 +749,70 @@ function renderedChainRetainedBytes(finalText: string, renderedOutput: string, o
 		if (code >= 0xd800 && code <= 0xdbff) lcp -= 1;
 	}
 	return byteLength(renderedOutput.slice(0, lcp));
+}
+
+interface ByteRange {
+	readonly startByte: number;
+	readonly endByte: number;
+}
+
+/**
+ * Compute the UTF-8 byte ranges of `renderedOutput` that survived inside `finalText`,
+ * accounting for `INSTRUCTION_SHAPED_NOTE` relocation out of the chain body and outer truncation (#66).
+ */
+function renderedChainRetainedRanges(
+	finalText: string,
+	renderedOutput: string,
+	outerTruncated: boolean,
+	warningRelocated: boolean,
+): { ranges: ReadonlyArray<ByteRange>; cutoffByte: number } {
+	if (renderedOutput.length === 0 || finalText.length === 0) {
+		return { ranges: [], cutoffByte: 0 };
+	}
+	if (!warningRelocated) {
+		const retainedBytes = renderedChainRetainedBytes(finalText, renderedOutput, outerTruncated);
+		return {
+			ranges: retainedBytes > 0 ? [{ startByte: 0, endByte: retainedBytes }] : [],
+			cutoffByte: retainedBytes,
+		};
+	}
+	const warning = INSTRUCTION_SHAPED_NOTE;
+	const warningBytes = byteLength(warning);
+	const pieces = renderedOutput.split(warning);
+	const relocatedBody = pieces.join("");
+	const retainedRelocatedBytes = renderedChainRetainedBytes(finalText, relocatedBody, outerTruncated);
+	const fullRelocatedBytes = byteLength(relocatedBody);
+	const ranges: ByteRange[] = [];
+	let origOffset = 0;
+	let relocOffset = 0;
+	let cutoffByte = 0;
+	for (let index = 0; index < pieces.length; index += 1) {
+		const piece = pieces[index] ?? "";
+		const pieceBytes = byteLength(piece);
+		if (pieceBytes > 0 && retainedRelocatedBytes > relocOffset) {
+			const kept = Math.min(pieceBytes, retainedRelocatedBytes - relocOffset);
+			const endByte = origOffset + kept;
+			ranges.push({ startByte: origOffset, endByte });
+			cutoffByte = endByte;
+		}
+		origOffset += pieceBytes;
+		relocOffset += pieceBytes;
+		if (index < pieces.length - 1) origOffset += warningBytes;
+	}
+	if (retainedRelocatedBytes >= fullRelocatedBytes && fullRelocatedBytes > 0) {
+		cutoffByte = byteLength(renderedOutput);
+	}
+	return { ranges, cutoffByte };
+}
+
+function intersectByteSpan(startByte: number, endByte: number, ranges: ReadonlyArray<ByteRange>): number {
+	let bytes = 0;
+	for (const range of ranges) {
+		if (range.endByte <= startByte) continue;
+		if (range.startByte >= endByte) break;
+		bytes += Math.min(endByte, range.endByte) - Math.max(startByte, range.startByte);
+	}
+	return bytes;
 }
 
 function settleSingleObservationCharge(
@@ -853,15 +920,17 @@ export function settleObservationCharge(result: ToolResult, deliveredBytes?: num
 					? (result.details.resultSize as Record<string, unknown>)
 					: null;
 			const outerTextTruncated = resultSize?.truncated === true;
-			const retainedEndByte = renderedChainRetainedBytes(
+			const { ranges, cutoffByte } = renderedChainRetainedRanges(
 				toolResultContextText(result),
 				record.renderedOutput,
 				outerTextTruncated,
+				chainWarningRelocated(chainResults),
 			);
 			for (const step of record.steps) {
-				// Intersect each row's trusted byte span with the retained body range, excluding wrapper framing (#66).
-				const stepTextBytes = Math.max(0, Math.min(step.endByte, retainedEndByte) - step.startByte);
-				const stepTruncated = step.truncated || retainedEndByte < step.endByte;
+				// Intersect each row's trusted byte span with the retained body ranges, excluding wrapper framing
+				// and relocated warning spans (#66).
+				const stepTextBytes = intersectByteSpan(step.startByte, step.endByte, ranges);
+				const stepTruncated = step.truncated || cutoffByte < step.endByte;
 				let retainedImageBytes = 0;
 				let retainedImageCount = 0;
 				for (const image of step.images) {
