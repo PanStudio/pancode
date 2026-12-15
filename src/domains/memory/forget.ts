@@ -41,6 +41,8 @@ import { collapseWhitespace } from "./util.js";
 import { assertValidMemoryRecord } from "./validate.js";
 
 export const MEMORY_DECISIONS_VERSION = 1;
+// Fixed memory retention and hygiene bounds (#66): 30-day note and before-snapshot expiry, 180-day guardian lesson
+// expiry, and at most 2,000 tombstone deletion markers; independent of prompt token limits.
 export const MEMORY_NOTE_EXPIRE_DAYS = 30;
 export const MEMORY_GUARDIAN_LESSON_EXPIRE_DAYS = 180;
 export const MEMORY_BEFORE_RETENTION_DAYS = 30;

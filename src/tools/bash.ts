@@ -39,37 +39,39 @@ import {
 	type ToolResultContextDisposition,
 	type ToolResultDisposition,
 } from "./result-disposition.js";
-import { shapeToolResult, writeToolOffloadWithError } from "./result-shaping.js";
+import { invocationToolResultMaxBytes, shapeToolResult, writeToolOffloadWithError } from "./result-shaping.js";
 import { shellExitSpeaksForCommand } from "./shell-exit-scope.js";
 import type { ToolResult, ToolResultDetails } from "./tool-spec.js";
-import { DEFAULT_MAX_BYTES, DEFAULT_MAX_LINES, truncateTailAtToken } from "./truncate.js";
+import { DEFAULT_MAX_LINES, truncateTailAtToken } from "./truncate.js";
 import { byteLength, truncateUtf8 } from "./truncate-utf8.js";
 
 // Operator presentation cap, tail-biased because diagnostics usually land last. Display only: what reaches the
 // model is bounded by `context.toolResultMaxBytes` (#66).
 export const BASH_DISPLAY_MAX_BYTES = 16 * 1024;
-// A context disposition defers to the registry's hard cap, the smaller of the tool policy and the session's
-// `context.toolResultMaxBytes`, so no bash-only constant caps the setting from below (#66). A bounded result keeps
-// head and tail: a tail alone kept the least useful end of a search.
-const BASH_CONTEXT_MAX_BYTES = DEFAULT_MAX_BYTES;
 type BashOutputPolicy = "full" | "bounded" | "summary" | "metadata-only";
 
 const BASH_OUTPUT_POLICIES = new Set<BashOutputPolicy>(["full", "bounded", "summary", "metadata-only"]);
 
-function bashContextDisposition(policy: BashOutputPolicy): ToolResultContextDisposition & { maxBytes: number } {
+// A context disposition declares the 16 MiB capture guard as its source ceiling and defers to the registry's
+// invocation budget (`context.toolResultMaxBytes`, default 65536), so higher presets are not silently cut at
+// 64 KiB (#66). A bounded result keeps head and tail: a tail alone kept the least useful end of a search.
+function bashContextDisposition(
+	policy: BashOutputPolicy,
+	maxBytes: number = BASH_HARD_CAP_BYTES,
+): ToolResultContextDisposition & { maxBytes: number } {
 	if (policy === "full") {
-		return { mode: "full", maxBytes: BASH_CONTEXT_MAX_BYTES, downgradeExcerpt: "tail" };
+		return { mode: "full", maxBytes, downgradeExcerpt: "tail" };
 	}
 	if (policy === "summary") {
 		return {
 			mode: "summary",
-			maxBytes: BASH_CONTEXT_MAX_BYTES,
+			maxBytes,
 			strategy: "diagnostic",
 			redact: true,
 		};
 	}
-	if (policy === "metadata-only") return { mode: "metadata-only", maxBytes: BASH_CONTEXT_MAX_BYTES };
-	return { mode: "bounded", maxBytes: BASH_CONTEXT_MAX_BYTES, excerpt: "head-tail" };
+	if (policy === "metadata-only") return { mode: "metadata-only", maxBytes };
+	return { mode: "bounded", maxBytes, excerpt: "head-tail" };
 }
 
 /** Canonical default attached by the builtin catalog and reused by direct registries. */
@@ -103,10 +105,16 @@ function resolveBashResultDisposition(
 	return { presentation: base.presentation, context: bashContextDisposition(policy) };
 }
 
-function normalizedBashDisposition(policy: BashOutputPolicy): NormalizedToolResultDisposition {
+function normalizedBashDisposition(
+	policy: BashOutputPolicy,
+	maxBytes: number = BASH_HARD_CAP_BYTES,
+): NormalizedToolResultDisposition {
 	return {
-		presentation: { ...BASH_DEFAULT_RESULT_DISPOSITION.presentation, maxBytes: BASH_DISPLAY_MAX_BYTES },
-		context: bashContextDisposition(policy),
+		presentation: {
+			...BASH_DEFAULT_RESULT_DISPOSITION.presentation,
+			maxBytes: Math.min(BASH_DISPLAY_MAX_BYTES, maxBytes),
+		},
+		context: bashContextDisposition(policy, maxBytes),
 	};
 }
 
@@ -264,7 +272,11 @@ function observedLinesDetail(
 	cwd: string,
 	toolResultMaxBytes: number | undefined,
 ): { observedLines?: Record<string, number[]> } {
-	const contextMaxBytes = Math.min(BASH_CONTEXT_MAX_BYTES, toolResultMaxBytes ?? BASH_CONTEXT_MAX_BYTES);
+	// Follow the effective invocation budget up to the 16 MiB capture ceiling, keeping the 1024-byte header reserve (#66).
+	const contextMaxBytes = Math.min(
+		BASH_HARD_CAP_BYTES,
+		invocationToolResultMaxBytes(toolResultMaxBytes === undefined ? undefined : { toolResultMaxBytes }),
+	);
 	if ((policy !== "bounded" && policy !== "full") || byteLength(rawOutput) > contextMaxBytes - 1024) return {};
 	const observedLines = bashObservedLines(command, rawOutput, cwd);
 	return observedLines === undefined ? {} : { observedLines };
@@ -278,7 +290,7 @@ export function bashOutputCapResult(
 ): ToolResult {
 	const raw = combineSafeOutput(result);
 	const bytes = byteLength(raw);
-	const cap = Math.min(BASH_DISPLAY_MAX_BYTES, context?.toolResultMaxBytes ?? BASH_DISPLAY_MAX_BYTES);
+	const cap = Math.min(BASH_DISPLAY_MAX_BYTES, invocationToolResultMaxBytes(context));
 	const bodyBudget = Math.max(0, cap - 2048);
 	const showBody = policy === "full" || policy === "bounded";
 	const inline = showBody && bytes <= bodyBudget;
@@ -312,7 +324,7 @@ export function bashOutputCapResult(
 	}
 	const status = `bash: command output exceeded the ${BASH_HARD_CAP_BYTES}-byte (16 MiB) hard cap and was stopped. Observed stdout: ${result.observedStdoutBytes ?? "unavailable"} bytes, stderr: ${result.observedStderrBytes ?? "unavailable"} bytes; retained stream stdout: ${result.retainedStdoutBytes ?? "unavailable"} bytes, stderr: ${result.retainedStderrBytes ?? "unavailable"} bytes. ${retention} Use run_script to stream unbounded output to .pancode/runs/<runId>/ instead.`;
 	const message = preview.length > 0 ? `${neutralizeFraming(preview)}\n\n${status}` : status;
-	const disposition = normalizedBashDisposition(policy);
+	const disposition = normalizedBashDisposition(policy, cap);
 	return {
 		kind: "error",
 		message,
@@ -623,7 +635,9 @@ async function startBash(
 				message: output.length > 0 ? `${output}\n\n${status}` : status,
 				details: {
 					...bashResultDetails(result, rawOutput, "timeout", elapsedMs),
-					...(stopLimit.by === "idle" ? { timedOutBy: "idle", idleMs: stopLimit.ms } : {}),
+					// Expose the winning timeout cause on every timeout outcome so shortened and metadata-only results keep it (#66).
+					timedOutBy: stopLimit.by,
+					...(stopLimit.by === "idle" ? { idleMs: stopLimit.ms } : {}),
 					...(lastActiveTest === null ? {} : { lastActiveTest }),
 					...(result.shellExitedBeforeTimeout === undefined
 						? {}
@@ -679,7 +693,7 @@ async function startBash(
 export const bashTool: BuiltinToolSurface = {
 	name: ToolNames.Bash,
 	description:
-		"Run bash in a fresh child at the workspace root (or cwd); shell state does not persist. Not for what verify, grep, find, git, run_script or data cover. Output has a 16 MiB hard cap that stops the child; run_script streams unbounded output. Default timeout 300s; use panes for long-lived processes or an explicit timeout_ms. background=true for a command that runs minutes; it returns at once and PanCode hands back the result. Networking follows the host and OS isolation; disabling web_fetch does not isolate bash networking. At autonomy default it runs unasked in an OS sandbox when available (workspace and scratch roots writable, secrets hidden); otherwise read-only inspection runs and other commands are reviewed.",
+		"Run bash in a fresh child at the workspace root (or cwd); shell state does not persist. Not for what verify, grep, find, git, run_script or data cover. Output has a 16 MiB hard cap that stops the child; run_script streams unbounded output. Default timeout 300s. Before a long install or build, set timeout_ms explicitly (1800000 for 30 min) and confirm the remaining run allows that plus time to collect and report. Headless --timeout or the worker wall clock can stop it sooner. If unsure, defer to the operator. background=true returns at once, not extra time. Use panes for long-lived processes. Networking follows the host and OS isolation; disabling web_fetch does not isolate bash networking. At autonomy default it runs unasked in an OS sandbox when available (workspace and scratch roots writable, secrets hidden); otherwise read-only inspection runs and other commands are reviewed.",
 	parameters: Type.Object({
 		command: Type.String({ description: "Bash command to execute." }),
 		cwd: Type.Optional(
@@ -694,11 +708,16 @@ export const bashTool: BuiltinToolSurface = {
 			}),
 		),
 		unsandboxed_reason: Type.Optional(Type.String({ description: UNSANDBOXED_REASON_DESCRIPTION })),
-		timeout_ms: Type.Optional(Type.Number({ description: "Timeout in milliseconds." })),
+		timeout_ms: Type.Optional(
+			Type.Number({
+				description:
+					"Command wall time in milliseconds (default 300000). Set a positive value for a long command, including in background. It cannot extend the run or worker deadline.",
+			}),
+		),
 		background: Type.Optional(
 			Type.Boolean({
 				description:
-					"Start in the background and return at once; PanCode names the id when it finishes and monitor(mode=collect) returns its exit code and output.",
+					'Requires a session collector. After the completion notice use monitor(mode="collect", batch_id="<id>"). If still running, wait or collect again with the same id; do not resubmit the command.',
 			}),
 		),
 		output_policy: Type.Optional(
@@ -783,10 +802,13 @@ export const bashTool: BuiltinToolSurface = {
 		const moveToBackground = () => {
 			moved = true;
 			parentSignal?.removeEventListener("abort", forwardAbort);
+			// Carry the launching invocation's effective model-result cap into the background store (#66).
+			const launchMaxBytes = Math.min(BASH_HARD_CAP_BYTES, invocationToolResultMaxBytes(childOptions));
 			const shell = backgroundWork.startShell({
 				sessionId: options.sessionId ?? null,
 				command,
 				...(typeof args.cwd === "string" && args.cwd.length > 0 ? { cwd: args.cwd } : {}),
+				maxOutputBytes: launchMaxBytes,
 				abort: (why) => {
 					cause = why;
 					controller.abort();

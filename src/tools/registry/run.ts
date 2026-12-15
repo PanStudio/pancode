@@ -20,11 +20,17 @@ import { PROJECT_SETTINGS_CONFIRM_RULE_ID } from "../../domains/safety/routing-s
 import { SAFETY_JUDGE_ALLOW_REASON_CODE } from "../../domains/safety/safety-judge.js";
 import { shellCommandVerdict } from "../../domains/safety/shell-command-verdict.js";
 import { DEFAULT_AUTONOMY_LEVEL } from "../../lib/autonomy/autonomy.js";
-import { approvalGiver } from "../approval-note.js";
+import { type ApprovalNoteInput, approvalGiver, approvalNote, withApprovalNote } from "../approval-note.js";
+import { collectedShellRecord } from "../background-work.js";
 import { type Edit, projectEditedFileContent } from "../edit-diff.js";
-import { settleObservationCharge } from "../observation.js";
+import { mixedMediaObservationCeiling, settleObservationCharge, shrinkPendingObservationHold } from "../observation.js";
 import type { ToolResultDigest } from "../result-disposition.js";
-import { shapeToolResult, toolResultDigestFor } from "../result-shaping.js";
+import {
+	isSourceTruncatedResult,
+	resolveResultSizing,
+	shapeToolResult,
+	toolResultDigestFor,
+} from "../result-shaping.js";
 import type { ToolResult, ToolSpec } from "../tool-spec.js";
 import {
 	admittedPathLanding,
@@ -36,7 +42,13 @@ import {
 } from "./call-prep.js";
 import type { ExecutionProvenance, RegistryDeps, RegistryVerdict, ToolInvokeOptions } from "./contract.js";
 import { applyToolResultEffects, firstBlockToolEffect, guardRuleIds } from "./hook-effects.js";
-import { nestedBlockedVerdict, nestedChainResults, nestedExecutions, recordedExecution } from "./nested-calls.js";
+import {
+	nestedBlockedVerdict,
+	nestedChainResults,
+	nestedExecutions,
+	recordedExecution,
+	recordResolvedResultSizing,
+} from "./nested-calls.js";
 import type { RegistryScope } from "./scope.js";
 import {
 	blockedVerdict,
@@ -205,6 +217,7 @@ export function createRegistryRun(reg: RegistryScope) {
 		decision: SafetyDecision,
 		options?: ToolInvokeOptions,
 		admittedLanding?: ToolCallLanding,
+		approvalNoteInput?: ApprovalNoteInput,
 	): Promise<RegistryVerdict> => {
 		let resultDisposition = spec.metadata?.resultDisposition;
 		// Admission prepared these arguments; a rewrite never takes over their cleanup.
@@ -362,6 +375,7 @@ export function createRegistryRun(reg: RegistryScope) {
 				return verdict;
 			}
 			if (snapshot.note !== null) beforeEffects = [...beforeEffects, snapshot.note];
+			let bodyResult: ToolResult | undefined;
 			try {
 				const preparedArgs = prepareToolArgs(spec, call.args ?? {});
 				resultDisposition = resolveToolResultDisposition(spec, preparedArgs);
@@ -449,6 +463,7 @@ export function createRegistryRun(reg: RegistryScope) {
 				execution = { executionStarted: true };
 				notifyBodyStart(options);
 				const result = await spec.run(preparedArgs, executionOptions);
+				bodyResult = result;
 				if (
 					WORKSPACE_WRITING_TOOLS.has(spec.name) &&
 					(spec.name !== ToolNames.Bash || bashResultMayHaveWritten(preparedArgs, result))
@@ -463,6 +478,10 @@ export function createRegistryRun(reg: RegistryScope) {
 				// call to the capability would have produced.
 				const nestedBlocked = nestedBlockedVerdict(result);
 				const nested = nestedExecutions.get(result);
+				// Read trusted in-process records before flow labeling or hook effects clone `result` (#66).
+				const collectedShell = collectedShellRecord(result);
+				const mixedMedia = mixedMediaObservationCeiling(result);
+				const sourceTruncated = isSourceTruncatedResult(result);
 				if (nestedBlocked !== null) execution = recordedExecution(nestedBlocked);
 				else if (nested !== undefined) {
 					decision = nested.decision;
@@ -489,8 +508,21 @@ export function createRegistryRun(reg: RegistryScope) {
 				// exactly as it would label a result.
 				if (nestedBlocked !== null) return nestedBlocked;
 				const labeled = withFlowRestrictions(result, sourceRestrictions);
-				const after = afterEffects(labeled, toolResultDigestFor(spec, labeled, resultDisposition, options));
-				const finalResult = shapeToolResult(
+				// Use one resolved sizing view for both digest and final shaping (#66).
+				const sizing = resolveResultSizing(spec, options, {
+					...(collectedShell !== undefined ? { collectedShell } : {}),
+					...(nested?.sizing !== undefined ? { nested: nested.sizing } : {}),
+					...(mixedMedia !== undefined ? { mixedMediaMaxBytes: mixedMedia.maxBytes } : {}),
+					...(sourceTruncated ? { sourceTruncated: true as const } : {}),
+				});
+				const after = afterEffects(labeled, toolResultDigestFor(spec, labeled, resultDisposition, options, sizing));
+				// Fit approval notes inside the byte bound for scoped results and record trusted sizing on the
+				// final returned object so gateway single-call delegation never loses WeakMap identity (#66).
+				const shapingSizing =
+					sizing.strictFit && approvalNoteInput !== undefined
+						? { ...sizing, approvalNote: approvalNote(approvalNoteInput) }
+						: sizing;
+				const shaped = shapeToolResult(
 					spec,
 					applyToolResultEffects(
 						labeled,
@@ -499,11 +531,23 @@ export function createRegistryRun(reg: RegistryScope) {
 					),
 					options,
 					resultDisposition,
+					shapingSizing,
 				);
+				const noted =
+					!sizing.strictFit && approvalNoteInput !== undefined ? withApprovalNote(shaped, approvalNoteInput) : shaped;
+				const finalResult = sizing.strictFit ? recordResolvedResultSizing(noted, sizing) : noted;
 				// The turn pool pays for what the model receives once shaping has cut the result (C-17).
-				settleObservationCharge(finalResult);
+				// A gateway child (single call or chain step) with a mixed-media MCP observation shrinks its
+				// pending hold to its shaped payload now and settles once in the outer registry (#66).
+				if (mixedMedia !== undefined && options?.gatewayInner === true) {
+					shrinkPendingObservationHold(finalResult);
+				} else {
+					settleObservationCharge(finalResult);
+				}
 				return { kind: "ok", result: finalResult, decision, ...execution };
 			} catch (err) {
+				// A held mixed-media reservation is released, not left pending, when shaping or a hook throws (#66).
+				if (bodyResult !== undefined) settleObservationCharge(bodyResult, 0);
 				const message = err instanceof Error ? err.message : String(err);
 				// A body that threw may have read the source before failing, so
 				// its message carries the same label as a result would.
@@ -511,15 +555,27 @@ export function createRegistryRun(reg: RegistryScope) {
 				const errorWithheld = withheld(thrownRestrictions, "error");
 				if (errorWithheld !== null) return errorWithheld;
 				const result: ToolResult = withFlowRestrictions({ kind: "error", message }, thrownRestrictions);
-				const after = afterEffects(result, toolResultDigestFor(spec, result, resultDisposition, options));
+				const errorSizing = resolveResultSizing(spec, options);
+				const after = afterEffects(result, toolResultDigestFor(spec, result, resultDisposition, options, errorSizing));
+				const errorShapingSizing =
+					errorSizing.strictFit && approvalNoteInput !== undefined
+						? { ...errorSizing, approvalNote: approvalNote(approvalNoteInput) }
+						: errorSizing;
+				const shapedError = shapeToolResult(
+					spec,
+					applyToolResultEffects(result, [...beforeEffects, ...(after instanceof Promise ? await after : after)]),
+					options,
+					resultDisposition,
+					errorShapingSizing,
+				);
+				const notedError =
+					!errorSizing.strictFit && approvalNoteInput !== undefined
+						? withApprovalNote(shapedError, approvalNoteInput)
+						: shapedError;
+				const finalError = errorSizing.strictFit ? recordResolvedResultSizing(notedError, errorSizing) : notedError;
 				return {
 					kind: "ok",
-					result: shapeToolResult(
-						spec,
-						applyToolResultEffects(result, [...beforeEffects, ...(after instanceof Promise ? await after : after)]),
-						options,
-						resultDisposition,
-					),
+					result: finalError,
 					decision,
 					...execution,
 				};

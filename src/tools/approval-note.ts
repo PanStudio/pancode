@@ -34,6 +34,9 @@
 import { isRecord } from "../core/type-guards.js";
 import { SESSION_CODE_CONSENT_RULE_ID } from "../core/views/approval-words.js";
 import { sanitizeCallTargetText } from "../lib/call-target/call-target.js";
+import { recordResolvedResultSizing, resolvedResultSizing } from "./registry/nested-calls.js";
+import { carryDispositionProjection } from "./result-shaping.js";
+import type { ToolResult } from "./tool-spec.js";
 
 /** Prefix for a grant a person gave. */
 export const OPERATOR_APPROVAL_NOTE_PREFIX = "[operator approval]";
@@ -63,7 +66,7 @@ interface FreshApproval {
 	escapeScopeGranted?: boolean;
 }
 
-type ApprovalNoteInput = FreshApproval | { reusedEscapeScope: true };
+export type ApprovalNoteInput = FreshApproval | { reusedEscapeScope: true };
 
 const SCOPE = "The grant covers this call only; another call still needs its own approval.";
 const SESSION_CONSENT_SCOPE =
@@ -94,7 +97,8 @@ function railClause(input: FreshApproval): string {
 	return parts.length === 0 ? "" : ` (${parts.join(", ")})`;
 }
 
-function approvalNote(input: ApprovalNoteInput): string {
+/** Format the model-facing approval fact sentence for one granted call (#66). */
+export function approvalNote(input: ApprovalNoteInput): string {
 	if ("reusedEscapeScope" in input) {
 		return `${APPROVAL_NOTE_PREFIX} This call used the existing sandbox-escape grant for this session. No new approval was requested.`;
 	}
@@ -150,14 +154,21 @@ type NotedResult = ({ kind: "ok"; output: string } | { kind: "error"; message: s
  * Prepend the note to every text the result can show the model. A tool that
  * declares a result disposition, bash among them, is read through its
  * `modelContext` projection rather than `output`. Projecting the text early
- * lost the note in that model-facing result. The note lands after the projection's byte cap,
- * so it displaces none of the result, and `contextBytes` counts it so the
- * recorded size stays the size the model received.
+ * lost the note in that model-facing result. For non-scoped tools the note
+ * lands after the projection's byte cap so it displaces none of the result;
+ * scoped results fit the note inside their byte bound via `shapeToolResult` (#66).
  */
 export function withApprovalNote<T extends NotedResult>(result: T, input: ApprovalNoteInput): T {
 	const note = `${approvalNote(input)}\n`;
 	const text = result.kind === "ok" ? { output: `${note}${result.output}` } : { message: `${note}${result.message}` };
-	if (result.modelContext === undefined) return { ...result, ...text };
+	const priorSizing = resolvedResultSizing(result as ToolResult);
+	const carryIdentity = (noted: T): T => {
+		// Preserve trusted WeakMap sizing and disposition boundaries across the returned clone (#66).
+		if (priorSizing !== undefined) recordResolvedResultSizing(noted as ToolResult, priorSizing);
+		carryDispositionProjection(result as ToolResult, noted as ToolResult);
+		return noted;
+	};
+	if (result.modelContext === undefined) return carryIdentity({ ...result, ...text });
 	const disposition = result.details?.resultDisposition;
 	const details =
 		isRecord(disposition) && typeof disposition.contextBytes === "number"
@@ -166,10 +177,10 @@ export function withApprovalNote<T extends NotedResult>(result: T, input: Approv
 					resultDisposition: { ...disposition, contextBytes: disposition.contextBytes + Buffer.byteLength(note) },
 				}
 			: result.details;
-	return {
+	return carryIdentity({
 		...result,
 		...text,
 		modelContext: `${note}${result.modelContext}`,
 		...(details === undefined ? {} : { details }),
-	};
+	});
 }

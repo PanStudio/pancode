@@ -3,16 +3,21 @@
 import { writeFileSync } from "node:fs";
 import { readdir, rm, rmdir, stat } from "node:fs/promises";
 import { join, relative, resolve } from "node:path";
+import { BASH_HARD_CAP_BYTES } from "../core/bash-exec.js";
+import { DEFAULT_SETTINGS } from "../core/defaults.js";
 import { sha256Hex } from "../core/hash.js";
 import { makeDirectorySync } from "../core/make-directory.js";
 import { relativePathEscapes } from "../core/path-containment.js";
-import { ToolNames } from "../core/tool-names.js";
+import { isMcpToolName, ToolNames } from "../core/tool-names.js";
 import { INSTRUCTION_SHAPED_NOTE } from "../core/untrusted-content.js";
 import { pancodeStateDir } from "../core/xdg.js";
 import { acceptsImageInput } from "../domains/providers/image-input.js";
+import { backgroundShellOutcome, type CollectedShellRecord } from "./background-work.js";
 import type { ToolInvokeOptions } from "./registry/contract.js";
 import {
+	boundedToolResultExcerpt,
 	deterministicToolResultDigest,
+	fitDispositionHeader,
 	formatUnstoredToolResultRetrieval,
 	normalizeToolResultDisposition,
 	projectToolResultContext,
@@ -24,14 +29,16 @@ import {
 } from "./result-disposition.js";
 import type { ToolResult, ToolResultDetails, ToolSpec } from "./tool-spec.js";
 import { DEFAULT_MAX_BYTES, DEFAULT_MAX_LINES, formatSize, truncateTail, truncateTailAtToken } from "./truncate.js";
-import { byteLength, truncateUtf8 } from "./truncate-utf8.js";
+import { byteLength, truncateUtf8, utf8Prefix } from "./truncate-utf8.js";
 
 // Backstop for tools without an explicit resultSizePolicy. Session settings may
 // lower or raise this fallback, while explicit per-tool policies remain tighter.
 export const DEFAULT_TOOL_RESULT_MAX_BYTES = DEFAULT_MAX_BYTES;
 const RESULT_TRUNCATION_MARKER = "\n[tool result truncated]";
+// Scratch offload ceiling per saved text artifact; independent of prompt size (Bash overrides to 16 MiB) (#66).
 const RESULT_OFFLOAD_MAX_BYTES = 10 * 1024 * 1024;
 const TAIL_NOTICE_RESERVE_BYTES = 512;
+// Retention horizon for scratch offload files swept asynchronously on session turns (#66).
 const TOOL_OFFLOAD_MAX_AGE_MS = 14 * 24 * 60 * 60 * 1000;
 
 type ToolResultShapeContext = Pick<
@@ -39,34 +46,186 @@ type ToolResultShapeContext = Pick<
 	"sessionId" | "toolCallId" | "toolResultMaxBytes" | "supportsImages"
 >;
 
+/**
+ * Trusted effective sizing resolved for one invocation and carried across digest,
+ * shaping, collected background shells and single-call gateway delegation (#66).
+ */
+export interface ResolvedResultSizing {
+	readonly maxBytes: number;
+	readonly imageMaxBytes?: number;
+	readonly strictFit: boolean;
+	readonly followUpHint?: string;
+	readonly offloadMaxBytes?: number;
+	readonly collectedShell?: CollectedShellRecord;
+	readonly delegated?: true;
+	/** Model-facing approval fact line to fit inside the byte bound for scoped results (#66). */
+	readonly approvalNote?: string;
+	/** True when upstream MCP rendering already truncated source bytes, so pointers stay retained-only (#66). */
+	readonly sourceTruncated?: true;
+}
+
+/** Trusted in-process marker for MCP results whose upstream 1 MiB source rendering was truncated (#66). */
+const sourceTruncatedResults = new WeakSet<ToolResult>();
+
+/** Mark an MCP result whose upstream rendering was truncated so later refits keep retained-only pointers (#66). */
+export function markSourceTruncatedResult<T extends ToolResult>(result: T): T {
+	sourceTruncatedResults.add(result);
+	return result;
+}
+
+/** True when a tool result was marked in-process as upstream source-truncated (#66). */
+export function isSourceTruncatedResult(result: ToolResult): boolean {
+	return sourceTruncatedResults.has(result);
+}
+
+/**
+ * Chain results (`details.chainResults` identity) whose model-facing text had
+ * `INSTRUCTION_SHAPED_NOTE` stripped from the body and relocated to the head (#66).
+ */
+const relocatedWarningChains = new WeakSet<object>();
+
+/** True when warning preservation relocated `INSTRUCTION_SHAPED_NOTE` out of a chain body (#66). */
+export function chainWarningRelocated(chainResults: object): boolean {
+	return relocatedWarningChains.has(chainResults);
+}
+
+/**
+ * Resolve the invocation's effective `context.toolResultMaxBytes` allowance (#66).
+ * Missing or invalid values fall back to `DEFAULT_SETTINGS.context.toolResultMaxBytes` (65536).
+ * Positive finite values floor to an integer without clamping up to 4096 so internal
+ * remainder slices keep their exact budget; zero means exhaustion, not an omitted setting.
+ */
+export function invocationToolResultMaxBytes(context?: Pick<ToolInvokeOptions, "toolResultMaxBytes">): number {
+	const value = context?.toolResultMaxBytes;
+	if (typeof value === "number" && Number.isFinite(value)) {
+		if (value === 0) return 0;
+		if (value > 0) return Math.floor(value);
+	}
+	return DEFAULT_SETTINGS.context.toolResultMaxBytes;
+}
+
+/** Opted-in tool identities whose model projection honors `context.toolResultMaxBytes` end to end (#66). */
+export function isScopedResultBudgetSpec(spec: ToolSpec): boolean {
+	return spec.name === ToolNames.Bash || isMcpToolName(spec.name);
+}
+
 function mergeDetails(details: ToolResultDetails | undefined, resultSize: Record<string, unknown>): ToolResultDetails {
 	return { ...(details ?? {}), resultSize };
 }
 
-function maxBytesFor(spec: ToolSpec, context?: ToolResultShapeContext): number {
+function maxBytesFor(
+	spec: ToolSpec,
+	context?: ToolResultShapeContext,
+	scoped = isScopedResultBudgetSpec(spec),
+): number {
 	const configured = spec.metadata?.resultSizePolicy?.maxBytes;
 	const policyMax =
 		typeof configured === "number" && Number.isFinite(configured) && configured > 0
 			? Math.floor(configured)
 			: DEFAULT_TOOL_RESULT_MAX_BYTES;
+	if (scoped) {
+		return Math.min(policyMax, invocationToolResultMaxBytes(context));
+	}
 	const sessionMax = context?.toolResultMaxBytes;
 	return typeof sessionMax === "number" && Number.isFinite(sessionMax) && sessionMax > 0
 		? Math.min(policyMax, Math.floor(sessionMax))
 		: policyMax;
 }
 
-function followUpHint(spec: ToolSpec): string {
+function followUpHint(spec: ToolSpec, sizing?: ResolvedResultSizing): string {
 	return (
+		sizing?.followUpHint ??
 		spec.metadata?.resultSizePolicy?.followUpHint ??
 		"Use a narrower query, offset/limit arguments, or a more specific tool call to inspect the omitted content."
 	);
 }
 
-function offloadMaxBytesFor(spec: ToolSpec): number {
+function offloadMaxBytesFor(spec: ToolSpec, sizing?: ResolvedResultSizing): number {
+	if (sizing?.offloadMaxBytes !== undefined) return sizing.offloadMaxBytes;
 	const configured = spec.metadata?.resultSizePolicy?.offloadMaxBytes;
 	return typeof configured === "number" && Number.isFinite(configured) && configured > 0
 		? Math.floor(configured)
 		: RESULT_OFFLOAD_MAX_BYTES;
+}
+
+/**
+ * Resolve effective sizing for one tool invocation from its spec, invocation context,
+ * and any trusted in-process projection records (collected shell, single-call gateway
+ * child, or mixed-media MCP observation ceiling) (#66).
+ */
+export function resolveResultSizing(
+	spec: ToolSpec,
+	context?: ToolResultShapeContext,
+	extras?: {
+		collectedShell?: CollectedShellRecord;
+		nested?: ResolvedResultSizing;
+		mixedMediaMaxBytes?: number;
+		sourceTruncated?: true;
+	},
+): ResolvedResultSizing {
+	const mixedCap = extras?.mixedMediaMaxBytes;
+	if (extras?.collectedShell !== undefined) {
+		const cap = Math.min(
+			BASH_HARD_CAP_BYTES,
+			invocationToolResultMaxBytes(context),
+			mixedCap ?? Number.POSITIVE_INFINITY,
+		);
+		return {
+			maxBytes: cap,
+			strictFit: true,
+			followUpHint: "Use a narrower command or a dedicated verification/read/search tool to inspect omitted output.",
+			offloadMaxBytes: BASH_HARD_CAP_BYTES,
+			collectedShell: extras.collectedShell,
+		};
+	}
+	// Inherit delegated sizing only from trusted opted-in children (`strictFit: true`); other
+	// capabilities (such as extension commands) stay on the gateway's own 600,000-byte policy (#66).
+	if (extras?.nested?.strictFit) {
+		const { approvalNote: _childApprovalNote, ...child } = extras.nested;
+		const outerCap = invocationToolResultMaxBytes(context);
+		const maxBytes = Math.min(child.maxBytes, outerCap, mixedCap ?? Number.POSITIVE_INFINITY);
+		const imageMaxBytes =
+			mixedCap !== undefined
+				? maxBytes
+				: child.imageMaxBytes === undefined
+					? undefined
+					: Math.min(child.imageMaxBytes, outerCap);
+		return {
+			...child,
+			maxBytes,
+			strictFit: true,
+			...(imageMaxBytes === undefined ? {} : { imageMaxBytes }),
+			...(extras.sourceTruncated === true ? { sourceTruncated: true as const } : {}),
+			delegated: true,
+		};
+	}
+	const scoped = isScopedResultBudgetSpec(spec) || mixedCap !== undefined;
+	const baseMax = maxBytesFor(spec, context, scoped);
+	const maxBytes = mixedCap === undefined ? baseMax : Math.min(baseMax, mixedCap);
+	const configuredImageMax = spec.metadata?.resultSizePolicy?.imageMaxBytes;
+	const imageMaxBytes =
+		mixedCap !== undefined
+			? maxBytes
+			: typeof configuredImageMax === "number" && Number.isFinite(configuredImageMax) && configuredImageMax > maxBytes
+				? Math.min(
+						Math.floor(configuredImageMax),
+						scoped
+							? invocationToolResultMaxBytes(context)
+							: typeof context?.toolResultMaxBytes === "number" &&
+									Number.isFinite(context.toolResultMaxBytes) &&
+									context.toolResultMaxBytes > 0
+								? Math.floor(context.toolResultMaxBytes)
+								: Number.POSITIVE_INFINITY,
+					)
+				: undefined;
+	return {
+		maxBytes,
+		strictFit: scoped,
+		...(imageMaxBytes === undefined ? {} : { imageMaxBytes }),
+		...(extras?.sourceTruncated === true ? { sourceTruncated: true as const } : {}),
+		followUpHint: followUpHint(spec),
+		offloadMaxBytes: offloadMaxBytesFor(spec),
+	};
 }
 
 /**
@@ -79,12 +238,16 @@ export function toolResultDigestFor(
 	result: ToolResult,
 	requestedDisposition?: ToolResultDisposition,
 	context?: ToolResultShapeContext,
+	sizing?: ResolvedResultSizing,
 ): ToolResultDigest {
-	const text = resultText(result);
-	const disposition = normalizeToolResultDisposition(spec, maxBytesFor(spec, context), requestedDisposition);
+	const resolved = sizing ?? resolveResultSizing(spec, context);
+	const text = result.modelContext ?? resultText(result);
+	const disposition = resolved.delegated
+		? null
+		: normalizeToolResultDisposition(spec, resolved.maxBytes, requestedDisposition);
 	if (disposition === null) {
-		const projected = shapeByteCappedToolResult(spec, result, context);
-		return textToolResultDigest(resultText(projected), { outcome: result.kind });
+		const projected = shapeTextToolResult(spec, result, context, requestedDisposition, resolved);
+		return textToolResultDigest(projected.modelContext ?? resultText(projected), { outcome: result.kind });
 	}
 	const capturedBytes = capturedBytesFor(result, text);
 	return deterministicToolResultDigest({
@@ -95,7 +258,7 @@ export function toolResultDigestFor(
 		capturedBytes,
 		displayedBytes: Math.min(capturedBytes, disposition.presentation.maxBytes),
 		offloadPath: existingOffloadPath(result.details),
-		followUpHint: followUpHint(spec),
+		followUpHint: followUpHint(spec, resolved),
 	});
 }
 
@@ -279,10 +442,16 @@ export function writeToolOffload(
  * costs a few tokens on truncated results and removes that reading.
  */
 const OFFLOAD_POINTER_NOTE = "overflow copy, read-only; not the workspace";
+const RETAINED_OFFLOAD_POINTER_NOTE = "retained rendering only, read-only; not the workspace";
 
 /** `full: <path> (<note>)`, the exact form every truncation notice carries. */
 export function offloadPointer(offloadPath: string): string {
 	return `full: ${offloadPath} (${OFFLOAD_POINTER_NOTE})`;
+}
+
+/** `retained: <path> (<note>)`, used when upstream source bytes were already truncated so no full copy exists (#66). */
+export function retainedOffloadPointer(offloadPath: string): string {
+	return `retained: ${offloadPath} (${RETAINED_OFFLOAD_POINTER_NOTE})`;
 }
 
 /**
@@ -299,12 +468,176 @@ export function isSessionOffloadPath(filePath: string, sessionId: string | undef
 	return rel.length > 0 && !relativePathEscapes(rel);
 }
 
-function bracketedHint(spec: ToolSpec, offload: ToolOffloadOutcome): string {
-	const hint = followUpHint(spec);
+function bracketedHintText(hint: string, offload: ToolOffloadOutcome, sourceTruncated = false): string {
 	if (offload.ok) {
-		return `${hint} ${offloadPointer(offload.path)}; read it with offset and limit to inspect the rest.`;
+		return sourceTruncated
+			? `${hint} ${retainedOffloadPointer(offload.path)}; read it with offset and limit to inspect the retained rendering.`
+			: `${hint} ${offloadPointer(offload.path)}; read it with offset and limit to inspect the rest.`;
 	}
-	return `${hint} Could not save full output: ${offload.error}.`;
+	return sourceTruncated
+		? `${hint} Could not save retained output: ${offload.error}.`
+		: `${hint} Could not save full output: ${offload.error}.`;
+}
+
+function bracketedHint(spec: ToolSpec, offload: ToolOffloadOutcome, sizing?: ResolvedResultSizing): string {
+	return bracketedHintText(followUpHint(spec, sizing), offload, sizing?.sourceTruncated === true);
+}
+
+function reuseOrWriteOffload(
+	text: string,
+	details: ToolResultDetails | undefined,
+	context: ToolResultShapeContext | undefined,
+	offloadMaxBytes: number,
+): ToolOffloadOutcome {
+	const prior = existingOffloadPath(details);
+	if (prior !== null) return { ok: true, path: prior };
+	return writeToolOffloadWithError(text, context, offloadMaxBytes);
+}
+
+/** Build a parseable JSON overflow stub that fits strictly inside `maxBytes` without cutting mid-document (#66). */
+function fitScopedJsonStub(
+	maxBytes: number,
+	offload: ToolOffloadOutcome,
+	next: string,
+	sourceTruncated = false,
+): string {
+	if (maxBytes <= 0) return "";
+	const offloadNote = sourceTruncated ? RETAINED_OFFLOAD_POINTER_NOTE : OFFLOAD_POINTER_NOTE;
+	const candidates = [
+		JSON.stringify({
+			error: `result exceeded ${maxBytes} bytes`,
+			...(offload.ok ? { offloadPath: offload.path, offloadPathNote: offloadNote } : { offloadError: offload.error }),
+			next,
+		}),
+		JSON.stringify({
+			error: `result exceeded ${maxBytes} bytes`,
+			...(offload.ok ? { offloadPath: offload.path, offloadPathNote: offloadNote } : { offloadError: offload.error }),
+		}),
+		JSON.stringify({
+			error: `result exceeded ${maxBytes} bytes`,
+			...(offload.ok ? { offloadPath: offload.path } : { offloadError: offload.error }),
+		}),
+		JSON.stringify({
+			error: "truncated",
+			...(offload.ok ? { offloadPath: offload.path } : { offloadError: offload.error }),
+		}),
+		JSON.stringify({ truncated: true }),
+		"{}",
+	];
+	for (const stub of candidates) {
+		if (byteLength(stub) <= maxBytes) return stub;
+	}
+	return "";
+}
+
+function cutScopedBody(body: string, budget: number, overflow: "head" | "tail" | "head-tail"): string {
+	if (budget <= 0 || body.length === 0) return "";
+	if (byteLength(body) <= budget) return body;
+	if (overflow === "tail") {
+		return truncateTail(body, { maxBytes: budget, maxLines: Number.MAX_SAFE_INTEGER }).content;
+	}
+	if (overflow === "head-tail") {
+		return boundedToolResultExcerpt(body, budget, "head-tail");
+	}
+	return utf8Prefix(body, budget);
+}
+
+/**
+ * Fit text plus warning prefix, omission marker, offload pointer and optional follow-up hint strictly
+ * inside `maxBytes` (#66). Charges prefix and suffix UTF-8 bytes first, drops the optional hint before
+ * shrinking to a compact truthful receipt, and never splits a UTF-8 code point or exposes hidden body text.
+ */
+function fitScopedTextWithNotice(input: {
+	text: string;
+	maxBytes: number;
+	overflow: "head" | "tail" | "head-tail";
+	hint: string;
+	offload: ToolOffloadOutcome;
+	/** Mandatory approval fact line placed before any warning or leading prefix (#66). */
+	approvalPrefix?: string;
+	leadingPrefix?: string;
+	omitOffloadInSuffix?: boolean;
+	/** Keep retained-only receipts when upstream MCP rendering already truncated source bytes (#66). */
+	sourceTruncated?: boolean;
+}): string {
+	const { maxBytes, overflow, hint, offload } = input;
+	const sourceTruncated = input.sourceTruncated === true;
+	if (maxBytes <= 0) return "";
+	const warning = INSTRUCTION_SHAPED_NOTE;
+	const hasWarning = input.text.includes(warning) || (input.leadingPrefix?.includes(warning) ?? false);
+	const strippedText = hasWarning ? input.text.split(warning).join("").trimStart() : input.text;
+	const strippedLeading =
+		input.leadingPrefix === undefined
+			? ""
+			: hasWarning
+				? input.leadingPrefix.split(warning).join("").trimStart()
+				: input.leadingPrefix;
+	const approvalPrefix = input.approvalPrefix ?? "";
+	const prefixParts = [
+		...(approvalPrefix.length > 0 ? [approvalPrefix] : []),
+		...(hasWarning ? [`${warning}\n\n`] : []),
+		...(strippedLeading.length > 0 ? [strippedLeading] : []),
+	];
+	const prefix = prefixParts.join("");
+	const fullCandidate = `${prefix}${strippedText}`;
+	if (byteLength(fullCandidate) <= maxBytes) return fullCandidate;
+
+	const pointer = (offloadPath: string): string =>
+		sourceTruncated ? retainedOffloadPointer(offloadPath) : offloadPointer(offloadPath);
+	const shortPointer = (offloadPath: string): string =>
+		sourceTruncated ? `retained: ${offloadPath}` : `full: ${offloadPath}`;
+	const receiptBody = input.omitOffloadInSuffix
+		? `truncated to fit ${maxBytes} bytes`
+		: offload.ok
+			? pointer(offload.path)
+			: sourceTruncated
+				? `Could not save retained output: ${offload.error}.`
+				: `Could not save full output: ${offload.error}.`;
+	const suffixes = [
+		`${RESULT_TRUNCATION_MARKER}\n\n[${input.omitOffloadInSuffix ? `${hint} Output truncated to fit ${maxBytes} bytes.` : bracketedHintText(hint, offload, sourceTruncated)}]`,
+		`${RESULT_TRUNCATION_MARKER}\n\n[${receiptBody}]`,
+		`\n[truncated; ${receiptBody}]`,
+		offload.ok && !input.omitOffloadInSuffix ? `\n[truncated; ${shortPointer(offload.path)}]` : "\n[truncated]",
+	];
+	const prefixBytes = byteLength(prefix);
+	for (const suffix of suffixes) {
+		const suffixBytes = byteLength(suffix);
+		if (prefixBytes + suffixBytes <= maxBytes) {
+			const bodyBudget = maxBytes - prefixBytes - suffixBytes;
+			const body = cutScopedBody(strippedText, bodyBudget, overflow);
+			if (body.length === 0) {
+				const trimmedSuffix = suffix.replace(/^\n+/u, "");
+				const sep = prefix.length > 0 && !prefix.endsWith("\n") ? "\n" : "";
+				const joined = `${prefix}${sep}${trimmedSuffix}`;
+				if (byteLength(joined) <= maxBytes) return joined;
+			}
+			return `${prefix}${body}${suffix}`;
+		}
+	}
+	const compactReceipt = offload.ok
+		? `[truncated; ${pointer(offload.path)}]`
+		: sourceTruncated
+			? "[truncated; retained output unavailable]"
+			: "[truncated; full output unavailable]";
+	const minReceipt = offload.ok ? `[truncated; ${shortPointer(offload.path)}]` : "[truncated]";
+	const compactCandidates: string[] = [];
+	if (approvalPrefix.length > 0) {
+		if (hasWarning) compactCandidates.push(`${approvalPrefix}${warning}\n${compactReceipt}`);
+		compactCandidates.push(`${approvalPrefix}${compactReceipt}`);
+		compactCandidates.push(`${approvalPrefix}${minReceipt}`);
+		compactCandidates.push(`${approvalPrefix}[truncated]`);
+		compactCandidates.push(approvalPrefix.trimEnd());
+	}
+	if (hasWarning) {
+		compactCandidates.push(`${warning}\n${compactReceipt}`);
+		compactCandidates.push(`${warning}\n${minReceipt}`);
+		compactCandidates.push(warning);
+	}
+	compactCandidates.push(compactReceipt, minReceipt, "[truncated]");
+	for (const candidate of compactCandidates) {
+		if (byteLength(candidate) <= maxBytes) return candidate;
+	}
+	return utf8Prefix(approvalPrefix.length > 0 ? approvalPrefix : hasWarning ? warning : minReceipt, maxBytes);
 }
 
 /**
@@ -321,25 +654,41 @@ function shapeJsonOverflow(
 	maxBytes: number,
 	context: ToolResultShapeContext | undefined,
 	offloadMaxBytes: number,
+	sizing?: ResolvedResultSizing,
 ): ToolResult {
 	const observation = detailsRecord(result.details, "observation");
-	const offload = writeToolOffloadWithError(text, context, offloadMaxBytes);
+	const offload = sizing?.strictFit
+		? reuseOrWriteOffload(text, result.details, context, offloadMaxBytes)
+		: writeToolOffloadWithError(text, context, offloadMaxBytes);
 	const next =
-		typeof observation?.next === "string" && observation.next.length > 0 ? observation.next : followUpHint(spec);
-	const stub = JSON.stringify({
-		error: `result exceeded ${maxBytes} bytes`,
-		...(offload.ok
-			? { offloadPath: offload.path, offloadPathNote: OFFLOAD_POINTER_NOTE }
-			: { offloadError: offload.error }),
-		next,
-	});
+		typeof observation?.next === "string" && observation.next.length > 0 ? observation.next : followUpHint(spec, sizing);
+	const sourceTruncated = sizing?.sourceTruncated === true;
+	const notePrefix = sizing?.strictFit && sizing.approvalNote !== undefined ? `${sizing.approvalNote}\n` : "";
+	const noteBytes = byteLength(notePrefix);
+	const stub = sizing?.strictFit
+		? noteBytes > 0 && noteBytes < maxBytes
+			? `${notePrefix}${fitScopedJsonStub(maxBytes - noteBytes, offload, next, sourceTruncated)}`
+			: noteBytes > 0 && noteBytes === maxBytes
+				? notePrefix
+				: fitScopedJsonStub(maxBytes, offload, next, sourceTruncated)
+		: JSON.stringify({
+				error: `result exceeded ${maxBytes} bytes`,
+				...(offload.ok
+					? {
+							offloadPath: offload.path,
+							offloadPathNote: sourceTruncated ? RETAINED_OFFLOAD_POINTER_NOTE : OFFLOAD_POINTER_NOTE,
+						}
+					: { offloadError: offload.error }),
+				next,
+			});
 	const resultSize = {
 		bytes,
 		shownBytes: byteLength(stub),
 		maxBytes,
 		truncated: true,
 		policy: spec.metadata?.resultSizePolicy?.kind ?? "truncate",
-		followUpHint: followUpHint(spec),
+		followUpHint: followUpHint(spec, sizing),
+		...(sourceTruncated ? { sourceTruncated: true } : {}),
 		...(offload.ok ? { offloadPath: offload.path } : { offloadError: offload.error }),
 	};
 	if (result.kind === "ok") {
@@ -356,30 +705,96 @@ function shapeTailOverflow(
 	maxBytes: number,
 	context: ToolResultShapeContext | undefined,
 	offloadMaxBytes: number,
+	sizing?: ResolvedResultSizing,
 ): ToolResult {
-	const truncation = truncateTailAtToken(text, {
-		maxLines: DEFAULT_MAX_LINES,
-		maxBytes: Math.max(1, maxBytes - TAIL_NOTICE_RESERVE_BYTES),
-	});
-	const offload = writeToolOffloadWithError(text, context, offloadMaxBytes);
-	const startLine = truncation.totalLines - truncation.outputLines + 1;
-	const scope = truncation.lastLinePartial
-		? `last ${formatSize(truncation.outputBytes)} of line ${startLine} (line is large)`
-		: `lines ${startLine}-${truncation.totalLines} of ${truncation.totalLines}`;
-	const location = offload.ok
-		? ` Full output saved to ${offload.path}; ${OFFLOAD_POINTER_NOTE}; read it with offset/limit.`
-		: ` Could not save full output: ${offload.error}.`;
-	const note = `[Output tail-truncated: showing ${scope} (${formatSize(maxBytes)} display limit).${location}]`;
+	const sourceTruncated = sizing?.sourceTruncated === true;
+	const offload = sizing?.strictFit
+		? reuseOrWriteOffload(text, result.details, context, offloadMaxBytes)
+		: writeToolOffloadWithError(text, context, offloadMaxBytes);
+	const formatTailNote = (truncation: ReturnType<typeof truncateTailAtToken>): string => {
+		const startLine = truncation.totalLines - truncation.outputLines + 1;
+		const scope = truncation.lastLinePartial
+			? `last ${formatSize(truncation.outputBytes)} of line ${startLine} (line is large)`
+			: `lines ${startLine}-${truncation.totalLines} of ${truncation.totalLines}`;
+		const location = offload.ok
+			? sourceTruncated
+				? ` Retained output saved to ${offload.path}; ${RETAINED_OFFLOAD_POINTER_NOTE}; read it with offset/limit.`
+				: ` Full output saved to ${offload.path}; ${OFFLOAD_POINTER_NOTE}; read it with offset/limit.`
+			: sourceTruncated
+				? ` Could not save retained output: ${offload.error}.`
+				: ` Could not save full output: ${offload.error}.`;
+		return `[Output tail-truncated: showing ${scope} (${formatSize(maxBytes)} display limit).${location}]`;
+	};
+	let displayed: string;
+	let shownBytes: number;
+	if (sizing?.strictFit) {
+		const notePrefix = sizing.approvalNote === undefined ? "" : `${sizing.approvalNote}\n`;
+		const noteBytes = byteLength(notePrefix);
+		const innerMaxBytes = maxBytes - noteBytes;
+		const probe = truncateTailAtToken(text, {
+			maxLines: DEFAULT_MAX_LINES,
+			maxBytes: Math.max(1, innerMaxBytes - TAIL_NOTICE_RESERVE_BYTES),
+		});
+		const probeNote = formatTailNote(probe);
+		const reserve = byteLength(`\n\n${probeNote}`);
+		if (innerMaxBytes > reserve) {
+			let bodyBudget = innerMaxBytes - reserve;
+			let truncation = truncateTailAtToken(text, { maxLines: DEFAULT_MAX_LINES, maxBytes: Math.max(1, bodyBudget) });
+			let note = formatTailNote(truncation);
+			let candidate = `${notePrefix}${truncation.content}\n\n${note}`;
+			if (byteLength(candidate) > maxBytes) {
+				bodyBudget = Math.max(0, innerMaxBytes - byteLength(`\n\n${note}`));
+				truncation =
+					bodyBudget > 0
+						? truncateTailAtToken(text, { maxLines: DEFAULT_MAX_LINES, maxBytes: bodyBudget })
+						: { ...truncation, content: "", outputBytes: 0, outputLines: 0 };
+				note = formatTailNote(truncation);
+				candidate = bodyBudget > 0 ? `${notePrefix}${truncation.content}\n\n${note}` : `${notePrefix}${note}`;
+			}
+			displayed =
+				byteLength(candidate) <= maxBytes
+					? candidate
+					: fitScopedTextWithNotice({
+							text,
+							maxBytes,
+							overflow: "tail",
+							hint: followUpHint(spec, sizing),
+							offload,
+							...(notePrefix.length > 0 ? { approvalPrefix: notePrefix } : {}),
+							...(sourceTruncated ? { sourceTruncated: true } : {}),
+						});
+			shownBytes = byteLength(displayed);
+		} else {
+			displayed = fitScopedTextWithNotice({
+				text,
+				maxBytes,
+				overflow: "tail",
+				hint: followUpHint(spec, sizing),
+				offload,
+				...(notePrefix.length > 0 ? { approvalPrefix: notePrefix } : {}),
+				...(sourceTruncated ? { sourceTruncated: true } : {}),
+			});
+			shownBytes = byteLength(displayed);
+		}
+	} else {
+		const truncation = truncateTailAtToken(text, {
+			maxLines: DEFAULT_MAX_LINES,
+			maxBytes: Math.max(1, maxBytes - TAIL_NOTICE_RESERVE_BYTES),
+		});
+		const note = formatTailNote(truncation);
+		displayed = `${truncation.content}\n\n${note}`;
+		shownBytes = truncation.outputBytes;
+	}
 	const resultSize = {
 		bytes,
-		shownBytes: truncation.outputBytes,
+		shownBytes,
 		maxBytes,
 		truncated: true,
 		policy: "tail",
-		followUpHint: followUpHint(spec),
+		followUpHint: followUpHint(spec, sizing),
+		...(sourceTruncated ? { sourceTruncated: true } : {}),
 		...(offload.ok ? { offloadPath: offload.path } : { offloadError: offload.error }),
 	};
-	const displayed = `${truncation.content}\n\n${note}`;
 	if (result.kind === "ok") return { ...result, output: displayed, details: mergeDetails(result.details, resultSize) };
 	return { ...result, message: displayed, details: mergeDetails(result.details, resultSize) };
 }
@@ -389,41 +804,149 @@ function shapeByteCappedToolResult(
 	result: ToolResult,
 	context?: ToolResultShapeContext,
 	overflow: "head" | "tail" = "head",
+	sizing?: ResolvedResultSizing,
 ): ToolResult {
-	if (existingOffloadPath(result.details) !== null) return result;
-	const maxBytes = maxBytesFor(spec, context);
-	const offloadMaxBytes = offloadMaxBytesFor(spec);
+	const strict = sizing?.strictFit === true;
+	const maxBytes = sizing?.maxBytes ?? maxBytesFor(spec, context);
+	const offloadMaxBytes = offloadMaxBytesFor(spec, sizing);
 	const text = result.kind === "ok" ? result.output : result.message;
+	const modelText = result.modelContext;
+	if (!strict) {
+		if (existingOffloadPath(result.details) !== null) return result;
+		const bytes = byteLength(text);
+		if (bytes <= maxBytes) return result;
+		const observation = detailsRecord(result.details, "observation");
+		if (observation?.format === "json") {
+			return shapeJsonOverflow(spec, result, text, bytes, maxBytes, context, offloadMaxBytes, sizing);
+		}
+		if (overflow === "tail") {
+			return shapeTailOverflow(spec, result, text, bytes, maxBytes, context, offloadMaxBytes, sizing);
+		}
+		const truncated = truncateUtf8(text, maxBytes, RESULT_TRUNCATION_MARKER);
+		const offload = writeToolOffloadWithError(text, context, offloadMaxBytes);
+		const resultSize = {
+			bytes,
+			shownBytes: byteLength(truncated),
+			maxBytes,
+			truncated: true,
+			policy: spec.metadata?.resultSizePolicy?.kind ?? "truncate",
+			followUpHint: followUpHint(spec, sizing),
+			...(offload.ok ? { offloadPath: offload.path } : { offloadError: offload.error }),
+		};
+		if (result.kind === "ok") {
+			return {
+				...result,
+				output: `${truncated}\n\n[${bracketedHint(spec, offload, sizing)}]`,
+				details: mergeDetails(result.details, resultSize),
+			};
+		}
+		return {
+			...result,
+			message: `${truncated}\n\n[${bracketedHint(spec, offload, sizing)}]`,
+			details: mergeDetails(result.details, resultSize),
+		};
+	}
+
+	// Scoped strict path (#66): reuse existing offloads without skipping final size checks,
+	// fit notices and any approval fact line inside `maxBytes`, and check `modelContext`
+	// independently of operator display.
+	const sourceTruncated = sizing?.sourceTruncated === true;
+	const notePrefix = sizing?.approvalNote === undefined ? "" : `${sizing.approvalNote}\n`;
+	const textCandidate = notePrefix.length > 0 ? `${notePrefix}${text}` : text;
+	const modelCandidate =
+		modelText === undefined ? undefined : notePrefix.length > 0 ? `${notePrefix}${modelText}` : modelText;
 	const bytes = byteLength(text);
-	if (bytes <= maxBytes) return result;
+	const modelBytes = modelText === undefined ? 0 : byteLength(modelText);
+	const textFits = byteLength(textCandidate) <= maxBytes;
+	const modelFits = modelCandidate === undefined || byteLength(modelCandidate) <= maxBytes;
+	if (textFits && modelFits) {
+		if (notePrefix.length === 0) return result;
+		const existingSize = detailsRecord(result.details, "resultSize");
+		const nextDetails =
+			existingSize !== null
+				? mergeDetails(result.details, {
+						...existingSize,
+						shownBytes: byteLength(textCandidate),
+						...(sourceTruncated ? { sourceTruncated: true } : {}),
+					})
+				: result.details;
+		if (result.kind === "ok") {
+			return {
+				...result,
+				output: textCandidate,
+				...(modelCandidate === undefined ? {} : { modelContext: modelCandidate }),
+				...(nextDetails === undefined ? {} : { details: nextDetails }),
+			};
+		}
+		return {
+			...result,
+			message: textCandidate,
+			...(modelCandidate === undefined ? {} : { modelContext: modelCandidate }),
+			...(nextDetails === undefined ? {} : { details: nextDetails }),
+		};
+	}
+
 	const observation = detailsRecord(result.details, "observation");
-	if (observation?.format === "json") {
-		return shapeJsonOverflow(spec, result, text, bytes, maxBytes, context, offloadMaxBytes);
+	if (observation?.format === "json" && !textFits) {
+		const jsonShaped = shapeJsonOverflow(spec, result, text, bytes, maxBytes, context, offloadMaxBytes, sizing);
+		if (modelText === undefined) return jsonShaped;
+		return { ...jsonShaped, modelContext: resultText(jsonShaped) };
 	}
-	if (overflow === "tail") {
-		return shapeTailOverflow(spec, result, text, bytes, maxBytes, context, offloadMaxBytes);
+	if (overflow === "tail" && !textFits && modelText === undefined) {
+		return shapeTailOverflow(spec, result, text, bytes, maxBytes, context, offloadMaxBytes, sizing);
 	}
-	const truncated = truncateUtf8(text, maxBytes, RESULT_TRUNCATION_MARKER);
-	const offload = writeToolOffloadWithError(text, context, offloadMaxBytes);
+
+	const offloadSource = !modelFits && modelText !== undefined && modelBytes >= bytes ? modelText : text;
+	const offload = reuseOrWriteOffload(offloadSource, result.details, context, offloadMaxBytes);
+	const hint = followUpHint(spec, sizing);
+	const fittedText = textFits
+		? textCandidate
+		: fitScopedTextWithNotice({
+				text,
+				maxBytes,
+				overflow,
+				hint,
+				offload,
+				...(notePrefix.length > 0 ? { approvalPrefix: notePrefix } : {}),
+				...(sourceTruncated ? { sourceTruncated: true } : {}),
+			});
+	const fittedModel =
+		modelCandidate === undefined
+			? undefined
+			: modelFits
+				? modelCandidate
+				: fitScopedTextWithNotice({
+						text: modelText ?? "",
+						maxBytes,
+						overflow,
+						hint,
+						offload,
+						...(notePrefix.length > 0 ? { approvalPrefix: notePrefix } : {}),
+						...(sourceTruncated ? { sourceTruncated: true } : {}),
+					});
+	const currentSize = detailsRecord(result.details, "resultSize");
 	const resultSize = {
-		bytes,
-		shownBytes: byteLength(truncated),
+		bytes: Math.max(bytes, numberField(currentSize, "bytes") ?? 0),
+		shownBytes: byteLength(fittedText),
 		maxBytes,
 		truncated: true,
 		policy: spec.metadata?.resultSizePolicy?.kind ?? "truncate",
-		followUpHint: followUpHint(spec),
+		followUpHint: hint,
+		...(sourceTruncated ? { sourceTruncated: true } : {}),
 		...(offload.ok ? { offloadPath: offload.path } : { offloadError: offload.error }),
 	};
 	if (result.kind === "ok") {
 		return {
 			...result,
-			output: `${truncated}\n\n[${bracketedHint(spec, offload)}]`,
+			output: fittedText,
+			...(fittedModel === undefined ? {} : { modelContext: fittedModel }),
 			details: mergeDetails(result.details, resultSize),
 		};
 	}
 	return {
 		...result,
-		message: `${truncated}\n\n[${bracketedHint(spec, offload)}]`,
+		message: fittedText,
+		...(fittedModel === undefined ? {} : { modelContext: fittedModel }),
 		details: mergeDetails(result.details, resultSize),
 	};
 }
@@ -493,6 +1016,537 @@ function withOffloadMetadata(
 }
 
 /**
+ * Trusted header/body boundary captured when canonical disposition projection runs (#66).
+ * Refits and collected-shell re-shaping read this in-process record rather than re-parsing
+ * model text for header prefixes, so stdout lines starting with `retrieve=`/`kind=`/`facts=`
+ * can never spoof retrieval notices or consume header budget.
+ */
+interface DispositionProjectionRecord {
+	readonly appliedMode: "full" | "bounded" | "summary" | "metadata-only";
+	readonly kind: ToolResult["kind"];
+	readonly capturedBytes: number;
+	readonly displayedBytes: number;
+	readonly truncated: boolean;
+	readonly details: ToolResultDetails | undefined;
+	readonly offloadPath: string | null;
+	readonly offloadError?: string;
+	readonly followUpHint: string;
+	readonly provenance?: ToolResultDispositionMetadata["summaryProvenance"];
+	readonly fallback?: ToolResultDispositionMetadata["fallback"];
+	readonly prefixLines: ReadonlyArray<string>;
+	readonly headerLines: ReadonlyArray<string>;
+	readonly body: string;
+	readonly hasRetrieval: boolean;
+	readonly projectedText: string;
+}
+
+const dispositionProjectionRecords = new WeakMap<object, DispositionProjectionRecord>();
+
+function recordDispositionProjection(
+	result: ToolResult,
+	metadata: ToolResultDispositionMetadata,
+	record: DispositionProjectionRecord,
+): ToolResult {
+	dispositionProjectionRecords.set(result, record);
+	dispositionProjectionRecords.set(metadata, record);
+	return result;
+}
+
+function dispositionProjectionRecord(
+	result: ToolResult,
+	metadata?: ToolResultDispositionMetadata | null,
+): DispositionProjectionRecord | undefined {
+	const direct = dispositionProjectionRecords.get(result);
+	if (direct !== undefined) return direct;
+	if (metadata !== undefined && metadata !== null) {
+		const fromMeta = dispositionProjectionRecords.get(metadata);
+		if (fromMeta !== undefined) return fromMeta;
+	}
+	const rawMeta = detailsRecord(result.details, "resultDisposition");
+	return rawMeta !== null ? dispositionProjectionRecords.get(rawMeta) : undefined;
+}
+
+/** Carry a trusted disposition projection record across in-process result clones (e.g. hook annotations) (#66). */
+export function carryDispositionProjection(from: ToolResult, to: ToolResult): void {
+	if (from === to) return;
+	const record = dispositionProjectionRecord(from);
+	if (record === undefined) return;
+	dispositionProjectionRecords.set(to, record);
+	const nextMeta = detailsRecord(to.details, "resultDisposition");
+	if (nextMeta !== null) dispositionProjectionRecords.set(nextMeta, record);
+}
+
+function collectHostPrefixLines(input: {
+	approvalNote?: string;
+	hasWarning: boolean;
+	extraBefore: string;
+	priorPrefixLines?: ReadonlyArray<string>;
+}): string[] {
+	const warning = INSTRUCTION_SHAPED_NOTE;
+	const lines: string[] = [];
+	const seen = new Set<string>();
+	const pushUnique = (line: string): void => {
+		if (line.length === 0) {
+			if (lines.length > 0 && lines[lines.length - 1] !== "") lines.push("");
+			return;
+		}
+		if (seen.has(line)) return;
+		seen.add(line);
+		lines.push(line);
+	};
+	if (input.approvalNote !== undefined && input.approvalNote.length > 0) {
+		pushUnique(input.approvalNote);
+	}
+	for (const prior of input.priorPrefixLines ?? []) {
+		if (prior.length === 0 || prior === warning) continue;
+		pushUnique(prior);
+	}
+	if (input.hasWarning) {
+		pushUnique(warning);
+		lines.push("");
+	}
+	for (const raw of input.extraBefore.split("\n")) {
+		const trimmed = raw.trimEnd();
+		if (trimmed.length === 0 || trimmed === warning) continue;
+		pushUnique(trimmed);
+	}
+	return lines;
+}
+
+function splitOuterAround(text: string, inner: string): { before: string; after: string } | null {
+	if (inner.length === 0) return null;
+	const index = text.indexOf(inner);
+	if (index < 0) return null;
+	return { before: text.slice(0, index), after: text.slice(index + inner.length) };
+}
+
+/**
+ * Refit an already-dispositioned scoped result without reapplying its disposition from scratch (#66).
+ * Uses the trusted in-process projection record instead of parsing stdout for header prefixes,
+ * fits any approval note and warning inside the bound, emits a compact complete receipt when the
+ * full header cannot fit, never exposes hidden body text for metadata-only results, and recounts metadata.
+ */
+function refitExistingDisposition(
+	spec: ToolSpec,
+	result: ToolResult,
+	context: ToolResultShapeContext | undefined,
+	sizing: ResolvedResultSizing,
+	previous: ToolResultDispositionMetadata,
+): ToolResult {
+	const modelCap = Math.min(sizing.maxBytes, previous.context.maxBytes);
+	const displayCap = Math.min(previous.presentation.maxBytes ?? modelCap, modelCap);
+	const isMetadataOnly = previous.context.appliedMode === "metadata-only";
+	const displayText = resultText(result);
+	const modelText = result.modelContext ?? displayText;
+	const hint = followUpHint(spec, sizing);
+	const offloadMaxBytes = offloadMaxBytesFor(spec, sizing);
+	const record = dispositionProjectionRecord(result, previous);
+	const warning = INSTRUCTION_SHAPED_NOTE;
+	const notePrefix = sizing.approvalNote === undefined ? "" : `${sizing.approvalNote}\n`;
+
+	const fitDisplay = (
+		raw: string,
+		cap: number,
+		overflow: "head" | "tail",
+		priorOffload: ToolOffloadOutcome | null,
+	): { text: string; truncated: boolean; offload: ToolOffloadOutcome | null } => {
+		const candidate = notePrefix.length > 0 ? `${notePrefix}${raw}` : raw;
+		if (byteLength(candidate) <= cap) return { text: candidate, truncated: false, offload: priorOffload };
+		const offload = priorOffload ?? reuseOrWriteOffload(raw, result.details, context, offloadMaxBytes);
+		const fitted = fitScopedTextWithNotice({
+			text: raw,
+			maxBytes: cap,
+			overflow,
+			hint,
+			offload,
+			...(notePrefix.length > 0 ? { approvalPrefix: notePrefix } : {}),
+		});
+		return { text: fitted, truncated: true, offload };
+	};
+
+	const modelOverflow: "head" | "tail" | "head-tail" = previous.context.excerpt === "tail" ? "tail" : "head-tail";
+	const displayOverflow: "head" | "tail" = previous.presentation.overflow === "tail" ? "tail" : "head";
+
+	const modelCandidate = notePrefix.length > 0 ? `${notePrefix}${modelText}` : modelText;
+	let fittedModelText: string;
+	let modelTruncated = false;
+	let modelOffload: ToolOffloadOutcome | null = null;
+	let appliedMode = previous.context.appliedMode;
+	let downgrade = previous.downgrade;
+	let nextRecord: DispositionProjectionRecord | null = null;
+
+	if (byteLength(modelCandidate) <= modelCap) {
+		fittedModelText = modelCandidate;
+		if (record !== undefined) {
+			nextRecord = {
+				...record,
+				prefixLines: sizing.approvalNote === undefined ? record.prefixLines : [sizing.approvalNote, ...record.prefixLines],
+				projectedText: fittedModelText,
+			};
+		}
+	} else {
+		modelTruncated = true;
+		const outer = record !== undefined ? splitOuterAround(modelText, record.projectedText) : null;
+		const extraBefore = outer?.before ?? "";
+		const extraAfter = outer?.after ?? "";
+		const hasWarning = modelText.includes(warning) || (record?.prefixLines.includes(warning) ?? false);
+		const prefixLines = collectHostPrefixLines({
+			...(sizing.approvalNote === undefined ? {} : { approvalNote: sizing.approvalNote }),
+			hasWarning,
+			extraBefore,
+			...(record === undefined ? {} : { priorPrefixLines: record.prefixLines }),
+		});
+		const trustedPriorPath = record?.offloadPath ?? previous.offloadPath ?? existingOffloadPath(result.details);
+		const trustedPriorError = record?.offloadError;
+
+		if (isMetadataOnly) {
+			const fittedHeader = fitDispositionHeader(
+				{
+					appliedMode: "metadata-only",
+					kind: result.kind,
+					capturedBytes: previous.capturedBytes,
+					displayedBytes: previous.displayedBytes,
+					truncated: previous.contextTruncated,
+					details: result.details,
+					offloadPath: trustedPriorPath,
+					...(trustedPriorError === undefined ? {} : { offloadError: trustedPriorError }),
+					followUpHint: hint,
+					...(previous.summaryProvenance === undefined ? {} : { provenance: previous.summaryProvenance }),
+					...(previous.fallback === undefined ? {} : { fallback: previous.fallback }),
+					...(prefixLines.length > 0 ? { prefixLines } : {}),
+				},
+				modelCap,
+			);
+			fittedModelText = fittedHeader.text;
+			nextRecord = {
+				appliedMode: "metadata-only",
+				kind: result.kind,
+				capturedBytes: previous.capturedBytes,
+				displayedBytes: previous.displayedBytes,
+				truncated: previous.contextTruncated,
+				details: result.details,
+				offloadPath: trustedPriorPath,
+				...(trustedPriorError === undefined ? {} : { offloadError: trustedPriorError }),
+				followUpHint: hint,
+				...(previous.summaryProvenance === undefined ? {} : { provenance: previous.summaryProvenance }),
+				...(previous.fallback === undefined ? {} : { fallback: previous.fallback }),
+				prefixLines,
+				headerLines: fittedHeader.lines,
+				body: "",
+				hasRetrieval: fittedHeader.hasRetrieval,
+				projectedText: fittedModelText,
+			};
+		} else {
+			if (appliedMode === "full") {
+				appliedMode = "bounded";
+				downgrade = { from: "full", to: "bounded", reason: "hard-budget" };
+			}
+			const trustedBody = record !== undefined ? `${record.body}${extraAfter}` : modelText;
+			modelOffload =
+				trustedPriorPath !== null
+					? { ok: true, path: trustedPriorPath }
+					: writeToolOffloadWithError(trustedBody, context, offloadMaxBytes);
+			const resolvedOffloadPath = modelOffload.ok ? modelOffload.path : null;
+			const resolvedOffloadError = modelOffload.ok ? undefined : modelOffload.error;
+			const fittedHeader = fitDispositionHeader(
+				{
+					appliedMode,
+					kind: result.kind,
+					capturedBytes: previous.capturedBytes,
+					displayedBytes: previous.displayedBytes,
+					truncated: true,
+					details: result.details,
+					offloadPath: resolvedOffloadPath,
+					...(resolvedOffloadError === undefined ? {} : { offloadError: resolvedOffloadError }),
+					followUpHint: hint,
+					...(previous.summaryProvenance === undefined ? {} : { provenance: previous.summaryProvenance }),
+					...(previous.fallback === undefined ? {} : { fallback: previous.fallback }),
+					...(prefixLines.length > 0 ? { prefixLines } : {}),
+				},
+				modelCap,
+			);
+			const headerBytes = byteLength(fittedHeader.text);
+			const bodyBudget = fittedHeader.hasRetrieval ? modelCap - headerBytes - 1 : 0;
+			const excerpt = bodyBudget > 0 ? cutScopedBody(trustedBody, bodyBudget, modelOverflow) : "";
+			fittedModelText = excerpt.length > 0 ? `${fittedHeader.text}\n${excerpt}` : fittedHeader.text;
+			nextRecord = {
+				appliedMode,
+				kind: result.kind,
+				capturedBytes: previous.capturedBytes,
+				displayedBytes: previous.displayedBytes,
+				truncated: true,
+				details: result.details,
+				offloadPath: resolvedOffloadPath,
+				...(resolvedOffloadError === undefined ? {} : { offloadError: resolvedOffloadError }),
+				followUpHint: hint,
+				...(previous.summaryProvenance === undefined ? {} : { provenance: previous.summaryProvenance }),
+				...(previous.fallback === undefined ? {} : { fallback: previous.fallback }),
+				prefixLines,
+				headerLines: fittedHeader.lines,
+				body: excerpt,
+				hasRetrieval: fittedHeader.hasRetrieval,
+				projectedText: fittedModelText,
+			};
+		}
+	}
+
+	const fittedDisplay = fitDisplay(displayText, displayCap, displayOverflow, modelOffload);
+	const offload = fittedDisplay.offload ?? modelOffload;
+	const offloadPath = offload?.ok ? offload.path : (previous.offloadPath ?? existingOffloadPath(result.details));
+	const offloadError = offload !== null && !offload.ok ? offload.error : undefined;
+
+	const displayedBytes = byteLength(fittedDisplay.text);
+	const contextBytes = byteLength(fittedModelText);
+	const presentationTruncated = previous.presentationTruncated || fittedDisplay.truncated;
+	const contextTruncated = previous.contextTruncated || modelTruncated;
+
+	const nextDisposition: ToolResultDispositionMetadata = {
+		...previous,
+		presentation: { ...previous.presentation, maxBytes: displayCap, content: fittedDisplay.text },
+		context: { ...previous.context, appliedMode, maxBytes: modelCap },
+		displayedBytes,
+		contextBytes,
+		presentationTruncated,
+		contextTruncated,
+		...(downgrade === undefined ? {} : { downgrade }),
+		...(offloadPath !== null && offloadPath !== undefined ? { offloadPath } : {}),
+		...(contextTruncated && previous.retrieval === undefined
+			? {
+					retrieval:
+						offloadPath !== null && offloadPath !== undefined
+							? `read ${offloadPath} with offset and limit to retrieve omitted content`
+							: formatUnstoredToolResultRetrieval(hint, offloadError),
+				}
+			: {}),
+	};
+	const details: ToolResultDetails = { ...(result.details ?? {}), resultDisposition: nextDisposition };
+	const currentSize = detailsRecord(result.details, "resultSize");
+	if (currentSize !== null) {
+		details.resultSize = {
+			...currentSize,
+			shownBytes: displayedBytes,
+			maxBytes: displayCap,
+			truncated: currentSize.truncated === true || fittedDisplay.truncated,
+			...(offloadPath !== null && offloadPath !== undefined ? { offloadPath } : {}),
+			...(offloadError !== undefined ? { offloadError } : {}),
+		};
+	}
+	const refitted: ToolResult = {
+		...result,
+		...(result.kind === "ok" ? { output: fittedDisplay.text } : { message: fittedDisplay.text }),
+		modelContext: fittedModelText,
+		details,
+	};
+	if (nextRecord !== null) return recordDispositionProjection(refitted, nextDisposition, nextRecord);
+	return refitted;
+}
+
+/**
+ * Fit a trusted collected background shell result inside the collecting invocation's budget (#66).
+ * Uses the stored result's trusted in-process projection record rather than parsing stdout, emits a
+ * compact complete receipt when the full header cannot fit, keeps shell id, outcome, stop facts and
+ * retrieval metadata intact, and never reconstructs metadata-only output from display.
+ */
+function fitCollectedShellResult(
+	spec: ToolSpec,
+	result: ToolResult,
+	context: ToolResultShapeContext | undefined,
+	sizing: ResolvedResultSizing,
+): ToolResult {
+	const record = sizing.collectedShell;
+	if (record === undefined) return result;
+	const cap = sizing.maxBytes;
+	const storedDisposition = existingDisposition(record.storedResult.details);
+	const storedRec = dispositionProjectionRecord(record.storedResult, storedDisposition);
+	const storedSize = detailsRecord(record.storedResult.details, "resultSize");
+	const launchTruncated =
+		storedDisposition !== null ? storedDisposition.contextTruncated : storedSize?.truncated === true;
+	const isMetadataOnly = storedDisposition?.context.appliedMode === "metadata-only";
+	const launchCapNote =
+		cap > record.launchCapBytes && launchTruncated
+			? `[shell output was bounded to ${record.launchCapBytes} bytes at launch; raising context.toolResultMaxBytes to ${cap} at collect time cannot restore bytes omitted at launch]`
+			: "";
+	const hint = followUpHint(spec, sizing);
+	const offloadMaxBytes = offloadMaxBytesFor(spec, sizing);
+	const storedModelBody = record.storedResult.modelContext ?? resultText(record.storedResult);
+	const baseRendered = `${record.header}\n${storedModelBody}`;
+	const compactShellHeader = backgroundShellOutcome({
+		...record.shell,
+		state: "finished",
+		result: record.storedResult,
+	});
+	const notePrefix = sizing.approvalNote === undefined ? "" : `${sizing.approvalNote}\n`;
+	const warning = INSTRUCTION_SHAPED_NOTE;
+
+	const insertLaunchNote = (text: string): string => {
+		if (launchCapNote.length === 0 || text.includes(launchCapNote)) return text;
+		const headerIndex = text.indexOf(record.header);
+		if (headerIndex < 0) return `${launchCapNote}\n${text}`;
+		const after = headerIndex + record.header.length;
+		return `${text.slice(0, after)}\n${launchCapNote}${text.slice(after)}`;
+	};
+
+	const fitOne = (
+		raw: string,
+		priorOffload: ToolOffloadOutcome | null,
+	): { text: string; truncated: boolean; offload: ToolOffloadOutcome | null } => {
+		const withNote = notePrefix.length > 0 ? `${notePrefix}${raw}` : raw;
+		const candidate = insertLaunchNote(withNote);
+		if (byteLength(candidate) <= cap) return { text: candidate, truncated: false, offload: priorOffload };
+
+		const outer = splitOuterAround(raw, baseRendered);
+		const extraBefore = outer?.before ?? "";
+		const extraAfter = outer?.after ?? "";
+		const hasWarning =
+			raw.includes(warning) || storedModelBody.includes(warning) || (storedRec?.prefixLines.includes(warning) ?? false);
+		const prefixLines = collectHostPrefixLines({
+			...(sizing.approvalNote === undefined ? {} : { approvalNote: sizing.approvalNote }),
+			hasWarning,
+			extraBefore,
+			...(storedRec === undefined ? {} : { priorPrefixLines: storedRec.prefixLines }),
+		});
+		const optionalLines = launchCapNote.length > 0 ? [launchCapNote] : [];
+		const collectReason =
+			cap < record.launchCapBytes ? `Shortened to collecting context.toolResultMaxBytes (${cap} bytes).` : hint;
+		const trustedPriorPath =
+			storedRec?.offloadPath ??
+			storedDisposition?.offloadPath ??
+			existingOffloadPath(record.storedResult.details) ??
+			existingOffloadPath(result.details);
+
+		if (storedDisposition !== null) {
+			if (isMetadataOnly) {
+				const fittedHeader = fitDispositionHeader(
+					{
+						appliedMode: "metadata-only",
+						kind: record.storedResult.kind,
+						capturedBytes: storedDisposition.capturedBytes,
+						displayedBytes: storedDisposition.displayedBytes,
+						truncated: storedDisposition.contextTruncated,
+						details: record.storedResult.details,
+						offloadPath: trustedPriorPath,
+						...(storedRec?.offloadError === undefined ? {} : { offloadError: storedRec.offloadError }),
+						followUpHint: hint,
+						...(storedDisposition.summaryProvenance === undefined ? {} : { provenance: storedDisposition.summaryProvenance }),
+						...(storedDisposition.fallback === undefined ? {} : { fallback: storedDisposition.fallback }),
+						...(prefixLines.length > 0 ? { prefixLines } : {}),
+						shellHeader: record.header,
+						compactShellHeader,
+						...(optionalLines.length > 0 ? { optionalLines } : {}),
+					},
+					cap,
+				);
+				return { text: fittedHeader.text, truncated: true, offload: priorOffload };
+			}
+
+			const trustedBody =
+				storedRec !== undefined
+					? `${storedRec.body}${extraAfter}`
+					: `${hasWarning ? storedModelBody.split(warning).join("").trimStart() : storedModelBody}${extraAfter}`;
+			const offloadSource = storedRec !== undefined ? storedRec.body : storedModelBody;
+			const offload =
+				priorOffload ??
+				(trustedPriorPath !== null
+					? { ok: true, path: trustedPriorPath }
+					: writeToolOffloadWithError(offloadSource, context, offloadMaxBytes));
+			const appliedMode =
+				storedDisposition.context.appliedMode === "full" ? "bounded" : storedDisposition.context.appliedMode;
+			const fittedHeader = fitDispositionHeader(
+				{
+					appliedMode,
+					kind: record.storedResult.kind,
+					capturedBytes: storedDisposition.capturedBytes,
+					displayedBytes: storedDisposition.displayedBytes,
+					truncated: true,
+					details: record.storedResult.details,
+					offloadPath: offload.ok ? offload.path : null,
+					...(offload.ok ? {} : { offloadError: offload.error }),
+					followUpHint: collectReason,
+					...(storedDisposition.summaryProvenance === undefined ? {} : { provenance: storedDisposition.summaryProvenance }),
+					...(storedDisposition.fallback === undefined ? {} : { fallback: storedDisposition.fallback }),
+					...(prefixLines.length > 0 ? { prefixLines } : {}),
+					shellHeader: record.header,
+					compactShellHeader,
+					...(optionalLines.length > 0 ? { optionalLines } : {}),
+				},
+				cap,
+			);
+			const headerBytes = byteLength(fittedHeader.text);
+			const bodyBudget = fittedHeader.hasRetrieval ? cap - headerBytes - 1 : 0;
+			const excerpt = bodyBudget > 0 ? cutScopedBody(trustedBody, bodyBudget, "head-tail") : "";
+			const text = excerpt.length > 0 ? `${fittedHeader.text}\n${excerpt}` : fittedHeader.text;
+			return { text, truncated: true, offload };
+		}
+
+		// Plain non-dispositioned background result: fit header + body directly without parsing stdout (#66).
+		const offload =
+			priorOffload ??
+			(trustedPriorPath !== null
+				? { ok: true, path: trustedPriorPath }
+				: writeToolOffloadWithError(storedModelBody, context, offloadMaxBytes));
+		const nonApprovalPrefix = prefixLines.filter((line) => line !== sizing.approvalNote && line !== warning);
+		const shellPrefix = `${[...nonApprovalPrefix, record.header, ...optionalLines].join("\n")}\n`;
+		const body = `${hasWarning ? storedModelBody.split(warning).join("").trimStart() : storedModelBody}${extraAfter}`;
+		const fitted = fitScopedTextWithNotice({
+			text: body,
+			maxBytes: cap,
+			overflow: "head-tail",
+			hint: collectReason,
+			offload,
+			...(notePrefix.length > 0 ? { approvalPrefix: notePrefix } : {}),
+			leadingPrefix: `${hasWarning ? `${warning}\n\n` : ""}${shellPrefix}`,
+		});
+		if (fitted.includes(record.shell.id)) return { text: fitted, truncated: true, offload };
+		const compact = fitDispositionHeader(
+			{
+				appliedMode: "bounded",
+				kind: record.storedResult.kind,
+				capturedBytes: byteLength(storedModelBody),
+				displayedBytes: 0,
+				truncated: true,
+				details: record.storedResult.details,
+				offloadPath: offload.ok ? offload.path : null,
+				...(offload.ok ? {} : { offloadError: offload.error }),
+				followUpHint: collectReason,
+				...(prefixLines.length > 0 ? { prefixLines } : {}),
+				shellHeader: record.header,
+				compactShellHeader,
+			},
+			cap,
+		);
+		return { text: compact.text, truncated: true, offload };
+	};
+
+	const rawText = resultText(result);
+	const fittedText = fitOne(rawText, null);
+	const fittedModel = result.modelContext === undefined ? undefined : fitOne(result.modelContext, fittedText.offload);
+	const offload = fittedModel?.offload ?? fittedText.offload;
+	const anyTruncated = fittedText.truncated || (fittedModel?.truncated ?? false);
+	const existingDetails = result.details ?? {};
+	const nextDetails: ToolResultDetails = anyTruncated
+		? {
+				...existingDetails,
+				resultSize: {
+					bytes: byteLength(rawText),
+					shownBytes: byteLength(fittedText.text),
+					maxBytes: cap,
+					truncated: true,
+					policy: "bounded",
+					followUpHint: hint,
+					...(offload?.ok ? { offloadPath: offload.path } : {}),
+					...(offload !== null && !offload.ok ? { offloadError: offload.error } : {}),
+				},
+			}
+		: existingDetails;
+	return {
+		...result,
+		...(result.kind === "ok" ? { output: fittedText.text } : { message: fittedText.text }),
+		...(fittedModel === undefined ? {} : { modelContext: fittedModel.text }),
+		details: nextDetails,
+	};
+}
+
+/**
  * Apply the default byte cap or one declared canonical disposition. Registry calls
  * this once, after middleware annotations have produced the terminal result.
  */
@@ -501,19 +1555,46 @@ function shapeTextToolResultBody(
 	result: ToolResult,
 	context?: ToolResultShapeContext,
 	requestedDisposition?: ToolResultDisposition,
+	sizing?: ResolvedResultSizing,
 ): ToolResult {
-	if (existingDisposition(result.details) !== null) return result;
-	const hardMaxBytes = maxBytesFor(spec, context);
-	const disposition = normalizeToolResultDisposition(spec, hardMaxBytes, requestedDisposition);
-	if (disposition === null) return shapeByteCappedToolResult(spec, result, context);
+	const resolved = sizing ?? resolveResultSizing(spec, context);
+	if (resolved.collectedShell !== undefined) {
+		return fitCollectedShellResult(spec, result, context, resolved);
+	}
+	const priorDisposition = existingDisposition(result.details);
+	if (priorDisposition !== null) {
+		if (!resolved.strictFit) return result;
+		return refitExistingDisposition(spec, result, context, resolved, priorDisposition);
+	}
+	const hardMaxBytes = resolved.maxBytes;
+	const disposition = resolved.delegated
+		? null
+		: normalizeToolResultDisposition(spec, hardMaxBytes, requestedDisposition);
+	if (disposition === null) return shapeByteCappedToolResult(spec, result, context, "head", resolved);
 
-	const capturedText = resultText(result);
+	const rawCapturedText = resultText(result);
+	const warning = INSTRUCTION_SHAPED_NOTE;
+	const leadingWarning = resolved.strictFit && rawCapturedText.startsWith(`${warning}\n\n`);
+	const hasWarning =
+		resolved.strictFit && (rawCapturedText.includes(warning) || result.modelContext?.includes(warning) === true);
+	const capturedText = leadingWarning ? rawCapturedText.slice(warning.length + 2) : rawCapturedText;
 	const capturedBytes = capturedBytesFor(result, capturedText);
+	const prefixLines: string[] = [
+		...(resolved.strictFit && resolved.approvalNote !== undefined ? [resolved.approvalNote] : []),
+		...(hasWarning ? [warning, ""] : []),
+	];
+	const projectionSourceText =
+		hasWarning && !leadingWarning ? capturedText.split(warning).join("").trimStart() : capturedText;
+	const displaySizing: ResolvedResultSizing = {
+		...resolved,
+		maxBytes: disposition.presentation.maxBytes,
+	};
 	let displayed = shapeByteCappedToolResult(
 		specWithDisplayCap(spec, disposition.presentation.maxBytes),
 		result,
 		context,
 		disposition.presentation.overflow,
+		displaySizing,
 	);
 	if (disposition.fallback !== undefined) displayed = withFallbackNotice(displayed, disposition.fallback);
 	let displayedText = resultText(displayed);
@@ -521,8 +1602,10 @@ function shapeTextToolResultBody(
 	let offloadPath = existingOffloadPath(displayed.details);
 	const existingOffloadError = detailsRecord(displayed.details, "resultSize")?.offloadError;
 	let offloadError = typeof existingOffloadError === "string" ? existingOffloadError : undefined;
+	const hint = followUpHint(spec, resolved);
+	const offloadMaxBytes = offloadMaxBytesFor(spec, resolved);
 	const projectionInput = {
-		text: capturedText,
+		text: projectionSourceText,
 		kind: result.kind,
 		details: displayed.details,
 		disposition,
@@ -530,7 +1613,8 @@ function shapeTextToolResultBody(
 		displayedBytes,
 		offloadPath,
 		...(offloadError === undefined ? {} : { offloadError }),
-		followUpHint: followUpHint(spec),
+		followUpHint: hint,
+		...(prefixLines.length > 0 ? { prefixLines } : {}),
 	};
 	// Project first, then decide on retrieval. A projection that already carries
 	// every captured byte (a short `summary`, a `full` inside budget) needs no
@@ -541,7 +1625,7 @@ function shapeTextToolResultBody(
 		const offload = writeToolOffloadWithError(
 			capturedText,
 			context,
-			offloadMaxBytesFor(spec),
+			offloadMaxBytes,
 			projection.summaryProvenance?.sourceSha256,
 		);
 		if (offload.ok) {
@@ -552,7 +1636,7 @@ function shapeTextToolResultBody(
 				capturedBytes,
 				displayedBytes,
 				disposition.presentation.maxBytes,
-				followUpHint(spec),
+				hint,
 			);
 			displayedText = resultText(displayed);
 			displayedBytes = byteLength(displayedText);
@@ -573,7 +1657,7 @@ function shapeTextToolResultBody(
 					maxBytes: numberField(current, "maxBytes") ?? disposition.presentation.maxBytes,
 					truncated: true,
 					policy: typeof current.policy === "string" ? current.policy : "disposition",
-					followUpHint: typeof current.followUpHint === "string" ? current.followUpHint : followUpHint(spec),
+					followUpHint: typeof current.followUpHint === "string" ? current.followUpHint : hint,
 					...current,
 					offloadError,
 				}),
@@ -614,18 +1698,36 @@ function shapeTextToolResultBody(
 			? {
 					retrieval:
 						offloadPath === null
-							? formatUnstoredToolResultRetrieval(followUpHint(spec), offloadError)
+							? formatUnstoredToolResultRetrieval(hint, offloadError)
 							: `read ${offloadPath} with offset and limit to retrieve omitted content`,
 				}
 			: {}),
 		...(projection.summaryProvenance === undefined ? {} : { summaryProvenance: projection.summaryProvenance }),
 		...(disposition.fallback === undefined ? {} : { fallback: disposition.fallback }),
 	};
-	return {
+	const projectedResult: ToolResult = {
 		...displayed,
 		details: { ...(displayed.details ?? {}), resultDisposition: metadata },
 		modelContext: projection.text,
 	};
+	return recordDispositionProjection(projectedResult, metadata, {
+		appliedMode: projection.appliedMode,
+		kind: result.kind,
+		capturedBytes,
+		displayedBytes,
+		truncated: projection.truncated,
+		details: displayed.details,
+		offloadPath,
+		...(offloadError === undefined ? {} : { offloadError }),
+		followUpHint: hint,
+		...(projection.summaryProvenance === undefined ? {} : { provenance: projection.summaryProvenance }),
+		...(disposition.fallback === undefined ? {} : { fallback: disposition.fallback }),
+		prefixLines,
+		headerLines: projection.headerLines,
+		body: projection.body,
+		hasRetrieval: projection.hasRetrieval,
+		projectedText: projection.text,
+	});
 }
 
 /** Keep the harness warning visible even when the chosen projection omits the source body. */
@@ -634,37 +1736,61 @@ function shapeTextToolResult(
 	result: ToolResult,
 	context?: ToolResultShapeContext,
 	requestedDisposition?: ToolResultDisposition,
+	sizing?: ResolvedResultSizing,
 ): ToolResult {
-	const shaped = shapeTextToolResultBody(spec, result, context, requestedDisposition);
+	const resolved = sizing ?? resolveResultSizing(spec, context);
+	const shaped = shapeTextToolResultBody(spec, result, context, requestedDisposition, resolved);
 	const warning = INSTRUCTION_SHAPED_NOTE;
-	if (!resultText(result).includes(warning)) return shaped;
-	const hardMaxBytes = maxBytesFor(spec, context);
-	const disposition = normalizeToolResultDisposition(spec, hardMaxBytes, requestedDisposition);
-	const preserve = (text: string, cap: number, tail: boolean): string => {
-		if (text.startsWith(warning) && byteLength(text) <= cap) return text;
-		const prefix = `${warning}\n\n`;
-		const remainder = text.split(warning).join("").trimStart();
+	if (!resultText(result).includes(warning) && result.modelContext?.includes(warning) !== true) return shaped;
+	const hardMaxBytes = resolved.maxBytes;
+	const disposition = resolved.delegated
+		? null
+		: normalizeToolResultDisposition(spec, hardMaxBytes, requestedDisposition);
+	const previous = existingDisposition(shaped.details);
+	const expectedPrefix =
+		resolved.strictFit && resolved.approvalNote !== undefined ? `${resolved.approvalNote}\n${warning}` : warning;
+	const preserve = (text: string, cap: number, tail: boolean): { text: string; relocated: boolean } => {
+		if (cap <= 0) return { text: "", relocated: false };
+		if (text.startsWith(expectedPrefix) && byteLength(text) <= cap) return { text, relocated: false };
+		const approvalPrefix = resolved.strictFit && resolved.approvalNote !== undefined ? `${resolved.approvalNote}\n` : "";
+		const prefix = `${approvalPrefix}${warning}\n\n`;
+		const withoutApproval =
+			approvalPrefix.length > 0 && text.startsWith(approvalPrefix) ? text.slice(approvalPrefix.length) : text;
+		const remainder = withoutApproval.split(warning).join("").trimStart();
 		const allowance = Math.max(0, cap - byteLength(prefix));
-		if (allowance === 0) return truncateUtf8(warning, cap, "");
+		if (allowance === 0) return { text: truncateUtf8(`${approvalPrefix}${warning}`, cap, ""), relocated: true };
 		const body = tail
 			? truncateTail(remainder, { maxBytes: allowance, maxLines: Number.MAX_SAFE_INTEGER }).content
 			: truncateUtf8(remainder, allowance, "");
-		return prefix + body;
+		return { text: prefix + body, relocated: true };
 	};
-	const output = preserve(
-		resultText(shaped),
-		Math.min(hardMaxBytes, disposition?.presentation.maxBytes ?? hardMaxBytes),
-		disposition?.presentation.overflow === "tail",
+	const displayCap = Math.min(
+		hardMaxBytes,
+		disposition?.presentation.maxBytes ?? previous?.presentation.maxBytes ?? hardMaxBytes,
 	);
-	const modelContext =
+	const modelCap = Math.min(hardMaxBytes, disposition?.context.maxBytes ?? previous?.context.maxBytes ?? hardMaxBytes);
+	const preservedOutput = preserve(
+		resultText(shaped),
+		displayCap,
+		(disposition?.presentation.overflow ?? previous?.presentation.overflow) === "tail",
+	);
+	const preservedModel =
 		shaped.modelContext === undefined
 			? undefined
 			: preserve(
 					shaped.modelContext,
-					Math.min(hardMaxBytes, disposition?.context.maxBytes ?? hardMaxBytes),
+					modelCap,
 					disposition?.context.mode === "bounded" && disposition.context.excerpt === "tail",
 				);
-	const previous = existingDisposition(shaped.details);
+	const output = preservedOutput.text;
+	const modelContext = preservedModel?.text;
+	// Record trusted warning relocation on the chain identity so observation settlement excludes only stripped
+	// warning spans instead of stopping its prefix scan at the first relocated warning (#66).
+	const modelRelocated = preservedModel !== undefined ? preservedModel.relocated : preservedOutput.relocated;
+	if (modelRelocated && Array.isArray(shaped.details?.chainResults)) {
+		relocatedWarningChains.add(shaped.details.chainResults);
+	}
+	if (output === resultText(shaped) && modelContext === shaped.modelContext) return shaped;
 	const details = { ...shaped.details };
 	if (previous !== null)
 		details.resultDisposition = {
@@ -678,12 +1804,14 @@ function shapeTextToolResult(
 		};
 	const size = detailsRecord(shaped.details, "resultSize");
 	if (size !== null) details.resultSize = { ...size, shownBytes: byteLength(output) };
-	return {
+	const preserved: ToolResult = {
 		...shaped,
 		...(shaped.kind === "ok" ? { output } : { message: output }),
 		...(modelContext === undefined ? {} : { modelContext }),
 		details,
 	};
+	carryDispositionProjection(shaped, preserved);
+	return preserved;
 }
 
 /** The note that stands in for images a result could not carry. */
@@ -702,20 +1830,20 @@ export function shapeToolResult(
 	result: ToolResult,
 	context?: ToolResultShapeContext,
 	requestedDisposition?: ToolResultDisposition,
+	sizing?: ResolvedResultSizing,
 ): ToolResult {
-	if (result.kind !== "ok" || !result.images?.length)
-		return shapeTextToolResult(spec, result, context, requestedDisposition);
-	const hardMaxBytes = maxBytesFor(spec, context);
-	const disposition = normalizeToolResultDisposition(spec, hardMaxBytes, requestedDisposition);
+	const resolved = sizing ?? resolveResultSizing(spec, context);
+	if (result.kind !== "ok" || !result.images?.length) {
+		return shapeTextToolResult(spec, result, context, requestedDisposition, resolved);
+	}
+	const hardMaxBytes = resolved.maxBytes;
+	const disposition = resolved.delegated
+		? null
+		: normalizeToolResultDisposition(spec, hardMaxBytes, requestedDisposition);
 	const maxBytes = Math.min(hardMaxBytes, disposition?.context.maxBytes ?? hardMaxBytes);
-	const configuredImageMax = spec.metadata?.resultSizePolicy?.imageMaxBytes;
 	const imageMaxBytes =
-		typeof configuredImageMax === "number" && Number.isFinite(configuredImageMax) && configuredImageMax > maxBytes
-			? Math.min(
-					Math.floor(configuredImageMax),
-					context?.toolResultMaxBytes ?? Number.POSITIVE_INFINITY,
-					disposition?.context.maxBytes ?? Number.POSITIVE_INFINITY,
-				)
+		resolved.imageMaxBytes !== undefined
+			? Math.min(resolved.imageMaxBytes, disposition?.context.maxBytes ?? Number.POSITIVE_INFINITY)
 			: maxBytes;
 	const images: NonNullable<typeof result.images> = [];
 	let imageBytes = 0;
@@ -723,15 +1851,42 @@ export function shapeToolResult(
 	// engine/agent.ts omitImageBlocks projects them per request and switching to
 	// a vision model later sees the original image (pi #11750).
 	const retainImages = spec.name === ToolNames.Read || acceptsImageInput({ vision: context?.supportsImages });
+	// Keep at least 512 bytes (or room for an approval fact line plus margin) for text/notices alongside images (#66).
+	const imageTextReserve = resolved.strictFit
+		? Math.max(512, resolved.approvalNote === undefined ? 0 : byteLength(resolved.approvalNote) + 64)
+		: 512;
 	for (const image of result.images) {
 		const bytes = byteLength(image.data);
-		if (retainImages && disposition?.context.mode !== "metadata-only" && bytes + imageBytes < imageMaxBytes - 512) {
+		if (
+			retainImages &&
+			disposition?.context.mode !== "metadata-only" &&
+			bytes + imageBytes < imageMaxBytes - imageTextReserve
+		) {
 			images.push(image);
 			imageBytes += bytes;
 		}
 	}
 	const omitted = result.images.length - images.length;
 	const notice = imageOmissionNotice(omitted);
+	if (resolved.strictFit) {
+		// Scoped image results (e.g. mixed-media MCP) share one strict combined cap including notices (#66).
+		const remaining = Math.max(0, Math.min(maxBytes, imageMaxBytes - imageBytes));
+		const withNotice: ToolResult = {
+			...result,
+			output: notice + result.output,
+			...(result.modelContext === undefined ? {} : { modelContext: notice + result.modelContext }),
+			images,
+		};
+		const shaped = shapeTextToolResult(
+			spec,
+			withNotice,
+			{ ...context, toolResultMaxBytes: remaining },
+			requestedDisposition,
+			{ ...resolved, maxBytes: remaining, imageMaxBytes: remaining, strictFit: true },
+		);
+		if (shaped.kind !== "ok") return shaped;
+		return { ...shaped, images };
+	}
 	const remaining = Math.max(1, Math.min(maxBytes, imageMaxBytes - imageBytes));
 	const shaped = shapeTextToolResult(
 		spec,

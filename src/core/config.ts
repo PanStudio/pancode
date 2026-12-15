@@ -65,18 +65,39 @@ export function semanticUsable(
 }
 
 const reportedSettingsWarnings = new Set<string>();
+// Matches `MIN_BUDGET_SLICE_BYTES` in `src/tools/observation.ts`; kept here so `src/core/` does not import `src/tools/` (#66).
+const MIN_OBSERVATION_SLICE_BYTES = 1024;
 
-/** Report accepted but inactive configuration once per process (#432). */
+function emitSettingsWarningOnce(warning: string): void {
+	if (reportedSettingsWarnings.has(warning)) return;
+	reportedSettingsWarnings.add(warning);
+	writeDiagnostic(warning, "warning");
+}
+
+/** Report accepted but inactive or floored configuration once per process (#432, #66). */
 export function reportSettingsWarnings(settings: Readonly<PancodeSettings>): void {
+	const limits = settings.safety.limits;
+	// Both keys accept values from 1 to keep existing settings files valid, while `src/tools/observation.ts`
+	// floors effective pools at one 1024-byte grant slice (#66). Warn before the semantic early return.
+	const observationChecks: ReadonlyArray<readonly [string, number | null]> = [
+		["safety.limits.observationBytesPerTurn", limits.observationBytesPerTurn],
+		["safety.limits.templateObservationBytesPerTurnMax", limits.templateObservationBytesPerTurnMax],
+	];
+	for (const [key, value] of observationChecks) {
+		if (value !== null && value < MIN_OBSERVATION_SLICE_BYTES) {
+			emitSettingsWarningOnce(
+				`Settings warning: ${key} is ${value}, below the ${MIN_OBSERVATION_SLICE_BYTES}-byte slice, so PanCode grants at least one ${MIN_OBSERVATION_SLICE_BYTES}-byte slice where this limit applies.`,
+			);
+		}
+	}
 	const semantic = settings.context.semantic;
 	if (!semantic.enabled || semanticUsable(settings)) return;
 	const missing: string[] = [];
 	if (semanticEmbedTarget(settings) === null) missing.push("routes.embed");
 	if (!semantic.assetIdentity?.trim()) missing.push("context.semantic.assetIdentity");
-	const warning = `Settings warning: context.semantic.enabled is inactive; missing ${missing.join(", ")}. Run \`pancode semantic configure\` to pin them.`;
-	if (reportedSettingsWarnings.has(warning)) return;
-	reportedSettingsWarnings.add(warning);
-	writeDiagnostic(warning, "warning");
+	emitSettingsWarningOnce(
+		`Settings warning: context.semantic.enabled is inactive; missing ${missing.join(", ")}. Run \`pancode semantic configure\` to pin them.`,
+	);
 }
 
 export function settingsPath(): string {

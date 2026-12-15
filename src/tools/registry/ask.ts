@@ -14,7 +14,6 @@ import {
 	type SafetyJudgeOutcome,
 } from "../../domains/safety/safety-judge.js";
 import { DEFAULT_AUTONOMY_LEVEL } from "../../lib/autonomy/autonomy.js";
-import { withApprovalNote } from "../approval-note.js";
 import { approvalConsequencesOf, disposeAdmissionArgs } from "./call-prep.js";
 import type { PermissionRequiredMeta, RegistryVerdict, ToolInvokeOptions } from "./contract.js";
 import type { AdmitOutcome, ParkedCall, RegistryScope } from "./scope.js";
@@ -68,10 +67,9 @@ export function createRegistryAsk(reg: RegistryScope) {
 		if (scopedSpec !== undefined) {
 			const allowed = escapeScopeAllowedDecision(outcome.decision);
 			reg.recordRegistryDisposition(admissionCall, allowed, "allowed", { reasonCode: ESCAPE_SCOPE_ALLOW_REASON_CODE });
-			const verdict = await reg.runSpec(scopedSpec, admissionCall, allowed, options, admittedLanding);
-			return verdict.kind === "ok"
-				? { ...verdict, result: withApprovalNote(verdict.result, { reusedEscapeScope: true }) }
-				: verdict;
+			// Pass the reused-scope approval note into `runSpec` so scoped results fit it inside their
+			// byte bound and retain their WeakMap sizing identity for gateway delegation (#66).
+			return reg.runSpec(scopedSpec, admissionCall, allowed, options, admittedLanding, { reusedEscapeScope: true });
 		}
 		// The scope a session option would offer for this escape: on the card, or to contained yolo's next ask_user.
 		const offeredScope = mainAsk ? (deps.escapeScopes?.scopeFor(admissionCall, outcome.decision) ?? null) : null;

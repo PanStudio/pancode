@@ -26,6 +26,7 @@ import type {
 import { type NavIndex, unpackNavIndex } from "./nav-index.js";
 import type { Codewiki } from "./schema.js";
 
+// Fixed 120 s codewiki build watchdog; pairs with the 1,024 MB worker V8 heap cap to isolate the host process (#66).
 const BUILD_TIMEOUT_MS = 120_000;
 const NAV_WORKER_IDLE_MS = 5 * 60_000;
 /**

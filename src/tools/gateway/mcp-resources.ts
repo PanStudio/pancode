@@ -34,14 +34,14 @@ import {
 	renderMcpContent,
 	resourceLinkLine,
 } from "../../domains/mcp/index.js";
-import { acceptsImageInput } from "../../domains/providers/image-input.js";
 import type { WorkerMcpAttestation } from "../../domains/safety/worker-permit.js";
 import { readMaxBytes } from "../read.js";
+import { invocationToolResultMaxBytes, markSourceTruncatedResult } from "../result-shaping.js";
 import type { ToolResult, ToolSpec } from "../tool-spec.js";
 import {
 	boundedImageResult,
+	fitSourceTruncatedMcpText,
 	imageBlocks,
-	MCP_RESULT_CONTEXT_BYTES,
 	mcpCallFailureText,
 	offloadedBinaryText,
 } from "./mcp-call-results.js";
@@ -53,6 +53,8 @@ const LEGACY_RESOURCE_LIST_FRESH_MS = 60_000;
 const PROMPT_TEXT_CHARS = 200;
 /** A prompt name that reads as one slash token after `/<id>:`. */
 const PROMPT_COMMAND_NAME = /^[A-Za-z0-9_][A-Za-z0-9_.:-]{0,63}$/u;
+
+const MCP_RESOURCE_FOLLOW_UP_HINT = "Read the offloaded file in windows.";
 
 /** Whether a server-declared prompt name is carried as a `/<id>:<prompt>` slash command. */
 export function isMcpPromptCommandName(name: string): boolean {
@@ -273,9 +275,11 @@ export function resourceCapabilitySpecs(host: McpResourceHost, state: ServerStat
 			objective: `list MCP server ${declaration.id}'s resources`,
 			uiLabel: `${declaration.id}/${MCP_RESOURCE_CAPABILITIES.list}`,
 			repeatableRead: true,
+			// Reuse `DEFAULT_RESULT_TEXT_BYTES` as the numeric policy ceiling so `context.toolResultMaxBytes`
+			// governs resource listings uniformly (listings format via `renderResourceListing`, not `renderMcpContent`) (#66).
 			resultSizePolicy: {
 				kind: "bounded",
-				maxBytes: MCP_RESULT_CONTEXT_BYTES,
+				maxBytes: DEFAULT_RESULT_TEXT_BYTES,
 				followUpHint: "Call again with a query that narrows the list, or read the offloaded file in windows.",
 			},
 		},
@@ -314,11 +318,12 @@ export function resourceCapabilitySpecs(host: McpResourceHost, state: ServerStat
 			objective: `read a resource from MCP server ${declaration.id}`,
 			uiLabel: `${declaration.id}/${MCP_RESOURCE_CAPABILITIES.read}`,
 			repeatableRead: true,
+			// Match the 1 MiB `renderMcpContent` ceiling at line 351; `context.toolResultMaxBytes` bounds model context (#66).
 			resultSizePolicy: {
 				kind: "bounded",
-				maxBytes: MCP_RESULT_CONTEXT_BYTES,
+				maxBytes: DEFAULT_RESULT_TEXT_BYTES,
 				imageMaxBytes: readMaxBytes(),
-				followUpHint: "Read the offloaded file in windows.",
+				followUpHint: MCP_RESOURCE_FOLLOW_UP_HINT,
 			},
 		},
 		async run(args, invokeOptions): Promise<ToolResult> {
@@ -369,8 +374,32 @@ export function resourceCapabilitySpecs(host: McpResourceHost, state: ServerStat
 			};
 			const output = neutralizeFraming(shown.text);
 			const images = imageBlocks(result);
-			if (images.length > 0 && acceptsImageInput({ vision: invokeOptions?.supportsImages }))
-				return await boundedImageResult(names.read, output, details, images, invokeOptions);
+			// Route every mixed text+image resource through the observation reservation even when vision is off (#66).
+			if (images.length > 0) {
+				return await boundedImageResult(
+					names.read,
+					output,
+					details,
+					images,
+					invokeOptions,
+					shown.truncated,
+					MCP_RESOURCE_FOLLOW_UP_HINT,
+				);
+			}
+			if (shown.truncated) {
+				const effectiveMaxBytes = Math.min(DEFAULT_RESULT_TEXT_BYTES, invocationToolResultMaxBytes(invokeOptions));
+				const fitted = fitSourceTruncatedMcpText({
+					text: output,
+					maxBytes: effectiveMaxBytes,
+					options: invokeOptions,
+					followUpHint: MCP_RESOURCE_FOLLOW_UP_HINT,
+				});
+				return markSourceTruncatedResult({
+					kind: "ok",
+					output: fitted.text,
+					details: fitted.resultSize !== undefined ? { ...details, resultSize: fitted.resultSize } : details,
+				});
+			}
 			return { kind: "ok", output, details };
 		},
 	};

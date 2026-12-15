@@ -4,7 +4,6 @@
 import type { ToolName } from "../../core/tool-names.js";
 import { DISPATCH_READ_ROOTS_RULE_ID, SESSION_CODE_CONSENT_RULE_ID } from "../../core/views/approval-words.js";
 import { evaluateAdmission } from "../../domains/safety/admission.js";
-import { withApprovalNote } from "../approval-note.js";
 import { disposeAdmissionArgs } from "./call-prep.js";
 import type { OneShotGrant, ToolInvokeOptions, ToolRegistry } from "./contract.js";
 import { withRegistryScope } from "./nested-calls.js";
@@ -169,12 +168,27 @@ export function createRegistryResume(reg: RegistryScope) {
 				// handed calls to the operator.
 				if (grant !== undefined && (grant.issuer ?? "operator") === "operator") deps.safetyJudge?.operatorApproved();
 				if (observed) grant?.onExecution?.({ phase: "start" });
+				// A grant is invisible in the result otherwise, and the model reported
+				// a confirmed call as one that never asked. Pass the approval note into
+				// `runSpec` so scoped results fit it inside their byte bound and keep their
+				// WeakMap sizing identity for single-call gateway delegation (#66).
+				const approvalNoteInput =
+					grant !== undefined
+						? {
+								actionClass: grant.actionClass,
+								requestedBy: grant.requestedBy,
+								ruleId: reg.approvalRailOf(entry.decision),
+								gateReason: entry.meta.gateReason,
+								escapeScopeGranted,
+							}
+						: undefined;
 				const verdict = await reg.runSpec(
 					outcome.spec,
 					entry.call,
 					outcome.decision,
 					approvedOptions,
 					entry.admittedLanding,
+					approvalNoteInput,
 				);
 				if (grant !== undefined && (grant.issuer ?? "operator") === "operator") {
 					reg.refreshHooksAfterGitControlWrite(entry.call, entry.decision, verdict);
@@ -185,25 +199,7 @@ export function createRegistryResume(reg: RegistryScope) {
 						outcome: verdict.kind !== "ok" ? "blocked" : verdict.result.kind === "error" ? "error" : "ok",
 					});
 				}
-				// A grant is invisible in the result otherwise, and the model reported
-				// a confirmed call as one that never asked. The note names the
-				// surface that released the call, because an ACP client or a
-				// remembered escalation is not this session's operator. Only this path
-				// runs a released call, so no ordinary call is annotated.
-				entry.resolve(
-					grant !== undefined && verdict.kind === "ok"
-						? {
-								...verdict,
-								result: withApprovalNote(verdict.result, {
-									actionClass: grant.actionClass,
-									requestedBy: grant.requestedBy,
-									ruleId: reg.approvalRailOf(entry.decision),
-									gateReason: entry.meta.gateReason,
-									escapeScopeGranted,
-								}),
-							}
-						: verdict,
-				);
+				entry.resolve(verdict);
 			});
 		}
 		const next = parked[0];

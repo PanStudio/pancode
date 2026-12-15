@@ -44,6 +44,8 @@ import {
 	setBrowserHermetic,
 } from "./surface.js";
 
+// Fixed per-call operation clock defaults and maxima (#66): run 300 s default / 1,800 s max, serve 120 s, and
+// other operations 90 s; independent of shell and worker budgets.
 const RUN_DEFAULT_TIMEOUT_MS = 300_000;
 const RUN_MAX_TIMEOUT_MS = 1_800_000;
 const SERVE_DEFAULT_TIMEOUT_MS = 120_000;

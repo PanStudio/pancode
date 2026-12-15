@@ -7,18 +7,23 @@ import { neutralizeFraming } from "../../../core/reminder-framing.js";
 import { shellQuote } from "../../../core/shell-quote.js";
 import type { DynamicToolName } from "../../../core/tool-names.js";
 import { mcpToolActionClass, mcpToolConfirmationRule } from "../../../domains/mcp/action-classes.js";
-import { McpError, type McpToolDescriptor } from "../../../domains/mcp/index.js";
-import { acceptsImageInput } from "../../../domains/providers/image-input.js";
+import { DEFAULT_RESULT_TEXT_BYTES, McpError, type McpToolDescriptor } from "../../../domains/mcp/index.js";
 import type { ClassifierCall } from "../../../domains/safety/action-classifier.js";
+import { settleObservationCharge } from "../../observation.js";
 import { readMaxBytes } from "../../read.js";
-import { MCP_DOWNLOADS_DIR, toolOffloadDir } from "../../result-shaping.js";
+import {
+	invocationToolResultMaxBytes,
+	MCP_DOWNLOADS_DIR,
+	markSourceTruncatedResult,
+	toolOffloadDir,
+} from "../../result-shaping.js";
 import type { ToolResult, ToolSpec } from "../../tool-spec.js";
 import { formatSize } from "../../truncate.js";
 import {
 	boundedImageResult,
 	elicitationNote,
+	fitSourceTruncatedMcpText,
 	imageBlocks,
-	MCP_RESULT_CONTEXT_BYTES,
 	mcpCallFailureText,
 	mcpProgressReporter,
 	offloadedBinaryText,
@@ -48,6 +53,9 @@ import {
 } from "../mcp-store-references.js";
 import { surfaceRefusalFor } from "./catalog-view.js";
 import { actionClassFor, type McpCapabilityScope, objectiveOf, toolFilePresentation } from "./scope.js";
+
+const MCP_TOOL_FOLLOW_UP_HINT =
+	"Call again with a narrower query or the server's own limit/page arguments, or read the offloaded file in windows.";
 
 export type BuildMcpToolSpecScope = Pick<
 	McpCapabilityScope,
@@ -135,16 +143,15 @@ export function buildMcpToolSpec(
 			uiLabel: `${declaration.id}/${tool.name}`,
 			repeatableRead:
 				trustClass === "read" && tool.annotations?.readOnlyHint === true && tool.annotations?.idempotentHint === true,
-			// `context.toolResultMaxBytes` bounds MCP output, so an operator on a small
-			// window lowers that one setting (#66); the full text is offloaded and
-			// stays readable by path.
+			// Reuse the 1 MiB MCP block renderer ceiling as the tool policy max; `context.toolResultMaxBytes`
+			// (default 65536) bounds model context via the invocation helper so higher presets are honored (#66).
 			resultSizePolicy: {
 				kind: "bounded",
-				maxBytes: MCP_RESULT_CONTEXT_BYTES,
-				// An image is bounded by read's image budget, never by the text bound its base64 cannot fit.
+				maxBytes: DEFAULT_RESULT_TEXT_BYTES,
+				// Mixed text+image results are bounded by min(effective, reservation.callCapBytes) through the mixed
+				// observation reservation; this policy field keeps the read image ceiling on the spec (#66).
 				imageMaxBytes: readMaxBytes(),
-				followUpHint:
-					"Call again with a narrower query or the server's own limit/page arguments, or read the offloaded file in windows.",
+				followUpHint: MCP_TOOL_FOLLOW_UP_HINT,
 			},
 		},
 		async run(args, invokeOptions): Promise<ToolResult> {
@@ -264,6 +271,7 @@ export function buildMcpToolSpec(
 			state.inflight = (state.inflight ?? 0) + 1;
 			state.lastUsed = performance.now();
 			let headerMismatchResult: ToolResult | null = null;
+			let deferredObservation: ToolResult | null = null;
 			try {
 				const held = files?.held;
 				const result = await client.callTool(tool.name, files?.args ?? prepared?.args ?? args, {
@@ -332,17 +340,50 @@ export function buildMcpToolSpec(
 					...(result.elicitations !== undefined ? { elicitations: result.elicitations } : {}),
 				};
 				const note = neutralizeFraming(elicitationNote(declaration.id, result.elicitations));
+				const fitSourceTruncated = (raw: string): { text: string; details: Record<string, unknown> } => {
+					if (!rendered.truncated) return { text: raw, details };
+					const effectiveMaxBytes = Math.min(DEFAULT_RESULT_TEXT_BYTES, invocationToolResultMaxBytes(invokeOptions));
+					const fitted = fitSourceTruncatedMcpText({
+						text: raw,
+						maxBytes: effectiveMaxBytes,
+						options: invokeOptions,
+						followUpHint: MCP_TOOL_FOLLOW_UP_HINT,
+					});
+					return {
+						text: fitted.text,
+						details: fitted.resultSize !== undefined ? { ...details, resultSize: fitted.resultSize } : details,
+					};
+				};
+				const markTruncated = (mcpResult: ToolResult): ToolResult =>
+					rendered.truncated ? markSourceTruncatedResult(mcpResult) : mcpResult;
+				const images = imageBlocks(result);
 				if (result.isError) {
 					const refusal = serverPolicyRefusalResult(state, tool, name, trustClass, result);
 					if (refusal !== null) return refusal;
 					const text = neutralizeFraming(rendered.text) || "tool error";
-					return withCatalogChange(state, {
+					const errorMessage = `${name}: ${note.length > 0 ? `${note}\n${text}` : text}`;
+					// Apply the mixed observation reservation and omission policy to error answers with image blocks too (#66).
+					if (images.length > 0) {
+						deferredObservation = await boundedImageResult(
+							name,
+							errorMessage,
+							details,
+							images,
+							invokeOptions,
+							rendered.truncated,
+							MCP_TOOL_FOLLOW_UP_HINT,
+							"error",
+						);
+						return markTruncated(withCatalogChange(state, deferredObservation));
+					}
+					const fitted = fitSourceTruncated(errorMessage);
+					const errorResult = withCatalogChange(state, {
 						kind: "error",
-						message: `${name}: ${note.length > 0 ? `${note}\n${text}` : text}`,
-						details,
+						message: fitted.text,
+						details: fitted.details,
 					});
+					return markTruncated(errorResult);
 				}
-				const images = imageBlocks(result);
 				// Server text cannot open or close a host frame (a reminder block or a middleware note), as bash and web_fetch output cannot.
 				let output = neutralizeFraming(rendered.text);
 				if (note.length > 0) output = output.length > 0 ? `${note}\n${output}` : note;
@@ -367,11 +408,27 @@ export function buildMcpToolSpec(
 					details.store = commit.stored;
 					const stored = storedLines(commit.stored);
 					if (commit.error !== undefined) {
-						return {
+						const errorMessage = `${name}: ${[output, stored, commit.error].filter((part) => part.length > 0).join("\n")}`;
+						// Route mixed store-commit error payloads through the same reservation and omission policy (#66).
+						if (images.length > 0) {
+							deferredObservation = await boundedImageResult(
+								name,
+								errorMessage,
+								details,
+								images,
+								invokeOptions,
+								rendered.truncated,
+								MCP_TOOL_FOLLOW_UP_HINT,
+								"error",
+							);
+							return deferredObservation;
+						}
+						const fitted = fitSourceTruncated(errorMessage);
+						return markTruncated({
 							kind: "error",
-							message: `${name}: ${[output, stored, commit.error].filter((part) => part.length > 0).join("\n")}`,
-							details,
-						};
+							message: fitted.text,
+							details: fitted.details,
+						});
 					}
 					output = output.length > 0 ? `${output}\n${stored}` : stored;
 				}
@@ -399,15 +456,31 @@ export function buildMcpToolSpec(
 					);
 					if (lines.length > 0) output = output.length > 0 ? `${output}\n${lines}` : lines;
 				}
-				if (images.length > 0 && acceptsImageInput({ vision: invokeOptions?.supportsImages }))
-					return await boundedImageResult(name, output, details, images, invokeOptions);
-				return {
+				// Route every mixed text+image result through the observation reservation even when vision is off (#66).
+				if (images.length > 0) {
+					deferredObservation = await boundedImageResult(
+						name,
+						output,
+						details,
+						images,
+						invokeOptions,
+						rendered.truncated,
+						MCP_TOOL_FOLLOW_UP_HINT,
+					);
+					return deferredObservation;
+				}
+				const fitted = fitSourceTruncated(output);
+				return markTruncated({
 					kind: "ok",
-					output,
-					details,
-					...(images.length > 0 ? { images } : {}),
-				};
+					output: fitted.text,
+					details: fitted.details,
+				});
 			} catch (error) {
+				// Release any deferred mixed-media hold if post-call wrapping threw before returning (#66).
+				if (deferredObservation !== null) {
+					settleObservationCharge(deferredObservation, 0);
+					deferredObservation = null;
+				}
 				if (headerMismatchResult !== null) return headerMismatchResult;
 				const stopped = client.state().status === "failed" || client.state().status === "closed";
 				if (stopped) {
@@ -431,7 +504,13 @@ export function buildMcpToolSpec(
 				state.inflight = (state.inflight ?? 1) - 1;
 				state.lastUsed = performance.now();
 				progress?.stop();
-				if (prepared !== null) await removeTemporaries(prepared);
+				if (prepared !== null) {
+					// Release any held mixed-media reservation before a cleanup failure propagates, so the pool never leaks (#66).
+					await removeTemporaries(prepared).catch((cleanupError: unknown) => {
+						if (deferredObservation !== null) settleObservationCharge(deferredObservation, 0);
+						throw cleanupError;
+					});
+				}
 			}
 		},
 	};

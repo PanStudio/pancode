@@ -4,6 +4,7 @@ import { AsyncLocalStorage } from "node:async_hooks";
 import { withToolTelemetryContext } from "../../core/telemetry/context.js";
 import type { SafetyDecision } from "../../domains/safety/contract.js";
 import type { ToolDenial } from "../../domains/safety/denial.js";
+import type { ResolvedResultSizing } from "../result-shaping.js";
 import type { ToolResult } from "../tool-spec.js";
 import type { ExecutionProvenance, RegistryVerdict, ToolInvokeOptions } from "./contract.js";
 
@@ -16,11 +17,28 @@ export function withRegistryScope<T>(options: ToolInvokeOptions | undefined, wor
 	return gatewayInnerScope.run(options?.gatewayInner === true, () => withToolTelemetryContext(options ?? {}, work));
 }
 
-export const nestedExecutions = new WeakMap<ToolResult, { decision: SafetyDecision; execution: ExecutionProvenance }>();
+export const nestedExecutions = new WeakMap<
+	ToolResult,
+	{ decision: SafetyDecision; execution: ExecutionProvenance; sizing?: ResolvedResultSizing }
+>();
 
 export const nestedChainResults = new WeakMap<ToolResult, ExecutionProvenance>();
 
 const nestedBlockedExecutions = new WeakMap<object, ExecutionProvenance>();
+
+/** Trusted resolved sizing bound to the final result returned by a registry run (#66). */
+const resolvedResultSizings = new WeakMap<ToolResult, ResolvedResultSizing>();
+
+/** Record the resolved sizing of a completed registry invocation for single-call delegation (#66). */
+export function recordResolvedResultSizing<T extends ToolResult>(result: T, sizing: ResolvedResultSizing): T {
+	resolvedResultSizings.set(result, sizing);
+	return result;
+}
+
+/** Read the resolved sizing of a completed child invocation; absent on forged or non-registry results (#66). */
+export function resolvedResultSizing(result: ToolResult): ResolvedResultSizing | undefined {
+	return resolvedResultSizings.get(result);
+}
 
 export function recordedExecution(verdict: ExecutionProvenance & { decision: SafetyDecision }): ExecutionProvenance {
 	return verdict.executionStarted === true
@@ -39,12 +57,17 @@ export function nestedChainResult(result: ToolResult, steps: ReadonlyArray<ToolR
 	return result;
 }
 
-/** Carry trusted in-process delegation authority without adding model-visible metadata. */
+/** Carry trusted in-process delegation authority and optional resolved child sizing without model-visible metadata (#66). */
 export function nestedExecutedResult(
 	result: ToolResult,
 	verdict: Extract<RegistryVerdict, { kind: "ok" }>,
+	sizing?: ResolvedResultSizing,
 ): ToolResult {
-	nestedExecutions.set(result, { decision: verdict.decision, execution: recordedExecution(verdict) });
+	nestedExecutions.set(result, {
+		decision: verdict.decision,
+		execution: recordedExecution(verdict),
+		...(sizing !== undefined ? { sizing } : {}),
+	});
 	return result;
 }
 

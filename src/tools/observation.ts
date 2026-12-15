@@ -7,11 +7,12 @@ import {
 	templateBudgetLimit,
 } from "../core/guardrails.js";
 import { OBSERVATION_WIDTH_SCALE_CEILING } from "../core/turn-budget-width.js";
+import { INSTRUCTION_SHAPED_NOTE } from "../core/untrusted-content.js";
 import { createSafetyPolicyEngine } from "../domains/safety/policy-engine.js";
 import type { ImageContent } from "../engine/types.js";
 import type { ObservationPoolEvent, ToolInvokeOptions } from "./registry/contract.js";
 import { toolResultContextText } from "./result-disposition.js";
-import { offloadPointer, writeToolOffload } from "./result-shaping.js";
+import { chainWarningRelocated, offloadPointer, writeToolOffload } from "./result-shaping.js";
 import type { ToolResult } from "./tool-spec.js";
 import { formatSize } from "./truncate.js";
 import { byteLength } from "./truncate-utf8.js";
@@ -78,6 +79,9 @@ export const OBSERVE_SELF_CAPS = {
 	contextHub: 16 * 1024,
 } as const;
 
+// Smallest grantable observation slice (#66). Reservations refuse a remaining pool below this size, so
+// `operatorObservationLimit`, template-derived pools and worker run pools all floor their effective pool
+// here even though settings accept values from 1 (which `reportSettingsWarnings` flags).
 const MIN_BUDGET_SLICE_BYTES = 1024;
 const BUDGET_TRACK_LIMIT = 256;
 
@@ -206,10 +210,11 @@ function boundContinuation(next: string | undefined): string | undefined {
 // The default pool follows the active window at 1.5 bytes per window token,
 // about 37% of the window at four bytes a token. 128K is the smallest window
 // real work assumes, so the pool never drops below the 192 KB that window gets,
-// and it stops at 1 MB. A configured value other than the default is the
-// operator's own choice and applies exactly. A wide-parallel route's default
-// pool grows with its measured width, at most 1.5 times and still under 1 MB
-// (`turn-budget-width.ts`).
+// and it stops at 1 MB. Any other configured value disables automatic scaling
+// and applies as configured down to `MIN_BUDGET_SLICE_BYTES` (1024 bytes),
+// because the allocator cannot grant a smaller slice (#66). A wide-parallel
+// route's default pool grows with its measured width, at most 1.5 times and
+// still under 1 MB (`turn-budget-width.ts`).
 const OBSERVATION_POOL_BYTES_PER_WINDOW_TOKEN = 1.5;
 const OBSERVATION_POOL_CEILING_BYTES = 1024 * 1024;
 
@@ -577,34 +582,368 @@ function recordSpentBytes(reservation: ObservationReservation, bytes: number): v
  * shaped the result for the model (C-17). A session cap (`context.toolResultMaxBytes`) or a disposition can cut a
  * result after its tool finalized it; the pool must pay for what the model received, not for what the tool rendered.
  */
-const pendingCharges = new WeakMap<object, { reservation: ObservationReservation; chargedBytes: number }>();
+interface PendingObservationCharge {
+	reservation: ObservationReservation;
+	chargedBytes: number;
+	/** True while a mixed-media MCP reservation is held until final registry settlement (#66). */
+	deferred: boolean;
+	/** Images attached when `finalizeObservation` ran, so settlement detects later omissions (#66). */
+	initialImages: number;
+	/** Pre-shape shown bytes recorded by `finalizeObservation`, so settlement detects truncation (#66). */
+	initialShownBytes: number;
+}
 
-function trackCharge(observation: Observation, reservation: ObservationReservation, chargedBytes: number): void {
-	if (reservation.key !== null) pendingCharges.set(observation, { reservation, chargedBytes });
+const pendingCharges = new WeakMap<object, PendingObservationCharge>();
+
+function trackCharge(
+	observation: Observation,
+	reservation: ObservationReservation,
+	chargedBytes: number,
+	deferred = false,
+	initialImages = 0,
+	initialShownBytes = chargedBytes,
+): void {
+	pendingCharges.set(observation, {
+		reservation,
+		chargedBytes,
+		deferred,
+		initialImages,
+		initialShownBytes,
+	});
+}
+
+/**
+ * Trusted in-process mixed-media observation ceiling (MCP text+image results) (#66).
+ * Bound to the `observation` object reference so it travels across result clones,
+ * middleware effects and single-call gateway wrapping without changing generic
+ * `finalizeObservation` text semantics or trusting forgeable result fields.
+ */
+export interface MixedMediaObservationCeiling {
+	readonly maxBytes: number;
+	readonly withheld?: true;
+}
+
+const mixedMediaCeilings = new WeakMap<object, MixedMediaObservationCeiling>();
+
+/** Bind a mixed-media MCP observation's effective combined cap to its trusted observation object (#66). */
+export function registerMixedMediaCeiling(result: ToolResult, ceiling: MixedMediaObservationCeiling): ToolResult {
+	const observation = result.details?.observation;
+	if (observation !== null && typeof observation === "object") {
+		mixedMediaCeilings.set(observation, ceiling);
+	}
+	return result;
+}
+
+/** Read the trusted mixed-media ceiling for an observation result, if one was registered (#66). */
+export function mixedMediaObservationCeiling(result: ToolResult): MixedMediaObservationCeiling | undefined {
+	const observation = result.details?.observation;
+	if (observation === null || typeof observation !== "object") return undefined;
+	return mixedMediaCeilings.get(observation);
+}
+
+interface ChainObservationStep {
+	readonly result: ToolResult;
+	/** Exact UTF-8 byte span `[startByte, endByte)` of `row.output` inside `renderedOutput` (#66). */
+	readonly startByte: number;
+	readonly endByte: number;
+	/** True when the chain's per-step allowance already truncated this row (#66). */
+	readonly truncated: boolean;
+	readonly images: ReadonlyArray<ImageContent>;
+}
+
+interface ChainObservationRecord {
+	readonly renderedOutput: string;
+	readonly steps: ReadonlyArray<ChainObservationStep>;
+}
+
+const chainObservationSteps = new WeakMap<object, ChainObservationRecord>();
+
+/**
+ * Bind a gateway chain's rendered text and exact row byte spans to its `details.chainResults`
+ * array so outer registry settlement attributes only retained row bytes and surviving images (#66).
+ */
+export function registerChainObservationSteps(
+	chainResult: ToolResult,
+	renderedOutput: string,
+	steps: ReadonlyArray<ChainObservationStep>,
+): ToolResult {
+	const chainResults = chainResult.details?.chainResults;
+	if (Array.isArray(chainResults) && steps.length > 0) {
+		chainObservationSteps.set(chainResults, { renderedOutput, steps });
+	}
+	return chainResult;
+}
+
+/**
+ * Shrink a deferred mixed-media observation's committed pool hold to its shaped payload size while
+ * keeping final settlement deferred until outer gateway reconciliation (#66). Prevents small mixed
+ * chain steps from holding their full reservation cap and starving later steps in the same chain.
+ * When `maxTextBytes` is given (a gateway chain's current per-step share of `CHAIN_RESULT_BYTES`),
+ * cap the held text bytes to what the chain can still deliver while preserving pending image bytes (#66).
+ */
+export function shrinkPendingObservationHold(result: ToolResult, maxTextBytes?: number): void {
+	const rawObservation = result.details?.observation;
+	if (rawObservation === null || typeof rawObservation !== "object") return;
+	const pending = pendingCharges.get(rawObservation);
+	if (pending === undefined || !pending.deferred) return;
+	const { reservation } = pending;
+	if (!reservation.committed || reservation.settled || reservation.key === null) return;
+	const state = turnBudgets.get(reservation.key);
+	if (state === undefined) return;
+	const mixed = mixedMediaCeilings.get(rawObservation);
+	const images = result.kind === "ok" ? (result.images ?? []) : [];
+	const textBytes = byteLength(toolResultContextText(result));
+	const boundedTextBytes = maxTextBytes === undefined ? textBytes : Math.min(textBytes, Math.max(0, maxTextBytes));
+	const shapedBytes =
+		mixed?.withheld === true ? 0 : boundedTextBytes + images.reduce((bytes, image) => bytes + byteLength(image.data), 0);
+	const targetHold = Math.min(reservation.callCapBytes, shapedBytes);
+	const delta = reservation.callCapBytes - targetHold;
+	if (delta <= 0) return;
+	reservation.callCapBytes = targetHold;
+	state.reservedBytes = Math.max(0, state.reservedBytes - delta);
+	state.lastSeenAt = Date.now();
+}
+
+const OUTER_TRUNCATION_MARKER = "\n[tool result truncated]";
+
+/**
+ * Compute how many leading UTF-8 bytes of `renderedOutput` survived inside `finalText`, excluding
+ * prepended wrapper lines (approval notes, warnings, image omission or catalog lines) and appended
+ * notices or outer truncation receipts (#66).
+ */
+function renderedChainRetainedBytes(finalText: string, renderedOutput: string, outerTruncated: boolean): number {
+	if (renderedOutput.length === 0 || finalText.length === 0) return 0;
+	const firstNl = renderedOutput.indexOf("\n");
+	const headLine = firstNl < 0 ? renderedOutput : renderedOutput.slice(0, firstNl);
+	let startChar = -1;
+	if (finalText.startsWith(headLine)) {
+		startChar = 0;
+	} else {
+		const idx = finalText.indexOf(`\n${headLine}`);
+		if (idx >= 0) startChar = idx + 1;
+	}
+	if (startChar < 0) return 0;
+	const tail = finalText.slice(startChar);
+	const limit = Math.min(tail.length, renderedOutput.length);
+	let lcp = 0;
+	while (lcp < limit && tail.charCodeAt(lcp) === renderedOutput.charCodeAt(lcp)) lcp += 1;
+	if (outerTruncated && lcp < renderedOutput.length && lcp < tail.length) {
+		const lastMarker = tail.lastIndexOf(OUTER_TRUNCATION_MARKER);
+		if (lastMarker >= 0 && lastMarker < lcp && tail.indexOf("\n", lastMarker + OUTER_TRUNCATION_MARKER.length + 2) < 0) {
+			lcp = lastMarker;
+		} else {
+			// Guard against a hard-cut prefix of the outer truncation marker overlapping renderedOutput (#66).
+			const maxPrefix = Math.min(OUTER_TRUNCATION_MARKER.length - 1, tail.length);
+			for (let len = maxPrefix; len >= 1; len -= 1) {
+				const start = tail.length - len;
+				if (start >= lcp) continue;
+				if (tail.endsWith(OUTER_TRUNCATION_MARKER.slice(0, len))) {
+					lcp = start;
+					break;
+				}
+			}
+		}
+	}
+	if (lcp > 0) {
+		const code = renderedOutput.charCodeAt(lcp - 1);
+		if (code >= 0xd800 && code <= 0xdbff) lcp -= 1;
+	}
+	return byteLength(renderedOutput.slice(0, lcp));
+}
+
+interface ByteRange {
+	readonly startByte: number;
+	readonly endByte: number;
+}
+
+/**
+ * Compute the UTF-8 byte ranges of `renderedOutput` that survived inside `finalText`,
+ * accounting for `INSTRUCTION_SHAPED_NOTE` relocation out of the chain body and outer truncation (#66).
+ */
+function renderedChainRetainedRanges(
+	finalText: string,
+	renderedOutput: string,
+	outerTruncated: boolean,
+	warningRelocated: boolean,
+): { ranges: ReadonlyArray<ByteRange>; cutoffByte: number } {
+	if (renderedOutput.length === 0 || finalText.length === 0) {
+		return { ranges: [], cutoffByte: 0 };
+	}
+	if (!warningRelocated) {
+		const retainedBytes = renderedChainRetainedBytes(finalText, renderedOutput, outerTruncated);
+		return {
+			ranges: retainedBytes > 0 ? [{ startByte: 0, endByte: retainedBytes }] : [],
+			cutoffByte: retainedBytes,
+		};
+	}
+	const warning = INSTRUCTION_SHAPED_NOTE;
+	const warningBytes = byteLength(warning);
+	const pieces = renderedOutput.split(warning);
+	const relocatedBody = pieces.join("");
+	const retainedRelocatedBytes = renderedChainRetainedBytes(finalText, relocatedBody, outerTruncated);
+	const fullRelocatedBytes = byteLength(relocatedBody);
+	const ranges: ByteRange[] = [];
+	let origOffset = 0;
+	let relocOffset = 0;
+	let cutoffByte = 0;
+	for (let index = 0; index < pieces.length; index += 1) {
+		const piece = pieces[index] ?? "";
+		const pieceBytes = byteLength(piece);
+		if (pieceBytes > 0 && retainedRelocatedBytes > relocOffset) {
+			const kept = Math.min(pieceBytes, retainedRelocatedBytes - relocOffset);
+			const endByte = origOffset + kept;
+			ranges.push({ startByte: origOffset, endByte });
+			cutoffByte = endByte;
+		}
+		origOffset += pieceBytes;
+		relocOffset += pieceBytes;
+		if (index < pieces.length - 1) origOffset += warningBytes;
+	}
+	if (retainedRelocatedBytes >= fullRelocatedBytes && fullRelocatedBytes > 0) {
+		cutoffByte = byteLength(renderedOutput);
+	}
+	return { ranges, cutoffByte };
+}
+
+function intersectByteSpan(startByte: number, endByte: number, ranges: ReadonlyArray<ByteRange>): number {
+	let bytes = 0;
+	for (const range of ranges) {
+		if (range.endByte <= startByte) continue;
+		if (range.startByte >= endByte) break;
+		bytes += Math.min(endByte, range.endByte) - Math.max(startByte, range.startByte);
+	}
+	return bytes;
+}
+
+function settleSingleObservationCharge(
+	result: ToolResult,
+	deliveredBytes?: number,
+	retainedImagesOverride?: number,
+	forcedTruncated?: boolean,
+): void {
+	const rawObservation = result.details?.observation;
+	if (rawObservation === null || typeof rawObservation !== "object") return;
+	const observation = rawObservation as Observation;
+	const pending = pendingCharges.get(observation);
+	if (pending === undefined) return;
+	const mixed = mixedMediaCeilings.get(observation);
+	const images = result.kind === "ok" ? (result.images ?? []) : [];
+	const survivingImageCount = retainedImagesOverride ?? images.length;
+	const measuredBytes =
+		byteLength(toolResultContextText(result)) + images.reduce((bytes, image) => bytes + byteLength(image.data), 0);
+	const delivered = deliveredBytes ?? measuredBytes;
+	const resultSize =
+		result.details?.resultSize !== null && typeof result.details?.resultSize === "object"
+			? (result.details.resultSize as Record<string, unknown>)
+			: null;
+	const resultDisposition =
+		result.details?.resultDisposition !== null && typeof result.details?.resultDisposition === "object"
+			? (result.details.resultDisposition as Record<string, unknown>)
+			: null;
+	const shapedTruncated =
+		forcedTruncated === true ||
+		resultSize?.truncated === true ||
+		resultDisposition?.contextTruncated === true ||
+		survivingImageCount < pending.initialImages ||
+		delivered < pending.initialShownBytes ||
+		deliveredBytes === 0 ||
+		result.kind === "error";
+	// Recount the observation envelope in place so telemetry and renderers see final delivered bytes
+	// without losing the WeakMap charge identity (#66).
+	observation.shownBytes = delivered;
+	observation.totalBytes = Math.max(observation.totalBytes, delivered);
+	if (shapedTruncated) observation.truncated = true;
+	if (
+		observation.offloadPath === undefined &&
+		typeof resultSize?.offloadPath === "string" &&
+		resultSize.offloadPath.length > 0
+	) {
+		observation.offloadPath = resultSize.offloadPath;
+	}
+
+	if (pending.reservation.key === null) {
+		if (pending.deferred) {
+			pending.deferred = false;
+			pending.chargedBytes = mixed?.withheld === true ? 0 : delivered;
+		}
+		return;
+	}
+	const poolCharge = mixed?.withheld === true ? 0 : delivered;
+	if (pending.deferred) {
+		pending.deferred = false;
+		pending.chargedBytes = poolCharge;
+		// Withheld or aborted results release their committed hold without charging or emitting delivery events (#66).
+		if (mixed?.withheld === true || deliveredBytes === 0) {
+			releaseObservation(pending.reservation);
+			return;
+		}
+		recordSpentBytes(pending.reservation, poolCharge);
+		reportPoolDelivery(pending.reservation);
+		return;
+	}
+	const state = turnBudgets.get(pending.reservation.key);
+	if (state === undefined) return;
+	if (mixed !== undefined) {
+		const delta = poolCharge - pending.chargedBytes;
+		if (delta === 0) return;
+		state.usedBytes = Math.max(0, state.usedBytes + delta);
+		state.lastSeenAt = Date.now();
+		pending.chargedBytes = poolCharge;
+		return;
+	}
+	if (poolCharge >= pending.chargedBytes) return;
+	state.usedBytes = Math.max(0, state.usedBytes - (pending.chargedBytes - poolCharge));
+	state.lastSeenAt = Date.now();
+	pending.chargedBytes = poolCharge;
 }
 
 /**
  * Settle an observation's pool charge to the bytes of the shaped result the model receives (C-17): its context text
  * and any images it still carries. Called on every shaped result; one that carries no tracked envelope is left alone.
- * A charge only ever falls, so a result shaped twice (a gateway call's inner and outer pass) settles at the smaller.
+ * A charge only ever falls for generic observations, while mixed-media MCP observations hold their reservation until
+ * settlement, charge once from final delivered bytes (0 when withheld) and emit pool events from that charge (#66).
  * `deliveredBytes` names what reached the model when a later layer cut the shaped result again (a gateway chain's
  * aggregate cap) or withheld it whole (a flow restriction, 0).
  */
 export function settleObservationCharge(result: ToolResult, deliveredBytes?: number): void {
-	const observation = result.details?.observation;
-	if (observation === null || typeof observation !== "object") return;
-	const pending = pendingCharges.get(observation);
-	if (pending === undefined || pending.reservation.key === null) return;
-	const images = result.kind === "ok" ? (result.images ?? []) : [];
-	const delivered =
-		deliveredBytes ??
-		byteLength(toolResultContextText(result)) + images.reduce((bytes, image) => bytes + byteLength(image.data), 0);
-	if (delivered >= pending.chargedBytes) return;
-	const state = turnBudgets.get(pending.reservation.key);
-	if (state === undefined) return;
-	state.usedBytes = Math.max(0, state.usedBytes - (pending.chargedBytes - delivered));
-	state.lastSeenAt = Date.now();
-	pending.chargedBytes = delivered;
+	const chainResults = result.details?.chainResults;
+	if (Array.isArray(chainResults)) {
+		const record = chainObservationSteps.get(chainResults);
+		if (record !== undefined) {
+			if (deliveredBytes === 0) {
+				for (const step of record.steps) settleSingleObservationCharge(step.result, 0, 0, true);
+				return;
+			}
+			const survivingImages = new Set<ImageContent>(result.kind === "ok" ? (result.images ?? []) : []);
+			const resultSize =
+				result.details?.resultSize !== null && typeof result.details?.resultSize === "object"
+					? (result.details.resultSize as Record<string, unknown>)
+					: null;
+			const outerTextTruncated = resultSize?.truncated === true;
+			const { ranges, cutoffByte } = renderedChainRetainedRanges(
+				toolResultContextText(result),
+				record.renderedOutput,
+				outerTextTruncated,
+				chainWarningRelocated(chainResults),
+			);
+			for (const step of record.steps) {
+				// Intersect each row's trusted byte span with the retained body ranges, excluding wrapper framing
+				// and relocated warning spans (#66).
+				const stepTextBytes = intersectByteSpan(step.startByte, step.endByte, ranges);
+				const stepTruncated = step.truncated || cutoffByte < step.endByte;
+				let retainedImageBytes = 0;
+				let retainedImageCount = 0;
+				for (const image of step.images) {
+					if (!survivingImages.has(image)) continue;
+					retainedImageBytes += byteLength(image.data);
+					retainedImageCount += 1;
+				}
+				settleSingleObservationCharge(step.result, stepTextBytes + retainedImageBytes, retainedImageCount, stepTruncated);
+			}
+			return;
+		}
+	}
+	settleSingleObservationCharge(result, deliveredBytes);
 }
 
 function budgetDetails(reservation: ObservationReservation): ObservationBudgetDetails | null {
@@ -755,6 +1094,12 @@ interface ObservationInput {
 	 * record the truncation; "exactly one notice line" stays true.
 	 */
 	omitNotice?: boolean;
+	/**
+	 * Hold a committed reservation until `settleObservationCharge` reconciles final delivered bytes (#66).
+	 * Used only by mixed-media MCP results so pre-shape text never drains the turn pool or triggers
+	 * premature headless pool events before hooks and shaping produce the final payload.
+	 */
+	deferSettlement?: boolean;
 	/** Extra details merged beside `observation` (the skill-activation contract). */
 	details?: Record<string, unknown>;
 	reservation: ObservationReservation;
@@ -885,17 +1230,25 @@ export function finalizeObservation(input: ObservationInput): ToolResult {
 	if (format === "text") {
 		if (truncated && input.omitNotice !== true)
 			output += `\n\n${noticeLine(input, bodyBytes, totalBytes, offloadPath, next)}`;
-		if (input.reservation.limited && !input.reservation.exhausted) {
+		if (
+			input.reservation.limited &&
+			!input.reservation.exhausted &&
+			!(input.deferSettlement === true && input.omitNotice === true)
+		) {
 			output += `\n\n${limitedBudgetNote(input.reservation)}`;
 		}
 	}
 
 	if ((input.withheldPaths ?? 0) > 0 && format === "text")
 		output += `\n\n[${input.withheldPaths} protected paths withheld by zero-access policy]`;
+	const initialImages = input.images?.length ?? 0;
 	const shownBytes =
 		byteLength(output) + (input.images ?? []).reduce((bytes, image) => bytes + byteLength(image.data), 0);
-	recordSpentBytes(input.reservation, shownBytes);
-	reportPoolDelivery(input.reservation);
+	const deferred = input.deferSettlement === true;
+	if (!deferred) {
+		recordSpentBytes(input.reservation, shownBytes);
+		reportPoolDelivery(input.reservation);
+	}
 	const budget = budgetDetails(input.reservation);
 	const observation: Observation = {
 		tool: input.tool,
@@ -906,15 +1259,16 @@ export function finalizeObservation(input: ObservationInput): ToolResult {
 		// shownBytes counts the appended notice/limited-budget lines; totalBytes
 		// measured only the pre-notice rendering (and equals it when a count-limited
 		// tool like ls offloads nothing). Floor the full-rendering size at the bytes
-		// actually returned so the envelope invariant totalBytes >= shownBytes holds.
-		totalBytes: Math.max(totalBytes, shownBytes),
+		// actually returned so the envelope invariant totalBytes >= shownBytes holds
+		// (deferred mixed-media envelopes floor against final delivered bytes at settlement, #66).
+		totalBytes: deferred ? totalBytes : Math.max(totalBytes, shownBytes),
 		truncated,
 		format,
 		...(next !== undefined && next.length > 0 ? { next } : {}),
 		...(offloadPath !== null ? { offloadPath } : {}),
 		...(budget !== null ? { budget } : {}),
 	};
-	trackCharge(observation, input.reservation, shownBytes);
+	trackCharge(observation, input.reservation, deferred ? 0 : shownBytes, deferred, initialImages, shownBytes);
 	return {
 		kind: "ok",
 		output,
