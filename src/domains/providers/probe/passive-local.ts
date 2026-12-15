@@ -7,20 +7,13 @@
  * shared deadline, with no redirects, no credentials, and strict body/row/ID
  * bounds. Never saves, caches, adopts, prompts, or starts anything.
  */
-import { canonicalEndpointUrl } from "../../../core/endpoint-key.js";
+import { isLoopbackHost } from "../../../core/project-connection-urls.js";
 import { timeoutAbortReason } from "../../../core/timeout-reason.js";
 import { offeredAsChatModel } from "../model-discovery.js";
 import type { CapabilityFlags } from "../types/capability-flags.js";
 import { probeJson } from "./http.js";
 
-export type PassiveLocalRuntimeId =
-	| "llamacpp"
-	| "vllm"
-	| "sglang"
-	| "ollama"
-	| "lmstudio"
-	| "litellm"
-	| "openai-compat";
+type PassiveLocalRuntimeId = "llamacpp" | "vllm" | "sglang" | "ollama" | "lmstudio" | "litellm" | "openai-compat";
 
 /** One unconfigured loopback candidate ID returned by passive discovery (#66). */
 export interface PassiveLocalCandidate {
@@ -29,13 +22,9 @@ export interface PassiveLocalCandidate {
 	readonly modelId: string;
 }
 
-export interface PassiveLocalScanOptions {
-	/** Shared deadline in ms covering every request and body read (default 400 ms). */
-	readonly timeoutMs?: number;
+interface PassiveLocalScanOptions {
 	/** Custom fetch implementation for tests; wrapped with redirect, credential, and body guards. */
 	readonly fetch?: typeof globalThis.fetch;
-	/** Optional loopback port allowlist override (always fixed to http://127.0.0.1, deduplicated and sorted). */
-	readonly ports?: ReadonlyArray<number>;
 }
 
 /**
@@ -43,7 +32,7 @@ export interface PassiveLocalScanOptions {
  * existing DEFAULT_PORTS ports (1234, 4000, 8000, 8080, 11434, 30000) plus
  * 1337 and 5001, deduplicated and sorted in numeric port order.
  */
-export const PASSIVE_LOCAL_PORTS: readonly number[] = [1234, 1337, 4000, 5001, 8000, 8080, 11434, 30000];
+const PASSIVE_LOCAL_PORTS: readonly number[] = [1234, 1337, 4000, 5001, 8000, 8080, 11434, 30000];
 
 const OLLAMA_PORT = 11434;
 const PASSIVE_LOCAL_TIMEOUT_MS = 400;
@@ -119,29 +108,26 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 /**
- * Normalize a configured connection URL for pre-probe loopback exclusion (#66).
- * Collapses `localhost`, `127.0.0.1`, and `::1`, default ports, and a trailing `/v1` mount.
+ * Normalize a configured connection URL to an origin-level `host:port` key for
+ * pre-probe loopback exclusion (#66). Fills in default ports, ignores path,
+ * query, fragment, and `/v1` mounts, and collapses every recognized loopback
+ * alias to `127.0.0.1`. Unparseable or non-HTTP(S)/WS(S) URLs return null.
  */
-export function normalizePassiveOriginKey(raw: string | null | undefined): string | null {
-	const canonical = canonicalEndpointUrl(raw);
-	if (canonical === null) return null;
-	const url = new URL(canonical);
-	const bareHost = url.hostname.replace(/\.$/u, "");
-	const host =
-		bareHost === "localhost" || bareHost === "127.0.0.1" || bareHost === "[::1]" || bareHost === "::1"
-			? "127.0.0.1"
-			: url.hostname;
-	const path = url.pathname === "/" ? "" : url.pathname;
-	return `${url.protocol}//${host}${url.port ? `:${url.port}` : ""}${path}`;
-}
-
-function normalizedPorts(ports: ReadonlyArray<number> | undefined): number[] {
-	const source = ports ?? PASSIVE_LOCAL_PORTS;
-	const unique = new Set<number>();
-	for (const port of source) {
-		if (Number.isInteger(port) && port >= 1 && port <= 65535) unique.add(port);
+function normalizePassiveOriginKey(raw: string | null | undefined): string | null {
+	const trimmed = raw?.trim();
+	if (!trimmed) return null;
+	let url: URL;
+	try {
+		url = new URL(trimmed.replace(/^ws:/iu, "http:").replace(/^wss:/iu, "https:"));
+	} catch {
+		return null;
 	}
-	return [...unique].sort((a, b) => a - b);
+	if (url.protocol !== "http:" && url.protocol !== "https:") return null;
+	const bareHost = url.hostname.toLowerCase().replace(/\.$/u, "");
+	if (bareHost.length === 0) return null;
+	const host = isLoopbackHost(bareHost) || bareHost === "::1" ? "127.0.0.1" : bareHost;
+	const port = url.port || (url.protocol === "https:" ? "443" : "80");
+	return `${host}:${port}`;
 }
 
 function validateCandidateModelId(raw: unknown): string | null {
@@ -397,7 +383,7 @@ export async function readPassiveLocalModels(
 	}
 
 	const origins: PassiveOrigin[] = [];
-	for (const port of normalizedPorts(options.ports)) {
+	for (const port of PASSIVE_LOCAL_PORTS) {
 		const url = `http://127.0.0.1:${port}`;
 		const key = normalizePassiveOriginKey(url);
 		if (key !== null && excluded.has(key)) continue;
@@ -408,19 +394,14 @@ export async function readPassiveLocalModels(
 	}
 	if (origins.length === 0) return [];
 
-	const timeoutMs =
-		typeof options.timeoutMs === "number" && Number.isFinite(options.timeoutMs) && options.timeoutMs > 0
-			? Math.floor(options.timeoutMs)
-			: PASSIVE_LOCAL_TIMEOUT_MS;
-
 	const controller = new AbortController();
 	const perOrigin: PassiveLocalCandidate[][] = origins.map(() => []);
 	let timer: ReturnType<typeof setTimeout> | undefined;
 	const deadline = new Promise<void>((resolve) => {
 		timer = setTimeout(() => {
-			controller.abort(timeoutAbortReason("passive local model discovery", timeoutMs));
+			controller.abort(timeoutAbortReason("passive local model discovery", PASSIVE_LOCAL_TIMEOUT_MS));
 			resolve();
-		}, timeoutMs);
+		}, PASSIVE_LOCAL_TIMEOUT_MS);
 	});
 	const guardedFetch = passiveFetchWithGuards(options.fetch ?? globalThis.fetch, controller.signal);
 
@@ -432,7 +413,7 @@ export async function readPassiveLocalModels(
 					const result = await probeJson<unknown>({
 						url: `${origin.url}${origin.path}`,
 						fetch: guardedFetch,
-						timeoutMs,
+						timeoutMs: PASSIVE_LOCAL_TIMEOUT_MS,
 						signal: controller.signal,
 					});
 					if (controller.signal.aborted || !result.ok) return;

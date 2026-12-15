@@ -219,19 +219,41 @@ export function inferPlanMain(
 			readonly id: string;
 			readonly runtime: string;
 			readonly defaultModel?: string | null;
+			readonly wireModels?: ReadonlyArray<string>;
 		}>;
 	},
 	statuses: ReadonlyArray<{
 		readonly connection: { readonly id: string };
+		readonly available?: boolean;
+		readonly health?: { readonly status: string };
 		readonly discoveredModels: ReadonlyArray<string>;
+		readonly discoveredModelsSource?: "probe" | "cache" | "runtime" | "none" | undefined;
 	}>,
 	isEligibleRuntime: (runtimeId: string) => boolean,
+	isEligibleModel?: (connectionId: string, modelId: string) => boolean,
 ): RouteTarget | null {
 	const existing = mainRoute(settings);
 	if (existing !== null) return existing;
+	const statusById = new Map(statuses.map((s) => [s.connection.id, s]));
 	for (const conn of settings.connections) {
 		if (!isEligibleRuntime(conn.runtime)) continue;
-		const model = conn.defaultModel ?? statuses.find((s) => s.connection.id === conn.id)?.discoveredModels[0] ?? null;
+		const status = statusById.get(conn.id);
+		if (status !== undefined && (status.available === false || status.health?.status === "down")) continue;
+		// Live (`probe`) and cached (`cache`) listings are exclusive, including verified empty `[]` (#66).
+		const listedModels =
+			status !== undefined &&
+			(status.discoveredModelsSource === "probe" ||
+				status.discoveredModelsSource === "cache" ||
+				(status.discoveredModelsSource === undefined && status.discoveredModels.length > 0))
+				? status.discoveredModels
+				: null;
+		const defaultModel = conn.defaultModel?.trim() || null;
+		const selectable =
+			listedModels !== null
+				? uniqueTrimmedModels(listedModels)
+				: uniqueTrimmedModels([...(conn.wireModels ?? []), defaultModel, ...(status?.discoveredModels ?? [])]);
+		const eligible = isEligibleModel ? selectable.filter((id) => isEligibleModel(conn.id, id)) : selectable;
+		const model = defaultModel !== null && eligible.includes(defaultModel) ? defaultModel : (eligible[0] ?? null);
 		if (model !== null) return { connection: conn.id, model, thinkingLevel: null };
 	}
 	return null;
@@ -255,11 +277,14 @@ function uniqueTrimmedModels(ids: ReadonlyArray<string | null | undefined>): str
 export function canonicalizeRouteModelId(
 	requested: string,
 	rawCandidates: ReadonlyArray<string | null | undefined>,
+	rawExactPins: ReadonlyArray<string | null | undefined> = [],
 ): string {
 	const trimmed = requested.trim();
 	if (trimmed.length === 0) return requested;
 	const candidates = uniqueTrimmedModels(rawCandidates);
 	if (candidates.includes(trimmed)) return trimmed;
+	// Preserve exact configured pins before alias/prefix expansion against a listing (#66).
+	if (uniqueTrimmedModels(rawExactPins).includes(trimmed)) return trimmed;
 	const lower = trimmed.toLowerCase();
 	const matches = candidates.filter((candidate) => {
 		if (candidate.toLowerCase() === lower) return true;
@@ -276,14 +301,9 @@ function canonicalizeRouteModel(
 	const live =
 		probeConn?.models !== undefined &&
 		(probeConn.modelsSource === "probe" || (probeConn.modelsSource === undefined && probeConn.models.length > 0));
-	const candidates = live
-		? (probeConn?.models ?? [])
-		: [
-				...(conn.wireModels ?? []),
-				conn.defaultModel,
-				...(probeConn?.modelsSource === "cache" ? (probeConn.models ?? []) : []),
-			];
-	return canonicalizeRouteModelId(requested, candidates);
+	const configured = [...(conn.wireModels ?? []), conn.defaultModel];
+	const candidates = live || probeConn?.modelsSource === "cache" ? (probeConn?.models ?? []) : configured;
+	return canonicalizeRouteModelId(requested, candidates, configured);
 }
 
 export function routeConnectionLookup(

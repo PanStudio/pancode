@@ -81,6 +81,12 @@ export interface ConnectionStatus {
 	 * means no listing or snapshot is available.
 	 */
 	discoveredModelsSource?: "probe" | "cache" | "runtime" | "none";
+	/**
+	 * ISO-8601 observation time for a `probe` or `cache` listing (live probe time
+	 * or snapshot `observedAt`). Used to expire retained in-memory listings at the
+	 * same TTL as disk snapshots and to prefer newer snapshots (#66).
+	 */
+	discoveredModelsObservedAt?: string;
 	/** Probe-only per-model load state keyed by wire model id. */
 	discoveredModelStates?: Readonly<Record<string, ProbeModelStatus>> | null;
 	/**

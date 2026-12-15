@@ -22,6 +22,8 @@ export interface SelectableModelEntry {
 
 export interface SelectableModelInventory {
 	readonly source: SelectableModelInventorySource;
+	/** True only for a confirmed live (`probe`) or fresh `cache` listing; false for fallback hints (#66). */
+	readonly confirmed: boolean;
 	readonly models: string[];
 	readonly entries: SelectableModelEntry[];
 }
@@ -36,7 +38,8 @@ export interface SelectConnectionModelInventoryInput {
 	readonly cachedModels?: ReadonlyArray<string> | null;
 	/**
 	 * Prefer shipped vendor subscription tier hints over runtime/Pi catalogs when falling back
-	 * without a live, cached, or configured `wireModels` list (cold route planning; #66).
+	 * without a live, cached, or configured `wireModels` list. Defaults to `true` across status,
+	 * setup, and route planning so every surface shares one fallback policy (#66).
 	 */
 	readonly preferSubscriptionTierHints?: boolean;
 }
@@ -174,15 +177,19 @@ function catalogModelsForRuntime(
  * 1. Verified live `probe` listing — exclusive, including zero IDs, never unioned with pins or catalogs.
  * 2. Fresh `cache` listing — exclusive, including zero IDs, never unioned with pins or catalogs.
  * 3. Only when no valid listing exists: explicit configured `wireModels` (with `defaultModel`),
- *    then applicable runtime/Pi catalog or subscription tier hints, then a standalone `defaultModel`.
+ *    then shipped subscription tier hints or runtime/Pi catalog (preserving any standalone
+ *    `defaultModel` alongside them so a configured noncatalog pin never vanishes), then a
+ *    standalone `defaultModel`.
  *
- * Unlisted pins remain addressable through explicit target lookups but never enter automatic inventory.
+ * Unlisted pins remain addressable through explicit target lookups but never enter automatic inventory
+ * once a live or cached listing exists.
  */
 export function selectConnectionModelInventory(input: SelectConnectionModelInventoryInput): SelectableModelInventory {
 	if (input.probeModels !== undefined && input.probeModels !== null) {
 		const models = uniqueModels(input.probeModels);
 		return {
 			source: "probe",
+			confirmed: true,
 			models,
 			entries: models.map((id) => ({ id, source: "live" })),
 		};
@@ -192,6 +199,7 @@ export function selectConnectionModelInventory(input: SelectConnectionModelInven
 		const models = uniqueModels(input.cachedModels);
 		return {
 			source: "cache",
+			confirmed: true,
 			models,
 			entries: models.map((id) => ({ id, source: "cache" })),
 		};
@@ -204,21 +212,25 @@ export function selectConnectionModelInventory(input: SelectConnectionModelInven
 		const models = uniqueModels([...wireModels, defaultModel]);
 		return {
 			source: "configured",
+			confirmed: false,
 			models,
 			entries: models.map((id) => ({ id, source: wireSet.has(id) ? "configured" : "default" })),
 		};
 	}
 
 	const runtimeId = input.runtime?.id ?? input.runtimeId;
-	if (input.preferSubscriptionTierHints) {
+	if (input.preferSubscriptionTierHints ?? true) {
 		const vendor = subscriptionVendorForRuntime(runtimeId);
 		if (vendor !== null) {
 			const tierModels = uniqueModels(listTierModels(vendor, vendor === "codex" ? "plus" : "pro").map((m) => m.id));
 			if (tierModels.length > 0) {
+				const tierSet = new Set(tierModels);
+				const models = uniqueModels([defaultModel, ...tierModels]);
 				return {
 					source: "subscription",
-					models: tierModels,
-					entries: tierModels.map((id) => ({ id, source: "catalog" })),
+					confirmed: false,
+					models,
+					entries: models.map((id) => ({ id, source: tierSet.has(id) ? "catalog" : "default" })),
 				};
 			}
 		}
@@ -226,22 +238,26 @@ export function selectConnectionModelInventory(input: SelectConnectionModelInven
 
 	const catalog = catalogModelsForRuntime(runtimeId, input.runtime);
 	if (catalog.length > 0) {
+		const catalogSet = new Set(catalog);
+		const models = uniqueModels([defaultModel, ...catalog]);
 		return {
 			source: "catalog",
-			models: catalog,
-			entries: catalog.map((id) => ({ id, source: "catalog" })),
+			confirmed: false,
+			models,
+			entries: models.map((id) => ({ id, source: catalogSet.has(id) ? "catalog" : "default" })),
 		};
 	}
 
 	if (defaultModel.length > 0) {
 		return {
 			source: "configured",
+			confirmed: false,
 			models: [defaultModel],
 			entries: [{ id: defaultModel, source: "default" }],
 		};
 	}
 
-	return { source: "none", models: [], entries: [] };
+	return { source: "none", confirmed: false, models: [], entries: [] };
 }
 
 function selectStatusModelInventory(status: ConnectionStatus): SelectableModelInventory {
@@ -279,7 +295,7 @@ export function modelListNoteForStatus(status: ConnectionStatus): string | null 
 export function modelCandidatesForStatus(status: ConnectionStatus): ProviderModelCandidate[] {
 	const selected = selectStatusModelInventory(status);
 	const isLive = selected.source === "probe";
-	const useDiscoveredMetadata = selected.source === "probe" || selected.source === "cache";
+	const useDiscoveredMetadata = selected.confirmed;
 	const out: ProviderModelCandidate[] = [];
 	for (const entry of selected.entries) {
 		const state = isLive ? status.discoveredModelStates?.[entry.id] : undefined;
@@ -389,13 +405,12 @@ export async function probedModelOffer(
 export function canonicalizeWireModelId(status: ConnectionStatus, requested: string): string {
 	const trimmedRequested = requested.trim();
 	if (trimmedRequested.length === 0) return requested;
-	// Live and cached listings are exclusive; an explicit unlisted id still passes through unchanged (#66).
+	const configured = uniqueModels([...(status.connection.wireModels ?? []), status.connection.defaultModel ?? ""]);
+	// Live and cached listings are exclusive for alias/prefix expansion, while exact configured pins stay literal (#66).
 	const candidates = uniqueModels(
-		hasLiveModelCatalog(status) || status.discoveredModelsSource === "cache"
-			? status.discoveredModels
-			: [...(status.connection.wireModels ?? []), status.connection.defaultModel ?? ""],
+		hasLiveModelCatalog(status) || status.discoveredModelsSource === "cache" ? status.discoveredModels : configured,
 	);
-	if (candidates.includes(trimmedRequested)) return trimmedRequested;
+	if (candidates.includes(trimmedRequested) || configured.includes(trimmedRequested)) return trimmedRequested;
 
 	const separators = ["-", ":", ".", "/"];
 	const matches = candidates.filter((candidate) => {

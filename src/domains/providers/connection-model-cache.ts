@@ -314,6 +314,19 @@ export function readConnectionModelSnapshot(
 	return snapshot;
 }
 
+/** Parse a listing's ISO observation timestamp and return its epoch ms only while within the cache TTL. */
+export function freshConnectionModelObservedMs(
+	observedAt: string | null | undefined,
+	nowMs = Date.now(),
+	ttlMs = CONNECTION_MODEL_CACHE_TTL_MS,
+): number | null {
+	if (typeof observedAt !== "string") return null;
+	const observedMs = Date.parse(observedAt);
+	if (!Number.isFinite(observedMs)) return null;
+	if (observedMs > nowMs || nowMs - observedMs >= ttlMs) return null;
+	return observedMs;
+}
+
 function readSnapshotFile(
 	connection: Pick<ConnectionDescriptor, "id" | "runtime" | "url"> & Partial<Pick<ConnectionDescriptor, "contextTier">>,
 	options: ConnectionModelCacheOptions,
@@ -325,10 +338,7 @@ function readSnapshotFile(
 		if (snapshot === null) return null;
 		if (snapshot.connectionId !== connection.id || snapshot.runtimeId !== connection.runtime) return null;
 		if (snapshot.url !== (connection.url ?? null)) return null;
-		const observedMs = Date.parse(snapshot.observedAt);
-		const nowMs = options.nowMs ?? Date.now();
-		const ttlMs = options.ttlMs ?? CONNECTION_MODEL_CACHE_TTL_MS;
-		if (observedMs > nowMs || nowMs - observedMs >= ttlMs) return null;
+		if (freshConnectionModelObservedMs(snapshot.observedAt, options.nowMs, options.ttlMs) === null) return null;
 		return projectToReaderTier(snapshot, connection);
 	} catch {
 		return null;
@@ -418,9 +428,12 @@ export function recordProbedModelSnapshot(
 	connection: Pick<ConnectionDescriptor, "id" | "runtime" | "url"> & Partial<Pick<ConnectionDescriptor, "contextTier">>,
 	runtime: Pick<RuntimeDescriptor, "listsModelCapabilities">,
 	probe: ProbeResult,
+	options: Pick<ConnectionModelCacheOptions, "cacheDir" | "nowMs"> = {},
 ): boolean {
 	if (!hasConfirmedLiveListing(probe) || probe.models === undefined) return false;
 	return recordConnectionModelSnapshot(connection, probe.models, {
+		...(options.cacheDir !== undefined ? { cacheDir: options.cacheDir } : {}),
+		...(options.nowMs !== undefined ? { nowMs: options.nowMs } : {}),
 		...(probe.modelLabels ? { modelLabels: probe.modelLabels } : {}),
 		...(probe.modelCreatedAt ? { modelCreatedAt: probe.modelCreatedAt } : {}),
 		...(runtime.listsModelCapabilities && probe.modelCapabilities ? { modelCapabilities: probe.modelCapabilities } : {}),

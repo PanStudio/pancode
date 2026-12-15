@@ -268,7 +268,7 @@ export function defaultRoutes(inventory: RouteInventory, main: RouteTarget | nul
 				? lookupExplicitInventoryModel(mainConn, main.model)
 				: (lookupExplicitInventoryModel(mainConn, null) ?? mainConn.models[0] ?? null)
 			: null;
-	const mainEndpoint = mainModel?.endpoint ?? mainConn?.models[0]?.endpoint ?? null;
+	const mainEndpoint = mainModel?.endpoint ?? null;
 	const mainLineage = mainModel?.lineage ?? modelLineage(main?.model);
 	const mainSub = main?.model ? classifyModelId(main.model) : null;
 	const mainOnModelServer = mainConn?.runtimeTier === "local-native" || mainConn?.runtimeTier === "protocol";
@@ -407,10 +407,13 @@ export function defaultRoutes(inventory: RouteInventory, main: RouteTarget | nul
 			reason: `${bestSide.conn.id} is Hosted; proposed for confirmation`,
 		});
 	}
+	// Automatic `side` fallback to `main` requires an eligible selectable model in `mainConn.models` (#66).
+	const mainSelectableModel =
+		mainConn !== null && main !== null && mainModel !== null
+			? (mainConn.models.find((m) => m.id === mainModel.id) ?? null)
+			: null;
 	const mainCanServeSide =
-		mainConn?.available &&
-		mainConn.chatEligible &&
-		(mainModel !== null ? mainModel.verbs.includes("chat") : mainConn.verbs.includes("chat"));
+		mainConn?.available === true && mainConn.chatEligible && mainSelectableModel?.verbs.includes("chat") === true;
 	const side = pick(chatPool.filter(sideAllowed), "fast");
 	if (side) set("side", targetOf(side), reasonFor("side", "fast", side));
 	else if (main !== null && mainCanServeSide) set("side", main, "session's own model; other candidates are Hosted");
@@ -563,7 +566,6 @@ export function findSingleModelSwapWarnings(
 	inventory: RouteInventory,
 ): SingleModelSwapWarning[] {
 	const modelEp = new Map<string, string | null>();
-	const connEp = new Map<string, string>();
 	const connById = new Map<string, RouteInventoryConnection>();
 	const connRuntime = new Map<string, string>();
 	for (const conn of inventory.connections) {
@@ -576,7 +578,6 @@ export function findSingleModelSwapWarnings(
 			} else {
 				modelEp.set(`${conn.id}\0${m.id}`, ep);
 			}
-			if (ep !== null && !connEp.has(conn.id)) connEp.set(conn.id, ep);
 		}
 	}
 	const canonicalModelForSwap = (target: RouteTarget): string => {
@@ -587,12 +588,21 @@ export function findSingleModelSwapWarnings(
 	};
 	const byEp = new Map<string, Array<{ role: string; target: RouteTarget }>>();
 	for (const item of resolvedRoles) {
+		const conn = connById.get(item.target.connection);
 		const key = item.target.model !== null ? `${item.target.connection}\0${item.target.model}` : null;
-		let ep = key !== null && modelEp.has(key) ? (modelEp.get(key) ?? null) : (connEp.get(item.target.connection) ?? null);
-		if (ep === null) {
-			const conn = connById.get(item.target.connection);
-			const explicit = conn ? lookupExplicitInventoryModel(conn, item.target.model) : null;
-			if (explicit?.singleModelEndpoint && explicit.endpoint !== null) ep = explicit.endpoint;
+		let ep: string | null = null;
+		if (key !== null && modelEp.has(key)) {
+			ep = modelEp.get(key) ?? null;
+		} else if (conn !== undefined) {
+			// Resolve explicit unlisted or connection-default targets directly; never borrow a sibling model's endpoint (#66).
+			const explicit = lookupExplicitInventoryModel(conn, item.target.model);
+			if (explicit !== null) {
+				if (explicit.singleModelEndpoint && explicit.endpoint !== null) {
+					ep = explicit.endpoint;
+				} else if (conn.runtimeId === "ollama") {
+					ep = modelEp.get(`${conn.id}\0${explicit.id}`) ?? null;
+				}
+			}
 		}
 		if (ep === null) continue;
 		const list = byEp.get(ep) ?? [];
@@ -676,8 +686,9 @@ export function routeTableOptions(
 					options.settings.connections.map((conn) => {
 						const rt = registry?.get(conn.runtime) ?? null;
 						const snap = !rt || runtimeListsModelsLive(rt) ? readConnectionModelSnapshot(conn) : null;
-						const candidates = snap !== null ? snap.models : [...(conn.wireModels ?? []), conn.defaultModel ?? ""];
-						return [conn.id, candidates] as const;
+						const configured = [...(conn.wireModels ?? []), conn.defaultModel];
+						const candidates = snap !== null ? snap.models : configured;
+						return [conn.id, { candidates, configured }] as const;
 					}),
 				)
 			: null;
@@ -688,8 +699,8 @@ export function routeTableOptions(
 		...(cachedById !== null
 			? {
 					canonicalizeModel: (connectionId: string, model: string): string => {
-						const candidates = cachedById.get(connectionId);
-						return candidates !== undefined ? canonicalizeRouteModelId(model, candidates) : model;
+						const entry = cachedById.get(connectionId);
+						return entry !== undefined ? canonicalizeRouteModelId(model, entry.candidates, entry.configured) : model;
 					},
 				}
 			: {}),
