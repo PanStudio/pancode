@@ -18,9 +18,29 @@ import type { RuntimeDescriptor } from "../domains/providers/types/runtime-descr
 import type { Answers, Wizard } from "./configure-onboarding-state.js";
 import { askSetup } from "./discover-machine.js";
 
+function onboardingModelsSource(answers: Answers): RouteStatusSnapshot["discoveredModelsSource"] {
+	const source = answers.inventory?.source;
+	if (source !== undefined) {
+		switch (source) {
+			case "probe":
+				return "probe";
+			case "cache":
+				return "cache";
+			case "catalog":
+				return "runtime";
+			case "existing":
+			case "none":
+				return "none";
+		}
+	}
+	return answers.probe?.modelsSource;
+}
+
 function onboardingStatusFor(answers: Answers, descriptor: ConnectionDescriptor): RouteStatusSnapshot | null {
 	const models = answers.inventory?.models ?? answers.probe?.models;
-	if (!models || models.length === 0) return null;
+	const discoveredModelsSource = onboardingModelsSource(answers);
+	const confirmedListing = discoveredModelsSource === "probe" || discoveredModelsSource === "cache";
+	if (!models || (models.length === 0 && !confirmedListing)) return null;
 	return {
 		connection: descriptor,
 		available: true,
@@ -28,6 +48,7 @@ function onboardingStatusFor(answers: Answers, descriptor: ConnectionDescriptor)
 		probeModelCapabilities: answers.probe?.modelCapabilities ?? null,
 		...(answers.probe?.modelEndpoints ? { discoveredModelEndpoints: answers.probe.modelEndpoints } : {}),
 		discoveredModels: models,
+		...(discoveredModelsSource !== undefined ? { discoveredModelsSource } : {}),
 		discoveredModelStates: answers.probe?.modelStates ?? null,
 	};
 }

@@ -76,19 +76,26 @@ export const MODEL_STEP: Step = {
 			return "credential";
 		}
 		if (inventory.models.length === 0) {
+			const confirmedEmpty =
+				inventory.source === "probe" || (inventory.confirmed === true && inventory.probeError === undefined);
 			// The address step just said why, in these words; the list failing for the same reason adds nothing.
-			if (answers.unreachable === undefined || answers.unreachable !== inventory.probeError)
+			if (confirmedEmpty) {
+				wizard.presenter.warn(`${answers.url ?? runtime.id} answered with no models`);
+			} else if (answers.unreachable === undefined || answers.unreachable !== inventory.probeError) {
 				wizard.presenter.warn(inventoryGap(runtime, { url: answers.url }, inventory.probeError));
+			}
 			answers.unreachable = undefined;
 			const canDetect = runtimeListsModelsLive(runtime);
 			const result = await wizard.select<"retry" | "back" | "manual" | "key">({
 				heading: [
 					"",
-					chalk.bold("PanCode could not read a model list"),
+					chalk.bold(confirmedEmpty ? "The server answered with no models" : "PanCode could not read a model list"),
 					chalk.dim(
-						canDetect
-							? "Start the app or server and load a model, then retry. No generation request is sent."
-							: "This provider has no discovery API PanCode can use.",
+						confirmedEmpty
+							? "Load or pull a model on the server, then check again. No generation request is sent."
+							: canDetect
+								? "Start the app or server and load a model, then retry. No generation request is sent."
+								: "This provider has no discovery API PanCode can use.",
 					),
 				],
 				choices: [
