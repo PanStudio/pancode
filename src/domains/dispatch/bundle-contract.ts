@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
+import { randomBytes } from "node:crypto";
 import { isAbsolute } from "node:path";
+import { ownerIdentity, ownerIsThisProcess } from "../../core/process-identity.js";
+import { isSafeId } from "../../core/safe-id.js";
 import type { DispatchRuntime } from "./bundle-runtime.js";
 import type { DispatchContract } from "./contract.js";
 import { sealCouncilSynthesis } from "./council-synthesis.js";
@@ -24,8 +27,28 @@ import {
 	rollbackDispatchReservation,
 	rollbackUnconsumedDispatchReservation,
 } from "./reservation-store.js";
+import { isSafeRunId } from "./run-id.js";
 import { subscribeRunRegistry } from "./state.js";
 import { type RunResult, runKindSupportsLiveSteering } from "./types.js";
+import { cleanupWorkerControlDir, initWorkerControlDir } from "./worker-control-mailbox.js";
+
+/**
+ * Verify that the resolved target run belongs to `sessionId` (and to this process when checked via ledger),
+ * so a process that switched sessions never mints or honors worker-control actions for another session's run.
+ */
+export function runOwnedBySession(rt: DispatchRuntime, runId: string, rootRunId: string, sessionId: string): boolean {
+	const live = rt.control.currentAssignmentRun(runId);
+	if (live !== null) {
+		return live.req.ownerSessionId === sessionId;
+	}
+	const queued = rt.capacity.pendingCapacity.get(rootRunId);
+	if (queued !== undefined) {
+		return queued.identity.sessionId === sessionId;
+	}
+	const row = rt.runs.ledger?.get(runId) ?? rt.runs.ledger?.get(rootRunId) ?? null;
+	if (row === null || row.sessionId !== sessionId) return false;
+	return row.owner === undefined || ownerIsThisProcess(row.owner);
+}
 
 export function createDispatchContractSurface(rt: DispatchRuntime) {
 	const { context, options } = rt;
@@ -39,6 +62,7 @@ export function createDispatchContractSurface(rt: DispatchRuntime) {
 		safety,
 		scheduling,
 		connectionBreaker,
+		workerControl,
 	} = rt.core;
 	// Every member is built, so the deferred contract (deferred-contract.ts) can answer each one from this surface.
 	const contract: Required<DispatchContract> = {
@@ -391,6 +415,34 @@ export function createDispatchContractSurface(rt: DispatchRuntime) {
 					consecutiveFailures: route.consecutiveFailures,
 				};
 			}),
+		mintWorkerControlToken(runId) {
+			if (rt.drain.draining || !isSafeRunId(runId)) return null;
+			const sessionId = options?.getSessionId?.() ?? null;
+			if (sessionId === null || !isSafeId(sessionId)) return null;
+			let rootRunId: string;
+			try {
+				rootRunId = rt.control.controlRootFor(runId);
+			} catch {
+				return null;
+			}
+			if (!runOwnedBySession(rt, runId, rootRunId, sessionId)) return null;
+			if (workerControl.token !== null && workerControl.sessionId !== null && workerControl.sessionId !== sessionId) {
+				cleanupWorkerControlDir(workerControl.sessionId);
+				workerControl.token = null;
+				workerControl.sessionId = null;
+				workerControl.owner = null;
+			}
+			if (workerControl.token === null) {
+				const owner = ownerIdentity();
+				if (initWorkerControlDir(sessionId, owner) === null) return null;
+				workerControl.token = randomBytes(32).toString("hex");
+				workerControl.sessionId = sessionId;
+				workerControl.owner = owner;
+			}
+			workerControl.idleUntil = null;
+			rt.heartbeat.ensureWorkerControlPolling();
+			return workerControl.token;
+		},
 		drain: rt.drain.drain,
 	};
 

@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { readFileSync, statSync } from "node:fs";
+import { isAbsolute, relative, resolve, sep } from "node:path";
 import * as Diff from "diff";
 import { isRecord } from "../core/type-guards.js";
 import type { DiffDocument } from "../core/views/diff-model.js";
@@ -676,6 +677,16 @@ export function generateDiffString(oldContent: string, newContent: string, conte
 
 	const diff = truncateUtf8(output.join("\n"), MAX_DIFF_BYTES, `\n${DIFF_TRUNCATION_MARKER}`);
 	return { diff, firstChangedLine, addedLines, removedLines };
+}
+
+export function formatDiffFilePath(cwd: string, targetPath: string): string {
+	const resolvedCwd = resolve(cwd);
+	const resolvedTarget = resolve(resolvedCwd, targetPath);
+	const rel = relative(resolvedCwd, resolvedTarget);
+	if (rel.length === 0 || rel === ".." || rel.startsWith(`..${sep}`) || isAbsolute(rel)) {
+		return resolvedTarget;
+	}
+	return sep === "\\" ? rel.replace(/\\/gu, "/") : rel;
 }
 
 export function generateEditDiffDocument(

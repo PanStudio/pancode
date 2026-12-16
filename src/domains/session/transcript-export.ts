@@ -14,6 +14,7 @@
 
 import { join, relative, resolve } from "node:path";
 import { assistantModelLabel } from "../../core/assistant-model.js";
+import type { OutputStyle } from "../../core/defaults.js";
 import { clockLocal, dateLocal } from "../../core/format-time.js";
 import { pageColorVars } from "../../core/page-palette.js";
 import { relativePathEscapes } from "../../core/path-containment.js";
@@ -23,6 +24,9 @@ import { safeResourceWrite } from "../../core/safe-resource-write.js";
 import { ToolNames } from "../../core/tool-names.js";
 import { expandChainMessages } from "../../core/tool-surface.js";
 import { isRecord } from "../../core/type-guards.js";
+import { type DiffDocument, fromPlainTextDiff } from "../../core/views/diff-model.js";
+import { projectDiff, renderDiffViewModelPlain } from "../../core/views/diff-presentation.js";
+import { redactSecretString } from "../../lib/secrets/redaction.js";
 import { displayToolCall } from "../../tools/gateway-display.js";
 import type { MessageEntry, SessionEntry } from "./entries.js";
 import { HANDOFF_NOTE_CUSTOM_TYPE, HANDOFF_SEED_CUSTOM_TYPE, isHandoffNoteData, isHandoffSeedData } from "./handoff.js";
@@ -30,7 +34,14 @@ import { filterEntriesToActivePath } from "./tree/active-path.js";
 
 const MAX_ARGS_CHARS = 4000;
 const MAX_RESULT_CHARS = 8000;
+const DEFAULT_DIFF_OUTPUT_DETAIL: OutputStyle = "standard";
+const DEFAULT_DIFF_WIDTH = 100;
 const FILE_CHANGE_TOOLS: ReadonlySet<string> = new Set([ToolNames.Write, ToolNames.Edit]);
+
+interface TranscriptDiffOptions {
+	outputDetail?: OutputStyle;
+	diffWidth?: number;
+}
 
 type TranscriptBlock =
 	| { kind: "request"; text: string; at: string }
@@ -72,7 +83,7 @@ function messageText(entry: MessageEntry): { text: string; reasoning: boolean } 
 	return { text: typeof payload.text === "string" ? payload.text : "", reasoning };
 }
 
-function resultText(result: unknown): string {
+function explicitResultText(result: unknown): string | null {
 	if (typeof result === "string") return result;
 	if (isRecord(result) && Array.isArray(result.content)) {
 		return result.content
@@ -80,7 +91,117 @@ function resultText(result: unknown): string {
 			.join("\n");
 	}
 	if (isRecord(result) && typeof result.output === "string") return result.output;
+	return null;
+}
+
+function resultText(result: unknown): string {
+	const explicit = explicitResultText(result);
+	if (explicit !== null) return explicit;
 	return result === undefined ? "" : JSON.stringify(result, null, 2);
+}
+
+function isDiffBody(value: unknown): boolean {
+	if (!isRecord(value) || typeof value.kind !== "string") return false;
+	switch (value.kind) {
+		case "code":
+			return Array.isArray(value.rows);
+		case "prose":
+			return Array.isArray(value.blocks);
+		case "structured":
+			return Array.isArray(value.entries);
+		case "table":
+			return Array.isArray(value.headers) && Array.isArray(value.rows);
+		case "fallback":
+			return value.rows === undefined || Array.isArray(value.rows);
+		default:
+			return false;
+	}
+}
+
+function isDiffDocument(value: unknown): value is DiffDocument {
+	return (
+		isRecord(value) &&
+		value.version === 1 &&
+		typeof value.kind === "string" &&
+		isRecord(value.summary) &&
+		typeof value.summary.addedLines === "number" &&
+		Number.isFinite(value.summary.addedLines) &&
+		typeof value.summary.removedLines === "number" &&
+		Number.isFinite(value.summary.removedLines) &&
+		isDiffBody(value.body)
+	);
+}
+
+function extractLegacyPlainDiff(result: unknown): DiffDocument | null {
+	if (!isRecord(result) || !isRecord(result.details)) return null;
+	if (typeof result.details.diff === "string" && result.details.diff.length > 0) {
+		return fromPlainTextDiff(redactSecretString(result.details.diff));
+	}
+	return null;
+}
+
+function renderDiffSafely(doc: DiffDocument, outputDetail: OutputStyle, diffWidth: number): string | null {
+	try {
+		const view = projectDiff(doc, outputDetail);
+		const rendered = renderDiffViewModelPlain(view, diffWidth).join("\n");
+		return rendered.length > 0 ? rendered : null;
+	} catch {
+		// Persisted JSONL may hold malformed diffDoc rows or shapes inside an otherwise
+		// valid body array; degrade safely to legacy details.diff or plain result text so
+		// session show, session export, session prompts, and attach-host never abort.
+		return null;
+	}
+}
+
+function stripEmbeddedUnifiedDiff(text: string): string {
+	const lines = text.split("\n");
+	const out: string[] = [];
+	let i = 0;
+	while (i < lines.length) {
+		const line = lines[i] ?? "";
+		const isBanner =
+			/^={10,}$/u.test(line) && (lines[i + 1] ?? "").startsWith("--- ") && (lines[i + 2] ?? "").startsWith("+++ ");
+		const isHeader =
+			line.startsWith("--- ") && (lines[i + 1] ?? "").startsWith("+++ ") && (lines[i + 2] ?? "").startsWith("@@ ");
+		if (isBanner || isHeader) {
+			i += isBanner ? 3 : 2;
+			while (i < lines.length) {
+				const cur = lines[i] ?? "";
+				if (
+					cur.startsWith("@@ ") ||
+					cur.startsWith("+") ||
+					cur.startsWith("-") ||
+					cur.startsWith(" ") ||
+					cur.startsWith("\\ No newline")
+				) {
+					i += 1;
+					continue;
+				}
+				break;
+			}
+			continue;
+		}
+		out.push(line);
+		i += 1;
+	}
+	return out.join("\n").replace(/\n{3,}/gu, "\n\n");
+}
+
+function formatToolResultBody(result: unknown, outputDetail: OutputStyle, diffWidth: number): string {
+	let renderedDiff: string | null = null;
+	if (isRecord(result) && isRecord(result.details) && isDiffDocument(result.details.diffDoc)) {
+		renderedDiff = renderDiffSafely(result.details.diffDoc, outputDetail, diffWidth);
+	}
+	if (renderedDiff === null) {
+		const legacyDoc = extractLegacyPlainDiff(result);
+		if (legacyDoc !== null) {
+			renderedDiff = renderDiffSafely(legacyDoc, outputDetail, diffWidth);
+		}
+	}
+	if (renderedDiff === null) return resultText(result);
+	const statusText = explicitResultText(result);
+	const trimmedStatus = statusText !== null ? stripEmbeddedUnifiedDiff(statusText).trim() : "";
+	return trimmedStatus.length > 0 ? `${trimmedStatus}\n\n${renderedDiff}` : renderedDiff;
 }
 
 /**
@@ -89,11 +210,16 @@ function resultText(result: unknown): string {
  * gateway, and a chain's settled steps follow its aggregate result as their own
  * call and result. The ledger keeps the wire record; only the reading changes.
  */
-export function transcriptBlocks(input: TranscriptExportInput): {
+export function transcriptBlocks(
+	input: TranscriptExportInput,
+	options?: TranscriptDiffOptions,
+): {
 	blocks: TranscriptBlock[];
 	keys: string[];
 	turns: number;
 } {
+	const outputDetail = options?.outputDetail ?? DEFAULT_DIFF_OUTPUT_DETAIL;
+	const diffWidth = options?.diffWidth ?? DEFAULT_DIFF_WIDTH;
 	const blocks: TranscriptBlock[] = [];
 	const keys: string[] = [];
 	let turns = 0;
@@ -220,7 +346,7 @@ export function transcriptBlocks(input: TranscriptExportInput): {
 			const block: TranscriptBlock = {
 				kind: "result",
 				...shown,
-				text: clip(resultText(payload?.result), MAX_RESULT_CHARS),
+				text: clip(formatToolResultBody(payload?.result, outputDetail, diffWidth), MAX_RESULT_CHARS),
 				failed,
 			};
 			const tail = toolCallId === null ? undefined : callTail.get(toolCallId);
@@ -242,8 +368,11 @@ function fenced(text: string, info = ""): string {
 	return `${fence}${info}\n${text}\n${fence}`;
 }
 
-export function renderTranscriptMarkdown(input: TranscriptExportInput): { text: string; turns: number } {
-	const { blocks, turns } = transcriptBlocks(input);
+export function renderTranscriptMarkdown(
+	input: TranscriptExportInput,
+	options?: TranscriptDiffOptions,
+): { text: string; turns: number } {
+	const { blocks, turns } = transcriptBlocks(input, options);
 	const lines = [`# PanCode session ${input.sessionId}`, "", `Exported ${input.exportedAt}`, ""];
 	for (const block of blocks) {
 		if (block.kind === "request") lines.push("## Request", "", fenced(block.text, "text"), "");
@@ -404,8 +533,11 @@ pre{background:var(--well);border:1px solid var(--line);border-radius:6px;paddin
 details{margin:.5rem 0}summary{cursor:pointer;color:var(--muted);font-size:.9rem}
 `;
 
-function renderTranscriptHtml(input: TranscriptExportInput): { text: string; turns: number } {
-	const { blocks, turns } = transcriptBlocks(input);
+function renderTranscriptHtml(
+	input: TranscriptExportInput,
+	options?: TranscriptDiffOptions,
+): { text: string; turns: number } {
+	const { blocks, turns } = transcriptBlocks(input, options);
 	const body: string[] = [];
 	for (const block of blocks) {
 		if (block.kind === "request") body.push(`<h2>Request</h2><div class="request">${escapeHtml(block.text)}</div>`);
@@ -460,6 +592,8 @@ export function writeTranscriptExport(input: {
 	path?: string;
 	/** `session export --format`: wins over the path's extension and names the default file's extension. */
 	format?: "md" | "html";
+	outputDetail?: OutputStyle;
+	diffWidth?: number;
 	now?: () => Date;
 }): { level: "success" | "error"; text: string } {
 	const { sessionId } = input;
@@ -478,8 +612,12 @@ export function writeTranscriptExport(input: {
 		entries: input.readEntries(sessionId),
 		leafTurnId: input.leafTurnId(sessionId),
 	};
+	const diffOptions: TranscriptDiffOptions = {
+		...(input.outputDetail !== undefined ? { outputDetail: input.outputDetail } : {}),
+		...(input.diffWidth !== undefined ? { diffWidth: input.diffWidth } : {}),
+	};
 	const markdown = input.format !== undefined ? input.format === "md" : target.toLowerCase().endsWith(".md");
-	const rendered = markdown ? renderTranscriptMarkdown(source) : renderTranscriptHtml(source);
+	const rendered = markdown ? renderTranscriptMarkdown(source, diffOptions) : renderTranscriptHtml(source, diffOptions);
 	if (projectRoot !== null) ensureProjectIgnore(projectRoot);
 	// A transcript is as private as the session file it copies.
 	safeResourceWrite(target, rendered.text, { encoding: "utf8", mode: 0o600 });

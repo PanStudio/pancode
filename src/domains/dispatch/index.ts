@@ -28,6 +28,7 @@ export type { RecordingReference } from "./recording.js";
 export { readRunRecording } from "./recording.js";
 export { createMeasuredRouteOrderer } from "./route-order.js";
 export { runUsageFromCallRecords } from "./run-call-usage.js";
+export type { RunFeedOutputEntry, WorkerCommandOutputPreview } from "./run-event-journal.js";
 export type {
 	FleetRunContext,
 	RunFold,
@@ -42,6 +43,7 @@ export {
 	readFleetRunContext,
 	successorRunFromLedger,
 } from "./run-feed-fold.js";
+export { readRunFeedOutputs } from "./run-feed-outputs.js";
 export {
 	readDispatchHistory,
 	readFleetHistory,
@@ -59,4 +61,17 @@ export {
 	runResultWireFacts,
 } from "./run-result-facts.js";
 export { type FleetStepVerdict, fleetStepOfRun, readFleetRun } from "./state.js";
+export type {
+	WorkerControlReceipt,
+	WorkerControlReceiptStatus,
+	WorkerControlRequest,
+} from "./worker-control-mailbox.js";
+export {
+	readAndRemoveWorkerControlReceipt,
+	unlinkOrphanedWorkerControlRequest,
+	WORKER_CONTROL_STEER_MAX_CHARS,
+	WORKER_CONTROL_TIMEOUT_MS,
+	WORKER_CONTROL_TOKEN_ENV,
+	writeWorkerControlRequest,
+} from "./worker-control-mailbox.js";
 export { WriterSetBusyError } from "./writer-set.js";

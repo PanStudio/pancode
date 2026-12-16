@@ -9,7 +9,7 @@
  * tool arguments. The plain mode is used for replay and export.
  */
 import type { DiffViewModel, DiffViewRow, DiffViewRowKind, InlineSpan } from "../../core/views/diff-model.js";
-import { visibleWidth, wrapTextWithAnsi } from "../../engine/tui.js";
+import { truncateToWidth, visibleWidth, wrapTextWithAnsi } from "../../engine/tui.js";
 import { GLYPH, type PancodeTheme, pancodeTheme, type SemanticRole } from "../theme/index.js";
 import { type CodeInkCarry, type CodeInkSpan, codeInkLangForPath, codeInkSpans } from "./code-ink.js";
 
@@ -326,7 +326,7 @@ function wrapDiffRow(
 	const pad = Math.max(0, gutterWidth - visibleWidth(hangSign) - visibleWidth(GLYPH.codeWrap) - 1);
 	const plainHang = `${hangSign}${" ".repeat(pad)}${GLYPH.codeWrap} `;
 	const styledHang = styleGutter(plainHang, kind, color, theme);
-	const contentWidth = Math.max(1, bounded - gutterWidth);
+	const contentWidth = Math.max(1, bounded - Math.max(gutterWidth, visibleWidth(plainHang)));
 	const wrapped = wrapTextWithAnsi(styledContent, contentWidth);
 	return wrapped.map((part, index) => `${index === 0 ? styledGutter : styledHang}${part}`);
 }
@@ -343,13 +343,15 @@ export function renderDiffViewModel(view: DiffViewModel, width: number, options:
 
 	if (view.style === "compact") {
 		const out: string[] = [];
-		const headline = expandTabs(view.headline);
+		const headline = expandTabs(view.headline).replace(/[\r\n]+/gu, " ");
 		if (headline.length > 0) {
-			out.push(...wrapTextWithAnsi(color ? theme.fg("toolMetadata", headline) : headline, bounded));
+			const styled = color ? theme.fg("toolMetadata", headline) : headline;
+			out.push(truncateToWidth(styled, bounded, GLYPH.ellipsis, false));
 		}
 		if (view.subline !== undefined && view.subline.length > 0) {
-			const subline = expandTabs(view.subline);
-			out.push(...wrapTextWithAnsi(color ? theme.fg("toolMetadata", subline) : subline, bounded));
+			const subline = expandTabs(view.subline).replace(/[\r\n]+/gu, " ");
+			const styled = color ? theme.fg("toolMetadata", subline) : subline;
+			out.push(truncateToWidth(styled, bounded, GLYPH.ellipsis, false));
 		}
 		return out;
 	}

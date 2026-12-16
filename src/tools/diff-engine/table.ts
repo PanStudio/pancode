@@ -102,7 +102,7 @@ function parseDelimitedTable(text: string, delimiter: "," | "\t"): ParsedTable |
 	return { headers, rows };
 }
 
-const GFM_SEPARATOR_RE = /^\s*\|?\s*:?-{3,}:?\s*(?:\|\s*:?-{3,}:?\s*)*\|?\s*$/u;
+const GFM_SEPARATOR_RE = /^\s*\|?\s*:?-{1,}:?\s*(?:\|\s*:?-{1,}:?\s*)*\|?\s*$/u;
 
 function splitPipeRow(line: string): string[] | null {
 	const trimmed = line.trim();

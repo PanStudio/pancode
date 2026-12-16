@@ -120,6 +120,18 @@ function asNotFailed<T extends ToolExecutionFinished>(finished: T): T {
 }
 
 /**
+ * `configure_pancode` `apply` and `rollback` return short status/effect notices (restart instructions, sync notices)
+ * alongside `details.diffDoc`, whereas `preview` embeds the unified diff in its output text.
+ */
+function isConfigurePancodeStatusAction(args: unknown, result: unknown): boolean {
+	const argAction = isRecord(args) && typeof args.action === "string" ? args.action : undefined;
+	const detailAction = detailsOf(result)?.action;
+	const action = argAction ?? (typeof detailAction === "string" ? detailAction : undefined);
+	if (action !== undefined) return action === "apply" || action === "rollback";
+	return typeof detailsOf(result)?.changeId === "string";
+}
+
+/**
  * Full render: header + args body (if non-empty) + result block. Used by
  * the live chat panel on `tool_execution_end` and by the replay path when a
  * tool result can be paired with its prior call's args. Header carries a
@@ -155,7 +167,11 @@ export function renderToolExecution(
 		out.push(...renderToolArguments(finished.args, width, false));
 		out.push(...renderOutputMeta(finished, width, false, row.spec.class === "mutate" ? "change" : "output"));
 		out.push(...renderMutationDiffBlock(diffDoc, width, opts.diffStyle !== "plain", { style: "detailed" }));
-		if (row.spec.class !== "mutate") {
+		const showResultAlongDiff =
+			row.toolName === ToolNames.ConfigurePancode
+				? isConfigurePancodeStatusAction(finished.args, finished.result)
+				: row.spec.class !== "mutate";
+		if (showResultAlongDiff) {
 			out.push(...renderResultBlock(finished.result, false, width, opts));
 		}
 		out.push(...renderOutputFooter(finished, width, false));
@@ -598,8 +614,14 @@ export function renderToolPreview(
 				);
 			}
 		}
-	} else if (
-		limit > 0 &&
+	}
+	const configureStatusWithDiff =
+		diffDoc !== null && row.toolName === ToolNames.ConfigurePancode && isConfigurePancodeStatusAction(call.args, result);
+	const showResultText = diffDoc === null || configureStatusWithDiff;
+	const resultLimit = configureStatusWithDiff && detail.style !== "compact" ? Math.max(limit, 3) : limit;
+	if (
+		showResultText &&
+		resultLimit > 0 &&
 		result !== undefined &&
 		!(row.spec.class === "interaction" && !failure) &&
 		row.context.cardAttached !== true
@@ -650,7 +672,7 @@ export function renderToolPreview(
 				rows.push(
 					...previewRows(
 						facts.map((fact) => `${rail}${fact}`),
-						limit,
+						resultLimit,
 						width,
 						false,
 						rail,
@@ -666,7 +688,7 @@ export function renderToolPreview(
 				const tally = command
 					? (index: number) => TEST_TALLY_LINE.test(stripTerminalSequences(ink[index] ?? ""))
 					: undefined;
-				rows.push(...previewLines(body, limit, width, command || !finished, rail, BODY_INDENT_VISIBLE_WIDTH, tally));
+				rows.push(...previewLines(body, resultLimit, width, command || !finished, rail, BODY_INDENT_VISIBLE_WIDTH, tally));
 			}
 		}
 		// Guidance middleware attached for the model is not the tool's output and asks

@@ -342,10 +342,14 @@
 .diff {
 	display: grid;
 	gap: var(--space-2);
+	min-width: 0;
 	border: 1px solid var(--line);
 	border-radius: var(--radius-sm);
 	padding: var(--space-2);
 	background: var(--well);
+}
+.diff.is-compact {
+	gap: var(--space-1);
 }
 /* Dashed means "not confirmed on disk". Dimming was dropped: it pushed every row under 4.5:1. */
 .diff.is-proposed,
@@ -358,11 +362,39 @@
 	flex-wrap: wrap;
 	gap: var(--space-2);
 	align-items: baseline;
+	min-width: 0;
+}
+.diff.is-compact .diff__head {
+	flex-wrap: nowrap;
+	align-items: center;
+	overflow: hidden;
+}
+.diff.is-compact .diff__head .status-mark {
+	flex: 0 1 auto;
+	min-width: 0;
+	max-width: 100%;
+	overflow: hidden;
+}
+.diff.is-compact .diff__head .status-mark__glyph {
+	flex: none;
+}
+.diff.is-compact .diff__head .status-mark__detail {
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
 }
 .diff__counts {
 	font-family: var(--font-mono);
 	font-size: var(--text-exact);
 	color: var(--ink-muted);
+}
+.diff.is-compact .diff__counts {
+	flex: 0 1 auto;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
 }
 .diff__note,
 .diff__subline,
@@ -370,6 +402,12 @@
 	margin: 0;
 	font-size: var(--text-exact);
 	color: var(--ink-muted);
+}
+.diff.is-compact .diff__subline {
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
 }
 .diff__truncation {
 	border-left: 2px solid var(--status-warn-line);

@@ -52,6 +52,7 @@ import { isSafeRunId } from "./run-id.js";
 
 const RUN_FEED_VERSION = 1;
 const RUN_FEED_FILE = "feed.jsonl";
+const RUN_FEED_OUTPUTS_FILE = "feed-outputs.jsonl";
 /** Per-run size cap; crossing it drops display rows behind one marker. */
 const RUN_FEED_CAP_BYTES = 2 * 1024 * 1024;
 /** Tail bytes a reader pulls, so following a capped feed stays cheap. */
@@ -99,7 +100,10 @@ export function removeRunFeeds(stateDir: string, runIds: Iterable<string>): void
 		try {
 			const path = runFeedPath(runId, stateDir);
 			dropDeferredWrite(path);
-			if (unlinkedStateDirectory(stateDir, dirname(path))) rmSync(path, { force: true });
+			if (unlinkedStateDirectory(stateDir, dirname(path))) {
+				rmSync(path, { force: true });
+				rmSync(join(dirname(path), RUN_FEED_OUTPUTS_FILE), { force: true });
+			}
 		} catch {
 			// A feed we could not remove is retained display state, not an error.
 		}
