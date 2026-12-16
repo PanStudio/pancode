@@ -7,9 +7,7 @@
  */
 import { userInfo } from "node:os";
 import { join } from "node:path";
-import { managedHerdrRef } from "../core/terminal-host.js";
 import { resolvePancodeDirs } from "../core/xdg.js";
-import { isManagedRemoteTabSession } from "../lib/herdr/remote-tab-host.js";
 import {
 	closePantermSurface,
 	focusPantermTab,
@@ -30,7 +28,6 @@ import {
 	watchPantermWindow,
 } from "../lib/panterm/control.js";
 import { pancodeLaunchCommand, pantermTabLaunch } from "../lib/panterm/thread-tabs.js";
-import { createRemoteLaneClient } from "./remote-lane-client.js";
 import type { PantermClient, StageSessionLaunch, TerminalBinding, TerminalProgram } from "./terminal-host.js";
 
 /** The variables that move PanCode's home (`src/core/xdg.ts`). */
@@ -120,23 +117,7 @@ export async function bindTerminal(
 	if (process.stdout.isTTY !== true) return { unavailable: "tab and pane control is unavailable in this session" };
 	const mailHooks = createMailLaunchHooks();
 
-	if (!isPantermControlAvailable(env)) {
-		const remoteRef = managedHerdrRef(env);
-		if (remoteRef !== null && isManagedRemoteTabSession(env)) {
-			return {
-				client: null,
-				remoteLane: createRemoteLaneClient(remoteRef),
-				self: { tabId: null, paneId: null },
-				get pancode() {
-					return pancodeLaunchCommand();
-				},
-				homeEnv: homeEnv(env),
-				...mailHooks,
-				program: () => ({ error: "remote tab lane launches fixed PanCode tabs through the local window bridge only" }),
-			};
-		}
-		return { unavailable: "tab and pane control is unavailable in this session" };
-	}
+	if (!isPantermControlAvailable(env)) return { unavailable: "tab and pane control is unavailable in this session" };
 	const controlOptions = { env, platform };
 	const client: PantermClient = {
 		list: () => listPantermWindow(controlOptions),

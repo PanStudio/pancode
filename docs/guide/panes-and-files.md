@@ -230,8 +230,7 @@ heartbeats without a dispatch-ledger lookup.
   every surface's metadata (kind, sanitized title, folder, who opened it, what
   runs in it, state, focus, hidden and floating flags, and neighbour placement),
   and never sees screen contents, pane environment variables or control
-  authority through the map. Restricted remote lanes expose only `self` and
-  creator-owned surfaces. Visibility is strictly separate from management:
+  authority through the map. Visibility is strictly separate from management:
   seeing a surface grants no control over a surface an agent did not open;
   ownership and operator confirmation rules in
   [terminal-surface.ts](../../src/tools/terminal-surface.ts) govern actions
@@ -264,8 +263,7 @@ screen can run in hidden tabs with no place in the tab strip
 - **Launching hidden.** Pass `hidden: true` or `where: "hidden"` to
   [`terminal`](tool-usage.md#terminal-manage-window-tabs-and-panes-by-name)
   `open` to start a command or view tab directly off the strip. Hidden applies
-  only to tabs (not splits or floats) and is unavailable on restricted remote
-  tab lanes.
+  only to tabs (not splits or floats).
 - **Moving between visible and hidden.** Use `terminal` `hide` to take a
   visible tab out of the strip and `show` to put it back. Use `move` with
   `where: "hidden"` (or `hidden: true`) to move a pane into a hidden tab, or

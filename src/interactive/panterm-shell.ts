@@ -14,7 +14,6 @@ import {
 	isPantermDecimalPaneId,
 	layoutPantermPanes,
 	PANTERM_PANE_ENV,
-	PANTERM_REMOTE_ENV,
 	placePantermPane,
 } from "../lib/panterm/control.js";
 import { pantermTabLaunch } from "../lib/panterm/thread-tabs.js";
@@ -46,8 +45,6 @@ function resolveUserShell(env: NodeJS.ProcessEnv, platform: NodeJS.Platform): st
 
 function isRemoteSession(env: NodeJS.ProcessEnv): boolean {
 	if (env.SSH_CONNECTION || env.SSH_TTY || env.SSH_CLIENT) return true;
-	const remoteToken = env[PANTERM_REMOTE_ENV];
-	if (typeof remoteToken === "string" && remoteToken.trim().length > 0) return true;
 	return isManagedRemoteTabSession(env);
 }
 

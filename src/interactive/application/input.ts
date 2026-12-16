@@ -14,7 +14,7 @@ import type { ThinkingLevel } from "../../domains/providers/index.js";
 import { isKeyRelease, type KeyId, TuiAltScreen } from "../../engine/tui.js";
 import { autonomyRank } from "../../lib/autonomy/autonomy.js";
 import { isManagedRemoteTabSession } from "../../lib/herdr/remote-tab-host.js";
-import { isPantermControlAvailable, PANTERM_REMOTE_ENV } from "../../lib/panterm/control.js";
+import { isPantermControlAvailable } from "../../lib/panterm/control.js";
 import { directPantermWorkspacePaneId } from "../../lib/panterm/workspace-recovery.js";
 import type { VoiceSlashAction } from "../../session-control/slash-command-types.js";
 import type { ApplicationInputResult } from "../application-controller.js";
@@ -531,7 +531,6 @@ function isLocalPantermShellAvailable(): boolean {
 		!process.env.SSH_CONNECTION &&
 		!process.env.SSH_TTY &&
 		!process.env.SSH_CLIENT &&
-		!process.env[PANTERM_REMOTE_ENV]?.trim() &&
 		!isManagedRemoteTabSession(process.env) &&
 		isPantermControlAvailable(process.env) &&
 		directPantermWorkspacePaneId(process.env) !== null
@@ -751,8 +750,7 @@ export function createAppInput(scope: ApplicationScope) {
 		announceEmptyScopedSet,
 		backgroundActiveDispatch,
 	} = scope.appOverlays;
-	const { userTasksInbox, remoteLaneReceiver, detachedBatchWake, cycleOutputStyle, interactiveSubscriptions } =
-		scope.appTurnSources;
+	const { userTasksInbox, detachedBatchWake, cycleOutputStyle, interactiveSubscriptions } = scope.appTurnSources;
 	const exitBlocker = (): "editor" | "work" | "settling" | null => {
 		if (editor.getText().length > 0) return "editor";
 		const queue = deps.chat.queuedMessages();
@@ -1134,7 +1132,6 @@ export function createAppInput(scope: ApplicationScope) {
 				terminalColors.dispose();
 				terminalRefresh.dispose();
 				userTasksInbox?.dispose();
-				remoteLaneReceiver?.dispose();
 				attachController.dispose();
 				removeVoiceReleaseListener();
 				removeOwnerPressListener();

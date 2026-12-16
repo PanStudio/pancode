@@ -1,12 +1,11 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 /**
- * Internal lazy CLI seam for host-owned remote-tab sessions (`pancode remote-tab`).
+ * Internal lazy CLI seam for host-owned persistent herdr sessions (`pancode remote-tab`), behind `pancode --persist`
+ * and `pancode session start|reattach`.
  *
- * Hidden from public `--help` and `--help --all`. Keeps local interactive boot
- * and defaults untouched while giving Phase 1 and Phase 2 a real callable
- * host-side entry point with strict managed-launcher enforcement (no remote
- * commands or env accepted).
+ * Hidden from public `--help` and `--help --all`. Keeps local interactive boot and defaults untouched, with strict
+ * managed-launcher enforcement (no caller-supplied commands or env accepted).
  */
 
 import { relaunchScript } from "../core/relaunch-script.js";
@@ -17,7 +16,6 @@ import {
 	createRemoteTabHostSession,
 	detachRemoteTabHostSession,
 	endRemoteTabHostSession,
-	fenceDeadRemoteTabViewer,
 	findManagedRemoteTabForOwner,
 	inspectRemoteTabHostSession,
 	listManagedRemoteTabs,
@@ -26,13 +24,11 @@ import {
 	remoteTabHostIdentity,
 	resolveManagedPancodeCliEntry,
 } from "../lib/herdr/remote-tab-host.js";
-import { buildRemoteTabHostArgv, runRemoteTabViewerLoop } from "../lib/panterm/remote-tab.js";
 import { findExecutableOnPath } from "../lib/programs/resolve.js";
 import { parseCommandFlags } from "./lib/flags.js";
-import { runRemoteLaneBridge } from "./remote-lane.js";
 
-const USAGE = `usage: pancode remote-tab <identity|create|attach|status|detach|end|list|cleanup|lane-bridge> [options]
-  internal: manages host-owned persistent herdr sessions for remote tabs
+const USAGE = `usage: pancode remote-tab <identity|create|status|detach|end|list|cleanup> [options]
+  internal: manages host-owned persistent herdr sessions
 `;
 
 function writeJson(value: unknown): void {
@@ -73,38 +69,15 @@ export async function runPersistentTerminal(request: { args: readonly string[] }
 	return result.exitCode;
 }
 
-function parsePositiveInt(raw: string, flag: string): number | null {
-	const parsed = Number.parseInt(raw, 10);
-	if (!Number.isFinite(parsed) || parsed <= 0 || String(parsed) !== raw) {
-		process.stderr.write(`pancode remote-tab: ${flag} must be a positive integer\n`);
-		return null;
-	}
-	return parsed;
-}
-
 function lifecycleExitCode(status: RemoteTabLifecycleState, fallback: number): number {
 	if (status === "unknown") return REMOTE_TAB_EXIT_CODES.unknown;
 	if (status === "ended") return REMOTE_TAB_EXIT_CODES.ended;
 	return fallback;
 }
 
-async function readTicketFromStdin(): Promise<string | null> {
-	const chunks: Buffer[] = [];
-	let total = 0;
-	for await (const chunk of process.stdin) {
-		const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk), "utf8");
-		total += buf.byteLength;
-		if (total > 512) return null;
-		chunks.push(buf);
-	}
-	const raw = Buffer.concat(chunks).toString("utf8").trim();
-	return raw.length > 0 && raw.length <= 256 ? raw : null;
-}
-
 async function runCreate(args: ReadonlyArray<string>): Promise<number> {
 	const parsed = parseCommandFlags(args, {
 		json: { kind: "boolean" },
-		"ticket-stdin": { kind: "boolean" },
 		cwd: { kind: "value" },
 		member: { kind: "value" },
 	});
@@ -127,92 +100,14 @@ async function runCreate(args: ReadonlyArray<string>): Promise<number> {
 		return REMOTE_TAB_EXIT_CODES.usage;
 	}
 	const json = parsed.flags.json === true;
-	const ticketStdin = parsed.flags["ticket-stdin"] === true;
-	let mailLaunchToken: string | undefined;
-	if (ticketStdin) {
-		const token = await readTicketFromStdin();
-		if (token === null) {
-			process.stderr.write("pancode remote-tab create: --ticket-stdin requires a non-empty bounded token on stdin\n");
-			return REMOTE_TAB_EXIT_CODES.usage;
-		}
-		mailLaunchToken = token;
-	}
 	const result = await createRemoteTabHostSession({
 		...(cwd !== undefined ? { cwd } : {}),
 		...(memberId !== undefined ? { memberId } : {}),
-		...(mailLaunchToken !== undefined ? { mailLaunchToken } : {}),
 	});
 	if (json) writeJson(result);
 	else if (result.ok) process.stdout.write(`${result.ref}\n`);
 	else process.stderr.write(`pancode remote-tab create: ${result.error}\n`);
 	return result.ok ? REMOTE_TAB_EXIT_CODES.ok : REMOTE_TAB_EXIT_CODES.failed;
-}
-
-async function runAttach(args: ReadonlyArray<string>): Promise<number> {
-	const parsed = parseCommandFlags(args, {
-		reconnect: { kind: "boolean" },
-		"max-attempts": { kind: "value" },
-		"initial-delay-ms": { kind: "value" },
-		"budget-ms": { kind: "value" },
-	});
-	if (!parsed.ok) {
-		process.stderr.write(`pancode remote-tab attach: ${parsed.message}\n`);
-		return REMOTE_TAB_EXIT_CODES.usage;
-	}
-	const [ref, extra] = parsed.positional;
-	if (extra !== undefined) {
-		process.stderr.write(`pancode remote-tab attach: unexpected argument '${extra}'\n`);
-		return REMOTE_TAB_EXIT_CODES.usage;
-	}
-	if (ref === undefined) {
-		process.stderr.write("pancode remote-tab attach: missing <ref>\n");
-		return REMOTE_TAB_EXIT_CODES.usage;
-	}
-	const reconnect = parsed.flags.reconnect === true;
-	let maxAttempts: number | undefined;
-	if (parsed.flags["max-attempts"] !== undefined) {
-		const num = parsePositiveInt(parsed.flags["max-attempts"], "--max-attempts");
-		if (num === null) return REMOTE_TAB_EXIT_CODES.usage;
-		maxAttempts = num;
-	}
-	let initialDelayMs: number | undefined;
-	if (parsed.flags["initial-delay-ms"] !== undefined) {
-		const num = parsePositiveInt(parsed.flags["initial-delay-ms"], "--initial-delay-ms");
-		if (num === null) return REMOTE_TAB_EXIT_CODES.usage;
-		initialDelayMs = num;
-	}
-	let budgetMs: number | undefined;
-	if (parsed.flags["budget-ms"] !== undefined) {
-		const num = parsePositiveInt(parsed.flags["budget-ms"], "--budget-ms");
-		if (num === null) return REMOTE_TAB_EXIT_CODES.usage;
-		budgetMs = num;
-	}
-	if (!reconnect) {
-		const result = await attachRemoteTabHostSession(ref);
-		if (!result.ok && result.error) process.stderr.write(`pancode remote-tab attach: ${result.error}\n`);
-		return result.exitCode;
-	}
-	const result = await runRemoteTabViewerLoop({
-		ref,
-		spawnSpec: {
-			file: process.execPath,
-			args: [resolveManagedPancodeCliEntry(), ...buildRemoteTabHostArgv({ kind: "attach", ref })],
-		},
-		inspectStatus: async () => (await inspectRemoteTabHostSession(ref)).status,
-		onViewerDrop: async () => fenceDeadRemoteTabViewer(ref),
-		...(maxAttempts !== undefined ? { maxAttempts } : {}),
-		...(initialDelayMs !== undefined ? { initialDelayMs } : {}),
-		...(budgetMs !== undefined ? { budgetMs } : {}),
-	});
-	if (result.outcome === "unknown") return REMOTE_TAB_EXIT_CODES.unknown;
-	if (result.outcome === "ended") {
-		return result.lastExitCode === REMOTE_TAB_EXIT_CODES.ok && result.lastSignal === null
-			? REMOTE_TAB_EXIT_CODES.ok
-			: REMOTE_TAB_EXIT_CODES.ended;
-	}
-	if (result.outcome === "busy") return REMOTE_TAB_EXIT_CODES.busy;
-	if (result.outcome === "disconnected") return REMOTE_TAB_EXIT_CODES.viewerDropped;
-	return REMOTE_TAB_EXIT_CODES.ok;
 }
 
 async function runRefSubcommand(verb: "status" | "detach" | "end", args: ReadonlyArray<string>): Promise<number> {
@@ -307,17 +202,8 @@ export async function runRemoteTabCommand(args: ReadonlyArray<string>): Promise<
 	const rest = args.slice(1);
 	if (sub === "identity") return runIdentity(rest);
 	if (sub === "create") return runCreate(rest);
-	if (sub === "attach") return runAttach(rest);
 	if (sub === "status" || sub === "detach" || sub === "end") return runRefSubcommand(sub, rest);
 	if (sub === "list" || sub === "cleanup") return runListOrCleanup(sub, rest);
-	if (sub === "lane-bridge") {
-		const parsed = parseCommandFlags(rest, {});
-		if (!parsed.ok || parsed.positional.length !== 1) {
-			process.stderr.write("pancode remote-tab lane-bridge: expected <ref>\n");
-			return REMOTE_TAB_EXIT_CODES.usage;
-		}
-		return runRemoteLaneBridge(parsed.positional[0] as string);
-	}
 	process.stderr.write(`pancode remote-tab: unknown subcommand '${sub}'\n${USAGE}`);
 	return REMOTE_TAB_EXIT_CODES.usage;
 }

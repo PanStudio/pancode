@@ -4,6 +4,6 @@ import { defineCommandSpec } from "../lib/help.js";
 
 export const spec = defineCommandSpec({
 	path: ["remote-tab"],
-	summary: "internal host-owned persistent session manager for remote tabs",
+	summary: "internal host-owned persistent session manager",
 	hidden: true,
 });

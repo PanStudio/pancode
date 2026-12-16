@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 /**
- * Host-owned persistent remote-tab session lifetime backed by native Linux `herdr`.
+ * Host-owned persistent terminal session lifetime backed by native Linux `herdr`, behind `pancode --persist` and
+ * `pancode session start|reattach`. The state directory and the CLI seam keep the name `remote-tab`.
  *
- * Each remote tab pane owns a private named herdr session (`pc-<ref>`) whose
+ * Each persistent terminal owns a private named herdr session (`pc-<ref>`) whose
  * `default_shell` is a host-generated launcher script invoking PanCode directly
- * (never an interactive shell, never remote-supplied commands or environment).
+ * (never an interactive shell, never caller-supplied commands or environment).
  * An exclusive host input lease (`lease.json` under `withStateFileLock`) enforces
  * one active viewer at a time, refuses simultaneous live attaches without stealing
  * live leases, and fences stale or dead viewers by monotonic sequence before
@@ -13,7 +14,7 @@
  */
 
 import { spawn } from "node:child_process";
-import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
+import { randomBytes } from "node:crypto";
 import {
 	chmodSync,
 	existsSync,
@@ -49,16 +50,16 @@ import { runCommandVector } from "../../core/safe-exec.js";
 import { isSafeId } from "../../core/safe-id.js";
 import { safeResourceWrite } from "../../core/safe-resource-write.js";
 import { shellQuote } from "../../core/shell-quote.js";
-import { withStateFileLock, withStateFileLockSection } from "../../core/state-file-lock.js";
+import { withStateFileLock } from "../../core/state-file-lock.js";
 import { managedHerdrRef } from "../../core/terminal-host.js";
 import { asRecord, errorText } from "../../core/type-guards.js";
 import { pancodeStateDir, pancodeStatePath, xdgBaseDir } from "../../core/xdg.js";
 import { findLiveSessionForManagedPid, gracefullyStopLiveSessionForManagedPid } from "../heartbeat/session-stop.js";
 
-export const REMOTE_TAB_PROTOCOL_VERSION = 1 as const;
+const REMOTE_TAB_PROTOCOL_VERSION = 1 as const;
 const HERDR_MANAGED_SESSION_PREFIX = "pc-";
 
-/** Process exit codes for `pancode remote-tab attach <ref>` so the reconnect supervisor classifies drops accurately. */
+/** Process exit codes of `pancode remote-tab` and of attaching a persistent terminal. */
 export const REMOTE_TAB_EXIT_CODES = {
 	ok: 0,
 	failed: 1,
@@ -103,7 +104,6 @@ interface RemoteTabHostMetadata {
 	readonly ownerEnv?: string;
 	readonly ownerPidNs?: string | null;
 	readonly ownerBootId?: string | null;
-	readonly ownerAuthHash?: string;
 	readonly creator?: OwnerIdentity;
 	readonly herdrServer?: HerdrServerIdentity;
 	readonly createdAt: string;
@@ -129,7 +129,7 @@ interface ActiveLeaseRecord extends RemoteTabLeaseRecord {
 	readonly attachedAt: string;
 }
 
-export interface RemoteTabHostIdentity {
+interface RemoteTabHostIdentity {
 	readonly protocol: typeof REMOTE_TAB_PROTOCOL_VERSION;
 	readonly pancodeVersion: string;
 	readonly buildId: string | null;
@@ -154,16 +154,11 @@ export interface RemoteTabStatusReport extends RemoteTabHostIdentity {
 export interface RemoteTabCreateOptions {
 	readonly cwd?: string;
 	readonly memberId?: string;
-	/**
-	 * Optional one-use same-host `PANCODE_MAIL_LAUNCH` token delivered over stdin on creation, written to a mode-0600
-	 * one-shot file consumed and deleted by `launch.sh` before `exec`, and never persisted in metadata or logs.
-	 */
-	readonly mailLaunchToken?: string;
 	readonly herdrBinary?: string;
 	readonly env?: NodeJS.ProcessEnv;
 	/**
 	 * Fixed local PanCode launch for --persist or controlled integration probes.
-	 * A remote request never supplies a launcher.
+	 * `pancode remote-tab create` never supplies a launcher.
 	 */
 	readonly managedLaunchArgv?: readonly [string, ...string[]];
 }
@@ -233,7 +228,7 @@ export interface RemoteTabActionResult {
 	readonly error?: string;
 }
 
-export function isSafeRemoteTabRef(ref: string): boolean {
+function isSafeRemoteTabRef(ref: string): boolean {
 	return REMOTE_TAB_REF_RE.test(ref);
 }
 
@@ -275,7 +270,7 @@ function hostIdentity(): RemoteTabHostIdentity {
 	};
 }
 
-/** Public host build/protocol identity reported by the remote-tab control and lane-bridge endpoints. */
+/** Public host build/protocol identity reported by `pancode remote-tab identity`. */
 export function remoteTabHostIdentity(): RemoteTabHostIdentity {
 	return hostIdentity();
 }
@@ -291,19 +286,6 @@ function remoteTabDir(ref: string, create: boolean): string {
 	const dir = join(remoteTabsRoot(create), ref);
 	if (create) makeDirectorySync(dir, 0o700);
 	return dir;
-}
-
-/** Private Unix domain socket path for host-local lane IPC inside the ref's mode-0700 state directory. */
-export function remoteTabLaneSocketPath(ref: string): string {
-	return join(remoteTabDir(ref, false), "l.sock");
-}
-
-function mailLaunchTokenPathFor(ref: string): string {
-	return join(remoteTabDir(ref, false), "mail-launch.token");
-}
-
-function ownerAuthTokenPathFor(ref: string): string {
-	return join(remoteTabDir(ref, false), "owner-auth.token");
 }
 
 function metaPathFor(ref: string): string {
@@ -499,9 +481,6 @@ function readMetadataState(ref: string): MetadataReadResult {
 			...(typeof raw.ownerEnv === "string" ? { ownerEnv: raw.ownerEnv } : {}),
 			...(typeof raw.ownerPidNs === "string" || raw.ownerPidNs === null ? { ownerPidNs: raw.ownerPidNs } : {}),
 			...(typeof raw.ownerBootId === "string" || raw.ownerBootId === null ? { ownerBootId: raw.ownerBootId } : {}),
-			...(typeof raw.ownerAuthHash === "string" && /^[0-9a-f]{64}$/u.test(raw.ownerAuthHash)
-				? { ownerAuthHash: raw.ownerAuthHash }
-				: {}),
 			...(creator !== null ? { creator } : {}),
 			...(herdrServer !== null ? { herdrServer } : {}),
 			createdAt: raw.createdAt,
@@ -1037,14 +1016,6 @@ export async function createRemoteTabHostSession(options: RemoteTabCreateOptions
 	const herdrBinary = options.herdrBinary ?? "herdr";
 	const validated = validateCreateTarget(options.cwd, options.memberId, env);
 	if (!validated.ok) return failCreate("invalid-target", validated.error);
-	const mailLaunchToken = options.mailLaunchToken?.trim();
-	if (
-		mailLaunchToken !== undefined &&
-		mailLaunchToken.length > 0 &&
-		(Buffer.byteLength(mailLaunchToken, "utf8") > MAX_MEMBER_ID_BYTES || !/^[A-Za-z0-9._:-]+$/u.test(mailLaunchToken))
-	) {
-		return failCreate("invalid-target", "invalid mail launch ticket");
-	}
 
 	const probe = await runCommandVector(herdrBinary, ["--version"], {
 		baseEnv: buildHerdrHostEnv(env),
@@ -1076,15 +1047,7 @@ export async function createRemoteTabHostSession(options: RemoteTabCreateOptions
 		(validated.memberId !== undefined
 			? [process.execPath, cliEntry, "--resume", validated.memberId]
 			: [process.execPath, cliEntry]);
-	let tokenPrelude = "";
-	if (mailLaunchToken !== undefined && mailLaunchToken.length > 0) {
-		const tokenPath = mailLaunchTokenPathFor(ref);
-		safeResourceWrite(tokenPath, `${mailLaunchToken}\n`, { mode: 0o600, durable: true });
-		chmodSync(tokenPath, 0o600);
-		const quotedTokenPath = shellQuote(tokenPath);
-		tokenPrelude = `if [ -f ${quotedTokenPath} ]; then\n  PANCODE_MAIL_LAUNCH=$(cat ${quotedTokenPath})\n  rm -f ${quotedTokenPath}\n  export PANCODE_MAIL_LAUNCH\nfi\n`;
-	}
-	safeResourceWrite(launcherPath, `#!/bin/sh\n${tokenPrelude}exec ${launchArgv.map(shellQuote).join(" ")}\n`, {
+	safeResourceWrite(launcherPath, `#!/bin/sh\nexec ${launchArgv.map(shellQuote).join(" ")}\n`, {
 		mode: 0o700,
 		durable: true,
 	});
@@ -1096,12 +1059,6 @@ export async function createRemoteTabHostSession(options: RemoteTabCreateOptions
 		`onboarding = false\n[terminal]\ndefault_shell = ${escapedLauncher}\nshell_mode = "non_login"\n`,
 		{ mode: 0o600, durable: true },
 	);
-
-	const ownerAuthToken = randomBytes(32).toString("hex");
-	const ownerAuthHash = createHash("sha256").update(ownerAuthToken, "utf8").digest("hex");
-	const ownerAuthPath = ownerAuthTokenPathFor(ref);
-	safeResourceWrite(ownerAuthPath, `${ownerAuthToken}\n`, { mode: 0o600, durable: true });
-	chmodSync(ownerAuthPath, 0o600);
 
 	const createdAt = new Date().toISOString();
 	const creatingMetaBase: RemoteTabHostMetadata = {
@@ -1193,7 +1150,6 @@ export async function createRemoteTabHostSession(options: RemoteTabCreateOptions
 			...(localOwner.env !== undefined ? { ownerEnv: localOwner.env } : {}),
 			ownerPidNs: localOwner.pidNs,
 			ownerBootId: localOwner.bootId,
-			ownerAuthHash,
 			...(herdrServer !== undefined ? { herdrServer } : {}),
 			createdAt,
 			state: "live",
@@ -1482,10 +1438,10 @@ export async function attachRemoteTabHostSession(
 
 /**
  * Immediately fence any orphaned viewer child recorded on a dead lease so it
- * cannot continue reading PTY input while a reconnect supervisor is in backoff.
+ * cannot continue reading PTY input.
  * Leaves the dead lease record intact so the next attach still passes `--takeover`.
  */
-export async function fenceDeadRemoteTabViewer(ref: string): Promise<void> {
+async function fenceDeadRemoteTabViewer(ref: string): Promise<void> {
 	if (!isSafeRemoteTabRef(ref)) return;
 	const leasePath = leasePathFor(ref);
 	if (!existsSync(leasePath)) return;
@@ -1631,9 +1587,6 @@ async function waitForOwnerGone(meta: RemoteTabHostMetadata): Promise<boolean> {
 function markRemoteTabEnded(meta: RemoteTabHostMetadata): void {
 	const dir = remoteTabDir(meta.ref, false);
 	for (const name of ["lease.json", "launch.sh", "herdr.toml"]) removeQuietly(join(dir, name));
-	removeQuietly(remoteTabLaneSocketPath(meta.ref));
-	removeQuietly(mailLaunchTokenPathFor(meta.ref));
-	removeQuietly(ownerAuthTokenPathFor(meta.ref));
 	writeMetadata({ ...meta, state: "ended", endedAt: meta.endedAt ?? new Date().toISOString() });
 }
 
@@ -1930,201 +1883,4 @@ export async function cleanupManagedRemoteTabs(
 	}
 
 	return { removedRefs, stoppedSessions, preservedLiveRefs };
-}
-
-export type RemoteTabOwnerVerificationResult =
-	| {
-			readonly ok: true;
-			readonly status: "attached" | "detached";
-			readonly livePid: number;
-			readonly viewerPid: number | null;
-			readonly fencingSeq: number | null;
-	  }
-	| { readonly ok: false; readonly reason: string };
-
-const OWNER_AUTH_HEX_RE = /^[0-9a-f]{64}$/u;
-
-function sha256Hex(value: string): string {
-	return createHash("sha256").update(value, "utf8").digest("hex");
-}
-
-function hashesEqual(a: string, b: string): boolean {
-	const bufA = Buffer.from(a, "utf8");
-	const bufB = Buffer.from(b, "utf8");
-	return bufA.byteLength === bufB.byteLength && timingSafeEqual(bufA, bufB);
-}
-
-function checkThisProcessMatchesMetaOwner(meta: RemoteTabHostMetadata): boolean {
-	if (meta.state !== "live") return false;
-	const storedOwner = storedOwnerIdentity(meta);
-	if (!ownerIsThisProcess(storedOwner)) return false;
-	const self = ownerIdentity();
-	if (BIRTH_TOKEN_SOURCE_AVAILABLE) {
-		if (meta.ownerBirthToken === null || self.birthToken === null || meta.ownerBirthToken !== self.birthToken) {
-			return false;
-		}
-	}
-	if (storedOwner.bootId && self.bootId !== null && storedOwner.bootId !== self.bootId) {
-		return false;
-	}
-	return true;
-}
-
-export type RemoteTabOwnerAuthClaim =
-	| { readonly kind: "claimed"; readonly token: string | null }
-	| { readonly kind: "creating" }
-	| { readonly kind: "denied"; readonly reason: string };
-
-/**
- * Verify that this process is the recorded live managed owner for `ref`, then read and unlink the one-time
- * `owner-auth.token` file once so post-startup same-UID readers of `meta.json` cannot forge owner registration.
- */
-export function claimRemoteTabOwnerAuthToken(ref: string): RemoteTabOwnerAuthClaim {
-	if (!isSafeRemoteTabRef(ref)) return { kind: "denied", reason: "invalid remote-tab ref" };
-	const metaState = readMetadataState(ref);
-	if (metaState.kind !== "valid") return { kind: "denied", reason: "managed remote-tab metadata unavailable" };
-	const meta = metaState.meta;
-	if (meta.state === "creating") return { kind: "creating" };
-	if (!checkThisProcessMatchesMetaOwner(meta)) {
-		return { kind: "denied", reason: "target process does not match the live managed owner" };
-	}
-	if (meta.ownerAuthHash === undefined) return { kind: "claimed", token: null };
-	const tokenPath = ownerAuthTokenPathFor(ref);
-	let token: string;
-	try {
-		token = readFileSync(tokenPath, "utf8").trim();
-	} catch {
-		return { kind: "denied", reason: "managed owner auth token is absent or already consumed" };
-	}
-	if (!OWNER_AUTH_HEX_RE.test(token) || !hashesEqual(sha256Hex(token), meta.ownerAuthHash)) {
-		return { kind: "denied", reason: "managed owner auth token does not match metadata hash" };
-	}
-	removeQuietly(tokenPath);
-	return { kind: "claimed", token };
-}
-
-/**
- * Verify that an owner registration claiming `(ownerPid, ownerBirthToken)` matches the exact live managed owner
- * recorded in `meta.json` (plus its one-time owner auth token hash when recorded) and confirmed by
- * `inspectRemoteTabHostSession(ref)`.
- */
-export async function verifyRemoteTabOwnerRegistration(
-	ref: string,
-	ownerPid: number,
-	ownerBirthToken: string | null,
-	options: { readonly env?: NodeJS.ProcessEnv; readonly ownerAuthToken?: string } = {},
-): Promise<RemoteTabOwnerVerificationResult> {
-	if (!isSafeRemoteTabRef(ref)) return { ok: false, reason: "invalid remote-tab ref" };
-	if (!Number.isSafeInteger(ownerPid) || ownerPid <= 0) return { ok: false, reason: "invalid owner pid" };
-	const metaState = readMetadataState(ref);
-	if (metaState.kind !== "valid") return { ok: false, reason: "managed remote-tab metadata unavailable" };
-	const meta = metaState.meta;
-	if (meta.state !== "live" || meta.ownerPid !== ownerPid) {
-		return { ok: false, reason: "registering process is not the live managed owner" };
-	}
-	if (BIRTH_TOKEN_SOURCE_AVAILABLE) {
-		const liveBirth = processBirthToken(ownerPid);
-		if (meta.ownerBirthToken === null || ownerBirthToken !== meta.ownerBirthToken || liveBirth !== meta.ownerBirthToken) {
-			return { ok: false, reason: "registering process birth token does not match managed owner" };
-		}
-	}
-	if (meta.ownerAuthHash !== undefined) {
-		const presented = options.ownerAuthToken;
-		if (typeof presented !== "string" || !OWNER_AUTH_HEX_RE.test(presented)) {
-			return { ok: false, reason: "registering process did not present a valid owner auth token" };
-		}
-		if (!hashesEqual(sha256Hex(presented), meta.ownerAuthHash)) {
-			return { ok: false, reason: "registering process owner auth token does not match managed owner" };
-		}
-	}
-	if (liveOwnerState(storedOwnerIdentity(meta)) !== "alive") {
-		return { ok: false, reason: "managed owner process is no longer live" };
-	}
-	const report = await inspectRemoteTabHostSession(ref, options);
-	if ((report.status !== "attached" && report.status !== "detached") || report.livePid !== meta.ownerPid) {
-		return { ok: false, reason: `managed remote tab '${ref}' is ${report.status}` };
-	}
-	return {
-		ok: true,
-		status: report.status,
-		livePid: report.livePid,
-		viewerPid: report.viewerPid,
-		fencingSeq: report.fencingSeq,
-	};
-}
-
-function checkThisProcessOwnerAndLeaseSync(
-	ref: string,
-	expectedViewerPid: number,
-	expectedFencingSeq: number,
-): string | null {
-	if (!isSafeRemoteTabRef(ref)) return "invalid remote-tab ref";
-	const metaState = readMetadataState(ref);
-	if (metaState.kind !== "valid") return "managed remote-tab metadata unavailable";
-	const meta = metaState.meta;
-	if (!checkThisProcessMatchesMetaOwner(meta)) {
-		return "target process does not match the live managed owner";
-	}
-	const leaseState = readLeaseState(ref);
-	if (leaseState.kind !== "valid") return "target host input lease is unavailable or malformed";
-	const lease = leaseState.lease;
-	if (!lease.active || lease.detachRequested === true || lease.holder === null) {
-		return "target host input lease is not active";
-	}
-	if (evaluateLeaseState(lease) !== "live") return "target host input lease holder is not live";
-	if (lease.holder.pid !== expectedViewerPid || lease.fencingSeq !== expectedFencingSeq) {
-		return "target host input lease or fencing sequence changed";
-	}
-	return null;
-}
-
-/**
- * Synchronous check inside the target TUI process that this process is still the exact live managed owner and that
- * the target host input lease still matches `(expectedViewerPid, expectedFencingSeq)`. Never mutates the lease.
- */
-export function verifyRemoteTabOwnerLeaseNow(
-	ref: string,
-	expectedViewerPid: number,
-	expectedFencingSeq: number,
-): boolean {
-	return checkThisProcessOwnerAndLeaseSync(ref, expectedViewerPid, expectedFencingSeq) === null;
-}
-
-/**
- * Serialize target-side send admission under the same per-ref lease lock used by attach and detach. Re-reads owner
- * metadata and live lease inside the lock without acquiring, taking over, or refreshing any viewer lease, then runs
- * `commit` synchronously with no intervening await.
- */
-export async function withRemoteTabTargetSendLock<T>(
-	ref: string,
-	expected: { readonly viewerPid: number; readonly fencingSeq: number },
-	commit: () => T & (T extends PromiseLike<unknown> ? never : unknown),
-	options: { readonly signal?: AbortSignal; readonly timeoutMs?: number } = {},
-): Promise<{ readonly ok: true; readonly result: T } | { readonly ok: false; readonly reason: string }> {
-	if (!isSafeRemoteTabRef(ref)) return { ok: false, reason: "invalid remote-tab ref" };
-	if (options.signal?.aborted) return { ok: false, reason: "target send cancelled" };
-	if (options.timeoutMs !== undefined && options.timeoutMs <= 0) {
-		return { ok: false, reason: "target delivery deadline expired" };
-	}
-	const leasePath = leasePathFor(ref);
-	if (!existsSync(leasePath)) return { ok: false, reason: "target host input lease is absent" };
-	try {
-		return await withStateFileLockSection(
-			leasePath,
-			() => {
-				if (options.signal?.aborted) return { ok: false as const, reason: "target send cancelled" };
-				const problem = checkThisProcessOwnerAndLeaseSync(ref, expected.viewerPid, expected.fencingSeq);
-				if (problem !== null) return { ok: false as const, reason: problem };
-				return { ok: true as const, result: commit() };
-			},
-			{
-				timeoutMs: Math.min(2_000, Math.max(1, Math.floor(options.timeoutMs ?? 2_000))),
-				...(options.signal !== undefined ? { signal: options.signal } : {}),
-				note: `remote-tab target-send ${ref}`,
-			},
-		);
-	} catch (error) {
-		if (options.signal?.aborted) return { ok: false, reason: "target send cancelled" };
-		return { ok: false, reason: `target lease lock failed: ${errorText(error)}` };
-	}
 }
