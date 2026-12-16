@@ -145,6 +145,134 @@ function normalize(tokens: ReadonlyArray<string | PrismToken>): HighlightToken[]
 	});
 }
 
+const LANGUAGE_HINT_MAP: Readonly<Record<string, string>> = {
+	js: "javascript",
+	mjs: "javascript",
+	cjs: "javascript",
+	javascript: "javascript",
+	ts: "typescript",
+	mts: "typescript",
+	cts: "typescript",
+	typescript: "typescript",
+	jsx: "jsx",
+	tsx: "tsx",
+	html: "markup",
+	htm: "markup",
+	xml: "markup",
+	svg: "markup",
+	markup: "markup",
+	py: "python",
+	py3: "python",
+	pyi: "python",
+	pyx: "python",
+	python: "python",
+	sh: "bash",
+	bash: "bash",
+	zsh: "bash",
+	shell: "bash",
+	"shell-session": "shell-session",
+	terminal: "shell-session",
+	yml: "yaml",
+	yaml: "yaml",
+	md: "markdown",
+	mdx: "markdown",
+	markdown: "markdown",
+	c: "c",
+	h: "cpp",
+	cc: "cpp",
+	cpp: "cpp",
+	cxx: "cpp",
+	"c++": "cpp",
+	hh: "cpp",
+	hpp: "cpp",
+	hxx: "cpp",
+	cu: "cpp",
+	cuh: "cpp",
+	cuda: "cpp",
+	rs: "rust",
+	rust: "rust",
+	go: "go",
+	golang: "go",
+	sql: "sql",
+	diff: "diff",
+	patch: "diff",
+	json: "json",
+	jsonc: "json",
+	json5: "json",
+	jsonl: "json",
+	ndjson: "json",
+	geojson: "json",
+	ipynb: "json",
+	toml: "toml",
+	css: "css",
+	docker: "docker",
+	dockerfile: "docker",
+	make: "makefile",
+	makefile: "makefile",
+	mk: "makefile",
+	tex: "latex",
+	latex: "latex",
+	ini: "ini",
+	cfg: "ini",
+	conf: "ini",
+	r: "r",
+	rscript: "r",
+	jl: "julia",
+	julia: "julia",
+	m: "matlab",
+	matlab: "matlab",
+	octave: "matlab",
+	f: "fortran",
+	for: "fortran",
+	ftn: "fortran",
+	f77: "fortran",
+	f90: "fortran",
+	f95: "fortran",
+	f03: "fortran",
+	f08: "fortran",
+	f18: "fortran",
+	fortran: "fortran",
+	fortran90: "fortran",
+	cmake: "cmake",
+	cmakelists: "cmake",
+	log: "log",
+	logs: "log",
+	slurm: "slurm",
+	sbatch: "slurm",
+	pbs: "slurm",
+	qsub: "slurm",
+	lsf: "slurm",
+	bsub: "slurm",
+	clike: "clike",
+};
+
+/**
+ * Resolve a Prism grammar key from `GRAMMAR_LOADERS` given a file path and/or
+ * an explicit language hint. Returns `null` when no bundled grammar matches.
+ */
+export function languageForPath(path: string | null | undefined, hint?: string | null): string | null {
+	if (typeof hint === "string") {
+		const norm = hint.trim().toLowerCase();
+		if (norm.length > 0) {
+			const mapped = LANGUAGE_HINT_MAP[norm] ?? norm;
+			if (GRAMMAR_LOADERS[mapped] !== undefined) return mapped;
+		}
+	}
+	if (typeof path !== "string") return null;
+	const trimmed = path.trim().replace(/[/\\]+$/, "");
+	if (trimmed.length === 0) return null;
+	const slash = Math.max(trimmed.lastIndexOf("/"), trimmed.lastIndexOf("\\"));
+	const base = (slash < 0 ? trimmed : trimmed.slice(slash + 1)).toLowerCase();
+	if (base === "dockerfile" || base.startsWith("dockerfile.")) return "docker";
+	if (base === "makefile" || base === "gnumakefile") return "makefile";
+	if (base === "cmakelists.txt") return "cmake";
+	const dot = base.lastIndexOf(".");
+	if (dot < 0 || dot === base.length - 1) return null;
+	const ext = base.slice(dot + 1);
+	const mapped = LANGUAGE_HINT_MAP[ext];
+	return mapped !== undefined && GRAMMAR_LOADERS[mapped] !== undefined ? mapped : null;
+}
+
 /** Highlighted tokens for `code`, or null when the grammar is unavailable or failed. */
 export async function highlightCode(code: string, language: string): Promise<readonly HighlightToken[] | null> {
 	if (!(await loadGrammar(language))) return null;

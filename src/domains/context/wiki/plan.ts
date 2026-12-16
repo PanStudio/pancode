@@ -20,6 +20,7 @@
 
 import type { Codewiki, CodewikiFile } from "../codewiki/schema.js";
 import { isGeneratedWikiFile } from "./layout.js";
+import { classifyOperationalFiles } from "./repo-files.js";
 import type { WikiSourceContent } from "./source-content.js";
 
 const WIKI_DEPTHS = ["auto", "simple", "medium", "detailed"] as const;
@@ -60,6 +61,8 @@ export interface WikiPlanPage {
 	 * page is rewritten normally or leaves the written state.
 	 */
 	completedAfterCap?: true;
+	/** Harness-owned, non-gating limitation reported by the author of this draft. */
+	limitation?: string;
 }
 
 export interface WikiPlan {
@@ -93,10 +96,9 @@ export interface WikiGenerationPlan {
 /**
  * How finely a repository is decomposed at each depth.
  *
- * `areaDepth` is how many directory segments make an area, so depth changes the
- * granularity of the decomposition itself: at 1 the whole of `src` is one area,
- * at 3 each `src/domains/<name>` is. `areaShare` and `minAreaLines` then drop
- * areas too small to carry a page, folding them into the nearest ancestor.
+ * `areaDepth` is the minimum directory depth for grouping files. A shared
+ * package prefix never hides the first real branch. `areaShare` and
+ * `minAreaLines` fold small areas into a larger owner.
  *
  * Both are decomposition thresholds, not page targets. Granularity is what
  * scales with repository size; the resulting page count is whatever the
@@ -121,8 +123,17 @@ const MAX_PAGE_SOURCES = 8;
 export const MAX_PLAN_PAGES = 200;
 export const MAX_PLAN_PATH_CHARS = 200;
 export const MAX_PLAN_INTENT_CHARS = 600;
+export const MAX_SIMPLE_OWNERSHIP_PAGES = 4;
 export const MAX_MEDIUM_OWNERSHIP_PAGES = 24;
 export const MAX_DETAILED_OWNERSHIP_PAGES = 64;
+
+export function effectiveOwnerCeiling(depth: ResolvedWikiDepth, candidateOwners: number): number {
+	const base = Math.max(candidateOwners, 1);
+	if (depth === "simple") return Math.min(MAX_SIMPLE_OWNERSHIP_PAGES, base + 1);
+	if (depth === "medium") return Math.min(MAX_MEDIUM_OWNERSHIP_PAGES, Math.max(base + 1, Math.ceil(base * 1.25)));
+	return Math.min(MAX_DETAILED_OWNERSHIP_PAGES, Math.max(base + 3, Math.ceil(base * 1.5)));
+}
+
 const MEDIUM_SPLIT_LINES = 8_000;
 const DETAILED_SPLIT_LINES = 4_000;
 const MIN_FLAT_FAMILY_FILES = 3;
@@ -151,6 +162,19 @@ function areaForPath(path: string, maxDepth: number): string {
 	const directories = path.split("/").filter(Boolean).slice(0, -1);
 	if (directories.length === 0) return ".";
 	return directories.slice(0, Math.max(1, maxDepth)).join("/");
+}
+
+/** Direct package files stay with the package; its child directories get separate keys. */
+function productAreaDepth(files: readonly CodewikiFile[], minimum: number): number {
+	const prefix = files[0]?.path.split("/").slice(0, -1) ?? [];
+	for (const file of files) {
+		if (prefix.length < minimum) return minimum;
+		const parts = file.path.split("/");
+		let shared = 0;
+		while (shared < prefix.length && shared < parts.length - 1 && parts[shared] === prefix[shared]) shared++;
+		prefix.length = shared;
+	}
+	return Math.max(minimum, prefix.length + 1);
 }
 
 function classifyDepth(sourceFiles: number, sourceLines: number): ResolvedWikiDepth {
@@ -303,16 +327,15 @@ function flatOwners(dir: string, files: ReadonlyArray<CodewikiFile>): { groups: 
 	return { groups, rest: files.filter((file) => !claimed.has(file.path)) };
 }
 
-function boundedOwnership(areas: Area[], threshold: number, bounds: OwnershipBounds): Area[] {
+function boundedOwnership(areas: Area[], productAreas: Area[], bounds: OwnershipBounds): Area[] {
 	const { maxOwners } = bounds;
 	const splitLines = Math.max(
 		bounds.minSplitLines,
 		Math.ceil(areas.reduce((sum, area) => sum + area.lines, 0) / bounds.divisor),
 	);
 	// A small test directory is not a subject of its own; its lines fold into the parent's page.
-	const included = areas.filter(
-		(area) => area.lines >= threshold && (area.lines >= splitLines || area.files.some((file) => file.role !== "test")),
-	);
+	const main = new Set(productAreas);
+	const included = areas.filter((area) => main.has(area) || area.lines >= splitLines);
 	const selected = included.length > 0 ? included : areas.slice(0, 1);
 	const owned = new Map(selected.slice(0, maxOwners - 1).map((area) => [area.key, { ...area, files: [...area.files] }]));
 	const selectedKeys = new Set(owned.keys());
@@ -391,13 +414,36 @@ function boundedOwnership(areas: Area[], threshold: number, bounds: OwnershipBou
 	return result.sort((a, b) => b.lines - a.lines || a.key.localeCompare(b.key));
 }
 
+function appendUniqueSources(base: readonly string[], extra: readonly string[]): string[] {
+	if (extra.length === 0) return [...base];
+	const out = [...base];
+	for (const path of extra) {
+		if (out.length >= MAX_PAGE_SOURCES) break;
+		if (!out.includes(path)) out.push(path);
+	}
+	return out;
+}
+
+function operationsPage(sources: string[]): WikiPlanPage {
+	return {
+		path: "operations.md",
+		title: "Build, CI, and Release",
+		intent:
+			"Document installation, packaging metadata, dependencies, build and test commands, CI workflows, " +
+			"and release or publishing automation where the inspected manifests, scripts, and configs establish them.",
+		sources,
+		status: "pending",
+		attempts: 0,
+	};
+}
+
 /**
  * The architecture page every wiki gets. It is the one page whose subject is
  * the repository rather than a directory. With separate area pages it is
  * anchored on indexed entry points; a combined simple page uses its full
  * ownership group's ranked anchors instead.
  */
-function overviewPage(source: ReadonlyArray<CodewikiFile>): WikiPlanPage {
+function overviewPage(source: ReadonlyArray<CodewikiFile>, overviewFiles: readonly string[] = []): WikiPlanPage {
 	const entries = source.filter((file) => file.role === "entry");
 	return {
 		path: "architecture.md",
@@ -405,7 +451,7 @@ function overviewPage(source: ReadonlyArray<CodewikiFile>): WikiPlanPage {
 		intent:
 			"Explain what this repository is and its top-level composition; describe relationships, boundaries, " +
 			"and request or command flow where the inspected source establishes them.",
-		sources: rankedSources(entries.length > 0 ? entries : source),
+		sources: appendUniqueSources(rankedSources(entries.length > 0 ? entries : source), overviewFiles),
 		status: "pending",
 		attempts: 0,
 	};
@@ -442,8 +488,12 @@ function intentForScope(
  * become pages; the rest fold their files into the closest ancestor page that
  * did, so a small directory is documented somewhere rather than dropped.
  */
-export function buildCandidatePlan(codewiki: Codewiki, depth: ResolvedWikiDepth): WikiPlan {
-	return candidateWithScopes(codewiki, depth).plan;
+export function buildCandidatePlan(
+	codewiki: Codewiki,
+	depth: ResolvedWikiDepth,
+	options?: { workspaceFiles?: readonly string[] },
+): WikiPlan {
+	return candidateWithScopes(codewiki, depth, options).plan;
 }
 
 /**
@@ -470,35 +520,66 @@ export function newCoverageCandidates(
 function candidateWithScopes(
 	codewiki: Codewiki,
 	depth: ResolvedWikiDepth,
+	options?: { workspaceFiles?: readonly string[] },
 ): { plan: WikiPlan; scopes: ReadonlyArray<ReadonlyArray<CodewikiFile>> } {
+	const classified =
+		options?.workspaceFiles && options.workspaceFiles.length > 0
+			? classifyOperationalFiles(options.workspaceFiles, MAX_PAGE_SOURCES)
+			: null;
+	const overviewFiles = classified?.overviewFiles ?? [];
+	const opsFiles = classified?.opsFiles ?? [];
+	const hasOps = opsFiles.length > 0;
 	const source = codewiki.files.filter((file) => file.lang !== "config");
 	// A test tree is often as large as the product; it must not raise the bar a product area clears.
-	const totalLines = source.reduce((total, file) => total + (file.role === "test" ? 0 : Math.max(0, file.loc)), 0);
-	const { areaDepth, areaShare, minAreaLines } = WIKI_DEPTH_STRATEGY[depth];
-	const threshold = Math.max(minAreaLines, Math.floor(totalLines * areaShare));
+	const product = source.filter((file) => file.role !== "test");
+	const totalLines = sumLines(product);
+	const strategy = WIKI_DEPTH_STRATEGY[depth];
+	const areaDepth = productAreaDepth(product, strategy.areaDepth);
+	const share = Math.max(1, Math.floor(totalLines * strategy.areaShare));
 	const areas = collectAreas(source, areaDepth);
-	const included = areas.filter((area) => area.lines >= threshold);
+	const broad = totalLines >= strategy.minAreaLines || product.length > MAX_PAGE_SOURCES;
+	const included = areas.filter((area) => {
+		const files = area.files.filter((file) => file.role !== "test");
+		const lines = sumLines(files);
+		// A multi-file area can be a substantial share of a small product even below the standalone line floor.
+		return lines >= share && (lines >= strategy.minAreaLines || (broad && files.length > 1));
+	});
 	// If every area is below threshold, the largest hosts the folded coverage.
-	// At simple depth a single ownership group shares the architecture page.
+	// At simple depth a single ownership group shares the architecture page when no operations page is present.
+	const productLines = (area: Area): number => sumLines(area.files.filter((file) => file.role !== "test"));
+	const maxSimpleCodeOwners = MAX_SIMPLE_OWNERSHIP_PAGES - (hasOps ? 1 : 0);
+	const rawSimpleSelected = included.length > 0 ? included : areas.slice(0, 1);
+	const simpleSelected =
+		rawSimpleSelected.length > maxSimpleCodeOwners
+			? [...rawSimpleSelected]
+					.sort((a, b) => productLines(b) - productLines(a) || b.lines - a.lines || a.key.localeCompare(b.key))
+					.slice(0, maxSimpleCodeOwners)
+			: rawSimpleSelected;
 	const selected =
 		depth === "simple"
-			? included.length > 0
-				? included
-				: areas.slice(0, 1)
-			: boundedOwnership(areas, threshold, OWNERSHIP_BOUNDS[depth]);
+			? simpleSelected
+			: boundedOwnership(
+					areas,
+					included,
+					hasOps
+						? { ...OWNERSHIP_BOUNDS[depth], maxOwners: OWNERSHIP_BOUNDS[depth].maxOwners - 1 }
+						: OWNERSHIP_BOUNDS[depth],
+				);
 	const selectedKeys = new Set(selected.map((area) => area.key));
 	const extras = new Map<string, CodewikiFile[]>();
 	for (const area of areas) {
 		if (depth !== "simple") break;
 		if (selectedKeys.has(area.key)) continue;
-		const ancestor = selected.find((candidate) => area.key.startsWith(`${candidate.key}/`));
+		const ancestor = selected
+			.filter((candidate) => area.key.startsWith(`${candidate.key}/`))
+			.sort((a, b) => b.key.length - a.key.length || a.key.localeCompare(b.key))[0];
 		const host = ancestor?.key ?? selected[0]?.key;
 		if (host === undefined) continue;
 		extras.set(host, [...(extras.get(host) ?? []), ...area.files]);
 	}
-	const overview = overviewPage(source);
+	const overview = overviewPage(source, overviewFiles);
 	const [onlyArea] = selected;
-	if (depth === "simple" && selected.length === 1 && onlyArea) {
+	if (depth === "simple" && selected.length === 1 && onlyArea && !hasOps) {
 		const files = [...onlyArea.files, ...(extras.get(onlyArea.key) ?? [])];
 		return {
 			plan: {
@@ -509,7 +590,7 @@ function candidateWithScopes(
 					{
 						...overview,
 						intent: `${overview.intent} ${intentForScope(files, areaDepth, MAX_PLAN_INTENT_CHARS - overview.intent.length - 1)}`,
-						sources: rankedSources(files),
+						sources: appendUniqueSources(rankedSources(files), overviewFiles),
 					},
 				],
 			},
@@ -548,6 +629,10 @@ function candidateWithScopes(
 			attempts: 0,
 		};
 	});
+	if (hasOps) {
+		pages.push(operationsPage(opsFiles));
+		scopes.push([]);
+	}
 	if (pages.length > 0) {
 		overview.intent +=
 			" Link to the area pages for detailed behavior; keep this page focused on their composition and relationships.";
@@ -584,7 +669,11 @@ function dedupePagePaths(plan: WikiPlan): WikiPlan {
 	return { ...plan, pages };
 }
 
-export function planWikiGeneration(codewiki: Codewiki, requestedDepth: WikiDepth = "auto"): WikiGenerationPlan {
+export function planWikiGeneration(
+	codewiki: Codewiki,
+	requestedDepth: WikiDepth = "auto",
+	options?: { workspaceFiles?: readonly string[] },
+): WikiGenerationPlan {
 	const source = codewiki.files.filter((file) => file.lang !== "config");
 	const sourceFiles = source.length;
 	const sourceLines = source.reduce((total, file) => total + Math.max(0, file.loc), 0);
@@ -594,6 +683,6 @@ export function planWikiGeneration(codewiki: Codewiki, requestedDepth: WikiDepth
 		depth,
 		sourceFiles,
 		sourceLines,
-		plan: { ...buildCandidatePlan(codewiki, depth), requestedDepth },
+		plan: { ...buildCandidatePlan(codewiki, depth, options), requestedDepth },
 	};
 }

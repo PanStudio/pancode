@@ -17,6 +17,7 @@ export function taskBoardFloat(app: OverlayGeneralOpenersDeps, fallback: () => v
 		join(app.stateDir, "sessions", meta.cwdHash, meta.id, "task-board.open");
 	let board: { session: string; pane: string } | null = null;
 	let disposed = false;
+	let openEpoch = 0;
 	const stop = host.onChange(() => {
 		const meta = app.getSessionMeta();
 		const snapshot = host.current();
@@ -41,8 +42,10 @@ export function taskBoardFloat(app: OverlayGeneralOpenersDeps, fallback: () => v
 			if (!restore && !disposed) fallback();
 			return;
 		}
+		const epoch = ++openEpoch;
+		const releaseSidebarFocus = restore ? null : (app.captureSidebarRailFocusRelease?.() ?? null);
 		const listed = await host.snapshot();
-		if (disposed || app.getSessionMeta()?.id !== meta.id) return;
+		if (disposed || epoch !== openEpoch || app.getSessionMeta()?.id !== meta.id) return;
 		if (!listed.ok || !listed.snapshot.find("self")?.place) {
 			if (!restore) fallback();
 			if (!listed.ok) warn(listed.error);
@@ -54,14 +57,29 @@ export function taskBoardFloat(app: OverlayGeneralOpenersDeps, fallback: () => v
 			cwd: meta.cwd,
 			name: freeTerminalName(listed.snapshot, "tasks"),
 		});
-		if (!result.ok) warn(result.error);
+		if (!result.ok) {
+			warn(result.error);
+			return;
+		}
+		if (
+			!restore &&
+			!disposed &&
+			epoch === openEpoch &&
+			app.getSessionMeta()?.id === meta.id &&
+			app.transitions.state === "closed"
+		) {
+			releaseSidebarFocus?.();
+		}
 	};
-	const resume = () =>
+	const resume = () => {
+		openEpoch += 1;
 		queueMicrotask(() => {
 			if (!disposed) void open(true);
 		});
+	};
 	const off = app.bus.subscribe("session.reattached", resume);
 	const park = app.bus.subscribe("session.parked", () => {
+		openEpoch += 1;
 		board = null;
 	});
 	resume();
@@ -69,6 +87,7 @@ export function taskBoardFloat(app: OverlayGeneralOpenersDeps, fallback: () => v
 		open: () => void open(false),
 		dispose() {
 			disposed = true;
+			openEpoch += 1;
 			off();
 			park();
 			stop();

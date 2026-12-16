@@ -7,10 +7,15 @@ import { mainRoute, routeOf, targetWithDefaultModel } from "../../core/route-lay
 import { terminalHost as detectTerminalHost, outerHerdrCoords } from "../../core/terminal-host.js";
 import { pancodeDataDir, pancodeStateDir } from "../../core/xdg.js";
 import { onHostLedgerAppend } from "../../domains/agentives/index.js";
-import { taskMemoryBankSize } from "../../domains/memory/index.js";
+import {
+	createBackgroundCallJournal,
+	createNextPromptSuggestionService,
+	taskMemoryBankSize,
+} from "../../domains/memory/index.js";
 import { MEMORY_INTERVENTION_ACTIVITY_LIMIT } from "../../domains/memory/intervention/telemetry.js";
 import { projectTaskMemoryActivity } from "../../domains/memory/task-memory-status.js";
 import { pluginSnapshotFor } from "../../domains/plugins/index.js";
+import { resolveModelDestination } from "../../domains/safety/index.js";
 import { createShareArchiver } from "../../domains/share/index.js";
 import { readTaskMemorySpendSummary } from "../../domains/telemetry/index.js";
 import { watchUserTasksInbox } from "../../domains/user-tasks/watch.js";
@@ -113,6 +118,39 @@ export async function runInteractiveSurface(surface: BootSurfaceInput, seams: Bo
 	// One watcher per process: the footer, the /tasks overlay and the session-addressed handoff all read its cache.
 	const userTasksInbox = watchUserTasksInbox({ path: userTasks.path, read: () => userTasks.snapshot() });
 	termination.onTerminate(() => userTasksInbox.dispose());
+	// TUI-only prewire for background next-prompt suggestions (#55): zero triggers until interactive UI activates it.
+	const suggestionSessionSpendUsd = (): number =>
+		result.getContract("scheduling")?.preflight().currentUsd ?? telemetry.sessionSpend().usd ?? 0;
+	const suggestionCallJournal = createBackgroundCallJournal(
+		providers,
+		() => telemetry.acquireTelemetrySession,
+		() => session?.current(),
+		() => telemetry,
+	);
+	const admitSuggestionModelFlow = (destination: {
+		connectionId: string;
+		runtimeId: string;
+		wireModelId: string;
+	}): string | null =>
+		flowLedger.admitDestination(
+			resolveModelDestination({
+				connectionId: destination.connectionId,
+				runtimeId: destination.runtimeId,
+				url: providers.getConnection(destination.connectionId)?.url ?? null,
+				model: destination.wireModelId,
+			}),
+		);
+	const nextPromptSuggestions = createNextPromptSuggestionService({
+		providers,
+		getSettings: getCurrentSettings,
+		bus,
+		admitModelFlow: admitSuggestionModelFlow,
+		sessionSpendUsd: suggestionSessionSpendUsd,
+		callJournal: suggestionCallJournal,
+	});
+	termination.onDrain(() => {
+		nextPromptSuggestions.cancel();
+	});
 	const { startInteractive } = await seams.loadInteractiveIndex();
 	const outerHerdr = outerHerdrCoords();
 	const outerHerdrReporter =
@@ -303,6 +341,7 @@ export async function runInteractiveSurface(surface: BootSurfaceInput, seams: Bo
 		},
 		getTaskMemorySeedOffer,
 		seedTaskMemory: seedCurrentTaskMemoryFromHandoff,
+		nextPromptSuggestions,
 		stateDir: pancodeStateDir(),
 		dataDir: pancodeDataDir(),
 		registerReportReviewOpener: (open) => {
@@ -429,6 +468,7 @@ export async function runInteractiveSurface(surface: BootSurfaceInput, seams: Bo
 			await termination.shutdown(0);
 		},
 	}).finally(() => {
+		nextPromptSuggestions.cancel();
 		outerHerdrReporter?.dispose();
 		pantermWorkspaceDrained = true;
 		void pantermWorkspaceReporter?.flush();

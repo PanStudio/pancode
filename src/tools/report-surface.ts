@@ -9,20 +9,30 @@ import type { ToolSurface } from "./lazy-tool.js";
 export const reportToolSurface = {
 	name: ToolNames.Report,
 	description:
-		'Draft a report about PanCode itself for the operator to review, or ask the operator once whether to draft one. action="draft" saves the draft and puts it in front of the operator; the harness adds versions and what it recorded. action="offer" asks first, and the host may refuse. This tool never sends anything.',
+		'Draft a report about PanCode itself for the operator to review, check this session\'s report status, queue operator review of a saved draft from this session, or ask the operator once whether to draft one. action="draft" saves the draft and puts it in front of the operator; the harness adds versions and what it recorded. action="status" lists this session\'s reports. action="review" queues the operator\'s review overlay for draft_id from this session. action="offer" asks first, and the host may refuse. This tool never sends or deletes anything.',
 	parameters: Type.Object({
-		action: StringEnum(["offer", "draft"], { description: "offer asks the operator once; draft writes the report." }),
-		kind: StringEnum([...REPORT_KINDS], { description: "What kind of report." }),
-		title: Type.String({
-			description: `One line naming the problem (for draft, ${REPORT_TITLE_MIN} to ${REPORT_TITLE_MAX} characters).`,
+		action: StringEnum(["offer", "draft", "status", "review"], {
+			description:
+				"offer asks the operator once; draft writes the report; status lists this session's reports; review queues operator review for a draft_id from this session.",
 		}),
-		happened: Type.String({ description: "What happened, plainly, in your words." }),
+		kind: Type.Optional(
+			StringEnum([...REPORT_KINDS], { description: "What kind of report (required for offer/draft)." }),
+		),
+		title: Type.Optional(
+			Type.String({
+				description: `One line naming the problem (required for offer/draft; for draft, ${REPORT_TITLE_MIN} to ${REPORT_TITLE_MAX} characters).`,
+			}),
+		),
+		happened: Type.Optional(Type.String({ description: "What happened, plainly, in your words (required for draft)." })),
 		operator_words: Type.Optional(Type.String({ description: "The operator's own sentence about it, verbatim." })),
 		expected: Type.Optional(Type.String({ description: "What should have happened." })),
 		reproduce: Type.Optional(Type.String({ description: "Only steps that were actually run." })),
-		not_known: Type.Array(Type.String(), {
-			description: "Everything you did not verify. Required; may be empty.",
-		}),
+		not_known: Type.Optional(
+			Type.Array(Type.String(), {
+				description: "Everything you did not verify (required for offer/draft; may be empty).",
+			}),
+		),
 		area: Type.Optional(StringEnum([...REPORT_AREAS], { description: "The part of PanCode it concerns." })),
+		draft_id: Type.Optional(Type.String({ description: 'Draft id (rpt_...) from this session, for action="review".' })),
 	}),
 } satisfies ToolSurface;

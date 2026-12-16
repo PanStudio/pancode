@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import type { ExtensionSkin, View } from "@pancode/sdk/extension";
+import { tierPolicy, tierRevision } from "../../core/presentation-tier.js";
 import { extensionOwnerLabel } from "../../domains/extensions/owner-label.js";
 import type { ActiveExtensionWorkspace, ExtensionSurfaceModel } from "../../domains/extensions/surface-model.js";
 import type { Component, TUI } from "../../engine/tui.js";
 import { truncateToWidth, visibleWidth } from "../../engine/tui.js";
+import { DOCK_H2_ROWS, DOCK_H3_ROWS, dockTierRows } from "../dock.js";
 import type { ExtensionFact } from "../footer/extension-facts.js";
 import { GLYPH } from "../theme/glyphs.js";
 import { applySkin, frame, pancodeTheme } from "../theme/index.js";
@@ -14,13 +16,9 @@ import { renderView } from "./view-renderer.js";
 /** Island tiles share a row of the dock, each between these widths, one column apart. */
 const ISLAND_TILE_MAX_WIDTH = 48;
 const ISLAND_TILE_MIN_WIDTH = 30;
-const ISLAND_BODY_ROWS = 6;
-/** Below this terminal height the islands keep one row naming them instead of tiles. */
-const ISLAND_MIN_ROWS = 18;
-/** Share of the terminal's rows the tiles may take, so the transcript keeps most of the screen. */
-const ISLAND_ROW_SHARE = 0.4;
-const HEADER_ROWS = 12;
-const BOARD_ROWS = 14;
+const DEFAULT_SURFACE_ROWS = 40;
+/** Ambient bands cap at 3 rows on H3 (normal) and 1 row on H2/H1 or compact style. */
+const AMBIENT_BAND_H3_MAX = 3;
 
 export interface WorkspaceSurfaceDeps {
 	model: ExtensionSurfaceModel;
@@ -164,6 +162,8 @@ export function createWorkspaceSurfaces(deps: WorkspaceSurfaceDeps): WorkspaceSu
 		return leader === null ? undefined : `${leader} ${WORKSPACE_FOCUS_KEY.toUpperCase()} shows it whole`;
 	};
 
+	const termRows = (): number => deps.terminalRows?.() ?? DEFAULT_SURFACE_ROWS;
+
 	/**
 	 * The workspace's islands as framed tiles side by side in the dock. They
 	 * were a floating stack anchored top right, which painted over transcript
@@ -171,7 +171,7 @@ export function createWorkspaceSurfaces(deps: WorkspaceSurfaceDeps): WorkspaceSu
 	 * tile row that does not fit the budget whole becomes one row naming the
 	 * islands left out.
 	 */
-	const islandRows = (active: ActiveExtensionWorkspace, width: number, budget: number): string[] => {
+	const islandRows = (active: ActiveExtensionWorkspace, width: number, budget: number, rows: number): string[] => {
 		const theme = pancodeTheme();
 		const board = active.board === "island" && active.regions.includes("board") ? regionView(active, "board") : undefined;
 		const tiles: Array<{ title: string; view: View; meta?: string }> = [
@@ -191,13 +191,15 @@ export function createWorkspaceSurfaces(deps: WorkspaceSurfaceDeps): WorkspaceSu
 			const row = `${theme.fg("sectionHeading", lead)}${theme.fg("separator", ` ${GLYPH.sep} `)}${theme.fg("annotation", names)}`;
 			return truncateToWidth(row, width, GLYPH.ellipsis, false);
 		};
-		if (budget < ISLAND_BODY_ROWS) return budget > 0 ? [left(0)] : [];
+		// H1 (< 20 rows) or any budget too short for a 1-row framed tile collapses to a 1-row summary.
+		if (budget < 3) return budget > 0 ? [left(0)] : [];
+		const tileBodyRows = Math.max(1, Math.min(dockTierRows(rows, "small"), budget - 2));
 		const columns = Math.max(1, Math.min(tiles.length, Math.floor((width + 1) / (ISLAND_TILE_MIN_WIDTH + 1))));
 		const tileWidth = Math.max(4, Math.min(ISLAND_TILE_MAX_WIDTH, Math.floor((width - (columns - 1)) / columns)));
 		const out: string[] = [];
 		for (let index = 0; index < tiles.length; index += columns) {
 			const group = tiles.slice(index, index + columns);
-			const bodies = group.map((tile) => draw(tile.view, tileWidth - 4, ISLAND_BODY_ROWS, wholeKey()));
+			const bodies = group.map((tile) => draw(tile.view, tileWidth - 4, tileBodyRows, wholeKey()));
 			const height = Math.max(...bodies.map((body) => body.length));
 			const more = index + columns < tiles.length ? 1 : 0;
 			if (out.length + height + 2 + more > budget) {
@@ -217,11 +219,7 @@ export function createWorkspaceSurfaces(deps: WorkspaceSurfaceDeps): WorkspaceSu
 		}
 		return out;
 	};
-	const islandBudget = (): number => {
-		const rows = deps.terminalRows?.();
-		if (rows === undefined) return ISLAND_BODY_ROWS * 2 + 4;
-		return rows < ISLAND_MIN_ROWS ? 1 : Math.floor(rows * ISLAND_ROW_SHARE);
-	};
+	const islandBudget = (rows: number): number => (rows < DOCK_H2_ROWS ? 1 : dockTierRows(rows, "half"));
 
 	// The skin follows the workspace: on when one is entered, off when it is left or dropped.
 	let skinned = false;
@@ -250,15 +248,20 @@ export function createWorkspaceSurfaces(deps: WorkspaceSurfaceDeps): WorkspaceSu
 
 	const board: Component = {
 		render(width) {
-			const budget = islandBudget();
-			return memo("board", `${width}:${budget}:${deps.terminalRows?.() ?? 40}`, () => {
+			const rows = termRows();
+			const budget = islandBudget(rows);
+			const boardRows = dockTierRows(rows, "half");
+			return memo("board", `${width}:${budget}:${boardRows}:${rows}:${tierRevision()}`, () => {
 				const active = takes("board");
 				const view = active?.board === "band" ? regionView(active, "board") : undefined;
-				const lines = view ? draw(view, width, BOARD_ROWS) : [];
+				const lines = view ? draw(view, width, boardRows) : [];
 				const workspace = deps.model.activeWorkspace;
-				if (workspace) lines.push(...islandRows(workspace, width, budget));
+				if (workspace) lines.push(...islandRows(workspace, width, budget, rows));
 				const leader = deps.leaderLabel?.() ?? null;
 				const pressKeys = bandPresses();
+				const smallRows = dockTierRows(rows, "small");
+				// Ambient bands use the Small tier: up to 3 rows on H3 (>= 30), 1 row on H2/H1 or compact style.
+				const bandRows = tierPolicy().evidence && rows >= DOCK_H3_ROWS ? Math.min(AMBIENT_BAND_H3_MAX, smallRows) : 1;
 				for (const id of deps.model.ids().sort()) {
 					const band = deps.model.entry(id)?.band;
 					if (!band) continue;
@@ -272,20 +275,17 @@ export function createWorkspaceSurfaces(deps: WorkspaceSurfaceDeps): WorkspaceSu
 							? []
 							: pressKeys.filter((press) => press.extensionId === id).map((press) => [press.action, `${leader} ${press.key}`]),
 					);
-					// A short terminal keeps one row per band, so the bands never crowd out the
-					// list or panel the operator opened; the leader menu still lists every action.
-					const bandRows = (deps.terminalRows?.() ?? 40) >= 30 ? 3 : 1;
 					const room = Math.max(1, width - visibleWidth(owner));
 					// One row is the band's first line unwrapped and cut with an ellipsis, so a short
 					// terminal shows "Next: /demo-pack:identify-re…" rather than a lone "Next:".
-					const rows =
+					const bandLines =
 						bandRows === 1
 							? renderView(withBandKeys(band, keys), 1000)
 									.lines.slice(0, 1)
 									.map((row) => truncateToWidth(row.trimEnd(), room, GLYPH.ellipsis, false))
 							: draw(withBandKeys(band, keys), room, bandRows);
 					lines.push(
-						...rows.map((row, index) =>
+						...bandLines.map((row, index) =>
 							truncateToWidth(`${index === 0 ? owner : indent}${row}`, width, GLYPH.ellipsis, false),
 						),
 					);
@@ -304,9 +304,10 @@ export function createWorkspaceSurfaces(deps: WorkspaceSurfaceDeps): WorkspaceSu
 					const active = takes("header");
 					if (!active) return host.render(width);
 					const view = regionView(active, "header");
-					return memo("header", String(width), () =>
+					const headerRows = dockTierRows(termRows(), "small");
+					return memo("header", `${width}:${headerRows}`, () =>
 						view
-							? draw(view, width, HEADER_ROWS)
+							? draw(view, width, headerRows)
 							: [truncateToWidth(pancodeTheme().fg("sectionHeading", active.title), width, GLYPH.ellipsis, false)],
 					);
 				},

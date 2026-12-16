@@ -24,11 +24,13 @@ import { createInteractiveDesktopNotifications } from "../footer/notifications.j
 import { createInteractivePresentation } from "../interactive-presentation.js";
 import { focusedComponent, keyboardOwner } from "../keyboard-owner.js";
 import { createPanelRouter } from "../panel-router.js";
+import { bindSuggestionEditorChrome } from "../presentation/editor.js";
 import { createProgramStatusReport, windowTab } from "../program-status.js";
 import { createProjectTrustSession } from "../project-trust-session.js";
 import { hydrateResumedSessionPresentation } from "../resumed-session-presentation.js";
 import { rowNeedsInput } from "../sidebar-nav-model.js";
 import { createStaleBuildNotice } from "../stale-build.js";
+import { SuggestionController } from "../suggestion-controller.js";
 import { followTerminalColors } from "../terminal-color-follow.js";
 import { followTerminalRefresh } from "../terminal-refresh-follow.js";
 import { createThreadHeader } from "../thread-header.js";
@@ -297,6 +299,41 @@ export function createAppPresentation(scope: ApplicationScope) {
 		chatRenderer,
 		io,
 	} = presentation;
+	const suggestionController = deps.nextPromptSuggestions
+		? new SuggestionController({
+				service: deps.nextPromptSuggestions,
+				isEnabled: () => deps.getSettings?.().interface.nextPromptSuggestions !== false,
+				canDisplay: () => {
+					if ((scope.overlayLifecycle?.getState() ?? "closed") !== "closed") return false;
+					if (tui instanceof TuiAltScreen && tui.isSearchFocused) return false;
+					if (
+						[scope.sidebarRail, scope.contextBoard, threadHeader, footer.focusOwner].some(
+							(rail) => rail?.isFocused() === true,
+						)
+					) {
+						return false;
+					}
+					if (scope.arcade?.isOpen() === true) return false;
+					if (deps.chat.isStreaming()) return false;
+					if (deps.chat.turnPreparation().phase !== "idle") return false;
+					if (scope.editorSubmit?.hasActiveEditorBash() === true) return false;
+					if (scope.upgradeFlow?.isRunning() === true) return false;
+					if (scope.appOverlays?.pendingNewSession()) return false;
+					return editor.isCleanEmptyForSuggestion();
+				},
+				getSessionId: () => deps.session?.current()?.id ?? deps.getSessionId?.() ?? "",
+				requestRender: () => tui.requestRender(),
+			})
+		: null;
+	scope.suggestionController = suggestionController;
+	if (suggestionController !== null) {
+		bindSuggestionEditorChrome(editor, presentation.editorChrome, suggestionController);
+		const originalResetForNewSession = presentation.resetForNewSession;
+		presentation.resetForNewSession = () => {
+			suggestionController.onSessionChange(deps.session?.current()?.id);
+			originalResetForNewSession();
+		};
+	}
 	const commandClipboard = createCommandClipboard({
 		copyText: createTerminalClipboardCopy((sequence) => terminal.write(sequence)),
 		notify,
@@ -315,6 +352,7 @@ export function createAppPresentation(scope: ApplicationScope) {
 		<Args extends unknown[], Result>(action: (...args: Args) => Result) =>
 		(...args: Args): Result => {
 			const result = action(...args);
+			suggestionController?.onContextOrSettingsChange();
 			presentation.announceSettingChanges();
 			return result;
 		};
@@ -335,6 +373,7 @@ export function createAppPresentation(scope: ApplicationScope) {
 					},
 					notify: (level, text, key) => notify(level, text, key),
 					afterCommit: () => {
+						suggestionController?.onContextOrSettingsChange();
 						presentation.announceSettingChanges();
 						footer.refresh();
 						tui.requestRender();

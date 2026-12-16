@@ -466,6 +466,7 @@ export async function installMacosApp(
 	};
 	const stableLauncher = await resolveStableLauncher(resolved.entry);
 	const terminalCommand = await resolveMacosTerminalCommand(resolved, stableLauncher);
+	const windowSettings = readUserWindowSettings();
 	// Write PanCode's terminal config whether or not the hidden app bundle is already present so
 	// placing it later works without reinstalling PanCode.app; a config write failure warns and
 	// still installs PanCode.app, which falls back to Terminal.app when config.toml is absent.
@@ -473,7 +474,9 @@ export async function installMacosApp(
 		try {
 			if (publishTargets) publishTargets();
 			else if (terminalCommand !== null)
-				writePantermConfig(pantermConfig, pantermShell({ kind: "host", command: terminalCommand }));
+				writePantermConfig(pantermConfig, pantermShell({ kind: "host", command: terminalCommand }), {
+					appearance: windowSettings.appearance,
+				});
 		} catch (error) {
 			const code =
 				error && typeof error === "object" && "code" in error && typeof error.code === "string" ? ` (${error.code})` : "";
@@ -512,7 +515,7 @@ export async function installMacosApp(
 					`PanCode.app is already installed at ${existing.appPath}. Uninstall it before moving it to ${appPath}.`,
 				);
 			publish();
-			await syncStartMaximizedMarker(pantermConfig, readUserWindowSettings().windowStartState === "maximized").catch(
+			await syncStartMaximizedMarker(pantermConfig, windowSettings.windowStartState === "maximized").catch(
 				() => undefined,
 			);
 			const prevHashes = new Map(existing.files.map((item) => [item.path, item.sha256]));
@@ -530,9 +533,7 @@ export async function installMacosApp(
 		);
 	}
 	publish();
-	await syncStartMaximizedMarker(pantermConfig, readUserWindowSettings().windowStartState === "maximized").catch(
-		() => undefined,
-	);
+	await syncStartMaximizedMarker(pantermConfig, windowSettings.windowStartState === "maximized").catch(() => undefined);
 	await makeDirectory(applicationsDir);
 	await makeDirectory(manifestDir, 0o700);
 	const staging = await mkdtemp(join(applicationsDir, ".PanCode.app-"));

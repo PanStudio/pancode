@@ -13,7 +13,11 @@ import { getTerminationCoordinator } from "../../core/termination.js";
 import type { ThinkingLevel } from "../../domains/providers/index.js";
 import { isKeyRelease, type KeyId, TuiAltScreen } from "../../engine/tui.js";
 import { autonomyRank } from "../../lib/autonomy/autonomy.js";
+import { isManagedRemoteTabSession } from "../../lib/herdr/remote-tab-host.js";
+import { isPantermControlAvailable, PANTERM_REMOTE_ENV } from "../../lib/panterm/control.js";
+import { directPantermWorkspacePaneId } from "../../lib/panterm/workspace-recovery.js";
 import type { VoiceSlashAction } from "../../session-control/slash-command-types.js";
+import type { ApplicationInputResult } from "../application-controller.js";
 import { toggleContextBoard } from "../context-board.js";
 import { renderExitSummary, renderExitWithoutConversation } from "../exit-summary.js";
 import type { VoiceChromeState } from "../footer/widgets.js";
@@ -22,8 +26,10 @@ import { explainProtectedExit } from "../interactive-exit-explanation.js";
 import { createInteractiveInputRuntime } from "../interactive-input-runtime.js";
 import { dispatchInteractiveAction } from "../interactive-key-actions.js";
 import { resolveAvailableThinkingLevels } from "../interactive-slash-runtime.js";
+import { actionKeyLabel } from "../keybinding-manager.js";
 import type { RailFocusOwner } from "../keyboard-owner.js";
 import { releaseRegularDock } from "../layout.js";
+import { createPantermShellShortcut } from "../panterm-shell.js";
 import { suspendProcessUntilContinued } from "../process-suspend.js";
 import { isPointerPress } from "../terminal-reports.js";
 import { REPORT_OFFER_NOTICE_KEY } from "./overlays.js";
@@ -485,8 +491,232 @@ function createVoiceController(scope: ApplicationScope) {
 	};
 }
 
+function registerApplicationInputListener(
+	scope: ApplicationScope,
+	handlePantermShellInput: (data: string) => ApplicationInputResult,
+	listener: (data: string) => ApplicationInputResult,
+): void {
+	const { tui, lease } = scope;
+	const { notify } = scope.appPresentation;
+	const handleInput = (data: string): ApplicationInputResult => {
+		if (scope.arcade?.isOpen()) {
+			scope.arcade.handleInput(data);
+			return { consume: true };
+		}
+		const overlayState = scope.overlayLifecycle.getState();
+		try {
+			const result = listener(data);
+			if (result !== undefined) return result;
+			return handlePantermShellInput(data);
+		} catch (error) {
+			if (overlayState === "closed") throw error;
+			scope.overlayLifecycle.closeOverlay();
+			notify(
+				"error",
+				`Overlay closed after an input error: ${error instanceof Error ? error.message : String(error)}`,
+				"overlay:input-error",
+			);
+			return { consume: true };
+		}
+	};
+	if (lease) lease.registerApplicationInput(handleInput);
+	else tui.setApplicationInputPolicy(handleInput);
+}
+
+const SYNTHETIC_PANTERM_SHELL = "\x00pancode:panterm-shell";
+
+function isLocalPantermShellAvailable(): boolean {
+	return (
+		process.stdout.isTTY === true &&
+		!process.env.SSH_CONNECTION &&
+		!process.env.SSH_TTY &&
+		!process.env.SSH_CLIENT &&
+		!process.env[PANTERM_REMOTE_ENV]?.trim() &&
+		!isManagedRemoteTabSession(process.env) &&
+		isPantermControlAvailable(process.env) &&
+		directPantermWorkspacePaneId(process.env) !== null
+	);
+}
+
+interface ChromeControls {
+	readonly toggleLeaderMenu: () => void;
+	readonly openQuickHelp: () => void;
+	readonly closeNonCapturingDock: (markerId?: string) => boolean;
+}
+
+function wireFooterAndDockChrome(params: {
+	readonly scope: ApplicationScope;
+	readonly rails: () => RailFocusOwner[];
+	readonly runToggleAutonomy: (review?: (raise: import("../keyboard-owner.js").AutonomyRaise) => void) => void;
+	readonly openPantermShell: () => void;
+	readonly getChromeControls: () => ChromeControls | null;
+}): void {
+	const { scope, rails, runToggleAutonomy, openPantermShell, getChromeControls } = params;
+	const { deps, tui } = scope;
+	const { footer, editor, notify, settingActions, panelRouter } = scope.appPresentation;
+	const { cycleOutputStyle } = scope.appTurnSources;
+	const openContextFromChip = (): void => {
+		const refusal = toggleContextBoard(scope.contextBoard);
+		if (!refusal) return;
+		// Single fallback (#56): regular mode or < 81 main cols -> Expanded Footer Context board; < 44x20 -> /context.
+		if (footer.focusOwner.canFocus()) {
+			footer.openBoard("context", { focus: true });
+			tui.requestRender();
+			return;
+		}
+		scope.overlayLifecycle.openContextViewOverlayState();
+	};
+	footer.setFocusChangedHandler(() => {
+		if (footer.focusOwner.isFocused()) {
+			for (const rail of rails()) if (rail !== footer.focusOwner) rail.blur();
+		}
+		footer.refresh();
+		tui.requestRender();
+	});
+	footer.setPantermShellAvailable(isLocalPantermShellAvailable);
+	footer.setActionHandler((action) => {
+		switch (action.kind) {
+			case "dismiss-alert":
+				scope.applicationController.dismissNotifications();
+				break;
+			case "autonomy":
+				runToggleAutonomy((raise) => scope.overlayLifecycle.reviewAutonomyRaise(raise));
+				break;
+			case "workers":
+				panelRouter.toggle("agents");
+				break;
+			case "context":
+				openContextFromChip();
+				break;
+			case "thinking": {
+				const available = availableInteractiveThinkingLevels(deps);
+				if (!(available.length === 1 && available[0] === "off")) settingActions.onCycleThinking?.();
+				else notify("info", "Thinking is not adjustable on this model", "keyboard:thinking");
+				footer.refresh();
+				tui.requestRender();
+				break;
+			}
+			case "model":
+				scope.overlayLifecycle.openModelOverlayState();
+				break;
+			case "toggle-deck":
+				scope.overlayLifecycle.toggleFooterDashboardState();
+				break;
+			case "actions-menu":
+				getChromeControls()?.toggleLeaderMenu();
+				break;
+			case "panel":
+				panelRouter.toggle(action.panel);
+				break;
+			case "hub":
+				scope.overlayLifecycle.openSkillsHubState();
+				break;
+			case "style":
+				cycleOutputStyle();
+				break;
+			case "shell":
+				openPantermShell();
+				break;
+			case "help":
+				getChromeControls()?.openQuickHelp();
+				break;
+			case "deck-promote": {
+				const board = footer.activeBoard();
+				if (board === "details") scope.overlayLifecycle.openUsageOverlayState();
+				else if (board === "fleet") panelRouter.toggle("agents");
+				else if (board === "context") scope.overlayLifecycle.openContextViewOverlayState();
+				else scope.overlayLifecycle.openDecisionsOverlayState();
+				break;
+			}
+			case "deck-tab":
+			case "deck-close":
+				break;
+		}
+	});
+	editor.setDockCloseHandler((markerId) => {
+		if (getChromeControls()?.closeNonCapturingDock(markerId) === true) return;
+		scope.overlayLifecycle.closeOverlay();
+	});
+}
+
+function draftClearedNoticeText(): string {
+	const resolvedUndo = actionKeyLabel("tui.editor.undo");
+	return resolvedUndo ? `Draft cleared ${GLYPH.sep} ${resolvedUndo} brings it back` : "Draft cleared";
+}
+
+function createSuggestionActions(
+	scope: ApplicationScope,
+	rails: () => RailFocusOwner[],
+): {
+	dismissSuggestion: () => boolean;
+	rotateSuggestion: () => boolean;
+	unsubscribeSessions: () => void;
+} {
+	const { deps, tui } = scope;
+	const { editor } = scope.appPresentation;
+	const canActOnSuggestion = (): boolean => {
+		const suggestions = scope.suggestionController;
+		if (!suggestions) return false;
+		if (scope.overlayLifecycle.getState() !== "closed") return false;
+		if (rails().some((rail) => rail.isFocused())) return false;
+		if (!editor.hasRenderedGhostSuggestion()) return false;
+		return suggestions.getVisibleGhost() !== null;
+	};
+	const stops = (["session.reattached", "session.parked", "session.turn_switched"] as const)
+		.map((channel) =>
+			deps.bus?.subscribe?.(channel, () => {
+				scope.suggestionController?.onSessionChange(deps.session?.current()?.id);
+			}),
+		)
+		.filter((stop): stop is () => void => typeof stop === "function");
+	return {
+		dismissSuggestion: () => {
+			if (!canActOnSuggestion()) return false;
+			scope.suggestionController?.cancel();
+			tui.requestRender();
+			return true;
+		},
+		rotateSuggestion: () => {
+			if (!canActOnSuggestion()) return false;
+			const rotated = scope.suggestionController?.rotateNext() ?? null;
+			if (rotated === null) return false;
+			tui.requestRender();
+			return true;
+		},
+		unsubscribeSessions: () => {
+			for (const stop of stops) stop();
+		},
+	};
+}
+
+function writeCleanExitSummary(scope: ApplicationScope, trigger: string): void {
+	const { deps, tui, exitSummary, sessionFile } = scope;
+	if (sessionFile && !getTerminationCoordinator().hasExitHandoff()) {
+		sessionFile.record(trigger === "interrupt" ? "interrupted" : "quit", 0);
+	}
+	const ui = deps.getSettings?.().interface;
+	const snapshot = exitSummary.snapshot();
+	// A terminal may take a column back (a scrollbar) once the alternate screen closes, after the summary has
+	// read the old width, so a fullscreen exit leaves the last column free (tui-verify 17).
+	const exitColumns = Math.max(1, (process.stdout.columns ?? 80) - (tui.mode === "fullscreen" ? 1 : 0));
+	const lines =
+		snapshot === null
+			? renderExitWithoutConversation(ui?.exitSummary ?? "on", process.stdout.isTTY === true)
+			: renderExitSummary(
+					snapshot,
+					ui?.exitSummary ?? "on",
+					exitColumns,
+					process.stdout.isTTY === true,
+					ui?.outputDetail ?? "standard",
+					process.stdout.rows ?? 48,
+				);
+	if (lines.length === 0) return;
+	const text = `${lines.join("\n")}\n`;
+	process.stdout.write(text);
+}
+
 export function createAppInput(scope: ApplicationScope) {
-	const { deps, tui, shell, lease, exitSummary, sessionFile, renderTrace } = scope;
+	const { deps, tui, shell, lease, exitSummary, renderTrace } = scope;
 	const { updateAbort, extensionKeys, operatorExtensions, devSession, workspaceSurfaces, ambientSurfaces } =
 		scope.appExtensions;
 	const {
@@ -568,12 +798,14 @@ export function createAppInput(scope: ApplicationScope) {
 			.queueEntries()
 			.filter((entry) => entry.origin === undefined)
 			.map((entry) => entry.display?.text ?? entry.text);
-	// One rail or the thread header holds the keyboard at a time: focusing one gives the others' focus back first
-	// (keys spec row F).
+	// One rail, the thread header, or the Expanded Footer holds the keyboard at a time:
+	// focusing one gives the others' focus back first (keys spec row F, #56).
 	const railAt = (side: "left" | "right"): RailFocusOwner | null =>
 		side === "left" ? scope.sidebarRail : scope.contextBoard;
 	const rails = (): RailFocusOwner[] =>
-		[scope.sidebarRail, scope.contextBoard, scope.appPresentation.threadHeader].filter((rail) => rail !== null);
+		[scope.sidebarRail, scope.contextBoard, scope.appPresentation.threadHeader, footer.focusOwner].filter(
+			(rail): rail is RailFocusOwner => rail !== null && rail !== undefined,
+		);
 	const focusOwner = (target: RailFocusOwner | null): boolean => {
 		if (!target?.canFocus()) return false;
 		for (const rail of rails()) if (rail !== target) rail.blur();
@@ -581,6 +813,41 @@ export function createAppInput(scope: ApplicationScope) {
 	};
 	const focusRail = (side: "left" | "right"): boolean => focusOwner(railAt(side));
 	const voice = createVoiceController(scope);
+	const pantermShell = createPantermShellShortcut({
+		canHandle: () =>
+			scope.overlayLifecycle.getState() === "closed" && !(tui instanceof TuiAltScreen && tui.isSearchFocused),
+		matchesKey: (data, keyId) => data === SYNTHETIC_PANTERM_SHELL || keybindings.matchesKey(data, keyId),
+		getCwd: () => scope.sidebarNav.getCwd?.() ?? deps.session?.current()?.cwd ?? process.cwd(),
+		notify,
+	});
+	const openPantermShell = (): void => {
+		pantermShell.handleInput(SYNTHETIC_PANTERM_SHELL);
+	};
+	let chromeControls: ChromeControls | null = null;
+	const runToggleAutonomy = (review?: (raise: import("../keyboard-owner.js").AutonomyRaise) => void): void => {
+		const from = deps.getSettings?.()?.safety.autonomy;
+		if (from === undefined || !settingActions.commitSetting) return;
+		const to = from === "yolo" ? "default" : "yolo";
+		const commit = (): void => {
+			const settings = deps.getSettings?.();
+			if (!settings || settings.safety.autonomy !== from) return;
+			const next = structuredClone(settings) as PancodeSettings;
+			next.safety.autonomy = to;
+			settingActions.commitSetting?.("safety.autonomy", next, "session", "keybinding");
+			footer.refresh();
+			tui.requestRender();
+		};
+		if (autonomyRank(to) < autonomyRank(from)) commit();
+		else if (review) review({ from, to, commit });
+		else notify("info", "Raising autonomy needs its review card, which is unavailable here", "keyboard:autonomy");
+	};
+	wireFooterAndDockChrome({
+		scope,
+		rails,
+		runToggleAutonomy,
+		openPantermShell,
+		getChromeControls: () => chromeControls,
+	});
 	// ApplicationInputTui consumes key releases before the application policy runs, so watch them on the pre-drop
 	// report lane only while voice is active and return undefined to let the gate swallow them inertly.
 	const removeVoiceReleaseListener = tui.addTerminalReportListener((data) => {
@@ -597,6 +864,10 @@ export function createAppInput(scope: ApplicationScope) {
 	const removeOwnerPressListener = tui.addTerminalReportListener((data) => {
 		settlePress();
 		if (!isPointerPress(data)) return undefined;
+		if (editor.hasSelection()) {
+			editor.clearSelection();
+			tui.requestRender();
+		}
 		pressChecks = rails().flatMap((rail) => (rail.isFocused() && rail.watchPress ? [rail.watchPress()] : []));
 		if (pressChecks.length > 0) queueMicrotask(settlePress);
 		return undefined;
@@ -604,6 +875,7 @@ export function createAppInput(scope: ApplicationScope) {
 	const unsubscribeSessionVoice = deps.bus?.subscribe?.("session.reattached", () => {
 		voice.cancel();
 	});
+	const suggestionActions = createSuggestionActions(scope, rails);
 	const suspendProcess = (): void => {
 		if (process.platform === "win32") {
 			notify("info", "Suspend is not supported on Windows.", "keyboard:suspend");
@@ -651,13 +923,8 @@ export function createAppInput(scope: ApplicationScope) {
 		explainSlashUnderApproval: (command) =>
 			notify("info", `${command} runs after you answer the card.`, "permission:slash-steer"),
 		hasActiveEditorBash: () => editorSubmit.hasActiveEditorBash(),
-		noteDraftCleared: (undoKey) =>
-			notifications.add({
-				level: "info",
-				key: "keyboard:draft-cleared",
-				text: `Draft cleared ${GLYPH.sep} ${undoKey} brings it back`,
-				ttlMs: 4_000,
-			}),
+		noteDraftCleared: () =>
+			notifications.add({ level: "info", key: "keyboard:draft-cleared", text: draftClearedNoticeText(), ttlMs: 4_000 }),
 		cancelSteerDraft: () => {
 			const agent = editor.dropSteerTarget();
 			if (agent === null) return false;
@@ -669,6 +936,7 @@ export function createAppInput(scope: ApplicationScope) {
 			tui.requestRender();
 			return true;
 		},
+		dismissSuggestion: suggestionActions.dismissSuggestion,
 		explainThinkingUnavailable: () => notify("info", "Thinking is not adjustable on this model", "keyboard:thinking"),
 		explainSearchUnavailable: () =>
 			notify("info", "PanCode transcript search requires fullscreen; use your terminal's Find", "keyboard:search"),
@@ -685,25 +953,7 @@ export function createAppInput(scope: ApplicationScope) {
 			recordFeature,
 			openQueueNavigator: () => scope.overlayLifecycle.openQueueNavigatorState(),
 			cycleOutputStyle,
-			toggleAutonomy: (review) => {
-				const from = deps.getSettings?.()?.safety.autonomy;
-				if (from === undefined || !settingActions.commitSetting) return;
-				const to = from === "yolo" ? "default" : "yolo";
-				const commit = (): void => {
-					const settings = deps.getSettings?.();
-					// A review answered after the level moved some other way changes nothing.
-					if (!settings || settings.safety.autonomy !== from) return;
-					const next = structuredClone(settings) as PancodeSettings;
-					next.safety.autonomy = to;
-					settingActions.commitSetting?.("safety.autonomy", next, "session", "keybinding");
-					footer.refresh();
-					tui.requestRender();
-				};
-				// Lowering is immediate; raising waits for the review's explicit confirmation (keyboard spec row Y).
-				if (autonomyRank(to) < autonomyRank(from)) commit();
-				else if (review) review({ from, to, commit });
-				else notify("info", "Raising autonomy needs its review card, which is unavailable here", "keyboard:autonomy");
-			},
+			toggleAutonomy: runToggleAutonomy,
 			availableThinkingLevels: () => availableInteractiveThinkingLevels(deps),
 			onCycleThinking: () => settingActions.onCycleThinking?.(),
 			cycleScopedModelForward: () => {
@@ -739,9 +989,16 @@ export function createAppInput(scope: ApplicationScope) {
 			copyCommand: () => {
 				void commandClipboard.copyLatest();
 			},
+			rotateSuggestion: suggestionActions.rotateSuggestion,
 			dictate: voice.press,
 			isDictationActive: voice.isActive,
 			cancelDictation: voice.cancel,
+			isPantermShellAvailable: isLocalPantermShellAvailable,
+			openPantermShell,
+			getFooterHeight: () => footer.renderedHeight(),
+		},
+		onChromeControlsReady: (controls) => {
+			chromeControls = controls;
 		},
 		overlay: scope.overlayLifecycle,
 		refreshFooter: () => footer.refresh(),
@@ -766,6 +1023,8 @@ export function createAppInput(scope: ApplicationScope) {
 			footer.refresh();
 		},
 		dispatchBoard: {
+			selectedRow: () => dispatchBoard.selectedRow(),
+			selectedHiddenTab: () => dispatchBoard.selectedHiddenTab(),
 			selectPrevious: () => {
 				dispatchBoard.selectPrevious();
 			},
@@ -861,7 +1120,10 @@ export function createAppInput(scope: ApplicationScope) {
 				removeVoiceReleaseListener();
 				removeOwnerPressListener();
 				unsubscribeSessionVoice?.();
+				suggestionActions.unsubscribeSessions();
+				scope.suggestionController?.dispose();
 				voice.dispose();
+				pantermShell.dispose();
 				detachedBatchWake.dispose();
 				interactiveSubscriptions.dispose();
 				exitSummary.dispose();
@@ -889,30 +1151,7 @@ export function createAppInput(scope: ApplicationScope) {
 			else shell.stop();
 		},
 		cancelParkedCalls: (reason) => deps.toolRegistry?.cancelParkedCalls(reason),
-		onCleanExit: (trigger) => {
-			if (sessionFile && !getTerminationCoordinator().hasExitHandoff()) {
-				sessionFile.record(trigger === "interrupt" ? "interrupted" : "quit", 0);
-			}
-			const ui = deps.getSettings?.().interface;
-			const snapshot = exitSummary.snapshot();
-			// A terminal may take a column back (a scrollbar) once the alternate screen closes, after the summary has
-			// read the old width, so a fullscreen exit leaves the last column free (tui-verify 17).
-			const exitColumns = Math.max(1, (process.stdout.columns ?? 80) - (tui.mode === "fullscreen" ? 1 : 0));
-			const lines =
-				snapshot === null
-					? renderExitWithoutConversation(ui?.exitSummary ?? "on", process.stdout.isTTY === true)
-					: renderExitSummary(
-							snapshot,
-							ui?.exitSummary ?? "on",
-							exitColumns,
-							process.stdout.isTTY === true,
-							ui?.outputDetail ?? "standard",
-							process.stdout.rows ?? 48,
-						);
-			if (lines.length === 0) return;
-			const text = `${lines.join("\n")}\n`;
-			process.stdout.write(text);
-		},
+		onCleanExit: (trigger) => writeCleanExitSummary(scope, trigger),
 		onShutdown: async () => {
 			try {
 				if (scope.dumpInputWedgeOnTerminate) process.off("SIGTERM", scope.dumpInputWedgeOnTerminate);
@@ -927,29 +1166,7 @@ export function createAppInput(scope: ApplicationScope) {
 				else await shell.settle();
 			}
 		},
-		registerInputListener: (listener) => {
-			const handleInput: typeof listener = (data) => {
-				if (scope.arcade?.isOpen()) {
-					scope.arcade.handleInput(data);
-					return { consume: true };
-				}
-				const overlayState = scope.overlayLifecycle.getState();
-				try {
-					return listener(data);
-				} catch (error) {
-					if (overlayState === "closed") throw error;
-					scope.overlayLifecycle.closeOverlay();
-					notify(
-						"error",
-						`Overlay closed after an input error: ${error instanceof Error ? error.message : String(error)}`,
-						"overlay:input-error",
-					);
-					return { consume: true };
-				}
-			};
-			if (lease) lease.registerApplicationInput(handleInput);
-			else tui.setApplicationInputPolicy(handleInput);
-		},
+		registerInputListener: (listener) => registerApplicationInputListener(scope, pantermShell.handleInput, listener),
 		onOperatorKey: () => {
 			scope.lastOperatorInputAt = Date.now();
 			scope.reportOffers?.poke();

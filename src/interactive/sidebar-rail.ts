@@ -158,6 +158,11 @@ export interface SidebarRail extends RailFocusOwner {
 	 * back, so one click in the chat returns to the composer (#44).
 	 */
 	trackPointer(data: string): void;
+	/**
+	 * Capture the current focus epoch so an async opener can release this focus
+	 * only if the rail has not been blurred, re-focused, or disposed since.
+	 */
+	captureFocusRelease(): (() => void) | null;
 	dispose(): void;
 }
 
@@ -1839,6 +1844,7 @@ export function createSidebarRail(options: SidebarRailOptions): SidebarRail {
 				: "threads";
 	let openMenuTarget: SidebarRailMenuTarget | null = null;
 	let focused = false;
+	let focusEpoch = 0;
 	/** The selected stop's key, and its index for choosing a neighbour when that row disappears. */
 	let selectedKey: string | null = null;
 	let selectedIndex = 0;
@@ -1886,11 +1892,13 @@ export function createSidebarRail(options: SidebarRailOptions): SidebarRail {
 			menuReturnKey = null;
 		}
 		const closedFolderMenu = !next && data.folders()?.closeMenu() === true;
+		if (next) focusEpoch += 1;
 		if (focused === next) {
 			if (closedRailMenu) repaint();
 			return;
 		}
 		focused = next;
+		if (!next) focusEpoch += 1;
 		menuReturnKey = null;
 		options.onFocusChange?.();
 		if (closedRailMenu) repaint();
@@ -2086,6 +2094,7 @@ export function createSidebarRail(options: SidebarRailOptions): SidebarRail {
 		// Losing the pane or narrow-collapsing gives the keyboard back for good: a later grow restores the rail, not its focus.
 		if (focused && !canExpand()) {
 			focused = false;
+			focusEpoch += 1;
 			openMenuTarget = null;
 			menuReturnKey = null;
 			data.folders()?.closeMenu();
@@ -2283,6 +2292,13 @@ export function createSidebarRail(options: SidebarRailOptions): SidebarRail {
 			return true;
 		},
 		blur: () => setFocused(false),
+		captureFocusRelease(): (() => void) | null {
+			if (!isFocused()) return null;
+			const capturedEpoch = focusEpoch;
+			return () => {
+				if (!disposed && focusEpoch === capturedEpoch && isFocused()) setFocused(false);
+			};
+		},
 		handleFocusKey,
 		focusHint,
 		snapshot: data.snapshot,
@@ -2293,6 +2309,7 @@ export function createSidebarRail(options: SidebarRailOptions): SidebarRail {
 		dispose(): void {
 			disposed = true;
 			focused = false;
+			focusEpoch += 1;
 			resize.cancel();
 			pointer.clearHoverKeys();
 			data.cancelPending(true);

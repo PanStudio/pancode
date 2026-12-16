@@ -20,6 +20,7 @@
 import { readFileSync } from "node:fs";
 import { readFile, stat } from "node:fs/promises";
 import { GLYPH, UNICODE_GLYPH } from "../core/glyphs.js";
+import { projectDiff } from "../core/views/diff-presentation.js";
 import { sanitizeCallTargetText, sanitizeMultilineDisplayText } from "../lib/call-target/call-target.js";
 import { mutationFacts, readEdits } from "../session-control/approval-request-facts.js";
 import type { MutationFacts } from "../session-control/approval-request-view.js";
@@ -38,6 +39,7 @@ import {
 	readCellOperations,
 } from "../tools/notebook-edit.js";
 import { resolveToCwd } from "../tools/path-utils.js";
+import { renderDiffViewModel } from "./renderers/diff.js";
 
 /** Rows of mutation shown at once. Anything longer scrolls, as `/handoff` review does. */
 export const MUTATION_PREVIEW_VISIBLE_ROWS = 16;
@@ -159,7 +161,12 @@ function plannedDiff(
 	cells: ReadonlyArray<CellOperation>,
 ): string {
 	const content = normalizeToLF(stripBom(text).text);
-	if (isNotebookPath(path)) return editNotebook(content, edits, cells, path).diff?.diff ?? "";
+	if (isNotebookPath(path)) {
+		const diffDoc = editNotebook(content, edits, cells, path).diff?.diffDoc;
+		if (diffDoc === undefined) return "";
+		const view = projectDiff(diffDoc, "detailed");
+		return renderDiffViewModel(view, Number.MAX_SAFE_INTEGER, { color: false }).join("\n");
+	}
 	const applied = applyEditsToNormalizedContent(content, edits, path);
 	return generateDiffString(applied.baseContent, applied.newContent).diff;
 }

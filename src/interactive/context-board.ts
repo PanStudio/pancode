@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { formatCount } from "../core/format-time.js";
+import { tierPolicy, tierRevision } from "../core/presentation-tier.js";
 import { type CacheMark, cacheMarksFact } from "../core/telemetry/cache-marks.js";
 import type { CacheReportV1 } from "../core/telemetry/dto.js";
 import type { TelemetryHub } from "../core/telemetry/hub.js";
@@ -9,7 +10,7 @@ import { stripUsageClause, usageFigure, usageKnownAmount, usageUnmeasured } from
 import { estimateAgentMessageTokens } from "../domains/session/context-accounting.js";
 import type { ContextLedger, ContextLedgerCategory } from "../domains/session/context-ledger.js";
 import type { TelemetryReadModel, TelemetryView } from "../domains/telemetry/contract.js";
-import { matchesKey, truncateToWidth, visibleWidth } from "../engine/tui.js";
+import { matchesKey, type TuiMouseEventResult, truncateToWidth, visibleWidth } from "../engine/tui.js";
 import type { AgentMessage } from "../engine/types.js";
 import type { ChatLoopEvent } from "../session-control/chat-loop.js";
 import { coldReasonList } from "../session-control/cold-reasons.js";
@@ -90,8 +91,7 @@ const LEGEND: ReadonlyArray<readonly [ContextLedgerCategory, string]> = [
 ];
 /** The two-column key rows' left column: a one-cell swatch, a space and the longest left label. */
 const LEGEND_COLUMN = 2 + "cached".length;
-/** Title, floor, the temperature and gutter rows, used, the session heading and its three rows, two hints. */
-const FIXED_ROWS = 11;
+const CLOSE_TARGET = "[×]";
 
 /** Each category's tokens as /context attributes them, in prompt order; the in-flight turn counts in messages. */
 function legendSegments(
@@ -315,7 +315,10 @@ function paintRuns(cells: ReadonlyArray<readonly [PancodeToken, string]>): strin
  * agents, skills, memory and project parts; the tool mark at the end of the tool schemas; the rolling turn mark on the
  * request's last message, below the reply it produced.
  */
-function markOffsets(blocks: readonly Block[], marks: readonly CacheMark[]): number[] {
+function markOffsetEntries(
+	blocks: readonly Block[],
+	marks: readonly CacheMark[],
+): Array<{ mark: CacheMark; offset: number }> {
 	const endOf = (match: (block: Block) => boolean): number | null => {
 		const index = blocks.map(match).lastIndexOf(true);
 		return index < 0 ? null : sumTokens(blocks.slice(0, index + 1));
@@ -329,8 +332,12 @@ function markOffsets(blocks: readonly Block[], marks: readonly CacheMark[]): num
 	};
 	return marks.flatMap((mark) => {
 		const offset = offsets[mark];
-		return offset !== null && offset > 0 ? [offset] : [];
+		return offset !== null && offset > 0 ? [{ mark, offset }] : [];
 	});
+}
+
+function markOffsets(blocks: readonly Block[], marks: readonly CacheMark[]): number[] {
+	return markOffsetEntries(blocks, marks).map((entry) => entry.offset);
 }
 
 /**
@@ -541,6 +548,9 @@ export function createContextBoard(options: ContextBoardOptions): ContextBoard {
 	let selected = 0;
 	/** The drawn rows Up and Down walk: the summary, legend, used and session facts; never the well or a heading. */
 	let stopRows: number[] = [];
+	/** Top-row pointer targets for clicking the title (opens `/context`) or `[×]` (closes the rail). */
+	let headerHit: { start: number; end: number } | null = null;
+	let closeHit: { start: number; end: number } | null = null;
 
 	const changed = (): void => {
 		revision += 1;
@@ -672,7 +682,11 @@ export function createContextBoard(options: ContextBoardOptions): ContextBoard {
 	};
 
 	const paint = (width: number, viewportRows: number): string[] => {
-		if (!shown || (width > boardWidth() && width - boardWidth() < MIN_MAIN_COLUMNS)) return [];
+		if (!shown || (width > boardWidth() && width - boardWidth() < MIN_MAIN_COLUMNS)) {
+			headerHit = null;
+			closeHit = null;
+			return [];
+		}
 		if (stale || (awaitingRuntime && options.chat.screenWindow() !== null)) {
 			stale = false;
 			reseed();
@@ -692,60 +706,101 @@ export function createContextBoard(options: ContextBoardOptions): ContextBoard {
 		}
 		const cells = wellWidth(options.terminal.columns);
 		const panelWidth = railWidth(cells);
-		const segments = legendSegments(ledger);
-		const nonWellRows = FIXED_ROWS + segments.length;
+		const policy = tierPolicy();
+		const compact = !policy.evidence;
+		const detailed = policy.provenance;
+		const segments = compact ? [] : legendSegments(ledger);
+		const markEntries = detailed ? markOffsetEntries(state.blocks, state.marks) : [];
+		const triggerTokens =
+			detailed && ledger.reserveTokens > 0 ? Math.max(0, ledger.contextWindow - ledger.reserveTokens) : null;
+		const factsCount = compact ? 1 : segments.length + 3;
+		const detailedCount = detailed ? (triggerTokens !== null ? 1 : 0) + Math.max(1, markEntries.length) : 0;
+		const sessionCount = compact ? 0 : 5 + detailedCount;
+		// Title + floor + facts + (Session heading + session rows when not compact).
+		const nonWellRows = 2 + factsCount + (compact ? 0 : 1 + sessionCount);
 		const height = Math.max(nonWellRows + 3, viewportRows);
 		const inspectable = focused && options.inspect !== undefined;
-		const key = `${panelWidth}|${height}|${revision}|${skinEpoch()}|${inspectable}`;
+		const key = `${panelWidth}|${height}|${revision}|${skinEpoch()}|${tierRevision()}|${inspectable}`;
 		if (cached?.key === key) return cached.lines;
+		const inner = panelWidth - 2;
 		const theme = pancodeTheme();
 		const border = theme.fg("border", GLYPH.rail);
-		const inner = panelWidth - 2;
 		const row = (text: string): string =>
 			`${border} ${padAnsi(truncateToWidth(text, inner, GLYPH.ellipsis, false), inner)}`;
+		const used = `${formatCount(ledger.usedTokens)} / ${ledger.contextWindow > 0 ? formatCount(ledger.contextWindow) : "?"}`;
+		const entry = (swatch: string, label: string): string => `${swatch} ${theme.fg("annotation", label)}`;
+		const legendRow = (left: string, right: string): string => row(`${padAnsi(left, LEGEND_COLUMN)} ${right}`);
+		const facts = compact
+			? [row(`${theme.fg("counter", used)} ${theme.fg("annotation", "used")}`)]
+			: [
+					...segments.map(({ category, label, tokens }) =>
+						row(spread(entry(contextCategorySwatch(category), label), theme.fg("counter", formatCount(tokens)), inner)),
+					),
+					legendRow(
+						entry(theme.fg("annotation", GLYPH.wellCell.slice(0, 1)), "cached"),
+						entry(theme.fg("annotation", GLYPH.wellHatched.slice(0, 1)), "prefill"),
+					),
+					legendRow(entry(theme.fg("info", GLYPH.wellPin), "pin"), entry(theme.fg("warning", GLYPH.wellMarker), "compact")),
+					row(`${theme.fg("counter", used)} ${theme.fg("annotation", "used")}`),
+				];
+		const [adviceToken, advice, adviceMore] = hint(state, ledger);
+		const detailedRows = detailed
+			? [
+					...(triggerTokens !== null
+						? [row(spread(theme.fg("annotation", "trigger"), theme.fg("counter", formatCount(triggerTokens)), inner))]
+						: []),
+					...(markEntries.length > 0
+						? markEntries.map(({ mark, offset }) =>
+								row(spread(theme.fg("annotation", `mark ${mark}`), theme.fg("counter", formatCount(offset)), inner)),
+							)
+						: [row(spread(theme.fg("annotation", "marks"), theme.fg("counter", GLYPH.none), inner))]),
+				]
+			: [];
+		const session = compact
+			? []
+			: [
+					...scoreRows(score, inner).map(([label, figure]) =>
+						row(`${theme.fg("annotation", label)} ${theme.fg("counter", figure)}`),
+					),
+					...detailedRows,
+					...[advice, adviceMore].map((text) => (text === "" ? "" : row(theme.fg(adviceToken, text)))),
+				];
 		const rows = height - nonWellRows;
 		const percent = ledger.percent;
 		const percentText = percent === null ? "?" : `${Math.round(percent)}%`;
+		const closeWidth = visibleWidth(CLOSE_TARGET);
+		const rightPlain = `${percentText} ${CLOSE_TARGET}`;
 		const titleText = inspectable ? "Inspect context" : "Context";
-		const title = theme.style("sectionHeading", titleText, { bold: true });
-		const titlePad = Math.max(1, inner - titleText.length - percentText.length);
-		const used = `${formatCount(ledger.usedTokens)} / ${ledger.contextWindow > 0 ? formatCount(ledger.contextWindow) : "?"}`;
-		const [adviceToken, advice, adviceMore] = hint(state, ledger);
-		const entry = (swatch: string, label: string): string => `${swatch} ${theme.fg("annotation", label)}`;
-		const legendRow = (left: string, right: string): string => row(`${padAnsi(left, LEGEND_COLUMN)} ${right}`);
+		const titleRoom = Math.max(1, inner - visibleWidth(rightPlain) - 1);
+		const shownTitle = truncateToWidth(titleText, titleRoom, GLYPH.ellipsis, false);
+		const title = theme.style("sectionHeading", shownTitle, { bold: true });
+		const titlePad = Math.max(1, inner - visibleWidth(shownTitle) - visibleWidth(rightPlain));
+		const closeStart = 2 + inner - closeWidth;
+		headerHit = { start: 2, end: closeStart };
+		closeHit = { start: closeStart, end: 2 + inner };
 		const well = paintWell({ state, ledger, animation: queue[0], cells, rows }).map((line) => `${border} ${line}`);
-		const facts = [
-			...segments.map(({ category, label, tokens }) =>
-				row(spread(entry(contextCategorySwatch(category), label), theme.fg("counter", formatCount(tokens)), inner)),
-			),
-			legendRow(
-				entry(theme.fg("annotation", GLYPH.wellCell.slice(0, 1)), "cached"),
-				entry(theme.fg("annotation", GLYPH.wellHatched.slice(0, 1)), "prefill"),
-			),
-			legendRow(entry(theme.fg("info", GLYPH.wellPin), "pin"), entry(theme.fg("warning", GLYPH.wellMarker), "compact")),
-			row(`${theme.fg("counter", used)} ${theme.fg("annotation", "used")}`),
-		];
-		const session = [
-			...scoreRows(score, inner).map(([label, figure]) =>
-				row(`${theme.fg("annotation", label)} ${theme.fg("counter", figure)}`),
-			),
-			...[advice, adviceMore].map((text) => (text === "" ? "" : row(theme.fg(adviceToken, text)))),
-		];
 		const lines = [
-			row(`${title}${" ".repeat(titlePad)}${theme.fg(contextPercentRole(percent), percentText)}`),
+			row(
+				`${title}${" ".repeat(titlePad)}${theme.fg(contextPercentRole(percent), percentText)} ${theme.fg("keyboardHint", CLOSE_TARGET)}`,
+			),
 			...well,
 			row(theme.fg("border", GLYPH.wellFloor.repeat(2 * cells + 2))),
 			...facts,
-			row(theme.style("sectionHeading", "Session", { bold: true })),
-			...session.map((line) => (line === "" ? row("") : line)),
+			...(compact
+				? []
+				: [
+						row(theme.style("sectionHeading", "Session", { bold: true })),
+						...session.map((line) => (line === "" ? row("") : line)),
+					]),
 		];
 		const factsAt = 2 + well.length;
 		const sessionAt = factsAt + facts.length + 1;
 		stopRows = [
 			0,
 			...facts.map((_, i) => factsAt + i),
-			...session.flatMap((line, i) => (line === "" ? [] : [sessionAt + i])),
+			...(compact ? [] : session.flatMap((line, i) => (line === "" ? [] : [sessionAt + i]))),
 		];
+		if (selected >= stopRows.length) selected = Math.max(0, stopRows.length - 1);
 		cached = { key, lines };
 		return lines;
 	};
@@ -794,9 +849,21 @@ export function createContextBoard(options: ContextBoardOptions): ContextBoard {
 			return true;
 		},
 		blur: () => setFocused(false),
-		// Undefined, so a press on the board still starts a text selection as it did.
-		handleMouse(event): undefined {
+		// Top-row clicks open `/context` (title) or close the rail (`[×]`); clicks below still allow text selection.
+		handleMouse(event): TuiMouseEventResult | undefined {
 			if (event.type === "press") pressLanded = true;
+			if (!shown || event.shift || event.ctrl || event.alt || event.button !== "left") return undefined;
+			if (event.y !== 0) return undefined;
+			if (closeHit !== null && event.x >= closeHit.start && event.x < closeHit.end) {
+				if (event.type !== "press") return { handled: true, render: false };
+				setShown(false);
+				return { handled: true, render: true };
+			}
+			if (options.inspect && headerHit !== null && event.x >= headerHit.start && event.x < headerHit.end) {
+				if (event.type !== "press") return { handled: true, render: false };
+				options.inspect();
+				return { handled: true, render: true };
+			}
 			return undefined;
 		},
 		watchPress(): () => void {

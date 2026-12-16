@@ -1,13 +1,16 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+import { open, stat } from "node:fs/promises";
 import path from "node:path";
 import { Type } from "typebox";
 import { artifactDefaultPath, PANCODE_ARTIFACT_DIR, PANCODE_PROJECT_DIR } from "../core/artifact-paths.js";
 import { isSameOrDescendant } from "../core/path-containment.js";
 import { ensureProjectIgnore } from "../core/project-ignore.js";
 import { ToolNames } from "../core/tool-names.js";
+import type { DiffDocument } from "../core/views/diff-model.js";
 import { StringEnum } from "../engine/ai.js";
 import type { BuiltinToolSurface } from "./builtin-tool-catalog.js";
+import { generateDiffDocument } from "./diff-engine.js";
 import { type AtomicPublishResult, publishFileAtomically, withFileMutationQueue } from "./file-mutation-queue.js";
 import { resolveToCwd } from "./path-utils.js";
 import type { ToolInvokeOptions } from "./registry/contract.js";
@@ -70,16 +73,53 @@ async function writeArtifact(
 	const title = typeof args.title === "string" ? args.title.trim() : "";
 	const body = title.length > 0 && !content.trimStart().startsWith("#") ? `# ${title}\n\n${content}` : content;
 	if (target.startsWith(`${path.join(cwd, PANCODE_PROJECT_DIR)}${path.sep}`)) ensureProjectIgnore(cwd);
+	const bytes = Buffer.byteLength(body, "utf8");
 	let published: AtomicPublishResult;
+	let diffDoc: DiffDocument | undefined;
 	try {
-		published = await withFileMutationQueue(target, () =>
-			publishFileAtomically(target, body, admitTarget ? { admitTarget } : {}),
-		);
+		const result = await withFileMutationQueue(target, async () => {
+			const previous = await stat(target).catch((error: NodeJS.ErrnoException) => {
+				if (error.code === "ENOENT") return null;
+				throw error;
+			});
+			if (previous && !previous.isFile()) throw new Error("Refusing directory or non-file target");
+			let skipDiff = Math.max(previous?.size ?? 0, bytes) > 1024 * 1024;
+			let previousContent = "";
+			if (previous && !skipDiff) {
+				const handle = await open(target, "r");
+				try {
+					// The sentinel bounds the actual read even if an external writer
+					// grows or replaces the file after the earlier metadata check.
+					const buffer = Buffer.allocUnsafe(1024 * 1024 + 1);
+					let total = 0;
+					while (total < buffer.length) {
+						const { bytesRead } = await handle.read(buffer, total, buffer.length - total, total);
+						if (bytesRead === 0) break;
+						total += bytesRead;
+					}
+					skipDiff = total > 1024 * 1024;
+					if (!skipDiff) previousContent = buffer.toString("utf8", 0, total);
+				} finally {
+					await handle.close();
+				}
+			}
+			const nextDiffDoc = skipDiff
+				? undefined
+				: generateDiffDocument({
+						filePath: target,
+						before: previousContent,
+						after: body,
+						newFile: previous === null,
+					});
+			const file = await publishFileAtomically(target, body, admitTarget ? { admitTarget } : {});
+			return { file, diffDoc: nextDiffDoc };
+		});
+		published = result.file;
+		diffDoc = result.diffDoc;
 	} catch (err) {
 		return { kind: "error", message: `artifact: ${err instanceof Error ? err.message : String(err)}` };
 	}
 	const rel = path.relative(cwd, target) || rawPath;
-	const bytes = Buffer.byteLength(body, "utf8");
 	return {
 		kind: "ok",
 		output: `wrote ${kind} artifact (${bytes}B) to ${rel}${published.durabilityWarning ? `\n${published.durabilityWarning}` : ""}`,
@@ -90,6 +130,7 @@ async function writeArtifact(
 			paths: [target],
 			observation: { shownBytes: bytes },
 			file: { before: published.before, after: published.after },
+			...(diffDoc ? { diffDoc } : {}),
 		},
 	};
 }

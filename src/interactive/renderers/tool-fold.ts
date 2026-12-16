@@ -30,7 +30,7 @@ import {
 	truncate,
 } from "./tool-call-model.js";
 import { boardCountFact, isTruncatedResult, ledgerTail, offloadPathOf, skillLoadFacts } from "./tool-facts.js";
-import { changeStat } from "./tool-result-text.js";
+import { changeStat, resultDiffDoc } from "./tool-result-text.js";
 import { classMark, objectDisplay, resolveRow, rowCategory, rowObject } from "./tool-subline.js";
 
 /**
@@ -352,6 +352,7 @@ export function renderFoldedGroup(
 			if (visibleWidth(target) > 0) targets.push(target);
 			continue;
 		}
+		const diffDoc = resultDiffDoc(call.result);
 		const stat = changeStat(call.result);
 		if (stat === null) complete = false;
 		else {
@@ -359,7 +360,7 @@ export function renderFoldedGroup(
 			removed += stat.removed;
 		}
 		const file = detailsOf(call.result)?.file;
-		const created = isRecord(file) && "before" in file && file.before === null;
+		const created = diffDoc?.summary.newFile === true || (isRecord(file) && "before" in file && file.before === null);
 		targets.push(
 			`${target}${stat === null ? "" : ` ${green(`+${stat.added}`)} ${red(`-${stat.removed}`)}`}${created ? toolMeta(" new") : ""}`,
 		);

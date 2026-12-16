@@ -11,14 +11,18 @@ import { UNICODE_GLYPH } from "../core/glyphs.js";
 import {
 	COPY_TIGHT_MARK,
 	copyMark,
+	extractAnsiCode,
 	leadingCopyMark,
 	stripTerminalSequences,
+	truncateToWidth,
 	visibleWidth,
 	wrapTextWithAnsi,
 } from "../engine/tui.js";
 import { sanitizeCallTargetText, sanitizeMultilineDisplayText } from "../lib/call-target/call-target.js";
 import {
+	assistantAccentText,
 	dimLine,
+	dimText,
 	GUIDANCE,
 	GUTTER_ROW_MARK,
 	hangProseLines,
@@ -77,6 +81,7 @@ import {
 } from "./renderers/provider-error.js";
 import { renderRetryStatus } from "./renderers/retry-status.js";
 import { renderSkillSuggestionRow } from "./renderers/skill-rows.js";
+import { RAIL_NORMAL } from "./renderers/tool-call-model.js";
 import { hasToolBody, isTaskFold, renderFoldedGroup, type ToolFoldFamily } from "./renderers/tool-fold.js";
 import type { WorkerEntryRenderOptions } from "./renderers/worker-entry.js";
 import { renderWorkerEntryLines } from "./renderers/worker-entry.js";
@@ -121,7 +126,7 @@ function renderErrorSegmentLines(seg: ErrorSegment, width: number, unbounded: bo
 }
 
 /** Clean non-stop-button assistant-message marker; byte-stable between streaming and settled frames. */
-const PANCODE_PREFIX = () => `${GUIDANCE()}${assistantMarkerGlyph()}${RESET} `;
+const PANCODE_PREFIX = () => `${assistantAccentText(assistantMarkerGlyph())} `;
 /** PanCode wrote this about a failure, so it never wears the mark of something the model said. */
 const PANCODE_PREFIX_ERROR = () => `${RED_CRIT()}${GLYPH.error}${RESET} `;
 /**
@@ -268,6 +273,29 @@ function appendUserRowTail(rendered: string[], tail: string, width: number, mark
 	}
 }
 
+/** One-row speaker header (`▌ You` / `✦ Panos`) fitted safely within `width`. */
+function speakerHeaderRow(
+	prefix: string,
+	label: string,
+	styleLabel: (text: string) => string,
+	width: number,
+	marks: boolean,
+): string {
+	const mark = marks ? GUTTER_ROW_MARK : "";
+	if (width <= PROSE_GUTTER_WIDTH) {
+		return `${mark}${truncateToWidth(`${prefix}${styleLabel(label)}`, Math.max(1, width), "", false)}`;
+	}
+	const contentWidth = width - PROSE_GUTTER_WIDTH;
+	const fitted = visibleWidth(label) <= contentWidth ? label : truncateToWidth(label, contentWidth, "", false);
+	return `${mark}${prefix}${styleLabel(fitted)}`;
+}
+
+function trimLeadingBlanks(rows: string[]): string[] {
+	let first = 0;
+	while (first < rows.length && isBlankRow(rows[first] ?? "")) first += 1;
+	return first === 0 ? rows : rows.slice(first);
+}
+
 /**
  * An operator prompt: the bar on every row, the text bold once committed. The
  * bar is what separates the operator's words from the agent's, so it does not
@@ -309,7 +337,15 @@ export function renderUserLines(
 	}
 	const committed = status === "committed";
 	const prefix = committed ? USER_PREFIX() : USER_PREFIX_PENDING();
-	const rendered: string[] = [];
+	const rendered: string[] = [
+		speakerHeaderRow(
+			prefix,
+			"You",
+			(label) => (committed ? pancodeTheme().style("guidance", label, { bold: true }) : dimText(label)),
+			width,
+			marks,
+		),
+	];
 	const sourceLines = text.split("\n");
 	// A `/skill <name>` prompt leads with the command in the slash-command
 	// accent, so an explicit skill invocation reads as one rather than as prose.
@@ -533,6 +569,7 @@ export type SettledHead = {
 	/** The head's last visible block, which decides the gap before the next one. */
 	last: Pick<TurnBlock, "kind" | "body">;
 	reasoningIndex: number;
+	panosHeaderEmitted: boolean;
 };
 /** A segment's identity and the one field a settled segment of its kind can still change by. */
 type SegmentMark = { seg: AssistantSegment; text: string | undefined; revision: number | undefined };
@@ -675,11 +712,12 @@ export function renderEntryLines(
 	let reasoning = "";
 	let reasoningOpen = false;
 	let reasoningIndex = 0;
+	let panosHeaderEmitted = false;
 	let lastMarker: TurnBlock | undefined;
 	// Only a live turn keeps a head: a settled one renders once into the panel's entry cache, and its last
 	// reasoning marker is rewritten from the receipt below.
 	const headKey = entry.pending
-		? `${settledKey}|${bareFences}|${detail.reasoningRows}|${detail.reasoningBeforeActionRows}|${detail.invocationRows}|${detail.errorRows}|${entry.models?.join("\u0000") ?? ""}|${entry.sameModelAsBefore === true}`
+		? `${settledKey}|${bareFences}|${copyMarks}|${detail.reasoningRows}|${detail.reasoningBeforeActionRows}|${detail.invocationRows}|${detail.errorRows}|${entry.models?.join("\u0000") ?? ""}|${entry.sameModelAsBefore === true}`
 		: undefined;
 	let start = 0;
 	const head = headKey === undefined ? undefined : settledHeadFor(entry, headKey);
@@ -692,10 +730,11 @@ export function renderEntryLines(
 		});
 		start = head.marks.length;
 		reasoningIndex = head.reasoningIndex;
+		panosHeaderEmitted = head.panosHeaderEmitted;
 	}
 	// Where a longer head could end: every segment before it settled, and a finalized text block last.
 	let headable = true;
-	let cut: { through: number; blocks: number; reasoningIndex: number } | undefined;
+	let cut: { through: number; blocks: number; reasoningIndex: number; panosHeaderEmitted: boolean } | undefined;
 	const flushReasoning = (_next: "action" | "words"): void => {
 		const text = reasoning;
 		reasoning = "";
@@ -741,18 +780,32 @@ export function renderEntryLines(
 		blocks.push(lastMarker);
 	};
 	const buildProseBlock = (target: TextSegment): TurnBlock | null => {
+		const panosHeader = (): string =>
+			speakerHeaderRow(PANCODE_PREFIX(), "Panos", (label) => assistantAccentText(label, true), width, copyMarks);
 		if (split !== undefined && entry.pending && !target.finalized) {
 			const parts = renderTextSegmentParts(target, proseWidth, bareFences, copyMarks);
-			if (parts.chunks.length === 0 && parts.tail.length === 0) return null;
+			if (parts.chunks.length === 0 && (parts.tail.length === 0 || parts.tail.every(isBlankRow))) return null;
+			const firstProse = !panosHeaderEmitted;
+			panosHeaderEmitted = true;
+			const firstPrefix = firstProse ? PROSE_GUTTER : PANCODE_PREFIX();
 			if (parts.chunks.length === 0) {
-				return { kind: "prose", lines: hangSegmentLines(target, parts.tail, PANCODE_PREFIX(), copyMarks) };
+				const body = hangSegmentLines(target, parts.tail, firstPrefix, copyMarks);
+				return { kind: "prose", lines: firstProse ? [panosHeader(), ...trimLeadingBlanks(body)] : body };
 			}
-			const hung = hangSegmentParts(target, parts, PANCODE_PREFIX(), copyMarks);
-			return { kind: "prose", chunks: hung.chunks, lines: hung.tail };
+			const hung = hangSegmentParts(target, parts, firstPrefix, copyMarks);
+			return {
+				kind: "prose",
+				chunks: firstProse ? [[panosHeader()], ...hung.chunks] : hung.chunks,
+				lines: hung.tail,
+			};
 		}
 		const rendered = renderTextSegmentLines(target, proseWidth, bareFences, copyMarks);
-		if (rendered.length === 0) return null;
-		return { kind: "prose", lines: hangSegmentLines(target, rendered, PANCODE_PREFIX(), copyMarks) };
+		if (rendered.length === 0 || rendered.every(isBlankRow)) return null;
+		const firstProse = !panosHeaderEmitted;
+		panosHeaderEmitted = true;
+		const firstPrefix = firstProse ? PROSE_GUTTER : PANCODE_PREFIX();
+		const body = hangSegmentLines(target, rendered, firstPrefix, copyMarks);
+		return { kind: "prose", lines: firstProse ? [panosHeader(), ...trimLeadingBlanks(body)] : body };
 	};
 	const toolScope: ToolBlockScope = {
 		segments: entry.segments,
@@ -833,7 +886,7 @@ export function renderEntryLines(
 			});
 			const answerBlock = buildProseBlock(skillSplit.answer);
 			if (answerBlock !== null) blocks.push(answerBlock);
-			if (headable) cut = { through: segIndex + 1, blocks: blocks.length, reasoningIndex };
+			if (headable) cut = { through: segIndex + 1, blocks: blocks.length, reasoningIndex, panosHeaderEmitted };
 			continue;
 		}
 		const suggestionOnly = seg.kind === "text" ? findSkillSuggestionLine(seg) : null;
@@ -863,7 +916,7 @@ export function renderEntryLines(
 			flushReasoning("words");
 			blocks.push({ kind: "error", lines: hangProseLines(rendered, PANCODE_PREFIX_ERROR()) });
 		}
-		if (headable) cut = { through: segIndex + 1, blocks: blocks.length, reasoningIndex };
+		if (headable) cut = { through: segIndex + 1, blocks: blocks.length, reasoningIndex, panosHeaderEmitted };
 	}
 	if (headKey !== undefined && cut !== undefined && cut.through > (head?.marks.length ?? 0)) {
 		const headBlocks = blocks.slice(0, cut.blocks);
@@ -881,6 +934,7 @@ export function renderEntryLines(
 				rows,
 				last: { kind: last.kind, ...(last.body === undefined ? {} : { body: last.body }) },
 				reasoningIndex: cut.reasoningIndex,
+				panosHeaderEmitted: cut.panosHeaderEmitted,
 			};
 		}
 	}
@@ -1044,14 +1098,15 @@ function pushToolBlock(scope: ToolBlockScope, seg: ToolSegment, segIndex: number
 		for (const call of grouped) revisions += call.settledRevision ?? 0;
 		let fold = seg.settledFold?.get(settledKey);
 		if (fold === undefined || fold.calls !== grouped.length || fold.revisions !== revisions) {
-			const lines = renderFoldedGroup(
+			const rendered = renderFoldedGroup(
 				family,
 				grouped.map((member) => finishedCall(member, nameRequester)),
 				width,
 				previewBudget(detail.invocationRows, terminalRows),
 				burstRows,
 			);
-			fold = { lines: markActionLead(lines, copyMarks), body: hasToolBody(lines), calls: grouped.length, revisions };
+			const restyled = restyleFoldHeader(rendered, width);
+			fold = { lines: markActionLead(restyled, copyMarks), body: hasToolBody(restyled), calls: grouped.length, revisions };
 			seg.settledFold = keepLayout(seg.settledFold, settledKey, fold);
 		}
 		blocks.push({ kind: "tool", lines: fold.lines, body: toolBlockGap(fold.body, fold.lines, false, detail) });
@@ -1081,6 +1136,86 @@ function pushToolBlock(scope: ToolBlockScope, seg: ToolSegment, segIndex: number
 		body: toolBlockGap(rows.body, rows.lines, failedCall(seg), detail),
 	});
 	return segIndex;
+}
+
+/** Replace a leading 1-cell class mark and its trailing space with `replacement`, preserving ANSI sequences. */
+function replaceLeadingMark(line: string, replacement: string): string {
+	const plain = stripTerminalSequences(line);
+	const match = /^(\S) /u.exec(plain);
+	if (match?.[1] === undefined || visibleWidth(match[1]) !== 1) return line;
+	const glyphLen = match[1].length;
+	let index = 0;
+	while (index < line.length) {
+		const ansi = extractAnsiCode(line, index);
+		if (!ansi) break;
+		index += ansi.length;
+	}
+	if (line.slice(index, index + glyphLen) !== match[1]) return line;
+	index += glyphLen;
+	while (index < line.length) {
+		const ansi = extractAnsiCode(line, index);
+		if (!ansi) break;
+		index += ansi.length;
+	}
+	if (line[index] !== " ") return line;
+	index += 1;
+	return `${replacement}${line.slice(index)}`;
+}
+
+/** Strip a redundant trailing `✓` and the padding spaces before it from a fold header row. */
+function stripTrailingOk(line: string): string {
+	const plain = stripTerminalSequences(line);
+	const ok = GLYPH.ok;
+	if (!plain.endsWith(ok)) return line;
+	let cutPlain = plain.length - ok.length;
+	let spaces = 0;
+	while (cutPlain > 0 && plain[cutPlain - 1] === " ") {
+		cutPlain -= 1;
+		spaces += 1;
+	}
+	if (spaces === 0) return line;
+	let index = 0;
+	let seen = 0;
+	while (index < line.length && seen < cutPlain) {
+		const ansi = extractAnsiCode(line, index);
+		if (ansi) {
+			index += ansi.length;
+			continue;
+		}
+		index += 1;
+		seen += 1;
+	}
+	const head = line.slice(0, index);
+	return head.length !== cutPlain ? `${head}${RESET}` : head;
+}
+
+/**
+ * Move a folded group's `✓` outcome glyph onto the left scan edge in place of the class mark
+ * without shrinking width or duplicating `✓`, leaving railed child rows untouched.
+ */
+function restyleFoldHeader(lines: string[], width: number): string[] {
+	if (lines.length === 0) return [];
+	const normalRail = RAIL_NORMAL();
+	let headerEnd = lines.length;
+	for (let index = 0; index < lines.length; index += 1) {
+		if ((lines[index] ?? "").startsWith(normalRail)) {
+			headerEnd = index;
+			break;
+		}
+	}
+	if (headerEnd === 0) return lines;
+	const okPrefix = `${pancodeTheme().fg("success", GLYPH.ok)} `;
+	const header = lines.slice(0, headerEnd);
+	header[0] = replaceLeadingMark(header[0] ?? "", okPrefix);
+	const lastHeader = header.length - 1;
+	header[lastHeader] = stripTrailingOk(header[lastHeader] ?? "");
+	if (header.length > 1 && stripTerminalSequences(header[lastHeader] ?? "").trim().length === 0) {
+		header.pop();
+	}
+	const fittedHeader = header.map((row) =>
+		visibleWidth(row) <= width ? row : truncateToWidth(row, Math.max(1, width), "", false),
+	);
+	return [...fittedHeader, ...lines.slice(headerEnd)];
 }
 
 /**

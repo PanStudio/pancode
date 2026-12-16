@@ -30,7 +30,7 @@ import { ordinal } from "../../session-control/retry-status-text.js";
 import type { RetryOverlay } from "../../session-control/status-types.js";
 import type { DispatchBoardRow } from "../dispatch-row-model.js";
 import { ACTIVE_DISPATCH_STATUSES } from "../footer-panel.js";
-import type { HarnessLearnedFacts, HarnessRouteReadinessData } from "../harness-facts.js";
+import type { HarnessRouteReadinessData } from "../harness-facts.js";
 import { actionKeyLabel, formatKeyLabel } from "../keybinding-manager.js";
 import { continuousMotionAllowed, MOTION_FLOW_MS } from "../motion.js";
 import { routeWeeklyQuota } from "../quota-view.js";
@@ -46,7 +46,6 @@ import {
 	paintBrandShimmer,
 	paintRaisedSurfaceRow,
 	pancodeTheme,
-	wordmarkName,
 } from "../theme/index.js";
 import { fitPathLabel } from "../theme/labels.js";
 import { skinEpoch } from "../theme/tokens.js";
@@ -54,7 +53,7 @@ import { type ContextOccupancyFacts, contextRailUnit, thinkingRailUnit } from ".
 import type { FooterDashboardRenderState } from "./dashboard.js";
 import { extensionFactLine, extensionFactsKey } from "./extension-facts.js";
 import { liveRunCounts } from "./fleet-band.js";
-import { edgeKeyHint, footerKeyHint } from "./key-hints.js";
+import { footerKeyHint } from "./key-hints.js";
 import { type Notification, notificationGlyph, notificationToken, topNotification } from "./notifications.js";
 
 /** Terminal rows under this are height class H1, reducing every tier to the status bar plus urgent/error alerts. */
@@ -456,6 +455,31 @@ function renderModelSegment(
 	return `${paintedModel}${sessionMark}${dataMark}`;
 }
 
+export type FooterClickAction =
+	| { readonly kind: "dismiss-alert" }
+	| { readonly kind: "autonomy" }
+	| { readonly kind: "workers" }
+	| { readonly kind: "context" }
+	| { readonly kind: "thinking" }
+	| { readonly kind: "model" }
+	| { readonly kind: "toggle-deck" }
+	| { readonly kind: "actions-menu" }
+	| { readonly kind: "panel"; readonly panel: "chat" | "agents" | "tasks" | "board" | "views" }
+	| { readonly kind: "hub" }
+	| { readonly kind: "style" }
+	| { readonly kind: "shell" }
+	| { readonly kind: "help" }
+	| { readonly kind: "deck-tab"; readonly tab: "details" | "fleet" | "context" | "decisions" }
+	| { readonly kind: "deck-promote" }
+	| { readonly kind: "deck-close" };
+
+export interface FooterHitSpan {
+	readonly row: number;
+	readonly start: number;
+	readonly end: number;
+	readonly action: FooterClickAction;
+}
+
 /** One step of the status bar's progressive shedding. */
 interface StatusBarPlan {
 	connection: boolean;
@@ -463,10 +487,44 @@ interface StatusBarPlan {
 	/** -1 omits the cwd. */
 	cwdIndex: number;
 	branch: boolean;
+	workers: boolean;
 	think: "marks" | "word" | "none";
 	ctx: "bar" | "bare" | "percent" | "none";
 	modelMax: number;
 	feedbackMax?: number;
+}
+
+interface SegmentSpan {
+	readonly text: string;
+	readonly action?: FooterClickAction;
+}
+
+function joinSegmentsWithHits(
+	segments: ReadonlyArray<SegmentSpan>,
+	sep: string,
+	baseCol: number,
+	row: number,
+	maxCol: number,
+): { readonly text: string; readonly hits: FooterHitSpan[] } {
+	const sepW = visibleWidth(sep);
+	const hits: FooterHitSpan[] = [];
+	let col = baseCol;
+	let out = "";
+	for (let i = 0; i < segments.length; i += 1) {
+		const seg = segments[i];
+		if (!seg || seg.text.length === 0) continue;
+		if (out.length > 0) {
+			out += sep;
+			col += sepW;
+		}
+		const w = visibleWidth(seg.text);
+		if (seg.action !== undefined && col < maxCol) {
+			hits.push({ row, start: col, end: Math.min(maxCol, col + w), action: seg.action });
+		}
+		out += seg.text;
+		col += w;
+	}
+	return { text: out, hits };
 }
 
 /** Build the `raisedSurface` status bar (Row 1 in standard/detailed and compact idle; Row 2 in compact busy). */
@@ -476,8 +534,9 @@ function renderStatusBar(
 	width: number,
 	policy: TierPolicy,
 	options: { compactKeysDoor: boolean; inlineFeedback?: Notification | undefined },
-): string {
+): { readonly line: string; readonly hits: FooterHitSpan[] } {
 	const theme = onRaisedTheme(baseTheme);
+	const leftPad = width >= 4 ? 1 : 0;
 	const innerWidth = width >= 4 ? width - 2 : width;
 	const sep = theme.fg("separator", ` ${GLYPH.sep} `);
 	const railSep = theme.fg("separator", ` ${GLYPH.rail} `);
@@ -514,33 +573,64 @@ function renderStatusBar(
 		: width < 80 && (isCompact || busy)
 			? "percent"
 			: "bar";
-	const doorSuffix = options.compactKeysDoor ? `${sep}${theme.fg("keyboardHint", "?")}` : "";
 	const rightSep = isCompact ? sep : railSep;
+	const doorReserve = options.compactKeysDoor ? visibleWidth(rightSep) + 1 : 0;
 	const feedbackText = options.inlineFeedback ? clean(options.inlineFeedback.text) : null;
 	const compactWorkspace =
 		isCompact && feedbackText === null && state.workspaceLine?.trim() ? state.workspaceLine.trim() : null;
 
-	const buildRight = (cfg: Pick<StatusBarPlan, "ctx" | "think" | "connection" | "modelMax" | "feedbackMax">): string => {
-		const parts: string[] = [];
+	// Collapsed clickable worker pill (`[● N]`) when active workers exist and the fleet board/band isn't already open.
+	const liveWorkers =
+		!survival && state.fleetBoardOpen !== true && state.fleetBandVisible !== true
+			? activeWorkerCount(state.dispatchRows)
+			: 0;
+	const workerChip = liveWorkers > 0 ? theme.style("wordmark", `${GLYPH.running} ${liveWorkers}`, { bold: true }) : "";
+	const deckGlyph = asciiOnly() ? (state.deckOpen === true ? "v" : "^") : state.deckOpen === true ? "▾" : "▴";
+	const menuGlyph = asciiOnly() ? "=" : "≡";
+	const deckChip = theme.fg("keyboardHint", deckGlyph);
+	const menuChip = theme.fg("keyboardHint", menuGlyph);
+
+	const buildRightSegments = (
+		cfg: Pick<StatusBarPlan, "workers" | "ctx" | "think" | "connection" | "modelMax" | "feedbackMax">,
+	): SegmentSpan[] => {
+		const parts: SegmentSpan[] = [];
 		if (feedbackText && (cfg.feedbackMax ?? 0) > 0) {
-			parts.push(formatCalmFeedback(theme, feedbackText, cfg.feedbackMax ?? 24));
+			parts.push({ text: formatCalmFeedback(theme, feedbackText, cfg.feedbackMax ?? 24) });
 		} else if (compactWorkspace && (cfg.feedbackMax ?? 0) > 0) {
-			parts.push(truncateToWidth(compactWorkspace, cfg.feedbackMax ?? 24, GLYPH.ellipsis, false));
+			parts.push({ text: truncateToWidth(compactWorkspace, cfg.feedbackMax ?? 24, GLYPH.ellipsis, false) });
 		} else {
+			if (cfg.workers && workerChip) {
+				parts.push({ text: workerChip, action: { kind: "workers" } });
+			}
 			const { ctx, think } = cfg;
 			if (ctx !== "none") {
 				const ctxText = ctxUnits[ctx] ?? contextRailUnit(contextFacts, theme, CONTEXT_FORMS[ctx]);
 				ctxUnits[ctx] = ctxText;
-				if (ctxText) parts.push(ctxText);
+				if (ctxText) parts.push({ text: ctxText, action: { kind: "context" } });
 			}
 			if (think !== "none" && thinking !== undefined) {
 				const thinkText = thinkUnits[think] ?? thinkingRailUnit(theme, thinking, think);
 				thinkUnits[think] = thinkText;
-				if (thinkText) parts.push(thinkText);
+				if (thinkText) parts.push({ text: thinkText, action: { kind: "thinking" } });
 			}
 		}
-		parts.push(`${renderModelSegment(theme, state, cfg.connection, cfg.modelMax)}${doorSuffix}`);
-		return parts.join(rightSep);
+		parts.push({
+			text: renderModelSegment(theme, state, cfg.connection, cfg.modelMax),
+			action: { kind: "model" },
+		});
+		if (options.compactKeysDoor) {
+			parts.push({ text: theme.fg("keyboardHint", "?"), action: { kind: "help" } });
+		}
+		parts.push({ text: deckChip, action: { kind: "toggle-deck" } });
+		parts.push({ text: menuChip, action: { kind: "actions-menu" } });
+		return parts;
+	};
+	const renderRightString = (segments: ReadonlyArray<SegmentSpan>): string => {
+		const main = segments.slice(0, -2);
+		const controls = segments.slice(-2);
+		const mainStr = main.map((seg) => seg.text).join(rightSep);
+		const ctrlStr = controls.map((seg) => seg.text).join(" ");
+		return mainStr ? `${mainStr} ${ctrlStr}` : ctrlStr;
 	};
 
 	const cwdStyle = width >= ROUTE_CONNECTION_MIN_COLS ? (isCompact ? "parent" : "full") : "base";
@@ -548,13 +638,18 @@ function renderStatusBar(
 	const branch = renderBranchSegment(theme, state);
 	const dropCwdFirst = width < 80 && branch !== "" && (isCompact || busy);
 
-	const buildLeft = (cfg: Pick<StatusBarPlan, "autonomy" | "cwdIndex" | "branch">): string => {
+	const buildLeftData = (
+		cfg: Pick<StatusBarPlan, "autonomy" | "cwdIndex" | "branch">,
+	): { readonly text: string; readonly autonomyWidth: number } => {
 		const auto = renderAutonomySegment(theme, state, width, cfg.autonomy !== "full");
 		const autoText = auto.text && (cfg.autonomy !== "none" || auto.required) ? auto.text : "";
 		const chosenCwd = cfg.cwdIndex >= 0 ? cwdList[Math.min(cfg.cwdIndex, cwdList.length - 1)] : undefined;
 		const cwdText = chosenCwd ? theme.fg("workspacePath", chosenCwd) : "";
 		const branchText = cfg.branch ? branch : "";
-		return formatIdentity(autoText, cwdText, branchText, sep);
+		return {
+			text: formatIdentity(autoText, cwdText, branchText, sep),
+			autonomyWidth: autoText ? visibleWidth(autoText) : 0,
+		};
 	};
 
 	const includeConnection = !isCompact && width >= ROUTE_CONNECTION_MIN_COLS;
@@ -562,7 +657,8 @@ function renderStatusBar(
 	const firstCwd = dropCwdFirst ? -1 : 0;
 	const elidedCwd = dropCwdFirst ? -1 : Math.min(1, Math.max(0, cwdList.length - 1));
 	const lastCwd = dropCwdFirst ? -1 : Math.max(0, cwdList.length - 1);
-	const markOnlyModelMax = Math.max(MODEL_ID_MIN_CELLS, innerWidth - visibleWidth(doorSuffix));
+	const controlsReserve = visibleWidth(deckChip) + 1 + visibleWidth(menuChip) + 1;
+	const markOnlyModelMax = Math.max(MODEL_ID_MIN_CELLS, innerWidth - doorReserve - controlsReserve);
 	const inlineText = feedbackText ?? compactWorkspace;
 	const fbFull = inlineText ? Math.min(40, visibleWidth(inlineText)) : 0;
 	const fbShort = inlineText ? Math.min(24, visibleWidth(inlineText)) : 0;
@@ -581,6 +677,7 @@ function renderStatusBar(
 		autonomy: "full",
 		cwdIndex: firstCwd,
 		branch: true,
+		workers: liveWorkers > 0,
 		think: stepThink("marks"),
 		ctx: stepCtx("bar"),
 		modelMax: 60,
@@ -609,42 +706,92 @@ function renderStatusBar(
 		{ ...bare, modelMax: 18 },
 		{ ...bare, cwdIndex: -1, modelMax: 16 },
 		{ ...bare, cwdIndex: -1, ctx: stepCtx("percent"), modelMax: 16 },
-		{ ...bare, cwdIndex: -1, ctx: "none", modelMax: markOnlyModelMax },
+		{ ...bare, workers: false, cwdIndex: -1, ctx: stepCtx("percent"), modelMax: 16 },
+		{ ...bare, workers: false, cwdIndex: -1, ctx: "none", modelMax: markOnlyModelMax },
 	];
 
 	let chosenLeft = "";
+	let chosenAutonomyWidth = 0;
+	let chosenRightSegments: SegmentSpan[] = [];
 	let chosenRight = "";
 	for (const plan of plans) {
-		const right = buildRight(plan);
+		const rightSegs = buildRightSegments(plan);
+		const right = renderRightString(rightSegs);
 		const rightWidth = visibleWidth(right);
-		const left = buildLeft(plan);
-		if (visibleWidth(left) + (left ? 2 : 0) + rightWidth <= innerWidth) {
-			chosenLeft = left;
+		const left = buildLeftData(plan);
+		if (visibleWidth(left.text) + (left.text ? 2 : 0) + rightWidth <= innerWidth) {
+			chosenLeft = left.text;
+			chosenAutonomyWidth = left.autonomyWidth;
+			chosenRightSegments = rightSegs;
 			chosenRight = right;
 			break;
 		}
 	}
 	if (!chosenLeft && !chosenRight) {
-		chosenRight = buildRight({ ctx: "none", think: "none", connection: false, modelMax: MODEL_ID_MIN_CELLS });
+		chosenRightSegments = buildRightSegments({
+			workers: false,
+			ctx: "none",
+			think: "none",
+			connection: false,
+			modelMax: MODEL_ID_MIN_CELLS,
+		});
+		chosenRight = renderRightString(chosenRightSegments);
 	}
+	const leftW = visibleWidth(chosenLeft);
+	const rightW = visibleWidth(chosenRight);
+	let rightStartCol: number;
 	const inner = chosenLeft
-		? visibleWidth(chosenLeft) + 1 + visibleWidth(chosenRight) <= innerWidth
-			? `${chosenLeft}${" ".repeat(Math.max(1, innerWidth - visibleWidth(chosenLeft) - visibleWidth(chosenRight)))}${chosenRight}`
-			: truncateToWidth(`${chosenLeft} ${chosenRight}`, innerWidth, GLYPH.ellipsis, false)
-		: visibleWidth(chosenRight) <= innerWidth
-			? `${" ".repeat(innerWidth - visibleWidth(chosenRight))}${chosenRight}`
-			: truncateToWidth(chosenRight, innerWidth, GLYPH.ellipsis, false);
-	return paintRaisedSurfaceRow(baseTheme, inner, width, GLYPH.ellipsis);
+		? leftW + 1 + rightW <= innerWidth
+			? (() => {
+					const gap = Math.max(1, innerWidth - leftW - rightW);
+					rightStartCol = leftPad + leftW + gap;
+					return `${chosenLeft}${" ".repeat(gap)}${chosenRight}`;
+				})()
+			: (() => {
+					rightStartCol = leftPad + leftW + 1;
+					return truncateToWidth(`${chosenLeft} ${chosenRight}`, innerWidth, GLYPH.ellipsis, false);
+				})()
+		: rightW <= innerWidth
+			? (() => {
+					const gap = innerWidth - rightW;
+					rightStartCol = leftPad + gap;
+					return `${" ".repeat(gap)}${chosenRight}`;
+				})()
+			: (() => {
+					rightStartCol = leftPad;
+					return truncateToWidth(chosenRight, innerWidth, GLYPH.ellipsis, false);
+				})();
+
+	const hits: FooterHitSpan[] = [];
+	const maxCol = leftPad + innerWidth;
+	if (chosenAutonomyWidth > 0) {
+		hits.push({
+			row: 0,
+			start: leftPad,
+			end: Math.min(maxCol, leftPad + chosenAutonomyWidth),
+			action: { kind: "autonomy" },
+		});
+	}
+	if (chosenRightSegments.length >= 2) {
+		const mainSegs = chosenRightSegments.slice(0, -2);
+		const ctrlSegs = chosenRightSegments.slice(-2);
+		const mainJoined = joinSegmentsWithHits(mainSegs, rightSep, rightStartCol, 0, maxCol);
+		hits.push(...mainJoined.hits);
+		const ctrlBase = rightStartCol + visibleWidth(mainJoined.text) + (mainJoined.text ? 1 : 0);
+		const ctrlJoined = joinSegmentsWithHits(ctrlSegs, " ", ctrlBase, 0, maxCol);
+		hits.push(...ctrlJoined.hits);
+	}
+	return { line: paintRaisedSurfaceRow(baseTheme, inner, width, GLYPH.ellipsis), hits };
 }
 
-/** The operator has pressed `?` and run a slash command, so the bars stop teaching those keys. */
-function knowsBasicKeys(learned: HarnessLearnedFacts | undefined): boolean {
-	return (
-		learned?.hydrated === true &&
-		(learned.features["?"]?.count ?? 0) > 0 &&
-		((learned.features["/"]?.count ?? 0) > 0 ||
-			Object.keys(learned.features).some((key) => key.startsWith("/") && (learned.features[key]?.count ?? 0) > 0))
+function findLiveDraftClearedNotice(notices: ReadonlyArray<Notification>, now: number): Notification | undefined {
+	return notices.find(
+		(entry) => entry.key === "keyboard:draft-cleared" && (entry.expiresAt === null || entry.expiresAt > now),
 	);
+}
+
+function hasLiveDraftClearedNotice(notices: ReadonlyArray<Notification>, now: number): boolean {
+	return findLiveDraftClearedNotice(notices, now) !== undefined;
 }
 
 /** Compact busy Row 1 (plain ground above status bar): `<spinner> <phase/cmd> · <elapsed> · Esc stops` + workers. */
@@ -656,16 +803,63 @@ function renderCompactBusyRow(theme: PancodeTheme, state: FooterDashboardRenderS
 	const word = width < 80 ? `${workers}w` : `${workers} ${workers === 1 ? "worker" : "workers"}`;
 	const right = workers > 0 ? theme.fg("activity", `${GLYPH.workerAgent} ${word}`) : "";
 	const rightWidth = visibleWidth(right);
-
-	const stopping = state.status.phase === "cancelling" || state.keyContext === "stopping";
-	const esc = stopping
-		? theme.fg("annotation", width >= 80 ? "Cancel sent, waiting for exit" : `Canceling${GLYPH.ellipsis}`)
-		: theme.style("keyboardHint", "Esc cancels", { bold: true });
-	const escTail = `${sep}${esc}`;
 	const leftBudget = right ? Math.max(12, innerWidth - rightWidth - 2) : innerWidth;
-	const phaseRoom = Math.max(8, leftBudget - visibleWidth(escTail));
+
+	const keyContext = state.keyContext ?? "idle";
+	const cancelKey = actionKeyLabel("tui.select.cancel");
+	const clearKey = actionKeyLabel("pancode.editor.clear");
+	const undoKey = actionKeyLabel("tui.editor.undo");
+	const escOrCtrlC = (what: string): string =>
+		cancelKey && cancelKey !== "Ctrl+C" ? `${cancelKey}/Ctrl+C ${what}` : `Ctrl+C ${what}`;
+	const pickTail = (candidates: ReadonlyArray<string>): string => {
+		for (const candidate of candidates) {
+			const tail = `${sep}${candidate}`;
+			if (leftBudget - visibleWidth(tail) >= 8) return tail;
+		}
+		const fallback = candidates.at(-1);
+		return fallback ? `${sep}${fallback}` : "";
+	};
+
+	let tail = "";
+	if (keyContext === "focus") {
+		const focus = state.keyHintFacts?.focus;
+		const focusCue =
+			focus && cancelKey ? theme.fg("keyboardHint", `${cancelKey} ${focus.escBack ? "back" : "composer"}`) : "";
+		const focusTail = focusCue ? `${sep}${focusCue}` : "";
+		tail = focusTail && leftBudget - visibleWidth(focusTail) >= 8 ? focusTail : "";
+	} else if (state.status.phase === "cancelling" || keyContext === "stopping") {
+		tail = `${sep}${theme.fg("annotation", width >= 80 ? "Stop sent, waiting for exit" : `Stopping${GLYPH.ellipsis}`)}`;
+	} else if (keyContext === "shell") {
+		tail = pickTail([
+			theme.style("keyboardHint", escOrCtrlC("stops cmd"), { bold: true }),
+			theme.style("keyboardHint", escOrCtrlC("stops"), { bold: true }),
+			...(cancelKey ? [theme.style("keyboardHint", `${cancelKey} stops`, { bold: true })] : []),
+		]);
+	} else if (
+		keyContext === "steer" ||
+		keyContext === "hold" ||
+		keyContext === "shell-refused" ||
+		keyContext.startsWith("run-command:")
+	) {
+		const escStop = cancelKey ? theme.style("keyboardHint", `${cancelKey} stops`, { bold: true }) : null;
+		const clearCue = clearKey ? theme.fg("keyboardHint", `${clearKey} clears`) : null;
+		tail = pickTail([
+			...(escStop && clearCue ? [`${escStop}${sep}${clearCue}`] : []),
+			...(escStop ? [escStop] : clearCue ? [clearCue] : []),
+		]);
+	} else {
+		const draftJustCleared = hasLiveDraftClearedNotice(state.notices, state.now);
+		const stopBoth = theme.style("keyboardHint", escOrCtrlC("stops"), { bold: true });
+		tail = pickTail([
+			...(draftJustCleared && undoKey ? [`${stopBoth}${sep}${theme.fg("keyboardHint", `${undoKey} undo`)}`] : []),
+			stopBoth,
+			...(cancelKey ? [theme.style("keyboardHint", `${cancelKey} stops`, { bold: true })] : []),
+		]);
+	}
+
+	const phaseRoom = Math.max(8, leftBudget - visibleWidth(tail));
 	const phase = renderPhaseSegment(theme, state, width, phaseRoom);
-	const left = `${phase}${escTail}`;
+	const left = `${phase}${tail}`;
 	if (right && visibleWidth(left) + 2 + rightWidth <= innerWidth) {
 		const gap = innerWidth - visibleWidth(left) - rightWidth;
 		return `${pad}${left}${" ".repeat(gap)}${right}`;
@@ -730,17 +924,58 @@ function formatCalmFeedback(theme: PancodeTheme, rawText: string, room: number):
 	return theme.fg("notice", fitted);
 }
 
-/** Row 2: Key / Whisper / Contextual Moment row (`standard` and `detailed` when deck closed).
- * Keeps `<deckKey> details` permanently anchored to the right edge across every Row 2 state, so
- * pressing Alt+U morphs `Alt+U details` into `Alt+U fold` at the same right edge. The cue names what opens:
- * a bare `deck` was a word a newcomer had never been told (F21).
+/** Build the clickable Row 2 panel strip (`standard`/`detailed` >= 44 cols & >= 20 rows). */
+function renderPanelStrip(
+	theme: PancodeTheme,
+	state: FooterDashboardRenderState,
+	width: number,
+	leftBudget: number,
+	leftPad: number,
+): { readonly text: string; readonly hits: FooterHitSpan[] } {
+	const sep = theme.fg("separator", ` ${GLYPH.sep} `);
+	const allItems: ReadonlyArray<{ readonly label: string; readonly action: FooterClickAction }> =
+		width < FOOTER_NARROW_CELLS
+			? [
+					{ label: "Workers", action: { kind: "panel", panel: "agents" } },
+					{ label: "Tasks", action: { kind: "panel", panel: "tasks" } },
+					{ label: "?", action: { kind: "help" } },
+				]
+			: [
+					{ label: "Chat", action: { kind: "panel", panel: "chat" } },
+					{ label: "Workers", action: { kind: "panel", panel: "agents" } },
+					{ label: "Tasks", action: { kind: "panel", panel: "tasks" } },
+					{ label: "Board", action: { kind: "panel", panel: "board" } },
+					{ label: "Views", action: { kind: "panel", panel: "views" } },
+					{ label: "Hub", action: { kind: "hub" } },
+					{ label: "Style", action: { kind: "style" } },
+					...(state.pantermShellAvailable === true ? [{ label: "Shell", action: { kind: "shell" } as const }] : []),
+					{ label: "?", action: { kind: "help" } },
+				];
+	const sepW = visibleWidth(sep);
+	const fitted: SegmentSpan[] = [];
+	let used = 0;
+	for (const item of allItems) {
+		const painted = theme.fg("keyboardHint", item.label);
+		const w = visibleWidth(painted);
+		const add = fitted.length === 0 ? w : sepW + w;
+		if (used + add > leftBudget) break;
+		fitted.push({ text: painted, action: item.action });
+		used += add;
+	}
+	return joinSegmentsWithHits(fitted, sep, leftPad, 1, leftPad + leftBudget);
+}
+
+/** Row 2: Clickable panel strip & key/workspace row (`standard` and `detailed` >= 44 cols & >= 20 rows).
+ * Yields temporarily to `keyContext === "focus"` hints when a rail holds focus, and keeps active
+ * extension `workspaceLine` on the right side of Row 2.
  */
 function renderKeyWhisperRow(
 	theme: PancodeTheme,
 	state: FooterDashboardRenderState,
 	width: number,
 	feedback: Notification | undefined,
-): string {
+): { readonly line: string; readonly hits: FooterHitSpan[] } {
+	const leftPad = width >= 4 ? 1 : 0;
 	const innerWidth = width >= 4 ? width - 2 : width;
 	const pad = width >= 4 ? " " : "";
 	const sep = theme.fg("separator", ` ${GLYPH.sep} `);
@@ -751,16 +986,32 @@ function renderKeyWhisperRow(
 		deckKey === null ? "" : theme.fg("keyboardHint", state.deckOpen === true ? `${deckKey} fold` : `${deckKey} harness`);
 	const deckWidth = visibleWidth(deckCue);
 
-	const composeAnchored = (left: string, rightPrefix = ""): string => {
+	const composeAnchored = (
+		left: string,
+		rightPrefix = "",
+		leftHits: FooterHitSpan[] = [],
+	): { readonly line: string; readonly hits: FooterHitSpan[] } => {
 		const rightFull = rightPrefix && deckCue ? `${rightPrefix}${railSep}${deckCue}` : rightPrefix || deckCue;
 		const leftWidth = visibleWidth(left);
 		// The full right side when it fits beside the left, else the deck cue alone; a gap of 2 only beside a left.
 		for (const right of rightPrefix && deckCue ? [rightFull, deckCue] : [rightFull]) {
 			const rightWidth = right === deckCue ? deckWidth : visibleWidth(right);
-			if (leftWidth + (left ? 2 : 0) + rightWidth <= innerWidth)
-				return `${pad}${left}${" ".repeat(innerWidth - leftWidth - rightWidth)}${right}`;
+			if (leftWidth + (left ? 2 : 0) + rightWidth <= innerWidth) {
+				const gap = innerWidth - leftWidth - rightWidth;
+				const hits = [...leftHits];
+				if (deckCue) {
+					const deckStart = leftPad + leftWidth + gap + (right === deckCue ? 0 : rightWidth - deckWidth);
+					hits.push({
+						row: 1,
+						start: deckStart,
+						end: Math.min(leftPad + innerWidth, deckStart + deckWidth),
+						action: { kind: "toggle-deck" },
+					});
+				}
+				return { line: `${pad}${left}${" ".repeat(gap)}${right}`, hits };
+			}
 		}
-		return `${pad}${truncateToWidth(left || rightFull, innerWidth, GLYPH.ellipsis, false)}`;
+		return { line: `${pad}${truncateToWidth(left || rightFull, innerWidth, GLYPH.ellipsis, false)}`, hits: leftHits };
 	};
 
 	if (feedback) {
@@ -777,22 +1028,18 @@ function renderKeyWhisperRow(
 		keyContext !== "hold-empty" &&
 		keyContext !== "stopping";
 
-	// One-time contextual moment yields to alerts and setting feedback, takes precedence over whisper cues.
-	if (state.contextualMoment && !draftContext) {
-		const baseMomentRoom = innerWidth >= deckWidth + 18 ? innerWidth - deckWidth - 2 : innerWidth;
-		// Waiting operator tasks keep room on the right beside the hint; with none waiting the row is unchanged.
-		const momentInbox = operatorInboxBrief(theme, state, Number.POSITIVE_INFINITY);
-		const momentReserve = momentInbox === null ? 0 : visibleWidth(momentInbox) + 3;
-		const momentRoom =
-			momentReserve > 0 && baseMomentRoom - momentReserve >= 16 ? baseMomentRoom - momentReserve : baseMomentRoom;
-		const momentText = theme.fg("annotation", fitNoticeWords(clean(state.contextualMoment), momentRoom));
-		const momentRight = momentInbox ?? "";
-		if (busy) {
-			const esc = theme.style("keyboardHint", "Esc cancels", { bold: true });
-			const combinedLeft = `${esc}${sep}${momentText}`;
-			if (visibleWidth(combinedLeft) + 2 + deckWidth <= innerWidth) return composeAnchored(combinedLeft, momentRight);
-		}
-		return composeAnchored(momentText, momentRight);
+	// Reviewer note #2: yield Row 2 temporarily to `keyContext === "focus"` hints when a rail holds focus,
+	// while keeping active extension `workspaceLine` on the right side of Row 2.
+	if (keyContext === "focus") {
+		const leftBudget = innerWidth >= deckWidth + 14 ? innerWidth - deckWidth - 2 : innerWidth;
+		const railKeys = footerKeyHint(state.now, width <= FOOTER_NARROW_CELLS, leftBudget, "focus", state.keyHintFacts);
+		const left = railKeys ? theme.fg("keyboardHint", railKeys) : "";
+		const rightPrefixRoom = (left ? innerWidth - visibleWidth(left) - 2 : innerWidth) - deckWidth - 3;
+		const rightPrefix =
+			state.workspaceLine?.trim() && rightPrefixRoom >= ROW2_RIGHT_MIN_COLS
+				? truncateToWidth(state.workspaceLine, rightPrefixRoom, GLYPH.ellipsis, false)
+				: "";
+		return composeAnchored(left, rightPrefix);
 	}
 
 	if (busy) {
@@ -803,35 +1050,67 @@ function renderKeyWhisperRow(
 		const queueKey = actionKeyLabel("pancode.queue.open");
 		const fleetKey = actionKeyLabel("pancode.panel.agents");
 		const backgroundKey = backgroundable ? actionKeyLabel("pancode.dispatch.background") : null;
-		const isShell = keyContext === "shell";
-		const isHold = keyContext === "hold" || keyContext === "hold-empty";
-		// A focused rail takes Enter and Esc, so the run's steer and cancel keys would be false here.
-		const railKeys =
-			keyContext === "focus" ? footerKeyHint(state.now, false, innerWidth, "focus", state.keyHintFacts) : null;
+		const submitKey = actionKeyLabel("tui.input.submit");
+		const cancelKey = actionKeyLabel("tui.select.cancel");
+		const clearKey = actionKeyLabel("pancode.editor.clear");
+		const undoKey = actionKeyLabel("tui.editor.undo");
+		const escStop = (what: string): string[] =>
+			cancelKey ? [theme.style("keyboardHint", `${cancelKey} ${what}`, { bold: true })] : [];
+		const escOrCtrlCStop = (what: string): string[] => [
+			theme.style("keyboardHint", cancelKey && cancelKey !== "Ctrl+C" ? `${cancelKey}/Ctrl+C ${what}` : `Ctrl+C ${what}`, {
+				bold: true,
+			}),
+		];
+		const clearItem = clearKey ? [theme.fg("keyboardHint", `${clearKey} clears`)] : [];
+		const undoItem = undoKey ? [theme.fg("keyboardHint", `${undoKey} undo`)] : [];
+		const draftJustCleared = hasLiveDraftClearedNotice(state.notices, state.now);
+		const undoIfCleared = draftJustCleared ? undoItem : [];
+		const backgroundItem = backgroundKey ? [theme.fg("keyboardHint", `${backgroundKey} background`)] : [];
+		const queueItem = queued > 0 && queueKey ? [theme.fg("keyboardHint", `${queueKey} queue`)] : [];
+		const fleetItem =
+			workers > 0 && fleetKey && state.fleetBandVisible !== true && state.fleetBoardOpen !== true
+				? [theme.fg("keyboardHint", `${fleetKey} fleet`)]
+				: [];
+		const wide = width >= FOOTER_NARROW_CELLS;
+		const holdSubmit =
+			width >= 80 && submitKey
+				? [theme.fg("keyboardHint", `${submitKey} ${width >= 96 ? "holds message" : "holds"}`)]
+				: [];
+		const steerSubmit = submitKey ? [theme.fg("keyboardHint", `${submitKey} steers`)] : [];
 		const items: string[] = stopping
-			? [theme.fg("annotation", width >= 80 ? "Cancel sent, waiting for exit" : `Canceling${GLYPH.ellipsis}`)]
-			: railKeys !== null
-				? [theme.fg("keyboardHint", railKeys)]
-				: isShell
-					? [theme.style("keyboardHint", width >= 80 ? "Esc cancels command" : "Esc cancels", { bold: true })]
-					: isHold
+			? [theme.fg("annotation", width >= 80 ? "Stop sent, waiting for exit" : `Stopping${GLYPH.ellipsis}`)]
+			: keyContext === "shell"
+				? escOrCtrlCStop(width >= 80 ? "stops command" : "stops")
+				: keyContext === "shell-refused"
+					? [...escStop(width >= 80 ? "stops what is running" : "stops"), ...clearItem, ...undoItem]
+					: keyContext.startsWith("run-command:")
 						? [
-								...(width >= 80 ? [theme.fg("keyboardHint", width >= 96 ? "Enter holds message" : "Enter holds")] : []),
-								theme.style("keyboardHint", "Esc cancels", { bold: true }),
-								...(backgroundKey ? [theme.fg("keyboardHint", `${backgroundKey} background`)] : []),
+								...(submitKey
+									? [theme.fg("keyboardHint", `${submitKey} runs ${keyContext.slice("run-command:".length)}`)]
+									: []),
+								...escStop("stops"),
+								...clearItem,
+								...undoItem,
 							]
-						: [
-								theme.fg("keyboardHint", "Enter steers"),
-								theme.style("keyboardHint", "Esc cancels", { bold: true }),
-								...(backgroundKey ? [theme.fg("keyboardHint", `${backgroundKey} background`)] : []),
-								// Top rail owns `<queueKey> review` from 60 cols; Fleet band owns `<fleetKey> detail` while visible.
-								...(queued > 0 && queueKey && width < FOOTER_NARROW_CELLS
-									? [theme.fg("keyboardHint", `${queueKey} queue`)]
-									: []),
-								...(workers > 0 && fleetKey && state.fleetBandVisible !== true && state.fleetBoardOpen !== true
-									? [theme.fg("keyboardHint", `${fleetKey} fleet`)]
-									: []),
-							];
+						: keyContext === "hold"
+							? wide
+								? [...holdSubmit, ...escStop("stops"), ...clearItem, ...undoItem, ...backgroundItem]
+								: [...escStop("stops"), ...clearItem, ...backgroundItem]
+							: keyContext === "hold-empty"
+								? [...escOrCtrlCStop("stops"), ...undoIfCleared, ...backgroundItem]
+								: keyContext === "steer"
+									? wide
+										? [...steerSubmit, ...escStop("stops"), ...clearItem, ...undoItem, ...backgroundItem, ...fleetItem]
+										: [...escStop("stops"), ...clearItem, ...queueItem, ...backgroundItem, ...undoItem]
+									: wide
+										? [
+												theme.fg("keyboardHint", "Type to steer"),
+												...escOrCtrlCStop("stops"),
+												...undoIfCleared,
+												...backgroundItem,
+												...fleetItem,
+											]
+										: [...escOrCtrlCStop("stops"), ...undoIfCleared, ...queueItem, ...backgroundItem];
 		const leftBudget = innerWidth >= deckWidth + 16 ? innerWidth - deckWidth - 2 : innerWidth;
 		let left = "";
 		for (const item of items) {
@@ -841,75 +1120,38 @@ function renderKeyWhisperRow(
 		}
 		const rightPrefixRoom = innerWidth - visibleWidth(left) - 2 - deckWidth - 3;
 		let rightPrefix = "";
-		if (rightPrefixRoom >= ROW2_RIGHT_MIN_COLS) rightPrefix = workBrief(theme, state, rightPrefixRoom) ?? "";
+		if (state.workspaceLine?.trim() && rightPrefixRoom >= ROW2_RIGHT_MIN_COLS) {
+			rightPrefix = truncateToWidth(state.workspaceLine, rightPrefixRoom, GLYPH.ellipsis, false);
+		} else if (rightPrefixRoom >= ROW2_RIGHT_MIN_COLS) {
+			rightPrefix = workBrief(theme, state, rightPrefixRoom) ?? "";
+		}
 		return composeAnchored(left, rightPrefix);
 	}
 
 	// Idle Row 2
 	const leftBudget = innerWidth >= deckWidth + 14 ? innerWidth - deckWidth - 2 : innerWidth;
 	const waitingInbox = operatorInboxBrief(theme, state, Number.POSITIVE_INFINITY);
-	let inboxInLeft = false;
-	let speedShownInLeft = false;
 	let left = "";
-	if (draftContext) {
+	let leftHits: FooterHitSpan[] = [];
+	if (keyContext === "stopping") {
+		left = theme.fg("annotation", width >= 80 ? "Stop sent, waiting for exit" : `Stopping${GLYPH.ellipsis}`);
+	} else if (draftContext) {
 		const hint = footerKeyHint(state.now, width <= FOOTER_NARROW_CELLS, leftBudget, keyContext, {
 			...state.keyHintFacts,
 			learning: false,
 		});
 		left = hint ? theme.fg("keyboardHint", hint) : "";
-	} else if (state.deckOpen === true) {
-		const leaderKey = actionKeyLabel("pancode.leader");
-		const openItems =
-			width >= 96
-				? ["? keys", ...(leaderKey === null ? [] : [`${leaderKey} actions`]), "/usage", "/context"]
-				: ["? keys", "/usage"];
-		left = openItems.map((item) => theme.fg("keyboardHint", item)).join(sep);
-		if (visibleWidth(left) > leftBudget) left = theme.fg("keyboardHint", "? keys");
-	} else if (knowsBasicKeys(state.learned)) {
-		const parts: string[] = [];
-		const last = state.agent.lastTurn;
-		if (last !== null) {
-			const workMs = Math.max(0, last.elapsedMs - (last.humanWaitMs ?? 0));
-			parts.push(theme.fg("annotation", `last ${formatElapsed(workMs)}`));
-		}
-		const speed = footerRateSpeed(state);
-		if (speed) {
-			parts.push(theme.fg("annotation", speed));
-			speedShownInLeft = true;
-		}
-		const task = workBrief(theme, state, Math.max(16, Math.floor(leftBudget / 2)));
-		if (task) {
-			parts.push(task);
-			inboxInLeft = waitingInbox !== null && task.endsWith(waitingInbox);
-		}
-		left = parts.join(sep);
 	} else {
-		left = [theme.fg("keyboardHint", "? keys"), theme.fg("keyboardHint", "/ commands")].join(sep);
-		if (visibleWidth(left) > leftBudget) left = theme.fg("keyboardHint", "? keys");
-	}
-	// The arrows an empty composer answers, only those live now and only while nothing else owns the keys (row E).
-	if (keyContext === "idle" && state.deckOpen !== true) {
-		const room = left === "" ? leftBudget : leftBudget - visibleWidth(left) - visibleWidth(sep);
-		const edges = edgeKeyHint(state.keyHintFacts?.edges, room);
-		if (edges) left = left === "" ? theme.fg("keyboardHint", edges) : `${left}${sep}${theme.fg("keyboardHint", edges)}`;
-		const voiceKey = state.session.voice ? null : actionKeyLabel("pancode.dictation.toggle");
-		if (voiceKey !== null) {
-			const voiceHint = `${voiceKey} dictate`;
-			const voiceRoom = left === "" ? leftBudget : leftBudget - visibleWidth(left) - visibleWidth(sep);
-			if (visibleWidth(voiceHint) <= voiceRoom) {
-				left = left === "" ? theme.fg("keyboardHint", voiceHint) : `${left}${sep}${theme.fg("keyboardHint", voiceHint)}`;
-			}
-		}
+		const strip = renderPanelStrip(theme, state, width, leftBudget, leftPad);
+		left = strip.text;
+		leftHits = strip.hits;
 	}
 
 	const rightPrefixRoom = (left ? innerWidth - visibleWidth(left) - 2 : innerWidth) - deckWidth - 3;
-	const idleWorkers = state.fleetBoardOpen === true ? 0 : activeWorkerCount(state.dispatchRows);
 	let rightPrefix = "";
 	if (state.workspaceLine?.trim() && rightPrefixRoom >= ROW2_RIGHT_MIN_COLS) {
 		rightPrefix = truncateToWidth(state.workspaceLine, rightPrefixRoom, GLYPH.ellipsis, false);
 	}
-	// A live extension fact outranks the onboarding whisper, so a pack's status and a long command's
-	// progress reach an operator who has not learned the whispers yet.
 	if (!rightPrefix && rightPrefixRoom >= 10) {
 		const sepWidth = visibleWidth(sep);
 		for (const fact of state.extensionFacts ?? []) {
@@ -920,59 +1162,14 @@ function renderKeyWhisperRow(
 			rightPrefix = rightPrefix === "" ? line : `${rightPrefix}${sep}${line}`;
 		}
 	}
-	const bgAgents = state.background?.length ?? 0;
-	const livePulseParts: string[] = [];
-	if (idleWorkers > 0) {
-		livePulseParts.push(
-			theme.fg("wordmark", `${GLYPH.running} ${idleWorkers} ${idleWorkers === 1 ? "worker" : "workers"}`),
-		);
+	if (!rightPrefix && !draftContext && rightPrefixRoom >= ROW2_RIGHT_MIN_COLS) {
+		rightPrefix = workBrief(theme, state, rightPrefixRoom) ?? "";
 	}
-	if (bgAgents > 0) {
-		livePulseParts.push(
-			theme.fg("wordmarkCode", `${GLYPH.running} ${clean(state.background?.[0]?.purpose ?? "background")}`),
-		);
-	}
-	if (!rightPrefix && livePulseParts.length > 0 && rightPrefixRoom >= ROW2_RIGHT_MIN_COLS) {
-		rightPrefix = truncateToWidth(livePulseParts.join(sep), rightPrefixRoom, GLYPH.ellipsis, false);
-	}
-	if (
-		!rightPrefix &&
-		!draftContext &&
-		!speedShownInLeft &&
-		tierPolicy(state.outputStyle ?? presentationTier()).provenance &&
-		state.deckOpen !== true
-	) {
-		const last = state.agent.lastTurn;
-		const speed = footerRateSpeed(state);
-		const provParts = [
-			...(last !== null
-				? [theme.fg("metadata", `last ${formatElapsed(Math.max(0, last.elapsedMs - (last.humanWaitMs ?? 0)))}`)]
-				: []),
-			...(speed ? [theme.fg("metadata", speed)] : []),
-		];
-		if (provParts.length > 0 && rightPrefixRoom >= ROW2_RIGHT_MIN_COLS) {
-			rightPrefix = truncateToWidth(provParts.join(sep), rightPrefixRoom, GLYPH.ellipsis, false);
-		}
-	}
-	if (!rightPrefix && !draftContext && state.whisper && rightPrefixRoom >= 14) {
-		rightPrefix = truncateToWidth(theme.fg("annotation", clean(state.whisper)), rightPrefixRoom, GLYPH.ellipsis, false);
-	}
-	// Operator tasks waiting here lead the right side on every idle row, unless the left already names them.
-	if (waitingInbox !== null && !inboxInLeft && visibleWidth(waitingInbox) <= rightPrefixRoom) {
-		const restRoom = rightPrefixRoom - visibleWidth(waitingInbox) - visibleWidth(sep);
-		if (!rightPrefix) rightPrefix = waitingInbox;
-		else if (visibleWidth(rightPrefix) <= restRoom) rightPrefix = `${waitingInbox}${sep}${rightPrefix}`;
-		else if (restRoom >= 10)
-			rightPrefix = `${waitingInbox}${sep}${truncateToWidth(rightPrefix, restRoom, GLYPH.ellipsis, false)}`;
-		else rightPrefix = waitingInbox;
-	}
-	if (!draftContext && width >= 80 && state.deckOpen !== true) {
-		const brand = wordmarkName(theme, { bold: false });
-		const combined = rightPrefix ? `${rightPrefix}${railSep}${brand}` : brand;
-		if (visibleWidth(combined) <= rightPrefixRoom) rightPrefix = combined;
+	if (waitingInbox !== null && !rightPrefix && visibleWidth(waitingInbox) <= rightPrefixRoom) {
+		rightPrefix = waitingInbox;
 	}
 
-	return composeAnchored(left, rightPrefix);
+	return composeAnchored(left, rightPrefix, leftHits);
 }
 
 type FooterAlertKind =
@@ -1135,12 +1332,14 @@ function renderAlertRow(
 	width: number,
 	deckKey: string | null,
 	dismissKeyLabel: string | undefined,
-): string {
+): { readonly line: string; readonly hits: FooterHitSpan[] } {
+	const leftPad = width >= 4 ? 1 : 0;
 	const innerWidth = width >= 4 ? width - 2 : width;
 	const pad = width >= 4 ? " " : "";
 	const body = alert.glyph === null ? alert.text : `${alert.glyph} ${alert.text}`;
 	const minAlertCells = width >= 96 ? ALERT_MIN_CELLS_WIDE : ALERT_MIN_CELLS_MID;
 	const keyRoom = innerWidth - minAlertCells - 2;
+	const closeGlyph = asciiOnly() ? "[x]" : "[×]";
 	const dismiss =
 		width >= 80 && dismissable && dismissKeyLabel && !dismissKeyLabel.startsWith("unbound")
 			? `${dismissKeyLabel.split(/ [·|.] /u).at(-1) ?? ""} dismiss`
@@ -1156,8 +1355,17 @@ function renderAlertRow(
 			: cut && deckKey !== null
 				? `${deckKey} more`
 				: "";
-	const combined = [more, dismiss].filter(Boolean).join(` ${GLYPH.sep} `);
-	const keys = visibleWidth(combined) <= keyRoom ? combined : more;
+	const closeSuffix = dismissable ? closeGlyph : "";
+	const combined = [more, dismiss, closeSuffix].filter(Boolean).join(` ${GLYPH.sep} `);
+	const fallback = [more, closeSuffix].filter(Boolean).join(` ${GLYPH.sep} `);
+	const keys =
+		visibleWidth(combined) <= keyRoom
+			? combined
+			: visibleWidth(fallback) <= keyRoom
+				? fallback
+				: visibleWidth(closeSuffix) <= keyRoom
+					? closeSuffix
+					: more;
 	const keyText = keys ? theme.fg("keyboardHint", keys) : "";
 	// Only the severity lead carries the alert's hue; the message reads as a notice. A lead-less alert keeps its tone.
 	const lead = alert.glyph === null ? "" : `${alert.glyph} `;
@@ -1167,20 +1375,34 @@ function renderAlertRow(
 		return `${theme.fg(alert.tone, alert.glyph ?? "")} ${theme.fg("notice", fitted.slice(lead.length))}`;
 	};
 	if (!keyText || innerWidth - visibleWidth(keyText) - 2 < minAlertCells) {
-		return `${pad}${painted(innerWidth)}`;
+		return { line: `${pad}${painted(innerWidth)}`, hits: [] };
 	}
-	const room = innerWidth - visibleWidth(keyText) - 2;
+	const keyW = visibleWidth(keyText);
+	const room = innerWidth - keyW - 2;
 	const shown = painted(room);
-	return `${pad}${shown}${" ".repeat(Math.max(2, innerWidth - visibleWidth(shown) - visibleWidth(keyText)))}${keyText}`;
+	const gap = Math.max(2, innerWidth - visibleWidth(shown) - keyW);
+	const hits: FooterHitSpan[] = [];
+	if (dismissable && keys.endsWith(closeGlyph)) {
+		const closeW = visibleWidth(closeGlyph);
+		const closeStart = leftPad + visibleWidth(shown) + gap + keyW - closeW;
+		hits.push({
+			row: 0,
+			start: closeStart,
+			end: Math.min(leftPad + innerWidth, closeStart + closeW),
+			action: { kind: "dismiss-alert" },
+		});
+	}
+	return { line: `${pad}${shown}${" ".repeat(gap)}${keyText}`, hits };
 }
 
 interface StatusLineMemo {
 	key: string;
 	baseKey: string;
 	alertRows: string[];
+	alertHits: FooterHitSpan[];
 	feedback: Notification | undefined;
-	statusBar: string;
-	row2: string | null;
+	statusBar: { readonly line: string; readonly hits: FooterHitSpan[] };
+	row2: { readonly line: string; readonly hits: FooterHitSpan[] } | null;
 	parts: StatusLineParts;
 }
 
@@ -1188,6 +1410,8 @@ export interface StatusLineParts {
 	readonly activityRows: string[];
 	readonly alertRows: string[];
 	readonly bodyRows: string[];
+	readonly alertHits?: ReadonlyArray<FooterHitSpan>;
+	readonly bodyHits?: ReadonlyArray<FooterHitSpan>;
 }
 
 let lastMemo: StatusLineMemo | null = null;
@@ -1246,7 +1470,13 @@ export function renderStatusLineParts(
 					state.whisper ?? "",
 					state.contextualMoment ?? "",
 					state.workspaceLine ?? "",
+					state.pantermShellAvailable ? 1 : 0,
 					extensionFactsKey(state.extensionFacts),
+					actionKeyLabel("pancode.editor.clear") ?? "",
+					actionKeyLabel("tui.editor.undo") ?? "",
+					actionKeyLabel("tui.input.submit") ?? "",
+					actionKeyLabel("tui.input.newLine") ?? "",
+					actionKeyLabel("tui.select.cancel") ?? "",
 				].join("|")
 			: null;
 	const memoKey = baseKey !== null ? `${baseKey}|${timeKey}` : null;
@@ -1259,9 +1489,11 @@ export function renderStatusLineParts(
 		baseKey !== null && lastMemo !== null && lastMemo.baseKey === baseKey && !hasExpiringNotice ? lastMemo : null;
 
 	let alertRows: string[];
+	let alertHits: FooterHitSpan[];
 	let feedback: Notification | undefined;
 	if (staticMemo !== null) {
 		alertRows = staticMemo.alertRows;
+		alertHits = staticMemo.alertHits;
 		feedback = staticMemo.feedback;
 	} else {
 		const collected = collectFooterAlerts(state, w, policy, { surfaceOwnsKeys });
@@ -1279,23 +1511,26 @@ export function renderStatusLineParts(
 					? top
 					: null;
 		const deckKey = actionKeyLabel("pancode.status.toggle");
-		alertRows =
-			shownAlert !== null
-				? [
-						renderAlertRow(
-							theme,
-							shownAlert,
-							collected.alerts.length - 1,
-							collected.alerts.some((alert) => alert.notice),
-							w,
-							deckKey,
-							state.dismissKeyLabel,
-						),
-					]
-				: [];
+		if (shownAlert !== null) {
+			const renderedAlert = renderAlertRow(
+				theme,
+				shownAlert,
+				collected.alerts.length - 1,
+				collected.alerts.some((alert) => alert.notice),
+				w,
+				deckKey,
+				state.dismissKeyLabel,
+			);
+			alertRows = [renderedAlert.line];
+			alertHits = renderedAlert.hits;
+		} else {
+			alertRows = [];
+			alertHits = [];
+		}
 	}
 
 	const bodyRows: string[] = [];
+	const bodyHits: FooterHitSpan[] = [];
 	const innerWidth = w >= 4 ? w - 2 : w;
 	const pad = w >= 4 ? " " : "";
 	const compactBusy = !policy.hintRow && busy && !reduced && !deckOpen && alertRows.length === 0;
@@ -1306,28 +1541,35 @@ export function renderStatusLineParts(
 				? renderCompactBusyRow(theme, state, w)
 				: renderPhaseSegment(theme, state, w, innerWidth);
 	const activityRow = compactBusy ? phase : phase ? `${pad}${fitRoom(phase, innerWidth)}` : "";
-	let cachedRow2: string | null = null;
+	let cachedRow2: { readonly line: string; readonly hits: FooterHitSpan[] } | null = null;
 	const compactIdle = !policy.hintRow && !busy && !reduced;
 	const compactKeysDoor = !deckOpen && compactIdle && state.compactKeysDoor === true && state.learned?.hydrated === true;
-	const inlineFeedback = !showRow2 && !(compactIdle && alertRows.length === 0) ? feedback : undefined;
+	const baseInlineFeedback = !showRow2 && !(compactIdle && alertRows.length === 0) ? feedback : undefined;
+	const inlineFeedback =
+		baseInlineFeedback ??
+		(!showRow2 && policy.noticeFloor !== "info" && !surfaceOwnsKeys && !compactBusy && keyContext !== "focus"
+			? findLiveDraftClearedNotice(state.notices, state.now)
+			: undefined);
 	const statusBar =
 		staticMemo !== null
 			? staticMemo.statusBar
 			: renderStatusBar(theme, state, w, policy, { compactKeysDoor, inlineFeedback });
-	bodyRows.push(statusBar);
+	bodyRows.push(statusBar.line);
+	bodyHits.push(...statusBar.hits);
 	if (showRow2) {
 		cachedRow2 =
 			staticMemo !== null && staticMemo.row2 !== null ? staticMemo.row2 : renderKeyWhisperRow(theme, state, w, feedback);
-		bodyRows.push(cachedRow2);
+		bodyRows.push(cachedRow2.line);
+		bodyHits.push(...cachedRow2.hits);
 	} else if (!deckOpen && compactIdle && alertRows.length === 0 && feedback !== undefined) {
 		// Compact idle setting feedback renders below the status bar in calm body tone (never above, <= 2 rows).
 		bodyRows.push(`${pad}${formatCalmFeedback(theme, feedback.text, innerWidth)}`);
 	}
 
 	const activityRows = activityRow ? [activityRow] : [];
-	const parts: StatusLineParts = { activityRows, alertRows, bodyRows };
+	const parts: StatusLineParts = { activityRows, alertRows, bodyRows, alertHits, bodyHits };
 	if (memoKey !== null && baseKey !== null) {
-		lastMemo = { key: memoKey, baseKey, alertRows, feedback, statusBar, row2: cachedRow2, parts };
+		lastMemo = { key: memoKey, baseKey, alertRows, alertHits, feedback, statusBar, row2: cachedRow2, parts };
 	}
 	return parts;
 }

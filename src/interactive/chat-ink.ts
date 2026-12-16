@@ -3,7 +3,7 @@
 
 /** Transcript ink and the prose gutter that every chat row renderer shares. */
 import { copyMark, truncateToWidth } from "../engine/tui.js";
-import { fgSequence, GLYPH, SGR_RESET } from "./theme/index.js";
+import { fgSequence, GLYPH, pancodeTheme, SGR_RESET } from "./theme/index.js";
 
 // TuiAltScreen uses Pi's OSC 133 prompt-start marker for semantic prompt
 // navigation. The sequence is zero-width and stripped before terminal output.
@@ -34,6 +34,14 @@ export function hangProseLines(lines: string[], firstPrefix?: string): string[] 
 	return lines.map((line, index) => `${index === 0 && firstPrefix !== undefined ? firstPrefix : PROSE_GUTTER}${line}`);
 }
 
+export function dimText(text: string): string {
+	return pancodeTheme().fg("annotation", text);
+}
+
+export function assistantAccentText(text: string, bold = false): string {
+	return pancodeTheme().style("transcriptHeading", text, { bold });
+}
+
 export function dimLine(text: string, width: number): string {
-	return `${SECONDARY()}${truncateToWidth(text, Math.max(1, width), GLYPH.ellipsis, false)}${RESET}`;
+	return dimText(truncateToWidth(text, Math.max(1, width), GLYPH.ellipsis, false));
 }

@@ -198,6 +198,7 @@ export function openSideQuestionOverlay(
 	let closed = false;
 	const handle = showPancodeOverlayFrame(tui, body, {
 		markerId: "side-question",
+		size: "small",
 		title: SIDE_QUESTION_OVERLAY_TITLE,
 		// Esc means two things here and the footer names the live one: it aborts a
 		// round that is still streaming, and it closes one that has settled.

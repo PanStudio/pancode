@@ -359,6 +359,7 @@ export function openHubOverlay(tui: TUI, deps: HubOverlayDeps): OverlayHandle {
 		explicitSearch: true,
 		filterPlaceholder: "type to search",
 		fullScreen: true,
+		size: "full",
 		layout: "split",
 		emptyMessage: () =>
 			view.mode === "browse"

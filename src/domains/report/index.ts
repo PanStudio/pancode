@@ -58,6 +58,7 @@ export {
 	planReport,
 	REPORT_DRAFT_SAVED,
 	REPORT_THANKS,
+	type ReportDraftSnapshot,
 	type ReportFlowOutcome,
 	type ReportOfferPrefill,
 	type ReportPlan,
@@ -66,7 +67,11 @@ export {
 	reportEditTemplate,
 	reportRows,
 	runReportSend,
+	type SessionReportStatusRow,
 	sentLine,
+	sessionReportStatus,
+	snapshotReportDraft,
+	verifyReportDraftSnapshot,
 } from "./plan.js";
 export {
 	type IdentitySettings,

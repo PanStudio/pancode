@@ -175,6 +175,7 @@ interface OverlayLifecycleRuntimeDeps {
 	openInteropOverlay?: typeof import("./overlays/interop.js").openInteropOverlay;
 	submitPrompt?: (prompt: string) => void;
 	getSidebarRailWidth?: () => number;
+	captureSidebarRailFocusRelease?: () => (() => void) | null;
 }
 
 export interface OverlayLifecycleController {
@@ -858,6 +859,9 @@ export function createOverlayLifecycle(deps: OverlayLifecycleRuntimeDeps): Overl
 		...(deps.setFleetRunPhase ? { setFleetRunPhase: deps.setFleetRunPhase } : {}),
 		...(deps.fleetPlans ? { fleetPlans: deps.fleetPlans } : {}),
 		...(deps.app.fleetRuns ? { fleetRuns: deps.app.fleetRuns } : {}),
+		...(deps.captureSidebarRailFocusRelease
+			? { captureSidebarRailFocusRelease: deps.captureSidebarRailFocusRelease }
+			: {}),
 		providers: deps.app.providers,
 	});
 

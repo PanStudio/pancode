@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+import { sha256Hex } from "../../core/hash.js";
 import { draftIdentity, isFixedPoint, type RenderedReport, renderReport } from "./body.js";
-import { deleteReportBundle } from "./bundle.js";
+import { deleteReportBundleUnlocked } from "./bundle.js";
 import { issueCanaryFinding, issueCanaryGate } from "./canary.js";
 import type { ReportCommandRunner } from "./command.js";
 import {
@@ -16,7 +17,16 @@ import { newReportId, type ReportDraft, stripHiddenText, validateDraft } from ".
 import { type ReportEnvironment, type ReportSessionFacts, reportEnvironment } from "./environment.js";
 import { reportFingerprint } from "./fingerprint.js";
 import type { ReportObservation } from "./observe.js";
-import { outboxEntry, readOutbox, recentSends, updateOutbox } from "./outbox.js";
+import {
+	type OutboxEntry,
+	type OutboxState,
+	outboxEntry,
+	readOutbox,
+	recentSends,
+	updateOutbox,
+	updateOutboxUnlocked,
+	withOutboxLockSync,
+} from "./outbox.js";
 import { type IdentitySettings, type LocalIdentity, localIdentity, type MaskKind, type ReportMask } from "./scrub.js";
 import {
 	deleteReportCommentDraft,
@@ -488,7 +498,12 @@ export async function runReportSend(
 	const choice = options === null ? null : await deps.chooseDuplicate(verdict, options);
 	if (choice === "stop") {
 		saveReportDraft(deps.stateDir, draft);
-		updateOutbox(deps.stateDir, draft.id, { kind: draft.kind, title: rendered.title, state: "draft" });
+		updateOutbox(deps.stateDir, draft.id, {
+			kind: draft.kind,
+			title: rendered.title,
+			state: "draft",
+			...(draft.sessionId !== null ? { sessionId: draft.sessionId } : {}),
+		});
 		return { kind: "stopped", draft, verdict };
 	}
 	let final = applyVerdict(draft, verdict);
@@ -513,6 +528,7 @@ export async function runReportSend(
 		title: finalRendered.title,
 		consent: "none",
 		credit: final.credit === true,
+		...(final.sessionId !== null ? { sessionId: final.sessionId } : {}),
 		...(deps.replyCheck === true && filed ? { replyCheck: (deps.now ?? (() => new Date()))().toISOString() } : {}),
 	};
 	if (result.status === "commented" || result.status === "reacted") {
@@ -612,6 +628,155 @@ export function reportRows(stateDir: string): ReportRow[] {
 	return rows.sort((a, b) => (a.id < b.id ? 1 : a.id > b.id ? -1 : 0));
 }
 
+/** Safe session-scoped metadata for the agent's `report(action="status")` view. */
+export interface SessionReportStatusRow {
+	id: string;
+	state: OutboxState;
+	kind: ReportKind;
+	title: string;
+	createdAt: string | null;
+	updatedAt: string | null;
+	url: string | null;
+	number: number | null;
+}
+
+const PUBLISHED_STATES: ReadonlySet<OutboxState> = new Set(["sent", "opened", "written"]);
+
+/** Reports strictly belonging to `sessionId`, safe metadata only, newest first by id (ULID descending). */
+export function sessionReportStatus(stateDir: string, sessionId: string): SessionReportStatusRow[] {
+	if (sessionId.length === 0) return [];
+	const outbox = readOutbox(stateDir);
+	const rows: SessionReportStatusRow[] = [];
+	for (const [id, entry] of Object.entries(outbox)) {
+		const draft = readReportDraft(stateDir, id);
+		const owned = entry.sessionId === sessionId || (entry.sessionId === undefined && draft?.sessionId === sessionId);
+		if (!owned) continue;
+		const published = PUBLISHED_STATES.has(entry.state);
+		rows.push({
+			id,
+			state: entry.state,
+			kind: entry.kind,
+			title: stripHiddenText(entry.title),
+			createdAt: draft?.createdAt ?? null,
+			updatedAt: entry.updatedAt ?? entry.sentAt ?? draft?.createdAt ?? null,
+			url: published ? entry.url : null,
+			number: published ? entry.number : null,
+		});
+	}
+	for (const id of listReportDrafts(stateDir)) {
+		if (outbox[id] !== undefined) continue;
+		const draft = readReportDraft(stateDir, id);
+		if (draft === null || draft.sessionId !== sessionId) continue;
+		rows.push({
+			id,
+			state: "draft",
+			kind: draft.kind,
+			title: stripHiddenText(draft.title),
+			createdAt: draft.createdAt,
+			updatedAt: draft.createdAt,
+			url: null,
+			number: null,
+		});
+	}
+	return rows.sort((a, b) => (a.id < b.id ? 1 : a.id > b.id ? -1 : 0));
+}
+
+/** Snapshot of a saved draft and its outbox metadata at review time, to detect concurrent changes before send or forget. */
+export interface ReportDraftSnapshot {
+	id: string;
+	draftDigest: string;
+	outboxState: OutboxState | null;
+	outboxUpdatedAt: string | null;
+}
+
+function draftContentDigest(draft: ReportDraft): string {
+	return sha256Hex(JSON.stringify(draft));
+}
+
+function snapshotMatches(draft: ReportDraft | null, entry: OutboxEntry | null, expected: ReportDraftSnapshot): boolean {
+	if (draft === null || draft.id !== expected.id) return false;
+	if (draftContentDigest(draft) !== expected.draftDigest) return false;
+	const state = entry?.state ?? null;
+	const updatedAt = entry?.updatedAt ?? null;
+	return state === expected.outboxState && updatedAt === expected.outboxUpdatedAt;
+}
+
+/** Capture the on-disk saved draft and outbox metadata under the outbox lock so later send/forget can detect drift. */
+export function snapshotReportDraft(stateDir: string, id: string): ReportDraftSnapshot | null {
+	return withOutboxLockSync(stateDir, () => {
+		const draft = readReportDraft(stateDir, id);
+		if (draft === null) return null;
+		const entry = outboxEntry(stateDir, id);
+		return {
+			id,
+			draftDigest: draftContentDigest(draft),
+			outboxState: entry?.state ?? null,
+			outboxUpdatedAt: entry?.updatedAt ?? null,
+		};
+	});
+}
+
+/** Verify under the outbox lock that the on-disk saved draft and outbox entry still match the reviewed snapshot. */
+export function verifyReportDraftSnapshot(
+	stateDir: string,
+	id: string,
+	expected: ReportDraftSnapshot,
+): { ok: true } | { ok: false; reason: string } {
+	return withOutboxLockSync(stateDir, () => {
+		const draft = readReportDraft(stateDir, id);
+		const entry = outboxEntry(stateDir, id);
+		if (!snapshotMatches(draft, entry, expected))
+			return { ok: false, reason: "draft changed since review; reopen review to confirm" };
+		return { ok: true };
+	});
+}
+
+function forgetReportUnlocked(
+	stateDir: string,
+	id: string,
+	expected?: ReportDraftSnapshot,
+): { ok: true; message: string } | { ok: false; reason: string } {
+	const entry = outboxEntry(stateDir, id);
+	const draft = readReportDraft(stateDir, id);
+	const sessionId = entry?.sessionId ?? draft?.sessionId ?? null;
+	if (entry?.state === "sending")
+		return {
+			ok: false,
+			reason: `the last attempt to send ${id} may have been filed; run pancode report send ${id} in a terminal to check (it asks before sending), then forget it`,
+		};
+	if (expected !== undefined && !snapshotMatches(draft, entry, expected))
+		return { ok: false, reason: "draft changed since review; reopen review to confirm" };
+	if (entry?.state === "sent") {
+		const left = `${id} already left this machine${entry.url !== null ? ` (${entry.url})` : ""}`;
+		if (entry.bundle === null)
+			return { ok: false, reason: `${left}. PanCode cannot withdraw a public report; edit or close it on GitHub.` };
+		deleteReportBundleUnlocked(stateDir, id);
+		return {
+			ok: true,
+			message: `deleted the diagnostic bundle of ${id} from this machine. The report itself ${left.slice(id.length + 1)}; PanCode cannot withdraw it, so edit or close it on GitHub`,
+		};
+	}
+	if (entry === null && draft === null) return { ok: false, reason: `no report ${id}` };
+	const bundled = (entry?.bundle ?? null) !== null;
+	deleteReportBundleUnlocked(stateDir, id);
+	deleteReportDraft(stateDir, id);
+	if (entry !== null)
+		updateOutboxUnlocked(stateDir, id, {
+			kind: entry.kind,
+			title: entry.title,
+			state: "withdrawn",
+			...(sessionId !== null ? { sessionId } : {}),
+		});
+	else if (draft !== null && draft.sessionId !== null)
+		updateOutboxUnlocked(stateDir, id, {
+			kind: draft.kind,
+			title: draft.title,
+			state: "withdrawn",
+			sessionId: draft.sessionId,
+		});
+	return { ok: true, message: `forgot ${id}; its local draft${bundled ? " and diagnostic bundle are" : " is"} deleted` };
+}
+
 /**
  * Delete what this machine keeps of a report: a draft and its bundle, or, for a posted report, its diagnostic bundle.
  * The public issue itself is refused: PanCode cannot withdraw a public post. One whose last create may have been filed
@@ -620,27 +785,7 @@ export function reportRows(stateDir: string): ReportRow[] {
 export function forgetReport(
 	stateDir: string,
 	id: string,
+	expected?: ReportDraftSnapshot,
 ): { ok: true; message: string } | { ok: false; reason: string } {
-	const entry = outboxEntry(stateDir, id);
-	if (entry?.state === "sent") {
-		const left = `${id} already left this machine${entry.url !== null ? ` (${entry.url})` : ""}`;
-		if (entry.bundle === null)
-			return { ok: false, reason: `${left}. PanCode cannot withdraw a public report; edit or close it on GitHub.` };
-		deleteReportBundle(stateDir, id);
-		return {
-			ok: true,
-			message: `deleted the diagnostic bundle of ${id} from this machine. The report itself ${left.slice(id.length + 1)}; PanCode cannot withdraw it, so edit or close it on GitHub`,
-		};
-	}
-	if (entry?.state === "sending")
-		return {
-			ok: false,
-			reason: `the last attempt to send ${id} may have been filed; run pancode report send ${id} in a terminal to check (it asks before sending), then forget it`,
-		};
-	if (entry === null && readReportDraft(stateDir, id) === null) return { ok: false, reason: `no report ${id}` };
-	const bundled = (entry?.bundle ?? null) !== null;
-	deleteReportBundle(stateDir, id);
-	deleteReportDraft(stateDir, id);
-	if (entry !== null) updateOutbox(stateDir, id, { kind: entry.kind, title: entry.title, state: "withdrawn" });
-	return { ok: true, message: `forgot ${id}; its local draft${bundled ? " and diagnostic bundle are" : " is"} deleted` };
+	return withOutboxLockSync(stateDir, () => forgetReportUnlocked(stateDir, id, expected));
 }

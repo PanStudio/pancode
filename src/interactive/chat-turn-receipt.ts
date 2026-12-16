@@ -7,7 +7,7 @@ import { renderCalls } from "../core/telemetry/render.js";
 import { visibleWidth, wrapTextWithAnsi } from "../engine/tui.js";
 import { turnNoAnswerSentence, writtenCallsFact } from "../session-control/chat-loop/messages.js";
 import { coldReasonList } from "../session-control/cold-reasons.js";
-import { AMBER_WARN, GREEN_OK, hangProseLines, PROSE_GUTTER_WIDTH, RED_CRIT, RESET, SECONDARY } from "./chat-ink.js";
+import { AMBER_WARN, dimText, GREEN_OK, hangProseLines, PROSE_GUTTER_WIDTH, RED_CRIT, RESET } from "./chat-ink.js";
 import { type ChatPanelTurnUsage, reasoningFromTurnUsage } from "./chat-transcript-model.js";
 import { MOTION_BASE_MS, tuiMotionAllowed } from "./motion.js";
 import {
@@ -68,10 +68,9 @@ export function renderTurnUsageLine(
 	const noAnswer =
 		usage.ending?.kind === "no_answer"
 			? hangProseLines(
-					wrapTextWithAnsi(
-						`${SECONDARY()}${turnNoAnswerSentence(usage.ending)} Ask again, or /model switches route.${RESET}`,
-						room,
-					).map(releaseSpaces),
+					wrapTextWithAnsi(`${turnNoAnswerSentence(usage.ending)} Ask again, or /model switches route.`, room).map((row) =>
+						dimText(releaseSpaces(row)),
+					),
 				)
 			: [];
 	// Reserve the whole clock before adding optional facts. If even the required facts overflow,
@@ -86,13 +85,18 @@ export function renderTurnUsageLine(
 			if (visibleWidth(closing) <= room) all.splice(-2, 2, closing);
 		}
 		const rows = fits ? [releaseSpaces(line)] : factRows(all, room);
-		return [
-			...hangProseLines(
-				rows.map((row) => `${SECONDARY()}${row}${RESET}`),
-				glyph,
-			),
-			...noAnswer,
-		];
+		const outcomeWord = releaseSpaces(facts[0] ?? "");
+		const styled = rows.map((row, index) => {
+			if (index === 0 && outcomeWord.length > 0) {
+				if (row.startsWith(outcomeWord)) {
+					const rest = row.slice(outcomeWord.length);
+					return `${paintOutcomeWord(outcome, outcomeWord)}${rest.length > 0 ? dimText(rest) : ""}`;
+				}
+				if (outcomeWord.startsWith(row)) return paintOutcomeWord(outcome, row);
+			}
+			return dimText(row);
+		});
+		return [...hangProseLines(styled, glyph), ...noAnswer];
 	};
 	const briefFacts = (label: string): string[] => {
 		const notes = [
@@ -244,6 +248,14 @@ export function turnEndedWithWorkers(count: number): string {
 	return `${TURN_ENDED}${RECEIPT_SEP}${count} worker${count === 1 ? "" : "s"} running`;
 }
 
+function paintOutcomeWord(outcome: string, text: string): string {
+	const theme = pancodeTheme();
+	if (outcome === "Done") return theme.fg("success", text);
+	if (outcome === "Cancelled" || outcome.startsWith(TURN_ENDED)) return dimText(text);
+	if (outcome === "Failed" || outcome === "No answer") return theme.style("error", text, { bold: true });
+	return theme.style("warning", text, { bold: true });
+}
+
 function receiptGlyph(outcome: string, settleProgress: number | null): string {
 	if (outcome === "Done") {
 		if (settleProgress !== null)
@@ -251,13 +263,13 @@ function receiptGlyph(outcome: string, settleProgress: number | null): string {
 		return `${GREEN_OK()}${GLYPH.ok}${RESET} `;
 	}
 	// Nothing went wrong, and the work is not done either: the dispatch mark says where it went.
-	if (outcome.startsWith(TURN_ENDED)) return `${SECONDARY()}${GLYPH.phaseDispatch}${RESET} `;
+	if (outcome.startsWith(TURN_ENDED)) return `${dimText(GLYPH.phaseDispatch)} `;
 	if (outcome === "Failed" || outcome === "No answer") {
 		if (settleProgress !== null)
 			return `${paintRoleTransition(pancodeTheme(), GLYPH.error, "wordmark", "error", settleProgress)} `;
 		return `${RED_CRIT()}${GLYPH.error}${RESET} `;
 	}
-	if (outcome === "Cancelled") return `${SECONDARY()}${GLYPH.cancelled}${RESET} `;
+	if (outcome === "Cancelled") return `${dimText(GLYPH.cancelled)} `;
 	if (settleProgress !== null)
 		return `${paintRoleTransition(pancodeTheme(), GLYPH.warn, "wordmark", "warning", settleProgress)} `;
 	return `${AMBER_WARN()}${GLYPH.warn}${RESET} `;

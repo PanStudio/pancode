@@ -113,6 +113,7 @@ export function openContextResetOverlay(tui: TUI, deps: OpenContextResetOverlayD
 	};
 	return showPancodeOverlayFrame(tui, new FocusBox([preview, list], { inputTarget: list }), {
 		markerId: "context-reset",
+		size: "small",
 		title: "Reset project context",
 		footerHint: buildHint([{ key: "Enter", verb: "select" }]),
 	});

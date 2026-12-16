@@ -32,7 +32,7 @@ export function isCappedDiffLine(text: string): boolean {
 	return LINE_CAP.test(text);
 }
 
-interface ReviewDiffRow {
+export interface ReviewDiffRow {
 	readonly sign: "+" | "-" | " ";
 	/** The number column as written, padding kept so a gutter can reuse it; all blanks on an elision row. */
 	readonly numberField: string;

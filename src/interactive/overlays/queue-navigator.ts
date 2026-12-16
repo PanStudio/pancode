@@ -412,6 +412,7 @@ export function openQueueNavigatorOverlay(tui: TUI, deps: QueueNavigatorDeps): O
 	const body = new QueueNavigatorBody(deps);
 	return showPancodeOverlayFrame(tui, body, {
 		markerId: "queue-navigator",
+		size: "half",
 		title: () => {
 			const count = deps.entries().length;
 			return `Steering Queue (${count})${count > 0 && deps.isHeld?.() === true ? ` ${GLYPH.sep} held, nothing sent` : ""}`;

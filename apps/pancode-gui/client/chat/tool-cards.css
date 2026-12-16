@@ -365,6 +365,7 @@
 	color: var(--ink-muted);
 }
 .diff__note,
+.diff__subline,
 .diff__truncation {
 	margin: 0;
 	font-size: var(--text-exact);
@@ -460,12 +461,108 @@
 }
 /* The changed part of a rewritten line takes a deeper wash of the row's own colour. */
 .diff__change {
+	color: inherit;
+	padding: 0;
 	border-radius: var(--radius-sm);
 	background: color-mix(in srgb, currentColor 16%, transparent);
 }
 .diff__row.is-elision .diff__text,
 .diff__row.is-hunk .diff__text {
 	color: var(--ink-muted);
+}
+
+/* ---- structured DiffDocument views (code, prose, structured, table, fallback) ---- */
+.diff__row--doc {
+	grid-template-columns: 4.5rem 1fr;
+}
+.diff__row--doc .diff__text::before {
+	content: none;
+}
+.diff__gutter {
+	color: var(--ink-muted);
+	font-variant-numeric: tabular-nums;
+	text-align: right;
+	padding: 0 var(--space-2) 0 var(--space-1);
+	user-select: none;
+}
+.diff__row--doc.is-add .diff__gutter,
+.diff__row--doc.is-moved-in .diff__gutter {
+	color: var(--status-success-fg);
+}
+.diff__row--doc.is-del .diff__gutter,
+.diff__row--doc.is-moved-out .diff__gutter {
+	color: var(--status-fail-fg);
+}
+.diff__row--doc.is-moved-in {
+	background: var(--status-success-tint);
+}
+.diff__row--doc.is-moved-in .diff__text {
+	color: var(--status-success-fg);
+}
+.diff__row--doc.is-moved-out {
+	background: var(--status-fail-tint);
+}
+.diff__row--doc.is-moved-out .diff__text {
+	color: var(--status-fail-fg);
+}
+.diff__row--doc.is-change {
+	background: var(--well);
+}
+.diff__row--doc.is-change .diff__gutter {
+	color: var(--status-warn-fg);
+}
+.diff__row--doc.is-header {
+	background: var(--surface-sunken);
+	border-bottom: 1px solid var(--line);
+}
+.diff__row--doc.is-header .diff__text {
+	font-weight: 600;
+	color: var(--ink-muted);
+}
+.diff__row--doc.is-notice .diff__text {
+	color: var(--ink-muted);
+	font-style: italic;
+}
+.diff__row-note {
+	margin-left: var(--space-2);
+	font-family: var(--font-ui);
+	font-size: var(--text-exact);
+	color: var(--ink-muted);
+	font-style: italic;
+	user-select: none;
+}
+.diff__secondary {
+	color: var(--ink-muted);
+}
+.diff__pair {
+	border-bottom: 1px solid var(--line);
+}
+.diff__pair:last-child {
+	border-bottom: 0;
+}
+.diff__keypath {
+	padding: var(--space-1) var(--space-2) 0 4.5rem;
+	font-family: var(--font-mono);
+	font-size: var(--text-exact);
+	font-weight: 600;
+	color: var(--ink-muted);
+}
+.diff__grid--prose .diff__row--doc {
+	min-width: 0;
+}
+.diff__grid--prose .diff__text {
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+}
+.diff__grid--structured .diff__row--doc,
+.diff__grid--table .diff__row--doc {
+	min-width: max-content;
+}
+.diff__grid--code .diff__row--doc.is-add .diff__text,
+.diff__grid--code .diff__row--doc.is-del .diff__text,
+.diff__grid--code .diff__row--doc.is-moved-in .diff__text,
+.diff__grid--code .diff__row--doc.is-moved-out .diff__text {
+	color: var(--ink);
 }
 
 /* Inside the conversation a long output or diff scrolls within a bounded well, so one command's
@@ -514,6 +611,11 @@
 	padding: 0;
 	list-style: none;
 	font-size: var(--text-meta);
+}
+.tool-card__step-item {
+	display: grid;
+	gap: var(--space-2);
+	min-width: 0;
 }
 .tool-card__step {
 	display: flex;

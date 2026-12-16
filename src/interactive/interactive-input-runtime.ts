@@ -55,6 +55,8 @@ export interface InteractiveInputRuntimeDeps {
 	/** A slash command typed under an open approval card waits until the card is answered. */
 	explainSlashUnderApproval?: (command: string) => void;
 	cancelSteerDraft?: () => boolean;
+	/** Dismiss a visible inline ghost suggestion on closed-composer Esc (#55). */
+	dismissSuggestion?: () => boolean;
 	hasActiveEditorBash?: () => boolean;
 	explainSearchUnavailable?: () => void;
 	explainThinkingUnavailable?: () => void;
@@ -121,12 +123,20 @@ export interface InteractiveInputRuntimeDeps {
 		hasApprovalCommand?(): boolean;
 		/** Copy the latest structured approval command to the system clipboard (write-only). */
 		copyCommand?(): void;
+		/** Rotate inline next-prompt suggestions on a clean empty composer (#55). */
+		rotateSuggestion?(): boolean;
 		/** Start or stop dictation into the draft; returns false when blocked by a non-composer surface. */
 		dictate?(): boolean;
 		/** True while dictation is active so its trigger can stop from any surface without starting over modals. */
 		isDictationActive?(): boolean;
 		/** Cancel active dictation on composer Esc; returns true only when an active capture was cancelled. */
 		cancelDictation?(): boolean;
+		/** True when local PanTerm quick-shell split (`Alt+~`) is available (#56). */
+		isPantermShellAvailable?(): boolean;
+		/** Open the local PanTerm quick-shell split (`Alt+~`) (#56). */
+		openPantermShell?(): void;
+		/** Current rendered footer stack height in terminal rows for pointer gating (#56). */
+		getFooterHeight?(): number;
 	};
 	overlay: Pick<
 		OverlayLifecycleController,
@@ -169,6 +179,8 @@ export interface InteractiveInputRuntimeDeps {
 	/** Armed/disarmed transitions of the Ctrl+C double tap, for the same indicator row. */
 	onShutdownArmedChange?: (armed: boolean, detail?: import("./application-controller.js").ShutdownArmDetail) => void;
 	dispatchBoard: {
+		selectedRow?(): { readonly runId: string } | null;
+		selectedHiddenTab?(): { readonly tab: { readonly id: string }; readonly armed: boolean } | null;
 		selectPrevious(): void;
 		selectNext(): void;
 		selectEdge?(edge: "first" | "last"): void;
@@ -206,7 +218,15 @@ export interface InteractiveInputRuntimeDeps {
 		dropSteerTarget?(): string | null;
 		isShowingAutocomplete?(): boolean;
 		dockLatestAt?(x: number, y: number): boolean;
+		dockCloseAt?(x: number, y: number): boolean;
+		dockRenderedHeight?(): number;
 	};
+	/** Exposes menu/help triggers so footer mouse chips invoke the same instances as keyboard triggers (#56). */
+	onChromeControlsReady?: (controls: {
+		readonly toggleLeaderMenu: () => void;
+		readonly openQuickHelp: () => void;
+		readonly closeNonCapturingDock: (markerId?: string) => boolean;
+	}) => void;
 	editorSubmit: {
 		openExternalEditorForInput(): void;
 		interruptFromEditor(): void;
@@ -310,6 +330,16 @@ function buildOverlayKeyDeps(
 		scrollTranscript: (direction) => (deps.tui ? scrollTranscriptPage(deps.tui, direction) : false),
 		canToggleOwner,
 		closeOverlay: () => deps.overlay.closeOverlay(),
+		...(deps.dispatchBoard.selectedRow !== undefined || deps.dispatchBoard.selectedHiddenTab !== undefined
+			? {
+					selectedDispatchKey: () => {
+						const hidden = deps.dispatchBoard.selectedHiddenTab?.() ?? null;
+						if (hidden !== null) return `tab:${hidden.tab.id}`;
+						const row = deps.dispatchBoard.selectedRow?.() ?? null;
+						return row !== null ? `run:${row.runId}` : null;
+					},
+				}
+			: {}),
 		selectPreviousDispatch: () => {
 			deps.dispatchBoard.selectPrevious();
 			deps.requestRender();
@@ -381,6 +411,8 @@ function buildOverlayKeyDeps(
 			: {}),
 		...(deps.openInlineSteer ? { openInlineSteer: deps.openInlineSteer } : {}),
 		...(deps.handleInlineSteerInput ? { handleInlineSteerInput: deps.handleInlineSteerInput } : {}),
+		isCancelArmed: () =>
+			deps.dispatchBoard.cancelArmed?.() === true || deps.dispatchBoard.selectedHiddenTab?.()?.armed === true,
 		confirmCancelSelectedDispatch: () => {
 			const board = deps.dispatchBoard;
 			if (board.armCancel === undefined || board.cancelArmed === undefined) return true;
@@ -389,21 +421,44 @@ function buildOverlayKeyDeps(
 			if (!armed) deps.requestRender();
 			return armed;
 		},
-		disarmCancelSelectedDispatch: () => deps.dispatchBoard.armCancel?.(false),
+		disarmCancelSelectedDispatch: () => {
+			const wasArmed =
+				deps.dispatchBoard.cancelArmed?.() === true || deps.dispatchBoard.selectedHiddenTab?.()?.armed === true;
+			deps.dispatchBoard.armCancel?.(false);
+			if (wasArmed) deps.requestRender();
+		},
 		cancelAskUser: () => deps.overlay.cancelAskUser(),
 	};
 }
 
 const SGR_POINTER = new RegExp(`^${String.fromCharCode(27)}\\[<(\\d+);(\\d+);(\\d+)([Mm])$`);
+const LEADER_SYNTHETIC_TOGGLE = "\x00pancode:leader-toggle";
+const BLOCKING_MODAL_STATES: ReadonlySet<OverlayState> = new Set([
+	"permission-confirm",
+	"ask-user",
+	"fleet-run-approval",
+	"handoff-review",
+	"rewind",
+	"project-trust",
+	"context-reset",
+	"cwd-fallback",
+]);
 
 /**
- * Allow unmodified clicks on the side rail and the dock's return marker through
- * internal panel overlays while keeping drag-selection over the panel body intact.
+ * Allow unmodified clicks on the side rail, footer status line / expanded footer,
+ * open leader menu, dock return marker, and non-blocking dock `[×]` close target
+ * through internal panel overlays while keeping drag-selection over the panel body
+ * and blocking modals (`approval`, `ask-user`, decision islands) strictly protected.
  */
 function createChromePointerGate(
 	tui: ApplicationInputTui | undefined,
 	canSwitchPanel: () => boolean,
+	isBlockingModal: () => boolean,
+	isLeaderOpen: () => boolean,
 	dockLatestAt: (x: number, y: number) => boolean,
+	dockCloseAt: (x: number, y: number) => boolean,
+	getDockHeight?: () => number,
+	getFooterHeight?: () => number,
 	getSideRailWidth?: () => number,
 ): { track(data: string): void; allowOverlay(data: string): boolean } {
 	let active = false;
@@ -419,16 +474,43 @@ function createChromePointerGate(
 				return;
 			}
 			const col = Number(match[2]);
+			const row = Number(match[3]);
 			const buttonKind = button & 3;
+			const blocking = isBlockingModal();
 			const railWidth = (buttonKind === 0 || buttonKind === 2) && canSwitchPanel() ? (getSideRailWidth?.() ?? 0) : 0;
-			active = (col >= 1 && col <= railWidth) || (buttonKind === 0 && dockLatestAt(col - 1, Number(match[3]) - 1));
+			const termRows = tui.terminal.rows;
+			const footerRows = !blocking ? (getFooterHeight?.() ?? 0) : 0;
+			const inFooter = buttonKind === 0 && footerRows > 0 && row > termRows - footerRows;
+			const inDockClose = buttonKind === 0 && !blocking && dockCloseAt(col - 1, row - 1);
+			const dockRows = !blocking && isLeaderOpen() ? (getDockHeight?.() ?? 0) : 0;
+			const dockTopRow = termRows - footerRows - dockRows + 1;
+			const inLeaderMenu =
+				buttonKind === 0 &&
+				!blocking &&
+				isLeaderOpen() &&
+				dockRows > 0 &&
+				row >= dockTopRow &&
+				row <= termRows - footerRows;
+			active =
+				(col >= 1 && col <= railWidth) ||
+				(buttonKind === 0 && dockLatestAt(col - 1, row - 1)) ||
+				inFooter ||
+				inDockClose ||
+				inLeaderMenu;
 		},
 		allowOverlay(data: string): boolean {
 			if (!(tui instanceof TuiAltScreen)) return false;
 			const match = SGR_POINTER.exec(data);
 			if (!match) return false;
 			const button = Number(match[1]);
-			if ((button & 64) !== 0) return false;
+			if ((button & 64) !== 0) {
+				if ((button & 28) !== 0 || isBlockingModal() || !isLeaderOpen()) return false;
+				const row = Number(match[3]);
+				const termRows = tui.terminal.rows;
+				const footerRows = getFooterHeight?.() ?? 0;
+				const dockRows = getDockHeight?.() ?? 0;
+				return dockRows > 0 && row >= termRows - footerRows - dockRows + 1 && row <= termRows - footerRows;
+			}
 			if (match[4] === "m") {
 				if (!active) return false;
 				active = false;
@@ -488,6 +570,7 @@ function buildKeyActionDeps(
 		...(deps.actions.recordFeature ? { recordFeature: deps.actions.recordFeature } : {}),
 		openExternalEditor: deps.editorSubmit.openExternalEditorForInput,
 		...(deps.actions.copyCommand ? { copyCommand: deps.actions.copyCommand } : {}),
+		...(deps.actions.rotateSuggestion ? { rotateSuggestion: deps.actions.rotateSuggestion } : {}),
 		...(deps.actions.dictate ? { dictate: deps.actions.dictate } : {}),
 		clearDraft,
 		interruptWithMessage: deps.editorSubmit.interruptFromEditor,
@@ -529,6 +612,68 @@ function dispatchAltScreenLeaderAction(
 			tui.scrollToPrompt(1);
 			break;
 	}
+}
+
+/** Append Quick Help (`?`) and local PanTerm Quick Shell (`Alt+~`) to leader menu targets (#56). */
+function buildChromeLeaderTargets(
+	quickHelp: { open(): void } | undefined,
+	deps: InteractiveInputRuntimeDeps,
+): LeaderTarget[] {
+	const rows: LeaderTarget[] = [];
+	if (quickHelp) {
+		rows.push({
+			key: "?",
+			label: "Quick help",
+			run: () => {
+				deps.actions.recordFeature?.("?");
+				quickHelp.open();
+			},
+		});
+	}
+	if (deps.actions.isPantermShellAvailable?.() === true) {
+		rows.push({
+			key: "~",
+			label: "Quick shell (Alt+~)",
+			run: () => deps.actions.openPantermShell?.(),
+		});
+	}
+	return rows;
+}
+
+/** Build the chrome control hooks that let footer mouse chips invoke leader menu and quick help (#56). */
+function buildChromeControls(
+	leaderKeys: ReturnType<typeof createLeaderKeyController>,
+	quickHelp: ReturnType<typeof createQuickHelp> | undefined,
+	deps: InteractiveInputRuntimeDeps,
+): Parameters<NonNullable<InteractiveInputRuntimeDeps["onChromeControlsReady"]>>[0] {
+	return {
+		toggleLeaderMenu: () => {
+			if (leaderKeys.isPending()) leaderKeys.reset();
+			else leaderKeys.route(LEADER_SYNTHETIC_TOGGLE);
+		},
+		openQuickHelp: () => {
+			if (!quickHelp) return;
+			if (quickHelp.isOpen()) {
+				quickHelp.close();
+				return;
+			}
+			deps.actions.recordFeature?.("?");
+			quickHelp.open();
+		},
+		closeNonCapturingDock: (markerId) => {
+			if (markerId === "keyboard-actions" || (markerId === undefined && leaderKeys.isPending())) {
+				if (!leaderKeys.isPending()) return false;
+				leaderKeys.reset();
+				return true;
+			}
+			if (markerId === "quick-help" || (markerId === undefined && quickHelp?.isOpen() === true)) {
+				if (!quickHelp?.isOpen()) return false;
+				quickHelp.close();
+				return true;
+			}
+			return false;
+		},
+	};
 }
 
 /** Compose the main-editor input boundary without booting a terminal or provider. */
@@ -655,12 +800,15 @@ export function createInteractiveInputRuntime(deps: InteractiveInputRuntimeDeps)
 					railFocus.canFocus(side) ? [{ key: "", label, run: () => void railFocus.focus(side) }] : [],
 				)
 			: [];
+		const chromeRows = buildChromeLeaderTargets(quickHelp, deps);
 		// Host entries join only while the composer has the keyboard; a built-in suffix always wins.
-		const taken = new Set(builtins.flatMap((entry) => [entry.key, ...(entry.aliases ?? [])]).filter(Boolean));
+		const taken = new Set(
+			[...builtins, ...chromeRows].flatMap((entry) => [entry.key, ...(entry.aliases ?? [])]).filter(Boolean),
+		);
 		const extra = (deps.extraLeaderTargets?.() ?? []).map(
 			(entry): LeaderTarget => (taken.has(entry.key) ? { ...entry, disabledReason: "key taken by PanCode" } : entry),
 		);
-		return [...builtins, ...ownerRows, ...focusRows, ...extra];
+		return [...builtins, ...ownerRows, ...focusRows, ...chromeRows, ...extra];
 	};
 	const quickHelp = deps.tui
 		? createQuickHelp(
@@ -669,17 +817,6 @@ export function createInteractiveInputRuntime(deps: InteractiveInputRuntimeDeps)
 				(id) =>
 					(id === "pancode.sidebar.toggle" && deps.actions.toggleSidebar === undefined) ||
 					(id === "pancode.header.focus" && deps.actions.headerFocus === undefined),
-			)
-		: undefined;
-	const menu = deps.tui
-		? createLeaderMenu(
-				deps.tui,
-				() => (search() ? "Transcript search" : overlayScopeLabel(deps.overlay.getState())),
-				(id) =>
-					deps.keybindings
-						.getKeys?.(id)
-						.map((key) => formatKeyLabel(key))
-						.join(" / ") ?? "",
 			)
 		: undefined;
 	const dispatchLeader = (id: Keybinding): boolean => {
@@ -709,8 +846,28 @@ export function createInteractiveInputRuntime(deps: InteractiveInputRuntimeDeps)
 		}
 		return deps.dispatchAction(id as PancodeKeybinding, keyActionDeps(true));
 	};
-	const leaderKeys = createLeaderKeyController({
-		matchesLeader: (input) => deps.keybindings.matches(input, "pancode.leader"),
+	let leaderKeys!: ReturnType<typeof createLeaderKeyController>;
+	const menu = deps.tui
+		? createLeaderMenu(
+				deps.tui,
+				() => (search() ? "Transcript search" : overlayScopeLabel(deps.overlay.getState())),
+				(id) =>
+					deps.keybindings
+						.getKeys?.(id)
+						.map((key) => formatKeyLabel(key))
+						.join(" / ") ?? "",
+				(target) => {
+					leaderKeys.reset();
+					if (target.run) target.run();
+					else if (target.id !== undefined) dispatchLeader(target.id);
+				},
+				(index) => {
+					leaderKeys.select(index);
+				},
+			)
+		: undefined;
+	leaderKeys = createLeaderKeyController({
+		matchesLeader: (input) => input === LEADER_SYNTHETIC_TOGGLE || deps.keybindings.matches(input, "pancode.leader"),
 		leaderTargets: targets,
 		dispatchAction: dispatchLeader,
 		...(menu ? { onMenuChange: menu } : {}),
@@ -721,11 +878,18 @@ export function createInteractiveInputRuntime(deps: InteractiveInputRuntimeDeps)
 			deps.requestRender();
 		},
 	});
+	deps.onChromeControlsReady?.(buildChromeControls(leaderKeys, quickHelp, deps));
 
+	const isBlockingModal = (): boolean => BLOCKING_MODAL_STATES.has(deps.overlay.getState());
 	const chromePointer = createChromePointerGate(
 		deps.tui,
 		() => !search() && !leaderKeys.isPending() && canSwitchPanel(),
+		isBlockingModal,
+		() => leaderKeys.isPending(),
 		(x, y) => deps.editor.dockLatestAt?.(x, y) ?? false,
+		(x, y) => deps.editor.dockCloseAt?.(x, y) ?? false,
+		() => deps.editor.dockRenderedHeight?.() ?? 0,
+		deps.actions.getFooterHeight,
 		deps.actions.getSideRailWidth,
 	);
 	const removeReload = deps.keybindings.onReload?.(() => leaderKeys.reset());
@@ -777,6 +941,7 @@ export function createInteractiveInputRuntime(deps: InteractiveInputRuntimeDeps)
 		explainProtectedExit: () => deps.explainProtectedExit?.(),
 		explainEscapeGuard: () => deps.explainEscapeGuard?.(),
 		...(deps.cancelSteerDraft ? { cancelSteerDraft: deps.cancelSteerDraft } : {}),
+		...(deps.dismissSuggestion ? { dismissSuggestion: deps.dismissSuggestion } : {}),
 		closeGlance: () => {
 			if (!quickHelp?.isOpen()) return false;
 			quickHelp.close();
@@ -830,76 +995,7 @@ export function createInteractiveInputRuntime(deps: InteractiveInputRuntimeDeps)
 				deps.requestRender();
 			} else deps.overlay.closeOverlay();
 		},
-		matchesRepeatableInput: (data) => {
-			// Safety takes precedence over hostile user collisions.
-			if (
-				PANCODE_APP_KEYBINDING_IDS.some(
-					(id) =>
-						id !== "pancode.exit" &&
-						(id !== "pancode.sidebar.toggle" || deps.actions.toggleSidebar !== undefined) &&
-						(id !== "pancode.header.focus" || deps.actions.headerFocus !== undefined) &&
-						deps.keybindings.matches(data, id),
-				)
-			)
-				return false;
-			if (deps.keybindings.matches(data, "pancode.exit"))
-				return matchesKey(data, "ctrl+d") && deps.editor.getText().length > 0 && deps.overlay.getState() === "closed";
-			if (
-				["pancode.exit", "pancode.leader", "tui.input.submit", "tui.select.confirm", "tui.select.cancel"].some((id) =>
-					deps.keybindings.matches(data, id as Keybinding),
-				) ||
-				matchesKey(data, "ctrl+c") ||
-				matchesKey(data, "escape")
-			)
-				return false;
-			const editable =
-				deps.overlay.getState() === "closed" ||
-				deps.overlay.getState() === "permission-confirm" ||
-				(deps.overlay.getState() === "dispatch-board" && deps.dispatchBoard.isInlineSteerOpen?.() === true) ||
-				search() !== null ||
-				owner().keyboardScope === "edit";
-			if (editable && (decodePrintableKey(data) !== undefined || deps.keybindings.matches(data, "tui.input.newLine")))
-				return true;
-			const navigation = ["up", "down", "left", "right", "home", "end", "pageUp", "pageDown"] as const;
-			if (navigation.some((key) => matchesKey(data, key))) return true;
-			if (
-				deps.overlay.getState() !== "closed" &&
-				["tui.select.up", "tui.select.down"].some((id) => deps.keybindings.matches(data, id as Keybinding))
-			)
-				return true;
-			if (
-				deps.overlay.getState() === "closed" &&
-				["pageUp", "pageDown", "top", "bottom", "previousPrompt", "nextPrompt"].some((name) =>
-					deps.keybindings.matches(data, `tui.altScreen.${name}` as Keybinding),
-				)
-			)
-				return true;
-			return (
-				(deps.overlay.getState() === "closed" ||
-					search() !== null ||
-					owner().keyboardScope === "edit" ||
-					deps.overlay.getState() === "permission-confirm") &&
-				[
-					"undo",
-					"yank",
-					"yankPop",
-					"cursorLeft",
-					"cursorRight",
-					"cursorWordLeft",
-					"cursorWordRight",
-					"cursorLineStart",
-					"cursorLineEnd",
-					"deleteCharBackward",
-					"deleteCharForward",
-					"deleteWordBackward",
-					"deleteWordForward",
-					"deleteToLineStart",
-					"deleteToLineEnd",
-					"historyPrevious",
-					"historyNext",
-				].some((name) => deps.keybindings.matches(data, `tui.editor.${name}` as Keybinding))
-			);
-		},
+		matchesRepeatableInput: (data) => matchesRepeatableInput(data, deps, search, owner),
 		clock: deps.clock ?? { now: () => performance.now() },
 		signals: deps.signals ?? {
 			takeInterruptOwnership: () => getTerminationCoordinator().releaseInterruptOwnership(),
@@ -991,6 +1087,103 @@ export function createInteractiveInputRuntime(deps: InteractiveInputRuntimeDeps)
 		return controller.handleInput(data);
 	});
 	return controller;
+}
+
+function matchesRepeatableInput(
+	data: string,
+	deps: InteractiveInputRuntimeDeps,
+	search: () => TuiAltScreen | null,
+	owner: () => ReturnType<typeof keyboardOwner>,
+): boolean {
+	// Safety takes precedence over hostile user collisions.
+	if (
+		PANCODE_APP_KEYBINDING_IDS.some(
+			(id) =>
+				id !== "pancode.exit" &&
+				(id !== "pancode.sidebar.toggle" || deps.actions.toggleSidebar !== undefined) &&
+				(id !== "pancode.header.focus" || deps.actions.headerFocus !== undefined) &&
+				deps.keybindings.matches(data, id),
+		)
+	)
+		return false;
+	if (deps.keybindings.matches(data, "pancode.exit"))
+		return matchesKey(data, "ctrl+d") && deps.editor.getText().length > 0 && deps.overlay.getState() === "closed";
+	if (
+		["pancode.exit", "pancode.leader", "tui.input.submit", "tui.select.confirm", "tui.select.cancel"].some((id) =>
+			deps.keybindings.matches(data, id as Keybinding),
+		) ||
+		matchesKey(data, "ctrl+c") ||
+		matchesKey(data, "escape")
+	)
+		return false;
+	const editable =
+		deps.overlay.getState() === "closed" ||
+		deps.overlay.getState() === "permission-confirm" ||
+		(deps.overlay.getState() === "dispatch-board" && deps.dispatchBoard.isInlineSteerOpen?.() === true) ||
+		search() !== null ||
+		owner().keyboardScope === "edit";
+	if (editable && (decodePrintableKey(data) !== undefined || deps.keybindings.matches(data, "tui.input.newLine")))
+		return true;
+	const navigation = [
+		"up",
+		"down",
+		"left",
+		"right",
+		"home",
+		"end",
+		"pageUp",
+		"pageDown",
+		"shift+up",
+		"shift+down",
+		"shift+left",
+		"shift+right",
+		"shift+home",
+		"shift+end",
+		"shift+ctrl+left",
+		"shift+alt+left",
+		"shift+ctrl+right",
+		"shift+alt+right",
+	] as const;
+	if (navigation.some((key) => matchesKey(data, key))) return true;
+	if (
+		deps.overlay.getState() !== "closed" &&
+		["tui.select.up", "tui.select.down"].some((id) => deps.keybindings.matches(data, id as Keybinding))
+	)
+		return true;
+	if (
+		deps.overlay.getState() === "closed" &&
+		["pageUp", "pageDown", "top", "bottom", "previousPrompt", "nextPrompt"].some((name) =>
+			deps.keybindings.matches(data, `tui.altScreen.${name}` as Keybinding),
+		)
+	)
+		return true;
+	return (
+		(deps.overlay.getState() === "closed" ||
+			search() !== null ||
+			owner().keyboardScope === "edit" ||
+			deps.overlay.getState() === "permission-confirm") &&
+		[
+			"undo",
+			"yank",
+			"yankPop",
+			"cursorLeft",
+			"cursorRight",
+			"cursorWordLeft",
+			"cursorWordRight",
+			"cursorLineStart",
+			"cursorLineEnd",
+			"deleteCharBackward",
+			"deleteCharForward",
+			"deleteWordBackward",
+			"deleteWordForward",
+			"deleteToLineStart",
+			"deleteToLineEnd",
+			"pageUp",
+			"pageDown",
+			"historyPrevious",
+			"historyNext",
+		].some((name) => deps.keybindings.matches(data, `tui.editor.${name}` as Keybinding))
+	);
 }
 
 function classifyInputAction(data: string, deps: InteractiveInputRuntimeDeps): RenderInputAction {

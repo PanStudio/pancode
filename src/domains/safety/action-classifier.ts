@@ -1261,9 +1261,17 @@ function classifyStore(args: Record<string, unknown> | undefined): Classificatio
 	return { actionClass: "write", reasons: reasonTarget === null ? [] : [`store-write: ${reasonTarget}`] };
 }
 
+function classifyScratchpad(args: Record<string, unknown> | undefined): Classification {
+	const op = args?.op;
+	if (op === "list" || op === "get") return { actionClass: "read", reasons: ["scratchpad:read"] };
+	if (op === "set" || op === "retire") return { actionClass: "write", reasons: ["scratchpad:write"] };
+	return { actionClass: "write", reasons: ["scratchpad:write"] };
+}
+
 export function classify(rawCall: ClassifierCall, memo?: PathWalkMemo): Classification {
 	const call = normalizeCallPaths(rawCall);
 	if (call.tool === ToolNames.Store) return classifyStore(call.args);
+	if (call.tool === ToolNames.Scratchpad) return classifyScratchpad(call.args);
 	// Cancelling a run stops a worker and changes no file, so the read-only gate
 	// admits it (CLI-P38); the steer tool still refuses a run this session did
 	// not dispatch. The class stays dispatch, and guide, approve and deny carry

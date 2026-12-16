@@ -21,7 +21,7 @@ import { budgetBlockReplayFrame } from "./budget-notice.js";
 import { compactUsage, turnUsageMeta } from "./live-telemetry.js";
 import {
 	boundRawInput,
-	boundRawRecord,
+	boundRawOutput,
 	boundString,
 	chunkText,
 	safeIso,
@@ -418,7 +418,7 @@ export function prepareAcpReplay(
 					kind: started?.kind ?? toolKind(name, resolveActionClass?.(name)),
 					status: (failed ? "failed" : "completed") satisfies AcpToolCallStatus,
 					...(content.length > 0 ? { content } : {}),
-					rawOutput: boundRawRecord({
+					rawOutput: boundRawOutput({
 						result: withoutImageData(payload?.result),
 						isError: failed,
 						...(notRun !== undefined ? { notRun } : {}),

@@ -48,7 +48,7 @@ import { AcpRequestError, acpErrorMessage } from "./errors.js";
 import type { AcpLiveTelemetry, AcpPromptTurn, PromptUsage } from "./live-telemetry.js";
 import {
 	boundRawInput,
-	boundRawRecord,
+	boundRawOutput,
 	boundString,
 	chunkText,
 	safeStoredIdentifier,
@@ -1290,7 +1290,7 @@ export function handleChatEvent(
 				kind: started?.kind ?? toolKind(toolName, toolName !== undefined ? resolveActionClass?.(toolName) : undefined),
 				status: toolStatus(event),
 				...(content.length > 0 ? { content } : {}),
-				rawOutput: boundRawRecord({
+				rawOutput: boundRawOutput({
 					result: withoutImageData(event.result),
 					isError: toolFailed(event),
 					...(toolNotRun(event) !== undefined ? { notRun: toolNotRun(event) } : {}),

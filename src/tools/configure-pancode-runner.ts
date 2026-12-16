@@ -24,6 +24,7 @@ import {
 import { settingsChangeKind } from "../core/settings-schema.js";
 import { validateSettings } from "../core/settings-validate.js";
 import { isRecord } from "../core/type-guards.js";
+import type { DiffDocument } from "../core/views/diff-model.js";
 import { pancodeStateDir } from "../core/xdg.js";
 import { renderYamlPreservingLayout } from "../core/yaml-preserve.js";
 import { guidanceForSettings, renderGuidance } from "../domains/prompts/runtime-guidance.js";
@@ -51,12 +52,16 @@ import {
 	validateConnectionPatchFields,
 	validateRollbackEntry,
 } from "./configure-pancode.js";
+import { generateDiffDocument } from "./diff-engine.js";
 import type { ToolSurface } from "./lazy-tool.js";
 import type { ToolResult } from "./tool-spec.js";
 
 const MAX_BATCH_CHANGES = 25;
 const MAX_VALUE_BYTES = 8192;
 const AUTONOMY_REFUSAL = "autonomy is changed only by the operator through /settings, pancode configure, or --autonomy";
+
+type PendingProposal = NonNullable<ConfigurePancodeState["pending"]>;
+const pendingDiffDocs = new WeakMap<PendingProposal, DiffDocument>();
 
 function eligiblePath(path: string): boolean {
 	return isEligibleSettingPath(path) && settingControl(path) !== undefined;
@@ -416,14 +421,18 @@ function runPreview(
 			c.kind === "connection" ? ({ kind: "connection", id: c.id } as const) : ({ kind: "control", path: c.path } as const),
 		);
 		const fileName = scope === "project" ? ".pancode/settings.local.yaml" : "settings.yaml";
-		const { lines: summaryLines, unifiedDiff } = diffSettingsChanges(
-			saved,
-			candidate,
-			diffEntries,
-			"before",
-			"after",
-			fileName,
-		);
+		const {
+			lines: summaryLines,
+			unifiedDiff,
+			beforeYaml,
+			afterYaml,
+		} = diffSettingsChanges(saved, candidate, diffEntries, "before", "after", fileName);
+		const diffDoc = generateDiffDocument({
+			filePath: fileName,
+			before: beforeYaml,
+			after: afterYaml,
+			language: "yaml",
+		});
 		const transportWarnings = effectiveChanges.flatMap((change) => {
 			if (change.kind !== "connection") return [];
 			const warning = plainHttpWarning(change.connection.url, change.id);
@@ -439,6 +448,7 @@ function runPreview(
 			return {
 				kind: "ok",
 				output: `Proposed ${scope} settings change (${fileName}, not applied: ${blocked}):\n${preview}\n\n${operatorSteps(effectiveChanges)}\nShow the operator this diff and these steps; do not try to apply it another way.${routing}${renderGuidance(guidanceForSettings())}`,
+				details: { diffDoc },
 			};
 		}
 		const { beforeSnapshot, absentBefore } = captureBeforeSnapshot(saved, candidate, effectiveChanges);
@@ -460,9 +470,11 @@ function runPreview(
 			preview,
 			expiresAt: Date.now() + 10 * 60_000,
 		};
+		pendingDiffDocs.set(state.pending, diffDoc);
 		return {
 			kind: "ok",
 			output: `Proposed ${scope} settings change (${fileName}):\n${preview}\n\nCall configure_pancode(action="apply", scope="${scope}", proposalId="${state.pending.id}") to show the operator the approval card. This proposal expires in 10 minutes.${routing}${renderGuidance(guidanceForSettings())}`,
+			details: { diffDoc },
 		};
 	} catch (error) {
 		return { kind: "error", message: error instanceof Error ? error.message : String(error) };
@@ -547,11 +559,18 @@ async function runApply(
 			proposal.paths.length === 1
 				? `Saved ${proposal.path}${fileLabel}. ${effect}`
 				: `Saved ${proposal.paths.length} settings (${proposal.paths.join(", ")})${fileLabel}. ${effect}`;
+		const diffDoc = pendingDiffDocs.get(proposal);
 		return {
 			kind: "ok",
 			output: syncNotice !== null ? `${summary}\n${syncNotice}` : summary,
 			// The apply call carries only the proposal id; the transcript row names the setting from this.
-			details: { scope: targetScope, path: proposal.path, paths: proposal.paths, changeId: proposal.id },
+			details: {
+				scope: targetScope,
+				path: proposal.path,
+				paths: proposal.paths,
+				changeId: proposal.id,
+				...(diffDoc !== undefined ? { diffDoc } : {}),
+			},
 		};
 	} catch (error) {
 		return { kind: "error", message: error instanceof Error ? error.message : String(error) };
@@ -1037,7 +1056,7 @@ function diffSettingsChanges(
 	oldHeader: string,
 	newHeader: string,
 	fileName = "settings.yaml",
-): { lines: string[]; unifiedDiff: string } {
+): { lines: string[]; unifiedDiff: string; beforeYaml: string; afterYaml: string } {
 	const lines: string[] = [];
 	const beforeDoc: Record<string, unknown> = {};
 	const afterDoc: Record<string, unknown> = {};
@@ -1060,10 +1079,17 @@ function diffSettingsChanges(
 	}
 	const render = (doc: Record<string, unknown>) =>
 		Object.keys(doc).length > 0 ? renderYamlPreservingLayout(null, doc) : "";
-	const patch = createTwoFilesPatch(fileName, fileName, render(beforeDoc), render(afterDoc), oldHeader, newHeader, {
+	const beforeYaml = render(beforeDoc);
+	const afterYaml = render(afterDoc);
+	const patch = createTwoFilesPatch(fileName, fileName, beforeYaml, afterYaml, oldHeader, newHeader, {
 		context: 3,
 	});
-	return { lines, unifiedDiff: boundPreviewLines(patch.trimEnd().split("\n"), 40, "more diff lines", true) };
+	return {
+		lines,
+		unifiedDiff: boundPreviewLines(patch.trimEnd().split("\n"), 40, "more diff lines", true),
+		beforeYaml,
+		afterYaml,
+	};
 }
 
 function changedSettingLines(path: string, before: unknown, after: unknown): string[] {

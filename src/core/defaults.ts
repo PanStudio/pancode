@@ -12,6 +12,7 @@ import type { StoreTagClass } from "@pancode/store/backend";
 import type { ConnectionDescriptor } from "../domains/providers/types/connection-descriptor.js";
 import type { ProfileId } from "../domains/system-one/profiles.js";
 import type { AutonomyLevel, YoloConfinement } from "../lib/autonomy/autonomy.js";
+import type { BuiltinThemeId, ContrastMode } from "./appearance-settings.js";
 import type { FundingDefinitions } from "./funding-config.js";
 import type { ModelTier } from "./model-tier.js";
 import type { RouteSetsRaw, RouteTableRaw } from "./route-layers.js";
@@ -265,6 +266,8 @@ interface InterfaceSettings {
 	terminalProgress: boolean;
 	/** Compact, standard, or detailed presentation across terminal surfaces; never changes model reasoning. */
 	outputDetail: OutputStyle;
+	/** Show a dimmed next-prompt suggestion in the empty terminal composer after a completed turn when eligible. */
+	nextPromptSuggestions: boolean;
 	/** Regular scrollback-preserving renderer or alternate-screen sticky layout. */
 	mode: TuiMode;
 	/** Target refresh rate in frames per second for terminal updates (1 to 1000). */
@@ -312,6 +315,14 @@ interface InterfaceSettings {
 	windowStartState: UserWindowSettings["windowStartState"];
 	/** Whether a login entry opens the PanCode window at sign-in; every settings surface reconciles the entry. */
 	openAtLogin: boolean;
+	/** Built-in color theme for the terminal UI and PanTerm window; user settings only. */
+	theme: BuiltinThemeId;
+	/** Contrast floor for the terminal UI and PanTerm palette (normal WCAG AA or high AAA); user settings only. */
+	contrast: ContrastMode;
+	/** Font family name for the PanTerm window, or empty for the embedded default; user settings only. */
+	fontFamily: string;
+	/** Font size in logical pixels for the PanTerm window (8 to 36); user settings only. */
+	fontSize: number;
 }
 
 /**

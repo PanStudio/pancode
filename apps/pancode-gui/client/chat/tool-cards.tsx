@@ -25,7 +25,7 @@
  *    assistive technology.
  */
 
-import { memo, useMemo, useState } from "react";
+import { lazy, memo, Suspense, useMemo, useState } from "react";
 import type { TimelineItem } from "../../contracts/sessions.js";
 import { StatusMark } from "../design/status.js";
 import { STATUS_GLYPHS } from "../design/status-model.js";
@@ -34,7 +34,8 @@ import { parseJsonContainer } from "../render/json-tree-model.js";
 import { CopyButton, JsonTreeView } from "../render/Markdown.js";
 import { offersJsonTree } from "../render/markdown-model.js";
 import { ELAPSED_TITLE } from "./chat-turn.js";
-import { DiffView } from "./Diff.js";
+import type { DiffPanel } from "./diff-model.js";
+import type { OutputDetail } from "./output-detail-model.js";
 import { lineCountOf, OUTPUT_VISIBLE_LINES, resultLabel, spanClass } from "./tool-cards-model.js";
 import { type ToolImagesView, toolImagesView } from "./tool-image-model.js";
 import {
@@ -47,9 +48,20 @@ import {
 	type ToolLocation,
 	type ToolPresentation,
 	type ToolStep,
-	toolOpensAtMount,
+	toolOpensAtDetail,
 } from "./tool-presentation.js";
+import { useOutputDetail } from "./use-output-detail.js";
 import "./tool-cards.css";
+
+const DiffView = lazy(() => import("./Diff.js").then((module) => ({ default: module.DiffView })));
+
+function DiffSlot({ panel, detail }: { panel: DiffPanel; detail: OutputDetail }) {
+	return (
+		<Suspense fallback={<div className="diff is-empty" aria-busy="true" />}>
+			<DiffView panel={panel} detail={detail} />
+		</Suspense>
+	);
+}
 
 function FactStrip({ facts }: { facts: readonly ToolFact[] }) {
 	if (facts.length === 0) return null;
@@ -213,20 +225,23 @@ const STEP_GLYPH: Readonly<Record<ToolStep["status"], string>> = {
 };
 
 /** A gateway chain's steps, one line each, in the order they settled. The status is written, never colour alone. */
-function ChainSteps({ steps }: { steps: readonly ToolStep[] }) {
+function ChainSteps({ steps, detail }: { steps: readonly ToolStep[]; detail: OutputDetail }) {
 	if (steps.length === 0) return null;
 	return (
 		<ol className="tool-card__steps">
 			{steps.map((step) => (
-				<li className="tool-card__step" data-status={step.status} key={step.id}>
-					<span className="tool-card__glyph" aria-hidden="true">
-						{STEP_GLYPH[step.status]}
-					</span>
-					<span className="tool-card__verb">{step.name}</span>
-					<span className="tool-card__headline" title={step.headline}>
-						{step.headline}
-					</span>
-					<span className={step.status === "done" ? "sr-only" : "tool-card__state"}>{step.status}</span>
+				<li className="tool-card__step-item" key={step.id}>
+					<div className="tool-card__step" data-status={step.status}>
+						<span className="tool-card__glyph" aria-hidden="true">
+							{STEP_GLYPH[step.status]}
+						</span>
+						<span className="tool-card__verb">{step.name}</span>
+						<span className="tool-card__headline" title={step.headline}>
+							{step.headline}
+						</span>
+						<span className={step.status === "done" ? "sr-only" : "tool-card__state"}>{step.status}</span>
+					</div>
+					{step.diff !== undefined && step.diff !== null ? <DiffSlot panel={step.diff} detail={detail} /> : null}
 				</li>
 			))}
 		</ol>
@@ -273,16 +288,16 @@ function RawDisclosure({ item }: { item: TimelineItem }) {
  * always keeps its output visible, so an error is never mistaken for an empty
  * successful result.
  */
-function Body({ card, status }: { card: ToolPresentation; status: string }) {
+function Body({ card, status, detail }: { card: ToolPresentation; status: string; detail: OutputDetail }) {
 	if (status === "unknown" && card.body !== "diff") return <OutputBlock pane={card.output} />;
 	switch (card.body) {
 		case "diff":
 			// A change that did not land keeps the proposal on screen, labelled as not applied or unverified,
 			// with the error under it. Dropping the proposal erased what the operator had just turned down.
-			if (!card.failed) return card.diff === null ? null : <DiffView panel={card.diff} />;
+			if (!card.failed) return card.diff === null ? null : <DiffSlot panel={card.diff} detail={detail} />;
 			return (
 				<>
-					{card.diff?.diff ? <DiffView panel={card.diff} /> : null}
+					{card.diff?.diff || card.diff?.doc ? <DiffSlot panel={card.diff} detail={detail} /> : null}
 					<OutputBlock pane={card.output} />
 				</>
 			);
@@ -308,7 +323,7 @@ function Body({ card, status }: { card: ToolPresentation; status: string }) {
 			// no steps, and its refusal is the output.
 			return (
 				<>
-					<ChainSteps steps={card.steps} />
+					<ChainSteps steps={card.steps} detail={detail} />
 					{card.output.running || card.steps.length === 0 ? <OutputBlock pane={card.output} /> : null}
 				</>
 			);
@@ -324,20 +339,32 @@ export interface ToolCardProps {
 	readonly agent?: string | null;
 	/** Browser-measured running time, already formatted, or null when not worth showing. */
 	readonly elapsed?: string | null;
+	/** Transcript output detail tier; defaults to the live `useOutputDetail()` preference. */
+	readonly detail?: OutputDetail;
 }
 
 const TOOK_TITLE = "Time the engine spent on this call";
 
-export const ToolCard = memo(function ToolCard({ item, options, agent = null, elapsed = null }: ToolCardProps) {
+export const ToolCard = memo(function ToolCard({ item, options, agent = null, elapsed = null, detail }: ToolCardProps) {
+	const [hookDetail] = useOutputDetail();
+	const outputDetail = detail ?? hookDetail;
 	const card = presentTool(item, options ?? {});
-	const [open, setOpen] = useState(() => toolOpensAtMount(card));
+	const [userOpen, setUserOpen] = useState<boolean | null>(null);
+	const [trackedDetail, setTrackedDetail] = useState<OutputDetail>(outputDetail);
+	if (trackedDetail !== outputDetail) {
+		setTrackedDetail(outputDetail);
+		setUserOpen(null);
+	}
+	const open = userOpen ?? toolOpensAtDetail(card, outputDetail);
 	return (
 		<details
 			className={`tool-card is-${card.body}`}
 			data-tone={card.tone}
 			data-settled={card.settled ? "yes" : "no"}
 			open={open}
-			onToggle={(event) => setOpen(event.currentTarget.open)}
+			onToggle={(event) => {
+				if (event.currentTarget.open !== open) setUserOpen(event.currentTarget.open);
+			}}
 		>
 			<summary className="tool-card__head">
 				<span className="tool-card__glyph" aria-hidden="true">
@@ -375,7 +402,7 @@ export const ToolCard = memo(function ToolCard({ item, options, agent = null, el
 					<FactStrip facts={card.facts} />
 					{card.note === null ? null : <p className="tool-card__note">{card.note}</p>}
 					<Locations locations={card.locations} headline={card.headline} />
-					<Body card={card} status={item.status} />
+					<Body card={card} status={item.status} detail={outputDetail} />
 					<ToolImages view={toolImagesView(item, card.name)} />
 					<RawDisclosure item={item} />
 				</div>

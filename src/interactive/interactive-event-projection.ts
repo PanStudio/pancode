@@ -72,6 +72,8 @@ export interface InteractiveEventProjectionDeps {
 	 * on hosts that do not own a terminal to notify through.
 	 */
 	onTurnEnded?: () => void;
+	/** A live turn was aborted before reaching normal completion. */
+	onTurnAborted?: () => void;
 	refreshLiveWorkspaceGit: (force: boolean) => void;
 	refreshFooter: () => void;
 	requestRender: () => void;
@@ -273,6 +275,7 @@ export function createInteractiveEventProjection(deps: InteractiveEventProjectio
 		}),
 		deps.bus.subscribe("turn.aborted", () => {
 			deps.stopTerminalProgress();
+			deps.onTurnAborted?.();
 		}),
 		deps.chat.onEvent((event) => {
 			if (event.type !== "message_end" && event.type !== "agent_end") return;

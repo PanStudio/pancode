@@ -918,10 +918,11 @@ async function pantermEntry(
 	const command = await terminalCommand(paths);
 	if (command === null) return null;
 	const config = pantermConfigDir();
+	const { appearance } = readUserWindowSettings();
 	return {
 		paths: { ...paths, panterm, pantermConfig: config },
 		publish: () => {
-			writePantermConfig(config, pantermShell({ kind: "host", command }));
+			writePantermConfig(config, pantermShell({ kind: "host", command }), { appearance });
 		},
 	};
 }

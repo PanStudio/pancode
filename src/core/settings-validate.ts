@@ -9,6 +9,7 @@
 import { isAbsolute } from "node:path";
 import { scratchRootProblem } from "../lib/scratch-roots/scratch-roots.js";
 import { validationWrapperProblem } from "../lib/validation-wrappers/validation-wrappers.js";
+import { isValidFontFamily } from "./appearance-settings.js";
 import {
 	COUNCIL_MEMBER_LABEL_PATTERN,
 	DEFAULT_SETTINGS,
@@ -316,6 +317,22 @@ const CUSTOM_CHECKS: Readonly<Record<SettingsCustomCheckId, CustomCheck>> = {
 		return undefined;
 	},
 	keybindings: ({ issues }, path, value) => validateKeybindings(issues, path, value),
+	fontFamily: ({ issues }, path, value) => {
+		if (typeof value !== "string") {
+			issues.add(path, `expected a string, got ${describe(value)}`);
+			return undefined;
+		}
+		if (value === "") return "";
+		const trimmed = value.trim();
+		if (trimmed.length === 0 || !isValidFontFamily(trimmed)) {
+			issues.add(
+				path,
+				"expected an empty string or a font family name of 1 to 80 characters without control characters, quotes, or backslashes",
+			);
+			return undefined;
+		}
+		return trimmed;
+	},
 	hubReference: ({ issues }, path, value) => {
 		if (value === null || typeof value === "string") return value;
 		issues.add(path, `expected a string or null, got ${describe(value)}`);

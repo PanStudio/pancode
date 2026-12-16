@@ -68,7 +68,17 @@ export function resolveSettingsArea(name: string): SettingsAreaId | undefined {
 export const SETTINGS_AREA_GROUPS: Readonly<Record<SettingsAreaId, readonly string[]>> = {
 	recent: ["Pinned", "Recent", "Suggested"],
 	models: ["Connections", "Routes", "Reasoning & length", "Speed", "Quick switch", "Model tiers", "Funding"],
-	chat: ["Replies", "Alerts", "Recovery", "Transcript", "Keyboard", "Guidance", "Updates", "Graphical app"],
+	chat: [
+		"Appearance",
+		"Replies",
+		"Alerts",
+		"Recovery",
+		"Transcript",
+		"Keyboard",
+		"Guidance",
+		"Updates",
+		"Graphical app",
+	],
 	workers: ["Automatic routing", "Hosts", "Limits & retries", "Run history", "Loops"],
 	context: ["Compaction", "Context cleanup", "Proactive memory", "Semantic search"],
 	safety: ["Autonomy", "Safety judge", "Worker approvals", "Sandbox", "Review", "Spending & tool limits"],

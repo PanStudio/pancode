@@ -3,7 +3,9 @@
 import { readFileSync, statSync } from "node:fs";
 import * as Diff from "diff";
 import { isRecord } from "../core/type-guards.js";
+import type { DiffDocument } from "../core/views/diff-model.js";
 import { capDiffLine, DIFF_TRUNCATION_MARKER } from "../core/views/diff-rows.js";
+import { generateDiffDocument } from "./diff-engine.js";
 import { truncateUtf8 } from "./truncate-utf8.js";
 
 export interface Edit {
@@ -27,6 +29,13 @@ export interface EditDiffResult {
 	diff: string;
 	firstChangedLine: number | undefined;
 	/** Line counts of the whole change; the diff text itself is capped. */
+	addedLines: number;
+	removedLines: number;
+}
+
+export interface EditDiffDocumentResult {
+	diffDoc: DiffDocument;
+	firstChangedLine: number | undefined;
 	addedLines: number;
 	removedLines: number;
 }
@@ -667,4 +676,24 @@ export function generateDiffString(oldContent: string, newContent: string, conte
 
 	const diff = truncateUtf8(output.join("\n"), MAX_DIFF_BYTES, `\n${DIFF_TRUNCATION_MARKER}`);
 	return { diff, firstChangedLine, addedLines, removedLines };
+}
+
+export function generateEditDiffDocument(
+	before: string,
+	after: string,
+	opts?: { filePath?: string; language?: string; newFile?: boolean },
+): EditDiffDocumentResult {
+	const diffDoc = generateDiffDocument({
+		before,
+		after,
+		...(opts?.filePath !== undefined ? { filePath: opts.filePath } : {}),
+		...(opts?.language !== undefined ? { language: opts.language } : {}),
+		...(opts?.newFile !== undefined ? { newFile: opts.newFile } : {}),
+	});
+	return {
+		diffDoc,
+		firstChangedLine: diffDoc.summary.firstChangedLine,
+		addedLines: diffDoc.summary.addedLines,
+		removedLines: diffDoc.summary.removedLines,
+	};
 }

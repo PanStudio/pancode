@@ -275,6 +275,7 @@ export function openCollectivesOverlay(tui: TUI, deps: CollectivesOverlayDeps): 
 	}
 	const handle = showPancodeOverlayFrame(tui, body, {
 		markerId: "collectives",
+		size: "half",
 		title: "Collectives",
 		footerHint: (innerWidth) => body.footerHint(innerWidth),
 	});

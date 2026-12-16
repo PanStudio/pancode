@@ -15,6 +15,8 @@ import {
 	mayOffer,
 	normalizeReportTitle,
 	observeSession,
+	outboxEntry,
+	REPORT_ID,
 	type ReportArea,
 	type ReportDraft,
 	type ReportKind,
@@ -27,8 +29,10 @@ import {
 	recordOfferShown,
 	rememberIdentity,
 	reportFingerprint,
+	type SessionReportStatusRow,
 	saveReportDraft,
 	scrubText,
+	sessionReportStatus,
 	stripHiddenText,
 	updateOutbox,
 	validateReportTitle,
@@ -47,6 +51,9 @@ const REPORT_SHARE_NOTE =
 	"The operator may also share a diagnostic bundle, encrypted to the maintainers and deletable with forget; never pass --share or --send yourself, but you may tell them the command in docs/guide/troubleshooting.md#share-with-the-maintainers.";
 /** Unsent agent drafts an install keeps before the tool stops writing new ones. */
 const AGENT_DRAFT_LIMIT = 3;
+/** Bounded output caps for `action="status"` so the tool result stays strictly under 4,096 bytes. */
+const STATUS_MAX_ROWS = 15;
+const STATUS_MAX_BYTES = 3_500;
 
 const OFFER_QUESTION =
 	"This looks like a problem in PanCode itself. Should I draft a report? You read every word before anything is sent.";
@@ -78,7 +85,7 @@ export interface ReportToolDeps {
 	now?: () => Date;
 }
 
-interface ReportArgs {
+interface DraftOrOfferArgs {
 	action: "offer" | "draft";
 	kind: ReportKind;
 	title: string;
@@ -89,6 +96,8 @@ interface ReportArgs {
 	notKnown: string[];
 	area: ReportArea | null;
 }
+
+type ReportArgs = DraftOrOfferArgs | { action: "status" } | { action: "review"; draftId: string };
 
 function text(value: unknown): string {
 	return typeof value === "string" ? stripHiddenText(value).trim() : "";
@@ -101,7 +110,13 @@ function formatTitleFailure(failures: ReadonlyArray<string>, length: number, aft
 
 function parseArgs(args: Record<string, unknown>): ReportArgs | string {
 	const action = args.action;
-	if (action !== "offer" && action !== "draft") return 'action must be "offer" or "draft"';
+	if (action === "status") return { action: "status" };
+	if (action === "review") {
+		const draftId = text(args.draft_id);
+		if (!REPORT_ID.test(draftId)) return 'draft_id must be a report id (rpt_...) for action "review"';
+		return { action: "review", draftId };
+	}
+	if (action !== "offer" && action !== "draft") return 'action must be "offer", "draft", "status", or "review"';
 	if (!isOneOf(REPORT_KINDS, args.kind)) return `kind must be one of ${REPORT_KINDS.join(", ")}`;
 	const title =
 		action === "draft" && typeof args.title === "string" ? normalizeReportTitle(args.title) : text(args.title);
@@ -158,7 +173,10 @@ export function createReportTool(deps: ReportToolDeps): BuiltinToolSurface {
 		return reportFingerprint({ trigger: "agent", cause: title.toLowerCase().replace(/\s+/gu, " "), version });
 	};
 
-	const offer = async (args: ReportArgs, options: Parameters<BuiltinToolSurface["run"]>[1]): Promise<ToolResult> => {
+	const offer = async (
+		args: DraftOrOfferArgs,
+		options: Parameters<BuiltinToolSurface["run"]>[1],
+	): Promise<ToolResult> => {
 		const session = deps.session();
 		const sessionId = session?.id ?? null;
 		const fingerprint = fingerprintFor(sessionId, args.title);
@@ -195,7 +213,7 @@ export function createReportTool(deps: ReportToolDeps): BuiltinToolSurface {
 		return ok(REPORT_OFFER_REFUSED, { offered: true, answer: "declined" });
 	};
 
-	const draft = async (args: ReportArgs): Promise<ToolResult> => {
+	const draft = async (args: DraftOrOfferArgs): Promise<ToolResult> => {
 		const session = deps.session();
 		const sessionId = session?.id ?? null;
 		const unsent = unsentAgentDrafts(deps.stateDir);
@@ -256,7 +274,12 @@ export function createReportTool(deps: ReportToolDeps): BuiltinToolSurface {
 			identity,
 		);
 		saveReportDraft(deps.stateDir, saved);
-		updateOutbox(deps.stateDir, saved.id, { kind: saved.kind, title: saved.title, state: "draft" });
+		updateOutbox(deps.stateDir, saved.id, {
+			kind: saved.kind,
+			title: saved.title,
+			state: "draft",
+			...(sessionId !== null ? { sessionId } : {}),
+		});
 		const notice = deps.openReview();
 		notice?.(saved.id);
 		return ok(`Saved as ${saved.id} for the operator to review. ${REPORT_NOT_YOURS} ${REPORT_SHARE_NOTE}`, {
@@ -266,12 +289,68 @@ export function createReportTool(deps: ReportToolDeps): BuiltinToolSurface {
 		});
 	};
 
+	const status = (): ToolResult => {
+		const sessionId = deps.session()?.id ?? null;
+		if (sessionId === null) return ok("No active session; no reports to list.", { reports: [], total: 0, truncated: 0 });
+		const all = sessionReportStatus(deps.stateDir, sessionId);
+		if (all.length === 0) return ok("No reports in this session.", { sessionId, reports: [], total: 0, truncated: 0 });
+		const shown: SessionReportStatusRow[] = [];
+		const lines: string[] = ["id | state | kind | title"];
+		const footerFor = (omitted: number): string =>
+			`... and ${omitted} older report(s) in this session (run /report status to view all).`;
+		for (const row of all) {
+			if (shown.length >= STATUS_MAX_ROWS) break;
+			const line = [row.id, row.state, row.kind, row.title, ...(row.url !== null ? [row.url] : [])].join(" | ");
+			const remainingAfter = all.length - (shown.length + 1);
+			const candidate = remainingAfter > 0 ? [...lines, line, footerFor(remainingAfter)] : [...lines, line];
+			if (Buffer.byteLength(candidate.join("\n"), "utf8") > STATUS_MAX_BYTES) break;
+			shown.push(row);
+			lines.push(line);
+		}
+		const omitted = all.length - shown.length;
+		if (omitted > 0) lines.push(footerFor(omitted));
+		return ok(lines.join("\n"), { sessionId, reports: shown, total: all.length, truncated: omitted });
+	};
+
+	const review = (draftId: string): ToolResult => {
+		const sessionId = deps.session()?.id ?? null;
+		const uniformRefusal = `Draft ${draftId} is not an unsent draft in this session.`;
+		if (sessionId === null || !REPORT_ID.test(draftId)) return ok(uniformRefusal, { draftId, queued: false });
+		const savedDraft = readReportDraft(deps.stateDir, draftId);
+		const entry = outboxEntry(deps.stateDir, draftId);
+		// Ownership check FIRST so non-owned ids never leak cross-session outbox state.
+		const owned = savedDraft?.sessionId === sessionId || entry?.sessionId === sessionId;
+		if (!owned) return ok(uniformRefusal, { draftId, queued: false });
+		if (entry?.state === "sending")
+			return ok(
+				`${draftId} is currently in state "sending" (its last send attempt may have been filed). Ask the operator to check in a terminal with \`pancode report send ${draftId}\` or \`/report send ${draftId}\`.`,
+				{ draftId, queued: false, state: "sending" },
+			);
+		if (entry?.state === "sent" || entry?.state === "withdrawn")
+			return ok(`${draftId} is already ${entry.state}.`, { draftId, queued: false, state: entry.state });
+		if (savedDraft === null) return ok(uniformRefusal, { draftId, queued: false });
+		const open = deps.openReview();
+		if (open !== null) {
+			open(draftId);
+			return ok(
+				`Queued operator review for ${draftId}. It opens once this turn settles (or falls back to a /report send notice if another panel is active). The operator decides whether to send, forget, or keep it. ${REPORT_NOT_YOURS}`,
+				{ draftId, queued: true },
+			);
+		}
+		return ok(
+			`No interactive review surface is attached here; the operator can review, send, or forget ${draftId} in a terminal with \`pancode report send ${draftId}\` or \`pancode report forget ${draftId}\`.`,
+			{ draftId, queued: false },
+		);
+	};
+
 	return {
 		...reportToolSurface,
 		async run(raw, options): Promise<ToolResult> {
 			const args = parseArgs((raw ?? {}) as Record<string, unknown>);
 			if (typeof args === "string") return { kind: "error", message: `report: ${args}` };
 			try {
+				if (args.action === "status") return status();
+				if (args.action === "review") return review(args.draftId);
 				return args.action === "offer" ? await offer(args, options) : await draft(args);
 			} catch (error) {
 				return { kind: "error", message: `report: ${error instanceof Error ? error.message : String(error)}` };

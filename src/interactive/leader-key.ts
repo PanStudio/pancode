@@ -80,6 +80,7 @@ interface LeaderKeyControllerDeps {
 export interface LeaderKeyController {
 	isPending(): boolean;
 	route(data: string): boolean;
+	select(index: number): boolean;
 	reset(): void;
 	dispose(): void;
 }
@@ -105,6 +106,15 @@ export function createLeaderKeyController(deps: LeaderKeyControllerDeps): Leader
 				const targets = deps.leaderTargets();
 				setState(routeMenuKey(data, state, targets, deps), targets);
 			}
+			return true;
+		},
+		select(index) {
+			if (state.status !== "pending" || !Number.isFinite(index)) return false;
+			const targets = deps.leaderTargets();
+			if (targets.length === 0) return false;
+			const clamped = Math.max(0, Math.min(targets.length - 1, Math.trunc(index)));
+			if (clamped === state.selected) return false;
+			setState({ status: "pending", selected: clamped }, targets);
 			return true;
 		},
 		reset: () => setState(IDLE_LEADER_STATE),

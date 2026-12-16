@@ -112,6 +112,32 @@ function wireSidebarRailSubscriptions(
 	if (stopPlans) cleanups.push(stopPlans);
 }
 
+function attachSessionFileListeners(
+	deps: InteractiveDeps,
+	sessionFile: ReturnType<typeof createSessionFileRecorder>,
+): Array<() => void> {
+	// The live record follows the permission card and session switches for every live interactive session,
+	// writing `--session-file` when configured and updating `stateDir/live/<id>.json` for all open sessions.
+	const cleanups: Array<() => void> = [
+		deps.bus.subscribe("approval.requested", (payload) => sessionFile.observeApprovalRequested(payload)),
+		deps.bus.subscribe("approval.resolved", (payload) => sessionFile.observeApprovalResolved(payload)),
+		deps.bus.subscribe("session.reattached", () => sessionFile.observeSessionChanged()),
+	];
+	if (deps.sessionFile) {
+		// A clean exit records first with what ended it; a signal records in the drain while the session is still
+		// readable; anything else that ends the process records at exit. /restart hands the record to its child.
+		const recordAt = (code: number): void => {
+			if (getTerminationCoordinator().hasExitHandoff() || isRestartHandoff()) return;
+			sessionFile.record(sessionFileOutcomeForExitCode(code), code);
+		};
+		getTerminationCoordinator().onDrain(() => recordAt(getTerminationCoordinator().getExitCode()));
+		const onProcessExit = (code: number): void => recordAt(code);
+		process.once("exit", onProcessExit);
+		cleanups.push(() => process.off("exit", onProcessExit));
+	}
+	return cleanups;
+}
+
 export async function createInteractiveApplication(host: InteractiveDeps): Promise<number> {
 	const deps = presentContextCommands(host);
 	const initialInterface = deps.getSettings?.().interface;
@@ -234,25 +260,7 @@ export async function createInteractiveApplication(host: InteractiveDeps): Promi
 			}
 		},
 	});
-	// The live record follows the permission card and session switches for every live interactive session,
-	// writing `--session-file` when configured and updating `stateDir/live/<id>.json` for all open sessions.
-	const sessionFileCleanups: Array<() => void> = [
-		deps.bus.subscribe("approval.requested", (payload) => sessionFile.observeApprovalRequested(payload)),
-		deps.bus.subscribe("approval.resolved", (payload) => sessionFile.observeApprovalResolved(payload)),
-		deps.bus.subscribe("session.reattached", () => sessionFile.observeSessionChanged()),
-	];
-	if (deps.sessionFile) {
-		// A clean exit records first with what ended it; a signal records in the drain while the session is still
-		// readable; anything else that ends the process records at exit. /restart hands the record to its child.
-		const recordAt = (code: number): void => {
-			if (getTerminationCoordinator().hasExitHandoff() || isRestartHandoff()) return;
-			sessionFile.record(sessionFileOutcomeForExitCode(code), code);
-		};
-		getTerminationCoordinator().onDrain(() => recordAt(getTerminationCoordinator().getExitCode()));
-		const onProcessExit = (code: number): void => recordAt(code);
-		process.once("exit", onProcessExit);
-		sessionFileCleanups.push(() => process.off("exit", onProcessExit));
-	}
+	const sessionFileCleanups = attachSessionFileListeners(deps, sessionFile);
 	const disposeSessionFileListeners = (): void => {
 		for (const cleanup of sessionFileCleanups.splice(0)) cleanup();
 	};
@@ -344,6 +352,7 @@ export async function createInteractiveApplication(host: InteractiveDeps): Promi
 		get sidebarRail() {
 			return sidebarRail;
 		},
+		suggestionController: null,
 		get contextBoard() {
 			return contextBoard;
 		},

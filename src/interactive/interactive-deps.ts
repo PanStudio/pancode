@@ -19,7 +19,7 @@ import type { ExtensionRuntimeHookBridge } from "../domains/extensions/runtime-h
 import type { HubContract } from "../domains/hub/index.js";
 import { expandSubmitText, type McpSubmitReader, type SubmitExpansion } from "../domains/hub/submit-expansion.js";
 import type { InteropContract } from "../domains/interop/index.js";
-import type { TaskMemoryOperatorStatus } from "../domains/memory/index.js";
+import type { NextPromptSuggestionService, TaskMemoryOperatorStatus } from "../domains/memory/index.js";
 import type { ProvidersContract, ThinkingLevel } from "../domains/providers/index.js";
 import type { AutonomyReport } from "../domains/safety/autonomy-window.js";
 import type { FleetHostSnapshot } from "../domains/scheduling/cluster.js";
@@ -141,6 +141,8 @@ export interface InteractiveDeps {
 	userTasksInbox?: UserTasksInboxWatcher;
 	/** Live, read-only task-memory state for status surfaces and the /memory overlay. */
 	getTaskMemoryStatus?: () => TaskMemoryOperatorStatus;
+	/** Background next-prompt suggestion service for interactive TUI sessions (#55). */
+	readonly nextPromptSuggestions?: NextPromptSuggestionService;
 	/** Newest structured handoff available for an opt-in seed, when enabled. */
 	getTaskMemorySeedOffer?: () => { source: string; count: number } | null;
 	/** Merge the newest structured handoff into the current task bank. */

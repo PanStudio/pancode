@@ -29,6 +29,7 @@ import type { GoalNav } from "../sidebar-goals.js";
 import type { SidebarNavController } from "../sidebar-nav.js";
 import type { SidebarRail } from "../sidebar-rail.js";
 import type { StreamIngress } from "../stream-pacer.js";
+import type { SuggestionController } from "../suggestion-controller.js";
 import type { TerminalLease } from "../terminal-lease.js";
 import type { WorkspaceFacts } from "../workspace-facts.js";
 import type { createAppEditor } from "./editor.js";
@@ -113,6 +114,8 @@ export interface ApplicationScope {
 	readonly goalNav: GoalNav | null;
 	/** Managed-window Projects/Fleet side rail when host-eligible; null otherwise. */
 	readonly sidebarRail: SidebarRail | null;
+	/** Next-prompt suggestion controller when `deps.nextPromptSuggestions` is provided; null otherwise (#55). */
+	suggestionController: SuggestionController | null;
 	/** This process's own turn: parked on the operator, in flight, or idle. The current thread's mark follows it. */
 	readonly turnState: () => TurnSurfaceState;
 	readonly contextBoard: ContextBoard | null;

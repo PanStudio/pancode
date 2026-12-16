@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { PANCODE_APP_KEYBINDINGS } from "../../domains/config/keybindings.js";
-import { getKeybindings, visibleWidth } from "../../engine/tui.js";
-import { actionKeyLabel, formatKeyLabel } from "../keybinding-manager.js";
+import { visibleWidth } from "../../engine/tui.js";
+import { actionKeyLabel } from "../keybinding-manager.js";
 import type { RailFocusHint } from "../keyboard-owner.js";
 import { GLYPH } from "../theme/glyphs.js";
 
@@ -71,12 +71,6 @@ function boundKeys(id: keyof typeof PANCODE_APP_KEYBINDINGS): string {
 	return actionKeyLabel(id) ?? "";
 }
 
-function firstKey(id: "tui.input.submit" | "tui.input.newLine" | "tui.select.cancel"): string | null {
-	const key = getKeybindings().getKeys(id)[0];
-	if (!key) return null;
-	return key === "escape" ? "Esc" : formatKeyLabel(key);
-}
-
 /** `Alt+M model`: the hint row names an action in the lower-case word the rest of the row speaks. */
 function catalogEntry(id: keyof typeof PANCODE_APP_KEYBINDINGS): string | null {
 	const keys = boundKeys(id);
@@ -88,12 +82,19 @@ function catalogEntries(ids: ReadonlyArray<keyof typeof PANCODE_APP_KEYBINDINGS>
 }
 
 /** The keys that answer this moment. They hold still; only the learning beside them changes. */
-function immediateEntries(context: ComposerKeyContext, facts: KeyHintFacts): string[] {
-	const submit = firstKey("tui.input.submit");
-	const cancel = firstKey("tui.select.cancel");
-	const newline = firstKey("tui.input.newLine");
-	const enter = (what: string): string[] => (submit ? [`${submit} ${what}`] : []);
-	const esc = (what: string): string[] => (cancel ? [`${cancel} ${what}`] : []);
+function immediateEntries(context: ComposerKeyContext, facts: KeyHintFacts, narrow: boolean): string[] {
+	const submitKey = actionKeyLabel("tui.input.submit");
+	const cancelKey = actionKeyLabel("tui.select.cancel");
+	const newlineKey = actionKeyLabel("tui.input.newLine");
+	const clearKey = actionKeyLabel("pancode.editor.clear");
+	const undoKey = actionKeyLabel("tui.editor.undo");
+	const enter = (what: string): string[] => (submitKey ? [`${submitKey} ${what}`] : []);
+	const esc = (what: string): string[] => (cancelKey ? [`${cancelKey} ${what}`] : []);
+	const escOrCtrlC = (what: string): string[] => [
+		cancelKey && cancelKey !== "Ctrl+C" ? `${cancelKey}/Ctrl+C ${what}` : `Ctrl+C ${what}`,
+	];
+	const clearEntry = (): string[] => (clearKey ? [`${clearKey} clears`] : []);
+	const undoEntry = (): string[] => (undoKey ? [`${undoKey} undo`] : []);
 	const background = (): string[] => {
 		if (facts.backgroundable !== true) return [];
 		const entry = catalogEntry("pancode.dispatch.background");
@@ -102,10 +103,11 @@ function immediateEntries(context: ComposerKeyContext, facts: KeyHintFacts): str
 	const colon = context.indexOf(":");
 	if (colon > 0) {
 		const name = context.slice(colon + 1);
-		if (context.startsWith("command:")) return enter(`runs ${name}`);
-		if (context.startsWith("run-command:")) return [...enter(`runs ${name}`), ...esc("stops the run")];
-		if (context.startsWith("usage:")) return enter(`shows what ${name} needs`);
-		return enter(`checks ${name}`);
+		if (context.startsWith("command:")) return [...enter(`runs ${name}`), ...clearEntry(), ...undoEntry()];
+		if (context.startsWith("run-command:"))
+			return [...enter(`runs ${name}`), ...esc("stops"), ...clearEntry(), ...undoEntry()];
+		if (context.startsWith("usage:")) return [...enter(`shows what ${name} needs`), ...clearEntry()];
+		return [...enter(`checks ${name}`), ...clearEntry()];
 	}
 	switch (context) {
 		case "idle":
@@ -114,22 +116,33 @@ function immediateEntries(context: ComposerKeyContext, facts: KeyHintFacts): str
 			// After a failed turn the two ways forward are the receipt's and the status bar's, so the row states them too (N1).
 			return [`${GLYPH.up} recalls prompt`, ...catalogEntries([IDLE_MODEL])];
 		case "send":
-			return [...enter("sends"), ...(newline ? [`${newline} newline`] : [])];
+			return [
+				...enter("sends"),
+				...(!narrow && newlineKey ? [`${newlineKey} newline`] : []),
+				...clearEntry(),
+				...undoEntry(),
+			];
 		case "send-shell":
 			// The composer's bottom rail owns the `!` shell disclosure and `Enter runs`.
-			return [];
+			return [...clearEntry(), ...undoEntry()];
 		case "steer":
-			return [...enter("steers at the next step"), ...esc("stops the run"), ...background()];
+			return [
+				...enter("steers at the next step"),
+				...esc("stops the run"),
+				...clearEntry(),
+				...undoEntry(),
+				...background(),
+			];
 		case "steer-empty":
-			return ["Type to steer", ...esc("stops the run"), ...background()];
+			return ["Type to steer", ...escOrCtrlC("stops the run"), ...background()];
 		case "hold":
-			return [...enter("holds your message"), ...esc("stops")];
+			return [...enter("holds your message"), ...esc("stops"), ...clearEntry(), ...undoEntry()];
 		case "hold-empty":
-			return esc("stops");
+			return escOrCtrlC("stops");
 		case "shell":
-			return esc("stops the command");
+			return escOrCtrlC("stops the command");
 		case "shell-refused":
-			return esc("stops what is running, then Enter runs this");
+			return [...esc(narrow ? "stops" : "stops what is running"), ...clearEntry(), ...undoEntry()];
 		case "stopping":
 			// Esc already went in; offering it again read as if the first press had not landed (HS18).
 			return ["Stop sent, waiting for exit"];
@@ -172,10 +185,7 @@ export function footerKeyHint(
 	facts: KeyHintFacts = {},
 ): string | null {
 	if (context === "surface") return null;
-	// Sending is the composer's plain meaning, so with guidance off a draft needs no reminding. Everything else is a
-	// surprise worth stating, and idle keeps its three keys.
-	if (facts.learning === false && context === "send") return null;
-	const pinned = fitWhole(immediateEntries(context, facts), width);
+	const pinned = fitWhole(immediateEntries(context, facts, narrow), width);
 	const lead = pinned.join(HINT_SEPARATOR);
 	const room = pinned.length > 0 ? width - visibleWidth(lead) - visibleWidth(HINT_SEPARATOR) : width;
 	const extras =
@@ -194,24 +204,4 @@ function fitWhole(entries: readonly string[], width: number): string[] {
 		kept.push(entry);
 	}
 	return kept;
-}
-
-/**
- * The empty composer's arrow destinations that are live now, `↓ workers  → tasks  ← rail` (keys spec row E). Narrow,
- * the labels close up; narrower still, nothing is drawn rather than a cut hint.
- */
-export function edgeKeyHint(edges: KeyHintFacts["edges"], width: number): string | null {
-	if (!edges) return null;
-	const live = (
-		[
-			[edges.workers, GLYPH.down, "workers"],
-			[edges.tasks, GLYPH.right, "tasks"],
-			[edges.rail, GLYPH.left, "rail"],
-		] as const
-	).filter(([on]) => on);
-	if (live.length === 0) return null;
-	const full = live.map(([, arrow, word]) => `${arrow} ${word}`).join("  ");
-	if (visibleWidth(full) <= width) return full;
-	const compact = live.map(([, arrow, word]) => `${arrow}${word}`).join(" ");
-	return visibleWidth(compact) <= width ? compact : null;
 }

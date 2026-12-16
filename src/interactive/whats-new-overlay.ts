@@ -88,8 +88,8 @@ export function openWhatsNewOverlay(
 	);
 	return showPancodeOverlayFrame(tui, body, {
 		markerId: "whats-new",
+		size: "small",
 		title: `What's new in PanCode ${to}`,
-		adaptiveHeight: true,
 		footerHint: (innerWidth) =>
 			buildResponsiveHint(
 				body.overflows()

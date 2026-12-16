@@ -60,6 +60,8 @@ export const BUILTIN_TOOLS: Readonly<Record<BuiltinToolName, BuiltinToolRow>> = 
 	[ToolNames.Store]: row("observe", "read", "sequential", "gateway", "every"),
 	// Reads the session task bank and durable store without writing; only the orchestrator owns the task bank.
 	[ToolNames.MemoryRecall]: row("observe", "read", "parallel", "gateway", "orchestrator"),
+	// Base class is read; action-classifier.ts classifies mutating ops (set/retire) as write, and sequential avoids racing the store lock.
+	[ToolNames.Scratchpad]: row("observe", "read", "sequential", "gateway", "orchestrator"),
 	[ToolNames.Write]: row("mutate", "write", "sequential", "direct", "every"),
 	[ToolNames.Edit]: row("mutate", "write", "sequential", "direct", "every"),
 	[ToolNames.Bash]: row("execute", "execute", "sequential", "direct", "shell"),
