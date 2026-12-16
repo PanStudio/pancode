@@ -26,7 +26,7 @@ import { isIndexablePath, languageForPath } from "../codewiki/paths.js";
 import { CODEWIKI_VERSION, type Codewiki, type CodewikiFile } from "../codewiki/schema.js";
 import { findResumableWikiStagingDir } from "./generate.js";
 import { readWikiMeta } from "./meta.js";
-import { planWikiGeneration, type ResolvedWikiDepth, type WikiDepth } from "./plan.js";
+import { effectiveOwnerCeiling, planWikiGeneration, type ResolvedWikiDepth, type WikiDepth } from "./plan.js";
 import { MAX_PAGE_ATTEMPTS, pendingPages, readWikiPlanFile } from "./plan-store.js";
 import { readWikiSnapshotSync } from "./reader-snapshot.js";
 import { captureWikiSourceContent } from "./source-content.js";
@@ -82,6 +82,7 @@ export interface WikiPreflightResult {
 	pagesPlanned: number;
 	pendingPages: number;
 	pagesToWrite: number;
+	maxPagesToWrite: number;
 	needsPlanPass: boolean;
 	depth?: ResolvedWikiDepth;
 	connectionId: string | null;
@@ -224,6 +225,7 @@ export function computeWikiPreflight(input: ComputeWikiPreflightInput): WikiPref
 	let status: WikiPreflightResult["status"] = "ready";
 	let pagesPlanned = 0;
 	let pendingCount = 0;
+	let candidateOwners = 0;
 	let needsPlanPass = false;
 	let resumingStaging = false;
 	let depth: ResolvedWikiDepth | undefined;
@@ -246,6 +248,7 @@ export function computeWikiPreflight(input: ComputeWikiPreflightInput): WikiPref
 			const generation = planWikiGeneration(effectiveCodewiki, requestedDepth, { workspaceFiles });
 			depth = generation.depth;
 			pagesPlanned = generation.plan.pages.length;
+			candidateOwners = generation.plan.pages.filter((page) => page.path !== "architecture.md").length;
 			pagePaths = filterOnlyPages(
 				generation.plan.pages.map((page) => page.path),
 				input.onlyPages,
@@ -277,6 +280,7 @@ export function computeWikiPreflight(input: ComputeWikiPreflightInput): WikiPref
 			depth = savedPlan?.depth ?? existingMeta.generation?.depth;
 			pagePaths = filterOnlyPages(changedPaths, input.onlyPages);
 			pagesPlanned = savedPlan?.pages.length ?? contentPages.length;
+			candidateOwners = (savedPlan?.pages ?? contentPages).filter((page) => page.path !== "architecture.md").length;
 			pendingCount = pagePaths.length;
 			needsPlanPass = Boolean(input.replan);
 			if (pendingCount === 0 && !input.replan) status = "up-to-date";
@@ -301,14 +305,22 @@ export function computeWikiPreflight(input: ComputeWikiPreflightInput): WikiPref
 	const boundedMaxPages = input.maxPages !== undefined ? Math.max(0, Math.floor(input.maxPages)) : undefined;
 	const pagesToWrite =
 		status !== "ready" ? 0 : boundedMaxPages !== undefined ? Math.min(pendingCount, boundedMaxPages) : pendingCount;
+	let maxPagesToWrite = pagesToWrite;
+	if (status === "ready" && needsPlanPass && input.onlyPages === undefined && depth !== undefined) {
+		const strategyCap = effectiveOwnerCeiling(depth, candidateOwners) + 1;
+		maxPagesToWrite = Math.max(
+			pagesToWrite,
+			boundedMaxPages !== undefined ? Math.min(strategyCap, boundedMaxPages) : strategyCap,
+		);
+	}
 	const selectedPaths = status === "ready" ? pagePaths.slice(0, pagesToWrite) : [];
 
 	const estimatedTokens =
-		status !== "ready" || (pagesToWrite === 0 && !needsPlanPass)
+		status !== "ready" || (maxPagesToWrite === 0 && !needsPlanPass)
 			? { input: 0, output: 0 }
 			: {
-					input: (needsPlanPass ? PLANNER_ESTIMATED_INPUT_TOKENS : 0) + pagesToWrite * PAGE_ESTIMATED_INPUT_TOKENS,
-					output: (needsPlanPass ? PLANNER_ESTIMATED_OUTPUT_TOKENS : 0) + pagesToWrite * PAGE_ESTIMATED_OUTPUT_TOKENS,
+					input: (needsPlanPass ? PLANNER_ESTIMATED_INPUT_TOKENS : 0) + maxPagesToWrite * PAGE_ESTIMATED_INPUT_TOKENS,
+					output: (needsPlanPass ? PLANNER_ESTIMATED_OUTPUT_TOKENS : 0) + maxPagesToWrite * PAGE_ESTIMATED_OUTPUT_TOKENS,
 				};
 
 	let likelyCost: string;
@@ -325,7 +337,7 @@ export function computeWikiPreflight(input: ComputeWikiPreflightInput): WikiPref
 	}
 
 	const stepSeconds = isLocal ? LOCAL_STEP_SECONDS : CLOUD_STEP_SECONDS;
-	const waves = pagesToWrite > 0 ? Math.ceil(pagesToWrite / pageConcurrency) : 0;
+	const waves = maxPagesToWrite > 0 ? Math.ceil(maxPagesToWrite / pageConcurrency) : 0;
 	const totalSeconds = status !== "ready" ? 0 : (needsPlanPass ? stepSeconds : 0) + waves * stepSeconds;
 	const likelyTime = formatLikelyTime(totalSeconds);
 
@@ -335,6 +347,7 @@ export function computeWikiPreflight(input: ComputeWikiPreflightInput): WikiPref
 		pagesPlanned,
 		pendingPages: pendingCount,
 		pagesToWrite,
+		maxPagesToWrite,
 		needsPlanPass,
 		...(depth !== undefined ? { depth } : {}),
 		connectionId,
@@ -364,8 +377,12 @@ export function formatWikiPreflight(
 	if (preview.status === "nothing-to-continue") {
 		return "Wiki continue preview: no pending wiki pages to continue.";
 	}
+	const hasUpperBound = preview.maxPagesToWrite > preview.pagesToWrite;
 	const pageUnit = preview.pagesToWrite === 1 ? "page" : "pages";
 	const pageNotes: string[] = [];
+	if (hasUpperBound) {
+		pageNotes.push("the planning pass decides");
+	}
 	if (preview.pendingPages > preview.pagesToWrite) {
 		pageNotes.push(`capped from ${preview.pendingPages} pending`);
 	}
@@ -378,13 +395,18 @@ export function formatWikiPreflight(
 	if (preview.needsPlanPass) {
 		pageNotes.push("includes planning pass");
 	}
-	const pagesLine = `  pages: ${preview.pagesToWrite} ${pageUnit} to write${pageNotes.length > 0 ? ` (${pageNotes.join("; ")})` : ""}`;
+	const pagesLine = hasUpperBound
+		? `  pages: ${preview.pagesToWrite} to ${preview.maxPagesToWrite} pages${pageNotes.length > 0 ? ` (${pageNotes.join("; ")})` : ""}`
+		: `  pages: ${preview.pagesToWrite} ${pageUnit} to write${pageNotes.length > 0 ? ` (${pageNotes.join("; ")})` : ""}`;
+	const likelyTimeLabel = hasUpperBound ? `up to ${preview.likelyTime}` : preview.likelyTime;
+	const likelyCostLabel =
+		hasUpperBound && preview.likelyCost !== "not priced" ? `up to ${preview.likelyCost}` : preview.likelyCost;
 	const lines = [
 		`Wiki ${preview.action} preview${preview.depth ? ` (${preview.depth})` : ""}:`,
 		pagesLine,
 		`  model: ${preview.routeLabel}`,
-		`  likely time: ${preview.likelyTime}`,
-		`  likely cost: ${preview.likelyCost}`,
+		`  likely time: ${likelyTimeLabel}`,
+		`  likely cost: ${likelyCostLabel}`,
 	];
 	if (options?.confirmCommand) {
 		lines.push(`  confirm: ${options.confirmCommand}`);

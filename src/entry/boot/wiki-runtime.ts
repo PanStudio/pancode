@@ -82,7 +82,13 @@ function buildConfirmCommand(action: Exclude<ContextWikiAction, { kind: "read" |
 
 function previewFingerprint(
 	action: Exclude<ContextWikiAction, { kind: "read" | "stop" }>,
-	preview: { pagesToWrite: number; routeLabel: string; likelyCost: string; pagePaths: readonly string[] },
+	preview: {
+		pagesToWrite: number;
+		maxPagesToWrite: number;
+		routeLabel: string;
+		likelyCost: string;
+		pagePaths: readonly string[];
+	},
 ): string {
 	const depth = action.kind === "generate" ? (action.depth ?? "auto") : "";
 	const maxPages = action.maxPages !== undefined ? String(action.maxPages) : "";
@@ -91,6 +97,7 @@ function previewFingerprint(
 		depth,
 		maxPages,
 		String(preview.pagesToWrite),
+		String(preview.maxPagesToWrite),
 		preview.routeLabel,
 		preview.likelyCost,
 		preview.pagePaths.join(","),
