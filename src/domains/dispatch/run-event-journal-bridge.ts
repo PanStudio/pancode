@@ -58,8 +58,14 @@ import { holdCutOffText, messageStopCompleted, redactSecretString } from "../../
 import { runTailEntryFromEvent } from "../../tools/dispatch-run-events.js";
 import { truncateUtf8 } from "../../tools/truncate-utf8.js";
 import { isThinkingEvent, workerTextDelta } from "../telemetry/worker-progress.js";
-import { defaultRunEventJournal, type RunEventJournalEntry, type RunEventJournalSink } from "./run-event-journal.js";
+import {
+	defaultRunEventJournal,
+	isRunEventJournalEnabled,
+	type RunEventJournalEntry,
+	type RunEventJournalSink,
+} from "./run-event-journal.js";
 import { parseToolCallFacts } from "./run-feed.js";
+import { appendRunFeedOutput, extractRunFeedOutput } from "./run-feed-outputs.js";
 
 /** Window one coalesced prose line covers. A viewer polls at the same cadence. */
 const TEXT_COALESCE_MS = 250;
@@ -378,6 +384,13 @@ export function attachRunEventJournalBridge(
 				flushText(runId);
 				feed.thinking = true;
 				journal.append(runId, { at: new Date().toISOString(), type: "thinking" });
+				return;
+			}
+			if (isRecord(event) && event.type === "tool_execution_end") {
+				if (isRunEventJournalEnabled()) {
+					const output = extractRunFeedOutput(event, new Date().toISOString());
+					if (output !== null) appendRunFeedOutput(runId, output);
+				}
 				return;
 			}
 			const feed = feedFor(runId);

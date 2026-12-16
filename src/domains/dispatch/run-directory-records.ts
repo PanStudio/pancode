@@ -45,7 +45,7 @@ function runDirectory(stateDir: string, runId: string): string {
 }
 
 /** The run directory and its parent must be real directories, never links, before a record lands in them. */
-function directoryIsPlain(path: string): boolean {
+export function directoryIsPlain(path: string): boolean {
 	try {
 		const stat = lstatSync(path, { throwIfNoEntry: false });
 		return stat === undefined || (stat.isDirectory() && !stat.isSymbolicLink());
