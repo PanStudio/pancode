@@ -23,6 +23,8 @@ export {
 	isFleetTool,
 	prepareFleetToolInstall,
 } from "./fleet-tool-install.js";
+export type { HostTab } from "./host-tab.js";
+export { hostTabArgv, planHostTab, probeHostTab } from "./host-tab.js";
 export { DISPATCH_INTENT_PATH_LIST_CAP, declaredScopeIntent } from "./intent.js";
 export type { RecordingReference } from "./recording.js";
 export { readRunRecording } from "./recording.js";

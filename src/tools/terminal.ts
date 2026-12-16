@@ -180,6 +180,17 @@ export function createTerminalTool(deps: TerminalToolDeps): BuiltinToolSurface {
 						details: { action: "open", name: opened.entry.name, exitCode },
 					};
 				}
+				if (plan.remote !== undefined) {
+					const { name } = opened.entry;
+					const on = plan.remote.endpoint.id;
+					const session = `pc-${plan.remote.name}`;
+					const state = opened.hostSession ?? "new";
+					return {
+						kind: "ok",
+						output: `terminal: opened ${name} on ${on} (${session}, ${state}).`,
+						details: { action: "open", name, kind: plan.kind, where: plan.where, host: on, session, state },
+					};
+				}
 				const placement =
 					plan.where === "tab"
 						? plan.hidden === true

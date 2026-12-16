@@ -19,6 +19,7 @@ import { basename, dirname, join } from "node:path";
 import { isSafeId } from "../core/safe-id.js";
 import type { LaunchFirst, SessionLaunch } from "../domains/agentives/mail-ops.js";
 import { attachSocketReady } from "../domains/attach/index.js";
+import type { HostTab } from "../domains/dispatch/index.js";
 import { WORKER_CONTROL_TOKEN_ENV } from "../domains/dispatch/worker-control-mailbox.js";
 import {
 	PANTERM_CLOSE_AFTER_RUN_FLAG,
@@ -148,6 +149,11 @@ export interface TerminalOpenPlan {
 	readonly session?: string;
 	/** command: the shell command, which runs outside the sandbox as the operator. */
 	readonly command?: string;
+	/**
+	 * A tab on a fleet host: the window runs `argv`, ssh into the host's keep-alive tmux session, where the Panos or
+	 * the command runs. `cwd` above is then only the local folder that ssh starts in.
+	 */
+	readonly remote?: HostTab;
 }
 
 interface TerminalOpened {
@@ -158,6 +164,8 @@ interface TerminalOpened {
 	readonly session?: string;
 	/** Something the caller should tell its operator, such as a launch without a creator link. */
 	readonly note?: string;
+	/** A host tab: whether its tmux session was started by this open or was already running on the host. */
+	readonly hostSession?: "new" | "reattached";
 }
 
 export interface PancodeLaunchRequest {
@@ -212,6 +220,19 @@ export interface TerminalHostOptions {
 	readonly bind?: () => Promise<TerminalBinding | { readonly unavailable: string }>;
 	/** Mint an owner-authenticated worker-control token for a local worker-view tab. */
 	readonly mintWorkerControlToken?: (runId: string) => string | null;
+	/** Asks a fleet host whether a host tab's session exists; absent runs the dispatch domain's ssh probe. */
+	readonly probeHostTab?: (tab: HostTab) => Promise<HostTabProbe>;
+}
+
+const HOST_SESSION = { exists: "reattached", absent: "new" } as const;
+type HostTabProbe =
+	| { readonly ok: true; readonly state: "exists" | "absent" }
+	| { readonly ok: false; readonly error: string };
+
+/** A host that is down or has no tmux refuses here, before any tab exists to show a dead ssh. */
+async function probeHostSession(tab: HostTab, probe: TerminalHostOptions["probeHostTab"]): Promise<HostTabProbe> {
+	if (probe !== undefined) return await probe(tab);
+	return await (await import("../domains/dispatch/index.js")).probeHostTab(tab.endpoint, tab.name);
 }
 
 const SURFACE_UNAVAILABLE: Readonly<Record<"run" | "acp", string>> = {
@@ -292,7 +313,11 @@ async function programFor(
 	let taskId: string | undefined;
 	let launchToken: string | undefined;
 	let note: string | undefined;
-	if (plan.kind === "panos") {
+	if (plan.remote !== undefined) {
+		// The host's tmux session runs the Panos or the command; this window runs only the ssh attached to it.
+		const title = pantermTabTitle(plan.title ?? `${plan.name} on ${plan.remote.endpoint.id}`);
+		built = binding.program(plan.remote.argv, { cwd: plan.cwd, title }, {});
+	} else if (plan.kind === "panos") {
 		const task = plan.task?.trim() || undefined;
 		if (task !== undefined && task.length > TERMINAL_TASK_MAX)
 			return failure("refused", `task is over ${TERMINAL_TASK_MAX} characters; put the detail in a file and name it`);
@@ -625,13 +650,16 @@ export function createTerminalHost(options: TerminalHostOptions): TerminalHost {
 				return { ok: true, entry, note: "The task board was already open." };
 			}
 		}
+		const probed = plan.remote !== undefined ? await probeHostSession(plan.remote, options.probeHostTab) : null;
+		if (probed !== null && !probed.ok) return failure("refused", probed.error);
 		const built = await programFor(plan, binding, sessionId, options.mintWorkerControlToken);
 		if (!built.ok) return built;
 		if (disposed || callerAborted() || sessionId !== options.sessionId())
 			return failure("failed", "session changed before opening surface");
 		const { program } = built;
 		// A custom tab title masks the live task title sent by OSC 0.
-		const title = plan.kind === "worker-view" || (plan.kind === "panos" && !plan.task) ? "" : program.title;
+		const live = plan.remote === undefined && (plan.kind === "worker-view" || (plan.kind === "panos" && !plan.task));
+		const title = live ? "" : program.title;
 		const ref = plan.run ?? plan.session ?? (plan.kind === "dashboard" ? sessionId : undefined);
 		const launch = {
 			cwd: program.cwd,
@@ -713,6 +741,7 @@ export function createTerminalHost(options: TerminalHostOptions): TerminalHost {
 			...(built.taskId !== undefined ? { taskId: built.taskId } : {}),
 			...(session !== undefined ? { session } : {}),
 			...(note !== undefined ? { note } : {}),
+			...(probed?.ok ? { hostSession: HOST_SESSION[probed.state] } : {}),
 		};
 	};
 

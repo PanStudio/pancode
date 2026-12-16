@@ -195,6 +195,14 @@ Split Right and Split Down in the Tab menu on macOS, while `Cmd+D` and
     (a dispatched run), `dashboard` (the agent board), `pancode-view` (an
     attached view of a live session) or `command` (an unsandboxed shell command
     that asks like unsandboxed `bash`).
+  - `open` with `host: "<fleet host id>"` and kind `panos` or `command` opens
+    the tab on that host: the tab runs `ssh` into a tmux session `pc-<name>`
+    that runs the host's PanCode or the command. The session lives on the host's
+    `tmux -L pancode` server, so closing the tab only detaches and opening the
+    same `host` and `name` again reattaches. `cwd` is a path on the host and is
+    required for a Panos. The host is read from your user settings only, and the
+    open asks like a command
+    ([host-tab.ts](../../src/domains/dispatch/host-tab.ts)).
   - `open-tab` and `open-pane` accept per-pane `NAME=value` environment entries
     passed only to the new pane's program (never `PANTERM_*`, `WSLENV`, or
     names with `:` or `/`, and automatically forwarded into WSL via `WSLENV` on
