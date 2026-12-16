@@ -1074,6 +1074,7 @@ export async function runBashCommand(command: string, options: RunBashCommandOpt
 			// member that exits takes none of the survivors' new CPU with it.
 			const spent: Array<{ at: number; ticks: number }> = [];
 			let seen: Map<number, { start: string; ticks: number }> | null = null;
+			let treeGone = false;
 			const sampleCpu = (): ReturnType<typeof scanLinuxCommandProcesses> => {
 				// Off Linux (no /proc) only output counts. With /proc, the command's processes are sampled by group and by
 				// descent into `killKnown`, so both idle tracking and cancellation cover double-forked daemons seen while running.
@@ -1100,8 +1101,16 @@ export async function runBashCommand(command: string, options: RunBashCommandOpt
 					if (settled || killSent) return;
 					const sample = sampleCpu();
 					if (performance.now() - lastActivity < idleMs) return;
-					// Nothing could be sampled, yet the command's group still has a member: not proof of idleness.
-					if (sample !== null && sample.members.size === 0 && hasOwnedProcesses()) return;
+					if (sample !== null && sample.members.size === 0) {
+						// Nothing could be sampled, yet the command's group still has a member: not proof of idleness.
+						if (hasOwnedProcesses()) return;
+						// The last process can exit during this tick, its output and `close` still unread: one more tick reads them.
+						// A command still open after that has an untracked process holding its pipes.
+						if (!treeGone) {
+							treeGone = true;
+							return;
+						}
+					}
 					if (sample !== null && sample.members.size > 0 && !cpuIdleAcross(spent, idleMs)) return;
 					idledOut = true;
 					timedOut = true;
