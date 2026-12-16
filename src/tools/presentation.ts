@@ -661,11 +661,13 @@ const TOOL_ROWS: Readonly<Record<string, ToolRowSpec>> = {
 		class: "delegate",
 		verbs: ["messaging", "messaged"],
 		verbsFor: (args) =>
-			args.action === "list" || args.action === "status"
+			args.action === "list" || args.action === "status" || args.action === "inbox"
 				? ["checking", "checked"]
 				: args.action === "assign"
 					? ["assigning", "assigned"]
-					: null,
+					: args.action === "withdraw"
+						? ["withdrawing", "withdrew"]
+						: null,
 		object: shared(ToolNames.Agents),
 		consumes: ["action", "to"],
 	},

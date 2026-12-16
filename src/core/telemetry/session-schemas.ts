@@ -242,6 +242,8 @@ export const MESSAGE_REMOVAL = vocabulary([
 	"restored",
 	"cancelled",
 	"resubmitted",
+	"taken",
+	"withdrawn",
 	"not-started",
 ]);
 /**

@@ -445,6 +445,8 @@ const MESSAGE_REMOVAL_WORDS = {
 	restored: "restored to the composer",
 	cancelled: "dropped unsent",
 	resubmitted: "taken off the queue to send as a fresh prompt",
+	taken: "taken off the queue and read mid-turn",
+	withdrawn: "withdrawn before delivery",
 	"not-started": "dropped because its prompt never started",
 } as const;
 

@@ -43,7 +43,14 @@ export type { LedgerIngress } from "./ledger.js";
 export { AgentLedger } from "./ledger.js";
 export type { MailDelivery, MailHost } from "./mail-host.js";
 export { launchedChild, mailHost, openMailHost, prepareSessionLaunch } from "./mail-host.js";
-export type { AgentListing, LaunchFirst, MailSendResult, MailTaskView, SessionLaunch } from "./mail-ops.js";
+export type {
+	AgentListing,
+	LaunchFirst,
+	MailSendResult,
+	MailTaskView,
+	MailWithdrawResult,
+	SessionLaunch,
+} from "./mail-ops.js";
 export { treeOrder } from "./mail-reach.js";
 export type { LedgerScan } from "./segment.js";
 export { agentivesRoot, ledgerDir, ledgerFilesVersion } from "./segment.js";

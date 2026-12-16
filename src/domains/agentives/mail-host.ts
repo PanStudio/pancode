@@ -13,6 +13,13 @@
  *
  * A task receipt wakes the assigner only on an outcome (blocked, done, failed, timeout); `claimed` is recorded and
  * shown in `list` and `tasks`, never handed to the model. Receipts go only to the assigner.
+ *
+ * A receipt for its assigner and a reply are answers a busy session is waiting on, so they are delivered urgent, as
+ * mail its sender marked urgent is. Other mail waits for the turn boundary, and `inbox` asks the seam for it sooner.
+ *
+ * A `withdraw` is settled between the two hosts and never reaches a model. The receiver decides it at admission: it
+ * asks the seam for the named mail, which the seam gives up only while its model has not read it, and answers through
+ * the receipt's `outcome`. Only a message or reply the same sender sent here can be withdrawn; a task cannot.
  */
 import { randomUUID } from "node:crypto";
 import { UNTRUSTED_CONTENT_BANNER } from "../../core/untrusted-content.js";
@@ -34,6 +41,7 @@ import {
 	TASK_RECEIPT_STATES,
 	TASK_TERMINAL_STATES,
 	type TaskReceiptState,
+	type WithdrawOutcome,
 } from "../../lib/mailbox/envelope.js";
 import {
 	awaitReceipt,
@@ -57,6 +65,7 @@ import {
 	type HeldTask,
 	type MailRecord,
 	type MailState,
+	type ReadableMail,
 	taskKey,
 } from "./mail-lines.js";
 import type {
@@ -68,6 +77,7 @@ import type {
 	MailSendResult,
 	MailTaskState,
 	MailTaskView,
+	MailWithdrawResult,
 	SessionLaunch,
 } from "./mail-ops.js";
 import { type CreationTree, invertKin, kinOf, type ReachOp, reachRefusal } from "./mail-reach.js";
@@ -80,6 +90,8 @@ const RECEIPT_WAIT_MS = 3000;
 const TIMER_MAX_MS = 2_147_000_000;
 /** Receipt states recorded and shown but never handed to the model: they start no turn (maintainer, 2026-12-10). */
 const SILENT_RECEIPTS: ReadonlySet<string> = new Set<TaskReceiptState>(["claimed"]);
+/** How much of a message's text names it in the waiting-mail notice. */
+const LABEL_SUBJECT_CHARS = 60;
 
 /** One admitted envelope for the model, rendered under the untrusted-content banner with its sender's address. */
 export interface MailDelivery {
@@ -93,6 +105,8 @@ export interface MailDelivery {
 	task?: string;
 	/** What the mail is about, for the session title: a task's title or a message's text. A receipt or notice has none. */
 	subject?: string;
+	/** Its kind, sender and task id or subject in a few words, for the waiting-mail notice. A host notice has none. */
+	label?: string;
 }
 
 export interface MailHost extends AgentCommsOps {
@@ -109,6 +123,8 @@ export interface MailHost extends AgentCommsOps {
 	noteLaunch(line: Extract<MailRecord, { kind: "launch" }>): Promise<void>;
 	/** The turn or run that carried a task ended and the model never reported it. */
 	settled(task: string, outcome: "done" | "failed", note: string): void;
+	/** The mail waiting for this session's turn boundary, taken from the seam: each is handed over once, here. */
+	inbox(): MailDelivery[];
 	/** The session that claimed a launch this session staged, once recorded here; null after `timeoutMs`. */
 	childOf(token: string, timeoutMs: number, signal?: AbortSignal): Promise<SessionAddress | null>;
 	close(): Promise<void>;
@@ -123,6 +139,16 @@ interface MailHostOptions {
 	 * stopped, and what could not be, in one clause for the timeout receipt. Without it the host only sends the receipt.
 	 */
 	interruptTask?(task: string, notice: string): Promise<string>;
+	/**
+	 * Take every delivery the seam still holds for the turn boundary and count it delivered, so the model can read it
+	 * mid-turn. Without it the inbox is always empty.
+	 */
+	takeWaiting?(): MailDelivery[];
+	/**
+	 * Its sender took back the mail with this envelope id. Remove it if the model has not read it (`withdrawn`); a mail
+	 * the seam no longer holds as unread is `delivered` and stays so. Without it every withdraw comes too late.
+	 */
+	withdraw?(mailId: string): WithdrawOutcome;
 	/**
 	 * True when this process created the session. Only such a session claims the launch it was started under: a
 	 * launch token handed to a process that resumes an existing session must not make its sender that session's
@@ -153,12 +179,19 @@ const RENDER_KIND: Record<Envelope["kind"], string> = {
 	reply: "reply",
 	"task.assign": "task",
 	"task.status": "task receipt",
+	withdraw: "withdrawal",
 };
 
 /** JSON keeps a field's own newlines and markup inside its line, so mail text cannot close the block. */
 const quoted = (text: string): string => JSON.stringify(text).replaceAll("</", "<\\/");
 
-function renderMail(envelope: Envelope, name: string | undefined, me: SessionAddress): string {
+/** A message's text as one short line. */
+function brief(text: string): string {
+	const line = text.replace(/\s+/g, " ").trim();
+	return line.length <= LABEL_SUBJECT_CHARS ? line : `${line.slice(0, LABEL_SUBJECT_CHARS - 3)}...`;
+}
+
+function renderMail(envelope: ReadableMail, name: string | undefined, me: SessionAddress): string {
 	const from = `${envelope.from}${name === undefined ? "" : ` (${quoted(name)})`}`;
 	const header =
 		envelope.operator === true
@@ -206,6 +239,33 @@ function renderMail(envelope: Envelope, name: string | undefined, me: SessionAdd
 	return lines.join("\n");
 }
 
+/** An admitted envelope as the seam hands it to the model; `task` is the held task it starts. */
+function deliveryOf(envelope: ReadableMail, name: string | undefined, me: SessionAddress, task?: string): MailDelivery {
+	const who = `${shortId(envelope.from)}${name === undefined ? "" : ` (${name})`}`;
+	const label =
+		envelope.kind === "task.assign" || envelope.kind === "task.status"
+			? `${RENDER_KIND[envelope.kind]} ${envelope.body.taskId} from ${who}`
+			: `${envelope.operator === true ? "operator message via" : `${RENDER_KIND[envelope.kind]} from`} ${who}: ${quoted(brief(envelope.body.text))}`;
+	return {
+		id: envelope.id,
+		text: renderMail(envelope, name, me),
+		origin: `mail from ${who}`,
+		// A receipt and a reply answer something this session started: it reads them at its next steering slot, not
+		// when a long turn ends. `claimed` never gets here.
+		urgent:
+			envelope.urgent === true ||
+			envelope.kind === "reply" ||
+			(envelope.kind === "task.status" && envelope.body.assigner === me),
+		label,
+		...(task === undefined ? {} : { task }),
+		...(envelope.kind === "task.assign"
+			? { subject: envelope.body.title }
+			: envelope.kind === "task.status"
+				? {}
+				: { subject: envelope.body.text }),
+	};
+}
+
 function heldView(task: HeldTask, me: SessionAddress): MailTaskView {
 	return {
 		assigner: task.assigner,
@@ -228,6 +288,8 @@ function assignedState(task: AssignedTask): MailTaskState {
 /** What an envelope does to its receiver; a `task.status` from the task's own assigner is that assigner's notice. */
 function reachOp(kind: Envelope["kind"], body: Envelope["body"], sender: SessionAddress): ReachOp {
 	if (kind === "message" || kind === "reply") return kind;
+	// Only a message or a reply is withdrawn, and the two reach alike: a withdraw goes wherever its mail could.
+	if (kind === "withdraw") return "message";
 	if (kind === "task.assign") return "assign";
 	return (body as Extract<Envelope, { kind: "task.status" }>["body"]).assigner === sender ? "assign" : "receipt";
 }
@@ -359,6 +421,16 @@ function admitRefusal(envelope: Envelope, me: SessionAddress, state: MailState, 
 		} else {
 			refusal = `task ${taskId} receipts go only to the assigner ${assigner}, not ${me}`;
 		}
+	} else if (refusal === null && envelope.kind === "withdraw") {
+		const { mailId } = envelope.body;
+		const target = state.received.get(mailId);
+		// Mail from anyone else is answered as unknown: a sender learns nothing about what others sent here.
+		if (target === undefined || target.from !== envelope.from)
+			refusal = `${me} accepted no mail ${mailId} from ${envelope.from}; there is nothing to withdraw`;
+		else if (target.kind !== "message" && target.kind !== "reply")
+			refusal = `mail ${mailId} is a ${RENDER_KIND[target.kind]}; only a message or a reply can be withdrawn`;
+		else if (target.operator === true)
+			refusal = `mail ${mailId} is the operator's message; an agent does not withdraw it`;
 	}
 	return refusal;
 }
@@ -467,62 +539,11 @@ async function openMailHostNow(options: MailHostOptions): Promise<MailHost> {
 		}
 	};
 
-	const deliver = (envelope: Envelope, task?: string): void => {
-		const name = nameOf(envelope.from);
-		options.deliver({
-			id: envelope.id,
-			text: renderMail(envelope, name, me),
-			origin: `mail from ${shortId(envelope.from)}${name === undefined ? "" : ` (${name})`}`,
-			urgent: envelope.urgent === true,
-			...(task === undefined ? {} : { task }),
-			...(envelope.kind === "task.assign"
-				? { subject: envelope.body.title }
-				: envelope.kind === "task.status"
-					? {}
-					: { subject: envelope.body.text }),
-		});
-	};
+	const deliver = (envelope: ReadableMail, task?: string): void =>
+		options.deliver(deliveryOf(envelope, nameOf(envelope.from), me, task));
 
-	/** Write, post and wait for the receiver's answer. */
-	const post = async (
-		draftOrBuild: EnvelopeDraft | (() => Promise<EnvelopeDraft | MailSendResult> | EnvelopeDraft | MailSendResult),
-	): Promise<MailSendResult> => {
-		const staged = await serial(async (): Promise<{ envelope: Envelope; problem: string | null } | MailSendResult> => {
-			const draft = typeof draftOrBuild === "function" ? await draftOrBuild() : draftOrBuild;
-			if ("status" in draft) return draft;
-			const to = draft.to;
-			if (to === me) return { status: "refused", id: null, to, reason: "a session does not send mail to itself" };
-			if (!(draft.kind === "message" && draft.operator === true)) {
-				const unreachable = sendRefusal(treeOf(), to, reachOp(draft.kind, draft.body, me));
-				if (unreachable !== null) return { status: "refused", id: null, to, reason: unreachable };
-			}
-			const envelope = { ...draft, v: 1, id: randomUUID(), from: me, createdAt: new Date().toISOString() };
-			const parsed = parseEnvelope(envelope);
-			if (!parsed.ok) return { status: "refused", id: null, to, reason: parsed.reason };
-			await record({ kind: "out", env: parsed.value });
-			await (await writer()).flush();
-			const why = postEnvelope(parsed.value, mailRoot);
-			if (why !== null) await record({ kind: "refused", id: envelope.id, reason: why.slice(0, 400) });
-			return { envelope: parsed.value, problem: why };
-		});
-		if ("status" in staged) return staged;
-		const { envelope, problem } = staged;
-		if (problem !== null) return { status: "refused", id: envelope.id, to: envelope.to, reason: problem };
-		const receipt = await awaitReceipt(addressedSession(envelope.to), envelope.id, RECEIPT_WAIT_MS, mailRoot);
-		if (receipt === null)
-			return {
-				status: "pending",
-				id: envelope.id,
-				to: envelope.to,
-				reason: "the receiver has not answered yet; it admits or refuses the envelope when its host next wakes",
-			};
-		if (receipt.status === "refused") {
-			const reason = receipt.reason ?? "refused";
-			await serial(() => record({ kind: "refused", id: envelope.id, reason }));
-			return { status: "refused", id: envelope.id, to: envelope.to, reason };
-		}
-		return { status: "accepted", id: envelope.id, to: envelope.to };
-	};
+	const post: MailCore["post"] = (draftOrBuild) =>
+		postMail({ me, mailRoot, serial, record, writer, treeOf, sendRefusal }, draftOrBuild);
 
 	/**
 	 * Move a held task and send its receipt when the assigner asked for that state. The send is handed back, never
@@ -639,24 +660,43 @@ async function openMailHostNow(options: MailHostOptions): Promise<MailHost> {
 		}
 	};
 
-	/** Admit one envelope by this session's own records; the receipt is the sender's answer. */
+	/**
+	 * Admit one envelope by this session's own records; the receipt is the sender's answer. An admitted withdraw is
+	 * carried out here, before that answer is written, so the answer says what became of the mail.
+	 */
 	const admit = async (
 		value: unknown,
-	): Promise<{ envelope: Envelope | null; refusal: string | null; added: boolean }> => {
+	): Promise<{ envelope: Envelope | null; refusal: string | null; added: boolean; outcome?: WithdrawOutcome }> => {
 		const parsed = parseEnvelope(value);
 		if (!parsed.ok)
 			return { envelope: null, refusal: `malformed envelope: ${parsed.reason}`.slice(0, 400), added: false };
 		const envelope = parsed.value;
 		const prior = state.inDecisions.get(envelope.id);
-		if (prior !== undefined) return { envelope, refusal: prior, added: false };
+		if (prior !== undefined) {
+			// A withdraw decided before a crash is answered again from the ledger, not asked of the seam a second time.
+			const decided: WithdrawOutcome | undefined =
+				prior !== null || envelope.kind !== "withdraw"
+					? undefined
+					: state.withdrawn.has(envelope.body.mailId)
+						? "withdrawn"
+						: "delivered";
+			return { envelope, refusal: prior, added: false, ...(decided === undefined ? {} : { outcome: decided }) };
+		}
 		const refusal = admitRefusal(envelope, me, state, treeOf());
+		let outcome: WithdrawOutcome | undefined;
+		if (refusal === null && envelope.kind === "withdraw") {
+			const { mailId } = envelope.body;
+			// A mail withdrawn once stays withdrawn: a repeat is told so instead of "delivered", which it never was.
+			outcome = state.withdrawn.has(mailId) ? "withdrawn" : (options.withdraw?.(mailId) ?? "delivered");
+		}
 		await record({
 			kind: "in",
 			env: envelope,
 			admit: refusal === null ? "accepted" : "refused",
 			...(refusal === null ? {} : { reason: refusal }),
+			...(outcome === undefined ? {} : { outcome }),
 		});
-		return { envelope, refusal, added: refusal === null };
+		return { envelope, refusal, added: refusal === null, ...(outcome === undefined ? {} : { outcome }) };
 	};
 
 	/** What an admitted envelope sets going. */
@@ -679,6 +719,9 @@ async function openMailHostNow(options: MailHostOptions): Promise<MailHost> {
 				}
 				return;
 			}
+			case "withdraw":
+				// Carried out at admission; nothing is handed to the model.
+				return;
 		}
 	};
 
@@ -686,13 +729,14 @@ async function openMailHostNow(options: MailHostOptions): Promise<MailHost> {
 		if (closed || mailbox === null) return;
 		await resolveLaunches();
 		for (const claim of mailbox.take()) {
-			const { envelope, refusal, added } = await admit(claim.value);
+			const { envelope, refusal, added, outcome } = await admit(claim.value);
 			if (envelope !== null) await (await writer()).flush();
 			mailbox.answer({
 				v: 1,
 				id: claim.id,
 				status: refusal === null ? "accepted" : "refused",
 				...(refusal === null ? {} : { reason: refusal }),
+				...(outcome === undefined ? {} : { outcome }),
 				at: new Date().toISOString(),
 			});
 			if ((added || (claim.recovered && refusal === null)) && envelope !== null) await after(envelope);
@@ -753,6 +797,7 @@ async function openMailHostNow(options: MailHostOptions): Promise<MailHost> {
 				if (held?.state === "ready") await move(held, "claimed");
 			}).catch(() => undefined);
 		},
+		inbox: () => options.takeWaiting?.() ?? [],
 		settled(task, outcome, note) {
 			void serial(async () => {
 				const held = state.held.get(task);
@@ -871,6 +916,65 @@ async function openMailHostNow(options: MailHostOptions): Promise<MailHost> {
 	mailbox = openMailbox(options.sessionId, wake, options.wake ?? {}, mailRoot);
 	await init;
 	return host;
+}
+
+/** What posting one envelope needs from its session's host. */
+interface PostCore {
+	me: SessionAddress;
+	mailRoot: string;
+	serial<T>(work: () => Promise<T> | T): Promise<T>;
+	record(rec: MailRecord): Promise<void>;
+	writer(): Promise<AgentLedger>;
+	treeOf(): CreationTree;
+	sendRefusal(tree: CreationTree, to: SessionAddress, op: ReachOp): string | null;
+}
+
+/** Write, post and wait for the receiver's answer. */
+async function postMail(
+	core: PostCore,
+	draftOrBuild: EnvelopeDraft | (() => Promise<EnvelopeDraft | MailSendResult> | EnvelopeDraft | MailSendResult),
+): Promise<MailSendResult> {
+	const { me, mailRoot, serial, record, writer, treeOf, sendRefusal } = core;
+	const staged = await serial(async (): Promise<{ envelope: Envelope; problem: string | null } | MailSendResult> => {
+		const draft = typeof draftOrBuild === "function" ? await draftOrBuild() : draftOrBuild;
+		if ("status" in draft) return draft;
+		const to = draft.to;
+		if (to === me) return { status: "refused", id: null, to, reason: "a session does not send mail to itself" };
+		if (!(draft.kind === "message" && draft.operator === true)) {
+			const unreachable = sendRefusal(treeOf(), to, reachOp(draft.kind, draft.body, me));
+			if (unreachable !== null) return { status: "refused", id: null, to, reason: unreachable };
+		}
+		const envelope = { ...draft, v: 1, id: randomUUID(), from: me, createdAt: new Date().toISOString() };
+		const parsed = parseEnvelope(envelope);
+		if (!parsed.ok) return { status: "refused", id: null, to, reason: parsed.reason };
+		await record({ kind: "out", env: parsed.value });
+		await (await writer()).flush();
+		const why = postEnvelope(parsed.value, mailRoot);
+		if (why !== null) await record({ kind: "refused", id: envelope.id, reason: why.slice(0, 400) });
+		return { envelope: parsed.value, problem: why };
+	});
+	if ("status" in staged) return staged;
+	const { envelope, problem } = staged;
+	if (problem !== null) return { status: "refused", id: envelope.id, to: envelope.to, reason: problem };
+	const receipt = await awaitReceipt(addressedSession(envelope.to), envelope.id, RECEIPT_WAIT_MS, mailRoot);
+	if (receipt === null)
+		return {
+			status: "pending",
+			id: envelope.id,
+			to: envelope.to,
+			reason: "the receiver has not answered yet; it admits or refuses the envelope when its host next wakes",
+		};
+	if (receipt.status === "refused") {
+		const reason = receipt.reason ?? "refused";
+		await serial(() => record({ kind: "refused", id: envelope.id, reason }));
+		return { status: "refused", id: envelope.id, to: envelope.to, reason };
+	}
+	return {
+		status: "accepted",
+		id: envelope.id,
+		to: envelope.to,
+		...(receipt.outcome === undefined ? {} : { outcome: receipt.outcome }),
+	};
 }
 
 /** What the comms operations need from their session's host. */
@@ -1085,6 +1189,49 @@ function createMailOps(core: MailCore): {
 				inReplyTo: original.id,
 				...(input.urgent === true ? { urgent: true } : {}),
 			});
+		},
+		async withdraw(input): Promise<MailWithdrawResult> {
+			await serial(resolveLaunches);
+			const mailId = input.mailId.trim();
+			const sent = state.sent.get(mailId);
+			if (sent === undefined) {
+				const task = [...state.assigned.values()].find((assigned) => assigned.envelope === mailId);
+				return {
+					status: "refused",
+					mailId,
+					to: task?.to ?? null,
+					reason:
+						task === undefined
+							? `this session sent no message or reply ${mailId}; withdraw names the id a send or reply returned`
+							: `mail ${mailId} assigned task ${task.taskId}; only a message or a reply can be withdrawn`,
+				};
+			}
+			const { to } = sent;
+			if (sent.operator)
+				return {
+					status: "refused",
+					mailId,
+					to,
+					reason: `mail ${mailId} is the operator's message; an agent does not withdraw it`,
+				};
+			const result = await post({ to, kind: "withdraw", body: { mailId } });
+			if (result.status === "refused") return { status: "refused", mailId, to, reason: result.reason };
+			if (result.status === "pending")
+				return {
+					status: "pending",
+					mailId,
+					to,
+					reason: "the receiver has not answered yet; its host decides the withdraw when it next wakes",
+				};
+			// Every host that admits a withdraw says what became of the mail; without that, nothing is known to have changed.
+			if (result.outcome === undefined)
+				return {
+					status: "refused",
+					mailId,
+					to,
+					reason: "the receiver accepted the withdraw without saying whether the mail was still unread",
+				};
+			return { status: result.outcome, mailId, to };
 		},
 		async report(input) {
 			const matches = [...state.held.values()].filter(

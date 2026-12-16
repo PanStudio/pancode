@@ -6,7 +6,21 @@
  *
  *   idle   a fresh turn, through the machine-turn door a scheduled job uses, so an attended host projects it
  *   busy   the follow-up queue, which the run takes at its next turn boundary
- *   urgent the steering queue, which the run takes at its next steering slot
+ *   urgent the steering queue, which the run takes at its next steering slot: mail its sender marked urgent, a task
+ *          receipt for its assigner, and a reply
+ *
+ * Mail that waits in the follow-up queue announces itself: one short notice at the next steering slot names what is
+ * waiting and the `agents` inbox action that reads it now. While that notice is still queued a later arrival replaces
+ * it instead of adding a second; once the run took it, the next arrival gets a fresh one. The inbox action takes every
+ * mail still waiting for the turn boundary (queued follow-ups, and deliveries no queue has taken yet) out of the queue
+ * and returns it as the tool's result, so it does not arrive a second time; a task read that way counts as injected
+ * and is settled from the run in flight. Everything this seam steers also wakes a tool that is only waiting (a monitor
+ * wait, a job wait, an attached dispatch), as an operator's steer does. Its follow-ups never do.
+ *
+ * A sender can take a message or reply back while the model has not read it. The host asks this seam, which gives the
+ * mail up from wherever it still waits: its own list of deliveries no queue has taken, the follow-up queue or the
+ * steering queue. The queue entry goes, the waiting-mail notice is brought in line, and the transcript says the sender
+ * withdrew it. A mail a run or turn already took, or `inbox` handed over, stays delivered and the sender is told so.
  *
  * Every path is PanCode's own queue or turn admission. Nothing is typed into a terminal, and nothing reaches an
  * approval card: a card answers only the operator's key handler, and the queues are deaf to it. A headless run never
@@ -29,6 +43,11 @@ import type { ChatLoop, ChatLoopEvent } from "./chat-loop.js";
 
 /** How often the seam looks for a session change, and retries mail a busy or blocked loop could not take. */
 const RECONCILE_MS = 1000;
+
+/** How many waiting mails the notice names before it only counts the rest: it stays one line. */
+const NOTICE_ITEMS = 4;
+
+const HOST_ORIGIN = "PanCode mail host";
 
 /** When this process started, for telling a session it created from one it resumed. */
 const PROCESS_STARTED_MS = Date.now() - process.uptime() * 1000;
@@ -98,6 +117,31 @@ interface QueuedTask {
 	phase: "queued" | "injected" | "resubmitting";
 }
 
+/** A delivery waiting in the follow-up queue for the turn boundary, and the queue entry that holds it. */
+interface WaitingMail {
+	delivery: MailDelivery;
+	entry: string;
+}
+
+/** A mail one of the run's queues holds, by its envelope id. A task is not withdrawn this way, so none is recorded. */
+interface QueuedMail {
+	origin: string;
+	entry: string;
+	/** It waits in the follow-up queue, so the waiting-mail notice names it. */
+	waits: boolean;
+}
+
+/** One line naming the waiting mail, and the call that reads it before the turn ends. */
+function waitingNotice(waiting: readonly WaitingMail[]): string {
+	const one = waiting.length === 1;
+	// A label quotes its sender's words; kept on one line, they cannot pose as a line of their own in the notice.
+	const named = waiting
+		.slice(0, NOTICE_ITEMS)
+		.map(({ delivery }) => (delivery.label ?? delivery.origin).replace(/\s+/g, " ").trim());
+	const rest = waiting.length - named.length;
+	return `[PanCode mail host] ${one ? "1 mail" : `${waiting.length} mails`} waiting: ${named.join(", ")}${rest > 0 ? `, and ${rest} more` : ""}. Read ${one ? "it" : "them"} now with gateway(op="call", capability="agents", args={action:"inbox"}), or ${one ? "it arrives" : "they arrive"} when this turn ends.`;
+}
+
 export function createMailDelivery(deps: MailDeliveryDeps): () => void {
 	let sessionId: string | null = null;
 	let host: MailHost | null = null;
@@ -105,6 +149,12 @@ export function createMailDelivery(deps: MailDeliveryDeps): () => void {
 	let pending: MailDelivery[] = [];
 	/** Tasks handed to the running run through a queue, with their entry and injection phase. */
 	const inRun = new Map<string, QueuedTask>();
+	/** Every non-urgent delivery this seam put in the follow-up queue; pruned to what is still queued when read. */
+	let waiting: WaitingMail[] = [];
+	/** The queue entry of the last waiting-mail notice; it is replaced only while the run has not taken it. */
+	let noticeEntry: string | null = null;
+	/** Messages, replies and receipts this seam queued, steered ones included, for a sender's withdraw to find. */
+	const queuedMail = new Map<string, QueuedMail>();
 	/** Tasks the machine turn in flight carries, and that turn's own stop. */
 	const inTurn = new Set<string>();
 	let turnStop: AbortController | null = null;
@@ -130,10 +180,70 @@ export function createMailDelivery(deps: MailDeliveryDeps): () => void {
 		pending.push({
 			id: randomUUID(),
 			text: `[PanCode mail host] Task ${taskIdOf(task)} is still open and still yours: PanCode stopped the turn working on it only because another task in that turn reached its deadline. Continue it and report its status.`,
-			origin: "PanCode mail host",
+			origin: HOST_ORIGIN,
 			urgent: false,
 			task,
 		});
+	};
+
+	/**
+	 * Bring the waiting-mail notice in line with what still waits. A notice the run has not taken is withdrawn and, while
+	 * mail waits, steered again with the current list, so notices never stack. `arrived`: mail was just queued, so a
+	 * notice goes out even when the run already took the last one.
+	 */
+	const syncNotice = (arrived: boolean): void => {
+		const api = deps.api();
+		const queued = new Set(api.queueEntries().map((entry) => entry.id));
+		waiting = waiting.filter((item) => queued.has(item.entry));
+		const prior = noticeEntry !== null && queued.has(noticeEntry) ? noticeEntry : null;
+		if (prior !== null) api.removeQueuedEntry(prior, "withdrawn");
+		noticeEntry =
+			waiting.length > 0 && (arrived || prior !== null) ? deps.steer(waitingNotice(waiting), HOST_ORIGIN) : null;
+	};
+
+	/** The inbox action: every mail still waiting for the turn boundary, taken out of the queue and counted delivered. */
+	const takeWaiting = (): MailDelivery[] => {
+		const current = host;
+		if (disposed || current === null || deps.sessionId() !== current.sessionId) return [];
+		const api = deps.api();
+		// An entry the run already took, or the operator deleted, is no longer this action's to hand over.
+		const taken = waiting.flatMap((item) => (api.removeQueuedEntry(item.entry, "taken") === null ? [] : [item.delivery]));
+		waiting = [];
+		taken.push(...pending.filter((delivery) => delivery.task === undefined || current.taskOpen(delivery.task)));
+		pending = [];
+		for (const delivery of taken) {
+			if (delivery.task === undefined) continue;
+			const info = inRun.get(delivery.task);
+			// The tool's result carries the task into the run in flight, so it settles with that run as an injected one.
+			if (info !== undefined) info.phase = "injected";
+			else {
+				current.claimed(delivery.task);
+				inRun.set(delivery.task, { entry: delivery.id, text: delivery.text, phase: "injected" });
+			}
+		}
+		syncNotice(false);
+		return taken;
+	};
+
+	/**
+	 * A sender's withdraw. The mail is given up only while the model cannot have read it: still in this seam's own list,
+	 * or still an entry of the queue. An entry the run took, a mail `inbox` handed over and a mail a machine turn carries
+	 * are delivered, and nothing is touched.
+	 */
+	const withdrawMail = (mailId: string): "withdrawn" | "delivered" => {
+		const before = pending.length;
+		pending = pending.filter((delivery) => delivery.id !== mailId || delivery.task !== undefined);
+		// The operator never saw a mail no queue had taken, so its going is not announced.
+		if (pending.length < before) return "withdrawn";
+		const held = queuedMail.get(mailId);
+		if (held === undefined) return "delivered";
+		queuedMail.delete(mailId);
+		// Removed as "withdrawn", which retires nothing: the queue's own notice for a machine entry says it was dropped
+		// unrun by PanCode or the operator, and neither is what happened. The line below says what did.
+		if (deps.api().removeQueuedEntry(held.entry, "withdrawn") === null) return "delivered";
+		if (held.waits) syncNotice(false);
+		deps.emitNotice(`[PanCode] ${held.origin} was withdrawn by its sender before this session read it.`);
+		return "withdrawn";
 	};
 
 	const interruptTask = async (task: string, notice: string): Promise<string> => {
@@ -145,6 +255,7 @@ export function createMailDelivery(deps: MailDeliveryDeps): () => void {
 		if (info !== undefined && api.queueEntries().some((queued) => queued.id === info.entry)) {
 			if (api.removeQueuedEntry(info.entry, "cancelled") !== null) {
 				inRun.delete(task);
+				syncNotice(false);
 				return "it was still queued on the assignee and was withdrawn before it ran";
 			}
 		}
@@ -165,7 +276,7 @@ export function createMailDelivery(deps: MailDeliveryDeps): () => void {
 				auditReason: "agent mail task deadline passed",
 			});
 		}
-		afterCancel.push({ id: randomUUID(), text: notice, origin: "PanCode mail host", urgent: false });
+		afterCancel.push({ id: randomUUID(), text: notice, origin: HOST_ORIGIN, urgent: false });
 		const owner = sessionId;
 		const detached = owner === null ? [] : await detachedBatchesOf(owner);
 		return detached.length === 0
@@ -244,6 +355,9 @@ export function createMailDelivery(deps: MailDeliveryDeps): () => void {
 			host = null;
 			pending = [];
 			afterCancel = [];
+			waiting = [];
+			noticeEntry = null;
+			queuedMail.clear();
 			spared.clear();
 			inRun.clear();
 			inTurn.clear();
@@ -259,6 +373,8 @@ export function createMailDelivery(deps: MailDeliveryDeps): () => void {
 						sessionId === current && !disposed
 							? interruptTask(task, notice)
 							: Promise.resolve("the assignee session was switched away"),
+					takeWaiting: () => (sessionId === current && !disposed ? takeWaiting() : []),
+					withdraw: (mailId) => (sessionId === current && !disposed ? withdrawMail(mailId) : "delivered"),
 					deliver: (delivery) => {
 						if (sessionId !== current || disposed) return;
 						pending.push(delivery);
@@ -291,16 +407,30 @@ export function createMailDelivery(deps: MailDeliveryDeps): () => void {
 		pending = pending.filter((delivery) => delivery.task === undefined || current.taskOpen(delivery.task));
 		if (pending.length === 0) return;
 		if (deps.isStreaming()) {
+			let arrived = false;
+			if (queuedMail.size > 0) {
+				// What the run took, the operator deleted or `inbox` handed over is no longer a sender's to withdraw.
+				const entries = deps.api().queueEntries();
+				const queued = new Set(entries.map((entry) => entry.id));
+				for (const [id, mail] of queuedMail) if (!queued.has(mail.entry)) queuedMail.delete(id);
+			}
 			pending = pending.filter((delivery) => {
 				const entry = delivery.urgent
 					? deps.steer(delivery.text, delivery.origin)
 					: deps.queueFollowUp(delivery.text, delivery.origin);
+				if (entry !== null && !delivery.urgent) {
+					waiting.push({ delivery, entry });
+					arrived = true;
+				}
+				if (entry !== null && delivery.task === undefined && delivery.origin !== HOST_ORIGIN)
+					queuedMail.set(delivery.id, { origin: delivery.origin, entry, waits: !delivery.urgent });
 				if (entry !== null && delivery.task !== undefined) {
 					current.claimed(delivery.task);
 					inRun.set(delivery.task, { entry, text: delivery.text, phase: "queued" });
 				}
 				return entry === null;
 			});
+			if (arrived) syncNotice(true);
 			return;
 		}
 		if (deps.headless || turnInFlight) return;

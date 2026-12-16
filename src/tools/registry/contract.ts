@@ -277,17 +277,18 @@ export interface ApprovalCarry {
 /** What a headless run's observation pool did with one call (CLI-P42); see `observationPoolEvent`. */
 export type ObservationPoolEvent = "refused" | "drained" | "delivered";
 
-/** Text returned when a supported waiting tool yields early so the model can read pending operator mail. */
+/** Text returned when a supported waiting tool yields early so the model can read a pending operator message or agent mail. */
 export const OPERATOR_MAIL_YIELD_TEXT =
-	"Operator message pending; wait yielded early so you can read it. Background runs continue independently.";
+	"A message is waiting (operator or agent mail); the wait yielded early so you can read it. Background runs continue independently.";
 
 /**
- * Cooperative wait-yield channel for pending unheld operator `steer` mail.
+ * Cooperative wait-yield channel for pending unheld `steer` mail: the operator's own, and agent mail from another
+ * session that the mail seam steers (a receipt, a reply, urgent mail, the waiting-mail notice).
  * Only pure waiting tools (`monitor` wait/collect and detachable attached `dispatch`) consult it;
  * `follow-up` entries, held queues, and mutating tools never yield.
  */
 export interface OperatorMailChannel {
-	/** True while an unheld next-slot (`steer`) operator message is queued or in flight. */
+	/** True while an unheld next-slot (`steer`) operator message or agent mail is queued or in flight. */
 	hasPendingSteer(): boolean;
 	/** Subscribe to wake notifications when unheld steer mail becomes ready to yield a wait. */
 	subscribe(onWake: () => void): () => void;

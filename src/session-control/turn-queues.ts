@@ -103,6 +103,8 @@ export interface QueuedChatMessage {
 	origin?: string;
 	/** An `origin` entry whose text the operator wrote (an attach pair message); counts as operator-authored when injected or resubmitted. */
 	operatorAuthored?: boolean;
+	/** An `origin` steer a waiting tool yields for as it does for the operator's own: agent mail from another session. */
+	wakesWaits?: boolean;
 	/**
 	 * Paths whose content the expansion inlined into `text`. Their information-flow
 	 * labels are absorbed when the entry is queued, since the text reaches the
@@ -185,7 +187,15 @@ export interface QueuedTurnDelivery {
 }
 
 /** Why an entry left the queue without being delivered by the engine. */
-export type QueueRemovalReason = "removed" | "sent-now" | "to-editor" | "restored" | "cancelled" | "resubmitted";
+export type QueueRemovalReason =
+	| "removed"
+	| "sent-now"
+	| "to-editor"
+	| "restored"
+	| "cancelled"
+	| "resubmitted"
+	| "taken"
+	| "withdrawn";
 
 /** Where a delivered entry was handed to the engine. */
 type QueueDeliveryPoint = "finish-turn" | "prepare-next-turn" | "prompt";
@@ -235,6 +245,8 @@ interface QueueEnqueueOptions {
 	origin?: string;
 	/** See {@link QueuedChatMessage.operatorAuthored}. */
 	operatorAuthored?: boolean;
+	/** See {@link QueuedChatMessage.wakesWaits}. */
+	wakesWaits?: boolean;
 	referencedPaths?: ReadonlyArray<string>;
 	/** This entry is a message already taken off the queue, such as a send-now the run refused: it keeps its identity. */
 	continues?: QueueContinuation;
@@ -524,7 +536,8 @@ function createQueueRecords(
 const MAIL_WAKE_GRACE_MS = 400;
 
 /**
- * Cooperative wait-yield controller for pending unheld operator `steer` mail.
+ * Cooperative wait-yield controller for pending unheld `steer` mail: the operator's own, and agent mail the mail seam
+ * steers (`wakesWaits`), which is pinned and so never waits out the grace.
  * Wakes waiters immediately (0ms) unless triage is enabled on a bound typed (`kind === "systemone"`) engine
  * and a new unpinned steer arrives during an active wait, in which case one independent non-resetting 400ms
  * grace cap bounds the wait while 0ms-triggered triage decides whether to demote or keep it.
@@ -658,7 +671,7 @@ export function createTurnQueues(deps: TurnQueuesDeps): TurnQueues {
 	const isUnheldOperatorSteer = (entry: QueuedChatMessage): boolean =>
 		entry.kind === "steer" &&
 		entry.constraints === undefined &&
-		(entry.origin === undefined || entry.operatorAuthored === true);
+		(entry.origin === undefined || entry.operatorAuthored === true || entry.wakesWaits === true);
 	const mail = createOperatorMailController({
 		hasPendingSteer: () =>
 			heldFor === null && (queue.some(isUnheldOperatorSteer) || inFlight.some(isUnheldOperatorSteer)),
@@ -712,6 +725,7 @@ export function createTurnQueues(deps: TurnQueuesDeps): TurnQueues {
 			...(paths.length > 0 ? { referencedPaths: [...paths] } : {}),
 			...(options?.origin !== undefined ? { origin: options.origin, pinned: true } : {}),
 			...(options?.origin !== undefined && options?.operatorAuthored === true ? { operatorAuthored: true } : {}),
+			...(options?.wakesWaits === true ? { wakesWaits: true } : {}),
 			...(options?.constraints !== undefined ? { constraints: options.constraints, pinned: true } : {}),
 		};
 		queuedAt.set(entry, performance.now());
@@ -855,8 +869,13 @@ export function createTurnQueues(deps: TurnQueuesDeps): TurnQueues {
 			publishChange();
 			// Only PanCode itself removes an entry as cancelled: the mail seam withdrawing a task whose deadline passed.
 			const why = reason === "cancelled" ? "PanCode withdrew it" : "the operator removed it";
-			if (entry && fromMachine(entry)) retire([entry], why, reason === "removed");
-			else if (entry) removed([entry], reason);
+			// A machine entry leaves without retiring when it was not dropped unrun by the operator or PanCode:
+			// "resubmitted" re-queues it as a fresh prompt, "taken" hands it over mid-turn through the agents inbox,
+			// and "withdrawn" takes it back because its sender withdrew it (with its own notice) or a waiting-mail notice
+			// was replaced.
+			if (entry && fromMachine(entry) && reason !== "resubmitted" && reason !== "taken" && reason !== "withdrawn") {
+				retire([entry], why, reason === "removed");
+			} else if (entry) removed([entry], reason);
 			return entry ?? null;
 		},
 		moveEntry(id, delta) {

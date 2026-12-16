@@ -104,6 +104,8 @@ const REMOVAL_STEP_WORDS: Record<Removal, string> = {
 	restored: "Restored to the composer",
 	cancelled: "Dropped unsent",
 	resubmitted: "Taken off the queue to resend",
+	taken: "Read mid-turn from inbox",
+	withdrawn: "Withdrawn before delivery",
 	"not-started": "Dropped: its prompt never started",
 };
 
@@ -114,6 +116,8 @@ const REMOVAL_TITLE: Record<Removal, string> = {
 	restored: "In composer",
 	cancelled: "Dropped unsent",
 	resubmitted: "Preparing",
+	taken: "Read mid-turn",
+	withdrawn: "Withdrawn",
 	"not-started": "Never started",
 };
 
@@ -124,6 +128,8 @@ const REMOVAL_SUMMARY: Record<Removal, string> = {
 	restored: "It went back to the composer. It was not sent from the queue.",
 	cancelled: "It was dropped unsent when the queue was cleared or the session ended.",
 	resubmitted: "It left the queue to go as a fresh prompt and no request has carried it yet.",
+	taken: "It left the queue because this session read it mid-turn through the agents inbox.",
+	withdrawn: "It was withdrawn from the queue before this session read it.",
 	"not-started": "Its prompt never started, so nothing was sent. Type it again to send it.",
 };
 

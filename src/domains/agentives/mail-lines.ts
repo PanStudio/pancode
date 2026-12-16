@@ -7,7 +7,7 @@
  *
  *   out      an envelope this session sent, before it was posted
  *   refused  an envelope this session sent that never reached its receiver, or that the receiver refused
- *   in       an envelope this session's host admitted or refused
+ *   in       an envelope this session's host admitted or refused; an admitted withdraw carries what it came to
  *   task     a state a task this session holds took on this host (gate, claim, report, deadline)
  *   launch   a launch this session staged for a child it was about to start
  *   child    a session that claimed one of those launches: this session created it
@@ -22,6 +22,7 @@ import {
 	type SessionAddress,
 	TASK_TERMINAL_STATES,
 	type TaskAssign,
+	type WithdrawOutcome,
 } from "../../lib/mailbox/envelope.js";
 import type { MailTaskState } from "./mail-ops.js";
 
@@ -43,6 +44,7 @@ export const MailRecordSchema = Type.Union([
 			env: Type.Object({}, { additionalProperties: true }),
 			admit: Type.Union([Type.Literal("accepted"), Type.Literal("refused")]),
 			reason: Type.Optional(Type.String({ maxLength: 400 })),
+			outcome: Type.Optional(Type.Union([Type.Literal("withdrawn"), Type.Literal("delivered")])),
 		},
 		Strict,
 	),
@@ -85,7 +87,7 @@ export const MailRecordSchema = Type.Union([
 export type MailRecord =
 	| { kind: "out"; env: Envelope }
 	| { kind: "refused"; id: string; reason: string }
-	| { kind: "in"; env: Envelope; admit: "accepted" | "refused"; reason?: string }
+	| { kind: "in"; env: Envelope; admit: "accepted" | "refused"; reason?: string; outcome?: WithdrawOutcome }
 	| { kind: "task"; assigner: SessionAddress; taskId: string; state: MailTaskState; note?: string }
 	| { kind: "launch"; token: string; first?: NonNullable<LaunchRecord["first"]> }
 	| { kind: "child"; child: SessionAddress; token: string }
@@ -139,6 +141,9 @@ function clampEnvelopeBody(kind: Envelope["kind"], body: Envelope["body"]): Enve
 				...(status.note !== undefined ? { note: trim(status.note, 2000) } : {}),
 			};
 		}
+		case "withdraw":
+			// Only an envelope id: redaction has no text to grow.
+			return body;
 	}
 }
 
@@ -202,6 +207,9 @@ export function clampMailRecord(rec: MailRecord): MailRecord {
 	}
 }
 
+/** Mail a model can be handed. A withdraw is the hosts' own exchange and is never rendered, kept or replied to. */
+export type ReadableMail = Exclude<Envelope, { kind: "withdraw" }>;
+
 /** A task this session holds as assignee. */
 export interface HeldTask {
 	assigner: SessionAddress;
@@ -236,7 +244,14 @@ export interface MailState {
 	/** Every incoming envelope id this session decided, mapped to its refusal reason or null when accepted. */
 	inDecisions: Map<string, string | null>;
 	/** Admitted envelopes by id, for replies. */
-	received: Map<string, Envelope>;
+	received: Map<string, ReadableMail>;
+	/**
+	 * Messages and replies this session sent, by envelope id: what a later withdraw needs to find its receiver again.
+	 * `operator` marks one the operator sent from the rail, which is not the model's to take back.
+	 */
+	sent: Map<string, { to: SessionAddress; kind: "message" | "reply"; operator: boolean }>;
+	/** Received mail its sender took back before this session's model read it, by envelope id. */
+	withdrawn: Set<string>;
 	held: Map<string, HeldTask>;
 	assigned: Map<string, AssignedTask>;
 	/** Tasks of another assigner this session was told reached a terminal state, `assigner\ntaskId` to the state. */
@@ -254,6 +269,8 @@ function emptyMailState(): MailState {
 		launches: new Map(),
 		inDecisions: new Map(),
 		received: new Map(),
+		sent: new Map(),
+		withdrawn: new Set(),
 		held: new Map(),
 		assigned: new Map(),
 		settledElsewhere: new Map(),
@@ -285,6 +302,8 @@ export function applyMailLine(state: MailState, line: Pick<MailLine, "at" | "rec
 					state: "sent",
 					updatedAt: at,
 				});
+			else if (rec.env.kind === "message" || rec.env.kind === "reply")
+				state.sent.set(rec.env.id, { to: rec.env.to, kind: rec.env.kind, operator: rec.env.operator === true });
 			return;
 		}
 		case "refused": {
@@ -294,7 +313,12 @@ export function applyMailLine(state: MailState, line: Pick<MailLine, "at" | "rec
 		}
 		case "in":
 			state.inDecisions.set(rec.env.id, rec.admit === "accepted" ? null : (rec.reason ?? "refused"));
-			if (rec.admit === "accepted") applyAdmitted(state, rec.env, at);
+			if (rec.admit !== "accepted") return;
+			if (rec.env.kind === "withdraw") {
+				if (rec.outcome === "withdrawn") state.withdrawn.add(rec.env.body.mailId);
+				return;
+			}
+			applyAdmitted(state, rec.env, at);
 			return;
 		case "task": {
 			const held = state.held.get(taskKey(rec.assigner, rec.taskId));
@@ -307,7 +331,7 @@ export function applyMailLine(state: MailState, line: Pick<MailLine, "at" | "rec
 	}
 }
 
-function applyAdmitted(state: MailState, env: Envelope, at: string): void {
+function applyAdmitted(state: MailState, env: ReadableMail, at: string): void {
 	state.received.set(env.id, env);
 	if (env.kind === "task.assign") {
 		const received = Date.parse(env.createdAt) <= Date.parse(at) ? at : env.createdAt;
