@@ -27,6 +27,7 @@ export interface PancodeAppKeybindings {
 	"pancode.suspend": true;
 	"pancode.status.toggle": true;
 	"pancode.sidebar.toggle": true;
+	"pancode.panes.open": true;
 	"pancode.context.board": true;
 	"pancode.header.focus": true;
 	"pancode.session.tree": true;
@@ -153,6 +154,15 @@ export const PANCODE_APP_KEYBINDINGS = {
 		kind: "toggle",
 		repeat: false,
 		leader: "h",
+	},
+	"pancode.panes.open": {
+		defaultKeys: "alt+i",
+		label: "Panes & tabs",
+		description: "Manage tabs and panes in the PanCode window",
+		scope: "composer",
+		kind: "toggle",
+		repeat: false,
+		leader: "i",
 	},
 	"pancode.context.board": {
 		defaultKeys: "alt+k",

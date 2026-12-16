@@ -56,6 +56,7 @@ export type OverlayState =
 	| "report-status"
 	| "fleet-run-approval"
 	| "queue-navigator"
+	| "panes-manager"
 	| "tour"
 	| "whats-new";
 
@@ -434,6 +435,7 @@ const OVERLAY_KEY_ROUTE: Record<OverlayState, OverlayKeyRoute> = {
 	"report-status": "focus-owner",
 	"fleet-run-approval": "focus-owner",
 	"queue-navigator": "focus-owner",
+	"panes-manager": "focus-owner",
 	tour: "focus-owner",
 };
 
@@ -469,7 +471,8 @@ export function routeOverlayKey(
 		((overlayState === "tree" && matches(data, "pancode.session.tree")) ||
 			(overlayState === "model" && matches(data, "pancode.model.select")) ||
 			(overlayState === "skills-hub" && matches(data, "pancode.hub.toggle")) ||
-			(overlayState === "queue-navigator" && matches(data, "pancode.queue.open")))
+			(overlayState === "queue-navigator" && matches(data, "pancode.queue.open")) ||
+			(overlayState === "panes-manager" && matches(data, "pancode.panes.open")))
 	) {
 		deps.closeOverlay();
 		return true;

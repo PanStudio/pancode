@@ -549,9 +549,10 @@ function wireFooterAndDockChrome(params: {
 	readonly rails: () => RailFocusOwner[];
 	readonly runToggleAutonomy: (review?: (raise: import("../keyboard-owner.js").AutonomyRaise) => void) => void;
 	readonly openPantermShell: () => void;
+	readonly openPanesManager: () => void;
 	readonly getChromeControls: () => ChromeControls | null;
 }): void {
-	const { scope, rails, runToggleAutonomy, openPantermShell, getChromeControls } = params;
+	const { scope, rails, runToggleAutonomy, openPantermShell, openPanesManager, getChromeControls } = params;
 	const { deps, tui } = scope;
 	const { footer, editor, notify, settingActions, panelRouter } = scope.appPresentation;
 	const { cycleOutputStyle } = scope.appTurnSources;
@@ -614,6 +615,9 @@ function wireFooterAndDockChrome(params: {
 				break;
 			case "style":
 				cycleOutputStyle();
+				break;
+			case "panes":
+				openPanesManager();
 				break;
 			case "shell":
 				openPantermShell();
@@ -714,6 +718,45 @@ function writeCleanExitSummary(scope: ApplicationScope, trigger: string): void {
 	if (lines.length === 0) return;
 	const text = `${lines.join("\n")}\n`;
 	process.stdout.write(text);
+}
+
+function installOwnerPressListener(scope: ApplicationScope, rails: () => RailFocusOwner[]): () => void {
+	const { tui } = scope;
+	const { editor } = scope.appPresentation;
+	// The press still goes on to where it landed; the owners judge once it has arrived whether it missed them (#44). A
+	// press delivered earlier in the same stdin chunk is judged before the next sequence, so a key typed right after a
+	// click reaches the composer, and the microtask judges the last one.
+	let pressChecks: Array<() => void> = [];
+	const settlePress = (): void => {
+		for (const check of pressChecks.splice(0)) check();
+	};
+	const escSgrPrefix = `${String.fromCharCode(27)}[<`;
+	const isRightPointerPress = (data: string): boolean => {
+		if (!data.startsWith(escSgrPrefix)) return false;
+		const match = /^(\d+);\d+;\d+M$/u.exec(data.slice(escSgrPrefix.length));
+		return match !== null && (Number(match[1]) & 96) === 0 && (Number(match[1]) & 3) === 2;
+	};
+	return tui.addTerminalReportListener((data) => {
+		settlePress();
+		if (!isPointerPress(data)) return undefined;
+		pressChecks = rails().flatMap((rail) => (rail.isFocused() && rail.watchPress ? [rail.watchPress()] : []));
+		// Right-click (SGR button 2) never clears editor selection so right-click paste can replace it.
+		// Left-click inside the editor is handled by PancodeEditor.handleMouse (preserving multi-click state);
+		// only a press that misses the editor clears its selection once dispatch settles.
+		if (!isRightPointerPress(data) && editor.hasSelection()) {
+			const watchEditor = editor.watchSelectionPress?.();
+			if (watchEditor) {
+				pressChecks.push(() => {
+					if (watchEditor()) tui.requestRender();
+				});
+			} else {
+				editor.clearSelection();
+				tui.requestRender();
+			}
+		}
+		if (pressChecks.length > 0) queueMicrotask(settlePress);
+		return undefined;
+	});
 }
 
 export function createAppInput(scope: ApplicationScope) {
@@ -826,6 +869,9 @@ export function createAppInput(scope: ApplicationScope) {
 	const openPantermShell = (): void => {
 		pantermShell.handleInput(SYNTHETIC_PANTERM_SHELL);
 	};
+	const openPanesManager = (): void => {
+		scope.overlayLifecycle.openPanesManagerOverlayState({ onToggleShell: pantermShell.toggle });
+	};
 	let chromeControls: ChromeControls | null = null;
 	const runToggleAutonomy = (review?: (raise: import("../keyboard-owner.js").AutonomyRaise) => void): void => {
 		const from = deps.getSettings?.()?.safety.autonomy;
@@ -849,6 +895,7 @@ export function createAppInput(scope: ApplicationScope) {
 		rails,
 		runToggleAutonomy,
 		openPantermShell,
+		openPanesManager,
 		getChromeControls: () => chromeControls,
 	});
 	// ApplicationInputTui consumes key releases before the application policy runs, so watch them on the pre-drop
@@ -857,40 +904,7 @@ export function createAppInput(scope: ApplicationScope) {
 		if (isKeyRelease(data) && voice.isActive()) voice.release(data);
 		return undefined;
 	});
-	// The press still goes on to where it landed; the owners judge once it has arrived whether it missed them (#44). A
-	// press delivered earlier in the same stdin chunk is judged before the next sequence, so a key typed right after a
-	// click reaches the composer, and the microtask judges the last one.
-	let pressChecks: Array<() => void> = [];
-	const settlePress = (): void => {
-		for (const check of pressChecks.splice(0)) check();
-	};
-	const escSgrPrefix = `${String.fromCharCode(27)}[<`;
-	const isRightPointerPress = (data: string): boolean => {
-		if (!data.startsWith(escSgrPrefix)) return false;
-		const match = /^(\d+);\d+;\d+M$/u.exec(data.slice(escSgrPrefix.length));
-		return match !== null && (Number(match[1]) & 96) === 0 && (Number(match[1]) & 3) === 2;
-	};
-	const removeOwnerPressListener = tui.addTerminalReportListener((data) => {
-		settlePress();
-		if (!isPointerPress(data)) return undefined;
-		pressChecks = rails().flatMap((rail) => (rail.isFocused() && rail.watchPress ? [rail.watchPress()] : []));
-		// Right-click (SGR button 2) never clears editor selection so right-click paste can replace it.
-		// Left-click inside the editor is handled by PancodeEditor.handleMouse (preserving multi-click state);
-		// only a press that misses the editor clears its selection once dispatch settles.
-		if (!isRightPointerPress(data) && editor.hasSelection()) {
-			const watchEditor = editor.watchSelectionPress?.();
-			if (watchEditor) {
-				pressChecks.push(() => {
-					if (watchEditor()) tui.requestRender();
-				});
-			} else {
-				editor.clearSelection();
-				tui.requestRender();
-			}
-		}
-		if (pressChecks.length > 0) queueMicrotask(settlePress);
-		return undefined;
-	});
+	const removeOwnerPressListener = installOwnerPressListener(scope, rails);
 	const unsubscribeSessionVoice = deps.bus?.subscribe?.("session.reattached", () => {
 		voice.cancel();
 	});
@@ -971,6 +985,7 @@ export function createAppInput(scope: ApplicationScope) {
 			},
 			recordFeature,
 			openQueueNavigator: () => scope.overlayLifecycle.openQueueNavigatorState(),
+			openPanesManager,
 			cycleOutputStyle,
 			toggleAutonomy: runToggleAutonomy,
 			availableThinkingLevels: () => availableInteractiveThinkingLevels(deps),

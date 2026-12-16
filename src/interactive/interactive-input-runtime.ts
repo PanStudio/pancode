@@ -115,6 +115,8 @@ export interface InteractiveInputRuntimeDeps {
 		};
 		/** Open the steering queue navigator overlay. */
 		openQueueNavigator(): void;
+		/** Open the local PanTerm Panes & Tabs manager overlay (`Alt+I` / `Ctrl+G i`). */
+		openPanesManager?(): void;
 		/** Jump to an internal panel (Chat | Agents | Tasks | Board | Views); the open panel's own key returns to Chat. */
 		selectPanel?(panel: PanelId): boolean;
 		/** True while panel switches are allowed from the current screen. */
@@ -459,6 +461,7 @@ function createChromePointerGate(
 	canSwitchPanel: () => boolean,
 	isBlockingModal: () => boolean,
 	isLeaderOpen: () => boolean,
+	isDockMouseOverlayOpen: () => boolean,
 	dockLatestAt: (x: number, y: number) => boolean,
 	dockCloseAt: (x: number, y: number) => boolean,
 	getDockHeight?: () => number,
@@ -486,12 +489,13 @@ function createChromePointerGate(
 			const footerRows = !blocking ? (getFooterHeight?.() ?? 0) : 0;
 			const inFooter = buttonKind === 0 && footerRows > 0 && row > termRows - footerRows;
 			const inDockClose = buttonKind === 0 && !blocking && dockCloseAt(col - 1, row - 1);
-			const dockRows = !blocking && isLeaderOpen() ? (getDockHeight?.() ?? 0) : 0;
+			const dockInteractive = isLeaderOpen() || isDockMouseOverlayOpen();
+			const dockRows = !blocking && dockInteractive ? (getDockHeight?.() ?? 0) : 0;
 			const dockTopRow = termRows - footerRows - dockRows + 1;
-			const inLeaderMenu =
+			const inDockInteractive =
 				buttonKind === 0 &&
 				!blocking &&
-				isLeaderOpen() &&
+				dockInteractive &&
 				dockRows > 0 &&
 				row >= dockTopRow &&
 				row <= termRows - footerRows;
@@ -500,7 +504,7 @@ function createChromePointerGate(
 				(buttonKind === 0 && dockLatestAt(col - 1, row - 1)) ||
 				inFooter ||
 				inDockClose ||
-				inLeaderMenu;
+				inDockInteractive;
 		},
 		allowOverlay(data: string): boolean {
 			if (!(tui instanceof TuiAltScreen)) return false;
@@ -508,7 +512,7 @@ function createChromePointerGate(
 			if (!match) return false;
 			const button = Number(match[1]);
 			if ((button & 64) !== 0) {
-				if ((button & 28) !== 0 || isBlockingModal() || !isLeaderOpen()) return false;
+				if ((button & 28) !== 0 || isBlockingModal() || !(isLeaderOpen() || isDockMouseOverlayOpen())) return false;
 				const row = Number(match[3]);
 				const termRows = tui.terminal.rows;
 				const footerRows = getFooterHeight?.() ?? 0;
@@ -547,6 +551,7 @@ function buildKeyActionDeps(
 		...(deps.actions.toggleSidebar
 			? { toggleSidebar: () => deps.actions.toggleSidebar?.(fromLeader ? { fromLeader: true } : undefined) ?? false }
 			: {}),
+		...(deps.actions.openPanesManager ? { openPanesManager: deps.actions.openPanesManager } : {}),
 		toggleContextBoard: deps.actions.toggleContextBoard,
 		...(deps.actions.headerFocus ? { focusHeader: () => deps.actions.headerFocus?.focus() ?? false } : {}),
 		openDecisions: deps.overlay.openDecisionsOverlayState,
@@ -711,6 +716,7 @@ export function createInteractiveInputRuntime(deps: InteractiveInputRuntimeDeps)
 				model: "pancode.model.select",
 				tree: "pancode.session.tree",
 				"queue-navigator": "pancode.queue.open",
+				"panes-manager": "pancode.panes.open",
 			}) as Partial<Record<OverlayState, PancodeKeybinding>>
 		)[deps.overlay.getState()];
 	const canToggleOwner = () => owner().keyboardScope === "browse";
@@ -731,6 +737,7 @@ export function createInteractiveInputRuntime(deps: InteractiveInputRuntimeDeps)
 				({ id }) =>
 					(deps.tui instanceof TuiAltScreen || !id?.startsWith("tui.altScreen.")) &&
 					(id !== "pancode.sidebar.toggle" || deps.actions.toggleSidebar !== undefined) &&
+					(id !== "pancode.panes.open" || deps.actions.isPantermShellAvailable?.() === true) &&
 					(id !== "pancode.header.focus" || deps.actions.headerFocus !== undefined),
 			);
 		const filtered = search()
@@ -837,6 +844,7 @@ export function createInteractiveInputRuntime(deps: InteractiveInputRuntimeDeps)
 				deps.keybindings,
 				(id) =>
 					(id === "pancode.sidebar.toggle" && deps.actions.toggleSidebar === undefined) ||
+					(id === "pancode.panes.open" && deps.actions.isPantermShellAvailable?.() !== true) ||
 					(id === "pancode.header.focus" && deps.actions.headerFocus === undefined),
 			)
 		: undefined;
@@ -907,6 +915,7 @@ export function createInteractiveInputRuntime(deps: InteractiveInputRuntimeDeps)
 		() => !search() && !leaderKeys.isPending() && canSwitchPanel(),
 		isBlockingModal,
 		() => leaderKeys.isPending(),
+		() => deps.overlay.getState() === "panes-manager",
 		(x, y) => deps.editor.dockLatestAt?.(x, y) ?? false,
 		(x, y) => deps.editor.dockCloseAt?.(x, y) ?? false,
 		() => deps.editor.dockRenderedHeight?.() ?? 0,
@@ -1272,6 +1281,7 @@ function overlayScopeLabel(state: OverlayState): string {
 		"report-status": "Reports",
 		"fleet-run-approval": "Run approval",
 		"queue-navigator": "Steering queue",
+		"panes-manager": "Panes & tabs",
 		tour: "Tour",
 	};
 	return names[state];

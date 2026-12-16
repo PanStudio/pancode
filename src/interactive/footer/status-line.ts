@@ -467,6 +467,7 @@ export type FooterClickAction =
 	| { readonly kind: "panel"; readonly panel: "chat" | "agents" | "tasks" | "board" | "views" }
 	| { readonly kind: "hub" }
 	| { readonly kind: "style" }
+	| { readonly kind: "panes" }
 	| { readonly kind: "shell" }
 	| { readonly kind: "help" }
 	| { readonly kind: "deck-tab"; readonly tab: "details" | "fleet" | "context" | "decisions" }
@@ -948,7 +949,12 @@ function renderPanelStrip(
 					{ label: "Views", action: { kind: "panel", panel: "views" } },
 					{ label: "Hub", action: { kind: "hub" } },
 					{ label: "Style", action: { kind: "style" } },
-					...(state.pantermShellAvailable === true ? [{ label: "Shell", action: { kind: "shell" } as const }] : []),
+					...(state.pantermShellAvailable === true
+						? [
+								{ label: "Panes", action: { kind: "panes" } as const },
+								{ label: "Shell", action: { kind: "shell" } as const },
+							]
+						: []),
 					{ label: "?", action: { kind: "help" } },
 				];
 	const sepW = visibleWidth(sep);

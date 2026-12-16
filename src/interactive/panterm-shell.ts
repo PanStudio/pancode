@@ -137,6 +137,7 @@ export function createPantermShellShortcut(deps: {
 	readonly notify: (level: "info" | "warning" | "error", text: string, key?: string) => void;
 }): {
 	readonly handleInput: (data: string) => { readonly consume: true } | undefined;
+	readonly toggle: () => void;
 	readonly close: () => void;
 	readonly dispose: () => void;
 } {
@@ -307,6 +308,9 @@ export function createPantermShellShortcut(deps: {
 			}
 			if (!inFlight) void togglePane();
 			return { consume: true };
+		},
+		toggle(): void {
+			if (!disposed && !inFlight) void togglePane();
 		},
 		close(): void {
 			if (!disposed && !inFlight) void closePane();
