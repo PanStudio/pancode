@@ -1293,6 +1293,17 @@ export const SETTINGS_COPY: Readonly<Partial<Record<SettingsLeafPath | SettingsC
 		description:
 			"The root a new tag is created on, by tag class (input, output, cache, archive). Edit the JSON object of class to root name.",
 	},
+	"session.attach": {
+		label: "Attach at session start",
+		description:
+			"Open the owner-only local attach socket automatically when each interactive session starts (Unix only), user settings only. An explicit --attach flag overrides this value, and /attach off closes it for that session.",
+		values: {
+			off: "do not open the attach socket automatically",
+			observe: "open for observers to watch the transcript and read status briefs",
+			approve: "also allow attached clients to answer approvals, ask_user prompts and pages",
+			pair: "also allow attached clients to send messages, steers and interrupts",
+		},
+	},
 	safetyNet: { label: "Safety net", description: "Always-on rails; tuned in .pancode/safety.yaml." },
 	"connections[].data": {
 		label: "Connection data class",

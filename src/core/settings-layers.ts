@@ -1241,6 +1241,32 @@ function stripProjectStore(
 	return Object.keys(kept).length > 0 ? { ...cleaned, store: kept } : cleaned;
 }
 
+function stripProjectSession(
+	blob: Record<string, unknown>,
+	origin: SettingsOrigin,
+	issues: SettingsLayerIssue[],
+): Record<string, unknown> {
+	if (!Object.hasOwn(blob, "session")) return blob;
+	const { session, ...cleaned } = blob;
+	if (!isRecord(session)) {
+		issues.push({
+			origin,
+			path: "session",
+			message: "session.attach is set only in user settings; project value ignored",
+		});
+		return cleaned;
+	}
+	if (!Object.hasOwn(session, "attach")) return blob;
+	issues.push({
+		origin,
+		path: "session.attach",
+		message: "session.attach is set only in user settings; project value ignored",
+	});
+	const nextSession = { ...session };
+	delete nextSession.attach;
+	return Object.keys(nextSession).length > 0 ? { ...cleaned, session: nextSession } : cleaned;
+}
+
 /** The user layer without `store.projectId`, which only a project's tracked file sets; reported when present. */
 function stripUserStoreProjectId(layer: RawLayer, issues: SettingsLayerIssue[]): RawLayer {
 	if (userStoreProjectIdIssue(layer.blob) === null || layer.blob === undefined) return layer;
@@ -1369,7 +1395,11 @@ function stripProjectLayer(
 						stripProjectAutonomy(
 							stripProjectFunding(
 								stripProjectJudgeRoutes(
-									stripProjectUserInterface(stripProjectStore(blob, origin, issues), origin, issues),
+									stripProjectUserInterface(
+										stripProjectSession(stripProjectStore(blob, origin, issues), origin, issues),
+										origin,
+										issues,
+									),
 									origin,
 									issues,
 									userBlob,

@@ -30,6 +30,7 @@ import type {
 	MEMORY_DELIVERY_MODES,
 	MEMORY_LESSONS_MODES,
 	SEMANTIC_MODALITIES,
+	SESSION_ATTACH_VALUES,
 	STORE_BACKEND_KINDS,
 	WORKER_PERMISSION_MODES,
 	WORKING_SET_PROFILE_IDS,
@@ -860,6 +861,13 @@ interface IntegrationsSettings {
 	git: GitIntegrationSettings;
 }
 
+type SessionAttachDefault = (typeof SESSION_ATTACH_VALUES)[number];
+
+interface SessionSettings {
+	/** Default local attach ceiling opened when each interactive session starts (Unix only); user settings only. */
+	attach: SessionAttachDefault;
+}
+
 /** The whole settings document; `SETTINGS_SCHEMA` states each leaf's default, check and surfaces. */
 export interface PancodeSettings {
 	version: 2;
@@ -879,6 +887,7 @@ export interface PancodeSettings {
 	prompts: { profile: "v1" | "v2" };
 	models: ModelSettings;
 	store: StoreSettings;
+	session: SessionSettings;
 }
 
 export const DEFAULT_SETTINGS = buildDefaults(SETTINGS_SCHEMA) as unknown as PancodeSettings;
