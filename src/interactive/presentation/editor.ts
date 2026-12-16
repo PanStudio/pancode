@@ -8,7 +8,9 @@ import { resolveSteerTarget } from "../editor-steer.js";
 import { harnessEditorChrome, projectThinkingRail } from "../footer/chrome-projection.js";
 import { COMPACT_KEYS_DOOR_LIFETIME } from "../footer/teaching.js";
 import { formatKeyLabel } from "../keybinding-manager.js";
-import type { EditorChrome } from "../pancode-editor-model.js";
+import type { PancodeEditor } from "../pancode-editor.js";
+import type { EditorChrome, EditorSuggestionChrome } from "../pancode-editor-model.js";
+import type { SuggestionController } from "../suggestion-controller.js";
 import { GLYPH } from "../theme/index.js";
 import { draftOperator } from "./draft.js";
 import type { PresentationScope } from "./scope.js";
@@ -109,4 +111,20 @@ export function createPresentationEditor(scope: PresentationScope) {
 		editorChrome,
 		readSettingState,
 	};
+}
+
+/** Wire `#55` inline ghost-suggestion hooks onto the mounted editor. */
+export function bindSuggestionEditorChrome(
+	editor: PancodeEditor,
+	_editorChrome: EditorChrome,
+	controller: SuggestionController,
+): void {
+	const hooks: EditorSuggestionChrome = {
+		canShowGhostSuggestion: () => controller.getVisibleGhost() !== null,
+		getGhostSuggestion: () => controller.getVisibleGhost(),
+		acceptGhostSuggestion: () => controller.acceptGhost(),
+		rotateGhostSuggestion: () => controller.rotateNext(),
+		onDraftMutation: () => controller.onDraftMutation(),
+	};
+	editor.setSuggestionChrome(hooks);
 }

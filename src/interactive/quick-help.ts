@@ -47,6 +47,7 @@ const OFF_CARD: ReadonlySet<PancodeKeybinding> = new Set([
 	"pancode.message.dequeue",
 	"pancode.model.cycleForward",
 	"pancode.model.cycleBackward",
+	"pancode.suggestion.rotate",
 ]);
 
 /** `rail`: Left reaches a mounted side rail; without one the card does not offer it. */

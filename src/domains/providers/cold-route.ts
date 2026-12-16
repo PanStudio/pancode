@@ -16,6 +16,7 @@
  * changes route in silence.
  */
 import { isColdRouteFailure, isRouteFailure, markColdRouteFailure } from "../../core/call-failure.js";
+import type { ModelTier } from "../../core/model-tier.js";
 import {
 	type RouteSettingsView,
 	type RouteUnusable,
@@ -45,6 +46,7 @@ import type { ConnectionStatus, ProvidersContract } from "./contract.js";
 import { acceptsImageInput, supportsVisionSidecarRuntime, visionSidecarRuntimeRefusal } from "./image-input.js";
 import { resolveModelCapabilities } from "./model-capabilities.js";
 import { hasLiveModelCatalog, liveCatalogListsModel, modelResidencyForStatus } from "./model-discovery.js";
+import { classifyModelId } from "./model-role-map.js";
 import type { ConnectionDescriptor } from "./types/connection-descriptor.js";
 import type { RuntimeDescriptor } from "./types/runtime-descriptor.js";
 
@@ -56,6 +58,7 @@ const ROLE_NAMES: Readonly<Record<SideRoleId, string>> = {
 	judge: "Safety judge",
 	triage: "Triage",
 	title: "Session title",
+	suggest: "Next-prompt suggestions",
 	vision: "Vision",
 	decide: "System One",
 	embed: "Semantic embeddings",
@@ -106,6 +109,8 @@ export interface ResolvedSideTarget {
 	readonly target: RouteTarget;
 	/** Effective wire model id (`target.model ?? connection.defaultModel ?? null`). */
 	readonly model: string | null;
+	/** Model tier inferred from the resolved model id by `classifyModelId`, or null when unclassifiable. */
+	readonly classifiedTier?: ModelTier | null;
 	/** 0-based position in `resolution.targets`. */
 	readonly index: number;
 	/** Provenance written on `call.started.route`. */
@@ -326,6 +331,7 @@ export function resolveSideRoute(
 		return {
 			target: resolvedTarget,
 			model: resolvedTarget.model,
+			classifiedTier: resolvedTarget.model !== null ? (classifyModelId(resolvedTarget.model)?.tier ?? null) : null,
 			index,
 			origin,
 			implicit: step?.implicit === true,

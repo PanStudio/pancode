@@ -266,6 +266,8 @@ interface InterfaceSettings {
 	terminalProgress: boolean;
 	/** Compact, standard, or detailed presentation across terminal surfaces; never changes model reasoning. */
 	outputDetail: OutputStyle;
+	/** Show a dimmed next-prompt suggestion in the empty terminal composer after a completed turn when eligible. */
+	nextPromptSuggestions: boolean;
 	/** Regular scrollback-preserving renderer or alternate-screen sticky layout. */
 	mode: TuiMode;
 	/** Target refresh rate in frames per second for terminal updates (1 to 1000). */

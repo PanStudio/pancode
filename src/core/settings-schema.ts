@@ -1311,6 +1311,7 @@ export const SETTINGS_SCHEMA = {
 				"autoUpdate",
 				"openAtLogin",
 				"outputDetail",
+				"nextPromptSuggestions",
 				"exitSummary",
 				"whatsNew",
 				"smoothStreaming",
@@ -1355,6 +1356,13 @@ export const SETTINGS_SCHEMA = {
 					place: at("chat", "Replies"),
 					flags: ["menu", "portable", "everyday"],
 					labels: { compact: "Compact", standard: "Standard", detailed: "Detailed" },
+				},
+				nextPromptSuggestions: {
+					check: BOOL,
+					default: true,
+					kind: "hotReload",
+					place: at("chat", "Replies"),
+					flags: ["menu", "guiHidden"],
 				},
 				mode: {
 					check: oneOf(["regular", "fullscreen"]),

@@ -104,6 +104,7 @@ export const SIDE_ROLES: ReadonlyArray<RoleSpec> = [
 	role("judge", "side", "fast", ["chat"], { fallsBackToMain: true }),
 	role("triage", "side", "fast", ["decide", "chat"]),
 	role("title", "side", "fast", ["chat"]),
+	role("suggest", "side", "fast", ["chat"]),
 	role("vision", "side", "fast", ["chat"], { images: true }),
 	role("decide", "side", "fast", ["decide", "chat"]),
 	role("embed", "side", "fast", ["embed"]),

@@ -46,9 +46,10 @@ import { parseEditorSteerMention, steerDraftToken } from "./editor-steer.js";
 import { type FileView, lastFileViewTop, loadFileView, renderFileView } from "./file-viewer.js";
 import { MOTION_BASE_MS, MOTION_SWEEP_MS, motionClockFor, tuiMotionAllowed } from "./motion.js";
 import { centeredWindow, fitHintEntries, type HintEntry } from "./overlay-frame.js";
-import type { EditorChrome, RuleUnit } from "./pancode-editor-model.js";
+import type { EditorChrome, EditorSuggestionChrome, RuleUnit } from "./pancode-editor-model.js";
 import {
 	APPROVAL_DRAFT_ROWS,
+	canFitGhostSuggestion,
 	composerMode,
 	confirmRailHint,
 	emptyPromptFor,
@@ -56,6 +57,7 @@ import {
 	OVERLAY_RULE_BARE,
 	OVERLAY_RULE_CHROME,
 	renderEmptyPrompt,
+	renderGhostSuggestion,
 	SHELL_RAIL_FORMS,
 	SHELL_RAIL_LEARNED_FORMS,
 } from "./pancode-editor-model.js";
@@ -104,6 +106,10 @@ export class PancodeEditor extends Editor {
 	private topBorderCache: { key: string; line: string; latest: boolean } | null = null;
 	private bottomBorderCache: { key: string; line: string } | null = null;
 	private surfaceCache: { key: string; lines: string[] } | null = null;
+	private renderedGhostVisible = false;
+	private suggestionChrome: EditorSuggestionChrome | null = null;
+	private lastRenderWidth: number | null = null;
+	private suppressDraftMutationNotify = false;
 	/** Right opened the `@` viewer; it stays open while the list does and shows whichever file row is selected. */
 	private fileViewOpen = false;
 	/** The file the viewer last read, how far it has scrolled, and the body rows it drew. */
@@ -167,10 +173,82 @@ export class PancodeEditor extends Editor {
 		return cursor.line === lines.length - 1 && cursor.col === (lines[cursor.line] ?? "").length;
 	}
 
+	/** Wire or update inline next-prompt suggestion hooks on this editor (#55). */
+	setSuggestionChrome(chrome: EditorSuggestionChrome | null): void {
+		this.suggestionChrome = chrome;
+		this.surfaceCache = null;
+	}
+
+	/** Whether Compact's new-user `? keys · / commands` door is currently shown on the empty composer. */
+	isCompactKeysDoorVisible(): boolean {
+		return (
+			this.getText().length === 0 &&
+			composerMode(this.chrome, false) === "MESSAGE" &&
+			this.boardSteer === null &&
+			this.chrome.showCompactKeysDoor?.() === true
+		);
+	}
+
+	/** Whether all editor-local guards allow displaying or accepting an inline ghost suggestion (#55). */
+	isCleanEmptyForSuggestion(): boolean {
+		return (
+			this.getText().length === 0 &&
+			!this.isShowingAutocomplete() &&
+			this.parkedDraft === null &&
+			this.boardSteer === null &&
+			!this.bracketedPasteActive &&
+			this.voicePreview === null &&
+			dockTop(this.dockHost) === null &&
+			composerMode(this.chrome, false) === "MESSAGE" &&
+			!this.isCompactKeysDoorVisible()
+		);
+	}
+
+	/** Whether the last rendered frame actually painted a visible inline ghost suggestion (#55). */
+	hasRenderedGhostSuggestion(): boolean {
+		return this.renderedGhostVisible && this.lastRenderWidth !== null && this.isCleanEmptyForSuggestion();
+	}
+
+	private draftSnapshot(): {
+		text: string;
+		parkedDraft: string | null;
+		boardSteer: { runId: string; agentId: string } | null;
+		voicePreview: string | null;
+	} {
+		return {
+			text: this.getText(),
+			parkedDraft: this.parkedDraft,
+			boardSteer: this.boardSteer,
+			voicePreview: this.voicePreview,
+		};
+	}
+
+	private notifyDraftMutationIfChanged(before: {
+		text: string;
+		parkedDraft: string | null;
+		boardSteer: { runId: string; agentId: string } | null;
+		voicePreview: string | null;
+	}): void {
+		if (this.suppressDraftMutationNotify) return;
+		if (
+			this.getText() !== before.text ||
+			this.parkedDraft !== before.parkedDraft ||
+			this.boardSteer !== before.boardSteer ||
+			this.voicePreview !== before.voicePreview
+		) {
+			this.suggestionChrome?.onDraftMutation?.();
+		}
+	}
+
 	/** Remember which run the board addressed this draft to. */
 	markSteerTarget(run: { runId: string; agentId: string }): void {
-		this.boardSteer = run;
-		this.revision += 1;
+		const before = this.draftSnapshot();
+		try {
+			this.boardSteer = run;
+			this.revision += 1;
+		} finally {
+			this.notifyDraftMutationIfChanged(before);
+		}
 	}
 
 	/** Who this draft goes to if it steers a worker, and whether that worker is still running. */
@@ -210,18 +288,23 @@ export class PancodeEditor extends Editor {
 	 * to, or null when the draft was not steering anyone.
 	 */
 	dropSteerTarget(): string | null {
-		const target = this.steerTarget();
-		if (target === null) return null;
-		if (this.boardSteer !== null) {
-			this.boardSteer = null;
-			this.revision += 1;
-		} else
-			this.setLiteralText(
-				this.getExpandedText()
-					.trimStart()
-					.replace(/^@\S+\s*/u, ""),
-			);
-		return target.agentId;
+		const before = this.draftSnapshot();
+		try {
+			const target = this.steerTarget();
+			if (target === null) return null;
+			if (this.boardSteer !== null) {
+				this.boardSteer = null;
+				this.revision += 1;
+			} else
+				this.setLiteralText(
+					this.getExpandedText()
+						.trimStart()
+						.replace(/^@\S+\s*/u, ""),
+				);
+			return target.agentId;
+		} finally {
+			this.notifyDraftMutationIfChanged(before);
+		}
 	}
 
 	private voicePreview: string | null = null;
@@ -232,11 +315,16 @@ export class PancodeEditor extends Editor {
 	 * Returns true when the sanitised rail text changed so callers can schedule a repaint without refreshing the footer.
 	 */
 	setVoicePreview(text: string | null): boolean {
-		const next = text === null ? null : sanitizeDictationText(text) || null;
-		if (next === this.voicePreview) return false;
-		this.voicePreview = next;
-		this.topBorderCache = null;
-		return true;
+		const before = this.draftSnapshot();
+		try {
+			const next = text === null ? null : sanitizeDictationText(text) || null;
+			if (next === this.voicePreview) return false;
+			this.voicePreview = next;
+			this.topBorderCache = null;
+			return true;
+		} finally {
+			this.notifyDraftMutationIfChanged(before);
+		}
 	}
 
 	/**
@@ -244,24 +332,29 @@ export class PancodeEditor extends Editor {
 	 * spacing cleanly against neighboring characters on both sides of the cursor's line and running one short rail sweep.
 	 */
 	insertDictatedText(rawText: string): boolean {
-		const clean = sanitizeDictationText(rawText);
-		this.setVoicePreview(null);
-		if (!clean) return false;
-		const { line, col } = this.getCursor();
-		const row = this.getLines()[line] ?? "";
-		const before = col > 0 ? (row[col - 1] ?? "") : "";
-		const after = col < row.length ? (row[col] ?? "") : "";
-		const needLead =
-			before !== "" && !/\s/u.test(before) && !/[([{"'“‘/@#]/u.test(before) && !/^[.,;:!?)\]}"'”’]/u.test(clean);
-		const needTrail =
-			after !== "" && !/\s/u.test(after) && !/^[.,;:!?)\]}"'”’]/u.test(after) && !/[([{"'“‘]$/u.test(clean);
-		this.insertTextAtCursor(`${needLead ? " " : ""}${clean}${needTrail ? " " : ""}`);
-		if (process.stdout.isTTY === true && tuiMotionAllowed() && hasTruecolorMotionPalette(pancodeTheme())) {
-			const startedAt = performance.now();
-			this.voiceSweepMotion = { startedAt, tone: "composerRail" };
-			this.tickMotion("editor-voice-insert-sweep", "voiceSweepMotion", startedAt, MOTION_SWEEP_MS);
+		const before = this.draftSnapshot();
+		try {
+			const clean = sanitizeDictationText(rawText);
+			this.setVoicePreview(null);
+			if (!clean) return false;
+			const { line, col } = this.getCursor();
+			const row = this.getLines()[line] ?? "";
+			const prevChar = col > 0 ? (row[col - 1] ?? "") : "";
+			const after = col < row.length ? (row[col] ?? "") : "";
+			const needLead =
+				prevChar !== "" && !/\s/u.test(prevChar) && !/[([{"'“‘/@#]/u.test(prevChar) && !/^[.,;:!?)\]}"'”’]/u.test(clean);
+			const needTrail =
+				after !== "" && !/\s/u.test(after) && !/^[.,;:!?)\]}"'”’]/u.test(after) && !/[([{"'“‘]$/u.test(clean);
+			this.insertTextAtCursor(`${needLead ? " " : ""}${clean}${needTrail ? " " : ""}`);
+			if (process.stdout.isTTY === true && tuiMotionAllowed() && hasTruecolorMotionPalette(pancodeTheme())) {
+				const startedAt = performance.now();
+				this.voiceSweepMotion = { startedAt, tone: "composerRail" };
+				this.tickMotion("editor-voice-insert-sweep", "voiceSweepMotion", startedAt, MOTION_SWEEP_MS);
+			}
+			return true;
+		} finally {
+			this.notifyDraftMutationIfChanged(before);
 		}
-		return true;
 	}
 
 	/** Rail words for a draft that is not what the composer would normally hold, or empty. */
@@ -286,24 +379,34 @@ export class PancodeEditor extends Editor {
 	}
 
 	override applyEdit(operation: Parameters<Editor["applyEdit"]>[0]): void {
-		this.dockSpring.cancelCollapse();
-		const before = this.getText();
-		this.suggestionsAreStale();
-		super.applyEdit(operation);
-		if (operation !== "undo" && operation !== "deleteCharBackward" && operation !== "deleteCharForward") {
-			this.followSuggestionsAfterKill(before);
+		const draftBefore = this.draftSnapshot();
+		try {
+			this.dockSpring.cancelCollapse();
+			const before = this.getText();
+			this.suggestionsAreStale();
+			super.applyEdit(operation);
+			if (operation !== "undo" && operation !== "deleteCharBackward" && operation !== "deleteCharForward") {
+				this.followSuggestionsAfterKill(before);
+			}
+			this.revision += 1;
+			this.trackEdit(before, operation === "undo");
+		} finally {
+			this.notifyDraftMutationIfChanged(draftBefore);
 		}
-		this.revision += 1;
-		this.trackEdit(before, operation === "undo");
 	}
 
 	override insertTextAtCursor(text: string): void {
 		if (!text) return;
-		const before = this.getText();
-		super.insertTextAtCursor(text);
-		this.trackEdit(before, true);
-		this.revision += 1;
-		this.restoredDraft = false;
+		const draftBefore = this.draftSnapshot();
+		try {
+			const before = this.getText();
+			super.insertTextAtCursor(text);
+			this.trackEdit(before, true);
+			this.revision += 1;
+			this.restoredDraft = false;
+		} finally {
+			this.notifyDraftMutationIfChanged(draftBefore);
+		}
 	}
 
 	private trackEdit(before: string, literal: boolean, after = this.getText()): void {
@@ -1497,9 +1600,36 @@ export class PancodeEditor extends Editor {
 			}
 			return { handled: true, render: moved };
 		}
+		if (
+			event.type === "press" &&
+			event.button === "left" &&
+			!event.shift &&
+			!event.ctrl &&
+			!event.alt &&
+			event.y === 1 &&
+			this.renderedGhostVisible &&
+			this.isCleanEmptyForSuggestion() &&
+			this.suggestionChrome?.canShowGhostSuggestion?.() === true
+		) {
+			const ghost = this.suggestionChrome?.getGhostSuggestion?.() ?? null;
+			if (ghost !== null && canFitGhostSuggestion(ghost, event.width)) {
+				const rotated = this.suggestionChrome?.rotateGhostSuggestion?.() ?? null;
+				if (rotated !== null) {
+					this.surfaceCache = null;
+					return { handled: true, render: true };
+				}
+			}
+		}
 		this.surfaceCache = null;
 		const rowMap = this.autocompleteRowMap;
-		if (rowMap === null) return super.handleMouse(event);
+		if (rowMap === null) {
+			const before = this.draftSnapshot();
+			try {
+				return super.handleMouse(event);
+			} finally {
+				this.notifyDraftMutationIfChanged(before);
+			}
+		}
 		const sourceRow = rowMap[event.y] ?? -1;
 		if (sourceRow < 0) return event.type === "click" ? { handled: true } : undefined;
 		const stale = this.suggestionsAreStale();
@@ -1511,22 +1641,27 @@ export class PancodeEditor extends Editor {
 		}
 		const gutter = suggestion || this.paintedList === null ? PancodeEditor.DOCK_GUTTER : 0;
 		const before = this.getText();
-		const result = super.handleMouse({
-			...event,
-			y: sourceRow,
-			x: event.x - gutter,
-			width: Math.max(1, event.width - 2 * gutter),
-		});
-		if (suggestion && result?.handled) {
-			this.suggestionArmed = true;
-			if (this.getText() !== before) {
-				this.revision += 1;
-				this.restoredDraft = false;
-				this.trackEdit(before, false);
-				this.reopenAfterCompletion();
+		const snapshot = this.draftSnapshot();
+		try {
+			const result = super.handleMouse({
+				...event,
+				y: sourceRow,
+				x: event.x - gutter,
+				width: Math.max(1, event.width - 2 * gutter),
+			});
+			if (suggestion && result?.handled) {
+				this.suggestionArmed = true;
+				if (this.getText() !== before) {
+					this.revision += 1;
+					this.restoredDraft = false;
+					this.trackEdit(before, false);
+					this.reopenAfterCompletion();
+				}
 			}
+			return result;
+		} finally {
+			this.notifyDraftMutationIfChanged(snapshot);
 		}
-		return result;
 	}
 
 	private paintComposerBody(
@@ -1581,7 +1716,11 @@ export class PancodeEditor extends Editor {
 			this.invalidate();
 		}
 		// The border and wrap need a few columns; narrower would overflow the stack.
-		if (width < 3) return [" ".repeat(Math.max(0, width))];
+		if (width < 3) {
+			this.lastRenderWidth = width;
+			this.renderedGhostVisible = false;
+			return [" ".repeat(Math.max(0, width))];
+		}
 		this.autocompleteRowMap = null;
 		this.paintedList = null;
 		const docked = dockTop(this.dockHost);
@@ -1606,16 +1745,19 @@ export class PancodeEditor extends Editor {
 		} else if (docked === null && completing) {
 			this.dockSpring.cancelCollapse();
 		}
+		this.lastRenderWidth = width;
 		if (docked === null && !completing) {
 			this.dockCloseSpan = null;
 			const closing = this.dockSpring.closingLines(width, Math.max(1, this.getLines().length));
 			if (closing !== null) {
+				this.renderedGhostVisible = false;
 				this.autocompleteRowMap = closing.map(() => -1);
 				return this.paintComposerBody(closing, width, closing.length - 1, "menuOption");
 			}
 		}
 		const theme = pancodeTheme();
 		if (docked !== null && !docked.keepComposer) {
+			this.renderedGhostVisible = false;
 			this.resolveLoopSweepMotion(this.chrome.getLoops?.() ?? [], this.chrome.now?.() ?? Date.now(), false);
 			const attention = docked.approval === true && docked.island !== true;
 			const waiting = docked.approval === true || docked.frame.dockAwaitingInput?.() === true ? docked : null;
@@ -1627,6 +1769,17 @@ export class PancodeEditor extends Editor {
 		}
 		const frame = this.readFrame(width, completing, docked !== null);
 		const { text, mode, steer, compactDoor } = frame;
+		const rawGhost =
+			docked === null &&
+			!completing &&
+			!compactDoor &&
+			steer === null &&
+			this.isCleanEmptyForSuggestion() &&
+			this.suggestionChrome?.canShowGhostSuggestion?.() === true
+				? (this.suggestionChrome?.getGhostSuggestion?.() ?? null)
+				: null;
+		const visibleGhost = rawGhost !== null && canFitGhostSuggestion(rawGhost, width) ? rawGhost : null;
+		this.renderedGhostVisible = visibleGhost !== null;
 		let surfaceKey: string | null = null;
 		if (
 			docked === null &&
@@ -1642,7 +1795,8 @@ export class PancodeEditor extends Editor {
 				? `${selection.start.line}:${selection.start.col}-${selection.end.line}:${selection.end.col}`
 				: "";
 			const terminalRows = this.dockHost.terminal?.rows ?? 0;
-			surfaceKey = `${frame.topKey}|${frame.bottomKey}|${terminalRows}|${this.revision}|${this.focused}|${cursor.line}:${cursor.col}|${this.getScrollOffset()}|${selectionKey}|${compactDoor}`;
+			const ghostKey = visibleGhost !== null ? `${visibleGhost.kind}:${visibleGhost.index}:${visibleGhost.text}` : "";
+			surfaceKey = `${frame.topKey}|${frame.bottomKey}|${terminalRows}|${this.revision}|${this.focused}|${cursor.line}:${cursor.col}|${this.getScrollOffset()}|${selectionKey}|${compactDoor}|${ghostKey}`;
 			if (this.surfaceCache?.key === surfaceKey) return this.surfaceCache.lines;
 		}
 		this.setAutocompleteMaxVisible(PancodeEditor.suggestionListRows(this.dockHost));
@@ -1662,17 +1816,21 @@ export class PancodeEditor extends Editor {
 		const steerFocused =
 			(mode === "CONFIRM" || docked?.approval === true) && this.chrome.isApprovalSteerFocused?.() === true;
 		if (text.length === 0 && lines[1]) {
-			const prompt = steerFocused
-				? `Steer ${this.approvalSteerLabel()}${GLYPH.ellipsis}`
-				: steer
-					? !steer.live
-						? `${steer.agentId} ended. Esc returns this composer to PanCode.`
-						: steer.queued
-							? `${steer.agentId} is queued and can take a message once it starts.`
-							: `Message for ${steer.agentId}${GLYPH.ellipsis}`
-					: emptyPromptFor(mode);
-			if (compactDoor) this.chrome.onCompactKeysDoorShown?.();
-			lines[1] = renderEmptyPrompt(lines[1], width, theme, prompt, compactDoor);
+			if (visibleGhost !== null) {
+				lines[1] = renderGhostSuggestion(lines[1], width, theme, visibleGhost);
+			} else {
+				const prompt = steerFocused
+					? `Steer ${this.approvalSteerLabel()}${GLYPH.ellipsis}`
+					: steer
+						? !steer.live
+							? `${steer.agentId} ended. Esc returns this composer to PanCode.`
+							: steer.queued
+								? `${steer.agentId} is queued and can take a message once it starts.`
+								: `Message for ${steer.agentId}${GLYPH.ellipsis}`
+						: emptyPromptFor(mode);
+				if (compactDoor) this.chrome.onCompactKeysDoorShown?.();
+				lines[1] = renderEmptyPrompt(lines[1], width, theme, prompt, compactDoor);
+			}
 		}
 
 		if (docked !== null) {
@@ -1826,114 +1984,143 @@ export class PancodeEditor extends Editor {
 
 	/** Paste is always literal; a later deliberate key submits it. */
 	override handleInput(data: string): void {
-		this.dockSpring.cancelCollapse();
-		this.revision += 1;
-		if (this.restoredDraft && !this.bracketedPasteActive && (data === "/" || data === "!") && this.cursorAtEnd()) {
-			this.parkedDraft = this.getExpandedText();
-			this.restoredDraft = false;
-			this.pastedBangOffsets.clear();
-			super.setText("");
-		}
-		const openedPaste = data.includes("\x1b[200~");
-		const closedPaste = data.includes("\x1b[201~");
-		const pasteMutation = this.bracketedPasteActive || openedPaste;
-		const textBeforeInput = this.getText();
-		const keybindings = getKeybindings();
-		this.autoOpenPending = false;
-		if (this.handleFileViewKey(data)) return;
-		if (this.isShowingAutocomplete() && keybindings.matches(data, "tui.select.confirm")) {
-			if (this.confirmAutocomplete() === "applied") {
-				if (this.parkedDraft !== null && this.getText().length === 0) this.setText("");
-				return;
+		const draftBefore = this.draftSnapshot();
+		let acceptedGhost = false;
+		try {
+			this.dockSpring.cancelCollapse();
+			this.revision += 1;
+			if (this.restoredDraft && !this.bracketedPasteActive && (data === "/" || data === "!") && this.cursorAtEnd()) {
+				this.parkedDraft = this.getExpandedText();
+				this.restoredDraft = false;
+				this.pastedBangOffsets.clear();
+				super.setText("");
 			}
-		}
-		const acceptsTab = keybindings.matches(data, "tui.input.tab");
-		if (!this.syncSuggestionArming() && this.isShowingAutocomplete()) {
-			const moves = (["tui.select.up", "tui.select.down", "tui.select.pageUp", "tui.select.pageDown"] as const).some(
-				(action) => keybindings.matches(data, action),
+			const openedPaste = data.includes("\x1b[200~");
+			const closedPaste = data.includes("\x1b[201~");
+			const pasteMutation = this.bracketedPasteActive || openedPaste;
+			const textBeforeInput = this.getText();
+			const keybindings = getKeybindings();
+			this.autoOpenPending = false;
+			if (this.handleFileViewKey(data)) return;
+			if (this.isShowingAutocomplete() && keybindings.matches(data, "tui.select.confirm")) {
+				if (this.confirmAutocomplete() === "applied") {
+					if (this.parkedDraft !== null && this.getText().length === 0) this.setText("");
+					return;
+				}
+			}
+			const acceptsTab = keybindings.matches(data, "tui.input.tab");
+			if (acceptsTab && this.hasRenderedGhostSuggestion() && this.suggestionChrome?.canShowGhostSuggestion?.() === true) {
+				const ghost = this.suggestionChrome?.getGhostSuggestion?.() ?? null;
+				const ghostVisible =
+					ghost !== null && this.lastRenderWidth !== null && canFitGhostSuggestion(ghost, this.lastRenderWidth);
+				if (ghostVisible) {
+					const accepted = this.suggestionChrome?.acceptGhostSuggestion?.() ?? null;
+					if (accepted !== null) {
+						acceptedGhost = true;
+						this.suppressDraftMutationNotify = true;
+						try {
+							this.setLiteralText(accepted);
+						} finally {
+							this.suppressDraftMutationNotify = false;
+						}
+						return;
+					}
+				}
+			}
+			if (!this.syncSuggestionArming() && this.isShowingAutocomplete()) {
+				const moves = (["tui.select.up", "tui.select.down", "tui.select.pageUp", "tui.select.pageDown"] as const).some(
+					(action) => keybindings.matches(data, action),
+				);
+				// Down moves into the list: it selects the first row rather than skipping it.
+				if (moves) {
+					this.suggestionArmed = true;
+					return;
+				}
+				if (acceptsTab) this.suggestionArmed = true;
+			}
+			if (acceptsTab && this.suggestionsAreStale()) {
+				this.suggestionEngine().cancelAutocomplete?.();
+				if (this.getText().trimStart().startsWith("/")) {
+					this.reopenSuggestions();
+					return;
+				}
+			} else if (acceptsTab && this.isShowingAutocomplete() && this.selectedSuggestion()?.disabledReason) {
+				// A row that refuses keeps the list and the reason under it. Closing would strand a partial `/co` on the composer.
+				return;
+			} else this.suggestionsAreStale();
+			const killsText = KILL_ACTIONS.some((action) => keybindings.matches(data, action));
+			const completingTab = this.isShowingAutocomplete() && acceptsTab;
+			const revision = this.revision;
+			const submit = this.onSubmit;
+			// Pi decides whether Enter submits or inserts a newline. Guard only the
+			// synchronous handoff, never the buffer, its cursor or its undo history.
+			if (submit && (keybindings.matches(data, "tui.input.submit") || keybindings.matches(data, "tui.input.newLine"))) {
+				this.onSubmit = (text) => submit(guardPastedEditorOperator(text, textBeforeInput, this.pastedBangOffsets));
+				try {
+					super.handleInput(data);
+				} finally {
+					this.onSubmit = submit;
+				}
+			} else super.handleInput(data);
+			// A submit callback can replace the draft, including its paste provenance.
+			if (revision !== this.revision) return;
+			if (killsText) this.followSuggestionsAfterKill(textBeforeInput);
+			if (completingTab && this.getText() !== textBeforeInput) {
+				this.reopenAfterCompletion();
+			} else if (data === " " && !pasteMutation && !this.isShowingAutocomplete() && cursorAwaitsSlashArgument(this)) {
+				// A space after a command or subcommand asks what comes next.
+				this.reopenSuggestions(true);
+			}
+			const textAfterInput = this.getText();
+			if (textAfterInput !== textBeforeInput) this.restoredDraft = false;
+			this.trackEdit(
+				textBeforeInput,
+				pasteMutation ||
+					(textAfterInput.includes("!") &&
+						(keybindings.matches(data, "tui.editor.undo") ||
+							keybindings.matches(data, "tui.editor.yank") ||
+							keybindings.matches(data, "tui.editor.yankPop"))),
+				textAfterInput,
 			);
-			// Down moves into the list: it selects the first row rather than skipping it.
-			if (moves) {
-				this.suggestionArmed = true;
-				return;
-			}
-			if (acceptsTab) this.suggestionArmed = true;
+			if (openedPaste) this.bracketedPasteActive = true;
+			if (closedPaste) this.bracketedPasteActive = false;
+			if (this.parkedDraft !== null && this.getText().length === 0) this.setText("");
+		} finally {
+			if (!acceptedGhost) this.notifyDraftMutationIfChanged(draftBefore);
 		}
-		if (acceptsTab && this.suggestionsAreStale()) {
-			this.suggestionEngine().cancelAutocomplete?.();
-			if (this.getText().trimStart().startsWith("/")) {
-				this.reopenSuggestions();
-				return;
-			}
-		} else if (acceptsTab && this.isShowingAutocomplete() && this.selectedSuggestion()?.disabledReason) {
-			// A row that refuses keeps the list and the reason under it. Closing would strand a partial `/co` on the composer.
-			return;
-		} else this.suggestionsAreStale();
-		const killsText = KILL_ACTIONS.some((action) => keybindings.matches(data, action));
-		const completingTab = this.isShowingAutocomplete() && acceptsTab;
-		const revision = this.revision;
-		const submit = this.onSubmit;
-		// Pi decides whether Enter submits or inserts a newline. Guard only the
-		// synchronous handoff, never the buffer, its cursor or its undo history.
-		if (submit && (keybindings.matches(data, "tui.input.submit") || keybindings.matches(data, "tui.input.newLine"))) {
-			this.onSubmit = (text) => submit(guardPastedEditorOperator(text, textBeforeInput, this.pastedBangOffsets));
-			try {
-				super.handleInput(data);
-			} finally {
-				this.onSubmit = submit;
-			}
-		} else super.handleInput(data);
-		// A submit callback can replace the draft, including its paste provenance.
-		if (revision !== this.revision) return;
-		if (killsText) this.followSuggestionsAfterKill(textBeforeInput);
-		if (completingTab && this.getText() !== textBeforeInput) {
-			this.reopenAfterCompletion();
-		} else if (data === " " && !pasteMutation && !this.isShowingAutocomplete() && cursorAwaitsSlashArgument(this)) {
-			// A space after a command or subcommand asks what comes next.
-			this.reopenSuggestions(true);
-		}
-		const textAfterInput = this.getText();
-		if (textAfterInput !== textBeforeInput) this.restoredDraft = false;
-		this.trackEdit(
-			textBeforeInput,
-			pasteMutation ||
-				(textAfterInput.includes("!") &&
-					(keybindings.matches(data, "tui.editor.undo") ||
-						keybindings.matches(data, "tui.editor.yank") ||
-						keybindings.matches(data, "tui.editor.yankPop"))),
-			textAfterInput,
-		);
-		if (openedPaste) this.bracketedPasteActive = true;
-		if (closedPaste) this.bracketedPasteActive = false;
-		if (this.parkedDraft !== null && this.getText().length === 0) this.setText("");
 	}
 
 	override setText(text: string): void {
-		this.revision += 1;
-		this.autoOpenPending = false;
-		this.pastedBangOffsets.clear();
-		this.bracketedPasteActive = false;
-		this.restoredDraft = false;
-		this.boardSteer = null;
-		const sent = this.sentSteer;
-		this.sentSteer = null;
-		// A refused steer comes back with the address it was sent with, and it hides again.
-		if (sent !== null && text.trimStart().startsWith(`@${sent.runId}`)) {
-			this.boardSteer = sent;
-			super.setText(
-				text
-					.trimStart()
-					.slice(sent.runId.length + 1)
-					.trimStart(),
-			);
-			return;
+		const draftBefore = this.draftSnapshot();
+		try {
+			this.revision += 1;
+			this.autoOpenPending = false;
+			this.pastedBangOffsets.clear();
+			this.bracketedPasteActive = false;
+			this.restoredDraft = false;
+			this.boardSteer = null;
+			const sent = this.sentSteer;
+			this.sentSteer = null;
+			// A refused steer comes back with the address it was sent with, and it hides again.
+			if (sent !== null && text.trimStart().startsWith(`@${sent.runId}`)) {
+				this.boardSteer = sent;
+				super.setText(
+					text
+						.trimStart()
+						.slice(sent.runId.length + 1)
+						.trimStart(),
+				);
+				return;
+			}
+			if (text.length === 0 && this.parkedDraft !== null) {
+				const parked = this.parkedDraft;
+				this.parkedDraft = null;
+				this.setRestoredText(parked);
+				return;
+			}
+			super.setText(text);
+		} finally {
+			this.notifyDraftMutationIfChanged(draftBefore);
 		}
-		if (text.length === 0 && this.parkedDraft !== null) {
-			const parked = this.parkedDraft;
-			this.parkedDraft = null;
-			this.setRestoredText(parked);
-			return;
-		}
-		super.setText(text);
 	}
 }

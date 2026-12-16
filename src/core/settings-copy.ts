@@ -926,6 +926,15 @@ export const SETTINGS_COPY: Readonly<Partial<Record<SettingsLeafPath | SettingsC
 			detailed: "Include identifiers and measurements for troubleshooting.",
 		},
 	},
+	"interface.nextPromptSuggestions": {
+		label: "Next prompt suggestions",
+		description:
+			"Show a dimmed follow-up prompt suggestion in the empty terminal composer after a completed turn. When eligible, PanCode sends recent turn context to a configured small model in the background, subject to connection data-class rules, and never uses your main model.",
+		values: {
+			true: "show a dimmed next-prompt suggestion in the empty composer when a small model is eligible",
+			false: "never generate or show next-prompt suggestions",
+		},
+	},
 	"interface.mode": {
 		label: "Transcript layout",
 		description: "Use regular terminal scrollback or a fullscreen transcript with a sticky composer and footer.",

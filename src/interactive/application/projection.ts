@@ -11,7 +11,9 @@ import { scheduleHarnessFeature } from "../../core/harness-profile.js";
 import { firePendingModelRestart } from "../../core/restart-request.js";
 import { getTerminationCoordinator } from "../../core/termination.js";
 import { openDetachedBatchViews } from "../../domains/dispatch/nudges/dispatch-nudge.js";
+import type { NextPromptSuggestionInput } from "../../domains/memory/index.js";
 import { isArcadeTrigger } from "../../domains/session/easter-eggs.js";
+import { filterEntriesToActivePath, type SessionEntry } from "../../domains/session/index.js";
 import type { ChatLoopEvent } from "../../session-control/chat-loop.js";
 import { ARCADE_PAUSED_NOTICE, openArcadeOverlay } from "../arcade-overlay.js";
 import { appendNotice } from "../command-output.js";
@@ -22,6 +24,90 @@ import { createInteractiveRestart, interactiveRestartBusyReason } from "../inter
 import { formatPlatformKeybindingNotice } from "../keybinding-manager.js";
 import { interopOverlaySurface } from "../overlays/interop.js";
 import type { ApplicationScope } from "./scope.js";
+
+const MAX_SUGGESTION_USER_CHARS = 1_200;
+const MAX_SUGGESTION_ASSISTANT_CHARS = 1_600;
+
+function isNonOperatorUserPayload(payload: Record<string, unknown>): boolean {
+	if (payload.synthetic === true || payload.automated === true) return true;
+	if (typeof payload.origin === "string" && payload.origin.trim().length > 0) return true;
+	if (payload.mail !== undefined) return true;
+	if (typeof payload.source === "string" && payload.source !== "operator" && payload.source !== "user") return true;
+	return false;
+}
+
+function isPrivateOrMailFraming(text: string): boolean {
+	const trimmed = text.trimStart();
+	return (
+		trimmed.startsWith("<system-reminder>") ||
+		trimmed.startsWith("<agent-mail") ||
+		trimmed.startsWith("[Operator messages queued") ||
+		trimmed.startsWith("[mail")
+	);
+}
+
+function extractPlainTextBlocks(content: unknown, filterFraming: boolean): string {
+	if (typeof content === "string") {
+		if (filterFraming && isPrivateOrMailFraming(content)) return "";
+		return content.trim();
+	}
+	if (!Array.isArray(content)) return "";
+	const parts: string[] = [];
+	for (const block of content) {
+		if (typeof block !== "object" || block === null) continue;
+		const record = block as { type?: unknown; text?: unknown };
+		if (record.type !== "text" || typeof record.text !== "string") continue;
+		if (filterFraming && isPrivateOrMailFraming(record.text)) continue;
+		const trimmed = record.text.trim();
+		if (trimmed.length > 0) parts.push(trimmed);
+	}
+	return parts.join("\n").trim();
+}
+
+function extractNonFramedText(value: unknown): string {
+	if (typeof value !== "string") return "";
+	const trimmed = value.trim();
+	if (trimmed.length === 0 || isPrivateOrMailFraming(trimmed)) return "";
+	return trimmed;
+}
+
+function extractSanitizedSuggestionInput(
+	entries: ReadonlyArray<SessionEntry>,
+	leafId: string | null,
+): NextPromptSuggestionInput | null {
+	const active = filterEntriesToActivePath(entries, leafId ?? undefined);
+	let lastUserPrompt = "";
+	let lastAssistantSummary = "";
+	for (let i = active.length - 1; i >= 0; i -= 1) {
+		const entry = active[i];
+		if (entry?.kind !== "message") continue;
+		const payload =
+			typeof entry.payload === "object" && entry.payload !== null && !Array.isArray(entry.payload)
+				? (entry.payload as Record<string, unknown>)
+				: null;
+		if (payload === null) continue;
+		if (entry.role === "assistant" && lastAssistantSummary.length === 0) {
+			const contentText = extractPlainTextBlocks(payload.content, false);
+			const text = contentText || (typeof payload.text === "string" ? payload.text.trim() : "");
+			if (text.length > 0) lastAssistantSummary = text.slice(0, MAX_SUGGESTION_ASSISTANT_CHARS);
+		} else if (entry.role === "user" && lastUserPrompt.length === 0) {
+			if (isNonOperatorUserPayload(payload)) return null;
+			const display =
+				typeof payload.display === "object" && payload.display !== null
+					? (payload.display as { text?: unknown }).text
+					: undefined;
+			const text =
+				extractNonFramedText(payload.operatorText) ||
+				extractNonFramedText(display) ||
+				extractPlainTextBlocks(payload.content, true) ||
+				extractNonFramedText(payload.text);
+			if (text.length > 0) lastUserPrompt = text.slice(0, MAX_SUGGESTION_USER_CHARS);
+		}
+		if (lastUserPrompt.length > 0 && lastAssistantSummary.length > 0) break;
+	}
+	if (lastUserPrompt.length === 0 || lastAssistantSummary.length === 0) return null;
+	return { lastUserPrompt, lastAssistantSummary };
+}
 
 export function createAppProjection(scope: ApplicationScope) {
 	const {
@@ -37,6 +123,21 @@ export function createAppProjection(scope: ApplicationScope) {
 	const { operatorExtensions, turnUsage, turnObservations, devSession } = scope.appExtensions;
 	/** Whether a run is live: only a steer it delivers between `agent_start` and `agent_end` is a committed turn. */
 	let inRun = false;
+	/** Active turn metadata for `#55` next-prompt suggestions. */
+	let activeSuggestionTurn: { turnId: string | null; synthetic: boolean; aborted: boolean } | null = null;
+	/** Monotonic generation invalidating deferred `#55` suggestion triggers across new turns, aborts, session changes, and dispose. */
+	let suggestionSettleGeneration = 0;
+	const invalidatePendingSuggestionSettle = (): void => {
+		suggestionSettleGeneration += 1;
+	};
+	const stopSuggestionSessionWatchers = (["session.reattached", "session.parked", "session.turn_switched"] as const)
+		.map((channel) =>
+			deps.bus?.subscribe?.(channel, () => {
+				activeSuggestionTurn = null;
+				invalidatePendingSuggestionSettle();
+			}),
+		)
+		.filter((stop): stop is () => void => typeof stop === "function");
 	/**
 	 * Every committed turn is observed here, from the engine's own events, whatever started it: `agent_start` fires only
 	 * after the turn's user row is on the ledger, so a refused preflight or a capture-only statement never counts; its
@@ -49,9 +150,17 @@ export function createAppProjection(scope: ApplicationScope) {
 	const observeCommittedTurn = (event: ChatLoopEvent): void => {
 		if (event.type === "agent_start") {
 			inRun = true;
+			invalidatePendingSuggestionSettle();
 			const start = event as { turnId?: unknown; synthetic?: unknown };
+			const turnId = typeof start.turnId === "string" && start.turnId.trim().length > 0 ? start.turnId : null;
+			activeSuggestionTurn = {
+				turnId,
+				synthetic: start.synthetic === true,
+				aborted: false,
+			};
+			scope.suggestionController?.onTurnStart();
 			if (start.synthetic !== true) {
-				sessionTranscript.recordCommittedTurn(typeof start.turnId === "string" ? start.turnId : undefined);
+				sessionTranscript.recordCommittedTurn(turnId ?? undefined);
 			}
 			sessionTranscript.refreshTurnCount();
 		} else if (event.type === "queued_user_turn") {
@@ -84,7 +193,7 @@ export function createAppProjection(scope: ApplicationScope) {
 		...(deps.initialNotices ?? []),
 		...(platformWarnings.length > 0 ? [formatPlatformKeybindingNotice(platformWarnings)] : []),
 	];
-	const eventProjection = createInteractiveEventProjection({
+	const rawEventProjection = createInteractiveEventProjection({
 		heldQueueNotice: (count) =>
 			`${count === 1 ? "1 queued message is" : `${count} queued messages are`} held and nothing was sent. ${keybindings.actionLabel("pancode.message.interrupt")} sends the queue in order, ${keybindings.actionLabel("pancode.queue.open")} then a restores it to the composer, and a new prompt takes it at its first slot.`,
 		restoreDroppedQueue: (texts) => {
@@ -143,12 +252,61 @@ export function createAppProjection(scope: ApplicationScope) {
 		},
 		startTerminalProgress: () => agentProgress.start(),
 		stopTerminalProgress: () => agentProgress.stop(),
+		onTurnAborted: () => {
+			invalidatePendingSuggestionSettle();
+			if (activeSuggestionTurn !== null) activeSuggestionTurn.aborted = true;
+			scope.suggestionController?.onTurnAborted();
+		},
 		onTurnEnded: () => {
-			desktopNotifications.turnEnded(statusController.current().summary?.stopReason);
+			const stopReason = statusController.current().summary?.stopReason;
+			desktopNotifications.turnEnded(stopReason);
 			scope.detachedBatchWake.poke();
 			devSession?.poke();
 			staleBuildNotice();
 			firePendingModelRestart();
+			const finishedTurn = activeSuggestionTurn;
+			activeSuggestionTurn = null;
+			const suggestions = scope.suggestionController;
+			if (
+				suggestions === null ||
+				finishedTurn === null ||
+				finishedTurn.synthetic ||
+				finishedTurn.aborted ||
+				finishedTurn.turnId === null ||
+				stopReason === "error" ||
+				stopReason === "aborted"
+			) {
+				return;
+			}
+			const expectedSessionId = deps.session?.current()?.id ?? deps.getSessionId?.() ?? "";
+			if (expectedSessionId.length === 0) return;
+			const generation = ++suggestionSettleGeneration;
+			const turnId = finishedTurn.turnId;
+			const triggerAfterSettle = (): void => {
+				if (generation !== suggestionSettleGeneration) return;
+				const settledStopReason = statusController.current().summary?.stopReason;
+				if (settledStopReason === "error" || settledStopReason === "aborted") return;
+				const currentSessionId = deps.session?.current()?.id ?? deps.getSessionId?.() ?? "";
+				if (currentSessionId.length === 0 || currentSessionId !== expectedSessionId) return;
+				try {
+					const entries = sessionTranscript.readStructuredEntries(currentSessionId);
+					const input = extractSanitizedSuggestionInput(entries, deps.session?.leafId?.() ?? null);
+					if (input !== null) {
+						suggestions.onTurnCompleted({
+							sessionId: currentSessionId,
+							turnId,
+							input,
+						});
+					}
+				} catch {
+					// Best effort: unreadable session history never blocks turn settlement.
+				}
+			};
+			if (deps.chat.isStreaming()) {
+				void deps.chat.whenSettled().then(triggerAfterSettle, () => {});
+			} else {
+				triggerAfterSettle();
+			}
 		},
 		refreshLiveWorkspaceGit: (force) => void refreshLiveWorkspaceGit(force),
 		refreshFooter: () => {
@@ -166,12 +324,32 @@ export function createAppProjection(scope: ApplicationScope) {
 			const effective = deps.getSettings?.() ?? settings;
 			tui.frameClock.setRate(effective.interface.frameRate);
 			keybindings.reload(effective.interface.keybindings ?? {});
+			scope.suggestionController?.onContextOrSettingsChange();
 			presentation.announceSettingChanges();
 			footer.refresh();
 			tui.requestRender();
 			chatRenderer.setSmoothStreamingMode(effective.interface.smoothStreaming);
 		},
 	});
+	const disposePrimary = (): void => {
+		activeSuggestionTurn = null;
+		invalidatePendingSuggestionSettle();
+		rawEventProjection.disposePrimary();
+	};
+	const disposeRemaining = (): void => {
+		activeSuggestionTurn = null;
+		invalidatePendingSuggestionSettle();
+		for (const stop of stopSuggestionSessionWatchers.splice(0)) stop();
+		rawEventProjection.disposeRemaining();
+	};
+	const eventProjection = {
+		disposePrimary,
+		disposeRemaining,
+		dispose(): void {
+			disposePrimary();
+			disposeRemaining();
+		},
+	};
 	// The overlay reads the report this process already produced at boot; it
 	// never probes on a keystroke.
 	const interop = deps.interop;

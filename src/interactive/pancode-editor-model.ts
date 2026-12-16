@@ -11,6 +11,7 @@ import { renderFakeCursor, truncateToWidth, visibleWidth } from "../engine/tui.j
 import type { TurnPreparationPhase } from "../session-control/turn-state.js";
 import { fitHintEntries } from "./overlay-frame.js";
 import { type PermissionInspectionHint, type PermissionTermsHint, permissionHintEntries } from "./permission-hint.js";
+import type { SuggestionGhostView } from "./suggestion-controller.js";
 import type { PancodeTheme } from "./theme/index.js";
 import { GLYPH } from "./theme/index.js";
 
@@ -65,6 +66,20 @@ export interface EditorChrome {
 	getLoops?: () => readonly JobRecord[];
 	/** The presentation clock the loop chip reads; defaults to `Date.now`. */
 	now?: () => number;
+}
+
+/** Inline next-prompt ghost suggestion hooks wired onto `PancodeEditor` (#55). */
+export interface EditorSuggestionChrome {
+	/** Whether an inline ghost suggestion may currently be shown on the empty composer (#55). */
+	canShowGhostSuggestion?: () => boolean;
+	/** Active inline ghost suggestion view, or null when none is visible (#55). */
+	getGhostSuggestion?: () => SuggestionGhostView | null;
+	/** Accept the active inline ghost suggestion for editing only (never sends) (#55). */
+	acceptGhostSuggestion?: () => string | null;
+	/** Advance inline rotation to the next ghost suggestion path (#55). */
+	rotateGhostSuggestion?: () => SuggestionGhostView | null;
+	/** Called only when an actual composer draft mutation occurred (#55). */
+	onDraftMutation?: () => void;
 }
 
 type ComposerMode = "MESSAGE" | "FOLLOW-UP" | "STEER" | "CONFIRM" | "PREPARING" | "COMPACTING";
@@ -159,4 +174,43 @@ export function renderEmptyPrompt(
 	const prompt = truncateToWidth(invitation, available, GLYPH.ellipsis, false);
 	const consumed = visibleWidth(prompt);
 	return `${line.slice(0, afterCursorAt)}${prompt}${line.slice(afterCursorAt + consumed)}`;
+}
+
+const MIN_GHOST_TEXT_CELLS = 4;
+
+function ghostSuggestionPrefix(ghost: SuggestionGhostView): string {
+	return `${ghost.label} ${ghost.position}/${ghost.total} ${GLYPH.sep} `;
+}
+
+/** True when `width` can show the inline suggestion label/position and non-empty dimmed text. */
+export function canFitGhostSuggestion(ghost: SuggestionGhostView, width: number): boolean {
+	const trimmed = ghost.text.trim();
+	if (trimmed.length === 0) return false;
+	const available = Math.max(0, width - 1);
+	const prefixWidth = visibleWidth(ghostSuggestionPrefix(ghost));
+	const neededText = Math.min(visibleWidth(trimmed), MIN_GHOST_TEXT_CELLS);
+	return available >= prefixWidth + neededText;
+}
+
+/** Paint a dimmed inline ghost suggestion with its compact label/position on the empty composer row. */
+export function renderGhostSuggestion(
+	line: string,
+	width: number,
+	theme: PancodeTheme,
+	ghost: SuggestionGhostView,
+): string {
+	const cursorAt = line.indexOf(FAKE_CURSOR_BLANK);
+	if (cursorAt < 0) return line;
+	const available = Math.max(0, width - 1);
+	const label = `${ghost.label} ${ghost.position}/${ghost.total}`;
+	const sep = ` ${GLYPH.sep} `;
+	const prefixWidth = visibleWidth(label) + visibleWidth(sep);
+	const textRoom = available - prefixWidth;
+	if (textRoom <= 0) return line;
+	const fittedText = truncateToWidth(ghost.text.trim(), textRoom, GLYPH.ellipsis, false);
+	if (visibleWidth(fittedText) === 0) return line;
+	const painted = `${theme.fg("annotation", label)}${theme.fg("separator", sep)}${theme.fg("inputPlaceholder", fittedText)}`;
+	const afterCursorAt = cursorAt + FAKE_CURSOR_BLANK.length;
+	const consumed = visibleWidth(painted);
+	return `${line.slice(0, afterCursorAt)}${painted}${line.slice(afterCursorAt + consumed)}`;
 }

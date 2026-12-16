@@ -472,6 +472,7 @@ Inside a container, bubblewrap must be installed in the image, and the container
 | --- | --- | --- |
 | `interface.terminalProgress` | `false` | next turn |
 | `interface.outputDetail` | `standard` | immediately; `compact` \| `standard` \| `detailed` |
+| `interface.nextPromptSuggestions` | `true` | immediately; shows a dimmed follow-up prompt suggestion in the empty terminal composer after a completed turn when an eligible small model is routed (`Tab` accepts, `Alt+A` rotates) |
 | `interface.mode` | `regular` | restart |
 | `interface.frameRate` | `60` | immediately; integer 1 to 1000; set to your display's refresh rate |
 | `interface.fullscreenScrollbar` | `auto` | restart |
