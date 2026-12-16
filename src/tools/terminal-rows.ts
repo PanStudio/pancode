@@ -205,6 +205,8 @@ export function rowsOf(
 		if (entry.kind === "pane") {
 			const key = entry.tabName ?? "__self__";
 			panesByTab.set(key, (panesByTab.get(key) ?? 0) + 1);
+		} else if (entry.kind === "tab" && entry.paneId !== null) {
+			panesByTab.set(entry.name, (panesByTab.get(entry.name) ?? 0) + 1);
 		}
 	}
 	if (hasSelfTab) stripTabs += 1;
