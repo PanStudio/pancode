@@ -1,19 +1,19 @@
 {
 	"schema": 1,
-	"pantermVersion": "0.5.32-13",
-	"treeSha": "783de844b1e045a7a0f482f25b93a5c8f5f02238",
-	"sourceRunId": 49076297670,
-	"sourceCommit": "bf5f39e508e9092db762e1148b46a20cf60f503d",
-	"sourceBranch": "v0910",
-	"sourceReleaseTag": "v0.9.10",
+	"pantermVersion": "0.5.32-18",
+	"treeSha": "bd1505768107c5927e617e70f0148cda772603c2",
+	"sourceRunId": 49826019037,
+	"sourceCommit": "e0de6be139c876e0bbe2a13e69bfdfcfc03f6617",
+	"sourceBranch": "v0912",
+	"sourceReleaseTag": "v0.9.12",
 	"archives": {
 		"linux-x64": {
-			"file": "panterm-0.5.32-13-linux-x64.tar.gz",
-			"sha256": "4e52f25cf343fe8b0ce9d19c867a1767bbe55923d537ac114bb88f930c10662d"
+			"file": "panterm-0.5.32-18-linux-x64.tar.gz",
+			"sha256": "d09818d1c42e43429de1593d0d92122f77ac414e3239dba8de4e55f04bb83c2d"
 		},
 		"win-x64": {
-			"file": "panterm-0.5.32-13-win-x64.zip",
-			"sha256": "1b174a73069b026b289a1816fb9d53c8a6c816bfd439fcb3d72bdc0cd3a3ae7b"
+			"file": "panterm-0.5.32-18-win-x64.zip",
+			"sha256": "81be4173199ff273db4ef2c90e196abf84d966fa1da39909932626ca6a6d1bbc"
 		}
 	}
 }

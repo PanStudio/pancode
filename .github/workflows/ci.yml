@@ -228,7 +228,7 @@ jobs:
     name: panterm (macos)
     if: ${{ !inputs.release && github.event_name != 'pull_request' && needs.classify.outputs.scope == 'full' }}
     needs: classify
-    runs-on: macos-latest
+    runs-on: macos-15
     timeout-minutes: 90
     steps:
       - name: Use runner scratch for temporary files
@@ -451,7 +451,7 @@ jobs:
       matrix:
         include:
           - { target: linux-x64, runner: ubuntu-latest }
-          - { target: darwin-arm64, runner: macos-latest }
+          - { target: darwin-arm64, runner: macos-15 }
           - { target: win-x64, runner: windows-latest }
     steps:
       - name: Use runner scratch for temporary files
