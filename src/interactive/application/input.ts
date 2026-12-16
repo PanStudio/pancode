@@ -1014,6 +1014,7 @@ export function createAppInput(scope: ApplicationScope) {
 			cancelDictation: voice.cancel,
 			isPantermShellAvailable: isLocalPantermShellAvailable,
 			openPantermShell,
+			closePantermShell: pantermShell.close,
 			getFooterHeight: () => footer.renderedHeight(),
 		},
 		onChromeControlsReady: (controls) => {

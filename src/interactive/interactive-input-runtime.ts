@@ -133,8 +133,10 @@ export interface InteractiveInputRuntimeDeps {
 		cancelDictation?(): boolean;
 		/** True when local PanTerm quick-shell split (`Alt+~`) is available (#56). */
 		isPantermShellAvailable?(): boolean;
-		/** Open the local PanTerm quick-shell split (`Alt+~`) (#56). */
+		/** Toggle the local PanTerm quick-shell split (`Alt+~`) (#56). */
 		openPantermShell?(): void;
+		/** Close the local PanTerm quick-shell pane if open. */
+		closePantermShell?(): void;
 		/** Current rendered footer stack height in terminal rows for pointer gating (#56). */
 		getFooterHeight?(): number;
 	};
@@ -635,9 +637,16 @@ function buildChromeLeaderTargets(
 	if (deps.actions.isPantermShellAvailable?.() === true) {
 		rows.push({
 			key: "~",
-			label: "Quick shell (Alt+~)",
+			label: "Toggle quick shell (Alt+~)",
 			run: () => deps.actions.openPantermShell?.(),
 		});
+		if (deps.actions.closePantermShell) {
+			rows.push({
+				key: "!",
+				label: "Close quick shell",
+				run: () => deps.actions.closePantermShell?.(),
+			});
+		}
 	}
 	return rows;
 }

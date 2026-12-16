@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 /**
- * Quick interactive user shell pane in local PanTerm (`Alt+~`): splits Panos's own tiled pane 50/50
- * to the right when wider than tall, or below otherwise, running the user's shell in Panos's cwd.
+ * Quick interactive user shell pane in local PanTerm (`Alt+~`): toggles a 50/50 split beside
+ * Panos's own tiled pane (to the right when wider than tall, or below otherwise), parking it when
+ * hidden so the shell keeps running without restarting.
  */
 
 import { userInfo } from "node:os";
@@ -10,19 +11,76 @@ import { errorText } from "../core/type-guards.js";
 import { isKeyRelease, isKeyRepeat, type KeyId } from "../engine/tui.js";
 import { isManagedRemoteTabSession } from "../lib/herdr/remote-tab-host.js";
 import {
+	closePantermSurface,
+	focusPantermTab,
 	isPantermControlAvailable,
 	isPantermDecimalPaneId,
 	layoutPantermPanes,
+	listPantermWindow,
 	PANTERM_PANE_ENV,
 	PANTERM_REMOTE_ENV,
+	type PantermControlOptions,
 	placePantermPane,
 } from "../lib/panterm/control.js";
+import type { PantermSplitDirection, PantermSurface } from "../lib/panterm/control-types.js";
 import { pantermTabLaunch } from "../lib/panterm/thread-tabs.js";
 import { directPantermWorkspacePaneId } from "../lib/panterm/workspace-recovery.js";
 
 const BRACKETED_PASTE_START = `${String.fromCharCode(27)}[200~`;
 const NOTICE_KEY = "panterm:shell";
 const PANTERM_SHELL_KEYS: ReadonlyArray<KeyId> = ["alt+~", "alt+`", "alt+shift+`", "alt+shift+~"];
+
+/**
+ * Tag for the quick shell pane: non-empty with `"shell"` as the second `/`-segment (not `"command"`),
+ * so PanTerm closes it cleanly on exit 0, skips "Still running" on idle close, and TerminalRegistry
+ * does not count it against Panos's owned-surface cap.
+ */
+function quickShellTag(targetPaneId: string): string {
+	return `panterm/shell/${targetPaneId}`;
+}
+
+function findLiveQuickShell(
+	surfaces: ReadonlyArray<PantermSurface>,
+	tag: string,
+	trackedPaneId: string | null,
+): PantermSurface | null {
+	const byTag = surfaces.find(
+		(surface) => surface.kind === "pane" && surface.exited === undefined && surface.tag === tag,
+	);
+	if (byTag !== undefined) return byTag;
+	if (trackedPaneId === null) return null;
+	return (
+		surfaces.find((surface) => surface.kind === "pane" && surface.exited === undefined && surface.id === trackedPaneId) ??
+		null
+	);
+}
+
+function isPaneHidden(pane: PantermSurface, surfaces: ReadonlyArray<PantermSurface>): boolean {
+	if (pane.hidden === true) return true;
+	return surfaces.some((surface) => surface.kind === "tab" && surface.id === pane.tabId && surface.hidden === true);
+}
+
+async function resolveSplitDirection(
+	targetPaneId: string,
+	controlOptions: PantermControlOptions,
+): Promise<
+	| { readonly ok: true; readonly direction: PantermSplitDirection }
+	| { readonly ok: false; readonly level: "warning" | "error"; readonly error: string }
+> {
+	const layout = await layoutPantermPanes(controlOptions);
+	if (!layout.ok) {
+		return { ok: false, level: layout.kind === "unavailable" ? "warning" : "error", error: layout.error };
+	}
+	const selfRect = layout.panes.find((pane) => pane.paneId === targetPaneId);
+	if (!selfRect || selfRect.width <= 0 || selfRect.height <= 0) {
+		return {
+			ok: false,
+			level: "warning",
+			error: `Could not open shell pane: PanTerm pane ${targetPaneId} was not found in the active layout.`,
+		};
+	}
+	return { ok: true, direction: selfRect.width > selfRect.height ? "right" : "down" };
+}
 
 /**
  * Resolve an explicit interactive user shell executable for the host OS.
@@ -71,7 +129,7 @@ function resolveTargetPane(
 	return { ok: true, paneId };
 }
 
-/** Single-flight `Alt+~` shortcut handler that opens a focused 50/50 interactive user shell pane in local PanTerm. */
+/** Single-flight `Alt+~` shortcut handler that toggles or closes a focused 50/50 interactive user shell pane in local PanTerm. */
 export function createPantermShellShortcut(deps: {
 	readonly canHandle: () => boolean;
 	readonly matchesKey: (data: string, keyId: KeyId) => boolean;
@@ -79,12 +137,14 @@ export function createPantermShellShortcut(deps: {
 	readonly notify: (level: "info" | "warning" | "error", text: string, key?: string) => void;
 }): {
 	readonly handleInput: (data: string) => { readonly consume: true } | undefined;
+	readonly close: () => void;
 	readonly dispose: () => void;
 } {
 	let inFlight = false;
 	let disposed = false;
+	let trackedPaneId: string | null = null;
 
-	const openPane = async (): Promise<void> => {
+	const togglePane = async (): Promise<void> => {
 		inFlight = true;
 		try {
 			const env = process.env;
@@ -95,29 +155,66 @@ export function createPantermShellShortcut(deps: {
 				return;
 			}
 
-			const controlOptions = { env, platform };
-			const layout = await layoutPantermPanes(controlOptions);
+			const controlOptions: PantermControlOptions = { env, platform };
+			const tag = quickShellTag(target.paneId);
+			const listed = await listPantermWindow(controlOptions);
 			if (disposed) return;
-			if (!layout.ok) {
-				deps.notify(layout.kind === "unavailable" ? "warning" : "error", layout.error, NOTICE_KEY);
+			if (!listed.ok) {
+				deps.notify(listed.kind === "unavailable" ? "warning" : "error", listed.error, NOTICE_KEY);
 				return;
 			}
 
-			const selfRect = layout.panes.find((pane) => pane.paneId === target.paneId);
-			if (!selfRect || selfRect.width <= 0 || selfRect.height <= 0) {
-				deps.notify(
-					"warning",
-					`Could not open shell pane: PanTerm pane ${target.paneId} was not found in the active layout.`,
-					NOTICE_KEY,
+			const existing = findLiveQuickShell(listed.surfaces, tag, trackedPaneId);
+			if (existing !== null) {
+				trackedPaneId = existing.id;
+				if (!isPaneHidden(existing, listed.surfaces)) {
+					const parked = await placePantermPane({ source: existing.id, where: "parked", focus: false }, controlOptions);
+					if (disposed) return;
+					if (!parked.ok) {
+						deps.notify(parked.kind === "unavailable" ? "warning" : "error", parked.error, NOTICE_KEY);
+						return;
+					}
+					const focused = await focusPantermTab(target.paneId, controlOptions);
+					if (!disposed && !focused.ok) {
+						deps.notify(focused.kind === "unavailable" ? "warning" : "error", focused.error, NOTICE_KEY);
+					}
+					return;
+				}
+
+				const split = await resolveSplitDirection(target.paneId, controlOptions);
+				if (disposed) return;
+				if (!split.ok) {
+					deps.notify(split.level, split.error, NOTICE_KEY);
+					return;
+				}
+				const restored = await placePantermPane(
+					{
+						source: existing.id,
+						where: split.direction,
+						target: target.paneId,
+						ratio: 0.5,
+						focus: true,
+					},
+					controlOptions,
 				);
+				if (!disposed && !restored.ok) {
+					deps.notify(restored.kind === "unavailable" ? "warning" : "error", restored.error, NOTICE_KEY);
+				}
 				return;
 			}
 
-			const direction = selfRect.width > selfRect.height ? "right" : "down";
+			trackedPaneId = null;
+			const split = await resolveSplitDirection(target.paneId, controlOptions);
+			if (disposed) return;
+			if (!split.ok) {
+				deps.notify(split.level, split.error, NOTICE_KEY);
+				return;
+			}
+
 			const rawCwd = deps.getCwd().trim();
 			const targetCwd = rawCwd.length > 0 ? rawCwd : process.cwd();
 			const shell = resolveUserShell(env, platform);
-			// `place-pane` splits reject any non-empty title (`0010-control.patch`), so omit `title` and any ownership tag.
+			// `place-pane` splits reject any non-empty title (`0010-control.patch`), so omit `title`.
 			const { program, args, cwd } = pantermTabLaunch(
 				[],
 				{ cwd: targetCwd, title: "" },
@@ -127,17 +224,67 @@ export function createPantermShellShortcut(deps: {
 			const placed = await placePantermPane(
 				{
 					source: "new",
-					where: direction,
+					where: split.direction,
 					target: target.paneId,
 					ratio: 0.5,
 					focus: true,
-					launch: { cwd, program, args },
+					launch: { cwd, program, args, tag },
 				},
 				controlOptions,
 			);
-			if (!disposed && !placed.ok) {
+			if (disposed) return;
+			if (!placed.ok) {
 				deps.notify(placed.kind === "unavailable" ? "warning" : "error", placed.error, NOTICE_KEY);
+				return;
 			}
+			trackedPaneId = placed.paneId;
+		} catch (error) {
+			if (!disposed) deps.notify("error", errorText(error), NOTICE_KEY);
+		} finally {
+			inFlight = false;
+		}
+	};
+
+	const closePane = async (): Promise<void> => {
+		inFlight = true;
+		try {
+			const env = process.env;
+			const platform = process.platform;
+			const target = resolveTargetPane(env);
+			if (!target.ok) {
+				if (!disposed) deps.notify("warning", target.error, NOTICE_KEY);
+				return;
+			}
+
+			const controlOptions: PantermControlOptions = { env, platform };
+			const tag = quickShellTag(target.paneId);
+			const listed = await listPantermWindow(controlOptions);
+			if (disposed) return;
+			if (!listed.ok) {
+				deps.notify(listed.kind === "unavailable" ? "warning" : "error", listed.error, NOTICE_KEY);
+				return;
+			}
+
+			const existing =
+				findLiveQuickShell(listed.surfaces, tag, trackedPaneId) ??
+				listed.surfaces.find(
+					(surface) =>
+						surface.kind === "pane" && (surface.tag === tag || (trackedPaneId !== null && surface.id === trackedPaneId)),
+				) ??
+				null;
+			if (existing === null) {
+				trackedPaneId = null;
+				deps.notify("info", "No quick shell is open.", NOTICE_KEY);
+				return;
+			}
+
+			const closed = await closePantermSurface(existing.id, controlOptions);
+			if (disposed) return;
+			if (!closed.ok) {
+				deps.notify(closed.kind === "unavailable" ? "warning" : "error", closed.error, NOTICE_KEY);
+				return;
+			}
+			if (trackedPaneId === existing.id) trackedPaneId = null;
 		} catch (error) {
 			if (!disposed) deps.notify("error", errorText(error), NOTICE_KEY);
 		} finally {
@@ -158,8 +305,11 @@ export function createPantermShellShortcut(deps: {
 			) {
 				return undefined;
 			}
-			if (!inFlight) void openPane();
+			if (!inFlight) void togglePane();
 			return { consume: true };
+		},
+		close(): void {
+			if (!disposed && !inFlight) void closePane();
 		},
 		dispose(): void {
 			disposed = true;
