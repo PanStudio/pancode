@@ -37,7 +37,7 @@ trap '' PIPE
 
 NPM_PACKAGE="@panstudio/pancode"
 # Mirrors package.json engines.node, for the advice printed where no bundle fits.
-NODE_MIN="22.19.0"
+NODE_MIN="24.7.0"
 RELEASE_BASE="https://github.com/PanStudio/pancode/releases/download"
 CHANNEL_BASE="https://pancode.dev/channel"
 LAUNCHER_MARK="# pancode-installer launcher"
@@ -91,7 +91,8 @@ Options:
   --no-post-install     Skip `pancode upgrade --post-install` after installing.
   --gui                 Set up the background service and the PanCode launcher
                         (macOS: ~/Applications/PanCode.app; Linux: app launcher,
-                        plus Windows Start Menu under WSL). Env:
+                        plus Windows Start Menu under WSL), and add the PanCode
+                        window on a headless SSH session. Env:
                         PANCODE_INSTALL_GUI=1
   --no-gui              Skip launcher setup. Default: set up on an interactive
                         desktop session, skip otherwise. Env: PANCODE_INSTALL_GUI=0
@@ -764,6 +765,12 @@ is_wsl_host() {
 	[ "$os" = linux ] && [ -n "${WSL_DISTRO_NAME:-}${WSL_INTEROP:-}" ]
 }
 
+is_headless_ssh() {
+	[ "$os" = linux ] && ! is_wsl_host &&
+		[ -n "${SSH_CONNECTION:-}${SSH_TTY:-}${SSH_CLIENT:-}" ] &&
+		[ -z "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]
+}
+
 windows_to_wsl_path() {
 	raw_win="$(printf '%s' "$1" | tr -d '\r')"
 	case "$raw_win" in
@@ -867,11 +874,13 @@ EOF
 
 # Decides whether and where PanTerm is provisioned on this host:
 #   - Linux x64 (glibc >= 2.28): <data>/tools/panterm/<version>/panterm
+#     (skipped on a headless SSH session unless --gui / PANCODE_INSTALL_GUI=1)
 #   - WSL x64: %LOCALAPPDATA%\PanCode\PanTerm\panterm.exe (Windows side)
 #   - Apple Silicon macOS: <data>/tools/panterm/<version>/bundle.noindex/PanTerm.app
 #   - a forced PANCODE_TARGET that does not match this host: skipped; default terminal fallback
 plan_panterm() {
 	panterm_mode=none
+	panterm_skip_reason=""
 	panterm_target=""
 	panterm_ext=""
 	panterm_bin_name=""
@@ -905,6 +914,10 @@ plan_panterm() {
 				return 0
 			fi
 			if [ "$target" = linux-x64 ] && [ "$arch" = x64 ] && version_ge "$glibc" 2.28; then
+				if is_headless_ssh && [ "$install_gui" != 1 ]; then
+					panterm_skip_reason=headless-ssh
+					return 0
+				fi
 				panterm_mode=linux
 				panterm_target=linux-x64
 				panterm_ext=tar.gz
@@ -913,6 +926,14 @@ plan_panterm() {
 			fi
 			;;
 	esac
+}
+
+log_panterm_none() {
+	if [ "${panterm_skip_reason:-}" = headless-ssh ]; then
+		log "no display on this SSH session: skipping the PanCode window and its shell prompt hook; rerun with --gui from here, or run the installer from a desktop session, to add them"
+	else
+		log "PanCode will open in your terminal"
+	fi
 }
 
 parse_panterm_version() {
@@ -935,7 +956,7 @@ parse_panterm_version() {
 fetch_panterm() {
 	case "$panterm_mode" in
 		none)
-			log "PanCode will open in your terminal"
+			log_panterm_none
 			return 0
 			;;
 		wsl)
@@ -2047,7 +2068,7 @@ main() {
 		log "would unpack the bundle into $install_root/versions/<version>"
 		log "would write $launcher and $install_root/install.json, then run: $launcher upgrade --post-install"
 		if [ "$panterm_mode" = none ]; then
-			log "PanCode will open in your terminal"
+			log_panterm_none
 		elif should_modify_path; then
 			pt_rcs="$(panterm_folder_rc_files | tr '\n' ' ' | sed 's/ *$//')"
 			[ -z "$pt_rcs" ] || log "would add the PanCode window prompt hook to $pt_rcs"
