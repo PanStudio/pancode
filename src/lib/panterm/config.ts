@@ -14,14 +14,30 @@
 
 import { lstatSync, readFileSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
+import {
+	type ContrastMode,
+	type PantermAppearanceOptions,
+	type ResolvedPantermAppearance,
+	resolveAppearanceOptions,
+} from "../../core/appearance-settings.js";
 import { readUserOptionAsAlt } from "../../core/option-as-alt.js";
 import { readPantermVersion } from "../../core/package-root.js";
 import { safeResourceWrite } from "../../core/safe-resource-write.js";
 import { LAUNCHER_WINDOW_ENV } from "../../core/terminal-host.js";
 import {
-	BRAND_GROUND,
+	BUILTIN_THEMES,
+	effectiveContrastMode,
+	projectThemePalette,
+	resolveBuiltinTheme,
+	type ThemeSpec,
+} from "../../core/theme-catalog.js";
+import { contrastFloors, mixRgb, solveContrast } from "../../core/theme-contrast.js";
+import { hexRgb } from "../../core/theme-sgr.js";
+import {
+	type Hex,
 	type PaletteColor,
-	paletteProjection,
+	type Rgb,
+	relativeLuminance,
 	type ThemeBackground,
 } from "../../core/theme-token-hex.js";
 import { stringifyTomlDocument } from "../../core/toml.js";
@@ -75,24 +91,59 @@ const ANSI_SLOTS: ReadonlyArray<readonly [hue: string, normal: PaletteColor, bri
 	["cyan", "cyanReading", "cyanStrong"],
 ];
 
-function themeColors(mode: ThemeBackground): Record<string, string> {
-	const hex = (color: PaletteColor): string => paletteProjection(color, mode)[0];
+/**
+ * PanTerm #86 status strip fills: Waiting (`warning`), Done (`orangeFocal`), and Failed (`error`) composite over
+ * `colors.background` in sRGB at 0.24 alpha for the active tab and 0.16 alpha for inactive tabs; Working has no
+ * status fill or ring.
+ */
+const STATUS_SLOT_COLORS: ReadonlyArray<PaletteColor> = ["warning", "orangeFocal", "error"];
+const STATUS_FILL_ACTIVE_ALPHA = 0.24;
+const STATUS_FILL_INACTIVE_ALPHA = 0.16;
+
+function rgbHex([r, g, b]: Rgb): Hex {
+	const byte = (value: number): string =>
+		Math.max(0, Math.min(255, Math.round(value)))
+			.toString(16)
+			.padStart(2, "0");
+	return `#${byte(r)}${byte(g)}${byte(b)}`;
+}
+
+function themeColors(spec: ThemeSpec, contrast: ContrastMode = "normal"): Record<string, string> {
+	const effective = effectiveContrastMode(spec, contrast);
+	const bgRgb = hexRgb(spec.ground.paper);
+	const isDefaultBrandNormal =
+		effective === "normal" && (spec.id === "pancode-dark" || spec.id === "pancode-light") && spec.overrides === undefined;
+	const projected = projectThemePalette(spec, contrast, isDefaultBrandNormal ? null : bgRgb);
+	const hex = (color: PaletteColor): string => rgbHex(projected[color].rgb);
+	const bgLum = relativeLuminance(bgRgb);
+	const inactiveGrounds = [
+		bgLum,
+		...STATUS_SLOT_COLORS.map((slot) =>
+			relativeLuminance(mixRgb(bgRgb, projected[slot].rgb, STATUS_FILL_INACTIVE_ALPHA)),
+		),
+	];
+	const activeGrounds = [
+		bgLum,
+		...STATUS_SLOT_COLORS.map((slot) => relativeLuminance(mixRgb(bgRgb, projected[slot].rgb, STATUS_FILL_ACTIVE_ALPHA))),
+	];
+	const textLevel = contrastFloors(effective).text;
+	const tabs = rgbHex(solveContrast(projected.neutralReading.rgb, inactiveGrounds, textLevel).rgb);
+	const tabsActive = rgbHex(solveContrast(projected.neutralStrong.rgb, activeGrounds, textLevel).rgb);
 	const colors: Record<string, string> = {
-		background: BRAND_GROUND[mode].paper,
-		foreground: BRAND_GROUND[mode].ink,
+		background: spec.ground.paper,
+		foreground: spec.ground.ink,
 		cursor: hex("cyanFocal"),
 		"selection-background": hex("selectionSurface"),
-		// Tab titles (#67). Unset, the window falls back to its own #424040, 1.65:1 on the dark strip. On the tab fills
-		// the window composites over the ground, the reading ink measures 11.2:1 dark and 11.1:1 light for a background
-		// tab, and the strong ink 9.6:1 dark and 19.1:1 light for the selected one.
-		tabs: hex("neutralReading"),
-		"tabs-active": hex("neutralStrong"),
+		// Tab titles (#67, #86). Unset, the window falls back to its own #424040, 1.65:1 on the dark strip. Solved in
+		// sRGB over the strip ground and every status tab fill (alpha 0.16 inactive, 0.24 active).
+		tabs,
+		"tabs-active": tabsActive,
 		// Black stays the darkest slot on either ground; bright black is the subdued gray. White is the reading ink and
 		// bright white the stronger one; on a light ground the strongest ink is black's, so bright white takes the next.
-		black: hex(mode === "dark" ? "surface" : "neutralStrong"),
+		black: hex(spec.mode === "dark" ? "surface" : "neutralStrong"),
 		"light-black": hex("neutralSubdued"),
 		white: hex("neutralReading"),
-		"light-white": hex(mode === "dark" ? "neutralStrong" : "neutralFocal"),
+		"light-white": hex(spec.mode === "dark" ? "neutralStrong" : "neutralFocal"),
 	};
 	for (const [hue, normal, bright] of ANSI_SLOTS) {
 		colors[hue] = hex(normal);
@@ -101,9 +152,16 @@ function themeColors(mode: ThemeBackground): Record<string, string> {
 	return colors;
 }
 
+export type { PantermAppearanceOptions };
+
 /** Which host PanTerm runs on; `platform` defaults to this process's. */
 export interface PantermConfigOptions {
 	platform?: NodeJS.Platform;
+	readonly appearance?: PantermAppearanceOptions;
+}
+
+function tomlField(key: string, value: string | number): string {
+	return stringifyTomlDocument({ [key]: value }).trimEnd();
 }
 
 type PantermKeyOs = "linux" | "win32" | "darwin";
@@ -247,13 +305,21 @@ function pantermTargetOs(shell: PantermShell, platform: NodeJS.Platform | undefi
 	return "linux";
 }
 
-function renderPantermConfigToml(shell: PantermShell, targetOs: PantermKeyOs): string {
+function renderPantermConfigToml(
+	shell: PantermShell,
+	targetOs: PantermKeyOs,
+	appearance: ResolvedPantermAppearance,
+): string {
 	const optionAsAlt = targetOs === "darwin" ? readUserOptionAsAlt().value : "both";
 	const shellSection = stringifyTomlDocument({ shell: { program: shell.program, args: shell.args } }).trimEnd();
+	const defaultTheme = appearance.theme === "auto" ? THEME_NAMES.dark : appearance.theme;
+	const lightTheme = appearance.theme === "auto" ? THEME_NAMES.light : appearance.theme;
+	const darkTheme = appearance.theme === "auto" ? THEME_NAMES.dark : appearance.theme;
 	return [
 		"# Managed by PanCode (src/lib/panterm/config.ts); omitted keys such as target-fps inherit PanTerm defaults.",
 		"# Default fallback theme generated from PanCode's dark palette in themes/pancode-dark.toml.",
-		`theme = "${THEME_NAMES.dark}"`,
+		tomlField("theme", defaultTheme),
+		...(appearance.contrast === "high" ? ["# contrast = high"] : []),
 		"# PanCode owns session exit and clean shutdown; suppress the terminal quit prompt.",
 		"confirm-before-quit = false",
 		"# PanTerm launches PanCode, not an interactive shell; skip shell-integration hook extraction.",
@@ -312,9 +378,9 @@ function renderPantermConfigToml(shell: PantermShell, targetOs: PantermKeyOs): s
 		"",
 		"[fonts]",
 		"# Embedded JetBrainsMono Nerd Font Mono v3.4.0 covers PanCode glyphs and Nerd Fonts icons.",
-		'family = "JetBrainsMono Nerd Font Mono"',
+		tomlField("family", appearance.fontFamily),
 		"# 15 logical px lands on exact integer cell widths (9 px at 1x, 18 px at 2x) for JetBrains Mono.",
-		"size = 15",
+		tomlField("size", appearance.fontSize),
 		"# Keep vertical smooth TrueType hinting enabled so horizontal stems and baselines stay crisp.",
 		"hinting = true",
 		"# Enable JetBrains Mono contextual programming ligatures (->, =>, !=, ===, <=, >=, ::).",
@@ -330,8 +396,8 @@ function renderPantermConfigToml(shell: PantermShell, targetOs: PantermKeyOs): s
 		"",
 		"[adaptive-theme]",
 		"# Follow the system appearance using PanCode's generated light and dark theme files.",
-		`light = "${THEME_NAMES.light}"`,
-		`dark = "${THEME_NAMES.dark}"`,
+		tomlField("light", lightTheme),
+		tomlField("dark", darkTheme),
 		...renderPantermBindingsSection(targetOs),
 		"",
 	].join("\n");
@@ -340,11 +406,23 @@ function renderPantermConfigToml(shell: PantermShell, targetOs: PantermKeyOs): s
 /** The files to write under PanTerm's config directory, by relative path. */
 export function pantermConfigFiles(shell: PantermShell, options: PantermConfigOptions = {}): Record<string, string> {
 	const targetOs = pantermTargetOs(shell, options.platform);
-	return {
-		"config.toml": renderPantermConfigToml(shell, targetOs),
-		[join("themes", `${THEME_NAMES.dark}.toml`)]: stringifyTomlDocument({ colors: themeColors("dark") }),
-		[join("themes", `${THEME_NAMES.light}.toml`)]: stringifyTomlDocument({ colors: themeColors("light") }),
-	};
+	const appearance = resolveAppearanceOptions(options.appearance);
+	const files: Record<string, string> = {};
+	// Publish theme files before config.toml so a live reload never sees config.toml referencing an unwritten theme file.
+	if (appearance.theme === "auto") {
+		files[join("themes", `${THEME_NAMES.dark}.toml`)] = stringifyTomlDocument({
+			colors: themeColors(resolveBuiltinTheme("auto", "dark"), appearance.contrast),
+		});
+		files[join("themes", `${THEME_NAMES.light}.toml`)] = stringifyTomlDocument({
+			colors: themeColors(resolveBuiltinTheme("auto", "light"), appearance.contrast),
+		});
+	} else {
+		files[join("themes", `${appearance.theme}.toml`)] = stringifyTomlDocument({
+			colors: themeColors(BUILTIN_THEMES[appearance.theme], appearance.contrast),
+		});
+	}
+	files["config.toml"] = renderPantermConfigToml(shell, targetOs, appearance);
+	return files;
 }
 
 /** Write PanCode's PanTerm configuration into `dir`, replacing what an earlier PanCode wrote there; returns the paths. */

@@ -3,6 +3,13 @@
 import { terminalBackground, terminalBackgroundColor, terminalColorVersion } from "../../core/terminal-background.js";
 import { type ColorDepth, colorDepth } from "../../core/terminal-preferences.js";
 import {
+	type BuiltinThemeId,
+	effectiveContrastMode,
+	projectThemePalette,
+	resolveBuiltinTheme,
+} from "../../core/theme-catalog.js";
+import type { ContrastMode, ProjectedColor } from "../../core/theme-contrast.js";
+import {
 	DEFAULT_THEME_CONTEXT,
 	isSemanticRole,
 	projectsYolo,
@@ -15,6 +22,7 @@ import {
 import { hexRgb, OWNED_BACKGROUNDS, rgbXterm, type Sgr, type SgrColor, sgrFor } from "../../core/theme-sgr.js";
 import {
 	ANSI16,
+	type Hex,
 	NAMED_TOKEN_COLOR,
 	type PancodeToken as NamedColorToken,
 	type PaletteColor,
@@ -22,16 +30,17 @@ import {
 	TERMINAL_PALETTE,
 	type ThemeBackground,
 } from "../../core/theme-token-hex.js";
-import { adaptPalette, type ProjectedColor } from "./contrast.js";
 
 export type { ColorDepth } from "../../core/terminal-preferences.js";
+export type { BuiltinThemeId } from "../../core/theme-catalog.js";
+export type { ContrastMode } from "../../core/theme-contrast.js";
 export * from "../../core/theme-roles.js";
 export type { Sgr } from "../../core/theme-sgr.js";
 export type { ThemeBackground } from "../../core/theme-token-hex.js";
 /** Semantic roles plus the named colors a roster member may configure. */
 export type PancodeToken = SemanticRole | NamedColorToken;
 
-const PALETTES = new Map<ThemeBackground | null, Record<PaletteColor, ProjectedColor>>();
+const PALETTES = new Map<string, Record<PaletteColor, ProjectedColor>>();
 let palettesVersion = terminalColorVersion();
 let overrides: Record<string, { dark: string; light: string }> | undefined;
 let epoch = 0;
@@ -49,29 +58,50 @@ export function setPaletteSkin(palette: typeof overrides): void {
 }
 /** Any SGR sequence; built from the escape code so the source carries no control character. */
 const SGR_SEQUENCE = new RegExp(`${String.fromCharCode(27)}\\[[\\d;]*m`, "gu");
-function palette(background: ThemeBackground | null): Record<PaletteColor, ProjectedColor> {
+function skinOverridesFor(mode: ThemeBackground): Partial<Record<PaletteColor, Hex>> | undefined {
+	if (overrides === undefined) return undefined;
+	const entries: [PaletteColor, Hex][] = [];
+	for (const name of Object.keys(TERMINAL_PALETTE) as PaletteColor[]) {
+		const hex = overrides[name]?.[mode];
+		if (hex !== undefined) entries.push([name, hex as Hex]);
+	}
+	return Object.fromEntries(entries) as Partial<Record<PaletteColor, Hex>>;
+}
+function palette(
+	background: ThemeBackground | null,
+	theme: BuiltinThemeId = "auto",
+	contrast: ContrastMode = "normal",
+): Record<PaletteColor, ProjectedColor> {
 	if (palettesVersion !== terminalColorVersion()) {
 		palettesVersion = terminalColorVersion();
 		PALETTES.clear();
 	}
-	let colors = PALETTES.get(background);
+	const key = `${background ?? "null"}:${theme}:${contrast}`;
+	let colors = PALETTES.get(key);
 	if (colors === undefined) {
-		const projected = Object.fromEntries(
-			(Object.keys(TERMINAL_PALETTE) as PaletteColor[]).map((name): [PaletteColor, ProjectedColor] => {
-				const override = overrides?.[name]?.[background ?? "dark"];
-				const [hex, xterm] = override === undefined ? paletteProjection(name, background) : [override, 0];
-				const rgb = hexRgb(hex);
-				return [name, { rgb, xterm: override === undefined ? xterm : rgbXterm(rgb) }];
-			}),
-		) as Record<PaletteColor, ProjectedColor>;
-		// The reported color solves only the palette of the scheme it belongs to, so
-		// a theme pinned to the other scheme keeps its declared projection.
-		const reported = background !== null && background === terminalBackground() ? terminalBackgroundColor() : null;
-		colors =
-			reported === null || background === null
-				? projected
-				: adaptPalette(projected, reported, background, new Set(Object.keys(overrides ?? {}) as PaletteColor[]));
-		PALETTES.set(background, colors);
+		if (theme === "auto" && background === null) {
+			colors = Object.fromEntries(
+				(Object.keys(TERMINAL_PALETTE) as PaletteColor[]).map((name): [PaletteColor, ProjectedColor] => {
+					const override = overrides?.[name]?.dark;
+					const [hex, xterm] = override === undefined ? paletteProjection(name, null) : [override, 0];
+					const rgb = hexRgb(hex);
+					return [name, { rgb, xterm: override === undefined ? xterm : rgbXterm(rgb) }];
+				}),
+			) as Record<PaletteColor, ProjectedColor>;
+		} else {
+			const spec = resolveBuiltinTheme(theme, background ?? "dark");
+			const effective = effectiveContrastMode(spec, contrast);
+			// The reported color solves only the palette of the scheme it belongs to, so
+			// a theme pinned to the other scheme keeps its declared projection.
+			const reported = spec.mode === terminalBackground() ? terminalBackgroundColor() : null;
+			const solveBg =
+				theme !== "auto"
+					? (reported ?? hexRgb(spec.ground.paper))
+					: (reported ?? (effective === "high" ? hexRgb(spec.ground.paper) : null));
+			const fixed = new Set(Object.keys(overrides ?? {}) as PaletteColor[]);
+			colors = projectThemePalette(spec, contrast, solveBg, fixed, skinOverridesFor(spec.mode));
+		}
+		PALETTES.set(key, colors);
 	}
 	return colors;
 }
@@ -206,11 +236,13 @@ function colorFor(
 	background: ThemeBackground | null,
 	state?: RoleState,
 	overOwned = false,
+	theme: BuiltinThemeId = "auto",
+	contrast: ContrastMode = "normal",
 ): SgrColor {
 	let name = tokenStyle(token, scope, state).color;
 	if (background !== null && (overOwned || projectsYolo(scope)) && RECEDING.has(name)) name = "neutralSubdued";
 	return {
-		...palette(background)[name],
+		...palette(background, theme, contrast)[name],
 		name,
 		useHostInk: overrides?.[name] === undefined,
 	};
@@ -221,8 +253,14 @@ function foregroundSequence(
 	scope: ThemeContext,
 	depth: ColorDepth,
 	background: ThemeBackground | null,
+	theme: BuiltinThemeId = "auto",
+	contrast: ContrastMode = "normal",
 ): string {
-	const { open } = sgrFor({ fg: colorFor(token, scope, background), fgRole: token }, depth, background);
+	const { open } = sgrFor(
+		{ fg: colorFor(token, scope, background, undefined, false, theme, contrast), fgRole: token },
+		depth,
+		background,
+	);
 	return open.length > 0 ? `\u001b[${open}m` : "";
 }
 
@@ -231,16 +269,29 @@ export function fgSequence(token: PancodeToken, depth: ColorDepth = colorDepth()
 }
 
 export function createPancodeTheme(
-	options: DepthOptions & { background?: ThemeBackground | null; context?: ThemeContext } = {},
+	options: DepthOptions & {
+		background?: ThemeBackground | null;
+		context?: ThemeContext;
+		theme?: BuiltinThemeId;
+		contrast?: ContrastMode;
+	} = {},
 ): PancodeTheme {
 	const depth = resolveDepth(options);
+	const themeId: BuiltinThemeId = options.theme ?? "auto";
+	const contrastMode: ContrastMode = options.contrast ?? "normal";
+	const pinnedBackground =
+		options.background !== undefined
+			? options.background
+			: themeId === "auto"
+				? undefined
+				: resolveBuiltinTheme(themeId, "dark").mode;
 	// Shared themes outlive a light and dark switch, so a theme with no pinned
 	// background reads the live one, once per reported change.
-	let followed = options.background === undefined ? terminalBackground() : options.background;
-	let followedVersion = terminalColorVersion();
+	let followed = pinnedBackground === undefined ? terminalBackground() : pinnedBackground;
+	let followedEpoch = skinEpoch();
 	const currentBackground = (): ThemeBackground | null => {
-		if (options.background === undefined && followedVersion !== terminalColorVersion()) {
-			followedVersion = terminalColorVersion();
+		if (pinnedBackground === undefined && followedEpoch !== skinEpoch()) {
+			followedEpoch = skinEpoch();
 			followed = terminalBackground();
 		}
 		return followed;
@@ -252,7 +303,8 @@ export function createPancodeTheme(
 		const bold = mods.bold ?? (mods.fg !== undefined && tokenStyle(mods.fg, scope, mods.state).bold === true);
 		const dim =
 			mods.dim === true || (depth === "none" && !bold && mods.fg !== undefined && dimsWithoutColor(mods.fg, mods.state));
-		const bg = mods.bg === undefined ? undefined : colorFor(mods.bg, scope, background);
+		const bg =
+			mods.bg === undefined ? undefined : colorFor(mods.bg, scope, background, undefined, false, themeId, contrastMode);
 		const bgName = bg?.name;
 		const overOwned = bgName !== undefined && OWNED_BACKGROUNDS.has(bgName);
 		// On unknown ground an explicit skin surface already uses its dark swatch. Paint its ink from the same pair.
@@ -262,7 +314,10 @@ export function createPancodeTheme(
 			{
 				...(mods.fg === undefined
 					? {}
-					: { fg: colorFor(mods.fg, scope, projection, mods.state, overOwned), fgRole: mods.fg }),
+					: {
+							fg: colorFor(mods.fg, scope, projection, mods.state, overOwned, themeId, contrastMode),
+							fgRole: mods.fg,
+						}),
 				...(mods.state === undefined ? {} : { state: mods.state }),
 				bold,
 				...(bg === undefined ? {} : { bg }),
@@ -282,7 +337,8 @@ export function createPancodeTheme(
 		const { open } = sgr(mods);
 		return open.length === 0 ? text : `\u001b[${open}m${text}${SGR_RESET}`;
 	};
-	const fgOpen = (token: PancodeToken): string => foregroundSequence(token, context(), depth, currentBackground());
+	const fgOpen = (token: PancodeToken): string =>
+		foregroundSequence(token, context(), depth, currentBackground(), themeId, contrastMode);
 	return {
 		depth,
 		truecolor: depth === "truecolor",

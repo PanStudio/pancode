@@ -488,6 +488,10 @@ Inside a container, bubblewrap must be installed in the image, and the container
 | `interface.windowStartState` | `remembered` | restart (next window); `remembered` \| `maximized`; whether a newly opened PanCode window restores its saved size and position or opens maximized, user settings only |
 | `interface.openAtLogin` | `false` | immediately; opens the PanCode window minimized when you sign in to the computer. PanCode adds and removes its own sign-in entry and leaves any other alone, user settings only |
 | `interface.optionAsAlt` | `auto` | restart: the PanCode window applies it when its window config is next written (`gui background install`, a new window), the graphical app at its next settings read; `auto` \| `both` \| `left`; which macOS Option key runs shortcuts, user settings only |
+| `interface.theme` | `auto` | immediately; `auto` \| `pancode-dark` \| `pancode-light` \| `pancode-dark-soft` \| `pancode-light-soft` \| `high-contrast-dark` \| `high-contrast-light`; color theme for the terminal interface and PanCode window, user settings only |
+| `interface.contrast` | `normal` | immediately; `normal` \| `high`; minimum contrast target for text, accents and borders, user settings only |
+| `interface.fontFamily` | `""` | restart (next window); font family name used by the PanCode window (empty uses the embedded JetBrainsMono Nerd Font Mono; up to 80 characters without quotes, backslashes or control characters), user settings only |
+| `interface.fontSize` | `15` | restart (next window); integer 8 to 36 logical pixels; font size used by the PanCode window, user settings only |
 
 ### Integrations
 

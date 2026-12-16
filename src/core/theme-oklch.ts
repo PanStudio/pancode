@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import type { Rgb } from "../../core/theme-token-hex.js";
+import type { Rgb } from "./theme-token-hex.js";
+
+export type { Rgb };
 
 type LinearRgb = readonly [number, number, number];
 

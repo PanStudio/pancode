@@ -11,6 +11,13 @@
  */
 
 import { AUTONOMY_LEVELS, YOLO_CONFINEMENTS } from "../lib/autonomy/autonomy.js";
+import {
+	BUILTIN_THEME_IDS,
+	CONTRAST_MODES,
+	DEFAULT_PANTERM_FONT_SIZE,
+	MAX_PANTERM_FONT_SIZE,
+	MIN_PANTERM_FONT_SIZE,
+} from "./appearance-settings.js";
 import type { PancodeSettings } from "./defaults.js";
 import { DEFAULT_FRAME_RATE, MAX_FRAME_RATE, MIN_FRAME_RATE } from "./frame-clock.js";
 import {
@@ -124,6 +131,7 @@ export type SettingsCustomCheckId =
 	| "confine"
 	| "linkedFolders"
 	| "keybindings"
+	| "fontFamily"
 	| "hubReference"
 	| "hubIndex"
 	| "externalAgents"
@@ -1292,6 +1300,10 @@ export const SETTINGS_SCHEMA = {
 		},
 		interface: {
 			order: [
+				"theme",
+				"contrast",
+				"fontFamily",
+				"fontSize",
 				"frameRate",
 				"guiTurnCapacity",
 				"terminalProgress",
@@ -1459,6 +1471,44 @@ export const SETTINGS_SCHEMA = {
 					kind: "hotReload",
 					place: at("workspace", "New windows"),
 					flags: ["menu"],
+				},
+				theme: {
+					check: oneOf(BUILTIN_THEME_IDS),
+					default: "auto",
+					kind: "hotReload",
+					place: at("chat", "Appearance"),
+					flags: ["menu", "everyday"],
+					labels: {
+						auto: "Automatic",
+						"pancode-dark": "PanCode Dark",
+						"pancode-light": "PanCode Light",
+						"pancode-dark-soft": "PanCode Dark Soft",
+						"pancode-light-soft": "PanCode Light Soft",
+						"high-contrast-dark": "High Contrast Dark",
+						"high-contrast-light": "High Contrast Light",
+					},
+				},
+				contrast: {
+					check: oneOf(CONTRAST_MODES),
+					default: "normal",
+					kind: "hotReload",
+					place: at("chat", "Appearance"),
+					flags: ["menu", "everyday"],
+					labels: { normal: "Normal", high: "High" },
+				},
+				fontFamily: {
+					check: custom("fontFamily"),
+					default: "",
+					kind: "restartRequired",
+					place: at("chat", "Appearance"),
+					flags: ["menu", "guiHidden"],
+				},
+				fontSize: {
+					check: int(MIN_PANTERM_FONT_SIZE, MAX_PANTERM_FONT_SIZE),
+					default: DEFAULT_PANTERM_FONT_SIZE,
+					kind: "restartRequired",
+					place: at("chat", "Appearance"),
+					flags: ["menu", "guiHidden"],
 				},
 			},
 		},

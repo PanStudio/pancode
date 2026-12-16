@@ -1038,6 +1038,39 @@ export const SETTINGS_COPY: Readonly<Partial<Record<SettingsLeafPath | SettingsC
 			false: "remove the sign-in entry PanCode added",
 		},
 	},
+	"interface.theme": {
+		label: "Theme",
+		description: "Color theme for the terminal interface and PanCode window.",
+		values: {
+			auto: "follow the terminal or system light and dark appearance",
+			"pancode-dark": "PanCode's default dark palette",
+			"pancode-light": "PanCode's default light palette",
+			"pancode-dark-soft": "lower-contrast dark palette with a softer background",
+			"pancode-light-soft": "warm light palette with a softer background",
+			"high-contrast-dark": "pure black background with WCAG AAA contrast",
+			"high-contrast-light": "pure white background with WCAG AAA contrast",
+		},
+	},
+	"interface.contrast": {
+		label: "Contrast",
+		description: "Minimum contrast target for text, accents, and borders.",
+		values: {
+			normal: "standard WCAG AA contrast (4.5:1 text, 3:1 UI)",
+			high: "elevated WCAG AAA contrast (7:1 text, 4.5:1 UI)",
+		},
+	},
+	"interface.fontFamily": {
+		label: "Window font family",
+		description: "Font family name used by the PanCode window.",
+		help:
+			"Leave empty to use the embedded JetBrainsMono Nerd Font Mono. Up to 80 characters without quotes, backslashes, or control characters.",
+	},
+	"interface.fontSize": {
+		label: "Window font size",
+		description: "Font size in logical pixels used by the PanCode window.",
+		help: "Whole number from 8 to 36 logical pixels (default 15).",
+		values: { "*": "use {value} px font size in the PanCode window" },
+	},
 	"integrations.externalAgents.entries": {
 		label: "Custom agent definitions",
 		description:
