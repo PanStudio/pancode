@@ -10,7 +10,7 @@ new file mode 100644
 index 0000000000000000000000000000000000000000..c8868665070ecc455dc5ffb66f5bc12c245a2832
 --- /dev/null
 +++ b/frontends/rioterm/src/layout/panterm.rs
-@@ -0,0 +1,350 @@
+@@ -0,0 +1,357 @@
 +use super::*;
 +use crate::context::panterm::{FloatRect, FloatingPane};
 +
@@ -169,6 +169,13 @@ index 0000000000000000000000000000000000000000..c8868665070ecc455dc5ffb66f5bc12c
 +        {
 +            self.tag = self
 +                .get(self.title_node())
++                .map(|i| i.val.tag.clone())
++                .unwrap_or_default();
++        } else if self.tag.is_empty() && self.inner.len() == 1 {
++            self.tag = self
++                .inner
++                .values()
++                .next()
 +                .map(|i| i.val.tag.clone())
 +                .unwrap_or_default();
 +        }

@@ -541,7 +541,7 @@ new file mode 100644
 index 0000000000000000000000000000000000000000..77bba10f63a909c7438feab809d57ad2b112e6fa
 --- /dev/null
 +++ b/frontends/rioterm/src/context/panterm.rs
-@@ -0,0 +1,560 @@
+@@ -0,0 +1,572 @@
 +use super::*;
 +use crate::panterm_tab::{TabStatus, TabStyle};
 +use crate::screen::Screen;
@@ -568,7 +568,7 @@ index 0000000000000000000000000000000000000000..77bba10f63a909c7438feab809d57ad2
 +        && (tag.is_empty()
 +            || matches!(
 +                tag.split('/').nth(1),
-+                Some("command" | "worker-view" | "dashboard" | "pancode-view")
++                Some("command" | "worker-view" | "dashboard" | "pancode-view" | "shell")
 +            ))
 +}
 +
@@ -777,7 +777,7 @@ index 0000000000000000000000000000000000000000..77bba10f63a909c7438feab809d57ad2
 +        }
 +        self.is_remote()
 +            || matches!(self.workspace, Binding::Bound(_) | Binding::Opening(_))
-+            || !self.command && !self.is_view()
++            || !self.command && !self.is_view() && !self.is_shell()
 +    }
 +
 +    /// A board or a worker's view: it takes the mouse but has no menu of its own.
@@ -793,6 +793,10 @@ index 0000000000000000000000000000000000000000..77bba10f63a909c7438feab809d57ad2
 +            self.tag.split('/').nth(1),
 +            Some("dashboard" | "worker-view" | "pancode-view")
 +        )
++    }
++
++    pub fn is_shell(&self) -> bool {
++        self.tag.split('/').nth(1) == Some("shell")
 +    }
 +
 +    pub fn launch_metadata(
@@ -925,7 +929,7 @@ index 0000000000000000000000000000000000000000..77bba10f63a909c7438feab809d57ad2
 +
 +    #[test]
 +    fn a_session_is_never_parked_and_commands_and_views_are() {
-+        for kind in ["command", "worker-view", "dashboard", "pancode-view"] {
++        for kind in ["command", "worker-view", "dashboard", "pancode-view", "shell"] {
 +            assert!(may_park_launch(&format!("{ME}/{kind}/x"), true), "{kind}");
 +        }
 +        assert!(may_park_launch("", true));
@@ -934,9 +938,17 @@ index 0000000000000000000000000000000000000000..77bba10f63a909c7438feab809d57ad2
 +        assert!(!may_park_launch(&format!("{ME}/panos/x"), true));
 +        assert!(!may_park_launch(ME, true));
 +
-+        let mut tabs = tabs(&["", &format!("{ME}/command/x"), &format!("{ME}/command/y")]);
++        let mut tabs = tabs(&[
++            "",
++            &format!("{ME}/command/x"),
++            &format!("{ME}/command/y"),
++            "panterm/shell/s",
++        ]);
 +        assert!(!tabs.can_hide(tabs.tabs()[0].tab_id));
 +        assert!(tabs.can_hide(tabs.tabs()[1].tab_id));
++        assert!(!tabs.tabs()[3].current().command);
++        assert!(!tabs.tabs()[3].current().is_panos());
++        assert!(tabs.can_hide(tabs.tabs()[3].tab_id));
 +        // A session started by hand in a command's shell counts too.
 +        bind(tabs.contexts[2].current_mut(), "s2");
 +        assert!(!tabs.can_hide(tabs.tabs()[2].tab_id));
@@ -1667,7 +1679,7 @@ index 0000000000000000000000000000000000000000..069e7b3606d89951421a08a28ee83fc5
 +            return self.activate_remote_tab(None, sugarloaf);
 +        }
 +        let (config, blinking) = self.configured_launcher_config()?;
-+        let keys = self.current_grid().get_ordered_keys();
++        let keys = self.current_grid().drawable_panes();
 +        let mut any = false;
 +        for key in keys {
 +            let Some(item) = self.current_grid().get(key) else {
@@ -3110,7 +3122,7 @@ new file mode 100644
 index 0000000000000000000000000000000000000000..14b47f42214c7929f37a8f4c13fbd36b3898c7bc
 --- /dev/null
 +++ b/frontends/rioterm/src/panterm_workspace.rs
-@@ -0,0 +1,802 @@
+@@ -0,0 +1,805 @@
 +//! One checkpoint per control owner. Restored tabs have no PTY until a person
 +//! chooses Resume or Reattach. The file is data, never a launch command,
 +//! capability, ticket, or environment.
@@ -3250,7 +3262,7 @@ index 0000000000000000000000000000000000000000..14b47f42214c7929f37a8f4c13fbd36b
 +            } => {
 +                if !matches!(
 +                    kind.as_str(),
-+                    "command" | "dashboard" | "worker-view" | "pancode-view"
++                    "command" | "dashboard" | "worker-view" | "pancode-view" | "shell"
 +                ) || !valid_label(title)
 +                    || !valid_label(reference)
 +                {
@@ -3443,9 +3455,11 @@ index 0000000000000000000000000000000000000000..14b47f42214c7929f37a8f4c13fbd36b
 +                reference: pane.content_ref.clone(),
 +            };
 +        }
-+        if pane.command || pane.is_view() {
++        if pane.command || pane.is_view() || pane.is_shell() {
 +            let kind = if pane.command {
 +                "command"
++            } else if pane.is_shell() {
++                "shell"
 +            } else {
 +                pane.tag.split('/').nth(1).unwrap_or("command")
 +            };
@@ -3491,6 +3505,7 @@ index 0000000000000000000000000000000000000000..14b47f42214c7929f37a8f4c13fbd36b
 +                && grid.group_override.is_none()
 +                && !current.command
 +                && !current.is_view()
++                && !current.is_shell()
 +                && !matches!(current.workspace, Binding::Inactive { .. })
 +            {
 +                return Ok(None);
