@@ -928,6 +928,8 @@ export interface OpenTasksOverlayOptions {
 	onOpenArtifact?: (path: string) => void;
 	/** Pop the board out into a floating pane of the PanCode window, beside the chat; absent outside the window. */
 	onPopOut?: () => void;
+	/** Whether popping out is currently available (e.g. session has an id); defaults to true when onPopOut is set. */
+	canPopOut?: () => boolean;
 	requestRender?: () => void;
 	/** Follow the live inbox: another terminal's add, hand or edit reaches the open overlay without a key. */
 	subscribeUserTasks?: (listener: () => void) => () => void;
@@ -1005,6 +1007,10 @@ class TasksOverlayBody implements Component, RowBudgetedBody {
 
 	get hasPendingInput(): boolean {
 		return this.addInput !== null || this.armedDrop !== undefined;
+	}
+
+	private canPopOut(): boolean {
+		return this.options.onPopOut !== undefined && (this.options.canPopOut?.() ?? true);
 	}
 
 	private rowsFor(state: CompositeTasksOverlayState): TasksOverlaySelection[] {
@@ -1190,8 +1196,8 @@ class TasksOverlayBody implements Component, RowBudgetedBody {
 			this.beginAdd(keptDraft?.row);
 			return;
 		}
-		if (matchesKey(data, "p") && this.options.onPopOut) {
-			this.options.onPopOut();
+		if (matchesKey(data, "p") && this.canPopOut()) {
+			this.options.onPopOut?.();
 			return;
 		}
 		const rows = this.rowsFor(this.state());
@@ -1293,7 +1299,7 @@ class TasksOverlayBody implements Component, RowBudgetedBody {
 					]
 				: []),
 			{ key: "r", verb: "refresh" },
-			...(this.options.onPopOut ? [{ key: "p", verb: "pop out" }] : []),
+			...(this.canPopOut() ? [{ key: "p", verb: "pop out" }] : []),
 		]);
 	}
 

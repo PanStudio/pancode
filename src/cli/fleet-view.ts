@@ -135,6 +135,7 @@ function fail(message: string): number {
 interface ParsedViewArgs {
 	runId?: string;
 	taskBoard?: true;
+	agentsBoard?: true;
 	collective: boolean;
 	collectiveId?: string;
 	dirs?: CliDirs;
@@ -162,6 +163,10 @@ function parseViewArgs(args: ReadonlyArray<string>): ParsedViewArgs | string {
 		if (arg === undefined) continue;
 		if (arg === "--task-board") {
 			parsed.taskBoard = true;
+			continue;
+		}
+		if (arg === "--agents-board") {
+			parsed.agentsBoard = true;
 			continue;
 		}
 		if (arg === "--collective") {
@@ -248,9 +253,14 @@ export async function runFleetView(args: ReadonlyArray<string>): Promise<number>
 		return 2;
 	}
 	if (parsed.taskBoard) {
-		if (!parsed.follow || parsed.json || parsed.collective || !owner || parsed.runId !== owner.id)
+		if (!parsed.follow || parsed.json || parsed.collective || parsed.agentsBoard || !owner || parsed.runId !== owner.id)
 			return fail("the task board follows its opening session");
 		return (await import("./fleet-view-tasks.js")).followTaskBoard(owner);
+	}
+	if (parsed.agentsBoard) {
+		if (!parsed.follow || parsed.json || parsed.collective || parsed.taskBoard || !owner || parsed.runId !== owner.id)
+			return fail("the agents board follows its opening session");
+		return (await import("./fleet-view-agents.js")).followAgentsBoard(owner);
 	}
 	const collectiveTarget = parseCollectiveTarget(parsed.runId);
 	const requestedCollectiveId = parsed.collectiveId ?? collectiveTarget.collectiveId;

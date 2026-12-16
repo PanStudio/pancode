@@ -752,11 +752,18 @@ export interface DispatchBoardView extends Component, RowBudgetedBody, Displayed
 	unreadFailures(): number;
 	/** `r`: mark every failure the board lists read, the operator's explicit review of them all. */
 	markFailuresRead(): void;
+	/** Whether `p` pops the board out into a floating pane of the PanCode window. */
+	offersPopOut(): boolean;
+	/** Wire the floating Agents board pop-out; only a PanCode window with floating panes sets it. */
+	setPopOut(available: () => boolean, popOut: () => void): void;
+	/** `p`: pop the Agents board out into a floating pane beside the chat. */
+	popOut(): void;
 }
 
 /** Collectives sit beside Fleet Runs; the key leads the list, so a narrow rail drops it to the body before a run key. */
 const COLLECTIVES_KEY: HintEntry = { key: "c", verb: "collectives" };
 const MARK_READ_KEY: HintEntry = { key: "r", verb: "mark all read", short: "read" };
+const POP_OUT_KEY: HintEntry = { key: "p", verb: "pop out" };
 
 /**
  * The keys Agents hub offers for the selected row, without the way out the frame adds. The rail and the board's own
@@ -779,6 +786,7 @@ export function dispatchBoardHintEntries(
 				| "offersTab"
 				| "selectedHasTab"
 				| "selectedHiddenTab"
+				| "offersPopOut"
 			>
 		>,
 ): HintEntry[] {
@@ -802,6 +810,7 @@ export function dispatchBoardHintEntries(
 	const boardWide = [
 		...(board.offersCollectives?.() === true ? [COLLECTIVES_KEY] : []),
 		...((board.unreadFailures?.() ?? 0) > 0 ? [MARK_READ_KEY] : []),
+		...(board.offersPopOut?.() === true ? [POP_OUT_KEY] : []),
 	];
 	const hidden = board.selectedHiddenTab?.() ?? null;
 	if (hidden !== null) return [...(hidden.armed ? [] : boardWide), ...hiddenTabHints(hidden)];
@@ -943,6 +952,271 @@ function pendingFailureReview(review: FleetFailureReview | undefined) {
 	};
 }
 
+interface InlineSteerHost {
+	rows: () => ReadonlyArray<DispatchBoardRow>;
+	bodyRows: () => number;
+	displayedBodyRows: () => number;
+	effectiveDisplayedRows: () => number;
+	hasVisibleTarget: () => boolean;
+	visibleSelected: (currentRows: ReadonlyArray<DispatchBoardRow>) => DispatchBoardRow | null;
+	invalidate: () => void;
+}
+
+function createInlineSteerController(host: InlineSteerHost) {
+	let inlineSteer: InlineSteerState = null;
+	// The lead already ends in ›; Input's own "> " prompt drew a second marker after it.
+	const inlineInput = new Input({ prompt: "" });
+	let renderedEndRow: number | null = null;
+
+	const findLiveTarget = (currentRows: ReadonlyArray<DispatchBoardRow>): DispatchBoardRow | null => {
+		if (inlineSteer?.status !== "active") return null;
+		const runId = inlineSteer.row.runId;
+		const match = currentRows.find((row) => row.runId === runId);
+		return match !== undefined && isDispatchBoardRowSteerable(match) ? match : null;
+	};
+
+	const fits = (): boolean =>
+		inlineSteer === null && (host.displayedBodyRows() === 0 || host.displayedBodyRows() >= host.bodyRows());
+
+	const canSubmitFor = (currentRows: ReadonlyArray<DispatchBoardRow>): boolean => {
+		if (inlineSteer === null || inlineSteer.status !== "active") return false;
+		const shown = host.effectiveDisplayedRows();
+		if (shown > 0 && shown <= 2) return false;
+		if (shown > 0 && renderedEndRow !== null && renderedEndRow > shown) return false;
+		const bodyRows = host.bodyRows();
+		if (shown > 0 && bodyRows > 0 && shown < bodyRows && renderedEndRow === null) return false;
+		return findLiveTarget(currentRows) !== null;
+	};
+
+	/**
+	 * Lock an active inline draft into target-gone state without rebinding or releasing input ownership
+	 * when its addressed row disappears or stops accepting input. Deliberate Esc dismissal is required
+	 * before board shortcuts resume.
+	 */
+	const reconcile = (currentRows: ReadonlyArray<DispatchBoardRow>): void => {
+		if (inlineSteer === null || inlineSteer.status === "target-gone") return;
+		if (findLiveTarget(currentRows) !== null) return;
+		const target = inlineSteer;
+		const match = currentRows.find((row) => row.runId === target.row.runId);
+		const safeLabel = sanitizeCallTargetText(target.label);
+		const message =
+			match === undefined
+				? `Worker ${safeLabel} is no longer available; draft cancelled.`
+				: `Worker ${safeLabel} is no longer running; draft cancelled.`;
+		inlineSteer = { status: "target-gone", row: target.row, label: target.label, message, notified: false };
+		inlineInput.setValue("");
+		inlineInput.focused = false;
+		host.invalidate();
+	};
+
+	const close = (): void => {
+		inlineSteer = null;
+		inlineInput.setValue("");
+		inlineInput.focused = false;
+		host.invalidate();
+	};
+
+	return {
+		state: (): InlineSteerState => inlineSteer,
+		setRenderedEndRow(endRow: number | null): void {
+			renderedEndRow = endRow;
+		},
+		renderBarLines: (width: number): string[] => renderInlineSteerBarLines(inlineSteer, inlineInput, width),
+		inlineKey: (): string =>
+			inlineSteer === null
+				? ""
+				: inlineSteer.status === "target-gone"
+					? `gone:${inlineSteer.row.runId}:${inlineSteer.message}`
+					: `active:${inlineSteer.row.runId}`,
+		draftKey: (): string => (inlineSteer?.status === "active" ? `:${inlineInput.getValue()}` : ""),
+		isOpen: (): boolean => inlineSteer !== null,
+		isTargetGone: (): boolean => inlineSteer?.status === "target-gone",
+		fits,
+		canOpen: (): boolean => fits() && host.hasVisibleTarget(),
+		canSubmitFor,
+		canSubmit: (): boolean => inlineSteer?.status === "active" && canSubmitFor(host.rows()),
+		reconcile,
+		open(): DispatchBoardRow | null {
+			if (!fits()) return null;
+			const row = host.visibleSelected(host.rows());
+			if (row === null || !isDispatchBoardRowSteerable(row)) return null;
+			inlineSteer = {
+				status: "active",
+				row,
+				label: row.agentId,
+			};
+			inlineInput.setValue("");
+			inlineInput.focused = true;
+			host.invalidate();
+			return row;
+		},
+		close,
+		handleInput(data: string): InlineSteerInputOutcome {
+			if (inlineSteer === null) return { kind: "cancel" };
+			if (matchesKey(data, "escape")) {
+				close();
+				return { kind: "cancel" };
+			}
+			const currentRows = host.rows();
+			reconcile(currentRows);
+			if (inlineSteer.status === "target-gone") {
+				const alreadyNotified = inlineSteer.notified;
+				inlineSteer.notified = true;
+				return {
+					kind: "target-gone",
+					label: inlineSteer.label,
+					runId: inlineSteer.row.runId,
+					message: inlineSteer.message,
+					alreadyNotified,
+				};
+			}
+			// Never type into or submit hidden steer input when displayed height clips it off-screen.
+			const shown = host.effectiveDisplayedRows();
+			if (shown > 0 && (shown <= 2 || (renderedEndRow !== null && renderedEndRow > shown))) {
+				return { kind: "typing" };
+			}
+			if (matchesKey(data, "enter")) {
+				if (!canSubmitFor(currentRows)) return { kind: "typing" };
+				const text = inlineInput.getValue().trim();
+				const row = inlineSteer.row;
+				close();
+				if (text.length === 0) return { kind: "cancel" };
+				return { kind: "submit", text, row };
+			}
+			inlineInput.handleInput(data);
+			host.invalidate();
+			return { kind: "typing" };
+		},
+	};
+}
+
+type ActiveTakeoverSnapshot = NonNullable<ReturnType<ReturnType<typeof createDispatchTakeoverController>["snapshot"]>>;
+
+function renderTakeoverFrame(params: {
+	activeTakeover: ActiveTakeoverSnapshot;
+	currentRows: ReadonlyArray<DispatchBoardRow>;
+	snapshot: TelemetrySnapshot | undefined;
+	inlineRows: string[];
+	width: number;
+	budget: number;
+	displayedBodyRows: number;
+}): {
+	lines: string[];
+	renderedSelectedLine: { runId: string; lineIndex: number } | null;
+	renderedInlineEndRow: number | null;
+	targetRunId: string | null;
+	shownRows: number;
+} {
+	const { activeTakeover, currentRows, snapshot, inlineRows, width, budget, displayedBodyRows } = params;
+	const targetRow = currentRows.find((entry) => entry.runId === activeTakeover.view.runId) ?? null;
+	const bodyBudget = Math.max(3, budget - inlineRows.length);
+	const lines = renderDispatchTakeoverView({
+		theme: pancodeTheme(),
+		row: targetRow,
+		fold: activeTakeover.fold,
+		fleet: activeTakeover.fleet,
+		evidence: targetRow ? deriveRunEvidenceState(snapshot, targetRow.runId) : undefined,
+		view: activeTakeover.view,
+		width,
+		budget: bodyBudget,
+		nowMs: Date.now(),
+	});
+	const combined = [...lines.slice(0, bodyBudget), ...inlineRows];
+	return {
+		lines: combined,
+		renderedSelectedLine: targetRow !== null ? { runId: targetRow.runId, lineIndex: 0 } : null,
+		renderedInlineEndRow: inlineRows.length > 0 ? combined.length : null,
+		targetRunId: targetRow?.runId ?? null,
+		shownRows: Math.min(lines.length, budget - inlineRows.length, displayedBodyRows || Infinity),
+	};
+}
+
+function layoutDispatchBoardLines(params: {
+	currentRows: ReadonlyArray<DispatchBoardRow>;
+	safeWidth: number;
+	budget: number;
+	bodyRows: number;
+	snapshot: TelemetrySnapshot | undefined;
+	selectedRunId: string | null;
+	isExpanded: boolean;
+	detailWindow: { offset: number; pageRows: number };
+	unread: string | null;
+	entries: ReadonlyArray<HintEntry>;
+	esc: HintEntry;
+	initialKeyRows: string[];
+	tabRows: string[];
+	inlineRows: string[];
+}): {
+	lines: string[];
+	selectedLineIndex: number;
+	inlineEndRow: number | null;
+	detailLine: number;
+} {
+	const {
+		currentRows,
+		safeWidth,
+		budget,
+		bodyRows,
+		snapshot,
+		selectedRunId,
+		isExpanded,
+		detailWindow,
+		unread,
+		entries,
+		esc,
+		tabRows,
+		inlineRows,
+	} = params;
+	const reservedRows = inlineRows.length + tabRows.length;
+	let keyRows = params.initialKeyRows;
+	const bodyAt = (rowsUsed: number): FormattedDispatchBoardBody =>
+		formatDispatchBoardBody(
+			currentRows,
+			safeWidth,
+			Math.max(1, budget - rowsUsed - reservedRows),
+			snapshot,
+			selectedRunId,
+			isExpanded,
+			bodyRows > 0,
+			detailWindow,
+			unread,
+		);
+	let body = bodyAt(keyRows.length);
+	// The detail's fold marker already names Enter, so the dropped-key row does not name it again (fleet finding 20).
+	const namesEnter = (lines: ReadonlyArray<string>): boolean =>
+		lines.some((line) => stripPaint(line).includes("[Enter] detail"));
+	if (namesEnter(body.lines) && namesEnter(keyRows)) {
+		const candidate = droppedKeyRows(
+			entries.filter((entry) => entry.key !== "Enter"),
+			safeWidth,
+			esc,
+		);
+		const fewer = bodyRows > 0 ? candidate.slice(0, Math.max(0, budget - reservedRows - 1)) : candidate;
+		const roomier = bodyAt(fewer.length);
+		if (namesEnter(roomier.lines)) {
+			keyRows = fewer;
+			body = roomier;
+		}
+	}
+	let lines: string[];
+	let selectedLineIndex = -1;
+	let inlineEndRow: number | null = null;
+	if (currentRows.length === 0) {
+		const emptyCap = bodyRows > 0 ? Math.max(0, budget - reservedRows) : body.lines.length;
+		lines = reservedRows > 0 ? [...body.lines.slice(0, emptyCap), ...tabRows, ...inlineRows] : body.lines;
+		inlineEndRow = inlineRows.length > 0 ? lines.length : null;
+	} else {
+		const bodyCap = bodyRows > 0 ? Math.max(0, budget - reservedRows - keyRows.length) : Infinity;
+		const shownBody = body.lines.slice(0, bodyCap);
+		selectedLineIndex = body.selectedLineIndex < shownBody.length ? body.selectedLineIndex : -1;
+		lines = [...shownBody, ...tabRows, ...inlineRows, ...keyRows];
+		inlineEndRow = inlineRows.length > 0 ? shownBody.length + reservedRows : null;
+	}
+	const bodyCap = bodyRows > 0 ? budget - reservedRows - keyRows.length : Infinity;
+	const detailLine = (body.detailLineIndex ?? -1) < bodyCap ? (body.detailLineIndex ?? -1) : -1;
+	return { lines, selectedLineIndex, inlineEndRow, detailLine };
+}
+
 export function createDispatchBoardView(
 	rows: () => ReadonlyArray<DispatchBoardRow>,
 	telemetry: () => TelemetrySnapshot | undefined,
@@ -959,16 +1233,14 @@ export function createDispatchBoardView(
 	let expanded = false;
 	const detailWindow = { offset: 0, pageRows: 0 };
 	let collectivesKey: () => boolean = () => false;
+	let popOutAvailable: () => boolean = () => false;
+	let popOutAction: () => void = () => {};
 	// While the cursor is on a hidden tab's row the runs have no selected row.
 	const tabs = hiddenTabCursor(() => view.invalidate());
-	let inlineSteer: InlineSteerState = null;
-	// The lead already ends in ›; Input's own "> " prompt drew a second marker after it.
-	const inlineInput = new Input({ prompt: "" });
 	let bodyRows = 0;
 	let displayedBodyRows = 0;
 	const review = pendingFailureReview(options?.failureReview);
 	let renderedSelectedLine: { runId: string; lineIndex: number } | null = null;
-	let renderedInlineEndRow: number | null = null;
 	let memo: { key: string; lines: string[]; selectedLineIndex: number; inlineEndRow: number | null } | null = null;
 
 	const effectiveDisplayedRows = (): number => {
@@ -1005,55 +1277,17 @@ export function createDispatchBoardView(
 		const row = visibleSelected(rows());
 		return row !== null && row.plan === undefined && row.council === undefined ? row : null;
 	};
-
-	const findLiveInlineTarget = (currentRows: ReadonlyArray<DispatchBoardRow>): DispatchBoardRow | null => {
-		if (inlineSteer?.status !== "active") return null;
-		const runId = inlineSteer.row.runId;
-		const match = currentRows.find((row) => row.runId === runId);
-		return match !== undefined && isDispatchBoardRowSteerable(match) ? match : null;
-	};
-
-	const inlineSteerFits = (): boolean =>
-		inlineSteer === null && (displayedBodyRows === 0 || displayedBodyRows >= bodyRows);
-	const canOpenInlineSteer = (): boolean => inlineSteerFits() && hasVisibleTarget();
-
-	const canSubmitInlineSteerFor = (currentRows: ReadonlyArray<DispatchBoardRow>): boolean => {
-		if (inlineSteer === null || inlineSteer.status !== "active") return false;
-		const shown = effectiveDisplayedRows();
-		if (shown > 0 && shown <= 2) return false;
-		if (shown > 0 && renderedInlineEndRow !== null && renderedInlineEndRow > shown) return false;
-		if (shown > 0 && bodyRows > 0 && shown < bodyRows && renderedInlineEndRow === null) return false;
-		return findLiveInlineTarget(currentRows) !== null;
-	};
-	const canSubmitInlineSteer = (): boolean => inlineSteer?.status === "active" && canSubmitInlineSteerFor(rows());
-
-	/**
-	 * Lock an active inline draft into target-gone state without rebinding or releasing input ownership
-	 * when its addressed row disappears or stops accepting input. Deliberate Esc dismissal is required
-	 * before board shortcuts resume.
-	 */
-	const reconcileInlineTarget = (currentRows: ReadonlyArray<DispatchBoardRow>): void => {
-		if (inlineSteer === null || inlineSteer.status === "target-gone") return;
-		if (findLiveInlineTarget(currentRows) !== null) return;
-		const target = inlineSteer;
-		const match = currentRows.find((row) => row.runId === target.row.runId);
-		const safeLabel = sanitizeCallTargetText(target.label);
-		const message =
-			match === undefined
-				? `Worker ${safeLabel} is no longer available; draft cancelled.`
-				: `Worker ${safeLabel} is no longer running; draft cancelled.`;
-		inlineSteer = { status: "target-gone", row: target.row, label: target.label, message, notified: false };
-		inlineInput.setValue("");
-		inlineInput.focused = false;
-		memo = null;
-	};
-
-	const closeInlineSteer = (): void => {
-		inlineSteer = null;
-		inlineInput.setValue("");
-		inlineInput.focused = false;
-		memo = null;
-	};
+	const steer = createInlineSteerController({
+		rows,
+		bodyRows: () => bodyRows,
+		displayedBodyRows: () => displayedBodyRows,
+		effectiveDisplayedRows,
+		hasVisibleTarget,
+		visibleSelected,
+		invalidate: () => {
+			memo = null;
+		},
+	});
 
 	const normalizeSelection = (
 		currentRows: ReadonlyArray<DispatchBoardRow>,
@@ -1111,49 +1345,37 @@ export function createDispatchBoardView(
 	const view: DispatchBoardView = {
 		render(width: number): string[] {
 			const currentRows = rows();
-			reconcileInlineTarget(currentRows);
+			steer.reconcile(currentRows);
 			const selected = normalizeSelection(currentRows);
 			const snapshot = telemetry();
 			const safeWidth = Math.max(1, width);
 			const budget = bodyRows > 0 ? bodyRows : DOCK_BODY_ROWS_MAX;
 			const activeTakeover = takeover.snapshot();
 			if (activeTakeover !== null) {
-				const inlineRows = renderInlineSteerBarLines(inlineSteer, inlineInput, safeWidth);
-				const targetRow = currentRows.find((entry) => entry.runId === activeTakeover.view.runId) ?? null;
-				const bodyBudget = Math.max(3, budget - inlineRows.length);
-				const lines = renderDispatchTakeoverView({
-					theme: pancodeTheme(),
-					row: targetRow,
-					fold: activeTakeover.fold,
-					fleet: activeTakeover.fleet,
-					evidence: targetRow ? deriveRunEvidenceState(snapshot, targetRow.runId) : undefined,
-					view: activeTakeover.view,
+				const frame = renderTakeoverFrame({
+					activeTakeover,
+					currentRows,
+					snapshot,
+					inlineRows: steer.renderBarLines(safeWidth),
 					width: safeWidth,
-					budget: bodyBudget,
-					nowMs: Date.now(),
+					budget,
+					displayedBodyRows,
 				});
-				const combined = [...lines.slice(0, bodyBudget), ...inlineRows];
-				renderedSelectedLine = targetRow !== null ? { runId: targetRow.runId, lineIndex: 0 } : null;
-				renderedInlineEndRow = inlineRows.length > 0 ? combined.length : null;
-				const shownRows = Math.min(lines.length, budget - inlineRows.length, displayedBodyRows || Infinity);
-				review.shown(targetRow?.runId ?? null, activeTakeover.view.detailRow, shownRows);
-				return combined;
+				renderedSelectedLine = frame.renderedSelectedLine;
+				steer.setRenderedEndRow(frame.renderedInlineEndRow);
+				review.shown(frame.targetRunId, activeTakeover.view.detailRow, frame.shownRows);
+				return frame.lines;
 			}
-			const inlineKey =
-				inlineSteer === null
-					? ""
-					: inlineSteer.status === "target-gone"
-						? `gone:${inlineSteer.row.runId}:${inlineSteer.message}`
-						: `active:${inlineSteer.row.runId}`;
+			const inlineKey = steer.inlineKey();
 			// At 1-2 granted target body rows, table + inline steer would be sliced off-screen; render a single-line fallback.
 			// During canvas spring expansion on a taller terminal, keep laying out the full target page so the reveal does not flash this fallback.
 			if (isTargetHeightTooShort()) {
 				const fallbackKey = `short|${safeWidth}|${budget}|${skinEpoch()}|${inlineKey}|${currentRows.map(rowSignature).join(";")}`;
 				renderedSelectedLine = null;
-				renderedInlineEndRow = null;
+				steer.setRenderedEndRow(null);
 				if (memo?.key === fallbackKey) return memo.lines;
 				// A row that fails changes its signature, so the count is taken only when the line is built, as below.
-				const lines = renderShortBoardFallback(currentRows, inlineSteer, safeWidth, review.unreadNote());
+				const lines = renderShortBoardFallback(currentRows, steer.state(), safeWidth, review.unreadNote());
 				memo = { key: fallbackKey, lines, selectedLineIndex: -1, inlineEndRow: null };
 				return lines;
 			}
@@ -1174,22 +1396,22 @@ export function createDispatchBoardView(
 				isInlineSteerOpen: view.isInlineSteerOpen,
 				isInlineSteerTargetGone: view.isInlineSteerTargetGone,
 				hasVisibleTarget: () => visible,
-				canOpenInlineSteer: () => visible && inlineSteerFits(),
-				canSubmitInlineSteer: () => canSubmitInlineSteerFor(currentRows),
+				canOpenInlineSteer: () => visible && steer.fits(),
+				canSubmitInlineSteer: () => steer.canSubmitFor(currentRows),
 				takeoverActive: view.takeoverActive,
 				canTakeover: () => visible && takeover.canOpen(selected),
 				unreadFailures: view.unreadFailures,
 				selectedHiddenTab: view.selectedHiddenTab,
+				offersPopOut: view.offersPopOut,
 			};
 			const entries = dispatchBoardHintEntries(hintBoard);
 			const esc = dispatchBoardEscapeEntry(hintBoard);
-			const inlineRows = renderInlineSteerBarLines(inlineSteer, inlineInput, safeWidth);
+			const inlineRows = steer.renderBarLines(safeWidth);
 			const tabRows = tabs.lines(pancodeTheme(), safeWidth, budget);
 			const reservedRows = inlineRows.length + tabRows.length;
-			const capKeyRows = (candidate: string[]): string[] =>
-				bodyRows > 0 ? candidate.slice(0, Math.max(0, budget - reservedRows - 1)) : candidate;
-			let keyRows = capKeyRows(droppedKeyRows(entries, safeWidth, esc));
-			const draftKey = inlineSteer?.status === "active" ? `:${inlineInput.getValue()}` : "";
+			const rawKeyRows = droppedKeyRows(entries, safeWidth, esc);
+			const keyRows = bodyRows > 0 ? rawKeyRows.slice(0, Math.max(0, budget - reservedRows - 1)) : rawKeyRows;
+			const draftKey = steer.draftKey();
 			const key = `${tabs.signature()}|${safeWidth}|${budget}|${selectedRunId}|${isExpanded}|${detailWindow.offset}|${tierRevision()}|${skinEpoch()}|${clock}|${evidence}|${inlineKey}${draftKey}|${keyRows.join("/")}|${currentRows.map(rowSignature).join(";")}`;
 			// The reveal animation reuses a layout, so its detail can come into view without a new one. A review drops the
 			// layout, because the unread note is part of it.
@@ -1199,63 +1421,40 @@ export function createDispatchBoardView(
 					selectedRunId !== null && memo.selectedLineIndex >= 0
 						? { runId: selectedRunId, lineIndex: memo.selectedLineIndex }
 						: null;
-				renderedInlineEndRow = memo.inlineEndRow;
+				steer.setRenderedEndRow(memo.inlineEndRow);
 				return memo.lines;
 			}
 			// A row that fails changes its signature, so the count is taken only with a layout.
-			const unread = review.unreadNote();
-			const bodyAt = (rowsUsed: number): FormattedDispatchBoardBody =>
-				formatDispatchBoardBody(
-					currentRows,
-					safeWidth,
-					Math.max(1, budget - rowsUsed - reservedRows),
-					snapshot,
-					tabs.selected() === null ? selectedRunId : null,
-					isExpanded,
-					bodyRows > 0,
-					detailWindow,
-					unread,
-				);
-			let body = bodyAt(keyRows.length);
-			// The detail's fold marker already names Enter, so the dropped-key row does not name it again (fleet finding 20).
-			const namesEnter = (lines: ReadonlyArray<string>): boolean =>
-				lines.some((line) => stripPaint(line).includes("[Enter] detail"));
-			if (namesEnter(body.lines) && namesEnter(keyRows)) {
-				const fewer = capKeyRows(
-					droppedKeyRows(
-						entries.filter((entry) => entry.key !== "Enter"),
-						safeWidth,
-						esc,
-					),
-				);
-				const roomier = bodyAt(fewer.length);
-				if (namesEnter(roomier.lines)) {
-					keyRows = fewer;
-					body = roomier;
-				}
-			}
-			let lines: string[];
-			let selectedLineIndex = -1;
-			let inlineEndRow: number | null = null;
-			if (currentRows.length === 0) {
-				const emptyCap = bodyRows > 0 ? Math.max(0, budget - reservedRows) : body.lines.length;
-				lines = reservedRows > 0 ? [...body.lines.slice(0, emptyCap), ...tabRows, ...inlineRows] : body.lines;
-				inlineEndRow = inlineRows.length > 0 ? lines.length : null;
-			} else {
-				const bodyCap = bodyRows > 0 ? Math.max(0, budget - reservedRows - keyRows.length) : Infinity;
-				const shownBody = body.lines.slice(0, bodyCap);
-				selectedLineIndex = body.selectedLineIndex < shownBody.length ? body.selectedLineIndex : -1;
-				lines = [...shownBody, ...tabRows, ...inlineRows, ...keyRows];
-				inlineEndRow = inlineRows.length > 0 ? shownBody.length + reservedRows : null;
-			}
+			const layout = layoutDispatchBoardLines({
+				currentRows,
+				safeWidth,
+				budget,
+				bodyRows,
+				snapshot,
+				selectedRunId: tabs.selected() === null ? selectedRunId : null,
+				isExpanded,
+				detailWindow,
+				unread: review.unreadNote(),
+				entries,
+				esc,
+				initialKeyRows: keyRows,
+				tabRows,
+				inlineRows,
+			});
 			renderedSelectedLine =
-				selectedRunId !== null && selectedLineIndex >= 0 ? { runId: selectedRunId, lineIndex: selectedLineIndex } : null;
-			renderedInlineEndRow = inlineEndRow;
-			memo = { key, lines, selectedLineIndex, inlineEndRow };
-			const bodyCap = bodyRows > 0 ? budget - reservedRows - keyRows.length : Infinity;
-			review.detailLine = (body.detailLineIndex ?? -1) < bodyCap ? (body.detailLineIndex ?? -1) : -1;
+				selectedRunId !== null && layout.selectedLineIndex >= 0
+					? { runId: selectedRunId, lineIndex: layout.selectedLineIndex }
+					: null;
+			steer.setRenderedEndRow(layout.inlineEndRow);
+			memo = {
+				key,
+				lines: layout.lines,
+				selectedLineIndex: layout.selectedLineIndex,
+				inlineEndRow: layout.inlineEndRow,
+			};
+			review.detailLine = layout.detailLine;
 			if (review.shown(selectedRunId, review.detailLine, displayedBodyRows)) memo = null;
-			return lines;
+			return layout.lines;
 		},
 		setBodyRows(next: number): void {
 			bodyRows = Math.max(0, Math.floor(next));
@@ -1291,10 +1490,10 @@ export function createDispatchBoardView(
 			expanded = false;
 			review.target = null;
 			takeover.reset();
-			closeInlineSteer();
+			steer.close();
 			displayedBodyRows = 0;
 			renderedSelectedLine = null;
-			renderedInlineEndRow = null;
+			steer.setRenderedEndRow(null);
 			detailWindow.offset = 0;
 			normalizeSelection(rows());
 		},
@@ -1338,67 +1537,15 @@ export function createDispatchBoardView(
 			if (result.changed) memo = null;
 			return result.changed;
 		},
-		isInlineSteerOpen(): boolean {
-			return inlineSteer !== null;
-		},
-		isInlineSteerTargetGone(): boolean {
-			return inlineSteer?.status === "target-gone";
-		},
+		isInlineSteerOpen: steer.isOpen,
+		isInlineSteerTargetGone: steer.isTargetGone,
 		isTargetHeightTooShort,
 		hasVisibleTarget,
-		canOpenInlineSteer,
-		canSubmitInlineSteer,
-		openInlineSteer(): DispatchBoardRow | null {
-			if (!inlineSteerFits()) return null;
-			const row = visibleSelected(rows());
-			if (row === null || !isDispatchBoardRowSteerable(row)) return null;
-			inlineSteer = {
-				status: "active",
-				row,
-				label: row.agentId,
-			};
-			inlineInput.setValue("");
-			inlineInput.focused = true;
-			memo = null;
-			return row;
-		},
-		closeInlineSteer,
-		handleInlineSteerInput(data: string): InlineSteerInputOutcome {
-			if (inlineSteer === null) return { kind: "cancel" };
-			if (matchesKey(data, "escape")) {
-				closeInlineSteer();
-				return { kind: "cancel" };
-			}
-			const currentRows = rows();
-			reconcileInlineTarget(currentRows);
-			if (inlineSteer.status === "target-gone") {
-				const alreadyNotified = inlineSteer.notified;
-				inlineSteer.notified = true;
-				return {
-					kind: "target-gone",
-					label: inlineSteer.label,
-					runId: inlineSteer.row.runId,
-					message: inlineSteer.message,
-					alreadyNotified,
-				};
-			}
-			// Never type into or submit hidden steer input when displayed height clips it off-screen.
-			const shown = effectiveDisplayedRows();
-			if (shown > 0 && (shown <= 2 || (renderedInlineEndRow !== null && renderedInlineEndRow > shown))) {
-				return { kind: "typing" };
-			}
-			if (matchesKey(data, "enter")) {
-				if (!canSubmitInlineSteerFor(currentRows)) return { kind: "typing" };
-				const text = inlineInput.getValue().trim();
-				const row = inlineSteer.row;
-				closeInlineSteer();
-				if (text.length === 0) return { kind: "cancel" };
-				return { kind: "submit", text, row };
-			}
-			inlineInput.handleInput(data);
-			memo = null;
-			return { kind: "typing" };
-		},
+		canOpenInlineSteer: steer.canOpen,
+		canSubmitInlineSteer: steer.canSubmit,
+		openInlineSteer: steer.open,
+		closeInlineSteer: steer.close,
+		handleInlineSteerInput: steer.handleInput,
 		cancelArmed(): boolean {
 			const row = visibleSelected(rows());
 			return row !== null && armedCancelRunId === row.runId;
@@ -1435,6 +1582,15 @@ export function createDispatchBoardView(
 		markFailuresRead(): void {
 			review.markAllRead(rows());
 			memo = null;
+		},
+		offersPopOut: () => popOutAvailable(),
+		setPopOut(available: () => boolean, popOut: () => void): void {
+			popOutAvailable = available;
+			popOutAction = popOut;
+			memo = null;
+		},
+		popOut(): void {
+			if (popOutAvailable()) popOutAction();
 		},
 		invalidate(): void {
 			memo = null;
