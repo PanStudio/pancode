@@ -27,6 +27,7 @@ import type {
 	SessionAddress,
 	TaskAssign,
 	TaskReceiptState,
+	WithdrawOutcome,
 } from "../../lib/mailbox/envelope.js";
 
 /**
@@ -59,12 +60,23 @@ export interface AgentListing {
 /**
  * What a send came to. `accepted` and `refused` are the receiver's answer from its receipt (or the sender's own
  * pre-check, which refuses with no envelope id). `pending` means the envelope is in the receiver's mailbox and its
- * host has not answered yet; it will be admitted or refused there, never lost.
+ * host has not answered yet; it will be admitted or refused there, never lost. `outcome` is the receiver's answer to
+ * a withdraw envelope and is absent on every other kind.
  */
 export type MailSendResult =
-	| { status: "accepted"; id: string; to: AgentAddress }
+	| { status: "accepted"; id: string; to: AgentAddress; outcome?: WithdrawOutcome }
 	| { status: "refused"; id: string | null; to: string; reason: string }
 	| { status: "pending"; id: string; to: AgentAddress; reason: string };
+
+/**
+ * What a withdraw came to. `withdrawn`: the receiver's model had not read the mail and never will. `delivered`: it
+ * already had it, and nothing changed there. `pending`: the receiver's host has not answered; it decides when it next
+ * wakes. `to` is null when this session has no record of whom the mail went to.
+ */
+export type MailWithdrawResult =
+	| { status: WithdrawOutcome; mailId: string; to: SessionAddress }
+	| { status: "pending"; mailId: string; to: SessionAddress; reason: string }
+	| { status: "refused"; mailId: string; to: SessionAddress | null; reason: string };
 
 /** A task as the `agents` tool assigns it; the host fills `reportTo` (this session) and `notifyOn` (every state). */
 export type AssignInput = { to: string } & Pick<TaskAssign, "title" | "note"> &
@@ -99,6 +111,8 @@ export interface AgentCommsOps {
 	assign(input: AssignInput): Promise<MailSendResult>;
 	/** Answer an envelope this session received, by its id. */
 	reply(input: { inReplyTo: string; text: string; urgent?: boolean }): Promise<MailSendResult>;
+	/** Take back a message or reply this session sent, by its mail id, while its receiver's model has not read it. */
+	withdraw(input: { mailId: string }): Promise<MailWithdrawResult>;
 	/**
 	 * As the assignee: report a held task's state. The receipt goes to its `reportTo` when `notifyOn` names that state
 	 * (`receipt` null when it does not); `reason` says why nothing was recorded.

@@ -17,6 +17,11 @@
  * and is settled from the run in flight. Everything this seam steers also wakes a tool that is only waiting (a monitor
  * wait, a job wait, an attached dispatch), as an operator's steer does. Its follow-ups never do.
  *
+ * A sender can take a message or reply back while the model has not read it. The host asks this seam, which gives the
+ * mail up from wherever it still waits: its own list of deliveries no queue has taken, the follow-up queue or the
+ * steering queue. The queue entry goes, the waiting-mail notice is brought in line, and the transcript says the sender
+ * withdrew it. A mail a run or turn already took, or `inbox` handed over, stays delivered and the sender is told so.
+ *
  * Every path is PanCode's own queue or turn admission. Nothing is typed into a terminal, and nothing reaches an
  * approval card: a card answers only the operator's key handler, and the queues are deaf to it. A headless run never
  * starts a turn of its own; mail that finds it idle waits for a run that never comes, and a task it held fails with
@@ -118,6 +123,14 @@ interface WaitingMail {
 	entry: string;
 }
 
+/** A mail one of the run's queues holds, by its envelope id. A task is not withdrawn this way, so none is recorded. */
+interface QueuedMail {
+	origin: string;
+	entry: string;
+	/** It waits in the follow-up queue, so the waiting-mail notice names it. */
+	waits: boolean;
+}
+
 /** One line naming the waiting mail, and the call that reads it before the turn ends. */
 function waitingNotice(waiting: readonly WaitingMail[]): string {
 	const one = waiting.length === 1;
@@ -140,6 +153,8 @@ export function createMailDelivery(deps: MailDeliveryDeps): () => void {
 	let waiting: WaitingMail[] = [];
 	/** The queue entry of the last waiting-mail notice; it is replaced only while the run has not taken it. */
 	let noticeEntry: string | null = null;
+	/** Messages, replies and receipts this seam queued, steered ones included, for a sender's withdraw to find. */
+	const queuedMail = new Map<string, QueuedMail>();
 	/** Tasks the machine turn in flight carries, and that turn's own stop. */
 	const inTurn = new Set<string>();
 	let turnStop: AbortController | null = null;
@@ -210,6 +225,27 @@ export function createMailDelivery(deps: MailDeliveryDeps): () => void {
 		}
 		syncNotice(false);
 		return taken;
+	};
+
+	/**
+	 * A sender's withdraw. The mail is given up only while the model cannot have read it: still in this seam's own list,
+	 * or still an entry of the queue. An entry the run took, a mail `inbox` handed over and a mail a machine turn carries
+	 * are delivered, and nothing is touched.
+	 */
+	const withdrawMail = (mailId: string): "withdrawn" | "delivered" => {
+		const before = pending.length;
+		pending = pending.filter((delivery) => delivery.id !== mailId || delivery.task !== undefined);
+		// The operator never saw a mail no queue had taken, so its going is not announced.
+		if (pending.length < before) return "withdrawn";
+		const held = queuedMail.get(mailId);
+		if (held === undefined) return "delivered";
+		queuedMail.delete(mailId);
+		// Removed as resubmitted, the one reason that retires nothing: the queue's own notice for a machine entry says it
+		// was dropped unrun by PanCode or the operator, and neither is what happened. The line below says what did.
+		if (deps.api().removeQueuedEntry(held.entry, "resubmitted") === null) return "delivered";
+		if (held.waits) syncNotice(false);
+		deps.emitNotice(`[PanCode] ${held.origin} was withdrawn by its sender before this session read it.`);
+		return "withdrawn";
 	};
 
 	const interruptTask = async (task: string, notice: string): Promise<string> => {
@@ -323,6 +359,7 @@ export function createMailDelivery(deps: MailDeliveryDeps): () => void {
 			afterCancel = [];
 			waiting = [];
 			noticeEntry = null;
+			queuedMail.clear();
 			spared.clear();
 			inRun.clear();
 			inTurn.clear();
@@ -339,6 +376,7 @@ export function createMailDelivery(deps: MailDeliveryDeps): () => void {
 							? interruptTask(task, notice)
 							: Promise.resolve("the assignee session was switched away"),
 					takeWaiting: () => (sessionId === current && !disposed ? takeWaiting() : []),
+					withdraw: (mailId) => (sessionId === current && !disposed ? withdrawMail(mailId) : "delivered"),
 					deliver: (delivery) => {
 						if (sessionId !== current || disposed) return;
 						pending.push(delivery);
@@ -372,6 +410,12 @@ export function createMailDelivery(deps: MailDeliveryDeps): () => void {
 		if (pending.length === 0) return;
 		if (deps.isStreaming()) {
 			let arrived = false;
+			if (queuedMail.size > 0) {
+				// What the run took, the operator deleted or `inbox` handed over is no longer a sender's to withdraw.
+				const entries = deps.api().queueEntries();
+				const queued = new Set(entries.map((entry) => entry.id));
+				for (const [id, mail] of queuedMail) if (!queued.has(mail.entry)) queuedMail.delete(id);
+			}
 			pending = pending.filter((delivery) => {
 				const entry = delivery.urgent
 					? deps.steer(delivery.text, delivery.origin)
@@ -380,6 +424,8 @@ export function createMailDelivery(deps: MailDeliveryDeps): () => void {
 					waiting.push({ delivery, entry });
 					arrived = true;
 				}
+				if (entry !== null && delivery.task === undefined && delivery.origin !== HOST_ORIGIN)
+					queuedMail.set(delivery.id, { origin: delivery.origin, entry, waits: !delivery.urgent });
 				if (entry !== null && delivery.task !== undefined) {
 					current.claimed(delivery.task);
 					inRun.set(delivery.task, { entry, text: delivery.text, phase: "queued" });

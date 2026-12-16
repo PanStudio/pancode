@@ -1338,10 +1338,12 @@ Exchanges structured messages and tasks with the agents one hop from this sessio
 
 | Argument | Contract |
 | --- | --- |
-| `action` | Required: `list`, `send`, `assign`, `status`, `reply`, or `inbox`. |
+| `action` | Required: `list`, `send`, `assign`, `status`, `reply`, `inbox`, or `withdraw`. |
 | `to` | Recipient: `session:<id>`, a session id prefix or name from `list`, `creator`, or (for `send` only) `worker:<runId>[/<seat>]`. |
 | `text`, `urgent` | For `send` / `reply`: message text (up to 4,000 characters). `urgent: true` delivers at the recipient's next steering slot instead of the next turn boundary. |
 | `inReplyTo` | For `reply`: the mail id of a delivered message. |
+| `mailId` | For `withdraw`: the mail id an earlier `send` or `reply` of this session returned. |
+| `replaces` | For `send` / `reply` to a session: the mail id of an earlier `send` or `reply` of this session that the new mail supersedes. The older mail is withdrawn first, then the new one is sent. |
 | `taskId`, `title`, `note`, `acceptance`, `role`, `dependsOn`, `timeoutSeconds`, `deadlineAt`, `reportTo`, `notifyOn` | For `assign` (direct child sessions only; workers cannot be assignees): `title` (up to 200 chars, becomes the mail subject and feeds session titling on a fresh machine turn), `note` (defaults to `title`), optional dependency task ids (`dependsOn`), either `timeoutSeconds` (1 s to 24 h) or ISO `deadlineAt` (not both), `reportTo` (must be this session), and `notifyOn` (`claimed`, `blocked`, `done`, `failed`, `timeout`). |
 | `state`, `assigner` | For `status`: omit to list tasks, or pass `taskId` and `state` (`claimed`, `blocked`, `done`, `failed`) to report a task this session holds. |
 
@@ -1354,11 +1356,16 @@ One-hop topology is enforced by the host:
 - Idle attended sessions start a machine turn for arriving mail, while headless runs do not start turns on their own. A busy recipient reads `urgent` mail, a task receipt for a task it assigned, and every reply at its next steering slot; other mail (messages, task assignments) waits for the next turn boundary.
 - Mail waiting for the turn boundary announces itself at the next steering slot with one notice, for example `[PanCode mail host] 2 mails waiting: message from session:ab12cd34 (boards): "schema question", task t5 from session:ef56ab78 (api). Read them now with gateway(op="call", capability="agents", args={action:"inbox"}), or they arrive when this turn ends.` A later arrival replaces a notice the run has not read yet instead of adding a second one.
 - `action="inbox"` takes no other argument. It returns the full text of every mail waiting for the turn boundary, separated by blank lines, and counts it delivered, so that mail does not arrive again when the turn ends; a task read this way is held by the current run and settles with it unless reported. With nothing waiting it returns `No mail is waiting.`
+- `action="withdraw"` takes back a message or reply this session sent, while the recipient's model has not read it. The sender's host posts a `withdraw` envelope naming the mail; the recipient's host handles it at once, never queues it and never shows it to the model. A mail still waiting there (not yet queued, in the follow-up queue, or in the steering queue) is removed and the call answers `withdraw: withdrawn from <to> (mail <id>)`. A mail already delivered (injected into the run, taken by `inbox`, or carried by a turn) stays delivered and the call answers `withdraw: mail <id> was already delivered to <to>; nothing changed`. Only a message or reply this session sent to that recipient can be withdrawn: a task assignment, a receipt, an operator message from the rail, mail from another sender and an unknown id are refused with the reason. If the recipient's host has not answered within the send wait, the call reports the withdraw as in its mailbox and not answered yet.
+- `replaces: "<mail id>"` on `send` or `reply` does the withdraw and the send in one call and reports both, the withdraw line first. When the older mail was already read the new one is still sent and the result adds `mail <id> was already read, so <to> has it and the new mail`. When the withdraw is refused (for example the id is not a message this session sent) nothing is sent. A message to a `worker:` address cannot be withdrawn or replaced.
+- On the recipient, a withdrawn mail's queue entry disappears from the queue view, the waiting-mail notice still queued is re-steered without it (or removed when nothing else waits), and the transcript says `[PanCode] mail from session:<id> (<name>) was withdrawn by its sender before this session read it.` A mail that had not reached a queue yet goes without a line.
 - A blocking wait (`monitor` wait or collect, a job wait, an attached `dispatch`) returns early when mail reaches the steering slot (urgent mail, a receipt, a reply, or the waiting-mail notice), with `A message is waiting (operator or agent mail); the wait yielded early so you can read it. Background runs continue independently.` Mail in the follow-up queue alone never ends a wait; its notice does. At a task deadline, the host interrupts active work and sends a `timeout` receipt; if that turn carried sibling tasks, those sibling tasks stay open and are handed back to the model. `claimed` updates status without waking the assigner; `blocked`, `done`, `failed` and `timeout` receipts arrive as mail.
 
 ```text
 gateway(op="call", capability="agents", args={action: "list"})
 gateway(op="call", capability="agents", args={action: "inbox"})
+gateway(op="call", capability="agents", args={action: "withdraw", mailId: "<mail id>"})
+gateway(op="call", capability="agents", args={action: "send", to: "creator", text: "Corrected numbers: ...", replaces: "<mail id>"})
 gateway(op="call", capability="agents", args={action: "assign", to: "session:abc123", title: "Audit retry backoff", note: "Check backoff bounds in src/domains/dispatch/", timeoutSeconds: 600})
 ```
 

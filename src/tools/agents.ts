@@ -5,6 +5,7 @@ import {
 	type MailHost,
 	type MailSendResult,
 	type MailTaskView,
+	type MailWithdrawResult,
 	mailHost,
 	treeOrder,
 } from "../domains/agentives/index.js";
@@ -21,8 +22,9 @@ import type { ToolResult } from "./tool-spec.js";
  * dispatched, across sessions and nodes. `list` shows the full creation tree on this machine read-only (including
  * grandchildren and orphaned sessions whose creator ended); to reach a deeper session, instruct its direct owner.
  * Sessions are reached through their mailbox; a worker through its dispatcher's worker channel, as a steer at its next
- * turn boundary. `inbox` reads the mail that would otherwise reach this session when its turn ends. The operator's
- * taskboard is not reachable here.
+ * turn boundary. `inbox` reads the mail that would otherwise reach this session when its turn ends. `withdraw` takes
+ * back a message or reply its recipient's model has not read yet, and `replaces` on a send or reply does that for the
+ * mail the new one supersedes. The operator's taskboard is not reachable here.
  */
 
 const ACTIONS = AGENTS_ACTIONS;
@@ -62,6 +64,72 @@ function sendResult(verb: string, result: MailSendResult): ToolResult {
 			? `accepted by ${result.to} (mail ${result.id})`
 			: `in ${result.to}'s mailbox, not answered yet (mail ${result.id}): ${result.reason}`;
 	return { kind: "ok", output: `${verb}: ${tail}`, details: { status: result.status, to: result.to, id: result.id } };
+}
+
+type WithdrawAnswer = Exclude<MailWithdrawResult, { status: "refused" }>;
+
+/** What a withdraw came to, in one line; "already delivered" is an answer, not a failure. */
+function withdrawLine(result: WithdrawAnswer): string {
+	if (result.status === "pending")
+		return `withdraw: in ${result.to}'s mailbox, not answered yet (mail ${result.mailId}): ${result.reason}`;
+	if (result.status === "withdrawn") return `withdraw: withdrawn from ${result.to} (mail ${result.mailId})`;
+	return `withdraw: mail ${result.mailId} was already delivered to ${result.to}; nothing changed`;
+}
+
+async function withdraw(host: MailHost, args: Record<string, unknown>): Promise<ToolResult> {
+	const mailId = text(args, "mailId") ?? text(args, "replaces");
+	if (mailId === undefined)
+		return { kind: "error", message: "agents: withdraw needs mailId (the mail id your send or reply returned)" };
+	const result = await host.withdraw({ mailId });
+	if (result.status === "refused")
+		return {
+			kind: "error",
+			message: `agents: withdraw of mail ${mailId} refused: ${result.reason}`,
+			details: { status: "refused", mailId, ...(result.to === null ? {} : { to: result.to }) },
+		};
+	return {
+		kind: "ok",
+		output: withdrawLine(result),
+		details: { status: result.status, to: result.to, mailId },
+	};
+}
+
+/**
+ * A send or reply that names the mail it `replaces`: that one is withdrawn first, then the new one is sent, and the
+ * result says what each came to. The new mail goes even when the old one was already read. A refused withdraw sends
+ * nothing: the id was not this session's to withdraw, so the call is the model's to correct.
+ */
+async function sendReplacing(
+	host: MailHost,
+	verb: string,
+	replaces: string | undefined,
+	send: () => Promise<MailSendResult>,
+): Promise<ToolResult> {
+	if (replaces === undefined) return sendResult(verb, await send());
+	const taken = await host.withdraw({ mailId: replaces });
+	if (taken.status === "refused")
+		return {
+			kind: "error",
+			message: `agents: ${verb} not sent: replaces ${replaces} refused: ${taken.reason}`,
+			details: { status: "refused", replaces: { mailId: replaces, status: "refused" } },
+		};
+	const sent = sendResult(verb, await send());
+	const replaced = { mailId: replaces, status: taken.status };
+	if (sent.kind === "error")
+		return {
+			kind: "error",
+			message: `${sent.message}. Before that: ${withdrawLine(taken)}`,
+			details: { ...sent.details, replaces: replaced },
+		};
+	if (sent.kind !== "ok") return sent;
+	const lines = [withdrawLine(taken), sent.output];
+	if (taken.status === "delivered")
+		lines.push(`mail ${replaces} was already read, so ${taken.to} has it and the new mail`);
+	return {
+		kind: "ok",
+		output: lines.join("\n"),
+		details: { ...sent.details, replaces: replaced },
+	};
 }
 
 function listingLine(entry: AgentListing, depth: number): string {
@@ -285,8 +353,17 @@ export function createAgentsTool(deps: AgentsToolDeps): BuiltinToolSurface {
 					const message = text(args, "text");
 					if (to === undefined || message === undefined)
 						return { kind: "error", message: 'agents: send needs to and text, e.g. to="creator", text="..."' };
-					if (isWorkerAddress(to)) return sendToWorker(deps, sessionId, to, message);
-					return sendResult("send", await host.send({ to, text: message, urgent: args.urgent === true }));
+					const replaces = text(args, "replaces");
+					if (isWorkerAddress(to)) {
+						// A worker takes a message as a steer through its dispatcher, which no mailbox holds to take back.
+						if (replaces !== undefined)
+							return {
+								kind: "error",
+								message: `agents: send to ${to} refused: replaces withdraws session mail, and a message to a worker cannot be withdrawn; send without replaces`,
+							};
+						return sendToWorker(deps, sessionId, to, message);
+					}
+					return sendReplacing(host, "send", replaces, () => host.send({ to, text: message, urgent: args.urgent === true }));
 				}
 				case "assign":
 					return assign(host, args);
@@ -296,12 +373,16 @@ export function createAgentsTool(deps: AgentsToolDeps): BuiltinToolSurface {
 				}
 				case "inbox":
 					return inbox(host);
+				case "withdraw":
+					return withdraw(host, args);
 				default: {
 					const inReplyTo = text(args, "inReplyTo");
 					const message = text(args, "text");
 					if (inReplyTo === undefined || message === undefined)
 						return { kind: "error", message: "agents: reply needs inReplyTo (the mail id) and text" };
-					return sendResult("reply", await host.reply({ inReplyTo, text: message, urgent: args.urgent === true }));
+					return sendReplacing(host, "reply", text(args, "replaces"), () =>
+						host.reply({ inReplyTo, text: message, urgent: args.urgent === true }),
+					);
 				}
 			}
 		},

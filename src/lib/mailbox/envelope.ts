@@ -25,6 +25,10 @@
  * `task.assign` (v2) carries a task across sessions. The assignee's host enforces the `dependsOn` start gate and the
  * deadline, and sends `task.status` receipts to the assigner for the states `notifyOn` names. A `role` asks the
  * assignee to dispatch that worker role for the task.
+ *
+ * `withdraw` takes back a `message` or `reply` its sender posted earlier, named by `body.mailId`. It is the two hosts'
+ * own exchange and never reaches a model: the receiver's host removes the mail if its model has not read it, and its
+ * receipt's `outcome` says which happened.
  */
 import type { Static, TSchema } from "typebox";
 import { Type } from "typebox";
@@ -110,6 +114,8 @@ const MAIL_BODIES = {
 	reply: Type.Object({ text: Text(4000) }, Strict),
 	"task.assign": TaskAssignBody,
 	"task.status": TaskStatusBody,
+	/** The id of the envelope this one takes back. */
+	withdraw: Type.Object({ mailId: EnvelopeId }, Strict),
 } as const;
 
 export type MailKind = keyof typeof MAIL_BODIES;
@@ -129,6 +135,7 @@ const EnvelopeSchema = Type.Object(
 			Type.Literal("reply"),
 			Type.Literal("task.assign"),
 			Type.Literal("task.status"),
+			Type.Literal("withdraw"),
 		]),
 		body: Type.Object({}, { additionalProperties: true }),
 		/** The envelope this one answers; required on a `reply`. */
@@ -162,11 +169,18 @@ const MailReceiptSchema = Type.Object(
 		status: Type.Union([Type.Literal("accepted"), Type.Literal("refused")]),
 		/** A refusal's reason, one sentence the sender's model can act on. */
 		reason: Type.Optional(Text(400)),
+		/**
+		 * An accepted `withdraw` only: whether the mail was still unread and is gone, or had already been delivered. It is
+		 * a field of its own so that "too late" never reads as a refusal.
+		 */
+		outcome: Type.Optional(Type.Union([Type.Literal("withdrawn"), Type.Literal("delivered")])),
 		at: IsoTime,
 	},
 	Strict,
 );
 export type MailReceipt = Static<typeof MailReceiptSchema>;
+/** What a withdraw came to on the receiver: the mail was removed unread, or its model already had it. */
+export type WithdrawOutcome = NonNullable<MailReceipt["outcome"]>;
 
 /**
  * Who launched a session, as the creator stages it before the child starts (`<state>/mailbox/.launch/<token>.json`).
@@ -209,6 +223,9 @@ export function parseEnvelope(value: unknown): Parsed<Envelope> {
 	if (value.kind === "reply" && value.inReplyTo === undefined) return { ok: false, reason: "a reply names inReplyTo" };
 	if (value.operator === true && value.kind !== "message")
 		return { ok: false, reason: "operator mail is only a message envelope" };
+	// A withdraw is handled by the receiving host at once and answers nothing, so neither field means anything on it.
+	if (value.kind === "withdraw" && (value.urgent !== undefined || value.inReplyTo !== undefined))
+		return { ok: false, reason: "a withdraw takes neither urgent nor inReplyTo" };
 	if (value.kind === "task.assign") {
 		const body = value.body as TaskAssign;
 		if (body.deadlineAt !== undefined && body.timeoutMs !== undefined)

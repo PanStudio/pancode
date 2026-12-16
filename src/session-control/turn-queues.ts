@@ -862,7 +862,8 @@ export function createTurnQueues(deps: TurnQueuesDeps): TurnQueues {
 			// Only PanCode itself removes an entry as cancelled: the mail seam withdrawing a task whose deadline passed.
 			const why = reason === "cancelled" ? "PanCode withdrew it" : "the operator removed it";
 			// A machine entry leaves as resubmitted only when its own sender hands the same words over another way (the
-			// mail seam's inbox action, a refreshed waiting-mail notice): nothing was dropped, so nothing is retired.
+			// mail seam's inbox action, a refreshed waiting-mail notice): nothing was dropped, so nothing is retired. The
+			// mail seam also takes this exit for mail its sender withdrew, and says so in a notice of its own.
 			if (entry && fromMachine(entry) && reason !== "resubmitted") retire([entry], why, reason === "removed");
 			else if (entry) removed([entry], reason);
 			return entry ?? null;
