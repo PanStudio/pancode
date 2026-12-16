@@ -192,8 +192,7 @@ function planTarget(
 		entry.owned || entry.self ? [] : [`${clause} ${subject}, ${notOwned(entry)}`];
 	if (action === "focus") return { kind: "target", action, entry, snapshot, asks: asks(action) };
 	if (action === "close" || action === "hide" || action === "show") {
-		if (action !== "close" && entry.kind !== "tab")
-			return refused(`${entry.name} is a pane; only a tab is hidden or shown`);
+		if (action === "show" && entry.kind !== "tab") return refused(`${entry.name} is a pane; only a hidden tab is shown`);
 		// Hiding or closing a tab takes every pane in it off the screen, the ones this session did not open too.
 		const tabAsks = asks(action);
 		if (tabAsks.length === 0 && action !== "show" && entry.kind === "tab" && entry.hasForeignPanes)
@@ -542,7 +541,7 @@ async function resolveTerminalAdmission(
 	const entry = listed.snapshot.find(name);
 	if (entry === undefined) return refused(`no surface is named '${name}'; action=list shows the names`);
 	if (action === "move") return planMove(entry, args, listed.snapshot);
-	if (action === "hide" && tabRunsSession(entry, listed.snapshot))
+	if (action === "hide" && tabRunsSession(entry, listed.snapshot, entry.kind === "pane"))
 		return refused(`${entry.name} is not hidden: ${SESSION_STAYS_SHOWN}`);
 	return planTarget(action as TargetAction, entry, args, listed.snapshot, deps.workspace());
 }
@@ -611,11 +610,11 @@ const DESCRIPTION =
 	"its tab while the others keep running. swap exchanges two panes. layout reads a tab's arrangement, and applies one " +
 	"read earlier to the same panes. next-waiting focuses the next pane that waits for input. title names a tab, or " +
 	"labels a pane. " +
-	"A tab opened with hidden=true runs with no place in the tab strip: hide and show move it out and back, nothing " +
-	"restarts. A PanCode session may need input, so it never opens hidden and its tab is never hidden. " +
+	"A tab opened with hidden=true runs with no place in the tab strip: hide takes a tab or pane out and show brings it " +
+	"back, nothing restarts. A PanCode session may need input, so it never opens hidden and its tab is never hidden. " +
 	`All of this is free on what this session opened, up to ${TERMINAL_OWNED_CAP} open at once; close all closes them all. Anything on a ` +
 	"surface this session did not open asks the operator, and send types keys only into a view freely. On self only " +
-	"focus, resize, zoom and layout are free. Never type work into a PanCode session: send it a task or message with the " +
+	"focus, resize, layout read, and zoom (without foreign panes) are free. Never type work into a PanCode session: send it a task or message with the " +
 	"agents tool. Works only in the PanCode window; an older window says which action it does not support.";
 
 /** The model's door to PanTerm tabs and panes; admission and execution share the facts bound above. */

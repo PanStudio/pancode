@@ -717,11 +717,19 @@ export function createTerminalHost(options: TerminalHostOptions): TerminalHost {
 			if (existing) {
 				let entry = existing;
 				let currentSnap = listed.snapshot;
+				const targetTabId =
+					placement.where === "right" || placement.where === "down"
+						? (listed.snapshot.entries.find((e) => e.paneId === placement.target || e.id === placement.target)?.tabId ??
+							registry.surface(placement.target)?.tabId)
+						: undefined;
 				const needsMove =
 					placement.where === "parked"
 						? !existing.hidden
 						: placement.where === "tab"
-							? existing.hidden === true || existing.place !== "tile"
+							? existing.hidden === true ||
+								existing.kind !== "tab" ||
+								existing.place !== "tile" ||
+								listed.snapshot.entries.some((e) => e.tabId === existing.tabId && e.id !== existing.id)
 							: placement.where === "float"
 								? existing.hidden === true ||
 									existing.tabId !== placement.target ||
@@ -731,7 +739,7 @@ export function createTerminalHost(options: TerminalHostOptions): TerminalHost {
 											existing.floatRect?.y !== plan.rect.y ||
 											existing.floatRect?.width !== plan.rect.width ||
 											existing.floatRect?.height !== plan.rect.height))
-								: existing.hidden === true || existing.place !== "tile";
+								: existing.hidden === true || existing.place !== "tile" || existing.tabId !== targetTabId;
 				if (needsMove) {
 					const moved = await arrange.methods.move(existing, placement);
 					if (!moved.ok) return moved;
@@ -915,11 +923,21 @@ export function createTerminalHost(options: TerminalHostOptions): TerminalHost {
 				if (entry.kind === "tab" && entry.hasForeignPanes) {
 					// Never close an operator's pane inside an owned tab; close only the owned pane when one is absorbed.
 					if (entry.paneId === null) continue;
-					const result = await bound.client.close(entry.paneId);
-					if (result.ok) {
-						if (legacy) registry.forget(entry.paneId);
+					const paneId = entry.paneId;
+					const result = await bound.client.close(paneId);
+					if (!result.ok) {
+						failed.push({ name: entry.name, error: result.error });
+					} else if (legacy) {
+						registry.forget(paneId);
 						closed.push(entry.name);
-					} else failed.push({ name: entry.name, error: result.error });
+					} else if (await arrange.confirm(() => registry.surface(paneId) === undefined)) {
+						closed.push(entry.name);
+					} else {
+						failed.push({
+							name: entry.name,
+							error: "the window accepted close but did not confirm it; list shows the current state",
+						});
+					}
 					continue;
 				}
 				const result = await close(entry);

@@ -322,7 +322,12 @@ export function planArrange(
 		if (entry.exited) return refused(`'${entry.name}' exited with code ${entry.exited.code}; it cannot be marked`);
 		if (helpers.tabRunsSession(entry, snapshot, entry.kind === "pane"))
 			return refused("a PanCode session sets its own mark");
-		const asks = entry.owned ? [] : [`mark ${helpers.describe(entry)}, ${helpers.notOwned(entry)}`];
+		const asks =
+			entry.kind === "tab"
+				? tabAsk("mark", entry, helpers)
+				: entry.owned
+					? []
+					: [`mark ${helpers.describe(entry)}, ${helpers.notOwned(entry)}`];
 		return {
 			kind: "arrange",
 			op: { action: "mark", entry, status: status as SurfaceState },
@@ -388,6 +393,24 @@ export function planArrange(
 		const asks: string[] = [];
 		if (!entry.owned) asks.push(`swap ${helpers.describe(entry)}, ${helpers.notOwned(entry)}`);
 		if (!other.owned) asks.push(`swap ${helpers.describe(other)}, ${helpers.notOwned(other)}`);
+		if (entry.tabId !== other.tabId) {
+			for (const pane of [entry, other]) {
+				const tab = snapshot.entries.find((e) => e.kind === "tab" && e.tabId === pane.tabId);
+				if (tab !== undefined) {
+					if (tab.id === pane.id && !pane.owned) continue;
+					if (!tab.owned || tab.hasForeignPanes) {
+						const who = tab.owned ? "which also holds surfaces this session did not open" : helpers.notOwned(tab);
+						asks.push(`swap across ${helpers.describe(tab)}, ${who}`);
+					}
+				} else {
+					const hasForeign = snapshot.entries.some((e) => e.tabId === pane.tabId && !e.self && !e.owned);
+					if (hasForeign)
+						asks.push(
+							`swap ${helpers.describe(pane)} across this PanCode's tab, which holds surfaces this session did not open`,
+						);
+				}
+			}
+		}
 		return { kind: "arrange", op: { action: "swap", a: entry, b: other }, entries: [entry, other], asks };
 	}
 
@@ -395,6 +418,7 @@ export function planArrange(
 	if (args.layout === undefined) {
 		return { kind: "arrange", op: { action: "layout-read", entry }, entries: [entry], asks: [] };
 	}
+	if (entry.hidden) return refused("show the tab before applying a layout");
 	const parsed = parseLayoutApply(args.layout, entry.tabId, snapshot);
 	if (typeof parsed === "string") return refused(parsed);
 	const tabEntries = snapshot.entries.filter((e) => e.tabId === entry.tabId);

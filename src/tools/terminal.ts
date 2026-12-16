@@ -358,7 +358,9 @@ export function createTerminalTool(deps: TerminalToolDeps): BuiltinToolSurface {
 						: await host.title(entry, admission.text ?? "")
 					: action === "resize"
 						? await host.resize(entry, admission.ratio ?? 0.5)
-						: await host[action](entry);
+						: action === "hide" && entry.kind === "pane"
+							? await host.move(entry, { where: "parked" })
+							: await host[action](entry);
 			if (!result.ok) return failed(result, `${action} ${entry.name}`);
 			const readBackShare =
 				action === "resize"
