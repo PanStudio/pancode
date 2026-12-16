@@ -288,7 +288,7 @@ const CALL_TARGET_FIELDS: Readonly<Record<string, ReadonlyArray<string>>> = {
 	tasks: ["action", "id"],
 	ledger: ["action", "kind", "path", "line", "target", "passed", "since"],
 	// Commands and typed keys stay allowlisted so the approval card renders every character the operator approves.
-	terminal: ["action", "kind", "name", "command", "text", "where", "near", "cwd", "ratio", "run", "session"],
+	terminal: ["action", "kind", "name", "host", "command", "text", "where", "near", "cwd", "ratio", "run", "session"],
 	agents: ["action", "to", "taskId", "state", "inReplyTo"],
 	web_read: ["url", "timeout_ms", "max_bytes", "format"],
 	web_fetch: ["url", "method", "timeout_ms", "max_bytes", "format"],

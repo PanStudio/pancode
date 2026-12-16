@@ -4,8 +4,8 @@
  * PanTerm control channel v2 (`apps/panterm/patches/0010-control.patch`): the wire contract and client types.
  *
  * Framing: each frame is a little-endian u32 byte length, then UTF-8 fields that each end in NUL; at most 1 MiB.
- * A connection carries one request and one reply, except streams (`events`, `watch-window`, `watch-window-2`,
- * `lane-ssh`). A reply is `ok` and its values, or `error` and a message.
+ * A connection carries one request and one reply, except streams (`events`, `watch-window`, `watch-window-2`).
+ * A reply is `ok` and its values, or `error` and a message.
  *
  * Surfaces: tabs and the panes inside them. Every id is a decimal string, unique across tabs and panes for the
  * life of the PanTerm process and never reused. A pane's child sees `PANTERM_TAB` (its launch tab id), `PANTERM_PANE`
@@ -55,10 +55,6 @@
  * | `swap-panes, a, b`                                   | `tabA, tabB`      | Exchange two live local panes between their slots within one window. |
  * | `workspace-target, pane`                             | (none) or `cwd, session` | Saved target for an activated tab's pane; empty `session` is folder-only. |
  * | `workspace-bind, pane, cwd, session`                 | (none)            | Records the pane's current folder and resumable session id. |
- * | `workspace-target-ssh, pane, cap`                    | `1, windowVersion, generation, id, peer, ref, cwd, member, ticket` | Saved or fresh remote-tab target for a marked pane. |
- * | `workspace-bind-ssh, pane, cap, generation, seq, id, peer, ref, cwd, member` | (none) | Records the remote pane's verified peer, host ref, folder and member. |
- * | `attachment-state, pane, cap, generation, seq, state, activity` | (none) | Reports remote attachment lifecycle and activity to the window. |
- * | `lane-ssh, pane, cap, generation, request, policy, op, handle, args...` | `pending, request`, then `lane-result, request, outcome, value` | Private per-request lane stream; never broadcast or reused. |
  *
  * Launch environment: `n` is a decimal count and each of the `n` fields after it is `NAME=value`. The pane's program
  * gets PanTerm's own environment with these set on top. A name that is empty, holds `=`, `:`, or `/`, starts with
@@ -126,8 +122,7 @@
  * `markPantermTab`, `stylePantermTab`, `resizePantermPane`, `sendPantermText`, `movePantermTab`, `groupPantermTab`,
  * `foldPantermGroup`, `orderPantermFloat`, `zoomPantermPane`, `titlePantermPane`, `focusNextWaitingPanterm`,
  * `readPantermTabLayout`, `applyPantermTabLayout`, `swapPantermPanes`, `subscribePantermEvents`,
- * `watchPantermWindow`, `queryPantermWorkspaceTarget`, `bindPantermWorkspace`, `queryPantermSshWorkspaceTarget`,
- * `bindPantermSshWorkspace`, `reportPantermAttachmentState`, `requestPantermLane`.
+ * `watchPantermWindow`, `queryPantermWorkspaceTarget`, `bindPantermWorkspace`.
  */
 
 import type { SurfaceState } from "../../core/views/surface-state.js";
@@ -329,97 +324,3 @@ export interface PantermControlFailure {
 }
 
 export type PantermControlResult<T extends object = object> = ({ readonly ok: true } & T) | PantermControlFailure;
-
-export interface PantermSshWorkspaceTarget {
-	readonly protocol: 1;
-	readonly windowVersion: string;
-	readonly generation: string;
-	readonly hostId: string;
-	readonly peer: string;
-	readonly ref: string;
-	readonly cwd: string;
-	readonly member: string;
-	/** Optional one-use child launch ticket delivered once in memory and never on Retry. */
-	readonly ticket: string;
-}
-
-export type PantermSshWorkspaceTargetResult =
-	| { readonly ok: true; readonly target: PantermSshWorkspaceTarget }
-	| { readonly ok: false; readonly kind: "invalid-reply"; readonly fieldCount: number; readonly error: string }
-	| PantermControlFailure;
-
-export interface PantermSshWorkspaceBindRequest {
-	readonly paneId: string;
-	readonly capability: string;
-	readonly generation: string;
-	readonly seq: number;
-	readonly hostId: string;
-	readonly peer: string;
-	readonly ref: string;
-	readonly cwd: string;
-	readonly member: string;
-}
-
-export type PantermAttachmentState = "connecting" | "attached" | "disconnected" | "detached" | "ended";
-
-export type PantermAttachmentActivity = "idle" | "working" | "waiting" | "done" | "failed" | "unknown";
-
-export type PantermRemoteActionName = "detach" | "reattach" | "end" | "orphans";
-
-export type PantermRemoteActionResult = PantermControlResult<{ readonly action: PantermRemoteActionName | null }>;
-
-export interface PantermAttachmentStateRequest {
-	readonly paneId: string;
-	readonly capability: string;
-	readonly generation: string;
-	readonly seq: number;
-	readonly state: PantermAttachmentState;
-	readonly activity: PantermAttachmentActivity;
-}
-
-export type PantermLanePolicy = "tailnet-yolo" | "normal" | "outside";
-
-export type PantermLaneOutcome = "opened" | "allowed" | "denied" | "failed";
-
-interface PantermLaneRequestBase {
-	readonly paneId: string;
-	readonly capability: string;
-	readonly generation: string;
-	readonly requestId: string;
-	readonly policy: PantermLanePolicy;
-}
-
-export type PantermLaneAction =
-	| {
-			readonly op: "open";
-			/** Target host: `""` means the origin remote host, `"local"` means local PanTerm, else a fleet host id. */
-			readonly destination: string;
-			readonly cwd: string;
-			/** Optional one-use same-host `PANCODE_MAIL_LAUNCH` token; never allowed cross-host. */
-			readonly ticket: string;
-	  }
-	| {
-			readonly op: "split";
-			/** Owned opaque handle, or `""` for self. */
-			readonly handle: string;
-			readonly direction: PantermSplitDirection;
-			readonly cwd: string;
-			readonly ticket: string;
-	  }
-	| {
-			readonly op: "close";
-			readonly handle: string;
-	  }
-	| {
-			readonly op: "send";
-			readonly handle: string;
-			readonly text: string;
-	  };
-
-export type PantermLaneRequest = PantermLaneRequestBase & PantermLaneAction;
-
-export type PantermLaneResult = PantermControlResult<{
-	readonly requestId: string;
-	readonly outcome: PantermLaneOutcome;
-	readonly value: string;
-}>;

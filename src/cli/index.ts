@@ -744,7 +744,7 @@ const COMMAND_HANDLERS = new Map<string, CommandEntry>([
 			run: async (subArgs) => {
 				if (subArgs.includes("--help") || subArgs.includes("-h")) {
 					process.stdout.write(
-						"usage: pancode worker\n  internal: reads one WorkerSpec on stdin and streams NDJSON events on stdout\n",
+						"usage: pancode worker\n  internal: reads one WorkerSpec on stdin and streams NDJSON events on stdout\n  --mail  internal: the host end of an agent mail relay, NDJSON frames on stdin and stdout\n",
 					);
 					return 0;
 				}
@@ -753,6 +753,9 @@ const COMMAND_HANDLERS = new Map<string, CommandEntry>([
 				}
 				if (subArgs[0] === "--reap") {
 					return (await import("../worker/detach-spool.js")).runWorkerReap();
+				}
+				if (subArgs[0] === "--mail") {
+					return (await import("../lib/mailbox/relay.js")).runMailRelayHost();
 				}
 				// Internal: the native worker stream server (WorkerSpec on stdin,
 				// NDJSON on stdout). The entry module runs main() on import and owns

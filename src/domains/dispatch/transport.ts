@@ -186,7 +186,8 @@ function buildRemoteWorkerCommand(host: SshHostEndpoint, cwd: string): string {
 	return `cd ${shellQuote(cwd)} && exec env ${remoteEnvAssignments(host)} ${remoteWorkerEntry(host)}`;
 }
 
-export function buildSshArgs(host: SshHostEndpoint, remoteCommand: string): string[] {
+/** `tty` is for a tab a person looks at (`host-tab.ts`); every worker and control channel stays a byte pipe. */
+export function buildSshArgs(host: SshHostEndpoint, remoteCommand: string, tty = false): string[] {
 	if (host.host.length === 0 || /[\p{Cc}\s]/u.test(host.host)) {
 		throw new Error("ssh endpoint host must be non-empty without control characters or whitespace");
 	}
@@ -203,7 +204,7 @@ export function buildSshArgs(host: SshHostEndpoint, remoteCommand: string): stri
 		`ServerAliveCountMax=${DEFAULT_SSH_SERVER_ALIVE_COUNT_MAX}`,
 		// The channel is a byte pipe, never a terminal: a pty would translate
 		// newlines and inject control sequences into the NDJSON stream.
-		"-T",
+		tty ? "-t" : "-T",
 	];
 	if (host.port !== undefined) args.push("-p", String(host.port));
 	if (host.identityFile) args.push("-i", host.identityFile);

@@ -7,9 +7,7 @@
  */
 import { userInfo } from "node:os";
 import { join } from "node:path";
-import { managedHerdrRef } from "../core/terminal-host.js";
 import { resolvePancodeDirs } from "../core/xdg.js";
-import { isManagedRemoteTabSession } from "../lib/herdr/remote-tab-host.js";
 import {
 	applyPantermTabLayout,
 	closePantermSurface,
@@ -41,7 +39,6 @@ import {
 	zoomPantermPane,
 } from "../lib/panterm/control.js";
 import { pancodeLaunchCommand, pantermTabLaunch } from "../lib/panterm/thread-tabs.js";
-import { createRemoteLaneClient } from "./remote-lane-client.js";
 import type { PantermClient, StageSessionLaunch, TerminalBinding, TerminalProgram } from "./terminal-host.js";
 
 /** The variables that move PanCode's home (`src/core/xdg.ts`). */
@@ -101,7 +98,7 @@ function idFrom(env: NodeJS.ProcessEnv, key: string): string | null {
 	return value !== undefined && /^\d+$/u.test(value) ? value : null;
 }
 
-function createMailLaunchHooks(): Pick<TerminalBinding, "stageLaunch" | "awaitLaunch"> {
+function createMailLaunchHooks(): Pick<TerminalBinding, "stageLaunch" | "awaitLaunch" | "stageHostLaunch"> {
 	const stageLaunch: StageSessionLaunch = async (creatorSessionId, first) => {
 		try {
 			const { prepareSessionLaunch } = await import("../domains/agentives/index.js");
@@ -112,6 +109,14 @@ function createMailLaunchHooks(): Pick<TerminalBinding, "stageLaunch" | "awaitLa
 	};
 	return {
 		stageLaunch,
+		async stageHostLaunch(creatorSessionId, endpoint, first, token) {
+			try {
+				const { prepareHostSessionLaunch } = await import("../domains/agentives/index.js");
+				return { ok: true, launch: await prepareHostSessionLaunch(creatorSessionId, endpoint, first, token) };
+			} catch (error) {
+				return { ok: false, error: error instanceof Error ? error.message : String(error) };
+			}
+		},
 		async awaitLaunch(creatorSessionId, token, timeoutMs, signal) {
 			try {
 				const { launchedChild } = await import("../domains/agentives/index.js");
@@ -131,23 +136,7 @@ export async function bindTerminal(
 	if (process.stdout.isTTY !== true) return { unavailable: "tab and pane control is unavailable in this session" };
 	const mailHooks = createMailLaunchHooks();
 
-	if (!isPantermControlAvailable(env)) {
-		const remoteRef = managedHerdrRef(env);
-		if (remoteRef !== null && isManagedRemoteTabSession(env)) {
-			return {
-				client: null,
-				remoteLane: createRemoteLaneClient(remoteRef),
-				self: { tabId: null, paneId: null },
-				get pancode() {
-					return pancodeLaunchCommand();
-				},
-				homeEnv: homeEnv(env),
-				...mailHooks,
-				program: () => ({ error: "remote tab lane launches fixed PanCode tabs through the local window bridge only" }),
-			};
-		}
-		return { unavailable: "tab and pane control is unavailable in this session" };
-	}
+	if (!isPantermControlAvailable(env)) return { unavailable: "tab and pane control is unavailable in this session" };
 	const controlOptions = { env, platform };
 	const client: PantermClient = {
 		list: () => listPantermWindow(controlOptions),

@@ -3,6 +3,7 @@
 import { stat } from "node:fs/promises";
 import { isAbsolute, resolve } from "node:path";
 import { Type } from "typebox";
+import { shellJoin } from "../core/shell-quote.js";
 import { ToolNames } from "../core/tool-names.js";
 import { TERMINAL_SURFACE_RULE_ID } from "../core/views/approval-words.js";
 import type { ClassifierCall } from "../domains/safety/action-classifier.js";
@@ -128,10 +129,6 @@ const RATIO_MIN = 0.1;
 const RATIO_MAX = 0.9;
 /** A run, ledger, fleet root or session id handed to a PanCode view: never an option. */
 const VIEW_REF = /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/u;
-const DESTINATION_HOST_RE = /^[A-Za-z0-9][A-Za-z0-9_-]{0,63}$/u;
-const WINDOWS_ABS_PATH_RE = /^[A-Za-z]:[\\/]/u;
-const CONTROL_CHAR_RE = /\p{Cc}/u;
-const MAX_DESTINATION_CWD_BYTES = 4096;
 const KIND_ARGS: Readonly<Record<TerminalKind, ReadonlyArray<string>>> = {
 	panos: ["task"],
 	"worker-view": ["run"],
@@ -293,44 +290,6 @@ async function directoryProblem(path: string): Promise<string | null> {
 	}
 }
 
-function parseRemoteDestination(
-	raw: unknown,
-): { readonly ok: true; readonly destination: string } | { readonly ok: false; readonly message: string } {
-	if (typeof raw !== "string") {
-		return { ok: false, message: "destination must be 'local' or a fleet host id" };
-	}
-	if (raw === "local" || (raw.toLowerCase() !== "local" && DESTINATION_HOST_RE.test(raw))) {
-		return { ok: true, destination: raw };
-	}
-	return {
-		ok: false,
-		message: "destination must be 'local' or a fleet host id (1-64 letters, digits, dashes or underscores)",
-	};
-}
-
-function parseDestinationCwd(
-	raw: unknown,
-	destination: string,
-): { readonly ok: true; readonly cwd: string } | { readonly ok: false; readonly message: string } {
-	if (raw === undefined) return { ok: true, cwd: "" };
-	if (typeof raw !== "string" || raw.length === 0) {
-		return { ok: false, message: "cwd for an explicit destination must be an absolute path" };
-	}
-	if (CONTROL_CHAR_RE.test(raw) || Buffer.byteLength(raw, "utf8") > MAX_DESTINATION_CWD_BYTES) {
-		return { ok: false, message: "cwd must not contain control characters or exceed 4096 bytes" };
-	}
-	if (destination === "local") {
-		if (!raw.startsWith("/") && !WINDOWS_ABS_PATH_RE.test(raw)) {
-			return { ok: false, message: "cwd for destination 'local' must be an absolute path" };
-		}
-		return { ok: true, cwd: raw };
-	}
-	if (!raw.startsWith("/")) {
-		return { ok: false, message: `cwd for destination '${destination}' must be an absolute Linux path` };
-	}
-	return { ok: true, cwd: raw };
-}
-
 function placementFor(
 	args: Record<string, unknown>,
 	snapshot: TerminalSnapshot,
@@ -344,8 +303,6 @@ function placementFor(
 	const parsedRect = parseFloatRectArg(args.rect);
 	if (typeof parsedRect === "string") return parsedRect;
 	if (parsedRect !== undefined && where !== "float") return "rect applies only to where=float";
-	if (snapshot.remoteLane && (args.hidden || where === "hidden" || where === "float" || args.ratio !== undefined))
-		return "remote tab lanes do not support hidden tabs, floats or ratios";
 	const nearName = text(args, "near");
 	if (where === "tab" || where === "hidden") {
 		if (nearName || args.ratio !== undefined) return "near applies only to a split or float; ratio only to a split";
@@ -385,25 +342,58 @@ function planMove(entry: TerminalEntry, args: Record<string, unknown>, snapshot:
 	return { kind: "move", entry, placement, snapshot, asks };
 }
 
+type HostTab = NonNullable<TerminalOpenPlan["remote"]>;
+
+/** `host`: the fleet host tab an open asks for, resolved from the user's own settings; a string says why not. */
+async function hostTabFor(args: Record<string, unknown>, kind: TerminalKind): Promise<HostTab | string | undefined> {
+	if (args.host === undefined) return undefined;
+	const host = text(args, "host");
+	if (host === undefined) return "host is a fleet host id";
+	if (kind !== "panos" && kind !== "command") return "host opens kind=panos or kind=command";
+	if (args.task !== undefined && kind !== "panos") return "task with host needs kind=panos";
+	const where = text(args, "where") ?? "tab";
+	if (args.hidden === true || (where !== "tab" && where !== "right" && where !== "down"))
+		return "host opens where=tab, right or down";
+	const name = text(args, "name");
+	const cwd = text(args, "cwd");
+	const command = text(args, "command");
+	if (kind === "panos" && (cwd === undefined || !cwd.startsWith("/")))
+		return "kind=panos with host needs cwd, an absolute path on that host";
+	if (kind === "command" && command === undefined) return "kind=command needs command";
+	const { planHostTab } = await import("../domains/dispatch/index.js");
+	const launchToken = kind === "panos" ? (await import("../lib/mailbox/store.js")).newLaunchToken() : undefined;
+	const planned = planHostTab(host, {
+		...(name !== undefined ? { name } : {}),
+		...(cwd !== undefined ? { cwd } : {}),
+		...(command !== undefined ? { command } : {}),
+		...(launchToken !== undefined ? { launchToken } : {}),
+	});
+	return planned.ok ? planned.tab : planned.error;
+}
+
+/** A host tab is the ssh line the window runs, admitted as the unsandboxed bash call it is, with a plain reason. */
+function hostShell(remote: HostTab, cwd: string, stated: string | null): ShellEffect {
+	const folder = remote.cwd !== undefined ? ` in ${remote.cwd}` : "";
+	const program = remote.program.length > 120 ? `${remote.program.slice(0, 119)}…` : remote.program;
+	const session = `tmux session pc-${remote.name}${folder}`;
+	const what = `opens a tab on fleet host ${remote.endpoint.id}: ${session} runs ${program}`;
+	return { command: shellJoin(remote.argv), cwd, reason: stated === null ? what : `${what}; ${stated}` };
+}
+
 async function planOpen(
 	args: Record<string, unknown>,
 	snapshot: TerminalSnapshot,
 	workspace: string,
 ): Promise<TerminalAdmission> {
-	const hasDestination = args.destination !== undefined;
-	if (hasDestination && snapshot.remoteLane !== true) {
-		return refused("destination is only supported in a remote tab lane");
-	}
 	const kindArg = text(args, "kind");
 	if (kindArg === undefined || !(TERMINAL_KINDS as ReadonlyArray<string>).includes(kindArg))
 		return refused(`action=open needs kind, one of ${TERMINAL_KINDS.join(", ")}`);
 	const kind = kindArg as TerminalKind;
-	if (snapshot.remoteLane === true && kind !== "panos") {
-		return refused("remote tab lane allows only kind=panos launches");
-	}
 	for (const key of KIND_ARG_NAMES)
 		if (args[key] !== undefined && !KIND_ARGS[kind].includes(key))
 			return refused(`${key} does not apply to kind=${kind}`);
+	const remote = await hostTabFor(args, kind);
+	if (typeof remote === "string") return refused(remote);
 	const taskBoard = kind === "dashboard" && args.run === undefined;
 	const dest = placementFor(args, snapshot, taskBoard && !args.hidden && snapshot.find("self")?.place ? "float" : "tab");
 	if (typeof dest === "string") return refused(dest);
@@ -412,36 +402,16 @@ async function planOpen(
 	const where = placement.where === "parked" ? "tab" : placement.where;
 	if (where === "float" && (kind === "panos" || (kind === "dashboard" && !taskBoard)))
 		return refused("a PanCode session or fleet board opens in a tab or split");
-	let destination: string | undefined;
-	if (hasDestination) {
-		if (where !== "tab") {
-			return refused("destination applies only to a new tab (where=tab); splits stay on the current host");
-		}
-		const parsedDest = parseRemoteDestination(args.destination);
-		if (!parsedDest.ok) return refused(parsedDest.message);
-		if (args.task !== undefined) {
-			return refused(
-				"task cannot be combined with an explicit destination; omit destination for same-host task mail, or omit task",
-			);
-		}
-		destination = parsedDest.destination;
-	}
 	if (hidden && kind === "panos") return refused(`kind=panos does not open hidden: ${SESSION_STAYS_SHOWN}`);
-	const name = text(args, "name") ?? freeTerminalName(snapshot, kind);
+	const name = remote?.name ?? text(args, "name") ?? freeTerminalName(snapshot, kind);
 	const nameProblem = terminalNameProblem(name);
 	if (nameProblem !== null) return refused(nameProblem);
 	if (snapshot.find(name) !== undefined) return refused(`'${name}' already names a surface; choose another name`);
-	let cwd: string;
-	if (destination !== undefined) {
-		const parsedCwd = parseDestinationCwd(args.cwd, destination);
-		if (!parsedCwd.ok) return refused(parsedCwd.message);
-		cwd = parsedCwd.cwd;
-	} else {
-		const cwdArg = text(args, "cwd");
-		cwd = cwdArg === undefined ? workspace : isAbsolute(cwdArg) ? cwdArg : resolve(workspace, cwdArg);
-		const cwdProblem = await directoryProblem(cwd);
-		if (cwdProblem !== null) return refused(cwdProblem);
-	}
+	// A host tab's cwd is a path on that host; the ssh that attaches to it starts in the workspace.
+	const cwdArg = remote === undefined ? text(args, "cwd") : undefined;
+	const cwd = cwdArg === undefined ? workspace : isAbsolute(cwdArg) ? cwdArg : resolve(workspace, cwdArg);
+	const cwdProblem = await directoryProblem(cwd);
+	if (cwdProblem !== null) return refused(cwdProblem);
 	if (snapshot.owned >= TERMINAL_OWNED_CAP)
 		asks.push(`open a surface past this session's ${TERMINAL_OWNED_CAP} open ones (it has ${snapshot.owned})`);
 	const plan: TerminalOpenPlan = {
@@ -451,12 +421,24 @@ async function planOpen(
 		cwd,
 		...(kind === "dashboard" ? { board: taskBoard ? ("task" as const) : ("fleet" as const) } : {}),
 		...(hidden ? { hidden } : {}),
-		...(destination !== undefined ? { destination } : {}),
+		...(remote !== undefined ? { remote } : {}),
 		...("target" in placement ? { nearId: placement.target } : {}),
 		...("ratio" in placement && placement.ratio !== undefined ? { ratio: placement.ratio } : {}),
 		...(placement.where === "float" && args.rect !== undefined ? { rect: placement.rect } : {}),
 	};
 	const placed = { kind: "open" as const, near: near ?? null, snapshot, asks };
+	if (kind === "panos" && remote !== undefined) {
+		if (asks.length > 0)
+			return refused(
+				`a host tab opens only as a new tab or beside a surface this session opened, within its ${TERMINAL_OWNED_CAP} open surfaces`,
+			);
+		const task = text(args, "task");
+		if (task?.includes("\0")) return refused("task cannot contain a NUL byte");
+		if (task !== undefined && task.length > TERMINAL_TASK_MAX)
+			return refused(`task is over ${TERMINAL_TASK_MAX} characters; put the detail in a file and name it`);
+		const hostPlan = { ...plan, ...(task !== undefined ? { task } : {}) };
+		return { ...placed, plan: hostPlan, shell: hostShell(remote, cwd, null) };
+	}
 	if (kind === "panos") {
 		const task = text(args, "task");
 		if (task?.includes("\0")) return refused("task cannot contain a NUL byte");
@@ -478,7 +460,8 @@ async function planOpen(
 			return refused(
 				`kind=command needs ${UNSANDBOXED_REASON_ARG}: the command runs in a terminal tab as the operator, outside the sandbox, and the operator reads why on the approval card`,
 			);
-		return { ...placed, plan: { ...plan, command }, shell: { command, cwd, reason } };
+		const shell = remote !== undefined ? hostShell(remote, cwd, reason) : { command, cwd, reason };
+		return { ...placed, plan: { ...plan, command }, shell };
 	}
 	const refKey = kind === "pancode-view" ? "session" : "run";
 	const ref = text(args, refKey);
@@ -503,17 +486,12 @@ async function resolveTerminalAdmission(
 	const action = text(args, "action");
 	if (action === undefined || !(TERMINAL_ACTIONS as ReadonlyArray<string>).includes(action))
 		return refused(`action is one of ${TERMINAL_ACTIONS.join(", ")}`);
-	if (action !== "open" && args.destination !== undefined) {
-		return refused("destination applies only to action=open in a remote tab lane");
-	}
+	if (args.host !== undefined && action !== "open") return refused("host applies only to action=open");
 	if (action === "list") return { kind: "list" };
 	if (action === "close" && text(args, "name")?.toLowerCase() === TERMINAL_ALL) return { kind: "close-all" };
 	const listed = await deps.host.snapshot();
 	if (!listed.ok)
 		return listed.kind === "unavailable" ? { kind: "unavailable", reason: listed.error } : refused(listed.error);
-	if (listed.snapshot.remoteLane === true && action !== "open" && action !== "close" && action !== "send") {
-		return refused("remote tab lane supports only list, open (panos), close (detach), and send");
-	}
 	if (action === "open") return await planOpen(args, listed.snapshot, deps.workspace());
 	if ((ARRANGE_ACTIONS as ReadonlyArray<string>).includes(action)) {
 		const arrangeAction = action as ArrangeAction;
@@ -636,12 +614,6 @@ export const terminalToolSurface = {
 					"open or move: tab, hidden, split right/down near a tile, or float over near's tab. Default open: tab; dashboard without run: float.",
 			}),
 		),
-		destination: Type.Optional(
-			Type.String({
-				description:
-					"open in a remote tab lane (kind=panos, where=tab only): explicit fleet host id or 'local', defaulting to that destination's Home and taking no task; omit for the current host and same-host task mail.",
-			}),
-		),
 		hidden: Type.Optional(
 			Type.Boolean({
 				description: "open a command or a view as a new tab: start it hidden, with no place in the tab strip, until show.",
@@ -653,17 +625,15 @@ export const terminalToolSurface = {
 					"open or move: the surface to split or float over (default self). reorder before/after: the reference tab; swap: the other pane.",
 			}),
 		),
-		cwd: Type.Optional(
+		cwd: Type.Optional(Type.String({ description: "open: working directory (default the workspace)." })),
+		host: Type.Optional(
 			Type.String({
 				description:
-					"open: working directory (default the workspace; with an explicit destination, defaults to that destination's Home and must be absolute when given).",
+					"open on a fleet host: the tab runs ssh into a keep-alive tmux session pc-<name> on that host that outlives the tab; reopening the same host and name reattaches. kind=panos or command; cwd is then a path on that host, required for panos.",
 			}),
 		),
 		task: Type.Optional(
-			Type.String({
-				description:
-					"open kind=panos: the new session's first task, delivered as mail (same host only; omit destination when setting task).",
-			}),
+			Type.String({ description: "open kind=panos: the new session's first task, delivered as mail." }),
 		),
 		run: Type.Optional(
 			Type.String({
@@ -744,6 +714,16 @@ export const terminalToolSurface = {
 		const admission = admissions.get(args);
 		// Arguments admission never resolved fail closed: whatever could run a shell line is judged as one.
 		if (admission === undefined) {
+			const host = text(args, "host");
+			if (args.action === "open" && host !== undefined) {
+				const remoteCommand = args.kind === "command" ? text(args, "command") : undefined;
+				const reason = unsandboxedReason(args);
+				return shellCall({
+					command: shellJoin(["ssh", "--", host, ...(remoteCommand !== undefined ? [remoteCommand] : [])]),
+					cwd: process.cwd(),
+					...(reason !== null ? { reason } : {}),
+				});
+			}
 			if (args.action === "open" && args.kind === "command" && typeof args.command === "string")
 				return shellCall({
 					command: args.command,

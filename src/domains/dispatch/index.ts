@@ -23,6 +23,8 @@ export {
 	isFleetTool,
 	prepareFleetToolInstall,
 } from "./fleet-tool-install.js";
+export type { HostTab } from "./host-tab.js";
+export { hostTabArgv, planHostTab, probeHostTab } from "./host-tab.js";
 export { DISPATCH_INTENT_PATH_LIST_CAP, declaredScopeIntent } from "./intent.js";
 export type { RecordingReference } from "./recording.js";
 export { readRunRecording } from "./recording.js";
@@ -61,6 +63,7 @@ export {
 	runResultWireFacts,
 } from "./run-result-facts.js";
 export { type FleetStepVerdict, fleetStepOfRun, readFleetRun } from "./state.js";
+export { buildSshArgs } from "./transport.js";
 export type {
 	WorkerControlReceipt,
 	WorkerControlReceiptStatus,

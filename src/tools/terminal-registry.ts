@@ -46,7 +46,7 @@ export const TERMINAL_TASK_MAX = 4000;
 /** Live owned surfaces a session may hold before another open asks the operator. */
 export const TERMINAL_OWNED_CAP = 8;
 /** This PanCode's own pane. */
-export const TERMINAL_SELF = "self";
+const TERMINAL_SELF = "self";
 /** Every surface this session owns, for `close`. */
 export const TERMINAL_ALL = "all";
 
@@ -132,8 +132,6 @@ export interface TerminalEntry {
 	readonly exited?: { readonly code: number };
 	/** The run a worker view shows, known for a view this process opened. */
 	readonly run?: string;
-	/** Present only for surfaces backed by a restricted remote-tab lane (detach-only close, no global discovery). */
-	readonly remoteLane?: true;
 }
 
 export interface TerminalSnapshot {
@@ -144,8 +142,6 @@ export interface TerminalSnapshot {
 	find(name: string): TerminalEntry | undefined;
 	/** True when backed by `watch-window-2` (35+ field frames); false for 21-field or legacy windows. */
 	readonly extended?: boolean;
-	/** True when this snapshot comes from a restricted remote-tab lane (only `self` and creator-owned handles). */
-	readonly remoteLane?: true;
 }
 
 /** The registry one terminal host keeps: PanTerm's surfaces as last listed or evented, and the names it handed out. */

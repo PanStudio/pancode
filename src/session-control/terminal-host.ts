@@ -19,6 +19,7 @@ import { basename, dirname, join } from "node:path";
 import { isSafeId } from "../core/safe-id.js";
 import type { LaunchFirst, SessionLaunch } from "../domains/agentives/mail-ops.js";
 import { attachSocketReady } from "../domains/attach/index.js";
+import type { HostTab } from "../domains/dispatch/index.js";
 import { WORKER_CONTROL_TOKEN_ENV } from "../domains/dispatch/worker-control-mailbox.js";
 import {
 	PANTERM_CLOSE_AFTER_RUN_FLAG,
@@ -60,8 +61,6 @@ import {
 	terminalNameProblem,
 	terminalTag,
 } from "../tools/terminal-registry.js";
-import type { RemoteLaneClient } from "./remote-lane-client.js";
-import { createRemoteLaneHostAdapter, type RemoteLaneHostAdapter } from "./remote-lane-host.js";
 import { createArrangeOps } from "./terminal-host-arrange.js";
 
 /** A failed op: PanTerm's own failure kinds, `unavailable` for every surface that draws into no PanTerm. */
@@ -133,8 +132,6 @@ export interface TerminalProgram {
 export interface TerminalBinding {
 	/** Null while this build carries no PanTerm control v2 client; every op then answers `unavailable`. */
 	readonly client: PantermClient | null;
-	/** Restricted remote-tab lane client when running inside a managed remote-tab herdr pane. */
-	readonly remoteLane?: RemoteLaneClient;
 	/** This PanCode's own tab and pane, as PanTerm told its child. */
 	readonly self: { readonly tabId: string | null; readonly paneId: string | null };
 	/** The argv that runs this same PanCode build. */
@@ -145,6 +142,13 @@ export interface TerminalBinding {
 	readonly stageLaunch: StageSessionLaunch | null;
 	/** The session that claimed a staged launch, as its creator's mail host recorded it; null after `timeoutMs`. */
 	awaitLaunch?(creatorSessionId: string, token: string, timeoutMs: number, signal?: AbortSignal): Promise<string | null>;
+	/** `stageLaunch` for a child on a fleet host: the record is staged there through this session's mail relay. */
+	stageHostLaunch?(
+		creatorSessionId: string,
+		endpoint: HostTab["endpoint"],
+		first: LaunchFirst | undefined,
+		token?: string,
+	): ReturnType<StageSessionLaunch>;
 	/**
 	 * `vector` as a PanTerm program in `cwd` (through wsl.exe from WSL) that PanTerm starts with `env` set, or why it
 	 * cannot run.
@@ -163,8 +167,6 @@ export interface TerminalOpenPlan {
 	readonly where: TerminalPlacement;
 	/** A new tab that starts hidden (#63): it runs with no place in the strip until someone shows it. */
 	readonly hidden?: boolean;
-	/** Optional remote-lane destination (`"local"` or a fleet host id; absent means the origin host). */
-	readonly destination?: string;
 	/** The PanTerm id to split; absent splits this PanCode's own pane. */
 	readonly nearId?: string;
 	readonly ratio?: number;
@@ -186,9 +188,14 @@ export interface TerminalOpenPlan {
 	readonly session?: string;
 	/** command: the shell command, which runs outside the sandbox as the operator. */
 	readonly command?: string;
+	/**
+	 * A tab on a fleet host: the window runs `argv`, ssh into the host's keep-alive tmux session, where the Panos or
+	 * the command runs. `cwd` above is then only the local folder that ssh starts in.
+	 */
+	readonly remote?: HostTab;
 }
 
-export interface TerminalOpened {
+interface TerminalOpened {
 	readonly entry: TerminalEntry;
 	readonly snapshot?: TerminalSnapshot;
 	/** panos with a task: the task id receipts name. */
@@ -197,6 +204,8 @@ export interface TerminalOpened {
 	readonly session?: string;
 	/** Something the caller should tell its operator, such as a launch without a creator link. */
 	readonly note?: string;
+	/** A host tab: whether its tmux session was started by this open or was already running on the host. */
+	readonly hostSession?: "new" | "reattached";
 }
 
 export interface PancodeLaunchRequest {
@@ -279,6 +288,19 @@ export interface TerminalHostOptions {
 	readonly bind?: () => Promise<TerminalBinding | { readonly unavailable: string }>;
 	/** Mint an owner-authenticated worker-control token for a local worker-view tab. */
 	readonly mintWorkerControlToken?: (runId: string) => string | null;
+	/** Asks a fleet host whether a host tab's session exists; absent runs the dispatch domain's ssh probe. */
+	readonly probeHostTab?: (tab: HostTab) => Promise<HostTabProbe>;
+}
+
+const HOST_SESSION = { exists: "reattached", absent: "new" } as const;
+type HostTabProbe =
+	| { readonly ok: true; readonly state: "exists" | "absent" }
+	| { readonly ok: false; readonly error: string };
+
+/** A host that is down or has no tmux refuses here, before any tab exists to show a dead ssh. */
+async function probeHostSession(tab: HostTab, probe: TerminalHostOptions["probeHostTab"]): Promise<HostTabProbe> {
+	if (probe !== undefined) return await probe(tab);
+	return await (await import("../domains/dispatch/index.js")).probeHostTab(tab.endpoint, tab.name);
 }
 
 const SURFACE_UNAVAILABLE: Readonly<Record<"run" | "acp", string>> = {
@@ -290,6 +312,7 @@ const AGENTS_FLOAT_RECT = { x: 667, y: 500, width: 333, height: 500 } as const;
 const TASK_TITLE_MAX = 200;
 /** How long a Panos launch waits for its child to claim the launch, so the caller can name it. */
 const LAUNCH_CHECK_IN_MS = 10_000;
+const LAUNCH_TOKEN = /^[0-9a-f]{32}$/u;
 
 /** The PanCode flags that resume a session instead of starting one (`src/cli/argv.ts`). */
 function resumesSession(arg: string): boolean {
@@ -325,6 +348,43 @@ async function taskMail(task: string, sessionId: string): Promise<{ first: Launc
 	};
 }
 
+/**
+ * A new Panos on a fleet host, with or without a task: the launch is staged on that host through the mail relay, and
+ * its token rides the tab's tmux session environment, so the child claims it as a same-host child does and records
+ * this session as its creator. The task, when there is one, is the launch's first mail.
+ */
+async function hostPanosLaunch(
+	remote: HostTab,
+	task: string | undefined,
+	binding: TerminalBinding,
+	sessionId: string,
+): Promise<TerminalResult<{ taskId?: string; launchToken?: string; note?: string }>> {
+	if (task !== undefined && task.length > TERMINAL_TASK_MAX)
+		return failure("refused", `task is over ${TERMINAL_TASK_MAX} characters; put the detail in a file and name it`);
+	if (remote.launchToken !== undefined && !LAUNCH_TOKEN.test(remote.launchToken))
+		return failure("refused", "host tab launch token must be 32 lowercase hex characters");
+	if (binding.stageHostLaunch === undefined) {
+		if (task !== undefined)
+			return failure("unavailable", "this PanCode build carries no mail relay; open the tab without task");
+		const note = "this build carries no mail relay, so the new session does not know who opened it";
+		return { ok: true, note };
+	}
+	try {
+		const mail = task === undefined ? undefined : await taskMail(task, sessionId);
+		const staged = await binding.stageHostLaunch(sessionId, remote.endpoint, mail?.first, remote.launchToken);
+		if (!staged.ok) {
+			const what = task === undefined ? "session launch" : "task";
+			return failure("failed", `the ${what} could not be staged on ${remote.endpoint.id}: ${staged.error}`);
+		}
+		if (remote.launchToken !== undefined && staged.launch.token !== remote.launchToken)
+			return failure("failed", "the staged launch token did not match the approved host tab command");
+		const launchToken = staged.launch.token;
+		return { ok: true, launchToken, ...(mail !== undefined ? { taskId: mail.taskId } : {}) };
+	} catch (error) {
+		return failure("failed", error instanceof Error ? error.message : String(error));
+	}
+}
+
 function resolveWorkerViewEntry(pancode: ReadonlyArray<string>): string | null {
 	if (pancode.length < 2) return null;
 	const entryScript = pancode[1];
@@ -345,6 +405,8 @@ async function programFor(
 	binding: TerminalBinding,
 	sessionId: string,
 	mintWorkerControlToken?: (runId: string) => string | null,
+	/** A host tab whose tmux session already runs: it is reattached, and its Panos already has its creator. */
+	hostSessionExists = false,
 ): Promise<TerminalResult<{ program: TerminalProgram; taskId?: string; launchToken?: string; note?: string }>> {
 	const pancode = (args: readonly string[], title: string, env: Readonly<Record<string, string>> = {}) =>
 		binding.program(
@@ -360,7 +422,16 @@ async function programFor(
 	let taskId: string | undefined;
 	let launchToken: string | undefined;
 	let note: string | undefined;
-	if (plan.kind === "panos") {
+	if (plan.remote !== undefined) {
+		// The host's tmux session runs the Panos or the command; this window runs only the ssh attached to it.
+		const title = pantermTabTitle(plan.title ?? `${plan.name} on ${plan.remote.endpoint.id}`);
+		const task = plan.kind === "panos" ? plan.task?.trim() || undefined : undefined;
+		const stages = plan.kind === "panos" && !hostSessionExists;
+		const staged = stages ? await hostPanosLaunch(plan.remote, task, binding, sessionId) : null;
+		if (staged !== null && !staged.ok) return staged;
+		if (staged !== null) ({ taskId, launchToken, note } = staged);
+		built = binding.program(plan.remote.argv, { cwd: plan.cwd, title }, {});
+	} else if (plan.kind === "panos") {
 		const task = plan.task?.trim() || undefined;
 		if (task !== undefined && task.length > TERMINAL_TASK_MAX)
 			return failure("refused", `task is over ${TERMINAL_TASK_MAX} characters; put the detail in a file and name it`);
@@ -531,7 +602,6 @@ export function createTerminalHost(options: TerminalHostOptions): TerminalHost {
 	const listeners = new Set<() => void>();
 	const disposeAbort = new AbortController();
 	let bound: Promise<TerminalBinding | { readonly unavailable: string }> | null = null;
-	let remoteAdapter: RemoteLaneHostAdapter | null = null;
 	let stopEvents: (() => void) | null = null;
 	let watching: Promise<TerminalResult> | null = null;
 	let retry: ReturnType<typeof setTimeout> | undefined;
@@ -547,12 +617,7 @@ export function createTerminalHost(options: TerminalHostOptions): TerminalHost {
 		for (const listener of listeners) listener();
 	};
 
-	const bind = async (): Promise<
-		TerminalResult<
-			| { readonly mode: "local"; readonly binding: TerminalBinding; readonly client: PantermClient }
-			| { readonly mode: "remote-lane"; readonly binding: TerminalBinding; readonly remote: RemoteLaneHostAdapter }
-		>
-	> => {
+	const bind = async (): Promise<TerminalResult<{ binding: TerminalBinding; client: PantermClient }>> => {
 		if (surfaceUnavailable !== null) return failure("unavailable", surfaceUnavailable);
 		if (disposed) return failure("unavailable", "the session this terminal host served has ended");
 		bound ??= (options.bind ?? (async () => (await import("./terminal-binding.js")).bindTerminal()))().catch(
@@ -562,20 +627,8 @@ export function createTerminalHost(options: TerminalHostOptions): TerminalHost {
 		);
 		const binding = await bound;
 		if ("unavailable" in binding) return failure("unavailable", binding.unavailable);
-		if (binding.remoteLane !== undefined) {
-			remoteAdapter ??= createRemoteLaneHostAdapter({
-				binding,
-				lane: binding.remoteLane,
-				sessionId: options.sessionId,
-				buildTaskMail: taskMail,
-				launchCheckInMs: LAUNCH_CHECK_IN_MS,
-				disposeSignal: disposeAbort.signal,
-				notifyChange: notifyListeners,
-			});
-			return { ok: true, mode: "remote-lane", binding, remote: remoteAdapter };
-		}
 		if (binding.client === null) return failure("unavailable", NO_CLIENT);
-		return { ok: true, mode: "local", binding, client: binding.client };
+		return { ok: true, binding, client: binding.client };
 	};
 
 	const scheduleRetry = (why?: PantermControlFailure | null): void => {
@@ -640,9 +693,6 @@ export function createTerminalHost(options: TerminalHostOptions): TerminalHost {
 	const snapshot = async (): Promise<TerminalResult<{ snapshot: TerminalSnapshot }>> => {
 		const bound = await bind();
 		if (!bound.ok) return bound;
-		if (bound.mode === "remote-lane") {
-			return { ok: true, snapshot: bound.remote.snapshot() };
-		}
 		watching ??= connectWindow(bound.client, bound.binding.self);
 		const connected = await watching;
 		if (!connected.ok) return connected;
@@ -674,10 +724,9 @@ export function createTerminalHost(options: TerminalHostOptions): TerminalHost {
 	};
 
 	const arrange = createArrangeOps({
-		async local(remoteRefusal) {
+		async local() {
 			const bound = await bind();
 			if (!bound.ok) return bound;
-			if (bound.mode === "remote-lane") return failure("refused", remoteRefusal);
 			return { ok: true, client: bound.client };
 		},
 		registry,
@@ -698,10 +747,6 @@ export function createTerminalHost(options: TerminalHostOptions): TerminalHost {
 		const callerAborted = (): boolean => signal?.aborted === true;
 		const bound = await bind();
 		if (!bound.ok) return bound;
-		if (bound.mode === "remote-lane") {
-			const opened = await bound.remote.open(plan, signal);
-			return opened.ok ? { ...opened, snapshot: bound.remote.snapshot() } : opened;
-		}
 		if (callerAborted()) return failure("failed", "aborted before opening surface");
 		const { binding, client } = bound;
 		const sessionId = options.sessionId();
@@ -772,13 +817,23 @@ export function createTerminalHost(options: TerminalHostOptions): TerminalHost {
 				};
 			}
 		}
-		const built = await programFor(plan, binding, sessionId, options.mintWorkerControlToken);
+		const probed = plan.remote !== undefined ? await probeHostSession(plan.remote, options.probeHostTab) : null;
+		if (probed !== null && !probed.ok) return failure("refused", probed.error);
+		// tmux would attach to the running session and drop the launch token; its Panos takes the task by mail.
+		if (plan.remote !== undefined && probed?.state === "exists" && plan.task?.trim())
+			return failure(
+				"refused",
+				`pc-${plan.remote.name} already runs on ${plan.remote.endpoint.id}; send it the task with agents assign`,
+			);
+		const hostSessionExists = probed?.state === "exists";
+		const built = await programFor(plan, binding, sessionId, options.mintWorkerControlToken, hostSessionExists);
 		if (!built.ok) return built;
 		if (disposed || callerAborted() || sessionId !== options.sessionId())
 			return failure("failed", "session changed before opening surface");
 		const { program } = built;
 		// A custom tab title masks the live task title sent by OSC 0.
-		const title = plan.kind === "worker-view" || (plan.kind === "panos" && !plan.task) ? "" : program.title;
+		const live = plan.remote === undefined && (plan.kind === "worker-view" || (plan.kind === "panos" && !plan.task));
+		const title = live ? "" : program.title;
 		const ref = plan.run ?? plan.session ?? (plan.kind === "dashboard" ? sessionId : undefined);
 		const launch = {
 			cwd: program.cwd,
@@ -861,6 +916,7 @@ export function createTerminalHost(options: TerminalHostOptions): TerminalHost {
 			...(built.taskId !== undefined ? { taskId: built.taskId } : {}),
 			...(session !== undefined ? { session } : {}),
 			...(note !== undefined ? { note } : {}),
+			...(probed?.ok ? { hostSession: HOST_SESSION[probed.state] } : {}),
 		};
 	};
 
@@ -881,10 +937,6 @@ export function createTerminalHost(options: TerminalHostOptions): TerminalHost {
 	const close = async (entry: TerminalEntry): Promise<TerminalResult<TerminalMutationResult>> => {
 		const bound = await bind();
 		if (!bound.ok) return bound;
-		if (bound.mode === "remote-lane") {
-			const closed = await bound.remote.close(entry);
-			return closed.ok ? { ok: true, snapshot: bound.remote.snapshot() } : closed;
-		}
 		const target = resolveCloseTarget(
 			entry,
 			registry.snapshot(options.sessionId(), bound.binding.self.paneId, bound.binding.self.tabId),
@@ -931,7 +983,6 @@ export function createTerminalHost(options: TerminalHostOptions): TerminalHost {
 		async closeOwned() {
 			const bound = await bind();
 			if (!bound.ok) return bound;
-			if (bound.mode === "remote-lane") return await bound.remote.closeOwned();
 			const listed = await snapshot();
 			if (!listed.ok) return listed;
 			const owned = listed.snapshot.entries.filter((entry) => entry.owned);
@@ -978,12 +1029,11 @@ export function createTerminalHost(options: TerminalHostOptions): TerminalHost {
 		async layout() {
 			const bound = await bind();
 			if (!bound.ok) return bound;
-			return bound.mode === "local" ? await bound.client.layout() : failure("refused", "a remote tab lane has no layout");
+			return await bound.client.layout();
 		},
 		async send(entry, text) {
 			const bound = await bind();
 			if (!bound.ok) return bound;
-			if (bound.mode === "remote-lane") return await bound.remote.send(entry, text);
 			const pane = paneOf(entry);
 			return pane.ok ? await bound.client.send(pane.paneId, text) : pane;
 		},
@@ -1017,8 +1067,6 @@ export function createTerminalHost(options: TerminalHostOptions): TerminalHost {
 			disposeAbort.abort();
 			stopEvents?.();
 			stopEvents = null;
-			remoteAdapter?.dispose();
-			remoteAdapter = null;
 			listeners.clear();
 		},
 	};

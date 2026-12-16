@@ -344,11 +344,7 @@ async function applyStartupPantermWorkspace(
 	return { ok: true, options, launchCwd, savedWorkspaceTarget: false, notice: null };
 }
 
-async function startPersistentTerminal(args: readonly string[], remotePane: boolean): Promise<number> {
-	if (remotePane) {
-		process.stderr.write("pancode: --persist cannot launch inside a remote tab request\n");
-		return 2;
-	}
+async function startPersistentTerminal(args: readonly string[]): Promise<number> {
 	const { runPersistentTerminal } = await import("./remote-tab.js");
 	return runPersistentTerminal({ args });
 }
@@ -359,17 +355,13 @@ export async function runPancodeCommand(
 ): Promise<number> {
 	const deps = { ...DEFAULT_DEPENDENCIES, ...dependencies };
 	reportHomeSession(false);
-	// Consume and delete the one-launch window marker, remote-tab capability, and launcher notice unconditionally so
-	// no child pane, tool, subshell, SSH leg, or restart handoff ever inherits them.
+	// Consume and delete the one-launch window marker and launcher notice unconditionally so no child pane, tool,
+	// subshell, or restart handoff ever inherits them.
 	const launcherWindow = consumeLauncherWindowMarker(process.env);
-	const remotePaneMarker =
-		Object.hasOwn(process.env, "PANTERM_REMOTE") && process.env.PANTERM_REMOTE !== undefined
-			? (await import("../lib/panterm/control.js")).consumePantermRemoteCapability(process.env)
-			: { present: false, capability: null };
 	const pantermHost = terminalHost(process.env).panterm !== null;
 	let pendingLauncherNotice = consumeLauncherNotice(process.env);
 	let launchCwd = process.cwd();
-	if (requested.persistentArgs) return startPersistentTerminal(requested.persistentArgs, remotePaneMarker.present);
+	if (requested.persistentArgs) return startPersistentTerminal(requested.persistentArgs);
 	let options = requested;
 	if (options.attach !== undefined && process.platform === "win32") {
 		const { ATTACH_WINDOWS_ERROR } = await import("../domains/attach/socket.js");
@@ -405,19 +397,6 @@ export async function runPancodeCommand(
 	if (options.attach !== undefined && !interactive && !options.headless && !options.acp) {
 		process.stderr.write("pancode: --attach requires an interactive terminal\n");
 		return 2;
-	}
-	// Marked remote-tab panes enter the SSH remote launcher before local workspace recovery or project selection
-	// and never fall back to local startup.
-	if (remotePaneMarker.present) {
-		if (!interactive) {
-			process.stderr.write("pancode: remote tab launch requires an interactive terminal\n");
-			return 2;
-		}
-		const { runRemoteTabLauncher } = await import("./remote-lane-launcher.js");
-		return await runRemoteTabLauncher({
-			capability: remotePaneMarker.capability,
-			env: process.env,
-		});
 	}
 	// Query PanTerm for a saved workspace target before any folder, Home, `last-project`, restart, or `--resume`
 	// selection runs. Only directly hosted, attended PanCode processes with their own decimal `PANTERM_PANE` ask.

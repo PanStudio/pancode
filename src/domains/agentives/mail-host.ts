@@ -49,10 +49,13 @@ import {
 	forgetLaunch,
 	launchedSession,
 	mailboxRoot,
+	mailRoute,
 	newLaunchToken,
 	type OpenMailbox,
 	openMailbox,
 	postEnvelope,
+	readReceipt,
+	routedOutbox,
 	stageLaunch,
 	sweepMailboxes,
 } from "../../lib/mailbox/store.js";
@@ -63,6 +66,7 @@ import {
 	applyMailLine,
 	foldMail,
 	type HeldTask,
+	type MailLine,
 	type MailRecord,
 	type MailState,
 	type ReadableMail,
@@ -81,17 +85,21 @@ import type {
 	SessionLaunch,
 } from "./mail-ops.js";
 import { type CreationTree, invertKin, kinOf, type ReachOp, reachRefusal } from "./mail-reach.js";
+import { closeMailRelays, type RelayEndpoint, resumeMailRelays, stageHostLaunch } from "./mail-relay.js";
 import { readAgentLedgerFiles } from "./store.js";
 import { heldLedger, hostLedger, releaseHostLedger } from "./writer-registry.js";
 
 /** How long a send waits for the receiver's admission before it reports the envelope as pending. */
 const RECEIPT_WAIT_MS = 3000;
+/** Poll interval while watching a pending envelope's receipt in the background. */
+const LATE_RECEIPT_POLL_MS = 2000;
 /** setTimeout's ceiling; a later deadline is re-armed when this fires. */
 const TIMER_MAX_MS = 2_147_000_000;
 /** Receipt states recorded and shown but never handed to the model: they start no turn (maintainer, 2026-12-10). */
 const SILENT_RECEIPTS: ReadonlySet<string> = new Set<TaskReceiptState>(["claimed"]);
 /** How much of a message's text names it in the waiting-mail notice. */
 const LABEL_SUBJECT_CHARS = 60;
+const LAUNCH_TOKEN = /^[0-9a-f]{32}$/u;
 
 /** One admitted envelope for the model, rendered under the untrusted-content banner with its sender's address. */
 export interface MailDelivery {
@@ -265,7 +273,6 @@ function deliveryOf(envelope: ReadableMail, name: string | undefined, me: Sessio
 				: { subject: envelope.body.text }),
 	};
 }
-
 function heldView(task: HeldTask, me: SessionAddress): MailTaskView {
 	return {
 		assigner: task.assigner,
@@ -353,12 +360,21 @@ function createMailTree(me: SessionAddress, state: MailState) {
  * `first` is the child's first mail from this session, such as its first task. Call it in the process that runs the
  * creator session, whose mail host is open.
  */
-export async function prepareSessionLaunch(creatorSessionId: string, first?: LaunchFirst): Promise<SessionLaunch> {
+export async function prepareSessionLaunch(
+	creatorSessionId: string,
+	first?: LaunchFirst,
+	/** Where the record is staged when the child starts on another machine; this machine's `.launch/` otherwise. */
+	stage?: (record: LaunchRecord, mailRoot: string) => Promise<void>,
+	/** A pre-minted launch token (32 lowercase hex), used when admission already baked it into the launch command. */
+	presetToken?: string,
+): Promise<SessionLaunch> {
 	const createdBy = sessionAddress(creatorSessionId);
 	// Only the process that runs the creator's session writes its ledger; another would fence that writer.
 	const host = hosts.get(creatorSessionId);
 	if (host === undefined) throw new Error(`agent mail is not running for session ${creatorSessionId} in this process`);
-	const token = newLaunchToken();
+	if (presetToken !== undefined && !LAUNCH_TOKEN.test(presetToken))
+		throw new Error("launch token must be 32 lowercase hex characters");
+	const token = presetToken ?? newLaunchToken();
 	const staged = first === undefined ? undefined : { ...first, id: randomUUID(), createdAt: new Date().toISOString() };
 	const record: LaunchRecord = {
 		v: 1,
@@ -370,8 +386,27 @@ export async function prepareSessionLaunch(creatorSessionId: string, first?: Lau
 	if (staged !== undefined && !parseEnvelope({ ...staged, v: 1, from: createdBy, to: createdBy }).ok)
 		throw new Error("the launch's first mail is not a valid envelope");
 	await host.noteLaunch({ kind: "launch", token, ...(staged === undefined ? {} : { first: staged }) });
-	stageLaunch(record, hostMailRoots.get(host));
+	if (stage === undefined) stageLaunch(record, hostMailRoots.get(host));
+	else await stage(record, hostMailRoots.get(host) ?? mailboxRoot());
 	return { token, env: { PANCODE_MAIL_LAUNCH: token } };
+}
+
+/**
+ * `prepareSessionLaunch` for a child that starts on a fleet host: the same record, noted in the creator's ledger the
+ * same way, staged in that host's `.launch/` through the creator's mail relay. Rejects when the host does not take it.
+ */
+export function prepareHostSessionLaunch(
+	creatorSessionId: string,
+	endpoint: RelayEndpoint,
+	first?: LaunchFirst,
+	presetToken?: string,
+): Promise<SessionLaunch> {
+	return prepareSessionLaunch(
+		creatorSessionId,
+		first,
+		(record, mailRoot) => stageHostLaunch(creatorSessionId, endpoint, record, mailRoot),
+		presetToken,
+	);
 }
 
 /**
@@ -458,8 +493,11 @@ async function openMailHostNow(options: MailHostOptions): Promise<MailHost> {
 	const mailRoot = options.root?.mailbox ?? mailboxRoot();
 	const writer = (): Promise<AgentLedger> => hostLedger(ledgerId, options.root?.ledger);
 	// Read, not opened: a session that never sends or receives mail never takes its ledger's writer.
-	const state: MailState = foldMail(
-		heldLedger(ledgerId, options.root?.ledger)?.mail ?? readAgentLedgerFiles(ledgerId, options.root?.ledger).mail,
+	const initialMail =
+		heldLedger(ledgerId, options.root?.ledger)?.mail ?? readAgentLedgerFiles(ledgerId, options.root?.ledger).mail;
+	const state: MailState = foldMail(initialMail);
+	const recordedRefusals = new Set<string>(
+		initialMail.flatMap((line) => (line.rec.kind === "refused" ? [line.rec.id] : [])),
 	);
 	const timers = new Map<string, NodeJS.Timeout>();
 	/** Launchers waiting for the child that claims a launch, by token. */
@@ -482,26 +520,32 @@ async function openMailHostNow(options: MailHostOptions): Promise<MailHost> {
 		const ledger = await writer();
 		const line = ledger.recordMail(rec);
 		applyMailLine(state, line);
+		if (rec.kind === "refused") recordedRefusals.add(rec.id);
 	};
+	const recordRefusal = (id: string, reason: string): Promise<void> =>
+		serial(async () => {
+			if (closed || closing || recordedRefusals.has(id)) return;
+			await record({ kind: "refused", id, reason: reason.slice(0, 400) });
+		});
+	const flushHeldLedger = async (): Promise<void> => {
+		const held = heldLedger(ledgerId, options.root?.ledger);
+		if (held !== undefined) await held.flush();
+	};
+	const receipts = createReceiptWatcher({
+		sessionId: options.sessionId,
+		mailRoot,
+		pollMs: Math.min(LATE_RECEIPT_POLL_MS, Math.max(50, options.wake?.pollMs ?? LATE_RECEIPT_POLL_MS)),
+		isClosed: () => closed || closing,
+		recordRefusal,
+		flushLedger: () => serial(() => (closed || closing ? undefined : flushHeldLedger())),
+	});
 
 	const { live, treeOf, sendRefusal } = createMailTree(me, state);
 
 	const nameOf = (address: SessionAddress): string | undefined =>
 		live().find((view) => view.record.id === addressedSession(address))?.record.name;
 
-	const peekClaimedLaunches = (): Array<{
-		token: string;
-		child: SessionAddress;
-		first: NonNullable<LaunchRecord["first"]> | null;
-	}> => {
-		const claimed: Array<{ token: string; child: SessionAddress; first: NonNullable<LaunchRecord["first"]> | null }> = [];
-		for (const [token, first] of state.launches) {
-			const child = launchedSession(token, mailRoot);
-			if (child === null || child === options.sessionId) continue;
-			claimed.push({ token, child: sessionAddress(child), first });
-		}
-		return claimed;
-	};
+	const peekClaimedLaunches = () => readClaimedLaunches(state.launches, options.sessionId, mailRoot);
 
 	const forwardSettledDeps = (to: SessionAddress, dependsOn: readonly string[]): void => {
 		for (const dep of dependsOn) {
@@ -543,7 +587,10 @@ async function openMailHostNow(options: MailHostOptions): Promise<MailHost> {
 		options.deliver(deliveryOf(envelope, nameOf(envelope.from), me, task));
 
 	const post: MailCore["post"] = (draftOrBuild) =>
-		postMail({ me, mailRoot, serial, record, writer, treeOf, sendRefusal }, draftOrBuild);
+		postMail(
+			{ me, mailRoot, serial, record, writer, treeOf, sendRefusal, recordRefusal, watchReceipt: receipts.watch },
+			draftOrBuild,
+		);
 
 	/**
 	 * Move a held task and send its receipt when the assigner asked for that state. The send is handed back, never
@@ -766,6 +813,7 @@ async function openMailHostNow(options: MailHostOptions): Promise<MailHost> {
 	const ops = createMailOps({
 		me,
 		state,
+		routed: (address) => mailRoute(addressedSession(address), options.sessionId, mailRoot),
 		live,
 		treeOf,
 		peekClaimedLaunches,
@@ -838,10 +886,13 @@ async function openMailHostNow(options: MailHostOptions): Promise<MailHost> {
 			hosts.delete(options.sessionId);
 			setSessionLiveCreator(options.sessionId, null);
 			cancelLaunchWaiters();
+			receipts.cancel();
+			closeMailRelays(options.sessionId);
 			const done = serial(async () => {
 				closed = true;
 				for (const timer of timers.values()) clearTimeout(timer);
 				timers.clear();
+				receipts.cancel();
 				cancelLaunchWaiters();
 				const shutdownReceipts: Envelope[] = [];
 				for (const task of state.held.values()) {
@@ -880,14 +931,7 @@ async function openMailHostNow(options: MailHostOptions): Promise<MailHost> {
 	};
 	hosts.set(options.sessionId, host);
 	hostMailRoots.set(host, mailRoot);
-	if (!swept) {
-		swept = true;
-		try {
-			sweepMailboxes(mailRoot);
-		} catch {
-			// Housekeeping only: a leftover mailbox refuses senders on its own.
-		}
-	}
+	sweepMailboxesOnce(mailRoot);
 	// Enqueue init ahead of mailbox wakes so crash recovery, creator admission and gates run before incoming mail.
 	const init = serial(async () => {
 		const now = Date.now();
@@ -910,11 +954,16 @@ async function openMailHostNow(options: MailHostOptions): Promise<MailHost> {
 		if (state.creator !== null) setSessionLiveCreator(options.sessionId, state.creator);
 		for (const task of state.held.values()) armDeadline(task);
 		await openGates();
-		const held = heldLedger(ledgerId, options.root?.ledger);
-		if (held !== undefined) await held.flush();
+		await flushHeldLedger();
 	});
 	mailbox = openMailbox(options.sessionId, wake, options.wake ?? {}, mailRoot);
 	await init;
+	resumeRelaysAtBoot(options.sessionId, mailRoot);
+	try {
+		await receipts.reconcileAtBoot(heldLedger(ledgerId, options.root?.ledger)?.mail ?? initialMail);
+	} catch {
+		// A refusal not recorded now is found again at the next boot, and pending ones keep their watcher.
+	}
 	return host;
 }
 
@@ -927,6 +976,10 @@ interface PostCore {
 	writer(): Promise<AgentLedger>;
 	treeOf(): CreationTree;
 	sendRefusal(tree: CreationTree, to: SessionAddress, op: ReachOp): string | null;
+	/** Record a refusal that came back for an envelope this session sent. */
+	recordRefusal(id: string, reason: string): Promise<void>;
+	/** Keep watching an envelope whose receipt did not come back in time, so a late refusal is still recorded. */
+	watchReceipt(receiverId: string, envelopeId: string): void;
 }
 
 /** Write, post and wait for the receiver's answer. */
@@ -934,7 +987,7 @@ async function postMail(
 	core: PostCore,
 	draftOrBuild: EnvelopeDraft | (() => Promise<EnvelopeDraft | MailSendResult> | EnvelopeDraft | MailSendResult),
 ): Promise<MailSendResult> {
-	const { me, mailRoot, serial, record, writer, treeOf, sendRefusal } = core;
+	const { me, mailRoot, serial, record, writer, treeOf, sendRefusal, recordRefusal, watchReceipt } = core;
 	const staged = await serial(async (): Promise<{ envelope: Envelope; problem: string | null } | MailSendResult> => {
 		const draft = typeof draftOrBuild === "function" ? await draftOrBuild() : draftOrBuild;
 		if ("status" in draft) return draft;
@@ -957,16 +1010,18 @@ async function postMail(
 	const { envelope, problem } = staged;
 	if (problem !== null) return { status: "refused", id: envelope.id, to: envelope.to, reason: problem };
 	const receipt = await awaitReceipt(addressedSession(envelope.to), envelope.id, RECEIPT_WAIT_MS, mailRoot);
-	if (receipt === null)
+	if (receipt === null) {
+		watchReceipt(addressedSession(envelope.to), envelope.id);
 		return {
 			status: "pending",
 			id: envelope.id,
 			to: envelope.to,
 			reason: "the receiver has not answered yet; it admits or refuses the envelope when its host next wakes",
 		};
+	}
 	if (receipt.status === "refused") {
 		const reason = receipt.reason ?? "refused";
-		await serial(() => record({ kind: "refused", id: envelope.id, reason }));
+		await recordRefusal(envelope.id, reason);
 		return { status: "refused", id: envelope.id, to: envelope.to, reason };
 	}
 	return {
@@ -977,10 +1032,148 @@ async function postMail(
 	};
 }
 
+function readClaimedLaunches(
+	launches: ReadonlyMap<string, NonNullable<LaunchRecord["first"]> | null>,
+	sessionId: string,
+	mailRoot: string,
+): Array<{ token: string; child: SessionAddress; first: NonNullable<LaunchRecord["first"]> | null }> {
+	const claimed: Array<{ token: string; child: SessionAddress; first: NonNullable<LaunchRecord["first"]> | null }> = [];
+	for (const [token, first] of launches) {
+		const child = launchedSession(token, mailRoot);
+		if (child === null || child === sessionId) continue;
+		claimed.push({ token, child: sessionAddress(child), first });
+	}
+	return claimed;
+}
+
+function sweepMailboxesOnce(mailRoot: string): void {
+	if (swept) return;
+	swept = true;
+	try {
+		sweepMailboxes(mailRoot);
+	} catch {
+		// Housekeeping only: a leftover mailbox refuses senders on its own.
+	}
+}
+
+interface ReceiptWatcherDeps {
+	sessionId: string;
+	mailRoot: string;
+	pollMs: number;
+	isClosed(): boolean;
+	recordRefusal(id: string, reason: string): Promise<void>;
+	flushLedger(): Promise<void>;
+}
+
+interface ReceiptWatcher {
+	/** Poll an in-flight envelope's receipt in the background until it settles or the host closes. */
+	watch(receiverId: string, envelopeId: string): void;
+	/** At boot: record any refusals already on disk for routed `out` envelopes, and watch the ones still in an outbox. */
+	reconcileAtBoot(lines: readonly MailLine[]): Promise<void>;
+	/** Stop every background receipt poll timer. */
+	cancel(): void;
+}
+
+/**
+ * Watches receipts for envelopes that were still pending when `post` returned, and at boot reconciles routed `out`
+ * envelopes whose receipt arrived or is still waiting in a routed outbox.
+ */
+function createReceiptWatcher(deps: ReceiptWatcherDeps): ReceiptWatcher {
+	const timers = new Map<string, NodeJS.Timeout>();
+	const cancel = (): void => {
+		for (const timer of timers.values()) clearTimeout(timer);
+		timers.clear();
+	};
+	const watch = (receiverId: string, envelopeId: string): void => {
+		if (deps.isClosed() || timers.has(envelopeId)) return;
+		const schedule = (): void => {
+			if (deps.isClosed() || timers.has(envelopeId)) return;
+			const timer = setTimeout(poll, deps.pollMs);
+			timer.unref();
+			timers.set(envelopeId, timer);
+		};
+		const poll = (): void => {
+			timers.delete(envelopeId);
+			if (deps.isClosed()) return;
+			void awaitReceipt(receiverId, envelopeId, 0, deps.mailRoot).then(
+				(receipt) => {
+					if (deps.isClosed()) return;
+					if (receipt === null) {
+						schedule();
+						return;
+					}
+					if (receipt.status === "refused") {
+						const reason = receipt.reason ?? "refused";
+						void deps.recordRefusal(envelopeId, reason).catch(() => undefined);
+					}
+				},
+				() => {
+					// Transient read failure; retry on the next poll while the host stays open.
+					if (!deps.isClosed()) schedule();
+				},
+			);
+		};
+		schedule();
+	};
+	const reconcileAtBoot = async (lines: readonly MailLine[]): Promise<void> => {
+		if (deps.isClosed()) return;
+		const refusedIds = new Set<string>();
+		for (const line of lines) {
+			if (line.rec.kind === "refused") refusedIds.add(line.rec.id);
+		}
+		const routeCache = new Map<string, boolean>();
+		const outboxCache = new Map<string, ReadonlySet<string>>();
+		const seenOut = new Set<string>();
+		const refusals: Array<{ id: string; reason: string }> = [];
+		const inFlight: Array<{ peerId: string; id: string }> = [];
+		for (const line of lines) {
+			if (line.rec.kind !== "out") continue;
+			const { id, to } = line.rec.env;
+			if (refusedIds.has(id) || seenOut.has(id)) continue;
+			seenOut.add(id);
+			const peerId = addressedSession(to);
+			let routed = routeCache.get(peerId);
+			if (routed === undefined) {
+				routed = mailRoute(peerId, deps.sessionId, deps.mailRoot) !== null;
+				routeCache.set(peerId, routed);
+			}
+			if (!routed) continue;
+			let waiting = outboxCache.get(peerId);
+			if (waiting === undefined) {
+				// Snapshot the outbox before reading receipts so a concurrent settleRouted cannot hide a receipt.
+				waiting = new Set(routedOutbox(peerId, deps.mailRoot).map((entry) => entry.id));
+				outboxCache.set(peerId, waiting);
+			}
+			const receipt = readReceipt(peerId, id, deps.mailRoot);
+			if (receipt !== null) {
+				if (receipt.status === "refused") refusals.push({ id, reason: receipt.reason ?? "refused" });
+				continue;
+			}
+			if (waiting.has(id)) inFlight.push({ peerId, id });
+		}
+		if (refusals.length > 0 && !deps.isClosed()) {
+			for (const { id, reason } of refusals) await deps.recordRefusal(id, reason);
+			await deps.flushLedger();
+		}
+		for (const { peerId, id } of inFlight) watch(peerId, id);
+	};
+	return { watch, reconcileAtBoot, cancel };
+}
+
+/** At boot: children this session started on fleet hosts get their mail moving again. It never fails the open. */
+function resumeRelaysAtBoot(sessionId: string, mailRoot: string): void {
+	try {
+		resumeMailRelays(sessionId, mailRoot);
+	} catch {
+		// Mail on this machine does not wait for a relay; a routed post stays in its outbox.
+	}
+}
 /** What the comms operations need from their session's host. */
 interface MailCore {
 	me: SessionAddress;
 	state: MailState;
+	/** The route to a session on another machine, when this session has one. */
+	routed(address: SessionAddress): { host?: string } | null;
 	live(): LiveSessionView[];
 	treeOf(children?: ReadonlySet<SessionAddress>, views?: readonly LiveSessionView[]): CreationTree;
 	peekClaimedLaunches(): Array<{
@@ -1006,6 +1199,7 @@ function createMailOps(core: MailCore): {
 	const {
 		me,
 		state,
+		routed,
 		live,
 		treeOf,
 		peekClaimedLaunches,
@@ -1069,6 +1263,8 @@ function createMailOps(core: MailCore): {
 				const relation = relationOf(tree, address);
 				const createdBy = tree.creatorOf(address);
 				const task = latest.get(address);
+				// A session on another machine has no heartbeat here; its route says it is reachable, not ended.
+				const route = view === undefined ? routed(address) : null;
 				// A live session whose boss has no fresh heartbeat is orphaned; only the operator acts on it.
 				const orphaned = view !== undefined && createdBy !== null && createdBy !== me && !byAddress.has(createdBy);
 				return {
@@ -1079,8 +1275,11 @@ function createMailOps(core: MailCore): {
 					...(orphaned ? { orphaned: true as const } : {}),
 					...(view?.record.name !== undefined ? { name: view.record.name } : {}),
 					...(view !== undefined ? { cwd: view.record.cwd, host: view.record.host, surface: view.record.surface } : {}),
+					...(route?.host !== undefined ? { host: route.host } : {}),
 					...(view === undefined
-						? { state: "ended" as const }
+						? route === null
+							? { state: "ended" as const }
+							: {}
 						: view.record.activity !== undefined
 							? { state: view.record.activity.state }
 							: {}),

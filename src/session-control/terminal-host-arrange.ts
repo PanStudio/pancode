@@ -29,7 +29,7 @@ import type {
 } from "./terminal-host.js";
 
 interface ArrangeHostContext {
-	local(remoteRefusal: string): Promise<TerminalResult<{ readonly client: PantermClient }>>;
+	local(): Promise<TerminalResult<{ readonly client: PantermClient }>>;
 	readonly registry: TerminalRegistry;
 	currentSnapshot(): TerminalResult<{ readonly snapshot: TerminalSnapshot }>;
 	snapshot(): Promise<TerminalResult<{ readonly snapshot: TerminalSnapshot }>>;
@@ -187,7 +187,7 @@ export function createArrangeOps(ctx: ArrangeHostContext): ArrangeOps {
 	const requireModernLocal = async (action: string): Promise<TerminalResult<{ readonly client: PantermClient }>> => {
 		const listed = await ctx.snapshot();
 		if (!listed.ok) return listed;
-		const bound = await ctx.local(`remote tab lane does not support ${action}`);
+		const bound = await ctx.local();
 		if (!bound.ok) return bound;
 		if (ctx.legacy()) return unsupported(action);
 		return bound;
@@ -205,7 +205,7 @@ export function createArrangeOps(ctx: ArrangeHostContext): ArrangeOps {
 				"refused",
 				`'${entry.name}' is a pane; only a tab ${verb === "title" ? "has a title" : "is hidden or shown"}`,
 			);
-		const bound = await ctx.local(`remote tab lane does not support ${verb}`);
+		const bound = await ctx.local();
 		if (!bound.ok) return bound;
 		const result = await call(bound.client);
 		if (!result.ok) return mapVerbError(verb, result);
@@ -228,7 +228,7 @@ export function createArrangeOps(ctx: ArrangeHostContext): ArrangeOps {
 				if (!pane.ok) return pane;
 				if (placement.where === "parked" && (entry.self || entry.reportedKind === "panos" || entry.launch === "panos"))
 					return failure("refused", "a PanCode session cannot be hidden");
-				const bound = await ctx.local("remote tab lane does not support moving panes");
+				const bound = await ctx.local();
 				if (!bound.ok) return bound;
 				if (!bound.client.place || ctx.legacy()) return failure("refused", "this window does not support moving panes");
 				const moved = await bound.client.place({ ...placement, source: pane.paneId, focus: false });
@@ -248,7 +248,7 @@ export function createArrangeOps(ctx: ArrangeHostContext): ArrangeOps {
 			},
 
 			async focus(entry: TerminalEntry): Promise<TerminalResult<TerminalMutationResult>> {
-				const bound = await ctx.local("remote tab lane does not support focus");
+				const bound = await ctx.local();
 				if (!bound.ok) return bound;
 				const targetId = entry.paneId ?? entry.id;
 				const result = await bound.client.focus(targetId);
@@ -292,7 +292,7 @@ export function createArrangeOps(ctx: ArrangeHostContext): ArrangeOps {
 			async resize(entry: TerminalEntry, ratio: number): Promise<TerminalResult<TerminalMutationResult>> {
 				const pane = paneOf(entry);
 				if (!pane.ok) return pane;
-				const bound = await ctx.local("remote tab lane does not support resize");
+				const bound = await ctx.local();
 				if (!bound.ok) return bound;
 				const result = await bound.client.resize(pane.paneId, ratio);
 				if (!result.ok) return result;
@@ -355,7 +355,7 @@ export function createArrangeOps(ctx: ArrangeHostContext): ArrangeOps {
 			},
 
 			async style(entry: TerminalEntry, style: PantermTabStyle): Promise<TerminalResult<TerminalMutationResult>> {
-				const bound = await ctx.local("remote tab lane does not support style");
+				const bound = await ctx.local();
 				if (!bound.ok) return bound;
 				if (!bound.client.style) return unsupported("style");
 				const isTab = entry.kind === "tab" || entry.self;

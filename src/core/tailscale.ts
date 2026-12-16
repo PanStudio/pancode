@@ -75,7 +75,7 @@ export type TailscaleServePortResult =
 	| { ok: true; port: 443 | 8443 }
 	| { ok: false; code: "operator_required" | "ports_busy" | "signed_out" | "invalid"; reason: string };
 
-export interface TailscalePeerRecord {
+interface TailscalePeerRecord {
 	readonly id: string;
 	readonly publicKey: string;
 	readonly hostName: string | null;
@@ -88,7 +88,7 @@ export interface TailscalePeerRecord {
 	readonly shareeNode: boolean;
 }
 
-export interface TailscalePeerSnapshot {
+interface TailscalePeerSnapshot {
 	readonly executable: string;
 	readonly tailnetName: string | null;
 	readonly ownerLogin: string | null;
