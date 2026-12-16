@@ -19,7 +19,8 @@ const HELP = `Usage:
   pancode context init --verify [--apply] [--json]
   pancode context init --accept [<proposal path or id>] [--json]
   pancode ${leafUsage(contextLeaves, "context refresh")}
-  pancode context wiki [--update|--retry-pending] [--replan] [--status] [--depth auto|simple|medium|detailed] [--pages <path,path>]
+  pancode context wiki [--preview] [--update|--retry-pending] [--replan] [--status] [--side]
+                    [--depth auto|simple|medium|detailed] [--pages <path,path>] [--max-pages <N>]
                     [--connection <id>] [--model <id>] [--thinking off|low|medium|high]
   pancode context reset [--all] [--yes|-y]
   pancode ${leafUsage(contextLeaves, "context index")}
@@ -166,20 +167,38 @@ async function runRefreshCommand(args: string[]): Promise<number> {
 	const progress = createContextCliProgress("refresh");
 	const operation = createContextCliOperation("context-refresh", progress.update);
 	try {
-		const { runContextRefresh, readWikiMeta } = await import("../domains/context/index.js");
+		const cwd = process.cwd();
+		const { runContextRefresh, readWikiMeta, formatWikiPreflight } = await import("../domains/context/index.js");
 		const wikiEntry = updateWiki ? await import("./wiki-generate.js") : null;
+		let runWikiUpdate = false;
+		let wikiOnlyPages: string[] | undefined;
+		if (wikiEntry) {
+			const preflight = await wikiEntry.resolveWikiPreflightCli({
+				cwd,
+				action: "update",
+			});
+			process.stdout.write(`${formatWikiPreflight(preflight)}\n`);
+			runWikiUpdate = preflight.status === "ready";
+			if (preflight.status === "ready") {
+				wikiOnlyPages = preflight.pagePaths;
+			}
+		}
 		const result = await runContextRefresh({
-			cwd: process.cwd(),
+			cwd,
 			io: {
 				stdout: (s) => process.stdout.write(s),
 				stderr: (s) => process.stderr.write(s),
 			},
-			wiki: updateWiki,
+			wiki: runWikiUpdate,
 			onProgress: (event) => {
 				if (event.phase !== "done") operation.progress(event);
 			},
-			...(wikiEntry
-				? { wikiGenerate: wikiEntry.modelWikiGenerate(), wikiModel: await wikiEntry.resolveDocumenterModelId() }
+			...(runWikiUpdate && wikiEntry
+				? {
+						...(wikiOnlyPages ? { wikiOnlyPages } : {}),
+						wikiGenerate: wikiEntry.modelWikiGenerate(),
+						wikiModel: await wikiEntry.resolveDocumenterModelId(),
+					}
 				: {}),
 		});
 		const conclusion = operation.finish(
@@ -334,6 +353,7 @@ async function runWikiStatusCommand(): Promise<number> {
 	const changedPages = inspectedPages.filter((page) => page.status === "changed");
 	const unknownPages = inspectedPages.filter((page) => page.status === "unknown");
 	const pendingCount = inspectedPages.filter((page) => page.status === "pending").length;
+	const totalPending = Math.max(pendingCount, snapshot.completeness.pagesPending);
 	lines.push(
 		`pages: ${verifiedCount} verified, ${changedPages.length} changed, ${unknownPages.length} unknown, ${pendingCount} pending`,
 	);
@@ -351,6 +371,9 @@ async function runWikiStatusCommand(): Promise<number> {
 				? `, ${changedDeps.size}${depsTruncated ? "+" : ""} changed dep${changedDeps.size === 1 ? "" : "s"}`
 				: "";
 		stalenessParts.push(`stale (${pluralize(changedPages.length, "page")} changed${depPart})`);
+	}
+	if (totalPending > 0) {
+		stalenessParts.push(`stale (${totalPending} page(s) pending refresh)`);
 	}
 
 	const hasUnknown =
@@ -416,27 +439,38 @@ async function runWikiStatusCommand(): Promise<number> {
 
 type WikiCliThinking = "off" | "low" | "medium" | "high";
 
-const VALUE_FLAGS = new Set(["--connection", "--model", "--thinking", "--depth", "--pages"]);
+const VALUE_FLAGS = new Set(["--connection", "--model", "--thinking", "--depth", "--pages", "--max-pages"]);
 
 function isThinkingLevel(value: unknown): value is WikiCliThinking {
 	return value === "off" || value === "low" || value === "medium" || value === "high";
 }
 
 async function runWikiCommand(args: string[]): Promise<number> {
+	let preview = false;
 	let forceUpdate = false;
 	let retryPending = false;
 	let replan = false;
 	let status = false;
+	let useSideRoute = false;
 	let depth: WikiDepth = "auto";
 	let connection: string | undefined;
 	let model: string | undefined;
 	let thinkingLevel: WikiCliThinking | undefined;
 	let onlyPages: string[] | undefined;
+	let maxPages: number | undefined;
 	for (let index = 0; index < args.length; index += 1) {
 		const arg = args[index];
 		if (arg === "--help" || arg === "-h") {
 			process.stdout.write(HELP);
 			return 0;
+		}
+		if (arg === "--preview") {
+			preview = true;
+			continue;
+		}
+		if (arg === "--side") {
+			useSideRoute = true;
+			continue;
 		}
 		if (arg === "--update") {
 			forceUpdate = true;
@@ -464,6 +498,14 @@ async function runWikiCommand(args: string[]): Promise<number> {
 				}
 				if (arg === "--connection") connection = value;
 				else model = value;
+				continue;
+			}
+			if (arg === "--max-pages") {
+				if (!value || !/^\d+$/u.test(value) || Number(value) < 1) {
+					process.stderr.write("pancode context wiki: --max-pages requires a positive integer\n");
+					return 2;
+				}
+				maxPages = Number(value);
 				continue;
 			}
 			if (arg === "--pages") {
@@ -502,21 +544,49 @@ async function runWikiCommand(args: string[]): Promise<number> {
 		process.stderr.write("pancode context wiki: --replan cannot be combined with --retry-pending\n");
 		return 2;
 	}
+	const cwd = process.cwd();
+	const route = {
+		...(connection !== undefined ? { connection } : {}),
+		...(model !== undefined ? { model } : {}),
+		...(thinkingLevel !== undefined ? { thinkingLevel } : {}),
+		...(useSideRoute ? { useSideRoute: true } : {}),
+	};
+	const context = await import("../domains/context/index.js");
+	const { modelWikiGenerate, resolveDocumenterModelId, resolveWikiPreflightCli } = await import("./wiki-generate.js");
+	const existingMeta = context.readWikiMeta(cwd);
+	const preflightAction = retryPending ? "continue" : forceUpdate || existingMeta ? "update" : "generate";
+	const preflight = await resolveWikiPreflightCli({
+		cwd,
+		action: preflightAction,
+		depth,
+		...(replan ? { replan: true } : {}),
+		...(retryPending ? { retryPending: true } : {}),
+		...(onlyPages ? { onlyPages } : {}),
+		...(maxPages !== undefined ? { maxPages } : {}),
+		route,
+	});
+	process.stdout.write(`${context.formatWikiPreflight(preflight)}\n`);
+	if (preview) return 0;
+	if (preflight.status !== "ready") {
+		return preflight.status === "no-wiki" ? 1 : 0;
+	}
+
+	const effectiveOnlyPages =
+		preflightAction === "update" && !replan && !retryPending
+			? preflight.pagePaths.slice(0, maxPages ?? preflight.pagePaths.length)
+			: retryPending && !replan && preflight.pagePaths.length > 0
+				? preflight.pagePaths.slice(0, preflight.pagesToWrite)
+				: onlyPages;
+
 	const progress = createContextCliProgress("wiki", { liveness: false });
 	try {
-		const context = await import("../domains/context/index.js");
-		const { modelWikiGenerate, resolveDocumenterModelId } = await import("./wiki-generate.js");
-		const route = {
-			...(connection !== undefined ? { connection } : {}),
-			...(model !== undefined ? { model } : {}),
-			...(thinkingLevel !== undefined ? { thinkingLevel } : {}),
-		};
 		const result = await context.runWikiGenerate({
-			cwd: process.cwd(),
+			cwd,
 			...(forceUpdate ? { mode: "update" as const } : {}),
 			...(retryPending ? { retryPending: true } : {}),
 			...(replan ? { replan: true } : {}),
-			...(onlyPages ? { onlyPages } : {}),
+			...(effectiveOnlyPages ? { onlyPages: effectiveOnlyPages } : {}),
+			...(maxPages !== undefined ? { maxPages } : {}),
 			depth,
 			model: await resolveDocumenterModelId(route),
 			generate: modelWikiGenerate({ route }),
@@ -526,7 +596,7 @@ async function runWikiCommand(args: string[]): Promise<number> {
 			process.stderr.write(`pancode context wiki failed: ${(result.problems ?? ["unknown failure"]).join("; ")}\n`);
 			return 1;
 		}
-		const meta = context.readWikiMeta(process.cwd());
+		const meta = context.readWikiMeta(cwd);
 		printWikiOutcome("pancode context wiki", result, meta);
 		const pending = result.pending ?? meta?.plan?.pages.filter((page) => page.status !== "written").length ?? 0;
 		return pending > 0 ? 1 : 0;

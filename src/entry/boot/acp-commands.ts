@@ -13,7 +13,7 @@ import { archiveCommandHost, createShareArchiver } from "../../domains/share/ind
 import type { UserTaskAcceptance } from "../../domains/user-tasks/acceptance.js";
 import type { UserTaskEdit, UserTaskPlacement } from "../../domains/user-tasks/store.js";
 import type { ReloadTarget } from "../../session-control/reload-report.js";
-import type { ExportRequest } from "../../session-control/slash-command-types.js";
+import type { ContextWikiAction, ExportRequest } from "../../session-control/slash-command-types.js";
 import type { createSessionExtensionHosting } from "../session-extension-hosting.js";
 import type { BootSurfaceInput, BootSurfaceSeams } from "./surface.js";
 
@@ -50,6 +50,7 @@ type AcpCommandHostInput = Pick<
 		acpExtensions: ReturnType<typeof createSessionExtensionHosting>;
 		acpHostToolEvents: ReturnType<BootSurfaceSeams["createHostToolEvents"]>;
 		acpWorkerRuns: ReturnType<BootSurfaceSeams["followWorkerRuns"]>;
+		wikiRuntime?: BootSurfaceInput["wikiRuntime"];
 	};
 
 /** The host an ACP session's slash commands run against (`acpCommandControl`'s argument), bound to the wired session. */
@@ -84,6 +85,7 @@ export function acpCommandHost(input: AcpCommandHostInput): Parameters<typeof ac
 		session,
 		toolRegistry,
 		userTasks,
+		wikiRuntime,
 	} = input;
 	return {
 		...(chat.attach ? { attach: chat.attach } : {}),
@@ -196,7 +198,10 @@ export function acpCommandHost(input: AcpCommandHostInput): Parameters<typeof ac
 			: {}),
 		// The context verbs the TUI reaches through its hub. Each answers the
 		// wire client with how it ended, because nothing else reaches one.
-		runContextWiki: async (query?: string): Promise<AcpHostReport> => {
+		runContextWiki: async (query?: string, action?: ContextWikiAction): Promise<AcpHostReport> => {
+			if (wikiRuntime) {
+				return wikiRuntime.runCommand(process.cwd(), query, action);
+			}
 			const snapshot = await readWikiSnapshot(process.cwd());
 			return { level: "info", text: formatWikiRead(snapshot, query).join("\n") };
 		},

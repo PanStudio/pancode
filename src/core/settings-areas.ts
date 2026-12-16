@@ -80,7 +80,7 @@ export const SETTINGS_AREA_GROUPS: Readonly<Record<SettingsAreaId, readonly stri
 		"Graphical app",
 	],
 	workers: ["Automatic routing", "Hosts", "Limits & retries", "Run history", "Loops"],
-	context: ["Compaction", "Context cleanup", "Proactive memory", "Semantic search"],
+	context: ["Compaction", "Context cleanup", "Proactive memory", "Semantic search", "Wiki"],
 	safety: ["Autonomy", "Safety judge", "Worker approvals", "Sandbox", "Review", "Spending & tool limits"],
 	workspace: ["New windows", "Git", "Task copies", "Store", "Hub", "External agents", "Plugins"],
 	advanced: [

@@ -66,7 +66,13 @@ export {
 	type BootstrapParserOutcome,
 	readPancodeState,
 } from "./state.js";
-export { runWikiGenerate } from "./wiki/generate.js";
+export { findResumableWikiStagingDir, runWikiGenerate } from "./wiki/generate.js";
+export {
+	createWikiIdleUpdater,
+	WIKI_IDLE_BATCH_PAGES,
+	type WikiIdleUpdater,
+	type WikiIdleUpdaterDeps,
+} from "./wiki/idle-update.js";
 export {
 	captureWikiLandingAfter,
 	captureWikiLandingBefore,
@@ -87,6 +93,14 @@ export {
 	currentWikiGitHead,
 	readWikiMeta,
 } from "./wiki/meta.js";
+export {
+	type ComputeWikiPreflightInput,
+	computeWikiPreflight,
+	formatWikiPreflight,
+	type WikiPreflightAction,
+	type WikiPreflightResult,
+	type WikiPreflightRouteInput,
+} from "./wiki/preflight.js";
 export {
 	formatWikiRead,
 	type ReadWikiSnapshotOptions,

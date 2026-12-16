@@ -50,6 +50,14 @@ import type { ReloadTarget } from "./reload-report.js";
 import type { CommandArgsSpec, ParsedArgs } from "./slash-spec.js";
 import type { WorkerEntryState } from "./worker-stream.js";
 
+/** Actions supported by `/context wiki` across TUI and ACP surfaces. */
+export type ContextWikiAction =
+	| { kind: "read"; query?: string }
+	| { kind: "generate"; depth?: "simple" | "medium" | "detailed"; maxPages?: number; confirm: boolean }
+	| { kind: "update"; maxPages?: number; confirm: boolean }
+	| { kind: "stop" }
+	| { kind: "continue"; maxPages?: number; confirm: boolean };
+
 /** Actions supported by `/voice` in the interactive terminal. */
 export type VoiceSlashAction =
 	| "menu"
@@ -126,7 +134,7 @@ type SlashCommandVariant =
 	| { kind: "context-clear"; options: ContextClearCommandOptions }
 	| { kind: "context-refresh" }
 	/** `query` is omitted for the catalog, `"--changed"` for drifted pages, or a page ID/path/title/cursor token. */
-	| { kind: "context-wiki"; query?: string }
+	| { kind: "context-wiki"; query?: string; action?: ContextWikiAction }
 	/** `ref` is the turnId an `[evicted ...]` marker names. */
 	| { kind: "context-recall"; ref: string }
 	| { kind: "context-recover"; handoffId: string; action: "reduce" | "deliver" }
@@ -466,7 +474,7 @@ interface SessionCommandContext {
 	 * view, or page detail. Never submits a turn, mutates model context, or
 	 * journals a session entry. Optional until the host wires it.
 	 */
-	runContextWiki?: (query?: string) => void;
+	runContextWiki?: (query?: string, action?: ContextWikiAction) => void;
 	/**
 	 * Read an evicted tool-result body back into the transcript by ref, and
 	 * record the `contextRecall` entry. Transcript-only: an operator recall

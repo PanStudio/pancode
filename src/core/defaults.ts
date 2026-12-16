@@ -632,6 +632,7 @@ export interface ContextSettings {
 	compaction: DurableCompactionSettings;
 	memory: MemorySettings;
 	semantic: SemanticSettings;
+	wiki: { autoUpdate: boolean };
 }
 
 export interface SafetySettings {

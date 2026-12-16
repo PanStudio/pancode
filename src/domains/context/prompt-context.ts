@@ -16,6 +16,7 @@ import {
 } from "./pancode-md.js";
 import { readPancodeState } from "./state.js";
 import { readWikiMeta } from "./wiki/meta.js";
+import { readWikiSnapshotSync } from "./wiki/reader-snapshot.js";
 import { wikiCompletenessFromMeta } from "./wiki/staleness.js";
 
 /**
@@ -162,7 +163,41 @@ export function renderPromptContext(cwd: string, options: PromptContextOptions =
 	const meta = readWikiMeta(cwd);
 	if (meta) {
 		const completeness = wikiCompletenessFromMeta(meta);
-		const notes = [`recorded ${meta.updatedAt}; source freshness unchecked here`];
+		const snapshot = readWikiSnapshotSync(cwd);
+		const contentPages = snapshot.pages.filter((page) => !page.generated);
+		const changed = contentPages.filter((page) => page.status === "changed");
+		const pending = contentPages.filter((page) => page.status === "pending");
+		const hasUnknown =
+			contentPages.some((page) => page.status === "unknown") ||
+			snapshot.integrity.state !== "ok" ||
+			snapshot.git.state === "unavailable" ||
+			snapshot.pagesTruncated;
+		const freshnessParts: string[] = [];
+		if (changed.length > 0) {
+			freshnessParts.push(
+				`${changed.length} out-of-date page(s): ${changed
+					.slice(0, 5)
+					.map((page) => page.path)
+					.join(", ")}${changed.length > 5 ? ` (+${changed.length - 5} more)` : ""}`,
+			);
+		}
+		if (pending.length > 0) {
+			freshnessParts.push(
+				`${pending.length} pending refresh page(s): ${pending
+					.slice(0, 5)
+					.map((page) => page.path)
+					.join(", ")}${pending.length > 5 ? ` (+${pending.length - 5} more)` : ""}`,
+			);
+		} else if (snapshot.completeness.pagesPending > 0) {
+			freshnessParts.push(`${snapshot.completeness.pagesPending} pending page(s)`);
+		}
+		const freshnessNote =
+			freshnessParts.length > 0
+				? freshnessParts.join("; ")
+				: hasUnknown
+					? "source freshness unverified"
+					: "sources current";
+		const notes = [`recorded ${meta.updatedAt}; ${freshnessNote}`];
 		if (completeness && completeness.owed > 0)
 			notes.push(
 				`incomplete: ${completeness.pagesWritten} of ${completeness.pagesPlanned} planned pages validated, ${completeness.owed} owed`,

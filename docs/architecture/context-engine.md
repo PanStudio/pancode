@@ -361,10 +361,17 @@ Repository Source Code
 | Dimension | Structural Codemap | Markdown Architecture Wiki |
 | :--- | :--- | :--- |
 | **Artifact** | `.pancode/codemap.json` (schema v5) | `.pancode/wiki/**/*.md` + `meta.json` |
-| **Generation** | `pancode context index` (model-free); `context init` can also generate guidance | `pancode context wiki` (worker dispatches) |
-| **Inference Cost** | 0 tokens (pure AST and lexical parsing) | Planning turn + 1 worker dispatch per page |
-| **Prompt Representation** | Snapshot availability and bounded orientation, with `code_nav` retrieval pointers | Bounded checkpoint-coverage hint; pages are retrieved with `code_nav mode=wiki` |
-| **Update Triggers** | Session-start reconciliation, notified tool edits, and explicit index/refresh commands; `code_nav` reconciles a read-only in-memory index without writing the artifact | Explicit operator command |
+| **Generation** | `pancode context index` (model-free); `context init` can also generate guidance | `pancode context wiki` or `/context wiki generate|update|continue|stop` (worker dispatches) |
+| **Inference Cost** | 0 tokens (pure AST and lexical parsing) | Planning turn + 1 worker dispatch per page; preflight reports pages, model, likely time, and likely cost (or `not priced`) before any model call |
+| **Prompt Representation** | Snapshot availability and bounded orientation, with `code_nav` retrieval pointers | Bounded checkpoint-coverage and source-freshness hint (`sources current`, `N out-of-date page(s): ...`, or `source freshness unverified`); pages are retrieved with `code_nav mode=wiki` |
+| **Update Triggers** | Session-start reconciliation, notified tool edits, and explicit index/refresh commands; `code_nav` reconciles a read-only in-memory index without writing the artifact | Explicit operator command (`pancode context wiki`, `/context wiki`), or bounded idle batches on `routes.side` when `context.wiki.autoUpdate` is `true` |
+
+### Wiki commands, preflight, freshness, and idle updates
+
+- **Conversation and CLI commands**: `/context wiki` supports `generate`, `update`, `continue`, and `stop`, with `--confirm` to run after inspecting the preflight preview. `pancode context wiki` supports `--preview`, `--max-pages <N>`, and `--side` alongside `--update`, `--retry-pending`, `--replan`, and `--status`. Stopping a run aborts in-flight dispatches and keeps `.pancode/wiki-staging-*` and its `_plan.json` checkpoint intact so a later `continue` resumes without losing completed pages or touching the live `.pancode/wiki` tree.
+- **Preflight preview**: `computeWikiPreflight` ([preflight.ts](../../src/domains/context/wiki/preflight.ts)) runs with zero model calls and zero disk writes. Every CLI wiki run and `/context wiki` preview prints pages to write, resolved model, likely time, and likely cost rendered through `src/core/telemetry/render.ts` (or `not priced` when the connection carries no pricing).
+- **Out-of-date marking**: Page dependency freshness is evaluated consistently across `pancode context wiki --status`, `code_nav mode=wiki`, and the compiled `<wiki>` prompt hint ([prompt-context.ts](../../src/domains/context/prompt-context.ts)), which lists up to five out-of-date page paths whenever any content page has drifted from its recorded source hashes.
+- **Idle auto-update**: When `context.wiki.autoUpdate` is `true` (default `false`), `createWikiIdleUpdater` ([idle-update.ts](../../src/domains/context/wiki/idle-update.ts)) debounces idle wakeups and refreshes changed or pending pages in bounded batches (`WIKI_IDLE_BATCH_PAGES = 3`) on `routes.side`, yielding and aborting immediately when foreground work starts.
 
 <details>
 <summary>Structural index schema v5 and symbol resolution</summary>

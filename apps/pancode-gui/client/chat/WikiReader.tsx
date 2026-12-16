@@ -141,6 +141,7 @@ export function WikiReader(props: {
 						<div className="drill__actions">
 							{actionBtn(view ? "Catalog" : "Load catalog", () => invoke())}
 							{actionBtn("Changed pages", () => invoke("--changed"))}
+							{actionBtn("Preview update", () => invoke("update"))}
 						</div>
 					) : null}
 					{access.reason !== null ? (

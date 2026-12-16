@@ -9,7 +9,7 @@ const OPEN_LINE_RE = /^ {2}open: \/context wiki (cursor:v1:[A-Za-z0-9_-]{1,190})
 const ENTRY_ID_RE = /^- (\S+) \[/u;
 
 export type WikiCursorToken = `cursor:v1:${string}`;
-export type WikiActionToken = "--changed" | WikiCursorToken;
+export type WikiActionToken = "--changed" | "update" | WikiCursorToken;
 
 export interface WikiReaderAccess {
 	readonly supported: boolean;
@@ -78,6 +78,7 @@ export function wikiReaderAccess(input: {
 export function buildWikiCommandRequest(token?: string): CommandRequest | null {
 	if (token === undefined) return { command: "context", argv: ["wiki"] };
 	if (token === "--changed") return { command: "context", argv: ["wiki", "--changed"] };
+	if (token === "update") return { command: "context", argv: ["wiki", "update"] };
 	return isValidWikiCursorToken(token) ? { command: "context", argv: ["wiki", token] } : null;
 }
 

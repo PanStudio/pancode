@@ -138,6 +138,7 @@ export function createAppSlash(scope: ApplicationScope) {
 		...(deps.onInit ? { onInit: deps.onInit } : {}),
 		...(deps.onContextClear ? { onContextClear: deps.onContextClear } : {}),
 		...(deps.onContextRefresh ? { onContextRefresh: deps.onContextRefresh } : {}),
+		...(deps.runContextWikiCommand ? { runContextWikiCommand: deps.runContextWikiCommand } : {}),
 		stateDir: deps.stateDir,
 		shutdown: () => scope.applicationController.shutdown(),
 		reloadClasses: createInteractiveReload(

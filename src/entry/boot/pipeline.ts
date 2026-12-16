@@ -1117,6 +1117,7 @@ async function runBootRuntime(
 		toolRegistry: registry.toolRegistry,
 		unsubscribeChatShutdown: chatBoot.unsubscribeChatShutdown,
 		userTasks: registry.userTasks,
+		wikiRuntime: chatBoot.wikiRuntime,
 		worktreeRecovery,
 		yoloRefusal: autonomy.yoloRefusal,
 		cells: surfaceCells,

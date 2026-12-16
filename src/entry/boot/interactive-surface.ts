@@ -87,6 +87,7 @@ export async function runInteractiveSurface(surface: BootSurfaceInput, seams: Bo
 		toolBootstrap,
 		toolRegistry,
 		userTasks,
+		wikiRuntime,
 		worktreeRecovery,
 		yoloRefusal,
 	} = surface;
@@ -418,6 +419,7 @@ export async function runInteractiveSurface(surface: BootSurfaceInput, seams: Bo
 					},
 				}
 			: {}),
+		runContextWikiCommand: wikiRuntime.runCommand,
 		// An unscoped caller gets the scope that cannot outlive this session.
 		onSetThinkingLevel: (level, scope, source) =>
 			clampAtScope({ thinkingLevel: level }, scope ?? "session", source ?? "settings-ui"),

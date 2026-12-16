@@ -348,16 +348,49 @@ export function createSlashContext(scope: SlashRuntimeScope): SlashCommandContex
 					appendCommandNotice("error", `[/context recover] ${error instanceof Error ? error.message : String(error)}`),
 				);
 		},
-		runContextWiki: (query) => {
+		runContextWiki: (query, action) => {
 			const workspaceCwd = cwd();
 			const dispatchedSessionId = deps.chat.getSessionId();
 			const dispatchedMetaId = deps.session?.current()?.id ?? null;
 			const isStaleSession = (): boolean =>
 				deps.chat.getSessionId() !== dispatchedSessionId || (deps.session?.current()?.id ?? null) !== dispatchedMetaId;
+			const runCommand = scope.runContextWikiCommand ?? deps.runContextWikiCommand;
+			if (runCommand) {
+				void runCommand(workspaceCwd, query, action, {
+					notice: (level, text) => {
+						if (isStaleSession()) return;
+						appendCommandNotice(level, text);
+					},
+				})
+					.then((result) => {
+						if (isStaleSession()) return;
+						if (result.level === "error" || result.level === "warn" || result.level === "success") {
+							appendCommandNotice(result.level, result.text);
+							return;
+						}
+						const lines = result.text.split("\n");
+						if (lines.length === 0 || (lines.length === 1 && lines[0] === "")) return;
+						deps.chatPanel.appendReplayBlock((width) => {
+							const safeWidth = Math.max(1, width);
+							return lines.flatMap((line) => wrapTextWithAnsi(line, safeWidth));
+						});
+						deps.requestRender();
+					})
+					.catch((error: unknown) => {
+						if (isStaleSession()) return;
+						appendCommandNotice("error", `[/context wiki] ${error instanceof Error ? error.message : String(error)}`);
+					});
+				return;
+			}
+			if (action && action.kind !== "read") {
+				appendCommandNotice("error", "[/context wiki] wiki actions are not wired in this session");
+				return;
+			}
+			const effectiveQuery = action?.kind === "read" ? (action.query ?? query) : query;
 			void readWikiSnapshot(workspaceCwd)
 				.then((snapshot) => {
 					if (isStaleSession()) return;
-					const lines = formatWikiRead(snapshot, query);
+					const lines = formatWikiRead(snapshot, effectiveQuery);
 					if (lines.length === 0) return;
 					deps.chatPanel.appendReplayBlock((width) => {
 						const safeWidth = Math.max(1, width);

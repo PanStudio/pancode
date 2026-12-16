@@ -27,6 +27,7 @@ export interface RunContextRefreshInput {
 	now?: () => Date;
 	onProgress?: BootstrapProgressSink;
 	wiki?: boolean;
+	wikiOnlyPages?: ReadonlyArray<string>;
 	wikiGenerate?: WikiGenerate;
 	/**
 	 * Resolved wire model id of the documenter's connection, recorded on the wiki
@@ -233,6 +234,7 @@ export async function runContextRefresh(input: RunContextRefreshInput = {}): Pro
 			mode: "update",
 			...(input.decisions ? { decisions: input.decisions } : {}),
 			model: input.wikiModel ?? "unresolved-documenter-connection",
+			...(input.wikiOnlyPages && input.wikiOnlyPages.length > 0 ? { onlyPages: input.wikiOnlyPages } : {}),
 			...(input.wikiGenerate ? { generate: input.wikiGenerate } : {}),
 			...(input.onProgress ? { onProgress: input.onProgress } : {}),
 		});

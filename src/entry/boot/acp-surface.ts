@@ -155,6 +155,7 @@ export async function runAcpSurface(
 		toolRegistry,
 		unsubscribeChatShutdown,
 		userTasks,
+		wikiRuntime,
 		yoloRefusal,
 	} = surface;
 	const { cells } = surface;
@@ -411,6 +412,7 @@ export async function runAcpSurface(
 								session,
 								toolRegistry,
 								userTasks,
+								wikiRuntime,
 							}),
 						),
 					}

@@ -9,6 +9,7 @@ import type { SettingsOrigin } from "../core/settings-layers.js";
 import type { TelemetryHub } from "../core/telemetry/hub.js";
 import type { ConfigChangeSource } from "../core/telemetry/live-events.js";
 import type { HostSettingOrigin } from "../core/terminal-host.js";
+import type { NoticeLevel } from "../core/views/notice-words.js";
 import type { AgentsContract } from "../domains/agents/contract.js";
 import type { AttachPagePort } from "../domains/attach/index.js";
 import type { ContextState } from "../domains/context/index.js";
@@ -35,6 +36,7 @@ import type { ChatLoop } from "../session-control/chat-loop.js";
 import type { ReloadClassesController } from "../session-control/reload-report.js";
 import type {
 	ContextClearCommandOptions,
+	ContextWikiAction,
 	InitCommandOptions,
 	RunIo,
 	SlashCommandContext,
@@ -264,6 +266,13 @@ export interface InteractiveDeps {
 	onContextClear?: (options: ContextClearCommandOptions, io?: RunIo) => Promise<void>;
 	/** Run /context refresh: re-index codewiki and refresh .pancode state without touching PANCODE.md. */
 	onContextRefresh?: (io?: RunIo) => Promise<void>;
+	/** Run /context wiki read/generate/update/stop/continue through the boot wiki runtime. */
+	runContextWikiCommand?: (
+		cwd: string,
+		query?: string,
+		action?: ContextWikiAction,
+		io?: { notice?: (level: NoticeLevel, text: string) => void },
+	) => Promise<{ level: NoticeLevel; text: string }>;
 	/**
 	 * Advance the orchestrator connection one step forward through `provider.scope`.
 	 * False means nothing moved, which the UI answers with a notice: the keys are

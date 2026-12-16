@@ -21,7 +21,7 @@ export {
 	warmableBackend,
 } from "./cache-deployment.js";
 export { AGENT_ROLE_TOOLS_REQUIRED_REASON, supportsAgentRoleTools } from "./capabilities.js";
-export { resolveEffectivePricing } from "./catalog.js";
+export { calculatePricingCostUsd, type EffectivePricing, resolveEffectivePricing } from "./catalog.js";
 export {
 	assertSideTargetAvailable,
 	coldRouteDecision,

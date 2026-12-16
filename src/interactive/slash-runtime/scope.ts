@@ -17,6 +17,7 @@ export interface SlashRuntimeScope {
 	readonly cwd: () => string;
 	readonly resources: InteractiveSlashRuntimeDeps["resources"];
 	readonly userTasks: InteractiveSlashRuntimeDeps["userTasks"];
+	readonly runContextWikiCommand?: InteractiveSlashRuntimeDeps["runContextWikiCommand"];
 	// The last rejected settings reload, for /doctor; the runtime's bus subscription writes it.
 	readonly settingsReloadFailure: string | null;
 	readonly oracleBriefingSources: () => Omit<OracleDigestSources, "question">;
