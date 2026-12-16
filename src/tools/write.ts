@@ -5,7 +5,7 @@ import { Type } from "typebox";
 import { ToolNames } from "../core/tool-names.js";
 import { DIFF_SKIPPED_NOTE } from "../core/views/diff-rows.js";
 import type { BuiltinToolSurface } from "./builtin-tool-catalog.js";
-import { type EditDiffDocumentResult, generateEditDiffDocument } from "./edit-diff.js";
+import { type EditDiffDocumentResult, formatDiffFilePath, generateEditDiffDocument } from "./edit-diff.js";
 import { PublishError, publishFileAtomically, withFileMutationQueue } from "./file-mutation-queue.js";
 import { harnessRecipeWriteNote } from "./harness-note.js";
 import { absolutePathMissingRoot, resolveMutationTarget } from "./path-utils.js";
@@ -87,7 +87,10 @@ export const writeTool: BuiltinToolSurface = {
 					}
 					const diffResult = skipDiff
 						? undefined
-						: generateEditDiffDocument(previousContent, content, { filePath, newFile: previous === null });
+						: generateEditDiffDocument(previousContent, content, {
+								filePath: formatDiffFilePath(process.cwd(), filePath),
+								newFile: previous === null,
+							});
 					const diffDoc = diffResult?.diffDoc;
 					const file = await publishFileAtomically(filePath, content, admitTarget ? { admitTarget } : {});
 					// Only a diffed overwrite can prove the bytes did not change.

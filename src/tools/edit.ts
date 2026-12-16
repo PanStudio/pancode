@@ -13,6 +13,7 @@ import {
 	applyLargeExactEdits,
 	type Edit,
 	type EditDiffDocumentResult,
+	formatDiffFilePath,
 	generateEditDiffDocument,
 	normalizeToLF,
 	prepareEditArguments,
@@ -162,7 +163,7 @@ export const editTool: BuiltinToolSurface = {
 					let diff: EditDiffDocumentResult | undefined;
 					let summary = `${edits.length} replacement(s)`;
 					if (notebook) {
-						const result = editNotebook(normalizeToLF(content), edits, cells, pathArg);
+						const result = editNotebook(normalizeToLF(content), edits, cells, pathArg, filePath);
 						finalContent = bom + restoreLineEndings(result.content, originalEnding);
 						diff = result.diff;
 						summary = result.summary;
@@ -172,7 +173,9 @@ export const editTool: BuiltinToolSurface = {
 						const applied = applyEditsToNormalizedContent(normalizeToLF(content), edits, pathArg);
 						finalContent = bom + restoreLineEndings(applied.newContent, originalEnding);
 						if (Buffer.byteLength(finalContent, "utf8") <= DIFF_LIMIT) {
-							diff = generateEditDiffDocument(applied.baseContent, applied.newContent, { filePath });
+							diff = generateEditDiffDocument(applied.baseContent, applied.newContent, {
+								filePath: formatDiffFilePath(process.cwd(), filePath),
+							});
 						}
 					}
 					const file = await publishFileAtomically(filePath, finalContent, admitTarget ? { admitTarget } : {});

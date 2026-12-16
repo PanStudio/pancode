@@ -591,11 +591,17 @@ function DiffDocumentView({ panel, doc, detail }: { panel: DiffPanel; doc: DiffD
 					{pathDetail === null ? (
 						<StatusMark tone={tone} label={panel.label} />
 					) : (
-						<StatusMark tone={tone} label={panel.label} detail={pathDetail} />
+						<StatusMark tone={tone} label={panel.label} detail={pathDetail} title={pathDetail} />
 					)}
-					<span className="diff__counts">{view.headline}</span>
+					<span className="diff__counts" title={view.headline}>
+						{view.headline}
+					</span>
 				</div>
-				{view.subline !== undefined ? <p className="diff__subline">{view.subline}</p> : null}
+				{view.subline !== undefined ? (
+					<p className="diff__subline" title={view.subline}>
+						{view.subline}
+					</p>
+				) : null}
 			</div>
 		);
 	}
@@ -701,11 +707,20 @@ export const DiffView = memo(function DiffView({
 							tone={panel.provenance === "applied" ? "success" : panel.provenance === "rejected" ? "fail" : "warn"}
 							label={panel.label}
 							detail={panel.path}
+							title={panel.path}
 						/>
 					)}
-					{counts === null ? null : <span className="diff__counts">{counts}</span>}
+					{counts === null ? null : (
+						<span className="diff__counts" title={counts}>
+							{counts}
+						</span>
+					)}
 				</div>
-				{panel.note === null ? null : <p className="diff__subline">{panel.note}</p>}
+				{panel.note === null ? null : (
+					<p className="diff__subline" title={panel.note}>
+						{panel.note}
+					</p>
+				)}
 			</div>
 		);
 	}

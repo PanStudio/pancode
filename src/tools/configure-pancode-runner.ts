@@ -727,15 +727,18 @@ async function runRollback(
 		];
 		const restoredPaths = [...touchedControls, ...[...touchedConnectionIds].map((id) => `connections.${id}`)];
 		const fileName = targetScope === "project" ? ".pancode/settings.local.yaml" : "settings.yaml";
-		const { lines: restoredLines, unifiedDiff: diff } = diffSettingsChanges(
-			beforeRollback,
-			afterRollback,
-			restoredEntries,
-			"before-rollback",
-			"restored",
-			fileName,
-		);
+		const {
+			lines: restoredLines,
+			beforeYaml,
+			afterYaml,
+		} = diffSettingsChanges(beforeRollback, afterRollback, restoredEntries, "before-rollback", "restored", fileName);
 		if (restoredLines.length === 0) return noop();
+		const diffDoc = generateDiffDocument({
+			filePath: fileName,
+			before: beforeYaml,
+			after: afterYaml,
+			language: "yaml",
+		});
 		await appendSettingsChangeLog(randomUUID(), {
 			action: "rollback",
 			rolledBackId: entry.id,
@@ -747,11 +750,12 @@ async function runRollback(
 			changes: restoredLines,
 		});
 		const syncNotice = await syncUserWindowPaths(targetScope, restoredPaths);
-		const rollbackOutput = `Rolled back ${entry.path} (${entry.id}).\n${diff}\n${settingEffectMessage(restoredPaths)}`;
+		const fileLabel = targetScope === "project" ? " in .pancode/settings.local.yaml" : "";
+		const summary = `Rolled back ${entry.path} (${entry.id})${fileLabel}. ${settingEffectMessage(restoredPaths)}`;
 		return {
 			kind: "ok",
-			output: syncNotice !== null ? `${rollbackOutput}\n${syncNotice}` : rollbackOutput,
-			details,
+			output: syncNotice !== null ? `${summary}\n${syncNotice}` : summary,
+			details: { ...details, diffDoc },
 		};
 	} catch (error) {
 		return { kind: "error", message: error instanceof Error ? error.message : String(error) };

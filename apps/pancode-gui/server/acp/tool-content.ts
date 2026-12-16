@@ -136,6 +136,105 @@ function isDiffDocRecord(value: unknown): value is Record<string, unknown> {
 	);
 }
 
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+	return typeof value === "object" && value !== null && !Array.isArray(value);
+}
+
+function stripSpansFromCodeRows(rows: unknown[]): { rows: unknown[]; stripped: boolean } {
+	let stripped = false;
+	const next = rows.map((row) => {
+		if (!isPlainObject(row) || row.spans === undefined) return row;
+		stripped = true;
+		const { spans: _omit, ...rest } = row;
+		return rest;
+	});
+	return { rows: next, stripped };
+}
+
+function stripSpansFromTableRows(rows: unknown[]): { rows: unknown[]; stripped: boolean } {
+	let stripped = false;
+	const next = rows.map((row) => {
+		if (!isPlainObject(row) || !Array.isArray(row.changes)) return row;
+		let rowChanged = false;
+		const nextChanges = row.changes.map((c) => {
+			if (!isPlainObject(c) || (c.beforeSpans === undefined && c.afterSpans === undefined)) return c;
+			stripped = true;
+			rowChanged = true;
+			const { beforeSpans: _b, afterSpans: _a, ...rest } = c;
+			return rest;
+		});
+		return rowChanged ? { ...row, changes: nextChanges } : row;
+	});
+	return { rows: next, stripped };
+}
+
+function stripDiffDocSpans(doc: Record<string, unknown>): { doc: Record<string, unknown>; stripped: boolean } {
+	const body = record(doc.body);
+	switch (body.kind) {
+		case "code":
+		case "fallback": {
+			if (!Array.isArray(body.rows)) return { doc, stripped: false };
+			const res = stripSpansFromCodeRows(body.rows);
+			return res.stripped
+				? { doc: { ...doc, body: { ...body, rows: res.rows } }, stripped: true }
+				: { doc, stripped: false };
+		}
+		case "table": {
+			if (!Array.isArray(body.rows)) return { doc, stripped: false };
+			const res = stripSpansFromTableRows(body.rows);
+			return res.stripped
+				? { doc: { ...doc, body: { ...body, rows: res.rows } }, stripped: true }
+				: { doc, stripped: false };
+		}
+		case "structured": {
+			if (!Array.isArray(body.entries)) return { doc, stripped: false };
+			let stripped = false;
+			const entries = body.entries.map((entry) => {
+				if (!isPlainObject(entry) || (entry.beforeSpans === undefined && entry.afterSpans === undefined)) return entry;
+				stripped = true;
+				const { beforeSpans: _b, afterSpans: _a, ...rest } = entry;
+				return rest;
+			});
+			return stripped ? { doc: { ...doc, body: { ...body, entries } }, stripped: true } : { doc, stripped: false };
+		}
+		case "prose": {
+			if (!Array.isArray(body.blocks)) return { doc, stripped: false };
+			let stripped = false;
+			const blocks = body.blocks.map((block) => {
+				if (!isPlainObject(block)) return block;
+				let changed = false;
+				let next: Record<string, unknown> = block;
+				if (block.beforeSpans !== undefined || block.afterSpans !== undefined) {
+					const { beforeSpans: _b, afterSpans: _a, ...rest } = block;
+					next = rest;
+					changed = true;
+					stripped = true;
+				}
+				if (Array.isArray(next.codeRows)) {
+					const cr = stripSpansFromCodeRows(next.codeRows);
+					if (cr.stripped) {
+						next = { ...next, codeRows: cr.rows };
+						changed = true;
+						stripped = true;
+					}
+				}
+				if (Array.isArray(next.tableRows)) {
+					const tr = stripSpansFromTableRows(next.tableRows);
+					if (tr.stripped) {
+						next = { ...next, tableRows: tr.rows };
+						changed = true;
+						stripped = true;
+					}
+				}
+				return changed ? next : block;
+			});
+			return stripped ? { doc: { ...doc, body: { ...body, blocks } }, stripped: true } : { doc, stripped: false };
+		}
+		default:
+			return { doc, stripped: false };
+	}
+}
+
 function diffDocArrayKey(body: Record<string, unknown>): "rows" | "blocks" | "entries" | null {
 	if (body.kind === "prose" && Array.isArray(body.blocks)) return "blocks";
 	if (body.kind === "structured" && Array.isArray(body.entries)) return "entries";
@@ -145,26 +244,57 @@ function diffDocArrayKey(body: Record<string, unknown>): "rows" | "blocks" | "en
 	return null;
 }
 
+function diffDocBodyLength(doc: Record<string, unknown>): number {
+	const body = record(doc.body);
+	if (body.kind === "prose" && Array.isArray(body.blocks)) {
+		if (body.blocks.length === 1 && isPlainObject(body.blocks[0])) {
+			const only = body.blocks[0];
+			if (Array.isArray(only.codeRows) && only.codeRows.length > 0) return only.codeRows.length;
+			if (Array.isArray(only.tableRows) && only.tableRows.length > 0) return only.tableRows.length;
+		}
+		return body.blocks.length;
+	}
+	const key = diffDocArrayKey(body);
+	return key === null ? 0 : (body[key] as unknown[]).length;
+}
+
 function trimDiffDocTail(
 	doc: Record<string, unknown>,
 	fraction: number,
 ): { doc: Record<string, unknown>; shed: boolean } {
 	const body = record(doc.body);
+	const markTruncated = (nextBody: Record<string, unknown>): { doc: Record<string, unknown>; shed: boolean } => ({
+		shed: true,
+		doc: {
+			...doc,
+			body: nextBody,
+			truncated: true,
+			truncationNote: typeof doc.truncationNote === "string" ? doc.truncationNote : DIFF_DOC_TRUNCATION_NOTE,
+		},
+	});
+	const keepCount = (len: number): number => {
+		const drop = Math.max(1, Math.ceil(len * fraction));
+		return Math.max(0, len - drop);
+	};
+
+	if (body.kind === "prose" && Array.isArray(body.blocks) && body.blocks.length === 1 && isPlainObject(body.blocks[0])) {
+		const only = body.blocks[0];
+		if (Array.isArray(only.codeRows) && only.codeRows.length > 0) {
+			const nextRows = only.codeRows.slice(0, keepCount(only.codeRows.length));
+			return markTruncated({ ...body, blocks: [{ ...only, codeRows: nextRows }] });
+		}
+		if (Array.isArray(only.tableRows) && only.tableRows.length > 0) {
+			const nextRows = only.tableRows.slice(0, keepCount(only.tableRows.length));
+			return markTruncated({ ...body, blocks: [{ ...only, tableRows: nextRows }] });
+		}
+	}
+
 	const key = diffDocArrayKey(body);
 	if (key === null) return { doc, shed: false };
 	const items = body[key] as unknown[];
 	if (items.length === 0) return { doc, shed: false };
-	const drop = Math.max(1, Math.ceil(items.length * fraction));
-	const nextItems = items.slice(0, Math.max(0, items.length - drop));
-	return {
-		shed: true,
-		doc: {
-			...doc,
-			body: { ...body, [key]: nextItems },
-			truncated: true,
-			truncationNote: typeof doc.truncationNote === "string" ? doc.truncationNote : DIFF_DOC_TRUNCATION_NOTE,
-		},
-	};
+	const nextItems = items.slice(0, keepCount(items.length));
+	return markTruncated({ ...body, [key]: nextItems });
 }
 
 /**
@@ -208,13 +338,23 @@ function fitRawWithDiffDocs(value: Record<string, unknown>): Record<string, unkn
 		result: { ...(rawResult as Record<string, unknown>), details: detailsCopy },
 	};
 	let bytes = Buffer.byteLength(JSON.stringify(root));
+	if (bytes > RAW_RECORD_MAX_BYTES) {
+		let strippedAny = false;
+		for (const slot of slots) {
+			const res = stripDiffDocSpans(slot.doc);
+			if (res.stripped) {
+				slot.doc = res.doc;
+				slot.container.diffDoc = res.doc;
+				strippedAny = true;
+			}
+		}
+		if (strippedAny) bytes = Buffer.byteLength(JSON.stringify(root));
+	}
 	while (bytes > RAW_RECORD_MAX_BYTES) {
 		let best: { container: Record<string, unknown>; doc: Record<string, unknown> } | null = null;
 		let bestLen = 0;
 		for (const slot of slots) {
-			const body = record(slot.doc.body);
-			const key = diffDocArrayKey(body);
-			const len = key === null ? 0 : (body[key] as unknown[]).length;
+			const len = diffDocBodyLength(slot.doc);
 			if (len > bestLen) {
 				bestLen = len;
 				best = slot;
