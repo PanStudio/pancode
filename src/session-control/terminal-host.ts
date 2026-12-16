@@ -119,6 +119,7 @@ export interface TerminalBinding {
 		creatorSessionId: string,
 		endpoint: HostTab["endpoint"],
 		first: LaunchFirst | undefined,
+		token?: string,
 	): ReturnType<StageSessionLaunch>;
 	/**
 	 * `vector` as a PanTerm program in `cwd` (through wsl.exe from WSL) that PanTerm starts with `env` set, or why it
@@ -249,6 +250,7 @@ const NO_CLIENT = "this PanCode build carries no window control client";
 const TASK_TITLE_MAX = 200;
 /** How long a Panos launch waits for its child to claim the launch, so the caller can name it. */
 const LAUNCH_CHECK_IN_MS = 10_000;
+const LAUNCH_TOKEN = /^[0-9a-f]{32}$/u;
 
 /** The PanCode flags that resume a session instead of starting one (`src/cli/argv.ts`). */
 function resumesSession(arg: string): boolean {
@@ -294,31 +296,28 @@ async function hostPanosLaunch(
 	task: string | undefined,
 	binding: TerminalBinding,
 	sessionId: string,
-): Promise<TerminalResult<{ argv: ReadonlyArray<string>; taskId?: string; launchToken?: string; note?: string }>> {
+): Promise<TerminalResult<{ taskId?: string; launchToken?: string; note?: string }>> {
 	if (task !== undefined && task.length > TERMINAL_TASK_MAX)
 		return failure("refused", `task is over ${TERMINAL_TASK_MAX} characters; put the detail in a file and name it`);
+	if (remote.launchToken !== undefined && !LAUNCH_TOKEN.test(remote.launchToken))
+		return failure("refused", "host tab launch token must be 32 lowercase hex characters");
 	if (binding.stageHostLaunch === undefined) {
 		if (task !== undefined)
 			return failure("unavailable", "this PanCode build carries no mail relay; open the tab without task");
 		const note = "this build carries no mail relay, so the new session does not know who opened it";
-		return { ok: true, argv: remote.argv, note };
+		return { ok: true, note };
 	}
 	try {
 		const mail = task === undefined ? undefined : await taskMail(task, sessionId);
-		const staged = await binding.stageHostLaunch(sessionId, remote.endpoint, mail?.first);
+		const staged = await binding.stageHostLaunch(sessionId, remote.endpoint, mail?.first, remote.launchToken);
 		if (!staged.ok) {
 			const what = task === undefined ? "session launch" : "task";
 			return failure("failed", `the ${what} could not be staged on ${remote.endpoint.id}: ${staged.error}`);
 		}
-		const { hostTabArgv } = await import("../domains/dispatch/index.js");
-		const argv = hostTabArgv(remote.endpoint, {
-			name: remote.name,
-			program: remote.program,
-			env: staged.launch.env,
-			...(remote.cwd !== undefined ? { cwd: remote.cwd } : {}),
-		});
+		if (remote.launchToken !== undefined && staged.launch.token !== remote.launchToken)
+			return failure("failed", "the staged launch token did not match the approved host tab command");
 		const launchToken = staged.launch.token;
-		return { ok: true, argv, launchToken, ...(mail !== undefined ? { taskId: mail.taskId } : {}) };
+		return { ok: true, launchToken, ...(mail !== undefined ? { taskId: mail.taskId } : {}) };
 	} catch (error) {
 		return failure("failed", error instanceof Error ? error.message : String(error));
 	}
@@ -369,7 +368,7 @@ async function programFor(
 		const staged = stages ? await hostPanosLaunch(plan.remote, task, binding, sessionId) : null;
 		if (staged !== null && !staged.ok) return staged;
 		if (staged !== null) ({ taskId, launchToken, note } = staged);
-		built = binding.program(staged?.argv ?? plan.remote.argv, { cwd: plan.cwd, title }, {});
+		built = binding.program(plan.remote.argv, { cwd: plan.cwd, title }, {});
 	} else if (plan.kind === "panos") {
 		const task = plan.task?.trim() || undefined;
 		if (task !== undefined && task.length > TERMINAL_TASK_MAX)

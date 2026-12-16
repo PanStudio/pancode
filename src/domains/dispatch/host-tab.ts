@@ -24,6 +24,7 @@ const HOST_TAB_NAME = /^[a-z0-9][a-z0-9-]{0,31}$/u;
 const NAME_RULE = "1-32 lowercase letters, digits or dashes, starting with a letter or digit";
 const DEFAULT_PANCODE_ENTRY = "pancode worker";
 const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/u;
+const LAUNCH_TOKEN = /^[0-9a-f]{32}$/u;
 /** Above the transport's 10 s connect timeout, so a host that does not answer is reported by ssh itself. */
 const PROBE_TIMEOUT_MS = 15_000;
 const STDERR_TAIL_MAX = 200;
@@ -41,6 +42,8 @@ export interface HostTab {
 	readonly program: string;
 	/** The local argv the tab runs. */
 	readonly argv: ReadonlyArray<string>;
+	/** Launch token pre-minted at admission for a kind=panos tab and baked into `argv`. */
+	readonly launchToken?: string;
 }
 
 function sessionName(name: string): string {
@@ -134,7 +137,12 @@ function panosProgram(endpoint: SshHostEndpoint): string | null {
  */
 export function planHostTab(
 	hostId: string,
-	request: { readonly name?: string; readonly cwd?: string; readonly command?: string },
+	request: {
+		readonly name?: string;
+		readonly cwd?: string;
+		readonly command?: string;
+		readonly launchToken?: string;
+	},
 	hosts: ReadonlyArray<FleetHostSettings> = validateSettingsFile().settings.fleet.hosts,
 ): { readonly ok: true; readonly tab: HostTab } | Refused {
 	const refuse = (error: string): Refused => ({ ok: false, error });
@@ -147,9 +155,13 @@ export function planHostTab(
 				? `name with host is ${NAME_RULE}; the tmux session is pc-<name>`
 				: `host id '${hostId}' gives no session name; pass name, ${NAME_RULE}`,
 		);
-	const { cwd } = request;
+	const { cwd, launchToken } = request;
 	if (cwd !== undefined && (!cwd.startsWith("/") || /\p{Cc}/u.test(cwd)))
 		return refuse("cwd with host is an absolute path on that host");
+	if (launchToken !== undefined) {
+		if (request.command !== undefined) return refuse("launchToken applies only to a Panos host tab");
+		if (!LAUNCH_TOKEN.test(launchToken)) return refuse("launchToken must be 32 lowercase hex characters");
+	}
 	const program = request.command ?? panosProgram(endpoint);
 	if (program === null)
 		return refuse(
@@ -159,8 +171,23 @@ export function planHostTab(
 	// tmux would read a leading dash as one of its own options.
 	if (program.trim().length === 0 || program.startsWith("-")) return refuse("command with host is a shell line");
 	try {
-		const argv = hostTabArgv(endpoint, { name, program, ...(cwd !== undefined ? { cwd } : {}) });
-		return { ok: true, tab: { endpoint, name, program, argv, ...(cwd !== undefined ? { cwd } : {}) } };
+		const argv = hostTabArgv(endpoint, {
+			name,
+			program,
+			...(cwd !== undefined ? { cwd } : {}),
+			...(launchToken !== undefined ? { env: { PANCODE_MAIL_LAUNCH: launchToken } } : {}),
+		});
+		return {
+			ok: true,
+			tab: {
+				endpoint,
+				name,
+				program,
+				argv,
+				...(cwd !== undefined ? { cwd } : {}),
+				...(launchToken !== undefined ? { launchToken } : {}),
+			},
+		};
 	} catch (error) {
 		return refuse(error instanceof Error ? error.message : String(error));
 	}

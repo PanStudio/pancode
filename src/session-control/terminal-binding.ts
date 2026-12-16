@@ -98,10 +98,10 @@ function createMailLaunchHooks(): Pick<TerminalBinding, "stageLaunch" | "awaitLa
 	};
 	return {
 		stageLaunch,
-		async stageHostLaunch(creatorSessionId, endpoint, first) {
+		async stageHostLaunch(creatorSessionId, endpoint, first, token) {
 			try {
 				const { prepareHostSessionLaunch } = await import("../domains/agentives/index.js");
-				return { ok: true, launch: await prepareHostSessionLaunch(creatorSessionId, endpoint, first) };
+				return { ok: true, launch: await prepareHostSessionLaunch(creatorSessionId, endpoint, first, token) };
 			} catch (error) {
 				return { ok: false, error: error instanceof Error ? error.message : String(error) };
 			}

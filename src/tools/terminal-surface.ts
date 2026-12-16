@@ -315,10 +315,12 @@ async function hostTabFor(args: Record<string, unknown>, kind: TerminalKind): Pr
 		return "kind=panos with host needs cwd, an absolute path on that host";
 	if (kind === "command" && command === undefined) return "kind=command needs command";
 	const { planHostTab } = await import("../domains/dispatch/index.js");
+	const launchToken = kind === "panos" ? (await import("../lib/mailbox/store.js")).newLaunchToken() : undefined;
 	const planned = planHostTab(host, {
 		...(name !== undefined ? { name } : {}),
 		...(cwd !== undefined ? { cwd } : {}),
 		...(command !== undefined ? { command } : {}),
+		...(launchToken !== undefined ? { launchToken } : {}),
 	});
 	return planned.ok ? planned.tab : planned.error;
 }
@@ -569,6 +571,16 @@ export const terminalToolSurface = {
 		const admission = admissions.get(args);
 		// Arguments admission never resolved fail closed: whatever could run a shell line is judged as one.
 		if (admission === undefined) {
+			const host = text(args, "host");
+			if (args.action === "open" && host !== undefined) {
+				const remoteCommand = args.kind === "command" ? text(args, "command") : undefined;
+				const reason = unsandboxedReason(args);
+				return shellCall({
+					command: shellJoin(["ssh", "--", host, ...(remoteCommand !== undefined ? [remoteCommand] : [])]),
+					cwd: process.cwd(),
+					...(reason !== null ? { reason } : {}),
+				});
+			}
 			if (args.action === "open" && args.kind === "command" && typeof args.command === "string")
 				return shellCall({
 					command: args.command,

@@ -82,6 +82,7 @@ const RECEIPT_WAIT_MS = 3000;
 const TIMER_MAX_MS = 2_147_000_000;
 /** Receipt states recorded and shown but never handed to the model: they start no turn (maintainer, 2026-12-10). */
 const SILENT_RECEIPTS: ReadonlySet<string> = new Set<TaskReceiptState>(["claimed"]);
+const LAUNCH_TOKEN = /^[0-9a-f]{32}$/u;
 
 /** One admitted envelope for the model, rendered under the untrusted-content banner with its sender's address. */
 export interface MailDelivery {
@@ -298,12 +299,16 @@ export async function prepareSessionLaunch(
 	first?: LaunchFirst,
 	/** Where the record is staged when the child starts on another machine; this machine's `.launch/` otherwise. */
 	stage?: (record: LaunchRecord, mailRoot: string) => Promise<void>,
+	/** A pre-minted launch token (32 lowercase hex), used when admission already baked it into the launch command. */
+	presetToken?: string,
 ): Promise<SessionLaunch> {
 	const createdBy = sessionAddress(creatorSessionId);
 	// Only the process that runs the creator's session writes its ledger; another would fence that writer.
 	const host = hosts.get(creatorSessionId);
 	if (host === undefined) throw new Error(`agent mail is not running for session ${creatorSessionId} in this process`);
-	const token = newLaunchToken();
+	if (presetToken !== undefined && !LAUNCH_TOKEN.test(presetToken))
+		throw new Error("launch token must be 32 lowercase hex characters");
+	const token = presetToken ?? newLaunchToken();
 	const staged = first === undefined ? undefined : { ...first, id: randomUUID(), createdAt: new Date().toISOString() };
 	const record: LaunchRecord = {
 		v: 1,
@@ -328,9 +333,13 @@ export function prepareHostSessionLaunch(
 	creatorSessionId: string,
 	endpoint: RelayEndpoint,
 	first?: LaunchFirst,
+	presetToken?: string,
 ): Promise<SessionLaunch> {
-	return prepareSessionLaunch(creatorSessionId, first, (record, mailRoot) =>
-		stageHostLaunch(creatorSessionId, endpoint, record, mailRoot),
+	return prepareSessionLaunch(
+		creatorSessionId,
+		first,
+		(record, mailRoot) => stageHostLaunch(creatorSessionId, endpoint, record, mailRoot),
+		presetToken,
 	);
 }
 
