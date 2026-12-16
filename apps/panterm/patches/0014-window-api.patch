@@ -1,0 +1,1928 @@
+diff --git a/frontends/rioterm/src/context/mod.rs b/frontends/rioterm/src/context/mod.rs
+index 27a381d..cd71a22 100644
+--- a/frontends/rioterm/src/context/mod.rs
++++ b/frontends/rioterm/src/context/mod.rs
+@@ -1,5 +1,6 @@
+ mod launch;
+ mod lifecycle;
++mod panterm_api;
+ mod placement;
+ mod recovery;
+ mod tabs;
+@@ -84,6 +85,7 @@ pub struct Context<T: EventListener> {
+     pub rich_text_id: usize,
+     pub dimension: ContextDimension,
+     pub title: ContextTitle,
++    pub label: Option<String>,
+     /// An OSC title change arrived while this pane was hidden: the
+     /// render was skipped and must run when the pane surfaces.
+     pub title_dirty: bool,
+@@ -203,6 +205,8 @@ pub struct ContextManager<T: EventListener> {
+     contexts: SmallVec<[ContextGrid<T>; DEFAULT_CONTEXT_CAPACITY]>,
+     parked: panterm::Parked<T>,
+     routes: rustc_hash::FxHashMap<usize, (usize, taffy::NodeId)>,
++    folded_groups: rustc_hash::FxHashSet<String>,
++    strip_fits: std::cell::Cell<usize>,
+     current_index: usize,
+     #[allow(unused)]
+     capacity: usize,
+@@ -316,6 +320,7 @@ fn create_dead_context_with_origin<T: rio_backend::event::EventListener>(
+         rich_text_id,
+         dimension,
+         title: ContextTitle::default(),
++        label: None,
+         title_dirty: false,
+         spawned_program: String::new(),
+         exited: false,
+@@ -587,6 +592,7 @@ impl<T: EventListener + Clone + std::marker::Send + 'static> ContextManager<T> {
+             renderable_content: RenderableContent::new(cursor_state.0.clone()),
+             dimension,
+             title: ContextTitle::default(),
++            label: None,
+             title_dirty: false,
+             spawned_program: spawned_program_name(config),
+             exited: false,
+@@ -665,6 +671,8 @@ impl<T: EventListener + Clone + std::marker::Send + 'static> ContextManager<T> {
+         let mut manager = ContextManager {
+             parked: panterm::Parked::default(),
+             routes: Default::default(),
++            folded_groups: Default::default(),
++            strip_fits: std::cell::Cell::new(usize::MAX),
+             current_index: 0,
+             contexts: smallvec![ContextGrid::new(
+                 initial_context,
+@@ -712,6 +720,8 @@ impl<T: EventListener + Clone + std::marker::Send + 'static> ContextManager<T> {
+         let mut manager = ContextManager {
+             parked: panterm::Parked::default(),
+             routes: Default::default(),
++            folded_groups: Default::default(),
++            strip_fits: std::cell::Cell::new(usize::MAX),
+             current_index: 0,
+             contexts: smallvec![ContextGrid::new(
+                 initial_context,
+diff --git a/frontends/rioterm/src/context/panterm.rs b/frontends/rioterm/src/context/panterm.rs
+index 92ce046..4d534f5 100644
+--- a/frontends/rioterm/src/context/panterm.rs
++++ b/frontends/rioterm/src/context/panterm.rs
+@@ -338,6 +338,9 @@ impl Screen<'_> {
+                 }
+             }
+         }
++        for grid in tabs.all_grids_mut() {
++            grid.settle_zoom(&mut self.sugarloaf);
++        }
+         tabs.keep_only_active_context_visible(&mut self.sugarloaf);
+         let count = tabs.len();
+         self.resize_top_or_bottom_line(count);
+diff --git a/frontends/rioterm/src/context/panterm_api.rs b/frontends/rioterm/src/context/panterm_api.rs
+new file mode 100644
+index 0000000..3663dcc
+--- /dev/null
++++ b/frontends/rioterm/src/context/panterm_api.rs
+@@ -0,0 +1,294 @@
++//! PanTerm window API: tab reordering, grouping, manual group folding, and pane swapping.
++
++use super::panterm::{PaneId, TabId};
++use super::*;
++
++impl<T: EventListener + Clone + Send + 'static> ContextManager<T> {
++    pub fn strip_fits(&self) -> usize {
++        self.strip_fits.get()
++    }
++
++    pub fn set_strip_fits(&self, fits: usize) -> bool {
++        let old = self.strip_fits.replace(fits);
++        old != fits
++    }
++
++    pub fn is_group_folded_manual(&self, key: &str) -> bool {
++        self.folded_groups.contains(key)
++    }
++
++    pub fn prune_folded_groups(&mut self) {
++        if self.folded_groups.is_empty() {
++            return;
++        }
++        let live: rustc_hash::FxHashSet<String> = self
++            .contexts
++            .iter()
++            .filter_map(ContextGrid::group_key)
++            .collect();
++        self.folded_groups.retain(|key| live.contains(key));
++    }
++
++    pub fn move_tab(
++        &mut self,
++        tab: TabId,
++        how: &str,
++        reference: &str,
++    ) -> Result<usize, String> {
++        if self.is_parked(tab) {
++            return Err("show the tab before moving it".into());
++        }
++        let from = self
++            .visible_index(tab)
++            .ok_or_else(|| format!("no surface {tab}"))?;
++        if self.contexts[from].is_remote() {
++            return Err("a remote tab cannot be moved".into());
++        }
++        let len = self.len();
++        let raw_target = match how {
++            "first" if reference.is_empty() => 0,
++            "last" if reference.is_empty() => len.saturating_sub(1),
++            "index" => {
++                let idx: usize = reference
++                    .parse()
++                    .map_err(|_| "bad move-tab position".to_string())?;
++                if idx >= len {
++                    return Err("bad move-tab position".into());
++                }
++                idx
++            }
++            "before" | "after" => {
++                let ref_tab: usize = reference
++                    .parse()
++                    .map_err(|_| "bad move-tab position".to_string())?;
++                if ref_tab == tab {
++                    return Err("a tab cannot move relative to itself".into());
++                }
++                if self.is_parked(ref_tab) {
++                    return Err("show the tab before moving it".into());
++                }
++                let ref_idx = self
++                    .visible_index(ref_tab)
++                    .ok_or_else(|| format!("no surface {ref_tab}"))?;
++                if how == "before" {
++                    if from < ref_idx {
++                        ref_idx - 1
++                    } else {
++                        ref_idx
++                    }
++                } else if from < ref_idx {
++                    ref_idx
++                } else {
++                    ref_idx + 1
++                }
++            }
++            _ => return Err("bad move-tab position".into()),
++        };
++
++        let target = if self.contexts[from].style.pinned {
++            raw_target.min(self.pinned_count().saturating_sub(1))
++        } else {
++            raw_target
++                .max(self.pinned_count())
++                .min(len.saturating_sub(1))
++        };
++        if target != from {
++            self.reorder_tab(from, target);
++        }
++        self.remember_group(target);
++        Ok(target)
++    }
++
++    pub fn set_group(
++        &mut self,
++        tab: TabId,
++        mode: &str,
++        key: &str,
++    ) -> Result<(String, usize), String> {
++        let override_val = match mode {
++            "auto" => {
++                if !key.is_empty() {
++                    return Err("bad group key".into());
++                }
++                None
++            }
++            "none" => {
++                if !key.is_empty() {
++                    return Err("bad group key".into());
++                }
++                Some(String::new())
++            }
++            "set" => {
++                if key.is_empty()
++                    || key.chars().count() > 64
++                    || key.chars().any(char::is_control)
++                {
++                    return Err("bad group key".into());
++                }
++                Some(key.to_owned())
++            }
++            _ => return Err("bad group mode".into()),
++        };
++
++        let grid = self.grid(tab).ok_or_else(|| format!("no surface {tab}"))?;
++        if grid.is_remote() {
++            return Err("a remote tab cannot be grouped".into());
++        }
++        if grid.style.pinned {
++            return Err("unpin the tab before grouping it".into());
++        }
++
++        if let Some(grid) = self.grid_mut(tab) {
++            grid.group_override = override_val;
++        }
++        if let Some(idx) = self.visible_index(tab) {
++            self.place_by_opener(idx);
++            let final_idx = self.visible_index(tab).unwrap_or(idx);
++            let effective = self.contexts[final_idx].group_key().unwrap_or_default();
++            Ok((effective, final_idx))
++        } else {
++            let effective = self
++                .grid(tab)
++                .and_then(ContextGrid::group_key)
++                .unwrap_or_default();
++            let parked_idx = self.parked_index(tab).unwrap_or(0);
++            Ok((effective, parked_idx))
++        }
++    }
++
++    pub fn set_fold(&mut self, tab: TabId, on: bool) -> Result<(String, bool), String> {
++        let key = self
++            .grid(tab)
++            .ok_or_else(|| format!("no surface {tab}"))?
++            .group_key()
++            .ok_or("the tab has no group")?;
++        let Some(idx) = self.visible_index(tab) else {
++            return Err("the tab's group has one tab in the strip".into());
++        };
++        let in_run = self
++            .strip_groups()
++            .into_iter()
++            .any(|(first, len)| (first..first + len).contains(&idx));
++        if !in_run {
++            return Err("the tab's group has one tab in the strip".into());
++        }
++        if on {
++            self.folded_groups.insert(key.clone());
++        } else {
++            self.folded_groups.remove(&key);
++        }
++        self.prune_folded_groups();
++        let slots = self.strip_slots(self.strip_fits());
++        let folded = StripSlot::of(&slots, idx)
++            .is_some_and(|slot| matches!(slots[slot], StripSlot::Stack { .. }));
++        Ok((key, folded))
++    }
++
++    pub fn swap_panes(
++        &mut self,
++        a: PaneId,
++        b: PaneId,
++        sugarloaf: &mut Sugarloaf,
++    ) -> Result<(TabId, TabId), String> {
++        if a == b {
++            return Err("cannot swap a pane with itself".into());
++        }
++        let (tab_a, node_a) = self
++            .route_location(a)
++            .ok_or_else(|| format!("no surface {a}"))?;
++        let (tab_b, node_b) = self
++            .route_location(b)
++            .ok_or_else(|| format!("no surface {b}"))?;
++        if self.is_parked(tab_a) || self.is_parked(tab_b) {
++            return Err("show the tab before swapping its pane".into());
++        }
++        for (tab, node) in [(tab_a, node_a), (tab_b, node_b)] {
++            let pane = self
++                .grid(tab)
++                .and_then(|g| g.get(node))
++                .ok_or("no pane")?
++                .context();
++            if pane.is_remote() || pane.is_workspace_placeholder() {
++                return Err("cannot move a remote or offered pane".into());
++            }
++        }
++
++        if tab_a == tab_b {
++            let grid = self.grid_mut(tab_a).ok_or("no tab")?;
++            let mut item_a = grid.contexts_mut().remove(&node_a).ok_or("no pane")?;
++            let mut item_b = grid.contexts_mut().remove(&node_b).ok_or("no pane")?;
++            std::mem::swap(&mut item_a.val, &mut item_b.val);
++            item_a.val.terminal.lock().graphics.kitty_graphics_dirty = true;
++            item_b.val.terminal.lock().graphics.kitty_graphics_dirty = true;
++            item_a
++                .val
++                .renderable_content
++                .pending_update
++                .set_terminal_damage(rio_backend::event::TerminalDamage::Full);
++            item_b
++                .val
++                .renderable_content
++                .pending_update
++                .set_terminal_damage(rio_backend::event::TerminalDamage::Full);
++            grid.contexts_mut().insert(node_a, item_a);
++            grid.contexts_mut().insert(node_b, item_b);
++            grid.update_dimensions(sugarloaf);
++            self.routes.insert(a, (tab_a, node_b));
++            self.routes.insert(b, (tab_a, node_a));
++            self.render_tab_title(tab_a);
++            self.sync_current_route();
++            return Ok((tab_a, tab_a));
++        }
++
++        let idx_a = self
++            .visible_index(tab_a)
++            .ok_or("show the tab before swapping its pane")?;
++        let idx_b = self
++            .visible_index(tab_b)
++            .ok_or("show the tab before swapping its pane")?;
++        let (lo, hi) = if idx_a < idx_b {
++            (idx_a, idx_b)
++        } else {
++            (idx_b, idx_a)
++        };
++        let (left, right) = self.contexts.split_at_mut(hi);
++        let (grid_a, grid_b) = if idx_a < idx_b {
++            (&mut left[lo], &mut right[0])
++        } else {
++            (&mut right[0], &mut left[lo])
++        };
++        {
++            let pane_a = &mut grid_a
++                .contexts_mut()
++                .get_mut(&node_a)
++                .ok_or("no pane")?
++                .val;
++            let pane_b = &mut grid_b
++                .contexts_mut()
++                .get_mut(&node_b)
++                .ok_or("no pane")?
++                .val;
++            std::mem::swap(pane_a, pane_b);
++            pane_a.tab_id = tab_a;
++            pane_b.tab_id = tab_b;
++            pane_a.terminal.lock().graphics.kitty_graphics_dirty = true;
++            pane_b.terminal.lock().graphics.kitty_graphics_dirty = true;
++            pane_a
++                .renderable_content
++                .pending_update
++                .set_terminal_damage(rio_backend::event::TerminalDamage::Full);
++            pane_b
++                .renderable_content
++                .pending_update
++                .set_terminal_damage(rio_backend::event::TerminalDamage::Full);
++        }
++        grid_a.update_dimensions(sugarloaf);
++        grid_b.update_dimensions(sugarloaf);
++        self.routes.insert(a, (tab_b, node_b));
++        self.routes.insert(b, (tab_a, node_a));
++        self.render_tab_title(tab_a);
++        self.render_tab_title(tab_b);
++        self.sync_current_route();
++        Ok((tab_b, tab_a))
++    }
++}
+diff --git a/frontends/rioterm/src/context/tabs.rs b/frontends/rioterm/src/context/tabs.rs
+index fb7487e..57ab48b 100644
+--- a/frontends/rioterm/src/context/tabs.rs
++++ b/frontends/rioterm/src/context/tabs.rs
+@@ -337,20 +337,34 @@ impl<T: EventListener + Clone + Send + 'static> ContextManager<T> {
+         let mut groups = self.strip_groups();
+         let current = self.current_index;
+         groups.retain(|&(first, len)| !(first..first + len).contains(&current));
+-        groups.sort_by_key(last_seen);
++        let mut folded = Vec::new();
++        let mut auto = Vec::new();
++        for group @ (first, _) in groups {
++            let manual = self.contexts[first]
++                .group_key()
++                .is_some_and(|k| self.folded_groups.contains(&k));
++            if manual {
++                folded.push(group);
++            } else {
++                auto.push(group);
++            }
++        }
++        auto.sort_by_key(last_seen);
+         let pinned = self.strip_pinned();
+         let mut count = self.len() - pinned;
+-        groups.retain(|&(_, len)| {
+-            let fold = count > fits;
+-            if fold {
++        for &(_, len) in &folded {
++            count -= len - 1;
++        }
++        for group @ (_, len) in auto {
++            if count > fits {
+                 count -= len - 1;
++                folded.push(group);
+             }
+-            fold
+-        });
++        }
+         let mut slots = Vec::with_capacity(count);
+         let mut at = pinned;
+         while at < self.len() {
+-            match groups.iter().find(|&&(first, _)| first == at) {
++            match folded.iter().find(|&&(first, _)| first == at) {
+                 Some(&(first, len)) => {
+                     slots.push(StripSlot::Stack { first, len });
+                     at += len;
+@@ -406,7 +420,7 @@ impl<T: EventListener + Clone + Send + 'static> ContextManager<T> {
+         }
+     }
+ 
+-    fn reorder_tab(&mut self, from: usize, to: usize) {
++    pub(super) fn reorder_tab(&mut self, from: usize, to: usize) {
+         let selected = self.current_grid().tab_id;
+         let grid = self.contexts.remove(from);
+         self.contexts.insert(to, grid);
+diff --git a/frontends/rioterm/src/layout/mod.rs b/frontends/rioterm/src/layout/mod.rs
+index 9453910..823957f 100644
+--- a/frontends/rioterm/src/layout/mod.rs
++++ b/frontends/rioterm/src/layout/mod.rs
+@@ -1,6 +1,7 @@
+ #[cfg(test)]
+ mod compute_tests;
+ mod panterm;
++pub(crate) mod panterm_api;
+ mod panterm_share;
+ 
+ use crate::context::Context;
+@@ -112,6 +113,7 @@ pub struct ContextGrid<T: EventListener> {
+     pub tab_id: crate::context::panterm::TabId,
+     /// Back to front. Nodes are in inner, outside the tiled tree.
+     pub floats: Vec<crate::context::panterm::FloatingPane>,
++    pub zoomed: Option<NodeId>,
+     focus_history: Vec<NodeId>,
+     /// None = automatic; Some("") = explicitly ungrouped; otherwise group key.
+     pub group_override: Option<String>,
+@@ -247,6 +249,7 @@ impl<T: rio_backend::event::EventListener> ContextGrid<T> {
+         let mut grid = Self {
+             tab_id,
+             floats: Vec::new(),
++            zoomed: None,
+             focus_history: vec![panel_node],
+             group_override: None,
+             inner,
+@@ -360,7 +363,7 @@ impl<T: rio_backend::event::EventListener> ContextGrid<T> {
+     }
+ 
+     pub fn should_draw_borders(&self) -> bool {
+-        self.panel_count() > 1
++        self.panel_count() > 1 && self.zoomed.is_none()
+     }
+ 
+     fn try_update_size(&mut self, width: f32, height: f32) -> Result<(), TaffyError> {
+@@ -385,6 +388,7 @@ impl<T: rio_backend::event::EventListener> ContextGrid<T> {
+         };
+         self.tree.compute_layout(self.root_node, available)?;
+         self.update_layout_rects();
++        self.apply_zoom_layout_rect();
+         self.layout_floats();
+         Ok(())
+     }
+@@ -426,6 +430,21 @@ impl<T: rio_backend::event::EventListener> ContextGrid<T> {
+         let adj_x = x - self.scaled_margin.left;
+         let adj_y = y - self.scaled_margin.top;
+ 
++        if let Some(z) = self.zoomed {
++            if let Some(item) = self.inner.get(&z) {
++                let [left, top, width, height] = item.layout_rect;
++                if !item.is_float()
++                    && adj_x >= left
++                    && adj_x < left + width
++                    && adj_y >= top
++                    && adj_y < top + height
++                {
++                    return Some(z);
++                }
++            }
++            return None;
++        }
++
+         for (&node_id, item) in &self.inner {
+             let [left, top, width, height] = item.layout_rect;
+             if !item.is_float()
+@@ -443,7 +462,10 @@ impl<T: rio_backend::event::EventListener> ContextGrid<T> {
+     /// Find a draggable border near the given mouse position (physical pixels).
+     /// Returns None if no border is within the hit threshold.
+     pub fn find_border_at_position(&self, x: f32, y: f32) -> Option<PanelBorder> {
+-        if self.inner.len() <= 1 || self.float_at(x, y).is_some() {
++        if self.inner.len() <= 1
++            || self.zoomed.is_some()
++            || self.float_at(x, y).is_some()
++        {
+             return None;
+         }
+ 
+diff --git a/frontends/rioterm/src/layout/panterm.rs b/frontends/rioterm/src/layout/panterm.rs
+index 8618e3e..49e99d3 100644
+--- a/frontends/rioterm/src/layout/panterm.rs
++++ b/frontends/rioterm/src/layout/panterm.rs
+@@ -113,6 +113,9 @@ impl<T: EventListener> ContextGrid<T> {
+ 
+         self.tree.remove(node).map_err(|e| e.to_string())?;
+         let item = self.inner.remove(&node).expect("validated pane");
++        if self.zoomed == Some(node) {
++            self.zoomed = None;
++        }
+         self.focus_history.retain(|&n| n != node);
+         if floating {
+             self.floats.retain(|f| f.node != node);
+@@ -178,6 +181,7 @@ impl<T: EventListener> ContextGrid<T> {
+             Err(err) => return Err((err.to_string(), pane)),
+         };
+         pane.tab_id = self.tab_id;
++        self.zoomed = None;
+         self.inner.insert(node, ContextGridItem::new(pane));
+         if let Some(sugarloaf) = sugarloaf {
+             self.remember_focus();
+diff --git a/frontends/rioterm/src/layout/panterm_api.rs b/frontends/rioterm/src/layout/panterm_api.rs
+new file mode 100644
+index 0000000..e240919
+--- /dev/null
++++ b/frontends/rioterm/src/layout/panterm_api.rs
+@@ -0,0 +1,638 @@
++//! PanTerm window API: float ordering, split share read-back, zoom, and atomic layout topology.
++
++use super::{ContextGrid, ContextGridItem};
++use crate::context::panterm::{FloatRect, FloatingPane};
++use rio_backend::event::EventListener;
++use rio_backend::sugarloaf::Sugarloaf;
++use rustc_hash::{FxHashMap, FxHashSet};
++use taffy::{geometry, style_helpers::length, Display, FlexDirection, NodeId, Style};
++
++const MAX_SPLIT_DEPTH: usize = 8;
++
++#[derive(Clone, Debug, PartialEq, Eq)]
++pub enum TopologyNode {
++    Pane(usize),
++    Split {
++        down: bool,
++        ratio_milli: u16,
++        first: Box<TopologyNode>,
++        second: Box<TopologyNode>,
++    },
++}
++
++#[derive(Clone, Debug, PartialEq, Eq)]
++pub struct Topology {
++    pub zoomed: Option<usize>,
++    pub floats: Vec<(usize, FloatRect)>,
++    pub tiles: TopologyNode,
++}
++
++impl Topology {
++    pub fn encode(&self) -> Vec<String> {
++        let mut out = Vec::new();
++        out.push(
++            self.zoomed
++                .map_or_else(String::new, |id| id.to_string()),
++        );
++        out.push(self.floats.len().to_string());
++        for (pane, rect) in &self.floats {
++            out.push(pane.to_string());
++            out.push(rect.x.to_string());
++            out.push(rect.y.to_string());
++            out.push(rect.width.to_string());
++            out.push(rect.height.to_string());
++        }
++        encode_node(&self.tiles, &mut out);
++        out
++    }
++
++    pub fn decode(fields: &[String]) -> Result<Self, String> {
++        let mut cursor = 0usize;
++        let next = |cursor: &mut usize| -> Result<&str, String> {
++            let field = fields.get(*cursor).ok_or_else(|| "bad layout".to_string())?;
++            *cursor += 1;
++            Ok(field.as_str())
++        };
++        let zoomed_str = next(&mut cursor)?;
++        let zoomed = if zoomed_str.is_empty() {
++            None
++        } else {
++            Some(
++                zoomed_str
++                    .parse::<usize>()
++                    .map_err(|_| "bad layout".to_string())?,
++            )
++        };
++        let nfloat: usize = next(&mut cursor)?
++            .parse()
++            .map_err(|_| "bad layout".to_string())?;
++        let mut floats = Vec::with_capacity(nfloat);
++        for _ in 0..nfloat {
++            let pane: usize = next(&mut cursor)?
++                .parse()
++                .map_err(|_| "bad layout".to_string())?;
++            let x: u16 = next(&mut cursor)?
++                .parse()
++                .map_err(|_| "bad layout".to_string())?;
++            let y: u16 = next(&mut cursor)?
++                .parse()
++                .map_err(|_| "bad layout".to_string())?;
++            let width: u16 = next(&mut cursor)?
++                .parse()
++                .map_err(|_| "bad layout".to_string())?;
++            let height: u16 = next(&mut cursor)?
++                .parse()
++                .map_err(|_| "bad layout".to_string())?;
++            floats.push((
++                pane,
++                FloatRect {
++                    x,
++                    y,
++                    width,
++                    height,
++                },
++            ));
++        }
++        let tiles = decode_node(fields, &mut cursor)?;
++        if cursor != fields.len() {
++            return Err("bad layout".into());
++        }
++        Ok(Self {
++            zoomed,
++            floats,
++            tiles,
++        })
++    }
++}
++
++fn encode_node(node: &TopologyNode, out: &mut Vec<String>) {
++    match node {
++        TopologyNode::Pane(id) => {
++            out.push("p".into());
++            out.push(id.to_string());
++        }
++        TopologyNode::Split {
++            down,
++            ratio_milli,
++            first,
++            second,
++        } => {
++            out.push("s".into());
++            out.push(if *down { "down" } else { "right" }.into());
++            out.push(ratio_milli.to_string());
++            encode_node(first, out);
++            encode_node(second, out);
++        }
++    }
++}
++
++fn decode_node(fields: &[String], cursor: &mut usize) -> Result<TopologyNode, String> {
++    let tag = fields
++        .get(*cursor)
++        .ok_or_else(|| "bad layout".to_string())?
++        .as_str();
++    *cursor += 1;
++    match tag {
++        "p" => {
++            let id: usize = fields
++                .get(*cursor)
++                .ok_or_else(|| "bad layout".to_string())?
++                .parse()
++                .map_err(|_| "bad layout".to_string())?;
++            *cursor += 1;
++            Ok(TopologyNode::Pane(id))
++        }
++        "s" => {
++            let dir = fields
++                .get(*cursor)
++                .ok_or_else(|| "bad layout".to_string())?
++                .as_str();
++            *cursor += 1;
++            let down = match dir {
++                "right" => false,
++                "down" => true,
++                _ => return Err("bad layout".into()),
++            };
++            let ratio_milli: u16 = fields
++                .get(*cursor)
++                .ok_or_else(|| "bad layout".to_string())?
++                .parse()
++                .map_err(|_| "bad layout".to_string())?;
++            *cursor += 1;
++            let first = decode_node(fields, cursor)?;
++            let second = decode_node(fields, cursor)?;
++            Ok(TopologyNode::Split {
++                down,
++                ratio_milli,
++                first: Box::new(first),
++                second: Box::new(second),
++            })
++        }
++        _ => Err("bad layout".into()),
++    }
++}
++
++impl<T: EventListener> ContextGrid<T> {
++    pub fn set_float_z(
++        &mut self,
++        node: NodeId,
++        to: &str,
++    ) -> Result<(usize, usize), String> {
++        let count = self.floats.len();
++        let pos = self
++            .floats
++            .iter()
++            .position(|f| f.node == node)
++            .ok_or("not a float")?;
++        let target = match to {
++            "front" => count - 1,
++            "back" => 0,
++            "up" => (pos + 1).min(count - 1),
++            "down" => pos.saturating_sub(1),
++            raw => {
++                let z: usize = raw.parse().map_err(|_| "bad float order".to_string())?;
++                if z == 0 || z > count {
++                    return Err("bad float order".into());
++                }
++                z - 1
++            }
++        };
++        if target != pos {
++            let entry = self.floats.remove(pos);
++            self.floats.insert(target, entry);
++        }
++        Ok((target + 1, count))
++    }
++
++    pub fn share_of(&self, node: NodeId) -> Option<u16> {
++        if self.inner.get(&node)?.is_float() {
++            return None;
++        }
++        let parent = self
++            .tree
++            .parent(node)
++            .filter(|&parent| parent != self.root_node)?;
++        let children = self.tree.children(parent).ok()?;
++        let [a, b] = children.as_slice() else {
++            return None;
++        };
++        let sibling = if *a == node {
++            *b
++        } else if *b == node {
++            *a
++        } else {
++            return None;
++        };
++        let w_self = self.tree.style(node).ok()?.flex_grow.max(0.0);
++        let w_other = self.tree.style(sibling).ok()?.flex_grow.max(0.0);
++        let total = w_self + w_other;
++        if total <= 0.0 {
++            return Some(500);
++        }
++        Some(((w_self / total) * 1000.0).round().clamp(1.0, 999.0) as u16)
++    }
++
++    pub fn topology(&self) -> Result<Topology, String> {
++        if self.is_remote() {
++            return Err("a remote tab has no local layout".into());
++        }
++        if self
++            .inner
++            .values()
++            .any(|item| item.context().is_workspace_placeholder())
++        {
++            return Err("the tab holds a pane that is not running".into());
++        }
++        let children = self
++            .tree
++            .children(self.root_node)
++            .map_err(|_| "the tab holds a pane that is not running".to_string())?;
++        let &top = children
++            .first()
++            .ok_or_else(|| "a float needs another pane beneath it".to_string())?;
++        let tiles = self
++            .capture_topology_node(top)
++            .ok_or_else(|| "bad layout".to_string())?;
++        let floats = self
++            .floats
++            .iter()
++            .filter_map(|f| {
++                self.inner
++                    .get(&f.node)
++                    .map(|item| (item.val.route_id, f.rect))
++            })
++            .collect();
++        let zoomed = self
++            .zoomed
++            .and_then(|node| self.inner.get(&node))
++            .map(|item| item.val.route_id);
++        Ok(Topology {
++            zoomed,
++            floats,
++            tiles,
++        })
++    }
++
++    fn capture_topology_node(&self, node: NodeId) -> Option<TopologyNode> {
++        if let Some(item) = self.inner.get(&node) {
++            return Some(TopologyNode::Pane(item.val.route_id));
++        }
++        let children = self.tree.children(node).ok()?;
++        if children.len() == 1 {
++            return self.capture_topology_node(children[0]);
++        }
++        let [first_id, second_id] = children.as_slice() else {
++            return None;
++        };
++        let style = self.tree.style(node).ok()?;
++        let down = matches!(
++            style.flex_direction,
++            FlexDirection::Column | FlexDirection::ColumnReverse
++        );
++        let w1 = self
++            .tree
++            .style(*first_id)
++            .map(|s| s.flex_grow.max(0.0))
++            .unwrap_or(1.0);
++        let w2 = self
++            .tree
++            .style(*second_id)
++            .map(|s| s.flex_grow.max(0.0))
++            .unwrap_or(1.0);
++        let total = w1 + w2;
++        let ratio = if total > 0.0 { w2 / total } else { 0.5 };
++        let ratio_milli = (ratio * 1000.0).round().clamp(100.0, 900.0) as u16;
++        let first = self.capture_topology_node(*first_id)?;
++        let second = self.capture_topology_node(*second_id)?;
++        Some(TopologyNode::Split {
++            down,
++            ratio_milli,
++            first: Box::new(first),
++            second: Box::new(second),
++        })
++    }
++
++    pub fn apply_topology(
++        &mut self,
++        topology: &Topology,
++        sugarloaf: &mut Sugarloaf,
++    ) -> Result<(), String> {
++        if self.is_remote() {
++            return Err("a remote tab has no local layout".into());
++        }
++        if self
++            .inner
++            .values()
++            .any(|item| item.context().is_workspace_placeholder())
++        {
++            return Err("the tab holds a pane that is not running".into());
++        }
++
++        let by_route: FxHashMap<usize, NodeId> = self
++            .inner
++            .iter()
++            .map(|(&node, item)| (item.val.route_id, node))
++            .collect();
++
++        let mut seen = FxHashSet::default();
++        let mut tile_nodes = FxHashSet::default();
++        let mut first_tile: Option<NodeId> = None;
++        validate_topology_node(
++            &topology.tiles,
++            0,
++            &by_route,
++            &mut seen,
++            &mut tile_nodes,
++            &mut first_tile,
++        )?;
++        let Some(first_tile) = first_tile else {
++            return Err("a float needs another pane beneath it".into());
++        };
++
++        let mut new_floats = Vec::with_capacity(topology.floats.len());
++        for &(pane_id, rect) in &topology.floats {
++            if !rect.valid() {
++                return Err("invalid floating rectangle".into());
++            }
++            let &node = by_route.get(&pane_id).ok_or_else(|| {
++                format!("the layout names pane {pane_id} which is not in the tab")
++            })?;
++            if !seen.insert(pane_id) {
++                return Err(format!("pane {pane_id} appears twice"));
++            }
++            new_floats.push(FloatingPane { node, rect });
++        }
++
++        for &pane_id in by_route.keys() {
++            if !seen.contains(&pane_id) {
++                return Err(format!("the layout leaves out pane {pane_id}"));
++            }
++        }
++
++        let new_zoomed = match topology.zoomed {
++            None => None,
++            Some(pane_id) => {
++                let &node = by_route.get(&pane_id).ok_or_else(|| {
++                    format!("the layout names pane {pane_id} which is not in the tab")
++                })?;
++                if !tile_nodes.contains(&node) {
++                    return Err("a float cannot be zoomed".into());
++                }
++                if tile_nodes.len() <= 1 {
++                    return Err("the pane is not split".into());
++                }
++                Some(node)
++            }
++        };
++
++        // Validation succeeded. Detach old containers and rebuild the tree in place.
++        let mut old_containers = Vec::new();
++        if let Ok(children) = self.tree.children(self.root_node) {
++            let mut stack = children;
++            while let Some(node) = stack.pop() {
++                if !self.inner.contains_key(&node) {
++                    if let Ok(kids) = self.tree.children(node) {
++                        stack.extend(kids);
++                    }
++                    old_containers.push(node);
++                }
++            }
++        }
++        self.tree
++            .set_children(self.root_node, &[])
++            .map_err(|e| e.to_string())?;
++        for &container in &old_containers {
++            let _ = self.tree.set_children(container, &[]);
++        }
++        for container in old_containers {
++            let _ = self.tree.remove(container);
++        }
++
++        let panel_style = self.create_panel_style();
++        for &node in &tile_nodes {
++            if let Some(item) = self.inner.get_mut(&node) {
++                item.float_header = 0.0;
++            }
++            self.tree
++                .set_style(node, panel_style.clone())
++                .map_err(|e| e.to_string())?;
++        }
++        for float in &new_floats {
++            self.tree
++                .set_style(float.node, Style::default())
++                .map_err(|e| e.to_string())?;
++        }
++
++        let top = self.build_topology_node(&topology.tiles, &by_route)?;
++        self.tree
++            .set_children(self.root_node, &[top])
++            .map_err(|e| e.to_string())?;
++        self.root = Some(first_tile);
++        self.floats = new_floats;
++        if tile_nodes.len() == 1 {
++            self.reset_panel_styles_to_flexible();
++        }
++        self.zoomed = new_zoomed;
++        if let Some(z) = self.zoomed {
++            if self.current != z
++                && !self
++                    .inner
++                    .get(&self.current)
++                    .is_some_and(ContextGridItem::is_float)
++            {
++                self.current = z;
++            }
++        }
++        self.apply_taffy_layout(sugarloaf);
++        self.mark_all_panes_for_zoom_change(sugarloaf);
++        Ok(())
++    }
++
++    fn build_topology_node(
++        &mut self,
++        node: &TopologyNode,
++        by_route: &FxHashMap<usize, NodeId>,
++    ) -> Result<NodeId, String> {
++        match node {
++            TopologyNode::Pane(id) => Ok(by_route[id]),
++            TopologyNode::Split {
++                down,
++                ratio_milli,
++                first,
++                second,
++            } => {
++                let first_node = self.build_topology_node(first, by_route)?;
++                let second_node = self.build_topology_node(second, by_route)?;
++                let scale = self.scale;
++                let container_style = Style {
++                    display: Display::Flex,
++                    flex_direction: if *down {
++                        FlexDirection::Column
++                    } else {
++                        FlexDirection::Row
++                    },
++                    flex_grow: 1.0,
++                    flex_shrink: 1.0,
++                    gap: geometry::Size {
++                        width: length(self.panel_config.column_gap * scale),
++                        height: length(self.panel_config.row_gap * scale),
++                    },
++                    ..Default::default()
++                };
++                let container = self
++                    .tree
++                    .new_leaf(container_style)
++                    .map_err(|e| e.to_string())?;
++                self.tree
++                    .add_child(container, first_node)
++                    .map_err(|e| e.to_string())?;
++                self.tree
++                    .add_child(container, second_node)
++                    .map_err(|e| e.to_string())?;
++                let share = (*ratio_milli as f32 / 1000.0).clamp(0.1, 0.9);
++                self.set_split_weights(second_node, first_node, share)
++                    .map_err(|e| e.to_string())?;
++                Ok(container)
++            }
++        }
++    }
++
++    pub(super) fn apply_zoom_layout_rect(&mut self) {
++        let Some(z) = self.zoomed else {
++            return;
++        };
++        let [w, h] = self.content_size();
++        if let Some(item) = self.inner.get_mut(&z) {
++            if !item.is_float() {
++                item.layout_rect = [0.0, 0.0, w, h];
++            }
++        }
++    }
++
++    pub fn set_zoom(
++        &mut self,
++        node: NodeId,
++        on: bool,
++        sugarloaf: &mut Sugarloaf,
++    ) -> Result<Option<usize>, String> {
++        let item = self.inner.get(&node).ok_or("no pane")?;
++        if item.is_float() {
++            return Err("a float cannot be zoomed".into());
++        }
++        if on {
++            let tile_count = self.inner.len().saturating_sub(self.floats.len());
++            if tile_count <= 1 {
++                return Err("the pane is not split".into());
++            }
++            if self.current != node
++                && !self
++                    .inner
++                    .get(&self.current)
++                    .is_some_and(ContextGridItem::is_float)
++            {
++                self.focus_pane(node);
++            }
++            self.zoomed = Some(node);
++        } else {
++            self.zoomed = None;
++        }
++        self.apply_taffy_layout(sugarloaf);
++        self.mark_all_panes_for_zoom_change(sugarloaf);
++        Ok(self
++            .zoomed
++            .and_then(|z| self.inner.get(&z))
++            .map(|item| item.val.route_id))
++    }
++
++    pub fn settle_zoom(&mut self, sugarloaf: &mut Sugarloaf) -> bool {
++        let Some(z) = self.zoomed else {
++            return false;
++        };
++        let tile_count = self.inner.len().saturating_sub(self.floats.len());
++        let z_valid = tile_count > 1
++            && self
++                .inner
++                .get(&z)
++                .is_some_and(|item| !item.is_float());
++        let current_is_float = self
++            .inner
++            .get(&self.current)
++            .is_some_and(ContextGridItem::is_float);
++        if z_valid && (self.current == z || current_is_float) {
++            return false;
++        }
++        self.zoomed = None;
++        self.apply_taffy_layout(sugarloaf);
++        self.mark_all_panes_for_zoom_change(sugarloaf);
++        true
++    }
++
++    fn mark_all_panes_for_zoom_change(&mut self, sugarloaf: &mut Sugarloaf) {
++        let zoomed = self.zoomed;
++        for (&node, item) in &mut self.inner {
++            if zoomed.is_some_and(|z| !item.is_float() && node != z) {
++                sugarloaf.clear_image_overlays_for(item.val.rich_text_id);
++            } else {
++                item.val.terminal.lock().graphics.kitty_graphics_dirty = true;
++            }
++            item.val
++                .renderable_content
++                .pending_update
++                .set_terminal_damage(rio_backend::event::TerminalDamage::Full);
++        }
++    }
++}
++
++fn validate_topology_node(
++    node: &TopologyNode,
++    depth: usize,
++    by_route: &FxHashMap<usize, NodeId>,
++    seen: &mut FxHashSet<usize>,
++    tile_nodes: &mut FxHashSet<NodeId>,
++    first_tile: &mut Option<NodeId>,
++) -> Result<(), String> {
++    match node {
++        TopologyNode::Pane(pane_id) => {
++            let &node_id = by_route.get(pane_id).ok_or_else(|| {
++                format!("the layout names pane {pane_id} which is not in the tab")
++            })?;
++            if !seen.insert(*pane_id) {
++                return Err(format!("pane {pane_id} appears twice"));
++            }
++            tile_nodes.insert(node_id);
++            first_tile.get_or_insert(node_id);
++            Ok(())
++        }
++        TopologyNode::Split {
++            ratio_milli,
++            first,
++            second,
++            ..
++        } => {
++            if depth >= MAX_SPLIT_DEPTH {
++                return Err(
++                    "a tab's panes are split more than 8 levels deep".into(),
++                );
++            }
++            if !(100..=900).contains(ratio_milli) {
++                return Err("invalid workspace split ratio".into());
++            }
++            validate_topology_node(
++                first,
++                depth + 1,
++                by_route,
++                seen,
++                tile_nodes,
++                first_tile,
++            )?;
++            validate_topology_node(
++                second,
++                depth + 1,
++                by_route,
++                seen,
++                tile_nodes,
++                first_tile,
++            )
++        }
++    }
++}
+diff --git a/frontends/rioterm/src/main.rs b/frontends/rioterm/src/main.rs
+index fabdb5d..4abf21a 100644
+--- a/frontends/rioterm/src/main.rs
++++ b/frontends/rioterm/src/main.rs
+@@ -18,6 +18,7 @@ mod mouse;
+ #[cfg(windows)]
+ mod panic;
+ mod panterm_control;
++mod panterm_control_api;
+ mod panterm_exit;
+ mod panterm_geometry;
+ mod panterm_policy;
+diff --git a/frontends/rioterm/src/panterm_control.rs b/frontends/rioterm/src/panterm_control.rs
+index 0957e4c..afe34cd 100644
+--- a/frontends/rioterm/src/panterm_control.rs
++++ b/frontends/rioterm/src/panterm_control.rs
+@@ -59,6 +59,34 @@
+ //!   `closed`/`kind`/`id`/`tab`, `exited`/`pane`/`code`, `focus`/`kind`/`id`, `title`/`kind`/`id`/`title`,
+ //!   `hidden`/`tab` and `shown`/`tab`. A tab opened hidden sends `opened` for itself and its
+ //!   pane, then `hidden`; hidden surfaces send no `focus`.
++//! - `watch-window`: `ok`, then 21-field `surface` frames (`surface, kind, id, tab, focused,
++//!   title, cwd, pid, exit, tag, hidden, window, order, place, x, y, width, height, z, status,
++//!   ref`), `ready`, and thereafter `surface`/`removed` frames followed by `sync`.
++//! - `watch-window-2`: same stream as `watch-window`, with 35-field `surface` frames appending
++//!   fields 22..35: `color` (`default`/swatch/`custom`), `pinned` (`1`/`0`), `group` (effective
++//!   key), `grouping` (`auto`/`none`/`set`), `folded` (`1`/`0`, empty when parked), `fold`
++//!   (`manual`/`auto`, empty when ungrouped), `mark` (tab's own status), `zoomed` (`1`/`0`),
++//!   `share` (thousandths inside a split), `fx`, `fy`, `fw`, `fh` (float thousandths), `label`
++//!   (`title-pane` text).
++//! - `move-tab`, `id`, `how`, `ref`: move strip tab `id` (`index`, `first`, `last`, `before`,
++//!   `after`) without selecting it. `ok`, final strip index.
++//! - `group-tab`, `id`, `mode`, `key`: set tab grouping (`auto`, `none`, `set`), joining the
++//!   group's run when visible. `ok`, effective group key, index.
++//! - `fold-group`, `id`, `state`: manually fold (`1`) or return to automatic (`0`) the group
++//!   of strip tab `id`. `ok`, group key, drawn folded (`1`/`0`).
++//! - `float-order`, `id`, `to`: reorder float `id` (`front`, `back`, `up`, `down`, or `1..N`)
++//!   without changing focus. `ok`, `z`, `count`.
++//! - `zoom-pane`, `id`, `state`: zoom (`1`) or unzoom (`0`) tiled pane `id` to fill its tab.
++//!   `ok`, zoomed pane id or empty.
++//! - `title-pane`, `id`, `text`: set or clear (empty) pane `id`'s printable label (<=120 chars).
++//! - `next-waiting`: focus the next waiting pane in the focused window. `ok`, tab, pane.
++//! - `tab-layout`, `id`: read the tab's layout body: `zoomed` (pane id or empty), `nfloat`,
++//!   per float back-to-front `pane, x, y, width, height` (thousandths), then the tiled tree in
++//!   preorder (`p, <pane>` or `s, <right|down>, <ratio_milli>, <first>, <second>`).
++//! - `apply-layout`, `id`, `body...`: atomically rebuild the tab's split tree, float list and
++//!   zoom over its existing panes from a layout body. `ok`, resulting layout body.
++//! - `swap-panes`, `a`, `b`: exchange two live local panes across visible tabs in one window.
++//!   `ok`, `tabA`, `tabB` (each pane's tab afterwards).
+ //!
+ //! Each change to a launch request's fields renames its verb, so a client never has
+ //! an older PanTerm run a field as the program: it answers the
+@@ -213,6 +241,8 @@ enum Stream {
+     Events,
+     Initial,
+     Watch,
++    Initial2,
++    Watch2,
+ }
+ 
+ type Batch = Arc<Vec<Vec<u8>>>;
+@@ -354,6 +384,8 @@ fn serve(conn: &mut impl ControlConn, dispatch: &impl Fn(Vec<String>) -> Vec<Str
+     };
+     let stream = if request == ["watch-window"] {
+         Stream::Initial
++    } else if request == ["watch-window-2"] {
++        Stream::Initial2
+     } else if request == ["events"] {
+         Stream::Events
+     } else {
+@@ -949,10 +981,50 @@ struct Record {
+     z: usize,
+     status: crate::panterm_tab::TabStatus,
+     reference: String,
++    color: &'static str,
++    pinned: Option<bool>,
++    group: String,
++    grouping: &'static str,
++    folded: Option<bool>,
++    fold: &'static str,
++    mark: Option<crate::panterm_tab::TabStatus>,
++    zoomed: Option<bool>,
++    share: Option<u16>,
++    float: Option<FloatRect>,
++    label: String,
++}
++
++fn status_name(status: crate::panterm_tab::TabStatus) -> &'static str {
++    match status {
++        crate::panterm_tab::TabStatus::Idle => "idle",
++        crate::panterm_tab::TabStatus::Waiting => "waiting",
++        crate::panterm_tab::TabStatus::Working => "working",
++        crate::panterm_tab::TabStatus::Done => "done",
++        crate::panterm_tab::TabStatus::Failed => "failed",
++    }
+ }
+ 
+ impl Record {
+-    fn watch_frame(&self) -> Vec<u8> {
++    fn eq_v1(&self, other: &Self) -> bool {
++        self.kind == other.kind
++            && self.id == other.id
++            && self.tab == other.tab
++            && self.focused == other.focused
++            && self.hidden == other.hidden
++            && self.title == other.title
++            && self.cwd == other.cwd
++            && self.pid == other.pid
++            && self.exit == other.exit
++            && self.tag == other.tag
++            && self.window == other.window
++            && self.order == other.order
++            && self.rect == other.rect
++            && self.z == other.z
++            && self.status == other.status
++            && self.reference == other.reference
++    }
++
++    fn watch_frame_fields(&self) -> Vec<String> {
+         let mut fields = vec!["surface".into()];
+         fields.extend(record_fields(self.clone()));
+         let place = if self.hidden {
+@@ -975,14 +1047,46 @@ impl Record {
+                 .map(|r| r.map(|v| v.to_string()))
+                 .unwrap_or_default(),
+         );
+-        let status = match self.status {
+-            crate::panterm_tab::TabStatus::Idle => "idle",
+-            crate::panterm_tab::TabStatus::Waiting => "waiting",
+-            crate::panterm_tab::TabStatus::Working => "working",
+-            crate::panterm_tab::TabStatus::Done => "done",
+-            crate::panterm_tab::TabStatus::Failed => "failed",
+-        };
+-        fields.extend([self.z.to_string(), status.into(), self.reference.clone()]);
++        fields.extend([
++            self.z.to_string(),
++            status_name(self.status).into(),
++            self.reference.clone(),
++        ]);
++        fields
++    }
++
++    fn watch_frame(&self) -> Vec<u8> {
++        encode(&self.watch_frame_fields())
++    }
++
++    fn watch_frame_2(&self) -> Vec<u8> {
++        let mut fields = self.watch_frame_fields();
++        fields.extend([
++            self.color.into(),
++            self.pinned
++                .map_or_else(String::new, |v| u8::from(v).to_string()),
++            self.group.clone(),
++            self.grouping.into(),
++            self.folded
++                .map_or_else(String::new, |v| u8::from(v).to_string()),
++            self.fold.into(),
++            self.mark
++                .map_or_else(String::new, |s| status_name(s).into()),
++            self.zoomed
++                .map_or_else(String::new, |v| u8::from(v).to_string()),
++            self.share.map_or_else(String::new, |v| v.to_string()),
++        ]);
++        if let Some(rect) = self.float {
++            fields.extend([
++                rect.x.to_string(),
++                rect.y.to_string(),
++                rect.width.to_string(),
++                rect.height.to_string(),
++            ]);
++        } else {
++            fields.extend([String::new(), String::new(), String::new(), String::new()]);
++        }
++        fields.push(self.label.clone());
+         encode(&fields)
+     }
+ }
+@@ -1044,6 +1148,7 @@ fn surfaces(
+         let tabs = route.window.screen.ctx_mut();
+         tabs.render_dirty_titles();
+         let selected = tabs.current_index();
++        let slots = tabs.strip_slots(tabs.strip_fits());
+         let hidden = match dirty {
+             Some(ids) => ids
+                 .iter()
+@@ -1064,6 +1169,23 @@ fn surfaces(
+                 continue;
+             }
+             let title = tabs.grid_title(grid);
++            let group = grid.group_key().unwrap_or_default();
++            let grouping = match grid.group_override.as_deref() {
++                None => "auto",
++                Some("") => "none",
++                Some(_) => "set",
++            };
++            let folded = (!hidden).then(|| {
++                crate::context::StripSlot::of(&slots, order)
++                    .is_some_and(|s| matches!(slots[s], crate::context::StripSlot::Stack { .. }))
++            });
++            let fold = if group.is_empty() {
++                ""
++            } else if tabs.is_group_folded_manual(&group) {
++                "manual"
++            } else {
++                "auto"
++            };
+             out.push(Record {
+                 kind: "tab",
+                 id: tab,
+@@ -1081,6 +1203,17 @@ fn surfaces(
+                 z: 0,
+                 status: grid.status(),
+                 reference: String::new(),
++                color: grid.style.color_name().unwrap_or("custom"),
++                pinned: Some(grid.style.pinned),
++                group,
++                grouping,
++                folded,
++                fold,
++                mark: Some(grid.style.status),
++                zoomed: None,
++                share: None,
++                float: None,
++                label: String::new(),
+             });
+             for (order, key) in grid.drawable_panes().into_iter().enumerate() {
+                 let Some(item) = grid.contexts().get(&key) else {
+@@ -1134,6 +1267,17 @@ fn surfaces(
+                     },
+                     status: pane.status,
+                     reference: pane.content_ref.clone(),
++                    color: "",
++                    pinned: None,
++                    group: String::new(),
++                    grouping: "",
++                    folded: None,
++                    fold: "",
++                    mark: None,
++                    zoomed: Some(grid.zoomed == Some(key)),
++                    share: grid.share_of(key),
++                    float: grid.floats.iter().find(|f| f.node == key).map(|f| f.rect),
++                    label: pane.label.clone().unwrap_or_default(),
+                 });
+             }
+         }
+@@ -1165,9 +1309,13 @@ pub fn sync(router: &mut Router<'_>) {
+     retire_views(router);
+     let mut dirty = BTreeSet::new();
+     for route in router.routes.values_mut() {
+-        let tabs = route.window.screen.ctx_mut();
+-        tabs.mark_seen(route.window.is_focused);
+-        tabs.flush_parked(&mut dirty);
++        let screen = &mut route.window.screen;
++        screen.context_manager.mark_seen(route.window.is_focused);
++        screen.context_manager.prune_folded_groups();
++        for grid in screen.context_manager.all_grids_mut() {
++            grid.settle_zoom(&mut screen.sugarloaf);
++        }
++        screen.context_manager.flush_parked(&mut dirty);
+     }
+     Workspace::mark_dirty(router);
+     let mut hub = lock(&HUB);
+@@ -1177,10 +1325,12 @@ pub fn sync(router: &mut Router<'_>) {
+     }
+     let initializing = hub.subscribers.iter().any(|s| s.stream == Stream::Initial);
+     let watching = hub.subscribers.iter().any(|s| s.stream == Stream::Watch);
++    let initializing2 = hub.subscribers.iter().any(|s| s.stream == Stream::Initial2);
++    let watching2 = hub.subscribers.iter().any(|s| s.stream == Stream::Watch2);
+     let first = hub.seen.is_none();
+     let mut seen = hub.seen.take().unwrap_or_default();
+     let windows = router.routes.keys().copied().map(u64::from).collect();
+-    let full = first || initializing || seen.windows != windows;
++    let full = first || initializing || initializing2 || seen.windows != windows;
+     seen.windows = windows;
+     let mut previous = std::mem::take(&mut seen.visible);
+     if full {
+@@ -1194,6 +1344,8 @@ pub fn sync(router: &mut Router<'_>) {
+     let now = surfaces(router, Some(&previous), (!full).then_some(&dirty));
+     let mut initial = Vec::new();
+     let mut changes = Vec::new();
++    let mut initial2 = Vec::new();
++    let mut changes2 = Vec::new();
+     let mut frames: Vec<Vec<String>> = Vec::new();
+     // A tab opened hidden says so once it and its panes are announced.
+     let mut born_hidden: Vec<Vec<String>> = Vec::new();
+@@ -1205,9 +1357,15 @@ pub fn sync(router: &mut Router<'_>) {
+         if initializing {
+             initial.push(record.watch_frame());
+         }
+-        if watching && old.as_ref() != Some(&record) {
++        if watching && old.as_ref().is_none_or(|o| !o.eq_v1(&record)) {
+             changes.push(record.watch_frame());
+         }
++        if initializing2 {
++            initial2.push(record.watch_frame_2());
++        }
++        if watching2 && old.as_ref() != Some(&record) {
++            changes2.push(record.watch_frame_2());
++        }
+         match old.as_ref() {
+             _ if !first && old.as_ref().is_none_or(|r| r.tab != tab) => {
+                 let mut opened = vec!["opened".to_string()];
+@@ -1244,8 +1402,12 @@ pub fn sync(router: &mut Router<'_>) {
+     }
+     frames.append(&mut born_hidden);
+     for (id, old) in previous {
++        let removed = encode(&["removed".into(), id.to_string()]);
+         if watching {
+-            changes.push(encode(&["removed".into(), id.to_string()]));
++            changes.push(removed.clone());
++        }
++        if watching2 {
++            changes2.push(removed);
+         }
+         frames.push(vec![
+             "closed".into(),
+@@ -1261,8 +1423,16 @@ pub fn sync(router: &mut Router<'_>) {
+     if !changes.is_empty() {
+         changes.push(b"sync\0".to_vec());
+     }
++    if initializing2 {
++        initial2.push(b"ready\0".to_vec());
++    }
++    if !changes2.is_empty() {
++        changes2.push(b"sync\0".to_vec());
++    }
+     let initial = Arc::new(initial);
+     let changes = Arc::new(changes);
++    let initial2 = Arc::new(initial2);
++    let changes2 = Arc::new(changes2);
+     hub.subscribers.retain_mut(|s| match s.stream {
+         Stream::Initial => {
+             s.stream = Stream::Watch;
+@@ -1271,6 +1441,13 @@ pub fn sync(router: &mut Router<'_>) {
+         Stream::Watch if !changes.is_empty() => {
+             s.sender.try_send(changes.clone()).is_ok()
+         }
++        Stream::Initial2 => {
++            s.stream = Stream::Watch2;
++            s.sender.try_send(initial2.clone()).is_ok()
++        }
++        Stream::Watch2 if !changes2.is_empty() => {
++            s.sender.try_send(changes2.clone()).is_ok()
++        }
+         _ => true,
+     });
+     for frame in frames {
+@@ -1307,7 +1484,7 @@ pub fn exited<T: EventListener + Clone + Send + 'static>(
+ }
+ 
+ /// The window, stable tab id and (for a pane) grid node of surface `id`.
+-fn find<'r, 'a>(
++pub(crate) fn find<'r, 'a>(
+     router: &'r mut Router<'a>,
+     id: &str,
+ ) -> Result<(&'r mut Route<'a>, usize, Option<NodeId>), String> {
+@@ -1330,7 +1507,7 @@ fn find<'r, 'a>(
+ }
+ 
+ /// The window a new tab or split without a target goes to.
+-fn focused<'r, 'a: 'r>(
++pub(crate) fn focused<'r, 'a: 'r>(
+     routes: impl Iterator<Item = &'r mut Route<'a>>,
+ ) -> Result<&'r mut Route<'a>, String> {
+     routes
+@@ -1458,7 +1635,7 @@ fn parse_next_seq(value: &str, last_seq: u64) -> Result<u64, String> {
+     Ok(parsed)
+ }
+ 
+-fn reconcile_interactive(route: &mut Route<'_>) {
++pub(crate) fn reconcile_interactive(route: &mut Route<'_>) {
+     if route.window.screen.reconcile_interactive() {
+         route
+             .window
+@@ -1818,6 +1995,7 @@ fn run(router: &mut Router<'_>, request: &[String]) -> Result<Vec<String>, Strin
+                 pane.release_views();
+             }
+             pane.workspace = Binding::Bound(target);
++            pane.command = false;
+             if new_owner {
+                 route.window.screen.ctx_mut().place_bound_owner(tab);
+             }
+@@ -2046,11 +2224,13 @@ fn run(router: &mut Router<'_>, request: &[String]) -> Result<Vec<String>, Strin
+             Ok(Vec::new())
+         }
+         // `serve` registered the subscriber; the `sync` in `handle` records where it starts.
+-        ("events" | "watch-window", []) => Ok(Vec::new()),
+-        _ => Err(format!(
+-            "unknown request {verb:?} with {} fields",
+-            args.len()
+-        )),
++        ("events" | "watch-window" | "watch-window-2", []) => Ok(Vec::new()),
++        _ => crate::panterm_control_api::run(router, verb, args).unwrap_or_else(|| {
++            Err(format!(
++                "unknown request {verb:?} with {} fields",
++                args.len()
++            ))
++        }),
+     }
+ }
+ 
+diff --git a/frontends/rioterm/src/panterm_control_api.rs b/frontends/rioterm/src/panterm_control_api.rs
+new file mode 100644
+index 0000000..eb9267b
+--- /dev/null
++++ b/frontends/rioterm/src/panterm_control_api.rs
+@@ -0,0 +1,263 @@
++//! PanTerm window API control verbs.
++
++use crate::context::panterm::WindowOp;
++use crate::layout::panterm_api::Topology;
++use crate::panterm_control::{
++    changed, find, focused, reconcile_interactive, reveal,
++};
++use crate::router::Router;
++use rio_backend::event::WindowId;
++
++pub(crate) fn run(
++    router: &mut Router<'_>,
++    verb: &str,
++    args: &[String],
++) -> Option<Result<Vec<String>, String>> {
++    Some(match (verb, args) {
++        ("move-tab", [id, how, reference]) => move_tab(router, id, how, reference),
++        ("group-tab", [id, mode, key]) => group_tab(router, id, mode, key),
++        ("fold-group", [id, state]) => fold_group(router, id, state),
++        ("float-order", [id, to]) => float_order(router, id, to),
++        ("zoom-pane", [id, state]) => zoom_pane(router, id, state),
++        ("title-pane", [id, text]) => title_pane(router, id, text),
++        ("next-waiting", []) => next_waiting(router),
++        ("tab-layout", [id]) => tab_layout(router, id),
++        ("apply-layout", [id, body @ ..]) => apply_layout(router, id, body),
++        ("swap-panes", [a, b]) => swap_panes(router, a, b),
++        _ => return None,
++    })
++}
++
++fn move_tab(
++    router: &mut Router<'_>,
++    id: &str,
++    how: &str,
++    reference: &str,
++) -> Result<Vec<String>, String> {
++    let (route, tab, node) = find(router, id)?;
++    if node.is_some() {
++        return Err("move-tab names a tab".into());
++    }
++    let screen = &mut route.window.screen;
++    let index = screen.context_manager.move_tab(tab, how, reference)?;
++    screen.mark_dirty();
++    changed();
++    reconcile_interactive(route);
++    route.request_control_redraw();
++    Ok(vec![index.to_string()])
++}
++
++fn group_tab(
++    router: &mut Router<'_>,
++    id: &str,
++    mode: &str,
++    key: &str,
++) -> Result<Vec<String>, String> {
++    let (route, tab, node) = find(router, id)?;
++    if node.is_some() {
++        return Err("group-tab names a tab".into());
++    }
++    let screen = &mut route.window.screen;
++    let (group, index) = screen.context_manager.set_group(tab, mode, key)?;
++    screen.mark_dirty();
++    changed();
++    reconcile_interactive(route);
++    route.request_control_redraw();
++    Ok(vec![group, index.to_string()])
++}
++
++fn fold_group(
++    router: &mut Router<'_>,
++    id: &str,
++    state: &str,
++) -> Result<Vec<String>, String> {
++    let on = match state {
++        "1" => true,
++        "0" => false,
++        _ => return Err("bad fold state".into()),
++    };
++    let (route, tab, node) = find(router, id)?;
++    if node.is_some() {
++        return Err("fold-group names a tab".into());
++    }
++    let screen = &mut route.window.screen;
++    let (group, folded) = screen.context_manager.set_fold(tab, on)?;
++    screen.mark_dirty();
++    changed();
++    reconcile_interactive(route);
++    route.request_control_redraw();
++    Ok(vec![group, if folded { "1" } else { "0" }.into()])
++}
++
++fn float_order(
++    router: &mut Router<'_>,
++    id: &str,
++    to: &str,
++) -> Result<Vec<String>, String> {
++    let (route, tab, node) = find(router, id)?;
++    let node = node.ok_or("float-order names a pane")?;
++    let screen = &mut route.window.screen;
++    let grid = screen.context_manager.grid_mut(tab).ok_or("no tab")?;
++    let (z, count) = grid.set_float_z(node, to)?;
++    screen.mark_dirty();
++    changed();
++    reconcile_interactive(route);
++    route.request_control_redraw();
++    Ok(vec![z.to_string(), count.to_string()])
++}
++
++fn zoom_pane(
++    router: &mut Router<'_>,
++    id: &str,
++    state: &str,
++) -> Result<Vec<String>, String> {
++    let on = match state {
++        "1" => true,
++        "0" => false,
++        _ => return Err("bad zoom state".into()),
++    };
++    let (route, tab, node) = find(router, id)?;
++    let node = node.ok_or("zoom-pane names a pane")?;
++    let screen = &mut route.window.screen;
++    if screen.context_manager.is_parked(tab) {
++        return Err("show the tab before zooming a pane".into());
++    }
++    let pane = screen
++        .context_manager
++        .grid(tab)
++        .and_then(|g| g.get(node))
++        .ok_or("no pane")?
++        .context();
++    if pane.is_remote() || pane.is_workspace_placeholder() {
++        return Err("cannot zoom a remote or offered pane".into());
++    }
++    let grid = screen.context_manager.grid_mut(tab).ok_or("no tab")?;
++    let zoomed = grid.set_zoom(node, on, &mut screen.sugarloaf)?;
++    screen.context_manager.select_route_from_current_grid();
++    screen.mark_dirty();
++    changed();
++    reconcile_interactive(route);
++    route.request_control_redraw();
++    Ok(vec![zoomed.map_or_else(String::new, |z| z.to_string())])
++}
++
++fn title_pane(
++    router: &mut Router<'_>,
++    id: &str,
++    text: &str,
++) -> Result<Vec<String>, String> {
++    if !text.is_empty()
++        && (text.chars().count() > 120 || !crate::renderer::is_printable_text(text))
++    {
++        return Err("pane title must be printable".into());
++    }
++    let (route, tab, node) = find(router, id)?;
++    let node = node.ok_or("title-pane names a pane")?;
++    let screen = &mut route.window.screen;
++    let grid = screen.context_manager.grid_mut(tab).ok_or("no tab")?;
++    let pane = grid.get_mut(node).ok_or("no pane")?.context_mut();
++    if pane.is_remote() || pane.is_workspace_placeholder() {
++        return Err("cannot title a remote or offered pane".into());
++    }
++    pane.label = (!text.is_empty()).then(|| text.to_owned());
++    screen.mark_dirty();
++    changed();
++    reconcile_interactive(route);
++    route.request_control_redraw();
++    Ok(Vec::new())
++}
++
++fn next_waiting(router: &mut Router<'_>) -> Result<Vec<String>, String> {
++    let route = focused(router.routes.values_mut())?;
++    route.window.screen.window_op(WindowOp::NextWaiting)?;
++    let tabs = route.window.screen.ctx();
++    let tab = tabs.current_grid().tab_id;
++    let pane = tabs.current_route();
++    reconcile_interactive(route);
++    if route.window.winit_window.is_visible().unwrap_or(true) {
++        reveal(route);
++    } else {
++        route.request_redraw();
++    }
++    Ok(vec![tab.to_string(), pane.to_string()])
++}
++
++fn tab_layout(router: &mut Router<'_>, id: &str) -> Result<Vec<String>, String> {
++    let (route, tab, _) = find(router, id)?;
++    let grid = route.window.screen.ctx().grid(tab).ok_or("no tab")?;
++    Ok(grid.topology()?.encode())
++}
++
++fn apply_layout(
++    router: &mut Router<'_>,
++    id: &str,
++    body: &[String],
++) -> Result<Vec<String>, String> {
++    let (route, tab, _) = find(router, id)?;
++    let topology = Topology::decode(body)?;
++    let screen = &mut route.window.screen;
++    if topology.zoomed.is_some() && screen.context_manager.is_parked(tab) {
++        return Err("show the tab before zooming a pane".into());
++    }
++    let grid = screen.context_manager.grid_mut(tab).ok_or("no tab")?;
++    grid.apply_topology(&topology, &mut screen.sugarloaf)?;
++    let encoded = grid.topology()?.encode();
++    screen.context_manager.select_route_from_current_grid();
++    screen.mark_dirty();
++    changed();
++    reconcile_interactive(route);
++    route.request_control_redraw();
++    Ok(encoded)
++}
++
++fn find_pane_window(
++    router: &Router<'_>,
++    id_str: &str,
++) -> Result<(WindowId, usize), String> {
++    let id: usize = id_str
++        .parse()
++        .map_err(|_| format!("bad surface id {id_str:?}"))?;
++    for (&window_id, route) in &router.routes {
++        let tabs = route.window.screen.ctx();
++        if let Some((tab, node)) = tabs.route_location(id) {
++            if tabs
++                .grid(tab)
++                .and_then(|g| g.get(node))
++                .is_some_and(|i| !i.val.is_workspace_placeholder())
++            {
++                return Ok((window_id, id));
++            }
++            return Err(format!("no surface {id}"));
++        }
++        if tabs.grid(id).is_some() {
++            return Err("swap-panes names two panes".into());
++        }
++    }
++    Err(format!("no surface {id}"))
++}
++
++fn swap_panes(
++    router: &mut Router<'_>,
++    a: &str,
++    b: &str,
++) -> Result<Vec<String>, String> {
++    let (win_a, id_a) = find_pane_window(router, a)?;
++    let (win_b, id_b) = find_pane_window(router, b)?;
++    if id_a == id_b {
++        return Err("cannot swap a pane with itself".into());
++    }
++    if win_a != win_b {
++        return Err("swap-panes stays in one window".into());
++    }
++    let route = router.routes.get_mut(&win_a).ok_or("no window")?;
++    let screen = &mut route.window.screen;
++    let (tab_a, tab_b) =
++        screen
++            .context_manager
++            .swap_panes(id_a, id_b, &mut screen.sugarloaf)?;
++    screen.mark_dirty();
++    changed();
++    reconcile_interactive(route);
++    route.request_control_redraw();
++    Ok(vec![tab_a.to_string(), tab_b.to_string()])
++}
+diff --git a/frontends/rioterm/src/renderer/island/panterm/geometry.rs b/frontends/rioterm/src/renderer/island/panterm/geometry.rs
+index b3e9a3a..4ee93e6 100644
+--- a/frontends/rioterm/src/renderer/island/panterm/geometry.rs
++++ b/frontends/rioterm/src/renderer/island/panterm/geometry.rs
+@@ -193,7 +193,11 @@ pub fn strip(
+     let shared = window_width
+         - (zone + count + NEW_TAB_BUTTON_GAP + NEW_TAB_BUTTON_WIDTH) * scale_factor;
+     let room = tab_strip_layout(shared, scale_factor, 1, f32::MAX).tab_width;
+-    let slots = tabs.strip_slots(((room / TAB_MIN_WIDTH) as usize).max(1));
++    let fits = ((room / TAB_MIN_WIDTH) as usize).max(1);
++    if tabs.set_strip_fits(fits) {
++        crate::panterm_control::changed();
++    }
++    let slots = tabs.strip_slots(fits);
+     let mut layout = tab_strip_layout(shared, scale_factor, slots.len(), max_tab_width);
+     let pins = TabStripLayout {
+         left_margin: layout.left_margin,
+diff --git a/frontends/rioterm/src/renderer/mod.rs b/frontends/rioterm/src/renderer/mod.rs
+index 8bde1a9..9118864 100644
+--- a/frontends/rioterm/src/renderer/mod.rs
++++ b/frontends/rioterm/src/renderer/mod.rs
+@@ -471,7 +471,11 @@ impl Renderer {
+             self.last_active = Some(active_route);
+         }
+ 
+-        for grid_context in grid.contexts_mut().values_mut() {
++        let zoomed = grid.zoomed;
++        for (key, grid_context) in grid.contexts_mut().iter_mut() {
++            if zoomed.is_some_and(|z| !grid_context.is_float() && *key != z) {
++                continue;
++            }
+             let panel_rect = grid_context.content_rect();
+             let context = grid_context.context_mut();
+ 
+@@ -709,7 +713,10 @@ impl Renderer {
+ 
+         if self.scrollbar.is_enabled() {
+             self.scrollbar.clear_panel_states();
+-            for grid_context in grid.contexts_mut().values() {
++            for (key, grid_context) in grid.contexts().iter() {
++                if zoomed.is_some_and(|z| !grid_context.is_float() && *key != z) {
++                    continue;
++                }
+                 let panel_rect = grid_context.content_rect();
+                 let ctx = grid_context.context();
+                 let rc = &ctx.renderable_content;
+@@ -746,7 +753,9 @@ impl Renderer {
+             // inside a single tab's tree.
+             let active_key = grid.current;
+             for (key, grid_context) in grid.contexts() {
+-                if &active_key == key {
++                if &active_key == key
++                    || zoomed.is_some_and(|z| !grid_context.is_float() && *key != z)
++                {
+                     continue;
+                 }
+                 // Match the grid renderer's actual paint region —
+diff --git a/frontends/rioterm/src/screen/mod.rs b/frontends/rioterm/src/screen/mod.rs
+index 47c41b2..474850e 100644
+--- a/frontends/rioterm/src/screen/mod.rs
++++ b/frontends/rioterm/src/screen/mod.rs
+@@ -4153,9 +4153,9 @@ impl Screen<'_> {
+                 preedit_line: Option<rio_grid::preedit::PreeditLine>,
+             }
+ 
+-            let (active_key, scaled_margin) = {
++            let (active_key, scaled_margin, zoomed) = {
+                 let grid = self.context_manager.current_grid();
+-                (grid.current, grid.scaled_margin)
++                (grid.current, grid.scaled_margin, grid.zoomed)
+             };
+             // Snapshot the window's focused search match before the
+             // per-context borrow below. `search_state` lives on
+@@ -4169,6 +4169,9 @@ impl Screen<'_> {
+                 .contexts_mut()
+                 .iter_mut()
+             {
++                if zoomed.is_some_and(|z| !item.is_float() && *key != z) {
++                    continue;
++                }
+                 let layout_rect = item.content_rect();
+                 let backdrop = crate::renderer::panterm::backdrop(
+                     item,
