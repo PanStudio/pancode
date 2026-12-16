@@ -11,8 +11,13 @@
 - **Interactive worker tabs.** Open a running worker's tab in the PanCode window to watch its redacted file diffs and command output live, press `Space` to steer it, or press `x` twice to stop it.
 - **PanWiki inside the conversation.** Run `/context wiki generate`, `update`, `continue` or `stop` in chat with a zero-model-call preview of pages, model and likely cost before starting. Turn on `context.wiki.autoUpdate` for idle side-route refreshes, read the new operations page, and see freshness hints when source files change after landing.
 - **Repository scratchpad for Panos.** Panos keeps short per-repository working notes separate from your durable memory via the `scratchpad` tool. Inspect, export or clear them with `pancode memory scratchpad`.
-- **Shared window map, quick shell and task board.** The PanCode window strip, side rail, workers and web app share one live map of open and hidden tabs. The window map and Agents hub show live process-tree memory for hidden tabs on Linux when available, and the tab strip shows a hidden-tab count and rolled-up status. Press `Alt+~` for a focused shell pane beside or below Panos, and press `Right` or `/tasks` for the in-chat task board (`p` pops it out into a floating pane).
-- **Persistent terminals and broader attach.** Start a persistent remote-tab terminal on Linux with `pancode --persist` and reconnect with `pancode session reattach <id>`. On Unix, headless `pancode run` and `pancode acp` hosts accept `--attach observe|approve|pair` (ACP sessions also support `/attach`; headless permission requests remain denied).
+- **Shared window map, quick shell and task board.** The PanCode window strip, side rail, workers and web app share one live map of open and hidden tabs. The window map and Agents hub show live process-tree memory for hidden tabs on Linux when available, and the tab strip shows a hidden-tab count and rolled-up status. Press `Alt+~` for a focused shell pane beside or below Panos; the same key hides it and brings it back without restarting it. Press `Right` or `/tasks` for the in-chat task board and `Down` for Agents; `p` on either pops it out into a floating pane.
+- **Panos runs the window.** Panos can reorder, group, fold, pin, colour, mark, stack, zoom, swap, label and lay out tabs and panes through its `terminal` tool, and every change answers with the state the window confirmed.
+- **Your own tab and pane controls.** `Alt+I` (`Ctrl+G i`, or the Panes chip in the footer) opens a Panes & Tabs manager: focus, hide and show, move, rename and close tabs and panes with the keyboard or the mouse.
+- **Tabs on fleet hosts.** `terminal open host=<fleet host>` opens a tab that runs `ssh` into a keep-alive `tmux` session on that host, so closing the tab detaches and opening it again reattaches. A Panos opened there gets its task and sends its receipts over one ssh mail relay.
+- **Agent mail reaches a busy session.** Task receipts and replies arrive at the next steering slot instead of when a long turn ends, other mail announces itself with one short notice, `agents` action `inbox` reads it mid-turn, and a sender can take back unread mail with `withdraw` or send a correction with `replaces`.
+- **Attach at session start.** Set the user-only `session.attach` (`observe`, `approve` or `pair`) and every interactive session, including window and side-rail tabs, opens its attach socket when it starts; from another machine, `ssh -t <host> pancode session attach <id> --role pair` joins it.
+- **Persistent terminals and broader attach.** Start a persistent terminal on Linux with `pancode --persist` and reconnect with `pancode session reattach <id>`. On Unix, headless `pancode run` and `pancode acp` hosts accept `--attach observe|approve|pair` (ACP sessions also support `/attach`; headless permission requests remain denied).
 
 **Changed, look here first**
 
@@ -23,6 +28,7 @@
 - The sealed diagnostic share format now uses v2 X-Wing hybrid encryption (sharing remains disabled in builds without a configured recipient key), and the hub index publishes a detached ML-DSA-65 companion signature alongside Ed25519.
 - On native Linux over SSH with neither `DISPLAY` nor `WAYLAND_DISPLAY` set, `install.sh` skips the PanCode window and its shell prompt hook unless you pass `--gui` or set `PANCODE_INSTALL_GUI=1`.
 - Non-loopback HTTP and WebSocket connection URLs now show transport warnings across onboarding, settings edits, trust cards and `pancode doctor` (loopback warnings are suppressed), alongside a separate network HTTP warning on `pancode gui --listen`.
+- The remote tab lane is gone. A tab on another machine is now a plain tab that runs `ssh` into a `tmux` session there (`terminal open host=<fleet host>`); the window's new-tab host chooser still lists fleet hosts but opens a local session until the next window release removes it.
 
 ### Terminal
 
@@ -35,8 +41,9 @@
 - Dock panels and extension workspaces share unified Full, Half and Small layout tiers. The Expanded Footer opens focused on `Alt+U` (`Ctrl+G u`) with a keyboard- and mouse-accessible switcher across Details, Fleet, Context and Decisions (`Left`/`Right`, `Tab`, `1` through `4`, `Esc` to return to chat), while `Alt+O` stays output density only.
 - Chat history distinguishes You and Panos speaker headers and uses single semantic glyphs for settled action outcomes.
 - Press `Left` or `Esc` to return to chat from Agents or Tasks. In Agents, `Up` also returns when it cannot move to another run or tab.
-- Pressing `Right` on an empty composer or running `/tasks` opens the in-chat task board everywhere. Inside the PanCode window, press `p` on the board to pop it out into a floating pane beside the chat.
-- Press `Alt+~` inside the PanCode window to open a focused local shell pane beside or below Panos.
+- Pressing `Right` on an empty composer or running `/tasks` opens the in-chat task board everywhere, and `Down` opens Agents. Inside the PanCode window, press `p` on either board to pop it out into a floating pane beside the chat; a board you popped out comes back when you resume.
+- Press `Alt+~` inside the PanCode window to open a focused local shell pane beside or below Panos. The same key hides it and brings it back without restarting it, `Ctrl+G !` closes it, and it closes by itself when the shell exits.
+- `Alt+I` (`Ctrl+G i`, or the Panes chip in the footer) opens the Panes & Tabs manager to focus, hide, show, move, rename and close tabs and panes by keyboard or mouse.
 - Settled Fleet failure entries clear from the footer after ten seconds.
 - The `report` tool lists up to 15 reports from this session (without draft bodies, secrets or local paths) and queues reviews only when an interactive review surface is available (refusing headless and ACP callers while keeping the draft). In the review overlay, press `f` then `d` to forget an unsent draft.
 - Attended `pancode models` lists detected, unconfigured loopback local model servers without modifying your settings.
@@ -44,14 +51,16 @@
 
 ### PanCode window
 
-- Updated the bundled PanCode window (PanTerm) to 0.5.32-17.
+- Updated the bundled PanCode window (PanTerm) to 0.5.32-18.
 - Worker view tabs render bounded, secret-redacted file diffs and command output using the main session's renderers, with owner-authenticated `Space` to steer and two-press `x` to stop.
 - The tab strip, side rail, terminal tool, dispatched workers and web app share one live window map and unified surface state marks across tabs and panes.
 - Hidden tabs appear in the window map and Agents hub with live process-tree memory on Linux when available, and in the tab strip's hidden-tab count menu with rolled-up status marks. PanCode sessions are never opened hidden or hidden later.
-- The `terminal` tool can move panes, place floating views and hide or show eligible tabs.
+- The `terminal` tool can move panes, place floating views, hide or show tabs and split panes (a hidden pane keeps running), and reorder, group, fold, pin, colour, mark, stack, zoom, swap, label and lay out tabs and panes; each change waits for the window to confirm it and answers with the changed rows.
+- `terminal open host=<fleet host>` opens a tab that runs `ssh` into a keep-alive `tmux` session `pc-<name>` on that host; the approval card names the host and shows the exact ssh line that runs.
 - Finished tabs and tabs needing attention use distinct tab island colors, and split tabs keep status marks per pane with the most urgent state rolled up to the tab.
 - Tabs belonging to a session group together, and background groups fold into stacks that count waiting and working tabs.
-- A popped-out floating task board stays open across turns and comes back when you resume the session.
+- A popped-out floating task board or Agents board stays open across turns and comes back when you resume the session.
+- A pane bound to a PanCode session closes on a clean exit and is saved as a session, not as a held command, and `kind=dashboard` without `run` opens the task board in a tab or split as well as a float.
 - Worker tabs open on request instead of automatically on dispatch, and new PanCode tabs launch the currently activated PanCode version.
 - Fixed divider drags, menus and cursor state when the window loses focus or a control mutation arrives, spared foreign panes added to an owned tab before close, cleared tab marks when PanCode exits, dropped alt-screen Kitty image placements with the discarded alt grid, and excluded floating panes from tiled layout queries.
 
@@ -76,7 +85,11 @@
 
 - Added a repository-only Panos scratchpad stored per Git repository at `<stateDir>/memory/scratchpad/<repoKey>.json` (owner-only, up to 64 entries, 30-day default lifetime, rejecting secrets), accessible via the `scratchpad` tool and `pancode memory scratchpad list|export|clear`.
 - On Unix, `pancode run` and `pancode acp` accept `--attach observe|approve|pair`, and ACP sessions also support `/attach`. Headless permission requests remain denied.
-- Added persistent full terminals on Linux via `herdr` using `pancode --persist` and `pancode session reattach <id>`, with kernel birth-token verification before signaling or claiming remote-tab processes and cleanup of stale sockets and dead hosts.
+- Added the user-only `session.attach` setting (`off`, `observe`, `approve` or `pair`; default `off`): every interactive session opens its owner-only attach socket when it starts, an explicit `--attach` wins, `/attach off` closes it for that session, and a project cannot set it.
+- Agent mail reaches a busy session mid-turn: task receipts and replies arrive at the next steering slot, other mail announces itself there with one short notice, and `agents` action `inbox` reads waiting mail without waiting for the turn to end. Monitor, job and attached-dispatch waits return early when agent mail arrives.
+- A sender can take back agent mail its recipient has not read yet with `agents` action `withdraw`, or send a correction in its place with `replaces` on `send` and `reply`.
+- A Panos opened on a fleet host gets its first task and sends its receipts over one ssh mail relay; mail waits on either side while the link is down, and a late refusal is recorded for the sender.
+- Added persistent full terminals on Linux via `herdr` using `pancode --persist` and `pancode session reattach <id>`, with kernel birth-token verification before signaling or claiming their processes and cleanup of stale sockets and dead hosts.
 - Unresponsive compaction streams and provider streams now cut cleanly on turn cancel instead of hanging.
 - Hardened ACP session lifecycle: serialized hosted reopens, rolled back failed `session/new` and session restores, cancelled all queued permission cards when a turn is cancelled, routed attach interrupts through ACP cancel with input-grant checks, and avoided running replay preparation twice on `session/load`.
 - Queued messages not delivered before a turn ends return to the queue, and session boards stay synchronized on reattach.
