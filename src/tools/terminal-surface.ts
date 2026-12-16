@@ -13,6 +13,16 @@ import type { PantermPlacement } from "../lib/panterm/control-types.js";
 import type { TerminalHost, TerminalOpenPlan } from "../session-control/terminal-host.js";
 import type { ToolSurface } from "./lazy-tool.js";
 import {
+	ARRANGE_ACTIONS,
+	type ArrangeAction,
+	type ArrangeOp,
+	MARK_STATUS_VALUES,
+	POSITION_VALUES,
+	parseFloatRectArg,
+	planArrange,
+	TAB_COLOR_VALUES,
+} from "./terminal-arrange.js";
+import {
 	DEFAULT_FLOAT_RECT,
 	freeTerminalName,
 	TERMINAL_ALL,
@@ -30,9 +40,21 @@ import {
 import type { ToolConfirmation, ToolSpec } from "./tool-spec.js";
 import { liveWindowFacts } from "./window-map.js";
 
-const TERMINAL_ACTIONS = ["list", "open", "move", "focus", "show", "hide", "title", "resize", "close", "send"] as const;
+const TERMINAL_ACTIONS = [
+	"list",
+	"open",
+	"move",
+	"focus",
+	"show",
+	"hide",
+	"title",
+	"resize",
+	"close",
+	"send",
+	...ARRANGE_ACTIONS,
+] as const;
 type TerminalAction = (typeof TERMINAL_ACTIONS)[number];
-type TargetAction = Exclude<TerminalAction, "list" | "open" | "move">;
+type TargetAction = Exclude<TerminalAction, "list" | "open" | "move" | ArrangeAction>;
 
 export interface TerminalToolDeps {
 	host: TerminalHost;
@@ -62,12 +84,14 @@ type TerminalAdmission =
 			readonly kind: "move";
 			readonly entry: TerminalEntry;
 			readonly placement: PantermPlacement;
+			readonly snapshot: TerminalSnapshot;
 			readonly asks: readonly string[];
 	  }
 	| {
 			readonly kind: "open";
 			readonly plan: TerminalOpenPlan;
 			readonly near: TerminalEntry | null;
+			readonly snapshot: TerminalSnapshot;
 			readonly asks: ReadonlyArray<string>;
 			readonly shell?: ShellEffect;
 	  }
@@ -75,10 +99,18 @@ type TerminalAdmission =
 			readonly kind: "target";
 			readonly action: TargetAction;
 			readonly entry: TerminalEntry;
+			readonly snapshot: TerminalSnapshot;
 			readonly asks: ReadonlyArray<string>;
 			readonly text?: string;
 			readonly ratio?: number;
 			readonly shell?: ShellEffect;
+	  }
+	| {
+			readonly kind: "arrange";
+			readonly op: ArrangeOp;
+			readonly entries: ReadonlyArray<TerminalEntry>;
+			readonly snapshot: TerminalSnapshot;
+			readonly asks: ReadonlyArray<string>;
 	  };
 
 const admissions = new WeakMap<Record<string, unknown>, TerminalAdmission>();
@@ -119,7 +151,7 @@ function refused(message: string): TerminalAdmission {
 }
 
 /** How a card or a list names a surface: its name, what it is, and its (untrusted, sanitized) title. */
-export function describeTerminalEntry(entry: TerminalEntry): string {
+function describeTerminalEntry(entry: TerminalEntry): string {
 	const what = entry.launch ?? entry.kind;
 	const title = sanitizeCallTargetText(entry.title).replace(/\s+/gu, " ").trim().slice(0, 60);
 	return `${what} ${entry.name}${title.length > 0 ? ` ${JSON.stringify(title)}` : ""}`;
@@ -148,14 +180,17 @@ function planTarget(
 	action: TargetAction,
 	entry: TerminalEntry,
 	args: Record<string, unknown>,
+	snapshot: TerminalSnapshot,
 	workspace: string,
 ): TerminalAdmission {
 	const subject = describeTerminalEntry(entry);
 	if (entry.self && action !== "focus" && action !== "resize")
-		return refused(`self is this PanCode's own pane: only focus and resize reach it`);
+		return refused(
+			"self is this PanCode's own pane: focus, resize, zoom, layout, reorder, group, fold, pin and color reach it; hide, close, title, move, send, mark, swap and stack do not",
+		);
 	const asks = (clause: string): string[] =>
 		entry.owned || entry.self ? [] : [`${clause} ${subject}, ${notOwned(entry)}`];
-	if (action === "focus") return { kind: "target", action, entry, asks: asks(action) };
+	if (action === "focus") return { kind: "target", action, entry, snapshot, asks: asks(action) };
 	if (action === "close" || action === "hide" || action === "show") {
 		if (action !== "close" && entry.kind !== "tab")
 			return refused(`${entry.name} is a pane; only a tab is hidden or shown`);
@@ -163,22 +198,28 @@ function planTarget(
 		const tabAsks = asks(action);
 		if (tabAsks.length === 0 && action !== "show" && entry.kind === "tab" && entry.hasForeignPanes)
 			tabAsks.push(`${action} ${subject}, which also holds surfaces this session did not open`);
-		return { kind: "target", action, entry, asks: tabAsks };
+		return { kind: "target", action, entry, snapshot, asks: tabAsks };
 	}
 	if (action === "title") {
 		if (typeof args.text !== "string") return refused("action=title needs text (empty restores the automatic title)");
 		if (args.text.includes("\0")) return refused("title cannot contain a NUL byte");
-		if (entry.kind !== "tab") return refused(`${entry.name} is a pane; only a tab has a title`);
 		const clean = sanitizeCallTargetText(args.text);
 		if (clean.length > TITLE_MAX) return refused(`title is at most ${TITLE_MAX} characters`);
-		return { kind: "target", action, entry, asks: asks("retitle"), text: clean };
+		return {
+			kind: "target",
+			action,
+			entry,
+			snapshot,
+			asks: asks(entry.kind === "tab" ? "retitle" : "label"),
+			text: clean,
+		};
 	}
 	if (action === "resize") {
 		const ratio = ratioOf(args);
 		if (ratio === undefined) return refused(`action=resize needs ratio, from ${RATIO_MIN} to ${RATIO_MAX}`);
 		if (typeof ratio === "string") return refused(ratio);
 		if (entry.paneId === null) return refused(`'${entry.name}' is a tab of several panes; name one of its panes`);
-		return { kind: "target", action, entry, asks: asks("resize"), ratio };
+		return { kind: "target", action, entry, snapshot, asks: asks("resize"), ratio };
 	}
 	const typed = typeof args.text === "string" ? args.text : "";
 	if (typed.length === 0) return refused("action=send needs text, the keys to type");
@@ -187,7 +228,7 @@ function planTarget(
 	if (entry.paneId === null) return refused(`'${entry.name}' is a tab of several panes; name one of its panes`);
 	// Only a read-only PanCode view that this process opened itself accepts keys without asking.
 	if (entry.owned && entry.openedHere && entry.launch !== null && TERMINAL_VIEW_KINDS.has(entry.launch))
-		return { kind: "target", action, entry, asks: [], text: typed };
+		return { kind: "target", action, entry, snapshot, asks: [], text: typed };
 	// Every other send requires operator approval on the card, which must show every key verbatim.
 	if (typed.length > ASKED_SEND_MAX)
 		return refused(`keys the operator approves are at most ${ASKED_SEND_MAX} characters; send them in parts`);
@@ -197,6 +238,7 @@ function planTarget(
 			kind: "target",
 			action,
 			entry,
+			snapshot,
 			asks: [`type ${JSON.stringify(typed)} into PanCode session ${subject}`],
 			text: typed,
 		};
@@ -206,6 +248,7 @@ function planTarget(
 			kind: "target",
 			action,
 			entry,
+			snapshot,
 			asks: [`type ${JSON.stringify(typed)} into ${subject}, ${notOwned(entry)}`],
 			text: typed,
 		};
@@ -216,6 +259,7 @@ function planTarget(
 		kind: "target",
 		action,
 		entry,
+		snapshot,
 		asks: [`type ${JSON.stringify(typed)} into ${who}`],
 		text: typed,
 		shell: typedShell(entry, typed, workspace),
@@ -298,6 +342,9 @@ function placementFor(
 		return `where is one of ${TERMINAL_PLACEMENTS.join(", ")}, hidden`;
 	if (args.hidden !== undefined && typeof args.hidden !== "boolean") return "hidden is true or false";
 	if (args.hidden && where !== "tab" && where !== "hidden") return "hidden applies only to a tab";
+	const parsedRect = parseFloatRectArg(args.rect);
+	if (typeof parsedRect === "string") return parsedRect;
+	if (parsedRect !== undefined && where !== "float") return "rect applies only to where=float";
 	if (snapshot.remoteLane && (args.hidden || where === "hidden" || where === "float" || args.ratio !== undefined))
 		return "remote tab lanes do not support hidden tabs, floats or ratios";
 	const nearName = text(args, "near");
@@ -316,7 +363,7 @@ function placementFor(
 	}
 	if (where === "float") {
 		if (args.ratio !== undefined) return "ratio applies only to a split";
-		return { placement: { where, target: near.tabId, rect: DEFAULT_FLOAT_RECT }, near, asks };
+		return { placement: { where, target: near.tabId, rect: parsedRect ?? DEFAULT_FLOAT_RECT }, near, asks };
 	}
 	if (where !== "right" && where !== "down") return "unknown split direction";
 	if (!near.paneId || near.place === "float") return "name a tiled pane to split with near";
@@ -336,7 +383,7 @@ function planMove(entry: TerminalEntry, args: Record<string, unknown>, snapshot:
 		const who = entry.owned ? "which also holds surfaces this session did not open" : notOwned(entry);
 		asks.unshift(`move ${describeTerminalEntry(entry)} to ${placement.where}, ${who}`);
 	}
-	return { kind: "move", entry, placement, asks };
+	return { kind: "move", entry, placement, snapshot, asks };
 }
 
 async function planOpen(
@@ -358,8 +405,8 @@ async function planOpen(
 	for (const key of KIND_ARG_NAMES)
 		if (args[key] !== undefined && !KIND_ARGS[kind].includes(key))
 			return refused(`${key} does not apply to kind=${kind}`);
-	const taskBoard = kind === "dashboard" && args.run === undefined && !args.hidden;
-	const dest = placementFor(args, snapshot, taskBoard && snapshot.find("self")?.place ? "float" : "tab");
+	const taskBoard = kind === "dashboard" && args.run === undefined;
+	const dest = placementFor(args, snapshot, taskBoard && !args.hidden && snapshot.find("self")?.place ? "float" : "tab");
 	if (typeof dest === "string") return refused(dest);
 	const { placement, near, asks } = dest;
 	const hidden = placement.where === "parked";
@@ -398,17 +445,19 @@ async function planOpen(
 	}
 	if (snapshot.owned >= TERMINAL_OWNED_CAP)
 		asks.push(`open a surface past this session's ${TERMINAL_OWNED_CAP} open ones (it has ${snapshot.owned})`);
-	const plan = {
+	const plan: TerminalOpenPlan = {
 		name,
 		kind,
 		where,
 		cwd,
+		...(kind === "dashboard" ? { board: taskBoard ? ("task" as const) : ("fleet" as const) } : {}),
 		...(hidden ? { hidden } : {}),
 		...(destination !== undefined ? { destination } : {}),
 		...("target" in placement ? { nearId: placement.target } : {}),
-		...("ratio" in placement ? { ratio: placement.ratio } : {}),
+		...("ratio" in placement && placement.ratio !== undefined ? { ratio: placement.ratio } : {}),
+		...(placement.where === "float" && args.rect !== undefined ? { rect: placement.rect } : {}),
 	};
-	const placed = { kind: "open" as const, near: near ?? null, asks };
+	const placed = { kind: "open" as const, near: near ?? null, snapshot, asks };
 	if (kind === "panos") {
 		const task = text(args, "task");
 		if (task?.includes("\0")) return refused("task cannot contain a NUL byte");
@@ -467,6 +516,27 @@ async function resolveTerminalAdmission(
 		return refused("remote tab lane supports only list, open (panos), close (detach), and send");
 	}
 	if (action === "open") return await planOpen(args, listed.snapshot, deps.workspace());
+	if ((ARRANGE_ACTIONS as ReadonlyArray<string>).includes(action)) {
+		const arrangeAction = action as ArrangeAction;
+		const entry =
+			arrangeAction === "next-waiting"
+				? undefined
+				: (() => {
+						const name = text(args, "name");
+						return name === undefined ? undefined : listed.snapshot.find(name);
+					})();
+		if (arrangeAction !== "next-waiting") {
+			const name = text(args, "name");
+			if (name === undefined) return refused(`action=${action} needs name; action=list shows the names`);
+			if (entry === undefined) return refused(`no surface is named '${name}'; action=list shows the names`);
+		}
+		const planned = planArrange(arrangeAction, entry, args, listed.snapshot, {
+			describe: describeTerminalEntry,
+			notOwned,
+			tabRunsSession,
+		});
+		return planned.kind === "arrange" ? { ...planned, snapshot: listed.snapshot } : planned;
+	}
 	const name = text(args, "name");
 	if (name === undefined) return refused(`action=${action} needs name; action=list shows the names`);
 	const entry = listed.snapshot.find(name);
@@ -474,7 +544,7 @@ async function resolveTerminalAdmission(
 	if (action === "move") return planMove(entry, args, listed.snapshot);
 	if (action === "hide" && tabRunsSession(entry, listed.snapshot))
 		return refused(`${entry.name} is not hidden: ${SESSION_STAYS_SHOWN}`);
-	return planTarget(action as TargetAction, entry, args, deps.workspace());
+	return planTarget(action as TargetAction, entry, args, listed.snapshot, deps.workspace());
 }
 
 /**
@@ -526,13 +596,27 @@ function shellCall(shell: ShellEffect): ClassifierCall {
 }
 
 const DESCRIPTION =
-	"Manage tabs and panes in the PanCode window by name. list shows every surface of the window, what runs in it, who opened it and its state: the ones this session opened by the names it gave them, this PanCode's own pane as self, others as ext-<n>. A pane next to this PanCode's own is listed as left of, right of, above or below it. " +
-	"open starts kind=panos (a session; task arrives by mail), worker-view (a dispatched run), dashboard (this session's live task board as a float; with run, a fleet board in a tab or split), pancode-view (a live session with /attach open) or command (asks like unsandboxed bash). When asked to show the task board use open kind=dashboard without run. Only open a float when the person asks for it. move places an existing pane without restarting it. " +
-	"A tab opened with hidden=true runs with no place in the tab strip: hide takes a tab out of the strip and show puts it back, nothing restarts, and list marks the hidden ones. Hidden is for commands and views the person does not need to watch; show one when they ask about it. A PanCode session may need input, so it never opens hidden and its tab is never hidden. " +
-	`focus, show, hide, title, resize and close are free on what this session opened, up to ${TERMINAL_OWNED_CAP} open at once; close all closes them all. ` +
-	"Anything on a surface this session did not open asks the operator, and send types keys only into a view freely. " +
-	"Never type work into a PanCode session: send it a task or message with the agents tool. " +
-	"Works only in the PanCode window; anywhere else every action reports unavailable and why.";
+	"Manage tabs and panes in the PanCode window by name. list shows every surface of the window with what runs in it, " +
+	"who opened it and its exact state: place (tab, tile, float, hidden), order, rectangle, share of its split, float z, " +
+	"zoom, colour, pin, group and fold, status mark, title, focus. The ones this session opened carry the names it gave " +
+	"them, this PanCode's own pane is self, others are ext-<n>. Every action that changes something answers the same " +
+	"rows for each surface it changed, after the window confirmed it, so no list is needed afterwards. " +
+	"open starts kind=panos (a session; task arrives by mail), worker-view (a dispatched run), dashboard (without run: " +
+	"this session's task board, a float unless where says otherwise; with run: a fleet board in a tab or split), " +
+	"pancode-view (a live session with /attach open) or command (asks like unsandboxed bash). Only open a float when the " +
+	"person asks for it; rect places it. move places an existing pane without restarting it, and with where=float on a " +
+	"float sets its rectangle. " +
+	"reorder moves a tab in the strip. group puts a tab in a group, fold folds a group into one stack, pin and color " +
+	"decorate a tab, mark sets the status mark of a tab or pane. stack raises or lowers a float. zoom lets one pane fill " +
+	"its tab while the others keep running. swap exchanges two panes. layout reads a tab's arrangement, and applies one " +
+	"read earlier to the same panes. next-waiting focuses the next pane that waits for input. title names a tab, or " +
+	"labels a pane. " +
+	"A tab opened with hidden=true runs with no place in the tab strip: hide and show move it out and back, nothing " +
+	"restarts. A PanCode session may need input, so it never opens hidden and its tab is never hidden. " +
+	`All of this is free on what this session opened, up to ${TERMINAL_OWNED_CAP} open at once; close all closes them all. Anything on a ` +
+	"surface this session did not open asks the operator, and send types keys only into a view freely. On self only " +
+	"focus, resize, zoom and layout are free. Never type work into a PanCode session: send it a task or message with the " +
+	"agents tool. Works only in the PanCode window; an older window says which action it does not support.";
 
 /** The model's door to PanTerm tabs and panes; admission and execution share the facts bound above. */
 export const terminalToolSurface = {
@@ -543,7 +627,7 @@ export const terminalToolSurface = {
 		name: Type.Optional(
 			Type.String({
 				description:
-					"open: the name for the new surface (default from kind). Other actions: the surface, by the name list shows; close takes all for everything this session opened.",
+					"open: the name for the new surface (default from kind). layout: a tab, or a pane for its tab. Other actions: the surface, by the name list shows; close takes all for everything this session opened.",
 			}),
 		),
 		kind: Type.Optional(StringEnum([...TERMINAL_KINDS], { description: "open: what runs in the new surface." })),
@@ -564,7 +648,12 @@ export const terminalToolSurface = {
 				description: "open a command or a view as a new tab: start it hidden, with no place in the tab strip, until show.",
 			}),
 		),
-		near: Type.Optional(Type.String({ description: "open or move: the surface to split or float over (default self)." })),
+		near: Type.Optional(
+			Type.String({
+				description:
+					"open or move: the surface to split or float over (default self). reorder before/after: the reference tab; swap: the other pane.",
+			}),
+		),
 		cwd: Type.Optional(
 			Type.String({
 				description:
@@ -592,10 +681,65 @@ export const terminalToolSurface = {
 		text: Type.Optional(
 			Type.String({
 				description:
-					"title: the tab title (empty restores the automatic one). send: keys typed verbatim; end with \\r to press Enter.",
+					"title: the tab title (empty restores the automatic one); title on a pane: its label. send: keys typed verbatim; end with \\r to press Enter.",
 			}),
 		),
-		ratio: Type.Optional(Type.Number({ description: "open as a split, or resize: the pane's share, 0.1 to 0.9." })),
+		ratio: Type.Optional(
+			Type.Number({
+				description: "open as a split, or resize: the pane's share, 0.1 to 0.9; resize answers the share the window set.",
+			}),
+		),
+		position: Type.Optional(
+			StringEnum([...POSITION_VALUES], {
+				description:
+					"reorder: first, last, or before/after the tab named by near. stack: front, back, up or down among the floats of its tab.",
+			}),
+		),
+		index: Type.Optional(
+			Type.Number({
+				description: "reorder: the tab's zero-based place in the strip. stack: the float's z, 1 is the back.",
+			}),
+		),
+		group: Type.Optional(
+			Type.String({
+				description:
+					"group: a group key that list shows (join it), a new label (start one), auto (the opener's group) or none (stand alone).",
+			}),
+		),
+		on: Type.Optional(
+			Type.Boolean({
+				description: "fold, pin, zoom: true (default) or false to undo. fold false returns the group to automatic folding.",
+			}),
+		),
+		color: Type.Optional(
+			StringEnum([...TAB_COLOR_VALUES], { description: "color: the tab's colour; default clears it." }),
+		),
+		status: Type.Optional(
+			StringEnum([...MARK_STATUS_VALUES], { description: "mark: the status mark of a tab or pane; idle clears it." }),
+		),
+		rect: Type.Optional(
+			Type.Object(
+				{
+					x: Type.Number(),
+					y: Type.Number(),
+					width: Type.Number(),
+					height: Type.Number(),
+				},
+				{
+					description:
+						"open or move with where=float: the rectangle in thousandths of the tab (x+width and y+height at most 1000). Default 667,0,333,500.",
+				},
+			),
+		),
+		layout: Type.Optional(
+			Type.Object(
+				{},
+				{
+					additionalProperties: true,
+					description: "layout: omit to read a tab's arrangement; pass a value read earlier to apply it to the same panes.",
+				},
+			),
+		),
 	}),
 	safetyCall(args) {
 		const admission = admissions.get(args);

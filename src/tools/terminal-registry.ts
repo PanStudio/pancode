@@ -15,10 +15,15 @@
  * surface by `ext-<n>`, fixed per surface id for the life of the process (PanTerm never reuses an id).
  */
 import { isSafeId } from "../core/safe-id.js";
+import type { SurfaceState } from "../core/views/surface-state.js";
 import type {
 	PantermEvent,
+	PantermFloatRect,
 	PantermSurface,
 	PantermSurfaceKind,
+	PantermTabColor,
+	PantermTabFold,
+	PantermTabGrouping,
 	PantermWindowSurface,
 } from "../lib/panterm/control-types.js";
 
@@ -98,6 +103,20 @@ export interface TerminalEntry {
 	readonly status?: PantermWindowSurface["status"];
 	readonly place?: PantermWindowSurface["place"];
 	readonly rect?: PantermWindowSurface["rect"];
+	readonly windowId?: string;
+	readonly order?: number;
+	readonly z?: number;
+	readonly color?: PantermTabColor | "custom";
+	readonly pinned?: boolean;
+	readonly group?: string;
+	readonly grouping?: PantermTabGrouping;
+	readonly folded?: boolean;
+	readonly fold?: PantermTabFold;
+	readonly mark?: SurfaceState;
+	readonly zoomed?: boolean;
+	readonly share?: number;
+	readonly floatRect?: PantermFloatRect;
+	readonly label?: string;
 	readonly viewSession?: string;
 	readonly taskBoard?: true;
 	/** This process opened it as `launch`, so the kind is its own record rather than a tag read back from PanTerm. */
@@ -122,6 +141,8 @@ export interface TerminalSnapshot {
 	readonly owned: number;
 	/** The entry `name` addresses, compared without case. */
 	find(name: string): TerminalEntry | undefined;
+	/** True when backed by `watch-window-2` (35+ field frames); false for 21-field or legacy windows. */
+	readonly extended?: boolean;
 	/** True when this snapshot comes from a restricted remote-tab lane (only `self` and creator-owned handles). */
 	readonly remoteLane?: true;
 }
@@ -138,16 +159,26 @@ export class TerminalRegistry {
 		{ readonly kind: TerminalKind; readonly cwd: string; readonly run?: string; readonly taskBoard?: boolean }
 	>();
 	private nextForeign = 1;
+	private extendedWatch = false;
+
+	get extended(): boolean {
+		return this.extendedWatch;
+	}
+
+	surface(id: string): (PantermSurface & Partial<PantermWindowSurface>) | undefined {
+		return this.surfaces.get(id);
+	}
 
 	hasPane(id: string, tabId?: string, place?: PantermWindowSurface["place"]): boolean {
 		const pane = this.surfaces.get(id);
 		return pane?.kind === "pane" && (!tabId || pane.tabId === tabId) && (!place || pane.place === place);
 	}
 
-	/** Replace the cached surfaces with a full `list` answer. */
-	reconcile(listed: ReadonlyArray<PantermSurface>): void {
+	/** Replace the cached surfaces with a full `list` or `watch-window` answer. */
+	reconcile(listed: ReadonlyArray<PantermSurface & Partial<PantermWindowSurface>>): void {
 		this.surfaces.clear();
 		this.hiddenTabs.clear();
+		this.extendedWatch = listed.some((surface) => surface.extended === true);
 		for (const surface of listed) {
 			this.surfaces.set(surface.id, surface);
 			if (surface.kind === "tab" && surface.hidden === true) this.hiddenTabs.add(surface.id);
@@ -238,11 +269,14 @@ export class TerminalRegistry {
 			},
 		): TerminalEntry => {
 			const pane = fields.pane && this.surfaces.get(fields.pane.id);
-			const info = pane ?? this.surfaces.get(surface.id);
+			const surfaceRec = this.surfaces.get(surface.id);
+			const tabRec = surface.kind === "tab" ? surfaceRec : fields.self ? this.surfaces.get(surface.tabId) : undefined;
+			const info = pane ?? surfaceRec;
 			const tag = tags.get(info?.id ?? surface.id);
 			const exited = fields.pane?.exited ?? surface.exited;
 			const ref = info?.ref && /^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/u.test(info.ref) ? info.ref : undefined;
 			const run = pane ? (this.opened.get(pane.id)?.run ?? (tag?.kind === "worker-view" ? ref : undefined)) : undefined;
+			const z = pane?.z ?? surfaceRec?.z;
 			return {
 				name: fields.name,
 				kind: surface.kind,
@@ -259,6 +293,20 @@ export class TerminalRegistry {
 				...(pane && this.opened.get(pane.id)?.taskBoard ? { taskBoard: true as const } : {}),
 				...(tag ? { reportedKind: tag.kind } : {}),
 				...(info?.status ? { status: info.status, place: info.place, rect: info.rect } : {}),
+				...(surfaceRec?.windowId !== undefined ? { windowId: surfaceRec.windowId } : {}),
+				...(surfaceRec?.order !== undefined ? { order: surfaceRec.order } : {}),
+				...(z !== undefined ? { z } : {}),
+				...(tabRec?.color !== undefined ? { color: tabRec.color } : {}),
+				...(tabRec?.pinned !== undefined ? { pinned: tabRec.pinned } : {}),
+				...(tabRec?.group !== undefined ? { group: tabRec.group } : {}),
+				...(tabRec?.grouping !== undefined ? { grouping: tabRec.grouping } : {}),
+				...(tabRec?.folded !== undefined ? { folded: tabRec.folded } : {}),
+				...(tabRec?.fold !== undefined ? { fold: tabRec.fold } : {}),
+				...(tabRec?.mark !== undefined ? { mark: tabRec.mark } : {}),
+				...(pane?.zoomed !== undefined ? { zoomed: pane.zoomed } : {}),
+				...(pane?.share !== undefined ? { share: pane.share } : {}),
+				...(pane?.floatRect !== undefined ? { floatRect: pane.floatRect } : {}),
+				...(pane?.label !== undefined ? { label: pane.label } : {}),
 				...(pane && tag?.kind === "pancode-view" && ref ? { viewSession: ref } : {}),
 				ownerSession: tag && tag.session !== sessionId ? tag.session : null,
 				title: surface.title,
@@ -306,6 +354,7 @@ export class TerminalRegistry {
 			entries,
 			owned: entries.filter((item) => item.owned).length,
 			find: (name) => byName.get(name.trim().toLowerCase()),
+			extended: this.extendedWatch,
 		};
 	}
 

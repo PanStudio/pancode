@@ -187,8 +187,20 @@ function createFakePanterm(
 		windowId: "1",
 		order,
 		place: surface.kind === "tab" ? (surface.hidden ? "parked" : "tab") : floating.has(surface.id) ? "float" : "tile",
-		z: 0,
+		z: floating.has(surface.id) ? 1 : 0,
 		status: "idle",
+		extended: true,
+		...(surface.kind === "tab"
+			? {
+					color: "default" as const,
+					pinned: false,
+					grouping: "auto" as const,
+					...(!surface.hidden ? { folded: false } : {}),
+				}
+			: {
+					zoomed: false,
+					...(floating.has(surface.id) ? { floatRect: { x: 667, y: 0, width: 333, height: 500 } } : {}),
+				}),
 	});
 	const client: PantermClient = {
 		...fake.client,
@@ -216,8 +228,33 @@ function createFakePanterm(
 			if (ownTab) add({ ...about, id: tabId, kind: "tab", tabId, pid: null });
 			add({ ...about, id: paneId, kind: "pane", tabId, pid: null });
 			if (request.where === "float") floating.add(paneId);
+			else floating.delete(paneId);
 			push();
 			return { ok: true, tabId, paneId };
+		},
+		async focus(id) {
+			const result = await fake.client.focus(id);
+			const target = surfaces.get(id);
+			if (result.ok && target) {
+				for (const [key, surface] of surfaces) {
+					if (surface.kind === "tab") surfaces.set(key, { ...surface, focused: surface.id === target.tabId });
+					else if (surface.tabId === target.tabId)
+						surfaces.set(key, { ...surface, focused: surface.id === (target.kind === "pane" ? target.id : surface.id) });
+				}
+				push();
+			}
+			return result;
+		},
+		async close(id) {
+			const result = await fake.client.close(id);
+			if (result.ok) push();
+			return result;
+		},
+		async hide(id) {
+			for (const [key, surface] of surfaces)
+				if (surface.tabId === id) surfaces.set(key, { ...surface, hidden: true, focused: false });
+			push();
+			return { ok: true };
 		},
 		async show(id) {
 			for (const [key, surface] of surfaces)
@@ -227,6 +264,15 @@ function createFakePanterm(
 				}
 			push();
 			return { ok: true };
+		},
+		async title(id, text) {
+			const result = await fake.client.title(id, text);
+			const surface = surfaces.get(id);
+			if (result.ok && surface) {
+				surfaces.set(id, { ...surface, title: text });
+				push();
+			}
+			return result;
 		},
 	};
 
@@ -473,13 +519,14 @@ describe("terminal tool contract", () => {
 				action: "open",
 				kind: "dashboard",
 				name: `dash-${index}`,
+				run: `r-${index}`,
 				cwd: work,
 			});
 			strictEqual(opened.kind, "ok");
 			strictEqual(opened.result.kind, "ok");
 		}
 		const ninth = await harness.invokeCapturingAsk(
-			{ action: "open", kind: "dashboard", name: "ninth", cwd: work },
+			{ action: "open", kind: "dashboard", name: "ninth", run: "r-9", cwd: work },
 			"deny",
 		);
 		strictEqual(ninth.verdict.kind, "blocked");

@@ -253,6 +253,8 @@ export interface VisibleSurface {
 	readonly hidden: boolean;
 	readonly floating: boolean;
 	readonly title: string;
+	readonly label?: string;
+	readonly group?: string;
 	readonly folder: string;
 	/** A session id, `you` for the asking session, or null when the person opened it. */
 	readonly openedBy: string | null;
@@ -291,6 +293,12 @@ export function visibleSurface(
 		hidden: entry.hidden === true,
 		floating: entry.place === "float",
 		title: sanitizeCallTargetText(entry.title).replace(/\s+/gu, " ").trim().slice(0, TITLE_MAX),
+		...(entry.label !== undefined && entry.label.length > 0
+			? { label: sanitizeCallTargetText(entry.label).replace(/\s+/gu, " ").trim().slice(0, 120) }
+			: {}),
+		...(entry.group !== undefined && entry.group.length > 0
+			? { group: sanitizeCallTargetText(entry.group).replace(/\s+/gu, " ").trim().slice(0, 64) }
+			: {}),
 		folder: sanitizeCallTargetText(entry.cwd),
 		openedBy:
 			surface.openedBy === null

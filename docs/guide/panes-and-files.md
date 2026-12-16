@@ -181,20 +181,37 @@ Split Right and Split Down in the Tab menu on macOS, while `Cmd+D` and
   ([sidebar-agent-tabs.ts](../../src/interactive/sidebar-agent-tabs.ts),
   [run.ts](../../src/interactive/worker-view/run.ts),
   [fleet-view.ts](../../src/cli/fleet-view.ts)).
-- **The `terminal` tool and `PANTERM_CONTROL`.** The PanCode window (`0.5.32-10`)
-  exposes a local owner-only control channel (`PANTERM_CONTROL`; on Linux and
-  macOS the socket lives at `<runtime dir>/pancode/control-<hash>.sock` when a
-  private runtime directory exists and the path fits the Unix socket length
-  limit, else `<config-dir>/control.sock`) that Panos
-  uses through the [`terminal` tool](tool-usage.md#terminal-manage-window-tabs-and-panes-by-name)
-  to `list`, `open`, `focus`, `title`, `resize`, `close` and `send` keys to
-  tabs and split panes by name ([terminal-surface.ts](../../src/tools/terminal-surface.ts)):
-  - `open` creates tabs or splits (`where: "right"` or `"down"`) of kind
+- **The `terminal` tool and `PANTERM_CONTROL`.** The PanCode window exposes a
+  local owner-only control channel (`PANTERM_CONTROL`; on Linux and macOS the
+  socket lives at `<runtime dir>/pancode/control-<hash>.sock` when a private
+  runtime directory exists and the path fits the Unix socket length limit, else
+  `<config-dir>/control.sock`) that Panos uses through the
+  [`terminal` tool](tool-usage.md#terminal-manage-window-tabs-and-panes-by-name)
+  to `list`, `open`, `move`, `focus`, `show`, `hide`, `title`, `resize`,
+  `close`, `send`, `reorder`, `group`, `fold`, `pin`, `color`, `mark`, `stack`,
+  `zoom`, `swap`, `layout` and `next-waiting` on tabs and panes by name
+  ([terminal-surface.ts](../../src/tools/terminal-surface.ts),
+  [terminal-arrange.ts](../../src/tools/terminal-arrange.ts)):
+  - `open` creates tabs, hidden tabs, splits (`where: "right"` or `"down"`), or
+    floats (`where: "float"`, with optional `rect` in thousandths) of kind
     `panos` (a child PanCode session in `cwd`, receiving its creator and
     initial task through staged mail via `PANCODE_MAIL_LAUNCH`), `worker-view`
-    (a dispatched run), `dashboard` (the agent board), `pancode-view` (an
-    attached view of a live session) or `command` (an unsandboxed shell command
-    that asks like unsandboxed `bash`).
+    (a dispatched run), `dashboard` (without `run`, this session's task board,
+    defaulting to a float; with `run`, a fleet board in a tab or split),
+    `pancode-view` (an attached view of a live session) or `command` (an
+    unsandboxed shell command that asks like unsandboxed `bash`).
+  - `reorder`, `group`, `fold`, `pin`, `color` and `mark` arrange and decorate
+    strip tabs and groups; manual fold collapses a group into a stack without
+    hiding its tabs, while the selected tab's group always draws unfolded.
+  - `stack` reorders floats without changing focus, `zoom` lets one tiled pane
+    fill its tab while siblings keep running, `swap` exchanges two live panes
+    between their slots, `title` on a pane sets its label separately from the
+    program's OSC title, `next-waiting` focuses the next pane waiting for
+    input, and `layout` reads a tab's split tree and floats or applies a saved
+    arrangement atomically over the same live panes.
+  - Every mutating action waits for the watch stream (`watch-window-2`, falling
+    back to `watch-window` on older windows) to confirm the change and answers
+    with the changed surface rows.
   - `open-tab` and `open-pane` accept per-pane `NAME=value` environment entries
     passed only to the new pane's program (never `PANTERM_*`, `WSLENV`, or
     names with `:` or `/`, and automatically forwarded into WSL via `WSLENV` on
@@ -216,8 +233,8 @@ Split Right and Split Down in the Tab menu on macOS, while `Cmd+D` and
 
 Every PanCode reader that inspects the PanCode window shares one window map
 ([window-map.ts](../../src/tools/window-map.ts)). Interactive TUI sessions keep
-the map current via PanTerm's `watch-window` push stream with no polling
-(falling back to a full listing on older windows) and join each tab and pane
+the map current via PanTerm's `watch-window-2` push stream with no polling
+(falling back to 21-field `watch-window` or a full listing on older windows) and join each tab and pane
 with live session heartbeats and the dispatch run ledger. One-shot worker
 `context(scope="workspace")` calls and web-app Mission Control snapshots
 (`/api/v1/window-surfaces`, refreshed periodically and on Refresh) read a single

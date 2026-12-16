@@ -11,23 +11,34 @@ import { managedHerdrRef } from "../core/terminal-host.js";
 import { resolvePancodeDirs } from "../core/xdg.js";
 import { isManagedRemoteTabSession } from "../lib/herdr/remote-tab-host.js";
 import {
+	applyPantermTabLayout,
 	closePantermSurface,
+	focusNextWaitingPanterm,
 	focusPantermTab,
+	foldPantermGroup,
+	groupPantermTab,
 	hidePantermTab,
 	isPantermControlAvailable,
 	layoutPantermPanes,
 	listPantermWindow,
+	movePantermTab,
 	openLegacyPantermTab,
+	orderPantermFloat,
 	PANTERM_PANE_ENV,
 	PANTERM_TAB_ENV,
 	placePantermPane,
+	readPantermTabLayout,
 	resizePantermPane,
 	sendPantermText,
 	showPantermTab,
 	splitPantermPane,
+	stylePantermTab,
 	subscribePantermEvents,
+	swapPantermPanes,
+	titlePantermPane,
 	titlePantermTab,
 	watchPantermWindow,
+	zoomPantermPane,
 } from "../lib/panterm/control.js";
 import { pancodeLaunchCommand, pantermTabLaunch } from "../lib/panterm/thread-tabs.js";
 import { createRemoteLaneClient } from "./remote-lane-client.js";
@@ -152,6 +163,17 @@ export async function bindTerminal(
 		title: (id, text) => titlePantermTab(id, text, controlOptions),
 		resize: (id, ratio) => resizePantermPane(id, ratio, controlOptions),
 		send: (id, text) => sendPantermText(id, text, controlOptions),
+		moveTab: (id, how, ref) => movePantermTab(id, how, ref, controlOptions),
+		groupTab: (id, mode, key) => groupPantermTab(id, mode, key, controlOptions),
+		foldGroup: (id, on) => foldPantermGroup(id, on, controlOptions),
+		floatOrder: (id, to) => orderPantermFloat(id, to, controlOptions),
+		zoom: (id, on) => zoomPantermPane(id, on, controlOptions),
+		titlePane: (id, text) => titlePantermPane(id, text, controlOptions),
+		nextWaiting: () => focusNextWaitingPanterm(controlOptions),
+		tabLayout: (id) => readPantermTabLayout(id, controlOptions),
+		applyLayout: (id, layout) => applyPantermTabLayout(id, layout, controlOptions),
+		swap: (a, b) => swapPantermPanes(a, b, controlOptions),
+		style: (id, style) => stylePantermTab(id, style, controlOptions),
 		subscribe(onEvent, onEnd) {
 			let disposed = false;
 			let unsubscribe: (() => void) | null = null;
