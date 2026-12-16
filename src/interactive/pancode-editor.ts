@@ -61,6 +61,11 @@ import {
 	SHELL_RAIL_FORMS,
 	SHELL_RAIL_LEARNED_FORMS,
 } from "./pancode-editor-model.js";
+import {
+	type EditorMouseClipboardHooks,
+	EditorMouseController,
+	type EditorSelectionBridge,
+} from "./pancode-editor-mouse.js";
 import { loopFireBoundaryToken, loopRailCacheKey, renderLoopRailChip } from "./renderers/loop-rail.js";
 import type { SlashCompletionItem } from "./slash-autocomplete.js";
 import type { PancodeTheme, PancodeToken } from "./theme/index.js";
@@ -146,6 +151,50 @@ export class PancodeEditor extends Editor {
 	private boardSteer: { runId: string; agentId: string } | null = null;
 	/** The address on the line just submitted, so a refused steer comes back with its address still hidden. */
 	private sentSteer: { runId: string; agentId: string } | null = null;
+	private mousePressSeq = 0;
+	private readonly mouseController = new EditorMouseController({
+		bridge: () => this as unknown as EditorSelectionBridge,
+		getPaddingX: () => this.getPaddingX(),
+		getViewportMetrics: () => this.getViewportMetrics(),
+		scrollBy: (delta) => this.scrollBy(delta),
+		hasSelection: () => this.hasSelection(),
+		getSelection: () => this.getSelection(),
+		getSelectedText: () => this.getSelectedText(),
+		getRevision: () => this.revision,
+		pasteFromMouse: (text) => {
+			this.insertTextAtCursor(text);
+			this.surfaceCache = null;
+			this.dockHost.requestRender();
+		},
+		invalidateSurface: () => {
+			this.surfaceCache = null;
+			this.revision += 1;
+		},
+		requestRender: () => this.dockHost.requestRender(),
+	});
+
+	setMouseClipboardHooks(hooks: EditorMouseClipboardHooks): void {
+		this.mouseController.setClipboardHooks(hooks);
+	}
+
+	cancelMouseInteractions(): void {
+		this.mouseController.cancelCapture();
+		this.mouseController.cancelPendingPaste();
+	}
+
+	dispose(): void {
+		this.mouseController.dispose();
+	}
+
+	/** Watch a pointer press so a press that misses the editor clears any active selection. */
+	watchSelectionPress(): () => boolean {
+		const before = this.mousePressSeq;
+		return () => {
+			if (this.mousePressSeq !== before || !this.hasSelection()) return false;
+			this.clearSelection();
+			return true;
+		};
+	}
 
 	get draftRevision(): number {
 		return this.revision;
@@ -155,6 +204,34 @@ export class PancodeEditor extends Editor {
 	setLiteralText(text: string): void {
 		this.setText(text);
 		this.pastedBangOffsets = new Set([...this.getText().matchAll(/!/gu)].map((match) => match.index));
+	}
+
+	/**
+	 * Append literal text to the composer without clearing pi-tui's paste map or
+	 * existing pasted-bang provenance. Single atomic undo step.
+	 */
+	appendLiteralText(text: string): void {
+		if (text.length === 0) return;
+		const draftBefore = this.draftSnapshot();
+		try {
+			const before = this.getText();
+			const empty = before.trim().length === 0;
+			const payload = empty ? text : `\n\n${text}`;
+			if (!empty) {
+				this.clearSelection();
+				const bridge = this as unknown as EditorSelectionBridge;
+				const lastLine = Math.max(0, bridge.state.lines.length - 1);
+				bridge.state.cursorLine = lastLine;
+				bridge.setCursorCol((bridge.state.lines[lastLine] ?? "").length);
+			}
+			super.insertTextAtCursor(payload);
+			this.trackEdit(before, true);
+			this.surfaceCache = null;
+			this.revision += 1;
+			this.restoredDraft = false;
+		} finally {
+			this.notifyDraftMutationIfChanged(draftBefore);
+		}
 	}
 
 	setRestoredText(text: string): void {
@@ -446,6 +523,17 @@ export class PancodeEditor extends Editor {
 		);
 		this.dockHost = tui;
 		this.dockSpring = dockSpringFor(tui);
+		let focusedValue = this.focused;
+		Object.defineProperty(this, "focused", {
+			configurable: true,
+			enumerable: true,
+			get: () => focusedValue,
+			set: (value: boolean) => {
+				const wasFocused = focusedValue;
+				focusedValue = value;
+				if (wasFocused && !value) this.mouseController.onFocusLost();
+			},
+		});
 		if (latestRail === undefined) {
 			void import("./composer-latest.js").then(
 				(rail) => {
@@ -1543,6 +1631,7 @@ export class PancodeEditor extends Editor {
 	}
 
 	override handleMouse(event: Parameters<Editor["handleMouse"]>[0]): ReturnType<Editor["handleMouse"]> {
+		if (event.type === "press") this.mousePressSeq += 1;
 		if (
 			this.dockCloseSpan !== null &&
 			event.y === 0 &&
@@ -1619,6 +1708,13 @@ export class PancodeEditor extends Editor {
 					return { handled: true, render: true };
 				}
 			}
+		}
+		if (
+			(docked === null && !this.isShowingAutocomplete() && this.autocompleteRowMap === null) ||
+			(this.mouseController.isCaptured() && (event.type === "drag" || event.type === "release"))
+		) {
+			const mouseResult = this.mouseController.handleMouse(event);
+			if (mouseResult !== undefined) return mouseResult;
 		}
 		this.surfaceCache = null;
 		const rowMap = this.autocompleteRowMap;
@@ -1757,6 +1853,7 @@ export class PancodeEditor extends Editor {
 		}
 		const theme = pancodeTheme();
 		if (docked !== null && !docked.keepComposer) {
+			if (this.mouseController.isCaptured()) this.mouseController.cancelCapture();
 			this.renderedGhostVisible = false;
 			this.resolveLoopSweepMotion(this.chrome.getLoops?.() ?? [], this.chrome.now?.() ?? Date.now(), false);
 			const attention = docked.approval === true && docked.island !== true;
@@ -2055,7 +2152,10 @@ export class PancodeEditor extends Editor {
 			// Pi decides whether Enter submits or inserts a newline. Guard only the
 			// synchronous handoff, never the buffer, its cursor or its undo history.
 			if (submit && (keybindings.matches(data, "tui.input.submit") || keybindings.matches(data, "tui.input.newLine"))) {
-				this.onSubmit = (text) => submit(guardPastedEditorOperator(text, textBeforeInput, this.pastedBangOffsets));
+				this.onSubmit = (text) => {
+					this.mouseController.cancelPendingPaste();
+					submit(guardPastedEditorOperator(text, textBeforeInput, this.pastedBangOffsets));
+				};
 				try {
 					super.handleInput(data);
 				} finally {
@@ -2093,6 +2193,8 @@ export class PancodeEditor extends Editor {
 	override setText(text: string): void {
 		const draftBefore = this.draftSnapshot();
 		try {
+			this.mouseController.cancelPendingPaste();
+			this.mouseController.cancelCapture();
 			this.revision += 1;
 			this.autoOpenPending = false;
 			this.pastedBangOffsets.clear();

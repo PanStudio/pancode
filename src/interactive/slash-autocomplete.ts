@@ -792,6 +792,15 @@ class PancodeAutocompleteProvider implements AutocompleteProvider {
 				completion.description ??
 				ref.subcommandDescriptions?.[completion.token] ??
 				(ref.name === "hub" ? HUB_SELECTOR_DESCRIPTIONS[completion.token] : undefined) ??
+				(ref.name === "template"
+					? (
+							{
+								task: "Goal, Context, Constraints, Done when",
+								bug: "Problem, Repro steps, Expected vs actual, Constraints",
+								review: "Scope, Focus areas, Constraints, Output format",
+							} as Readonly<Record<string, string>>
+						)[completion.token]
+					: undefined) ??
 				(ref.name === "settings" ? SETTINGS_AREAS.find((area) => area.id === completion.token)?.label : undefined);
 			const isFlag = completion.token.startsWith("--");
 			const trail = [`/${ref.name}`, ...(selectedSubcommand ? [selectedSubcommand] : [])];

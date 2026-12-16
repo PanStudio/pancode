@@ -7,7 +7,12 @@ import {
 	type ContextInitOptions,
 	validateInitOptions,
 } from "../../domains/context/init-options.js";
-import { type BuiltinSlashCommand, USAGE_TAB_NAMES, type UsageTab } from "../slash-command-types.js";
+import {
+	type BuiltinSlashCommand,
+	type ContextWikiAction,
+	USAGE_TAB_NAMES,
+	type UsageTab,
+} from "../slash-command-types.js";
 import type { CommandPositionalSpec } from "../slash-spec.js";
 
 /** Both compact spellings keep a free-form optional instruction tail. */
@@ -52,8 +57,9 @@ export const CONTEXT_SLASH_COMMANDS: ReadonlyArray<BuiltinSlashCommand> = [
 		// Deliberate familiarity alias for people coming from other agents, not compatibility code.
 		aliases: [{ name: "init", args: "init" }],
 		acp: {
-			subcommands: ["compact", "recall", "init", "refresh", "reset", "recover"],
+			subcommands: ["compact", "recall", "init", "refresh", "reset", "recover", "wiki"],
 			promptTurnSubcommands: ["recover"],
+			reads: ["wiki"],
 			// Reset deletes project context files, so a ceiling refuses it.
 			sessionOnly: ["compact", "recall"],
 		},
@@ -68,6 +74,7 @@ export const CONTEXT_SLASH_COMMANDS: ReadonlyArray<BuiltinSlashCommand> = [
 			"init",
 			"context-clear",
 			"context-refresh",
+			"context-wiki",
 		],
 		subcommandDescriptions: {
 			board: "Show or hide the context board beside the fullscreen transcript",
@@ -77,6 +84,7 @@ export const CONTEXT_SLASH_COMMANDS: ReadonlyArray<BuiltinSlashCommand> = [
 			init: "Initialize project context",
 			refresh: "Refresh project context",
 			reset: "Reset project context",
+			wiki: "Read, generate, update, stop, or continue the project wiki",
 		},
 		args: {
 			subcommands: {
@@ -100,6 +108,15 @@ export const CONTEXT_SLASH_COMMANDS: ReadonlyArray<BuiltinSlashCommand> = [
 				// The terminal confirms a reset in its own chooser. A host with no chooser
 				// takes the confirmation as flags, and refuses a reset that carries none.
 				reset: { flags: [{ name: "--yes" }, { name: "--all" }] },
+				wiki: {
+					flags: [
+						{ name: "--changed" },
+						{ name: "--confirm" },
+						{ name: "--depth", takesValue: true, values: ["simple", "medium", "detailed"] },
+						{ name: "--pages", takesValue: true, valueName: "N" },
+					],
+					positionals: [{ name: "token", required: false }],
+				},
 			},
 		},
 		fromArgs(parsed) {
@@ -144,6 +161,102 @@ export const CONTEXT_SLASH_COMMANDS: ReadonlyArray<BuiltinSlashCommand> = [
 						},
 					};
 				}
+				case "wiki": {
+					const changed = parsed.flags.has("--changed");
+					const confirm = parsed.flags.has("--confirm");
+					const depthRaw = parsed.flags.get("--depth");
+					const pagesRaw = parsed.flags.get("--pages");
+					const token = parsed.positionals[0];
+					const isActionVerb = token === "generate" || token === "update" || token === "stop" || token === "continue";
+					if (changed) {
+						if (token !== undefined || confirm || depthRaw !== undefined || pagesRaw !== undefined) {
+							return {
+								kind: "usage-error",
+								command: "context",
+								subcommand: "wiki",
+								reason: "Use /context wiki --changed without action verbs, tokens, or generation flags",
+							};
+						}
+						return { kind: "context-wiki", query: "--changed" };
+					}
+					if (!isActionVerb) {
+						if (confirm || depthRaw !== undefined || pagesRaw !== undefined) {
+							return {
+								kind: "usage-error",
+								command: "context",
+								subcommand: "wiki",
+								reason: "--confirm, --depth, and --pages apply only to /context wiki generate|update|continue",
+							};
+						}
+						return token !== undefined ? { kind: "context-wiki", query: token } : { kind: "context-wiki" };
+					}
+					if (token === "stop") {
+						if (confirm || depthRaw !== undefined || pagesRaw !== undefined) {
+							return {
+								kind: "usage-error",
+								command: "context",
+								subcommand: "wiki",
+								reason: "/context wiki stop does not accept --confirm, --depth, or --pages",
+							};
+						}
+						return { kind: "context-wiki", action: { kind: "stop" } };
+					}
+					let depth: "simple" | "medium" | "detailed" | undefined;
+					if (depthRaw !== undefined) {
+						if (token !== "generate") {
+							return {
+								kind: "usage-error",
+								command: "context",
+								subcommand: "wiki",
+								reason: "--depth applies only to /context wiki generate",
+							};
+						}
+						if (depthRaw !== "simple" && depthRaw !== "medium" && depthRaw !== "detailed") {
+							return {
+								kind: "usage-error",
+								command: "context",
+								subcommand: "wiki",
+								reason: "--depth must be simple, medium, or detailed",
+							};
+						}
+						depth = depthRaw;
+					}
+					let maxPages: number | undefined;
+					if (pagesRaw !== undefined) {
+						if (typeof pagesRaw !== "string" || !/^[1-9]\d*$/u.test(pagesRaw)) {
+							return {
+								kind: "usage-error",
+								command: "context",
+								subcommand: "wiki",
+								reason: "--pages must be a positive integer",
+							};
+						}
+						const parsedPages = Number(pagesRaw);
+						if (!Number.isSafeInteger(parsedPages) || parsedPages <= 0) {
+							return {
+								kind: "usage-error",
+								command: "context",
+								subcommand: "wiki",
+								reason: "--pages must be a positive integer",
+							};
+						}
+						maxPages = parsedPages;
+					}
+					const action: ContextWikiAction =
+						token === "generate"
+							? {
+									kind: "generate",
+									...(depth !== undefined ? { depth } : {}),
+									...(maxPages !== undefined ? { maxPages } : {}),
+									confirm,
+								}
+							: {
+									kind: token,
+									...(maxPages !== undefined ? { maxPages } : {}),
+									confirm,
+								};
+					return { kind: "context-wiki", action };
+				}
 				default:
 					return { kind: "context-view" };
 			}
@@ -186,6 +299,13 @@ export const CONTEXT_SLASH_COMMANDS: ReadonlyArray<BuiltinSlashCommand> = [
 						ctx.runContextRefresh();
 					} else {
 						ctx.notice("error", "context refresh is not wired in this session");
+					}
+					return;
+				case "context-wiki":
+					if (ctx.runContextWiki) {
+						ctx.runContextWiki(command.query, command.action);
+					} else {
+						ctx.notice("error", "context wiki is not wired in this session");
 					}
 					return;
 				default:

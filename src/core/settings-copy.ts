@@ -546,6 +546,14 @@ export const SETTINGS_COPY: Readonly<Partial<Record<SettingsLeafPath | SettingsC
 		label: "Artifact inboxes",
 		description: "Registered source folders. Prefer semantic inbox preview/add/remove for guided changes.",
 	},
+	"context.wiki.autoUpdate": {
+		label: "Auto-update project wiki",
+		description: "Refresh out-of-date project wiki pages in bounded batches on the side route while the session is idle.",
+		values: {
+			true: "refresh out-of-date wiki pages automatically on the side route while idle",
+			false: "update the project wiki only when you ask",
+		},
+	},
 	"safety.autonomy": {
 		label: "Autonomy level",
 		description: "Choose whether PanCode can pause and ask you to approve an action.",

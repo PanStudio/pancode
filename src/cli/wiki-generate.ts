@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { existsSync, readFileSync } from "node:fs";
+import { existsSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join, relative } from "node:path";
 import { performance } from "node:perf_hooks";
 import { loadDomains } from "../core/domain-loader.js";
@@ -9,7 +9,7 @@ import { sha256Hex } from "../core/hash.js";
 import { makeDirectorySync } from "../core/make-directory.js";
 import { asDirectoryPathBoundary } from "../core/path-boundary.js";
 import { routeOf, targetWithDefaultModel } from "../core/route-layers.js";
-import { agentRole } from "../core/routes.js";
+import { agentRole, type RoleSpec } from "../core/routes.js";
 import { cloneRunToolBudgetEnvelope, formatEffectiveBudget } from "../core/run-budget-envelope.js";
 import { safeResourceWrite } from "../core/safe-resource-write.js";
 import type { Fact, FactSum } from "../core/telemetry/fact.js";
@@ -30,11 +30,17 @@ import type { ThinkingLevel } from "../core/views/thinking-levels.js";
 import { pancodeStateDir } from "../core/xdg.js";
 import { builderReportFinish } from "../domains/agents/result-contract-builder-report.js";
 import { ConfigDomainModule } from "../domains/config/module.js";
+import {
+	type ComputeWikiPreflightInput,
+	computeWikiPreflight,
+	type WikiPreflightAction,
+	type WikiPreflightResult,
+} from "../domains/context/index.js";
 import { pageSourceIndex } from "../domains/context/wiki/assemble.js";
 import { inspectWikiPageEvidence } from "../domains/context/wiki/evidence.js";
 import type { WikiGenerate, WikiGenerateInput } from "../domains/context/wiki/generate.js";
 import { WIKI_PLAN_FILE } from "../domains/context/wiki/layout.js";
-import type { WikiPlan, WikiPlanPage } from "../domains/context/wiki/plan.js";
+import type { WikiDepth, WikiPlan, WikiPlanPage } from "../domains/context/wiki/plan.js";
 import {
 	MAX_PAGE_ATTEMPTS,
 	pendingPages,
@@ -78,19 +84,21 @@ const PAGE_ESTIMATE_MS = 6 * 60 * 1000;
 const PLAN_ESTIMATE_MS = 8 * 60 * 1000;
 const RUN_ESTIMATE_MS = 60 * 60 * 1000;
 
-interface WikiModelRoute {
+export interface WikiModelRoute {
 	connection?: string;
 	model?: string;
 	thinkingLevel?: ThinkingLevel;
+	useSideRoute?: boolean;
 }
 
-interface ModelWikiGenerateOptions {
+export interface ModelWikiGenerateOptions {
 	dispatch?: DispatchContract;
 	route?: WikiModelRoute;
 	/** Explicit whole-run duration; omission leaves ordinary estimates advisory. */
 	runBudgetMs?: number;
 	/** Explicit absolute deadline, shared unchanged by planning and every page. */
 	deadlineAt?: number;
+	signal?: AbortSignal;
 }
 
 /**
@@ -507,12 +515,14 @@ async function runWikiDispatch(input: {
 	repairSources?: readonly string[];
 	route: WikiModelRoute;
 	deadline: WikiDeadline | undefined;
+	signal?: AbortSignal;
 	/** Liveness signal while the dispatch runs, already throttled by the caller. */
 	onHeartbeat?: (info: { elapsedMs: number; tools: number }) => void;
 }): Promise<WikiDispatchOutcome> {
 	const startedAtClock = performance.now();
 	let handle: Awaited<ReturnType<DispatchContract["dispatch"]>>;
 	try {
+		if (input.signal?.aborted) throw new Error("wiki generation stopped");
 		if (input.deadline && input.deadline.remainingMs() <= 0)
 			throw new Error("explicit wiki deadline reached before admission");
 		const stagingRoot = relative(input.cwd, input.outputDir);
@@ -562,7 +572,16 @@ async function runWikiDispatch(input: {
 		return { ok: false, phase: "admission", detail: err instanceof Error ? err.message : String(err) };
 	}
 	let timedOut = false;
+	let abortedBySignal = false;
 	let timer: ReturnType<typeof setTimeout> | undefined;
+	const onSignalAbort = (): void => {
+		abortedBySignal = true;
+		input.dispatch.abort(handle.runId);
+	};
+	if (input.signal) {
+		if (input.signal.aborted) onSignalAbort();
+		else input.signal.addEventListener("abort", onSignalAbort, { once: true });
+	}
 	const armDeadline = (): void => {
 		if (!input.deadline) return;
 		const remaining = input.deadline.remainingMs();
@@ -591,6 +610,15 @@ async function runWikiDispatch(input: {
 		receipt = await handle.finalPromise;
 		const attempts = collectWikiAttempts(input.dispatch, handle.runId, receipt);
 		const spanned = attempts?.count ?? 1;
+		if (abortedBySignal || input.signal?.aborted)
+			return {
+				ok: false,
+				phase: "writer",
+				runId: handle.runId,
+				receipt,
+				...(attempts ? { attempts } : {}),
+				detail: `wiki generation stopped; ${summaryDetail(summary, startedAtClock, spanned)}`,
+			};
 		if (timedOut || safetyDeadline.timedOut())
 			return {
 				ok: false,
@@ -620,16 +648,19 @@ async function runWikiDispatch(input: {
 			detail: summaryDetail(summary, startedAtClock, spanned),
 		};
 	} catch (err) {
-		if (!timedOut) input.dispatch.abort(handle.runId);
+		if (!timedOut && !abortedBySignal) input.dispatch.abort(handle.runId);
 		receipt = await handle.finalPromise.catch(() => undefined);
 		const attempts = collectWikiAttempts(input.dispatch, handle.runId, receipt);
-		const reason = timedOut
-			? "timed out: explicit wiki deadline reached"
-			: safetyDeadline.timedOut()
-				? safetyDeadline.message()
-				: err instanceof Error
-					? err.message
-					: String(err);
+		const reason =
+			abortedBySignal || input.signal?.aborted
+				? "wiki generation stopped"
+				: timedOut
+					? "timed out: explicit wiki deadline reached"
+					: safetyDeadline.timedOut()
+						? safetyDeadline.message()
+						: err instanceof Error
+							? err.message
+							: String(err);
 		return {
 			ok: false,
 			phase: "writer",
@@ -639,6 +670,7 @@ async function runWikiDispatch(input: {
 			detail: `${reason}; elapsed ${formatElapsed(performance.now() - startedAtClock)}`,
 		};
 	} finally {
+		if (input.signal) input.signal.removeEventListener("abort", onSignalAbort);
 		clearInterval(heartbeat);
 		safetyDeadline.clear();
 		clearTimeout(timer);
@@ -679,6 +711,7 @@ async function runPlanPhase(
 	route: WikiModelRoute,
 	deadline: WikiDeadline | undefined,
 	receipts: WikiReceipts,
+	signal?: AbortSignal,
 ): Promise<WikiPlan> {
 	// The pre-seeded candidate also parses as a valid plan, even if dispatch never started.
 	const planHash = (): string | undefined => {
@@ -707,6 +740,7 @@ async function runPlanPhase(
 		}),
 		route,
 		deadline,
+		...(signal ? { signal } : {}),
 		onHeartbeat: ({ elapsedMs, tools }) =>
 			input.progress?.({
 				phase: "generate",
@@ -819,6 +853,7 @@ async function runPagePhase(
 				}),
 		route,
 		deadline,
+		...(signal ? { signal } : {}),
 		onHeartbeat: ({ elapsedMs, tools }) =>
 			input.progress?.({
 				phase: "generate",
@@ -829,6 +864,18 @@ async function runPagePhase(
 					: { detail: `page estimate ${Math.round(PAGE_ESTIMATE_MS / 60000)}m; healthy work may continue longer` }),
 			}),
 	});
+	if (signal?.aborted) {
+		const usage = dispatchUsage(outcome, receipts, kind);
+		input.progress?.({
+			phase: "generate",
+			status: "completed",
+			message: `stopped while ${repair ? "repairing" : "writing"} ${page.path} (${position.index}/${position.total})`,
+			current: position.index,
+			total: position.total,
+			detail: `${outcome.detail}${usage}`,
+		});
+		return plan;
+	}
 	// Mutation alone covers the whole staging tree. Interrupted writers must also have changed
 	// this particular draft; check those same bounded, contained bytes at the publication gate.
 	const report = wikiDispatchReport(outcome);
@@ -1042,7 +1089,33 @@ async function generateWikiWithDocumenter(
 
 	// Keep page paths stable while updating their source evidence. Only new
 	// areas, a changed depth, or --replan need the repository-wide planner.
-	if (!input.resumed) plan = checkAnchors(await runPlanPhase(dispatch, { ...input, plan }, route, deadline, receipts));
+	if (!input.resumed) {
+		const planFilePath = join(input.outputDir, WIKI_PLAN_FILE);
+		let planSnapshot: Buffer | null = null;
+		try {
+			planSnapshot = readFileSync(planFilePath);
+		} catch {
+			planSnapshot = null;
+		}
+		const restorePlanSnapshot = (): void => {
+			try {
+				if (planSnapshot !== null) writeFileSync(planFilePath, planSnapshot);
+				else rmSync(planFilePath, { force: true });
+			} catch {
+				// best-effort restore of trusted checkpoint
+			}
+		};
+		try {
+			plan = checkAnchors(await runPlanPhase(dispatch, { ...input, plan }, route, deadline, receipts, signal));
+		} catch (error) {
+			if (signal?.aborted) restorePlanSnapshot();
+			throw error;
+		}
+		if (signal?.aborted) {
+			restorePlanSnapshot();
+			signal.throwIfAborted();
+		}
+	}
 	signal?.throwIfAborted();
 	writeWikiPlanFile(input.outputDir, plan);
 
@@ -1053,7 +1126,8 @@ async function generateWikiWithDocumenter(
 			throw new Error(`wiki --pages names paths the plan does not hold: ${unknown.join(", ")}`);
 		}
 	}
-	const queue = pendingPages(plan, input.retryPending).filter((page) => !onlyPages || onlyPages.has(page.path));
+	const allPending = pendingPages(plan, input.retryPending).filter((page) => !onlyPages || onlyPages.has(page.path));
+	const queue = input.maxPages !== undefined ? allPending.slice(0, Math.max(0, Math.floor(input.maxPages))) : allPending;
 	if (queue.length === 0) {
 		const pending = plan.pages.filter((page) => page.status !== "written").length;
 		input.progress?.({
@@ -1133,8 +1207,19 @@ async function generateWikiWithDocumenter(
 	await Promise.all(Array.from({ length: workerCount }, () => runWorker()));
 }
 
+const SIDE_ROUTE_ROLE: RoleSpec = {
+	id: "side",
+	group: "side",
+	wants: "fast",
+	verbs: ["chat"],
+	tools: false,
+	images: false,
+	fallsBackToMain: false,
+};
+
 async function loadWikiDispatch(route: WikiModelRoute = {}): Promise<{
 	dispatch: DispatchContract;
+	effectiveRoute: WikiModelRoute;
 	pageConcurrency: number;
 	stop(): Promise<void>;
 }> {
@@ -1159,10 +1244,18 @@ async function loadWikiDispatch(route: WikiModelRoute = {}): Promise<{
 		throw new Error(`pancode context wiki: ${refusal}`);
 	}
 	const providers = host.loaded.getContract("providers");
-	const resolution = routeOf(host.settings, agentRole(WIKI_AGENT_ID, "balanced"));
+	const role = route.useSideRoute ? SIDE_ROUTE_ROLE : agentRole(WIKI_AGENT_ID, "balanced");
+	const resolution = routeOf(host.settings, role);
 	const first = resolution.targets[0];
 	const resolved = first ? targetWithDefaultModel(host.settings, first) : null;
 	const connectionId = route.connection ?? resolved?.connection ?? null;
+	const effectiveRoute: WikiModelRoute = route.useSideRoute
+		? {
+				...route,
+				...(route.connection === undefined && resolved?.connection ? { connection: resolved.connection } : {}),
+				...(route.model === undefined && resolved?.model ? { model: resolved.model } : {}),
+			}
+		: route;
 	const connection = connectionId && providers ? providers.getConnection(connectionId) : undefined;
 	const pageConcurrency = isLocalConnection(
 		connection
@@ -1171,7 +1264,7 @@ async function loadWikiDispatch(route: WikiModelRoute = {}): Promise<{
 	)
 		? 1
 		: 3;
-	return { dispatch, pageConcurrency, stop };
+	return { dispatch, effectiveRoute, pageConcurrency, stop };
 }
 
 /**
@@ -1185,7 +1278,8 @@ export async function resolveDocumenterModelId(route: WikiModelRoute = {}): Prom
 		const providers = loaded.getContract("providers");
 		if (!config || !providers) return UNRESOLVED_DOCUMENTER_MODEL;
 		const settings = config.get();
-		const resolution = routeOf(settings, agentRole(WIKI_AGENT_ID, "balanced"));
+		const role = route.useSideRoute ? SIDE_ROUTE_ROLE : agentRole(WIKI_AGENT_ID, "balanced");
+		const resolution = routeOf(settings, role);
 		const first = resolution.targets[0];
 		const resolved = first ? targetWithDefaultModel(settings, first) : null;
 		const connectionId = route.connection ?? resolved?.connection ?? null;
@@ -1197,6 +1291,53 @@ export async function resolveDocumenterModelId(route: WikiModelRoute = {}): Prom
 		return status ? canonicalizeWireModelId(status, requestedModel) : requestedModel;
 	} catch {
 		return UNRESOLVED_DOCUMENTER_MODEL;
+	} finally {
+		await loaded.stop();
+	}
+}
+
+/**
+ * Compute a read-only wiki preflight preview from CLI without booting dispatch.
+ * Performs zero model calls and zero disk writes.
+ */
+export async function resolveWikiPreflightCli(input: {
+	cwd: string;
+	action: WikiPreflightAction;
+	depth?: WikiDepth;
+	replan?: boolean;
+	retryPending?: boolean;
+	onlyPages?: ReadonlyArray<string>;
+	maxPages?: number;
+	route?: WikiModelRoute;
+}): Promise<WikiPreflightResult> {
+	const loaded = await loadDomains([ConfigDomainModule, ProvidersDomainModule]);
+	try {
+		const config = loaded.getContract("config");
+		const providers = loaded.getContract("providers");
+		if (!config || !providers) {
+			throw new Error("wiki preflight requires config and providers domains");
+		}
+		const preflightInput: ComputeWikiPreflightInput = {
+			cwd: input.cwd,
+			action: input.action,
+			settings: config.get(),
+			providers,
+			...(input.depth !== undefined ? { depth: input.depth } : {}),
+			...(input.replan ? { replan: true } : {}),
+			...(input.retryPending ? { retryPending: true } : {}),
+			...(input.onlyPages ? { onlyPages: input.onlyPages } : {}),
+			...(input.maxPages !== undefined ? { maxPages: input.maxPages } : {}),
+			...(input.route
+				? {
+						route: {
+							...(input.route.connection !== undefined ? { connection: input.route.connection } : {}),
+							...(input.route.model !== undefined ? { model: input.route.model } : {}),
+							...(input.route.useSideRoute ? { useSideRoute: true } : {}),
+						},
+					}
+				: {}),
+		};
+		return computeWikiPreflight(preflightInput);
 	} finally {
 		await loaded.stop();
 	}
@@ -1266,18 +1407,34 @@ async function withWikiDispatchLifecycle(
 	if (failure) throw failure.error;
 }
 
+function combineAbortSignals(...signals: Array<AbortSignal | undefined>): AbortSignal | undefined {
+	const active = signals.filter((signal): signal is AbortSignal => signal !== undefined);
+	if (active.length === 0) return undefined;
+	if (active.length === 1) return active[0];
+	return AbortSignal.any(active);
+}
+
 export function modelWikiGenerate(options: ModelWikiGenerateOptions = {}): WikiGenerate {
 	return async (input) => {
 		const deadline = explicitWikiDeadline(options);
+		const callerSignal = combineAbortSignals(options.signal, input.signal);
 		const receipts: WikiReceipts = [];
 		try {
 			if (options.dispatch) {
-				await generateWikiWithDocumenter(options.dispatch, input, receipts, options.route, deadline, undefined, 1);
+				await generateWikiWithDocumenter(options.dispatch, input, receipts, options.route, deadline, callerSignal, 1);
 				return;
 			}
-			const { dispatch, pageConcurrency, stop } = await loadWikiDispatch(options.route);
-			await withWikiDispatchLifecycle({ dispatch, stop }, (signal) =>
-				generateWikiWithDocumenter(dispatch, input, receipts, options.route, deadline, signal, pageConcurrency),
+			const { dispatch, effectiveRoute, pageConcurrency, stop } = await loadWikiDispatch(options.route);
+			await withWikiDispatchLifecycle({ dispatch, stop }, (lifecycleSignal) =>
+				generateWikiWithDocumenter(
+					dispatch,
+					input,
+					receipts,
+					effectiveRoute,
+					deadline,
+					combineAbortSignals(lifecycleSignal, callerSignal),
+					pageConcurrency,
+				),
 			);
 		} finally {
 			input.progress?.({

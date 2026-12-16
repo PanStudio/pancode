@@ -23,6 +23,13 @@ import { SAFE_TASK_RUN_ID } from "../core/task-worktree-claim.js";
 import { dropHostTerminalEnv, TOOL_SESSION_SPAWN } from "../core/tool-env-controls.js";
 import { pancodeStateDir } from "../core/xdg.js";
 import {
+	captureWikiLandingAfter,
+	captureWikiLandingBefore,
+	scheduleWikiLandingOffer,
+	type WikiLandingCapture,
+	type WikiLandingExpected,
+} from "../domains/context/index.js";
+import {
 	type CompeteDiscardPlan,
 	cleanupCompeteGroup,
 	planCompeteGroupDiscard,
@@ -92,6 +99,8 @@ interface TaskLandResult {
 	landed: string | null;
 	cleaned: boolean;
 	detail: string;
+	/** Verified destination capture immediately around a successful landing, when available. */
+	wikiLanding?: WikiLandingCapture | null;
 }
 
 interface GitResult {
@@ -344,7 +353,7 @@ function squashCommit(plan: TaskLandPlan, source: string, message: string | unde
 
 export async function executeTaskLand(
 	plan: TaskLandPlan,
-	options: { message?: string; keep?: boolean; agentId?: string } = {},
+	options: { message?: string; keep?: boolean; agentId?: string; deferWikiOffer?: boolean } = {},
 ): Promise<TaskLandResult> {
 	if (plan.refusal !== null) throw new Error(plan.refusal);
 	const tipNow = git(plan.root, ["rev-parse", "--verify", "--end-of-options", `refs/heads/${plan.branch}^{commit}`]);
@@ -366,8 +375,10 @@ export async function executeTaskLand(
 			);
 	}
 	let landed: string | null = null;
+	let wikiLanding: WikiLandingCapture | null = null;
 	if (!plan.alreadyLanded) {
 		let landing = source;
+		let expected: WikiLandingExpected = { kind: "ff-or-merge", target: source };
 		if (plan.mode === "squash" || !plan.fastForward) {
 			const parents = plan.mode === "merge" ? ["-p", plan.destinationHead, "-p", source] : ["-p", plan.destinationHead];
 			const commit =
@@ -387,23 +398,36 @@ export async function executeTaskLand(
 				[...hostCommitIdentity(plan.root, COMMIT_IDENTITY), "commit-tree", plan.tree, ...parents, "-m", message],
 				authorship === null ? commit.env : { ...commit.env, ...authorship.env },
 			);
+			expected =
+				plan.mode === "squash"
+					? { kind: "squash", commit: landing }
+					: { kind: "merge-commit", commit: landing, secondParent: source };
 		}
 		if (git(plan.root, ["rev-parse", "HEAD"]) !== plan.destinationHead)
 			throw new Error(`${plan.destination} moved since it was planned; plan again`);
+		const landingBefore = captureWikiLandingBefore(plan.root);
 		const fastForwarded = run(plan.root, ["merge", "--ff-only", "--quiet", landing]);
 		if (fastForwarded.status !== 0)
 			throw new Error(
 				`Git refused to fast-forward ${plan.destination}: ${refusalText(fastForwarded.stderr)}; nothing changed on ${plan.destination}${source !== plan.tip ? `, and the worktree's work is committed on ${plan.branch}` : ""}`,
 			);
 		landed = landing;
+		wikiLanding = captureWikiLandingAfter(plan.root, landingBefore, expected);
+		if (!options.deferWikiOffer) scheduleWikiLandingOffer(wikiLanding);
 	}
+	const landingField = wikiLanding !== null ? { wikiLanding } : {};
 	// Current plan.worktree is handled below with its leftOut/ignored drift checks; prune other already-merged runs.
 	for (const failure of await pruneMergedTaskWorktrees(plan.root, { excludeRunId: plan.runId })) {
 		writeDiagnostic(`[dispatch] task worktree pruning preserved ${failure.runId}: ${failure.message}\n`);
 	}
 	pruneCompeteCheckpointRefs(plan.root);
 	if (options.keep) {
-		return { landed, cleaned: false, detail: `kept ${plan.branch}${plan.worktree !== null ? " and its worktree" : ""}` };
+		return {
+			landed,
+			cleaned: false,
+			detail: `kept ${plan.branch}${plan.worktree !== null ? " and its worktree" : ""}`,
+			...landingField,
+		};
 	}
 	try {
 		if (plan.worktree !== null) {
@@ -413,7 +437,13 @@ export async function executeTaskLand(
 				untracked: plan.leftOut,
 				ignored: plan.ignored,
 			});
-			if (drift !== null) return { landed, cleaned: false, detail: keptTaskWorktreeDetail(plan.worktree, source, drift) };
+			if (drift !== null)
+				return {
+					landed,
+					cleaned: false,
+					detail: keptTaskWorktreeDetail(plan.worktree, source, drift),
+					...landingField,
+				};
 		} else git(plan.root, ["branch", "-D", plan.branch]);
 	} catch (error) {
 		// The destination has already moved, so a failed cleanup is reported beside the landing, never as no landing.
@@ -421,12 +451,14 @@ export async function executeTaskLand(
 			landed,
 			cleaned: false,
 			detail: `cleanup failed after the landing, so ${plan.branch}${plan.worktree !== null ? " or its worktree" : ""} may remain: ${error instanceof Error ? error.message : String(error)}`,
+			...landingField,
 		};
 	}
 	return {
 		landed,
 		cleaned: true,
 		detail: `removed ${plan.branch}${plan.worktree !== null ? ", its worktree and its claim" : ""}`,
+		...landingField,
 	};
 }
 

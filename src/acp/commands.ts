@@ -41,7 +41,12 @@ import {
 } from "../session-control/extension-line.js";
 import { type LoopNotice, parseLoopArgv, reportLoopChanges } from "../session-control/loop-command.js";
 import type { ReloadTarget } from "../session-control/reload-report.js";
-import type { SlashCommand, SlashCommandContext, SlashCommandKind } from "../session-control/slash-command-types.js";
+import type {
+	ContextWikiAction,
+	SlashCommand,
+	SlashCommandContext,
+	SlashCommandKind,
+} from "../session-control/slash-command-types.js";
 import { BUILTIN_SLASH_COMMANDS, parseSlashCommand } from "../session-control/slash-commands.js";
 import { dispatchSlashCommand } from "../session-control/slash-dispatch.js";
 import { commandReference } from "../session-control/slash-reference.js";
@@ -169,6 +174,7 @@ const CONTEXT_REQUIREMENTS: Record<string, keyof AcpCommandHost> = {
 	refresh: "runContextRefresh",
 	reset: "runContextClear",
 	recover: "runHandoffRecovery",
+	wiki: "runContextWiki",
 };
 function availableRules(host?: AcpCommandHost): ReadonlyArray<AcpCommandRule> {
 	if (!host) return ACP_COMMAND_RULES;
@@ -364,6 +370,7 @@ export type AcpCommandHost = Pick<SlashCommandContext, "dispatch" | "bus" | "pro
 		runCompact?: AcpHostOperation<Parameters<SlashCommandContext["runCompact"]>>;
 		runContextRecall?: AcpHostOperation<[ref: string]>;
 		runContextRefresh?: AcpHostOperation<[]>;
+		runContextWiki?: AcpHostOperation<[query?: string, action?: ContextWikiAction]>;
 		/** Write the session transcript, or only its prompts; the reply says where, or why not. */
 		exportTranscript?: AcpHostOperation<Parameters<SlashCommandContext["exportTranscript"]>>;
 		/** Reset generated project context; the options carry the operator's confirmation. */
@@ -788,6 +795,7 @@ function sessionCommandContext(
 	};
 	const runContextRecall = host.runContextRecall;
 	const runContextRefresh = host.runContextRefresh;
+	const runContextWiki = host.runContextWiki;
 	const reloadClasses = host.reloadClasses;
 	const jobs = jobsOverride ?? host.jobs;
 	return {
@@ -822,6 +830,12 @@ function sessionCommandContext(
 			: {}),
 		...(runContextRefresh
 			? { runContextRefresh: () => awaited("context refresh", () => runContextRefresh(), true) }
+			: {}),
+		...(runContextWiki
+			? {
+					runContextWiki: (query?: string, action?: ContextWikiAction) =>
+						awaited("context wiki", () => runContextWiki(query, action), true),
+				}
 			: {}),
 		...(host.runLocalOperation ? { runLocalOperation: host.runLocalOperation } : {}),
 		// The reply waits for a command's own long work, so `/oracle` answers with
@@ -1096,6 +1110,29 @@ export function acpCommandControl(host: AcpCommandHost): AcpCommandControl {
 				return `${label} starts a worker and the ceiling withholds dispatch`;
 			if (limits.readOnly === true && (rule.readOnlyRefuses === true || rule.readOnlyRefuses?.includes(first) === true))
 				return `${label} writes or delegates and the ceiling is read-only`;
+			if (rule.name === "context" && first === "wiki") {
+				const args = Array.isArray(argv) ? argv : [];
+				let parsed: SlashCommand;
+				try {
+					parsed = parseSlashCommand(joinArgv(rule.name, args as ReadonlyArray<string>));
+				} catch {
+					return null;
+				}
+				const isReadOnlyWiki =
+					parsed.kind === "context-wiki" &&
+					(!parsed.action ||
+						parsed.action.kind === "read" ||
+						((parsed.action.kind === "generate" || parsed.action.kind === "update" || parsed.action.kind === "continue") &&
+							!parsed.action.confirm));
+				if (isReadOnlyWiki) return null;
+				if (limits.readOnly === true) {
+					return `${label} writes or controls wiki generation and the ceiling is read-only`;
+				}
+				if (!turnAllowsTool(limits, ToolNames.Dispatch) || !turnAllowsTool(limits, ToolNames.Write)) {
+					return `${label} requires write and dispatch permission under the ceiling`;
+				}
+				return null;
+			}
 			if (
 				ruleInjectsUserTurn(rule, argv) ||
 				rule.reads?.includes(first) === true ||

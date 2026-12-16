@@ -8,6 +8,7 @@ import type { PendingSkillRequest } from "../core/skill-activation.js";
 import type { TelemetryHub } from "../core/telemetry/hub.js";
 import type { ConfigChangeSource } from "../core/telemetry/live-events.js";
 import type { TurnConstraints } from "../core/turn-constraints.js";
+import type { NoticeLevel } from "../core/views/notice-words.js";
 import type { AgentsContract } from "../domains/agents/contract.js";
 import type { AttachOperations } from "../domains/attach/host.js";
 import type { DispatchContract } from "../domains/dispatch/contract.js";
@@ -29,6 +30,7 @@ import type { ChatLoop } from "../session-control/chat-loop.js";
 import { type OracleDigestSources, oracleBriefingFromEntries } from "../session-control/oracle.js";
 import type {
 	ContextClearCommandOptions,
+	ContextWikiAction,
 	FleetRunStartOptions,
 	HubBrowseRequest,
 	InitCommandOptions,
@@ -150,6 +152,12 @@ export interface InteractiveSlashRuntimeDeps {
 	onInit?: (options: InitCommandOptions, io?: RunIo) => Promise<unknown>;
 	onContextClear?: (options: ContextClearCommandOptions, io?: RunIo) => Promise<void>;
 	onContextRefresh?: (io?: RunIo) => Promise<void>;
+	runContextWikiCommand?: (
+		cwd: string,
+		query?: string,
+		action?: ContextWikiAction,
+		io?: { notice?: (level: NoticeLevel, text: string) => void },
+	) => Promise<{ level: NoticeLevel; text: string }>;
 	/** Review and run the self-upgrade lifecycle after explicit operator consent. */
 	startUpgrade?: () => void;
 	stateDir: string;
@@ -193,6 +201,10 @@ export interface InteractiveSlashRuntimeDeps {
 	openSideQuestion: (question: string) => void;
 	/** Run one `/draft` in its own overlay. */
 	openDraft: (request: string, count: number) => void;
+	/** Open `/preview [text]` read-only Markdown preview overlay. */
+	openPromptPreview?: (text?: string) => void;
+	/** Open `/template [preset]` section-by-section prompt builder overlay. */
+	openPromptTemplate?: (preset?: string) => void;
 	/** Run one `/handoff <goal>`: extract, review, and seed a successor session. */
 	startHandoff: (goal: string) => void;
 	/** `/report`: the report review, its status list, and forgetting a draft. */
@@ -348,6 +360,7 @@ export function createInteractiveSlashRuntime(deps: InteractiveSlashRuntimeDeps)
 		cwd,
 		resources,
 		userTasks,
+		...(deps.runContextWikiCommand ? { runContextWikiCommand: deps.runContextWikiCommand } : {}),
 		get settingsReloadFailure() {
 			return settingsReloadFailure;
 		},

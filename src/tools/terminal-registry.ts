@@ -25,8 +25,12 @@ import type {
 export const TERMINAL_KINDS = ["panos", "worker-view", "dashboard", "pancode-view", "command"] as const;
 export type TerminalKind = (typeof TERMINAL_KINDS)[number];
 
-/** The kinds that run a read-only PanCode view, where typed keys only navigate it (`q` quits). */
-export const TERMINAL_VIEW_KINDS: ReadonlySet<TerminalKind> = new Set(["worker-view", "dashboard", "pancode-view"]);
+/**
+ * The kinds that run a read-only PanCode view, where typed keys only navigate it (`q` quits).
+ * `worker-view` is excluded because worker-view tabs carry owner-authenticated steer/cancel
+ * controls, so `terminal send` must ask the operator rather than typing unconfirmed.
+ */
+export const TERMINAL_VIEW_KINDS: ReadonlySet<TerminalKind> = new Set(["dashboard", "pancode-view"]);
 
 export const TERMINAL_PLACEMENTS = ["tab", "right", "down", "float"] as const;
 export const DEFAULT_FLOAT_RECT = { x: 667, y: 0, width: 333, height: 500 } as const;

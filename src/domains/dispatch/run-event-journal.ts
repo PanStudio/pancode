@@ -23,6 +23,7 @@ import type { ToolRoundRecord } from "../../engine/types.js";
  */
 
 import type { CallUsage } from "../../core/token-split.js";
+import type { DiffDocument } from "../../core/views/diff-model.js";
 import { stateRootRemoved } from "../../core/xdg.js";
 import type { ToolCallFacts } from "../../tools/agent-tools.js";
 import { appendRunFeed } from "./run-feed.js";
@@ -85,6 +86,24 @@ export interface RunEventJournalResult {
 	attemptRunId?: string | undefined;
 }
 
+/** Bounded, redacted preview of a worker command tool's text output. */
+export interface WorkerCommandOutputPreview {
+	readonly text: string;
+	readonly truncated: boolean;
+	readonly totalBytes: number;
+	readonly isError?: boolean;
+}
+
+/** One line in a run's `feed-outputs.jsonl` sidecar carrying rich diff or command output. */
+export interface RunFeedOutputEntry {
+	readonly v: 1;
+	readonly at: string;
+	readonly tool: string;
+	readonly callId?: string;
+	readonly diffDoc?: DiffDocument;
+	readonly outputPreview?: WorkerCommandOutputPreview;
+}
+
 /**
  * What the run event registry writes to. Every method is best-effort and
  * returns void: a journal that cannot write degrades itself and the dispatch
@@ -113,6 +132,11 @@ export function configureRunEventJournal(enabled: boolean | undefined): void {
 	configuredEnabled = enabled;
 }
 
+/** Whether `fleet.history.journal` is enabled (true unless explicitly set to false). */
+export function isRunEventJournalEnabled(): boolean {
+	return configuredEnabled !== false;
+}
+
 // ---------------------------------------------------------------------------
 // Writer
 // ---------------------------------------------------------------------------
@@ -125,7 +149,7 @@ export function configureRunEventJournal(enabled: boolean | undefined): void {
  */
 function createRunEventJournal(): RunEventJournalSink {
 	const forward = (runId: string, body: RunEventJournalBody, at?: string): void => {
-		if (!isSafeRunId(runId) || configuredEnabled === false || stateRootRemoved()) return;
+		if (!isSafeRunId(runId) || !isRunEventJournalEnabled() || stateRootRemoved()) return;
 		// The feed file numbers the row first, so the journal projection files it under the same seq (C-29).
 		const position = appendRunFeed(runId, body, at);
 		runTelemetryJournal(runId)?.feed(body, RUN_EVENT_JOURNAL_CAP_BYTES, position);

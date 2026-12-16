@@ -3,6 +3,7 @@
 
 import { isDeepStrictEqual } from "node:util";
 import { processAlive } from "../../core/process-identity.js";
+import { runOwnedBySession } from "./bundle-contract.js";
 import type { DispatchRuntime } from "./bundle-runtime.js";
 import { activeRunEventIdentity } from "./bundle-support.js";
 import type { ActiveRun } from "./bundle-types.js";
@@ -11,12 +12,23 @@ import { reportDispatchDiagnostic } from "./dispatch-diagnostic.js";
 import { type FailureClass, isInfrastructureFailure } from "./failure-classification.js";
 import { classifyHeartbeat, type HeartbeatStamp, type HeartbeatStatus, heartbeatMonotonicAt } from "./heartbeat.js";
 import type { RunEnvelope, RunOutcome, RunStatus } from "./types.js";
+import {
+	cleanupWorkerControlDir,
+	drainWorkerControlRequests,
+	WORKER_CONTROL_IDLE_GRACE_MS,
+	WORKER_CONTROL_POLL_MS,
+	WORKER_CONTROL_STEER_MAX_CHARS,
+	type WorkerControlReceiptStatus,
+	type WorkerControlRequest,
+	writeWorkerControlReceipt,
+} from "./worker-control-mailbox.js";
 import { meterSpend, meterSums } from "./worker-event-fold.js";
 
 export function createHeartbeatWatch(rt: DispatchRuntime) {
 	const { context } = rt;
-	const { fleetRegistry, heartbeatIntervalMs, heartbeatSpec, monotonicNow, now } = rt.core;
+	const { fleetRegistry, heartbeatIntervalMs, heartbeatSpec, monotonicNow, now, workerControl } = rt.core;
 	let heartbeatTimer: ReturnType<typeof setInterval> | null = null;
+	let workerControlSubscriptions: Array<() => void> = [];
 
 	/** Reap dead-host runs through the retryable stall path. */
 	function reapRunsOnDeadHost(hostId: string, excludeRunId: string): void {
@@ -114,6 +126,13 @@ export function createHeartbeatWatch(rt: DispatchRuntime) {
 	function checkActiveHeartbeats(): void {
 		if (!rt.runs.ledger) return;
 		consumeOperatorCancelRequests();
+		if (
+			workerControl.token !== null &&
+			workerControl.timer === null &&
+			(rt.runs.active.size > 0 || rt.capacity.pendingCapacity.size > 0)
+		) {
+			ensureWorkerControlPolling();
+		}
 		const tickMonotonic = monotonicNow();
 		// A tick arriving past the grace period means this process itself was paused (e.g. where the monotonic clock
 		// counts through sleep); record the pause offset on ActiveRun instead of mutating the transport-owned
@@ -260,7 +279,163 @@ export function createHeartbeatWatch(rt: DispatchRuntime) {
 		check();
 	}
 
+	function stopWorkerControlTimer(): void {
+		if (workerControl.timer === null) return;
+		clearInterval(workerControl.timer);
+		workerControl.timer = null;
+	}
+
+	function handleWorkerControlRequest(sessionId: string, req: WorkerControlRequest): void {
+		const emitReceipt = (
+			status: WorkerControlReceiptStatus,
+			extra?: { resolvedRunId?: string; reason?: string },
+		): void => {
+			writeWorkerControlReceipt(sessionId, {
+				v: 1,
+				requestId: req.requestId,
+				runId: req.runId,
+				action: req.action,
+				status,
+				...(extra?.resolvedRunId !== undefined ? { resolvedRunId: extra.resolvedRunId } : {}),
+				...(extra?.reason !== undefined ? { reason: extra.reason } : {}),
+				at: new Date(now()).toISOString(),
+			});
+		};
+
+		let rootRunId: string;
+		try {
+			rootRunId = rt.control.controlRootFor(req.runId);
+		} catch (error) {
+			emitReceipt("rejected", { reason: error instanceof Error ? error.message : String(error) });
+			return;
+		}
+		if (!runOwnedBySession(rt, req.runId, rootRunId, req.sessionId)) {
+			emitReceipt("rejected", { reason: "run is not owned by this session" });
+			return;
+		}
+		const live = rt.control.currentAssignmentRun(req.runId);
+		const queued = rt.capacity.pendingCapacity.get(rootRunId);
+		const hasControlAttempt = rt.control.controlAttempts.has(rootRunId);
+
+		if (req.action === "cancel") {
+			if (live === null && queued === undefined && !hasControlAttempt) {
+				emitReceipt("too_late", { reason: "run already finished" });
+				return;
+			}
+			try {
+				const res = rt.contract.contract.abort(req.runId, {
+					cause: "operator",
+					detail: "operator cancel via worker tab",
+				});
+				if (res === "too_late") {
+					emitReceipt("too_late", { reason: "run is sealing or already finished" });
+				} else {
+					emitReceipt("accepted", { resolvedRunId: live?.runId ?? rootRunId });
+				}
+			} catch (error) {
+				emitReceipt("rejected", { reason: error instanceof Error ? error.message : String(error) });
+			}
+			return;
+		}
+
+		const trimmed = req.text.trim();
+		if (trimmed.length === 0) {
+			emitReceipt("rejected", { reason: "steer message is empty" });
+			return;
+		}
+		if (trimmed.length > WORKER_CONTROL_STEER_MAX_CHARS) {
+			emitReceipt("rejected", {
+				reason: `steer message exceeds ${WORKER_CONTROL_STEER_MAX_CHARS} characters`,
+			});
+			return;
+		}
+		if (live === null && queued !== undefined) {
+			emitReceipt("rejected", {
+				reason: "run is queued waiting for capacity and cannot be steered yet",
+			});
+			return;
+		}
+		if (live === null && !hasControlAttempt) {
+			emitReceipt("too_late", { reason: "run already finished" });
+			return;
+		}
+		try {
+			rt.contract.contract.steer(req.runId, trimmed);
+			emitReceipt("accepted", { resolvedRunId: live?.runId ?? req.runId });
+		} catch (error) {
+			emitReceipt("rejected", { reason: error instanceof Error ? error.message : String(error) });
+		}
+	}
+
+	function drainAndHandleWorkerControl(shuttingDown: boolean): void {
+		const { token, sessionId, owner } = workerControl;
+		if (token === null || sessionId === null || owner === null) return;
+		const requests = drainWorkerControlRequests(sessionId, token, owner);
+		for (const req of requests) {
+			if (shuttingDown) {
+				writeWorkerControlReceipt(sessionId, {
+					v: 1,
+					requestId: req.requestId,
+					runId: req.runId,
+					action: req.action,
+					status: "too_late",
+					reason: "owning session is shutting down",
+					at: new Date(now()).toISOString(),
+				});
+				continue;
+			}
+			handleWorkerControlRequest(sessionId, req);
+		}
+	}
+
+	function pollWorkerControlMailbox(): void {
+		if (workerControl.token === null || workerControl.sessionId === null || workerControl.owner === null) {
+			stopWorkerControlTimer();
+			return;
+		}
+		drainAndHandleWorkerControl(false);
+		const hasWork = rt.runs.active.size > 0 || rt.capacity.pendingCapacity.size > 0;
+		if (hasWork) {
+			workerControl.idleUntil = null;
+		} else if (workerControl.idleUntil === null) {
+			workerControl.idleUntil = now() + WORKER_CONTROL_IDLE_GRACE_MS;
+		} else if (now() >= workerControl.idleUntil) {
+			stopWorkerControlTimer();
+		}
+	}
+
+	function ensureWorkerControlPolling(): void {
+		if (workerControl.token === null || rt.drain.draining) return;
+		workerControl.idleUntil = null;
+		if (workerControl.timer !== null) return;
+		workerControl.timer = setInterval(pollWorkerControlMailbox, WORKER_CONTROL_POLL_MS);
+		workerControl.timer.unref?.();
+	}
+
+	function disposeWorkerControl(): void {
+		stopWorkerControlTimer();
+		for (const unsubscribe of workerControlSubscriptions.splice(0)) unsubscribe();
+		const { sessionId } = workerControl;
+		if (workerControl.token !== null && sessionId !== null) {
+			drainAndHandleWorkerControl(true);
+			cleanupWorkerControlDir(sessionId);
+		}
+		workerControl.token = null;
+		workerControl.sessionId = null;
+		workerControl.owner = null;
+		workerControl.idleUntil = null;
+	}
+
 	function startHeartbeatWatchdog(): void {
+		if (workerControlSubscriptions.length === 0) {
+			const wakeControl = (): void => {
+				if (workerControl.token !== null) ensureWorkerControlPolling();
+			};
+			workerControlSubscriptions = [
+				context.bus.subscribe("run.enqueued", wakeControl),
+				context.bus.subscribe("run.started", wakeControl),
+			];
+		}
 		if (heartbeatTimer || heartbeatIntervalMs <= 0) return;
 		lastTickMonotonic = monotonicNow();
 		heartbeatTimer = setInterval(checkActiveHeartbeats, heartbeatIntervalMs);
@@ -268,6 +443,7 @@ export function createHeartbeatWatch(rt: DispatchRuntime) {
 	}
 
 	function stopHeartbeatWatchdog(): void {
+		disposeWorkerControl();
 		if (!heartbeatTimer) return;
 		clearInterval(heartbeatTimer);
 		heartbeatTimer = null;
@@ -276,6 +452,7 @@ export function createHeartbeatWatch(rt: DispatchRuntime) {
 
 	return {
 		effectiveHeartbeatMonotonic,
+		ensureWorkerControlPolling,
 		heartbeatIso,
 		recordHostChannelOutcome,
 		startHeartbeatWatchdog,

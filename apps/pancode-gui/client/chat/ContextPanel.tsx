@@ -15,6 +15,7 @@ import { contextView, contextWorkspaceFacts } from "./context-model.js";
 import { contextWorkView } from "./context-work-model.js";
 import { contextMeter } from "./overview-model.js";
 import { useContextLedger, useContextWork, useTelemetrySession } from "./session-telemetry.js";
+import { WikiReader } from "./WikiReader.js";
 import "./session-board.css";
 import "./pane-inspection.css";
 
@@ -328,6 +329,15 @@ export const ContextPanel = memo(function ContextPanel({
 						</dl>
 					</details>
 				</>
+			) : null}
+			{sessionOpen && capabilities?.commands ? (
+				<WikiReader
+					client={client}
+					sessionId={sessionId}
+					sessionOpen={sessionOpen}
+					capabilities={capabilities}
+					busy={running || !!work?.active}
+				/>
 			) : null}
 		</div>
 	);

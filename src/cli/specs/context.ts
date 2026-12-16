@@ -48,7 +48,7 @@ export const leaves = [
 		summary: "generate or inspect the agent-authored Markdown wiki",
 		hidden: false,
 		usage:
-			"context wiki [--update|--retry-pending] [--replan] [--status] [--depth auto|simple|medium|detailed] [--pages <path,path>] [--connection <id>] [--model <id>] [--thinking off|low|medium|high]",
+			"context wiki [--preview] [--update|--retry-pending] [--replan] [--status] [--side] [--depth auto|simple|medium|detailed] [--pages <path,path>] [--max-pages <N>] [--connection <id>] [--model <id>] [--thinking off|low|medium|high]",
 		effects: ["read", "write-local", "network", "model"],
 	}),
 	defineCommandSpec({

@@ -211,6 +211,7 @@ export function createAppProjection(scope: ApplicationScope) {
 		status: statusController,
 		...(initialNotices.length > 0 ? { initialNotices } : {}),
 		...(deps.getSettings ? { getSettings: deps.getSettings } : {}),
+		getSessionId: () => deps.chat.getSessionId(),
 		getTerminalColumns: () => terminal.columns,
 		onChatEventIngress: (event) => {
 			observeCommittedTurn(event);

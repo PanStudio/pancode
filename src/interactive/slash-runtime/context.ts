@@ -8,6 +8,7 @@
 
 import { mainRoute, setRoute } from "../../core/route-layers.js";
 import { formatRouteTarget } from "../../core/routes.js";
+import { formatWikiRead, readWikiSnapshot } from "../../domains/context/index.js";
 import { agentRoleFactsResolver } from "../../domains/dispatch/execution-role.js";
 import {
 	resolveModelRuntimeCapabilitiesForProviders,
@@ -18,6 +19,7 @@ import {
 import { archiveCommandHost } from "../../domains/share/index.js";
 import type { UserTaskAcceptance } from "../../domains/user-tasks/acceptance.js";
 import type { UserTaskEdit, UserTaskPlacement } from "../../domains/user-tasks/store.js";
+import { wrapTextWithAnsi } from "../../engine/tui.js";
 import type { SlashCommandContext } from "../../session-control/slash-command-types.js";
 import { dispatchSlashCommand } from "../../session-control/slash-dispatch.js";
 import { runCompactWithNotice } from "../command-fallbacks.js";
@@ -109,6 +111,8 @@ export function createSlashContext(scope: SlashRuntimeScope): SlashCommandContex
 		openUsage: deps.openUsage,
 		openSideQuestion: deps.openSideQuestion,
 		openDraft: deps.openDraft,
+		...(deps.openPromptPreview ? { openPromptPreview: deps.openPromptPreview } : {}),
+		...(deps.openPromptTemplate ? { openPromptTemplate: deps.openPromptTemplate } : {}),
 		// `/oracle` is refused, never queued, while a turn streams: the digest it
 		// packs describes the record as it stands.
 		isTurnInFlight: () => deps.chat.isStreaming(),
@@ -345,6 +349,61 @@ export function createSlashContext(scope: SlashRuntimeScope): SlashCommandContex
 				.catch((error) =>
 					appendCommandNotice("error", `[/context recover] ${error instanceof Error ? error.message : String(error)}`),
 				);
+		},
+		runContextWiki: (query, action) => {
+			const workspaceCwd = cwd();
+			const dispatchedSessionId = deps.chat.getSessionId();
+			const dispatchedMetaId = deps.session?.current()?.id ?? null;
+			const isStaleSession = (): boolean =>
+				deps.chat.getSessionId() !== dispatchedSessionId || (deps.session?.current()?.id ?? null) !== dispatchedMetaId;
+			const runCommand = scope.runContextWikiCommand ?? deps.runContextWikiCommand;
+			if (runCommand) {
+				void runCommand(workspaceCwd, query, action, {
+					notice: (level, text) => {
+						if (isStaleSession()) return;
+						appendCommandNotice(level, text);
+					},
+				})
+					.then((result) => {
+						if (isStaleSession()) return;
+						if (result.level === "error" || result.level === "warn" || result.level === "success") {
+							appendCommandNotice(result.level, result.text);
+							return;
+						}
+						const lines = result.text.split("\n");
+						if (lines.length === 0 || (lines.length === 1 && lines[0] === "")) return;
+						deps.chatPanel.appendReplayBlock((width) => {
+							const safeWidth = Math.max(1, width);
+							return lines.flatMap((line) => wrapTextWithAnsi(line, safeWidth));
+						});
+						deps.requestRender();
+					})
+					.catch((error: unknown) => {
+						if (isStaleSession()) return;
+						appendCommandNotice("error", `[/context wiki] ${error instanceof Error ? error.message : String(error)}`);
+					});
+				return;
+			}
+			if (action && action.kind !== "read") {
+				appendCommandNotice("error", "[/context wiki] wiki actions are not wired in this session");
+				return;
+			}
+			const effectiveQuery = action?.kind === "read" ? (action.query ?? query) : query;
+			void readWikiSnapshot(workspaceCwd)
+				.then((snapshot) => {
+					if (isStaleSession()) return;
+					const lines = formatWikiRead(snapshot, effectiveQuery);
+					if (lines.length === 0) return;
+					deps.chatPanel.appendReplayBlock((width) => {
+						const safeWidth = Math.max(1, width);
+						return lines.flatMap((line) => wrapTextWithAnsi(line, safeWidth));
+					});
+					deps.requestRender();
+				})
+				.catch((error: unknown) => {
+					if (isStaleSession()) return;
+					appendCommandNotice("error", `[/context wiki] ${error instanceof Error ? error.message : String(error)}`);
+				});
 		},
 		runCompact: (instructions) => {
 			runCompactWithNotice(deps.onCompact, appendCommandNotice, instructions);

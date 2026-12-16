@@ -7,7 +7,8 @@ import { stripVTControlCharacters } from "node:util";
 import { sha256Hex } from "../../core/hash.js";
 import { isSameOrDescendant } from "../../core/path-containment.js";
 import { runCommandVector } from "../../core/safe-exec.js";
-import { codemapPath, readCodewiki, wikiDir } from "../context/index.js";
+import type { WikiSnapshot } from "../context/index.js";
+import { codemapPath, readCodewiki, readWikiSnapshot, wikiDir } from "../context/index.js";
 import type { RunEvidence } from "../evidence/index.js";
 import type { MemoryPromptOptions, MemoryRecord } from "../memory/index.js";
 import { selectMemoryForPrompt } from "../memory/index.js";
@@ -18,6 +19,7 @@ import type { SemanticInput, SemanticLocation, SemanticRecord } from "./types.js
 
 const SEMANTIC_EXTRACTION_VERSION = "semantic-v1";
 const SEMANTIC_FRAME_EXTRACTION_VERSION = "semantic-frames-v1-1s-512px";
+const SHA256_HEX_RE = /^[a-f0-9]{64}$/;
 interface ExtractionLimits {
 	maxFiles: number;
 	maxFileBytes: number;
@@ -504,6 +506,138 @@ interface ProjectSourcesOptions extends ExtractionOptions {
 	memoryEligibility?: MemoryPromptOptions;
 	/** Only caller-authorized runs' sealed evidence, with each run's scope directory; raw sessions are never read. */
 	evidence?: readonly { run: RunEvidence; directory: string }[];
+	/** Optional pre-resolved workspace wiki snapshot to reuse instead of reading again. */
+	wikiSnapshot?: WikiSnapshot;
+}
+
+export interface VerifiedWikiPageEntry {
+	path: string;
+	relPath: string;
+	sha256: string;
+}
+
+export interface VerifiedWikiGate {
+	wikiRoot: string;
+	pages: readonly VerifiedWikiPageEntry[];
+	allows: (path: string, contentHash: string) => boolean;
+}
+
+function hasNoSymlinkAncestors(root: string, target: string): boolean {
+	if (!isSameOrDescendant(target, root)) return false;
+	let current = target;
+	while (isSameOrDescendant(current, root)) {
+		if (lstatSync(current).isSymbolicLink()) return false;
+		if (current === root) break;
+		current = dirname(current);
+	}
+	return true;
+}
+
+function resolveCanonicalWikiRoot(projectRoot: string): string | null {
+	const wiki = wikiDir(projectRoot);
+	try {
+		if (!hasNoSymlinkAncestors(projectRoot, wiki)) return null;
+		if (!lstatSync(wiki).isDirectory()) return null;
+		const canonical = realpathSync(wiki);
+		if (canonical !== wiki || !isSameOrDescendant(canonical, projectRoot)) return null;
+		return canonical;
+	} catch {
+		return null;
+	}
+}
+
+function resolveCanonicalWikiPagePath(projectRoot: string, wikiRoot: string, relPath: string): string | null {
+	if (
+		!relPath ||
+		relPath.includes("\0") ||
+		relPath.includes("\\") ||
+		relPath.startsWith("/") ||
+		!relPath.endsWith(".md")
+	)
+		return null;
+	const segments = relPath.split("/");
+	if (segments.some((segment) => !segment || segment === "." || segment === "..")) return null;
+	const candidate = join(wikiRoot, ...segments);
+	if (candidate === wikiRoot || !isSameOrDescendant(candidate, wikiRoot)) return null;
+	try {
+		if (!hasNoSymlinkAncestors(projectRoot, candidate)) return null;
+		if (!lstatSync(candidate).isFile()) return null;
+		const canonical = realpathSync(candidate);
+		if (
+			canonical !== candidate ||
+			!isSameOrDescendant(canonical, wikiRoot) ||
+			!isSameOrDescendant(canonical, projectRoot)
+		)
+			return null;
+		return canonical;
+	} catch {
+		return null;
+	}
+}
+
+function isSnapshotVerifiable(snapshot: WikiSnapshot): boolean {
+	return (
+		snapshot.publication === "present" &&
+		snapshot.integrity.state === "ok" &&
+		snapshot.integrity.metaValid &&
+		snapshot.integrity.contentHashMatches === true &&
+		!snapshot.integrity.inventoryCapped &&
+		!snapshot.pagesTruncated
+	);
+}
+
+/**
+ * Build a fail-closed gate for verified non-generated wiki pages bound to exact
+ * canonical absolute paths and their current individual raw SHA-256 digests.
+ */
+export function createVerifiedWikiGate(
+	projectRoot: string,
+	snapshot: WikiSnapshot,
+	allowPath?: (path: string) => boolean,
+): VerifiedWikiGate | null {
+	if (!isSnapshotVerifiable(snapshot)) return null;
+	const wikiRoot = resolveCanonicalWikiRoot(projectRoot);
+	if (!wikiRoot) return null;
+	const pages: VerifiedWikiPageEntry[] = [];
+	const expectedByPath = new Map<string, string>();
+	for (const page of snapshot.pages) {
+		if (page.generated || page.status !== "verified" || !SHA256_HEX_RE.test(page.sha256)) continue;
+		const canonicalPath = resolveCanonicalWikiPagePath(projectRoot, wikiRoot, page.path);
+		if (!canonicalPath || protectedName(canonicalPath) || allowPath?.(canonicalPath) === false) continue;
+		if (expectedByPath.has(canonicalPath)) continue;
+		expectedByPath.set(canonicalPath, page.sha256);
+		pages.push({ path: canonicalPath, relPath: page.path, sha256: page.sha256 });
+	}
+	pages.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+	const liveVerified = new Map<string, boolean>();
+	return {
+		wikiRoot,
+		pages,
+		allows(path: string, contentHash: string): boolean {
+			const expected = expectedByPath.get(path);
+			if (!expected || contentHash !== expected) return false;
+			let ok = liveVerified.get(path);
+			if (ok === undefined) {
+				ok = false;
+				try {
+					if (
+						!protectedName(path) &&
+						allowPath?.(path) !== false &&
+						hasNoSymlinkAncestors(projectRoot, path) &&
+						lstatSync(path).isFile() &&
+						realpathSync(path) === path &&
+						isSameOrDescendant(path, wikiRoot)
+					) {
+						ok = sha256Hex(readFileSync(path)) === expected;
+					}
+				} catch {
+					ok = false;
+				}
+				liveVerified.set(path, ok);
+			}
+			return ok;
+		},
+	};
 }
 
 export function eligibleSemanticMemory(
@@ -603,31 +737,69 @@ export async function extractProjectSources(options: ProjectSourcesOptions): Pro
 		// A failed codemap cannot say which code records went stale, so the refresh keeps the last generation.
 		if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
 	}
-	// Discover only the established wiki source tree, retaining the same symlink and protection gates.
+	// Ingest only verified non-generated wiki pages backed by the resolved workspace snapshot.
 	const wiki = wikiDir(root);
 	try {
 		if (allowed(root, wiki, options)) {
-			const scan = await discover(wiki, options, limits);
-			result.truncated ||= scan.truncated;
-			for (const path of scan.paths.filter((p) => p.endsWith(".md"))) {
-				if (!allowed(root, path, options) || !admitRead(path)) continue;
-				const text = readFileSync(path, "utf8");
-				add(
-					textPieces(
-						{
-							...baseFor(path, `wiki:${relative(wiki, path)}`, "wiki", sha256Hex(text)),
-							updatedAt: statSync(path).mtime.toISOString(),
-						},
-						text,
-						limits,
-					),
-				);
-				result.sources.push({ path, state: "ready" });
+			options.signal?.throwIfAborted();
+			const snapshot = options.wikiSnapshot ?? (await readWikiSnapshot(root));
+			options.signal?.throwIfAborted();
+			const wikiGate = createVerifiedWikiGate(root, snapshot, (path) => allowed(root, path, options));
+			if (wikiGate) {
+				if (wikiGate.pages.length > limits.maxFiles) result.truncated = true;
+				for (const page of wikiGate.pages.slice(0, limits.maxFiles)) {
+					options.signal?.throwIfAborted();
+					try {
+						if (!allowed(root, page.path, options) || !admitRead(page.path)) continue;
+						const bytes = readFileSync(page.path);
+						const rawHash = sha256Hex(bytes);
+						if (rawHash !== page.sha256) {
+							result.sources.push({
+								path: page.path,
+								state: "skipped",
+								reason: "Wiki page changed during extraction",
+							});
+							continue;
+						}
+						const text = bytes.toString("utf8");
+						if (text.includes("\0") || secretContent(text)) {
+							result.sources.push({
+								path: page.path,
+								state: "skipped",
+								reason: "Binary or credential-shaped content",
+							});
+							continue;
+						}
+						add(
+							textPieces(
+								{
+									...baseFor(page.path, `wiki:${relative(wiki, page.path)}`, "wiki", rawHash),
+									updatedAt: statSync(page.path).mtime.toISOString(),
+								},
+								text,
+								limits,
+							),
+						);
+						result.sources.push({ path: page.path, state: "ready" });
+					} catch (error) {
+						options.signal?.throwIfAborted();
+						result.sources.push({
+							path: page.path,
+							state: "skipped",
+							reason: error instanceof Error ? error.message : String(error),
+						});
+					}
+				}
 			}
 		}
 	} catch (error) {
+		options.signal?.throwIfAborted();
 		if ((error as NodeJS.ErrnoException).code !== "ENOENT")
-			result.sources.push({ path: wiki, state: "failed", reason: error instanceof Error ? error.message : String(error) });
+			result.sources.push({
+				path: wiki,
+				state: "skipped",
+				reason: error instanceof Error ? error.message : String(error),
+			});
 	}
 	if (options.memoryEligibility)
 		for (const memory of eligibleSemanticMemory(options.memoryRecords ?? [], options.memoryEligibility)) {

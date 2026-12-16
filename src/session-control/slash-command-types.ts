@@ -50,6 +50,14 @@ import type { ReloadTarget } from "./reload-report.js";
 import type { CommandArgsSpec, ParsedArgs } from "./slash-spec.js";
 import type { WorkerEntryState } from "./worker-stream.js";
 
+/** Actions supported by `/context wiki` across TUI and ACP surfaces. */
+export type ContextWikiAction =
+	| { kind: "read"; query?: string }
+	| { kind: "generate"; depth?: "simple" | "medium" | "detailed"; maxPages?: number; confirm: boolean }
+	| { kind: "update"; maxPages?: number; confirm: boolean }
+	| { kind: "stop" }
+	| { kind: "continue"; maxPages?: number; confirm: boolean };
+
 /** Actions supported by `/voice` in the interactive terminal. */
 export type VoiceSlashAction =
 	| "menu"
@@ -125,6 +133,8 @@ type SlashCommandVariant =
 	| { kind: "init"; options: InitCommandOptions }
 	| { kind: "context-clear"; options: ContextClearCommandOptions }
 	| { kind: "context-refresh" }
+	/** `query` is omitted for the catalog, `"--changed"` for drifted pages, or a page ID/path/title/cursor token. */
+	| { kind: "context-wiki"; query?: string; action?: ContextWikiAction }
 	/** `ref` is the turnId an `[evicted ...]` marker names. */
 	| { kind: "context-recall"; ref: string }
 	| { kind: "context-recover"; handoffId: string; action: "reduce" | "deliver" }
@@ -156,6 +166,8 @@ type SlashCommandVariant =
 	| { kind: "run"; agentId: string; task: string; options: RunCommandOptions; source: string }
 	| { kind: "btw"; question: string }
 	| { kind: "draft"; request: string; count: number }
+	| { kind: "preview"; text?: string }
+	| { kind: "template"; preset?: string }
 	/** `/oracle <question>`: one read-only advisory run briefed on the record, never on the transcript. */
 	| { kind: "oracle"; question: string }
 	/** `/council <task>`: one read-only council of roster members, dispatched through the dispatch tool. */
@@ -460,6 +472,12 @@ interface SessionCommandContext {
 	 */
 	runContextRefresh?: () => void;
 	/**
+	 * Read `.pancode/wiki` and show a bounded, display-only catalog, changed-pages
+	 * view, or page detail. Never submits a turn, mutates model context, or
+	 * journals a session entry. Optional until the host wires it.
+	 */
+	runContextWiki?: (query?: string, action?: ContextWikiAction) => void;
+	/**
 	 * Read an evicted tool-result body back into the transcript by ref, and
 	 * record the `contextRecall` entry. Transcript-only: an operator recall
 	 * answers the person, so the body never becomes model context. Optional
@@ -548,6 +566,10 @@ interface SessionCommandContext {
 	openSideQuestion?: (question: string) => void;
 	/** `/draft [N] <request>`: N candidates side by side, judged by a decision model. */
 	openDraft?: (request: string, count: number) => void;
+	/** `/preview [text]`: read-only Markdown preview of the current composer draft or explicit text. */
+	openPromptPreview?: (text?: string) => void;
+	/** `/template [preset]`: section-by-section prompt builder overlay. */
+	openPromptTemplate?: (preset?: string) => void;
 	/**
 	 * The record `/oracle` briefs its advisor on: settled decisions, the task
 	 * board, and the last compaction summary. Absent on a host with no session,

@@ -4,6 +4,7 @@
 import { performance } from "node:perf_hooks";
 import { startAcpDelegationRun } from "../../acp/adapter.js";
 import type { DomainContext } from "../../core/domain-loader.js";
+import type { OwnerIdentity } from "../../core/process-identity.js";
 import type { AgentsContract } from "../agents/contract.js";
 import type { MiddlewareContract } from "../middleware/contract.js";
 import type { PromptsContract } from "../prompts/contract.js";
@@ -195,6 +196,19 @@ export function createDispatchCore(context: DomainContext, options?: DispatchBun
 	}
 
 	const recordingJournal = createRecordingJournal();
+	const workerControl: {
+		token: string | null;
+		sessionId: string | null;
+		owner: OwnerIdentity | null;
+		idleUntil: number | null;
+		timer: ReturnType<typeof setInterval> | null;
+	} = {
+		token: null,
+		sessionId: null,
+		owner: null,
+		idleUntil: null,
+		timer: null,
+	};
 
 	return {
 		agents,
@@ -227,6 +241,7 @@ export function createDispatchCore(context: DomainContext, options?: DispatchBun
 		connectionBreaker,
 		connectionCooldownReason,
 		withLiveAutonomy,
+		workerControl,
 	};
 }
 

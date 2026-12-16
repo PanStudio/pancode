@@ -71,6 +71,7 @@ import type { ExtensionReloadCoordinator } from "../extension-reload.js";
 import type { createFlowLedger } from "../flow-ledger.js";
 import type { createJobHost } from "../job-host.js";
 import type { createSessionSettingsView } from "../session-settings-view.js";
+import { wireBootWikiRuntime } from "./wiki-runtime.js";
 
 type SessionSettingsView = ReturnType<typeof createSessionSettingsView>;
 
@@ -520,6 +521,7 @@ export function startBootChat(input: BootChatInput) {
 		bootStderr,
 	});
 	memoryGuardian.wake("ready");
+	const wikiRuntime = wireBootWikiRuntime(input, chat);
 
 	// Stop preparation and tool admission synchronously at the shutdown edge;
 	// settlement still owns terminal events and accepted session appends.
@@ -730,5 +732,6 @@ export function startBootChat(input: BootChatInput) {
 		startSessionExtensionHost,
 		taskMemoryTier,
 		unsubscribeChatShutdown,
+		wikiRuntime,
 	};
 }

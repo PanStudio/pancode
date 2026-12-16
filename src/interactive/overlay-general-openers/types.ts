@@ -44,6 +44,8 @@ import type { openContextResetOverlay } from "../overlays/context-reset.js";
 import type { openDecisionsOverlay } from "../overlays/decisions.js";
 import type { openDraftOverlay } from "../overlays/draft.js";
 import type { openFleetRunApprovalOverlay } from "../overlays/fleet-run-approval.js";
+import type { openPromptPreviewOverlay } from "../overlays/prompt-preview.js";
+import type { openPromptTemplateOverlay } from "../overlays/prompt-template.js";
 import type { openQueueNavigatorOverlay } from "../overlays/queue-navigator.js";
 import type { openSideQuestionOverlay } from "../overlays/side-question.js";
 import type { ThinkingLevelChoice } from "../overlays/thinking-level.js";
@@ -191,8 +193,16 @@ export interface OverlayGeneralOpenersDeps {
 		},
 	) => Promise<DraftOutcome>;
 	openDraftOverlay?: typeof openDraftOverlay;
-	/** The composer `/draft` puts a taken draft into. Absent, the overlay offers no use key. */
-	composer?: { getText(): string; setText(text: string): void };
+	openPromptPreviewOverlay?: typeof openPromptPreviewOverlay;
+	openPromptTemplateOverlay?: typeof openPromptTemplateOverlay;
+	/** The composer `/draft`, `/preview`, and `/template` read or write. Absent, use/insert is disabled. */
+	composer?: {
+		getText(): string;
+		setText(text: string): void;
+		getExpandedText?(): string;
+		setLiteralText?(text: string): void;
+		appendLiteralText?(text: string): void;
+	};
 }
 
 export interface OverlayGeneralOpeners {
@@ -227,6 +237,10 @@ export interface OverlayGeneralOpeners {
 	openSideQuestion(question: string): void;
 	/** `/draft [N] <request>`: N candidates in parallel, judged by a decision model. */
 	openDraft(request: string, count: number): void;
+	/** `/preview [text]`: read-only Markdown preview of the current composer draft or explicit text. */
+	openPromptPreview(text?: string): void;
+	/** `/template [preset]`: section-by-section prompt builder overlay. */
+	openPromptTemplate(preset?: string): void;
 	/** `/fleet run <playbook> [--var k=v ...]`: preview the plan, then dispatch on approval. */
 	startFleetRun(name: string, vars: Readonly<Record<string, string>>, options?: FleetRunStartOptions): void;
 	/** Unsubscribe listeners owned by the general openers (for example the fleet run watcher). */

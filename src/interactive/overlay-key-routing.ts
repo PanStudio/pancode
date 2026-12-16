@@ -49,6 +49,8 @@ export type OverlayState =
 	| "skills-hub"
 	| "side-question"
 	| "draft"
+	| "prompt-preview"
+	| "prompt-template"
 	| "handoff-review"
 	| "report-review"
 	| "report-status"
@@ -425,6 +427,8 @@ const OVERLAY_KEY_ROUTE: Record<OverlayState, OverlayKeyRoute> = {
 	"project-trust": "focus-owner",
 	"skills-hub": "focus-owner",
 	draft: "focus-owner",
+	"prompt-preview": "focus-owner",
+	"prompt-template": "focus-owner",
 	"handoff-review": "focus-owner",
 	"report-review": "focus-owner",
 	"report-status": "focus-owner",

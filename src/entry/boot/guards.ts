@@ -127,7 +127,7 @@ export function buildBootGuards(input: BootGuardsInput) {
 	});
 
 	// Runtime and session notices: the terminal renders them, ACP sends them as session info, a headless run prints them.
-	if (!interactive && !acpMode) writeHeadlessNoticesToStderr(bus);
+	if (!interactive && !acpMode) writeHeadlessNoticesToStderr(bus, () => session?.current()?.id ?? null);
 
 	termination.onDrain(watchCopilotStreamQuota());
 	termination.onDrain(

@@ -203,6 +203,29 @@ export interface ContextSourcesChangedPayload {
 	cwd: string;
 }
 
+/**
+ * Verified post-landing offer published on `context.wiki_landing_offer` when a
+ * confirmed landing directly changed one or more published wiki pages' tracked
+ * source dependencies. Bound to the session captured at landing; never queued
+ * for another session.
+ */
+export interface ContextWikiLandingOfferPayload {
+	/** Session captured at the moment of landing; null when no session was bound. */
+	sessionId: string | null;
+	/** Canonical workspace root where the landing occurred. */
+	workspace: string;
+	/** Destination symbolic ref (e.g. `refs/heads/main`). */
+	ref: string;
+	/** Destination commit OID after the landing. */
+	after: string;
+	/** Wiki snapshot identity digest that proved the affected pages. */
+	snapshot: string;
+	/** Number of non-generated wiki pages directly affected by this landing. */
+	affectedPages: number;
+	/** Operator-facing offer line. */
+	message: string;
+}
+
 export type ContextActivityKind =
 	| "context-init"
 	| "context-clear"

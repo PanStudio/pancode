@@ -93,6 +93,8 @@ export interface WikiGenerateInput {
 	unclaimedAreas: ReadonlyArray<WikiPlanPage>;
 	gitHead?: string | null;
 	progress?: BootstrapProgressSink;
+	signal?: AbortSignal;
+	maxPages?: number;
 }
 
 export type WikiGenerate = (input: WikiGenerateInput) => void | Promise<void>;
@@ -109,6 +111,9 @@ export interface RunWikiGenerateInput {
 	replan?: boolean;
 	/** Write only these plan pages this run. Every other owed page stays pending. */
 	onlyPages?: ReadonlyArray<string>;
+	/** Cap the number of pages written in this invocation. */
+	maxPages?: number;
+	signal?: AbortSignal;
 	model: string;
 	generate?: WikiGenerate;
 	onProgress?: BootstrapProgressSink;
@@ -119,6 +124,10 @@ export interface RunWikiGenerateResult {
 	pages: number;
 	/** Pages the plan still owes. Above zero means a later run has work to finish. */
 	pending?: number;
+	/** Pages whose status transitioned to "written" during this run. */
+	writtenThisRun?: number;
+	/** Set when the run ended because its AbortSignal was aborted. */
+	stopped?: boolean;
 	problems?: string[];
 }
 
@@ -292,6 +301,43 @@ function seedStaging(cwd: string, stagingDir: string): void {
 	}
 }
 
+function listWikiStagingDirs(cwd: string): string[] {
+	const dir = pancodeDir(cwd);
+	let entries: import("node:fs").Dirent[];
+	try {
+		entries = readdirSync(dir, { withFileTypes: true });
+	} catch {
+		return [];
+	}
+	return entries
+		.filter((entry) => entry.isDirectory() && entry.name.startsWith(STAGING_PREFIX))
+		.map((entry) => join(dir, entry.name))
+		.sort((a, b) => {
+			let at = 0;
+			let bt = 0;
+			try {
+				at = statSync(a).mtimeMs;
+			} catch {
+				// vanished between readdir and stat
+			}
+			try {
+				bt = statSync(b).mtimeMs;
+			} catch {
+				// vanished between readdir and stat
+			}
+			return bt - at;
+		});
+}
+
+/**
+ * Read-only lookup of the newest existing `.pancode/wiki-staging-*` directory
+ * containing `_plan.json`. Performs zero disk writes.
+ */
+export function findResumableWikiStagingDir(cwd: string): string | null {
+	const candidates = listWikiStagingDirs(cwd);
+	return candidates.find((candidate) => existsSync(join(candidate, WIKI_PLAN_FILE))) ?? null;
+}
+
 /**
  * Take over the staging tree a previous run left behind, or make a fresh one.
  *
@@ -303,21 +349,8 @@ function seedStaging(cwd: string, stagingDir: string): void {
 function adoptOrCreateStaging(cwd: string): { dir: string; adopted: boolean } {
 	const dir = pancodeDir(cwd);
 	makeDirectorySync(dir);
-	let entries: import("node:fs").Dirent[];
-	try {
-		entries = readdirSync(dir, { withFileTypes: true });
-	} catch {
-		entries = [];
-	}
-	const candidates = entries
-		.filter((entry) => entry.isDirectory() && entry.name.startsWith(STAGING_PREFIX))
-		.map((entry) => join(dir, entry.name))
-		.sort((a, b) => {
-			const at = statSync(a).mtimeMs;
-			const bt = statSync(b).mtimeMs;
-			return bt - at;
-		});
-	const resumable = candidates.find((candidate) => existsSync(join(candidate, WIKI_PLAN_FILE)));
+	const candidates = listWikiStagingDirs(cwd);
+	const resumable = findResumableWikiStagingDir(cwd) ?? undefined;
 	for (const candidate of candidates) {
 		if (candidate !== resumable) removeDir(candidate);
 	}
@@ -454,6 +487,7 @@ function resolvePlan(input: {
 					if (!evidence.ok) return page;
 					const revalidated = { ...page, status: "written" as const, dependencies: evidence.dependencies ?? [] };
 					delete revalidated.lastFailure;
+					delete revalidated.refreshPending;
 					return revalidated;
 				}
 				const evidence = inspectWikiPageEvidence({
@@ -468,24 +502,25 @@ function resolvePlan(input: {
 					...(pageSources.get(page.path) ?? []),
 					...(evidence.dependencies ?? evidence.resolvedDependencies ?? []),
 				];
-				return gitAvailable &&
-					existing.has(page.path) &&
-					evidence.ok &&
-					wikiSourcesMatch(previous.sourceContent, input.sourceContent, sources)
-					? { ...page, dependencies: evidence.dependencies ?? [] }
-					: {
-							...page,
-							status: "pending" as const,
-							attempts: 0,
-							...(!evidence.ok
-								? {
-										lastFailure: {
-											phase: "validation" as const,
-											detail: `saved page evidence check failed: ${evidence.reasons.join("; ")}`.slice(0, 500),
-										},
-									}
-								: {}),
-						};
+				const sourcesMatch = wikiSourcesMatch(previous.sourceContent, input.sourceContent, sources);
+				if (gitAvailable && existing.has(page.path) && evidence.ok && sourcesMatch) {
+					const { refreshPending: _cleared, ...rest } = page;
+					return { ...rest, dependencies: evidence.dependencies ?? [] };
+				}
+				return {
+					...page,
+					status: "pending" as const,
+					attempts: 0,
+					...(!sourcesMatch ? { refreshPending: true } : {}),
+					...(!evidence.ok
+						? {
+								lastFailure: {
+									phase: "validation" as const,
+									detail: `saved page evidence check failed: ${evidence.reasons.join("; ")}`.slice(0, 500),
+								},
+							}
+						: {}),
+				};
 			}),
 		};
 		return {
@@ -521,7 +556,14 @@ function reconcilePlan(plan: WikiPlan, stagingDir: string): WikiPlan {
 	return {
 		...plan,
 		pages: [
-			...plan.pages.map((page) => (onDisk.has(page.path) ? page : { ...page, status: "pending" as const })),
+			...plan.pages.map((page) => {
+				if (!onDisk.has(page.path)) return { ...page, status: "pending" as const };
+				if (page.status === "written" && page.refreshPending !== undefined) {
+					const { refreshPending: _cleared, ...rest } = page;
+					return rest;
+				}
+				return page;
+			}),
 			...adopted,
 		],
 	};
@@ -532,6 +574,16 @@ export async function runWikiGenerate(
 ): Promise<RunWikiGenerateResult> {
 	const cwd = input.cwd ?? process.cwd();
 	if (input.replan && input.retryPending) throw new Error("wiki --replan cannot be combined with --retry-pending");
+
+	if (input.signal?.aborted) {
+		progress(input, { phase: "done", status: "failed", message: "wiki generation stopped" });
+		return {
+			status: "failed",
+			stopped: true,
+			pages: listWikiPagesInDir(wikiDir(cwd)).length,
+			problems: ["wiki generation stopped"],
+		};
+	}
 
 	const lock = acquireWikiLock(cwd);
 	if (!lock.ok) {
@@ -634,6 +686,28 @@ export async function runWikiGenerate(
 			return failed([problem], listWikiPagesInDir(wikiDir(cwd)).length);
 		}
 
+		const alreadyWrittenBeforeRun = new Set(
+			resolved.plan.pages.filter((page) => page.status === "written").map((page) => page.path),
+		);
+
+		const stoppedResult = (): RunWikiGenerateResult => {
+			const checkpoint = readWikiPlanFile(staging.dir) ?? resolved.plan;
+			const written = checkpoint.pages.filter((page) => page.status === "written").length;
+			const writtenThisRun = checkpoint.pages.filter(
+				(page) => page.status === "written" && !alreadyWrittenBeforeRun.has(page.path),
+			).length;
+			const pending = checkpoint.pages.length - written;
+			progress(input, {
+				phase: "done",
+				status: "completed",
+				message: "wiki generation stopped",
+				detail: `${written} written, ${pending} pending; staged work kept at ${staging.dir}`,
+			});
+			return { status: "noop", stopped: true, pages: written, pending, writtenThisRun };
+		};
+
+		if (input.signal?.aborted) return stoppedResult();
+
 		progress(input, {
 			phase: "generate",
 			status: "started",
@@ -654,12 +728,15 @@ export async function runWikiGenerate(
 				...(input.retryPending ? { retryPending: true } : {}),
 				...(input.replan ? { replan: true } : {}),
 				...(input.onlyPages ? { onlyPages: input.onlyPages } : {}),
+				...(input.maxPages !== undefined ? { maxPages: input.maxPages } : {}),
+				...(input.signal ? { signal: input.signal } : {}),
 				unclaimedAreas: resolved.unclaimedAreas,
 				...(input.decisions ? { decisions: input.decisions } : {}),
 				gitHead: existingMeta?.gitHead ?? null,
 				...(input.onProgress ? { progress: input.onProgress } : {}),
 			});
 		} catch (err) {
+			if (input.signal?.aborted) return stoppedResult();
 			// A page dispatch that times out or fails never reaches here: the
 			// dispatch layer records it in the plan and moves to the next page. A
 			// throw is therefore genuinely unexpected, and the state of the staged
@@ -676,6 +753,7 @@ export async function runWikiGenerate(
 			});
 			return failed([problem], listWikiPagesInDir(wikiDir(cwd)).length);
 		}
+		if (input.signal?.aborted) return stoppedResult();
 		progress(input, { phase: "generate", status: "completed", message: "wiki generator completed" });
 
 		const checkpoint = readWikiPlanFile(staging.dir) ?? resolved.plan;
@@ -693,11 +771,20 @@ export async function runWikiGenerate(
 			pages: checkpoint.pages.map((page) => {
 				const dependencies = [...new Set([...(page.dependencies ?? []), ...(citedSources.get(page.path) ?? [])])];
 				const stable = wikiSourcesMatch(sourceContent, currentContent, [...page.sources, ...dependencies]);
-				return {
-					...page,
-					dependencies,
-					...(page.status === "written" && !stable ? { status: "pending" as const, attempts: 0 } : {}),
-				};
+				if (page.status === "written" && !stable) {
+					return {
+						...page,
+						dependencies,
+						status: "pending" as const,
+						attempts: 0,
+						refreshPending: true,
+					};
+				}
+				if (page.status === "written" && page.refreshPending !== undefined) {
+					const { refreshPending: _cleared, ...rest } = page;
+					return { ...rest, dependencies };
+				}
+				return { ...page, dependencies };
 			}),
 		};
 		if (sourceGitHead) workedPlan.sourceGitHead = sourceGitHead;
@@ -706,6 +793,9 @@ export async function runWikiGenerate(
 		const finalPlan = reconcilePlan(workedPlan, staging.dir);
 		delete finalPlan.retiredPages;
 		const pendingCount = finalPlan.pages.filter((page) => page.status !== "written").length;
+		const writtenThisRun = finalPlan.pages.filter(
+			(page) => page.status === "written" && !alreadyWrittenBeforeRun.has(page.path),
+		).length;
 		progress(input, {
 			phase: "state",
 			status: "running",
@@ -754,6 +844,7 @@ export async function runWikiGenerate(
 			status,
 			pages: stagedPages.length,
 			pending: pendingCount,
+			writtenThisRun,
 			...(problems.length > 0 ? { problems } : {}),
 		});
 

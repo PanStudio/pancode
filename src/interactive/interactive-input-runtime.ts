@@ -172,7 +172,8 @@ export interface InteractiveInputRuntimeDeps {
 		| "openSkillsHubState"
 		| "openTreeOverlayState"
 		| "openDecisionsOverlayState"
-	>;
+	> &
+		Partial<Pick<OverlayLifecycleController, "openPromptPreviewOverlayState">>;
 	refreshFooter: () => void;
 	/** Armed/disarmed transitions of the Ctrl+G leader, for the footer indicator. */
 	onLeaderStateChange?: (pending: boolean) => void;
@@ -220,6 +221,7 @@ export interface InteractiveInputRuntimeDeps {
 		dockLatestAt?(x: number, y: number): boolean;
 		dockCloseAt?(x: number, y: number): boolean;
 		dockRenderedHeight?(): number;
+		cancelMouseInteractions?(): void;
 	};
 	/** Exposes menu/help triggers so footer mouse chips invoke the same instances as keyboard triggers (#56). */
 	onChromeControlsReady?: (controls: {
@@ -800,6 +802,16 @@ export function createInteractiveInputRuntime(deps: InteractiveInputRuntimeDeps)
 					railFocus.canFocus(side) ? [{ key: "", label, run: () => void railFocus.focus(side) }] : [],
 				)
 			: [];
+		const previewRows: LeaderTarget[] =
+			deps.editor.getText().trim().length > 0 && deps.overlay.openPromptPreviewOverlayState
+				? [
+						{
+							key: "",
+							label: "Preview draft as Markdown",
+							run: () => deps.overlay.openPromptPreviewOverlayState?.(),
+						},
+					]
+				: [];
 		const chromeRows = buildChromeLeaderTargets(quickHelp, deps);
 		// Host entries join only while the composer has the keyboard; a built-in suffix always wins.
 		const taken = new Set(
@@ -808,7 +820,7 @@ export function createInteractiveInputRuntime(deps: InteractiveInputRuntimeDeps)
 		const extra = (deps.extraLeaderTargets?.() ?? []).map(
 			(entry): LeaderTarget => (taken.has(entry.key) ? { ...entry, disabledReason: "key taken by PanCode" } : entry),
 		);
-		return [...builtins, ...ownerRows, ...focusRows, ...chromeRows, ...extra];
+		return [...builtins, ...ownerRows, ...focusRows, ...previewRows, ...chromeRows, ...extra];
 	};
 	const quickHelp = deps.tui
 		? createQuickHelp(
@@ -1075,6 +1087,7 @@ export function createInteractiveInputRuntime(deps: InteractiveInputRuntimeDeps)
 		if (focus !== undefined) {
 			if (deps.tui) motionClockFor(deps.tui).setFocused(focus);
 			if (focus) deps.onFocusIn?.();
+			else deps.editor.cancelMouseInteractions?.();
 		}
 		chromePointer.track(data);
 		deps.onInputIngress?.(classifyInputAction(data, deps), data);
@@ -1243,6 +1256,8 @@ function overlayScopeLabel(state: OverlayState): string {
 		"skills-hub": "Hub",
 		"side-question": "Side question",
 		draft: "Drafts",
+		"prompt-preview": "Prompt preview",
+		"prompt-template": "Prompt template",
 		"handoff-review": "Handoff review",
 		"report-review": "Report",
 		"report-status": "Reports",

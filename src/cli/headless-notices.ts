@@ -9,7 +9,10 @@
 import type { TelemetryHub } from "../core/telemetry/hub.js";
 import { subscribeSessionNotices } from "../session-control/session-notices.js";
 
-export function writeHeadlessNoticesToStderr(bus: Pick<TelemetryHub, "subscribe">): () => void {
+export function writeHeadlessNoticesToStderr(
+	bus: Pick<TelemetryHub, "subscribe">,
+	boundSession?: () => string | null,
+): () => void {
 	const unsubscribeRuntime = bus.subscribe("runtime.notice_raised", (payload: unknown) => {
 		const notice = payload as { level?: string; message?: string } | undefined;
 		if (typeof notice?.message !== "string") return;
@@ -18,7 +21,10 @@ export function writeHeadlessNoticesToStderr(bus: Pick<TelemetryHub, "subscribe"
 	const unsubscribeSession = subscribeSessionNotices(
 		bus,
 		(notice) => process.stderr.write(`[pancode:notice] ${notice.level}: ${notice.text}\n`),
-		{ skip: ["middleware.hook_failed"] },
+		{
+			skip: ["middleware.hook_failed"],
+			...(boundSession ? { boundSession } : {}),
+		},
 	);
 	return () => {
 		unsubscribeRuntime();

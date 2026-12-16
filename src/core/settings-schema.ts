@@ -945,6 +945,16 @@ export const SETTINGS_SCHEMA = {
 						},
 					},
 				},
+				wiki: {
+					fields: {
+						autoUpdate: {
+							check: BOOL,
+							default: false,
+							place: at("context", "Wiki"),
+							flags: ["menu"],
+						},
+					},
+				},
 			},
 		},
 		systemOne: {

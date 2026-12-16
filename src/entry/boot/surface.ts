@@ -77,6 +77,7 @@ import type { createFlowLedger } from "../flow-ledger.js";
 import type { createJobHost } from "../job-host.js";
 import type { createSessionSettingsView } from "../session-settings-view.js";
 import type { createSystemOneControl } from "../system-one-control.js";
+import type { WikiRuntimeController } from "./wiki-runtime.js";
 
 type SessionSettingsView = ReturnType<typeof createSessionSettingsView>;
 
@@ -213,6 +214,7 @@ export interface BootSurfaceInput {
 	toolRegistry: ToolRegistry;
 	unsubscribeChatShutdown: () => void;
 	userTasks: UserTasksStore;
+	wikiRuntime: WikiRuntimeController;
 	worktreeRecovery: WorktreeBootRecovery;
 	yoloRefusal: string | null;
 	cells: BootSurfaceCells;

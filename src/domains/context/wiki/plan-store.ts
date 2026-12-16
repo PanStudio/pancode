@@ -158,6 +158,7 @@ export function sanitizeWikiPlan(
 		// Harness-owned like attempts: an authored plan never sets it, and it only describes a written page.
 		const capMarked = prior ? prior.completedAfterCap === true : options.trustStatus && entry.completedAfterCap === true;
 		const status = changedSpec ? "pending" : (prior?.status ?? recorded ?? "pending");
+		const refreshPending = prior ? prior.refreshPending === true : options.trustStatus && entry.refreshPending === true;
 		const limitation = prior ? prior.limitation : options.trustStatus && usableString(entry.limitation);
 		const dependencies =
 			prior?.dependencies ?? (options.trustStatus ? stringList(entry.dependencies, Number.POSITIVE_INFINITY) : []);
@@ -172,6 +173,7 @@ export function sanitizeWikiPlan(
 			attempts: changedSpec ? 0 : (prior?.attempts ?? recordedAttempts ?? 0),
 			...(!changedSpec && (prior?.status ?? recorded) !== "written" && lastFailure ? { lastFailure } : {}),
 			...(status === "written" && capMarked ? { completedAfterCap: true as const } : {}),
+			...(status !== "written" && refreshPending ? { refreshPending: true } : {}),
 			...(!changedSpec && limitation ? { limitation: wikiLimitationNote(limitation) } : {}),
 		});
 	}
@@ -259,13 +261,26 @@ export function readAuthoredWikiPlan(dir: string, previous: WikiPlan): WikiPlan 
  * directly, so the strip happens at every write rather than at each reset site.
  */
 export function withoutStaleCapMarkers(plan: WikiPlan): WikiPlan {
-	if (!plan.pages.some((page) => page.status !== "written" && page.completedAfterCap !== undefined)) return plan;
+	if (
+		!plan.pages.some(
+			(page) =>
+				(page.status !== "written" && page.completedAfterCap !== undefined) ||
+				(page.status === "written" && page.refreshPending !== undefined),
+		)
+	)
+		return plan;
 	return {
 		...plan,
 		pages: plan.pages.map((page) => {
-			if (page.status === "written" || page.completedAfterCap === undefined) return page;
-			const { completedAfterCap: _stale, ...rest } = page;
-			return rest;
+			if (page.status !== "written" && page.completedAfterCap !== undefined) {
+				const { completedAfterCap: _stale, ...rest } = page;
+				return rest;
+			}
+			if (page.status === "written" && page.refreshPending !== undefined) {
+				const { refreshPending: _cleared, ...rest } = page;
+				return rest;
+			}
+			return page;
 		}),
 	};
 }

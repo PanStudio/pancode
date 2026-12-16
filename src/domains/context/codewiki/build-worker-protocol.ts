@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import type { Fingerprint } from "../fingerprint.js";
 import type { ProjectOrientation } from "../orientation.js";
-import type { WikiStaleness } from "../wiki/staleness.js";
+import type { WikiSnapshot } from "../wiki/reader-types.js";
 import type { Codewiki } from "./schema.js";
 
 /**
@@ -47,8 +47,19 @@ export type CodewikiBuildWorkerRequest =
 			previous?: Fingerprint | null;
 	  };
 
-/** What a build worker starts with: a one-shot request or a resident nav worker. */
-export type CodewikiBuildWorkerData = { resident: true } | { request: CodewikiBuildWorkerRequest };
+export interface WikiReadWorkerRequest {
+	cwd: string;
+}
+
+export type WikiReadWorkerResponse =
+	| { ok: true; snapshot: WikiSnapshot }
+	| { ok: false; error: string; stack?: string };
+
+/** What a build worker starts with: a one-shot build, a read-only wiki snapshot, or a resident nav worker. */
+export type CodewikiBuildWorkerData =
+	| { resident: true }
+	| { request: CodewikiBuildWorkerRequest }
+	| { wikiRead: WikiReadWorkerRequest };
 
 export type NavWorkerArtifactSummary = Pick<CodewikiArtifactRef, "needsBackfill" | "loc">;
 
@@ -73,8 +84,7 @@ export type NavWorkerRequest =
 			language?: Codewiki["language"];
 			previous: Fingerprint | null;
 	  }
-	| { kind: "pancode"; packageRoot: string }
-	| { kind: "wiki-staleness"; cwd: string };
+	| { kind: "pancode"; packageRoot: string };
 
 export interface CodewikiCommitSummary {
 	changed: boolean;
@@ -91,7 +101,6 @@ export interface NavWorkerOutcome {
 	fingerprint?: Fingerprint;
 	changed?: boolean;
 	commit?: CodewikiCommitSummary | null;
-	wikiStaleness?: WikiStaleness;
 }
 
 export type NavWorkerCall = { id: number; request: NavWorkerRequest };

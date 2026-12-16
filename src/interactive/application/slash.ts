@@ -138,6 +138,7 @@ export function createAppSlash(scope: ApplicationScope) {
 		...(deps.onInit ? { onInit: deps.onInit } : {}),
 		...(deps.onContextClear ? { onContextClear: deps.onContextClear } : {}),
 		...(deps.onContextRefresh ? { onContextRefresh: deps.onContextRefresh } : {}),
+		...(deps.runContextWikiCommand ? { runContextWikiCommand: deps.runContextWikiCommand } : {}),
 		stateDir: deps.stateDir,
 		shutdown: () => scope.applicationController.shutdown(),
 		reloadClasses: createInteractiveReload(
@@ -196,6 +197,8 @@ export function createAppSlash(scope: ApplicationScope) {
 		openUsage: (tab) => scope.overlayLifecycle.openUsageOverlayState(tab),
 		openSideQuestion: (question) => scope.overlayLifecycle.openSideQuestionOverlayState(question),
 		openDraft: (request, count) => scope.overlayLifecycle.openDraftOverlayState(request, count),
+		openPromptPreview: (text) => scope.overlayLifecycle.openPromptPreviewOverlayState(text),
+		openPromptTemplate: (preset) => scope.overlayLifecycle.openPromptTemplateOverlayState(preset),
 		startHandoff: (goal) => scope.overlayLifecycle.startHandoffState(goal),
 		openReport: (request) => scope.overlayLifecycle.openReportState(request),
 		showReportStatus: () => scope.overlayLifecycle.showReportStatusState(),

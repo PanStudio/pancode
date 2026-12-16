@@ -273,6 +273,7 @@ export function registerBootTools(input: BootToolsInput) {
 	const terminalHost = createTerminalHost({
 		surface: interactive ? "tui" : acpMode ? "acp" : "run",
 		sessionId: () => session?.current()?.id ?? null,
+		mintWorkerControlToken: (runId) => dispatch?.mintWorkerControlToken?.(runId) ?? null,
 	});
 	bus.subscribe("shutdown.requested", () => terminalHost.dispose());
 	// Read-only recall over the stores the main prompt draws from, under the

@@ -63,6 +63,13 @@ export interface WikiPlanPage {
 	completedAfterCap?: true;
 	/** Harness-owned, non-gating limitation reported by the author of this draft. */
 	limitation?: string;
+	/**
+	 * Harness-owned: set when a previously written page is reset to pending because
+	 * its source evidence changed, so update/idle batches continue selecting it even
+	 * after sibling pages update the shared `sourceContent` baseline. Cleared when
+	 * the page transitions back to `status: "written"`.
+	 */
+	refreshPending?: boolean;
 }
 
 export interface WikiPlan {

@@ -4,6 +4,11 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { gitCommitAttributionEnabled, landCommitAttribution } from "../core/git-commit-attribution.js";
 import { withoutRepositoryEnv } from "../core/internal-git.js";
+import {
+	captureWikiLandingAfter,
+	captureWikiLandingBefore,
+	scheduleWikiLandingOffer,
+} from "../domains/context/index.js";
 import { WORKTREE_DESTINATION_BUSY } from "./task-worktree-reasons.js";
 import { hostCommitIdentity } from "./worktree-commit.js";
 import { git, gitErrorOutput, gitFailureReason } from "./worktree-git.js";
@@ -41,6 +46,7 @@ export function mergeWorktreeBranch(
 				reason: `Cannot merge: a ${operation} is already in progress in the destination checkout.`,
 			};
 		}
+		const landingBefore = captureWikiLandingBefore(root);
 		mergeAttempted = true;
 		git(
 			root,
@@ -57,6 +63,7 @@ export function mergeWorktreeBranch(
 			],
 			{ env: mergeEnv },
 		);
+		scheduleWikiLandingOffer(captureWikiLandingAfter(root, landingBefore, { kind: "ff-or-merge", target: targetCommit }));
 		return { ok: true };
 	} catch (error) {
 		const stdout = gitErrorOutput(error, "stdout");
