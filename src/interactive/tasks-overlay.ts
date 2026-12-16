@@ -926,6 +926,8 @@ export interface OpenTasksOverlayOptions {
 	/** The operator's edit of the agent's live board: drop a row, reorder the pending ones, insert a step. */
 	onEditBoard?: (mutation: TaskBoardMutation) => TaskBoardMutationResult;
 	onOpenArtifact?: (path: string) => void;
+	/** Pop the board out into a floating pane of the PanCode window, beside the chat; absent outside the window. */
+	onPopOut?: () => void;
 	requestRender?: () => void;
 	/** Follow the live inbox: another terminal's add, hand or edit reaches the open overlay without a key. */
 	subscribeUserTasks?: (listener: () => void) => () => void;
@@ -1188,6 +1190,10 @@ class TasksOverlayBody implements Component, RowBudgetedBody {
 			this.beginAdd(keptDraft?.row);
 			return;
 		}
+		if (matchesKey(data, "p") && this.options.onPopOut) {
+			this.options.onPopOut();
+			return;
+		}
 		const rows = this.rowsFor(this.state());
 		this.selectedIndex = Math.max(0, Math.min(this.selectedIndex, Math.max(0, rows.length - 1)));
 		const verb = pageVerb(data);
@@ -1287,6 +1293,7 @@ class TasksOverlayBody implements Component, RowBudgetedBody {
 					]
 				: []),
 			{ key: "r", verb: "refresh" },
+			...(this.options.onPopOut ? [{ key: "p", verb: "pop out" }] : []),
 		]);
 	}
 

@@ -205,13 +205,22 @@ export function createOverlayGeneralOpeners(deps: OverlayGeneralOpenersDeps): Ov
 			...(inbox ? { subscribeUserTasks: (listener: () => void) => inbox.subscribe(() => listener()) } : {}),
 			...(deps.editTaskBoard ? { onEditBoard: deps.editTaskBoard } : {}),
 			onOpenArtifact: (path: string) => openView(`workspace:${path}`),
+			// Inside the PanCode window the board can also float beside the chat; the in-chat board stays the default.
+			...(popOut ? { onPopOut: popOut } : {}),
 			requestRender: deps.requestRender,
 			workspace: deps.getSessionMeta()?.cwd ?? process.cwd(),
 		});
 		deps.requestRender();
 	};
 
+	// Restores a board the person popped out before, on resume; Right arrow and /tasks always open the in-chat board.
 	const tasks = taskBoardFloat(deps, openTasks);
+	const popOut = tasks
+		? () => {
+				deps.closeOverlay();
+				tasks.open();
+			}
+		: null;
 	const openDecisions = (): void => {
 		if (deps.transitions.state !== "closed") return;
 		deps.transitions.state = "decisions";
@@ -478,7 +487,7 @@ export function createOverlayGeneralOpeners(deps: OverlayGeneralOpenersDeps): Ov
 		openContextReset,
 		openThinkingLevel,
 		toggleFooter,
-		openTasks: tasks?.open ?? openTasks,
+		openTasks,
 		openDecisions,
 		openMemory,
 		openRewind,
