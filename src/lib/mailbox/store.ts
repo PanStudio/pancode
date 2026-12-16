@@ -67,7 +67,7 @@ const INCOMING_MAX = 256;
 /** A receipt outlives the sender's wait by far; older ones are pruned as new ones are written. */
 const RECEIPT_TTL_MS = 10 * 60 * 1000;
 /** A launch nobody claimed within a day is a child that never started. */
-const LAUNCH_TTL_MS = 24 * 60 * 60 * 1000;
+export const LAUNCH_TTL_MS = 24 * 60 * 60 * 1000;
 /** Stepped receipt poll: catches nudged answers in a couple milliseconds without burning CPU over the wait. */
 const RECEIPT_BACKOFF_MS = [2, 4, 8, 15, 20] as const;
 /** sun_path holds 108 bytes on Linux and 104 on macOS, the terminating NUL included. */

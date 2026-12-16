@@ -20,6 +20,7 @@ import {
 	relayLineReader,
 } from "../../lib/mailbox/relay.js";
 import {
+	LAUNCH_TTL_MS,
 	type MailRoute,
 	mailRoute,
 	mailRoutes,
@@ -63,27 +64,37 @@ const relays = new Map<string, Relay>();
 
 function parseEndpoint(value: unknown): RelayEndpoint | null {
 	const endpoint = value as Partial<RelayEndpoint> | null;
+	const unsafe = (raw: string, pattern: RegExp): boolean => raw.startsWith("-") || pattern.test(raw);
 	if (
 		endpoint === null ||
 		typeof endpoint !== "object" ||
 		typeof endpoint.id !== "string" ||
 		!HOST_ID.test(endpoint.id) ||
 		typeof endpoint.host !== "string" ||
-		endpoint.host.startsWith("-") ||
-		!(endpoint.user === undefined || (typeof endpoint.user === "string" && !endpoint.user.startsWith("-"))) ||
+		endpoint.host.length === 0 ||
+		unsafe(endpoint.host, /[\p{Cc}\s]/u) ||
+		!(endpoint.user === undefined || (typeof endpoint.user === "string" && !unsafe(endpoint.user, /[\p{Cc}\s]/u))) ||
 		!(endpoint.port === undefined || (Number.isInteger(endpoint.port) && endpoint.port >= 1 && endpoint.port <= 65535)) ||
-		!(endpoint.identityFile === undefined || typeof endpoint.identityFile === "string") ||
+		!(
+			endpoint.identityFile === undefined ||
+			(typeof endpoint.identityFile === "string" && !unsafe(endpoint.identityFile, /\p{Cc}/u))
+		) ||
 		!(endpoint.pancodeEntry === undefined || typeof endpoint.pancodeEntry === "string")
 	)
 		return null;
 	return {
 		id: endpoint.id,
 		host: endpoint.host,
-		...(endpoint.user !== undefined ? { user: endpoint.user } : {}),
+		...(endpoint.user ? { user: endpoint.user } : {}),
 		...(endpoint.port !== undefined ? { port: endpoint.port } : {}),
-		...(endpoint.identityFile !== undefined ? { identityFile: endpoint.identityFile } : {}),
+		...(endpoint.identityFile ? { identityFile: endpoint.identityFile } : {}),
 		...(endpoint.pancodeEntry !== undefined ? { pancodeEntry: endpoint.pancodeEntry } : {}),
 	};
+}
+
+function isFreshLaunch(launch: LaunchRecord, now: number): boolean {
+	const created = Date.parse(launch.createdAt);
+	return Number.isFinite(created) && now - created < LAUNCH_TTL_MS;
 }
 
 /** The endpoint and unclaimed launches a relay resumes from. */
@@ -100,14 +111,19 @@ function loadRelay(
 	if (record === null || typeof record !== "object" || record.v !== 1) return null;
 	const endpoint = parseEndpoint(record.endpoint);
 	if (endpoint === null || endpoint.id !== hostId) return null;
+	const now = Date.now();
 	const launches = (Array.isArray(record.launches) ? record.launches : [])
 		.map(parseLaunchRecord)
-		.filter((launch): launch is LaunchRecord => launch !== null && launch.createdBy === `session:${leadId}`);
+		.filter(
+			(launch): launch is LaunchRecord =>
+				launch !== null && launch.createdBy === `session:${leadId}` && isFreshLaunch(launch, now),
+		);
 	return { endpoint, launches };
 }
 
 function startRelay(leadId: string, endpoint: RelayEndpoint, pending: LaunchRecord[], root: string): Relay {
 	const lead = sessionAddress(leadId);
+	const key = `${leadId}\n${endpoint.id}`;
 	const fix = `pancode fleet hosts install ${endpoint.id} --yes`;
 	const launches = new Map(pending.map((launch) => [launch.token, launch]));
 	const stageWaiters = new Map<string, { resolve(): void; reject(error: Error): void }>();
@@ -122,6 +138,13 @@ function startRelay(leadId: string, endpoint: RelayEndpoint, pending: LaunchReco
 	const save = (): void => {
 		writeRelayRecord(leadId, endpoint.id, { v: 1, endpoint, launches: [...launches.values()] }, root);
 	};
+	const saveBestEffort = (): void => {
+		try {
+			save();
+		} catch {
+			// State already changed in memory; a failed persist must not leave waiters unsettled or crash a timer.
+		}
+	};
 	const routes = (): MailRoute[] =>
 		mailRoutes(root).filter((route) => route.local === lead && route.host === endpoint.id);
 	const send = (frame: RelayFrame): boolean => {
@@ -135,6 +158,15 @@ function startRelay(leadId: string, endpoint: RelayEndpoint, pending: LaunchReco
 			stageWaiters.delete(token);
 			waiter.reject(new Error(reason));
 		}
+	};
+	const pruneExpiredLaunches = (now: number): boolean => {
+		let expired = false;
+		for (const [token, launch] of launches) {
+			if (stageWaiters.has(token) || isFreshLaunch(launch, now)) continue;
+			launches.delete(token);
+			expired = true;
+		}
+		return expired;
 	};
 
 	const onFrame = (frame: RelayFrame): void => {
@@ -167,7 +199,13 @@ function startRelay(leadId: string, endpoint: RelayEndpoint, pending: LaunchReco
 				if (refusal !== null) {
 					send({
 						t: "receipt",
-						receipt: { v: 1, id: frame.env.id, status: "refused", reason: refusal, at: new Date().toISOString() },
+						receipt: {
+							v: 1,
+							id: frame.env.id,
+							status: "refused",
+							reason: refusal.slice(0, 400),
+							at: new Date().toISOString(),
+						},
 					});
 					return;
 				}
@@ -184,8 +222,10 @@ function startRelay(leadId: string, endpoint: RelayEndpoint, pending: LaunchReco
 				return;
 			case "error": {
 				if (frame.ref === undefined) return;
-				stageWaiters.get(frame.ref)?.reject(new Error(`${endpoint.id} refused the launch: ${frame.reason}`));
+				const waiter = stageWaiters.get(frame.ref);
+				if (waiter === undefined) return;
 				stageWaiters.delete(frame.ref);
+				waiter.reject(new Error(`${endpoint.id} refused the launch: ${frame.reason}`));
 				return;
 			}
 			default:
@@ -194,6 +234,26 @@ function startRelay(leadId: string, endpoint: RelayEndpoint, pending: LaunchReco
 	};
 
 	const wanted = (): boolean => !stopped && (launches.size > 0 || routes().length > 0);
+	const stopRelay = (): void => {
+		if (stopped) return;
+		stopped = true;
+		clearInterval(timer);
+		if (retry !== null) {
+			clearTimeout(retry);
+			retry = null;
+		}
+		failStages(`the session that owns the mail relay to ${endpoint.id} closed`);
+		const proc = child;
+		child = null;
+		ready = false;
+		proc?.stdin.end();
+		proc?.kill();
+	};
+	const retireIfUnwanted = (): void => {
+		if (stopped || wanted()) return;
+		if (relays.get(key) === relay) relays.delete(key);
+		stopRelay();
+	};
 	const dropped = (proc: ChildProcessWithoutNullStreams, reason: string): void => {
 		if (child !== proc) return;
 		child = null;
@@ -202,9 +262,9 @@ function startRelay(leadId: string, endpoint: RelayEndpoint, pending: LaunchReco
 		proc.kill();
 		problem = reason;
 		failStages(reason);
+		if (pruneExpiredLaunches(Date.now())) saveBestEffort();
 		if (!wanted()) {
-			relays.delete(`${leadId}\n${endpoint.id}`);
-			clearInterval(timer);
+			retireIfUnwanted();
 			return;
 		}
 		retry = setTimeout(() => {
@@ -225,6 +285,7 @@ function startRelay(leadId: string, endpoint: RelayEndpoint, pending: LaunchReco
 		} catch (err) {
 			problem = err instanceof Error ? err.message : String(err);
 			failStages(problem);
+			retireIfUnwanted();
 			return;
 		}
 		if (stopped || child !== null) return;
@@ -251,6 +312,7 @@ function startRelay(leadId: string, endpoint: RelayEndpoint, pending: LaunchReco
 					problem = null;
 					delay = RECONNECT_INITIAL_MS;
 					keep();
+					if (stopped) return;
 					for (const launch of launches.values()) send({ t: "launch", record: launch });
 					pump.tick();
 					return;
@@ -289,7 +351,14 @@ function startRelay(leadId: string, endpoint: RelayEndpoint, pending: LaunchReco
 	let kept = 0;
 	/** A relay serves these files: the week-old sweep leaves them. */
 	const keep = (): void => {
-		kept = Date.now();
+		const now = Date.now();
+		kept = now;
+		const expired = pruneExpiredLaunches(now);
+		if (!wanted()) {
+			if (expired) saveBestEffort();
+			retireIfUnwanted();
+			return;
+		}
 		try {
 			touchMailRoutes(routes(), root);
 			save();
@@ -301,6 +370,7 @@ function startRelay(leadId: string, endpoint: RelayEndpoint, pending: LaunchReco
 		if (!ready) return;
 		try {
 			if (Date.now() - kept > KEEP_MS) keep();
+			if (stopped) return;
 			pump.tick();
 		} catch {
 			// The outbox is read again on the next tick.
@@ -309,7 +379,7 @@ function startRelay(leadId: string, endpoint: RelayEndpoint, pending: LaunchReco
 	timer.unref();
 	void connect();
 
-	return {
+	const relay: Relay = {
 		stage(record) {
 			launches.set(record.token, record);
 			save();
@@ -317,8 +387,9 @@ function startRelay(leadId: string, endpoint: RelayEndpoint, pending: LaunchReco
 				const wait = setTimeout(() => {
 					stageWaiters.delete(record.token);
 					launches.delete(record.token);
-					save();
 					reject(new Error(problem ?? `fleet host ${endpoint.id} did not stage the launch in ${STAGE_WAIT_MS / 1000} s`));
+					saveBestEffort();
+					retireIfUnwanted();
 				}, STAGE_WAIT_MS);
 				wait.unref();
 				stageWaiters.set(record.token, {
@@ -329,8 +400,9 @@ function startRelay(leadId: string, endpoint: RelayEndpoint, pending: LaunchReco
 					reject(error) {
 						clearTimeout(wait);
 						launches.delete(record.token);
-						save();
 						reject(error);
+						saveBestEffort();
+						retireIfUnwanted();
 					},
 				});
 				if (child !== null) {
@@ -343,18 +415,9 @@ function startRelay(leadId: string, endpoint: RelayEndpoint, pending: LaunchReco
 				void connect();
 			});
 		},
-		stop() {
-			stopped = true;
-			clearInterval(timer);
-			if (retry !== null) clearTimeout(retry);
-			failStages(`the session that owns the mail relay to ${endpoint.id} closed`);
-			const proc = child;
-			child = null;
-			ready = false;
-			proc?.stdin.end();
-			proc?.kill();
-		},
+		stop: stopRelay,
 	};
+	return relay;
 }
 
 /**
