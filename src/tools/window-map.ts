@@ -19,6 +19,7 @@ import { sanitizeCallTargetText } from "../lib/call-target/call-target.js";
 import { type LiveSessionRecord, listLiveSessions, ownerOnThisHost } from "../lib/heartbeat/heartbeat.js";
 import {
 	isPantermControlAvailable,
+	layoutPantermPanes,
 	listPantermWindow,
 	unknownPantermRequest,
 	watchPantermWindow,
@@ -325,8 +326,22 @@ export async function readWindowMap(): Promise<WindowSurface[] | null> {
 export async function workerWindowView(): Promise<Array<Record<string, unknown>> | null> {
 	const surfaces = await readWindowMap();
 	if (!surfaces) return null;
+	const ownPane = process.env.PANTERM_PANE?.trim() || null;
+	const ownSurface =
+		ownPane !== null ? surfaces.find((s) => s.entry.id === ownPane || s.entry.paneId === ownPane) : undefined;
+	const ownTab = ownSurface?.entry.tabId ?? (process.env.PANTERM_TAB?.trim() || null);
+	let sides: Map<string, PaneSide> | undefined;
+	if (ownPane !== null) {
+		const layout = await layoutPantermPanes();
+		if (layout.ok) {
+			const tabPanes = new Set(surfaces.filter((s) => ownTab !== null && s.entry.tabId === ownTab).map((s) => s.entry.id));
+			const resolved = paneSides(ownPane, tabPanes, layout.panes);
+			if (resolved.size > 0) sides = resolved;
+		}
+	}
+	const asking = { sessionId: null, tabId: ownTab, ...(sides ? { sides } : {}) };
 	return surfaces.map((surface) => {
-		const seen = visibleSurface(surface, { sessionId: null, tabId: null });
+		const seen = visibleSurface(surface, asking);
 		return {
 			kind: seen.kind,
 			title: seen.title,
@@ -334,6 +349,8 @@ export async function workerWindowView(): Promise<Array<Record<string, unknown>>
 			...(seen.openedBy !== null ? { openedBy: seen.openedBy } : {}),
 			...(seen.runs !== null ? { runs: seen.runs } : {}),
 			...(seen.state !== null ? { state: seen.state } : {}),
+			...(seen.sameTab ? { sameTab: true } : {}),
+			...(seen.side !== null ? { side: seen.side } : {}),
 			...(seen.focused ? { focused: true } : {}),
 			...(seen.hidden ? { hidden: true } : {}),
 			...(seen.floating ? { floating: true } : {}),

@@ -214,7 +214,7 @@ export function goalMark(row: ThreadRow, turn: TurnSurfaceState = "idle"): RailM
 
 /** A goal row's second line: `folder · branch`, or `folder · state` when no branch is linked. */
 export function goalSubtitle(goal: SidebarGoalItem, mark: RailMark): string {
-	const state = mark === "waiting" ? "needs you" : mark === "done" ? "settled" : mark;
+	const state = mark === "waiting" ? surfaceStateWords("waiting") : mark === "done" ? surfaceStateWords("done") : mark;
 	return `${goal.folder} ${GLYPH.sep} ${goal.branch ?? state}`;
 }
 
@@ -233,11 +233,16 @@ export function rowNeedsInput(row: Pick<DispatchBoardRow, "status" | "progress">
 }
 
 function runDetail(row: DispatchBoardRow, needsInput: boolean): string {
-	if (needsInput) return "needs input";
-	if (row.status === "running") return sanitizeCallTargetText(row.currentTool ?? row.progress?.phase ?? "running");
+	if (needsInput) return surfaceStateWords("waiting");
+	if (row.status === "running") {
+		if (row.currentTool) return sanitizeCallTargetText(row.currentTool);
+		const phase = row.progress?.phase;
+		if (phase && phase !== "waiting") return sanitizeCallTargetText(phase);
+		return surfaceStateWords("working");
+	}
 	if (row.status === "completed") {
 		const failure = completedRunFailure(row);
-		return failure === null ? "done" : sanitizeCallTargetText(failure.words);
+		return failure === null ? surfaceStateWords("done") : sanitizeCallTargetText(failure.words);
 	}
 	return dispatchStatusPresentation(row.status, { compact: true }).label;
 }

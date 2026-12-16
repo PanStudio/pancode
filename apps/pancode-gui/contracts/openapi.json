@@ -2047,6 +2047,158 @@
 				}
 			}
 		},
+		"/api/v1/window-surfaces": {
+			"get": {
+				"operationId": "windowSurfaces",
+				"summary": "Live PanCode window surfaces from the shared window map",
+				"security": [
+					{
+						"bearer": []
+					}
+				],
+				"parameters": [],
+				"responses": {
+					"200": {
+						"description": "Success",
+						"content": {
+							"application/json": {
+								"schema": {
+									"type": "object",
+									"required": ["surfaces"],
+									"properties": {
+										"surfaces": {
+											"type": "array",
+											"items": {
+												"type": "object",
+												"required": ["kind", "title", "folder", "openedBy", "content", "state", "focused", "hidden", "floating"],
+												"properties": {
+													"kind": {
+														"anyOf": [
+															{
+																"type": "string",
+																"const": "tab"
+															},
+															{
+																"type": "string",
+																"const": "pane"
+															}
+														]
+													},
+													"title": {
+														"type": "string",
+														"maxLength": 512
+													},
+													"folder": {
+														"anyOf": [
+															{
+																"type": "string",
+																"maxLength": 1024
+															},
+															{
+																"type": "null"
+															}
+														]
+													},
+													"openedBy": {
+														"anyOf": [
+															{
+																"type": "string",
+																"maxLength": 256
+															},
+															{
+																"type": "null"
+															}
+														]
+													},
+													"content": {
+														"anyOf": [
+															{
+																"type": "string",
+																"maxLength": 256
+															},
+															{
+																"type": "null"
+															}
+														]
+													},
+													"state": {
+														"anyOf": [
+															{
+																"anyOf": [
+																	{
+																		"type": "string",
+																		"const": "idle"
+																	},
+																	{
+																		"type": "string",
+																		"const": "working"
+																	},
+																	{
+																		"type": "string",
+																		"const": "waiting"
+																	},
+																	{
+																		"type": "string",
+																		"const": "done"
+																	},
+																	{
+																		"type": "string",
+																		"const": "failed"
+																	}
+																]
+															},
+															{
+																"type": "null"
+															}
+														]
+													},
+													"focused": {
+														"type": "boolean"
+													},
+													"hidden": {
+														"type": "boolean"
+													},
+													"floating": {
+														"type": "boolean"
+													}
+												},
+												"additionalProperties": false
+											},
+											"maxItems": 512
+										}
+									},
+									"additionalProperties": false
+								}
+							}
+						},
+						"headers": {
+							"X-Pancode-Epoch": {
+								"schema": {
+									"type": "string"
+								},
+								"description": "Server epoch"
+							},
+							"X-Pancode-Seq": {
+								"schema": {
+									"type": "integer"
+								},
+								"description": "Sequence before assembling the snapshot"
+							}
+						}
+					},
+					"default": {
+						"description": "Problem",
+						"content": {
+							"application/problem+json": {
+								"schema": {
+									"$ref": "#/components/schemas/Problem"
+								}
+							}
+						}
+					}
+				}
+			}
+		},
 		"/api/workspaces/{id}/interop": {
 			"get": {
 				"operationId": "interop",

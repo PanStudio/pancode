@@ -78,6 +78,16 @@ export function systemQuery(client: Client) {
 	});
 }
 
+export function windowSurfacesQuery(client: Client) {
+	return queryOptions({
+		queryKey: client.machine ? ["window-surfaces", client.machine] : ["window-surfaces"],
+		queryFn: () => client.call(routes.windowSurfaces, emptyInput),
+		staleTime: 10_000,
+		refetchInterval: 15_000,
+		retry: false,
+	});
+}
+
 /** What the task's agent supports, read once per task. */
 export function sessionCapabilitiesQuery(client: Client, id: string) {
 	return queryOptions({

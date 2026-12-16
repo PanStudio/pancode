@@ -25,6 +25,10 @@ serveWorker(async (call) => {
 	if (call.method === "hosts.candidates") return readCandidates(call.params.cwd);
 	if (call.method === "hosts.endpoints") return readHostEndpoints(call.params.cwd);
 	if (call.method === "runtime.info" && process.env.NODE_ENV === "test") return runtimeInfo(import.meta.url);
+	if (call.method === "window.surfaces") {
+		const { readWindowSurfaces } = await import("../pancode/adapters/window-map.js");
+		return readWindowSurfaces();
+	}
 	if (call.method === "system.read" || call.method === "interop.read") {
 		const { inspectSystem, inspectInterop } = await import("../pancode/adapters/system.js");
 		return call.method === "system.read"

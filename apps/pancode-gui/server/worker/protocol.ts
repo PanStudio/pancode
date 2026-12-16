@@ -50,6 +50,7 @@ export interface Methods {
 	"setup.status": { params: { cwd?: string }; result: unknown };
 	"runtime.info": { params: Record<string, never>; result: RuntimeInfo };
 	"system.read": { params: Record<string, never>; result: unknown };
+	"window.surfaces": { params: Record<string, never>; result: unknown };
 	"interop.read": { params: { cwd: string; probe: boolean }; result: unknown };
 	"interop.decide": { params: { cwd: string; kind: string; decision: "accept" | "decline" }; result: unknown };
 	"hub.read": { params: { cwd: string; kind: "inventory" | "extensions" }; result: unknown };

@@ -1,8 +1,10 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+import { SURFACE_MARKS as SHARED_SURFACE_MARKS, surfaceStateWords } from "../../../../src/core/views/surface-state.js";
 import type { SessionOverviewItem } from "../../contracts/session-overview.js";
 import type { Workspace } from "../../contracts/sessions.js";
-import { toneForOutcome } from "../design/status.js";
+import type { WindowSurfaceItem } from "../../contracts/window-surfaces.js";
+import { type StatusTone, toneForOutcome } from "../design/status.js";
 import { matchesText } from "../design/text-match.js";
 import { READY_LABEL, STATE_LABELS, SURFACE_MARKS, taskState, taskSurfaceState } from "../shell/shell-model.js";
 
@@ -74,4 +76,69 @@ export function sessionInventory(
 				(Date.parse(right.updatedAt ?? "") || 0) - (Date.parse(left.updatedAt ?? "") || 0) ||
 				left.id.localeCompare(right.id),
 		);
+}
+
+export interface WindowSurfaceRow {
+	readonly key: string;
+	readonly name: string;
+	readonly mark: { readonly tone: StatusTone; readonly glyph: string };
+	readonly stateWord: string;
+	readonly content: string | null;
+	readonly place: string;
+	readonly folder: string | null;
+	readonly hidden: boolean;
+	readonly attention: boolean;
+}
+
+/** State mark for one window surface using the shared `SURFACE_MARKS` vocabulary. */
+export function windowSurfaceMark(surface: Pick<WindowSurfaceItem, "state">): {
+	readonly tone: StatusTone;
+	readonly glyph: string;
+} {
+	if (surface.state === null) return { tone: "neutral", glyph: SHARED_SURFACE_MARKS.idle };
+	return { tone: toneForOutcome(surface.state), glyph: SHARED_SURFACE_MARKS[surface.state] };
+}
+
+/** State word for one window surface using the shared `surfaceStateWords` vocabulary. */
+export function windowSurfaceStateWord(surface: Pick<WindowSurfaceItem, "state">): string {
+	return surface.state === null ? "open" : surfaceStateWords(surface.state);
+}
+
+/** Concise place and visibility label for one window surface. */
+export function windowSurfacePlace(
+	surface: Pick<WindowSurfaceItem, "kind" | "hidden" | "floating" | "focused">,
+): string {
+	const parts: string[] = [surface.kind];
+	if (surface.hidden) parts.push("hidden");
+	if (surface.floating) parts.push("floating");
+	if (surface.focused) parts.push("focused");
+	return parts.join(" · ");
+}
+
+/** Pure view rows for the Mission Control "Window surfaces" section, preserving window order. */
+export function windowSurfaceRows(surfaces: readonly WindowSurfaceItem[]): WindowSurfaceRow[] {
+	return surfaces.map((surface, index) => {
+		const name = surface.title.trim() || (surface.kind === "tab" ? "Untitled tab" : "Untitled pane");
+		return {
+			key: `${surface.kind}:${index}:${name}`,
+			name,
+			mark: windowSurfaceMark(surface),
+			stateWord: windowSurfaceStateWord(surface),
+			content: surface.content,
+			place: windowSurfacePlace(surface),
+			folder: surface.folder,
+			hidden: surface.hidden,
+			attention: surface.state === "waiting" || surface.state === "failed",
+		};
+	});
+}
+
+/** Compact summary counts for the "Window surfaces" header. */
+export function windowSurfaceSummary(surfaces: readonly WindowSurfaceItem[]): string {
+	const waiting = surfaces.filter((surface) => surface.state === "waiting").length;
+	const hidden = surfaces.filter((surface) => surface.hidden).length;
+	const parts = [`${surfaces.length} ${surfaces.length === 1 ? "surface" : "surfaces"}`];
+	if (waiting > 0) parts.push(`${waiting} waiting`);
+	if (hidden > 0) parts.push(`${hidden} hidden`);
+	return parts.join(" · ");
 }

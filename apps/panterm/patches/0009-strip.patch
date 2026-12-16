@@ -954,7 +954,7 @@ new file mode 100644
 index 0000000000000000000000000000000000000000..0b60b50d79c8958e364fb59be1bb0aa3776925b1
 --- /dev/null
 +++ b/frontends/rioterm/src/renderer/island/panterm/mod.rs
-@@ -0,0 +1,1152 @@
+@@ -0,0 +1,1139 @@
 +// Copyright (c) 2023-present, Raphael Amorim.
 +//
 +// This source code is licensed under the MIT license found in the
@@ -1047,24 +1047,11 @@ index 0000000000000000000000000000000000000000..0b60b50d79c8958e364fb59be1bb0aa3
 +    match style.status {
 +        TabStatus::Idle => {}
 +        TabStatus::Working => {
-+            for dx in [-5.0, 0.0, 5.0] {
-+                sugarloaf.rounded_rect(
-+                    None,
-+                    left + dx - 1.5,
-+                    y - 1.5,
-+                    3.0,
-+                    3.0,
-+                    mark,
-+                    0.0,
-+                    1.5,
-+                    order,
-+                );
-+            }
++            sugarloaf.rounded_rect(None, left - 3.5, y - 3.5, 7.0, 7.0, mark, 0.0, 3.5, order);
 +        }
 +        TabStatus::Waiting => {
-+            for dx in [-3.5, 1.0] {
-+                sugarloaf.rect(None, left + dx, y - 4.5, 2.5, 9.0, mark, 0.0, order);
-+            }
++            sugarloaf.rect(None, left - 1.25, y - 5.0, 2.5, 6.5, mark, 0.0, order);
++            sugarloaf.rect(None, left - 1.25, y + 3.0, 2.5, 2.5, mark, 0.0, order);
 +        }
 +        TabStatus::Done => {
 +            sugarloaf.line(left - 4.0, y, left - 1.0, y + 3.0, 2.0, 0.0, mark, order);
@@ -1080,8 +1067,8 @@ index 0000000000000000000000000000000000000000..0b60b50d79c8958e364fb59be1bb0aa3
 +            );
 +        }
 +        TabStatus::Failed => {
-+            sugarloaf.rect(None, left - 1.25, y - 5.0, 2.5, 6.5, mark, 0.0, order);
-+            sugarloaf.rect(None, left - 1.25, y + 3.0, 2.5, 2.5, mark, 0.0, order);
++            sugarloaf.line(left - 3.5, y - 3.5, left + 3.5, y + 3.5, 2.0, 0.0, mark, order);
++            sugarloaf.line(left + 3.5, y - 3.5, left - 3.5, y + 3.5, 2.0, 0.0, mark, order);
 +        }
 +    }
 +    if style.pinned {

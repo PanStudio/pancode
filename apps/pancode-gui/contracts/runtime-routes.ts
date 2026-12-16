@@ -23,6 +23,7 @@ export const routes = {
 	setupAnswer: { method: "POST", path: "/api/setup/:id" },
 	setupCancel: { method: "DELETE", path: "/api/setup/:id" },
 	system: { method: "GET", path: "/api/system" },
+	windowSurfaces: { method: "GET", path: "/api/v1/window-surfaces" },
 	interop: { method: "GET", path: "/api/workspaces/:id/interop" },
 	decideInterop: { method: "POST", path: "/api/workspaces/:id/interop/decisions" },
 	installationInterop: { method: "GET", path: "/api/interop" },

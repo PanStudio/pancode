@@ -212,6 +212,48 @@ Split Right and Split Down in the Tab menu on macOS, while `Cmd+D` and
   into another PanCode tab. The host enforces one-hop parent/child reach and
   refuses operator-started sessions with the reason.
 
+## The window map and visibility rule
+
+Every PanCode reader that inspects the PanCode window shares one window map
+([window-map.ts](../../src/tools/window-map.ts)). Interactive TUI sessions keep
+the map current via PanTerm's `watch-window` push stream with no polling
+(falling back to a full listing on older windows) and join each tab and pane
+with live session heartbeats and the dispatch run ledger. One-shot worker
+`context(scope="workspace")` calls and web-app Mission Control snapshots
+(`/api/v1/window-surfaces`, refreshed periodically and on Refresh) read a single
+snapshot without retaining a subscription and join surfaces with live session
+heartbeats without a dispatch-ledger lookup.
+
+- **Single visibility rule.** In the local PanCode window, every agent answer
+  about the window—for main sessions, child and grandchild sessions, and
+  dispatched workers—is projected through `visibleSurface()`. Every agent sees
+  every surface's metadata (kind, sanitized title, folder, who opened it, what
+  runs in it, state, focus, hidden and floating flags, and neighbour placement),
+  and never sees screen contents, pane environment variables or control
+  authority through the map. Restricted remote lanes expose only `self` and
+  creator-owned surfaces. Visibility is strictly separate from management:
+  seeing a surface grants no control over a surface an agent did not open;
+  ownership and operator confirmation rules in
+  [terminal-surface.ts](../../src/tools/terminal-surface.ts) govern actions
+  separately.
+- **One-call neighbour queries.** Sessions read the whole window in one call
+  with [`terminal`](tool-usage.md#terminal-manage-window-tabs-and-panes-by-name)
+  `list` ([terminal.ts](../../src/tools/terminal.ts)), and dispatched workers
+  read it through `context(scope="workspace")`
+  ([context/index.ts](../../src/tools/context/index.ts)). Both report `sameTab`
+  and direct split neighbours (`left`, `right`, `above` or `below` via
+  `paneSides()`) from the window's pane layout.
+- **One state vocabulary everywhere.** The tab strip, side rail, Agents hub,
+  worker tabs, web app and window map all share the same five states from
+  [surface-state.ts](../../src/core/views/surface-state.ts): `idle`, `working`,
+  `waiting for input`, `done` and `failed`. Lists (side rail, Agents hub,
+  hidden menu and web app) draw `○`, `●`, `!`, `✓` and `✗`; PanTerm's tab strip
+  leaves `idle` tabs unmarked and draws `●`, `!`, `✓` and `✗` for the four
+  active and settled states. A pane waiting for input is marked by push across
+  the PanCode window (tab strip, hidden count badge, side rail and Agents hub,
+  including on hidden surfaces) and appears on the next Mission Control refresh
+  in the web app.
+
 ## Hidden surfaces
 
 In the PanCode window, commands and read-only views that do not need to stay on

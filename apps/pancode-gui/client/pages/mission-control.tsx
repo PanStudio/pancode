@@ -22,7 +22,7 @@ import { useShell } from "../shell/shell-context.js";
 import { TopBar } from "../shell/TopBar.js";
 import { liveSearchWith, searchWith, useSearchDraft } from "../shell/use-search-draft.js";
 import { useSessionIntent } from "../shell/use-session-intent.js";
-import type { SessionFilter } from "./mission-control-model.js";
+import type { SessionFilter, WindowSurfaceRow } from "./mission-control-model.js";
 import {
 	ACTIVITY,
 	activityLabel,
@@ -31,11 +31,13 @@ import {
 	cardOpenLabel,
 	SESSION_FILTERS,
 	sessionInventory,
+	windowSurfaceRows,
+	windowSurfaceSummary,
 } from "./mission-control-model.js";
 import { OperatorMetrics, SessionMetricFigures, useOperatorMetrics } from "./operator-metrics.js";
 import type { SessionControls } from "./session-control-actions.js";
 import "./mission-control.css";
-import { workspacesQuery } from "../api/queries.js";
+import { windowSurfacesQuery, workspacesQuery } from "../api/queries.js";
 
 const FILTER_NAMES: Readonly<Record<SessionFilter, string>> = {
 	all: "All sessions",
@@ -69,8 +71,12 @@ export function MissionControl({ client }: { client: Client }) {
 	const metrics = useOperatorMetrics(client, project);
 	const { controls } = useSessionCommands();
 	const workspaces = useQuery(workspacesQuery(client));
+	const windowSurfaces = useQuery(windowSurfacesQuery(client));
 	const items = overview.data?.sessions;
 	const projects = workspaces.data;
+	const surfaces = windowSurfaces.data?.surfaces;
+	const surfaceRows = useMemo(() => windowSurfaceRows(surfaces ?? []), [surfaces]);
+	const surfaceSummary = useMemo(() => windowSurfaceSummary(surfaces ?? []), [surfaces]);
 	const shown = useMemo(
 		() => sessionInventory(items ?? [], projects ?? [], deferredQuery, project, filter),
 		[items, projects, deferredQuery, project, filter],
@@ -101,10 +107,13 @@ export function MissionControl({ client }: { client: Client }) {
 					<span>Hosts</span>
 				</Link>
 				<RefreshButton
-					fetching={overview.isFetching}
+					fetching={overview.isFetching || windowSurfaces.isFetching}
 					updatedAt={overview.dataUpdatedAt}
 					failed={Boolean(overview.error)}
-					onRefresh={() => void overview.refetch()}
+					onRefresh={() => {
+						void overview.refetch();
+						void windowSurfaces.refetch();
+					}}
 					label="Refresh sessions"
 				/>
 				<button type="button" className="primary" onClick={startTask}>
@@ -253,6 +262,7 @@ export function MissionControl({ client }: { client: Client }) {
 								: "Saved sessions stay in each project's session list and in the sidebar, where you can resume them. A session you start or resume appears here with its progress and agents."}
 						</InventoryEmpty>
 					) : null}
+					{surfaceRows.length > 0 ? <WindowSurfacesSection rows={surfaceRows} summary={surfaceSummary} /> : null}
 					{/* Below the cards only once they are read, so their arrival pushes nothing that was already painted. */}
 					{items || overview.error ? (
 						<footer className="mission__scope">
@@ -375,6 +385,40 @@ const SessionCard = memo(function SessionCard({
 });
 
 const METRIC_COUNTERS = ["Observed tool calls", "Tool errors", "Blocked calls", "Compactions"] as const;
+
+function WindowSurfacesSection({ rows, summary }: { rows: readonly WindowSurfaceRow[]; summary: string }) {
+	return (
+		<section className="mission-surfaces" aria-labelledby="mission-surfaces-heading">
+			<header className="mission-surfaces__header">
+				<h3 id="mission-surfaces-heading">Window surfaces</h3>
+				<span>{summary}</span>
+			</header>
+			<ul className="mission-surfaces__list">
+				{rows.map((row) => (
+					<li
+						key={row.key}
+						className="mission-surfaces__row"
+						data-hidden={row.hidden ? "yes" : undefined}
+						data-attention={row.attention ? "yes" : undefined}
+					>
+						<StatusMark tone={row.mark.tone} glyph={row.mark.glyph} label={row.stateWord} />
+						<span className="mission-surfaces__name" title={row.name}>
+							{row.name}
+						</span>
+						{row.content ? <span className="mission-surfaces__content">{row.content}</span> : null}
+						<span className="mission-surfaces__place">{row.place}</span>
+						{row.folder ? (
+							<span className="mission-surfaces__folder" title={row.folder}>
+								<Icon name="folder" />
+								{row.folder}
+							</span>
+						) : null}
+					</li>
+				))}
+			</ul>
+		</section>
+	);
+}
 
 /** Holds the compact metrics' place while they are read, so the cards below do not move when they land. */
 function MetricsPending() {

@@ -187,6 +187,9 @@ const adapters = new Set([
 	"src/acp/server-bounds.ts",
 	// Settings inspection scrubs credential shapes from values as the engine does.
 	"src/lib/secrets/redaction.ts",
+	// Read-only PanCode window map (#65) and its shared surface state vocabulary.
+	"src/core/views/surface-state.ts",
+	"src/tools/window-map.ts",
 ]);
 // Test-only root seams are intentionally enumerated independently of production.
 const testModules = new Set([

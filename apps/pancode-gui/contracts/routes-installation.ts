@@ -8,6 +8,7 @@ import { defineRoute, get, operationParams, post } from "./route-schema.js";
 import { routes as runtimeRoutes } from "./runtime-routes.js";
 import { SetupAnswer, SetupStart, SetupState, SetupStatus } from "./setup.js";
 import { Interop, InteropDecided, InteropDecision, InteropQuery, SystemReport } from "./system.js";
+import { WindowSurfaces } from "./window-surfaces.js";
 
 /** Hosts, setup, the system report and interop decisions. */
 export const installationRoutes = {
@@ -107,6 +108,12 @@ export const installationRoutes = {
 		response: SystemReport,
 		summary: "Read-only doctor findings and the four resolved PanCode paths",
 		...runtimeRoutes.system,
+	}),
+	windowSurfaces: defineRoute({
+		...get,
+		response: WindowSurfaces,
+		summary: "Live PanCode window surfaces from the shared window map",
+		...runtimeRoutes.windowSurfaces,
 	}),
 	interop: defineRoute({
 		...get,

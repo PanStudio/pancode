@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { Interop, InteropDecided, SystemReport } from "../../contracts/system.js";
+import { WindowSurfaces } from "../../contracts/window-surfaces.js";
 import type { WorkerHost } from "../worker/host.js";
 import { projected } from "./problem.js";
 import type { WorkspaceService } from "./workspaces.js";
@@ -26,6 +27,14 @@ export class SystemService {
 			await this.reads.call("system.read", {}),
 			"unavailable",
 			"System inspection returned an invalid projection.",
+		);
+	}
+	async windowSurfaces() {
+		return projected(
+			WindowSurfaces,
+			await this.reads.call("window.surfaces", {}),
+			"unavailable",
+			"Window surface inspection returned an invalid projection.",
 		);
 	}
 	async interop(workspaceId: string | null, probe = false) {
