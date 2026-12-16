@@ -35,21 +35,31 @@ import type {
 	PantermControlFailure,
 	PantermControlResult,
 	PantermEvent,
+	PantermFloatOrder,
+	PantermFloatRect,
 	PantermLaneOutcome,
 	PantermLanePolicy,
 	PantermLaneRequest,
 	PantermLaneResult,
+	PantermLayoutNode,
 	PantermOpenTabRequest,
 	PantermPaneRect,
 	PantermPlaceRequest,
 	PantermRemoteActionName,
 	PantermRemoteActionResult,
+	PantermSplitDirection,
 	PantermSplitRequest,
 	PantermSshWorkspaceBindRequest,
 	PantermSshWorkspaceTargetResult,
 	PantermSurface,
 	PantermSurfaceKind,
+	PantermTabColor,
+	PantermTabFold,
+	PantermTabGrouping,
+	PantermTabLayout,
+	PantermTabMoveHow,
 	PantermTabStatus,
+	PantermTabStyle,
 	PantermWindowEvent,
 	PantermWindowSurface,
 	PantermWorkspaceTarget,
@@ -436,7 +446,11 @@ async function relayFor(
 					if (!sinks.delete(seq)) return;
 					// The relay has no cancel verb. EOF releases its event pipe once all
 					// one-shot replies drain; a subsequent subscriber gets a fresh bridge.
-					if ((fields[0] === "events" || fields[0] === "watch-window") && relays.get(key) === transport) relays.delete(key);
+					if (
+						(fields[0] === "events" || fields[0] === "watch-window" || fields[0] === "watch-window-2") &&
+						relays.get(key) === transport
+					)
+						relays.delete(key);
 					if (!sinks.size && relays.get(key) !== transport) child.stdin.end();
 				},
 			};
@@ -665,36 +679,110 @@ function parseSurfaces(values: ReadonlyArray<string>, fields: number = RECORD_FI
 	return surfaces;
 }
 
-function parseWindowEvent(fields: string[]): PantermWindowEvent | null {
+const TAB_COLORS: ReadonlySet<PantermTabColor | "custom"> = new Set([
+	"default",
+	"red",
+	"orange",
+	"yellow",
+	"green",
+	"blue",
+	"purple",
+	"custom",
+]);
+const TAB_GROUPINGS: ReadonlySet<PantermTabGrouping> = new Set(["auto", "none", "set"]);
+const TAB_FOLDS: ReadonlySet<PantermTabFold> = new Set(["manual", "auto"]);
+
+function isNatural(value: string | undefined): value is string {
+	return value !== undefined && /^\d+$/u.test(value) && Number.isSafeInteger(Number(value));
+}
+
+function parseFloatRectFields(
+	x: string | undefined,
+	y: string | undefined,
+	width: string | undefined,
+	height: string | undefined,
+): PantermFloatRect | null {
+	if (!isNatural(x) || !isNatural(y) || !isNatural(width) || !isNatural(height)) return null;
+	const rect: PantermFloatRect = { x: Number(x), y: Number(y), width: Number(width), height: Number(height) };
+	if (rect.width <= 0 || rect.height <= 0 || rect.x + rect.width > 1000 || rect.y + rect.height > 1000) return null;
+	return rect;
+}
+
+function parseWindowEvent(fields: string[], extended: boolean): PantermWindowEvent | null {
 	const [type, id] = fields;
 	if (type === "ready" || type === "sync") return fields.length === 1 ? { type } : null;
 	if (type === "removed") return fields.length === 2 && id && /^\d+$/u.test(id) ? { type, id } : null;
-	if (type !== "surface" || fields.length !== 21) return null;
+	if (type !== "surface") return null;
+	if (extended ? fields.length < 35 : fields.length !== 21) return null;
 	const base = parseSurfaces(fields.slice(1, 11), 10)?.[0];
-	const [windowId, order, place, x, y, width, height, z, status, ref] = fields.slice(11);
+	const [windowId, order, place, x, y, width, height, z, status, ref] = fields.slice(11, 21);
 	if (!base || !/^\d+$/u.test(base.id) || !/^\d+$/u.test(base.tabId) || !windowId || !isSurfaceState(status))
 		return null;
 	if (place !== "tab" && place !== "tile" && place !== "float" && place !== "parked") return null;
 	if (base.hidden ? place !== "parked" : base.kind === "tab" ? place !== "tab" : place !== "tile" && place !== "float")
 		return null;
-	const natural = (s: string | undefined) => /^\d+$/u.test(s ?? "") && Number.isSafeInteger(Number(s));
-	if (!natural(order) || !natural(z) || (place === "float" ? Number(z) === 0 : Number(z) !== 0)) return null;
+	if (!isNatural(order) || !isNatural(z) || (place === "float" ? Number(z) === 0 : Number(z) !== 0)) return null;
 	let rect: PantermPaneRect | undefined;
 	if (place === "tile" || place === "float") {
-		if (![x, y, width, height].every(natural)) return null;
+		if (![x, y, width, height].every(isNatural)) return null;
 		rect = { paneId: base.id, x: Number(x), y: Number(y), width: Number(width), height: Number(height) };
 	} else if (x || y || width || height) return null;
+	const surfaceBase: PantermWindowSurface = {
+		...base,
+		windowId,
+		order: Number(order),
+		place,
+		z: Number(z),
+		status,
+		extended,
+		...(rect ? { rect } : {}),
+		...(ref ? { ref } : {}),
+	};
+	if (!extended) return { type, surface: surfaceBase };
+	const [color, pinned, group, grouping, folded, fold, mark, zoomed, share, fx, fy, fw, fh, label] = fields.slice(
+		21,
+		35,
+	);
+	if (base.kind === "tab") {
+		if (zoomed || share || fx || fy || fw || fh || label) return null;
+		if (!color || !TAB_COLORS.has(color as PantermTabColor | "custom")) return null;
+		if (pinned !== "0" && pinned !== "1") return null;
+		if (group === undefined || !grouping || !TAB_GROUPINGS.has(grouping as PantermTabGrouping)) return null;
+		if (base.hidden ? folded !== "" : folded !== "0" && folded !== "1") return null;
+		if (group === "" ? fold !== "" : !fold || !TAB_FOLDS.has(fold as PantermTabFold)) return null;
+		if (mark === undefined || (mark !== "" && !isSurfaceState(mark))) return null;
+		return {
+			type,
+			surface: {
+				...surfaceBase,
+				color: color as PantermTabColor | "custom",
+				pinned: pinned === "1",
+				...(group !== "" ? { group } : {}),
+				grouping: grouping as PantermTabGrouping,
+				...(folded !== "" ? { folded: folded === "1" } : {}),
+				...(fold !== "" ? { fold: fold as PantermTabFold } : {}),
+				...(mark !== "" ? { mark } : {}),
+			},
+		};
+	}
+	if (color || pinned || group || grouping || folded || fold || mark) return null;
+	if (zoomed !== "0" && zoomed !== "1") return null;
+	if (share === undefined || (share !== "" && (!isNatural(share) || Number(share) > 1000))) return null;
+	let floatRect: PantermFloatRect | undefined;
+	if (place === "float") {
+		const parsed = parseFloatRectFields(fx, fy, fw, fh);
+		if (parsed === null) return null;
+		floatRect = parsed;
+	} else if (fx || fy || fw || fh) return null;
+	if (label === undefined) return null;
 	return {
 		type,
 		surface: {
-			...base,
-			windowId,
-			order: Number(order),
-			place,
-			z: Number(z),
-			status,
-			...(rect ? { rect } : {}),
-			...(ref ? { ref } : {}),
+			...surfaceBase,
+			zoomed: zoomed === "1",
+			...(share !== "" ? { share: Number(share) } : {}),
+			...(floatRect ? { floatRect } : {}),
+			...(label !== "" ? { label } : {}),
 		},
 	};
 }
@@ -972,6 +1060,20 @@ export function markPantermTab(
 	return sendSurfaceRequest("style-tab", id, ["", status, ""], options);
 }
 
+/** Set any subset of a tab's colour, status mark and pin state over `style-tab` (panes take only `status`). */
+export function stylePantermTab(
+	id: string,
+	style: PantermTabStyle,
+	options: PantermControlOptions = {},
+): Promise<PantermControlResult> {
+	return sendSurfaceRequest(
+		"style-tab",
+		id,
+		[style.color ?? "", style.status ?? "", style.pinned === undefined ? "" : style.pinned ? "1" : "0"],
+		options,
+	);
+}
+
 /** Set a pane's share of its split (PanTerm clamps to 0.1..0.9). */
 export function resizePantermPane(
 	paneId: string,
@@ -988,6 +1090,214 @@ export function sendPantermText(
 	options: PantermControlOptions = {},
 ): Promise<PantermControlResult> {
 	return sendSurfaceRequest("send", id, [text], options);
+}
+
+/** Reorder a strip tab (`index`, `first`, `last`, `before`, `after`) without selecting it; answers its final index. */
+export async function movePantermTab(
+	id: string,
+	how: PantermTabMoveHow,
+	ref = "",
+	options: PantermControlOptions = {},
+): Promise<PantermControlResult<{ index: number }>> {
+	const trimmed = id.trim();
+	if (trimmed.length === 0) return failure("failed", "a window tab or pane id is required");
+	const reply = await sendPantermControl(["move-tab", trimmed, how, ref], options);
+	if (!reply.ok) return reply;
+	const [index] = reply.value;
+	if (reply.value.length !== 1 || !isNatural(index)) return failure("failed", "malformed move-tab reply");
+	return { ok: true, index: Number(index) };
+}
+
+/** Set a tab's grouping mode (`auto`, `none`, `set`) and key; answers the effective group key and strip index. */
+export async function groupPantermTab(
+	id: string,
+	mode: PantermTabGrouping,
+	key = "",
+	options: PantermControlOptions = {},
+): Promise<PantermControlResult<{ group: string; index: number }>> {
+	const trimmed = id.trim();
+	if (trimmed.length === 0) return failure("failed", "a window tab or pane id is required");
+	const reply = await sendPantermControl(["group-tab", trimmed, mode, key], options);
+	if (!reply.ok) return reply;
+	const [group, index] = reply.value;
+	if (reply.value.length !== 2 || group === undefined || !isNatural(index))
+		return failure("failed", "malformed group-tab reply");
+	return { ok: true, group, index: Number(index) };
+}
+
+/** Manually fold (`on=true`) or return to automatic folding (`on=false`) for a tab's group. */
+export async function foldPantermGroup(
+	id: string,
+	on: boolean,
+	options: PantermControlOptions = {},
+): Promise<PantermControlResult<{ group: string; folded: boolean }>> {
+	const trimmed = id.trim();
+	if (trimmed.length === 0) return failure("failed", "a window tab or pane id is required");
+	const reply = await sendPantermControl(["fold-group", trimmed, on ? "1" : "0"], options);
+	if (!reply.ok) return reply;
+	const [group, folded] = reply.value;
+	if (reply.value.length !== 2 || group === undefined || (folded !== "0" && folded !== "1"))
+		return failure("failed", "malformed fold-group reply");
+	return { ok: true, group, folded: folded === "1" };
+}
+
+/** Reorder a floating pane (`front`, `back`, `up`, `down`, or 1..count) without changing focus. */
+export async function orderPantermFloat(
+	id: string,
+	to: PantermFloatOrder,
+	options: PantermControlOptions = {},
+): Promise<PantermControlResult<{ z: number; count: number }>> {
+	const trimmed = id.trim();
+	if (trimmed.length === 0) return failure("failed", "a window tab or pane id is required");
+	const reply = await sendPantermControl(["float-order", trimmed, String(to)], options);
+	if (!reply.ok) return reply;
+	const [z, count] = reply.value;
+	if (reply.value.length !== 2 || !isNatural(z) || !isNatural(count) || Number(z) === 0 || Number(count) === 0)
+		return failure("failed", "malformed float-order reply");
+	return { ok: true, z: Number(z), count: Number(count) };
+}
+
+/** Zoom (`on=true`) or unzoom (`on=false`) a tiled pane; answers the tab's zoomed pane id, or null. */
+export async function zoomPantermPane(
+	id: string,
+	on: boolean,
+	options: PantermControlOptions = {},
+): Promise<PantermControlResult<{ zoomed: string | null }>> {
+	const trimmed = id.trim();
+	if (trimmed.length === 0) return failure("failed", "a window tab or pane id is required");
+	const reply = await sendPantermControl(["zoom-pane", trimmed, on ? "1" : "0"], options);
+	if (!reply.ok) return reply;
+	const [zoomed] = reply.value;
+	if (reply.value.length !== 1 || zoomed === undefined || (zoomed !== "" && !/^\d+$/u.test(zoomed)))
+		return failure("failed", "malformed zoom-pane reply");
+	return { ok: true, zoomed: zoomed === "" ? null : zoomed };
+}
+
+/** Set a pane's label (empty clears it), separate from the program's OSC terminal title. */
+export function titlePantermPane(
+	id: string,
+	text: string,
+	options: PantermControlOptions = {},
+): Promise<PantermControlResult> {
+	return sendSurfaceRequest("title-pane", id, [text], options);
+}
+
+/** Focus the next pane waiting for input; answers its tab and pane ids. */
+export async function focusNextWaitingPanterm(
+	options: PantermControlOptions = {},
+): Promise<PantermControlResult<{ tabId: string; paneId: string }>> {
+	const reply = await sendPantermControl(["next-waiting"], options);
+	if (!reply.ok) return reply;
+	const [tabId, paneId] = reply.value;
+	if (reply.value.length !== 2 || !tabId || !paneId || !/^\d+$/u.test(tabId) || !/^\d+$/u.test(paneId))
+		return failure("failed", "malformed next-waiting reply");
+	return { ok: true, tabId, paneId };
+}
+
+function encodeLayoutNode(node: PantermLayoutNode, out: string[]): void {
+	if ("pane" in node) {
+		out.push("p", node.pane);
+		return;
+	}
+	out.push("s", node.split, String(node.ratio));
+	encodeLayoutNode(node.first, out);
+	encodeLayoutNode(node.second, out);
+}
+
+function encodeTabLayout(layout: PantermTabLayout): string[] {
+	const out: string[] = [layout.zoomed ?? "", String(layout.floats.length)];
+	for (const float of layout.floats) {
+		out.push(float.pane, String(float.rect.x), String(float.rect.y), String(float.rect.width), String(float.rect.height));
+	}
+	encodeLayoutNode(layout.tiles, out);
+	return out;
+}
+
+function decodeTabLayout(fields: ReadonlyArray<string>): PantermTabLayout | null {
+	if (fields.length < 2) return null;
+	const zoomedField = fields[0];
+	const nfloatField = fields[1];
+	if (zoomedField === undefined || (zoomedField !== "" && !/^\d+$/u.test(zoomedField))) return null;
+	if (!isNatural(nfloatField)) return null;
+	const nfloat = Number(nfloatField);
+	let cursor = 2;
+	if (cursor + nfloat * 5 > fields.length) return null;
+	const floats: Array<{ readonly pane: string; readonly rect: PantermFloatRect }> = [];
+	for (let index = 0; index < nfloat; index += 1) {
+		const pane = fields[cursor];
+		const rect = parseFloatRectFields(fields[cursor + 1], fields[cursor + 2], fields[cursor + 3], fields[cursor + 4]);
+		cursor += 5;
+		if (!pane || !/^\d+$/u.test(pane) || rect === null) return null;
+		floats.push({ pane, rect });
+	}
+	const readNode = (depth: number): PantermLayoutNode | null => {
+		if (depth > 16 || cursor >= fields.length) return null;
+		const tag = fields[cursor++];
+		if (tag === "p") {
+			const pane = fields[cursor++];
+			return pane && /^\d+$/u.test(pane) ? { pane } : null;
+		}
+		if (tag === "s") {
+			const split = fields[cursor++];
+			const ratioField = fields[cursor++];
+			if ((split !== "right" && split !== "down") || !isNatural(ratioField)) return null;
+			const ratio = Number(ratioField);
+			if (ratio < 100 || ratio > 900) return null;
+			const first = readNode(depth + 1);
+			if (first === null) return null;
+			const second = readNode(depth + 1);
+			if (second === null) return null;
+			return { split: split as PantermSplitDirection, ratio, first, second };
+		}
+		return null;
+	};
+	const tiles = readNode(0);
+	if (tiles === null || cursor !== fields.length) return null;
+	return { zoomed: zoomedField === "" ? null : zoomedField, floats, tiles };
+}
+
+/** Read a tab's split tree, floats and zoomed pane. */
+export async function readPantermTabLayout(
+	id: string,
+	options: PantermControlOptions = {},
+): Promise<PantermControlResult<{ layout: PantermTabLayout }>> {
+	const trimmed = id.trim();
+	if (trimmed.length === 0) return failure("failed", "a window tab or pane id is required");
+	const reply = await sendPantermControl(["tab-layout", trimmed], options);
+	if (!reply.ok) return reply;
+	const layout = decodeTabLayout(reply.value);
+	return layout !== null ? { ok: true, layout } : failure("failed", "malformed tab-layout reply");
+}
+
+/** Atomically rebuild a tab's split tree, floats and zoom over its existing panes. */
+export async function applyPantermTabLayout(
+	id: string,
+	layout: PantermTabLayout,
+	options: PantermControlOptions = {},
+): Promise<PantermControlResult<{ layout: PantermTabLayout }>> {
+	const trimmed = id.trim();
+	if (trimmed.length === 0) return failure("failed", "a window tab or pane id is required");
+	const reply = await sendPantermControl(["apply-layout", trimmed, ...encodeTabLayout(layout)], options);
+	if (!reply.ok) return reply;
+	const next = decodeTabLayout(reply.value);
+	return next !== null ? { ok: true, layout: next } : failure("failed", "malformed apply-layout reply");
+}
+
+/** Exchange two live local panes between their slots within one window; answers each pane's resulting tab id. */
+export async function swapPantermPanes(
+	a: string,
+	b: string,
+	options: PantermControlOptions = {},
+): Promise<PantermControlResult<{ tabA: string; tabB: string }>> {
+	const trimmedA = a.trim();
+	const trimmedB = b.trim();
+	if (trimmedA.length === 0 || trimmedB.length === 0) return failure("failed", "two window pane ids are required");
+	const reply = await sendPantermControl(["swap-panes", trimmedA, trimmedB], options);
+	if (!reply.ok) return reply;
+	const [tabA, tabB] = reply.value;
+	if (reply.value.length !== 2 || !tabA || !tabB || !/^\d+$/u.test(tabA) || !/^\d+$/u.test(tabB))
+		return failure("failed", "malformed swap-panes reply");
+	return { ok: true, tabA, tabB };
 }
 
 const DECIMAL_PANE_ID = /^\d+$/u;
@@ -1472,7 +1782,7 @@ const eventStreams = new Map<string, EventStream>();
 function openEventStream(
 	transport: Transport,
 	timeoutMs: number,
-	verb: "events" | "watch-window",
+	verb: "events" | "watch-window" | "watch-window-2",
 	key: string,
 ): EventStream {
 	const subscribers = new Set<EventSubscriber>();
@@ -1481,7 +1791,9 @@ function openEventStream(
 		announce = resolve;
 	});
 	let streaming = false;
-	const batch = verb === "watch-window" ? windowBatches() : null;
+	const watch = verb === "watch-window" || verb === "watch-window-2";
+	const extended = verb === "watch-window-2";
+	const batch = watch ? windowBatches() : null;
 	const close = (): void => {
 		if (stream.ended) return;
 		stream.ended = true;
@@ -1533,10 +1845,10 @@ function openEventStream(
 			}
 			let event: PantermEvent | WindowUpdate | null;
 			if (batch) {
-				const parsed = parseWindowEvent(fields);
+				const parsed = parseWindowEvent(fields, extended);
 				const update = parsed && batch(parsed);
 				if (!parsed || update === false) {
-					end(failure("failed", "malformed watch-window batch"));
+					end(failure("failed", `malformed ${verb} batch`));
 					return;
 				}
 				if (!update) return;
@@ -1579,22 +1891,25 @@ export function subscribePantermEvents(
 	);
 }
 
-/** The initial callback runs before the promise resolves. Late subscribers get the latest complete snapshot. */
-export function watchPantermWindow(
+/**
+ * Watch the PanTerm window's surfaces as atomic snapshots. Requests `watch-window-2` (35+ fields) first and falls
+ * back to `watch-window` (21 fields) on an older window. The initial callback runs before the promise resolves; late
+ * subscribers get the latest complete snapshot.
+ */
+export async function watchPantermWindow(
 	onSnapshot: (surfaces: readonly PantermWindowSurface[]) => void,
 	options: PantermControlOptions & { readonly onEnd?: (why: PantermControlFailure) => void } = {},
 ): Promise<PantermControlResult<{ unsubscribe: () => void }>> {
-	return subscribeStream(
-		"watch-window",
-		(event) => {
-			if (event.type === "snapshot") onSnapshot(event.surfaces);
-		},
-		options,
-	);
+	const deliver: EventSubscriber["onEvent"] = (event) => {
+		if (event.type === "snapshot") onSnapshot(event.surfaces);
+	};
+	const v2 = await subscribeStream("watch-window-2", deliver, options);
+	if (!v2.ok && unknownPantermRequest(v2)) return await subscribeStream("watch-window", deliver, options);
+	return v2;
 }
 
 async function subscribeStream(
-	verb: "events" | "watch-window",
+	verb: "events" | "watch-window" | "watch-window-2",
 	onEvent: EventSubscriber["onEvent"],
 	options: PantermControlOptions & { readonly onEnd?: (why: PantermControlFailure) => void },
 ): Promise<PantermControlResult<{ unsubscribe: () => void }>> {

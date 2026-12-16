@@ -11,7 +11,7 @@ import type { OverlayGeneralOpenersDeps } from "./overlay-general-openers/types.
 interface FloatingBoardConfig {
 	readonly markerFile: string;
 	readonly baseName: string;
-	readonly board: "tasks" | "agents";
+	readonly board: "task" | "agents";
 	readonly warnKey: string;
 	readonly label: string;
 	readonly matches: (entry: TerminalEntry) => boolean;
@@ -112,7 +112,7 @@ export function taskBoardFloat(app: OverlayGeneralOpenersDeps, fallback: () => v
 		{
 			markerFile: "task-board.open",
 			baseName: "tasks",
-			board: "tasks",
+			board: "task",
 			warnKey: "tasks:window",
 			label: "task board",
 			matches: (e) => e.owned && e.taskBoard === true && !e.exited,

@@ -31,12 +31,18 @@ import type {
 	PantermControlFailure,
 	PantermControlResult,
 	PantermEvent,
+	PantermFloatOrder,
+	PantermFloatRect,
 	PantermOpenTabRequest,
 	PantermPaneRect,
 	PantermPlacement,
 	PantermPlaceRequest,
 	PantermSplitRequest,
 	PantermSurface,
+	PantermTabGrouping,
+	PantermTabLayout,
+	PantermTabMoveHow,
+	PantermTabStyle,
 	PantermWindowSurface,
 } from "../lib/panterm/control-types.js";
 import { pantermTabTitle } from "../lib/panterm/thread-tabs.js";
@@ -56,10 +62,17 @@ import {
 } from "../tools/terminal-registry.js";
 import type { RemoteLaneClient } from "./remote-lane-client.js";
 import { createRemoteLaneHostAdapter, type RemoteLaneHostAdapter } from "./remote-lane-host.js";
+import { createArrangeOps } from "./terminal-host-arrange.js";
 
 /** A failed op: PanTerm's own failure kinds, `unavailable` for every surface that draws into no PanTerm. */
 export type TerminalFailure = PantermControlFailure;
 export type TerminalResult<T extends object = object> = ({ readonly ok: true } & T) | TerminalFailure;
+
+export interface TerminalMutationResult {
+	readonly snapshot: TerminalSnapshot;
+	/** False when an older 21-field window accepted an existing verb whose effect is only readable in v2 fields. */
+	readonly confirmed?: false;
+}
 
 /** The PanTerm control v2 client (`src/lib/panterm/control.ts`) as the binding hands it over; no call throws. */
 export interface PantermClient {
@@ -81,6 +94,21 @@ export interface PantermClient {
 	title(id: string, text: string): Promise<PantermControlResult>;
 	resize(id: string, ratio: number): Promise<PantermControlResult>;
 	send(id: string, text: string): Promise<PantermControlResult>;
+	moveTab?(id: string, how: PantermTabMoveHow, ref?: string): Promise<PantermControlResult<{ index: number }>>;
+	groupTab?(
+		id: string,
+		mode: PantermTabGrouping,
+		key?: string,
+	): Promise<PantermControlResult<{ group: string; index: number }>>;
+	foldGroup?(id: string, on: boolean): Promise<PantermControlResult<{ group: string; folded: boolean }>>;
+	floatOrder?(id: string, to: PantermFloatOrder): Promise<PantermControlResult<{ z: number; count: number }>>;
+	zoom?(id: string, on: boolean): Promise<PantermControlResult<{ zoomed: string | null }>>;
+	titlePane?(id: string, text: string): Promise<PantermControlResult>;
+	nextWaiting?(): Promise<PantermControlResult<{ tabId: string; paneId: string }>>;
+	tabLayout?(id: string): Promise<PantermControlResult<{ layout: PantermTabLayout }>>;
+	applyLayout?(id: string, layout: PantermTabLayout): Promise<PantermControlResult<{ layout: PantermTabLayout }>>;
+	swap?(a: string, b: string): Promise<PantermControlResult<{ tabA: string; tabB: string }>>;
+	style?(id: string, style: PantermTabStyle): Promise<PantermControlResult>;
 	/** One long-lived event stream; `onEnd` gets the failure that ended it, or null. The returned function ends it. */
 	subscribe(onEvent: (event: PantermEvent) => void, onEnd: (failure: PantermControlFailure | null) => void): () => void;
 }
@@ -140,6 +168,10 @@ export interface TerminalOpenPlan {
 	/** The PanTerm id to split; absent splits this PanCode's own pane. */
 	readonly nearId?: string;
 	readonly ratio?: number;
+	/** Float rectangle in thousandths of the tab content box (where=float only). */
+	readonly rect?: PantermFloatRect;
+	/** dashboard: `"task"` when no `run` was given, `"fleet"` when `run` was given, `"agents"` for the floating agents board. */
+	readonly board?: "task" | "fleet" | "agents";
 	readonly cwd: string;
 	readonly title?: string;
 	/** panos: the first task, sent by mail. */
@@ -152,14 +184,13 @@ export interface TerminalOpenPlan {
 	readonly closesAfterRun?: boolean;
 	/** pancode-view: the session to attach to. */
 	readonly session?: string;
-	/** dashboard float: which floating board to open (default "tasks"). */
-	readonly board?: "tasks" | "agents";
 	/** command: the shell command, which runs outside the sandbox as the operator. */
 	readonly command?: string;
 }
 
 export interface TerminalOpened {
 	readonly entry: TerminalEntry;
+	readonly snapshot?: TerminalSnapshot;
 	/** panos with a task: the task id receipts name. */
 	readonly taskId?: string;
 	/** panos launched with mail: the new session's address, once it claimed its launch. */
@@ -192,20 +223,48 @@ export interface TerminalHost {
 	/** Where each pane of each strip tab sits in its tab, by PanTerm id, for telling a pane's neighbours (#65). */
 	layout(): Promise<TerminalResult<{ panes: ReadonlyArray<PantermPaneRect> }>>;
 	open(plan: TerminalOpenPlan, signal?: AbortSignal): Promise<TerminalResult<TerminalOpened>>;
-	move(entry: TerminalEntry, placement: PantermPlacement): Promise<TerminalResult>;
+	move(entry: TerminalEntry, placement: PantermPlacement): Promise<TerminalResult<TerminalMutationResult>>;
 	/** Open a PanCode session in a tab or split: the one launch path the terminal tool and the rail share. */
 	launchPancode(request: PancodeLaunchRequest, signal?: AbortSignal): Promise<TerminalResult<TerminalOpened>>;
-	close(entry: TerminalEntry): Promise<TerminalResult>;
+	close(entry: TerminalEntry): Promise<TerminalResult<TerminalMutationResult>>;
 	/** Close every surface this session owns; each failure is reported, none stops the rest. */
 	closeOwned(): Promise<TerminalResult<{ closed: string[]; failed: Array<{ name: string; error: string }> }>>;
-	focus(entry: TerminalEntry): Promise<TerminalResult>;
+	focus(entry: TerminalEntry): Promise<TerminalResult<TerminalMutationResult>>;
 	/** Take a tab out of the strip; what runs in it keeps running (#63). */
-	hide(entry: TerminalEntry): Promise<TerminalResult>;
+	hide(entry: TerminalEntry): Promise<TerminalResult<TerminalMutationResult>>;
 	/** Put a hidden tab back in the strip, without selecting it. */
-	show(entry: TerminalEntry): Promise<TerminalResult>;
-	title(entry: TerminalEntry, text: string): Promise<TerminalResult>;
-	resize(entry: TerminalEntry, ratio: number): Promise<TerminalResult>;
+	show(entry: TerminalEntry): Promise<TerminalResult<TerminalMutationResult>>;
+	title(entry: TerminalEntry, text: string): Promise<TerminalResult<TerminalMutationResult>>;
+	resize(entry: TerminalEntry, ratio: number): Promise<TerminalResult<TerminalMutationResult>>;
 	send(entry: TerminalEntry, text: string): Promise<TerminalResult>;
+	reorder(
+		entry: TerminalEntry,
+		to: { readonly how: PantermTabMoveHow; readonly ref?: string },
+	): Promise<TerminalResult<TerminalMutationResult>>;
+	group(entry: TerminalEntry, mode: PantermTabGrouping, key?: string): Promise<TerminalResult<TerminalMutationResult>>;
+	fold(
+		entry: TerminalEntry,
+		on: boolean,
+	): Promise<TerminalResult<TerminalMutationResult & { readonly group: string; readonly folded: boolean }>>;
+	style(entry: TerminalEntry, style: PantermTabStyle): Promise<TerminalResult<TerminalMutationResult>>;
+	stack(
+		entry: TerminalEntry,
+		to: PantermFloatOrder,
+	): Promise<TerminalResult<TerminalMutationResult & { readonly z: number; readonly count: number }>>;
+	zoom(
+		entry: TerminalEntry,
+		on: boolean,
+	): Promise<TerminalResult<TerminalMutationResult & { readonly zoomed: string | null }>>;
+	label(entry: TerminalEntry, text: string): Promise<TerminalResult<TerminalMutationResult>>;
+	swap(a: TerminalEntry, b: TerminalEntry): Promise<TerminalResult<TerminalMutationResult>>;
+	nextWaiting(): Promise<TerminalResult<TerminalMutationResult & { readonly tabId: string; readonly paneId: string }>>;
+	readLayout(
+		entry: TerminalEntry,
+	): Promise<TerminalResult<{ readonly layout: PantermTabLayout; readonly snapshot: TerminalSnapshot }>>;
+	applyLayout(
+		entry: TerminalEntry,
+		layout: PantermTabLayout,
+	): Promise<TerminalResult<TerminalMutationResult & { readonly layout: PantermTabLayout }>>;
 	/** Called after an event changed the registry; returns the unsubscribe. */
 	onChange(listener: () => void): () => void;
 	/** Stop the event stream; the surfaces stay open. */
@@ -358,14 +417,14 @@ async function programFor(
 		}
 	} else if (plan.kind === "dashboard") {
 		built =
-			plan.where === "float"
-				? plan.board === "agents"
-					? pancode(["fleet", "view", sessionId, "--agents-board", "--follow"], "Agents board")
-					: pancode(["fleet", "view", sessionId, "--task-board", "--follow"], "Task board")
-				: pancode(
-						["fleet", "view", plan.run ?? sessionId, "--collective", "--follow", "--all"],
-						plan.title ?? "Fleet board",
-					);
+			plan.board === "agents"
+				? pancode(["fleet", "view", sessionId, "--agents-board", "--follow"], "Agents board")
+				: isTaskBoard(plan)
+					? pancode(["fleet", "view", sessionId, "--task-board", "--follow"], "Task board")
+					: pancode(
+							["fleet", "view", plan.run ?? sessionId, "--collective", "--follow", "--all"],
+							plan.title ?? "Fleet board",
+						);
 	} else if (plan.kind === "pancode-view") {
 		const session = plan.session ?? "";
 		if (!isSafeId(session))
@@ -395,6 +454,17 @@ async function programFor(
 		...(launchToken !== undefined ? { launchToken } : {}),
 		...(note !== undefined ? { note } : {}),
 	};
+}
+
+function isTaskBoard(plan: TerminalOpenPlan): boolean {
+	return plan.kind === "dashboard" && (plan.board === "task" || (plan.board === undefined && plan.run === undefined));
+}
+
+/** The one-per-session board a dashboard plan opens, which opens once and moves instead of duplicating; null for a fleet board. */
+function singletonBoard(plan: TerminalOpenPlan): "task" | "agents" | null {
+	if (plan.kind !== "dashboard") return null;
+	if (plan.board === "agents") return "agents";
+	return isTaskBoard(plan) ? "task" : null;
 }
 
 function isPermanentChannelFailure(why: PantermControlFailure | null | undefined): boolean {
@@ -595,23 +665,31 @@ export function createTerminalHost(options: TerminalHostOptions): TerminalHost {
 		};
 	};
 
-	// Control replies and watch batches travel on separate connections. Either can arrive first.
-	const waitForPane = (id: string, tabId?: string, place?: PantermWindowSurface["place"]): Promise<boolean> =>
-		new Promise((resolve) => {
-			const finish = (found: boolean): void => {
-				clearTimeout(timer);
-				listeners.delete(check);
-				disposeAbort.signal.removeEventListener("abort", check);
-				resolve(found);
-			};
-			const check = (): void => {
-				if (disposed || registry.hasPane(id, tabId, place)) finish(!disposed);
-			};
-			const timer = setTimeout(() => finish(false), 5000);
-			listeners.add(check);
-			disposeAbort.signal.addEventListener("abort", check);
-			check();
-		});
+	const currentSnapshot = (): TerminalResult<{ readonly snapshot: TerminalSnapshot }> => {
+		if (disposed || !listedSelf) return failure("unavailable", "window watch ended");
+		return {
+			ok: true,
+			snapshot: registry.snapshot(options.sessionId(), listedSelf.paneId, listedSelf.tabId),
+		};
+	};
+
+	const arrange = createArrangeOps({
+		async local(remoteRefusal) {
+			const bound = await bind();
+			if (!bound.ok) return bound;
+			if (bound.mode === "remote-lane") return failure("refused", remoteRefusal);
+			return { ok: true, client: bound.client };
+		},
+		registry,
+		currentSnapshot,
+		snapshot,
+		legacy: () => legacy,
+		onBatch(listener) {
+			listeners.add(listener);
+			return () => listeners.delete(listener);
+		},
+		disposeSignal: disposeAbort.signal,
+	});
 
 	const launchSurface = async (
 		plan: TerminalOpenPlan,
@@ -620,7 +698,10 @@ export function createTerminalHost(options: TerminalHostOptions): TerminalHost {
 		const callerAborted = (): boolean => signal?.aborted === true;
 		const bound = await bind();
 		if (!bound.ok) return bound;
-		if (bound.mode === "remote-lane") return await bound.remote.open(plan, signal);
+		if (bound.mode === "remote-lane") {
+			const opened = await bound.remote.open(plan, signal);
+			return opened.ok ? { ...opened, snapshot: bound.remote.snapshot() } : opened;
+		}
 		if (callerAborted()) return failure("failed", "aborted before opening surface");
 		const { binding, client } = bound;
 		const sessionId = options.sessionId();
@@ -631,7 +712,7 @@ export function createTerminalHost(options: TerminalHostOptions): TerminalHost {
 		if (plan.hidden && plan.kind === "panos") return failure("refused", "a PanCode session cannot be hidden");
 		const listed = await snapshot();
 		if (!listed.ok) return listed;
-		const floatBoard = plan.kind === "dashboard" && plan.where === "float" ? (plan.board ?? "tasks") : null;
+		const board = singletonBoard(plan);
 		const self = listed.snapshot.find("self");
 		const target = plan.nearId ?? (plan.where === "float" ? self?.tabId : self?.paneId);
 		if (plan.where !== "tab" && !target)
@@ -643,28 +724,51 @@ export function createTerminalHost(options: TerminalHostOptions): TerminalHost {
 					? {
 							where: "float",
 							target: target ?? "",
-							rect: floatBoard === "agents" ? AGENTS_FLOAT_RECT : DEFAULT_FLOAT_RECT,
+							rect: plan.rect ?? (board === "agents" ? AGENTS_FLOAT_RECT : DEFAULT_FLOAT_RECT),
 						}
 					: { where: plan.where, target: target ?? "", ...(plan.ratio !== undefined ? { ratio: plan.ratio } : {}) };
-		if (floatBoard !== null && placement.where === "float") {
+		if (board !== null) {
 			const existing = listed.snapshot.entries.find((e) =>
-				floatBoard === "agents" ? e.owned && e.agentsBoard && !e.exited : e.owned && e.taskBoard && !e.exited,
+				board === "agents" ? e.owned && e.agentsBoard && !e.exited : e.owned && e.taskBoard && !e.exited,
 			);
 			if (existing) {
 				let entry = existing;
-				if (existing.hidden || existing.tabId !== placement.target || existing.place !== "float") {
-					const moved = await move(existing, placement);
-					if (!moved.ok) return moved;
-					const refreshed = await snapshot();
-					const updated = refreshed.ok
-						? refreshed.snapshot.entries.find((item) => item.paneId === existing.paneId)
+				let currentSnap = listed.snapshot;
+				const targetTabId =
+					placement.where === "right" || placement.where === "down"
+						? (listed.snapshot.entries.find((e) => e.paneId === placement.target || e.id === placement.target)?.tabId ??
+							registry.surface(placement.target)?.tabId)
 						: undefined;
+				const needsMove =
+					placement.where === "parked"
+						? !existing.hidden
+						: placement.where === "tab"
+							? existing.hidden === true ||
+								existing.kind !== "tab" ||
+								existing.place !== "tile" ||
+								listed.snapshot.entries.some((e) => e.tabId === existing.tabId && e.id !== existing.id)
+							: placement.where === "float"
+								? existing.hidden === true ||
+									existing.tabId !== placement.target ||
+									existing.place !== "float" ||
+									(plan.rect !== undefined &&
+										(existing.floatRect?.x !== plan.rect.x ||
+											existing.floatRect?.y !== plan.rect.y ||
+											existing.floatRect?.width !== plan.rect.width ||
+											existing.floatRect?.height !== plan.rect.height))
+								: existing.hidden === true || existing.place !== "tile" || existing.tabId !== targetTabId;
+				if (needsMove) {
+					const moved = await arrange.methods.move(existing, placement);
+					if (!moved.ok) return moved;
+					currentSnap = moved.snapshot;
+					const updated = currentSnap.entries.find((item) => item.paneId === existing.paneId);
 					if (updated) entry = updated;
 				}
 				return {
 					ok: true,
 					entry,
-					note: floatBoard === "agents" ? "The agents board was already open." : "The task board was already open.",
+					snapshot: currentSnap,
+					note: board === "agents" ? "The agents board was already open." : "The task board was already open.",
 				};
 			}
 		}
@@ -686,7 +790,7 @@ export function createTerminalHost(options: TerminalHostOptions): TerminalHost {
 		const launched = {
 			kind: plan.kind,
 			cwd: plan.cwd,
-			...(floatBoard === "tasks" ? { taskBoard: true } : floatBoard === "agents" ? { agentsBoard: true } : {}),
+			...(board === "task" ? { taskBoard: true } : board === "agents" ? { agentsBoard: true } : {}),
 			...(plan.kind === "worker-view" && plan.run !== undefined ? { run: plan.run } : {}),
 		};
 		let paneId: string;
@@ -726,11 +830,11 @@ export function createTerminalHost(options: TerminalHostOptions): TerminalHost {
 			if (!split.ok) return split;
 			paneId = split.paneId;
 		}
-		if (!legacy && !(await waitForPane(paneId)))
+		if (!legacy && !(await arrange.confirm(() => registry.hasPane(paneId))))
 			return failure("failed", `'${plan.name}' opened but was not reported by the window`);
 		if (legacy) legacyAppliedSeq = ++legacySeq;
 		registry.markOpened(launched, paneId);
-		if (floatBoard !== null) notifyListeners();
+		if (board !== null) notifyListeners();
 		// PanTerm selects what it opens in the strip; the operator's keyboard stays with this PanCode, as worker lane tabs do.
 		const home = binding.self.paneId ?? binding.self.tabId;
 		if (!placed?.ok && home !== null && plan.hidden !== true) await client.focus(home);
@@ -745,7 +849,7 @@ export function createTerminalHost(options: TerminalHostOptions): TerminalHost {
 		}
 		const refreshed = await snapshot();
 		const entry = refreshed.ok ? refreshed.snapshot.entries.find((item) => item.paneId === paneId) : undefined;
-		if (entry === undefined)
+		if (!refreshed.ok || entry === undefined)
 			return failure(
 				"failed",
 				`'${plan.name}' opened but the PanCode window no longer lists it; its program may have exited`,
@@ -753,16 +857,17 @@ export function createTerminalHost(options: TerminalHostOptions): TerminalHost {
 		return {
 			ok: true,
 			entry,
+			snapshot: refreshed.snapshot,
 			...(built.taskId !== undefined ? { taskId: built.taskId } : {}),
 			...(session !== undefined ? { session } : {}),
 			...(note !== undefined ? { note } : {}),
 		};
 	};
 
-	const openingBoards = new Map<"tasks" | "agents", Promise<TerminalResult<TerminalOpened>>>();
+	const openingBoards = new Map<"task" | "agents", Promise<TerminalResult<TerminalOpened>>>();
 	const open: TerminalHost["open"] = (plan, signal) => {
-		if (plan.kind !== "dashboard" || plan.where !== "float") return launchSurface(plan, signal);
-		const key = plan.board ?? "tasks";
+		const key = singletonBoard(plan);
+		if (key === null) return launchSurface(plan, signal);
 		let pending = openingBoards.get(key);
 		if (!pending) {
 			pending = launchSurface(plan, signal).finally(() => {
@@ -773,67 +878,33 @@ export function createTerminalHost(options: TerminalHostOptions): TerminalHost {
 		return pending;
 	};
 
-	const actLocal = async (
-		call: (client: PantermClient) => Promise<PantermControlResult>,
-		remoteRefusal: string,
-	): Promise<TerminalResult> => {
+	const close = async (entry: TerminalEntry): Promise<TerminalResult<TerminalMutationResult>> => {
 		const bound = await bind();
 		if (!bound.ok) return bound;
-		if (bound.mode === "remote-lane") return failure("refused", remoteRefusal);
-		return await call(bound.client);
-	};
-	const close = async (entry: TerminalEntry): Promise<TerminalResult> => {
-		const bound = await bind();
-		if (!bound.ok) return bound;
-		if (bound.mode === "remote-lane") return await bound.remote.close(entry);
+		if (bound.mode === "remote-lane") {
+			const closed = await bound.remote.close(entry);
+			return closed.ok ? { ok: true, snapshot: bound.remote.snapshot() } : closed;
+		}
 		const target = resolveCloseTarget(
 			entry,
 			registry.snapshot(options.sessionId(), bound.binding.self.paneId, bound.binding.self.tabId),
 		);
 		if (!target.ok) return target;
 		const closed = await bound.client.close(target.targetId);
-		if (closed.ok && legacy) registry.forget(target.targetId);
-		return closed;
-	};
-	/** A request only a tab takes. `moved` says where the tab went, for a window whose events are not heard. */
-	const onTab = async (
-		entry: TerminalEntry,
-		verb: "title" | "hide" | "show",
-		call: (client: PantermClient) => Promise<PantermControlResult>,
-	): Promise<TerminalResult> => {
-		if (entry.kind !== "tab")
-			return failure(
-				"refused",
-				`'${entry.name}' is a pane; only a tab ${verb === "title" ? "has a title" : "is hidden or shown"}`,
-			);
-		const result = await actLocal(call, `remote tab lane does not support ${verb}`);
-		if (result.ok && legacy && verb !== "title") {
-			registry.apply({ type: verb === "hide" ? "hidden" : "shown", id: entry.id });
-			notifyListeners();
+		if (!closed.ok) return closed;
+		if (legacy) {
+			registry.forget(target.targetId);
+			return await snapshot();
 		}
-		return result;
-	};
-
-	const move: TerminalHost["move"] = async (entry, placement) => {
-		const pane = paneOf(entry);
-		if (!pane.ok) return pane;
-		if (placement.where === "parked" && (entry.self || entry.reportedKind === "panos" || entry.launch === "panos"))
-			return failure("refused", "a PanCode session cannot be hidden");
-		return actLocal(async (client) => {
-			if (!client.place || legacy) return failure("refused", "this window does not support moving panes");
-			const moved = await client.place({ ...placement, source: pane.paneId, focus: false });
-			if (!moved.ok) return moved;
-			const place = placement.where === "parked" || placement.where === "float" ? placement.where : "tile";
-			if (!(await waitForPane(pane.paneId, moved.tabId, place)))
-				return failure("failed", "the window did not confirm the pane's new placement");
-			return { ok: true };
-		}, "remote tab lane does not support moving panes");
+		if (!(await arrange.confirm(() => registry.surface(target.targetId) === undefined)))
+			return failure("failed", "the window accepted close but did not confirm it; list shows the current state");
+		return currentSnapshot();
 	};
 	return {
+		...arrange.methods,
 		surfaceUnavailable,
 		snapshot,
 		open,
-		move,
 		async launchPancode(request, signal) {
 			const listed = await snapshot();
 			if (!listed.ok) return listed;
@@ -879,11 +950,21 @@ export function createTerminalHost(options: TerminalHostOptions): TerminalHost {
 				if (entry.kind === "tab" && entry.hasForeignPanes) {
 					// Never close an operator's pane inside an owned tab; close only the owned pane when one is absorbed.
 					if (entry.paneId === null) continue;
-					const result = await bound.client.close(entry.paneId);
-					if (result.ok) {
-						if (legacy) registry.forget(entry.paneId);
+					const paneId = entry.paneId;
+					const result = await bound.client.close(paneId);
+					if (!result.ok) {
+						failed.push({ name: entry.name, error: result.error });
+					} else if (legacy) {
+						registry.forget(paneId);
 						closed.push(entry.name);
-					} else failed.push({ name: entry.name, error: result.error });
+					} else if (await arrange.confirm(() => registry.surface(paneId) === undefined)) {
+						closed.push(entry.name);
+					} else {
+						failed.push({
+							name: entry.name,
+							error: "the window accepted close but did not confirm it; list shows the current state",
+						});
+					}
 					continue;
 				}
 				const result = await close(entry);
@@ -894,21 +975,10 @@ export function createTerminalHost(options: TerminalHostOptions): TerminalHost {
 			}
 			return { ok: true, closed, failed };
 		},
-		focus: (entry) =>
-			actLocal((client) => client.focus(entry.paneId ?? entry.id), "remote tab lane does not support focus"),
 		async layout() {
 			const bound = await bind();
 			if (!bound.ok) return bound;
 			return bound.mode === "local" ? await bound.client.layout() : failure("refused", "a remote tab lane has no layout");
-		},
-		hide: (entry) => onTab(entry, "hide", (client) => client.hide(entry.id)),
-		show: (entry) => onTab(entry, "show", (client) => client.show(entry.id)),
-		title: (entry, text) => onTab(entry, "title", (client) => client.title(entry.id, text)),
-		async resize(entry, ratio) {
-			const pane = paneOf(entry);
-			return pane.ok
-				? await actLocal((client) => client.resize(pane.paneId, ratio), "remote tab lane does not support resize")
-				: pane;
 		},
 		async send(entry, text) {
 			const bound = await bind();

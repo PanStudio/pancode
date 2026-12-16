@@ -4,8 +4,8 @@
  * PanTerm control channel v2 (`apps/panterm/patches/0010-control.patch`): the wire contract and client types.
  *
  * Framing: each frame is a little-endian u32 byte length, then UTF-8 fields that each end in NUL; at most 1 MiB.
- * A connection carries one request and one reply, except streams (`events`, `watch-window`, `lane-ssh`). A reply is
- * `ok` and its values, or `error` and a message.
+ * A connection carries one request and one reply, except streams (`events`, `watch-window`, `watch-window-2`,
+ * `lane-ssh`). A reply is `ok` and its values, or `error` and a message.
  *
  * Surfaces: tabs and the panes inside them. Every id is a decimal string, unique across tabs and panes for the
  * life of the PanTerm process and never reused. A pane's child sees `PANTERM_TAB` (its launch tab id), `PANTERM_PANE`
@@ -41,7 +41,18 @@
  * | `send, id, text`                                     | (none)            | Writes text as typed to the pane (a tab: its active pane). |
  * | `events`                                             | (none), then frames | One frame per event until the client disconnects. |
  * | `place-pane, source, where, target, ratio, x, y, width, height, focus, ...` | `tab, pane` | Move a pane or start one in place. See below. |
- * | `watch-window`                                       | (none), then frames | Initial snapshot followed by atomic batches. See below. |
+ * | `watch-window`                                       | (none), then frames | Initial snapshot followed by atomic batches (21-field surface frames). See below. |
+ * | `watch-window-2`                                     | (none), then frames | Extended watch stream (35+ field surface frames with colour, pin, group, fold, mark, zoom, share, float rect, label). |
+ * | `move-tab, id, how, ref`                             | `index`           | Reorder a strip tab (`index`, `first`, `last`, `before`, `after`) without selecting it. |
+ * | `group-tab, id, mode, key`                           | `group, index`    | Set a tab's grouping (`auto`, `none`, or `set` with key) and move a strip tab to its group run. |
+ * | `fold-group, id, state`                              | `group, folded`   | Set manual fold (`1`) or automatic (`0`) for a strip tab's group; reports effective draw state. |
+ * | `float-order, id, to`                                | `z, count`        | Reorder a float (`front`, `back`, `up`, `down`, or `1..count`) without changing focus. |
+ * | `zoom-pane, id, state`                               | `zoomed`          | Zoom (`1`) or unzoom (`0`) a tiled pane so it fills its tab while siblings keep running. |
+ * | `title-pane, id, text`                               | (none)            | Set or clear (empty) a pane's label, separate from its OSC terminal title. |
+ * | `next-waiting`                                       | `tab, pane`       | Focus the next pane waiting for input. |
+ * | `tab-layout, id`                                     | layout body       | Read a tab's split tree, floats and zoomed pane. See below. |
+ * | `apply-layout, id, body...`                          | layout body       | Atomically rebuild a tab's split tree, floats and zoom over its existing panes. |
+ * | `swap-panes, a, b`                                   | `tabA, tabB`      | Exchange two live local panes between their slots within one window. |
  * | `workspace-target, pane`                             | (none) or `cwd, session` | Saved target for an activated tab's pane; empty `session` is folder-only. |
  * | `workspace-bind, pane, cwd, session`                 | (none)            | Records the pane's current folder and resumable session id. |
  * | `workspace-target-ssh, pane, cap`                    | `1, windowVersion, generation, id, peer, ref, cwd, member, ticket` | Saved or fresh remote-tab target for a marked pane. |
@@ -70,15 +81,28 @@
  * Use that ref's saved rectangle, else the last rectangle the person gave a board, else the requested rectangle
  * (default 667,0,333,500). PanCode alone remembers whether to reopen the board when that Panos resumes.
  *
- * `watch-window`: `ok`, then zero or more `surface` frames and `ready` alone, then batches of `surface` and
- * `removed, id` ending in `sync` alone. Apply each batch as one change; a moved id is upserted, not closed.
- * Discard incomplete batches and resubscribe for a full replacement on disconnect. No remote or offered panes.
+ * `watch-window` / `watch-window-2`: `ok`, then zero or more `surface` frames and `ready` alone, then batches of
+ * `surface` and `removed, id` ending in `sync` alone. Apply each batch as one change; a moved id is upserted, not
+ * closed. Discard incomplete batches and resubscribe for a full replacement on disconnect. No remote or offered panes.
+ * `watch-window` sends 21-field `surface` frames (an older window: fields 22..35 are unknown):
  * `surface, kind, id, tab, focused, title, cwd, pid, exit, tag, hidden, window, order, place, x, y, width, height, z, status, ref`
  * starts with the ten list-all fields. `window` is an opaque id. `order` is zero-based within visible tabs,
  * parked tabs or panes of a tab. `place` = `tab` on a strip tab, `tile` or `float` on its panes, `parked` on
  * a hidden tab and its panes. Rect is as `layout` (physical pixels), four empties for tabs or parked panes.
  * `z` = 1..N for floats back to front, 0 otherwise. `status` is one SurfaceState; `ref` as above or empty.
  * Focus is local to window/tab as in list; parked surfaces never have effective focus.
+ * `watch-window-2` appends fourteen fields (22..35; extra trailing fields are ignored):
+ * `color, pinned, group, grouping, folded, fold, mark, zoomed, share, fx, fy, fw, fh, label`.
+ * Tabs fill 22..28 (`color` swatch or `custom`, `pinned` `1`/`0`, `group` effective key or empty, `grouping`
+ * `auto`/`none`/`set`, `folded` `1`/`0` or empty when parked, `fold` `manual`/`auto` or empty when ungrouped, `mark`
+ * the tab's own status mark) and leave 29..35 empty. Panes leave 22..28 empty and fill 29..35 (`zoomed` `1`/`0`,
+ * `share` thousandths when inside a split, `fx,fy,fw,fh` float thousandths when floating, `label` from `title-pane`).
+ *
+ * Layout body (`tab-layout` reply, `apply-layout` request tail and reply): flat fields in order:
+ * 1. `zoomed`: pane id, or empty.
+ * 2. `nfloat`: decimal count, then per float back to front `pane, x, y, width, height` (thousandths).
+ * 3. Tiled tree in preorder: leaf `p, <pane id>`, or split `s, <right|down>, <ratio>` (second child's share in
+ *    thousandths, 100..900) followed by its first subtree then its second.
  *
  * Disk only (PanTerm owns workspace.json): v3 = {version:3,tabs:[{title,custom,color,pinned,layout,group,floats}],
  * boards:[{ref,rect}],last_board:rect|null}. Floating task boards save only their rectangles, not a float target.
@@ -99,9 +123,11 @@
  * Client (`control.ts`), each never throwing and answering {@link PantermControlResult}: `listPantermSurfaces`,
  * `listPantermWindow`, `layoutPantermPanes`, `hidePantermTab`, `showPantermTab`,
  * `openPantermTab`, `splitPantermPane`, `closePantermSurface`, `focusPantermTab`, `titlePantermTab`,
- * `markPantermTab`, `resizePantermPane`, `sendPantermText`, `subscribePantermEvents`, `queryPantermWorkspaceTarget`,
- * `bindPantermWorkspace`, `queryPantermSshWorkspaceTarget`, `bindPantermSshWorkspace`,
- * `reportPantermAttachmentState`, `requestPantermLane`.
+ * `markPantermTab`, `stylePantermTab`, `resizePantermPane`, `sendPantermText`, `movePantermTab`, `groupPantermTab`,
+ * `foldPantermGroup`, `orderPantermFloat`, `zoomPantermPane`, `titlePantermPane`, `focusNextWaitingPanterm`,
+ * `readPantermTabLayout`, `applyPantermTabLayout`, `swapPantermPanes`, `subscribePantermEvents`,
+ * `watchPantermWindow`, `queryPantermWorkspaceTarget`, `bindPantermWorkspace`, `queryPantermSshWorkspaceTarget`,
+ * `bindPantermSshWorkspace`, `reportPantermAttachmentState`, `requestPantermLane`.
  */
 
 import type { SurfaceState } from "../../core/views/surface-state.js";
@@ -110,6 +136,22 @@ export type PantermSurfaceKind = "tab" | "pane";
 
 /** The states a tab shows in the strip, one mark each: the shared set (#65); the window draws nothing for `idle`. */
 export type PantermTabStatus = SurfaceState;
+
+export type PantermTabColor = "default" | "red" | "orange" | "yellow" | "green" | "blue" | "purple";
+
+export type PantermTabGrouping = "auto" | "none" | "set";
+
+export type PantermTabFold = "manual" | "auto";
+
+export type PantermTabMoveHow = "index" | "first" | "last" | "before" | "after";
+
+export type PantermFloatOrder = "front" | "back" | "up" | "down" | number;
+
+export interface PantermTabStyle {
+	readonly color?: PantermTabColor;
+	readonly status?: PantermTabStatus;
+	readonly pinned?: boolean;
+}
 
 export type PantermSplitDirection = "right" | "down";
 
@@ -197,6 +239,39 @@ export interface PantermWindowSurface extends PantermSurface {
 	readonly z: number;
 	readonly status: SurfaceState;
 	readonly ref?: string;
+	/** True when reported by `watch-window-2` (35+ fields); false for 21-field `watch-window`. */
+	readonly extended: boolean;
+	readonly color?: PantermTabColor | "custom";
+	readonly pinned?: boolean;
+	readonly group?: string;
+	readonly grouping?: PantermTabGrouping;
+	readonly folded?: boolean;
+	readonly fold?: PantermTabFold;
+	readonly mark?: SurfaceState;
+	readonly zoomed?: boolean;
+	/** A tiled pane's share of its split, in thousandths (100..900). */
+	readonly share?: number;
+	/** A floating pane's rectangle in thousandths of the tab's content box. */
+	readonly floatRect?: PantermFloatRect;
+	/** Pane label set by `title-pane`, separate from the program's OSC terminal title. */
+	readonly label?: string;
+}
+
+/** A node in a tab's tiled split tree; `ratio` is the second child's share in thousandths (100..900). */
+export type PantermLayoutNode =
+	| { readonly pane: string }
+	| {
+			readonly split: PantermSplitDirection;
+			readonly ratio: number;
+			readonly first: PantermLayoutNode;
+			readonly second: PantermLayoutNode;
+	  };
+
+/** A tab's full arrangement as returned by `tab-layout` and accepted by `apply-layout`. */
+export interface PantermTabLayout {
+	readonly zoomed: string | null;
+	readonly floats: ReadonlyArray<{ readonly pane: string; readonly rect: PantermFloatRect }>;
+	readonly tiles: PantermLayoutNode;
 }
 
 export type PantermWindowEvent =
