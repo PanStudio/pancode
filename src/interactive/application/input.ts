@@ -569,6 +569,7 @@ function wireFooterAndDockChrome(params: {
 	footer.setFocusChangedHandler(() => {
 		if (footer.focusOwner.isFocused()) {
 			for (const rail of rails()) if (rail !== footer.focusOwner) rail.blur();
+			editor.cancelMouseInteractions?.();
 		}
 		footer.refresh();
 		tui.requestRender();
@@ -809,7 +810,9 @@ export function createAppInput(scope: ApplicationScope) {
 	const focusOwner = (target: RailFocusOwner | null): boolean => {
 		if (!target?.canFocus()) return false;
 		for (const rail of rails()) if (rail !== target) rail.blur();
-		return target.focus();
+		const focused = target.focus();
+		if (focused) editor.cancelMouseInteractions?.();
+		return focused;
 	};
 	const focusRail = (side: "left" | "right"): boolean => focusOwner(railAt(side));
 	const voice = createVoiceController(scope);
@@ -861,14 +864,30 @@ export function createAppInput(scope: ApplicationScope) {
 	const settlePress = (): void => {
 		for (const check of pressChecks.splice(0)) check();
 	};
+	const escSgrPrefix = `${String.fromCharCode(27)}[<`;
+	const isRightPointerPress = (data: string): boolean => {
+		if (!data.startsWith(escSgrPrefix)) return false;
+		const match = /^(\d+);\d+;\d+M$/u.exec(data.slice(escSgrPrefix.length));
+		return match !== null && (Number(match[1]) & 96) === 0 && (Number(match[1]) & 3) === 2;
+	};
 	const removeOwnerPressListener = tui.addTerminalReportListener((data) => {
 		settlePress();
 		if (!isPointerPress(data)) return undefined;
-		if (editor.hasSelection()) {
-			editor.clearSelection();
-			tui.requestRender();
-		}
 		pressChecks = rails().flatMap((rail) => (rail.isFocused() && rail.watchPress ? [rail.watchPress()] : []));
+		// Right-click (SGR button 2) never clears editor selection so right-click paste can replace it.
+		// Left-click inside the editor is handled by PancodeEditor.handleMouse (preserving multi-click state);
+		// only a press that misses the editor clears its selection once dispatch settles.
+		if (!isRightPointerPress(data) && editor.hasSelection()) {
+			const watchEditor = editor.watchSelectionPress?.();
+			if (watchEditor) {
+				pressChecks.push(() => {
+					if (watchEditor()) tui.requestRender();
+				});
+			} else {
+				editor.clearSelection();
+				tui.requestRender();
+			}
+		}
 		if (pressChecks.length > 0) queueMicrotask(settlePress);
 		return undefined;
 	});
@@ -1128,6 +1147,7 @@ export function createAppInput(scope: ApplicationScope) {
 				interactiveSubscriptions.dispose();
 				exitSummary.dispose();
 				steerReceipts.dispose();
+				editor.dispose?.();
 				flushHarnessProfile();
 			},
 		},

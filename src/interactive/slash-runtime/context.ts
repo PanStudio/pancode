@@ -111,6 +111,8 @@ export function createSlashContext(scope: SlashRuntimeScope): SlashCommandContex
 		openUsage: deps.openUsage,
 		openSideQuestion: deps.openSideQuestion,
 		openDraft: deps.openDraft,
+		...(deps.openPromptPreview ? { openPromptPreview: deps.openPromptPreview } : {}),
+		...(deps.openPromptTemplate ? { openPromptTemplate: deps.openPromptTemplate } : {}),
 		// `/oracle` is refused, never queued, while a turn streams: the digest it
 		// packs describes the record as it stands.
 		isTurnInFlight: () => deps.chat.isStreaming(),

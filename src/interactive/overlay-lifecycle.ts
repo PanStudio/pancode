@@ -133,7 +133,8 @@ interface OverlayLifecycleRuntimeDeps {
 	setLastTurnSummary?: (summary: import("./status/index.js").TurnSummary | null) => void;
 	seedToolCounts?: (snapshot: import("./footer/widgets.js").ToolTallySnapshot) => void;
 	keybindings: ReturnType<typeof import("./keybinding-manager.js").createKeybindingManager>;
-	editor: Pick<import("./pancode-editor.js").PancodeEditor, "getText" | "render" | "setText">;
+	editor: Pick<import("./pancode-editor.js").PancodeEditor, "getText" | "render" | "setText"> &
+		Partial<Pick<import("./pancode-editor.js").PancodeEditor, "getExpandedText" | "setLiteralText">>;
 	/** Editor-side actions of the queue navigator; the queue itself comes from `app.chat`. */
 	queueNavigator?: {
 		toEditor(entry: import("../session-control/chat-loop.js").QueuedChatMessage): void;
@@ -205,6 +206,10 @@ export interface OverlayLifecycleController {
 	openSideQuestionOverlayState(question: string): void;
 	/** `/draft [N] <request>`: parallel candidates judged by a decision model. */
 	openDraftOverlayState(request: string, count: number): void;
+	/** `/preview [text]`: read-only Markdown preview of the composer draft or explicit text. */
+	openPromptPreviewOverlayState(text?: string): void;
+	/** `/template [preset]`: section-by-section prompt template builder. */
+	openPromptTemplateOverlayState(preset?: string): void;
 	/** `/handoff <goal>`: extract, review, and seed a successor session. */
 	startHandoffState(goal: string): void;
 	/** `/report`: review a report, and send it only on the send step's key. */
@@ -339,6 +344,36 @@ function loadReportHost(
 				...(deps.takeReportOffer ? { takeOffer: deps.takeReportOffer } : {}),
 			}),
 	);
+}
+
+/** The report host and the domain behind it load on the first /report, never at boot. */
+function createLazyReportHost(
+	deps: OverlayLifecycleRuntimeDeps,
+	transitions: ReturnType<typeof createOverlayTransitions>,
+): (use: (host: import("./report-flow.js").ReportHost) => void, onError?: (reason: string) => void) => void {
+	let reportHost: Promise<import("./report-flow.js").ReportHost> | null = null;
+	return (use, onError) => {
+		reportHost ??= loadReportHost(deps, transitions);
+		const report = (error: unknown, what: string): void => {
+			const message = error instanceof Error ? error.message : String(error);
+			if (onError) onError(message);
+			else deps.notify("error", `/report ${what}: ${message}`);
+		};
+		reportHost.then(
+			(host) => {
+				// A damaged or newer outbox throws from these synchronous reads; it must not end the session.
+				try {
+					use(host);
+				} catch (error) {
+					report(error, "failed");
+				}
+			},
+			(error: unknown) => {
+				reportHost = null;
+				report(error, "could not be loaded");
+			},
+		);
+	};
 }
 
 function queueNavigatorDeps(deps: Pick<OverlayLifecycleRuntimeDeps, "queueNavigator" | "app" | "keybindings">) {
@@ -865,33 +900,7 @@ export function createOverlayLifecycle(deps: OverlayLifecycleRuntimeDeps): Overl
 		providers: deps.app.providers,
 	});
 
-	// The report host and the domain behind it load on the first /report, never at boot.
-	let reportHost: Promise<import("./report-flow.js").ReportHost> | null = null;
-	const withReportHost = (
-		use: (host: import("./report-flow.js").ReportHost) => void,
-		onError?: (reason: string) => void,
-	): void => {
-		reportHost ??= loadReportHost(deps, overlayTransitions);
-		const report = (error: unknown, what: string): void => {
-			const message = error instanceof Error ? error.message : String(error);
-			if (onError) onError(message);
-			else notify("error", `/report ${what}: ${message}`);
-		};
-		reportHost.then(
-			(host) => {
-				// A damaged or newer outbox throws from these synchronous reads; it must not end the session.
-				try {
-					use(host);
-				} catch (error) {
-					report(error, "failed");
-				}
-			},
-			(error: unknown) => {
-				reportHost = null;
-				report(error, "could not be loaded");
-			},
-		);
-	};
+	const withReportHost = createLazyReportHost(deps, overlayTransitions);
 
 	const askTransient = overlayAskUser.transientHandler;
 	return {
@@ -917,6 +926,8 @@ export function createOverlayLifecycle(deps: OverlayLifecycleRuntimeDeps): Overl
 		openViewOverlayState: overlayGeneralOpeners.openView,
 		openSideQuestionOverlayState: overlayGeneralOpeners.openSideQuestion,
 		openDraftOverlayState: overlayGeneralOpeners.openDraft,
+		openPromptPreviewOverlayState: overlayGeneralOpeners.openPromptPreview,
+		openPromptTemplateOverlayState: overlayGeneralOpeners.openPromptTemplate,
 		startFleetRunState: overlayGeneralOpeners.startFleetRun,
 		startHandoffState: overlaySessions.startHandoff,
 		openReportState: (request, options) => withReportHost((host) => host.open(request, options), options?.onUnavailable),
