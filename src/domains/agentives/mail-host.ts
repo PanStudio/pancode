@@ -41,6 +41,7 @@ import {
 	forgetLaunch,
 	launchedSession,
 	mailboxRoot,
+	mailRoute,
 	newLaunchToken,
 	type OpenMailbox,
 	openMailbox,
@@ -71,6 +72,7 @@ import type {
 	SessionLaunch,
 } from "./mail-ops.js";
 import { type CreationTree, invertKin, kinOf, type ReachOp, reachRefusal } from "./mail-reach.js";
+import { closeMailRelays, type RelayEndpoint, resumeMailRelays, stageHostLaunch } from "./mail-relay.js";
 import { readAgentLedgerFiles } from "./store.js";
 import { heldLedger, hostLedger, releaseHostLedger } from "./writer-registry.js";
 
@@ -291,7 +293,12 @@ function createMailTree(me: SessionAddress, state: MailState) {
  * `first` is the child's first mail from this session, such as its first task. Call it in the process that runs the
  * creator session, whose mail host is open.
  */
-export async function prepareSessionLaunch(creatorSessionId: string, first?: LaunchFirst): Promise<SessionLaunch> {
+export async function prepareSessionLaunch(
+	creatorSessionId: string,
+	first?: LaunchFirst,
+	/** Where the record is staged when the child starts on another machine; this machine's `.launch/` otherwise. */
+	stage?: (record: LaunchRecord, mailRoot: string) => Promise<void>,
+): Promise<SessionLaunch> {
 	const createdBy = sessionAddress(creatorSessionId);
 	// Only the process that runs the creator's session writes its ledger; another would fence that writer.
 	const host = hosts.get(creatorSessionId);
@@ -308,8 +315,23 @@ export async function prepareSessionLaunch(creatorSessionId: string, first?: Lau
 	if (staged !== undefined && !parseEnvelope({ ...staged, v: 1, from: createdBy, to: createdBy }).ok)
 		throw new Error("the launch's first mail is not a valid envelope");
 	await host.noteLaunch({ kind: "launch", token, ...(staged === undefined ? {} : { first: staged }) });
-	stageLaunch(record, hostMailRoots.get(host));
+	if (stage === undefined) stageLaunch(record, hostMailRoots.get(host));
+	else await stage(record, hostMailRoots.get(host) ?? mailboxRoot());
 	return { token, env: { PANCODE_MAIL_LAUNCH: token } };
+}
+
+/**
+ * `prepareSessionLaunch` for a child that starts on a fleet host: the same record, noted in the creator's ledger the
+ * same way, staged in that host's `.launch/` through the creator's mail relay. Rejects when the host does not take it.
+ */
+export function prepareHostSessionLaunch(
+	creatorSessionId: string,
+	endpoint: RelayEndpoint,
+	first?: LaunchFirst,
+): Promise<SessionLaunch> {
+	return prepareSessionLaunch(creatorSessionId, first, (record, mailRoot) =>
+		stageHostLaunch(creatorSessionId, endpoint, record, mailRoot),
+	);
 }
 
 /**
@@ -722,6 +744,7 @@ async function openMailHostNow(options: MailHostOptions): Promise<MailHost> {
 	const ops = createMailOps({
 		me,
 		state,
+		routed: (address) => mailRoute(addressedSession(address), options.sessionId, mailRoot),
 		live,
 		treeOf,
 		peekClaimedLaunches,
@@ -793,6 +816,7 @@ async function openMailHostNow(options: MailHostOptions): Promise<MailHost> {
 			hosts.delete(options.sessionId);
 			setSessionLiveCreator(options.sessionId, null);
 			cancelLaunchWaiters();
+			closeMailRelays(options.sessionId);
 			const done = serial(async () => {
 				closed = true;
 				for (const timer of timers.values()) clearTimeout(timer);
@@ -870,13 +894,25 @@ async function openMailHostNow(options: MailHostOptions): Promise<MailHost> {
 	});
 	mailbox = openMailbox(options.sessionId, wake, options.wake ?? {}, mailRoot);
 	await init;
+	resumeRelaysAtBoot(options.sessionId, mailRoot);
 	return host;
+}
+
+/** At boot: children this session started on fleet hosts get their mail moving again. It never fails the open. */
+function resumeRelaysAtBoot(sessionId: string, mailRoot: string): void {
+	try {
+		resumeMailRelays(sessionId, mailRoot);
+	} catch {
+		// Mail on this machine does not wait for a relay; a routed post stays in its outbox.
+	}
 }
 
 /** What the comms operations need from their session's host. */
 interface MailCore {
 	me: SessionAddress;
 	state: MailState;
+	/** The route to a session on another machine, when this session has one. */
+	routed(address: SessionAddress): { host?: string } | null;
 	live(): LiveSessionView[];
 	treeOf(children?: ReadonlySet<SessionAddress>, views?: readonly LiveSessionView[]): CreationTree;
 	peekClaimedLaunches(): Array<{
@@ -902,6 +938,7 @@ function createMailOps(core: MailCore): {
 	const {
 		me,
 		state,
+		routed,
 		live,
 		treeOf,
 		peekClaimedLaunches,
@@ -965,6 +1002,8 @@ function createMailOps(core: MailCore): {
 				const relation = relationOf(tree, address);
 				const createdBy = tree.creatorOf(address);
 				const task = latest.get(address);
+				// A session on another machine has no heartbeat here; its route says it is reachable, not ended.
+				const route = view === undefined ? routed(address) : null;
 				// A live session whose boss has no fresh heartbeat is orphaned; only the operator acts on it.
 				const orphaned = view !== undefined && createdBy !== null && createdBy !== me && !byAddress.has(createdBy);
 				return {
@@ -975,8 +1014,11 @@ function createMailOps(core: MailCore): {
 					...(orphaned ? { orphaned: true as const } : {}),
 					...(view?.record.name !== undefined ? { name: view.record.name } : {}),
 					...(view !== undefined ? { cwd: view.record.cwd, host: view.record.host, surface: view.record.surface } : {}),
+					...(route?.host !== undefined ? { host: route.host } : {}),
 					...(view === undefined
-						? { state: "ended" as const }
+						? route === null
+							? { state: "ended" as const }
+							: {}
 						: view.record.activity !== undefined
 							? { state: view.record.activity.state }
 							: {}),

@@ -180,15 +180,29 @@ export function createTerminalTool(deps: TerminalToolDeps): BuiltinToolSurface {
 						details: { action: "open", name: opened.entry.name, exitCode },
 					};
 				}
+				const task =
+					opened.taskId !== undefined ? ` Its task ${opened.taskId} went by mail; receipts come back as mail.` : "";
+				const session = opened.session !== undefined ? ` It runs as ${opened.session}.` : "";
+				const note = opened.note !== undefined ? ` Note: ${opened.note}.` : "";
 				if (plan.remote !== undefined) {
 					const { name } = opened.entry;
 					const on = plan.remote.endpoint.id;
-					const session = `pc-${plan.remote.name}`;
+					const tmux = `pc-${plan.remote.name}`;
 					const state = opened.hostSession ?? "new";
 					return {
 						kind: "ok",
-						output: `terminal: opened ${name} on ${on} (${session}, ${state}).`,
-						details: { action: "open", name, kind: plan.kind, where: plan.where, host: on, session, state },
+						output: `terminal: opened ${name} on ${on} (${tmux}, ${state}).${session}${task}${note}`,
+						details: {
+							action: "open",
+							name,
+							kind: plan.kind,
+							where: plan.where,
+							host: on,
+							session: tmux,
+							state,
+							...(opened.session !== undefined ? { child: opened.session } : {}),
+							...(opened.taskId !== undefined ? { taskId: opened.taskId } : {}),
+						},
 					};
 				}
 				const placement =
@@ -199,10 +213,6 @@ export function createTerminalTool(deps: TerminalToolDeps): BuiltinToolSurface {
 						: plan.where === "float"
 							? `as a float over ${admission.near?.name ?? "self"}`
 							: `as a split ${plan.where === "right" ? "right of" : "below"} ${admission.near?.name ?? "self"}`;
-				const task =
-					opened.taskId !== undefined ? ` Its task ${opened.taskId} went by mail; receipts come back as mail.` : "";
-				const session = opened.session !== undefined ? ` It runs as ${opened.session}.` : "";
-				const note = opened.note !== undefined ? ` Note: ${opened.note}.` : "";
 				return {
 					kind: "ok",
 					output: `terminal: opened ${plan.kind} ${opened.entry.name} ${placement} in ${plan.cwd}.${session}${task}${note}`,

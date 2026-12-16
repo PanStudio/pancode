@@ -304,8 +304,7 @@ async function hostTabFor(args: Record<string, unknown>, kind: TerminalKind): Pr
 	const host = text(args, "host");
 	if (host === undefined) return "host is a fleet host id";
 	if (kind !== "panos" && kind !== "command") return "host opens kind=panos or kind=command";
-	if (args.task !== undefined)
-		return "task mail to another host is not available yet; open the tab, then use agents assign";
+	if (args.task !== undefined && kind !== "panos") return "task with host needs kind=panos";
 	const where = text(args, "where") ?? "tab";
 	if (args.hidden === true || (where !== "tab" && where !== "right" && where !== "down"))
 		return "host opens where=tab, right or down";
@@ -383,7 +382,12 @@ async function planOpen(
 			return refused(
 				`a host tab opens only as a new tab or beside a surface this session opened, within its ${TERMINAL_OWNED_CAP} open surfaces`,
 			);
-		return { ...placed, plan, shell: hostShell(remote, cwd, null) };
+		const task = text(args, "task");
+		if (task?.includes("\0")) return refused("task cannot contain a NUL byte");
+		if (task !== undefined && task.length > TERMINAL_TASK_MAX)
+			return refused(`task is over ${TERMINAL_TASK_MAX} characters; put the detail in a file and name it`);
+		const hostPlan = { ...plan, ...(task !== undefined ? { task } : {}) };
+		return { ...placed, plan: hostPlan, shell: hostShell(remote, cwd, null) };
 	}
 	if (kind === "panos") {
 		const task = text(args, "task");

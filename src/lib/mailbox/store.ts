@@ -12,6 +12,9 @@
  *   mailbox/<sessionId>/receipts/<id>.json the receiver's admission answer, for the sender to read
  *   mailbox/<sessionId>.sock               the nudge socket (a named pipe on Windows)
  *   mailbox/.launch/<token>.json           a launch a creator staged for a child it is about to start
+ *   mailbox/.routes/<peer>/<local>.json    a route: mail from session <local> here to <peer> on another machine
+ *   mailbox/.outbox/<peer>/<id>.json       one routed envelope, until the relay brings its receipt back
+ *   mailbox/.relay/<lead>/<host>.json      what a lead's relay to one fleet host must resume after a restart
  *
  * A claim is a hard link into `claimed/`, which fails when the name is there already, so an envelope is taken once
  * however many times it is resent. Keystrokes into a peer's terminal are never a transport: whatever holds the
@@ -36,6 +39,7 @@ import {
 	rmSync,
 	statSync,
 	unlinkSync,
+	utimesSync,
 	watch,
 } from "node:fs";
 import { connect, createServer, type Server } from "node:net";
@@ -47,12 +51,15 @@ import { isSafeId } from "../../core/safe-id.js";
 import { safeResourceWrite } from "../../core/safe-resource-write.js";
 import { pancodeStateDir } from "../../core/xdg.js";
 import {
+	addressedSession,
 	ENVELOPE_MAX_BYTES,
 	type Envelope,
+	isSessionAddress,
 	type LaunchRecord,
 	type MailReceipt,
 	parseLaunchRecord,
 	parseMailReceipt,
+	type SessionAddress,
 } from "./envelope.js";
 
 /** Envelopes one mailbox may hold unclaimed; a sender past it is refused, never queued without bound. */
@@ -67,6 +74,11 @@ const RECEIPT_BACKOFF_MS = [2, 4, 8, 15, 20] as const;
 const SOCKET_PATH_MAX_BYTES = 103;
 const ENVELOPE_FILE = /^([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.json$/u;
 const LAUNCH_TOKEN = /^[0-9a-f]{32}$/u;
+/** A route, its outbox and a relay record no relay touched for a week belong to sessions that are gone. */
+const ROUTE_TTL_MS = 7 * 24 * 60 * 60 * 1000;
+const ROUTED_LAUNCH_FILE = /^([0-9a-f]{32})\.launch$/u;
+/** A relay record holds an endpoint and the launches its host has not claimed yet. */
+const RELAY_RECORD_MAX_BYTES = 256 * 1024;
 
 interface MailboxOwner {
 	v: 1;
@@ -428,7 +440,11 @@ function mailboxProblem(sessionId: string, root: string): string | null {
 export function postEnvelope(envelope: Envelope, root: string = mailboxRoot()): string | null {
 	const sessionId = envelope.to.slice("session:".length);
 	const problem = mailboxProblem(sessionId, root);
-	if (problem !== null) return problem;
+	if (problem !== null) {
+		// No mailbox here: a session on another machine takes it through its route, when this sender has one.
+		const routed = postRouted(envelope, root);
+		return routed === undefined ? problem : routed;
+	}
 	try {
 		safeResourceWrite(join(mailboxDir(sessionId, root), "incoming", `${envelope.id}.json`), JSON.stringify(envelope), {
 			mode: 0o600,
@@ -467,7 +483,9 @@ export async function awaitReceipt(
 		if (
 			readOwner(dir) === null &&
 			lstatSync(join(dir, "incoming", `${id}.json`), { throwIfNoEntry: false }) === undefined &&
-			lstatSync(join(dir, "claimed", `${id}.json`), { throwIfNoEntry: false }) === undefined
+			lstatSync(join(dir, "claimed", `${id}.json`), { throwIfNoEntry: false }) === undefined &&
+			// A routed envelope waits in the outbox until the relay brings the receipt back.
+			lstatSync(join(outboxDir(root), sessionId, `${id}.json`), { throwIfNoEntry: false }) === undefined
 		) {
 			const late = parseMailReceipt(readBoundedJson(path, 4096));
 			if (late !== null && late.id === id) return late;
@@ -551,6 +569,261 @@ export function launchedSession(token: string, root: string = mailboxRoot()): st
 export function forgetLaunch(token: string, root: string = mailboxRoot()): void {
 	if (!LAUNCH_TOKEN.test(token)) return;
 	for (const suffix of [".json", ".taken", ".child"]) removeQuietly(join(launchDir(root), `${token}${suffix}`));
+}
+
+/**
+ * A claim made on another machine, written where this creator's host looks for it, and a nudge so it records the
+ * child right away. The relay calls it for a launch it staged on a fleet host.
+ */
+export function recordLaunchClaim(
+	token: string,
+	childId: string,
+	creatorId: string,
+	root: string = mailboxRoot(),
+): void {
+	if (!LAUNCH_TOKEN.test(token) || !isSafeId(childId)) throw new Error("not a launch claim");
+	ownerOnlyDir(root);
+	ownerOnlyDir(launchDir(root));
+	safeResourceWrite(join(launchDir(root), `${token}.child`), childId, { mode: 0o600 });
+	nudge(creatorId, root);
+}
+
+/**
+ * Mail between a session here and one on another machine. A route names the pair it was made for; the sender's
+ * `postEnvelope` puts an envelope for a routed peer in that peer's outbox, and the relay (`relay.ts`) carries it,
+ * writes the peer's admission receipt under `mailbox/<peer>/receipts/` and only then removes the file.
+ */
+export interface MailRoute {
+	v: 1;
+	/** The session on the other machine. */
+	peer: SessionAddress;
+	/** The session on this machine the route was made for. */
+	local: SessionAddress;
+	/** On the lead's machine: the fleet host id whose relay reaches the peer. */
+	host?: string;
+	createdAt: string;
+}
+
+function routesDir(root: string): string {
+	return join(root, ".routes");
+}
+
+function outboxDir(root: string): string {
+	return join(root, ".outbox");
+}
+
+function parseRoute(value: unknown): MailRoute | null {
+	const route = value as Partial<MailRoute> | null;
+	if (
+		route === null ||
+		typeof route !== "object" ||
+		route.v !== 1 ||
+		typeof route.peer !== "string" ||
+		typeof route.local !== "string" ||
+		!isSessionAddress(route.peer) ||
+		!isSessionAddress(route.local) ||
+		!(route.host === undefined || typeof route.host === "string")
+	)
+		return null;
+	return route as MailRoute;
+}
+
+export function writeMailRoute(route: MailRoute, root: string = mailboxRoot()): void {
+	ownerOnlyDir(root);
+	ownerOnlyDir(routesDir(root));
+	const dir = mailboxDir(addressedSession(route.peer), routesDir(root));
+	ownerOnlyDir(dir);
+	const file = mailboxDir(addressedSession(route.local), dir);
+	safeResourceWrite(`${file}.json`, `${JSON.stringify(route)}\n`, { mode: 0o600 });
+}
+
+/**
+ * The route between `localId` here and `peerId` elsewhere, or null. On a fleet host the route of a child that just
+ * claimed a launch its lead staged through the relay is made here, so the child's first post never races the relay.
+ */
+export function mailRoute(peerId: string, localId: string, root: string = mailboxRoot()): MailRoute | null {
+	let dir: string;
+	let file: string;
+	try {
+		dir = mailboxDir(peerId, routesDir(root));
+		file = `${mailboxDir(localId, dir)}.json`;
+	} catch {
+		return null;
+	}
+	const route = parseRoute(readBoundedJson(file, 4096));
+	if (route !== null) return route.peer === `session:${peerId}` && route.local === `session:${localId}` ? route : null;
+	for (const name of entryNames(dir)) {
+		const token = ROUTED_LAUNCH_FILE.exec(name)?.[1];
+		if (token === undefined || launchedSession(token, root) !== localId) continue;
+		const made: MailRoute = {
+			v: 1,
+			peer: `session:${peerId}`,
+			local: `session:${localId}`,
+			createdAt: new Date().toISOString(),
+		};
+		if (!isSessionAddress(made.peer) || !isSessionAddress(made.local)) return null;
+		try {
+			writeMailRoute(made, root);
+		} catch {
+			return null;
+		}
+		return made;
+	}
+	return null;
+}
+
+/** Every route on this machine. */
+export function mailRoutes(root: string = mailboxRoot()): MailRoute[] {
+	const routes: MailRoute[] = [];
+	for (const peer of entryNames(routesDir(root))) {
+		for (const name of entryNames(join(routesDir(root), peer))) {
+			if (!name.endsWith(".json")) continue;
+			const route = parseRoute(readBoundedJson(join(routesDir(root), peer, name), 4096));
+			if (route !== null && route.peer === `session:${peer}`) routes.push(route);
+		}
+	}
+	return routes;
+}
+
+/** A relay serves these routes now: they are not swept. */
+export function touchMailRoutes(routes: readonly MailRoute[], root: string = mailboxRoot()): void {
+	const now = new Date();
+	for (const route of routes) {
+		try {
+			const dir = join(routesDir(root), addressedSession(route.peer));
+			utimesSync(join(dir, `${addressedSession(route.local)}.json`), now, now);
+		} catch {
+			// Removed concurrently; the next post to that peer is refused.
+		}
+	}
+}
+
+/** A fleet host expects a child to claim `token`, a launch `leadId` staged there through its relay. */
+export function expectRoutedLaunch(leadId: string, token: string, root: string = mailboxRoot()): void {
+	if (!LAUNCH_TOKEN.test(token)) throw new Error("not a launch token");
+	ownerOnlyDir(root);
+	ownerOnlyDir(routesDir(root));
+	const dir = mailboxDir(leadId, routesDir(root));
+	ownerOnlyDir(dir);
+	safeResourceWrite(join(dir, `${token}.launch`), "", { mode: 0o600 });
+}
+
+/** The launches a lead staged on this fleet host and has not acknowledged a claim for. */
+export function routedLaunches(leadId: string, root: string = mailboxRoot()): string[] {
+	const tokens: string[] = [];
+	for (const name of entryNames(join(routesDir(root), leadId))) {
+		const token = ROUTED_LAUNCH_FILE.exec(name)?.[1];
+		if (token !== undefined) tokens.push(token);
+	}
+	return tokens;
+}
+
+/** The lead recorded the claim: the host forgets the launch. */
+export function settleRoutedLaunch(leadId: string, token: string, root: string = mailboxRoot()): void {
+	if (!LAUNCH_TOKEN.test(token) || !isSafeId(leadId) || leadId.startsWith(".")) return;
+	removeQuietly(join(routesDir(root), leadId, `${token}.launch`));
+	forgetLaunch(token, root);
+}
+
+/**
+ * Queue one envelope for a routed peer. Undefined when this sender has no route to it, null when it is queued,
+ * otherwise why it is not.
+ */
+function postRouted(envelope: Envelope, root: string): string | null | undefined {
+	const peerId = addressedSession(envelope.to);
+	if (mailRoute(peerId, addressedSession(envelope.from), root) === null) return undefined;
+	if (envelope.operator === true)
+		return `session ${peerId} runs on another host; a relay carries agent mail only, never operator mail`;
+	const dir = join(outboxDir(root), peerId);
+	try {
+		ownerOnlyDir(outboxDir(root));
+		ownerOnlyDir(dir);
+		if (entryNames(dir).length >= INCOMING_MAX)
+			return `mail to session ${peerId} is backed up (${INCOMING_MAX} envelopes wait for its host)`;
+		safeResourceWrite(join(dir, `${envelope.id}.json`), JSON.stringify(envelope), { mode: 0o600 });
+	} catch (error) {
+		return `could not queue mail for session ${peerId}: ${error instanceof Error ? error.message : String(error)}`;
+	}
+	return null;
+}
+
+/** What waits for a routed peer, oldest first, unparsed: the relay checks each before it leaves. */
+export function routedOutbox(peerId: string, root: string = mailboxRoot()): Array<{ id: string; value: unknown }> {
+	if (!isSafeId(peerId) || peerId.startsWith(".")) return [];
+	const waiting: Array<{ id: string; value: unknown; order: string }> = [];
+	for (const name of entryNames(join(outboxDir(root), peerId))) {
+		const id = ENVELOPE_FILE.exec(name)?.[1];
+		if (id === undefined) continue;
+		const value = readBoundedJson(join(outboxDir(root), peerId, name), ENVELOPE_MAX_BYTES);
+		const createdAt = (value as { createdAt?: unknown } | null)?.createdAt;
+		waiting.push({ id, value, order: typeof createdAt === "string" ? createdAt : "" });
+	}
+	waiting.sort((a, b) => a.order.localeCompare(b.order) || a.id.localeCompare(b.id));
+	return waiting.map(({ id, value }) => ({ id, value }));
+}
+
+/** The peer answered a routed envelope: write the receipt where the sender's `awaitReceipt` reads it, then drop the file. */
+export function settleRouted(peerId: string, receipt: MailReceipt, root: string = mailboxRoot()): void {
+	const dir = mailboxDir(peerId, root);
+	ownerOnlyDir(dir);
+	ownerOnlyDir(join(dir, "receipts"));
+	safeResourceWrite(join(dir, "receipts", `${receipt.id}.json`), `${JSON.stringify(receipt)}\n`, {
+		mode: 0o600,
+		durable: false,
+	});
+	removeQuietly(join(outboxDir(root), peerId, `${receipt.id}.json`));
+}
+
+function relayDir(root: string): string {
+	return join(root, ".relay");
+}
+
+/** What a lead's relay to one fleet host resumes from, unparsed; null when there is none. */
+export function readRelayRecord(leadId: string, hostId: string, root: string = mailboxRoot()): unknown {
+	try {
+		const file = mailboxDir(hostId, mailboxDir(leadId, relayDir(root)));
+		return readBoundedJson(`${file}.json`, RELAY_RECORD_MAX_BYTES);
+	} catch {
+		return null;
+	}
+}
+
+export function writeRelayRecord(leadId: string, hostId: string, value: object, root: string = mailboxRoot()): void {
+	ownerOnlyDir(root);
+	ownerOnlyDir(relayDir(root));
+	const dir = mailboxDir(leadId, relayDir(root));
+	ownerOnlyDir(dir);
+	safeResourceWrite(`${mailboxDir(hostId, dir)}.json`, `${JSON.stringify(value)}\n`, { mode: 0o600 });
+}
+
+/** The fleet hosts a lead session has a relay record for. */
+export function relayHosts(leadId: string, root: string = mailboxRoot()): string[] {
+	if (!isSafeId(leadId) || leadId.startsWith(".")) return [];
+	return entryNames(join(relayDir(root), leadId))
+		.filter((name) => name.endsWith(".json"))
+		.map((name) => name.slice(0, -".json".length));
+}
+
+/** Remove routes, relay records and pending launches no relay touched for a week, and the outboxes left without a route. */
+export function sweepMailRoutes(root: string = mailboxRoot()): void {
+	const cutoff = Date.now() - ROUTE_TTL_MS;
+	for (const base of [routesDir(root), relayDir(root)]) {
+		for (const name of entryNames(base)) {
+			const dir = join(base, name);
+			for (const file of entryNames(dir)) {
+				try {
+					if (statSync(join(dir, file)).mtimeMs < cutoff) unlinkSync(join(dir, file));
+				} catch {
+					// Removed or rewritten by its relay at this instant.
+				}
+			}
+			if (entryNames(dir).length === 0) removeQuietly(dir);
+		}
+	}
+	for (const peer of entryNames(outboxDir(root))) {
+		if (lstatSync(join(routesDir(root), peer), { throwIfNoEntry: false }) === undefined)
+			removeQuietly(join(outboxDir(root), peer));
+	}
 }
 
 function hasUnreadMail(dir: string): boolean {

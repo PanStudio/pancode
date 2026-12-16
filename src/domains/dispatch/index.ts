@@ -63,6 +63,7 @@ export {
 	runResultWireFacts,
 } from "./run-result-facts.js";
 export { type FleetStepVerdict, fleetStepOfRun, readFleetRun } from "./state.js";
+export { buildSshArgs } from "./transport.js";
 export type {
 	WorkerControlReceipt,
 	WorkerControlReceiptStatus,

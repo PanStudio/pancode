@@ -87,7 +87,7 @@ function idFrom(env: NodeJS.ProcessEnv, key: string): string | null {
 	return value !== undefined && /^\d+$/u.test(value) ? value : null;
 }
 
-function createMailLaunchHooks(): Pick<TerminalBinding, "stageLaunch" | "awaitLaunch"> {
+function createMailLaunchHooks(): Pick<TerminalBinding, "stageLaunch" | "awaitLaunch" | "stageHostLaunch"> {
 	const stageLaunch: StageSessionLaunch = async (creatorSessionId, first) => {
 		try {
 			const { prepareSessionLaunch } = await import("../domains/agentives/index.js");
@@ -98,6 +98,14 @@ function createMailLaunchHooks(): Pick<TerminalBinding, "stageLaunch" | "awaitLa
 	};
 	return {
 		stageLaunch,
+		async stageHostLaunch(creatorSessionId, endpoint, first) {
+			try {
+				const { prepareHostSessionLaunch } = await import("../domains/agentives/index.js");
+				return { ok: true, launch: await prepareHostSessionLaunch(creatorSessionId, endpoint, first) };
+			} catch (error) {
+				return { ok: false, error: error instanceof Error ? error.message : String(error) };
+			}
+		},
 		async awaitLaunch(creatorSessionId, token, timeoutMs, signal) {
 			try {
 				const { launchedChild } = await import("../domains/agentives/index.js");

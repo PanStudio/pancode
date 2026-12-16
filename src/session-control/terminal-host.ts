@@ -114,6 +114,12 @@ export interface TerminalBinding {
 	readonly stageLaunch: StageSessionLaunch | null;
 	/** The session that claimed a staged launch, as its creator's mail host recorded it; null after `timeoutMs`. */
 	awaitLaunch?(creatorSessionId: string, token: string, timeoutMs: number, signal?: AbortSignal): Promise<string | null>;
+	/** `stageLaunch` for a child on a fleet host: the record is staged there through this session's mail relay. */
+	stageHostLaunch?(
+		creatorSessionId: string,
+		endpoint: HostTab["endpoint"],
+		first: LaunchFirst | undefined,
+	): ReturnType<StageSessionLaunch>;
 	/**
 	 * `vector` as a PanTerm program in `cwd` (through wsl.exe from WSL) that PanTerm starts with `env` set, or why it
 	 * cannot run.
@@ -278,6 +284,46 @@ async function taskMail(task: string, sessionId: string): Promise<{ first: Launc
 	};
 }
 
+/**
+ * A new Panos on a fleet host, with or without a task: the launch is staged on that host through the mail relay, and
+ * its token rides the tab's tmux session environment, so the child claims it as a same-host child does and records
+ * this session as its creator. The task, when there is one, is the launch's first mail.
+ */
+async function hostPanosLaunch(
+	remote: HostTab,
+	task: string | undefined,
+	binding: TerminalBinding,
+	sessionId: string,
+): Promise<TerminalResult<{ argv: ReadonlyArray<string>; taskId?: string; launchToken?: string; note?: string }>> {
+	if (task !== undefined && task.length > TERMINAL_TASK_MAX)
+		return failure("refused", `task is over ${TERMINAL_TASK_MAX} characters; put the detail in a file and name it`);
+	if (binding.stageHostLaunch === undefined) {
+		if (task !== undefined)
+			return failure("unavailable", "this PanCode build carries no mail relay; open the tab without task");
+		const note = "this build carries no mail relay, so the new session does not know who opened it";
+		return { ok: true, argv: remote.argv, note };
+	}
+	try {
+		const mail = task === undefined ? undefined : await taskMail(task, sessionId);
+		const staged = await binding.stageHostLaunch(sessionId, remote.endpoint, mail?.first);
+		if (!staged.ok) {
+			const what = task === undefined ? "session launch" : "task";
+			return failure("failed", `the ${what} could not be staged on ${remote.endpoint.id}: ${staged.error}`);
+		}
+		const { hostTabArgv } = await import("../domains/dispatch/index.js");
+		const argv = hostTabArgv(remote.endpoint, {
+			name: remote.name,
+			program: remote.program,
+			env: staged.launch.env,
+			...(remote.cwd !== undefined ? { cwd: remote.cwd } : {}),
+		});
+		const launchToken = staged.launch.token;
+		return { ok: true, argv, launchToken, ...(mail !== undefined ? { taskId: mail.taskId } : {}) };
+	} catch (error) {
+		return failure("failed", error instanceof Error ? error.message : String(error));
+	}
+}
+
 function resolveWorkerViewEntry(pancode: ReadonlyArray<string>): string | null {
 	if (pancode.length < 2) return null;
 	const entryScript = pancode[1];
@@ -298,6 +344,8 @@ async function programFor(
 	binding: TerminalBinding,
 	sessionId: string,
 	mintWorkerControlToken?: (runId: string) => string | null,
+	/** A host tab whose tmux session already runs: it is reattached, and its Panos already has its creator. */
+	hostSessionExists = false,
 ): Promise<TerminalResult<{ program: TerminalProgram; taskId?: string; launchToken?: string; note?: string }>> {
 	const pancode = (args: readonly string[], title: string, env: Readonly<Record<string, string>> = {}) =>
 		binding.program(
@@ -316,7 +364,12 @@ async function programFor(
 	if (plan.remote !== undefined) {
 		// The host's tmux session runs the Panos or the command; this window runs only the ssh attached to it.
 		const title = pantermTabTitle(plan.title ?? `${plan.name} on ${plan.remote.endpoint.id}`);
-		built = binding.program(plan.remote.argv, { cwd: plan.cwd, title }, {});
+		const task = plan.kind === "panos" ? plan.task?.trim() || undefined : undefined;
+		const stages = plan.kind === "panos" && !hostSessionExists;
+		const staged = stages ? await hostPanosLaunch(plan.remote, task, binding, sessionId) : null;
+		if (staged !== null && !staged.ok) return staged;
+		if (staged !== null) ({ taskId, launchToken, note } = staged);
+		built = binding.program(staged?.argv ?? plan.remote.argv, { cwd: plan.cwd, title }, {});
 	} else if (plan.kind === "panos") {
 		const task = plan.task?.trim() || undefined;
 		if (task !== undefined && task.length > TERMINAL_TASK_MAX)
@@ -652,7 +705,14 @@ export function createTerminalHost(options: TerminalHostOptions): TerminalHost {
 		}
 		const probed = plan.remote !== undefined ? await probeHostSession(plan.remote, options.probeHostTab) : null;
 		if (probed !== null && !probed.ok) return failure("refused", probed.error);
-		const built = await programFor(plan, binding, sessionId, options.mintWorkerControlToken);
+		// tmux would attach to the running session and drop the launch token; its Panos takes the task by mail.
+		if (plan.remote !== undefined && probed?.state === "exists" && plan.task?.trim())
+			return failure(
+				"refused",
+				`pc-${plan.remote.name} already runs on ${plan.remote.endpoint.id}; send it the task with agents assign`,
+			);
+		const hostSessionExists = probed?.state === "exists";
+		const built = await programFor(plan, binding, sessionId, options.mintWorkerControlToken, hostSessionExists);
 		if (!built.ok) return built;
 		if (disposed || callerAborted() || sessionId !== options.sessionId())
 			return failure("failed", "session changed before opening surface");
