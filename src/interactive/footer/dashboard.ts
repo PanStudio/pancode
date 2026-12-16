@@ -469,7 +469,7 @@ function renderBoardSwitcherBar(
 	const railPrefix = `${theme.fg("separator", GLYPH.rail)} `;
 	const railW = visibleWidth(railPrefix);
 	const bodyW = Math.max(1, innerW - railW);
-	const promoteGlyph = asciiOnly() ? "[^]" : "[⤢]";
+	const promoteGlyph = asciiOnly() ? "[^]" : "[↗]";
 	const closeGlyph = asciiOnly() ? "[x]" : "[×]";
 
 	const buildRight = (ctrlGap: number, key: string | null) => {
