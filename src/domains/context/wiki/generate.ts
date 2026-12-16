@@ -563,9 +563,11 @@ export async function runWikiGenerate(
 			stagedPlan || input.retryPending || savedPlan?.pages.some((page) => page.status !== "written"),
 		);
 		const requestedDepth = input.depth ?? savedPlan?.requestedDepth ?? existingMeta?.generation?.requestedDepth ?? "auto";
+		const sourceContent = captureWikiSourceContent(cwd);
 		const generation = planWikiGeneration(
 			codewiki,
 			continuing && (input.depth === undefined || input.depth === "auto") && savedDepth ? savedDepth : requestedDepth,
+			{ workspaceFiles: Object.keys(sourceContent) },
 		);
 		// Keep the policy separate from its resolved coverage so a completed auto wiki can grow.
 		generation.requestedDepth =
@@ -576,7 +578,6 @@ export async function runWikiGenerate(
 			savedPlan && (savedDepth ? savedDepth !== generation.depth : input.depth !== undefined && input.depth !== "auto"),
 		);
 		const sourceGitHead = currentWikiGitHead(cwd) ?? undefined;
-		const sourceContent = captureWikiSourceContent(cwd);
 		const resolved = resolvePlan({
 			cwd,
 			stagingDir: staging.dir,

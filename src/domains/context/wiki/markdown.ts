@@ -23,16 +23,26 @@ export function inspectWikiMarkdown(body: string): WikiMarkdown {
 	const citationContext = new Map<Tokens.Codespan, string>();
 	const links: WikiMarkdown["links"] = [];
 	const definitions = new Map<string, Tokens.Def>();
+	const linkCodespans = new Set<Token>();
 	void markdown.walkTokens(tokens, (token) => {
 		if (token.type === "def" && !definitions.has(token.tag)) definitions.set(token.tag, token as Tokens.Def);
+		if (token.type === "link" && Array.isArray(token.tokens)) {
+			void markdown.walkTokens(token.tokens, (child) => {
+				if (child.type === "codespan") linkCodespans.add(child);
+			});
+		}
 	});
 	void markdown.walkTokens(tokens, (token) => {
-		if (token.type === "codespan") citations.push(token as Tokens.Codespan);
+		if (token.type === "codespan" && !linkCodespans.has(token)) citations.push(token as Tokens.Codespan);
 		// Walk order visits a parent before its children, so the context is known when the codespan is reached.
 		const children = "tokens" in token && Array.isArray(token.tokens) ? (token.tokens as Token[]) : [];
-		if (children.some((child) => child.type === "codespan")) {
+		if (children.some((child) => child.type === "codespan" && !linkCodespans.has(child))) {
 			const inline = children.map((child) => child.raw).join("");
-			for (const child of children) if (child.type === "codespan") citationContext.set(child as Tokens.Codespan, inline);
+			for (const child of children) {
+				if (child.type === "codespan" && !linkCodespans.has(child)) {
+					citationContext.set(child as Tokens.Codespan, inline);
+				}
+			}
 		}
 		if (token.type !== "link") return;
 		let definition: Tokens.Def | undefined;
@@ -77,6 +87,28 @@ function signature(value: unknown, changes: ReadonlyMap<Token, string>): unknown
 	);
 }
 
+function destinationOffset(token: Tokens.Codespan | Tokens.Link | Tokens.Def, before: string): number {
+	if (token.type === "codespan") {
+		const offset = token.raw.indexOf(before);
+		return offset >= 0 && token.raw.indexOf(before, offset + 1) === -1 ? offset : -1;
+	}
+	if (token.type === "link") {
+		const labelRaw = Array.isArray(token.tokens) ? token.tokens.map((child) => child.raw).join("") : token.text;
+		const regionStart = token.raw.startsWith(`[${labelRaw}](`) ? labelRaw.length + 3 : 0;
+		const offset = token.raw.indexOf(before, regionStart);
+		if (offset < regionStart) return -1;
+		if (regionStart > 0 && !/^\s*<?$/.test(token.raw.slice(regionStart, offset))) return -1;
+		return token.raw.indexOf(before, offset + 1) === -1 ? offset : -1;
+	}
+	const colon = token.raw.indexOf("]:");
+	if (colon < 0) return -1;
+	const regionStart = colon + 2;
+	const offset = token.raw.indexOf(before, regionStart);
+	if (offset < regionStart) return -1;
+	if (!/^\s*<?$/.test(token.raw.slice(regionStart, offset))) return -1;
+	return token.raw.indexOf(before, offset + 1) === -1 ? offset : -1;
+}
+
 /** Marked normalizes source; repeated codespans require every raw occurrence to survive token verification. */
 export function patchWikiMarkdown(
 	body: string,
@@ -107,7 +139,7 @@ export function patchWikiMarkdown(
 		if (!first) continue;
 		const { token, value } = first;
 		const before = token.type === "codespan" ? token.text : token.href;
-		const offset = token.raw.indexOf(before);
+		const offset = destinationOffset(token, before);
 		const starts: number[] = [];
 		for (let start = body.indexOf(token.raw); start >= 0; start = body.indexOf(token.raw, start + 1)) {
 			starts.push(start);
@@ -118,9 +150,8 @@ export function patchWikiMarkdown(
 			!token.raw ||
 			starts.length === 0 ||
 			starts.length > 512 ||
-			(token.type !== "codespan" && starts.length !== 1) ||
+			(token.type !== "codespan" && starts.length !== group.length) ||
 			offset < 0 ||
-			token.raw.indexOf(before, offset + 1) !== -1 ||
 			group.some((edit) => edit.value !== value || edit.token.type !== token.type)
 		) {
 			for (const edit of group) failed(edit);

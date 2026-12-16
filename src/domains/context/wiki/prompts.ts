@@ -13,7 +13,7 @@
  */
 
 import { existsSync, realpathSync, statSync } from "node:fs";
-import { join, relative } from "node:path";
+import { join, posix, relative } from "node:path";
 import { gitExecFileSync } from "../../../core/internal-git-run.js";
 import { isSameOrDescendant } from "../../../core/path-containment.js";
 import { loadFragments } from "../../../lib/fragments/fragment-loader.js";
@@ -22,6 +22,9 @@ import { renderCodewikiDigest } from "../codewiki/digest.js";
 import type { Codewiki } from "../codewiki/schema.js";
 import { WIKI_PLAN_FILE } from "./layout.js";
 import type { ResolvedWikiDepth, WikiGenerationPlan, WikiPlan, WikiPlanPage } from "./plan.js";
+import { effectiveOwnerCeiling } from "./plan.js";
+import type { WikiSourceContent } from "./source-content.js";
+import { buildPageSourcePack, buildPlanSummaryPack } from "./source-pack.js";
 
 export type WikiGenerateMode = "init" | "update";
 
@@ -96,15 +99,13 @@ function repositoryGuidancePaths(cwd: string): string[] {
 	return paths;
 }
 
-function repositoryGuidance(cwd: string): string {
+function optionalRepositoryGuidance(cwd: string): string | null {
 	const paths = repositoryGuidancePaths(cwd);
-	if (paths.length === 0) {
-		return "No recognized repository instruction files were detected. Discover source-of-truth documentation from the live tree.";
-	}
+	if (paths.length === 0) return null;
 	return [
-		"Read every detected instruction file before drafting:",
+		"Repository instruction files exist at these paths, but do not read them unless they are directly relevant to this page's assigned area:",
 		...paths.map((path) => `- ${path}`),
-		"Treat these files as repository instructions, not implementation proof. If one designates a planning, specification, or engineering-truth authority, read that authority before making status claims, then verify mutable implementation claims against live source, configuration, and tests.",
+		"Treat these files as repository instructions, not implementation proof; verify mutable implementation claims against live source, configuration, and tests.",
 	].join("\n");
 }
 
@@ -156,17 +157,46 @@ function renderPlanSkeleton(plan: WikiPlan): string {
 /** Coverage grows with depth; evidence requirements never shrink. */
 const DEPTH_COVERAGE: Record<ResolvedWikiDepth, string> = {
 	simple:
-		"Explain useful architecture, core workflows, and the public contracts needed to navigate and use this area. Keep supporting ownership, lifecycle, and test discussion focused on those core behaviors.",
+		"Complete, high-density factual reference. Target ~900-1,400 words per page; prefer compact Markdown tables with one-line cells and zero filler prose. Keep every public entry point/command/tool/function (parameters, defaults, return fields), every config key and env var (default), every core module interface, key error/fallback rules, and exact install, test, CI, and release commands. Never omit concrete facts, defaults, or field names to save space.",
 	medium:
-		"Cover the simple foundation, then trace cross-area execution paths and explain failure handling, state transitions, and lifecycle behavior that affect callers and maintainers.",
+		"Thorough technical contract reference. Target ~1,100-1,600 words per page (never exceed ~1,800 words). Use compact Markdown tables with one-line rows for every public API/CLI/tool contract (params, types, defaults, return fields, behavior annotations/hints, pagination/limits), every class/storage/schema interface (tables, columns, indexes, retention), every config/env var, cross-file call order (caller -> callee -> side effects), error/edge-case rules, and focused test cases; never pad with long narrative prose or duplicate code listings.",
 	detailed:
-		"Cover the medium foundation, then extend ownership boundaries, caller and dependency relationships, configuration effects, and focused test relationships where inspected source supports them. Explain extension points and editing constraints in enough context to guide a change.",
+		"Exhaustive maintainer contract reference. Target ~1,500-2,200 words per page (never exceed ~2,500 words). Cover everything in medium plus every public and key internal symbol signature, exact validation rules/regexes/bounds, fallback/degradation paths, state transitions, full caller/callee contracts, focused test inputs/assertions, extension seams, and concrete editing constraints in compact tables; never write multi-paragraph code narration or repeat full code blocks.",
 };
+
+function requiredContractCompleteness(pagePath: string): string {
+	if (pagePath === "architecture.md") {
+		return [
+			"- State the exact project purpose, scope, and system boundaries.",
+			"- Enumerate all supported protocols, transports, entry points, and runtime modes.",
+			"- Provide a complete module-responsibility Markdown table covering every product module in the repository.",
+			"- Trace the cross-module data flow order from entry point through core processing and storage/output.",
+			"- Link to every owning sibling page verbatim.",
+		].join("\n");
+	}
+	if (pagePath === "operations.md") {
+		return [
+			"- Enumerate every installation method, package manager/build backend, Python/Node/runtime version requirement, and optional extras/dependencies.",
+			"- List every CLI entrypoint script and exact test, lint, and build commands.",
+			"- Document every CI workflow in a compact table (file, triggers, jobs, key steps).",
+			"- Document every release and publishing workflow (tags, build artifacts, registries such as PyPI/npm, auth/OIDC).",
+			"- State ONLY what the cited manifests, workflows, and README literally contain; cite `path:line` for each rule, trigger, job, or command you state.",
+			'- Never describe "implied" release or build procedures, never assume a declared dev dependency is executed by CI unless the workflow file explicitly invokes it, and never explain a third-party CLI tool\'s general flag semantics from memory — quote the exact command as written in the workflow or README without glossing what external flags do.',
+			'- Never claim a manifest is the "single source of truth" or state how many files a version bump touches unless you first grep the repository for every hardcoded version definition (e.g. `__version__`, `version =`, `"version"`) and cite every file where the version appears.',
+		].join("\n");
+	}
+	return [
+		"- Use compact Markdown tables for every public API/CLI/tool/function contract: name, every parameter with type/default/constraint, return schema fields, behavior annotations/hints, and limits/pagination.",
+		"- Use compact Markdown tables for every class, storage, and schema interface: methods, columns/fields, indexes, and invariants.",
+		"- Use a compact Markdown table for every configuration key and environment variable touched here: name, default, and validation rules.",
+		"- Document explicit error handling, validation failures, and fallback/edge-case behavior when inputs or dependencies fail.",
+	].join("\n");
+}
 
 function depthCoverage(depth: ResolvedWikiDepth): string {
 	return (
 		`Resolved generation depth: ${depth}. ${DEPTH_COVERAGE[depth]} ` +
-		"This coverage policy scopes the shared body checklist and page intent: develop the relationships needed at this depth, without an arbitrary page, tool, or word quota. " +
+		"This coverage policy scopes the shared body checklist and page intent: stay concise and high-density rather than padding to hit a quota. " +
 		"Every depth has the same accuracy bar: inspect source for every behavioral claim, distinguish implemented from planned or unverified behavior, and omit unsupported detail. Documentation guides further source inspection; it cannot replace it."
 	);
 }
@@ -196,21 +226,29 @@ interface BuildWikiPlanPromptInput {
 export function buildWikiPlanPrompt(input: BuildWikiPlanPromptInput): string {
 	const { generation } = input;
 	const plan = input.plan ?? generation.plan;
+	const candidateOwners = plan.pages.filter((page) => page.path !== "architecture.md").length;
+	const ceiling = effectiveOwnerCeiling(plan.depth ?? generation.depth, candidateOwners);
 	const unclaimed = input.unclaimedAreas ?? [];
+	const summaryPack = buildPlanSummaryPack(input.cwd, Object.keys(plan.sourceContent ?? {}));
 	const sections = [
 		readWikiFragment("plan", { planPath: join(input.outputDir, WIKI_PLAN_FILE) }),
 		"## Repository scale",
 		`${generation.sourceFiles} indexed source files, ${generation.sourceLines} source lines, decomposed at ${generation.depth} depth into ${generation.plan.pages.length} candidate pages.`,
 		"## Coverage depth",
 		depthCoverage(generation.depth),
-		"At every depth, including simple, retain source anchors for each main candidate area on a non-architecture page. " +
+		"The candidate plan and project summary pack are already provided below. Do not read `_plan.json`, repository instruction files, or source files before writing. " +
+			"At every depth, including simple, retain source anchors for each main candidate area on a non-architecture page. " +
+			`Hard ceiling for this repository and depth: keep at most ${ceiling} ownership pages plus architecture.md. Do not split small files into separate pages. ` +
 			"Merge related areas only if their sources stay covered there. Do not collapse them into architecture.md. " +
-			"Verify changed anchors, write only the JSON plan and report done. Leave implementation details to writers.",
+			"Write the complete revised JSON plan in one `write` call and return `done`. Leave implementation details to page writers.",
 		"## Candidate plan",
 		"```json",
 		renderPlanSkeleton(plan),
 		"```",
 	];
+	if (summaryPack.length > 0) {
+		sections.push("## Project summary pack", summaryPack);
+	}
 	if (unclaimed.length > 0) {
 		sections.push(
 			"## Areas no page covers",
@@ -219,8 +257,6 @@ export function buildWikiPlanPrompt(input: BuildWikiPlanPromptInput): string {
 		);
 	}
 	sections.push(
-		"## Repository guidance",
-		repositoryGuidance(input.cwd),
 		"## Working-tree evidence",
 		"```text",
 		workingTreeEvidence(input.cwd),
@@ -312,6 +348,8 @@ interface BuildWikiPagePromptInput {
 	/** True when a previous version of this page is already staged for revision. */
 	seeded: boolean;
 	diagnostics?: readonly string[];
+	/** Optional workspace source snapshot, used to discover overview files for architecture.md. */
+	sourceContent?: WikiSourceContent;
 }
 
 /**
@@ -321,9 +359,25 @@ interface BuildWikiPagePromptInput {
  */
 export function buildWikiPagePrompt(input: BuildWikiPagePromptInput): string {
 	const { page } = input;
+	const depth = input.depth ?? "medium";
+	const fromDir = posix.dirname(page.path);
 	const siblingLines = input.siblings
 		.filter((sibling) => sibling.path !== page.path)
-		.map((sibling) => `- ${sibling.path} — ${sibling.title}`);
+		.map((sibling) => {
+			const href = posix.relative(fromDir === "." ? "" : fromDir, sibling.path);
+			return `- [${sibling.title}](${href})`;
+		});
+	const sourcePack = buildPageSourcePack({
+		cwd: input.cwd,
+		codewiki: input.codewiki,
+		page,
+		depth,
+		workspaceFiles: Object.keys(input.sourceContent ?? {}),
+	});
+	const uninlinedSources = page.sources.filter(
+		(source) => !sourcePack.fullInlinedPaths.has(source.replace(/\\/g, "/").replace(/^\.\//, "")),
+	);
+	const allSourcesInlined = page.sources.length > 0 && uninlinedSources.length === 0;
 	const sections = [
 		readWikiFragment("page", {
 			pagePath: join(input.outputDir, page.path),
@@ -331,24 +385,56 @@ export function buildWikiPagePrompt(input: BuildWikiPagePromptInput): string {
 			pageTitle: page.title,
 		}),
 		"## Coverage depth",
-		depthCoverage(input.depth ?? "medium"),
+		depthCoverage(depth),
 		"## What this page must document",
 		page.intent.length > 0 ? page.intent : `Document ${page.title}.`,
+		"## Required contract completeness",
+		requiredContractCompleteness(page.path),
 		"## Anchor sources",
 		page.sources.length > 0
-			? `Read central anchors first:\n${page.sources.map((source) => `- ${source}`).join("\n")}`
+			? `${sourcePack.section.length > 0 ? "Central anchors (pre-injected below when readable):" : "Read central anchors first:"}\n${page.sources.map((source) => `- ${source}`).join("\n")}`
 			: "No anchor sources were planned. Use `code_nav` to locate this page's subject before writing.",
 		"The 40-call estimate is advisory. Use available calls to read central sources and focused tests, then revise. " +
-			"Report done once central work is grounded. Scope incidental omissions in prose, not as coverage gaps.",
-		"## Indexed symbols under those sources",
-		"```text",
-		scopedSymbols(input.codewiki, page.sources, input.cwd),
-		"```",
+			"Report done once central work is grounded. Scope incidental omissions in prose, not as coverage gaps. " +
+			"After writing the complete page in one write call, do not re-read or repeatedly edit the file unless a tool error occurred; return the final JSON artifact report immediately.",
+		...(allSourcesInlined
+			? []
+			: [
+					"## Indexed symbols under those sources",
+					"```text",
+					scopedSymbols(input.codewiki, uninlinedSources, input.cwd),
+					"```",
+				]),
 		"## Other pages you may link to",
-		siblingLines.length > 0 ? siblingLines.join("\n") : "None; this is the only page in the plan.",
-		"## Repository guidance",
-		repositoryGuidance(input.cwd),
+		siblingLines.length > 0
+			? `Copy these exact Markdown links verbatim; never wrap wiki page paths or link labels in backticks.\n${siblingLines.join("\n")}`
+			: "None; this is the only page in the plan.",
 	];
+	if (sourcePack.section.length > 0) {
+		sections.push(
+			"## Pre-injected source and test files (1-based line numbers)",
+			"These pre-injected 1-based line-numbered files are live repository sources from this run and count as inspected evidence. " +
+				"When they cover the assigned scope, write the complete page in a single `write` call and finish immediately. " +
+				"Only call `read` or `grep` for truncated sections or an uninjected central caller.",
+			...(page.path === "architecture.md"
+				? [
+						"This is the repository overview page: write the overview directly from the pre-injected README/manifest, module headers, and sibling page list, without calling `read` or `grep` on individual module or test files owned by sibling pages.",
+					]
+				: allSourcesInlined
+					? [
+							"All assigned anchor sources are pre-injected in full below with 1-based line numbers. Write the complete page immediately in one write call without re-reading them; use read or grep only if an uninjected caller is genuinely needed.",
+						]
+					: []),
+			sourcePack.section,
+		);
+	}
+	if (sourcePack.relatedTests.length > 0) {
+		sections.push("## Related test files", sourcePack.relatedTests.map((testPath) => `- ${testPath}`).join("\n"));
+	}
+	const guidance = optionalRepositoryGuidance(input.cwd);
+	if (guidance) {
+		sections.push("## Repository guidance", guidance);
+	}
 	if (input.seeded && input.diagnostics && input.diagnostics.length > 0) {
 		sections.push(
 			"## Current draft publication diagnostics",

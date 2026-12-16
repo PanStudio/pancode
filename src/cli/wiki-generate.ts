@@ -6,6 +6,7 @@ import { performance } from "node:perf_hooks";
 import { loadDomains } from "../core/domain-loader.js";
 import { formatElapsed } from "../core/format-time.js";
 import { sha256Hex } from "../core/hash.js";
+import { makeDirectorySync } from "../core/make-directory.js";
 import { asDirectoryPathBoundary } from "../core/path-boundary.js";
 import { routeOf, targetWithDefaultModel } from "../core/route-layers.js";
 import { agentRole } from "../core/routes.js";
@@ -467,6 +468,34 @@ function repairReadRoots(artifactPath: string, sources: readonly string[]): stri
 	return [artifactPath, ...roots];
 }
 
+const LOCAL_PROVIDER_RE = /^(?:ollama|llama|lmstudio|local|vllm|llamacpp|llama-cpp)/i;
+const RFC1918_172_RE = /^172\.(?:1[6-9]|2\d|3[01])\.\d{1,3}\.\d{1,3}$/;
+const IPV4_LOOPBACK_RE = /^127\.\d{1,3}\.\d{1,3}\.\d{1,3}$/;
+const RFC1918_10_RE = /^10\.\d{1,3}\.\d{1,3}\.\d{1,3}$/;
+const RFC1918_192_RE = /^192\.168\.\d{1,3}\.\d{1,3}$/;
+
+function isLocalConnection(connection: { provider?: string; baseUrl?: string } | undefined): boolean {
+	if (!connection) return false;
+	if (connection.provider && LOCAL_PROVIDER_RE.test(connection.provider)) return true;
+	if (!connection.baseUrl) return false;
+	try {
+		const rawHost = new URL(connection.baseUrl).hostname.toLowerCase();
+		const host = rawHost.startsWith("[") && rawHost.endsWith("]") ? rawHost.slice(1, -1) : rawHost;
+		return (
+			host === "localhost" ||
+			host === "::1" ||
+			host === "0.0.0.0" ||
+			host.endsWith(".local") ||
+			IPV4_LOOPBACK_RE.test(host) ||
+			RFC1918_10_RE.test(host) ||
+			RFC1918_192_RE.test(host) ||
+			RFC1918_172_RE.test(host)
+		);
+	} catch {
+		return false;
+	}
+}
+
 async function runWikiDispatch(input: {
 	dispatch: DispatchContract;
 	cwd: string;
@@ -474,6 +503,7 @@ async function runWikiDispatch(input: {
 	task: string;
 	/** Caller-owned page path, relative to cwd; the planner remains unbound. */
 	artifactPath?: string;
+	planner?: boolean;
 	repairSources?: readonly string[];
 	route: WikiModelRoute;
 	deadline: WikiDeadline | undefined;
@@ -487,16 +517,19 @@ async function runWikiDispatch(input: {
 			throw new Error("explicit wiki deadline reached before admission");
 		const stagingRoot = relative(input.cwd, input.outputDir);
 		if (!stagingRoot) throw new Error("wiki staging directory must be below the repository root");
-		// The repository is readable; only this staging tree is writable. Declare
-		// those paths directly so absolute filenames in prompt prose cannot become
-		// prose-inferred scope tokens (including a sentence-ending period).
+		// The repository is readable; each page writer gets only its own artifact
+		// path so parallel writers hold disjoint write roots, while an unbound
+		// planner gets the staging directory. Declare those paths directly so
+		// absolute filenames in prompt prose cannot become prose-inferred scope
+		// tokens (including a sentence-ending period).
 		const repair = input.repairSources !== undefined;
-		const writeRoots = repair && input.artifactPath ? [input.artifactPath] : [asDirectoryPathBoundary(stagingRoot)];
+		const writeRoots = input.artifactPath ? [input.artifactPath] : [asDirectoryPathBoundary(stagingRoot)];
 		const scope = declaredScopeIntent({
 			readRoots: repair && input.artifactPath ? repairReadRoots(input.artifactPath, input.repairSources ?? []) : ["."],
 			writeRoots,
 		});
 		if (!scope.ok) throw new Error(`${scope.reason}: ${scope.message}`);
+		if (input.artifactPath) makeDirectorySync(dirname(join(input.cwd, input.artifactPath)));
 		handle = await input.dispatch.dispatch({
 			intent: scope.intent,
 			agentId: repair ? "wiki-repair" : WIKI_AGENT_ID,
@@ -517,8 +550,10 @@ async function runWikiDispatch(input: {
 			// run is writing.
 			denyTools: repair
 				? ALL_TOOL_NAMES.filter((tool) => tool !== ToolNames.Read && tool !== ToolNames.Grep && tool !== ToolNames.Edit)
-				: [ToolNames.Git],
-			...(repair ? { budget: { toolCalls: 10 } } : {}),
+				: input.planner
+					? [ToolNames.Git, ToolNames.Limitation, ToolNames.Grep, ToolNames.Find, ToolNames.Ls, ToolNames.CodeNav]
+					: [ToolNames.Git, ToolNames.Limitation],
+			...(repair ? { budget: { toolCalls: 10 } } : input.planner ? { budget: { toolCalls: 2 } } : {}),
 			// Only an explicit caller deadline constrains admission; recipe estimates
 			// must not become assignment deadlines or restart for each page.
 			...(input.deadline ? { assignmentDeadlineAt: input.deadline.at } : {}),
@@ -659,6 +694,7 @@ async function runPlanPhase(
 		dispatch,
 		cwd: input.cwd,
 		outputDir: input.outputDir,
+		planner: true,
 		task: buildWikiPlanPrompt({
 			cwd: input.cwd,
 			mode: input.mode,
@@ -706,6 +742,8 @@ async function runPagePhase(
 	position: { index: number; total: number },
 	deadline: WikiDeadline | undefined,
 	receipts: WikiReceipts,
+	commitPage: (updatedPage: WikiPlanPage, baseline: NonNullable<WikiPlan["sourceContent"]>) => WikiPlan,
+	signal?: AbortSignal,
 	repair = page.lastFailure?.phase === "validation" && Boolean(page.lastFailure.runId),
 ): Promise<WikiPlan> {
 	const seeded = existsSync(join(input.outputDir, page.path));
@@ -777,6 +815,7 @@ async function runPagePhase(
 					outputDir: input.outputDir,
 					seeded,
 					...(seeded && diagnostic ? { diagnostics: diagnostic.allReasons ?? diagnostic.reasons } : {}),
+					...(plan.sourceContent ? { sourceContent: plan.sourceContent } : {}),
 				}),
 		route,
 		deadline,
@@ -881,40 +920,32 @@ async function runPagePhase(
 			: delivered && repair && !written
 				? `${outcome.detail}; source baseline changed during repair; full writer required next invocation`
 				: outcome.detail;
-	const next: WikiPlan = {
-		...plan,
-		sourceContent: baseline,
-		pages: plan.pages.map((entry) => {
-			if (entry.path !== page.path) return entry;
-			const nextPage: WikiPlanPage = {
-				...entry,
-				status: written ? "written" : "pending",
-				...(evidence
-					? {
-							dependencies: written
-								? (evidence.dependencies ?? [])
-								: [...new Set([...(entry.dependencies ?? []), ...(evidence.resolvedDependencies ?? [])])],
-						}
-					: {}),
-				attempts: entry.attempts + (outcome.phase === "writer" ? 1 : 0),
-			};
-			if (delivered && limitation) nextPage.limitation = limitation;
-			else delete nextPage.limitation;
-			if (completedAfterCap) nextPage.completedAfterCap = true;
-			else delete nextPage.completedAfterCap;
-			if (written) delete nextPage.lastFailure;
-			else
-				nextPage.lastFailure = {
-					phase: repair || evidence?.validationKind === "coverage" ? "writer" : delivered ? "validation" : outcome.phase,
-					detail: (repair ? `repair failed: ${detail}; full writer required next invocation` : detail)
-						.replace(/\s+/gu, " ")
-						.slice(0, 500),
-					...(authorRunId !== undefined ? { runId: authorRunId } : {}),
-				};
-			return nextPage;
-		}),
+	const nextPage: WikiPlanPage = {
+		...page,
+		status: written ? "written" : "pending",
+		...(evidence
+			? {
+					dependencies: written
+						? (evidence.dependencies ?? [])
+						: [...new Set([...(page.dependencies ?? []), ...(evidence.resolvedDependencies ?? [])])],
+				}
+			: {}),
+		attempts: page.attempts + (outcome.phase === "writer" ? 1 : 0),
 	};
-	writeWikiPlanFile(input.outputDir, next);
+	if (delivered && limitation) nextPage.limitation = limitation;
+	else delete nextPage.limitation;
+	if (completedAfterCap) nextPage.completedAfterCap = true;
+	else delete nextPage.completedAfterCap;
+	if (written) delete nextPage.lastFailure;
+	else
+		nextPage.lastFailure = {
+			phase: repair || evidence?.validationKind === "coverage" ? "writer" : delivered ? "validation" : outcome.phase,
+			detail: (repair ? `repair failed: ${detail}; full writer required next invocation` : detail)
+				.replace(/\s+/gu, " ")
+				.slice(0, 500),
+			...(authorRunId !== undefined ? { runId: authorRunId } : {}),
+		};
+	const next = commitPage(nextPage, baseline);
 	const note = written && limitation ? `limitation: ${limitation}; ` : "";
 	const relevance = evidence?.relevance ? `; ${redactSecretString(evidence.relevance.summary)}` : "";
 	input.progress?.({
@@ -928,11 +959,25 @@ async function runPagePhase(
 	});
 	if (
 		!repair &&
+		!outcome.ok &&
+		!interrupted &&
+		outcome.phase === "writer" &&
+		outcome.receipt?.outcomeCode === "result_contract_exhausted" &&
+		!signal?.aborted &&
+		(!deadline || deadline.remainingMs() > 0)
+	) {
+		const pending = next.pages.find((entry) => entry.path === page.path);
+		if (pending && pending.attempts < 2)
+			return runPagePhase(dispatch, input, next, pending, route, position, deadline, receipts, commitPage, signal, false);
+	}
+	if (
+		!repair &&
 		!input.retryPending &&
 		delivered &&
 		evidence &&
 		!evidence.ok &&
 		evidence.validationKind !== "coverage" &&
+		!signal?.aborted &&
 		(!deadline || deadline.remainingMs() > 0)
 	) {
 		const pending = next.pages.find((entry) => entry.path === page.path);
@@ -942,7 +987,7 @@ async function runPagePhase(
 			existsSync(join(input.outputDir, page.path)) &&
 			stable(evidence.dependencies ?? evidence.resolvedDependencies)
 		)
-			return runPagePhase(dispatch, input, next, pending, route, position, deadline, receipts, true);
+			return runPagePhase(dispatch, input, next, pending, route, position, deadline, receipts, commitPage, signal, true);
 	}
 	return next;
 }
@@ -954,6 +999,7 @@ async function generateWikiWithDocumenter(
 	route: WikiModelRoute = {},
 	deadline?: WikiDeadline,
 	signal?: AbortSignal,
+	pageConcurrency = 1,
 ): Promise<void> {
 	signal?.throwIfAborted();
 	const startedAtClock = performance.now();
@@ -1032,38 +1078,64 @@ async function generateWikiWithDocumenter(
 			detail: `estimate ${Math.round(estimateMs / 60000)}m; activity summaries every ${Math.round(HEARTBEAT_MS / 1000)}s; finished pages are kept if the run stops early${deadline ? `; explicit deadline ${new Date(deadline.at).toISOString()}` : "; healthy work may continue beyond estimates"}`,
 		});
 	}
-	for (const [index, page] of queue.entries()) {
-		signal?.throwIfAborted();
-		if (deadline && deadline.remainingMs() <= 0) {
-			const left = queue.length - index;
-			input.progress?.({
-				phase: "generate",
-				status: "running",
-				message: `explicit deadline reached with ${left} page${left === 1 ? "" : "s"} unwritten`,
-				detail: `elapsed ${formatElapsed(performance.now() - startedAtClock)}; staged pages are kept and promoted`,
-			});
-			return;
+	const commitPage = (updatedPage: WikiPlanPage, baseline: NonNullable<WikiPlan["sourceContent"]>): WikiPlan => {
+		plan = {
+			...plan,
+			sourceContent: plan.sourceContent ?? baseline,
+			pages: plan.pages.map((entry) => (entry.path === updatedPage.path ? updatedPage : entry)),
+		};
+		writeWikiPlanFile(input.outputDir, plan);
+		return plan;
+	};
+	const workerCount = Math.max(1, Math.min(pageConcurrency, queue.length));
+	let nextIndex = 0;
+	let deadlineLogged = false;
+	const runWorker = async (): Promise<void> => {
+		while (true) {
+			signal?.throwIfAborted();
+			const index = nextIndex;
+			if (index >= queue.length) return;
+			nextIndex += 1;
+			if (deadline && deadline.remainingMs() <= 0) {
+				if (!deadlineLogged) {
+					deadlineLogged = true;
+					const left = queue.length - index;
+					input.progress?.({
+						phase: "generate",
+						status: "running",
+						message: `explicit deadline reached with ${left} page${left === 1 ? "" : "s"} unwritten`,
+						detail: `elapsed ${formatElapsed(performance.now() - startedAtClock)}; staged pages are kept and promoted`,
+					});
+				}
+				return;
+			}
+			const page = queue[index];
+			if (!page) return;
+			const current = plan.pages.find((entry) => entry.path === page.path) ?? page;
+			if (current.status === "written" || (!input.retryPending && current.attempts >= MAX_PAGE_ATTEMPTS)) continue;
+			await runPagePhase(
+				dispatch,
+				input,
+				plan,
+				current,
+				route,
+				{
+					index: index + 1,
+					total: queue.length,
+				},
+				deadline,
+				receipts,
+				commitPage,
+				signal,
+			);
 		}
-		const current = plan.pages.find((entry) => entry.path === page.path) ?? page;
-		if (current.status === "written" || (!input.retryPending && current.attempts >= MAX_PAGE_ATTEMPTS)) continue;
-		plan = await runPagePhase(
-			dispatch,
-			input,
-			plan,
-			current,
-			route,
-			{
-				index: index + 1,
-				total: queue.length,
-			},
-			deadline,
-			receipts,
-		);
-	}
+	};
+	await Promise.all(Array.from({ length: workerCount }, () => runWorker()));
 }
 
-async function loadWikiDispatch(): Promise<{
+async function loadWikiDispatch(route: WikiModelRoute = {}): Promise<{
 	dispatch: DispatchContract;
+	pageConcurrency: number;
 	stop(): Promise<void>;
 }> {
 	const host = await bootDispatchHost({
@@ -1086,7 +1158,20 @@ async function loadWikiDispatch(): Promise<{
 		await stop();
 		throw new Error(`pancode context wiki: ${refusal}`);
 	}
-	return { dispatch, stop };
+	const providers = host.loaded.getContract("providers");
+	const resolution = routeOf(host.settings, agentRole(WIKI_AGENT_ID, "balanced"));
+	const first = resolution.targets[0];
+	const resolved = first ? targetWithDefaultModel(host.settings, first) : null;
+	const connectionId = route.connection ?? resolved?.connection ?? null;
+	const connection = connectionId && providers ? providers.getConnection(connectionId) : undefined;
+	const pageConcurrency = isLocalConnection(
+		connection
+			? { provider: connection.runtime, ...(connection.url !== undefined ? { baseUrl: connection.url } : {}) }
+			: undefined,
+	)
+		? 1
+		: 3;
+	return { dispatch, pageConcurrency, stop };
 }
 
 /**
@@ -1187,12 +1272,12 @@ export function modelWikiGenerate(options: ModelWikiGenerateOptions = {}): WikiG
 		const receipts: WikiReceipts = [];
 		try {
 			if (options.dispatch) {
-				await generateWikiWithDocumenter(options.dispatch, input, receipts, options.route, deadline);
+				await generateWikiWithDocumenter(options.dispatch, input, receipts, options.route, deadline, undefined, 1);
 				return;
 			}
-			const { dispatch, stop } = await loadWikiDispatch();
+			const { dispatch, pageConcurrency, stop } = await loadWikiDispatch(options.route);
 			await withWikiDispatchLifecycle({ dispatch, stop }, (signal) =>
-				generateWikiWithDocumenter(dispatch, input, receipts, options.route, deadline, signal),
+				generateWikiWithDocumenter(dispatch, input, receipts, options.route, deadline, signal, pageConcurrency),
 			);
 		} finally {
 			input.progress?.({

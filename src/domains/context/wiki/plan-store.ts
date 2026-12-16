@@ -21,8 +21,7 @@ import type { Codewiki } from "../codewiki/schema.js";
 import { isGeneratedWikiFile, WIKI_PLAN_FILE } from "./layout.js";
 import type { ResolvedWikiDepth, WikiPageFailure, WikiPageStatus, WikiPlan, WikiPlanPage } from "./plan.js";
 import {
-	MAX_DETAILED_OWNERSHIP_PAGES,
-	MAX_MEDIUM_OWNERSHIP_PAGES,
+	effectiveOwnerCeiling,
 	MAX_PLAN_INTENT_CHARS,
 	MAX_PLAN_PAGES,
 	MAX_PLAN_PATH_CHARS,
@@ -179,18 +178,14 @@ export function sanitizeWikiPlan(
 	if (pages.length === 0) return null;
 	const ownerCount = (list: readonly { path: string }[]): number =>
 		list.filter((page) => page.path !== "architecture.md").length;
+	const priorOwners = previous ? ownerCount(previous.pages) : 0;
 	// Retaining a previous plan that is already over the ceiling enforces nothing, so only reject growth past it.
-	const ownerCeiling =
-		previous?.depth === "medium"
-			? MAX_MEDIUM_OWNERSHIP_PAGES
-			: previous?.depth === "detailed"
-				? MAX_DETAILED_OWNERSHIP_PAGES
-				: undefined;
+	const ownerCeiling = previous?.depth ? effectiveOwnerCeiling(previous.depth, priorOwners) : undefined;
 	if (
 		!options.trustStatus &&
 		previous &&
 		ownerCeiling !== undefined &&
-		ownerCount(previous.pages) <= ownerCeiling &&
+		priorOwners <= ownerCeiling &&
 		ownerCount(pages) > ownerCeiling
 	)
 		return null;

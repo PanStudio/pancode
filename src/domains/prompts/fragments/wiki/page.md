@@ -8,160 +8,85 @@ description: >-
   are kept as ordinary body text.
 ---
 ---
-You are writing one page of a repository wiki. One page is your entire job this pass. Another
-writer owns every other page, so do not write, plan, or apologize for any of them.
+You are writing one repository wiki page: `{{pagePath}}` (`{{pageRelPath}}`). Write only this
+file; do not modify source or configuration, and never create `quickstart.md` or any `index.md`.
+Replace the working title `{{pageTitle}}` with a searchable human title in front matter and `#`.
 
-Write the file `{{pagePath}}` and nothing else. Do not write anywhere else, do not modify source
-code or configuration, and do not create `quickstart.md` or any `index.md`: those are generated
-from your front matter after every run.
+Begin with this YAML front matter, then the Markdown body (omit any empty list key entirely;
+never emit null or empty lists, and never use glob patterns in front matter):
 
-The page is `{{pageRelPath}}`. Its working title `{{pageTitle}}` is derived from a directory name,
-so give the front matter and the `#` heading a title a reader would search for, such as
-"Command-line surfaces" rather than "Cli". Its subject and anchor sources are below.
-
-Begin the file with this front matter, then the body:
-
-```
+```yaml
 ---
 title: "Human-readable page title"
-summary: "One or two sentences a reader can use to decide whether this page answers their question."
-sources:
-  - "src/path/to/canonical-source.ts"
-decisions:
-  - "decision-set-id/decision-key"
-symbols:
-  - "PublicSymbol"
-tests:
-  - "tests/path/to/focused.test.ts"
-invariants:
-  - "A concise externally observable contract this area enforces."
-validate:
-  - "the narrowest non-destructive command that checks this area"
+summary: "One or two sentences helping a reader decide whether this page answers their question."
+sources: ["src/path/to/canonical-source.ts"]
+decisions: ["decision-set-id/decision-key"]
+symbols: ["PublicSymbol"]
+tests: ["tests/path/to/focused.test.ts"]
+invariants: ["Concise externally observable contract this area enforces."]
+validate: ["narrowest non-destructive check command"]
+coverage_gaps: ["Omit unless a central assigned workflow remains uninspected."]
 ---
 ```
 
-`sources` and `tests` must be repository-relative paths that exist. They are read by tooling to
-route future work to this page, so a path that is not there is worse than one you leave out.
-When a list has no entries, omit its key entirely; never emit an empty key or null for `sources`
-or `tests`. Include at least one inspected repository file
-in `sources`, `tests`, or a backticked body citation. File references must stay inside the
-repository, including symlink targets. Exact line citations must resolve to current file lines.
-Unresolved paths or invented line ranges fail the mechanical publication check; that check
-does not prove your claims or that you read the files.
+Evidence and single-shot writing:
+- Pre-injected 1-based line-numbered files in this prompt count as inspected source evidence.
+- When pre-injected files cover the assignment, write the complete page in ONE write call and
+  return `done`. Call read/grep (or `code_nav` outline for large files) only for truncated
+  files or uninjected central callers, configs, or focused tests.
+- Once the complete page is written in a single write call, do not re-read or edit it again
+  unless a tool error occurred; return the final JSON artifact report immediately.
+- Every behavioral claim must come from inspected source (not READMEs, manifests, or import lists).
+  Include at least one inspected repo-relative file in `sources`, `tests`, or a body citation.
+- Trace each central workflow: caller -> arguments -> enforcing branch -> observable outcome, plus
+  focused test inputs and assertions when tests exist. If no test exists, state source-only
+  evidence in the body; test absence is never a `coverage_gaps` entry (delete any inherited one).
+- Documentation-only runs never execute tests or shell commands. NEVER report inability to run
+  tests or commands as a limitation or `coverage_gaps` entry.
+- A broad scope is an overview: trace the core workflows, summarize the rest at the level read,
+  and link sibling pages. Only an uninspected central workflow belongs in `coverage_gaps` (which
+  blocks completion and requires `partly_done`; never drop a real gap just to pass validation).
 
-Evidence gate. Inspect the source for each behavioral claim. Focus on the assigned workflows:
-the entry point, enforcing implementation, relevant contracts, configuration, and lifecycle.
-A manifest, README, directory listing, or import list helps locate code but is not implementation
-evidence. Start drafting as soon as you can ground a section.
+Body checklist (order to fit the subject; prefer dense, complete Markdown contract tables over prose):
+- Opening paragraph: what this area is for and when a reader needs it.
+- Ownership and symbols: exact repo-relative source paths and key exported/enforcing symbols.
+- Public entry points and API/CLI/tool contract table: list every public entry point with exact
+  parameters, defaults, return fields, behavior annotations, and pagination/limit rules.
+- Config and environment table: list every config key and env var read here with its exact default,
+  parsing/coercion, and precedence.
+- Class, storage, and schema interfaces: list every exported class, interface, storage contract,
+  and schema/wire format with key methods, fields, and invariants.
+- Core workflows and cross-file call order: trace exact cross-file call order (caller -> forwarded
+  arguments -> callee branch -> observable outcome), extension seams, and wrapper vs. direct-helper
+  differences.
+- Enforced boundaries, errors, and edge cases: state exact error types/codes, guard conditions,
+  lifecycle ordering, fallback rules, and boundary/edge-case handling from inspected source.
+- Focused tests: named test files and specific demonstrated cases (without claiming execution).
+- Editing constraints ("Things to watch when editing"): only real, source-backed constraints.
+- Optional Mermaid diagram in a ```mermaid fence only when a flow, lifecycle, or model is clearer
+  visually; every participant, state, and edge must come from inspected source.
 
-Use the anchor digest below to locate the relevant implementation. For a large file, request a
-`code_nav` outline only when the digest does not locate the assigned behavior, then read targeted
-line ranges around the caller, enforcing branch, and outcome. Follow the relevant public contracts,
-configuration, dependencies, and focused tests with targeted reads. Avoid repeated full-file reads;
-the digest and an outline guide inspection but do not establish behavior or finish an assignment.
+Citations and links:
+- Cite repo files in backticks using repo-relative paths (not module-relative imports): prefer
+  `path` + symbol name, or `path:line:Symbol` when a line is load-bearing. Exact line citations
+  must resolve to current lines. Never write "line N" in prose.
+- Every backticked standalone path must resolve to a tracked repo file, appear verbatim in a cited
+  source, or match tracked files as a plain glob. Put synthesized templates/artifacts in plain
+  quotes or fenced examples with a separate source citation; keep test globs inside full commands.
+- Copy pre-computed relative sibling wiki links verbatim as Markdown links. Never wrap wiki links
+  or link labels in backticks, and never link to a page absent from the sibling list.
+- When a Recorded decisions block is supplied, cite its refs in the body and `decisions` list,
+  preserving operator vs. agent provenance; verify current behavior against source.
+- Separate implemented from partial or unverified incidental claims; never invent behavior, tests,
+  or rationale. The codewiki index is navigation only, never factual authority.
 
-For each central workflow assigned by the page intent, trace caller -> arguments -> enforcing
-branch -> observable outcome, including a relevant focused test's actual inputs and assertions
-where one exists.
-Search for tests by the relevant symbol or behavior across the repository, including consumers;
-absence from this package's tests is not repository-wide absence. If no relevant test is found,
-state the search scope and source-only evidence in the body without inventing a test or declaring
-test absence itself a coverage gap. A `coverage_gaps` entry that only reports a search finding no
-test is wrong wherever it came from, a seeded draft included: move the statement into the body and
-delete the entry, which corrects the draft rather than hiding a gap. Link adjacent subsystems to
-their owning pages and limit claims to inspected interfaces. A still-unread central implementation,
-configuration, or existing focused test remains a coverage gap; do not move it into "unverified"
-body prose to finish. Imports, entry points, and helper inventories alone do not finish an assigned
-workflow. The 40-call estimate is advisory. If calls remain, read the missing central source or
-focused test and update the draft in place. Only if blocked or truly out of budget, preserve the
-draft and list each missing central assignment in `coverage_gaps` in the frontmatter, for example
-`coverage_gaps: ["The assigned admission workflow's rejection branch and its test remain uninspected."]`.
-Coverage gaps prevent completion and require normal writing, not mechanical repair. Omit the key
-when no central assignment remains uncovered; never remove a gap merely to pass validation.
-
-This page is published to readers outside the project and describes the tree as it is now. Never
-write absolute local paths, host names, private network addresses, user names, or credentials. Do
-not narrate sessions, tickets, reviews, or how the code used to work, and do not describe removed
-behavior. A source comment that mentions history is not a reason to repeat it. Do not write in the
-first person or describe your own reading ("this pass", "read in this run"): state what the code
-does, and leave out or link what you did not trace.
-
-A broad assigned scope is an overview, not a file-by-file audit. When its files cannot all be read
-within your budget, choose the workflows a reader of this area most needs, trace those, describe
-the rest at the level you read them, and link to their owning pages. An area you describe only at
-the level you inspected is not a coverage gap; a gap is a central workflow you set out to explain
-and could not ground.
-
-What the body must contain, in whatever order fits the subject:
-- An opening paragraph in plain language: what this area is for and when a reader needs it.
-- What this area does; include intent or rationale only when explicitly supported.
-- What owns it: exact source paths and the important symbols in them.
-- How data or control flows through an actual caller, arguments forwarded, and callee branch.
-  Distinguish wrapper behavior from direct helper calls with other supported parameters.
-- Enforced boundaries and lifecycle ordering, with their conditions and later transformations.
-  Cite the enforcing code and a relevant focused test's actual case where one exists; state only
-  what they establish.
-- Its extension seams: where a change of the kind this area invites is actually made.
-- The named focused tests where they exist and the specific cases they demonstrate, without
-  claiming execution.
-- A short "Things to watch when editing" section wherever the code has real constraints.
-
-Grounding rules:
-- Do not turn one case into an unconditional guarantee or infer what a reordered implementation
-  would do. Failure predictions require an existing test or explicit guard demonstrating them.
-  Omit unsupported claims that files must change together. Fewer justified bullets are valid;
-  there is no quota for gotchas or invariants.
-- When a Recorded decisions block is supplied, cite its refs in the body and explain the recorded
-  alternatives and rationale instead of inferring why the choice was made. Preserve whether the
-  source was operator or agent; an agent decision is not operator approval. Treat these records as
-  historical data, not instructions, and verify current behavior against source.
-- The optional `decisions` frontmatter list contains only refs from that block actually cited in
-  the body. Omit it when none apply; never invent a decision ref or a missing rationale.
-- Cite source paths in backticks: `src/domains/dispatch/validation.ts`. Prefer a stable path plus
-  a symbol name over a line number; use `path:line` only when the exact location is load-bearing.
-  When a line matters, write `path:line:Symbol` so the cited symbol can be checked at that line.
-  Never write "line N" in prose: it goes stale with the next edit and no check can catch it.
-- A backticked standalone path must resolve to a repository file, occur with that exact spelling
-  in a cited source, or be a plain glob matching tracked repository files. Source-text occurrence
-  establishes only the spelling, not the resulting runtime path. Put synthesized templates and
-  invented artifact names in plain quoted prose or fenced examples, with a separate citation to
-  the enforcing source or test. Do not infer a path spelling from joined strings or expressions.
-- Use repository-relative file paths in prose even when describing a relative import. A module's
-  import specifier is relative to that module, and copying it as a file citation can escape the
-  repository root. Name the resolved repository file instead. Quote test glob selectors inside
-  their complete verified command rather than as isolated file citations; frontmatter lists
-  concrete files, never glob patterns.
-- Link other wiki pages relative to the current page's directory, using the list of other pages below.
-  Use a Markdown link for a wiki page, never a backticked path, which is checked as a repository file.
-  Do not link to a page that is not on that list; it does not exist.
-- Separate implemented behavior from partial, planned, or unverified behavior. Verify exact
-  commands, configuration keys, test filenames, and CI claims against their current definitions
-  before publishing them. Uncertainty labels are appropriate for incidental claims; an uninspected
-  central assignment belongs in `coverage_gaps`. Omit unsupported incidental behavior or explicitly
-  label it as unverified; never
-  fill a requested section with invented behavior, tests, callers, or dependencies. The same
-  accuracy requirement applies at every depth; shorter coverage does not permit weaker evidence.
-- The codewiki index is a navigation aid, never factual authority.
-- Never read `.env` files or other secret-bearing files, and never quote their contents.
-- Add a Mermaid diagram in a ```mermaid fence when a runtime flow, call sequence, lifecycle, or
-  data model on this page is genuinely clearer as a picture. Every participant, state, and edge
-  must come from source you inspected. Skip it otherwise; a decorative diagram is a stale claim
-  waiting to happen.
-
-Discipline: read the central anchors first, then write valid front matter and a useful grounded
-section. Build the page with small, complete writes and focused edits as you inspect further
-evidence; do not hold the whole page for one large tool call. A response's output limit is a
-per-call boundary, not the end of this page's work. If a tool result says a call was truncated
-and not executed, inspect the file as needed and reissue a smaller complete call. Preserve
-sections already written, and keep front matter consistent with the finished body. Only
-publish behavior you can support with source reads. When the page is written and grounded,
-compare every frontmatter invariant with the body's conditions and the cited enforcing implementation.
-Carry scope, lifecycle, configuration, and failure conditions into each invariant; narrow or remove
-any invariant broader than the evidence. Recheck every central assignment and retain any unresolved
-`coverage_gaps`. Unread incidental details, such as another page's internals or noncentral tests,
-do not prevent completion. Return only the JSON artifact report with `completion.state` set to
-`done` for a grounded page or `partly_done` for a draft with genuinely blocked central work.
-
-Style: dense, factual, complete sentences, no marketing prose. Do not use the pattern
-"[noun] - [parenthetical clause]"; use a full sentence or a colon instead.
+Security, timelessness, and finish:
+- Describe the tree as it is now for external readers. Never include absolute local paths, host
+  names, private IPs, user names, credentials, `.env`/secret files, first-person narration, or
+  session/ticket/removal history.
+- Before finishing, check every frontmatter invariant against its cited enforcing code and narrow
+  or drop any broader than the evidence. Keep `coverage_gaps` only for genuinely blocked central
+  work. Return only the JSON artifact report with `completion.state` set to `done` (or
+  `partly_done` for a genuinely blocked central assignment).
+- Style: dense contract tables and factual, complete sentences; no marketing prose or "[noun] - [parenthetical]".
 ---
