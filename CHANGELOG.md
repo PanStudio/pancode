@@ -5,14 +5,14 @@
 ### What's new
 
 - **A fuller prompt editor.** Drag, double-click or triple-click in the composer to select and auto-copy text, right-click to paste, extend selections with `Shift+arrows`, and scroll through long drafts. macOS `Cmd` deletion and movement keys work alongside Linux and Windows keys, `/preview` renders Markdown before you send, `/template` fills in structured task, bug or review prompts, and a single `Ctrl+C` clears a non-empty composer (`Ctrl+_` undoes it).
-- **Next-prompt suggestions.** After a turn settles, the empty composer shows a dimmed follow-up suggestion from a small model. Press `Tab` to accept it, or `Alt+A` (`Ctrl+G A`) to cycle through `recommended`, `bold`, `safe` and `stop` options. Turn it off with `interface.nextPromptSuggestions`.
-- **Themes, contrast and fonts.** Pick a look for the terminal and the PanCode window with `interface.theme` (`auto` or six curated themes including dark, light, soft and high-contrast variants), `interface.contrast` (`normal` or `high`), `interface.fontFamily` and `interface.fontSize`.
+- **Next-prompt suggestions.** When the `suggest` route has an eligible small model distinct from the main model, the empty composer can show a follow-up suggestion after a turn. Press `Tab` to accept it, or `Alt+A` (`Ctrl+G A`) to cycle through `recommended`, `bold`, `safe` and `stop` options. Turn it off with `interface.nextPromptSuggestions`.
+- **Themes, contrast and fonts.** Configure `interface.theme` (`auto` or six curated themes including dark, light, soft and high-contrast variants) and `interface.contrast` (`normal` or `high`) for the terminal and PanCode window, and `interface.fontFamily` and `interface.fontSize` for the PanCode window.
 - **Structured file diffs everywhere.** File edits render as structured diffs across the terminal transcript, CLI exports, ACP clients and the web app.
 - **Interactive worker tabs.** Open a running worker's tab in the PanCode window to watch its redacted file diffs and command output live, press `Space` to steer it, or press `x` twice to stop it.
 - **PanWiki inside the conversation.** Run `/context wiki generate`, `update`, `continue` or `stop` in chat with a zero-model-call preview of pages, model and likely cost before starting. Turn on `context.wiki.autoUpdate` for idle side-route refreshes, read the new operations page, and see freshness hints when source files change after landing.
 - **Repository scratchpad for Panos.** Panos keeps short per-repository working notes separate from your durable memory via the `scratchpad` tool. Inspect, export or clear them with `pancode memory scratchpad`.
-- **Shared window map, quick shell and task board.** The PanCode window strip, side rail, workers and web app share one live map of open and hidden tabs (with live memory cost on Linux). Press `Alt+~` for a focused shell pane beside or below Panos, and press `Right` or `/tasks` for the in-chat task board (`p` pops it out into a floating pane).
-- **Persistent terminals and broader attach.** Start a persistent remote-tab terminal on Linux with `pancode --persist` and reconnect with `pancode session reattach <id>`. Headless `pancode run` and `pancode acp` hosts now accept `--attach` and `/attach` clients too.
+- **Shared window map, quick shell and task board.** The PanCode window strip, side rail, workers and web app share one live map of open and hidden tabs. The window map and Agents hub show live process-tree memory for hidden tabs on Linux when available, and the tab strip shows a hidden-tab count and rolled-up status. Press `Alt+~` for a focused shell pane beside or below Panos, and press `Right` or `/tasks` for the in-chat task board (`p` pops it out into a floating pane).
+- **Persistent terminals and broader attach.** Start a persistent remote-tab terminal on Linux with `pancode --persist` and reconnect with `pancode session reattach <id>`. On Unix, headless `pancode run` and `pancode acp` hosts accept `--attach observe|approve|pair` (ACP sessions also support `/attach`; headless permission requests remain denied).
 
 **Changed, look here first**
 
@@ -20,25 +20,25 @@
 - Retired built-in runtimes: `alcf` (along with its Globus PKCE OAuth flow), `typesafe-jev`, `lemonade`, `lemonade-anthropic`, and the `flm` dialect.
 - Pressing `Ctrl+C` once now clears a non-empty composer (press `Ctrl+_` to undo). Pressing `Ctrl+C` on an empty composer still exits on the second press.
 - `Alt+O` now controls output density only and no longer opens the footer drawer. Press `Alt+U` (`Ctrl+G u`) to open the Expanded Footer switcher (Details, Fleet, Context and Decisions).
-- Sealed diagnostic shares now use format v2 with X-Wing hybrid KEM, and the hub index publishes a detached ML-DSA-65 companion signature alongside Ed25519.
+- The sealed diagnostic share format now uses v2 X-Wing hybrid encryption (sharing remains disabled in builds without a configured recipient key), and the hub index publishes a detached ML-DSA-65 companion signature alongside Ed25519.
 - On native Linux over SSH with neither `DISPLAY` nor `WAYLAND_DISPLAY` set, `install.sh` skips the PanCode window and its shell prompt hook unless you pass `--gui` or set `PANCODE_INSTALL_GUI=1`.
-- Plaintext HTTP and WebSocket connections now show transport warnings across onboarding, settings edits, trust cards, `pancode doctor` and `pancode gui --listen`.
+- Non-loopback HTTP and WebSocket connection URLs now show transport warnings across onboarding, settings edits, trust cards and `pancode doctor` (loopback warnings are suppressed), alongside a separate network HTTP warning on `pancode gui --listen`.
 
 ### Terminal
 
 - The prompt editor supports mouse drag selection, double-click word selection, triple-click line selection, edge auto-scroll, auto-copy on release, right-click paste, `Shift+arrows` selection, scrollable long drafts, and macOS `Cmd+Backspace`, `Cmd+Delete`, `Cmd+Left` and `Cmd+Right` alongside Linux and Windows keys.
 - Added `/preview` (and a conditional `Ctrl+G` entry when the composer is non-empty) to render a Markdown preview of your draft, and `/template` with task, bug and review presets that insert unsent text into the composer.
 - Pressing `Ctrl+C` once clears a non-empty composer (`Ctrl+_` restores it); pressing `Ctrl+C` twice on an empty composer exits as before.
-- After a completed turn, the empty composer shows a dimmed next-prompt suggestion from a small model on the `suggest` route. Press `Tab` to accept it, or `Alt+A` (`Ctrl+G A`) to cycle `recommended`, `bold`, `safe` and `stop` paths. Set `interface.nextPromptSuggestions: false` to disable it.
-- Four user-only settings configure appearance across the terminal and PanCode window: `interface.theme` (`auto`, `pancode-dark`, `pancode-light`, `pancode-dark-soft`, `pancode-light-soft`, `high-contrast-dark`, `high-contrast-light`), `interface.contrast` (`normal` or `high`), `interface.fontFamily` and `interface.fontSize`.
+- When the `suggest` route has an eligible small model distinct from the main model, the empty composer can show a follow-up suggestion after a turn. Press `Tab` to accept it, or `Alt+A` (`Ctrl+G A`) to cycle `recommended`, `bold`, `safe` and `stop` paths. Set `interface.nextPromptSuggestions: false` to disable it.
+- Four user-only settings configure appearance: `interface.theme` (`auto`, `pancode-dark`, `pancode-light`, `pancode-dark-soft`, `pancode-light-soft`, `high-contrast-dark`, `high-contrast-light`) and `interface.contrast` (`normal` or `high`) apply to both the terminal and PanCode window, while `interface.fontFamily` and `interface.fontSize` apply to the PanCode window only.
 - File edit tool results render as structured diffs in the terminal transcript and CLI exports.
 - Dock panels and extension workspaces share unified Full, Half and Small layout tiers. The Expanded Footer opens focused on `Alt+U` (`Ctrl+G u`) with a keyboard- and mouse-accessible switcher across Details, Fleet, Context and Decisions (`Left`/`Right`, `Tab`, `1` through `4`, `Esc` to return to chat), while `Alt+O` stays output density only.
 - Chat history distinguishes You and Panos speaker headers and uses single semantic glyphs for settled action outcomes.
-- Pressing `Left`, `Up` or `Esc` returns focus to chat from the Agents and Tasks views.
+- Press `Left` or `Esc` to return to chat from Agents or Tasks. In Agents, `Up` also returns when it cannot move to another run or tab.
 - Pressing `Right` on an empty composer or running `/tasks` opens the in-chat task board everywhere. Inside the PanCode window, press `p` on the board to pop it out into a floating pane beside the chat.
 - Press `Alt+~` inside the PanCode window to open a focused local shell pane beside or below Panos.
 - Settled Fleet failure entries clear from the footer after ten seconds.
-- Report status is scoped to the current session (capped at 15 rows and never showing draft bodies, secrets or local paths), report review queues drafts only on attended surfaces (refusing headless and ACP callers while keeping the draft), and forgetting an unsent draft requires `f` then `d` confirmation.
+- The `report` tool lists up to 15 reports from this session (without draft bodies, secrets or local paths) and queues reviews only when an interactive review surface is available (refusing headless and ACP callers while keeping the draft). In the review overlay, press `f` then `d` to forget an unsent draft.
 - Attended `pancode models` lists detected, unconfigured loopback local model servers without modifying your settings.
 - Improved transcript scrolling while streaming and session resume responsiveness, and restored a send-now draft to the composer when submission declines admission.
 
@@ -47,7 +47,8 @@
 - Updated the bundled PanCode window (PanTerm) to 0.5.32-17.
 - Worker view tabs render bounded, secret-redacted file diffs and command output using the main session's renderers, with owner-authenticated `Space` to steer and two-press `x` to stop.
 - The tab strip, side rail, terminal tool, dispatched workers and web app share one live window map and unified surface state marks across tabs and panes.
-- Hidden tabs appear in the window map, the Agents hub and the tab strip's hidden-count menu with rolled-up status marks and live per-surface memory cost on Linux. PanCode sessions are never opened hidden or hidden later.
+- Hidden tabs appear in the window map and Agents hub with live process-tree memory on Linux when available, and in the tab strip's hidden-tab count menu with rolled-up status marks. PanCode sessions are never opened hidden or hidden later.
+- The `terminal` tool can move panes, place floating views and hide or show eligible tabs.
 - Finished tabs and tabs needing attention use distinct tab island colors, and split tabs keep status marks per pane with the most urgent state rolled up to the tab.
 - Tabs belonging to a session group together, and background groups fold into stacks that count waiting and working tabs.
 - A popped-out floating task board stays open across turns and comes back when you resume the session.
@@ -63,10 +64,10 @@
 
 ### Context and wiki
 
-- Added `/context wiki generate`, `update`, `continue` and `stop` inside chat with checkpointed staging and a zero-model-call preflight preview showing planned pages, model and likely cost. The CLI `pancode context wiki` adds `--preview`, `--side` and `--max-pages`.
-- Added per-project `context.wiki.autoUpdate` for idle side-route wiki refreshes (three changed pages per pass on `routes.side`).
-- PanWiki now generates an operations page alongside contracts and module interfaces, marks out-of-date pages in `<wiki>` prompt hints, and flags source changes after a fleet landing.
-- Wiki generation keeps partial pages a writer finishes with a limitation, repairs non-path citations, bounds fresh generate previews by the planner ceiling, and fills sparse plans up to a codemap area floor so the wiki covers the repository.
+- Added `/context wiki generate`, `update`, `continue` and `stop` inside chat with checkpointed staging (`generate`, `update` and `continue` show a zero-model-call preflight preview of planned pages, model and likely cost, while `stop` pauses without a preview). The CLI `pancode context wiki` adds `--preview`, `--side` and `--max-pages`.
+- Added per-project `context.wiki.autoUpdate` for idle side-route wiki refreshes, processing up to three changed pages per pass on `routes.side`.
+- PanWiki generates an operations page when operational sources are present alongside contracts and module interfaces, marks out-of-date pages in `<wiki>` prompt hints, and flags source changes after a fleet landing.
+- Wiki generation keeps partial pages a writer finishes with a limitation, repairs non-path citations, and bounds fresh generate previews by the planner ceiling. Sparse wiki plans now cover more repository areas.
 - `context.toolResultMaxBytes` is now honored end-to-end for Bash and MCP tool results, including mixed-media MCP responses and gateway chains.
 - Settings validation now warns when `safety.limits.observationBytesPerTurn` or `safety.limits.templateObservationBytesPerTurnMax` is set below the 1024-byte slice floor.
 - `context init` retries bootstrap after wrapped schema refusals and omits shell variable assignments from generated CI verification steps.
@@ -74,21 +75,21 @@
 ### Sessions and memory
 
 - Added a repository-only Panos scratchpad stored per Git repository at `<stateDir>/memory/scratchpad/<repoKey>.json` (owner-only, up to 64 entries, 30-day default lifetime, rejecting secrets), accessible via the `scratchpad` tool and `pancode memory scratchpad list|export|clear`.
-- Added `--attach observe|approve|pair` and `/attach` support on ACP (`pancode acp`) and headless (`pancode run`) session hosts.
+- On Unix, `pancode run` and `pancode acp` accept `--attach observe|approve|pair`, and ACP sessions also support `/attach`. Headless permission requests remain denied.
 - Added persistent full terminals on Linux via `herdr` using `pancode --persist` and `pancode session reattach <id>`, with kernel birth-token verification before signaling or claiming remote-tab processes and cleanup of stale sockets and dead hosts.
 - Unresponsive compaction streams and provider streams now cut cleanly on turn cancel instead of hanging.
 - Hardened ACP session lifecycle: serialized hosted reopens, rolled back failed `session/new` and session restores, cancelled all queued permission cards when a turn is cancelled, routed attach interrupts through ACP cancel with input-grant checks, and avoided running replay preparation twice on `session/load`.
-- Hardened mailbox fencing and turn-queue recovery so uninjected in-flight queue entries reclaim on turn settlement and session boards stay synchronized on reattach.
+- Queued messages not delivered before a turn ends return to the queue, and session boards stay synchronized on reattach.
 
 ### Models and connections
 
 - Retired the built-in `alcf` runtime (and its Globus PKCE OAuth flow), `typesafe-jev`, `lemonade`, `lemonade-anthropic` and the `flm` dialect.
-- Model inventory provenance is now tracked exclusively as `probe` or `cache`, including authoritative empty lists, so automatic routing, pins, model refusals and SDK cache freshness stay grounded in a confirmed inventory.
+- Only live probes and fresh cached listings count as confirmed model inventories, including empty lists. Configured models and catalog or subscription hints remain distinguishable fallbacks, keeping automatic routing, pins, model refusals and SDK cache freshness grounded in confirmed inventories.
 - Setup and attended `pancode models` passively discover unconfigured local model servers on loopback addresses only without altering saved connections.
 - `pancode connections` flags expired stored OAuth tokens as `expired` with the next step from `pancode doctor`, and `--json` includes `authExpired` and `authDiagnostic`.
 - Onboarding offers an existing GitHub Copilot login only when one is actually detected.
-- Added plaintext HTTP and WebSocket transport warnings across onboarding, settings edits, batch previews, discovery, trust cards, `pancode doctor` and `pancode gui --listen`.
-- Derived long-context compaction price-tier ceilings from the reference tariff and table-drove model ID classes.
+- Added transport warnings for non-loopback HTTP and WebSocket connection URLs across onboarding, settings edits, batch previews, discovery, trust cards and `pancode doctor` (loopback warnings are suppressed), alongside the separate `pancode gui --listen` network HTTP warning.
+- Long-context compaction uses the model's price tiers when available and otherwise consults the reference tariff.
 
 ### Workers and verification
 
@@ -99,16 +100,17 @@
 - Bash timeout results now carry `details.timedOutBy` (`timeout`, `run-deadline` or `idle`), with a unified default timeout across Bash, `!` lines and ACP terminals.
 - The loop guard now stops alternating shell commands whose output never changes.
 - Live local orphan workers whose parent orchestrator died are reaped after verifying real kernel birth tokens.
-- Parked and cancelling workers are preserved across session switches and retired cleanly on foreign settlement, collective seat recovery handles repeated crashes across proven-gone owners, and settled worker flow restrictions attribute to the owning session and its forks.
+- Worker status stays accurate across session switches and repeated crashes, and settled worker flow restrictions attribute to the owning session and its forks.
 
 ### Safety, hub and command line
 
 - Raised the minimum supported Node.js version to 24.7.0.
-- Upgraded sealed diagnostic shares to format v2 using X-Wing hybrid KEM, and fixed regex handling on large shares and UTC expiry validation.
+- The sealed diagnostic share format now uses v2 X-Wing hybrid encryption (sharing remains disabled in builds without a configured recipient key), and fixed regex handling on large shares and UTC expiry validation.
 - The hub index now publishes a detached ML-DSA-65 companion signature alongside Ed25519 (with Ed25519 verification in this release ahead of dual enforcement), preserving sequence and revocation floors across refresh.
 - Added the native `skill:harden` pack with a Node-builtin `tls-probe.mjs` script for TLS key-share inspection.
 - `install.sh` skips provisioning the PanCode window and adding its shell prompt hook on headless Linux SSH sessions unless `--gui` or `PANCODE_INSTALL_GUI=1` is set.
-- Confined shell approval asks are now decided by their actual findings rather than the fixture tool, and literal fixtures and proved worker scratch commands are admitted cleanly.
+- Sandboxed workers need fewer unnecessary approvals for commands that write only inside their allowed workspace or scratch directory.
+- Linked Git worktrees can reuse the main checkout's approval for identical settings files.
 
 ## 0.9.11 - 2026-12-13
 
