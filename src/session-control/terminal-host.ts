@@ -19,6 +19,7 @@ import { basename, dirname, join } from "node:path";
 import { isSafeId } from "../core/safe-id.js";
 import type { LaunchFirst, SessionLaunch } from "../domains/agentives/mail-ops.js";
 import { attachSocketReady } from "../domains/attach/index.js";
+import { WORKER_CONTROL_TOKEN_ENV } from "../domains/dispatch/worker-control-mailbox.js";
 import {
 	PANTERM_CLOSE_AFTER_RUN_FLAG,
 	PANTERM_LANE_FLAG,
@@ -215,6 +216,8 @@ export interface TerminalHostOptions {
 	readonly sessionId: () => string | null;
 	/** Binds the host on its first op; absent loads `terminal-binding.ts`. */
 	readonly bind?: () => Promise<TerminalBinding | { readonly unavailable: string }>;
+	/** Mint an owner-authenticated worker-control token for a local worker-view tab. */
+	readonly mintWorkerControlToken?: (runId: string) => string | null;
 }
 
 const SURFACE_UNAVAILABLE: Readonly<Record<"run" | "acp", string>> = {
@@ -279,10 +282,15 @@ async function programFor(
 	plan: TerminalOpenPlan,
 	binding: TerminalBinding,
 	sessionId: string,
+	mintWorkerControlToken?: (runId: string) => string | null,
 ): Promise<TerminalResult<{ program: TerminalProgram; taskId?: string; launchToken?: string; note?: string }>> {
 	const pancode = (args: readonly string[], title: string, env: Readonly<Record<string, string>> = {}) =>
 		binding.program(
-			[...binding.pancode, ...args, ...(TERMINAL_VIEW_KINDS.has(plan.kind) ? [viewOwnerArg(sessionId)] : [])],
+			[
+				...binding.pancode,
+				...args,
+				...(TERMINAL_VIEW_KINDS.has(plan.kind) || plan.kind === "worker-view" ? [viewOwnerArg(sessionId)] : []),
+			],
 			{ cwd: plan.cwd, title: pantermTabTitle(title) },
 			{ ...binding.homeEnv, ...env },
 		);
@@ -331,14 +339,20 @@ async function programFor(
 		];
 		const workerViewEntry = resolveWorkerViewEntry(binding.pancode);
 		const title = plan.title ?? "Worker view";
-		built =
-			workerViewEntry !== null && binding.pancode[0] !== undefined
-				? binding.program(
-						[binding.pancode[0], workerViewEntry, plan.run ?? "", "--all", ...lane, viewOwnerArg(sessionId)],
-						{ cwd: plan.cwd, title: pantermTabTitle(title) },
-						binding.homeEnv,
-					)
-				: pancode(["fleet", "view", plan.run ?? "", "--follow", "--all", ...lane], title);
+		if (workerViewEntry !== null && binding.pancode[0] !== undefined) {
+			// Every owned worker-view surface (tab, split, or float) gets the control token consistently;
+			// `worker-view` is excluded from `TERMINAL_VIEW_KINDS`, so `terminal send` always asks the operator.
+			const controlToken = plan.run ? (mintWorkerControlToken?.(plan.run) ?? null) : null;
+			const env =
+				controlToken !== null ? { ...binding.homeEnv, [WORKER_CONTROL_TOKEN_ENV]: controlToken } : binding.homeEnv;
+			built = binding.program(
+				[binding.pancode[0], workerViewEntry, plan.run ?? "", "--all", ...lane, viewOwnerArg(sessionId)],
+				{ cwd: plan.cwd, title: pantermTabTitle(title) },
+				env,
+			);
+		} else {
+			built = pancode(["fleet", "view", plan.run ?? "", "--follow", "--all", ...lane], title);
+		}
 	} else if (plan.kind === "dashboard") {
 		built =
 			plan.where === "float"
@@ -398,6 +412,42 @@ function resolveCloseTarget(entry: TerminalEntry, current: TerminalSnapshot): Te
 		}
 	}
 	return { ok: true, targetId: entry.id };
+}
+
+/** Wait for a newly launched child to claim its staged launch token without failing the open on timeout or abort. */
+async function awaitLaunchCheckIn(
+	binding: TerminalBinding,
+	sessionId: string,
+	launchToken: string,
+	disposeSignal: AbortSignal,
+	signal: AbortSignal | undefined,
+): Promise<TerminalResult<{ readonly session?: string; readonly note?: string }>> {
+	if (binding.awaitLaunch === undefined) return { ok: true };
+	const waitAbort = new AbortController();
+	const onAbort = (): void => waitAbort.abort();
+	if (disposeSignal.aborted || signal?.aborted) waitAbort.abort();
+	else {
+		disposeSignal.addEventListener("abort", onAbort, { once: true });
+		signal?.addEventListener("abort", onAbort, { once: true });
+	}
+	let child: string | null = null;
+	try {
+		child = await binding.awaitLaunch(sessionId, launchToken, LAUNCH_CHECK_IN_MS, waitAbort.signal);
+	} catch {
+		// Failing to observe check-in never turns an opened surface into a failed launch.
+		child = null;
+	} finally {
+		disposeSignal.removeEventListener("abort", onAbort);
+		signal?.removeEventListener("abort", onAbort);
+	}
+	if (disposeSignal.aborted) return failure("unavailable", "the session this terminal host served has ended");
+	if (child !== null) return { ok: true, session: child };
+	return {
+		ok: true,
+		note: signal?.aborted
+			? "stopped waiting for the new session to check in; the agents list action shows it as a child once it does"
+			: `the new session has not checked in after ${LAUNCH_CHECK_IN_MS / 1000} s; the agents list action shows it as a child once it does`,
+	};
 }
 
 export function createTerminalHost(options: TerminalHostOptions): TerminalHost {
@@ -603,7 +653,7 @@ export function createTerminalHost(options: TerminalHostOptions): TerminalHost {
 				return { ok: true, entry, note: "The task board was already open." };
 			}
 		}
-		const built = await programFor(plan, binding, sessionId);
+		const built = await programFor(plan, binding, sessionId, options.mintWorkerControlToken);
 		if (!built.ok) return built;
 		if (disposed || callerAborted() || sessionId !== options.sessionId())
 			return failure("failed", "session changed before opening surface");
@@ -673,29 +723,10 @@ export function createTerminalHost(options: TerminalHostOptions): TerminalHost {
 		let session: string | undefined;
 		let note = built.note;
 		if (built.launchToken !== undefined && binding.awaitLaunch !== undefined) {
-			const waitAbort = new AbortController();
-			const onAbort = (): void => waitAbort.abort();
-			if (disposed || callerAborted()) waitAbort.abort();
-			else {
-				disposeAbort.signal.addEventListener("abort", onAbort, { once: true });
-				signal?.addEventListener("abort", onAbort, { once: true });
-			}
-			let child: string | null = null;
-			try {
-				child = await binding.awaitLaunch(sessionId, built.launchToken, LAUNCH_CHECK_IN_MS, waitAbort.signal);
-			} catch {
-				// Failing to observe check-in never turns an opened surface into a failed launch.
-				child = null;
-			} finally {
-				disposeAbort.signal.removeEventListener("abort", onAbort);
-				signal?.removeEventListener("abort", onAbort);
-			}
-			if (disposed) return failure("unavailable", "the session this terminal host served has ended");
-			if (child !== null) session = child;
-			else if (callerAborted())
-				note = "stopped waiting for the new session to check in; the agents list action shows it as a child once it does";
-			else
-				note = `the new session has not checked in after ${LAUNCH_CHECK_IN_MS / 1000} s; the agents list action shows it as a child once it does`;
+			const checkedIn = await awaitLaunchCheckIn(binding, sessionId, built.launchToken, disposeAbort.signal, signal);
+			if (!checkedIn.ok) return checkedIn;
+			session = checkedIn.session;
+			if (checkedIn.note !== undefined) note = checkedIn.note;
 		}
 		const refreshed = await snapshot();
 		const entry = refreshed.ok ? refreshed.snapshot.entries.find((item) => item.paneId === paneId) : undefined;
@@ -879,7 +910,11 @@ export function createTerminalHost(options: TerminalHostOptions): TerminalHost {
 				const views = registry
 					.snapshot(options.sessionId(), paneId, tabId)
 					.entries.filter(
-						(entry) => entry.openedHere && entry.launch && TERMINAL_VIEW_KINDS.has(entry.launch) && !entry.exited,
+						(entry) =>
+							entry.openedHere &&
+							entry.launch &&
+							(TERMINAL_VIEW_KINDS.has(entry.launch) || entry.launch === "worker-view") &&
+							!entry.exited,
 					);
 				// Never close a container: a command may now share it. The views also follow the owner across crashes.
 				void bound.then((binding) => {

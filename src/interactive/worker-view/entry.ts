@@ -64,6 +64,9 @@ function parseArgv(args: readonly string[]): ParsedWorkerViewArgv | string {
 }
 
 async function main(): Promise<void> {
+	const controlToken = process.env.PANCODE_WORKER_CONTROL_TOKEN?.trim() || null;
+	delete process.env.PANCODE_WORKER_CONTROL_TOKEN;
+
 	const rawArgs = process.argv.slice(2);
 	const owner = viewOwner(rawArgs);
 	const parsed = parseArgv(owner ? rawArgs.slice(0, -1) : rawArgs);
@@ -79,14 +82,17 @@ async function main(): Promise<void> {
 		return;
 	}
 	const { runWorkerView } = await import("./run.js");
-	process.exitCode = await runWorkerView({
-		runId,
-		all: parsed.all,
-		pantermLane: parsed.pantermLane,
-		closeAfterRun: parsed.closeAfterRun,
-		parentTabId: parsed.parentTabId,
-		owner,
-	});
+	process.exitCode = await runWorkerView(
+		{
+			runId,
+			all: parsed.all,
+			pantermLane: parsed.pantermLane,
+			closeAfterRun: parsed.closeAfterRun,
+			parentTabId: parsed.parentTabId,
+			owner,
+		},
+		controlToken,
+	);
 }
 
 void main().catch((error: unknown) => {

@@ -7,8 +7,10 @@
  * Sanitization, secret redaction, glyph tables and money formatting stay in the interactive renderer.
  */
 
+import type { RunFeedOutputEntry, WorkerCommandOutputPreview } from "../../domains/dispatch/run-event-journal.js";
 import type { RunFeedLine } from "../../domains/dispatch/run-feed.js";
 import type { RunEnvelope } from "../../domains/dispatch/types.js";
+import type { DiffDocument } from "./diff-model.js";
 import { runSurfaceState, type SurfaceState } from "./surface-state.js";
 
 export type WorkerViewSurfaceState = Exclude<SurfaceState, "idle">;
@@ -61,6 +63,8 @@ export interface WorkerToolSegment {
 	pairing: WorkerToolPairing;
 	unresolved?: true;
 	unretainedNote?: WorkerToolUnretainedNote;
+	diffDoc?: DiffDocument;
+	outputPreview?: WorkerCommandOutputPreview;
 }
 
 export type WorkerNoticeLevel = "info" | "success" | "warning" | "error" | "retry";
@@ -123,6 +127,7 @@ export interface WorkerViewState {
 export interface BuildWorkerViewStateInput {
 	readonly run: RunEnvelope;
 	readonly lines: readonly RunFeedLine[];
+	readonly outputs?: readonly RunFeedOutputEntry[];
 	readonly journalPresent: boolean;
 	readonly journalUnavailableReason?: string;
 	readonly journalPath: string;
@@ -135,7 +140,7 @@ export interface BuildWorkerViewStateInput {
 	readonly priorTransitions?: readonly WorkerTransitionSegment[];
 }
 
-const EDIT_WRITE_TOOLS: ReadonlySet<string> = new Set(["edit", "write"]);
+const EDIT_WRITE_TOOLS: ReadonlySet<string> = new Set(["edit", "write", "artifact"]);
 const SHELL_VERIFY_TOOLS: ReadonlySet<string> = new Set(["bash", "run_script", "verify"]);
 
 const QUIET_EVENTS: ReadonlySet<string> = new Set([
@@ -291,6 +296,47 @@ function applyToolFinish(
 	if (target.detail === undefined && line.detail !== undefined) target.detail = line.detail;
 	const note = unretainedNoteFor(target.tool, target.notExecuted);
 	if (note !== undefined) target.unretainedNote = note;
+}
+
+function findToolSegmentForOutput(
+	segments: readonly WorkerViewSegment[],
+	entry: RunFeedOutputEntry,
+): WorkerToolSegment | null {
+	if (entry.callId !== undefined) {
+		if (entry.callId.length === 0) return null;
+		for (let i = segments.length - 1; i >= 0; i -= 1) {
+			const seg = segments[i];
+			if (seg?.kind === "tool" && seg.callId === entry.callId) return seg;
+		}
+		return null;
+	}
+	const candidates: WorkerToolSegment[] = [];
+	for (const seg of segments) {
+		if (
+			seg.kind === "tool" &&
+			seg.tool === entry.tool &&
+			seg.callId === undefined &&
+			seg.diffDoc === undefined &&
+			seg.outputPreview === undefined
+		) {
+			candidates.push(seg);
+		}
+	}
+	return candidates.length === 1 ? (candidates[0] ?? null) : null;
+}
+
+function foldRunFeedOutputs(
+	segments: readonly WorkerViewSegment[],
+	outputs: readonly RunFeedOutputEntry[] | undefined,
+): void {
+	if (outputs === undefined || outputs.length === 0) return;
+	for (const entry of outputs) {
+		const target = findToolSegmentForOutput(segments, entry);
+		if (target === null) continue;
+		if (entry.diffDoc !== undefined) target.diffDoc = entry.diffDoc;
+		if (entry.outputPreview !== undefined) target.outputPreview = entry.outputPreview;
+		delete target.unretainedNote;
+	}
 }
 
 /**
@@ -510,6 +556,7 @@ export function buildWorkerViewState(input: BuildWorkerViewStateInput): WorkerVi
 			pending.unresolved = true;
 		}
 	}
+	foldRunFeedOutputs(segments, input.outputs);
 
 	const header: WorkerHeaderFacts = {
 		runId: run.id,

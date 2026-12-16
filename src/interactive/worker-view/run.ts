@@ -1,10 +1,12 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 /**
- * Bounded read-only PanTerm worker view runner (#69).
+ * Bounded PanTerm worker view runner (#69).
  *
- * Strictly read-only: reads durable ledger, feed, telemetry and trust records;
- * performs zero cross-process writes, zero control-file mutations, zero synthetic keys.
+ * Reads durable ledger, feed, feed-outputs, telemetry and trust records.
+ * When launched with a per-pane `PANCODE_WORKER_CONTROL_TOKEN` and `--view-owner`,
+ * also sends owner-authenticated steer and cancel requests through the session's
+ * worker-control mailbox.
  */
 
 import { readSettings } from "../../core/config.js";
@@ -22,6 +24,7 @@ import {
 } from "../../core/views/worker-view-model.js";
 import { pancodeStateDir } from "../../core/xdg.js";
 import { compromisedSuccess } from "../../domains/dispatch/gate-verdict.js";
+import { readRunFeedOutputs, WORKER_CONTROL_STEER_MAX_CHARS } from "../../domains/dispatch/index.js";
 import { dispatchOwnership } from "../../domains/dispatch/ownership.js";
 import { feedNeedsInput, RUN_FEED_READ_TAIL_BYTES, readRunFeed, runFeedPath } from "../../domains/dispatch/run-feed.js";
 import { callReportedModelLabel, responseModelIdWords } from "../../domains/dispatch/run-upstream.js";
@@ -34,8 +37,9 @@ import { runAggregateModel } from "../../domains/telemetry/read-model-cost.js";
 import { runCallsReport } from "../../domains/telemetry/read-model-reports.js";
 import { runTelemetry } from "../../domains/telemetry/read-model-runs.js";
 import { loadRunCallsTelemetrySource } from "../../domains/telemetry/telemetry-source.js";
-import { matchesKey, TuiAltScreen } from "../../engine/tui.js";
+import { Input, matchesKey, TuiAltScreen } from "../../engine/tui.js";
 import { PassiveProcessTerminal } from "../../engine/tui-primitives.js";
+import { hostOwnerState } from "../../lib/heartbeat/heartbeat.js";
 import {
 	focusPantermTab,
 	isPantermControlAvailable,
@@ -46,7 +50,16 @@ import {
 import { createTabMarkPump, type TabMarkPump } from "../../lib/panterm/tab-mark-pump.js";
 import { pantermTabTitle } from "../../lib/panterm/thread-tabs.js";
 import { followViewOwner, type ViewOwner } from "../../lib/panterm/view-owner.js";
-import { renderMissingRunView, renderWorkerBody, renderWorkerFooter, renderWorkerHeader } from "./transcript.js";
+import { sendWorkerControlAction, workerControlOutcomeNote } from "./control.js";
+import {
+	type QueuedTerminalState,
+	renderMissingRunView,
+	renderQueuedRunView,
+	renderWorkerBody,
+	renderWorkerFooter,
+	renderWorkerHeader,
+	renderWorkerSteerBar,
+} from "./transcript.js";
 
 const LIVE_POLL_MS = 250;
 const POST_TERMINAL_POLL_MS = 2_000;
@@ -230,6 +243,7 @@ function loadWorkerSnapshot(
 
 	const stateDir = pancodeStateDir();
 	const feed = readRunFeed(runId, { stateDir, tailBytes: RUN_FEED_READ_TAIL_BYTES });
+	const outputsResult = readRunFeedOutputs(runId, { stateDir });
 	const evidence = readEvidence(stateDir, run);
 	const source = loadRunCallsTelemetrySource(stateDir, runId);
 	const telemetry = runTelemetry(runId, source, { now: new Date() });
@@ -274,6 +288,7 @@ function loadWorkerSnapshot(
 	const state = buildWorkerViewState({
 		run,
 		lines: feed.lines,
+		outputs: outputsResult.entries,
 		journalPresent: feed.present,
 		...(!feed.present ? { journalUnavailableReason: journalUnavailableReasonOf(run) } : {}),
 		journalPath: runFeedPath(runId, stateDir),
@@ -354,11 +369,141 @@ async function runMissingView(
 	});
 }
 
-export async function runWorkerView(args: WorkerViewArgs): Promise<number> {
-	const seesRun = buildVisibilityPredicate(args.all);
-	const laneMode = resolveLaneMode(args, process.env);
-	const effectiveParentTabId = laneMode?.parentTabId ?? args.parentTabId;
+interface WorkerFrameInput {
+	readonly snapshot: LoadedWorkerSnapshot | null;
+	readonly awaitingStart: boolean;
+	readonly queuedTerminal: QueuedTerminalState | null;
+	readonly activeRunId: string;
+	readonly width: number;
+	readonly rows: number;
+	readonly effectiveParentTabId: string | null;
+	readonly taskExpanded: boolean;
+	readonly steerOpen: boolean;
+	readonly steerTargetGone: boolean;
+	readonly steerInput: Input;
+	readonly stickToBottom: boolean;
+	readonly scrollOffset: number;
+	readonly transientNote: string | null;
+	readonly canSteer: boolean;
+	readonly cancelArmed: boolean;
+	readonly controlBusy: boolean;
+}
 
+interface WorkerFrameOutput {
+	readonly lines: string[];
+	readonly bodyHeight: number;
+	readonly maxScroll: number;
+	readonly scrollOffset: number;
+	readonly stickToBottom: boolean;
+}
+
+function readOnlyControlHint(parentTabId: string | null): string {
+	return parentTabId !== null
+		? "Read-only view — press p to return to Panos to stop or steer"
+		: "Read-only view — stop and steer are unavailable here";
+}
+
+function queuedTerminalForOutcome(
+	action: "cancel" | "steer",
+	outcome: Awaited<ReturnType<typeof sendWorkerControlAction>>,
+): QueuedTerminalState | null {
+	if (outcome.kind === "owner_gone") return "ended";
+	if (action === "cancel" && outcome.kind === "receipt") {
+		if (outcome.receipt.status === "accepted") return "canceled";
+		if (outcome.receipt.status === "too_late") return "ended";
+	}
+	return null;
+}
+
+function renderWorkerFrame(input: WorkerFrameInput): WorkerFrameOutput {
+	if (input.snapshot === null) {
+		const lines =
+			input.awaitingStart || input.queuedTerminal !== null
+				? renderQueuedRunView({
+						runId: input.activeRunId,
+						width: input.width,
+						rows: input.rows,
+						parentTabId: input.effectiveParentTabId,
+						transientNote: input.transientNote,
+						cancelArmed: input.cancelArmed,
+						controlBusy: input.controlBusy,
+						terminalState: input.queuedTerminal,
+					})
+				: renderMissingRunView(
+						input.activeRunId,
+						`run '${input.activeRunId}' left the ledger.`,
+						input.width,
+						input.rows,
+						input.effectiveParentTabId,
+					);
+		return { lines, bodyHeight: 1, maxScroll: 0, scrollOffset: 0, stickToBottom: true };
+	}
+	const headerLines = renderWorkerHeader(input.snapshot.state.header, input.width, input.rows, input.taskExpanded);
+	const bodyLines = renderWorkerBody(input.snapshot.state, input.width);
+	const steerLines = input.steerOpen
+		? [renderWorkerSteerBar(input.snapshot.state.header.agentId, input.steerInput, input.width, input.steerTargetGone)]
+		: [];
+	const bodyHeight = Math.max(1, input.rows - headerLines.length - steerLines.length - 1);
+	const maxScroll = Math.max(0, bodyLines.length - bodyHeight);
+
+	let scrollOffset = input.scrollOffset;
+	let stickToBottom = input.stickToBottom;
+	if (stickToBottom) {
+		scrollOffset = maxScroll;
+	} else {
+		scrollOffset = Math.max(0, Math.min(scrollOffset, maxScroll));
+		if (scrollOffset >= maxScroll) stickToBottom = true;
+	}
+
+	const visibleBody = bodyLines.slice(scrollOffset, scrollOffset + bodyHeight);
+	while (visibleBody.length < bodyHeight) visibleBody.push("");
+
+	const scrollIndicator =
+		!stickToBottom && maxScroll > 0
+			? `${scrollOffset + 1}-${Math.min(bodyLines.length, scrollOffset + bodyHeight)}/${bodyLines.length}`
+			: null;
+
+	const footerLine = renderWorkerFooter({
+		width: input.width,
+		parentTabId: input.effectiveParentTabId,
+		transientNote: input.transientNote,
+		scrollIndicator,
+		controllable: input.canSteer,
+		cancelArmed: input.cancelArmed,
+		controlBusy: input.controlBusy,
+		agentId: input.snapshot.state.header.agentId,
+		steerOpen: input.steerOpen,
+		steerTargetGone: input.steerTargetGone,
+	});
+
+	return {
+		lines: [...headerLines, ...visibleBody, ...steerLines, footerLine],
+		bodyHeight,
+		maxScroll,
+		scrollOffset,
+		stickToBottom,
+	};
+}
+
+function writeNonTtyWorkerSnapshot(activeRunId: string, snapshot: LoadedWorkerSnapshot | null): number {
+	if (snapshot === null) {
+		process.stderr.write(`pancode worker-view: run '${activeRunId}' is queued or unavailable.\n`);
+		return 2;
+	}
+	const width =
+		typeof process.stdout.columns === "number" && process.stdout.columns >= 40 ? process.stdout.columns : 100;
+	const lines = [
+		...renderWorkerHeader(snapshot.state.header, width, DEFAULT_ROWS, true),
+		...renderWorkerBody(snapshot.state, width),
+	];
+	process.stdout.write(`${lines.join("\n")}\n`);
+	return 0;
+}
+
+async function resolveInitialRunId(
+	args: WorkerViewArgs,
+	seesRun: (run: RunEnvelope) => boolean,
+): Promise<{ readonly runId: string } | { readonly candidates: string[] }> {
 	let resolved = resolveVisibleRunId(args.runId, seesRun);
 	if (!("runId" in resolved) && resolved.candidates.length === 0 && args.pantermLane) {
 		for (let attempt = 0; attempt < LEDGER_LAG_ATTEMPTS; attempt += 1) {
@@ -369,8 +514,22 @@ export async function runWorkerView(args: WorkerViewArgs): Promise<number> {
 			if ("runId" in resolved || resolved.candidates.length > 0) break;
 		}
 	}
+	return resolved;
+}
 
-	if (!("runId" in resolved)) {
+export async function runWorkerView(args: WorkerViewArgs, controlToken: string | null = null): Promise<number> {
+	const seesRun = buildVisibilityPredicate(args.all);
+	const laneMode = resolveLaneMode(args, process.env);
+	const effectiveParentTabId = laneMode?.parentTabId ?? args.parentTabId;
+	const hasControlChannel = controlToken !== null && args.owner !== undefined;
+
+	const resolved = await resolveInitialRunId(args, seesRun);
+	let activeRunId: string;
+	if ("runId" in resolved) {
+		activeRunId = resolved.runId;
+	} else if (resolved.candidates.length === 0 && hasControlChannel) {
+		activeRunId = args.runId;
+	} else {
 		const reason =
 			resolved.candidates.length === 0
 				? `run '${args.runId}' was not found or is outside this workspace's visibility scope.`
@@ -384,7 +543,6 @@ export async function runWorkerView(args: WorkerViewArgs): Promise<number> {
 		return ledger.runs;
 	};
 
-	let activeRunId = resolved.runId;
 	const visitedRunIds = new Set<string>([activeRunId]);
 	const transitions: WorkerTransitionSegment[] = [];
 	const initialRows = readRows();
@@ -412,7 +570,9 @@ export async function runWorkerView(args: WorkerViewArgs): Promise<number> {
 
 	followPositiveRetries(initialRows);
 
-	if (snapshot === null) {
+	let awaitingStart = snapshot === null && hasControlChannel;
+	let queuedTerminal: QueuedTerminalState | null = null;
+	if (snapshot === null && !awaitingStart) {
 		return runMissingView(
 			activeRunId,
 			`run '${activeRunId}' is unavailable or outside this workspace's visibility scope.`,
@@ -422,17 +582,11 @@ export async function runWorkerView(args: WorkerViewArgs): Promise<number> {
 	}
 
 	if (process.stdout.isTTY !== true || process.stdin.isTTY !== true) {
-		const width =
-			typeof process.stdout.columns === "number" && process.stdout.columns >= 40 ? process.stdout.columns : 100;
-		const lines = [
-			...renderWorkerHeader(snapshot.state.header, width, DEFAULT_ROWS, true),
-			...renderWorkerBody(snapshot.state, width),
-		];
-		process.stdout.write(`${lines.join("\n")}\n`);
-		return 0;
+		return writeNonTtyWorkerSnapshot(activeRunId, snapshot);
 	}
 
 	const { terminal, tui } = createTui();
+	const steerInput = new Input({ prompt: "" });
 	let taskExpanded = false;
 	let stickToBottom = true;
 	let scrollOffset = 0;
@@ -440,49 +594,42 @@ export async function runWorkerView(args: WorkerViewArgs): Promise<number> {
 	let lastBodyHeight = 10;
 	let transientNote: string | null = null;
 	let transientTimer: ReturnType<typeof setTimeout> | null = null;
+	let cancelArmed = false;
+	let steerOpen = false;
+	let steerTargetGone = false;
+	let controlBusy = false;
+	let pendingCancel = false;
+
+	const canCancel = (): boolean =>
+		hasControlChannel && (awaitingStart || (snapshot !== null && !snapshot.state.terminal));
+	const canSteer = (): boolean => hasControlChannel && !awaitingStart && snapshot !== null && !snapshot.state.terminal;
 
 	const view = {
 		render(width: number): string[] {
-			const rows = terminalRows();
-			if (snapshot === null) {
-				return renderMissingRunView(
-					activeRunId,
-					`run '${activeRunId}' left the ledger.`,
-					width,
-					rows,
-					effectiveParentTabId,
-				);
-			}
-			const headerLines = renderWorkerHeader(snapshot.state.header, width, rows, taskExpanded);
-			const bodyLines = renderWorkerBody(snapshot.state, width);
-			const bodyHeight = Math.max(1, rows - headerLines.length - 1);
-			const maxScroll = Math.max(0, bodyLines.length - bodyHeight);
-			lastBodyHeight = bodyHeight;
-			lastMaxScroll = maxScroll;
-
-			if (stickToBottom) {
-				scrollOffset = maxScroll;
-			} else {
-				scrollOffset = Math.max(0, Math.min(scrollOffset, maxScroll));
-				if (scrollOffset >= maxScroll) stickToBottom = true;
-			}
-
-			const visibleBody = bodyLines.slice(scrollOffset, scrollOffset + bodyHeight);
-			while (visibleBody.length < bodyHeight) visibleBody.push("");
-
-			const scrollIndicator =
-				!stickToBottom && maxScroll > 0
-					? `${scrollOffset + 1}-${Math.min(bodyLines.length, scrollOffset + bodyHeight)}/${bodyLines.length}`
-					: null;
-
-			const footerLine = renderWorkerFooter({
+			const frame = renderWorkerFrame({
+				snapshot,
+				awaitingStart,
+				queuedTerminal,
+				activeRunId,
 				width,
-				parentTabId: effectiveParentTabId,
+				rows: terminalRows(),
+				effectiveParentTabId,
+				taskExpanded,
+				steerOpen,
+				steerTargetGone,
+				steerInput,
+				stickToBottom,
+				scrollOffset,
 				transientNote,
-				scrollIndicator,
+				canSteer: canSteer(),
+				cancelArmed,
+				controlBusy,
 			});
-
-			return [...headerLines, ...visibleBody, footerLine];
+			lastBodyHeight = frame.bodyHeight;
+			lastMaxScroll = frame.maxScroll;
+			scrollOffset = frame.scrollOffset;
+			stickToBottom = frame.stickToBottom;
+			return frame.lines;
 		},
 		invalidate(): void {},
 	};
@@ -495,9 +642,89 @@ export async function runWorkerView(args: WorkerViewArgs): Promise<number> {
 		let terminalSinceMs: number | null = null;
 		let lastEmittedTitle: string | null = null;
 		let wasAwaitingApproval = false;
-		let currentLaneStatus: WorkerViewSurfaceState = snapshot?.state.header.state ?? "failed";
+		let currentLaneStatus: WorkerViewSurfaceState = awaitingStart
+			? "working"
+			: (snapshot?.state.header.state ?? "failed");
 		const tabMarkPump: TabMarkPump | null =
 			laneMode !== null ? createTabMarkPump(laneMode.selfId, process.env, { reassertAfterUncertain: true }) : null;
+
+		const clearTransientNote = (): void => {
+			if (transientTimer !== null) clearTimeout(transientTimer);
+			transientTimer = null;
+			transientNote = null;
+		};
+
+		const showTransientNote = (message: string): void => {
+			transientNote = message;
+			if (transientTimer !== null) clearTimeout(transientTimer);
+			transientTimer = setTimeout(() => {
+				transientTimer = null;
+				transientNote = null;
+				if (!settled) tui.requestRender();
+			}, TRANSIENT_NOTE_MS);
+			transientTimer.unref?.();
+			tui.requestRender();
+		};
+
+		const runEnded = (): boolean => !awaitingStart && (snapshot === null || snapshot.state.terminal);
+
+		const settleQueuedTerminal = (state: QueuedTerminalState): void => {
+			queuedTerminal = state;
+			awaitingStart = false;
+			cancelArmed = false;
+			pendingCancel = false;
+			clearTransientNote();
+			if (pollTimer !== null) {
+				clearTimeout(pollTimer);
+				pollTimer = null;
+			}
+			syncLaneState();
+			tui.requestRender();
+		};
+
+		const dispatchControl = (action: "cancel" | "steer", text?: string): void => {
+			if (controlToken === null || args.owner === undefined) return;
+			if (controlBusy) {
+				if (action === "cancel") {
+					pendingCancel = true;
+					showTransientNote("Cancel queued…");
+				}
+				return;
+			}
+			const owner = args.owner;
+			const token = controlToken;
+			const runId = activeRunId;
+			controlBusy = true;
+			showTransientNote(action === "cancel" ? "Sending cancel…" : "Sending steer…");
+			const req =
+				action === "cancel"
+					? { sessionId: owner.id, owner, token, runId, action: "cancel" as const }
+					: { sessionId: owner.id, owner, token, runId, action: "steer" as const, text: text ?? "" };
+			void sendWorkerControlAction(req)
+				.then((outcome) => {
+					if (settled) return;
+					if (awaitingStart && snapshot === null) {
+						const nextTerminal = queuedTerminalForOutcome(action, outcome);
+						if (nextTerminal !== null) {
+							settleQueuedTerminal(nextTerminal);
+							return;
+						}
+					}
+					showTransientNote(workerControlOutcomeNote(action, outcome));
+				})
+				.finally(() => {
+					controlBusy = false;
+					if (settled) return;
+					if (pendingCancel) {
+						pendingCancel = false;
+						if (!runEnded()) {
+							dispatchControl("cancel");
+							return;
+						}
+					}
+					tui.requestRender();
+				});
+		};
 
 		const emitTitle = (): void => {
 			if (laneMode === null) return;
@@ -511,7 +738,12 @@ export async function runWorkerView(args: WorkerViewArgs): Promise<number> {
 			if (laneMode === null || laneMode.parentTabId === null) return;
 			const parentTabId = laneMode.parentTabId;
 			void laneSelected(laneMode.selfId).then((selected) => {
-				if (selected && !settled) void focusPantermTab(parentTabId).catch(() => {});
+				if (!selected || settled || currentLaneStatus !== "waiting") return;
+				if (steerOpen || cancelArmed) {
+					showTransientNote("Worker needs approval · Esc then p for Panos");
+					return;
+				}
+				void focusPantermTab(parentTabId).catch(() => {});
 			});
 		};
 
@@ -519,8 +751,6 @@ export async function runWorkerView(args: WorkerViewArgs): Promise<number> {
 			if (autoCloseTimer !== null) clearTimeout(autoCloseTimer);
 			autoCloseTimer = null;
 		};
-
-		const runEnded = (): boolean => snapshot === null || snapshot.state.terminal;
 
 		const scheduleAutoClose = (): void => {
 			if (laneMode?.closeAfterRun !== true || autoCloseTimer !== null || settled) return;
@@ -540,31 +770,28 @@ export async function runWorkerView(args: WorkerViewArgs): Promise<number> {
 		};
 
 		const syncLaneState = (): void => {
-			const nextStatus: WorkerViewSurfaceState = snapshot?.state.header.state ?? "failed";
+			const nextStatus: WorkerViewSurfaceState = awaitingStart ? "working" : (snapshot?.state.header.state ?? "failed");
 			currentLaneStatus = nextStatus;
+			if (runEnded()) {
+				cancelArmed = false;
+				pendingCancel = false;
+				if (steerOpen) steerTargetGone = true;
+			}
 			if (laneMode === null) return;
 			emitTitle();
 			tabMarkPump?.set(nextStatus);
 			if (nextStatus === "waiting" && !wasAwaitingApproval) {
 				wasAwaitingApproval = true;
-				focusParentIfSelected();
+				if (steerOpen || cancelArmed) {
+					showTransientNote("Worker needs approval · Esc then p for Panos");
+				} else {
+					focusParentIfSelected();
+				}
 			} else if (nextStatus !== "waiting") {
 				wasAwaitingApproval = false;
 			}
 			if (runEnded()) scheduleAutoClose();
 			else cancelAutoClose();
-		};
-
-		const showTransientNote = (message: string): void => {
-			transientNote = message;
-			if (transientTimer !== null) clearTimeout(transientTimer);
-			transientTimer = setTimeout(() => {
-				transientTimer = null;
-				transientNote = null;
-				if (!settled) tui.requestRender();
-			}, TRANSIENT_NOTE_MS);
-			transientTimer.unref?.();
-			tui.requestRender();
 		};
 
 		const scheduleNextPoll = (): void => {
@@ -574,7 +801,9 @@ export async function runWorkerView(args: WorkerViewArgs): Promise<number> {
 				pollTimer = null;
 			}
 			let delayMs: number | null;
-			if (snapshot !== null && !snapshot.state.terminal) {
+			if (queuedTerminal !== null) {
+				delayMs = null;
+			} else if (awaitingStart || (snapshot !== null && !snapshot.state.terminal)) {
 				terminalSinceMs = null;
 				delayMs = LIVE_POLL_MS;
 			} else if (snapshot?.hasVerifiedRecord && snapshot.state.header.state === "done") {
@@ -595,6 +824,12 @@ export async function runWorkerView(args: WorkerViewArgs): Promise<number> {
 			if (settled) return;
 			const rows = readRows();
 			snapshot = loadWorkerSnapshot(activeRunId, rows, seesRun, transitions);
+			if (snapshot !== null) {
+				awaitingStart = false;
+			} else if (awaitingStart && args.owner !== undefined && hostOwnerState(args.owner) === "gone") {
+				settleQueuedTerminal("ended");
+				return;
+			}
 
 			if (followPositiveRetries(rows)) {
 				cancelAutoClose();
@@ -629,6 +864,62 @@ export async function runWorkerView(args: WorkerViewArgs): Promise<number> {
 		};
 
 		const removeInput = tui.addInputListener((data: string) => {
+			if (steerOpen) {
+				if (data === CTRL_C) {
+					finish();
+					return { consume: true };
+				}
+				if (data === ESC || matchesKey(data, "escape")) {
+					steerOpen = false;
+					steerTargetGone = false;
+					steerInput.setValue("");
+					clearTransientNote();
+					tui.requestRender();
+					return { consume: true };
+				}
+				if (steerTargetGone) {
+					return { consume: true };
+				}
+				if (data === "\r" || data === "\n" || matchesKey(data, "return")) {
+					const trimmed = steerInput.getValue().trim();
+					if (trimmed.length === 0) return { consume: true };
+					if (trimmed.length > WORKER_CONTROL_STEER_MAX_CHARS) {
+						showTransientNote(`Steer message exceeds ${WORKER_CONTROL_STEER_MAX_CHARS} characters`);
+						return { consume: true };
+					}
+					if (controlBusy) {
+						showTransientNote("Previous control request still pending…");
+						return { consume: true };
+					}
+					steerOpen = false;
+					steerTargetGone = false;
+					steerInput.setValue("");
+					dispatchControl("steer", trimmed);
+					tui.requestRender();
+					return { consume: true };
+				}
+				steerInput.handleInput(data);
+				tui.requestRender();
+				return { consume: true };
+			}
+			if (cancelArmed) {
+				if (data === CTRL_C) {
+					finish();
+					return { consume: true };
+				}
+				cancelArmed = false;
+				if (data === "x" || data === "X") {
+					if (controlBusy) {
+						pendingCancel = true;
+						showTransientNote("Cancel queued…");
+					} else {
+						dispatchControl("cancel");
+					}
+				} else {
+					tui.requestRender();
+				}
+				return { consume: true };
+			}
 			if (data === "q" || data === "Q" || data === CTRL_C || data === ESC) {
 				finish();
 				return { consume: true };
@@ -646,12 +937,32 @@ export async function runWorkerView(args: WorkerViewArgs): Promise<number> {
 				tui.requestRender();
 				return { consume: true };
 			}
-			if (data === "x" || data === "X" || data === " ") {
-				showTransientNote(
-					effectiveParentTabId !== null
-						? "Read-only view — press p to return to Panos to stop or steer"
-						: "Read-only view — stop and steer are unavailable here",
-				);
+			if (data === " ") {
+				if (canSteer()) {
+					clearTransientNote();
+					steerOpen = true;
+					steerTargetGone = false;
+					steerInput.setValue("");
+					tui.requestRender();
+				} else if (awaitingStart) {
+					showTransientNote("Run is queued waiting for capacity");
+				} else if (runEnded()) {
+					showTransientNote("Run already finished");
+				} else {
+					showTransientNote(readOnlyControlHint(effectiveParentTabId));
+				}
+				return { consume: true };
+			}
+			if (data === "x" || data === "X") {
+				if (canCancel()) {
+					clearTransientNote();
+					cancelArmed = true;
+					tui.requestRender();
+				} else if (runEnded()) {
+					showTransientNote("Run already finished");
+				} else {
+					showTransientNote(readOnlyControlHint(effectiveParentTabId));
+				}
 				return { consume: true };
 			}
 			if (data === "G" || matchesKey(data, "end")) {

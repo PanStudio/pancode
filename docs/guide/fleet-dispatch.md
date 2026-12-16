@@ -2544,7 +2544,7 @@ hard block.
 
 ### Agents panel live stream and takeover
 
-`Alt+2` (`pancode.panel.agents`, leader suffix `2`) and `/fleet` open the in-process Agents panel in any terminal, and a second `Alt+2` returns to Chat. A dispatch starting, detaching or failing never splits the terminal. To follow a run's transcript from another terminal, run `pancode fleet view <runId> --follow`.
+`Alt+2` (`pancode.panel.agents`, leader suffix `2`) and `/fleet` open the in-process Agents panel in any terminal, and a second `Alt+2` returns to Chat. A dispatch starting, detaching or failing never splits the terminal. Inside the PanCode window, opening a worker tab (with `o` on a run or from the side rail) launches the slim PanCode worker view showing messages, tool calls, diffs, and command output, with in-tab `Space` steer and `x` cancel controls for live runs; in other terminals and scripts, `pancode fleet view <runId> --follow` stays plain text.
 
 A second PanCode process on the same state directory also shows the live workers another process owns in this project, read from their run feeds, and draws their held approval asks as its own permission cards. An answer given there is written to the run's directory, bound to the ask's attempt and arguments, and the owning process applies it and records which process answered; the owner's open card closes. A run whose owning process is gone ends as dead and its asks are withdrawn. Cancelling a followed run records a durable cancel request, which its owner takes and seals as `canceled`. Nothing about another process's runs is journaled by the viewer ([cross-process-fleet.ts](../../src/domains/dispatch/cross-process-fleet.ts)).
 

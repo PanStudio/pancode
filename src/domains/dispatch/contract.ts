@@ -808,6 +808,12 @@ export interface DispatchContract {
 	/** Local cleanup and event-drain allowance; accepted durable writes follow settlement. */
 	drainAllowanceMs?(): number;
 
+	/**
+	 * Mint the owning session's in-memory worker-control token for a run this bundle owns, initializing the mailbox
+	 * and poll timer lazily. Returns null for foreign runs or sessions without an id.
+	 */
+	mintWorkerControlToken?(runId: string): string | null;
+
 	/** Drain active runs on shutdown (SIGTERM + grace + SIGKILL). */
 	drain(): Promise<void>;
 }

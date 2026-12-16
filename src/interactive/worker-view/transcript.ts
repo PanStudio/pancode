@@ -21,7 +21,7 @@ import {
 	type WorkerViewSegment,
 	type WorkerViewState,
 } from "../../core/views/worker-view-model.js";
-import { truncateToWidth, visibleWidth, wrapTextWithAnsi } from "../../engine/tui.js";
+import { type Input, truncateToWidth, visibleWidth, wrapTextWithAnsi } from "../../engine/tui.js";
 import { sanitizeCallTargetText } from "../../lib/call-target/call-target.js";
 import { redactSecretString } from "../../lib/secrets/redaction.js";
 import {
@@ -35,11 +35,22 @@ import {
 import { isBlankRow, renderTextSegmentLines } from "../chat-markdown.js";
 import { REASON_RAIL, renderSettledThinkingMarker } from "../chat-thinking-rail.js";
 import type { TextSegment } from "../chat-transcript-model.js";
+import { fitHintEntries } from "../overlay-frame.js";
+import { confirmOnceRail } from "../overlays/confirm-once.js";
 import { renderNoticeRow } from "../renderers/notice.js";
+import { renderMutationDiffBlock, renderResultBlock } from "../renderers/tool-result-text.js";
 import { UNMEASURED_REASONING } from "../status/index.js";
 import { assistantMarkerGlyph, GLYPH, pancodeTheme, RAIL_MARKS, rule } from "../theme/index.js";
 
 const COMPACT_HEIGHT_THRESHOLD = 20;
+const WORKER_DIFF_MAX_ROWS = 40;
+const WORKER_OUTPUT_MAX_ROWS = 30;
+
+function formatTotalBytes(bytes: number): string {
+	if (bytes < 1024) return `${bytes} B`;
+	if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KiB`;
+	return `${(bytes / (1024 * 1024)).toFixed(1)} MiB`;
+}
 
 function sanitizeInline(value: string): string {
 	return redactSecretString(escapeTerminalControls(sanitizeCallTargetText(value)));
@@ -212,7 +223,40 @@ function renderToolSegment(seg: WorkerToolSegment, width: number): string[] {
 		lines.push(...wrapPrefixed(PROSE_GUTTER, cleanReason, safeWidth, reasonStyle));
 	}
 
-	if (seg.state === "settled" && seg.unretainedNote !== undefined) {
+	if (seg.diffDoc !== undefined) {
+		try {
+			lines.push(
+				...renderMutationDiffBlock(seg.diffDoc, safeWidth, true, {
+					style: "detailed",
+					maxRows: WORKER_DIFF_MAX_ROWS,
+				}),
+			);
+		} catch {
+			lines.push(`${PROSE_GUTTER}${dimLine("diff could not be rendered", Math.max(1, safeWidth - PROSE_GUTTER_WIDTH))}`);
+		}
+	} else if (seg.outputPreview !== undefined) {
+		const renderedOutput = renderResultBlock(
+			{ content: [{ type: "text", text: seg.outputPreview.text }] },
+			seg.outcome === "error" || seg.outputPreview.isError === true,
+			safeWidth,
+		);
+		if (renderedOutput.length > WORKER_OUTPUT_MAX_ROWS) {
+			const head = Math.floor((WORKER_OUTPUT_MAX_ROWS - 1) / 2);
+			const tail = WORKER_OUTPUT_MAX_ROWS - 1 - head;
+			const hidden = renderedOutput.length - head - tail;
+			lines.push(
+				...renderedOutput.slice(0, head),
+				`${PROSE_GUTTER}${dimLine(`${GLYPH.ellipsis} ${hidden} lines hidden`, Math.max(1, safeWidth - PROSE_GUTTER_WIDTH))}`,
+				...renderedOutput.slice(-tail),
+			);
+		} else {
+			lines.push(...renderedOutput);
+		}
+		if (seg.outputPreview.truncated) {
+			const summary = `Output truncated (${formatTotalBytes(seg.outputPreview.totalBytes)} total)`;
+			lines.push(`${PROSE_GUTTER}${dimLine(summary, Math.max(1, safeWidth - PROSE_GUTTER_WIDTH))}`);
+		}
+	} else if (seg.state === "settled" && seg.unretainedNote !== undefined) {
 		const noteText =
 			seg.unretainedNote === "diff" ? "diff not retained in saved feed" : "command output not retained in saved feed";
 		lines.push(`${PROSE_GUTTER}${dimLine(noteText, Math.max(1, safeWidth - PROSE_GUTTER_WIDTH))}`);
@@ -364,10 +408,32 @@ export interface WorkerFooterOptions {
 	readonly parentTabId: string | null;
 	readonly transientNote: string | null;
 	readonly scrollIndicator: string | null;
+	readonly controllable?: boolean;
+	readonly cancelArmed?: boolean;
+	readonly controlBusy?: boolean;
+	readonly agentId?: string;
+	readonly steerOpen?: boolean;
+	readonly steerTargetGone?: boolean;
 }
 
 /**
- * Single-row read-only footer rail (#56). Never renders a composer or inline steer bar.
+ * Single-row inline steer bar rendered above the worker view footer while steering is active.
+ */
+export function renderWorkerSteerBar(agentId: string, input: Input, width: number, targetGone: boolean): string {
+	const theme = pancodeTheme();
+	const safeWidth = Math.max(20, width);
+	const cleanAgent = sanitizeInline(agentId);
+	if (targetGone) {
+		const note = `Run finished ${GLYPH.sep} [Esc] dismiss`;
+		return truncateToWidth(theme.fg("warning", note), safeWidth, GLYPH.ellipsis, false);
+	}
+	const lead = `Steer ${cleanAgent} ${GLYPH.crumb} `;
+	const inputLine = input.render(Math.max(8, safeWidth - visibleWidth(lead)))[0] ?? "";
+	return truncateToWidth(`${theme.fg("selectedOption", lead)}${inputLine}`, safeWidth, GLYPH.ellipsis, false);
+}
+
+/**
+ * Single-row footer rail for the PanTerm worker view (#56, #69).
  */
 export function renderWorkerFooter(options: WorkerFooterOptions): string {
 	const theme = pancodeTheme();
@@ -377,15 +443,56 @@ export function renderWorkerFooter(options: WorkerFooterOptions): string {
 		return truncateToWidth(theme.fg("warning", sanitizeInline(options.transientNote)), safeWidth, GLYPH.ellipsis, false);
 	}
 
+	if (options.cancelArmed === true) {
+		const rail = fitHintEntries(confirmOnceRail("x", "cancel", sanitizeInline(options.agentId ?? "worker")), safeWidth);
+		return truncateToWidth(rail, safeWidth, GLYPH.ellipsis, false);
+	}
+
+	if (options.steerOpen === true) {
+		if (options.steerTargetGone === true) {
+			return truncateToWidth(
+				theme.fg("warning", `Run finished ${GLYPH.sep} [Esc] dismiss`),
+				safeWidth,
+				GLYPH.ellipsis,
+				false,
+			);
+		}
+		if (options.controlBusy === true) {
+			return truncateToWidth(
+				dimText(`Control request pending${GLYPH.ellipsis} ${GLYPH.sep} Esc cancel`),
+				safeWidth,
+				GLYPH.ellipsis,
+				false,
+			);
+		}
+		return truncateToWidth(dimText(`Enter send ${GLYPH.sep} Esc cancel`), safeWidth, GLYPH.ellipsis, false);
+	}
+
+	if (options.controlBusy === true) {
+		return truncateToWidth(dimText(`Control request pending${GLYPH.ellipsis}`), safeWidth, GLYPH.ellipsis, false);
+	}
+
 	const sep = ` ${GLYPH.sep} `;
 	const candidates =
-		options.parentTabId !== null
-			? [
-					`p return to Panos (stop/steer in Agents board)${sep}↑/↓ scroll${sep}G live${sep}t task${sep}q close`,
-					`p return to Panos${sep}↑/↓ scroll${sep}G live${sep}t task${sep}q close`,
-					`p Panos${sep}↑/↓${sep}G${sep}t${sep}q`,
-				]
-			: [`read-only${sep}↑/↓ scroll${sep}G live${sep}t task${sep}q close`, `read-only${sep}↑/↓${sep}G${sep}t${sep}q`];
+		options.controllable === true
+			? options.parentTabId !== null
+				? [
+						`Space steer${sep}x cancel${sep}p Panos${sep}↑/↓ scroll${sep}G live${sep}t task${sep}q close`,
+						`Space steer${sep}x cancel${sep}p Panos${sep}↑/↓${sep}G${sep}t${sep}q`,
+						`Space${sep}x${sep}p${sep}↑/↓${sep}G${sep}q`,
+					]
+				: [
+						`Space steer${sep}x cancel${sep}↑/↓ scroll${sep}G live${sep}t task${sep}q close`,
+						`Space steer${sep}x cancel${sep}↑/↓${sep}G${sep}t${sep}q`,
+						`Space${sep}x${sep}↑/↓${sep}G${sep}q`,
+					]
+			: options.parentTabId !== null
+				? [
+						`p return to Panos (stop/steer in Agents board)${sep}↑/↓ scroll${sep}G live${sep}t task${sep}q close`,
+						`p return to Panos${sep}↑/↓ scroll${sep}G live${sep}t task${sep}q close`,
+						`p Panos${sep}↑/↓${sep}G${sep}t${sep}q`,
+					]
+				: [`read-only${sep}↑/↓ scroll${sep}G live${sep}t task${sep}q close`, `read-only${sep}↑/↓${sep}G${sep}t${sep}q`];
 
 	const indicator = options.scrollIndicator !== null ? `  ${options.scrollIndicator}` : "";
 	const indicatorWidth = visibleWidth(indicator);
@@ -395,6 +502,83 @@ export function renderWorkerFooter(options: WorkerFooterOptions): string {
 	const left = dimText(truncateToWidth(chosen, budget, GLYPH.ellipsis, false));
 	const right = options.scrollIndicator !== null ? theme.fg("accent", indicator) : "";
 	return truncateToWidth(`${left}${right}`, safeWidth, GLYPH.ellipsis, false);
+}
+
+export type QueuedTerminalState = "canceled" | "ended";
+
+interface QueuedRunViewOptions {
+	readonly runId: string;
+	readonly width: number;
+	readonly rows: number;
+	readonly parentTabId: string | null;
+	readonly transientNote: string | null;
+	readonly cancelArmed: boolean;
+	readonly controlBusy?: boolean;
+	readonly terminalState?: QueuedTerminalState | null;
+}
+
+function renderQueuedFooter(options: QueuedRunViewOptions, safeWidth: number): string {
+	const theme = pancodeTheme();
+	if (options.transientNote !== null && options.transientNote.length > 0) {
+		return truncateToWidth(theme.fg("warning", sanitizeInline(options.transientNote)), safeWidth, GLYPH.ellipsis, false);
+	}
+	if (options.terminalState != null) {
+		const sep = ` ${GLYPH.sep} `;
+		const candidates = options.parentTabId !== null ? [`p Panos${sep}q close`, `p${sep}q`] : ["q close", "q"];
+		const chosen = candidates.find((text) => visibleWidth(text) <= safeWidth) ?? candidates.at(-1) ?? "q close";
+		return truncateToWidth(dimText(chosen), safeWidth, GLYPH.ellipsis, false);
+	}
+	if (options.cancelArmed) {
+		const rail = fitHintEntries(confirmOnceRail("x", "cancel", "worker"), safeWidth);
+		return truncateToWidth(rail, safeWidth, GLYPH.ellipsis, false);
+	}
+	if (options.controlBusy === true) {
+		return truncateToWidth(dimText(`Control request pending${GLYPH.ellipsis}`), safeWidth, GLYPH.ellipsis, false);
+	}
+	const sep = ` ${GLYPH.sep} `;
+	const candidates =
+		options.parentTabId !== null
+			? [`x cancel${sep}p Panos${sep}q close`, `x${sep}p${sep}q`]
+			: [`x cancel${sep}q close`, `x${sep}q`];
+	const chosen = candidates.find((text) => visibleWidth(text) <= safeWidth) ?? candidates.at(-1) ?? "q close";
+	return truncateToWidth(dimText(chosen), safeWidth, GLYPH.ellipsis, false);
+}
+
+/**
+ * Live polling view for an owner-launched worker tab whose run is queued waiting for capacity,
+ * or settled before starting.
+ */
+export function renderQueuedRunView(options: QueuedRunViewOptions): string[] {
+	const theme = pancodeTheme();
+	const safeWidth = Math.max(20, options.width);
+	const safeRows = Math.max(4, options.rows);
+	const terminalState = options.terminalState ?? null;
+	const mark = terminalState !== null ? RAIL_MARKS.failed : RAIL_MARKS.working;
+	const glyph = theme.fg(mark.tone, mark.glyph);
+	const statusWord =
+		terminalState === "canceled" ? "canceled" : terminalState === "ended" ? "ended" : "waiting for capacity";
+	const sep = dimText(` ${GLYPH.sep} `);
+	const header = [
+		truncateToWidth(
+			`${glyph} ${theme.style("transcriptHeading", "worker", { bold: true })} ${theme.fg(mark.tone, statusWord)}${sep}${dimText(sanitizeInline(options.runId))}`,
+			safeWidth,
+			GLYPH.ellipsis,
+			false,
+		),
+		rule(theme, safeWidth),
+	];
+	const noticeText =
+		terminalState === "canceled"
+			? "Run canceled before starting."
+			: terminalState === "ended"
+				? "Run ended before starting."
+				: "Run is queued waiting for capacity. It will stream here once it starts.";
+	const body = renderNoticeRow(noticeText, terminalState !== null ? "warning" : "info", safeWidth);
+	const footer = renderQueuedFooter(options, safeWidth);
+	const bodyBudget = Math.max(1, safeRows - header.length - 1);
+	const paddedBody = body.slice(0, bodyBudget);
+	while (paddedBody.length < bodyBudget) paddedBody.push("");
+	return [...header, ...paddedBody, footer];
 }
 
 /**

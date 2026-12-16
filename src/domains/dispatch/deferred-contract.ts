@@ -141,6 +141,7 @@ export function createDeferredDispatchContract(
 		},
 		primeRouteQuota: () => now("primeRouteQuota").primeRouteQuota(),
 		drainAllowanceMs: dispatchDrainAllowanceMs,
+		mintWorkerControlToken: (runId) => now("mintWorkerControlToken").mintWorkerControlToken(runId),
 		drain: () => engine.drain(),
 	} satisfies Required<DispatchContract>;
 }
