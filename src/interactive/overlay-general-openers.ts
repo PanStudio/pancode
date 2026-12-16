@@ -50,6 +50,15 @@ import { openViewOverlay } from "./view/view-overlay.js";
 
 export type { OverlayGeneralOpeners, OverlayGeneralOpenersDeps } from "./overlay-general-openers/types.js";
 
+/** Close the in-chat board and open its floating twin, when the window can take one. */
+function popOutVia(board: { canOpen(): boolean; open(): void } | null, closeOverlay: () => void): () => void {
+	return () => {
+		if (!board?.canOpen()) return;
+		closeOverlay();
+		board.open();
+	};
+}
+
 export function createOverlayGeneralOpeners(deps: OverlayGeneralOpenersDeps): OverlayGeneralOpeners {
 	const openUsageOverlayFactory = deps.openUsageOverlay ?? openUsageOverlay;
 	const openContextOverlayFactory = deps.openContextOverlay ?? openContextOverlay;
@@ -217,13 +226,7 @@ export function createOverlayGeneralOpeners(deps: OverlayGeneralOpenersDeps): Ov
 
 	// Restores a board the person popped out before, on resume; Right arrow and /tasks always open the in-chat board.
 	const tasks = taskBoardFloat(deps, openTasks);
-	const popOut = tasks
-		? () => {
-				if (!tasks.canOpen()) return;
-				deps.closeOverlay();
-				tasks.open();
-			}
-		: null;
+	const popOut = tasks ? popOutVia(tasks, deps.closeOverlay) : null;
 	const openDecisions = (): void => {
 		if (deps.transitions.state !== "closed") return;
 		deps.transitions.state = "decisions";
@@ -343,14 +346,7 @@ export function createOverlayGeneralOpeners(deps: OverlayGeneralOpenersDeps): Ov
 	};
 
 	const agents = agentsBoardFloat(deps, toggleDispatchBoard);
-	deps.dispatchBoard.setPopOut(
-		() => agents?.canOpen() === true,
-		() => {
-			if (!agents?.canOpen()) return;
-			deps.closeOverlay();
-			agents.open();
-		},
-	);
+	deps.dispatchBoard.setPopOut(() => agents?.canOpen() === true, popOutVia(agents, deps.closeOverlay));
 
 	// Collectives sit beside Fleet Runs: `c` there swaps the frame for this one, `f` here swaps it back, and one of the
 	// two is open at a time, so Esc keeps the shared rule.
