@@ -196,6 +196,8 @@ export function createAppSlash(scope: ApplicationScope) {
 		openUsage: (tab) => scope.overlayLifecycle.openUsageOverlayState(tab),
 		openSideQuestion: (question) => scope.overlayLifecycle.openSideQuestionOverlayState(question),
 		openDraft: (request, count) => scope.overlayLifecycle.openDraftOverlayState(request, count),
+		openPromptPreview: (text) => scope.overlayLifecycle.openPromptPreviewOverlayState(text),
+		openPromptTemplate: (preset) => scope.overlayLifecycle.openPromptTemplateOverlayState(preset),
 		startHandoff: (goal) => scope.overlayLifecycle.startHandoffState(goal),
 		openReport: (request) => scope.overlayLifecycle.openReportState(request),
 		showReportStatus: () => scope.overlayLifecycle.showReportStatusState(),

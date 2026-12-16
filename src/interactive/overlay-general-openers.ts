@@ -59,7 +59,7 @@ export function createOverlayGeneralOpeners(deps: OverlayGeneralOpenersDeps): Ov
 
 	const openRewind = createRewindOpener(deps);
 	const openMemory = createMemoryOpener(deps);
-	const { openSideQuestion, openDraft } = createOutOfTurnOpeners(deps);
+	const { openSideQuestion, openDraft, openPromptPreview, openPromptTemplate } = createOutOfTurnOpeners(deps);
 	const { startFleetRun, dispose: disposeFleetRun } = createFleetRunStarter(deps);
 
 	const openUsage = (tab?: UsageTab): void => {
@@ -492,6 +492,8 @@ export function createOverlayGeneralOpeners(deps: OverlayGeneralOpenersDeps): Ov
 		openQueueNavigator,
 		openSideQuestion,
 		openDraft,
+		openPromptPreview,
+		openPromptTemplate,
 		startFleetRun,
 		dispose: () => {
 			tasks?.dispose();

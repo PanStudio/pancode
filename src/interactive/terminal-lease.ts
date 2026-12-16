@@ -29,12 +29,12 @@ import {
 	VStack,
 } from "../engine/tui.js";
 import { unguardPastedEditorOperator } from "./editor-bash.js";
-import { createProcessInteractiveShell } from "./interactive-shell.js";
+import { createEditorMouseClipboardHooks, createProcessInteractiveShell } from "./interactive-shell.js";
 import { APPLICATION_DOUBLE_TAP_MS } from "./interrupt-window.js";
 import { createKeybindingManager, formatKeyLabel, type PancodeKeybindingManager } from "./keybinding-manager.js";
 import { PancodeEditor } from "./pancode-editor.js";
 import type { EditorChrome } from "./pancode-editor-model.js";
-import { terminalReportKind } from "./terminal-reports.js";
+import { terminalFocusState, terminalReportKind } from "./terminal-reports.js";
 import { GLYPH, pancodeTheme } from "./theme/index.js";
 import { createBootWelcome } from "./welcome-dashboard.js";
 
@@ -340,6 +340,7 @@ export function createProcessTerminalLease(options: CreateProcessTerminalLeaseOp
 	const tui = shell.tui;
 	tui.frameClock.setRate(settings.interface.frameRate);
 	const editor = new PancodeEditor(tui, editorChromeProxy);
+	editor.setMouseClipboardHooks(createEditorMouseClipboardHooks(tui));
 	editor.focused = true;
 	const pendingPanel = new BootSubmissionPanel();
 	let shutdownArmed = false;
@@ -481,7 +482,10 @@ export function createProcessTerminalLease(options: CreateProcessTerminalLeaseOp
 			return { consume: true };
 		}
 		// A pointer or focus report is not the operator going on working.
-		if (terminalReportKind(data) !== undefined) return undefined;
+		if (terminalReportKind(data) !== undefined) {
+			if (terminalFocusState(data) === false) editor.cancelMouseInteractions?.();
+			return undefined;
+		}
 		disarmShutdown();
 		if (keybindings.matches(data, "pancode.exit") && editor.getText().length === 0 && submissions.length === 0) {
 			requestShutdown();
@@ -650,6 +654,7 @@ export function createProcessTerminalLease(options: CreateProcessTerminalLeaseOp
 					attempt(() => finishInputBlock());
 					attempt(() => bootAbort.abort());
 					attempt(() => disposeStableOwners());
+					attempt(() => editor.dispose?.());
 					attempt(() => shell.releaseAnchor());
 					attempt(() => shell.stop());
 					try {

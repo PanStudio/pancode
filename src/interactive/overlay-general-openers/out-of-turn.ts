@@ -4,6 +4,8 @@
 import { holdCutOffText } from "../../lib/secrets/redaction.js";
 import { outOfTurnRouteLabel } from "../../session-control/side-question.js";
 import { openDraftOverlay, type TakenDraft } from "../overlays/draft.js";
+import { openPromptPreviewOverlay } from "../overlays/prompt-preview.js";
+import { openPromptTemplateOverlay } from "../overlays/prompt-template.js";
 import { openSideQuestionOverlay } from "../overlays/side-question.js";
 import type { OverlayGeneralOpeners, OverlayGeneralOpenersDeps } from "./types.js";
 
@@ -12,6 +14,8 @@ export function createOutOfTurnOpeners(
 		OverlayGeneralOpenersDeps,
 		| "openSideQuestionOverlay"
 		| "openDraftOverlay"
+		| "openPromptPreviewOverlay"
+		| "openPromptTemplateOverlay"
 		| "transitions"
 		| "askSideQuestion"
 		| "draftCandidates"
@@ -23,7 +27,7 @@ export function createOutOfTurnOpeners(
 		| "closeOverlay"
 		| "requestRender"
 	>,
-): Pick<OverlayGeneralOpeners, "openSideQuestion" | "openDraft"> {
+): Pick<OverlayGeneralOpeners, "openSideQuestion" | "openDraft" | "openPromptPreview" | "openPromptTemplate"> {
 	const openSideQuestionOverlayFactory = deps.openSideQuestionOverlay ?? openSideQuestionOverlay;
 
 	/**
@@ -134,5 +138,52 @@ export function createOutOfTurnOpeners(
 		});
 	};
 
-	return { openSideQuestion, openDraft };
+	/**
+	 * `/preview [text]`: read-only Markdown preview of the expanded composer draft
+	 * (or explicit text). Never mutates the composer, preserving `#55` suggestions.
+	 */
+	const openPromptPreview = (text?: string): void => {
+		if (deps.transitions.state !== "closed") return;
+		const sourceText = text ?? deps.composer?.getExpandedText?.() ?? deps.composer?.getText() ?? "";
+		deps.transitions.state = "prompt-preview";
+		deps.transitions.handle = (deps.openPromptPreviewOverlay ?? openPromptPreviewOverlay)(deps.tui, {
+			text: sourceText,
+			rows: process.stdout.rows ?? 40,
+			onClose: () => deps.closeOverlay(),
+		});
+		deps.requestRender();
+	};
+
+	/**
+	 * `/template [preset]`: section-by-section prompt builder. Appends to any
+	 * existing composer draft via `appendLiteralText` (falling back to expanded
+	 * `setLiteralText`) so `[paste #N]` blocks and `pastedBangOffsets` stay
+	 * intact and any leading `!` stays literal; never auto-submits.
+	 */
+	const openPromptTemplate = (preset?: string): void => {
+		if (deps.transitions.state !== "closed") return;
+		deps.transitions.state = "prompt-template";
+		deps.transitions.handle = (deps.openPromptTemplateOverlay ?? openPromptTemplateOverlay)(deps.tui, {
+			...(preset !== undefined ? { preset } : {}),
+			rows: process.stdout.rows ?? 40,
+			onCancel: () => deps.closeOverlay(),
+			onInsert: (formatted) => {
+				const composer = deps.composer;
+				if (composer) {
+					if (composer.appendLiteralText) {
+						composer.appendLiteralText(formatted);
+					} else {
+						const held = (composer.getExpandedText?.() ?? composer.getText()).trimEnd();
+						const combined = held.length > 0 ? `${held}\n\n${formatted}` : formatted;
+						if (composer.setLiteralText) composer.setLiteralText(combined);
+						else composer.setText(combined);
+					}
+				}
+				deps.closeOverlay();
+			},
+		});
+		deps.requestRender();
+	};
+
+	return { openSideQuestion, openDraft, openPromptPreview, openPromptTemplate };
 }
