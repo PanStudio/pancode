@@ -56,6 +56,7 @@ export const GLOBAL_ACTION_ORDER = [
 	"pancode.thinking.cycle",
 	"pancode.session.tree",
 	"pancode.sidebar.toggle",
+	"pancode.panes.open",
 	"pancode.context.board",
 	"pancode.header.focus",
 	"pancode.decisions.open",

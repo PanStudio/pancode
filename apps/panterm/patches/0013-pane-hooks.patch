@@ -287,7 +287,8 @@ index 741eed67d56f1a463475f7c11f891d9ecbb63328..61763d67106c734797dcc81c8f20f586
          true
      }
 @@ -987,9 +1044,9 @@ impl<T: rio_backend::event::EventListener> ContextGrid<T> {
-         let keys = self.get_ordered_keys();
+-        let keys = self.get_ordered_keys();
++        let keys = self.drawable_panes();
          if let Some(current_pos) = keys.iter().position(|&k| k == self.current) {
              if current_pos >= keys.len() - 1 {
 -                self.current = keys[0];
@@ -298,7 +299,10 @@ index 741eed67d56f1a463475f7c11f891d9ecbb63328..61763d67106c734797dcc81c8f20f586
              }
          }
      }
-@@ -1005,7 +1062,7 @@ impl<T: rio_backend::event::EventListener> ContextGrid<T> {
+@@ -1003,9 +1060,9 @@ impl<T: rio_backend::event::EventListener> ContextGrid<T> {
+-        let keys = self.get_ordered_keys();
++        let keys = self.drawable_panes();
+         if let Some(current_pos) = keys.iter().position(|&k| k == self.current) {
              if current_pos >= keys.len() - 1 {
                  return false;
              } else {
@@ -308,7 +312,8 @@ index 741eed67d56f1a463475f7c11f891d9ecbb63328..61763d67106c734797dcc81c8f20f586
              }
          }
 @@ -1021,9 +1078,9 @@ impl<T: rio_backend::event::EventListener> ContextGrid<T> {
-         let keys = self.get_ordered_keys();
+-        let keys = self.get_ordered_keys();
++        let keys = self.drawable_panes();
          if let Some(current_pos) = keys.iter().position(|&k| k == self.current) {
              if current_pos == 0 {
 -                self.current = keys[keys.len() - 1];
@@ -319,7 +324,10 @@ index 741eed67d56f1a463475f7c11f891d9ecbb63328..61763d67106c734797dcc81c8f20f586
              }
          }
      }
-@@ -1039,7 +1096,7 @@ impl<T: rio_backend::event::EventListener> ContextGrid<T> {
+@@ -1037,9 +1094,9 @@ impl<T: rio_backend::event::EventListener> ContextGrid<T> {
+-        let keys = self.get_ordered_keys();
++        let keys = self.drawable_panes();
+         if let Some(current_pos) = keys.iter().position(|&k| k == self.current) {
              if current_pos == 0 {
                  return false;
              } else {

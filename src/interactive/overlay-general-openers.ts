@@ -12,6 +12,7 @@ import { probeGitChangesAsync } from "../domains/session/workspace/git-probe.js"
 import { formatUserTaskHandoff } from "../domains/user-tasks/handoff.js";
 import type { ArenaOpenRequest } from "../lib/arena/types.js";
 import type { CampaignOpenRequest } from "../lib/campaign/types.js";
+import { isPantermControlAvailable } from "../lib/panterm/control.js";
 import type { ResearchOpenRequest } from "../lib/research/types.js";
 import { type ArenaRunner, createArenaRunner } from "../session-control/arena-runner.js";
 import { boardArtifactProvider, boardViewSources } from "../session-control/board-views.js";
@@ -39,6 +40,7 @@ import { contextResetOptions, openContextResetOverlay } from "./overlays/context
 import { formatDecisionCorrectionTurn, openDecisionsOverlay } from "./overlays/decisions.js";
 import { openQueueNavigatorOverlay } from "./overlays/queue-navigator.js";
 import { openThinkingLevelOverlay } from "./overlays/thinking-level.js";
+import { openPanesManagerOverlay } from "./panterm-panes-overlay.js";
 import { openResearchOverlay } from "./research/research-overlay.js";
 import { taskBoardFloat } from "./task-board-float.js";
 import { openTasksOverlay } from "./tasks-overlay.js";
@@ -481,6 +483,27 @@ export function createOverlayGeneralOpeners(deps: OverlayGeneralOpenersDeps): Ov
 		deps.requestRender();
 	};
 
+	const openPanesManagerFactory = deps.openPanesManagerOverlay ?? openPanesManagerOverlay;
+	const openPanesManager: OverlayGeneralOpeners["openPanesManager"] = (options) => {
+		if (deps.transitions.state === "panes-manager") {
+			deps.closeOverlay();
+			return;
+		}
+		if (deps.transitions.state !== "closed") return;
+		if (!isPantermControlAvailable(process.env)) {
+			deps.notify("info", "Panes & tabs manager requires a local PanCode window.", "panes-manager:unavailable");
+			return;
+		}
+		deps.transitions.state = "panes-manager";
+		deps.transitions.handle = openPanesManagerFactory(deps.tui, {
+			onClose: deps.closeOverlay,
+			requestRender: deps.requestRender,
+			showOverlayFrame: showOverlayFrameFactory,
+			...(options?.onToggleShell ? { onToggleShell: options.onToggleShell } : {}),
+		});
+		deps.requestRender();
+	};
+
 	return {
 		openUsage,
 		openContextView,
@@ -499,6 +522,7 @@ export function createOverlayGeneralOpeners(deps: OverlayGeneralOpenersDeps): Ov
 		openCampaign,
 		openResearch,
 		openQueueNavigator,
+		openPanesManager,
 		openSideQuestion,
 		openDraft,
 		openPromptPreview,

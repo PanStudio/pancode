@@ -20,6 +20,8 @@ export interface KeyBindingDeps {
 	toggleStatus: () => void;
 	/** Managed-window Projects/Fleet side rail: expand or collapse on demand. */
 	toggleSidebar?: () => boolean;
+	/** Open the local PanTerm Panes & Tabs manager overlay. */
+	openPanesManager?: () => void;
 	toggleContextBoard: () => void;
 	/** Give the keyboard to the thread header; false when it is not on screen. */
 	focusHeader?: () => boolean;
@@ -108,6 +110,10 @@ export function dispatchInteractiveAction(id: PancodeKeybinding, deps: KeyBindin
 			return true;
 		case "pancode.sidebar.toggle":
 			return deps.toggleSidebar?.() ?? false;
+		case "pancode.panes.open":
+			if (!deps.openPanesManager) return false;
+			deps.openPanesManager();
+			return true;
 		case "pancode.context.board":
 			deps.toggleContextBoard();
 			return true;

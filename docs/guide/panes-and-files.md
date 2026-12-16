@@ -304,6 +304,49 @@ Measured on Linux x64 with PanTerm `0.5.32-16`:
 Memory usage on Windows and macOS is platform-dependent (on Windows, an idle
 hidden shell measured 0.50 MB working set and 0.60 MB private memory).
 
+## Panes & tabs manager and quick shell
+
+In a local PanCode window, you can manage tabs, splits, floating panes, hidden
+tabs, and your quick shell directly without asking Panos
+([panterm-panes-overlay.ts](../../src/interactive/panterm-panes-overlay.ts),
+[panterm-panes-model.ts](../../src/interactive/panterm-panes-model.ts),
+[panterm-shell.ts](../../src/interactive/panterm-shell.ts)).
+
+- **Open the Panes & Tabs manager.** Press `Alt+I` (`Ctrl+G` then `i`), or
+  click the **Panes** chip in the footer strip. Press `Alt+I`, `Esc` or `q`
+  again to close it. Outside a local PanCode window, the footer chip and
+  `Ctrl+G i` menu entry are hidden, and `Alt+I` reports that a local PanCode
+  window is required.
+- **Live window view.** The manager subscribes to PanTerm's live window stream
+  and lists every visible tab (with nested split and floating panes, direct
+  neighbour badges `left`/`right`/`above`/`below`, and shared `●`/`!`/`✓`/`✗`/`○`
+  state marks) followed by a **Hidden tabs** section.
+- **Keyboard actions.**
+  - `↑`/`↓`, `j`/`k`, `PgUp`/`PgDn`, `Home`/`End`: move selection.
+  - `Enter` or `f`: focus the selected tab or pane (showing a hidden tab first)
+    and close the manager.
+  - `h`: hide a visible tab or pane (parking it without restarting) or show a
+    hidden tab. Tabs running a live PanCode session refuse to hide so they stay
+    reachable when they ask for input.
+  - `m`: open the move picker to move the selected pane without restarting to
+    (1) a new tab, (2) split right of your current pane, (3) split below your
+    current pane, (4) float over your current tab, or (5) hidden/parked.
+  - `r`: rename the selected tab inline; submit an empty title to restore the
+    automatic title.
+  - `x`: close the selected surface. Exited surfaces close immediately; running
+    surfaces require pressing `x` (or clicking `[Close]`) a second time to
+    confirm, and your current PanCode pane refuses to close from here.
+  - `~`: toggle the quick shell live while the manager stays open.
+- **Mouse controls.** Click a row to select it, double-click a row to focus it,
+  scroll with the mouse wheel, or click `[Focus]`, `[Hide]`/`[Show]`, `[Move]`,
+  `[Rename]`, `[Close]` and `[Shell]` in the bottom action bar.
+- **Quick shell (`Alt+~`).** Press `Alt+~` (or click **Shell** in the footer
+  strip, or `Ctrl+G ~`) to toggle a 50/50 interactive user shell split beside
+  your PanCode pane (to the right when wider than tall, otherwise below).
+  Toggling it hides (parks) and restores the same shell without restarting it.
+  Exiting the shell with status `0` closes the pane cleanly, and `Ctrl+G !`
+  closes the quick shell pane explicitly.
+
 ## The window folder hook
 
 When `install.sh` installs the PanCode window on Linux, macOS or WSL with PATH

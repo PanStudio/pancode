@@ -819,6 +819,7 @@ Three rules cover every key:
 | `Alt+O` | `o` | Cycle output detail: compact, standard, detailed | |
 | `Alt+L` | `l` | Toggle the top-level hub | `/hub` |
 | `Alt+H` | `h` | Expand or collapse the Home, Threads and Folders side rail in the PanCode window | |
+| `Alt+I` | `i` | Manage tabs and panes in the PanCode window | |
 | `Alt+K` | `k` | Show or hide the context board beside the fullscreen transcript | `/context board` |
 | — | `e` | Focus the thread header: `←`/`→` move between the state, goal, config chip, `Open on the web` (shown only where a browser can open; opens this session in the local web view), folder chips, `+ attach` and sessions, `Enter` does what a click does, `Esc` returns to the composer | |
 | `Alt+U` | `u` | Open the Details page (route, work, context and earlier alerts); press again to fold it | |

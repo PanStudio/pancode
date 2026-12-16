@@ -49,6 +49,7 @@ import type { openPromptTemplateOverlay } from "../overlays/prompt-template.js";
 import type { openQueueNavigatorOverlay } from "../overlays/queue-navigator.js";
 import type { openSideQuestionOverlay } from "../overlays/side-question.js";
 import type { ThinkingLevelChoice } from "../overlays/thinking-level.js";
+import type { openPanesManagerOverlay } from "../panterm-panes-overlay.js";
 import type { openResearchOverlay } from "../research/research-overlay.js";
 import type { openTasksOverlay } from "../tasks-overlay.js";
 import type { openUsageOverlay } from "../usage-overlay.js";
@@ -120,6 +121,7 @@ export interface OverlayGeneralOpenersDeps {
 	openSideQuestionOverlay?: typeof openSideQuestionOverlay;
 	openFleetRunApprovalOverlay?: typeof openFleetRunApprovalOverlay;
 	openQueueNavigatorOverlay?: typeof openQueueNavigatorOverlay;
+	openPanesManagerOverlay?: typeof openPanesManagerOverlay;
 	openCollectivesOverlay?: typeof openCollectivesOverlay;
 	openArenaOverlay?: typeof openArenaOverlay;
 	openCampaignOverlay?: typeof openCampaignOverlay;
@@ -234,6 +236,8 @@ export interface OverlayGeneralOpeners {
 	openResearch(request?: ResearchOpenRequest): void;
 	/** The steering queue as a list the operator can reorder, relabel, edit, remove or send now. */
 	openQueueNavigator(): void;
+	/** Manage tabs and panes in the local PanCode window (`Alt+I` / `Ctrl+G i`). */
+	openPanesManager(options?: { readonly onToggleShell?: () => void }): void;
 	openSideQuestion(question: string): void;
 	/** `/draft [N] <request>`: N candidates in parallel, judged by a decision model. */
 	openDraft(request: string, count: number): void;

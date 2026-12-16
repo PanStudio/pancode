@@ -254,6 +254,7 @@ export interface OverlayLifecycleController {
 	openCampaignOverlayState(request?: import("../lib/campaign/types.js").CampaignOpenRequest): void;
 	openResearchOverlayState(request?: import("../lib/research/types.js").ResearchOpenRequest): void;
 	openQueueNavigatorState(): void;
+	openPanesManagerOverlayState(options?: { readonly onToggleShell?: () => void }): void;
 	/** The card's primary answer; on a standing grant it opens the review instead of answering. */
 	confirmPermission(): void;
 	/** A standing-grant review is open over the card. */
@@ -955,6 +956,7 @@ export function createOverlayLifecycle(deps: OverlayLifecycleRuntimeDeps): Overl
 		openCampaignOverlayState: overlayGeneralOpeners.openCampaign,
 		openResearchOverlayState: overlayGeneralOpeners.openResearch,
 		openQueueNavigatorState: overlayGeneralOpeners.openQueueNavigator,
+		openPanesManagerOverlayState: overlayGeneralOpeners.openPanesManager,
 		// The router and the leader menu's session-allow item hold Enter and the session grant while the card settles and
 		// while its choices are scrolled out of view (7.4, 225); the card's own dimmed-allow row reads only the settle window.
 		isPermissionSettling: () => isPermissionSettling() || permissionBody?.choicesOutOfView() === true,
