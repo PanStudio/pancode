@@ -217,6 +217,9 @@ export async function runInteractiveSurface(surface: BootSurfaceInput, seams: Bo
 		});
 		termination.onPersist(() => flushed);
 	}
+	const configuredAttach = getCurrentSettings().session.attach;
+	const startupAttach =
+		options.attach ?? (configuredAttach !== "off" && process.platform !== "win32" ? configuredAttach : undefined);
 	await startInteractive({
 		jobs: jobHost.operations,
 		getConnections: () => ({
@@ -387,7 +390,7 @@ export async function runInteractiveSurface(surface: BootSurfaceInput, seams: Bo
 		// header starts collapsed rather than offering fresh-start onboarding.
 		...(cells.resumedSessionAtBoot ? { startsResumed: true } : {}),
 		...(options.resume?.kind === "picker" ? { opensResumePicker: true } : {}),
-		...(options.attach !== undefined ? { startupAttach: options.attach } : {}),
+		...(startupAttach !== undefined ? { startupAttach } : {}),
 		...(session ? { getSessionId: () => session.current()?.id ?? null } : {}),
 		...(contextDomain
 			? {

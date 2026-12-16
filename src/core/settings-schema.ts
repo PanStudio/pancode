@@ -62,6 +62,7 @@ export const OUTPUT_STYLES = ["compact", "standard", "detailed"] as const;
 export const TOOL_GOVERNANCE = ["pancode-policy", "agent-managed", "deny-all"] as const;
 export const WINDOW_LAUNCH_TARGETS = ["home", "last-project"] as const;
 export const WINDOW_START_STATES = ["remembered", "maximized"] as const;
+export const SESSION_ATTACH_VALUES = ["off", "observe", "approve", "pair"] as const;
 
 /**
  * Application-level ACP request bounds. Unlike the separate stall watchdog, connect and permission requests remain
@@ -275,6 +276,7 @@ export const SETTINGS_SCHEMA = {
 		"prompts",
 		"models",
 		"store",
+		"session",
 	],
 	fields: {
 		version: { check: custom("version"), default: 2, flags: ["noControl"] },
@@ -1703,6 +1705,19 @@ export const SETTINGS_SCHEMA = {
 						byTag: { check: BY_SECTION, default: {}, flags: ["structured"] },
 						byClass: { check: BY_SECTION, default: {}, flags: ["structured"] },
 					},
+				},
+			},
+		},
+		// Read once when an interactive session starts; /attach off closes it for that session.
+		session: {
+			kind: "restartRequired",
+			place: at("workspace", "New windows"),
+			fields: {
+				attach: {
+					check: oneOf(SESSION_ATTACH_VALUES),
+					default: "off",
+					flags: ["menu"],
+					labels: { off: "Off", observe: "Observe", approve: "Approve", pair: "Pair" },
 				},
 			},
 		},

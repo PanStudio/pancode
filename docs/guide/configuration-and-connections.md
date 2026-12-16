@@ -577,6 +577,14 @@ The tier settles once per model in a process, so it never changes under a runnin
 | --- | --- | --- |
 | `models` | `{}` | restart |
 
+### Session
+
+`session.attach` opens the owner-only local attach socket automatically when each interactive session starts (Unix only; headless `pancode run` and `pancode acp` are unchanged). Set it only in user settings; project layers are ignored. An explicit `--attach` flag wins, and `/attach off` closes it for that session.
+
+| Key | Default | When it applies |
+| --- | --- | --- |
+| `session.attach` | `off` | next session; `off` \| `observe` \| `approve` \| `pair`; user layer only |
+
 ---
 
 ## Configure connections

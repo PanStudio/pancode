@@ -423,7 +423,11 @@ You can open the line before sending a message, either with `/attach` in the
 chat or at launch with `pancode --attach observe|approve|pair`. For example,
 `pancode --attach pair` starts in chat and lets a pair send the first message.
 `pancode --resume <id> --attach observe` opens an existing chat for observers.
-Attach is off by default and unavailable to headless runs.
+To open attach automatically for every interactive session, set `session.attach`
+to `observe`, `approve`, or `pair` in user settings (default `off`; project
+settings are ignored). An explicit `--attach` flag overrides `session.attach`,
+and `/attach off` closes the socket for that session. Attach is off by default
+and headless `pancode run` and `pancode acp` are unchanged by `session.attach`.
 
 `pancode session list --json` lists the live session `id` and `attachAvailable`.
 The first turn keeps that id. Closing an otherwise empty chat leaves no history entry.
@@ -443,6 +447,8 @@ pancode session attach <id> --role observer
 pancode session attach <id> --role approver --label laptop
 pancode session attach <id> --role pair --json
 ```
+
+From another machine run `ssh -t <host> pancode session attach <id> --role pair`.
 
 A client holds the lower of `--role` (default `observer`) and the host's
 `/attach` ceiling:
