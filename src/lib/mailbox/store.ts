@@ -466,6 +466,18 @@ function nudge(sessionId: string, root: string): void {
 	socket.unref();
 }
 
+/** The receiver's recorded receipt for one envelope, or null when no receipt file is present. */
+export function readReceipt(sessionId: string, id: string, root: string = mailboxRoot()): MailReceipt | null {
+	try {
+		const path = join(mailboxDir(sessionId, root), "receipts", `${id}.json`);
+		const receipt = parseMailReceipt(readBoundedJson(path, 4096));
+		return receipt !== null && receipt.id === id ? receipt : null;
+	} catch {
+		// Invalid session id names no mailbox.
+		return null;
+	}
+}
+
 /** The receiver's answer to one envelope, waiting up to `timeoutMs` for it; null when it has not answered. */
 export async function awaitReceipt(
 	sessionId: string,
