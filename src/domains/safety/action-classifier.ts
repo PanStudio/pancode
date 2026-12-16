@@ -1281,7 +1281,9 @@ export function classify(rawCall: ClassifierCall, memo?: PathWalkMemo): Classifi
 	}
 	if (
 		call.tool === ToolNames.Agents &&
-		(call.args?.action === "list" || (call.args?.action === "status" && call.args?.state === undefined))
+		(call.args?.action === "list" ||
+			call.args?.action === "inbox" ||
+			(call.args?.action === "status" && call.args?.state === undefined))
 	)
 		return { actionClass: "read", reasons: ["agents:read"] };
 	if (call.tool === ToolNames.WebFetch && webFetchIsOutward(call.args)) {

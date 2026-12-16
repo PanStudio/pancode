@@ -187,7 +187,15 @@ export interface QueuedTurnDelivery {
 }
 
 /** Why an entry left the queue without being delivered by the engine. */
-export type QueueRemovalReason = "removed" | "sent-now" | "to-editor" | "restored" | "cancelled" | "resubmitted";
+export type QueueRemovalReason =
+	| "removed"
+	| "sent-now"
+	| "to-editor"
+	| "restored"
+	| "cancelled"
+	| "resubmitted"
+	| "taken"
+	| "withdrawn";
 
 /** Where a delivered entry was handed to the engine. */
 type QueueDeliveryPoint = "finish-turn" | "prepare-next-turn" | "prompt";
@@ -861,11 +869,13 @@ export function createTurnQueues(deps: TurnQueuesDeps): TurnQueues {
 			publishChange();
 			// Only PanCode itself removes an entry as cancelled: the mail seam withdrawing a task whose deadline passed.
 			const why = reason === "cancelled" ? "PanCode withdrew it" : "the operator removed it";
-			// A machine entry leaves as resubmitted only when its own sender hands the same words over another way (the
-			// mail seam's inbox action, a refreshed waiting-mail notice): nothing was dropped, so nothing is retired. The
-			// mail seam also takes this exit for mail its sender withdrew, and says so in a notice of its own.
-			if (entry && fromMachine(entry) && reason !== "resubmitted") retire([entry], why, reason === "removed");
-			else if (entry) removed([entry], reason);
+			// A machine entry leaves without retiring when it was not dropped unrun by the operator or PanCode:
+			// "resubmitted" re-queues it as a fresh prompt, "taken" hands it over mid-turn through the agents inbox,
+			// and "withdrawn" takes it back because its sender withdrew it (with its own notice) or a waiting-mail notice
+			// was replaced.
+			if (entry && fromMachine(entry) && reason !== "resubmitted" && reason !== "taken" && reason !== "withdrawn") {
+				retire([entry], why, reason === "removed");
+			} else if (entry) removed([entry], reason);
 			return entry ?? null;
 		},
 		moveEntry(id, delta) {

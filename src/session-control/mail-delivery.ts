@@ -196,7 +196,7 @@ export function createMailDelivery(deps: MailDeliveryDeps): () => void {
 		const queued = new Set(api.queueEntries().map((entry) => entry.id));
 		waiting = waiting.filter((item) => queued.has(item.entry));
 		const prior = noticeEntry !== null && queued.has(noticeEntry) ? noticeEntry : null;
-		if (prior !== null) api.removeQueuedEntry(prior, "resubmitted");
+		if (prior !== null) api.removeQueuedEntry(prior, "withdrawn");
 		noticeEntry =
 			waiting.length > 0 && (arrived || prior !== null) ? deps.steer(waitingNotice(waiting), HOST_ORIGIN) : null;
 	};
@@ -207,9 +207,7 @@ export function createMailDelivery(deps: MailDeliveryDeps): () => void {
 		if (disposed || current === null || deps.sessionId() !== current.sessionId) return [];
 		const api = deps.api();
 		// An entry the run already took, or the operator deleted, is no longer this action's to hand over.
-		const taken = waiting.flatMap((item) =>
-			api.removeQueuedEntry(item.entry, "resubmitted") === null ? [] : [item.delivery],
-		);
+		const taken = waiting.flatMap((item) => (api.removeQueuedEntry(item.entry, "taken") === null ? [] : [item.delivery]));
 		waiting = [];
 		taken.push(...pending.filter((delivery) => delivery.task === undefined || current.taskOpen(delivery.task)));
 		pending = [];
@@ -240,9 +238,9 @@ export function createMailDelivery(deps: MailDeliveryDeps): () => void {
 		const held = queuedMail.get(mailId);
 		if (held === undefined) return "delivered";
 		queuedMail.delete(mailId);
-		// Removed as resubmitted, the one reason that retires nothing: the queue's own notice for a machine entry says it
-		// was dropped unrun by PanCode or the operator, and neither is what happened. The line below says what did.
-		if (deps.api().removeQueuedEntry(held.entry, "resubmitted") === null) return "delivered";
+		// Removed as "withdrawn", which retires nothing: the queue's own notice for a machine entry says it was dropped
+		// unrun by PanCode or the operator, and neither is what happened. The line below says what did.
+		if (deps.api().removeQueuedEntry(held.entry, "withdrawn") === null) return "delivered";
 		if (held.waits) syncNotice(false);
 		deps.emitNotice(`[PanCode] ${held.origin} was withdrawn by its sender before this session read it.`);
 		return "withdrawn";

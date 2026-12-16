@@ -49208,7 +49208,17 @@
 										"reason": {
 											"anyOf": [
 												{
-													"enum": ["removed", "sent-now", "to-editor", "restored", "cancelled", "resubmitted", "not-started"]
+													"enum": [
+														"removed",
+														"sent-now",
+														"to-editor",
+														"restored",
+														"cancelled",
+														"resubmitted",
+														"taken",
+														"withdrawn",
+														"not-started"
+													]
 												},
 												{
 													"type": "null"
