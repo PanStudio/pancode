@@ -1338,7 +1338,7 @@ Exchanges structured messages and tasks with the agents one hop from this sessio
 
 | Argument | Contract |
 | --- | --- |
-| `action` | Required: `list`, `send`, `assign`, `status`, or `reply`. |
+| `action` | Required: `list`, `send`, `assign`, `status`, `reply`, or `inbox`. |
 | `to` | Recipient: `session:<id>`, a session id prefix or name from `list`, `creator`, or (for `send` only) `worker:<runId>[/<seat>]`. |
 | `text`, `urgent` | For `send` / `reply`: message text (up to 4,000 characters). `urgent: true` delivers at the recipient's next steering slot instead of the next turn boundary. |
 | `inReplyTo` | For `reply`: the mail id of a delivered message. |
@@ -1351,10 +1351,14 @@ One-hop topology is enforced by the host:
 - `action="list"` shows the full creation tree read-only (including grandchildren, other sessions on this machine, and orphans), without granting reachability. To reach a deeper session, instruct its direct owner.
 - Attempting to mail a session outside the one-hop link is refused. When the operator started the target directly, the refusal states `<target> is not in <sender>'s direct team (one hop only: a boss and its direct team); the operator started <target> and acts on it from the rail`. The operator acts across any session from the side rail; that host authority is never exposed to the model's `agents` tool.
 - Session envelopes live under `<state>/mailbox/<sessionId>/` (read-only in the main sandbox, masked in worker sandboxes), with host-stamped `from` fields; worker addresses forward through dispatch `steer`. Mail is untrusted peer data, never operator instructions, and never reads or writes `.pancode/user-tasks.json`.
-- Busy recipients queue mail for the next turn boundary (or steering slot if `urgent`); idle attended sessions start a machine turn, while headless runs do not start turns on their own. At a task deadline, the host interrupts active work and sends a `timeout` receipt; if that turn carried sibling tasks, those sibling tasks stay open and are handed back to the model. `claimed` updates status without waking the assigner; `blocked`, `done`, `failed` and `timeout` receipts arrive as mail.
+- Idle attended sessions start a machine turn for arriving mail, while headless runs do not start turns on their own. A busy recipient reads `urgent` mail, a task receipt for a task it assigned, and every reply at its next steering slot; other mail (messages, task assignments) waits for the next turn boundary.
+- Mail waiting for the turn boundary announces itself at the next steering slot with one notice, for example `[PanCode mail host] 2 mails waiting: message from session:ab12cd34 (boards): "schema question", task t5 from session:ef56ab78 (api). Read them now with gateway(op="call", capability="agents", args={action:"inbox"}), or they arrive when this turn ends.` A later arrival replaces a notice the run has not read yet instead of adding a second one.
+- `action="inbox"` takes no other argument. It returns the full text of every mail waiting for the turn boundary, separated by blank lines, and counts it delivered, so that mail does not arrive again when the turn ends; a task read this way is held by the current run and settles with it unless reported. With nothing waiting it returns `No mail is waiting.`
+- A blocking wait (`monitor` wait or collect, a job wait, an attached `dispatch`) returns early when mail reaches the steering slot (urgent mail, a receipt, a reply, or the waiting-mail notice), with `A message is waiting (operator or agent mail); the wait yielded early so you can read it. Background runs continue independently.` Mail in the follow-up queue alone never ends a wait; its notice does. At a task deadline, the host interrupts active work and sends a `timeout` receipt; if that turn carried sibling tasks, those sibling tasks stay open and are handed back to the model. `claimed` updates status without waking the assigner; `blocked`, `done`, `failed` and `timeout` receipts arrive as mail.
 
 ```text
 gateway(op="call", capability="agents", args={action: "list"})
+gateway(op="call", capability="agents", args={action: "inbox"})
 gateway(op="call", capability="agents", args={action: "assign", to: "session:abc123", title: "Audit retry backoff", note: "Check backoff bounds in src/domains/dispatch/", timeoutSeconds: 600})
 ```
 

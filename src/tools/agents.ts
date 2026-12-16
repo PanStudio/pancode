@@ -21,7 +21,8 @@ import type { ToolResult } from "./tool-spec.js";
  * dispatched, across sessions and nodes. `list` shows the full creation tree on this machine read-only (including
  * grandchildren and orphaned sessions whose creator ended); to reach a deeper session, instruct its direct owner.
  * Sessions are reached through their mailbox; a worker through its dispatcher's worker channel, as a steer at its next
- * turn boundary. The operator's taskboard is not reachable here.
+ * turn boundary. `inbox` reads the mail that would otherwise reach this session when its turn ends. The operator's
+ * taskboard is not reachable here.
  */
 
 const ACTIONS = AGENTS_ACTIONS;
@@ -181,6 +182,16 @@ function status(host: MailHost): ToolResult {
 	return { kind: "ok", output: lines.join("\n"), details: { assigned: assigned.length, held: held.length } };
 }
 
+/** The mail waiting for the turn boundary, in full; reading it here is its delivery. */
+function inbox(host: MailHost): ToolResult {
+	const mails = host.inbox();
+	return {
+		kind: "ok",
+		output: mails.length === 0 ? "No mail is waiting." : mails.map((mail) => mail.text).join("\n\n"),
+		details: { mails: mails.length },
+	};
+}
+
 function timeoutArg(args: Record<string, unknown>): number | undefined | string {
 	const seconds = args.timeoutSeconds;
 	if (seconds === undefined) return undefined;
@@ -283,6 +294,8 @@ export function createAgentsTool(deps: AgentsToolDeps): BuiltinToolSurface {
 					const state = text(args, "state");
 					return state === undefined ? status(host) : report(host, args, state);
 				}
+				case "inbox":
+					return inbox(host);
 				default: {
 					const inReplyTo = text(args, "inReplyTo");
 					const message = text(args, "text");

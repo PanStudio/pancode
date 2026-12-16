@@ -131,7 +131,8 @@ export function createChatLoopComposition(loop: ChatLoopBase, state: ChatLoopCom
 			queues.queuePeerData(deliveries);
 		},
 	);
-	// Mail other sessions send this one: a fresh turn when idle, the follow-up or steering queue when busy.
+	// Mail other sessions send this one: a fresh turn when idle, the follow-up or steering queue when busy. Only what
+	// this seam steers wakes a waiting tool as the operator's own steer does; its follow-ups never do.
 	const detachMail = createMailDelivery({
 		sessionId: () => deps.session?.current()?.id ?? null,
 		sessionCreatedAt: () => deps.session?.current()?.createdAt ?? null,
@@ -143,7 +144,7 @@ export function createChatLoopComposition(loop: ChatLoopBase, state: ChatLoopCom
 		isStreaming: () => state.streaming,
 		isCancelling: () => state.submitOwner?.signal.aborted === true || state.activeInterruptReason !== null,
 		queueFollowUp: (text, origin) => queues.queueFollowUp(text, undefined, { origin })?.id ?? null,
-		steer: (text, origin) => queues.steer(text, undefined, { origin })?.id ?? null,
+		steer: (text, origin) => queues.steer(text, undefined, { origin, wakesWaits: true })?.id ?? null,
 		headless: deps.headless === true,
 		emitNotice: (text) => emitNotice(text, "warning"),
 	});

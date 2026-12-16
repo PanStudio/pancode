@@ -13,6 +13,9 @@
  *
  * A task receipt wakes the assigner only on an outcome (blocked, done, failed, timeout); `claimed` is recorded and
  * shown in `list` and `tasks`, never handed to the model. Receipts go only to the assigner.
+ *
+ * A receipt for its assigner and a reply are answers a busy session is waiting on, so they are delivered urgent, as
+ * mail its sender marked urgent is. Other mail waits for the turn boundary, and `inbox` asks the seam for it sooner.
  */
 import { randomUUID } from "node:crypto";
 import { UNTRUSTED_CONTENT_BANNER } from "../../core/untrusted-content.js";
@@ -80,6 +83,8 @@ const RECEIPT_WAIT_MS = 3000;
 const TIMER_MAX_MS = 2_147_000_000;
 /** Receipt states recorded and shown but never handed to the model: they start no turn (maintainer, 2026-12-10). */
 const SILENT_RECEIPTS: ReadonlySet<string> = new Set<TaskReceiptState>(["claimed"]);
+/** How much of a message's text names it in the waiting-mail notice. */
+const LABEL_SUBJECT_CHARS = 60;
 
 /** One admitted envelope for the model, rendered under the untrusted-content banner with its sender's address. */
 export interface MailDelivery {
@@ -93,6 +98,8 @@ export interface MailDelivery {
 	task?: string;
 	/** What the mail is about, for the session title: a task's title or a message's text. A receipt or notice has none. */
 	subject?: string;
+	/** Its kind, sender and task id or subject in a few words, for the waiting-mail notice. A host notice has none. */
+	label?: string;
 }
 
 export interface MailHost extends AgentCommsOps {
@@ -109,6 +116,8 @@ export interface MailHost extends AgentCommsOps {
 	noteLaunch(line: Extract<MailRecord, { kind: "launch" }>): Promise<void>;
 	/** The turn or run that carried a task ended and the model never reported it. */
 	settled(task: string, outcome: "done" | "failed", note: string): void;
+	/** The mail waiting for this session's turn boundary, taken from the seam: each is handed over once, here. */
+	inbox(): MailDelivery[];
 	/** The session that claimed a launch this session staged, once recorded here; null after `timeoutMs`. */
 	childOf(token: string, timeoutMs: number, signal?: AbortSignal): Promise<SessionAddress | null>;
 	close(): Promise<void>;
@@ -123,6 +132,11 @@ interface MailHostOptions {
 	 * stopped, and what could not be, in one clause for the timeout receipt. Without it the host only sends the receipt.
 	 */
 	interruptTask?(task: string, notice: string): Promise<string>;
+	/**
+	 * Take every delivery the seam still holds for the turn boundary and count it delivered, so the model can read it
+	 * mid-turn. Without it the inbox is always empty.
+	 */
+	takeWaiting?(): MailDelivery[];
 	/**
 	 * True when this process created the session. Only such a session claims the launch it was started under: a
 	 * launch token handed to a process that resumes an existing session must not make its sender that session's
@@ -157,6 +171,12 @@ const RENDER_KIND: Record<Envelope["kind"], string> = {
 
 /** JSON keeps a field's own newlines and markup inside its line, so mail text cannot close the block. */
 const quoted = (text: string): string => JSON.stringify(text).replaceAll("</", "<\\/");
+
+/** A message's text as one short line. */
+function brief(text: string): string {
+	const line = text.replace(/\s+/g, " ").trim();
+	return line.length <= LABEL_SUBJECT_CHARS ? line : `${line.slice(0, LABEL_SUBJECT_CHARS - 3)}...`;
+}
 
 function renderMail(envelope: Envelope, name: string | undefined, me: SessionAddress): string {
 	const from = `${envelope.from}${name === undefined ? "" : ` (${quoted(name)})`}`;
@@ -204,6 +224,33 @@ function renderMail(envelope: Envelope, name: string | undefined, me: SessionAdd
 	}
 	lines.push("</mail>", ...after);
 	return lines.join("\n");
+}
+
+/** An admitted envelope as the seam hands it to the model; `task` is the held task it starts. */
+function deliveryOf(envelope: Envelope, name: string | undefined, me: SessionAddress, task?: string): MailDelivery {
+	const who = `${shortId(envelope.from)}${name === undefined ? "" : ` (${name})`}`;
+	const label =
+		envelope.kind === "task.assign" || envelope.kind === "task.status"
+			? `${RENDER_KIND[envelope.kind]} ${envelope.body.taskId} from ${who}`
+			: `${envelope.operator === true ? "operator message via" : `${RENDER_KIND[envelope.kind]} from`} ${who}: ${quoted(brief(envelope.body.text))}`;
+	return {
+		id: envelope.id,
+		text: renderMail(envelope, name, me),
+		origin: `mail from ${who}`,
+		// A receipt and a reply answer something this session started: it reads them at its next steering slot, not
+		// when a long turn ends. `claimed` never gets here.
+		urgent:
+			envelope.urgent === true ||
+			envelope.kind === "reply" ||
+			(envelope.kind === "task.status" && envelope.body.assigner === me),
+		label,
+		...(task === undefined ? {} : { task }),
+		...(envelope.kind === "task.assign"
+			? { subject: envelope.body.title }
+			: envelope.kind === "task.status"
+				? {}
+				: { subject: envelope.body.text }),
+	};
 }
 
 function heldView(task: HeldTask, me: SessionAddress): MailTaskView {
@@ -467,21 +514,8 @@ async function openMailHostNow(options: MailHostOptions): Promise<MailHost> {
 		}
 	};
 
-	const deliver = (envelope: Envelope, task?: string): void => {
-		const name = nameOf(envelope.from);
-		options.deliver({
-			id: envelope.id,
-			text: renderMail(envelope, name, me),
-			origin: `mail from ${shortId(envelope.from)}${name === undefined ? "" : ` (${name})`}`,
-			urgent: envelope.urgent === true,
-			...(task === undefined ? {} : { task }),
-			...(envelope.kind === "task.assign"
-				? { subject: envelope.body.title }
-				: envelope.kind === "task.status"
-					? {}
-					: { subject: envelope.body.text }),
-		});
-	};
+	const deliver = (envelope: Envelope, task?: string): void =>
+		options.deliver(deliveryOf(envelope, nameOf(envelope.from), me, task));
 
 	/** Write, post and wait for the receiver's answer. */
 	const post = async (
@@ -753,6 +787,7 @@ async function openMailHostNow(options: MailHostOptions): Promise<MailHost> {
 				if (held?.state === "ready") await move(held, "claimed");
 			}).catch(() => undefined);
 		},
+		inbox: () => options.takeWaiting?.() ?? [],
 		settled(task, outcome, note) {
 			void serial(async () => {
 				const held = state.held.get(task);
