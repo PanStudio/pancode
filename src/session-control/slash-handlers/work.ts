@@ -213,6 +213,50 @@ export const WORK_SLASH_COMMANDS: ReadonlyArray<BuiltinSlashCommand> = [
 		},
 	},
 	{
+		name: "preview",
+		rank: 3,
+		acp: false,
+		description: "Preview the composer draft or given text as Markdown",
+		group: "Work",
+		kinds: ["preview"],
+		args: {
+			positionals: [{ name: "text", required: false, rest: true }],
+		},
+		fromArgs(parsed) {
+			if (parsed.error) return usageError("preview", parsed.error);
+			const text = parsed.rest?.trim();
+			return text !== undefined && text.length > 0 ? { kind: "preview", text } : { kind: "preview" };
+		},
+		handle(command, ctx) {
+			if (command.kind !== "preview") return;
+			ctx.openPromptPreview?.(command.text);
+		},
+	},
+	{
+		name: "template",
+		rank: 3,
+		acp: false,
+		description: "Build a structured prompt from a section template",
+		group: "Work",
+		kinds: ["template"],
+		args: {
+			positionals: [{ name: "preset", required: false, values: ["task", "bug", "review"] }],
+		},
+		fromArgs(parsed) {
+			if (parsed.error) return usageError("template", parsed.error);
+			const raw = parsed.positionals[0]?.trim().toLowerCase();
+			if (raw === undefined || raw.length === 0) return { kind: "template" };
+			if (raw !== "task" && raw !== "bug" && raw !== "review") {
+				return usageError("template", "preset must be task, bug, or review");
+			}
+			return { kind: "template", preset: raw };
+		},
+		handle(command, ctx) {
+			if (command.kind !== "template") return;
+			ctx.openPromptTemplate?.(command.preset);
+		},
+	},
+	{
 		name: "oracle",
 		rank: 3,
 		acp: { streams: "dispatch", injectsUserTurn: true, readOnlyRefuses: true },

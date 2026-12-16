@@ -193,6 +193,10 @@ export interface InteractiveSlashRuntimeDeps {
 	openSideQuestion: (question: string) => void;
 	/** Run one `/draft` in its own overlay. */
 	openDraft: (request: string, count: number) => void;
+	/** Open `/preview [text]` read-only Markdown preview overlay. */
+	openPromptPreview?: (text?: string) => void;
+	/** Open `/template [preset]` section-by-section prompt builder overlay. */
+	openPromptTemplate?: (preset?: string) => void;
 	/** Run one `/handoff <goal>`: extract, review, and seed a successor session. */
 	startHandoff: (goal: string) => void;
 	/** `/report`: the report review, its status list, and forgetting a draft. */

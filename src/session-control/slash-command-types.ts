@@ -156,6 +156,8 @@ type SlashCommandVariant =
 	| { kind: "run"; agentId: string; task: string; options: RunCommandOptions; source: string }
 	| { kind: "btw"; question: string }
 	| { kind: "draft"; request: string; count: number }
+	| { kind: "preview"; text?: string }
+	| { kind: "template"; preset?: string }
 	/** `/oracle <question>`: one read-only advisory run briefed on the record, never on the transcript. */
 	| { kind: "oracle"; question: string }
 	/** `/council <task>`: one read-only council of roster members, dispatched through the dispatch tool. */
@@ -548,6 +550,10 @@ interface SessionCommandContext {
 	openSideQuestion?: (question: string) => void;
 	/** `/draft [N] <request>`: N candidates side by side, judged by a decision model. */
 	openDraft?: (request: string, count: number) => void;
+	/** `/preview [text]`: read-only Markdown preview of the current composer draft or explicit text. */
+	openPromptPreview?: (text?: string) => void;
+	/** `/template [preset]`: section-by-section prompt builder overlay. */
+	openPromptTemplate?: (preset?: string) => void;
 	/**
 	 * The record `/oracle` briefs its advisor on: settled decisions, the task
 	 * board, and the last compaction summary. Absent on a host with no session,

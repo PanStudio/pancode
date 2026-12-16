@@ -409,11 +409,19 @@ export const PANCODE_KEYBINDINGS = {
 	},
 	"tui.editor.cursorLineStart": {
 		...TUI_KEYBINDINGS["tui.editor.cursorLineStart"],
-		defaultKeys: ["home", "ctrl+home", "ctrl+a"],
+		defaultKeys: ["home", "ctrl+home", "ctrl+a", "super+left"],
 	},
 	"tui.editor.cursorLineEnd": {
 		...TUI_KEYBINDINGS["tui.editor.cursorLineEnd"],
-		defaultKeys: ["end", "ctrl+end", "ctrl+e"],
+		defaultKeys: ["end", "ctrl+end", "ctrl+e", "super+right"],
+	},
+	"tui.editor.deleteToLineStart": {
+		...TUI_KEYBINDINGS["tui.editor.deleteToLineStart"],
+		defaultKeys: ["ctrl+u", "super+backspace"],
+	},
+	"tui.editor.deleteToLineEnd": {
+		...TUI_KEYBINDINGS["tui.editor.deleteToLineEnd"],
+		defaultKeys: ["ctrl+k", "super+delete"],
 	},
 	"tui.editor.deleteWordBackward": {
 		...TUI_KEYBINDINGS["tui.editor.deleteWordBackward"],

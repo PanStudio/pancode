@@ -36,11 +36,14 @@ interface ClipboardPlan {
 }
 
 const TOOL_TIMEOUT_MS = 2_000;
+const CLIPBOARD_READ_TIMEOUT_MS = 2_000;
 // powershell.exe takes about a second to start cold under WSL.
 const POWERSHELL_TIMEOUT_MS = 5_000;
+const MAX_CLIPBOARD_READ_BYTES = 1024 * 1024;
 const WSL_SYSTEM32 = "/mnt/c/Windows/System32";
 const POWERSHELL_SET_CLIPBOARD =
 	"[Console]::InputEncoding=(New-Object Text.UTF8Encoding $false); Set-Clipboard -Value ([Console]::In.ReadToEnd())";
+const POWERSHELL_GET_CLIPBOARD = "[Console]::OutputEncoding=(New-Object Text.UTF8Encoding $false); Get-Clipboard -Raw";
 
 let plan: { key: string; value: ClipboardPlan } | undefined;
 let copySeq = 0;
@@ -302,4 +305,153 @@ export async function copyToSystemClipboard(
 	})();
 	previousCopy = run;
 	return run;
+}
+
+interface ClipboardReadTool {
+	file: string;
+	args: string[];
+}
+
+type ClipboardReadResult = { kind: "text"; text: string } | { kind: "overflow" } | { kind: "none" };
+
+function resolveReadTools(wsl: boolean): ClipboardReadTool[] {
+	const tools: ClipboardReadTool[] = [];
+	const add = (found: string | undefined, args: string[]): void => {
+		if (found !== undefined) tools.push({ file: found, args });
+	};
+	if (isSsh()) {
+		if (!hasForwardedX11()) return tools;
+		add(which("xclip"), ["-selection", "clipboard", "-o"]);
+		add(which("xsel"), ["-ob"]);
+		return tools;
+	}
+	if (process.platform === "win32" || wsl) {
+		add(which("powershell.exe", wsl ? [`${WSL_SYSTEM32}/WindowsPowerShell/v1.0/powershell.exe`] : []), [
+			"-NoProfile",
+			"-NonInteractive",
+			"-Command",
+			POWERSHELL_GET_CLIPBOARD,
+		]);
+	}
+	if (process.platform === "darwin") {
+		add(which("pbpaste"), []);
+	}
+	if (process.platform !== "darwin" && process.platform !== "win32") {
+		if (process.env.WAYLAND_DISPLAY) {
+			add(which("wl-paste"), ["--no-newline", "--type", "text/plain"]);
+		}
+		if (process.env.DISPLAY) {
+			add(which("xclip"), ["-selection", "clipboard", "-o"]);
+			add(which("xsel"), ["-ob"]);
+		}
+	}
+	return tools;
+}
+
+function runReadTool(tool: ClipboardReadTool, timeoutMs: number): Promise<ClipboardReadResult> {
+	return new Promise((resolve) => {
+		let settled = false;
+		let overflowed = false;
+		const chunks: Buffer[] = [];
+		let totalBytes = 0;
+		const finish = (result: ClipboardReadResult): void => {
+			if (settled) return;
+			settled = true;
+			clearTimeout(timer);
+			resolve(result);
+		};
+		const child = spawn(tool.file, tool.args, {
+			stdio: ["ignore", "pipe", "ignore"],
+			...(tool.file.startsWith("/mnt/") ? { cwd: path.dirname(tool.file) } : {}),
+			windowsHide: true,
+		});
+		const timer = setTimeout(() => {
+			child.kill("SIGKILL");
+			finish({ kind: "none" });
+		}, timeoutMs);
+		timer.unref();
+		child.stdout.on("data", (chunk: Buffer) => {
+			if (settled) return;
+			totalBytes += chunk.length;
+			if (totalBytes > MAX_CLIPBOARD_READ_BYTES) {
+				overflowed = true;
+				child.kill("SIGKILL");
+				finish({ kind: "overflow" });
+				return;
+			}
+			chunks.push(chunk);
+		});
+		child.stdout.once("error", () => finish({ kind: "none" }));
+		child.once("error", () => finish({ kind: "none" }));
+		child.once("close", (code) => {
+			if (overflowed) {
+				finish({ kind: "overflow" });
+				return;
+			}
+			if (code !== 0) {
+				finish({ kind: "none" });
+				return;
+			}
+			const text = Buffer.concat(chunks).toString("utf8");
+			finish(text.length > 0 ? { kind: "text", text } : { kind: "none" });
+		});
+	});
+}
+
+async function readNativeClipboard(timeoutMs: number): Promise<ClipboardReadResult> {
+	const { getNativeClipboard } = await import("@earendil-works/pi-tui");
+	const native = getNativeClipboard();
+	if (native?.getText === undefined) return { kind: "none" };
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	try {
+		const timeout = new Promise<null>((resolve) => {
+			timer = setTimeout(() => resolve(null), timeoutMs);
+			timer.unref();
+		});
+		const nativeRead = Promise.resolve()
+			.then(() => native.getText())
+			.catch(() => null);
+		const text = await Promise.race([nativeRead, timeout]);
+		if (typeof text !== "string" || text.length === 0) return { kind: "none" };
+		if (Buffer.byteLength(text, "utf8") > MAX_CLIPBOARD_READ_BYTES) return { kind: "overflow" };
+		return { kind: "text", text };
+	} catch {
+		return { kind: "none" };
+	} finally {
+		if (timer !== undefined) clearTimeout(timer);
+	}
+}
+
+/**
+ * Read plain text from the system clipboard for right-click paste. Subprocesses
+ * are independent of `activeChild` and `previousCopy` so reading never cancels
+ * an in-flight copy daemon. Returns `null` over SSH without forwarded X11, on
+ * empty or oversized (>1 MiB) clipboard, or when no backend succeeds within
+ * its deadline.
+ */
+export async function readFromSystemClipboard(): Promise<string | null> {
+	if (isSsh() && !hasForwardedX11()) return null;
+	const wsl = !isSsh() && isWsl();
+	const totalBudgetMs =
+		!isSsh() && (process.platform === "win32" || wsl) ? POWERSHELL_TIMEOUT_MS : CLIPBOARD_READ_TIMEOUT_MS;
+	const deadline = Date.now() + totalBudgetMs;
+	try {
+		if (!isSsh() && (process.platform === "darwin" || process.platform === "win32")) {
+			const remaining = deadline - Date.now();
+			if (remaining <= 0) return null;
+			const nativeResult = await readNativeClipboard(remaining);
+			if (nativeResult.kind === "text") return nativeResult.text;
+			if (nativeResult.kind === "overflow") return null;
+		}
+		for (const tool of resolveReadTools(wsl)) {
+			const remaining = deadline - Date.now();
+			if (remaining <= 0) return null;
+			const result = await runReadTool(tool, remaining);
+			if (result.kind === "text") return result.text;
+			if (result.kind === "overflow") return null;
+		}
+		return null;
+	} catch {
+		return null;
+	}
 }
