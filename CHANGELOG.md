@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.9.12 - 2026-12-16
 
 ### What's new
 

@@ -68,10 +68,10 @@ With Node.js 24.7 or newer already installed:
 npm install -g @panstudio/pancode
 ```
 
-From source, build the v0.9.11 release:
+From source, build the v0.9.12 release:
 
 ```bash
-git clone --branch v0.9.11 https://github.com/PanStudio/pancode.git
+git clone --branch v0.9.12 https://github.com/PanStudio/pancode.git
 cd pancode
 corepack enable pnpm
 pnpm run install:local
