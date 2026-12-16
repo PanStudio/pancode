@@ -100,8 +100,6 @@ Local HTTP:
     Generic Anthropic-compatible · models=listed once connected
   openai-compat    key-optional    connections=0
     Generic OpenAI-compatible · models=listed once connected
-  lemonade         key-optional    connections=0
-    Lemonade (OpenAI-compat) · models=listed once connected
   litellm          key-optional    connections=1
     LiteLLM gateway · models=listed once connected
   llamacpp         key-optional    connections=0

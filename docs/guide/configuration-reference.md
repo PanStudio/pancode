@@ -108,6 +108,7 @@ Chat settings control the model picker, token output budgets, prefix prewarming,
 | `context.semantic.modalities` | `[text]` | Enabled subset of `text`, `image`, `audio`, and `mixed`. | next turn |
 | `context.semantic.background` | `false` | Boolean. Schedule bounded refresh at session start and after code map changes. | next turn (the start-of-session refresh needs a new session) |
 | `context.semantic.inboxes` | `[]` | Explicit project or global artifact roots registered with `semantic inbox add`. | next turn |
+| `context.wiki.autoUpdate` | `false` | Boolean. Refresh out-of-date project wiki pages in bounded batches on the side route while the session is idle. | next turn |
 | `systemOne.engines` | `{}` | Map of engine name to `{ kind, connection, model?, profile? }`. Supplies model and capability profile details when `routes.decide` or `routes.triage` targets that connection. | next turn |
 | `safety.autonomy` | `"default"` | `default` or `yolo` (contained unless `safety.yoloConfinement` says otherwise). User layer or operator session control. A project layer can only tighten the user level (`default` over `yolo`); a looser value is ignored with a layer issue. | hot reload |
 | `safety.limits.sessionCostUsd` | `5` | Finite number at least 0, in USD; a negative value fails validation. Session cost ceiling for pay-per-token routes only: subscription-funded routes (`anthropic-max`, `claude-code`, `claude-sdk`, `openai-codex`, `codex-cli`, `copilot-sdk`, or routes backed by an OAuth or recurring-fee funding pool) and local/free routes carry no USD spend ceiling. It gates requests on pay-per-token routes priced by connection rates or the catalog; see [pricing](configuration-and-connections.md#pricing-and-cost-provenance). `0` means no session ceiling: paid requests are admitted, dispatch plans and Scout continuations carry a ceiling of 0, and fleet previews skip the remaining-budget check. A parked request re-reads the ceiling every 250 ms and dispatch admission reads it per call, so raising it releases a waiting request. | hot reload |
@@ -161,6 +162,7 @@ Chat settings control the model picker, token output budgets, prefix prewarming,
 | `interface.exitSummary` | `"on"` | `on` or `off`. `on` prints the session summary on a clean exit, sized by `interface.outputDetail`: at compact the title rule, one totals row, the autonomy and failed-check disclosures and the resume command; at standard fact rows up to 12 rows; at detailed sections up to the terminal height less two rows, at most 24. `off` prints only how to resume. Read at the next exit. | hot reload |
 | `interface.terminalProgress` | `false` | Boolean. Running-task progress in terminals that show tab or taskbar badges. | next turn |
 | `interface.outputDetail` | `"standard"` | `compact`, `standard` or `detailed`, shown as Compact, Standard and Detailed in `/settings`. How much evidence every terminal view shows inline: compact shows outcomes (and one or two lines of diff summary), standard adds the bounded evidence a reader needs to trust an outcome (bounded structured diffs by content kind), detailed adds provenance, telemetry and expanded diff budgets. Governs terminal presentation, not model reasoning. | hot reload |
+| `interface.nextPromptSuggestions` | `true` | Boolean. Show a dimmed follow-up prompt suggestion in the empty terminal composer after a completed turn when an eligible small model is configured (subject to connection data-class rules; never uses the main model). | hot reload |
 | `interface.mode` | `"regular"` | `regular` keeps scrollback; `fullscreen` uses the alternate screen with a sticky composer and footer. Unset in a PanCode window runs `fullscreen`. | restart required |
 | `interface.frameRate` | `60` | Integer from 1 to 1000. Target terminal refresh rate in frames per second; unset in a PanCode window follows the monitor's refresh rate. | hot reload |
 | `interface.fullscreenScrollbar` | `"auto"` | `hidden`, `auto` or `always`. | restart required |
@@ -175,6 +177,10 @@ Chat settings control the model picker, token output budgets, prefix prewarming,
 | `interface.launchTarget` | `"home"` | `home` or `last-project`. What the first tab of a newly opened PanCode window opens (Home when the last project folder is gone). User settings only. | next turn (next window) |
 | `interface.windowStartState` | `"remembered"` | `remembered` or `maximized`. Whether a newly opened PanCode window restores its saved size and position or opens maximized. User settings only. | next turn (next window) |
 | `interface.openAtLogin` | `false` | Boolean. Opens the PanCode window minimized when you sign in to the computer. PanCode adds and removes its own sign-in entry and leaves any other alone. User settings only. | hot reload |
+| `interface.theme` | `"auto"` | `auto`, `pancode-dark`, `pancode-light`, `pancode-dark-soft`, `pancode-light-soft`, `high-contrast-dark`, or `high-contrast-light`. Color theme for the terminal interface and PanCode window. User settings only. | hot reload |
+| `interface.contrast` | `"normal"` | `normal` or `high`. Minimum contrast target for text, accents, and borders. User settings only. | hot reload |
+| `interface.fontFamily` | `""` | String up to 80 characters without quotes, backslashes, or control characters. Font family name used by the PanCode window; empty uses the embedded JetBrainsMono Nerd Font Mono. User settings only. | restart required |
+| `interface.fontSize` | `15` | Integer from 8 to 36. Font size in logical pixels used by the PanCode window. User settings only. | restart required |
 | `integrations.externalAgents.entries` | `[]` | List of ACP peers: `id`, `command`, `args`, `cwd?`, `env?`, `connectTimeoutMs?`, `turnTimeoutMs?`, `stallTimeoutMs?` (per-entry event-inactivity window in ms; falls back to 300000 ms when omitted, `<= 0` disables stall killing, and has no `defaults` leaf), `toolGovernance?`, `trustedUnmediated?`, `projectContext?` (`none` or `bounded`). Route agents to a peer in `routes` with `acp:<id>` (or an Antigravity connection id). | next turn |
 | `integrations.externalAgents.defaults.connectTimeoutMs` | `30000` | Integer at least 1. | next turn |
 | `integrations.externalAgents.defaults.turnTimeoutMs` | `0` | Integer at least 0. `0` sets no elapsed deadline. | next turn |
@@ -414,7 +420,7 @@ Run `pancode context <subcommand> --help` for the installed usage. The subcomman
 | `--help`, `-h` | Print the command's usage and exit. |
 | `--all` | For `context reset`, also remove the local PANCODE.md after a second confirmation; override files stay human-owned. |
 | `--yes`, `-y` | For `context reset`, answer the confirmations without prompting; without a terminal the reset needs it. |
-| `--preview` | For `context init`, show the plan without writing any files. |
+| `--preview` | For `context init` and `context wiki`, show the plan without writing any files. |
 | `--heuristic` | For `context init`, skip model exploration and use the deterministic generator. |
 | `--adopt` | For `context init`, refresh only the managed imported-agent-context section. |
 | `--global` | For `context init`, include global sibling agent context (`~/.codex/AGENTS.md`) from the interop home: `PANCODE_INTEROP_HOME`, else the user home; `none` reads nothing. |
@@ -425,7 +431,9 @@ Run `pancode context <subcommand> --help` for the installed usage. The subcomman
 | `--connection`, `--model`, `--thinking` | For `context init` and `context wiki`, override the route for one run. `--model` and `--thinking` need `--connection` on `init`. The wiki accepts `off`, `low`, `medium` or `high` for `--thinking`. |
 | `--wiki` | For `context refresh`, also update the Markdown wiki. |
 | `--update`, `--retry-pending`, `--replan`, `--status` | For `context wiki`: force an update, retry pending pages once without replanning, rebuild the plan (not with `--retry-pending`), or print the wiki status. |
+| `--side` | For `context wiki`, use `routes.side` instead of the documenter route. |
 | `--pages` | For `context wiki`, comma-separated plan page paths to write; a path the plan does not hold is an error. |
+| `--max-pages` | For `context wiki`, positive integer cap on the number of pages written in one run. |
 | `--out` | For `context map`, where to write the architecture seed. |
 | `--json` | For `context index`, `context map` and `context init` (including `--verify` and `--accept`), emit machine-readable output. |
 | `--session` | For `context working-set`, the session id or path whose working-set fold and path index are printed. `context working-set` needs `--session` or `--verify`. |

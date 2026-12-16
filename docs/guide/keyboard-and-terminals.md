@@ -33,10 +33,12 @@ On an unidentified terminal (such as an SSH session with no `LC_TERMINAL`), PanC
 | `Alt+G` | `g` | Edit draft in `$VISUAL` or `$EDITOR` | |
 | `Ctrl+X` | | Clear draft (`Ctrl+_` undoes) | |
 | `Alt+B` | `b` | Send the innermost running command or dispatch to the background | |
+| `Alt+A` | `a` | Rotate inline next-prompt suggestions on an empty composer (`Ctrl+G A`) | |
+| `Alt+~` | | Open a focused local PanTerm quick shell pane (50/50 split; also listed in the actions menu) | |
 | | `x` | Dismiss oldest notification | |
 | | `y` | Toggle default / YOLO autonomy for this session | |
 
-On an empty composer, `/` opens commands, `!` runs a shared shell command, `!!` runs a private shell command, `@` attaches a file (`→` on a file row opens a [read-only viewer](panes-and-files.md#viewing-files-from-the-composer)), `↓` opens Agents, `→` opens Tasks, `←` focuses the side rail where one is mounted (expanding it if needed, never hiding it), `Esc` stops a run, and `Ctrl+C` twice exits. Outside the card, `Ctrl+D` exits an empty idle composer (`/quit`), `Ctrl+Z` suspends PanCode on Unix (resume with `fg`; unavailable on Windows), and the actions menu also offers fullscreen viewport entries (`z` undo, `r` search, `p` and `n` page up and down, `Home` and `End` top and bottom).
+On an empty composer, `/` opens commands, `!` runs a shared shell command, `!!` runs a private shell command, `@` attaches a file (`→` on a file row opens a [read-only viewer](panes-and-files.md#viewing-files-from-the-composer)), `Tab` accepts a visible inline next-prompt suggestion, `↓` opens Agents, `→` opens Tasks, `←` focuses the side rail where one is mounted (expanding it if needed, never hiding it), and `Esc` stops a run (or dismisses an inline suggestion when idle). From top-level Agents or Tasks, `←`, `↑`, or `Esc` returns to chat; in the PanCode window, `p` pops out `/tasks` into a pane. One `Ctrl+C` clears a non-empty composer (`Ctrl+_` undoes), while pressing `Ctrl+C` twice on an empty composer exits. On macOS, the composer also supports `Cmd+Left` (line start), `Cmd+Right` (line end), `Cmd+Backspace` (delete to line start), and `Cmd+Delete` (delete to line end). Outside the card, `Ctrl+D` exits an empty idle composer (`/quit`), `Ctrl+Z` suspends PanCode on Unix (resume with `fg`; unavailable on Windows), and the actions menu also offers fullscreen viewport entries (`z` undo, `r` search, `p` and `n` page up and down, `Home` and `End` top and bottom).
 
 ## The actions menu leader and host detection
 

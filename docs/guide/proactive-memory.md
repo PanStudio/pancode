@@ -59,6 +59,7 @@ To turn memory off, set `context.memory.enabled: false` in settings, or use `/se
 | Propose a bank entry for durable review | `/memory`, then `p` (repository scope) or `g` (global scope) on a selected knowledge or procedural row; over ACP, `_pancode/memory/propose` (see [ACP](../architecture/acp.md)) |
 | Import the newest handoff's task memory | `/memory seed` |
 | List, approve, reject, forget, undo or log durable records | `pancode memory`, see [Memory CLI](../architecture/evidence-and-memory.md#memory-cli) |
+| List, export or clear Panos's repository working scratchpad | `pancode memory scratchpad list|export|clear`, see [Repository working scratchpad](#repository-working-scratchpad) |
 | List the approved records one approver let into the prompt | `pancode memory list --approved-by operator` or `--approved-by guardian` |
 | Merge duplicate claims and demote lessons that no longer hold | `pancode memory consolidate`, see [Consolidate the store](#consolidate-the-store) |
 | Route the memory model or switch route sets | `/routes` or `pancode routes set memory <target>` |
@@ -66,6 +67,14 @@ To turn memory off, set `context.memory.enabled: false` in settings, or use `/se
 | Review recorded cost | `/usage` or `pancode usage report` |
 | Look up the default values and routing example | [Operator setup](#operator-setup) |
 | Understand what survives a handoff | [Handoff continuity](#handoff-continuity) |
+
+### Repository working scratchpad
+
+Panos keeps a per-repository working scratchpad separate from operator durable memory (`records.json`) through the gateway `scratchpad` tool (`list`, `get`, `set`, `retire`; `set` and `retire` require a writable turn, and entries are never evidence for `memory_note`). It is available only inside confirmed, non-shallow Git repositories and is stored as plain-text JSON at `<stateDir>/memory/scratchpad/<repoKey>.json` ([scratchpad.ts](../../src/domains/memory/scratchpad.ts), [scratchpad.ts](../../src/tools/scratchpad.ts)).
+
+- **Bounds and lifetime:** Each repository store holds up to `64` active entries (`<= 512` characters per note, key slug matching `/^[a-z0-9][a-z0-9._:/-]{0,63}$/`). Entries default to a `30`-day lifetime (`expiresAt` is clamped to at most `90` days).
+- **Secret refusal:** Because the store is plain-text JSON on disk, writes refuse secrets, credentials, PEM markers, JWTs, and opaque tokens; record only environment variable names instead.
+- **CLI inspection and cleanup:** Run `pancode memory scratchpad list [--json]` to inspect active entries, `pancode memory scratchpad export` to print the repository store, or `pancode memory scratchpad clear [--id <id> | --key <key> | --yes] [--json]` to remove one entry or clear the repository store (whole-repository clear requires `--yes`).
 
 ### Tell PanCode what to remember
 

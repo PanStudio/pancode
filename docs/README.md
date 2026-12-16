@@ -84,12 +84,12 @@ in your browser.
 | Settings keys with defaults, project files, local stdio MCP trust, and CLI flag and tool argument contracts | [Configuration Reference](guide/configuration-reference.md) |
 | Runtime discovery, model capabilities, local overlays, and field notes | [Model Catalog](architecture/model-catalog.md) |
 | Context windows, output reserves and request fit, compaction against a window threshold and a token ceiling, fold stages, small-window rules and step checkpoints, prefix caching, project handbooks, and the codemap | [Context Engine](architecture/context-engine.md) |
-| Codemap, bounded orientation, current project evidence, and artifact compatibility | [Project Context](architecture/project-context.md) |
+| Codemap, PanWiki architecture wiki, bounded orientation, current project evidence, and artifact compatibility | [Project Context](architecture/project-context.md) |
 | Choose compaction and recover interrupted handoffs | [Context Continuity](guide/context-continuity.md) |
 | Index code, scientific artifacts, memory, evidence, and recorded work by meaning | [Semantic Context Beta](guide/semantic-context.md) |
 | Non-destructive working-set eviction, markers, recall and its room bound, and the session-format records they write | [Context Working Set](architecture/context-working-set.md) |
 | Session ledgers, branches, checkpoints, resume, recovery, attach protocol v2 and comms manager, and cross-session one-hop agent mail | [Session Lifecycle](architecture/session-lifecycle.md) |
-| Proactive task memory, interventions, and handoffs | [Proactive Memory](guide/proactive-memory.md) |
+| Proactive task memory, interventions, Panos repository scratchpad, and handoffs | [Proactive Memory](guide/proactive-memory.md) |
 | The project claims ledger: judged reproduce and numeric-compare verdicts, hypotheses and their status, and contradiction edges | [Claims Ledger](architecture/evidence-and-memory.md#claims-ledger) |
 | Resource roots and precedence, prompt templates, skill loading, and share archives | [Prompts, Skills, and Share Archives](guide/extensions-and-sharing.md) |
 | The hub and `pancode hub`: search, list, install, update and drift for skills, plugins and extensions, domains and lineage, scopes and workspace trust, the bundled and signed indexes, receipts, pins, and submitting external packages | [The hub](guide/panhub.md) |
@@ -100,11 +100,11 @@ in your browser.
 | The extension API's entry points for writing an extension, plugin, tool or MCP server, and `pancode extensions init\|validate\|test` (unstable) | [Extension API (unstable)](guide/sdk.md) |
 | Package manifests and component references | [Authoring Plugins](guide/authoring-plugins.md) |
 | Extensions: code in its own process, capability envelope, sandbox, hooks, runtime tools, commands, workspaces, and lifecycle | [Extensions](guide/harness-extensions.md) |
-| TUI layout, responsive behavior, colors, interaction rules, `/routes`, Agents side rail, dictation, and PanTerm 0.5.32-10 integration | [TUI Design](architecture/tui-design.md) |
-| The PanCode window: Panos at home, the `HOME`, `THREADS` and `FOLDERS` side rail, agent tabs and panes, the window folder hook, and viewing files from the `@` list | [The PanCode window, panels, files and the Board](guide/panes-and-files.md) |
+| TUI layout, responsive behavior, themes, contrast and window fonts, structured diffs, Expanded Footer, interaction rules, `/routes`, Agents side rail, dictation, and PanTerm 0.5.32-17 integration | [TUI Design](architecture/tui-design.md) |
+| The PanCode window: Panos at home, the `HOME`, `THREADS` and `FOLDERS` side rail, agent tabs and interactive worker view tabs, `Alt+~` quick shell pane, the window folder hook, and viewing files from the `@` list | [The PanCode window, panels, files and the Board](guide/panes-and-files.md) |
 | The Board panel and `/views board`: the Data, Chart and Experiment views built from the facts each turn produced | [The Board panel](guide/panes-and-files.md#the-board-panel) |
 | The agent's `browser` tool: pages, Playwright scripts, dev servers, screenshots, host grants and attaching to a running browser | [Browser](guide/tool-usage.md#browser-drive-a-headless-browser-session) |
-| Attach a second terminal, SSH client or PanCode window pane to a running session (`/attach observe\|approve\|pair` and `pancode session attach`) | [Attach to a running session](guide/panes-and-files.md#attach-to-a-running-session) · [Interactive slash commands](guide/commands-and-modes.md#interactive-slash-commands) |
+| Attach a second terminal, SSH client or PanCode window pane to an interactive, headless or ACP session (`/attach observe\|approve\|pair`, `--attach`, `pancode session attach`) and keep full terminals running with `pancode --persist` | [Attach to a running session](guide/panes-and-files.md#attach-to-a-running-session) · [Interactive slash commands](guide/commands-and-modes.md#interactive-slash-commands) |
 | The desktop app: starting it, the background app, the installer option, shell layout, approvals, and what the local server exposes | [PanCode on the desktop](guide/gui.md) (alpha) |
 
 ### Extend PanCode: which page

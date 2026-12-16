@@ -359,6 +359,9 @@ pancode memory forget <id...> [--purge] [--after <duration>] [--into "<text>"] [
 pancode memory undo [<decisionId>] [--json]
 pancode memory log [--json]
 pancode memory consolidate [--distill] [--json]
+pancode memory scratchpad list [--json]
+pancode memory scratchpad export
+pancode memory scratchpad clear [--id <id> | --key <key> | --yes] [--json]
 ```
 
 Memory records and lifecycle decisions live in:
@@ -366,6 +369,12 @@ Memory records and lifecycle decisions live in:
 ```text
 <dataDir>/memory/records.json
 <dataDir>/memory/decisions.jsonl
+```
+
+Panos's per-repository working scratchpad (confirmed non-shallow Git repositories only, separate from operator memory, written mode `0600` in a `0700` directory by [scratchpad.ts](../../src/domains/memory/scratchpad.ts)) lives in:
+
+```text
+<stateDir>/memory/scratchpad/<repoKey>.json
 ```
 
 The store is a JSON object `{ "version": 2, "records": [...] }` (`MEMORY_VERSION`), capped at `500` records and sorted by scope, key, creation time, and id for stable writes. A write that would pass the cap first evicts unpromoted notes, those that cite no `command:` or `source:` evidence before the others and then the one observed longest ago first; approved and operator-rejected records are never evicted, and the write fails with `memory store limit reached (500); run pancode memory consolidate` only when too few proposals can go. The store is written with mode 0600. A store whose envelope fails validation, or that holds any version other than 2, makes every memory command and the prompt reader fail with `memory store invalid`, listing each issue path. A store a newer version wrote fails with `memory store version <n> is newer than this build supports (2)`. `pancode doctor` names a version 2 store that holds records or envelope fields this build does not read as a `memory store` warning, and `pancode doctor --fix` rewrites it, keeping the records this build reads and dropping the rest; a store of another version or an unparseable one is never touched. A single invalid record is skipped instead: the rest of the store keeps working, one notice per process names the count, and the next store write drops the record.
@@ -381,6 +390,7 @@ The store is a JSON object `{ "version": 2, "records": [...] }` (`MEMORY_VERSION
 | `undo [<decisionId>]` | Reverses an undoable decision (`drop`, `expire`, `merge`, `distill`, or `reject`) within its 30-day `before` window across processes, or reverses the operator's newest undoable decision when no id is passed. Hygiene leaves an undone record alone during its undo window. |
 | `log` | Prints the append-only `decisions.jsonl` journal (`MEMORY_DECISIONS_VERSION = 1`: `drop`, `expire`, `merge`, `distill`, `undo`, `lift`, `approve`, `reject`, `demote`, `evict`, `invalid`). |
 | `consolidate` | Runs the model-free hygiene pass (`runMemoryHygiene`, [consolidate.ts](../../src/domains/memory/consolidate.ts)) over records the current checkout uses: merges equal-claim records through `forgetMemory` with optimistic revision checks (`expect`), demotes dead or failing lessons, expires stale undecided notes (`MEMORY_NOTE_EXPIRE_DAYS = 30`) and guardian lessons (`MEMORY_GUARDIAN_LESSON_EXPIRE_DAYS = 180`), and drops evidence-free automatic notes. With `--distill`, clusters undecided notes model-free and files operator-confirmed distillation proposals ([distill.ts](../../src/domains/memory/distill.ts)). Operator decisions and other repositories' records are left alone. See [Consolidate the store](../guide/proactive-memory.md#consolidate-the-store). |
+| `scratchpad` | Manages the repository-only Panos working scratchpad (`<stateDir>/memory/scratchpad/<repoKey>.json`, confirmed non-shallow Git repositories only): `list` prints active entries (`--json`), `export` writes the store for inspection, and `clear` removes one entry by `--id <id>` or `--key <key>` or clears the whole repository store with `--yes` (including resetting a corrupt store file). |
 
 Usage errors exit 2 with the usage text on stderr; every other failure exits 1.
 

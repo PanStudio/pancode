@@ -67,7 +67,7 @@
       <ol class="points">
         <li><h3>Built-in workers</h3><p>Dispatch <code>coder</code>, <code>debugger</code>, <code>reviewer</code> and <code>tester</code> in background runs with their own tool budgets.</p><code class="cmd">/run coder &lt;task&gt;</code></li>
         <li><h3>External coding agents</h3><p>Delegate bounded jobs to Claude Code, Codex, OpenCode, Copilot CLI and Antigravity over ACP, keeping each agent's strengths with sealed run records.</p><code class="cmd">/run acp:opencode Review the parser change.</code></li>
-        <li><h3>Live supervision</h3><p>Watch active runs in <code>Alt+2</code> Agents, steer inline with <code>Space</code>, and coordinate child sessions via one-hop agent mail.</p><code class="cmd">/fleet</code></li>
+        <li><h3>Live supervision</h3><p>Watch active runs in <code>Alt+2</code> Agents or interactive worker tabs with live diffs and command output, steer inline with <code>Space</code>, and coordinate child sessions via one-hop agent mail.</p><code class="cmd">/fleet</code></li>
       </ol>
     </section>
 
@@ -75,7 +75,7 @@
       <div class="section-heading">
         <p class="eyebrow"><span class="chapter">03</span> Checks</p>
         <h2 id="checks-title">Know which checks ran.<br><em>And how they ended.</em></h2>
-        <p>Declare test, build, lint and numeric checks in <code>.pancode/quality.yaml</code> and <code>.pancode/verifiers.yaml</code>. A check counts as passed only when it runs and exits zero, and a later edit voids its pass. Inspect datasets, charts and experiments on the <code>Alt+4</code> Board panel and every artifact in <code>/views</code>.</p>
+        <p>Declare test, build, lint and numeric checks in <code>.pancode/quality.yaml</code> and <code>.pancode/verifiers.yaml</code>. A check counts as passed only when it runs and exits zero, and a later edit voids its pass. Review file edits as structured diffs across terminal, CLI exports, ACP and web, and inspect datasets, charts and experiments on the <code>Alt+4</code> Board panel and every artifact in <code>/views</code>.</p>
       </div>
       <figure class="artifact">
         <div class="artifact-bar"><span class="artifact-title">PanCode · Verified fix</span></div>
@@ -188,7 +188,7 @@
     <div class="section-heading"><h2 id="faq-title">Questions</h2></div>
     <div class="faq-items">
       <details><summary>What do I need?</summary><p>Linux, macOS, WSL or native Windows, and a model that can call tools. The installer bundles Node.js, plus the PanCode window on native Linux x64 (glibc 2.28+), WSL x64, macOS (arm64 and x64) and native Windows x64; a Copilot, ChatGPT or Claude plan works, and so does a local server.</p></details>
-      <details><summary>What does the PanCode window add?</summary><p>PanCode ships with its own window on Linux x64 (glibc 2.28+), WSL x64, macOS (arm64 and x64) and Windows x64. It opens into Panos at home by default with a <code>HOME | THREADS | FOLDERS</code> rail, tabs, split panes, a bundled font and a guided <code>/tour</code> (four core steps, plus side-rail and window-tab steps when active). Bare <code>pancode</code> works in any terminal.</p></details>
+      <details><summary>What does the PanCode window add?</summary><p>PanCode ships with its own window on Linux x64 (glibc 2.28+), WSL x64, macOS (arm64 and x64) and Windows x64. It opens into Panos at home by default with a <code>HOME | THREADS | FOLDERS</code> rail, project, session and interactive worker tabs, split panes, selectable themes, contrast and fonts, next-prompt suggestions in the composer (<code>Tab</code> to accept, <code>Alt+A</code> for other paths) and a guided <code>/tour</code> (four core steps, plus side-rail and window-tab steps when active). Bare <code>pancode</code> works in any terminal.</p></details>
       <details><summary>Can I keep my current agent?</summary><p>Yes. PanCode is a coordinator built to work alongside the models and coding agents you already rely on, not replace them. Connect Claude Code, Codex, OpenCode, Copilot CLI and Antigravity CLI as workers, route Claude, OpenAI, Gemini or local models, and inspect what imports with <code>pancode interop adopt claude-code --dry-run</code>.</p></details>
       <details><summary>What runs outside the sandbox?</summary><p>External agents such as Claude Code run with their own permissions, and they need not follow PanCode's project policy. PanCode's own workers on an SSH host use that host's sandbox. Native Windows and WSL1 have no sandbox, and the macOS profile is unverified. Checks you declare with <code>--verify</code> run with your permissions.</p></details>
       <details><summary>Can I steer a session from my phone?</summary><p>Open an attach line with <code>/attach observe</code>, <code>/attach approve</code> or <code>/attach pair</code>, then connect from another terminal or install <code>skill:panvoice</code> for calls over Tailscale. Voice approvals cover only non-destructive classes; destructive actions always wait for a tap or terminal confirmation.</p></details>
@@ -243,7 +243,7 @@
 ██    ██ ██ ██ ██ ████
 ██    ██ ██ ██ ██ ██
  ████  ███  ████  █████</pre>
-          <div><p class="t-row"><span class="tui-tile">∀</span>PanCode 0.9.9 · Agentic development environment</p><p class="t-row t-dim">Try: "Show me around PanCode"</p></div>
+          <div><p class="t-row"><span class="tui-tile">∀</span>PanCode <!-- version --> · Agentic development environment</p><p class="t-row t-dim">Try: "Show me around PanCode"</p></div>
         </div>
         <div class="tui-ready">✓ ready</div>
         <div class="tui-composer"><span class="tui-input">Ask Panos…</span> <span>? keys · / commands</span></div>

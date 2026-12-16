@@ -126,14 +126,23 @@ pancode run --read-only "Summarize this repository and how to run its tests."
 - **Terminal and desktop.** The terminal is the primary interface: bare
   `pancode` runs in the terminal you start it from, or opens in the PanCode
   window from your app launcher when available, with one set of keys for
-  Agents, Tasks, the Board and Views. `pancode gui` serves a desktop app (alpha) from your machine on the
-  same runtime, settings and sessions, with background login services on
-  Linux, macOS and Windows. `pancode gui background install --tailnet` serves
-  it over HTTPS inside your Tailscale network, so your phone can sign in and
-  install it. [Commands and modes](docs/guide/commands-and-modes.md) · [Desktop](docs/guide/gui.md)
+  Agents, Tasks, the Board and Views. File edits render as structured diffs,
+  appearance adjusts through themes, contrast levels and window fonts, the
+  scrollable prompt editor offers inline next-prompt suggestions alongside
+  `/preview` and `/template`, and `Alt+~` opens a quick shell pane inside the
+  PanCode window. `pancode --persist` keeps a full terminal running across
+  disconnects on Linux with `herdr` (`pancode session reattach <id>`), and
+  `--attach` opens a local attach socket on interactive, headless (`pancode
+  run`) and ACP (`pancode acp`) hosts. `pancode gui` serves a desktop app
+  (alpha) from your machine on the same runtime, settings and sessions, with
+  background login services on Linux, macOS and Windows. `pancode gui background
+  install --tailnet` serves it over HTTPS inside your Tailscale network, so your
+  phone can sign in and install it. [Commands and modes](docs/guide/commands-and-modes.md) · [PanCode window](docs/guide/panes-and-files.md) · [Desktop](docs/guide/gui.md)
 - **Panos and fleets of workers.** Panos dispatches bounded workers on this
   machine or on another machine over SSH after `pancode fleet hosts setup`, and
-  `pancode fleet run` runs a saved playbook as a fleet. [Fleet dispatch](docs/guide/fleet-dispatch.md)
+  `pancode fleet run` runs a saved playbook as a fleet. In the PanCode window,
+  interactive worker view tabs follow live diffs and command output with in-tab
+  steer and cancel controls. [Fleet dispatch](docs/guide/fleet-dispatch.md)
 - **Routing across any provider.** `pancode configure` connects local servers,
   lab model routers, cloud API keys and subscriptions such as ChatGPT, Claude and
   GitHub Copilot, and a small local model gets the same tools and checks as a
@@ -152,8 +161,14 @@ pancode run --read-only "Summarize this repository and how to run its tests."
   the commands that ran, and `pancode run --verify "<cmd>" --fail-on-verify`
   exits 1 when the check fails. [Quality policies](docs/guide/quality-policy.md)
 - **Memory.** PanCode keeps requirements, failed attempts and diagnoses in
-  session memory, and `pancode memory` reviews the notes that outlive a
-  session. [Proactive memory](docs/guide/proactive-memory.md)
+  session memory, Panos maintains a per-repository working scratchpad for
+  confirmed Git repositories separate from operator memory, and `pancode memory`
+  reviews the notes that outlive a session. [Proactive memory](docs/guide/proactive-memory.md)
+- **Codemap and PanWiki.** PanCode builds a structural codemap for symbol and
+  dependency navigation through `code_nav`, and `pancode context wiki` (or
+  `/context wiki`) generates and refreshes a source-grounded architecture wiki
+  (PanWiki) under `.pancode/wiki/` with preflight previews, out-of-date tracking
+  and optional idle updates. [Project context](docs/architecture/project-context.md) · [Context engine](docs/architecture/context-engine.md#codemap-and-architecture-wiki)
 - **PanHub packages.** `pancode hub` installs skills, plugins and
   extensions, each pinned by a SHA-256 of its whole tree, with `/hub` or Alt+L in the terminal. [The hub](hub/README.md)
 - **HPC and science plugins.** The hub's `hpc` plugin carries an MCP server for

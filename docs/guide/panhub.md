@@ -420,6 +420,8 @@ pancode hub inventory --all --json
 
 `/skill <name>` for a skill that is not installed but has an index row asks "Install and run" (user scope), "Install for this project and run", or "Cancel"; an accepted choice installs, reloads and runs the skill. A name with no installed or indexed skill reports that no local marketplace entry is available. The project choice does not approve workspace trust.
 
+Among the bundled native skills, `skill:harden` (`hub/packs/skills/coding/harden`) audits a repository, runtime and optional hosts across five hardening surfaces (outbound traffic, listeners, trust roots, data at rest and agent boundaries), checks hybrid TLS and cryptographic primitives by call site, and delivers an evidence-grounded fix plan with verify and rollback steps. It bundles a read-only Node-builtin helper script (`hub/packs/skills/coding/harden/scripts/tls-probe.mjs`) that inspects the local Node runtime's first ClientHello key share (`--self`) or probes an explicitly opted-in host (`--host <host[:port]>`) without sending credentials or application-layer requests.
+
 ### What the model sees
 
 `context(scope="skills")` with no `name` returns a bounded listing: ready skills in PanCode (a drifted one is marked `[drifted]` and warns `skill_drift` when loaded), skills supplied with `--skill <path>`, installed packs that provide skills, and marketplace skills not yet installed (omitted for workers, `--no-skills` runs and runs bound to an agent definition). It accepts `query`, `limit` (at most 200) and `offset`.

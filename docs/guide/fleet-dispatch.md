@@ -473,7 +473,9 @@ dispatched workers alive across disconnects and laptop sleep.
 
 #### Recommended setup: a persistent multiplexer and PanCode on the workstation
 
-Keep your project checkout, PanCode installation, saved credentials and a terminal multiplexer (`tmux`, `zellij` or `screen`) on the workstation, and treat the laptop as an SSH terminal client:
+Keep your project checkout, PanCode installation, saved credentials and a terminal multiplexer (`tmux`, `zellij` or `screen`) on the workstation, and treat the laptop as an SSH terminal client. On Linux with `herdr` on `PATH`, you can also start a persistent terminal directly with `pancode --persist` and return to the full terminal later with `pancode session reattach <id>` (over SSH: `ssh -t <host> pancode session reattach <id>`), using the session id from `pancode session list`.
+
+With `tmux`, `zellij` or `screen`:
 
 1. From the laptop, connect to the workstation with a TTY:
    ```sh

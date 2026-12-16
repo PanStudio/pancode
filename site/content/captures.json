@@ -498,7 +498,7 @@
 			"width": 2268,
 			"height": 1064,
 			"label": "Local runtimes",
-			"alt": "Terminal: configure --list filtered to its Local HTTP section lists the runtimes for servers on your own machine: Generic Anthropic-compatible, Generic OpenAI-compatible, Lemonade, LiteLLM, llama.cpp, LM Studio, Ollama, SGLang and vLLM, each with whether it needs a key and how many connections use it. No local model server ran for this capture, so none is connected.",
+			"alt": "Terminal: configure --list filtered to its Local HTTP section lists the runtimes for servers on your own machine: Generic Anthropic-compatible, Generic OpenAI-compatible, LiteLLM, llama.cpp, LM Studio, Ollama, SGLang and vLLM, each with whether it needs a key and how many connections use it. No local model server ran for this capture, so none is connected.",
 			"caption": "The local server runtimes PanCode can connect to. No local model ran for this capture.",
 			"interface": "Terminal",
 			"version": "0.9.9",

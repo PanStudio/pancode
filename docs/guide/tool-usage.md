@@ -225,6 +225,7 @@ Every name in `ToolNames` ([tool-names.ts](../../src/core/tool-names.ts)) has on
 | `data` | gateway | gateway | observe | read | parallel |
 | `store` | gateway | gateway | observe | read; admission judges each op | sequential |
 | `memory_recall` | gateway | gateway | observe | read | parallel |
+| `scratchpad` | gateway (main session only) | gateway | observe | read (`set`/`retire` are write) | sequential |
 | `write` | direct | direct | mutate | write | sequential |
 | `edit` | direct | direct | mutate | write | sequential |
 | `bash` | direct | direct | execute | execute | sequential |
@@ -257,7 +258,7 @@ Every name in `ToolNames` ([tool-names.ts](../../src/core/tool-names.ts)) has on
 | `artifact` | gateway | gateway | artifact | write | sequential |
 | `gateway` | direct | direct | gateway | read; the inner call keeps its class | sequential |
 
-There are 45 tools in eight planes. The action class is the tool's base class; admission still judges the effect of a particular call, so `bash`, `run_script`, `verify` and `git` mutations are classified by the command they would run. Where this page says a call runs at `yolo`, it means unconfined yolo (`safety.yoloConfinement: unconfined`). Contained yolo, the default, admits calls as `default` does and refuses a call that would wait for the operator. See [the safety model](../architecture/safety-model.md) for autonomy, and [Prompt Envelope and Tools](../architecture/prompt-envelope-and-tools.md) for why a tool sits in its plane.
+There are 48 tools in eight planes. The action class is the tool's base class; admission still judges the effect of a particular call, so `bash`, `run_script`, `verify` and `git` mutations are classified by the command they would run. Where this page says a call runs at `yolo`, it means unconfined yolo (`safety.yoloConfinement: unconfined`). Contained yolo, the default, admits calls as `default` does and refuses a call that would wait for the operator. See [the safety model](../architecture/safety-model.md) for autonomy, and [Prompt Envelope and Tools](../architecture/prompt-envelope-and-tools.md) for why a tool sits in its plane.
 
 ## Observation envelope: truncation notices, offload, next hints, and the turn budget
 
@@ -297,7 +298,7 @@ A reread of lines already returned in the turn is not blocked. Its result carrie
 
 ## Repeated calls: the loop guard and superseded results
 
-The loop guard blocks the third identical call: the same tool with the same canonical arguments three times in one turn, within 30 seconds or among the last 48 calls ([loop-detector.ts](../../src/domains/safety/loop-detector.ts), [loop-guard.ts](../../src/engine/loop-guard.ts), [loop-guard-repeat.ts](../../src/engine/loop-guard-repeat.ts)). A gateway call is judged as the capability it runs, and a write or edit in between starts a fresh count, so a check rerun after a change is not a repeat. An extension tool counts toward repeats when its manifest declares it `readOnly` or `idempotent`. One that declares neither, such as a step-by-step `next_step`, may answer the same arguments with a new state, so a verbatim repeat is not counted; stagnation and the turn's tool-call limit still bound it.
+The loop guard blocks the third identical call: the same tool with the same canonical arguments three times in one turn, within 30 seconds or among the last 48 calls ([loop-detector.ts](../../src/domains/safety/loop-detector.ts), [loop-guard.ts](../../src/engine/loop-guard.ts), [loop-guard-repeat.ts](../../src/engine/loop-guard-repeat.ts)). A gateway call is judged as the capability it runs, and a write or edit in between starts a fresh count, so a check rerun after a change is not a repeat. A fast shell command whose result repeats its previous outcome does not re-key other calls, so alternating shell commands whose results never change cannot keep resetting each other's repeat epoch and are stopped by the loop guard ([evidence.ts](../../src/engine/loop-guard/evidence.ts)). An extension tool counts toward repeats when its manifest declares it `readOnly` or `idempotent`. One that declares neither, such as a step-by-step `next_step`, may answer the same arguments with a new state, so a verbatim repeat is not counted; stagnation and the turn's tool-call limit still bound it.
 
 A turn whose own operator message asks for a repeat admits the third identical call and blocks the fourth ([operator-repeat.ts](../../src/core/operator-repeat.ts)). A clause counts when it opens with a run, execute, invoke or try request and says again, twice, once more, a second or third time or a similar phrase, when it opens with re-run, retry or repeat, or when it asks to keep an argument as it is until the command fails three times; a negation such as not, never, avoid, stop, without or don't cancels it. Only words you typed arm it: queued, continued and machine-written turns and `answer`-mode turns do not, and dispatched workers keep the plain rule. The same reading keeps memory silent for that turn ([Proactive memory](proactive-memory.md)).
 
@@ -730,7 +731,7 @@ Projects can declare [quality policies](quality-policy.md) in `.pancode/quality.
 | `max_output_bytes` | Package scripts and frontend; default 600000 bytes. Catalog checks retain the safe-exec cap. |
 | `unsandboxed` | Optional boolean. At `default`, run the check outside the main-session sandbox, only after it failed because of the sandbox; the call is reviewed like `bash` with `unsandboxed: true`. |
 
-Listing groups package and catalog providers under `{id, description, command, cwd, timeoutMs, tags, source}`. Package scripts must match `test`, `lint`, `build`, `typecheck`, `check`, `format`, or `ci`, optionally followed by `:`, `.`, or `-` plus a suffix. They run as `npm run <script>` without a shell. Script execution follows the [bash safety policy](#bash-run-a-shell-command). A check's command runs project code, so at `default` the main session runs every check that runs a command inside the main-session sandbox when the host has a backend, exactly as it runs `bash`; see [Containment at default](../architecture/safety-model.md#containment-at-default).
+Listing groups package and catalog providers under `{id, description, command, cwd, timeoutMs, tags, source}`. Package scripts must match `test`, `lint`, `build`, `typecheck`, `check`, `format`, or `ci`, optionally followed by `:`, `.`, or `-` plus a suffix. They run as `npm run <script>` without a shell. Passing checks print the executed command and exit 0 (`verify: <argv> passed (exit 0)`). When a checker worker with dispatched task gates calls `verify` by an unqualified package script name whose resolved argv matches a runnable declared gate element for element, `verify` resolves that exact declared gate rather than running a separate script. Script execution follows the [bash safety policy](#bash-run-a-shell-command). A check's command runs project code, so at `default` the main session runs every check that runs a command inside the main-session sandbox when the host has a backend, exactly as it runs `bash`; see [Containment at default](../architecture/safety-model.md#containment-at-default).
 
 In a workspace that declares and derives no check and where no task gate applies, `verify` returns an error marked `noChecksDeclared`, so it never reads as a pass; the TUI row ends on `no checks declared` and the desktop card says `No checks declared` in a neutral tone rather than as a failure.
 
@@ -1463,6 +1464,11 @@ and workers do not receive it. No matches returns
 `No task memory, lesson or note matched the query.` With
 `context.memory.enabled: false` it refuses with `memory is off`. Source:
 `src/tools/memory-recall.ts` and `src/domains/memory/recall.ts`.
+
+## scratchpad: Panos's per-repository working scratchpad
+
+`gateway(op="call", capability="scratchpad", args={op: "list"|"get"|"set"|"retire", ...})`
+manages Panos's per-repository working notes for confirmed, non-shallow Git repositories, separate from operator durable memory (`records.json`). Orchestrator-only (workers do not receive it); `set` and `retire` require a writable turn and are classified as `write` actions while `list` and `get` are `read`. Each repository store lives at `<stateDir>/memory/scratchpad/<repoKey>.json` (up to `64` entries, `<= 512` characters per note, key slug matching `/^[a-z0-9][a-z0-9._:/-]{0,63}$/`, default `30`-day lifetime clamped to at most `90` days). Writes refuse secrets and credentials, and scratchpad entries are never evidence for `memory_note`. With `context.memory.enabled: false`, calls refuse with `scratchpad: memory is disabled (context.memory.enabled is false).` Sources: [scratchpad.ts](../../src/tools/scratchpad.ts), [scratchpad.ts](../../src/domains/memory/scratchpad.ts).
 
 ## decide: record a design decision
 
