@@ -2982,12 +2982,13 @@ new file mode 100644
 index 0000000000000000000000000000000000000000..a58f50842fd3c4cfe373d3b2ae146043b79095f1
 --- /dev/null
 +++ b/frontends/rioterm/src/screen/panterm/strip.rs
-@@ -0,0 +1,677 @@
+@@ -0,0 +1,685 @@
 +use super::*;
 +use crate::context::panterm::{
 +    CloseChoice, FloatRect, PaneId, Placement, TabId, WindowOp,
 +};
 +use crate::context::Context;
++use crate::panterm_tab::TabStatus;
 +use crate::renderer::island::{
 +    remote_actions, Menu, MenuAction, StripHit, ISLAND_HEIGHT,
 +};
@@ -3195,7 +3196,14 @@ index 0000000000000000000000000000000000000000..a58f50842fd3c4cfe373d3b2ae146043
 +                    .or(grid.saved_title.as_ref())
 +                    .unwrap_or(&grid.current().title.content);
 +                let title = if title.is_empty() { "Command" } else { title };
-+                menu.add(title, MenuAction::Show(grid.tab_id));
++                let mark = match grid.status() {
++                    TabStatus::Waiting => "!",
++                    TabStatus::Working => "●",
++                    TabStatus::Done => "✓",
++                    TabStatus::Failed => "✗",
++                    TabStatus::Idle => "○",
++                };
++                menu.add(format!("{mark} {title}"), MenuAction::Show(grid.tab_id));
 +            }
 +            self.open_strip_menu(menu, None);
 +            return true;

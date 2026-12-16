@@ -21,6 +21,7 @@ export interface HiddenTabRow {
 	/** `session <id>`, `run <id>`, `command`, `view`, or the tab's title when nothing says what runs. */
 	readonly runs: string;
 	readonly state: SurfaceState | null;
+	readonly cost?: string;
 	readonly folder: string;
 }
 
@@ -58,7 +59,7 @@ function hiddenTabLines(
 		...window.map((tab) => {
 			const selected = tab.id === selectedId;
 			const mark = RAIL_MARKS[tab.state ?? "idle"];
-			const facts = [tab.runs, tab.state === null ? null : surfaceStateWords(tab.state), tab.folder];
+			const facts = [tab.runs, tab.state === null ? null : surfaceStateWords(tab.state), tab.cost, tab.folder];
 			const lead = `${selected ? theme.fg("selectedOption", GLYPH.cursor) : " "} ${theme.fg(mark.tone, mark.glyph)} `;
 			const name = selected ? theme.style("selectedOption", tab.name, { bold: true }) : tab.name;
 			const rest = theme.fg("annotation", `${SEP}${facts.filter((fact) => fact).join(SEP)}`);
@@ -170,7 +171,7 @@ export function hiddenTabCursor(changed: () => void) {
 		/** What the rows above show, for the hub's layout memo. */
 		signature: (): string =>
 			`${selectedId}|${armedId}|${list()
-				.map((tab) => `${tab.id}:${tab.name}:${tab.runs}:${tab.state}:${tab.folder}`)
+				.map((tab) => `${tab.id}:${tab.name}:${tab.runs}:${tab.state}:${tab.cost ?? ""}:${tab.folder}`)
 				.join(",")}`,
 	};
 }

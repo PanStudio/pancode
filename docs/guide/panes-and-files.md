@@ -212,6 +212,56 @@ Split Right and Split Down in the Tab menu on macOS, while `Cmd+D` and
   into another PanCode tab. The host enforces one-hop parent/child reach and
   refuses operator-started sessions with the reason.
 
+## Hidden surfaces
+
+In the PanCode window, commands and read-only views that do not need to stay on
+screen can run in hidden tabs with no place in the tab strip
+([terminal-surface.ts](../../src/tools/terminal-surface.ts),
+[window-map.ts](../../src/tools/window-map.ts)):
+
+- **Launching hidden.** Pass `hidden: true` or `where: "hidden"` to
+  [`terminal`](tool-usage.md#terminal-manage-window-tabs-and-panes-by-name)
+  `open` to start a command or view tab directly off the strip. Hidden applies
+  only to tabs (not splits or floats) and is unavailable on restricted remote
+  tab lanes.
+- **Moving between visible and hidden.** Use `terminal` `hide` to take a
+  visible tab out of the strip and `show` to put it back. Use `move` with
+  `where: "hidden"` (or `hidden: true`) to move a pane into a hidden tab, or
+  `move` with `tab`, `right`, `down` or `float` to bring it back on screen.
+  Nothing restarts when a surface moves between visible and hidden.
+- **PanCode sessions stay visible.** A PanCode session (`kind: "panos"` or any
+  tab running a live session) may need operator input, so it never opens hidden
+  and its tab cannot be hidden or moved into a hidden tab.
+- **Strip limit and saved layouts.** Hidden tabs do not count toward the
+  28-tab visible strip limit and are excluded when saving `workspace.json`
+  window layouts. When saving a layout fails, the PanCode window reports the
+  problem in PanCode's own words.
+- **Always-visible badge and the Agents hub list.** Whenever at least one tab
+  is hidden, the tab strip shows an always-visible hidden count badge. Open the
+  Agents hub (`Alt+2`, `/fleet`) to see every hidden tab in one **Hidden tabs**
+  list below the dispatched runs
+  ([dispatch-board-tabs.ts](../../src/interactive/dispatch-board-tabs.ts),
+  [sidebar-agent-tabs.ts](../../src/interactive/sidebar-agent-tabs.ts)). Each
+  row shows the tab's name, what runs in it, its state, its live process-tree
+  memory on Linux (`<n.n> MB proc`, excluding the window's own scrollback
+  buffer), and its folder (never its screen contents). On a hidden tab row, `o`
+  shows the tab and goes to it, `h` puts it back in the strip without switching
+  focus, and `x` twice closes it; on a dispatched run row, `h` hides its open
+  worker tab.
+
+### Per-surface memory cost and capacity
+
+Measured on Linux x64 with PanTerm `0.5.32-16`:
+
+| Surface | Window memory | Real memory (window + process) | Approximate capacity |
+| --- | --- | --- | --- |
+| Idle hidden shell (`/bin/sh`) | 0.08 MB | 0.19 MB | ~5,000+ per GB of RAM (OS file-descriptor and PID limits are reached before RAM) |
+| Full 10,000-line scrollback hidden shell (`/bin/sh`) | 7.47 MB | 7.59 MB | ~130 per GB of RAM (~1,580 in 12 GB on a 16 GB machine) |
+| Idle PanCode session (visible) | 0.23 MB | 101.78 MB (101.55 MB Node.js/PanCode process) | ~10 per GB of RAM (~115 in 12 GB on a 16 GB machine, ~235 in 24 GB on a 32 GB machine) |
+
+Memory usage on Windows and macOS is platform-dependent (on Windows, an idle
+hidden shell measured 0.50 MB working set and 0.60 MB private memory).
+
 ## The window folder hook
 
 When `install.sh` installs the PanCode window on Linux, macOS or WSL with PATH

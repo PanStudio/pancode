@@ -13,6 +13,7 @@
  * decide that separately. {@link visibleSurface} is the one place that applies the rule: every answer an agent gets
  * about the window is built from it, and it hands titles and folders on as the untrusted text they are, sanitized.
  */
+import { readdirSync, readFileSync } from "node:fs";
 import { type SurfaceState, sessionSurfaceState } from "../core/views/surface-state.js";
 import { sanitizeCallTargetText } from "../lib/call-target/call-target.js";
 import { type LiveSessionRecord, listLiveSessions, ownerOnThisHost } from "../lib/heartbeat/heartbeat.js";
@@ -42,6 +43,73 @@ export interface WindowSurface {
 	readonly content: SurfaceContent;
 	/** Null when nothing reports a state for what runs here. */
 	readonly state: SurfaceState | null;
+	/** Live process-tree memory for a hidden tab (`<n.n> MB proc`), when readable on this OS. */
+	readonly cost?: string;
+}
+
+const LINUX_PAGE_KB = 4;
+
+/** Recursively collect `rootPid` and every live descendant PID on Linux via `/proc/<pid>/task/<tid>/children`. */
+function collectProcessTree(rootPid: number, visited: Set<number>): void {
+	if (process.platform !== "linux" || !Number.isInteger(rootPid) || rootPid <= 0 || visited.has(rootPid)) return;
+	visited.add(rootPid);
+	let tids: string[];
+	try {
+		tids = readdirSync(`/proc/${rootPid}/task`);
+	} catch {
+		// Process may have exited or deny /proc/<pid>/task.
+		return;
+	}
+	for (const tid of tids) {
+		let children: string;
+		try {
+			children = readFileSync(`/proc/${rootPid}/task/${tid}/children`, "utf8").trim();
+		} catch {
+			// Thread may have exited or /proc/<pid>/task/<tid>/children may be unavailable.
+			continue;
+		}
+		if (children.length === 0) continue;
+		for (const token of children.split(/\s+/u)) {
+			const childPid = Number(token);
+			if (Number.isInteger(childPid) && childPid > 0) collectProcessTree(childPid, visited);
+		}
+	}
+}
+
+/** Live PSS (or RSS fallback) in MiB for one Linux process, or null when unavailable. */
+function processMemoryMb(pid: number | null): number | null {
+	if (process.platform !== "linux" || pid === null || !Number.isInteger(pid) || pid <= 0) return null;
+	try {
+		const rollup = readFileSync(`/proc/${pid}/smaps_rollup`, "utf8");
+		const match = /^Pss:\s+(\d+)\s+kB/mu.exec(rollup);
+		if (match !== null) return Number(match[1]) / 1024;
+	} catch {
+		// Process may have exited or deny smaps_rollup; fall back to statm RSS.
+	}
+	try {
+		const statm = readFileSync(`/proc/${pid}/statm`, "utf8").trim().split(/\s+/u);
+		const rssPages = Number(statm[1]);
+		if (Number.isFinite(rssPages) && rssPages >= 0) return (rssPages * LINUX_PAGE_KB) / 1024;
+	} catch {
+		// Process exited or /proc is unavailable; leave cost unset.
+	}
+	return null;
+}
+
+/** Sum live process-tree memory across every pane pid in a hidden tab (excluding the window's scrollback buffer). */
+function hiddenTabMemoryCostMb(pids: ReadonlySet<number> | undefined): string | undefined {
+	if (process.platform !== "linux" || pids === undefined || pids.size === 0) return undefined;
+	const tree = new Set<number>();
+	for (const pid of pids) collectProcessTree(pid, tree);
+	let totalMb = 0;
+	let measured = false;
+	for (const pid of tree) {
+		const mb = processMemoryMb(pid);
+		if (mb === null) continue;
+		totalMb += mb;
+		measured = true;
+	}
+	return measured ? `${totalMb.toFixed(1)} MB proc` : undefined;
 }
 
 /** What the map joins the surfaces to. Each answers null for something it does not know. */
@@ -85,7 +153,24 @@ export function windowMap(
 	selfSessionId: string | null,
 	facts: WindowMapFacts,
 ): WindowSurface[] {
-	return snapshot.entries.map((entry) => surfaceOf(entry, selfSessionId, facts));
+	const hiddenPids = new Map<string, Set<number>>();
+	for (const entry of snapshot.entries) {
+		if (entry.hidden !== true || entry.exited !== undefined) continue;
+		const pid = entry.pid ?? null;
+		if (pid === null) continue;
+		let pids = hiddenPids.get(entry.tabId);
+		if (pids === undefined) {
+			pids = new Set<number>();
+			hiddenPids.set(entry.tabId, pids);
+		}
+		pids.add(pid);
+	}
+	return snapshot.entries.map((entry) => {
+		const surface = surfaceOf(entry, selfSessionId, facts);
+		if (entry.kind !== "tab" || entry.hidden !== true) return surface;
+		const cost = hiddenTabMemoryCostMb(hiddenPids.get(entry.id));
+		return cost === undefined ? surface : { ...surface, cost };
+	});
 }
 
 /** The live sessions of this machine by the pane their heartbeat names, joined to `runState` for the runs. */

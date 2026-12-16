@@ -246,6 +246,7 @@ export function createAgentTabs(host: TerminalHost | undefined, deps: AgentTabsD
 					name: seen.name,
 					runs: seen.runs ?? seen.title,
 					state: seen.state,
+					...(surface.cost ? { cost: surface.cost } : {}),
 					folder: seen.folder,
 				};
 			}),

@@ -707,14 +707,17 @@ index f0deafd07ab58a7eeef3c7048eda519869a8c17e..2b37410303b1759d510d69e2283cc936
      // reports that are ignored by RioErrorType
      IgnoredReport,
  }
-@@ -87,6 +90,7 @@ impl std::fmt::Display for RioErrorType {
+@@ -87,7 +90,8 @@ impl std::fmt::Display for RioErrorType {
              RioErrorType::InitializationError(message) => {
-                 write!(f, "Error initializing Rio terminal:\n{message}")
+-                write!(f, "Error initializing Rio terminal:\n{message}")
++                write!(f, "PanCode window error:\n{message}")
              }
 +            RioErrorType::Notice(message) => write!(f, "{message}"),
              RioErrorType::IgnoredReport => write!(f, ""),
              RioErrorType::InvalidConfigurationFormat(message) => {
-                 write!(f, "Found an issue loading the configuration file:\n\n{message}\n\nRio will proceed with the default configuration")
+-                write!(f, "Found an issue loading the configuration file:\n\n{message}\n\nRio will proceed with the default configuration")
++                write!(f, "Found an issue loading the configuration file:\n\n{message}\n\nPanCode will proceed with the default configuration")
+             }
 diff --git a/rio-vt/src/event/mod.rs b/rio-vt/src/event/mod.rs
 index adee2347a1ae2fbe456f66e2e0a84a9f09268f27..8aac19841e6fc3aeffff9dd117b746baeccd3c6d 100644
 --- a/rio-vt/src/event/mod.rs
