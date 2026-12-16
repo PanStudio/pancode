@@ -6,7 +6,7 @@ import { type BoardFact, tierPolicy, tierRevision } from "../core/presentation-t
 import { USAGE_NOT_MEASURED, usageLineFigure } from "../core/views/usage-words.js";
 import { foregroundStreamUsage } from "../domains/providers/index.js";
 import type { TelemetrySnapshot } from "../domains/telemetry/index.js";
-import type { Component } from "../engine/tui.js";
+import type { Component, TuiMouseEvent, TuiMouseEventResult } from "../engine/tui.js";
 import { Input, matchesKey, truncateToWidth, visibleWidth } from "../engine/tui.js";
 import { sanitizeCallTargetText } from "../lib/call-target/call-target.js";
 import { councilGroupBody } from "./council-grid.js";
@@ -301,9 +301,24 @@ function detailSection(
 	return lines;
 }
 
+type BoardLineTarget = { kind: "run"; runId: string } | { kind: "hidden-tab"; tabId: string };
+
 interface TableSlice {
 	lines: string[];
 	selectedLineIndex: number;
+	runLineIds: ReadonlyMap<number, string>;
+}
+
+function boardItemRunId(item: DispatchBoardItem | undefined): string | null {
+	if (item === undefined) return null;
+	if (item.kind === "run") return item.row.runId;
+	return item.group.selectedRunId ?? item.group.members[0]?.runId ?? item.group.synthesis?.runId ?? null;
+}
+
+function shiftRunLineIds(source: ReadonlyMap<number, string>, delta: number): Map<number, string> {
+	const shifted = new Map<number, string>();
+	for (const [line, runId] of source) shifted.set(line + delta, runId);
+	return shifted;
 }
 
 /** The header, the rows in `tableBudget` around the cursor, group headers, earlier-sessions rule and position row. */
@@ -323,7 +338,9 @@ function tableWindowLines(
 	const slice = (start: number, count: number, options: { header: boolean; groups: boolean; earlier: boolean }) => {
 		const { window, position } = windowRows(table.rows, start, count);
 		const lines: string[] = [];
+		const runLineIds = new Map<number, string>();
 		let selectedLineIndex = -1;
+		if (options.header && table.header !== null) lines.push(table.header);
 		let currentGroup: AgentHubGroup | null = null;
 		let insertedEarlier = false;
 		for (let offset = 0; offset < window.length; offset += 1) {
@@ -343,12 +360,10 @@ function tableWindowLines(
 			const rowLine = window[offset];
 			if (rowLine !== undefined) {
 				if (idx === selectedIndex) selectedLineIndex = lines.length;
+				const runId = boardItemRunId(item);
+				if (runId !== null) runLineIds.set(lines.length, runId);
 				lines.push(rowLine);
 			}
-		}
-		if (options.header && table.header !== null) {
-			lines.unshift(table.header);
-			if (selectedLineIndex >= 0) selectedLineIndex += 1;
 		}
 		if (position) {
 			// An open detail adds only how many runs it is hiding.
@@ -356,7 +371,7 @@ function tableWindowLines(
 			const keys = detailExpanded ? [`${hidden} hidden while the detail is open`] : [];
 			lines.push(positionRow(theme, { ...position, unit: "runs", keys }, width));
 		}
-		return { lines, selectedLineIndex };
+		return { lines, selectedLineIndex, runLineIds };
 	};
 	const variants = [
 		{ header: true, groups: true, earlier: true },
@@ -371,17 +386,31 @@ function tableWindowLines(
 	// Tight terminal height: drop table/group headers and shrink the window before allowing frame overflow
 	// to clip away the selected row.
 	const selectedLine = table.rows[selectedIndex];
-	if (selectedLine === undefined) return { lines: [], selectedLineIndex: -1 };
-	if (maxLines <= 1) return { lines: [selectedLine], selectedLineIndex: 0 };
+	if (selectedLine === undefined) return { lines: [], selectedLineIndex: -1, runLineIds: new Map() };
+	if (maxLines <= 1) {
+		const runId = boardItemRunId(items[selectedIndex]);
+		return {
+			lines: [selectedLine],
+			selectedLineIndex: 0,
+			runLineIds: runId !== null ? new Map([[0, runId]]) : new Map(),
+		};
+	}
 
 	if (table.rows.length <= maxLines) {
 		for (const variant of variants) {
 			const candidate = slice(0, table.rows.length, variant);
 			if (candidate.lines.length <= maxLines) return candidate;
 		}
+		const runLineIds = new Map<number, string>();
+		const limit = Math.min(table.rows.length, maxLines);
+		for (let i = 0; i < limit; i += 1) {
+			const runId = boardItemRunId(items[i]);
+			if (runId !== null) runLineIds.set(i, runId);
+		}
 		return {
 			lines: table.rows.slice(0, maxLines),
 			selectedLineIndex: selectedIndex >= 0 && selectedIndex < maxLines ? selectedIndex : -1,
+			runLineIds,
 		};
 	}
 
@@ -395,10 +424,15 @@ function tableWindowLines(
 	}
 	const fallback = slice(selectedIndex, 1, variants[3]);
 	const lines = fallback.lines.slice(0, maxLines);
+	const runLineIds = new Map<number, string>();
+	for (const [line, runId] of fallback.runLineIds) {
+		if (line < lines.length) runLineIds.set(line, runId);
+	}
 	return {
 		lines,
 		selectedLineIndex:
 			fallback.selectedLineIndex >= 0 && fallback.selectedLineIndex < lines.length ? fallback.selectedLineIndex : -1,
+		runLineIds,
 	};
 }
 
@@ -449,6 +483,10 @@ interface FormattedDispatchBoardBody {
 	selectedLineIndex: number;
 	/** First displayed fact from the selected run, not the table cursor or the detail title. */
 	detailLineIndex?: number;
+	runLineIds: ReadonlyMap<number, string>;
+	listOuter: number;
+	detailStartRow: number;
+	split: boolean;
 }
 
 function formatDispatchBoardBody(
@@ -472,6 +510,10 @@ function formatDispatchBoardBody(
 						remedy: `${START_RUN_COMMAND} starts one ${GLYPH.sep} ${WORKER_LIST_NOTE}`,
 					}),
 			selectedLineIndex: -1,
+			runLineIds: new Map(),
+			listOuter: width,
+			detailStartRow: -1,
+			split: false,
 		};
 	}
 	const now = Date.now();
@@ -614,6 +656,10 @@ function formatDispatchBoardBody(
 				lines,
 				selectedLineIndex: tableSlice.selectedLineIndex < 0 ? -1 : tableSlice.selectedLineIndex + 1 + topOffset,
 				detailLineIndex: detailLineIndex(facts, 1 + topOffset),
+				runLineIds: shiftRunLineIds(tableSlice.runLineIds, 1 + topOffset),
+				listOuter,
+				detailStartRow: topOffset,
+				split: true,
 			};
 		}
 		const height = Math.max(list.length, facts.length);
@@ -624,6 +670,10 @@ function formatDispatchBoardBody(
 			),
 			selectedLineIndex: tableSlice.selectedLineIndex,
 			detailLineIndex: detailLineIndex(facts, 0),
+			runLineIds: tableSlice.runLineIds,
+			listOuter,
+			detailStartRow: 0,
+			split: true,
 		};
 	}
 	// An open detail leaves the table what its body and rule do not need, and never less than the selected row. A
@@ -641,22 +691,41 @@ function formatDispatchBoardBody(
 		: Math.min(table.rows.length, Math.max(1, Math.min(halfTable, tableRoom - 1 - previewRows)));
 	const tableSlice = tableAt(tableBudget);
 	const list = [...tableSlice.lines, ...notes];
-	if (detail === null) return { lines: list, selectedLineIndex: tableSlice.selectedLineIndex };
+	if (detail === null) {
+		return {
+			lines: list,
+			selectedLineIndex: tableSlice.selectedLineIndex,
+			runLineIds: tableSlice.runLineIds,
+			listOuter: width,
+			detailStartRow: -1,
+			split: false,
+		};
+	}
 	const facts = factsAt(room - list.length, true);
 	if (page) {
-		const deck = [...workPageDeck(theme, [listCard(list)]), "", ...workPageDeck(theme, [detailCard(facts)])];
+		const listDeck = workPageDeck(theme, [listCard(list)]);
+		const detailDeck = workPageDeck(theme, [detailCard(facts)]);
+		const deck = [...listDeck, "", ...detailDeck];
 		const lines = balanceWorkPage(deck, budget);
 		const topOffset = lines.length - deck.length;
 		return {
 			lines,
 			selectedLineIndex: tableSlice.selectedLineIndex < 0 ? -1 : tableSlice.selectedLineIndex + 1 + topOffset,
 			detailLineIndex: detailLineIndex(facts, lines.length - facts.length - 1),
+			runLineIds: shiftRunLineIds(tableSlice.runLineIds, 1 + topOffset),
+			listOuter: width,
+			detailStartRow: topOffset + listDeck.length + 1,
+			split: false,
 		};
 	}
 	return {
 		lines: [...list, ...facts],
 		selectedLineIndex: tableSlice.selectedLineIndex,
 		detailLineIndex: detailLineIndex(facts, list.length),
+		runLineIds: tableSlice.runLineIds,
+		listOuter: width,
+		detailStartRow: list.length,
+		split: false,
 	};
 }
 
@@ -695,6 +764,8 @@ export interface DispatchBoardView extends Component, RowBudgetedBody, Displayed
 	/** Open or close the selected row's worker-progress detail. */
 	toggleDetail(): void;
 	scrollDetail(direction: -1 | 1): void;
+	/** Smooth line-level scrolling of an expanded detail pane (e.g. mouse wheel). */
+	scrollDetailLines(delta: number): void;
 	detailExpanded(): boolean;
 	/** Whether full-panel chronological live-feed takeover is active for a run. */
 	takeoverActive(): boolean;
@@ -870,6 +941,14 @@ function droppedKeyRows(entries: ReadonlyArray<HintEntry>, width: number, esc: H
 		all.filter((entry) => !kept.includes(entry) && entry.key !== GLYPH.upDown),
 		width,
 	);
+}
+
+/** Cap body key-legend rows on short terminals so the selected run row is never crowded out. */
+function capKeyRows(rows: ReadonlyArray<string>, bodyRows: number, budget: number, reservedRows: number): string[] {
+	if (bodyRows <= 0) return [...rows];
+	const roomCap = Math.max(0, budget - reservedRows - 1);
+	const heightCap = bodyRows <= 3 ? 0 : bodyRows <= 5 ? 1 : roomCap;
+	return rows.slice(0, Math.min(roomCap, heightCap));
 }
 
 type InlineSteerState =
@@ -1145,12 +1224,17 @@ function layoutDispatchBoardLines(params: {
 	esc: HintEntry;
 	initialKeyRows: string[];
 	tabRows: string[];
+	tabIds: ReadonlyArray<string | null>;
 	inlineRows: string[];
 }): {
 	lines: string[];
 	selectedLineIndex: number;
 	inlineEndRow: number | null;
 	detailLine: number;
+	lineTargets: Map<number, BoardLineTarget>;
+	listOuter: number;
+	detailStartRow: number;
+	split: boolean;
 } {
 	const {
 		currentRows,
@@ -1165,6 +1249,7 @@ function layoutDispatchBoardLines(params: {
 		entries,
 		esc,
 		tabRows,
+		tabIds,
 		inlineRows,
 	} = params;
 	const reservedRows = inlineRows.length + tabRows.length;
@@ -1191,7 +1276,7 @@ function layoutDispatchBoardLines(params: {
 			safeWidth,
 			esc,
 		);
-		const fewer = bodyRows > 0 ? candidate.slice(0, Math.max(0, budget - reservedRows - 1)) : candidate;
+		const fewer = capKeyRows(candidate, bodyRows, budget, reservedRows);
 		const roomier = bodyAt(fewer.length);
 		if (namesEnter(roomier.lines)) {
 			keyRows = fewer;
@@ -1201,20 +1286,42 @@ function layoutDispatchBoardLines(params: {
 	let lines: string[];
 	let selectedLineIndex = -1;
 	let inlineEndRow: number | null = null;
+	const lineTargets = new Map<number, BoardLineTarget>();
+	let shownBodyLength = 0;
 	if (currentRows.length === 0) {
 		const emptyCap = bodyRows > 0 ? Math.max(0, budget - reservedRows) : body.lines.length;
-		lines = reservedRows > 0 ? [...body.lines.slice(0, emptyCap), ...tabRows, ...inlineRows] : body.lines;
+		const shownBody = reservedRows > 0 ? body.lines.slice(0, emptyCap) : body.lines;
+		shownBodyLength = shownBody.length;
+		lines = reservedRows > 0 ? [...shownBody, ...tabRows, ...inlineRows] : body.lines;
 		inlineEndRow = inlineRows.length > 0 ? lines.length : null;
 	} else {
 		const bodyCap = bodyRows > 0 ? Math.max(0, budget - reservedRows - keyRows.length) : Infinity;
 		const shownBody = body.lines.slice(0, bodyCap);
+		shownBodyLength = shownBody.length;
 		selectedLineIndex = body.selectedLineIndex < shownBody.length ? body.selectedLineIndex : -1;
+		for (const [lineIndex, runId] of body.runLineIds) {
+			if (lineIndex < shownBody.length) lineTargets.set(lineIndex, { kind: "run", runId });
+		}
 		lines = [...shownBody, ...tabRows, ...inlineRows, ...keyRows];
 		inlineEndRow = inlineRows.length > 0 ? shownBody.length + reservedRows : null;
 	}
+	for (let i = 0; i < tabRows.length; i += 1) {
+		const tabId = tabIds[i];
+		if (tabId !== null && tabId !== undefined) lineTargets.set(shownBodyLength + i, { kind: "hidden-tab", tabId });
+	}
 	const bodyCap = bodyRows > 0 ? budget - reservedRows - keyRows.length : Infinity;
 	const detailLine = (body.detailLineIndex ?? -1) < bodyCap ? (body.detailLineIndex ?? -1) : -1;
-	return { lines, selectedLineIndex, inlineEndRow, detailLine };
+	const detailStartRow = body.detailStartRow >= 0 && body.detailStartRow < shownBodyLength ? body.detailStartRow : -1;
+	return {
+		lines,
+		selectedLineIndex,
+		inlineEndRow,
+		detailLine,
+		lineTargets,
+		listOuter: body.listOuter,
+		detailStartRow,
+		split: body.split,
+	};
 }
 
 export function createDispatchBoardView(
@@ -1241,7 +1348,20 @@ export function createDispatchBoardView(
 	let displayedBodyRows = 0;
 	const review = pendingFailureReview(options?.failureReview);
 	let renderedSelectedLine: { runId: string; lineIndex: number } | null = null;
-	let memo: { key: string; lines: string[]; selectedLineIndex: number; inlineEndRow: number | null } | null = null;
+	let lineTargets: ReadonlyMap<number, BoardLineTarget> = new Map();
+	let lastListOuter = 0;
+	let lastDetailStartRow = -1;
+	let lastSplit = false;
+	let memo: {
+		key: string;
+		lines: string[];
+		selectedLineIndex: number;
+		inlineEndRow: number | null;
+		lineTargets: ReadonlyMap<number, BoardLineTarget>;
+		lastListOuter: number;
+		lastDetailStartRow: number;
+		lastSplit: boolean;
+	} | null = null;
 
 	const effectiveDisplayedRows = (): number => {
 		if (bodyRows > 0 && displayedBodyRows > 0) return Math.min(bodyRows, displayedBodyRows);
@@ -1373,10 +1493,23 @@ export function createDispatchBoardView(
 				const fallbackKey = `short|${safeWidth}|${budget}|${skinEpoch()}|${inlineKey}|${currentRows.map(rowSignature).join(";")}`;
 				renderedSelectedLine = null;
 				steer.setRenderedEndRow(null);
+				lineTargets = new Map();
+				lastListOuter = safeWidth;
+				lastDetailStartRow = -1;
+				lastSplit = false;
 				if (memo?.key === fallbackKey) return memo.lines;
 				// A row that fails changes its signature, so the count is taken only when the line is built, as below.
 				const lines = renderShortBoardFallback(currentRows, steer.state(), safeWidth, review.unreadNote());
-				memo = { key: fallbackKey, lines, selectedLineIndex: -1, inlineEndRow: null };
+				memo = {
+					key: fallbackKey,
+					lines,
+					selectedLineIndex: -1,
+					inlineEndRow: null,
+					lineTargets,
+					lastListOuter,
+					lastDetailStartRow,
+					lastSplit,
+				};
 				return lines;
 			}
 			// A waiting retry counts down by the second, so its row is keyed on the second.
@@ -1407,12 +1540,13 @@ export function createDispatchBoardView(
 			const entries = dispatchBoardHintEntries(hintBoard);
 			const esc = dispatchBoardEscapeEntry(hintBoard);
 			const inlineRows = steer.renderBarLines(safeWidth);
-			const tabRows = tabs.lines(pancodeTheme(), safeWidth, budget);
+			const renderedTabs = tabs.rendered(pancodeTheme(), safeWidth, budget);
+			const tabRows = renderedTabs.lines;
 			const reservedRows = inlineRows.length + tabRows.length;
 			const rawKeyRows = droppedKeyRows(entries, safeWidth, esc);
-			const keyRows = bodyRows > 0 ? rawKeyRows.slice(0, Math.max(0, budget - reservedRows - 1)) : rawKeyRows;
+			const keyRows = capKeyRows(rawKeyRows, bodyRows, budget, reservedRows);
 			const draftKey = steer.draftKey();
-			const key = `${tabs.signature()}|${safeWidth}|${budget}|${selectedRunId}|${isExpanded}|${detailWindow.offset}|${tierRevision()}|${skinEpoch()}|${clock}|${evidence}|${inlineKey}${draftKey}|${keyRows.join("/")}|${currentRows.map(rowSignature).join(";")}`;
+			const key = `${tabs.signature()}|${safeWidth}|${budget}|${selectedRunId}|${isExpanded}|${detailWindow.offset}|${tierRevision()}|${skinEpoch()}|${clock}|${evidence}|${inlineKey}${draftKey}|${view.offersCollectives() ? 1 : 0}|${view.offersPopOut() ? 1 : 0}|${keyRows.join("/")}|${currentRows.map(rowSignature).join(";")}`;
 			// The reveal animation reuses a layout, so its detail can come into view without a new one. A review drops the
 			// layout, because the unread note is part of it.
 			if (memo?.key === key && review.shown(selectedRunId, review.detailLine, displayedBodyRows)) memo = null;
@@ -1422,6 +1556,10 @@ export function createDispatchBoardView(
 						? { runId: selectedRunId, lineIndex: memo.selectedLineIndex }
 						: null;
 				steer.setRenderedEndRow(memo.inlineEndRow);
+				lineTargets = memo.lineTargets;
+				lastListOuter = memo.lastListOuter;
+				lastDetailStartRow = memo.lastDetailStartRow;
+				lastSplit = memo.lastSplit;
 				return memo.lines;
 			}
 			// A row that fails changes its signature, so the count is taken only with a layout.
@@ -1439,6 +1577,7 @@ export function createDispatchBoardView(
 				esc,
 				initialKeyRows: keyRows,
 				tabRows,
+				tabIds: renderedTabs.tabIds,
 				inlineRows,
 			});
 			renderedSelectedLine =
@@ -1446,11 +1585,19 @@ export function createDispatchBoardView(
 					? { runId: selectedRunId, lineIndex: layout.selectedLineIndex }
 					: null;
 			steer.setRenderedEndRow(layout.inlineEndRow);
+			lineTargets = layout.lineTargets;
+			lastListOuter = layout.listOuter;
+			lastDetailStartRow = layout.detailStartRow;
+			lastSplit = layout.split;
 			memo = {
 				key,
 				lines: layout.lines,
 				selectedLineIndex: layout.selectedLineIndex,
 				inlineEndRow: layout.inlineEndRow,
+				lineTargets,
+				lastListOuter,
+				lastDetailStartRow,
+				lastSplit,
 			};
 			review.detailLine = layout.detailLine;
 			if (review.shown(selectedRunId, review.detailLine, displayedBodyRows)) memo = null;
@@ -1493,6 +1640,10 @@ export function createDispatchBoardView(
 			steer.close();
 			displayedBodyRows = 0;
 			renderedSelectedLine = null;
+			lineTargets = new Map();
+			lastListOuter = 0;
+			lastDetailStartRow = -1;
+			lastSplit = false;
 			steer.setRenderedEndRow(null);
 			detailWindow.offset = 0;
 			normalizeSelection(rows());
@@ -1506,6 +1657,48 @@ export function createDispatchBoardView(
 		},
 		scrollDetail(direction): void {
 			if (detailExpanded()) detailWindow.offset = Math.max(0, detailWindow.offset + direction * detailWindow.pageRows);
+		},
+		scrollDetailLines(delta: number): void {
+			if (detailExpanded()) detailWindow.offset = Math.max(0, detailWindow.offset + delta);
+		},
+		handleMouse(event: TuiMouseEvent): TuiMouseEventResult | undefined {
+			if (steer.isOpen()) {
+				return event.type === "wheel" ? { handled: true, render: false } : undefined;
+			}
+			if (takeover.active()) {
+				if (event.type !== "wheel") return undefined;
+				const dir = Math.sign(event.wheelDelta ?? 0);
+				if (dir !== 0) view.scrollTakeover(dir * 3);
+				return { handled: true, render: true };
+			}
+			if (event.type === "wheel") {
+				const dir = Math.sign(event.wheelDelta ?? 0);
+				if (dir === 0) return { handled: true, render: false };
+				const overDetail = lastSplit ? event.x >= lastListOuter : lastDetailStartRow >= 0 && event.y >= lastDetailStartRow;
+				if (detailExpanded() && overDetail) {
+					view.scrollDetailLines(dir * 3);
+				} else {
+					moveSelection(dir > 0 ? 1 : -1);
+				}
+				return { handled: true, render: true };
+			}
+			if (event.type !== "press" || event.button !== "left" || event.shift || event.ctrl || event.alt) {
+				return undefined;
+			}
+			const target = lineTargets.get(event.y);
+			if (target === undefined) return undefined;
+			if (target.kind === "run") {
+				if (lastSplit && event.x >= lastListOuter) return undefined;
+				if (tabs.selected() === null && selectedRunId === target.runId) {
+					view.toggleDetail();
+				} else {
+					view.selectRun(target.runId);
+				}
+				return { handled: true, render: true };
+			}
+			armedCancelRunId = null;
+			tabs.select(target.tabId);
+			return { handled: true, render: true };
 		},
 		detailExpanded,
 		takeoverActive: () => takeover.active(),

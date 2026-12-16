@@ -43,29 +43,32 @@ export interface BoardWindowTabs {
 const HIDDEN_TAB_ROWS_MAX = 6;
 
 /** The hidden tabs under the runs: a counted rule, then the rows around the cursor. Empty when no tab is hidden. */
-function hiddenTabLines(
+function hiddenTabRendered(
 	theme: PancodeTheme,
 	tabs: ReadonlyArray<HiddenTabRow>,
 	selectedId: string | null,
 	width: number,
 	budget: number,
-): string[] {
+): { lines: string[]; tabIds: ReadonlyArray<string | null> } {
 	const room = Math.min(HIDDEN_TAB_ROWS_MAX, Math.floor(budget / 3)) - 1;
-	if (tabs.length === 0 || room < 1) return [];
+	if (tabs.length === 0 || room < 1) return { lines: [], tabIds: [] };
 	const at = tabs.findIndex((tab) => tab.id === selectedId);
 	const { window } = windowRows(tabs, at - Math.floor(room / 2), room);
-	return [
-		boardRule(theme, "annotation", `Hidden tabs${SEP}${tabs.length}`, width),
-		...window.map((tab) => {
-			const selected = tab.id === selectedId;
-			const mark = RAIL_MARKS[tab.state ?? "idle"];
-			const facts = [tab.runs, tab.state === null ? null : surfaceStateWords(tab.state), tab.cost, tab.folder];
-			const lead = `${selected ? theme.fg("selectedOption", GLYPH.cursor) : " "} ${theme.fg(mark.tone, mark.glyph)} `;
-			const name = selected ? theme.style("selectedOption", tab.name, { bold: true }) : tab.name;
-			const rest = theme.fg("annotation", `${SEP}${facts.filter((fact) => fact).join(SEP)}`);
-			return truncateToWidth(`${lead}${name}${rest}`, width, GLYPH.ellipsis, false);
-		}),
-	];
+	return {
+		lines: [
+			boardRule(theme, "annotation", `Hidden tabs${SEP}${tabs.length}`, width),
+			...window.map((tab) => {
+				const selected = tab.id === selectedId;
+				const mark = RAIL_MARKS[tab.state ?? "idle"];
+				const facts = [tab.runs, tab.state === null ? null : surfaceStateWords(tab.state), tab.cost, tab.folder];
+				const lead = `${selected ? theme.fg("selectedOption", GLYPH.cursor) : " "} ${theme.fg(mark.tone, mark.glyph)} `;
+				const name = selected ? theme.style("selectedOption", tab.name, { bold: true }) : theme.fg("menuOption", tab.name);
+				const rest = theme.fg("annotation", `${SEP}${facts.filter((fact) => fact).join(SEP)}`);
+				return truncateToWidth(`${lead}${name}${rest}`, width, GLYPH.ellipsis, false);
+			}),
+		],
+		tabIds: [null, ...window.map((tab) => tab.id)],
+	};
 }
 
 /** The hidden tab under the hub's cursor, and whether its first `x` asked to close it. */
@@ -115,6 +118,14 @@ export function hiddenTabCursor(changed: () => void) {
 			if (run !== null) port?.open(run);
 		},
 		selected,
+		select(tabId: string): boolean {
+			const match = list().find((tab) => tab.id === tabId);
+			if (match === undefined) return false;
+			selectedId = match.id;
+			armedId = null;
+			changed();
+			return true;
+		},
 		leave,
 		/** Any key but `x` keeps a tab whose close was asked for. */
 		disarm(): void {
@@ -166,8 +177,14 @@ export function hiddenTabCursor(changed: () => void) {
 			else if (at.armed) port.close(at.tab.id);
 			return true;
 		},
+		rendered: (
+			theme: PancodeTheme,
+			width: number,
+			budget: number,
+		): { lines: string[]; tabIds: ReadonlyArray<string | null> } =>
+			hiddenTabRendered(theme, list(), selectedId, width, budget),
 		lines: (theme: PancodeTheme, width: number, budget: number): string[] =>
-			hiddenTabLines(theme, list(), selectedId, width, budget),
+			hiddenTabRendered(theme, list(), selectedId, width, budget).lines,
 		/** What the rows above show, for the hub's layout memo. */
 		signature: (): string =>
 			`${selectedId}|${armedId}|${list()
