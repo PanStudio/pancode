@@ -7,7 +7,7 @@ import { type DiffDocument, fromPlainTextDiff } from "../../core/views/diff-mode
 import { projectDiff } from "../../core/views/diff-presentation.js";
 import { reviewDiffStat } from "../../core/views/diff-rows.js";
 import { formatSize } from "../../core/views/tool-words.js";
-import { stripTerminalSequences } from "../../engine/tui.js";
+import { stripTerminalSequences, truncateToWidth } from "../../engine/tui.js";
 import { sanitizeMultilineDisplayText } from "../../lib/call-target/call-target.js";
 import { holdUnresolvedUserinfo, redactSecretString } from "../../lib/secrets/redaction.js";
 import { toolResultPresentationText } from "../../tools/result-disposition.js";
@@ -403,7 +403,7 @@ export function changeStat(result: unknown): { added: number; removed: number } 
 	return diff === null ? null : reviewDiffStat(diff);
 }
 
-const DIFF_CONTINUATION_ROW = new RegExp(`^[\\s${GLYPH.rail}]*[-+ ]\\s*${GLYPH.codeWrap} `, "u");
+const DIFF_CONTINUATION_ROW = new RegExp(`^[\\s${GLYPH.rail}]*(?:<-|->|[-+ ~])\\s*${GLYPH.codeWrap} `, "u");
 
 /** A diff's rows as file lines: a wrapped line's continuation rows belong to the line above them. */
 export function diffLines(rows: readonly string[]): string[][] {
@@ -429,17 +429,30 @@ export function renderMutationDiffBlock(
 	const bodyWidth = Math.max(1, width - BODY_INDENT_VISIBLE_WIDTH);
 	const rendered = renderDiffViewModel(view, bodyWidth, { color });
 	if (maxRows !== undefined && maxRows > 0 && rendered.length > maxRows) {
+		const safeWidth = Math.max(1, width);
 		if (maxRows === 1) {
 			const hidden = rendered.length;
 			const marker = `${GLYPH.ellipsis} ${hidden} more ${hidden === 1 ? "line" : "lines"}`;
-			return [`${RAIL_NORMAL()}${color ? theme.fg("foldedHint", marker) : marker}`];
+			return [
+				truncateToWidth(
+					`${RAIL_NORMAL()}${color ? theme.fg("foldedHint", marker) : marker}`,
+					safeWidth,
+					GLYPH.ellipsis,
+					false,
+				),
+			];
 		}
 		const kept = rendered.slice(0, maxRows - 1);
 		const hidden = rendered.length - kept.length;
 		const marker = `${GLYPH.ellipsis} ${hidden} more ${hidden === 1 ? "line" : "lines"}`;
 		return [
 			...kept.map((line) => `${RAIL_NORMAL()}${line}`),
-			`${RAIL_NORMAL()}${color ? theme.fg("foldedHint", marker) : marker}`,
+			truncateToWidth(
+				`${RAIL_NORMAL()}${color ? theme.fg("foldedHint", marker) : marker}`,
+				safeWidth,
+				GLYPH.ellipsis,
+				false,
+			),
 		];
 	}
 	return rendered.map((line) => `${RAIL_NORMAL()}${line}`);

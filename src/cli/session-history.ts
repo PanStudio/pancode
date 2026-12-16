@@ -36,12 +36,14 @@
 import { readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { buildStampText } from "../core/build-info.js";
+import type { OutputStyle } from "../core/defaults.js";
 import { EXIT_CODES } from "../core/exit-codes.js";
 import { stampLocal } from "../core/format-time.js";
 import { sha256Hex } from "../core/hash.js";
 import { ensureProjectIgnore } from "../core/project-ignore.js";
 import { pancodeProjectRoot } from "../core/project-root.js";
 import { safeResourceWrite } from "../core/safe-resource-write.js";
+import { readLayeredSettings } from "../core/settings-layers.js";
 import { removeSessionAtRest, renameSessionAtRest, sessionRemovalRefusal } from "../domains/session/at-rest.js";
 import type { SessionListing, SessionMeta, UnreadableSession } from "../domains/session/contract.js";
 import { type HeadlessCompactionOutcome, replayedContextSize } from "../domains/session/headless-compact.js";
@@ -182,6 +184,14 @@ function artifactId(path: string, workspace: string): string {
 
 function localDate(at: Date): string {
 	return [at.getFullYear(), String(at.getMonth() + 1).padStart(2, "0"), String(at.getDate()).padStart(2, "0")].join("-");
+}
+
+function configuredOutputDetail(): OutputStyle {
+	try {
+		return readLayeredSettings(process.cwd()).settings.interface.outputDetail;
+	} catch {
+		return "standard";
+	}
 }
 
 export async function runSessionHistoryCommand(verb: Verb, args: ReadonlyArray<string>): Promise<number> {
@@ -339,12 +349,18 @@ function show(meta: SessionMeta, flags: Record<string, string | boolean | undefi
 	const owner = sessionLiveOwner(bundle.meta);
 	const leaf = bundle.meta.pinnedLeafTurnId ?? null;
 	if (flags.transcript === true && flags.json !== true) {
-		const rendered = renderTranscriptMarkdown({
-			sessionId: meta.id,
-			exportedAt: new Date().toISOString(),
-			entries: bundle.entries,
-			leafTurnId: leaf,
-		});
+		const rendered = renderTranscriptMarkdown(
+			{
+				sessionId: meta.id,
+				exportedAt: new Date().toISOString(),
+				entries: bundle.entries,
+				leafTurnId: leaf,
+			},
+			{
+				outputDetail: configuredOutputDetail(),
+				diffWidth: Math.max(40, terminalColumns()),
+			},
+		);
 		process.stdout.write(rendered.text.endsWith("\n") ? rendered.text : `${rendered.text}\n`);
 		return EXIT_CODES.success;
 	}
@@ -403,6 +419,7 @@ function exportSession(meta: SessionMeta, flags: Record<string, string | boolean
 		readEntries: () => bundle.entries,
 		cwd: process.cwd(),
 		format,
+		outputDetail: configuredOutputDetail(),
 		...(requestedOut !== undefined ? { path: requestedOut } : {}),
 	});
 	if (result.level === "error") fail("io", result.text, EXIT_CODES.failed);

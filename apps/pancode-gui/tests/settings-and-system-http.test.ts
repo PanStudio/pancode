@@ -29,6 +29,9 @@ describe("settings, system and connections HTTP", { concurrency: 2 }, () => {
 			"interface.fullscreenScrollbar",
 			"interface.terminalProgress",
 			"interface.keybindings",
+			"interface.fontFamily",
+			"interface.fontSize",
+			"interface.nextPromptSuggestions",
 			"safety.yoloAccepted",
 			"safety.yoloUnconfinedAccepted",
 		];

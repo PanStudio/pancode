@@ -455,6 +455,8 @@ A turn the agent ended normally is `Done` only when its stop reason is `end_turn
 
 The picker beside Find and the composer's `…` menu choose how much of each turn the transcript shows. The tiers are the terminal's `interface.outputDetail` values under the desktop app's own names. `Compact` (`compact`) hides reasoning previews and the figures on a successful turn's outcome line. `Standard` (`standard`) shows the one-line outcome. `Detailed` (`detailed`) adds the second line and each tool row's span described under [Live telemetry](#live-telemetry). No tier hides an approval, a failure or a stopped turn. The tier is a choice of this browser: it is kept in `localStorage` as `pancode-gui-output-detail`, applies to every window of the browser, starts at `Standard` and never reads the `interface.outputDetail` setting. Switching it restyles the transcript without rendering settled turns again.
 
+Tool diffs render the engine's structured `DiffDocument` (`apps/pancode-gui/client/chat/Diff.tsx`) according to content kind (`code`, `prose`, `structured`, `table`, `binary`, `empty`, and plain `text`). Code diffs combine syntax highlighting with inline change spans, prose diffs show paragraph and fenced-block changes, structured diffs pair changed key paths for JSON, YAML and TOML, and table diffs highlight changed cells in CSV and TSV files. At `Compact`, a diff collapses to a single-line header (and optional single-line subline) with ellipsis truncation; `Standard` shows bounded context around changes; `Detailed` expands the row budget and preserves full provenance and truncation notices.
+
 Answers render Markdown with these additions:
 
 - A `[^label]` reference links to its `[^label]: text` note, which renders where the answer wrote it.

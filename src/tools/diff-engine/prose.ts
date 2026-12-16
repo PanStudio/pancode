@@ -29,7 +29,40 @@ const MAX_PROSE_DIFF_EDIT_LENGTH = 2_000;
 
 const FENCE_OPEN_RE = /^(\s*)(`{3,}|~{3,})([^\n]*)$/u;
 const ATX_HEADING_RE = /^#{1,6}\s+.+$/u;
-const GFM_SEPARATOR_RE = /^\s*\|?\s*:?-{3,}:?\s*(?:\|\s*:?-{3,}:?\s*)*\|?\s*$/u;
+const GFM_SEPARATOR_RE = /^\s*\|?\s*:?-{1,}:?\s*(?:\|\s*:?-{1,}:?\s*)*\|?\s*$/u;
+const MAX_PIPE_TABLE_COLS = 100;
+
+function splitPipeCells(line: string): string[] | null {
+	const trimmed = line.trim();
+	if (!trimmed.includes("|")) return null;
+	const cells: string[] = [];
+	let current = "";
+	for (let i = 0; i < trimmed.length; i += 1) {
+		const ch = trimmed[i] ?? "";
+		if (ch === "\\" && trimmed[i + 1] === "|") {
+			current += "|";
+			i += 1;
+		} else if (ch === "|") {
+			cells.push(current.trim());
+			current = "";
+			if (cells.length > MAX_PIPE_TABLE_COLS + 2) return null;
+		} else {
+			current += ch;
+		}
+	}
+	cells.push(current.trim());
+	if (trimmed.startsWith("|")) cells.shift();
+	if (trimmed.endsWith("|") && !trimmed.endsWith("\\|")) cells.pop();
+	if (cells.length === 0 || cells.length > MAX_PIPE_TABLE_COLS) return null;
+	return cells;
+}
+
+function isGfmTableStart(headerLine: string, sepLine: string | undefined): boolean {
+	if (sepLine === undefined || !sepLine.includes("|") || !GFM_SEPARATOR_RE.test(sepLine)) return false;
+	const headerCells = splitPipeCells(headerLine);
+	const sepCells = splitPipeCells(sepLine);
+	return headerCells !== null && sepCells !== null && headerCells.length === sepCells.length;
+}
 
 type ParsedBlockKind = "heading" | "paragraph" | "code-fence" | "table";
 
@@ -112,9 +145,9 @@ function splitProseBlocks(text: string): ParsedProseBlock[] {
 			continue;
 		}
 
-		// 3. Inline GFM pipe-table (header line with `|` + separator line + pipe rows).
+		// 3. Inline GFM pipe-table (header line with `|` + separator line with `|` and matching column count).
 		const nextLine = lines[i + 1];
-		if (line.includes("|") && nextLine !== undefined && GFM_SEPARATOR_RE.test(nextLine)) {
+		if (isGfmTableStart(line, nextLine) && nextLine !== undefined) {
 			const startLine = i + 1;
 			const tableLines: string[] = [line, nextLine];
 			i += 2;
@@ -144,7 +177,7 @@ function splitProseBlocks(text: string): ParsedProseBlock[] {
 			if (cur.trim().length === 0) break;
 			if (FENCE_OPEN_RE.test(cur) || ATX_HEADING_RE.test(cur)) break;
 			const peek = lines[i + 1];
-			if (cur.includes("|") && peek !== undefined && GFM_SEPARATOR_RE.test(peek)) break;
+			if (isGfmTableStart(cur, peek)) break;
 			paraLines.push(cur);
 			i += 1;
 		}

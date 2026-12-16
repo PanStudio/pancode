@@ -11,6 +11,7 @@ import type { DiffDocument } from "../core/views/diff-model.js";
 import { StringEnum } from "../engine/ai.js";
 import type { BuiltinToolSurface } from "./builtin-tool-catalog.js";
 import { generateDiffDocument } from "./diff-engine.js";
+import { formatDiffFilePath } from "./edit-diff.js";
 import { type AtomicPublishResult, publishFileAtomically, withFileMutationQueue } from "./file-mutation-queue.js";
 import { resolveToCwd } from "./path-utils.js";
 import type { ToolInvokeOptions } from "./registry/contract.js";
@@ -106,7 +107,7 @@ async function writeArtifact(
 			const nextDiffDoc = skipDiff
 				? undefined
 				: generateDiffDocument({
-						filePath: target,
+						filePath: formatDiffFilePath(cwd, target),
 						before: previousContent,
 						after: body,
 						newFile: previous === null,

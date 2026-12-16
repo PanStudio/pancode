@@ -340,6 +340,7 @@ const entries = {
 	"context/sister-compile-worker": "src/domains/context/sister-compile-worker.ts",
 	"data/scientific-worker": "packages/scidata/src/worker/index.ts",
 	"browser/driver": "src/tools/browser/driver.ts",
+	"interactive/worker-view/entry": "src/interactive/worker-view/entry.ts",
 };
 
 export default defineConfig({

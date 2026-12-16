@@ -6,6 +6,7 @@ import {
 	applyEditsToNormalizedContent,
 	type Edit,
 	type EditDiffDocumentResult,
+	formatDiffFilePath,
 	generateEditDiffDocument,
 	normalizeToLF,
 } from "./edit-diff.js";
@@ -194,6 +195,7 @@ export function editNotebook(
 	edits: ReadonlyArray<Edit>,
 	operations: ReadonlyArray<CellOperation>,
 	path: string,
+	diffPath: string = path,
 ): NotebookEditResult {
 	let notebook: Record<string, unknown>;
 	try {
@@ -300,7 +302,12 @@ export function editNotebook(
 		content,
 		summary,
 		...(Math.max(Buffer.byteLength(before, "utf8"), Buffer.byteLength(after, "utf8")) <= DIFF_LIMIT
-			? { diff: generateEditDiffDocument(before, after, { filePath: path, language: "python" }) }
+			? {
+					diff: generateEditDiffDocument(before, after, {
+						filePath: formatDiffFilePath(process.cwd(), diffPath),
+						language: "python",
+					}),
+				}
 			: {}),
 	};
 }

@@ -170,12 +170,16 @@ Split Right and Split Down in the Tab menu on macOS, while `Cmd+D` and
   worker run otherwise).
 - **Worker tabs open on request.** Dispatching a worker opens no tab; its run
   shows on the Agents hub. With tab control active, pressing `o` on a run there
-  (or choosing the open action on a worker row in the side rail) opens a
-  read-only `pancode fleet view <runId> --follow --all` tab, or goes to the tab
-  that run already has; that tab stays until you close it. A worker tab Panos
-  opens through the `terminal` tool closes itself after its run ends, once you
-  are not looking at it, and the run stays readable on the Agents hub
+  (or choosing the open action on a worker row in the side rail) opens the slim
+  PanCode worker view in a PanTerm tab (showing the worker's messages, tool
+  calls, diffs, and command output, with in-tab `Space` steer and `x` cancel
+  controls while the run is live), or goes to the tab that run already has;
+  that tab stays until you close it. A worker tab Panos opens through the
+  `terminal` tool closes itself after its run ends, once you are not looking at
+  it, and the run stays readable on the Agents hub; `pancode fleet view` stays
+  plain text in other terminals and scripts
   ([sidebar-agent-tabs.ts](../../src/interactive/sidebar-agent-tabs.ts),
+  [run.ts](../../src/interactive/worker-view/run.ts),
   [fleet-view.ts](../../src/cli/fleet-view.ts)).
 - **The `terminal` tool and `PANTERM_CONTROL`.** The PanCode window (`0.5.32-10`)
   exposes a local owner-only control channel (`PANTERM_CONTROL`; on Linux and
@@ -365,7 +369,8 @@ The keys are also in the [Configuration Reference](configuration-reference.md).
 | Path | What |
 | --- | --- |
 | `<data>/tools/<id>/<version>/` | Vendored programs (`pancode programs`) with their license files and an install marker. |
-| `<state>/runs/<runId>/feed.jsonl` | The run's display feed, which the Agents panel's live stream and `fleet view` follow. |
+| `<state>/runs/<runId>/feed.jsonl` | The run's display feed, which the Agents panel's live stream, PanTerm worker view tabs, and `fleet view` follow. |
+| `<state>/runs/<runId>/feed-outputs.jsonl` | Redacted diffs and command output previews rendered in PanTerm worker view tabs. |
 | `<state>/telemetry/runs/<runId>/journal.jsonl` | The run's telemetry journal. |
 
 Resolve `<data>` and `<state>` with `pancode paths`.
