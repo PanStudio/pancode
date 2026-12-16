@@ -10,7 +10,7 @@ new file mode 100644
 index 0000000000000000000000000000000000000000..c8868665070ecc455dc5ffb66f5bc12c245a2832
 --- /dev/null
 +++ b/frontends/rioterm/src/layout/panterm.rs
-@@ -0,0 +1,339 @@
+@@ -0,0 +1,350 @@
 +use super::*;
 +use crate::context::panterm::{FloatRect, FloatingPane};
 +
@@ -48,7 +48,18 @@ index 0000000000000000000000000000000000000000..c8868665070ecc455dc5ffb66f5bc12c
 +    pub(super) fn apply_size(&mut self) {
 +        let [_, _, width, height] = self.content_rect();
 +        let dim = &mut self.val.dimension;
++        let target = [
++            width,
++            height,
++            dim.cell.cell_width as f32,
++            dim.cell.cell_height as f32,
++            dim.dimension.scale,
++        ];
 +        let resized = dim.width != width || dim.height != height;
++        if !resized && self.applied_size == Some(target) {
++            return;
++        }
++        self.applied_size = Some(target);
 +        dim.margin = Margin::all(0.0);
 +        dim.update_width(width);
 +        dim.update_height(height);
@@ -1490,7 +1501,7 @@ new file mode 100644
 index 0000000000000000000000000000000000000000..9fd7d621b2c1c76b06c9352caf03d11a0b98339a
 --- /dev/null
 +++ b/frontends/rioterm/src/screen/panterm/mod.rs
-@@ -0,0 +1,102 @@
+@@ -0,0 +1,103 @@
 +mod chrome;
 +mod commands;
 +mod floating;
@@ -1518,6 +1529,7 @@ index 0000000000000000000000000000000000000000..9fd7d621b2c1c76b06c9352caf03d11a
 +    }
 +
 +    pub(super) fn release_obsolete_grids(&mut self) {
++        self.grids_pruned_gen = self.context_manager.surface_drop_gen();
 +        let images = !self.sugarloaf.image_data.is_empty();
 +        if self.grids.is_empty() && !images {
 +            return;

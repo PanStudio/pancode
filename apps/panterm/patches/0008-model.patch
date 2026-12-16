@@ -174,7 +174,7 @@ new file mode 100644
 index 0000000000000000000000000000000000000000..9f2979793e78a60cc0b475eb8be3af3e1c99c06b
 --- /dev/null
 +++ b/frontends/rioterm/src/context/lifecycle.rs
-@@ -0,0 +1,358 @@
+@@ -0,0 +1,361 @@
 +use super::*;
 +
 +impl<T: EventListener> Context<T> {
@@ -487,6 +487,7 @@ index 0000000000000000000000000000000000000000..9f2979793e78a60cc0b475eb8be3af3e
 +                return false;
 +            }
 +            self.routes.remove(&route_id);
++            self.note_surface_drop();
 +            self.render_tab_title(tab);
 +            if self.current_grid().tab_id == tab {
 +                self.sync_current_route();
@@ -496,6 +497,7 @@ index 0000000000000000000000000000000000000000..9f2979793e78a60cc0b475eb8be3af3e
 +        }
 +        if let Some(grid) = self.unpark(tab) {
 +            self.routes.remove(&route_id);
++            self.note_surface_drop();
 +            grid.remove_from_sugarloaf(sugarloaf);
 +            return false;
 +        }
@@ -512,6 +514,7 @@ index 0000000000000000000000000000000000000000..9f2979793e78a60cc0b475eb8be3af3e
 +        for item in grid.contexts().values() {
 +            self.routes.remove(&item.val.route_id);
 +        }
++        self.note_surface_drop();
 +
 +        // The window goes with its last tab in the strip, hidden tabs too.
 +        if self.len() == 0 {
@@ -538,13 +541,24 @@ new file mode 100644
 index 0000000000000000000000000000000000000000..77bba10f63a909c7438feab809d57ad2b112e6fa
 --- /dev/null
 +++ b/frontends/rioterm/src/context/panterm.rs
-@@ -0,0 +1,548 @@
+@@ -0,0 +1,560 @@
 +use super::*;
 +use crate::panterm_tab::{TabStatus, TabStyle};
 +use crate::screen::Screen;
 +use rustc_hash::FxHashMap;
 +use serde::{Deserialize, Serialize};
 +use taffy::NodeId;
++
++static SURFACE_DROP_GEN: std::sync::atomic::AtomicU64 =
++    std::sync::atomic::AtomicU64::new(0);
++
++pub fn note_surface_drop() {
++    SURFACE_DROP_GEN.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
++}
++
++pub(super) fn surface_drop_gen() -> u64 {
++    SURFACE_DROP_GEN.load(std::sync::atomic::Ordering::Relaxed)
++}
 +
 +pub type TabId = usize;
 +pub type PaneId = usize;
@@ -702,6 +716,7 @@ index 0000000000000000000000000000000000000000..77bba10f63a909c7438feab809d57ad2
 +            for item in grid.contexts().values() {
 +                self.routes.remove(&item.val.route_id);
 +            }
++            self.note_surface_drop();
 +            grid.remove_from_sugarloaf(sugarloaf);
 +        }
 +        Ok(())
@@ -1921,7 +1936,7 @@ new file mode 100644
 index 0000000000000000000000000000000000000000..38922aea89fa7d8b204fd999365bfe3dc832fc57
 --- /dev/null
 +++ b/frontends/rioterm/src/context/tabs.rs
-@@ -0,0 +1,470 @@
+@@ -0,0 +1,479 @@
 +use super::*;
 +
 +/// One equal-width place in the tab strip: a tab, or a folded group's tabs
@@ -2011,6 +2026,14 @@ index 0000000000000000000000000000000000000000..38922aea89fa7d8b204fd999365bfe3d
 +        }
 +    }
 +
++    pub(super) fn note_surface_drop(&self) {
++        panterm::note_surface_drop();
++    }
++
++    pub fn surface_drop_gen(&self) -> u64 {
++        panterm::surface_drop_gen()
++    }
++
 +    pub(crate) fn park(&mut self, mut grid: ContextGrid<T>) {
 +        let tab = grid.tab_id;
 +        for (&node, item) in grid.contexts_mut() {
@@ -2035,6 +2058,7 @@ index 0000000000000000000000000000000000000000..38922aea89fa7d8b204fd999365bfe3d
 +            .insert(tab, (self.parked.grids.len(), status));
 +        self.parked.dirty.insert(tab);
 +        self.parked.grids.push(grid);
++        self.note_surface_drop();
 +        crate::panterm_control::changed();
 +    }
 +
@@ -3086,7 +3110,7 @@ new file mode 100644
 index 0000000000000000000000000000000000000000..14b47f42214c7929f37a8f4c13fbd36b3898c7bc
 --- /dev/null
 +++ b/frontends/rioterm/src/panterm_workspace.rs
-@@ -0,0 +1,797 @@
+@@ -0,0 +1,802 @@
 +//! One checkpoint per control owner. Restored tabs have no PTY until a person
 +//! chooses Resume or Reattach. The file is data, never a launch command,
 +//! capability, ticket, or environment.
@@ -3106,8 +3130,9 @@ index 0000000000000000000000000000000000000000..14b47f42214c7929f37a8f4c13fbd36b
 +
 +const FILE: &str = "workspace.json";
 +const TEMP: &str = ".workspace.json.tmp.";
-+const SAVE_DEBOUNCE: Duration = Duration::from_millis(150);
-+static DIRTY_SINCE: Mutex<Option<Instant>> = Mutex::new(None);
++const SAVE_DEBOUNCE: Duration = Duration::from_millis(500);
++const SAVE_MAX_DELAY: Duration = Duration::from_secs(5);
++static DIRTY_SINCE: Mutex<Option<(Instant, Instant)>> = Mutex::new(None);
 +const MAX_BYTES: u64 = 1 << 20;
 +const MAX_TABS: usize = 128;
 +const MAX_PANES_PER_TAB: usize = 16;
@@ -3700,8 +3725,12 @@ index 0000000000000000000000000000000000000000..14b47f42214c7929f37a8f4c13fbd36b
 +
 +    pub fn mark_dirty(router: &mut Router<'_>) {
 +        if router.workspace.is_some() {
++            let now = Instant::now();
 +            let mut slot = DIRTY_SINCE.lock().unwrap_or_else(|e| e.into_inner());
-+            slot.get_or_insert_with(Instant::now);
++            *slot = Some(match *slot {
++                Some((first, _)) => (first, now),
++                None => (now, now),
++            });
 +        }
 +    }
 +
@@ -3712,7 +3741,7 @@ index 0000000000000000000000000000000000000000..14b47f42214c7929f37a8f4c13fbd36b
 +        }
 +        let deadline = {
 +            let slot = DIRTY_SINCE.lock().unwrap_or_else(|e| e.into_inner());
-+            (*slot).map(|since| since + SAVE_DEBOUNCE)?
++            (*slot).map(|(first, last)| (last + SAVE_DEBOUNCE).min(first + SAVE_MAX_DELAY))?
 +        };
 +        if Instant::now() >= deadline {
 +            Self::save(router);
