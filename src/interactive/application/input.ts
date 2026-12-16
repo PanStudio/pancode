@@ -23,7 +23,7 @@ import { renderExitSummary, renderExitWithoutConversation } from "../exit-summar
 import type { VoiceChromeState } from "../footer/widgets.js";
 import type { InteractiveDeps } from "../interactive-deps.js";
 import { explainProtectedExit } from "../interactive-exit-explanation.js";
-import { createInteractiveInputRuntime } from "../interactive-input-runtime.js";
+import { createInteractiveInputRuntime, type InteractiveInputRuntimeDeps } from "../interactive-input-runtime.js";
 import { dispatchInteractiveAction } from "../interactive-key-actions.js";
 import { resolveAvailableThinkingLevels } from "../interactive-slash-runtime.js";
 import { actionKeyLabel } from "../keybinding-manager.js";
@@ -716,6 +716,45 @@ function writeCleanExitSummary(scope: ApplicationScope, trigger: string): void {
 	process.stdout.write(text);
 }
 
+function dispatchBoardInputAdapter(scope: ApplicationScope): InteractiveInputRuntimeDeps["dispatchBoard"] {
+	const { dispatchBoard } = scope.appPresentation;
+	return {
+		selectedRow: () => dispatchBoard.selectedRow(),
+		selectedHiddenTab: () => dispatchBoard.selectedHiddenTab(),
+		selectPrevious: () => {
+			dispatchBoard.selectPrevious();
+		},
+		selectNext: () => {
+			dispatchBoard.selectNext();
+		},
+		selectEdge: (edge) => dispatchBoard.selectEdge(edge),
+		toggleDetail: () => dispatchBoard.toggleDetail(),
+		scrollDetail: (direction) => dispatchBoard.scrollDetail(direction),
+		// Without this the Esc router read every detail as closed, so the rail's `[Esc] hide` closed the whole board.
+		detailExpanded: () => dispatchBoard.detailExpanded(),
+		takeoverActive: () => dispatchBoard.takeoverActive(),
+		openTakeover: () => {
+			const opened = dispatchBoard.openTakeover();
+			if (opened) scope.appEditor.interactiveTickers.syncDispatchFeedTicker();
+			return opened;
+		},
+		closeTakeover: () => {
+			dispatchBoard.closeTakeover();
+			scope.appEditor.interactiveTickers.syncDispatchFeedTicker();
+		},
+		scrollTakeover: (action) => dispatchBoard.scrollTakeover(action),
+		toggleTakeoverTask: () => dispatchBoard.toggleTakeoverTask(),
+		cancelArmed: () => dispatchBoard.cancelArmed(),
+		armCancel: (on) => dispatchBoard.armCancel(on),
+		isInlineSteerOpen: () => dispatchBoard.isInlineSteerOpen(),
+		markFailuresRead: () => dispatchBoard.markFailuresRead(),
+		offersTab: () => dispatchBoard.offersTab(),
+		openTab: () => dispatchBoard.openTab(),
+		offersPopOut: () => dispatchBoard.offersPopOut(),
+		popOut: () => dispatchBoard.popOut(),
+	};
+}
+
 export function createAppInput(scope: ApplicationScope) {
 	const { deps, tui, shell, lease, exitSummary, renderTrace } = scope;
 	const { updateAbort, extensionKeys, operatorExtensions, devSession, workspaceSurfaces, ambientSurfaces } =
@@ -728,7 +767,6 @@ export function createAppInput(scope: ApplicationScope) {
 		notifications,
 		notify,
 		editor,
-		dispatchBoard,
 		chatRenderer,
 		settingActions,
 		agentProgress,
@@ -1041,39 +1079,7 @@ export function createAppInput(scope: ApplicationScope) {
 			// double-tap window it announces.
 			footer.refresh();
 		},
-		dispatchBoard: {
-			selectedRow: () => dispatchBoard.selectedRow(),
-			selectedHiddenTab: () => dispatchBoard.selectedHiddenTab(),
-			selectPrevious: () => {
-				dispatchBoard.selectPrevious();
-			},
-			selectNext: () => {
-				dispatchBoard.selectNext();
-			},
-			selectEdge: (edge) => dispatchBoard.selectEdge(edge),
-			toggleDetail: () => dispatchBoard.toggleDetail(),
-			scrollDetail: (direction) => dispatchBoard.scrollDetail(direction),
-			// Without this the Esc router read every detail as closed, so the rail's `[Esc] hide` closed the whole board.
-			detailExpanded: () => dispatchBoard.detailExpanded(),
-			takeoverActive: () => dispatchBoard.takeoverActive(),
-			openTakeover: () => {
-				const opened = dispatchBoard.openTakeover();
-				if (opened) scope.appEditor.interactiveTickers.syncDispatchFeedTicker();
-				return opened;
-			},
-			closeTakeover: () => {
-				dispatchBoard.closeTakeover();
-				scope.appEditor.interactiveTickers.syncDispatchFeedTicker();
-			},
-			scrollTakeover: (action) => dispatchBoard.scrollTakeover(action),
-			toggleTakeoverTask: () => dispatchBoard.toggleTakeoverTask(),
-			cancelArmed: () => dispatchBoard.cancelArmed(),
-			armCancel: (on) => dispatchBoard.armCancel(on),
-			isInlineSteerOpen: () => dispatchBoard.isInlineSteerOpen(),
-			markFailuresRead: () => dispatchBoard.markFailuresRead(),
-			offersTab: () => dispatchBoard.offersTab(),
-			openTab: () => dispatchBoard.openTab(),
-		},
+		dispatchBoard: dispatchBoardInputAdapter(scope),
 		steerSelectedDispatch,
 		cancelSelectedDispatch,
 		openInlineSteer,
