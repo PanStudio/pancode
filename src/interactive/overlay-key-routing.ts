@@ -143,6 +143,8 @@ interface DispatchBoardOverlayKeyDeps {
 	markDispatchFailuresRead?: () => void;
 	/** `o` opens the selected run in a window tab; absent outside a PanCode window with tab control. */
 	openSelectedDispatchTab?: () => void;
+	/** `p` pops the Agents board out into a floating pane; absent outside a PanCode window with floating panes. */
+	popOutDispatchBoard?: () => void;
 }
 
 interface CloseOverlayKeyDeps {
@@ -355,6 +357,7 @@ function routeDispatchBoardOverlayKey(data: string, deps: DispatchBoardOverlayKe
 	else if (deps.openCollectives !== undefined && matchesKey(data, "c")) deps.openCollectives();
 	else if (deps.markDispatchFailuresRead !== undefined && matchesKey(data, "r")) deps.markDispatchFailuresRead();
 	else if (deps.openSelectedDispatchTab !== undefined && matchesKey(data, "o")) deps.openSelectedDispatchTab();
+	else if (deps.popOutDispatchBoard !== undefined && matchesKey(data, "p")) deps.popOutDispatchBoard();
 	else return false;
 	return true;
 }

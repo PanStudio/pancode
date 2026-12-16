@@ -203,6 +203,8 @@ export interface InteractiveInputRuntimeDeps {
 		markFailuresRead?(): void;
 		offersTab?(): boolean;
 		openTab?(): void;
+		offersPopOut?(): boolean;
+		popOut?(): void;
 		windowTabKey?(data: string): boolean;
 	};
 	/** Enter in the workers view; false falls through to the detail toggle. */
@@ -402,6 +404,13 @@ function buildOverlayKeyDeps(
 			? {
 					openSelectedDispatchTab: () => {
 						if (deps.dispatchBoard.offersTab?.() === true) deps.dispatchBoard.openTab?.();
+					},
+				}
+			: {}),
+		...(deps.dispatchBoard.offersPopOut
+			? {
+					popOutDispatchBoard: () => {
+						if (deps.dispatchBoard.offersPopOut?.() === true) deps.dispatchBoard.popOut?.();
 					},
 				}
 			: {}),

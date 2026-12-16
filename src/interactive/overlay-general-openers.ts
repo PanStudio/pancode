@@ -42,7 +42,7 @@ import { openQueueNavigatorOverlay } from "./overlays/queue-navigator.js";
 import { openThinkingLevelOverlay } from "./overlays/thinking-level.js";
 import { openPanesManagerOverlay } from "./panterm-panes-overlay.js";
 import { openResearchOverlay } from "./research/research-overlay.js";
-import { taskBoardFloat } from "./task-board-float.js";
+import { agentsBoardFloat, taskBoardFloat } from "./task-board-float.js";
 import { openTasksOverlay } from "./tasks-overlay.js";
 import { abbreviateModelId } from "./theme/labels.js";
 import { openUsageOverlay } from "./usage-overlay.js";
@@ -208,7 +208,7 @@ export function createOverlayGeneralOpeners(deps: OverlayGeneralOpenersDeps): Ov
 			...(deps.editTaskBoard ? { onEditBoard: deps.editTaskBoard } : {}),
 			onOpenArtifact: (path: string) => openView(`workspace:${path}`),
 			// Inside the PanCode window the board can also float beside the chat; the in-chat board stays the default.
-			...(popOut ? { onPopOut: popOut } : {}),
+			...(popOut && tasks ? { onPopOut: popOut, canPopOut: () => tasks.canOpen() } : {}),
 			requestRender: deps.requestRender,
 			workspace: deps.getSessionMeta()?.cwd ?? process.cwd(),
 		});
@@ -219,6 +219,7 @@ export function createOverlayGeneralOpeners(deps: OverlayGeneralOpenersDeps): Ov
 	const tasks = taskBoardFloat(deps, openTasks);
 	const popOut = tasks
 		? () => {
+				if (!tasks.canOpen()) return;
 				deps.closeOverlay();
 				tasks.open();
 			}
@@ -340,6 +341,16 @@ export function createOverlayGeneralOpeners(deps: OverlayGeneralOpenersDeps): Ov
 		deps.startDispatchBoardTicker();
 		deps.requestRender();
 	};
+
+	const agents = agentsBoardFloat(deps, toggleDispatchBoard);
+	deps.dispatchBoard.setPopOut(
+		() => agents?.canOpen() === true,
+		() => {
+			if (!agents?.canOpen()) return;
+			deps.closeOverlay();
+			agents.open();
+		},
+	);
 
 	// Collectives sit beside Fleet Runs: `c` there swaps the frame for this one, `f` here swaps it back, and one of the
 	// two is open at a time, so Esc keeps the shared rule.
@@ -530,6 +541,7 @@ export function createOverlayGeneralOpeners(deps: OverlayGeneralOpenersDeps): Ov
 		startFleetRun,
 		dispose: () => {
 			tasks?.dispose();
+			agents?.dispose();
 			boardPanel.dispose();
 			disposeFleetRun();
 			void arenaRunner?.dispose();

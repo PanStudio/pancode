@@ -152,6 +152,8 @@ export interface TerminalOpenPlan {
 	readonly closesAfterRun?: boolean;
 	/** pancode-view: the session to attach to. */
 	readonly session?: string;
+	/** dashboard float: which floating board to open (default "tasks"). */
+	readonly board?: "tasks" | "agents";
 	/** command: the shell command, which runs outside the sandbox as the operator. */
 	readonly command?: string;
 }
@@ -225,6 +227,7 @@ const SURFACE_UNAVAILABLE: Readonly<Record<"run" | "acp", string>> = {
 	acp: "an ACP session's client owns the screen, so PanCode has no tabs or panes to manage there",
 };
 const NO_CLIENT = "this PanCode build carries no window control client";
+const AGENTS_FLOAT_RECT = { x: 667, y: 500, width: 333, height: 500 } as const;
 const TASK_TITLE_MAX = 200;
 /** How long a Panos launch waits for its child to claim the launch, so the caller can name it. */
 const LAUNCH_CHECK_IN_MS = 10_000;
@@ -356,7 +359,9 @@ async function programFor(
 	} else if (plan.kind === "dashboard") {
 		built =
 			plan.where === "float"
-				? pancode(["fleet", "view", sessionId, "--task-board", "--follow"], "Task board")
+				? plan.board === "agents"
+					? pancode(["fleet", "view", sessionId, "--agents-board", "--follow"], "Agents board")
+					: pancode(["fleet", "view", sessionId, "--task-board", "--follow"], "Task board")
 				: pancode(
 						["fleet", "view", plan.run ?? sessionId, "--collective", "--follow", "--all"],
 						plan.title ?? "Fleet board",
@@ -626,7 +631,7 @@ export function createTerminalHost(options: TerminalHostOptions): TerminalHost {
 		if (plan.hidden && plan.kind === "panos") return failure("refused", "a PanCode session cannot be hidden");
 		const listed = await snapshot();
 		if (!listed.ok) return listed;
-		const taskBoard = plan.kind === "dashboard" && plan.where === "float";
+		const floatBoard = plan.kind === "dashboard" && plan.where === "float" ? (plan.board ?? "tasks") : null;
 		const self = listed.snapshot.find("self");
 		const target = plan.nearId ?? (plan.where === "float" ? self?.tabId : self?.paneId);
 		if (plan.where !== "tab" && !target)
@@ -635,10 +640,16 @@ export function createTerminalHost(options: TerminalHostOptions): TerminalHost {
 			plan.where === "tab"
 				? { where: plan.hidden ? "parked" : "tab" }
 				: plan.where === "float"
-					? { where: "float", target: target ?? "", rect: DEFAULT_FLOAT_RECT }
+					? {
+							where: "float",
+							target: target ?? "",
+							rect: floatBoard === "agents" ? AGENTS_FLOAT_RECT : DEFAULT_FLOAT_RECT,
+						}
 					: { where: plan.where, target: target ?? "", ...(plan.ratio !== undefined ? { ratio: plan.ratio } : {}) };
-		if (taskBoard && placement.where === "float") {
-			const existing = listed.snapshot.entries.find((e) => e.owned && e.taskBoard && !e.exited);
+		if (floatBoard !== null && placement.where === "float") {
+			const existing = listed.snapshot.entries.find((e) =>
+				floatBoard === "agents" ? e.owned && e.agentsBoard && !e.exited : e.owned && e.taskBoard && !e.exited,
+			);
 			if (existing) {
 				let entry = existing;
 				if (existing.hidden || existing.tabId !== placement.target || existing.place !== "float") {
@@ -650,7 +661,11 @@ export function createTerminalHost(options: TerminalHostOptions): TerminalHost {
 						: undefined;
 					if (updated) entry = updated;
 				}
-				return { ok: true, entry, note: "The task board was already open." };
+				return {
+					ok: true,
+					entry,
+					note: floatBoard === "agents" ? "The agents board was already open." : "The task board was already open.",
+				};
 			}
 		}
 		const built = await programFor(plan, binding, sessionId, options.mintWorkerControlToken);
@@ -671,7 +686,7 @@ export function createTerminalHost(options: TerminalHostOptions): TerminalHost {
 		const launched = {
 			kind: plan.kind,
 			cwd: plan.cwd,
-			taskBoard,
+			...(floatBoard === "tasks" ? { taskBoard: true } : floatBoard === "agents" ? { agentsBoard: true } : {}),
 			...(plan.kind === "worker-view" && plan.run !== undefined ? { run: plan.run } : {}),
 		};
 		let paneId: string;
@@ -715,7 +730,7 @@ export function createTerminalHost(options: TerminalHostOptions): TerminalHost {
 			return failure("failed", `'${plan.name}' opened but was not reported by the window`);
 		if (legacy) legacyAppliedSeq = ++legacySeq;
 		registry.markOpened(launched, paneId);
-		if (taskBoard) notifyListeners();
+		if (floatBoard !== null) notifyListeners();
 		// PanTerm selects what it opens in the strip; the operator's keyboard stays with this PanCode, as worker lane tabs do.
 		const home = binding.self.paneId ?? binding.self.tabId;
 		if (!placed?.ok && home !== null && plan.hidden !== true) await client.focus(home);
@@ -744,13 +759,18 @@ export function createTerminalHost(options: TerminalHostOptions): TerminalHost {
 		};
 	};
 
-	let openingBoard: Promise<TerminalResult<TerminalOpened>> | null = null;
+	const openingBoards = new Map<"tasks" | "agents", Promise<TerminalResult<TerminalOpened>>>();
 	const open: TerminalHost["open"] = (plan, signal) => {
 		if (plan.kind !== "dashboard" || plan.where !== "float") return launchSurface(plan, signal);
-		openingBoard ??= launchSurface(plan, signal).finally(() => {
-			openingBoard = null;
-		});
-		return openingBoard;
+		const key = plan.board ?? "tasks";
+		let pending = openingBoards.get(key);
+		if (!pending) {
+			pending = launchSurface(plan, signal).finally(() => {
+				openingBoards.delete(key);
+			});
+			openingBoards.set(key, pending);
+		}
+		return pending;
 	};
 
 	const actLocal = async (

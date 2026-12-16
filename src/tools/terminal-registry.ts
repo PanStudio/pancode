@@ -100,6 +100,7 @@ export interface TerminalEntry {
 	readonly rect?: PantermWindowSurface["rect"];
 	readonly viewSession?: string;
 	readonly taskBoard?: true;
+	readonly agentsBoard?: true;
 	/** This process opened it as `launch`, so the kind is its own record rather than a tag read back from PanTerm. */
 	readonly openedHere: boolean;
 	/** The session a foreign PanCode surface's tag names. */
@@ -135,7 +136,13 @@ export class TerminalRegistry {
 	/** Exact surface ids this process opened, mapped to the kind it launched them as and the folder it launched them in. */
 	private readonly opened = new Map<
 		string,
-		{ readonly kind: TerminalKind; readonly cwd: string; readonly run?: string; readonly taskBoard?: boolean }
+		{
+			readonly kind: TerminalKind;
+			readonly cwd: string;
+			readonly run?: string;
+			readonly taskBoard?: boolean;
+			readonly agentsBoard?: boolean;
+		}
 	>();
 	private nextForeign = 1;
 
@@ -157,7 +164,10 @@ export class TerminalRegistry {
 	}
 
 	/** Record ids this process opened, their launch kind and folder, so tags read back never relax policy on their own. */
-	markOpened(launch: { kind: TerminalKind; cwd: string; run?: string; taskBoard?: boolean }, ...ids: string[]): void {
+	markOpened(
+		launch: { kind: TerminalKind; cwd: string; run?: string; taskBoard?: boolean; agentsBoard?: boolean },
+		...ids: string[]
+	): void {
 		for (const id of ids) this.opened.set(id, launch);
 	}
 
@@ -257,6 +267,7 @@ export class TerminalRegistry {
 				openedHere: fields.owned !== null && !!pane && this.opened.get(pane.id)?.kind === fields.owned.kind,
 				pid: pane?.pid ?? null,
 				...(pane && this.opened.get(pane.id)?.taskBoard ? { taskBoard: true as const } : {}),
+				...(pane && this.opened.get(pane.id)?.agentsBoard ? { agentsBoard: true as const } : {}),
 				...(tag ? { reportedKind: tag.kind } : {}),
 				...(info?.status ? { status: info.status, place: info.place, rect: info.rect } : {}),
 				...(pane && tag?.kind === "pancode-view" && ref ? { viewSession: ref } : {}),

@@ -5,16 +5,25 @@ import { join } from "node:path";
 import { safeResourceWrite } from "../core/safe-resource-write.js";
 import { errorText } from "../core/type-guards.js";
 import { isPantermControlAvailable } from "../lib/panterm/control.js";
-import { freeTerminalName } from "../tools/terminal-registry.js";
+import { freeTerminalName, type TerminalEntry } from "../tools/terminal-registry.js";
 import type { OverlayGeneralOpenersDeps } from "./overlay-general-openers/types.js";
 
+interface FloatingBoardConfig {
+	readonly markerFile: string;
+	readonly baseName: string;
+	readonly board: "tasks" | "agents";
+	readonly warnKey: string;
+	readonly label: string;
+	readonly matches: (entry: TerminalEntry) => boolean;
+}
+
 /** Only remember the person's choice. The window owns the board's rectangle. */
-export function taskBoardFloat(app: OverlayGeneralOpenersDeps, fallback: () => void) {
+function createFloatingBoard(app: OverlayGeneralOpenersDeps, config: FloatingBoardConfig, fallback: () => void) {
 	const host = app.terminalHost;
 	if (!host || !isPantermControlAvailable()) return null;
-	const warn = (text: string) => app.notify("warning", text, "tasks:window");
+	const warn = (text: string) => app.notify("warning", text, config.warnKey);
 	const marker = (meta: { id: string; cwdHash: string }) =>
-		join(app.stateDir, "sessions", meta.cwdHash, meta.id, "task-board.open");
+		join(app.stateDir, "sessions", meta.cwdHash, meta.id, config.markerFile);
 	let board: { session: string; pane: string } | null = null;
 	let disposed = false;
 	let openEpoch = 0;
@@ -22,7 +31,7 @@ export function taskBoardFloat(app: OverlayGeneralOpenersDeps, fallback: () => v
 		const meta = app.getSessionMeta();
 		const snapshot = host.current();
 		if (!meta || !snapshot?.find("self")) return;
-		const pane = snapshot.entries.find((e) => e.owned && e.taskBoard && !e.exited)?.paneId;
+		const pane = snapshot.entries.find(config.matches)?.paneId;
 		try {
 			if (pane && board?.pane !== pane) {
 				board = { session: meta.id, pane };
@@ -32,7 +41,7 @@ export function taskBoardFloat(app: OverlayGeneralOpenersDeps, fallback: () => v
 				rmSync(marker(meta), { force: true });
 			}
 		} catch (error) {
-			warn(`Could not remember task board: ${errorText(error)}`);
+			warn(`Could not remember ${config.label}: ${errorText(error)}`);
 		}
 	});
 	const open = async (restore: boolean) => {
@@ -54,8 +63,9 @@ export function taskBoardFloat(app: OverlayGeneralOpenersDeps, fallback: () => v
 		const result = await host.open({
 			kind: "dashboard",
 			where: "float",
+			board: config.board,
 			cwd: meta.cwd,
-			name: freeTerminalName(listed.snapshot, "tasks"),
+			name: freeTerminalName(listed.snapshot, config.baseName),
 		});
 		if (!result.ok) {
 			warn(result.error);
@@ -84,6 +94,7 @@ export function taskBoardFloat(app: OverlayGeneralOpenersDeps, fallback: () => v
 	});
 	resume();
 	return {
+		canOpen: () => !disposed && app.getSessionMeta() !== null,
 		open: () => void open(false),
 		dispose() {
 			disposed = true;
@@ -93,4 +104,34 @@ export function taskBoardFloat(app: OverlayGeneralOpenersDeps, fallback: () => v
 			stop();
 		},
 	};
+}
+
+export function taskBoardFloat(app: OverlayGeneralOpenersDeps, fallback: () => void) {
+	return createFloatingBoard(
+		app,
+		{
+			markerFile: "task-board.open",
+			baseName: "tasks",
+			board: "tasks",
+			warnKey: "tasks:window",
+			label: "task board",
+			matches: (e) => e.owned && e.taskBoard === true && !e.exited,
+		},
+		fallback,
+	);
+}
+
+export function agentsBoardFloat(app: OverlayGeneralOpenersDeps, fallback: () => void) {
+	return createFloatingBoard(
+		app,
+		{
+			markerFile: "agents-board.open",
+			baseName: "agents",
+			board: "agents",
+			warnKey: "agents:window",
+			label: "agents board",
+			matches: (e) => e.owned && e.agentsBoard === true && !e.exited,
+		},
+		fallback,
+	);
 }

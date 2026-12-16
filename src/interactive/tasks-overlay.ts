@@ -25,7 +25,7 @@ import {
 	tasksInReadingOrder,
 } from "../domains/session/task-rows.js";
 import type { UserTask } from "../domains/user-tasks/store.js";
-import type { Component, OverlayHandle, TUI } from "../engine/tui.js";
+import type { Component, OverlayHandle, TUI, TuiMouseEvent, TuiMouseEventResult } from "../engine/tui.js";
 import {
 	Input,
 	isKeyRelease,
@@ -928,6 +928,8 @@ export interface OpenTasksOverlayOptions {
 	onOpenArtifact?: (path: string) => void;
 	/** Pop the board out into a floating pane of the PanCode window, beside the chat; absent outside the window. */
 	onPopOut?: () => void;
+	/** Whether popping out is currently available (e.g. session has an id); defaults to true when onPopOut is set. */
+	canPopOut?: () => boolean;
 	requestRender?: () => void;
 	/** Follow the live inbox: another terminal's add, hand or edit reaches the open overlay without a key. */
 	subscribeUserTasks?: (listener: () => void) => () => void;
@@ -966,6 +968,11 @@ class TasksOverlayBody implements Component, RowBudgetedBody {
 	private offset = 0;
 	/** Rows in the window, or zero while the whole board fits. */
 	private windowRows = 0;
+	/** List rows currently displayed above any position/pinned rows, for mouse hit-testing. */
+	private listRows = 0;
+	/** Last board snapshot and selected row seen, so mid-turn board updates re-anchor the selection. */
+	private lastBoard: TaskBoardSnapshot | null = null;
+	private lastSelected: TasksOverlaySelection | undefined;
 	/** Set by a selection move; the next render, which knows the layout, scrolls to it. */
 	private followSelection = false;
 	private layout: TasksOverlayLayout | null = null;
@@ -1005,6 +1012,10 @@ class TasksOverlayBody implements Component, RowBudgetedBody {
 
 	get hasPendingInput(): boolean {
 		return this.addInput !== null || this.armedDrop !== undefined;
+	}
+
+	private canPopOut(): boolean {
+		return this.options.onPopOut !== undefined && (this.options.canPopOut?.() ?? true);
 	}
 
 	private rowsFor(state: CompositeTasksOverlayState): TasksOverlaySelection[] {
@@ -1063,6 +1074,25 @@ class TasksOverlayBody implements Component, RowBudgetedBody {
 		return this.baseSectionsMemo.unboxed;
 	}
 
+	private syncBoardSelection(state: CompositeTasksOverlayState): TasksOverlaySelection[] {
+		const rows = this.rowsFor(state);
+		if (state.board !== this.lastBoard) {
+			const before = this.lastSelected;
+			if (before !== undefined) {
+				const kept = rows.findIndex((row) => isSameSelection(before, row));
+				this.selectedIndex = kept >= 0 ? kept : Math.max(0, Math.min(this.selectedIndex, rows.length - 1));
+				if (kept >= 0) this.followSelection = true;
+			} else {
+				this.selectedIndex = Math.max(0, Math.min(this.selectedIndex, Math.max(0, rows.length - 1)));
+			}
+			const armed = this.armedDrop;
+			if (armed && !rows.some((row) => isSameSelection(armed, row))) this.armedDrop = undefined;
+			this.lastBoard = state.board;
+		}
+		this.lastSelected = rows[this.selectedIndex];
+		return rows;
+	}
+
 	render(width: number): string[] {
 		const safeWidth = Math.max(1, Math.floor(width));
 		const state = this.state();
@@ -1081,7 +1111,8 @@ class TasksOverlayBody implements Component, RowBudgetedBody {
 		) {
 			return memo.lines;
 		}
-		const rows = this.rowsFor(state);
+		const rows = this.syncBoardSelection(state);
+		state.selectedIndex = this.selectedIndex;
 		const pinned: string[] = [];
 		if (this.addInput) {
 			const heading = this.insertAfter ? `New step after ${this.insertAfter.task.id}` : "New operator task";
@@ -1089,7 +1120,10 @@ class TasksOverlayBody implements Component, RowBudgetedBody {
 			pinned.push(...this.addInput.render(safeWidth).map((line) => fitRow(line, safeWidth)));
 		}
 		if (this.status) pinned.push("", ...wrapTextWithAnsi(pancodeTheme().fg("warning", this.status), safeWidth));
-		const budget = this.bodyRows - pinned.length;
+		if (this.bodyRows > 0 && pinned.length > 0 && pinned[0] === "" && this.bodyRows <= pinned.length + 1) {
+			pinned.shift();
+		}
+		const budget = Math.max(0, this.bodyRows - pinned.length);
 		const layout = layoutCompositeTasksOverlay(
 			state,
 			rows,
@@ -1103,10 +1137,35 @@ class TasksOverlayBody implements Component, RowBudgetedBody {
 		const room = this.bodyRows - pinned.length - 1;
 		const span = layout.spans[Math.min(this.selectedIndex, layout.spans.length - 1)];
 		this.followSelection = false;
+		// When pinned input or status is active on a short terminal, slice the list to the rows that remain so
+		// PancodeOverlayFrame.fitBody never clips the active text input or status off-screen.
+		if (this.bodyRows > 0 && pinned.length > 0 && total + pinned.length > this.bodyRows && room < 1) {
+			const availableForList = Math.max(0, this.bodyRows - pinned.length);
+			this.windowRows = availableForList;
+			this.listRows = availableForList;
+			if (availableForList === 0) {
+				this.offset = 0;
+				const lines = [...pinned];
+				this.renderMemo =
+					this.addInput === null ? { board: state.board, armedDrop: this.armedDrop, key: keyFor(0, 0), lines } : null;
+				return lines;
+			}
+			this.offset =
+				follow && span
+					? followTasksWindow(this.offset, span, availableForList, total)
+					: Math.max(0, Math.min(this.offset, Math.max(0, total - availableForList)));
+			const lines = [...layout.lines.slice(this.offset, this.offset + availableForList), ...pinned];
+			this.renderMemo =
+				this.addInput === null
+					? { board: state.board, armedDrop: this.armedDrop, key: keyFor(this.offset, 0), lines }
+					: null;
+			return lines;
+		}
 		// With no known budget, or no room left for a window, the board renders
 		// whole and the frame's cut still marks what is missing.
 		if (this.bodyRows <= 0 || total + pinned.length <= this.bodyRows || room < 1) {
 			this.windowRows = 0;
+			this.listRows = total;
 			this.offset = 0;
 			const lines = [...layout.lines, ...pinned];
 			this.renderMemo =
@@ -1114,6 +1173,7 @@ class TasksOverlayBody implements Component, RowBudgetedBody {
 			return lines;
 		}
 		this.windowRows = room;
+		this.listRows = room;
 		this.offset =
 			follow && span
 				? followTasksWindow(this.offset, span, room, total)
@@ -1190,11 +1250,11 @@ class TasksOverlayBody implements Component, RowBudgetedBody {
 			this.beginAdd(keptDraft?.row);
 			return;
 		}
-		if (matchesKey(data, "p") && this.options.onPopOut) {
-			this.options.onPopOut();
+		if (matchesKey(data, "p") && this.canPopOut()) {
+			this.options.onPopOut?.();
 			return;
 		}
-		const rows = this.rowsFor(this.state());
+		const rows = this.syncBoardSelection(this.state());
 		this.selectedIndex = Math.max(0, Math.min(this.selectedIndex, Math.max(0, rows.length - 1)));
 		const verb = pageVerb(data);
 		if (verb === "pageUp" || verb === "pageDown") {
@@ -1255,6 +1315,63 @@ class TasksOverlayBody implements Component, RowBudgetedBody {
 		else if (matchesKey(data, "d")) this.mutateUserTask("done", selected.task.id, this.options.onDoneUserTask);
 	}
 
+	handleMouse(event: TuiMouseEvent): TuiMouseEventResult | undefined {
+		if (event.type === "wheel") {
+			if (this.addInput !== null || this.windowRows <= 0 || !this.layout) return undefined;
+			const dir = Math.sign(event.wheelDelta ?? 0);
+			if (dir === 0) return { handled: true, render: false };
+			const maxOffset = Math.max(0, this.layout.lines.length - this.windowRows);
+			this.offset = Math.max(0, Math.min(this.offset + dir * 3, maxOffset));
+			this.selectedIndex = selectionAfterPage(
+				this.layout.spans,
+				this.selectedIndex,
+				this.offset,
+				this.windowRows,
+				dir > 0 ? 1 : -1,
+			);
+			this.lastSelected = this.rowsMemo?.rows[this.selectedIndex];
+			return { handled: true, render: true };
+		}
+		if (
+			event.type !== "press" ||
+			event.button !== "left" ||
+			event.shift ||
+			event.ctrl ||
+			event.alt ||
+			this.addInput !== null ||
+			!this.layout
+		) {
+			return undefined;
+		}
+		if (event.y < 0 || event.y >= this.listRows) return undefined;
+		if (this.windowRows > 0 && event.y >= this.windowRows) return undefined;
+		const layoutLine = (this.windowRows > 0 ? this.offset : 0) + event.y;
+		const hitIndex = this.layout.spans.findIndex((span) => layoutLine >= span.line && layoutLine < span.end);
+		if (hitIndex < 0) return undefined;
+		const rows = this.syncBoardSelection(this.state());
+		const hitRow = rows[hitIndex];
+		if (!hitRow) return undefined;
+		if (hitIndex !== this.selectedIndex) {
+			this.armedDrop = undefined;
+			this.selectedIndex = hitIndex;
+			this.lastSelected = hitRow;
+			this.followSelection = true;
+			return { handled: true, render: true };
+		}
+		if (hitRow.kind === "settled") {
+			this.showSettled = !this.showSettled;
+			this.rowsMemo = null;
+			this.followSelection = true;
+			return { handled: true, render: true };
+		}
+		if (hitRow.kind === "artifact" && this.options.onOpenArtifact) {
+			this.options.onClose?.();
+			this.options.onOpenArtifact(hitRow.artifact.path);
+			return { handled: true, render: true };
+		}
+		return { handled: true, render: true };
+	}
+
 	invalidate(): void {
 		this.renderMemo = null;
 		this.rowsMemo = null;
@@ -1293,7 +1410,7 @@ class TasksOverlayBody implements Component, RowBudgetedBody {
 					]
 				: []),
 			{ key: "r", verb: "refresh" },
-			...(this.options.onPopOut ? [{ key: "p", verb: "pop out" }] : []),
+			...(this.canPopOut() ? [{ key: "p", verb: "pop out" }] : []),
 		]);
 	}
 
@@ -1307,9 +1424,12 @@ class TasksOverlayBody implements Component, RowBudgetedBody {
 		}
 		this.capturedEpoch += 1;
 		this.rowsMemo = null;
-		const rows = this.rowsFor(this.state());
+		const state = this.state();
+		const rows = this.rowsFor(state);
 		const kept = before ? rows.findIndex((row) => isSameSelection(before, row)) : -1;
 		this.selectedIndex = kept >= 0 ? kept : Math.max(0, Math.min(this.selectedIndex, rows.length - 1));
+		this.lastBoard = state.board;
+		this.lastSelected = rows[this.selectedIndex];
 		const armed = this.armedDrop;
 		if (armed && !rows.some((row) => isSameSelection(armed, row))) this.armedDrop = undefined;
 		this.followSelection = true;
@@ -1331,6 +1451,7 @@ class TasksOverlayBody implements Component, RowBudgetedBody {
 	/** Move the selection; the next render brings its row, with what belongs to it, into the window. */
 	private select(index: number, rowCount: number): void {
 		this.selectedIndex = Math.max(0, Math.min(index, rowCount - 1));
+		this.lastSelected = this.rowsMemo?.rows[this.selectedIndex];
 		this.followSelection = true;
 		this.requestRender();
 	}
@@ -1346,6 +1467,7 @@ class TasksOverlayBody implements Component, RowBudgetedBody {
 			this.windowRows,
 			direction,
 		);
+		this.lastSelected = this.rowsMemo?.rows[this.selectedIndex];
 		this.requestRender();
 	}
 
