@@ -5,7 +5,7 @@ Subject: [PATCH] panterm: connect the layout, renderer, strip and input to Rio
 
 
 diff --git a/frontends/rioterm/src/layout/mod.rs b/frontends/rioterm/src/layout/mod.rs
-index 741eed67d56f1a463475f7c11f891d9ecbb63328..61763d67106c734797dcc81c8f20f586cdd41905 100644
+index 741eed67d56f1a463475f7c11f891d9ecbb63328..8ca77f7b9949ed404a72be44ada3c461ddcf1ffa 100644
 --- a/frontends/rioterm/src/layout/mod.rs
 +++ b/frontends/rioterm/src/layout/mod.rs
 @@ -1,5 +1,7 @@
@@ -111,7 +111,7 @@ index 741eed67d56f1a463475f7c11f891d9ecbb63328..61763d67106c734797dcc81c8f20f586
      pub fn get_mut(&mut self, key: NodeId) -> Option<&mut ContextGridItem<T>> {
          self.inner.get_mut(&key)
      }
-@@ -264,10 +294,67 @@ impl<T: rio_backend::event::EventListener> ContextGrid<T> {
+@@ -264,6 +294,53 @@ impl<T: rio_backend::event::EventListener> ContextGrid<T> {
      }
 
      #[inline]
@@ -165,21 +165,7 @@ index 741eed67d56f1a463475f7c11f891d9ecbb63328..61763d67106c734797dcc81c8f20f586
      pub fn len(&self) -> usize {
          self.inner.len()
      }
-
-+    #[inline]
-+    pub fn is_remote(&self) -> bool {
-+        self.current().is_remote()
-+    }
-+
-+    #[inline]
-+    pub fn remote_host_id(&self) -> Option<&str> {
-+        self.current().remote.as_ref().map(|r| r.target.id.as_str())
-+    }
-+
-     pub fn panel_count(&self) -> usize {
-         self.inner.len()
-     }
-@@ -298,6 +385,7 @@ impl<T: rio_backend::event::EventListener> ContextGrid<T> {
+@@ -298,6 +375,7 @@ impl<T: rio_backend::event::EventListener> ContextGrid<T> {
          };
          self.tree.compute_layout(self.root_node, available)?;
          self.update_layout_rects();
@@ -187,7 +173,7 @@ index 741eed67d56f1a463475f7c11f891d9ecbb63328..61763d67106c734797dcc81c8f20f586
          Ok(())
      }
 
-@@ -330,13 +418,18 @@ impl<T: rio_backend::event::EventListener> ContextGrid<T> {
+@@ -330,13 +408,18 @@ impl<T: rio_backend::event::EventListener> ContextGrid<T> {
      }
 
      pub fn find_context_at_position(&self, x: f32, y: f32) -> Option<NodeId> {
@@ -207,7 +193,7 @@ index 741eed67d56f1a463475f7c11f891d9ecbb63328..61763d67106c734797dcc81c8f20f586
                  && adj_x < left + width
                  && adj_y >= top
                  && adj_y < top + height
-@@ -350,7 +443,7 @@ impl<T: rio_backend::event::EventListener> ContextGrid<T> {
+@@ -350,7 +433,7 @@ impl<T: rio_backend::event::EventListener> ContextGrid<T> {
      /// Find a draggable border near the given mouse position (physical pixels).
      /// Returns None if no border is within the hit threshold.
      pub fn find_border_at_position(&self, x: f32, y: f32) -> Option<PanelBorder> {
@@ -216,7 +202,7 @@ index 741eed67d56f1a463475f7c11f891d9ecbb63328..61763d67106c734797dcc81c8f20f586
              return None;
          }
 
-@@ -751,7 +844,7 @@ impl<T: rio_backend::event::EventListener> ContextGrid<T> {
+@@ -751,7 +834,7 @@ impl<T: rio_backend::event::EventListener> ContextGrid<T> {
                              }
 
                              let _ = self.tree.remove_child(child, grandchild);
@@ -225,7 +211,7 @@ index 741eed67d56f1a463475f7c11f891d9ecbb63328..61763d67106c734797dcc81c8f20f586
                              let _ =
                                  self.tree.insert_child_at_index(node, idx, grandchild);
                              collapsed = true;
-@@ -759,7 +852,7 @@ impl<T: rio_backend::event::EventListener> ContextGrid<T> {
+@@ -759,7 +842,7 @@ impl<T: rio_backend::event::EventListener> ContextGrid<T> {
                          }
                      } else if grandchildren.is_empty() {
                          // Empty container — remove it
@@ -234,7 +220,7 @@ index 741eed67d56f1a463475f7c11f891d9ecbb63328..61763d67106c734797dcc81c8f20f586
                          collapsed = true;
                          break;
                      } else {
-@@ -898,49 +991,13 @@ impl<T: rio_backend::event::EventListener> ContextGrid<T> {
+@@ -898,49 +981,13 @@ impl<T: rio_backend::event::EventListener> ContextGrid<T> {
          None
      }
 
@@ -286,7 +272,7 @@ index 741eed67d56f1a463475f7c11f891d9ecbb63328..61763d67106c734797dcc81c8f20f586
          }
          true
      }
-@@ -987,9 +1044,9 @@ impl<T: rio_backend::event::EventListener> ContextGrid<T> {
+@@ -987,9 +1034,9 @@ impl<T: rio_backend::event::EventListener> ContextGrid<T> {
          let keys = self.get_ordered_keys();
          if let Some(current_pos) = keys.iter().position(|&k| k == self.current) {
              if current_pos >= keys.len() - 1 {
@@ -298,7 +284,7 @@ index 741eed67d56f1a463475f7c11f891d9ecbb63328..61763d67106c734797dcc81c8f20f586
              }
          }
      }
-@@ -1005,7 +1062,7 @@ impl<T: rio_backend::event::EventListener> ContextGrid<T> {
+@@ -1005,7 +1052,7 @@ impl<T: rio_backend::event::EventListener> ContextGrid<T> {
              if current_pos >= keys.len() - 1 {
                  return false;
              } else {
@@ -307,7 +293,7 @@ index 741eed67d56f1a463475f7c11f891d9ecbb63328..61763d67106c734797dcc81c8f20f586
                  return true;
              }
          }
-@@ -1021,9 +1078,9 @@ impl<T: rio_backend::event::EventListener> ContextGrid<T> {
+@@ -1021,9 +1068,9 @@ impl<T: rio_backend::event::EventListener> ContextGrid<T> {
          let keys = self.get_ordered_keys();
          if let Some(current_pos) = keys.iter().position(|&k| k == self.current) {
              if current_pos == 0 {
@@ -319,7 +305,7 @@ index 741eed67d56f1a463475f7c11f891d9ecbb63328..61763d67106c734797dcc81c8f20f586
              }
          }
      }
-@@ -1039,7 +1096,7 @@ impl<T: rio_backend::event::EventListener> ContextGrid<T> {
+@@ -1039,7 +1086,7 @@ impl<T: rio_backend::event::EventListener> ContextGrid<T> {
              if current_pos == 0 {
                  return false;
              } else {
@@ -328,7 +314,7 @@ index 741eed67d56f1a463475f7c11f891d9ecbb63328..61763d67106c734797dcc81c8f20f586
                  return true;
              }
          }
-@@ -1095,6 +1152,36 @@ impl<T: rio_backend::event::EventListener> ContextGrid<T> {
+@@ -1095,6 +1142,36 @@ impl<T: rio_backend::event::EventListener> ContextGrid<T> {
          }
      }
 
@@ -365,7 +351,7 @@ index 741eed67d56f1a463475f7c11f891d9ecbb63328..61763d67106c734797dcc81c8f20f586
      pub fn current_context_with_computed_dimension(&self) -> (&Context<T>, Margin) {
          let len = self.inner.len();
          if len <= 1 {
-@@ -1113,7 +1200,7 @@ impl<T: rio_backend::event::EventListener> ContextGrid<T> {
+@@ -1113,7 +1190,7 @@ impl<T: rio_backend::event::EventListener> ContextGrid<T> {
              // absolute offset so that mouse coordinates (which are relative
              // to the window) are correctly translated to panel-local grid
              // positions.
@@ -374,7 +360,7 @@ index 741eed67d56f1a463475f7c11f891d9ecbb63328..61763d67106c734797dcc81c8f20f586
              let margin = Margin {
                  left: self.scaled_margin.left + abs_x,
                  top: self.scaled_margin.top + abs_y,
-@@ -1146,7 +1233,7 @@ impl<T: rio_backend::event::EventListener> ContextGrid<T> {
+@@ -1146,7 +1223,7 @@ impl<T: rio_backend::event::EventListener> ContextGrid<T> {
          // Use Taffy's find_context_at_position to find the panel
          if let Some(context_id) = self.find_context_at_position(x, y) {
              if context_id != self.current {
@@ -383,7 +369,7 @@ index 741eed67d56f1a463475f7c11f891d9ecbb63328..61763d67106c734797dcc81c8f20f586
                  return true;
              }
          }
-@@ -1671,6 +1758,9 @@ impl<T: rio_backend::event::EventListener> ContextGrid<T> {
+@@ -1671,6 +1748,9 @@ impl<T: rio_backend::event::EventListener> ContextGrid<T> {
      /// overlays and the images they drew.
      pub fn remove_from_sugarloaf(&self, sugarloaf: &mut Sugarloaf) {
          for item in self.inner.values() {
@@ -436,7 +422,7 @@ index 4953a9dc3a9c345a79148d2a25553cad442b943b..26b79fae9b014363c763e400518e2bfe
  use crate::renderer::helpers::spring::Spring;
  use rio_backend::event::{EventProxy, ProgressReport, ProgressState};
 diff --git a/frontends/rioterm/src/renderer/mod.rs b/frontends/rioterm/src/renderer/mod.rs
-index 829e32f83c1ef9a5ebe339528c469aae7f35e36a..8bde1a91b9ce97835bfbe9efefe653e15026639e 100644
+index 829e32f83c1ef9a5ebe339528c469aae7f35e36a..7850d5c3626f80d2f6c17e8ced15235a9dcd2bda 100644
 --- a/frontends/rioterm/src/renderer/mod.rs
 +++ b/frontends/rioterm/src/renderer/mod.rs
 @@ -12,6 +12,7 @@ pub mod confirm_quit;
@@ -473,18 +459,7 @@ index 829e32f83c1ef9a5ebe339528c469aae7f35e36a..8bde1a91b9ce97835bfbe9efefe653e1
          } else {
              None
          };
-@@ -445,6 +448,10 @@ impl Renderer {
-             && !self.command_palette.is_enabled()
-             && !self.search.is_active()
-             && !self.confirm_quit.is_active()
-+            && !self
-+                .island
-+                .as_ref()
-+                .is_some_and(|island| island.is_tab_chooser_open())
-     }
-
-     #[inline]
-@@ -465,7 +472,7 @@ impl Renderer {
+@@ -465,7 +468,7 @@ impl Renderer {
          }
 
          for grid_context in grid.contexts_mut().values_mut() {
@@ -493,7 +468,7 @@ index 829e32f83c1ef9a5ebe339528c469aae7f35e36a..8bde1a91b9ce97835bfbe9efefe653e1
              let context = grid_context.context_mut();
 
              let force_full_damage = has_active_changed || self.is_game_mode_enabled;
-@@ -526,8 +533,10 @@ impl Renderer {
+@@ -526,8 +529,10 @@ impl Renderer {
                  // dividers onto neighbor panels.
                  let clip_x0 = origin_x;
                  let clip_y0 = origin_y;
@@ -506,7 +481,7 @@ index 829e32f83c1ef9a5ebe339528c469aae7f35e36a..8bde1a91b9ce97835bfbe9efefe653e1
 
                  let overlays = sugarloaf
                      .image_overlays
-@@ -632,6 +641,18 @@ impl Renderer {
+@@ -632,6 +637,18 @@ impl Renderer {
                          (clip_x0, clip_y0, clip_x1, clip_y1),
                      );
                  }
@@ -525,7 +500,7 @@ index 829e32f83c1ef9a5ebe339528c469aae7f35e36a..8bde1a91b9ce97835bfbe9efefe653e1
              } else if rc.kitty_graphics_dirty {
                  // All placements (kitty and atlas) were removed, so drop
                  // this panel's overlay vec.
-@@ -689,7 +710,7 @@ impl Renderer {
+@@ -689,7 +706,7 @@ impl Renderer {
          if self.scrollbar.is_enabled() {
              self.scrollbar.clear_panel_states();
              for grid_context in grid.contexts_mut().values() {
@@ -534,7 +509,7 @@ index 829e32f83c1ef9a5ebe339528c469aae7f35e36a..8bde1a91b9ce97835bfbe9efefe653e1
                  let ctx = grid_context.context();
                  let rc = &ctx.renderable_content;
                  self.scrollbar
-@@ -724,7 +745,7 @@ impl Renderer {
+@@ -724,7 +741,7 @@ impl Renderer {
              // Within-grid comparison: taffy keys are only meaningful
              // inside a single tab's tree.
              let active_key = grid.current;
@@ -543,7 +518,7 @@ index 829e32f83c1ef9a5ebe339528c469aae7f35e36a..8bde1a91b9ce97835bfbe9efefe653e1
                  if &active_key == key {
                      continue;
                  }
-@@ -742,18 +763,25 @@ impl Renderer {
+@@ -742,18 +759,25 @@ impl Renderer {
                  let cell_h = dim.cell.cell_height as f32;
                  let cols = dim.columns.max(1) as f32;
                  let rows = dim.lines.max(1) as f32;
@@ -576,7 +551,7 @@ index 829e32f83c1ef9a5ebe339528c469aae7f35e36a..8bde1a91b9ce97835bfbe9efefe653e1
          if let Some(island) = &mut self.island {
              let island_bg = self
                  .last_window_bg
-@@ -811,15 +839,22 @@ impl Renderer {
+@@ -811,15 +835,22 @@ impl Renderer {
          let panel_count = self.scrollbar.panel_states().len();
          for i in 0..panel_count {
              let state = self.scrollbar.panel_states()[i];
@@ -607,7 +582,7 @@ index 829e32f83c1ef9a5ebe339528c469aae7f35e36a..8bde1a91b9ce97835bfbe9efefe653e1
              );
          }
 
-@@ -833,7 +868,9 @@ impl Renderer {
+@@ -833,7 +864,9 @@ impl Renderer {
              let y = (rect.y + grid_scaled_margin.top) / scale_factor;
              let width = rect.width / scale_factor;
              let height = rect.height / scale_factor;
@@ -619,7 +594,7 @@ index 829e32f83c1ef9a5ebe339528c469aae7f35e36a..8bde1a91b9ce97835bfbe9efefe653e1
 
          // Derive the window bg color from the currently-active panel's
 diff --git a/frontends/rioterm/src/screen/mod.rs b/frontends/rioterm/src/screen/mod.rs
-index 69df91016d0301b113e29188d1e320e9f720d9d4..1cfc9fff852f852327f14542c6732bd3b4b65c75 100644
+index 69df91016d0301b113e29188d1e320e9f720d9d4..bc0d8408d57ca7ebd6414143ab2c5095f48b00a2 100644
 --- a/frontends/rioterm/src/screen/mod.rs
 +++ b/frontends/rioterm/src/screen/mod.rs
 @@ -7,6 +7,7 @@
@@ -849,23 +824,13 @@ index 69df91016d0301b113e29188d1e320e9f720d9d4..1cfc9fff852f852327f14542c6732bd3
      #[inline]
      /// Update hint highlighting based on mouse position and modifiers
      pub fn update_highlighted_hints(&mut self) -> bool {
-+        if self.context_manager.current().is_remote() || !self.pointer_on_current_pane() {
++        if !self.pointer_on_current_pane() {
 +            return self.clear_highlighted_hint();
 +        }
          // Check if any hint configuration has matching modifiers
          let should_highlight = self.hints_config.iter().any(|hint_config| {
              hint_config.mouse.enabled && self.modifiers_match(&hint_config.mouse.mods)
-@@ -2413,6 +2394,9 @@ impl Screen<'_> {
-         // (Copy) would otherwise leave the underline painted until
-         // unrelated output touches those rows.
-         self.clear_highlighted_hint();
-+        if self.context_manager.current().is_remote() {
-+            return;
-+        }
-         self.execute_hint_action(&latched, clipboard);
-     }
-
-@@ -2514,6 +2498,12 @@ impl Screen<'_> {
+@@ -2514,6 +2495,12 @@ impl Screen<'_> {
      #[inline]
      pub fn contains_point(&self, x: f64, y: f64) -> bool {
          let current_grid = self.context_manager.current_grid();
@@ -878,7 +843,7 @@ index 69df91016d0301b113e29188d1e320e9f720d9d4..1cfc9fff852f852327f14542c6732bd3
          let (context, margin) = current_grid.current_context_with_computed_dimension();
          let layout = context.dimension;
          // Canonical integer stride — same as the GPU paints with.
-@@ -2686,7 +2676,7 @@ impl Screen<'_> {
+@@ -2686,7 +2673,7 @@ impl Screen<'_> {
      }
 
      fn open_docs_url() {
@@ -887,7 +852,7 @@ index 69df91016d0301b113e29188d1e320e9f720d9d4..1cfc9fff852f852327f14542c6732bd3
          #[cfg(target_os = "macos")]
          {
              let _ = std::process::Command::new("open").arg(url).spawn();
-@@ -2700,6 +2690,9 @@ impl Screen<'_> {
+@@ -2700,6 +2687,9 @@ impl Screen<'_> {
      }
 
      pub fn handle_scrollbar_click(&mut self) -> bool {
@@ -897,7 +862,7 @@ index 69df91016d0301b113e29188d1e320e9f720d9d4..1cfc9fff852f852327f14542c6732bd3
          let scale_factor = self.sugarloaf.scale_factor();
          let mouse_x = self.mouse.x as f32 / scale_factor;
          let mouse_y = self.mouse.y as f32 / scale_factor;
-@@ -2712,7 +2705,7 @@ impl Screen<'_> {
+@@ -2712,7 +2702,7 @@ impl Screen<'_> {
              None => return false,
          };
 
@@ -906,7 +871,7 @@ index 69df91016d0301b113e29188d1e320e9f720d9d4..1cfc9fff852f852327f14542c6732bd3
          let rich_text_id = item.context().rich_text_id;
 
          let terminal = item.context().terminal.lock();
-@@ -2778,7 +2771,7 @@ impl Screen<'_> {
+@@ -2778,7 +2768,7 @@ impl Screen<'_> {
      }
 
      pub fn is_hovering_scrollbar(&self) -> bool {
@@ -915,7 +880,7 @@ index 69df91016d0301b113e29188d1e320e9f720d9d4..1cfc9fff852f852327f14542c6732bd3
              return false;
          }
          let scale_factor = self.sugarloaf.scale_factor();
-@@ -2793,7 +2786,7 @@ impl Screen<'_> {
+@@ -2793,7 +2783,7 @@ impl Screen<'_> {
              None => return false,
          };
 
@@ -924,7 +889,7 @@ index 69df91016d0301b113e29188d1e320e9f720d9d4..1cfc9fff852f852327f14542c6732bd3
 
          let terminal = item.context().terminal.lock();
          let display_offset = terminal.display_offset();
-@@ -3457,17 +3450,22 @@ impl Screen<'_> {
+@@ -3457,17 +3447,22 @@ impl Screen<'_> {
          }
      }
 
@@ -952,7 +917,7 @@ index 69df91016d0301b113e29188d1e320e9f720d9d4..1cfc9fff852f852327f14542c6732bd3
      }
 
      #[inline]
-@@ -3483,12 +3481,43 @@ impl Screen<'_> {
+@@ -3483,12 +3478,43 @@ impl Screen<'_> {
 
      #[inline]
      pub fn mouse_report(&mut self, button: u8, state: ElementState) {
@@ -998,7 +963,7 @@ index 69df91016d0301b113e29188d1e320e9f720d9d4..1cfc9fff852f852327f14542c6732bd3
 
          // Assure the mouse pos is not in the scrollback.
          if pos.row < 0 {
-@@ -3504,9 +3533,9 @@ impl Screen<'_> {
+@@ -3504,9 +3530,9 @@ impl Screen<'_> {
          if mode.contains(Mode::MOUSE_REPORT_X10) {
              if state == ElementState::Pressed && button <= 2 {
                  if mode.contains(Mode::SGR_MOUSE) {
@@ -1010,7 +975,7 @@ index 69df91016d0301b113e29188d1e320e9f720d9d4..1cfc9fff852f852327f14542c6732bd3
                  }
              }
 
-@@ -3528,18 +3557,24 @@ impl Screen<'_> {
+@@ -3528,18 +3554,24 @@ impl Screen<'_> {
 
          // Report mouse events.
          if mode.contains(Mode::SGR_MOUSE) {
@@ -1040,7 +1005,7 @@ index 69df91016d0301b113e29188d1e320e9f720d9d4..1cfc9fff852f852327f14542c6732bd3
 
          let max_point = if utf8 { 2015 } else { 223 };
 
-@@ -3568,7 +3603,9 @@ impl Screen<'_> {
+@@ -3568,7 +3600,9 @@ impl Screen<'_> {
              msg.push(32 + 1 + row.0 as u8);
          }
 
@@ -1051,7 +1016,7 @@ index 69df91016d0301b113e29188d1e320e9f720d9d4..1cfc9fff852f852327f14542c6732bd3
      }
 
      #[inline]
-@@ -3578,6 +3615,7 @@ impl Screen<'_> {
+@@ -3578,6 +3612,7 @@ impl Screen<'_> {
              self.mark_dirty();
          }
          if !is_focused {
@@ -1059,7 +1024,7 @@ index 69df91016d0301b113e29188d1e320e9f720d9d4..1cfc9fff852f852327f14542c6732bd3
              let rc = &mut self.context_manager.current_mut().renderable_content;
              if !rc.is_blinking_cursor_visible {
                  rc.is_blinking_cursor_visible = true;
-@@ -3606,20 +3644,39 @@ impl Screen<'_> {
+@@ -3606,20 +3641,39 @@ impl Screen<'_> {
          }
      }
 
@@ -1103,7 +1068,7 @@ index 69df91016d0301b113e29188d1e320e9f720d9d4..1cfc9fff852f852327f14542c6732bd3
 
          const MOUSE_WHEEL_UP: u8 = 64;
          const MOUSE_WHEEL_DOWN: u8 = 65;
-@@ -3638,7 +3695,7 @@ impl Screen<'_> {
+@@ -3638,7 +3692,7 @@ impl Screen<'_> {
              let lines = (self.mouse.accumulated_scroll.y / height).abs() as usize;
 
              for _ in 0..lines {
@@ -1112,7 +1077,7 @@ index 69df91016d0301b113e29188d1e320e9f720d9d4..1cfc9fff852f852327f14542c6732bd3
              }
 
              let code = if new_scroll_x_px > 0. {
-@@ -3649,7 +3706,7 @@ impl Screen<'_> {
+@@ -3649,7 +3703,7 @@ impl Screen<'_> {
              let columns = (self.mouse.accumulated_scroll.x / width).abs() as usize;
 
              for _ in 0..columns {
@@ -1121,7 +1086,7 @@ index 69df91016d0301b113e29188d1e320e9f720d9d4..1cfc9fff852f852327f14542c6732bd3
              }
          } else if mode.contains(Mode::ALT_SCREEN | Mode::ALTERNATE_SCROLL)
              && !self.modifiers.state().shift_key()
-@@ -3682,7 +3739,11 @@ impl Screen<'_> {
+@@ -3682,7 +3736,11 @@ impl Screen<'_> {
              }
 
              if !content.is_empty() {
@@ -1134,7 +1099,7 @@ index 69df91016d0301b113e29188d1e320e9f720d9d4..1cfc9fff852f852327f14542c6732bd3
              }
          } else {
              self.mouse.accumulated_scroll.y +=
-@@ -3690,12 +3751,17 @@ impl Screen<'_> {
+@@ -3690,12 +3748,17 @@ impl Screen<'_> {
              let lines = (self.mouse.accumulated_scroll.y / height) as i32;
 
              if lines != 0 {
@@ -1158,7 +1123,7 @@ index 69df91016d0301b113e29188d1e320e9f720d9d4..1cfc9fff852f852327f14542c6732bd3
              }
          }
 
-@@ -3881,7 +3947,7 @@ impl Screen<'_> {
+@@ -3881,7 +3944,7 @@ impl Screen<'_> {
      }
 
      pub(crate) fn render(&mut self) -> Option<crate::context::renderable::WindowUpdate> {
@@ -1167,7 +1132,7 @@ index 69df91016d0301b113e29188d1e320e9f720d9d4..1cfc9fff852f852327f14542c6732bd3
          if self.renderer.is_window_focused {
              self.context_manager.clear_current_bell();
          }
-@@ -3916,6 +3982,7 @@ impl Screen<'_> {
+@@ -3916,6 +3979,7 @@ impl Screen<'_> {
              &mut self.context_manager,
              search_dfas,
          );
@@ -1175,7 +1140,7 @@ index 69df91016d0301b113e29188d1e320e9f720d9d4..1cfc9fff852f852327f14542c6732bd3
 
          if self.renderer.custom_mouse_cursor {
              let scale = self.sugarloaf.scale_factor();
-@@ -3939,7 +4006,7 @@ impl Screen<'_> {
+@@ -3939,7 +4003,7 @@ impl Screen<'_> {
                  let cell_height = layout.cell.cell_height as f32;
                  let scale_factor = self.sugarloaf.scale_factor();
 
@@ -1184,7 +1149,7 @@ index 69df91016d0301b113e29188d1e320e9f720d9d4..1cfc9fff852f852327f14542c6732bd3
                  let origin_x = panel_rect[0] + scaled_margin.left;
                  let origin_y = panel_rect[1] + scaled_margin.top;
 
-@@ -3970,10 +4037,15 @@ impl Screen<'_> {
+@@ -3970,10 +4034,15 @@ impl Screen<'_> {
                      &current.renderable_content.term_colors,
                      current.renderable_content.is_vi_mode,
                  );
@@ -1203,7 +1168,7 @@ index 69df91016d0301b113e29188d1e320e9f720d9d4..1cfc9fff852f852327f14542c6732bd3
                  );
              }
          }
-@@ -4002,6 +4074,7 @@ impl Screen<'_> {
+@@ -4002,6 +4071,7 @@ impl Screen<'_> {
              struct PanelFrame {
                  route_id: usize,
                  layout_rect: [f32; 4],
@@ -1211,7 +1176,7 @@ index 69df91016d0301b113e29188d1e320e9f720d9d4..1cfc9fff852f852327f14542c6732bd3
                  cols: u32,
                  rows: u32,
                  cell_w: f32,
-@@ -4096,6 +4169,12 @@ impl Screen<'_> {
+@@ -4096,6 +4166,12 @@ impl Screen<'_> {
                  .contexts_mut()
                  .iter_mut()
              {
@@ -1224,7 +1189,7 @@ index 69df91016d0301b113e29188d1e320e9f720d9d4..1cfc9fff852f852327f14542c6732bd3
                  let ctx = &mut item.val;
                  let dim = ctx.dimension;
                  // Canonical integer cell stride — single source of
-@@ -4199,7 +4278,8 @@ impl Screen<'_> {
+@@ -4199,7 +4275,8 @@ impl Screen<'_> {
                      .cursor_color(&term_colors, ctx.renderable_content.is_vi_mode);
                  panels.push(PanelFrame {
                      route_id: ctx.route_id,
@@ -1234,7 +1199,7 @@ index 69df91016d0301b113e29188d1e320e9f720d9d4..1cfc9fff852f852327f14542c6732bd3
                      cols: ctx.renderable_content.columns.max(1) as u32,
                      rows: ctx.renderable_content.screen_lines.max(1) as u32,
                      cell_w,
-@@ -4234,6 +4314,10 @@ impl Screen<'_> {
+@@ -4234,6 +4311,10 @@ impl Screen<'_> {
                  self.ensure_grid(p.route_id, p.cols, p.rows);
              }
 
@@ -1245,7 +1210,7 @@ index 69df91016d0301b113e29188d1e320e9f720d9d4..1cfc9fff852f852327f14542c6732bd3
              // --- emit cells + build uniforms per panel ---
              let window_size = self.sugarloaf.window_size();
              let font_library = self.sugarloaf.font_library().clone();
-@@ -4245,10 +4329,7 @@ impl Screen<'_> {
+@@ -4245,10 +4326,7 @@ impl Screen<'_> {
              // colors. single `load_color` path.
              let input_colorspace = self.sugarloaf.input_colorspace();
 
@@ -1257,7 +1222,7 @@ index 69df91016d0301b113e29188d1e320e9f720d9d4..1cfc9fff852f852327f14542c6732bd3
 
              let rasterizer = &mut self.grid_rasterizer;
              let renderer_ref = &self.renderer;
-@@ -4615,14 +4696,29 @@ impl Screen<'_> {
+@@ -4615,14 +4693,29 @@ impl Screen<'_> {
                      input_colorspace,
                  };
 
@@ -1289,7 +1254,7 @@ index 69df91016d0301b113e29188d1e320e9f720d9d4..1cfc9fff852f852327f14542c6732bd3
                  }
                  // A dropped frame (no drawable, e.g. right after wake)
                  // already consumed this frame's damage; without a retry
-@@ -4770,7 +4866,7 @@ impl Screen<'_> {
+@@ -4770,7 +4863,7 @@ impl Screen<'_> {
 
          // Panel origin: layout_rect is relative to root container,
          // add scaled_margin to get absolute screen position
@@ -1298,13 +1263,3 @@ index 69df91016d0301b113e29188d1e320e9f720d9d4..1cfc9fff852f852327f14542c6732bd3
          let origin_x = panel_rect[0] + scaled_margin.left;
          let origin_y = panel_rect[1] + scaled_margin.top;
 
-@@ -4873,6 +4969,9 @@ impl Screen<'_> {
-         hint_match: &crate::hints::HintMatch,
-         clipboard: &mut Clipboard,
-     ) {
-+        if self.context_manager.current().is_remote() {
-+            return;
-+        }
-         use rio_backend::config::hints::{HintAction, HintCommand, HintInternalAction};
-
-         match &hint_match.hint.action {

@@ -7,22 +7,14 @@ Subject: [PATCH] panterm: own pane identity, placement, lifecycle and
 
 diff --git a/frontends/rioterm/src/context/launch.rs b/frontends/rioterm/src/context/launch.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..b0e732d0876d1f4a53d7679e8206c58715811bf5
+index 0000000000000000000000000000000000000000..e73d7ffc7f5ad8f88120cf6cb97a9a749f199820
 --- /dev/null
 +++ b/frontends/rioterm/src/context/launch.rs
-@@ -0,0 +1,158 @@
+@@ -0,0 +1,129 @@
 +use super::*;
 +
 +impl<T: EventListener + Clone + Send + 'static> ContextManager<T> {
 +    pub(crate) fn spawn_config(&self, pane: &Context<T>) -> ContextManagerConfig {
-+        if pane.is_remote() {
-+            return ContextManagerConfig {
-+                cwd: false,
-+                working_dir: None,
-+                launch_env: Vec::new(),
-+                ..self.config.clone()
-+            };
-+        }
 +        #[cfg(unix)]
 +        if self.config.cwd && pane.has_live_child() {
 +            if let Ok(path) =
@@ -68,46 +60,25 @@ index 0000000000000000000000000000000000000000..b0e732d0876d1f4a53d7679e8206c587
 +    ) -> Result<(), Box<dyn Error>> {
 +        let grid = self.grid(tab).ok_or("no tab")?;
 +        let pane = grid.get(node).ok_or("no pane")?.context();
-+        if pane.workspace.restoring() || pane.is_remote_activatable() {
++        if pane.workspace.restoring() {
 +            return Err("resume the saved tab before splitting it".into());
 +        }
 +        if grid.floats.iter().any(|f| f.node == node) {
 +            return Err("dock the floating pane before splitting it".into());
 +        }
-+        let context = if let Some(remote) = pane.remote.as_ref() {
-+            let (config, blinking) = self.configured_launcher_config()?;
-+            let target = RemoteTarget::host_only(&remote.target.id)?;
-+            let (remote_pane, cap_env) =
-+                RemotePane::new_live(target, remote.lane.clone(), None, None)?;
-+            Self::create_context(
-+                (&pane.cursor_from_ref(), blinking),
-+                self.event_proxy.clone(),
-+                self.window_id,
-+                next_rich_text_id(),
-+                pane.dimension,
-+                &config,
-+                Some(pane.tab_id),
-+                ContextLaunch::Ssh {
-+                    pane: remote_pane,
-+                    cap_env,
-+                    binding: Binding::Unbound,
-+                },
-+            )?
-+        } else {
-+            Self::create_context(
-+                (
-+                    &pane.cursor_from_ref(),
-+                    pane.renderable_content.has_blinking_enabled,
-+                ),
-+                self.event_proxy.clone(),
-+                self.window_id,
-+                next_rich_text_id(),
-+                pane.dimension,
-+                &launch.cloned().unwrap_or_else(|| self.spawn_config(pane)),
-+                Some(pane.tab_id),
-+                ContextLaunch::Local(Binding::Unbound),
-+            )?
-+        };
++        let context = Self::create_context(
++            (
++                &pane.cursor_from_ref(),
++                pane.renderable_content.has_blinking_enabled,
++            ),
++            self.event_proxy.clone(),
++            self.window_id,
++            next_rich_text_id(),
++            pane.dimension,
++            &launch.cloned().unwrap_or_else(|| self.spawn_config(pane)),
++            Some(pane.tab_id),
++            ContextLaunch::Local(Binding::Unbound),
++        )?;
 +        let id = context.route_id;
 +        let grid = self.grid_mut(tab).ok_or("no tab")?;
 +        let new_node = grid
@@ -171,18 +142,16 @@ index 0000000000000000000000000000000000000000..b0e732d0876d1f4a53d7679e8206c587
 +}
 diff --git a/frontends/rioterm/src/context/lifecycle.rs b/frontends/rioterm/src/context/lifecycle.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..9f2979793e78a60cc0b475eb8be3af3e1c99c06b
+index 0000000000000000000000000000000000000000..c5ee97141e2c2e3fe0be66f004301d381ca319cb
 --- /dev/null
 +++ b/frontends/rioterm/src/context/lifecycle.rs
-@@ -0,0 +1,361 @@
+@@ -0,0 +1,310 @@
 +use super::*;
 +
 +impl<T: EventListener> Context<T> {
 +    pub fn session(&self) -> Option<&str> {
 +        match &self.workspace {
-+            Binding::Bound(target) if !target.session.is_empty() && !self.is_remote() => {
-+                Some(&target.session)
-+            }
++            Binding::Bound(target) if !target.session.is_empty() => Some(&target.session),
 +            _ => None,
 +        }
 +    }
@@ -250,16 +219,12 @@ index 0000000000000000000000000000000000000000..9f2979793e78a60cc0b475eb8be3af3e
 +            pane.release_views();
 +            let exit = crate::panterm_exit::ChildExitStatus::from_raw(raw_status);
 +            pane.exit_status = Some(exit);
-+            if !pane.is_remote() && !pane.exited {
++            if !pane.exited {
 +                pane.status = if exit == crate::panterm_exit::ChildExitStatus::Success {
 +                    crate::panterm_tab::TabStatus::Done
 +                } else {
 +                    crate::panterm_tab::TabStatus::Failed
 +                };
-+            }
-+            if let Some(remote) = pane.remote.as_mut() {
-+                // Revoke capability on exit so it can never be reused.
-+                remote.revoke_capability();
 +            }
 +            // The reader returns its entire PTY and input queue through the join handle.
 +            // A held pane needs only the screen. Retire the raw fd before it can be reused.
@@ -288,49 +253,6 @@ index 0000000000000000000000000000000000000000..9f2979793e78a60cc0b475eb8be3af3e
 +            .contexts()
 +            .values()
 +            .any(|item| item.val.route_id != route_id && item.val.has_live_child());
-+        let remote_hold = if let Some(item) = grid.get_by_route_id(route_id) {
-+            let pane = item.context_mut();
-+            if let Some(remote) = pane.remote.as_mut() {
-+                remote.revoke_capability();
-+                let (status, notice) = if remote.attachment == AttachmentState::Ended {
-+                    // Never automatically restart ended sessions.
-+                    let status =
-+                        tab_status_for_remote(remote.attachment, remote.activity);
-+                    (
-+                        status,
-+                        "Session ended. Press Enter for a new session or close the tab."
-+                            .to_string(),
-+                    )
-+                } else {
-+                    // Lost link or launcher exit: retain even unpinned panes and keep
-+                    // the last confirmed target (including host-only prebind) for Reattach.
-+                    if matches!(
-+                        remote.attachment,
-+                        AttachmentState::Connecting | AttachmentState::Attached
-+                    ) {
-+                        remote.attachment = AttachmentState::Disconnected;
-+                    }
-+                    let banner = remote
-+                        .status_banner()
-+                        .unwrap_or("Disconnected · status unknown");
-+                    let status =
-+                        tab_status_for_remote(remote.attachment, remote.activity);
-+                    (status, format!("{banner}. Press Enter to reattach."))
-+                };
-+                pane.status = status;
-+                Some(notice)
-+            } else {
-+                None
-+            }
-+        } else {
-+            None
-+        };
-+        if let Some(notice) = remote_hold {
-+            if !other_live {
-+                grid.style.status = crate::panterm_tab::TabStatus::Idle;
-+            }
-+            return Some(notice);
-+        }
 +        use crate::panterm_exit::{exit_description, ChildExitStatus};
 +        use crate::panterm_tab::TabStatus;
 +        if !other_live {
@@ -433,12 +355,10 @@ index 0000000000000000000000000000000000000000..9f2979793e78a60cc0b475eb8be3af3e
 +        true
 +    }
 +
-+    /// Consume input to a held pane. A pin or remote lifecycle hold prevents
-+    /// dismissing the pane on arbitrary keypresses.
++    /// Consume input to a held pane. A pin prevents dismissing the pane on
++    /// arbitrary keypresses.
 +    pub fn close_if_exited(&mut self) -> bool {
-+        if self.current().workspace.offer().is_some()
-+            || self.current().is_remote_activatable()
-+        {
++        if self.current().workspace.offer().is_some() {
 +            return true;
 +        }
 +        if !self.current().exited {
@@ -538,10 +458,10 @@ index 0000000000000000000000000000000000000000..9f2979793e78a60cc0b475eb8be3af3e
 +}
 diff --git a/frontends/rioterm/src/context/panterm.rs b/frontends/rioterm/src/context/panterm.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..77bba10f63a909c7438feab809d57ad2b112e6fa
+index 0000000000000000000000000000000000000000..ace23dc053e0d0ec498e5f2c81495d8f07b5a0a2
 --- /dev/null
 +++ b/frontends/rioterm/src/context/panterm.rs
-@@ -0,0 +1,560 @@
+@@ -0,0 +1,558 @@
 +use super::*;
 +use crate::panterm_tab::{TabStatus, TabStyle};
 +use crate::screen::Screen;
@@ -735,7 +655,6 @@ index 0000000000000000000000000000000000000000..77bba10f63a909c7438feab809d57ad2
 +            let grid = &self.tabs()[i];
 +            self.len() > 1
 +                && !grid.style.pinned
-+                && !grid.is_remote()
 +                && grid.contexts().values().all(|item| !item.val.is_panos())
 +        })
 +    }
@@ -775,8 +694,7 @@ index 0000000000000000000000000000000000000000..77bba10f63a909c7438feab809d57ad2
 +        if matches!(self.workspace, Binding::Inactive { .. }) {
 +            return false;
 +        }
-+        self.is_remote()
-+            || matches!(self.workspace, Binding::Bound(_) | Binding::Opening(_))
++        matches!(self.workspace, Binding::Bound(_) | Binding::Opening(_))
 +            || !self.command && !self.is_view()
 +    }
 +
@@ -1104,7 +1022,7 @@ index 0000000000000000000000000000000000000000..77bba10f63a909c7438feab809d57ad2
 +}
 diff --git a/frontends/rioterm/src/context/placement.rs b/frontends/rioterm/src/context/placement.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..1362336863e13d7569ffb3599b4ff69f3796b1c6
+index 0000000000000000000000000000000000000000..3d848937bc6675b0a3e60e74c5ed03ae3684d2d2
 --- /dev/null
 +++ b/frontends/rioterm/src/context/placement.rs
 @@ -0,0 +1,278 @@
@@ -1148,8 +1066,8 @@ index 0000000000000000000000000000000000000000..1362336863e13d7569ffb3599b4ff69f
 +            }
 +        };
 +        let grid = self.grid(tab).ok_or("no target tab")?;
-+        if grid.is_remote() || self.is_parked(tab) {
-+            return Err("the target must be a visible local tab".into());
++        if self.is_parked(tab) {
++            return Err("the target must be a visible tab".into());
 +        }
 +        Ok(Some(tab))
 +    }
@@ -1291,8 +1209,8 @@ index 0000000000000000000000000000000000000000..1362336863e13d7569ffb3599b4ff69f
 +        let (source, node) = self.route_location(id).ok_or("no source pane")?;
 +        let grid = self.grid(source).ok_or("no source tab")?;
 +        let pane = grid.get(node).ok_or("no source pane")?.context();
-+        if pane.is_remote() || pane.is_workspace_placeholder() {
-+            return Err("cannot move a remote or offered pane".into());
++        if pane.is_workspace_placeholder() {
++            return Err("cannot move an offered pane".into());
 +        }
 +        if place == Placement::Parked && pane.is_panos() {
 +            return Err("a Panos cannot be hidden".into());
@@ -1388,10 +1306,10 @@ index 0000000000000000000000000000000000000000..1362336863e13d7569ffb3599b4ff69f
 +}
 diff --git a/frontends/rioterm/src/context/recovery.rs b/frontends/rioterm/src/context/recovery.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..069e7b3606d89951421a08a28ee83fc5afb4c65a
+index 0000000000000000000000000000000000000000..2a8be5d00df1e7cd6edadfcd593b6c603aedd172
 --- /dev/null
 +++ b/frontends/rioterm/src/context/recovery.rs
-@@ -0,0 +1,539 @@
+@@ -0,0 +1,232 @@
 +use super::*;
 +
 +impl<T: EventListener + Clone + Send + 'static> ContextManager<T> {
@@ -1418,7 +1336,6 @@ index 0000000000000000000000000000000000000000..069e7b3606d89951421a08a28ee83fc5
 +        &self,
 +        target: &SavedPaneTarget,
 +        tab_id: usize,
-+        lane: &str,
 +        dimension: ContextDimension,
 +        cursor: Cursor,
 +    ) -> Result<Context<T>, String> {
@@ -1467,25 +1384,6 @@ index 0000000000000000000000000000000000000000..069e7b3606d89951421a08a28ee83fc5
 +                });
 +                pane
 +            }
-+            SavedPaneTarget::Ssh {
-+                id,
-+                peer,
-+                ref_id,
-+                cwd,
-+                member,
-+            } => {
-+                let remote_target =
-+                    RemoteTarget::validated(id, peer, ref_id, cwd, member)?;
-+                let remote = RemotePane::new_placeholder(remote_target, lane.to_owned());
-+                create_dead_remote_context(
-+                    self.event_proxy.clone(),
-+                    self.window_id,
-+                    route_id,
-+                    rich_text_id,
-+                    dimension,
-+                    remote,
-+                )
-+            }
 +        };
 +        pane.tab_id = tab_id;
 +        pane.renderable_content.cursor = cursor;
@@ -1501,7 +1399,6 @@ index 0000000000000000000000000000000000000000..069e7b3606d89951421a08a28ee83fc5
 +        node_id: taffy::NodeId,
 +        saved: &SavedNode,
 +        tab_id: usize,
-+        lane: &str,
 +        dimension: ContextDimension,
 +        cursor: &Cursor,
 +    ) -> Result<(), String> {
@@ -1517,7 +1414,6 @@ index 0000000000000000000000000000000000000000..069e7b3606d89951421a08a28ee83fc5
 +        let second_pane = self.build_dead_pane(
 +            second.first_leaf(),
 +            tab_id,
-+            lane,
 +            dimension,
 +            cursor.clone(),
 +        )?;
@@ -1526,13 +1422,12 @@ index 0000000000000000000000000000000000000000..069e7b3606d89951421a08a28ee83fc5
 +        let second_node = grid
 +            .attach_tile(node_id, down, share, second_pane, None)
 +            .map_err(|(message, _)| format!("cannot restore split layout: {message}"))?;
-+        self.populate_saved_node(grid, node_id, first, tab_id, lane, dimension, cursor)?;
++        self.populate_saved_node(grid, node_id, first, tab_id, dimension, cursor)?;
 +        self.populate_saved_node(
 +            grid,
 +            second_node,
 +            second,
 +            tab_id,
-+            lane,
 +            dimension,
 +            cursor,
 +        )
@@ -1548,11 +1443,9 @@ index 0000000000000000000000000000000000000000..069e7b3606d89951421a08a28ee83fc5
 +        let mut restored = Vec::with_capacity(saved.len());
 +        for tab in saved {
 +            let tab_id = ROUTE_ID_COUNTER.fetch_add(1, Ordering::SeqCst);
-+            let lane = next_lane();
 +            let first_pane = self.build_dead_pane(
 +                tab.layout.first_leaf(),
 +                tab_id,
-+                &lane,
 +                dimension,
 +                cursor.clone(),
 +            )?;
@@ -1569,7 +1462,6 @@ index 0000000000000000000000000000000000000000..069e7b3606d89951421a08a28ee83fc5
 +                root_leaf,
 +                &tab.layout,
 +                tab_id,
-+                &lane,
 +                dimension,
 +                &cursor,
 +            )?;
@@ -1577,7 +1469,6 @@ index 0000000000000000000000000000000000000000..069e7b3606d89951421a08a28ee83fc5
 +                let pane = self.build_dead_pane(
 +                    &float.target,
 +                    tab_id,
-+                    &lane,
 +                    dimension,
 +                    cursor.clone(),
 +                )?;
@@ -1604,68 +1495,9 @@ index 0000000000000000000000000000000000000000..069e7b3606d89951421a08a28ee83fc5
 +        Ok(())
 +    }
 +
-+    /// Start a new remote SSH tab on `host_id` using ONLY the configured PanCode
-+    /// launcher, stamping SSH origin, lane, generation and capability before
-+    /// starting the PTY reader.
-+    pub fn create_remote_tab(
-+        &mut self,
-+        host_id: &str,
-+        sugarloaf: &mut Sugarloaf,
-+    ) -> Result<(), String> {
-+        let target = RemoteTarget::host_only(host_id)?;
-+        let (config, blinking) = self.configured_launcher_config()?;
-+        let (remote_pane, cap_env) =
-+            RemotePane::new_live(target, next_lane(), None, None)?;
-+        let old_index = self.current_index;
-+        let current = self.current();
-+        let cursor = current.cursor_from_ref();
-+        let mut dimension = current.dimension;
-+        if self.current_grid().len() > 1 {
-+            dimension = self.current_grid().grid_dimension();
-+        }
-+        let margin = self.contexts[old_index].scaled_margin;
-+        let pane = Self::create_context(
-+            (&cursor, blinking),
-+            self.event_proxy.clone(),
-+            self.window_id,
-+            next_rich_text_id(),
-+            dimension,
-+            &config,
-+            None,
-+            ContextLaunch::Ssh {
-+                pane: remote_pane,
-+                cap_env,
-+                binding: Binding::Unbound,
-+            },
-+        )
-+        .map_err(|err| format!("cannot start remote PanCode: {err}"))?;
-+        let new_index = self.len();
-+        self.capacity = self.capacity.max(new_index + 1);
-+        self.contexts.insert(
-+            new_index,
-+            ContextGrid::new(
-+                pane,
-+                margin,
-+                self.config.split_color,
-+                self.config.split_active_color,
-+                self.config.panel,
-+            ),
-+        );
-+        self.index_tab(new_index);
-+        self.current_index = new_index;
-+        self.sync_current_route();
-+        self.switch_context_visibility(sugarloaf, old_index, new_index);
-+        self.current_grid_mut().update_dimensions(sugarloaf);
-+        crate::panterm_control::changed();
-+        Ok(())
-+    }
-+
 +    /// Only the person's explicit activation reaches this method. Load the
 +    /// managed launcher, never the window's `-e` override or a saved command.
 +    pub fn resume_tab(&mut self, sugarloaf: &mut Sugarloaf) -> Result<(), String> {
-+        if self.current().is_remote() {
-+            return self.activate_remote_tab(None, sugarloaf);
-+        }
 +        let (config, blinking) = self.configured_launcher_config()?;
 +        let keys = self.current_grid().get_ordered_keys();
 +        let mut any = false;
@@ -1709,234 +1541,13 @@ index 0000000000000000000000000000000000000000..069e7b3606d89951421a08a28ee83fc5
 +        self.request_render();
 +        Ok(())
 +    }
-+
-+    /// Explicitly activate, reattach, or run a host action on the current remote tab.
-+    /// Never spawns a second launcher while one is already running.
-+    pub fn activate_remote_tab(
-+        &mut self,
-+        action: Option<RemoteAction>,
-+        sugarloaf: &mut Sugarloaf,
-+    ) -> Result<(), String> {
-+        if !self.current().is_remote() {
-+            return Err("not a remote tab".into());
-+        }
-+        let focused_key = self.current_grid().current;
-+        let focused_is_ended_new_session = action.is_none()
-+            && !self.current().has_live_child()
-+            && self
-+                .current()
-+                .remote
-+                .as_ref()
-+                .is_some_and(|r| r.attachment == AttachmentState::Ended);
-+        // Scope explicit host actions (End/Orphans) and New session after End to
-+        // the focused pane only; ordinary Reattach restores all non-ended panes.
-+        let keys = if action.is_some() || focused_is_ended_new_session {
-+            vec![focused_key]
-+        } else {
-+            self.current_grid().get_ordered_keys()
-+        };
-+        let mut launcher_config: Option<(ContextManagerConfig, bool)> = None;
-+        let mut launched = false;
-+        for key in keys {
-+            let pane_info = {
-+                let Some(item) = self.current_grid().get(key) else {
-+                    continue;
-+                };
-+                let old = item.context();
-+                let Some(old_remote) = old.remote.as_ref() else {
-+                    continue;
-+                };
-+                (
-+                    old.has_live_child(),
-+                    old_remote.target.clone(),
-+                    old_remote.launch_target.clone(),
-+                    old_remote.lane.clone(),
-+                    old_remote.attachment,
-+                    old.cursor_from_ref(),
-+                    old.dimension,
-+                    old.tab_id,
-+                )
-+            };
-+            let (
-+                has_live,
-+                checkpoint_target,
-+                mut launch_target,
-+                lane,
-+                attachment,
-+                cursor,
-+                dimension,
-+                tab_id,
-+            ) = pane_info;
-+            if attachment == AttachmentState::Ended {
-+                if key != focused_key {
-+                    // Never auto-restart or target an ended sibling when activating another pane.
-+                    continue;
-+                }
-+                if action == Some(RemoteAction::End) {
-+                    // Already ended; keep End a no-op without queuing or spawning anything.
-+                    continue;
-+                }
-+            }
-+            if has_live {
-+                // Launcher is already running (e.g. retrying on link loss);
-+                // never spawn a second launcher. Queue any explicit host action.
-+                if let Some(act) = action {
-+                    if let Some(slot) = self.current_grid_mut().get_mut(key) {
-+                        if let Some(remote) = slot.context_mut().remote.as_mut() {
-+                            remote.pending_action = Some(act);
-+                        }
-+                    }
-+                }
-+                continue;
-+            }
-+            if attachment == AttachmentState::Ended {
-+                // Explicit activation after an ended host session: preserve the last
-+                // confirmed checkpoint target until a replacement bind, and offer a
-+                // protocol-conforming fresh host-only launch target (never the ended ref).
-+                launch_target = RemoteTarget::host_only(&checkpoint_target.id)?;
-+            }
-+            // Retry / reattach never replays a one-use child ticket.
-+            if launcher_config.is_none() {
-+                launcher_config = Some(self.configured_launcher_config()?);
-+            }
-+            let Some((config, blinking)) = launcher_config.as_ref() else {
-+                continue;
-+            };
-+            let (mut remote_pane, cap_env) =
-+                RemotePane::new_live(checkpoint_target, lane, None, action)?;
-+            remote_pane.launch_target = launch_target;
-+            let pane = Self::create_context(
-+                (&cursor, *blinking),
-+                self.event_proxy.clone(),
-+                self.window_id,
-+                next_rich_text_id(),
-+                dimension,
-+                config,
-+                Some(tab_id),
-+                ContextLaunch::Ssh {
-+                    pane: remote_pane,
-+                    cap_env,
-+                    binding: Binding::Unbound,
-+                },
-+            )
-+            .map_err(|err| format!("cannot start remote PanCode: {err}"))?;
-+            if let Some(slot) = self.current_grid_mut().get_mut(key) {
-+                let old = std::mem::replace(slot.context_mut(), pane);
-+                self.routes.remove(&old.route_id);
-+                self.index_tab(self.current_index);
-+            }
-+            launched = true;
-+        }
-+        if launched {
-+            self.current_grid_mut().style.status = crate::panterm_tab::TabStatus::Idle;
-+            self.current_grid_mut().update_dimensions(sugarloaf);
-+            self.sync_current_route();
-+            self.request_render();
-+            crate::panterm_control::changed();
-+        }
-+        Ok(())
-+    }
-+
-+    /// Detach a remote tab locally: hang up the local launcher PTY without
-+    /// injecting keys or ending the host, keeping the tab ready to Reattach.
-+    pub fn detach_remote_tab(&mut self, index: usize, sugarloaf: &mut Sugarloaf) {
-+        let Some(grid) = self.contexts.get(index) else {
-+            return;
-+        };
-+        if !grid.is_remote() {
-+            return;
-+        }
-+        let keys = grid.get_ordered_keys();
-+        for key in keys {
-+            let Some(item) = self.contexts[index].get(key) else {
-+                continue;
-+            };
-+            let old = item.context();
-+            let Some(old_remote) = old.remote.as_ref() else {
-+                continue;
-+            };
-+            let was_ended = old_remote.attachment == AttachmentState::Ended;
-+            if !old.has_live_child() && was_ended {
-+                continue;
-+            }
-+            let mut placeholder_remote = RemotePane::new_placeholder(
-+                old_remote.target.clone(),
-+                old_remote.lane.clone(),
-+            );
-+            placeholder_remote.launch_target = old_remote.launch_target.clone();
-+            placeholder_remote.attachment = if was_ended {
-+                AttachmentState::Ended
-+            } else {
-+                AttachmentState::Detached
-+            };
-+            placeholder_remote.activity = old_remote.activity;
-+            let mut dead = create_dead_remote_context(
-+                self.event_proxy.clone(),
-+                self.window_id,
-+                ROUTE_ID_COUNTER.fetch_add(1, Ordering::SeqCst),
-+                next_rich_text_id(),
-+                old.dimension,
-+                placeholder_remote,
-+            );
-+            dead.tab_id = old.tab_id;
-+            dead.title.content = old.title.content.clone();
-+            dead.renderable_content.cursor = old.cursor_from_ref();
-+            dead.terminal
-+                .lock()
-+                .unset_private_mode(PrivateMode::Named(NamedPrivateMode::ShowCursor));
-+            if let Some(slot) = self.contexts[index].get_mut(key) {
-+                let old = std::mem::replace(slot.context_mut(), dead);
-+                self.routes.remove(&old.route_id);
-+                self.index_tab(index);
-+            }
-+        }
-+        let status = self.contexts[index]
-+            .current()
-+            .remote
-+            .as_ref()
-+            .map(|r| tab_status_for_remote(r.attachment, r.activity))
-+            .unwrap_or(crate::panterm_tab::TabStatus::Idle);
-+        self.contexts[index].style.status = status;
-+        self.contexts[index].update_dimensions(sugarloaf);
-+        if index == self.current_index {
-+            self.sync_current_route();
-+            self.request_render();
-+        }
-+        crate::panterm_control::changed();
-+    }
-+
-+    pub fn trigger_remote_action(
-+        &mut self,
-+        index: usize,
-+        action: RemoteAction,
-+        sugarloaf: &mut Sugarloaf,
-+    ) -> Result<(), String> {
-+        if index >= self.contexts.len() || !self.contexts[index].is_remote() {
-+            return Err("not a remote tab".into());
-+        }
-+        if action == RemoteAction::Detach {
-+            self.detach_remote_tab(index, sugarloaf);
-+            return Ok(());
-+        }
-+        let old = self.current_index;
-+        if old != index {
-+            self.set_current(index);
-+            self.switch_context_visibility(sugarloaf, old, index);
-+        }
-+        let pass = if action == RemoteAction::Reattach {
-+            None
-+        } else {
-+            Some(action)
-+        };
-+        self.activate_remote_tab(pass, sugarloaf)
-+    }
 +}
 diff --git a/frontends/rioterm/src/context/tabs.rs b/frontends/rioterm/src/context/tabs.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..38922aea89fa7d8b204fd999365bfe3dc832fc57
+index 0000000000000000000000000000000000000000..3aa5fa506ffce8ad83fe2e70fda5f82b5c328d5e
 --- /dev/null
 +++ b/frontends/rioterm/src/context/tabs.rs
-@@ -0,0 +1,479 @@
+@@ -0,0 +1,423 @@
 +use super::*;
 +
 +/// One equal-width place in the tab strip: a tab, or a folded group's tabs
@@ -2092,9 +1703,6 @@ index 0000000000000000000000000000000000000000..38922aea89fa7d8b204fd999365bfe3d
 +        if self.contexts[index].style.pinned {
 +            return Err("unpin the tab before hiding it");
 +        }
-+        if self.contexts[index].is_remote() {
-+            return Err("a remote tab cannot be hidden");
-+        }
 +        if !self.can_hide(self.contexts[index].tab_id) {
 +            return Err("a Panos cannot be hidden");
 +        }
@@ -2151,59 +1759,6 @@ index 0000000000000000000000000000000000000000..38922aea89fa7d8b204fd999365bfe3d
 +
 +    pub fn saved_target(&self, index: usize) -> Option<&Target> {
 +        self.contexts[index].current().workspace.offer()
-+    }
-+
-+    pub fn saved_remote_target(&self, index: usize) -> Option<&RemoteTarget> {
-+        let pane = self.contexts[index].current();
-+        if pane.is_remote_activatable() {
-+            pane.remote.as_ref().map(|r| &r.target)
-+        } else {
-+            None
-+        }
-+    }
-+
-+    pub fn is_saved_or_remote_activatable(&self, index: usize) -> bool {
-+        self.saved_target(index).is_some() || self.saved_remote_target(index).is_some()
-+    }
-+
-+    pub fn is_remote_tab(&self, index: usize) -> bool {
-+        self.contexts.get(index).is_some_and(|g| g.is_remote())
-+    }
-+
-+    pub fn tab_has_live_child(&self, index: usize) -> bool {
-+        self.contexts
-+            .get(index)
-+            .is_some_and(|g| g.current().has_live_child())
-+    }
-+
-+    pub fn remote_status_banner(&self, index: usize) -> Option<&'static str> {
-+        self.contexts
-+            .get(index)
-+            .and_then(|g| g.current().remote.as_ref())
-+            .and_then(|r| r.status_banner())
-+    }
-+
-+    pub fn remote_is_ended(&self, index: usize) -> bool {
-+        self.contexts
-+            .get(index)
-+            .and_then(|g| g.current().remote.as_ref())
-+            .is_some_and(|r| r.attachment == AttachmentState::Ended)
-+    }
-+
-+    pub fn has_remote_tab(&self) -> bool {
-+        self.contexts.iter().any(|g| g.is_remote())
-+    }
-+
-+    pub fn tab_host_badge(&self, index: usize) -> Option<String> {
-+        let grid = self.contexts.get(index)?;
-+        if let Some(host_id) = grid.remote_host_id() {
-+            return Some(host_id.to_owned());
-+        }
-+        if crate::panterm_remote::has_registered_peers() || self.has_remote_tab() {
-+            Some(crate::panterm_remote::local_label())
-+        } else {
-+            None
-+        }
 +    }
 +
 +    pub(super) fn pinned_count(&self) -> usize {
@@ -2623,501 +2178,18 @@ index 0000000000000000000000000000000000000000..a87867481a9dfe0bc0bc939785af186e
 +        );
 +    }
 +}
-diff --git a/frontends/rioterm/src/panterm_remote.rs b/frontends/rioterm/src/panterm_remote.rs
-new file mode 100644
-index 0000000000000000000000000000000000000000..daf8c165379e85d3ef881af8aca9beabe66ac468
---- /dev/null
-+++ b/frontends/rioterm/src/panterm_remote.rs
-@@ -0,0 +1,476 @@
-+//! Remote SSH tab identity, per-launch capabilities, destination chooser list,
-+//! and attachment lifecycle state. Capabilities stay strictly in memory and are
-+//! never logged, persisted, exposed in list/events, or reused across launches.
-+
-+use crate::panterm_tab::TabStatus;
-+use std::fmt;
-+use std::sync::atomic::{AtomicU64, Ordering};
-+use std::sync::{Mutex, MutexGuard, PoisonError};
-+
-+pub const REMOTE_PROTOCOL_VERSION: &str = "1";
-+pub const REMOTE_ENV: &str = "PANTERM_REMOTE";
-+const MAX_HOSTS: usize = 64;
-+const MAX_LOCAL_LABEL_CHARS: usize = 64;
-+const MAX_PEER_BYTES: usize = 256;
-+const MAX_REF_BYTES: usize = 256;
-+const MAX_CWD_BYTES: usize = 4096;
-+const MAX_MEMBER_BYTES: usize = 256;
-+
-+static GENERATION_COUNTER: AtomicU64 = AtomicU64::new(1);
-+static LANE_COUNTER: AtomicU64 = AtomicU64::new(1);
-+
-+fn next_generation() -> u64 {
-+    GENERATION_COUNTER.fetch_add(1, Ordering::SeqCst)
-+}
-+
-+pub fn next_lane() -> String {
-+    format!("lane-{}", LANE_COUNTER.fetch_add(1, Ordering::SeqCst))
-+}
-+
-+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-+pub enum PaneOrigin {
-+    #[default]
-+    Local,
-+    Ssh,
-+}
-+
-+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-+pub enum AttachmentState {
-+    #[default]
-+    Connecting,
-+    Attached,
-+    Disconnected,
-+    Detached,
-+    Ended,
-+}
-+
-+impl AttachmentState {
-+    pub fn parse(value: &str) -> Result<Self, String> {
-+        match value {
-+            "connecting" => Ok(Self::Connecting),
-+            "attached" => Ok(Self::Attached),
-+            "disconnected" => Ok(Self::Disconnected),
-+            "detached" => Ok(Self::Detached),
-+            "ended" => Ok(Self::Ended),
-+            _ => Err(format!("bad attachment state {value:?}")),
-+        }
-+    }
-+}
-+
-+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-+pub enum ActivityState {
-+    Idle,
-+    Working,
-+    Waiting,
-+    Done,
-+    Failed,
-+    #[default]
-+    Unknown,
-+}
-+
-+impl ActivityState {
-+    pub fn parse(value: &str) -> Result<Self, String> {
-+        match value {
-+            "idle" => Ok(Self::Idle),
-+            "working" => Ok(Self::Working),
-+            "waiting" => Ok(Self::Waiting),
-+            "done" => Ok(Self::Done),
-+            "failed" => Ok(Self::Failed),
-+            "unknown" => Ok(Self::Unknown),
-+            _ => Err(format!("bad activity state {value:?}")),
-+        }
-+    }
-+}
-+
-+pub fn tab_status_for_remote(
-+    attachment: AttachmentState,
-+    activity: ActivityState,
-+) -> TabStatus {
-+    match attachment {
-+        AttachmentState::Ended => match activity {
-+            ActivityState::Failed => TabStatus::Failed,
-+            _ => TabStatus::Done,
-+        },
-+        AttachmentState::Disconnected => match activity {
-+            ActivityState::Failed => TabStatus::Failed,
-+            _ => TabStatus::Waiting,
-+        },
-+        AttachmentState::Connecting
-+        | AttachmentState::Attached
-+        | AttachmentState::Detached => match activity {
-+            ActivityState::Working => TabStatus::Working,
-+            ActivityState::Waiting => TabStatus::Waiting,
-+            ActivityState::Done => TabStatus::Done,
-+            ActivityState::Failed => TabStatus::Failed,
-+            ActivityState::Idle | ActivityState::Unknown => TabStatus::Idle,
-+        },
-+    }
-+}
-+
-+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
-+pub enum RemoteAction {
-+    Reattach,
-+    Detach,
-+    End,
-+    Orphans,
-+}
-+
-+impl RemoteAction {
-+    pub fn as_str(self) -> &'static str {
-+        match self {
-+            Self::Reattach => "reattach",
-+            Self::Detach => "detach",
-+            Self::End => "end",
-+            Self::Orphans => "orphans",
-+        }
-+    }
-+}
-+
-+/// 128-bit lowercase hex per-launch capability. Never formats its inner value.
-+#[derive(Clone)]
-+pub struct Capability(String);
-+
-+impl fmt::Debug for Capability {
-+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-+        f.write_str("Capability(<redacted>)")
-+    }
-+}
-+
-+impl Capability {
-+    pub fn generate() -> Result<Self, String> {
-+        let mut bytes = [0u8; 16];
-+        fill_random(&mut bytes)?;
-+        let mut hex = String::with_capacity(32);
-+        const HEX: &[u8; 16] = b"0123456789abcdef";
-+        for b in bytes {
-+            hex.push(HEX[(b >> 4) as usize] as char);
-+            hex.push(HEX[(b & 0x0f) as usize] as char);
-+        }
-+        Ok(Self(hex))
-+    }
-+
-+    pub fn as_env_value(&self) -> &str {
-+        &self.0
-+    }
-+
-+    pub fn matches(&self, candidate: &str) -> bool {
-+        let a = self.0.as_bytes();
-+        let b = candidate.as_bytes();
-+        if a.len() != 32 || b.len() != 32 {
-+            return false;
-+        }
-+        let mut diff = 0u8;
-+        for i in 0..32 {
-+            diff |= a[i] ^ b[i];
-+        }
-+        diff == 0
-+    }
-+}
-+
-+#[cfg(unix)]
-+fn fill_random(buf: &mut [u8]) -> Result<(), String> {
-+    use std::io::Read;
-+    let mut file = std::fs::File::open("/dev/urandom")
-+        .map_err(|err| format!("cannot open /dev/urandom: {err}"))?;
-+    file.read_exact(buf)
-+        .map_err(|err| format!("cannot read /dev/urandom: {err}"))
-+}
-+
-+#[cfg(windows)]
-+fn fill_random(buf: &mut [u8]) -> Result<(), String> {
-+    #[link(name = "bcrypt")]
-+    extern "system" {
-+        fn BCryptGenRandom(
-+            h_algorithm: *mut std::ffi::c_void,
-+            pb_buffer: *mut u8,
-+            cb_buffer: u32,
-+            dw_flags: u32,
-+        ) -> i32;
-+    }
-+    const BCRYPT_USE_SYSTEM_PREFERRED_RNG: u32 = 0x0000_0002;
-+    let status = unsafe {
-+        BCryptGenRandom(
-+            std::ptr::null_mut(),
-+            buf.as_mut_ptr(),
-+            buf.len() as u32,
-+            BCRYPT_USE_SYSTEM_PREFERRED_RNG,
-+        )
-+    };
-+    if status == 0 {
-+        Ok(())
-+    } else {
-+        Err(format!("BCryptGenRandom failed: 0x{status:08x}"))
-+    }
-+}
-+
-+pub fn validate_host_id(id: &str) -> Result<(), String> {
-+    let bytes = id.as_bytes();
-+    if bytes.is_empty() || bytes.len() > 64 {
-+        return Err(format!("bad host id {id:?}"));
-+    }
-+    if !bytes[0].is_ascii_alphanumeric() {
-+        return Err(format!("bad host id {id:?}"));
-+    }
-+    if !bytes[1..]
-+        .iter()
-+        .all(|b| b.is_ascii_alphanumeric() || *b == b'_' || *b == b'-')
-+    {
-+        return Err(format!("bad host id {id:?}"));
-+    }
-+    if id.eq_ignore_ascii_case("local") {
-+        return Err("host id \"local\" is reserved".into());
-+    }
-+    Ok(())
-+}
-+
-+fn validate_local_label(label: &str) -> Result<String, String> {
-+    if label.chars().count() > MAX_LOCAL_LABEL_CHARS
-+        || label.chars().any(char::is_control)
-+    {
-+        return Err("invalid local label".into());
-+    }
-+    let trimmed = label.trim();
-+    if trimmed.is_empty() {
-+        Ok("Local".into())
-+    } else {
-+        Ok(trimmed.into())
-+    }
-+}
-+
-+fn validate_peer(peer: &str) -> Result<(), String> {
-+    if peer.is_empty()
-+        || peer.len() > MAX_PEER_BYTES
-+        || peer.chars().any(|c| c.is_control() || c.is_whitespace())
-+    {
-+        return Err("invalid remote peer digest".into());
-+    }
-+    Ok(())
-+}
-+
-+fn validate_ref(ref_id: &str) -> Result<(), String> {
-+    if ref_id.is_empty()
-+        || ref_id.len() > MAX_REF_BYTES
-+        || ref_id
-+            .chars()
-+            .any(|c| c.is_control() || c.is_whitespace() || matches!(c, '/' | '\\'))
-+    {
-+        return Err("invalid remote attachment reference".into());
-+    }
-+    Ok(())
-+}
-+
-+fn validate_remote_cwd_member(cwd: &str, member: &str) -> Result<(), String> {
-+    if cwd.is_empty() && member.is_empty() {
-+        return Ok(());
-+    }
-+    if cwd.is_empty() {
-+        return Err("remote workspace member requires an absolute Linux folder".into());
-+    }
-+    if !cwd.starts_with('/')
-+        || cwd.len() > MAX_CWD_BYTES
-+        || cwd.chars().any(char::is_control)
-+    {
-+        return Err("remote workspace folder must be an absolute Linux path".into());
-+    }
-+    if member.len() > MAX_MEMBER_BYTES
-+        || matches!(member, "." | "..")
-+        || member.contains(['/', '\\'])
-+        || member.chars().any(char::is_control)
-+    {
-+        return Err("invalid remote workspace member".into());
-+    }
-+    Ok(())
-+}
-+
-+#[derive(Clone, Debug, PartialEq, Eq)]
-+pub struct RemoteTarget {
-+    pub id: String,
-+    pub peer: String,
-+    pub ref_id: String,
-+    pub cwd: String,
-+    pub member: String,
-+}
-+
-+impl RemoteTarget {
-+    pub fn host_only(id: &str) -> Result<Self, String> {
-+        validate_host_id(id)?;
-+        Ok(Self {
-+            id: id.into(),
-+            peer: String::new(),
-+            ref_id: String::new(),
-+            cwd: String::new(),
-+            member: String::new(),
-+        })
-+    }
-+
-+    pub fn bound(
-+        id: &str,
-+        peer: &str,
-+        ref_id: &str,
-+        cwd: &str,
-+        member: &str,
-+    ) -> Result<Self, String> {
-+        validate_host_id(id)?;
-+        validate_peer(peer)?;
-+        validate_ref(ref_id)?;
-+        validate_remote_cwd_member(cwd, member)?;
-+        Ok(Self {
-+            id: id.into(),
-+            peer: peer.into(),
-+            ref_id: ref_id.into(),
-+            cwd: cwd.into(),
-+            member: member.into(),
-+        })
-+    }
-+
-+    pub fn validated(
-+        id: &str,
-+        peer: &str,
-+        ref_id: &str,
-+        cwd: &str,
-+        member: &str,
-+    ) -> Result<Self, String> {
-+        if peer.is_empty() && ref_id.is_empty() && cwd.is_empty() && member.is_empty() {
-+            Self::host_only(id)
-+        } else {
-+            Self::bound(id, peer, ref_id, cwd, member)
-+        }
-+    }
-+}
-+
-+#[derive(Debug)]
-+pub struct RemotePane {
-+    pub lane: String,
-+    pub generation: u64,
-+    cap: Option<Capability>,
-+    pub last_seq: u64,
-+    pub target: RemoteTarget,
-+    /// Target offered via workspace-target-ssh; differs from `target` during
-+    /// a fresh replacement launch until workspace-bind-ssh confirms a new bind.
-+    pub launch_target: RemoteTarget,
-+    pub bound: bool,
-+    pub ticket: Option<String>,
-+    pub attachment: AttachmentState,
-+    pub activity: ActivityState,
-+    pub pending_action: Option<RemoteAction>,
-+}
-+
-+impl RemotePane {
-+    pub fn new_live(
-+        target: RemoteTarget,
-+        lane: String,
-+        ticket: Option<String>,
-+        pending_action: Option<RemoteAction>,
-+    ) -> Result<(Self, String), String> {
-+        let cap = Capability::generate()?;
-+        let env_value = cap.as_env_value().to_owned();
-+        let launch_target = target.clone();
-+        let pane = Self {
-+            lane,
-+            generation: next_generation(),
-+            cap: Some(cap),
-+            last_seq: 0,
-+            target,
-+            launch_target,
-+            bound: false,
-+            ticket,
-+            attachment: AttachmentState::Connecting,
-+            activity: ActivityState::Unknown,
-+            pending_action,
-+        };
-+        Ok((pane, env_value))
-+    }
-+
-+    pub fn new_placeholder(target: RemoteTarget, lane: String) -> Self {
-+        let launch_target = target.clone();
-+        Self {
-+            lane,
-+            generation: 0,
-+            cap: None,
-+            last_seq: 0,
-+            target,
-+            launch_target,
-+            bound: false,
-+            ticket: None,
-+            attachment: AttachmentState::Detached,
-+            activity: ActivityState::Idle,
-+            pending_action: None,
-+        }
-+    }
-+
-+    pub fn verify_cap(&self, candidate: &str) -> bool {
-+        self.cap
-+            .as_ref()
-+            .is_some_and(|cap| cap.matches(candidate))
-+    }
-+
-+    pub fn revoke_capability(&mut self) {
-+        self.cap = None;
-+        self.ticket = None;
-+    }
-+
-+    pub fn status_banner(&self) -> Option<&'static str> {
-+        match self.attachment {
-+            AttachmentState::Disconnected => Some("Disconnected · status unknown"),
-+            AttachmentState::Detached => {
-+                if matches!(self.activity, ActivityState::Working | ActivityState::Waiting)
-+                {
-+                    Some("Detached · running · may spend")
-+                } else {
-+                    Some("Detached")
-+                }
-+            }
-+            AttachmentState::Ended => Some("Session ended"),
-+            AttachmentState::Connecting | AttachmentState::Attached => None,
-+        }
-+    }
-+}
-+
-+#[derive(Clone, Debug)]
-+pub struct TabHosts {
-+    pub local_label: String,
-+    pub ids: Vec<String>,
-+}
-+
-+static TAB_HOSTS: Mutex<Option<TabHosts>> = Mutex::new(None);
-+
-+fn lock_hosts() -> MutexGuard<'static, Option<TabHosts>> {
-+    TAB_HOSTS.lock().unwrap_or_else(PoisonError::into_inner)
-+}
-+
-+pub fn replace_tab_hosts(local_label: &str, ids: &[String]) -> Result<(), String> {
-+    if ids.len() > MAX_HOSTS {
-+        return Err(format!("too many host ids (max {MAX_HOSTS})"));
-+    }
-+    let label = validate_local_label(local_label)?;
-+    let mut validated = Vec::with_capacity(ids.len());
-+    for id in ids {
-+        validate_host_id(id)?;
-+        if validated.iter().any(|seen| seen == id) {
-+            return Err(format!("duplicate host id {id:?}"));
-+        }
-+        validated.push(id.clone());
-+    }
-+    *lock_hosts() = Some(TabHosts {
-+        local_label: label,
-+        ids: validated,
-+    });
-+    Ok(())
-+}
-+
-+pub fn tab_hosts_snapshot() -> TabHosts {
-+    lock_hosts().clone().unwrap_or_else(|| TabHosts {
-+        local_label: "Local".into(),
-+        ids: Vec::new(),
-+    })
-+}
-+
-+pub fn local_label() -> String {
-+    tab_hosts_snapshot().local_label
-+}
-+
-+pub fn has_registered_peers() -> bool {
-+    lock_hosts()
-+        .as_ref()
-+        .is_some_and(|hosts| !hosts.ids.is_empty())
-+}
 diff --git a/frontends/rioterm/src/panterm_workspace.rs b/frontends/rioterm/src/panterm_workspace.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..14b47f42214c7929f37a8f4c13fbd36b3898c7bc
+index 0000000000000000000000000000000000000000..14eecc373b3e6022812133bb22b080354a08ba2d
 --- /dev/null
 +++ b/frontends/rioterm/src/panterm_workspace.rs
-@@ -0,0 +1,802 @@
+@@ -0,0 +1,754 @@
 +//! One checkpoint per control owner. Restored tabs have no PTY until a person
-+//! chooses Resume or Reattach. The file is data, never a launch command,
-+//! capability, ticket, or environment.
++//! chooses Resume. The file is data, never a launch command, ticket, or
++//! environment.
 +
 +use crate::context::panterm::FloatRect;
 +use crate::context::{Context, ContextManager};
-+use crate::panterm_remote::{PaneOrigin, RemoteTarget};
 +use crate::panterm_tab::TabStyle;
 +use crate::router::Router;
 +use rio_backend::error::{RioError, RioErrorLevel, RioErrorType};
@@ -3230,18 +2302,10 @@ index 0000000000000000000000000000000000000000..14b47f42214c7929f37a8f4c13fbd36b
 +        cwd: String,
 +        session: String,
 +    },
-+    Ssh {
-+        id: String,
-+        peer: String,
-+        #[serde(rename = "ref")]
-+        ref_id: String,
-+        cwd: String,
-+        member: String,
-+    },
 +}
 +
 +impl SavedPaneTarget {
-+    fn validate(&self) -> Result<(PaneOrigin, Option<&str>), String> {
++    fn validate(&self) -> Result<(), String> {
 +        match self {
 +            Self::Inactive {
 +                kind,
@@ -3256,23 +2320,13 @@ index 0000000000000000000000000000000000000000..14b47f42214c7929f37a8f4c13fbd36b
 +                {
 +                    return Err("invalid inactive terminal reference".into());
 +                }
-+                Ok((PaneOrigin::Local, None))
++                Ok(())
 +            }
 +            Self::Local { cwd, session } => {
 +                if !cwd.is_empty() || !session.is_empty() {
 +                    Target::new(cwd, session)?;
 +                }
-+                Ok((PaneOrigin::Local, None))
-+            }
-+            Self::Ssh {
-+                id,
-+                peer,
-+                ref_id,
-+                cwd,
-+                member,
-+            } => {
-+                RemoteTarget::validated(id, peer, ref_id, cwd, member)?;
-+                Ok((PaneOrigin::Ssh, Some(id.as_str())))
++                Ok(())
 +            }
 +        }
 +    }
@@ -3297,7 +2351,6 @@ index 0000000000000000000000000000000000000000..14b47f42214c7929f37a8f4c13fbd36b
 +        &self,
 +        depth: usize,
 +        panes: &mut usize,
-+        expected: &mut Option<(PaneOrigin, Option<String>)>,
 +    ) -> Result<(), String> {
 +        if depth > MAX_SPLIT_DEPTH {
 +            return Err(format!(
@@ -3310,21 +2363,7 @@ index 0000000000000000000000000000000000000000..14b47f42214c7929f37a8f4c13fbd36b
 +                if *panes > MAX_PANES_PER_TAB {
 +                    return Err(format!("a tab has more than {MAX_PANES_PER_TAB} panes"));
 +                }
-+                let (origin, host) = target.validate()?;
-+                match expected {
-+                    None => {
-+                        *expected = Some((origin, host.map(str::to_owned)));
-+                    }
-+                    Some((exp_origin, exp_host)) => {
-+                        if *exp_origin != origin || exp_host.as_deref() != host {
-+                            return Err(
-+                                "workspace tab mixes incompatible origins or hosts"
-+                                    .into(),
-+                            );
-+                        }
-+                    }
-+                }
-+                Ok(())
++                target.validate()
 +            }
 +            Self::Split {
 +                ratio_milli,
@@ -3335,8 +2374,8 @@ index 0000000000000000000000000000000000000000..14b47f42214c7929f37a8f4c13fbd36b
 +                if !(100..=900).contains(ratio_milli) {
 +                    return Err("invalid workspace split ratio".into());
 +                }
-+                first.validate_inner(depth + 1, panes, expected)?;
-+                second.validate_inner(depth + 1, panes, expected)
++                first.validate_inner(depth + 1, panes)?;
++                second.validate_inner(depth + 1, panes)
 +            }
 +        }
 +    }
@@ -3401,18 +2440,15 @@ index 0000000000000000000000000000000000000000..14b47f42214c7929f37a8f4c13fbd36b
 +        }
 +        self.style()?;
 +        let mut panes = 0;
-+        let mut origin = None;
-+        self.layout.validate_inner(0, &mut panes, &mut origin)?;
++        self.layout.validate_inner(0, &mut panes)?;
 +        if panes + self.floats.len() > MAX_PANES_PER_TAB {
 +            return Err(format!("a tab has more than {MAX_PANES_PER_TAB} panes"));
 +        }
 +        for float in &self.floats {
-+            if !float.rect.valid()
-+                || origin != Some((PaneOrigin::Local, None))
-+                || float.target.validate()?.0 != PaneOrigin::Local
-+            {
-+                return Err("invalid floating pane or remote placement".into());
++            if !float.rect.valid() {
++                return Err("invalid floating pane".into());
 +            }
++            float.target.validate()?;
 +        }
 +        Ok(())
 +    }
@@ -3426,16 +2462,6 @@ index 0000000000000000000000000000000000000000..14b47f42214c7929f37a8f4c13fbd36b
 +    }
 +
 +    fn capture_pane<T: EventListener>(pane: &Context<T>) -> SavedPaneTarget {
-+        if let Some(remote) = &pane.remote {
-+            // Never infer SSH target from OSC 7, pid, launch_dir or title.
-+            return SavedPaneTarget::Ssh {
-+                id: remote.target.id.clone(),
-+                peer: remote.target.peer.clone(),
-+                ref_id: remote.target.ref_id.clone(),
-+                cwd: remote.target.cwd.clone(),
-+                member: remote.target.member.clone(),
-+            };
-+        }
 +        if let Binding::Inactive { kind, title } = &pane.workspace {
 +            return SavedPaneTarget::Inactive {
 +                kind: kind.clone(),
@@ -3479,8 +2505,7 @@ index 0000000000000000000000000000000000000000..14b47f42214c7929f37a8f4c13fbd36b
 +    ) -> Result<Option<Self>, String> {
 +        let title = tabs.displayed_title_for_tab(index);
 +        let grid = &tabs.contexts_mut()[index];
-+        let is_remote = grid.is_remote();
-+        if !is_remote && grid.len() == 1 {
++        if grid.len() == 1 {
 +            let current = grid.current();
 +            let target = current.workspace.target();
 +            if grid.startup

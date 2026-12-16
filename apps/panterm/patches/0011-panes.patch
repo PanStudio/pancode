@@ -7,7 +7,7 @@ Subject: [PATCH] panterm: own tiled and floating pane geometry, drawing and
 
 diff --git a/frontends/rioterm/src/layout/panterm.rs b/frontends/rioterm/src/layout/panterm.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..c8868665070ecc455dc5ffb66f5bc12c245a2832
+index 0000000000000000000000000000000000000000..8618e3edd4b6af1860fbfec92f585cbfa8957743
 --- /dev/null
 +++ b/frontends/rioterm/src/layout/panterm.rs
 @@ -0,0 +1,350 @@
@@ -663,10 +663,10 @@ index 0000000000000000000000000000000000000000..7d7778943dc14001520f625168c2022c
 +}
 diff --git a/frontends/rioterm/src/screen/panterm/chrome.rs b/frontends/rioterm/src/screen/panterm/chrome.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..1a1f35fc0ea5fb15e3876982a4158bef0a574031
+index 0000000000000000000000000000000000000000..962f40bb3443a37a28f54a4302cb0e24a1d536ed
 --- /dev/null
 +++ b/frontends/rioterm/src/screen/panterm/chrome.rs
-@@ -0,0 +1,315 @@
+@@ -0,0 +1,257 @@
 +use super::*;
 +use crate::context::StripSlot;
 +use crate::crosswords::Mode;
@@ -717,8 +717,7 @@ index 0000000000000000000000000000000000000000..1a1f35fc0ea5fb15e3876982a4158bef
 +    }
 +
 +    pub(super) fn recovery_active(&self) -> bool {
-+        let current = self.ctx().current();
-+        current.workspace.offer().is_some() || current.is_remote_activatable()
++        self.ctx().current().workspace.offer().is_some()
 +    }
 +
 +    fn recovery_view(&self) -> Option<island::rail::View> {
@@ -824,36 +823,6 @@ index 0000000000000000000000000000000000000000..1a1f35fc0ea5fb15e3876982a4158bef
 +        let num_tabs = self.context_manager.len();
 +        let island_visible = self.renderer.navigation.island_visible(num_tabs);
 +
-+        if self
-+            .renderer
-+            .island
-+            .as_ref()
-+            .is_some_and(|i| i.is_tab_chooser_open())
-+        {
-+            let width = window_width / scale_factor;
-+            let height = self.sugarloaf.window_size().height / scale_factor;
-+            let x = mouse_x as f32 / scale_factor;
-+            let y = mouse_y as f32 / scale_factor;
-+            let click = if is_right_click {
-+                if let Some(ref mut island) = self.renderer.island {
-+                    island.close_tab_chooser();
-+                }
-+                island::TabChooserClick::Dismissed
-+            } else if let Some(ref mut island) = self.renderer.island {
-+                island.handle_tab_chooser_click(x, y, width, height)
-+            } else {
-+                island::TabChooserClick::Ignored
-+            };
-+            if let island::TabChooserClick::Selected(dest) = click {
-+                match dest {
-+                    Some(host_id) => self.create_remote_tab(&host_id, clipboard),
-+                    None => self.create_tab(clipboard),
-+                }
-+            }
-+            self.mark_dirty();
-+            return true;
-+        }
-+
 +        let picking = self
 +            .renderer
 +            .island
@@ -879,22 +848,6 @@ index 0000000000000000000000000000000000000000..1a1f35fc0ea5fb15e3876982a4158bef
 +                self.resume_saved_tab();
 +                return true;
 +            }
-+            if self.ctx().current().is_remote_activatable() {
-+                if let Some(action) =
-+                    island::remote_card_action_hit(left, width, height, x, y)
-+                {
-+                    let idx = self.context_manager.current_index();
-+                    if let Err(err) = self.context_manager.trigger_remote_action(
-+                        idx,
-+                        action,
-+                        &mut self.sugarloaf,
-+                    ) {
-+                        tracing::error!("{err}");
-+                    }
-+                    self.mark_dirty();
-+                    return true;
-+                }
-+            }
 +        }
 +
 +        let picker_outcome = if let Some(ref mut island) = self.renderer.island {
@@ -915,17 +868,6 @@ index 0000000000000000000000000000000000000000..1a1f35fc0ea5fb15e3876982a4158bef
 +        };
 +        match picker_outcome {
 +            island::ColorPickerOutcome::Consumed => {
-+                self.mark_dirty();
-+                return true;
-+            }
-+            island::ColorPickerOutcome::RemoteAction(tab, action) => {
-+                if let Err(err) = self.context_manager.trigger_remote_action(
-+                    tab,
-+                    action,
-+                    &mut self.sugarloaf,
-+                ) {
-+                    tracing::error!("{err}");
-+                }
 +                self.mark_dirty();
 +                return true;
 +            }
@@ -984,10 +926,10 @@ index 0000000000000000000000000000000000000000..1a1f35fc0ea5fb15e3876982a4158bef
 +}
 diff --git a/frontends/rioterm/src/screen/panterm/commands.rs b/frontends/rioterm/src/screen/panterm/commands.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..f89ab0627d5ad5750960fb200c7b8609b7255efe
+index 0000000000000000000000000000000000000000..6fcaa4b9f89b9c05c2708d1285ce4c226b756a1e
 --- /dev/null
 +++ b/frontends/rioterm/src/screen/panterm/commands.rs
-@@ -0,0 +1,105 @@
+@@ -0,0 +1,75 @@
 +use super::*;
 +
 +impl Screen<'_> {
@@ -1041,37 +983,7 @@ index 0000000000000000000000000000000000000000..f89ab0627d5ad5750960fb200c7b8609
 +    }
 +
 +    pub fn request_new_tab(&mut self, clipboard: &mut Clipboard) {
-+        let hosts = crate::panterm_remote::tab_hosts_snapshot();
-+        if hosts.ids.is_empty() {
-+            self.create_tab(clipboard);
-+            return;
-+        }
-+        if let Some(ref mut island) = self.renderer.island {
-+            island.open_tab_chooser(hosts.local_label, hosts.ids);
-+            self.mark_dirty();
-+        } else {
-+            self.create_tab(clipboard);
-+        }
-+    }
-+
-+    pub fn create_remote_tab(&mut self, host_id: &str, clipboard: &mut Clipboard) {
-+        let num_tabs = self.ctx().len();
-+        let old_index = self.context_manager.current_index();
-+        self.resize_top_or_bottom_line(num_tabs + 1);
-+
-+        #[cfg(not(target_os = "macos"))]
-+        self.context_manager.contexts_mut()[old_index]
-+            .update_dimensions(&mut self.sugarloaf);
-+
-+        if let Err(err) = self
-+            .context_manager
-+            .create_remote_tab(host_id, &mut self.sugarloaf)
-+        {
-+            tracing::error!("{err}");
-+            self.resize_top_or_bottom_line(self.ctx().len());
-+        }
-+        self.cancel_search(clipboard);
-+        self.mark_dirty();
++        self.create_tab(clipboard);
 +    }
 +
 +    pub fn panterm_close_split_or_tab(&mut self, clipboard: &mut Clipboard) {
@@ -1095,10 +1007,10 @@ index 0000000000000000000000000000000000000000..f89ab0627d5ad5750960fb200c7b8609
 +}
 diff --git a/frontends/rioterm/src/screen/panterm/floating.rs b/frontends/rioterm/src/screen/panterm/floating.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..520d5d5b11f7acfb5470f2d84f811eeaf8643fec
+index 0000000000000000000000000000000000000000..a986096d6c032ab6df9464c4e70c29842a720ece
 --- /dev/null
 +++ b/frontends/rioterm/src/screen/panterm/floating.rs
-@@ -0,0 +1,397 @@
+@@ -0,0 +1,399 @@
 +use super::*;
 +use crate::context::panterm::{FloatRect, PaneId, Placement, TabId, WindowOp};
 +use crate::renderer::island::{self, ISLAND_HEIGHT};
@@ -1185,9 +1097,11 @@ index 0000000000000000000000000000000000000000..520d5d5b11f7acfb5470f2d84f811eea
 +            || self.renderer.command_palette.is_enabled()
 +            || self.renderer.assistant.is_active()
 +            || self.renderer.search.is_active()
-+            || self.renderer.island.as_ref().is_some_and(|i| {
-+                i.menu.is_some() || i.is_color_picker_open() || i.is_tab_chooser_open()
-+            })
++            || self
++                .renderer
++                .island
++                .as_ref()
++                .is_some_and(|i| i.menu.is_some() || i.is_color_picker_open())
 +    }
 +
 +    pub(super) fn float_input(&mut self, event: &WindowEvent, window: &Window) -> bool {
@@ -1498,7 +1412,7 @@ index 0000000000000000000000000000000000000000..520d5d5b11f7acfb5470f2d84f811eea
 +}
 diff --git a/frontends/rioterm/src/screen/panterm/mod.rs b/frontends/rioterm/src/screen/panterm/mod.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..9fd7d621b2c1c76b06c9352caf03d11a0b98339a
+index 0000000000000000000000000000000000000000..1dbf07edb732415708428f344363f76a4d9af534
 --- /dev/null
 +++ b/frontends/rioterm/src/screen/panterm/mod.rs
 @@ -0,0 +1,103 @@

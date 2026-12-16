@@ -1606,10 +1606,10 @@ index 0000000000000000000000000000000000000000..1ddc2b7e584975229df972e88d2061fd
 +}
 diff --git a/frontends/rioterm/src/router/panterm.rs b/frontends/rioterm/src/router/panterm.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..3215ae2a58770cddd1e4e00673827818e916043c
+index 0000000000000000000000000000000000000000..88773aa608cbcc78648cf7317cae9ceab4af56cf
 --- /dev/null
 +++ b/frontends/rioterm/src/router/panterm.rs
-@@ -0,0 +1,125 @@
+@@ -0,0 +1,72 @@
 +use super::*;
 +
 +impl RouteWindow<'_> {
@@ -1680,58 +1680,5 @@ index 0000000000000000000000000000000000000000..3215ae2a58770cddd1e4e00673827818
 +                }
 +            }
 +        }
-+    }
-+}
-+
-+impl Route<'_> {
-+    pub(super) fn chooser_key(
-+        &mut self,
-+        key_event: &rio_window::event::KeyEvent,
-+        clipboard: &mut Clipboard,
-+    ) -> bool {
-+        use rio_window::event::ElementState;
-+        if key_event.state == ElementState::Pressed {
-+            match &key_event.logical_key {
-+                Key::Named(NamedKey::Escape) => {
-+                    if let Some(ref mut island) = self.window.screen.renderer.island {
-+                        island.close_tab_chooser();
-+                    }
-+                }
-+                Key::Named(NamedKey::ArrowUp) => {
-+                    if let Some(ref mut island) = self.window.screen.renderer.island {
-+                        island.move_tab_chooser(false);
-+                    }
-+                }
-+                Key::Named(NamedKey::ArrowDown | NamedKey::Tab) => {
-+                    if let Some(ref mut island) = self.window.screen.renderer.island {
-+                        island.move_tab_chooser(true);
-+                    }
-+                }
-+                Key::Named(NamedKey::Enter) => {
-+                    let picked =
-+                        self.window
-+                            .screen
-+                            .renderer
-+                            .island
-+                            .as_mut()
-+                            .and_then(|island| {
-+                                let dest = island.selected_tab_chooser_destination();
-+                                island.close_tab_chooser();
-+                                dest
-+                            });
-+                    if let Some(dest) = picked {
-+                        match dest {
-+                            Some(host_id) => {
-+                                self.window.screen.create_remote_tab(&host_id, clipboard)
-+                            }
-+                            None => self.window.screen.create_tab(clipboard),
-+                        }
-+                    }
-+                }
-+                _ => (),
-+            }
-+            self.request_overlay_redraw();
-+        }
-+        true
 +    }
 +}

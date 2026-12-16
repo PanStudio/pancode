@@ -20,10 +20,10 @@ Each source path belongs to one patch. Apply the whole series before compiling. 
 2. **`0002-lock.patch`**: Require the managed configuration directory and filter bindings and native events through `panterm_policy.rs`. The exhaustive action match makes new Rio actions a compile-time decision.
 3. **`0003-fonts.patch`**: Embed JetBrains Mono Nerd Font and DejaVu and use DirectWrite for Windows fallback.
 4. **`0004-platform.patch`**: Adapt `rio-window` and `rio-notifier` for native menus, layout-aware macOS Option, window identity and desktop notifications.
-5. **`0005-terminal.patch`**: Route VT progress and refresh reports by pane, restrict SSH output before host side effects, collect child exit status and grow the PTY read buffer on demand.
+5. **`0005-terminal.patch`**: Route VT progress and refresh reports by pane, collect child exit status and grow the PTY read buffer on demand.
 6. **`0006-graphics.patch`**: Select the Windows GPU backend, share Vulkan pipelines, grow WebGPU glyph textures on demand and composite clipped pane layers in Sugarloaf.
 7. **`0007-window.patch`**: Handle startup, Windows tray handover, `window-state.toml`, monitor refresh and native events in PanTerm modules.
-8. **`0008-model.patch`**: Manage stable IDs, launch, transfers, parked tabs, grouping, exit policy, SSH attachment and `workspace.json` recovery. Read v1/v2/v3 and write v3 without replaying commands.
+8. **`0008-model.patch`**: Manage stable IDs, launch, transfers, parked tabs, grouping, exit policy and `workspace.json` recovery. Read v1/v2/v3 and write v3 without replaying commands.
 9. **`0009-strip.patch`**: Draw the strip, pins, folded groups, status marks, menus and recovery rail. `screen/panterm/strip.rs` routes actions by ID.
 10. **`0010-control.patch`**: Provide the local socket or pipe, WSL relay, legacy requests, `place-pane` and `watch-window`. See the [wire contract](../../src/lib/panterm/control-types.ts).
 11. **`0011-panes.patch`**: Manage split shares, floating rectangles, pane transfer, clipping, docking, pointer capture and wheel targeting in the layout, renderer and screen modules.
