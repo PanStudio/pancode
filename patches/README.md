@@ -6,9 +6,9 @@
 by pnpm's exact `patchedDependencies` entry.
 **pi-ai is unpatched.** The
 [Anthropic thread idle limit](#pi-ai-152-anthropic-thread-idle-limit) lives in PanCode's engine.
-The pi-tui patch has forty-seven hunks in fourteen `dist/` files and applies to the
+The pi-tui patch has eighty-six hunks in fourteen `dist/` files and applies to the
 published, unmodified 1.9.0 package. It carries the semantic edit and search
-operations that stock 1.9.0 keeps private, the search box placement inside the primary scroll view, the `Input` preload that is not an undo step, the regular-screen render memo, the
+operations that stock 1.9.0 keeps private, the long-draft `Editor` viewport scroll, incremental 2-slot wrap cache, visual-line copy-mark hook and keyboard selection seams, the search box placement inside the primary scroll view, the `Input` preload that is not an undo step, the regular-screen render memo, the
 kept-rows hook that lets that memo skip rows PanCode vouches for (including
 offscreen rows while a modal overlay is open and no image rows are present), the
 selection-text hook through which fullscreen copy rejoins wrapped prose, the
@@ -28,7 +28,7 @@ hunk total.
 
 | Hunks | Patched API | Required behavior | Why stock 1.9.0 is insufficient |
 | --- | --- | --- | --- |
-| 2: `components/editor.d.ts`, `components/editor.js` | `Editor.applyEdit` | Invoke undo and the six delete operations (character and word deletion in both directions, and deletion to line start and end) directly after PanCode resolves a semantic keyboard action, without passing through submission or a second keybinding lookup. | The edit operations are private and `handleInput` interprets bytes against configurable bindings. `setText` alone does not express the same undo, cursor and kill-ring semantics. |
+| 41: `components/editor.d.ts`, `components/editor.js` | `Editor.applyEdit`, `scrollBy`/`getScrollOffset`/`isOverflowing`/`getViewportMetrics` (`userScrolled`), 2-slot LRU incremental wrap cache, `formatVisualLine` copy-mark hook, and keyboard selection (`hasSelection`/`getSelection`/`clearSelection`/`getSelectedText`, `EditorTheme.selectionStyle`) | Invoke undo and the six delete operations directly after PanCode resolves a semantic keyboard action; scroll overflowing long drafts by wheel without cursor-follow snapping back until an edit or cursor move; reuse per-line wrapped chunks across renders and resizes; emit APC copy marks on wrapped draft rows so mouse copy rejoins wrapped lines; and support Shift+Arrows/Home/End/Ctrl+Arrows keyboard selection with themed highlighting. | The edit operations, scroll offset, layout/wrap pipeline, selection state and render loop are private on `Editor`, and `handleInput` / `render` do not expose viewport scroll state, incremental wrap caching, per-row formatting or keyboard selection. |
 | 2: `components/input.d.ts`, `components/input.js` | `Input.applyEdit` | The same operations plus `clear`, which keeps undo and kill-ring behavior. | The same private operations on `Input`. |
 | 2: `components/input.d.ts`, `components/input.js` | `InputOptions.initialValue` | A new `Input` starts with this text and the cursor after it, and that text is not an undo step, so Undo in the `/tree` label editor stops at the label it opened with. | `setValue` records an undo step on 1.9.0, and the undo stack is private, so a preloaded field let one Undo empty the label and Enter then removed it. |
 | 2: `alt-screen-search.d.ts`, `alt-screen-search.js` | `AltScreenSearchComponent.applyEdit("undo")` | Undo the whole search query and notify the query listener. | The overlay's `Input` is private, and so is the `undo` it would need, so a router cannot undo a query. |
@@ -63,7 +63,7 @@ auth boundary is PanCode application code and adds no dependency patch.
 ## What was removed
 
 The patch carried 26 hunks before the Pi 1.0 adoption series and carries
-forty-seven now: thirteen kept from then, and the `initialValue` hunks, the search-box margin hunk, the OSC 133 prefix check, the three
+eighty-six now: thirteen kept from then, the thirty-nine long-draft `Editor` hunks, and the `initialValue` hunks, the search-box margin hunk, the OSC 133 prefix check, the three
 kept-rows hunks, the no-change frame hunk, the two selection-text hunks, the selection entry-point hunk,
 the overlay press hunk, the word-joiner hunk, the selection scrollbar hunk, the
 auto-scroll edge hunk, the two flash-renewal hunks, the five layout hunks, the

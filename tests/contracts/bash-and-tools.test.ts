@@ -1690,7 +1690,7 @@ describe("atomic file mutations", () => {
 			const before = identity(target);
 			const result = success(await writeTool.run({ path: target, content }));
 			match(result.output, /diff skipped.*1 MiB/);
-			strictEqual(result.details?.diff, undefined);
+			strictEqual(result.details?.diffDoc, undefined);
 			deepStrictEqual(result.details?.file, { before, after: identity(target) });
 		}
 	});
@@ -1699,7 +1699,20 @@ describe("atomic file mutations", () => {
 		writeFileSync(target, "old\n");
 		const result = success(await writeTool.run({ path: target, content: "new" }));
 		match(result.output, /no longer ends with a newline/);
-		match(String(result.details?.diff), /new/);
+		const diffDoc = result.details?.diffDoc as
+			| {
+					body:
+						| { kind: "code"; rows: Array<{ kind: string; text: string }> }
+						| { kind: "prose"; blocks: Array<{ change: string; after?: string }> };
+			  }
+			| undefined;
+		ok(
+			diffDoc &&
+				(diffDoc.body.kind === "code"
+					? diffDoc.body.rows.some((r) => r.kind === "add" && r.text.includes("new"))
+					: diffDoc.body.kind === "prose" &&
+						diffDoc.body.blocks.some((b) => (b.change === "add" || b.change === "change") && b.after?.includes("new"))),
+		);
 	});
 
 	it("asks for validation only after an edit inside the working directory (335)", async (t) => {
@@ -1908,7 +1921,7 @@ describe("atomic file mutations", () => {
 			};
 			const result = await editTool.run({ path: process.argv[1], edits: [{ oldText: "target", newText: "edited" }] });
 			strictEqual(result.kind, "ok", JSON.stringify(result));
-			strictEqual(result.details.diff, undefined);
+			strictEqual(result.details.diffDoc, undefined);
 			match(result.output, /diff skipped.*1 MiB/);
 			const peakGrowthKiB = process.resourceUsage().maxRSS - baseline;
 			ok(peakGrowthKiB < 64 * 1024, "peak RSS growth exceeded 64 MiB: " + peakGrowthKiB);
@@ -2017,7 +2030,7 @@ describe("atomic file mutations", () => {
 			const result = success(await writeTool.run({ path: target, content: "replacement" }));
 			ok(grown);
 			strictEqual(bytesRead, 1024 * 1024 + 1);
-			strictEqual(result.details?.diff, undefined);
+			strictEqual(result.details?.diffDoc, undefined);
 			match(result.output, /diff skipped.*1 MiB/);
 			strictEqual(readFileSync(target, "utf8"), "replacement");
 		} finally {
@@ -2063,7 +2076,7 @@ describe("atomic file mutations", () => {
 		const replacement = "new\n".repeat(300000);
 		const result = success(await edit("small", replacement));
 		match(result.output, /diff skipped.*1 MiB/);
-		strictEqual(result.details?.diff, undefined);
+		strictEqual(result.details?.diffDoc, undefined);
 		strictEqual(readFileSync(target, "utf8"), replacement);
 	});
 });

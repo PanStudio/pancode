@@ -196,7 +196,7 @@ overrides:
   zod@<4.6.6: 4.6.6
 
 patchedDependencies:
-  '@earendil-works/pi-tui@1.9.0': c7990488b946b631319618a6e4349ee9e6686c362df75e757f8a78bfa0772f2c
+  '@earendil-works/pi-tui@1.9.0': c86c2622897e94bd0b9255ffd666c8326a3f360c4a38ac8779150c1dbc7734e8
 
 importers:
 
@@ -207,7 +207,7 @@ importers:
         version: 1.9.0(@modelcontextprotocol/sdk@1.32.2(zod@4.6.6))(@smithy/signature-v4@5.7.3)(google-auth-library@10.9.1)(undici@8.14.1)(ws@8.23.0)(zod@4.6.6)
       '@earendil-works/pi-tui':
         specifier: 1.9.0
-        version: 1.9.0(patch_hash=c7990488b946b631319618a6e4349ee9e6686c362df75e757f8a78bfa0772f2c)
+        version: 1.9.0(patch_hash=c86c2622897e94bd0b9255ffd666c8326a3f360c4a38ac8779150c1dbc7734e8)
       '@silvia-odwyer/photon-node':
         specifier: 0.3.4
         version: 0.3.4
@@ -3297,7 +3297,7 @@ snapshots:
 
   '@earendil-works/pi-telemetry@1.9.0': {}
 
-  '@earendil-works/pi-tui@1.9.0(patch_hash=c7990488b946b631319618a6e4349ee9e6686c362df75e757f8a78bfa0772f2c)':
+  '@earendil-works/pi-tui@1.9.0(patch_hash=c86c2622897e94bd0b9255ffd666c8326a3f360c4a38ac8779150c1dbc7734e8)':
     dependencies:
       get-east-asian-width: 1.6.0
       marked: 18.4.0

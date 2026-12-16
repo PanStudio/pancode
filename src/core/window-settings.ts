@@ -3,6 +3,7 @@
 /** User-only window settings read directly from settings.yaml before any session boots. */
 
 import { join } from "node:path";
+import { type ResolvedPantermAppearance, resolveAppearanceOptions } from "./appearance-settings.js";
 import { DEFAULT_SETTINGS } from "./defaults.js";
 import { parseSettingsText, readSettingsText } from "./settings-document.js";
 import { WINDOW_LAUNCH_TARGETS, WINDOW_START_STATES } from "./settings-schema.js";
@@ -14,6 +15,7 @@ export interface UserWindowSettings {
 	windowStartState: (typeof WINDOW_START_STATES)[number];
 	openAtLogin: boolean;
 	whatsNew: boolean;
+	readonly appearance: ResolvedPantermAppearance;
 }
 
 function pick<T extends string>(value: unknown, allowed: readonly T[], fallback: T): T {
@@ -34,5 +36,6 @@ export function readUserWindowSettings(configDir: string = resolvePancodeDirs().
 		windowStartState: pick(ui?.windowStartState, WINDOW_START_STATES, d.windowStartState),
 		openAtLogin: typeof ui?.openAtLogin === "boolean" ? ui.openAtLogin : d.openAtLogin,
 		whatsNew: typeof ui?.whatsNew === "boolean" ? ui.whatsNew : d.whatsNew,
+		appearance: resolveAppearanceOptions(ui),
 	};
 }

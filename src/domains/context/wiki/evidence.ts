@@ -9,11 +9,18 @@ import { parse } from "yaml";
 import { sha256Hex } from "../../../core/hash.js";
 import { gitExecFileSync } from "../../../core/internal-git-run.js";
 import { isSameOrDescendant, relativePathEscapes } from "../../../core/path-containment.js";
+import { safeResourceWrite } from "../../../core/safe-resource-write.js";
 import { enumerateWorkspaceFiles } from "../../../core/workspace-files.js";
 import { readWikiPage, resolveSourcePath, stripFrontmatter } from "./frontmatter.js";
 import { isGeneratedWikiFile, WIKI_INDEX, WIKI_QUICKSTART, wikiMarkdownFilesInDir } from "./layout.js";
 import type { WikiMarkdownEdit } from "./markdown.js";
-import { decodeWikiDestination, inspectWikiMarkdown, patchWikiMarkdown, repairWikiCitations } from "./markdown.js";
+import {
+	decodeWikiDestination,
+	inspectWikiMarkdown,
+	patchWikiMarkdown,
+	quoteWikiCitations,
+	repairWikiCitations,
+} from "./markdown.js";
 import type { WikiPlan } from "./plan.js";
 
 interface WikiPageEvidenceInput {
@@ -35,6 +42,8 @@ interface WikiPageEvidenceResult {
 	allReasons?: string[];
 	/** Changed body citations that passed individually, even when another reference failed. */
 	resolvedCitations?: Record<string, string>;
+	/** Present only when every failure is a malformed or unresolved inline citation. */
+	invalidInlineCitations?: ReadonlySet<string>;
 	/** Digest of the contained, regular draft bytes read by the shared inspector. */
 	draftHash?: string;
 	/** Coverage failures require substantive writing, not a mechanical repair pass. */
@@ -298,7 +307,7 @@ export function validateWikiPageEvidence(input: WikiPageEvidenceInput): WikiPage
 				cited,
 			);
 		if (
-			!/^[a-z][a-z\d+.-]*:\/\//i.test(cited) &&
+			!/^(?:[a-z_][a-z\d_]*=)?[a-z][a-z\d+.-]*:\/\//i.test(cited) &&
 			(pathLike || rootFile || /^(?:Makefile|Dockerfile|LICENSE)(?=[:#]|$)/.test(cited))
 		) {
 			references.add(cited);
@@ -504,6 +513,13 @@ export function validateWikiPageEvidence(input: WikiPageEvidenceInput): WikiPage
 		}
 		return [...declaredFiles].some((path) => literal.test(sourceText(path) ?? ""));
 	};
+	const invalidInlineCitations = new Set<string>();
+	const failCitation = (reference: string, reason: string): void => {
+		fail(reason);
+		// Never demote declared evidence or turn a containment failure into an example.
+		if (!declaredReferences.has(reference) && !isAbsolute(reference) && !reference.split(/[\\/]/).includes(".."))
+			invalidInlineCitations.add(reference);
+	};
 	for (const reference of references) {
 		const label = JSON.stringify(reference);
 		const match =
@@ -511,7 +527,7 @@ export function validateWikiPageEvidence(input: WikiPageEvidenceInput): WikiPage
 				reference,
 			);
 		if (!match) {
-			fail(`Repair citation ${label}: use path, path:line[-end], path#Lline[-Lend], or path::Name.`);
+			failCitation(reference, `Repair citation ${label}: use path, path:line[-end], path#Lline[-Lend], or path::Name.`);
 			continue;
 		}
 		const cited = match[1] ?? "";
@@ -537,7 +553,10 @@ export function validateWikiPageEvidence(input: WikiPageEvidenceInput): WikiPage
 			}
 			if (source === null) {
 				if (mention && groundedLayout(cited)) continue;
-				fail(`Replace or remove unresolved repository reference ${label}; inspect the current file path.`);
+				failCitation(
+					reference,
+					`Replace or remove unresolved repository reference ${label}; inspect the current file path.`,
+				);
 				continue;
 			}
 			const real = realpathSync(source);
@@ -640,6 +659,9 @@ export function validateWikiPageEvidence(input: WikiPageEvidenceInput): WikiPage
 		...(reasons.length === 0
 			? { dependencies: [...dependencies].sort() }
 			: { resolvedDependencies: [...dependencies].sort(), allReasons }),
+		...(invalidInlineCitations.size > 0 && invalidInlineCitations.size === allReasons.length
+			? { invalidInlineCitations }
+			: {}),
 		...(Object.keys(resolvedCitations).length > 0 ? { resolvedCitations } : {}),
 		...(coverageGaps.length > 0 ? { validationKind: "coverage" } : {}),
 		...(relevanceFlags.length > 0
@@ -654,6 +676,10 @@ export function inspectWikiPageEvidence(input: {
 	outputDir: string;
 	sourceRoot: string;
 	plan?: WikiPlan;
+	/** On interrupted runs, require nonempty bytes different from the seed (empty hash for no seed). */
+	changedFrom?: string;
+	/** Only after a repair dispatch: persist a quoted draft if it passes the full gate. */
+	quoteInvalidInline?: true;
 }): WikiPageEvidenceResult {
 	const fail = (reason: string): WikiPageEvidenceResult => ({
 		ok: false,
@@ -667,19 +693,38 @@ export function inspectWikiPageEvidence(input: {
 		if (!isSameOrDescendant(path, realpathSync(input.outputDir)) || !stat.isFile())
 			return fail("planned page must be a regular file inside wiki staging");
 		if (stat.size > 2 * 1024 * 1024) return fail("page exceeds the 2 MiB evidence-check limit; split or shorten it");
-		const content = readFileSync(path);
-		return {
-			...validateWikiPageEvidence({
-				pagePath: input.pagePath,
-				content: content.toString("utf8"),
-				sourceRoot: input.sourceRoot,
-				wikiLinks: wikiLinkInventory(
-					input.outputDir,
-					input.plan?.pages.map((page) => page.path),
-				),
-			}),
-			draftHash: sha256Hex(content),
+		const bytes = readFileSync(path);
+		const draftHash = sha256Hex(bytes);
+		const content = bytes.toString("utf8");
+		if (input.changedFrom !== undefined && (draftHash === input.changedFrom || !content.trim()))
+			return fail("writer left the planned draft unchanged or empty");
+		const check = {
+			pagePath: input.pagePath,
+			content,
+			sourceRoot: input.sourceRoot,
+			wikiLinks: wikiLinkInventory(
+				input.outputDir,
+				input.plan?.pages.map((page) => page.path),
+			),
 		};
+		const evidence = validateWikiPageEvidence(check);
+		if (input.quoteInvalidInline && evidence.invalidInlineCitations) {
+			const { body } = stripFrontmatter(content);
+			const quoted = quoteWikiCitations(body, evidence.invalidInlineCitations);
+			if (quoted !== body) {
+				const revised = content.slice(0, content.length - body.length) + quoted;
+				const checked = validateWikiPageEvidence({ ...check, content: revised });
+				if (checked.ok) {
+					try {
+						safeResourceWrite(path, revised, { encoding: "utf8" });
+					} catch {
+						return fail("could not save the corrected inline citations in the planned draft");
+					}
+					return { ...checked, draftHash: sha256Hex(revised) };
+				}
+			}
+		}
+		return { ...evidence, draftHash };
 	} catch {
 		return fail("writer finished without a readable planned page file");
 	}

@@ -86,6 +86,7 @@ const WINDOW_CHECKED_PURPOSES: ReadonlySet<BackgroundSurfaceId> = new Set([
 	"memory.retain",
 	"memory.classify",
 	"title",
+	"suggest",
 ]);
 
 /**
@@ -101,7 +102,7 @@ const NON_BILLABLE_COPILOT_PURPOSES: ReadonlySet<BackgroundSurfaceId> = new Set(
  * request holds. A router key does not identify one physical model server or
  * imply a one-slot limit; the configured protocol owns downstream routing.
  */
-interface BackgroundMemoryRoute {
+export interface BackgroundMemoryRoute {
 	client: TaskMemoryModelClient;
 	connectionId: string;
 	wireModelId: string;
@@ -115,7 +116,7 @@ interface BackgroundMemoryRoute {
  * What the background budget reads beside the route itself. Settings are the
  * snapshot the route was resolved from; spend is read when a step asks.
  */
-interface BackgroundBudgetInputs {
+export interface BackgroundBudgetInputs {
 	settings: Readonly<PancodeSettings>;
 	/** Priced session spend; absent where no session ledger exists, which reads as none. */
 	sessionSpendUsd?: () => number;
@@ -150,7 +151,7 @@ interface SideShareAttempt {
  * The side-share governor of one process (memory design 4.1), shared by every routing instance a call journal serves so
  * a call held by one counts for the others. Its counters fold from the session's own settled journal on each decision.
  */
-interface SideShareGovernor {
+export interface SideShareGovernor {
 	/**
 	 * The current session's settled journal; read before a decision, never between the decision and its hold. When it
 	 * cannot be read it names the current session with no records, so that session's holds and admissions still count.
@@ -255,7 +256,7 @@ function backgroundRouteFacts(
 	};
 }
 
-type AdmitBackgroundModelFlow = (destination: {
+export type AdmitBackgroundModelFlow = (destination: {
 	connectionId: string;
 	runtimeId: string;
 	wireModelId: string;
@@ -273,7 +274,7 @@ export function createBackgroundMemoryModelClient(
 	admitModelFlow?: AdmitBackgroundModelFlow,
 	sessionSpendUsd?: () => number,
 	sideShare?: SideShareGovernor,
-	role: "memory" | "title" = "memory",
+	role: "memory" | "title" | "suggest" = "memory",
 	callJournal?: BackgroundCallJournal,
 	announce = true,
 ): BackgroundMemoryRoute | null {
@@ -283,7 +284,10 @@ export function createBackgroundMemoryModelClient(
 		...(sessionSpendUsd === undefined ? {} : { sessionSpendUsd }),
 		...(sideShare === undefined ? {} : { sideShare }),
 	};
-	const resolution = resolveSideRoute(providers, settings, role, { announce, bus });
+	const resolution = resolveSideRoute(providers, settings, role, {
+		announce: role === "suggest" ? false : announce,
+		bus,
+	});
 	if (resolution.status !== "routed" || resolution.targets.length === 0) return null;
 	const prepareEntry = (entry: ResolvedSideTarget): BackgroundMemoryRoute => {
 		const connectionId = entry.target.connection.trim();
@@ -517,7 +521,7 @@ function backgroundMemoryEndpointKey(
 	);
 }
 
-function backgroundMemoryEndpointBusy(
+export function backgroundMemoryEndpointBusy(
 	providers: ProvidersContract,
 	endpointKey: string | null,
 	connections: ReadonlyArray<ConnectionDescriptor>,
@@ -545,7 +549,7 @@ function titleEndpointBusy(
 	return titleStreamUsage(endpointKey, foregroundEndpointKey) >= limit;
 }
 
-function prepareBackgroundMemoryRoute(
+export function prepareBackgroundMemoryRoute(
 	providers: ProvidersContract,
 	connectionId: string,
 	wireModelId: string,
@@ -553,7 +557,7 @@ function prepareBackgroundMemoryRoute(
 	bus: Pick<TelemetryHub, "emit"> | null,
 	connections: ReadonlyArray<ConnectionDescriptor>,
 	origin: CallRouteOrigin,
-	role: "memory" | "title",
+	role: "memory" | "title" | "suggest",
 	admitModelFlow?: AdmitBackgroundModelFlow,
 	budget?: BackgroundBudgetInputs,
 	thinkingLevel: ThinkingLevel = "off",
@@ -910,7 +914,7 @@ export function createBackgroundCallJournal(
 		return {
 			origin: origin ?? null,
 			acquire,
-			role: purpose === "title" ? "helper" : "memory",
+			role: purpose.startsWith("memory.") ? "memory" : "helper",
 			purpose,
 			...(route !== undefined ? { route } : {}),
 			connectionId,
@@ -925,7 +929,7 @@ export function createBackgroundCallJournal(
 }
 
 /** Opens a memory call's journal options; the governor, when present, is shared by every routing instance using it. */
-type BackgroundCallJournal = ((
+export type BackgroundCallJournal = ((
 	connectionId: string,
 	modelId: string,
 	purpose: BackgroundSurfaceId,

@@ -47,6 +47,7 @@ import { monitorToolSurface } from "./monitor-surface.js";
 import type { RegistryDeps, ToolRegistry } from "./registry/contract.js";
 import type { ReportToolDeps } from "./report.js";
 import { reportToolSurface } from "./report-surface.js";
+import { createScratchpadTool, type ScratchpadToolDeps } from "./scratchpad.js";
 import { createSelfCompactTool, type RequestSelfCompact } from "./self-compact.js";
 import { steerToolSurface } from "./steer-surface.js";
 import { createTerminalAdmissionHooks, terminalToolSurface } from "./terminal-surface.js";
@@ -57,6 +58,8 @@ interface ToolBootstrapDeps extends Omit<CoreToolBootstrapDeps, "mcpCapabilities
 	memoryRecall?: MemoryRecallDeps;
 	/** Present only when the session starts with `context.memory.surfaces.lessons: agent` or `side`; workers never get it. */
 	memoryNote?: MemoryNoteDeps;
+	/** Panos's per-repository working scratchpad; orchestrator-only, visibility follows `enabled()`. */
+	scratchpad?: ScratchpadToolDeps;
 	captureWorkerContext?: () => WorkerContextSnapshot | null;
 	dispatch?: DispatchContract;
 	jobTool?: BuiltinToolSurface;
@@ -186,6 +189,7 @@ export function registerAllTools(registry: ToolRegistry, deps: ToolBootstrapDeps
 		registry.register(
 			builtin(createMemoryNoteTool(deps.memoryNote), { path: "src/tools/memory-note.ts", scope: "core" }),
 		);
+	if (deps.scratchpad) registry.register(createScratchpadTool(deps.scratchpad));
 	if (deps.jobTool) registry.register(builtin(deps.jobTool, { path: "src/tools/job.ts", scope: "core" }));
 	if (deps.jobs && !deps.dispatch) {
 		const jobs = deps.jobs;

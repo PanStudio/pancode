@@ -25,6 +25,7 @@ export const CLOSED_ACTION_ORDER = [
 	"pancode.editor.clear",
 	"pancode.dictation.toggle",
 	"pancode.command.copy",
+	"pancode.suggestion.rotate",
 	"pancode.message.interrupt",
 	"pancode.message.dequeue",
 	"pancode.queue.open",
@@ -141,6 +142,8 @@ export interface ApplicationControllerDeps {
 	explainEscapeGuard: () => void;
 	/** Esc while the draft addresses a worker backs out of the steer and keeps the text. */
 	cancelSteerDraft?: () => boolean;
+	/** Esc on an empty composer dismisses a visible inline ghost suggestion (#55). */
+	dismissSuggestion?: () => boolean;
 	/**
 	 * Close a glance card (the `?` quick help) if one is up. Its rail says any key
 	 * closes it, so the key does only that: an Esc used to reach the run under it
@@ -565,6 +568,10 @@ export function createApplicationController(deps: ApplicationControllerDeps): Ap
 			return { consume: true };
 		}
 		if (isEscapeKey(data) && deps.cancelSteerDraft?.()) {
+			lastOwnerEscapeAt = deps.clock.now();
+			return { consume: true };
+		}
+		if (isEscapeKey(data) && deps.dismissSuggestion?.()) {
 			lastOwnerEscapeAt = deps.clock.now();
 			return { consume: true };
 		}

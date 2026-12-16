@@ -47,6 +47,7 @@ const OFF_CARD: ReadonlySet<PancodeKeybinding> = new Set([
 	"pancode.message.dequeue",
 	"pancode.model.cycleForward",
 	"pancode.model.cycleBackward",
+	"pancode.suggestion.rotate",
 ]);
 
 /** `rail`: Left reaches a mounted side rail; without one the card does not offer it. */
@@ -60,7 +61,7 @@ function composerRows(menuKey: string | null, wide: boolean, rail: boolean): Qui
 		{ key: asciiOnly() ? keyName("right") : GLYPH.right, verb: "tasks" },
 		...(rail ? [{ key: asciiOnly() ? keyName("left") : GLYPH.left, verb: "side rail" }] : []),
 		...(menuKey ? [{ key: menuKey, verb: wide ? "actions menu by letter" : "actions menu" }] : []),
-		{ key: "Esc", verb: "stop a run" },
+		{ key: "Esc", verb: wide ? "stop a run (keeps draft)" : "stop a run" },
 		{ key: `${keyName("ctrl+c")} ${GLYPH.times}2`, verb: "exit" },
 	];
 }

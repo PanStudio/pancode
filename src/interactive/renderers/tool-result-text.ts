@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
+import type { OutputStyle } from "../../core/defaults.js";
 import { isRecord } from "../../core/type-guards.js";
+import { type DiffDocument, fromPlainTextDiff } from "../../core/views/diff-model.js";
+import { projectDiff } from "../../core/views/diff-presentation.js";
 import { reviewDiffStat } from "../../core/views/diff-rows.js";
 import { formatSize } from "../../core/views/tool-words.js";
 import { stripTerminalSequences } from "../../engine/tui.js";
@@ -12,7 +15,7 @@ import { toolResultPresentationText } from "../../tools/result-disposition.js";
 import { cardRows } from "../card.js";
 import { GLYPH } from "../theme/index.js";
 import { shellCommandInk, toolOutputInk } from "./code-ink.js";
-import { renderDiffLines } from "./diff.js";
+import { renderDiffViewModel } from "./diff.js";
 import { groupWrappedRows } from "./preview.js";
 import { tryRenderJson, tryRenderXml } from "./structured.js";
 import {
@@ -351,69 +354,95 @@ function highlightBashCommand(command: string): string {
 	return shellCommandInk(sanitizeMultilineDisplayText(command).text).join("\n");
 }
 
-export function resultDiff(result: unknown): string | null {
+function isDiffDocument(value: unknown): value is DiffDocument {
+	return (
+		isRecord(value) &&
+		value.version === 1 &&
+		typeof value.kind === "string" &&
+		isRecord(value.summary) &&
+		typeof value.summary.addedLines === "number" &&
+		typeof value.summary.removedLines === "number" &&
+		isRecord(value.body) &&
+		typeof value.body.kind === "string"
+	);
+}
+
+function resultDiff(result: unknown): string | null {
 	const value = detailsOf(result)?.diff;
 	return typeof value === "string" && value.length > 0 ? value : null;
 }
 
 /**
- * Added and removed line counts of a mutation, read from the diff the tool
- * returned. These are the change facts a folded row carries in every style,
- * which is what lets Compact describe a change without its payload.
+ * Structured `DiffDocument` carried on `details.diffDoc`, falling back to
+ * parsing a plain-text `details.diff` string (for external/MCP tools or older
+ * ledger entries).
+ */
+export function resultDiffDoc(result: unknown): DiffDocument | null {
+	const details = detailsOf(result);
+	if (details === null) return null;
+	if (isDiffDocument(details.diffDoc)) return details.diffDoc;
+	if (typeof details.diff === "string" && details.diff.length > 0) {
+		return fromPlainTextDiff(redactSecretString(details.diff));
+	}
+	return null;
+}
+
+/**
+ * Added and removed line counts of a mutation, read from `details.diffDoc`
+ * summary when present or from the plain-text `details.diff` fallback.
+ * These are the change facts a folded row carries in every style, which is
+ * what lets Compact describe a change without its payload.
  */
 export function changeStat(result: unknown): { added: number; removed: number } | null {
+	const details = detailsOf(result);
+	if (details !== null && isDiffDocument(details.diffDoc)) {
+		const { addedLines, removedLines, newFile } = details.diffDoc.summary;
+		return addedLines + removedLines > 0 || newFile === true ? { added: addedLines, removed: removedLines } : null;
+	}
 	const diff = resultDiff(result);
 	return diff === null ? null : reviewDiffStat(diff);
 }
 
-const DIFF_CHANGE_ROW = new RegExp(`^[\\s${GLYPH.rail}]*[-+]\\s*\\d`, "u");
 const DIFF_CONTINUATION_ROW = new RegExp(`^[\\s${GLYPH.rail}]*[-+ ]\\s*${GLYPH.codeWrap} `, "u");
-
-/**
- * A preview too short for the whole diff opens at the first changed line: at 40 columns the leading context
- * filled the rows and the change itself sat behind the marker.
- */
-export function fromFirstChange(rows: readonly string[]): readonly string[] {
-	const first = rows.findIndex((row) => DIFF_CHANGE_ROW.test(stripTerminalSequences(row)));
-	return first > 0 ? rows.slice(first) : rows;
-}
-
-const DIFF_CONTEXT_ROW = new RegExp(`^[\\s${GLYPH.rail}]*\\d+ `, "u");
-
-/**
- * A preview too short for the whole diff folds each run of two or more unchanged lines between changes into one row,
- * so a second change is not pushed behind the preview's marker by the context around the first.
- */
-export function foldUnchangedRuns(lines: ReadonlyArray<readonly string[]>): string[][] {
-	const firstRow = (line: readonly string[] | undefined): string => stripTerminalSequences(line?.[0] ?? "");
-	let lastChange = -1;
-	lines.forEach((line, at) => {
-		if (DIFF_CHANGE_ROW.test(firstRow(line))) lastChange = at;
-	});
-	const out: string[][] = [];
-	let index = 0;
-	while (index < lines.length) {
-		let end = index;
-		while (end < lastChange && DIFF_CONTEXT_ROW.test(firstRow(lines[end]))) end += 1;
-		if (end - index >= 2) {
-			out.push([`${RAIL_NORMAL()}${theme.fg("foldedHint", `${GLYPH.ellipsis} ${end - index} unchanged lines`)}`]);
-			index = end;
-			continue;
-		}
-		out.push([...(lines[index] ?? [])]);
-		index += 1;
-	}
-	return out;
-}
 
 /** A diff's rows as file lines: a wrapped line's continuation rows belong to the line above them. */
 export function diffLines(rows: readonly string[]): string[][] {
 	return groupWrappedRows(rows, (row) => DIFF_CONTINUATION_ROW.test(stripTerminalSequences(row)));
 }
 
-export function renderMutationDiffBlock(diff: string, width: number, color: boolean): string[] {
+export interface RenderMutationDiffOptions {
+	style?: OutputStyle;
+	maxRows?: number;
+}
+
+export function renderMutationDiffBlock(
+	diffOrDoc: DiffDocument | string,
+	width: number,
+	color: boolean,
+	options: RenderMutationDiffOptions = {},
+): string[] {
+	const doc = typeof diffOrDoc === "string" ? fromPlainTextDiff(diffOrDoc) : diffOrDoc;
+	const style = options.style ?? "detailed";
+	const maxRows = options.maxRows !== undefined ? Math.max(0, Math.floor(options.maxRows)) : undefined;
+	if (maxRows === 0 && style !== "compact") return [];
+	const view = projectDiff(doc, style, maxRows !== undefined && maxRows > 0 ? { maxRows } : undefined);
 	const bodyWidth = Math.max(1, width - BODY_INDENT_VISIBLE_WIDTH);
-	return renderDiffLines(diff, bodyWidth, { color }).map((line) => `${RAIL_NORMAL()}${line}`);
+	const rendered = renderDiffViewModel(view, bodyWidth, { color });
+	if (maxRows !== undefined && maxRows > 0 && rendered.length > maxRows) {
+		if (maxRows === 1) {
+			const hidden = rendered.length;
+			const marker = `${GLYPH.ellipsis} ${hidden} more ${hidden === 1 ? "line" : "lines"}`;
+			return [`${RAIL_NORMAL()}${color ? theme.fg("foldedHint", marker) : marker}`];
+		}
+		const kept = rendered.slice(0, maxRows - 1);
+		const hidden = rendered.length - kept.length;
+		const marker = `${GLYPH.ellipsis} ${hidden} more ${hidden === 1 ? "line" : "lines"}`;
+		return [
+			...kept.map((line) => `${RAIL_NORMAL()}${line}`),
+			`${RAIL_NORMAL()}${color ? theme.fg("foldedHint", marker) : marker}`,
+		];
+	}
+	return rendered.map((line) => `${RAIL_NORMAL()}${line}`);
 }
 
 interface BashArgs {

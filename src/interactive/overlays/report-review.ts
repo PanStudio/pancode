@@ -47,7 +47,16 @@ export const HOST_REPORT_REVIEW_INPUT_GUARD_MS = 400;
 /** Burst extension applied while keys keep arriving inside a host-opened review's settle guard. */
 const HOST_REPORT_REVIEW_BURST_MS = 250;
 
-type ReportReviewStep = "review" | "masks" | "attach" | "bundle" | "send" | "sending" | "duplicates" | "done";
+type ReportReviewStep =
+	| "review"
+	| "forget"
+	| "masks"
+	| "attach"
+	| "bundle"
+	| "send"
+	| "sending"
+	| "duplicates"
+	| "done";
 
 /** The attach step's ticks. Only `attach` adds a bundle; the rest refine it and are off until ticked. */
 export interface ReportBundleChoice {
@@ -96,6 +105,13 @@ export interface ReportReviewOptions {
 	 * surface offers no bundle. A rejection is shown as the reason no bundle can be attached.
 	 */
 	bundle?(choice: ReportBundleChoice): Promise<ReportBundleView>;
+	/**
+	 * Permanently delete a saved local draft (and its bundle) after explicit operator confirmation on the forget step.
+	 * Absent for unsaved newly composed drafts, where `f` is hidden and inert.
+	 */
+	forget?(draft: ReportDraft): { ok: true; message: string } | { ok: false; reason: string };
+	/** Called when the operator modifies the draft in-overlay (edit, mask toggle, or credit toggle). */
+	onDraftChange?(draft: ReportDraft): void;
 	/** Esc on review: the host keeps the draft and closes the review. */
 	onCancel(draft: ReportDraft, plan: ReportPlan): void;
 	/** The send settled: the host closes the review and leaves a line in the transcript. */
@@ -112,6 +128,7 @@ export interface ReportReviewOptions {
 
 export type ReportReviewDone =
 	| { kind: "outcome"; outcome: ReportFlowOutcome }
+	| { kind: "forgotten"; id: string; message: string }
 	| { kind: "error"; message: string; draft: ReportDraft };
 
 interface ReportReview {
@@ -128,6 +145,7 @@ interface ReportReview {
 
 const STEP_LABEL: Readonly<Record<ReportReviewStep, string>> = {
 	review: "1/4 review",
+	forget: "1/4 forget?",
 	masks: "1/4 masks",
 	attach: "2/4 attach",
 	bundle: "2/4 bundle",
@@ -142,8 +160,13 @@ const HINTS: Readonly<Record<ReportReviewStep, ReadonlyArray<HintEntry>>> = {
 		{ key: "Enter", verb: "continue", critical: true },
 		{ key: "e", verb: "edit in $EDITOR", short: "edit" },
 		{ key: "m", verb: "mask or unmask a value", short: "masks" },
+		{ key: "f", verb: "forget draft", short: "forget" },
 		{ key: GLYPH.upDown, verb: "scroll" },
 		{ key: "Esc", verb: "cancel, keep a draft", short: "cancel", critical: true },
+	],
+	forget: [
+		{ key: "d", verb: "delete permanently", critical: true },
+		{ key: "Esc", verb: "back to review", critical: true },
 	],
 	masks: [
 		{ key: "Space", verb: "mask or unmask", short: "toggle", critical: true },
@@ -203,6 +226,248 @@ function maskDelta(before: ReadonlyArray<ReportMask>, after: ReadonlyArray<Repor
 	return `New since your edit: ${[...totals.entries()].map(([kind, count]) => maskNoun(kind, count)).join(", ")}.`;
 }
 
+interface DuplicatePending {
+	verdict: RelatedVerdict;
+	options: Array<{ value: DuplicateChoice; label: string }>;
+	cursor: number;
+	resolve: (choice: DuplicateChoice) => void;
+}
+
+interface ReviewRenderState {
+	step: ReportReviewStep;
+	draft: ReportDraft;
+	plan: ReportPlan;
+	scroll: number;
+	maskCursor: number;
+	masks: ReadonlyArray<ReportMask>;
+	editNote: string | null;
+	forgetRefusal: string | null;
+	bundleOffered: boolean;
+	choice: ReportBundleChoice;
+	built: ReportBundleView | null;
+	building: boolean;
+	bundleError: string | null;
+	pageScroll: number;
+	canCheckReplies: boolean;
+	replyCheck: boolean;
+	replanned: boolean;
+	duplicate: DuplicatePending | null;
+	finished: ReportReviewDone | null;
+}
+
+interface ReviewRenderResult {
+	lines: string[];
+	scroll?: number;
+	maxScroll?: number;
+	pageScroll?: number;
+	pageMax?: number;
+}
+
+function renderReportReviewStep(state: ReviewRenderState, width: number, rows: number): ReviewRenderResult {
+	const theme = pancodeTheme();
+	const w = Math.max(1, Math.floor(width));
+	const { step, draft, plan, finished } = state;
+	// A written file or an opened browser form has not reached GitHub yet.
+	const sentAlready =
+		finished?.kind === "outcome" &&
+		finished.outcome.kind === "sent" &&
+		["sent", "commented", "reacted"].includes(finished.outcome.result.status);
+	const head = wrapTextWithAnsi(
+		theme.fg(
+			"annotation",
+			`${planHeadline(plan, ` ${GLYPH.sep} `)}${sentAlready ? "" : ` ${GLYPH.sep} nothing sent yet`}`,
+		),
+		w,
+	);
+	const warn = (text: string): string[] => wrapTextWithAnsi(theme.fg("warning", `${GLYPH.warn} ${text}`), w);
+	const note = (text: string): string[] => wrapTextWithAnsi(theme.fg("annotation", text), w);
+	switch (step) {
+		case "review": {
+			const tail = [
+				...note(plan.maskSummary),
+				...(state.editNote !== null ? note(state.editNote) : []),
+				...(state.forgetRefusal !== null ? warn(state.forgetRefusal) : []),
+				...plan.gates.flatMap((gate) => warn(`Cannot send yet: ${gate}`)),
+			];
+			const document = [...plainRows(plan.rendered.body, w)];
+			const title = plainRows(plan.rendered.title, w).map((line) => theme.style("menuOption", line, { bold: true }));
+			const fixed = head.length + 1 + title.length + 1 + tail.length;
+			const budget = rows > 0 ? Math.max(3, rows - fixed) : DEFAULT_BODY_ROWS;
+			const fits = document.length <= budget;
+			const pane = windowRows(document, state.scroll, fits ? budget : budget - 1);
+			return {
+				lines: [
+					...head,
+					sectionRule(theme, w, "Title"),
+					...title,
+					sectionRule(theme, w, "Body, exactly as it will be sent"),
+					...pane.window,
+					...(pane.position === null ? [] : [positionRow(theme, pane.position, w)]),
+					...tail,
+				],
+				maxScroll: pane.maxScroll,
+				scroll: Math.min(state.scroll, pane.maxScroll),
+			};
+		}
+		case "forget":
+			return {
+				lines: [
+					...head,
+					sectionRule(theme, w, "Forget this draft?"),
+					...plainRows(`Draft: ${draft.id}`, w),
+					...plainRows(`Title: ${plan.rendered.title}`, w),
+					...note(plan.maskSummary),
+					"",
+					...warn(
+						"This permanently deletes the local draft and any diagnostic bundle from this machine. It cannot be undone.",
+					),
+				],
+			};
+		case "masks": {
+			const lines = [...head, sectionRule(theme, w, "What PanCode masked")];
+			state.masks.forEach((mask, index) => {
+				const secret = mask.id === SECRET_MASK_ID;
+				const masked = secret || !draft.unmasked.includes(mask.id);
+				lines.push(
+					...selectionRow(theme, {
+						focused: index === state.maskCursor,
+						label: `[${masked ? "x" : " "}] ${maskNoun(mask.kind, mask.count)}`,
+						meta: secret ? "always masked" : masked ? "masked" : "sent as written",
+						width: w,
+					}),
+				);
+			});
+			lines.push(...note("Values never leave this machine to be shown here; only their kind and count."));
+			return { lines };
+		}
+		case "attach": {
+			const tickRow = (on: boolean, key: string, label: string): string[] =>
+				wrapTextWithAnsi(`  [${on ? "x" : " "}] ${key}  ${label}`, w);
+			const offer = tickRow(state.choice.attach, "b", "Attach a diagnostic bundle: this session's telemetry mechanics");
+			if (!state.bundleOffered || !state.choice.attach)
+				return {
+					lines: [
+						...head,
+						sectionRule(theme, w, "Attach"),
+						...wrapTextWithAnsi("No diagnostic bundle is attached.", w),
+						...note("Only the title and body you just reviewed are sent."),
+						...(state.bundleOffered ? ["", ...offer] : []),
+					],
+				};
+			return {
+				lines: [
+					...head,
+					sectionRule(theme, w, "Attach"),
+					...offer,
+					...tickRow(state.choice.dataset, "d", "Also allow its mechanics in public datasets"),
+					...tickRow(state.choice.transcript, "t", "Include the transcript: your prompts and code"),
+					...tickRow(state.choice.anonymizeModels, "a", "Anonymize model ids"),
+					"",
+					...(state.building ? note(`Building the bundle${GLYPH.ellipsis}`) : []),
+					...(state.bundleError !== null ? warn(`No bundle can be attached: ${state.bundleError}`) : []),
+					...(state.built !== null ? state.built.summary.flatMap((line) => plainRows(line, w)) : []),
+					...(state.built !== null ? note("v shows every byte of it.") : []),
+				],
+			};
+		}
+		case "bundle": {
+			const document = (state.built?.pages ?? []).flatMap((line) => plainRows(line, w));
+			const budget = rows > 0 ? Math.max(3, rows - head.length - 2) : DEFAULT_BODY_ROWS;
+			const pane = windowRows(document, state.pageScroll, budget);
+			return {
+				lines: [
+					...head,
+					sectionRule(theme, w, `Bundle sha256 ${state.built?.sha256.slice(0, 12) ?? ""}`),
+					...pane.window,
+					...(pane.position === null ? [] : [positionRow(theme, pane.position, w)]),
+				],
+				pageMax: pane.maxScroll,
+				pageScroll: Math.min(state.pageScroll, pane.maxScroll),
+			};
+		}
+		case "send":
+		case "sending": {
+			const login = plan.postedAs.startsWith("posted as ") ? plan.postedAs.slice("posted as ".length) : "me";
+			return {
+				lines: [
+					...head,
+					sectionRule(theme, w, step === "sending" ? `Sending${GLYPH.ellipsis}` : "Send"),
+					...wrapTextWithAnsi("Sending will, in this order:", w),
+					...plan.actions.flatMap((action, index) => wrapTextWithAnsi(`  ${index + 1}. ${action}`, w)),
+					"",
+					...wrapTextWithAnsi(`  [${plan.credit ? "x" : " "}] Credit ${login} in the release notes when this is fixed`, w),
+					...(state.canCheckReplies
+						? wrapTextWithAnsi(
+								`  [${state.replyCheck ? "x" : " "}] Check this issue once a day for a maintainer's reply, using your gh`,
+								w,
+							)
+						: []),
+					...(state.choice.attach && state.built !== null
+						? note(
+								`The diagnostic bundle (sha256 ${state.built.sha256.slice(0, 12)}) is kept on this machine with the report; pancode report show ${draft.id} --bundle prints it.`,
+							)
+						: []),
+					...(plan.rateWarning !== null ? warn(plan.rateWarning) : []),
+					...(step === "send" && state.replanned
+						? warn("This report would go another way than shown before; nothing was sent. s sends it as listed above.")
+						: []),
+				],
+			};
+		}
+		case "duplicates": {
+			const pending = state.duplicate;
+			const lines = [...head, sectionRule(theme, w, "This may already be reported")];
+			if (pending === null) return { lines };
+			if ("issue" in pending.verdict) lines.push(...plainRows(relatedLine(pending.verdict.issue), w), "");
+			pending.options.forEach((option, index) => {
+				lines.push(...selectionRow(theme, { focused: index === pending.cursor, label: option.label, width: w }));
+			});
+			return { lines };
+		}
+		case "done": {
+			const lines = [...head, sectionRule(theme, w, "Done")];
+			if (finished === null) return { lines };
+			if (finished.kind === "forgotten")
+				return {
+					lines: [...lines, ...plainRows(finished.message, w), ...note("/report status lists your remaining reports.")],
+				};
+			if (finished.kind === "error")
+				return {
+					lines: [
+						...lines,
+						...warn(`Not sent: ${finished.message}.`),
+						...note("The draft is kept; /report status lists it."),
+					],
+				};
+			const outcome = finished.outcome;
+			if (outcome.kind === "stopped")
+				return {
+					lines: [
+						...lines,
+						...wrapTextWithAnsi("Nothing was sent.", w),
+						...note("Kept as a draft; /report status lists it."),
+					],
+				};
+			if (outcome.result.status === "failed")
+				return {
+					lines: [
+						...lines,
+						...warn(sentLine(outcome.result)),
+						...note(`The draft is kept; /report send ${outcome.draft.id} tries again.`),
+					],
+				};
+			return {
+				lines: [
+					...lines,
+					...plainRows(sentLine(outcome.result), w),
+					...wrapTextWithAnsi(REPORT_THANKS, w),
+					...note("/report status lists it."),
+				],
+			};
+		}
+	}
+}
+
 function createReportReview(options: ReportReviewOptions): ReportReview {
 	let draft = options.draft;
 	let plan = options.plan(draft);
@@ -211,12 +476,8 @@ function createReportReview(options: ReportReviewOptions): ReportReview {
 	let maxScroll = 0;
 	let maskCursor = 0;
 	let editNote: string | null = null;
-	let duplicate: {
-		verdict: RelatedVerdict;
-		options: Array<{ value: DuplicateChoice; label: string }>;
-		cursor: number;
-		resolve: (choice: DuplicateChoice) => void;
-	} | null = null;
+	let forgetRefusal: string | null = null;
+	let duplicate: DuplicatePending | null = null;
 	let finished: ReportReviewDone | null = null;
 	let sent = false;
 	let replanned = false;
@@ -273,7 +534,9 @@ function createReportReview(options: ReportReviewOptions): ReportReview {
 	remember();
 
 	const replan = (next: ReportDraft): void => {
+		const changed = next !== draft;
 		draft = next;
+		if (changed) options.onDraftChange?.(next);
 		plan = options.plan(draft);
 		remember();
 	};
@@ -367,6 +630,7 @@ function createReportReview(options: ReportReviewOptions): ReportReview {
 					if (edited !== null) {
 						replan(edited);
 						editNote = maskDelta(before, plan.masks);
+						forgetRefusal = null;
 						scroll = 0;
 						if (guarded) stepRendered = false;
 					}
@@ -376,8 +640,30 @@ function createReportReview(options: ReportReviewOptions): ReportReview {
 						go("masks");
 						return;
 					}
+				} else if (matchesKey(data, "f") && options.forget !== undefined) {
+					forgetRefusal = null;
+					go("forget");
+					return;
 				}
 				options.requestRender();
+				return;
+			}
+			case "forget": {
+				if (matchesKey(data, "escape")) {
+					go("review");
+					return;
+				}
+				// Enter and f are strictly inert on the forget confirmation step; only explicit `d` deletes.
+				if (matchesKey(data, "d") && options.forget !== undefined) {
+					const result = options.forget(draft);
+					if (result.ok) {
+						finished = { kind: "forgotten", id: draft.id, message: result.message };
+						go("done");
+					} else {
+						forgetRefusal = result.reason;
+						go("review");
+					}
+				}
 				return;
 			}
 			case "masks": {
@@ -476,170 +762,36 @@ function createReportReview(options: ReportReviewOptions): ReportReview {
 			}
 			stepRendered = true;
 		}
-		const theme = pancodeTheme();
-		const w = Math.max(1, Math.floor(width));
-		// A written file or an opened browser form has not reached GitHub yet.
-		const sentAlready =
-			finished?.kind === "outcome" &&
-			finished.outcome.kind === "sent" &&
-			["sent", "commented", "reacted"].includes(finished.outcome.result.status);
-		const head = wrapTextWithAnsi(
-			theme.fg(
-				"annotation",
-				`${planHeadline(plan, ` ${GLYPH.sep} `)}${sentAlready ? "" : ` ${GLYPH.sep} nothing sent yet`}`,
-			),
-			w,
+		const result = renderReportReviewStep(
+			{
+				step,
+				draft,
+				plan,
+				scroll,
+				maskCursor,
+				masks: maskList(),
+				editNote,
+				forgetRefusal,
+				bundleOffered: options.bundle !== undefined,
+				choice,
+				built,
+				building,
+				bundleError,
+				pageScroll,
+				canCheckReplies: canCheckReplies(),
+				replyCheck,
+				replanned,
+				duplicate,
+				finished,
+			},
+			width,
+			rows,
 		);
-		const warn = (text: string): string[] => wrapTextWithAnsi(theme.fg("warning", `${GLYPH.warn} ${text}`), w);
-		const note = (text: string): string[] => wrapTextWithAnsi(theme.fg("annotation", text), w);
-		switch (step) {
-			case "review": {
-				const tail = [
-					...note(plan.maskSummary),
-					...(editNote !== null ? note(editNote) : []),
-					...plan.gates.flatMap((gate) => warn(`Cannot send yet: ${gate}`)),
-				];
-				const document = [...plainRows(plan.rendered.body, w)];
-				const title = plainRows(plan.rendered.title, w).map((line) => theme.style("menuOption", line, { bold: true }));
-				const fixed = head.length + 1 + title.length + 1 + tail.length;
-				const budget = rows > 0 ? Math.max(3, rows - fixed) : DEFAULT_BODY_ROWS;
-				const fits = document.length <= budget;
-				const pane = windowRows(document, scroll, fits ? budget : budget - 1);
-				maxScroll = pane.maxScroll;
-				scroll = Math.min(scroll, maxScroll);
-				return [
-					...head,
-					sectionRule(theme, w, "Title"),
-					...title,
-					sectionRule(theme, w, "Body, exactly as it will be sent"),
-					...pane.window,
-					...(pane.position === null ? [] : [positionRow(theme, pane.position, w)]),
-					...tail,
-				];
-			}
-			case "masks": {
-				const lines = [...head, sectionRule(theme, w, "What PanCode masked")];
-				maskList().forEach((mask, index) => {
-					const secret = mask.id === SECRET_MASK_ID;
-					const masked = secret || !draft.unmasked.includes(mask.id);
-					lines.push(
-						...selectionRow(theme, {
-							focused: index === maskCursor,
-							label: `[${masked ? "x" : " "}] ${maskNoun(mask.kind, mask.count)}`,
-							meta: secret ? "always masked" : masked ? "masked" : "sent as written",
-							width: w,
-						}),
-					);
-				});
-				lines.push(...note("Values never leave this machine to be shown here; only their kind and count."));
-				return lines;
-			}
-			case "attach": {
-				const tickRow = (on: boolean, key: string, label: string): string[] =>
-					wrapTextWithAnsi(`  [${on ? "x" : " "}] ${key}  ${label}`, w);
-				const offer = tickRow(choice.attach, "b", "Attach a diagnostic bundle: this session's telemetry mechanics");
-				if (options.bundle === undefined || !choice.attach)
-					return [
-						...head,
-						sectionRule(theme, w, "Attach"),
-						...wrapTextWithAnsi("No diagnostic bundle is attached.", w),
-						...note("Only the title and body you just reviewed are sent."),
-						...(options.bundle !== undefined ? ["", ...offer] : []),
-					];
-				return [
-					...head,
-					sectionRule(theme, w, "Attach"),
-					...offer,
-					...tickRow(choice.dataset, "d", "Also allow its mechanics in public datasets"),
-					...tickRow(choice.transcript, "t", "Include the transcript: your prompts and code"),
-					...tickRow(choice.anonymizeModels, "a", "Anonymize model ids"),
-					"",
-					...(building ? note(`Building the bundle${GLYPH.ellipsis}`) : []),
-					...(bundleError !== null ? warn(`No bundle can be attached: ${bundleError}`) : []),
-					...(built !== null ? built.summary.flatMap((line) => plainRows(line, w)) : []),
-					...(built !== null ? note("v shows every byte of it.") : []),
-				];
-			}
-			case "bundle": {
-				const document = (built?.pages ?? []).flatMap((line) => plainRows(line, w));
-				const budget = rows > 0 ? Math.max(3, rows - head.length - 2) : DEFAULT_BODY_ROWS;
-				const pane = windowRows(document, pageScroll, budget);
-				pageMax = pane.maxScroll;
-				pageScroll = Math.min(pageScroll, pageMax);
-				return [
-					...head,
-					sectionRule(theme, w, `Bundle sha256 ${built?.sha256.slice(0, 12) ?? ""}`),
-					...pane.window,
-					...(pane.position === null ? [] : [positionRow(theme, pane.position, w)]),
-				];
-			}
-			case "send":
-			case "sending": {
-				const login = plan.postedAs.startsWith("posted as ") ? plan.postedAs.slice("posted as ".length) : "me";
-				return [
-					...head,
-					sectionRule(theme, w, step === "sending" ? `Sending${GLYPH.ellipsis}` : "Send"),
-					...wrapTextWithAnsi("Sending will, in this order:", w),
-					...plan.actions.flatMap((action, index) => wrapTextWithAnsi(`  ${index + 1}. ${action}`, w)),
-					"",
-					...wrapTextWithAnsi(`  [${plan.credit ? "x" : " "}] Credit ${login} in the release notes when this is fixed`, w),
-					...(canCheckReplies()
-						? wrapTextWithAnsi(
-								`  [${replyCheck ? "x" : " "}] Check this issue once a day for a maintainer's reply, using your gh`,
-								w,
-							)
-						: []),
-					...(choice.attach && built !== null
-						? note(
-								`The diagnostic bundle (sha256 ${built.sha256.slice(0, 12)}) is kept on this machine with the report; pancode report show ${draft.id} --bundle prints it.`,
-							)
-						: []),
-					...(plan.rateWarning !== null ? warn(plan.rateWarning) : []),
-					...(step === "send" && replanned
-						? warn("This report would go another way than shown before; nothing was sent. s sends it as listed above.")
-						: []),
-				];
-			}
-			case "duplicates": {
-				const pending = duplicate;
-				const lines = [...head, sectionRule(theme, w, "This may already be reported")];
-				if (pending === null) return lines;
-				if ("issue" in pending.verdict) lines.push(...plainRows(relatedLine(pending.verdict.issue), w), "");
-				pending.options.forEach((option, index) => {
-					lines.push(...selectionRow(theme, { focused: index === pending.cursor, label: option.label, width: w }));
-				});
-				return lines;
-			}
-			case "done": {
-				const lines = [...head, sectionRule(theme, w, "Done")];
-				if (finished === null) return lines;
-				if (finished.kind === "error")
-					return [
-						...lines,
-						...warn(`Not sent: ${finished.message}.`),
-						...note("The draft is kept; /report status lists it."),
-					];
-				const outcome = finished.outcome;
-				if (outcome.kind === "stopped")
-					return [
-						...lines,
-						...wrapTextWithAnsi("Nothing was sent.", w),
-						...note("Kept as a draft; /report status lists it."),
-					];
-				if (outcome.result.status === "failed")
-					return [
-						...lines,
-						...warn(sentLine(outcome.result)),
-						...note(`The draft is kept; /report send ${outcome.draft.id} tries again.`),
-					];
-				return [
-					...lines,
-					...plainRows(sentLine(outcome.result), w),
-					...wrapTextWithAnsi(REPORT_THANKS, w),
-					...note("/report status lists it."),
-				];
-			}
-		}
+		if (result.maxScroll !== undefined) maxScroll = result.maxScroll;
+		if (result.scroll !== undefined) scroll = result.scroll;
+		if (result.pageMax !== undefined) pageMax = result.pageMax;
+		if (result.pageScroll !== undefined) pageScroll = result.pageScroll;
+		return result.lines;
 	};
 
 	return {
@@ -653,8 +805,13 @@ function createReportReview(options: ReportReviewOptions): ReportReview {
 		handleInput,
 		title: () => `${REPORT_REVIEW_TITLE} ${GLYPH.sep} ${STEP_LABEL[step]}`,
 		hints: () => {
-			if (step === "review" && plan.gates.length > 0) return HINTS.review.filter((hint) => hint.key !== "Enter");
-			if (step === "review" && known.size === 0) return HINTS.review.filter((hint) => hint.key !== "m");
+			if (step === "review")
+				return HINTS.review.filter((hint) => {
+					if (hint.key === "Enter") return plan.gates.length === 0;
+					if (hint.key === "m") return known.size > 0;
+					if (hint.key === "f") return options.forget !== undefined;
+					return true;
+				});
 			if (step === "attach") {
 				const offered = options.bundle !== undefined;
 				return HINTS.attach.filter((hint) => {

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+export { createBackgroundCallJournal } from "./background-route.js";
 export { proposeMemoryFromClaim, recordClaimRegressions } from "./claim-link.js";
 export { compactionFailureOf } from "./compaction/checkpoint-validation.js";
 export { checkoutWithholding, consolidateMemory, type MemoryConsolidation } from "./consolidate.js";
@@ -22,6 +23,20 @@ export {
 export { completedLessonSource } from "./history-review.js";
 export { lessonSubject } from "./lesson-evidence.js";
 export { createTaskMemoryTelemetrySink, type TaskMemoryTelemetryDecision } from "./memory-events.js";
+export {
+	createNextPromptSuggestionService,
+	evaluateSuggestionRouteEligibility,
+	generateNextPromptSuggestions,
+	type NextPromptSuggestionInput,
+	type NextPromptSuggestionOutcome,
+	type NextPromptSuggestionService,
+	type NextPromptSuggestionServiceOptions,
+	type NextPromptSuggestionSkipReason,
+	type NextPromptSuggestions,
+	parseNextPromptSuggestions,
+	type SuggestionRouteEligibility,
+	sanitizeSuggestionText,
+} from "./next-prompt-suggestions.js";
 export {
 	approveMemoryRecord,
 	type ClearedMemoryRegressions,
@@ -66,6 +81,27 @@ export { proposeMemoryFromEvidence } from "./proposal.js";
 export { type RecallUseEntry, readRecallUseLedger } from "./recall-use.js";
 export { markMemoryOffRecording } from "./recording-marker.js";
 export { MemoryRuntime } from "./runtime.js";
+export {
+	clearScratchpadEntries,
+	exportScratchpadEntries,
+	getScratchpadEntry,
+	listScratchpadEntries,
+	retireScratchpadEntry,
+	type ScratchpadClearInput,
+	type ScratchpadClearResult,
+	type ScratchpadEntry,
+	type ScratchpadEvictedEntry,
+	type ScratchpadGetResult,
+	type ScratchpadListResult,
+	type ScratchpadOptions,
+	type ScratchpadRepositoryIdentity,
+	type ScratchpadRetireResult,
+	type ScratchpadSelector,
+	type ScratchpadSetInput,
+	type ScratchpadSetResult,
+	type ScratchpadStoreFile,
+	setScratchpadEntry,
+} from "./scratchpad.js";
 export {
 	generateSemanticSessionTitle,
 	prepareSemanticTitleInput,

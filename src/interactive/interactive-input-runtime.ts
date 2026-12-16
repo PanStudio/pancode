@@ -55,6 +55,8 @@ export interface InteractiveInputRuntimeDeps {
 	/** A slash command typed under an open approval card waits until the card is answered. */
 	explainSlashUnderApproval?: (command: string) => void;
 	cancelSteerDraft?: () => boolean;
+	/** Dismiss a visible inline ghost suggestion on closed-composer Esc (#55). */
+	dismissSuggestion?: () => boolean;
 	hasActiveEditorBash?: () => boolean;
 	explainSearchUnavailable?: () => void;
 	explainThinkingUnavailable?: () => void;
@@ -121,6 +123,8 @@ export interface InteractiveInputRuntimeDeps {
 		hasApprovalCommand?(): boolean;
 		/** Copy the latest structured approval command to the system clipboard (write-only). */
 		copyCommand?(): void;
+		/** Rotate inline next-prompt suggestions on a clean empty composer (#55). */
+		rotateSuggestion?(): boolean;
 		/** Start or stop dictation into the draft; returns false when blocked by a non-composer surface. */
 		dictate?(): boolean;
 		/** True while dictation is active so its trigger can stop from any surface without starting over modals. */
@@ -566,6 +570,7 @@ function buildKeyActionDeps(
 		...(deps.actions.recordFeature ? { recordFeature: deps.actions.recordFeature } : {}),
 		openExternalEditor: deps.editorSubmit.openExternalEditorForInput,
 		...(deps.actions.copyCommand ? { copyCommand: deps.actions.copyCommand } : {}),
+		...(deps.actions.rotateSuggestion ? { rotateSuggestion: deps.actions.rotateSuggestion } : {}),
 		...(deps.actions.dictate ? { dictate: deps.actions.dictate } : {}),
 		clearDraft,
 		interruptWithMessage: deps.editorSubmit.interruptFromEditor,
@@ -936,6 +941,7 @@ export function createInteractiveInputRuntime(deps: InteractiveInputRuntimeDeps)
 		explainProtectedExit: () => deps.explainProtectedExit?.(),
 		explainEscapeGuard: () => deps.explainEscapeGuard?.(),
 		...(deps.cancelSteerDraft ? { cancelSteerDraft: deps.cancelSteerDraft } : {}),
+		...(deps.dismissSuggestion ? { dismissSuggestion: deps.dismissSuggestion } : {}),
 		closeGlance: () => {
 			if (!quickHelp?.isOpen()) return false;
 			quickHelp.close();
@@ -989,76 +995,7 @@ export function createInteractiveInputRuntime(deps: InteractiveInputRuntimeDeps)
 				deps.requestRender();
 			} else deps.overlay.closeOverlay();
 		},
-		matchesRepeatableInput: (data) => {
-			// Safety takes precedence over hostile user collisions.
-			if (
-				PANCODE_APP_KEYBINDING_IDS.some(
-					(id) =>
-						id !== "pancode.exit" &&
-						(id !== "pancode.sidebar.toggle" || deps.actions.toggleSidebar !== undefined) &&
-						(id !== "pancode.header.focus" || deps.actions.headerFocus !== undefined) &&
-						deps.keybindings.matches(data, id),
-				)
-			)
-				return false;
-			if (deps.keybindings.matches(data, "pancode.exit"))
-				return matchesKey(data, "ctrl+d") && deps.editor.getText().length > 0 && deps.overlay.getState() === "closed";
-			if (
-				["pancode.exit", "pancode.leader", "tui.input.submit", "tui.select.confirm", "tui.select.cancel"].some((id) =>
-					deps.keybindings.matches(data, id as Keybinding),
-				) ||
-				matchesKey(data, "ctrl+c") ||
-				matchesKey(data, "escape")
-			)
-				return false;
-			const editable =
-				deps.overlay.getState() === "closed" ||
-				deps.overlay.getState() === "permission-confirm" ||
-				(deps.overlay.getState() === "dispatch-board" && deps.dispatchBoard.isInlineSteerOpen?.() === true) ||
-				search() !== null ||
-				owner().keyboardScope === "edit";
-			if (editable && (decodePrintableKey(data) !== undefined || deps.keybindings.matches(data, "tui.input.newLine")))
-				return true;
-			const navigation = ["up", "down", "left", "right", "home", "end", "pageUp", "pageDown"] as const;
-			if (navigation.some((key) => matchesKey(data, key))) return true;
-			if (
-				deps.overlay.getState() !== "closed" &&
-				["tui.select.up", "tui.select.down"].some((id) => deps.keybindings.matches(data, id as Keybinding))
-			)
-				return true;
-			if (
-				deps.overlay.getState() === "closed" &&
-				["pageUp", "pageDown", "top", "bottom", "previousPrompt", "nextPrompt"].some((name) =>
-					deps.keybindings.matches(data, `tui.altScreen.${name}` as Keybinding),
-				)
-			)
-				return true;
-			return (
-				(deps.overlay.getState() === "closed" ||
-					search() !== null ||
-					owner().keyboardScope === "edit" ||
-					deps.overlay.getState() === "permission-confirm") &&
-				[
-					"undo",
-					"yank",
-					"yankPop",
-					"cursorLeft",
-					"cursorRight",
-					"cursorWordLeft",
-					"cursorWordRight",
-					"cursorLineStart",
-					"cursorLineEnd",
-					"deleteCharBackward",
-					"deleteCharForward",
-					"deleteWordBackward",
-					"deleteWordForward",
-					"deleteToLineStart",
-					"deleteToLineEnd",
-					"historyPrevious",
-					"historyNext",
-				].some((name) => deps.keybindings.matches(data, `tui.editor.${name}` as Keybinding))
-			);
-		},
+		matchesRepeatableInput: (data) => matchesRepeatableInput(data, deps, search, owner),
 		clock: deps.clock ?? { now: () => performance.now() },
 		signals: deps.signals ?? {
 			takeInterruptOwnership: () => getTerminationCoordinator().releaseInterruptOwnership(),
@@ -1150,6 +1087,103 @@ export function createInteractiveInputRuntime(deps: InteractiveInputRuntimeDeps)
 		return controller.handleInput(data);
 	});
 	return controller;
+}
+
+function matchesRepeatableInput(
+	data: string,
+	deps: InteractiveInputRuntimeDeps,
+	search: () => TuiAltScreen | null,
+	owner: () => ReturnType<typeof keyboardOwner>,
+): boolean {
+	// Safety takes precedence over hostile user collisions.
+	if (
+		PANCODE_APP_KEYBINDING_IDS.some(
+			(id) =>
+				id !== "pancode.exit" &&
+				(id !== "pancode.sidebar.toggle" || deps.actions.toggleSidebar !== undefined) &&
+				(id !== "pancode.header.focus" || deps.actions.headerFocus !== undefined) &&
+				deps.keybindings.matches(data, id),
+		)
+	)
+		return false;
+	if (deps.keybindings.matches(data, "pancode.exit"))
+		return matchesKey(data, "ctrl+d") && deps.editor.getText().length > 0 && deps.overlay.getState() === "closed";
+	if (
+		["pancode.exit", "pancode.leader", "tui.input.submit", "tui.select.confirm", "tui.select.cancel"].some((id) =>
+			deps.keybindings.matches(data, id as Keybinding),
+		) ||
+		matchesKey(data, "ctrl+c") ||
+		matchesKey(data, "escape")
+	)
+		return false;
+	const editable =
+		deps.overlay.getState() === "closed" ||
+		deps.overlay.getState() === "permission-confirm" ||
+		(deps.overlay.getState() === "dispatch-board" && deps.dispatchBoard.isInlineSteerOpen?.() === true) ||
+		search() !== null ||
+		owner().keyboardScope === "edit";
+	if (editable && (decodePrintableKey(data) !== undefined || deps.keybindings.matches(data, "tui.input.newLine")))
+		return true;
+	const navigation = [
+		"up",
+		"down",
+		"left",
+		"right",
+		"home",
+		"end",
+		"pageUp",
+		"pageDown",
+		"shift+up",
+		"shift+down",
+		"shift+left",
+		"shift+right",
+		"shift+home",
+		"shift+end",
+		"shift+ctrl+left",
+		"shift+alt+left",
+		"shift+ctrl+right",
+		"shift+alt+right",
+	] as const;
+	if (navigation.some((key) => matchesKey(data, key))) return true;
+	if (
+		deps.overlay.getState() !== "closed" &&
+		["tui.select.up", "tui.select.down"].some((id) => deps.keybindings.matches(data, id as Keybinding))
+	)
+		return true;
+	if (
+		deps.overlay.getState() === "closed" &&
+		["pageUp", "pageDown", "top", "bottom", "previousPrompt", "nextPrompt"].some((name) =>
+			deps.keybindings.matches(data, `tui.altScreen.${name}` as Keybinding),
+		)
+	)
+		return true;
+	return (
+		(deps.overlay.getState() === "closed" ||
+			search() !== null ||
+			owner().keyboardScope === "edit" ||
+			deps.overlay.getState() === "permission-confirm") &&
+		[
+			"undo",
+			"yank",
+			"yankPop",
+			"cursorLeft",
+			"cursorRight",
+			"cursorWordLeft",
+			"cursorWordRight",
+			"cursorLineStart",
+			"cursorLineEnd",
+			"deleteCharBackward",
+			"deleteCharForward",
+			"deleteWordBackward",
+			"deleteWordForward",
+			"deleteToLineStart",
+			"deleteToLineEnd",
+			"pageUp",
+			"pageDown",
+			"historyPrevious",
+			"historyNext",
+		].some((name) => deps.keybindings.matches(data, `tui.editor.${name}` as Keybinding))
+	);
 }
 
 function classifyInputAction(data: string, deps: InteractiveInputRuntimeDeps): RenderInputAction {

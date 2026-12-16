@@ -26,6 +26,7 @@ import { explainProtectedExit } from "../interactive-exit-explanation.js";
 import { createInteractiveInputRuntime } from "../interactive-input-runtime.js";
 import { dispatchInteractiveAction } from "../interactive-key-actions.js";
 import { resolveAvailableThinkingLevels } from "../interactive-slash-runtime.js";
+import { actionKeyLabel } from "../keybinding-manager.js";
 import type { RailFocusOwner } from "../keyboard-owner.js";
 import { releaseRegularDock } from "../layout.js";
 import { createPantermShellShortcut } from "../panterm-shell.js";
@@ -638,8 +639,84 @@ function wireFooterAndDockChrome(params: {
 	});
 }
 
+function draftClearedNoticeText(): string {
+	const resolvedUndo = actionKeyLabel("tui.editor.undo");
+	return resolvedUndo ? `Draft cleared ${GLYPH.sep} ${resolvedUndo} brings it back` : "Draft cleared";
+}
+
+function createSuggestionActions(
+	scope: ApplicationScope,
+	rails: () => RailFocusOwner[],
+): {
+	dismissSuggestion: () => boolean;
+	rotateSuggestion: () => boolean;
+	unsubscribeSessions: () => void;
+} {
+	const { deps, tui } = scope;
+	const { editor } = scope.appPresentation;
+	const canActOnSuggestion = (): boolean => {
+		const suggestions = scope.suggestionController;
+		if (!suggestions) return false;
+		if (scope.overlayLifecycle.getState() !== "closed") return false;
+		if (rails().some((rail) => rail.isFocused())) return false;
+		if (!editor.hasRenderedGhostSuggestion()) return false;
+		return suggestions.getVisibleGhost() !== null;
+	};
+	const stops = (["session.reattached", "session.parked", "session.turn_switched"] as const)
+		.map((channel) =>
+			deps.bus?.subscribe?.(channel, () => {
+				scope.suggestionController?.onSessionChange(deps.session?.current()?.id);
+			}),
+		)
+		.filter((stop): stop is () => void => typeof stop === "function");
+	return {
+		dismissSuggestion: () => {
+			if (!canActOnSuggestion()) return false;
+			scope.suggestionController?.cancel();
+			tui.requestRender();
+			return true;
+		},
+		rotateSuggestion: () => {
+			if (!canActOnSuggestion()) return false;
+			const rotated = scope.suggestionController?.rotateNext() ?? null;
+			if (rotated === null) return false;
+			tui.requestRender();
+			return true;
+		},
+		unsubscribeSessions: () => {
+			for (const stop of stops) stop();
+		},
+	};
+}
+
+function writeCleanExitSummary(scope: ApplicationScope, trigger: string): void {
+	const { deps, tui, exitSummary, sessionFile } = scope;
+	if (sessionFile && !getTerminationCoordinator().hasExitHandoff()) {
+		sessionFile.record(trigger === "interrupt" ? "interrupted" : "quit", 0);
+	}
+	const ui = deps.getSettings?.().interface;
+	const snapshot = exitSummary.snapshot();
+	// A terminal may take a column back (a scrollbar) once the alternate screen closes, after the summary has
+	// read the old width, so a fullscreen exit leaves the last column free (tui-verify 17).
+	const exitColumns = Math.max(1, (process.stdout.columns ?? 80) - (tui.mode === "fullscreen" ? 1 : 0));
+	const lines =
+		snapshot === null
+			? renderExitWithoutConversation(ui?.exitSummary ?? "on", process.stdout.isTTY === true)
+			: renderExitSummary(
+					snapshot,
+					ui?.exitSummary ?? "on",
+					exitColumns,
+					process.stdout.isTTY === true,
+					ui?.outputDetail ?? "standard",
+					process.stdout.rows ?? 48,
+				);
+	if (lines.length === 0) return;
+	const text = `${lines.join("\n")}\n`;
+	process.stdout.write(text);
+}
+
 export function createAppInput(scope: ApplicationScope) {
-	const { deps, tui, shell, lease, exitSummary, sessionFile, renderTrace } = scope;
+	const { deps, tui, shell, lease, exitSummary, renderTrace } = scope;
 	const { updateAbort, extensionKeys, operatorExtensions, devSession, workspaceSurfaces, ambientSurfaces } =
 		scope.appExtensions;
 	const {
@@ -787,6 +864,10 @@ export function createAppInput(scope: ApplicationScope) {
 	const removeOwnerPressListener = tui.addTerminalReportListener((data) => {
 		settlePress();
 		if (!isPointerPress(data)) return undefined;
+		if (editor.hasSelection()) {
+			editor.clearSelection();
+			tui.requestRender();
+		}
 		pressChecks = rails().flatMap((rail) => (rail.isFocused() && rail.watchPress ? [rail.watchPress()] : []));
 		if (pressChecks.length > 0) queueMicrotask(settlePress);
 		return undefined;
@@ -794,6 +875,7 @@ export function createAppInput(scope: ApplicationScope) {
 	const unsubscribeSessionVoice = deps.bus?.subscribe?.("session.reattached", () => {
 		voice.cancel();
 	});
+	const suggestionActions = createSuggestionActions(scope, rails);
 	const suspendProcess = (): void => {
 		if (process.platform === "win32") {
 			notify("info", "Suspend is not supported on Windows.", "keyboard:suspend");
@@ -841,13 +923,8 @@ export function createAppInput(scope: ApplicationScope) {
 		explainSlashUnderApproval: (command) =>
 			notify("info", `${command} runs after you answer the card.`, "permission:slash-steer"),
 		hasActiveEditorBash: () => editorSubmit.hasActiveEditorBash(),
-		noteDraftCleared: (undoKey) =>
-			notifications.add({
-				level: "info",
-				key: "keyboard:draft-cleared",
-				text: `Draft cleared ${GLYPH.sep} ${undoKey} brings it back`,
-				ttlMs: 4_000,
-			}),
+		noteDraftCleared: () =>
+			notifications.add({ level: "info", key: "keyboard:draft-cleared", text: draftClearedNoticeText(), ttlMs: 4_000 }),
 		cancelSteerDraft: () => {
 			const agent = editor.dropSteerTarget();
 			if (agent === null) return false;
@@ -859,6 +936,7 @@ export function createAppInput(scope: ApplicationScope) {
 			tui.requestRender();
 			return true;
 		},
+		dismissSuggestion: suggestionActions.dismissSuggestion,
 		explainThinkingUnavailable: () => notify("info", "Thinking is not adjustable on this model", "keyboard:thinking"),
 		explainSearchUnavailable: () =>
 			notify("info", "PanCode transcript search requires fullscreen; use your terminal's Find", "keyboard:search"),
@@ -911,6 +989,7 @@ export function createAppInput(scope: ApplicationScope) {
 			copyCommand: () => {
 				void commandClipboard.copyLatest();
 			},
+			rotateSuggestion: suggestionActions.rotateSuggestion,
 			dictate: voice.press,
 			isDictationActive: voice.isActive,
 			cancelDictation: voice.cancel,
@@ -1041,6 +1120,8 @@ export function createAppInput(scope: ApplicationScope) {
 				removeVoiceReleaseListener();
 				removeOwnerPressListener();
 				unsubscribeSessionVoice?.();
+				suggestionActions.unsubscribeSessions();
+				scope.suggestionController?.dispose();
 				voice.dispose();
 				pantermShell.dispose();
 				detachedBatchWake.dispose();
@@ -1070,30 +1151,7 @@ export function createAppInput(scope: ApplicationScope) {
 			else shell.stop();
 		},
 		cancelParkedCalls: (reason) => deps.toolRegistry?.cancelParkedCalls(reason),
-		onCleanExit: (trigger) => {
-			if (sessionFile && !getTerminationCoordinator().hasExitHandoff()) {
-				sessionFile.record(trigger === "interrupt" ? "interrupted" : "quit", 0);
-			}
-			const ui = deps.getSettings?.().interface;
-			const snapshot = exitSummary.snapshot();
-			// A terminal may take a column back (a scrollbar) once the alternate screen closes, after the summary has
-			// read the old width, so a fullscreen exit leaves the last column free (tui-verify 17).
-			const exitColumns = Math.max(1, (process.stdout.columns ?? 80) - (tui.mode === "fullscreen" ? 1 : 0));
-			const lines =
-				snapshot === null
-					? renderExitWithoutConversation(ui?.exitSummary ?? "on", process.stdout.isTTY === true)
-					: renderExitSummary(
-							snapshot,
-							ui?.exitSummary ?? "on",
-							exitColumns,
-							process.stdout.isTTY === true,
-							ui?.outputDetail ?? "standard",
-							process.stdout.rows ?? 48,
-						);
-			if (lines.length === 0) return;
-			const text = `${lines.join("\n")}\n`;
-			process.stdout.write(text);
-		},
+		onCleanExit: (trigger) => writeCleanExitSummary(scope, trigger),
 		onShutdown: async () => {
 			try {
 				if (scope.dumpInputWedgeOnTerminate) process.off("SIGTERM", scope.dumpInputWedgeOnTerminate);

@@ -40,6 +40,7 @@ export interface PancodeAppKeybindings {
 	"pancode.editor.clear": true;
 	"pancode.dictation.toggle": true;
 	"pancode.command.copy": true;
+	"pancode.suggestion.rotate": true;
 	"pancode.message.interrupt": true;
 	"pancode.message.dequeue": true;
 	"pancode.queue.open": true;
@@ -272,6 +273,15 @@ export const PANCODE_APP_KEYBINDINGS = {
 		kind: "edit",
 		repeat: false,
 		leader: "c",
+	},
+	"pancode.suggestion.rotate": {
+		defaultKeys: "alt+a",
+		label: "Next suggestion",
+		description: "Rotate through inline next-prompt suggestions on an empty composer",
+		scope: "composer",
+		kind: "cycle",
+		repeat: false,
+		leader: "a",
 	},
 	"pancode.editor.clear": {
 		// Ctrl+X: no pi editor action, no tty control character, and no default in tmux, screen, zellij or Herdr.

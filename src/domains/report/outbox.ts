@@ -34,6 +34,8 @@ export interface OutboxEntry {
 	replyCheck: string | null;
 	lastSeen: { state: string; comments: number; at: string } | null;
 	thanked: boolean;
+	sessionId?: string | null;
+	updatedAt?: string | null;
 }
 
 interface OutboxDocument {
@@ -102,39 +104,59 @@ function defaults(kind: ReportKind, title: string): OutboxEntry {
 	};
 }
 
-/** Writes one entry under the store's lock; fields not named keep their value. */
-export function updateOutbox(
+/** Run `fn` while holding the outbox lock file. Never nest calls to this function. */
+export function withOutboxLockSync<T>(stateDir: string, fn: () => T): T {
+	return withStateFileLockSync(reportOutboxPath(stateDir), fn);
+}
+
+/** Writes one entry assuming the caller already holds {@link withOutboxLockSync}; fields not named keep their value. */
+export function updateOutboxUnlocked(
 	stateDir: string,
 	id: string,
 	patch: Partial<OutboxEntry> & Pick<OutboxEntry, "kind" | "title">,
 ): OutboxEntry {
 	if (!REPORT_ID.test(id)) throw new Error(`not a report id: ${id}`);
 	const path = reportOutboxPath(stateDir);
-	return withStateFileLockSync(path, () => {
-		const document = readDocument(path) ?? { version: 1, reports: {} };
-		const entry: OutboxEntry = { ...defaults(patch.kind, patch.title), ...document.reports[id], ...patch };
-		document.reports[id] = entry;
-		// A report closed and sent over a year ago has nothing left to follow; it is dropped on the next write, and with
-		// it the draft and bundle on disk, or the draft would list as unsent and could be filed a second time (CLI-14).
-		const cutoff = Date.now() - 365 * DAY_MS;
-		const pruned: string[] = [];
-		for (const [key, other] of Object.entries(document.reports))
-			if (
-				other.lastSeen?.state.toUpperCase().startsWith("CLOSED") &&
-				other.sentAt !== null &&
-				Date.parse(other.sentAt) < cutoff
-			) {
-				delete document.reports[key];
-				pruned.push(key);
-			}
-		safeResourceWrite(path, `${JSON.stringify(document, null, 2)}\n`, { mode: 0o600 });
-		for (const key of pruned) {
-			if (!REPORT_ID.test(key)) continue;
-			deleteReportDraft(stateDir, key);
-			rmSync(reportBundlePath(stateDir, key), { force: true });
+	const document = readDocument(path) ?? { version: 1, reports: {} };
+	const existing = document.reports[id];
+	const sessionId = patch.sessionId !== undefined ? patch.sessionId : existing?.sessionId;
+	const entry: OutboxEntry = {
+		...defaults(patch.kind, patch.title),
+		...existing,
+		...patch,
+		...(sessionId !== undefined ? { sessionId } : {}),
+		updatedAt: patch.updatedAt ?? new Date().toISOString(),
+	};
+	document.reports[id] = entry;
+	// A report closed and sent over a year ago has nothing left to follow; it is dropped on the next write, and with
+	// it the draft and bundle on disk, or the draft would list as unsent and could be filed a second time (CLI-14).
+	const cutoff = Date.now() - 365 * DAY_MS;
+	const pruned: string[] = [];
+	for (const [key, other] of Object.entries(document.reports))
+		if (
+			other.lastSeen?.state.toUpperCase().startsWith("CLOSED") &&
+			other.sentAt !== null &&
+			Date.parse(other.sentAt) < cutoff
+		) {
+			delete document.reports[key];
+			pruned.push(key);
 		}
-		return entry;
-	});
+	safeResourceWrite(path, `${JSON.stringify(document, null, 2)}\n`, { mode: 0o600 });
+	for (const key of pruned) {
+		if (!REPORT_ID.test(key)) continue;
+		deleteReportDraft(stateDir, key);
+		rmSync(reportBundlePath(stateDir, key), { force: true });
+	}
+	return entry;
+}
+
+/** Writes one entry under the store's lock; fields not named keep their value. */
+export function updateOutbox(
+	stateDir: string,
+	id: string,
+	patch: Partial<OutboxEntry> & Pick<OutboxEntry, "kind" | "title">,
+): OutboxEntry {
+	return withOutboxLockSync(stateDir, () => updateOutboxUnlocked(stateDir, id, patch));
 }
 
 interface RecentSends {

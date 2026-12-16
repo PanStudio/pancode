@@ -926,6 +926,15 @@ export const SETTINGS_COPY: Readonly<Partial<Record<SettingsLeafPath | SettingsC
 			detailed: "Include identifiers and measurements for troubleshooting.",
 		},
 	},
+	"interface.nextPromptSuggestions": {
+		label: "Next prompt suggestions",
+		description:
+			"Show a dimmed follow-up prompt suggestion in the empty terminal composer after a completed turn. When eligible, PanCode sends recent turn context to a configured small model in the background, subject to connection data-class rules, and never uses your main model.",
+		values: {
+			true: "show a dimmed next-prompt suggestion in the empty composer when a small model is eligible",
+			false: "never generate or show next-prompt suggestions",
+		},
+	},
 	"interface.mode": {
 		label: "Transcript layout",
 		description: "Use regular terminal scrollback or a fullscreen transcript with a sticky composer and footer.",
@@ -1037,6 +1046,39 @@ export const SETTINGS_COPY: Readonly<Partial<Record<SettingsLeafPath | SettingsC
 			true: "add a sign-in entry that opens the PanCode window",
 			false: "remove the sign-in entry PanCode added",
 		},
+	},
+	"interface.theme": {
+		label: "Theme",
+		description: "Color theme for the terminal interface and PanCode window.",
+		values: {
+			auto: "follow the terminal or system light and dark appearance",
+			"pancode-dark": "PanCode's default dark palette",
+			"pancode-light": "PanCode's default light palette",
+			"pancode-dark-soft": "lower-contrast dark palette with a softer background",
+			"pancode-light-soft": "warm light palette with a softer background",
+			"high-contrast-dark": "pure black background with WCAG AAA contrast",
+			"high-contrast-light": "pure white background with WCAG AAA contrast",
+		},
+	},
+	"interface.contrast": {
+		label: "Contrast",
+		description: "Minimum contrast target for text, accents, and borders.",
+		values: {
+			normal: "standard WCAG AA contrast (4.5:1 text, 3:1 UI)",
+			high: "elevated WCAG AAA contrast (7:1 text, 4.5:1 UI)",
+		},
+	},
+	"interface.fontFamily": {
+		label: "Window font family",
+		description: "Font family name used by the PanCode window.",
+		help:
+			"Leave empty to use the embedded JetBrainsMono Nerd Font Mono. Up to 80 characters without quotes, backslashes, or control characters.",
+	},
+	"interface.fontSize": {
+		label: "Window font size",
+		description: "Font size in logical pixels used by the PanCode window.",
+		help: "Whole number from 8 to 36 logical pixels (default 15).",
+		values: { "*": "use {value} px font size in the PanCode window" },
 	},
 	"integrations.externalAgents.entries": {
 		label: "Custom agent definitions",

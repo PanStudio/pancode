@@ -9,10 +9,13 @@ import {
 	type ClearedMemoryRegressions,
 	canonicalMemoryRepositoryIdentity,
 	checkoutWithholding,
+	clearScratchpadEntries,
 	consolidateMemory,
+	exportScratchpadEntries,
 	type ForgetOutcome,
 	type ForgetRequest,
 	forgetMemory,
+	listScratchpadEntries,
 	loadMemoryStore,
 	type MemoryConsolidation,
 	type MemoryDecision,
@@ -33,6 +36,8 @@ import {
 	readClearedMemoryRegressions,
 	readMemoryDecisions,
 	rejectMemoryRecord,
+	type ScratchpadClearResult,
+	type ScratchpadEntry,
 	type TaskMemoryHandoffEntry,
 	undoForget,
 } from "../domains/memory/index.js";
@@ -55,6 +60,9 @@ pancode ${leafUsage(memoryLeaves, "memory forget")}
 pancode ${leafUsage(memoryLeaves, "memory undo")}
 pancode ${leafUsage(memoryLeaves, "memory log")}
 pancode ${leafUsage(memoryLeaves, "memory consolidate")}
+pancode ${leafUsage(memoryLeaves, "memory scratchpad list")}
+pancode ${leafUsage(memoryLeaves, "memory scratchpad export")}
+pancode ${leafUsage(memoryLeaves, "memory scratchpad clear")}
 
 Manage scoped, approved, evidence-linked local memory records.
 
@@ -92,6 +100,23 @@ consolidate runs the model-free hygiene pass over records for this checkout
 (merging equal claims, demoting dead lessons, expiring stale undecided notes,
 dropping evidence-free automatic notes). Operator decisions are never changed.
 --distill also requests distillation proposals for review.
+
+scratchpad manages the Panos-owned working scratchpad for the current confirmed
+Git repository (separate from durable operator memory). list shows active
+entries, export writes a safe JSON snapshot to stdout, and clear removes one
+entry (--id or --key) or resets this repository's store (--yes).
+`;
+
+const SCRATCHPAD_HELP = `pancode ${leafUsage(memoryLeaves, "memory scratchpad list")}
+pancode ${leafUsage(memoryLeaves, "memory scratchpad export")}
+pancode ${leafUsage(memoryLeaves, "memory scratchpad clear")}
+
+Manage the Panos-owned working scratchpad for the current confirmed Git repository.
+
+list prints active scratchpad entries for this repository (--json for JSON).
+export writes a safe JSON snapshot of active entries to stdout.
+clear removes one entry (--id <id> or --key <key>) or resets this repository's
+scratchpad store (--yes), including recovering from a corrupt store file.
 `;
 
 type MemoryCommand = "list" | "propose" | "promote" | "approve" | "reject" | "forget" | "undo" | "log" | "consolidate";
@@ -203,7 +228,9 @@ function parseMemoryArgs(args: ReadonlyArray<string>): ParsedMemoryArgs {
 	};
 	const first = args[0];
 	if (first === undefined) {
-		throw new Error("memory requires list, propose, promote, approve, reject, forget, undo, log, or consolidate");
+		throw new Error(
+			"memory requires list, propose, promote, approve, reject, forget, undo, log, consolidate, or scratchpad",
+		);
 	}
 	if (first === "--help" || first === "-h") {
 		parsed.help = true;
@@ -328,6 +355,9 @@ function validateScopeArguments(parsed: ParsedMemoryArgs): void {
 }
 
 export async function runMemoryCommand(args: ReadonlyArray<string>): Promise<number> {
+	if (args[0] === "scratchpad") {
+		return await runMemoryScratchpadCommand(args.slice(1));
+	}
 	let parsed: ParsedMemoryArgs;
 	try {
 		parsed = parseMemoryArgs(args);
@@ -508,12 +538,179 @@ export async function runMemoryCommand(args: ReadonlyArray<string>): Promise<num
 			}
 			return 0;
 		}
-		printError("memory requires list, propose, promote, approve, reject, forget, undo, log, or consolidate");
+		printError("memory requires list, propose, promote, approve, reject, forget, undo, log, consolidate, or scratchpad");
 		return 2;
 	} catch (error) {
 		printError(error instanceof Error ? error.message : String(error));
 		return 1;
 	}
+}
+
+type ScratchpadCommand = "list" | "export" | "clear";
+
+interface ParsedScratchpadArgs {
+	command?: ScratchpadCommand;
+	id?: string;
+	key?: string;
+	yes: boolean;
+	json: boolean;
+	help: boolean;
+}
+
+const SCRATCHPAD_FLAGS = {
+	list: {
+		help: { kind: "boolean", short: "h" },
+		json: { kind: "boolean" },
+	},
+	export: {
+		help: { kind: "boolean", short: "h" },
+	},
+	clear: {
+		help: { kind: "boolean", short: "h" },
+		id: { kind: "value" },
+		key: { kind: "value" },
+		yes: { kind: "boolean" },
+		json: { kind: "boolean" },
+	},
+} as const satisfies Record<ScratchpadCommand, FlagDeclarations>;
+
+function isScratchpadCommand(value: string): value is ScratchpadCommand {
+	return Object.hasOwn(SCRATCHPAD_FLAGS, value);
+}
+
+function parseScratchpadArgs(args: ReadonlyArray<string>): ParsedScratchpadArgs {
+	const parsed: ParsedScratchpadArgs = {
+		yes: false,
+		json: false,
+		help: false,
+	};
+	const first = args[0];
+	if (first === undefined) {
+		throw new Error("memory scratchpad requires list, export, or clear");
+	}
+	if (first === "--help" || first === "-h") {
+		parsed.help = true;
+		return parsed;
+	}
+	if (!isScratchpadCommand(first)) {
+		throw new Error(`unknown memory scratchpad command: ${first}`);
+	}
+	parsed.command = first;
+	const result = parseCommandFlags(args.slice(1), SCRATCHPAD_FLAGS[first]);
+	if (!result.ok) throw new Error(result.message);
+	const flags = result.flags as Record<string, string | boolean | string[] | undefined>;
+	if (flags.help === true) {
+		parsed.help = true;
+		return parsed;
+	}
+	if (result.positional.length > 0) {
+		throw new Error(`unexpected memory scratchpad ${first} argument: ${result.positional[0]}`);
+	}
+	parsed.json = flags.json === true;
+	parsed.yes = flags.yes === true;
+	if (typeof flags.id === "string") parsed.id = flags.id;
+	if (typeof flags.key === "string") parsed.key = flags.key;
+	if (parsed.command === "clear") {
+		if (parsed.id !== undefined && parsed.key !== undefined) {
+			throw new Error("scratchpad clear cannot combine --id and --key");
+		}
+		if (parsed.id === undefined && parsed.key === undefined && !parsed.yes) {
+			throw new Error("whole-repository scratchpad clear requires --yes (or specify --id <id> or --key <key>)");
+		}
+	}
+	return parsed;
+}
+
+async function runMemoryScratchpadCommand(args: ReadonlyArray<string>): Promise<number> {
+	let parsed: ParsedScratchpadArgs;
+	try {
+		parsed = parseScratchpadArgs(args);
+	} catch (error) {
+		printError(error instanceof Error ? error.message : String(error));
+		process.stderr.write(SCRATCHPAD_HELP);
+		return 2;
+	}
+	if (parsed.help) {
+		process.stdout.write(SCRATCHPAD_HELP);
+		return 0;
+	}
+
+	try {
+		if (parsed.command === "list") {
+			const result = listScratchpadEntries(process.cwd());
+			if (parsed.json) {
+				process.stdout.write(
+					`${JSON.stringify({ repository: result.repository, path: result.path, entries: result.entries }, null, 2)}\n`,
+				);
+			} else {
+				renderScratchpadList(result.entries);
+			}
+			return 0;
+		}
+		if (parsed.command === "export") {
+			const result = exportScratchpadEntries(process.cwd());
+			process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
+			return 0;
+		}
+		if (parsed.command === "clear") {
+			const result = await clearScratchpadEntries(process.cwd(), {
+				...(parsed.id !== undefined ? { id: parsed.id } : {}),
+				...(parsed.key !== undefined ? { key: parsed.key } : {}),
+				...(parsed.yes ? { confirm: true } : {}),
+			});
+			if (parsed.json) {
+				process.stdout.write(`${JSON.stringify(result, null, 2)}\n`);
+			} else {
+				renderScratchpadClear(parsed, result);
+			}
+			return 0;
+		}
+		printError("memory scratchpad requires list, export, or clear");
+		return 2;
+	} catch (error) {
+		printError(error instanceof Error ? error.message : String(error));
+		return 1;
+	}
+}
+
+function renderScratchpadList(entries: ReadonlyArray<ScratchpadEntry>): void {
+	if (entries.length === 0) {
+		process.stdout.write("No active scratchpad entries for this repository.\n");
+		return;
+	}
+	process.stdout.write(`${entries.length} active scratchpad entr${entries.length === 1 ? "y" : "ies"}\n\n`);
+	for (const entry of entries) {
+		process.stdout.write(`${entry.id}  key=${entry.key}\n`);
+		process.stdout.write(`  updatedAt: ${entry.updatedAt}\n`);
+		process.stdout.write(`  expiresAt: ${entry.expiresAt}\n`);
+		process.stdout.write(`  text: ${entry.text}\n`);
+	}
+}
+
+function renderScratchpadClear(parsed: ParsedScratchpadArgs, result: ScratchpadClearResult): void {
+	if (result.wasCorrupt) {
+		printOk(`cleared corrupt scratchpad store at ${result.path}`);
+		return;
+	}
+	if (result.cleared && result.entry !== undefined) {
+		printOk(`cleared scratchpad entry ${result.entry.id} (${result.entry.key})`);
+		return;
+	}
+	if (result.cleared) {
+		printOk(
+			`cleared ${result.removedCount} scratchpad entr${result.removedCount === 1 ? "y" : "ies"} for ${result.repository.root}`,
+		);
+		return;
+	}
+	if (parsed.id !== undefined) {
+		process.stdout.write(`No active scratchpad entry matched id ${parsed.id}.\n`);
+		return;
+	}
+	if (parsed.key !== undefined) {
+		process.stdout.write(`No active scratchpad entry matched key ${parsed.key}.\n`);
+		return;
+	}
+	process.stdout.write(`No scratchpad store file existed for ${result.repository.root}.\n`);
 }
 
 function renderConsolidation(result: MemoryConsolidation): void {

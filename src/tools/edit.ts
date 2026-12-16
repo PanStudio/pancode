@@ -12,7 +12,8 @@ import {
 	applyEditsToNormalizedContent,
 	applyLargeExactEdits,
 	type Edit,
-	generateDiffString,
+	type EditDiffDocumentResult,
+	generateEditDiffDocument,
 	normalizeToLF,
 	prepareEditArguments,
 	restoreLineEndings,
@@ -158,7 +159,7 @@ export const editTool: BuiltinToolSurface = {
 					}
 					const { bom, text: content } = stripBom(rawContent);
 					let finalContent: string;
-					let diff: ReturnType<typeof generateDiffString> | undefined;
+					let diff: EditDiffDocumentResult | undefined;
 					let summary = `${edits.length} replacement(s)`;
 					if (notebook) {
 						const result = editNotebook(normalizeToLF(content), edits, cells, pathArg);
@@ -171,7 +172,7 @@ export const editTool: BuiltinToolSurface = {
 						const applied = applyEditsToNormalizedContent(normalizeToLF(content), edits, pathArg);
 						finalContent = bom + restoreLineEndings(applied.newContent, originalEnding);
 						if (Buffer.byteLength(finalContent, "utf8") <= DIFF_LIMIT) {
-							diff = generateDiffString(applied.baseContent, applied.newContent);
+							diff = generateEditDiffDocument(applied.baseContent, applied.newContent, { filePath });
 						}
 					}
 					const file = await publishFileAtomically(filePath, finalContent, admitTarget ? { admitTarget } : {});
@@ -193,7 +194,7 @@ export const editTool: BuiltinToolSurface = {
 						output: `edited ${pathArg}: ${summary}.${validate}${!diff ? `\nnote: ${DIFF_SKIPPED_NOTE}` : ""}${file.durabilityWarning ? `\n${file.durabilityWarning}` : ""}${harnessNote !== null ? `\n${harnessNote}` : ""}`,
 						details: {
 							file: { before: file.before, after: file.after },
-							diff: diff?.diff,
+							...(diff ? { diffDoc: diff.diffDoc } : {}),
 							firstChangedLine: diff?.firstChangedLine,
 							paths: [filePath],
 						},

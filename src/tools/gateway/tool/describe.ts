@@ -95,6 +95,15 @@ export function describedGatewaySpec(
 			"Per op: tags, list, stat and get are read class and run at every autonomy level; create, put and note are write class and denied for read-only runs; remove, and a put over an existing blob, are destructive and ask in default. A worker may put and note only into the tags its dispatch grants (tags); otherwise its store is read-only and the dispatching session puts results.",
 		);
 	}
+	if (spec.name === ToolNames.Scratchpad) {
+		// The admission class is per op (classifyScratchpad), so the surface's read base class must not speak for every op.
+		const base = authority.indexOf(autonomyNote(spec.baseActionClass));
+		authority.splice(
+			base < 0 ? authority.length : base,
+			base < 0 ? 0 : 1,
+			"Per op: list and get are read class and run at every autonomy level; set and retire are write class and denied in plan or read-only turns.",
+		);
+	}
 	if (kind === "extension") {
 		const digest = spec.sourceInfo?.extension ? ` ${spec.sourceInfo.extension.contentDigest.slice(0, 12)}` : "";
 		authority.push(

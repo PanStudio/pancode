@@ -362,13 +362,23 @@ function combineRollbackError(
 	return new RollbackAggregateError(error, rollbackErrors, primaryRole);
 }
 
+function configDirFromEnv(env: NodeJS.ProcessEnv = process.env): string | undefined {
+	return (
+		env.PANCODE_CONFIG_DIR?.trim() ||
+		(env.PANCODE_HOME?.trim() ? join(env.PANCODE_HOME.trim(), "config") : undefined) ||
+		(env.XDG_CONFIG_HOME?.trim() ? join(env.XDG_CONFIG_HOME.trim(), "pancode") : undefined)
+	);
+}
+
 async function writeTrackedPantermConfig(
 	dir: string,
 	shell: ReturnType<typeof pantermShell>,
 	rollback: FileRollback,
+	env: NodeJS.ProcessEnv = process.env,
 ): Promise<string[]> {
+	const { appearance } = readUserWindowSettings(configDirFromEnv(env));
 	// Windows PanTerm, even when this config is generated elsewhere (tests on Linux), gets the Windows key bindings.
-	const planned = Object.entries(pantermConfigFiles(shell, { platform: "win32" }));
+	const planned = Object.entries(pantermConfigFiles(shell, { platform: "win32", appearance }));
 	const pending: Array<{ path: string; prior: CapturedFile | null; label: string }> = [];
 	for (const [relative, content] of planned) {
 		const path = join(dir, relative);
@@ -380,7 +390,7 @@ async function writeTrackedPantermConfig(
 	}
 	let completed = false;
 	try {
-		const written = writePantermConfig(dir, shell, { skipUnchanged: true, platform: "win32" });
+		const written = writePantermConfig(dir, shell, { skipUnchanged: true, platform: "win32", appearance });
 		completed = true;
 		return written;
 	} finally {
@@ -1264,7 +1274,8 @@ async function wslLauncherCurrent(
 		return false;
 	}
 	const recorded = new Map(manifest.files.map((file) => [file.path, file.sha256]));
-	const panterm = pantermConfigFiles(content.pantermShell, { platform: "win32" });
+	const { appearance } = readUserWindowSettings(configDirFromEnv(env));
+	const panterm = pantermConfigFiles(content.pantermShell, { platform: "win32", appearance });
 	const expected = [
 		...Object.entries(content.scripts).map(([name, text]) => [join(appDir, name), text] as const),
 		...Object.entries(panterm).map(([relative, text]) => [join(appDir, "panterm", relative), text] as const),
@@ -1684,7 +1695,7 @@ async function installNativeWindowsLauncher(
 				});
 				const extraFiles: string[] = [identitySource, jumpListFile, launchScript];
 				await rollback.publish(identitySource, windowsIdentitySource);
-				extraFiles.push(...(await writeTrackedPantermConfig(pantermDirectory, shell, rollback)));
+				extraFiles.push(...(await writeTrackedPantermConfig(pantermDirectory, shell, rollback, env)));
 				const launchScriptText = windowsEmbeddedLaunchScript({
 					mode: "win32",
 					pantermDir: pantermDirectory,
@@ -1983,7 +1994,7 @@ export async function installWindowsLauncher(
 				});
 				const extraFiles: string[] = [
 					jumpListFile,
-					...(await writeTrackedPantermConfig(localPantermDirectory, wslPantermShell, rollback)),
+					...(await writeTrackedPantermConfig(localPantermDirectory, wslPantermShell, rollback, env)),
 				];
 				await rollback.publish(jumpListFile, `${JSON.stringify(jumpListPayload, null, 2)}\n`);
 				const jumpListRecord: JumpListRecord = {

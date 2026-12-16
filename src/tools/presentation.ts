@@ -449,6 +449,20 @@ const TOOL_ROWS: Readonly<Record<string, ToolRowSpec>> = {
 		object: shared(ToolNames.MemoryNote),
 		consumes: ["note", "command", "path", "applies_when"],
 	},
+	[ToolNames.Scratchpad]: {
+		class: "observe",
+		verbs: ["using scratchpad", "used scratchpad"],
+		verbsFor: (args) => {
+			const op = argText(args, "op");
+			if (op === "list") return ["listing scratchpad", "listed scratchpad"];
+			if (op === "get") return ["reading scratchpad", "read scratchpad"];
+			if (op === "set") return ["updating scratchpad", "updated scratchpad"];
+			if (op === "retire") return ["retiring scratchpad", "retired scratchpad"];
+			return null;
+		},
+		object: (args) => code(argText(args, "key") ?? argText(args, "id")),
+		consumes: ["op", "id", "key", "text", "expiresAt"],
+	},
 	[ToolNames.CredentialPresent]: {
 		class: "observe",
 		verbs: ["checking", "checked"],
@@ -699,9 +713,27 @@ const TOOL_ROWS: Readonly<Record<string, ToolRowSpec>> = {
 	[ToolNames.Report]: {
 		class: "interaction",
 		verbs: ["drafting", "drafted"],
-		verbsFor: (args) => (args.action === "offer" ? ["offering", "offered"] : null),
+		verbsFor: (args) =>
+			args.action === "offer"
+				? ["offering", "offered"]
+				: args.action === "status"
+					? ["checking", "checked"]
+					: args.action === "review"
+						? ["queuing review of", "queued review of"]
+						: null,
 		object: shared(ToolNames.Report),
-		consumes: ["action", "kind", "title", "happened", "operator_words", "expected", "reproduce", "not_known", "area"],
+		consumes: [
+			"action",
+			"kind",
+			"title",
+			"happened",
+			"operator_words",
+			"expected",
+			"reproduce",
+			"not_known",
+			"area",
+			"draft_id",
+		],
 		dropsUnknownArgs: true,
 	},
 	[ToolNames.Decide]: {

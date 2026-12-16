@@ -60,6 +60,27 @@ export const leaves = [
 		usage: "memory reject <memoryId>",
 	}),
 	defineCommandSpec({
+		path: ["memory", "scratchpad", "clear"],
+		summary: "",
+		hidden: false,
+		usage: "memory scratchpad clear [--id <id> | --key <key> | --yes] [--json]",
+		effects: ["write-local", "destructive"],
+	}),
+	defineCommandSpec({
+		path: ["memory", "scratchpad", "export"],
+		summary: "",
+		hidden: false,
+		usage: "memory scratchpad export",
+		effects: ["read"],
+	}),
+	defineCommandSpec({
+		path: ["memory", "scratchpad", "list"],
+		summary: "",
+		hidden: false,
+		usage: "memory scratchpad list [--json]",
+		effects: ["read"],
+	}),
+	defineCommandSpec({
 		path: ["memory", "undo"],
 		summary: "",
 		hidden: false,
@@ -94,6 +115,16 @@ export const leafFlags: ReadonlyArray<LeafFlagsSpec> = [
 		path: ["memory", "consolidate"],
 		flags: [
 			{ name: "--distill", value: "boolean" },
+			{ name: "--json", value: "boolean" },
+		],
+	},
+	{ path: ["memory", "scratchpad", "list"], flags: [{ name: "--json", value: "boolean" }] },
+	{
+		path: ["memory", "scratchpad", "clear"],
+		flags: [
+			{ name: "--id", value: "string", conflicts: ["--key"] },
+			{ name: "--key", value: "string", conflicts: ["--id"] },
+			{ name: "--yes", value: "boolean" },
 			{ name: "--json", value: "boolean" },
 		],
 	},

@@ -784,6 +784,16 @@ function renderStatusBar(
 	return { line: paintRaisedSurfaceRow(baseTheme, inner, width, GLYPH.ellipsis), hits };
 }
 
+function findLiveDraftClearedNotice(notices: ReadonlyArray<Notification>, now: number): Notification | undefined {
+	return notices.find(
+		(entry) => entry.key === "keyboard:draft-cleared" && (entry.expiresAt === null || entry.expiresAt > now),
+	);
+}
+
+function hasLiveDraftClearedNotice(notices: ReadonlyArray<Notification>, now: number): boolean {
+	return findLiveDraftClearedNotice(notices, now) !== undefined;
+}
+
 /** Compact busy Row 1 (plain ground above status bar): `<spinner> <phase/cmd> · <elapsed> · Esc stops` + workers. */
 function renderCompactBusyRow(theme: PancodeTheme, state: FooterDashboardRenderState, width: number): string {
 	const innerWidth = width >= 4 ? width - 2 : width;
@@ -793,16 +803,63 @@ function renderCompactBusyRow(theme: PancodeTheme, state: FooterDashboardRenderS
 	const word = width < 80 ? `${workers}w` : `${workers} ${workers === 1 ? "worker" : "workers"}`;
 	const right = workers > 0 ? theme.fg("activity", `${GLYPH.workerAgent} ${word}`) : "";
 	const rightWidth = visibleWidth(right);
-
-	const stopping = state.status.phase === "cancelling" || state.keyContext === "stopping";
-	const esc = stopping
-		? theme.fg("annotation", width >= 80 ? "Cancel sent, waiting for exit" : `Canceling${GLYPH.ellipsis}`)
-		: theme.style("keyboardHint", "Esc cancels", { bold: true });
-	const escTail = `${sep}${esc}`;
 	const leftBudget = right ? Math.max(12, innerWidth - rightWidth - 2) : innerWidth;
-	const phaseRoom = Math.max(8, leftBudget - visibleWidth(escTail));
+
+	const keyContext = state.keyContext ?? "idle";
+	const cancelKey = actionKeyLabel("tui.select.cancel");
+	const clearKey = actionKeyLabel("pancode.editor.clear");
+	const undoKey = actionKeyLabel("tui.editor.undo");
+	const escOrCtrlC = (what: string): string =>
+		cancelKey && cancelKey !== "Ctrl+C" ? `${cancelKey}/Ctrl+C ${what}` : `Ctrl+C ${what}`;
+	const pickTail = (candidates: ReadonlyArray<string>): string => {
+		for (const candidate of candidates) {
+			const tail = `${sep}${candidate}`;
+			if (leftBudget - visibleWidth(tail) >= 8) return tail;
+		}
+		const fallback = candidates.at(-1);
+		return fallback ? `${sep}${fallback}` : "";
+	};
+
+	let tail = "";
+	if (keyContext === "focus") {
+		const focus = state.keyHintFacts?.focus;
+		const focusCue =
+			focus && cancelKey ? theme.fg("keyboardHint", `${cancelKey} ${focus.escBack ? "back" : "composer"}`) : "";
+		const focusTail = focusCue ? `${sep}${focusCue}` : "";
+		tail = focusTail && leftBudget - visibleWidth(focusTail) >= 8 ? focusTail : "";
+	} else if (state.status.phase === "cancelling" || keyContext === "stopping") {
+		tail = `${sep}${theme.fg("annotation", width >= 80 ? "Stop sent, waiting for exit" : `Stopping${GLYPH.ellipsis}`)}`;
+	} else if (keyContext === "shell") {
+		tail = pickTail([
+			theme.style("keyboardHint", escOrCtrlC("stops cmd"), { bold: true }),
+			theme.style("keyboardHint", escOrCtrlC("stops"), { bold: true }),
+			...(cancelKey ? [theme.style("keyboardHint", `${cancelKey} stops`, { bold: true })] : []),
+		]);
+	} else if (
+		keyContext === "steer" ||
+		keyContext === "hold" ||
+		keyContext === "shell-refused" ||
+		keyContext.startsWith("run-command:")
+	) {
+		const escStop = cancelKey ? theme.style("keyboardHint", `${cancelKey} stops`, { bold: true }) : null;
+		const clearCue = clearKey ? theme.fg("keyboardHint", `${clearKey} clears`) : null;
+		tail = pickTail([
+			...(escStop && clearCue ? [`${escStop}${sep}${clearCue}`] : []),
+			...(escStop ? [escStop] : clearCue ? [clearCue] : []),
+		]);
+	} else {
+		const draftJustCleared = hasLiveDraftClearedNotice(state.notices, state.now);
+		const stopBoth = theme.style("keyboardHint", escOrCtrlC("stops"), { bold: true });
+		tail = pickTail([
+			...(draftJustCleared && undoKey ? [`${stopBoth}${sep}${theme.fg("keyboardHint", `${undoKey} undo`)}`] : []),
+			stopBoth,
+			...(cancelKey ? [theme.style("keyboardHint", `${cancelKey} stops`, { bold: true })] : []),
+		]);
+	}
+
+	const phaseRoom = Math.max(8, leftBudget - visibleWidth(tail));
 	const phase = renderPhaseSegment(theme, state, width, phaseRoom);
-	const left = `${phase}${escTail}`;
+	const left = `${phase}${tail}`;
 	if (right && visibleWidth(left) + 2 + rightWidth <= innerWidth) {
 		const gap = innerWidth - visibleWidth(left) - rightWidth;
 		return `${pad}${left}${" ".repeat(gap)}${right}`;
@@ -993,29 +1050,67 @@ function renderKeyWhisperRow(
 		const queueKey = actionKeyLabel("pancode.queue.open");
 		const fleetKey = actionKeyLabel("pancode.panel.agents");
 		const backgroundKey = backgroundable ? actionKeyLabel("pancode.dispatch.background") : null;
-		const isShell = keyContext === "shell";
-		const isHold = keyContext === "hold" || keyContext === "hold-empty";
+		const submitKey = actionKeyLabel("tui.input.submit");
+		const cancelKey = actionKeyLabel("tui.select.cancel");
+		const clearKey = actionKeyLabel("pancode.editor.clear");
+		const undoKey = actionKeyLabel("tui.editor.undo");
+		const escStop = (what: string): string[] =>
+			cancelKey ? [theme.style("keyboardHint", `${cancelKey} ${what}`, { bold: true })] : [];
+		const escOrCtrlCStop = (what: string): string[] => [
+			theme.style("keyboardHint", cancelKey && cancelKey !== "Ctrl+C" ? `${cancelKey}/Ctrl+C ${what}` : `Ctrl+C ${what}`, {
+				bold: true,
+			}),
+		];
+		const clearItem = clearKey ? [theme.fg("keyboardHint", `${clearKey} clears`)] : [];
+		const undoItem = undoKey ? [theme.fg("keyboardHint", `${undoKey} undo`)] : [];
+		const draftJustCleared = hasLiveDraftClearedNotice(state.notices, state.now);
+		const undoIfCleared = draftJustCleared ? undoItem : [];
+		const backgroundItem = backgroundKey ? [theme.fg("keyboardHint", `${backgroundKey} background`)] : [];
+		const queueItem = queued > 0 && queueKey ? [theme.fg("keyboardHint", `${queueKey} queue`)] : [];
+		const fleetItem =
+			workers > 0 && fleetKey && state.fleetBandVisible !== true && state.fleetBoardOpen !== true
+				? [theme.fg("keyboardHint", `${fleetKey} fleet`)]
+				: [];
+		const wide = width >= FOOTER_NARROW_CELLS;
+		const holdSubmit =
+			width >= 80 && submitKey
+				? [theme.fg("keyboardHint", `${submitKey} ${width >= 96 ? "holds message" : "holds"}`)]
+				: [];
+		const steerSubmit = submitKey ? [theme.fg("keyboardHint", `${submitKey} steers`)] : [];
 		const items: string[] = stopping
-			? [theme.fg("annotation", width >= 80 ? "Cancel sent, waiting for exit" : `Canceling${GLYPH.ellipsis}`)]
-			: isShell
-				? [theme.style("keyboardHint", width >= 80 ? "Esc cancels command" : "Esc cancels", { bold: true })]
-				: isHold
-					? [
-							...(width >= 80 ? [theme.fg("keyboardHint", width >= 96 ? "Enter holds message" : "Enter holds")] : []),
-							theme.style("keyboardHint", "Esc cancels", { bold: true }),
-							...(backgroundKey ? [theme.fg("keyboardHint", `${backgroundKey} background`)] : []),
-						]
-					: [
-							theme.fg("keyboardHint", "Enter steers"),
-							theme.style("keyboardHint", "Esc cancels", { bold: true }),
-							...(backgroundKey ? [theme.fg("keyboardHint", `${backgroundKey} background`)] : []),
-							...(queued > 0 && queueKey && width < FOOTER_NARROW_CELLS
-								? [theme.fg("keyboardHint", `${queueKey} queue`)]
-								: []),
-							...(workers > 0 && fleetKey && state.fleetBandVisible !== true && state.fleetBoardOpen !== true
-								? [theme.fg("keyboardHint", `${fleetKey} fleet`)]
-								: []),
-						];
+			? [theme.fg("annotation", width >= 80 ? "Stop sent, waiting for exit" : `Stopping${GLYPH.ellipsis}`)]
+			: keyContext === "shell"
+				? escOrCtrlCStop(width >= 80 ? "stops command" : "stops")
+				: keyContext === "shell-refused"
+					? [...escStop(width >= 80 ? "stops what is running" : "stops"), ...clearItem, ...undoItem]
+					: keyContext.startsWith("run-command:")
+						? [
+								...(submitKey
+									? [theme.fg("keyboardHint", `${submitKey} runs ${keyContext.slice("run-command:".length)}`)]
+									: []),
+								...escStop("stops"),
+								...clearItem,
+								...undoItem,
+							]
+						: keyContext === "hold"
+							? wide
+								? [...holdSubmit, ...escStop("stops"), ...clearItem, ...undoItem, ...backgroundItem]
+								: [...escStop("stops"), ...clearItem, ...backgroundItem]
+							: keyContext === "hold-empty"
+								? [...escOrCtrlCStop("stops"), ...undoIfCleared, ...backgroundItem]
+								: keyContext === "steer"
+									? wide
+										? [...steerSubmit, ...escStop("stops"), ...clearItem, ...undoItem, ...backgroundItem, ...fleetItem]
+										: [...escStop("stops"), ...clearItem, ...queueItem, ...backgroundItem, ...undoItem]
+									: wide
+										? [
+												theme.fg("keyboardHint", "Type to steer"),
+												...escOrCtrlCStop("stops"),
+												...undoIfCleared,
+												...backgroundItem,
+												...fleetItem,
+											]
+										: [...escOrCtrlCStop("stops"), ...undoIfCleared, ...queueItem, ...backgroundItem];
 		const leftBudget = innerWidth >= deckWidth + 16 ? innerWidth - deckWidth - 2 : innerWidth;
 		let left = "";
 		for (const item of items) {
@@ -1038,7 +1133,9 @@ function renderKeyWhisperRow(
 	const waitingInbox = operatorInboxBrief(theme, state, Number.POSITIVE_INFINITY);
 	let left = "";
 	let leftHits: FooterHitSpan[] = [];
-	if (draftContext) {
+	if (keyContext === "stopping") {
+		left = theme.fg("annotation", width >= 80 ? "Stop sent, waiting for exit" : `Stopping${GLYPH.ellipsis}`);
+	} else if (draftContext) {
 		const hint = footerKeyHint(state.now, width <= FOOTER_NARROW_CELLS, leftBudget, keyContext, {
 			...state.keyHintFacts,
 			learning: false,
@@ -1375,6 +1472,11 @@ export function renderStatusLineParts(
 					state.workspaceLine ?? "",
 					state.pantermShellAvailable ? 1 : 0,
 					extensionFactsKey(state.extensionFacts),
+					actionKeyLabel("pancode.editor.clear") ?? "",
+					actionKeyLabel("tui.editor.undo") ?? "",
+					actionKeyLabel("tui.input.submit") ?? "",
+					actionKeyLabel("tui.input.newLine") ?? "",
+					actionKeyLabel("tui.select.cancel") ?? "",
 				].join("|")
 			: null;
 	const memoKey = baseKey !== null ? `${baseKey}|${timeKey}` : null;
@@ -1442,7 +1544,12 @@ export function renderStatusLineParts(
 	let cachedRow2: { readonly line: string; readonly hits: FooterHitSpan[] } | null = null;
 	const compactIdle = !policy.hintRow && !busy && !reduced;
 	const compactKeysDoor = !deckOpen && compactIdle && state.compactKeysDoor === true && state.learned?.hydrated === true;
-	const inlineFeedback = !showRow2 && !(compactIdle && alertRows.length === 0) ? feedback : undefined;
+	const baseInlineFeedback = !showRow2 && !(compactIdle && alertRows.length === 0) ? feedback : undefined;
+	const inlineFeedback =
+		baseInlineFeedback ??
+		(!showRow2 && policy.noticeFloor !== "info" && !surfaceOwnsKeys && !compactBusy && keyContext !== "focus"
+			? findLiveDraftClearedNotice(state.notices, state.now)
+			: undefined);
 	const statusBar =
 		staticMemo !== null
 			? staticMemo.statusBar

@@ -8,6 +8,7 @@ import {
 	pantermConfigFiles,
 	pantermShell,
 	readPantermVersion,
+	readUserWindowSettings,
 	resolvePackageRoot,
 	resolvePancodeDirs,
 	writePantermConfig,
@@ -263,7 +264,8 @@ export async function linuxDesktopEntryConfig(
 	const dataToolsDir = await canonicalizePrefix(join(resolvePancodeDirs().data, "tools"));
 	const launcherScript = join(configDir, "launch.sh");
 	const shell = pantermShell({ kind: "host", command });
-	const configFiles = pantermConfigFiles(shell);
+	const { appearance } = readUserWindowSettings();
+	const configFiles = pantermConfigFiles(shell, { appearance });
 	const launcherContent = linuxPantermLauncherScript(configDir, command, dataToolsDir);
 	const targets: LauncherTargetFile[] = [
 		...Object.entries(configFiles).map(([relative, content]) => ({
@@ -276,7 +278,7 @@ export async function linuxDesktopEntryConfig(
 	];
 	const publish: PublishTargets = Object.assign(
 		async () => {
-			writePantermConfig(configDir, shell);
+			writePantermConfig(configDir, shell, { appearance });
 			await makeDirectory(configDir);
 			await publishFile(launcherScript, launcherContent, 0o755);
 		},

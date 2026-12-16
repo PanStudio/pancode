@@ -2,7 +2,13 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { randomUUID } from "node:crypto";
 import path from "node:path";
-import { applyEditsToNormalizedContent, type Edit, generateDiffString, normalizeToLF } from "./edit-diff.js";
+import {
+	applyEditsToNormalizedContent,
+	type Edit,
+	type EditDiffDocumentResult,
+	generateEditDiffDocument,
+	normalizeToLF,
+} from "./edit-diff.js";
 import { joinSource } from "./read-documents/notebook.js";
 
 /**
@@ -59,7 +65,7 @@ export function readCellOperations(value: unknown): CellOperation[] | null {
 interface NotebookEditResult {
 	content: string;
 	summary: string;
-	diff?: ReturnType<typeof generateDiffString>;
+	diff?: EditDiffDocumentResult;
 }
 
 type Cell = Record<string, unknown>;
@@ -293,6 +299,8 @@ export function editNotebook(
 	return {
 		content,
 		summary,
-		...(Buffer.byteLength(after) <= DIFF_LIMIT ? { diff: generateDiffString(before, after) } : {}),
+		...(Math.max(Buffer.byteLength(before, "utf8"), Buffer.byteLength(after, "utf8")) <= DIFF_LIMIT
+			? { diff: generateEditDiffDocument(before, after, { filePath: path, language: "python" }) }
+			: {}),
 	};
 }
