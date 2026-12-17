@@ -429,28 +429,71 @@ function parseUnknownableNumber(lines: ReadonlyArray<string>, prefix: string, sc
 const CONNECTION_PROBE_SCRIPT = String.raw`
 const fs = require('node:fs');
 (async () => {
+ const readJson = async response => {
+  if (!response.body) return null;
+  const reader = response.body.getReader(); let size = 0; const chunks = [];
+  for (;;) { const {done,value} = await reader.read(); if (done) break; size += value.length; if (size > 1048576) { await reader.cancel(); return null; } chunks.push(Buffer.from(value)); }
+  return JSON.parse(Buffer.concat(chunks).toString());
+ };
+ const fetchJson = async (target, headers) => {
+  const response = await fetch(target, {method:'GET', headers, redirect:'error', signal:AbortSignal.timeout(2000)});
+  if (response.status !== 200) { await response.body?.cancel?.().catch(() => {}); return null; }
+  return readJson(response);
+ };
  const connections = JSON.parse(fs.readFileSync(0, 'utf8'));
  const facts = await Promise.all(connections.map(async t => {
-  const out = {id:t.id, reachable:'unknown', modelAvailable:'unknown', runtimeCompatible:'unknown'};
+  const out = {id:t.id, reachable:'unknown', modelAvailable:'unknown', modelResident:'unknown', runtimeCompatible:'unknown'};
   if (!t.url) return out;
   let url;
   try { url = new URL(t.url); } catch { return out; }
   if (!['http:', 'https:'].includes(url.protocol)) return out;
-  if (t.listing === 'openai') url.pathname = url.pathname.replace(/\/+$/, '').replace(/\/v1$/, '') + '/v1/models';
-  else if (t.listing === 'ollama') url.pathname = url.pathname.replace(/\/+$/, '') + '/api/tags';
+  const basePath = t.listing === 'openai' ? url.pathname.replace(/\/+$/, '').replace(/\/v1$/, '') : url.pathname.replace(/\/+$/, '');
+  if (t.listing === 'openai') url.pathname = basePath + '/v1/models';
+  else if (t.listing === 'ollama') url.pathname = basePath + '/api/tags';
   try {
    const response = await fetch(url, {headers:t.headers, redirect:'error', signal:AbortSignal.timeout(5000)});
    out.reachable = 'true';
    out.authentication = response.status === 401 || response.status === 403 ? 'false' : response.ok ? 'true' : 'unknown';
    out.httpStatus = response.status;
    if (!response.ok || !t.listing) return out;
-   const reader = response.body.getReader(); let size = 0; const chunks = [];
-   for (;;) { const {done,value} = await reader.read(); if (done) break; size += value.length; if (size > 1048576) { await reader.cancel(); return out; } chunks.push(Buffer.from(value)); }
-   const body = JSON.parse(Buffer.concat(chunks).toString());
+   const body = await readJson(response);
+   if (!body || typeof body !== 'object') return out;
    const rows = t.listing === 'ollama' ? body.models : body.data;
    if (!Array.isArray(rows) || !rows.every(r => r && typeof (t.listing === 'ollama' ? r.name : r.id) === 'string')) return out;
    // A model catalog proves listing support, not generation/runtime compatibility.
-   if (t.wireModelId) out.modelAvailable = rows.some(r => (t.listing === 'ollama' ? r.name : r.id) === t.wireModelId) ? 'true' : 'false';
+   if (t.wireModelId) {
+    out.modelAvailable = rows.some(r => (t.listing === 'ollama' ? r.name : r.id) === t.wireModelId) ? 'true' : 'false';
+    if (out.modelAvailable === 'true') {
+     if (t.listing === 'openai') {
+      const match = rows.find(r => r.id === t.wireModelId);
+      const statusVal = match && (typeof match.status === 'string' ? match.status : match.status && typeof match.status.value === 'string' ? match.status.value : null);
+      if (typeof statusVal === 'string') {
+       out.modelResident = statusVal === 'loaded' || statusVal === 'sleeping' ? 'true' : statusVal === 'unloaded' ? 'false' : 'unknown';
+      } else if (match && match.owned_by === 'llama-swap') {
+       try {
+        const u = new URL(url);
+        u.pathname = basePath + '/running';
+        const runningBody = await fetchJson(u, t.headers);
+        if (runningBody && Array.isArray(runningBody.running) && runningBody.running.every(r => r && typeof r.model === 'string')) {
+         const entry = runningBody.running.find(r => r.model === t.wireModelId);
+         out.modelResident = entry ? (entry.state === 'ready' ? 'true' : 'unknown') : 'false';
+        }
+       } catch {}
+      }
+     } else if (t.listing === 'ollama') {
+      try {
+       const u = new URL(url);
+       u.pathname = basePath + '/api/ps';
+       const psBody = await fetchJson(u, t.headers);
+       if (psBody && Array.isArray(psBody.models) && psBody.models.every(r => r && (typeof r.name === 'string' || typeof r.model === 'string'))) {
+        const norm = id => id.includes(':') ? id : id + ':latest';
+        const want = norm(t.wireModelId);
+        out.modelResident = psBody.models.some(r => (typeof r.name === 'string' && norm(r.name) === want) || (typeof r.model === 'string' && norm(r.model) === want)) ? 'true' : 'false';
+       }
+      } catch {}
+     }
+    }
+   }
   } catch { if (out.reachable === 'unknown') out.reachable = 'false'; }
   return out;
  }));
@@ -478,6 +521,7 @@ async function probeConnections(
 		id: string;
 		reachable: FactState;
 		modelAvailable: FactState;
+		modelResident?: FactState;
 		runtimeCompatible: FactState;
 		authentication?: FactState;
 		httpStatus?: number;
@@ -501,7 +545,10 @@ async function probeConnections(
 			runtimeCompatible: observation?.runtimeCompatible ?? "unknown",
 			authentication: observation?.authentication ?? "unknown",
 			httpStatus: observation?.httpStatus ?? null,
-			modelResident: "unknown",
+			modelResident:
+				observation?.modelResident === "true" || observation?.modelResident === "false"
+					? observation.modelResident
+					: "unknown",
 			endpointIdentityHash: endpointIdentityHash(connection.url),
 			wireModelId: connection.wireModelId ?? null,
 			probedAt: checkedAt,
