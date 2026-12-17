@@ -42,7 +42,12 @@ import { createWorkerPermissions } from "./worker-run/permissions.js";
 import { createWorkerResult } from "./worker-run/result.js";
 import { createWorkerRound } from "./worker-run/round.js";
 import type { WorkerRunScope } from "./worker-run/scope.js";
-import { decodeWorkerSpec, prepareNativeWorker, workerProviderSupportsTools } from "./worker-run/spec.js";
+import {
+	decodeWorkerSpec,
+	prepareNativeWorker,
+	resolveCachePreservingForkPrefix,
+	workerProviderSupportsTools,
+} from "./worker-run/spec.js";
 import { createWorkerStreamFn } from "./worker-run/stream.js";
 import type { WorkerEventEmit, WorkerRunHandle, WorkerRunInput } from "./worker-run-types.js";
 
@@ -62,6 +67,7 @@ export function startWorkerRun(input: WorkerRunInput, emit: WorkerEventEmit): Wo
 	if (input.runtime.kind === "subprocess") return startExternalCliWorkerRun(input, emit);
 
 	const { workerSettings, agentSkillPolicy, activeWorkerTools, model, safety } = prepareNativeWorker(input);
+	const cachePreservingFork = resolveCachePreservingForkPrefix(input, model.api);
 	// The run's phase (DESIGN 4.5): work, then handback, then sealed. Its tool
 	// lock, flipped by the loop guard's lockout callback, a handback trigger or
 	// the wall clock, is read by streamFn below to force the remaining model
@@ -168,6 +174,9 @@ export function startWorkerRun(input: WorkerRunInput, emit: WorkerEventEmit): Wo
 		},
 		get activeWorkerTools() {
 			return activeWorkerTools;
+		},
+		get cachePreservingFork() {
+			return cachePreservingFork;
 		},
 		get model() {
 			return model;
@@ -305,7 +314,8 @@ export function startWorkerRun(input: WorkerRunInput, emit: WorkerEventEmit): Wo
 			...(agentSkillPolicy ? { pendingSkillPolicy: agentSkillPolicy } : {}),
 		}),
 	});
-	const helperToolAvailable = helperSchema !== null && workerProviderSupportsTools(input);
+	const helperToolAvailable =
+		cachePreservingFork === null && helperSchema !== null && workerProviderSupportsTools(input);
 	const helperForcedChoiceAvailable = helperToolAvailable && supportsNamedToolChoice(model.api);
 	pushHelperTool(tools);
 	if (tools.length === 0 && activeWorkerTools.length > 0) {
@@ -351,8 +361,8 @@ export function startWorkerRun(input: WorkerRunInput, emit: WorkerEventEmit): Wo
 			provider: model.provider,
 			modelId: model.id,
 			thinkingLevel: effectiveThinkingLevel,
-			systemPrompt: input.systemPrompt,
-			tools,
+			systemPrompt: cachePreservingFork ? cachePreservingFork.systemPrompt : input.systemPrompt,
+			tools: cachePreservingFork ? cachePreservingFork.tools : tools,
 			lane: input.cacheLane ?? 0,
 		}) ||
 		randomUUID();

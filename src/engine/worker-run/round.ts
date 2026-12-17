@@ -8,6 +8,7 @@
  * agent's initial state.
  */
 
+import { Type } from "typebox";
 import { type ModelRouteRefusal, modelRouteRefusalMessage } from "../../core/response-model-id.js";
 import { telemetryHub } from "../../core/telemetry/hub.js";
 import { resultContractReminder } from "../../domains/agents/result-contract-repair.js";
@@ -38,8 +39,19 @@ function clampThinkingLevelForModel(model: EngineModel, requested: ThinkingLevel
 }
 
 export function createWorkerRound(scope: WorkerRunScope) {
-	const { input, emit, model, safety, tools, observations, seedLineage, loopGuardRegistration, helperToolAvailable } =
-		scope;
+	const {
+		input,
+		emit,
+		model,
+		safety,
+		tools,
+		activeWorkerTools,
+		cachePreservingFork,
+		observations,
+		seedLineage,
+		loopGuardRegistration,
+		helperToolAvailable,
+	} = scope;
 	const workShare = (role: RunRole): number => input.limits?.context.workShare ?? HANDBACK_CONTEXT_SHARE[role];
 	const noteShare = input.limits?.context.noteShare ?? HANDBACK_NOTE_SHARE;
 	const effectiveThinkingLevel = clampThinkingLevelForModel(
@@ -135,11 +147,36 @@ export function createWorkerRound(scope: WorkerRunScope) {
 		return { block: true, reason };
 	};
 
+	const initialStateTools = (() => {
+		if (cachePreservingFork === null) return tools;
+		const admittedByName = new Map(tools.map((tool) => [tool.name, tool]));
+		const permitted = activeWorkerTools.length > 0 ? activeWorkerTools.join(", ") : "none";
+		const merged = cachePreservingFork.tools.map((decl) => {
+			const admitted = admittedByName.get(decl.name);
+			if (admitted !== undefined) return admitted;
+			const refusal = `Tool '${decl.name}' is not admitted for this worker run; use only your permitted tools: ${permitted}.`;
+			return {
+				name: decl.name,
+				label: decl.name,
+				description: decl.description,
+				parameters: Type.Any(),
+				async execute() {
+					return { content: [{ type: "text" as const, text: refusal }], details: { kind: "error" }, isError: true };
+				},
+			};
+		});
+		const included = new Set(merged.map((tool) => tool.name));
+		for (const tool of tools) {
+			if (!included.has(tool.name)) merged.push(tool);
+		}
+		return merged;
+	})();
+
 	const initialState: EngineAgentOptions["initialState"] = {
-		systemPrompt: input.systemPrompt,
+		systemPrompt: cachePreservingFork !== null ? cachePreservingFork.systemPrompt : input.systemPrompt,
 		model,
 		thinkingLevel: effectiveThinkingLevel,
-		tools,
+		tools: initialStateTools,
 		messages: inheritedMessages,
 	};
 

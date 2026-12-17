@@ -3,8 +3,9 @@
 
 import { skillSurfaceNames, skillToolLimits } from "../../core/skill-activation.js";
 import { narrowTurnConstraints, snapshotTurnConstraints } from "../../core/turn-constraints.js";
-import type { WorkerContextSnapshot } from "../../domains/context/worker/contract.js";
+import type { WorkerContextParentPrefix, WorkerContextSnapshot } from "../../domains/context/worker/contract.js";
 import { captureWorkerContext } from "../../domains/context/worker/snapshot.js";
+import { engineInitialSystemPrompt, enginePinnedPrefix } from "../../engine/agent.js";
 import type { ChatLoop } from "../chat-loop.js";
 import type { ChatLoopSessionCommandsState } from "../turn-state.js";
 import type { ChatLoopScope } from "./scope.js";
@@ -45,8 +46,34 @@ export function createChatLoopSessionCommands(
 		captureWorkerContext(): WorkerContextSnapshot | null {
 			const meta = deps.session?.current();
 			if (!meta) return null;
+			let parentPrefix: WorkerContextParentPrefix | undefined;
+			if (state.runtime) {
+				const systemPrompt = engineInitialSystemPrompt(state.runtime.agent);
+				const tools = state.runtime.agent.state.tools.map((tool) => ({
+					name: tool.name,
+					description: tool.description,
+					parameters: tool.parameters,
+				}));
+				if (systemPrompt.length > 0 && tools.length > 0) {
+					const pinned = enginePinnedPrefix(state.runtime.agent);
+					const modelApi = state.runtime.agent.state.model?.api;
+					parentPrefix = {
+						systemPrompt,
+						...(pinned ? { pinnedPrefix: { chars: pinned.chars, sha256: pinned.hash } } : {}),
+						tools,
+						...(modelApi ? { modelApi } : {}),
+						...(state.runtime.wireModelId ? { wireModelId: state.runtime.wireModelId } : {}),
+						...(state.runtime.connectionId ? { connectionId: state.runtime.connectionId } : {}),
+					};
+				}
+			}
 			return captureWorkerContext(
-				{ sessionId: meta.id, leafTurnId: state.lastTurnId, cwd: meta.cwd },
+				{
+					sessionId: meta.id,
+					leafTurnId: state.lastTurnId,
+					cwd: meta.cwd,
+					...(parentPrefix !== undefined ? { parentPrefix } : {}),
+				},
 				state.runtime?.agent.state.messages ?? state.replayedContextMessages,
 				deps.readSessionEntries?.(),
 			);

@@ -44,6 +44,18 @@ import { sharedPrefixSignature } from "./worker-dynamic-prompt.js";
 import type { VerifyCallLog } from "./worker-event-fold.js";
 import type { SpawnedWorker } from "./worker-spawn.js";
 
+/**
+ * Mirrors `CACHE_PRESERVING_FORK_APIS` in `src/engine/worker-run/spec.ts` so dispatch stagger and
+ * cache-lane keys agree 100% with `resolveCachePreservingForkPrefix` (excluding `copilot-sdk` and session-routed OpenAI APIs).
+ * `openai-responses` and `openai-codex-responses` partition prompt caches by `prompt_cache_key` (`pancode-m-*` vs `pancode-w-*`), so replaying the larger parent prompt on a separate worker key misses Turn 1 cold (-11.2pp measured on S2) while sharing the parent key causes concurrent-worker RPM/WS collisions.
+ */
+const CACHE_PRESERVING_FORK_APIS: ReadonlySet<string> = new Set([
+	"anthropic-messages",
+	"openai-completions",
+	"google-generative-ai",
+	"google-vertex",
+]);
+
 interface CapturedRefusedPackageCheck {
 	command: string;
 	eligible: { argv: string[]; targetPath: string; rawCwd?: string } | null;
@@ -172,7 +184,30 @@ export async function spawnAttemptWorker(rt: DispatchRuntime, attempt: PreparedA
 				? { isolation: workerIsolationSpawn(attempt.modelRoute, attempt.spec, lifecycle.connection) }
 				: {}),
 		};
-		const sharedPrefix = sharedPrefixSignature(lifecycle.systemPrompt, lifecycle.dynamicPromptMessages, req);
+		const workerModelApi = lifecycle.connection.runtimeResolution.apiFamily;
+		const workerSupportsTools =
+			lifecycle.connection.runtimeResolution.capabilities.tools !== undefined
+				? lifecycle.connection.runtimeResolution.capabilities.tools === true
+				: typeof lifecycle.connection.modelCapabilities?.tools === "boolean"
+					? lifecycle.connection.modelCapabilities.tools
+					: lifecycle.connection.runtime.defaultCapabilities.tools === true;
+		const candidateForkPrefix = req.contextSeed?.provenance.mode === "fork" ? req.contextSeed.parentPrefix : undefined;
+		const forkParentPrefix =
+			candidateForkPrefix !== undefined &&
+			CACHE_PRESERVING_FORK_APIS.has(workerModelApi) &&
+			workerSupportsTools &&
+			candidateForkPrefix.systemPrompt.length > 0 &&
+			candidateForkPrefix.tools.length > 0 &&
+			candidateForkPrefix.modelApi === workerModelApi &&
+			candidateForkPrefix.wireModelId === lifecycle.connection.wireModelId &&
+			(candidateForkPrefix.connectionId === undefined ||
+				candidateForkPrefix.connectionId === lifecycle.connection.connection.id)
+				? candidateForkPrefix
+				: undefined;
+		const effectiveSystemPrompt = forkParentPrefix?.systemPrompt ?? lifecycle.systemPrompt;
+		const effectiveToolSignature =
+			forkParentPrefix !== undefined ? sha256Hex(JSON.stringify(forkParentPrefix.tools)) : lifecycle.toolSignature;
+		const sharedPrefix = sharedPrefixSignature(effectiveSystemPrompt, lifecycle.dynamicPromptMessages, req);
 		// Codex keeps its prior stagger behavior at admission (first text does not warm it reliably, P9),
 		// so equal-seed Codex forks with distinct dynamic messages stay outside one stagger group.
 		const codexForkDiscriminator =
@@ -190,7 +225,7 @@ export async function spawnAttemptWorker(rt: DispatchRuntime, attempt: PreparedA
 							lifecycle.connection.runtime.id,
 							endpoint?.key ?? null,
 							lifecycle.connection.wireModelId,
-							lifecycle.toolSignature,
+							effectiveToolSignature,
 							sharedPrefix,
 							...(codexForkDiscriminator !== null ? [codexForkDiscriminator] : []),
 						]),
@@ -206,15 +241,15 @@ export async function spawnAttemptWorker(rt: DispatchRuntime, attempt: PreparedA
 		// state dir sees it; the lane frees with the lease (FL-17, M-11).
 		// The head is the system prompt and tool surface alone: the prompt signature also covers each run's task.
 		const claimLane = (): Promise<{ lane: number; release: () => void } | null> =>
-			lifecycle.runtimeKind === "http" && lifecycle.systemPrompt.length > 0
+			lifecycle.runtimeKind === "http" && effectiveSystemPrompt.length > 0
 				? claimWorkerCacheLane(
 						launch.lease.leaseId,
 						sha256Hex(
 							JSON.stringify([
 								lifecycle.connection.connection.id,
 								lifecycle.connection.wireModelId,
-								lifecycle.toolSignature,
-								lifecycle.systemPrompt,
+								effectiveToolSignature,
+								effectiveSystemPrompt,
 							]),
 						),
 					)

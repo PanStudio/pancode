@@ -14,6 +14,7 @@
 import type { trackCallFetch } from "../../core/call-failure.js";
 import type { CallSettled } from "../../core/telemetry/schemas.js";
 import type { StructuredHelperResult } from "../../domains/agents/result-contract-types.js";
+import type { WorkerContextParentPrefix } from "../../domains/context/worker/contract.js";
 import type { WorkerContextGuard } from "../../domains/context/worker/pressure.js";
 import type { createWorkerObservationStore } from "../../domains/context/worker/recall.js";
 import type { RunRole } from "../../domains/dispatch/obligation.js";
@@ -111,6 +112,7 @@ export interface WorkerRunScope {
 	readonly observeBoundReason: (reason: string) => void;
 	readonly mutationResult: boolean;
 	readonly activeWorkerTools: ReturnType<typeof prepareNativeWorker>["activeWorkerTools"];
+	readonly cachePreservingFork: WorkerContextParentPrefix | null;
 	readonly model: ReturnType<typeof prepareNativeWorker>["model"];
 	readonly runEffects: RunEffectsRecorder;
 	readonly middlewareToolChoice: MiddlewareToolChoiceControl;

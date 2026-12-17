@@ -51,7 +51,20 @@ import type { WorkerRunScope } from "./scope.js";
 const REJECTED_HELPER_RESULT_MAX_CHARS = 16 * 1024;
 
 export function createWorkerResult(scope: WorkerRunScope) {
-	const { input, emit, phase, helperSchema, mutationResult, activeWorkerTools, model, contractCwd, runEffects } = scope;
+	const {
+		input,
+		emit,
+		phase,
+		helperSchema,
+		mutationResult,
+		activeWorkerTools,
+		cachePreservingFork,
+		model,
+		contractCwd,
+		runEffects,
+	} = scope;
+	const admittedToolNames = new Set<string>(activeWorkerTools);
+	const permittedToolsLabel = activeWorkerTools.length > 0 ? activeWorkerTools.join(", ") : "none";
 	let lockedSynthesisReprompts = 0;
 
 	let zeroToolRepairQueued = false;
@@ -164,6 +177,16 @@ export function createWorkerResult(scope: WorkerRunScope) {
 	};
 
 	const beforeToolCall: NonNullable<EngineAgentOptions["beforeToolCall"]> = async ({ assistantMessage, toolCall }) => {
+		if (
+			cachePreservingFork !== null &&
+			toolCall.name !== INTERNAL_HELPER_RESULT_TOOL &&
+			!admittedToolNames.has(toolCall.name)
+		) {
+			return {
+				block: true,
+				reason: `Tool '${toolCall.name}' is not admitted for this worker run; use only your permitted tools: ${permittedToolsLabel}.`,
+			};
+		}
 		if (toolCall.name === INTERNAL_HELPER_RESULT_TOOL) submittedHelperArguments.set(toolCall.id, toolCall.arguments);
 		if (phase.lastRound !== null && toolCall.name !== INTERNAL_HELPER_RESULT_TOOL)
 			return { block: true, reason: WORKER_REFUSAL_REPORT_BLOCK };
@@ -259,7 +282,12 @@ export function createWorkerResult(scope: WorkerRunScope) {
 		}
 		const revisionToolsAvailable = !phase.toolsLocked;
 		const instruction = readFirst
-			? evidenceRepairInstruction(reason, `submit the result again with ${INTERNAL_HELPER_RESULT_TOOL}`)
+			? evidenceRepairInstruction(
+					reason,
+					scope.helperToolAvailable
+						? `submit the result again with ${INTERNAL_HELPER_RESULT_TOOL}`
+						: "emit the required JSON result again",
+				)
 			: scope.helperForcedChoiceAvailable && !revisionToolsAvailable
 				? `${reason} Work tools remain disabled. Repair the result by calling ${INTERNAL_HELPER_RESULT_TOOL} exactly once, alone, with the complete result object. Do not emit prose.`
 				: reason;
@@ -380,7 +408,14 @@ export function createWorkerResult(scope: WorkerRunScope) {
 				reason = acceptHelperResult(submitted);
 				refused = reason !== null;
 			} catch {
-				reason = "The internal result must be a JSON object conforming to the declared contract.";
+				const parsed = !scope.helperToolAvailable ? parseJsonObjectPayload(text ?? "") : null;
+				if (parsed?.ok) {
+					submitted = parsed.value;
+					reason = acceptHelperResult(submitted);
+					refused = reason !== null;
+				} else {
+					reason = "The internal result must be a JSON object conforming to the declared contract.";
+				}
 			}
 			if (refused && reason !== null) reportRejectedHelperResult(submitted, reason);
 			if (reason !== null) repairHelperResult(reason);

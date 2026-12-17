@@ -10,10 +10,26 @@ export type WorkerContextPolicy =
 
 export const WORKER_CONTEXT_SPLICE_TOKENS = 8_000;
 
+export interface WorkerContextParentTool {
+	name: string;
+	description: string;
+	parameters: unknown;
+}
+
+export interface WorkerContextParentPrefix {
+	systemPrompt: string;
+	pinnedPrefix?: { chars: number; sha256: string };
+	tools: ReadonlyArray<WorkerContextParentTool>;
+	modelApi?: string;
+	wireModelId?: string;
+	connectionId?: string;
+}
+
 export interface WorkerContextSource {
 	sessionId: string;
 	leafTurnId: string | null;
 	cwd: string;
+	parentPrefix?: WorkerContextParentPrefix;
 }
 
 /** A parent marker a seed carries: its recall alias and the parent entry it names. */
@@ -71,6 +87,7 @@ export interface WorkerRecallLineage {
 export interface WorkerContextSeed {
 	provenance: WorkerContextProvenance;
 	messages: AgentMessage[];
+	parentPrefix?: WorkerContextParentPrefix;
 }
 
 export function parseWorkerContextPolicy(value: unknown): WorkerContextPolicy {

@@ -97,6 +97,37 @@ export function parseWorkerContextProvenance(value: unknown): WorkerContextProve
 	return structuredClone(p) as unknown as WorkerContextProvenance;
 }
 
+function validateParentPrefix(value: unknown, fail: () => never): void {
+	if (!isRecord(value)) fail();
+	const prefix = value as Record<string, unknown>;
+	const allowed = ["systemPrompt", "pinnedPrefix", "tools", "modelApi", "wireModelId", "connectionId"];
+	if (Object.keys(prefix).some((key) => !allowed.includes(key))) fail();
+	if (typeof prefix.systemPrompt !== "string" || prefix.systemPrompt.length === 0) fail();
+	if (prefix.pinnedPrefix !== undefined) {
+		if (!isRecord(prefix.pinnedPrefix)) fail();
+		const pinned = prefix.pinnedPrefix as Record<string, unknown>;
+		if (Object.keys(pinned).some((key) => key !== "chars" && key !== "sha256")) fail();
+		if (!Number.isSafeInteger(pinned.chars) || (pinned.chars as number) <= 0) fail();
+		if (typeof pinned.sha256 !== "string" || !/^[a-f0-9]{64}$/u.test(pinned.sha256)) fail();
+	}
+	if (!Array.isArray(prefix.tools)) fail();
+	for (const tool of prefix.tools) {
+		if (!isRecord(tool)) fail();
+		const entry = tool as Record<string, unknown>;
+		if (Object.keys(entry).some((key) => key !== "name" && key !== "description" && key !== "parameters")) fail();
+		if (
+			typeof entry.name !== "string" ||
+			entry.name.length === 0 ||
+			typeof entry.description !== "string" ||
+			entry.parameters === undefined
+		)
+			fail();
+	}
+	for (const key of ["modelApi", "wireModelId", "connectionId"] as const) {
+		if (prefix[key] !== undefined && (typeof prefix[key] !== "string" || (prefix[key] as string).length === 0)) fail();
+	}
+}
+
 /** Validate at both host admission and the worker wire boundary before any model invocation. */
 export function parseWorkerContextSeed(value: unknown): WorkerContextSeed {
 	const fail = (): never => {
@@ -104,7 +135,12 @@ export function parseWorkerContextSeed(value: unknown): WorkerContextSeed {
 	};
 	if (Buffer.byteLength(JSON.stringify(value) ?? "", "utf8") > WORKER_CONTEXT_MAX_BYTES) fail();
 	if (!isRecord(value) || !isRecord(value.provenance) || !Array.isArray(value.messages)) return fail();
+	if (Object.keys(value).some((key) => key !== "provenance" && key !== "messages" && key !== "parentPrefix")) fail();
 	const p = parseWorkerContextProvenance(value.provenance);
+	if (value.parentPrefix !== undefined) {
+		if (p.mode !== "fork") fail();
+		validateParentPrefix(value.parentPrefix, fail);
+	}
 	for (const message of value.messages) {
 		if (
 			!isRecord(message) ||

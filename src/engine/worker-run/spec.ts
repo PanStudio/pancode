@@ -14,6 +14,7 @@ import { agentSkillToolPolicy } from "../../core/skill-activation.js";
 import { ToolNames } from "../../core/tool-names.js";
 import { parseWorkerResultContract } from "../../domains/agents/result-contract.js";
 import { internalHelperResultSchema } from "../../domains/agents/result-contract-schema.js";
+import type { WorkerContextParentPrefix } from "../../domains/context/worker/contract.js";
 import { applyModelCapabilityPatch, pinConnectionCatalogRow } from "../../domains/providers/index.js";
 import { createProfileKnowledgeBase } from "../../domains/providers/profile-knowledge.js";
 import type { KnowledgeBase } from "../../domains/providers/types/knowledge-base.js";
@@ -43,6 +44,40 @@ export function workerProviderSupportsTools(input: WorkerRunInput): boolean {
 	if (runtimeDecision !== undefined) return runtimeDecision === true;
 	if (typeof input.modelCapabilities?.tools === "boolean") return input.modelCapabilities.tools;
 	return input.runtime.defaultCapabilities.tools === true;
+}
+
+/**
+ * Wire-controlled HTTP APIs that support cache-preserving fork prefix replay.
+ * `copilot-sdk` is excluded because worker runs disable Copilot session resume, so attaching
+ * parent stub tools and the parent prompt onto a brand-new SDK session regresses uncached prefill and TTFT.
+ * `openai-responses` and `openai-codex-responses` are excluded because session-routed OpenAI APIs partition prompt caches by `prompt_cache_key` (`pancode-m-*` vs `pancode-w-*`), so replaying the larger parent prompt on a separate worker key misses Turn 1 cold (-11.2pp measured on S2) while sharing the parent key causes concurrent-worker RPM/WS collisions.
+ */
+const CACHE_PRESERVING_FORK_APIS: ReadonlySet<string> = new Set([
+	"anthropic-messages",
+	"openai-completions",
+	"google-generative-ai",
+	"google-vertex",
+]);
+
+/**
+ * Admit cache-preserving fork prefix replay only when the seed is a fork carrying a valid parent prefix,
+ * the resolved API is a wire-controlled HTTP API, and the worker's resolved route matches the parent's
+ * API, wire model, and connection (when present).
+ */
+export function resolveCachePreservingForkPrefix(
+	input: WorkerRunInput,
+	modelApi: string,
+): WorkerContextParentPrefix | null {
+	const seed = input.contextSeed;
+	if (seed?.provenance.mode !== "fork" || seed.parentPrefix === undefined) return null;
+	if (!CACHE_PRESERVING_FORK_APIS.has(modelApi)) return null;
+	if (!workerProviderSupportsTools(input)) return null;
+	const prefix = seed.parentPrefix;
+	if (!prefix.systemPrompt || prefix.tools.length === 0) return null;
+	if (prefix.modelApi === undefined || prefix.modelApi !== modelApi) return null;
+	if (prefix.wireModelId === undefined || prefix.wireModelId !== input.wireModelId) return null;
+	if (prefix.connectionId !== undefined && prefix.connectionId !== input.connection.id) return null;
+	return prefix;
 }
 
 /** Check the wire spec before any model call and derive what the run reads from its contract. */

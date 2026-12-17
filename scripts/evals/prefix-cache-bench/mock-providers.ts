@@ -292,8 +292,19 @@ interface ParsedConversation {
 	userMessages: string[];
 	lastUserText: string;
 	toolResultsThisTurn: Array<{ name?: string; content: string }>;
+	toolResultsAfterAssignment: Array<{ name?: string; content: string }>;
+	hasWorkerAssignment: boolean;
 	allText: string;
 	cacheSegments: string[];
+}
+
+function isWorkerAssignmentText(text: string): boolean {
+	return (
+		text.includes("# Your worker assignment") ||
+		text.includes("End of inherited parent history.") ||
+		text.includes("Inherited conversation context ends above") ||
+		text.includes("# Your task")
+	);
 }
 
 function stripCacheControl(value: unknown): unknown {
@@ -346,32 +357,49 @@ function parseAnthropicRequest(body: Record<string, unknown>): ParsedConversatio
 		}
 	}
 	const userMessages: string[] = [];
-	const toolResultsThisTurn: Array<{ name?: string; content: string }> = [];
+	let toolResultsThisTurn: Array<{ name?: string; content: string }> = [];
+	let toolResultsAfterAssignment: Array<{ name?: string; content: string }> = [];
+	let hasWorkerAssignment = false;
 	const messages = Array.isArray(body.messages) ? body.messages : [];
-	let seenNonToolUser = false;
 
-	for (let i = messages.length - 1; i >= 0; i -= 1) {
-		const msg = messages[i] as { role?: string; content?: unknown } | undefined;
-		if (!msg) continue;
-		if (msg.role === "user") {
-			const blocks = Array.isArray(msg.content) ? msg.content : null;
-			const hasToolResult = blocks?.some(
-				(b) => b && typeof b === "object" && (b as { type?: string }).type === "tool_result",
-			);
-			if (hasToolResult && !seenNonToolUser) {
-				for (const b of blocks ?? []) {
-					if (b && typeof b === "object" && (b as { type?: string }).type === "tool_result") {
-						toolResultsThisTurn.unshift({ content: extractTextFromContent((b as { content?: unknown }).content) });
-					}
-				}
+	const pushUserText = (txt: string): void => {
+		if (txt.trim().length === 0) return;
+		userMessages.push(txt);
+		toolResultsThisTurn = [];
+		if (isWorkerAssignmentText(txt)) {
+			hasWorkerAssignment = true;
+			toolResultsAfterAssignment = [];
+		}
+	};
+
+	for (const rawMsg of messages) {
+		const msg = rawMsg as { role?: string; content?: unknown } | undefined;
+		if (msg?.role !== "user") continue;
+		if (typeof msg.content === "string") {
+			pushUserText(msg.content);
+			continue;
+		}
+		if (!Array.isArray(msg.content)) continue;
+		const textBuf: string[] = [];
+		const flushTextBuf = (): void => {
+			if (textBuf.length === 0) return;
+			pushUserText(textBuf.join("\n"));
+			textBuf.length = 0;
+		};
+		for (const block of msg.content) {
+			if (!block || typeof block !== "object") continue;
+			const rec = block as Record<string, unknown>;
+			if (rec.type === "tool_result") {
+				flushTextBuf();
+				const result = { content: extractTextFromContent(rec.content) };
+				toolResultsThisTurn.push(result);
+				if (hasWorkerAssignment) toolResultsAfterAssignment.push(result);
 			} else {
-				const txt = extractTextFromContent(msg.content);
-				if (txt.trim().length > 0) {
-					userMessages.unshift(txt);
-					seenNonToolUser = true;
-				}
+				const txt = extractTextFromContent([rec]);
+				if (txt.trim().length > 0) textBuf.push(txt);
 			}
 		}
+		flushTextBuf();
 	}
 
 	const allText = JSON.stringify({ tools: body.tools ?? [], system: body.system ?? "", messages });
@@ -382,6 +410,8 @@ function parseAnthropicRequest(body: Record<string, unknown>): ParsedConversatio
 		userMessages,
 		lastUserText: userMessages.at(-1) ?? "",
 		toolResultsThisTurn,
+		toolResultsAfterAssignment,
+		hasWorkerAssignment,
 		allText,
 		cacheSegments,
 	};
@@ -444,31 +474,36 @@ function parseOpenAiResponsesRequest(body: Record<string, unknown>): ParsedConve
 
 	const systemText = systemParts.join("\n");
 	const userMessages: string[] = [];
-	const toolResultsThisTurn: Array<{ name?: string; content: string }> = [];
-	let seenUser = false;
+	let toolResultsThisTurn: Array<{ name?: string; content: string }> = [];
+	let toolResultsAfterAssignment: Array<{ name?: string; content: string }> = [];
+	let hasWorkerAssignment = false;
 
-	for (let i = inputItems.length - 1; i >= 0; i -= 1) {
-		const item = inputItems[i] as Record<string, unknown> | undefined;
+	for (const rawItem of inputItems) {
+		const item = rawItem as Record<string, unknown> | undefined;
 		if (!item) continue;
 		if (item.type === "function_call_output" || item.type === "custom_tool_call_output") {
-			if (!seenUser) {
-				const content =
-					typeof item.output === "string"
-						? item.output
-						: Array.isArray(item.output)
-							? extractTextFromContent(item.output)
-							: JSON.stringify(item.output ?? "");
-				const name = typeof item.call_id === "string" ? callIdToName.get(item.call_id) : undefined;
-				toolResultsThisTurn.unshift({
-					...(name ? { name } : {}),
-					content,
-				});
-			}
+			const content =
+				typeof item.output === "string"
+					? item.output
+					: Array.isArray(item.output)
+						? extractTextFromContent(item.output)
+						: JSON.stringify(item.output ?? "");
+			const name = typeof item.call_id === "string" ? callIdToName.get(item.call_id) : undefined;
+			const result = {
+				...(name ? { name } : {}),
+				content,
+			};
+			toolResultsThisTurn.push(result);
+			if (hasWorkerAssignment) toolResultsAfterAssignment.push(result);
 		} else if (item.role === "user") {
 			const txt = extractTextFromContent(item.content);
 			if (txt.trim().length > 0) {
-				userMessages.unshift(txt);
-				seenUser = true;
+				userMessages.push(txt);
+				toolResultsThisTurn = [];
+				if (isWorkerAssignmentText(txt)) {
+					hasWorkerAssignment = true;
+					toolResultsAfterAssignment = [];
+				}
 			}
 		}
 	}
@@ -482,6 +517,8 @@ function parseOpenAiResponsesRequest(body: Record<string, unknown>): ParsedConve
 		userMessages,
 		lastUserText: userMessages.at(-1) ?? "",
 		toolResultsThisTurn,
+		toolResultsAfterAssignment,
+		hasWorkerAssignment,
 		allText,
 		cacheSegments,
 	};
@@ -498,30 +535,31 @@ function parseOpenAiCompletionsRequest(body: Record<string, unknown>): ParsedCon
 		}
 	}
 	const userMessages: string[] = [];
-	const toolResultsThisTurn: Array<{ name?: string; content: string }> = [];
-	let seenUser = false;
+	let toolResultsThisTurn: Array<{ name?: string; content: string }> = [];
+	let toolResultsAfterAssignment: Array<{ name?: string; content: string }> = [];
+	let hasWorkerAssignment = false;
 
 	for (const msg of messages) {
-		const m = msg as { role?: string; content?: unknown };
+		const m = msg as { role?: string; content?: unknown; name?: string } | undefined;
+		if (!m) continue;
 		if (m.role === "system" || m.role === "developer") {
 			systemText += `${extractTextFromContent(m.content)}\n`;
-		}
-	}
-	for (let i = messages.length - 1; i >= 0; i -= 1) {
-		const m = messages[i] as { role?: string; content?: unknown; name?: string } | undefined;
-		if (!m) continue;
-		if (m.role === "tool") {
-			if (!seenUser) {
-				toolResultsThisTurn.unshift({
-					...(m.name ? { name: m.name } : {}),
-					content: extractTextFromContent(m.content),
-				});
-			}
+		} else if (m.role === "tool") {
+			const result = {
+				...(m.name ? { name: m.name } : {}),
+				content: extractTextFromContent(m.content),
+			};
+			toolResultsThisTurn.push(result);
+			if (hasWorkerAssignment) toolResultsAfterAssignment.push(result);
 		} else if (m.role === "user") {
 			const txt = extractTextFromContent(m.content);
 			if (txt.trim().length > 0) {
-				userMessages.unshift(txt);
-				seenUser = true;
+				userMessages.push(txt);
+				toolResultsThisTurn = [];
+				if (isWorkerAssignmentText(txt)) {
+					hasWorkerAssignment = true;
+					toolResultsAfterAssignment = [];
+				}
 			}
 		}
 	}
@@ -534,6 +572,8 @@ function parseOpenAiCompletionsRequest(body: Record<string, unknown>): ParsedCon
 		userMessages,
 		lastUserText: userMessages.at(-1) ?? "",
 		toolResultsThisTurn,
+		toolResultsAfterAssignment,
+		hasWorkerAssignment,
 		allText,
 		cacheSegments,
 	};
@@ -565,6 +605,16 @@ function extractWorkerTaskText(conv: ParsedConversation): string {
 	return stripLedgerTail(conv.lastUserText);
 }
 
+function isWorkerRequest(conv: ParsedConversation): boolean {
+	if (conv.systemText.includes("You are a PanCode worker")) return true;
+	return conv.userMessages.some(
+		(msg) =>
+			msg.includes("# Your worker assignment") ||
+			msg.includes("Inherited conversation context ends above") ||
+			msg.includes("End of inherited parent history."),
+	);
+}
+
 /**
  * Deterministic Scenario Responder.
  *
@@ -579,10 +629,33 @@ function decideAction(conv: ParsedConversation): ScriptedTurnAction {
 	const results = conv.toolResultsThisTurn;
 	const step = results.length;
 
-	const isMainAgent = conv.systemText.includes("# Panos") || conv.systemText.includes("You are Panos");
-	const isWorkerAgent = conv.systemText.includes("You are a PanCode worker");
+	const isWorkerAgent = isWorkerRequest(conv);
+	const isMainAgent =
+		!isWorkerAgent && (conv.systemText.includes("# Panos") || conv.systemText.includes("You are Panos"));
 	const isMainOrWorker = isMainAgent || isWorkerAgent;
 	const workerTask = isWorkerAgent ? extractWorkerTaskText(conv) : user;
+	const workerResults = isWorkerAgent && conv.hasWorkerAssignment ? conv.toolResultsAfterAssignment : results;
+	const workerStep = workerResults.length;
+	const isScoutWorker =
+		isWorkerAgent &&
+		(conv.systemText.includes("# Scout") ||
+			conv.systemText.includes("You are Scout") ||
+			workerTask.includes("dispatched scout worker") ||
+			conv.userMessages.some((msg) => msg.includes("Agent: scout") || msg.includes("[result contract: scout-report]")));
+	const isReviewerWorker =
+		isWorkerAgent &&
+		(conv.systemText.includes("You are Reviewer") ||
+			conv.systemText.includes("# Reviewer") ||
+			workerTask.includes("dispatched reviewer worker") ||
+			conv.userMessages.some(
+				(msg) => msg.includes("Agent: reviewer") || msg.includes("[result contract: review-verdict]"),
+			));
+	const isVerifierWorker =
+		isWorkerAgent &&
+		(conv.systemText.includes("# Verifier") ||
+			workerTask.includes("dispatched verifier worker") ||
+			conv.userMessages.some((msg) => msg.includes("Agent: verifier")) ||
+			(conv.allText.includes("PLAYBOOK_CANDIDATE") && conv.allText.includes('"winner"')));
 
 	// 0. Live-prefix compaction (runs on the main agent's prefix with a trailing <compaction-request> user message)
 	if (user.includes("<compaction-request>") && user.includes("PanCode's context engine")) {
@@ -698,13 +771,13 @@ function decideAction(conv: ParsedConversation): ScriptedTurnAction {
 	if (workerTask.includes("MARKER_FILE:")) {
 		const match = workerTask.match(/MARKER_FILE:([A-Za-z0-9_./-]+)/u);
 		const filePath = match?.[1] ?? "alpha.txt";
-		if (step === 0 && conv.toolNames.has("read")) {
+		if (workerStep === 0 && conv.toolNames.has("read")) {
 			return { toolCalls: [{ id: nextToolId(), name: "read", arguments: { path: filePath, line_numbers: true } }] };
 		}
-		const content = results[0]?.content ?? "";
+		const content = workerResults.map((r) => r.content).join("\n");
 		const tokMatch = content.match(/TOKEN_[A-Z]+_[0-9]+/u);
 		const token = tokMatch?.[0] ?? "TOKEN_MISSING";
-		if (conv.systemText.includes("# Scout") || conv.systemText.includes("You are Scout")) {
+		if (isScoutWorker) {
 			return {
 				text: JSON.stringify({
 					findings: [{ claim: `Read ${filePath}: ${token}`, path: filePath, line: 1 }],
@@ -723,8 +796,8 @@ function decideAction(conv: ParsedConversation): ScriptedTurnAction {
 		};
 	}
 
-	if (isWorkerAgent && (conv.systemText.includes("You are Reviewer") || conv.systemText.includes("# Reviewer"))) {
-		if (step === 0 && conv.toolNames.has("read")) {
+	if (isReviewerWorker) {
+		if (workerStep === 0 && conv.toolNames.has("read")) {
 			return { toolCalls: [{ id: nextToolId(), name: "read", arguments: { path: "src/calc.ts", line_numbers: true } }] };
 		}
 		const packetCites = [...new Set([...user.matchAll(/\bs[0-9]+\.(?:handback|diff)\b/gu)].map((m) => m[0]))].slice(0, 2);
@@ -743,12 +816,8 @@ function decideAction(conv: ParsedConversation): ScriptedTurnAction {
 		};
 	}
 
-	if (
-		isWorkerAgent &&
-		(conv.systemText.includes("# Verifier") ||
-			(conv.allText.includes("PLAYBOOK_CANDIDATE") && conv.allText.includes('"winner"')))
-	) {
-		if (step === 0 && conv.toolNames.has("read")) {
+	if (isVerifierWorker) {
+		if (workerStep === 0 && conv.toolNames.has("read")) {
 			return { toolCalls: [{ id: nextToolId(), name: "read", arguments: { path: "src/calc.ts", line_numbers: true } }] };
 		}
 		const packetCites = [...new Set([...user.matchAll(/\bs[0-9]+\.(?:handback|diff)\b/gu)].map((m) => m[0]))].slice(0, 2);
@@ -768,10 +837,10 @@ function decideAction(conv: ParsedConversation): ScriptedTurnAction {
 	}
 
 	if (workerTask.includes("PLAYBOOK_COUNCIL_SEAT")) {
-		if (step === 0 && conv.toolNames.has("read")) {
+		if (workerStep === 0 && conv.toolNames.has("read")) {
 			return { toolCalls: [{ id: nextToolId(), name: "read", arguments: { path: "src/calc.ts", line_numbers: true } }] };
 		}
-		if (conv.systemText.includes("# Scout") || conv.systemText.includes("You are Scout")) {
+		if (isScoutWorker) {
 			return {
 				text: JSON.stringify({
 					findings: [{ claim: "compute(x) in src/calc.ts returns x * 2 + 1", path: "src/calc.ts", line: 1 }],
@@ -791,7 +860,7 @@ function decideAction(conv: ParsedConversation): ScriptedTurnAction {
 	}
 
 	if (workerTask.includes("PLAYBOOK_REVIEW_BUILDER") || workerTask.includes("PLAYBOOK_CANDIDATE")) {
-		if (step === 0 && conv.toolNames.has("read")) {
+		if (workerStep === 0 && conv.toolNames.has("read")) {
 			return { toolCalls: [{ id: nextToolId(), name: "read", arguments: { path: "src/calc.ts", line_numbers: true } }] };
 		}
 		return {

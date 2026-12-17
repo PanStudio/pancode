@@ -155,10 +155,11 @@ export function selectWorkerContext(
 	const bytes = Buffer.byteLength(JSON.stringify(messages), "utf8");
 	if (estimatedTokens > limit || bytes > WORKER_CONTEXT_MAX_BYTES - 8192)
 		throw new Error("worker context: fork exceeds its token or byte budget; use splice or a larger max_tokens");
+	const { parentPrefix, ...sourceIdentity } = snapshot.source;
 	const identity = {
 		version: 1 as const,
 		mode: policy.mode,
-		source: structuredClone(snapshot.source),
+		source: structuredClone(sourceIdentity),
 		snapshotHash,
 		messageCount: messages.length,
 		estimatedTokens,
@@ -175,5 +176,20 @@ export function selectWorkerContext(
 					inheritedMarkers: carriedMarkers(snapshot.recall.markers, messages),
 				}),
 	};
-	return { provenance: { ...identity, contentHash: contextHash({ ...identity, messages }) }, messages };
+	const baseSeed: WorkerContextSeed = {
+		provenance: { ...identity, contentHash: contextHash({ ...identity, messages }) },
+		messages,
+	};
+	if (
+		policy.mode === "fork" &&
+		parentPrefix !== undefined &&
+		parentPrefix.systemPrompt.length > 0 &&
+		parentPrefix.tools.length > 0
+	) {
+		const candidate: WorkerContextSeed = { ...baseSeed, parentPrefix: structuredClone(parentPrefix) };
+		if (Buffer.byteLength(JSON.stringify(candidate), "utf8") <= WORKER_CONTEXT_MAX_BYTES) {
+			return candidate;
+		}
+	}
+	return baseSeed;
 }

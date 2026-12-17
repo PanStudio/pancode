@@ -114,12 +114,109 @@ const replaceRecoverError: Pick<RetryHooks<never>, "failed"> = {
 			: undefined,
 };
 
+type NativeHelperContextState = {
+	initial: SystemMessage;
+	tools: Tool[];
+	protocol: string;
+	updates: Array<{ at: number; message: SystemMessage }>;
+};
+
+function buildNativeHelperContext(params: {
+	state: NativeHelperContextState | undefined;
+	basePrompt: string;
+	systemPrompt: string | undefined;
+	codexToolChanges: boolean;
+	evidenceRepairActive: boolean;
+	helperTerminalRequest: boolean;
+	currentTools: ReadonlyArray<Tool>;
+	controlledTools: ReadonlyArray<Tool>;
+	projected: ReadonlyArray<AgentMessage>;
+}): { state: NativeHelperContextState; context: Context } {
+	const {
+		basePrompt,
+		systemPrompt,
+		codexToolChanges,
+		evidenceRepairActive,
+		helperTerminalRequest,
+		currentTools,
+		controlledTools,
+		projected,
+	} = params;
+	// An evidence repair reopens the read tools by policy, never by erasing history (#423).
+	const protocol =
+		codexToolChanges && evidenceRepairActive && !helperTerminalRequest
+			? "The host reopened the read-class tools for an evidence repair. Read the inputs the assignment names, then begin the terminal handoff again."
+			: (systemPrompt ?? "").slice(basePrompt.length);
+	// Codex can append declarations but cannot replay removals without
+	// collapsing them into the leading item. Execution remains gated by
+	// beforeToolCall even though the work declarations stay in history (#423).
+	let state = params.state;
+	const requestTools = codexToolChanges
+		? [...new Map([...(state?.tools ?? []), ...currentTools].map((tool) => [tool.name, tool])).values()]
+		: [...controlledTools];
+	if (state === undefined || state.initial.content !== basePrompt) {
+		state = {
+			initial: {
+				role: "system",
+				content: basePrompt,
+				sections: { helper: protocol },
+				toolsAdded: requestTools,
+				timestamp: 0,
+			},
+			tools: requestTools,
+			protocol,
+			updates: [],
+		};
+	} else {
+		const changes = getToolStateChanges(state.tools, requestTools);
+		if (changes.toolsAdded.length > 0 || changes.toolsRemoved.length > 0 || state.protocol !== protocol) {
+			const policy = codexToolChanges
+				? (createHostPolicyMessage(`worker-handoff-${state.updates.length}`, protocol, 0) as SystemMessage)
+				: { role: "system" as const, content: "", sections: { helper: protocol }, timestamp: 0 };
+			state.updates.push({
+				at: projected.length,
+				message: { ...policy, ...changes },
+			});
+			state.tools = requestTools;
+			state.protocol = protocol;
+		}
+	}
+	const nativeMessages: Context["messages"] = [state.initial];
+	let start = 0;
+	for (const update of state.updates) {
+		for (let i = start; i < update.at; i += 1) {
+			const msg = projected[i];
+			if (msg !== undefined) nativeMessages.push(msg);
+		}
+		nativeMessages.push(update.message);
+		start = update.at;
+	}
+	for (let i = start; i < projected.length; i += 1) {
+		const msg = projected[i];
+		if (msg !== undefined) nativeMessages.push(msg);
+	}
+	return { state, context: { messages: nativeMessages } };
+}
+
+function resolveWorkerPinnedPrefix(
+	cachePreservingFork: WorkerRunScope["cachePreservingFork"],
+	systemPrompt: string | undefined,
+): PinnedPromptPrefix | undefined {
+	if (cachePreservingFork === null) return workerPinnedPrefix(systemPrompt);
+	if (cachePreservingFork.pinnedPrefix === undefined) return undefined;
+	return {
+		chars: cachePreservingFork.pinnedPrefix.chars,
+		hash: cachePreservingFork.pinnedPrefix.sha256,
+	};
+}
+
 export function createWorkerStreamFn(scope: WorkerRunScope) {
 	const {
 		input,
 		emit,
 		phase,
 		mutationResult,
+		cachePreservingFork,
 		helperToolAvailable,
 		helperForcedChoiceAvailable,
 		contractReminder,
@@ -141,14 +238,7 @@ export function createWorkerStreamFn(scope: WorkerRunScope) {
 
 	// Resolved snapshots lose the tool-addition boundaries; retain them so the
 	// terminal handoff can reuse the work phase's cached prefix (#423).
-	let nativeHelperContext:
-		| {
-				initial: SystemMessage;
-				tools: Tool[];
-				protocol: string;
-				updates: Array<{ at: number; message: SystemMessage }>;
-		  }
-		| undefined;
+	let nativeHelperContext: NativeHelperContextState | undefined;
 	// Whether the first round's system prompt carried the helper protocol. Off native routes every later round keeps that
 	// prompt byte for byte, so the prefix cache survives the handoff; phase notes ride the request tail (FL-16).
 	let helperProtocolInPrefix: boolean | undefined;
@@ -198,15 +288,19 @@ export function createWorkerStreamFn(scope: WorkerRunScope) {
 			// Copilot SDK keeps a locked round's tools, so dropping it alone changed the session's tool set and missed
 			// the cached prefix (M-31). An API that can name it already exposes it here, so only such rounds change.
 			const helperDeclaredInWork = helperToolAvailable && !mutationResult && !codexToolChanges;
+			const wireTools =
+				cachePreservingFork !== null
+					? (cachePreservingFork.tools as Tool[])
+					: (resolvedContext.tools ?? []).filter(
+							(tool) =>
+								tool.name !== INTERNAL_HELPER_RESULT_TOOL ||
+								scope.helperExposedThisRound ||
+								helperDeclaredFromStart ||
+								helperDeclaredInWork,
+						);
 			const currentContext = {
 				...resolvedContext,
-				tools: (resolvedContext.tools ?? []).filter(
-					(tool) =>
-						tool.name !== INTERNAL_HELPER_RESULT_TOOL ||
-						scope.helperExposedThisRound ||
-						helperDeclaredFromStart ||
-						helperDeclaredInWork,
-				),
+				tools: wireTools,
 			};
 			const helperOnRequest = scope.helperExposedThisRound || helperDeclaredFromStart;
 			const helperLockedNote =
@@ -379,7 +473,10 @@ export function createWorkerStreamFn(scope: WorkerRunScope) {
 						? { kind: "required", toolName: INTERNAL_HELPER_RESULT_TOOL, handoff: !codexToolChanges }
 						: undefined,
 					phase.toolsLocked
-						? { kind: "tools-removed", ...(contractFormat !== undefined ? { stripFirst: true } : {}) }
+						? {
+								kind: "tools-removed",
+								...(contractFormat !== undefined && cachePreservingFork === null ? { stripFirst: true } : {}),
+							}
 						: undefined,
 					middlewareChoice.kind === "none" && !phase.toolsLocked ? { kind: "text-only" } : undefined,
 					middlewareChoice.kind === "required" && !phase.toolsLocked
@@ -390,68 +487,19 @@ export function createWorkerStreamFn(scope: WorkerRunScope) {
 			);
 			let requestContext: Context = controlled.context;
 			if (helperToolAvailable && nativeToolChanges) {
-				const basePrompt = currentContext.systemPrompt ?? "";
-				// An evidence repair reopens the read tools by policy, never by erasing history (#423).
-				const protocol =
-					codexToolChanges && scope.evidenceRepairActive && !scope.helperTerminalRequest
-						? "The host reopened the read-class tools for an evidence repair. Read the inputs the assignment names, then begin the terminal handoff again."
-						: (systemPrompt ?? "").slice(basePrompt.length);
-				// Codex can append declarations but cannot replay removals without
-				// collapsing them into the leading item. Execution remains gated by
-				// beforeToolCall even though the work declarations stay in history (#423).
-				const requestTools = codexToolChanges
-					? [
-							...new Map(
-								[...(nativeHelperContext?.tools ?? []), ...(currentContext.tools ?? [])].map((tool) => [tool.name, tool]),
-							).values(),
-						]
-					: (resolvedRequestContext(controlled.context).tools ?? []);
-				if (nativeHelperContext === undefined || nativeHelperContext.initial.content !== basePrompt) {
-					nativeHelperContext = {
-						initial: {
-							role: "system",
-							content: basePrompt,
-							sections: { helper: protocol },
-							toolsAdded: requestTools,
-							timestamp: 0,
-						},
-						tools: requestTools,
-						protocol,
-						updates: [],
-					};
-				} else {
-					const changes = getToolStateChanges(nativeHelperContext.tools, requestTools);
-					if (
-						changes.toolsAdded.length > 0 ||
-						changes.toolsRemoved.length > 0 ||
-						nativeHelperContext.protocol !== protocol
-					) {
-						const policy = codexToolChanges
-							? (createHostPolicyMessage(`worker-handoff-${nativeHelperContext.updates.length}`, protocol, 0) as SystemMessage)
-							: { role: "system" as const, content: "", sections: { helper: protocol }, timestamp: 0 };
-						nativeHelperContext.updates.push({
-							at: projected.length,
-							message: { ...policy, ...changes },
-						});
-						nativeHelperContext.tools = requestTools;
-						nativeHelperContext.protocol = protocol;
-					}
-				}
-				const nativeMessages: Context["messages"] = [nativeHelperContext.initial];
-				let start = 0;
-				for (const update of nativeHelperContext.updates) {
-					for (let i = start; i < update.at; i += 1) {
-						const msg = projected[i];
-						if (msg !== undefined) nativeMessages.push(msg);
-					}
-					nativeMessages.push(update.message);
-					start = update.at;
-				}
-				for (let i = start; i < projected.length; i += 1) {
-					const msg = projected[i];
-					if (msg !== undefined) nativeMessages.push(msg);
-				}
-				requestContext = { messages: nativeMessages };
+				const native = buildNativeHelperContext({
+					state: nativeHelperContext,
+					basePrompt: currentContext.systemPrompt ?? "",
+					systemPrompt,
+					codexToolChanges,
+					evidenceRepairActive: scope.evidenceRepairActive,
+					helperTerminalRequest: scope.helperTerminalRequest,
+					currentTools: currentContext.tools ?? [],
+					controlledTools: resolvedRequestContext(controlled.context).tools ?? [],
+					projected,
+				});
+				nativeHelperContext = native.state;
+				requestContext = native.context;
 			}
 			// Pi's Google adapters skip onResponse on 2xx answers, so worker status
 			// and first-byte timing are read at the fetch boundary every HTTP adapter routes through.
@@ -500,7 +548,7 @@ export function createWorkerStreamFn(scope: WorkerRunScope) {
 					// the dropped level became a setModel on the live session, which read none of its cached prefix (M-20).
 					const chosenOptions =
 						lockedRound && !REASONING_PREFIX_APIS.has(currentModel.api) ? thinkingOffOptions : attemptOptions;
-					const pinned = workerPinnedPrefix(attemptContext.systemPrompt ?? systemPrompt);
+					const pinned = resolveWorkerPinnedPrefix(cachePreservingFork, attemptContext.systemPrompt ?? systemPrompt);
 					const source = relayStream(
 						currentModel,
 						chosenOptions,
