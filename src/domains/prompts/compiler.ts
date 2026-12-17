@@ -1526,6 +1526,9 @@ export function compileWorker(table: FragmentTable, inputs: WorkerPromptInputs):
 
 	const { parts, sections, push } = createSectionCollector();
 	const workerOperating = renderWorkerOperatingContract(operatingContract, workerContract, decisions);
+	const hasExtraReadRoots = readOnly !== undefined && (inputs.extraReadRoots?.length ?? 0) > 0;
+	const hasAdditionalFragments = (inputs.additionalFragments?.length ?? 0) > 0;
+	let pinnedChars = 0;
 
 	push("identity", identity.body);
 	push("operating-contract", workerOperating);
@@ -1533,14 +1536,26 @@ export function compileWorker(table: FragmentTable, inputs: WorkerPromptInputs):
 	push("tool-contract", renderWorkerToolContractBlock(inputs));
 	push("safety", renderWorkerSafetySection(safety, inputs));
 	if (readOnly) {
+		if (hasExtraReadRoots) {
+			pinnedChars = parts.join("\n\n").length;
+		}
 		push("dispatch.read-only", renderWorkerReadOnlySection(inputs.extraReadRoots, readOnly.body));
 	}
 	push("persona", inputs.persona.body);
+	if (!hasExtraReadRoots && hasAdditionalFragments) {
+		pinnedChars = parts.join("\n\n").length;
+	}
 	for (const fragment of inputs.additionalFragments ?? []) {
 		push(fragment.id, fragment.body);
 	}
 
 	const systemPrompt = parts.join("\n\n");
+	// Include the separator only when a dynamic tail exists (#423).
+	if (pinnedChars > 0 && systemPrompt.length > pinnedChars) pinnedChars += 2;
+	const pinnedPrefix =
+		pinnedChars > 0 && pinnedChars < systemPrompt.length
+			? { chars: pinnedChars, hash: sha256Hex(systemPrompt.slice(0, pinnedChars)) }
+			: undefined;
 	const fragmentManifest: FragmentManifestEntry[] = [
 		identity,
 		operatingContract,
@@ -1556,6 +1571,7 @@ export function compileWorker(table: FragmentTable, inputs: WorkerPromptInputs):
 	return {
 		systemPrompt,
 		stablePrefix: prefixIdentity(identity.body, workerOperating),
+		...(pinnedPrefix ? { pinnedPrefix } : {}),
 		systemPromptHash: sha256Hex(systemPrompt),
 		tokenEstimate: estimatePromptTokens(systemPrompt),
 		sections,

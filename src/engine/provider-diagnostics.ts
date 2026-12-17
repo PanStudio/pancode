@@ -69,32 +69,33 @@ export function providerCallStage(model: Model<Api>, scope: ProviderCallScope = 
 					? options
 					: { ...options, cacheRetention: retention };
 			if (effective !== undefined) {
-				const { pancodePinnedPrefix, pancodeCopilotBillable, ...rest } = effective as StreamOptions & {
+				const { pancodePinnedPrefix, pancodeCopilotBillable, pancodeCallScope, ...rest } = effective as StreamOptions & {
 					pancodePinnedPrefix?: PinnedPromptPrefix;
 					pancodeCopilotBillable?: unknown;
+					pancodeCallScope?: "worker";
 				};
 				const keepBillable = model.api === "copilot-sdk" && isValidCopilotBillableOption(pancodeCopilotBillable);
 				const providerOptions = keepBillable ? { ...rest, pancodeCopilotBillable } : rest;
+				const splitAllowed = scope === "main" || pancodeCallScope === "worker";
 				if (pancodePinnedPrefix !== undefined) {
 					// PanCode's compiler metadata never reaches Pi or a provider option surface (#423). PanCode's own Copilot adapter
-					// builds the session's system message itself, so a main call hands it the boundary (row 335).
+					// builds the session's system message itself, so main and worker calls hand it the boundary (row 335).
 					const pinned: StreamOptions & { pancodeCopilotPinnedPrefix?: PinnedPromptPrefix } =
-						scope === "main" && model.api === "copilot-sdk"
+						splitAllowed && model.api === "copilot-sdk"
 							? { ...providerOptions, pancodeCopilotPinnedPrefix: pancodePinnedPrefix }
 							: providerOptions;
 					effective = pinned;
 					const longRetention = pinned.cacheRetention === "long";
-					// Only the main thread splits; workers, side calls and any other API keep the request Pi built.
-					const split =
-						scope !== "main"
-							? undefined
-							: model.api === "anthropic-messages"
-								? splitAnthropicSystem
-								: model.api === "openai-codex-responses"
-									? splitCodexInstructions
-									: model.api === "openai-responses" && explicitPromptCacheMode(model)
-										? (payload: unknown, prefix: PinnedPromptPrefix) => splitOpenAISystem(payload, prefix, longRetention)
-										: undefined;
+					// Main and worker calls split their pinned prefix; other side calls keep the request Pi built.
+					const split = !splitAllowed
+						? undefined
+						: model.api === "anthropic-messages"
+							? splitAnthropicSystem
+							: model.api === "openai-codex-responses"
+								? splitCodexInstructions
+								: model.api === "openai-responses" && explicitPromptCacheMode(model)
+									? (payload: unknown, prefix: PinnedPromptPrefix) => splitOpenAISystem(payload, prefix, longRetention)
+									: undefined;
 					if (split !== undefined) {
 						const onPayload = pinned.onPayload;
 						effective = {
@@ -105,7 +106,11 @@ export function providerCallStage(model: Model<Api>, scope: ProviderCallScope = 
 							},
 						};
 					}
-				} else if ("pancodeCopilotBillable" in effective && !keepBillable) {
+				} else if (
+					("pancodeCopilotBillable" in effective && !keepBillable) ||
+					"pancodeCallScope" in effective ||
+					"pancodePinnedPrefix" in effective
+				) {
 					effective = providerOptions;
 				}
 			}
