@@ -56,7 +56,6 @@ import { competeStanceLiner, type GateReviewerRecipe, isBoundedGateRolePrompt } 
 import { answerBudgetMessage } from "./handback.js";
 import { renderDispatchIntentRequirements, renderWithheldNotice } from "./intent-requirements.js";
 import type { PeerInstructions } from "./peer-instructions.js";
-import { PREFIX_HOLD_FLOOR_TOKENS } from "./prefix-stagger.js";
 import { wallClockMessage } from "./run-limits.js";
 import type {
 	RunBriefingProvenance,
@@ -73,11 +72,19 @@ export function promptHash(systemPrompt: string): string | null {
 const AGENT_BOARD_MESSAGE_ID = "dispatch-agent-ledger";
 
 /**
- * The prompt a batch's members can share in the provider's cache: for a fork,
- * the system prompt plus the inherited fork seed (each member's assignment and
- * dynamic messages follow that seed, finish.ts:74-79); for a non-fork, the
- * system prompt plus the contiguous dynamic prefix before the per-member agent
- * board. A head under the hold floor returns null.
+ * Minimum estimated shared-prefix tokens required to stagger a sibling batch.
+ * Matches the 512–1,024 token provider prompt-cache floor across Anthropic,
+ * OpenAI, Copilot, and local engines so parallel sibling batches warm the
+ * cache on leader #1 before followers fire.
+ */
+const WORKER_PREFIX_STAGGER_FLOOR_TOKENS = 1_024;
+
+/**
+ * The prompt a batch's members can share in the provider's cache: the system
+ * prompt plus the contiguous dynamic prefix before the per-member agent board,
+ * and (for a fork seed) the inherited fork seed history, since each fork
+ * member's unique assignment follows the shared dynamic messages (finish.ts).
+ * A head under the stagger floor returns null.
  */
 export function sharedPrefixSignature(
 	systemPrompt: string,
@@ -85,16 +92,11 @@ export function sharedPrefixSignature(
 	req: DispatchRequest,
 ): string | null {
 	const seed = req.contextSeed?.provenance;
-	if (seed?.mode === "fork") {
-		const head = systemPrompt.length / 4 + seed.estimatedTokens;
-		if (head < PREFIX_HOLD_FLOOR_TOKENS) return null;
-		return promptCompositionHash([systemPrompt, seed.contentHash]);
-	}
 	const boardIndex = messages.findIndex((message) => message.id === AGENT_BOARD_MESSAGE_ID);
 	const contiguous = boardIndex < 0 ? messages : messages.slice(0, boardIndex);
 	const shared = contiguous.map((message) => message.body).join("\n\n");
-	const head = systemPrompt.length / 4 + shared.length / 4;
-	if (head < PREFIX_HOLD_FLOOR_TOKENS) return null;
+	const head = systemPrompt.length / 4 + shared.length / 4 + (seed?.mode === "fork" ? seed.estimatedTokens : 0);
+	if (head < WORKER_PREFIX_STAGGER_FLOOR_TOKENS) return null;
 	return promptCompositionHash([systemPrompt, shared, ...(seed ? [seed.contentHash] : [])]);
 }
 
