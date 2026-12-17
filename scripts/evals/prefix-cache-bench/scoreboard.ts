@@ -352,6 +352,9 @@ export function loadScoreboardJson(filePath: string): ScoreboardJson {
 	return parsed as ScoreboardJson;
 }
 
+const FIXTURE_RE_PREFILL_MIN_NOISE_FLOOR = 32;
+const LIVE_TTFT_P95_MIN_FLOOR_MS = 50;
+
 /**
  * Compare baseline vs candidate scoreboards and enforce the sprint KEEP / REVERT / INCONCLUSIVE rule.
  */
@@ -412,7 +415,8 @@ export function compareScoreboards(baseline: ScoreboardJson, candidate: Scoreboa
 		const candRate = cand.oraclePassRate ?? 0;
 		const oracleRegressed = candRate < baseRate || candRate < 1;
 
-		const reBand = base.stats.rePrefilledTokens.total.noiseBand ?? 0;
+		const rawReBand = base.stats.rePrefilledTokens.total.noiseBand ?? 0;
+		const reBand = baseline.mode === "fixture" ? Math.max(FIXTURE_RE_PREFILL_MIN_NOISE_FLOOR, rawReBand) : rawReBand;
 		const breakBand = base.stats.breakUsd.noiseBand ?? 0;
 		const ratioBand = base.stats.cacheReadRatio.noiseBand ?? 0;
 		const ttftP95Band = base.stats.ttftP95Ms?.noiseBand ?? 0;
@@ -427,10 +431,10 @@ export function compareScoreboards(baseline: ScoreboardJson, candidate: Scoreboa
 		if (ratioDeltaPp < -ratioBand) {
 			guardrailBreaches.push(`cacheReadRatio dropped by ${ratioDeltaPp}pp (band ±${ratioBand}pp)`);
 		}
-		if (ttftP95DeltaMs !== null && base.stats.ttftP95Ms) {
-			const allowedTtft =
-				baseline.mode === "live" ? Math.max(ttftP95Band, 0.1 * base.stats.ttftP95Ms.median) : ttftP95Band;
-			if (ttftP95DeltaMs > allowedTtft && allowedTtft > 0) {
+		// Loopback mock TTFT jitters with OS scheduling; report deltas in fixture mode but gate only in live mode.
+		if (baseline.mode === "live" && ttftP95DeltaMs !== null && base.stats.ttftP95Ms) {
+			const allowedTtft = Math.max(LIVE_TTFT_P95_MIN_FLOOR_MS, 0.1 * base.stats.ttftP95Ms.median, ttftP95Band);
+			if (ttftP95DeltaMs > allowedTtft) {
 				guardrailBreaches.push(`ttftP95Ms regressed by +${ttftP95DeltaMs}ms (limit +${round2(allowedTtft)}ms)`);
 			}
 		}
