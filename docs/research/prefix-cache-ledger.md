@@ -197,11 +197,41 @@ Key scenario highlights on the integrated 3x fixture scoreboard:
 
 ---
 
+## Live P0 Verification (`03fadda879`, 2026-12-17)
+
+Live P0 runs at commit `03fadda879` verified end-to-end prefix-cache behavior on `anthropic-max/claude-haiku-5-5:low` and `openai-codex/gpt-6.1-sol`.
+
+### `anthropic-max/claude-haiku-5-5:low` (`S1, S2, S7`)
+
+- **Aggregate:** `3/3` oracles passed, `$0.0420` total spend, `$0.0000` break USD, `94.8%` mean cache read, `178` total re-prefilled tokens across `1.79M` prompt tokens.
+- **Wire parity:** Confirmed full Messages API parity on Claude Pro/Max OAuth (`cache_read_input_tokens` and `cache_creation_input_tokens` reported cleanly, 4-breakpoint budget accepted, hyphenated wire model id `claude-haiku-5-5`, and working cross-turn plus cache-preserving-fork reuse).
+
+| Scenario | Oracle | Cache Read % | Re-Prefilled Tokens | Break USD | TTFT p50 | TTFT p95 | Notes |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | --- |
+| S1 | 1/1 | 95.1% | 72 | $0.0000 | 738ms | 2,056ms | Cross-turn reuse |
+| S2 | 1/1 | 94.1% | 82 (`26M/56W`) | $0.0000 | 1,480ms | 3,461ms | Cache-preserving worker fork |
+| S7 | 1/1 | 95.0% | 24 | $0.0000 | 729ms | 2,514ms | `0` cold calls |
+| **Total / Mean** | **3/3** | **94.8%** | **178** | **$0.0000** | - | - | `$0.0420` total spend across `1.79M` prompt tokens |
+
+### `openai-codex/gpt-6.1-sol` (Run 1 `S1, S2, S7` and Run 2 `S1, S2`)
+
+- **Granularity and Turn 1 reuse:** Confirmed `128`-token cache-read reporting granularity (`4,480`, `10,240`, `12,544`, `14,592`, `14,720`) and install-wide pinned-head hits on Turn 1 (`10,240` tokens on main, `4,480` tokens on `9/9` workers via `573e32da44`).
+- **Research journals (Run 2):** Wire journals on `S1, S2` isolated remaining re-prefill to provider-side replica bounce and async KV write lag on reused WebSocket `continuation: "delta"` streams (same socket, same `prompt_cache_key`, identical 2-item delta frames).
+
+| Run | Scope | Oracle | Cache Read % | Re-Prefilled Tokens | Break USD | Breakdown / Notes |
+| --- | --- | --- | ---: | ---: | ---: | --- |
+| Run 1 | `S1, S2, S7` | 3/3 | 86.7% (mean) | 115,527 | $0.2195 | Baseline live P0 pass |
+| Run 2 (journals) | `S1` | 1/1 | 96.0% | 17,629 | - | Held at `10,240` across calls 1–3 before jumping to `12,544` on call 4 |
+| Run 2 (journals) | `S2` | 1/1 | 87.4% | 47,849 | - | WS delta replica bounce (`14,592 -> 4,480 -> 14,720`) on identical 2-item deltas |
+| **Run 2 Total / Mean** | **`S1, S2`** | **2/2** | **91.7%** | **65,478** | **$0.1244** | Same WebSocket and `prompt_cache_key` verified in journals |
+
+---
+
 ## Next-Sprint Open Questions and Provider-Side Limits
 
 1. **Copilot SDK live worker session cloning:** Investigate `leafForkSource` on `copilot-sdk` so forked workers can clone a live parent session rather than starting a fresh SDK session (which currently excludes `copilot-sdk` from cache-preserving subagent forks).
 2. **OpenAI `prompt_cache_key` cross-worker sharing:** Explore routing strategies that share cached prefixes across sibling workers on `openai-responses` and `openai-codex-responses` without triggering OpenAI's ~15 RPM/key thrashing or WebSocket session collisions.
-3. **Live `anthropic-max` and `openai-codex` parity:** Complete live parity probes once the operator stages an isolated `seed-home` (credential access is blocked from agent sessions by `yolo-floor-pancode-credentials`).
+3. **OpenAI Codex provider-side WebSocket delta replica bounce and async KV write lag:** Research journals from live `openai-codex/gpt-6.1-sol` runs (`03fadda879`) proved that reused WebSocket `continuation: "delta"` streams with the same socket and `prompt_cache_key` can temporarily drop cached reads from `14,592` back to the `4,480` pinned head on one call before recovering to `14,720` on the next call (on identical 2-item deltas), or hold at `10,240` across the first 3 calls before jumping to `12,544` on call 4. This is a server-side routing or async KV commit limit outside PanCode's wire control.
 4. **Anthropic `S4` stateless-head `cacheWrite` accounting:** Follow up on `S4` side-role and compaction-head `cacheWrite` accounting on Anthropic Messages (`8,981` side-role tokens in the fixture baseline).
 
 ---
