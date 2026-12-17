@@ -205,30 +205,43 @@ export function extractSessionMetrics(stateDir: string, explicitSessionIds?: rea
 
 		// Count journal lifecycle / research records directly.
 		const prefixCapturedSections = new Set<string>();
+		let sessionFoldEvictions = 0;
+		let sessionPrunedEvictions = 0;
 		for (const record of source.journal.records) {
 			if (record.k === "prompt.prefix_captured") {
 				prefixCapturedRecords += 1;
-				const data = record.data as { blocks?: ReadonlyArray<{ kind?: string; name?: string }> };
+				const data = record.data as { blocks?: ReadonlyArray<{ kind?: string; id?: string }> };
 				if (Array.isArray(data.blocks)) {
 					for (const b of data.blocks) {
-						if (typeof b.kind === "string") prefixCapturedSections.add(b.kind);
-						if (typeof b.name === "string") prefixCapturedSections.add(b.name);
+						if (typeof b.kind === "string" && b.kind.length > 0) prefixCapturedSections.add(b.kind);
+						if (typeof b.id === "string" && b.id.length > 0) prefixCapturedSections.add(b.id);
 					}
 				}
 			} else if (record.k === "compaction.settled") {
 				compactionEvents += 1;
 			} else if (record.k === "session.forked") {
 				sessionForkEvents += 1;
-			} else if (record.k === "context.snapshotted") {
-				const data = record.data as { evicted?: unknown; workingSet?: { evicted?: unknown } };
+			} else if (record.k === "context.fold") {
+				const data = record.data as {
+					stages?: ReadonlyArray<{ stage?: string; outcome?: string }>;
+				};
 				if (
-					(typeof data.evicted === "number" && data.evicted > 0) ||
-					(typeof data.workingSet?.evicted === "number" && data.workingSet.evicted > 0)
+					Array.isArray(data.stages) &&
+					data.stages.some((s) => (s.stage === "working_set" || s.stage === "superseded") && s.outcome === "committed")
 				) {
-					workingSetEvictions += 1;
+					sessionFoldEvictions += 1;
+				}
+			} else if (record.k === "context.pruned") {
+				const data = record.data as { stage?: string; evictedItems?: number };
+				if (
+					(data.stage === "working_set" || data.stage === "superseded") &&
+					(data.evictedItems === undefined || data.evictedItems > 0)
+				) {
+					sessionPrunedEvictions += 1;
 				}
 			}
 		}
+		workingSetEvictions += sessionFoldEvictions > 0 ? sessionFoldEvictions : sessionPrunedEvictions;
 
 		// Also inspect session attempts for prompt tokens, USD, TTFT, and API call counts.
 		const sessionPromptSum = unpackFactOrSum(attemptsSum(analysis.attempts, "prompt"));
@@ -419,6 +432,31 @@ export function extractSessionMetrics(stateDir: string, explicitSessionIds?: rea
 		breakUsdWorkers += wBu.value;
 		if (wRp.incomplete || !rr.measurable) rePrefilledIncomplete = true;
 		if (wBu.incomplete || !rr.measurable) breakUsdIncomplete = true;
+
+		const roleIncomplete =
+			wCr.incomplete || wCw.incomplete || wUp.incomplete || wRp.incomplete || wBu.incomplete || !rr.measurable;
+		upsertRole({
+			role: "worker",
+			verdicts: rr.verdicts,
+			cacheRead: wCr.value,
+			cacheWrite: wCw.value,
+			uncachedPrefill: wUp.value,
+			rePrefilled: wRp.value,
+			breakUsd: wBu.value,
+			breakCount: rr.breaks.length,
+			incomplete: roleIncomplete,
+		});
+
+		for (const b of rr.breaks) {
+			const rawSec =
+				b.firstDivergentSection.fact.kind === "measured" || b.firstDivergentSection.fact.kind === "estimated"
+					? String(b.firstDivergentSection.fact.value ?? "unknown")
+					: b.firstDivergentSection.display || "unknown";
+			const sec = rawSec.length > 0 ? rawSec : "unknown";
+			const prev = divergentCounts.get(sec) ?? { count: 0, prefixCapturedMatched: false };
+			prev.count += 1;
+			divergentCounts.set(sec, prev);
+		}
 	}
 
 	// Prompt tokens = cacheRead + uncachedPrefill (uncachedPrefill already includes cacheWrite).
