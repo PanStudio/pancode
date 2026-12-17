@@ -74,9 +74,11 @@ function promptMessagesForWorker(input: WorkerRunInput): AgentMessage[] {
 		: input.task;
 	if (input.contextSeed === undefined) return [...messages, taskMessage(formatTaskPrompt(task))];
 	const assignment = `# Your worker assignment\nYou are already the dispatched ${input.agentId} worker. The preceding conversation is inherited background; its requests to dispatch a worker were addressed to the parent. Carry out the assignment below, preserving safety and operator scope constraints. Do not dispatch yourself again.\n\n${task}`;
-	// A fork seed's history precedes these messages, so its boundary and the assignment come first.
+	// A fork seed's history precedes these messages: close the inherited history with the boundary,
+	// keep shared dynamic messages contiguous so sibling forks share their prefix cache, and place
+	// each member's unique assignment last.
 	if (seededWorkerMessages(input.contextSeed).length > 0)
-		return [taskMessage(`${FORK_SEED_BOUNDARY}\n\n${assignment}`), ...messages];
+		return [taskMessage(FORK_SEED_BOUNDARY), ...messages, taskMessage(assignment)];
 	return [...messages, taskMessage(assignment)];
 }
 

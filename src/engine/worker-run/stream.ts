@@ -8,6 +8,7 @@
  * one refresh and one overflow retry a round may earn.
  */
 
+import { createHash } from "node:crypto";
 import type {
 	AnthropicMessagesCompat,
 	AssistantMessage,
@@ -31,6 +32,7 @@ import { compactionBudget } from "../../domains/providers/catalog.js";
 import { estimateAgentMessageTokens } from "../../domains/session/context-accounting.js";
 import type { EngineAgentOptions } from "../agent.js";
 import { engineStreamSimple } from "../api-registry.js";
+import type { PinnedPromptPrefix } from "../apis/anthropic-system-split.js";
 import { anchorContextAtInputTokens, requestOutputReserve } from "../apis/output-budget.js";
 import { normalizeContext, resolvedRequestContext } from "../context.js";
 import {
@@ -47,6 +49,44 @@ import { withResultContractReminder } from "../worker-result-contract.js";
 import { exhaustedChangesDetail, THRASH_CONTEXT_FRACTION } from "../worker-thrash-note.js";
 import { INTERNAL_HELPER_RESULT_TOOL } from "../worker-tools.js";
 import type { WorkerRunScope } from "./scope.js";
+
+const EXTRA_READ_ROOTS_MARKER = "\n\nOperator-approved external read-only root(s) for this run";
+const READ_ONLY_HEADING = "\n\n# Read-only run\n";
+const TOOL_CONTRACT_HEADING = "\n\n# Tool Contract\n";
+const WORKER_TRAILING_HEADINGS: readonly string[] = [
+	"\n\n# PanCode Source Tree\n",
+	"\n\n# Project rules\n",
+	"\n\n## Operator profile\n",
+	"\n\n# Workspace\n",
+];
+
+function workerPinnedPrefix(systemPrompt: string | undefined): PinnedPromptPrefix | undefined {
+	if (!systemPrompt) return undefined;
+	const toolContractIdx = systemPrompt.indexOf(TOOL_CONTRACT_HEADING);
+	const searchFrom = toolContractIdx > 0 ? toolContractIdx + TOOL_CONTRACT_HEADING.length : 0;
+	let earliestTrailing = -1;
+	for (const heading of WORKER_TRAILING_HEADINGS) {
+		const idx = systemPrompt.indexOf(heading, searchFrom);
+		if (idx > 0 && (earliestTrailing < 0 || idx < earliestTrailing)) {
+			earliestTrailing = idx;
+		}
+	}
+	let chars = 0;
+	const readOnlyIdx = toolContractIdx > 0 ? systemPrompt.indexOf(READ_ONLY_HEADING, searchFrom) : -1;
+	const extraRootsIdx = readOnlyIdx > 0 ? systemPrompt.indexOf(EXTRA_READ_ROOTS_MARKER, readOnlyIdx) : -1;
+	const extraRootsInReadOnly =
+		readOnlyIdx > 0 && extraRootsIdx > readOnlyIdx && (earliestTrailing < 0 || extraRootsIdx < earliestTrailing);
+	if (extraRootsInReadOnly) {
+		chars = readOnlyIdx + 2;
+	} else if (earliestTrailing > 0) {
+		chars = earliestTrailing + 2;
+	}
+	if (chars <= 0 || chars >= systemPrompt.length) return undefined;
+	return {
+		chars,
+		hash: createHash("sha256").update(systemPrompt.slice(0, chars)).digest("hex"),
+	};
+}
 
 /**
  * APIs whose request renders the reasoning effort ahead of the input, so a locked round there keeps the run's level.
@@ -459,12 +499,17 @@ export function createWorkerStreamFn(scope: WorkerRunScope) {
 					// the dropped level became a setModel on the live session, which read none of its cached prefix (M-20).
 					const chosenOptions =
 						lockedRound && !REASONING_PREFIX_APIS.has(currentModel.api) ? thinkingOffOptions : attemptOptions;
+					const pinned = workerPinnedPrefix(attemptContext.systemPrompt ?? systemPrompt);
 					const source = relayStream(
 						currentModel,
 						chosenOptions,
-						(boundedOptions) =>
-							engineStreamSimple(currentModel, attemptContext, {
+						(boundedOptions) => {
+							const streamCallOptions: NonNullable<Parameters<typeof engineStreamSimple>[2]> & {
+								pancodePinnedPrefix?: PinnedPromptPrefix;
+								pancodeCallScope?: "worker";
+							} = {
 								...boundedOptions,
+								...(pinned ? { pancodePinnedPrefix: pinned, pancodeCallScope: "worker" as const } : {}),
 								// No turn watchdog runs in a worker: the engine bounds a stream that goes quiet mid-answer.
 								streamIdle: { ms: workerSettings.chat.retry.streamStallMs, connectionId: input.connection.id },
 								fetch: async (url, init) => {
@@ -487,7 +532,9 @@ export function createWorkerStreamFn(scope: WorkerRunScope) {
 									}
 									await boundedOptions?.onProviderStreamEvent?.(data, eventModel);
 								},
-							}),
+							};
+							return engineStreamSimple(currentModel, attemptContext, streamCallOptions);
+						},
 						[
 							workerResponseStage(currentModel, attemptContext, {
 								locked: lockedRound,
