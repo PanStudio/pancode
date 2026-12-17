@@ -20,6 +20,7 @@ import { parse as parseYaml, stringify as stringifyYaml } from "yaml";
 import { gitExecFileSync } from "../../../src/core/internal-git-run.js";
 import { validateSettings } from "../../../src/core/settings-validate.js";
 import { AUTONOMY_CEILING_ENV, EXTENSION_RUN_DEPTH_ENV } from "../../../src/core/tool-env-controls.js";
+import { BUILTIN_RUNTIMES } from "../../../src/domains/providers/runtimes/builtins.js";
 import { YOLO_CONFINEMENT_PIN_ENV } from "../../../src/lib/autonomy/autonomy.js";
 import type { BenchMode } from "./types.js";
 
@@ -243,6 +244,70 @@ export interface BenchHome {
 	cleanup: () => void;
 }
 
+const VALID_BUILTIN_RUNTIME_IDS: ReadonlySet<string> = new Set(
+	BUILTIN_RUNTIMES.flatMap((runtime) => [runtime.id, ...(runtime.aliases ?? [])]),
+);
+
+function collectReferencedConnectionIds(routes: unknown): Set<string> {
+	const ids = new Set<string>();
+	const visit = (node: unknown): void => {
+		if (typeof node === "string") {
+			const trimmed = node.trim();
+			if (trimmed.length === 0 || trimmed === "main" || trimmed.startsWith("acp:")) return;
+			const slashIdx = trimmed.indexOf("/");
+			const conn = (slashIdx >= 0 ? trimmed.slice(0, slashIdx) : (trimmed.split(":")[0] ?? "")).trim();
+			if (conn.length > 0 && conn !== "main" && !conn.startsWith("acp:")) {
+				ids.add(conn);
+			}
+			return;
+		}
+		if (Array.isArray(node)) {
+			for (const item of node) visit(item);
+			return;
+		}
+		if (node && typeof node === "object") {
+			for (const value of Object.values(node as Record<string, unknown>)) {
+				visit(value);
+			}
+		}
+	};
+	visit(routes);
+	return ids;
+}
+
+/**
+ * Sanitize a copied user `settings.yaml` before merging benchmark overlays into an isolated scratch home:
+ * - Strip `safety.scratchRoots` so the scratch `HOME` under `TMPDIR` is never a descendant of a user scratch root.
+ * - Strip `routes` and `routeSets` so only the benchmark's own route overlay applies.
+ * - Filter `connections` to drop retired/unregistered runtimes (such as `typesafe-jev`), keeping any connection
+ *   whose `id` is referenced by the benchmark routes or whose `runtime` is a registered builtin runtime.
+ */
+export function sanitizeSeedSettings(
+	baseSettings: Record<string, unknown>,
+	settingsOverlay: Record<string, unknown>,
+): Record<string, unknown> {
+	const sanitized: Record<string, unknown> = { ...baseSettings };
+	if (sanitized.safety && typeof sanitized.safety === "object" && !Array.isArray(sanitized.safety)) {
+		const safety = { ...(sanitized.safety as Record<string, unknown>) };
+		delete safety.scratchRoots;
+		sanitized.safety = safety;
+	}
+	delete sanitized.routes;
+	delete sanitized.routeSets;
+	if (Array.isArray(sanitized.connections)) {
+		const referencedConnectionIds = collectReferencedConnectionIds(settingsOverlay.routes);
+		sanitized.connections = sanitized.connections.filter((entry) => {
+			if (!entry || typeof entry !== "object" || Array.isArray(entry)) return false;
+			const record = entry as Record<string, unknown>;
+			const id = typeof record.id === "string" ? record.id : "";
+			const runtime = typeof record.runtime === "string" ? record.runtime : "";
+			if (id.length > 0 && referencedConnectionIds.has(id)) return true;
+			return runtime.length > 0 && VALID_BUILTIN_RUNTIME_IDS.has(runtime);
+		});
+	}
+	return sanitized;
+}
+
 function deepMerge(base: Record<string, unknown>, overlay: Record<string, unknown>): Record<string, unknown> {
 	const out: Record<string, unknown> = { ...base };
 	for (const [key, value] of Object.entries(overlay)) {
@@ -309,7 +374,7 @@ export function createBenchHome(options: BenchHomeOptions): BenchHome {
 			try {
 				const parsed = parseYaml(readFileSync(existingSettingsPath, "utf8")) as unknown;
 				if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
-					baseSettings = parsed as Record<string, unknown>;
+					baseSettings = sanitizeSeedSettings(parsed as Record<string, unknown>, options.settingsOverlay);
 				}
 			} catch {
 				baseSettings = {};
