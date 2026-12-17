@@ -125,6 +125,8 @@ interface ResponseModelIdCapture {
 	observed: boolean;
 	modelIdDone: boolean;
 	promptTokensObserved: boolean;
+	localTimingsObserved: boolean;
+	radianceFingerprintObserved: boolean;
 	cacheReadField: CacheReadField;
 	cacheWriteField: CacheWriteField;
 	reasoningTokensField: ReasoningTokensField;
@@ -203,7 +205,14 @@ function isNoCacheWriteRuntime(model: Model<Api>): boolean {
 
 function settledCacheWriteField(model: Model<Api>, capture: ResponseModelIdCapture): CacheWriteField {
 	if (capture.cacheWriteField === "sent") return "sent";
-	if (isNoCacheWriteRuntime(model) && capture.promptTokensObserved && capture.cacheReadField === "sent") {
+	const runtimeId = modelRoute(model)?.runtimeId;
+	if (
+		(isNoCacheWriteRuntime(model) ||
+			(capture.localTimingsObserved && runtimeId !== "litellm") ||
+			capture.radianceFingerprintObserved) &&
+		capture.promptTokensObserved &&
+		capture.cacheReadField === "sent"
+	) {
 		return "not-applicable";
 	}
 	return "omitted";
@@ -259,6 +268,21 @@ function observeProviderChunk(payload: unknown, capture: ResponseModelIdCapture)
 			capture.reportedModelId = model.trim();
 			capture.modelIdDone = true;
 		}
+	}
+	if (
+		!capture.radianceFingerprintObserved &&
+		typeof payload.system_fingerprint === "string" &&
+		payload.system_fingerprint.toLowerCase().startsWith("radiance")
+	) {
+		capture.radianceFingerprintObserved = true;
+	}
+	if (
+		!capture.localTimingsObserved &&
+		isRecord(payload.timings) &&
+		(nonnegativeFiniteNumber(payload.timings.cache_n) !== null ||
+			nonnegativeFiniteNumber(payload.timings.prompt_n) !== null)
+	) {
+		capture.localTimingsObserved = true;
 	}
 	if (capture.backendTimingsSource !== null) {
 		const timings = backendCompletionTimings(payload.timings, capture.backendTimingsSource);
@@ -499,6 +523,8 @@ function modelIdCaptureStage(
 		observed: false,
 		modelIdDone: false,
 		promptTokensObserved: false,
+		localTimingsObserved: false,
+		radianceFingerprintObserved: false,
 		cacheReadField: "omitted",
 		cacheWriteField: "omitted",
 		reasoningTokensField: "omitted",

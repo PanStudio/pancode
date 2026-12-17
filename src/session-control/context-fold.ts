@@ -16,7 +16,7 @@ import type { ContextActivityStatus } from "../core/telemetry/session-vocabulary
 import type { FoldCheckpoint } from "../domains/context/fold/contract.js";
 import { evictionPressure, overflowEvictionInputLimit } from "../domains/context/fold/pressure.js";
 import { withinRearmBand } from "../domains/context/working-set/checkpoint.js";
-import type { EvictionPlan, PolicyInput } from "../domains/context/working-set/contract.js";
+import type { EvictionPlan, PolicyInput, WorkingSetCachePricing } from "../domains/context/working-set/contract.js";
 import { buildEvictionFields } from "../domains/context/working-set/engine.js";
 import { foldWorkingSet } from "../domains/context/working-set/fold.js";
 import { isTurnStart, protectionCutoffIndex } from "../domains/context/working-set/horizon.js";
@@ -247,6 +247,30 @@ interface AutoEvictionHoldInput {
 const fullReseedRoute = (agentRuntime: AgentRuntime): boolean => agentRuntime.agent.state.model?.api === "copilot-sdk";
 
 /**
+ * Derive route-aware prefix-cache pricing multipliers for working-set head eviction
+ * from the active route's prompt-caching capability and effective model cost rates.
+ */
+function workingSetCachePricingFor(agentRuntime: AgentRuntime): WorkingSetCachePricing | undefined {
+	const promptCaching = agentRuntime.runtimeResolution.promptCaching;
+	const cost = agentRuntime.agent.state.model?.cost;
+	const priced = cost !== undefined && Number.isFinite(cost.input) && cost.input > 0;
+	const cacheReadMultiplier =
+		priced && Number.isFinite(cost.cacheRead) && cost.cacheRead > 0 ? cost.cacheRead / cost.input : undefined;
+	const cacheWriteMultiplier =
+		priced && cacheReadMultiplier !== undefined
+			? Number.isFinite(cost.cacheWrite) && cost.cacheWrite > 0
+				? cost.cacheWrite / cost.input
+				: 1
+			: undefined;
+	if (promptCaching === undefined && cacheReadMultiplier === undefined) return undefined;
+	return {
+		...(promptCaching !== undefined ? { promptCaching } : {}),
+		...(cacheReadMultiplier !== undefined ? { cacheReadMultiplier } : {}),
+		...(cacheWriteMultiplier !== undefined ? { cacheWriteMultiplier } : {}),
+	};
+}
+
+/**
  * Why the working-set stage declined, said in the terms the operator can act
  * on. The two cases are worth separating: a session whose every turn is inside
  * `protectLastTurns` was never offered a candidate, while a longer one was
@@ -390,6 +414,7 @@ export function createContextFold(port: ContextFoldPort): ContextFold {
 		session: SessionContract,
 		settings: Readonly<PancodeSettings>,
 		pressure: PolicyInput["pressure"],
+		cachePricing?: WorkingSetCachePricing,
 	): PolicyInput => {
 		const leaf = state.lastTurnId ?? undefined;
 		const visibleEntries = selectVisibleEntries(entries, leaf);
@@ -404,6 +429,7 @@ export function createContextFold(port: ContextFoldPort): ContextFold {
 			settings: settings.context.workingSet,
 			pressure,
 			estimateTokens: (entry) => estimator.estimateEntry(entry),
+			...(cachePricing !== undefined ? { cachePricing } : {}),
 		};
 	};
 
@@ -572,17 +598,23 @@ export function createContextFold(port: ContextFoldPort): ContextFold {
 			});
 			// The limit bounds the selection too, as on overflow, so the age rung does not stop above what the gate admits.
 			const yieldShare = yieldLimit === undefined ? 1 : Math.max(0, yieldLimit / compactionWindow);
-			const policyInput = selectionInput(entries, session, settings, {
-				tokens,
-				contextWindow: compactionWindow,
-				threshold: requiredFit ? Math.min(compactionThreshold, fitShare) : pressure.threshold,
-				target: requiredFit
-					? Math.min(workingSetTarget, fitShare, yieldShare)
-					: autoGated
-						? Math.min(pressure.target, yieldShare)
-						: pressure.target,
-				...(requiredFit ? { forced: true } : {}),
-			});
+			const policyInput = selectionInput(
+				entries,
+				session,
+				settings,
+				{
+					tokens,
+					contextWindow: compactionWindow,
+					threshold: requiredFit ? Math.min(compactionThreshold, fitShare) : pressure.threshold,
+					target: requiredFit
+						? Math.min(workingSetTarget, fitShare, yieldShare)
+						: autoGated
+							? Math.min(pressure.target, yieldShare)
+							: pressure.target,
+					...(requiredFit ? { forced: true } : {}),
+				},
+				workingSetCachePricingFor(agentRuntime),
+			);
 			visibleEntries = policyInput.entries;
 			folded = planFold({
 				policy,

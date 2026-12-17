@@ -176,8 +176,9 @@ export function createWorkerStreamFn(scope: WorkerRunScope) {
 			(anthropicCompat?.supportsMidConvoSystemMessages === true &&
 				anthropicCompat.supportsMidConvoToolChanges === true &&
 				(!mutationResult || (resolvedContext.tools ?? []).some((tool) => tool.name !== INTERNAL_HELPER_RESULT_TOOL)));
+		const promptCachingEnabled = input.runtimeResolution?.promptCaching !== false;
 		const helperDeclaredFromStart =
-			helperToolAvailable && currentModel.api === "anthropic-messages" && !nativeToolChanges;
+			helperToolAvailable && helperForcedChoiceAvailable && promptCachingEnabled && !nativeToolChanges;
 		const helperProtocol = `Return the result by calling ${INTERNAL_HELPER_RESULT_TOOL} alone with the result object as arguments. Successful submission ends the run; no narrative report is needed.`;
 		const withProtocol = (note: string) =>
 			`${resolvedContext.systemPrompt ?? ""}\n\n# Internal helper protocol\n${helperProtocol}${note ? ` ${note}` : ""}`;

@@ -294,17 +294,13 @@ function toolsRemovedRound(
 		context: { ...resolved, tools: [] },
 		options: withPayloadEdit(options, withoutToolSurface),
 	};
-	// On openai-completions with nonempty tool declarations and no response_format schema, keep identical tools
-	// with `toolChoice: "auto"` first so tools-first templates (Qwen4/llama.cpp) preserve prefix reuse and keep the
-	// tool-call parser enabled (#78). Carry `stripped` as the single fallback if the model still emits a tool call.
-	// History-only requests (no declared tools) and schema-only rounds (including schema-refusal recovery) keep `stripped` directly.
-	if (
-		model.api === "openai-completions" &&
-		(resolved.tools?.length ?? 0) > 0 &&
-		round.stripFirst !== true &&
-		options?.samplingParams?.response_format === undefined
-	) {
-		return { context, options: { ...options, toolChoice: "auto" }, fallback: stripped };
+	// On openai-completions with nonempty tool declarations, keep identical tools on attempt 0 so tools-first
+	// templates (Qwen4/llama.cpp) preserve prefix reuse (#78). Use `toolChoice: "none"` when `response_format` is set
+	// and `"auto"` otherwise, carrying `stripped` as the single fallback. History-only requests (no declared tools) and
+	// explicit `stripFirst` rounds (such as schema-refusal recovery) keep `stripped` directly.
+	if (model.api === "openai-completions" && (resolved.tools?.length ?? 0) > 0 && round.stripFirst !== true) {
+		const toolChoice = options?.samplingParams?.response_format !== undefined ? "none" : "auto";
+		return { context, options: { ...options, toolChoice }, fallback: stripped };
 	}
 	return stripped;
 }
