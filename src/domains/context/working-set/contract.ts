@@ -101,6 +101,17 @@ export interface PressureInput {
 	forced?: boolean;
 }
 
+export interface WorkingSetCachePricing {
+	/** False on routes without prompt caching: eviction has no prefix rewrite penalty. */
+	promptCaching?: boolean;
+	/** Cache write cost as a multiple of base input rate (e.g. 1.25 Anthropic 5m, 2.0 Anthropic 1h, 1.0 OpenAI/local). */
+	cacheWriteMultiplier?: number;
+	/** Cache read cost as a multiple of base input rate (e.g. 0.1 Anthropic, 0.05 Opus/Gemini, 0.25-0.5 OpenAI). */
+	cacheReadMultiplier?: number;
+	/** Requests a kept body is read before the next break removes it; defaults to 10. */
+	keptReadHorizon?: number;
+}
+
 /**
  * Everything a policy may look at. `entries` are the active-path entries the
  * model can currently see: after the latest `compactionSummary` cut, in ledger
@@ -120,6 +131,8 @@ export interface PolicyInput {
 	pressure: PressureInput;
 	/** Replay-content estimator, using isolated provider measurements when available (#422). */
 	estimateTokens: (entry: SessionEntry) => number;
+	/** Route-aware prefix-cache pricing parameters for head eviction. */
+	cachePricing?: WorkingSetCachePricing;
 }
 
 /** A unit the policy wants out, with the typed reason. Ordered: apply in this order, stop when headroom is met. */
