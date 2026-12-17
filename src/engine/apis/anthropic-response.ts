@@ -38,6 +38,30 @@ function threadRequestOf(body: unknown): "create" | "continue" | "none" {
 	return kind === "create" || kind === "continue" ? kind : "none";
 }
 
+/**
+ * Normalize non-whitespace `user` message string content to a single text block (invoked only when caching is enabled)
+ * so user messages never flip wire shape between `content: [{ type: "text", text, cache_control }]` (when last) and
+ * `content: "..."` (on later turns after Pi moves the rolling cache_control breakpoint off a reminder/continuation
+ * message).
+ */
+function canonicalizeAnthropicMessages(payload: unknown): unknown {
+	if (!isRecord(payload) || !Array.isArray(payload.messages)) return payload;
+	let messages: unknown[] | undefined;
+	for (let i = 0; i < payload.messages.length; i++) {
+		const message = payload.messages[i];
+		if (
+			isRecord(message) &&
+			message.role === "user" &&
+			typeof message.content === "string" &&
+			message.content.trim().length > 0
+		) {
+			messages ??= payload.messages.slice();
+			messages[i] = { ...message, content: [{ type: "text", text: message.content }] };
+		}
+	}
+	return messages ? { ...payload, messages } : payload;
+}
+
 /** Record every Anthropic response Pi reports, refused and retried ones included (#423), and restart idle threads. */
 export function anthropicResponseStage(model: Model<Api>): RelayStage | undefined {
 	if (model.api !== "anthropic-messages") return undefined;
@@ -95,9 +119,10 @@ export function anthropicResponseStage(model: Model<Api>): RelayStage | undefine
 			return {
 				...options,
 				onPayload: async (payload: unknown, payloadModel: Model<Api>) => {
-					const replacement = await onPayload?.(payload, payloadModel);
-					fullPayload = replacement === undefined ? payload : replacement;
-					return replacement;
+					const canonical = options?.cacheRetention === "none" ? payload : canonicalizeAnthropicMessages(payload);
+					const replacement = await onPayload?.(canonical, payloadModel);
+					fullPayload = replacement === undefined ? canonical : replacement;
+					return replacement === undefined ? (canonical !== payload ? canonical : undefined) : replacement;
 				},
 				fetch: async (url, init) => {
 					if (
