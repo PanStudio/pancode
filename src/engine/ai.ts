@@ -15,6 +15,7 @@ import type { CallMessageObserver } from "../core/telemetry/producer.js";
 import {
 	type Api,
 	type AssistantMessage,
+	type Context,
 	fauxAssistantMessage,
 	type KnownProvider,
 	type Model,
@@ -33,7 +34,7 @@ import {
 	type Usage,
 	type UserMessage,
 } from "@earendil-works/pi-ai";
-import type { BackendCompletionTimings } from "../core/cache-telemetry.js";
+import type { BackendCompletionTimings, CacheRequestStructure } from "../core/cache-telemetry.js";
 import type { CallFailureRecord } from "../core/call-failure.js";
 import { trackCallFetch } from "../core/call-failure.js";
 import type { SideCallAuth } from "../core/oauth-retry.js";
@@ -54,6 +55,7 @@ import { answerOutputCap } from "./apis/output-budget.js";
 import type { CopilotQuotaReadOptions } from "./copilot/quota.js";
 import { engineModels } from "./models.js";
 import { deterministicSampling } from "./provider-payload.js";
+import { createRequestStructures } from "./request-structure.js";
 import type { StreamIdleBound } from "./stream-idle.js";
 import { type EngineModel, zeroUsage } from "./types.js";
 
@@ -65,6 +67,11 @@ export { budgetsResponsesOutput, outputClampMargin, reasoningRoomTokens } from "
 export { hasAssistantGenerationDelta } from "./generation-delta.js";
 export { personalizeOpenRouterModels } from "./openrouter-catalog.js";
 export { StringEnum };
+
+/** Digest one Pi Context into its cacheable request structure behind the Stage 0 engine seam (#434). */
+export function digestEngineRequestStructure(model: EngineModel, context: Context): CacheRequestStructure {
+	return createRequestStructures()(model, context);
+}
 
 /** #416: keep optional Claude discovery behind the existing provider engine seam. */
 export async function listClaudeSdkModels(connection: ConnectionDescriptor, ctx: ProbeContext) {
@@ -245,35 +252,33 @@ async function completeEngineTextAttempt(input: EngineTextCompletionInput): Prom
 		thinkingLevel: input.thinkingLevel,
 		systemPrompt: input.systemPrompt,
 	});
+	const context: Context = {
+		systemPrompt: input.systemPrompt,
+		messages: input.messages
+			? input.messages.map((message) => conversationMessage(input.model, message))
+			: [{ role: "user", content: input.userPrompt, timestamp: Date.now() }],
+	};
 	const response = await (async () => {
 		input.signal.throwIfAborted();
+		input.callTelemetry?.noteRequestStructure?.(() => digestEngineRequestStructure(input.model, context));
 		tracking.start(input.model.api, input.transport);
-		return completeEngineSimple(
-			input.model,
-			{
-				systemPrompt: input.systemPrompt,
-				messages: input.messages
-					? input.messages.map((message) => conversationMessage(input.model, message))
-					: [{ role: "user", content: input.userPrompt, timestamp: Date.now() }],
-			},
-			{
-				fetch: tracking.fetch,
-				...(sessionId === undefined ? {} : { sessionId }),
-				...(input.transport === undefined ? {} : { transport: input.transport }),
-				...(input.headers === undefined ? {} : { headers: input.headers }),
-				maxTokens: answerOutputCap(input.model, input.thinkingLevel, input.maxTokens),
-				signal: input.signal,
-				timeoutMs: input.timeoutMs,
-				...(input.streamIdle === undefined ? {} : { streamIdle: input.streamIdle }),
-				...(input.thinkingLevel === "off" ? {} : { reasoning: input.thinkingLevel }),
-				...(input.apiKey === undefined ? {} : { apiKey: input.apiKey }),
-				...(input.temperature === undefined ? {} : { temperature: input.temperature }),
-				...(input.copilotBillable === false ? { pancodeCopilotBillable: false as const } : {}),
-				...(input.deterministicRuntimeId === undefined
-					? {}
-					: deterministicSampling(input.model, input.deterministicRuntimeId)),
-			},
-		);
+		return completeEngineSimple(input.model, context, {
+			fetch: tracking.fetch,
+			...(sessionId === undefined ? {} : { sessionId }),
+			...(input.transport === undefined ? {} : { transport: input.transport }),
+			...(input.headers === undefined ? {} : { headers: input.headers }),
+			maxTokens: answerOutputCap(input.model, input.thinkingLevel, input.maxTokens),
+			signal: input.signal,
+			timeoutMs: input.timeoutMs,
+			...(input.streamIdle === undefined ? {} : { streamIdle: input.streamIdle }),
+			...(input.thinkingLevel === "off" ? {} : { reasoning: input.thinkingLevel }),
+			...(input.apiKey === undefined ? {} : { apiKey: input.apiKey }),
+			...(input.temperature === undefined ? {} : { temperature: input.temperature }),
+			...(input.copilotBillable === false ? { pancodeCopilotBillable: false as const } : {}),
+			...(input.deterministicRuntimeId === undefined
+				? {}
+				: deterministicSampling(input.model, input.deterministicRuntimeId)),
+		});
 	})().catch((error: unknown) => {
 		const failure = tracking.failure(error, input.signal.aborted);
 		input.callTelemetry?.settle({ stopReason: input.signal.aborted ? "aborted" : "error", failure });

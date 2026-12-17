@@ -12,6 +12,19 @@ export {
 } from "../../core/telemetry/paths.js";
 export type { AccountabilitySummary } from "./accountability.js";
 export { summarizeRunAccountability } from "./accountability.js";
+export type {
+	AppliedCachePhysics,
+	ApplyCachePhysicsInput,
+	CacheBaselineKey,
+	CacheBaselineTracker,
+	CacheTrackerMode,
+} from "./cache-physics.js";
+export {
+	cacheBaselineKey,
+	clearScopedCacheBaselineTrackers,
+	createCacheBaselineTracker,
+	getScopedCacheBaselineTracker,
+} from "./cache-physics.js";
 export { openCallScope } from "./call-scope.js";
 export type {
 	TelemetryContract,
@@ -23,7 +36,7 @@ export { publishGateDecision } from "./gate-publication.js";
 export { readTaskMemorySpendSummary } from "./memory-spend.js";
 export { READ_MODEL_FOLD } from "./read-model/primitives.js";
 export { explain } from "./read-model.js";
-export { cacheReport } from "./read-model-cache.js";
+export { cacheReport, runCacheReport } from "./read-model-cache.js";
 export { costReport, runCostReport } from "./read-model-cost.js";
 export { callsReport, sessionTelemetry } from "./read-model-reports.js";
 export { type EnqueuedRun, runRowTelemetry, runTelemetry } from "./read-model-runs.js";

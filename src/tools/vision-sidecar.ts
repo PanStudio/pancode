@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 /** Image perception on a separately configured OpenAI-compatible connection. */
 
+import { simpleRequestStructure } from "../core/cache-telemetry.js";
 import { markColdRouteFailure, markRouteRefusal } from "../core/call-failure.js";
 import type { PancodeSettings } from "../core/config.js";
 import { responseFormatFor, responseSchemaDialectFor } from "../core/response-schema.js";
@@ -188,7 +189,7 @@ async function analyzeVision(
 		signal?: AbortSignal;
 		fetchImpl?: typeof fetch;
 		/** The journaled call this request is, started once validation passes and settled with the server's usage. */
-		call?: Pick<CallScope, "startAttempt" | "settle">;
+		call?: Pick<CallScope, "startAttempt" | "settle" | "noteRequestStructure">;
 	} = {},
 ): Promise<VisionAnalysis> {
 	validateImages(images);
@@ -208,6 +209,9 @@ async function analyzeVision(
 	// A request cancelled before it leaves is no call at all, not one sent and left unsettled.
 	signal.throwIfAborted();
 	options.call?.startAttempt();
+	options.call?.noteRequestStructure?.(() =>
+		simpleRequestStructure({ systemPrompt: SYSTEM_PROMPT, messages: [{ role: "user", content }] }),
+	);
 	let response: Response;
 	try {
 		response = await (options.fetchImpl ?? fetch)(url, {
@@ -354,9 +358,12 @@ export function createVisionSidecar(input: {
 							route: entry.origin,
 							connectionId: route.connectionId,
 							runtimeId: route.runtimeId,
+							tier: route.runtime.tier ?? "unknown",
+							baseUrl: route.connection.url ?? "",
+							cacheTrackerMode: "stateless-head",
 							...pricingBasisFields(route),
 						},
-						{ api: route.runtime.apiFamily, id: route.wireModelId },
+						{ api: route.runtime.apiFamily, id: route.wireModelId, baseUrl: route.connection.url ?? "" },
 					);
 					const endpoint = modelEndpointKey(route.connection, route.wireModelId);
 					const release = endpoint ? registerForegroundStream(endpoint) : () => {};

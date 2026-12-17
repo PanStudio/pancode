@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
+import { sha256Hex } from "./hash.js";
 import { cacheBreakLoss } from "./telemetry/cache-break.js";
 import type { CacheReadField } from "./token-split.js";
 import type { BackendCacheVerdict } from "./views/usage-words.js";
@@ -100,6 +101,26 @@ export interface CacheRequestStructure {
 	roles?: string[];
 	/** An earlier call's reply rides in this request, so some call on this history came before it. */
 	answered: boolean;
+}
+
+const simpleDigest = (value: unknown): string => sha256Hex(JSON.stringify(value) ?? "");
+
+/**
+ * Pure request structure digest for direct-HTTP callers that do not pass through Pi's transcript normalizer.
+ * Uses the same field semantics as `src/engine/request-structure.ts` without importing `@earendil-works/pi-*`.
+ */
+export function simpleRequestStructure(input: {
+	systemPrompt: string;
+	messages: ReadonlyArray<{ role: string; content: unknown }>;
+	tools?: ReadonlyArray<unknown>;
+}): CacheRequestStructure {
+	return {
+		system: simpleDigest(input.systemPrompt),
+		tools: simpleDigest(input.tools ?? []),
+		entries: input.messages.map((message) => simpleDigest({ role: message.role, content: message.content })),
+		roles: input.messages.map((message) => message.role),
+		answered: input.messages.some((message) => message.role === "assistant"),
+	};
 }
 
 /**

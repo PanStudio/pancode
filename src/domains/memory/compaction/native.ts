@@ -47,7 +47,17 @@ export async function compactNatively(
 		input.skillContextState === null ? undefined : (input.skillContextState ?? latestSkillContextState(input.entries));
 	const skillContext = captureSkillContext(input.entries, selection);
 	const scope = await openCallScope(
-		input.telemetry && { ...input.telemetry, purpose: "compaction.native" },
+		input.telemetry && {
+			...input.telemetry,
+			purpose: "compaction.native",
+			cacheTrackerMode: "conversational",
+			...(input.telemetry.tier !== undefined ? { tier: input.telemetry.tier } : {}),
+			...(input.telemetry.baseUrl !== undefined
+				? { baseUrl: input.telemetry.baseUrl }
+				: input.model.baseUrl
+					? { baseUrl: input.model.baseUrl }
+					: {}),
+		},
 		input.model,
 	);
 	const observations: CompactionCallObservation[] = [];

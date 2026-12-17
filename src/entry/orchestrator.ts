@@ -208,7 +208,12 @@ function createSystemOneOneShot(providers: ProvidersContract, admitRequest: LlmR
 					...(request.route !== undefined ? { route: request.route } : {}),
 					signal: request.signal,
 				});
-				return recordUsage.withContext ? { withContext: recordUsage.withContext } : undefined;
+				return recordUsage.withContext || recordUsage.noteRequestStructure
+					? {
+							...(recordUsage.withContext ? { withContext: recordUsage.withContext } : {}),
+							...(recordUsage.noteRequestStructure ? { noteRequestStructure: recordUsage.noteRequestStructure } : {}),
+						}
+					: undefined;
 			},
 			onUsage: (usage, observation) => recordUsage?.(usage, observation),
 			...sideAuth,

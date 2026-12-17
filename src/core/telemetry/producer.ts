@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+import type { CacheRequestStructure } from "../cache-telemetry.js";
 import type { ThinkingLevel } from "../views/thinking-levels.js";
 import { captureAdmits, STANDARD_CAPTURE } from "./capture.js";
 import type { TelemetryContext } from "./context.js";
@@ -33,6 +34,8 @@ export type PendingTelemetry<K extends JournalEventName = JournalEventName> = K 
 export interface CallMessageObserver {
 	/** Opens the next attempt; `thinkingLevel` is the level the request asks for, journaled on its call.started (FX-49). */
 	startAttempt(request?: { thinkingLevel?: ThinkingLevel }): void;
+	/** Records the wire request structure (or lazy digest thunk) before provider send for cache physics (#434). */
+	noteRequestStructure?(structure: CacheRequestStructure | (() => CacheRequestStructure)): void;
 	settle(message: unknown): void;
 	withContext<T>(work: () => T): T;
 }

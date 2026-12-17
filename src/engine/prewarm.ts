@@ -19,6 +19,7 @@ import type { BackendCompletionTimings } from "../core/cache-telemetry.js";
 import { streamSimple } from "./ai.js";
 import { estimateInputTokensFromContext } from "./apis/output-budget.js";
 import { modelRoute } from "./apis/route.js";
+import { createRequestStructures } from "./request-structure.js";
 import type { AgentMessage, AgentTool, EngineAgent, EngineModel, Usage } from "./types.js";
 import { LLM_MESSAGE_ROLES } from "./types.js";
 
@@ -117,7 +118,10 @@ export function prewarmPromptTokens(result: Pick<PrewarmRoundResult, "usage" | "
  * backend that refuses it must not be able to break the session it was warming.
  */
 export async function runPrewarmRound(input: PrewarmRoundInput): Promise<PrewarmRoundResult> {
-	const scope = await openCallScope(input.telemetry && { ...input.telemetry, purpose: "prewarm" }, input.model);
+	const scope = await openCallScope(
+		input.telemetry && { ...input.telemetry, purpose: "prewarm", cacheTrackerMode: "stateless-head" },
+		input.model,
+	);
 	try {
 		const result = await runPrewarmAttempt(input, scope);
 		return { ...result, ...scope.identity() };
@@ -209,6 +213,7 @@ async function runPrewarmAttempt(input: PrewarmRoundInput, scope: CallScope): Pr
 		input.signal?.throwIfAborted();
 		// Transforms own the final prompt and declarations, just as on a real turn.
 		const context = normalizeContext({ messages: converted as Parameters<typeof streamSimple>[1]["messages"] });
+		scope.noteRequestStructure(() => createRequestStructures()(model, context));
 		if (input.maxInputTokens !== undefined && estimateInputTokensFromContext(context) > input.maxInputTokens) {
 			throw new Error("pre-warm input estimate exceeds its token budget");
 		}

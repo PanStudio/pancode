@@ -540,12 +540,29 @@ const cacheBreak = Type.Object(
 	},
 	closed,
 );
+const CacheVerdictsSchema = Type.Object(
+	{ hot: count, partial: count, cold: count, small: count, unknown: count },
+	closed,
+);
+export const CacheClassSummarySchema = Type.Object(
+	{
+		verdicts: CacheVerdictsSchema,
+		cacheRead: QuantitySchema,
+		cacheWrite: QuantitySchema,
+		uncachedPrefill: QuantitySchema,
+		rePrefilled: QuantitySchema,
+		breakUsd: QuantitySchema,
+		share: Type.Optional(QuantitySchema),
+		breakCount: count,
+	},
+	closed,
+);
 export const CacheReportSchema = Type.Object(
 	{
 		...header,
 		kind: Type.Literal("cache"),
 		sessionId: ExistingId,
-		verdicts: Type.Object({ hot: count, partial: count, cold: count, small: count, unknown: count }, closed),
+		verdicts: CacheVerdictsSchema,
 		cacheRead: QuantitySchema,
 		cacheWrite: QuantitySchema,
 		uncachedPrefill: QuantitySchema,
@@ -573,10 +590,51 @@ export const CacheReportSchema = Type.Object(
 		engineFloor: Type.Optional(
 			Type.Array(Type.Object({ route: text, granularity: count, calls: count, rePrefilled: count }, closed)),
 		),
+		/** Per-role cache physics breakdown across active own roles and referenced worker runs. */
+		byRole: Type.Optional(Type.Array(Type.Object({ role: AgentRole, ...CacheClassSummarySchema.properties }, closed))),
+		/** Child worker run cache physics summary and breaks referenced by this session. */
+		workers: Type.Optional(
+			Type.Object(
+				{
+					runs: count,
+					measuredRuns: count,
+					unmeasurableRuns: count,
+					...CacheClassSummarySchema.properties,
+					breaks: Type.Array(Type.Object({ runId: ExistingId, ...cacheBreak.properties }, closed)),
+				},
+				closed,
+			),
+		),
 	},
 	closed,
 );
 export type CacheReportV1 = Static<typeof CacheReportSchema>;
+
+export const RunCacheReportSchema = Type.Object(
+	{
+		...header,
+		kind: Type.Literal("run-cache"),
+		runId: ExistingId,
+		sessionId: Type.Union([ExistingId, Type.Null()]),
+		measurable: Type.Boolean(),
+		verdicts: CacheVerdictsSchema,
+		cacheRead: QuantitySchema,
+		cacheWrite: QuantitySchema,
+		uncachedPrefill: QuantitySchema,
+		rePrefilled: QuantitySchema,
+		breakUsd: QuantitySchema,
+		breaks: Type.Array(cacheBreak),
+		byCause: Type.Array(
+			Type.Object({ cause: text, breaks: count, rePrefilled: QuantitySchema, breakUsd: QuantitySchema }, closed),
+		),
+		share: Type.Optional(QuantitySchema),
+		engineFloor: Type.Optional(
+			Type.Array(Type.Object({ route: text, granularity: count, calls: count, rePrefilled: count }, closed)),
+		),
+	},
+	closed,
+);
+export type RunCacheReportV1 = Static<typeof RunCacheReportSchema>;
 
 const at = { at: UtcSchema };
 const callTiming = Type.Object(
@@ -1453,6 +1511,7 @@ export const TELEMETRY_DTO_SCHEMAS = {
 	cache: CacheReportSchema,
 	timeline: TimelineSchema,
 	run: RunTelemetrySchema,
+	runCache: RunCacheReportSchema,
 	runTimeline: RunTimelineSchema,
 	runs: Type.Array(RunRowSchema),
 	runEvidence: RunEvidenceSchema,

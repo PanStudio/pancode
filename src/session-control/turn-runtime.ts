@@ -8,9 +8,8 @@
  * engine events with timing, observability, persistence, and honesty facts.
  */
 
-import type { CacheRequestStructure } from "../core/cache-telemetry.js";
 import type { CallSettled } from "../core/telemetry/schemas.js";
-import type { CacheBaseline } from "../domains/telemetry/cache-physics.js";
+import { createCacheBaselineTracker } from "../domains/telemetry/cache-physics.js";
 import { cleanupEngineSessionResources } from "../engine/ai.js";
 import type { ToolTelemetry } from "../tools/agent-tools.js";
 import { ensureRuntime as ensureTurnRuntime } from "./turn-runtime/build.js";
@@ -76,10 +75,7 @@ export function createTurnRuntime(deps: TurnRuntimeDeps): TurnRuntime {
 	const steeredTurns = new Map<string, string>();
 	// The last request sent on each cache key, kept across runtime rebuilds and dropped whenever turn-context restarts
 	// cache comparison, so the journal compares within one context generation as #423 does (#434).
-	const cacheBaselines = new Map<string, CacheBaseline>();
-	// The last structure journaled on each session and cache key in this process, never reset, so each request
-	// journals only what it appended to it and a later process can rebuild the transcript the provider saw.
-	const journaledStructures = new Map<string, { structure: CacheRequestStructure; attemptId?: string }>();
+	const cacheTracker = createCacheBaselineTracker();
 	// Sessions already told that a capped route's spend is estimated because its calls report no usage.
 	const unreportedUsageSessions = new Set<string>();
 	const rtBase: TurnRuntimeBaseScope = {
@@ -99,9 +95,8 @@ export function createTurnRuntime(deps: TurnRuntimeDeps): TurnRuntime {
 		turnCalls,
 		bareFinishRefusals,
 		steeredTurns,
-		cacheBaselines,
+		cacheTracker,
 		cacheBaselineGeneration: undefined,
-		journaledStructures,
 		carriedColdReasons: [],
 		unreportedUsageSessions,
 		clearCurrentWatchdog: () => {},

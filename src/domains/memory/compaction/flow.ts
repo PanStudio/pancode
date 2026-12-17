@@ -384,6 +384,8 @@ export async function runCompactionFlow(
 									...(budget?.chargeTurnId !== undefined ? { turnId: budget.chargeTurnId } : {}),
 									connectionId: route.connectionId,
 									runtimeId: route.runtimeId,
+									...(route.runtimeTier !== undefined ? { tier: route.runtimeTier } : {}),
+									...(route.model.baseUrl ? { baseUrl: route.model.baseUrl } : {}),
 									...pricingBasisFields(route),
 									...(route.rates !== undefined ? { rates: route.rates } : {}),
 									onSettled: (facts) => {

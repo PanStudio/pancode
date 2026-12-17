@@ -146,6 +146,8 @@ function createSideCallJournal(deps: CreateChatLoopDeps) {
 			| {
 					connectionId: string;
 					runtimeId: string;
+					tier?: string;
+					baseUrl?: string;
 					pricedBy: AgentRuntime["runtimeResolution"]["pricedBy"];
 					freeRule?: AgentRuntime["runtimeResolution"]["freeRule"];
 					rates?: EffectivePricing["rates"];
@@ -165,6 +167,11 @@ function createSideCallJournal(deps: CreateChatLoopDeps) {
 					).rates
 				: runtime.rates;
 		const route = "runtimeResolution" in runtime ? mainRouteOrigin(deps) : runtime.routeOrigin;
+		const tier = "runtimeResolution" in runtime ? runtime.runtimeResolution.runtime.tier : runtime.tier;
+		const baseUrl =
+			"runtimeResolution" in runtime
+				? (runtime.agent.state.model.baseUrl ?? runtime.runtimeResolution.connection.url ?? "")
+				: runtime.baseUrl;
 		return acquire
 			? {
 					telemetry: {
@@ -174,6 +181,8 @@ function createSideCallJournal(deps: CreateChatLoopDeps) {
 						...(route !== undefined ? { route } : {}),
 						connectionId: runtime.connectionId,
 						runtimeId: runtime.runtimeId,
+						...(tier !== undefined ? { tier } : {}),
+						...(baseUrl !== undefined ? { baseUrl } : {}),
 						...pricingBasisFields("runtimeResolution" in runtime ? runtime.runtimeResolution : runtime),
 						...(rates !== undefined ? { rates } : {}),
 					},

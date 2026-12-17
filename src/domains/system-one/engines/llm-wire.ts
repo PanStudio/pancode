@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+import { simpleRequestStructure } from "../../../core/cache-telemetry.js";
 import { trackCallFetch } from "../../../core/call-failure.js";
 import { telemetryCallInContext } from "../../../core/telemetry/producer.js";
 import type { CallRouteOrigin } from "../../../core/telemetry/schemas.js";
@@ -240,6 +241,13 @@ export function createHttpChannel(input: HttpChannelInput): Channel {
 				"content-type": "application/json",
 				...(bearer ? { authorization: `Bearer ${bearer}` } : {}),
 			};
+			const rawMessages = Array.isArray(body.messages)
+				? (body.messages as ReadonlyArray<{ role: string; content: unknown }>)
+				: [];
+			const systemMsg = rawMessages.find((entry) => entry.role === "system");
+			const systemPrompt = typeof systemMsg?.content === "string" ? systemMsg.content : "";
+			const nonSystem = rawMessages.filter((entry) => entry.role !== "system");
+			recordUsage?.noteRequestStructure?.(() => simpleRequestStructure({ systemPrompt, messages: nonSystem }));
 			call?.stage("send", "start");
 			return probeJson<ChatCompletion>({
 				fetch: tracking.fetch,

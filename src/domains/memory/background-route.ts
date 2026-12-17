@@ -363,10 +363,23 @@ export function createBackgroundMemoryModelClient(
 			const options = destination
 				? callJournal(destination.connectionId, destination.modelId, request.purpose, prepared.origin)
 				: undefined;
-			const scope = await openCallScope(options, {
-				api: options ? (providers.getRuntime(options.runtimeId)?.apiFamily ?? "unknown") : "unknown",
-				id: destination?.modelId ?? "unknown",
-			});
+			const runtime = options ? providers.getRuntime(options.runtimeId) : null;
+			const connection = destination ? providers.getConnection(destination.connectionId) : null;
+			const scope = await openCallScope(
+				options
+					? {
+							...options,
+							tier: runtime?.tier ?? "unknown",
+							baseUrl: connection?.url ?? "",
+							cacheTrackerMode: "stateless-head",
+						}
+					: undefined,
+				{
+					api: runtime?.apiFamily ?? "unknown",
+					id: destination?.modelId ?? "unknown",
+					baseUrl: connection?.url ?? "",
+				},
+			);
 			let attempt: SideShareAttempt | undefined;
 			const callTelemetry = {
 				...scope,
@@ -715,6 +728,9 @@ export function prepareBackgroundMemoryRoute(
 							const callTelemetry = {
 								startAttempt: (next?: Parameters<NonNullable<typeof observer>["startAttempt"]>[0]) =>
 									observer?.startAttempt(next),
+								noteRequestStructure: (
+									structure: Parameters<NonNullable<NonNullable<typeof observer>["noteRequestStructure"]>>[0],
+								) => observer?.noteRequestStructure?.(structure),
 								withContext: <T>(work: () => T): T => (observer ? observer.withContext(work) : work()),
 								settle(message: unknown) {
 									const settled = callSettlementFromMessage(

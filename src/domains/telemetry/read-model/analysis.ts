@@ -148,7 +148,7 @@ function noteReplay(routes: ReplayRoutes, meta: Map<string, AttemptMeta>, record
 	if (record.k !== "call.settled") return;
 	const structure = record.data.cache.structure;
 	if (!structure) return;
-	const route = `${record.ctx.agent.id}\u0000${modelKey(record.data.connection)}`;
+	const route = `${record.ctx.agent.role}\u0000${record.ctx.agent.id}\u0000${record.data.purpose ?? ""}\u0000${modelKey(record.data.connection)}`;
 	const previous = routes.sent.get(route);
 	const entries =
 		structure.base === undefined
@@ -157,7 +157,7 @@ function noteReplay(routes: ReplayRoutes, meta: Map<string, AttemptMeta>, record
 	routes.journaled.set(route, entries);
 	if (record.data.disposition === "never_sent") return;
 	routes.sent.set(route, entries);
-	if (structure.base !== undefined || previous === undefined) return;
+	if (record.ctx.agent.role !== "main" || structure.base !== undefined || previous === undefined) return;
 	const index = previous.findIndex((entry, at) => entries[at] !== entry);
 	if (index < 0 || index === previous.length - 1) return;
 	const entry = entries[index] ?? previous[index] ?? "";

@@ -6,6 +6,7 @@
  * owns it.
  */
 
+import type { CacheRequestStructure } from "../../core/cache-telemetry.js";
 import type { CallObservation } from "../../core/call-failure.js";
 import type { ThinkingLevel } from "../../core/defaults.js";
 import type { CallRouteOrigin } from "../../core/telemetry/schemas.js";
@@ -35,6 +36,7 @@ export interface LlmRequestUsage {
  */
 export type LlmRequestAccounting = ((usage: LlmRequestUsage | null, observation?: CallObservation) => void) & {
 	readonly withContext?: <T>(work: () => T) => T;
+	readonly noteRequestStructure?: (structure: CacheRequestStructure | (() => CacheRequestStructure)) => void;
 };
 
 /** Admission captures the originating session and returns its per-request accounting sink. */

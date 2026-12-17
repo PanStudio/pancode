@@ -17,6 +17,7 @@ import { compactOpenAI, providerCheckpointCompatibility } from "./apis/openai-co
 import { normalizeContext, resolvedRequestContext } from "./context.js";
 import { omitImageBlocks } from "./image-context.js";
 import { withLiveToolDeclarations } from "./live-declarations.js";
+import { createRequestStructures } from "./request-structure.js";
 import type {
 	AgentMessage,
 	AgentOptions,
@@ -214,11 +215,13 @@ export async function compactEngineCodex(
 	// Native compaction reads the turns' prompt prefix from cache, so it splits the prompt as they do (#423).
 	const pinned = pinnedPrefixes.get(agent);
 	const sessionId = options.sessionId ?? agent.sessionId;
+	const context = { messages: converted };
+	options.callTelemetry?.noteRequestStructure?.(() => createRequestStructures()(agent.state.model, context));
 	return compactOpenAI({
 		...(options.callTelemetry ? { callTelemetry: options.callTelemetry } : {}),
 		stream: engineMainStreamSimple,
 		model: agent.state.model,
-		context: { messages: converted },
+		context,
 		options: {
 			pancodeProviderCompaction: () => providerCompactionPolicies.get(agent)?.() === true,
 			pancodeProviderCheckpointObserved: (handle, tokens) => providerCheckpointObservers.get(agent)?.(handle, tokens),

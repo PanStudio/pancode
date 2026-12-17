@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+import type { BackendCompletionTimings, CacheRequestStructure } from "../../core/cache-telemetry.js";
 import { writeDiagnostic } from "../../core/diagnostics.js";
 import type { SurfaceId } from "../../core/side-surfaces.js";
 import { asSideAgent } from "../../core/telemetry/context.js";
@@ -9,9 +10,19 @@ import type { TelemetryCall } from "../../core/telemetry/producer.js";
 import { beginCall, processTelemetryContext } from "../../core/telemetry/producer.js";
 import type { CallRouteOrigin, CallSettled, CallStarted } from "../../core/telemetry/schemas.js";
 import type { EffectivePricing } from "../providers/catalog.js";
+import { type CacheBaselineTracker, type CacheTrackerMode, getScopedCacheBaselineTracker } from "./cache-physics.js";
 import { callSettlementFromMessage, reportedModelFromMessage, sideCallShutdownCause } from "./call-facts.js";
 import type { TelemetryContract } from "./contract.js";
 import type { TelemetrySessionOrigin } from "./session-journals.js";
+
+const backendTimingsFromMessage = (message: unknown): BackendCompletionTimings | null => {
+	if (!message || typeof message !== "object") return null;
+	const raw = (message as { backendTimings?: unknown }).backendTimings;
+	if (!raw || typeof raw !== "object") return null;
+	const timings = raw as Record<string, unknown>;
+	if (!Number.isSafeInteger(timings.promptTokens) || !Number.isSafeInteger(timings.cachedTokens)) return null;
+	return timings as unknown as BackendCompletionTimings;
+};
 
 export interface CallJournalOptions {
 	/** Null for a call no session owns, such as a startup warm: it is the process's own call (#434). */
@@ -29,6 +40,14 @@ export interface CallJournalOptions {
 	turnId?: string;
 	connectionId: string;
 	runtimeId: string;
+	tier?: string | undefined;
+	baseUrl?: string | undefined;
+	/** Explicit cache scope key; defaults to `side:${origin?.id ?? "process"}:${role}:${purpose ?? "-"}:${agentId ?? "-"}`. */
+	cacheScopeKey?: string;
+	/** Cache baseline tracking mode; defaults to `"stateless-head"` for side calls. */
+	cacheTrackerMode?: CacheTrackerMode;
+	/** Optional explicit tracker (for tests or isolated callers). */
+	baselineTracker?: CacheBaselineTracker;
 	pricedBy: EffectivePricing["pricedBy"];
 	freeRule?: EffectivePricing["freeRule"];
 	/** The route's rates, so a connection-rates call is priced from its settled counts (#434). */
@@ -42,7 +61,10 @@ export interface AdmissionHold {
 }
 
 /** One logical helper call retains its originating writer across schema and auth retries (#434). */
-export async function openCallScope(options: CallJournalOptions | undefined, model: { api: string; id: string }) {
+export async function openCallScope(
+	options: CallJournalOptions | undefined,
+	model: { api: string; id: string; baseUrl?: string },
+) {
 	const acquired =
 		options?.origin && options.acquire
 			? await options.acquire(
@@ -64,6 +86,7 @@ export async function openCallScope(options: CallJournalOptions | undefined, mod
 				: undefined;
 	let call: TelemetryCall | undefined;
 	let settledIdentity: { callId: string; attemptId: string } | undefined;
+	let pendingStructure: CacheRequestStructure | (() => CacheRequestStructure) | undefined;
 	const settled = (facts: CallSettled | undefined): CallSettled | undefined => {
 		if (facts) settledIdentity = { callId: facts.callId, attemptId: facts.attemptId };
 		if (facts && options?.onSettled) {
@@ -101,21 +124,55 @@ export async function openCallScope(options: CallJournalOptions | undefined, mod
 						},
 						owner,
 					);
-			if (call.attemptId !== previousAttempt) settledIdentity = undefined;
+			if (call.attemptId !== previousAttempt) {
+				settledIdentity = undefined;
+				pendingStructure = undefined;
+			}
 			return { callId: call.callId, attemptId: call.attemptId };
+		},
+		noteRequestStructure(structure: CacheRequestStructure | (() => CacheRequestStructure)): void {
+			pendingStructure = structure;
 		},
 		settle(message: unknown): CallSettled | undefined {
 			if (!call || !options) return undefined;
-			return settled(
-				call.settle(
-					callSettlementFromMessage(
-						message,
-						{ ...pricingBasisFields(options), ...(options.rates !== undefined ? { rates: options.rates } : {}) },
-						sideCallShutdownCause(message),
-					),
-					reportedModelFromMessage(message),
-				),
+			const structure = pendingStructure;
+			pendingStructure = undefined;
+			const effectivePricing: EffectivePricing = {
+				...pricingBasisFields(options),
+				rates: options.rates ?? null,
+			};
+			const baseSettlement = callSettlementFromMessage(
+				message,
+				{ ...pricingBasisFields(options), ...(options.rates !== undefined ? { rates: options.rates } : {}) },
+				sideCallShutdownCause(message),
 			);
+			const mode: CacheTrackerMode = options.cacheTrackerMode ?? "stateless-head";
+			const scopeId =
+				options.cacheScopeKey ??
+				`side:${options.origin?.id ?? "process"}:${options.role}:${options.purpose ?? "-"}:${options.agentId ?? "-"}`;
+			const tracker = options.baselineTracker ?? getScopedCacheBaselineTracker(scopeId);
+			const applied = tracker.apply({
+				settlement: baseSettlement,
+				key: {
+					connectionId: options.connectionId,
+					runtimeId: options.runtimeId,
+					tier: options.tier ?? "unknown",
+					api: model.api,
+					baseUrl: options.baseUrl ?? model.baseUrl ?? "",
+					wireModelId: model.id,
+				},
+				pricing: effectivePricing,
+				mode,
+				structure,
+				backend: backendTimingsFromMessage(message),
+				attemptId: call.attemptId,
+				journalScope: options.origin?.id ?? "process",
+				unknownOnAnsweredWithoutBaseline: mode === "conversational",
+				requireStructureForHot: true,
+			});
+			const facts = call.settle(applied.settlement, reportedModelFromMessage(message));
+			if (facts && facts.disposition !== "never_sent") applied.commit();
+			return settled(facts);
 		},
 		/** Time a gate as the current attempt's admission stage, so a wait reads as admission and never as a stall. */
 		async admit<T>(gate: (hold: AdmissionHold) => T | Promise<T>): Promise<T> {

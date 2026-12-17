@@ -9,6 +9,7 @@ import { rememberOAuthCallFailure, withOAuthRefresh } from "../../../core/oauth-
 import type { SurfaceId } from "../../../core/side-surfaces.js";
 import { ceilChars, normalizeTokenUsage } from "../../../core/token-split.js";
 import {
+	digestEngineRequestStructure,
 	hasAssistantGenerationDelta,
 	isEngineContextOverflow,
 	isProviderContentFilter,
@@ -192,7 +193,14 @@ export async function runSummaryStream(
 	maxTokens: number | undefined,
 	prefix?: LivePrefixSummary,
 ): Promise<{ text: string; usage: unknown }> {
-	const scope = await openCallScope(input.telemetry && { ...input.telemetry, purpose }, input.model);
+	const scope = await openCallScope(
+		input.telemetry && {
+			...input.telemetry,
+			purpose,
+			cacheTrackerMode: prefix ? "conversational" : "stateless-head",
+		},
+		input.model,
+	);
 	try {
 		return await withOAuthRefresh(input, (auth) =>
 			runSummaryAttempt({ ...input, ...auth }, userText, systemPrompt, maxTokens, scope, prefix),
@@ -322,6 +330,16 @@ async function runSummaryRequest(
 		// infers an active level from model.reasoning and would undo that choice.
 		// The live prefix instead keeps the turn's own thinking: a change there
 		// drops Anthropic's cached messages.
+		if (prefix) {
+			if (prefix.requestStructure) {
+				const requestStructure = prefix.requestStructure;
+				scope.noteRequestStructure(() => requestStructure(userText));
+			}
+		} else {
+			scope.noteRequestStructure(() =>
+				digestEngineRequestStructure(input.model, context as unknown as Parameters<typeof digestEngineRequestStructure>[1]),
+			);
+		}
 		const events = prefix
 			? prefix.stream(userText, {
 					...(maxTokens !== undefined ? { maxTokens } : {}),

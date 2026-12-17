@@ -35,6 +35,7 @@ import {
 	cacheKeepaliveRoute,
 	replayCacheKeepalive,
 } from "../engine/cache-keepalive.js";
+import { createRequestStructures } from "../engine/request-structure.js";
 import type { AgentRuntime } from "./turn-state.js";
 
 /** Longest a keepalive follows one request while the turn awaits an attached dispatch. */
@@ -191,11 +192,12 @@ export function createTurnKeepalive(deps: TurnKeepaliveDeps): TurnKeepalive {
 		// A refresh is a keepalive-role call with its own purpose: the journal owns its facts directly under role keepalive.
 		const journal = deps.callJournal?.(current.runtime);
 		const scope = await openCallScope(
-			journal && { ...journal, role: "keepalive", purpose: "keepalive" },
+			journal && { ...journal, role: "keepalive", purpose: "keepalive", cacheTrackerMode: "conversational" },
 			current.request.model,
 		);
 		try {
 			scope.startAttempt({ roundKind: "normal", toolChoice: "unknown" });
+			scope.noteRequestStructure(() => createRequestStructures()(current.request.model, current.request.context));
 			const send = () =>
 				scope.withContext(() => replay(current.request, current.outputTokens, current.controller.signal, current.reply));
 			message = await (deps.withEndpointSlot ? deps.withEndpointSlot(current.runtime, send) : send());

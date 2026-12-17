@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+import type { CacheRequestStructure } from "../core/cache-telemetry.js";
 import type { CallObservation } from "../core/call-failure.js";
 import { trackCallFetch } from "../core/call-failure.js";
 import type { SideCallAuth } from "../core/oauth-retry.js";
@@ -41,6 +42,7 @@ import { mainStreamSimple, streamSimple } from "../engine/ai.js";
 import { readDiffusionFrame } from "../engine/apis/diffusion-frames.js";
 import { answerOutputCap } from "../engine/apis/output-budget.js";
 import { stripDeadToolCallMarkup } from "../engine/loop-guard.js";
+import { createRequestStructures } from "../engine/request-structure.js";
 import type { StreamIdleBound } from "../engine/stream-idle.js";
 import type { AgentMessage, EngineModel, Usage } from "../engine/types.js";
 
@@ -185,6 +187,7 @@ interface OutOfTurnRoundInput extends Omit<SideQuestionInput, "question"> {
 /** A caller that minted its own journal call for the request runs the stream inside it (#429, #434). */
 interface RequestCallContext {
 	withContext?: <T>(work: () => T) => T;
+	noteRequestStructure?: (structure: CacheRequestStructure | (() => CacheRequestStructure)) => void;
 }
 
 export interface SideQuestionResult {
@@ -401,7 +404,13 @@ export async function runOutOfTurnRound(input: OutOfTurnRoundInput): Promise<Sid
 	const purpose =
 		input.purpose ?? input.telemetry?.purpose ?? (input.telemetry ? ROLE_PURPOSE[input.telemetry.role] : undefined);
 	const scope = await openCallScope(
-		input.telemetry && purpose !== undefined ? { ...input.telemetry, purpose } : input.telemetry,
+		input.telemetry
+			? {
+					...input.telemetry,
+					...(purpose !== undefined ? { purpose } : {}),
+					cacheTrackerMode: input.livePrefix ? "conversational" : "stateless-head",
+				}
+			: undefined,
 		input.model,
 	);
 	try {
@@ -512,6 +521,10 @@ async function runRound(
 		const sent = liveOptions ? { ...liveOptions, ...options } : options;
 
 		tracking.start(input.model.api);
+		const structureThunk = () =>
+			createRequestStructures()(input.model, context as unknown as Parameters<typeof streamSimple>[1]);
+		scope.noteRequestStructure(structureThunk);
+		requestCall?.noteRequestStructure?.(structureThunk);
 		const send = live ? mainStreamSimple : streamSimple;
 		const stream = () =>
 			scope.withContext(() =>

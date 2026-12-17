@@ -15,6 +15,7 @@ import { callSettlementFromMessage, reportedModelFromMessage } from "../domains/
 import type { WorkerEventEmit, WorkerRunHandle, WorkerRunInput } from "./worker-run-types.js";
 
 const unknown = { kind: "unknown", reason: "provider-omitted" } as const;
+const unobserved = { kind: "unknown", reason: "not-observed" } as const;
 const record = (value: unknown): Record<string, unknown> =>
 	value && typeof value === "object" ? (value as Record<string, unknown>) : {};
 const fields = ["input", "output", "cacheRead", "cacheWrite", "cacheWrite1h", "reasoning"] as const;
@@ -301,10 +302,17 @@ export function observeExternalWorkerRun(
 						},
 						"none",
 					);
+					const { bill: _omitBill, structure: _omitStructure, ...externalCache } = settlement.cache;
 					telemetryHub().emit(
 						"call.settled",
 						{
 							...settlement,
+							cache: {
+								...externalCache,
+								firstDivergentSection: unobserved,
+								rePrefilledTokens: unobserved,
+								verdict: "unknown",
+							},
 							disposition:
 								observed.coverage === "complete"
 									? Object.values(facts.usage).some((fact) => fact.kind === "measured")

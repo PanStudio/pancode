@@ -443,6 +443,8 @@ export function createWorkerStreamFn(scope: WorkerRunScope) {
 									: attempt.context,
 						inputTokens,
 					);
+					const coldReasons = scope.pendingColdReasons.splice(0);
+					scope.workerTelemetry?.captureRequest(currentModel, attemptContext, coldReasons);
 					const fetchImpl = attempt.options?.fetch ?? ((url, init) => globalThis.fetch(url, init));
 					const tracking = trackCallFetch(fetchImpl);
 					scope.callTracking = tracking;

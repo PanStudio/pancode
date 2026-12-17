@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+import type { CacheRequestStructure } from "../../../core/cache-telemetry.js";
 import type { CallFailureRecord } from "../../../core/call-failure.js";
 import type { ThinkingLevel } from "../../../core/defaults.js";
 import type { SideCallAuth } from "../../../core/oauth-retry.js";
@@ -199,6 +200,8 @@ export interface LivePrefixSummary {
 		tail: string,
 		options: { maxTokens?: number; signal?: AbortSignal; fetch?: typeof globalThis.fetch },
 	): ReturnType<typeof streamSimple>;
+	/** Optional request-structure digest for live-prefix cache telemetry (#434). */
+	requestStructure?(userText: string): CacheRequestStructure;
 }
 
 /** Why a pass returned without a summary and without calling the summarizer. */

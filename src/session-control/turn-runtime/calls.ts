@@ -6,7 +6,7 @@
  * model call and its journal lease, and the harness cause of a clean stop.
  */
 
-import { type BackendCompletionTimings, backendCacheVerdict } from "../../core/cache-telemetry.js";
+import type { BackendCompletionTimings } from "../../core/cache-telemetry.js";
 import { classifyCallFailure } from "../../core/call-failure.js";
 import { rememberMessageCalls } from "../../core/message-accounting.js";
 import { projectConnectionOrigin } from "../../core/project-connection-urls.js";
@@ -23,7 +23,6 @@ import { calculatePricingCostUsd, resolveEffectivePricing } from "../../domains/
 import { acceptsImageInput } from "../../domains/providers/image-input.js";
 import { journalAccountQuota, quotaReadingFromMessage } from "../../domains/quota/index.js";
 import { PROMPT_MANIFEST_VERSION } from "../../domains/session/prompt-manifest.js";
-import { cachePhysics, journaledStructure, serverTimedUsage } from "../../domains/telemetry/cache-physics.js";
 import {
 	callSettlementFromMessage,
 	type InterruptedUsageEstimate,
@@ -68,7 +67,7 @@ export function createCallTelemetry(scope: AgentBuildScope) {
 		settlement: ReturnType<typeof callSettlementFromMessage>,
 		message: AgentMessage,
 		attemptId: string | undefined,
-	): ReturnType<typeof callSettlementFromMessage> => {
+	): { settlement: ReturnType<typeof callSettlementFromMessage>; commit: () => void } => {
 		const request = scope.attemptRequest;
 		scope.attemptRequest = undefined;
 		const sent = settlement.disposition !== "never_sent";
@@ -83,7 +82,6 @@ export function createCallTelemetry(scope: AgentBuildScope) {
 		];
 		const generation = context.cacheGeneration?.() ?? 0;
 		if (generation !== scope.rt.cacheBaselineGeneration) {
-			scope.rt.cacheBaselines.clear();
 			scope.rt.carriedColdReasons = [];
 			scope.rt.cacheBaselineGeneration = generation;
 		}
@@ -94,42 +92,32 @@ export function createCallTelemetry(scope: AgentBuildScope) {
 			scope.rt.carriedColdReasons = [...new Set([...scope.rt.carriedColdReasons, "transport_reset" as const])];
 		const resolution = scope.localRuntime.runtimeResolution;
 		const model = request?.model ?? scope.localRuntime.agent.state.model;
-		const key = JSON.stringify([
-			scope.localRuntime.connectionId,
-			resolution.runtime.id,
-			resolution.runtime.tier,
-			model.api,
-			model.baseUrl,
-			model.id,
-		]);
-		let structure: ReturnType<typeof scope.requestStructure> | undefined;
-		try {
-			structure = request ? scope.requestStructure(request.model, request.context, request.compiled) : undefined;
-		} catch {
-			// A request PanCode cannot digest leaves its cache facts unobserved; telemetry never fails the call (#434).
-		}
 		const backend = (message as { backendTimings?: BackendCompletionTimings }).backendTimings;
-		const timed = settlement.cache.timedReadTokens === undefined ? undefined : serverTimedUsage(settlement, backend);
-		const effectiveUsage = timed ?? settlement.usage;
-		const physics = cachePhysics({
-			settlement: { disposition: settlement.disposition, usage: effectiveUsage },
-			structure,
-			previous: sameGeneration ? scope.rt.cacheBaselines.get(key) : undefined,
+		const applied = scope.rt.cacheTracker.apply({
+			settlement,
+			key: {
+				connectionId: scope.localRuntime.connectionId,
+				runtimeId: resolution.runtime.id,
+				tier: resolution.runtime.tier ?? "unknown",
+				api: model.api,
+				baseUrl: model.baseUrl ?? "",
+				wireModelId: model.id,
+			},
 			pricing: resolveEffectivePricing(resolution.connection, resolution.runtime, resolution.wireModelId),
+			mode: "conversational",
+			structure: request ? () => scope.requestStructure(request.model, request.context, request.compiled) : undefined,
+			backend,
+			attemptId,
+			journalScope: deps.sessionId?.() ?? null,
+			generation,
+			attemptGeneration: lastAttemptGeneration,
+			expectedColdReasons: reasons,
+			unknownOnAnsweredWithoutBaseline: false,
+			requireStructureForHot: false,
 		});
-		if (sameGeneration) {
-			if (physics.baseline) scope.rt.cacheBaselines.set(key, physics.baseline);
-			else scope.rt.cacheBaselines.delete(key);
-		}
-		const journalKey = JSON.stringify([deps.sessionId?.() ?? null, key]);
-		// A late attempt can still journal its own request, but cannot become the incoming branch's delta base.
-		const prior = sameGeneration ? scope.rt.journaledStructures.get(journalKey) : undefined;
-		const journaled = structure ? journaledStructure(structure, prior?.structure, prior?.attemptId) : undefined;
-		if (structure && sameGeneration)
-			scope.rt.journaledStructures.set(journalKey, { structure, ...(attemptId ? { attemptId } : {}) });
 		// The receipt is taken at send, beside the structure, for an attempt the provider saw (F14).
 		const receipt: AttemptReceipt | undefined =
-			sent && request?.cursor && journaled
+			sent && request?.cursor && applied.journaled
 				? {
 						cursor: { hwm: request.cursor.hwm, leaf: request.cursor.leaf },
 						...(request.cursor.owner ? { owner: request.cursor.owner } : {}),
@@ -147,31 +135,14 @@ export function createCallTelemetry(scope: AgentBuildScope) {
 						checkpoints: carriedCheckpoints(request.context),
 					}
 				: undefined;
-		const rePrefilled =
-			physics.cache.rePrefilledTokens.kind === "measured" ? physics.cache.rePrefilledTokens.value : undefined;
-		const verdict =
-			settlement.disposition === "settled" &&
-			effectiveUsage?.input.kind === "measured" &&
-			effectiveUsage.cacheRead.kind === "measured"
-				? backendCacheVerdict(
-						effectiveUsage.input.value,
-						effectiveUsage.cacheRead.value,
-						effectiveUsage.cacheWrite.kind === "measured" ? effectiveUsage.cacheWrite.value : 0,
-						undefined,
-						undefined,
-						rePrefilled,
-					)
-				: "unknown";
 		return {
-			...settlement,
-			cache: {
-				...settlement.cache,
-				...physics.cache,
-				expectedColdReasons: sent ? reasons : [],
-				verdict,
-				...(journaled ? { structure: journaled } : {}),
-				...(receipt ? { receipt } : {}),
-			},
+			settlement: receipt
+				? {
+						...applied.settlement,
+						cache: { ...applied.settlement.cache, receipt },
+					}
+				: applied.settlement,
+			commit: applied.commit,
 		};
 	};
 	// A call the producer relabels never sent, because its stages never reached the send, leaves its expected cold
@@ -241,7 +212,7 @@ export function createCallTelemetry(scope: AgentBuildScope) {
 			const { rates } = resolveEffectivePricing(resolution.connection, resolution.runtime, resolution.wireModelId);
 			if (unreported && capped && rates) interrupted = { ...unreported, usd: calculatePricingCostUsd(rates, unreported) };
 			const quota = quotaReadingFromMessage(message, scope.localRuntime.runtimeId, scope.localRuntime.connectionId);
-			const settlement = withCachePhysics(
+			const { settlement, commit } = withCachePhysics(
 				callSettlementFromMessage(
 					message,
 					{ ...resolution, rates },
@@ -258,6 +229,7 @@ export function createCallTelemetry(scope: AgentBuildScope) {
 				},
 				reportedModelFromMessage(message),
 			);
+			if (facts && facts.disposition !== "never_sent") commit();
 			carryRelabelledReasons(settlement, facts);
 			if (
 				settlement.pricing.usd.kind === "estimated" &&

@@ -645,10 +645,21 @@ export async function generateNextPromptSuggestions(
 			return { status: "skipped", reason: "route_unavailable" };
 		}
 
-		const openedScope = await openCallScope(journalOptions, {
-			api: options.providers.getRuntime(journalOptions.runtimeId)?.apiFamily ?? "unknown",
-			id: prepared.wireModelId,
-		});
+		const runtime = options.providers.getRuntime(journalOptions.runtimeId);
+		const connection = options.providers.getConnection(connectionId);
+		const openedScope = await openCallScope(
+			{
+				...journalOptions,
+				tier: runtime?.tier ?? "unknown",
+				baseUrl: connection?.url ?? "",
+				cacheTrackerMode: "stateless-head",
+			},
+			{
+				api: runtime?.apiFamily ?? "unknown",
+				id: prepared.wireModelId,
+				baseUrl: connection?.url ?? "",
+			},
+		);
 		scope = openedScope;
 
 		if (signal?.aborted || controller.signal.aborted) {

@@ -10,12 +10,12 @@
  * and closures that read a later binding go through `rt.late`.
  */
 
-import type { BackendCacheVerdict, CacheRequestStructure } from "../../core/cache-telemetry.js";
+import type { BackendCacheVerdict } from "../../core/cache-telemetry.js";
 import type { trackCallFetch } from "../../core/call-failure.js";
 import type { FailureCause } from "../../core/telemetry/enums.js";
 import type { TelemetryCall } from "../../core/telemetry/producer.js";
 import type { CallSettled } from "../../core/telemetry/schemas.js";
-import type { CacheBaseline } from "../../domains/telemetry/cache-physics.js";
+import type { CacheBaselineTracker } from "../../domains/telemetry/cache-physics.js";
 import type { TelemetrySessionLease } from "../../domains/telemetry/session-journals.js";
 import type { createRequestStructures } from "../../engine/request-structure.js";
 import type { AgentMessage } from "../../engine/types.js";
@@ -73,9 +73,8 @@ export interface TurnRuntimeBaseScope {
 	readonly turnCalls: Map<string, CallSettled[]>;
 	readonly bareFinishRefusals: Map<string, number>;
 	readonly steeredTurns: Map<string, string>;
-	readonly cacheBaselines: Map<string, CacheBaseline>;
+	readonly cacheTracker: CacheBaselineTracker;
 	cacheBaselineGeneration: number | undefined;
-	readonly journaledStructures: Map<string, { structure: CacheRequestStructure; attemptId?: string }>;
 	// Disturbances owed to the next request that leaves: those taken for one that never left, and a Codex auth reset
 	// that closed the socket after its call, so the next call sends the recovery frame (#434).
 	carriedColdReasons: ExpectedColdReason[];

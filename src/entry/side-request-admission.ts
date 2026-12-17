@@ -70,10 +70,13 @@ export function createSideRequestAdmission(deps: {
 				...(route !== undefined ? { route } : {}),
 				connectionId,
 				runtimeId: connection.runtime,
+				tier: runtime?.tier ?? "unknown",
+				baseUrl: connection.url ?? "",
+				cacheTrackerMode: "stateless-head",
 				...pricingBasisFields(pricing),
 				...(pricing.rates !== undefined ? { rates: pricing.rates } : {}),
 			},
-			{ api: runtime?.apiFamily ?? "unknown", id: model },
+			{ api: runtime?.apiFamily ?? "unknown", id: model, baseUrl: connection.url ?? "" },
 		);
 		const identity = scope.startAttempt();
 		if (identity) noteSystemOneCall(identity.callId);
@@ -156,6 +159,12 @@ export function createSideRequestAdmission(deps: {
 			});
 		};
 		// The engine runs its request inside the call, so its own stages say whether the request ever left (#429).
-		return identity ? Object.assign(account, { withContext: <T>(work: () => T): T => scope.withContext(work) }) : account;
+		return identity
+			? Object.assign(account, {
+					withContext: <T>(work: () => T): T => scope.withContext(work),
+					noteRequestStructure: (structure: Parameters<typeof scope.noteRequestStructure>[0]): void =>
+						scope.noteRequestStructure(structure),
+				})
+			: account;
 	};
 }

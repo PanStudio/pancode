@@ -74,6 +74,7 @@ export function startWorkerRun(input: WorkerRunInput, emit: WorkerEventEmit): Wo
 		phase,
 		callTracking: null,
 		callUsageReported: false,
+		pendingColdReasons: [],
 		contextPressureWindow: 0,
 		contextPressureCrossed: false,
 		readStreakEscalated: 0,
@@ -390,6 +391,7 @@ export function startWorkerRun(input: WorkerRunInput, emit: WorkerEventEmit): Wo
 				},
 				resolveEffectivePricing(input.connection, input.runtime, input.wireModelId),
 				emit,
+				{ tier: input.runtime.tier, baseUrl: model.baseUrl ?? input.connection.url ?? "" },
 			)
 		: undefined;
 	// The run's identity scopes its tool and middleware records, so the host accepts them as this run's (#434).

@@ -214,9 +214,10 @@ export function groupAttempts(
 	attempts: readonly Attempt[],
 	group: { by: FactGroup; key: string },
 	cache?: CacheState,
+	options?: { includeAllRoles?: boolean },
 ): Attempt[] {
 	if (group.by !== "cold") return attempts.filter((attempt) => attemptInGroup(attempt, group));
-	return cacheBreaks(cache ?? cacheState(attempts)).filter((attempt) => coldKeys(attempt).includes(group.key));
+	return cacheBreaks(cache ?? cacheState(attempts, options)).filter((attempt) => coldKeys(attempt).includes(group.key));
 }
 
 export function attemptInGroup(attempt: Attempt, group: { by: FactGroup; key: string }): boolean {

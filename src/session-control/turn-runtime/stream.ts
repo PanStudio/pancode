@@ -302,12 +302,13 @@ export function createTranscriptStream(
 					: undefined;
 				const resolution = scope.localRuntime.runtimeResolution;
 				const { rates } = resolveEffectivePricing(resolution.connection, resolution.runtime, resolution.wireModelId);
-				const settlement = withCachePhysics(
+				const { settlement, commit } = withCachePhysics(
 					callSettlementFromMessage({ ...message, ...(failure ? { failure } : {}) }, { ...resolution, rates }),
 					message,
 					scope.modelCall.attemptId,
 				);
 				const facts = scope.modelCall.settle(settlement, reportedModelFromMessage(message));
+				if (facts && facts.disposition !== "never_sent") commit();
 				carryRelabelledReasons(settlement, facts);
 				recordSettledCall(facts, scope.journalLease?.context);
 			},

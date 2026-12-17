@@ -98,7 +98,12 @@ export function select(view: View, ref: ParsedFactRef): Selection | null {
 		// An aggregate over calls of its own, or a conflicting one, cannot be split by group; its share stays unknown (#434).
 		const aggregate = run.fold.source === "calls" ? 0 : 1;
 		return {
-			parts: [{ attempts: groupAttempts(run.attempts, group), gap: run.gap + aggregate }],
+			parts: [
+				{
+					attempts: groupAttempts(run.attempts, group, undefined, { includeAllRoles: true }),
+					gap: run.gap + aggregate,
+				},
+			],
 			describe: `the run's attempts where ${group.by}=${group.key}`,
 		};
 	}

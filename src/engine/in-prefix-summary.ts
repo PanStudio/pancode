@@ -30,13 +30,14 @@ import type {
 	SimpleStreamOptions,
 } from "@earendil-works/pi-ai";
 import { estimateContextTokens } from "@earendil-works/pi-ai/utils/estimate";
+import type { CacheRequestStructure } from "../core/cache-telemetry.js";
 import { engineMainStreamSimple } from "./api-registry.js";
 import { estimateInputTokensFromContext } from "./apis/output-budget.js";
 import { type CacheKeepaliveRequest, cacheLifetimeMs, copilotBillingTier } from "./cache-keepalive.js";
 import { normalizeContext } from "./context.js";
 import { hasIdleCopilotConversation } from "./copilot/stream.js";
 import type { CopilotBillableOption } from "./provider-diagnostics.js";
-import { wireFields } from "./request-structure.js";
+import { createRequestStructures, wireFields } from "./request-structure.js";
 import type { EngineAgent } from "./types.js";
 
 /** Anthropic's documented price multipliers on base input, used when the catalog row carries no cache prices. */
@@ -86,6 +87,8 @@ interface InPrefixSummary {
 	inputTokens(tail: string): number;
 	/** The same request's input as Pi's output clamp counts it: the newest usage plus chars/3.5 past it. */
 	clampInputTokens(tail: string): number;
+	/** Request-structure digest for live-prefix cache telemetry (#434). */
+	requestStructure(tail: string): CacheRequestStructure;
 	stream(
 		tail: string,
 		options: { maxTokens?: number; signal?: AbortSignal; fetch?: typeof globalThis.fetch },
@@ -276,12 +279,14 @@ export async function prepareInPrefixSummary(
 	const appended = (tail: string): number =>
 		estimateInputTokensFromContext({ messages: [...prefix.slice(sent.length), tailMessage(tail)] });
 	const { read, write, slack } = pricing;
+	const digestStructure = createRequestStructures();
 	return {
 		model: { id: last.request.model.id, provider: last.request.model.provider },
 		...(last.request.model.api === "copilot-sdk" ? { strictHostDelta: true as const } : {}),
 		inputCost: (tail) => read * cached + slack + write * appended(tail),
 		inputTokens: (tail) => cached + appended(tail),
 		clampInputTokens: (tail) => estimateContextTokens(context(tail).messages).tokens,
+		requestStructure: (tail) => digestStructure(last.request.model, context(tail)),
 		stream: (tail, options) => {
 			// The turn's signal, output cap and transport hooks belong to that turn; everything that shapes the
 			// prompt bytes is kept.

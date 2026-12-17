@@ -9,6 +9,7 @@ import { readFile } from "node:fs/promises";
 import type { ExtensionCompletion, ExtensionCompletionRequest } from "@pancode/sdk/extension";
 import type { ExtensionBlobRequest } from "@pancode/sdk/pack";
 import { RUNTIME_V2_LIMITS } from "@pancode/sdk/pack";
+import type { BackendCompletionTimings, CacheRequestStructure } from "../core/cache-telemetry.js";
 import { DEFAULT_SETTINGS } from "../core/defaults.js";
 import { samplerTemperature } from "../core/sampler-support.js";
 import { validateBlobName, validateTagName } from "../core/store-paths.js";
@@ -37,6 +38,7 @@ import { LOCAL_API_KEY_FALLBACK, resolveSideCallAuth } from "../domains/provider
 import type { SessionContract } from "../domains/session/contract.js";
 import type { StoreBackend } from "../domains/store/index.js";
 import { openStoreBackend } from "../domains/store/index.js";
+import { type CacheBaselineTracker, createCacheBaselineTracker } from "../domains/telemetry/cache-physics.js";
 import {
 	callSettlementFromMessage,
 	reportedModelFromMessage,
@@ -183,13 +185,18 @@ async function callOwner(
 function journalObserver(
 	owner: TelemetryContext | undefined,
 	route: ResolvedRuntimeConnection,
+	baseUrl: string,
+	tracker: CacheBaselineTracker,
+	journalScope: string,
 	onMessage: (message: unknown) => void,
 ): CallMessageObserver & { close(): void } {
 	const pricing = resolveEffectivePricing(route.connection, route.runtime, route.wireModelId);
 	let call: TelemetryCall | undefined;
+	let pendingStructure: CacheRequestStructure | (() => CacheRequestStructure) | undefined;
 	return {
 		startAttempt(request) {
 			if (!owner) return;
+			const previousAttempt = call?.attemptId;
 			call = call
 				? (call.nextAttempt(request) ?? call)
 				: beginCall(
@@ -207,17 +214,45 @@ function journalObserver(
 						},
 						owner,
 					);
+			if (call.attemptId !== previousAttempt) pendingStructure = undefined;
+		},
+		noteRequestStructure(structure) {
+			pendingStructure = structure;
 		},
 		settle(message) {
 			onMessage(message);
-			call?.settle(
-				callSettlementFromMessage(
-					message,
-					{ ...pricingBasisFields(pricing), ...(pricing.rates !== undefined ? { rates: pricing.rates } : {}) },
-					sideCallShutdownCause(message),
-				),
-				reportedModelFromMessage(message),
+			if (!call) return;
+			const structure = pendingStructure;
+			pendingStructure = undefined;
+			const baseSettlement = callSettlementFromMessage(
+				message,
+				{ ...pricingBasisFields(pricing), ...(pricing.rates !== undefined ? { rates: pricing.rates } : {}) },
+				sideCallShutdownCause(message),
 			);
+			const rawBackend =
+				message && typeof message === "object"
+					? (message as { backendTimings?: BackendCompletionTimings }).backendTimings
+					: undefined;
+			const applied = tracker.apply({
+				settlement: baseSettlement,
+				key: {
+					connectionId: route.connectionId,
+					runtimeId: route.runtimeId,
+					tier: route.runtime.tier ?? "unknown",
+					api: route.runtime.apiFamily,
+					baseUrl,
+					wireModelId: route.wireModelId,
+				},
+				pricing,
+				mode: "stateless-head",
+				structure,
+				backend: rawBackend,
+				attemptId: call.attemptId,
+				journalScope,
+				requireStructureForHot: true,
+			});
+			const facts = call.settle(applied.settlement, reportedModelFromMessage(message));
+			if (facts && facts.disposition !== "never_sent") applied.commit();
 		},
 		withContext: (work) => (call ? call.withContext(work) : work()),
 		close() {
@@ -228,6 +263,16 @@ function journalObserver(
 
 export function createExtensionHostServices(deps: ExtensionHostServicesDeps): ExtensionServiceHost {
 	const ledgers = new Map<string, Ledger>();
+	const cacheTrackers = new Map<string, CacheBaselineTracker>();
+	const trackerFor = (binding: ExtensionServiceBinding): CacheBaselineTracker => {
+		const key = `${binding.extensionId}\0${binding.sessionId ?? "process"}`;
+		let tracker = cacheTrackers.get(key);
+		if (!tracker) {
+			tracker = createCacheBaselineTracker();
+			cacheTrackers.set(key, tracker);
+		}
+		return tracker;
+	};
 	let providers: Promise<ProvidersContract> | undefined;
 	const loadProviders = (): Promise<ProvidersContract> | undefined => {
 		const given = deps.providers;
@@ -382,9 +427,16 @@ export function createExtensionHostServices(deps: ExtensionHostServicesDeps): Ex
 			const auth = await resolveSideCallAuth(loaded.auth, route.connection, route.runtime, LOCAL_API_KEY_FALLBACK, signal);
 			signal.throwIfAborted();
 			const owner = await callOwner(deps, binding);
-			const observer = journalObserver(owner.context, refined, (message) => {
-				stopReason = (message as { stopReason?: unknown } | null)?.stopReason;
-			});
+			const observer = journalObserver(
+				owner.context,
+				refined,
+				model.baseUrl ?? refined.connection.url ?? "",
+				trackerFor(binding),
+				binding.sessionId ?? "process",
+				(message) => {
+					stopReason = (message as { stopReason?: unknown } | null)?.stopReason;
+				},
+			);
 			// A route that refuses a sampler, Codex among them, answers it with HTTP 400; there it runs at its default.
 			const temperature = request.temperature === undefined ? undefined : samplerTemperature(model, request.temperature);
 			try {

@@ -12,6 +12,7 @@
  */
 
 import type { trackCallFetch } from "../../core/call-failure.js";
+import type { CallSettled } from "../../core/telemetry/schemas.js";
 import type { StructuredHelperResult } from "../../domains/agents/result-contract-types.js";
 import type { WorkerContextGuard } from "../../domains/context/worker/pressure.js";
 import type { createWorkerObservationStore } from "../../domains/context/worker/recall.js";
@@ -41,6 +42,7 @@ export interface WorkerRunScope {
 	readonly phase: ReturnType<typeof createRunPhase>;
 	callTracking: ReturnType<typeof trackCallFetch> | null;
 	callUsageReported: boolean;
+	pendingColdReasons: Array<CallSettled["cache"]["expectedColdReasons"][number]>;
 	contextPressureWindow: number;
 	contextPressureCrossed: boolean;
 	readStreakEscalated: number;

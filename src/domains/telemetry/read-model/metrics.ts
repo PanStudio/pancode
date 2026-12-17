@@ -331,6 +331,10 @@ export function runSum(run: Run, metric: FactMetric): FactSum {
 			return counted(1);
 		case "repairRounds":
 			return run.settled ? sumFacts([run.settled.data.repairRounds]) : unknownSum(1);
+		case "rePrefilled":
+		case "uncachedPrefill":
+		case "breakUsd":
+			return aggregateOnly ? unknownSum(1) : sumFacts(run.attempts.map((attempt) => attemptFact(attempt, metric)));
 		default:
 			return sumFacts(run.attempts.map((attempt) => attemptFact(attempt, metric)));
 	}

@@ -66,8 +66,10 @@ export function createWorkerRound(scope: WorkerRunScope) {
 				scope.contextPressureCrossed = true;
 			if (input.telemetryContext) telemetryHub().emit("context.fold", decision, input.telemetryContext);
 			// A committed fold removed results the loop guard's read coverage counts as shown (X5).
-			if (decision.cause === "working_set_evict")
+			if (decision.cause === "working_set_evict") {
+				scope.pendingColdReasons.push("working_set_evict");
 				loopGuardRegistration.evaluate({ hook: "on_compaction", metadata: { stage: "working_set_evict" } });
+			}
 		},
 	});
 	// The constraint rides samplingParams, which the completions adapter merges

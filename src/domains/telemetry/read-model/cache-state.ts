@@ -152,10 +152,17 @@ export interface CacheState {
 	readonly candidates: Attempt[];
 	/** The candidates past the floors last read, and the candidates that moved since. */
 	breaks: { floors: string; attempts: Attempt[]; pending: [Attempt | undefined, Attempt | undefined][] } | null;
+	/** When true (used by standalone `runCacheReport`), non-main attempts also teach and match engine floors. */
+	readonly includeAllRoles: boolean;
 }
 
-export function cacheState(attempts: readonly Attempt[]): CacheState {
-	const state: CacheState = { reads: new Map(), candidates: [], breaks: null };
+export function cacheState(attempts: readonly Attempt[], options?: { includeAllRoles?: boolean }): CacheState {
+	const state: CacheState = {
+		reads: new Map(),
+		candidates: [],
+		breaks: null,
+		includeAllRoles: options?.includeAllRoles === true,
+	};
 	for (const attempt of attempts) noteCache(state, undefined, attempt);
 	return state;
 }
@@ -165,7 +172,7 @@ export function noteCache(state: CacheState, before: Attempt | undefined, after:
 		[before, -1],
 		[after, 1],
 	] as const) {
-		const read = attempt && isMainAttempt(attempt) ? (promptParts(attempt)?.read ?? 0) : 0;
+		const read = attempt && (state.includeAllRoles || isMainAttempt(attempt)) ? (promptParts(attempt)?.read ?? 0) : 0;
 		if (!attempt || read <= 0 || !Number.isSafeInteger(read)) continue;
 		const route = routeOf(attempt);
 		const slots = state.reads.get(route) ?? [];
@@ -211,10 +218,12 @@ const lowestExponent = (value: number): number => {
 export function engineFloorCalls(
 	attempts: readonly Attempt[],
 	floors: ReadonlyMap<string, number>,
+	options?: { includeAllRoles?: boolean },
 ): Map<Attempt, number> {
+	const includeAllRoles = options?.includeAllRoles === true;
 	const calls = new Map<Attempt, number>();
 	for (const attempt of attempts) {
-		const granularity = floorGranularity(attempt, floors);
+		const granularity = floorGranularity(attempt, floors, includeAllRoles);
 		if (granularity !== null) calls.set(attempt, granularity);
 	}
 	return calls;
@@ -231,19 +240,25 @@ export function cacheBreaks(state: CacheState): readonly Attempt[] {
 	const memo = state.breaks;
 	if (memo?.floors === key) {
 		const kept = (attempt: Attempt | undefined) =>
-			attempt && floorGranularity(attempt, floors) === null ? attempt : undefined;
+			attempt && floorGranularity(attempt, floors, state.includeAllRoles) === null ? attempt : undefined;
 		for (const [leaving, joining] of memo.pending) edit(memo.attempts, byStart, kept(leaving), kept(joining));
 		memo.pending = [];
 		return memo.attempts;
 	}
-	const attempts = state.candidates.filter((attempt) => floorGranularity(attempt, floors) === null);
+	const attempts = state.candidates.filter(
+		(attempt) => floorGranularity(attempt, floors, state.includeAllRoles) === null,
+	);
 	state.breaks = { floors: key, attempts, pending: [] };
 	return attempts;
 }
 
-/** A partial main call that read whole blocks and fell short by under two of them hit the engine's floor, not a break. */
-function floorGranularity(attempt: Attempt, floors: ReadonlyMap<string, number>): number | null {
-	if (!isMainAttempt(attempt) || attempt.settled?.cache.verdict !== "partial") return null;
+/** A partial call that read whole blocks and fell short by under two of them hit the engine's floor, not a break. */
+function floorGranularity(
+	attempt: Attempt,
+	floors: ReadonlyMap<string, number>,
+	includeAllRoles = false,
+): number | null {
+	if ((!includeAllRoles && !isMainAttempt(attempt)) || attempt.settled?.cache.verdict !== "partial") return null;
 	const granularity = floors.get(routeOf(attempt));
 	const parts = promptParts(attempt);
 	if (granularity === undefined || !parts || parts.read <= 0 || parts.read % granularity !== 0) return null;
