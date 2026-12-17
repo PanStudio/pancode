@@ -121,6 +121,91 @@ These baseline numbers show four primary Phase 1 optimization targets visible ev
 
 ---
 
+## Phase 1+ Sprint Iterations (through `67a8db6e9e`, 2026-12-17)
+
+### Iter 1 (`pc-openai`, plateau, 0 kept): `workerCacheFamilyId` 4-per-key bucketing
+
+- **Verdict:** **REVERTED** (lane reached plateau with `0` kept changes).
+- **Hypothesis (H1):** Bucket `workerCacheFamilyId` keys at 4 workers per key to raise cross-worker cache reuse on OpenAI Responses.
+- **Outcome:** Raised fixture `S2` and `S9` cache read ratios, but produced `0` primary `rePrefilledTokens` gain. Red-team review rejected the change because sharing one `prompt_cache_key` across concurrent workers risks OpenAI's ~15 RPM/key rate-limit thrashing.
+- **Follow-ups:** H2 through H4 were logged for future OpenAI work.
+
+### Iter 2 (`pc-anthropic`, `ffc1bb70ab` merged at `59c400d7df`): Canonicalize Anthropic user string messages
+
+- **Verdict:** **KEEP**.
+- **Change:** Canonicalize non-whitespace Anthropic `user` string message content to a single `{ type: "text", text }` block inside `anthropicResponseStage` (`src/engine/apis/anthropic-response.ts`) whenever `cacheRetention !== "none"`, preventing wire-shape flips after Pi moves the rolling `cache_control` breakpoint off reminder or continuation messages.
+- **Measured impact (3x fixture vs Phase 0 baseline):**
+  - `anthropic-mock/claude-sonnet-5.5` `S1`: `1,050 -> 0` tokens (`-$0.0028`).
+  - `anthropic-mock/claude-sonnet-5.5` `S7`: `324 -> 0` tokens (`-$0.0009`).
+  - `anthropic-mock/claude-sonnet-5.5` `S9`: `3,136 -> 1,464` tokens (`-$0.0045`).
+  - Total reduction: `-3,046` re-prefilled tokens (`-$0.0082`); `90/90` oracles passed with zero regressions on OpenAI or llama.cpp mocks.
+
+### Iter 3 (`pc-copilot`, `573e32da44` + `511ed9c4f5` merged at `05c29c2b70`): Worker `pinnedPrefix`, worker-scope splitting, and sibling fork ordering
+
+- **Verdict:** **KEEP** (note: an earlier Iter 2 candidate combining `helperDeclaredFromStart` with announced handoff was reverted on this lane).
+- **Change:** Emitted worker preamble `pinnedPrefix` in `src/domains/prompts/compiler.ts`, enabled worker-scope splitting in `src/engine/provider-diagnostics.ts` and `src/engine/worker-run/stream.ts`, preserved sibling fork prefix ordering in `src/engine/worker-run/finish.ts` (shared dynamic context before per-worker assignment), and lowered the worker prefix stagger floor to `1,024` tokens in `src/domains/dispatch/worker-dynamic-prompt.ts`.
+- **Measured impact (live Copilot `S2`):**
+  - `claude-haiku-5.5:low`: cache read `83.9% -> 86.7%`, TTFT p95 `2,653ms -> 1,604ms`.
+  - `gpt-6-luna`: cache read `92.2% -> 96.7%`.
+
+### Iter 4 (`pc-local-ctx`, `cfced0e4ef` + `a29de451f8` merged at `a230f0e985`): Route-aware eviction pricing and non-swapping local `modelResident`
+
+- **Verdict:** **KEEP** (reverted `eval-iter1` and `eval-iter1b`, where JSON schema key re-sorting in `wireParameterSchema` increased `S6` token counts because TypeBox insertion order is already deterministic and more compact).
+- **Change:** Added route-aware working-set head eviction pricing (`src/domains/context/working-set/policies/cache-price.ts`, `src/domains/context/working-set/contract.ts`) and non-swapping local `modelResident` probing (`GET /running` on `llama-swap`, `GET /api/ps` on Ollama) in `src/domains/dispatch/fleet-preflight.ts`.
+
+### Iter 5 (Live Climb 1, `66aa528774`): Radiance telemetry, `response_format` tool preservation, and context-fold wiring
+
+- **Verdict:** **KEEP**.
+- **Change:** Settled `cacheWriteField: "not-applicable"` for local timings (non-LiteLLM) and Radiance fingerprints (`src/engine/apis/openai-completions.ts`), kept `tools[]` with `tool_choice: "none"` on `openai-completions` `response_format` rounds (`src/engine/provider-payload.ts`), widened `helperDeclaredFromStart` (`src/engine/worker-run/stream.ts`), and wired route-aware eviction pricing into `src/session-control/context-fold.ts`.
+- **Measured impact (live Radiance `openai-compat`):**
+  - Telemetry completeness: `0/30 -> 33/33` measured (`96.8%` cache read).
+  - Live Radiance `S9` total re-prefill: `9,047 -> 4,689` (`-48%`).
+  - Live Radiance `S9` worker re-prefill: `6,944 -> 3,100` (`-55%`).
+
+### Iter 6 (Live Climb 2): Removing `stripFirst` on `contractFormat` rounds
+
+- **Verdict:** **REVERTED**.
+- **Change tested:** Removed `stripFirst` on `contractFormat` rounds.
+- **Outcome:** Increased `S9` re-prefill on both the fixture (`14,614 -> 16,694` tokens) and live Radiance (`4,689 -> 5,392` tokens). Reverted immediately.
+
+### Iter 7 (Live Climb 3, `67a8db6e9e`): Cache-preserving subagent fork for content-addressed HTTP APIs
+
+- **Verdict:** **KEEP**.
+- **Change:** Added cache-preserving subagent fork (`resolveCachePreservingForkPrefix` in `src/engine/worker-run/spec.ts`, mirrored in `src/domains/dispatch/attempt-spawn.ts`, captured in `src/session-control/chat-loop/session-commands.ts` and `src/domains/context/worker/select.ts`, with role delta in `src/engine/worker-run/finish.ts` and admitted-tool refusal enforcement in `src/engine/worker-run/round.ts` and `src/engine/worker-run/result.ts`). Active on content-addressed wire-controlled HTTP APIs (`anthropic-messages`, `openai-completions`, `google-generative-ai`, `google-vertex`); excluded on `copilot-sdk` and session-routed OpenAI `prompt_cache_key` APIs after empirical measurement showed regressions there.
+- **Measured impact (live Radiance `S2`):**
+  - Cache read ratio: `89.9% -> 94.0%` (`+4.1 pp`).
+  - Uncached prefill: `45,779 -> 20,537` tokens (`-55.1%`).
+  - TTFT p95: `2,344ms -> 479ms` (`4.9x` faster).
+  - Telemetry: `0` cold calls and `0` unknown calls.
+
+---
+
+## Final Integrated 3x Fixture Scoreboard (`67a8db6e9e`) vs Phase 0 Baseline (`f840a0ef4c`)
+
+| Metric | Phase 0 Baseline (`f840a0ef4c`) | Sprint End (`67a8db6e9e`) | Delta |
+| --- | ---: | ---: | ---: |
+| Total Re-Prefilled Tokens (median sum, 30 cells) | `147,060` | `126,404` | `-20,656` |
+| Total Break USD (median sum, 30 cells) | `$0.2204` | `$0.2040` | `-$0.0164` |
+| Cumulative 90-run Spend | `$17.7062` | `$17.3527` | `-$0.3535` |
+| Oracle Pass Rate | `90/90` (`100.0%`) | `90/90` (`100.0%`) | `0` |
+
+Key scenario highlights on the integrated 3x fixture scoreboard:
+
+- Every non-forced scenario (`S1`, `S2`, `S3`, `S5`, `S7`, `S9`, `S10`) now records `0` re-prefilled tokens across all three mock routes (`anthropic-mock`, `openai-mock`, `llamacpp-mock`).
+- `S9` worker re-prefill dropped to zero on all three routes: `3,136 -> 0` on Anthropic, `14,614 -> 0` on llama.cpp, and `1,532 -> 0` on OpenAI.
+- `S2` cache read ratio improved by `+2.9 pp` on both Anthropic and llama.cpp mocks.
+
+---
+
+## Next-Sprint Open Questions and Provider-Side Limits
+
+1. **Copilot SDK live worker session cloning:** Investigate `leafForkSource` on `copilot-sdk` so forked workers can clone a live parent session rather than starting a fresh SDK session (which currently excludes `copilot-sdk` from cache-preserving subagent forks).
+2. **OpenAI `prompt_cache_key` cross-worker sharing:** Explore routing strategies that share cached prefixes across sibling workers on `openai-responses` and `openai-codex-responses` without triggering OpenAI's ~15 RPM/key thrashing or WebSocket session collisions.
+3. **Live `anthropic-max` and `openai-codex` parity:** Complete live parity probes once the operator stages an isolated `seed-home` (credential access is blocked from agent sessions by `yolo-floor-pancode-credentials`).
+4. **Anthropic `S4` stateless-head `cacheWrite` accounting:** Follow up on `S4` side-role and compaction-head `cacheWrite` accounting on Anthropic Messages (`8,981` side-role tokens in the fixture baseline).
+
+---
+
 ## Iteration Entry Template (Phase 1+ Lanes)
 
 Copy this template for each Phase 1+ optimization iteration (and for each live-route baseline entry before optimizing a provider lane).
