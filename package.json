@@ -28,7 +28,7 @@
 		"url": "git+https://github.com/PanStudio/pancode.git"
 	},
 	"engines": {
-		"node": ">=24.7.0"
+		"node": ">=24.7.0 <26 || >=26.15.1"
 	},
 	"bin": {
 		"pancode": "bin/pancode.cjs"

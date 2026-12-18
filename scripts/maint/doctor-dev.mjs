@@ -33,14 +33,33 @@ const rows = [];
 const required = (ok, name, detail) => rows.push({ level: ok ? "ok" : "missing", name, detail });
 const optional = (ok, name, detail) => rows.push({ level: ok ? "ok" : "optional", name, detail });
 
-const minimumNode = manifest.engines.node.replace(/^>=/u, "");
+/** True when `version` satisfies `range`: comparator sets joined by "||", each comparator ">=" or "<", as in ">=24.7.0 <26 || >=26.15.1". */
+function satisfies(version, range) {
+	return range.split("||").some((set) =>
+		set
+			.trim()
+			.split(/\s+/u)
+			.every((comparator) => {
+				const match = /^(>=|<)(\d+(?:\.\d+){0,2})$/u.exec(comparator);
+				if (match === null) return false;
+				const reached = atLeast(version, match[2]);
+				return match[1] === ">=" ? reached : !reached;
+			}),
+	);
+}
+
+const nodeRange = manifest.engines.node;
+const minimumNode = /^>=\s*(\d+(?:\.\d+){0,2})/u.exec(nodeRange)?.[1] ?? nodeRange;
 const nodeMajor = process.versions.node.split(".")[0];
+const nodeSupported = satisfies(process.version, nodeRange);
 required(
-	atLeast(process.version, minimumNode),
+	nodeSupported,
 	"node",
-	atLeast(process.version, minimumNode)
+	nodeSupported
 		? `${process.version}${QUALIFIED_MAJORS.includes(nodeMajor) ? "" : `; CI tests Node ${QUALIFIED_MAJORS.join(" and ")}`}`
-		: `${process.version} is older than ${minimumNode}; install Node ${minimumNode} or later (\`nvm install\` reads .nvmrc)`,
+		: atLeast(process.version, minimumNode)
+			? `${process.version} is outside engines.node ${nodeRange}; install Node 24 (\`nvm install\` reads .nvmrc)`
+			: `${process.version} is older than ${minimumNode}; install Node ${minimumNode} or later (\`nvm install\` reads .nvmrc)`,
 );
 
 const pinnedPnpm = manifest.packageManager.replace(/^pnpm@/u, "");

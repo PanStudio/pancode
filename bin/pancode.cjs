@@ -15,6 +15,13 @@
 "use strict";
 
 var MIN_NODE = [24, 7, 0];
+/*
+ * Releases refused although they meet MIN_NODE, as [first affected, first fixed, advisory].
+ * Node 26 before 26.15.1 ships a V8 whose JSON.parse leaves memory corrupted after it
+ * rejects a deeply nested malformed document: a remote crash, and code execution.
+ * package.json engines.node excludes the same window.
+ */
+var VULNERABLE_NODE = [[[26, 0, 0], [26, 15, 1], "CVE-2026-143945"]];
 var INSTALLER = "curl -fsSL https://pancode.dev/install.sh | sh";
 var REEXEC_MARK = "PANCODE_NODE_GUARD";
 
@@ -37,6 +44,36 @@ function isSupportedNode(version, min) {
 		if (have[i] < want[i]) return false;
 	}
 	return true;
+}
+
+/** The VULNERABLE_NODE entry `version` falls in, or null. */
+function vulnerableNode(version) {
+	for (var i = 0; i < VULNERABLE_NODE.length; i += 1) {
+		var entry = VULNERABLE_NODE[i];
+		if (isSupportedNode(version, entry[0]) && !isSupportedNode(version, entry[1])) return entry;
+	}
+	return null;
+}
+
+function vulnerableAdvice(version, entry) {
+	var fixed = entry[1].join(".");
+	return [
+		"pancode refuses Node.js " +
+			version +
+			" (" +
+			process.execPath +
+			"): its JSON.parse can corrupt memory on malformed input (" +
+			entry[2] +
+			"), fixed in " +
+			fixed +
+			".",
+		"Upgrade Node to " + fixed + " or later, or use Node 24, and reinstall PanCode with that Node's npm:",
+		"  nvm install 24 && npm install -g @panstudio/pancode",
+		"Or install PanCode with its own Node, no root needed:",
+		"  " + INSTALLER,
+		"Or point PanCode at a fixed Node binary:",
+		"  export PANCODE_NODE=/path/to/node/bin/node",
+	].join("\n");
 }
 
 function glibcVersion() {
@@ -311,6 +348,12 @@ function main() {
 		process.exitCode = 1;
 		return;
 	}
+	var vulnerable = vulnerableNode(process.versions.node);
+	if (vulnerable) {
+		process.stderr.write(vulnerableAdvice(process.versions.node, vulnerable) + "\n");
+		process.exitCode = 1;
+		return;
+	}
 	if (!holdInstall(path)) return;
 	// dist/cli/index.js and install-method detection read argv[1] as the entry.
 	process.argv[1] = entry;
@@ -323,6 +366,11 @@ function main() {
 	});
 }
 
-module.exports = { isSupportedNode: isSupportedNode, MIN_NODE: MIN_NODE, updatableRoot: updatableRoot };
+module.exports = {
+	isSupportedNode: isSupportedNode,
+	MIN_NODE: MIN_NODE,
+	vulnerableNode: vulnerableNode,
+	updatableRoot: updatableRoot,
+};
 
 if (require.main === module) main();

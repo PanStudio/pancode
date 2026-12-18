@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+**Changed, look here first**
+
+- PanCode refuses to start on Node.js 26.0.0 through 26.15.0, whose `JSON.parse` can corrupt memory on malformed input (CVE-2026-143945), and `engines.node` is now `>=24.7.0 <26 || >=26.15.1`. Use Node 24, or Node 26.15.1 or later; the installer's bundled Node 24 is not affected.
+
 ## 0.9.12 - 2026-12-16
 
 ### What's new

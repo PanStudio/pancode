@@ -303,12 +303,14 @@ describe("release-plan", () => {
 describe("contracts/launcher-guard", () => {
 	/**
 	 * bin/pancode.cjs decides, before dist/ is loaded, whether this Node can run
-	 * PanCode (#408). Its floor must match package.json engines.node.
+	 * PanCode (#408). Its floor must match the floor of package.json engines.node, which also
+	 * excludes Node 26.0.0 to 26.15.0 (V8 JSON.parse memory corruption, CVE-2026-143945).
 	 */
 	const require = createRequire(import.meta.url);
 	const guard = require("../../bin/pancode.cjs") as {
 		isSupportedNode: (version: string, min?: number[]) => boolean;
 		MIN_NODE: number[];
+		vulnerableNode: (version: string) => unknown;
 		updatableRoot: (path: typeof posix, root: string) => boolean;
 	};
 
@@ -316,7 +318,7 @@ describe("contracts/launcher-guard", () => {
 		const pkg = JSON.parse(readFileSync(new URL("../../package.json", import.meta.url), "utf8")) as {
 			engines: { node: string };
 		};
-		deepStrictEqual(`>=${guard.MIN_NODE.join(".")}`, pkg.engines.node);
+		deepStrictEqual(pkg.engines.node, `>=${guard.MIN_NODE.join(".")} <26 || >=26.15.1`);
 		for (const [version, supported] of [
 			["18.20.8", false],
 			["20.19.5", false],
@@ -327,6 +329,20 @@ describe("contracts/launcher-guard", () => {
 			["garbage", false],
 		] as const) {
 			strictEqual(guard.isSupportedNode(version), supported, version);
+		}
+	});
+
+	it("refuses the Node 26 releases whose JSON.parse corrupts memory, the window engines.node excludes", () => {
+		for (const [version, refused] of [
+			["24.22.3", false],
+			["25.9.0", false],
+			["26.0.0", true],
+			["v26.14.0", true],
+			["26.15.0", true],
+			["26.15.1", false],
+			["27.0.0", false],
+		] as const) {
+			strictEqual(guard.vulnerableNode(version) !== null, refused, version);
 		}
 	});
 

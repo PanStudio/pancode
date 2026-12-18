@@ -122,16 +122,23 @@ verify_node_engine() {
 const fs = require("node:fs");
 const pkg = JSON.parse(fs.readFileSync("package.json", "utf8"));
 const range = String(pkg.engines?.node ?? "").trim();
-const match = /^>=\s*(\d+)\.(\d+)\.(\d+)$/.exec(range);
-if (!match) {
+// Comparator sets joined by "||", each comparator ">=" or "<" and a version,
+// as in ">=24.7.0 <26 || >=26.15.1".
+const sets = range.split("||").map((set) => set.trim().split(/\s+/).map((c) => /^(>=|<)(\d+(?:\.\d+){0,2})$/.exec(c)));
+if (range === "" || sets.some((set) => set.some((m) => m === null))) {
 	console.error(`[install-local] error: unsupported package engines.node range: ${range || "<missing>"}`);
 	process.exit(1);
 }
-const required = match.slice(1).map(Number);
-const current = process.versions.node.split(".").map(Number);
-const ok = current[0] > required[0]
-	|| (current[0] === required[0] && current[1] > required[1])
-	|| (current[0] === required[0] && current[1] === required[1] && current[2] >= required[2]);
+const parse = (v) => v.split(".").map(Number);
+const atLeast = (a, b) => {
+	for (let i = 0; i < 3; i++) if ((a[i] ?? 0) !== (b[i] ?? 0)) return (a[i] ?? 0) > (b[i] ?? 0);
+	return true;
+};
+const current = parse(process.versions.node);
+const ok = sets.some((set) => set.every((m) => {
+	const reached = atLeast(current, parse(m[2]));
+	return m[1] === ">=" ? reached : !reached;
+}));
 if (!ok) {
 	console.error(`[install-local] error: Node ${process.version} does not satisfy ${range}`);
 	process.exit(1);

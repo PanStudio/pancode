@@ -16,10 +16,13 @@ On Windows, run `irm https://pancode.dev/install.ps1 | iex` in PowerShell. Both 
 PanCode installs with `scripts/install.sh` (or `scripts/install.ps1` on Windows), which unpacks a bundle that carries its own Node.js; from the npm registry as
 `@panstudio/pancode` using npm, pnpm, or Bun; or from a source checkout using the
 pinned pnpm workflow. The [README quick start](../../README.md#get-started) covers
-installing and first run. The package routes require Node.js `>=24.7.0`,
-including installations managed by Bun; the installer satisfies that itself. On
-an older Node, the package's `pancode` command says so before loading anything
-else and names the installer, or a newer Node given by `PANCODE_NODE`.
+installing and first run. The package routes require Node.js
+`>=24.7.0 <26 || >=26.15.1`, that is Node 24.7 or later but no Node 26 before
+26.15.1, including installations managed by Bun; the installer satisfies that
+itself. On an older Node, the package's `pancode` command says so before loading
+anything else and names the installer, or a newer Node given by `PANCODE_NODE`.
+On Node 26.0.0 through 26.15.0, whose `JSON.parse` can corrupt memory on
+malformed input (CVE-2026-143945), it refuses to start and names the same fixes.
 [HPC clusters](hpc-clusters.md) covers cluster login nodes, proxies and
 airgapped sites.
 
