@@ -299,7 +299,7 @@ async function applyStartupPantermWorkspace(
 	launchCwd: string,
 	env: NodeJS.ProcessEnv,
 ): Promise<StartupWorkspaceOutcome> {
-	const { resolveStartupPantermWorkspace } = await import("./panterm-workspace.js");
+	const { reattachSavedHostTab, resolveStartupPantermWorkspace } = await import("./panterm-workspace.js");
 	const workspace = await resolveStartupPantermWorkspace(env);
 	if (workspace.kind === "unresolved") {
 		return { ok: true, options, launchCwd, savedWorkspaceTarget: false, notice: workspace.notice };
@@ -316,6 +316,26 @@ async function applyStartupPantermWorkspace(
 	if (workspace.kind === "invalid") {
 		process.stderr.write(`pancode: cannot open saved workspace tab: ${workspace.message}\n`);
 		return { ok: false, exitCode: 2 };
+	}
+	if (workspace.kind === "attach") {
+		try {
+			process.chdir(workspace.realCwd);
+		} catch {
+			// Best-effort chdir; attach connects over the live session's Unix socket regardless of cwd.
+		}
+		const [{ bindPantermWorkspace }, { runSessionAttach }] = await Promise.all([
+			import("../lib/panterm/control.js"),
+			import("./session-attach.js"),
+		]);
+		await bindPantermWorkspace(workspace.paneId, { cwd: workspace.realCwd, session: workspace.session }, { env }).catch(
+			() => undefined,
+		);
+		const exitCode = await runSessionAttach([workspace.session, "--role", "pair"]);
+		return { ok: false, exitCode };
+	}
+	if (workspace.kind === "host") {
+		const exitCode = await reattachSavedHostTab(workspace, env);
+		return { ok: false, exitCode };
 	}
 	if (workspace.kind === "target") {
 		try {
@@ -338,7 +358,7 @@ async function applyStartupPantermWorkspace(
 			},
 			launchCwd: workspace.realCwd,
 			savedWorkspaceTarget: true,
-			notice: null,
+			notice: workspace.notice ?? null,
 		};
 	}
 	return { ok: true, options, launchCwd, savedWorkspaceTarget: false, notice: null };
@@ -397,6 +417,11 @@ export async function runPancodeCommand(
 	if (options.attach !== undefined && !interactive && !options.headless && !options.acp) {
 		process.stderr.write("pancode: --attach requires an interactive terminal\n");
 		return 2;
+	}
+	if (interactive && pantermHost && launcherWindow) {
+		void import("../lib/panterm/window-launch.js")
+			.then(({ syncWindowSettings }) => syncWindowSettings("restoreOnLaunch"))
+			.catch(() => undefined);
 	}
 	// Query PanTerm for a saved workspace target before any folder, Home, `last-project`, restart, or `--resume`
 	// selection runs. Only directly hosted, attended PanCode processes with their own decimal `PANTERM_PANE` ask.

@@ -1954,10 +1954,10 @@ index 0000000..99acfb6
 +}
 diff --git a/frontends/rioterm/src/context/recovery.rs b/frontends/rioterm/src/context/recovery.rs
 new file mode 100644
-index 0000000..2b039b7
+index 0000000..5c4831c
 --- /dev/null
 +++ b/frontends/rioterm/src/context/recovery.rs
-@@ -0,0 +1,232 @@
+@@ -0,0 +1,355 @@
 +use super::*;
 +
 +impl<T: EventListener + Clone + Send + 'static> ContextManager<T> {
@@ -2029,6 +2029,22 @@ index 0000000..2b039b7
 +                pane.workspace = Binding::Offered(Target {
 +                    cwd: cwd.clone(),
 +                    session: session.clone(),
++                    host: None,
++                });
++                pane
++            }
++            SavedPaneTarget::Host { host, cwd, session } => {
++                let mut pane = create_dead_context(
++                    self.event_proxy.clone(),
++                    self.window_id,
++                    route_id,
++                    rich_text_id,
++                    dimension,
++                );
++                pane.workspace = Binding::Offered(Target {
++                    cwd: cwd.clone(),
++                    session: session.clone(),
++                    host: Some(host.clone()),
 +                });
 +                pane
 +            }
@@ -2143,14 +2159,17 @@ index 0000000..2b039b7
 +        Ok(())
 +    }
 +
-+    /// Only the person's explicit activation reaches this method. Load the
-+    /// managed launcher, never the window's `-e` override or a saved command.
-+    pub fn resume_tab(&mut self, sugarloaf: &mut Sugarloaf) -> Result<(), String> {
-+        let (config, blinking) = self.configured_launcher_config()?;
-+        let keys = self.current_grid().drawable_panes();
++    fn resume_tab_at_with_config(
++        &mut self,
++        index: usize,
++        config: &ContextManagerConfig,
++        blinking: bool,
++        sugarloaf: Option<&mut Sugarloaf>,
++    ) -> Result<bool, String> {
++        let keys = self.contexts[index].drawable_panes();
 +        let mut any = false;
 +        for key in keys {
-+            let Some(item) = self.current_grid().get(key) else {
++            let Some(item) = self.contexts[index].get(key) else {
 +                continue;
 +            };
 +            let old = item.context();
@@ -2158,7 +2177,7 @@ index 0000000..2b039b7
 +                continue;
 +            };
 +            any = true;
-+            let initial_binding = if !target.cwd.is_empty() {
++            let initial_binding = if !target.cwd.is_empty() || target.host.is_some() {
 +                Binding::Opening(target)
 +            } else {
 +                Binding::Unbound
@@ -2169,25 +2188,129 @@ index 0000000..2b039b7
 +                self.window_id,
 +                next_rich_text_id(),
 +                old.dimension,
-+                &config,
++                config,
 +                Some(old.tab_id),
 +                ContextLaunch::Local(initial_binding),
 +            )
 +            .map_err(|err| format!("cannot start PanCode: {err}"))?;
-+            if let Some(slot) = self.current_grid_mut().get_mut(key) {
++            if let Some(slot) = self.contexts[index].get_mut(key) {
 +                let old = std::mem::replace(slot.context_mut(), pane);
 +                self.routes.remove(&old.route_id);
-+                self.index_tab(self.current_index);
++                self.index_tab(index);
 +            }
 +        }
++        if any {
++            self.contexts[index].style.status = crate::panterm_tab::TabStatus::Idle;
++            if let Some(sugarloaf) = sugarloaf {
++                self.contexts[index].update_dimensions(sugarloaf);
++            } else {
++                self.contexts[index].apply_taffy_layout_no_surface();
++            }
++        }
++        Ok(any)
++    }
++
++    /// Activate the current saved tab using the managed launcher, never the
++    /// window's `-e` override or a saved shell command.
++    pub fn resume_tab(&mut self, sugarloaf: &mut Sugarloaf) -> Result<(), String> {
++        let (config, blinking) = self.configured_launcher_config()?;
++        let any = self.resume_tab_at_with_config(
++            self.current_index,
++            &config,
++            blinking,
++            Some(sugarloaf),
++        )?;
 +        if !any {
 +            return Err("not a saved tab".into());
 +        }
-+        self.current_grid_mut().style.status = crate::panterm_tab::TabStatus::Idle;
-+        self.current_grid_mut().update_dimensions(sugarloaf);
 +        self.sync_current_route();
 +        self.request_render();
 +        Ok(())
++    }
++
++    /// Automatically activate all offered tabs when `window.restoreOnLaunch`
++    /// (`<config-dir>/restore-on-launch`) is enabled, refocusing `active_tab`.
++    pub fn auto_restore_workspace(
++        &mut self,
++        restored_count: usize,
++        active_tab: Option<usize>,
++        sugarloaf: Option<&mut Sugarloaf>,
++    ) {
++        let (config, blinking) = match self.configured_launcher_config() {
++            Ok(cfg) => cfg,
++            Err(err) => {
++                tracing::warn!("auto-restore could not load PanCode launcher: {err}");
++                return;
++            }
++        };
++        self.auto_restore_workspace_with_config(
++            restored_count,
++            active_tab,
++            &config,
++            blinking,
++            sugarloaf,
++        );
++    }
++
++    pub(crate) fn auto_restore_workspace_with_config(
++        &mut self,
++        restored_count: usize,
++        active_tab: Option<usize>,
++        config: &ContextManagerConfig,
++        blinking: bool,
++        mut sugarloaf: Option<&mut Sugarloaf>,
++    ) -> usize {
++        let limit = restored_count.min(self.contexts.len());
++        let mut activated = 0usize;
++        for index in 0..limit {
++            match self.resume_tab_at_with_config(
++                index,
++                config,
++                blinking,
++                sugarloaf.as_deref_mut(),
++            ) {
++                Ok(true) => activated += 1,
++                Ok(false) => {}
++                Err(err) => {
++                    tracing::warn!(
++                        "auto-restore could not start saved tab {index}: {err}"
++                    );
++                    for item in self.contexts[index].contexts_mut().values_mut() {
++                        let pane = item.context_mut();
++                        if let Some(target) = pane.workspace.offer().cloned() {
++                            pane.workspace = Binding::Failed(target);
++                            pane.status = crate::panterm_tab::TabStatus::Failed;
++                        }
++                    }
++                }
++            }
++        }
++        if activated > 0 {
++            if self
++                .contexts
++                .get(limit)
++                .is_some_and(|grid| grid.startup && !grid.style.pinned)
++            {
++                if let Some(sugarloaf) = sugarloaf.as_deref_mut() {
++                    self.contexts[limit].remove_from_sugarloaf(sugarloaf);
++                }
++                let mut removed = self.contexts.remove(limit);
++                for item in removed.contexts_mut().values_mut() {
++                    let pane = item.context_mut();
++                    pane.messenger.shutdown();
++                    self.routes.remove(&pane.route_id);
++                }
++            }
++            let target_active = active_tab
++                .unwrap_or(0)
++                .min(self.contexts.len().saturating_sub(1));
++            self.set_current(target_active);
++            if let Some(sugarloaf) = sugarloaf.as_deref_mut() {
++                self.keep_only_active_context_visible(sugarloaf);
++            }
++            self.request_render();
++        }
++        activated
 +    }
 +}
 diff --git a/frontends/rioterm/src/context/tabs.rs b/frontends/rioterm/src/context/tabs.rs
@@ -2979,10 +3102,10 @@ index 0000000..a878674
 +}
 diff --git a/frontends/rioterm/src/panterm_workspace.rs b/frontends/rioterm/src/panterm_workspace.rs
 new file mode 100644
-index 0000000..2100c02
+index 0000000..c56a253
 --- /dev/null
 +++ b/frontends/rioterm/src/panterm_workspace.rs
-@@ -0,0 +1,757 @@
+@@ -0,0 +1,1034 @@
 +//! One checkpoint per control owner. Restored tabs have no PTY until a person
 +//! chooses Resume. The file is data, never a launch command, ticket, or
 +//! environment.
@@ -2993,6 +3116,7 @@ index 0000000..2100c02
 +use crate::router::Router;
 +use rio_backend::error::{RioError, RioErrorLevel, RioErrorType};
 +use rio_backend::event::{EventListener, EventProxy};
++use rio_backend::sugarloaf::Sugarloaf;
 +use serde::{Deserialize, Serialize};
 +use std::io::{self, Read, Write};
 +use std::path::{Path, PathBuf};
@@ -3001,6 +3125,9 @@ index 0000000..2100c02
 +
 +const FILE: &str = "workspace.json";
 +const TEMP: &str = ".workspace.json.tmp.";
++pub const RESTORE_ON_LAUNCH_FILE: &str = "restore-on-launch";
++const RESTORE_ON_LAUNCH_TMP_PREFIX: &str = ".restore-on-launch.tmp";
++const MAX_HOST_BYTES: usize = 128;
 +const SAVE_DEBOUNCE: Duration = Duration::from_millis(500);
 +const SAVE_MAX_DELAY: Duration = Duration::from_secs(5);
 +static DIRTY_SINCE: Mutex<Option<(Instant, Instant)>> = Mutex::new(None);
@@ -3012,7 +3139,18 @@ index 0000000..2100c02
 +pub fn is_state_path(path: &Path) -> bool {
 +    path.file_name()
 +        .and_then(|name| name.to_str())
-+        .is_some_and(|name| name == FILE || name.starts_with(TEMP))
++        .is_some_and(|name| {
++            name == FILE
++                || name.starts_with(TEMP)
++                || name == RESTORE_ON_LAUNCH_FILE
++                || name.starts_with(RESTORE_ON_LAUNCH_TMP_PREFIX)
++        })
++}
++
++pub fn restore_on_launch_enabled(dir: &Path) -> bool {
++    dir.join(RESTORE_ON_LAUNCH_FILE)
++        .symlink_metadata()
++        .is_ok_and(|meta| meta.is_file())
 +}
 +
 +#[derive(Clone, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -3020,6 +3158,8 @@ index 0000000..2100c02
 +pub struct Target {
 +    pub cwd: String,
 +    pub session: String,
++    #[serde(default, skip_serializing_if = "Option::is_none")]
++    pub host: Option<String>,
 +}
 +
 +impl Target {
@@ -3041,6 +3181,39 @@ index 0000000..2100c02
 +        Ok(Self {
 +            cwd: cwd.into(),
 +            session: session.into(),
++            host: None,
++        })
++    }
++
++    pub fn new_host(host: &str, cwd: &str, session: &str) -> Result<Self, String> {
++        if host.is_empty()
++            || host.len() > MAX_HOST_BYTES
++            || host.starts_with('-')
++            || matches!(host, "." | "..")
++            || host.contains(['/', '\\', ':'])
++            || host.chars().any(|c| c.is_control() || c.is_whitespace())
++        {
++            return Err("invalid workspace host id".into());
++        }
++        if !cwd.is_empty()
++            && (!cwd.starts_with('/')
++                || cwd.len() > 4096
++                || cwd.chars().any(char::is_control))
++        {
++            return Err("workspace host folder must be an absolute POSIX path".into());
++        }
++        if session.is_empty()
++            || session.len() > 256
++            || matches!(session, "." | "..")
++            || session.contains(['/', '\\'])
++            || session.chars().any(char::is_control)
++        {
++            return Err("invalid workspace host session id".into());
++        }
++        Ok(Self {
++            cwd: cwd.into(),
++            session: session.into(),
++            host: Some(host.into()),
 +        })
 +    }
 +}
@@ -3101,6 +3274,12 @@ index 0000000..2100c02
 +        cwd: String,
 +        session: String,
 +    },
++    Host {
++        host: String,
++        #[serde(default)]
++        cwd: String,
++        session: String,
++    },
 +}
 +
 +impl SavedPaneTarget {
@@ -3125,6 +3304,10 @@ index 0000000..2100c02
 +                if !cwd.is_empty() || !session.is_empty() {
 +                    Target::new(cwd, session)?;
 +                }
++                Ok(())
++            }
++            Self::Host { host, cwd, session } => {
++                Target::new_host(host, cwd, session)?;
 +                Ok(())
 +            }
 +        }
@@ -3268,6 +3451,15 @@ index 0000000..2100c02
 +                reference: pane.content_ref.clone(),
 +            };
 +        }
++        if let Some(target) = pane.workspace.target() {
++            if let Some(host) = &target.host {
++                return SavedPaneTarget::Host {
++                    host: host.clone(),
++                    cwd: target.cwd.clone(),
++                    session: target.session.clone(),
++                };
++            }
++        }
 +        if pane.command || pane.is_view() || pane.is_shell() {
 +            let kind = if pane.command {
 +                "command"
@@ -3385,6 +3577,8 @@ index 0000000..2100c02
 +struct Snapshot {
 +    version: u8,
 +    tabs: Vec<SavedTab>,
++    #[serde(default, skip_serializing_if = "Option::is_none")]
++    active_tab: Option<usize>,
 +    #[serde(default)]
 +    boards: Vec<BoardPlace>,
 +    #[serde(default)]
@@ -3396,6 +3590,7 @@ index 0000000..2100c02
 +        Self {
 +            version: 3,
 +            tabs: Vec::new(),
++            active_tab: None,
 +            boards: Vec::new(),
 +            last_board: None,
 +        }
@@ -3450,7 +3645,7 @@ index 0000000..2100c02
 +        }
 +        let header: Header = serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
 +        let mut snapshot = Self::empty();
-+        let mut tabs = match header.version {
++        let tabs = match header.version {
 +            1 => {
 +                let raw: SnapshotV1 =
 +                    serde_json::from_slice(&bytes).map_err(|e| e.to_string())?;
@@ -3501,8 +3696,19 @@ index 0000000..2100c02
 +        for tab in &tabs {
 +            tab.validate()?;
 +        }
-+        tabs.sort_by_key(|tab| !tab.pinned);
-+        snapshot.tabs = tabs;
++        if let Some(active) = snapshot.active_tab {
++            if active >= tabs.len() {
++                return Err("active_tab index out of range".into());
++            }
++        }
++        let mut indexed: Vec<(bool, SavedTab)> = tabs
++            .into_iter()
++            .enumerate()
++            .map(|(i, tab)| (snapshot.active_tab == Some(i), tab))
++            .collect();
++        indexed.sort_by_key(|(_, tab)| !tab.pinned);
++        snapshot.active_tab = indexed.iter().position(|(active, _)| *active);
++        snapshot.tabs = indexed.into_iter().map(|(_, tab)| tab).collect();
 +        Ok(snapshot)
 +    }
 +
@@ -3511,6 +3717,9 @@ index 0000000..2100c02
 +            return Err(io::Error::other(format!(
 +                "more than {MAX_TABS} tabs are open"
 +            )));
++        }
++        if self.active_tab.is_some_and(|i| i >= self.tabs.len()) {
++            return Err(io::Error::other("active_tab index out of range"));
 +        }
 +        for tab in &self.tabs {
 +            tab.validate().map_err(io::Error::other)?;
@@ -3543,11 +3752,28 @@ index 0000000..2100c02
 +            .or(self.saved.last_board)
 +    }
 +
-+    pub fn load(tabs: &mut ContextManager<EventProxy>) -> Result<Self, String> {
++    pub fn load(
++        tabs: &mut ContextManager<EventProxy>,
++        sugarloaf: Option<&mut Sugarloaf<'_>>,
++    ) -> Result<Self, String> {
 +        let dir = rio_backend::config::config_dir_path();
-+        let saved = Snapshot::read(&dir)?;
++        Self::load_from_dir(&dir, tabs, sugarloaf)
++    }
++
++    fn load_from_dir(
++        dir: &Path,
++        tabs: &mut ContextManager<EventProxy>,
++        sugarloaf: Option<&mut Sugarloaf<'_>>,
++    ) -> Result<Self, String> {
++        let saved = Snapshot::read(dir)?;
 +        tabs.offer_workspace(&saved.tabs)?;
-+        Ok(Self { dir, saved })
++        if restore_on_launch_enabled(dir) && !saved.tabs.is_empty() {
++            tabs.auto_restore_workspace(saved.tabs.len(), saved.active_tab, sugarloaf);
++        }
++        Ok(Self {
++            dir: dir.to_path_buf(),
++            saved,
++        })
 +    }
 +
 +    pub fn mark_dirty(router: &mut Router<'_>) {
@@ -3595,9 +3821,12 @@ index 0000000..2100c02
 +            last_board: workspace.saved.last_board,
 +            ..Snapshot::empty()
 +        };
++        let mut captured: Vec<(SavedTab, bool)> = Vec::new();
++        let mut active_recorded = false;
 +        let mut saved = Ok(());
 +        'capture: for (_, route) in &mut windows {
 +            let tabs = route.window.screen.ctx_mut();
++            let current_index = tabs.current_index();
 +            for index in 0..tabs.len() {
 +                let grid = &tabs.tabs()[index];
 +                for float in &grid.floats {
@@ -3608,7 +3837,13 @@ index 0000000..2100c02
 +                    }
 +                }
 +                match SavedTab::capture(tabs, index) {
-+                    Ok(Some(tab)) => snapshot.tabs.push(tab),
++                    Ok(Some(tab)) => {
++                        let is_active = !active_recorded && index == current_index;
++                        if is_active {
++                            active_recorded = true;
++                        }
++                        captured.push((tab, is_active));
++                    }
 +                    Ok(None) => (),
 +                    Err(err) => {
 +                        saved = Err(err);
@@ -3617,7 +3852,9 @@ index 0000000..2100c02
 +                }
 +            }
 +        }
-+        snapshot.tabs.sort_by_key(|tab| !tab.pinned);
++        captured.sort_by_key(|(tab, _)| !tab.pinned);
++        snapshot.active_tab = captured.iter().position(|(_, active)| *active);
++        snapshot.tabs = captured.into_iter().map(|(tab, _)| tab).collect();
 +        if saved.is_ok() && snapshot != workspace.saved {
 +            saved = snapshot
 +                .write(&workspace.dir)
@@ -3738,5 +3975,168 @@ index 0000000..2100c02
 +        assert_eq!(workspace.board_rect("s1"), Some(moved));
 +        assert_eq!(workspace.board_rect("s2"), Some(FloatRect::DASHBOARD));
 +        assert_eq!(workspace.board_rect("new"), Some(moved));
++    }
++
++    #[test]
++    fn restore_on_launch_marker_detection_and_state_paths() {
++        let dir = tempfile::tempdir().unwrap();
++        assert!(!restore_on_launch_enabled(dir.path()));
++
++        let marker = dir.path().join(RESTORE_ON_LAUNCH_FILE);
++        std::fs::write(&marker, "1\n").unwrap();
++        assert!(restore_on_launch_enabled(dir.path()));
++        assert!(is_state_path(&marker));
++        assert!(is_state_path(&dir.path().join(".restore-on-launch.tmp-123")));
++        assert!(!is_state_path(&dir.path().join("config.toml")));
++
++        std::fs::remove_file(&marker).unwrap();
++        std::fs::create_dir(&marker).unwrap();
++        assert!(!restore_on_launch_enabled(dir.path()));
++        std::fs::remove_dir(&marker).unwrap();
++
++        #[cfg(unix)]
++        {
++            let target = dir.path().join("real");
++            std::fs::write(&target, "1\n").unwrap();
++            std::os::unix::fs::symlink(&target, &marker).unwrap();
++            assert!(!restore_on_launch_enabled(dir.path()));
++        }
++    }
++
++    #[test]
++    fn active_tab_and_host_target_round_trip() {
++        let json = r#"{"version":3,"active_tab":1,"tabs":[
++          {"title":"Local","custom":false,"color":"default","pinned":false,"group":null,"floats":[],
++           "layout":{"kind":"pane","target":{"origin":"local","cwd":"/work","session":"s1"}}},
++          {"title":"Dragon","custom":true,"color":"green","pinned":true,"group":null,"floats":[],
++           "layout":{"kind":"split","direction":"right","ratio_milli":500,
++             "first":{"kind":"pane","target":{"origin":"host","host":"dragon","cwd":"/srv/repo","session":"pc-dragon"}},
++             "second":{"kind":"pane","target":{"origin":"host","host":"gpu01","cwd":"","session":"pc-gpu01"}}}}
++        ],"boards":[],"last_board":null}"#;
++
++        let saved = read(json).unwrap();
++        // Pinned tab moved from index 1 to index 0, so active_tab followed it to 0.
++        assert_eq!(saved.active_tab, Some(0));
++        assert_eq!(saved.tabs[0].title, "Dragon");
++        assert_eq!(
++            saved.tabs[0].layout.first_leaf(),
++            &SavedPaneTarget::Host {
++                host: "dragon".into(),
++                cwd: "/srv/repo".into(),
++                session: "pc-dragon".into(),
++            }
++        );
++
++        let dir = tempfile::tempdir().unwrap();
++        saved.write(dir.path()).unwrap();
++        assert_eq!(Snapshot::read(dir.path()).unwrap(), saved);
++
++        // Bound host panes stay SavedPaneTarget::Host even when marked as command/tagged.
++        let mut tabs =
++            ContextManager::start_with_capacity(4, VoidListener {}, WindowId::from(0))
++                .unwrap();
++        let pane = tabs.current_mut();
++        pane.command = true;
++        pane.tag = "s1/panos/dragon".into();
++        pane.workspace =
++            Binding::Bound(Target::new_host("dragon", "/srv/repo", "pc-dragon").unwrap());
++        let captured = SavedTab::capture(&mut tabs, 0).unwrap().unwrap();
++        assert_eq!(
++            captured.layout,
++            SavedNode::Pane {
++                target: SavedPaneTarget::Host {
++                    host: "dragon".into(),
++                    cwd: "/srv/repo".into(),
++                    session: "pc-dragon".into(),
++                },
++            }
++        );
++
++        // Reject invalid active_tab and host targets.
++        assert!(read(&json.replace(r#""active_tab":1"#, r#""active_tab":5"#)).is_err());
++        assert!(read(&json.replace(r#""host":"dragon""#, r#""host":"-dragon""#)).is_err());
++        assert!(read(&json.replace(r#""host":"dragon""#, r#""host":"bad/host""#)).is_err());
++        assert!(read(&json.replace(r#""cwd":"/srv/repo""#, r#""cwd":"relative/path""#)).is_err());
++        assert!(read(&json.replace(r#""session":"pc-dragon""#, r#""session":"""#)).is_err());
++    }
++
++    #[test]
++    fn auto_restore_activates_offered_tabs_splits_hosts_and_focuses_active_tab() {
++        let json = r#"{"version":3,"active_tab":1,"tabs":[
++          {"title":"Repo A","custom":true,"color":"blue","pinned":true,"group":null,"floats":[],
++           "layout":{"kind":"pane","target":{"origin":"local","cwd":"/repo-a","session":"s-a"}}},
++          {"title":"Mixed","custom":false,"color":"default","pinned":false,"group":"s-a","floats":[],
++           "layout":{"kind":"split","direction":"right","ratio_milli":400,
++             "first":{"kind":"pane","target":{"origin":"local","cwd":"/repo-b","session":"s-b"}},
++             "second":{"kind":"split","direction":"down","ratio_milli":500,
++               "first":{"kind":"pane","target":{"origin":"host","host":"dragon","cwd":"","session":"pc-dragon"}},
++               "second":{"kind":"pane","target":{"origin":"inactive","kind":"command","title":"pnpm test","ref":""}}}}}
++        ],"boards":[],"last_board":null}"#;
++        let saved = read(json).unwrap();
++        let mut tabs =
++            ContextManager::start_with_capacity(5, VoidListener {}, WindowId::from(0))
++                .unwrap();
++        tabs.contexts_mut()[0].startup = true;
++        tabs.offer_workspace(&saved.tabs).unwrap();
++        assert_eq!(tabs.len(), 3);
++        assert_eq!(tabs.current_index(), 2);
++
++        let test_cfg = crate::context::ContextManagerConfig {
++            dead_pty: true,
++            ..crate::context::ContextManagerConfig::default()
++        };
++        let activated = tabs.auto_restore_workspace_with_config(
++            saved.tabs.len(),
++            saved.active_tab,
++            &test_cfg,
++            false,
++            None,
++        );
++        assert_eq!(activated, 2);
++        // Untouched startup tab removed once saved tabs activated; active_tab restored to 1.
++        assert_eq!(tabs.len(), 2);
++        assert_eq!(tabs.current_index(), 1);
++
++        // Tab 0 local pane moved from Offered to Opening.
++        let pane0 = tabs.tabs()[0].current();
++        assert!(pane0.workspace.offer().is_none());
++        assert!(matches!(
++            &pane0.workspace,
++            Binding::Opening(t) if t.cwd == "/repo-a" && t.session == "s-a" && t.host.is_none()
++        ));
++
++        // Tab 1 local + host panes moved to Opening, while Inactive pane stayed Inactive.
++        let mut saw_local = false;
++        let mut saw_host = false;
++        let mut saw_inactive = false;
++        for item in tabs.tabs()[1].contexts().values() {
++            match &item.val.workspace {
++                Binding::Opening(t) if t.host.is_none() => {
++                    assert_eq!(t.cwd, "/repo-b");
++                    assert_eq!(t.session, "s-b");
++                    saw_local = true;
++                }
++                Binding::Opening(t) if t.host.as_deref() == Some("dragon") => {
++                    assert_eq!(t.cwd, "");
++                    assert_eq!(t.session, "pc-dragon");
++                    saw_host = true;
++                }
++                Binding::Inactive { kind, title } => {
++                    assert_eq!(kind, "command");
++                    assert_eq!(title, "pnpm test");
++                    saw_inactive = true;
++                }
++                other => panic!(
++                    "unexpected workspace binding after auto-restore: offered={}",
++                    matches!(other, Binding::Offered(_))
++                ),
++            }
++        }
++        assert!(saw_local && saw_host && saw_inactive);
++
++        // Capturing again preserves the exact restored tabs (local, host, split, inactive).
++        for (at, tab) in saved.tabs.iter().enumerate() {
++            assert_eq!(SavedTab::capture(&mut tabs, at).unwrap().as_ref(), Some(tab));
++        }
 +    }
 +}

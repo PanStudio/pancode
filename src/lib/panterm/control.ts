@@ -1162,6 +1162,7 @@ const DECIMAL_PANE_ID = /^\d+$/u;
 const CONTROL_CHAR = /\p{Cc}/u;
 const MAX_WORKSPACE_CWD_BYTES = 4096;
 const MAX_WORKSPACE_SESSION_BYTES = 256;
+const MAX_WORKSPACE_HOST_BYTES = 128;
 
 /** True when `paneId` is a non-empty decimal PanTerm pane identifier. */
 export function isPantermDecimalPaneId(paneId: string): boolean {
@@ -1169,11 +1170,35 @@ export function isPantermDecimalPaneId(paneId: string): boolean {
 }
 
 /**
- * Validate the wire-level syntax of a workspace target (`cwd` and `session`), returning a plain error message or `null`.
- * Shared by both `bindPantermWorkspace` and startup target validation.
+ * Validate the wire-level syntax of a workspace target (`cwd`, `session`, and optional `host`), returning a plain
+ * error message or `null`. Shared by `bindPantermWorkspace`, `bindPantermWorkspaceHost`, and startup target validation.
  */
 export function workspaceTargetSyntaxError(target: PantermWorkspaceTarget): string | null {
-	const { cwd, session } = target;
+	const { cwd, session, host } = target;
+	if (host !== undefined) {
+		if (host.length === 0) return "workspace host id must not be empty";
+		if (CONTROL_CHAR.test(host) || /\s/u.test(host)) return "workspace host id contains invalid characters";
+		if (Buffer.byteLength(host, "utf8") > MAX_WORKSPACE_HOST_BYTES) {
+			return "workspace host id exceeds the 128-byte limit";
+		}
+		if (host.startsWith("-") || host === "." || host === ".." || /[/\\:]/u.test(host)) {
+			return "workspace host id is invalid";
+		}
+		if (cwd.length > 0) {
+			if (CONTROL_CHAR.test(cwd)) return "workspace folder path contains control characters";
+			if (Buffer.byteLength(cwd, "utf8") > MAX_WORKSPACE_CWD_BYTES) {
+				return "workspace folder path exceeds the 4096-byte limit";
+			}
+			if (!cwd.startsWith("/")) return "workspace host folder must be an absolute POSIX path";
+		}
+		if (session.length === 0) return "workspace host session name must not be empty";
+		if (CONTROL_CHAR.test(session)) return "workspace session ID contains control characters";
+		if (Buffer.byteLength(session, "utf8") > MAX_WORKSPACE_SESSION_BYTES) {
+			return "workspace session ID exceeds the 256-byte limit";
+		}
+		if (!isSafeId(session)) return "workspace session ID is invalid";
+		return null;
+	}
 	if (cwd.length === 0) return "workspace folder must be an absolute path";
 	if (CONTROL_CHAR.test(cwd)) return "workspace folder path contains control characters";
 	if (Buffer.byteLength(cwd, "utf8") > MAX_WORKSPACE_CWD_BYTES) {
@@ -1203,11 +1228,17 @@ export async function queryPantermWorkspaceTarget(
 		const [cwd, session] = reply.value;
 		if (cwd !== undefined && session !== undefined) return { ok: true, target: { cwd, session } };
 	}
+	if (reply.value.length === 3) {
+		const [cwd, session, host] = reply.value;
+		if (cwd !== undefined && session !== undefined && host !== undefined && host.length > 0) {
+			return { ok: true, target: { cwd, session, host } };
+		}
+	}
 	return {
 		ok: false,
 		kind: "invalid-reply",
 		fieldCount: reply.value.length,
-		error: `workspace-target returned ${reply.value.length} fields instead of 0 or 2`,
+		error: `workspace-target returned ${reply.value.length} fields instead of 0, 2 or 3`,
 	};
 }
 
@@ -1220,9 +1251,29 @@ export async function bindPantermWorkspace(
 	if (!isPantermDecimalPaneId(paneId)) {
 		return failure("refused", "workspace request requires a decimal pane id");
 	}
-	const syntaxError = workspaceTargetSyntaxError(target);
+	const syntaxError = workspaceTargetSyntaxError({ cwd: target.cwd, session: target.session });
 	if (syntaxError !== null) return failure("refused", syntaxError);
 	const reply = await sendPantermControl(["workspace-bind", paneId, target.cwd, target.session], options);
+	if (!reply.ok) return reply;
+	if (reply.value.length !== 0) return failure("failed", "malformed window control reply");
+	return { ok: true };
+}
+
+/** Report a fleet-host pane's host id, optional remote folder, and keep-alive tmux session name to PanTerm. */
+export async function bindPantermWorkspaceHost(
+	paneId: string,
+	target: { readonly host: string; readonly cwd: string; readonly session: string },
+	options: PantermControlOptions = {},
+): Promise<PantermControlResult> {
+	if (!isPantermDecimalPaneId(paneId)) {
+		return failure("refused", "workspace request requires a decimal pane id");
+	}
+	const syntaxError = workspaceTargetSyntaxError(target);
+	if (syntaxError !== null) return failure("refused", syntaxError);
+	const reply = await sendPantermControl(
+		["workspace-bind-host", paneId, target.host, target.cwd, target.session],
+		options,
+	);
 	if (!reply.ok) return reply;
 	if (reply.value.length !== 0) return failure("failed", "malformed window control reply");
 	return { ok: true };

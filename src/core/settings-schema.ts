@@ -277,6 +277,7 @@ export const SETTINGS_SCHEMA = {
 		"models",
 		"store",
 		"session",
+		"window",
 	],
 	fields: {
 		version: { check: custom("version"), default: 2, flags: ["noControl"] },
@@ -1724,6 +1725,18 @@ export const SETTINGS_SCHEMA = {
 					default: "off",
 					flags: ["menu"],
 					labels: { off: "Off", observe: "Observe", approve: "Approve", pair: "Pair" },
+				},
+			},
+		},
+		// Read by PanTerm on window launch via the reconciled `restore-on-launch` marker; user settings only.
+		window: {
+			kind: "restartRequired",
+			place: at("workspace", "New windows"),
+			fields: {
+				restoreOnLaunch: {
+					check: BOOL,
+					default: false,
+					flags: ["menu"],
 				},
 			},
 		},

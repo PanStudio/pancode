@@ -1981,10 +1981,10 @@ index 0000000..5a891f8
 +}
 diff --git a/frontends/rioterm/src/renderer/island/panterm/recovery.rs b/frontends/rioterm/src/renderer/island/panterm/recovery.rs
 new file mode 100644
-index 0000000..40f5ef0
+index 0000000..dd92ca6
 --- /dev/null
 +++ b/frontends/rioterm/src/renderer/island/panterm/recovery.rs
-@@ -0,0 +1,94 @@
+@@ -0,0 +1,106 @@
 +use super::*;
 +
 +fn resume_position(left: f32, width: f32, height: f32) -> (f32, f32) {
@@ -2027,6 +2027,8 @@ index 0000000..40f5ef0
 +    let title = tabs.displayed_title_for_current_tab();
 +    let label = if failed {
 +        "Retry (Enter)"
++    } else if target.host.is_some() {
++        "Reconnect (Enter)"
 +    } else if target.cwd.is_empty() {
 +        "Open PanCode (Enter)"
 +    } else if target.session.is_empty() {
@@ -2035,7 +2037,17 @@ index 0000000..40f5ef0
 +        "Resume (Enter)"
 +    };
 +    let detail = if failed {
-+        "Could not resume. Check the folder and conversation.".to_string()
++        if let Some(host) = &target.host {
++            format!("Could not reconnect to {host}. Check the host and connection.")
++        } else {
++            "Could not resume. Check the folder and conversation.".to_string()
++        }
++    } else if let Some(host) = &target.host {
++        if target.cwd.is_empty() {
++            format!("Host {host} ({})", target.session)
++        } else {
++            format!("{host}:{} ({})", target.cwd, target.session)
++        }
 +    } else if target.cwd.is_empty() {
 +        "New session only. The previous command was not saved.".to_string()
 +    } else {

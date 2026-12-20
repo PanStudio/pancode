@@ -1304,6 +1304,15 @@ export const SETTINGS_COPY: Readonly<Partial<Record<SettingsLeafPath | SettingsC
 			pair: "also allow attached clients to send messages, steers and interrupts",
 		},
 	},
+	"window.restoreOnLaunch": {
+		label: "Reopen previous sessions on launch",
+		description:
+			"Automatically reopen and resume the previous window's saved tabs, sessions and fleet host tabs when the PanCode window starts, user settings only.",
+		values: {
+			true: "reopen and resume saved tabs, sessions and fleet host tabs automatically when the window starts",
+			false: "keep saved tabs inactive until you choose to resume them",
+		},
+	},
 	safetyNet: { label: "Safety net", description: "Always-on rails; tuned in .pancode/safety.yaml." },
 	"connections[].data": {
 		label: "Connection data class",

@@ -5,10 +5,10 @@ Subject: [PATCH] panterm: local control socket/pipe, window api verbs and watch-
 
 diff --git a/frontends/rioterm/src/panterm_control.rs b/frontends/rioterm/src/panterm_control.rs
 new file mode 100644
-index 0000000..20a56c1
+index 0000000..c263f0c
 --- /dev/null
 +++ b/frontends/rioterm/src/panterm_control.rs
-@@ -0,0 +1,2165 @@
+@@ -0,0 +1,2187 @@
 +//! Local control channel: the PanTerm instance that owns `--config-dir` listens on
 +//! `<base>/pancode/control-<hash>.sock` (a 0600 unix socket inside a private user-owned directory
 +//! under `$XDG_RUNTIME_DIR`, or the macOS per-user temp dir, when it fits `sun_path`, falling
@@ -50,11 +50,14 @@ index 0000000..20a56c1
 +//!   A pane `id` takes a status only (`color` and `pinned` empty): the tab shows the most
 +//!   urgent status among itself and its panes, and `tab-style` answers that.
 +//! - `tab-style`, `id`: `ok`, color, status, pinned. `list` and `events` keep their v2 shape.
-+//! - `workspace-target`, `pane`: `ok` for a normal launch, or `ok`, absolute folder,
-+//!   session id (empty for a folder) when a person explicitly activated a saved tab.
++//! - `workspace-target`, `pane`: `ok` for a normal launch, `ok`, absolute folder,
++//!   session id (empty for a folder) for a local saved tab, or `ok`, remote folder (or empty),
++//!   tmux session name, fleet host id for a saved fleet-host tab.
 +//! - `workspace-bind`, `pane`, `cwd`, `session`: record a validated folder and resumable
 +//!   conversation for this pane. Send after successful startup and on session changes.
 +//!   Before a bind, an unsuccessful resume retains the original target for retry.
++//! - `workspace-bind-host`, `pane`, `host`, `cwd`, `session`: record a validated fleet
++//!   host id, optional remote folder and keep-alive tmux session name on a host pane.
 +//! - `open-pane`, `target`, `dir`, `ratio`, `cwd`, `tag`, `n`, `env`..., `program`, `args`...:
 +//!   split `target` (a pane, a tab's active pane, or the focused one when empty) `right` or
 +//!   `down`, the new pane taking `ratio` (0.1..0.9, empty is half). `ok`, pane.
@@ -1808,7 +1811,9 @@ index 0000000..20a56c1
 +            route.request_control_redraw();
 +            Ok(Vec::new())
 +        }
-+        ("workspace-target", [id]) | ("workspace-bind", [id, _, _]) => {
++        ("workspace-target", [id])
++        | ("workspace-bind", [id, _, _])
++        | ("workspace-bind-host", [id, _, _, _]) => {
 +            if router.workspace.is_none() {
 +                return Err("workspace recovery is unavailable".into());
 +            }
@@ -1827,30 +1832,47 @@ index 0000000..20a56c1
 +            if !pane.has_live_child() {
 +                return Err("the pane's program has exited".into());
 +            }
-+            let [_, cwd, session] = args else {
-+                return Ok(match &pane.workspace {
-+                    Binding::Opening(target) => {
-+                        vec![target.cwd.clone(), target.session.clone()]
++            match (verb.as_str(), args) {
++                ("workspace-target", [_]) => {
++                    return Ok(match &pane.workspace {
++                        Binding::Opening(target) => match &target.host {
++                            Some(host) => vec![
++                                target.cwd.clone(),
++                                target.session.clone(),
++                                host.clone(),
++                            ],
++                            None => vec![target.cwd.clone(), target.session.clone()],
++                        },
++                        _ => Vec::new(),
++                    });
++                }
++                ("workspace-bind", [_, cwd, session]) => {
++                    let target = Target::new(cwd, session)?;
++                    let new_owner = !session.is_empty()
++                        && pane.session() != Some(session.as_str());
++                    if pane.session().is_some_and(|old| old != session) {
++                        pane.release_views();
 +                    }
-+                    _ => Vec::new(),
-+                });
-+            };
-+            let target = Target::new(cwd, session)?;
-+            let new_owner =
-+                !session.is_empty() && pane.session() != Some(session.as_str());
-+            if pane.session().is_some_and(|old| old != session) {
-+                pane.release_views();
++                    pane.workspace = Binding::Bound(target);
++                    if pane.tag.is_empty() {
++                        pane.command = false;
++                    }
++                    if new_owner {
++                        route.window.screen.ctx_mut().place_bound_owner(tab);
++                    }
++                    changed();
++                    route.request_control_overlay_redraw();
++                    Ok(Vec::new())
++                }
++                ("workspace-bind-host", [_, host, cwd, session]) => {
++                    let target = Target::new_host(host, cwd, session)?;
++                    pane.workspace = Binding::Bound(target);
++                    changed();
++                    route.request_control_overlay_redraw();
++                    Ok(Vec::new())
++                }
++                _ => unreachable!(),
 +            }
-+            pane.workspace = Binding::Bound(target);
-+            if pane.tag.is_empty() {
-+                pane.command = false;
-+            }
-+            if new_owner {
-+                route.window.screen.ctx_mut().place_bound_owner(tab);
-+            }
-+            changed();
-+            route.request_control_overlay_redraw();
-+            Ok(Vec::new())
 +        }
 +        (
 +            "open-tab" | "open-tab-styled" | "open-tab-hidden",
