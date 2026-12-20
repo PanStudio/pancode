@@ -10,8 +10,10 @@ import type { ExtensionCompletion, ExtensionCompletionRequest } from "@pancode/s
 import type { ExtensionBlobRequest } from "@pancode/sdk/pack";
 import { RUNTIME_V2_LIMITS } from "@pancode/sdk/pack";
 import type { BackendCompletionTimings, CacheRequestStructure } from "../core/cache-telemetry.js";
+import type { PancodeSettings } from "../core/config.js";
 import { DEFAULT_SETTINGS } from "../core/defaults.js";
 import { samplerTemperature } from "../core/sampler-support.js";
+import { readLayeredSettings } from "../core/settings-layers.js";
 import { validateBlobName, validateTagName } from "../core/store-paths.js";
 import type { TelemetryContext } from "../core/telemetry/context.js";
 import { pricingBasisFields } from "../core/telemetry/pricing.js";
@@ -35,6 +37,8 @@ import {
 	resolveRuntimeConnection,
 } from "../domains/providers/index.js";
 import { LOCAL_API_KEY_FALLBACK, resolveSideCallAuth } from "../domains/providers/side-call-auth.js";
+import type { SchedulingContract } from "../domains/scheduling/contract.js";
+import { assertStandaloneMeteredCallPolicy, type MeteredTarget } from "../domains/scheduling/index.js";
 import type { SessionContract } from "../domains/session/contract.js";
 import type { StoreBackend } from "../domains/store/index.js";
 import { openStoreBackend } from "../domains/store/index.js";
@@ -50,6 +54,12 @@ import { completeEngineText } from "../engine/ai.js";
 export interface ExtensionHostServicesDeps {
 	/** Absent in a host with no model routes: completions then refuse. A function loads them on first use. */
 	providers?: ProvidersContract | (() => Promise<ProvidersContract>) | undefined;
+	/** Scheduling metered-call gate when mounted; absent falls back to standalone policy enforcement (#90). */
+	scheduling?: Pick<SchedulingContract, "admitMeteredCall"> | undefined;
+	/** Live settings getter for standalone metered-call enforcement when no scheduler is mounted (#90). */
+	getSettings?: (() => Readonly<PancodeSettings> | undefined) | undefined;
+	/** Host proof that a completion serves an explicitly invoked interactive command; defaults to background (#90). */
+	isExplicitInteractiveInvocation?: ((binding: ExtensionServiceBinding) => boolean) | undefined;
 	telemetry?: Pick<TelemetryContract, "acquireTelemetrySession"> | undefined;
 	session?: Pick<SessionContract, "current"> | undefined;
 	/** The tags a run granted, when it granted any; a put outside them is refused. */
@@ -424,6 +434,27 @@ export function createExtensionHostServices(deps: ExtensionHostServicesDeps): Ex
 			const model = route.runtime.synthesizeModel(route.connection, route.wireModelId, kbHit);
 			const refined = refineRuntimeConnectionWithModelHints(route, model, loaded.knowledgeBase);
 			applyModelCapabilityPatch(model, refined.capabilities);
+			// Enforce metered consent on the assigned route inside reservation cleanup before auth/inference (#90).
+			// Hosts without a scheduler apply the same predicate and explicit user policy with no prompter.
+			const pricing = resolveEffectivePricing(refined.connection, refined.runtime, refined.wireModelId);
+			const meteredTarget: MeteredTarget = {
+				connectionId: refined.connectionId,
+				runtimeId: refined.runtimeId,
+				wireModelId: refined.wireModelId,
+				origin: `extension ${binding.extensionId}`,
+				interaction: deps.isExplicitInteractiveInvocation?.(binding) === true ? "foreground" : "background",
+				sessionId: binding.sessionId ?? deps.session?.current()?.id ?? null,
+				connection: refined.connection,
+				runtime: refined.runtime,
+				pricing,
+				signal,
+			};
+			if (deps.scheduling?.admitMeteredCall) {
+				await deps.scheduling.admitMeteredCall(meteredTarget);
+			} else {
+				const settings = deps.getSettings?.() ?? readLayeredSettings(binding.workspace).settings;
+				assertStandaloneMeteredCallPolicy(settings, meteredTarget);
+			}
 			const auth = await resolveSideCallAuth(loaded.auth, route.connection, route.runtime, LOCAL_API_KEY_FALLBACK, signal);
 			signal.throwIfAborted();
 			const owner = await callOwner(deps, binding);

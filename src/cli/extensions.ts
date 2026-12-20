@@ -396,7 +396,10 @@ async function runHeadlessCommand(
 		list: (root) => listInstalledExtensions(readServedPlugins, root, { all: true }),
 		...(sandboxedProjectReadOnly ? { readOnly: () => true } : {}),
 		...(grants !== undefined && grants.length > 0 ? { grants, work: { homes: await runHomes() } } : {}),
-		services: createExtensionHostServices({ providers: services.providers }),
+		services: createExtensionHostServices({
+			providers: services.providers,
+			getSettings: () => readLayeredSettings(workspace).settings,
+		}),
 		// The layered read keeps a broken user file from failing the command; the key is user-layer only.
 		sandboxUnixSockets: () => readLayeredSettings(workspace).settings.safety.sandboxUnixSockets,
 		context: () => ({ workspace, sessionId: null, mode: "headless" }),

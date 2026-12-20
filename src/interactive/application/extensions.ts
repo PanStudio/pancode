@@ -76,6 +76,8 @@ export function createAppExtensions(scope: ApplicationScope) {
 				behindBundledNotice: bundledPackBehindNotice,
 				services: createExtensionHostServices({
 					providers: deps.providers,
+					...(deps.scheduling ? { scheduling: deps.scheduling } : {}),
+					...(deps.getSettings ? { getSettings: deps.getSettings } : {}),
 					telemetry: deps.telemetry,
 					session: deps.session,
 					ask: (questions) => scope.overlayLifecycle.openTransientAskUserOverlayState(questions),

@@ -368,6 +368,7 @@ export async function retainCompletedTask(input: {
 				"quota_retry",
 				"time_budget",
 				"side_share",
+				"metered_approval",
 				"information_flow_blocked",
 				"no_client",
 			].includes(result.reason);

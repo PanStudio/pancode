@@ -28,7 +28,7 @@ import type { RecallTelemetry, SessionEntry } from "../domains/session/index.js"
 import { foldRecallTelemetry, formatRecallTelemetry, hasRecallTelemetry } from "../domains/session/index.js";
 import type { GitChanges } from "../domains/session/workspace/git-probe.js";
 import type { TelemetryView } from "../domains/telemetry/contract.js";
-import type { TelemetryContract } from "../domains/telemetry/index.js";
+import { describePricedSpend, type TelemetryContract } from "../domains/telemetry/index.js";
 import type { Component, OverlayHandle, TUI } from "../engine/tui.js";
 import { matchesKey, stripTerminalSequences, visibleWidth, wrapTextWithAnsi } from "../engine/tui.js";
 import { USAGE_TAB_NAMES, type UsageTab } from "../session-control/slash-command-types.js";
@@ -588,6 +588,25 @@ function sessionLines(rows: readonly FactRow[], evidence: readonly FactRow[], co
 	];
 }
 
+function pricedSpendLines(view: TelemetryView | null, contentWidth: number): string[] {
+	const theme = pancodeTheme();
+	const header = sectionRule(theme, contentWidth, "Priced spend", { meta: "toward safety.limits.sessionCostUsd" });
+	if (!view?.pricedSpendRows) {
+		return ["", header, theme.fg("annotation", "Spend detail unavailable")];
+	}
+	const lines = describePricedSpend(view);
+	if (lines.length === 0) {
+		return ["", header, theme.fg("annotation", "No priced calls recorded")];
+	}
+	return [
+		"",
+		header,
+		...lines.flatMap((line) =>
+			wrapTextWithAnsi(line.startsWith("Spend detail incomplete:") ? theme.fg("annotation", line) : line, contentWidth),
+		),
+	];
+}
+
 /**
  * The funding pools this session's calls drew on, beside the account limits: each pool's extra cost and API
  * equivalent. A session's projection carries no declared fee, which belongs to its pool's period; any it does carry
@@ -1059,6 +1078,7 @@ class UsageOverlayBody implements Component, RowBudgetedBody, GrowableBody {
 							contentWidth,
 						)
 					: [theme.fg("annotation", data.missing)]),
+				...pricedSpendLines(data.view, contentWidth),
 				...(data.view && !nonZero(data.view.cost("role").total.calls)
 					? [theme.fg("annotation", "no calls recorded for this session")]
 					: []),

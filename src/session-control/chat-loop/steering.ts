@@ -70,11 +70,13 @@ export function lastAssistantText(messages: ReadonlyArray<AgentMessage>): string
 type SideRoundModel = Omit<SideCallAuth, "apiKey"> & {
 	model: EngineModel;
 	connection: AgentRuntime["runtimeResolution"]["connection"];
+	runtime: AgentRuntime["runtimeResolution"]["runtime"];
 	connectionId: string;
 	runtimeId: string;
 	wireModelId: string;
 	pricedBy: AgentRuntime["runtimeResolution"]["pricedBy"];
 	freeRule?: AgentRuntime["runtimeResolution"]["freeRule"];
+	pricing: EffectivePricing;
 	rates: EffectivePricing["rates"];
 	apiKey: string | undefined;
 	thinkingLevel: ThinkingLevel;
@@ -131,14 +133,17 @@ export async function prepareSideTarget(
 	// Patch live probe capabilities (such as thinkingControlRuntime and allowedOpenAIParams) onto the synthesized model
 	// so side calls translate forced thinking levels identically to the main loop.
 	applyModelCapabilityPatch(model, refined.capabilities);
+	const pricing = resolveEffectivePricing(route.connection, route.runtime, route.wireModelId);
 	return {
 		model,
 		connection: route.connection,
+		runtime: route.runtime,
 		connectionId: route.connectionId,
 		runtimeId: route.runtimeId,
 		wireModelId: route.wireModelId,
 		...pricingBasisFields(route),
-		rates: resolveEffectivePricing(route.connection, route.runtime, route.wireModelId).rates,
+		pricing,
+		rates: pricing.rates,
 		apiKey: sideAuth.apiKey,
 		...sideAuth,
 		thinkingLevel: levelled.ok ? refined.effectiveThinkingLevel : "off",
@@ -297,7 +302,16 @@ export function createChatLoopSteering(loop: ChatLoopAfterStateMachine, state: C
 				runOutOfTurnRound({
 					...sideCallJournal(resolved, "helper", origin),
 					purpose: "triage",
-					beforeRequest: sideCallAdmission(origin, slot, controller.signal, false, resolved.connectionId),
+					beforeRequest: sideCallAdmission(origin, slot, controller.signal, false, {
+						connectionId: resolved.connectionId,
+						runtimeId: resolved.runtimeId,
+						wireModelId: resolved.wireModelId,
+						purpose: "steering triage",
+						interaction: "background",
+						connection: resolved.connection,
+						runtime: resolved.runtime,
+						pricing: resolved.pricing,
+					}),
 					admitFlow: () => deps.admitFlow?.(destination) ?? null,
 					model: resolved.model,
 					messages: [],

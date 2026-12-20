@@ -9,7 +9,6 @@
 import { performance } from "node:perf_hooks";
 import type { PancodeSettings } from "../../core/config.js";
 import type { DomainBundle, DomainContext, DomainExtension } from "../../core/domain-loader.js";
-import { resolveFundingBinding } from "../../core/funding-config.js";
 import { mainRoute, routeOf } from "../../core/route-layers.js";
 import type { TelemetryContext } from "../../core/telemetry/context.js";
 import type { EventPayload } from "../../core/telemetry/events.js";
@@ -17,9 +16,11 @@ import { telemetryHub } from "../../core/telemetry/hub.js";
 import type { BudgetAlertPayload, ConfigChangePayload, ConfigChangeSource } from "../../core/telemetry/live-events.js";
 import { liveAttemptConnectionId } from "../../core/telemetry/producer.js";
 import type { ConfigContract } from "../config/contract.js";
-import { connectionFundingEvidence, getRuntimeRegistry } from "../providers/index.js";
+import { getRuntimeRegistry } from "../providers/index.js";
 import type { SessionSpend } from "../telemetry/contract.js";
+import { describePricedSpend } from "../telemetry/index.js";
 import {
+	type BudgetBlockView,
 	type BudgetSpendPricing,
 	type BudgetVerdict,
 	budgetVerdict,
@@ -28,6 +29,7 @@ import {
 	type RunCostCap,
 	routeCarriesSpendCeiling,
 	SessionCostCeilingError,
+	sanitizeBudgetBreakdown,
 	sessionCeilingReached,
 } from "./budget.js";
 import { createFleetRegistry, LOCAL_HOST_ID } from "./cluster.js";
@@ -37,6 +39,13 @@ import {
 	type LocalCapacitySamplerOptions,
 	resolveGlobalConcurrency,
 } from "./local-capacity.js";
+import {
+	createMeteredApprovalGuard,
+	type MeteredApprovalReceipt,
+	type MeteredOperatorAsk,
+	resolveBudgetRouteForConnection,
+	resolveMeteredRouteFacts,
+} from "./metered-approval.js";
 
 /** Priced spend so far and how it was priced (#434 §6.3). */
 interface Spend {
@@ -55,6 +64,10 @@ export interface SchedulingBundleOptions {
 	 * config snapshot, so the plan baseline and budget alerts read it.
 	 */
 	getSettings?: () => Readonly<PancodeSettings> | undefined;
+	/** Live operator interview bridge (TUI overlay or ACP client with interviews); absent headless. */
+	operatorAsk?: MeteredOperatorAsk;
+	/** Live owner session id getter so session grants stay bound to the attached session. */
+	getSessionId?: () => string | null;
 }
 
 export function createSchedulingBundle(
@@ -86,6 +99,17 @@ export function createSchedulingBundle(
 
 	const currentSettings = (): Readonly<PancodeSettings> => options.getSettings?.() ?? config.get();
 	const ceilingNow = (): number => currentSettings().safety.limits.sessionCostUsd;
+	const currentSessionId = (): string | null =>
+		options.getSessionId ? options.getSessionId() : (context.getContract("session")?.current()?.id ?? null);
+
+	let neverWaitForRaise: () => boolean = () => false;
+	const meteredGuard = createMeteredApprovalGuard({
+		getSettings: currentSettings,
+		getTelemetry: () => telemetry,
+		getSessionId: currentSessionId,
+		operatorAsk: options.operatorAsk,
+		isUnattended: () => neverWaitForRaise(),
+	});
 
 	const spendOf = (spend: SessionSpend): Spend => ({
 		usd: spend.usd,
@@ -99,29 +123,10 @@ export function createSchedulingBundle(
 	async function settledSpend(admitting?: string): Promise<Spend> {
 		return spendOf((await telemetry?.settledSessionSpend(admitting)) ?? NOTHING_SPENT);
 	}
-
-	function routeFundingForConnection(
-		current: Readonly<PancodeSettings>,
-		connectionId: string | null | undefined,
-	): RouteCostFunding | undefined {
-		if (!connectionId) return undefined;
-		const connection = current.connections.find((entry) => entry.id === connectionId);
-		if (!connection) return undefined;
-		const free =
-			connection.pricing === "free" ||
-			(connection.pricing !== undefined && Object.values(connection.pricing).every((rate) => (rate ?? 0) === 0));
-		const priced = connection.pricing !== undefined && !free;
-		const runtime = getRuntimeRegistry().get(connection.runtime);
-		const defs = current.funding;
-		const binding = connection.funding;
-		const pool = binding !== undefined && Object.hasOwn(defs, binding.pool) ? defs[binding.pool] : undefined;
-		const observation =
-			pool?.scheme === "detected" ? connectionFundingEvidence(connection, runtime).observation : undefined;
-		return {
-			runtime: runtime ?? connection.runtime,
-			funding: resolveFundingBinding(defs, binding, observation),
-			...(free ? { pricedBy: "free" as const } : priced ? { pricedBy: "connection-rates" as const } : {}),
-		};
+	/** Bounded sanitized priced-spend breakdown captured once per stop (#90). */
+	function captureStopBreakdown(): readonly string[] | undefined {
+		const view = telemetry?.read?.live() ?? null;
+		return sanitizeBudgetBreakdown(describePricedSpend(view, 4));
 	}
 
 	function resolveAdmissionRoute(
@@ -132,13 +137,13 @@ export function createSchedulingBundle(
 	): RouteCostFunding | undefined {
 		if (explicit !== undefined) return explicit;
 		const actualConnectionId = connectionId ?? liveAttemptConnectionId(callTelemetry?.attemptId);
-		if (actualConnectionId !== undefined) return routeFundingForConnection(current, actualConnectionId);
+		if (actualConnectionId !== undefined) return resolveBudgetRouteForConnection(current, actualConnectionId);
 		const role = callTelemetry?.agent.role;
-		if (role === "main") return routeFundingForConnection(current, mainRoute(current)?.connection ?? null);
+		if (role === "main") return resolveBudgetRouteForConnection(current, mainRoute(current)?.connection ?? null);
 		if (role === "compaction")
-			return routeFundingForConnection(current, routeOf(current, "compaction").targets[0]?.connection ?? null);
+			return resolveBudgetRouteForConnection(current, routeOf(current, "compaction").targets[0]?.connection ?? null);
 		if (role === "memory")
-			return routeFundingForConnection(current, routeOf(current, "memory").targets[0]?.connection ?? null);
+			return resolveBudgetRouteForConnection(current, routeOf(current, "memory").targets[0]?.connection ?? null);
 		return undefined;
 	}
 
@@ -150,46 +155,59 @@ export function createSchedulingBundle(
 
 	const extension: DomainExtension = {
 		async start() {
-			const noteCeilingChange = ({ diff, settings, source }: ConfigChangePayload): void => {
-				if (!diff.hotReload.includes("safety.limits.sessionCostUsd")) return;
-				ceilingChange = {
-					ceilingUsd: settings.safety.limits.sessionCostUsd,
-					source,
-					at: performance.now(),
-				};
+			const noteConfigChange = ({ diff, settings, previous, source }: ConfigChangePayload): void => {
+				if (diff.hotReload.includes("safety.limits.sessionCostUsd")) {
+					ceilingChange = {
+						ceilingUsd: settings.safety.limits.sessionCostUsd,
+						source,
+						at: performance.now(),
+					};
+				}
+				meteredGuard.onSettingsChanged(previous, settings);
 			};
 			// A raise saved to settings, or one made for this session alone, can release a hold (#424, #434).
+			// Connection, funding, or metered policy edits also invalidate affected metered grants (#90).
 			unsubscribes.push(
-				config.onChange("hotReload", noteCeilingChange),
-				context.bus.subscribe("config.session_changed", noteCeilingChange),
+				config.onChange("hotReload", noteConfigChange),
+				config.onChange("nextTurn", noteConfigChange),
+				config.onChange("restartRequired", noteConfigChange),
+				context.bus.subscribe("config.session_changed", noteConfigChange),
+				context.bus.subscribe("session.started", () => meteredGuard.invalidateAll("approval unavailable")),
+				context.bus.subscribe("session.created", () => meteredGuard.invalidateAll("approval unavailable")),
+				context.bus.subscribe("session.parked", () => meteredGuard.invalidateAll("approval unavailable")),
+				context.bus.subscribe("session.reattached", () => meteredGuard.invalidateAll("approval unavailable")),
+				context.bus.subscribe("session.ended", () => meteredGuard.invalidateAll("approval unavailable")),
 			);
 			unsubscribes.push(
 				context.bus.subscribe("run.enqueued", (payload) => {
 					const ceilingUsd = ceilingNow();
 					if (ceilingUsd <= 0) return;
 					const route =
-						routeFundingForConnection(currentSettings(), payload?.connectionId) ??
+						resolveBudgetRouteForConnection(currentSettings(), payload?.connectionId) ??
 						(payload?.runtimeId ? { runtime: getRuntimeRegistry().get(payload.runtimeId) ?? payload.runtimeId } : undefined);
 					const spend = spendNow();
 					const verdict = budgetVerdict(ceilingUsd, spend.usd, route);
 					if (verdict !== "under") {
-						context.bus.emit("budget.alerted", {
+						const breakdown = captureStopBreakdown();
+						const alert: BudgetAlertPayload & Pick<BudgetBlockView, "breakdown"> = {
 							level: verdict,
 							currentUsd: spend.usd,
 							ceilingUsd,
 							pricing: spend.pricing,
-						} satisfies BudgetAlertPayload);
+							...(breakdown ? { breakdown } : {}),
+						};
+						context.bus.emit("budget.alerted", alert);
 					}
 				}),
 			);
 		},
 		async stop() {
+			meteredGuard.stop();
 			for (const off of unsubscribes) off();
 			unsubscribes.length = 0;
 		},
 	};
 
-	let neverWaitForRaise: () => boolean = () => false;
 	const contract: SchedulingContract = {
 		ceilingUsd: ceilingNow,
 		preflight: (route) => {
@@ -197,8 +215,12 @@ export function createSchedulingBundle(
 			const effectiveCeiling = route !== undefined && !routeCarriesSpendCeiling(route) ? 0 : ceilingUsd;
 			return { verdict, currentUsd: spend.usd, ceilingUsd: effectiveCeiling, pricing: spend.pricing };
 		},
+		admitMeteredCall: async (target) => {
+			await meteredGuard.admit(target);
+		},
 		admitPaidRequest: async ({
 			waitForRaise,
+			target,
 			additionalUsd: additional = 0,
 			additionalPricing,
 			getCeilingUsd,
@@ -206,13 +228,26 @@ export function createSchedulingBundle(
 			connectionId,
 			contextTokens,
 			onBlocked,
-			telemetry,
+			telemetry: callTelemetry,
 			signal,
 		}) => {
-			let held: { block: BudgetAlertPayload; since: number } | undefined;
+			const effectiveSignal = signal ?? target?.signal;
+			const targetWithSignal =
+				target !== undefined
+					? effectiveSignal !== undefined && target.signal === undefined
+						? { ...target, signal: effectiveSignal }
+						: target
+					: undefined;
+			let meteredReceipt: MeteredApprovalReceipt | undefined;
+			if (targetWithSignal !== undefined) {
+				// Enforce metered consent once before any ceiling or budget-exempt return; never re-ask in the ceiling poll loop.
+				meteredReceipt = await meteredGuard.admit(targetWithSignal);
+			}
+			const effectiveConnectionId = connectionId ?? targetWithSignal?.connectionId;
+			let held: { block: BudgetAlertPayload & Pick<BudgetBlockView, "breakdown">; since: number } | undefined;
 			// The hold is journaled once, when it ends, for the call it held (#424).
 			const recordHold = (outcome: EventPayload<"budget.held">["outcome"], ceilingUsd?: number): void => {
-				if (!telemetry || !held) return;
+				if (!callTelemetry || !held) return;
 				const { block, since } = held;
 				const raised = outcome === "raised" && ceilingUsd !== undefined;
 				const by = raised && ceilingChange?.ceilingUsd === ceilingUsd && ceilingChange.at >= since ? ceilingChange : null;
@@ -229,48 +264,65 @@ export function createSchedulingBundle(
 						// A raise no settings change accounts for keeps no raisedBy rather than a placeholder source (#434, C3).
 						...(raised ? { raisedToUsd: ceilingUsd, ...(by ? { raisedBy: by.source } : {}) } : {}),
 					},
-					telemetry,
+					callTelemetry,
 				);
 			};
 			for (;;) {
-				const effectiveRoute = resolveAdmissionRoute(route, connectionId, telemetry, currentSettings());
+				const current = currentSettings();
+				const effectiveRoute =
+					route !== undefined
+						? route
+						: targetWithSignal !== undefined
+							? resolveMeteredRouteFacts(current, targetWithSignal).budgetRoute
+							: resolveAdmissionRoute(undefined, effectiveConnectionId, callTelemetry, current);
 				if (effectiveRoute !== undefined && !routeCarriesSpendCeiling(effectiveRoute)) {
-					if (held) recordHold("cleared", 0);
+					if (held) {
+						if (targetWithSignal !== undefined && meteredReceipt !== undefined) {
+							meteredGuard.reverifyAfterWait(targetWithSignal, meteredReceipt);
+						}
+						recordHold("cleared", 0);
+					}
 					return;
 				}
 				const ceilingUsd = getCeilingUsd?.() ?? ceilingNow();
 				// No ceiling compares nothing, so an uncapped session's calls pay for no flush and no seed.
-				const spent = ceilingUsd > 0 ? await settledSpend(telemetry?.attemptId) : null;
+				const spent = ceilingUsd > 0 ? await settledSpend(callTelemetry?.attemptId) : null;
 				// Read after the settled spend and against the same fold, on every retry, so a call that settled while
 				// admission flushed is counted once: in the spend, not again in the projection (#434).
 				const additionalUsd = typeof additional === "function" ? additional() : additional;
 				const spend = (spent?.usd ?? 0) + additionalUsd;
 				if (!sessionCeilingReached(spend, ceilingUsd)) {
-					if (held)
+					if (held) {
+						if (targetWithSignal !== undefined && meteredReceipt !== undefined) {
+							meteredGuard.reverifyAfterWait(targetWithSignal, meteredReceipt);
+						}
 						recordHold(ceilingUsd <= 0 ? "removed" : ceilingUsd > held.block.ceilingUsd ? "raised" : "cleared", ceilingUsd);
+					}
 					return;
 				}
-				if (signal?.aborted) {
+				if (effectiveSignal?.aborted) {
 					recordHold("aborted");
-					throw signal.reason ?? new Error("budget wait aborted");
+					throw effectiveSignal.reason ?? new Error("budget wait aborted");
 				}
 				if (!held) {
 					const pricing = combineBudgetPricing(spent?.pricing, additionalUsd > 0 ? additionalPricing : undefined);
-					const block: BudgetAlertPayload = {
+					const breakdown = captureStopBreakdown();
+					const block: BudgetAlertPayload & Pick<BudgetBlockView, "breakdown"> = {
 						level: spend > ceilingUsd ? "over" : "at",
 						currentUsd: spent?.usd ?? 0,
 						...(additionalUsd > 0 ? { projectedUsd: additionalUsd } : {}),
 						ceilingUsd,
 						...(contextTokens !== undefined ? { contextTokens } : {}),
 						...(pricing ? { pricing } : {}),
+						...(breakdown ? { breakdown } : {}),
 					};
 					held = { block, since: performance.now() };
 					onBlocked?.(block);
 					context.bus.emit("budget.alerted", block);
-					const crossing = JSON.stringify([telemetry?.sessionId, ceilingUsd]);
-					if (telemetry && !crossings.has(crossing)) {
-						const { currentUsd: spendUsd, pricing: _pricing, ...rest } = block;
-						if (telemetryHub().emit("budget.crossed", { ...rest, spendUsd }, telemetry)) crossings.add(crossing);
+					const crossing = JSON.stringify([callTelemetry?.sessionId, ceilingUsd]);
+					if (callTelemetry && !crossings.has(crossing)) {
+						const { currentUsd: spendUsd, pricing: _pricing, breakdown: _breakdown, ...rest } = block;
+						if (telemetryHub().emit("budget.crossed", { ...rest, spendUsd }, callTelemetry)) crossings.add(crossing);
 					}
 				}
 				if (!waitForRaise || neverWaitForRaise()) {
@@ -281,13 +333,13 @@ export function createSchedulingBundle(
 					await new Promise<void>((resolve, reject) => {
 						const onAbort = (): void => {
 							clearTimeout(timer);
-							reject(signal?.reason ?? new Error("budget wait aborted"));
+							reject(effectiveSignal?.reason ?? new Error("budget wait aborted"));
 						};
 						const timer = setTimeout(() => {
-							signal?.removeEventListener("abort", onAbort);
+							effectiveSignal?.removeEventListener("abort", onAbort);
 							resolve();
 						}, 250);
-						signal?.addEventListener("abort", onAbort, { once: true });
+						effectiveSignal?.addEventListener("abort", onAbort, { once: true });
 					});
 				} catch (error) {
 					recordHold("aborted");

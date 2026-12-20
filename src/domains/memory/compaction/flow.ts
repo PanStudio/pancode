@@ -42,6 +42,7 @@ import {
 	walkSideRouteChain,
 } from "../../providers/index.js";
 import type { SchedulingContract } from "../../scheduling/contract.js";
+import type { MeteredTarget } from "../../scheduling/index.js";
 import type { SessionContract } from "../../session/contract.js";
 import type { CompactionSummaryEntry, CompactionTrigger, SessionEntry } from "../../session/entries.js";
 import {
@@ -95,6 +96,8 @@ export type CompactionFlowBudget = Pick<
 export interface CompactionFlowAdmission {
 	scheduling?: SchedulingContract;
 	headless?: boolean;
+	/** Foreground blocking compaction may ask for metered consent; speculative/background work skips (#90). */
+	interaction?: "foreground" | "background";
 	getCeilingUsd?: () => number;
 	/** Information-flow admission of the summarizer request; the block reason or null. */
 	admitFlow?: (destination: { connectionId: string; runtimeId: string; wireModelId: string }) => string | null;
@@ -110,6 +113,9 @@ export type CompactionReplay = (
 
 interface CompactionResolution extends SideCallAuth {
 	model: EngineModel;
+	connection: ResolvedRuntimeConnection["connection"];
+	runtime: ResolvedRuntimeConnection["runtime"];
+	pricing: EffectivePricing;
 	pricedBy: ResolvedRuntimeConnection["pricedBy"];
 	freeRule?: ResolvedRuntimeConnection["freeRule"];
 	/** The summarizer route's rates, so its connection-rates calls are priced from their settled counts (#434). */
@@ -205,10 +211,14 @@ async function resolveCompactionTarget(
 			discoveredSlots: status.probeCapabilities?.parallelSlots,
 		}) ??
 		(endpointKey === null ? undefined : endpointCapacitiesForStatuses(providers.list())[routerEndpointKey(endpointKey)]);
+	const pricing = resolveEffectivePricing(route.connection, route.runtime, route.wireModelId);
 	return {
 		model,
+		connection: route.connection,
+		runtime: route.runtime,
+		pricing,
 		...pricingBasisFields(route),
-		rates: resolveEffectivePricing(route.connection, route.runtime, route.wireModelId).rates,
+		rates: pricing.rates,
 		connectionId: route.connectionId,
 		runtimeId: route.runtime.id,
 		...(route.runtime.tier !== undefined ? { runtimeTier: route.runtime.tier } : {}),
@@ -222,30 +232,64 @@ async function resolveCompactionTarget(
 	};
 }
 
-/** What a compaction needs of telemetry: its session's journal. */
+function buildCompactionSummaryTarget(
+	route: CompactionResolution,
+	sessionId: string,
+	trigger: CompactionTrigger | undefined,
+	interaction: "foreground" | "background",
+	signal?: AbortSignal,
+): MeteredTarget {
+	return {
+		connectionId: route.connectionId,
+		runtimeId: route.runtimeId,
+		wireModelId: route.wireModelId,
+		origin: trigger ? `compaction (${trigger})` : "compaction",
+		interaction,
+		sessionId,
+		connection: route.connection,
+		runtime: route.runtime,
+		pricing: route.pricing,
+		...(signal ? { signal } : {}),
+	};
+}
+
 /**
- * Checks one summary call against the session cost ceiling. An unpriced route
- * projects nothing, but the session's settled spend may already be at the
- * ceiling, so the check runs whatever the route's pricing.
+ * Checks one summary call against metered consent and the session cost ceiling (#90).
+ * An unpriced route projects nothing, but the session's settled spend may already be at the
+ * ceiling and metered consent still applies per resolved destination.
  */
 async function admitCompactionSummaryCall(
 	admission: CompactionFlowAdmission | undefined,
 	hold: AdmissionHold,
+	target: MeteredTarget,
 	signal?: AbortSignal,
-	connectionId?: string,
+	skipCeilingPreflight = false,
 ): Promise<void> {
-	await admission?.scheduling?.admitPaidRequest?.({
-		waitForRaise: admission.headless !== true,
-		...(connectionId !== undefined ? { connectionId } : {}),
-		...(admission.getCeilingUsd ? { getCeilingUsd: admission.getCeilingUsd } : {}),
-		// The ceiling held this summary call, so its admission stage reads as a budget wait (#424, #434).
-		onBlocked: () => {
-			hold.waitedOn = "budget";
-		},
-		...(signal ? { signal } : {}),
-	});
+	const scheduling = admission?.scheduling;
+	if (!scheduling) return;
+	if (skipCeilingPreflight) {
+		await scheduling.admitMeteredCall?.(target);
+		return;
+	}
+	const foreground = (admission.interaction ?? "foreground") === "foreground";
+	if (scheduling.admitPaidRequest) {
+		await scheduling.admitPaidRequest({
+			waitForRaise: foreground && admission.headless !== true,
+			target,
+			connectionId: target.connectionId,
+			...(admission.getCeilingUsd ? { getCeilingUsd: admission.getCeilingUsd } : {}),
+			// The ceiling held this summary call, so its admission stage reads as a budget wait (#424, #434).
+			onBlocked: () => {
+				hold.waitedOn = "budget";
+			},
+			...(signal ? { signal } : {}),
+		});
+	} else {
+		await scheduling.admitMeteredCall?.(target);
+	}
 }
 
+/** What a compaction needs of telemetry: its session's journal. */
 export type CompactionTelemetry = Pick<TelemetryContract, "acquireTelemetrySession">;
 
 export async function runCompactionFlow(
@@ -321,10 +365,24 @@ export async function runCompactionFlow(
 		} = budget ?? {};
 		const main = mainRoute(settings);
 		// A call's own signal wakes it when parked in admission, a split fold's sibling failure included (MD10).
-		const admitSummary = async (hold: AdmissionHold, connectionId: string, signal?: AbortSignal): Promise<void> => {
-			if (admission?.summaryAdmitted) return;
-			await budget?.beforeSummaryCall?.(hold, signal);
-			await admitCompactionSummaryCall(admission, hold, signal ?? budget?.signal, connectionId);
+		// Ceiling preflight (`summaryAdmitted`) is separate from per-send metered consent: even when a recursive
+		// fallback already passed ceiling preflight, each actual destination still requires metered permission (#90).
+		const admitSummary = async (
+			hold: AdmissionHold,
+			route: CompactionResolution,
+			signal?: AbortSignal,
+			skipCeilingPreflight = admission?.summaryAdmitted === true,
+		): Promise<void> => {
+			const effectiveSignal = signal ?? budget?.signal;
+			const target = buildCompactionSummaryTarget(
+				route,
+				meta.id,
+				trigger,
+				admission?.interaction ?? "foreground",
+				effectiveSignal,
+			);
+			if (!skipCeilingPreflight) await budget?.beforeSummaryCall?.(hold, signal);
+			await admitCompactionSummaryCall(admission, hold, target, effectiveSignal, skipCeilingPreflight);
 		};
 		// Two summaries admitted together both read the same settled spend, so under a cost ceiling a split fold's pair
 		// runs in sequence and the second is admitted against what the first spent (MD2, MD10).
@@ -433,19 +491,27 @@ export async function runCompactionFlow(
 					...(settings.context.compaction.provider === "native" && !nativeEnabled
 						? { providerFallbackReason: "non-codex-or-compaction-override" }
 						: {}),
-					// Native rejection and its first portable retry share one transaction admission (#423); a split fold's second
-					// portable summary is a new request and is admitted on its own.
-					beforeSummaryCall: (hold, signal) => {
+					// Native rejection and its first portable retry share ceiling preflight (#423), never per-send metered
+					// permission across sends or targets (#90); a split fold's second summary runs full admission on its own.
+					beforeSummaryCall: async (hold, signal) => {
 						if (flowViolation !== undefined && flowViolation !== null)
 							throw markRouteRefusal(tagCompactionFailure(new Error(`compaction refused: ${flowViolation}`), "refused"));
-						if (!nativeEnabled || !providerCompaction) return admitSummary(hold, route.connectionId, signal);
-						if (nativeAdmission === undefined) {
-							nativeAdmission = admitSummary(hold, route.connectionId, signal);
-							return nativeAdmission;
+						if (!nativeEnabled || !providerCompaction) {
+							await admitSummary(hold, route, signal);
+							return;
 						}
-						if (nativeAdmissionShared) return admitSummary(hold, route.connectionId, signal);
+						if (nativeAdmission === undefined) {
+							nativeAdmission = admitSummary(hold, route, signal);
+							await nativeAdmission;
+							return;
+						}
+						if (nativeAdmissionShared) {
+							await admitSummary(hold, route, signal);
+							return;
+						}
 						nativeAdmissionShared = true;
-						return nativeAdmission;
+						await nativeAdmission;
+						await admitSummary(hold, route, signal, true);
 					},
 					...(summarize ? { summarize } : {}),
 					onCall: () => {

@@ -19,6 +19,7 @@ import {
 	sessionCeilingReached,
 	suggestedSessionCostCeilingUsd,
 } from "../../domains/scheduling/budget.js";
+import type { MeteredTarget } from "../../domains/scheduling/index.js";
 import type { createEngineAgent } from "../../engine/agent.js";
 import { setGlobalDefaultMaxOutputTokens } from "../../engine/apis/index.js";
 import { estimateInputTokensFromContext } from "../../engine/apis/output-budget.js";
@@ -38,6 +39,8 @@ type AdmissionHold = { waitedOn?: "budget"; inputTokens?: number; anchored?: boo
 export function createStreamAdmission(scope: AgentBuildScope, watchdog: StallWatchdog) {
 	const { deps, state, context, persistence, middlewareToolChoice } = scope.rt;
 	const { firstTokenLimitMs, clearStallTimer, armStallTimer } = watchdog;
+	// Original destination for the active turn so fallback moves are labeled relative to it (#90).
+	let turnOriginRoute: { runIdentity: unknown; connectionId: string; wireModelId: string } | null = null;
 
 	// One span covers Pi's whole pre-invocation gate; `waitedOn` names the ceiling that held it, so a
 	// budget wait reads as admission and never as a stall (#424, #434).
@@ -122,12 +125,38 @@ export function createStreamAdmission(scope: AgentBuildScope, watchdog: StallWat
 				block: true,
 				reason: `Context window exceeded: input ${input} + output ${output}, window ${view.effectiveWindow ?? "unknown"}. ${turnAdmissionRemedy(scope.localRuntime, input)}`,
 			};
-		if (
-			deps.scheduling &&
+		// Snapshot current destination scalars after fit/data checks so awaits can verify route identity (#90).
+		const targetConnectionId = scope.localRuntime.connectionId;
+		const targetRuntimeId = scope.localRuntime.runtimeId;
+		const targetWireModelId = scope.localRuntime.wireModelId;
+		const targetResolution = scope.localRuntime.runtimeResolution;
+		const runId = scope.runIdentity;
+		if (turnOriginRoute === null || turnOriginRoute.runIdentity !== runId) {
+			turnOriginRoute = {
+				runIdentity: runId,
+				connectionId: targetConnectionId,
+				wireModelId: targetWireModelId,
+			};
+		}
+		const targetOrigin =
+			turnOriginRoute.connectionId !== targetConnectionId || turnOriginRoute.wireModelId !== targetWireModelId
+				? `main fallback from ${turnOriginRoute.connectionId}/${turnOriginRoute.wireModelId}`
+				: "main";
+		if (deps.scheduling) {
 			// A provider that reports its own per-call cost reaches the ceiling even with no rates to project.
-			(pricesCalls(scope.localRuntime.runtimeResolution.pricedBy) ||
-				scope.localRuntime.runtimeResolution.runtime.reportsCallCost === true)
-		) {
+			const pricedOrProviderReporting =
+				pricesCalls(targetResolution.pricedBy) || targetResolution.runtime.reportsCallCost === true;
+			const meteredTarget: MeteredTarget = {
+				connectionId: targetConnectionId,
+				runtimeId: targetRuntimeId,
+				wireModelId: targetWireModelId,
+				origin: targetOrigin,
+				interaction: "foreground",
+				sessionId: deps.sessionId?.() ?? null,
+				connection: targetResolution.connection,
+				runtime: targetResolution.runtime,
+				...(streamOptions?.signal ? { signal: streamOptions.signal } : {}),
+			};
 			const recordBlock = (block: BudgetAlertPayload): void => {
 				hold.waitedOn = "budget";
 				persistence.appendBudgetBlock({
@@ -137,11 +166,10 @@ export function createStreamAdmission(scope: AgentBuildScope, watchdog: StallWat
 				});
 			};
 			try {
-				if (deps.scheduling.admitPaidRequest) {
-					// A ceiling wait is the operator's decision, not a silent provider.
-					// The watchdog re-arms through it as it does through a running
-					// tool, so a budget stop is never aborted and retried as a stream
-					// stall (#423).
+				if (pricedOrProviderReporting && deps.scheduling.admitPaidRequest) {
+					// Both metered consent and ceiling waits are operator decisions, not a silent provider.
+					// The watchdog re-arms through them as it does through a running tool, so neither
+					// wait is aborted and retried as a stream stall (#423, #90).
 					scope.preInvocationStage = "budget admission";
 					scope.stallSuspendDepth += 1;
 					// Parked at the ceiling this is PanCode's queue, and no provider has heard of the request.
@@ -149,6 +177,7 @@ export function createStreamAdmission(scope: AgentBuildScope, watchdog: StallWat
 					try {
 						await deps.scheduling.admitPaidRequest({
 							waitForRaise: deps.headless !== true,
+							target: meteredTarget,
 							additionalUsd: () => scope.unsettledSpendUsd,
 							getCeilingUsd: () => deps.getSettings().safety.limits.sessionCostUsd,
 							contextTokens: input,
@@ -156,7 +185,7 @@ export function createStreamAdmission(scope: AgentBuildScope, watchdog: StallWat
 								recordBlock(block);
 								parked = {
 									sentAt: Date.now(),
-									modelId: scope.localRuntime.wireModelId,
+									modelId: targetWireModelId,
 									firstByteAt: null,
 									bytesObservable: false,
 								};
@@ -188,7 +217,26 @@ export function createStreamAdmission(scope: AgentBuildScope, watchdog: StallWat
 						scope.lastActivityAt = performance.now();
 						if (parked !== null) (parked as ModelRequestFacts).admission = null;
 					}
-				} else {
+				} else if (!pricedOrProviderReporting && deps.scheduling.admitMeteredCall) {
+					scope.preInvocationStage = "budget admission";
+					scope.stallSuspendDepth += 1;
+					try {
+						await deps.scheduling.admitMeteredCall(meteredTarget);
+					} finally {
+						scope.stallSuspendDepth -= 1;
+						scope.lastActivityAt = performance.now();
+					}
+				} else if (pricedOrProviderReporting) {
+					if (deps.scheduling.admitMeteredCall) {
+						scope.preInvocationStage = "budget admission";
+						scope.stallSuspendDepth += 1;
+						try {
+							await deps.scheduling.admitMeteredCall(meteredTarget);
+						} finally {
+							scope.stallSuspendDepth -= 1;
+							scope.lastActivityAt = performance.now();
+						}
+					}
 					const { currentUsd, ceilingUsd, pricing } = deps.scheduling.preflight();
 					if (sessionCeilingReached(currentUsd + scope.unsettledSpendUsd, ceilingUsd)) {
 						recordBlock({
@@ -206,7 +254,13 @@ export function createStreamAdmission(scope: AgentBuildScope, watchdog: StallWat
 				return { block: true, reason: error instanceof Error ? error.message : String(error) };
 			}
 		}
-		if (state.activeInterruptReason !== null || state.runtime !== scope.localRuntime) {
+		if (
+			state.activeInterruptReason !== null ||
+			state.runtime !== scope.localRuntime ||
+			scope.localRuntime.connectionId !== targetConnectionId ||
+			scope.localRuntime.runtimeId !== targetRuntimeId ||
+			scope.localRuntime.wireModelId !== targetWireModelId
+		) {
 			return { block: true, reason: "Request ownership changed while waiting for budget approval." };
 		}
 		if (observationTracing())

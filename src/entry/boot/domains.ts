@@ -132,6 +132,15 @@ export async function loadBootDomains(input: BootDomainsInput) {
 	// Dispatch resolves worker connections through the session's effective
 	// settings view once it exists (wired in orchestrator.ts after the config
 	// contract loads); until then it falls back to the shared snapshot.
+	const operatorAsk =
+		!options.headless && (!options.acp || acpInterviews)
+			? {
+					available: () => cells.registryState.askUserHandler !== null,
+					ask: (q: Parameters<typeof cells.askUserBridge>[0], o?: Parameters<typeof cells.askUserBridge>[1]) =>
+						cells.askUserBridge(q, o),
+				}
+			: undefined;
+	const getSessionId = (): string | null => cells.sessionOriginForDispatch?.()?.id ?? null;
 	const dispatchModule = createDispatchDomainModule(
 		{
 			getCapabilityGate: () => capabilityGate,
@@ -152,14 +161,7 @@ export async function loadBootDomains(input: BootDomainsInput) {
 			},
 			// The merge card rides the same attended gate, and asks through
 			// whichever ask_user handler the TUI or the ACP client has by then.
-			...(!options.headless && (!options.acp || acpInterviews)
-				? {
-						operatorAsk: {
-							available: () => cells.registryState.askUserHandler !== null,
-							ask: (q, o) => cells.askUserBridge(q, o),
-						},
-					}
-				: {}),
+			...(operatorAsk ? { operatorAsk } : {}),
 			getSettings: () => cells.effectiveSettingsForDispatch?.(),
 			beforeLandSnapshot: async (cwd) => {
 				if (cells.getCurrentSettings().safety.snapshots === "off") return;
@@ -184,7 +186,7 @@ export async function loadBootDomains(input: BootDomainsInput) {
 				workerFlowPolicyInput(cells.safety?.policy?.informationFlow?.() ?? EMPTY_INFORMATION_FLOW_POLICY),
 			// Stamps every run with the session that dispatched it, which is what
 			// keeps a sibling PanCode process's runs and batches out of this one.
-			getSessionId: () => cells.sessionOriginForDispatch?.()?.id ?? null,
+			getSessionId,
 			getSessionParentId: () => cells.sessionOriginForDispatch?.()?.parentSessionId ?? null,
 			getSessionOrigin: () => cells.sessionOriginForDispatch?.() ?? null,
 			// The domain owns the durable journal here, not the dispatch
@@ -248,9 +250,13 @@ export async function loadBootDomains(input: BootDomainsInput) {
 				noSkills: options.noSkills === true || options.headless?.noSkills === true,
 				noMcp: options.noMcp === true,
 			}),
-			// Budget alerts and the plan baseline read the ceiling through the
-			// session's effective view, where `--max-cost-usd` sets it.
-			createSchedulingDomainModule({ getSettings: () => cells.effectiveSettingsForDispatch?.() }),
+			// Budget alerts, metered consent, and the plan baseline read the session's
+			// effective settings view, live operator bridge, and owner session id.
+			createSchedulingDomainModule({
+				getSettings: () => cells.effectiveSettingsForDispatch?.(),
+				...(operatorAsk ? { operatorAsk } : {}),
+				getSessionId,
+			}),
 			dispatchModule,
 			{
 				name: "memory",

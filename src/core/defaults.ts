@@ -29,6 +29,7 @@ import type {
 import type {
 	MEMORY_DELIVERY_MODES,
 	MEMORY_LESSONS_MODES,
+	METERED_CALL_POLICIES,
 	SEMANTIC_MODALITIES,
 	SESSION_ATTACH_VALUES,
 	STORE_BACKEND_KINDS,
@@ -636,8 +637,11 @@ export interface ContextSettings {
 	wiki: { autoUpdate: boolean };
 }
 
+export type MeteredCallPolicy = (typeof METERED_CALL_POLICIES)[number];
+
 export interface SafetySettings {
 	autonomy: AutonomyLevel;
+	meteredCalls: MeteredCallPolicy;
 	limits: {
 		sessionCostUsd: number;
 		chatToolCallsPerTurn: number;

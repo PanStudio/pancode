@@ -12,7 +12,9 @@ import { resolveSideRoute, walkSideRouteChain } from "../domains/providers/cold-
 import type { ProvidersContract } from "../domains/providers/contract.js";
 import { modelEndpointKey, registerForegroundStream } from "../domains/providers/endpoint-capacity.js";
 import { supportsVisionSidecarRuntime, visionSidecarRuntimeRefusal } from "../domains/providers/image-input.js";
+import { resolveEffectivePricing } from "../domains/providers/index.js";
 import { resolveRuntimeConnection } from "../domains/providers/runtime-resolution.js";
+import type { SchedulingContract } from "../domains/scheduling/contract.js";
 import type { SessionContract } from "../domains/session/contract.js";
 import type { CallScope } from "../domains/telemetry/call-scope.js";
 import { openCallScope } from "../domains/telemetry/call-scope.js";
@@ -34,10 +36,20 @@ interface VisionAnalysis {
 	answer: string;
 }
 
+export interface VisionSidecarAnalyzeOptions {
+	interaction?: "foreground" | "background";
+	origin?: string;
+}
+
 export interface VisionSidecar {
 	configured(): boolean;
 	label(): string | null;
-	analyze(images: ReadonlyArray<ImageContent>, question: string, signal?: AbortSignal): Promise<VisionAnalysis>;
+	analyze(
+		images: ReadonlyArray<ImageContent>,
+		question: string,
+		signal?: AbortSignal,
+		options?: VisionSidecarAnalyzeOptions,
+	): Promise<VisionAnalysis>;
 }
 
 export const VISION_LIMITS = {
@@ -266,6 +278,7 @@ export function createVisionSidecar(input: {
 	/** Each request is a `helper` call with purpose `vision`, in the current session's journal (memory design 4.5). */
 	telemetry?: Pick<TelemetryContract, "acquireTelemetrySession"> | undefined;
 	session?: Pick<SessionContract, "current"> | undefined;
+	scheduling?: Pick<SchedulingContract, "admitMeteredCall"> | undefined;
 }): VisionSidecar {
 	const firstTarget = () =>
 		resolveSideRoute(input.providers, input.getSettings(), "vision", { announce: false }).targets[0] ?? null;
@@ -280,16 +293,17 @@ export function createVisionSidecar(input: {
 				selected.target.connection
 			);
 		},
-		async analyze(images, question, signal) {
+		async analyze(images, question, signal, options) {
 			const resolution = resolveSideRoute(input.providers, input.getSettings(), "vision");
 			if (resolution.status !== "routed" || resolution.targets.length === 0) {
 				throw new Error(resolution.explanation[0] ?? "no vision route is configured");
 			}
+			const originSessionId = input.session?.current()?.id ?? null;
 			return walkSideRouteChain({
 				providers: input.providers,
 				role: "vision",
 				resolution,
-				sessionId: input.session?.current()?.id ?? null,
+				sessionId: originSessionId,
 				...(signal ? { signal } : {}),
 				run: async (entry) => {
 					const connectionId = entry.target.connection;
@@ -330,6 +344,20 @@ export function createVisionSidecar(input: {
 					if (!route.capabilityDecisions.vision)
 						throw markRouteRefusal(new Error("vision connection does not advertise image input"));
 					if (!route.connection.url) throw markRouteRefusal(new Error("vision connection has no URL"));
+					const pricing = resolveEffectivePricing(route.connection, route.runtime, route.wireModelId);
+					// Metered consent runs before auth or inference; denial propagates directly without chain fallback (#90).
+					await input.scheduling?.admitMeteredCall?.({
+						connectionId: route.connectionId,
+						runtimeId: route.runtimeId,
+						wireModelId: route.wireModelId,
+						origin: options?.origin ?? "vision sidecar",
+						interaction: options?.interaction ?? "background",
+						sessionId: originSessionId,
+						connection: route.connection,
+						runtime: route.runtime,
+						pricing,
+						...(signal ? { signal } : {}),
+					});
 					const credential = connectionRequiresAuth(route.connection, route.runtime)
 						? await input.providers.auth.resolveForConnection(
 								route.connection,

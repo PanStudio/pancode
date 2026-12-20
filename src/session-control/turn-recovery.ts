@@ -426,8 +426,10 @@ export function createTurnRecovery(deps: TurnRecoveryDeps): TurnRecovery {
 	const waitsOutRateLimit = (failure: RecoveryFailure): boolean =>
 		deps.isYolo?.() === true && isRateLimitFailure(failure);
 	// A stated wait is worth sitting out in every mode, whatever the failure's own class would have said about retrying.
+	// Metered call policy denials are always terminal and never retried (#90).
 	const retryableFailure = (failure: RecoveryFailure, message?: unknown): boolean =>
-		isRetryableRecoveryFailure(failure) || waitsOutRateLimit(failure) || statedRetryWaitMs(message, failure) !== null;
+		!failure.message.startsWith("Metered call denied:") &&
+		(isRetryableRecoveryFailure(failure) || waitsOutRateLimit(failure) || statedRetryWaitMs(message, failure) !== null);
 	// Stream-stall retries spend `chat.retry.maxRetries` like any other retry; no lower cap overrides the setting (#66).
 	const streamStallLimit = (): number => deps.retrySettings().maxRetries;
 	/** Whether the next attempt can happen at all: a stated wait spends the chain's time, anything else its attempts. */

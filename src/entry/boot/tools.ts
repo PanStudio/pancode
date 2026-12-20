@@ -237,7 +237,13 @@ export function registerBootTools(input: BootToolsInput) {
 				? { scores: Object.fromEntries(ranked.map((hit) => [hit.id, hit.score])), source: "capability gate" }
 				: null;
 		};
-	const visionSidecar = createVisionSidecar({ getSettings: () => getCurrentSettings(), providers, telemetry, session });
+	const visionSidecar = createVisionSidecar({
+		getSettings: () => getCurrentSettings(),
+		providers,
+		telemetry,
+		session,
+		scheduling: result.getContract("scheduling"),
+	});
 	const jobHost = createJobHost({
 		registry: toolRegistry,
 		bus,

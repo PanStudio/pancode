@@ -5,6 +5,7 @@ import type { BudgetAlertPayload } from "../../core/telemetry/live-events.js";
 import type { BudgetSpendPricing, BudgetVerdict, RouteCostFunding, RunCostCap } from "./budget.js";
 import type { FleetRegistry } from "./cluster.js";
 import type { LocalCapacity } from "./local-capacity.js";
+import type { MeteredTarget } from "./metered-approval.js";
 
 export interface BudgetPreflight {
 	verdict: BudgetVerdict;
@@ -24,9 +25,17 @@ export interface SchedulingContract {
 	 * from the verdict; callers gate paid requests through admitPaidRequest.
 	 */
 	preflight(route?: RouteCostFunding): BudgetPreflight;
+	/**
+	 * Enforce `safety.meteredCalls` consent for a resolved destination (#90).
+	 * Used directly for isolated/budget-exempt sends; `admitPaidRequest` runs the
+	 * same guard once at entry when `target` is supplied.
+	 */
+	admitMeteredCall?(target: MeteredTarget): Promise<void>;
 	/** Park an interactive paid request until the operator raises the ceiling, or reject a headless one. */
 	admitPaidRequest?(options: {
 		waitForRaise: boolean;
+		/** Resolved destination for metered-call consent and connection-specific budget funding (#90). */
+		target?: MeteredTarget;
 		/**
 		 * Cost counted ahead of its settlement. A function is read after admission's settled spend on every retry, so it
 		 * can subtract what that same fold already holds (#434).

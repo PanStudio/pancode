@@ -70,7 +70,15 @@ export function createChatLoopSideRounds(
 				result = await withEndpointSlot(prepared.runtime, (slot) =>
 					sideQuestionRound({
 						...sideCallJournal(prepared.runtime, "btw", prepared.origin),
-						beforeRequest: sideCallAdmission(prepared.origin, slot, options.signal, undefined, prepared.runtime.connectionId),
+						beforeRequest: sideCallAdmission(prepared.origin, slot, options.signal, undefined, {
+							connectionId: prepared.runtime.connectionId,
+							runtimeId: prepared.runtime.runtimeId,
+							wireModelId: prepared.runtime.wireModelId,
+							purpose: "side /btw",
+							interaction: "foreground",
+							connection: prepared.runtime.runtimeResolution.connection,
+							runtime: prepared.runtime.runtimeResolution.runtime,
+						}),
 						admitFlow: () => deps.admitFlow?.(prepared.runtime) ?? null,
 						model: prepared.runtime.agent.state.model,
 						// Read-only: the round appends its own message to this copy, so
@@ -125,7 +133,16 @@ export function createChatLoopSideRounds(
 								...sideCallJournal(resolved, "helper", origin),
 								purpose: "comms",
 								// Refused at the cost ceiling, never parked: a caller on the phone cannot raise it.
-								beforeRequest: sideCallAdmission(origin, slot, request.signal, false, resolved.connectionId),
+								beforeRequest: sideCallAdmission(origin, slot, request.signal, false, {
+									connectionId: resolved.connectionId,
+									runtimeId: resolved.runtimeId,
+									wireModelId: resolved.wireModelId,
+									purpose: "side comms",
+									interaction: "background",
+									connection: resolved.connection,
+									runtime: resolved.runtime,
+									pricing: resolved.pricing,
+								}),
 								// The prompt carries the session's recent transcript, so the send is judged as a turn's would be.
 								admitFlow: () => deps.admitFlow?.(destination) ?? null,
 								model: resolved.model,
@@ -182,13 +199,15 @@ export function createChatLoopSideRounds(
 									runOutOfTurnRound({
 										...sideCallJournal(prepared.runtime, "helper", prepared.origin),
 										purpose: "draft",
-										beforeRequest: sideCallAdmission(
-											prepared.origin,
-											slot,
-											options.signal,
-											undefined,
-											prepared.runtime.connectionId,
-										),
+										beforeRequest: sideCallAdmission(prepared.origin, slot, options.signal, undefined, {
+											connectionId: prepared.runtime.connectionId,
+											runtimeId: prepared.runtime.runtimeId,
+											wireModelId: prepared.runtime.wireModelId,
+											purpose: "side /draft",
+											interaction: "foreground",
+											connection: prepared.runtime.runtimeResolution.connection,
+											runtime: prepared.runtime.runtimeResolution.runtime,
+										}),
 										admitFlow: () => deps.admitFlow?.(prepared.runtime) ?? null,
 										model: prepared.runtime.agent.state.model,
 										// One snapshot for every candidate, read-only as the side question's is.
@@ -241,7 +260,15 @@ export function createChatLoopSideRounds(
 				result = await withEndpointSlot(prepared.runtime, (slot) =>
 					runHandoffRound({
 						...sideCallJournal(prepared.runtime, "handoff", prepared.origin),
-						beforeRequest: sideCallAdmission(prepared.origin, slot, options.signal, undefined, prepared.runtime.connectionId),
+						beforeRequest: sideCallAdmission(prepared.origin, slot, options.signal, undefined, {
+							connectionId: prepared.runtime.connectionId,
+							runtimeId: prepared.runtime.runtimeId,
+							wireModelId: prepared.runtime.wireModelId,
+							purpose: "side /handoff",
+							interaction: "foreground",
+							connection: prepared.runtime.runtimeResolution.connection,
+							runtime: prepared.runtime.runtimeResolution.runtime,
+						}),
 						admitFlow: () => deps.admitFlow?.(prepared.runtime) ?? null,
 						model: prepared.runtime.agent.state.model,
 						// Read-only, exactly as the side-question round treats it.

@@ -147,6 +147,12 @@ export async function runInteractiveSurface(surface: BootSurfaceInput, seams: Bo
 		bus,
 		admitModelFlow: admitSuggestionModelFlow,
 		sessionSpendUsd: suggestionSessionSpendUsd,
+		admitMeteredCall: async (target) => {
+			await result.getContract("scheduling")?.admitMeteredCall?.({
+				...target,
+				sessionId: target.sessionId ?? session?.current()?.id ?? null,
+			});
+		},
 		callJournal: suggestionCallJournal,
 	});
 	termination.onDrain(() => {

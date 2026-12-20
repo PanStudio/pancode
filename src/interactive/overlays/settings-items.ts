@@ -102,6 +102,7 @@ export function buildSettingItems(
 		}),
 		settingItem("chat.modelPicker.recentLimit", String(settings.chat.modelPicker.recentLimit), {}),
 		settingItem("chat.modelPicker.favorites", favorites.length > 0 ? `${favorites.length} pinned` : "(none)", {}),
+		settingItem("safety.meteredCalls", settings.safety.meteredCalls, {}),
 		settingItem("safety.limits.sessionCostUsd", String(settings.safety.limits.sessionCostUsd), {}),
 		settingItem("chat.maxOutputTokens", String(settings.chat.maxOutputTokens), {}),
 		settingItem("context.toolResultMaxBytes", String(settings.context.toolResultMaxBytes), {}),

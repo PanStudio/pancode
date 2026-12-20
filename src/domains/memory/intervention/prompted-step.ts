@@ -41,6 +41,7 @@ const UNANSWERED_REASONS: ReadonlySet<TaskMemoryPolicyReason> = new Set([
 	"quota_retry",
 	"time_budget",
 	"side_share",
+	"metered_approval",
 	"client_error",
 	"information_flow_blocked",
 	"no_client",

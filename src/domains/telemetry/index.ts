@@ -27,9 +27,11 @@ export {
 } from "./cache-physics.js";
 export { openCallScope } from "./call-scope.js";
 export type {
+	PricedSpendRow,
 	TelemetryContract,
 	TelemetryRunReaderBinder,
 	TelemetrySnapshot,
+	TelemetryView,
 	TokenThroughputSnapshot,
 } from "./contract.js";
 export { publishGateDecision } from "./gate-publication.js";
@@ -37,7 +39,7 @@ export { readTaskMemorySpendSummary } from "./memory-spend.js";
 export { READ_MODEL_FOLD } from "./read-model/primitives.js";
 export { explain } from "./read-model.js";
 export { cacheReport, runCacheReport } from "./read-model-cache.js";
-export { costReport, runCostReport } from "./read-model-cost.js";
+export { costReport, describePricedSpend, runCostReport } from "./read-model-cost.js";
 export { callsReport, sessionTelemetry } from "./read-model-reports.js";
 export { type EnqueuedRun, runRowTelemetry, runTelemetry } from "./read-model-runs.js";
 export {

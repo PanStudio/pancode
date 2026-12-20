@@ -7,7 +7,9 @@
  */
 
 import { readPancodeVersion } from "../../core/package-root.js";
+import { renderUsdLimit, renderUsdSpend } from "../../core/telemetry/render.js";
 import { extensionOwnerLabel } from "../../domains/extensions/owner-label.js";
+import { describePricedSpend } from "../../domains/telemetry/index.js";
 import { appendNotice, OPERATOR_COMMAND_ENTRY } from "../command-output.js";
 import { toggleContextBoard } from "../context-board.js";
 import { dispatchCouncilThroughRegistry } from "../council-dispatch.js";
@@ -195,7 +197,29 @@ export function createAppSlash(scope: ApplicationScope) {
 			scope.overlayLifecycle.openTransientAskUserOverlayState(questions, options),
 		arcadeEgg: openArcadeEgg,
 		openSkillsHub: (request) => scope.overlayLifecycle.openSkillsHubState(request),
-		openUsage: (tab) => scope.overlayLifecycle.openUsageOverlayState(tab),
+		openUsage: (tab) => {
+			if (tab === "session") {
+				const view = deps.telemetry.read?.live() ?? null;
+				const spend = deps.telemetry.sessionSpend();
+				const ceilingUsd = deps.getSettings?.().safety.limits.sessionCostUsd ?? 0;
+				const headline = renderUsdSpend(spend.usd, { estimated: spend.estimated, unpriced: spend.unpriced });
+				const ceiling = ceilingUsd > 0 ? `${renderUsdLimit(ceilingUsd)} ceiling` : "no ceiling";
+				let detail: string;
+				if (!view?.pricedSpendRows) {
+					detail = "Spend detail unavailable.";
+				} else {
+					const rows = describePricedSpend(view);
+					detail = rows.length === 0 ? "No priced calls recorded." : rows.map((line) => `  ${line}`).join("\n");
+				}
+				appendNotice(
+					"info",
+					`[usage] Session priced spend: ${headline} of ${ceiling} (safety.limits.sessionCostUsd).\n${detail}`,
+					busNoticeSink,
+					"budget",
+				);
+			}
+			scope.overlayLifecycle.openUsageOverlayState(tab);
+		},
 		openSideQuestion: (question) => scope.overlayLifecycle.openSideQuestionOverlayState(question),
 		openDraft: (request, count) => scope.overlayLifecycle.openDraftOverlayState(request, count),
 		openPromptPreview: (text) => scope.overlayLifecycle.openPromptPreviewOverlayState(text),
