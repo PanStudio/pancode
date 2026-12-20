@@ -8,6 +8,7 @@
 
 import { type Dirent, readdirSync } from "node:fs";
 import { isAbsolute, relative, resolve as resolvePath } from "node:path";
+import { artifactDefaultPath } from "../../core/artifact-paths.js";
 import type { DEFAULT_SETTINGS } from "../../core/defaults.js";
 import { sha256Hex } from "../../core/hash.js";
 import { INTEROP_AGENT_KINDS } from "../../core/interop-agents.js";
@@ -134,7 +135,7 @@ function renderBoundSkillBlock(recipe: AgentRecipe, readOnly = false): string {
 		...(recipe.resultContract?.kind === "architect-plan" && !readOnly
 			? [
 					"For a narrative design, do not load sprint-plan. Load it only to slice an existing plan into an executable sprint.",
-					'For both design and sprint tasks, deliver the required plan with artifact(kind="plan") and no path argument. The result contract reserves the already admitted artifact tool under skill allow-lists; explicit denials and safety gates still apply. In this role, put sprint-plan\'s sprint content in that plan artifact rather than using write for SPRINT.md. Artifact delivery does not end the run: write the plan artifact, then close with a short reply.',
+					`For both design and sprint plan tasks, follow the run's plan contract with artifact(kind="plan"): omit path for the default ${artifactDefaultPath("plan")}, or pass the exact assigned contract path when this run specifies one. The result contract reserves the already admitted artifact tool under skill allow-lists; explicit denials and safety gates still apply. In this role, put sprint-plan's sprint content in that plan artifact rather than using write for SPRINT.md. Artifact delivery does not end the run: write the plan artifact, then close with a short reply.`,
 				]
 			: []),
 	].join("\n");
@@ -726,6 +727,8 @@ export interface WorkerDynamicContext {
 	withheld?: ReadonlyArray<WithheldCapability>;
 	/** Render ledger call guidance only for a known, admitted native tool. */
 	ledgerToolAvailable?: boolean;
+	/** Active architect-plan contract path for mediated writers with `artifact` admitted. */
+	architectPlanPath?: string;
 	/** Structured PANCODE.md fields; null when PANCODE.md is absent or malformed. */
 	project?: ProjectStructuredContext | null;
 	/** The run's own working directory and top-level layout; sent at every tier. */
@@ -1001,6 +1004,21 @@ export function buildDynamicPromptWithHandbook(
 	const requirements = renderDispatchIntentRequirements(req.intent);
 	if (requirements !== null) {
 		messages.push({ id: "dispatch-intent-requirements", body: requirements, contentHash: sha256Hex(requirements) });
+	}
+	if (dynamicContext.architectPlanPath !== undefined) {
+		const defaultPlanPath = artifactDefaultPath("plan");
+		const planPath = dynamicContext.architectPlanPath;
+		const body =
+			planPath === defaultPlanPath
+				? [
+						"# Plan Result Contract",
+						`Deliver the required plan by calling artifact(kind="plan") with no path argument (it lands at ${defaultPlanPath}). Artifact delivery does not end the run: write the plan artifact, then close with a short reply.`,
+					].join("\n")
+				: [
+						"# Plan Result Contract",
+						`Deliver the required plan by calling artifact(kind="plan", path=${JSON.stringify(planPath)}). You must pass that exact path argument; omitting path writes ${defaultPlanPath} and will be refused. Artifact delivery does not end the run: write the plan artifact, then close with a short reply.`,
+					].join("\n");
+		messages.push({ id: "dispatch-architect-plan-contract", body, contentHash: sha256Hex(body) });
 	}
 	if (req.competeStance !== undefined) {
 		const body = competeStanceLiner(req.competeStance);

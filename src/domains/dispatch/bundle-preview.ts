@@ -46,7 +46,7 @@ import type { DispatchDerivedGrants, DispatchPlanTaskResolution, DispatchRequest
 import { withheldLines, writeModeLine } from "./envelope.js";
 import { type EffectiveSettings, judgeRoutedPermit, resolveDispatchEnvelopeStage } from "./envelope-stage.js";
 import { dispatchResultContract } from "./execution-role.js";
-import { architectPlanOutsideWriteRoots } from "./intent-compatibility.js";
+import { architectPlanOutsideWriteRoots, isSelectableArchitectPlan } from "./intent-compatibility.js";
 import { resolveDispatchPathScope } from "./path-scope.js";
 import { resolveDispatchHosts } from "./placement.js";
 import { parseRouteOriginString, routeResolutionSummary } from "./route-decision.js";
@@ -119,8 +119,9 @@ export function createRoutePreview(rt: DispatchRuntime) {
 		settings: EffectiveSettings,
 	): { spec: AgentSpec; capabilityMismatch: CapabilityMismatch | null } {
 		// Resolve the applied contract once here so a caller's summary allowance
-		// on a recipe that carries no summary fails before any model boots.
-		dispatchResultContract(req, recipe);
+		// on a recipe that carries no summary or an invalid architect plan intent
+		// fails before any model boots.
+		const contract = dispatchResultContract(req, recipe);
 		const spec = normalizeAgentSpec(recipe);
 		if (req.requestOrigin === "user" && !isUserVisibleAgent(spec)) {
 			throw new Error(userOriginAudienceRefusal(spec, admissibleShadowStandIn(req, settings)));
@@ -155,7 +156,16 @@ export function createRoutePreview(rt: DispatchRuntime) {
 						...(req.readOnly === true && req.requestOrigin !== "harness" ? { readOnly: true } : {}),
 					});
 		if (capabilityMismatch?.verdict === "refuse") throw new Error(capabilityMismatch.detail);
-		const planOutside = architectPlanOutsideWriteRoots(req.agentId, spec.resultContract, req.intent);
+		const planOutside =
+			contract === undefined
+				? null
+				: architectPlanOutsideWriteRoots(
+						req.agentId,
+						contract,
+						req.intent,
+						req.cwd ?? process.cwd(),
+						isSelectableArchitectPlan(req, recipe),
+					);
 		if (planOutside !== null) throw new Error(planOutside);
 		return { spec, capabilityMismatch };
 	}

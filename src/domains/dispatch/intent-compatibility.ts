@@ -19,13 +19,20 @@
  * When the compatible reading and the declared reading disagree about what a
  * worker may touch, the answer is a refusal, never the union.
  *
- * The module is pure: no filesystem, no clock, no package-layout lookup. A
- * source checkout and an installed package classify identical input identically,
- * which is what makes the version rules verifiable rather than environmental.
+ * The compatibility and plan-selection rules are pure: no filesystem, no clock,
+ * no package-layout lookup. A source checkout and an installed package classify
+ * identical input identically, which is what makes the version rules verifiable
+ * rather than environmental. Only the optional `cwd` physical containment check
+ * on `architectPlanOutsideWriteRoots` inspects filesystem symlinks.
  */
 
+import path from "node:path";
+import { artifactDefaultPath, PANCODE_ARTIFACT_DIR } from "../../core/artifact-paths.js";
 import { pathBoundaryCovers, writeRootsCover } from "../../core/path-boundary.js";
+import { canonicalizePath, canonicalizeRawPath } from "../../core/path-canonical.js";
+import { isSameOrDescendant, isStrictDescendant } from "../../core/path-containment.js";
 import { isRecord } from "../../core/type-guards.js";
+import type { ResultContract } from "../agents/result-contract-types.js";
 import { admissionDiagnostic } from "./admission-diagnostic.js";
 import { type DispatchIntent, isDispatchIntent } from "./intent.js";
 
@@ -111,20 +118,254 @@ function outputsOutsideWriteRoots(intent: DispatchIntent): DispatchIntentCompati
 	);
 }
 
+const NON_SELECTABLE_GATE_ROLES: ReadonlySet<string> = new Set(["reviewer", "judge", "synthesis", "member"]);
+const CONTROL_CHARS = /[\p{Cc}\p{Cf}]/u;
+const ARTIFACT_DIR_SEGMENTS = PANCODE_ARTIFACT_DIR.split("/");
+
+type ArchitectPlanContract = Extract<ResultContract, { kind: "architect-plan" }>;
+
+/**
+ * Whether this request's effective `architect-plan` path may be selected from
+ * its typed dispatch intent: writable, outside gate verdict and council member
+ * roles, with no coordinator contract override, and inherited from a recipe
+ * declaring the default `artifactDefaultPath("plan")`.
+ */
+export function isSelectableArchitectPlan(
+	req: {
+		readOnly?: boolean | undefined;
+		gate?: { role?: string | undefined } | undefined;
+		resultContractOverride?: ResultContract | undefined;
+	},
+	recipe: { resultContract?: ResultContract | null | undefined } | null | undefined,
+): boolean {
+	if (req.readOnly === true) return false;
+	if (req.gate?.role !== undefined && NON_SELECTABLE_GATE_ROLES.has(req.gate.role)) return false;
+	if (req.resultContractOverride !== undefined) return false;
+	const contract = recipe?.resultContract;
+	return contract?.kind === "architect-plan" && contract.path === artifactDefaultPath("plan");
+}
+
+function parsePosixRelativePath(raw: string): { segments: string[]; trailingSlash: boolean } | null {
+	if (CONTROL_CHARS.test(raw)) return null;
+	const trimmed = raw.trim();
+	if (trimmed.length === 0) return null;
+	if (trimmed.includes("\\") || trimmed.startsWith("/") || /^[A-Za-z]:/u.test(trimmed)) return null;
+	const trailingSlash = trimmed.endsWith("/");
+	const segments = trimmed.split("/").filter((segment) => segment.length > 0);
+	if (segments.length === 0) return null;
+	for (const segment of segments) {
+		if (segment === "." || segment === "..") return null;
+	}
+	return { segments, trailingSlash };
+}
+
+function isAtOrBelowArtifactDir(segments: ReadonlyArray<string>): boolean {
+	if (segments.length < ARTIFACT_DIR_SEGMENTS.length) return false;
+	return ARTIFACT_DIR_SEGMENTS.every((part, index) => segments[index] === part);
+}
+
+/** Validate and normalize a strict child file path under `.pancode/artifacts/`. */
+function strictArtifactFilePath(raw: string): string | null {
+	const parsed = parsePosixRelativePath(raw);
+	if (parsed === null || parsed.trailingSlash) return null;
+	if (!isAtOrBelowArtifactDir(parsed.segments) || parsed.segments.length <= ARTIFACT_DIR_SEGMENTS.length) return null;
+	return parsed.segments.join("/");
+}
+
+function normalizeFixedContractPath(raw: string): string {
+	const parsed = parsePosixRelativePath(raw);
+	if (parsed !== null && !parsed.trailingSlash) return parsed.segments.join("/");
+	return path.posix.normalize(
+		raw
+			.trim()
+			.replace(/^\.\//u, "")
+			.replace(/\/{2,}/gu, "/"),
+	);
+}
+
+/**
+ * Pure, deterministic resolution of an `architect-plan` contract's target path
+ * from normalized dispatch intent. Fixed contracts never move and refuse
+ * contradicting `expected_outputs`. Selectable plans resolve from one explicit
+ * output strictly under `.pancode/artifacts/`, or from one unique destination
+ * inferred from write roots at or below `.pancode/artifacts/`.
+ */
+export function resolveArchitectPlanContract(
+	agentId: string,
+	contract: ArchitectPlanContract,
+	intent: Pick<DispatchIntent, "writeRoots" | "expectedOutputs"> | undefined,
+	selectable: boolean,
+): ArchitectPlanContract {
+	if (!selectable) {
+		const outputs = intent?.expectedOutputs ?? [];
+		if (outputs.length === 0) return contract;
+		const fixedNormalized = normalizeFixedContractPath(contract.path);
+		const normalizedOutputs: string[] = [];
+		for (const output of outputs) {
+			const parsed = parsePosixRelativePath(output);
+			if (parsed === null || parsed.trailingSlash) {
+				throw new Error(
+					admissionDiagnostic(
+						`dispatch: agent '${agentId}' has a fixed plan path ${contract.path}, which contradicts intent.expected_outputs [${outputs.join(", ")}]. Remove expected_outputs or set it to ${contract.path}.`,
+					),
+				);
+			}
+			normalizedOutputs.push(parsed.segments.join("/"));
+		}
+		const distinct = [...new Set(normalizedOutputs)];
+		if (distinct.length !== 1 || distinct[0] !== fixedNormalized) {
+			throw new Error(
+				admissionDiagnostic(
+					`dispatch: agent '${agentId}' has a fixed plan path ${contract.path}, which contradicts intent.expected_outputs [${outputs.join(", ")}]. Remove expected_outputs or set it to ${contract.path}.`,
+				),
+			);
+		}
+		return contract;
+	}
+
+	const outputs = intent?.expectedOutputs ?? [];
+	if (outputs.length > 0) {
+		const validOutputs: string[] = [];
+		const invalidOutputs: string[] = [];
+		for (const output of outputs) {
+			const normalized = strictArtifactFilePath(output);
+			if (normalized === null) invalidOutputs.push(output);
+			else validOutputs.push(normalized);
+		}
+		const distinctValid = [...new Set(validOutputs)];
+		const distinctRaw = [...new Set([...distinctValid, ...invalidOutputs])];
+		if (distinctRaw.length > 1) {
+			throw new Error(
+				admissionDiagnostic(
+					`dispatch: agent '${agentId}' writes one plan file, but intent.expected_outputs [${outputs.join(", ")}] names multiple destinations. Declare one explicit plan file under ${PANCODE_ARTIFACT_DIR}/ covered by intent.write_roots.`,
+				),
+			);
+		}
+		if (invalidOutputs.length > 0 || distinctValid.length !== 1 || distinctValid[0] === undefined) {
+			throw new Error(
+				admissionDiagnostic(
+					`dispatch: agent '${agentId}' writes its plan strictly under ${PANCODE_ARTIFACT_DIR}/, so intent.expected_outputs [${outputs.join(", ")}] is invalid. Name one file path strictly under ${PANCODE_ARTIFACT_DIR}/ (for example ${PANCODE_ARTIFACT_DIR}/a/PLAN.md or ${PANCODE_ARTIFACT_DIR}/a.md) covered by intent.write_roots.`,
+				),
+			);
+		}
+		return { kind: "architect-plan", path: distinctValid[0] };
+	}
+
+	if (intent === undefined || intent.writeRoots.length === 0) {
+		return contract;
+	}
+
+	const defaultPlanPath = artifactDefaultPath("plan");
+	const candidates: string[] = [];
+	for (const root of intent.writeRoots) {
+		const parsed = parsePosixRelativePath(root);
+		if (parsed === null) {
+			if (root.includes(PANCODE_ARTIFACT_DIR)) {
+				throw new Error(
+					admissionDiagnostic(
+						`dispatch: agent '${agentId}' cannot derive a plan path from malformed intent.write_roots entry '${root}'. Declare a clean POSIX path under ${PANCODE_ARTIFACT_DIR}/ (for example ${PANCODE_ARTIFACT_DIR}/a).`,
+					),
+				);
+			}
+			continue;
+		}
+		if (!isAtOrBelowArtifactDir(parsed.segments)) continue;
+		let candidate: string;
+		if (parsed.segments.length === ARTIFACT_DIR_SEGMENTS.length) {
+			candidate = defaultPlanPath;
+		} else {
+			const joined = parsed.segments.join("/");
+			const basename = parsed.segments[parsed.segments.length - 1] ?? "";
+			candidate = !parsed.trailingSlash && basename.endsWith(".md") ? joined : `${joined}/PLAN.md`;
+		}
+		const validated = strictArtifactFilePath(candidate);
+		if (validated === null) {
+			throw new Error(
+				admissionDiagnostic(
+					`dispatch: agent '${agentId}' cannot derive a valid plan file under ${PANCODE_ARTIFACT_DIR}/ from intent.write_roots entry '${root}'. Declare one explicit plan file in intent.expected_outputs covered by intent.write_roots.`,
+				),
+			);
+		}
+		candidates.push(validated);
+	}
+
+	if (candidates.length === 0) {
+		return contract;
+	}
+
+	const distinctCandidates = [...new Set(candidates)];
+	const selected = distinctCandidates[0];
+	if (distinctCandidates.length !== 1 || selected === undefined) {
+		throw new Error(
+			admissionDiagnostic(
+				`dispatch: agent '${agentId}' cannot infer a single plan path from intent.write_roots [${intent.writeRoots.join(", ")}] (candidates: ${distinctCandidates.join(", ")}). Declare one explicit plan file in intent.expected_outputs covered by intent.write_roots.`,
+			),
+		);
+	}
+	return { kind: "architect-plan", path: selected };
+}
+
+function architectPlanPhysicalContainmentRefusal(agentId: string, planPath: string, cwd: string): string | null {
+	const canonicalCwd = canonicalizePath(cwd);
+	if (canonicalCwd === null) {
+		return admissionDiagnostic(
+			`dispatch: agent '${agentId}' cannot resolve workspace root '${cwd}' for plan path ${planPath}.`,
+		);
+	}
+	const target = canonicalizeRawPath(planPath, canonicalCwd);
+	const pinned = path.resolve(canonicalCwd, planPath);
+	if (target === null || !isSameOrDescendant(target, canonicalCwd) || target !== pinned) {
+		return admissionDiagnostic(
+			`dispatch: agent '${agentId}' plan path ${planPath} resolves outside its canonical destination in workspace ${canonicalCwd} (symlink redirection or unresolvable path). Use an ordinary non-symlinked path under ${PANCODE_ARTIFACT_DIR}/.`,
+		);
+	}
+	if (strictArtifactFilePath(planPath) !== null) {
+		const artifactDir = path.join(canonicalCwd, PANCODE_ARTIFACT_DIR);
+		const canonicalArtifactDir = canonicalizePath(artifactDir);
+		if (
+			canonicalArtifactDir === null ||
+			!isSameOrDescendant(canonicalArtifactDir, canonicalCwd) ||
+			!isStrictDescendant(target, artifactDir) ||
+			!isStrictDescendant(target, canonicalArtifactDir)
+		) {
+			return admissionDiagnostic(
+				`dispatch: agent '${agentId}' plan path ${planPath} resolves outside ${PANCODE_ARTIFACT_DIR}/ in workspace ${canonicalCwd}. Remove any symlink redirecting ${PANCODE_ARTIFACT_DIR}/ or its descendants.`,
+			);
+		}
+	}
+	return null;
+}
+
 /**
  * An architect run writes its plan only at its contract path. Write roots that exclude that path admit a worker whose
- * one result the boundary refuses, which costs a whole run to discover; refuse the request instead (row 295).
+ * one result the boundary refuses, which costs a whole run to discover; refuse the request instead (row 295). When
+ * `cwd` is supplied, also refuse symlink redirections or unresolvable physical destinations outside canonical `cwd`
+ * and `.pancode/artifacts/`.
  */
 export function architectPlanOutsideWriteRoots(
 	agentId: string,
 	contract: { kind: string; path?: string },
 	intent: Pick<DispatchIntent, "writeRoots"> | undefined,
+	cwd?: string,
+	selectable?: boolean,
 ): string | null {
-	if (contract.kind !== "architect-plan" || contract.path === undefined || intent === undefined) return null;
-	if (intent.writeRoots.length === 0 || writeRootsCover(intent.writeRoots, contract.path)) return null;
-	return admissionDiagnostic(
-		`dispatch: agent '${agentId}' writes its plan only to ${contract.path}, which intent.write_roots [${intent.writeRoots.join(", ")}] exclude. Add ${contract.path} to write_roots or omit write_roots; the result names the plan's path and carries its text, so copy it where the task wants it.`,
-	);
+	if (contract.kind !== "architect-plan" || contract.path === undefined) return null;
+	if (intent !== undefined && intent.writeRoots.length > 0 && !writeRootsCover(intent.writeRoots, contract.path)) {
+		const isSelectable = selectable ?? contract.path === artifactDefaultPath("plan");
+		const guidance =
+			isSelectable && contract.path === artifactDefaultPath("plan")
+				? `Add ${contract.path} or a path under ${PANCODE_ARTIFACT_DIR}/ to intent.write_roots, or omit write_roots.`
+				: isSelectable
+					? `Cover ${contract.path} in intent.write_roots, or set intent.expected_outputs to a file under ${PANCODE_ARTIFACT_DIR}/ covered by intent.write_roots.`
+					: `Cover ${contract.path} in intent.write_roots.`;
+		return admissionDiagnostic(
+			`dispatch: agent '${agentId}' writes its plan only to ${contract.path}, which intent.write_roots [${intent.writeRoots.join(", ")}] exclude. ${guidance}`,
+		);
+	}
+	if (cwd !== undefined) {
+		return architectPlanPhysicalContainmentRefusal(agentId, contract.path, cwd);
+	}
+	return null;
 }
 
 function writeWithoutAuthority(intent: DispatchIntent, readOnly: unknown): DispatchIntentCompatibilityFinding | null {

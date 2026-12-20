@@ -21,6 +21,7 @@
 import { existsSync, readFileSync, realpathSync, unlinkSync } from "node:fs";
 import { hostname } from "node:os";
 import { dirname, join, resolve } from "node:path";
+import { PANCODE_ARTIFACT_DIR } from "../../core/artifact-paths.js";
 import { sha256Hex } from "../../core/hash.js";
 import { makeDirectory } from "../../core/make-directory.js";
 import { canonicalizeExistingPath } from "../../core/path-canonical.js";
@@ -39,9 +40,13 @@ import {
 } from "../../core/state-file-lock.js";
 import { isStorePath, storeGrantBoundaries } from "../../core/store-paths.js";
 import { pancodeStateDir } from "../../core/xdg.js";
+import type { ResultContract } from "../agents/result-contract-types.js";
 import type { AgentSpec } from "../agents/spec.js";
+import { admissionDiagnostic } from "./admission-diagnostic.js";
 import type { DispatchRequest } from "./contract.js";
+import { dispatchResultContract } from "./execution-role.js";
 import { withDispatchIntentWriteRoots } from "./intent.js";
+import { isSelectableArchitectPlan } from "./intent-compatibility.js";
 import { isLeaseInstant, LEASE_HEARTBEAT_MS, leaseLapsed, leaseRenewal } from "./lease-clock.js";
 import { isReadOnlyReviewRecipe } from "./obligation.js";
 
@@ -129,6 +134,21 @@ function describeWriterRole(agentId: string, specsById: ReadonlyMap<string, Agen
 	return `${agentId} (${cls ?? "writer"})`;
 }
 
+function requiredContractPath(contract: ResultContract | undefined): string | null {
+	if (contract === undefined) return null;
+	if (contract.kind !== "architect-plan" && contract.kind !== "artifact-report") return null;
+	const trimmed = contract.path?.trim() ?? "";
+	return trimmed.length > 0 ? trimmed : null;
+}
+
+interface WriterConflictMeta {
+	request: DispatchRequest;
+	roots: string[];
+	contractPath: string | null;
+	canonicalContractPath: string | null;
+	selectable: boolean;
+}
+
 /**
  * The members one dispatch call puts in its writer set must have disjoint declared write roots or their own
  * worktrees; null when they do. This is the one writer refusal left: a set that can never be valid.
@@ -146,18 +166,68 @@ export function writerSetConflict(
 			? `For inspection or review, dispatch read-only recipes instead: ${readOnlyIds.join(", ")}.`
 			: "For inspection, choose read-only recipes from dispatch(list: true).";
 	const writers = requests.filter((request) => isWriter(request, specsById));
-	const roots = writers.map(canonicalWriteRoots);
-	for (let i = 0; i < writers.length; i++)
-		for (let j = i + 1; j < writers.length; j++) {
-			const left = roots[i] ?? [];
-			const right = roots[j] ?? [];
-			if (!left.length || !right.length || writeRootsOverlap(left, right)) {
-				const leftId = writers[i]?.agentId ?? "worker";
-				const rightId = writers[j]?.agentId ?? "worker";
-				return `writer_set_conflict: ${leftId} and ${rightId} have overlapping or undeclared write roots (${describeWriterRole(leftId, specsById)}; ${describeWriterRole(rightId, specsById)}), and members of one writer set need disjoint roots or their own worktrees. ${inspection} For authorized writes, use worktree: true, declare disjoint intent.write_roots, or serialize writers with writers: 1. Declared write roots withhold bash and verify from a writer unless a bwrap sandbox confines its writes; worktree: true keeps both.`;
+	const writerMeta: WriterConflictMeta[] = [];
+	for (const request of writers) {
+		const spec = specsById.get(request.agentId);
+		let contract: ResultContract | undefined;
+		try {
+			contract = dispatchResultContract(request, spec);
+		} catch (error) {
+			return admissionDiagnostic(error instanceof Error ? error.message : String(error));
+		}
+		const contractPath = requiredContractPath(contract);
+		const canonicalContractPath =
+			contractPath === null ? null : canonicalizeExistingPath(resolve(request.cwd ?? process.cwd(), contractPath));
+		writerMeta.push({
+			request,
+			roots: canonicalWriteRoots(request),
+			contractPath,
+			canonicalContractPath,
+			selectable: isSelectableArchitectPlan(request, spec),
+		});
+	}
+	let firstGenericConflict: string | null = null;
+	for (let i = 0; i < writerMeta.length; i++) {
+		const left = writerMeta[i];
+		if (left === undefined) continue;
+		for (let j = i + 1; j < writerMeta.length; j++) {
+			const right = writerMeta[j];
+			if (right === undefined) continue;
+			if (
+				left.canonicalContractPath !== null &&
+				right.canonicalContractPath !== null &&
+				left.canonicalContractPath === right.canonicalContractPath
+			) {
+				const leftId = left.request.agentId || "worker";
+				const rightId = right.request.agentId || "worker";
+				const sharedDisplay =
+					left.contractPath !== null && left.contractPath === right.contractPath
+						? left.contractPath
+						: left.canonicalContractPath;
+				if (!left.selectable && !right.selectable) {
+					return admissionDiagnostic(
+						`writer_set_conflict: ${leftId} and ${rightId} both require ${sharedDisplay}. Changing intent.write_roots cannot move this file. Serialize them attached with writers: 1 (later writes may overwrite earlier ones), or run separate worktree: true tasks where supported (ordinary Git parallel tasks, not dependency waves); each run must still cover ${sharedDisplay}.`,
+					);
+				}
+				const selectableAdvice =
+					left.selectable && right.selectable
+						? `Move the selectable architect plans to separate destinations by declaring disjoint intent.write_roots under ${PANCODE_ARTIFACT_DIR}/ (for example ["${PANCODE_ARTIFACT_DIR}/a"] and ["${PANCODE_ARTIFACT_DIR}/b"], each writing its own PLAN.md), and remove or update any shared intent.expected_outputs to match.`
+						: `Move the selectable architect plan to another destination under ${PANCODE_ARTIFACT_DIR}/ with disjoint intent.write_roots (for example ["${PANCODE_ARTIFACT_DIR}/a"], writing its own PLAN.md) so it does not collide with ${sharedDisplay}, and remove or update any shared intent.expected_outputs to match.`;
+				return admissionDiagnostic(
+					`writer_set_conflict: ${leftId} and ${rightId} both require ${sharedDisplay}. ${selectableAdvice} Alternatively, serialize writers attached with writers: 1 or use worktree: true where supported (ordinary Git parallel tasks, not dependency waves).`,
+				);
+			}
+			if (
+				firstGenericConflict === null &&
+				(!left.roots.length || !right.roots.length || writeRootsOverlap(left.roots, right.roots))
+			) {
+				const leftId = left.request.agentId || "worker";
+				const rightId = right.request.agentId || "worker";
+				firstGenericConflict = `writer_set_conflict: ${leftId} and ${rightId} have overlapping or undeclared write roots (${describeWriterRole(leftId, specsById)}; ${describeWriterRole(rightId, specsById)}), and members of one writer set need disjoint roots or their own worktrees. ${inspection} For authorized writes, use worktree: true, declare disjoint intent.write_roots, or serialize writers with writers: 1. Declared write roots withhold bash and verify from a writer unless a bwrap sandbox confines its writes; worktree: true keeps both.`;
 			}
 		}
-	return null;
+	}
+	return firstGenericConflict;
 }
 
 // ---------------------------------------------------------------------------------------------------------------------

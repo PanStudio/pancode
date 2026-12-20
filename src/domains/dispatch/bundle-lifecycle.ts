@@ -93,6 +93,96 @@ import { type WorkerMcpNetworkWithheld, workerMcpRuntimeRefusal } from "./worker
 import { prepareWorkerModelListing, prepareWorkerModelMetadata } from "./worker-model-metadata.js";
 import { resolveEffectiveWorkerBudget, workerSandboxForAsync, workerSandboxPromptLine } from "./worker-spec.js";
 
+/**
+ * The default sandbox (auto, worker egress not open) starts admitted MCP servers
+ * with no network and a masked home, so a server that needs either fails
+ * only at its first call. The operator hears it at admission instead.
+ */
+function announceMcpSandboxNoNetwork(
+	bus: DispatchRuntime["context"]["bus"],
+	effectiveTools: ReadonlyArray<ToolName>,
+	sandbox: WorkerSandboxSpec | undefined,
+	mcp: WorkerMcpAttestation | undefined,
+	withheld: ReadonlyArray<WorkerMcpNetworkWithheld>,
+	placedSandbox: SandboxAvailability,
+): void {
+	const servers = (mcp?.tools ?? []).filter((entry) =>
+		effectiveTools.includes(`mcp_${entry.serverId}__${entry.tool}` as ToolName),
+	);
+	const offeredWithheld = withheld.filter((entry) => servers.some((server) => server.serverId === entry.serverId));
+	if (servers.length === 0) return;
+	if (sandbox === undefined) return;
+	const message = workerMcpNoNetworkNotice(
+		{
+			mode: sandbox.mode,
+			network: sandbox.network,
+			egress: workerEgressMode(sandbox, placedSandbox),
+			available: placedSandbox.available,
+		},
+		servers,
+		offeredWithheld,
+	);
+	if (message === null) return;
+	bus.emit("run.scope_notice_raised", { code: "mcp_sandbox_no_network", level: "warning", message });
+}
+
+/**
+ * A cwd owned by another repository than the session's (an outside checkout, a
+ * submodule or a nested clone; not a linked worktree of the session's own)
+ * takes that repository's rules, filtered by its handbook trust, from the
+ * cached compile only. Every session runs from its root, so the comparison is
+ * with process.cwd(): a task worktree's root is the repository owning the cwd,
+ * which for a nested clone is the sister itself.
+ */
+function resolveSisterRepositoryContext(
+	cwd: string,
+	readOnly: boolean,
+	req: DispatchRequest,
+	emittedSisterNotices: Set<string>,
+	bus: DispatchRuntime["context"]["bus"],
+): ReturnType<typeof sisterRepositoryRules> {
+	const sister = sisterRepositoryRoot(cwd, process.cwd()) === null ? null : sisterRepositoryRules(cwd);
+	const sisterNotice =
+		sister === null
+			? null
+			: sister.rules === null
+				? { code: "sister_handbook_pending" as const, message: sisterRepositoryPendingNotice(sister) }
+				: { code: "sister_handbook_untrusted" as const, message: sisterRepositoryNotice(sister.rules) };
+	if (!readOnly && sister !== null && sisterNotice?.message) {
+		const turnKey = telemetryContext()?.turnId ?? req.reservation?.ownerId ?? req.ownerSessionId ?? null;
+		const noticeKey = turnKey === null ? null : `${turnKey}\0${sister.root}\0${sisterNotice.code}`;
+		if (noticeKey === null || !emittedSisterNotices.has(noticeKey)) {
+			if (noticeKey !== null) {
+				if (emittedSisterNotices.size >= 256) emittedSisterNotices.clear();
+				emittedSisterNotices.add(noticeKey);
+			}
+			bus.emit("run.scope_notice_raised", {
+				code: sisterNotice.code,
+				level: "warning",
+				message: sisterNotice.message,
+			});
+		}
+	}
+	return sister;
+}
+
+function architectPlanPromptPath(
+	readOnly: boolean,
+	appliedResultContract: ReturnType<typeof dispatchResultContract> | null,
+	runtimeKind: ResolvedConnection["runtime"]["kind"],
+	effectiveTools: ReadonlyArray<ToolName>,
+): { architectPlanPath?: string } {
+	if (
+		readOnly ||
+		appliedResultContract?.kind !== "architect-plan" ||
+		runtimeKind === "subprocess" ||
+		!effectiveTools.includes(ToolNames.Artifact)
+	) {
+		return {};
+	}
+	return { architectPlanPath: appliedResultContract.path };
+}
+
 export function createLifecycleResolver(rt: DispatchRuntime) {
 	const { context, options } = rt;
 	const emittedSisterNotices = new Set<string>();
@@ -136,38 +226,6 @@ export function createLifecycleResolver(rt: DispatchRuntime) {
 				agentId: req.agentId,
 			});
 		}
-	}
-
-	/**
-	 * The default sandbox (auto, worker egress not open) starts admitted MCP servers
-	 * with no network and a masked home, so a server that needs either fails
-	 * only at its first call. The operator hears it at admission instead.
-	 */
-	function announceMcpSandboxNoNetwork(
-		effectiveTools: ReadonlyArray<ToolName>,
-		sandbox: WorkerSandboxSpec | undefined,
-		mcp: WorkerMcpAttestation | undefined,
-		withheld: ReadonlyArray<WorkerMcpNetworkWithheld>,
-		placedSandbox: SandboxAvailability,
-	): void {
-		const servers = (mcp?.tools ?? []).filter((entry) =>
-			effectiveTools.includes(`mcp_${entry.serverId}__${entry.tool}` as ToolName),
-		);
-		const offeredWithheld = withheld.filter((entry) => servers.some((server) => server.serverId === entry.serverId));
-		if (servers.length === 0) return;
-		if (sandbox === undefined) return;
-		const message = workerMcpNoNetworkNotice(
-			{
-				mode: sandbox.mode,
-				network: sandbox.network,
-				egress: workerEgressMode(sandbox, placedSandbox),
-				available: placedSandbox.available,
-			},
-			servers,
-			offeredWithheld,
-		);
-		if (message === null) return;
-		context.bus.emit("run.scope_notice_raised", { code: "mcp_sandbox_no_network", level: "warning", message });
 	}
 
 	async function resolveLifecycle(
@@ -282,8 +340,9 @@ export function createLifecycleResolver(rt: DispatchRuntime) {
 		}
 		assertPostRuntimeToolCompatibility(req.agentId, spec, envelope, connection);
 		assertTurnConstraintCompatibility(req, effectiveTools, connection.runtime.kind === "http", agents.listSpecs());
+		const appliedResultContract = dispatchResultContract(req, recipe) ?? null;
 		const workerSandbox = await workerSandboxForAsync({
-			resultContract: dispatchResultContract(req, recipe) ?? null,
+			resultContract: appliedResultContract,
 			runtimeKind: connection.runtime.kind,
 			req,
 			pathScope,
@@ -294,6 +353,7 @@ export function createLifecycleResolver(rt: DispatchRuntime) {
 				: {}),
 		});
 		announceMcpSandboxNoNetwork(
+			context.bus,
 			effectiveTools,
 			workerSandbox.spec,
 			admission.mcp,
@@ -318,34 +378,7 @@ export function createLifecycleResolver(rt: DispatchRuntime) {
 		const personaBody = workerPersonaBody(req, recipe, hasCanonicalContext);
 		const hasBoundSkills =
 			hasCanonicalContext && recipe.skills !== undefined && recipe.skills.length > 0 && req.noSkills !== true;
-		// A cwd owned by another repository than the session's (an outside
-		// checkout, a submodule or a nested clone; not a linked worktree of the
-		// session's own) takes that repository's rules, filtered by its handbook
-		// trust, from the cached compile only. Every session runs from its root,
-		// so the comparison is with process.cwd(): a task worktree's root is the
-		// repository owning the cwd, which for a nested clone is the sister itself.
-		const sister = sisterRepositoryRoot(cwd, process.cwd()) === null ? null : sisterRepositoryRules(cwd);
-		const sisterNotice =
-			sister === null
-				? null
-				: sister.rules === null
-					? { code: "sister_handbook_pending" as const, message: sisterRepositoryPendingNotice(sister) }
-					: { code: "sister_handbook_untrusted" as const, message: sisterRepositoryNotice(sister.rules) };
-		if (!readOnly && sister !== null && sisterNotice?.message) {
-			const turnKey = telemetryContext()?.turnId ?? req.reservation?.ownerId ?? req.ownerSessionId ?? null;
-			const noticeKey = turnKey === null ? null : `${turnKey}\0${sister.root}\0${sisterNotice.code}`;
-			if (noticeKey === null || !emittedSisterNotices.has(noticeKey)) {
-				if (noticeKey !== null) {
-					if (emittedSisterNotices.size >= 256) emittedSisterNotices.clear();
-					emittedSisterNotices.add(noticeKey);
-				}
-				context.bus.emit("run.scope_notice_raised", {
-					code: sisterNotice.code,
-					level: "warning",
-					message: sisterNotice.message,
-				});
-			}
-		}
+		const sister = resolveSisterRepositoryContext(cwd, readOnly, req, emittedSisterNotices, context.bus);
 		const compiledWorkerPrompt = await prompts.compileWorkerPrompt({
 			// The handbook trust pins only the handbook files, so another repository's
 			// `.pancode/rules` and project profile never enter, trusted or not.
@@ -447,6 +480,7 @@ export function createLifecycleResolver(rt: DispatchRuntime) {
 			ledgerToolAvailable: workerRuntimeCapabilities(connection.runtime, {
 				ledgerAdmitted: connectionToolCapability(connection) && effectiveTools.includes(ToolNames.Ledger),
 			}).propose,
+			...architectPlanPromptPath(readOnly, appliedResultContract, connection.runtime.kind, effectiveTools),
 			workspace: readWorkspaceRootFacts(cwd, req.taskWorktree?.root),
 		};
 		const composePrompt = (delivered: PeerInstructions | null): PeerPromptComposition => {
