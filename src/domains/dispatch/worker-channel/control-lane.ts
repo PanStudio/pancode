@@ -18,6 +18,7 @@ import {
 	LEDGER_REFUSAL_REASON_MAX_CHARS,
 	parseControlFrame,
 	type WorkerAdmitFrame,
+	type WorkerAttestation,
 } from "../../../lib/worker-wire/protocol.js";
 import { verifyWorkerAttestation } from "../worker-protocol.js";
 import type { AttestationGate } from "./attestation.js";
@@ -50,6 +51,55 @@ export function createControlLane(
 	const { opts, approved, appendStderr, stampHeartbeat, forceOwnedKill } = scope;
 	const { failAttestation, clearAnnounceDeadline, releaseHeldFrames } = gate;
 	let proposals = 0;
+	let announceLatched = false;
+
+	function completeAdmit(attestation: WorkerAttestation, binding?: { deliveryId?: string; attempt?: number }): void {
+		if (scope.announceFailed) return;
+		scope.announceAccepted = true;
+		clearAnnounceDeadline();
+		scope.attestation = attestation;
+		opts?.onAnnounce?.(attestation);
+		// The worker holds its model run until this frame names the digest it
+		// attested. A worker the admit cannot reach would only wait out its own
+		// bound, so it is stopped here instead of holding its slot.
+		const admitNow = opts?.admitClock?.();
+		const admit: WorkerAdmitFrame = {
+			type: "admit",
+			specDigest: approved.specDigest,
+			...(admitNow !== undefined ? { now: admitNow } : {}),
+			...(binding?.deliveryId !== undefined ? { deliveryId: binding.deliveryId } : {}),
+			...(binding?.attempt !== undefined ? { attempt: binding.attempt } : {}),
+		};
+		if (!send(admit)) {
+			forceOwnedKill();
+			return;
+		}
+		releaseHeldFrames();
+		ledger?.pump();
+	}
+
+	function applyBeforeAdmitVerdict(
+		attestation: WorkerAttestation,
+		verdict: boolean | { ok: true; deliveryId?: string; attempt?: number } | { ok: false; reason: string },
+	): void {
+		if (scope.announceFailed) return;
+		if (verdict === true) {
+			completeAdmit(attestation);
+			return;
+		}
+		if (typeof verdict === "object" && verdict !== null && verdict.ok === true) {
+			completeAdmit(attestation, {
+				...(verdict.deliveryId !== undefined ? { deliveryId: verdict.deliveryId } : {}),
+				...(verdict.attempt !== undefined ? { attempt: verdict.attempt } : {}),
+			});
+			return;
+		}
+		const reason =
+			typeof verdict === "object" && verdict !== null && verdict.ok === false
+				? verdict.reason
+				: "pre-admission barrier refused";
+		failAttestation(`Worker pre-admission barrier rejected: ${reason}`);
+	}
 
 	/**
 	 * Answer one proposal. The budget, the kernel's proposal shape and the
@@ -113,31 +163,39 @@ export function createControlLane(
 		stampHeartbeat();
 		opts?.onFrame?.(frame.value.kind === "heartbeat" ? "heartbeat" : "control");
 		if (frame.value.kind === "announce") {
-			if (scope.announceAccepted || scope.announceFailed) return;
+			if (scope.announceAccepted || scope.announceFailed || announceLatched) return;
 			const verdict = verifyWorkerAttestation(frame.value.attestation, approved);
 			if (!verdict.ok) {
 				failAttestation(`Worker attestation rejected: ${verdict.reason}`);
 				return;
 			}
-			scope.announceAccepted = true;
-			clearAnnounceDeadline();
-			scope.attestation = frame.value.attestation;
-			opts?.onAnnounce?.(frame.value.attestation);
-			// The worker holds its model run until this frame names the digest it
-			// attested. A worker the admit cannot reach would only wait out its own
-			// bound, so it is stopped here instead of holding its slot.
-			const admitNow = opts?.admitClock?.();
-			const admit: WorkerAdmitFrame = {
-				type: "admit",
-				specDigest: approved.specDigest,
-				...(admitNow !== undefined ? { now: admitNow } : {}),
-			};
-			if (!send(admit)) {
-				forceOwnedKill();
+			announceLatched = true;
+			const attestation = frame.value.attestation;
+			const beforeAdmit = opts?.onBeforeAdmit;
+			if (beforeAdmit === undefined) {
+				completeAdmit(attestation);
 				return;
 			}
-			releaseHeldFrames();
-			ledger?.pump();
+			let barrier: ReturnType<typeof beforeAdmit>;
+			try {
+				barrier = beforeAdmit(attestation);
+			} catch (error) {
+				failAttestation(`Worker pre-admission barrier failed: ${error instanceof Error ? error.message : String(error)}`);
+				return;
+			}
+			if (typeof barrier === "object" && barrier !== null && "then" in barrier && typeof barrier.then === "function") {
+				barrier.then(
+					(resolved) => applyBeforeAdmitVerdict(attestation, resolved),
+					(error: unknown) => {
+						failAttestation(`Worker pre-admission barrier failed: ${error instanceof Error ? error.message : String(error)}`);
+					},
+				);
+				return;
+			}
+			applyBeforeAdmitVerdict(
+				attestation,
+				barrier as boolean | { ok: true; deliveryId?: string; attempt?: number } | { ok: false; reason: string },
+			);
 			return;
 		}
 		if (frame.value.kind === "ledger_propose" || frame.value.kind === "ledger_cursor") {
@@ -165,6 +223,14 @@ export function createControlLane(
 				return;
 			}
 			opts?.onGrantRequest?.(frame.value.request);
+			return;
+		}
+		if (frame.value.kind === "diagnostic") {
+			if (!scope.announceAccepted) {
+				appendStderr("[worker] dropped a diagnostic frame that arrived before attestation was accepted\n");
+				return;
+			}
+			appendStderr(`[worker] ${frame.value.text}\n`);
 			return;
 		}
 		opts?.onControl?.({ kind: frame.value.kind });

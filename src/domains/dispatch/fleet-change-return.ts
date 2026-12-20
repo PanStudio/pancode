@@ -11,6 +11,8 @@ import { PROJECT_IGNORE } from "../../core/project-ignore.js";
 import { runCommandVector } from "../../core/safe-exec.js";
 import { effectiveSettings } from "../../core/settings-layers.js";
 import { shellQuote } from "../../core/shell-quote.js";
+import { canonicalDeliveryJson, deriveDeliveryKeys } from "../../lib/worker-wire/delivery-codec.js";
+import type { WorkManifest } from "../../lib/worker-wire/delivery-work.js";
 import type { TaskWorktree, TaskWorktreeRemote } from "../../tools/task-worktree.js";
 import {
 	COMMIT_IDENTITY,
@@ -18,6 +20,25 @@ import {
 	hostCommitIdents,
 	LEFT_UNCOMMITTED_LIST_LIMIT,
 } from "../../tools/worktree-commit.js";
+import {
+	applyOrReconcileStagedWork,
+	assembleStagedWorkArtifacts,
+	type DeliveryGitRunner,
+	importStagedWorkBundle,
+} from "./delivery-return.js";
+import {
+	type DeliveryFaultHook,
+	type HomeDeliveryIo,
+	type HomeDeliveryRecord,
+	homeDeliveryPaths,
+	readHomeDeliveryRecord,
+	readHomeReceiptPrivateKeyPem,
+	readHomeWorkReturnSidecar,
+	readOwnedRegularFileSync,
+	unwrapHomeToken,
+	updateHomeDeliveryRecord,
+} from "./delivery-state.js";
+import { syncDeliveryStatusSnapshot } from "./delivery-status.js";
 import type { SshHostEndpoint } from "./transport.js";
 import { buildSshArgs } from "./transport.js";
 
@@ -88,6 +109,34 @@ export interface FleetChangeImport {
 	untracked: string;
 	/** Absent when the remote commit left no file out. */
 	leftUncommitted?: { count: number; paths: string[] };
+	/** True when a v1 SSH work delivery reported unaccounted or unreturned items on the remote checkout (#41). */
+	unaccountedWork?: boolean;
+	/** Number of unreturned remote items recorded in the verified WorkManifest (#41). */
+	unreturnedCount?: number;
+	/** True when imported from local encrypted staged spool artifacts with zero post-run SSH git fetch (#41). */
+	stagedDelivery?: true;
+	/** Private local staging directory for verified non-git declared outputs (#41). */
+	returnedFilesDir?: string | null;
+	/** Outcome of the write-ahead task-worktree apply transaction (`applied` or `held`) (#41). */
+	applyPhase?: "applied" | "held";
+	/** Drift or hold explanation when `applyPhase === "held"` (#41). */
+	applyReason?: string;
+}
+
+export interface ImportStagedFleetChangesInput {
+	stateDir: string;
+	runId: string;
+	deliveryId: string;
+	rootDigest: string;
+	worktree: TaskWorktree;
+	writeRoots: ReadonlyArray<string>;
+	protectedPaths: ReadonlyArray<string>;
+	expectedManifest?: WorkManifest;
+	allowMutate?: boolean;
+	holdReason?: string;
+	runGit?: DeliveryGitRunner;
+	io?: Partial<HomeDeliveryIo>;
+	fault?: DeliveryFaultHook;
 }
 
 interface RemoteCommitIdentity {
@@ -249,6 +298,124 @@ export async function importFleetChanges(
 		throw new Error("SSH change return: local task worktree changed; remote branch preserved");
 	await git(w.path, ["merge", "--ff-only", "--no-edit", commit]);
 	return imported;
+}
+
+/**
+ * Import v1 SSH delivery work strictly from verified local encrypted spool artifacts
+ * (`runs/<runId>/stage/<deliveryId>/work/*.rec`) with zero post-run SSH Git fetches and
+ * zero automatic remote checkout deletion (#41, Part 2).
+ */
+export async function importStagedFleetChanges(input: ImportStagedFleetChangesInput): Promise<FleetChangeImport> {
+	const paths = homeDeliveryPaths(input.stateDir, input.runId);
+	const privateKeyPem = readHomeReceiptPrivateKeyPem(input.stateDir, input.runId);
+	const wrappedToken = readOwnedRegularFileSync(paths.tokenPath).toString("utf8");
+	const token = unwrapHomeToken({
+		privateKeyPem,
+		runId: input.runId,
+		deliveryId: input.deliveryId,
+		wrappedText: wrappedToken,
+	});
+	const keys = deriveDeliveryKeys(token, input.deliveryId);
+	const sidecar = readHomeWorkReturnSidecar(input.stateDir, input.runId, input.deliveryId, privateKeyPem);
+	if (sidecar === null) {
+		throw new Error("SSH work return: frozen stage/return.enc work-return policy is missing");
+	}
+	const wt = input.worktree;
+	if (
+		sidecar.taskWorktree.root !== wt.root ||
+		sidecar.taskWorktree.runId !== wt.runId ||
+		sidecar.taskWorktree.path !== wt.path ||
+		sidecar.taskWorktree.branch !== wt.branch ||
+		sidecar.taskWorktree.base !== wt.base ||
+		sidecar.taskWorktree.ownerToken !== wt.ownerToken
+	) {
+		throw new Error("SSH work return: local task worktree identity disagrees with frozen stage/return.enc");
+	}
+
+	const assembled = assembleStagedWorkArtifacts({
+		stateDir: input.stateDir,
+		runId: input.runId,
+		deliveryId: input.deliveryId,
+		keys,
+		...(input.expectedManifest !== undefined ? { expectedManifest: input.expectedManifest } : {}),
+	});
+
+	const imported = await importStagedWorkBundle({
+		stateDir: input.stateDir,
+		runId: input.runId,
+		deliveryId: input.deliveryId,
+		worktree: wt,
+		policy: sidecar.policy,
+		manifest: assembled.manifest,
+		bundleBytes: assembled.bundleBytes,
+		filePayloads: assembled.filePayloads,
+		writeRoots: input.writeRoots,
+		protectedPaths: input.protectedPaths,
+		...(input.runGit !== undefined ? { runGit: input.runGit } : {}),
+		...(input.io !== undefined ? { io: input.io } : {}),
+		...(input.fault !== undefined ? { fault: input.fault } : {}),
+	});
+
+	const policyDigest = sha256Hex(canonicalDeliveryJson(sidecar.policy));
+	const reconciled = await applyOrReconcileStagedWork({
+		stateDir: input.stateDir,
+		runId: input.runId,
+		deliveryId: input.deliveryId,
+		rootDigest: input.rootDigest,
+		worktree: wt,
+		tip: imported.tip,
+		ref: imported.ref,
+		manifest: assembled.manifest,
+		filePayloads: assembled.filePayloads,
+		policyDigest,
+		...(input.allowMutate !== undefined ? { allowMutate: input.allowMutate } : {}),
+		...(input.holdReason !== undefined ? { holdReason: input.holdReason } : {}),
+		writeRoots: input.writeRoots,
+		protectedPaths: input.protectedPaths,
+		...(input.runGit !== undefined ? { runGit: input.runGit } : {}),
+		...(input.io !== undefined ? { io: input.io } : {}),
+		...(input.fault !== undefined ? { fault: input.fault } : {}),
+	});
+
+	if (readHomeDeliveryRecord(input.stateDir, input.runId) !== null) {
+		updateHomeDeliveryRecord(
+			input.stateDir,
+			input.runId,
+			(current) => {
+				const next: HomeDeliveryRecord = {
+					...current,
+					work: {
+						...current.work,
+						intentRef: "apply-intent.json",
+						state: reconciled.phase,
+						unaccountedWork: imported.unaccountedWork,
+						unreturnedCount: imported.unreturned.length,
+					},
+				};
+				const { snapshot } = syncDeliveryStatusSnapshot(next);
+				return { ...next, status: snapshot };
+			},
+			{
+				...(input.io !== undefined ? { io: input.io } : {}),
+				...(input.fault !== undefined ? { fault: input.fault } : {}),
+			},
+		);
+	}
+
+	const unreturnedPaths = imported.unreturned.slice(0, LEFT_UNCOMMITTED_LIST_LIMIT).map((entry) => entry.pathId);
+	return {
+		commit: imported.tip,
+		untracked: sha256Hex(canonicalDeliveryJson(imported.unreturned)),
+		...(imported.unreturned.length > 0
+			? { leftUncommitted: { count: imported.unreturned.length, paths: unreturnedPaths } }
+			: {}),
+		unaccountedWork: imported.unaccountedWork,
+		unreturnedCount: imported.unreturned.length,
+		stagedDelivery: true,
+		returnedFilesDir: imported.returnedFilesDir,
+		applyPhase: reconciled.phase,
+		...(reconciled.reason !== undefined ? { applyReason: reconciled.reason } : {}),
+	};
 }
 
 /** Call only after the existing verification and guarded application succeeded. */

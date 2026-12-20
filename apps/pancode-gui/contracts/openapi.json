@@ -12393,7 +12393,7 @@
 													"required": ["settled", "seal", "result"],
 													"properties": {
 														"settled": {
-															"$ref": "#/components/schemas/Union_045db51f"
+															"$ref": "#/components/schemas/Union_9552a1e1"
 														},
 														"seal": {
 															"$ref": "#/components/schemas/Union_4dc8870f"
@@ -30520,7 +30520,7 @@
 													"required": ["settled", "seal", "result"],
 													"properties": {
 														"settled": {
-															"$ref": "#/components/schemas/Union_045db51f"
+															"$ref": "#/components/schemas/Union_9552a1e1"
 														},
 														"seal": {
 															"$ref": "#/components/schemas/Union_4dc8870f"
@@ -34339,6 +34339,13 @@
 				},
 				"maxItems": 16
 			},
+			"Array_34720e37": {
+				"type": "array",
+				"items": {
+					"$ref": "#/components/schemas/Object_canonicalization_field_function_4efb467e"
+				},
+				"maxItems": 512
+			},
 			"Array_356271b9": {
 				"type": "array",
 				"items": {
@@ -34953,13 +34960,6 @@
 				"items": {
 					"$ref": "#/components/schemas/Object_access_durationSeconds_key_d1689a99"
 				}
-			},
-			"Array_f65e5a1e": {
-				"type": "array",
-				"items": {
-					"$ref": "#/components/schemas/Object_canonicalization_field_function_606b666f"
-				},
-				"maxItems": 512
 			},
 			"Array_fabe31a2": {
 				"type": "array",
@@ -35662,16 +35662,7 @@
 			"Enum_8e9d5d1a": {
 				"enum": ["validated", "failed", "ungrounded", "absent", "unknown", "not_applicable"]
 			},
-			"Enum_958565af": {
-				"enum": ["evidenced", "incomplete", "limited", "absent", "unknown", "not_applicable"]
-			},
-			"Enum_96cd94f8": {
-				"enum": ["stop", "toolUse", "length", "error", "aborted", "unknown"]
-			},
-			"Enum_a31a8781": {
-				"enum": ["succeeded", "failed", "timed_out", "stalled", "canceled", "denied_by_policy", "spawn_failed", "unknown"]
-			},
-			"Enum_a719bdb1": {
+			"Enum_947dea94": {
 				"enum": [
 					"worker-prompt",
 					"compiled-system-prompt",
@@ -35705,8 +35696,18 @@
 					"settings",
 					"skill-file",
 					"package-provenance",
-					"evidence-packet"
+					"evidence-packet",
+					"ssh-delivery"
 				]
+			},
+			"Enum_958565af": {
+				"enum": ["evidenced", "incomplete", "limited", "absent", "unknown", "not_applicable"]
+			},
+			"Enum_96cd94f8": {
+				"enum": ["stop", "toolUse", "length", "error", "aborted", "unknown"]
+			},
+			"Enum_a31a8781": {
+				"enum": ["succeeded", "failed", "timed_out", "stalled", "canceled", "denied_by_policy", "spawn_failed", "unknown"]
 			},
 			"Enum_a76013c0": {
 				"enum": ["pass", "fail", "unknown", "not_applicable", "not_reached"]
@@ -38662,7 +38663,7 @@
 				},
 				"additionalProperties": false
 			},
-			"Object_agentId_answerBudgetBytes_apiCalls_e492b195": {
+			"Object_agentId_answerBudgetBytes_apiCalls_69172d4d": {
 				"type": "object",
 				"required": [
 					"version",
@@ -38935,8 +38936,12 @@
 					"contextProvenance": {
 						"enum": ["recorded", "invalid", "not_applicable", "unknown"]
 					},
+					"deliveryId": {
+						"type": "string",
+						"pattern": "^[0-9a-f]{32}$"
+					},
 					"hashes": {
-						"$ref": "#/components/schemas/Array_f65e5a1e"
+						"$ref": "#/components/schemas/Array_34720e37"
 					},
 					"result": {
 						"$ref": "#/components/schemas/Object_canonicalization_function_id_9126948f"
@@ -43011,7 +43016,7 @@
 				},
 				"additionalProperties": false
 			},
-			"Object_canonicalization_field_function_606b666f": {
+			"Object_canonicalization_field_function_4efb467e": {
 				"type": "object",
 				"required": ["field", "label", "function", "canonicalization", "subject", "hash"],
 				"properties": {
@@ -43031,7 +43036,7 @@
 						"$ref": "#/components/schemas/Enum_6e0d3d09"
 					},
 					"subject": {
-						"$ref": "#/components/schemas/Enum_a719bdb1"
+						"$ref": "#/components/schemas/Enum_947dea94"
 					},
 					"store": {
 						"enum": ["run-journals", "context-seeds"]
@@ -48209,7 +48214,7 @@
 						"$ref": "#/components/schemas/Object_display_fact_ref_a5738f28"
 					},
 					"settled": {
-						"$ref": "#/components/schemas/Union_045db51f"
+						"$ref": "#/components/schemas/Union_9552a1e1"
 					},
 					"seal": {
 						"$ref": "#/components/schemas/Union_4dc8870f"
@@ -49944,16 +49949,6 @@
 					},
 					{
 						"$ref": "#/components/schemas/Object_kind_reason_43e7de9e"
-					}
-				]
-			},
-			"Union_045db51f": {
-				"anyOf": [
-					{
-						"$ref": "#/components/schemas/Object_agentId_answerBudgetBytes_apiCalls_e492b195"
-					},
-					{
-						"type": "null"
 					}
 				]
 			},
@@ -51868,6 +51863,16 @@
 					{
 						"type": "string",
 						"const": "cli"
+					}
+				]
+			},
+			"Union_9552a1e1": {
+				"anyOf": [
+					{
+						"$ref": "#/components/schemas/Object_agentId_answerBudgetBytes_apiCalls_69172d4d"
+					},
+					{
+						"type": "null"
 					}
 				]
 			},

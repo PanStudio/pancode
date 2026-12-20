@@ -7,6 +7,11 @@ import { effectiveSettings } from "../../core/settings-layers.js";
 import { pancodeStateDir } from "../../core/xdg.js";
 import { telemetryBundlePath, telemetryJournalPath, telemetryRunDirectory } from "../telemetry/index.js";
 import type { DispatchBundleOptions } from "./bundle-types.js";
+import {
+	discoverRecoverableDeliveryRunIds,
+	recoverOneDelivery,
+	recoverPendingDeliveries,
+} from "./delivery-recovery.js";
 import { reportDispatchDiagnostic } from "./dispatch-diagnostic.js";
 import { gateDecisionsDirectory } from "./gate-decisions.js";
 import { endRecoveredAttempts, sealOrphanedFleetRoots } from "./ledger-recovery.js";
@@ -56,25 +61,54 @@ export function createStartupRecovery(deps: StartupRecoveryDeps) {
 					),
 				);
 			}
+			const stateDir = pancodeStateDir();
+			// Discover all durable v1 SSH deliveries BEFORE legacy abandonment so recoverable
+			// runs are reserved and never closed as stalled or handed to `reapRemoteOrphan` (#41).
+			const reservedRunIds = discoverRecoverableDeliveryRunIds(stateDir);
 			// Pass seated rows with a recorded owner; `endRecoveredAttempts` enforces the single
 			// `ownerState === "gone"` check (returning "unknown" for other environments) and spares live/stale-heartbeat owners.
 			const seated = runLedger
-				.list({ where: (row) => row.ledgerLocator !== null && row.owner !== undefined })
+				.list({
+					where: (row) => row.ledgerLocator !== null && row.owner !== undefined && !reservedRunIds.has(row.id),
+				})
 				.map(({ id }) => id);
 			const recovery = recoverAbandonedRuns(runLedger, {
+				stateDir,
+				reservedRunIds,
 				journalUnsealed: (runId) => {
-					const directory = telemetryRunDirectory(pancodeStateDir(), runId);
+					const directory = telemetryRunDirectory(stateDir, runId);
 					return existsSync(telemetryJournalPath(directory)) && !existsSync(telemetryBundlePath(directory));
 				},
 			});
-			// Reap any abandoned remote SSH workers whose orchestrator died before settling them (219b).
-			if (recovery.remoteOrphans.length > 0) {
-				let configuredHosts: ReturnType<typeof effectiveSettings>["fleet"]["hosts"] = [];
+			let configuredHosts: ReturnType<typeof effectiveSettings>["fleet"]["hosts"] = [];
+			if (recovery.remoteOrphans.length > 0 || reservedRunIds.size > 0) {
 				try {
 					configuredHosts = effectiveSettings(options?.getSettings).fleet.hosts;
 				} catch {
-					// Unreadable settings skips remote orphan reaping rather than failing boot.
+					// Unreadable settings skips host config lookup rather than failing boot.
 				}
+			}
+			// Resume all reserved v1 SSH deliveries from their strongest verified durable evidence (#41).
+			if (reservedRunIds.size === 1) {
+				const soleRunId = [...reservedRunIds][0];
+				if (soleRunId !== undefined) {
+					void trackDurableWrite(
+						recoverOneDelivery({
+							runId: soleRunId,
+							ledger: runLedger,
+							deps: { stateDir, hosts: configuredHosts },
+						}).catch((error) => reportDispatchDiagnostic(`SSH delivery recovery ${soleRunId}`, error)),
+					);
+				}
+			} else if (reservedRunIds.size > 1) {
+				void trackDurableWrite(
+					recoverPendingDeliveries(runLedger, { stateDir, hosts: configuredHosts }).catch((error) =>
+						reportDispatchDiagnostic("SSH delivery recovery", error),
+					),
+				);
+			}
+			// Reap any abandoned remote SSH workers whose orchestrator died before settling them (219b).
+			if (recovery.remoteOrphans.length > 0) {
 				const queue = recovery.remoteOrphans.flatMap((orphan) => {
 					const host = configuredHosts.find((entry) => entry.id === orphan.hostId);
 					return host ? [{ host, orphan }] : [];

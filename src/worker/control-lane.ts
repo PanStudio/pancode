@@ -13,16 +13,70 @@
  * a missing heartbeat as a stall.
  */
 
-import { encodeControlFrame, type WorkerControlFrame } from "../lib/worker-wire/protocol.js";
+import {
+	encodeControlFrame,
+	WORKER_DETACH_EXITED_MARKER,
+	type WorkerControlFrame,
+} from "../lib/worker-wire/protocol.js";
 import { detachControlLane, isDetachedControlLane, writeEncodedControlFrame } from "./control-lane-guard.js";
 
 export { detachControlLane };
 
-export function emitControlFrame(frame: WorkerControlFrame): void {
-	// Heartbeats are synthesized by `--attach` from meta.json mtime; carry all other control frames over stderr.log.
-	if (isDetachedControlLane() && frame.kind === "heartbeat") return;
+/**
+ * Connected + detached encrypted control spool hook.
+ * Receives the single encoded control frame line, encrypts & appends it to
+ * `stderr.log`, and returns the `@pancode-detach-record/1 ...` wire line to
+ * forward on stderr while connected.
+ */
+export type ControlSpoolSink = (encodedControlLine: string) => string;
+
+let controlSpoolSink: ControlSpoolSink | null = null;
+
+/** Install or clear the encrypted control-lane spool sink for v1 SSH deliveries. */
+export function configureControlSpoolSink(sink: ControlSpoolSink | null): void {
+	controlSpoolSink = sink;
+}
+
+/** Emit the terminal `@pancode-detach-exited/3 <canonicalFinalMeta>` marker on live stderr. */
+export function writeDetachTerminalMarker(canonicalFinalMetaJson: string): void {
+	if (isDetachedControlLane()) return;
 	try {
-		writeEncodedControlFrame(encodeControlFrame(frame));
+		writeEncodedControlFrame(`${WORKER_DETACH_EXITED_MARKER}${canonicalFinalMetaJson}\n`);
+	} catch {
+		// Broken live stderr never suppresses the committed spool; home replays via `--attach`.
+	}
+}
+
+export function emitControlFrame(frame: WorkerControlFrame): void {
+	// Heartbeats stay unwrapped for liveness and are never counted in `finalControlSeq`.
+	if (frame.kind === "heartbeat") {
+		if (isDetachedControlLane()) return;
+		try {
+			writeEncodedControlFrame(encodeControlFrame(frame));
+		} catch {
+			// The orchestrator's stall watchdog covers a wedged control lane.
+		}
+		return;
+	}
+	const encoded = encodeControlFrame(frame);
+	if (controlSpoolSink !== null) {
+		let wrapped: string;
+		try {
+			wrapped = controlSpoolSink(encoded);
+		} catch {
+			// Spool failure aborts through onSpoolError; never fall back to unencrypted stderr.
+			return;
+		}
+		if (isDetachedControlLane()) return;
+		try {
+			writeEncodedControlFrame(wrapped);
+		} catch {
+			// Live stderr EPIPE leaves the encrypted frame safely in stderr.log for `--attach`.
+		}
+		return;
+	}
+	try {
+		writeEncodedControlFrame(encoded);
 	} catch {
 		// The orchestrator's stall watchdog covers a wedged control lane.
 	}

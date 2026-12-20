@@ -1,7 +1,10 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { performance } from "node:perf_hooks";
+import { canonicalJson } from "../core/canonical-json.js";
+import { sha256Hex } from "../core/hash.js";
 import { isRecord } from "../core/type-guards.js";
+import { DELIVERY_ID_RE } from "../lib/worker-wire/delivery-codec.js";
 import {
 	parseLedgerDeltaFrame,
 	parseWorkerHookResult,
@@ -13,6 +16,16 @@ import {
 	withinFrameBudget,
 } from "../lib/worker-wire/protocol.js";
 import { parseWorkerSpec, type WorkerSpec } from "../lib/worker-wire/spec-contract.js";
+
+export interface WorkerAdmissionResult {
+	now?: () => number;
+	attempt: number;
+}
+
+export interface AwaitAdmissionOptions {
+	requireClock?: boolean;
+	expectedDeliveryId?: string;
+}
 
 interface WorkerStdinDemux {
 	feed(chunk: string): void;
@@ -63,11 +76,15 @@ interface WorkerStdinDemux {
 	onPermissionHold(handler: (hold: WorkerPermissionHold) => void): void;
 	/**
 	 * Resolve once the orchestrator's `admit` frame (`{"type":"admit","specDigest":"..."}`)
-	 * names `expectedDigest`. Rejects on a different or missing digest, on the
-	 * channel closing first, and after `timeoutMs`. Steers, permission decisions,
-	 * and ledger deltas that arrive while this waits stay buffered for their handlers.
+	 * names `expectedDigest` (and for SSH deliveries, matching `deliveryId` and
+	 * non-negative integer `attempt`). Rejects on a different or missing digest,
+	 * mismatched delivery identity, channel closing first, or timeout.
 	 */
-	awaitAdmission(expectedDigest: string, timeoutMs: number, requireClock?: boolean): Promise<(() => number) | undefined>;
+	awaitAdmission(
+		expectedDigest: string,
+		timeoutMs: number,
+		options?: boolean | AwaitAdmissionOptions,
+	): Promise<WorkerAdmissionResult>;
 	/** Post-spec lines that were malformed, unhandled, duplicate-admit, or oversized. */
 	droppedLineCount(): number;
 	/**
@@ -219,7 +236,30 @@ export function createWorkerStdinDemux(): WorkerStdinDemux {
 	let channelCloseHandler: (() => void) | null = null;
 	let channelCloseDelivered = false;
 	let channelClosedAfterSpec = false;
-	type AdmitArrival = { digest: string | null; now: number | null | undefined; at: number };
+	const DEDUP_MAX_ENTRIES = 4096;
+	const seenSteers = new Map<number, string>();
+	const seenPermissionDecisions = new Map<string, string>();
+	const seenHookResults = new Map<string, string>();
+	const seenLedgerDigests = new Set<string>();
+	const rememberMap = <K>(map: Map<K, string>, key: K, fingerprint: string): "new" | "duplicate" | "conflict" => {
+		const existing = map.get(key);
+		if (existing !== undefined) return existing === fingerprint ? "duplicate" : "conflict";
+		if (map.size >= DEDUP_MAX_ENTRIES) {
+			const oldest = map.keys().next().value;
+			if (oldest !== undefined) map.delete(oldest);
+		}
+		map.set(key, fingerprint);
+		return "new";
+	};
+	const ADMIT_ALLOWED_KEYS = new Set(["type", "specDigest", "now", "deliveryId", "attempt"]);
+	type AdmitArrival = {
+		digest: string | null;
+		now: number | null | undefined;
+		deliveryId: string | null | undefined;
+		attempt: number | null | undefined;
+		unknownKey: boolean;
+		at: number;
+	};
 	let admitted: AdmitArrival | undefined;
 	let admitWaiter: ((result: AdmitArrival | Error) => void) | null = null;
 
@@ -258,9 +298,16 @@ export function createWorkerStdinDemux(): WorkerStdinDemux {
 			Number.isSafeInteger(value.sequence) &&
 			Number(value.sequence) > 0
 		) {
+			const sequence = value.sequence as number;
+			const status = rememberMap(seenSteers, sequence, value.text);
+			if (status === "conflict") {
+				droppedLines += 1;
+				return;
+			}
+			if (status === "duplicate") return;
 			steers.deliver({
 				text: value.text,
-				sequence: value.sequence as number,
+				sequence,
 			});
 			return;
 		}
@@ -275,12 +322,19 @@ export function createWorkerStdinDemux(): WorkerStdinDemux {
 			const binding = parseDecisionBinding(value.binding);
 			const decision = value.decision;
 			const timedOut = decision === "deny" && value.cause === "timeout";
-			permissionDecisions.deliver({
+			const delivered: WorkerPermissionDecision = {
 				requestId: value.requestId,
 				decision,
 				...(binding !== null ? { binding } : {}),
 				...(timedOut ? { cause: "timeout" as const } : {}),
-			});
+			};
+			const status = rememberMap(seenPermissionDecisions, value.requestId, canonicalJson(delivered));
+			if (status === "conflict") {
+				droppedLines += 1;
+				return;
+			}
+			if (status === "duplicate") return;
+			permissionDecisions.deliver(delivered);
 			return;
 		}
 		if (value.type === "ledger_delta") {
@@ -289,6 +343,21 @@ export function createWorkerStdinDemux(): WorkerStdinDemux {
 				droppedLines += 1;
 				return;
 			}
+			const digest = sha256Hex(
+				canonicalJson({
+					view: page.view,
+					cursor: page.cursor,
+					entries: page.entries,
+					acks: page.acks,
+					deliver: page.deliver ?? [],
+				}),
+			);
+			if (seenLedgerDigests.has(digest)) return;
+			if (seenLedgerDigests.size >= DEDUP_MAX_ENTRIES) {
+				const oldest = seenLedgerDigests.values().next().value;
+				if (oldest !== undefined) seenLedgerDigests.delete(oldest);
+			}
+			seenLedgerDigests.add(digest);
 			ledgerDeltas.deliver(page);
 			return;
 		}
@@ -298,6 +367,12 @@ export function createWorkerStdinDemux(): WorkerStdinDemux {
 				droppedLines += 1;
 				return;
 			}
+			const status = rememberMap(seenHookResults, result.requestId, canonicalJson(result.effects));
+			if (status === "conflict") {
+				droppedLines += 1;
+				return;
+			}
+			if (status === "duplicate") return;
 			hookResultHandler(result);
 			return;
 		}
@@ -316,6 +391,7 @@ export function createWorkerStdinDemux(): WorkerStdinDemux {
 				droppedLines += 1;
 				return;
 			}
+			const unknownKey = Object.keys(value).some((key) => !ADMIT_ALLOWED_KEYS.has(key));
 			const digest = typeof value.specDigest === "string" && SHA256_HEX.test(value.specDigest) ? value.specDigest : null;
 			const now =
 				value.now === undefined
@@ -323,7 +399,19 @@ export function createWorkerStdinDemux(): WorkerStdinDemux {
 					: typeof value.now === "number" && Number.isFinite(value.now) && value.now > 0
 						? value.now
 						: null;
-			admitted = { digest, now, at: performance.now() };
+			const deliveryId =
+				value.deliveryId === undefined
+					? undefined
+					: typeof value.deliveryId === "string" && DELIVERY_ID_RE.test(value.deliveryId)
+						? value.deliveryId
+						: null;
+			const attempt =
+				value.attempt === undefined
+					? undefined
+					: typeof value.attempt === "number" && Number.isSafeInteger(value.attempt) && value.attempt >= 0
+						? value.attempt
+						: null;
+			admitted = { digest, now, deliveryId, attempt, unknownKey, at: performance.now() };
 			admitWaiter?.(admitted);
 			return;
 		}
@@ -429,9 +517,12 @@ export function createWorkerStdinDemux(): WorkerStdinDemux {
 		async awaitAdmission(
 			expectedDigest: string,
 			timeoutMs: number,
-			requireClock = false,
-		): Promise<(() => number) | undefined> {
+			options: boolean | AwaitAdmissionOptions = false,
+		): Promise<WorkerAdmissionResult> {
 			if (admitWaiter !== null) throw new Error("admission is already being awaited");
+			const expectedDeliveryId = typeof options === "object" ? options.expectedDeliveryId : undefined;
+			const requireClock =
+				typeof options === "boolean" ? options : (options.requireClock ?? expectedDeliveryId !== undefined);
 			let frame = admitted;
 			if (frame === undefined) {
 				if (closed) throw new Error("the control channel closed before the orchestrator admitted this worker");
@@ -450,6 +541,7 @@ export function createWorkerStdinDemux(): WorkerStdinDemux {
 					admitWaiter = settle;
 				});
 			}
+			if (frame.unknownKey) throw new Error("the admit frame carried an unknown field");
 			if (frame.digest === null) throw new Error("the admit frame carried no spec digest");
 			if (frame.digest !== expectedDigest) {
 				throw new Error(
@@ -459,8 +551,29 @@ export function createWorkerStdinDemux(): WorkerStdinDemux {
 			if (frame.now === null || (requireClock && frame.now === undefined)) {
 				throw new Error("the admit frame carried no usable parent clock");
 			}
+			if (expectedDeliveryId !== undefined) {
+				if (frame.deliveryId === null || frame.deliveryId === undefined) {
+					throw new Error("the admit frame carried no valid deliveryId for SSH delivery");
+				}
+				if (frame.deliveryId !== expectedDeliveryId) {
+					throw new Error("the admit frame deliveryId does not match WorkerSpec.detach.deliveryId");
+				}
+				if (frame.attempt === null || frame.attempt === undefined) {
+					throw new Error("the admit frame carried no valid attempt index for SSH delivery");
+				}
+			} else {
+				if (frame.deliveryId !== undefined) {
+					throw new Error("local admit frame must not carry an SSH deliveryId");
+				}
+				if (frame.attempt === null) {
+					throw new Error("the admit frame carried an invalid attempt index");
+				}
+			}
 			const { now, at } = frame;
-			return now === undefined ? undefined : () => now + (performance.now() - at);
+			return {
+				...(now !== undefined ? { now: () => now + (performance.now() - at) } : {}),
+				attempt: frame.attempt ?? 0,
+			};
 		},
 		droppedLineCount(): number {
 			return droppedLines;

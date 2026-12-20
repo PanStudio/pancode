@@ -62,12 +62,25 @@ import {
 import { pancodeStateDir } from "../../core/xdg.js";
 import type { LedgerProposal, LedgerRefusalCode } from "../../lib/worker-wire/agentives.js";
 import {
+	type DeliveryRecordWireFrame,
+	type FinalSpoolMeta,
+	parseDeliveryRecordWireFrame,
+	parseFinalSpoolMeta,
+	parseStrictJsonObject,
+} from "../../lib/worker-wire/delivery-codec.js";
+import type { WorkManifest, WorkReturnPolicy } from "../../lib/worker-wire/delivery-work.js";
+import {
+	CONTROL_FRAME_PREFIX,
 	isControlLine,
 	isReceiptBearingFrame,
 	parseBulkFrame,
 	parseWorkerHookRequest,
 	WORKER_BULK_FRAME_MAX_BYTES,
+	WORKER_CONTROL_FRAME_MAX_BYTES,
+	WORKER_CONTROL_WIRE_FRAME_MAX_BYTES,
+	WORKER_DELIVERY_WIRE_FRAME_MAX_BYTES,
 	WORKER_DETACH_EXITED_MARKER,
+	WORKER_DETACH_RECORD_MARKER,
 	WORKER_HOOK_REQUEST_EVENT,
 	WORKER_STDIN_FRAME_MAX_BYTES,
 	WORKER_STDOUT_FAILURE_MARKER,
@@ -76,9 +89,14 @@ import {
 	type WorkerGrantRequestFrame,
 	type WorkerHookRequest,
 	type WorkerModelLoad,
+	withinFrameBudget,
 } from "../../lib/worker-wire/protocol.js";
 import type { WorkerSpec } from "../../lib/worker-wire/spec-contract.js";
+import type { DeliverSignedHomeReceiptResult } from "./delivery-receipt.js";
+import type { DeliveryClaimHandle, HomeDeliveryHostSnapshot, HomeDeliveryProjectSnapshot } from "./delivery-state.js";
+import type { DeliveryStatusProjection } from "./delivery-status.js";
 import type { HeartbeatStamp } from "./heartbeat.js";
+import type { RunLimits } from "./run-limits.js";
 import { createAttestationGate } from "./worker-channel/attestation.js";
 import { createBulkLane } from "./worker-channel/bulk-lane.js";
 import { createControlLane } from "./worker-channel/control-lane.js";
@@ -141,6 +159,66 @@ export interface SpawnedWorkerResult {
 	remoteCleanupIncomplete?: boolean;
 }
 
+export interface VerifiedDeliverySnapshot {
+	meta: FinalSpoolMeta;
+	rootDigest: string;
+	workManifest: WorkManifest | null;
+}
+
+/** Precomputed v1 SSH delivery metadata passed from `attempt-spawn.ts` into `transport.ts` (#41). */
+export interface SshDeliverySpawnContext {
+	sessionId: string | null;
+	project: HomeDeliveryProjectSnapshot;
+	attempt: number;
+	workReturn?: WorkReturnPolicy;
+	taskWorktree?: {
+		root: string;
+		runId: string;
+		path: string;
+		branch: string;
+		base: string;
+		ownerToken: string;
+	};
+	agentId: string;
+	executionRole: string | null;
+	origin: string | null;
+	limits: RunLimits;
+	protectedPaths: ReadonlyArray<string>;
+	pinnedMachineFingerprint?: string | null;
+}
+
+/**
+ * Durable SSH delivery handle exposed on `SpawnedWorker` for v1 SSH recovery (#41)
+ * so grading, settlement, sealing, and signed home receipt delivery run in strict
+ * custody order without bypassing local disk verification.
+ */
+export interface SpawnedWorkerDeliveryHandle {
+	readonly runId: string;
+	readonly deliveryId: string;
+	readonly stateDir: string;
+	readonly host: HomeDeliveryHostSnapshot;
+	readonly claim: DeliveryClaimHandle;
+	readonly sshBinary: string;
+	getVerifiedMeta(): VerifiedDeliverySnapshot | null;
+	sendSignedReceipt(opts?: {
+		otherActiveJobsOnHost?: ReadonlyArray<string> | null;
+	}): Promise<DeliverSignedHomeReceiptResult>;
+	getStatus(opts?: {
+		otherActiveJobsOnHost?: ReadonlyArray<string> | null;
+		refreshRemote?: boolean;
+	}): Promise<DeliveryStatusProjection | null>;
+	releaseClaim(): void;
+}
+
+export type BeforeAdmitVerdict =
+	| boolean
+	| { ok: true; deliveryId?: string; attempt?: number }
+	| { ok: false; reason: string };
+
+export type DeliveryRecordStageOutcome =
+	| { ok: true; plaintextLine: string; duplicate?: boolean }
+	| { ok: false; reason: string; conflict?: boolean };
+
 export interface SpawnedWorker {
 	pid: number | null;
 	/** Exact spawned argv encoded as JSON; trace consumers must not shell-parse it. */
@@ -167,6 +245,8 @@ export interface SpawnedWorker {
 	ledger?(): WorkerLedgerLink | null;
 	/** True while a detachable remote worker's link is down and the transport is reattaching. */
 	isDetached?(): boolean;
+	/** Present on v1 detachable SSH deliveries for custody verification and post-seal receipt delivery (#41). */
+	delivery?: SpawnedWorkerDeliveryHandle;
 }
 
 export interface WorkerBulkLaneStats {
@@ -288,6 +368,22 @@ export interface WorkerProcessOptions {
 	/** Monotonic clock used for heartbeat spans, defaulting to `performance.now`. */
 	monotonicNow?: () => number;
 	/**
+	 * Optional fail-closed barrier awaited strictly BEFORE sending `admit` once
+	 * attestation verifies (#41). Absent on local workers, keeping local admission
+	 * synchronous and unchanged.
+	 */
+	onBeforeAdmit?: (attestation: WorkerAttestation) => BeforeAdmitVerdict | Promise<BeforeAdmitVerdict>;
+	/**
+	 * Authenticate and durably stage one encrypted `delivery_record` wrapper
+	 * before its decrypted inner frame is parsed or emitted (#41).
+	 */
+	onDeliveryRecord?: (frame: DeliveryRecordWireFrame) => DeliveryRecordStageOutcome;
+	/**
+	 * Receive parsed v3 `@pancode-detach-exited/3 <FinalSpoolMeta>` metadata
+	 * emitted on live or attach stderr (#41).
+	 */
+	onDetachFinalMeta?: (meta: FinalSpoolMeta) => void;
+	/**
 	 * Internal reattach handshake (SSH detach recovery): sends `initialFrame` on stdin instead of `spec`,
 	 * adopts `attestation` as already admitted, and bounds the wait for the first frame/heartbeat by `announceDeadlineMs`.
 	 */
@@ -296,6 +392,8 @@ export interface WorkerProcessOptions {
 	onFrame?: (frame: "bulk" | "control" | "heartbeat" | "gap" | { exitCode: number; seq: number }) => void;
 	/** SSH transport only: parent clock stamped on the verified `admit` frame so remote workers project parent time. */
 	admitClock?: () => number;
+	/** SSH transport only: precomputed delivery context for durable home state initialization (#41). */
+	deliveryContext?: SshDeliverySpawnContext;
 }
 
 /**
@@ -397,6 +495,124 @@ function signalWorkerGroups(
 	} catch (error) {
 		if (payloadSignalled) return "delivered";
 		return (error as NodeJS.ErrnoException).code === "ESRCH" ? "gone" : "unreachable";
+	}
+}
+
+type DeliveryBulkUnwrapResult =
+	| { kind: "passthrough" }
+	| { kind: "consumed" }
+	| { kind: "inner"; text: string }
+	| { kind: "error"; reason: string };
+
+/** Unwrap and stage one stdout `delivery_record` wrapper before normal bulk parsing (#41). */
+function tryUnwrapDeliveryBulkLine(
+	trimmed: string,
+	onDeliveryRecord: NonNullable<WorkerProcessOptions["onDeliveryRecord"]>,
+	stampHeartbeat: () => void,
+): DeliveryBulkUnwrapResult {
+	if (!withinFrameBudget(trimmed, WORKER_DELIVERY_WIRE_FRAME_MAX_BYTES)) {
+		return { kind: "error", reason: `a delivery stdout line exceeded ${WORKER_DELIVERY_WIRE_FRAME_MAX_BYTES} bytes` };
+	}
+	let parsedObj: Record<string, unknown> | null = null;
+	try {
+		parsedObj = parseStrictJsonObject(trimmed, "stdout");
+	} catch {
+		return { kind: "passthrough" };
+	}
+	if (parsedObj.type !== "delivery_record") return { kind: "passthrough" };
+	let wireFrame: DeliveryRecordWireFrame;
+	try {
+		wireFrame = parseDeliveryRecordWireFrame(parsedObj, "stdout.delivery_record");
+	} catch (error) {
+		return {
+			kind: "error",
+			reason: `invalid delivery_record wrapper on stdout: ${error instanceof Error ? error.message : String(error)}`,
+		};
+	}
+	if (wireFrame.lane === "stderr") {
+		return { kind: "error", reason: "delivery_record for stderr lane arrived on stdout" };
+	}
+	const staged = onDeliveryRecord(wireFrame);
+	if (!staged.ok) {
+		return {
+			kind: "error",
+			reason: `delivery record rejected (${wireFrame.lane}#${wireFrame.record.seq}): ${staged.reason}`,
+		};
+	}
+	stampHeartbeat();
+	if (wireFrame.lane === "inbox" || wireFrame.lane === "work" || staged.duplicate === true) {
+		return { kind: "consumed" };
+	}
+	const innerTrimmed = staged.plaintextLine.replace(/\r?\n$/u, "").trim();
+	return innerTrimmed.length === 0 ? { kind: "consumed" } : { kind: "inner", text: innerTrimmed };
+}
+
+/** Unwrap and stage one `@pancode-detach-record/1 ` stderr line before passing to the control lane (#41). */
+function handleStderrDeliveryRecordLine(
+	line: string,
+	onDeliveryRecord: WorkerProcessOptions["onDeliveryRecord"],
+	stampHeartbeat: () => void,
+	markEvidenceIncomplete: (reason: string) => void,
+	handleControlLine: (controlLine: string) => void,
+): void {
+	if (!withinFrameBudget(line, WORKER_CONTROL_WIRE_FRAME_MAX_BYTES)) {
+		markEvidenceIncomplete(`stderr delivery record exceeded ${WORKER_CONTROL_WIRE_FRAME_MAX_BYTES} bytes`);
+		return;
+	}
+	const body = line.slice(WORKER_DETACH_RECORD_MARKER.length);
+	let wireFrame: DeliveryRecordWireFrame;
+	try {
+		const parsed = parseStrictJsonObject(body, "stderr.delivery_record");
+		wireFrame = parseDeliveryRecordWireFrame(parsed, "stderr.delivery_record");
+	} catch (error) {
+		markEvidenceIncomplete(
+			`invalid stderr delivery record wrapper: ${error instanceof Error ? error.message : String(error)}`,
+		);
+		return;
+	}
+	if (wireFrame.lane !== "stderr" || wireFrame.file !== "stderr.log") {
+		markEvidenceIncomplete("stderr delivery record carried a non-stderr lane or file");
+		return;
+	}
+	const staged = onDeliveryRecord?.(wireFrame);
+	if (staged === undefined || !staged.ok) {
+		markEvidenceIncomplete(
+			`stderr delivery record rejected (#${wireFrame.record.seq}): ${staged?.reason ?? "no delivery handler"}`,
+		);
+		return;
+	}
+	stampHeartbeat();
+	if (staged.duplicate === true) return;
+	const innerLine = staged.plaintextLine.replace(/\r?\n$/u, "");
+	if (!isControlLine(innerLine)) {
+		markEvidenceIncomplete("decrypted stderr delivery record is missing the control lane marker");
+		return;
+	}
+	if (!withinFrameBudget(innerLine.slice(CONTROL_FRAME_PREFIX.length), WORKER_CONTROL_FRAME_MAX_BYTES)) {
+		markEvidenceIncomplete(`decrypted stderr control frame exceeds ${WORKER_CONTROL_FRAME_MAX_BYTES} bytes`);
+		return;
+	}
+	handleControlLine(innerLine);
+}
+
+/** Parse and deliver one `@pancode-detach-exited/3 <FinalSpoolMeta>` completion line (#41). */
+function handleStderrDetachExitedLine(
+	line: string,
+	stampHeartbeat: () => void,
+	opts: WorkerProcessOptions | undefined,
+	markEvidenceIncomplete: (reason: string) => void,
+): void {
+	stampHeartbeat();
+	const body = line.slice(WORKER_DETACH_EXITED_MARKER.length);
+	try {
+		const parsed = parseStrictJsonObject(body, "detachExited");
+		const meta = parseFinalSpoolMeta(parsed, "detachExited");
+		opts?.onDetachFinalMeta?.(meta);
+		opts?.onFrame?.({ exitCode: meta.exitCode, seq: meta.finalBulkSeq });
+	} catch (error) {
+		markEvidenceIncomplete(
+			`invalid detach completion metadata: ${error instanceof Error ? error.message : String(error)}`,
+		);
 	}
 }
 
@@ -544,9 +760,14 @@ function attachWorkerChannel(
 		);
 	}
 
-	function handleBulkLine(line: string, bytes: number): void {
-		const trimmed = line.trim();
-		if (trimmed.length === 0) return;
+	const deliveryWireActive = spec.detach !== undefined || opts?.onDeliveryRecord !== undefined;
+	const stdoutLineMaxBytes = deliveryWireActive ? WORKER_DELIVERY_WIRE_FRAME_MAX_BYTES : WORKER_BULK_FRAME_MAX_BYTES;
+	const stderrLineMaxBytes = deliveryWireActive
+		? Math.max(WORKER_BULK_FRAME_MAX_BYTES, WORKER_CONTROL_WIRE_FRAME_MAX_BYTES)
+		: WORKER_BULK_FRAME_MAX_BYTES;
+	const bulkHeldMaxBytes = deliveryWireActive ? 2 * stdoutLineMaxBytes : BULK_HELD_MAX_BYTES;
+
+	function processDecodedBulkLine(trimmed: string, bytes: number): void {
 		const frame = parseBulkFrame(trimmed);
 		if (!frame.ok) {
 			malformedStdoutLines += 1;
@@ -586,20 +807,39 @@ function attachWorkerChannel(
 		if (!scope.bulkDiscarding) opts?.onFrame?.("bulk");
 	}
 
+	function handleBulkLine(line: string, bytes: number): void {
+		const trimmed = line.trim();
+		if (trimmed.length === 0) return;
+		if (deliveryWireActive && opts?.onDeliveryRecord !== undefined) {
+			const unwrapped = tryUnwrapDeliveryBulkLine(trimmed, opts.onDeliveryRecord, stampHeartbeat);
+			if (unwrapped.kind === "consumed") return;
+			if (unwrapped.kind === "error") {
+				malformedStdoutLines += 1;
+				markEvidenceIncomplete(unwrapped.reason);
+				return;
+			}
+			if (unwrapped.kind === "inner") {
+				processDecodedBulkLine(unwrapped.text, Buffer.byteLength(unwrapped.text, "utf8") + 1);
+				return;
+			}
+		}
+		processDecodedBulkLine(trimmed, bytes);
+	}
+
 	const stdoutReader = createLineReader(
-		WORKER_BULK_FRAME_MAX_BYTES,
+		stdoutLineMaxBytes,
 		handleBulkLine,
 		() => {
 			malformedStdoutLines += 1;
-			markEvidenceIncomplete(`a bulk frame over the ${WORKER_BULK_FRAME_MAX_BYTES} byte lane limit was dropped`);
+			markEvidenceIncomplete(`a bulk frame over the ${stdoutLineMaxBytes} byte lane limit was dropped`);
 		},
 		() => scope.bulkHeld,
 	);
 	if (child.stdout) {
 		child.stdout.on("data", (chunk: Buffer) => {
 			stdoutReader.write(chunk);
-			if (stdoutReader.heldBytes() > BULK_HELD_MAX_BYTES) {
-				overflowBulkLane(`the bulk lane kept delivering past its ${BULK_HELD_MAX_BYTES} byte pause bound`);
+			if (stdoutReader.heldBytes() > bulkHeldMaxBytes) {
+				overflowBulkLane(`the bulk lane kept delivering past its ${bulkHeldMaxBytes} byte pause bound`);
 			}
 		});
 	}
@@ -607,19 +847,24 @@ function attachWorkerChannel(
 	let flushStderr = (): void => {};
 	if (child.stderr) {
 		const stderrReader = createLineReader(
-			WORKER_BULK_FRAME_MAX_BYTES,
+			stderrLineMaxBytes,
 			(line) => {
 				if (isControlLine(line)) {
 					handleControlLine(line);
 					return;
 				}
-				if (attach !== undefined && line.startsWith(WORKER_DETACH_EXITED_MARKER)) {
-					stampHeartbeat();
-					const match = /^(\d+) (\d+)$/u.exec(line.slice(WORKER_DETACH_EXITED_MARKER.length));
-					const exitCode = Number(match?.[1]);
-					const seq = Number(match?.[2]);
-					if (exitCode <= 255 && Number.isSafeInteger(seq)) opts?.onFrame?.({ exitCode, seq });
-					else markEvidenceIncomplete("invalid detach completion marker");
+				if (deliveryWireActive && line.startsWith(WORKER_DETACH_RECORD_MARKER)) {
+					handleStderrDeliveryRecordLine(
+						line,
+						opts?.onDeliveryRecord,
+						stampHeartbeat,
+						markEvidenceIncomplete,
+						handleControlLine,
+					);
+					return;
+				}
+				if (line.startsWith(WORKER_DETACH_EXITED_MARKER)) {
+					handleStderrDetachExitedLine(line, stampHeartbeat, opts, markEvidenceIncomplete);
 					return;
 				}
 				if (line.startsWith(WORKER_STDOUT_FAILURE_MARKER)) {
@@ -636,8 +881,15 @@ function attachWorkerChannel(
 		child.stderr.on("data", (chunk: Buffer) => stderrReader.write(chunk));
 		flushStderr = (): void => {
 			const remainder = stderrReader.takeRemainder();
-			// EOF completes ordinary diagnostics, never the control protocol.
-			if (remainder !== null && !isControlLine(remainder)) appendStderr(remainder);
+			// EOF completes ordinary diagnostics, never the control protocol or detach markers.
+			if (
+				remainder !== null &&
+				!isControlLine(remainder) &&
+				!remainder.startsWith(WORKER_DETACH_RECORD_MARKER) &&
+				!remainder.startsWith(WORKER_DETACH_EXITED_MARKER)
+			) {
+				appendStderr(remainder);
+			}
 		};
 		child.stderr.once("end", flushStderr);
 	}

@@ -15,6 +15,9 @@ import { mutationReportFailures, resultContractAuthorship } from "../agents/resu
 import type { FinalizingAttempt, VerifiedSettlement } from "./attempt-state.js";
 import type { DispatchRuntime } from "./bundle-runtime.js";
 import { attendedMergeNeedsLandCard } from "./bundle-support.js";
+import { type ApplyIntentRecord, readApplyIntent, recordDeliveryLandingIntent } from "./delivery-return.js";
+import { type HomeDeliveryRecord, updateHomeDeliveryRecord } from "./delivery-state.js";
+import { syncDeliveryStatusSnapshot } from "./delivery-status.js";
 import { reportDispatchDiagnostic } from "./dispatch-diagnostic.js";
 import { lifecycleMergeRoots } from "./envelope-stage.js";
 import { grade } from "./grading.js";
@@ -91,10 +94,48 @@ export async function landAttemptWorktree(
 				rt.core.withLiveAutonomy(rt.core.getEffectiveSettings()),
 			);
 		const commitAgentId = lifecycle.runRole === "builder" ? lifecycle.recipe?.id : undefined;
+		const sshDelivery = attempt.worker.delivery;
+		const verifiedDelivery = sshDelivery?.getVerifiedMeta() ?? null;
+		let existingDeliveryIntent: ApplyIntentRecord | null = null;
+		if (sshDelivery !== undefined) {
+			try {
+				existingDeliveryIntent = readApplyIntent(sshDelivery.stateDir, attempt.envelope.id);
+			} catch (intentErr) {
+				reportDispatchDiagnostic(`read delivery apply intent ${attempt.envelope.id}`, intentErr);
+			}
+		}
+		const deliveryWithholdsMerge =
+			sshDelivery !== undefined &&
+			(attempt.remoteImport?.unaccountedWork === true ||
+				attempt.remoteImport?.applyPhase === "held" ||
+				existingDeliveryIntent?.phase === "held" ||
+				verifiedDelivery?.workManifest?.unaccountedWork === true ||
+				verifiedDelivery?.workManifest?.complete === false);
 		const apply =
-			mergeWithheld || attendedMergeNeedsCard || failedVerification || cappedPartial || assuranceHeld
+			mergeWithheld ||
+			deliveryWithholdsMerge ||
+			attendedMergeNeedsCard ||
+			failedVerification ||
+			cappedPartial ||
+			assuranceHeld
 				? "preserve"
 				: (req.apply ?? "merge");
+		if (deliveryWithholdsMerge && (req.apply ?? "merge") === "merge" && !mergeWithheld) {
+			detailNotes.push(
+				`automatic merge withheld for branch ${req.taskWorktree.branch}: SSH work delivery reported unaccounted, incomplete, or held work`,
+			);
+		}
+		if (sshDelivery !== undefined && apply === "merge") {
+			try {
+				recordDeliveryLandingIntent({
+					stateDir: sshDelivery.stateDir,
+					runId: attempt.envelope.id,
+					phase: "planned",
+				});
+			} catch (intentErr) {
+				reportDispatchDiagnostic(`write delivery landing intent ${attempt.envelope.id}`, intentErr);
+			}
+		}
 		// Once the host starts applying to the source checkout it cannot promise to undo it (#20).
 		if (apply === "merge") activeRun.sealing = true;
 		worktreeReceipt = await applyTaskWorktree({
@@ -337,4 +378,59 @@ export async function landAttemptWorktree(
 	}
 	settling.worktreeReceipt = worktreeReceipt;
 	settling.claimReleased = claimReleased;
+	const sshDeliveryAfterLand = attempt.worker.delivery;
+	if (sshDeliveryAfterLand !== undefined && req.taskWorktree !== undefined) {
+		let currentIntentPhase: ApplyIntentRecord["phase"] | null = null;
+		try {
+			currentIntentPhase = readApplyIntent(sshDeliveryAfterLand.stateDir, attempt.envelope.id)?.phase ?? null;
+		} catch {
+			currentIntentPhase = null;
+		}
+		const finalWorkState: "applied" | "held" =
+			worktreeReceipt?.applied === true || operatorMerged
+				? "applied"
+				: landingFailure !== null ||
+						attempt.remoteImport?.unaccountedWork === true ||
+						attempt.remoteImport?.applyPhase === "held" ||
+						currentIntentPhase === "held" ||
+						failedVerification ||
+						cappedPartial ||
+						assuranceHeld
+					? "held"
+					: currentIntentPhase === "applied"
+						? "applied"
+						: "held";
+		try {
+			recordDeliveryLandingIntent({
+				stateDir: sshDeliveryAfterLand.stateDir,
+				runId: attempt.envelope.id,
+				phase: finalWorkState,
+				...(finalWorkState === "held" && landingFailure?.detail !== undefined ? { reason: landingFailure.detail } : {}),
+			});
+		} catch (intentErr) {
+			reportDispatchDiagnostic(`record delivery landing result ${attempt.envelope.id}`, intentErr);
+		}
+		try {
+			const checksState =
+				hostVerification?.status === "verified"
+					? ("passed" as const)
+					: hostVerification?.status === "rejected"
+						? ("failed" as const)
+						: ("not-run" as const);
+			updateHomeDeliveryRecord(sshDeliveryAfterLand.stateDir, attempt.envelope.id, (current) => {
+				const next: HomeDeliveryRecord = {
+					...current,
+					work: {
+						...current.work,
+						intentRef: "apply-intent.json",
+						state: finalWorkState,
+					},
+				};
+				const { snapshot } = syncDeliveryStatusSnapshot(next, { checks: checksState });
+				return { ...next, status: snapshot };
+			});
+		} catch (deliveryErr) {
+			reportDispatchDiagnostic(`sync delivery work state ${attempt.envelope.id}`, deliveryErr);
+		}
+	}
 }

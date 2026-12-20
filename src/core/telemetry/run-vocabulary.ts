@@ -227,6 +227,8 @@ export const RUN_HASH_SUBJECTS = [
 	"package-provenance",
 	/** A gate decider's evidence packet as its provenance seals it (M10). */
 	"evidence-packet",
+	/** The committed root digest of an encrypted v1 SSH recovery delivery (#41). */
+	"ssh-delivery",
 ] as const;
 export type RunHashSubject = (typeof RUN_HASH_SUBJECTS)[number];
 

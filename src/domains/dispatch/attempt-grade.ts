@@ -20,7 +20,12 @@ import type { DispatchRuntime } from "./bundle-runtime.js";
 import { awaitEventDrain, recordFinalRunTimingAndDrops } from "./bundle-support.js";
 import { reportDispatchDiagnostic } from "./dispatch-diagnostic.js";
 import { dispatchResultContract } from "./execution-role.js";
-import { importFleetChanges } from "./fleet-change-return.js";
+import {
+	type FleetChangeImport,
+	type FleetChangeReturn,
+	importFleetChanges,
+	importStagedFleetChanges,
+} from "./fleet-change-return.js";
 import { gateVerdictFactsOf } from "./gate-decisions.js";
 import { type GradeContract, type GradeFacts, type GradeVerdict, grade } from "./grading.js";
 import { wallHandbackOutcomeDetail } from "./handback.js";
@@ -63,6 +68,71 @@ import {
 	writeRootRequestDetail,
 	writeRootRequestFromEntries,
 } from "./write-root-requests.js";
+
+async function importAttemptRemoteChanges(input: {
+	remoteReturn: FleetChangeReturn;
+	placedId: string;
+	sshDelivery: FinalizingAttempt["worker"]["delivery"];
+	verifiedDelivery: ReturnType<NonNullable<FinalizingAttempt["worker"]["delivery"]>["getVerifiedMeta"]>;
+	authoredPaths: Iterable<string> | null;
+	writeBoundaries: ReadonlyArray<string>;
+	protectedArtifactPaths: ReadonlyArray<string>;
+	remoteAgentId: string | undefined;
+	allowMutate: boolean;
+}): Promise<{
+	imported?: FleetChangeImport;
+	changeReturnFailure: string | null;
+	unaccountedWorkNote: string | null;
+}> {
+	const { remoteReturn, placedId, sshDelivery, verifiedDelivery } = input;
+	const mappedProtectedPaths = input.protectedArtifactPaths.map((artifactPath) => {
+		const rel = relative(remoteReturn.worktree.root, artifactPath);
+		return relativePathEscapes(rel) ? artifactPath : resolvePath(remoteReturn.worktree.path, rel);
+	});
+	try {
+		if (sshDelivery !== undefined && verifiedDelivery !== null) {
+			const imported = await importStagedFleetChanges({
+				stateDir: sshDelivery.stateDir,
+				runId: sshDelivery.runId,
+				deliveryId: sshDelivery.deliveryId,
+				rootDigest: verifiedDelivery.rootDigest,
+				worktree: remoteReturn.worktree,
+				writeRoots: input.writeBoundaries,
+				protectedPaths: mappedProtectedPaths,
+				...(verifiedDelivery.workManifest !== null ? { expectedManifest: verifiedDelivery.workManifest } : {}),
+				allowMutate: input.allowMutate,
+			});
+			if (imported.unaccountedWork === true) {
+				return {
+					imported,
+					changeReturnFailure: null,
+					unaccountedWorkNote: `SSH delivery reported ${imported.unreturnedCount ?? "some"} unreturned or unaccounted item(s) on remote ${placedId} checkout ${remoteReturn.worktree.path}; automatic merge withheld and remote checkout preserved`,
+				};
+			}
+			if (imported.applyPhase === "held") {
+				return {
+					imported,
+					changeReturnFailure: `SSH staged work return held: ${imported.applyReason ?? "local task worktree drifted"}; both local and staged copies preserved.`,
+					unaccountedWorkNote: null,
+				};
+			}
+			return { imported, changeReturnFailure: null, unaccountedWorkNote: null };
+		}
+		const imported = await importFleetChanges(
+			remoteReturn,
+			input.authoredPaths,
+			input.writeBoundaries,
+			mappedProtectedPaths,
+			input.remoteAgentId,
+		);
+		return { imported, changeReturnFailure: null, unaccountedWorkNote: null };
+	} catch (error) {
+		return {
+			changeReturnFailure: `SSH change return failed: ${error instanceof Error ? error.message : String(error)}. Remote ${placedId} branch ${remoteReturn.worktree.branch} at ${remoteReturn.worktree.path} is preserved.`,
+			unaccountedWorkNote: null,
+		};
+	}
+}
 
 export async function gradeAttemptResult(
 	rt: DispatchRuntime,
@@ -138,6 +208,8 @@ export async function gradeAttemptResult(
 		rt.grants.grantRunFallbacks.delete(envelope.id);
 	}
 	const endedAt = recordFinalRunTimingAndDrops(envelope.id, eventPump, timing, runRegistryRef);
+	const sshDelivery = attempt.worker.delivery;
+	const verifiedDelivery = sshDelivery?.getVerifiedMeta() ?? null;
 	const evidence: RunTerminationEvidence = {
 		exitCode: result.exitCode ?? null,
 		abortedByOperator: activeRun.aborted,
@@ -150,7 +222,16 @@ export async function gradeAttemptResult(
 		policyDenied: null,
 		stopReason: null,
 	};
-	const { outcome, detail } = resolveRunOutcome(evidence);
+	let { outcome, detail } = resolveRunOutcome(evidence);
+	if (sshDelivery !== undefined && verifiedDelivery === null && outcome === "succeeded") {
+		// v1 SSH deliveries require verified `@pancode-detach-exited/3` coverage before grading as succeeded (#41).
+		evidence.channelFailure = evidence.channelFailure ?? "ssh_link";
+		const unresolved = resolveRunOutcome(evidence);
+		outcome = unresolved.outcome;
+		detail =
+			"SSH delivery ended without verified @pancode-detach-exited/3 final metadata coverage; remote spool retained";
+		attempt.failureMessage = detail;
+	}
 	// The process's end, then one grader over what the host observed (DESIGN 4.8, fleet M9).
 	let terminationDetail = detail;
 	if (detail === "permission_required" && attempt.permissionDenialDetail !== null) {
@@ -172,23 +253,22 @@ export async function gradeAttemptResult(
 			? observedRunEffects.mutatedPaths
 			: null;
 	let changeReturnFailure: string | null = null;
+	let stagedUnaccountedWorkNote: string | null = null;
 	if (remoteReturn && outcome === "succeeded") {
-		try {
-			const remoteAgentId = lifecycle.runRole === "builder" ? lifecycle.recipe?.id : undefined;
-			attempt.remoteImport = await importFleetChanges(
-				remoteReturn,
-				authoredPaths,
-				lifecycle.pathScope.writeBoundaries,
-				getProtectedArtifactState().artifacts.map((artifact) => {
-					const root = remoteReturn.worktree.root;
-					const rel = relative(root, artifact.path);
-					return relativePathEscapes(rel) ? artifact.path : resolvePath(remoteReturn.worktree.path, rel);
-				}),
-				remoteAgentId,
-			);
-		} catch (error) {
-			changeReturnFailure = `SSH change return failed: ${error instanceof Error ? error.message : String(error)}. Remote ${placed.id} branch ${remoteReturn.worktree.branch} at ${remoteReturn.worktree.path} is preserved.`;
-		}
+		const importedResult = await importAttemptRemoteChanges({
+			remoteReturn,
+			placedId: placed.id,
+			sshDelivery,
+			verifiedDelivery,
+			authoredPaths,
+			writeBoundaries: lifecycle.pathScope.writeBoundaries,
+			protectedArtifactPaths: getProtectedArtifactState().artifacts.map((artifact) => artifact.path),
+			remoteAgentId: lifecycle.runRole === "builder" ? lifecycle.recipe?.id : undefined,
+			allowMutate: !activeRun.aborted && outcome === "succeeded",
+		});
+		if (importedResult.imported !== undefined) attempt.remoteImport = importedResult.imported;
+		changeReturnFailure = importedResult.changeReturnFailure;
+		stagedUnaccountedWorkNote = importedResult.unaccountedWorkNote;
 	}
 	const resolvedOutcomeCode = resolveTrustedOutcomeCodes(trustedOutcomeCodes);
 	// Carry out admitted `limitation(reason: "remove")` requests on the host
@@ -249,6 +329,7 @@ export async function gradeAttemptResult(
 	);
 	// Words appended to the graded detail: they inform the operator and decide nothing.
 	const detailNotes: string[] = [];
+	if (stagedUnaccountedWorkNote !== null) detailNotes.push(stagedUnaccountedWorkNote);
 	if (resolvedOutcomeCode.conflict !== null) {
 		reportDispatchDiagnostic(`run ${envelope.id}`, new Error(resolvedOutcomeCode.conflict));
 		detailNotes.push(resolvedOutcomeCode.conflict);

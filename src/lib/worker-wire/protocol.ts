@@ -64,8 +64,11 @@ export const INTERNAL_HELPER_RESULT_KINDS = [
  * and is refused.
  * Version 4 stamps the parent's clock on SSH `admit` frames and exits 254 to
  * request detached-stdout spool replay.
+ * Version 5 binds SSH delivery identity and attempt on `admit`, wraps detached
+ * lane records in authenticated AEAD envelopes, and seals completion behind
+ * `@pancode-detach-exited/3 ` canonical final metadata.
  */
-export const WORKER_PROTOCOL_VERSION = 4;
+export const WORKER_PROTOCOL_VERSION = 5;
 
 export { CONTROL_FRAME_PREFIX };
 
@@ -77,6 +80,10 @@ export { CONTROL_FRAME_PREFIX };
  */
 export const WORKER_CONTROL_FRAME_MAX_BYTES = 16 * 1024;
 export const WORKER_BULK_FRAME_MAX_BYTES = 4 * 1024 * 1024;
+/** Outer line ceiling for base64-encoded encrypted `delivery_record` frames wrapping a maximal bulk frame. */
+export const WORKER_DELIVERY_WIRE_FRAME_MAX_BYTES = Math.ceil(WORKER_BULK_FRAME_MAX_BYTES * 1.4) + 16 * 1024;
+/** Outer line ceiling for base64-encoded encrypted stderr control record lines. */
+export const WORKER_CONTROL_WIRE_FRAME_MAX_BYTES = Math.ceil(WORKER_CONTROL_FRAME_MAX_BYTES * 1.4) + 4 * 1024;
 export const WORKER_STDIN_FRAME_MAX_BYTES = 1024 * 1024;
 export const WORKER_STDIN_QUEUE_MAX_BYTES = 4 * 1024 * 1024;
 /**
@@ -93,8 +100,10 @@ export const WORKER_STDOUT_INCOMPLETE_MARKER = "[worker] bulk output incomplete:
  * code and the frame type being written, so the host records worker.channel_failed without reading prose (#425).
  */
 export const WORKER_STDOUT_FAILURE_MARKER = "[worker] bulk lane failure ";
-/** Followed by the stored exit code and final bulk sequence after replay flushes (#15). */
-export const WORKER_DETACH_EXITED_MARKER = "@pancode-detach-exited/2 ";
+/** Followed by canonical JSON of the committed `FinalSpoolMeta` object after all lanes are flushed (#41). */
+export const WORKER_DETACH_EXITED_MARKER = "@pancode-detach-exited/3 ";
+/** Followed by canonical JSON of one encrypted `DeliveryRecordWireFrame` on the guarded stderr lane (#41). */
+export const WORKER_DETACH_RECORD_MARKER = "@pancode-detach-record/1 ";
 /** Reserved exit status a detached-stdout worker returns so SSH transport replays the spool even when stderr is stalled. */
 export const WORKER_STDOUT_DETACHED_REPLAY_EXIT = 254;
 
@@ -127,6 +136,10 @@ export interface WorkerAdmitFrame {
 	specDigest: string;
 	/** Parent epoch ms sampled on verified admit for SSH workers so remote timers track parent time monotonically. */
 	now?: number;
+	/** Delivery identity bound on v5 SSH admission; absent on local workers. */
+	deliveryId?: string;
+	/** Persisted non-negative lineage attempt index bound on v5 SSH admission. */
+	attempt?: number;
 }
 
 /**
@@ -591,7 +604,8 @@ export type WorkerControlFrame =
 	| { kind: "ledger_propose"; p: number; proposal: unknown; flow?: unknown }
 	| { kind: "ledger_cursor"; cursor: number }
 	| { kind: "model_loaded"; load: WorkerModelLoad }
-	| { kind: "grant_request"; request: WorkerGrantRequestFrame };
+	| { kind: "grant_request"; request: WorkerGrantRequestFrame }
+	| { kind: "diagnostic"; text: string };
 
 const HEX_64 = /^[0-9a-f]{64}$/;
 
@@ -1007,6 +1021,11 @@ export function parseControlFrame(line: string): FrameParseResult<WorkerControlF
 			const request = parseGrantRequest(record.request);
 			if (!request.ok) return request;
 			return { ok: true, value: { kind: "grant_request", request: request.value } };
+		}
+		case "diagnostic": {
+			const text = boundedText(record.text, 2048);
+			if (text === null) return { ok: false, reason: "diagnostic frame requires a bounded non-empty text string" };
+			return { ok: true, value: { kind: "diagnostic", text } };
 		}
 		default:
 			return { ok: false, reason: `unknown control frame kind ${String(record.kind)}` };

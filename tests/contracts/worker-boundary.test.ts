@@ -7,6 +7,7 @@ import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, utimesSyn
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
+import { PassThrough, Readable } from "node:stream";
 import { describe, it } from "node:test";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
@@ -24,11 +25,21 @@ import { parseAgentRecipeSchema } from "../../src/domains/agents/recipe-schema.j
 import { validateCodeReport } from "../../src/domains/agents/result-contract-code-report.js";
 import { normalizeAgentSpec, resolveAgentToolCompatibility } from "../../src/domains/agents/spec.js";
 import { computeSettingsFingerprint } from "../../src/domains/config/settings-fingerprint.js";
+import {
+	homeDeliveryPaths,
+	readHomeReceiptPrivateKeyPem,
+	readOwnedRegularFileSync,
+	unwrapHomeToken,
+} from "../../src/domains/dispatch/delivery-state.js";
 import { isDeterministicOutcomeCode } from "../../src/domains/dispatch/failure-classification.js";
 import { recoverAbandonedRuns } from "../../src/domains/dispatch/orphan-recovery.js";
 import { resolveRunOutcome, resolveRunTerminalReason } from "../../src/domains/dispatch/outcome.js";
 import { openRunRegistry } from "../../src/domains/dispatch/state.js";
-import { createSshWorkerTransport, killRemoteWorkerGroup } from "../../src/domains/dispatch/transport.js";
+import {
+	createSshWorkerTransport,
+	killRemoteWorkerGroup,
+	sendSshDeliveryReceipt,
+} from "../../src/domains/dispatch/transport.js";
 import {
 	approvedIdentityForSpec,
 	createBoundedEventQueue,
@@ -50,6 +61,12 @@ import { EMPTY_CAPABILITIES } from "../../src/domains/providers/types/capability
 import type { SafetyDecision } from "../../src/domains/safety/contract.js";
 import { workerPermissionCacheKey } from "../../src/engine/worker-escalation.js";
 import {
+	DELIVERY_TTL_MS,
+	generateReceiptKeyPair,
+	SHA256_HEX_RE,
+	signHomeReceipt,
+} from "../../src/lib/worker-wire/delivery-codec.js";
+import {
 	CONTROL_FRAME_PREFIX,
 	endpointIdentityHash,
 	isControlLine,
@@ -63,7 +80,8 @@ import {
 	type WorkerHookRequest,
 	workerSpecDigest,
 } from "../../src/lib/worker-wire/protocol.js";
-import { openWorkerDetachSpool } from "../../src/worker/detach-spool.js";
+import { evaluateSpoolExpiry, type SpoolClock, sweepExpiredRemoteSpools } from "../../src/worker/detach-expiry.js";
+import { openWorkerDetachSpool, runWorkerReap } from "../../src/worker/detach-spool.js";
 import { projectWorkerEventForStdout } from "../../src/worker/event-projection.js";
 import { createOrderedSteerHandler, createWorkerStdinDemux } from "../../src/worker/stdin-demux.js";
 import { makeDispatchBundle } from "../harness/dispatch.js";
@@ -896,18 +914,122 @@ describe("worker channel facts", () => {
 			);
 			match(result.stderrTail ?? "", /continuing detached in spool mode/);
 
-			// `--attach` deletes the remote spool from its own pancodeStateDir on orchestrator attach_ack.
-			ok(
-				await waitFor(() => !existsSync(join(remoteState, "runs", `remote-${detachRunId}`)), 5_000),
-				"attach_ack removes remote spool in worker state dir",
-			);
-			const badAttach = spawn(process.execPath, ["--import", TSX_LOADER_PATH, attachScript], {
-				stdio: ["pipe", "pipe", "pipe"],
-			});
-			badAttach.stdin.end(
-				`${JSON.stringify({ type: "attach", runId: detachRunId, token: "0".repeat(32), fromSeq: 0 })}\n`,
-			);
-			strictEqual(await new Promise<number | null>((resolve) => badAttach.once("close", resolve)), 2);
+			// #41 v13/v5: reattach replays encrypted spool without deleting it; only a verified signed home receipt removes it.
+			const remoteSpoolDir = join(remoteState, "runs", `remote-${detachRunId}`);
+			try {
+				strictEqual(
+					existsSync(remoteSpoolDir),
+					true,
+					"remote spool must stay retained after reattach until signed receipt",
+				);
+				const encryptedBulk = readFileSync(join(remoteSpoolDir, "bulk.ndjson"), "utf8");
+				ok(encryptedBulk.length > 0, "remote bulk.ndjson must be non-empty");
+				strictEqual(encryptedBulk.includes("done — café ✓"), false, "on-disk bulk.ndjson must be encrypted");
+
+				const delivery = spawned.delivery;
+				ok(delivery !== undefined, "detachable SSH worker must expose delivery handle");
+				const verified = delivery.getVerifiedMeta();
+				ok(verified !== null, "reattach must verify FinalSpoolMeta before completing");
+				strictEqual(verified.meta.exitCode, 0);
+				match(verified.rootDigest, SHA256_HEX_RE);
+				strictEqual(verified.meta.rootDigest, verified.rootDigest);
+
+				const runAttachOnce = (lines: ReadonlyArray<unknown>): Promise<number | null> =>
+					new Promise((resolve) => {
+						const child = spawn(process.execPath, ["--import", TSX_LOADER_PATH, attachScript], {
+							stdio: ["pipe", "pipe", "pipe"],
+						});
+						child.stdin.end(`${lines.map((line) => JSON.stringify(line)).join("\n")}\n`);
+						child.once("close", resolve);
+					});
+
+				// Forged attach (wrong token & deliveryId) exits 2 and keeps the spool intact.
+				strictEqual(
+					await runAttachOnce([
+						{
+							type: "attach",
+							runId: detachRunId,
+							deliveryId: "f".repeat(32),
+							token: "0".repeat(64),
+							fromSeq: 0,
+							fromControlSeq: 0,
+						},
+					]),
+					2,
+				);
+				strictEqual(existsSync(remoteSpoolDir), true, "forged attach must leave spool intact");
+
+				// Load home delivery credentials from runs/<runId>/{receipt-key.pem,token.enc}.
+				const homePaths = homeDeliveryPaths(delivery.stateDir, detachRunId);
+				const privateKeyPem = readHomeReceiptPrivateKeyPem(delivery.stateDir, detachRunId);
+				const deliveryToken = unwrapHomeToken({
+					privateKeyPem,
+					runId: detachRunId,
+					deliveryId: delivery.deliveryId,
+					wrappedText: readOwnedRegularFileSync(homePaths.tokenPath).toString("utf8"),
+				});
+				const receiptPayload = {
+					kind: "home" as const,
+					deliveryId: delivery.deliveryId,
+					root: verified.rootDigest,
+				};
+
+				// Forged Ed25519 receipt (wrong keypair) exits 2 and must NOT remove the spool.
+				const forgedKey = generateReceiptKeyPair();
+				strictEqual(
+					await runAttachOnce([
+						{
+							type: "receipt",
+							runId: detachRunId,
+							deliveryId: delivery.deliveryId,
+							token: deliveryToken,
+							receipt: receiptPayload,
+							signature: signHomeReceipt(forgedKey.privateKeyPem, receiptPayload),
+						},
+					]),
+					2,
+				);
+				strictEqual(existsSync(remoteSpoolDir), true, "forged Ed25519 receipt must not remove spool");
+
+				// Legacy attach_ack frame is refused (exit 2 as handshake) and must NOT remove the spool.
+				strictEqual(await runAttachOnce([{ type: "attach_ack" }]), 2);
+				await runAttachOnce([
+					{
+						type: "attach",
+						runId: detachRunId,
+						deliveryId: delivery.deliveryId,
+						token: deliveryToken,
+						fromSeq: verified.meta.finalBulkSeq,
+						fromControlSeq: verified.meta.finalControlSeq,
+					},
+					{ type: "attach_ack" },
+				]);
+				strictEqual(existsSync(remoteSpoolDir), true, "legacy attach_ack must not remove spool");
+
+				// Verified Ed25519 signed home receipt removes the remote spool and leaves a receipt tombstone.
+				const confirmed = await sendSshDeliveryReceipt(
+					{ id: "ws", host: "ws.invalid" },
+					{
+						type: "receipt",
+						runId: detachRunId,
+						deliveryId: delivery.deliveryId,
+						token: deliveryToken,
+						receipt: receiptPayload,
+						signature: signHomeReceipt(privateKeyPem, receiptPayload),
+					},
+					sshShim,
+				);
+				strictEqual(confirmed.deliveryId, delivery.deliveryId);
+				strictEqual(confirmed.root, verified.rootDigest);
+				strictEqual(existsSync(remoteSpoolDir), false, "verified signed home receipt must remove remote spool");
+				strictEqual(
+					existsSync(join(remoteState, "runs", detachRunId, `receipt-${delivery.deliveryId}.json`)),
+					true,
+					"verified signed home receipt must leave receipt tombstone",
+				);
+			} finally {
+				spawned.delivery?.releaseClaim();
+			}
 
 			// Host abort during reconnect must settle without channelFailure: "ssh_link".
 			holdAbortReq = true;
@@ -985,7 +1107,9 @@ describe("worker channel facts", () => {
 		try {
 			const remoteState = join(env.dir, "remote-state");
 			const runId = "perm-reattach-1";
-			const token = "11223344556677889900aabbccddeeff";
+			const deliveryId = "11223344556677889900aabbccddeeff";
+			const token = "11223344556677889900aabbccddeeff00112233445566778899aabbccddeeff";
+			const { publicKeyBase64: receiptPublicKey } = generateReceiptKeyPair();
 			const demux = createWorkerStdinDemux();
 			const decisions: Array<{ requestId: string; decision: string }> = [];
 			demux.onPermissionDecision((d) => decisions.push({ requestId: d.requestId, decision: d.decision }));
@@ -994,7 +1118,17 @@ describe("worker channel facts", () => {
 			await demux.readSpec();
 			// Simulate SSH drop (stdin EOF closes demux), then detach reopen + inbox tail.
 			demux.eof();
-			const spool = openWorkerDetachSpool({ runId, token, pid: process.pid, stateDir: remoteState });
+			const spool = openWorkerDetachSpool({
+				runId,
+				deliveryId,
+				attempt: 0,
+				specDigest: workerSpecDigest(spec),
+				token,
+				receiptPublicKey,
+				pid: process.pid,
+				stateDir: remoteState,
+				scheduleSweeper: false,
+			});
 			strictEqual(spool.isAttachLive(), false);
 			demux.reopen();
 			spool.startInboxTail((line) => demux.feed(`${line}\n`));
@@ -1003,19 +1137,29 @@ describe("worker channel facts", () => {
 			const attach = spawn(process.execPath, ["--import", TSX_LOADER_PATH, attachScript], {
 				stdio: ["pipe", "pipe", "pipe"],
 			});
+			let finalMeta: Awaited<ReturnType<typeof spool.finish>> | null = null;
 			try {
-				attach.stdin.write(`${JSON.stringify({ type: "attach", runId, token, fromSeq: 0, fromControlSeq: 0 })}\n`);
+				attach.stdin.write(
+					`${JSON.stringify({ type: "attach", runId, deliveryId, token, fromSeq: 0, fromControlSeq: 0 })}\n`,
+				);
 				ok(await waitFor(() => spool.isAttachLive(), 5_000), "attach must mark spool live to pause orphan cap");
 				attach.stdin.write(
 					`${JSON.stringify({ type: "permission_decision", requestId: "req-post-drop", decision: "approve" })}\n`,
 				);
 				ok(await waitFor(() => decisions.length === 1, 5_000), "worker demux must receive permission_decision post-EOF");
 				deepStrictEqual(decisions, [{ requestId: "req-post-drop", decision: "approve" }]);
+				const encryptedInbox = readFileSync(join(spool.dir, "inbox.ndjson"), "utf8");
+				ok(encryptedInbox.length > 0, "inbox.ndjson must contain the encrypted permission_decision");
+				strictEqual(encryptedInbox.includes("req-post-drop"), false, "on-disk inbox.ndjson must be encrypted");
 			} finally {
-				spool.finish(0, false);
+				finalMeta = await spool.finish(0);
 				attach.stdin.end();
 				await new Promise((resolve) => attach.once("close", resolve));
 			}
+			strictEqual(existsSync(join(spool.dir, "meta.json")), true, "meta.json must be published atomically");
+			strictEqual(existsSync(spool.dir), true, "spool must remain retained after finish");
+			strictEqual(finalMeta?.exitCode, 0);
+			strictEqual(finalMeta?.deliveryId, deliveryId);
 		} finally {
 			env.restore();
 		}
@@ -1124,17 +1268,117 @@ describe("worker channel facts", () => {
 			}
 
 			const remoteState = join(env.dir, "remote-state");
-			const runId = "reap-stale-pid-reuse";
-			const token = "abcdef0123456789abcdef0123456789";
 			ok(otherWorker.pid !== undefined && otherWorker.pid > 1);
+			const workerPid = otherWorker.pid;
 			await sleep(100);
-			const reusedSpool = openWorkerDetachSpool({ runId, token, pid: otherWorker.pid, stateDir: remoteState });
+
+			// v1 fencing + monotonic 8h boottime expiry via injectable SpoolClock.
+			let fakeBootId = "boot-test-1";
+			let fakeBootMs = 1_000_000;
+			let fakeWallMs = 1_700_000_000_000;
+			const fakeClock: SpoolClock = {
+				bootId: () => fakeBootId,
+				bootElapsedMs: () => fakeBootMs,
+				wallNowMs: () => fakeWallMs,
+			};
+			const v1RunId = "reap-v1-fenced";
+			const v1DeliveryId = "abcdef0123456789abcdef0123456789";
+			const v1Token = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef";
+			const { publicKeyBase64: v1ReceiptKey } = generateReceiptKeyPair();
+			const v1Spool = openWorkerDetachSpool({
+				runId: v1RunId,
+				deliveryId: v1DeliveryId,
+				attempt: 0,
+				specDigest: sha256Hex("reap-v1-spec"),
+				token: v1Token,
+				receiptPublicKey: v1ReceiptKey,
+				pid: workerPid,
+				processGroupId: workerPid,
+				stateDir: remoteState,
+				clock: fakeClock,
+				scheduleSweeper: false,
+			});
+			const runReapInProcess = (targetRunId: string): Promise<number> => {
+				const stdin = Readable.from([
+					`${JSON.stringify({ type: "reap", runId: targetRunId, pid: workerPid, processGroupId: workerPid })}\n`,
+				]);
+				const stderr = new PassThrough();
+				return runWorkerReap(remoteState, { clock: fakeClock, stdin, stderr });
+			};
+
+			// Active v1 spool is fenced from legacy reap: exit 1, worker still alive, spool intact.
+			strictEqual(await runReapInProcess(v1RunId), 1);
+			strictEqual(processAlive(workerPid), true, "v1 fencing must not kill active v1 worker");
+			strictEqual(existsSync(v1Spool.dir), true, "v1 fencing must not remove active v1 spool");
+
+			// Finalized non-expired v1 spool is also fenced from legacy reap.
+			const v1Meta = await v1Spool.finish(0);
+			strictEqual(await runReapInProcess(v1RunId), 1);
+			strictEqual(processAlive(workerPid), true, "v1 fencing must not kill finalized v1 worker");
+			strictEqual(existsSync(v1Spool.dir), true, "v1 fencing must not remove finalized non-expired v1 spool");
+
+			// Monotonic 8h expiry: wall-clock skew (+/-24h) does not expire at 7h 59m; exact 8h 00m expires & sweeps.
+			const lease = {
+				finishedBootId: v1Meta.finishedBootId,
+				finishedMonotonicMs: v1Meta.finishedMonotonicMs,
+				expiresAfterMs: v1Meta.expiresAfterMs,
+			};
+			strictEqual(lease.expiresAfterMs, DELIVERY_TTL_MS);
+			fakeBootMs = v1Meta.finishedMonotonicMs + DELIVERY_TTL_MS - 60_000;
+			for (const wallSkew of [24 * 60 * 60 * 1000, -24 * 60 * 60 * 1000]) {
+				fakeWallMs = 1_700_000_000_000 + wallSkew;
+				const evalActive = evaluateSpoolExpiry(lease, fakeClock);
+				strictEqual(evalActive.state, "active");
+				strictEqual(evalActive.expired, false);
+				strictEqual(evalActive.remainingMs, 60_000);
+				const sweepBefore = sweepExpiredRemoteSpools(remoteState, fakeClock);
+				deepStrictEqual(sweepBefore.purgedSpools, []);
+				strictEqual(existsSync(v1Spool.dir), true, "spool must stay intact at 7h 59m regardless of wall-clock skew");
+			}
+
+			// Boot ID change (reboot / unknown age) fails closed.
+			fakeBootId = "boot-test-2";
+			const evalReboot = evaluateSpoolExpiry(lease, fakeClock);
+			strictEqual(evalReboot.state, "unknown_age");
+			strictEqual(evalReboot.expired, true);
+			strictEqual(evalReboot.reason, "boot_changed");
+
+			// At exact 8h 00m on the same boot, spool expires and sweepExpiredRemoteSpools removes the spool dir.
+			fakeBootId = "boot-test-1";
+			fakeBootMs = v1Meta.finishedMonotonicMs + DELIVERY_TTL_MS;
+			const evalExpired = evaluateSpoolExpiry(lease, fakeClock);
+			strictEqual(evalExpired.state, "expired");
+			strictEqual(evalExpired.expired, true);
+			strictEqual(evalExpired.remainingMs, 0);
+			strictEqual(evalExpired.reason, "ttl_elapsed");
+			const sweepAfter = sweepExpiredRemoteSpools(remoteState, fakeClock);
+			deepStrictEqual(sweepAfter.purgedSpools, [v1RunId]);
+			strictEqual(existsSync(v1Spool.dir), false, "sweepExpiredRemoteSpools must remove expired spool dir at 8h 00m");
+
+			// Legacy non-v1 orphan reap guard: stale meta.json PID-reuse protection, live-attach refusal, and fresh-meta reap.
+			const runId = "reap-stale-pid-reuse";
+			const legacySpoolDir = join(remoteState, "runs", `remote-${runId}`);
+			mkdirSync(legacySpoolDir, { recursive: true, mode: 0o700 });
+			const legacyMetaPath = join(legacySpoolDir, "meta.json");
+			const legacyInboxPath = join(legacySpoolDir, "inbox.ndjson");
+			writeFileSync(
+				legacyMetaPath,
+				JSON.stringify({
+					runId,
+					tokenSha256: sha256Hex("abcdef0123456789abcdef0123456789"),
+					pid: workerPid,
+					state: "running",
+					exitCode: null,
+				}),
+				{ mode: 0o600 },
+			);
+			writeFileSync(legacyInboxPath, "", { mode: 0o600 });
 			// Backdate meta.json > 5 s to simulate an OOM/SIGKILLed worker whose PID was reused by another pancode-worker.
 			const staleAt = new Date(Date.now() - 10_000);
-			utimesSync(join(reusedSpool.dir, "meta.json"), staleAt, staleAt);
+			utimesSync(legacyMetaPath, staleAt, staleAt);
 
 			const reapScript = writeDetachRunner(env.dir, "reap-runner", "runWorkerReap", remoteState);
-			const reapPayload = { type: "reap", runId, pid: otherWorker.pid, processGroupId: otherWorker.pid };
+			const reapPayload = { type: "reap", runId, pid: workerPid, processGroupId: workerPid };
 			const runReap = (): Promise<number | null> =>
 				new Promise((resolve) => {
 					const child = spawn(process.execPath, ["--import", TSX_LOADER_PATH, reapScript], {
@@ -1146,24 +1390,21 @@ describe("worker channel facts", () => {
 
 			// 1. Stale meta.json + live pancode-worker PID -> incomplete (exit 1), other worker NOT signalled!
 			strictEqual(await runReap(), 1);
-			strictEqual(
-				processAlive(otherWorker.pid),
-				true,
-				"reap must never kill another run's worker when meta.json is stale",
-			);
+			strictEqual(processAlive(workerPid), true, "reap must never kill another run's worker when meta.json is stale");
 
 			// 2. Fresh meta.json + live attach (fresh inbox.ndjson mtime) -> refused (exit 1), worker NOT signalled.
-			reusedSpool.touchHeartbeat();
 			const nowAt = new Date();
-			utimesSync(join(reusedSpool.dir, "inbox.ndjson"), nowAt, nowAt);
+			utimesSync(legacyMetaPath, nowAt, nowAt);
+			utimesSync(legacyInboxPath, nowAt, nowAt);
 			strictEqual(await runReap(), 1);
-			strictEqual(existsSync(reusedSpool.dir), true);
+			strictEqual(existsSync(legacySpoolDir), true);
 
 			// 3. Fresh meta.json + no live attach (stale inbox.ndjson mtime) -> reaped (exit 0) and spool removed.
-			utimesSync(join(reusedSpool.dir, "inbox.ndjson"), 0, 0);
+			utimesSync(legacyInboxPath, 0, 0);
+			utimesSync(legacyMetaPath, new Date(), new Date());
 			strictEqual(await runReap(), 0);
-			strictEqual(processAlive(otherWorker.pid), false, "live worker with fresh meta.json must be reaped");
-			strictEqual(existsSync(reusedSpool.dir), false);
+			strictEqual(processAlive(workerPid), false, "live worker with fresh meta.json must be reaped");
+			strictEqual(existsSync(legacySpoolDir), false);
 		} finally {
 			try {
 				if (otherWorker.pid) process.kill(-otherWorker.pid, "SIGKILL");

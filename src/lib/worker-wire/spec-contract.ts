@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { isAbsolute } from "node:path";
+import { isAbsolute, relative, resolve } from "node:path";
 import { type CatalogRow, parseCatalogRow } from "../../core/catalog-row.js";
 import { THINKING_LEVELS } from "../../core/defaults.js";
 import { MODEL_TIERS } from "../../core/model-tier.js";
@@ -51,6 +51,13 @@ import type { ProtectedArtifact } from "../../domains/safety/protected-artifacts
 import type { WorkerPermit } from "../../domains/safety/worker-permit.js";
 import type { ToolProfileName } from "../../tools/profiles.js";
 import { parseWorkerContextSeed } from "./context-seed.js";
+import { DELIVERY_ID_RE, DELIVERY_TOKEN_RE, validateEd25519PublicKeyBase64 } from "./delivery-codec.js";
+import {
+	normalizeWorkRelativePath,
+	validateWorkReturnPolicy,
+	type WorkReturnPolicy,
+	workRootRuleCovers,
+} from "./delivery-work.js";
 import {
 	INTERNAL_HELPER_RESULT_KINDS,
 	WORKER_EXTENSION_HOOKS_MAX,
@@ -61,19 +68,20 @@ import {
 } from "./protocol.js";
 
 export const DETACH_RUN_ID_RE = /^[a-zA-Z0-9_-]{4,64}$/u;
-export const DETACH_TOKEN_RE = /^[0-9a-f]{32,128}$/u;
+export const DETACH_TOKEN_RE = DELIVERY_TOKEN_RE;
 /** Positive safe integer > 1, guarding remote process/group signalling against `kill -TERM -1`. */
 export function validWorkerProcessId(value: unknown): number | null {
 	return typeof value === "number" && Number.isSafeInteger(value) && value > 1 ? value : null;
 }
 
 /**
- * Current attested, budget-bearing dispatch document emitted and read by this release (version 12).
+ * Current attested, budget-bearing dispatch document emitted and read by this release (version 13).
  * Carries the immutable worker permit, sealed capability envelope (`envelope`), sealed run limits (`limits`),
- * flow source rules, live main-agent grant bindings (`escalation.grant`), and optional session extension tool
- * hooks (`extensionHooks`). Any other version is refused before model use.
+ * flow source rules, live main-agent grant bindings (`escalation.grant`), optional session extension tool
+ * hooks (`extensionHooks`), and v1 encrypted SSH delivery/work-return policy (`detach`). Any other version
+ * is refused before model use.
  */
-export const WORKER_SPEC_VERSION = 12;
+export const WORKER_SPEC_VERSION = 13;
 
 /**
  * A worker's refusal of a spec version it does not read, matched on the
@@ -294,10 +302,17 @@ interface WorkerSpecFields {
 	 */
 	sandbox?: WorkerSandboxSpec;
 	/**
-	 * Remote-worker detach spool identity, set by the SSH transport so a remote worker survives
-	 * a dropped SSH link after admission and can be reattached with `pancode worker --attach`.
+	 * Remote-worker encrypted delivery spool identity and optional Part 2 work-return policy, set by
+	 * the SSH transport so a remote worker survives a dropped SSH link after admission and returns
+	 * authenticated results and work under a signed home receipt (#41).
 	 */
-	detach?: { runId: string; token: string };
+	detach?: {
+		runId: string;
+		deliveryId: string;
+		token: string;
+		receiptPublicKey: string;
+		workReturn?: WorkReturnPolicy;
+	};
 	/**
 	 * Audience-matched path-scoped rules and handbook units kept out of the initial
 	 * worker prompt, delivered once on matching `read`/`edit`/`write` calls.
@@ -1602,14 +1617,80 @@ export function parseWorkerSpec(value: unknown): WorkerSpec {
 	}
 	if (spec.detach !== undefined) {
 		const detach = readRecord(spec.detach, "WorkerSpec.detach");
-		exactKeys(detach, ["runId", "token"], "WorkerSpec.detach");
+		exactKeys(detach, ["runId", "deliveryId", "token", "receiptPublicKey", "workReturn"], "WorkerSpec.detach");
 		const runId = readString(detach.runId, "WorkerSpec.detach.runId");
+		const deliveryId = readString(detach.deliveryId, "WorkerSpec.detach.deliveryId");
 		const token = readString(detach.token, "WorkerSpec.detach.token");
 		if (!DETACH_RUN_ID_RE.test(runId)) throw new Error("WorkerSpec.detach.runId is invalid");
-		if (!DETACH_TOKEN_RE.test(token)) throw new Error("WorkerSpec.detach.token must be a hex token");
+		if (!DELIVERY_ID_RE.test(deliveryId)) {
+			throw new Error("WorkerSpec.detach.deliveryId must be a 32-char lowercase hex id");
+		}
+		if (!DELIVERY_TOKEN_RE.test(token)) {
+			throw new Error("WorkerSpec.detach.token must be a 64-char lowercase hex token");
+		}
+		validateEd25519PublicKeyBase64(detach.receiptPublicKey, "WorkerSpec.detach.receiptPublicKey");
+		if (detach.workReturn !== undefined) {
+			const workReturn = validateWorkReturnPolicy(detach.workReturn, "WorkerSpec.detach.workReturn");
+			validateWorkReturnAgainstSpec(workReturn, spec);
+		}
 	}
 	if (spec.scopedRules !== undefined) validateWorkerScopedRules(spec.scopedRules);
 	return spec as unknown as WorkerSpec;
+}
+
+function normalizeEnvelopeRootForWorktree(root: string, worktreePath: string): string | "WHOLE_WORKTREE" | null {
+	const posixRoot = root.split("\\").join("/");
+	if (isAbsolute(root)) {
+		const resolvedTree = resolve(worktreePath);
+		const trailingSlash = posixRoot.endsWith("/");
+		const resolvedRoot = resolve(root);
+		if (resolvedRoot === resolvedTree) return "WHOLE_WORKTREE";
+		const rel = relative(resolvedTree, resolvedRoot).split("\\").join("/");
+		if (rel.length === 0 || rel === ".." || rel.startsWith("../") || isAbsolute(rel)) return null;
+		return normalizeWorkRelativePath(trailingSlash ? `${rel}/` : rel, { allowTrailingSlash: true, rejectGlobs: true });
+	}
+	return normalizeWorkRelativePath(posixRoot, { allowTrailingSlash: true, rejectGlobs: true });
+}
+
+function validateWorkReturnAgainstSpec(workReturn: WorkReturnPolicy, spec: Record<string, unknown>): void {
+	const envelope = spec.envelope as WorkerEnvelope;
+	if (envelope.write.mode === "none") {
+		throw new Error("WorkerSpec.detach.workReturn is not permitted under a read-only envelope");
+	}
+	const taskWorktree = spec.taskWorktree as WorkerTaskWorktree | undefined;
+	if (taskWorktree !== undefined) {
+		if (workReturn.baseCommit !== taskWorktree.base) {
+			throw new Error("WorkerSpec.detach.workReturn.baseCommit disagrees with WorkerSpec.taskWorktree.base");
+		}
+		if (workReturn.branch !== taskWorktree.branch) {
+			throw new Error("WorkerSpec.detach.workReturn.branch disagrees with WorkerSpec.taskWorktree.branch");
+		}
+		if (workReturn.worktreePath !== taskWorktree.path) {
+			throw new Error("WorkerSpec.detach.workReturn.worktreePath disagrees with WorkerSpec.taskWorktree.path");
+		}
+	}
+	if (envelope.write.roots.length === 0) return;
+	const normalizedEnvelopeRoots: string[] = [];
+	let coversWholeWorktree = false;
+	for (const envRoot of envelope.write.roots) {
+		const mapped = normalizeEnvelopeRootForWorktree(envRoot, workReturn.worktreePath);
+		if (mapped === "WHOLE_WORKTREE") {
+			coversWholeWorktree = true;
+			break;
+		}
+		if (mapped !== null) normalizedEnvelopeRoots.push(mapped);
+	}
+	if (coversWholeWorktree) return;
+	if (workReturn.writeRoots.length === 0) {
+		throw new Error("WorkerSpec.detach.workReturn.writeRoots cannot widen narrowed envelope write roots");
+	}
+	for (let index = 0; index < workReturn.writeRoots.length; index += 1) {
+		const candidate = workReturn.writeRoots[index] as string;
+		const covered = normalizedEnvelopeRoots.some((envRoot) => workRootRuleCovers(envRoot, candidate));
+		if (!covered) {
+			throw new Error(`WorkerSpec.detach.workReturn.writeRoots[${index}] widens the admitted envelope write roots`);
+		}
+	}
 }
 
 function validateWorkerScopedRules(value: unknown): void {
