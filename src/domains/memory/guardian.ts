@@ -218,14 +218,15 @@ export function createMemoryGuardian(deps: MemoryGuardianDeps): MemoryGuardian {
 			setState("idle");
 			return null;
 		}
+		const stepScopeKey = deps.scopeKey();
 		const historyResult = await deps.history.runIdleStep({
 			idleMs: performance.now() - idleSinceMs,
-			scopeKey: deps.scopeKey(),
+			scopeKey: stepScopeKey,
 			signal: controller.signal,
-			isCurrent: () => !disposed && stepGeneration === generation,
+			isCurrent: () => !disposed && stepGeneration === generation && deps.scopeKey() === stepScopeKey,
 			onBusy: () => setState("reviewing"),
 		});
-		if (stepGeneration !== generation) return null;
+		if (stepGeneration !== generation || deps.scopeKey() !== stepScopeKey) return null;
 		if (historyResult.outcome === "none") {
 			setState("idle");
 			return historyResult.nextDelayMs ?? null;

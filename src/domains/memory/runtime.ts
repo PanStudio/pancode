@@ -6,6 +6,7 @@ import { DEFAULT_SETTINGS, type MemoryDeliveryMode, type MemoryLessonsMode } fro
 import { unboundTelemetrySession } from "../../core/telemetry/producer.js";
 import type { FoldPlannerView } from "../context/index.js";
 import { foldProjection } from "../context/index.js";
+import { liveSessionView } from "../session/index.js";
 import type { CommandSegment } from "./command-evidence.js";
 import type { MemoryCommitScope } from "./commit-state.js";
 import type { RetentionStatus } from "./completion-retention.js";
@@ -650,9 +651,21 @@ export class MemoryRuntime implements MemoryObservationCommands {
 			getModelMaxTokens: (configured) => this.#infrastructure?.client.getModelMaxTokens(configured) ?? configured,
 			backgroundEndpointBusy: () => this.#infrastructure?.client.backgroundEndpointBusy() ?? false,
 		};
+		const mailLaunchedAtStart = Boolean(process.env.PANCODE_MAIL_LAUNCH?.trim());
+		const currentSessionId = (): string | null => this.#infrastructure?.currentSession?.()?.id ?? null;
 		this.#historyMiner = createHistoryMiner({
-			enabled: () =>
-				this.#infrastructure?.settings().enabled === true && this.#infrastructure.settings().surfaces.history === "on",
+			enabled: () => {
+				const settings = this.#infrastructure?.settings();
+				if (settings?.enabled !== true || settings.surfaces.history !== "on") return false;
+				if (mailLaunchedAtStart || process.env.PANCODE_MAIL_LAUNCH?.trim()) return false;
+				const currentId = currentSessionId();
+				if (currentId !== null) {
+					const live = liveSessionView(currentId);
+					if (live?.record.surface === "run" || live?.record.createdBy !== undefined) return false;
+				}
+				return true;
+			},
+			currentSessionId,
 			dataDir: () => this.#infrastructure?.dataDir?.() ?? null,
 			workspaceRoot,
 			historySource,

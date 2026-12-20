@@ -26,6 +26,7 @@ import {
 } from "../../lib/heartbeat/live-owner.js";
 import type { SessionEntryInput, SessionMeta } from "./contract.js";
 import type { SessionEntry, SessionInfoEntry } from "./entries.js";
+import { downgradeLookbackForEntry } from "./lookback.js";
 import { newTurnId } from "./manager.js";
 import { appendEntryToSessionFile, readSessionMetaLenient, removeSessionDirectory } from "./tree/manager.js";
 
@@ -93,6 +94,14 @@ export function appendSessionEntryAtRest(sessionId: string, input: SessionEntryI
 			timestamp: input.timestamp ?? new Date().toISOString(),
 		} as SessionEntry;
 		appendEntryToSessionFile(sessionId, entry);
+		const nextLookback = downgradeLookbackForEntry(meta.lookback, entry, {
+			atRest: true,
+			endedAt: meta.endedAt,
+		});
+		if (nextLookback !== null) {
+			meta.lookback = nextLookback;
+			safeResourceWrite(metaPath, JSON.stringify(meta, null, 2), { mode: SESSION_FILE_MODE });
+		}
 		return true;
 	});
 }

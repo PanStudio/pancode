@@ -1003,6 +1003,22 @@ describe("memory off marker", () => {
 			const write = (id: string, entries: unknown[]) => {
 				const dir = join(pancodeStateDir(), "sessions", cwdHash(root), id);
 				mkdirSync(dir, { recursive: true });
+				writeFileSync(
+					join(dir, "meta.json"),
+					JSON.stringify({
+						id,
+						cwd: root,
+						cwdHash: cwdHash(root),
+						createdAt: base.timestamp,
+						endedAt: base.timestamp,
+						lookback: {
+							eligibility: "opted-in",
+							confirmedAtClose: true,
+							flowRestricted: false,
+							origin: "operator-tui",
+						},
+					}),
+				);
 				writeFileSync(join(dir, "current.jsonl"), `${entries.map((entry) => JSON.stringify(entry)).join("\n")}\n`);
 			};
 			const request = { horizonMs: Number.POSITIVE_INFINITY, maxChars: 4000, maxReadBytes: 1 << 20 };
@@ -1027,6 +1043,22 @@ describe("memory off marker", () => {
 			const root = realpathSync(cwd);
 			const dir = join(pancodeStateDir(), "sessions", cwdHash(root), "held");
 			mkdirSync(dir, { recursive: true });
+			writeFileSync(
+				join(dir, "meta.json"),
+				JSON.stringify({
+					id: "held",
+					cwd: root,
+					cwdHash: cwdHash(root),
+					createdAt: base.timestamp,
+					endedAt: base.timestamp,
+					lookback: {
+						eligibility: "opted-in",
+						confirmedAtClose: true,
+						flowRestricted: false,
+						origin: "operator-tui",
+					},
+				}),
+			);
 			writeFileSync(
 				join(dir, "current.jsonl"),
 				`${task("held")
@@ -1082,6 +1114,22 @@ describe("memory off marker", () => {
 			const dir = join(pancodeStateDir(), "sessions", cwdHash(root), "mixed");
 			mkdirSync(dir, { recursive: true });
 			const entries = [...task("ontext"), marker, ...task("offtext")];
+			writeFileSync(
+				join(dir, "meta.json"),
+				JSON.stringify({
+					id: "mixed",
+					cwd: root,
+					cwdHash: cwdHash(root),
+					createdAt: base.timestamp,
+					endedAt: base.timestamp,
+					lookback: {
+						eligibility: "opted-in",
+						confirmedAtClose: true,
+						flowRestricted: false,
+						origin: "operator-tui",
+					},
+				}),
+			);
 			writeFileSync(join(dir, "current.jsonl"), `${entries.map((entry) => JSON.stringify(entry)).join("\n")}\n`);
 			const request = { horizonMs: Number.POSITIVE_INFINITY, maxChars: 4000, maxReadBytes: 1 << 20 };
 			const source = createHistoryReviewSource({ stateDir: pancodeStateDir(), cwd: root, currentSessionId: null });

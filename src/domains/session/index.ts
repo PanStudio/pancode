@@ -60,6 +60,8 @@ export type {
 	SessionContract,
 	SessionEntryInput,
 	SessionListing,
+	SessionLookbackMeta,
+	SessionLookbackOrigin,
 	SessionMeta,
 	UnreadableSession,
 } from "./contract.js";
@@ -94,6 +96,7 @@ export {
 	operatorMessageText,
 } from "./history.js";
 export { sessionActivityAt } from "./home-entries.js";
+export { isSessionMetaLookbackEligible, readSessionLookbackMeta } from "./lookback.js";
 export { observationCheckpoint, observationSourceUnits } from "./memory-source.js";
 export { projectMessage } from "./message-projection.js";
 export { protectedArtifactEntriesForCurrentSession } from "./protected-artifact-recording.js";

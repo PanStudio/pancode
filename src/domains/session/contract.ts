@@ -6,6 +6,15 @@ import type { SessionEntry } from "./entries.js";
 import type { TreeSnapshot } from "./tree/navigator.js";
 import type { WorkspaceSnapshot } from "./workspace/index.js";
 
+export type SessionLookbackOrigin = "operator-tui" | "operator-acp" | "headless" | "agent-launched" | "unknown";
+
+export interface SessionLookbackMeta {
+	eligibility: "opted-in" | "ineligible";
+	confirmedAtClose: boolean;
+	flowRestricted: boolean;
+	origin: SessionLookbackOrigin;
+}
+
 /**
  * Domain-level session metadata. Extends the engine's on-disk meta with
  * optional fork pointers and checkpoint bookkeeping. The extra fields live
@@ -66,6 +75,12 @@ export type PancodeSessionMetaExtension = {
 	 * ignores and clears the stale pin.
 	 */
 	pinnedLeafAfterTurnId?: string | null;
+	/**
+	 * Idle Look back eligibility and restriction metadata recorded by this session's
+	 * lifecycle. Absent on older sessions recorded before Look back opt-in existed,
+	 * which readers treat as ineligible without opening `current.jsonl`.
+	 */
+	lookback?: SessionLookbackMeta;
 };
 
 export type SessionMeta = PancodeSessionMeta & PancodeSessionMetaExtension;

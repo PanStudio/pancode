@@ -10,7 +10,9 @@ import { setThreadSettingsSource, type ThreadSettingsLayer } from "../../core/se
 import type { SkillActivation } from "../../core/skill-activation.js";
 import { sessionTelemetryContext } from "../../core/telemetry/context.js";
 import type { SessionParkReason as ParkReason } from "../../core/telemetry/live-events.js";
+import { stateRootRemoved } from "../../core/xdg.js";
 import { cwdHash, noteSessionDeleted, type PancodeSessionWriter } from "../../engine/session.js";
+import { liveSessionView } from "../../lib/heartbeat/heartbeat.js";
 import { appendSessionEntryAtRest, nameOtherSession } from "./at-rest.js";
 import type { CheckpointMetaUpdates } from "./checkpoint.js";
 import { performCheckpoint, prepareCheckpoint } from "./checkpoint.js";
@@ -19,11 +21,22 @@ import type {
 	SessionCreateInput,
 	SessionEntryInput,
 	SessionListing,
+	SessionLookbackMeta,
 	SessionMeta,
 	TurnInput,
 } from "./contract.js";
 import { hostSkillReceiptDigest, type SessionEntry, type SkillActivationEntry } from "./entries.js";
 import { listSessionListing, listSessionsForCwd, resolveSessionIdForCwd } from "./history.js";
+import {
+	downgradeLookbackForEntry,
+	downgradeLookbackForUserTurn,
+	finalizeSessionLookbackAtClose,
+	initialSessionLookbackMeta,
+	type LiveSurfaceKind,
+	reopenSessionLookbackMeta,
+	type SessionLookbackContext,
+	sameLookbackMeta,
+} from "./lookback.js";
 import {
 	appendEntry,
 	appendTurn,
@@ -277,6 +290,213 @@ function subscribeSessionScopeNotices(
 	});
 }
 
+/**
+ * Debounces non-critical `meta.json` rewrites (skill activations, async workspace probes, lookback updates) on the
+ * same window as the JSONL append fsync. A skill activation's own entry is already in `current.jsonl` and the writer
+ * persists this meta object on close; one fsync'd `meta.json` rewrite per activation inside the `after_tool` observer
+ * crossed its 25 ms budget on NTFS when a turn loaded several skills, so a turn pays at most one rewrite after the
+ * tool returns.
+ */
+function createMetaPersister(getState: () => SessionManagerState | null) {
+	let timer: ReturnType<typeof setTimeout> | null = null;
+	return {
+		clear(): void {
+			if (timer === null) return;
+			clearTimeout(timer);
+			timer = null;
+		},
+		schedule(): void {
+			if (timer !== null) return;
+			const target = getState();
+			if (!target) return;
+			timer = setTimeout(() => {
+				timer = null;
+				if (getState() !== target || target.writer.fenced) return;
+				try {
+					persistSessionMeta(target);
+				} catch {
+					// The writer persists the same meta object on close and on the next metadata write.
+				}
+			}, SKILL_META_PERSIST_DEBOUNCE_MS);
+			timer.unref?.();
+		},
+	};
+}
+
+/**
+ * Caches the current session's thread config and roots per session, goal, folder and goal write in this process so
+ * every settings layering, sandboxed command and local dispatch does not re-read goal files on each call. A goal edit
+ * made by another process applies at this process's next session switch or goal write.
+ */
+function createThreadLayerTracker(
+	context: DomainContext,
+	getState: () => SessionManagerState | null,
+	presentedCwd: (meta: SessionMeta) => string,
+) {
+	let cache: { key: string; layer: ThreadSettingsLayer | null } | null = null;
+	let applied: string | null = null;
+
+	function current(): ThreadSettingsLayer | null {
+		const active = getState();
+		if (!active) return null;
+		const cwd = presentedCwd(active.meta);
+		const key = [active.meta.id, active.meta.threadId ?? "", cwd, threadStoreGeneration()].join("\u0000");
+		if (cache?.key === key) return cache.layer;
+		let layer: ThreadSettingsLayer | null;
+		try {
+			layer = threadSettingsLayer(active.meta, cwd);
+		} catch {
+			// An unreadable goal record layers nothing; the goal views report the record itself.
+			layer = null;
+		}
+		cache = { key, layer };
+		return layer;
+	}
+
+	/**
+	 * A session switch that changes the thread config reloads settings once, after the switch settles; one that does
+	 * not (every session without thread config) reloads nothing, so its effective settings are untouched.
+	 */
+	function sync(): void {
+		const layer = current();
+		const key = layer === null ? null : JSON.stringify(layer);
+		if (key === applied) return;
+		applied = key;
+		queueMicrotask(() => context.getContract("config")?.reload?.());
+	}
+
+	return {
+		current,
+		sync,
+		invalidate(): void {
+			cache = null;
+		},
+	};
+}
+
+function closeOptionsWithLookback(
+	lookback: SessionLookbackMeta | undefined,
+	metaUpdates?: Record<string, unknown>,
+): { metaUpdates: Record<string, unknown> } | undefined {
+	if (lookback !== undefined) return { metaUpdates: { ...(metaUpdates ?? {}), lookback } };
+	return metaUpdates ? { metaUpdates } : undefined;
+}
+
+function createSessionLookbackTracker(context: DomainContext, scheduleMetaPersist: () => void) {
+	const mailLaunchedProcess = Boolean(process.env.PANCODE_MAIL_LAUNCH?.trim());
+	const agentLaunchedSessions = new Set<string>();
+	const checkedUserTurnCreator = new Set<string>();
+	let cachedSurface: LiveSurfaceKind | null = null;
+
+	const isLookbackEnabled = (): boolean => {
+		const cfg = typeof context.getContract === "function" ? context.getContract("config")?.get() : undefined;
+		return cfg?.context.memory.enabled === true && cfg.context.memory.surfaces.history === "on";
+	};
+
+	const observe = (id: string): { surface: LiveSurfaceKind | null; agentLaunched: boolean } => {
+		const live = liveSessionView(id);
+		if (live !== null) {
+			cachedSurface = live.record.surface;
+			if (live.record.createdBy !== undefined) agentLaunchedSessions.add(id);
+		}
+		const agentLaunched =
+			mailLaunchedProcess || Boolean(process.env.PANCODE_MAIL_LAUNCH?.trim()) || agentLaunchedSessions.has(id);
+		return { surface: live?.record.surface ?? cachedSurface, agentLaunched };
+	};
+
+	const contextFor = (id: string): SessionLookbackContext => {
+		const observed = observe(id);
+		return {
+			surface: observed.surface,
+			agentLaunched: observed.agentLaunched,
+			lookbackEnabled: isLookbackEnabled(),
+		};
+	};
+
+	const contextForNew = (currentId?: string, reservedId?: string): SessionLookbackContext => {
+		if (reservedId !== undefined) return contextFor(reservedId);
+		if (currentId !== undefined) observe(currentId);
+		return {
+			surface: cachedSurface,
+			agentLaunched: mailLaunchedProcess || Boolean(process.env.PANCODE_MAIL_LAUNCH?.trim()),
+			lookbackEnabled: isLookbackEnabled(),
+		};
+	};
+
+	return {
+		observe,
+		contextFor,
+		contextForNew,
+		initialForNew: (currentId?: string, reservedId?: string): SessionLookbackMeta =>
+			initialSessionLookbackMeta(contextForNew(currentId, reservedId)),
+		syncOnCreate(target: SessionManagerState): void {
+			checkedUserTurnCreator.delete(target.meta.id);
+			const nextLookback = initialSessionLookbackMeta(contextFor(target.meta.id));
+			if (!sameLookbackMeta(target.meta.lookback, nextLookback)) {
+				target.meta.lookback = nextLookback;
+				scheduleMetaPersist();
+			}
+		},
+		syncOnFork(target: SessionManagerState): void {
+			checkedUserTurnCreator.delete(target.meta.id);
+			observe(target.meta.id);
+		},
+		syncOnReopen(target: SessionManagerState): void {
+			checkedUserTurnCreator.delete(target.meta.id);
+			const reopened = reopenSessionLookbackMeta(target.meta.lookback, contextFor(target.meta.id));
+			if (reopened !== undefined && !sameLookbackMeta(target.meta.lookback, reopened)) {
+				target.meta.lookback = reopened;
+				scheduleMetaPersist();
+			}
+		},
+		syncOnUserTurn(target: SessionManagerState): void {
+			if (target.meta.lookback === undefined) return;
+			const id = target.meta.id;
+			if (!agentLaunchedSessions.has(id) && !checkedUserTurnCreator.has(id)) {
+				checkedUserTurnCreator.add(id);
+				observe(id);
+			}
+			const agentLaunched =
+				mailLaunchedProcess || Boolean(process.env.PANCODE_MAIL_LAUNCH?.trim()) || agentLaunchedSessions.has(id);
+			const downgraded = downgradeLookbackForUserTurn(target.meta.lookback, {
+				agentLaunched,
+				lookbackEnabled: isLookbackEnabled(),
+			});
+			if (downgraded !== null) {
+				target.meta.lookback = downgraded;
+				scheduleMetaPersist();
+			}
+		},
+		syncOnCheckpoint(target: SessionManagerState): void {
+			if (target.meta.lookback === undefined) return;
+			if (observe(target.meta.id).agentLaunched) {
+				const downgraded = downgradeLookbackForUserTurn(target.meta.lookback, {
+					agentLaunched: true,
+					lookbackEnabled: isLookbackEnabled(),
+				});
+				if (downgraded !== null) target.meta.lookback = downgraded;
+			}
+		},
+		appendEntry(target: SessionManagerState, input: SessionEntryInput): SessionEntry {
+			const entry = appendEntry(target, input);
+			const nextLookback = downgradeLookbackForEntry(target.meta.lookback, entry);
+			if (nextLookback !== null) {
+				target.meta.lookback = nextLookback;
+				persistSessionMeta(target);
+			}
+			return entry;
+		},
+		finalizeAtClose(target: SessionManagerState): SessionLookbackMeta | undefined {
+			if (target.meta.lookback === undefined || target.writer.fenced || stateRootRemoved()) return undefined;
+			return finalizeSessionLookbackAtClose({
+				meta: target.meta,
+				readEntries: () => readCurrentEntries(target),
+				context: contextFor(target.meta.id),
+			});
+		},
+	};
+}
+
 export function createSessionBundle(context: DomainContext): DomainBundle<SessionContract> {
 	let state: SessionManagerState | null = null;
 	let reserved: ReturnType<typeof reserveSession> | null = null;
@@ -288,11 +508,19 @@ export function createSessionBundle(context: DomainContext): DomainBundle<Sessio
 	 * gone. Never persisted; every meta write still carries the recorded cwd, so the next resume asks again.
 	 */
 	let binding: { cwd: string; workspace: WorkspaceSnapshot } | null = null;
+	const metaPersister = createMetaPersister(() => state);
+	const lookback = createSessionLookbackTracker(context, metaPersister.schedule);
 
 	/** The current session as this process runs it: the recorded meta, with a bound directory over its own. */
 	function presented(meta: SessionMeta): SessionMeta {
 		return binding ? { ...meta, cwd: binding.cwd, workspace: binding.workspace } : meta;
 	}
+
+	const threadLayers = createThreadLayerTracker(
+		context,
+		() => state,
+		(meta) => presented(meta).cwd,
+	);
 
 	function emitPark(sessionId: string, reason: ParkReason, meta?: { cwd?: string; cwdHash?: string }): void {
 		context.bus.emit(
@@ -302,43 +530,8 @@ export function createSessionBundle(context: DomainContext): DomainBundle<Sessio
 		);
 	}
 
-	/**
-	 * The current session's thread config and roots. Every settings layering, sandboxed command and local dispatch asks,
-	 * so it is derived once per session, goal, folder and goal write in this process: no goal file is read per call.
-	 * A goal edit made by another process applies at this process's next session switch or goal write.
-	 */
-	let threadLayerCache: { key: string; layer: ThreadSettingsLayer | null } | null = null;
-	function currentThreadLayer(): ThreadSettingsLayer | null {
-		if (!state) return null;
-		const cwd = presented(state.meta).cwd;
-		const key = [state.meta.id, state.meta.threadId ?? "", cwd, threadStoreGeneration()].join("\u0000");
-		if (threadLayerCache?.key === key) return threadLayerCache.layer;
-		let layer: ThreadSettingsLayer | null;
-		try {
-			layer = threadSettingsLayer(state.meta, cwd);
-		} catch {
-			// An unreadable goal record layers nothing; the goal views report the record itself.
-			layer = null;
-		}
-		threadLayerCache = { key, layer };
-		return layer;
-	}
-
-	/**
-	 * A session switch that changes the thread config reloads settings once, after the switch settles; one that does
-	 * not (every session without thread config) reloads nothing, so its effective settings are untouched.
-	 */
-	let appliedThreadLayer: string | null = null;
-	function syncThreadSettings(): void {
-		const layer = currentThreadLayer();
-		const key = layer === null ? null : JSON.stringify(layer);
-		if (key === appliedThreadLayer) return;
-		appliedThreadLayer = key;
-		queueMicrotask(() => context.getContract("config")?.reload?.());
-	}
-
 	function emitCreated(meta: SessionMeta): void {
-		syncThreadSettings();
+		threadLayers.sync();
 		const opened = hashOf(meta).cwdHash;
 		if (opened !== undefined)
 			context.bus.emit("session.created", { sessionId: meta.id, cwdHash: opened, at: Date.now() });
@@ -346,24 +539,14 @@ export function createSessionBundle(context: DomainContext): DomainBundle<Sessio
 
 	let createChain: Promise<unknown> = Promise.resolve();
 	let activeCreate: Promise<SessionMeta> | null = null;
-	// A skill activation's copy in meta.json is written on a debounce, as the JSONL append fsync is: the activation's
-	// own entry is already in current.jsonl and the writer persists this meta object on close. One fsync'd meta.json
-	// rewrite per activation ran inside the after_tool observer and crossed its 25 ms budget on NTFS when a turn
-	// loaded several skills; a turn now pays one rewrite, after the tool returns.
-	let metaPersistTimer: ReturnType<typeof setTimeout> | null = null;
-	function clearMetaPersistTimer(): void {
-		if (metaPersistTimer === null) return;
-		clearTimeout(metaPersistTimer);
-		metaPersistTimer = null;
-	}
 	const pendingCloses = new Set<Promise<void>>();
 	const closingWriters = new Map<string, PancodeSessionWriter>();
 	function closeInBackground(prior: SessionManagerState): Promise<void> {
-		clearMetaPersistTimer();
+		metaPersister.clear();
 		const id = prior.meta.id;
 		closingWriters.set(id, prior.writer);
 		const done = prior.writer
-			.close()
+			.close(closeOptionsWithLookback(lookback.finalizeAtClose(prior)))
 			.catch(() => {
 				// Best-effort background close; stop() awaits every pending close.
 			})
@@ -380,26 +563,11 @@ export function createSessionBundle(context: DomainContext): DomainBundle<Sessio
 			.then((snapshot) => {
 				if (state !== target || target.writer.fenced) return;
 				target.meta.workspace = snapshot;
-				persistMetaSoon();
+				metaPersister.schedule();
 			})
 			.catch(() => {
 				// Keep the seeded empty snapshot; an unprobeable workspace is not an error state.
 			});
-	}
-
-	function persistMetaSoon(): void {
-		if (metaPersistTimer !== null) return;
-		const target = state;
-		metaPersistTimer = setTimeout(() => {
-			metaPersistTimer = null;
-			if (!target || state !== target || target.writer.fenced) return;
-			try {
-				persistSessionMeta(target);
-			} catch {
-				// The writer persists the same meta object on close and on the next metadata write.
-			}
-		}, SKILL_META_PERSIST_DEBOUNCE_MS);
-		metaPersistTimer.unref?.();
 	}
 
 	function parkCurrent(reason: ParkReason): SessionManagerState | null {
@@ -419,10 +587,10 @@ export function createSessionBundle(context: DomainContext): DomainBundle<Sessio
 	}
 
 	async function closeCurrent(reason: ParkReason = "close", metaUpdates?: Record<string, unknown>): Promise<void> {
-		clearMetaPersistTimer();
+		metaPersister.clear();
 		await createChain;
 		const s = parkCurrent(reason);
-		if (s) await s.writer.close(metaUpdates ? { metaUpdates } : undefined);
+		if (s) await s.writer.close(closeOptionsWithLookback(lookback.finalizeAtClose(s), metaUpdates));
 		if (pendingCloses.size > 0) await Promise.all(pendingCloses);
 	}
 
@@ -437,6 +605,7 @@ export function createSessionBundle(context: DomainContext): DomainBundle<Sessio
 		state = next;
 		binding = null;
 		currentTurnId = null;
+		lookback.syncOnCreate(next);
 		flushPackActivities();
 		applyPendingName();
 		emitCreated(next.meta);
@@ -445,6 +614,7 @@ export function createSessionBundle(context: DomainContext): DomainBundle<Sessio
 	}
 
 	function finishFork({ next, nodes }: ForkResult): SessionMeta {
+		lookback.syncOnFork(next);
 		state = next;
 		binding = null;
 		currentTurnId = computeLeafId(nodes);
@@ -469,8 +639,9 @@ export function createSessionBundle(context: DomainContext): DomainBundle<Sessio
 		state = next;
 		binding = null;
 		currentTurnId = leafTurnId;
+		lookback.syncOnReopen(next);
 		if (via === "resume") applyPendingName();
-		syncThreadSettings();
+		threadLayers.sync();
 		context.bus.emit("session.reattached", {
 			sessionId: next.meta.id,
 			via,
@@ -493,7 +664,7 @@ export function createSessionBundle(context: DomainContext): DomainBundle<Sessio
 		});
 		const existing = state.meta.skillActivations ?? [];
 		state.meta.skillActivations = [...existing, activation];
-		persistMetaSoon();
+		metaPersister.schedule();
 		if (activation.owner)
 			recordPackActivity({
 				type: PLUGIN_RESOURCE_USE,
@@ -521,24 +692,27 @@ export function createSessionBundle(context: DomainContext): DomainBundle<Sessio
 			assertNotCreating("create");
 			const { cwd, needsProbe, startInput } = buildStartSessionInput(input);
 			if (reserved) {
-				const next = reserved.start(startInput);
+				const initialLookback = lookback.initialForNew(undefined, reserved.id);
+				const next = reserved.start({ ...startInput, lookback: initialLookback });
 				reserved = null;
 				return finishCreate(next, cwd, needsProbe);
 			}
+			const initialLookback = lookback.initialForNew(state?.meta.id);
 			const prior = parkCurrent("create_new");
 			if (prior) closeInBackground(prior);
-			return finishCreate(startSession(startInput), cwd, needsProbe);
+			return finishCreate(startSession({ ...startInput, lookback: initialLookback }), cwd, needsProbe);
 		},
 		createAsync(input) {
 			// Serialize concurrent /new calls on one chain so two creates never overlap or leak a live session.
 			const run = createChain.then(async () => {
 				const { cwd, needsProbe, startInput } = buildStartSessionInput(input);
+				const initialLookback = lookback.initialForNew(state?.meta.id);
 				// Close and seal the prior session via closeInBackground before creating the successor so a crash
 				// mid-/new leaves the old session sealed, a prior flush failure never drops the successor, and stop()
 				// always tracks and awaits the close.
 				const prior = parkCurrent("create_new");
 				if (prior) await closeInBackground(prior);
-				return finishCreate(await startSessionAsync(startInput), cwd, needsProbe);
+				return finishCreate(await startSessionAsync({ ...startInput, lookback: initialLookback }), cwd, needsProbe);
 			});
 			createChain = run.catch(() => undefined);
 			const tracked = run.finally(() => {
@@ -563,6 +737,7 @@ export function createSessionBundle(context: DomainContext): DomainBundle<Sessio
 			}
 			const record = appendTurn(state, turn, opts?.onAppend);
 			currentTurnId = record.id;
+			if (turn.kind === "user") lookback.syncOnUserTurn(state);
 			// A fresh append moves the leaf past whatever /tree pinned earlier
 			// (or this append could not have been made: see the invariant above),
 			// so the persisted pin is stale and must not outlive it. Once cleared,
@@ -572,11 +747,11 @@ export function createSessionBundle(context: DomainContext): DomainBundle<Sessio
 		},
 		appendEntry(entry: SessionEntryInput) {
 			if (!state) throw new Error("session.appendEntry: no current session");
-			return appendEntry(state, entry);
+			return lookback.appendEntry(state, entry);
 		},
 		appendEntryToOther(sessionId: string, entry: SessionEntryInput): boolean {
 			if (state && state.meta.id === sessionId) {
-				appendEntry(state, entry);
+				lookback.appendEntry(state, entry);
 				return true;
 			}
 			if (closingWriters.has(sessionId)) return false;
@@ -596,6 +771,7 @@ export function createSessionBundle(context: DomainContext): DomainBundle<Sessio
 		},
 		async checkpoint(reason) {
 			if (!state) throw new Error("session.checkpoint: no current session");
+			lookback.syncOnCheckpoint(state);
 			await performCheckpoint(state, reason);
 		},
 		flushAppends() {
@@ -617,6 +793,7 @@ export function createSessionBundle(context: DomainContext): DomainBundle<Sessio
 				...(cwd !== undefined ? { cwd } : {}),
 				beforeClose: () => emitPark(prior.meta.id, "fork", prior.meta),
 				closeParent: closeInBackground,
+				lookbackContext: lookback.contextFor(prior.meta.id),
 			});
 			return finishFork(child);
 		},
@@ -628,6 +805,7 @@ export function createSessionBundle(context: DomainContext): DomainBundle<Sessio
 			const child = forkSessionAtRest(sessionId, {
 				...(input?.atTurnId !== undefined ? { atTurnId: input.atTurnId } : {}),
 				...(name !== undefined ? { name } : {}),
+				lookbackContext: lookback.contextForNew(state?.meta.id, reserved?.id),
 			});
 			pendingName = null;
 			const prior = parkCurrent("fork");
@@ -726,12 +904,12 @@ export function createSessionBundle(context: DomainContext): DomainBundle<Sessio
 
 	const extension: DomainExtension = {
 		async start() {
-			setThreadSettingsSource(currentThreadLayer);
+			setThreadSettingsSource(threadLayers.current);
 			unregisterThreadRouteWriter = registerRouteWriters({
 				thread: (key, value) => {
 					if (!state) throw new Error("thread route scope requires an active session");
 					writeThreadRouteKey(state.meta, key, value);
-					threadLayerCache = null;
+					threadLayers.invalidate();
 					context.getContract("config")?.reload?.();
 				},
 			});
@@ -746,6 +924,7 @@ export function createSessionBundle(context: DomainContext): DomainBundle<Sessio
 			await createChain;
 			let checkpointUpdates: CheckpointMetaUpdates | undefined;
 			if (state) {
+				lookback.observe(state.meta.id);
 				try {
 					checkpointUpdates = await prepareCheckpoint(state, "shutdown");
 				} catch (err) {

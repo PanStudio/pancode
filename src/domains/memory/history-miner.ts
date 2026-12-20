@@ -80,6 +80,7 @@ const HISTORY_SLICE_UNANSWERED_LIMIT = 6;
 const DISCOVERY_MIN_MS = 60_000;
 const DISCOVERY_MAX_MS = 10 * 60_000;
 const SOURCE_QUOTE_MIN_CHARS = 12;
+const COMMITTED_SLICE_LIMIT = 512;
 
 type HistoryDepth = (typeof HISTORY_DEPTHS)[number];
 type HistoryModelMode = "command" | "source" | "both";
@@ -124,6 +125,7 @@ export interface HistoryMinerClient {
 
 interface HistoryMinerDeps {
 	enabled(): boolean;
+	currentSessionId?: () => string | null;
 	dataDir(): string | null;
 	workspaceRoot(): string;
 	historySource(): HistoryReviewSource | null;
@@ -165,6 +167,20 @@ export function createHistoryMiner(deps: HistoryMinerDeps): MemoryGuardianHistor
 	let modelHoldUntil = 0;
 	let inFlightPreempt: AbortController | null = null;
 	let inFlightModelStep: Promise<unknown> | null = null;
+	const committedSlices = new Set<string>();
+
+	const sliceCommitKey = (slice: HistoryReviewSlice): string =>
+		`${slice.advance.key}@${slice.advance.cursor.identity}:${slice.advance.cursor.offset}`;
+
+	const commitSlice = (owner: HistoryReviewSource, slice: HistoryReviewSlice): void => {
+		const key = sliceCommitKey(slice);
+		if (committedSlices.size >= COMMITTED_SLICE_LIMIT && !committedSlices.has(key)) {
+			const oldest = committedSlices.values().next().value;
+			if (oldest !== undefined) committedSlices.delete(oldest);
+		}
+		committedSlices.add(key);
+		owner.commit(slice);
+	};
 
 	const discoveryBackoff = (): number => {
 		const delay = discoveryMs;
@@ -202,6 +218,7 @@ export function createHistoryMiner(deps: HistoryMinerDeps): MemoryGuardianHistor
 		source = null;
 		sourceScope = null;
 		heldSlice = null;
+		committedSlices.clear();
 		discoveryMs = DISCOVERY_MIN_MS;
 		modelCalls = 0;
 		sourceModelCalls = 0;
@@ -241,6 +258,7 @@ export function createHistoryMiner(deps: HistoryMinerDeps): MemoryGuardianHistor
 			if (input.scopeKey !== sourceScope) {
 				source = null;
 				heldSlice = null;
+				committedSlices.clear();
 				sourceScope = input.scopeKey;
 			}
 			const workspaceRoot = deps.workspaceRoot();
@@ -266,6 +284,15 @@ export function createHistoryMiner(deps: HistoryMinerDeps): MemoryGuardianHistor
 					source = null;
 					return { outcome: "none", nextDelayMs: discoveryBackoff() };
 				}
+				if (committedSlices.has(sliceCommitKey(slice))) {
+					source = null;
+					return { outcome: "none", nextDelayMs: discoveryBackoff() };
+				}
+				const activeSessionId = deps.currentSessionId?.() ?? null;
+				if (activeSessionId !== null && slice.sessionId === activeSessionId) {
+					commitSlice(owner, slice);
+					return { outcome: "none", nextDelayMs: 0 };
+				}
 				if (modelCalls < HISTORY_MODEL_BURST_CALLS) discoveryMs = DISCOVERY_MIN_MS;
 
 				const stageB = await runDeterministicStage(deps, slice, dataDir, workspaceRoot, repository, safeKeptLessons());
@@ -274,7 +301,7 @@ export function createHistoryMiner(deps: HistoryMinerDeps): MemoryGuardianHistor
 
 				const mode = classifySliceForModel(slice, dataDir, workspaceRoot, repository, stageB.claimedKeys);
 				if (mode === null) {
-					owner.commit(slice);
+					commitSlice(owner, slice);
 					return { outcome: "ran", nextDelayMs: 0 };
 				}
 				heldSlice = { slice, owner, depth, mode, stageBClaimedKeys: stageB.claimedKeys, unanswered: 0 };
@@ -286,7 +313,7 @@ export function createHistoryMiner(deps: HistoryMinerDeps): MemoryGuardianHistor
 			if (!retryingFiling) {
 				const gate = modelGateDelay(current.mode, input.idleMs, modelCalls, sourceModelCalls, modelHoldUntil);
 				if (gate === "drop-source") {
-					current.owner.commit(current.slice);
+					commitSlice(current.owner, current.slice);
 					heldSlice = null;
 					return { outcome: "ran", nextDelayMs: 0 };
 				}
@@ -303,7 +330,7 @@ export function createHistoryMiner(deps: HistoryMinerDeps): MemoryGuardianHistor
 						current.stageBClaimedKeys,
 					);
 					if (freshMode === null) {
-						current.owner.commit(current.slice);
+						commitSlice(current.owner, current.slice);
 						heldSlice = null;
 						return { outcome: "ran", nextDelayMs: 0 };
 					}
@@ -335,7 +362,7 @@ export function createHistoryMiner(deps: HistoryMinerDeps): MemoryGuardianHistor
 					unanswered += 1;
 					current.unanswered += 1;
 					if (current.unanswered >= HISTORY_SLICE_UNANSWERED_LIMIT) {
-						current.owner.commit(current.slice);
+						commitSlice(current.owner, current.slice);
 						heldSlice = null;
 					}
 					return {
@@ -389,7 +416,7 @@ export function createHistoryMiner(deps: HistoryMinerDeps): MemoryGuardianHistor
 				}
 				Reflect.deleteProperty(current, "pendingFiling");
 			}
-			current.owner.commit(current.slice);
+			commitSlice(current.owner, current.slice);
 			heldSlice = null;
 			if (burstDelay !== null) {
 				modelHoldUntil = performance.now() + burstDelay;
@@ -483,6 +510,8 @@ async function runDeterministicStage(
 		const checkoutCheck = checkoutDeliveryCheck(canonicalCheckout(workspaceRoot).checkout);
 		const scratchRoots = [tmpdir()];
 		const verified: HistoryHeldObservation[] = [];
+		const parentSessionId =
+			typeof slice.parentSessionId === "string" && slice.parentSessionId.length > 0 ? slice.parentSessionId : null;
 		for (const record of ctx.repoRecords) {
 			const claim = record.claim;
 			if (
@@ -493,6 +522,8 @@ async function runDeterministicStage(
 				(claim?.kind !== "command" && claim?.kind !== "fix") ||
 				record.provenance?.sourceSessionId === slice.sessionId ||
 				revisionAuthor(record) === slice.sessionId ||
+				(parentSessionId !== null &&
+					(record.provenance?.sourceSessionId === parentSessionId || revisionAuthor(record) === parentSessionId)) ||
 				ctx.tombstones.has(forgetKey(record))
 			)
 				continue;
