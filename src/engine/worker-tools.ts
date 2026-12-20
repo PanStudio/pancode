@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
 import path from "node:path";
+import { artifactDefaultPath } from "../core/artifact-paths.js";
 import { canonicalJson } from "../core/canonical-json.js";
 import type { WorkerRecall } from "../domains/context/worker/recall.js";
 import type { BudgetEconomicsPort } from "../domains/dispatch/contract.js";
@@ -55,6 +56,7 @@ import { envelopeSurfaceNames, wireParameterSchema } from "../tools/agent-tools.
 import { assertRegisteredBuiltinTools, registerCoreTools } from "../tools/core-bootstrap.js";
 import type { McpCapabilitySource } from "../tools/gateway/index.js";
 import { registerHarnessExtensionTools } from "../tools/harness-extensions.js";
+import { resolveMutationTarget } from "../tools/path-utils.js";
 import type { RegistryDeps, ToolRegistry } from "../tools/registry/contract.js";
 import { createRegistry } from "../tools/registry.js";
 
@@ -94,11 +96,22 @@ function architectPlanPathRefusal(
 	args: Readonly<Record<string, unknown>> | undefined,
 ): string | null {
 	if (required === undefined || tool !== ToolNames.Artifact || args?.kind !== "plan") return null;
+	const defaultPlanPath = artifactDefaultPath("plan");
 	const spelled = typeof args.path === "string" ? args.path.trim() : "";
-	if (spelled.length === 0 || path.resolve(required.cwd, spelled) === path.resolve(required.cwd, required.path)) {
-		return null;
+	const effective = spelled.length > 0 ? spelled : defaultPlanPath;
+	const workspace = canonicalizePath(required.cwd);
+	const pinned = workspace === null ? null : path.resolve(workspace, required.path);
+	const requiredLanding = resolveMutationTarget(required.path, required.cwd).physical;
+	if (workspace === null || pinned === null || !isSameOrDescendant(pinned, workspace) || requiredLanding !== pinned) {
+		return `This architect run's plan contract path ${required.path} cannot be resolved cleanly inside the workspace, so the plan artifact call was refused.`;
 	}
-	return `This architect run's plan goes to its contract path ${required.path}, not ${spelled}. Call artifact with kind="plan" and no path; the caller receives the plan and its path, and moves it if it wants the plan elsewhere.`;
+	const effectiveLanding = resolveMutationTarget(effective, required.cwd).physical;
+	if (effectiveLanding === pinned) return null;
+	const targetDescription = spelled.length > 0 ? spelled : `${defaultPlanPath} (the pathless default)`;
+	if (required.path === defaultPlanPath) {
+		return `This architect run's plan goes to its contract path ${required.path}, not ${targetDescription}. Call artifact with kind="plan" and no path (or path=${JSON.stringify(required.path)}).`;
+	}
+	return `This architect run's plan goes to its contract path ${required.path}, not ${targetDescription}. Call artifact with kind="plan" and path=${JSON.stringify(required.path)}.`;
 }
 
 export function createWorkerSafety(options: WorkerSafetyOptions = {}): SafetyContract {

@@ -25,6 +25,7 @@ import type { AgentCapabilityClass } from "../agents/spec.js";
 import { modelLineage } from "../providers/index.js";
 import type { DispatchRequest } from "./contract.js";
 import { type GateReviewerRecipe, reviewerGatePrompt } from "./gate-role-prompts.js";
+import { isSelectableArchitectPlan, resolveArchitectPlanContract } from "./intent-compatibility.js";
 import { type RunRole, requestedWriteNone, resolveRunRole } from "./obligation.js";
 
 /**
@@ -90,7 +91,7 @@ interface RunRoleRequest {
 export function requestRunRole(req: RunRoleRequest, resolveFacts?: AgentRoleFactsResolver): RunRole {
 	const facts = resolveFacts?.(req.agentId) ?? null;
 	const capabilityClass = facts?.capabilityClass ?? null;
-	// Without a result summary allowance the contract resolution cannot throw.
+	// Without a result summary allowance or intent, contract resolution cannot throw.
 	const contract = dispatchResultContract(
 		{
 			agentId: req.agentId,
@@ -247,6 +248,7 @@ interface DispatchResultContractRequest {
 				packet?: { ids: ReadonlyArray<string> } | undefined;
 		  }
 		| undefined;
+	intent?: DispatchRequest["intent"];
 	resultContractOverride?: ResultContract;
 	resultSummary?: DispatchResultSummaryAllowance;
 	readOnly?: boolean;
@@ -280,7 +282,11 @@ export function dispatchResultContract(
 	if (req.readOnly === true && recipe?.resultContract?.kind === "architect-plan") {
 		return req.resultContractOverride;
 	}
-	const base = req.resultContractOverride ?? recipe?.resultContract;
+	const rawBase = req.resultContractOverride ?? recipe?.resultContract;
+	const base =
+		rawBase?.kind === "architect-plan"
+			? resolveArchitectPlanContract(req.agentId, rawBase, req.intent, isSelectableArchitectPlan(req, recipe))
+			: rawBase;
 	const allowance = req.resultSummary;
 	if (allowance === undefined) return base;
 	if (base?.kind === "mutation-report") return withResultSummaryAllowance(base, allowance.maxBytes);
