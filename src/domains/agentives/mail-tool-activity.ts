@@ -8,38 +8,22 @@
  * arguments, paths, output text, or credentials. Every write and unlink is fenced against the mailbox's current
  * `owner.json` token so a closed or replaced session never overwrites or removes a successor's sidecar.
  */
-import { closeSync, constants, fstatSync, lstatSync, openSync, readSync, unlinkSync } from "node:fs";
+import { lstatSync, unlinkSync } from "node:fs";
 import { hostname } from "node:os";
 import { join } from "node:path";
 import { performance } from "node:perf_hooks";
 import { assertSafeId } from "../../core/safe-id.js";
 import { safeResourceWrite } from "../../core/safe-resource-write.js";
-import type { ActiveToolName, ActiveToolSnapshot } from "./mail-ops.js";
+import { readBoundedJsonFile, readMailboxOwner } from "../../lib/mailbox/store.js";
+import {
+	type ActiveToolSnapshot,
+	isValidActiveToolSnapshot,
+	parseActiveToolSnapshot,
+} from "../../lib/mailbox/watch.js";
 
 const ACTIVE_TOOL_FILE = "active-tool.json";
-const OWNER_FILE = "owner.json";
 const SIDECAR_MAX_BYTES = 4096;
 const OUTPUT_WRITE_THROTTLE_MS = 1000;
-
-const ACTIVE_TOOL_NAMES: ReadonlySet<string> = new Set<ActiveToolName>([
-	"bash",
-	"run_script",
-	"verify",
-	"monitor",
-	"dispatch",
-	"gateway",
-	"tool",
-]);
-
-interface MailboxOwnerRecord {
-	v: 1;
-	sessionId: string;
-	pid: number;
-	birth: string | null;
-	host: string;
-	openedAt: string;
-	token: string;
-}
 
 interface ActiveToolRecord extends ActiveToolSnapshot {
 	v: 1;
@@ -59,7 +43,6 @@ function safeMailboxDir(sessionId: string, mailRoot: string): string | null {
 	try {
 		assertSafeId(sessionId, "session");
 	} catch {
-		// Unsafe session ids never map to a mailbox directory.
 		return null;
 	}
 	return join(mailRoot, sessionId);
@@ -75,78 +58,8 @@ function isOwnerOnlyDir(dir: string): boolean {
 		if (uid !== undefined && (stat.mode & 0o077) !== 0) return false;
 		return true;
 	} catch {
-		// Missing or inaccessible directory cannot safely hold a sidecar.
 		return false;
 	}
-}
-
-/**
- * Bounded non-symlink regular-file JSON read matching `src/lib/mailbox/store.ts`. Never throws: absent, symlinked,
- * FIFO, oversized, or corrupt files all read as null.
- */
-function readBoundedJson(filePath: string, maxBytes: number): unknown {
-	let fd: number | null = null;
-	try {
-		fd = openSync(filePath, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
-		const stat = fstatSync(fd);
-		if (!stat.isFile() || stat.size > maxBytes) return null;
-		const buffer = Buffer.alloc(maxBytes + 1);
-		let length = 0;
-		for (;;) {
-			const bytesRead = readSync(fd, buffer, length, buffer.length - length, null);
-			if (bytesRead === 0) break;
-			length += bytesRead;
-			if (length > maxBytes) return null;
-		}
-		return JSON.parse(buffer.subarray(0, length).toString("utf8"));
-	} catch {
-		// Absent, symlink, unreadable, oversized, or malformed JSON: treat as no record.
-		return null;
-	} finally {
-		if (fd !== null) {
-			try {
-				closeSync(fd);
-			} catch {
-				// Best-effort close on an already-read descriptor.
-			}
-		}
-	}
-}
-
-function readMailboxOwner(dir: string): MailboxOwnerRecord | null {
-	const value = readBoundedJson(join(dir, OWNER_FILE), SIDECAR_MAX_BYTES) as Partial<MailboxOwnerRecord> | null;
-	if (
-		value === null ||
-		typeof value !== "object" ||
-		Array.isArray(value) ||
-		value.v !== 1 ||
-		typeof value.sessionId !== "string" ||
-		typeof value.pid !== "number" ||
-		!Number.isSafeInteger(value.pid) ||
-		value.pid <= 0 ||
-		typeof value.host !== "string" ||
-		!(value.birth === null || typeof value.birth === "string") ||
-		typeof value.openedAt !== "string" ||
-		typeof value.token !== "string" ||
-		value.token.length === 0
-	) {
-		return null;
-	}
-	return value as MailboxOwnerRecord;
-}
-
-function isValidSnapshot(snapshot: ActiveToolSnapshot): boolean {
-	if (!ACTIVE_TOOL_NAMES.has(snapshot.tool)) return false;
-	if (!Number.isSafeInteger(snapshot.startedAt) || snapshot.startedAt <= 0) return false;
-	if (!Number.isSafeInteger(snapshot.others) || snapshot.others < 0) return false;
-	if (snapshot.bytes === null) return snapshot.lastOutputAt === null;
-	if (!Number.isSafeInteger(snapshot.bytes) || snapshot.bytes < 0) return false;
-	if (snapshot.bytes === 0) return snapshot.lastOutputAt === null;
-	return (
-		snapshot.lastOutputAt !== null &&
-		Number.isSafeInteger(snapshot.lastOutputAt) &&
-		snapshot.lastOutputAt >= snapshot.startedAt
-	);
 }
 
 function sameSnapshot(a: ActiveToolSnapshot, b: ActiveToolSnapshot): boolean {
@@ -178,7 +91,7 @@ export function createActiveToolSidecarWriter(sessionId: string, mailRoot: strin
 	const dir = safeMailboxDir(sessionId, mailRoot);
 	const captured = (() => {
 		if (dir === null || !isOwnerOnlyDir(mailRoot) || !isOwnerOnlyDir(dir)) return null;
-		const owner = readMailboxOwner(dir);
+		const owner = readMailboxOwner(sessionId, mailRoot);
 		if (owner === null || owner.sessionId !== sessionId || owner.pid !== process.pid || owner.host !== hostname()) {
 			return null;
 		}
@@ -200,7 +113,7 @@ export function createActiveToolSidecarWriter(sessionId: string, mailRoot: strin
 
 	const isStillOwner = (): boolean => {
 		if (dir === null || captured === null || !isOwnerOnlyDir(mailRoot) || !isOwnerOnlyDir(dir)) return false;
-		const current = readMailboxOwner(dir);
+		const current = readMailboxOwner(sessionId, mailRoot);
 		return (
 			current !== null &&
 			current.sessionId === captured.sessionId &&
@@ -228,7 +141,7 @@ export function createActiveToolSidecarWriter(sessionId: string, mailRoot: strin
 			lastWritten = { ...snapshot };
 			lastWriteMono = performance.now();
 		} catch {
-			// Sidecar persistence is best effort and must never disrupt tool execution or mail admission.
+			// Sidecar persistence is best effort.
 		}
 	};
 
@@ -237,7 +150,7 @@ export function createActiveToolSidecarWriter(sessionId: string, mailRoot: strin
 		try {
 			unlinkSync(sidecarPath);
 		} catch {
-			// Already absent or unwritable: best-effort cleanup only.
+			// Already absent or unwritable.
 		}
 	};
 
@@ -252,7 +165,7 @@ export function createActiveToolSidecarWriter(sessionId: string, mailRoot: strin
 				unlinkNow();
 				return;
 			}
-			if (!isValidSnapshot(snapshot)) return;
+			if (!isValidActiveToolSnapshot(snapshot)) return;
 			const latest = pendingSnapshot ?? lastWritten;
 			if (latest !== null && sameSnapshot(latest, snapshot)) return;
 			if (lastWritten === null || !isOutputOnlyUpdate(lastWritten, snapshot)) {
@@ -299,7 +212,7 @@ export function createActiveToolSidecarWriter(sessionId: string, mailRoot: strin
 }
 
 /**
- * Read and validate a live local direct child's active-tool sidecar. Returns null whenever the owner record does
+ * Read and validate a live local session's active-tool sidecar. Returns null whenever the owner record does
  * not match the live heartbeat identity, the opening token differs, or the sidecar is absent or malformed.
  */
 export function readActiveToolSidecar(
@@ -309,7 +222,7 @@ export function readActiveToolSidecar(
 ): ActiveToolSnapshot | null {
 	const dir = safeMailboxDir(sessionId, mailRoot);
 	if (dir === null) return null;
-	const owner = readMailboxOwner(dir);
+	const owner = readMailboxOwner(sessionId, mailRoot);
 	if (
 		owner === null ||
 		owner.sessionId !== sessionId ||
@@ -319,7 +232,7 @@ export function readActiveToolSidecar(
 	) {
 		return null;
 	}
-	const raw = readBoundedJson(join(dir, ACTIVE_TOOL_FILE), SIDECAR_MAX_BYTES) as Partial<ActiveToolRecord> | null;
+	const raw = readBoundedJsonFile(join(dir, ACTIVE_TOOL_FILE), SIDECAR_MAX_BYTES) as Partial<ActiveToolRecord> | null;
 	if (
 		raw === null ||
 		typeof raw !== "object" ||
@@ -327,22 +240,15 @@ export function readActiveToolSidecar(
 		raw.v !== 1 ||
 		raw.sessionId !== sessionId ||
 		typeof raw.ownerToken !== "string" ||
-		raw.ownerToken !== owner.token ||
-		typeof raw.tool !== "string" ||
-		!ACTIVE_TOOL_NAMES.has(raw.tool) ||
-		typeof raw.startedAt !== "number" ||
-		!(raw.lastOutputAt === null || typeof raw.lastOutputAt === "number") ||
-		!(raw.bytes === null || typeof raw.bytes === "number") ||
-		typeof raw.others !== "number"
+		raw.ownerToken !== owner.token
 	) {
 		return null;
 	}
-	const snapshot: ActiveToolSnapshot = {
-		tool: raw.tool as ActiveToolName,
+	return parseActiveToolSnapshot({
+		tool: raw.tool,
 		startedAt: raw.startedAt,
 		lastOutputAt: raw.lastOutputAt,
 		bytes: raw.bytes,
 		others: raw.others,
-	};
-	return isValidSnapshot(snapshot) ? snapshot : null;
+	});
 }

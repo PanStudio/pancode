@@ -5,23 +5,9 @@
  * `src/lib/mailbox/envelope.ts`).
  *
  * Ownership. Sessions form a creation tree with strictly one-hop task control and same-workspace peer messaging
- * (`mail-reach.ts`). `createdBy` is recorded by both halves in their own ledgers: the creator stages a launch
- * (`prepareSessionLaunch`) before it starts a child PanCode and passes `PANCODE_MAIL_LAUNCH` to it; the child claims
- * the launch once at boot and records its creator; the creator resolves the launch to the child's session from that
- * claim. Every live session's heartbeat carries its `createdBy` and `cwd`, so any session and the rail can lay out the
- * whole tree read-only and surface orphans whose creator has ended. Task control (`assign`, `receipt`, `close`, and
- * foreground command interrupt) stays strictly one hop: a boss controls its direct children and a child reports task
- * receipts only to its direct boss. Live sessions in the same trusted canonical workspace (`team`) may exchange
- * messages and replies, while sessions in different or unknown workspaces (`foreign`) remain read-only; only the
- * operator acts on them from the rail. A dispatched worker's creator is its run's dispatching session, which dispatch
- * already records.
- *
- * Tool. The ops ride one new `agents` tool on the main session instead of the `ledger` tool. The ledger tool is the
- * worker-facing board of one dispatch collective: its `to` names seats of that collective, its `kind` is a board
- * entry kind, every worker carries its schema directly, and main reaches it only for an owned dispatch run. Cross-
- * session mail has its own addressee space, its own kinds and no collective; folding it into that schema would change
- * every worker's tool prefix and give a weak model two meanings for `message` and `to`. Workers do not get `agents`:
- * a worker answers its dispatcher on its board, and is reached by `send` through the worker channel.
+ * (`mail-reach.ts`). Cross-host sessions on registered `fleet.hosts` are addressed explicitly as
+ * `session:<id>@<hostId>` (or discovered via `list` with `to: "@<hostId>"`), while bare names/prefixes remain
+ * local and bare known routed creator/children follow their persisted binding without falling back across hosts.
  */
 import type {
 	AgentAddress,
@@ -31,6 +17,15 @@ import type {
 	TaskReceiptState,
 	WithdrawOutcome,
 } from "../../lib/mailbox/envelope.js";
+import type {
+	ActiveToolName,
+	ActiveToolSnapshot,
+	RemoteSessionCard,
+	SessionView,
+	TaskView,
+} from "../../lib/mailbox/watch.js";
+
+export type { ActiveToolName, ActiveToolSnapshot, RemoteSessionCard, SessionView, TaskView };
 
 /**
  * How an agent relates to the session asking: its direct creator (boss), a direct child it created (one-hop task
@@ -39,22 +34,6 @@ import type {
  * unknown-workspace sessions, visible read-only).
  */
 export type AgentRelation = "creator" | "child" | "team" | "worker" | "foreign";
-
-/** Fixed allow-listed labels for active-tool progress; never raw arguments, paths, or output text. */
-export type ActiveToolName = "bash" | "run_script" | "verify" | "monitor" | "dispatch" | "gateway" | "tool";
-
-/** Sanitized snapshot of a live local child's selected active tool call, without owner credentials or snippets. */
-export interface ActiveToolSnapshot {
-	tool: ActiveToolName;
-	/** Unix epoch milliseconds when the selected tool call began. */
-	startedAt: number;
-	/** Unix epoch milliseconds of the last measured byte increase, or null before the first byte or when unknown. */
-	lastOutputAt: number | null;
-	/** Cumulative output bytes when the tool exposes a reliable counter, else null. */
-	bytes: number | null;
-	/** Number of other concurrent active tool calls on the same session besides the selected one. */
-	others: number;
-}
 
 export interface AgentListing {
 	address: AgentAddress;
@@ -71,8 +50,10 @@ export interface AgentListing {
 	/** Thread title or session name, for addressing by name. */
 	name?: string;
 	cwd?: string;
-	/** Host owning the live session when its heartbeat names one. */
+	/** Host owning the live session (or registered fleet host id for a routed session). */
 	host?: string;
+	/** Set to the registered fleet host id when this listing names a routed cross-host session. */
+	remoteHostId?: string;
 	/** `ended` for an owned session that is not running. */
 	state?: "idle" | "working" | "awaiting-approval" | "awaiting-answer" | "ended";
 	surface?: "tui" | "run" | "acp" | "worker";
@@ -84,24 +65,22 @@ export interface AgentListing {
 
 /**
  * What a send came to. `accepted` and `refused` are the receiver's answer from its receipt (or the sender's own
- * pre-check, which refuses with no envelope id). `pending` means the envelope is in the receiver's mailbox and its
- * host has not answered yet; it will be admitted or refused there, never lost. `outcome` is the receiver's answer to
- * a withdraw envelope and is absent on every other kind.
+ * pre-check, which refuses with no envelope id). `pending` means the envelope is in the receiver's mailbox or routed
+ * outbox and has not settled yet. `hostId` is set when the target is on a registered remote host for UI display.
  */
 export type MailSendResult =
-	| { status: "accepted"; id: string; to: AgentAddress; outcome?: WithdrawOutcome }
-	| { status: "refused"; id: string | null; to: string; reason: string }
-	| { status: "pending"; id: string; to: AgentAddress; reason: string };
+	| { status: "accepted"; id: string; to: AgentAddress; hostId?: string; outcome?: WithdrawOutcome }
+	| { status: "refused"; id: string | null; to: string; hostId?: string; reason: string }
+	| { status: "pending"; id: string; to: AgentAddress; hostId?: string; reason: string };
 
 /**
  * What a withdraw came to. `withdrawn`: the receiver's model had not read the mail and never will. `delivered`: it
- * already had it, and nothing changed there. `pending`: the receiver's host has not answered; it decides when it next
- * wakes. `to` is null when this session has no record of whom the mail went to.
+ * already had it, and nothing changed there. `pending`: the receiver's host has not answered yet.
  */
 export type MailWithdrawResult =
-	| { status: WithdrawOutcome; mailId: string; to: SessionAddress }
-	| { status: "pending"; mailId: string; to: SessionAddress; reason: string }
-	| { status: "refused"; mailId: string; to: SessionAddress | null; reason: string };
+	| { status: WithdrawOutcome; mailId: string; to: SessionAddress; hostId?: string }
+	| { status: "pending"; mailId: string; to: SessionAddress; hostId?: string; reason: string }
+	| { status: "refused"; mailId: string; to: SessionAddress | null; hostId?: string; reason: string };
 
 /** A task as the `agents` tool assigns it; the host fills `reportTo` (this session) and `notifyOn` (every state). */
 export type AssignInput = { to: string } & Pick<TaskAssign, "title" | "note"> &
@@ -120,18 +99,33 @@ export interface MailTaskView {
 	state: MailTaskState;
 	dependsOn: string[];
 	deadlineAt?: string;
+	/** Latest status note when reported, or absent before a status note is set on assigned views. */
 	note?: string;
+	/** Original assignment brief from `task.assign`. */
+	assignmentNote?: string;
+	acceptance?: string;
+	role?: string;
 	updatedAt: string;
 }
+
+/** Result of discovering allowed sessions on one registered fleet host (`list` with `to: "@<hostId>"`). */
+export type RemoteListResult =
+	| { ok: true; hostId: string; sessions: RemoteSessionCard[] }
+	| { ok: false; hostId: string; reason: string };
+
+/** Result of fetching or watching a remote direct child's task/tool view (`status` with remote `to`). */
+export type RemoteWatchResult =
+	| { ok: true; hostId: string; target: SessionAddress; view: SessionView; stale?: boolean; endCode?: string }
+	| { ok: false; hostId?: string; target: string; reason: string };
 
 /** The comms operations one session offers its model, whatever surface it runs on. */
 export interface AgentCommsOps {
 	/**
-	 * The creation tree around this session (its ancestors, every live session and the children it recorded, each
-	 * with its `createdBy`), the session itself excluded; foreign ones are listed with `reachable: false`.
+	 * The creation tree around this session (its ancestors, every live local session, and the children it recorded),
+	 * synchronous for existing callers. Does not initiate SSH.
 	 */
 	list(): AgentListing[];
-	/** `to` is an address, a session id prefix or a name from `list`. */
+	/** `to` is an address (`session:<id>` or `session:<id>@<hostId>`), a local prefix/name, or `"creator"`. */
 	send(input: { to: string; text: string; urgent?: boolean }): Promise<MailSendResult>;
 	assign(input: AssignInput): Promise<MailSendResult>;
 	/** Answer an envelope this session received, by its id. */
@@ -139,8 +133,7 @@ export interface AgentCommsOps {
 	/** Take back a message or reply this session sent, by its mail id, while its receiver's model has not read it. */
 	withdraw(input: { mailId: string }): Promise<MailWithdrawResult>;
 	/**
-	 * As the assignee: report a held task's state. The receipt goes to its `reportTo` when `notifyOn` names that state
-	 * (`receipt` null when it does not); `reason` says why nothing was recorded.
+	 * As the assignee: report a held task's state. The receipt goes to its `reportTo` when `notifyOn` names that state.
 	 */
 	report(input: {
 		taskId: string;

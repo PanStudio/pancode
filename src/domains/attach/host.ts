@@ -22,10 +22,13 @@
 
 import type { SessionControlLinkConfig, SessionControlMachine } from "../../core/session-control-machine.js";
 import type { SessionControlDenialCode } from "../../core/views/session-control.js";
+import type { MailTaskView } from "../agentives/index.js";
+import { readBriefWithTasks } from "./brief.js";
 import {
 	ATTACH_PAGE_QUEUE_MAX,
 	ATTACH_PAGE_TTL_MS,
 	ATTACH_PROTOCOL_VERSION,
+	type AttachActiveTool,
 	type AttachAnswer,
 	type AttachApprovalView,
 	type AttachBlock,
@@ -33,6 +36,7 @@ import {
 	type AttachErrorCode,
 	type AttachEventBody,
 	type AttachLiveEvent,
+	type AttachMailTaskDetail,
 	type AttachPage,
 	type AttachPresenceEntry,
 	type AttachQuestionAnswer,
@@ -41,11 +45,14 @@ import {
 	type AttachStatus,
 	type AttachTalkChannel,
 	type AttachTalkOutcome,
+	type AttachTasks,
 	attachBlock,
 	attachRoleAllows,
 	attachRoleCommands,
 	effectiveAttachRole,
+	mergeAttachTasks,
 	parseAttachCommand,
+	sanitizeAttachTasks,
 } from "./protocol.js";
 
 /** Blocks a joining client is replayed; older ones are counted, not sent. */
@@ -53,6 +60,8 @@ const REPLAY_TAIL = 200;
 /** Refused or malformed commands a client may send before it is dropped. */
 const REFUSAL_LIMIT = 8;
 const NOTICE_TEXT_MAX = 120;
+/** Interval for sampling task/tool changes while at least one client is admitted. */
+const TASK_SAMPLE_MS = 1_000;
 
 /** One attached client's byte stream, already split into lines by the transport. */
 export interface AttachConnection {
@@ -87,6 +96,8 @@ export interface AttachActor {
 	label?: string;
 	linkId?: string;
 	grantId?: string;
+	/** Host-supplied live task snapshot reader for `talk` context; never set by a client. */
+	tasks?: () => AttachTasks | null;
 }
 
 export type AttachApprovalOutcome = { status: "resolved" } | { status: "stale" };
@@ -156,6 +167,8 @@ export interface AttachSessionPort {
 	interrupt(by: AttachActor): AttachSayOutcome;
 	/** A short status written for the ear. */
 	brief(): string;
+	/** Optional structured task details for this session; when omitted, host captures plan/operator tasks via `brief()`. */
+	taskDetails?(): AttachTasks | null;
 	/** How a voice front-agent speaks for Panos in this session (the manifest's instruction). */
 	instruction(): string;
 	/** The first ack of a queued page; later acks of it never reach here. */
@@ -527,10 +540,230 @@ function handleAskCommand(
 		);
 }
 
+interface LiveMailHostView {
+	tasks(): { assigned: ReadonlyArray<MailTaskView>; held: ReadonlyArray<MailTaskView> };
+	activeTool?(): AttachActiveTool | null;
+}
+
+type MailHostLookup = (sessionId: string) => LiveMailHostView | undefined;
+
+let cachedMailHostLookup: MailHostLookup | null = null;
+let pendingMailHostLoad: Promise<MailHostLookup | null> | null = null;
+
+function ensureMailHostLookup(): Promise<MailHostLookup | null> {
+	if (cachedMailHostLookup !== null) return Promise.resolve(cachedMailHostLookup);
+	if (pendingMailHostLoad === null) {
+		pendingMailHostLoad = import("../agentives/index.js")
+			.then((mod) => {
+				const lookup: MailHostLookup = (sessionId) => mod.mailHost(sessionId);
+				cachedMailHostLookup = lookup;
+				return lookup;
+			})
+			.catch(() => null)
+			.finally(() => {
+				pendingMailHostLoad = null;
+			});
+	}
+	return pendingMailHostLoad;
+}
+
+function projectMailTask(task: MailTaskView): AttachMailTaskDetail {
+	return {
+		taskId: task.taskId,
+		title: task.title,
+		state: task.state,
+		assigner: task.assigner,
+		assignee: task.assignee,
+		dependsOn: [...task.dependsOn],
+		...(task.deadlineAt !== undefined ? { deadlineAt: task.deadlineAt } : {}),
+		...(task.note !== undefined ? { note: task.note } : {}),
+		...(task.assignmentNote !== undefined ? { assignmentNote: task.assignmentNote } : {}),
+		...(task.acceptance !== undefined ? { acceptance: task.acceptance } : {}),
+		...(task.role !== undefined ? { role: task.role } : {}),
+		updatedAt: task.updatedAt,
+	};
+}
+
+function readMailTasksForSession(sessionId: string | null, lookup: MailHostLookup | null): AttachTasks | null {
+	if (sessionId === null || lookup === null) return null;
+	try {
+		const mail = lookup(sessionId);
+		if (mail === undefined) return null;
+		const { assigned, held } = mail.tasks();
+		const activeTool = mail.activeTool?.() ?? null;
+		return sanitizeAttachTasks({
+			...(assigned.length > 0 ? { assigned: assigned.map(projectMailTask) } : {}),
+			...(held.length > 0 ? { held: held.map(projectMailTask) } : {}),
+			...(activeTool !== null ? { activeTool } : {}),
+		});
+	} catch {
+		return null;
+	}
+}
+
+function readSessionAttachTasks(
+	session: AttachSessionPort,
+	sessionId: string | null,
+	lookup: MailHostLookup | null,
+): AttachTasks | null {
+	let localTasks: AttachTasks | null = null;
+	try {
+		localTasks =
+			session.taskDetails !== undefined
+				? sanitizeAttachTasks(session.taskDetails())
+				: readBriefWithTasks(() => session.brief()).tasks;
+	} catch {
+		localTasks = null;
+	}
+	const mailTasks = readMailTasksForSession(sessionId, lookup);
+	return mergeAttachTasks(localTasks, mailTasks);
+}
+
+function statusWithoutTasks(status: AttachStatus): AttachStatus {
+	return {
+		phase: status.phase,
+		...(status.turnId !== undefined ? { turnId: status.turnId } : {}),
+		...(status.leafTurnId !== undefined ? { leafTurnId: status.leafTurnId } : {}),
+	};
+}
+
+function tasksDigest(tasks: AttachTasks | null): string | null {
+	return tasks === null ? null : JSON.stringify(tasks);
+}
+
+interface AttachTaskSampler {
+	onHello(snap: AttachSessionSnapshot, joiningClientId: string, hadAdmittedBefore: boolean): AttachStatus;
+	onPublishStatus(status: AttachStatus): AttachStatus;
+	readBriefEvent(): Extract<AttachEventBody, { type: "brief" }>;
+	readCurrentTasks(): AttachTasks | null;
+	onClientsChanged(): void;
+	close(): void;
+}
+
+function createAttachTaskSampler(input: {
+	session: AttachSessionPort;
+	hasAdmittedClients: () => boolean;
+	broadcastStatus: (status: AttachStatus, excludeClientId?: string) => void;
+}): AttachTaskSampler {
+	let currentSessionId: string | null = null;
+	let sessionGeneration = 0;
+	let lastStatus: AttachStatus | null = null;
+	let lastDigest: string | null = null;
+	let timer: ReturnType<typeof setInterval> | null = null;
+	let closed = false;
+	let lazyLoadScheduledForGen = -1;
+
+	const stopTimer = (): void => {
+		if (timer !== null) {
+			clearInterval(timer);
+			timer = null;
+		}
+		lastDigest = null;
+	};
+
+	const sampleAndBroadcast = (excludeClientId?: string): void => {
+		if (closed || lastStatus === null || !input.hasAdmittedClients()) return;
+		const nextTasks = readSessionAttachTasks(input.session, currentSessionId, cachedMailHostLookup);
+		const nextDigest = tasksDigest(nextTasks);
+		if (nextDigest === lastDigest) return;
+		lastDigest = nextDigest;
+		input.broadcastStatus({ ...lastStatus, tasks: nextTasks ?? {} }, excludeClientId);
+	};
+
+	const scheduleLazyMailLoad = (): void => {
+		if (closed || currentSessionId === null || cachedMailHostLookup !== null) return;
+		if (lazyLoadScheduledForGen === sessionGeneration) return;
+		const expectedSessionId = currentSessionId;
+		const expectedGen = sessionGeneration;
+		lazyLoadScheduledForGen = expectedGen;
+		void ensureMailHostLookup().then((lookup) => {
+			if (lookup === null) {
+				if (lazyLoadScheduledForGen === expectedGen) lazyLoadScheduledForGen = -1;
+				return;
+			}
+			if (
+				closed ||
+				!input.hasAdmittedClients() ||
+				currentSessionId !== expectedSessionId ||
+				sessionGeneration !== expectedGen
+			) {
+				return;
+			}
+			sampleAndBroadcast();
+		});
+	};
+
+	const ensureTimer = (): void => {
+		if (closed || timer !== null || !input.hasAdmittedClients()) return;
+		timer = setInterval(() => {
+			if (closed || !input.hasAdmittedClients()) {
+				stopTimer();
+				return;
+			}
+			if (currentSessionId !== null && cachedMailHostLookup === null) scheduleLazyMailLoad();
+			sampleAndBroadcast();
+		}, TASK_SAMPLE_MS);
+		timer.unref?.();
+	};
+
+	return {
+		onHello(snap, joiningClientId, hadAdmittedBefore) {
+			if (snap.sessionId !== currentSessionId) {
+				currentSessionId = snap.sessionId;
+				sessionGeneration += 1;
+				lazyLoadScheduledForGen = -1;
+			}
+			lastStatus = statusWithoutTasks(snap.status);
+			const sessionTasks = readSessionAttachTasks(input.session, currentSessionId, cachedMailHostLookup);
+			const initialTasks = mergeAttachTasks(snap.status.tasks, sessionTasks);
+			const digest = tasksDigest(initialTasks);
+			if (!hadAdmittedBefore) {
+				lastDigest = digest;
+			} else if (digest !== lastDigest) {
+				lastDigest = digest;
+				input.broadcastStatus({ ...lastStatus, tasks: initialTasks ?? {} }, joiningClientId);
+			}
+			ensureTimer();
+			scheduleLazyMailLoad();
+			return initialTasks !== null ? { ...lastStatus, tasks: initialTasks } : lastStatus;
+		},
+		onPublishStatus(status) {
+			lastStatus = statusWithoutTasks(status);
+			if (status.tasks !== undefined) {
+				const sanitized = sanitizeAttachTasks(status.tasks);
+				lastDigest = tasksDigest(sanitized);
+				return { ...lastStatus, tasks: sanitized ?? {} };
+			}
+			return status;
+		},
+		readBriefEvent() {
+			const { text, tasks: briefTasks } = readBriefWithTasks(() => input.session.brief());
+			const localTasks =
+				briefTasks ?? (input.session.taskDetails !== undefined ? sanitizeAttachTasks(input.session.taskDetails()) : null);
+			const mailTasks = readMailTasksForSession(currentSessionId, cachedMailHostLookup);
+			const merged = mergeAttachTasks(localTasks, mailTasks);
+			scheduleLazyMailLoad();
+			return { type: "brief", text, ...(merged !== null ? { tasks: merged } : {}) };
+		},
+		readCurrentTasks() {
+			return readSessionAttachTasks(input.session, currentSessionId, cachedMailHostLookup);
+		},
+		onClientsChanged() {
+			if (!input.hasAdmittedClients()) stopTimer();
+		},
+		close() {
+			closed = true;
+			sessionGeneration += 1;
+			stopTimer();
+		},
+	};
+}
+
 function handleTalkCommand(
 	deps: AttachHostDeps,
 	client: Client,
 	command: Extract<AttachCommand, { type: "talk" }>,
+	readCurrentTasks: () => AttachTasks | null,
 	send: (client: Client, event: AttachEventBody) => void,
 	error: (
 		client: Client,
@@ -570,6 +803,7 @@ function handleTalkCommand(
 		...(client.label !== undefined ? { label: client.label } : {}),
 		...(capturedLinkId !== null ? { linkId: capturedLinkId } : {}),
 		...(capturedGrantId !== null ? { grantId: capturedGrantId } : {}),
+		tasks: readCurrentTasks,
 	};
 	deps.notice("info", `${who(client)} said on ${command.channel}: ${oneLine(command.text)}`);
 	const clear = (): void => {
@@ -765,6 +999,21 @@ export function createAttachHost(deps: AttachHostDeps): AttachHost {
 						},
 					],
 		);
+	const hasAdmittedClients = (): boolean => {
+		for (const client of clients.values()) {
+			if (!client.gone && client.role !== null) return true;
+		}
+		return false;
+	};
+	const taskSampler = createAttachTaskSampler({
+		session: deps.session,
+		hasAdmittedClients,
+		broadcastStatus: (status, excludeClientId) => {
+			for (const client of clients.values()) {
+				if (client.role !== null && client.id !== excludeClientId) send(client, { type: "status", status });
+			}
+		},
+	});
 	const broadcastPresence = (): void => {
 		const event: AttachEventBody = { type: "presence", clients: presence() };
 		for (const client of clients.values()) if (client.role !== null) send(client, event);
@@ -795,6 +1044,7 @@ export function createAttachHost(deps: AttachHostDeps): AttachHost {
 		client.asking?.abort();
 		client.talking?.abort.abort();
 		clients.delete(client.id);
+		taskSampler.onClientsChanged();
 		if (deps.control !== undefined && lostLinkId !== null) {
 			deps.control.loseLink({
 				sessionId: deps.control.sessionId,
@@ -830,6 +1080,7 @@ export function createAttachHost(deps: AttachHostDeps): AttachHost {
 		}
 		// Take ONE synchronous snapshot before the client counts as attached: a port that publishes blocks it has not
 		// sent yet does so to clients already here, and this client gets the exact snapshot once, then ordered live deltas.
+		const hadAdmittedBefore = hasAdmittedClients();
 		const snap = deps.session.snapshot();
 		client.asked = command.role;
 		client.role = role;
@@ -843,6 +1094,7 @@ export function createAttachHost(deps: AttachHostDeps): AttachHost {
 			}
 			client.linkId = admitted.linkId;
 		}
+		const initialStatus = taskSampler.onHello(snap, client.id, hadAdmittedBefore);
 		send(client, {
 			type: "hello",
 			clientId: client.id,
@@ -860,7 +1112,7 @@ export function createAttachHost(deps: AttachHostDeps): AttachHost {
 				snap.blocks.map((item) => item.key),
 			),
 		);
-		send(client, { type: "status", status: snap.status });
+		send(client, { type: "status", status: initialStatus });
 		for (const request of snap.pendingApprovals) send(client, { type: "approval.open", request });
 		for (const request of snap.pendingQuestions) send(client, { type: "question.open", request });
 		broadcastControl();
@@ -927,7 +1179,7 @@ export function createAttachHost(deps: AttachHostDeps): AttachHost {
 		handleAskCommand(deps, client, actor, question, send, refuse);
 
 	const talk = (client: Client, command: Extract<AttachCommand, { type: "talk" }>): void =>
-		handleTalkCommand(deps, client, command, send, error, refuse);
+		handleTalkCommand(deps, client, command, taskSampler.readCurrentTasks, send, error, refuse);
 
 	const ackPage = (pageId: string): void => {
 		const acked = livePages().find((page) => page.pageId === pageId);
@@ -993,7 +1245,7 @@ export function createAttachHost(deps: AttachHostDeps): AttachHost {
 				settle(client, "interrupt", deps.session.interrupt(actor), () => "interrupted the run", cmdId);
 				return;
 			case "brief":
-				send(client, { type: "brief", text: deps.session.brief() });
+				send(client, taskSampler.readBriefEvent());
 				return;
 			case "reply":
 				reply(client, actor, command);
@@ -1101,7 +1353,9 @@ export function createAttachHost(deps: AttachHostDeps): AttachHost {
 					? { ...event, block: attachBlock(event.block) }
 					: event.type === "replay"
 						? boundedReplay(event.blocks, event.omitted, event.keys)
-						: event;
+						: event.type === "status"
+							? { type: "status", status: taskSampler.onPublishStatus(event.status) }
+							: event;
 			for (const client of clients.values()) if (client.role !== null) send(client, sent);
 		},
 		broadcastControl,
@@ -1133,6 +1387,7 @@ export function createAttachHost(deps: AttachHostDeps): AttachHost {
 		close(reason) {
 			if (closed) return;
 			closed = true;
+			taskSampler.close();
 			unsubscribe();
 			for (const client of [...clients.values()]) drop(client, reason);
 		},

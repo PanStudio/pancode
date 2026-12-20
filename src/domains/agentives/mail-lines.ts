@@ -5,13 +5,15 @@
  * ledger's chain, epochs and single writer, and never its collectives: no collective view, board, worker page or
  * fleet fold reads them. Each side records only what it did or decided; no session writes another's ledger.
  *
- *   out      an envelope this session sent, before it was posted
- *   refused  an envelope this session sent that never reached its receiver, or that the receiver refused
- *   in       an envelope this session's host admitted or refused; an admitted withdraw carries what it came to
- *   task     a state a task this session holds took on this host (gate, claim, report, deadline)
- *   launch   a launch this session staged for a child it was about to start
- *   child    a session that claimed one of those launches: this session created it
- *   creator  the session that created this one, from the launch this session claimed at boot
+ *   out       an envelope this session sent, before it was posted (with optional `via` host pin)
+ *   accepted  durable terminal acceptance of a routed `out` envelope once its receipt arrived
+ *   refused   an envelope this session sent that never reached its receiver, or that the receiver refused
+ *   in        an envelope this session's host admitted or refused (with optional `via` pin and `routed` flag)
+ *   task      a state a task this session holds took on this host (gate, claim, report, deadline)
+ *   handoff   durable ready->handoff boundary for a routed held task before invoking model delivery
+ *   launch    a launch this session staged for a child it was about to start (with optional `via` host pin)
+ *   child     a session that claimed one of those launches: this session created it (with optional `via` pin)
+ *   creator   the session that created this one, from the launch this session claimed at boot (with optional `via`)
  */
 import { Type } from "typebox";
 import {
@@ -24,16 +26,35 @@ import {
 	type TaskAssign,
 	type WithdrawOutcome,
 } from "../../lib/mailbox/envelope.js";
+import type { HostPin } from "../../lib/mailbox/registered.js";
 import type { MailTaskState } from "./mail-ops.js";
 
 export const MAIL_LINE_MAX_BYTES = 16 * 1024;
 
 const SESSION = "^session:[A-Za-z0-9][A-Za-z0-9._-]{0,127}$";
 const TOKEN = "^[0-9a-f]{32}$";
+const HOST_ID = "^(?:_return|[A-Za-z0-9][A-Za-z0-9._-]{0,127})$";
+const HEX_64 = "^[0-9a-f]{64}$";
 const Strict = { additionalProperties: false } as const;
 
+const HostPinSchema = Type.Object(
+	{
+		hostId: Type.String({ pattern: HOST_ID }),
+		endpointHash: Type.String({ pattern: HEX_64 }),
+	},
+	Strict,
+);
+
 export const MailRecordSchema = Type.Union([
-	Type.Object({ kind: Type.Literal("out"), env: Type.Object({}, { additionalProperties: true }) }, Strict),
+	Type.Object(
+		{
+			kind: Type.Literal("out"),
+			env: Type.Object({}, { additionalProperties: true }),
+			via: Type.Optional(HostPinSchema),
+		},
+		Strict,
+	),
+	Type.Object({ kind: Type.Literal("accepted"), id: Type.String({ maxLength: 64 }) }, Strict),
 	Type.Object(
 		{ kind: Type.Literal("refused"), id: Type.String({ maxLength: 64 }), reason: Type.String({ maxLength: 400 }) },
 		Strict,
@@ -45,6 +66,8 @@ export const MailRecordSchema = Type.Union([
 			admit: Type.Union([Type.Literal("accepted"), Type.Literal("refused")]),
 			reason: Type.Optional(Type.String({ maxLength: 400 })),
 			outcome: Type.Optional(Type.Union([Type.Literal("withdrawn"), Type.Literal("delivered")])),
+			via: Type.Optional(HostPinSchema),
+			routed: Type.Optional(Type.Literal(true)),
 		},
 		Strict,
 	),
@@ -68,30 +91,59 @@ export const MailRecordSchema = Type.Union([
 	),
 	Type.Object(
 		{
-			kind: Type.Literal("launch"),
-			token: Type.String({ pattern: TOKEN }),
-			first: Type.Optional(Type.Object({}, { additionalProperties: true })),
+			kind: Type.Literal("handoff"),
+			assigner: Type.String({ pattern: SESSION }),
+			taskId: Type.String({ maxLength: 64 }),
 		},
 		Strict,
 	),
 	Type.Object(
-		{ kind: Type.Literal("child"), child: Type.String({ pattern: SESSION }), token: Type.String({ pattern: TOKEN }) },
+		{
+			kind: Type.Literal("launch"),
+			token: Type.String({ pattern: TOKEN }),
+			first: Type.Optional(Type.Object({}, { additionalProperties: true })),
+			via: Type.Optional(HostPinSchema),
+		},
 		Strict,
 	),
 	Type.Object(
-		{ kind: Type.Literal("creator"), by: Type.String({ pattern: SESSION }), token: Type.String({ pattern: TOKEN }) },
+		{
+			kind: Type.Literal("child"),
+			child: Type.String({ pattern: SESSION }),
+			token: Type.String({ pattern: TOKEN }),
+			via: Type.Optional(HostPinSchema),
+		},
+		Strict,
+	),
+	Type.Object(
+		{
+			kind: Type.Literal("creator"),
+			by: Type.String({ pattern: SESSION }),
+			token: Type.String({ pattern: TOKEN }),
+			via: Type.Optional(HostPinSchema),
+		},
 		Strict,
 	),
 ]);
 
 export type MailRecord =
-	| { kind: "out"; env: Envelope }
+	| { kind: "out"; env: Envelope; via?: HostPin }
+	| { kind: "accepted"; id: string }
 	| { kind: "refused"; id: string; reason: string }
-	| { kind: "in"; env: Envelope; admit: "accepted" | "refused"; reason?: string; outcome?: WithdrawOutcome }
+	| {
+			kind: "in";
+			env: Envelope;
+			admit: "accepted" | "refused";
+			reason?: string;
+			outcome?: WithdrawOutcome;
+			via?: HostPin;
+			routed?: true;
+	  }
 	| { kind: "task"; assigner: SessionAddress; taskId: string; state: MailTaskState; note?: string }
-	| { kind: "launch"; token: string; first?: NonNullable<LaunchRecord["first"]> }
-	| { kind: "child"; child: SessionAddress; token: string }
-	| { kind: "creator"; by: SessionAddress; token: string };
+	| { kind: "handoff"; assigner: SessionAddress; taskId: string }
+	| { kind: "launch"; token: string; first?: NonNullable<LaunchRecord["first"]>; via?: HostPin }
+	| { kind: "child"; child: SessionAddress; token: string; via?: HostPin }
+	| { kind: "creator"; by: SessionAddress; token: string; via?: HostPin };
 
 /** One mail line as stored: its own sequence `n`, the writer's epoch, and the chain link. */
 export interface MailLine {
@@ -142,7 +194,6 @@ function clampEnvelopeBody(kind: Envelope["kind"], body: Envelope["body"]): Enve
 			};
 		}
 		case "withdraw":
-			// Only an envelope id: redaction has no text to grow.
 			return body;
 	}
 }
@@ -152,7 +203,6 @@ function clampEnvelope(env: Envelope): Envelope {
 	let next = { ...env, body } as Envelope;
 	const over = Buffer.byteLength(JSON.stringify(next)) - ENVELOPE_MAX_BYTES;
 	if (over <= 0) return next;
-	// Secret redaction can expand a near-cap envelope past ENVELOPE_MAX_BYTES; trim the primary text field so replay stays valid.
 	if (next.kind === "message" || next.kind === "reply") {
 		let text = next.body.text;
 		while (text.length > 1 && Buffer.byteLength(JSON.stringify({ ...next, body: { text } })) > ENVELOPE_MAX_BYTES)
@@ -173,12 +223,14 @@ function clampEnvelope(env: Envelope): Envelope {
 	return next;
 }
 
-/**
- * Keep a redacted mail record within its schema's field bounds, so secret replacement (which can turn a short token
- * into `[redacted:assignment]`) never writes a line `scanLedger` later rejects as damaged.
- */
+/** Keep a redacted mail record within its schema's field bounds so replay stays valid. */
 export function clampMailRecord(rec: MailRecord): MailRecord {
 	switch (rec.kind) {
+		case "accepted":
+		case "handoff":
+		case "child":
+		case "creator":
+			return rec;
 		case "refused":
 			return { ...rec, reason: trim(rec.reason, 400) };
 		case "task":
@@ -201,9 +253,6 @@ export function clampMailRecord(rec: MailRecord): MailRecord {
 							body: clampEnvelopeBody(rec.first.kind, rec.first.body),
 						} as NonNullable<LaunchRecord["first"]>,
 					};
-		case "child":
-		case "creator":
-			return rec;
 	}
 }
 
@@ -222,6 +271,10 @@ export interface HeldTask {
 	state: MailTaskState;
 	note?: string;
 	updatedAt: string;
+	/** True when this task arrived via cross-host relay (enforces ready->handoff crash guard). */
+	routed?: true;
+	/** True once the ready->handoff boundary was durably recorded before invoking model delivery. */
+	handedOff?: true;
 }
 
 /** A task this session assigned, with the latest receipt it holds for it. */
@@ -233,23 +286,68 @@ export interface AssignedTask {
 	state: "sent" | "refused" | MailTaskState;
 	note?: string;
 	updatedAt: string;
+	via?: HostPin;
+}
+
+/** One staged launch awaiting child claim. */
+export interface PendingLaunch {
+	token: string;
+	first: NonNullable<LaunchRecord["first"]> | null;
+	via?: HostPin;
+	stagedAt: string;
+}
+
+/** Metadata retained for every incoming decision so duplicate UUIDs replay the original outcome faithfully. */
+export interface InDecisionMeta {
+	from: SessionAddress;
+	kind: Envelope["kind"];
+	refusal: string | null;
+	outcome?: WithdrawOutcome;
+	via?: HostPin;
+}
+
+/** Provenance retained for every `out` envelope so late settlement, replies, and withdrawals follow original binding. */
+export interface OutEnvelopeMeta {
+	id: string;
+	to: SessionAddress;
+	kind: Envelope["kind"];
+	taskId?: string;
+	via?: HostPin;
+	at: string;
 }
 
 /** What a session's mail lines add up to; rebuilt on every open, so a resumed session keeps its graph and tasks. */
 export interface MailState {
 	creator: SessionAddress | null;
+	/** Launch token recorded with `creator`, used for mutual HMAC verification on cross-host links. */
+	creatorToken: string | null;
+	creatorVia: HostPin | null;
 	children: Map<SessionAddress, string>;
-	/** Launches staged and not yet claimed, by token, with the first mail each carries. */
-	launches: Map<string, NonNullable<LaunchRecord["first"]> | null>;
+	/** Remote host pin for each child created on a registered fleet host. */
+	childVia: Map<SessionAddress, HostPin>;
+	/** Launches staged and not yet claimed, by token. */
+	launches: Map<string, PendingLaunch>;
+	/** Remote launches already claimed whose `first` mail has not yet been recorded as `out`. */
+	pendingRemoteFirsts: Map<
+		string,
+		{ token: string; child: SessionAddress; first: NonNullable<LaunchRecord["first"]>; via: HostPin }
+	>;
 	/** Every incoming envelope id this session decided, mapped to its refusal reason or null when accepted. */
 	inDecisions: Map<string, string | null>;
+	/** Detailed metadata for incoming decisions to faithfully replay duplicate UUIDs. */
+	inDecisionMeta: Map<string, InDecisionMeta>;
 	/** Admitted envelopes by id, for replies. */
 	received: Map<string, ReadableMail>;
-	/**
-	 * Messages and replies this session sent, by envelope id: what a later withdraw needs to find its receiver again.
-	 * `operator` marks one the operator sent from the rail, which is not the model's to take back.
-	 */
-	sent: Map<string, { to: SessionAddress; kind: "message" | "reply"; operator: boolean }>;
+	/** Original remote host pin (or `"return"` marker) of admitted envelopes, by envelope id. */
+	receivedVia: Map<string, HostPin>;
+	/** Messages and replies this session sent, by envelope id, for withdrawals. */
+	sent: Map<string, { to: SessionAddress; kind: "message" | "reply"; operator: boolean; via?: HostPin }>;
+	/** Every `out` envelope id recorded by this session, with its provenance. */
+	outMeta: Map<string, OutEnvelopeMeta>;
+	/** Outgoing envelope ids that reached terminal acceptance. */
+	acceptedIds: Set<string>;
+	/** Outgoing envelope ids that reached terminal refusal. */
+	refusedIds: Set<string>;
 	/** Received mail its sender took back before this session's model read it, by envelope id. */
 	withdrawn: Set<string>;
 	held: Map<string, HeldTask>;
@@ -265,11 +363,20 @@ export function taskKey(assigner: SessionAddress, taskId: string): string {
 function emptyMailState(): MailState {
 	return {
 		creator: null,
+		creatorToken: null,
+		creatorVia: null,
 		children: new Map(),
+		childVia: new Map(),
 		launches: new Map(),
+		pendingRemoteFirsts: new Map(),
 		inDecisions: new Map(),
+		inDecisionMeta: new Map(),
 		received: new Map(),
+		receivedVia: new Map(),
 		sent: new Map(),
+		outMeta: new Map(),
+		acceptedIds: new Set(),
+		refusedIds: new Set(),
 		withdrawn: new Set(),
 		held: new Map(),
 		assigned: new Map(),
@@ -282,17 +389,54 @@ export function applyMailLine(state: MailState, line: Pick<MailLine, "at" | "rec
 	const { rec, at } = line;
 	switch (rec.kind) {
 		case "launch":
-			state.launches.set(rec.token, rec.first ?? null);
+			state.launches.set(rec.token, {
+				token: rec.token,
+				first: rec.first ?? null,
+				...(rec.via !== undefined ? { via: rec.via } : {}),
+				stagedAt: at,
+			});
 			return;
-		case "child":
+		case "child": {
+			const staged = state.launches.get(rec.token);
 			state.launches.delete(rec.token);
 			state.children.set(rec.child, rec.token);
+			const pin = rec.via ?? staged?.via;
+			if (pin !== undefined) state.childVia.set(rec.child, pin);
+			if (
+				staged?.first !== null &&
+				staged?.first !== undefined &&
+				pin !== undefined &&
+				!state.outMeta.has(staged.first.id) &&
+				!state.refusedIds.has(staged.first.id)
+			) {
+				state.pendingRemoteFirsts.set(staged.first.id, {
+					token: rec.token,
+					child: rec.child,
+					first: staged.first,
+					via: pin,
+				});
+			}
 			return;
+		}
 		case "creator":
 			// A session's creator is recorded once at boot and never overwritten by a later claim.
-			if (state.creator === null) state.creator = rec.by;
+			if (state.creator === null) {
+				state.creator = rec.by;
+				state.creatorToken = rec.token;
+				if (rec.via !== undefined) state.creatorVia = rec.via;
+			}
 			return;
 		case "out": {
+			state.pendingRemoteFirsts.delete(rec.env.id);
+			const taskId = rec.env.kind === "task.assign" ? rec.env.body.taskId : undefined;
+			state.outMeta.set(rec.env.id, {
+				id: rec.env.id,
+				to: rec.env.to,
+				kind: rec.env.kind,
+				...(taskId !== undefined ? { taskId } : {}),
+				...(rec.via !== undefined ? { via: rec.via } : {}),
+				at,
+			});
 			if (rec.env.kind === "task.assign")
 				state.assigned.set(rec.env.body.taskId, {
 					taskId: rec.env.body.taskId,
@@ -301,25 +445,51 @@ export function applyMailLine(state: MailState, line: Pick<MailLine, "at" | "rec
 					envelope: rec.env.id,
 					state: "sent",
 					updatedAt: at,
+					...(rec.via !== undefined ? { via: rec.via } : {}),
 				});
 			else if (rec.env.kind === "message" || rec.env.kind === "reply")
-				state.sent.set(rec.env.id, { to: rec.env.to, kind: rec.env.kind, operator: rec.env.operator === true });
+				state.sent.set(rec.env.id, {
+					to: rec.env.to,
+					kind: rec.env.kind,
+					operator: rec.env.operator === true,
+					...(rec.via !== undefined ? { via: rec.via } : {}),
+				});
 			return;
 		}
+		case "accepted":
+			if (!state.refusedIds.has(rec.id)) state.acceptedIds.add(rec.id);
+			return;
 		case "refused": {
-			for (const task of state.assigned.values())
-				if (task.envelope === rec.id) Object.assign(task, { state: "refused", note: rec.reason, updatedAt: at });
+			state.refusedIds.add(rec.id);
+			state.acceptedIds.delete(rec.id);
+			state.pendingRemoteFirsts.delete(rec.id);
+			for (const task of state.assigned.values()) {
+				if (task.envelope !== rec.id) continue;
+				// Never regress an already terminal task state.
+				if (TASK_TERMINAL_STATES.has(task.state)) continue;
+				Object.assign(task, { state: "refused", note: rec.reason, updatedAt: at });
+			}
 			return;
 		}
-		case "in":
-			state.inDecisions.set(rec.env.id, rec.admit === "accepted" ? null : (rec.reason ?? "refused"));
+		case "in": {
+			const refusal = rec.admit === "accepted" ? null : (rec.reason ?? "refused");
+			state.inDecisions.set(rec.env.id, refusal);
+			state.inDecisionMeta.set(rec.env.id, {
+				from: rec.env.from,
+				kind: rec.env.kind,
+				refusal,
+				...(rec.outcome !== undefined ? { outcome: rec.outcome } : {}),
+				...(rec.via !== undefined ? { via: rec.via } : {}),
+			});
 			if (rec.admit !== "accepted") return;
+			if (rec.via !== undefined) state.receivedVia.set(rec.env.id, rec.via);
 			if (rec.env.kind === "withdraw") {
 				if (rec.outcome === "withdrawn") state.withdrawn.add(rec.env.body.mailId);
 				return;
 			}
-			applyAdmitted(state, rec.env, at);
+			applyAdmitted(state, rec.env, at, rec.routed === true);
 			return;
+		}
 		case "task": {
 			const held = state.held.get(taskKey(rec.assigner, rec.taskId));
 			if (held === undefined) return;
@@ -328,10 +498,15 @@ export function applyMailLine(state: MailState, line: Pick<MailLine, "at" | "rec
 			if (rec.note !== undefined) held.note = rec.note;
 			return;
 		}
+		case "handoff": {
+			const held = state.held.get(taskKey(rec.assigner, rec.taskId));
+			if (held !== undefined) held.handedOff = true;
+			return;
+		}
 	}
 }
 
-function applyAdmitted(state: MailState, env: ReadableMail, at: string): void {
+function applyAdmitted(state: MailState, env: ReadableMail, at: string, routed: boolean): void {
 	state.received.set(env.id, env);
 	if (env.kind === "task.assign") {
 		const received = Date.parse(env.createdAt) <= Date.parse(at) ? at : env.createdAt;
@@ -350,6 +525,7 @@ function applyAdmitted(state: MailState, env: ReadableMail, at: string): void {
 			...(deadline !== undefined && Number.isFinite(deadline) ? { deadline } : {}),
 			state: "waiting",
 			updatedAt: at,
+			...(routed ? { routed: true as const } : {}),
 		});
 		return;
 	}
@@ -357,7 +533,8 @@ function applyAdmitted(state: MailState, env: ReadableMail, at: string): void {
 	const { assigner, taskId, state: reported, note } = env.body;
 	const mine = state.assigned.get(taskId);
 	if (assigner === env.to && mine !== undefined && mine.to === env.from) {
-		if (TASK_TERMINAL_STATES.has(mine.state)) return;
+		// Refusal and terminal states are terminal: never resurrect a refused or completed task!
+		if (mine.state === "refused" || TASK_TERMINAL_STATES.has(mine.state)) return;
 		mine.state = reported;
 		mine.updatedAt = at;
 		if (note !== undefined) mine.note = note;

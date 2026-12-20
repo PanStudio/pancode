@@ -50,14 +50,21 @@ export {
 	prepareSessionLaunch,
 } from "./mail-host.js";
 export type {
+	ActiveToolSnapshot,
 	AgentListing,
 	LaunchFirst,
 	MailSendResult,
 	MailTaskView,
 	MailWithdrawResult,
+	RemoteListResult,
+	RemoteSessionCard,
+	RemoteWatchResult,
 	SessionLaunch,
+	SessionView,
+	TaskView,
 } from "./mail-ops.js";
 export { treeOrder } from "./mail-reach.js";
+export { parseHostSelector } from "./mail-remote.js";
 export type { LedgerScan } from "./segment.js";
 export { agentivesRoot, ledgerDir, ledgerFilesVersion } from "./segment.js";
 export type { LedgerSource } from "./store.js";

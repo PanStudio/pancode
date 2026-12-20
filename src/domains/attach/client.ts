@@ -18,12 +18,14 @@ import {
 	type AttachApprovalView,
 	type AttachBlock,
 	type AttachCommand,
+	type AttachMailTaskDetail,
 	type AttachQuestionAnswer,
 	type AttachQuestionItem,
 	type AttachQuestionView,
 	type AttachRole,
 	type AttachServerEvent,
 	type AttachStatus,
+	type AttachTasks,
 	attachRoleAllows,
 	looksLikeSlashCommand,
 } from "./protocol.js";
@@ -69,6 +71,8 @@ export interface AttachClientView {
 	blockKeys: Set<string>;
 	omitted: number;
 	status: AttachStatus | null;
+	/** Latest structured task snapshot from `status` or `brief`, cleared on `hello` and `bye`. */
+	tasks: AttachTasks | null;
 	/** Cards waiting for an answer, in the order the host opened them. */
 	approvals: Map<string, AttachApprovalView>;
 	/** Open `ask_user` rounds waiting for an answer, in the order the host opened them. */
@@ -84,6 +88,7 @@ export interface AttachClientView {
 	/** Pending question request IDs already printed by an append-only terminal. */
 	renderedQuestions: Set<string>;
 	lastRenderedPhase: string | null;
+	lastRenderedTasksDigest: string | null;
 	/** True when the last applied `block` had a key already in the view. */
 	lastBlockDuplicate: boolean;
 	/** Pending request IDs rendered before a reconnect that are absent from the new snapshot. */
@@ -102,6 +107,7 @@ export function createAttachClientView(): AttachClientView {
 		blockKeys: new Set(),
 		omitted: 0,
 		status: null,
+		tasks: null,
 		approvals: new Map(),
 		questions: new Map(),
 		handshakes: 0,
@@ -110,6 +116,7 @@ export function createAttachClientView(): AttachClientView {
 		renderedApprovals: new Set(),
 		renderedQuestions: new Set(),
 		lastRenderedPhase: null,
+		lastRenderedTasksDigest: null,
 		lastBlockDuplicate: false,
 		lastCleared: { approvals: [], questions: [] },
 		nextSyntheticKey: 0,
@@ -129,6 +136,8 @@ export function applyAttachEvent(view: AttachClientView, event: AttachServerEven
 			view.sessionId = event.sessionId;
 			view.role = event.role;
 			view.control = null;
+			view.tasks = null;
+			view.lastRenderedTasksDigest = null;
 			// Replace pending requests from the new snapshot rather than carrying stale ones across reconnects.
 			view.approvals.clear();
 			view.questions.clear();
@@ -160,6 +169,14 @@ export function applyAttachEvent(view: AttachClientView, event: AttachServerEven
 		}
 		case "status":
 			view.status = event.status;
+			if (event.status.tasks !== undefined) view.tasks = event.status.tasks;
+			break;
+		case "brief":
+			if (event.tasks !== undefined) view.tasks = event.tasks;
+			break;
+		case "bye":
+			view.tasks = null;
+			view.lastRenderedTasksDigest = null;
 			break;
 		case "approval.open":
 			view.approvals.set(event.request.requestId, event.request);
@@ -238,6 +255,90 @@ function questionLines(request: AttachQuestionView): string[] {
 	];
 }
 
+function escapeControl(text: string): string {
+	let out = "";
+	for (let i = 0; i < text.length; i += 1) {
+		const code = text.charCodeAt(i);
+		if (code === 0x0a) out += "\\n";
+		else if (code === 0x0d) out += "\\r";
+		else if (code === 0x09) out += "\\t";
+		else if (code < 0x20 || (code >= 0x7f && code <= 0x9f)) {
+			out += `\\x${code.toString(16).padStart(2, "0")}`;
+		} else {
+			out += text.charAt(i);
+		}
+	}
+	return out;
+}
+
+function mailTaskLines(task: AttachMailTaskDetail): string[] {
+	const meta: string[] = [];
+	if (task.role !== undefined) meta.push(`role=${escapeControl(task.role)}`);
+	if (task.deadlineAt !== undefined) meta.push(`deadline=${escapeControl(task.deadlineAt)}`);
+	if (task.dependsOn.length > 0) meta.push(`deps=${task.dependsOn.map(escapeControl).join(",")}`);
+	const metaPart = meta.length > 0 ? ` (${meta.join("; ")})` : "";
+	const lines = [
+		`    - ${escapeControl(task.taskId)} [${escapeControl(task.state)}] ${escapeControl(task.assigner)} -> ${escapeControl(task.assignee)}: ${escapeControl(task.title)}${metaPart}`,
+	];
+	if (task.note !== undefined && task.note.length > 0) lines.push(`      note: ${escapeControl(task.note)}`);
+	if (task.assignmentNote !== undefined && task.assignmentNote.length > 0 && task.assignmentNote !== task.note) {
+		lines.push(`      assignment: ${escapeControl(task.assignmentNote)}`);
+	}
+	if (task.acceptance !== undefined && task.acceptance.length > 0) {
+		lines.push(`      acceptance: ${escapeControl(task.acceptance)}`);
+	}
+	return lines;
+}
+
+function taskDetailLines(tasks: AttachTasks): string[] {
+	const lines: string[] = [];
+	if (tasks.activeTool != null) {
+		const tool = tasks.activeTool;
+		const parts = [`tool: ${escapeControl(tool.tool)}`];
+		if (tool.bytes !== null) parts.push(`${tool.bytes}B`);
+		if (tool.lastOutputAt !== null) parts.push(`lastOutput=${new Date(tool.lastOutputAt).toISOString()}`);
+		parts.push(`started=${new Date(tool.startedAt).toISOString()}`);
+		if (tool.others > 0) parts.push(`+${tool.others} other`);
+		lines.push(`  active ${parts.join(" ")}`);
+	}
+	if (tasks.plan != null) {
+		lines.push(`  plan: ${escapeControl(tasks.plan.title)}`);
+		for (const task of tasks.plan.tasks) {
+			const idPart = task.id !== undefined ? `${escapeControl(task.id)} ` : "";
+			const originPart = task.origin !== undefined ? ` (${escapeControl(task.origin)})` : "";
+			const reasonPart = task.reason !== null ? ` — ${escapeControl(task.reason)}` : "";
+			lines.push(`    - [${escapeControl(task.status)}] ${idPart}${escapeControl(task.title)}${originPart}${reasonPart}`);
+		}
+	}
+	if (tasks.operatorTasks !== undefined && tasks.operatorTasks.length > 0) {
+		lines.push("  operator tasks:");
+		for (const task of tasks.operatorTasks) {
+			const idPart = task.id !== undefined ? `${escapeControl(task.id)} ` : "";
+			const blockedPart =
+				task.blockedReason != null && task.blockedReason.length > 0
+					? ` — blocked: ${escapeControl(task.blockedReason)}`
+					: "";
+			const extra: string[] = [];
+			if (task.evidence != null && task.evidence.length > 0) extra.push(`evidence: ${escapeControl(task.evidence)}`);
+			if (task.expectedOutputs !== undefined && task.expectedOutputs.length > 0)
+				extra.push(`outputs: ${task.expectedOutputs.map(escapeControl).join(", ")}`);
+			if (task.verificationChecks !== undefined && task.verificationChecks > 0)
+				extra.push(`checks: ${task.verificationChecks}`);
+			const extraPart = extra.length > 0 ? ` (${extra.join("; ")})` : "";
+			lines.push(`    - [${escapeControl(task.status)}] ${idPart}${escapeControl(task.title)}${blockedPart}${extraPart}`);
+		}
+	}
+	if (tasks.assigned !== undefined && tasks.assigned.length > 0) {
+		lines.push("  mail assigned:");
+		for (const task of tasks.assigned) lines.push(...mailTaskLines(task));
+	}
+	if (tasks.held !== undefined && tasks.held.length > 0) {
+		lines.push("  mail held:");
+		for (const task of tasks.held) lines.push(...mailTaskLines(task));
+	}
+	return lines;
+}
+
 /** The lines one event prints. `view` is the state after the event was applied. */
 export function renderAttachEvent(event: AttachServerEvent, view: AttachClientView): string[] {
 	switch (event.type) {
@@ -301,10 +402,29 @@ export function renderAttachEvent(event: AttachServerEvent, view: AttachClientVi
 			}
 			return blockLines(event.block);
 		}
-		case "status":
-			if (view.handshakes > 1 && view.lastRenderedPhase === event.status.phase) return [];
+		case "status": {
+			const phaseUnchanged = view.lastRenderedPhase === event.status.phase;
+			if (event.status.tasks === undefined) {
+				if (view.handshakes > 1 && phaseUnchanged) return [];
+				view.lastRenderedPhase = event.status.phase;
+				return [`status: ${event.status.phase}`];
+			}
+			const digest = JSON.stringify(event.status.tasks);
+			const prevDigest = view.lastRenderedTasksDigest;
+			const tasksChanged = prevDigest !== digest;
+			const lines: string[] = [];
+			if (!(view.handshakes > 1 && phaseUnchanged) && (!phaseUnchanged || !tasksChanged)) {
+				lines.push(`status: ${event.status.phase}`);
+			}
 			view.lastRenderedPhase = event.status.phase;
-			return [`status: ${event.status.phase}`];
+			if (tasksChanged) {
+				view.lastRenderedTasksDigest = digest;
+				const details = taskDetailLines(event.status.tasks);
+				if (details.length > 0) lines.push(...details);
+				else if (prevDigest !== null && prevDigest !== "{}") lines.push("  tasks: (none)");
+			}
+			return lines;
+		}
 		case "approval.open":
 			if (view.renderedApprovals.has(event.request.requestId)) return [];
 			view.renderedApprovals.add(event.request.requestId);
@@ -348,8 +468,14 @@ export function renderAttachEvent(event: AttachServerEvent, view: AttachClientVi
 			return "text" in event
 				? [`answer${event.status === "aborted" ? " (stopped)" : ""}:`, ...indent(event.text)]
 				: [`ask ${event.status}: ${event.reason}`];
-		case "brief":
-			return [`brief: ${event.text}`];
+		case "brief": {
+			const lines = [`brief: ${event.text}`];
+			if (event.tasks !== undefined) {
+				const details = taskDetailLines(event.tasks);
+				if (details.length > 0) lines.push(...details);
+			}
+			return lines;
+		}
 		case "event":
 			return [
 				`${event.kind}: ${String(event.payload.agentId ?? event.payload.jobId ?? "")} ${String(event.payload.outcome ?? event.payload.state ?? "")}`.trimEnd(),
