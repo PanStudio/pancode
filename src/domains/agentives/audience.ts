@@ -16,12 +16,38 @@ import {
 } from "../../lib/worker-wire/agentives.js";
 
 /**
- * Who reads. `coord` is the host, the operator and main (a fork included); a member reads only its own collective. A
- * reader without `flowAdmits` sees no restricted entry.
+ * Who reads. `coord` is the host, the operator and main (a fork included); a member reads its own collective plus
+ * shared result and coordination kinds across non-isolated collectives on the same ledger unless
+ * `shareAcrossCollectives` is `false`. A reader without `flowAdmits` sees no restricted entry.
  */
 export type LedgerReader =
 	| { role: "coord"; flowAdmits?: (set: FlowRestrictionSet) => boolean }
-	| { role: "member"; collective: string; member: string; flowAdmits?: (set: FlowRestrictionSet) => boolean };
+	| {
+			role: "member";
+			collective: string;
+			member: string;
+			flowAdmits?: (set: FlowRestrictionSet) => boolean;
+			shareAcrossCollectives?: boolean;
+	  };
+
+/** Entry kinds shared across non-isolated collectives on the same ledger for member readers. */
+const CROSS_COLLECTIVE_SHARED_KINDS: ReadonlySet<LedgerBody["kind"]> = new Set([
+	"collective.open",
+	"collective.close",
+	"member.join",
+	"finding",
+	"claim",
+	"release",
+	"message",
+	"review",
+	"attempt.end",
+	"submission",
+]);
+
+/** Whether a ledger entry kind is shared across non-isolated collectives. */
+export function isCrossCollectiveSharedKind(kind: LedgerBody["kind"]): boolean {
+	return CROSS_COLLECTIVE_SHARED_KINDS.has(kind);
+}
 
 /** Kinds that concern the collective as a whole: every reader of it sees them, under every policy. */
 const COLLECTIVE_KINDS = new Set<LedgerBody["kind"]>([
@@ -113,11 +139,19 @@ export function visibleTo(
 
 function audienceAdmits(reader: LedgerReader, entry: LedgerEntry, barriers: BarrierIndex): boolean {
 	if (reader.role === "coord") return true;
-	if (entry.collective !== reader.collective) return false;
 	const aud = entry.aud;
-	if (aud === "all") return true;
 	if (aud === "coord") return false;
-	if (aud.startsWith("slot:")) return aud.slice(5) === reader.member;
-	const [, round, seat] = aud.split(":");
-	return seat === reader.member || (barriers.get(entry.collective) ?? 0) >= Number(round);
+	if (entry.collective === reader.collective) {
+		if (aud === "all") return true;
+		if (aud.startsWith("slot:")) return aud.slice(5) === reader.member;
+		const [, round, seat] = aud.split(":");
+		return seat === reader.member || (barriers.get(entry.collective) ?? 0) >= Number(round);
+	}
+	if (reader.shareAcrossCollectives === false || !CROSS_COLLECTIVE_SHARED_KINDS.has(entry.body.kind)) return false;
+	if (aud === "all") return true;
+	if (aud.startsWith("round:")) {
+		const [, round] = aud.split(":");
+		return (barriers.get(entry.collective) ?? 0) >= Number(round);
+	}
+	return false;
 }

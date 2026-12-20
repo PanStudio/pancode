@@ -4,15 +4,17 @@
  * The agent-facing comms operations and the ownership relation they admit by (envelope and address in
  * `src/lib/mailbox/envelope.ts`).
  *
- * Ownership. Sessions form a creation tree with one-hop reach (`mail-reach.ts`). `createdBy` is recorded by both
- * halves in their own ledgers: the creator stages a launch (`prepareSessionLaunch`) before it starts a child PanCode
- * and passes `PANCODE_MAIL_LAUNCH` to it; the child claims the launch once at boot and records its creator; the
- * creator resolves the launch to the child's session from that claim. Every live session's heartbeat carries its
- * `createdBy`, so any session and the rail can lay out the whole tree read-only and surface orphans whose creator has
- * ended. Agent mail goes one hop only: a boss reaches its direct team (message, assign, close) and a member reaches
- * its direct boss (message, reply, and task receipts for tasks that boss assigned). A dispatched worker's creator is
- * its run's dispatching session, which dispatch already records. Every other session is visible read-only; only the
- * operator acts on it from the rail.
+ * Ownership. Sessions form a creation tree with strictly one-hop task control and same-workspace peer messaging
+ * (`mail-reach.ts`). `createdBy` is recorded by both halves in their own ledgers: the creator stages a launch
+ * (`prepareSessionLaunch`) before it starts a child PanCode and passes `PANCODE_MAIL_LAUNCH` to it; the child claims
+ * the launch once at boot and records its creator; the creator resolves the launch to the child's session from that
+ * claim. Every live session's heartbeat carries its `createdBy` and `cwd`, so any session and the rail can lay out the
+ * whole tree read-only and surface orphans whose creator has ended. Task control (`assign`, `receipt`, `close`, and
+ * foreground command interrupt) stays strictly one hop: a boss controls its direct children and a child reports task
+ * receipts only to its direct boss. Live sessions in the same trusted canonical workspace (`team`) may exchange
+ * messages and replies, while sessions in different or unknown workspaces (`foreign`) remain read-only; only the
+ * operator acts on them from the rail. A dispatched worker's creator is its run's dispatching session, which dispatch
+ * already records.
  *
  * Tool. The ops ride one new `agents` tool on the main session instead of the `ledger` tool. The ledger tool is the
  * worker-facing board of one dispatch collective: its `to` names seats of that collective, its `kind` is a board
@@ -31,8 +33,10 @@ import type {
 } from "../../lib/mailbox/envelope.js";
 
 /**
- * How an agent relates to the session asking on the one-hop graph: its direct creator (boss), a direct child in its
- * team, a worker it dispatched, or `foreign` (every other session on this machine, visible read-only).
+ * How an agent relates to the session asking: its direct creator (boss), a direct child it created (one-hop task
+ * control), `team` (a live peer session in the same canonical workspace, reachable for `message` and `reply` only;
+ * `assign`, `receipt`, and `close` stay strictly one hop), a worker it dispatched, or `foreign` (other-workspace or
+ * unknown-workspace sessions, visible read-only).
  */
 export type AgentRelation = "creator" | "child" | "team" | "worker" | "foreign";
 
@@ -55,7 +59,10 @@ export interface ActiveToolSnapshot {
 export interface AgentListing {
 	address: AgentAddress;
 	relation: AgentRelation;
-	/** True only for this session's direct boss, direct children, and running workers; false for every other session. */
+	/**
+	 * True for this session's direct creator, direct children, running workers, and same-workspace peer sessions
+	 * (`team`, message and reply only); false for `foreign` other-workspace or unknown-workspace sessions.
+	 */
 	reachable: boolean;
 	/** Its creator, which places it in the tree; absent for a session the operator started. */
 	createdBy?: SessionAddress;

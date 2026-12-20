@@ -6,10 +6,12 @@
  * deadline, receipts), and offers the model's comms operations. The delivery seam in session-control hands what it
  * admits to the model; nothing here starts a turn or touches a terminal.
  *
- * Admission is one hop only (`mail-reach.ts`), from this session's own ledger: its direct creator (boss) and the
- * children it created (team). Heartbeat `createdBy` is read-only metadata for listing the full tree, surfacing orphans
- * and naming the owner in refusal reasons; it never grants authority. Only host-side operator rail messages
- * (`operatorSend`) cross hops.
+ * Task control admission is strictly one hop (`mail-reach.ts`), from this session's own ledger: its direct creator
+ * (boss) and the children it created. Live sessions in the same trusted canonical workspace may exchange messages and
+ * replies as workspace peers, while `assign`, task receipts, `close`, and foreground command interrupt stay strictly
+ * one hop. Heartbeat `createdBy` is read-only metadata for listing the full tree, surfacing orphans and naming the
+ * owner in refusal reasons; it never grants authority. Only host-side operator rail messages (`operatorSend`) cross
+ * workspace and hop boundaries.
  *
  * A task receipt wakes the assigner only on an outcome (blocked, done, failed, timeout); `claimed` is recorded and
  * shown in `list` and `tasks`, never handed to the model. Receipts go only to the assigner.
@@ -93,6 +95,7 @@ import {
 	readActiveToolSidecar,
 } from "./mail-tool-activity.js";
 import { readAgentLedgerFiles } from "./store.js";
+import { workspaceKeyOf } from "./workspace.js";
 import { heldLedger, hostLedger, releaseHostLedger } from "./writer-registry.js";
 
 /** How long a send waits for the receiver's admission before it reports the envelope as pending. */
@@ -178,6 +181,8 @@ interface MailHostOptions {
 	fresh?: boolean;
 	/** Mailbox wake sources; every one is on by default. */
 	wake?: { nudge?: boolean; watch?: boolean; pollMs?: number };
+	/** Working directory of this session, used for canonical workspace matching on peer mail and ledger stamping. */
+	cwd?: string;
 	/** Test roots. */
 	root?: { mailbox?: string; ledger?: string };
 }
@@ -330,37 +335,53 @@ function reachOp(kind: Envelope["kind"], body: Envelope["body"], sender: Session
 
 function relationOf(tree: CreationTree, address: SessionAddress): AgentRelation {
 	const kin = kinOf(tree, address);
+	if (kin === "peer") return "team";
 	return kin === "unrelated" ? "foreign" : kin;
 }
 
 /**
  * A session's view of the creation tree over its mail state: its direct creator and children from its own ledger, and
- * the other live sessions on this machine with the `createdBy` their heartbeats carry (read-only).
+ * the live sessions on this machine with the `createdBy` and `cwd` their heartbeats carry.
  */
-function createMailTree(me: SessionAddress, state: MailState) {
-	const live = (): LiveSessionView[] =>
+function createMailTree(me: SessionAddress, sessionId: string, state: MailState, cwd?: string) {
+	const allLive = (): LiveSessionView[] =>
 		listLiveSessions().sessions.filter(
-			(view) =>
-				!view.stale &&
-				ownerOnThisHost(view) !== "gone" &&
-				`session:${view.record.id}` !== me &&
-				isSessionAddress(`session:${view.record.id}`),
+			(view) => !view.stale && ownerOnThisHost(view) !== "gone" && isSessionAddress(`session:${view.record.id}`),
 		);
+	const live = (): LiveSessionView[] => allLive().filter((view) => `session:${view.record.id}` !== me);
 
 	/**
 	 * This session's view of the creation tree. `children` adds launches claimed but not yet recorded; `views` reuses
-	 * a listing already read. Live heartbeats are read lazily, only when looking up another session's creator.
+	 * a listing already read. Live heartbeats are read lazily, only when looking up another session's creator or
+	 * workspace.
 	 */
 	const treeOf = (children?: ReadonlySet<SessionAddress>, views?: readonly LiveSessionView[]): CreationTree => {
+		let cachedAll: readonly LiveSessionView[] | null = null;
+		const resolveAll = (): readonly LiveSessionView[] => {
+			cachedAll ??= allLive();
+			return cachedAll;
+		};
 		let beats: Map<SessionAddress, SessionAddress> | null = null;
 		const heartbeatCreator = (address: SessionAddress): SessionAddress | null => {
 			beats ??= new Map(
-				(views ?? live()).flatMap((view): Array<[SessionAddress, SessionAddress]> => {
+				(views ?? resolveAll()).flatMap((view): Array<[SessionAddress, SessionAddress]> => {
 					const by = view.record.createdBy;
 					return by !== undefined && isSessionAddress(by) ? [[sessionAddress(view.record.id), by]] : [];
 				}),
 			);
 			return beats.get(address) ?? null;
+		};
+		let peerCwds: Map<SessionAddress, string> | null = null;
+		const peerCwdOf = (address: SessionAddress): string | undefined => {
+			peerCwds ??= new Map((views ?? resolveAll()).map((view) => [sessionAddress(view.record.id), view.record.cwd]));
+			return peerCwds.get(address);
+		};
+		let cachedMine: string | null | undefined;
+		const myWorkspace = (): string | null => {
+			if (cachedMine !== undefined) return cachedMine;
+			const selfCwd = cwd ?? (views ?? resolveAll()).find((view) => view.record.id === sessionId)?.record.cwd;
+			cachedMine = workspaceKeyOf(selfCwd);
+			return cachedMine;
 		};
 		return {
 			self: me,
@@ -372,13 +393,20 @@ function createMailTree(me: SessionAddress, state: MailState) {
 				// Only this session's own ledger makes a session its child; a heartbeat claiming so is not followed.
 				return by === me ? null : by;
 			},
+			sameWorkspace(address) {
+				if (address === me) return false;
+				const mine = myWorkspace();
+				if (mine === null) return false;
+				const peer = workspaceKeyOf(peerCwdOf(address));
+				return peer !== null && peer === mine;
+			},
 		};
 	};
 
 	/** Why this session may not send `op` to `to`. */
 	const sendRefusal = (tree: CreationTree, to: SessionAddress, op: ReachOp): string | null =>
 		reachRefusal(me, to, kinOf(tree, to), op, tree.creatorOf(to), state.creator);
-	return { live, treeOf, sendRefusal };
+	return { allLive, live, treeOf, sendRefusal };
 }
 
 /**
@@ -518,7 +546,7 @@ async function openMailHostNow(options: MailHostOptions): Promise<MailHost> {
 	const me = sessionAddress(options.sessionId);
 	const ledgerId = normalizeLedgerId(options.sessionId);
 	const mailRoot = options.root?.mailbox ?? mailboxRoot();
-	const writer = (): Promise<AgentLedger> => hostLedger(ledgerId, options.root?.ledger);
+	const writer = (): Promise<AgentLedger> => hostLedger(ledgerId, options.root?.ledger, options.cwd);
 	// Read, not opened: a session that never sends or receives mail never takes its ledger's writer.
 	const initialMail =
 		heldLedger(ledgerId, options.root?.ledger)?.mail ?? readAgentLedgerFiles(ledgerId, options.root?.ledger).mail;
@@ -569,7 +597,7 @@ async function openMailHostNow(options: MailHostOptions): Promise<MailHost> {
 		flushLedger: () => serial(() => (closed || closing ? undefined : flushHeldLedger())),
 	});
 
-	const { live, treeOf, sendRefusal } = createMailTree(me, state);
+	const { allLive, live, treeOf, sendRefusal } = createMailTree(me, options.sessionId, state, options.cwd);
 
 	const nameOf = (address: SessionAddress): string | undefined =>
 		live().find((view) => view.record.id === addressedSession(address))?.record.name;
@@ -844,6 +872,7 @@ async function openMailHostNow(options: MailHostOptions): Promise<MailHost> {
 		mailRoot,
 		state,
 		routed: (address) => mailRoute(addressedSession(address), options.sessionId, mailRoot),
+		allLive,
 		live,
 		treeOf,
 		peekClaimedLaunches,
@@ -1243,6 +1272,7 @@ interface MailCore {
 	state: MailState;
 	/** The route to a session on another machine, when this session has one. */
 	routed(address: SessionAddress): { host?: string } | null;
+	allLive(): LiveSessionView[];
 	live(): LiveSessionView[];
 	treeOf(children?: ReadonlySet<SessionAddress>, views?: readonly LiveSessionView[]): CreationTree;
 	peekClaimedLaunches(): Array<{
@@ -1270,6 +1300,7 @@ function createMailOps(core: MailCore): {
 		mailRoot,
 		state,
 		routed,
+		allLive,
 		live,
 		treeOf,
 		peekClaimedLaunches,
@@ -1320,8 +1351,9 @@ function createMailOps(core: MailCore): {
 		list() {
 			const claimed = peekClaimedLaunches();
 			if (claimed.length > 0) void serial(resolveLaunches).catch(() => undefined);
-			const views = live();
-			const tree = treeOf(new Set(claimed.map((entry) => entry.child)), views);
+			const all = allLive();
+			const views = all.filter((view) => `session:${view.record.id}` !== me);
+			const tree = treeOf(new Set(claimed.map((entry) => entry.child)), all);
 			const latest = new Map<SessionAddress, AssignedTask>();
 			for (const task of state.assigned.values()) {
 				const prior = latest.get(task.to);

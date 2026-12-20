@@ -21,7 +21,9 @@ import {
 export const LEDGER_BOARD_MAX_CHARS = 4000;
 
 /** The fields the board reads; a view entry, a wire entry and a stored entry all have them. */
-type BoardEntry = Pick<LedgerEntry, "id" | "seq" | "author" | "body" | "refs" | "to" | "collective" | "task">;
+type BoardEntry = Pick<LedgerEntry, "id" | "seq" | "author" | "body" | "refs" | "to" | "collective" | "task"> & {
+	at?: string;
+};
 
 interface BoardOptions {
 	maxChars?: number;
@@ -34,9 +36,14 @@ interface BoardOptions {
 	answered?: ReadonlySet<string>;
 	/**
 	 * The reader's seat (`m2`) or `main`, and every entry it can see, however the board was filtered: the board then
-	 * opens with the seats the reader can address, its own marked.
+	 * opens with the seats the reader can address, its own marked. When `collective` is set, only seats of that
+	 * collective populate `Seats:`, while all entries still resolve cross-collective member names and worktree flags.
 	 */
-	roster?: { self: string; entries: ReadonlyArray<BoardEntry> };
+	roster?: { self: string; entries: ReadonlyArray<BoardEntry>; collective?: string };
+	/** The reader's collective, when no `roster` is passed; entries from other collectives prefix their collective id. */
+	localCollective?: string;
+	/** Shared board entries from sibling sessions' ledgers in the same workspace. */
+	workspacePeers?: ReadonlyArray<{ ledger: string; entries: ReadonlyArray<BoardEntry> }>;
 }
 
 type CorroborationState =
@@ -290,22 +297,52 @@ function renderLine(entry: BoardEntry, context: RenderContext): string | null {
 	}
 }
 
+interface HeadingScope {
+	localCollective?: string;
+	multiCollective: boolean;
+	peerLedger?: string;
+}
+
+function shouldPrefixCollective(entry: BoardEntry, scope: HeadingScope): boolean {
+	if (scope.peerLedger !== undefined) return true;
+	if (scope.localCollective !== undefined) return entry.collective !== scope.localCollective;
+	return scope.multiCollective;
+}
+
+function seatLabel(entry: BoardEntry, member: string, scope: HeadingScope): string {
+	if (scope.peerLedger !== undefined) return `${scope.peerLedger}/${entry.collective}/${member}`;
+	return shouldPrefixCollective(entry, scope) ? `${entry.collective}/${member}` : member;
+}
+
 /** The heading line of one author's group. A member is named by its agent from its own `member.join`. */
-function authorHeading(entry: BoardEntry, joins: ReadonlyMap<string, BodyOf<"member.join">>): string {
+function authorHeading(
+	entry: BoardEntry,
+	joins: ReadonlyMap<string, BodyOf<"member.join">>,
+	scope: HeadingScope,
+): string {
 	const { author, body } = entry;
 	if (body.kind === "attempt.end" || body.kind === "submission") {
 		const agent = joins.get(`${entry.collective}/${body.member}`)?.agent ?? body.member;
-		return `${agent} (${body.member}${body.run === undefined ? "" : `, run ${body.run}`}):`;
+		const seat = seatLabel(entry, body.member, scope);
+		return `${agent} (${seat}${body.run === undefined ? "" : `, run ${body.run}`}):`;
 	}
-	if (author.principal !== "member") return `${author.principal}:`;
-	const agent = joins.get(`${entry.collective}/${author.member}`)?.agent ?? author.member ?? "member";
+	if (author.principal !== "member") {
+		if (scope.peerLedger !== undefined) return `${author.principal} (${scope.peerLedger}/${entry.collective}):`;
+		return shouldPrefixCollective(entry, scope) ? `${author.principal} (${entry.collective}):` : `${author.principal}:`;
+	}
+	const member = author.member ?? "member";
+	const agent = joins.get(`${entry.collective}/${author.member}`)?.agent ?? member;
 	const host = author.host === undefined ? "" : `, host ${author.host}`;
-	return `${agent} (${author.member}, run ${author.run ?? "?"}${host}):`;
+	const seat = seatLabel(entry, member, scope);
+	return `${agent} (${seat}, run ${author.run ?? "?"}${host}):`;
 }
 
-function headingKey(entry: BoardEntry): string {
+function headingKey(entry: BoardEntry, scope: HeadingScope): string {
 	if (entry.body.kind === "attempt.end" || entry.body.kind === "submission")
 		return `${entry.collective}/${entry.body.member}/${entry.body.run ?? ""}`;
+	if (entry.author.principal !== "member" && shouldPrefixCollective(entry, scope)) {
+		return `${entry.collective}/${entry.author.principal}`;
+	}
 	return authorKey(entry);
 }
 
@@ -338,13 +375,13 @@ function buildRenderContext(
 	};
 }
 
-function renderGroups(entries: ReadonlyArray<BoardEntry>, context: RenderContext): string {
+function renderGroups(entries: ReadonlyArray<BoardEntry>, context: RenderContext, scope: HeadingScope): string {
 	const groups = new Map<string, { heading: string; lines: string[] }>();
 	for (const entry of entries) {
 		const line = renderLine(entry, context);
 		if (line === null) continue;
-		const key = headingKey(entry);
-		const group = groups.get(key) ?? { heading: authorHeading(entry, context.joins), lines: [] };
+		const key = headingKey(entry, scope);
+		const group = groups.get(key) ?? { heading: authorHeading(entry, context.joins, scope), lines: [] };
 		group.lines.push(`  ${line}`);
 		groups.set(key, group);
 	}
@@ -374,6 +411,70 @@ export function boardContributions(entries: ReadonlyArray<BoardEntry>, answered?
 	return entries.filter((entry) => shownOnBoard(entry, answered)).length;
 }
 
+interface PreparedPeerLedger {
+	ledger: string;
+	visible: BoardEntry[];
+	context: RenderContext;
+}
+
+function classifySubmissionMap(entries: ReadonlyArray<BoardEntry>): {
+	classified: Map<string, ClassifiedSubmission>;
+	summaryLine: string | null;
+} {
+	const classified = new Map<string, ClassifiedSubmission>();
+	const records: SubmissionRecord[] = [];
+	for (const entry of entries) {
+		if (entry.body.kind !== "submission") continue;
+		const { kind: _, ...body } = entry.body;
+		records.push({ id: entry.id, seq: entry.seq, ...body });
+	}
+	if (records.length === 0) return { classified, summaryLine: null };
+	const summary = classifySubmissions(records);
+	for (const item of summary.items) classified.set(item.submission.id, item);
+	return { classified, summaryLine: submissionSummaryLine(summary) };
+}
+
+function prepareWorkspacePeers(peers: BoardOptions["workspacePeers"]): PreparedPeerLedger[] {
+	if (peers === undefined || peers.length === 0) return [];
+	const prepared: PreparedPeerLedger[] = [];
+	for (const peer of peers) {
+		if (boardContributions(peer.entries) === 0) continue;
+		const peerOrdered = [...peer.entries].sort((left, right) => left.seq - right.seq);
+		const peerVisible = peerOrdered.filter((entry) => shownOnBoard(entry, undefined));
+		if (peerVisible.length === 0) continue;
+		const peerSubmissions = peerVisible.some((entry) => entry.body.kind === "submission")
+			? classifySubmissionMap(peerOrdered).classified
+			: new Map<string, ClassifiedSubmission>();
+		prepared.push({
+			ledger: peer.ledger,
+			visible: peerVisible,
+			context: buildRenderContext(peerOrdered, peerSubmissions),
+		});
+	}
+	return prepared;
+}
+
+function dropOldestPeerEntry(peers: PreparedPeerLedger[]): boolean {
+	let target: PreparedPeerLedger | undefined;
+	let oldest: BoardEntry | undefined;
+	for (const peer of peers) {
+		const head = peer.visible[0];
+		if (head === undefined) continue;
+		if (oldest === undefined) {
+			target = peer;
+			oldest = head;
+			continue;
+		}
+		if (head.at !== undefined && oldest.at !== undefined && head.at < oldest.at) {
+			target = peer;
+			oldest = head;
+		}
+	}
+	if (target === undefined) return false;
+	target.visible = target.visible.slice(1);
+	return true;
+}
+
 export function renderLedgerBoard(entries: ReadonlyArray<BoardEntry>, options: BoardOptions = {}): string {
 	const ordered = [...entries].sort((left, right) => left.seq - right.seq);
 	let visible = ordered.filter((entry) => shownOnBoard(entry, options.answered));
@@ -381,22 +482,20 @@ export function renderLedgerBoard(entries: ReadonlyArray<BoardEntry>, options: B
 	const rosterOrdered =
 		options.roster !== undefined ? [...options.roster.entries].sort((left, right) => left.seq - right.seq) : undefined;
 	let submissionLine: string | null = null;
-	const classifiedSubmissions = new Map<string, ClassifiedSubmission>();
+	let classifiedSubmissions = new Map<string, ClassifiedSubmission>();
 	if (visible.some((entry) => entry.body.kind === "submission")) {
-		const records: SubmissionRecord[] = [];
-		for (const entry of rosterOrdered ?? ordered) {
-			if (entry.body.kind !== "submission") continue;
-			const { kind: _, ...body } = entry.body;
-			records.push({ id: entry.id, seq: entry.seq, ...body });
-		}
-		const summary = classifySubmissions(records);
-		for (const item of summary.items) classifiedSubmissions.set(item.submission.id, item);
-		submissionLine = submissionSummaryLine(summary);
+		const submissionSource = rosterOrdered !== undefined && rosterOrdered.length > 0 ? rosterOrdered : ordered;
+		const result = classifySubmissionMap(submissionSource);
+		classifiedSubmissions = result.classified;
+		submissionLine = result.summaryLine;
 	}
 	const seats = new Map<string, string>();
 	if (rosterOrdered !== undefined) {
+		const seatCollective = options.roster?.collective;
+		const seatEntries =
+			seatCollective === undefined ? rosterOrdered : rosterOrdered.filter((entry) => entry.collective === seatCollective);
 		const titles = new Map<string, string>();
-		for (const entry of rosterOrdered) {
+		for (const entry of seatEntries) {
 			const { body } = entry;
 			if (body.kind === "graph.revise") {
 				for (const { task, def } of [...body.add, ...body.revise]) titles.set(`${entry.collective}/${task}`, def.title);
@@ -411,20 +510,34 @@ export function renderLedgerBoard(entries: ReadonlyArray<BoardEntry>, options: B
 	const named = [...seats].map(([seat, name]) =>
 		[seat, ...(name === seat ? [] : [name]), ...(seat === options.roster?.self ? ["(you)"] : [])].join(" "),
 	);
+	const collectives = new Set(ordered.map((entry) => entry.collective));
+	const localCollective = options.localCollective ?? options.roster?.collective;
+	const localHeadingScope: HeadingScope = {
+		...(localCollective === undefined ? {} : { localCollective }),
+		multiCollective: collectives.size > 1,
+	};
 	const renderContext = buildRenderContext(ordered, classifiedSubmissions, options.roster?.entries);
+	const peers = prepareWorkspacePeers(options.workspacePeers);
 	for (;;) {
+		const peerBlocks = peers
+			.filter((peer) => peer.visible.length > 0)
+			.map((peer) => renderGroups(peer.visible, peer.context, { multiCollective: true, peerLedger: peer.ledger }))
+			.filter((block) => block.length > 0);
 		const text = [
 			...(named.length > 0 ? [`Seats: ${named.join(", ")}`] : []),
 			...(assignments.length > 0 ? ["Assignments:", ...assignments] : []),
 			...(submissionLine !== null ? [submissionLine] : []),
 			...(visible.length > 0
-				? [renderGroups(visible, renderContext)]
-				: assignments.length === 0 && submissionLine === null
+				? [renderGroups(visible, renderContext, localHeadingScope)]
+				: assignments.length === 0 && submissionLine === null && peerBlocks.length === 0
 					? ["No peer contributions yet."]
 					: []),
+			...(peerBlocks.length > 0 ? ["Workspace peers (other sessions):", ...peerBlocks] : []),
 		].join("\n");
-		// Known assignments survive even when they alone exceed the budget.
-		if (options.maxChars === undefined || text.length <= options.maxChars || visible.length === 0) return text;
+		// Known assignments survive even when they alone exceed the budget. Oldest workspace-peer entries trim first.
+		if (options.maxChars === undefined || text.length <= options.maxChars) return text;
+		if (dropOldestPeerEntry(peers)) continue;
+		if (visible.length === 0) return text;
 		visible = visible.slice(1);
 	}
 }

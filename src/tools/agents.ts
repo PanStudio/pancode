@@ -18,13 +18,16 @@ import type { BuiltinToolSurface } from "./builtin-tool-catalog.js";
 import type { ToolResult } from "./tool-spec.js";
 
 /**
- * The agents tool: this session's one-hop comms with its direct boss, its direct children, and the workers it
- * dispatched, across sessions and nodes. `list` shows the full creation tree on this machine read-only (including
- * grandchildren and orphaned sessions whose creator ended); to reach a deeper session, instruct its direct owner.
- * Sessions are reached through their mailbox; a worker through its dispatcher's worker channel, as a steer at its next
- * turn boundary. `inbox` reads the mail that would otherwise reach this session when its turn ends. `withdraw` takes
- * back a message or reply its recipient's model has not read yet, and `replaces` on a send or reply does that for the
- * mail the new one supersedes. The operator's taskboard is not reachable here.
+ * The agents tool: cross-session comms for this session's direct creator, direct children, running workers, and
+ * same-workspace peer sessions. `send` and `reply` reach your direct creator, direct children, running workers, and
+ * live peer sessions in the same canonical workspace; task control (`assign`, task receipts, `close`, and foreground
+ * command interrupt) stays strictly one hop (direct creator and direct children only), and sessions in other
+ * workspaces remain read-only. `list` shows the full creation tree on this machine (including grandchildren and
+ * orphaned sessions whose creator ended). Sessions are reached through their mailbox; a worker through its
+ * dispatcher's worker channel, as a steer at its next turn boundary. `inbox` reads the mail that would otherwise reach
+ * this session when its turn ends. `withdraw` takes back a message or reply its recipient's model has not read yet,
+ * and `replaces` on a send or reply does that for the mail the new one supersedes. The operator's taskboard is not
+ * reachable here.
  */
 
 const ACTIONS = AGENTS_ACTIONS;
@@ -175,7 +178,12 @@ function formatActiveToolSummary(active: ActiveToolView, now: number): string {
 function listingLine(entry: AgentListing, depth: number, now: number): string {
 	const name = entry.name === undefined ? "" : ` "${entry.name}"`;
 	const task = entry.task === undefined ? undefined : `task ${entry.task.id} ${entry.task.state}`;
-	const role = entry.relation === "foreign" ? "read-only" : entry.relation;
+	const role =
+		entry.relation === "foreign"
+			? "read-only"
+			: entry.relation === "team"
+				? "workspace-peer (message only)"
+				: entry.relation;
 	const orphan = entry.orphaned === true ? "orphaned (creator ended; operator acts from rail)" : undefined;
 	const active = entry.activeTool === undefined ? undefined : formatActiveToolSummary(entry.activeTool, now);
 	const facts = [role, orphan, entry.state, entry.surface, entry.cwd, task, active].filter((fact) => fact !== undefined);
@@ -277,7 +285,7 @@ function list(host: MailHost, deps: AgentsToolDeps, sessionId: string): ToolResu
 	const reachable = all.filter((entry) => entry.reachable).length;
 	const foreign = entries.filter((entry) => entry.relation === "foreign").length;
 	const lines = [
-		`The creation tree around session:${sessionId} (one hop only: message your direct creator or direct children; assign only direct children; to reach deeper sessions, instruct their direct owner):`,
+		`The creation tree around session:${sessionId} (send/reply reach your direct creator, direct children, running workers, and same-workspace peer sessions; assign, task receipts, close, and foreground command interrupt stay strictly one hop to direct children or creator; other-workspace sessions are read-only):`,
 		...(all.length === 0 ? ["- none yet"] : treeLines(all, self, now)),
 	];
 	return { kind: "ok", output: lines.join("\n"), details: { reachable, foreign } };

@@ -6,13 +6,20 @@
  * process reads the files (`readLedgerSource`); only this registry writes.
  */
 import { rmSync } from "node:fs";
+import type { FlowRestrictionSet } from "../../core/flow-restrictions.js";
+import { liveSessionView } from "../../lib/heartbeat/heartbeat.js";
+import type { LedgerEntry } from "../../lib/worker-wire/agentives.js";
 import type { LedgerDelivery } from "../../lib/worker-wire/peer-data.js";
+import type { LedgerReader } from "./audience.js";
+import { boardContributions } from "./board.js";
 import { createPeerDelivery, type PeerDelivery } from "./delivery.js";
 import { type CollectiveView, foldLedger } from "./fold.js";
 import { AgentLedger } from "./ledger.js";
 import { agentivesRoot, ledgerDir, listLedgerIds } from "./segment.js";
 import type { LedgerSource } from "./store.js";
 import { readAgentLedgerFiles } from "./store.js";
+import { visibleEntries } from "./view.js";
+import { workspaceKeyOf } from "./workspace.js";
 
 const opened = new Map<string, Promise<AgentLedger>>();
 const live = new Map<string, AgentLedger>();
@@ -52,12 +59,21 @@ function registryKey(id: string, root: string | undefined): string {
 }
 
 /** This process's writer for a ledger, opened once. `root` overrides `<state>/agentives` for tests. */
-export function hostLedger(id: string, root?: string): Promise<AgentLedger> {
+export function hostLedger(id: string, root?: string, cwd?: string): Promise<AgentLedger> {
 	const key = registryKey(id, root);
+	const effectiveCwd = cwd ?? (root === undefined ? liveSessionView(id)?.record.cwd : undefined);
+	const workspace = workspaceKeyOf(effectiveCwd) ?? undefined;
 	let pending = opened.get(key);
 	if (pending === undefined) {
 		pending = (closing.get(key)?.catch(() => undefined) ?? Promise.resolve())
-			.then(() => AgentLedger.open({ ledger: id, owned: () => true, ...(root === undefined ? {} : { root }) }))
+			.then(() =>
+				AgentLedger.open({
+					ledger: id,
+					owned: () => true,
+					...(root === undefined ? {} : { root }),
+					...(workspace === undefined ? {} : { workspace }),
+				}),
+			)
 			.then(
 				(ledger) => {
 					live.set(key, ledger);
@@ -70,8 +86,18 @@ export function hostLedger(id: string, root?: string): Promise<AgentLedger> {
 				},
 			);
 		opened.set(key, pending);
+		return pending;
 	}
-	return pending;
+	if (effectiveCwd === undefined) return pending;
+	const existing = live.get(key);
+	if (existing !== undefined) {
+		existing.bindWorkspace(effectiveCwd);
+		return pending;
+	}
+	return pending.then((ledger) => {
+		ledger.bindWorkspace(effectiveCwd);
+		return ledger;
+	});
 }
 
 /** The writer this process already holds, if any. */
@@ -139,6 +165,51 @@ export function listHostLedgerIds(root?: string): string[] {
 		if (key.startsWith(prefix)) ids.add(key.slice(prefix.length));
 	}
 	return [...ids].sort();
+}
+
+/**
+ * Read-only ledgers belonging to the same canonical workspace as `options.cwd`, excluding `options.excludeLedger`.
+ * Fails closed when `options.cwd` resolves to no trusted workspace or a candidate ledger has no matching workspace.
+ */
+export function readWorkspaceLedgers(options: { cwd: string; excludeLedger?: string; root?: string }): LedgerSource[] {
+	const target = workspaceKeyOf(options.cwd);
+	if (target === null) return [];
+	const matched: LedgerSource[] = [];
+	for (const id of listHostLedgerIds(options.root)) {
+		if (id === options.excludeLedger) continue;
+		let source: LedgerSource;
+		try {
+			source = readLedgerSource(id, options.root);
+		} catch {
+			continue;
+		}
+		const sourceWorkspace =
+			source.workspace ?? (options.root === undefined ? workspaceKeyOf(liveSessionView(id)?.record.cwd) : null);
+		if (sourceWorkspace === target) matched.push(source);
+	}
+	return matched;
+}
+
+/**
+ * Shared board entries visible across workspace sessions for each source that has at least one shown contribution.
+ * Omitting `flowAdmits` excludes every flow-restricted entry.
+ */
+export function workspaceSharedEntries(
+	sources: ReadonlyArray<LedgerSource>,
+	flowAdmits?: (set: FlowRestrictionSet) => boolean,
+): Array<{ ledger: string; entries: LedgerEntry[] }> {
+	const reader: LedgerReader = {
+		role: "member",
+		collective: "__workspace__",
+		member: "m0",
+		...(flowAdmits === undefined ? {} : { flowAdmits }),
+	};
+	const shared: Array<{ ledger: string; entries: LedgerEntry[] }> = [];
+	for (const source of sources) {
+		const entries = visibleEntries(source, reader);
+		if (boardContributions(entries) > 0) shared.push({ ledger: source.ledger, entries });
+	}
+	return shared;
 }
 
 /** Flush and drop this process's writer once nothing it holds is still open. */

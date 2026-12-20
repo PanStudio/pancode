@@ -30,7 +30,7 @@ import { clampMailRecord, type MailLine, type MailRecord } from "./mail-lines.js
 import type { LedgerSource, LedgerStore, LedgerStoreOptions, LedgerStoreState } from "./store.js";
 import { AgentLedgerError, openLedgerStore } from "./store.js";
 import type { LedgerCursor, LedgerDeltas, LedgerSnapshot, LedgerViewEntry } from "./view.js";
-import { deltas, snapshot, viewEntry } from "./view.js";
+import { contestIsolated, deltas, snapshot, viewEntry } from "./view.js";
 
 /** Discretionary bytes one recipient's inbox may hold, per collective. */
 const LEDGER_INBOX_MAX_BYTES = 64 * 1024;
@@ -93,6 +93,11 @@ export class AgentLedger {
 
 	get damage(): string | null {
 		return this.store.damage;
+	}
+
+	/** Bind the canonical workspace root on this writer once known. */
+	bindWorkspace(cwd: string): void {
+		this.store.bindWorkspace(cwd);
 	}
 
 	nextCollectiveId(): string {
@@ -257,13 +262,11 @@ export class AgentLedger {
 		}
 		for (const id of proposal.refs ?? []) {
 			const target = this.entry(id);
-			if (target === undefined || target.collective !== view.id || !this.visible(reader, target, view))
-				return refuse("invalid", missing(id));
+			if (target === undefined || !this.visible(reader, target)) return refuse("invalid", missing(id));
 		}
 		for (const id of proposal.body.kind === "submit" ? (proposal.body.builtOn ?? []) : []) {
 			const target = this.entry(id);
-			if (target === undefined || target.collective !== view.id || !this.visible(reader, target, view))
-				return refuse("invalid", missing(id));
+			if (target === undefined || !this.visible(reader, target)) return refuse("invalid", missing(id));
 			if (target.body.kind !== "submission")
 				return refuse("invalid", `${id} is not a submission; builtOn may cite only submission entries`);
 		}
@@ -272,8 +275,17 @@ export class AgentLedger {
 		return null;
 	}
 
-	private visible(reader: LedgerReader, entry: LedgerEntry, view: CollectiveView): boolean {
-		return visibleTo(reader, entry, new Map([[view.id, view.round - 1]]), this.store.flows);
+	private visible(reader: LedgerReader, entry: LedgerEntry): boolean {
+		if (
+			reader.role === "member" &&
+			entry.collective !== reader.collective &&
+			contestIsolated(this.store.entries, reader.collective, entry.collective)
+		) {
+			return false;
+		}
+		const targetView = this.fold.collective(entry.collective);
+		const barriers = new Map([[entry.collective, targetView === undefined ? 0 : targetView.round - 1]]);
+		return visibleTo(reader, entry, barriers, this.store.flows);
 	}
 
 	private admit(

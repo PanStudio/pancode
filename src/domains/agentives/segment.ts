@@ -35,6 +35,7 @@ export interface SegmentHeader {
 	epoch: number;
 	prev: string | null;
 	at: string;
+	workspace?: string;
 }
 
 export interface FlowLine {
@@ -119,6 +120,7 @@ export function flowSetDigest(set: FlowRestrictionSet): string {
 
 export interface LedgerScan {
 	ledger: string;
+	workspace?: string;
 	segments: number[];
 	/** The newest header's epoch; 0 for a ledger never written. */
 	epoch: number;
@@ -219,6 +221,12 @@ function admitHeader(cursor: ScanCursor, header: Record<string, unknown>): strin
 		return `header epoch ${String(epoch)} goes back from ${scan.epoch}`;
 	}
 	if (header.prev !== scan.head) return "header does not chain to the previous segment's head";
+	if (header.workspace !== undefined) {
+		if (typeof header.workspace !== "string" || header.workspace.length === 0 || header.workspace.length > 1024) {
+			return "header workspace must be a bounded non-empty string";
+		}
+		scan.workspace = header.workspace;
+	}
 	cursor.segmentEpoch = epoch;
 	scan.epoch = epoch;
 	return null;

@@ -10,14 +10,17 @@
  */
 
 import type { FlowRestrictionSet } from "../../core/flow-restrictions.js";
-import type { LedgerReader, LedgerSeatRef } from "../agentives/index.js";
+import type { BodyOf } from "../../lib/worker-wire/agentives.js";
+import type { LedgerReader, LedgerSeatRef, LedgerSource } from "../agentives/index.js";
 import {
 	answeredKey,
 	boardContributions,
 	LEDGER_BOARD_MAX_CHARS,
 	readLedgerSource,
+	readWorkspaceLedgers,
 	renderLedgerBoard,
 	visibleEntries,
+	workspaceSharedEntries,
 } from "../agentives/index.js";
 import type { SettledRunRecord } from "../telemetry/index.js";
 import type { RunEnvelope, RunLedgerProjection, RunOutcome, RunStatus } from "./types.js";
@@ -170,12 +173,66 @@ export function agentLedgerFlows(board: LedgerBoardRef): FlowRestrictionSet[] {
 	});
 }
 
+function isBlindedCollective(source: LedgerSource, collective: string): boolean {
+	const competitorsRoots = new Set<string>();
+	let own: BodyOf<"collective.open"> | undefined;
+	for (const entry of source.entries) {
+		if (entry.body.kind !== "collective.open") continue;
+		if (entry.body.form === "competitors" && entry.body.root !== undefined) {
+			competitorsRoots.add(entry.body.root);
+		}
+		if (entry.collective === collective) own = entry.body;
+	}
+	if (own === undefined) return false;
+	if (own.form === "competitors" || own.audience === "slot" || own.audience === "round") return true;
+	return own.form === "peers" && own.root !== undefined && competitorsRoots.has(own.root);
+}
+
 /**
  * The board a worker starts from, before its seat exists: what any member of the collective sees, restricted entries
  * left out (the prompt carries no flow state). `m0` is never a seat, so slot-addressed entries stay hidden.
  */
-export function renderPeerBoard(ref: LedgerSeatRef, assignments: ReadonlyArray<LedgerAssignment>): string {
+export function renderPeerBoard(
+	ref: LedgerSeatRef,
+	assignments: ReadonlyArray<LedgerAssignment>,
+	cwd?: string,
+): string {
+	const source = readLedgerSource(ref.id);
 	const newcomer: LedgerReader = { role: "member", collective: ref.collective, member: "m0" };
-	const entries = visibleEntries(readLedgerSource(ref.id), newcomer);
-	return renderLedgerBoard(entries, { maxChars: LEDGER_BOARD_MAX_CHARS, assignments: assignments.map(assignmentLine) });
+	const entries = visibleEntries(source, newcomer);
+	const effectiveCwd = cwd ?? source.workspace;
+	const workspacePeers =
+		effectiveCwd !== undefined && !isBlindedCollective(source, ref.collective)
+			? workspaceSharedEntries(readWorkspaceLedgers({ cwd: effectiveCwd, excludeLedger: ref.id }))
+			: [];
+	return renderLedgerBoard(entries, {
+		maxChars: LEDGER_BOARD_MAX_CHARS,
+		assignments: assignments.map(assignmentLine),
+		localCollective: ref.collective,
+		...(workspacePeers.length > 0 ? { workspacePeers } : {}),
+	});
+}
+
+/**
+ * Read-only prior workspace findings for a non-peer worker: shared entries from earlier non-isolated collectives on
+ * the same ledger (excluding this run's own collective) plus sibling workspace sessions' ledgers. Flow-restricted
+ * entries are omitted so restricted data never enters prompts. Returns null for blinded collectives or when there are
+ * no prior board contributions.
+ */
+export function renderWorkspacePriorBoard(ref: LedgerSeatRef, cwd?: string): string | null {
+	const source = readLedgerSource(ref.id);
+	if (isBlindedCollective(source, ref.collective)) return null;
+	const reader: LedgerReader = { role: "member", collective: ref.collective, member: "m0" };
+	const priorLocal = visibleEntries(source, reader).filter((entry) => entry.collective !== ref.collective);
+	const effectiveCwd = cwd !== undefined && cwd.trim().length > 0 ? cwd : source.workspace;
+	const workspacePeers =
+		effectiveCwd !== undefined
+			? workspaceSharedEntries(readWorkspaceLedgers({ cwd: effectiveCwd, excludeLedger: ref.id }))
+			: [];
+	if (boardContributions(priorLocal) === 0 && workspacePeers.length === 0) return null;
+	return renderLedgerBoard(priorLocal, {
+		maxChars: LEDGER_BOARD_MAX_CHARS,
+		roster: { self: "m0", collective: ref.collective, entries: priorLocal },
+		...(workspacePeers.length > 0 ? { workspacePeers } : {}),
+	});
 }
