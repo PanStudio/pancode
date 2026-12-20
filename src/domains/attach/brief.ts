@@ -7,7 +7,7 @@
  * every word of it is something the host can show.
  */
 
-import type { AttachApprovalView, AttachQuestionView } from "./protocol.js";
+import { type AttachApprovalView, type AttachQuestionView, type AttachTasks, sanitizeAttachTasks } from "./protocol.js";
 
 /** Outcome of the most recent completed turn on the active branch. */
 export interface AttachBriefLastTurn {
@@ -22,12 +22,50 @@ export interface AttachBriefFacts {
 	/** How long the session has been idle, waiting, or running, in milliseconds. */
 	phaseDurationMs?: number | null;
 	lastTurn?: AttachBriefLastTurn | null;
-	plan: { title: string; tasks: ReadonlyArray<{ title: string; status: string; reason: string | null }> } | null;
-	operatorTasks: ReadonlyArray<{ title: string; status: string; blockedReason?: string | null }>;
+	plan: {
+		title: string;
+		tasks: ReadonlyArray<{
+			id?: string;
+			title: string;
+			status: string;
+			origin?: string;
+			reason: string | null;
+		}>;
+	} | null;
+	operatorTasks: ReadonlyArray<{
+		id?: string;
+		title: string;
+		status: string;
+		blockedReason?: string | null;
+		evidence?: string | null;
+		expectedOutputs?: ReadonlyArray<string>;
+		verificationChecks?: number;
+	}>;
 	workers: ReadonlyArray<{ agentId: string; heartbeat: string }>;
 	jobs: ReadonlyArray<{ state: string }>;
 	approval: AttachApprovalView | null;
 	question?: AttachQuestionView | null;
+}
+
+interface BriefTaskFrame {
+	tasks: AttachTasks | null;
+}
+
+const briefTaskFrames: BriefTaskFrame[] = [];
+
+/**
+ * Run a synchronous brief producer while collecting the allow-listed `plan` and `operatorTasks`
+ * facts passed into `composeAttachBrief` within this call frame. Never retains state across calls.
+ */
+export function readBriefWithTasks(run: () => string): { text: string; tasks: AttachTasks | null } {
+	const frame: BriefTaskFrame = { tasks: null };
+	briefTaskFrames.push(frame);
+	try {
+		const text = run();
+		return { text, tasks: frame.tasks };
+	} finally {
+		briefTaskFrames.pop();
+	}
 }
 
 const PHASE: Readonly<Record<string, string>> = {
@@ -103,6 +141,38 @@ function phaseSentence(phase: string, durationMs: number | null | undefined): st
 const count = (n: number, one: string, many: string): string => (n === 1 ? `One ${one}` : `${n} ${many}`);
 
 export function composeAttachBrief(facts: AttachBriefFacts): string {
+	const activeFrame = briefTaskFrames.at(-1);
+	if (activeFrame !== undefined) {
+		activeFrame.tasks = sanitizeAttachTasks({
+			...(facts.plan !== null
+				? {
+						plan: {
+							title: facts.plan.title,
+							tasks: facts.plan.tasks.map((task) => ({
+								...(task.id !== undefined ? { id: task.id } : {}),
+								title: task.title,
+								status: task.status,
+								...(task.origin !== undefined ? { origin: task.origin } : {}),
+								reason: task.reason,
+							})),
+						},
+					}
+				: {}),
+			...(facts.operatorTasks.length > 0
+				? {
+						operatorTasks: facts.operatorTasks.map((task) => ({
+							...(task.id !== undefined ? { id: task.id } : {}),
+							title: task.title,
+							status: task.status,
+							...(task.blockedReason !== undefined ? { blockedReason: task.blockedReason } : {}),
+							...(task.evidence !== undefined ? { evidence: task.evidence } : {}),
+							...(task.expectedOutputs !== undefined ? { expectedOutputs: [...task.expectedOutputs] } : {}),
+							...(task.verificationChecks !== undefined ? { verificationChecks: task.verificationChecks } : {}),
+						})),
+					}
+				: {}),
+		});
+	}
 	const lines = [phaseSentence(facts.phase, facts.phaseDurationMs)];
 	if (facts.approval !== null)
 		lines.push(

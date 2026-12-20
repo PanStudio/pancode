@@ -208,6 +208,55 @@ export interface AttachPage {
 	runId?: string;
 }
 
+export interface AttachActiveTool {
+	tool: string;
+	startedAt: number;
+	lastOutputAt: number | null;
+	bytes: number | null;
+	others: number;
+}
+
+export interface AttachMailTaskDetail {
+	taskId: string;
+	title: string;
+	state: string;
+	assigner: string;
+	assignee: string;
+	dependsOn: string[];
+	deadlineAt?: string;
+	note?: string;
+	assignmentNote?: string;
+	acceptance?: string;
+	role?: string;
+	updatedAt: string;
+}
+
+export interface AttachPlanTaskDetail {
+	id?: string;
+	title: string;
+	status: string;
+	origin?: string;
+	reason: string | null;
+}
+
+export interface AttachOperatorTaskDetail {
+	id?: string;
+	title: string;
+	status: string;
+	blockedReason?: string | null;
+	evidence?: string | null;
+	expectedOutputs?: string[];
+	verificationChecks?: number;
+}
+
+export interface AttachTasks {
+	assigned?: AttachMailTaskDetail[];
+	held?: AttachMailTaskDetail[];
+	activeTool?: AttachActiveTool | null;
+	plan?: { title: string; tasks: AttachPlanTaskDetail[] } | null;
+	operatorTasks?: AttachOperatorTaskDetail[];
+}
+
 export interface AttachStatus {
 	/** The agent status machine's phase (`idle`, `streaming`, `tool_blocked`, ...). */
 	phase: string;
@@ -215,6 +264,8 @@ export interface AttachStatus {
 	turnId?: string | null;
 	/** Active branch leaf turn id on the ledger, or null when none yet. */
 	leafTurnId?: string | null;
+	/** Structured task and active-tool details when available. */
+	tasks?: AttachTasks;
 }
 
 export interface AttachPresenceEntry {
@@ -296,7 +347,7 @@ export type AttachEventBody =
 	| { type: "talk.delta"; id: string; text: string }
 	| ({ type: "talk.done"; id: string } & AttachTalkOutcome)
 	| ({ type: "answer" } & AttachAnswer)
-	| { type: "brief"; text: string }
+	| { type: "brief"; text: string; tasks?: AttachTasks }
 	/** `payload` is the one `_pancode/event` carries for that kind. */
 	| { type: "event"; kind: AttachEventKind; payload: Readonly<Record<string, unknown>> }
 	| {
@@ -671,6 +722,461 @@ export function attachQuestionView(view: AttachQuestionViewInput): AttachQuestio
 	};
 }
 
+const ATTACH_TASKS_MAX_BYTES = 512 * 1024;
+const ATTACH_TASK_ID_MAX = 128;
+const ATTACH_TASK_TITLE_MAX = 256;
+const ATTACH_TASK_SHORT_TEXT_MAX = 1_024;
+const ATTACH_TASK_NOTE_MAX = 4_000;
+const ATTACH_TASK_DATE_MAX = 64;
+const ATTACH_TASK_DEPENDS_MAX = 16;
+const ATTACH_TASK_OUTPUTS_MAX = 16;
+const ATTACH_TASK_MAIL_ROWS_MAX = 128;
+const ATTACH_TASK_BOARD_ROWS_MAX = 100;
+
+const ATTACH_TASKS_KEYS: ReadonlySet<string> = new Set(["assigned", "held", "activeTool", "plan", "operatorTasks"]);
+const ATTACH_ACTIVE_TOOL_KEYS: ReadonlySet<string> = new Set(["tool", "startedAt", "lastOutputAt", "bytes", "others"]);
+const ATTACH_MAIL_TASK_KEYS: ReadonlySet<string> = new Set([
+	"taskId",
+	"title",
+	"state",
+	"assigner",
+	"assignee",
+	"dependsOn",
+	"deadlineAt",
+	"note",
+	"assignmentNote",
+	"acceptance",
+	"role",
+	"updatedAt",
+]);
+const ATTACH_PLAN_KEYS: ReadonlySet<string> = new Set(["title", "tasks"]);
+const ATTACH_PLAN_TASK_KEYS: ReadonlySet<string> = new Set(["id", "title", "status", "origin", "reason"]);
+const ATTACH_OPERATOR_TASK_KEYS: ReadonlySet<string> = new Set([
+	"id",
+	"title",
+	"status",
+	"blockedReason",
+	"evidence",
+	"expectedOutputs",
+	"verificationChecks",
+]);
+
+function hasOnlyAllowedKeys(record: Record<string, unknown>, allowed: ReadonlySet<string>): boolean {
+	for (const key of Object.keys(record)) {
+		if (!allowed.has(key)) return false;
+	}
+	return true;
+}
+
+function clipTaskText(text: string, max: number): string {
+	return text.length <= max ? text : `${text.slice(0, Math.max(0, max - 1))}…`;
+}
+
+function sanitizeActiveTool(tool: AttachActiveTool | null | undefined): AttachActiveTool | null {
+	if (tool == null) return null;
+	if (typeof tool.tool !== "string" || tool.tool.trim().length === 0) return null;
+	if (typeof tool.startedAt !== "number" || !Number.isSafeInteger(tool.startedAt) || tool.startedAt <= 0) return null;
+	if (typeof tool.others !== "number" || !Number.isSafeInteger(tool.others) || tool.others < 0) return null;
+	let bytes: number | null = null;
+	let lastOutputAt: number | null = null;
+	if (tool.bytes !== null) {
+		if (typeof tool.bytes !== "number" || !Number.isSafeInteger(tool.bytes) || tool.bytes < 0) return null;
+		bytes = tool.bytes;
+		if (bytes > 0) {
+			if (
+				typeof tool.lastOutputAt !== "number" ||
+				!Number.isSafeInteger(tool.lastOutputAt) ||
+				tool.lastOutputAt < tool.startedAt
+			)
+				return null;
+			lastOutputAt = tool.lastOutputAt;
+		}
+	}
+	return {
+		tool: clipTaskText(tool.tool.trim(), ATTACH_TASK_ID_MAX),
+		startedAt: tool.startedAt,
+		lastOutputAt,
+		bytes,
+		others: tool.others,
+	};
+}
+
+function sanitizeMailTasks(rows: ReadonlyArray<AttachMailTaskDetail> | undefined): AttachMailTaskDetail[] | undefined {
+	if (rows === undefined || rows.length === 0) return undefined;
+	const out: AttachMailTaskDetail[] = [];
+	for (const row of rows) {
+		if (out.length >= ATTACH_TASK_MAIL_ROWS_MAX) break;
+		const taskId = clipTaskText(row.taskId, ATTACH_TASK_ID_MAX);
+		const title = clipTaskText(row.title, ATTACH_TASK_TITLE_MAX);
+		const state = clipTaskText(row.state, ATTACH_TASK_ID_MAX);
+		const assigner = clipTaskText(row.assigner, ATTACH_TASK_ID_MAX);
+		const assignee = clipTaskText(row.assignee, ATTACH_TASK_ID_MAX);
+		const updatedAt = clipTaskText(row.updatedAt, ATTACH_TASK_DATE_MAX);
+		if (!taskId || !title || !state || !assigner || !assignee || !updatedAt) continue;
+		const dependsOn: string[] = [];
+		for (const dep of row.dependsOn) {
+			if (dependsOn.length >= ATTACH_TASK_DEPENDS_MAX) break;
+			const clipped = clipTaskText(dep, ATTACH_TASK_ID_MAX);
+			if (clipped.length > 0) dependsOn.push(clipped);
+		}
+		const deadlineAt =
+			row.deadlineAt !== undefined && row.deadlineAt.length > 0
+				? clipTaskText(row.deadlineAt, ATTACH_TASK_DATE_MAX)
+				: undefined;
+		const note = row.note !== undefined ? clipTaskText(row.note, ATTACH_TASK_NOTE_MAX) : undefined;
+		const assignmentNote =
+			row.assignmentNote !== undefined ? clipTaskText(row.assignmentNote, ATTACH_TASK_NOTE_MAX) : undefined;
+		const acceptance =
+			row.acceptance !== undefined ? clipTaskText(row.acceptance, ATTACH_TASK_SHORT_TEXT_MAX) : undefined;
+		const role = row.role !== undefined && row.role.length > 0 ? clipTaskText(row.role, ATTACH_TASK_ID_MAX) : undefined;
+		out.push({
+			taskId,
+			title,
+			state,
+			assigner,
+			assignee,
+			dependsOn,
+			...(deadlineAt !== undefined ? { deadlineAt } : {}),
+			...(note !== undefined ? { note } : {}),
+			...(assignmentNote !== undefined ? { assignmentNote } : {}),
+			...(acceptance !== undefined ? { acceptance } : {}),
+			...(role !== undefined ? { role } : {}),
+			updatedAt,
+		});
+	}
+	return out.length > 0 ? out : undefined;
+}
+
+function sanitizePlan(
+	plan: { title: string; tasks: ReadonlyArray<AttachPlanTaskDetail> } | null | undefined,
+): { title: string; tasks: AttachPlanTaskDetail[] } | undefined {
+	if (plan == null) return undefined;
+	const title = clipTaskText(plan.title, ATTACH_TASK_TITLE_MAX);
+	const tasks: AttachPlanTaskDetail[] = [];
+	for (const task of plan.tasks) {
+		if (tasks.length >= ATTACH_TASK_BOARD_ROWS_MAX) break;
+		const status = clipTaskText(task.status, ATTACH_TASK_ID_MAX);
+		if (!status) continue;
+		const id = task.id !== undefined && task.id.length > 0 ? clipTaskText(task.id, ATTACH_TASK_ID_MAX) : undefined;
+		const origin =
+			task.origin !== undefined && task.origin.length > 0 ? clipTaskText(task.origin, ATTACH_TASK_ID_MAX) : undefined;
+		const reason = task.reason === null ? null : clipTaskText(task.reason, ATTACH_TASK_SHORT_TEXT_MAX);
+		tasks.push({
+			...(id !== undefined ? { id } : {}),
+			title: clipTaskText(task.title, ATTACH_TASK_TITLE_MAX),
+			status,
+			...(origin !== undefined ? { origin } : {}),
+			reason,
+		});
+	}
+	if (tasks.length === 0 && title.trim().length === 0) return undefined;
+	return { title, tasks };
+}
+
+function sanitizeOperatorTasks(
+	rows: ReadonlyArray<AttachOperatorTaskDetail> | undefined,
+): AttachOperatorTaskDetail[] | undefined {
+	if (rows === undefined || rows.length === 0) return undefined;
+	const out: AttachOperatorTaskDetail[] = [];
+	for (const task of rows) {
+		if (out.length >= ATTACH_TASK_BOARD_ROWS_MAX) break;
+		const status = clipTaskText(task.status, ATTACH_TASK_ID_MAX);
+		if (!status) continue;
+		const id = task.id !== undefined && task.id.length > 0 ? clipTaskText(task.id, ATTACH_TASK_ID_MAX) : undefined;
+		const blockedReason =
+			task.blockedReason === undefined
+				? undefined
+				: task.blockedReason === null
+					? null
+					: clipTaskText(task.blockedReason, ATTACH_TASK_SHORT_TEXT_MAX);
+		const evidence =
+			task.evidence === undefined
+				? undefined
+				: task.evidence === null
+					? null
+					: clipTaskText(task.evidence, ATTACH_TASK_SHORT_TEXT_MAX);
+		const expectedOutputs =
+			task.expectedOutputs === undefined
+				? undefined
+				: task.expectedOutputs
+						.slice(0, ATTACH_TASK_OUTPUTS_MAX)
+						.map((entry) => clipTaskText(entry, ATTACH_TASK_SHORT_TEXT_MAX));
+		const verificationChecks =
+			typeof task.verificationChecks === "number" &&
+			Number.isSafeInteger(task.verificationChecks) &&
+			task.verificationChecks >= 0
+				? task.verificationChecks
+				: undefined;
+		out.push({
+			...(id !== undefined ? { id } : {}),
+			title: clipTaskText(task.title, ATTACH_TASK_TITLE_MAX),
+			status,
+			...(blockedReason !== undefined ? { blockedReason } : {}),
+			...(evidence !== undefined ? { evidence } : {}),
+			...(expectedOutputs !== undefined ? { expectedOutputs } : {}),
+			...(verificationChecks !== undefined ? { verificationChecks } : {}),
+		});
+	}
+	return out.length > 0 ? out : undefined;
+}
+
+function trimAttachTasksToBudget(input: {
+	assigned?: AttachMailTaskDetail[];
+	held?: AttachMailTaskDetail[];
+	activeTool?: AttachActiveTool;
+	plan?: { title: string; tasks: AttachPlanTaskDetail[] };
+	operatorTasks?: AttachOperatorTaskDetail[];
+}): AttachTasks | null {
+	let assigned = input.assigned;
+	let held = input.held;
+	const activeTool = input.activeTool;
+	let plan = input.plan;
+	let operatorTasks = input.operatorTasks;
+	const build = (): AttachTasks => ({
+		...(assigned !== undefined ? { assigned } : {}),
+		...(held !== undefined ? { held } : {}),
+		...(activeTool !== undefined ? { activeTool } : {}),
+		...(plan !== undefined ? { plan } : {}),
+		...(operatorTasks !== undefined ? { operatorTasks } : {}),
+	});
+	let current = build();
+	while (Buffer.byteLength(JSON.stringify(current), "utf8") > ATTACH_TASKS_MAX_BYTES) {
+		const lengths: Array<{ kind: "assigned" | "held" | "operatorTasks" | "plan"; len: number }> = [
+			{ kind: "assigned", len: assigned?.length ?? 0 },
+			{ kind: "held", len: held?.length ?? 0 },
+			{ kind: "operatorTasks", len: operatorTasks?.length ?? 0 },
+			{ kind: "plan", len: plan?.tasks.length ?? 0 },
+		];
+		lengths.sort((a, b) => b.len - a.len);
+		const largest = lengths[0];
+		if (largest === undefined || largest.len === 0) break;
+		const nextLen = Math.floor(largest.len / 2);
+		if (largest.kind === "assigned") {
+			assigned = nextLen === 0 ? undefined : assigned?.slice(0, nextLen);
+		} else if (largest.kind === "held") {
+			held = nextLen === 0 ? undefined : held?.slice(0, nextLen);
+		} else if (largest.kind === "operatorTasks") {
+			operatorTasks = nextLen === 0 ? undefined : operatorTasks?.slice(0, nextLen);
+		} else if (plan !== undefined) {
+			const nextTasks = plan.tasks.slice(0, nextLen);
+			plan =
+				nextTasks.length === 0 && plan.title.trim().length === 0 ? undefined : { title: plan.title, tasks: nextTasks };
+		}
+		current = build();
+	}
+	const hasAny =
+		(assigned?.length ?? 0) > 0 ||
+		(held?.length ?? 0) > 0 ||
+		activeTool !== undefined ||
+		plan !== undefined ||
+		(operatorTasks?.length ?? 0) > 0;
+	return hasAny ? current : null;
+}
+
+/** Bound, sanitize, and compact an `AttachTasks` snapshot so wire frames stay well below `ATTACH_SERVER_LINE_MAX_BYTES`. */
+export function sanitizeAttachTasks(input: AttachTasks | null | undefined): AttachTasks | null {
+	if (input == null) return null;
+	const assigned = sanitizeMailTasks(input.assigned);
+	const held = sanitizeMailTasks(input.held);
+	const activeTool = sanitizeActiveTool(input.activeTool);
+	const plan = sanitizePlan(input.plan);
+	const operatorTasks = sanitizeOperatorTasks(input.operatorTasks);
+	return trimAttachTasksToBudget({
+		...(assigned !== undefined ? { assigned } : {}),
+		...(held !== undefined ? { held } : {}),
+		...(activeTool !== null ? { activeTool } : {}),
+		...(plan !== undefined ? { plan } : {}),
+		...(operatorTasks !== undefined ? { operatorTasks } : {}),
+	});
+}
+
+/** Merge two optional `AttachTasks` views (overlay fields take precedence when populated) and sanitize the result. */
+export function mergeAttachTasks(
+	base: AttachTasks | null | undefined,
+	overlay: AttachTasks | null | undefined,
+): AttachTasks | null {
+	if (base == null && overlay == null) return null;
+	const assigned = overlay?.assigned !== undefined && overlay.assigned.length > 0 ? overlay.assigned : base?.assigned;
+	const held = overlay?.held !== undefined && overlay.held.length > 0 ? overlay.held : base?.held;
+	const activeTool = overlay?.activeTool != null ? overlay.activeTool : base?.activeTool;
+	const plan = overlay?.plan != null ? overlay.plan : base?.plan;
+	const operatorTasks =
+		overlay?.operatorTasks !== undefined && overlay.operatorTasks.length > 0
+			? overlay.operatorTasks
+			: base?.operatorTasks;
+	return sanitizeAttachTasks({
+		...(assigned !== undefined ? { assigned } : {}),
+		...(held !== undefined ? { held } : {}),
+		...(activeTool !== undefined ? { activeTool } : {}),
+		...(plan !== undefined ? { plan } : {}),
+		...(operatorTasks !== undefined ? { operatorTasks } : {}),
+	});
+}
+
+function isValidAttachActiveTool(value: unknown): value is AttachActiveTool {
+	if (!isRecord(value) || !hasOnlyAllowedKeys(value, ATTACH_ACTIVE_TOOL_KEYS)) return false;
+	if (typeof value.tool !== "string" || value.tool.length === 0 || value.tool.length > ATTACH_TASK_ID_MAX) return false;
+	if (typeof value.startedAt !== "number" || !Number.isSafeInteger(value.startedAt) || value.startedAt <= 0)
+		return false;
+	if (typeof value.others !== "number" || !Number.isSafeInteger(value.others) || value.others < 0) return false;
+	if (value.bytes === null) return value.lastOutputAt === null;
+	if (typeof value.bytes !== "number" || !Number.isSafeInteger(value.bytes) || value.bytes < 0) return false;
+	if (value.bytes === 0) return value.lastOutputAt === null;
+	return (
+		typeof value.lastOutputAt === "number" &&
+		Number.isSafeInteger(value.lastOutputAt) &&
+		value.lastOutputAt >= value.startedAt
+	);
+}
+
+function isValidAttachMailTaskDetail(value: unknown): value is AttachMailTaskDetail {
+	if (!isRecord(value) || !hasOnlyAllowedKeys(value, ATTACH_MAIL_TASK_KEYS)) return false;
+	if (typeof value.taskId !== "string" || value.taskId.length === 0 || value.taskId.length > ATTACH_TASK_ID_MAX)
+		return false;
+	if (typeof value.title !== "string" || value.title.length === 0 || value.title.length > ATTACH_TASK_TITLE_MAX)
+		return false;
+	if (typeof value.state !== "string" || value.state.length === 0 || value.state.length > ATTACH_TASK_ID_MAX)
+		return false;
+	if (typeof value.assigner !== "string" || value.assigner.length === 0 || value.assigner.length > ATTACH_TASK_ID_MAX)
+		return false;
+	if (typeof value.assignee !== "string" || value.assignee.length === 0 || value.assignee.length > ATTACH_TASK_ID_MAX)
+		return false;
+	if (
+		!Array.isArray(value.dependsOn) ||
+		value.dependsOn.length > ATTACH_TASK_DEPENDS_MAX ||
+		!value.dependsOn.every((dep) => typeof dep === "string" && dep.length > 0 && dep.length <= ATTACH_TASK_ID_MAX)
+	)
+		return false;
+	if (
+		value.deadlineAt !== undefined &&
+		(typeof value.deadlineAt !== "string" ||
+			value.deadlineAt.length === 0 ||
+			value.deadlineAt.length > ATTACH_TASK_DATE_MAX)
+	)
+		return false;
+	if (value.note !== undefined && (typeof value.note !== "string" || value.note.length > ATTACH_TASK_NOTE_MAX))
+		return false;
+	if (
+		value.assignmentNote !== undefined &&
+		(typeof value.assignmentNote !== "string" || value.assignmentNote.length > ATTACH_TASK_NOTE_MAX)
+	)
+		return false;
+	if (
+		value.acceptance !== undefined &&
+		(typeof value.acceptance !== "string" || value.acceptance.length > ATTACH_TASK_SHORT_TEXT_MAX)
+	)
+		return false;
+	if (
+		value.role !== undefined &&
+		(typeof value.role !== "string" || value.role.length === 0 || value.role.length > ATTACH_TASK_ID_MAX)
+	)
+		return false;
+	if (
+		typeof value.updatedAt !== "string" ||
+		value.updatedAt.length === 0 ||
+		value.updatedAt.length > ATTACH_TASK_DATE_MAX
+	)
+		return false;
+	return true;
+}
+
+function isValidAttachPlanTaskDetail(value: unknown): value is AttachPlanTaskDetail {
+	if (!isRecord(value) || !hasOnlyAllowedKeys(value, ATTACH_PLAN_TASK_KEYS)) return false;
+	if (
+		value.id !== undefined &&
+		(typeof value.id !== "string" || value.id.length === 0 || value.id.length > ATTACH_TASK_ID_MAX)
+	)
+		return false;
+	if (typeof value.title !== "string" || value.title.length > ATTACH_TASK_TITLE_MAX) return false;
+	if (typeof value.status !== "string" || value.status.length === 0 || value.status.length > ATTACH_TASK_ID_MAX)
+		return false;
+	if (
+		value.origin !== undefined &&
+		(typeof value.origin !== "string" || value.origin.length === 0 || value.origin.length > ATTACH_TASK_ID_MAX)
+	)
+		return false;
+	if (value.reason !== null && (typeof value.reason !== "string" || value.reason.length > ATTACH_TASK_SHORT_TEXT_MAX))
+		return false;
+	return true;
+}
+
+function isValidAttachOperatorTaskDetail(value: unknown): value is AttachOperatorTaskDetail {
+	if (!isRecord(value) || !hasOnlyAllowedKeys(value, ATTACH_OPERATOR_TASK_KEYS)) return false;
+	if (
+		value.id !== undefined &&
+		(typeof value.id !== "string" || value.id.length === 0 || value.id.length > ATTACH_TASK_ID_MAX)
+	)
+		return false;
+	if (typeof value.title !== "string" || value.title.length > ATTACH_TASK_TITLE_MAX) return false;
+	if (typeof value.status !== "string" || value.status.length === 0 || value.status.length > ATTACH_TASK_ID_MAX)
+		return false;
+	if (
+		value.blockedReason !== undefined &&
+		value.blockedReason !== null &&
+		(typeof value.blockedReason !== "string" || value.blockedReason.length > ATTACH_TASK_SHORT_TEXT_MAX)
+	)
+		return false;
+	if (
+		value.evidence !== undefined &&
+		value.evidence !== null &&
+		(typeof value.evidence !== "string" || value.evidence.length > ATTACH_TASK_SHORT_TEXT_MAX)
+	)
+		return false;
+	if (
+		value.expectedOutputs !== undefined &&
+		(!Array.isArray(value.expectedOutputs) ||
+			value.expectedOutputs.length > ATTACH_TASK_OUTPUTS_MAX ||
+			!value.expectedOutputs.every((item) => typeof item === "string" && item.length <= ATTACH_TASK_SHORT_TEXT_MAX))
+	)
+		return false;
+	if (
+		value.verificationChecks !== undefined &&
+		(typeof value.verificationChecks !== "number" ||
+			!Number.isSafeInteger(value.verificationChecks) ||
+			value.verificationChecks < 0)
+	)
+		return false;
+	return true;
+}
+
+function isValidAttachTasks(value: unknown): value is AttachTasks {
+	if (!isRecord(value) || !hasOnlyAllowedKeys(value, ATTACH_TASKS_KEYS)) return false;
+	if (
+		value.assigned !== undefined &&
+		(!Array.isArray(value.assigned) ||
+			value.assigned.length > ATTACH_TASK_MAIL_ROWS_MAX ||
+			!value.assigned.every(isValidAttachMailTaskDetail))
+	)
+		return false;
+	if (
+		value.held !== undefined &&
+		(!Array.isArray(value.held) ||
+			value.held.length > ATTACH_TASK_MAIL_ROWS_MAX ||
+			!value.held.every(isValidAttachMailTaskDetail))
+	)
+		return false;
+	if (value.activeTool !== undefined && value.activeTool !== null && !isValidAttachActiveTool(value.activeTool))
+		return false;
+	if (value.plan !== undefined && value.plan !== null) {
+		if (!isRecord(value.plan) || !hasOnlyAllowedKeys(value.plan, ATTACH_PLAN_KEYS)) return false;
+		if (typeof value.plan.title !== "string" || value.plan.title.length > ATTACH_TASK_TITLE_MAX) return false;
+		if (
+			!Array.isArray(value.plan.tasks) ||
+			value.plan.tasks.length > ATTACH_TASK_BOARD_ROWS_MAX ||
+			!value.plan.tasks.every(isValidAttachPlanTaskDetail)
+		)
+			return false;
+	}
+	if (
+		value.operatorTasks !== undefined &&
+		(!Array.isArray(value.operatorTasks) ||
+			value.operatorTasks.length > ATTACH_TASK_BOARD_ROWS_MAX ||
+			!value.operatorTasks.every(isValidAttachOperatorTaskDetail))
+	)
+		return false;
+	return true;
+}
+
 const SERVER_TYPES: ReadonlySet<string> = new Set([
 	"hello",
 	"role",
@@ -729,6 +1235,7 @@ export function parseAttachEvent(line: string): AttachServerEvent | null {
 			break;
 		case "status":
 			if (!isRecord(value.status) || typeof value.status.phase !== "string") return null;
+			if (value.status.tasks !== undefined && !isValidAttachTasks(value.status.tasks)) return null;
 			break;
 		case "approval.open": {
 			const req = value.request;
@@ -848,6 +1355,7 @@ export function parseAttachEvent(line: string): AttachServerEvent | null {
 			break;
 		case "brief":
 			if (typeof value.text !== "string") return null;
+			if (value.tasks !== undefined && !isValidAttachTasks(value.tasks)) return null;
 			break;
 		case "answer":
 			if (
