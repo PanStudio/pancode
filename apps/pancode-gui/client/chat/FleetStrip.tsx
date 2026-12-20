@@ -212,6 +212,7 @@ export const LiveWorkers = memo(function LiveWorkers({
 	sessionOpen: boolean;
 	fleet: readonly FleetItem[];
 }) {
+	const headingId = useId();
 	// The composer's key, so this is the same single request per session.
 	const capabilities = useQuery({
 		...sessionCapabilitiesQuery(client, sessionId),
@@ -227,7 +228,10 @@ export const LiveWorkers = memo(function LiveWorkers({
 	if (live.length === 0) return null;
 	const steering = sessionOpen && steeringAffordances(capabilities.data).dispatch ? { client, sessionId } : undefined;
 	return (
-		<section className="live-workers" aria-label={liveWorkersLabel(live.length)}>
+		<section className="live-workers" aria-labelledby={headingId}>
+			<h2 id={headingId} className="live-workers__heading">
+				{liveWorkersLabel(live.length)}
+			</h2>
 			<FleetRunRows runs={live} steering={steering} />
 		</section>
 	);

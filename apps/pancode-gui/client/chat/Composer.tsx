@@ -111,6 +111,8 @@ import { foldFleetRuns, isLiveRun, steerOutcome } from "./fleet-facts.js";
 import { SuggestionPalette, suggestionOptionId } from "./MentionPalette.js";
 import {
 	applyMention,
+	canSuggestMentionAgents,
+	type FileMatch,
 	mentionAgents,
 	mentionPickVerb,
 	mentionQuery,
@@ -147,6 +149,10 @@ import { useOutputDetail } from "./use-output-detail.js";
 import "./composer-box.css";
 import "./composer.css";
 import { sessionCapabilitiesQuery, sessionCommandsQuery } from "../api/queries.js";
+
+const NO_AGENTS: readonly RunningRun[] = [];
+const NO_FILE_MATCHES: readonly FileMatch[] = [];
+const NO_ARG_MATCHES: ReturnType<typeof argumentSuggestions> = [];
 
 export interface ComposerProps {
 	readonly client: Client;
@@ -208,7 +214,7 @@ export const Composer = memo(function Composer({
 	const { state: cs, error: controlError, transfer } = useSessionControl(client, sessionId, liveControl);
 	const viewing = liveControl && cs.kind === "viewing" ? cs.controller.label : null;
 	const controlBlock = liveControl && (cs.kind === "unknown" || cs.kind === "reserved") ? cs.kind : undefined;
-	const params = { params: { id: sessionId }, query: {}, body: {} };
+	const params = useMemo(() => ({ params: { id: sessionId }, query: {}, body: {} }), [sessionId]);
 	useEffect(() => {
 		setAttachmentsStored(persistAttachments(sessionId, attachments));
 	}, [sessionId, attachments]);
@@ -303,21 +309,52 @@ export const Composer = memo(function Composer({
 	const [caret, setCaret] = useState(0);
 	const [mentionIndex, setMentionIndex] = useState(0);
 	const [mentionDismissed, setMentionDismissed] = useState<string | null>(null);
-	const mention =
-		sessionState === "open" && !paletteOpen && draft.text.includes("@") ? mentionQuery(draft.text, caret) : null;
+	const sessionOpen = sessionState === "open";
+	const mention = useMemo(
+		() => (sessionOpen && !paletteOpen && draft.text.includes("@") ? mentionQuery(draft.text, caret) : null),
+		[sessionOpen, paletteOpen, draft.text, caret],
+	);
 	const files = useQuery({
 		...workspaceFilesQuery(client, workspaceId, mention?.path ?? ""),
 		enabled: mention !== null && workspaceId !== "",
 	});
-	const fileMatches = mention === null ? [] : (files.data?.matches ?? []);
-	// Read from the cache when the list is built, never subscribed to: the composer must not render
-	// with the transcript.
+	const canSteerAgents = running && steering.dispatch;
+	const agentMentionEligible = canSuggestMentionAgents(mention, canSteerAgents);
+	// Sample the cached fleet reference during render only when a leading `@name` could steer an agent,
+	// never subscribed to: the composer must not render with the transcript.
+	const cachedFleet = agentMentionEligible
+		? queries.getQueryData<SessionSnapshot>(["session", sessionId])?.fleet
+		: undefined;
+	const fileMatchesData = files.data?.matches;
+	// biome-ignore lint/correctness/useExhaustiveDependencies: sessionId is an explicit identity barrier across session switches.
+	const suggestionSnapshot = useMemo(() => {
+		const liveFleetRuns = () =>
+			cachedFleet === undefined || cachedFleet.length === 0 ? NO_AGENTS : foldFleetRuns(cachedFleet).filter(isLiveRun);
+		const agents = agentMentionEligible ? mentionAgents(mention, canSteerAgents, liveFleetRuns) : NO_AGENTS;
+		const fileMatches = mention === null || workspaceId === "" ? NO_FILE_MATCHES : (fileMatchesData ?? NO_FILE_MATCHES);
+		const argMatches =
+			!paletteOpen && slashDraft && mention === null
+				? argumentSuggestions(draft.text, commandCatalog.data)
+				: NO_ARG_MATCHES;
+		const { rows, key } = suggestionList(mention, agents, fileMatches, argMatches, draft.text);
+		return { agents, fileMatches, argMatches, rows, key };
+	}, [
+		agentMentionEligible,
+		cachedFleet,
+		sessionId,
+		workspaceId,
+		canSteerAgents,
+		mention,
+		fileMatchesData,
+		draft.text,
+		slashDraft,
+		paletteOpen,
+		commandCatalog.data,
+	]);
+	const { agents, fileMatches, argMatches, rows: suggestions, key: suggestionKey } = suggestionSnapshot;
+	// Read fresh from the cache at submit time: a suggestion is not authority to steer.
 	const liveRuns = (): readonly RunningRun[] =>
 		foldFleetRuns(queries.getQueryData<SessionSnapshot>(["session", sessionId])?.fleet ?? []).filter(isLiveRun);
-	const agents = mentionAgents(mention, running && steering.dispatch, liveRuns);
-	const argMatches =
-		!paletteOpen && slashDraft && mention === null ? argumentSuggestions(draft.text, commandCatalog.data) : [];
-	const { rows: suggestions, key: suggestionKey } = suggestionList(mention, agents, fileMatches, argMatches, draft.text);
 	const mentionOpen = suggestions.length > 0 && mentionDismissed !== suggestionKey && dialog === null && !actionsOpen;
 	const mentionActive = clampIndex(mentionIndex, suggestions.length);
 	const [steerNote, setSteerNote] = useState<{ tone: "success" | "warn" | "fail"; message: string } | null>(null);

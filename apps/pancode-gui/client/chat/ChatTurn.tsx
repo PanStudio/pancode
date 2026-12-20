@@ -245,6 +245,7 @@ export const ChatTurnView = memo(function ChatTurnView({
 								client={client}
 								session={session}
 								workspaceRoot={workspaceRoot}
+								turnStartedAt={startedAt}
 								// Only a running call reads the clock; the rest skip the once-a-second tick.
 								nowMs={chunk.some((segment) => segment.kind === "activity" && segment.items.some(isRunningItem)) ? nowMs : 0}
 							/>
@@ -311,6 +312,7 @@ interface SegmentChunkProps {
 	readonly client: Client;
 	readonly session: SessionSnapshot;
 	readonly workspaceRoot: string | undefined;
+	readonly turnStartedAt: string | null;
 	readonly nowMs: number;
 }
 
@@ -334,6 +336,7 @@ function sameSegmentChunk(previous: SegmentChunkProps, next: SegmentChunkProps):
 		previous.live === next.live &&
 		previous.client === next.client &&
 		previous.workspaceRoot === next.workspaceRoot &&
+		previous.turnStartedAt === next.turnStartedAt &&
 		previous.nowMs === next.nowMs &&
 		previous.session.id === next.session.id &&
 		previous.session.permissions === next.session.permissions &&
@@ -350,6 +353,7 @@ const SegmentChunk = memo(function SegmentChunk({
 	client,
 	session,
 	workspaceRoot,
+	turnStartedAt,
 	nowMs,
 }: SegmentChunkProps) {
 	return (
@@ -390,6 +394,7 @@ const SegmentChunk = memo(function SegmentChunk({
 								client={client}
 								session={session}
 								workspaceRoot={workspaceRoot}
+								turnStartedAt={turnStartedAt}
 								nowMs={segment.items.some(isRunningItem) ? nowMs : 0}
 							/>
 						);

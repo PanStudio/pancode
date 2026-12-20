@@ -115,6 +115,11 @@ export function steerRefusal(
 		: `No running agent is named @${target}. Running: ${steerCandidates(running)}. To reference a file of that name, write @"${target}".`;
 }
 
+/** True when a leading `@name` mention could name a running agent to steer. */
+export function canSuggestMentionAgents(mention: MentionQuery | null, canSteer: boolean): mention is MentionQuery {
+	return mention !== null && mention.start === 0 && canSteer && !mention.path.includes("/");
+}
+
 /**
  * A message that opens with `@name` can steer a running agent, so the agents whose name starts with it
  * lead the list there. The runs are read only when the reference could name one.
@@ -124,7 +129,7 @@ export function mentionAgents(
 	canSteer: boolean,
 	runs: () => readonly RunningRun[],
 ): readonly RunningRun[] {
-	if (mention === null || mention.start !== 0 || !canSteer || mention.path.includes("/")) return [];
+	if (!canSuggestMentionAgents(mention, canSteer)) return [];
 	const prefix = mention.path.toLowerCase();
 	return runs().filter((run) => run.agentId.toLowerCase().startsWith(prefix));
 }

@@ -104,17 +104,17 @@
 	color: var(--ink-muted);
 }
 
-/* The header's quota warning takes the status ramp the context ring uses at the same severity. The bar's
-   hover rules colour a figure chip with the accent, so the warning keeps its tone when pointed at too. */
+/* The header's quota warning takes the status ramp the context ring uses at the same severity,
+   keeping its tone when hovered in the readings band. */
 .wb-chip--quota[data-tone="warn"],
-.wb-bar .wb-chip--quota[data-tone="warn"]:hover:not(:disabled) {
+.wb-bar__readings .wb-chip--quota[data-tone="warn"]:hover:not(:disabled) {
 	color: var(--status-warn-fg);
 }
 .wb-chip--quota[data-tone="fail"],
-.wb-bar .wb-chip--quota[data-tone="fail"]:hover:not(:disabled) {
+.wb-bar__readings .wb-chip--quota[data-tone="fail"]:hover:not(:disabled) {
 	color: var(--status-fail-fg);
 }
-/* A parked task's ring is its last reading, not a live gauge, so it drops the accent. */
+/* A parked task's ring is its last reading, not a live gauge, so it takes the neutral ramp. */
 .wb-chip--meter[data-tone="neutral"] {
 	color: var(--status-neutral-fg);
 }

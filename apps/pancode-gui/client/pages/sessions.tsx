@@ -475,118 +475,153 @@ function SessionView({ client, id }: { client: Client; id: string }) {
 			<PathOpenerContext.Provider value={setPreviewing}>
 				<section className="conversation" data-pane={paneOpen ? "open" : "closed"}>
 					<div className="conversation__main">
-						<TopBar
-							title={title}
-							titleLabel={title}
-							{...(renameBlocked
-								? {}
-								: {
-										rename: {
-											active: renaming,
-											onStart: () => setRenaming(true),
-											onCancel: () => setRenaming(false),
-											onSave: (label: string) => {
-												setRenaming(false);
-												renameTask.mutate({ sessionId: snapshot.id, workspaceId: snapshot.workspaceId, label });
+						<div className="conversation__header">
+							<TopBar
+								title={title}
+								titleLabel={title}
+								{...(renameBlocked
+									? {}
+									: {
+											rename: {
+												active: renaming,
+												onStart: () => setRenaming(true),
+												onCancel: () => setRenaming(false),
+												onSave: (label: string) => {
+													setRenaming(false);
+													renameTask.mutate({ sessionId: snapshot.id, workspaceId: snapshot.workspaceId, label });
+												},
 											},
-										},
-									})}
-						>
-							{snapshot.telemetry?.eggs?.includes("duck") ? (
-								<span
-									className="conversation__duck"
-									role="img"
-									aria-label="Rubber duck badge active for this conversation"
-									title="Rubber duck · /eggs off to let her sleep"
-								>
-									🦆
-								</span>
-							) : null}
-							{memoryMark ? (
-								<StatusMark tone={memoryMark.tone} label={memoryMark.label} title={memoryMark.title} live={memoryMark.live} />
-							) : null}
-							{/* The task's own actions sit with its name, not with the view controls at the far end. */}
-							<Menu label="Session actions">
-								<MenuItem icon="search" onClick={() => setOutline(true)}>
-									Find in conversation
-								</MenuItem>
-								<MenuItem icon="pencil" disabled={renameBlocked !== null} onClick={() => setRenaming(true)}>
-									{renameBlocked ? "Rename session · after the first answer" : "Rename session"}
-								</MenuItem>
-								<MenuItem icon="external" onClick={() => openAppWindow(`/sessions/${snapshot.id}`)}>
-									Open in new window
-								</MenuItem>
-								<MenuItem icon="sliders" onClick={() => void navigate(`/settings/advanced?workspace=${snapshot.workspaceId}`)}>
-									Project settings
-								</MenuItem>
-								<MenuItem icon="folder" onClick={() => void navigate(`/workspaces/${snapshot.workspaceId}/sessions`)}>
-									All sessions in {workspaceName}
-								</MenuItem>
-								{snapshot.state === "open"
-									? menuActions(capabilities.data).map((spec) => (
-											<MenuItem
-												key={spec.action}
-												icon={ACTION_ICONS[spec.action]}
-												disabled={!!controlling}
-												onClick={() => openComposerAction(snapshot.id, spec.action)}
-											>
-												{spec.title}…
-											</MenuItem>
-										))
-									: null}
-								{snapshot.state === "open" && capabilities.data?.commands
-									? MENU_FORMS.map((form) => (
-											<MenuItem
-												key={form.name}
-												icon="bolt"
-												disabled={!!controlling}
-												onClick={() => openComposerForm(snapshot.id, form.name)}
-											>
-												{form.title}…
-											</MenuItem>
-										))
-									: null}
-								<MenuItem icon="clock" disabled={snapshot.state !== "open"} onClick={() => void navigate("?rewind=1")}>
-									Restore files…
-								</MenuItem>
-								<MenuItem icon="arrowDown" disabled={snapshot.state !== "open"} onClick={() => void navigate("?download=html")}>
-									Export transcript as HTML
-								</MenuItem>
-								<MenuItem
-									icon="arrowDown"
-									disabled={snapshot.state !== "open"}
-									onClick={() => void navigate("?download=markdown")}
-								>
-									Export transcript as Markdown
-								</MenuItem>
-								<MenuItem
-									icon="close"
-									tone="danger"
-									disabled={!canClose || controlling}
-									onClick={() => requestClose({ id, workspaceId: snapshot.workspaceId, title, currentTurnId: null })}
-								>
-									Close session
-								</MenuItem>
-							</Menu>
-							<Suspense fallback={null}>
-								<RewindHost client={client} snapshot={snapshot} onTurn={transcript.revealTurn} />
-							</Suspense>
-							<Link
-								className="wb-chip wb-chip--place"
-								to={`/workspaces/${snapshot.workspaceId}/sessions`}
-								title={workspaceRoot ? `All sessions in ${workspaceRoot}` : "All sessions in this project"}
+										})}
 							>
-								<Icon name="folder" />
-								<span>{workspaceName}</span>
-							</Link>
-							{chip ? (
-								<span className="wb-chip wb-chip--status" data-tone={chip.tone} role="status">
-									{chip.tone === "working" ? <PancodePulse size={PULSE_SIZE.inline} /> : null}
-									<span>{chip.label}</span>
-									{snapshot.recoveredOrphan ? <span>· recovered after a server interruption</span> : null}
-								</span>
-							) : null}
-							<div className="wb-bar__readings">
+								{snapshot.telemetry?.eggs?.includes("duck") ? (
+									<span
+										className="conversation__duck"
+										role="img"
+										aria-label="Rubber duck badge active for this conversation"
+										title="Rubber duck · /eggs off to let her sleep"
+									>
+										🦆
+									</span>
+								) : null}
+								{memoryMark ? (
+									<StatusMark tone={memoryMark.tone} label={memoryMark.label} title={memoryMark.title} live={memoryMark.live} />
+								) : null}
+								{/* The task's own actions sit with its name, not with the view controls at the far end. */}
+								<Menu label="Session actions">
+									<MenuItem icon="search" onClick={() => setOutline(true)}>
+										Find in conversation
+									</MenuItem>
+									<MenuItem icon="pencil" disabled={renameBlocked !== null} onClick={() => setRenaming(true)}>
+										{renameBlocked ? "Rename session · after the first answer" : "Rename session"}
+									</MenuItem>
+									<MenuItem icon="external" onClick={() => openAppWindow(`/sessions/${snapshot.id}`)}>
+										Open in new window
+									</MenuItem>
+									<MenuItem icon="sliders" onClick={() => void navigate(`/settings/advanced?workspace=${snapshot.workspaceId}`)}>
+										Project settings
+									</MenuItem>
+									<MenuItem icon="folder" onClick={() => void navigate(`/workspaces/${snapshot.workspaceId}/sessions`)}>
+										All sessions in {workspaceName}
+									</MenuItem>
+									{snapshot.state === "open"
+										? menuActions(capabilities.data).map((spec) => (
+												<MenuItem
+													key={spec.action}
+													icon={ACTION_ICONS[spec.action]}
+													disabled={!!controlling}
+													onClick={() => openComposerAction(snapshot.id, spec.action)}
+												>
+													{spec.title}…
+												</MenuItem>
+											))
+										: null}
+									{snapshot.state === "open" && capabilities.data?.commands
+										? MENU_FORMS.map((form) => (
+												<MenuItem
+													key={form.name}
+													icon="bolt"
+													disabled={!!controlling}
+													onClick={() => openComposerForm(snapshot.id, form.name)}
+												>
+													{form.title}…
+												</MenuItem>
+											))
+										: null}
+									<MenuItem icon="clock" disabled={snapshot.state !== "open"} onClick={() => void navigate("?rewind=1")}>
+										Restore files…
+									</MenuItem>
+									<MenuItem
+										icon="arrowDown"
+										disabled={snapshot.state !== "open"}
+										onClick={() => void navigate("?download=html")}
+									>
+										Export transcript as HTML
+									</MenuItem>
+									<MenuItem
+										icon="arrowDown"
+										disabled={snapshot.state !== "open"}
+										onClick={() => void navigate("?download=markdown")}
+									>
+										Export transcript as Markdown
+									</MenuItem>
+									<MenuItem
+										icon="close"
+										tone="danger"
+										disabled={!canClose || controlling}
+										onClick={() => requestClose({ id, workspaceId: snapshot.workspaceId, title, currentTurnId: null })}
+									>
+										Close session
+									</MenuItem>
+								</Menu>
+								<Suspense fallback={null}>
+									<RewindHost client={client} snapshot={snapshot} onTurn={transcript.revealTurn} />
+								</Suspense>
+								<Link
+									className="wb-chip wb-chip--place"
+									to={`/workspaces/${snapshot.workspaceId}/sessions`}
+									title={workspaceRoot ? `All sessions in ${workspaceRoot}` : "All sessions in this project"}
+								>
+									<Icon name="folder" />
+									<span>{workspaceName}</span>
+								</Link>
+								{chip ? (
+									<span className="wb-chip wb-chip--status" data-tone={chip.tone} role="status">
+										{chip.tone === "working" ? <PancodePulse size={PULSE_SIZE.inline} /> : null}
+										<span>{chip.label}</span>
+										{snapshot.recoveredOrphan ? <span>· recovered after a server interruption</span> : null}
+									</span>
+								) : null}
+								<div className="wb-bar__end">
+									<RefreshButton
+										fetching={session.isFetching}
+										updatedAt={session.dataUpdatedAt}
+										failed={Boolean(session.error) || connection === "Reconnecting…" || connection === "Not connected"}
+										onRefresh={() => void session.refetch()}
+										label="Refresh session"
+									/>
+									<OutputDetailPicker value={outputDetail} onChange={setOutputDetail} />
+									<button
+										type="button"
+										className="wb-chip conversation__find"
+										aria-label="Find in conversation"
+										title="Find a request or response in this conversation"
+										onClick={() => setOutline(true)}
+									>
+										<Icon name="search" /> <span>Find</span>
+									</button>
+									<PaneToggles
+										client={client}
+										sessionId={snapshot.id}
+										workspaceRoot={workspaceRoot}
+										open={pane.open}
+										view={pane.view}
+										ids={ids}
+										onToggle={pane.toggle}
+									/>
+								</div>
+							</TopBar>
+							<section className="wb-bar__readings" aria-label="Session readings">
+								<ReadoutStrip client={client} sessionId={snapshot.id} turnRunning={running} />
 								<TelemetryChips
 									client={client}
 									sessionId={snapshot.id}
@@ -594,37 +629,8 @@ function SessionView({ client, id }: { client: Client; id: string }) {
 									turns={snapshot.turns}
 									onOpen={pane.show}
 								/>
-								<ReadoutStrip client={client} sessionId={snapshot.id} turnRunning={running} />
-							</div>
-							<div className="wb-bar__end">
-								<RefreshButton
-									fetching={session.isFetching}
-									updatedAt={session.dataUpdatedAt}
-									failed={Boolean(session.error) || connection === "Reconnecting…" || connection === "Not connected"}
-									onRefresh={() => void session.refetch()}
-									label="Refresh session"
-								/>
-								<OutputDetailPicker value={outputDetail} onChange={setOutputDetail} />
-								<button
-									type="button"
-									className="wb-chip conversation__find"
-									aria-label="Find in conversation"
-									title="Find a request or response in this conversation"
-									onClick={() => setOutline(true)}
-								>
-									<Icon name="search" /> <span>Find</span>
-								</button>
-								<PaneToggles
-									client={client}
-									sessionId={snapshot.id}
-									workspaceRoot={workspaceRoot}
-									open={pane.open}
-									view={pane.view}
-									ids={ids}
-									onToggle={pane.toggle}
-								/>
-							</div>
-						</TopBar>
+							</section>
+						</div>
 						<div className="conversation__approval">
 							{connection === "Reconnecting…" || connection === "Not connected" || session.error ? (
 								<ConversationBanner

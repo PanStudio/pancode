@@ -14,6 +14,7 @@ import type { Client } from "./client.js";
 import { clock } from "./clock.js";
 import { FrameEventBuffer } from "./frame-buffer.js";
 import { finishedOperationInvalidations } from "./operation-request-model.js";
+import { CONTEXT_OPERATION_REFRESH_KEYS, matchesSessionReadPrefix } from "./session-refresh-model.js";
 import { advanceSessionReadScope, resetSessionBuffers, SESSION_CACHES, sessionBuffer } from "./sessions.js";
 import { releaseStreamReads } from "./stream-gate.js";
 
@@ -257,18 +258,9 @@ export function subscribe(
 				}
 				// Completed context work changes accounting and the session's durable projections.
 				if (delta.type === "context.activity" && delta.payload.activity.operation?.outcome !== undefined) {
-					for (const key of [
-						"session-context",
-						"session-context-work",
-						"session-usage",
-						"session-artifacts",
-						"session-tree",
-						"session-board",
-					]) {
-						const keys = refreshReads.get(delta.payload.resource) ?? new Set<string>();
-						keys.add(key);
-						refreshReads.set(delta.payload.resource, keys);
-					}
+					const keys = refreshReads.get(delta.payload.resource) ?? new Set<string>();
+					for (const key of CONTEXT_OPERATION_REFRESH_KEYS) keys.add(key);
+					refreshReads.set(delta.payload.resource, keys);
 				}
 				// A sealed evidence bundle changes what the evidence and record reads return.
 				if (delta.type === "evidence.ready")
@@ -362,11 +354,22 @@ export function subscribe(
 				// A replacement runtime or branch cannot inherit the previous read's successful data.
 				void queries.resetQueries({ queryKey: [key, id] });
 			}
-		for (const [id, keys] of refreshReads)
-			for (const key of keys) {
-				void queries.cancelQueries({ queryKey: [key, id] });
-				void queries.invalidateQueries({ queryKey: [key, id] });
+		for (const [id, keys] of refreshReads) {
+			if (keys.size === 0) continue;
+			if (keys.size === 1) {
+				const key = keys.values().next().value;
+				if (key !== undefined) {
+					void queries.cancelQueries({ queryKey: [key, id] });
+					void queries.invalidateQueries({ queryKey: [key, id] });
+				}
+				continue;
 			}
+			const batch: ReadonlySet<string> = new Set(keys);
+			const predicate = ({ queryKey }: { readonly queryKey: readonly unknown[] }) =>
+				matchesSessionReadPrefix(queryKey, id, batch);
+			void queries.cancelQueries({ predicate });
+			void queries.invalidateQueries({ predicate, refetchType: "active" });
+		}
 		let operatorMetrics = false;
 		for (const id of new Set([...telemetry.keys(), ...finished])) {
 			const keys = telemetry.get(id) ?? new Set<string>();

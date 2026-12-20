@@ -345,17 +345,23 @@ export interface ToolCardProps {
 
 const TOOK_TITLE = "Time the engine spent on this call";
 
-export const ToolCard = memo(function ToolCard({ item, options, agent = null, elapsed = null, detail }: ToolCardProps) {
-	const [hookDetail] = useOutputDetail();
-	const outputDetail = detail ?? hookDetail;
+interface ResolvedToolCardProps {
+	readonly item: TimelineItem;
+	readonly options: PresentOptions | undefined;
+	readonly agent: string | null;
+	readonly elapsed: string | null;
+	readonly detail: OutputDetail;
+}
+
+const ToolCardBody = memo(function ToolCardBody({ item, options, agent, elapsed, detail }: ResolvedToolCardProps) {
 	const card = presentTool(item, options ?? {});
 	const [userOpen, setUserOpen] = useState<boolean | null>(null);
-	const [trackedDetail, setTrackedDetail] = useState<OutputDetail>(outputDetail);
-	if (trackedDetail !== outputDetail) {
-		setTrackedDetail(outputDetail);
+	const [trackedDetail, setTrackedDetail] = useState<OutputDetail>(detail);
+	if (trackedDetail !== detail) {
+		setTrackedDetail(detail);
 		setUserOpen(null);
 	}
-	const open = userOpen ?? toolOpensAtDetail(card, outputDetail);
+	const open = userOpen ?? toolOpensAtDetail(card, detail);
 	return (
 		<details
 			className={`tool-card is-${card.body}`}
@@ -402,11 +408,23 @@ export const ToolCard = memo(function ToolCard({ item, options, agent = null, el
 					<FactStrip facts={card.facts} />
 					{card.note === null ? null : <p className="tool-card__note">{card.note}</p>}
 					<Locations locations={card.locations} headline={card.headline} />
-					<Body card={card} status={item.status} detail={outputDetail} />
+					<Body card={card} status={item.status} detail={detail} />
 					<ToolImages view={toolImagesView(item, card.name)} />
 					<RawDisclosure item={item} />
 				</div>
 			) : null}
 		</details>
 	);
+});
+
+function ToolCardWithPreference({ item, options, agent, elapsed }: Omit<ResolvedToolCardProps, "detail">) {
+	const [detail] = useOutputDetail();
+	return <ToolCardBody item={item} options={options} agent={agent} elapsed={elapsed} detail={detail} />;
+}
+
+export const ToolCard = memo(function ToolCard({ item, options, agent = null, elapsed = null, detail }: ToolCardProps) {
+	if (detail === undefined) {
+		return <ToolCardWithPreference item={item} options={options} agent={agent} elapsed={elapsed} />;
+	}
+	return <ToolCardBody item={item} options={options} agent={agent} elapsed={elapsed} detail={detail} />;
 });

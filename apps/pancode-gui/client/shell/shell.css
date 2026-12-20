@@ -30,7 +30,7 @@
 	--wb-side: 320px;
 	--wb-aside: 400px;
 	--wb-gap: 8px;
-	--wb-radius: var(--radius-md);
+	--wb-radius: var(--radius-lg);
 	--wb-row: 40px;
 	display: grid;
 	grid-template-columns: var(--wb-side) minmax(0, 1fr) 0;
@@ -231,8 +231,8 @@
 	display: flex;
 	align-items: center;
 	gap: var(--space-3);
-	height: 42px;
-	padding: 0 var(--space-3);
+	min-height: 42px;
+	padding: var(--space-1) var(--space-3);
 	width: 100%;
 	text-align: left;
 }
@@ -258,10 +258,17 @@
 	letter-spacing: 0.02em;
 }
 /* A router link marks its page with aria-current; a button marks its view with data-active. */
-.wb-action:is([data-active="true"], [aria-current="page"]) {
+.wb-action:is([data-active="true"], [aria-current="page"]),
+.wb-action:is([data-active="true"], [aria-current="page"]):hover:not(:disabled),
+.wb-action:is([data-active="true"], [aria-current="page"]):active:not(:disabled) {
 	background: var(--accent-soft);
 	color: var(--ink);
 	box-shadow: inset 2px 0 0 var(--accent);
+}
+.wb-action:is([data-active="true"], [aria-current="page"]):focus-visible {
+	box-shadow:
+		inset 2px 0 0 var(--accent),
+		0 0 0 2px var(--focus-halo);
 }
 .wb-action:is([data-active="true"], [aria-current="page"]) .icon {
 	color: var(--accent);
@@ -281,6 +288,13 @@
 	font-weight: 500;
 	letter-spacing: 0.01em;
 	color: var(--ink-muted);
+}
+.wb-side__heading h2 {
+	font-family: var(--font-mono);
+	font-size: var(--text-caption);
+	font-weight: 500;
+	letter-spacing: var(--tracking-instrument);
+	text-transform: uppercase;
 }
 .wb-side__label {
 	padding: var(--space-4) var(--space-3) var(--space-1);
@@ -324,7 +338,7 @@
 	min-height: 0;
 	overflow-y: auto;
 	margin: 0 calc(var(--space-1) * -1);
-	padding: 0 var(--space-1) var(--space-3);
+	padding: var(--space-1) var(--space-1) var(--space-3);
 	scrollbar-gutter: stable;
 }
 .wb-side__tasks:focus-visible {
@@ -334,9 +348,9 @@
 	margin-bottom: var(--space-1);
 }
 .wb-project__head {
-	position: relative;
 	display: flex;
 	align-items: center;
+	gap: var(--space-1);
 }
 .wb-project__toggle {
 	display: flex;
@@ -344,14 +358,17 @@
 	gap: var(--space-3);
 	flex: 1;
 	min-width: 0;
-	height: var(--wb-row);
-	padding: 0 var(--space-3);
+	min-height: var(--wb-row);
+	padding: var(--space-1) var(--space-3);
 	text-align: left;
 	color: var(--ink-muted);
+	font-family: var(--font-ui);
+	font-size: var(--text-meta);
 	font-weight: 500;
 }
 .wb-project[data-current="true"] .wb-project__toggle {
 	color: var(--ink);
+	font-weight: 600;
 }
 .wb-project[data-current="true"] .wb-project__toggle .icon {
 	color: var(--secondary);
@@ -367,13 +384,17 @@
 	white-space: nowrap;
 }
 .wb-project__new {
-	position: absolute;
-	right: 2px;
-	opacity: 0;
+	flex: none;
+	width: 32px;
+	height: 32px;
+	color: var(--ink-muted);
 }
-.wb-project__head:hover .wb-project__new,
-.wb-project__new:focus-visible {
-	opacity: 1;
+.wb-project__head:hover .wb-project__new:not(:disabled),
+.wb-project__new:hover:not(:disabled),
+.wb-project__new:focus-visible,
+.wb-project__new.wb-icon:hover:not(:disabled) .icon,
+.wb-project__new.wb-icon:focus-visible .icon {
+	color: var(--ink);
 }
 .wb-tasks {
 	list-style: none;
@@ -397,25 +418,26 @@
 	}
 }
 .wb-task {
-	position: relative;
 	display: flex;
 	align-items: center;
+	gap: var(--space-1);
 	border-radius: var(--radius-sm);
 }
 .wb-task__main {
+	container: task-row / inline-size;
 	display: flex;
+	flex-wrap: wrap;
 	align-items: center;
-	gap: var(--space-2);
+	gap: var(--space-1) var(--space-2);
 	flex: 1;
 	min-width: 0;
-	height: var(--wb-row);
-	padding: 0 var(--space-3) 0 var(--space-3);
+	min-height: var(--wb-row);
+	padding: var(--space-1) var(--space-3);
 	text-align: left;
 	color: var(--ink);
-}
-.wb-task[data-selected="true"] .wb-task__main {
-	background: var(--accent-soft);
-	box-shadow: inset 2px 0 0 var(--accent);
+	font-family: var(--font-ui);
+	font-size: var(--text-meta);
+	font-weight: 500;
 }
 .wb-task__glyph {
 	display: inline-grid;
@@ -425,40 +447,56 @@
 	height: 16px;
 }
 .wb-task__title {
-	flex: 1;
+	flex: 1 1 0;
 	min-width: 0;
 	overflow: hidden;
 	text-overflow: ellipsis;
 	white-space: nowrap;
 }
-.wb-task__age {
+.wb-task__state {
 	flex: none;
-	font-size: var(--text-exact);
+	font-size: var(--text-instrument);
+	font-weight: 500;
+	color: var(--ink-muted);
+	white-space: nowrap;
+}
+.wb-task__age {
+	flex: 0 1 auto;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+	font-size: var(--text-instrument);
+	font-weight: 400;
 	color: var(--ink-muted);
 	font-variant-numeric: tabular-nums;
 }
-.wb-task__menu {
-	position: absolute;
-	right: var(--space-1);
-	opacity: 0;
+.wb-task[data-selected="true"] .wb-task__main,
+.wb-task[data-selected="true"] .wb-task__main:hover:not(:disabled),
+.wb-task[data-selected="true"] .wb-task__main:active:not(:disabled) {
+	background: var(--accent-soft);
+	box-shadow: inset 2px 0 0 var(--accent);
 }
-.wb-task:hover .wb-task__menu,
-.wb-task:focus-within .wb-task__menu,
-.wb-task__menu:has(.wb-menu[open]) {
-	opacity: 1;
+.wb-task[data-selected="true"] .wb-task__main:focus-visible {
+	box-shadow:
+		inset 2px 0 0 var(--accent),
+		0 0 0 2px var(--focus-halo);
 }
-.wb-task:hover .wb-task__age,
-.wb-task:focus-within:has(.wb-task__menu) .wb-task__age,
-.wb-task:has(.wb-menu[open]) .wb-task__age {
-	visibility: hidden;
+.wb-task[data-selected="true"] .wb-task__title {
+	color: var(--ink);
+	font-weight: 600;
 }
-@media (pointer: coarse) {
-	.wb-task__menu {
-		opacity: 1;
-	}
+@container task-row (max-width: 190px) {
 	.wb-task__age {
-		visibility: hidden;
+		display: none;
 	}
+	.wb-task__state {
+		flex: 1 0 100%;
+		padding-inline-start: calc(16px + var(--space-2));
+	}
+}
+.wb-task__menu {
+	flex: none;
 }
 .wb-dot {
 	width: 7px;
@@ -474,10 +512,11 @@
 }
 .wb-more,
 .wb-link {
-	display: block;
+	display: flex;
+	align-items: center;
 	width: 100%;
-	height: 28px;
-	padding: 0 var(--space-3) 0 var(--space-6);
+	min-height: 28px;
+	padding: var(--space-1) var(--space-3) var(--space-1) var(--space-6);
 	text-align: left;
 	font-size: var(--text-exact);
 	color: var(--ink-muted);
@@ -485,6 +524,7 @@
 .wb-link {
 	display: inline;
 	width: auto;
+	min-height: 0;
 	height: auto;
 	padding: 0;
 	text-decoration: underline;
@@ -752,6 +792,9 @@
 	overflow: hidden;
 	text-overflow: ellipsis;
 }
+button.wb-chip {
+	cursor: pointer;
+}
 a.wb-chip:hover,
 button.wb-chip:hover:not(:disabled) {
 	color: var(--ink);
@@ -760,19 +803,33 @@ button.wb-chip:hover:not(:disabled) {
 .wb-chip[data-tone="working"] {
 	color: var(--status-running-fg);
 }
-/* Live figures: tabular so a ticking number never shifts its neighbours, and never squeezed. */
+/* Live figures: tabular so a ticking number never shifts its neighbours. */
 .wb-chip--meter,
 .wb-chip--figure {
 	flex: none;
-	font: 500 var(--text-exact) / 1 var(--font-mono);
+	font: 500 var(--text-instrument) / var(--leading-tight) var(--font-mono);
 	font-variant-numeric: tabular-nums;
 	color: var(--ink);
-	cursor: pointer;
 }
-.wb-chip--meter {
-	color: var(--accent);
+.wb-chip__label {
+	font-family: var(--font-ui);
+	font-size: var(--text-meta);
+	font-weight: 500;
+	color: var(--ink-muted);
+}
+.wb-chip__qualifier {
+	font-family: var(--font-ui);
+	font-size: var(--text-instrument);
+	font-weight: 400;
+	color: var(--status-neutral-fg);
+}
+.wb-chip__value {
+	display: inline-flex;
+	align-items: center;
+	min-inline-size: 0;
 }
 .wb-ring {
+	flex: none;
 	width: 18px;
 	height: 18px;
 	transform: rotate(-90deg);
@@ -785,21 +842,25 @@ button.wb-chip:hover:not(:disabled) {
 	stroke: var(--line);
 }
 .wb-ring__fill {
-	stroke: var(--accent);
+	stroke: var(--ink);
 	stroke-linecap: round;
 	transition: stroke-dasharray var(--motion-base) var(--ease-standard);
 }
 .wb-chip--meter[data-tone="warn"] .wb-ring__fill {
-	stroke: var(--status-warn-line);
+	stroke: var(--status-warn-fg);
 }
 .wb-chip--meter[data-tone="warn"] {
 	color: var(--status-warn-fg);
 }
 .wb-chip--meter[data-tone="full"] .wb-ring__fill {
-	stroke: var(--status-fail-line);
+	stroke: var(--status-fail-fg);
 }
 .wb-chip--meter[data-tone="full"] {
 	color: var(--status-fail-fg);
+}
+.wb-chip--meter[data-tone="warn"] .wb-chip__label,
+.wb-chip--meter[data-tone="full"] .wb-chip__label {
+	color: inherit;
 }
 /* A pending approval is an action waiting on the operator, so the chip and the rail dot take the
    action tokens the approval strip uses, not the warning ramp. */
@@ -828,18 +889,6 @@ button.wb-chip:hover:not(:disabled) {
 	border-color: transparent;
 	background: var(--wb-hover);
 	color: var(--ink);
-}
-.wb-bar :is(.wb-chip--meter, .wb-chip--figure):hover:not(:disabled) {
-	box-shadow: inset 0 -1px 0 var(--accent-line);
-}
-.wb-bar .wb-chip--figure:hover:not(:disabled) {
-	color: var(--accent);
-}
-.wb-bar .wb-chip--meter[data-tone="warn"]:hover:not(:disabled) {
-	color: var(--status-warn-fg);
-}
-.wb-bar .wb-chip--meter[data-tone="full"]:hover:not(:disabled) {
-	color: var(--status-fail-fg);
 }
 .wb-bar a.wb-chip:active,
 .wb-bar button.wb-chip:active:not(:disabled) {
@@ -876,30 +925,6 @@ button.wb-chip:hover:not(:disabled) {
 /* A figure is the server's display, read whole (#434), never cut to the chip cap. */
 .wb-bar :is(.wb-chip--meter, .wb-chip--figure) {
 	max-width: none;
-}
-/* The live readings take the room the title leaves, right-aligned, and shrink only once the title and the project's
-   name are at their minimums. A reading that still does not fit wraps onto a second line the bar hides, so it shows
-   whole or not at all, and the controls after it never leave the bar.
-   On a wide bar the basis is every reading on one line, so a long title gives way before a reading does. Once the
-   bar is narrow enough that some reading will wrap out anyway, the basis drops to one ring's width, so the title is
-   not squeezed for readings nobody sees. */
-.wb-bar__readings {
-	display: flex;
-	flex: 1 1 auto;
-	flex-wrap: wrap;
-	align-content: flex-start;
-	align-items: center;
-	justify-content: flex-end;
-	column-gap: var(--space-2);
-	min-width: 0;
-	height: 30px;
-	overflow: hidden;
-}
-/* So the readings' clip never cuts an explanation, it is fixed where `placePanel` anchors it. */
-.wb-bar .explain__panel {
-	position: fixed;
-	top: calc(var(--explain-top, 0px) + var(--space-2));
-	left: calc(var(--explain-left, 0px) + var(--explain-shift, 0px));
 }
 /* Before the bar runs out of room, the end controls drop their words; each keeps its accessible name. */
 @container bar (max-width: 1120px) {
@@ -938,33 +963,16 @@ button.wb-chip:hover:not(:disabled) {
 		min-width: 0;
 	}
 }
-@container bar (max-width: 60rem) {
-	.wb-bar__readings {
-		flex-basis: 0;
-		min-width: 5.5rem;
-	}
-}
-/* On a phone-width bar the readings and the project's name give up their room before the controls leave the bar.
-   The drawer's bar at a 561–650 px window is still this tight: the floors alone summed past it at 40rem. */
+/* On a phone-width bar the project's name gives up its room before the controls leave the bar. */
 @container bar (max-width: 40rem) {
-	.wb-bar__readings {
-		min-width: 0;
-	}
 	.wb-bar .wb-chip--place {
 		min-width: min(6ch, 20%);
 	}
 }
 @container bar (max-width: 760px) {
-	.wb-bar .wb-chip__tokens {
-		display: none;
-	}
 	.wb-bar__title {
 		min-width: min(10ch, 30%);
 	}
-}
-/* The two figures sit as one reading: the ring and its share, then the spend. */
-.wb-bar .wb-chip--meter + .wb-chip--figure {
-	margin-inline-start: calc(var(--space-1) * -1);
 }
 
 /* ---- phones: the rail becomes a drawer ------------------------------------- */
@@ -981,8 +989,8 @@ button.wb-chip:hover:not(:disabled) {
 		inset: 0 auto 0 0;
 		z-index: var(--layer-modal);
 		width: min(86vw, 320px);
-		background: var(--surface);
-		border-right: 1px solid var(--line);
+		background: var(--overlay);
+		border-right: 1px solid var(--line-strong);
 		visibility: hidden;
 		transform: translateX(-100%);
 		transition:
@@ -1158,6 +1166,103 @@ button.wb-chip:hover:not(:disabled) {
 	position: relative;
 }
 
+/* The readings band sits beneath the top bar on --surface: non-clipping, wrapping, and empty-collapsing
+   so autonomy, context, quota and spend stay visible and reachable without stealing the title row. */
+.wb-bar__readings {
+	container: readings / inline-size;
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	column-gap: var(--space-2);
+	row-gap: var(--space-1);
+	min-inline-size: 0;
+	height: auto;
+	overflow: visible;
+}
+.wb-bar__readings:empty {
+	display: none;
+}
+.wb-bar__readings:has(.wb-chip) {
+	padding: var(--space-1) var(--space-3);
+	border-top: 1px solid var(--line);
+	border-bottom: 1px solid var(--line);
+	background: var(--surface);
+}
+.wb-bar__readings .wb-chip {
+	height: auto;
+	min-height: 32px;
+	max-width: 100%;
+	min-inline-size: 0;
+	margin: 0;
+	padding: var(--space-1) var(--space-2);
+	border-color: transparent;
+	border-radius: var(--radius-sm);
+	background: transparent;
+	white-space: normal;
+	overflow: visible;
+	text-overflow: clip;
+	flex-wrap: wrap;
+	column-gap: var(--space-2);
+	row-gap: var(--space-1);
+	overflow-wrap: anywhere;
+	transition:
+		background var(--motion-fast) var(--ease-standard),
+		color var(--motion-fast) var(--ease-standard);
+}
+.wb-bar__readings .wb-chip > span {
+	overflow: visible;
+	text-overflow: clip;
+	overflow-wrap: anywhere;
+}
+.wb-bar__readings :is(.wb-chip--meter, .wb-chip--figure) {
+	flex: 0 1 auto;
+	max-width: 100%;
+	font: 500 var(--text-instrument) / var(--leading-tight) var(--font-mono);
+	font-variant-numeric: tabular-nums;
+}
+.wb-bar__readings button.wb-chip:hover:not(:disabled) {
+	border-color: transparent;
+	background: var(--wb-hover);
+	color: var(--ink);
+}
+.wb-bar__readings button.wb-chip:active:not(:disabled) {
+	background: var(--wb-active);
+}
+.wb-bar__readings .explain > summary {
+	display: inline-flex;
+	align-items: center;
+	min-height: 32px;
+	padding-inline: var(--space-1);
+	cursor: pointer;
+}
+.wb-bar__readings .explain > summary:hover {
+	background: var(--wb-hover);
+	color: var(--ink);
+}
+/* Anchor explanations to the viewport where `placePanel` measures them. */
+.wb-bar .explain__panel,
+.wb-bar__readings .explain__panel {
+	position: fixed;
+	top: calc(var(--explain-top, 0px) + var(--space-2));
+	left: calc(var(--explain-left, 0px) + var(--explain-shift, 0px));
+}
+
+/* Task-row action menu triggers stay muted until the row or menu is active. */
+.wb-task__menu .wb-menu > summary {
+	width: 32px;
+	height: 32px;
+	color: var(--ink-muted);
+}
+.wb-task:hover .wb-task__menu .wb-menu > summary,
+.wb-task:focus-within .wb-task__menu .wb-menu > summary,
+.wb-task__menu .wb-menu[open] > summary,
+.wb-task__menu .wb-menu > summary:hover,
+.wb-task__menu .wb-menu > summary:focus-visible,
+.wb-task__menu .wb-menu > summary.wb-icon:hover .icon,
+.wb-task__menu .wb-menu > summary.wb-icon:focus-visible .icon {
+	color: var(--ink);
+}
+
 /* Touch screens have no chords to print, and a narrow bar keeps the title rather than the project chip. */
 @media (pointer: coarse) {
 	.wb-action kbd {
@@ -1301,14 +1406,15 @@ button.wb-chip:hover:not(:disabled) {
 /* ---- delete confirmation on a task row ------------------------------------- */
 .wb-task__confirm {
 	display: flex;
+	flex-wrap: wrap;
 	margin: 0;
 	border: 0;
 	flex: 1;
 	align-items: center;
 	gap: var(--space-2);
 	min-width: 0;
-	height: var(--wb-row);
-	padding: 0 var(--space-1) 0 var(--space-3);
+	min-height: var(--wb-row);
+	padding: var(--space-1) var(--space-1) var(--space-1) var(--space-3);
 	font-size: var(--text-meta);
 }
 .wb-task__confirm span {
@@ -1327,6 +1433,34 @@ button.wb-chip:hover:not(:disabled) {
 .wb-task__confirm .wb-task__delete {
 	border-color: var(--status-fail-line);
 	color: var(--status-fail-fg);
+}
+@media (max-width: 760px), (pointer: coarse) {
+	.wb-side .wb-icon,
+	.wb-project__new,
+	.wb-task__menu .wb-menu > summary {
+		width: 44px;
+		height: 44px;
+		min-width: 44px;
+		min-height: 44px;
+	}
+	.wb-action {
+		min-height: 44px;
+	}
+	.wb-project__toggle,
+	.wb-task__main,
+	.wb-more,
+	.wb-project__history {
+		min-height: 44px;
+		padding-inline: var(--space-2);
+	}
+	.wb-task__confirm button {
+		min-height: 44px;
+		height: auto;
+	}
+	.wb-bar__readings button.wb-chip,
+	.wb-bar__readings .explain > summary {
+		min-height: 44px;
+	}
 }
 
 /* Activation can wait for a conversation or setup prompt. Keep that state visible in both shells. */

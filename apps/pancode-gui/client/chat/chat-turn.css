@@ -27,8 +27,15 @@
 	contain-intrinsic-size: auto 320px;
 }
 .chat-turn + .chat-turn {
+	margin-top: calc(var(--space-5) - var(--space-6));
 	border-top: 1px solid var(--line);
-	padding-top: var(--space-6);
+	padding-top: var(--space-5);
+}
+@media (max-width: 760px) {
+	.chat-turn + .chat-turn {
+		margin-top: calc(var(--space-4) - var(--space-6));
+		padding-top: var(--space-4);
+	}
 }
 .chat-turn:focus-visible {
 	outline: 2px solid var(--focus);
@@ -372,9 +379,10 @@
 .reasoning__summary {
 	cursor: pointer;
 	display: flex;
-	align-items: baseline;
+	align-items: center;
 	gap: var(--space-2);
 	min-width: 0;
+	min-height: 36px;
 	padding: var(--space-1) var(--space-2);
 	margin-left: calc(-1 * var(--space-2));
 	border-radius: var(--radius-sm);
@@ -454,14 +462,16 @@
 /* Activity is a quiet line in the record, not a card inside the response. Opened, it lists one line
    per call; each line opens to its own evidence. */
 .activity {
+	container: activity / inline-size;
 	min-width: 0;
 }
 .activity__summary {
 	cursor: pointer;
 	display: flex;
-	align-items: baseline;
+	align-items: center;
 	gap: var(--space-2);
 	min-width: 0;
+	min-height: 36px;
 	width: fit-content;
 	max-width: 100%;
 	padding: var(--space-1) var(--space-2);
@@ -469,6 +479,7 @@
 	border: 1px solid transparent;
 	border-radius: var(--radius-sm);
 	color: var(--ink-muted);
+	font-family: var(--font-ui);
 	font-size: var(--text-meta);
 	line-height: var(--leading-tight);
 	list-style: none;
@@ -498,6 +509,8 @@
 }
 .activity__glyph {
 	flex: none;
+	width: 1.25em;
+	text-align: center;
 	font-family: var(--font-mono);
 	color: var(--ink-muted);
 }
@@ -515,6 +528,8 @@
 }
 .activity__label {
 	flex: none;
+	font-family: var(--font-ui);
+	font-size: var(--text-meta);
 	font-weight: 600;
 	color: inherit;
 	white-space: nowrap;
@@ -530,8 +545,90 @@
 	white-space: nowrap;
 	min-width: 0;
 }
+.activity--action .activity__current {
+	color: var(--ink);
+}
 .activity__current::before {
 	content: "· ";
+}
+@container activity (max-width: 36rem) {
+	.activity--action:not(.activity--solo) > .activity__summary {
+		display: grid;
+		grid-template-columns: 1.25em minmax(0, 1fr) auto;
+		align-items: baseline;
+		row-gap: var(--space-1);
+		column-gap: var(--space-2);
+		width: 100%;
+		padding-block: var(--space-2);
+	}
+	.activity--action:not(.activity--solo) > .activity__summary > .activity__glyph {
+		grid-column: 1;
+		grid-row: 1;
+	}
+	.activity--action:not(.activity--solo) > .activity__summary > .activity__label {
+		grid-column: 2;
+		grid-row: 1;
+		white-space: normal;
+	}
+	.activity--action:not(.activity--solo) > .activity__summary::after {
+		grid-column: 3;
+		grid-row: 1;
+	}
+	.activity--action:not(.activity--solo) > .activity__summary > .activity__current {
+		grid-column: 2 / -1;
+		grid-row: 2;
+		white-space: normal;
+		overflow: visible;
+		text-overflow: clip;
+		overflow-wrap: anywhere;
+	}
+	.activity--action:not(.activity--solo) > .activity__summary > .activity__current::before {
+		content: none;
+	}
+}
+@supports not (container-type: inline-size) {
+	@media (max-width: 760px) {
+		.activity--action:not(.activity--solo) > .activity__summary {
+			display: grid;
+			grid-template-columns: 1.25em minmax(0, 1fr) auto;
+			align-items: baseline;
+			row-gap: var(--space-1);
+			column-gap: var(--space-2);
+			width: 100%;
+			padding-block: var(--space-2);
+		}
+		.activity--action:not(.activity--solo) > .activity__summary > .activity__glyph {
+			grid-column: 1;
+			grid-row: 1;
+		}
+		.activity--action:not(.activity--solo) > .activity__summary > .activity__label {
+			grid-column: 2;
+			grid-row: 1;
+			white-space: normal;
+		}
+		.activity--action:not(.activity--solo) > .activity__summary::after {
+			grid-column: 3;
+			grid-row: 1;
+		}
+		.activity--action:not(.activity--solo) > .activity__summary > .activity__current {
+			grid-column: 2 / -1;
+			grid-row: 2;
+			white-space: normal;
+			overflow: visible;
+			text-overflow: clip;
+			overflow-wrap: anywhere;
+		}
+		.activity--action:not(.activity--solo) > .activity__summary > .activity__current::before {
+			content: none;
+		}
+	}
+}
+@media (max-width: 760px), (pointer: coarse) {
+	.activity__summary,
+	.reasoning__summary {
+		min-height: 44px;
+		margin-left: 0;
+	}
 }
 .activity__rows {
 	list-style: none;

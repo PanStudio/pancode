@@ -65,12 +65,24 @@
 .newtask__composer {
 	width: 100%;
 }
+.newtask__composer .composer__tools {
+	flex: 0 1 auto;
+	min-inline-size: 0;
+	max-inline-size: 100%;
+}
+.newtask__composer .composer__route-actions {
+	flex: 1 1 auto;
+	flex-wrap: wrap;
+	max-inline-size: 100%;
+	min-inline-size: 0;
+}
 .newtask__composer .composer__submit.primary {
 	width: auto;
 	gap: var(--space-2);
 	padding-inline: var(--space-4);
 	border-radius: var(--radius-md);
 	font-size: var(--text-meta);
+	font-weight: 600;
 	white-space: nowrap;
 }
 .newtask__composer :where(.composer__submit) .icon {
@@ -228,10 +240,13 @@
 	border-color: var(--accent);
 }
 
-/* Workspace disclosure: native Enter/Space to open, Tab through its ordinary buttons. */
+/* Workspace disclosure: native Enter/Space to open, Tab through its ordinary buttons.
+   Anchored to the composer box (not 100vw) so long paths stay inside the composer width. */
 .ws-menu {
-	position: relative;
+	position: static;
 	margin: 0;
+	min-inline-size: 0;
+	max-inline-size: 100%;
 	font-size: inherit;
 	color: inherit;
 }
@@ -244,13 +259,14 @@
 }
 .ws-menu__panel {
 	position: absolute;
-	left: 0;
-	bottom: calc(100% + 6px);
+	inset-inline-start: 0;
+	bottom: calc(100% + var(--space-2));
 	z-index: var(--layer-popover);
 	display: grid;
 	gap: var(--space-1);
-	min-width: 18rem;
-	max-width: min(26rem, calc(100vw - 32px));
+	width: max-content;
+	min-width: 0;
+	max-width: min(26rem, 100cqi);
 	max-height: 18rem;
 	overflow-y: auto;
 	margin: 0;
@@ -265,7 +281,7 @@
 	align-items: center;
 	gap: var(--space-3);
 	width: 100%;
-	min-height: 0;
+	min-height: 36px;
 	padding: var(--space-2) var(--space-3);
 	border: 0;
 	border-radius: var(--radius-sm);
@@ -301,7 +317,9 @@
 /* In the composer's row the workspace is the same frameless control as the working-freedom chip
    beside it in a conversation, not the shell's bordered pill. */
 .ws-menu .wb-chip {
-	height: 32px;
+	height: auto;
+	min-height: 36px;
+	max-width: 100%;
 	padding: var(--space-1) var(--space-3);
 	border-color: transparent;
 	border-radius: var(--radius-sm);
@@ -321,6 +339,36 @@
 	width: var(--icon-sm);
 	height: var(--icon-sm);
 	margin-inline-start: calc(var(--space-1) * -1);
+}
+/* On a narrow composer show the open workspace list in flow beneath its summary so field and choices stay reachable. */
+@container composer (max-width: 440px) {
+	.newtask__composer .composer__tools:has(.ws-menu[open]) {
+		flex: 1 1 100%;
+		width: 100%;
+	}
+	.ws-menu[open] {
+		width: 100%;
+	}
+	.ws-menu__panel {
+		position: static;
+		width: 100%;
+		min-width: 0;
+		max-width: 100%;
+		max-height: min(14rem, 32dvh);
+		margin-top: var(--space-2);
+	}
+}
+@media (max-width: 760px) {
+	.newtask__composer.composer {
+		padding: var(--space-3);
+	}
+}
+@media (max-width: 760px), (pointer: coarse) {
+	.ws-menu .wb-chip,
+	.ws-menu__panel button,
+	.newtask__context > summary {
+		min-height: 44px;
+	}
 }
 
 @container (max-width: 480px) {

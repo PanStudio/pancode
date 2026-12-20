@@ -83,6 +83,7 @@ export const TelemetryChips = memo(function TelemetryChips({
 							strokeDasharray={`${(meter.percent / 100) * RING} ${RING}`}
 						/>
 					</svg>
+					<span className="wb-chip__label">Context</span>
 					{share === null ? (
 						<span className="sr-only">{meter.text}</span>
 					) : share.fromShare ? (
@@ -90,6 +91,7 @@ export const TelemetryChips = memo(function TelemetryChips({
 					) : (
 						<span>{share.text}</span>
 					)}
+					{lastKnown ? <span className="wb-chip__qualifier">last known</span> : null}
 				</div>
 			) : null}
 			{quota ? (
@@ -107,10 +109,14 @@ export const TelemetryChips = memo(function TelemetryChips({
 			{figures.cost !== null || figures.tokens !== null ? (
 				<div id={spendId} className="wb-chip wb-chip--figure" title={SOURCE_TITLE[spend.source]}>
 					{figures.tokens !== null ? (
-						<Explained client={client} label="Tokens" value={figures.tokens} factRef={spend.refs.tokens} />
+						<span className="wb-chip__value">
+							<Explained client={client} label="Tokens" value={figures.tokens} factRef={spend.refs.tokens} />
+						</span>
 					) : null}
 					{figures.cost !== null ? (
-						<Explained client={client} label="Cost" value={figures.cost} factRef={spend.refs.cost} />
+						<span className="wb-chip__value">
+							<Explained client={client} label="Cost" value={figures.cost} factRef={spend.refs.cost} />
+						</span>
 					) : null}
 				</div>
 			) : null}
