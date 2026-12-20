@@ -69,9 +69,10 @@ export async function seatAttempt(
 	ref: LedgerSeatRef,
 	board = true,
 	held?: DispatchRequest["heldAttempt"],
+	cwd?: string,
 ): Promise<AttemptLedgerSeat | null> {
 	try {
-		const ledger = await hostLedger(ref.id);
+		const ledger = await hostLedger(ref.id, undefined, cwd);
 		const open = ledger
 			.collective(ref.collective)
 			?.attempts.some((view) => view.id === held?.attempt && view.member === held.member && view.end === undefined);
@@ -85,10 +86,10 @@ export async function seatAttempt(
 
 /** The request's seat: a peer seat with a board, or a host-recorded seat without one. */
 export function seatRequest(
-	req: Pick<DispatchRequest, "ledger" | "seat" | "heldAttempt">,
+	req: Pick<DispatchRequest, "ledger" | "seat" | "heldAttempt" | "cwd">,
 ): Promise<AttemptLedgerSeat | null> {
-	if (req.ledger !== undefined) return seatAttempt(req.ledger, true, req.heldAttempt);
-	return req.seat === undefined ? Promise.resolve(null) : seatAttempt(req.seat, false, req.heldAttempt);
+	if (req.ledger !== undefined) return seatAttempt(req.ledger, true, req.heldAttempt, req.cwd);
+	return req.seat === undefined ? Promise.resolve(null) : seatAttempt(req.seat, false, req.heldAttempt, req.cwd);
 }
 
 /** Assign a scheduled retry its attempt on the failed attempt's collective; its launch takes it through `heldAttempt`. */

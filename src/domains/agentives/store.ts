@@ -38,6 +38,7 @@ import {
 	scanLedger,
 	segmentPath,
 } from "./segment.js";
+import { workspaceKeyOf } from "./workspace.js";
 
 /** `read-only`: the chain is damaged, entries before the damage stay readable. */
 export type LedgerStoreState = "open" | "read-only" | "fenced" | "failed" | "closed";
@@ -55,6 +56,7 @@ export class AgentLedgerError extends Error {
 /** What the views read: one ledger's entries in seq order and the flow sets they cite. */
 export interface LedgerSource {
 	readonly ledger: string;
+	readonly workspace?: string | undefined;
 	readonly epoch: number;
 	readonly entries: readonly LedgerEntry[];
 	readonly flows: ReadonlyMap<string, FlowRestrictionSet>;
@@ -70,6 +72,7 @@ export interface LedgerStoreOptions {
 	/** True while the caller still owns the session or fleet root the ledger belongs to. False fences the writer. */
 	owned: () => boolean;
 	root?: string;
+	workspace?: string;
 	now?: () => Date;
 }
 
@@ -111,6 +114,8 @@ export class LedgerStore implements LedgerSource {
 	readonly ledger: string;
 	readonly epoch: number;
 	readonly damage: string | null;
+	private workspaceKey: string | undefined;
+	private workspaceHeaderPending = false;
 	private readonly flowSets: Map<string, FlowRestrictionSet>;
 	private readonly log: LedgerEntry[];
 	private readonly mailLog: MailLine[];
@@ -137,6 +142,7 @@ export class LedgerStore implements LedgerSource {
 		this.ledger = scan.ledger;
 		this.epoch = state === "open" ? scan.epoch + 1 : scan.epoch;
 		this.damage = scan.damage;
+		this.workspaceKey = scan.workspace ?? workspaceKeyOf(options.workspace) ?? undefined;
 		this.flowSets = scan.flows;
 		this.log = scan.entries;
 		this.mailLog = scan.mail;
@@ -149,6 +155,19 @@ export class LedgerStore implements LedgerSource {
 
 	get state(): LedgerStoreState {
 		return this.current;
+	}
+
+	get workspace(): string | undefined {
+		return this.workspaceKey;
+	}
+
+	/** Bind the canonical workspace key once known, when not already set. */
+	bindWorkspace(cwd: string): void {
+		if (this.workspaceKey !== undefined) return;
+		const resolved = workspaceKeyOf(cwd);
+		if (resolved === null) return;
+		this.workspaceKey = resolved;
+		if (this.segment > 0) this.workspaceHeaderPending = true;
 	}
 
 	get entries(): readonly LedgerEntry[] {
@@ -185,7 +204,8 @@ export class LedgerStore implements LedgerSource {
 			prev: "0".repeat(64),
 		};
 		const size = this.checkEntry(entry);
-		if (this.segment === 0 || this.segmentBytes + size > SEGMENT_MAX_BYTES) this.queueHeader(at);
+		if (this.segment === 0 || this.workspaceHeaderPending || this.segmentBytes + size > SEGMENT_MAX_BYTES)
+			this.queueHeader(at);
 		if (flow !== undefined && flowSet !== undefined && !this.flowSets.has(flow)) {
 			this.flowSets.set(flow, flowSet);
 			this.queueLine({ t: "flow", digest: flow, set: flowSet, prev: this.head as string } satisfies FlowLine);
@@ -208,7 +228,8 @@ export class LedgerStore implements LedgerSource {
 		const size = encodeLedgerLine({ ...line, prev: "0".repeat(64) }).length;
 		if (size > MAIL_LINE_MAX_BYTES)
 			throw new AgentLedgerError("refused", `mail ${rec.kind} line is ${size} bytes, over ${MAIL_LINE_MAX_BYTES}`);
-		if (this.segment === 0 || this.segmentBytes + size > SEGMENT_MAX_BYTES) this.queueHeader(at);
+		if (this.segment === 0 || this.workspaceHeaderPending || this.segmentBytes + size > SEGMENT_MAX_BYTES)
+			this.queueHeader(at);
 		line.prev = this.head as string;
 		this.queueLine(line);
 		this.mailLog.push(line);
@@ -265,6 +286,7 @@ export class LedgerStore implements LedgerSource {
 	}
 
 	private queueHeader(at: string): void {
+		this.workspaceHeaderPending = false;
 		this.segment = this.segment === 0 ? this.diskNewest + 1 : this.segment + 1;
 		this.segmentBytes = 0;
 		const header: SegmentHeader = {
@@ -275,6 +297,7 @@ export class LedgerStore implements LedgerSource {
 			epoch: this.epoch,
 			prev: this.head,
 			at,
+			...(this.workspaceKey === undefined ? {} : { workspace: this.workspaceKey }),
 		};
 		this.queueLine(header);
 	}

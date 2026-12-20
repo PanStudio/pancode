@@ -194,7 +194,8 @@ export function checkProposedBody(
 		case "release": {
 			const [claim] = refs;
 			if (refs.length !== 1 || claim?.body.kind !== "claim") return "release cites exactly one claim in refs";
-			if (!sameAuthor(claim.author, author)) return `${claim.id} is not your claim; release only your own`;
+			if (claim.collective !== view.id || !sameAuthor(claim.author, author))
+				return `${claim.id} is not your claim; release only your own`;
 			const held = view.board.claims.find((candidate) => candidate.id === claim.id);
 			return held?.active === true ? null : `${claim.id} is no longer held`;
 		}

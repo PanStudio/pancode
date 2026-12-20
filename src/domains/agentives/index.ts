@@ -73,5 +73,7 @@ export {
 	onHostLedgerAppend,
 	readCollective,
 	readLedgerSource,
+	readWorkspaceLedgers,
 	releaseHostLedger,
+	workspaceSharedEntries,
 } from "./writer-registry.js";

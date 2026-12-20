@@ -11,7 +11,7 @@
 import type { FlowRestrictionSet } from "../../core/flow-restrictions.js";
 import type { LedgerEntry, LedgerWireEntry } from "../../lib/worker-wire/agentives.js";
 import type { BarrierIndex, LedgerReader } from "./audience.js";
-import { visibleTo } from "./audience.js";
+import { isCrossCollectiveSharedKind, visibleTo } from "./audience.js";
 import type { AgentivesState } from "./fold.js";
 import { foldLedger } from "./fold.js";
 import type { LedgerSource } from "./store.js";
@@ -51,10 +51,51 @@ function noteBarrier(barriers: Map<string, number>, entry: LedgerEntry): void {
 	barriers.set(entry.collective, Math.max(barriers.get(entry.collective) ?? 0, entry.body.round));
 }
 
+/** Collectives belonging to a blinded contest: `competitors` collectives and per-slot `peers` teams sharing their `root`. */
+function isolatedCollectivesOf(entries: readonly LedgerEntry[]): ReadonlySet<string> {
+	const competitorsRoots = new Set<string>();
+	const isolated = new Set<string>();
+	const peersWithRoot: Array<{ collective: string; root: string }> = [];
+	for (const entry of entries) {
+		if (entry.body.kind !== "collective.open") continue;
+		if (entry.body.form === "competitors") {
+			isolated.add(entry.collective);
+			if (entry.body.root !== undefined) competitorsRoots.add(entry.body.root);
+		} else if (entry.body.form === "peers" && entry.body.root !== undefined) {
+			peersWithRoot.push({ collective: entry.collective, root: entry.body.root });
+		}
+	}
+	if (competitorsRoots.size > 0) {
+		for (const peer of peersWithRoot) {
+			if (competitorsRoots.has(peer.root)) isolated.add(peer.collective);
+		}
+	}
+	return isolated;
+}
+
+/** Whether contest blinding isolates a member reader in `readerCollective` from entries in `entryCollective`. */
+export function contestIsolated(
+	entries: readonly LedgerEntry[],
+	readerCollective: string,
+	entryCollective: string,
+): boolean {
+	if (readerCollective === entryCollective) return false;
+	const isolated = isolatedCollectivesOf(entries);
+	return isolated.has(readerCollective) || isolated.has(entryCollective);
+}
+
+function entryIsolated(isolated: ReadonlySet<string> | null, reader: LedgerReader, entry: LedgerEntry): boolean {
+	if (isolated === null || reader.role !== "member" || entry.collective === reader.collective) return false;
+	return isolated.has(reader.collective) || isolated.has(entry.collective);
+}
+
 /** The reader's entries, in seq order. */
 export function visibleEntries(source: LedgerSource, reader: LedgerReader): LedgerEntry[] {
 	const barriers: BarrierIndex = barriersOf(source.entries);
-	return source.entries.filter((entry) => visibleTo(reader, entry, barriers, source.flows));
+	const isolated = reader.role === "member" ? isolatedCollectivesOf(source.entries) : null;
+	return source.entries.filter(
+		(entry) => !entryIsolated(isolated, reader, entry) && visibleTo(reader, entry, barriers, source.flows),
+	);
 }
 
 export function viewEntry(entry: LedgerEntry): LedgerViewEntry {
@@ -81,11 +122,12 @@ export function deltas(
 	if (from.seq > headSeq(source)) return { resync: true, ledger: source.ledger, reason: "the cursor is past the head" };
 	const entries = source.entries;
 	const barriers = barriersOf(entries.slice(0, from.seq));
+	const isolated = reader.role === "member" ? isolatedCollectivesOf(entries) : null;
 	const page: LedgerViewEntry[] = [];
 	let seq = from.seq;
 	let bytes = 0;
 	for (const entry of entries.slice(from.seq)) {
-		if (opensScanned(reader, entry, entries)) {
+		if (opensScanned(reader, entry, entries, isolated, barriers)) {
 			if (page.length > 0)
 				return { resync: false, ledger: source.ledger, cursor: { epoch: source.epoch, seq }, entries: page, more: true };
 			return {
@@ -95,7 +137,7 @@ export function deltas(
 			};
 		}
 		noteBarrier(barriers, entry);
-		if (visibleTo(reader, entry, barriers, source.flows)) {
+		if (!entryIsolated(isolated, reader, entry) && visibleTo(reader, entry, barriers, source.flows)) {
 			const view = viewEntry(entry);
 			const size = Buffer.byteLength(JSON.stringify(view));
 			if (page.length > 0 && bytes + size > maxBytes) {
@@ -130,13 +172,14 @@ export function workerPage(
 ): WorkerLedgerPage {
 	const entries = source.entries;
 	const barriers = barriersOf(entries.slice(0, after));
+	const isolated = reader.role === "member" ? isolatedCollectivesOf(entries) : null;
 	const page: LedgerWireEntry[] = [];
 	const flows = new Map<string, FlowRestrictionSet>();
 	let head = after;
 	let bytes = 0;
 	for (const entry of entries.slice(after)) {
 		noteBarrier(barriers, entry);
-		if (visibleTo(reader, entry, barriers, source.flows)) {
+		if (!entryIsolated(isolated, reader, entry) && visibleTo(reader, entry, barriers, source.flows)) {
 			const { prev: _, ...wire } = entry;
 			const size = Buffer.byteLength(JSON.stringify(wire));
 			if (page.length > 0 && bytes + size > maxBytes) break;
@@ -154,16 +197,40 @@ function barrierRound(entry: LedgerEntry): number {
 	return entry.body.kind === "round.barrier" ? entry.body.round : 0;
 }
 
-/** A barrier in the member's collective that opens another seat's round entries, which this reader scanned hidden. */
-function opensScanned(reader: LedgerReader, entry: LedgerEntry, entries: readonly LedgerEntry[]): boolean {
-	if (reader.role !== "member" || entry.body.kind !== "round.barrier" || entry.collective !== reader.collective)
-		return false;
-	const prefix = `round:${entry.body.round}:`;
-	return entries.some(
-		(earlier) =>
-			earlier.seq < entry.seq &&
-			earlier.collective === reader.collective &&
-			earlier.aud.startsWith(prefix) &&
-			earlier.aud.slice(prefix.length) !== reader.member,
-	);
+/** A barrier that opens earlier round entries this reader scanned hidden, in its own or a shared peer collective. */
+function opensScanned(
+	reader: LedgerReader,
+	entry: LedgerEntry,
+	entries: readonly LedgerEntry[],
+	isolated: ReadonlySet<string> | null,
+	barriers: BarrierIndex,
+): boolean {
+	if (reader.role !== "member" || entry.body.kind !== "round.barrier") return false;
+	const barrierRoundNum = entry.body.round;
+	if (entry.collective === reader.collective) {
+		const prefix = `round:${barrierRoundNum}:`;
+		return entries.some(
+			(earlier) =>
+				earlier.seq < entry.seq &&
+				earlier.collective === reader.collective &&
+				earlier.aud.startsWith(prefix) &&
+				earlier.aud.slice(prefix.length) !== reader.member,
+		);
+	}
+	if (reader.shareAcrossCollectives === false || entryIsolated(isolated, reader, entry)) return false;
+	const prior = barriers.get(entry.collective) ?? 0;
+	if (barrierRoundNum <= prior) return false;
+	return entries.some((earlier) => {
+		if (
+			earlier.seq >= entry.seq ||
+			earlier.collective !== entry.collective ||
+			!earlier.aud.startsWith("round:") ||
+			!isCrossCollectiveSharedKind(earlier.body.kind)
+		) {
+			return false;
+		}
+		const [, round] = earlier.aud.split(":");
+		const roundNum = Number(round);
+		return roundNum > prior && roundNum <= barrierRoundNum;
+	});
 }
