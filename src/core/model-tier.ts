@@ -36,7 +36,7 @@ const SMALL_PARAMETERS_B = 20;
 /** A catalog cloud model needs at least this window to count as frontier. */
 const FRONTIER_CONTEXT_WINDOW = 128_000;
 /** Ids that name a provider's reduced variant: fast and cheap, not its strongest. */
-const REDUCED_VARIANT = /(?:^|[^a-z])(?:mini|nano|haiku|lite|small|tiny)(?![a-z])/;
+const REDUCED_VARIANT = /(?:^|[^a-z])(?:mini|nano|haiku|lite|small|tiny|helium)(?![a-z])/;
 /** `8b`, `1.5b`, `70b`; the char before the digits may not be a letter, so `a9b` (active experts) is skipped. */
 const PARAMETER_HINT = /(?:^|[^a-z0-9.])(\d+(?:\.\d+)?)b(?![a-z0-9])/g;
 
@@ -61,7 +61,7 @@ function parameterHintB(modelId: string): number | null {
  *    ids that carry one are open weights operators serve themselves.
  * 3. A cloud or subscription model in the Pi catalog with a window of at
  *    least 128,000 tokens is `frontier`, unless its id names a reduced
- *    variant (mini, nano, haiku, lite, small, tiny), which stays `standard`.
+ *    variant (mini, nano, haiku, lite, small, tiny, helium), which stays `standard`.
  * 4. Everything else is `standard`: a local-native or protocol route with no
  *    size hint, an unknown window, a model the catalog does not list.
  */

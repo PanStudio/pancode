@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { simpleRequestStructure } from "../../../core/cache-telemetry.js";
 import { trackCallFetch } from "../../../core/call-failure.js";
+import type { ThinkingLevel } from "../../../core/defaults.js";
 import { telemetryCallInContext } from "../../../core/telemetry/producer.js";
 import type { CallRouteOrigin } from "../../../core/telemetry/schemas.js";
 /**
@@ -352,12 +353,13 @@ interface OneShotChannelInput {
 	readonly connectionId: string;
 	readonly model: string | null;
 	readonly routeOrigin?: CallRouteOrigin;
+	readonly thinkingLevel?: ThinkingLevel;
 	readonly port: OneShotPort;
 	readonly signal: AbortSignal;
 }
 
 export function createOneShotChannel(input: OneShotChannelInput): Channel {
-	const { connectionId, model, port, signal } = input;
+	const { connectionId, model, thinkingLevel, port, signal } = input;
 	return {
 		wire: "oneshot",
 		async batch(prompt, schema, maxTokens) {
@@ -366,6 +368,7 @@ export function createOneShotChannel(input: OneShotChannelInput): Channel {
 					engine: input.engine,
 					connectionId,
 					model,
+					...(thinkingLevel !== undefined ? { thinkingLevel } : {}),
 					...(input.routeOrigin !== undefined ? { route: input.routeOrigin } : {}),
 					system: prompt.system,
 					user: prompt.user,
