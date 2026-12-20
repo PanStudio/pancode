@@ -93,20 +93,13 @@ export interface InteractiveInputRuntimeDeps {
 		cycleScopedModelBackward(): void;
 		/** Send the innermost running command or attached dispatch to the background and notice the outcome (#58). */
 		backgroundActiveDispatch(): void;
-		/**
-		 * Expand or collapse the managed-window Projects/Fleet side rail; absent when unmounted. With `focus` it enters
-		 * the rail instead, expanding it if needed and never collapsing a visible one (keys spec row E).
-		 */
-		toggleSidebar?(options?: { readonly fromLeader?: boolean; readonly focus?: boolean }): boolean;
-		/** Currently rendered column width of the pinned side rail (`0` when hidden or unmounted). */
-		getSideRailWidth?(): number;
 		/** Show or hide the context board, or say why it cannot show. */
 		toggleContextBoard(): void;
-		/** The rails the actions menu can focus, `left` the side rail and `right` the context board (keys spec row F). */
+		/** The context board rail the actions menu can focus (keys spec row F). */
 		railFocus?: {
 			focused(): RailFocusOwner | null;
-			canFocus(side: "left" | "right"): boolean;
-			focus(side: "left" | "right"): boolean;
+			canFocus(side: "right"): boolean;
+			focus(side: "right"): boolean;
 		};
 		/** The thread header above the transcript, absent without a session; `focus` blurs any focused rail first. */
 		headerFocus?: {
@@ -460,14 +453,13 @@ const BLOCKING_MODAL_STATES: ReadonlySet<OverlayState> = new Set([
 ]);
 
 /**
- * Allow unmodified clicks on the side rail, footer status line / expanded footer,
+ * Allow unmodified clicks on the footer status line / expanded footer,
  * open leader menu, dock return marker, and non-blocking dock `[×]` close target
  * through internal panel overlays while keeping drag-selection over the panel body
  * and blocking modals (`approval`, `ask-user`, decision islands) strictly protected.
  */
 function createChromePointerGate(
 	tui: ApplicationInputTui | undefined,
-	canSwitchPanel: () => boolean,
 	isBlockingModal: () => boolean,
 	isLeaderOpen: () => boolean,
 	isDockMouseOverlayOpen: () => boolean,
@@ -475,7 +467,6 @@ function createChromePointerGate(
 	dockCloseAt: (x: number, y: number) => boolean,
 	getDockHeight?: () => number,
 	getFooterHeight?: () => number,
-	getSideRailWidth?: () => number,
 ): { track(data: string): void; allowOverlay(data: string): boolean } {
 	let active = false;
 	return {
@@ -493,7 +484,6 @@ function createChromePointerGate(
 			const row = Number(match[3]);
 			const buttonKind = button & 3;
 			const blocking = isBlockingModal();
-			const railWidth = (buttonKind === 0 || buttonKind === 2) && canSwitchPanel() ? (getSideRailWidth?.() ?? 0) : 0;
 			const termRows = tui.terminal.rows;
 			const footerRows = !blocking ? (getFooterHeight?.() ?? 0) : 0;
 			const inFooter = buttonKind === 0 && footerRows > 0 && row > termRows - footerRows;
@@ -508,12 +498,7 @@ function createChromePointerGate(
 				dockRows > 0 &&
 				row >= dockTopRow &&
 				row <= termRows - footerRows;
-			active =
-				(col >= 1 && col <= railWidth) ||
-				(buttonKind === 0 && dockLatestAt(col - 1, row - 1)) ||
-				inFooter ||
-				inDockClose ||
-				inDockInteractive;
+			active = (buttonKind === 0 && dockLatestAt(col - 1, row - 1)) || inFooter || inDockClose || inDockInteractive;
 		},
 		allowOverlay(data: string): boolean {
 			if (!(tui instanceof TuiAltScreen)) return false;
@@ -542,7 +527,6 @@ function buildKeyActionDeps(
 	deps: InteractiveInputRuntimeDeps,
 	getController: () => ApplicationController,
 	clearDraft: () => boolean,
-	fromLeader = false,
 ): InteractiveInputKeyActionDeps {
 	return {
 		matches: (input, id) => deps.keybindings.matches(input, id),
@@ -557,9 +541,6 @@ function buildKeyActionDeps(
 		requestShutdown: () => void getController().shutdown(),
 		...(deps.actions.suspendProcess ? { suspendProcess: deps.actions.suspendProcess } : {}),
 		toggleStatus: deps.overlay.toggleFooterDashboardState,
-		...(deps.actions.toggleSidebar
-			? { toggleSidebar: () => deps.actions.toggleSidebar?.(fromLeader ? { fromLeader: true } : undefined) ?? false }
-			: {}),
 		...(deps.actions.openPanesManager ? { openPanesManager: deps.actions.openPanesManager } : {}),
 		toggleContextBoard: deps.actions.toggleContextBoard,
 		...(deps.actions.headerFocus ? { focusHeader: () => deps.actions.headerFocus?.focus() ?? false } : {}),
@@ -713,8 +694,7 @@ export function createInteractiveInputRuntime(deps: InteractiveInputRuntimeDeps)
 		deps.requestRender();
 		return true;
 	};
-	const keyActionDeps = (fromLeader = false): InteractiveInputKeyActionDeps =>
-		buildKeyActionDeps(deps, () => controller, clearDraft, fromLeader);
+	const keyActionDeps = (): InteractiveInputKeyActionDeps => buildKeyActionDeps(deps, () => controller, clearDraft);
 	const focused = () => (deps.tui ? focusedComponent(deps.tui) : null);
 	const search = () => (deps.tui instanceof TuiAltScreen && deps.tui.isSearchFocused ? deps.tui : null);
 	const owner = () => keyboardOwner(focused());
@@ -734,18 +714,15 @@ export function createInteractiveInputRuntime(deps: InteractiveInputRuntimeDeps)
 		(SURFACE_ACTION_ORDER as ReadonlyArray<string>).includes(id ?? "") ||
 		(id === "pancode.dictation.toggle" && deps.actions.isDictationActive?.() === true);
 	const panelAction = (id: Keybinding | undefined): boolean =>
-		(PANEL_ACTION_ORDER as ReadonlyArray<string>).includes(id ?? "") ||
-		(id === "pancode.sidebar.toggle" && deps.actions.toggleSidebar !== undefined);
+		(PANEL_ACTION_ORDER as ReadonlyArray<string>).includes(id ?? "");
 	const canSwitchPanel = (): boolean => deps.actions.canSwitchPanel?.() === true;
 	const targets = (): ReadonlyArray<LeaderTarget> => {
-		// Viewport actions work only in the fullscreen layout, the side rail toggle only when mounted, and the header
-		// focus only where a session draws the header.
+		// Viewport actions work only in the fullscreen layout, and the header focus only where a session draws the header.
 		const all = deps.keybindings
 			.leaderTargets()
 			.filter(
 				({ id }) =>
 					(deps.tui instanceof TuiAltScreen || !id?.startsWith("tui.altScreen.")) &&
-					(id !== "pancode.sidebar.toggle" || deps.actions.toggleSidebar !== undefined) &&
 					(id !== "pancode.panes.open" || deps.actions.isPantermShellAvailable?.() === true) &&
 					(id !== "pancode.header.focus" || deps.actions.headerFocus !== undefined),
 			);
@@ -815,18 +792,12 @@ export function createInteractiveInputRuntime(deps: InteractiveInputRuntimeDeps)
 					return { ...row, ...(taken ? { key: "" } : {}) };
 				});
 		if (search() || deps.overlay.getState() !== "closed") return [...builtins, ...ownerRows];
-		// The unlettered Focus rows, distinct from the H and K visibility toggles, offered only where focus can succeed.
+		// The unlettered Focus row, distinct from the K visibility toggle, offered only where focus can succeed.
 		const railFocus = deps.actions.railFocus;
-		const focusRows = railFocus
-			? (
-					[
-						["left", "Focus left rail"],
-						["right", "Focus context board"],
-					] as const
-				).flatMap(([side, label]): LeaderTarget[] =>
-					railFocus.canFocus(side) ? [{ key: "", label, run: () => void railFocus.focus(side) }] : [],
-				)
-			: [];
+		const focusRows: LeaderTarget[] =
+			railFocus?.canFocus("right") === true
+				? [{ key: "", label: "Focus context board", run: () => void railFocus.focus("right") }]
+				: [];
 		const previewRows: LeaderTarget[] =
 			deps.editor.getText().trim().length > 0 && deps.overlay.openPromptPreviewOverlayState
 				? [
@@ -852,7 +823,6 @@ export function createInteractiveInputRuntime(deps: InteractiveInputRuntimeDeps)
 				deps.tui,
 				deps.keybindings,
 				(id) =>
-					(id === "pancode.sidebar.toggle" && deps.actions.toggleSidebar === undefined) ||
 					(id === "pancode.panes.open" && deps.actions.isPantermShellAvailable?.() !== true) ||
 					(id === "pancode.header.focus" && deps.actions.headerFocus === undefined),
 			)
@@ -872,7 +842,7 @@ export function createInteractiveInputRuntime(deps: InteractiveInputRuntimeDeps)
 		}
 		if (surfaceAction(id)) return deps.dispatchAction(id as PancodeKeybinding, keyActionDeps());
 		if (panelAction(id) && canSwitchPanel()) {
-			return deps.dispatchAction(id as PancodeKeybinding, keyActionDeps(id === "pancode.sidebar.toggle"));
+			return deps.dispatchAction(id as PancodeKeybinding, keyActionDeps());
 		}
 		if (id === PERMISSION_COPY_ACTION && deps.overlay.getState() === "permission-confirm") {
 			if (deps.overlay.canCopyPermissionCommand()) deps.overlay.copyPermissionCommand();
@@ -882,7 +852,7 @@ export function createInteractiveInputRuntime(deps: InteractiveInputRuntimeDeps)
 			if (id === ownerAction() && canToggleOwner()) deps.overlay.closeOverlay();
 			return true;
 		}
-		return deps.dispatchAction(id as PancodeKeybinding, keyActionDeps(true));
+		return deps.dispatchAction(id as PancodeKeybinding, keyActionDeps());
 	};
 	let leaderKeys!: ReturnType<typeof createLeaderKeyController>;
 	const menu = deps.tui
@@ -921,7 +891,6 @@ export function createInteractiveInputRuntime(deps: InteractiveInputRuntimeDeps)
 	const isBlockingModal = (): boolean => BLOCKING_MODAL_STATES.has(deps.overlay.getState());
 	const chromePointer = createChromePointerGate(
 		deps.tui,
-		() => !search() && !leaderKeys.isPending() && canSwitchPanel(),
 		isBlockingModal,
 		() => leaderKeys.isPending(),
 		() => deps.overlay.getState() === "panes-manager",
@@ -929,7 +898,6 @@ export function createInteractiveInputRuntime(deps: InteractiveInputRuntimeDeps)
 		(x, y) => deps.editor.dockCloseAt?.(x, y) ?? false,
 		() => deps.editor.dockRenderedHeight?.() ?? 0,
 		deps.actions.getFooterHeight,
-		deps.actions.getSideRailWidth,
 	);
 	const removeReload = deps.keybindings.onReload?.(() => leaderKeys.reset());
 	controller = createApplicationController({
@@ -958,13 +926,11 @@ export function createInteractiveInputRuntime(deps: InteractiveInputRuntimeDeps)
 				quickHelp.open();
 				return true;
 			}
-			// The arrows reach the chrome by where it sits: Agents below the composer, Tasks to the right, the rail to
-			// the left. Only a first press counts, so Down held while walking history back to an empty draft stops
-			// there instead of opening Agents, and a held Left enters the rail once.
+			// The arrows reach the chrome by where it sits: Agents below the composer, Tasks to the right. Only a first
+			// press counts, so Down held while walking history back to an empty draft stops there instead of opening Agents.
 			const panel = matchesKey(data, "down") ? "agents" : matchesKey(data, "right") ? "tasks" : undefined;
-			if (panel !== undefined || matchesKey(data, "left")) {
+			if (panel !== undefined) {
 				if (isKeyRepeat(data)) return true;
-				if (panel === undefined) return deps.actions.toggleSidebar?.({ focus: true }) ?? false;
 				deps.actions.recordFeature?.(panel === "agents" ? "/fleet" : "/tasks");
 				return deps.actions.selectPanel?.(panel) ?? false;
 			}
@@ -1059,8 +1025,7 @@ export function createInteractiveInputRuntime(deps: InteractiveInputRuntimeDeps)
 		matchesEditorHistory: (data) =>
 			deps.keybindings.matches(data, "tui.editor.historyPrevious") ||
 			deps.keybindings.matches(data, "tui.editor.historyNext"),
-		matchesAction: (data, id) =>
-			(id !== "pancode.sidebar.toggle" || deps.actions.toggleSidebar !== undefined) && deps.keybindings.matches(data, id),
+		matchesAction: (data, id) => deps.keybindings.matches(data, id),
 		dispatchAction: (id) => deps.dispatchAction(id, keyActionDeps()),
 		cancelActiveEditorBash: deps.cancelActiveEditorBash,
 		isStreaming: deps.isStreaming,
@@ -1140,7 +1105,6 @@ function matchesRepeatableInput(
 		PANCODE_APP_KEYBINDING_IDS.some(
 			(id) =>
 				id !== "pancode.exit" &&
-				(id !== "pancode.sidebar.toggle" || deps.actions.toggleSidebar !== undefined) &&
 				(id !== "pancode.header.focus" || deps.actions.headerFocus !== undefined) &&
 				deps.keybindings.matches(data, id),
 		)

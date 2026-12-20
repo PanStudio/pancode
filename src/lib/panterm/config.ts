@@ -180,6 +180,10 @@ export const PANTERM_KEY_ALLOWLIST = {
 		action: "Paste",
 		keys: { linux: ["ctrl+shift+v"], win32: ["ctrl+shift+v", "ctrl+v", "shift+insert"], darwin: ["super+v"] },
 	},
+	toggleSidebar: {
+		action: "ToggleSidebar",
+		keys: { linux: ["ctrl+shift+b"], win32: ["ctrl+shift+b"], darwin: ["ctrl+shift+b"] },
+	},
 	newTab: {
 		action: "CreateTab",
 		keys: { linux: ["ctrl+shift+t"], win32: ["ctrl+shift+t"], darwin: ["super+t"] },

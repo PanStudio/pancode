@@ -29,6 +29,7 @@ import {
 import { sanitizeCallTargetText } from "../../lib/call-target/call-target.js";
 import { liveSessionOwner } from "../../lib/heartbeat/live-owner.js";
 import { backOutOneLayer, type EscapeLayers, escapeHintEntry } from "../escape-layers.js";
+import { goalMemberToOpen } from "../goal-actions.js";
 import {
 	buildResponsiveHint,
 	centeredWindow,
@@ -37,7 +38,6 @@ import {
 	FocusBox,
 	showPancodeOverlayFrame,
 } from "../overlay-frame.js";
-import { goalMemberToOpen } from "../sidebar-goals.js";
 import { emptyState, type Fact, factRows, GLYPH, pancodeTheme, positionRow, selectionRow } from "../theme/index.js";
 import { filterPickerEntries, type PickerSessionEntry } from "./session-selector-search.js";
 

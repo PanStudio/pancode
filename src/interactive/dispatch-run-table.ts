@@ -13,6 +13,7 @@ import { isStructuredAnswerText } from "../domains/telemetry/worker-progress.js"
 import { truncateToWidth, visibleWidth } from "../engine/tui.js";
 import { sanitizeCallTargetText } from "../lib/call-target/call-target.js";
 import { redactStreamingSecretString } from "../lib/secrets/redaction.js";
+import { rowNeedsInput } from "./activity-marks.js";
 import type { CouncilGroupView } from "./council-grid.js";
 import { type DispatchBoardItem, earlierSessionsRule, itemFromEarlierSession } from "./dispatch-board-items.js";
 import { planProgressText, planWarnedStepCount } from "./dispatch-plan-card.js";
@@ -36,7 +37,6 @@ import {
 import { classifySettledFailures } from "./footer/fleet-band.js";
 import type { QuotaProviders } from "./quota-view.js";
 import { routeWeeklyQuota } from "./quota-view.js";
-import { rowNeedsInput } from "./sidebar-nav-model.js";
 import type { PancodeTheme } from "./theme/index.js";
 import {
 	GLYPH,

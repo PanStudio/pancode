@@ -1062,10 +1062,10 @@ index 0000000..19fdfde
 +}
 diff --git a/frontends/rioterm/src/layout/panterm_share.rs b/frontends/rioterm/src/layout/panterm_share.rs
 new file mode 100644
-index 0000000..d1ac690
+index 0000000..f4b5889
 --- /dev/null
 +++ b/frontends/rioterm/src/layout/panterm_share.rs
-@@ -0,0 +1,273 @@
+@@ -0,0 +1,282 @@
 +//! PanTerm control: split share adjustments and workspace split-tree snapshots.
 +
 +use super::ContextGrid;
@@ -1193,6 +1193,15 @@ index 0000000..d1ac690
 +    pub fn can_split_leaf(&self, node: NodeId) -> bool {
 +        self.leaf_split_depth(node)
 +            .is_some_and(|depth| depth < MAX_SPLIT_DEPTH)
++    }
++
++    /// Project identity follows the first leaf of the saved split tree, never
++    /// focus, zoom, the last pane that reported a title, or a floating pane.
++    pub(crate) fn primary_pane(&self) -> &Context<T> {
++        self.first_tiled_leaf(self.root_node)
++            .and_then(|node| self.get(node))
++            .map(|item| item.context())
++            .unwrap_or_else(|| self.current())
 +    }
 +
 +    fn first_tiled_leaf(&self, node: NodeId) -> Option<NodeId> {
@@ -1485,10 +1494,10 @@ index 0000000..7d77789
 +}
 diff --git a/frontends/rioterm/src/screen/panterm/chrome.rs b/frontends/rioterm/src/screen/panterm/chrome.rs
 new file mode 100644
-index 0000000..b75a367
+index 0000000..51abeb9
 --- /dev/null
 +++ b/frontends/rioterm/src/screen/panterm/chrome.rs
-@@ -0,0 +1,432 @@
+@@ -0,0 +1,406 @@
 +use super::*;
 +use crate::context::StripSlot;
 +use crate::crosswords::Mode;
@@ -1530,17 +1539,14 @@ index 0000000..b75a367
 +            }
 +            Key::Named(NamedKey::ArrowUp | NamedKey::ArrowDown) => {
 +                let down = key.logical_key == Key::Named(NamedKey::ArrowDown);
-+                let view = self.recovery_view().unwrap_or(island::rail::View::Home);
-+                if let Some(index) = island::rail::adjacent(self.ctx(), view, down) {
++                let current = self.ctx().current_index();
++                let len = self.ctx().len();
++                let next = (1..len)
++                    .map(|n| (current + if down { n } else { len - n }) % len)
++                    .find(|&i| self.ctx().saved_target(i).is_some());
++                if let Some(index) = next {
 +                    self.focus_strip_tab(index, clipboard);
 +                }
-+            }
-+            Key::Named(NamedKey::ArrowLeft | NamedKey::ArrowRight) => {
-+                let Some(view) = self.recovery_view() else {
-+                    return false;
-+                };
-+                let right = key.logical_key == Key::Named(NamedKey::ArrowRight);
-+                self.show_recovery_view(view.step(right));
 +            }
 +            _ => return false,
 +        }
@@ -1551,24 +1557,7 @@ index 0000000..b75a367
 +        self.ctx().current().workspace.offer().is_some()
 +    }
 +
-+    fn recovery_view(&self) -> Option<island::rail::View> {
-+        let size = self.sugarloaf.window_size();
-+        let scale = self.sugarloaf.scale_factor();
-+        if island::rail::width(self.ctx(), size.width / scale, size.height / scale) == 0.0
-+        {
-+            return None;
-+        }
-+        self.renderer.island.as_ref().map(|i| i.recovery_view)
-+    }
-+
-+    fn show_recovery_view(&mut self, view: island::rail::View) {
-+        if let Some(island) = &mut self.renderer.island {
-+            island.recovery_view = view;
-+            self.mark_dirty();
-+        }
-+    }
-+
-+    fn resume_saved_tab(&mut self) {
++    pub(super) fn resume_saved_tab(&mut self) {
 +        if let Err(err) = self.context_manager.resume_tab(&mut self.sugarloaf) {
 +            tracing::error!("{err}");
 +            let pane = self.context_manager.current_mut();
@@ -1622,7 +1611,10 @@ index 0000000..b75a367
 +            return FrameInput::Pass;
 +        };
 +        let chrome = strip.window_chrome;
-+        if chrome == WindowChrome::Native || strip.drag_tab.is_some() {
++        if chrome == WindowChrome::Native
++            || strip.drag_tab.is_some()
++            || strip.sidebar.capturing()
++        {
 +            return FrameInput::Pass;
 +        }
 +        let (px, py) = match event {
@@ -1736,7 +1728,7 @@ index 0000000..b75a367
 +            self.renderer
 +                .island
 +                .as_ref()
-+                .map(|i| i.window_chrome.insets())
++                .map(|i| i.strip_insets())
 +                .unwrap_or_default(),
 +            &self.context_manager,
 +        );
@@ -1748,7 +1740,8 @@ index 0000000..b75a367
 +        let num_tabs = self.context_manager.len();
 +        let scale_factor = self.sugarloaf.scale_factor();
 +
-+        let hovering = num_tabs > 1
++        let hovering = self.sidebar_width(self.sugarloaf.window_size().width / scale_factor) == 0.0
++            && num_tabs > 1
 +            && self.renderer.navigation.island_visible(num_tabs)
 +            && mouse_y <= (ISLAND_HEIGHT * scale_factor) as f64
 +            && {
@@ -1767,7 +1760,7 @@ index 0000000..b75a367
 +        self.apply_close_hover(hovering)
 +    }
 +
-+    fn focus_strip_tab(&mut self, index: usize, clipboard: &mut Clipboard) {
++    pub(super) fn focus_strip_tab(&mut self, index: usize, clipboard: &mut Clipboard) {
 +        if self.ctx().current_index() != index {
 +            self.stop_hint_mode_if_active();
 +            self.cancel_search(clipboard);
@@ -1784,7 +1777,7 @@ index 0000000..b75a367
 +    pub fn handle_strip_click(
 +        &mut self,
 +        window: &rio_window::window::Window,
-+        clipboard: &mut Clipboard,
++        _clipboard: &mut Clipboard,
 +        is_right_click: bool,
 +        chrome_press: Option<ChromePress>,
 +    ) -> bool {
@@ -1813,17 +1806,7 @@ index 0000000..b75a367
 +            let height = self.sugarloaf.window_size().height / scale_factor;
 +            let x = mouse_x as f32 / scale_factor;
 +            let y = mouse_y as f32 / scale_factor;
-+            let left = island::rail::width(self.ctx(), width, height);
-+            if (0.0..left).contains(&x) && y > ISLAND_HEIGHT {
-+                if let Some(choice) = island::rail::View::at(x, y) {
-+                    self.show_recovery_view(choice);
-+                } else if let Some(view) = self.recovery_view() {
-+                    if let Some(index) = island::rail::hit(self.ctx(), view, height, y) {
-+                        self.focus_strip_tab(index, clipboard);
-+                    }
-+                }
-+                return true;
-+            }
++            let left = self.sidebar_width(width);
 +            if island::resume_hit(left, width, height, x, y) {
 +                self.resume_saved_tab();
 +                return true;
@@ -2004,10 +1987,10 @@ index 0000000..6fcaa4b
 +}
 diff --git a/frontends/rioterm/src/screen/panterm/floating.rs b/frontends/rioterm/src/screen/panterm/floating.rs
 new file mode 100644
-index 0000000..a986096
+index 0000000..b9d5a2d
 --- /dev/null
 +++ b/frontends/rioterm/src/screen/panterm/floating.rs
-@@ -0,0 +1,399 @@
+@@ -0,0 +1,396 @@
 +use super::*;
 +use crate::context::panterm::{FloatRect, PaneId, Placement, TabId, WindowOp};
 +use crate::renderer::island::{self, ISLAND_HEIGHT};
@@ -2098,7 +2081,7 @@ index 0000000..a986096
 +                .renderer
 +                .island
 +                .as_ref()
-+                .is_some_and(|i| i.menu.is_some() || i.is_color_picker_open())
++                .is_some_and(|i| i.menu.is_some() || i.is_color_picker_open() || i.sidebar.editing())
 +    }
 +
 +    pub(super) fn float_input(&mut self, event: &WindowEvent, window: &Window) -> bool {
@@ -2147,16 +2130,13 @@ index 0000000..a986096
 +        if self.recovery_active() {
 +            let size = self.sugarloaf.window_size();
 +            let (width, height) = (size.width / scale, size.height / scale);
-+            let rail = island::rail::width(self.ctx(), width, height);
-+            if point[0] < rail * scale
-+                || island::resume_hit(
-+                    rail,
-+                    width,
-+                    height,
-+                    point[0] / scale,
-+                    point[1] / scale,
-+                )
-+            {
++            if island::resume_hit(
++                self.sidebar_width(width),
++                width,
++                height,
++                point[0] / scale,
++                point[1] / scale,
++            ) {
 +                return false;
 +            }
 +        }
@@ -2409,13 +2389,14 @@ index 0000000..a986096
 +}
 diff --git a/frontends/rioterm/src/screen/panterm/mod.rs b/frontends/rioterm/src/screen/panterm/mod.rs
 new file mode 100644
-index 0000000..d2e3c11
+index 0000000..026c0b7
 --- /dev/null
 +++ b/frontends/rioterm/src/screen/panterm/mod.rs
-@@ -0,0 +1,106 @@
+@@ -0,0 +1,112 @@
 +mod chrome;
 +mod commands;
 +mod floating;
++mod sidebar_input;
 +pub mod strip;
 +mod wheel;
 +
@@ -2461,13 +2442,16 @@ index 0000000..d2e3c11
 +
 +    /// Cancel active drags, pointer capture and open strip menus when the window loses focus.
 +    pub(crate) fn on_window_blur(&mut self) -> bool {
-+        let dragged =
-+            self.float_drag.take().is_some() | self.resize_state.take().is_some();
++        let dragged = self.end_sidebar_capture(true)
++            | self.float_drag.take().is_some()
++            | self.resize_state.take().is_some();
 +        if let Some(island) = &mut self.renderer.island {
 +            if island.is_dragging() {
 +                island.cancel_drag();
 +            }
++            island.sidebar.cancel_edit();
 +            island.captured_button = None;
++            island.captured_key = None;
 +            island.window_hover = None;
 +            island.window_pressed = None;
 +            island.menu = None;
@@ -2516,7 +2500,9 @@ index 0000000..d2e3c11
 +                return true;
 +            }
 +        }
-+        self.float_input(event, window) || self.strip_input(event, window, clipboard)
++        self.sidebar_input(event, window, clipboard)
++            || self.float_input(event, window)
++            || self.strip_input(event, window, clipboard)
 +    }
 +}
 diff --git a/frontends/rioterm/src/screen/panterm/wheel.rs b/frontends/rioterm/src/screen/panterm/wheel.rs

@@ -42,6 +42,7 @@ import type { ChatPanel } from "./chat-panel.js";
 import { rehydrateChatPanelFromTurns } from "./chat-renderer.js";
 import { emitCommandNotice } from "./command-fallbacks.js";
 import type { ToolTallySnapshot } from "./footer/widgets.js";
+import { openElsewhereNotice } from "./goal-actions.js";
 import type { OverlayTransitions } from "./overlay-transitions.js";
 import { openCwdFallbackOverlay } from "./overlays/cwd-fallback.js";
 import { openHandoffReviewOverlay } from "./overlays/handoff-review.js";
@@ -50,7 +51,6 @@ import { type OpenSessionOverlayDeps, openSessionOverlay } from "./overlays/sess
 import { openTreeOverlay } from "./overlays/tree-selector.js";
 import { lastTurnSummaryFromLedger, toolCountsFromLedger } from "./session-last-turn.js";
 import { settleChatBeforeSessionSwitch } from "./session-switch-settlement.js";
-import { openElsewhereNotice } from "./sidebar-goals.js";
 import type { TurnSummary } from "./status/index.js";
 
 export interface OverlaySessionLifecycleDeps {

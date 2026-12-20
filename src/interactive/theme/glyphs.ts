@@ -52,8 +52,3 @@ export const RAIL_MARKS: Readonly<Record<RailMark, { readonly glyph: string; rea
 	failed: { glyph: SURFACE_GLYPH.failed, tone: "error" },
 	archived: { glyph: GLYPH.dot, tone: "annotation" },
 };
-
-/** The side rail's controls and FOLDERS marks, one cell each but the ASCII link forms. */
-export const RAIL_GLYPH = asciiOnly()
-	? { expand: ">", collapse: "<", closed: ">", open: "v", link: "->", branch: "git:", to: "=" }
-	: { expand: "»", collapse: "«", closed: "▸", open: "▾", link: "↗", branch: "⎇", to: "→" };

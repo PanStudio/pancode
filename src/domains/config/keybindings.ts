@@ -26,7 +26,6 @@ export interface PancodeAppKeybindings {
 	"pancode.exit": true;
 	"pancode.suspend": true;
 	"pancode.status.toggle": true;
-	"pancode.sidebar.toggle": true;
 	"pancode.panes.open": true;
 	"pancode.context.board": true;
 	"pancode.header.focus": true;
@@ -146,15 +145,6 @@ export const PANCODE_APP_KEYBINDINGS = {
 		repeat: false,
 		leader: "l",
 	},
-	"pancode.sidebar.toggle": {
-		defaultKeys: "alt+h",
-		label: "Side rail",
-		description: "Expand or collapse the Home, Threads and Folders side rail in the PanCode window",
-		scope: "composer",
-		kind: "toggle",
-		repeat: false,
-		leader: "h",
-	},
 	"pancode.panes.open": {
 		defaultKeys: "alt+i",
 		label: "Panes & tabs",
@@ -174,7 +164,7 @@ export const PANCODE_APP_KEYBINDINGS = {
 		repeat: false,
 		leader: "k",
 	},
-	// A menu letter with no direct key, so no global key is added (product spec §9); `h` is the side rail's.
+	// A menu letter with no direct key, so no global key is added (product spec §9).
 	"pancode.header.focus": {
 		defaultKeys: [],
 		label: "Thread header",

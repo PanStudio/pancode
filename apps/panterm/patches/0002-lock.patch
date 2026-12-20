@@ -4,10 +4,26 @@ Date: Sun, 20 Dec 2026 08:00:00 -0600
 Subject: [PATCH] panterm: require managed config and filter actions through panterm_policy
 
 diff --git a/frontends/rioterm/src/bindings/mod.rs b/frontends/rioterm/src/bindings/mod.rs
-index 4c99c3b..e7810f2 100644
+index 4c99c3b..332e6dc 100644
 --- a/frontends/rioterm/src/bindings/mod.rs
 +++ b/frontends/rioterm/src/bindings/mod.rs
-@@ -630,12 +630,14 @@ macro_rules! trigger {
+@@ -239,6 +239,7 @@
+             "togglequake" => Some(Action::ToggleQuake),
+             "scrolltoprevprompt" => Some(Action::ScrollToPrevPrompt),
+             "scrolltonextprompt" => Some(Action::ScrollToNextPrompt),
++            "togglesidebar" => Some(Action::ToggleSidebar),
+             "createtab" => Some(Action::TabCreateNew),
+             "movecurrenttabtoprev" => Some(Action::MoveCurrentTabToPrev),
+             "movecurrenttabtonext" => Some(Action::MoveCurrentTabToNext),
+@@ -422,6 +423,7 @@
+ 
+     /// Create a new Rio tab.
+     TabCreateNew,
++    ToggleSidebar,
+ 
+     /// Move current tab to previous slot.
+     MoveCurrentTabToPrev,
+@@ -630,12 +632,14 @@ macro_rules! trigger {
  }
  
  pub fn default_mouse_bindings() -> Vec<MouseBinding> {
@@ -24,7 +40,7 @@ index 4c99c3b..e7810f2 100644
  }
  
  pub fn default_key_bindings(config: &rio_backend::config::Config) -> Vec<KeyBinding> {
-@@ -764,7 +766,10 @@ pub fn default_key_bindings(config: &rio_backend::config::Config) -> Vec<KeyBind
+@@ -764,7 +768,10 @@ pub fn default_key_bindings(config: &rio_backend::config::Config) -> Vec<KeyBind
      // Add hint bindings
      bindings.extend(create_hint_bindings(&config.hints.rules));
  
@@ -36,7 +52,7 @@ index 4c99c3b..e7810f2 100644
  }
  
  #[derive(Clone, Debug, PartialEq, Eq)]
-@@ -1010,6 +1015,13 @@ pub fn config_key_bindings(
+@@ -1010,6 +1017,13 @@ pub fn config_key_bindings(
      for ckb in config_key_bindings {
          match convert(ckb) {
              Ok(key_binding) => {
@@ -50,7 +66,7 @@ index 4c99c3b..e7810f2 100644
                  // Remove any default binding that would conflict with this user binding
                  // This ensures user bindings always take precedence and prevents conflicts
                  bindings.retain(|b| !b.triggers_match(&key_binding));
-@@ -1168,6 +1180,8 @@ pub fn platform_key_bindings(
+@@ -1168,6 +1182,8 @@ pub fn platform_key_bindings(
              "7", ModifiersState::SUPER; Action::SelectTab(6);
              "8", ModifiersState::SUPER; Action::SelectTab(7);
              "9", ModifiersState::SUPER; Action::SelectLastTab;
@@ -59,7 +75,7 @@ index 4c99c3b..e7810f2 100644
          ));
      }
  
-@@ -1195,6 +1209,7 @@ pub fn platform_key_bindings(
+@@ -1195,6 +1211,7 @@ pub fn platform_key_bindings(
          ));
      }
  
@@ -67,7 +83,7 @@ index 4c99c3b..e7810f2 100644
      key_bindings
  }
  
-@@ -1202,7 +1217,7 @@ pub fn platform_key_bindings(
+@@ -1202,7 +1219,7 @@ pub fn platform_key_bindings(
  #[cfg(not(any(target_os = "macos", target_os = "windows", test)))]
  pub fn platform_key_bindings(
      use_navigation_key_bindings: bool,
@@ -76,7 +92,7 @@ index 4c99c3b..e7810f2 100644
      _: ConfigKeyboard,
  ) -> Vec<KeyBinding> {
      let mut key_bindings = bindings!(
-@@ -1241,23 +1256,12 @@ pub fn platform_key_bindings(
+@@ -1241,23 +1258,12 @@ pub fn platform_key_bindings(
              "[", ModifiersState::CONTROL | ModifiersState::SHIFT; Action::SelectPrevTab;
              "]", ModifiersState::CONTROL | ModifiersState::SHIFT; Action::SelectNextTab;
              "w", ModifiersState::CONTROL | ModifiersState::SHIFT; Action::CloseCurrentSplitOrTab;
@@ -103,7 +119,7 @@ index 4c99c3b..e7810f2 100644
      key_bindings
  }
  
-@@ -1265,12 +1269,13 @@ pub fn platform_key_bindings(
+@@ -1265,12 +1271,13 @@ pub fn platform_key_bindings(
  #[cfg(all(target_os = "windows", not(test)))]
  pub fn platform_key_bindings(
      use_navigation_key_bindings: bool,
@@ -118,7 +134,7 @@ index 4c99c3b..e7810f2 100644
          "c", ModifiersState::CONTROL | ModifiersState::SHIFT; Action::Copy;
          "c", ModifiersState::CONTROL | ModifiersState::SHIFT, +BindingMode::VI; Action::ClearSelection;
          Key::Named(Insert), ModifiersState::SHIFT, ~BindingMode::VI; Action::PasteSelection;
-@@ -1309,25 +1314,14 @@ pub fn platform_key_bindings(
+@@ -1309,25 +1316,14 @@ pub fn platform_key_bindings(
              "w", ModifiersState::CONTROL | ModifiersState::SHIFT; Action::CloseCurrentSplitOrTab;
              "[", ModifiersState::CONTROL | ModifiersState::SHIFT; Action::SelectPrevTab;
              "]", ModifiersState::CONTROL | ModifiersState::SHIFT; Action::SelectNextTab;
@@ -147,7 +163,7 @@ index 4c99c3b..e7810f2 100644
      key_bindings
  }
  
-@@ -1771,7 +1765,7 @@ mod tests {
+@@ -1771,7 +1767,7 @@ mod tests {
          }
          assert_eq!(
              triggered(BindingMode::SEARCH, none, KeyLocation::Numpad),
@@ -156,7 +172,7 @@ index 4c99c3b..e7810f2 100644
          );
      }
  
-@@ -1785,7 +1779,7 @@ mod tests {
+@@ -1785,7 +1781,7 @@ mod tests {
                  none,
                  KeyLocation::Numpad
              ),
@@ -214,10 +230,10 @@ index e6742a9..cae20e9 100644
  impl TerminalOptions {
 diff --git a/frontends/rioterm/src/panterm_policy.rs b/frontends/rioterm/src/panterm_policy.rs
 new file mode 100644
-index 0000000..1d7c1f0
+index 0000000..5013f76
 --- /dev/null
 +++ b/frontends/rioterm/src/panterm_policy.rs
-@@ -0,0 +1,156 @@
+@@ -0,0 +1,157 @@
 +//! Single-purpose PanTerm action policy and fatal startup reporting.
 +//!
 +//! PanTerm exists solely as PanCode's window: PanTerm's own tabs and splits are
@@ -296,6 +312,7 @@ index 0000000..1d7c1f0
 +        // Tabs: PanTerm's own tabs inside the single window; each new tab
 +        // spawns the configured `[shell]` (never a default shell).
 +        Action::TabCreateNew
++        | Action::ToggleSidebar
 +        | Action::MoveCurrentTabToPrev
 +        | Action::MoveCurrentTabToNext
 +        | Action::SelectNextTab

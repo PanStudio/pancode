@@ -31,7 +31,7 @@ and the source disagree, the source in `src/` is authoritative.
 | Install PanCode and connect the first model | [Installation and Lifecycle](guide/installation-and-lifecycle.md) → [Configuration and Connections](guide/configuration-and-connections.md) |
 | Install on an HPC cluster: no root, proxies, airgapped mirrors | [HPC clusters](guide/hpc-clusters.md) |
 | Learn the terminal interface, slash commands and `pancode` commands | [Commands and Modes](guide/commands-and-modes.md) |
-| Work inside the PanCode window: Panos at home, side rails, agent tabs and panes, the window folder hook, attach, files and the Board | [The PanCode window, panels, files and the Board](guide/panes-and-files.md) |
+| Work inside the PanCode window: Panos at home, PanTerm sidebar, agent tabs and panes, the window folder hook, attach, files and the Board | [The PanCode window, panels, files and the Board](guide/panes-and-files.md) |
 | Ask PanCode to show you around, and read the recipe it follows | [Show Me Around](guide/show-me-around.md) |
 | Make the shortcuts work in your terminal, editor, multiplexer and keyboard layout | [Keyboard and Terminals](guide/keyboard-and-terminals.md) |
 | Understand what PanCode may read, change, or execute | [Sandbox and Safety](guide/sandbox-and-safety.md) → [Safety Model](architecture/safety-model.md) |
@@ -100,8 +100,8 @@ in your browser.
 | The extension API's entry points for writing an extension, plugin, tool or MCP server, and `pancode extensions init\|validate\|test` (unstable) | [Extension API (unstable)](guide/sdk.md) |
 | Package manifests and component references | [Authoring Plugins](guide/authoring-plugins.md) |
 | Extensions: code in its own process, capability envelope, sandbox, hooks, runtime tools, commands, workspaces, and lifecycle | [Extensions](guide/harness-extensions.md) |
-| TUI layout, responsive behavior, themes, contrast and window fonts, structured diffs, Expanded Footer, interaction rules, `/routes`, Agents side rail, dictation, and PanTerm 0.5.32-17 integration | [TUI Design](architecture/tui-design.md) |
-| The PanCode window: Panos at home, the `HOME`, `THREADS` and `FOLDERS` side rail, agent tabs and interactive worker view tabs, `Alt+~` quick shell pane, the window folder hook, and viewing files from the `@` list | [The PanCode window, panels, files and the Board](guide/panes-and-files.md) |
+| TUI layout, responsive behavior, themes, contrast and window fonts, structured diffs, Expanded Footer, interaction rules, `/routes`, thread header, dictation, and PanTerm integration | [TUI Design](architecture/tui-design.md) |
+| The PanCode window: Panos at home, native PanTerm sidebar, agent tabs and interactive worker view tabs, `Alt+~` quick shell pane, the window folder hook, and viewing files from the `@` list | [The PanCode window, panels, files and the Board](guide/panes-and-files.md) |
 | The Board panel and `/views board`: the Data, Chart and Experiment views built from the facts each turn produced | [The Board panel](guide/panes-and-files.md#the-board-panel) |
 | The agent's `browser` tool: pages, Playwright scripts, dev servers, screenshots, host grants and attaching to a running browser | [Browser](guide/tool-usage.md#browser-drive-a-headless-browser-session) |
 | Attach a second terminal, SSH client or PanCode window pane to an interactive, headless or ACP session (`/attach observe\|approve\|pair`, `--attach`, `pancode session attach`) and keep full terminals running with `pancode --persist` | [Attach to a running session](guide/panes-and-files.md#attach-to-a-running-session) · [Interactive slash commands](guide/commands-and-modes.md#interactive-slash-commands) |

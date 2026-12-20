@@ -4,7 +4,7 @@ Date: Sun, 20 Dec 2026 08:00:00 -0600
 Subject: [PATCH] panterm: connect Rio layout, mouse, renderer and screen to PanTerm panes and sidebar
 
 diff --git a/frontends/rioterm/src/layout/mod.rs b/frontends/rioterm/src/layout/mod.rs
-index 741eed6..c50a04d 100644
+index 741eed6..e9819f2 100644
 --- a/frontends/rioterm/src/layout/mod.rs
 +++ b/frontends/rioterm/src/layout/mod.rs
 @@ -1,5 +1,8 @@
@@ -437,7 +437,30 @@ index 741eed6..c50a04d 100644
                  return true;
              }
          }
-@@ -1671,6 +1777,9 @@ impl<T: rio_backend::event::EventListener> ContextGrid<T> {
+@@ -1187,6 +1293,22 @@
+         }
+     }
+ 
++    /// Supply the full window size even if a freshly spawned grid inherited
++    /// a single pane's content dimensions. Taffy removes each margin once;
++    /// apply_size notifies the PTY only when the resulting size changes.
++    pub(crate) fn reflow_window(
++        &mut self,
++        width: f32,
++        height: f32,
++        left: f32,
++        sugarloaf: &mut Sugarloaf,
++    ) {
++        self.width = width;
++        self.height = height;
++        self.update_scaled_margin(Margin { left, ..self.scaled_margin });
++        self.update_dimensions(sugarloaf);
++    }
++
+     pub fn update_scaled_margin(&mut self, scaled_margin: Margin) {
+         self.scaled_margin = scaled_margin;
+         // Keep the taffy root size in sync with the new margins,
+@@ -1671,6 +1793,9 @@ impl<T: rio_backend::event::EventListener> ContextGrid<T> {
      /// overlays and the images they drew.
      pub fn remove_from_sugarloaf(&self, sugarloaf: &mut Sugarloaf) {
          for item in self.inner.values() {
@@ -475,15 +498,14 @@ index 0ab2eb9..ee16c60 100644
              y: 0.0,
              raw_y: 0.0,
 diff --git a/frontends/rioterm/src/renderer/island.rs b/frontends/rioterm/src/renderer/island.rs
-index 4953a9d..26b79fa 100644
+index 4953a9d..eb70eb2 100644
 --- a/frontends/rioterm/src/renderer/island.rs
 +++ b/frontends/rioterm/src/renderer/island.rs
-@@ -6,6 +6,10 @@
+@@ -6,6 +6,9 @@
  // island.rs was originally retired from boo editor
  // which is licensed under MIT license.
  
 +mod panterm;
-+pub(crate) mod rail;
 +pub use panterm::*;
 +
  use crate::context::ContextManager;
@@ -677,7 +699,7 @@ index 829e32f..cf01c96 100644
  
          // Derive the window bg color from the currently-active panel's
 diff --git a/frontends/rioterm/src/screen/mod.rs b/frontends/rioterm/src/screen/mod.rs
-index 69df910..9202049 100644
+index 69df910..243b102 100644
 --- a/frontends/rioterm/src/screen/mod.rs
 +++ b/frontends/rioterm/src/screen/mod.rs
 @@ -7,6 +7,7 @@
@@ -705,7 +727,30 @@ index 69df910..9202049 100644
              #[cfg(test)]
              dead_pty: false,
              cwd: config.navigation.current_working_directory,
-@@ -348,6 +352,8 @@ impl Screen<'_> {
+@@ -266,17 +270,20 @@
+         };
+ 
+         let rich_text_id = next_rich_text_id();
++        let left = config.margin.left + crate::sidebar_state::read(|s| {
++            s.effective_width(size.width as f32 / scale as f32)
++        });
+         let margin = Margin::new(
+             padding_y_top,
+             config.margin.right,
+             padding_y_bottom,
+-            config.margin.left,
++            left,
+         );
+         let scaled_margin = Margin::new(
+             padding_y_top * scale as f32,
+             config.margin.right * scale as f32,
+             padding_y_bottom * scale as f32,
+-            config.margin.left * scale as f32,
++            left * scale as f32,
+         );
+         let (text_dimensions, cell_metrics) = sugarloaf.compute_cell_metrics(
+             config.fonts.size,
+@@ -348,6 +355,8 @@ impl Screen<'_> {
              bindings,
              last_ime_cursor_pos: None,
              resize_state: None,
@@ -714,7 +759,7 @@ index 69df910..9202049 100644
              #[cfg(target_os = "macos")]
              allow_manual_dragging: config.navigation.is_enabled(),
              last_chrome_press: None,
-@@ -466,6 +472,7 @@ impl Screen<'_> {
+@@ -466,6 +475,7 @@ impl Screen<'_> {
      #[inline]
      pub fn reset_mouse(&mut self) {
          self.mouse.accumulated_scroll = crate::mouse::AccumulatedScroll::default();
@@ -722,7 +767,7 @@ index 69df910..9202049 100644
      }
  
      #[inline]
-@@ -555,6 +562,7 @@ impl Screen<'_> {
+@@ -555,19 +565,21 @@ impl Screen<'_> {
          self.renderer.is_window_focused = was_focused;
          if let Some(mut island) = old_island {
              island.update_colors(config.colors.tabs, config.colors.tabs_active);
@@ -730,7 +775,23 @@ index 69df910..9202049 100644
              island.max_tab_width = config.navigation.max_tab_width;
              self.renderer.island = Some(island);
          }
-@@ -623,8 +631,6 @@ impl Screen<'_> {
+ 
+         let scale = self.sugarloaf.scale_factor();
+-        for context_grid in self.context_manager.contexts_mut() {
++        let left = self.sidebar_left();
++        for context_grid in self.context_manager.all_grids_mut() {
+             context_grid.update_line_height(config.line_height);
+ 
+             context_grid.update_scaled_margin(Margin::new(
+                 padding_y_top * scale,
+                 config.margin.right * scale,
+                 padding_y_bottom * scale,
+-                config.margin.left * scale,
++                left,
+             ));
+ 
+             // Update per-panel font size and line height BEFORE
+@@ -623,8 +635,6 @@ impl Screen<'_> {
          } else {
              self.sugarloaf.clear_background_image();
          }
@@ -739,7 +800,7 @@ index 69df910..9202049 100644
      }
  
      #[inline]
-@@ -654,7 +660,6 @@ impl Screen<'_> {
+@@ -654,7 +664,6 @@ impl Screen<'_> {
              .update_dimensions(&mut self.sugarloaf);
  
          self.mark_dirty();
@@ -747,7 +808,58 @@ index 69df910..9202049 100644
          self.refresh_titles();
          // Reflowed cursor displacement is layout, not travel.
          self.renderer.trail_cursor.snap();
-@@ -820,6 +825,10 @@ impl Screen<'_> {
+@@ -675,8 +684,9 @@
+         let width = new_size.width as f32;
+         let height = new_size.height as f32;
+ 
++        let left = self.sidebar_left();
+         self.context_manager
+-            .resize_all_grids(width, height, &mut self.sugarloaf);
++            .resize_all_grids(width, height, left, &mut self.sugarloaf);
+ 
+         // A resize reflows the cursor; that displacement is layout,
+         // not travel, and must not animate a smear.
+@@ -712,7 +722,8 @@
+         self.sugarloaf.rescale(new_scale);
+         self.sugarloaf.resize(new_size.width, new_size.height);
+ 
+-        for context_grid in self.context_manager.contexts_mut() {
++        let left = self.sidebar_left();
++        for context_grid in self.context_manager.all_grids_mut() {
+             let old_scale = context_grid.current().dimension.dimension.scale.max(1.0);
+             let scaled_margin = context_grid.scaled_margin;
+             let unscaled_margin = Margin::new(
+@@ -726,7 +737,7 @@
+                 unscaled_margin.top * new_scale,
+                 unscaled_margin.right * new_scale,
+                 unscaled_margin.bottom * new_scale,
+-                unscaled_margin.left * new_scale,
++                left,
+             ));
+             context_grid.update_scale(new_scale);
+ 
+@@ -742,14 +753,13 @@
+                     .set_terminal_damage(rio_backend::event::TerminalDamage::Full);
+             }
+ 
+-            context_grid.update_dimensions(&mut self.sugarloaf);
++            context_grid.reflow_window(
++                new_size.width as f32,
++                new_size.height as f32,
++                left,
++                &mut self.sugarloaf,
++            );
+         }
+-
+-        let width = new_size.width as f32;
+-        let height = new_size.height as f32;
+-
+-        self.context_manager
+-            .resize_all_grids(width, height, &mut self.sugarloaf);
+         self.refresh_titles();
+         self.mark_dirty();
+         // Rescaled cursor displacement is layout, not travel.
+@@ -820,6 +830,10 @@ impl Screen<'_> {
          let mode = self.get_mode();
          let mods = self.modifiers.state();
  
@@ -758,7 +870,7 @@ index 69df910..9202049 100644
          if key.state == ElementState::Released {
              if !mode.contains(Mode::REPORT_EVENT_TYPES)
                  || mode.contains(Mode::VI)
-@@ -1030,6 +1039,7 @@ impl Screen<'_> {
+@@ -1030,6 +1044,7 @@ impl Screen<'_> {
              }
  
              if binding.is_triggered_by(binding_mode.to_owned(), mods, &button)
@@ -766,7 +878,7 @@ index 69df910..9202049 100644
                  && binding.action == Act::PasteSelection
              {
                  let content = clipboard.get(ClipboardType::Selection);
-@@ -1087,6 +1097,9 @@ impl Screen<'_> {
+@@ -1087,6 +1102,9 @@ impl Screen<'_> {
              };
  
              if binding.is_triggered_by(binding_mode.to_owned(), mods, &key_match) {
@@ -776,7 +888,7 @@ index 69df910..9202049 100644
                  *ignore_chars.get_or_insert(true) &= action != Act::ReceiveChar;
  
                  match &action {
-@@ -1277,10 +1290,10 @@ impl Screen<'_> {
+@@ -1277,10 +1295,10 @@ impl Screen<'_> {
                          self.mark_dirty();
                      }
                      Act::SplitRight => {
@@ -789,12 +901,20 @@ index 69df910..9202049 100644
                      }
                      Act::MoveDividerUp => {
                          // User wants divider to move up visually, which means expanding the bottom split
-@@ -1306,28 +1319,15 @@ impl Screen<'_> {
+@@ -1306,28 +1324,23 @@ impl Screen<'_> {
                          self.context_manager.toggle_quake();
                      }
                      Act::CloseCurrentSplitOrTab => {
 -                        self.close_split_or_tab(clipboard);
 +                        self.panterm_close_split_or_tab(clipboard);
++                    }
++                    Act::ToggleSidebar => {
++                        if let Some(strip) = &mut self.renderer.island {
++                            strip.captured_key = Some(key.physical_key);
++                        }
++                        if !key.repeat {
++                            self.toggle_sidebar();
++                        }
                      }
                      Act::TabCreateNew => {
 -                        self.create_tab(clipboard);
@@ -822,7 +942,7 @@ index 69df910..9202049 100644
                      Act::Quit => {
                          self.context_manager.quit();
                      }
-@@ -1560,41 +1560,11 @@ impl Screen<'_> {
+@@ -1560,41 +1573,11 @@ impl Screen<'_> {
                          );
                          self.mark_dirty();
                      }
@@ -868,7 +988,7 @@ index 69df910..9202049 100644
                      }
                      Act::SelectPrevTab => {
                          self.cancel_search(clipboard);
-@@ -1775,6 +1745,7 @@ impl Screen<'_> {
+@@ -1775,6 +1758,7 @@ impl Screen<'_> {
      }
  
      pub fn resize_top_or_bottom_line(&mut self, num_tabs: usize) {
@@ -876,7 +996,66 @@ index 69df910..9202049 100644
          let padding_y_top = padding_top_from_config(
              &self.renderer.navigation,
              self.renderer.margin.top,
-@@ -1919,13 +1890,20 @@ impl Screen<'_> {
+@@ -1787,36 +1771,31 @@
+         let scaled_top = padding_y_top * scale;
+         let scaled_bottom = padding_y_bottom * scale;
+ 
+-        // Compare against the grid's scaled margin, the value the
+-        // layout actually uses. The per panel dimension margin is
+-        // zeroed by the taffy pass so it cannot be used as a guard.
+-        let current_margin = self.context_manager.current_grid().scaled_margin;
+-        if current_margin.top == scaled_top && current_margin.bottom == scaled_bottom {
+-            return;
++        let left = self.sidebar_left();
++        let size = self.sugarloaf.window_size();
++        let (width, height) = (size.width, size.height);
++        let current = self.context_manager.current().dimension;
++        let mut changed = false;
++        for grid in self.context_manager.contexts_mut() {
++            let margin = grid.scaled_margin;
++            if margin.top == scaled_top && margin.bottom == scaled_bottom
++                && margin.left == left && grid.width == width && grid.height == height
++            {
++                continue;
++            }
++            if !changed && current.font_size > 0.0 {
++                let style = self.sugarloaf.style_mut();
++                style.font_size = current.font_size;
++                style.line_height = current.line_height;
++            }
++            grid.scaled_margin.top = scaled_top;
++            grid.scaled_margin.bottom = scaled_bottom;
++            grid.reflow_window(width, height, left, &mut self.sugarloaf);
++            changed = true;
+         }
+-
+-        let current_dim = self.context_manager.current().dimension;
+-        if current_dim.font_size <= 0.0 {
++        if !changed {
+             return;
+         }
+-
+-        let s = self.sugarloaf.style_mut();
+-        s.font_size = current_dim.font_size;
+-        s.line_height = current_dim.line_height;
+-
+-        // Every tab shares the window, so every grid needs the new
+-        // margin and a layout pass, not just the current one.
+-        for context_grid in self.context_manager.contexts_mut() {
+-            let margin = context_grid.scaled_margin;
+-            context_grid.update_scaled_margin(Margin::new(
+-                scaled_top,
+-                margin.right,
+-                scaled_bottom,
+-                margin.left,
+-            ));
+-            context_grid.update_dimensions(&mut self.sugarloaf);
+-        }
+-
+         // The tab strip appearing or vanishing shifts every panel;
+         // a background tab can close without a route change, so this
+         // reflow is not covered by the route-switch teleport.
+@@ -1919,13 +1898,20 @@ impl Screen<'_> {
  
          #[cfg(target_os = "macos")]
          let alt_send_esc = {
@@ -903,7 +1082,7 @@ index 69df910..9202049 100644
          };
  
          match key.logical_key {
-@@ -2077,6 +2055,9 @@ impl Screen<'_> {
+@@ -2077,6 +2063,9 @@ impl Screen<'_> {
      #[inline]
      /// Update hint highlighting based on mouse position and modifiers
      pub fn update_highlighted_hints(&mut self) -> bool {
@@ -913,7 +1092,7 @@ index 69df910..9202049 100644
          // Check if any hint configuration has matching modifiers
          let should_highlight = self.hints_config.iter().any(|hint_config| {
              hint_config.mouse.enabled && self.modifiers_match(&hint_config.mouse.mods)
-@@ -2514,6 +2495,12 @@ impl Screen<'_> {
+@@ -2514,6 +2503,12 @@ impl Screen<'_> {
      #[inline]
      pub fn contains_point(&self, x: f64, y: f64) -> bool {
          let current_grid = self.context_manager.current_grid();
@@ -926,7 +1105,7 @@ index 69df910..9202049 100644
          let (context, margin) = current_grid.current_context_with_computed_dimension();
          let layout = context.dimension;
          // Canonical integer stride — same as the GPU paints with.
-@@ -2686,7 +2673,7 @@ impl Screen<'_> {
+@@ -2686,7 +2681,7 @@ impl Screen<'_> {
      }
  
      fn open_docs_url() {
@@ -935,7 +1114,7 @@ index 69df910..9202049 100644
          #[cfg(target_os = "macos")]
          {
              let _ = std::process::Command::new("open").arg(url).spawn();
-@@ -2700,6 +2687,9 @@ impl Screen<'_> {
+@@ -2700,6 +2695,9 @@ impl Screen<'_> {
      }
  
      pub fn handle_scrollbar_click(&mut self) -> bool {
@@ -945,7 +1124,7 @@ index 69df910..9202049 100644
          let scale_factor = self.sugarloaf.scale_factor();
          let mouse_x = self.mouse.x as f32 / scale_factor;
          let mouse_y = self.mouse.y as f32 / scale_factor;
-@@ -2712,7 +2702,7 @@ impl Screen<'_> {
+@@ -2712,7 +2710,7 @@ impl Screen<'_> {
              None => return false,
          };
  
@@ -954,7 +1133,7 @@ index 69df910..9202049 100644
          let rich_text_id = item.context().rich_text_id;
  
          let terminal = item.context().terminal.lock();
-@@ -2778,7 +2768,7 @@ impl Screen<'_> {
+@@ -2778,7 +2776,7 @@ impl Screen<'_> {
      }
  
      pub fn is_hovering_scrollbar(&self) -> bool {
@@ -963,7 +1142,7 @@ index 69df910..9202049 100644
              return false;
          }
          let scale_factor = self.sugarloaf.scale_factor();
-@@ -2793,7 +2783,7 @@ impl Screen<'_> {
+@@ -2793,7 +2791,7 @@ impl Screen<'_> {
              None => return false,
          };
  
@@ -972,7 +1151,7 @@ index 69df910..9202049 100644
  
          let terminal = item.context().terminal.lock();
          let display_offset = terminal.display_offset();
-@@ -2856,6 +2846,10 @@ impl Screen<'_> {
+@@ -2856,6 +2854,10 @@ impl Screen<'_> {
              window_origin,
              at: std::time::Instant::now(),
          });
@@ -983,7 +1162,7 @@ index 69df910..9202049 100644
          #[cfg(target_os = "macos")]
          if self.allow_manual_dragging {
              self.start_window_drag(window);
-@@ -3457,17 +3451,22 @@ impl Screen<'_> {
+@@ -3457,17 +3459,22 @@ impl Screen<'_> {
          }
      }
  
@@ -1011,7 +1190,7 @@ index 69df910..9202049 100644
      }
  
      #[inline]
-@@ -3483,12 +3482,43 @@ impl Screen<'_> {
+@@ -3483,12 +3490,43 @@ impl Screen<'_> {
  
      #[inline]
      pub fn mouse_report(&mut self, button: u8, state: ElementState) {
@@ -1057,7 +1236,7 @@ index 69df910..9202049 100644
  
          // Assure the mouse pos is not in the scrollback.
          if pos.row < 0 {
-@@ -3504,9 +3534,9 @@ impl Screen<'_> {
+@@ -3504,9 +3542,9 @@ impl Screen<'_> {
          if mode.contains(Mode::MOUSE_REPORT_X10) {
              if state == ElementState::Pressed && button <= 2 {
                  if mode.contains(Mode::SGR_MOUSE) {
@@ -1069,7 +1248,7 @@ index 69df910..9202049 100644
                  }
              }
  
-@@ -3528,18 +3558,24 @@ impl Screen<'_> {
+@@ -3528,18 +3566,24 @@ impl Screen<'_> {
  
          // Report mouse events.
          if mode.contains(Mode::SGR_MOUSE) {
@@ -1099,7 +1278,7 @@ index 69df910..9202049 100644
  
          let max_point = if utf8 { 2015 } else { 223 };
  
-@@ -3568,7 +3604,9 @@ impl Screen<'_> {
+@@ -3568,7 +3612,9 @@ impl Screen<'_> {
              msg.push(32 + 1 + row.0 as u8);
          }
  
@@ -1110,7 +1289,7 @@ index 69df910..9202049 100644
      }
  
      #[inline]
-@@ -3578,6 +3616,7 @@ impl Screen<'_> {
+@@ -3578,6 +3624,7 @@ impl Screen<'_> {
              self.mark_dirty();
          }
          if !is_focused {
@@ -1118,7 +1297,7 @@ index 69df910..9202049 100644
              let rc = &mut self.context_manager.current_mut().renderable_content;
              if !rc.is_blinking_cursor_visible {
                  rc.is_blinking_cursor_visible = true;
-@@ -3606,20 +3645,39 @@ impl Screen<'_> {
+@@ -3606,20 +3653,39 @@ impl Screen<'_> {
          }
      }
  
@@ -1162,7 +1341,7 @@ index 69df910..9202049 100644
  
          const MOUSE_WHEEL_UP: u8 = 64;
          const MOUSE_WHEEL_DOWN: u8 = 65;
-@@ -3638,7 +3696,7 @@ impl Screen<'_> {
+@@ -3638,7 +3704,7 @@ impl Screen<'_> {
              let lines = (self.mouse.accumulated_scroll.y / height).abs() as usize;
  
              for _ in 0..lines {
@@ -1171,7 +1350,7 @@ index 69df910..9202049 100644
              }
  
              let code = if new_scroll_x_px > 0. {
-@@ -3649,7 +3707,7 @@ impl Screen<'_> {
+@@ -3649,7 +3715,7 @@ impl Screen<'_> {
              let columns = (self.mouse.accumulated_scroll.x / width).abs() as usize;
  
              for _ in 0..columns {
@@ -1180,7 +1359,7 @@ index 69df910..9202049 100644
              }
          } else if mode.contains(Mode::ALT_SCREEN | Mode::ALTERNATE_SCROLL)
              && !self.modifiers.state().shift_key()
-@@ -3682,7 +3740,11 @@ impl Screen<'_> {
+@@ -3682,7 +3748,11 @@ impl Screen<'_> {
              }
  
              if !content.is_empty() {
@@ -1193,7 +1372,7 @@ index 69df910..9202049 100644
              }
          } else {
              self.mouse.accumulated_scroll.y +=
-@@ -3690,12 +3752,17 @@ impl Screen<'_> {
+@@ -3690,12 +3760,17 @@ impl Screen<'_> {
              let lines = (self.mouse.accumulated_scroll.y / height) as i32;
  
              if lines != 0 {
@@ -1217,16 +1396,25 @@ index 69df910..9202049 100644
              }
          }
  
-@@ -3881,7 +3948,7 @@ impl Screen<'_> {
+@@ -3881,7 +3956,16 @@ impl Screen<'_> {
      }
  
      pub(crate) fn render(&mut self) -> Option<crate::context::renderable::WindowUpdate> {
 -        self.update_close_button_hover(self.mouse.x, self.mouse.y);
++        // Coalesce resize motion to one reflow per frame. All tabs share
++        // the inset; a normal frame need only check the current grid.
++        let grid = self.ctx().current_grid();
++        let size = self.sugarloaf.window_size();
++        if grid.scaled_margin.left != self.sidebar_left()
++            || grid.width != size.width || grid.height != size.height
++        {
++            self.resize_top_or_bottom_line(self.ctx().len());
++        }
 +        self.update_strip_hover(self.mouse.x, self.mouse.y);
          if self.renderer.is_window_focused {
              self.context_manager.clear_current_bell();
          }
-@@ -3916,6 +3983,7 @@ impl Screen<'_> {
+@@ -3916,6 +4000,7 @@ impl Screen<'_> {
              &mut self.context_manager,
              search_dfas,
          );
@@ -1234,7 +1422,7 @@ index 69df910..9202049 100644
  
          if self.renderer.custom_mouse_cursor {
              let scale = self.sugarloaf.scale_factor();
-@@ -3939,7 +4007,7 @@ impl Screen<'_> {
+@@ -3939,7 +4024,7 @@ impl Screen<'_> {
                  let cell_height = layout.cell.cell_height as f32;
                  let scale_factor = self.sugarloaf.scale_factor();
  
@@ -1243,7 +1431,7 @@ index 69df910..9202049 100644
                  let origin_x = panel_rect[0] + scaled_margin.left;
                  let origin_y = panel_rect[1] + scaled_margin.top;
  
-@@ -3970,10 +4038,15 @@ impl Screen<'_> {
+@@ -3970,10 +4055,15 @@ impl Screen<'_> {
                      &current.renderable_content.term_colors,
                      current.renderable_content.is_vi_mode,
                  );
@@ -1262,7 +1450,7 @@ index 69df910..9202049 100644
                  );
              }
          }
-@@ -4002,6 +4075,7 @@ impl Screen<'_> {
+@@ -4002,6 +4092,7 @@ impl Screen<'_> {
              struct PanelFrame {
                  route_id: usize,
                  layout_rect: [f32; 4],
@@ -1270,7 +1458,7 @@ index 69df910..9202049 100644
                  cols: u32,
                  rows: u32,
                  cell_w: f32,
-@@ -4080,9 +4154,9 @@ impl Screen<'_> {
+@@ -4080,9 +4171,9 @@ impl Screen<'_> {
                  preedit_line: Option<rio_grid::preedit::PreeditLine>,
              }
  
@@ -1282,7 +1470,7 @@ index 69df910..9202049 100644
              };
              // Snapshot the window's focused search match before the
              // per-context borrow below. `search_state` lives on
-@@ -4096,6 +4170,15 @@ impl Screen<'_> {
+@@ -4096,6 +4187,15 @@ impl Screen<'_> {
                  .contexts_mut()
                  .iter_mut()
              {
@@ -1298,7 +1486,7 @@ index 69df910..9202049 100644
                  let ctx = &mut item.val;
                  let dim = ctx.dimension;
                  // Canonical integer cell stride — single source of
-@@ -4199,7 +4282,8 @@ impl Screen<'_> {
+@@ -4199,7 +4299,8 @@ impl Screen<'_> {
                      .cursor_color(&term_colors, ctx.renderable_content.is_vi_mode);
                  panels.push(PanelFrame {
                      route_id: ctx.route_id,
@@ -1308,7 +1496,7 @@ index 69df910..9202049 100644
                      cols: ctx.renderable_content.columns.max(1) as u32,
                      rows: ctx.renderable_content.screen_lines.max(1) as u32,
                      cell_w,
-@@ -4234,6 +4318,10 @@ impl Screen<'_> {
+@@ -4234,6 +4335,10 @@ impl Screen<'_> {
                  self.ensure_grid(p.route_id, p.cols, p.rows);
              }
  
@@ -1319,7 +1507,7 @@ index 69df910..9202049 100644
              // --- emit cells + build uniforms per panel ---
              let window_size = self.sugarloaf.window_size();
              let font_library = self.sugarloaf.font_library().clone();
-@@ -4245,10 +4333,7 @@ impl Screen<'_> {
+@@ -4245,10 +4350,7 @@ impl Screen<'_> {
              // colors. single `load_color` path.
              let input_colorspace = self.sugarloaf.input_colorspace();
  
@@ -1331,7 +1519,7 @@ index 69df910..9202049 100644
  
              let rasterizer = &mut self.grid_rasterizer;
              let renderer_ref = &self.renderer;
-@@ -4615,14 +4700,29 @@ impl Screen<'_> {
+@@ -4615,14 +4717,29 @@ impl Screen<'_> {
                      input_colorspace,
                  };
  
@@ -1363,7 +1551,7 @@ index 69df910..9202049 100644
                  }
                  // A dropped frame (no drawable, e.g. right after wake)
                  // already consumed this frame's damage; without a retry
-@@ -4770,7 +4870,7 @@ impl Screen<'_> {
+@@ -4770,7 +4887,7 @@ impl Screen<'_> {
  
          // Panel origin: layout_rect is relative to root container,
          // add scaled_margin to get absolute screen position

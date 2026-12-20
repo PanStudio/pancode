@@ -3,8 +3,7 @@
 /**
  * OSC 7 working directory: the TUI tells its terminal the folder it works in, as `file://<host><path>`, so PanTerm
  * lists that folder for PanCode's pane on every platform, including Windows PanTerm hosting a WSL PanCode, where
- * PanTerm cannot read the directory of the process behind the pane. Where PanTerm lists no pid, the rail confirms a
- * session's tab by this folder (`sidebar-agent-tabs.ts`).
+ * PanTerm cannot read the directory of the process behind the pane.
  *
  * Reported at start and again at the next status change after the folder changed. The host lets a terminal ignore a
  * report that crossed SSH from another machine. Headless runs, ACP and workers start no TUI, so they never report.

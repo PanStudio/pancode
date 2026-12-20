@@ -880,10 +880,8 @@ export function createAppInput(scope: ApplicationScope) {
 			.map((entry) => entry.display?.text ?? entry.text);
 	// One rail, the thread header, or the Expanded Footer holds the keyboard at a time:
 	// focusing one gives the others' focus back first (keys spec row F, #56).
-	const railAt = (side: "left" | "right"): RailFocusOwner | null =>
-		side === "left" ? scope.sidebarRail : scope.contextBoard;
 	const rails = (): RailFocusOwner[] =>
-		[scope.sidebarRail, scope.contextBoard, scope.appPresentation.threadHeader, footer.focusOwner].filter(
+		[scope.contextBoard, scope.appPresentation.threadHeader, footer.focusOwner].filter(
 			(rail): rail is RailFocusOwner => rail !== null && rail !== undefined,
 		);
 	const focusOwner = (target: RailFocusOwner | null): boolean => {
@@ -893,13 +891,13 @@ export function createAppInput(scope: ApplicationScope) {
 		if (focused) editor.cancelMouseInteractions?.();
 		return focused;
 	};
-	const focusRail = (side: "left" | "right"): boolean => focusOwner(railAt(side));
+	const focusRail = (_side: "right"): boolean => focusOwner(scope.contextBoard);
 	const voice = createVoiceController(scope);
 	const pantermShell = createPantermShellShortcut({
 		canHandle: () =>
 			scope.overlayLifecycle.getState() === "closed" && !(tui instanceof TuiAltScreen && tui.isSearchFocused),
 		matchesKey: (data, keyId) => data === SYNTHETIC_PANTERM_SHELL || keybindings.matchesKey(data, keyId),
-		getCwd: () => scope.sidebarNav.getCwd?.() ?? deps.session?.current()?.cwd ?? process.cwd(),
+		getCwd: () => deps.session?.current()?.cwd ?? process.cwd(),
 		notify,
 	});
 	const openPantermShell = (): void => {
@@ -972,7 +970,6 @@ export function createAppInput(scope: ApplicationScope) {
 		tui,
 		onFocusIn: () => {
 			void scope.refreshLiveWorkspaceGit(true);
-			if (scope.sidebarRail?.isExpanded()) void scope.sidebarRail.refresh();
 		},
 		...extensionKeys.inputHooks(() => workspaceSurfaces?.leaderTargets() ?? []),
 		hasQueuedMessages: () => {
@@ -1033,16 +1030,9 @@ export function createAppInput(scope: ApplicationScope) {
 				if (settingActions.onCycleScopedModelBackward?.() === false) announceEmptyScopedSet();
 			},
 			backgroundActiveDispatch,
-			...(scope.sidebarRail
-				? {
-						toggleSidebar: (options) =>
-							options?.focus === true ? focusRail("left") : (scope.sidebarRail?.toggle(options) ?? false),
-						getSideRailWidth: () => scope.sidebarRail?.renderedWidth() ?? 0,
-					}
-				: {}),
 			railFocus: {
 				focused: () => rails().find((rail) => rail.isFocused()) ?? null,
-				canFocus: (side) => railAt(side)?.canFocus() === true,
+				canFocus: () => scope.contextBoard?.canFocus() === true,
 				focus: focusRail,
 			},
 			headerFocus: {

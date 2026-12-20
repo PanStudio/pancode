@@ -69,7 +69,7 @@ export interface InteractiveDeps {
 	telemetry: TelemetryContract;
 	/** The owning composition's right to point the run projection at this terminal's live readers. */
 	telemetryRunReaders?: TelemetryRunReaderBinder;
-	/** PanTerm terminal host port for rail agent tab controls; absent outside interactive boot. */
+	/** PanTerm terminal host port for window tab and pane controls; absent outside interactive boot. */
 	terminalHost?: TerminalHost;
 	chat: ChatLoop;
 	/** Fired once after the first real TUI render transaction issued all of its terminal writes. */
@@ -290,11 +290,6 @@ export interface InteractiveDeps {
 	onBackgroundDispatch?: () => { ok: boolean; message: string };
 	/** Backgroundable running calls and backgrounded shell commands (#58). */
 	backgroundWork?: Pick<BackgroundWork, "foreground" | "list" | "views" | "subscribe">;
-	/**
-	 * Optional initial expanded/collapsed override for the managed-window Projects/Fleet side rail.
-	 * Production defaults to collapsed (`false`) whenever the window is eligible.
-	 */
-	initialSidebarRailExpanded?: boolean;
 	onShutdown: () => Promise<void>;
 }
 

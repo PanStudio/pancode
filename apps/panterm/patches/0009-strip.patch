@@ -170,10 +170,10 @@ index 0000000..6253560
 +}
 diff --git a/frontends/rioterm/src/renderer/island/panterm/geometry.rs b/frontends/rioterm/src/renderer/island/panterm/geometry.rs
 new file mode 100644
-index 0000000..b0077ae
+index 0000000..404b362
 --- /dev/null
 +++ b/frontends/rioterm/src/renderer/island/panterm/geometry.rs
-@@ -0,0 +1,274 @@
+@@ -0,0 +1,276 @@
 +use super::*;
 +
 +const NEW_TAB_BUTTON_WIDTH: f32 = 24.0;
@@ -187,6 +187,8 @@ index 0000000..b0077ae
 +const HIDDEN_COUNT_GAP: f32 = 6.0;
 +
 +pub(crate) enum StripHit {
++    Toggle,
++    Waiting,
 +    Tab(TabId),
 +    Close(TabId),
 +    Stack(TabId),
@@ -450,16 +452,35 @@ index 0000000..b0077ae
 +}
 diff --git a/frontends/rioterm/src/renderer/island/panterm/menu.rs b/frontends/rioterm/src/renderer/island/panterm/menu.rs
 new file mode 100644
-index 0000000..8b9000d
+index 0000000..6a668fb
 --- /dev/null
 +++ b/frontends/rioterm/src/renderer/island/panterm/menu.rs
-@@ -0,0 +1,242 @@
+@@ -0,0 +1,296 @@
 +use super::*;
 +use crate::context::panterm::{PaneId, Placement};
 +use rio_window::event::{ElementState, MouseButton, MouseScrollDelta, WindowEvent};
 +use rio_window::keyboard::{Key, NamedKey};
 +
++use crate::sidebar_state::{Accent, IslandIcon, ProjectKey};
++
++pub(crate) enum SidebarAction {
++    Rename(String),
++    Colors(String),
++    Icons(String),
++    Color(String, Accent),
++    Icon(String, IslandIcon),
++    MoveIsland(String, isize),
++    FoldIsland(String, bool),
++    Delete(String),
++    Destinations(ProjectKey),
++    Assign(ProjectKey, Option<String>),
++    MoveProject(ProjectKey, isize),
++    FoldProject(ProjectKey, bool),
++    NewTab(ProjectKey),
++}
++
 +pub(crate) enum MenuAction {
++    Sidebar(SidebarAction),
 +    Edit(TabId),
 +    Pin(TabId, bool),
 +    Show(TabId),
@@ -518,6 +539,13 @@ index 0000000..8b9000d
 +
 +    pub(crate) fn add(&mut self, label: impl Into<String>, action: MenuAction) {
 +        self.rows.push((label.into(), action));
++    }
++
++    pub(super) fn covers_sidebar(&self, sl: &Sugarloaf, width: f32, y: f32) -> bool {
++        let size = sl.window_size();
++        let scale = sl.scale_factor();
++        let b = self.bounds((size.width / scale, size.height / scale));
++        b.x < width && (b.y - 10.0..b.y + b.height + 10.0).contains(&y)
 +    }
 +
 +    fn bounds(&self, (w, h): (f32, f32)) -> Bounds {
@@ -678,8 +706,36 @@ index 0000000..8b9000d
 +            } else {
 +                color_u8(ink)
 +            };
-+            let text = fit_title_to_width(sugarloaf, &self.rows[i].0, budget);
-+            sugarloaf.text_mut().draw(text_x, ry + inset, &text, &opts);
++            let offset = match &self.rows[i].1 {
++                MenuAction::Sidebar(SidebarAction::Color(_, color)) => {
++                    sugarloaf.rounded_rect(
++                        None,
++                        text_x,
++                        ry + 7.0,
++                        14.0,
++                        14.0,
++                        sidebar::accent_color(*color, panel),
++                        0.0,
++                        4.0,
++                        15,
++                    );
++                    24.0
++                }
++                MenuAction::Sidebar(SidebarAction::Icon(_, icon)) => {
++                    sugarloaf.text_mut().draw(
++                        text_x,
++                        ry + inset,
++                        sidebar::icon_mark(*icon),
++                        &opts,
++                    );
++                    24.0
++                }
++                _ => 0.0,
++            };
++            let text = fit_title_to_width(sugarloaf, &self.rows[i].0, budget - offset);
++            sugarloaf
++                .text_mut()
++                .draw(text_x + offset, ry + inset, &text, &opts);
 +        }
 +        if count < self.rows.len() {
 +            let step = count as f32 * ROW / self.rows.len() as f32;
@@ -698,10 +754,10 @@ index 0000000..8b9000d
 +}
 diff --git a/frontends/rioterm/src/renderer/island/panterm/mod.rs b/frontends/rioterm/src/renderer/island/panterm/mod.rs
 new file mode 100644
-index 0000000..38661ac
+index 0000000..4e48307
 --- /dev/null
 +++ b/frontends/rioterm/src/renderer/island/panterm/mod.rs
-@@ -0,0 +1,1112 @@
+@@ -0,0 +1,1135 @@
 +// Copyright (c) 2023-present, Raphael Amorim.
 +//
 +// This source code is licensed under the MIT license found in the
@@ -715,6 +771,7 @@ index 0000000..38661ac
 +mod menu;
 +mod picker;
 +mod recovery;
++mod sidebar;
 +mod window_chrome;
 +
 +use super::*;
@@ -727,6 +784,7 @@ index 0000000..38661ac
 +pub(crate) use menu::*;
 +pub use picker::*;
 +pub use recovery::*;
++pub(crate) use sidebar::*;
 +pub(crate) use window_chrome::*;
 +
 +const RESUME_WIDTH: f32 = 184.0;
@@ -783,7 +841,19 @@ index 0000000..38661ac
 +    mark: [f32; 4],
 +    order: u8,
 +) {
-+    let y = ISLAND_HEIGHT / 2.0;
++    draw_marks_at(sugarloaf, style, left, right, ink, mark, order, ISLAND_HEIGHT / 2.0);
++}
++
++fn draw_marks_at(
++    sugarloaf: &mut Sugarloaf,
++    style: TabStyle,
++    left: f32,
++    right: f32,
++    ink: [f32; 4],
++    mark: [f32; 4],
++    order: u8,
++    y: f32,
++) {
 +    match style.status {
 +        TabStatus::Idle => {}
 +        TabStatus::Working => {
@@ -848,7 +918,7 @@ index 0000000..38661ac
 +    pub(crate) window_hover: Option<WindowButton>,
 +    pub(crate) window_pressed: Option<WindowButton>,
 +    pub(crate) single_title: Option<std::ops::Range<f32>>,
-+    pub(crate) recovery_view: rail::View,
++    pub(crate) sidebar: Sidebar,
 +    /// Working, waiting, done and failed mark colours, see `status_colors`.
 +    pub status_colors: [[f32; 4]; 4],
 +    color_picker_tab: Option<TabId>,
@@ -884,7 +954,7 @@ index 0000000..38661ac
 +        max_tab_width: f32,
 +    ) -> Self {
 +        Self {
-+            recovery_view: rail::View::Home,
++            sidebar: Sidebar::default(),
 +            window_chrome: WindowChrome::Native,
 +            window_hover: None,
 +            window_pressed: None,
@@ -1306,17 +1376,20 @@ index 0000000..38661ac
 +            window_width,
 +            scale_factor,
 +            self.max_tab_width,
-+            self.window_chrome.insets(),
++            self.strip_insets(),
 +            context_manager,
 +        );
 +        self.single_title = None;
 +        self.window_chrome
 +            .draw(sugarloaf, dimensions, bg_color, self.window_hover);
++        let sidebar_width = self.draw_sidebar(
++            sugarloaf, dimensions, context_manager, &geometry, bg_color,
++        );
 +        if self.menu.is_none() && !self.is_color_picker_open() {
 +            draw_resume(
 +                sugarloaf,
 +                context_manager,
-+                self.recovery_view,
++                sidebar_width,
 +                window_width / scale_factor,
 +                window_height / scale_factor,
 +                bg_color,
@@ -1333,6 +1406,12 @@ index 0000000..38661ac
 +                context_manager.hidden_status(),
 +                geometry.hidden_x(scale_factor),
 +                bg_color,
++            );
++        }
++        if sidebar_width > 0.0 {
++            self.cancel_drag();
++            return self.render_overlays(
++                sugarloaf, dimensions, context_manager, bg_color, &geometry, &slots,
 +            );
 +        }
 +        if num_tabs == 1 {
@@ -1816,10 +1895,10 @@ index 0000000..38661ac
 +}
 diff --git a/frontends/rioterm/src/renderer/island/panterm/picker.rs b/frontends/rioterm/src/renderer/island/panterm/picker.rs
 new file mode 100644
-index 0000000..a342615
+index 0000000..5b9570c
 --- /dev/null
 +++ b/frontends/rioterm/src/renderer/island/panterm/picker.rs
-@@ -0,0 +1,264 @@
+@@ -0,0 +1,341 @@
 +use super::*;
 +
 +pub enum ColorPickerOutcome {
@@ -1852,7 +1931,82 @@ index 0000000..a342615
 +    }
 +}
 +
++pub(crate) enum IslandEdit {
++    Create,
++    Rename(String),
++}
++
 +impl Strip {
++    /// Reuse the strip's single text buffer and printable/IME input policy.
++    pub(crate) fn edit_island(&mut self, target: IslandEdit, name: String) {
++        self.dismiss_color_picker();
++        self.rename_input = name;
++        self.sidebar.editor = Some(target);
++    }
++
++    pub(crate) fn island_editor_input(
++        &mut self,
++        event: &rio_window::event::WindowEvent,
++    ) -> bool {
++        use rio_window::event::{ElementState, Ime, WindowEvent};
++        use rio_window::keyboard::{Key, NamedKey};
++        if !self.sidebar.editing() {
++            return false;
++        }
++        match event {
++            WindowEvent::KeyboardInput { event, .. }
++                if event.state == ElementState::Pressed =>
++            {
++                self.captured_key = Some(event.physical_key);
++                match event.logical_key {
++                    Key::Named(NamedKey::Escape) => self.sidebar.cancel_edit(),
++                    Key::Named(NamedKey::Enter) => {
++                        if !self.rename_input.trim().is_empty() && !event.repeat {
++                            let name = self.rename_input.trim().to_owned();
++                            let target = self.sidebar.editor.take();
++                            crate::sidebar_state::edit(|s| match target {
++                                Some(IslandEdit::Rename(id)) => {
++                                    s.rename_island(&id, &name)
++                                }
++                                Some(IslandEdit::Create) => {
++                                    s.create_island(&name);
++                                }
++                                None => {}
++                            });
++                        }
++                    }
++                    Key::Named(NamedKey::Backspace) => {
++                        self.rename_input.pop();
++                    }
++                    _ => {
++                        if let Some(text) = event.text.as_ref() {
++                            self.append_rename_text(text.as_str());
++                        }
++                    }
++                }
++            }
++            WindowEvent::KeyboardInput { event, .. } => {
++                if self.captured_key == Some(event.physical_key) {
++                    self.captured_key = None;
++                }
++            }
++            WindowEvent::Ime(Ime::Commit(text)) => {
++                self.append_rename_text(text);
++            }
++            WindowEvent::Ime(_) => {}
++            WindowEvent::MouseInput {
++                state: ElementState::Pressed,
++                button,
++                ..
++            } => {
++                self.captured_button = Some(*button);
++                self.sidebar.cancel_edit();
++            }
++            _ => return false,
++        }
++        true
++    }
++
 +    pub fn toggle_color_picker(
 +        &mut self,
 +        tab_index: usize,
@@ -1949,7 +2103,9 @@ index 0000000..a342615
 +    /// whether text was actually appended (same contract as
 +    /// `CommandPalette::append_query`).
 +    pub fn append_rename_text(&mut self, text: &str) -> bool {
-+        if self.color_picker_tab.is_none() || !crate::renderer::is_printable_text(text) {
++        if (self.color_picker_tab.is_none() && !self.sidebar.editing())
++            || !crate::renderer::is_printable_text(text)
++        {
 +            return false;
 +        }
 +        self.rename_input.push_str(text);
@@ -1983,7 +2139,7 @@ index 0000000..a342615
 +            window_width,
 +            scale_factor,
 +            self.max_tab_width,
-+            self.window_chrome.insets(),
++            self.strip_insets(),
 +            context_manager,
 +        );
 +        let picker_start_x =
@@ -2086,10 +2242,10 @@ index 0000000..a342615
 +}
 diff --git a/frontends/rioterm/src/renderer/island/panterm/recovery.rs b/frontends/rioterm/src/renderer/island/panterm/recovery.rs
 new file mode 100644
-index 0000000..dd92ca6
+index 0000000..44507ac
 --- /dev/null
 +++ b/frontends/rioterm/src/renderer/island/panterm/recovery.rs
-@@ -0,0 +1,106 @@
+@@ -0,0 +1,102 @@
 +use super::*;
 +
 +fn resume_position(left: f32, width: f32, height: f32) -> (f32, f32) {
@@ -2106,7 +2262,7 @@ index 0000000..dd92ca6
 +pub(super) fn draw_resume(
 +    sugarloaf: &mut Sugarloaf,
 +    tabs: &ContextManager<EventProxy>,
-+    view: rail::View,
++    left: f32,
 +    width: f32,
 +    height: f32,
 +    bg: [f32; 4],
@@ -2116,7 +2272,6 @@ index 0000000..dd92ca6
 +        return;
 +    };
 +    let failed = matches!(binding, Binding::Failed(_));
-+    let left = rail::width(tabs, width, height);
 +    let (x, y) = resume_position(left, width, height);
 +    let light = luminance(bg) > 0.5;
 +    let ink = if light {
@@ -2163,9 +2318,6 @@ index 0000000..dd92ca6
 +        color: ink,
 +        ..DrawOpts::default()
 +    };
-+    if left > 0.0 {
-+        rail::draw(sugarloaf, tabs, view, height, bg, &opts, accent);
-+    }
 +    let budget = (width - left - 48.0).clamp(0.0, 580.0);
 +    if failed {
 +        // Leave the child's original diagnostic visible outside the retry card.
@@ -2195,6 +2347,802 @@ index 0000000..dd92ca6
 +    let ui = sugarloaf.text_mut();
 +    let w = ui.measure(label, &button);
 +    ui.draw((left + width - w) / 2.0, y + 9.0, label, &button);
++}
+diff --git a/frontends/rioterm/src/renderer/island/panterm/sidebar.rs b/frontends/rioterm/src/renderer/island/panterm/sidebar.rs
+new file mode 100644
+index 0000000..cfce5b9
+--- /dev/null
++++ b/frontends/rioterm/src/renderer/island/panterm/sidebar.rs
+@@ -0,0 +1,790 @@
++//! Window-local sidebar layout. Keep one set of logical row rectangles for
++//! painting, scrolling, pointer hit tests and drop feedback.
++use super::*;
++use crate::sidebar_state::{self, Accent, IslandIcon, MAX_WIDTH, MIN_WIDTH};
++use crate::sidebar_tree::{DirectoryCache, Projection, SidebarRow, Summary};
++use SidebarRow::{
++    EmptyIslandDrop, GroupSubheader, Island, Project, Tab, UngroupedHeader,
++};
++
++pub(crate) const RESIZE_GRIP: f32 = 6.0;
++pub(crate) const LIST_TOP: f32 = ISLAND_HEIGHT + 36.0;
++pub(crate) const ADD_WIDTH: f32 = 82.0;
++const TOGGLE: f32 = 32.0;
++const WAITING: f32 = 52.0;
++
++pub(crate) enum Capture {
++    Resize {
++        grab: f32,
++        preview: f32,
++    },
++    Row {
++        source: SidebarRow,
++        origin: (f32, f32),
++        point: (f32, f32),
++        dragging: bool,
++    },
++}
++impl Capture {
++    pub(crate) fn motion(&mut self, x: f32, y: f32) {
++        match self {
++            Self::Resize { grab, preview } => {
++                *preview = (x + *grab).clamp(MIN_WIDTH, MAX_WIDTH)
++            }
++            Self::Row {
++                origin,
++                point,
++                dragging,
++                ..
++            } => {
++                *point = (x, y);
++                *dragging |= (origin.0 - x).hypot(origin.1 - y) >= 5.0;
++            }
++        }
++    }
++}
++
++struct Placed {
++    top: f32,
++    height: f32,
++    row: SidebarRow,
++}
++pub(crate) struct DropSite {
++    pub row: SidebarRow,
++    pub after: bool,
++    line: f32,
++}
++
++#[derive(Default)]
++pub(crate) struct Sidebar {
++    cache: DirectoryCache,
++    rows: Vec<Placed>,
++    scroll: f32,
++    max_scroll: f32,
++    active: Option<TabId>,
++    pub(crate) reveal_tab: Option<TabId>,
++    scroll_to: Option<TabId>,
++    pub(crate) capture: Option<Capture>,
++    pub(crate) hover: Option<f32>,
++    pub(crate) editor: Option<IslandEdit>,
++    pub(crate) revision: u64,
++    pub(crate) unassigned_folded: bool,
++}
++impl Sidebar {
++    pub(crate) fn shows_project(&self, key: &str) -> bool {
++        self.rows
++            .iter()
++            .any(|p| matches!(&p.row,Project{project_key,..} if project_key==key))
++    }
++    pub(crate) fn capturing(&self) -> bool {
++        self.capture.is_some()
++    }
++    pub(crate) fn editing(&self) -> bool {
++        self.editor.is_some()
++    }
++    pub(crate) fn cancel_edit(&mut self) {
++        self.editor = None;
++    }
++    pub(crate) fn width(&self, window_w: f32) -> f32 {
++        let width = sidebar_state::read(|s| s.effective_width(window_w));
++        match self.capture {
++            Some(Capture::Resize { preview, .. }) if width > 0.0 => preview,
++            _ => width,
++        }
++    }
++    pub(crate) fn reveal(&mut self, id: TabId) {
++        self.reveal_tab = Some(id);
++        self.scroll_to = Some(id);
++    }
++    pub(crate) fn refold(&mut self) {
++        self.reveal_tab = None;
++        self.scroll_to = None;
++    }
++    pub(crate) fn scroll_by(&mut self, delta: f32) {
++        self.scroll = (self.scroll + delta).clamp(0.0, self.max_scroll);
++    }
++    fn placed(&self, y: f32) -> Option<&Placed> {
++        if y < LIST_TOP {
++            return None;
++        }
++        let at = y + self.scroll;
++        self.rows
++            .iter()
++            .find(|p| (p.top..p.top + p.height).contains(&at))
++    }
++    pub(crate) fn hit(&self, y: f32) -> Option<SidebarRow> {
++        Some(self.placed(y)?.row.clone())
++    }
++    pub(crate) fn drop_site(&self, width: f32, height: f32) -> Option<DropSite> {
++        let Capture::Row {
++            source,
++            point: (x, y),
++            dragging: true,
++            ..
++        } = self.capture.as_ref()?
++        else {
++            return None;
++        };
++        if !(0.0..width).contains(x) || !(LIST_TOP..height).contains(y) {
++            return None;
++        }
++        let target = self.placed(*y).or_else(|| self.rows.last())?;
++        let mut after = *y + self.scroll >= target.top + target.height / 2.0;
++        let at = match source {
++            Island { .. } => {
++                let header = self.rows.iter().rev().find(|r| {
++                    r.top <= target.top
++                        && matches!(r.row, Island { .. } | UngroupedHeader)
++                })?;
++                if !matches!(target.row, Island { .. }) {
++                    after = true;
++                }
++                if matches!(header.row, UngroupedHeader) {
++                    after = false;
++                }
++                header
++            }
++            Project { .. } => match &target.row {
++                Island { .. } | EmptyIslandDrop { .. } | UngroupedHeader => {
++                    after = true;
++                    target
++                }
++                Project { .. } => target,
++                Tab { project_key, .. } | GroupSubheader { project_key, .. } => {
++                    after = true;
++                    self.rows.iter().find(|r|matches!(&r.row,Project{project_key:key,..} if key==project_key))?
++                }
++            },
++            Tab { project_key, .. } if matches!(&target.row,Tab{project_key:key,..} if key==project_key) => {
++                target
++            }
++            _ => return None,
++        };
++        let bottom = if after
++            && matches!(at.row, Island { .. } | Project { .. } | UngroupedHeader)
++        {
++            self.rows
++                .iter()
++                .find(|r| {
++                    r.top > at.top
++                        && (matches!(r.row, Island { .. } | UngroupedHeader)
++                            || (matches!(at.row, Project { .. })
++                                && matches!(r.row, Project { .. })))
++                })
++                .map_or_else(
++                    || self.rows.last().map_or(at.top, |p| p.top + p.height),
++                    |p| p.top,
++                )
++        } else {
++            at.top + at.height
++        };
++        let line = if after { bottom } else { at.top };
++        Some(DropSite {
++            row: at.row.clone(),
++            after,
++            line: (line - self.scroll).clamp(LIST_TOP, height.max(LIST_TOP)),
++        })
++    }
++    pub(crate) fn autoscroll(&mut self, height: f32) -> bool {
++        let Some(Capture::Row {
++            point: (_, y),
++            dragging: true,
++            ..
++        }) = self.capture
++        else {
++            return false;
++        };
++        let old = self.scroll;
++        if y < LIST_TOP + 24.0 {
++            self.scroll_by(-8.0);
++        } else if y > height - 24.0 {
++            self.scroll_by(8.0);
++        }
++        self.scroll != old
++    }
++    fn layout(&mut self, rows: Vec<SidebarRow>, height: f32) {
++        self.rows.clear();
++        let mut top = LIST_TOP;
++        for row in rows {
++            let h = match row {
++                Island { .. } | UngroupedHeader => 32.0,
++                Project { .. } => 28.0,
++                _ => 24.0,
++            };
++            if matches!(&row,Tab{tab_id,..} if Some(*tab_id)==self.scroll_to) {
++                self.scroll = self.scroll.min(top - LIST_TOP).max(top + h - height);
++                self.scroll_to = None;
++            }
++            self.rows.push(Placed {
++                top,
++                height: h,
++                row,
++            });
++            top += h;
++        }
++        self.max_scroll = (top - height).max(0.0);
++        self.scroll_by(0.0);
++        if let Some(Capture::Row { source, .. }) = &self.capture {
++            let present = self.rows.iter().any(|r| match (source, &r.row) {
++                (Island { island_id: a, .. }, Island { island_id: b, .. }) => a == b,
++                (Project { project_key: a, .. }, Project { project_key: b, .. }) => {
++                    a == b
++                }
++                (Tab { tab_id: a, .. }, Tab { tab_id: b, .. }) => a == b,
++                _ => false,
++            });
++            if !present {
++                self.capture = None;
++            }
++        }
++    }
++}
++
++/// Geometry shared with strip_input. The desktop buttons are reserved first;
++/// the toggle is inside that reservation, after macOS traffic lights as well.
++impl Strip {
++    pub(crate) fn strip_insets(&self) -> HeaderInsets {
++        let mut ends = self.window_chrome.insets();
++        ends.left += TOGGLE;
++        ends
++    }
++    pub(crate) fn sidebar_bar_hit(
++        &self,
++        geometry: &StripGeometry,
++        scale: f32,
++        x: f32,
++        y: f32,
++        expanded: bool,
++        waiting: bool,
++    ) -> Option<StripHit> {
++        if (TAB_INSET_Y..ISLAND_HEIGHT - TAB_INSET_Y).contains(&y) {
++            let left = geometry.pins.left_margin;
++            if (left - TOGGLE..left).contains(&x) {
++                return Some(StripHit::Toggle);
++            }
++            if expanded {
++                let right = geometry.button_width / scale - ISLAND_MARGIN_RIGHT;
++                if (right - 24.0..right).contains(&x) {
++                    return Some(StripHit::New);
++                }
++                if waiting && (right - 28.0 - WAITING..right - 28.0).contains(&x) {
++                    return Some(StripHit::Waiting);
++                }
++            }
++        }
++        expanded.then_some(StripHit::Chrome)
++    }
++    pub(super) fn draw_sidebar(
++        &mut self,
++        sl: &mut Sugarloaf,
++        dimensions: (f32, f32, f32),
++        tabs: &ContextManager<EventProxy>,
++        geometry: &StripGeometry,
++        bg: [f32; 4],
++    ) -> f32 {
++        let (w, h, scale) = dimensions;
++        let height = h / scale;
++        let width = self.sidebar.width(w / scale);
++        let left = geometry.pins.left_margin;
++        let ink = self.active_text_color;
++        let cy = ISLAND_HEIGHT / 2.0;
++        let x = left - TOGGLE + 8.0;
++        sl.rounded_rect(
++            None,
++            x,
++            cy - 7.0,
++            17.0,
++            14.0,
++            with_alpha(ink, 0.22),
++            0.0,
++            2.0,
++            2,
++        );
++        sl.rect(
++            None,
++            x + 2.0,
++            cy - 5.0,
++            if width > 0.0 { 5.0 } else { 2.0 },
++            10.0,
++            ink,
++            0.0,
++            3,
++        );
++        let active = tabs.current_grid().tab_id;
++        if self.sidebar.active != Some(active) {
++            self.sidebar.active = Some(active);
++            self.sidebar.reveal(active);
++        }
++        let mut tree = Projection::collect(tabs, &mut self.sidebar.cache);
++        sidebar_state::remember(&tree.keys);
++        if width == 0.0 {
++            self.sidebar.capture = None;
++            self.sidebar.cancel_edit();
++            self.sidebar.reveal(active);
++            return 0.0;
++        }
++        tree.unassigned_folded = self.sidebar.unassigned_folded;
++        let rows = sidebar_state::read(|s| tree.rows(s, self.sidebar.reveal_tab));
++        self.sidebar.layout(rows, height);
++        let right = geometry.button_width / scale - ISLAND_MARGIN_RIGHT;
++        sl.line(right - 17.0, cy, right - 7.0, cy, 1.5, 0.0, ink, 2);
++        sl.line(
++            right - 12.0,
++            cy - 5.0,
++            right - 12.0,
++            cy + 5.0,
++            1.5,
++            0.0,
++            ink,
++            2,
++        );
++        let mut end = right - 28.0;
++        if tree.waiting > 0 {
++            end -= WAITING;
++            let color = self.status_colors[1];
++            sl.rounded_rect(
++                None,
++                end,
++                cy - 11.0,
++                WAITING,
++                22.0,
++                with_alpha(color, 0.16),
++                0.0,
++                8.0,
++                2,
++            );
++            text(
++                sl,
++                end + 7.0,
++                cy,
++                WAITING - 10.0,
++                &format!("! {}", tree.waiting),
++                color,
++                12.0,
++                false,
++            );
++        }
++        text(
++            sl,
++            left + 8.0,
++            cy,
++            end - left - 22.0,
++            &tree.breadcrumb(active),
++            ink,
++            13.5,
++            false,
++        );
++        if height > ISLAND_HEIGHT {
++            sl.with_clip(
++                [
++                    0.0,
++                    ISLAND_HEIGHT * scale,
++                    width * scale,
++                    (height - ISLAND_HEIGHT) * scale,
++                ],
++                |sl| {
++                    self.draw_sidebar_panel(sl, width, height, scale, bg, active);
++                },
++            );
++        }
++        width
++    }
++
++    fn draw_sidebar_panel(
++        &self,
++        sl: &mut Sugarloaf,
++        width: f32,
++        height: f32,
++        scale: f32,
++        bg: [f32; 4],
++        active: TabId,
++    ) {
++        let ink = self.active_text_color;
++        let muted = self.inactive_text_color;
++        let cy = (ISLAND_HEIGHT + LIST_TOP) / 2.0;
++        sl.rect(
++            None,
++            0.0,
++            ISLAND_HEIGHT,
++            width,
++            height - ISLAND_HEIGHT,
++            bg,
++            0.0,
++            3,
++        );
++        sl.rect(
++            None,
++            0.0,
++            ISLAND_HEIGHT,
++            width,
++            height - ISLAND_HEIGHT,
++            with_alpha(ink, 0.035),
++            0.0,
++            4,
++        );
++        if self.sidebar.editing() {
++            sl.rounded_rect(
++                None,
++                6.0,
++                cy - 13.0,
++                width - 14.0,
++                26.0,
++                with_alpha(ink, 0.11),
++                0.0,
++                4.0,
++                5,
++            );
++            let value = if self.rename_input.is_empty() {
++                "Island name".to_owned()
++            } else {
++                format!("{}|", self.rename_input)
++            };
++            text(sl, 12.0, cy, width - 24.0, &value, ink, 13.5, false);
++        } else {
++            text(
++                sl,
++                12.0,
++                cy,
++                width - ADD_WIDTH - 12.0,
++                "Islands",
++                ink,
++                15.0,
++                true,
++            );
++            sl.rounded_rect(
++                None,
++                width - ADD_WIDTH,
++                cy - 12.0,
++                ADD_WIDTH - 9.0,
++                24.0,
++                with_alpha(ink, 0.08),
++                0.0,
++                4.0,
++                5,
++            );
++            text(
++                sl,
++                width - ADD_WIDTH + 6.0,
++                cy,
++                ADD_WIDTH - 14.0,
++                "+ Island",
++                ink,
++                12.5,
++                false,
++            );
++        }
++        if height > LIST_TOP {
++            sl.with_clip(
++                [
++                    0.0,
++                    LIST_TOP * scale,
++                    width * scale,
++                    (height - LIST_TOP) * scale,
++                ],
++                |sl| {
++                    for r in &self.sidebar.rows {
++                        let y = r.top - self.sidebar.scroll;
++                        if y >= height {
++                            break;
++                        }
++                        if y + r.height <= LIST_TOP {
++                            continue;
++                        }
++                        let hovered = self
++                            .sidebar
++                            .hover
++                            .is_some_and(|p| (y..y + r.height).contains(&p));
++                        if hovered {
++                            sl.rounded_rect(
++                                None,
++                                4.0,
++                                y + 1.0,
++                                width - 10.0,
++                                r.height - 2.0,
++                                with_alpha(ink, 0.06),
++                                0.0,
++                                4.0,
++                                5,
++                            );
++                        }
++                        // Text is a final pass, not a quad. Do not submit a run
++                        // outside the clipped list or behind an open menu.
++                        let cy = y + r.height / 2.0;
++                        if cy < LIST_TOP + 9.0 || cy > height - 9.0 {
++                            continue;
++                        }
++                        if self
++                            .menu
++                            .as_ref()
++                            .is_some_and(|menu| menu.covers_sidebar(sl, width, cy))
++                            || self.is_color_picker_open()
++                        {
++                            continue;
++                        }
++                        self.draw_sidebar_row(sl, &r.row, width, cy, active, bg);
++                    }
++                    if let Some(site) = self.sidebar.drop_site(width, height) {
++                        sl.rect(
++                            None,
++                            6.0,
++                            site.line - 1.0,
++                            width - 12.0,
++                            2.0,
++                            ink,
++                            0.0,
++                            9,
++                        );
++                    }
++                },
++            );
++        }
++        let px = 1.0 / scale;
++        sl.rect(
++            None,
++            width - px,
++            ISLAND_HEIGHT,
++            px,
++            height - ISLAND_HEIGHT,
++            with_alpha(muted, 0.36),
++            0.0,
++            8,
++        );
++    }
++    fn draw_sidebar_row(
++        &self,
++        sl: &mut Sugarloaf,
++        row: &SidebarRow,
++        width: f32,
++        cy: f32,
++        active: TabId,
++        bg: [f32; 4],
++    ) {
++        let ink = self.active_text_color;
++        let muted = self.inactive_text_color;
++        match row {
++            Island {
++                name,
++                icon,
++                accent,
++                collapsed,
++                summary,
++                ..
++            } => {
++                let tint = accent_color(*accent, bg);
++                sl.rounded_rect(
++                    None,
++                    4.0,
++                    cy - 15.0,
++                    width - 10.0,
++                    30.0,
++                    with_alpha(tint, 0.08),
++                    0.0,
++                    5.0,
++                    5,
++                );
++                sl.rect(None, 4.0, cy - 11.0, 3.0, 22.0, tint, 0.0, 6);
++                chevron(sl, 14.0, cy, *collapsed, ink);
++                text(sl, 24.0, cy, 17.0, icon_mark(*icon), tint, 13.5, true);
++                let right = self.summary(sl, width, cy, *summary);
++                text(sl, 42.0, cy, right - 46.0, name, ink, 15.0, true);
++            }
++            EmptyIslandDrop { .. } => text(
++                sl,
++                28.0,
++                cy,
++                width - 38.0,
++                "Drop a project here",
++                muted,
++                12.5,
++                false,
++            ),
++            UngroupedHeader => {
++                text(sl, 12.0, cy, width - 22.0, "Ungrouped", muted, 15.0, true)
++            }
++            Project {
++                label,
++                collapsed,
++                summary,
++                ..
++            } => {
++                chevron(sl, 26.0, cy, *collapsed, muted);
++                let right = self.summary(sl, width, cy, *summary);
++                text(sl, 38.0, cy, right - 42.0, label, ink, 13.5, false);
++            }
++            GroupSubheader {
++                group_key,
++                collapsed,
++                ..
++            } => {
++                chevron(sl, 40.0, cy, *collapsed, muted);
++                text(
++                    sl,
++                    52.0,
++                    cy,
++                    width - 62.0,
++                    group_key.trim_start_matches("group:"),
++                    muted,
++                    12.5,
++                    true,
++                );
++            }
++            Tab {
++                tab_id,
++                title,
++                style,
++                offered,
++                ..
++            } => {
++                let selected = *tab_id == active;
++                let color = style.color.unwrap_or(ink);
++                if selected || style.color.is_some() {
++                    sl.rounded_rect(
++                        None,
++                        32.0,
++                        cy - 11.0,
++                        width - 38.0,
++                        22.0,
++                        with_alpha(color, if selected { 0.20 } else { 0.08 }),
++                        0.0,
++                        4.0,
++                        6,
++                    );
++                }
++                if selected {
++                    sl.rect(None, 32.0, cy - 8.0, 2.0, 16.0, color, 0.0, 7);
++                }
++                let mark = self.mark_color(
++                    TabStyle {
++                        color: None,
++                        ..*style
++                    },
++                    ink,
++                );
++                draw_marks_at(sl, *style, 44.0, width - 16.0, ink, mark, 7, cy);
++                let label = if *offered {
++                    format!("Resume: {title}")
++                } else {
++                    title.clone()
++                };
++                text(
++                    sl,
++                    54.0,
++                    cy,
++                    width - 80.0,
++                    &label,
++                    if selected { ink } else { muted },
++                    12.5,
++                    false,
++                );
++            }
++        }
++    }
++    fn summary(&self, sl: &mut Sugarloaf, width: f32, cy: f32, s: Summary) -> f32 {
++        let label = if s.waiting_count + s.working_count + s.failed_count == 0 {
++            s.tab_count.to_string()
++        } else {
++            [
++                ("!", s.waiting_count),
++                ("*", s.working_count),
++                ("x", s.failed_count),
++            ]
++            .into_iter()
++            .filter(|(_, n)| *n > 0)
++            .map(|(m, n)| format!("{m}{n}"))
++            .collect::<Vec<_>>()
++            .join(" ")
++        };
++        let color = self.mark_color(
++            TabStyle {
++                status: s.most_urgent,
++                ..TabStyle::default()
++            },
++            self.inactive_text_color,
++        );
++        let opts = DrawOpts {
++            font_size: 10.5,
++            color: color_u8(color),
++            ..DrawOpts::default()
++        };
++        let w = sl.text_mut().measure(&label, &opts).min(width * 0.45);
++        let x = width - 14.0 - w;
++        text(sl, x, cy, w, &label, color, 10.5, false);
++        x
++    }
++}
++
++fn text(
++    sl: &mut Sugarloaf,
++    x: f32,
++    cy: f32,
++    budget: f32,
++    label: &str,
++    color: [f32; 4],
++    size: f32,
++    bold: bool,
++) {
++    if budget < 5.0 {
++        return;
++    }
++    let opts = DrawOpts {
++        font_size: size,
++        color: color_u8(color),
++        bold,
++        ..DrawOpts::default()
++    };
++    let ui = sl.text_mut();
++    if ui.measure(label, &opts) <= budget {
++        ui.draw(x, cy - size / 2.0, label, &opts);
++    } else {
++        let mut ends = label.char_indices().map(|(idx, _)| idx).collect::<Vec<_>>();
++        ends.push(label.len());
++        let fit = ends.partition_point(|&n| {
++            ui.measure(&format!("{}…", &label[..n]), &opts) <= budget
++        });
++        if fit > 0 {
++            ui.draw(
++                x,
++                cy - size / 2.0,
++                &format!("{}…", &label[..ends[fit - 1]]),
++                &opts,
++            );
++        }
++    }
++}
++fn chevron(sl: &mut Sugarloaf, x: f32, y: f32, closed: bool, ink: [f32; 4]) {
++    let (dx, dy) = if closed { (2.0, 0.0) } else { (0.0, 2.0) };
++    for sign in [-1.0, 1.0] {
++        sl.line(
++            x - dx + sign * dy * 1.7,
++            y - dy + sign * dx * 1.7,
++            x + dx,
++            y + dy,
++            1.4,
++            0.0,
++            ink,
++            7,
++        );
++    }
++}
++pub(super) fn icon_mark(icon: IslandIcon) -> &'static str {
++    match icon {
++        IslandIcon::Cube => "#",
++        IslandIcon::Code => "<>",
++        IslandIcon::Book => "=",
++        IslandIcon::Flask => "^",
++        IslandIcon::Star => "*",
++        IslandIcon::Globe => "@",
++    }
++}
++pub(super) fn accent_color(accent: Accent, bg: [f32; 4]) -> [f32; 4] {
++    let rgb = match accent {
++        Accent::Azure => [0.29, 0.66, 1.0],
++        Accent::Amber => [0.95, 0.69, 0.02],
++        Accent::Violet => [0.76, 0.69, 1.0],
++        Accent::Leaf => [0.38, 0.88, 0.40],
++        Accent::Red => [1.0, 0.42, 0.38],
++        Accent::Neutral => [0.54, 0.58, 0.60],
++    };
++    let k = if luminance(bg) > 0.5 { 0.55 } else { 1.0 };
++    [rgb[0] * k, rgb[1] * k, rgb[2] * k, 1.0]
 +}
 diff --git a/frontends/rioterm/src/renderer/island/panterm/window_chrome.rs b/frontends/rioterm/src/renderer/island/panterm/window_chrome.rs
 new file mode 100644
@@ -2702,266 +3650,605 @@ index 0000000..55bdd0d
 +        }
 +    }
 +}
-diff --git a/frontends/rioterm/src/renderer/island/rail.rs b/frontends/rioterm/src/renderer/island/rail.rs
+diff --git a/frontends/rioterm/src/screen/panterm/sidebar_input.rs b/frontends/rioterm/src/screen/panterm/sidebar_input.rs
 new file mode 100644
-index 0000000..cf1db1d
+index 0000000..3384195
 --- /dev/null
-+++ b/frontends/rioterm/src/renderer/island/rail.rs
-@@ -0,0 +1,248 @@
-+//! Navigation for saved tabs, grouped by folder.
-+//! Never draws an overlay over a live terminal or failed child's output.
-+use super::{fit_title_to_width, island_fills, ContextManager, DrawOpts, EventProxy};
-+use super::{Sugarloaf, ISLAND_HEIGHT};
-+use crate::panterm_tab::TabStatus;
++++ b/frontends/rioterm/src/screen/panterm/sidebar_input.rs
+@@ -0,0 +1,587 @@
++//! Sidebar input runs before pane and float hit testing. State-changing drops
++//! resolve their stable IDs again at release, never a cached row index.
++use super::*;
++use crate::context::panterm::{Placement, WindowOp};
++use crate::renderer::island::{
++    Capture, DropSite, IslandEdit, Menu, MenuAction, SidebarAction as Action, ADD_WIDTH,
++    ISLAND_HEIGHT, LIST_TOP, RESIZE_GRIP,
++};
++use crate::sidebar_state::{self, Accent, IslandIcon, SidebarState, UNASSIGNED};
++use crate::sidebar_tree::SidebarRow::{self, *};
++use rio_window::event::{ElementState, MouseButton, MouseScrollDelta};
++use rio_window::keyboard::{Key, NamedKey};
++use rio_window::window::CursorIcon;
 +
-+const WIDTH: f32 = 272.0;
-+const FIRST: f32 = ISLAND_HEIGHT + 48.0;
-+const ROW: f32 = 46.0;
-+const SEGMENT: f32 = (WIDTH - 16.0) / 3.0;
-+
-+#[derive(Clone, Copy, PartialEq, Eq)]
-+pub(crate) enum View {
-+    Home,
-+    Threads,
-+    Projects,
-+}
-+
-+const VIEWS: [(View, &str); 3] = [
-+    (View::Home, "Home"),
-+    (View::Threads, "Threads"),
-+    (View::Projects, "Projects"),
-+];
-+
-+impl View {
-+    pub(crate) fn step(self, right: bool) -> Self {
-+        let offset = if right { 1 } else { VIEWS.len() - 1 };
-+        VIEWS[(self as usize + offset) % VIEWS.len()].0
++impl Screen<'_> {
++    pub(super) fn sidebar_width(&self, window_w: f32) -> f32 {
++        self.renderer
++            .island
++            .as_ref()
++            .map_or(0.0, |s| s.sidebar.width(window_w))
 +    }
-+
-+    pub(crate) fn at(x: f32, y: f32) -> Option<Self> {
-+        if !(8.0..WIDTH - 8.0).contains(&x) || !(FIRST - 40.0..FIRST - 8.0).contains(&y) {
-+            return None;
++    pub(in crate::screen) fn sidebar_left(&self) -> f32 {
++        let scale = self.sugarloaf.scale_factor();
++        (self.renderer.margin.left
++            + self.sidebar_width(self.sugarloaf.window_size().width / scale))
++            * scale
++    }
++    pub(crate) fn reveal_sidebar_tab(&mut self) {
++        let active = self.ctx().current_grid().tab_id;
++        if let Some(strip) = &mut self.renderer.island {
++            strip.sidebar.reveal(active);
 +        }
-+        VIEWS.get(((x - 8.0) / SEGMENT) as usize).map(|v| v.0)
 +    }
-+}
-+
-+pub(crate) fn width(tabs: &ContextManager<EventProxy>, w: f32, h: f32) -> f32 {
-+    // Preserve the original single card on small screens and the diagnostic
-+    // output after a failed child exits.
-+    if tabs.current().is_workspace_placeholder() && w >= WIDTH + 380.0 && h >= 300.0 {
-+        WIDTH
-+    } else {
-+        0.0
++    pub(in crate::screen) fn toggle_sidebar(&mut self) {
++        self.end_sidebar_capture(false);
++        sidebar_state::edit(|s| s.set_visible(!s.visible));
++        self.reveal_sidebar_tab();
++        self.resize_top_or_bottom_line(self.ctx().len());
++        self.mark_dirty();
 +    }
-+}
-+
-+struct RowMeta<'a> {
-+    cwd: &'a str,
-+    has_conversation: bool,
-+}
-+
-+fn row_meta(tabs: &ContextManager<EventProxy>, index: usize) -> Option<RowMeta<'_>> {
-+    let target = tabs.saved_target(index)?;
-+    Some(RowMeta {
-+        cwd: target.cwd.as_str(),
-+        has_conversation: !target.session.is_empty(),
-+    })
-+}
-+
-+fn rows(tabs: &ContextManager<EventProxy>, view: View) -> Vec<usize> {
-+    let mut rows: Vec<_> = (0..tabs.len())
-+        .filter(|&i| {
-+            row_meta(tabs, i).is_some_and(|meta| match view {
-+                View::Home => true,
-+                View::Threads => meta.has_conversation,
-+                View::Projects => !meta.cwd.is_empty(),
-+            })
-+        })
-+        .collect();
-+    // Group recovery rows by folder; on Home bring failed rows forward.
-+    rows.sort_by(|&a, &b| {
-+        let ma = row_meta(tabs, a);
-+        let mb = row_meta(tabs, b);
-+        let prio_a = view == View::Home
-+            && !matches!(
-+                tabs.shown_tab_style(a).status,
-+                TabStatus::Failed | TabStatus::Waiting
-+            );
-+        let prio_b = view == View::Home
-+            && !matches!(
-+                tabs.shown_tab_style(b).status,
-+                TabStatus::Failed | TabStatus::Waiting
-+            );
-+        let key_a = (prio_a, ma.as_ref().map_or("", |m| m.cwd));
-+        let key_b = (prio_b, mb.as_ref().map_or("", |m| m.cwd));
-+        key_a.cmp(&key_b)
-+    });
-+    rows
-+}
-+
-+pub(crate) fn adjacent(
-+    tabs: &ContextManager<EventProxy>,
-+    view: View,
-+    down: bool,
-+) -> Option<usize> {
-+    let rows = rows(tabs, view);
-+    let Some(at) = rows.iter().position(|&i| i == tabs.current_index()) else {
-+        return if down { rows.first() } else { rows.last() }.copied();
-+    };
-+    let next = if down { at + 1 } else { at.checked_sub(1)? };
-+    rows.get(next).copied()
-+}
-+
-+fn visible(rows: &[usize], selected: usize, height: f32) -> &[usize] {
-+    let count = ((height - FIRST - 36.0) / ROW) as usize;
-+    let at = rows.iter().position(|&i| i == selected).unwrap_or(0);
-+    let start = at
-+        .saturating_sub(count / 2)
-+        .min(rows.len().saturating_sub(count));
-+    &rows[start..(start + count).min(rows.len())]
-+}
-+
-+pub(crate) fn hit(
-+    tabs: &ContextManager<EventProxy>,
-+    view: View,
-+    height: f32,
-+    y: f32,
-+) -> Option<usize> {
-+    if y < FIRST {
-+        return None;
-+    }
-+    let rows = rows(tabs, view);
-+    visible(&rows, tabs.current_index(), height)
-+        .get(((y - FIRST) / ROW) as usize)
-+        .copied()
-+}
-+
-+pub(super) fn draw(
-+    surface: &mut Sugarloaf,
-+    tabs: &ContextManager<EventProxy>,
-+    view: View,
-+    height: f32,
-+    bg: [f32; 4],
-+    ink: &DrawOpts,
-+    accent: [f32; 4],
-+) {
-+    let rows = rows(tabs, view);
-+    let selected = tabs.current_index();
-+    let fills = island_fills(bg);
-+    surface.rect(
-+        None,
-+        0.0,
-+        ISLAND_HEIGHT,
-+        WIDTH,
-+        height - ISLAND_HEIGHT,
-+        fills.inactive,
-+        0.0,
-+        1,
-+    );
-+    let mut quiet = DrawOpts {
-+        font_size: ink.font_size,
-+        color: ink.color,
-+        ..DrawOpts::default()
-+    };
-+    quiet.color[3] = 185;
-+    for (i, (choice, name)) in VIEWS.into_iter().enumerate() {
-+        let x = 8.0 + i as f32 * SEGMENT;
-+        let opts = if choice == view {
-+            surface.rect(
-+                None,
-+                x + 8.0,
-+                FIRST - 10.0,
-+                SEGMENT - 16.0,
-+                2.0,
-+                accent,
-+                0.0,
-+                2,
-+            );
-+            ink
-+        } else {
-+            &quiet
++    pub(crate) fn sidebar_changed(&mut self, revision: u64) -> bool {
++        let Some(strip) = &mut self.renderer.island else {
++            return false;
 +        };
-+        let text = surface.text_mut();
-+        let w = text.measure(name, opts);
-+        text.draw(x + (SEGMENT - w) / 2.0, FIRST - 33.0, name, opts);
-+    }
-+    if rows.is_empty() {
-+        let empty = match view {
-+            View::Threads => "No saved conversations",
-+            View::Projects => "No saved folders",
-+            View::Home => "No saved tabs",
-+        };
-+        surface.text_mut().draw(20.0, FIRST + 8.0, empty, &quiet);
-+        return;
-+    }
-+    for (slot, &index) in visible(&rows, selected, height).iter().enumerate() {
-+        let Some(meta) = row_meta(tabs, index) else {
-+            continue;
-+        };
-+        let y = FIRST + slot as f32 * ROW;
-+        let style = tabs.shown_tab_style(index);
-+        if selected == index {
-+            surface.rounded_rect(
-+                None,
-+                8.0,
-+                y,
-+                WIDTH - 16.0,
-+                ROW - 2.0,
-+                fills.active,
-+                0.0,
-+                6.0,
-+                2,
-+            );
++        let changed = strip.sidebar.revision != revision;
++        strip.sidebar.revision = revision;
++        let height = self.sugarloaf.window_size().height / self.sugarloaf.scale_factor();
++        if strip.sidebar.autoscroll(height) || changed {
++            self.mark_dirty();
++            return true;
 +        }
-+        if let Some(color) = style.color.or((selected == index).then_some(accent)) {
-+            surface.rounded_rect(None, 16.0, y + 9.0, 4.0, 26.0, color, 0.0, 2.0, 3);
-+        }
-+        let name = tabs.displayed_title_for_tab(index);
-+        let folder = meta
-+            .cwd
-+            .rsplit(['/', '\\'])
-+            .find(|part| !part.is_empty())
-+            .unwrap_or(meta.cwd);
-+        let kind = if meta.has_conversation {
-+            "Conversation"
-+        } else if !meta.cwd.is_empty() {
-+            "Folder"
-+        } else {
-+            "New session"
-+        };
-+        let (title, subtitle) = match view {
-+            View::Home => (name.as_str(), kind),
-+            View::Threads => (
-+                name.as_str(),
-+                if folder.is_empty() { "Home" } else { folder },
-+            ),
-+            View::Projects => (folder, name.as_str()),
-+        };
-+        let pin = if style.pinned { "Pinned / " } else { "" };
-+        let retry = if style.status == TabStatus::Failed {
-+            "Retry / "
-+        } else {
-+            ""
-+        };
-+        let detail = format!("{retry}{pin}{subtitle}");
-+        let title = fit_title_to_width(surface, title, WIDTH - 48.0);
-+        let detail = fit_title_to_width(surface, &detail, WIDTH - 48.0);
-+        let text = surface.text_mut();
-+        text.draw(28.0, y + 6.0, &title, ink);
-+        text.draw(28.0, y + 23.0, &detail, &quiet);
++        false
 +    }
-+    let footer = format!("{} saved   /   Up or Down to select", rows.len());
-+    surface
-+        .text_mut()
-+        .draw(20.0, height - 26.0, &footer, &quiet);
++    /// A blur commits a resize but never turns a press into a click or drop.
++    pub(super) fn end_sidebar_capture(&mut self, commit: bool) -> bool {
++        let Some(strip) = &mut self.renderer.island else {
++            return false;
++        };
++        let Some(capture) = strip.sidebar.capture.take() else {
++            return false;
++        };
++        if let Capture::Resize { preview, .. } = capture {
++            if commit {
++                sidebar_state::edit(|s| s.set_width(preview));
++            }
++        }
++        self.mark_dirty();
++        true
++    }
++    pub(super) fn sidebar_input(
++        &mut self,
++        event: &WindowEvent,
++        window: &Window,
++        clipboard: &mut Clipboard,
++    ) -> bool {
++        let scale = self.sugarloaf.scale_factor();
++        let size = self.sugarloaf.window_size();
++        let width = self.sidebar_width(size.width / scale);
++        let height = size.height / scale;
++        let Some(strip) = &mut self.renderer.island else {
++            return false;
++        };
++        if strip.island_editor_input(event) {
++            self.mark_dirty();
++            return true;
++        }
++        if strip.sidebar.capturing() {
++            match event {
++                WindowEvent::KeyboardInput { event, .. } => {
++                    if event.state == ElementState::Pressed
++                        && event.logical_key == Key::Named(NamedKey::Escape)
++                    {
++                        strip.captured_key = Some(event.physical_key);
++                        self.end_sidebar_capture(false);
++                        window.set_cursor(CursorIcon::Default);
++                    }
++                    return true;
++                }
++                WindowEvent::Ime(_) => return true,
++                WindowEvent::MouseInput {
++                    state: ElementState::Released,
++                    button: MouseButton::Left,
++                    ..
++                } => {
++                    strip.captured_button = None;
++                    let site = strip.sidebar.drop_site(width, height);
++                    let capture = strip.sidebar.capture.take();
++                    window.set_cursor(CursorIcon::Default);
++                    match capture {
++                        Some(Capture::Resize { preview, .. }) => {
++                            sidebar_state::edit(|s| s.set_width(preview))
++                        }
++                        Some(Capture::Row {
++                            source, dragging, ..
++                        }) => {
++                            if dragging {
++                                if let Some(site) = site {
++                                    self.sidebar_drop(source, site);
++                                }
++                            } else if self.mouse.inside_window {
++                                self.sidebar_click(source, clipboard);
++                            }
++                        }
++                        None => {}
++                    }
++                    self.mark_dirty();
++                    return true;
++                }
++                WindowEvent::MouseInput { .. } | WindowEvent::MouseWheel { .. } => {
++                    return true
++                }
++                _ => {}
++            }
++        }
++        if width == 0.0
++            || strip.drag_tab.is_some()
++            || strip.menu.is_some()
++            || strip.is_color_picker_open()
++            || self.renderer.confirm_quit.is_active()
++            || self.renderer.command_palette.is_enabled()
++            || self.renderer.assistant.is_active()
++            || self.renderer.search.is_active()
++        {
++            return false;
++        }
++        let point = match event {
++            WindowEvent::CursorMoved { position, .. } => (position.x, position.y),
++            WindowEvent::MouseInput { .. } | WindowEvent::MouseWheel { .. } => {
++                (self.mouse.x, self.mouse.y)
++            }
++            WindowEvent::CursorLeft { .. } => {
++                if strip.sidebar.hover.take().is_some() {
++                    self.mark_dirty();
++                    window.request_redraw();
++                }
++                return false;
++            }
++            _ => return false,
++        };
++        let (x, y) = (point.0 as f32 / scale, point.1 as f32 / scale);
++        let inside = (0.0..width).contains(&x) && y > ISLAND_HEIGHT && y < height;
++        if !inside && !strip.sidebar.capturing() {
++            if strip.sidebar.hover.take().is_some() {
++                self.mark_dirty();
++                window.request_redraw();
++            }
++            return false;
++        }
++        // A pane/scrollbar that already owns the press still needs its release.
++        if !strip.sidebar.capturing()
++            && !matches!(event, WindowEvent::MouseWheel { .. })
++            && (self.resize_state.is_some()
++                || self.renderer.scrollbar.is_dragging()
++                || self.mouse.left_button_state == ElementState::Pressed
++                || self.mouse.right_button_state == ElementState::Pressed
++                || self.mouse.middle_button_state == ElementState::Pressed)
++        {
++            return false;
++        }
++        let grip = x >= width - RESIZE_GRIP;
++        match event {
++            WindowEvent::CursorMoved { .. } => {
++                self.mouse.x = point.0;
++                self.mouse.y = point.1;
++                self.mouse.raw_y = point.1;
++                self.mouse.inside_window = true;
++                self.mouse.inside_text_area = false;
++                self.mouse.last_cell = None;
++                strip.sidebar.hover = inside.then_some(y);
++                let icon = if let Some(capture) = &mut strip.sidebar.capture {
++                    capture.motion(x, y);
++                    match capture {
++                        Capture::Resize { .. } => CursorIcon::ColResize,
++                        _ => CursorIcon::Grabbing,
++                    }
++                } else if grip {
++                    CursorIcon::ColResize
++                } else {
++                    CursorIcon::Default
++                };
++                window.set_cursor_visible(true);
++                window.set_cursor(icon);
++                self.clear_highlighted_hint();
++                self.clear_close_button_hover();
++            }
++            WindowEvent::MouseWheel { delta, .. } => {
++                let dy = match delta {
++                    MouseScrollDelta::LineDelta(_, y) => *y * 28.0,
++                    MouseScrollDelta::PixelDelta(p) => p.y as f32 / scale,
++                };
++                strip.sidebar.scroll_by(-dy);
++            }
++            WindowEvent::MouseInput {
++                state: ElementState::Pressed,
++                button,
++                ..
++            } => {
++                strip.captured_button = Some(*button);
++                self.mouse.hint_click_latched = None;
++                let row = strip.sidebar.hit(y);
++                match button {
++                    MouseButton::Left if grip => {
++                        strip.sidebar.capture = Some(Capture::Resize {
++                            grab: width - x,
++                            preview: width,
++                        });
++                        window.set_cursor(CursorIcon::ColResize);
++                    }
++                    MouseButton::Left if y < LIST_TOP && x >= width - ADD_WIDTH => {
++                        strip.edit_island(IslandEdit::Create, String::new())
++                    }
++                    MouseButton::Left => match row {
++                        Some(source @ (Island { .. } | Project { .. } | Tab { .. })) => {
++                            strip.sidebar.capture = Some(Capture::Row {
++                                source,
++                                origin: (x, y),
++                                point: (x, y),
++                                dragging: false,
++                            });
++                        }
++                        Some(row) => self.sidebar_click(row, clipboard),
++                        _ => {}
++                    },
++                    MouseButton::Right => {
++                        if let Some(row) = row {
++                            self.sidebar_menu(row, (x, y));
++                        }
++                    }
++                    _ => {}
++                }
++                self.take_chrome_press();
++            }
++            WindowEvent::MouseInput {
++                state: ElementState::Released,
++                button,
++                ..
++            } => {
++                if strip.captured_button == Some(*button) {
++                    strip.captured_button = None;
++                }
++            }
++            _ => return false,
++        }
++        self.mark_dirty();
++        true
++    }
++
++    fn sidebar_click(&mut self, row: SidebarRow, clipboard: &mut Clipboard) {
++        let result = match row {
++            Island {
++                island_id,
++                collapsed,
++                ..
++            } => {
++                self.sidebar_action(Action::FoldIsland(island_id, !collapsed), clipboard)
++            }
++            Project {
++                project_key,
++                collapsed,
++                ..
++            } => self
++                .sidebar_action(Action::FoldProject(project_key, !collapsed), clipboard),
++            GroupSubheader {
++                tab_id, collapsed, ..
++            } => {
++                if !collapsed {
++                    self.sidebar_refold();
++                }
++                self.context_manager
++                    .set_fold(tab_id, !collapsed)
++                    .map(|_| ())
++            }
++            Tab { tab_id, .. } => {
++                if self.ctx().visible_index(tab_id).is_none() {
++                    return;
++                }
++                self.select_strip_id(tab_id, clipboard);
++                if self.ctx().current_grid().tab_id == tab_id
++                    && self
++                        .ctx()
++                        .current_grid()
++                        .contexts()
++                        .values()
++                        .any(|item| item.val.workspace.offer().is_some())
++                {
++                    self.resume_saved_tab();
++                }
++                self.reveal_sidebar_tab();
++                Ok(())
++            }
++            _ => Ok(()),
++        };
++        if let Err(err) = result {
++            tracing::warn!("Sidebar action failed: {err}");
++        }
++    }
++    fn sidebar_refold(&mut self) {
++        if let Some(strip) = &mut self.renderer.island {
++            strip.sidebar.refold();
++        }
++    }
++    fn sidebar_menu(&mut self, row: SidebarRow, point: (f32, f32)) {
++        let menu = match row {
++            Island {
++                island_id: id,
++                name,
++                collapsed,
++                ..
++            } => {
++                let mut m = Menu::new(name, Some(point));
++                m.add("Rename", MenuAction::Sidebar(Action::Rename(id.clone())));
++                m.add("Color", MenuAction::Sidebar(Action::Colors(id.clone())));
++                m.add("Icon", MenuAction::Sidebar(Action::Icons(id.clone())));
++                m.add(
++                    "Move Up",
++                    MenuAction::Sidebar(Action::MoveIsland(id.clone(), -1)),
++                );
++                m.add(
++                    "Move Down",
++                    MenuAction::Sidebar(Action::MoveIsland(id.clone(), 1)),
++                );
++                m.add(
++                    if collapsed { "Expand" } else { "Collapse" },
++                    MenuAction::Sidebar(Action::FoldIsland(id.clone(), !collapsed)),
++                );
++                m.add("Delete Island", MenuAction::Sidebar(Action::Delete(id)));
++                m
++            }
++            Project {
++                project_key: key,
++                label,
++                collapsed,
++                ..
++            } => {
++                let mut m = Menu::new(label, Some(point));
++                if key != UNASSIGNED {
++                    m.add(
++                        "Move to Island",
++                        MenuAction::Sidebar(Action::Destinations(key.clone())),
++                    );
++                    m.add(
++                        "Move Up",
++                        MenuAction::Sidebar(Action::MoveProject(key.clone(), -1)),
++                    );
++                    m.add(
++                        "Move Down",
++                        MenuAction::Sidebar(Action::MoveProject(key.clone(), 1)),
++                    );
++                }
++                m.add(
++                    if collapsed { "Expand" } else { "Collapse" },
++                    MenuAction::Sidebar(Action::FoldProject(key.clone(), !collapsed)),
++                );
++                m.add("New Tab", MenuAction::Sidebar(Action::NewTab(key)));
++                m
++            }
++            Tab { tab_id, .. } => {
++                self.surface_menu(tab_id, None, point);
++                return;
++            }
++            _ => return,
++        };
++        self.open_strip_menu(menu, None);
++    }
++    pub(super) fn sidebar_action(
++        &mut self,
++        action: Action,
++        clipboard: &mut Clipboard,
++    ) -> Result<(), String> {
++        let scale = self.sugarloaf.scale_factor();
++        let anchor = Some((self.mouse.x as f32 / scale, self.mouse.y as f32 / scale));
++        match action {
++            Action::Rename(id) => {
++                let name = sidebar_state::read(|s| s.island(&id).map(|i| i.name.clone()))
++                    .ok_or("island removed")?;
++                if let Some(strip) = &mut self.renderer.island {
++                    strip.edit_island(IslandEdit::Rename(id), name);
++                }
++            }
++            Action::Colors(id) => {
++                let mut menu = Menu::new("Color".into(), anchor);
++                for color in Accent::ALL {
++                    menu.add(
++                        format!("{color:?}"),
++                        MenuAction::Sidebar(Action::Color(id.clone(), color)),
++                    );
++                }
++                self.open_strip_menu(menu, None);
++            }
++            Action::Icons(id) => {
++                let mut menu = Menu::new("Icon".into(), anchor);
++                for icon in IslandIcon::ALL {
++                    menu.add(
++                        format!("{icon:?}"),
++                        MenuAction::Sidebar(Action::Icon(id.clone(), icon)),
++                    );
++                }
++                self.open_strip_menu(menu, None);
++            }
++            Action::Color(id, color) => {
++                sidebar_state::edit(|s| s.set_island_accent(&id, color))
++            }
++            Action::Icon(id, icon) => {
++                sidebar_state::edit(|s| s.set_island_icon(&id, icon))
++            }
++            Action::MoveIsland(id, offset) => sidebar_state::edit(|s| {
++                if let Some(at) = s.islands.iter().position(|i| i.id == id) {
++                    s.move_island(&id, at.saturating_add_signed(offset));
++                }
++            }),
++            Action::FoldIsland(id, closed) => {
++                if closed {
++                    self.sidebar_refold();
++                }
++                sidebar_state::edit(|s| {
++                    if s.island(&id).is_some_and(|i| i.collapsed != closed) {
++                        s.toggle_island_collapsed(&id);
++                    }
++                });
++            }
++            Action::Delete(id) => sidebar_state::edit(|s| s.delete_island(&id)),
++            Action::Destinations(key) => {
++                let mut menu = Menu::new("Move to Island".into(), anchor);
++                sidebar_state::read(|s| {
++                    for i in &s.islands {
++                        menu.add(
++                            i.name.clone(),
++                            MenuAction::Sidebar(Action::Assign(
++                                key.clone(),
++                                Some(i.id.clone()),
++                            )),
++                        );
++                    }
++                });
++                menu.add("Ungrouped", MenuAction::Sidebar(Action::Assign(key, None)));
++                self.open_strip_menu(menu, None);
++            }
++            Action::Assign(key, id) => {
++                sidebar_state::edit(|s| s.assign_project(&key, id.as_deref(), usize::MAX))
++            }
++            Action::MoveProject(key, offset) => {
++                if let Some(strip) = self.renderer.island.as_ref() {
++                    sidebar_state::edit(|s| {
++                        s.move_project(&key, offset, |k| strip.sidebar.shows_project(k))
++                    });
++                }
++            }
++            Action::FoldProject(key, closed) => {
++                if closed {
++                    self.sidebar_refold();
++                }
++                if key == UNASSIGNED {
++                    if let Some(strip) = &mut self.renderer.island {
++                        strip.sidebar.unassigned_folded = closed;
++                    }
++                } else {
++                    sidebar_state::edit(|s| {
++                        if s.collapsed_projects.contains(&key) != closed {
++                            s.toggle_project_collapsed(&key);
++                        }
++                    });
++                }
++            }
++            Action::NewTab(key) => {
++                if let Some(cwd) = key.strip_prefix("path:") {
++                    // Launch the configured program, never text from a session or title.
++                    let mut config = self.context_manager.config.clone();
++                    config.working_dir = Some(cwd.into());
++                    config.cwd = false;
++                    let (id, _) = self.context_manager.launch_placed(
++                        Placement::Tile {
++                            near: None,
++                            down: false,
++                            share: 0.5,
++                        },
++                        &config,
++                        "",
++                        "",
++                        cwd,
++                        "",
++                        false,
++                        &mut self.sugarloaf,
++                    )?;
++                    self.select_strip_id(id, clipboard);
++                } else {
++                    self.request_new_tab(clipboard);
++                }
++            }
++        }
++        self.mark_dirty();
++        Ok(())
++    }
++    fn sidebar_drop(&mut self, source: SidebarRow, site: DropSite) {
++        let after = usize::from(site.after);
++        match source {
++            Island { island_id: id, .. } => sidebar_state::edit(|s| {
++                let mut others = s.islands.iter().filter(|i| i.id != id);
++                let to = match site.row {
++                    Island { island_id, .. } => {
++                        others.position(|i| i.id == island_id).map(|i| i + after)
++                    }
++                    UngroupedHeader => Some(usize::MAX),
++                    _ => None,
++                };
++                if let Some(to) = to {
++                    s.move_island(&id, to);
++                }
++            }),
++            Project {
++                project_key: key, ..
++            } if key != UNASSIGNED => {
++                sidebar_state::edit(|s| drop_project(s, &key, site.row, after))
++            }
++            Tab { tab_id: id, .. } => {
++                let Tab { tab_id: target, .. } = site.row else {
++                    return;
++                };
++                let (Some(from), Some(to)) = (
++                    self.ctx().visible_index(id),
++                    self.ctx().visible_index(target),
++                ) else {
++                    return;
++                };
++                if from == to
++                    || self.ctx().tab_style(from).pinned
++                        != self.ctx().tab_style(to).pinned
++                {
++                    return;
++                }
++                let index = to + after - usize::from(from < to);
++                if let Err(err) = self.window_op(WindowOp::MoveTab { tab: id, index }) {
++                    tracing::warn!("{err}");
++                }
++            }
++            _ => {}
++        }
++    }
++}
++fn drop_project(s: &mut SidebarState, key: &str, target: SidebarRow, after: usize) {
++    match target {
++        Island { island_id, .. } | EmptyIslandDrop { island_id } => {
++            s.assign_project(key, Some(&island_id), usize::MAX)
++        }
++        UngroupedHeader => s.assign_project(key, None, usize::MAX),
++        Project {
++            island_id,
++            project_key: anchor,
++            ..
++        } => {
++            let id = island_id.as_deref();
++            if anchor == UNASSIGNED {
++                s.assign_project(key, None, usize::MAX);
++                return;
++            }
++            let at = s.order(id).and_then(|order| {
++                order
++                    .iter()
++                    .filter(|k| k.as_str() != key)
++                    .position(|k| k == &anchor)
++            });
++            if let Some(at) = at {
++                s.assign_project(key, id, at + after);
++            }
++        }
++        _ => {}
++    }
 +}
 diff --git a/frontends/rioterm/src/screen/panterm/strip.rs b/frontends/rioterm/src/screen/panterm/strip.rs
 new file mode 100644
-index 0000000..2611c67
+index 0000000..0298eea
 --- /dev/null
 +++ b/frontends/rioterm/src/screen/panterm/strip.rs
-@@ -0,0 +1,682 @@
+@@ -0,0 +1,699 @@
 +use super::*;
 +use crate::context::panterm::{
 +    CloseChoice, FloatRect, PaneId, Placement, TabId, WindowOp,
@@ -3119,7 +4406,7 @@ index 0000000..2611c67
 +                    let (px, py) = (self.mouse.x as f32, self.mouse.y as f32);
 +                    let node = grid.find_context_at_position(px, py);
 +                    match node.and_then(|n| grid.get(n)) {
-+                        // PanCode's rail and header have right-click menus of their own.
++                        // Leave application-owned right clicks in the terminal.
 +                        // Shift, a floating pane's header and the tab reach the window's.
 +                        Some(item)
 +                            if !self.modifiers.state().shift_key()
@@ -3163,7 +4450,17 @@ index 0000000..2611c67
 +        clipboard: &mut Clipboard,
 +    ) -> bool {
 +        let (slots, geometry, _) = self.island_strip();
-+        let hit = geometry.hit(self.ctx(), &slots, self.sugarloaf.scale_factor(), x, y);
++        let scale = self.sugarloaf.scale_factor();
++        let mut hit = geometry.hit(self.ctx(), &slots, scale, x, y);
++        if !matches!(hit, StripHit::Hidden) {
++            let expanded = self.sidebar_width(self.sugarloaf.window_size().width / scale) > 0.0;
++            if let Some(strip) = self.renderer.island.as_ref() {
++                let waiting = self.ctx().tabs().iter().any(|grid| grid.status() == TabStatus::Waiting);
++                if let Some(button) = strip.sidebar_bar_hit(&geometry, scale, x, y, expanded, waiting) {
++                    hit = button;
++                }
++            }
++        }
 +        if matches!(hit, StripHit::Hidden) {
 +            let mut menu = Menu::new("Hidden tabs".into(), Some((x, ISLAND_HEIGHT)));
 +            for grid in self.ctx().hidden_tabs() {
@@ -3248,6 +4545,12 @@ index 0000000..2611c67
 +            }
 +            StripHit::Tab(_) if integrated => {} // A lone tab cannot be reordered.
 +            StripHit::Stack(id) => self.select_strip_id(id, clipboard),
++            StripHit::Toggle => self.toggle_sidebar(),
++            StripHit::Waiting => {
++                if let Err(err) = self.window_op(WindowOp::NextWaiting) {
++                    tracing::debug!("{err}");
++                }
++            }
 +            StripHit::New => self.request_new_tab(clipboard),
 +            StripHit::Close(id) => {
 +                self.last_close_press = Some((std::time::Instant::now(), x));
@@ -3258,7 +4561,7 @@ index 0000000..2611c67
 +        true
 +    }
 +
-+    fn open_strip_menu(
++    pub(super) fn open_strip_menu(
 +        &mut self,
 +        menu: Menu,
 +        owner: Option<(TabId, Option<PaneId>)>,
@@ -3272,7 +4575,7 @@ index 0000000..2611c67
 +        }
 +    }
 +
-+    fn surface_menu(&mut self, tab: TabId, pane: Option<PaneId>, anchor: (f32, f32)) {
++    pub(super) fn surface_menu(&mut self, tab: TabId, pane: Option<PaneId>, anchor: (f32, f32)) {
 +        let tabs = self.ctx();
 +        let Some(index) = tabs.visible_index(tab) else {
 +            return;
@@ -3423,6 +4726,7 @@ index 0000000..2611c67
 +        clipboard: &mut Clipboard,
 +    ) -> Result<(), String> {
 +        match action {
++            MenuAction::Sidebar(action) => self.sidebar_action(action, clipboard)?,
 +            MenuAction::Edit(tab) => {
 +                let index = self.ctx().visible_index(tab).ok_or("tab closed")?;
 +                let title = self.ctx().displayed_title_for_tab(index);
@@ -3576,7 +4880,7 @@ index 0000000..2611c67
 +        Ok(())
 +    }
 +
-+    fn select_strip_id(&mut self, id: TabId, clipboard: &mut Clipboard) {
++    pub(super) fn select_strip_id(&mut self, id: TabId, clipboard: &mut Clipboard) {
 +        if self.ctx().current_grid().tab_id != id {
 +            self.stop_hint_mode_if_active();
 +            self.cancel_search(clipboard);

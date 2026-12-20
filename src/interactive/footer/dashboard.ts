@@ -997,7 +997,7 @@ export function buildFooterDashboard(deps: FooterDashboardDeps): FooterDashboard
 				: rawKeyHintFacts;
 		const uiKey =
 			backgroundShells.length === 0
-				? `${width}|${rows}|${welcomeVisible ? 1 : 0}|${deckOpen ? 1 : 0}|${activeBoard}|${deckFocused ? 1 : 0}|${fleetBandVisible ? 1 : 0}|${fleetBoardOpen ? 1 : 0}|${approvalDocked ? 1 : 0}|${fleetDenied ? 1 : 0}|${compactKeysDoor ? 1 : 0}|${pantermShellAvailable ? 1 : 0}|${effectiveKeyContext ?? ""}|${workspace ?? ""}|${extensionFactsKey(extensionFacts)}|${keyHintFacts?.queued ?? 0}|${keyHintFacts?.backgroundable ? 1 : 0}|${keyHintFacts?.focus ? `${keyHintFacts.focus.owner}:${keyHintFacts.focus.enter ?? ""}` : ""}|${keyHintFacts?.edges ? `${keyHintFacts.edges.workers ? 1 : 0}${keyHintFacts.edges.tasks ? 1 : 0}${keyHintFacts.edges.rail ? 1 : 0}` : ""}`
+				? `${width}|${rows}|${welcomeVisible ? 1 : 0}|${deckOpen ? 1 : 0}|${activeBoard}|${deckFocused ? 1 : 0}|${fleetBandVisible ? 1 : 0}|${fleetBoardOpen ? 1 : 0}|${approvalDocked ? 1 : 0}|${fleetDenied ? 1 : 0}|${compactKeysDoor ? 1 : 0}|${pantermShellAvailable ? 1 : 0}|${effectiveKeyContext ?? ""}|${workspace ?? ""}|${extensionFactsKey(extensionFacts)}|${keyHintFacts?.queued ?? 0}|${keyHintFacts?.backgroundable ? 1 : 0}|${keyHintFacts?.focus ? `${keyHintFacts.focus.owner}:${keyHintFacts.focus.enter ?? ""}` : ""}|${keyHintFacts?.edges ? `${keyHintFacts.edges.workers ? 1 : 0}${keyHintFacts.edges.tasks ? 1 : 0}` : ""}`
 				: null;
 		let current: FooterDashboardRenderState;
 		if (

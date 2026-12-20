@@ -5,10 +5,10 @@ Subject: [PATCH] panterm: tab/pane model, grouping, window api, workspace restor
 
 diff --git a/frontends/rioterm/src/context/launch.rs b/frontends/rioterm/src/context/launch.rs
 new file mode 100644
-index 0000000..99dc08e
+index 0000000..663e1f8
 --- /dev/null
 +++ b/frontends/rioterm/src/context/launch.rs
-@@ -0,0 +1,136 @@
+@@ -0,0 +1,133 @@
 +use super::*;
 +
 +impl<T: EventListener + Clone + Send + 'static> ContextManager<T> {
@@ -118,12 +118,9 @@ index 0000000..99dc08e
 +        let config = self.spawn_config(self.current());
 +        let current = self.current();
 +        let cursor = current.cursor_from_ref();
-+        let mut dimension = current.dimension;
-+
-+        // If current has splits then shouldn't use that dimension
-+        if self.current_grid().len() > 1 {
-+            dimension = self.current_grid().grid_dimension();
-+        }
++        // Even a lone pane's dimensions exclude the sidebar after reflow.
++        // A new grid needs the full window plus its separate scaled margin.
++        let dimension = self.current_grid().grid_dimension();
 +
 +        let new_context = ContextManager::create_context(
 +            (&cursor, current.renderable_content.has_blinking_enabled),
@@ -463,10 +460,10 @@ index 0000000..c5ee971
 +}
 diff --git a/frontends/rioterm/src/context/panterm.rs b/frontends/rioterm/src/context/panterm.rs
 new file mode 100644
-index 0000000..be3f35a
+index 0000000..760f24a
 --- /dev/null
 +++ b/frontends/rioterm/src/context/panterm.rs
-@@ -0,0 +1,860 @@
+@@ -0,0 +1,864 @@
 +use super::*;
 +use crate::panterm_tab::{TabStatus, TabStyle};
 +use crate::screen::Screen;
@@ -606,7 +603,7 @@ index 0000000..be3f35a
 +        self.tabs().iter().position(|grid| grid.tab_id == tab)
 +    }
 +
-+    fn next_waiting(&self) -> Option<PaneId> {
++    pub(crate) fn next_waiting(&self) -> Option<PaneId> {
 +        let mut first = None;
 +        let mut past_current = false;
 +        for grid in self.tabs() {
@@ -753,6 +750,7 @@ index 0000000..be3f35a
 +impl Screen<'_> {
 +    /// Shared native/control entry point. IDs, never strip indices or Taffy keys.
 +    pub fn window_op(&mut self, op: WindowOp) -> Result<(), String> {
++        let reveal = matches!(&op, WindowOp::Focus(_) | WindowOp::Show(_));
 +        let tabs = &mut self.context_manager;
 +        let index = |tab| {
 +            tabs.visible_index(tab)
@@ -828,6 +826,9 @@ index 0000000..be3f35a
 +        tabs.keep_only_active_context_visible(&mut self.sugarloaf);
 +        let count = tabs.len();
 +        self.resize_top_or_bottom_line(count);
++        if reveal {
++            self.reveal_sidebar_tab();
++        }
 +        self.mark_dirty();
 +        crate::panterm_control::changed();
 +        Ok(())
@@ -1954,7 +1955,7 @@ index 0000000..99acfb6
 +}
 diff --git a/frontends/rioterm/src/context/recovery.rs b/frontends/rioterm/src/context/recovery.rs
 new file mode 100644
-index 0000000..5c4831c
+index 0000000..5d00326
 --- /dev/null
 +++ b/frontends/rioterm/src/context/recovery.rs
 @@ -0,0 +1,355 @@
@@ -2101,7 +2102,7 @@ index 0000000..5c4831c
 +        if saved.is_empty() {
 +            return Ok(());
 +        }
-+        let dimension = self.current().dimension;
++        let dimension = self.current_grid().grid_dimension();
 +        let margin = self.current_grid().scaled_margin;
 +        let cursor = self.current().cursor_from_ref();
 +        let mut restored = Vec::with_capacity(saved.len());
@@ -2315,10 +2316,10 @@ index 0000000..5c4831c
 +}
 diff --git a/frontends/rioterm/src/context/tabs.rs b/frontends/rioterm/src/context/tabs.rs
 new file mode 100644
-index 0000000..410b877
+index 0000000..e97cf24
 --- /dev/null
 +++ b/frontends/rioterm/src/context/tabs.rs
-@@ -0,0 +1,574 @@
+@@ -0,0 +1,573 @@
 +use super::*;
 +
 +/// One equal-width place in the tab strip: a tab, or a folded group's tabs
@@ -2627,20 +2628,19 @@ index 0000000..410b877
 +        }
 +        let mut grid = self.unpark(tab).ok_or("no parked tab")?;
 +        let current = self.current_grid();
++        // Refresh the parked grid before it becomes visible. Updating the
++        // margin sizes Taffy's root; use the new window size on that pass.
++        grid.width = current.width;
++        grid.height = current.height;
 +        grid.update_scaled_margin(current.scaled_margin);
 +        let scale = current.current().dimension.dimension.scale;
-+        let width = current.width;
-+        let height = current.height;
 +        grid.update_scale(scale);
 +        for item in grid.contexts_mut().values_mut() {
 +            item.val.dimension.update_scale(scale);
 +        }
 +        if let Some(sugarloaf) = sugarloaf.as_deref_mut() {
 +            grid.update_dimensions(sugarloaf);
-+            grid.resize(width, height, sugarloaf);
 +        } else {
-+            grid.width = width;
-+            grid.height = height;
 +            grid.calculate_positions();
 +        }
 +        self.contexts.push(grid);
@@ -4138,5 +4138,961 @@ index 0000000..c56a253
 +        for (at, tab) in saved.tabs.iter().enumerate() {
 +            assert_eq!(SavedTab::capture(&mut tabs, at).unwrap().as_ref(), Some(tab));
 +        }
++    }
++}
+diff --git a/frontends/rioterm/src/sidebar_state.rs b/frontends/rioterm/src/sidebar_state.rs
+new file mode 100644
+index 0000000..2f811b3
+--- /dev/null
++++ b/frontends/rioterm/src/sidebar_state.rs
+@@ -0,0 +1,475 @@
++//! Config-scoped organization. No session, terminal or transient view state lives here.
++use serde::{Deserialize, Serialize};
++use std::cell::RefCell;
++use std::collections::BTreeSet;
++use std::io::{self, Write};
++use std::path::{Path, PathBuf};
++use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
++
++const FILE: &str = "sidebar.json";
++const TEMP: &str = ".sidebar.json.tmp";
++pub const DEFAULT_WIDTH: f32 = 248.0;
++pub const MIN_WIDTH: f32 = 188.0;
++pub const MAX_WIDTH: f32 = 360.0;
++pub const UNASSIGNED: &str = "unassigned";
++pub type ProjectKey = String;
++
++#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
++#[serde(rename_all = "lowercase")]
++pub enum Accent {
++    Azure,
++    Amber,
++    Violet,
++    Leaf,
++    Red,
++    Neutral,
++}
++impl Accent {
++    pub const ALL: [Self; 6] = [
++        Self::Azure,
++        Self::Amber,
++        Self::Violet,
++        Self::Leaf,
++        Self::Red,
++        Self::Neutral,
++    ];
++}
++#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
++#[serde(rename_all = "lowercase")]
++pub enum IslandIcon {
++    Cube,
++    Code,
++    Book,
++    Flask,
++    Star,
++    Globe,
++}
++impl IslandIcon {
++    pub const ALL: [Self; 6] = [
++        Self::Cube,
++        Self::Code,
++        Self::Book,
++        Self::Flask,
++        Self::Star,
++        Self::Globe,
++    ];
++}
++
++#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
++#[serde(deny_unknown_fields)]
++pub struct IslandRecord {
++    pub id: String,
++    pub name: String,
++    pub accent: Accent,
++    pub icon: IslandIcon,
++    pub collapsed: bool,
++    pub projects: Vec<ProjectKey>,
++}
++
++#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
++#[serde(deny_unknown_fields)]
++pub struct SidebarState {
++    version: u8,
++    pub visible: bool,
++    pub width: f32,
++    pub islands: Vec<IslandRecord>,
++    pub collapsed_projects: BTreeSet<ProjectKey>,
++    pub ungrouped_order: Vec<ProjectKey>,
++}
++impl Default for SidebarState {
++    fn default() -> Self {
++        Self {
++            version: 1,
++            visible: true,
++            width: DEFAULT_WIDTH,
++            islands: vec![],
++            collapsed_projects: BTreeSet::new(),
++            ungrouped_order: vec![],
++        }
++    }
++}
++
++impl SidebarState {
++    fn parse(bytes: &[u8]) -> io::Result<Self> {
++        let mut state: Self = serde_json::from_slice(bytes)?;
++        let mut ids = BTreeSet::new();
++        if state.version != 1
++            || !state.width.is_finite()
++            || state.islands.iter().any(|i| {
++                i.name.trim().is_empty()
++                    || i.id.trim().is_empty()
++                    || !ids.insert(i.id.clone())
++            })
++        {
++            return Err(io::Error::new(
++                io::ErrorKind::InvalidData,
++                "unsupported or invalid sidebar",
++            ));
++        }
++        state.set_width(state.width);
++        let mut seen = BTreeSet::new();
++        for keys in state.orders_mut() {
++            keys.retain(|key| key != UNASSIGNED && seen.insert(key.clone()));
++        }
++        state.collapsed_projects.remove(UNASSIGNED);
++        Ok(state)
++    }
++    pub fn effective_width(&self, window_w: f32) -> f32 {
++        if self.visible && window_w >= 640.0 {
++            self.width.clamp(MIN_WIDTH, MAX_WIDTH)
++        } else {
++            0.0
++        }
++    }
++    pub fn set_visible(&mut self, visible: bool) {
++        self.visible = visible;
++    }
++    pub fn set_width(&mut self, width: f32) {
++        if width.is_finite() {
++            self.width = width.clamp(MIN_WIDTH, MAX_WIDTH);
++        }
++    }
++    pub fn island(&self, id: &str) -> Option<&IslandRecord> {
++        self.islands.iter().find(|i| i.id == id)
++    }
++    fn island_mut(&mut self, id: &str) -> Option<&mut IslandRecord> {
++        self.islands.iter_mut().find(|i| i.id == id)
++    }
++    pub fn create_island(&mut self, name: &str) -> Option<String> {
++        let name = name.trim();
++        if name.is_empty() {
++            return None;
++        }
++        let mut nonce = SystemTime::now()
++            .duration_since(UNIX_EPOCH)
++            .unwrap_or_default()
++            .as_nanos();
++        while self.island(&nonce.to_string()).is_some() {
++            nonce += 1;
++        }
++        let id = nonce.to_string();
++        self.islands.push(IslandRecord {
++            id: id.clone(),
++            name: name.into(),
++            accent: Accent::ALL[self.islands.len() % Accent::ALL.len()],
++            icon: IslandIcon::Cube,
++            collapsed: false,
++            projects: vec![],
++        });
++        Some(id)
++    }
++    pub fn rename_island(&mut self, id: &str, name: &str) {
++        if !name.trim().is_empty() {
++            if let Some(i) = self.island_mut(id) {
++                i.name = name.trim().into();
++            }
++        }
++    }
++    pub fn set_island_accent(&mut self, id: &str, accent: Accent) {
++        if let Some(i) = self.island_mut(id) {
++            i.accent = accent;
++        }
++    }
++    pub fn set_island_icon(&mut self, id: &str, icon: IslandIcon) {
++        if let Some(i) = self.island_mut(id) {
++            i.icon = icon;
++        }
++    }
++    pub fn toggle_island_collapsed(&mut self, id: &str) {
++        if let Some(i) = self.island_mut(id) {
++            i.collapsed = !i.collapsed;
++        }
++    }
++    pub fn move_island(&mut self, id: &str, to: usize) {
++        if let Some(at) = self.islands.iter().position(|i| i.id == id) {
++            let item = self.islands.remove(at);
++            self.islands.insert(to.min(self.islands.len()), item);
++        }
++    }
++    pub fn delete_island(&mut self, id: &str) {
++        if let Some(at) = self.islands.iter().position(|i| i.id == id) {
++            self.ungrouped_order
++                .extend(self.islands.remove(at).projects);
++        }
++    }
++    fn orders_mut(&mut self) -> impl Iterator<Item = &mut Vec<ProjectKey>> {
++        self.islands
++            .iter_mut()
++            .map(|i| &mut i.projects)
++            .chain(std::iter::once(&mut self.ungrouped_order))
++    }
++    pub fn order(&self, id: Option<&str>) -> Option<&[ProjectKey]> {
++        match id {
++            Some(id) => Some(&self.island(id)?.projects),
++            None => Some(&self.ungrouped_order),
++        }
++    }
++    /// `to` is the position *after* removing the source. Never rebuild orders
++    /// from the visible rows: absent mounts keep their place.
++    pub fn assign_project(&mut self, key: &str, island: Option<&str>, to: usize) {
++        if key == UNASSIGNED || self.order(island).is_none() {
++            return;
++        }
++        for keys in self.orders_mut() {
++            keys.retain(|k| k != key);
++        }
++        let keys = match island {
++            Some(id) => &mut self.island_mut(id).unwrap().projects,
++            None => &mut self.ungrouped_order,
++        };
++        keys.insert(to.min(keys.len()), key.into());
++    }
++    /// Swap the visible neighbors, leaving any unmounted keys in their slots.
++    pub fn move_project(
++        &mut self,
++        key: &str,
++        step: isize,
++        visible: impl Fn(&str) -> bool,
++    ) {
++        if step == 0 {
++            return;
++        }
++        for keys in self.orders_mut() {
++            if let Some(at) = keys.iter().position(|k| k == key) {
++                let mut next = at.checked_add_signed(step.signum());
++                while let Some(to) = next.filter(|&i| i < keys.len()) {
++                    if visible(&keys[to]) {
++                        keys.swap(at, to);
++                        break;
++                    }
++                    next = to.checked_add_signed(step.signum());
++                }
++                break;
++            }
++        }
++    }
++    pub fn toggle_project_collapsed(&mut self, key: &str) {
++        if key != UNASSIGNED && !self.collapsed_projects.remove(key) {
++            self.collapsed_projects.insert(key.into());
++        }
++    }
++    pub fn remember(&mut self, keys: &[ProjectKey]) -> bool {
++        let mut known: BTreeSet<&str> = self
++            .islands
++            .iter()
++            .flat_map(|i| i.projects.iter())
++            .chain(&self.ungrouped_order)
++            .map(String::as_str)
++            .collect();
++        let mut new = Vec::new();
++        for key in keys {
++            if key != UNASSIGNED && known.insert(key.as_str()) {
++                new.push(key.clone());
++            }
++        }
++        if new.is_empty() {
++            return false;
++        }
++        self.ungrouped_order.extend(new);
++        true
++    }
++}
++
++pub fn is_state_path(path: &Path) -> bool {
++    path.file_name()
++        .and_then(|s| s.to_str())
++        .is_some_and(|s| s == FILE || s.starts_with(TEMP))
++}
++
++#[derive(Default)]
++struct Store {
++    state: SidebarState,
++    dir: Option<PathBuf>,
++    dirty: Option<(Instant, Instant)>,
++    revision: u64,
++}
++impl Store {
++    fn load(dir: &Path) -> Self {
++        let state = match std::fs::read(dir.join(FILE))
++            .and_then(|bytes| SidebarState::parse(&bytes))
++        {
++            Ok(state) => state,
++            Err(e) if e.kind() == io::ErrorKind::NotFound => SidebarState::default(),
++            Err(e) => {
++                tracing::warn!("Not overwriting unreadable sidebar.json: {e}");
++                return Self::default();
++            }
++        };
++        Self {
++            state,
++            dir: Some(dir.into()),
++            ..Self::default()
++        }
++    }
++    fn changed(&mut self) {
++        self.revision = self.revision.wrapping_add(1);
++        if self.dir.is_some() {
++            let now = Instant::now();
++            self.dirty = Some((self.dirty.map_or(now, |d| d.0), now));
++        }
++    }
++    fn write(&self, dir: &Path) -> io::Result<()> {
++        let mut file = tempfile::Builder::new().prefix(TEMP).tempfile_in(dir)?;
++        file.write_all(&serde_json::to_vec(&self.state)?)?;
++        file.as_file().sync_all()?;
++        file.persist(dir.join(FILE)).map_err(|e| e.error)?;
++        Ok(())
++    }
++    fn flush(&mut self, force: bool) -> Option<Instant> {
++        let (first, last) = self.dirty?;
++        let quiet = Duration::from_millis(500);
++        let deadline = (first + Duration::from_secs(5)).min(last + quiet);
++        let now = Instant::now();
++        if !force && now < deadline {
++            return Some(deadline);
++        }
++        match self.write(self.dir.as_deref()?) {
++            Ok(()) => {
++                self.dirty = None;
++                None
++            }
++            Err(e) => {
++                tracing::warn!("Cannot write sidebar.json: {e}");
++                self.dirty = Some((now, now));
++                Some(now + quiet)
++            }
++        }
++    }
++}
++
++// Rio creates and drives every window on one event loop thread. Share only
++// the config; scroll, selection and captures belong to each window's Strip.
++thread_local! { static STORE: RefCell<Store> = RefCell::new(Store::default()); }
++pub fn load() {
++    STORE
++        .with(|s| *s.borrow_mut() = Store::load(&rio_backend::config::config_dir_path()));
++}
++pub fn read<R>(f: impl FnOnce(&SidebarState) -> R) -> R {
++    STORE.with(|s| f(&s.borrow().state))
++}
++pub fn edit(f: impl FnOnce(&mut SidebarState)) {
++    STORE.with(|s| {
++        let mut store = s.borrow_mut();
++        let old = store.state.clone();
++        f(&mut store.state);
++        if old != store.state {
++            store.changed();
++        }
++    })
++}
++pub fn remember(keys: &[ProjectKey]) {
++    STORE.with(|s| {
++        let mut store = s.borrow_mut();
++        if store.state.remember(keys) {
++            store.changed();
++        }
++    })
++}
++pub fn revision() -> u64 {
++    STORE.with(|s| s.borrow().revision)
++}
++pub fn flush_due() -> Option<Instant> {
++    STORE.with(|s| s.borrow_mut().flush(false))
++}
++pub fn save() {
++    STORE.with(|s| {
++        s.borrow_mut().flush(true);
++    });
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    #[test]
++    fn round_trip_and_narrow_window_preserves_preferences() {
++        let mut s = SidebarState::default();
++        assert_eq!(s.effective_width(640.0), 248.0);
++        s.set_width(900.0);
++        assert_eq!(s.effective_width(639.0), 0.0);
++        assert_eq!(s.width, 360.0);
++        s.set_width(-1.0);
++        assert_eq!(s.width, 188.0);
++        s.set_visible(false);
++        assert_eq!(s.effective_width(900.0), 0.0);
++        assert!(s.create_island(" ").is_none());
++        let id = s.create_island(" Code ").unwrap();
++        s.rename_island(&id, " Work ");
++        s.set_island_accent(&id, Accent::Leaf);
++        s.set_island_icon(&id, IslandIcon::Book);
++        s.toggle_island_collapsed(&id);
++        s.assign_project("path:/work", Some(&id), 0);
++        assert_eq!(s.island(&id).unwrap().name, "Work");
++        assert_eq!(
++            SidebarState::parse(&serde_json::to_vec(&s).unwrap()).unwrap(),
++            s
++        );
++    }
++    #[test]
++    fn invalid_or_newer_file_is_read_only() {
++        let dir = tempfile::tempdir().unwrap();
++        let path = dir.path().join(FILE);
++        let mut s = SidebarState::default();
++        s.version = 2;
++        for bad in [b"{".to_vec(), serde_json::to_vec(&s).unwrap()] {
++            std::fs::write(&path, &bad).unwrap();
++            let mut store = Store::load(dir.path());
++            assert_eq!(store.state, SidebarState::default());
++            store.state.set_visible(false);
++            store.changed();
++            store.flush(true);
++            assert_eq!(std::fs::read(&path).unwrap(), bad);
++        }
++    }
++    #[test]
++    fn independent_debounce_and_atomic_save() {
++        let dir = tempfile::tempdir().unwrap();
++        let mut store = Store::load(dir.path());
++        store.state.set_visible(false);
++        store.changed();
++        assert!(store.flush(false).is_some());
++        assert!(!dir.path().join(FILE).exists());
++        store.dirty.as_mut().unwrap().0 -= Duration::from_secs(6);
++        assert!(store.flush(false).is_none());
++        assert!(!Store::load(dir.path()).state.visible);
++        assert!(is_state_path(&dir.path().join(".sidebar.json.tmp123")));
++    }
++    #[test]
++    fn first_seen_order_is_idempotent_and_unassigned_is_transient() {
++        let mut s = SidebarState::default();
++        let keys = vec![
++            "path:/z".into(),
++            UNASSIGNED.into(),
++            "host:h".into(),
++            "path:/z".into(),
++        ];
++        assert!(s.remember(&keys));
++        assert_eq!(s.ungrouped_order, ["path:/z", "host:h"]);
++        assert!(!s.remember(&keys));
++        let id = s.create_island("work").unwrap();
++        s.assign_project("host:h", Some(&id), 0);
++        assert!(!s.remember(&keys));
++        assert_eq!(s.ungrouped_order, ["path:/z"]);
++        assert_eq!(s.island(&id).unwrap().projects, ["host:h"]);
++    }
++
++    #[test]
++    fn first_assignment_wins_and_delete_preserves_order_and_folds() {
++        let mut s = SidebarState::default();
++        let a = s.create_island("A").unwrap();
++        let b = s.create_island("B").unwrap();
++        s.islands[0].projects = vec!["x".into(), "absent".into(), "x".into()];
++        s.islands[1].projects = vec!["x".into(), "y".into()];
++        s.ungrouped_order = vec!["z".into(), "x".into()];
++        let mut s = SidebarState::parse(&serde_json::to_vec(&s).unwrap()).unwrap();
++        assert_eq!(s.islands[1].projects, ["y"]);
++        s.move_island(&a, 1);
++        s.assign_project("y", Some(&a), 2);
++        s.move_project("y", -1, |k| k != "absent");
++        assert_eq!(s.island(&a).unwrap().projects, ["y", "absent", "x"]);
++        assert!(s.island(&b).unwrap().projects.is_empty());
++        s.toggle_project_collapsed("x");
++        s.delete_island(&a);
++        assert_eq!(s.ungrouped_order, ["z", "y", "absent", "x"]);
++        assert!(s.collapsed_projects.contains("x"));
++    }
++}
+diff --git a/frontends/rioterm/src/sidebar_tree.rs b/frontends/rioterm/src/sidebar_tree.rs
+new file mode 100644
+index 0000000..722a8c0
+--- /dev/null
++++ b/frontends/rioterm/src/sidebar_tree.rs
+@@ -0,0 +1,469 @@
++//! One projection of the manager's visible grids, including #95 offers. Stable
++//! identities survive tab moves; no separate tree of sessions is maintained.
++use crate::context::{panterm::TabId, Context, ContextManager};
++use crate::panterm_tab::{TabStatus, TabStyle};
++use crate::sidebar_state::{Accent, IslandIcon, ProjectKey, SidebarState, UNASSIGNED};
++use rio_backend::event::EventListener;
++use std::collections::{BTreeMap, BTreeSet};
++use std::path::{Component, Path, PathBuf};
++
++#[derive(Default, Clone, Copy, Debug, PartialEq, Eq)]
++pub struct Summary {
++    pub waiting_count: usize,
++    pub working_count: usize,
++    pub failed_count: usize,
++    pub tab_count: usize,
++    pub most_urgent: TabStatus,
++}
++impl Summary {
++    fn add(&mut self, status: TabStatus) {
++        self.tab_count += 1;
++        self.waiting_count += usize::from(status == TabStatus::Waiting);
++        self.working_count += usize::from(status == TabStatus::Working);
++        self.failed_count += usize::from(status == TabStatus::Failed);
++        self.most_urgent = TabStatus::most_urgent([self.most_urgent, status]);
++    }
++}
++#[derive(Clone)]
++pub enum SidebarRow {
++    Island {
++        island_id: String,
++        name: String,
++        accent: Accent,
++        icon: IslandIcon,
++        collapsed: bool,
++        summary: Summary,
++    },
++    EmptyIslandDrop {
++        island_id: String,
++    },
++    UngroupedHeader,
++    Project {
++        island_id: Option<String>,
++        project_key: ProjectKey,
++        label: String,
++        collapsed: bool,
++        summary: Summary,
++    },
++    GroupSubheader {
++        project_key: ProjectKey,
++        group_key: String,
++        tab_id: TabId,
++        collapsed: bool,
++    },
++    Tab {
++        project_key: ProjectKey,
++        tab_id: TabId,
++        title: String,
++        style: TabStyle,
++        offered: bool,
++    },
++}
++
++fn path_key(raw: &str) -> Option<ProjectKey> {
++    if raw.chars().any(char::is_control) {
++        return None;
++    }
++    // A POSIX path can come from WSL on a Windows host. Do not resolve
++    // symlinks or require the saved mount to be present.
++    if raw.starts_with('/') {
++        let mut parts = vec![];
++        for part in raw.split('/') {
++            match part {
++                "" | "." => {}
++                ".." => {
++                    parts.pop();
++                }
++                other => parts.push(other),
++            }
++        }
++        return Some(format!("path:/{}", parts.join("/")));
++    }
++    let path = Path::new(raw);
++    if !path.is_absolute() {
++        return None;
++    }
++    let mut out = PathBuf::new();
++    for part in path.components() {
++        match part {
++            Component::CurDir => {}
++            Component::ParentDir => {
++                out.pop();
++            }
++            other => out.push(other),
++        }
++    }
++    Some(format!("path:{}", out.to_str()?.replace('\\', "/")))
++}
++
++// Looking up a foreground process can require several system calls. Never
++// poll it on every frame of an animation or a resize.
++#[derive(Default)]
++pub struct DirectoryCache {
++    #[cfg(unix)]
++    paths: BTreeMap<usize, (std::time::Instant, Option<ProjectKey>)>,
++}
++impl DirectoryCache {
++    fn project<T: EventListener>(&mut self, pane: &Context<T>) -> ProjectKey {
++        if let Some(target) = pane.workspace.target() {
++            if let Some(host) = &target.host {
++                return format!("host:{host}");
++            }
++            if let Some(key) = path_key(&target.cwd) {
++                return key;
++            }
++        }
++        if let Some(key) = crate::panterm_control::reported_directory(pane)
++            .as_deref()
++            .and_then(path_key)
++        {
++            return key;
++        }
++        #[cfg(unix)]
++        if pane.has_live_child() && *pane.main_fd >= 0 {
++            use std::time::{Duration, Instant};
++            let now = Instant::now();
++            let (until, key) = self.paths.entry(pane.route_id).or_insert((now, None));
++            if now >= *until {
++                *until = now + Duration::from_secs(1);
++                *key = teletypewriter::foreground_process_path(
++                    *pane.main_fd,
++                    pane.shell_pid,
++                )
++                .ok()
++                .and_then(|p| path_key(p.to_str()?));
++            }
++            if let Some(key) = key {
++                return key.clone();
++            }
++        }
++        pane.launch_dir
++            .as_deref()
++            .and_then(path_key)
++            .unwrap_or_else(|| UNASSIGNED.into())
++    }
++}
++
++fn label(key: &str, keys: &[ProjectKey]) -> String {
++    let Some(path) = key.strip_prefix("path:") else {
++        return key.strip_prefix("host:").unwrap_or("Unassigned").to_owned();
++    };
++    for (index, _) in path.rmatch_indices('/') {
++        let suffix = &path[index..];
++        if suffix.len() > 1
++            && !keys.iter().any(|k| {
++                k != key && k.strip_prefix("path:").is_some_and(|p| p.ends_with(suffix))
++            })
++        {
++            return suffix[1..].into();
++        }
++    }
++    path.into()
++}
++
++struct Tab {
++    tab_id: TabId,
++    title: String,
++    offered: bool,
++    style: TabStyle,
++    group: Option<String>,
++    folded: bool,
++}
++#[derive(Default)]
++struct Project {
++    tabs: Vec<Tab>,
++    summary: Summary,
++}
++#[derive(Default)]
++pub struct Projection {
++    pub keys: Vec<ProjectKey>,
++    pub waiting: usize,
++    pub unassigned_folded: bool,
++    projects: BTreeMap<ProjectKey, Project>,
++}
++impl Projection {
++    pub fn collect<T: EventListener + Clone + Send + 'static>(
++        tabs: &ContextManager<T>,
++        cache: &mut DirectoryCache,
++    ) -> Self {
++        let mut tree = Self::default();
++        #[cfg(unix)]
++        cache
++            .paths
++            .retain(|_, (until, _)| *until > std::time::Instant::now());
++        for (index, grid) in tabs.tabs().iter().enumerate() {
++            let key = cache.project(grid.primary_pane());
++            let project = tree.projects.entry(key.clone()).or_insert_with(|| {
++                tree.keys.push(key);
++                Project::default()
++            });
++            let style = tabs.shown_tab_style(index);
++            let group = grid
++                .group_override
++                .clone()
++                .filter(|k| !k.is_empty() && !style.pinned);
++            let folded = group
++                .as_deref()
++                .is_some_and(|k| tabs.is_group_folded_manual(k));
++            project.summary.add(style.status);
++            tree.waiting += usize::from(style.status == TabStatus::Waiting);
++            project.tabs.push(Tab {
++                tab_id: grid.tab_id,
++                title: tabs.displayed_title_for_tab(index),
++                style,
++                group,
++                folded,
++                offered: grid
++                    .contexts()
++                    .values()
++                    .any(|item| item.val.workspace.offer().is_some()),
++            });
++        }
++        tree
++    }
++    pub fn breadcrumb(&self, active: TabId) -> String {
++        self.projects
++            .iter()
++            .find_map(|(key, p)| {
++                let tab = p.tabs.iter().find(|t| t.tab_id == active)?;
++                Some(format!("{} / {}", label(key, &self.keys), tab.title))
++            })
++            .unwrap_or_default()
++    }
++    pub fn rows(
++        &self,
++        state: &SidebarState,
++        reveal_tab: Option<TabId>,
++    ) -> Vec<SidebarRow> {
++        let mut rows = vec![];
++        for island in &state.islands {
++            let mut summary = Summary::default();
++            let mut reveal = false;
++            for tab in island
++                .projects
++                .iter()
++                .filter_map(|k| self.projects.get(k))
++                .flat_map(|p| &p.tabs)
++            {
++                summary.add(tab.style.status);
++                reveal |= Some(tab.tab_id) == reveal_tab;
++            }
++            let collapsed = island.collapsed && !reveal;
++            rows.push(SidebarRow::Island {
++                island_id: island.id.clone(),
++                name: island.name.clone(),
++                icon: island.icon,
++                accent: island.accent,
++                collapsed,
++                summary,
++            });
++            if !collapsed {
++                if summary.tab_count == 0 {
++                    rows.push(SidebarRow::EmptyIslandDrop {
++                        island_id: island.id.clone(),
++                    });
++                }
++                for key in &island.projects {
++                    self.project_rows(
++                        &mut rows,
++                        state,
++                        Some(&island.id),
++                        key,
++                        reveal_tab,
++                    );
++                }
++            }
++        }
++        rows.push(SidebarRow::UngroupedHeader);
++        for key in &state.ungrouped_order {
++            self.project_rows(&mut rows, state, None, key, reveal_tab);
++        }
++        self.project_rows(&mut rows, state, None, UNASSIGNED, reveal_tab);
++        rows
++    }
++    fn project_rows(
++        &self,
++        rows: &mut Vec<SidebarRow>,
++        state: &SidebarState,
++        island: Option<&str>,
++        key: &str,
++        reveal_tab: Option<TabId>,
++    ) {
++        let Some(project) = self.projects.get(key) else {
++            return;
++        };
++        let revealed = project.tabs.iter().find(|t| Some(t.tab_id) == reveal_tab);
++        let collapsed = (state.collapsed_projects.contains(key)
++            || (key == UNASSIGNED && self.unassigned_folded))
++            && revealed.is_none();
++        rows.push(SidebarRow::Project {
++            island_id: island.map(str::to_owned),
++            project_key: key.into(),
++            label: label(key, &self.keys),
++            summary: project.summary,
++            collapsed,
++        });
++        if collapsed {
++            return;
++        }
++        let mut groups = BTreeMap::new();
++        for group in project.tabs.iter().filter_map(|t| t.group.as_deref()) {
++            *groups.entry(group).or_insert(0usize) += 1;
++        }
++        let mut headers = BTreeSet::new();
++        for tab in &project.tabs {
++            if let Some(group) = tab.group.as_deref().filter(|g| groups[g] > 1) {
++                let collapsed = tab.folded
++                    && revealed.and_then(|t| t.group.as_deref()) != Some(group);
++                if headers.insert(group) {
++                    rows.push(SidebarRow::GroupSubheader {
++                        project_key: key.into(),
++                        group_key: format!("group:{group}"),
++                        tab_id: tab.tab_id,
++                        collapsed,
++                    });
++                }
++                if collapsed {
++                    continue;
++                }
++            }
++            rows.push(SidebarRow::Tab {
++                project_key: key.into(),
++                tab_id: tab.tab_id,
++                title: tab.title.clone(),
++                style: tab.style,
++                offered: tab.offered,
++            });
++        }
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    use crate::event::VoidListener;
++    use crate::panterm_workspace::{
++        Binding, SavedNode, SavedPaneTarget, SavedTab, Target,
++    };
++    use rio_backend::event::WindowId;
++    fn tabs() -> ContextManager<VoidListener> {
++        ContextManager::start_with_capacity(10, VoidListener {}, WindowId::from(0))
++            .unwrap()
++    }
++    #[test]
++    fn lexical_keys_and_distinguishing_suffixes() {
++        assert_eq!(path_key("/a//./b/../c/").as_deref(), Some("path:/a/c"));
++        assert_eq!(path_key("relative"), None);
++        let keys: Vec<String> = vec!["path:/a/c".into(), "path:/b/c".into(), "path:/a/d".into()];
++        assert_eq!(label(&keys[0], &keys), "a/c");
++        assert_eq!(label(&keys[2], &keys), "d");
++    }
++    #[test]
++    fn recovery_offer_keeps_project_and_slot_until_bound() {
++        let mut tabs = tabs();
++        tabs.offer_workspace(&[SavedTab {
++            title: "Saved".into(),
++            custom: false,
++            color: "default".into(),
++            pinned: false,
++            group: None,
++            floats: vec![],
++            layout: SavedNode::Pane {
++                target: SavedPaneTarget::Host {
++                    host: "desk".into(),
++                    cwd: "/work".into(),
++                    session: "s".into(),
++                },
++            },
++        }])
++        .unwrap();
++        let id = tabs.tabs()[0].tab_id;
++        let mut state = SidebarState::default();
++        let mut cache = DirectoryCache::default();
++        let tree = Projection::collect(&tabs, &mut cache);
++        state.remember(&tree.keys);
++        assert!(tree.rows(&state,None).iter().any(|r| matches!(r,SidebarRow::Tab{project_key,tab_id,offered:true,..} if project_key=="host:desk" && *tab_id==id)));
++        let target = Target::new_host("desk", "/work", "s").unwrap();
++        for binding in [
++            Binding::Failed(target.clone()),
++            Binding::Opening(target.clone()),
++            Binding::Bound(target),
++        ] {
++            tabs.grid_mut(id).unwrap().current_mut().workspace = binding;
++            assert_eq!(Projection::collect(&tabs, &mut cache).keys, tree.keys);
++        }
++    }
++    #[test]
++    fn next_waiting_reveals_two_folds_and_delete_keeps_tabs() {
++        let mut tabs = tabs();
++        tabs.add_context(false, 0);
++        let id = tabs.tabs()[1].tab_id;
++        let pane = tabs.grid_mut(id).unwrap().current_mut();
++        pane.workspace = Binding::Bound(Target::new("/work", "w").unwrap());
++        pane.status = TabStatus::Waiting;
++        let tree = Projection::collect(&tabs, &mut DirectoryCache::default());
++        let mut state = SidebarState::default();
++        state.remember(&tree.keys);
++        let island = state.create_island("Work").unwrap();
++        state.assign_project("path:/work", Some(&island), 0);
++        state.toggle_island_collapsed(&island);
++        state.toggle_project_collapsed("path:/work");
++        let before = state.clone();
++        let route = tabs.next_waiting().unwrap();
++        let (target, _) = tabs.route_location(route).unwrap();
++        let shown = |s: &SidebarState, r| {
++            tree.rows(s, r)
++                .iter()
++                .any(|row| matches!(row,SidebarRow::Tab{tab_id,..} if *tab_id==id))
++        };
++        assert!(!shown(&state, None));
++        assert!(shown(&state, Some(target)));
++        assert_eq!(state, before);
++        state.delete_island(&island);
++        assert_eq!(tabs.len(), 2);
++        assert_eq!(tabs.tabs()[1].tab_id, id);
++        assert!(!shown(&state, None));
++        assert!(shown(&state, Some(id)));
++    }
++    #[test]
++    fn explicit_group_fold_and_distinct_rollups() {
++        let mut tabs = tabs();
++        tabs.add_context(false, 0);
++        tabs.add_context(false, 0);
++        let first = tabs.tabs()[0].tab_id;
++        for (grid, status) in tabs.contexts_mut().iter_mut().zip([
++            TabStatus::Waiting,
++            TabStatus::Failed,
++            TabStatus::Working,
++        ]) {
++            grid.group_override = Some("agents".into());
++            grid.current_mut().workspace =
++                Binding::Bound(Target::new("/work", "s").unwrap());
++            grid.style.status = status;
++            grid.current_mut().status = status;
++        }
++        tabs.set_fold(first, true).unwrap();
++        let mut s = SidebarState::default();
++        let island = s.create_island("A").unwrap();
++        s.assign_project("path:/work", Some(&island), 0);
++        let tree = Projection::collect(&tabs, &mut DirectoryCache::default());
++        let rows = tree.rows(&s, None);
++        let expected = Summary {
++            waiting_count: 1,
++            working_count: 1,
++            failed_count: 1,
++            tab_count: 3,
++            most_urgent: TabStatus::Waiting,
++        };
++        assert!(matches!(&rows[0], SidebarRow::Island{summary,..} if summary==&expected));
++        assert!(
++            matches!(&rows[1], SidebarRow::Project{summary,..} if summary==&expected)
++        );
++        assert!(
++            matches!(&rows[2], SidebarRow::GroupSubheader{collapsed:true,group_key,..} if group_key=="group:agents")
++        );
++        assert_eq!(rows.len(), 4);
++        assert_eq!(tree.rows(&s, Some(first)).len(), 7);
++        assert!(tabs.is_group_folded_manual("agents"));
 +    }
 +}

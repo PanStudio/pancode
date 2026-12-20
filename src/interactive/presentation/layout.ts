@@ -74,7 +74,6 @@ export function createPresentationLayout(
 			activity: scope.footer.activity,
 			editor,
 			footer: scope.footer.view,
-			...(deps.sideRail ? { sideRail: deps.sideRail } : {}),
 			...(deps.transcriptSide ? { transcriptSide: deps.transcriptSide } : {}),
 			...(deps.threadHeader ? { threadHeader: deps.threadHeader } : {}),
 		},

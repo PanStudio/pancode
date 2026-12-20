@@ -55,7 +55,6 @@ export const GLOBAL_ACTION_ORDER = [
 	"pancode.status.toggle",
 	"pancode.thinking.cycle",
 	"pancode.session.tree",
-	"pancode.sidebar.toggle",
 	"pancode.panes.open",
 	"pancode.context.board",
 	"pancode.header.focus",
@@ -533,7 +532,7 @@ export function createApplicationController(deps: ApplicationControllerDeps): Ap
 			}
 		}
 		if (!deps.isSearchFocused() && overlayOwnsInput(deps.getOverlayState()) && deps.canSwitchPanel()) {
-			for (const id of [...PANEL_ACTION_ORDER, "pancode.sidebar.toggle" as const]) {
+			for (const id of PANEL_ACTION_ORDER) {
 				if (deps.matchesAction(data, id) && deps.dispatchAction(id)) return { consume: true };
 			}
 		}
@@ -607,8 +606,6 @@ export function createApplicationController(deps: ApplicationControllerDeps): Ap
 		for (const id of GLOBAL_ACTION_ORDER) {
 			if (!deps.matchesAction(data, id)) continue;
 			if (deps.dispatchAction(id)) return { consume: true };
-			// An unmounted sidebar toggle must fall through to extension keys and composer routing.
-			if (id === "pancode.sidebar.toggle") continue;
 			return undefined;
 		}
 		if (!isKeyRelease(data) && deps.extensionKey?.(data)) return { consume: true };
