@@ -3,6 +3,7 @@
 
 import { randomBytes } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
+import { splitRouteReason } from "../../core/routes.js";
 import { requirePricedRefusal } from "../../core/run-overrides.js";
 import { factKnownValue } from "../../core/telemetry/known.js";
 import type { WorkerGrantBinding } from "../../lib/worker-wire/spec-contract.js";
@@ -374,8 +375,8 @@ export async function admitAttemptRoute(rt: DispatchRuntime, attempt: OpenedAtte
 	const { options } = rt;
 	let req = attempt.req;
 	const { checkoutRoot, preparation, probeClaims, requestedAt, settings, timing } = attempt;
-	// Cooling reroute and measured ordering share one route-history snapshot.
-	const reads = rt.route.routeReads(checkoutRoot);
+	// Cooling reroute, measured ordering, and live selection share one snapshot.
+	const reads = rt.route.routeReads(checkoutRoot, settings);
 
 	const seat = attempt.ledgerSeat;
 	const collectiveView = seat?.ledger.collective(seat.ref.collective);
@@ -418,6 +419,7 @@ export async function admitAttemptRoute(rt: DispatchRuntime, attempt: OpenedAtte
 	}
 
 	const initialPlacement = previewHost(req);
+	const attemptLive = rt.route.liveContextFor(req, settings, initialPlacement.host.id, reads);
 	const coolingRerouted = routeAroundCoolingConnection(
 		{
 			agents,
@@ -427,6 +429,8 @@ export async function admitAttemptRoute(rt: DispatchRuntime, attempt: OpenedAtte
 			connectionBreaker,
 			connectionCooldownReason,
 			samplesFor: reads.snapshot.samplesFor,
+			live: attemptLive,
+			liveRetry: rt.route.liveRetryOrderFor,
 		},
 		req,
 		settings,
@@ -444,6 +448,7 @@ export async function admitAttemptRoute(rt: DispatchRuntime, attempt: OpenedAtte
 		preparation?.signal,
 		checkoutRoot,
 		reads,
+		coolingRerouted !== null ? undefined : attemptLive,
 	);
 	preparation?.signal?.throwIfAborted();
 	assertResponseSchemaEnforceable(
@@ -568,6 +573,10 @@ export async function admitAttemptRoute(rt: DispatchRuntime, attempt: OpenedAtte
 		req = { ...req, reroutes: [...placement.reroutes] };
 	}
 	const placed = placement?.host ?? { id: "local", kind: "local" };
+	const carriedSummaryMatches =
+		req.routeResolution !== undefined &&
+		req.routeResolution.target.connection === lifecycle.connection.connection.id &&
+		req.routeResolution.target.model === lifecycle.connection.wireModelId;
 	const routeResolution: RouteResolutionSummary =
 		req.routeResolution !== undefined
 			? {
@@ -579,6 +588,12 @@ export async function admitAttemptRoute(rt: DispatchRuntime, attempt: OpenedAtte
 						thinkingLevel: lifecycle.connection.thinkingLevel,
 						host: placed.id,
 					},
+					reasons: carriedSummaryMatches
+						? [...req.routeResolution.reasons]
+						: req.routeResolution.reasons.flatMap((reason) => {
+								const { history } = splitRouteReason(reason);
+								return history !== null ? [history] : [];
+							}),
 				}
 			: routeResolutionSummary({
 					role: req.agentId,

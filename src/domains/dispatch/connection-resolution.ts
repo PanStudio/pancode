@@ -17,6 +17,7 @@ import {
 	agentRole,
 	explainRoute,
 	formatRouteTarget,
+	type RoleSpec,
 	type RoleWant,
 	type RouteLayer,
 	type RouteResolution,
@@ -54,6 +55,51 @@ import type { RouteObservation } from "./route-policy.js";
 export interface MeasuredRouteContext {
 	hostId: string;
 	samplesFor: (key: RouteSampleKey) => ReadonlyArray<RouteObservation>;
+}
+
+/** Evaluated native candidate projection passed to optional live-fact route ordering. */
+export interface LiveRouteCandidate {
+	readonly target: RouteTarget;
+	readonly connection: ConnectionDescriptor;
+	readonly runtime: RuntimeDescriptor;
+	readonly wireModelId: string;
+	readonly thinkingLevel: ThinkingLevel;
+	readonly modelCapabilities: CapabilityFlags | null;
+	readonly effectivePricing: EffectivePricing;
+}
+
+/** Optional live-fact ordering callback supplied by dispatch preview, admission, and metadata replay. */
+export interface LiveRouteContext {
+	order: (input: {
+		spec: RoleSpec;
+		resolution: RouteResolution;
+		candidates: ReadonlyArray<LiveRouteCandidate>;
+	}) => RouteResolution;
+}
+
+/**
+ * Exact initial-selection guard for live route reordering, evaluated on the real dispatch request before any
+ * `ignoreSinglePin` relaxation: native worker agents only, excluding main, ACP, continuations, retries, carried
+ * plans, reservations, and explicit single-route or model pins.
+ */
+export function isLiveSelectionEligibleRequest(
+	spec: RoleSpec,
+	resolution: RouteResolution,
+	req: DispatchRequest,
+): boolean {
+	return (
+		spec.group === "agents" &&
+		spec.id !== "main" &&
+		resolution.status === "routed" &&
+		req.delegationAgentId === undefined &&
+		req.continueRunId === undefined &&
+		req.lineage === undefined &&
+		req.connection === undefined &&
+		req.routeResolution === undefined &&
+		req.reservation === undefined &&
+		!(typeof req.route === "string" || (Array.isArray(req.route) && req.route.length === 1)) &&
+		!(req.route === undefined && req.model !== undefined)
+	);
 }
 
 export interface ResolvedConnection {
@@ -374,7 +420,7 @@ export function resolveDispatchRoute(
 	wants: RoleWant,
 	settings: ReturnType<ConfigContract["get"]> | undefined,
 	providers: ProvidersContract,
-	options: { ignoreSinglePin?: boolean; measured?: MeasuredRouteContext } = {},
+	options: { ignoreSinglePin?: boolean; measured?: MeasuredRouteContext; live?: LiveRouteContext } = {},
 ): { resolution: RouteResolution; evaluated: Map<string, TargetEvaluation> } {
 	const role = agentRole(req.agentId, wants);
 	const layers = dispatchRouteLayers(req, settings, options);
@@ -390,9 +436,10 @@ export function resolveDispatchRoute(
 			return null;
 		},
 	});
-	if (rawResolution.status === "routed" && rawResolution.order === "measured" && options.measured !== undefined) {
+	let resolution = rawResolution;
+	if (resolution.status === "routed" && resolution.order === "measured" && options.measured !== undefined) {
 		const { hostId, samplesFor } = options.measured;
-		const ordered = orderTargets(rawResolution.targets, (target) => {
+		const ordered = orderTargets(resolution.targets, (target) => {
 			const evalResult = evaluated.get(formatRouteTarget(target));
 			return samplesFor({
 				role: req.agentId,
@@ -402,12 +449,32 @@ export function resolveDispatchRoute(
 				host: hostId,
 			});
 		});
-		return {
-			resolution: { ...rawResolution, targets: ordered.targets, reasons: ordered.reasons },
-			evaluated,
-		};
+		resolution = { ...resolution, targets: ordered.targets, reasons: ordered.reasons };
 	}
-	return { resolution: rawResolution, evaluated };
+	if (resolution.status === "routed" && options.live !== undefined && resolution.targets.length > 0) {
+		const candidates: LiveRouteCandidate[] = [];
+		let allEvaluated = true;
+		for (const target of resolution.targets) {
+			const evalResult = evaluated.get(formatRouteTarget(target));
+			if (evalResult === undefined) {
+				allEvaluated = false;
+				break;
+			}
+			candidates.push({
+				target,
+				connection: evalResult.connection,
+				runtime: evalResult.runtime,
+				wireModelId: evalResult.wireModelId,
+				thinkingLevel: evalResult.thinkingLevel,
+				modelCapabilities: evalResult.modelCapabilities,
+				effectivePricing: evalResult.effectivePricing,
+			});
+		}
+		if (allEvaluated) {
+			resolution = options.live.order({ spec: role, resolution, candidates });
+		}
+	}
+	return { resolution, evaluated };
 }
 
 export function resolveDispatchConnection(
@@ -415,7 +482,7 @@ export function resolveDispatchConnection(
 	recipe: AgentRecipe,
 	settings: ReturnType<ConfigContract["get"]> | undefined,
 	providers: ProvidersContract,
-	options: { measured?: MeasuredRouteContext } = {},
+	options: { measured?: MeasuredRouteContext; live?: LiveRouteContext } = {},
 ): ResolvedConnection {
 	const { resolution, evaluated } = resolveDispatchRoute(req, recipe.latencyClass, settings, providers, options);
 	const [first] = resolution.targets;

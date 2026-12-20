@@ -589,6 +589,18 @@ export interface BudgetPoolView {
 /** Host-owned read of the caller's economics view (S16). */
 export type BudgetEconomicsPort = () => Promise<BudgetEconomicsView>;
 
+/** Host-only wave-aware preview scope for multi-member dispatch planning groups. */
+export interface DispatchPreviewWave {
+	preview(req: DispatchRequest): DispatchPlanTaskResolution;
+	placed(resolution: DispatchPlanTaskResolution): void;
+}
+
+/** Single-line pre-dispatch advisory for constrained singleton worker routes. */
+export interface WorkerRouteHints {
+	readonly line: string;
+	readonly roles: ReadonlyArray<string>;
+}
+
 export interface DispatchContract {
 	/** True when the domain event pump publishes DispatchProgress itself. */
 	readonly publishesProgress?: boolean;
@@ -606,6 +618,16 @@ export interface DispatchContract {
 	 * later placement failure aborts rather than choosing an unapproved host.
 	 */
 	preview?(req: DispatchRequest): DispatchPlanTaskResolution;
+	/**
+	 * Start a wave-aware preview scope for a simultaneous planning group so later members see earlier tentative
+	 * placements and virtual spend before sealing the plan or reservation.
+	 */
+	beginPreviewWave?(topology: ReservationTopology, batchSize: number): DispatchPreviewWave;
+	/**
+	 * Pre-dispatch advisory for visible worker recipes whose singleton native route has one slot, is full, or is near
+	 * quota; null when no visible worker route is constrained.
+	 */
+	workerRouteHints?(): WorkerRouteHints | null;
 	/**
 	 * The session's economics view for `context(scope="budget")`; held reads and at most one bounded usage poll (S16).
 	 */

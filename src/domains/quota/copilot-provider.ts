@@ -501,9 +501,16 @@ export function createCopilotQuotaProvider(options: CopilotQuotaOptions = {}): Q
 		...extra,
 	});
 
+	const localCredentialScope = (): string | null => {
+		if (!hasConnection() || options.readAccount !== undefined || !copilotDiscoveryAllowed()) return null;
+		const signal = copilotLocalSignal();
+		return signal.mayBeSignedIn ? credentialFingerprint(COPILOT_QUOTA_PROVIDER_ID, signal.stamp) : null;
+	};
+
 	return {
 		id: COPILOT_QUOTA_PROVIDER_ID,
 		displayName: "GitHub Copilot",
+		...(options.readAccount === undefined ? { localCredentialScope } : {}),
 		async detect(): Promise<boolean> {
 			if (!hasConnection()) return false;
 			if (options.readAccount) return (await options.readAccount(readOptions)) !== null;
@@ -520,9 +527,9 @@ export function createCopilotQuotaProvider(options: CopilotQuotaOptions = {}): Q
 				if (!account) return null;
 				return credentialFingerprint(COPILOT_QUOTA_PROVIDER_ID, `${account.host}\0${account.login}`);
 			}
+			const local = localCredentialScope();
+			if (local !== null) return local;
 			if (!copilotDiscoveryAllowed()) return null;
-			const signal = copilotLocalSignal();
-			if (signal.mayBeSignedIn) return credentialFingerprint(COPILOT_QUOTA_PROVIDER_ID, signal.stamp);
 			const held = await copilotSdkSignedInAccount(readOptions);
 			if (!held) return null;
 			return credentialFingerprint(COPILOT_QUOTA_PROVIDER_ID, `${held.host}\0${held.login}`);

@@ -277,6 +277,28 @@ export interface RouteStep extends RouteOrigin {
 	implicit?: true;
 }
 
+/** Reserved prefix marking a live-fact ordering clause carried in `RouteResolution.reasons`. */
+export const LIVE_ROUTE_REASON_PREFIX = "Live: ";
+/** Delimiter joining a live-fact clause with a target's measured history reason. */
+const LIVE_ROUTE_REASON_SEPARATOR = " | ";
+
+/** Split one `RouteResolution.reasons` entry into its optional live clause and optional history text. */
+export function splitRouteReason(reason: string): { live: string | null; history: string | null } {
+	if (!reason.startsWith(LIVE_ROUTE_REASON_PREFIX)) return { live: null, history: reason };
+	const sep = reason.indexOf(LIVE_ROUTE_REASON_SEPARATOR);
+	if (sep === -1) return { live: reason, history: null };
+	const live = reason.slice(0, sep);
+	const history = reason.slice(sep + LIVE_ROUTE_REASON_SEPARATOR.length);
+	return { live, history: history.length > 0 ? history : null };
+}
+
+/** Combine a live clause with an optional measured history reason on the same target entry. */
+export function combineRouteReason(live: string, history?: string | null): string {
+	return history !== undefined && history !== null && history.length > 0
+		? `${live}${LIVE_ROUTE_REASON_SEPARATOR}${history}`
+		: live;
+}
+
 /** A role's route and the whole account of how it was reached. Carried on the call record and shown by every surface. */
 export interface RouteResolution {
 	role: string;
@@ -285,7 +307,11 @@ export interface RouteResolution {
 	/** The route first, then its fallbacks in the order to try them. */
 	targets: ReadonlyArray<RouteTarget>;
 	order: RouteOrder;
-	/** Per-target ordering reasons when `order === "measured"`, aligned with `targets`. */
+	/**
+	 * Ordering reasons: per-target history reasons aligned with `targets` when `order === "measured"` (with any live
+	 * move prefixed onto index 0 via `LIVE_ROUTE_REASON_SEPARATOR`), or a single `Live:` clause when `order === "listed"`
+	 * was reordered by live facts.
+	 */
 	reasons?: ReadonlyArray<string>;
 	hosts: ReadonlyArray<string>;
 	/** Where `hosts` came from; null when no entry places the role. */
@@ -420,11 +446,22 @@ export function explainRoute(resolution: RouteResolution): string[] {
 		const last = index === fallbacks.length - 1;
 		lines.push(`  then ${formatRouteTarget(target)}${waited && last ? " (the main turn waits on this role)" : ""}`);
 	});
+	const reasons = resolution.reasons ?? [];
+	const seenLive = new Set<string>();
+	for (const reason of reasons) {
+		const { live } = splitRouteReason(reason);
+		if (live !== null && !seenLive.has(live)) {
+			seenLive.add(live);
+			lines.push(`  ${live}`);
+		}
+	}
 	if (resolution.order === "measured") {
 		lines.push("  order follows run history");
-		for (const [index, reason] of (resolution.reasons ?? []).entries()) {
+		for (const [index, reason] of reasons.entries()) {
+			const { history } = splitRouteReason(reason);
+			if (history === null) continue;
 			const target = resolution.targets[index];
-			lines.push(target !== undefined ? `    ${formatRouteTarget(target)}: ${reason}` : `    ${reason}`);
+			lines.push(target !== undefined ? `    ${formatRouteTarget(target)}: ${history}` : `    ${history}`);
 		}
 	}
 	if (resolution.placedBy !== null)

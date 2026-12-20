@@ -18,7 +18,9 @@ import {
 	type CapacityLimits,
 	type CapacityStateFile,
 	capacityDrainRefusal,
+	capacityLeaseUsageUnsafe,
 	capacityStateLockPath,
+	compareReservationOrder,
 	countsInGlobalCap,
 	countsOnThisEndpoint,
 	countsOnThisHost,
@@ -210,6 +212,37 @@ function heldAllocation(record: DispatchReservationRecord): ReservationAllocatio
 	};
 }
 
+export interface ReservationWaveCounts {
+	global: number;
+	hosts: ReadonlyMap<string, number>;
+	endpoints: ReadonlyMap<string, number>;
+}
+
+/**
+ * Pure wave-split predicate shared by reservation preparation and wave-aware preview planning: never splits a council,
+ * otherwise triggers on a nonempty prefix when the global limit, selected host limit, or selected endpoint limit minus
+ * foreground streams is reached (each clamped to at least one).
+ */
+export function wouldStartNextWave(
+	counts: ReservationWaveCounts,
+	task: Pick<ReservationPlanTask, "hostId" | "endpointKey">,
+	capacity: Pick<ReservationCapacitySnapshot, "global" | "hosts" | "endpoints">,
+	topology?: ReservationTopology,
+): boolean {
+	if (topology === "council" || counts.global <= 0) return false;
+	const limitOf = (limit: number | undefined): number =>
+		limit === undefined || !Number.isFinite(limit) ? Number.POSITIVE_INFINITY : Math.max(1, limit);
+	// The main turn's own request holds its endpoint slot until the dispatch call returns, so a wave wider than the
+	// slots left to workers would wait on itself and never admit. A wave of one still meets the foreground refusal.
+	const endpointLimitOf = (endpoint: ReservationCapacitySnapshot["endpoints"][string] | undefined): number =>
+		endpoint === undefined ? Number.POSITIVE_INFINITY : limitOf(endpoint.limit - (endpoint.foregroundStreams ?? 0));
+	const hostFull = (counts.hosts.get(task.hostId) ?? 0) >= limitOf(capacity.hosts[task.hostId]?.limit);
+	const endpointFull =
+		task.endpointKey !== undefined &&
+		(counts.endpoints.get(task.endpointKey) ?? 0) >= endpointLimitOf(capacity.endpoints[task.endpointKey]);
+	return counts.global >= limitOf(capacity.global.limit) || hostFull || endpointFull;
+}
+
 /**
  * Split each wave whose width passes a concurrency limit into consecutive waves that fit it (DESIGN 4.5, fleet M8). A
  * council runs its whole roster at once, so its waves stay as given. Pure.
@@ -220,22 +253,12 @@ function splitReservationWaves(
 	topology?: ReservationTopology,
 ): ReservationPlanTask[] {
 	if (topology === "council") return tasks.map((task) => ({ ...task }));
-	const limitOf = (limit: number | undefined): number =>
-		limit === undefined || !Number.isFinite(limit) ? Number.POSITIVE_INFINITY : Math.max(1, limit);
-	// The main turn's own request holds its endpoint slot until the dispatch call returns, so a wave wider than the
-	// slots left to workers would wait on itself and never admit. A wave of one still meets the foreground refusal.
-	const endpointLimitOf = (endpoint: ReservationCapacitySnapshot["endpoints"][string] | undefined): number =>
-		endpoint === undefined ? Number.POSITIVE_INFINITY : limitOf(endpoint.limit - (endpoint.foregroundStreams ?? 0));
 	const out: ReservationPlanTask[] = [];
 	let next = 0;
 	for (const wave of [...new Set(tasks.map((task) => task.wave))].sort((a, b) => a - b)) {
 		let counts = { global: 0, hosts: new Map<string, number>(), endpoints: new Map<string, number>() };
 		for (const task of tasks.filter((entry) => entry.wave === wave)) {
-			const hostFull = (counts.hosts.get(task.hostId) ?? 0) >= limitOf(capacity.hosts[task.hostId]?.limit);
-			const endpointFull =
-				task.endpointKey !== undefined &&
-				(counts.endpoints.get(task.endpointKey) ?? 0) >= endpointLimitOf(capacity.endpoints[task.endpointKey]);
-			if (counts.global > 0 && (counts.global >= limitOf(capacity.global.limit) || hostFull || endpointFull)) {
+			if (wouldStartNextWave(counts, task, capacity, topology)) {
 				next += 1;
 				counts = { global: 0, hosts: new Map(), endpoints: new Map() };
 			}
@@ -513,8 +536,14 @@ export function rebindDispatchReservationMember(input: {
 		) {
 			return copyRecord(record);
 		}
-		const others = records.filter((entry) => entry.status === "active" && entry.ownerId !== input.ownerId);
-		if (member.endpointKey !== input.endpointKey && input.endpointKey !== undefined) {
+		const changedEndpoint = member.endpointKey !== input.endpointKey && input.endpointKey !== undefined;
+		const changedHost = member.hostId !== input.hostId;
+		const liveUsage = changedEndpoint || changedHost ? capacityLeaseUsageUnsafe({ nowMs }) : null;
+		const others = records.filter(
+			(entry) =>
+				entry.status === "active" && entry.ownerId !== record.ownerId && compareReservationOrder(entry, record) < 0,
+		);
+		if (changedEndpoint && input.endpointKey !== undefined) {
 			const endpointKey = input.endpointKey;
 			const endpoint = input.capacity.endpoints[endpointKey];
 			if (endpoint !== undefined && Number.isFinite(endpoint.limit)) {
@@ -522,7 +551,15 @@ export function rebindDispatchReservationMember(input: {
 					(entry) => entry !== member && entry.status !== "released" && entry.endpointKey === endpointKey,
 				).length;
 				const otherHeld = others.reduce((sum, entry) => sum + (heldAllocation(entry).endpointSlots[endpointKey] ?? 0), 0);
-				const used = endpoint.active + otherHeld + siblingSlots;
+				const liveActive = liveUsage?.endpoints[endpointKey] ?? 0;
+				const liveHolders = liveUsage?.endpointHolders[endpointKey];
+				const useLive = liveActive > endpoint.active;
+				const active = useLive ? liveActive : endpoint.active;
+				const foregroundStreams = useLive ? (liveHolders?.foregroundStreams ?? 0) : (endpoint.foregroundStreams ?? 0);
+				const leases = useLive
+					? (liveHolders?.leases ?? Math.max(0, liveActive - foregroundStreams))
+					: (endpoint.leases ?? Math.max(0, endpoint.active - foregroundStreams));
+				const used = active + otherHeld + siblingSlots;
 				if (used + 1 > endpoint.limit) {
 					throw new Error(
 						endpointCapacityDenial({
@@ -530,16 +567,16 @@ export function rebindDispatchReservationMember(input: {
 							limit: endpoint.limit,
 							used,
 							requested: 1,
-							leases: endpoint.leases ?? endpoint.active - (endpoint.foregroundStreams ?? 0),
+							leases,
 							reservations: otherHeld + siblingSlots,
-							foregroundStreams: endpoint.foregroundStreams ?? 0,
+							foregroundStreams,
 						}),
 					);
 				}
 			}
 		}
 
-		if (member.hostId !== input.hostId) {
+		if (changedHost) {
 			const host = input.capacity.hosts[input.hostId];
 			if (host !== undefined && Number.isFinite(host.limit)) {
 				// Siblings inside this same reservation still hold their own slots.
@@ -547,7 +584,8 @@ export function rebindDispatchReservationMember(input: {
 					(entry) => entry !== member && entry.status !== "released" && entry.hostId === input.hostId,
 				).length;
 				const otherHeld = others.reduce((sum, entry) => sum + (heldAllocation(entry).hostSlots[input.hostId] ?? 0), 0);
-				const used = host.active + otherHeld + siblingSlots;
+				const active = Math.max(host.active, liveUsage?.hosts[input.hostId] ?? 0);
+				const used = active + otherHeld + siblingSlots;
 				if (used + 1 > host.limit) {
 					throw new Error(
 						`dispatch: reservation rebind denied: host '${input.hostId}' capacity exceeded (${used + 1}/${host.limit})${hostNote(host)}`,

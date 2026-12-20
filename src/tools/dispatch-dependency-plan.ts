@@ -8,7 +8,7 @@
 
 import { isRecord } from "../core/type-guards.js";
 import { AGENT_AUTOMATION_AUTHORITIES, type AgentAutomationAuthority } from "../domains/agents/spec.js";
-import type { DispatchPlanTaskResolution, DispatchRequest } from "../domains/dispatch/contract.js";
+import type { DispatchPlanTaskResolution, DispatchPreviewWave, DispatchRequest } from "../domains/dispatch/contract.js";
 import { compileExecutionPlan, type ExecutionPlan } from "../domains/dispatch/execution-plan.js";
 import { confineGrantOnlyWriters, writerSetConflict } from "../domains/dispatch/writer-set.js";
 import { type DispatchRejectedTask, taskForbidsWritesRefusal, timeoutMsArg } from "./dispatch-arguments.js";
@@ -47,7 +47,12 @@ export interface DependencyPlanAdmission {
 		readonly taskResolutions: WeakMap<object, DispatchPlanTaskResolution>;
 		readonly trustedExecutionPlans: WeakMap<Record<string, unknown>, ExecutionPlan>;
 	};
-	resolveTask(request: DispatchRequest, role: NonNullable<ResolvedPlanTask["role"]>, position: number): ResolvedPlanTask;
+	resolveTask(
+		request: DispatchRequest,
+		role: NonNullable<ResolvedPlanTask["role"]>,
+		position: number,
+		wave?: DispatchPreviewWave,
+	): ResolvedPlanTask;
 	costCeilingUsd(): number;
 	markReservedPlan(args: Record<string, unknown>, artifact: ResolvedDispatchPlanArtifact): Record<string, unknown>;
 	markPrepared(args: Record<string, unknown>): Record<string, unknown>;
@@ -267,6 +272,37 @@ export function admitDependencyPlan(
 				const conflict = writerSetConflict(members, specs);
 				if (conflict !== null && !confineGrantOnlyWriters(members, specs)) {
 					return admission.fail(args, `dispatch: dependency plan wave ${index + 1} (${wave.join(", ")}): ${conflict}`);
+				}
+			}
+		}
+		if (admission.deps.dispatch.beginPreviewWave !== undefined) {
+			const isExplicitPin = (request: DispatchRequest): boolean =>
+				typeof request.route === "string" ||
+				(Array.isArray(request.route) && request.route.length === 1) ||
+				request.connection !== undefined ||
+				(request.route === undefined && request.model !== undefined);
+			for (const waveStepIds of executionPlan.waves) {
+				const waveIndices: number[] = [];
+				for (let idx = 0; idx < resolved.length; idx += 1) {
+					const entry = resolved[idx];
+					if (entry !== undefined && waveStepIds.includes(entry.ref.id)) waveIndices.push(idx);
+				}
+				if (waveIndices.length <= 1) continue;
+				const allPinned = waveIndices.every((idx) => {
+					const entry = resolved[idx];
+					return entry !== undefined && isExplicitPin(entry.request);
+				});
+				if (allPinned) continue;
+				const wave = admission.deps.dispatch.beginPreviewWave("parallel", waveIndices.length);
+				for (const idx of waveIndices) {
+					const entry = resolved[idx];
+					if (entry === undefined) continue;
+					const nextTask = admission.resolveTask(entry.request, "task", idx + 1, wave);
+					const nextResolution = admission.state.taskResolutions.get(nextTask);
+					if (nextResolution === undefined) {
+						throw new Error(`dispatch: task '${entry.ref.id}' has no resolved route`);
+					}
+					resolved[idx] = { ...entry, task: nextTask, resolution: nextResolution };
 				}
 			}
 		}

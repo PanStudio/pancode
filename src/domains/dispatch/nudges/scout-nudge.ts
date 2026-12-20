@@ -3,6 +3,7 @@
 import { statSync } from "node:fs";
 import { join, sep } from "node:path";
 import { ToolNames } from "../../../core/tool-names.js";
+import { turnCanCallTool } from "../../../core/turn-constraints.js";
 import type { MiddlewareHookRegistration } from "../../middleware/index.js";
 import {
 	createReadStreakRegistration,
@@ -12,6 +13,7 @@ import {
 	type ReadStreakClassifiers,
 	type ReadStreakObserver,
 } from "../../middleware/index.js";
+import type { WorkerRouteHints } from "../contract.js";
 import {
 	changedWorkspace,
 	createReadOnlyExplorationNudgeRegistration,
@@ -43,11 +45,13 @@ import {
  */
 
 export const SCOUT_NUDGE_REGISTRATION_ID = "nudge.scout-survey";
+const WORKER_ROUTE_NUDGE_REGISTRATION_ID = "nudge.worker-route";
 const SCOUT_NUDGE_READ_THRESHOLD = 10;
 const SCOUT_NUDGE_AREA_THRESHOLD = 3;
 
 const AREAS_NAMED = 6;
 const NONE: ReadonlyArray<MiddlewareEffect> = [];
+const EMPTY_ROLES: ReadonlySet<string> = new Set();
 
 interface ScoutSurveyTurn {
 	canDispatch: boolean;
@@ -92,8 +96,112 @@ function turnReportsDispatch(input: MiddlewareHookInput): boolean {
 	return names?.split(",").some((name) => name.trim() === ToolNames.Dispatch) === true;
 }
 
+function createWorkerRouteNudgeRegistration(deps: {
+	workerRouteHints: () => WorkerRouteHints | null;
+	constrainedByTurn: Map<string, ReadonlySet<string>>;
+	setCurrentRoles: (roles: ReadonlySet<string>) => void;
+}): MiddlewareHookRegistration {
+	const emittedTurns = new Set<string>();
+	let hasSession = false;
+	let lastSessionId: string | undefined;
+
+	const rememberBounded = <K, V>(map: Map<K, V>, key: K, value: V): void => {
+		if (map.size >= EXPLORATION_NUDGE_TURN_LIMIT && !map.has(key)) {
+			const oldest = map.keys().next().value;
+			if (oldest !== undefined) map.delete(oldest);
+		}
+		map.set(key, value);
+	};
+	const rememberEmitted = (key: string): void => {
+		if (emittedTurns.size >= EXPLORATION_NUDGE_TURN_LIMIT && !emittedTurns.has(key)) {
+			const oldest = emittedTurns.values().next().value;
+			if (oldest !== undefined) emittedTurns.delete(oldest);
+		}
+		emittedTurns.add(key);
+	};
+
+	return {
+		id: WORKER_ROUTE_NUDGE_REGISTRATION_ID,
+		description:
+			"inject one turn-start reminder when singleton worker routes have a live concurrency or quota constraint",
+		hooks: ["turn_start"],
+		evaluate(input: MiddlewareHookInput): ReadonlyArray<MiddlewareEffect> {
+			if (input.hook !== "turn_start") return NONE;
+			if (hasSession && input.sessionId !== lastSessionId) {
+				deps.constrainedByTurn.clear();
+				emittedTurns.clear();
+				deps.setCurrentRoles(EMPTY_ROLES);
+			}
+			lastSessionId = input.sessionId;
+			hasSession = true;
+
+			const userTurnId = metadataString(input, "userTurnId");
+			const turnOrigin = input.metadata?.turnOrigin;
+			const isContinuation = input.metadata?.requestContinuation === true || turnOrigin === "continuation";
+			if (isContinuation) {
+				if (userTurnId !== null && deps.constrainedByTurn.has(userTurnId)) {
+					deps.setCurrentRoles(deps.constrainedByTurn.get(userTurnId) ?? EMPTY_ROLES);
+				}
+				return NONE;
+			}
+
+			// Reentrant turn_start with the same userTurnId keeps stored constraints without repeating the reminder.
+			if (userTurnId !== null && emittedTurns.has(userTurnId)) {
+				deps.setCurrentRoles(deps.constrainedByTurn.get(userTurnId) ?? EMPTY_ROLES);
+				return NONE;
+			}
+
+			const operatorOrigin =
+				(turnOrigin === undefined || turnOrigin === "operator") && input.metadata?.origin !== "harness";
+			if (
+				userTurnId === null ||
+				userTurnId.length === 0 ||
+				!operatorOrigin ||
+				input.metadata?.nested === true ||
+				input.metadata?.toolsLocked === true ||
+				!turnReportsDispatch(input) ||
+				!turnCanCallTool(input, ToolNames.Dispatch)
+			) {
+				if (userTurnId !== null && userTurnId.length > 0) {
+					rememberBounded(deps.constrainedByTurn, userTurnId, EMPTY_ROLES);
+				}
+				deps.setCurrentRoles(EMPTY_ROLES);
+				return NONE;
+			}
+
+			let hints: WorkerRouteHints | null = null;
+			try {
+				hints = deps.workerRouteHints();
+			} catch {
+				hints = null;
+			}
+			rememberEmitted(userTurnId);
+			if (hints === null || hints.roles.length === 0 || hints.line.trim().length === 0) {
+				rememberBounded(deps.constrainedByTurn, userTurnId, EMPTY_ROLES);
+				deps.setCurrentRoles(EMPTY_ROLES);
+				return NONE;
+			}
+			const roles = new Set(hints.roles);
+			rememberBounded(deps.constrainedByTurn, userTurnId, roles);
+			deps.setCurrentRoles(roles);
+			return [
+				{
+					kind: "inject_reminder",
+					audience: "model",
+					severity: "info",
+					message: hints.line,
+				},
+			];
+		},
+	};
+}
+
 function createScoutNudgeRegistration(
-	deps: { workspaceRoot?: () => string; scoutAdvisedTurns?: Set<string> } = {},
+	deps: {
+		workspaceRoot?: () => string;
+		scoutAdvisedTurns?: Set<string>;
+		isScoutConstrained?: (turnId: string | undefined) => boolean;
+	} = {},
 ): MiddlewareHookRegistration {
 	const byTurn = new Map<string, ScoutSurveyTurn>();
 	// Workspace-relative roots of skills loaded this session: reading a skill's own files is not surveying hub/.
@@ -161,6 +269,7 @@ function createScoutNudgeRegistration(
 			const inSkill = [...skillRoots].some((skill) => within === skill || within.startsWith(`${skill}${sep}`));
 			if (area !== null && !inSkill) turn.areas.add(area);
 			if (turn.reads < SCOUT_NUDGE_READ_THRESHOLD || turn.areas.size < SCOUT_NUDGE_AREA_THRESHOLD) return NONE;
+			if (deps.isScoutConstrained?.(input.turnId) === true) return NONE;
 			turn.advised = true;
 			if (deps.scoutAdvisedTurns !== undefined) {
 				if (deps.scoutAdvisedTurns.size >= EXPLORATION_NUDGE_TURN_LIMIT && !deps.scoutAdvisedTurns.has(input.turnId)) {
@@ -188,13 +297,46 @@ export function createExplorationNudgeRegistrations(
 		readStreak?: ReadStreakClassifiers;
 		readStreakObserver?: ReadStreakObserver;
 		readStreakStall?: (detail: string) => void;
+		workerRouteHints?: () => WorkerRouteHints | null;
+		onConstrainedWorkerRoles?: (roles: ReadonlySet<string>) => void;
 	} = {},
 ): ReadonlyArray<MiddlewareHookRegistration> {
-	const { readStreak, readStreakObserver, readStreakStall, ...shared } = deps;
+	const { readStreak, readStreakObserver, readStreakStall, workerRouteHints, onConstrainedWorkerRoles, ...shared } =
+		deps;
 	const scoutAdvisedTurns = new Set<string>();
+	const constrainedByTurn = new Map<string, ReadonlySet<string>>();
+	let currentRoles: ReadonlySet<string> = EMPTY_ROLES;
+	const setCurrentRoles = (roles: ReadonlySet<string>): void => {
+		currentRoles = roles;
+		onConstrainedWorkerRoles?.(roles);
+	};
+	const isScoutConstrained =
+		workerRouteHints === undefined
+			? undefined
+			: (turnId: string | undefined): boolean => {
+					const roles = (turnId !== undefined ? constrainedByTurn.get(turnId) : undefined) ?? currentRoles;
+					return roles.has("scout");
+				};
 	return [
-		createReadOnlyExplorationNudgeRegistration({ ...shared, scoutAdvisedTurns }).registration,
-		createScoutNudgeRegistration({ ...shared, scoutAdvisedTurns }),
+		...(workerRouteHints !== undefined
+			? [
+					createWorkerRouteNudgeRegistration({
+						workerRouteHints,
+						constrainedByTurn,
+						setCurrentRoles,
+					}),
+				]
+			: []),
+		createReadOnlyExplorationNudgeRegistration({
+			...shared,
+			scoutAdvisedTurns,
+			...(isScoutConstrained !== undefined ? { isScoutConstrained } : {}),
+		}).registration,
+		createScoutNudgeRegistration({
+			...shared,
+			scoutAdvisedTurns,
+			...(isScoutConstrained !== undefined ? { isScoutConstrained } : {}),
+		}),
 		...(readStreak !== undefined
 			? [
 					createReadStreakRegistration({

@@ -9,9 +9,28 @@
  * followed by targets under a floor in their listed order. Ties are broken stably by listed index.
  */
 
-import type { MeasureRouteOrder } from "../../core/route-rows.js";
+import type { PancodeSettings } from "../../core/config.js";
+import { routeOutputBound } from "../../core/output-bound.js";
+import { targetWithDefaultModel } from "../../core/route-layers.js";
+import type { LiveRouteOrder, MeasureRouteOrder } from "../../core/route-rows.js";
+import { combineRouteReason, formatRouteTarget, type RouteResolution, type RouteTarget } from "../../core/routes.js";
 import { renderCredit } from "../../core/telemetry/render.js";
 import { pancodeStateDir } from "../../core/xdg.js";
+import {
+	calculatePricingCostUsd,
+	canonicalizeWireModelId,
+	type EndpointCapacity,
+	endpointCapacityFor,
+	endpointCapacityForStatus,
+	isConnectionEligibleRuntime,
+	type ProvidersContract,
+	resolveEffectivePricing,
+	resolveEndpointCapacities,
+	resolveModelCapabilities,
+} from "../providers/index.js";
+import { createLiveQuotaLookup } from "./bundle-quota.js";
+import { budgetExemptRoute, UNKNOWN_PRICING_ADMISSION_ESTIMATE_USD } from "./bundle-support.js";
+import { endpointCapacityUsage } from "./capacity-lease.js";
 import { createDurableQualitySourceCache, type DurableQualitySources } from "./durable-quality-sources.js";
 import {
 	clearsRouteFloors,
@@ -24,6 +43,7 @@ import {
 	routeScoreScale,
 	scoreRoute,
 } from "./route-policy.js";
+import { type LiveCostFact, type LiveTargetFacts, reorderTargetsByLiveFacts } from "./route-smart-order.js";
 
 export interface OrderedTarget<T> {
 	target: T;
@@ -129,6 +149,188 @@ export function orderTargets<T>(
 		targets: entries.map((entry) => entry.target),
 		reasons: entries.map((entry) => entry.reason),
 		entries,
+	};
+}
+
+/**
+ * Merge a live-fact permutation onto a `RouteResolution` without mutating steps, placement, hosts, or `order`.
+ * Unchanged results return `resolution` byte-for-byte; changed measured chains permute history reasons to match the
+ * new target order and prefix index 0 with the live clause.
+ */
+export function applyLiveRouteOrder(
+	resolution: RouteResolution,
+	ordered: {
+		targets: ReadonlyArray<RouteTarget>;
+		changed: boolean;
+		reasons: ReadonlyArray<string>;
+	},
+): RouteResolution {
+	if (!ordered.changed || ordered.targets.length !== resolution.targets.length) return resolution;
+	const used = new Set<number>();
+	const permutation = ordered.targets.map((target) => {
+		const byRef = resolution.targets.findIndex((orig, index) => orig === target && !used.has(index));
+		if (byRef >= 0) {
+			used.add(byRef);
+			return byRef;
+		}
+		const formatted = formatRouteTarget(target);
+		const byKey = resolution.targets.findIndex(
+			(orig, index) => !used.has(index) && formatRouteTarget(orig) === formatted,
+		);
+		if (byKey >= 0) {
+			used.add(byKey);
+			return byKey;
+		}
+		return -1;
+	});
+	const liveLine = ordered.reasons[0];
+	if (resolution.order === "measured") {
+		const prevReasons = resolution.reasons ?? [];
+		const permuted = permutation.map((origIndex) => (origIndex >= 0 ? (prevReasons[origIndex] ?? "") : ""));
+		if (liveLine !== undefined && permuted.length > 0) {
+			permuted[0] = combineRouteReason(liveLine, permuted[0]);
+		}
+		return { ...resolution, targets: [...ordered.targets], reasons: permuted };
+	}
+	return {
+		...resolution,
+		targets: [...ordered.targets],
+		...(liveLine !== undefined ? { reasons: [liveLine] } : {}),
+	};
+}
+
+/** Lock budget for advisory endpoint-occupancy reads in live ordering. */
+export const LIVE_OCCUPANCY_LOCK_TIMEOUT_MS = 200;
+
+/**
+ * Create a lazy, cache-only `orderLive` callback for `pancode routes --why`. Reads endpoint occupancy and
+ * credential-matched quota cache lazily without starting a dispatch engine, probe, or network call.
+ */
+export function createLiveRouteOrderer(input: {
+	settings: Readonly<PancodeSettings>;
+	providers: Pick<
+		ProvidersContract,
+		"auth" | "getConnection" | "getDetectedReasoning" | "getRuntime" | "knowledgeBase" | "list"
+	>;
+	nowMs?: number;
+	occupancyTimeoutMs?: number;
+}): LiveRouteOrder {
+	const nowMs = input.nowMs ?? Date.now();
+	const timeoutMs = input.occupancyTimeoutMs ?? LIVE_OCCUPANCY_LOCK_TIMEOUT_MS;
+	let capacities: Readonly<Record<string, EndpointCapacity>> | undefined;
+	let occupancy: Readonly<Record<string, number>> | null | undefined;
+	let quotaLookup: ReturnType<typeof createLiveQuotaLookup> | undefined;
+
+	const getCapacities = (): Readonly<Record<string, EndpointCapacity>> => {
+		capacities ??= resolveEndpointCapacities({
+			statuses: input.providers.list(),
+			connections: input.settings.connections,
+			runtimeFor: (runtimeId) => input.providers.getRuntime(runtimeId),
+		});
+		return capacities;
+	};
+
+	const getOccupancy = (): Readonly<Record<string, number>> | null => {
+		if (occupancy === undefined) {
+			try {
+				occupancy = endpointCapacityUsage({ nowMs, timeoutMs });
+			} catch {
+				occupancy = null;
+			}
+		}
+		return occupancy;
+	};
+
+	const getQuotaLookup = () => {
+		quotaLookup ??= createLiveQuotaLookup({ providers: input.providers, nowMs });
+		return quotaLookup;
+	};
+
+	const configuredCeiling =
+		Number.isFinite(input.settings.safety.limits.sessionCostUsd) && input.settings.safety.limits.sessionCostUsd > 0
+			? input.settings.safety.limits.sessionCostUsd
+			: undefined;
+
+	return (spec, resolution) => {
+		if (
+			resolution.status !== "routed" ||
+			spec.group !== "agents" ||
+			spec.id === "main" ||
+			resolution.targets.length < 2
+		) {
+			return resolution;
+		}
+		const statuses = input.providers.list();
+		const byConnection = new Map(statuses.map((status) => [status.connection.id, status]));
+		const endpointCapacities = getCapacities();
+		const currentOccupancy = getOccupancy();
+		const lookupQuota = getQuotaLookup();
+		const facts: Array<LiveTargetFacts | undefined> = [];
+
+		for (const rawTarget of resolution.targets) {
+			if (rawTarget.connection.startsWith("acp:")) return resolution;
+			const connection = input.providers.getConnection(rawTarget.connection);
+			if (!connection) return resolution;
+			const runtime = input.providers.getRuntime(connection.runtime);
+			if (!runtime || runtime.kind === "acp" || !isConnectionEligibleRuntime(runtime)) return resolution;
+
+			const status = byConnection.get(connection.id);
+			const withDefault = targetWithDefaultModel(input.settings, rawTarget);
+			const requestedModel = withDefault.model ?? connection.defaultModel ?? null;
+			if (requestedModel === null) return resolution;
+			const wireModelId = status ? canonicalizeWireModelId(status, requestedModel) : requestedModel;
+
+			const baseEndpoint =
+				status !== undefined ? endpointCapacityForStatus(status) : endpointCapacityFor({ connection, runtime });
+			const endpoint = baseEndpoint !== null ? (endpointCapacities[baseEndpoint.key] ?? baseEndpoint) : null;
+			const capacity =
+				endpoint !== null && currentOccupancy !== null
+					? { key: endpoint.key, limit: endpoint.limit, occupied: currentOccupancy[endpoint.key] ?? 0 }
+					: null;
+
+			const quota = lookupQuota(connection, runtime, wireModelId);
+
+			let cost: LiveCostFact | null = null;
+			if (configuredCeiling !== undefined) {
+				const pricing = resolveEffectivePricing(connection, runtime, wireModelId);
+				const detectedReasoning = input.providers.getDetectedReasoning(connection.id, wireModelId);
+				const caps = status
+					? resolveModelCapabilities(status, wireModelId, input.providers.knowledgeBase, { detectedReasoning })
+					: null;
+				const maxOutputTokens = routeOutputBound(
+					{ contextWindow: caps?.contextWindow ?? 0, maxTokens: caps?.maxTokens ?? 0 },
+					input.settings.chat.maxOutputTokens,
+				);
+				const estimateUsd =
+					pricing.pricedBy === "free"
+						? 0
+						: pricing.rates === null
+							? UNKNOWN_PRICING_ADMISSION_ESTIMATE_USD
+							: calculatePricingCostUsd(pricing.rates, { input: 4096, output: Math.max(1, maxOutputTokens) });
+				cost = {
+					pricedBy: pricing.pricedBy,
+					estimateUsd,
+					budgetExempt: budgetExemptRoute(pricing),
+				};
+			}
+
+			facts.push({
+				capacity,
+				quota,
+				cost,
+				modelLabel: wireModelId,
+			});
+		}
+
+		const ordered = reorderTargetsByLiveFacts({
+			targets: resolution.targets,
+			facts,
+			...(configuredCeiling !== undefined
+				? { remainingCostUsd: configuredCeiling, costBoundLabel: "configured ceiling" }
+				: {}),
+			batchSize: 1,
+		});
+		return applyLiveRouteOrder(resolution, ordered);
 	};
 }
 

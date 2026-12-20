@@ -30,7 +30,7 @@ import { workerPermissionModeForPermit } from "../safety/worker-permit.js";
 import { resolveAcpDelegationLifecycle, withAcpDelegationRoute } from "./acp-delegation-lifecycle.js";
 import { resolveDispatchAdmissionStage, withStoreGrantBoundaries } from "./admission-scope.js";
 import { routeValidationProjection } from "./attempt-admit.js";
-import type { RouteReads } from "./bundle-route.js";
+import type { LiveWaveView, RouteReads } from "./bundle-route.js";
 import type { DispatchRuntime } from "./bundle-runtime.js";
 import {
 	ACP_SPEC_FINGERPRINT,
@@ -276,8 +276,9 @@ export function createRoutePreview(rt: DispatchRuntime) {
 		req: DispatchRequest,
 		settings: EffectiveSettings = getEffectiveSettings(),
 		reads?: RouteReads,
+		waveView?: LiveWaveView,
 	): DispatchPlanTaskResolution {
-		return previewFixedStages(req, settings, reads).resolution;
+		return previewFixedStages(req, settings, reads, waveView).resolution;
 	}
 
 	/**
@@ -290,14 +291,16 @@ export function createRoutePreview(rt: DispatchRuntime) {
 		req: DispatchRequest,
 		settings: EffectiveSettings,
 		reads?: RouteReads,
+		waveView?: LiveWaveView,
 	): {
 		resolution: DispatchPlanTaskResolution;
 		grants: DispatchDerivedGrants | null;
 		/** Null for an ACP delegation, whose budget admission prices nothing. */
 		pricing: EffectivePricing | null;
 	} {
-		const checkoutRoot = reads?.checkoutRoot;
-		const snapshot = reads?.snapshot ?? rt.core.routeObserver.snapshot();
+		const effectiveReads = reads ?? rt.route.routeReads(undefined, settings);
+		const checkoutRoot = effectiveReads.checkoutRoot;
+		const snapshot = effectiveReads.snapshot;
 		req = withAcpDelegationRoute(req, settings, providers, agents.get(req.agentId)?.latencyClass, {
 			hostId: req.host ?? "local",
 			samplesFor: snapshot.samplesFor,
@@ -369,6 +372,7 @@ export function createRoutePreview(rt: DispatchRuntime) {
 		const admission = resolveDispatchAdmissionStage(req, recipe, safety, pathScope, { noMcp: options?.noMcp === true });
 		const connection = resolveDispatchConnection(req, recipe, settings, providers, {
 			measured: { hostId: placement.host.id, samplesFor: snapshot.samplesFor },
+			live: rt.route.liveContextFor(req, settings, placement.host.id, effectiveReads, waveView),
 		});
 		assertWorkerContextRequest(req, connection.runtime.kind === "http");
 		enforceCapabilityGate(connection.connection.id, connection.modelCapabilities, req.requiredCapabilities);

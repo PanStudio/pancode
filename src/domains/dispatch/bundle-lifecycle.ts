@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
 import { sha256Hex } from "../../core/hash.js";
+import { formatRouteTarget, type RouteResolution } from "../../core/routes.js";
 import { workerBudgetFromEnvelope } from "../../core/run-budget-envelope.js";
 import type { SandboxAvailability, WorkerSandboxSpec } from "../../core/sandbox/types.js";
 import { workerEgressMode, workerMcpNoNetworkNotice } from "../../core/sandbox/worker-policy.js";
@@ -37,6 +38,7 @@ import type { DispatchLifecycleStage, PeerPromptComposition } from "./bundle-typ
 import {
 	connectionToolCapability,
 	enforceCapabilityGate,
+	type LiveRouteContext,
 	type ResolvedConnection,
 	resolveDispatchConnection,
 } from "./connection-resolution.js";
@@ -183,6 +185,35 @@ function architectPlanPromptPath(
 	return { architectPlanPath: appliedResultContract.path };
 }
 
+/**
+ * Replay a previously selected target permutation after model metadata preparation without rereading occupancy,
+ * quota, pricing, or route history. Preserves fresh provider evaluation of the chosen target while keeping the
+ * fresh-admission identity guard intact if the target disappeared or its runtime/model/URL changed.
+ */
+function replayTargetPermutation(
+	resolution: RouteResolution,
+	frozenTargetKeys: ReadonlyArray<string>,
+	frozenReasons: ReadonlyArray<string> | undefined,
+): RouteResolution {
+	const used = new Set<number>();
+	const targets: Array<(typeof resolution.targets)[number]> = [];
+	for (const key of frozenTargetKeys) {
+		const index = resolution.targets.findIndex((target, i) => !used.has(i) && formatRouteTarget(target) === key);
+		if (index >= 0) {
+			used.add(index);
+			targets.push(resolution.targets[index] as (typeof resolution.targets)[number]);
+		}
+	}
+	for (let index = 0; index < resolution.targets.length; index += 1) {
+		if (!used.has(index)) targets.push(resolution.targets[index] as (typeof resolution.targets)[number]);
+	}
+	return {
+		...resolution,
+		targets,
+		...(frozenReasons !== undefined ? { reasons: [...frozenReasons] } : {}),
+	};
+}
+
 export function createLifecycleResolver(rt: DispatchRuntime) {
 	const { context, options } = rt;
 	const emittedSisterNotices = new Set<string>();
@@ -236,6 +267,7 @@ export function createLifecycleResolver(rt: DispatchRuntime) {
 		signal?: AbortSignal,
 		checkoutRoot?: CheckoutRootLookup,
 		reads?: RouteReads,
+		live?: LiveRouteContext,
 	): Promise<DispatchLifecycleStage> {
 		const recipe = agents.get(req.agentId);
 		if (!recipe) {
@@ -247,21 +279,29 @@ export function createLifecycleResolver(rt: DispatchRuntime) {
 		const pathScope = withStoreGrantBoundaries(req, resolveDispatchPathScope(req), () => placement.host);
 		publishDispatchPathScope(req, pathScope);
 		const admission = resolveDispatchAdmissionStage(req, recipe, safety, pathScope, { noMcp: options?.noMcp === true });
-		const snapshot = reads?.snapshot ?? rt.core.routeObserver.snapshot();
-		const resolveConnection = () =>
+		const effectiveReads = reads ?? rt.route.routeReads(checkoutRoot, settings);
+		const snapshot = effectiveReads.snapshot;
+		const activeLive = live ?? rt.route.liveContextFor(req, settings, placement.host.id, effectiveReads);
+		const resolveConnection = (liveOverride: LiveRouteContext, includeMeasured = true) =>
 			resolveDispatchConnection(req, recipe, settings, providers, {
-				measured: { hostId: placement.host.id, samplesFor: snapshot.samplesFor },
+				...(includeMeasured ? { measured: { hostId: placement.host.id, samplesFor: snapshot.samplesFor } } : {}),
+				live: liveOverride,
 			});
 		// The route the listing serves is the one resolution would pick now, else the named connection.
 		const listingConnectionId = (): string | null => {
 			try {
-				return resolveConnection().connection.id;
+				return resolveConnection(activeLive).connection.id;
 			} catch {
 				return req.connection ?? null;
 			}
 		};
 		await prepareWorkerModelListing(providers, listingConnectionId, metadataDeadlineAt, signal, now);
-		let connection = resolveConnection();
+		let connection = resolveConnection(activeLive);
+		const frozenTargetKeys = connection.resolution.targets.map(formatRouteTarget);
+		const frozenReasons = connection.resolution.reasons !== undefined ? [...connection.resolution.reasons] : undefined;
+		const replayLive: LiveRouteContext = {
+			order: ({ resolution }) => replayTargetPermutation(resolution, frozenTargetKeys, frozenReasons),
+		};
 		// Before the SDK install ask: a runtime that cannot carry the recipe's MCP
 		// capabilities is refused whether or not its SDK is present.
 		const mcpRuntimeRefusal = workerMcpRuntimeRefusal(req.agentId, admission.allowedTools, connection.runtime);
@@ -304,7 +344,7 @@ export function createLifecycleResolver(rt: DispatchRuntime) {
 			]);
 		const selectedIdentity = identity(connection);
 		await prepareWorkerModelMetadata(providers, connection.connection.id, metadataDeadlineAt, signal, now);
-		connection = resolveConnection();
+		connection = resolveConnection(replayLive, false);
 		if (identity(connection) !== selectedIdentity) {
 			throw new Error("dispatch: worker route changed during model metadata preparation; request a fresh admission");
 		}

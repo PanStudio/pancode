@@ -63,6 +63,8 @@ export function createDeferredDispatchContract(
 		awaitStartupRecovery: boot.recovery.awaitStartupRecovery,
 		ownsProgressBus: (bus) => now("ownsProgressBus").ownsProgressBus(bus),
 		preview: (req) => now("preview").preview(req),
+		beginPreviewWave: (topology, batchSize) => now("beginPreviewWave").beginPreviewWave(topology, batchSize),
+		workerRouteHints: () => engine.current()?.workerRouteHints() ?? null,
 		budgetEconomics: async () => await (await engine.load()).budgetEconomics(),
 		derivedGrants: (req) => now("derivedGrants").derivedGrants(req),
 		planAgentSelection: (input) => now("planAgentSelection").planAgentSelection(input),

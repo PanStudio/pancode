@@ -137,7 +137,14 @@ export function createRetryMachine(rt: DispatchRuntime) {
 			},
 		};
 		const alternate = nextChainTarget(
-			{ agents, getEffectiveSettings, providers, connectionCooldownReason, samplesFor },
+			{
+				agents,
+				getEffectiveSettings,
+				providers,
+				connectionCooldownReason,
+				samplesFor,
+				liveRetry: rt.route.liveRetryOrderFor,
+			},
 			run,
 			probeReq,
 			{ excludedParts },
@@ -195,6 +202,7 @@ export function createRetryMachine(rt: DispatchRuntime) {
 					providers,
 					connectionCooldownReason,
 					samplesFor: retrySamples,
+					liveRetry: rt.route.liveRetryOrderFor,
 				},
 				run,
 				unmetObligation,
@@ -220,6 +228,7 @@ export function createRetryMachine(rt: DispatchRuntime) {
 					providers,
 					connectionCooldownReason,
 					samplesFor: retrySamples,
+					liveRetry: rt.route.liveRetryOrderFor,
 				},
 				run,
 				currentRetryReason,

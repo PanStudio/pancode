@@ -710,6 +710,24 @@ export function activeCapacityDrainUnsafe(file: CapacityStateFile, nowMs: number
 }
 const RESERVATION_STATUSES = new Set(["active", "released", "rolled_back", "expired"]);
 const MEMBER_STATUSES = new Set(["held", "consumed", "released"]);
+
+type OrderKey = Pick<DispatchReservationRecord, "createdAt" | "host" | "ownerPid" | "ownerId">;
+const cmpOrder = <T extends number | string>(a: T, b: T): number => (a < b ? -1 : a > b ? 1 : 0);
+const finiteOrLast = (n: number): number => (Number.isFinite(n) ? n : Number.POSITIVE_INFINITY);
+
+/**
+ * Total seniority order across active reservations: earliest timestamp first, breaking equal-millisecond ties by host,
+ * owner PID, and unique ownerId using code-unit string comparison. Non-finite numbers sort last with no NaN results.
+ */
+export function compareReservationOrder(left: OrderKey, right: OrderKey): number {
+	return (
+		cmpOrder(finiteOrLast(Date.parse(left.createdAt)), finiteOrLast(Date.parse(right.createdAt))) ||
+		cmpOrder(left.host, right.host) ||
+		cmpOrder(finiteOrLast(left.ownerPid), finiteOrLast(right.ownerPid)) ||
+		cmpOrder(left.ownerId, right.ownerId)
+	);
+}
+
 /**
  * Held reservation slots are capacity too, so admission must count them. The read
  * already dropped every record `validReservationRecord` rejects; this re-checks the
@@ -736,18 +754,14 @@ function heldReservationUsage(
 	const foreignOwnersByHostId = new Map<string, Set<string>>();
 	const foreignEndpointHosts = new Map<string, Set<string>>();
 	let ownHeld = false;
-	// Plans take capacity in the order they were reserved (DESIGN 4.5, fleet M8): a member of one plan waits only
-	// behind plans reserved before it, so two plans admitted while capacity was busy never wait on each other.
-	const transferringCreatedAt =
-		transferring === undefined
-			? undefined
-			: (values.find(
-					(value): value is { createdAt: string } =>
-						typeof value === "object" &&
-						value !== null &&
-						(value as { ownerId?: unknown }).ownerId === transferring.ownerId &&
-						typeof (value as { createdAt?: unknown }).createdAt === "string",
-				)?.createdAt ?? undefined);
+	const activeRecords: Array<{
+		ownerId: string;
+		ownerPid: number;
+		host: string;
+		createdAt: string;
+		members: ReadonlyArray<unknown>;
+	}> = [];
+	const seenActiveOwners = new Set<string>();
 	for (const value of values) {
 		if (typeof value !== "object" || value === null)
 			throw new Error("dispatch capacity store has invalid reservation records");
@@ -759,25 +773,42 @@ function heldReservationUsage(
 			members?: unknown;
 			createdAt?: unknown;
 		};
-		if (
-			transferringCreatedAt !== undefined &&
-			record.ownerId !== transferring?.ownerId &&
-			typeof record.createdAt === "string" &&
-			Date.parse(record.createdAt) > Date.parse(transferringCreatedAt)
-		)
-			continue;
 		if (typeof record.status !== "string" || !RESERVATION_STATUSES.has(record.status) || !Array.isArray(record.members))
 			throw new Error("dispatch capacity store has invalid reservation records");
 		if (record.status !== "active") continue;
-		if (typeof record.host !== "string") throw new Error("dispatch capacity store has invalid reservation records");
+		if (
+			typeof record.ownerId !== "string" ||
+			typeof record.host !== "string" ||
+			typeof record.createdAt !== "string" ||
+			typeof record.ownerPid !== "number" ||
+			!Number.isInteger(record.ownerPid) ||
+			record.ownerPid <= 0
+		)
+			throw new Error("dispatch capacity store has invalid reservation records");
+		if (seenActiveOwners.has(record.ownerId)) throw new Error("dispatch capacity store has invalid reservation records");
+		seenActiveOwners.add(record.ownerId);
+		activeRecords.push({
+			ownerId: record.ownerId,
+			ownerPid: record.ownerPid,
+			host: record.host,
+			createdAt: record.createdAt,
+			members: record.members,
+		});
+	}
+	// Plans take capacity in the total order of their reservation keys (DESIGN 4.5, fleet M8): a member of one plan
+	// waits only behind plans strictly ahead of it, so two plans admitted at the same millisecond never deadlock.
+	const transferringRecord =
+		transferring === undefined ? undefined : activeRecords.find((record) => record.ownerId === transferring.ownerId);
+	for (const record of activeRecords) {
 		const host = record.host;
 		const byWave = new Map<number, number>();
 		const byHostWave = new Map<string, Map<number, number>>();
 		const byEndpointWave = new Map<string, Map<number, number>>();
 		if (transferring !== undefined && record.ownerId === transferring.ownerId) {
 			const member = record.members.find(
-				(raw) => typeof raw === "object" && raw !== null && raw.memberId === transferring.memberId,
-			);
+				(raw) =>
+					typeof raw === "object" && raw !== null && (raw as { memberId?: unknown }).memberId === transferring.memberId,
+			) as { status?: unknown; wave?: unknown } | undefined;
 			// Transfer validates and consumes the member under this same lock.
 			// A retry's existing lease also carries that validated identity.
 			if (member?.status !== "consumed" || !Number.isInteger(member.wave))
@@ -788,6 +819,7 @@ function heldReservationUsage(
 			// which still count.
 			continue;
 		}
+		if (transferringRecord !== undefined && compareReservationOrder(transferringRecord, record) < 0) continue;
 		for (const raw of record.members) {
 			if (typeof raw !== "object" || raw === null)
 				throw new Error("dispatch capacity store has invalid reservation records");
@@ -823,7 +855,7 @@ function heldReservationUsage(
 			hosts[id] = (hosts[id] ?? 0) + Math.max(0, ...waves.values());
 			if (!onThisHost(host)) {
 				const ownerHosts = foreignOwnersByHostId.get(id) ?? new Set<string>();
-				ownerHosts.add(host as string);
+				ownerHosts.add(host);
 				foreignOwnersByHostId.set(id, ownerHosts);
 			}
 		}
@@ -831,7 +863,7 @@ function heldReservationUsage(
 			endpoints[key] = (endpoints[key] ?? 0) + Math.max(0, ...waves.values());
 			if (!onThisHost(host)) {
 				const ownerHosts = foreignEndpointHosts.get(key) ?? new Set<string>();
-				ownerHosts.add(host as string);
+				ownerHosts.add(host);
 				foreignEndpointHosts.set(key, ownerHosts);
 			}
 		}
@@ -1215,19 +1247,61 @@ export function capacityLeaseUsageUnsafe(options?: {
 /** Coherent current endpoint occupancy, including held reservation waves.
  * The caller still owns admission; process-local streams are not global leases.
  */
-export function endpointCapacityUsage(): Readonly<Record<string, number>> {
-	return withStateFileLockSync(capacityStateLockPath(), () => {
-		const file = readCapacityStateUnsafe();
-		reclaim(file, Date.now(), defaultProbe);
-		const held = heldReservationUsage(file.reservations);
-		const usage: Record<string, number> = { ...foregroundStreamUsage() };
-		for (const [key, count] of Object.entries(held.endpoints)) usage[key] = (usage[key] ?? 0) + count;
-		for (const lease of file.leases) {
-			if (lease.endpointKey !== undefined && leaseOnEndpoint(lease, lease.endpointKey))
+export function endpointCapacityUsage(options?: {
+	nowMs?: number;
+	timeoutMs?: number;
+}): Readonly<Record<string, number>> {
+	const lock = options?.timeoutMs !== undefined ? { timeoutMs: options.timeoutMs } : {};
+	return withStateFileLockSync(
+		capacityStateLockPath(),
+		() => {
+			const file = readCapacityStateUnsafe();
+			reclaim(file, options?.nowMs ?? Date.now(), defaultProbe);
+			const held = heldReservationUsage(file.reservations);
+			const usage: Record<string, number> = { ...foregroundStreamUsage() };
+			for (const [key, count] of Object.entries(held.endpoints)) usage[key] = (usage[key] ?? 0) + count;
+			for (const lease of file.leases) {
+				if (lease.endpointKey !== undefined && leaseOnEndpoint(lease, lease.endpointKey))
+					usage[lease.endpointKey] = (usage[lease.endpointKey] ?? 0) + 1;
+			}
+			return usage;
+		},
+		lock,
+	);
+}
+
+/**
+ * Advisory endpoint occupancy view for retry chain walks: subtracts at most one proven active lease owned by
+ * `assignmentId` so a retry evaluating reuse of its own endpoint does not count itself as another worker.
+ */
+export function readEndpointAdvisoryUsage(options: { nowMs?: number; timeoutMs?: number; assignmentId?: string }): {
+	usage: Readonly<Record<string, number>>;
+	ownedEndpointKey: string | null;
+} {
+	const lock = options.timeoutMs !== undefined ? { timeoutMs: options.timeoutMs } : {};
+	return withStateFileLockSync(
+		capacityStateLockPath(),
+		() => {
+			const file = readCapacityStateUnsafe();
+			reclaim(file, options.nowMs ?? Date.now(), defaultProbe);
+			const held = heldReservationUsage(file.reservations);
+			const usage: Record<string, number> = { ...foregroundStreamUsage() };
+			for (const [key, count] of Object.entries(held.endpoints)) usage[key] = (usage[key] ?? 0) + count;
+			let ownedEndpointKey: string | null = null;
+			let subtractedOwn = false;
+			for (const lease of file.leases) {
+				if (lease.endpointKey === undefined || !leaseOnEndpoint(lease, lease.endpointKey)) continue;
+				if (!subtractedOwn && options.assignmentId !== undefined && lease.assignmentId === options.assignmentId) {
+					subtractedOwn = true;
+					ownedEndpointKey = lease.endpointKey;
+					continue;
+				}
 				usage[lease.endpointKey] = (usage[lease.endpointKey] ?? 0) + 1;
-		}
-		return usage;
-	});
+			}
+			return { usage, ownedEndpointKey };
+		},
+		lock,
+	);
 }
 
 /**

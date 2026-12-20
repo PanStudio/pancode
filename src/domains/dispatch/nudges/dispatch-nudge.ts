@@ -7,11 +7,12 @@ import { renderCalls } from "../../../core/telemetry/render.js";
 import { ToolNames } from "../../../core/tool-names.js";
 import { turnCanCallTool } from "../../../core/turn-constraints.js";
 import { expandPath } from "../../../tools/path-utils.js";
-import type {
-	MiddlewareEffect,
-	MiddlewareHookEvaluationContext,
-	MiddlewareHookInput,
-	MiddlewareHookRegistration,
+import {
+	type MiddlewareEffect,
+	type MiddlewareHookEvaluationContext,
+	type MiddlewareHookInput,
+	type MiddlewareHookRegistration,
+	metadataString,
 } from "../../middleware/index.js";
 import type { DispatchContract } from "../contract.js";
 import type { DetachedBatchRecord } from "../detached-batches.js";
@@ -142,7 +143,11 @@ function turnKey(input: MiddlewareHookInput): string {
 }
 
 export function createReadOnlyExplorationNudgeRegistration(
-	deps: { workspaceRoot?: () => string; scoutAdvisedTurns?: ReadonlySet<string> } = {},
+	deps: {
+		workspaceRoot?: () => string;
+		scoutAdvisedTurns?: ReadonlySet<string>;
+		isScoutConstrained?: (turnId: string | undefined) => boolean;
+	} = {},
 ): {
 	registration: MiddlewareHookRegistration;
 } {
@@ -187,7 +192,8 @@ export function createReadOnlyExplorationNudgeRegistration(
 						advice.sessionId !== input.sessionId ||
 						performance.now() - advice.at >= FOLLOW_UP_IDLE_MS ||
 						(input.metadata?.requestContinuation !== true && !SHORT_FOLLOW_UP.test(input.text?.trim() ?? "")) ||
-						!turnCanCallTool(input, ToolNames.Dispatch)
+						!turnCanCallTool(input, ToolNames.Dispatch) ||
+						deps.isScoutConstrained?.(metadataString(input, "userTurnId") ?? input.turnId) === true
 					)
 						return [];
 					// The count belongs to the turn that ended; this turn only follows it up (#431).

@@ -21,10 +21,11 @@ import {
 	DEFAULT_QUOTA_TIMEOUT_MS,
 	interopCredentialsPath,
 	readJsonCredentials,
+	readJsonCredentialsSync,
 	snapshotFactory,
 	tokenCredentialMethods,
 } from "./provider-common.js";
-import type { QuotaProvider, UsageSnapshot } from "./types.js";
+import { credentialFingerprint, type QuotaProvider, type UsageSnapshot } from "./types.js";
 
 export const CODEX_CLI_QUOTA_PROVIDER_ID = "codex-cli";
 
@@ -71,6 +72,15 @@ export function createCodexCliQuotaProvider(options: CodexCliQuotaOptions = {}):
 		id: CODEX_CLI_QUOTA_PROVIDER_ID,
 		displayName: DISPLAY_NAME,
 		...tokenCredentialMethods(CODEX_CLI_QUOTA_PROVIDER_ID, readCredentials),
+		...(options.readCredentials === undefined
+			? {
+					localCredentialScope(): string | null {
+						if (credentialsPath === null) return null;
+						const credentials = readJsonCredentialsSync(credentialsPath, parseCodexCliCredentials);
+						return credentials === null ? null : credentialFingerprint(CODEX_CLI_QUOTA_PROVIDER_ID, credentials.accessToken);
+					},
+				}
+			: {}),
 
 		async fetch(): Promise<UsageSnapshot> {
 			const credentials = await readCredentials();

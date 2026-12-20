@@ -73,6 +73,8 @@ export function createDispatchContractSurface(rt: DispatchRuntime) {
 		publishesProgress: true,
 		ownsProgressBus: (bus) => bus === context.bus,
 		preview: rt.route.previewAdmission,
+		beginPreviewWave: rt.route.beginPreviewWave,
+		workerRouteHints: rt.route.workerRouteHints,
 		budgetEconomics: rt.budget.budgetEconomics,
 		primeRouteQuota: rt.quota.primeRouteQuota,
 		derivedGrants: (req) => rt.preview.previewFixedStages(req, getEffectiveSettings()).grants,

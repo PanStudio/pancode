@@ -90,6 +90,8 @@ export type MeasureRouteOrder = (
 	hosts: ReadonlyArray<string>,
 ) => { targets: ReadonlyArray<RouteTarget>; reasons: ReadonlyArray<string> };
 
+export type LiveRouteOrder = (spec: RoleSpec, resolution: RouteResolution) => RouteResolution;
+
 interface RouteConnectionInfo {
 	readonly runtime: string;
 	readonly url?: string;
@@ -104,6 +106,7 @@ export interface BuildRouteRowsOptions {
 	readonly probes?: RouteProbeSnapshot;
 	readonly unusable?: RouteUnusable;
 	readonly orderMeasured?: MeasureRouteOrder;
+	readonly orderLive?: LiveRouteOrder;
 	/** Lookup for connection metadata and runtime tier so core computes data class without importing a domain (#50). */
 	readonly connectionFor?: (connectionId: string) => RouteConnectionInfo | null | undefined;
 	/** Optional wire-id canonicalizer matching dispatch when live probes are absent. */
@@ -383,6 +386,7 @@ export function buildRouteRow(
 		probes?: RouteProbeSnapshot;
 		unusable?: RouteUnusable;
 		orderMeasured?: MeasureRouteOrder;
+		orderLive?: LiveRouteOrder;
 		connectionFor?: BuildRouteRowsOptions["connectionFor"];
 		canonicalizeModel?: BuildRouteRowsOptions["canonicalizeModel"];
 	} = {},
@@ -392,6 +396,9 @@ export function buildRouteRow(
 		const resolvedTargets = resolution.targets.map((item) => targetWithDefaultModel(settings, item));
 		const ordered = options.orderMeasured(spec, resolvedTargets, resolution.hosts);
 		resolution = { ...resolution, targets: ordered.targets, reasons: ordered.reasons };
+	}
+	if (resolution.status === "routed" && spec.group === "agents" && options.orderLive !== undefined) {
+		resolution = options.orderLive(spec, resolution);
 	}
 	const head = resolution.steps.find((step) => step.skipped === null);
 	const firstRaw = resolution.targets[0];
@@ -436,6 +443,7 @@ export function buildRouteRows(settings: RouteSettingsView, options: BuildRouteR
 		...(options.probes !== undefined ? { probes: options.probes } : {}),
 		...(options.unusable !== undefined ? { unusable: options.unusable } : {}),
 		...(options.orderMeasured !== undefined ? { orderMeasured: options.orderMeasured } : {}),
+		...(options.orderLive !== undefined ? { orderLive: options.orderLive } : {}),
 		...(options.connectionFor !== undefined ? { connectionFor: options.connectionFor } : {}),
 		...(options.canonicalizeModel !== undefined ? { canonicalizeModel: options.canonicalizeModel } : {}),
 	};
