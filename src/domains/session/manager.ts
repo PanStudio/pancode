@@ -23,7 +23,7 @@ import {
 } from "../../engine/session.js";
 import { startSessionHeartbeat } from "../../lib/heartbeat/heartbeat.js";
 import { liveSessionRefusal, SessionLiveError, sessionLiveOwner } from "../../lib/heartbeat/live-owner.js";
-import type { SessionEntryInput, SessionMeta, TurnInput } from "./contract.js";
+import type { SessionEntryInput, SessionLookbackMeta, SessionMeta, TurnInput } from "./contract.js";
 import { isSessionEntry, latestLedgerSessionName, type SessionEntry } from "./entries.js";
 import { SessionEntriesIndex } from "./entries-index.js";
 import { initialThinkingLevelEntry } from "./thinking-route.js";
@@ -59,6 +59,7 @@ interface StartSessionInput {
 	workspace?: SessionMeta["workspace"];
 	/** A fork's parent pointers and inherited name, published with the child's first meta.json write. */
 	fork?: Pick<SessionMeta, "parentSessionId" | "parentTurnId" | "name">;
+	lookback?: SessionLookbackMeta;
 	initialEntries?: ReadonlyArray<unknown>;
 	parentSession?: string;
 	parentTurnId?: string;
@@ -79,12 +80,16 @@ function engineCreateInput(input: StartSessionInput) {
 		cwd: input.cwd,
 		model: input.model ?? null,
 		connection: input.connection ?? null,
-		...(input.workspace !== undefined || input.fork !== undefined || input.threadId !== undefined
+		...(input.workspace !== undefined ||
+		input.fork !== undefined ||
+		input.threadId !== undefined ||
+		input.lookback !== undefined
 			? {
 					metaExtras: {
 						...input.fork,
 						...(input.threadId !== undefined ? { threadId: input.threadId } : {}),
 						...(input.workspace !== undefined ? { workspace: input.workspace } : {}),
+						...(input.lookback !== undefined ? { lookback: input.lookback } : {}),
 					},
 				}
 			: {}),

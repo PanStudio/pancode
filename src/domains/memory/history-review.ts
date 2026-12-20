@@ -19,7 +19,7 @@
  */
 
 import { closeSync, openSync, readFileSync, readSync, statSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { replySegment } from "../../core/answer-segments.js";
 import { safeResourceWrite } from "../../core/safe-resource-write.js";
 import { withStateFileLockSync } from "../../core/state-file-lock.js";
@@ -27,7 +27,7 @@ import { ToolNames } from "../../core/tool-names.js";
 import { effectiveToolCall, gatewayChainReceipts } from "../../core/tool-surface.js";
 import { listLiveSessions } from "../../lib/heartbeat/heartbeat.js";
 import { redactForMemoryRoute } from "../../lib/secrets/memory-route.js";
-import { FLOW_RESTRICTION_ENTRY_TYPE, type SessionEntry } from "../session/index.js";
+import { FLOW_RESTRICTION_ENTRY_TYPE, readSessionLookbackMeta, type SessionEntry } from "../session/index.js";
 import type { SessionLedgerStat } from "../session/related-ledgers.js";
 import { sessionLedgersForRoots } from "../session/related-ledgers.js";
 import {
@@ -250,6 +250,8 @@ interface CursorFile {
 export interface HistoryReviewSlice {
 	/** The session the excerpt came from; the provenance of every lesson it yields. */
 	sessionId: string;
+	/** Fork parent recorded in the session's `meta.json`, when present. */
+	parentSessionId?: string | null;
 	/** Checkout root whose bucket held the session. */
 	root: string;
 	/** Bounded excerpt, rendered like the turn log the lesson pass reads. */
@@ -387,6 +389,8 @@ export function createHistoryReviewSource(input: {
 				if (sameLedger && prior?.restricted) continue;
 				let offset = sameLedger && prior !== undefined && prior.offset <= ledger.size ? prior.offset : 0;
 				if (offset >= ledger.size || beating.has(ledger.sessionId)) continue;
+				const lookback = readSessionLookbackMeta(join(dirname(ledger.path), "meta.json"));
+				if (!lookback.eligible) continue;
 				let window = READ_WINDOW_INITIAL_BYTES;
 				while (offset < ledger.size && budget > 0) {
 					const remaining = budget;
@@ -431,6 +435,7 @@ export function createHistoryReviewSource(input: {
 						return {
 							slice: {
 								sessionId: ledger.sessionId,
+								...(lookback.parentSessionId !== null ? { parentSessionId: lookback.parentSessionId } : {}),
 								root: ledger.root,
 								text: read.text,
 								succeededCommands: read.succeededCommands,

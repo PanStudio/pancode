@@ -9,6 +9,7 @@ import {
 	type SessionTreeNode,
 	sessionPaths,
 } from "../../../engine/session.js";
+import { liveSessionView } from "../../../lib/heartbeat/heartbeat.js";
 import { inheritBoardFacts } from "../../board-facts/index.js";
 import { seedForkCallJournal } from "../../telemetry/call-journal.js";
 import { collectSessionEntries } from "../compaction/session-entries.js";
@@ -22,7 +23,8 @@ import {
 	type SessionInfoEntry,
 	STEP_CHAIN_CUSTOM_TYPE,
 } from "../entries.js";
-import { newTurnId, type SessionManagerState, startSession } from "../manager.js";
+import { forkSessionLookbackMeta, type SessionLookbackContext, sameLookbackMeta } from "../lookback.js";
+import { newTurnId, persistSessionMeta, type SessionManagerState, startSession } from "../manager.js";
 import { attachToMemberGoal } from "../thread-store.js";
 import { entryBelongsToPath } from "./active-path.js";
 import { activePinnedLeafTurnId } from "./navigator.js";
@@ -56,7 +58,15 @@ interface ForkInput {
 	beforeClose?: () => void;
 	/** Tracks and closes the parent writer off-loop once the child is committed. */
 	closeParent: (parent: SessionManagerState) => void;
+	/** Lookback opt-in and origin context for the current process. */
+	lookbackContext?: SessionLookbackContext;
 }
+
+const DEFAULT_FORK_LOOKBACK_CONTEXT: SessionLookbackContext = {
+	surface: null,
+	agentLaunched: false,
+	lookbackEnabled: false,
+};
 
 export interface ForkResult {
 	next: SessionManagerState;
@@ -267,7 +277,7 @@ export function forkFromState(input: ForkInput): ForkResult {
 	// instead of orphaning the caller (issue #93).
 	input.from.writer.flushAppends();
 	const branch = branchEntriesFromParent(parentMeta, input.parentTurnId);
-	const next = startForkChild(parentMeta, input.parentTurnId, branch, input.cwd);
+	const next = startForkChild(parentMeta, input.parentTurnId, branch, input.cwd, input.lookbackContext);
 	// Only now is the child known good: created, seeded, and stamped with its
 	// parent pointers. Close (and stamp endedAt on) the parent last, after the
 	// caller's hook, which is the parent's final chance to append.
@@ -284,7 +294,7 @@ export function forkFromState(input: ForkInput): ForkResult {
  */
 export function forkSessionAtRest(
 	parentSessionId: string,
-	input: { atTurnId?: string; name?: string; cwd?: string } = {},
+	input: { atTurnId?: string; name?: string; cwd?: string; lookbackContext?: SessionLookbackContext } = {},
 ): ForkResult & { parentTurnId: string } {
 	const parentMeta = readSessionMeta(parentSessionId) as SessionMeta;
 	const parentTurnId = input.atTurnId ?? committedLeafTurnId(parentMeta);
@@ -301,7 +311,7 @@ export function forkSessionAtRest(
 		};
 		branch.entries.push(entry);
 	}
-	const next = startForkChild(parentMeta, parentTurnId, branch, input.cwd);
+	const next = startForkChild(parentMeta, parentTurnId, branch, input.cwd, input.lookbackContext);
 	return { next, parentMeta, nodes: branch.tree, parentTurnId };
 }
 
@@ -326,6 +336,7 @@ function startForkChild(
 	parentTurnId: string,
 	branch: { parentCurrentPath: string; entries: SessionEntry[]; tree: SessionTreeNode[] },
 	cwd: string | undefined,
+	lookbackContext?: SessionLookbackContext,
 ): SessionManagerState {
 	const parentTurnAt = branch.entries.find((entry) => entry.turnId === parentTurnId)?.timestamp;
 	if (!parentTurnAt) throw new Error("fork boundary timestamp unavailable");
@@ -333,6 +344,11 @@ function startForkChild(
 	const inheritedName = branch.entries.reduce<string | undefined>(
 		(name, entry) => (entry.kind === "sessionInfo" && entry.name !== undefined ? entry.name.trim() : name),
 		undefined,
+	);
+	const initialLookback = forkSessionLookbackMeta(
+		parentMeta,
+		branch.entries,
+		lookbackContext ?? DEFAULT_FORK_LOOKBACK_CONTEXT,
 	);
 	// The parent pointers ride the child's first meta.json write: no crash leaves a child that does not know its parent.
 	// The child joins its parent's goal, implicit or not, and the header is published before the child names it.
@@ -342,10 +358,28 @@ function startForkChild(
 		model: parentMeta.model,
 		connection: parentMeta.connection,
 		fork: { parentSessionId: parentMeta.id, parentTurnId, ...(inheritedName ? { name: inheritedName } : {}) },
+		lookback: initialLookback,
 		initialEntries: branch.entries,
 		parentSession: branch.parentCurrentPath,
 		parentTurnId,
 	});
+	if (lookbackContext !== undefined) {
+		const live = liveSessionView(next.meta.id);
+		if (
+			live !== null &&
+			(lookbackContext.surface === null || lookbackContext.surface === undefined || live.record.createdBy !== undefined)
+		) {
+			const refined = forkSessionLookbackMeta(parentMeta, branch.entries, {
+				surface: live.record.surface,
+				agentLaunched: lookbackContext.agentLaunched || live.record.createdBy !== undefined,
+				lookbackEnabled: lookbackContext.lookbackEnabled,
+			});
+			if (!sameLookbackMeta(next.meta.lookback, refined)) {
+				next.meta.lookback = refined;
+				persistSessionMeta(next);
+			}
+		}
+	}
 	seedForkCallJournal(pancodeStateDir(), next.meta.id, {
 		parentSessionId: parentMeta.id,
 		parentCwdHash: parentMeta.cwdHash,

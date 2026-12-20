@@ -481,12 +481,12 @@ export const SETTINGS_COPY: Readonly<Partial<Record<SettingsLeafPath | SettingsC
 		},
 	},
 	"context.memory.surfaces.history": {
-		label: "History mining",
+		label: "Look back",
 		description:
-			"Let the memory model read the repository's earlier sessions while this one is idle and file the lessons it finds. Off by default; pancode memory consolidate tidies the store without a model call either way.",
+			"Look back over earlier conversations while idle and propose grounded lessons. Reads only future operator-started conversations opted in and confirmed at close, skipping older, restricted, headless, and agent-launched sessions. Off by default; pancode memory consolidate tidies the store without a model call either way.",
 		values: {
-			off: "do not scan past sessions for lessons",
-			on: "scan past project sessions for lessons while idle",
+			off: "do not look back over earlier conversations while idle",
+			on: "look back over opted-in closed conversations while idle",
 		},
 	},
 	"context.memory.cadenceToolCalls": {
