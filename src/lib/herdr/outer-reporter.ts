@@ -12,11 +12,11 @@
  * sender with bounded backoff.
  */
 
-import * as net from "node:net";
 import { selfStateFor } from "../../core/agent-self-state.js";
 import type { TelemetryHub } from "../../core/telemetry/hub.js";
 import type { OuterHerdrCoords } from "../../core/terminal-host.js";
 import { asRecord } from "../../core/type-guards.js";
+import { herdrCall, isUnknownMethodError, wireParams } from "./rpc.js";
 
 const OUTER_HERDR_SOURCE = "pancode";
 const OUTER_HERDR_AGENT = "pancode";
@@ -60,96 +60,6 @@ interface OuterHerdrSocket {
 	close(): Promise<void>;
 }
 
-class HerdrRpcError extends Error {
-	readonly code: string | number | undefined;
-	constructor(method: string, code: unknown, message: unknown) {
-		super(`herdr ${method}: ${String(message ?? code ?? "failed")}`);
-		this.code = typeof code === "string" || typeof code === "number" ? code : undefined;
-	}
-}
-
-/** True when an older herdr reports that a probe RPC is not a known method (serde tagged enum or JSON-RPC -32601). */
-function isUnknownMethodError(error: unknown): boolean {
-	if (!(error instanceof HerdrRpcError)) return false;
-	if (error.code === -32601 || error.code === "method_not_found" || error.code === "unknown_method") return true;
-	return /unknown variant|unknown method|method not found/iu.test(error.message);
-}
-
-/**
- * What `net.connect` dials for a herdr socket path. On Windows herdr serves a
- * named pipe whose name is the whole path string and writes only a marker file
- * at the path itself, so dialling the file would fail (herdr 0.9.5, Windows 11).
- */
-function socketTransportPath(socketPath: string): string {
-	if (process.platform !== "win32" || socketPath.startsWith("\\\\.\\pipe\\")) return socketPath;
-	return `\\\\.\\pipe\\${socketPath}`;
-}
-
-/** One request per connection: write one JSON line, settle on the reply with the same id, an error, or the budget. */
-function herdrCall(
-	socketPath: string,
-	method: string,
-	params: Record<string, unknown>,
-	signal?: AbortSignal,
-): Promise<Record<string, unknown>> {
-	return new Promise<Record<string, unknown>>((resolve, reject) => {
-		if (signal?.aborted) {
-			reject(new Error(`herdr ${method} was cancelled`));
-			return;
-		}
-		const id = `pancode-${process.pid}-${Date.now()}`;
-		const socket = net.connect({ path: socketTransportPath(socketPath) });
-		let buffer = "";
-		const finish = (error: Error | null, result?: Record<string, unknown>): void => {
-			clearTimeout(timer);
-			signal?.removeEventListener("abort", onAbort);
-			socket.destroy();
-			if (error) reject(error);
-			else resolve(result ?? {});
-		};
-		const onAbort = (): void => finish(new Error(`herdr ${method} was cancelled`));
-		// On quit the release is called at drain but connects only once the loop turns, so this budget also covers the
-		// synchronous shutdown work that runs before then; a stall past it destroys the socket and the release is not sent.
-		const timer = setTimeout(
-			() => finish(new Error(`herdr ${method} timed out after ${OUTER_HERDR_TIMEOUT_MS}ms`)),
-			OUTER_HERDR_TIMEOUT_MS,
-		);
-		timer.unref?.();
-		signal?.addEventListener("abort", onAbort, { once: true });
-		socket.setEncoding("utf8");
-		socket.on("connect", () => socket.write(`${JSON.stringify({ id, method, params })}\n`));
-		socket.on("error", (error: Error) => finish(new Error(`herdr ${method} failed: ${error.message}`)));
-		socket.on("close", () => finish(new Error(`herdr ${method} lost its connection`)));
-		socket.on("data", (chunk: string) => {
-			buffer += chunk;
-			for (let newline = buffer.indexOf("\n"); newline >= 0; newline = buffer.indexOf("\n")) {
-				const line = buffer.slice(0, newline).trim();
-				buffer = buffer.slice(newline + 1);
-				let reply: Record<string, unknown> | null = null;
-				try {
-					reply = asRecord(JSON.parse(line));
-				} catch {
-					// Not a reply line; keep reading until the budget ends.
-				}
-				const error = asRecord(reply?.error);
-				// herdr answers a request it could not parse with an empty id.
-				if (reply === null || (reply.id !== id && !(reply.id === "" && error))) continue;
-				if (error) {
-					finish(new HerdrRpcError(method, error.code, error.message));
-				} else {
-					finish(null, asRecord(reply.result) ?? {});
-				}
-				return;
-			}
-		});
-	});
-}
-
-/** Drops undefined entries so an optional field is absent rather than `null` on the wire. */
-function wireParams(entries: Record<string, unknown>): Record<string, unknown> {
-	return Object.fromEntries(Object.entries(entries).filter(([, value]) => value !== undefined));
-}
-
 function createOuterHerdrSocket(socketPath: string): OuterHerdrSocket {
 	let closed = false;
 	const call = async (
@@ -158,7 +68,12 @@ function createOuterHerdrSocket(socketPath: string): OuterHerdrSocket {
 		signal?: AbortSignal,
 	): Promise<Record<string, unknown>> => {
 		if (closed) throw new Error("herdr reporter is closed");
-		return await herdrCall(socketPath, method, wireParams(params), signal);
+		// On quit the release is called at drain but connects only once the loop turns, so this budget also covers the
+		// synchronous shutdown work that runs before then; a stall past it destroys the socket and the release is not sent.
+		return await herdrCall(socketPath, method, wireParams(params), {
+			timeoutMs: OUTER_HERDR_TIMEOUT_MS,
+			...(signal !== undefined ? { signal } : {}),
+		});
 	};
 	const base = (request: ReleaseRequest) => ({
 		pane_id: request.paneId,
