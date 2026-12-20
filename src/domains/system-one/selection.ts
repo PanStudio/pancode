@@ -9,6 +9,7 @@
  */
 
 import type { PancodeSettings } from "../../core/config.js";
+import type { ThinkingLevel } from "../../core/defaults.js";
 import { formatRouteTarget } from "../../core/routes.js";
 import type { CallRouteOrigin } from "../../core/telemetry/schemas.js";
 import { connectionImplementsDecide, resolveSideRoute, type SideRouteResolution } from "../providers/cold-route.js";
@@ -24,6 +25,7 @@ export interface ResolvedDecideEngine {
 	readonly engine: EngineSettings;
 	readonly connection: ConnectionDescriptor;
 	readonly origin: CallRouteOrigin;
+	readonly thinkingLevel?: ThinkingLevel;
 }
 
 export interface DecideRouteResolution {
@@ -89,6 +91,7 @@ export function resolveDecideRoutes(
 			engine,
 			connection,
 			origin: entry.origin,
+			...(entry.target.thinkingLevel !== null ? { thinkingLevel: entry.target.thinkingLevel } : {}),
 		});
 	}
 	return { resolution, engines };

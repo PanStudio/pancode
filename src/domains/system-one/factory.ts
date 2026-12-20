@@ -6,6 +6,7 @@
  */
 
 import type { PancodeSettings } from "../../core/config.js";
+import type { ThinkingLevel } from "../../core/defaults.js";
 import { sha256Hex } from "../../core/hash.js";
 import type { CallRouteOrigin } from "../../core/telemetry/schemas.js";
 import type { ProvidersContract } from "../providers/contract.js";
@@ -54,6 +55,7 @@ interface Usable {
 	readonly connection: ConnectionDescriptor;
 	readonly runtime: RuntimeDescriptor;
 	readonly routeOrigin: CallRouteOrigin;
+	readonly thinkingLevel?: ThinkingLevel;
 }
 
 const CREDENTIAL_CHECK_MS = 5_000;
@@ -96,20 +98,39 @@ export function createSystemOne(deps: SystemOneDeps): SystemOneInstance {
 	}
 
 	function usableEngine(resolved: ResolvedDecideEngine): { usable: Usable } | { problem: string; cfg: Usable["cfg"] } {
-		const { name, engine: cfg, connection, origin } = resolved;
+		const { name, engine: cfg, connection, origin, thinkingLevel } = resolved;
 		const runtime = deps.providers.getRuntime(connection.runtime);
 		if (!runtime) return { problem: `runtime '${connection.runtime}' is not registered`, cfg };
 		const problem = ENGINE_KINDS[cfg.kind].problem(
 			{ name, cfg, connection, runtime, ...(deps.oneShot !== undefined ? { oneShot: deps.oneShot } : {}) },
 			missingKey,
 		);
-		return problem !== null ? { problem, cfg } : { usable: { name, cfg, connection, runtime, routeOrigin: origin } };
+		return problem !== null
+			? { problem, cfg }
+			: {
+					usable: {
+						name,
+						cfg,
+						connection,
+						runtime,
+						routeOrigin: origin,
+						...(thinkingLevel !== undefined ? { thinkingLevel } : {}),
+					},
+				};
 	}
 
 	function digestOf(usable: Usable): string {
-		const { name, cfg, connection, runtime, routeOrigin } = usable;
+		const { name, cfg, connection, runtime, routeOrigin, thinkingLevel } = usable;
 		return sha256Hex(
-			JSON.stringify({ name, cfg, connection, runtime: runtime.id, routeOrigin, port: deps.oneShot !== undefined }),
+			JSON.stringify({
+				name,
+				cfg,
+				connection,
+				runtime: runtime.id,
+				routeOrigin,
+				...(thinkingLevel !== undefined ? { thinkingLevel } : {}),
+				port: deps.oneShot !== undefined,
+			}),
 		);
 	}
 

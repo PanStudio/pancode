@@ -7,6 +7,7 @@
  * readout. Another readout would be another declared capability, not a mode.
  */
 
+import type { ThinkingLevel } from "../../../core/defaults.js";
 import { speaksOutputConfigFormat } from "../../../core/response-schema.js";
 import type { CallRouteOrigin } from "../../../core/telemetry/schemas.js";
 import { modelEndpointKey, registerForegroundStream } from "../../providers/endpoint-capacity.js";
@@ -31,6 +32,7 @@ interface LlmEngineInput {
 	readonly model: string | null;
 	readonly host: EngineHost;
 	readonly routeOrigin?: CallRouteOrigin;
+	readonly thinkingLevel?: ThinkingLevel;
 	readonly oneShot?: OneShotPort | undefined;
 }
 
@@ -155,6 +157,7 @@ export function createLlmEngine(input: LlmEngineInput): DecisionEngine {
 							connectionId: destination.connectionId,
 							model: wireModel,
 							...(input.routeOrigin !== undefined ? { routeOrigin: input.routeOrigin } : {}),
+							...(input.thinkingLevel !== undefined ? { thinkingLevel: input.thinkingLevel } : {}),
 							port: input.oneShot as OneShotPort,
 							signal: request.signal,
 						});

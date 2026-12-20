@@ -11,7 +11,7 @@
  * today.
  */
 
-import type { SystemOneEngineSettings } from "../../core/defaults.js";
+import type { SystemOneEngineSettings, ThinkingLevel } from "../../core/defaults.js";
 import type { CallRouteOrigin } from "../../core/telemetry/schemas.js";
 import type { OneShotPort } from "../providers/one-shot.js";
 import type { ConnectionDescriptor } from "../providers/types/connection-descriptor.js";
@@ -28,6 +28,7 @@ interface EngineKindInput {
 	readonly runtime: RuntimeDescriptor;
 	readonly host: EngineHost;
 	readonly routeOrigin?: CallRouteOrigin;
+	readonly thinkingLevel?: ThinkingLevel;
 	readonly oneShot?: OneShotPort | undefined;
 }
 
@@ -64,7 +65,7 @@ export const ENGINE_KINDS: Readonly<Record<EngineKind, EngineKindDefinition>> = 
 		routeTimeoutMs: 30_000,
 		problem: ({ cfg, connection, runtime, oneShot }) =>
 			llmEngineProblem({ connection, runtime, model: cfg.model ?? null, oneShot: oneShot !== undefined }),
-		create: ({ name, cfg, connection, runtime, host, routeOrigin, oneShot }) =>
+		create: ({ name, cfg, connection, runtime, host, routeOrigin, thinkingLevel, oneShot }) =>
 			createLlmEngine({
 				name,
 				connection,
@@ -72,6 +73,7 @@ export const ENGINE_KINDS: Readonly<Record<EngineKind, EngineKindDefinition>> = 
 				model: cfg.model ?? null,
 				host,
 				...(routeOrigin !== undefined ? { routeOrigin } : {}),
+				...(thinkingLevel !== undefined ? { thinkingLevel } : {}),
 				oneShot,
 			}),
 	},

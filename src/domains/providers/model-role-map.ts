@@ -93,6 +93,7 @@ const GEMINI_LINE_TIER: Readonly<Record<string, ModelTier>> = {
 	pro: "standard",
 	hydrogen: "small",
 	flash: "small",
+	helium: "small",
 };
 
 /**
@@ -116,10 +117,9 @@ const GPT_ID = new RegExp(
 	`^gpt-(\\d+)(?:\\.(\\d{1,2})(?=$|[-.]))?-(${lineAlternation(GPT_LINE_TIER)})(?:[-.]([\\w.-]+))?$`,
 	"u",
 );
-const GEMINI_ID = new RegExp(
-	`^gemini-(\\d+)(?:\\.(\\d{1,2})(?=$|[-.]))?-(${lineAlternation(GEMINI_LINE_TIER)})(?:[-.]([\\w.-]+))?$`,
-	"u",
-);
+const GEMINI_LINES = lineAlternation(GEMINI_LINE_TIER);
+const GEMINI_ID = new RegExp(`^gemini-(\\d+)(?:\\.(\\d{1,2})(?=$|[-.]))?-(${GEMINI_LINES})(?:[-.]([\\w.-]+))?$`, "u");
+const GEMINI_VERSIONLESS_ID = new RegExp(`^gemini-(${GEMINI_LINES})(?:[-.]([\\w.-]+))?$`, "u");
 
 function parseVersionRank(majorText: string | undefined, minorText: string | undefined, hasSuffix: boolean): number {
 	const major = Number(majorText ?? "0");
@@ -188,6 +188,18 @@ export function classifyModelId(modelId: string, _vendor?: SubscriptionVendor): 
 		};
 	}
 
+	const geminiVersionless = GEMINI_VERSIONLESS_ID.exec(lower);
+	if (geminiVersionless) {
+		const line = geminiVersionless[1] ?? "";
+		return {
+			id: stripped,
+			family: "google",
+			tier: GEMINI_LINE_TIER[line] ?? "small",
+			line,
+			rank: hasBracketSuffix || geminiVersionless[2] !== undefined ? 0.5 : 1,
+		};
+	}
+
 	return null;
 }
 
@@ -240,14 +252,14 @@ const CODEX_FULL_PAID_MODELS = [...tierModels(CODEX_GATED_IDS), ...CODEX_BASELIN
 // https://docs.github.com/en/copilot/how-tos/copilot-cli/use-copilot-cli/choose-a-model (verified 2026-12-02).
 const COPILOT_PRO_MODELS = tierModels(
 	"claude-sonnet-5.5 claude-sonnet-5 claude-sonnet-4.6 claude-haiku-5.5 claude-haiku-4.5 " +
-		"gpt-6.1-terra gpt-5.3-codex gpt-6-luna gpt-5.6-luna gemini-4-hydrogen gemini-3.8-flash",
+		"gpt-6.1-terra gpt-5.3-codex gpt-6-luna gpt-5.6-luna gemini-4-hydrogen gemini-3.8-flash gemini-helium",
 );
 const COPILOT_FABLE_IDS = "claude-fable-5.2 claude-fable-5.1 claude-fable-5";
 const COPILOT_FRONTIER_NON_FABLE_MODELS = tierModels(
 	"claude-opus-5.5 claude-sonnet-5.5 claude-sonnet-5 claude-haiku-5.5 claude-haiku-4.5 " +
 		"gpt-6.2-astra gpt-6-astra gpt-6.2-sol gpt-6.1-sol gpt-6-sol gpt-5.6-sol " +
 		"gpt-6.1-terra gpt-5.3-codex gpt-6-luna gpt-5.6-luna " +
-		"gemini-4-carbon gemini-4-neon gemini-4-argon gemini-4-hydrogen gemini-3.8-flash",
+		"gemini-4-carbon gemini-4-neon gemini-4-argon gemini-4-hydrogen gemini-3.8-flash gemini-helium",
 );
 const COPILOT_ORG_MODELS = [...tierModels(COPILOT_FABLE_IDS, "admin-opt-in"), ...COPILOT_FRONTIER_NON_FABLE_MODELS];
 
