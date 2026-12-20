@@ -390,9 +390,9 @@ export function createChatFrame(scope: ChatPanelScope) {
 			holdViewport = !reenterCold;
 		}
 		const tailBudget = computeTailBudget(terminalRows, viewport, belowRows, previewBudget, unboundedToolBodies);
-		const preTail = scope.queueTail.render(width, tailBudget, cachedHistoryRows > 0, copyMarks);
-		const tailChanged = preTail.rows !== cachedTailRows || preTail.gap !== cachedTailGap;
 		if (!scope.dirty && !layoutChanged && cachedTick === tick && cachedReceiptTick === receiptTick) {
+			const preTail = scope.queueTail.render(width, tailBudget, cachedHistoryRows > 0, copyMarks);
+			const tailChanged = preTail.rows !== cachedTailRows || preTail.gap !== cachedTailGap;
 			if (!tailChanged) {
 				scrollback.update(viewport, belowRows, cachedRegions.rows, terminalRows, cachedWidth, cachedDetail, day);
 				options.onRenderMetrics?.({
@@ -658,16 +658,19 @@ export function createChatFrame(scope: ChatPanelScope) {
 		}
 		closeStretch(transcript.length);
 		runs.replace(nextRuns);
-		const historyPieces = pieces.slice();
 		const historyRows = total;
 		const finalTail = scope.queueTail.render(width, tailBudget, historyRows > 0, copyMarks);
+		let historyPieces: readonly (readonly string[])[];
 		if (finalTail.rows.length > 0) {
+			historyPieces = pieces.slice();
 			if (finalTail.gap) {
 				pieces.push(GAP_ROW);
 				total += 1;
 			}
 			pieces.push(finalTail.rows);
 			total += finalTail.rows.length;
+		} else {
+			historyPieces = pieces;
 		}
 		let shift: number | undefined;
 		if (anchor !== null) {

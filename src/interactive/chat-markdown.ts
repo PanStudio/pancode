@@ -278,9 +278,10 @@ function fitMarkdownRow(padded: string, width: number, bareFences: boolean): str
 	const trimmed = padded.replace(/ +$/u, "").replace(CODE_LINE, " ").replaceAll(CODE_SPACE, " ");
 	const line = bareFences ? exportFenceRow(trimmed) : trimmed;
 	if (line === null) return [];
-	const parts = visibleWidth(line) > width ? wrapTextWithAnsi(line, width) : [line];
-	return parts.map((part) =>
-		pancodeTheme().base("assistantProse", visibleWidth(part) > width ? truncateToWidth(part, width, "") : part),
+	const theme = pancodeTheme();
+	if (visibleWidth(line) <= width) return [theme.base("assistantProse", line)];
+	return wrapTextWithAnsi(line, width).map((part) =>
+		theme.base("assistantProse", visibleWidth(part) > width ? truncateToWidth(part, width, "") : part),
 	);
 }
 
@@ -318,12 +319,12 @@ function fitCodeLine(line: string, fenceIndent: string, width: number, bareFence
 	}
 	const body = text.startsWith(lead) ? text.slice(lead.length) : text.replace(/^ +/u, "");
 	const mark = bareFences ? lead : `${lead}${theme.fg("annotation", GLYPH.codeWrap)} `;
-	const room = Math.max(1, width - visibleWidth(mark));
+	const markWidth = visibleWidth(mark);
+	const room = Math.max(1, width - markWidth);
 	const parts = wrapPaths(body, room);
 	const rows = parts.map((part, index) => theme.base("assistantProse", `${index === 0 ? lead : mark}${part}`));
 	if (!marks) return rows;
 	const source = stripTerminalSequences(body);
-	const markWidth = visibleWidth(mark);
 	let at = 0;
 	return rows.map((row, index) => {
 		const piece = stripTerminalSequences(parts[index] ?? "");

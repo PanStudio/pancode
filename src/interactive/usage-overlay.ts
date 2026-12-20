@@ -30,7 +30,7 @@ import type { GitChanges } from "../domains/session/workspace/git-probe.js";
 import type { TelemetryView } from "../domains/telemetry/contract.js";
 import { describePricedSpend, type TelemetryContract } from "../domains/telemetry/index.js";
 import type { Component, OverlayHandle, TUI } from "../engine/tui.js";
-import { matchesKey, stripTerminalSequences, visibleWidth, wrapTextWithAnsi } from "../engine/tui.js";
+import { matchesKey, stripTerminalSequences, truncateToWidth, visibleWidth, wrapTextWithAnsi } from "../engine/tui.js";
 import { USAGE_TAB_NAMES, type UsageTab } from "../session-control/slash-command-types.js";
 import {
 	ACTIVITY_SPAN_DAYS,
@@ -61,11 +61,10 @@ import {
 import {
 	GLYPH,
 	heightClass,
-	holdSpaces,
+	type PancodeTheme,
 	padAnsi,
 	pancodeTheme,
 	positionRow,
-	releaseSpaces,
 	sectionRule,
 	sparkline,
 } from "./theme/index.js";
@@ -894,6 +893,51 @@ function runCreditReader(): (view: TelemetryView | null) => (runId: string) => s
 
 const USAGE_TABS = ["Activity", "Accounts", "Session", "Models", "Workers", "Health"] as const;
 
+/**
+ * One-row tab strip for `/usage`: keeps all six fixed-gutter tabs when they fit on one row, and otherwise collapses to
+ * one compact active-tab row (`❯ 3/6 Session  ←→`), degrading through arrows -> elided name -> cursor+fraction -> index.
+ */
+function renderUsageTabRow(theme: PancodeTheme, tab: number, contentWidth: number): string {
+	const fullPlainWidth =
+		USAGE_TABS.reduce((sum, name, index) => sum + visibleWidth(`${GLYPH.cursor} ${index + 1} ${name}`), 0) +
+		(USAGE_TABS.length - 1);
+	if (fullPlainWidth <= contentWidth) {
+		return USAGE_TABS.map((name, index) =>
+			index === tab
+				? theme.style("selectedOption", `${GLYPH.cursor} ${index + 1} ${name}`, { bold: true })
+				: theme.fg("menuOption", `  ${index + 1} ${name}`),
+		).join(" ");
+	}
+	const position = `${tab + 1}/${USAGE_TABS.length}`;
+	const name = USAGE_TABS[tab] ?? "";
+	const lead = `${GLYPH.cursor} ${position}`;
+	const fullLabel = `${lead} ${name}`;
+	const fullLabelWidth = visibleWidth(fullLabel);
+	const arrows = GLYPH.leftRight;
+	if (fullLabelWidth + 2 + visibleWidth(arrows) <= contentWidth) {
+		return `${theme.style("selectedOption", fullLabel, { bold: true })}  ${theme.fg("keyboardHint", arrows)}`;
+	}
+	if (fullLabelWidth <= contentWidth) {
+		return theme.style("selectedOption", fullLabel, { bold: true });
+	}
+	const leadWidth = visibleWidth(lead);
+	const nameRoom = contentWidth - leadWidth - 1;
+	const ellipsisWidth = visibleWidth(GLYPH.ellipsis);
+	if (nameRoom >= ellipsisWidth + 1) {
+		const elided = truncateToWidth(name, nameRoom, GLYPH.ellipsis, false);
+		return theme.style("selectedOption", `${lead} ${elided}`, { bold: true });
+	}
+	if (leadWidth <= contentWidth) {
+		return theme.style("selectedOption", lead, { bold: true });
+	}
+	const indexText = String(tab + 1);
+	return theme.style(
+		"selectedOption",
+		visibleWidth(indexText) <= contentWidth ? indexText : truncateToWidth(indexText, contentWidth, "", false),
+		{ bold: true },
+	);
+}
+
 class UsageOverlayBody implements Component, RowBudgetedBody, GrowableBody {
 	tab = 0;
 	/** The Session tab shows the receipt's evidence; `e` toggles it, and Detailed opens with it shown. */
@@ -904,6 +948,7 @@ class UsageOverlayBody implements Component, RowBudgetedBody, GrowableBody {
 	private lineCount = 0;
 	private readonly recordedRuns = recordedRunReader();
 	private readonly runCredits = runCreditReader();
+	private tabRowMemo: { key: string; theme: PancodeTheme; line: string } | null = null;
 	private renderMemo: {
 		key: string;
 		view: TelemetryView | null;
@@ -1014,15 +1059,9 @@ class UsageOverlayBody implements Component, RowBudgetedBody, GrowableBody {
 			return memo.lines;
 		}
 		const theme = pancodeTheme();
-		// The active tab carries the cursor in a two-cell gutter every tab reserves, so tabs hold their columns; a held space keeps a tab's number with its name when the row wraps.
-		const tabs = wrapTextWithAnsi(
-			USAGE_TABS.map((name, index) =>
-				index === this.tab
-					? theme.style("selectedOption", holdSpaces(`${GLYPH.cursor} ${index + 1} ${name}`), { bold: true })
-					: theme.fg("menuOption", holdSpaces(`  ${index + 1} ${name}`)),
-			).join(" "),
-			contentWidth,
-		).map(releaseSpaces);
+		const showTabs = this.height >= 2;
+		const showPositionSlot = this.height >= 3;
+		const tabs = showTabs ? [this.renderTabRow(theme, contentWidth)] : [];
 		let body: string[];
 		if (this.tab === 0)
 			body = renderActivity(
@@ -1119,13 +1158,13 @@ class UsageOverlayBody implements Component, RowBudgetedBody, GrowableBody {
 			);
 		const lines = body.flatMap((line) => wrapTextWithAnsi(line, contentWidth));
 		this.lineCount = lines.length;
-		// One row stays free for the `n–m / N` indicator a scrolled page carries.
-		this.pageHeight = Math.max(1, this.height - tabs.length - 1);
-		const offset = Math.max(0, Math.min(this.offsets[this.tab] ?? 0, lines.length - this.pageHeight));
+		// Reserve one row for tabs (height >= 2) and one for a possible `n–m / N` position row (height >= 3).
+		this.pageHeight = Math.max(1, this.height - (showTabs ? 1 : 0) - (showPositionSlot ? 1 : 0));
+		const offset = Math.max(0, Math.min(this.offsets[this.tab] ?? 0, Math.max(0, lines.length - this.pageHeight)));
 		this.offsets[this.tab] = offset;
 		const visible = [...tabs, ...lines.slice(offset, offset + this.pageHeight)];
 		// The same position row every scrolling overlay draws; the keys that move it are on the rail, once.
-		if (lines.length > this.pageHeight)
+		if (showPositionSlot && lines.length > this.pageHeight)
 			visible.push(
 				positionRow(
 					theme,
@@ -1148,8 +1187,20 @@ class UsageOverlayBody implements Component, RowBudgetedBody, GrowableBody {
 		return visible;
 	}
 
+	private renderTabRow(theme: PancodeTheme, contentWidth: number): string {
+		const { surface, mode } = theme.context;
+		const key = `${contentWidth}|${this.tab}|${skinEpoch()}|${tierRevision()}|${theme.depth}|${surface}|${mode}`;
+		if (this.tabRowMemo !== null && this.tabRowMemo.theme === theme && this.tabRowMemo.key === key) {
+			return this.tabRowMemo.line;
+		}
+		const line = renderUsageTabRow(theme, this.tab, contentWidth);
+		this.tabRowMemo = { key, theme, line };
+		return line;
+	}
+
 	invalidate(): void {
 		this.renderMemo = null;
+		this.tabRowMemo = null;
 	}
 }
 

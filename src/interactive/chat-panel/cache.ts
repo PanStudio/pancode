@@ -33,8 +33,9 @@ export function createChatCache(scope: ChatPanelScope) {
 	};
 	const releaseEntryRun = (entry: TranscriptEntry): void => {
 		if (runs.list.length === 0 && scope.prerender === null) return;
-		// From the end: what changes is nearly always the live tail, and this runs per streamed delta.
-		const index = transcript.lastIndexOf(entry);
+		// Fast-path the live tail entry before falling back to a reverse scan.
+		const lastIndex = transcript.length - 1;
+		const index = lastIndex >= 0 && transcript[lastIndex] === entry ? lastIndex : transcript.lastIndexOf(entry);
 		if (index >= 0) runs.release(index);
 		// A worker row's gap reads the entry above it (`spawnedAtTail`), so a change there lays the worker out again.
 		if (index >= 0 && entry.role === "assistant" && transcript[index + 1]?.role === "worker") runs.release(index + 1);

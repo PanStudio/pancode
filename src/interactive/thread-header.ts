@@ -13,7 +13,7 @@ import { realpathSync } from "node:fs";
 import { basename, isAbsolute, normalize, resolve } from "node:path";
 import { expandHome } from "../core/expand-home.js";
 import { GLYPH } from "../core/glyphs.js";
-import { tierPolicy } from "../core/presentation-tier.js";
+import { tierPolicy, tierRevision } from "../core/presentation-tier.js";
 import { type ThreadConfig, threadConfigIssue } from "../core/thread-config.js";
 import type { TurnSurfaceState } from "../core/views/surface-state.js";
 import type { SessionMeta } from "../domains/session/contract.js";
@@ -36,8 +36,9 @@ import { goalMark } from "./activity-marks.js";
 import { askOne, type GoalEntry, openElsewhereNotice, openGoalMemberTab } from "./goal-actions.js";
 import { headerBand } from "./header-band.js";
 import type { RailFocusHint, RailFocusOwner } from "./keyboard-owner.js";
-import { pancodeTheme, RAIL_MARKS } from "./theme/index.js";
+import { type PancodeToken, pancodeTheme, RAIL_MARKS } from "./theme/index.js";
 import { collapseHomePath, fitPathLabel } from "./theme/labels.js";
+import { skinEpoch } from "./theme/tokens.js";
 
 const SESSION_CHIPS = 3;
 const ATTACH_LABEL = "+ attach";
@@ -298,7 +299,7 @@ function renderCompactHeaderRow(input: CompactHeaderRowInput): string {
 	} = input;
 	const rightSegments: Segment[] = [
 		{
-			text: banded("config", theme.fg(configured ? "accent" : "metadata", GLYPH.threadConfig)),
+			text: banded("config", theme.fg(configured ? "fieldValue" : "metadata", GLYPH.threadConfig)),
 			stop: { key: "config", action: { kind: "config" } },
 		},
 	];
@@ -352,6 +353,234 @@ function renderCompactHeaderRow(input: CompactHeaderRowInput): string {
 	);
 }
 
+interface RowOneRightFit {
+	readonly chipText: string;
+	readonly chipWidth: number;
+	readonly webLabel: string;
+	readonly webWidth: number;
+}
+
+/**
+ * Fit row 1's right-hand config chip and optional web action while protecting a goal-title floor
+ * (`min(16, visibleWidth(title))` + 2-cell gap). Shedding order: full -> `web` -> `modelWord` ->
+ * drop extra-route count -> elide or drop model; mandatory controls stay intact and only reduce
+ * the title floor when they cannot otherwise fit.
+ */
+function fitThreadHeaderRowOne(params: {
+	width: number;
+	glyphWidth: number;
+	titleWidth: number;
+	compact: boolean;
+	detailed: boolean;
+	mainText: string | undefined;
+	effectiveModel: string | null | undefined;
+	autonomy: string;
+	extraRoutes: number;
+	hasOpenWeb: boolean;
+}): RowOneRightFit {
+	const {
+		width,
+		glyphWidth,
+		titleWidth,
+		compact,
+		detailed,
+		mainText,
+		effectiveModel,
+		autonomy,
+		extraRoutes,
+		hasOpenWeb,
+	} = params;
+	const sep = ` ${GLYPH.sep} `;
+	const fullModel = detailed
+		? (mainText ?? effectiveModel ?? "no model")
+		: (modelWord(mainText) ?? modelWord(effectiveModel) ?? "no model");
+	const shortModel = modelWord(mainText) ?? modelWord(effectiveModel) ?? "no model";
+	const routesPart = !compact && extraRoutes > 0 ? `${extraRoutes} route${extraRoutes === 1 ? "" : "s"}` : null;
+	const fullWeb = hasOpenWeb ? (compact ? "web" : "Open on the web") : "";
+	const shortWeb = hasOpenWeb ? "web" : "";
+	const buildChipText = (model: string, includeRoutes: boolean): string => {
+		const parts = [
+			...(model.length > 0 ? [model] : []),
+			...(!compact && autonomy.length > 0 ? [autonomy] : []),
+			...(!compact && includeRoutes && routesPart !== null ? [routesPart] : []),
+		];
+		return parts.length > 0 ? `${GLYPH.threadConfig} ${parts.join(sep)}` : GLYPH.threadConfig;
+	};
+	const titleFloor = Math.min(16, titleWidth);
+	const rightBudget = Math.max(0, width - (glyphWidth + 1 + titleFloor + 2));
+	const tryCandidate = (chipText: string, webLabel: string): RowOneRightFit | null => {
+		const chipWidth = visibleWidth(chipText);
+		const webWidth = webLabel ? visibleWidth(webLabel) : 0;
+		const total = chipWidth + (webLabel ? 2 + webWidth : 0);
+		return total <= rightBudget ? { chipText, chipWidth, webLabel, webWidth } : null;
+	};
+
+	const direct =
+		tryCandidate(buildChipText(fullModel, true), fullWeb) ??
+		(hasOpenWeb && fullWeb !== shortWeb ? tryCandidate(buildChipText(fullModel, true), shortWeb) : null) ??
+		(shortModel !== fullModel ? tryCandidate(buildChipText(shortModel, true), shortWeb) : null) ??
+		(routesPart !== null ? tryCandidate(buildChipText(shortModel, false), shortWeb) : null);
+	if (direct !== null) return direct;
+
+	const webWidth = shortWeb ? visibleWidth(shortWeb) : 0;
+	const webOverhead = shortWeb ? 2 + webWidth : 0;
+	const autonomyTail = compact || autonomy.length === 0 ? "" : `${sep}${autonomy}`;
+	const fixedWithModel = visibleWidth(`${GLYPH.threadConfig} `) + visibleWidth(autonomyTail) + webOverhead;
+	const modelRoom = rightBudget - fixedWithModel;
+	const ellipsisWidth = visibleWidth(GLYPH.ellipsis);
+	let chipText: string;
+	if (modelRoom > ellipsisWidth) {
+		const elidedModel =
+			visibleWidth(shortModel) <= modelRoom ? shortModel : truncateToWidth(shortModel, modelRoom, GLYPH.ellipsis, false);
+		chipText = buildChipText(elidedModel === GLYPH.ellipsis ? "" : elidedModel, false);
+	} else {
+		chipText = buildChipText("", false);
+	}
+	const maxChipRoom = Math.max(1, width - glyphWidth - 1 - 1 - 2 - webOverhead);
+	if (visibleWidth(chipText) > maxChipRoom) {
+		chipText = truncateToWidth(chipText, maxChipRoom, GLYPH.ellipsis, false);
+	}
+	return { chipText, chipWidth: visibleWidth(chipText), webLabel: shortWeb, webWidth };
+}
+
+interface FullHeaderRowsInput {
+	width: number;
+	thread: GoalEntry;
+	effective: { model: string | null; autonomy: string; yoloAccepted: boolean } | null;
+	compact: boolean;
+	detailed: boolean;
+	hasOpenWeb: boolean;
+	glyph: string;
+	glyphWidth: number;
+	currentId: string | undefined;
+	shownMembers: readonly SessionMeta[];
+	folders: readonly DisplayedFolder[];
+	live: ReadonlySet<string>;
+	theme: ReturnType<typeof pancodeTheme>;
+	banded: (key: string, text: string) => string;
+	stops: Stop[];
+}
+
+/** W2+ (>= 44 cols): two-row thread header with goal-title floor on row 1 and folders + sessions on row 2. */
+function renderFullHeaderRows(input: FullHeaderRowsInput): [string, string] {
+	const {
+		width,
+		thread,
+		effective,
+		compact,
+		detailed,
+		hasOpenWeb,
+		glyph,
+		glyphWidth,
+		currentId,
+		shownMembers,
+		folders,
+		live,
+		theme,
+		banded,
+		stops,
+	} = input;
+	const { row } = thread;
+	const config = thread.thread.config;
+	const configured = config !== undefined && Object.keys(config).length > 0;
+	const extraRoutes = Object.keys(config?.routes ?? {}).filter((key) => key !== "main").length;
+	const mainEntry = config?.routes?.main;
+	const mainText = typeof mainEntry === "string" ? mainEntry : undefined;
+
+	const {
+		chipText: chosenChipText,
+		chipWidth: chosenChipWidth,
+		webLabel: chosenWebLabel,
+		webWidth: chosenWebWidth,
+	} = fitThreadHeaderRowOne({
+		width,
+		glyphWidth,
+		titleWidth: visibleWidth(row.title),
+		compact,
+		detailed,
+		mainText,
+		effectiveModel: effective?.model,
+		autonomy: config?.autonomy ?? effective?.autonomy ?? "default",
+		extraRoutes,
+		hasOpenWeb,
+	});
+
+	const chip = banded("config", theme.fg(configured ? "fieldValue" : "metadata", chosenChipText));
+	const right1Width = chosenChipWidth + (chosenWebLabel ? 2 + chosenWebWidth : 0);
+	const goalRoom = Math.max(1, width - glyphWidth - 1 - right1Width - 2);
+	const goalText = truncateToWidth(theme.style("heading", row.title, { bold: true }), goalRoom, GLYPH.ellipsis);
+	const goalWidth = visibleWidth(goalText);
+	const left1 = `${glyph}${banded("goal", goalText)}`;
+	const left1Width = glyphWidth + 1 + goalWidth;
+	const gap1 = Math.max(1, width - left1Width - right1Width);
+	const chipStart = left1Width + gap1;
+	stops.push({ key: "state", y: 0, start: 0, end: glyphWidth });
+	stops.push({ key: "goal", y: 0, start: glyphWidth + 1, end: glyphWidth + 1 + goalWidth });
+	const pushRow1 = (key: "config" | "web", start: number, span: number) => {
+		if (start < width) stops.push({ key, y: 0, start, end: Math.min(width, start + span), action: { kind: key } });
+	};
+	pushRow1("config", chipStart, chosenChipWidth);
+	if (chosenWebLabel) pushRow1("web", chipStart + chosenChipWidth + 2, chosenWebWidth);
+	const webChip = chosenWebLabel ? `  ${banded("web", theme.fg("commandHint", chosenWebLabel))}` : "";
+	const row1 = truncateToWidth(`${left1}${" ".repeat(gap1)}${chip}${webChip}`, width, GLYPH.ellipsis);
+
+	const sessionSegments: Segment[] =
+		shownMembers.length > 0 && !compact
+			? [{ text: theme.fg("metadata", shownMembers.length === 1 ? "session " : "sessions ") }]
+			: [];
+	for (const [index, meta] of shownMembers.entries()) {
+		const isLive = meta.id === currentId || live.has(meta.id);
+		const idToken = detailed ? meta.id : short(meta.id);
+		const word = compact ? `#${idToken}` : `#${idToken}${isLive ? " live" : ""}`;
+		const key = `session:${meta.id}`;
+		if (index > 0) sessionSegments.push({ text: theme.fg("separator", ` ${GLYPH.sep} `) });
+		sessionSegments.push({
+			text: banded(key, theme.fg(meta.id === currentId ? "selectedOption" : "metadata", word)),
+			stop: { key, action: { kind: "session", sessionId: meta.id } },
+		});
+	}
+	const runs = row.activeRuns + row.completedRuns;
+	if (runs > 0 && !compact) {
+		const runSep = sessionSegments.length > 0 ? ` ${GLYPH.sep} ` : "";
+		const runText =
+			detailed && row.activeRuns > 0
+				? `${row.activeRuns} active/${runs} run${runs === 1 ? "" : "s"}`
+				: `${runs} run${runs === 1 ? "" : "s"}`;
+		sessionSegments.push({ text: theme.fg("metadata", `${runSep}${runText}`) });
+	}
+	const sessionsWidth = sessionSegments.reduce((sum, segment) => sum + visibleWidth(segment.text), 0);
+	const folderRoom = Math.max(0, width - sessionsWidth - 2);
+	const labelRooms = folderLabelRooms(folders, folderRoom, compact);
+	const folderSegments: Segment[] = [];
+	for (const [index, folder] of folders.entries()) {
+		const rawLabel = compact ? shortFolderName(folder.path) : collapseHomePath(folder.path);
+		const label = fitPathLabel(rawLabel, labelRooms[index] ?? 12);
+		const key = `folder:${folder.key}`;
+		const tone = folder.liveHere && (folders.length > 1 || !folder.home) ? "selectedOption" : "workspacePath";
+		const tag = compact ? "" : folderTag(folder);
+		folderSegments.push({
+			text: banded(key, `${theme.fg(tone, `${GLYPH.threadFolder} ${label}`)}${tag ? theme.fg("annotation", tag) : ""}`),
+			stop: { key, action: { kind: "folder", path: folder.path } },
+		});
+		folderSegments.push({ text: "  " });
+	}
+	if (folders.length === 0)
+		folderSegments.push({ text: theme.fg("annotation", compact ? `${GLYPH.none}  ` : "no folder  ") });
+	folderSegments.push({
+		text: banded("attach", theme.fg("commandHint", compact ? COMPACT_ATTACH_LABEL : ATTACH_LABEL)),
+		stop: { key: "attach", action: { kind: "attach" } },
+	});
+	const left2 = lay(folderSegments, folderRoom, 1, stops);
+	const sessionStart = Math.max(left2.used + 1, width - sessionsWidth);
+	const right2 = lay(sessionSegments, Math.max(0, width - sessionStart), 1, stops, sessionStart);
+	const row2 = truncateToWidth(
+		`${left2.line}${" ".repeat(Math.max(1, sessionStart - left2.used))}${right2.line}`,
+		width,
+		GLYPH.ellipsis,
+	);
+	return [row1, row2];
+}
+
 export function createThreadHeader(deps: ThreadHeaderDeps): ThreadHeader {
 	let entry: GoalEntry | null = null;
 	/** The session id and cwd the last read was for: a resume, switch or `/cwd` move may fire no bus event. */
@@ -360,6 +589,19 @@ export function createThreadHeader(deps: ThreadHeaderDeps): ThreadHeader {
 	let live: ReadonlySet<string> = new Set();
 	/** Normalized folder -> real path, precomputed in `reload` so `layout` never does filesystem I/O. */
 	let canonicalFolders: ReadonlyMap<string, string> = new Map();
+	let reloadRevision = 0;
+	let derived: {
+		revision: number;
+		currentId: string | undefined;
+		currentCwd: string | undefined;
+		existingCurrent: SessionMeta | undefined;
+		otherMembers: readonly SessionMeta[];
+		folders: readonly DisplayedFolder[];
+	} | null = null;
+	let layoutCache: {
+		key: string;
+		result: { readonly lines: string[]; readonly stops: Stop[] };
+	} | null = null;
 	const folderKey = (folder: string): string => {
 		const normalized = normalizeFolder(folder);
 		return canonicalFolders.get(normalized) ?? normalized;
@@ -367,6 +609,26 @@ export function createThreadHeader(deps: ThreadHeaderDeps): ThreadHeader {
 	const isAttachedFolder = (thread: GoalEntry, path: string): boolean => {
 		const target = folderKey(path);
 		return (thread.thread.resources?.folders ?? []).some((folder) => folderKey(folder) === target);
+	};
+	const derivedFor = (thread: GoalEntry, current: SessionMeta | null) => {
+		const currentId = current?.id;
+		const currentCwd = current?.cwd;
+		if (
+			derived !== null &&
+			derived.revision === reloadRevision &&
+			derived.currentId === currentId &&
+			derived.currentCwd === currentCwd
+		) {
+			return derived;
+		}
+		const { row } = thread;
+		const existingCurrent = currentId === undefined ? undefined : row.members.find((meta) => meta.id === currentId);
+		const otherMembers = row.members
+			.filter((meta) => meta.id !== currentId)
+			.sort((a, b) => sessionActivityAt(b).localeCompare(sessionActivityAt(a)));
+		const folders = collectFolders(thread.thread.resources?.folders ?? [], row.folders, currentCwd, folderKey);
+		derived = { revision: reloadRevision, currentId, currentCwd, existingCurrent, otherMembers, folders };
+		return derived;
 	};
 	/** The last frame's stops, left to right and row by row: the keyboard's order and the pointer's targets. */
 	let stops: Stop[] = [];
@@ -418,8 +680,14 @@ export function createThreadHeader(deps: ThreadHeaderDeps): ThreadHeader {
 			for (const folder of entry?.row.folders ?? []) recordFolder(folder);
 			recordFolder(current?.cwd);
 			canonicalFolders = nextCanonical;
+			reloadRevision += 1;
+			derived = null;
+			layoutCache = null;
+			if (entry !== null) derivedFor(entry, current);
 		} catch {
 			// An unreadable thread keeps the last header; the rail and /resume report the store's error.
+			derived = null;
+			layoutCache = null;
 		}
 		deps.requestRender();
 	};
@@ -561,8 +829,23 @@ export function createThreadHeader(deps: ThreadHeaderDeps): ThreadHeader {
 	};
 
 	const render = (width: number): string[] => {
-		const drawn = layout(width);
-		return reconcileSelection() ? layout(width) : drawn;
+		const current = deps.current();
+		if (sessionKey(current) !== readFor) schedule();
+		const thread = entry;
+		if (!thread || width < 20) {
+			stops = [];
+			layoutCache = null;
+			reconcileSelection(stops);
+			return [];
+		}
+		const first = computeLayout(width, thread, current);
+		if (reconcileSelection(first.stops)) {
+			const redrawn = computeLayout(width, thread, current);
+			stops = redrawn.stops;
+			return redrawn.lines;
+		}
+		stops = first.stops;
+		return first.lines;
 	};
 
 	/**
@@ -570,165 +853,116 @@ export function createThreadHeader(deps: ThreadHeaderDeps): ThreadHeader {
 	 * stopped drawing gives the keyboard back to the composer. Returns true when the band moved and the frame must
 	 * redraw with the new selection.
 	 */
-	const reconcileSelection = (): boolean => {
+	const reconcileSelection = (candidateStops: readonly Stop[]): boolean => {
 		if (!focused) return false;
-		if (stops.length === 0) {
+		if (candidateStops.length === 0) {
 			focused = false;
 			selectedKey = null;
+			layoutCache = null;
 			focusChangedAfterFrame();
 			return false;
 		}
-		const at = stops.findIndex((stop) => stop.key === selectedKey);
+		const at = candidateStops.findIndex((stop) => stop.key === selectedKey);
 		if (at >= 0) {
 			selectedIndex = at;
 			return false;
 		}
-		selectedIndex = Math.min(selectedIndex, stops.length - 1);
-		selectedKey = stops[selectedIndex]?.key ?? null;
+		selectedIndex = Math.min(selectedIndex, candidateStops.length - 1);
+		selectedKey = candidateStops[selectedIndex]?.key ?? null;
+		layoutCache = null;
 		focusChangedAfterFrame();
 		return true;
 	};
 
-	const layout = (width: number): string[] => {
-		stops = [];
-		const current = deps.current();
-		if (sessionKey(current) !== readFor) schedule();
-		const thread = entry;
-		if (!thread || width < 20) return [];
+	const computeLayout = (
+		width: number,
+		thread: GoalEntry,
+		current: SessionMeta | null,
+	): { readonly lines: string[]; readonly stops: Stop[] } => {
 		const theme = pancodeTheme();
+		const { row } = thread;
+		const effective = deps.settings();
+		const stateKind = goalMark(row, deps.turnState());
+		const hasOpenWeb = Boolean(deps.openWeb);
+		const ctx = theme.context;
+		const cacheKey = [
+			reloadRevision,
+			width,
+			skinEpoch(),
+			tierRevision(),
+			theme.depth,
+			ctx.surface,
+			ctx.mode,
+			effective?.model ?? "",
+			effective?.autonomy ?? "",
+			current?.id ?? "",
+			current?.cwd ?? "",
+			stateKind,
+			hasOpenWeb ? 1 : 0,
+			focused ? 1 : 0,
+			focused ? (selectedKey ?? "") : "",
+		].join("\0");
+		if (layoutCache !== null && layoutCache.key === cacheKey) return layoutCache.result;
+
+		const nextStops: Stop[] = [];
 		const banded = (key: string, text: string): string =>
 			focused && key === selectedKey ? headerBand(text, visibleWidth(text)) : text;
-		const { row } = thread;
 		const policy = tierPolicy();
 		const compact = !policy.evidence;
 		const detailed = policy.provenance;
 		const config = thread.thread.config;
-		const effective = deps.settings();
 		const configured = config !== undefined && Object.keys(config).length > 0;
-		const extraRoutes = Object.keys(config?.routes ?? {}).filter((key) => key !== "main").length;
-		const mainEntry = config?.routes?.main;
-		const mainText = typeof mainEntry === "string" ? mainEntry : undefined;
-		const mark = RAIL_MARKS[goalMark(row, deps.turnState())];
+		const mark = RAIL_MARKS[stateKind];
+		const stateTone: PancodeToken =
+			stateKind === "working" ? "attention" : stateKind === "waiting" ? "decisionCue" : mark.tone;
 		const glyphWidth = visibleWidth(mark.glyph);
-		const glyph = `${banded("state", theme.fg(mark.tone, mark.glyph))} `;
+		const glyph = `${banded("state", theme.fg(stateTone, mark.glyph))} `;
 
 		const currentId = current?.id;
-		const existingCurrent = currentId === undefined ? undefined : row.members.find((meta) => meta.id === currentId);
+		const { existingCurrent, otherMembers, folders } = derivedFor(thread, current);
 		const currentMember = current ? (existingCurrent ? { ...existingCurrent, ...current } : current) : undefined;
-		const otherMembers = row.members
-			.filter((meta) => meta.id !== currentId)
-			.sort((a, b) => sessionActivityAt(b).localeCompare(sessionActivityAt(a)));
 		const shownMembers = currentMember
 			? [currentMember, ...otherMembers.slice(0, SESSION_CHIPS - 1)]
 			: otherMembers.slice(0, SESSION_CHIPS);
-		const folders = collectFolders(thread.thread.resources?.folders ?? [], row.folders, current?.cwd, folderKey);
 
-		// W1 (< 44 cols): collapse to 1 row keeping compact `⚙` + folder + `+` + session tokens reachable via Ctrl+G e & mouse.
-		if (width < THREAD_HEADER_W1_COLS) {
-			return [
-				renderCompactHeaderRow({
-					width,
-					title: row.title,
-					glyph,
-					glyphWidth,
-					configured,
-					hasOpenWeb: Boolean(deps.openWeb),
-					primaryFolder: folders[0],
-					primarySession: shownMembers[0],
-					currentId,
-					theme,
-					banded,
-					stops,
-				}),
-			];
-		}
-
-		const modelLabel = detailed
-			? (mainText ?? effective?.model ?? "no model")
-			: (modelWord(mainText) ?? modelWord(effective?.model) ?? "no model");
-		const chipText = compact
-			? `${GLYPH.threadConfig} ${modelLabel}`
-			: [
-					`${GLYPH.threadConfig} ${modelLabel}`,
-					config?.autonomy ?? effective?.autonomy ?? "default",
-					...(extraRoutes > 0 ? [`${extraRoutes} route${extraRoutes === 1 ? "" : "s"}`] : []),
-				].join(` ${GLYPH.sep} `);
-		const chip = banded("config", theme.fg(configured ? "accent" : "metadata", chipText));
-		const chipWidth = visibleWidth(chipText);
-		const webLabel = deps.openWeb ? (compact ? "web" : "Open on the web") : "";
-		const right1Width = chipWidth + (webLabel ? 2 + webLabel.length : 0);
-		const goalRoom = Math.max(1, width - glyphWidth - 1 - right1Width - 2);
-		const goalText = truncateToWidth(theme.style("heading", row.title, { bold: true }), goalRoom, GLYPH.ellipsis);
-		const goalWidth = visibleWidth(goalText);
-		const left1 = `${glyph}${banded("goal", goalText)}`;
-		const left1Width = visibleWidth(left1);
-		const gap1 = Math.max(1, width - left1Width - right1Width);
-		const chipStart = left1Width + gap1;
-		stops.push({ key: "state", y: 0, start: 0, end: glyphWidth });
-		stops.push({ key: "goal", y: 0, start: glyphWidth + 1, end: glyphWidth + 1 + goalWidth });
-		const pushRow1 = (key: "config" | "web", start: number, span: number) => {
-			if (start < width) stops.push({ key, y: 0, start, end: Math.min(width, start + span), action: { kind: key } });
-		};
-		pushRow1("config", chipStart, chipWidth);
-		if (webLabel) pushRow1("web", chipStart + chipWidth + 2, webLabel.length);
-		const webChip = webLabel ? `  ${banded("web", theme.fg("commandHint", webLabel))}` : "";
-		const row1 = truncateToWidth(`${left1}${" ".repeat(gap1)}${chip}${webChip}`, width, GLYPH.ellipsis);
-
-		const sessionSegments: Segment[] =
-			shownMembers.length > 0 && !compact
-				? [{ text: theme.fg("metadata", shownMembers.length === 1 ? "session " : "sessions ") }]
-				: [];
-		for (const [index, meta] of shownMembers.entries()) {
-			const isLive = meta.id === currentId || live.has(meta.id);
-			const idToken = detailed ? meta.id : short(meta.id);
-			const word = compact ? `#${idToken}` : `#${idToken}${isLive ? " live" : ""}`;
-			const key = `session:${meta.id}`;
-			if (index > 0) sessionSegments.push({ text: theme.fg("separator", ` ${GLYPH.sep} `) });
-			sessionSegments.push({
-				text: banded(key, theme.fg(meta.id === currentId ? "selectedOption" : "metadata", word)),
-				stop: { key, action: { kind: "session", sessionId: meta.id } },
-			});
-		}
-		const runs = row.activeRuns + row.completedRuns;
-		if (runs > 0 && !compact) {
-			const sep = sessionSegments.length > 0 ? ` ${GLYPH.sep} ` : "";
-			const runText =
-				detailed && row.activeRuns > 0
-					? `${row.activeRuns} active/${runs} run${runs === 1 ? "" : "s"}`
-					: `${runs} run${runs === 1 ? "" : "s"}`;
-			sessionSegments.push({ text: theme.fg("metadata", `${sep}${runText}`) });
-		}
-		const sessionsWidth = sessionSegments.reduce((sum, segment) => sum + visibleWidth(segment.text), 0);
-		const folderRoom = Math.max(0, width - sessionsWidth - 2);
-		const labelRooms = folderLabelRooms(folders, folderRoom, compact);
-		const folderSegments: Segment[] = [];
-		for (const [index, folder] of folders.entries()) {
-			const rawLabel = compact ? shortFolderName(folder.path) : collapseHomePath(folder.path);
-			const label = fitPathLabel(rawLabel, labelRooms[index] ?? 12);
-			const key = `folder:${folder.key}`;
-			const tone = folder.liveHere && (folders.length > 1 || !folder.home) ? "selectedOption" : "workspacePath";
-			const tag = compact ? "" : folderTag(folder);
-			folderSegments.push({
-				text: banded(key, `${theme.fg(tone, `${GLYPH.threadFolder} ${label}`)}${tag ? theme.fg("annotation", tag) : ""}`),
-				stop: { key, action: { kind: "folder", path: folder.path } },
-			});
-			folderSegments.push({ text: "  " });
-		}
-		if (folders.length === 0)
-			folderSegments.push({ text: theme.fg("annotation", compact ? `${GLYPH.none}  ` : "no folder  ") });
-		folderSegments.push({
-			text: banded("attach", theme.fg("commandHint", compact ? COMPACT_ATTACH_LABEL : ATTACH_LABEL)),
-			stop: { key: "attach", action: { kind: "attach" } },
-		});
-		const left2 = lay(folderSegments, folderRoom, 1, stops);
-		const sessionStart = Math.max(left2.used + 1, width - sessionsWidth);
-		const right2 = lay(sessionSegments, Math.max(0, width - sessionStart), 1, stops, sessionStart);
-		const row2 = truncateToWidth(
-			`${left2.line}${" ".repeat(Math.max(1, sessionStart - left2.used))}${right2.line}`,
-			width,
-			GLYPH.ellipsis,
-		);
-		return [row1, row2];
+		const lines =
+			width < THREAD_HEADER_W1_COLS
+				? [
+						renderCompactHeaderRow({
+							width,
+							title: row.title,
+							glyph,
+							glyphWidth,
+							configured,
+							hasOpenWeb,
+							primaryFolder: folders[0],
+							primarySession: shownMembers[0],
+							currentId,
+							theme,
+							banded,
+							stops: nextStops,
+						}),
+					]
+				: renderFullHeaderRows({
+						width,
+						thread,
+						effective,
+						compact,
+						detailed,
+						hasOpenWeb,
+						glyph,
+						glyphWidth,
+						currentId,
+						shownMembers,
+						folders,
+						live,
+						theme,
+						banded,
+						stops: nextStops,
+					});
+		const result = { lines, stops: nextStops };
+		layoutCache = { key: cacheKey, result };
+		return result;
 	};
 
 	const handleMouse = (event: TuiMouseEvent): TuiMouseEventResult | undefined => {
@@ -746,6 +980,7 @@ export function createThreadHeader(deps: ThreadHeaderDeps): ThreadHeader {
 	const blur = (): void => {
 		if (!focused) return;
 		focused = false;
+		layoutCache = null;
 		focusChanged();
 	};
 
@@ -762,6 +997,7 @@ export function createThreadHeader(deps: ThreadHeaderDeps): ThreadHeader {
 			const next = Math.max(0, Math.min(stops.length - 1, (at < 0 ? 0 : at) + (matchesKey(data, "left") ? -1 : 1)));
 			selectedIndex = next;
 			selectedKey = stops[next]?.key ?? null;
+			layoutCache = null;
 			focusChanged();
 			return true;
 		}
@@ -782,7 +1018,15 @@ export function createThreadHeader(deps: ThreadHeaderDeps): ThreadHeader {
 	});
 
 	return {
-		component: new MouseRegion({ render, invalidate: () => undefined }, handleMouse),
+		component: new MouseRegion(
+			{
+				render,
+				invalidate: () => {
+					layoutCache = null;
+				},
+			},
+			handleMouse,
+		),
 		title: () => entry?.row.title ?? null,
 		isFocused: () => focused,
 		canFocus,
@@ -792,6 +1036,7 @@ export function createThreadHeader(deps: ThreadHeaderDeps): ThreadHeader {
 				focused = true;
 				selectedIndex = 0;
 				selectedKey = stops[0]?.key ?? null;
+				layoutCache = null;
 			}
 			focusChanged();
 			return true;
@@ -808,6 +1053,8 @@ export function createThreadHeader(deps: ThreadHeaderDeps): ThreadHeader {
 		dispose(): void {
 			disposed = true;
 			focused = false;
+			layoutCache = null;
+			derived = null;
 			unsubscribe();
 			if (pending !== undefined) clearImmediate(pending);
 		},

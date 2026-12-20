@@ -27,6 +27,7 @@ import {
 	hasTruecolorMotionPalette,
 	meter,
 	type PancodeTheme,
+	type PancodeToken,
 	padAnsi,
 	pancodeTheme,
 	wordmarkName,
@@ -293,28 +294,40 @@ interface Unit {
  * header got wrong: it appended everything and clipped, making the route the first
  * casualty of a long path.
  */
-function fitByPriority(theme: PancodeTheme, units: ReadonlyArray<Unit>, maxWidth: number, protectRank = 0): string {
+function fitByPriority(
+	theme: PancodeTheme,
+	units: ReadonlyArray<Unit>,
+	maxWidth: number,
+	protectRank = 0,
+	sepRole: PancodeToken = "annotation",
+): string {
 	const separator = ` ${GLYPH.sep} `;
-	const sep = theme.fg("annotation", separator);
+	const sep = theme.fg(sepRole, separator);
 	const sepWidth = visibleWidth(separator);
-	const kept = units.map((unit) => ({ ...unit, dropped: false }));
-	const total = (): number => {
-		const live = kept.filter((unit) => !unit.dropped);
-		if (live.length === 0) return 0;
-		return live.reduce((sum, unit) => sum + visibleWidth(unit.text), 0) + sepWidth * (live.length - 1);
-	};
-	while (total() > maxWidth) {
-		const droppable = kept.filter((unit) => !unit.dropped && unit.rank > protectRank);
-		let worst = droppable[0];
+	const kept = units.map((unit) => ({
+		text: unit.text,
+		rank: unit.rank,
+		width: visibleWidth(unit.text),
+		dropped: false,
+	}));
+	let liveCount = kept.length;
+	let total = liveCount > 0 ? sepWidth * (liveCount - 1) : 0;
+	for (const unit of kept) total += unit.width;
+	while (total > maxWidth) {
+		let worst: (typeof kept)[number] | undefined;
+		for (const unit of kept) {
+			if (unit.dropped || unit.rank <= protectRank) continue;
+			if (worst === undefined || unit.rank > worst.rank) worst = unit;
+		}
 		if (worst === undefined) break;
-		for (const unit of droppable) if (unit.rank > worst.rank) worst = unit;
 		worst.dropped = true;
+		liveCount -= 1;
+		total -= worst.width + (liveCount > 0 ? sepWidth : 0);
 	}
-	const joined = kept
-		.filter((unit) => !unit.dropped)
-		.map((unit) => unit.text)
-		.join(sep);
-	return visibleWidth(joined) <= maxWidth ? joined : truncateToWidth(joined, maxWidth, GLYPH.ellipsis, false);
+	const parts: string[] = [];
+	for (const unit of kept) if (!unit.dropped) parts.push(unit.text);
+	const joined = parts.join(sep);
+	return total <= maxWidth ? joined : truncateToWidth(joined, maxWidth, GLYPH.ellipsis, false);
 }
 
 /**
@@ -579,26 +592,35 @@ function usageValue(theme: PancodeTheme, quota: string, room: number): string {
 	return `${meter(theme, { value: used, max: 100, width: bar, amount: "" })} ${words}`;
 }
 
-/** `11m ago · "first words…" · /resume`; only the quote is ever cut. */
+/** `/resume · 11m ago · "first words…"`; command leads, only the quote is cut, and <7 cells keeps the age fallback. */
 function lastValue(theme: PancodeTheme, stats: WelcomeDashboardStats, room: number): string {
 	const last = stats.lastSession;
 	if (last === undefined || last === "checking") return theme.fg("annotation", "checking");
 	if (last === null) return theme.fg("annotation", "no earlier session here");
-	const sep = ` ${GLYPH.sep} `;
+	const sepWidth = visibleWidth(` ${GLYPH.sep} `);
 	const age = relative(last.lastActiveAt, stats.now ?? Date.now(), { fallback: "earlier" });
 	const resume = "/resume";
-	const words = last.preview ?? last.name;
-	const quoteRoom = room - visibleWidth(age) - visibleWidth(resume) - 2 * visibleWidth(sep) - 2;
+	const resumeWidth = visibleWidth(resume);
+	if (room < resumeWidth) {
+		return fitByPriority(theme, [{ text: theme.fg("body", age), rank: 0 }], room, 0, "separator");
+	}
+	const rawWords = last.preview ?? last.name;
+	const cleanedWords = rawWords ? plainOneLine(rawWords).trim() : "";
+	const quoteRoom = room - resumeWidth - visibleWidth(age) - 2 * sepWidth - 2;
 	const quote =
-		words && quoteRoom >= 8 ? [`"${truncateToWidth(plainOneLine(words), quoteRoom, GLYPH.ellipsis, false)}"`] : [];
+		cleanedWords.length > 0 && quoteRoom >= 8
+			? [`"${truncateToWidth(cleanedWords, quoteRoom, GLYPH.ellipsis, false)}"`]
+			: [];
 	return fitByPriority(
 		theme,
 		[
-			{ text: theme.fg("body", age), rank: 0 },
-			...quote.map((text) => ({ text: theme.fg("body", text), rank: 2 })),
-			{ text: theme.fg("guidance", resume), rank: 1 },
+			{ text: theme.style("guidance", resume, { bold: true }), rank: 0 },
+			{ text: theme.fg("body", age), rank: 1 },
+			...quote.map((text) => ({ text: theme.fg("annotation", text), rank: 2 })),
 		],
 		room,
+		0,
+		"separator",
 	);
 }
 
@@ -651,25 +673,50 @@ function launchpadFacts(
 			: [`${indent}${theme.fg("fieldName", label.padEnd(FACT_LABEL_WIDTH))}  ${value}`];
 
 	const blockerRows = blocked.map((step) => `${indent}${stepText(theme, step, Math.max(1, width - FACT_INDENT))}`);
-	const groups: string[][] = [];
+	const coreGroups: string[][] = [];
 	if (provenance) {
-		groups.push(fact("health", healthValue(theme, stats, valueRoom)));
-		groups.push(fact("sandbox", sandboxValue(theme, stats, valueRoom)));
+		coreGroups.push(fact("health", healthValue(theme, stats, valueRoom)));
+		coreGroups.push(fact("sandbox", sandboxValue(theme, stats, valueRoom)));
 	}
 	if (stats.projectRoot) {
 		const from = `${collapseHomePath(stats.projectRoot)} (from ${collapseHomePath(stats.cwd)})`;
-		groups.push(fact("project", theme.fg("body", truncateToWidth(plainOneLine(from), valueRoom, GLYPH.ellipsis, false))));
+		coreGroups.push(
+			fact("project", theme.fg("body", truncateToWidth(plainOneLine(from), valueRoom, GLYPH.ellipsis, false))),
+		);
 	}
-	groups.push(fact("awareness", awarenessValue(theme, stats, valueRoom)));
-	if (stats.quota !== null) {
-		groups.push(fact("usage", usageValue(theme, stats.quota, valueRoom)));
-	}
-	groups.push(fact("last here", lastValue(theme, stats, valueRoom)));
+	coreGroups.push(fact("awareness", awarenessValue(theme, stats, valueRoom)));
+	const usageGroup = stats.quota !== null ? fact("usage", usageValue(theme, stats.quota, valueRoom)) : null;
+	const lastGroup = fact("last here", lastValue(theme, stats, valueRoom));
+	const resolvedLast = stats.lastSession !== undefined && stats.lastSession !== null && stats.lastSession !== "checking";
 
 	const body: string[] = [];
-	for (const group of groups) {
-		if (stackLabels && header.length + blockerRows.length + body.length + group.length > limit) break;
+	const fixedRows = header.length + blockerRows.length;
+	let coreCut = false;
+	for (const group of coreGroups) {
+		if (stackLabels && fixedRows + body.length + group.length > limit) {
+			coreCut = true;
+			break;
+		}
 		body.push(...group);
+	}
+	if (!coreCut) {
+		if (!stackLabels) {
+			if (usageGroup !== null) body.push(...usageGroup);
+			body.push(...lastGroup);
+		} else {
+			const used = fixedRows + body.length;
+			if (usageGroup !== null) {
+				if (used + usageGroup.length + lastGroup.length <= limit) {
+					body.push(...usageGroup, ...lastGroup);
+				} else if (resolvedLast && used + lastGroup.length <= limit) {
+					body.push(...lastGroup);
+				} else if (used + usageGroup.length <= limit) {
+					body.push(...usageGroup);
+				}
+			} else if (used + lastGroup.length <= limit) {
+				body.push(...lastGroup);
+			}
+		}
 	}
 	return [...header, ...blockerRows, ...body];
 }

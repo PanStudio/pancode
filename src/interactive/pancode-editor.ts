@@ -936,29 +936,33 @@ export class PancodeEditor extends Editor {
 			left = [draftLabel, note ? theme.style("draftState", note, { bold: true }) : ""].filter(Boolean).join(separator);
 		}
 		const modeLabel = yolo ? theme.fg("yoloLabel", "YOLO") : "";
+		const leftWidth = left ? visibleWidth(left) : 0;
 		const protectedLabel = mode === "CONFIRM" || (steer && (!steer.live || steer.queued));
-		const reserved = protectedLabel ? visibleWidth(left) : 1;
+		const reserved = protectedLabel ? leftWidth : 1;
 		const latest = this.showLatest ? (latestRail?.composerLatest(theme, width, reserved, yolo) ?? "") : "";
 		const rightLabel = (compact: boolean) =>
 			[position, this.queuedSummary(width, theme, queuedCount, compact ? "" : queueKey), modeLabel, latest]
 				.filter(Boolean)
 				.join(separator);
 		let right = rightLabel(false);
+		let rightWidth = right ? visibleWidth(right) : 0;
 		const bothChrome = left && right ? OVERLAY_RULE_CHROME : OVERLAY_RULE_BARE;
-		if (right && visibleWidth(left) + visibleWidth(right) + bothChrome > width) {
+		if (right && leftWidth + rightWidth + bothChrome > width) {
 			right = rightLabel(true);
+			rightWidth = right ? visibleWidth(right) : 0;
 			// Keep the return target intact. Review keys yield first, then counts, before a decision is cut.
-			if ((latest || modeLabel) && visibleWidth(right) + bothChrome + (latest ? reserved : 0) > width) {
+			if ((latest || modeLabel) && rightWidth + bothChrome + (latest ? reserved : 0) > width) {
 				right = [modeLabel, latest].filter(Boolean).join(separator);
+				rightWidth = right ? visibleWidth(right) : 0;
 			}
 		}
 		if (left) {
-			const room = Math.max(1, width - (right ? visibleWidth(right) + OVERLAY_RULE_CHROME : OVERLAY_RULE_BARE));
-			if (visibleWidth(left) > room) left = truncateToWidth(left, room, GLYPH.ellipsis, false);
+			const room = Math.max(1, width - (right ? rightWidth + OVERLAY_RULE_CHROME : OVERLAY_RULE_BARE));
+			if (leftWidth > room) left = truncateToWidth(left, room, GLYPH.ellipsis, false);
 		}
 		if (right && !left) {
 			const room = Math.max(1, width - OVERLAY_RULE_BARE);
-			if (visibleWidth(right) > room) right = truncateToWidth(right, room, GLYPH.ellipsis, false);
+			if (rightWidth > room) right = truncateToWidth(right, room, GLYPH.ellipsis, false);
 		}
 		const line = renderEditorRail(
 			theme,
@@ -997,11 +1001,13 @@ export class PancodeEditor extends Editor {
 				1,
 				width - (fittedRight ? visibleWidth(fittedRight) + OVERLAY_RULE_CHROME : OVERLAY_RULE_BARE),
 			);
+			let leftWidth = 0;
 			for (const form of lead.shell.length > 0 ? lead.shell : [undefined]) {
 				left = leftOf(form);
-				if (visibleWidth(left) <= room) break;
+				leftWidth = visibleWidth(left);
+				if (leftWidth <= room) break;
 			}
-			if (visibleWidth(left) > room) left = truncateToWidth(left, room, GLYPH.ellipsis, false);
+			if (leftWidth > room) left = truncateToWidth(left, room, GLYPH.ellipsis, false);
 		}
 		return renderEditorRail(
 			theme,
@@ -1527,28 +1533,37 @@ export class PancodeEditor extends Editor {
 			visible.length === engineItems.length &&
 			visible.every((item) => item.kind !== undefined && typeof item.value === "string");
 		const rowRoom = Math.max(1, width - 4);
+		const ellipsisWidth = visibleWidth(GLYPH.ellipsis);
+		const cursorLeadWidth = visibleWidth(`${GLYPH.cursor} `);
 		// Pi caps the name column at 32 cells, which cut `@` paths before their file name on a wide row; a file list's
 		// column grows to its longest visible path, up to half the row, and a path still too long loses its folders first.
-		const widestPath = visible.some((item) => item.file !== undefined)
-			? Math.max(...visible.map((item) => visibleWidth(item.label ?? "") + 2))
-			: 0;
+		const hasFileItem = visible.some((item) => item.file !== undefined);
+		const labelWidths = hasFileItem ? visible.map((item) => visibleWidth(item.label ?? "")) : null;
+		const widestPath = labelWidths !== null && labelWidths.length > 0 ? Math.max(...labelWidths) + 2 : 0;
 		const column = Math.max(list?.getPrimaryColumnWidth() ?? 32, Math.min(Math.floor(rowRoom / 2), widestPath));
 		const minDescription = 10;
 		// The group words share one right-hand slot, shown on every row or none: descriptions keep this many cells first.
 		const groupFloor = 40;
-		const groupSlot =
-			policy.listDescriptions === "all" ? Math.max(0, ...visible.map((item) => visibleWidth(item.group ?? ""))) : 0;
+		const groupWidths =
+			policy.listDescriptions === "all" ? visible.map((item) => (item.group ? visibleWidth(item.group) : 0)) : null;
+		const groupSlot = groupWidths !== null && groupWidths.length > 0 ? Math.max(0, ...groupWidths) : 0;
 		const groupsFit = groupSlot > 0 && rowRoom - 2 - Math.min(column, rowRoom - 4) - groupSlot - 2 >= groupFloor;
-		const fit = (text: string, cells: number): string => {
-			if (visibleWidth(text) <= cells) return text;
-			const cut = truncateToWidth(text, Math.max(0, cells - visibleWidth(GLYPH.ellipsis)), "", false).trimEnd();
-			return `${cut}${GLYPH.ellipsis}`;
+		const fitMeasured = (
+			text: string,
+			cells: number,
+			knownWidth?: number | undefined,
+		): { text: string; width: number } => {
+			const w = knownWidth ?? visibleWidth(text);
+			if (w <= cells) return { text, width: w };
+			const cut = truncateToWidth(text, Math.max(0, cells - ellipsisWidth), "", false).trimEnd();
+			const out = `${cut}${GLYPH.ellipsis}`;
+			return { text: out, width: visibleWidth(out) };
 		};
 		// The focused row states its description inline at compact only when the detail rows cannot carry it.
 		const focusedInline = panelRows < SUGGESTION_PANEL_ROWS;
-		const slashRow = (item: Partial<SlashCompletionItem>, selected: boolean): string => {
+		const slashRow = (item: Partial<SlashCompletionItem>, index: number, selected: boolean): string => {
 			const lead = selected ? `${GLYPH.cursor} ` : "  ";
-			const cells = Math.max(1, rowRoom - visibleWidth(lead));
+			const cells = Math.max(1, rowRoom - (selected ? cursorLeadWidth : 2));
 			// A refused row keeps its reason at every tier, and a row without detail rows keeps its own description.
 			const described =
 				policy.listDescriptions === "all" ||
@@ -1557,36 +1572,61 @@ export class PancodeEditor extends Editor {
 				(selected && focusedInline);
 			const description = described ? (item.description ?? "").replace(/[\r\n]+/gu, " ").trim() : "";
 			const group = groupsFit ? (item.group ?? "") : "";
+			const groupWidth = group ? (groupWidths?.[index] ?? visibleWidth(group)) : 0;
 			const cell = Math.max(1, Math.min(column, cells - 2));
 			const name = item.label || item.value || "";
-			let label = fit(name, cells);
+			const nameWidth = item.label && labelWidths !== null ? labelWidths[index] : undefined;
+			let label = "";
+			let labelWidth = 0;
 			let gap = "";
 			let shown = "";
+			let shownWidth = 0;
 			let showGroup = false;
-			const groupCells = group ? visibleWidth(group) + 2 : 0;
+			const groupCells = groupWidth > 0 ? groupWidth + 2 : 0;
 			if (description && cells - cell >= minDescription) {
-				label = (item.file !== undefined ? fitPathLabel : fit)(name, Math.max(1, cell - 2));
-				gap = " ".repeat(Math.max(1, cell - visibleWidth(label)));
-				let descriptionRoom = cells - visibleWidth(label) - gap.length;
+				const maxLabel = Math.max(1, cell - 2);
+				if (item.file !== undefined) {
+					label = fitPathLabel(name, maxLabel);
+					labelWidth = label === name && nameWidth !== undefined ? nameWidth : visibleWidth(label);
+				} else {
+					const fitted = fitMeasured(name, maxLabel, nameWidth);
+					label = fitted.text;
+					labelWidth = fitted.width;
+				}
+				gap = " ".repeat(Math.max(1, cell - labelWidth));
+				let descriptionRoom = cells - labelWidth - gap.length;
 				showGroup = group !== "" && descriptionRoom - groupCells >= minDescription;
 				if (showGroup) descriptionRoom -= groupCells;
-				shown = fit(description, descriptionRoom);
+				const fittedDesc = fitMeasured(description, descriptionRoom);
+				shown = fittedDesc.text;
+				shownWidth = fittedDesc.width;
 			} else if (description && item.disabledReason !== undefined) {
 				// Too narrow for the description column: a refused row keeps its reason right after its name.
-				const reasonCells = Math.min(visibleWidth(description), Math.max(minDescription, cells - visibleWidth(name) - 2));
-				label = fit(name, Math.max(1, cells - 2 - reasonCells));
+				const descWidth = visibleWidth(description);
+				const resolvedNameWidth = nameWidth ?? visibleWidth(name);
+				const reasonCells = Math.min(descWidth, Math.max(minDescription, cells - resolvedNameWidth - 2));
+				const fittedLabel = fitMeasured(name, Math.max(1, cells - 2 - reasonCells), resolvedNameWidth);
+				label = fittedLabel.text;
+				labelWidth = fittedLabel.width;
 				gap = "  ";
-				shown = fit(description, Math.max(1, cells - visibleWidth(label) - 2));
+				const fittedDesc = fitMeasured(description, Math.max(1, cells - labelWidth - 2), descWidth);
+				shown = fittedDesc.text;
+				shownWidth = fittedDesc.width;
+			} else {
+				const fittedLabel = fitMeasured(name, cells, nameWidth);
+				label = fittedLabel.text;
+				labelWidth = fittedLabel.width;
 			}
 			const head = shown ? `${label}${gap}${shown}` : label;
+			const headWidth = shown ? labelWidth + gap.length + shownWidth : labelWidth;
 			const tail = showGroup
-				? `${" ".repeat(Math.max(2, cells - visibleWidth(head) - visibleWidth(group)))}${theme.fg("annotation", group)}`
+				? `${" ".repeat(Math.max(2, cells - headWidth - groupWidth))}${theme.fg("annotation", group)}`
 				: "";
 			if (selected) return `${theme.style("selectedOption", `${lead}${head}`, { bold: true })}${tail}`;
 			return `${lead}${label}${shown ? theme.fg("menuDescription", `${gap}${shown}`) : ""}${tail}`;
 		};
 		const items = composed
-			? visible.map((item, index) => slashRow(item, range !== undefined && range.startIndex + index === focused))
+			? visible.map((item, index) => slashRow(item, index, range !== undefined && range.startIndex + index === focused))
 			: engineItems;
 		const selected = Math.max(
 			0,
