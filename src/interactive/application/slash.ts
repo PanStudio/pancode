@@ -89,6 +89,7 @@ export function createAppSlash(scope: ApplicationScope) {
 		chatPanel: {
 			appendReplayBlock: (...args) => chatRenderer.mutate(() => chatPanel.appendReplayBlock(...args)),
 			appendUser: (text, status) => chatRenderer.mutate(() => chatPanel.appendUser(text, status)),
+			stagePendingUser: (text, note) => chatPanel.stagePendingUser(text, note),
 		},
 		beforeSemanticSubmit: () => chatRenderer.flush(),
 		returnToLiveEdge: liveEdge,

@@ -142,7 +142,7 @@ function appendSubmittedTurn(
 	state: ChatLoopSubmitState,
 	input: SubmitCommitInput,
 ): { userTurnId: string | null; turnIndex: number } {
-	const { context, deps, emit, middlewareToolChoice, operatorTurnIndex, persistence } = loop;
+	const { context, deps, emit, middlewareToolChoice, operatorTurnIndex, persistence, queues } = loop;
 	const { options, agentRuntime, interrupted, reservedUserTurnId, operatorText, referencedPaths, submittedText } = input;
 	// 5. Append the user turn, then stamp and persist the snapshot.
 	// PendingSkillRequest is intent only; SkillActivation ledger entries
@@ -186,10 +186,13 @@ function appendSubmittedTurn(
 	// An interrupt was submitted while a run was active, so no caller drew
 	// it in the transcript; render it here, after the cancel notice and the
 	// cancelled run's leftovers, which is the order the ledger has. A queued
-	// entry sent from idle has no caller to draw it either. A framed batch is
-	// emitted here once, with its members, and never before.
+	// entry sent from idle (or stranded constrained template) has no caller to
+	// draw it either. Retire detached preview IDs synchronously right before
+	// emitting so the delivery paint replaces the preview without a duplicate or
+	// blank frame.
 	const batch = options.queuedBatch;
-	if (batch !== undefined)
+	if (batch !== undefined) {
+		queues.finishPendingDelivery(batch.members.map((member) => member.id));
 		emit({
 			type: "queued_user_turn",
 			text: batch.renderedText,
@@ -197,20 +200,31 @@ function appendSubmittedTurn(
 			members: [...batch.members],
 			clientOwnedPrompt: false,
 		});
-	else if (
-		interrupted ||
-		(options.steering === "interrupt" && (options.queued !== undefined || options.continuesMessage !== undefined))
-	)
-		emit({
-			type: "queued_user_turn",
-			text: operatorText,
-			kind: "interrupt",
-			...(options.display ? { display: options.display } : {}),
-			...(options.origin !== undefined ? { origin: options.origin } : {}),
-			// A server-assembled replacement (a send-now or a triage interrupt continuing a queued message) is mail the
-			// client never held; only a prompt the client submitted itself is already on its side.
-			clientOwnedPrompt: options.queued === undefined && options.continuesMessage === undefined,
-		});
+	} else {
+		const pendingId = options.queued?.id ?? options.continuesMessage?.id;
+		if (pendingId !== undefined) queues.finishPendingDelivery([pendingId]);
+		if (options.queued !== undefined && options.origin === undefined) {
+			const display = options.display ?? options.queued.display;
+			emit({
+				type: "queued_user_turn",
+				text: operatorText,
+				kind: interrupted ? "interrupt" : options.queued.kind,
+				...(display !== undefined ? { display } : {}),
+				clientOwnedPrompt: false,
+			});
+		} else if (interrupted || (options.steering === "interrupt" && options.continuesMessage !== undefined)) {
+			emit({
+				type: "queued_user_turn",
+				text: operatorText,
+				kind: "interrupt",
+				...(options.display ? { display: options.display } : {}),
+				...(options.origin !== undefined ? { origin: options.origin } : {}),
+				// A server-assembled replacement (a send-now or a triage interrupt continuing a queued message) is mail the
+				// client never held; only a prompt the client submitted itself is already on its side.
+				clientOwnedPrompt: options.queued === undefined && options.continuesMessage === undefined,
+			});
+		}
+	}
 	return { userTurnId, turnIndex };
 }
 

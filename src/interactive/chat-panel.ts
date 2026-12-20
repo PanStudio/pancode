@@ -4,7 +4,7 @@
 import type { OutputStyle } from "../core/defaults.js";
 import type { TelemetryView } from "../domains/telemetry/contract.js";
 import type { Component } from "../engine/tui.js";
-import type { ChatLoopEvent } from "../session-control/chat-loop.js";
+import type { ChatLoopEvent, PendingOperatorMessage } from "../session-control/chat-loop.js";
 import type { ViewArtifact } from "../session-control/view-artifacts.js";
 import type { WorkerEntryState } from "../session-control/worker-stream.js";
 import type { SealedCompletion } from "../tools/finish.js";
@@ -15,6 +15,7 @@ import { createChatCache } from "./chat-panel/cache.js";
 import { createChatEvents } from "./chat-panel/events.js";
 import { createChatFrame } from "./chat-panel/frame.js";
 import { collectInspectionArtifacts } from "./chat-panel/inspection.js";
+import { createChatQueueTail } from "./chat-panel/queue-tail.js";
 import { createChatReceipts } from "./chat-panel/receipts.js";
 import { createChatRunSettle } from "./chat-panel/run-settle.js";
 import type { ChatPanelScope } from "./chat-panel/scope.js";
@@ -89,6 +90,11 @@ export interface ChatPanel extends Component {
 	 * admission is visibly not the durable turn it will become.
 	 */
 	appendUser(text: string, status?: () => UserTurnStatus, origin?: string): void;
+	/**
+	 * Stage an unacknowledged local prompt in the transient queue tail until the loop queues, admits or refuses it.
+	 * Returns an idempotent dismissal callback invalidated on panel reset.
+	 */
+	stagePendingUser(text: string, note?: string): () => void;
 	/** Something else was submitted since the last failed turn, so ↑ no longer recalls that turn's prompt. */
 	forgetPromptRecall(): void;
 	/**
@@ -132,7 +138,12 @@ export interface ChatPanel extends Component {
 	/** The newest layout of the reply's open text segment; null once it settles or before its first frame. */
 	liveTextRender(): LiveTextRender | null;
 	/** The frame `render` would return, as the row pieces it is made of, laid out first around `viewport`. */
-	renderRegions(width: number, viewport?: TranscriptViewport, belowRows?: number): ChatPanelRegions;
+	renderRegions(
+		width: number,
+		viewport?: TranscriptViewport,
+		belowRows?: number,
+		previewBudget?: number,
+	): ChatPanelRegions;
 	/** Clears the visible transcript. /new uses this after rotating the session. */
 	reset(): void;
 }
@@ -203,6 +214,8 @@ export interface ChatPanelOptions {
 	 * Without it, or without `scheduleIdle`, a layout change renders every entry in its frame.
 	 */
 	deferRelayout?: boolean;
+	/** Read-only snapshot of operator messages queued or in transfer to the engine, for the live preview tail. */
+	getPendingOperatorMessages?: () => readonly PendingOperatorMessage[];
 	/** Ask for a frame when the panel changes outside an event, as when an edit's diff finishes computing. */
 	requestRender?: () => void;
 	/** Shared motion clock for the one-shot 220 ms live turn receipt settle. */
@@ -361,6 +374,9 @@ export function createChatPanel(options: ChatPanelOptions = {}): ChatPanel {
 		get runSettle() {
 			return runSettle;
 		},
+		get queueTail() {
+			return queueTail;
+		},
 		pendingPrompt: undefined,
 		get frame() {
 			return frame;
@@ -379,6 +395,7 @@ export function createChatPanel(options: ChatPanelOptions = {}): ChatPanel {
 	const { insertEntryAt, appendRow } = segments;
 	const toolEvents = createChatToolEvents(scope);
 	const runSettle = createChatRunSettle(scope);
+	const queueTail = createChatQueueTail(scope);
 	const frame = createChatFrame(scope);
 	const { render, renderFrame } = frame;
 	const events = createChatEvents(scope);
@@ -386,6 +403,7 @@ export function createChatPanel(options: ChatPanelOptions = {}): ChatPanel {
 
 	return {
 		forgetPromptRecall,
+		stagePendingUser: queueTail.stagePendingUser,
 		appendUser(text: string, status?: () => UserTurnStatus, origin?: string): void {
 			// A prompt opens the next turn, whose retries are not the last receipt's.
 			scope.lastSettledReceipt = null;
@@ -514,6 +532,7 @@ export function createChatPanel(options: ChatPanelOptions = {}): ChatPanel {
 			workerEntries.clear();
 			dispatchGroups.clear();
 			receipts.reset();
+			queueTail.reset();
 			clearRenderCaches();
 			markDirty();
 		},

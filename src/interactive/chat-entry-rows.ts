@@ -304,6 +304,195 @@ function trimLeadingBlanks(rows: string[]): string[] {
 const SKILL_INVOCATION = /^\/skill\s+\S+/u;
 const LOOP_LABEL_CHARS = 32;
 
+/** Render the typed body lines of an operator prompt under `prefix`, preserving blank lines and `/skill` highlighting. */
+function renderUserPromptBodyLines(
+	text: string,
+	prefix: string,
+	gutterWidth: number,
+	contentWidth: number,
+	committed: boolean,
+	marks: boolean,
+	maxWidth?: number,
+): string[] {
+	const rendered: string[] = [];
+	const sourceLines = text.split("\n");
+	// A `/skill <name>` prompt leads with the command in the slash-command
+	// accent, so an explicit skill invocation reads as one rather than as prose.
+	const invocation = SKILL_INVOCATION.exec(sourceLines[0] ?? "");
+	if (invocation?.[0] !== undefined) {
+		sourceLines[0] = `${pancodeTheme().style("guidance", invocation[0], { bold: committed })}${committed ? SGR_BOLD : ""}${(sourceLines[0] ?? "").slice(invocation[0].length)}`;
+	}
+	for (const sourceLine of sourceLines) {
+		// With copy marks, the bar is not copied and a wrapped prompt line copies as the one line it was typed as (#453).
+		let above: string | null = null;
+		const wrapSource = { text: stripTerminalSequences(sourceLine), at: 0 };
+		for (const rawRow of wrapTextWithAnsi(sourceLine, contentWidth)) {
+			const row =
+				maxWidth !== undefined && visibleWidth(rawRow) > contentWidth
+					? truncateToWidth(rawRow, contentWidth, "", false)
+					: rawRow;
+			const styled = pancodeTheme().base(
+				"userProse",
+				committed && row.length > 0 ? `${SGR_BOLD}${row}${SGR_BOLD_OFF}` : row,
+			);
+			const rawLine = `${prefix}${styled}`;
+			const line =
+				maxWidth !== undefined && visibleWidth(rawLine) > maxWidth
+					? truncateToWidth(rawLine, maxWidth, "", false)
+					: rawLine;
+			if (!marks) {
+				rendered.push(line);
+				continue;
+			}
+			const plain = stripTerminalSequences(row);
+			const kind =
+				above === null
+					? "row"
+					: continuationMark(above, plain, contentWidth, wrapSource) === COPY_TIGHT_MARK
+						? "tight"
+						: "join";
+			rendered.push(`${copyMark(kind, gutterWidth)}${line}`);
+			above = plain;
+		}
+	}
+	return rendered;
+}
+
+/** Pending-gutter geometry at `width`: 2 cells normally, 1 bare bar at width 2, and 0 cells at width 1. */
+function pendingGutter(width: number): { gutterWidth: number; contentWidth: number; prefix: string } {
+	if (width > PROSE_GUTTER_WIDTH) {
+		return { gutterWidth: PROSE_GUTTER_WIDTH, contentWidth: width - PROSE_GUTTER_WIDTH, prefix: USER_PREFIX_PENDING() };
+	}
+	if (width === PROSE_GUTTER_WIDTH) {
+		return { gutterWidth: 1, contentWidth: 1, prefix: `${SECONDARY()}${USER_BAR}${RESET}` };
+	}
+	return { gutterWidth: 0, contentWidth: Math.max(1, width), prefix: "" };
+}
+
+/** Fit the queued/sending speaker header unstyled first, then paint spans so narrow panes degrade cleanly. */
+function renderQueuedHeader(
+	state: "queued" | "sending",
+	kind: "steer" | "follow-up",
+	held: boolean,
+	prefix: string,
+	gutterWidth: number,
+	contentWidth: number,
+	width: number,
+	marks: boolean,
+): string {
+	const theme = pancodeTheme();
+	const sepPlain = ` ${GLYPH.sep} `;
+	const sepStyled = dimText(sepPlain);
+	let body: string;
+	if (state === "sending") {
+		const full = `You${sepPlain}sending`;
+		if (visibleWidth(full) <= contentWidth) {
+			body = `${dimText("You")}${sepStyled}${dimText("sending")}`;
+		} else if (visibleWidth("sending") <= contentWidth) {
+			body = dimText("sending");
+		} else {
+			body = dimText(truncateToWidth("sending", contentWidth, "", false));
+		}
+	} else {
+		const slotWord = held ? "held" : kind === "steer" ? "steer" : "later";
+		const slotStyled = held ? theme.fg("warning", "held") : dimText(slotWord);
+		const full = `You${sepPlain}queued${sepPlain}${slotWord}`;
+		const medium = `You${sepPlain}queued`;
+		const single = held ? "held" : "queued";
+		const singleStyled = held ? theme.fg("warning", "held") : theme.fg("attention", "queued");
+		if (visibleWidth(full) <= contentWidth) {
+			body = `${dimText("You")}${sepStyled}${theme.fg("attention", "queued")}${sepStyled}${slotStyled}`;
+		} else if (visibleWidth(medium) <= contentWidth) {
+			body = `${dimText("You")}${sepStyled}${theme.fg("attention", "queued")}`;
+		} else if (visibleWidth(single) <= contentWidth) {
+			body = singleStyled;
+		} else {
+			const fitted = truncateToWidth(single, contentWidth, "", false);
+			body = held ? theme.fg("warning", fitted) : theme.fg("attention", fitted);
+		}
+	}
+	const raw = `${prefix}${body}`;
+	const line = visibleWidth(raw) <= width ? raw : truncateToWidth(raw, width, "", false);
+	return marks && gutterWidth > 0 ? `${copyMark("row", gutterWidth)}${line}` : line;
+}
+
+export interface QueuedUserRenderOptions {
+	text: string;
+	width: number;
+	state: "queued" | "sending";
+	kind?: "steer" | "follow-up";
+	held?: boolean;
+	note?: string;
+	marks?: boolean;
+}
+
+/**
+ * Render one transient queued or locally staged operator prompt block for the live queue tail.
+ * Never emits OSC 133 prompt navigation stops; fits every row to `width` (#257) and applies
+ * fullscreen copy marks so body selection copies the typed words without chrome (#453).
+ */
+export function renderQueuedUserLines(options: QueuedUserRenderOptions): string[] {
+	const width = Math.floor(options.width);
+	if (width <= 0) return [];
+	const marks = options.marks === true;
+	const kind = options.kind ?? "steer";
+	const held = options.held === true;
+	const { gutterWidth, contentWidth, prefix } = pendingGutter(width);
+	const sanitizedText = sanitizeMultilineDisplayText(options.text).text;
+	const rendered: string[] = [
+		renderQueuedHeader(options.state, kind, held, prefix, gutterWidth, contentWidth, width, marks),
+		...renderUserPromptBodyLines(sanitizedText, prefix, gutterWidth, contentWidth, false, marks, width),
+	];
+	if (options.note !== undefined && options.note.trim().length > 0) {
+		const sanitizedNote = sanitizeMultilineDisplayText(options.note).text;
+		const noteIndent = width > PROSE_GUTTER_WIDTH ? PROSE_GUTTER : width === PROSE_GUTTER_WIDTH ? " " : "";
+		const noteWidth = Math.max(1, width - noteIndent.length);
+		const theme = pancodeTheme();
+		for (const noteLine of sanitizedNote.split("\n")) {
+			for (const rawRow of wrapTextWithAnsi(noteLine, noteWidth)) {
+				const fitted = visibleWidth(rawRow) <= noteWidth ? rawRow : truncateToWidth(rawRow, noteWidth, "", false);
+				const raw = `${noteIndent}${theme.fg("annotation", fitted)}`;
+				const line = visibleWidth(raw) <= width ? raw : truncateToWidth(raw, width, "", false);
+				rendered.push(marks && noteIndent.length > 0 ? `${copyMark("row", noteIndent.length)}${line}` : line);
+			}
+		}
+	}
+	return rendered;
+}
+
+/**
+ * Single-row fallback for very short viewports (budget === 1): a fitted status word plus flattened text preview
+ * instead of a bare header with no prompt words.
+ */
+export function renderQueuedUserCompactRow(options: QueuedUserRenderOptions): string {
+	const width = Math.floor(options.width);
+	if (width <= 0) return "";
+	const marks = options.marks === true;
+	const held = options.held === true;
+	const theme = pancodeTheme();
+	const { gutterWidth, contentWidth, prefix } = pendingGutter(width);
+	const labelWord = options.state === "sending" ? "sending" : held ? "held" : "queued";
+	const styleLabel = (word: string): string =>
+		options.state === "sending" ? dimText(word) : held ? theme.fg("warning", word) : theme.fg("attention", word);
+	const flatText = sanitizeMultilineDisplayText(options.text).text.replace(/\s+/gu, " ").trim();
+	const sepPlain = ` ${GLYPH.sep} `;
+	const neededWithPreview = visibleWidth(labelWord) + visibleWidth(sepPlain) + 1;
+	let body: string;
+	if (flatText.length > 0 && contentWidth >= neededWithPreview) {
+		const room = contentWidth - visibleWidth(labelWord) - visibleWidth(sepPlain);
+		const ellipsis = visibleWidth(GLYPH.ellipsis) <= room ? GLYPH.ellipsis : "";
+		const preview = visibleWidth(flatText) <= room ? flatText : truncateToWidth(flatText, room, ellipsis, false);
+		body = `${styleLabel(labelWord)}${dimText(sepPlain)}${theme.base("userProse", preview)}`;
+	} else {
+		const fitted =
+			visibleWidth(labelWord) <= contentWidth ? labelWord : truncateToWidth(labelWord, contentWidth, "", false);
+		body = styleLabel(fitted);
+	}
+	const raw = `${prefix}${body}`;
+	const line = visibleWidth(raw) <= width ? raw : truncateToWidth(raw, width, "", false);
+	return marks && gutterWidth > 0 ? `${copyMark("row", gutterWidth)}${line}` : line;
+}
+
 export function renderUserLines(
 	text: string,
 	width: number,
@@ -312,7 +501,7 @@ export function renderUserLines(
 	marks = false,
 ): string[] {
 	// A pending row whose submit joined the active run's queue hides here:
-	// the queue panel shows it until injection paints the turn.
+	// the live queue preview tail shows it until delivery commits the turn.
 	if (status === "queued") return [];
 	const contentWidth = Math.max(1, width - PROSE_GUTTER_WIDTH);
 	const scheduled = /^job (\S+) (\S+)$/u.exec(origin ?? "");
@@ -345,35 +534,8 @@ export function renderUserLines(
 			width,
 			marks,
 		),
+		...renderUserPromptBodyLines(text, prefix, PROSE_GUTTER_WIDTH, contentWidth, committed, marks),
 	];
-	const sourceLines = text.split("\n");
-	// A `/skill <name>` prompt leads with the command in the slash-command
-	// accent, so an explicit skill invocation reads as one rather than as prose.
-	const invocation = SKILL_INVOCATION.exec(sourceLines[0] ?? "");
-	if (invocation?.[0] !== undefined) {
-		sourceLines[0] = `${pancodeTheme().style("guidance", invocation[0], { bold: committed })}${committed ? SGR_BOLD : ""}${(sourceLines[0] ?? "").slice(invocation[0].length)}`;
-	}
-	for (const sourceLine of sourceLines) {
-		// With copy marks, the bar is not copied and a wrapped prompt line copies as the one line it was typed as (#453).
-		let above: string | null = null;
-		const wrapSource = { text: stripTerminalSequences(sourceLine), at: 0 };
-		for (const row of wrapTextWithAnsi(sourceLine, contentWidth)) {
-			const line = `${prefix}${pancodeTheme().base("userProse", committed && row.length > 0 ? `${SGR_BOLD}${row}${SGR_BOLD_OFF}` : row)}`;
-			if (!marks) {
-				rendered.push(line);
-				continue;
-			}
-			const plain = stripTerminalSequences(row);
-			const kind =
-				above === null
-					? "row"
-					: continuationMark(above, plain, contentWidth, wrapSource) === COPY_TIGHT_MARK
-						? "tight"
-						: "join";
-			rendered.push(`${copyMark(kind, PROSE_GUTTER_WIDTH)}${line}`);
-			above = plain;
-		}
-	}
 	if (rendered[0] !== undefined) rendered[0] = `${OSC133_PROMPT_START}${rendered[0]}`;
 	if (!committed) {
 		const tail =

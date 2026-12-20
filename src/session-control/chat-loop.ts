@@ -95,6 +95,7 @@ import type { TriageSystemOne } from "./steering-triage.js";
 import type { LiveContextUsage, TurnContextDeps } from "./turn-context.js";
 import type { TurnOutcomeCollector } from "./turn-outcome-collector.js";
 import type {
+	PendingOperatorMessage,
 	PromptBatch,
 	QueueContinuation,
 	QueuedChatMessage,
@@ -113,7 +114,7 @@ import {
 	type TurnPreparationStep,
 } from "./turn-state.js";
 
-export type { QueuedChatMessage } from "./turn-queues.js";
+export type { PendingOperatorMessage, QueuedChatMessage } from "./turn-queues.js";
 export type { MovedRoute, RetryStatusPayload, RetryStatusPhase } from "./turn-recovery.js";
 export type { ChatLoopRunSnapshot } from "./turn-state.js";
 
@@ -533,6 +534,8 @@ export interface ChatLoop {
 	queueFollowUp(text: string, display?: { text: string; note?: string }, origin?: string): boolean;
 	/** The queued entries still in PanCode's hands, in delivery order. */
 	queueEntries(): QueuedChatMessage[];
+	/** Read-only snapshot of operator messages queued or in transfer to the engine, in delivery order. */
+	pendingOperatorMessages?(): readonly PendingOperatorMessage[];
 	/** Remove one queued entry; returns it, or null when it already left the queue. `reason` is recorded, never acted on. */
 	removeQueuedEntry(id: string, reason?: QueueRemovalReason): QueuedChatMessage | null;
 	/** Move one queued entry up (-1) or down (+1) in delivery order. */
@@ -1112,6 +1115,7 @@ export function createChatLoop(deps: CreateChatLoopDeps): ChatLoop {
 		queueFollowUp: (text, display, origin) =>
 			queuedForTriage(queues.queueFollowUp(text, display, origin === undefined ? undefined : { origin })),
 		queueEntries: () => queues.entries(),
+		pendingOperatorMessages: () => queues.pendingOperatorMessages(),
 		removeQueuedEntry: (id, reason) => queues.removeEntry(id, reason),
 		takeQueuedBatch: (expectedHeadId) => queues.takeLeadingBatch(expectedHeadId),
 		moveQueuedEntry: (id, delta) => queues.moveEntry(id, delta),
