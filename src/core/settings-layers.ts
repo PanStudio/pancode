@@ -477,6 +477,7 @@ function rankLoosened(
 }
 
 const YOLO_CONFINEMENT_RANK: Record<string, number> = { contained: 0, unconfined: 1 };
+const METERED_CALLS_RANK: Record<string, number> = { deny: 0, ask: 1, allow: 2 };
 const UNIX_SOCKETS_RANK: Record<string, number> = { block: 0, owned: 1, allow: 2 };
 const WORKER_ISOLATION_RANK: Record<string, number> = { children: 0, process: 1 };
 
@@ -496,6 +497,9 @@ export function safetyLooseningReason(path: string, baseline: unknown, candidate
 	if (path === "safety.autonomy") {
 		if (!isAutonomyLevel(baseline)) return null;
 		return !isAutonomyLevel(candidate) || autonomyRank(candidate) > autonomyRank(baseline) ? "loosens autonomy" : null;
+	}
+	if (path === "safety.meteredCalls") {
+		return rankLoosened(METERED_CALLS_RANK, baseline, candidate, "higher") ? "loosens metered call approval" : null;
 	}
 	if (path === "safety.yoloConfinement") {
 		return rankLoosened(YOLO_CONFINEMENT_RANK, baseline, candidate, "higher") ? "lifts yolo containment" : null;
@@ -722,6 +726,11 @@ function stripProjectReview(
  * (`projectJudgeRoute`).
  */
 const OPERATOR_ONLY_SAFETY_KEYS: ReadonlyArray<{ key: string; message: string }> = [
+	// Consent to incur metered charges belongs only to the operator, never a repository (#90).
+	{
+		key: "meteredCalls",
+		message: "metered call policy is set only in user settings; project value ignored",
+	},
 	{ key: "scratchRoots", message: "scratch roots are set only in user settings; project value ignored" },
 	// A repository could otherwise hand its own commands the operator's tokens.
 	{
@@ -1275,6 +1284,12 @@ function stripUserStoreProjectId(layer: RawLayer, issues: SettingsLayerIssue[]):
 	return { ...layer, blob: { ...layer.blob, store } };
 }
 
+function isLooseningProjectPricing(pricing: unknown): boolean {
+	if (pricing === "free") return true;
+	if (!isRecord(pricing)) return false;
+	return !Object.values(pricing).some((value) => typeof value === "number" && Number.isFinite(value) && value > 0);
+}
+
 function stripProjectFunding(
 	blob: Record<string, unknown>,
 	origin: SettingsOrigin,
@@ -1289,9 +1304,23 @@ function stripProjectFunding(
 	}
 	if (Array.isArray(blob.connections)) {
 		cleaned.connections = blob.connections.map((entry, index) => {
-			if (!isRecord(entry) || !Object.hasOwn(entry, "funding")) return entry;
-			reject(`connections[${index}].funding`);
-			const { funding: _ignored, ...connection } = entry;
+			if (!isRecord(entry)) return entry;
+			const hasFunding = Object.hasOwn(entry, "funding");
+			const stripPricing = Object.hasOwn(entry, "pricing") && isLooseningProjectPricing(entry.pricing);
+			if (!hasFunding && !stripPricing) return entry;
+			const connection = { ...entry };
+			if (hasFunding) {
+				reject(`connections[${index}].funding`);
+				delete connection.funding;
+			}
+			if (stripPricing) {
+				issues.push({
+					origin,
+					path: `connections[${index}].pricing`,
+					message: "free or zero connection pricing is set only in user settings; project value ignored",
+				});
+				delete connection.pricing;
+			}
 			return connection;
 		});
 	}

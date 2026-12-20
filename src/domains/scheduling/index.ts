@@ -3,6 +3,8 @@
 export {
 	budgetRemainingText,
 	describeBudgetBlock,
+	isMeteredCall,
+	type MeteredCallRoute,
 	readBudgetBlock,
 	SESSION_COST_CEILING_SETTING,
 } from "./budget.js";
@@ -22,3 +24,11 @@ export {
 } from "./job-model.js";
 export { createJobStore } from "./job-store.js";
 export type * from "./job-types.js";
+export {
+	assertStandaloneMeteredCallPolicy,
+	MeteredConnectionApprovalError,
+	type MeteredDenialReason,
+	type MeteredRuntimeSummary,
+	type MeteredTarget,
+	resolveMeteredRouteFacts,
+} from "./metered-approval.js";

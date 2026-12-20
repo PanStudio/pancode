@@ -564,6 +564,16 @@ export const SETTINGS_COPY: Readonly<Partial<Record<SettingsLeafPath | SettingsC
 			yolo: "Skip approval prompts. In contained mode, actions that need your approval are refused instead.",
 		},
 	},
+	"safety.meteredCalls": {
+		label: "Metered API calls",
+		description:
+			"Control whether PanCode asks before using a metered pay-per-token connection in a session. User settings only.",
+		values: {
+			ask: "ask once per connection per session before sending metered calls",
+			allow: "allow metered calls without asking, including unattended runs",
+			deny: "refuse metered calls even if approved earlier in the session",
+		},
+	},
 	"safety.limits.sessionCostUsd": {
 		label: "Session cost limit",
 		description:

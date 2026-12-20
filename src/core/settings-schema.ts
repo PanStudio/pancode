@@ -56,6 +56,8 @@ export const MEMORY_LESSONS_MODES = ["off", "rules", "agent", "side"] as const;
 export const SEMANTIC_MODALITIES = ["text", "image", "audio", "mixed"] as const;
 export const WORKING_SET_PROFILE_IDS = ["default", "data-analysis", "web-design"] as const;
 export const WORKSPACE_SNAPSHOT_MODES = ["auto", "off"] as const;
+/** Whether PanCode asks before calling a metered pay-per-token connection. */
+export const METERED_CALL_POLICIES = ["ask", "allow", "deny"] as const;
 /** The kinds of store `store.backend` selects. */
 export const STORE_BACKEND_KINDS = ["local", "shared", "s3"] as const;
 export const OUTPUT_STYLES = ["compact", "standard", "detailed"] as const;
@@ -976,6 +978,7 @@ export const SETTINGS_SCHEMA = {
 		safety: {
 			order: [
 				"autonomy",
+				"meteredCalls",
 				"sandbox",
 				"egress",
 				"homeReads",
@@ -1006,6 +1009,18 @@ export const SETTINGS_SCHEMA = {
 					place: at("safety", "Autonomy"),
 					flags: ["menu", "portable", "everyday"],
 					labels: { default: "Ask when needed", yolo: "YOLO (no approval prompts)" },
+				},
+				meteredCalls: {
+					check: oneOf(METERED_CALL_POLICIES),
+					default: "ask",
+					kind: "hotReload",
+					place: at("safety", "Spending & tool limits"),
+					flags: ["menu", "everyday"],
+					labels: {
+						ask: "Ask once per connection",
+						allow: "Allow without asking",
+						deny: "Deny metered calls",
+					},
 				},
 				limits: {
 					kind: "nextTurn",

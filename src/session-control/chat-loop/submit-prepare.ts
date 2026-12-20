@@ -360,7 +360,10 @@ export async function prepareSubmittedTurn(
 			try {
 				const question = operatorText.trim() || "Describe the attached image and any visible text.";
 				markPreparationStep("images");
-				const analysis = await sidecar.analyze(options.images, question, controller.signal);
+				const analysis = await sidecar.analyze(options.images, question, controller.signal, {
+					interaction: "foreground",
+					origin: "vision sidecar (image submit)",
+				});
 				if (controller.signal.aborted || !admissionCurrent()) return null;
 				sidecarObservation = visionObservationText(analysis);
 				text = [operatorText, sidecarObservation].filter(Boolean).join("\n\n");

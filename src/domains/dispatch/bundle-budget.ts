@@ -15,6 +15,7 @@ import {
 	SessionCostCeilingError,
 	sessionCeilingReached,
 } from "../scheduling/budget.js";
+import { MeteredConnectionApprovalError, type MeteredTarget } from "../scheduling/index.js";
 import { describeProviderQuotaDenial, PROVIDER_QUOTA_DENIED_REASON } from "./admission.js";
 import type { DispatchRuntime } from "./bundle-runtime.js";
 import {
@@ -256,6 +257,7 @@ export function createBudgetGate(rt: DispatchRuntime) {
 			connection?: Pick<ResolvedConnection, "modelCapabilities">;
 		},
 		signal?: AbortSignal,
+		meteredTarget?: MeteredTarget,
 	): Promise<void> {
 		const estimateUsd = conservativeRouteAdmissionEstimateUsd(
 			pricing,
@@ -265,17 +267,26 @@ export function createBudgetGate(rt: DispatchRuntime) {
 		);
 		const intentRefusal = intentCeilingRefusal(req, estimateUsd);
 		if (intentRefusal !== null) refuseForBudget(intentRefusal);
-		if (budgetExemptRoute(pricing)) return;
 		try {
+			if (budgetExemptRoute(pricing)) {
+				if (meteredTarget !== undefined && scheduling.admitMeteredCall) {
+					await scheduling.admitMeteredCall(meteredTarget);
+				}
+				return;
+			}
 			if (scheduling.admitPaidRequest) {
 				await scheduling.admitPaidRequest({
 					waitForRaise: options?.budgetWaitForRaise === true,
+					...(meteredTarget !== undefined ? { target: meteredTarget } : {}),
 					additionalUsd: inFlightSpendUsd,
 					additionalPricing: inFlightPricing(),
 					getCeilingUsd: () => getEffectiveSettings()?.safety.limits.sessionCostUsd ?? scheduling.ceilingUsd(),
 					...(signal ? { signal } : {}),
 				});
 			} else {
+				if (meteredTarget !== undefined && scheduling.admitMeteredCall) {
+					await scheduling.admitMeteredCall(meteredTarget);
+				}
 				const refusal = sessionCeilingRefusal();
 				if (refusal !== null) throw refusal;
 			}
@@ -286,6 +297,13 @@ export function createBudgetGate(rt: DispatchRuntime) {
 					classification: { actionClass: "dispatch" },
 					decision: "denied",
 					reasonCode: SESSION_COST_CEILING_REASON,
+				});
+			} else if (error instanceof MeteredConnectionApprovalError) {
+				safety.decisions.recordToolCall?.({
+					tool: "dispatch",
+					classification: { actionClass: "dispatch" },
+					decision: "denied",
+					reasonCode: "metered-approval",
 				});
 			}
 			throw error;

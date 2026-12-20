@@ -10,6 +10,7 @@ import { observeCacheDeployment } from "../domains/providers/cache-deployment.js
 import { type EffectivePricing, resolveEffectivePricing } from "../domains/providers/catalog.js";
 import type { ConnectionStatus, ProvidersContract } from "../domains/providers/contract.js";
 import { canonicalEndpointKey, registerForegroundStream } from "../domains/providers/endpoint-capacity.js";
+import { resolveMeteredRouteFacts } from "../domains/scheduling/index.js";
 import type { CallJournalOptions } from "../domains/telemetry/call-scope.js";
 import { runPrewarmRound } from "../engine/prewarm.js";
 
@@ -39,6 +40,17 @@ async function warmWorkerConnection(
 	if (!runtime || connection.cache?.warm?.startup !== true || connection.cache.retention === "none") return;
 	if (connection.pricing && connection.pricing !== "free" && Object.values(connection.pricing).some((rate) => rate > 0))
 		return;
+	const pricing = resolveEffectivePricing(connection, runtime, modelId);
+	// Never warm a metered worker route at startup, even with operator consent (#90).
+	const facts = resolveMeteredRouteFacts(input.settings, {
+		connectionId: connection.id,
+		runtimeId: runtime.id,
+		wireModelId: modelId,
+		connection,
+		runtime,
+		pricing,
+	});
+	if (facts.metered) return;
 	const identity = JSON.stringify(connection);
 	const signal = AbortSignal.any([
 		input.signal,
@@ -64,11 +76,7 @@ async function warmWorkerConnection(
 		input.providers.knowledgeBase?.lookup(modelId, runtime.id) ?? null,
 	);
 	const release = registerForegroundStream(deployment.endpoint);
-	const telemetry = input.callJournal?.(
-		connection.id,
-		runtime.id,
-		resolveEffectivePricing(connection, runtime, modelId).pricedBy,
-	);
+	const telemetry = input.callJournal?.(connection.id, runtime.id, pricing.pricedBy);
 	try {
 		await (input.warm ?? runPrewarmRound)({
 			...(telemetry ? { telemetry } : {}),

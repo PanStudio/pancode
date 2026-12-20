@@ -34,6 +34,7 @@ import {
 } from "../providers/index.js";
 import { openCallScope } from "../telemetry/index.js";
 import {
+	type AdmitBackgroundMeteredCall,
 	type AdmitBackgroundModelFlow,
 	type BackgroundBudgetInputs,
 	type BackgroundCallJournal,
@@ -62,6 +63,8 @@ export interface NextPromptSuggestionInput {
 	readonly lastAssistantSummary: string;
 	readonly activeTasks?: readonly string[];
 	readonly recentTools?: readonly string[];
+	/** Originating session id when known, so metered admission cannot borrow another session's grant (#90). */
+	readonly sessionId?: string | null | undefined;
 }
 
 export type NextPromptSuggestionSkipReason =
@@ -119,6 +122,7 @@ export interface NextPromptSuggestionServiceOptions {
 	readonly bus?: Pick<TelemetryHub, "emit"> | null;
 	readonly admitModelFlow: AdmitBackgroundModelFlow;
 	readonly sessionSpendUsd?: () => number;
+	readonly admitMeteredCall?: AdmitBackgroundMeteredCall;
 	readonly callJournal: BackgroundCallJournal;
 	/** Hard per-call timeout cap in ms (bounded by `settings.context.memory.timeoutMs`). */
 	readonly timeoutMs?: number;
@@ -562,11 +566,23 @@ export async function generateNextPromptSuggestions(
 	);
 	const maxTokens = Math.max(64, Math.min(options.maxTokens ?? DEFAULT_SUGGESTION_MAX_TOKENS, 256));
 
+	let originSessionId: string | undefined = input.sessionId ?? options.callJournal.currentSessionId?.() ?? undefined;
+	const admitMetered = options.admitMeteredCall;
 	// Omit `sideShare`: `"suggest"` is journaled under `role: "helper"` (not `"memory"`)
 	// and must never consume memory's `SIDE_SHARE_FREE_CALLS` or leave ghost holds on it.
 	const budget: BackgroundBudgetInputs = {
 		settings: snapshot,
 		...(options.sessionSpendUsd === undefined ? {} : { sessionSpendUsd: options.sessionSpendUsd }),
+		...(originSessionId !== undefined ? { sessionId: originSessionId } : {}),
+		...(admitMetered === undefined
+			? {}
+			: {
+					admitMeteredCall: (target) =>
+						admitMetered({
+							...target,
+							...(target.sessionId === undefined && originSessionId !== undefined ? { sessionId: originSessionId } : {}),
+						}),
+				}),
 	};
 
 	const combinedAdmitFlow: AdmitBackgroundModelFlow = (destination) => {
@@ -643,6 +659,9 @@ export async function generateNextPromptSuggestions(
 		const journalOptions = options.callJournal(connectionId, prepared.wireModelId, "suggest", prepared.origin);
 		if (journalOptions === undefined) {
 			return { status: "skipped", reason: "route_unavailable" };
+		}
+		if (originSessionId === undefined && journalOptions.origin !== null) {
+			originSessionId = journalOptions.origin.id;
 		}
 
 		const runtime = options.providers.getRuntime(journalOptions.runtimeId);

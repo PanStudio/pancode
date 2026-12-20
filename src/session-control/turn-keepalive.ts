@@ -56,6 +56,7 @@ type KeepaliveStopReason =
 	| "economics-unavailable"
 	| "below-threshold"
 	| "budget"
+	| "metered-approval"
 	| "refresh-failed"
 	| "refresh-missed"
 	| CacheKeepaliveRefusal;
@@ -79,6 +80,8 @@ export interface TurnKeepaliveDeps {
 	isCurrentRuntime: (runtime: AgentRuntime) => boolean;
 	/** False when spending `usd` more would reach the session cost ceiling. */
 	canSpend: (usd: number) => boolean;
+	/** Background metered-call consent check before each refresh (#90); returning false or throwing stops keepalive silently. */
+	admitRefresh?: (runtime: AgentRuntime, signal: AbortSignal) => Promise<boolean>;
 	/** Book one sent refresh in the session ledger; its call is journaled by its own scope (#434). */
 	record: (runtime: AgentRuntime, refresh: KeepaliveRefresh) => void;
 	/** The session journal that owns a refresh's call facts, as prewarm's does (#434). */
@@ -185,6 +188,19 @@ export function createTurnKeepalive(deps: TurnKeepaliveDeps): TurnKeepalive {
 		// An entry the provider dropped early makes the refresh a full write, so the ceiling is checked at that cold price.
 		// Budget ceilings stay USD-only where USD exists; subscription routes priced in nAIU carry no USD ceiling.
 		if (economics.unit === "usd" && !deps.canSpend(economics.warm + economics.miss)) return stop("budget");
+		if (deps.admitRefresh) {
+			try {
+				const admitted = await deps.admitRefresh(current.runtime, current.controller.signal);
+				if (!admitted) return stop("metered-approval");
+			} catch {
+				return stop("metered-approval");
+			}
+			if (run !== current) return;
+			if (!deps.enabled() || sessionDisabled) return stop("disabled");
+			if (!deps.isTurnActive()) return stop("turn-settled");
+			if (!deps.isCurrentRuntime(current.runtime)) return stop("runtime-changed");
+			if (deps.waitsOnOperator()) return stop("operator-wait");
+		}
 		const sentAt = now();
 		let message: CacheKeepaliveReply | null = null;
 		let error: string | null = null;

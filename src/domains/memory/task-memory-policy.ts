@@ -213,6 +213,8 @@ export type TaskMemoryPolicyReason =
 	| "time_budget"
 	/** The session's automatic memory spend is over `context.memory.sideShare` of its main spend. */
 	| "side_share"
+	/** Metered call policy (`safety.meteredCalls`) has no approval for this background destination (#90). */
+	| "metered_approval"
 	/** The model client threw: unreachable route, auth failure, malformed request. */
 	| "client_error"
 	/** Information-flow admission refused the request before inference. */

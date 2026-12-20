@@ -9,6 +9,7 @@ import type { WorkerGrantBinding } from "../../lib/worker-wire/spec-contract.js"
 import { isHoareResultContract } from "../agents/result-contract-types.js";
 import { persistWorkerContextSeed } from "../context/worker/store.js";
 import { mainGrantsUnavailable, withoutExecuteAutonomy } from "../safety/worker-permit.js";
+import { MeteredConnectionApprovalError, type MeteredTarget, resolveMeteredRouteFacts } from "../scheduling/index.js";
 import { withAcpDelegationRoute } from "./acp-delegation-lifecycle.js";
 import {
 	EXTERNAL_READ_APPROVAL_REQUIRED,
@@ -28,7 +29,7 @@ import {
 } from "./bundle-support.js";
 import type { ProbeClaim } from "./bundle-types.js";
 import type { DispatchAdmissionObserver, DispatchPreparationOptions, DispatchRequest } from "./contract.js";
-import { judgeRoutedPermit, operatorAdmissionAutonomy } from "./envelope-stage.js";
+import { type EffectiveSettings, judgeRoutedPermit, operatorAdmissionAutonomy } from "./envelope-stage.js";
 import { dispatchResultContract } from "./execution-role.js";
 import type { FleetChangeReturn } from "./fleet-change-return.js";
 import { assertFleetProjectAuthority, verifyFleetProject } from "./fleet-project-verification.js";
@@ -321,6 +322,41 @@ export async function delegateToAcpPeer(rt: DispatchRuntime, attempt: OpenedAtte
 	}
 }
 
+function reverifyQueuedMeteredLaunch(input: {
+	target: MeteredTarget;
+	signal?: AbortSignal | undefined;
+	postSettings: EffectiveSettings;
+	preQueueConnectionConfigured: boolean;
+	preQueueOwner: string | null;
+	preQueueIdentity: string | null;
+	reqOwnerSessionId: string | null | undefined;
+	liveOwner: string | null;
+}): void {
+	input.signal?.throwIfAborted();
+	if (input.postSettings === undefined) return;
+	if (
+		input.preQueueConnectionConfigured &&
+		!input.postSettings.connections.some((entry) => entry.id === input.target.connectionId)
+	) {
+		throw new MeteredConnectionApprovalError(input.target, "approval unavailable");
+	}
+	const postFacts = resolveMeteredRouteFacts(input.postSettings, input.target);
+	if (!postFacts.metered) return;
+	const postPolicy = input.postSettings.safety.meteredCalls;
+	if (postPolicy === "deny") throw new MeteredConnectionApprovalError(input.target, "policy deny");
+	if (postPolicy === "allow") return;
+	if (
+		(input.reqOwnerSessionId !== undefined &&
+			input.reqOwnerSessionId !== null &&
+			input.liveOwner !== null &&
+			input.liveOwner !== input.reqOwnerSessionId) ||
+		(input.preQueueOwner !== null && input.liveOwner !== input.preQueueOwner) ||
+		(input.preQueueIdentity !== null && postFacts.connectionIdentity !== input.preQueueIdentity)
+	) {
+		throw new MeteredConnectionApprovalError(input.target, "approval unavailable");
+	}
+}
+
 export async function admitAttemptRoute(rt: DispatchRuntime, attempt: OpenedAttempt) {
 	const {
 		agents,
@@ -435,13 +471,48 @@ export async function admitAttemptRoute(rt: DispatchRuntime, attempt: OpenedAtte
 		lifecycle.connection.runtime,
 		`${lifecycle.connection.connection.id}/${lifecycle.connection.wireModelId}`,
 	);
+	// Only skip metered admission for faux native workers when PANCODE_WORKER_FAUX=1 actually selects the
+	// local engine faux model (engine/worker-run/spec.ts:146-166); never exempt remote, CLI, or SDK workers (#90).
+	const fauxNativeWorker =
+		process.env.PANCODE_WORKER_FAUX === "1" &&
+		lifecycle.runtimeKind === "http" &&
+		admittedPlacement.host.kind === "local";
+	const attemptNumber = (req.lineage?.attempt ?? 0) + 1;
+	const moveOrigin = req.routeMove ? ` (moved from ${req.routeMove.fromConnectionId}/${req.routeMove.fromModelId})` : "";
+	const meteredTarget: MeteredTarget | undefined = fauxNativeWorker
+		? undefined
+		: {
+				connectionId: lifecycle.connection.connection.id,
+				runtimeId: lifecycle.connection.runtime.id,
+				wireModelId: lifecycle.connection.wireModelId,
+				origin: `dispatch worker ${req.agentId}, attempt ${attemptNumber}${moveOrigin}`,
+				interaction: "foreground",
+				sessionId: req.ownerSessionId ?? null,
+				connection: lifecycle.connection.connection,
+				runtime: lifecycle.connection.runtime,
+				pricing: lifecycle.connection.effectivePricing,
+				...(preparation?.signal ? { signal: preparation.signal } : {}),
+			};
 	await rt.budget.assertBudgetAdmitsRoute(
 		req,
 		lifecycle.connection.effectivePricing,
 		settings,
 		lifecycle,
 		preparation?.signal,
+		meteredTarget,
 	);
+	const meteredAdmissionEnabled =
+		rt.core.scheduling.admitMeteredCall !== undefined || rt.core.scheduling.admitPaidRequest !== undefined;
+	const preQueueOwner = options?.getSessionOrigin?.()?.id ?? options?.getSessionId?.() ?? null;
+	const preQueueSettings = getEffectiveSettings() ?? settings;
+	const preQueueConnectionConfigured =
+		meteredAdmissionEnabled &&
+		meteredTarget !== undefined &&
+		preQueueSettings?.connections.some((entry) => entry.id === meteredTarget.connectionId) === true;
+	const preQueueIdentity =
+		meteredAdmissionEnabled && meteredTarget !== undefined && preQueueSettings !== undefined
+			? resolveMeteredRouteFacts(preQueueSettings, meteredTarget).connectionIdentity
+			: null;
 
 	const placement = resolveHost(req) ?? null;
 	const actualHost = placement?.host ?? { id: "local", kind: "local" };
@@ -539,6 +610,25 @@ export async function admitAttemptRoute(rt: DispatchRuntime, attempt: OpenedAtte
 		preparation?.signal,
 		attempt.admissionTicket,
 	);
+	// Capacity admission may have queued this attempt. Recheck session ownership, policy and connection
+	// identity on launch before spawning the worker, without re-asking an already-granted Allow once (#90).
+	if (meteredAdmissionEnabled && meteredTarget !== undefined) {
+		try {
+			reverifyQueuedMeteredLaunch({
+				target: meteredTarget,
+				signal: preparation?.signal,
+				postSettings: getEffectiveSettings() ?? settings,
+				preQueueConnectionConfigured,
+				preQueueOwner,
+				preQueueIdentity,
+				reqOwnerSessionId: req.ownerSessionId,
+				liveOwner: options?.getSessionOrigin?.()?.id ?? options?.getSessionId?.() ?? null,
+			});
+		} catch (error) {
+			launch.fail();
+			throw error;
+		}
+	}
 	const runRegistryRef = launch.ledger;
 	// The permit was resolved before capacity admission and launch
 	// preparation, both of which may wait. A dispatcher that left yolo

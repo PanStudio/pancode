@@ -17,6 +17,7 @@ import type { LlmRequestAdmission, LlmRequestUsage } from "../domains/providers/
 import { LlmAdmissionRefused } from "../domains/providers/one-shot.js";
 import { SessionCostCeilingError, sessionCeilingReached } from "../domains/scheduling/budget.js";
 import type { SchedulingContract } from "../domains/scheduling/contract.js";
+import type { MeteredTarget } from "../domains/scheduling/index.js";
 import { noteSystemOneCall } from "../domains/system-one/index.js";
 import { openCallScope } from "../domains/telemetry/call-scope.js";
 import type { TelemetryContract } from "../domains/telemetry/contract.js";
@@ -95,15 +96,31 @@ export function createSideRequestAdmission(deps: {
 		try {
 			signal.throwIfAborted();
 			// Checked whatever the route's pricing: an unpriced route projects nothing, but the session's settled
-			// spend may already be at the ceiling.
+			// spend may already be at the ceiling. Metered consent runs in background mode (never prompts).
+			const meteredTarget: MeteredTarget = {
+				connectionId,
+				runtimeId: runtime?.id ?? connection.runtime,
+				wireModelId: model,
+				origin: purpose ? `${role} (${purpose})` : role,
+				interaction: "background",
+				sessionId: session,
+				connection,
+				...(runtime ? { runtime } : {}),
+				pricing,
+				signal,
+			};
 			if (deps.scheduling?.admitPaidRequest) {
 				await deps.scheduling.admitPaidRequest({
 					waitForRaise: false,
+					target: meteredTarget,
 					connectionId,
 					getCeilingUsd: deps.getCeilingUsd,
 					signal,
 				});
 			} else {
+				if (deps.scheduling?.admitMeteredCall) {
+					await deps.scheduling.admitMeteredCall(meteredTarget);
+				}
 				const currentUsd = (await deps.telemetry?.settledSessionSpend())?.usd ?? 0;
 				const ceilingUsd = deps.getCeilingUsd();
 				if (sessionCeilingReached(currentUsd, ceilingUsd)) throw new SessionCostCeilingError(currentUsd, ceilingUsd);

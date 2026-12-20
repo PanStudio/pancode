@@ -413,6 +413,7 @@ The safety-limit leaves have no one-process `PANCODE_*` overrides. Resolution fo
 | Key | Default | When it applies |
 | --- | --- | --- |
 | `safety.autonomy` | `default` | immediately; user layer or operator session control, and a project layer can only tighten it |
+| `safety.meteredCalls` | `ask` | immediately; user layer only; controls calls to metered pay-per-token routes (`ask` prompts once per connection per attached session, `allow` permits metered calls including unattended runs, `deny` refuses metered calls even after prior session approval); subscription seats, local-native runtimes, declared free routes and protocol-only proxies without declared rates or provider cost reporting are not treated as metered (declare connection rates on proxies that front paid upstreams) |
 | `safety.limits.sessionCostUsd` | `5` | immediately; per-session spend cap for pay-per-token routes only (subscription-funded and local/free routes carry no USD spend ceiling); a parked request re-reads it every 250 ms; a project layer can only tighten it |
 | `safety.limits.chatToolCallsPerTurn` | `60` | next turn; a project layer can only tighten it |
 | `safety.limits.readBytesPerCall` | `51200` | next turn; a project layer can only tighten it |

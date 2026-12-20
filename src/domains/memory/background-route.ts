@@ -64,6 +64,7 @@ import { LOCAL_API_KEY_FALLBACK, resolveSideCallAuth } from "../providers/side-c
 import { observedAnthropicQuota, observedCodexQuota } from "../quota/index.js";
 import { observedQuota } from "../quota/observed.js";
 import { quotaProviderIdForRuntime } from "../quota/registry.js";
+import { MeteredConnectionApprovalError, type MeteredTarget } from "../scheduling/index.js";
 import { ceilChars, estimateAgentContextTokens } from "../session/context-accounting.js";
 import { callSettlementFromMessage } from "../telemetry/call-facts.js";
 import type { CallJournalOptions } from "../telemetry/call-scope.js";
@@ -112,6 +113,9 @@ export interface BackgroundMemoryRoute {
 	modelMaxTokens(configuredMaxTokens: number): number;
 }
 
+/** Background metered-call consent check supplied by scheduling (#90). */
+export type AdmitBackgroundMeteredCall = (target: MeteredTarget) => Promise<void>;
+
 /**
  * What the background budget reads beside the route itself. Settings are the
  * snapshot the route was resolved from; spend is read when a step asks.
@@ -122,6 +126,10 @@ export interface BackgroundBudgetInputs {
 	sessionSpendUsd?: () => number;
 	/** The session's side-share governor; absent where no session journal is read, which admits. */
 	sideShare?: SideShareGovernor;
+	/** Background metered-call admission gate from scheduling (#90); throws MeteredConnectionApprovalError on refusal. */
+	admitMeteredCall?: AdmitBackgroundMeteredCall;
+	/** Originating session id when known at route preparation, so metered admission stays bound to it (#90). */
+	sessionId?: string | null;
 }
 
 /** The session journal the governor reads: the session's call records once they are settled. */
@@ -277,12 +285,16 @@ export function createBackgroundMemoryModelClient(
 	role: "memory" | "title" | "suggest" = "memory",
 	callJournal?: BackgroundCallJournal,
 	announce = true,
+	admitMeteredCall?: AdmitBackgroundMeteredCall,
 ): BackgroundMemoryRoute | null {
 	if (role === "memory" && !settings.context.memory.enabled) return null;
+	const routeSessionId = callJournal?.currentSessionId?.() ?? null;
 	const budget: BackgroundBudgetInputs = {
 		settings,
 		...(sessionSpendUsd === undefined ? {} : { sessionSpendUsd }),
 		...(sideShare === undefined ? {} : { sideShare }),
+		...(admitMeteredCall === undefined ? {} : { admitMeteredCall }),
+		...(routeSessionId !== null ? { sessionId: routeSessionId } : {}),
 	};
 	const resolution = resolveSideRoute(providers, settings, role, {
 		announce: role === "suggest" ? false : announce,
@@ -433,6 +445,7 @@ export function createBackgroundMemoryModelClient(
 					providers,
 					role,
 					resolution: remainingResolution,
+					...(routeSessionId !== null ? { sessionId: routeSessionId } : {}),
 					signal: request.signal,
 					bus,
 					run: (entry) => runWithJournal(entry.index === primary.origin.index ? primary : prepareEntry(entry), request),
@@ -666,6 +679,36 @@ export function prepareBackgroundMemoryRoute(
 						}
 						throw new TaskMemoryBudgetSkipError(decision.reason, decision.resumeAt);
 					}
+					const originSessionId = budget?.sessionId ?? request.sideShareAttempt?.sessionId ?? shareJournal?.sessionId;
+					const checkMeteredConsent = async (targetRefined: ResolvedRuntimeConnection): Promise<void> => {
+						if (budget?.admitMeteredCall === undefined) return;
+						const targetPricing = resolveEffectivePricing(
+							targetRefined.connection,
+							targetRefined.runtime,
+							targetRefined.wireModelId,
+						);
+						try {
+							await budget.admitMeteredCall({
+								connectionId,
+								runtimeId: targetRefined.runtimeId,
+								wireModelId: targetRefined.wireModelId,
+								origin: `background ${request.purpose}`,
+								interaction: "background",
+								...(originSessionId !== undefined ? { sessionId: originSessionId } : {}),
+								connection: targetRefined.connection,
+								runtime: targetRefined.runtime,
+								pricing: targetPricing,
+								signal: request.signal,
+							});
+						} catch (error) {
+							if (error instanceof MeteredConnectionApprovalError) {
+								throw new TaskMemoryBudgetSkipError("metered_approval");
+							}
+							throw error;
+						}
+					};
+					// Gate metered consent before taking side-share holds, probing metadata, or resolving auth (#90).
+					await checkMeteredConsent(initial.refined);
 					// In the step that admitted it, so a concurrent decision on another routing instance already counts it.
 					releaseHold = budget?.sideShare?.hold(request.purpose, request.maxTokens, request.sideShareAttempt);
 					await prepareBackgroundModelMetadata(providers, connectionId, request.signal);
@@ -699,6 +742,8 @@ export function prepareBackgroundMemoryRoute(
 							runtimeTier: refined.runtime.tier,
 						}) ?? null;
 					if (refusal !== null) throw markRouteRefusal(new TaskMemoryInformationFlowBlockedError(refusal));
+					// Re-verify metered consent against the final prepared destination immediately before inference (#90).
+					await checkMeteredConsent(refined);
 					// Preparation yielded after the middleware's first check. The wrapper
 					// rechecks occupancy and registers the preemptible hold in one
 					// synchronous step, so no local request can take the last slot between.
@@ -939,9 +984,16 @@ export function createBackgroundCallJournal(
 			rates: pricing.rates,
 		};
 	};
-	return sideShareTelemetry === undefined
-		? journal
-		: Object.assign(journal, { sideShare: createSideShareGovernor(sideShareTelemetry, currentOrigin) });
+	const extras: {
+		readonly sideShare?: SideShareGovernor;
+		readonly currentSessionId: () => string | null;
+	} = {
+		currentSessionId: () => currentOrigin()?.id ?? null,
+		...(sideShareTelemetry === undefined
+			? {}
+			: { sideShare: createSideShareGovernor(sideShareTelemetry, currentOrigin) }),
+	};
+	return Object.assign(journal, extras);
 }
 
 /** Opens a memory call's journal options; the governor, when present, is shared by every routing instance using it. */
@@ -950,7 +1002,10 @@ export type BackgroundCallJournal = ((
 	modelId: string,
 	purpose: BackgroundSurfaceId,
 	route?: CallRouteOrigin,
-) => CallJournalOptions | undefined) & { readonly sideShare?: SideShareGovernor };
+) => CallJournalOptions | undefined) & {
+	readonly sideShare?: SideShareGovernor;
+	readonly currentSessionId?: () => string | null;
+};
 
 /** Production callback composition shared with routing/capacity contracts. */
 export function createBackgroundMemoryRouting(
@@ -963,6 +1018,8 @@ export function createBackgroundMemoryRouting(
 	/** Priced session spend the metered budget adds a step's projected cost to. */
 	sessionSpendUsd?: () => number,
 	callJournal?: BackgroundCallJournal,
+	/** Background metered-call consent check from scheduling (#90). */
+	admitMeteredCall?: AdmitBackgroundMeteredCall,
 ) {
 	let route: BackgroundMemoryRoute | null = null;
 	let snapshot: Readonly<PancodeSettings> | undefined;
@@ -985,6 +1042,7 @@ export function createBackgroundMemoryRouting(
 							"memory",
 							callJournal,
 							announceFallback,
+							admitMeteredCall,
 						);
 			return route?.client ?? null;
 		},
@@ -1005,6 +1063,7 @@ export function createBackgroundMemoryRouting(
 					"title",
 					callJournal,
 					announceFallback,
+					admitMeteredCall,
 				);
 				if (titleRoute === null) return null;
 				if (

@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
 import { writeHeadlessDiagnostic } from "../../core/diagnostics.js";
+import { MeteredConnectionApprovalError } from "../scheduling/index.js";
 import { requestOriginFor } from "./admission-scope.js";
 import { asAssignmentId } from "./assignment.js";
 import type { AssignmentAttemptStartEvent } from "./assignment-events.js";
@@ -18,6 +19,19 @@ import { newRunId } from "./state.js";
 import type { RunOutcome, RunResult } from "./types.js";
 import type { DispatchFailoverCandidate } from "./validation.js";
 import type { WriteRootContinuation } from "./write-root-requests.js";
+
+/** Terminal metered policy denials must stop alternate/failover walking, even when wrapped in DispatchAdmissionError (#90). */
+function isMeteredApprovalFailure(error: unknown): boolean {
+	let current: unknown = error;
+	const seen = new Set<unknown>();
+	while (current !== undefined && current !== null && !seen.has(current)) {
+		seen.add(current);
+		if (current instanceof MeteredConnectionApprovalError) return true;
+		if (current instanceof Error && current.name === "MeteredConnectionApprovalError") return true;
+		current = current instanceof Error ? current.cause : undefined;
+	}
+	return false;
+}
 
 export function createRetryRunner(rt: DispatchRuntime) {
 	const { context } = rt;
@@ -331,6 +345,7 @@ export function createRetryRunner(rt: DispatchRuntime) {
 				const connection = retryReq.connection;
 				const model = retryReq.model;
 				if (
+					isMeteredApprovalFailure(error) ||
 					nextRoute === null ||
 					connection === undefined ||
 					model === undefined ||

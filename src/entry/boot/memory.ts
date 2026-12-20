@@ -13,6 +13,7 @@ import type { getTerminationCoordinator } from "../../core/termination.js";
 import { pancodeDataDir, pancodeStateDir } from "../../core/xdg.js";
 import type { ConfigContract } from "../../domains/config/contract.js";
 import {
+	type AdmitBackgroundMeteredCall,
 	createBackgroundCallJournal,
 	createBackgroundMemoryRouting,
 	createMemoryFlowAdmission,
@@ -115,6 +116,12 @@ export function wireBootMemory(input: BootMemoryInput) {
 	// step's projected cost meets the same ceiling chat and dispatch do.
 	const backgroundSessionSpendUsd = (): number =>
 		result.getContract("scheduling")?.preflight().currentUsd ?? telemetry?.sessionSpend().usd ?? 0;
+	const backgroundAdmitMeteredCall: AdmitBackgroundMeteredCall = async (target) => {
+		await result.getContract("scheduling")?.admitMeteredCall?.({
+			...target,
+			sessionId: target.sessionId ?? session?.current()?.id ?? null,
+		});
+	};
 	const backgroundCallJournal = createBackgroundCallJournal(
 		providers,
 		() => telemetry?.acquireTelemetrySession,
@@ -182,6 +189,7 @@ export function wireBootMemory(input: BootMemoryInput) {
 			true,
 			backgroundSessionSpendUsd,
 			backgroundCallJournal,
+			backgroundAdmitMeteredCall,
 		),
 	});
 	middlewareRegistrar.registerHook(memoryIntervention);
@@ -280,6 +288,7 @@ export function wireBootMemory(input: BootMemoryInput) {
 			false,
 			backgroundSessionSpendUsd,
 			backgroundCallJournal,
+			backgroundAdmitMeteredCall,
 		),
 	});
 	const guardedMemory = memoryGuardian;

@@ -18,7 +18,7 @@ import type { TelemetryReadModel, TelemetryView } from "./contract.js";
 import { continueSource, prepareSource } from "./read-model/analysis.js";
 import { attemptsTotal, explain, quantityOf, turnsSum } from "./read-model.js";
 import { cacheReport } from "./read-model-cache.js";
-import { costReport, economyReport, processQuantity } from "./read-model-cost.js";
+import { costReport, economyReport, pricedSpendRows, processQuantity } from "./read-model-cost.js";
 import { callRecords, callsReport, sessionRevision, sessionTelemetry } from "./read-model-reports.js";
 import { runEnqueued, runsReport, runTelemetry, runTelemetryAt } from "./read-model-runs.js";
 import type { JournalSource, QuotaWindowScan, SessionSource } from "./read-model-sources.js";
@@ -141,6 +141,7 @@ export function telemetryView(
 		calls: (filter, scope) => callsReport(source, filter, {}, scope),
 		callRecords: (filter) => callRecords(source, filter),
 		cost: (groupBy) => costReport(source, groupBy),
+		pricedSpendRows: () => pricedSpendRows(source),
 		economy: (filter) => {
 			if (filter === undefined) {
 				if (unfilteredEconomy === undefined) unfilteredEconomy = economyReport(source, {}, undefined);

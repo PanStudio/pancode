@@ -77,6 +77,7 @@ export const MemoryStepDecidedSchema = Type.Object(
 			"endpoint_busy",
 			"endpoint_preempted",
 			"cost_ceiling",
+			"metered_approval",
 			"quota_unknown",
 			"quota_window",
 			"quota_retry",

@@ -24,6 +24,7 @@ import type { FactMetric, FactRef, TelemetryTopic } from "../../core/telemetry/d
 import type { EconomyProjection } from "../../core/telemetry/economy.js";
 import type { TelemetryRecord } from "../../core/telemetry/envelope.js";
 import type { PreimageData, PreimageEventName } from "../../core/telemetry/events.js";
+import type { FactSum } from "../../core/telemetry/fact.js";
 import type { HostVerificationStatus } from "../../core/telemetry/run-vocabulary.js";
 import type { RunUsageFacts } from "../../core/telemetry/schemas.js";
 import type { AgentAudience } from "../agents/spec.js";
@@ -163,6 +164,17 @@ export interface TelemetryRunProjection {
 	setFleetPhase(runId: string, phase: NonNullable<TelemetryRunSummary["phase"]>): void;
 }
 
+/** One route/basis row contributing to the session's priced spend toward `safety.limits.sessionCostUsd` (#90). */
+export interface PricedSpendRow {
+	readonly connectionId: string;
+	readonly modelId: string;
+	readonly roles: readonly string[];
+	readonly pricedBy: "provider" | "connection-rates" | "catalog" | "unknown";
+	/** Exact priced call count when recorded; null for aggregate runs whose API call count is unknown. */
+	readonly calls: number | null;
+	readonly usd: FactSum;
+}
+
 /** One session's telemetry DTOs over one fixed read; every quantity carries its fact, display and ref (#434 §11). */
 export interface TelemetryView {
 	readonly sessionId: string;
@@ -180,6 +192,8 @@ export interface TelemetryView {
 	callRecords(filter?: CallFilter): TelemetryRecord[];
 	/** A session's report carries no pool fees: a period fee belongs to its pool's period, not to one session. */
 	cost(groupBy?: CostReportV1["groupBy"]): CostReportV1;
+	/** Priced spend breakdown toward `safety.limits.sessionCostUsd`, grouped by route and pricing basis (#90). */
+	pricedSpendRows?(): readonly PricedSpendRow[];
 	/**
 	 * The session's economics, folded once (token economy S10): with no filter its own attempts and referenced runs, as
 	 * `cost` reports them; with one, the attempts it matches, as `callRecords` returns them. A `runId` reads that

@@ -18,9 +18,14 @@ import { turnTemplateName } from "../../core/turn-constraints.js";
 import type { TurnOrigin, TurnToolCall } from "../../core/turn-origin.js";
 import type { EffectivePricing } from "../../domains/providers/catalog.js";
 import { resolveEffectivePricing } from "../../domains/providers/catalog.js";
-import { modelEndpointKey, registerForegroundStream } from "../../domains/providers/index.js";
+import {
+	type ConnectionDescriptor,
+	modelEndpointKey,
+	registerForegroundStream,
+} from "../../domains/providers/index.js";
 import { resolveSideCallAuth } from "../../domains/providers/side-call-auth.js";
 import { sessionCeilingReached } from "../../domains/scheduling/budget.js";
+import type { MeteredRuntimeSummary, MeteredTarget } from "../../domains/scheduling/index.js";
 import type { SessionContract } from "../../domains/session/contract.js";
 import { turnSettlementFromCalls } from "../../domains/telemetry/call-facts.js";
 import type { AdmissionHold, CallJournalOptions } from "../../domains/telemetry/call-scope.js";
@@ -97,6 +102,70 @@ async function withEndpointKeySlot<T>(
 	}
 }
 
+interface SideCallAdmissionTarget {
+	connectionId: string;
+	runtimeId: string;
+	wireModelId: string;
+	purpose: string;
+	interaction: "foreground" | "background";
+	connection?: ConnectionDescriptor | undefined;
+	runtime?: MeteredRuntimeSummary | undefined;
+	pricing?: EffectivePricing | undefined;
+}
+
+async function admitPrewarmRoute(
+	deps: CreateChatLoopDeps,
+	agentRuntime: AgentRuntime,
+	sessionId: string | null,
+	signal?: AbortSignal,
+): Promise<void> {
+	if (!deps.scheduling) return;
+	const resolution = agentRuntime.runtimeResolution;
+	const target: MeteredTarget = {
+		connectionId: agentRuntime.connectionId,
+		runtimeId: agentRuntime.runtimeId,
+		wireModelId: agentRuntime.wireModelId,
+		origin: "prewarm",
+		interaction: "background",
+		sessionId,
+		connection: resolution.connection,
+		runtime: resolution.runtime,
+		...(signal ? { signal } : {}),
+	};
+	if (pricesCalls(resolution.pricedBy) && deps.scheduling.admitPaidRequest) {
+		await deps.scheduling.admitPaidRequest({
+			waitForRaise: deps.headless !== true,
+			target,
+			connectionId: agentRuntime.connectionId,
+			getCeilingUsd: () => deps.getSettings().safety.limits.sessionCostUsd,
+			...(signal ? { signal } : {}),
+		});
+	} else if (deps.scheduling.admitMeteredCall) {
+		await deps.scheduling.admitMeteredCall(target);
+	}
+}
+
+async function admitKeepaliveRefresh(
+	deps: CreateChatLoopDeps,
+	runtime: AgentRuntime,
+	signal: AbortSignal,
+): Promise<boolean> {
+	const admit = deps.scheduling?.admitMeteredCall;
+	if (!admit) return true;
+	await admit({
+		connectionId: runtime.connectionId,
+		runtimeId: runtime.runtimeId,
+		wireModelId: runtime.wireModelId,
+		origin: "cache keepalive",
+		interaction: "background",
+		sessionId: deps.session?.current()?.id ?? null,
+		connection: runtime.runtimeResolution.connection,
+		runtime: runtime.runtimeResolution.runtime,
+		signal,
+	});
+	return true;
+}
+
 /**
  * Budget admission for each attempt of a side round, a schema or auth retry included. It runs inside the attempt's
  * call, so a hold at the ceiling reads as its admission stage with `waitedOn: "budget"` and journals the crossing
@@ -110,23 +179,42 @@ function createSideCallAdmission(deps: CreateChatLoopDeps) {
 		signal?: AbortSignal,
 		// An automatic round (triage) is refused at the ceiling; only an operator's own request parks for a raise.
 		waitForRaise = deps.headless !== true,
-		connectionId?: string,
+		target?: SideCallAdmissionTarget,
 	) =>
 		async (hold: AdmissionHold): Promise<void> => {
 			// Checked whatever the route's pricing: an unpriced route projects nothing, but the session's settled
 			// spend may already be at the ceiling.
 			const telemetry = telemetryContext();
-			await deps.scheduling?.admitPaidRequest?.({
-				waitForRaise,
-				...(connectionId !== undefined ? { connectionId } : {}),
-				getCeilingUsd: () => deps.getSettings().safety.limits.sessionCostUsd,
-				onBlocked: () => {
-					hold.waitedOn = "budget";
-					slot.release();
-				},
-				...(telemetry ? { telemetry } : {}),
-				...(signal ? { signal } : {}),
-			});
+			const meteredTarget: MeteredTarget | undefined = target
+				? {
+						connectionId: target.connectionId,
+						runtimeId: target.runtimeId,
+						wireModelId: target.wireModelId,
+						origin: target.purpose,
+						interaction: target.interaction,
+						sessionId: origin?.id ?? deps.session?.current()?.id ?? null,
+						...(target.connection !== undefined ? { connection: target.connection } : {}),
+						...(target.runtime !== undefined ? { runtime: target.runtime } : {}),
+						...(target.pricing !== undefined ? { pricing: target.pricing } : {}),
+						...(signal ? { signal } : {}),
+					}
+				: undefined;
+			if (deps.scheduling?.admitPaidRequest) {
+				await deps.scheduling.admitPaidRequest({
+					waitForRaise,
+					...(meteredTarget !== undefined ? { target: meteredTarget } : {}),
+					...(target !== undefined ? { connectionId: target.connectionId } : {}),
+					getCeilingUsd: () => deps.getSettings().safety.limits.sessionCostUsd,
+					onBlocked: () => {
+						hold.waitedOn = "budget";
+						slot.release();
+					},
+					...(telemetry ? { telemetry } : {}),
+					...(signal ? { signal } : {}),
+				});
+			} else if (meteredTarget !== undefined && deps.scheduling?.admitMeteredCall) {
+				await deps.scheduling.admitMeteredCall(meteredTarget);
+			}
 			if ((deps.session?.current()?.id ?? null) !== (origin?.id ?? null))
 				throw new Error("session changed before the request");
 			slot.acquire();
@@ -513,15 +601,10 @@ export function createChatLoopStateMachine(loop: ChatLoopAfterBus, state: ChatLo
 		}
 		const resolution = agentRuntime.runtimeResolution;
 		try {
-			// The pre-warm is gated like the turn it warms: the turn on an unpriced route is
-			// not held at the ceiling, so neither is the round that warms it.
-			if (admitHere && pricesCalls(resolution.pricedBy)) {
-				await deps.scheduling?.admitPaidRequest?.({
-					waitForRaise: deps.headless !== true,
-					getCeilingUsd: () => deps.getSettings().safety.limits.sessionCostUsd,
-					...(signal ? { signal } : {}),
-				});
-			}
+			// The pre-warm is gated like the turn it warms: only priced routes enter the ceiling gate
+			// (waiting for a raise when attended), while unpriced routes still check background metered
+			// consent without prompting (#90).
+			if (admitHere) await admitPrewarmRoute(deps, agentRuntime, origin?.id ?? null, signal);
 			const sideAuth = await resolveSideCallAuth(
 				deps.providers.auth,
 				resolution.connection,
@@ -737,6 +820,7 @@ export function createChatLoopStateMachine(loop: ChatLoopAfterBus, state: ChatLo
 			const budget = deps.scheduling?.preflight();
 			return budget === undefined || !sessionCeilingReached(budget.currentUsd + usd, budget.ceilingUsd);
 		},
+		admitRefresh: (runtime, signal) => admitKeepaliveRefresh(deps, runtime, signal),
 		withEndpointSlot,
 		callJournal: (runtime) => sideCallJournal(runtime, "keepalive", deps.session?.current() ?? null).telemetry,
 		record: createKeepaliveRecord(deps, state),

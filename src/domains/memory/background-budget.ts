@@ -47,7 +47,9 @@ export type BackgroundSkipReason =
 	| "endpoint_busy"
 	| "time_budget"
 	/** The session's automatic memory spend is over `context.memory.sideShare` of its main spend. */
-	| "side_share";
+	| "side_share"
+	/** The destination is metered and lacks session/policy approval under `safety.meteredCalls` (#90). */
+	| "metered_approval";
 
 export const BACKGROUND_SKIP_REASONS: ReadonlySet<BackgroundSkipReason> = new Set([
 	"cost_ceiling",
@@ -57,6 +59,7 @@ export const BACKGROUND_SKIP_REASONS: ReadonlySet<BackgroundSkipReason> = new Se
 	"endpoint_busy",
 	"time_budget",
 	"side_share",
+	"metered_approval",
 ]);
 
 export interface BackgroundRouteFacts {

@@ -158,6 +158,7 @@ const RETENTION_SKIP_REASONS: ReadonlySet<string> = new Set([
 	"quota_retry",
 	"time_budget",
 	"side_share",
+	"metered_approval",
 	"information_flow_blocked",
 	"store-error",
 	"judge-unavailable",

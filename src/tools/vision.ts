@@ -34,7 +34,10 @@ export function createVisionTool(
 				if (!path) {
 					const images = deps.getRecentImages?.() ?? [];
 					if (images.length === 0) return { kind: "error", message: "vision: no recent image attachment in this session" };
-					const analysis = await sidecar.analyze(images, question, options?.signal);
+					const analysis = await sidecar.analyze(images, question, options?.signal, {
+						interaction: "background",
+						origin: "vision tool",
+					});
 					return {
 						kind: "ok",
 						output: JSON.stringify({
@@ -59,7 +62,10 @@ export function createVisionTool(
 				}
 				const image = await prepareBoundedImage(read.bytes, VISION_LIMITS.base64BytesPerImage);
 				if (!image) return { kind: "error", message: "vision: file is not a supported or bounded image" };
-				const analysis = await sidecar.analyze([image], question, options?.signal);
+				const analysis = await sidecar.analyze([image], question, options?.signal, {
+					interaction: "background",
+					origin: "vision tool",
+				});
 				return {
 					kind: "ok",
 					output: JSON.stringify({

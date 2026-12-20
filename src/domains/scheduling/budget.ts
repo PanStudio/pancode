@@ -12,6 +12,8 @@ import {
 	renderUsdSetting,
 	renderUsdSpend,
 } from "../../core/telemetry/render.js";
+import type { EffectivePricing, RuntimeDescriptor } from "../providers/index.js";
+
 /**
  * Session budget state. Admission checks priced spend before the next paid
  * pay-per-token request; subscription-funded and unpriced routes carry no USD
@@ -41,6 +43,63 @@ export function routeCarriesSpendCeiling(route: RouteCostFunding): boolean {
 	return route.pricedBy === "none" ? route.reportsCallCost === true : true;
 }
 
+export interface MeteredCallRoute extends RouteCostFunding {
+	runtime: Pick<RuntimeDescriptor, "id" | "tier" | "auth" | "reportsCallCost">;
+	wireModelId: string;
+	pricing: EffectivePricing;
+}
+
+function hasPositivePricingRates(rates: EffectivePricing["rates"]): boolean {
+	if (!rates) return false;
+	return [rates, ...(rates.tiers ?? [])].some((tier) =>
+		[tier.input, tier.output, tier.cacheRead, tier.cacheWrite].some(
+			(rate) => typeof rate === "number" && Number.isFinite(rate) && rate > 0,
+		),
+	);
+}
+
+/**
+ * Single-source predicate for whether a resolved call destination is metered
+ * pay-per-token usage subject to `safety.meteredCalls` consent (#90).
+ * First matching rule wins.
+ */
+export function isMeteredCall(route: MeteredCallRoute): boolean {
+	// 1. Subscription seats (including an actual Copilot seat runtime, verified OAuth or recurring-fee pools).
+	if (
+		isSubscriptionFundedRoute({
+			runtime: route.runtime,
+			...(route.funding !== undefined ? { funding: route.funding } : {}),
+		}) ||
+		route.runtime.id === "copilot"
+	) {
+		return false;
+	}
+	// 2. Explicit positive connection rates override free suffixes and locality.
+	if (route.pricing.pricedBy === "connection-rates") return true;
+	// 3. Declared free, explicit all-zero rates, or local-native runtimes.
+	if (route.pricing.pricedBy === "free" || isLocalNativeRoute(route)) return false;
+	// 4. OpenRouter `:free` models without positive rates (conflicting positive rates win).
+	if (
+		route.runtime.id === "openrouter" &&
+		route.wireModelId.endsWith(":free") &&
+		!hasPositivePricingRates(route.pricing.rates)
+	) {
+		return false;
+	}
+	// 5. Positive catalog prices or provider-reported call cost (including provider-billed proxies).
+	if (
+		(route.pricing.pricedBy === "catalog" && hasPositivePricingRates(route.pricing.rates)) ||
+		route.runtime.reportsCallCost === true ||
+		route.reportsCallCost === true
+	) {
+		return true;
+	}
+	// 6. Non-seat cloud/API services remain metered even with `none`, no rates, or an unknown model.
+	if (route.runtime.tier === "cloud") return true;
+	// 7. Protocol-only proxies with `none` and no provider cost reporting: unknown, not metered by default.
+	return false;
+}
+
 export type BudgetVerdict = "under" | "at" | "over";
 
 /** Keep live and replayed ceiling remedies consistent with the durable block (#424). */
@@ -68,6 +127,8 @@ export interface BudgetBlockView {
 	raiseToUsd: number;
 	/** How the spend was priced; absent when the stop had no pricing facts, and the spend reads as known. */
 	pricing?: BudgetSpendPricing;
+	/** Bounded sanitized priced-spend breakdown captured at the time of the stop (#90). */
+	breakdown?: readonly string[];
 }
 
 /**
@@ -102,6 +163,33 @@ export function budgetRemainingText(
 
 const finite = (value: unknown): value is number => typeof value === "number" && Number.isFinite(value);
 
+const MAX_BREAKDOWN_LINES = 8;
+const MAX_BREAKDOWN_LINE_CHARS = 240;
+// Strip ANSI CSI/OSC sequences, bidi controls and control characters before displaying or persisting breakdown lines.
+// biome-ignore lint/suspicious/noControlCharactersInRegex: intentional terminal/control stripping
+const ANSI_ESCAPE_RE = /\u001b(?:\[[0-9;?]*[ -/]*[@-~]|\][^\u0007]*(?:\u0007|\u001b\\))/gu;
+// biome-ignore lint/suspicious/noControlCharactersInRegex: intentional control character stripping
+const CONTROL_CHAR_RE = /[\u0000-\u001f\u007f-\u009f]+/gu;
+const BIDI_CONTROL_RE = /[\u200e\u200f\u202a-\u202e\u2066-\u2069]/gu;
+
+export function sanitizeBudgetBreakdown(value: unknown): readonly string[] | undefined {
+	if (!Array.isArray(value)) return undefined;
+	const lines: string[] = [];
+	for (const entry of value) {
+		if (typeof entry !== "string") continue;
+		const clean = entry
+			.replace(ANSI_ESCAPE_RE, "")
+			.replace(BIDI_CONTROL_RE, "")
+			.replace(CONTROL_CHAR_RE, " ")
+			.replace(/\s+/gu, " ")
+			.trim();
+		if (clean.length === 0) continue;
+		lines.push(clean.length > MAX_BREAKDOWN_LINE_CHARS ? `${clean.slice(0, MAX_BREAKDOWN_LINE_CHARS - 1)}…` : clean);
+		if (lines.length >= MAX_BREAKDOWN_LINES) break;
+	}
+	return lines.length > 0 ? lines : undefined;
+}
+
 /** Null for a payload that is not a ceiling stop; a missing or stale raise is recomputed. */
 export function readBudgetBlock(value: unknown): BudgetBlockView | null {
 	if (!value || typeof value !== "object") return null;
@@ -116,6 +204,7 @@ export function readBudgetBlock(value: unknown): BudgetBlockView | null {
 		rawPricing && typeof rawPricing.estimated === "boolean" && typeof rawPricing.unpriced === "boolean"
 			? { estimated: rawPricing.estimated, unpriced: rawPricing.unpriced }
 			: undefined;
+	const breakdown = sanitizeBudgetBreakdown(p.breakdown);
 	return {
 		level: p.level,
 		currentUsd: p.currentUsd,
@@ -124,6 +213,7 @@ export function readBudgetBlock(value: unknown): BudgetBlockView | null {
 		...(finite(p.contextTokens) && p.contextTokens > 0 ? { contextTokens: p.contextTokens } : {}),
 		raiseToUsd,
 		...(pricing ? { pricing } : {}),
+		...(breakdown ? { breakdown } : {}),
 	};
 }
 
@@ -147,9 +237,12 @@ export function describeBudgetBlock(block: BudgetBlockView): { level: "warn" | "
 			? ` The next call sends ~${Math.round(block.contextTokens).toLocaleString("en-US")} context tokens.`
 			: "";
 	const over = block.level === "over";
+	const headline = `[budget] Session priced spend ${budgetBlockSpendText(block)} ${over ? "exceeded" : "reached"}.${perCall} Paid requests are paused; raise ${SESSION_COST_CEILING_SETTING} to ${renderUsdSetting(block.raiseToUsd)} to resume.`;
+	const detail =
+		block.breakdown && block.breakdown.length > 0 ? `\n${block.breakdown.map((line) => `  ${line}`).join("\n")}` : "";
 	return {
 		level: over ? "error" : "warn",
-		text: `[budget] Session priced spend ${budgetBlockSpendText(block)} ${over ? "exceeded" : "reached"}.${perCall} Paid requests are paused; raise ${SESSION_COST_CEILING_SETTING} to ${renderUsdSetting(block.raiseToUsd)} to resume.`,
+		text: `${headline}${detail}`,
 	};
 }
 
