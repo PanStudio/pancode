@@ -2350,10 +2350,10 @@ index 0000000..44507ac
 +}
 diff --git a/frontends/rioterm/src/renderer/island/panterm/sidebar.rs b/frontends/rioterm/src/renderer/island/panterm/sidebar.rs
 new file mode 100644
-index 0000000..cfce5b9
+index 0000000..c89deed
 --- /dev/null
 +++ b/frontends/rioterm/src/renderer/island/panterm/sidebar.rs
-@@ -0,0 +1,790 @@
+@@ -0,0 +1,1134 @@
 +//! Window-local sidebar layout. Keep one set of logical row rectangles for
 +//! painting, scrolling, pointer hit tests and drop feedback.
 +use super::*;
@@ -2368,6 +2368,16 @@ index 0000000..cfce5b9
 +pub(crate) const ADD_WIDTH: f32 = 82.0;
 +const TOGGLE: f32 = 32.0;
 +const WAITING: f32 = 52.0;
++const ISLAND_FONT: f32 = 15.0;
++const PROJECT_FONT: f32 = 13.5;
++const TAB_FONT: f32 = 12.5;
++const ISLAND_ROW: f32 = 32.0;
++const PROJECT_ROW: f32 = 28.0;
++const TAB_ROW: f32 = 24.0;
++const ISLAND_LABEL: f32 = 39.0;
++const PROJECT_LABEL: f32 = 48.0;
++const GUIDE: f32 = 34.0;
++const INDENT: f32 = 12.0;
 +
 +pub(crate) enum Capture {
 +    Resize {
@@ -2563,9 +2573,9 @@ index 0000000..cfce5b9
 +        let mut top = LIST_TOP;
 +        for row in rows {
 +            let h = match row {
-+                Island { .. } | UngroupedHeader => 32.0,
-+                Project { .. } => 28.0,
-+                _ => 24.0,
++                Island { .. } | UngroupedHeader => ISLAND_ROW,
++                Project { .. } => PROJECT_ROW,
++                _ => TAB_ROW,
 +            };
 +            if matches!(&row,Tab{tab_id,..} if Some(*tab_id)==self.scroll_to) {
 +                self.scroll = self.scroll.min(top - LIST_TOP).max(top + h - height);
@@ -2694,10 +2704,11 @@ index 0000000..cfce5b9
 +            ink,
 +            2,
 +        );
++        let palette = Palette::new(bg);
 +        let mut end = right - 28.0;
 +        if tree.waiting > 0 {
 +            end -= WAITING;
-+            let color = self.status_colors[1];
++            let color = palette.status(TabStatus::Waiting);
 +            sl.rounded_rect(
 +                None,
 +                end,
@@ -2714,9 +2725,9 @@ index 0000000..cfce5b9
 +                end + 7.0,
 +                cy,
 +                WAITING - 10.0,
-+                &format!("! {}", tree.waiting),
++                &format!("!{}", tree.waiting),
 +                color,
-+                12.0,
++                BADGE_FONT_SIZE,
 +                false,
 +            );
 +        }
@@ -2727,7 +2738,7 @@ index 0000000..cfce5b9
 +            end - left - 22.0,
 +            &tree.breadcrumb(active),
 +            ink,
-+            13.5,
++            PROJECT_FONT,
 +            false,
 +        );
 +        if height > ISLAND_HEIGHT {
@@ -2739,7 +2750,7 @@ index 0000000..cfce5b9
 +                    (height - ISLAND_HEIGHT) * scale,
 +                ],
 +                |sl| {
-+                    self.draw_sidebar_panel(sl, width, height, scale, bg, active);
++                    self.draw_sidebar_panel(sl, width, height, scale, palette);
 +                },
 +            );
 +        }
@@ -2752,11 +2763,15 @@ index 0000000..cfce5b9
 +        width: f32,
 +        height: f32,
 +        scale: f32,
-+        bg: [f32; 4],
-+        active: TabId,
++        palette: Palette,
 +    ) {
-+        let ink = self.active_text_color;
-+        let muted = self.inactive_text_color;
++        let Palette {
++            ink,
++            muted,
++            brand,
++            ground,
++            ..
++        } = palette;
 +        let cy = (ISLAND_HEIGHT + LIST_TOP) / 2.0;
 +        sl.rect(
 +            None,
@@ -2764,19 +2779,9 @@ index 0000000..cfce5b9
 +            ISLAND_HEIGHT,
 +            width,
 +            height - ISLAND_HEIGHT,
-+            bg,
++            ground,
 +            0.0,
 +            3,
-+        );
-+        sl.rect(
-+            None,
-+            0.0,
-+            ISLAND_HEIGHT,
-+            width,
-+            height - ISLAND_HEIGHT,
-+            with_alpha(ink, 0.035),
-+            0.0,
-+            4,
 +        );
 +        if self.sidebar.editing() {
 +            sl.rounded_rect(
@@ -2785,26 +2790,28 @@ index 0000000..cfce5b9
 +                cy - 13.0,
 +                width - 14.0,
 +                26.0,
-+                with_alpha(ink, 0.11),
++                with_alpha(brand, 0.11),
 +                0.0,
 +                4.0,
 +                5,
 +            );
++            sl.rect(None, 9.0, cy + 12.0, width - 20.0, 1.0, brand, 0.0, 6);
 +            let value = if self.rename_input.is_empty() {
 +                "Island name".to_owned()
 +            } else {
 +                format!("{}|", self.rename_input)
 +            };
-+            text(sl, 12.0, cy, width - 24.0, &value, ink, 13.5, false);
++            text(sl, 12.0, cy, width - 24.0, &value, ink, PROJECT_FONT, false);
 +        } else {
++            text(sl, 12.0, cy, 16.0, "\u{2200}", brand, ISLAND_FONT, true);
 +            text(
 +                sl,
-+                12.0,
++                29.0,
 +                cy,
-+                width - ADD_WIDTH - 12.0,
++                width - ADD_WIDTH - 33.0,
 +                "Islands",
 +                ink,
-+                15.0,
++                ISLAND_FONT,
 +                true,
 +            );
 +            sl.rounded_rect(
@@ -2813,7 +2820,7 @@ index 0000000..cfce5b9
 +                cy - 12.0,
 +                ADD_WIDTH - 9.0,
 +                24.0,
-+                with_alpha(ink, 0.08),
++                with_alpha(brand, 0.12),
 +                0.0,
 +                4.0,
 +                5,
@@ -2822,11 +2829,11 @@ index 0000000..cfce5b9
 +                sl,
 +                width - ADD_WIDTH + 6.0,
 +                cy,
-+                ADD_WIDTH - 14.0,
++                ADD_WIDTH - 17.0,
 +                "+ Island",
-+                ink,
-+                12.5,
-+                false,
++                brand,
++                TAB_FONT,
++                true,
 +            );
 +        }
 +        if height > LIST_TOP {
@@ -2838,46 +2845,108 @@ index 0000000..cfce5b9
 +                    (height - LIST_TOP) * scale,
 +                ],
 +                |sl| {
-+                    for r in &self.sidebar.rows {
-+                        let y = r.top - self.sidebar.scroll;
-+                        if y >= height {
++                    // Frame the whole section, even when its header has scrolled away.
++                    for rows in self.sidebar.rows.chunk_by(|_, next| {
++                        !matches!(next.row, Island { .. } | UngroupedHeader)
++                    }) {
++                        let top = rows[0].top - self.sidebar.scroll;
++                        let last = rows.last().unwrap();
++                        let bottom = last.top + last.height - self.sidebar.scroll;
++                        if top >= height {
 +                            break;
 +                        }
-+                        if y + r.height <= LIST_TOP {
++                        if bottom <= LIST_TOP {
 +                            continue;
 +                        }
-+                        let hovered = self
-+                            .sidebar
-+                            .hover
-+                            .is_some_and(|p| (y..y + r.height).contains(&p));
-+                        if hovered {
-+                            sl.rounded_rect(
-+                                None,
-+                                4.0,
-+                                y + 1.0,
-+                                width - 10.0,
-+                                r.height - 2.0,
-+                                with_alpha(ink, 0.06),
-+                                0.0,
-+                                4.0,
-+                                5,
++                        let (tint, surface) = match &rows[0].row {
++                            Island { accent, .. } => {
++                                let tint = accent_color(*accent, ground);
++                                let fill = wash(ground, tint, 0.06);
++                                let border = wash(ground, tint, 0.28);
++                                let h = bottom - top;
++                                sl.rounded_rect(
++                                    None,
++                                    4.0,
++                                    top + 1.0,
++                                    width - 10.0,
++                                    h - 3.0,
++                                    border,
++                                    0.0,
++                                    7.0,
++                                    4,
++                                );
++                                sl.rounded_rect(
++                                    None,
++                                    5.0,
++                                    top + 2.0,
++                                    width - 12.0,
++                                    h - 5.0,
++                                    fill,
++                                    0.0,
++                                    6.0,
++                                    5,
++                                );
++                                sl.rounded_rect(
++                                    None,
++                                    5.0,
++                                    top + 6.0,
++                                    3.0,
++                                    h - 13.0,
++                                    tint,
++                                    0.0,
++                                    1.5,
++                                    6,
++                                );
++                                (tint, fill)
++                            }
++                            _ => (accent_color(Accent::Azure, ground), ground),
++                        };
++                        for r in rows {
++                            let y = r.top - self.sidebar.scroll;
++                            if y >= height {
++                                break;
++                            }
++                            // Text is a final pass, not a quad. Do not submit a run
++                            // outside the clipped list or behind an open menu.
++                            let cy = y + r.height / 2.0;
++                            if cy < LIST_TOP + 9.0
++                                || cy > height - 9.0
++                                || self
++                                    .menu
++                                    .as_ref()
++                                    .is_some_and(|m| m.covers_sidebar(sl, width, cy))
++                                || self.is_color_picker_open()
++                            {
++                                continue;
++                            }
++                            let mut fill = surface;
++                            if self
++                                .sidebar
++                                .hover
++                                .is_some_and(|p| (y..y + r.height).contains(&p))
++                            {
++                                fill = wash(surface, ink, 0.06);
++                                sl.rounded_rect(
++                                    None,
++                                    10.0,
++                                    y + 3.0,
++                                    width - 20.0,
++                                    r.height - 6.0,
++                                    fill,
++                                    0.0,
++                                    4.0,
++                                    6,
++                                );
++                            }
++                            self.draw_sidebar_row(
++                                sl,
++                                &r.row,
++                                width,
++                                cy,
++                                palette,
++                                (tint, fill),
 +                            );
 +                        }
-+                        // Text is a final pass, not a quad. Do not submit a run
-+                        // outside the clipped list or behind an open menu.
-+                        let cy = y + r.height / 2.0;
-+                        if cy < LIST_TOP + 9.0 || cy > height - 9.0 {
-+                            continue;
-+                        }
-+                        if self
-+                            .menu
-+                            .as_ref()
-+                            .is_some_and(|menu| menu.covers_sidebar(sl, width, cy))
-+                            || self.is_color_picker_open()
-+                        {
-+                            continue;
-+                        }
-+                        self.draw_sidebar_row(sl, &r.row, width, cy, active, bg);
 +                    }
 +                    if let Some(site) = self.sidebar.drop_site(width, height) {
 +                        sl.rect(
@@ -2912,37 +2981,55 @@ index 0000000..cfce5b9
 +        row: &SidebarRow,
 +        width: f32,
 +        cy: f32,
-+        active: TabId,
-+        bg: [f32; 4],
++        palette: Palette,
++        (tint, mut fill): (Color, Color),
 +    ) {
-+        let ink = self.active_text_color;
-+        let muted = self.inactive_text_color;
++        let Palette {
++            ink, muted, brand, ..
++        } = palette;
++        if matches!(row, Tab { .. } | GroupSubheader { .. }) {
++            sl.rect(
++                None,
++                GUIDE,
++                cy - TAB_ROW / 2.0,
++                1.0,
++                TAB_ROW,
++                with_alpha(ink, 0.14),
++                0.0,
++                7,
++            );
++        }
 +        match row {
 +            Island {
 +                name,
 +                icon,
-+                accent,
 +                collapsed,
 +                summary,
 +                ..
 +            } => {
-+                let tint = accent_color(*accent, bg);
-+                sl.rounded_rect(
-+                    None,
-+                    4.0,
-+                    cy - 15.0,
-+                    width - 10.0,
-+                    30.0,
-+                    with_alpha(tint, 0.08),
-+                    0.0,
-+                    5.0,
-+                    5,
++                chevron(sl, 16.0, cy, *collapsed, muted);
++                text(
++                    sl,
++                    24.0,
++                    cy,
++                    14.0,
++                    icon_mark(*icon),
++                    tint,
++                    ISLAND_FONT,
++                    true,
 +                );
-+                sl.rect(None, 4.0, cy - 11.0, 3.0, 22.0, tint, 0.0, 6);
-+                chevron(sl, 14.0, cy, *collapsed, ink);
-+                text(sl, 24.0, cy, 17.0, icon_mark(*icon), tint, 13.5, true);
-+                let right = self.summary(sl, width, cy, *summary);
-+                text(sl, 42.0, cy, right - 46.0, name, ink, 15.0, true);
++                let mut badges = Badges::new(width, ISLAND_LABEL);
++                badges.summary(sl, cy, *summary, *collapsed, palette);
++                text(
++                    sl,
++                    ISLAND_LABEL,
++                    cy,
++                    badges.budget(),
++                    name,
++                    ink,
++                    ISLAND_FONT,
++                    true,
++                );
 +            }
 +            EmptyIslandDrop { .. } => text(
 +                sl,
@@ -2951,36 +3038,91 @@ index 0000000..cfce5b9
 +                width - 38.0,
 +                "Drop a project here",
 +                muted,
-+                12.5,
++                TAB_FONT,
 +                false,
 +            ),
 +            UngroupedHeader => {
-+                text(sl, 12.0, cy, width - 22.0, "Ungrouped", muted, 15.0, true)
++                let count: usize = self
++                    .sidebar
++                    .rows
++                    .iter()
++                    .filter_map(|r| match &r.row {
++                        Project {
++                            island_id: None,
++                            summary,
++                            ..
++                        } => Some(summary.tab_count),
++                        _ => None,
++                    })
++                    .sum();
++                sl.rect(
++                    None,
++                    12.0,
++                    cy - 15.0,
++                    width - 24.0,
++                    1.0,
++                    with_alpha(ink, 0.14),
++                    0.0,
++                    6,
++                );
++                let mut badges = Badges::new(width, 12.0);
++                badges.draw(sl, cy, &format!("[{count}]"), muted);
++                text(
++                    sl,
++                    12.0,
++                    cy,
++                    badges.budget(),
++                    "Ungrouped",
++                    muted,
++                    ISLAND_FONT,
++                    true,
++                );
 +            }
 +            Project {
++                project_key,
 +                label,
++                active,
 +                collapsed,
 +                summary,
 +                ..
 +            } => {
-+                chevron(sl, 26.0, cy, *collapsed, muted);
-+                let right = self.summary(sl, width, cy, *summary);
-+                text(sl, 38.0, cy, right - 42.0, label, ink, 13.5, false);
++                let icon = if project_key.starts_with("host:") {
++                    "\u{f120}"
++                } else if *collapsed {
++                    "\u{f07b}"
++                } else {
++                    "\u{f07c}"
++                };
++                chevron(sl, 24.0, cy, *collapsed, muted);
++                text(sl, 31.0, cy, 15.0, icon, tint, PROJECT_FONT, false);
++                let mut badges = Badges::new(width, PROJECT_LABEL);
++                badges.summary(sl, cy, *summary, *collapsed, palette);
++                text(
++                    sl,
++                    PROJECT_LABEL,
++                    cy,
++                    badges.budget(),
++                    label,
++                    ink,
++                    PROJECT_FONT,
++                    *active,
++                );
 +            }
 +            GroupSubheader {
 +                group_key,
 +                collapsed,
 +                ..
 +            } => {
-+                chevron(sl, 40.0, cy, *collapsed, muted);
++                chevron(sl, 44.0, cy, *collapsed, muted);
++                text(sl, 52.0, cy, 13.0, "\u{e725}", tint, TAB_FONT, false);
 +                text(
 +                    sl,
-+                    52.0,
++                    66.0,
 +                    cy,
-+                    width - 62.0,
-+                    group_key.trim_start_matches("group:"),
++                    width - 78.0,
++                    group_key.strip_prefix("group:").unwrap_or(group_key),
 +                    muted,
-+                    12.5,
++                    TAB_FONT,
 +                    true,
 +                );
 +            }
@@ -2989,83 +3131,160 @@ index 0000000..cfce5b9
 +                title,
 +                style,
 +                offered,
++                grouped,
 +                ..
 +            } => {
-+                let selected = *tab_id == active;
-+                let color = style.color.unwrap_or(ink);
-+                if selected || style.color.is_some() {
++                let selected = self.sidebar.active == Some(*tab_id);
++                let x = GUIDE + 5.0 + if *grouped { INDENT } else { 0.0 };
++                if *grouped {
++                    sl.rect(
++                        None,
++                        GUIDE + INDENT,
++                        cy - TAB_ROW / 2.0,
++                        1.0,
++                        TAB_ROW,
++                        with_alpha(ink, 0.14),
++                        0.0,
++                        7,
++                    );
++                }
++                if let Some(color) = if selected { Some(brand) } else { style.color } {
++                    fill = wash(fill, color, if selected { 0.12 } else { 0.08 });
 +                    sl.rounded_rect(
 +                        None,
-+                        32.0,
-+                        cy - 11.0,
-+                        width - 38.0,
-+                        22.0,
-+                        with_alpha(color, if selected { 0.20 } else { 0.08 }),
++                        x,
++                        cy - 10.0,
++                        width - x - 10.0,
++                        20.0,
++                        fill,
 +                        0.0,
 +                        4.0,
-+                        6,
++                        7,
 +                    );
 +                }
 +                if selected {
-+                    sl.rect(None, 32.0, cy - 8.0, 2.0, 16.0, color, 0.0, 7);
++                    sl.rect(None, x, cy - 8.0, 3.0, 16.0, brand, 0.0, 8);
 +                }
-+                let mark = self.mark_color(
-+                    TabStyle {
-+                        color: None,
-+                        ..*style
-+                    },
-+                    ink,
-+                );
-+                draw_marks_at(sl, *style, 44.0, width - 16.0, ink, mark, 7, cy);
-+                let label = if *offered {
-+                    format!("Resume: {title}")
-+                } else {
-+                    title.clone()
-+                };
++                let mark = palette.status(style.status);
++                let left = x + 12.0;
++                if style.status == TabStatus::Idle {
++                    // Sugarloaf arcs always render at order 0, below the panel.
++                    for (radius, color) in [(3.5, mark), (2.25, fill)] {
++                        sl.rounded_rect(
++                            None,
++                            left - radius,
++                            cy - radius,
++                            2.0 * radius,
++                            2.0 * radius,
++                            color,
++                            0.0,
++                            radius,
++                            8,
++                        );
++                    }
++                }
++                let mut badges = Badges::new(width, x + 22.0);
++                draw_marks_at(sl, *style, left, badges.right - 4.0, ink, mark, 8, cy);
++                if style.pinned {
++                    badges.right -= 12.0;
++                }
++                if *offered {
++                    badges.draw(sl, cy, "Resume", tint);
++                }
 +                text(
 +                    sl,
-+                    54.0,
++                    badges.left,
 +                    cy,
-+                    width - 80.0,
-+                    &label,
++                    badges.budget(),
++                    title,
 +                    if selected { ink } else { muted },
-+                    12.5,
-+                    false,
++                    TAB_FONT,
++                    selected,
 +                );
 +            }
 +        }
 +    }
-+    fn summary(&self, sl: &mut Sugarloaf, width: f32, cy: f32, s: Summary) -> f32 {
-+        let label = if s.waiting_count + s.working_count + s.failed_count == 0 {
-+            s.tab_count.to_string()
-+        } else {
-+            [
-+                ("!", s.waiting_count),
-+                ("*", s.working_count),
-+                ("x", s.failed_count),
-+            ]
-+            .into_iter()
-+            .filter(|(_, n)| *n > 0)
-+            .map(|(m, n)| format!("{m}{n}"))
-+            .collect::<Vec<_>>()
-+            .join(" ")
-+        };
-+        let color = self.mark_color(
-+            TabStyle {
-+                status: s.most_urgent,
-+                ..TabStyle::default()
-+            },
-+            self.inactive_text_color,
-+        );
++}
++
++/// Reserve real advances, padding and gaps from right to left before fitting text.
++struct Badges {
++    left: f32,
++    right: f32,
++}
++impl Badges {
++    const PAD: f32 = 2.0;
++    const GAP: f32 = 2.0;
++
++    fn new(width: f32, left: f32) -> Self {
++        Self {
++            left,
++            right: width - 12.0,
++        }
++    }
++
++    fn budget(&self) -> f32 {
++        (self.right - self.left).max(0.0)
++    }
++
++    fn reserve(&mut self, advance: f32) -> Option<(f32, f32)> {
++        let width = advance + 2.0 * Self::PAD;
++        let x = self.right - width;
++        if x < self.left {
++            return None;
++        }
++        self.right = x - Self::GAP;
++        Some((x, width))
++    }
++
++    fn draw(&mut self, sl: &mut Sugarloaf, cy: f32, label: &str, color: Color) {
 +        let opts = DrawOpts {
-+            font_size: 10.5,
++            font_size: BADGE_FONT_SIZE,
 +            color: color_u8(color),
 +            ..DrawOpts::default()
 +        };
-+        let w = sl.text_mut().measure(&label, &opts).min(width * 0.45);
-+        let x = width - 14.0 - w;
-+        text(sl, x, cy, w, &label, color, 10.5, false);
-+        x
++        let advance = sl.text_mut().measure(label, &opts);
++        if let Some((x, width)) = self.reserve(advance) {
++            sl.rounded_rect(
++                None,
++                x,
++                cy - 7.0,
++                width,
++                15.0,
++                with_alpha(color, 0.11),
++                0.0,
++                4.0,
++                8,
++            );
++            sl.text_mut()
++                .draw(x + Self::PAD, cy - BADGE_FONT_SIZE / 2.0, label, &opts);
++        }
++    }
++
++    fn summary(
++        &mut self,
++        sl: &mut Sugarloaf,
++        cy: f32,
++        s: Summary,
++        collapsed: bool,
++        palette: Palette,
++    ) {
++        self.draw(sl, cy, &format!("[{}]", s.tab_count), palette.muted);
++        if collapsed {
++            for (mark, count, status) in [
++                ("✗", s.failed_count, TabStatus::Failed),
++                ("●", s.working_count, TabStatus::Working),
++                ("!", s.waiting_count, TabStatus::Waiting),
++            ] {
++                if count > 0 {
++                    self.draw(
++                        sl,
++                        cy,
++                        &format!("{mark}{count}"),
++                        palette.status(status),
++                    );
++                }
++            }
++        }
 +    }
 +}
 +
@@ -3124,25 +3343,150 @@ index 0000000..cfce5b9
 +}
 +pub(super) fn icon_mark(icon: IslandIcon) -> &'static str {
 +    match icon {
-+        IslandIcon::Cube => "#",
-+        IslandIcon::Code => "<>",
-+        IslandIcon::Book => "=",
-+        IslandIcon::Flask => "^",
-+        IslandIcon::Star => "*",
-+        IslandIcon::Globe => "@",
++        IslandIcon::Cube => "\u{f1b2}",
++        IslandIcon::Code => "\u{f121}",
++        IslandIcon::Book => "\u{f02d}",
++        IslandIcon::Flask => "\u{f0c3}",
++        IslandIcon::Star => "\u{f005}",
++        IslandIcon::Globe => "\u{f0ac}",
 +    }
 +}
-+pub(super) fn accent_color(accent: Accent, bg: [f32; 4]) -> [f32; 4] {
-+    let rgb = match accent {
-+        Accent::Azure => [0.29, 0.66, 1.0],
-+        Accent::Amber => [0.95, 0.69, 0.02],
-+        Accent::Violet => [0.76, 0.69, 1.0],
-+        Accent::Leaf => [0.38, 0.88, 0.40],
-+        Accent::Red => [1.0, 0.42, 0.38],
-+        Accent::Neutral => [0.54, 0.58, 0.60],
++
++type Color = [f32; 4];
++
++fn rgb(hex: u32) -> Color {
++    let [_, r, g, b] = hex.to_be_bytes();
++    [r as f32 / 255.0, g as f32 / 255.0, b as f32 / 255.0, 1.0]
++}
++
++fn wash(ground: Color, tint: Color, amount: f32) -> Color {
++    std::array::from_fn(|i| ground[i] + amount * (tint[i] - ground[i]))
++}
++
++#[derive(Clone, Copy)]
++struct Palette {
++    ground: Color,
++    ink: Color,
++    muted: Color,
++    brand: Color,
++    working: Color,
++}
++
++impl Palette {
++    fn new(bg: Color) -> Self {
++        let (ground, ink, brand, working) = if luminance(bg) > 0.5 {
++            (0xf6f1e6, 0x151c1f, 0x00755b, 0x00755b)
++        } else {
++            (0x0e1113, 0xebeff2, 0x07e4b4, 0x08d4a7)
++        };
++        Self {
++            ground: rgb(ground),
++            ink: rgb(ink),
++            muted: with_alpha(rgb(ink), 0.72),
++            brand: rgb(brand),
++            working: rgb(working),
++        }
++    }
++
++    fn status(self, status: TabStatus) -> Color {
++        match status {
++            TabStatus::Idle => accent_color(Accent::Neutral, self.ground),
++            TabStatus::Working => self.working,
++            TabStatus::Waiting => accent_color(Accent::Amber, self.ground),
++            TabStatus::Done => accent_color(Accent::Azure, self.ground),
++            TabStatus::Failed => accent_color(Accent::Red, self.ground),
++        }
++    }
++}
++
++pub(super) fn accent_color(accent: Accent, bg: Color) -> Color {
++    let (dark, light) = match accent {
++        Accent::Azure => (0x4aa8ff, 0x0d5d9d),
++        Accent::Amber => (0xf2b106, 0x765400),
++        Accent::Violet => (0xc3affe, 0x6343a6),
++        Accent::Leaf => (0x61e165, 0x1c6a21),
++        Accent::Red => (0xff6b60, 0xac0512),
++        Accent::Neutral => (0x899499, 0x657073),
 +    };
-+    let k = if luminance(bg) > 0.5 { 0.55 } else { 1.0 };
-+    [rgb[0] * k, rgb[1] * k, rgb[2] * k, 1.0]
++    rgb(if luminance(bg) > 0.5 { light } else { dark })
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn bundled_mono_island_icons() {
++        assert_eq!(
++            IslandIcon::ALL.map(icon_mark),
++            ["\u{f1b2}", "\u{f121}", "\u{f02d}", "\u{f0c3}", "\u{f005}", "\u{f0ac}"]
++        );
++    }
++
++    #[test]
++    fn graphite_and_cream_accents_contrast_with_their_cards() {
++        let light = |color: Color| {
++            luminance(color.map(|v| {
++                if v <= 0.04045 {
++                    v / 12.92
++                } else {
++                    ((v + 0.055) / 1.055).powf(2.4)
++                }
++            })) + 0.05
++        };
++        for (bg, ink, brand, working, accents) in [
++            (
++                0x0e1113,
++                0xebeff2,
++                0x07e4b4,
++                0x08d4a7,
++                [0x4aa8ff, 0xf2b106, 0xc3affe, 0x61e165, 0xff6b60, 0x899499],
++            ),
++            (
++                0xf6f1e6,
++                0x151c1f,
++                0x00755b,
++                0x00755b,
++                [0x0d5d9d, 0x765400, 0x6343a6, 0x1c6a21, 0xac0512, 0x657073],
++            ),
++        ] {
++            let p = Palette::new(rgb(bg));
++            assert_eq!((p.ground, p.ink, p.brand), (rgb(bg), rgb(ink), rgb(brand)));
++            assert_eq!(p.status(TabStatus::Working), rgb(working));
++            assert_eq!(p.status(TabStatus::Idle), rgb(accents[5]));
++            for (accent, expected) in Accent::ALL.into_iter().zip(accents) {
++                let tint = accent_color(accent, p.ground);
++                assert_eq!(tint, rgb(expected));
++                let a = light(tint);
++                let b = light(wash(p.ground, tint, 0.06));
++                assert!(a.max(b) / a.min(b) >= 3.0);
++            }
++        }
++    }
++
++    #[test]
++    fn type_tiers_and_measured_badges_leave_disjoint_label_budgets() {
++        assert_eq!(
++            [ISLAND_FONT, PROJECT_FONT, TAB_FONT, BADGE_FONT_SIZE],
++            [15.0, 13.5, 12.5, 10.5]
++        );
++        assert_eq!([ISLAND_ROW, PROJECT_ROW, TAB_ROW], [32.0, 28.0, 24.0]);
++        for width in [MIN_WIDTH, sidebar_state::DEFAULT_WIDTH, MAX_WIDTH] {
++            for left in [ISLAND_LABEL, PROJECT_LABEL] {
++                let mut badges = Badges::new(width, left);
++                // [128], failure, working and waiting, with fractional advances.
++                for advance in [33.0, 19.75, 19.75, 19.75] {
++                    let right = badges.right;
++                    let (x, w) = badges.reserve(advance).unwrap();
++                    assert_eq!(x + w, right);
++                    assert_eq!(w, advance + 2.0 * Badges::PAD);
++                    assert_eq!(left + badges.budget() + Badges::GAP, x);
++                }
++                assert!(badges.budget() >= 9.0);
++                assert!(badges.reserve(width).is_none());
++            }
++        }
++    }
 +}
 diff --git a/frontends/rioterm/src/renderer/island/panterm/window_chrome.rs b/frontends/rioterm/src/renderer/island/panterm/window_chrome.rs
 new file mode 100644

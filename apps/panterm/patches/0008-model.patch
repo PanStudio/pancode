@@ -4623,10 +4623,10 @@ index 0000000..2f811b3
 +}
 diff --git a/frontends/rioterm/src/sidebar_tree.rs b/frontends/rioterm/src/sidebar_tree.rs
 new file mode 100644
-index 0000000..722a8c0
+index 0000000..5e8b6c7
 --- /dev/null
 +++ b/frontends/rioterm/src/sidebar_tree.rs
-@@ -0,0 +1,469 @@
+@@ -0,0 +1,476 @@
 +//! One projection of the manager's visible grids, including #95 offers. Stable
 +//! identities survive tab moves; no separate tree of sessions is maintained.
 +use crate::context::{panterm::TabId, Context, ContextManager};
@@ -4671,6 +4671,7 @@ index 0000000..722a8c0
 +        island_id: Option<String>,
 +        project_key: ProjectKey,
 +        label: String,
++        active: bool,
 +        collapsed: bool,
 +        summary: Summary,
 +    },
@@ -4685,6 +4686,7 @@ index 0000000..722a8c0
 +        tab_id: TabId,
 +        title: String,
 +        style: TabStyle,
++        grouped: bool,
 +        offered: bool,
 +    },
 +}
@@ -4802,6 +4804,7 @@ index 0000000..722a8c0
 +struct Project {
 +    tabs: Vec<Tab>,
 +    summary: Summary,
++    active: bool,
 +}
 +#[derive(Default)]
 +pub struct Projection {
@@ -4834,6 +4837,7 @@ index 0000000..722a8c0
 +            let folded = group
 +                .as_deref()
 +                .is_some_and(|k| tabs.is_group_folded_manual(k));
++            project.active |= index == tabs.current_index();
 +            project.summary.add(style.status);
 +            tree.waiting += usize::from(style.status == TabStatus::Waiting);
 +            project.tabs.push(Tab {
@@ -4929,6 +4933,7 @@ index 0000000..722a8c0
 +            island_id: island.map(str::to_owned),
 +            project_key: key.into(),
 +            label: label(key, &self.keys),
++            active: project.active,
 +            summary: project.summary,
 +            collapsed,
 +        });
@@ -4941,7 +4946,8 @@ index 0000000..722a8c0
 +        }
 +        let mut headers = BTreeSet::new();
 +        for tab in &project.tabs {
-+            if let Some(group) = tab.group.as_deref().filter(|g| groups[g] > 1) {
++            let group = tab.group.as_deref().filter(|g| groups[g] > 1);
++            if let Some(group) = group {
 +                let collapsed = tab.folded
 +                    && revealed.and_then(|t| t.group.as_deref()) != Some(group);
 +                if headers.insert(group) {
@@ -4962,6 +4968,7 @@ index 0000000..722a8c0
 +                title: tab.title.clone(),
 +                style: tab.style,
 +                offered: tab.offered,
++                grouped: group.is_some(),
 +            });
 +        }
 +    }
