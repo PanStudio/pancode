@@ -27,17 +27,22 @@
 	color: var(--ink);
 	overflow-wrap: anywhere;
 }
-.usage-panel__models > li {
-	grid-template-columns: minmax(0, 1fr) auto;
+.usage-panel__models {
+	container-type: inline-size;
 }
 .usage-panel__route {
 	font-weight: 500;
+	min-width: 0;
+	overflow-wrap: anywhere;
 }
 .usage-panel__cost {
 	font-size: var(--text-exact);
 	color: var(--ink);
+	min-width: 0;
+	overflow-wrap: anywhere;
 }
 .usage-panel__quota {
+	container-type: inline-size;
 	display: grid;
 	gap: var(--space-4);
 	margin: 0;
@@ -74,6 +79,17 @@
 }
 .usage-panel__used {
 	font-size: var(--text-exact);
+	min-width: 0;
+	overflow-wrap: anywhere;
+}
+.drill__rows.usage-panel__models > li {
+	grid-template-columns: minmax(0, 1fr) auto;
+}
+@container (max-width: 19rem) {
+	.drill__rows.usage-panel__models > li,
+	.usage-panel__window {
+		grid-template-columns: minmax(0, 1fr);
+	}
 }
 .usage-panel__bar {
 	grid-column: 1 / -1;

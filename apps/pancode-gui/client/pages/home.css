@@ -296,6 +296,10 @@
 	display: grid;
 	min-width: 0;
 }
+.ws-menu__panel strong {
+	white-space: normal;
+	overflow-wrap: anywhere;
+}
 .ws-menu__panel small {
 	overflow: hidden;
 	text-overflow: ellipsis;
@@ -308,6 +312,14 @@
 	width: 16px;
 	height: 16px;
 	color: var(--ink-muted);
+}
+.ws-menu__panel button[aria-pressed="true"],
+.ws-menu__panel button[aria-pressed="true"]:hover {
+	background: var(--accent-soft);
+	color: var(--ink);
+}
+.ws-menu__panel button[aria-pressed="true"] .icon {
+	color: var(--accent);
 }
 .ws-menu__panel .ws-menu__open {
 	margin-top: var(--space-1);

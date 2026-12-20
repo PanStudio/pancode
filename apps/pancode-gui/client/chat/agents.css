@@ -6,6 +6,7 @@
    agent ids, run ids and figures. Colour comes from client/design/tokens.css. */
 
 .worker-graph {
+	container: worker-graph / inline-size;
 	--agents-indent: 16px;
 	/* A collapsed row is two 18px lines in 7px of padding; the tick meets the first line's centre. */
 	--agents-row: 52px;
@@ -93,8 +94,13 @@ code.agents-mono {
 }
 .agents-stats dl {
 	display: flex;
-	gap: var(--space-4);
+	flex-wrap: wrap;
+	gap: var(--space-2) var(--space-4);
 	margin: 0;
+}
+.agents-coverage {
+	font-size: var(--text-caption);
+	color: var(--ink-muted);
 }
 .agents-stats dl > div {
 	display: inline-flex;
@@ -575,4 +581,19 @@ code.agents-mono {
 }
 .agents-notices__link:hover {
 	text-decoration: underline;
+}
+@container worker-graph (max-width: 24rem) {
+	.agents-stats {
+		justify-content: flex-start;
+	}
+	.agents-node__line {
+		flex-wrap: wrap;
+		gap: var(--space-1) var(--space-2);
+	}
+	.agents-node__facts {
+		flex: 1 0 100%;
+		max-width: 100%;
+		white-space: normal;
+		overflow-wrap: anywhere;
+	}
 }

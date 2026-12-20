@@ -85,6 +85,7 @@
 	font-family: var(--font-mono);
 	font-size: var(--text-exact);
 	color: var(--ink-muted);
+	overflow-wrap: anywhere;
 }
 .inspection-lineage {
 	display: block;
@@ -246,7 +247,7 @@
 }
 .inspection-inventory {
 	display: grid;
-	grid-template-columns: repeat(2, minmax(0, 1fr));
+	grid-template-columns: repeat(auto-fit, minmax(min(100%, 20rem), 1fr));
 	gap: var(--space-4);
 }
 .inspection-inventory > .trace-panel {
@@ -288,9 +289,10 @@
 }
 .inspection-section-heading {
 	display: flex;
+	flex-wrap: wrap;
 	align-items: baseline;
 	justify-content: space-between;
-	gap: var(--space-4);
+	gap: var(--space-1) var(--space-4);
 	margin-top: var(--space-6);
 	border-bottom: 1px solid var(--line);
 }
@@ -303,12 +305,14 @@
 }
 .inspection-trust-grid {
 	display: grid;
-	grid-template-columns: repeat(5, minmax(0, 1fr));
+	grid-template-columns: repeat(auto-fit, minmax(min(100%, 9rem), 1fr));
 	border-block: 1px solid var(--line);
 }
 .inspection-trust-grid > div {
+	min-width: 0;
 	padding: var(--space-3);
 	border-right: 1px solid var(--line);
+	overflow-wrap: anywhere;
 }
 .inspection-trust-grid dt {
 	font-size: var(--text-instrument);

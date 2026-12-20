@@ -116,7 +116,7 @@ export const SessionPane = memo(function SessionPane({
 		staleTime: Number.POSITIVE_INFINITY,
 		retry: false,
 	});
-	const legacy = useQuery({
+	const panel = useQuery({
 		...heldSessionQuery(client, sessionId),
 		select: selectSessionPanel,
 	}).data;
@@ -265,11 +265,10 @@ export const SessionPane = memo(function SessionPane({
 			case "timeline":
 				return <TimelinePanel client={client} sessionId={pane.id} active={open && view === "timeline"} />;
 			case "agents":
-				return legacy ? <WorkerGraph client={client} session={legacy} /> : null;
+				return panel ? <WorkerGraph client={client} session={panel} /> : null;
 			case "context":
 			case "usage":
 			case "board": {
-				if (!legacy) return null;
 				const facts = {
 					client,
 					sessionId: pane.id,
@@ -446,10 +445,8 @@ export const PaneToggles = memo(function PaneToggles({
 		...heldSessionQuery(client, sessionId),
 		select: selectPaneSession,
 	}).data;
-	const changes = useMemo(
-		() => (pane ? summarizeChanges(pane.tools, workspaceRoot) : NO_CHANGES),
-		[pane, workspaceRoot],
-	);
+	const tools = pane?.tools;
+	const changes = useMemo(() => (tools ? summarizeChanges(tools, workspaceRoot) : NO_CHANGES), [tools, workspaceRoot]);
 	const trustAttention = needsTrustReview(pane?.telemetry?.trust);
 	return (
 		<>

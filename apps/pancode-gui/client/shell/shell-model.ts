@@ -276,6 +276,23 @@ export function workspacesByRecency<T extends { readonly id: string; readonly op
 	);
 }
 
+/**
+ * Sidebar ordering for one project's task rows: the active/selected row first, then rows waiting
+ * on the operator (approval or question), then remaining rows in their existing order.
+ */
+export function sidebarRows(rows: readonly TaskRow[], activeId: string | null): readonly TaskRow[] {
+	const selected: TaskRow[] = [];
+	const attention: TaskRow[] = [];
+	const rest: TaskRow[] = [];
+	for (const row of rows) {
+		if (activeId !== null && row.id === activeId) selected.push(row);
+		else if (row.state === "approval" || row.state === "question") attention.push(row);
+		else rest.push(row);
+	}
+	if (selected.length === 0 && attention.length === 0) return rows;
+	return [...selected, ...attention, ...rest];
+}
+
 /** How many of a project's task rows show: its page, stretched so the selected task stays visible. */
 export function visibleTaskCount(limit: number, rows: readonly { id: string }[], activeTask: string | null): number {
 	return Math.max(limit, rows.findIndex((row) => row.id === activeTask) + 1);

@@ -173,7 +173,7 @@ export function createApp(options: {
 	});
 	register(app, hub, routes.openapi, () => openapi());
 	authRoutes(app, hub, clients, controls, { token: options.token, origin: options.origin });
-	controlRoutes(app, hub, controls, (id) => options.sessions.supervisor.get(id), resolveOwned);
+	controlRoutes(app, hub, controls, (id) => options.sessions.supervisor.workspaceIdFor(id), resolveOwned);
 	register(app, hub, routes.events, ({ query }, context) => {
 		const client = requestClient(context);
 		return events(context, hub, query.after, (end) => {

@@ -11,6 +11,13 @@ export const CONTEXT_OPERATION_REFRESH_KEYS = [
 	"session-board",
 ] as const;
 
+/** Session read families invalidated when session configuration changes or a revision gap opens. */
+export const CONFIGURED_REFRESH_KEYS: ReadonlySet<string> = new Set([
+	"session-settings",
+	"session-connections",
+	"session-context",
+]);
+
 /**
  * Matches a query whose first key segment is an exact member of `topics` and whose second segment is
  * `sessionId`, ignoring any trailing segments (matching TanStack's non-exact `[topic, sessionId]`

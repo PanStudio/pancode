@@ -153,7 +153,7 @@ export const SessionBoardPanel = memo(function SessionBoardPanel({
 		},
 		onError: (error) => setMemoryNote({ tone: "error", text: error.message }),
 	});
-	const reportedPlan = useSessionTelemetry(client, sessionId)?.plan;
+	const reportedPlan = useSessionTelemetry(client, sessionId, "plan");
 	const boardState = board.data ? boardView(board.data) : null;
 	const view = boardState && reportedPlan ? { ...boardState, plan: livePlanView(reportedPlan) } : boardState;
 	const loaded = !!board.data;

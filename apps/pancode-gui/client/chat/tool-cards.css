@@ -227,8 +227,9 @@
 }
 .tool-card__output-head {
 	display: flex;
+	flex-wrap: wrap;
 	gap: var(--space-2);
-	align-items: baseline;
+	align-items: center;
 	font-size: var(--text-exact);
 }
 .tool-card__output-label {
@@ -387,6 +388,16 @@
 	align-items: baseline;
 	min-width: 0;
 }
+.diff:not(.is-compact) .diff__head .status-mark {
+	flex: 0 1 auto;
+	min-width: 0;
+	max-width: 100%;
+}
+.diff:not(.is-compact) .diff__head .status-mark__detail {
+	min-width: 0;
+	white-space: normal;
+	overflow-wrap: anywhere;
+}
 .diff.is-compact .diff__head {
 	flex-wrap: nowrap;
 	align-items: center;
@@ -425,6 +436,7 @@
 	margin: 0;
 	font-size: var(--text-exact);
 	color: var(--ink-muted);
+	overflow-wrap: anywhere;
 }
 .diff.is-compact .diff__subline {
 	min-width: 0;
@@ -462,6 +474,10 @@
 	line-height: var(--leading-body);
 	max-height: 32em;
 	overflow-y: auto;
+}
+.diff__grid:focus-visible {
+	outline: 2px solid var(--focus);
+	outline-offset: -2px;
 }
 .diff__row {
 	display: grid;
@@ -607,6 +623,7 @@
 	font-size: var(--text-exact);
 	font-weight: 600;
 	color: var(--ink-muted);
+	overflow-wrap: anywhere;
 }
 .diff__grid--prose .diff__row--doc {
 	min-width: 0;
@@ -769,6 +786,15 @@
 	.tool-card > .tool-card__head {
 		min-height: 44px;
 		margin-inline: 0;
+	}
+}
+@media (pointer: coarse) {
+	.tool-card .tool-card__output-head button,
+	.tool-card .tool-card__output-head .code-block__copy,
+	.tool-card__fold,
+	.diff .diff__head .code-block__copy,
+	.diff__more {
+		min-height: 44px;
 	}
 }
 

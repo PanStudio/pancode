@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { lazy, Suspense, useEffect, useId, useMemo, useRef, useState } from "react";
+import { lazy, memo, Suspense, useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
 import { Link, useNavigate, useOutletContext, useParams } from "react-router";
+import type { AgentCapabilities } from "../../contracts/capabilities.js";
 import { routes } from "../../contracts/runtime-routes.js";
 import type { SessionSummary } from "../../contracts/sessions.js";
 import type { Client } from "../api/client.js";
@@ -21,7 +22,6 @@ import { ChatTurnView } from "../chat/ChatTurn.js";
 import { Composer } from "../chat/Composer.js";
 import { ContextWorkCard } from "../chat/ContextWorkCard.js";
 import { ControlBanner } from "../chat/ControlBanner.js";
-import { ConversationOutline } from "../chat/ConversationOutline.js";
 import { compactionsByTurn, STARTER_PROMPTS, TRUNCATION_NOTE } from "../chat/chat-turn.js";
 import { fillComposer, focusComposer, openComposerAction, openComposerForm } from "../chat/composer-registry.js";
 import { useContextOperationRef, useStopContext } from "../chat/context-command.js";
@@ -76,6 +76,9 @@ import "../chat/conversation.css";
 const RewindHost = lazy(() => import("../chat/RewindDialog.js").then((module) => ({ default: module.RewindHost })));
 const Interview = lazy(() => import("../chat/Interview.js").then((module) => ({ default: module.Interview })));
 const Elicitation = lazy(() => import("../chat/Elicitation.js").then((module) => ({ default: module.Elicitation })));
+const ConversationOutline = lazy(() =>
+	import("../chat/ConversationOutline.js").then((module) => ({ default: module.ConversationOutline })),
+);
 const LiveElsewhereSession = lazy(() =>
 	import("../chat/LiveElsewhereSession.js").then((module) => ({ default: module.LiveElsewhereSession })),
 );
@@ -145,7 +148,15 @@ const ACTION_ICONS: Readonly<Record<SlashAction, IconName>> = {
 
 const NO_ROWS: readonly HealthRow[] = [];
 
-function EmptyTranscript({ sessionId }: { sessionId: string }) {
+function EmptyTranscript({ sessionId, open }: { sessionId: string; open: boolean }) {
+	if (!open) {
+		return (
+			<div className="chat-empty">
+				<PancodeEmptyMark />
+				<p className="panel-note">No recorded messages.</p>
+			</div>
+		);
+	}
 	return (
 		<div className="chat-empty">
 			<PancodeEmptyMark />
@@ -165,12 +176,119 @@ function EmptyTranscript({ sessionId }: { sessionId: string }) {
 	);
 }
 
+const SessionActionsMenu = memo(function SessionActionsMenu({
+	sessionId,
+	workspaceId,
+	workspaceName,
+	isOpen,
+	renameBlocked,
+	canClose,
+	controlling,
+	capabilities,
+	onFind,
+	onRename,
+	onCloseSession,
+}: {
+	sessionId: string;
+	workspaceId: string;
+	workspaceName: string;
+	isOpen: boolean;
+	renameBlocked: boolean;
+	canClose: boolean;
+	controlling: boolean;
+	capabilities: AgentCapabilities | undefined;
+	onFind: () => void;
+	onRename: () => void;
+	onCloseSession: () => void;
+}) {
+	const navigate = useNavigate();
+	return (
+		<Menu label="Session actions">
+			<MenuItem icon="search" onClick={onFind}>
+				Find in conversation
+			</MenuItem>
+			<MenuItem icon="pencil" disabled={renameBlocked} onClick={onRename}>
+				{renameBlocked ? "Rename session · after the first answer" : "Rename session"}
+			</MenuItem>
+			<MenuItem icon="external" onClick={() => openAppWindow(`/sessions/${sessionId}`)}>
+				Open in new window
+			</MenuItem>
+			<MenuItem icon="sliders" onClick={() => void navigate(`/settings/advanced?workspace=${workspaceId}`)}>
+				Project settings
+			</MenuItem>
+			<MenuItem icon="folder" onClick={() => void navigate(`/workspaces/${workspaceId}/sessions`)}>
+				All sessions in {workspaceName}
+			</MenuItem>
+			{isOpen
+				? menuActions(capabilities).map((spec) => (
+						<MenuItem
+							key={spec.action}
+							icon={ACTION_ICONS[spec.action]}
+							disabled={controlling}
+							onClick={() => openComposerAction(sessionId, spec.action)}
+						>
+							{spec.title}…
+						</MenuItem>
+					))
+				: null}
+			{isOpen && capabilities?.commands
+				? MENU_FORMS.map((form) => (
+						<MenuItem
+							key={form.name}
+							icon="bolt"
+							disabled={controlling}
+							onClick={() => openComposerForm(sessionId, form.name)}
+						>
+							{form.title}…
+						</MenuItem>
+					))
+				: null}
+			<MenuItem icon="clock" disabled={!isOpen} onClick={() => void navigate("?rewind=1")}>
+				Restore files…
+			</MenuItem>
+			<MenuItem icon="arrowDown" disabled={!isOpen} onClick={() => void navigate("?download=html")}>
+				Export transcript as HTML
+			</MenuItem>
+			<MenuItem icon="arrowDown" disabled={!isOpen} onClick={() => void navigate("?download=markdown")}>
+				Export transcript as Markdown
+			</MenuItem>
+			<MenuItem icon="close" tone="danger" disabled={!canClose || controlling} onClick={onCloseSession}>
+				Close session
+			</MenuItem>
+		</Menu>
+	);
+});
+
+const SessionOverlays = memo(function SessionOverlays({
+	client,
+	sessionId,
+	sessionOpen,
+	capabilities,
+}: {
+	client: Client;
+	sessionId: string;
+	sessionOpen: boolean;
+	capabilities: AgentCapabilities | undefined;
+}) {
+	return (
+		<Suspense fallback={null}>
+			<Interview client={client} sessionId={sessionId} sessionOpen={sessionOpen} capabilities={capabilities} />
+			<Elicitation client={client} sessionId={sessionId} sessionOpen={sessionOpen} capabilities={capabilities} />
+		</Suspense>
+	);
+});
+
 function SessionView({ client, id }: { client: Client; id: string }) {
 	countRender("session-view");
-	const navigate = useNavigate();
 	// Home is gone once this screen has committed, so clearing its draft can no longer blank the request.
 	useEffect(() => settleStarted(id), [id]);
-	const ids = { changes: useId(), pane: useId(), transcript: useId() };
+	const changesId = useId();
+	const paneId = useId();
+	const transcriptId = useId();
+	const ids = useMemo(
+		() => ({ changes: changesId, pane: paneId, transcript: transcriptId }),
+		[changesId, paneId, transcriptId],
+	);
 	const pane = usePaneState(id, ids.pane);
 	const paneActions = useMemo(
 		() => ({ show: (target: PaneTarget) => pane.show(target, ids.pane) }),
@@ -287,6 +405,11 @@ function SessionView({ client, id }: { client: Client; id: string }) {
 	// the transcript element exists; a ref becoming non-null does not rerun an effect.
 	const follow = useFollowLatest(scroll, snapshot !== undefined, snapshot?.timeline, running);
 	const transcript = useTranscriptView(client, id, turns, snapshot !== undefined, scroll, follow);
+	const openOutline = useCallback(() => setOutline(true), []);
+	const startRenaming = useCallback(() => setRenaming(true), []);
+	const closeSession = useCallback(() => {
+		requestClose({ id, workspaceId, title: pageTitle ?? "", currentTurnId: null });
+	}, [requestClose, id, workspaceId, pageTitle]);
 	const restoreScroll = follow.restore;
 	useEffect(() => {
 		if (outline || !pendingJump.current) return;
@@ -296,9 +419,7 @@ function SessionView({ client, id }: { client: Client; id: string }) {
 		const frame = requestAnimationFrame(() => {
 			landing = requestAnimationFrame(() => {
 				const container = scroll.current;
-				const target = [...(container?.querySelectorAll<HTMLElement>("[data-turn-id]") ?? [])].find(
-					(element) => element.dataset.turnId === turnId,
-				);
+				const target = container?.querySelector<HTMLElement>(`[data-turn-id="${CSS.escape(turnId)}"]`) ?? null;
 				if (!container || !target) return;
 				// A deliberate jump leaves follow mode. Later output must not pull the reader away.
 				restoreScroll({
@@ -469,7 +590,9 @@ function SessionView({ client, id }: { client: Client; id: string }) {
 			snapshot.state !== "unknown" &&
 			snapshot.state !== "failed",
 	);
-	const lastUpdated = session.dataUpdatedAt > 0 ? formatClock(new Date(session.dataUpdatedAt).toISOString()) : null;
+	const showStaleBanner = connection === "Reconnecting…" || connection === "Not connected" || Boolean(session.error);
+	const lastUpdated =
+		showStaleBanner && session.dataUpdatedAt > 0 ? formatClock(new Date(session.dataUpdatedAt).toISOString()) : null;
 	return (
 		<PaneContext.Provider value={paneActions}>
 			<PathOpenerContext.Provider value={setPreviewing}>
@@ -507,72 +630,19 @@ function SessionView({ client, id }: { client: Client; id: string }) {
 									<StatusMark tone={memoryMark.tone} label={memoryMark.label} title={memoryMark.title} live={memoryMark.live} />
 								) : null}
 								{/* The task's own actions sit with its name, not with the view controls at the far end. */}
-								<Menu label="Session actions">
-									<MenuItem icon="search" onClick={() => setOutline(true)}>
-										Find in conversation
-									</MenuItem>
-									<MenuItem icon="pencil" disabled={renameBlocked !== null} onClick={() => setRenaming(true)}>
-										{renameBlocked ? "Rename session · after the first answer" : "Rename session"}
-									</MenuItem>
-									<MenuItem icon="external" onClick={() => openAppWindow(`/sessions/${snapshot.id}`)}>
-										Open in new window
-									</MenuItem>
-									<MenuItem icon="sliders" onClick={() => void navigate(`/settings/advanced?workspace=${snapshot.workspaceId}`)}>
-										Project settings
-									</MenuItem>
-									<MenuItem icon="folder" onClick={() => void navigate(`/workspaces/${snapshot.workspaceId}/sessions`)}>
-										All sessions in {workspaceName}
-									</MenuItem>
-									{snapshot.state === "open"
-										? menuActions(capabilities.data).map((spec) => (
-												<MenuItem
-													key={spec.action}
-													icon={ACTION_ICONS[spec.action]}
-													disabled={!!controlling}
-													onClick={() => openComposerAction(snapshot.id, spec.action)}
-												>
-													{spec.title}…
-												</MenuItem>
-											))
-										: null}
-									{snapshot.state === "open" && capabilities.data?.commands
-										? MENU_FORMS.map((form) => (
-												<MenuItem
-													key={form.name}
-													icon="bolt"
-													disabled={!!controlling}
-													onClick={() => openComposerForm(snapshot.id, form.name)}
-												>
-													{form.title}…
-												</MenuItem>
-											))
-										: null}
-									<MenuItem icon="clock" disabled={snapshot.state !== "open"} onClick={() => void navigate("?rewind=1")}>
-										Restore files…
-									</MenuItem>
-									<MenuItem
-										icon="arrowDown"
-										disabled={snapshot.state !== "open"}
-										onClick={() => void navigate("?download=html")}
-									>
-										Export transcript as HTML
-									</MenuItem>
-									<MenuItem
-										icon="arrowDown"
-										disabled={snapshot.state !== "open"}
-										onClick={() => void navigate("?download=markdown")}
-									>
-										Export transcript as Markdown
-									</MenuItem>
-									<MenuItem
-										icon="close"
-										tone="danger"
-										disabled={!canClose || controlling}
-										onClick={() => requestClose({ id, workspaceId: snapshot.workspaceId, title, currentTurnId: null })}
-									>
-										Close session
-									</MenuItem>
-								</Menu>
+								<SessionActionsMenu
+									sessionId={snapshot.id}
+									workspaceId={snapshot.workspaceId}
+									workspaceName={workspaceName}
+									isOpen={snapshot.state === "open"}
+									renameBlocked={renameBlocked !== null}
+									canClose={canClose}
+									controlling={controlling}
+									capabilities={capabilities.data}
+									onFind={openOutline}
+									onRename={startRenaming}
+									onCloseSession={closeSession}
+								/>
 								<Suspense fallback={null}>
 									<RewindHost client={client} snapshot={snapshot} onTurn={transcript.revealTurn} />
 								</Suspense>
@@ -632,15 +702,26 @@ function SessionView({ client, id }: { client: Client; id: string }) {
 							</section>
 						</div>
 						<div className="conversation__approval">
-							{connection === "Reconnecting…" || connection === "Not connected" || session.error ? (
+							{showStaleBanner ? (
 								<ConversationBanner
 									tone="warn"
-									title={session.error ? "Could not refresh this session." : "Live updates are reconnecting."}
+									title={
+										session.error
+											? "Could not refresh this session."
+											: connection === "Not connected"
+												? "Not connected to live updates."
+												: "Live updates are reconnecting."
+									}
 								>
 									{session.error ? (
 										<>
 											{session.error.message}
 											{lastUpdated ? ` Showing state from ${lastUpdated}.` : ""}
+										</>
+									) : connection === "Not connected" ? (
+										<>
+											What you see is the last state received{lastUpdated ? ` (${lastUpdated})` : ""}. Reopen from PanCode or
+											refresh to reconnect.
 										</>
 									) : (
 										<>
@@ -754,7 +835,7 @@ function SessionView({ client, id }: { client: Client; id: string }) {
 									sessionOpen={snapshot.state === "open"}
 									jobs={snapshot.jobs}
 								/>
-								{turns.length === 0 ? <EmptyTranscript sessionId={snapshot.id} /> : null}
+								{turns.length === 0 ? <EmptyTranscript sessionId={snapshot.id} open={snapshot.state === "open"} /> : null}
 							</div>
 						</div>
 						{/* `.jump-anchor` is the positioned, zero-height parent the pill is laid out against. Without
@@ -794,20 +875,12 @@ function SessionView({ client, id }: { client: Client; id: string }) {
 								route={route}
 							/>
 						</div>
-						<Suspense fallback={null}>
-							<Interview
-								client={client}
-								sessionId={snapshot.id}
-								sessionOpen={snapshot.state === "open"}
-								capabilities={capabilities.data}
-							/>
-							<Elicitation
-								client={client}
-								sessionId={snapshot.id}
-								sessionOpen={snapshot.state === "open"}
-								capabilities={capabilities.data}
-							/>
-						</Suspense>
+						<SessionOverlays
+							client={client}
+							sessionId={snapshot.id}
+							sessionOpen={snapshot.state === "open"}
+							capabilities={capabilities.data}
+						/>
 					</div>
 					<SessionPane
 						open={pane.open}
@@ -816,23 +889,25 @@ function SessionView({ client, id }: { client: Client; id: string }) {
 						sessionId={snapshot.id}
 						title={title}
 						workspaceRoot={workspaceRoot}
-						nowMs={now}
+						nowMs={pane.open && (pane.view === "session" || pane.view === "context") ? now : 0}
 						view={pane.view}
 						onViewChange={pane.setView}
 						route={route}
 					/>
 					{outline ? (
-						<ConversationOutline
-							turns={turns}
-							rows={turnRows}
-							truncated={snapshot.timelineTruncated === true}
-							onClose={() => setOutline(false)}
-							onSelect={(turnId) => {
-								transcript.revealTurn(turnId);
-								pendingJump.current = turnId;
-								setOutline(false);
-							}}
-						/>
+						<Suspense fallback={null}>
+							<ConversationOutline
+								turns={turns}
+								rows={turnRows}
+								truncated={snapshot.timelineTruncated === true}
+								onClose={() => setOutline(false)}
+								onSelect={(turnId) => {
+									transcript.revealTurn(turnId);
+									pendingJump.current = turnId;
+									setOutline(false);
+								}}
+							/>
+						</Suspense>
 					) : null}
 					{previewing ? (
 						<Suspense fallback={null}>

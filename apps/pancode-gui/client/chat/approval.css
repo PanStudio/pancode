@@ -100,8 +100,19 @@
 	max-height: none;
 	overflow: visible;
 }
-/* Under 360px the eyebrow alone fills the line, so the Review button takes the next one instead of
-   sliding under the words. */
+/* Under 360px or a narrow chat container, wrap the strip so the Review button stays reachable. */
+@container chat (max-width: 30rem) {
+	.approval-banner--strip {
+		flex-wrap: wrap;
+	}
+	.approval-strip {
+		flex-basis: 100%;
+	}
+	.approval-strip__title {
+		white-space: normal;
+		overflow-wrap: anywhere;
+	}
+}
 @media (max-width: 359.98px) {
 	.approval-banner--strip {
 		flex-wrap: wrap;
@@ -115,7 +126,9 @@
 
 .approval-card {
 	display: grid;
+	grid-template-columns: minmax(0, 1fr);
 	gap: var(--space-3);
+	min-width: 0;
 	padding: var(--space-4);
 	border: 1px solid var(--line);
 	border-left: 3px solid var(--action-line);
@@ -123,6 +136,9 @@
 	background: var(--surface);
 	color: var(--ink);
 	box-shadow: var(--shadow-raised);
+}
+.approval-card > * {
+	min-width: 0;
 }
 .approval-card--anchored {
 	box-shadow: var(--shadow-none);
@@ -162,24 +178,39 @@
 	flex-wrap: wrap;
 	gap: var(--space-2);
 	align-items: center;
+	min-width: 0;
 	margin: 0;
 	font-size: var(--text-exact);
 }
+.approval-card__chips .status-mark {
+	max-width: 100%;
+	min-width: 0;
+	overflow-wrap: anywhere;
+}
 .approval-chip {
+	max-width: 100%;
 	padding: var(--space-1) var(--space-2);
 	border: 1px solid var(--line-strong);
 	border-radius: var(--radius-sm);
 	color: var(--ink-muted);
+	overflow-wrap: anywhere;
 }
 .approval-card__facts {
 	display: grid;
+	grid-template-columns: minmax(0, 1fr);
 	gap: var(--space-1);
+	min-width: 0;
 	margin: 0;
 	padding-left: 0;
 	list-style: none;
 	color: var(--ink-muted);
 	font-size: var(--text-meta);
 	line-height: var(--leading-body);
+	overflow-wrap: anywhere;
+}
+.approval-card__facts li {
+	min-width: 0;
+	overflow-wrap: anywhere;
 }
 .approval-card__actions {
 	display: flex;
@@ -239,11 +270,16 @@
 
 .approval-preview {
 	display: grid;
+	grid-template-columns: minmax(0, 1fr);
 	gap: var(--space-2);
+	min-width: 0;
 	padding: var(--space-3);
 	border: 1px solid var(--line-strong);
 	border-radius: var(--radius-sm);
 	background: var(--surface);
+}
+.approval-preview > * {
+	min-width: 0;
 }
 .approval-preview__label {
 	margin: 0;
@@ -578,6 +614,8 @@
 	}
 }
 @media (max-width: 760px), (pointer: coarse) {
+	.approval-strip__actions button,
+	.approval-card__actions button,
 	.live-workers .fleet-steer button {
 		min-height: 44px;
 	}
@@ -597,10 +635,13 @@
 	color: var(--ink-muted);
 }
 .approval-decision-error {
+	grid-column: 1 / -1;
+	min-width: 0;
 	padding: var(--space-3);
 	border-left: 2px solid var(--status-fail-line);
 	background: var(--status-fail-tint);
 	font-size: var(--text-exact);
+	overflow-wrap: anywhere;
 }
 .approval-decision-error p {
 	margin: 0;

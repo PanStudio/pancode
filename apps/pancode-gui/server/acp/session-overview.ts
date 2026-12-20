@@ -99,16 +99,23 @@ export function projectSessionOverview(
 	else if (!workers.complete) activity = "unknown";
 	else if (last?.status === "failed") activity = "failed";
 	else activity = "ready";
-	const times = [
+	let updatedAt: string | null = null;
+	let latestTime = Number.NEGATIVE_INFINITY;
+	for (const value of [
 		last?.finishedAt,
 		last?.startedAt,
 		snapshot.contextWork?.active?.operation?.startedAt,
 		snapshot.contextWork?.latest?.startedAt,
 		questionAt,
 		snapshot.fleet.at(-1)?.at,
-	]
-		.filter((value): value is string => typeof value === "string" && Number.isFinite(Date.parse(value)))
-		.sort((left, right) => Date.parse(right) - Date.parse(left));
+	]) {
+		if (typeof value !== "string") continue;
+		const parsed = Date.parse(value);
+		if (Number.isFinite(parsed) && parsed > latestTime) {
+			latestTime = parsed;
+			updatedAt = value;
+		}
+	}
 	return {
 		id: snapshot.id,
 		workspaceId: snapshot.workspaceId,
@@ -124,7 +131,7 @@ export function projectSessionOverview(
 			.slice(0, 512),
 		model: snapshot.config?.options.find((option) => option.id === "model")?.currentValue ?? null,
 		connection: snapshot.config?.connection ?? null,
-		updatedAt: times[0] ?? null,
+		updatedAt,
 		turnCount: snapshot.turns.length,
 		currentTurnId: held && last?.status === "running" ? last.id : null,
 		pendingApprovals,

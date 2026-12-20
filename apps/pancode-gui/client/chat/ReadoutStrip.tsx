@@ -19,7 +19,7 @@ export const ReadoutStrip = memo(function ReadoutStrip({
 	sessionId: string;
 	turnRunning: boolean;
 }) {
-	const chips = readoutChips(useSessionTelemetry(client, sessionId)?.readouts, turnRunning);
+	const chips = readoutChips(useSessionTelemetry(client, sessionId, "readouts"), turnRunning);
 	if (chips.length === 0) return null;
 	return (
 		<span className="wb-readouts">

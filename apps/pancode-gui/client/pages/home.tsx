@@ -1,19 +1,21 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { useMutation, useQuery } from "@tanstack/react-query";
-import { useEffect, useId, useLayoutEffect, useRef, useSyncExternalStore } from "react";
+import { memo, useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useSyncExternalStore } from "react";
 import { Link } from "react-router";
 import type { Workspace } from "../../contracts/sessions.js";
 import type { Client } from "../api/client.js";
 import { composerKeyAction, fitComposerField, initialEnterSends, touchFirst } from "../chat/composer-field.js";
 import { useFieldAssist } from "../chat/use-field-assist.js";
 import { Icon } from "../design/icons.js";
+import { moveRowFocus } from "../interaction/row-keys.js";
 import { useDetailsDismiss } from "../interaction/use-details-dismiss.js";
 import { HomeAside } from "../shell/HomeAside.js";
 import { PancodePulse, PULSE_SIZE } from "../shell/PancodeMark.js";
 import { PancodeStage } from "../shell/PancodeStage.js";
 import { rememberWorkspace } from "../shell/sessions.js";
 import { useShell } from "../shell/shell-context.js";
+import { workspacesByRecency } from "../shell/shell-model.js";
 import { TopBar } from "../shell/TopBar.js";
 import { firstRequestBusy, homeDraft, subscribeHomeDraft, updateHomeDraft } from "./home-draft.js";
 import {
@@ -59,8 +61,11 @@ const TASK_STARTERS = [
 	},
 ] as const;
 
+const NO_WORKSPACES: readonly Workspace[] = [];
+const moveWorkspaceFocus = moveRowFocus("button");
+
 /** The project the next task lands in, with a way to switch projects or open another folder. */
-function WorkspaceMenu({
+const WorkspaceMenu = memo(function WorkspaceMenu({
 	workspaces,
 	value,
 	onChange,
@@ -73,7 +78,8 @@ function WorkspaceMenu({
 }) {
 	const menu = useRef<HTMLDetailsElement>(null);
 	useDetailsDismiss(menu);
-	const current = workspaces.find((workspace) => workspace.id === value);
+	const ordered = useMemo(() => workspacesByRecency(workspaces, value), [workspaces, value]);
+	const current = ordered.find((workspace) => workspace.id === value);
 	return (
 		<details className="ws-menu" ref={menu}>
 			<summary className="wb-chip" title={current?.path}>
@@ -81,12 +87,13 @@ function WorkspaceMenu({
 				<span>{current?.name ?? "Choose a project"}</span>
 				<Icon name="chevronDown" />
 			</summary>
-			<fieldset className="ws-menu__panel" aria-label="Projects">
-				{workspaces.map((workspace) => (
+			<fieldset className="ws-menu__panel" aria-label="Projects" onKeyDown={moveWorkspaceFocus}>
+				{ordered.map((workspace) => (
 					<button
 						key={workspace.id}
 						type="button"
 						aria-pressed={workspace.id === value}
+						title={workspace.path}
 						onClick={() => {
 							onChange(workspace.id);
 							if (menu.current) {
@@ -118,7 +125,7 @@ function WorkspaceMenu({
 			</fieldset>
 		</details>
 	);
-}
+});
 
 /**
  * What the new-task screen still needs before it can start work: a model connection that works, and a
@@ -194,12 +201,16 @@ export function Home({ client }: { client: Client }) {
 	const limitId = `${fieldId}-limit`;
 	const textIssue = homeTextIssue(draft);
 	const setText = (value: string) => updateHomeDraft({ text: value });
-	const setChosen = (workspaceId: string) => {
+	const setChosen = useCallback((workspaceId: string) => {
 		updateHomeDraft({ workspaceId });
 		rememberWorkspace(workspaceId);
-	};
+	}, []);
+	const openProject = shell?.openWorkspace;
+	const onOpen = useCallback(() => {
+		openProject?.();
+	}, [openProject]);
 	const workspaces = useQuery(workspacesQuery(client));
-	const list = workspaces.data ?? [];
+	const list = workspaces.data ?? NO_WORKSPACES;
 	const workspaceId = homeWorkspaceId(draft.workspaceId, shell?.activeWorkspaceId, list);
 	const workspace = list.find((item) => item.id === workspaceId) ?? null;
 	useEffect(() => {
@@ -285,7 +296,7 @@ export function Home({ client }: { client: Client }) {
 							summary={summary}
 							connectionId={setup.data?.connectionId ?? undefined}
 							hasWorkspace={!!workspace}
-							onOpenWorkspace={() => shell?.openWorkspace()}
+							onOpenWorkspace={onOpen}
 						/>
 					) : null}
 					{notice ? (
@@ -295,7 +306,7 @@ export function Home({ client }: { client: Client }) {
 								<button type="button" disabled={workspaces.isFetching} onClick={retryWorkspaces}>
 									{workspaces.isFetching ? "Checking…" : "Retry"}
 								</button>
-								<button type="button" onClick={() => shell?.openWorkspace()}>
+								<button type="button" onClick={onOpen}>
 									Open project…
 								</button>
 							</div>
@@ -364,12 +375,7 @@ export function Home({ client }: { client: Client }) {
 						/>
 						<div className="composer__actions">
 							<div className="composer__tools">
-								<WorkspaceMenu
-									workspaces={list}
-									value={workspaceId}
-									onChange={setChosen}
-									onOpen={() => shell?.openWorkspace()}
-								/>
+								<WorkspaceMenu workspaces={list} value={workspaceId} onChange={setChosen} onOpen={onOpen} />
 							</div>
 							<div className="composer__route-actions">
 								<button

@@ -3,9 +3,16 @@
 import { randomUUID } from "node:crypto";
 import type { Event, EventInput } from "../../contracts/events.js";
 
+export interface SseFrame {
+	readonly id: string;
+	readonly event: string;
+	readonly data: string;
+}
+
 export interface EncodedEvent {
 	readonly data: string;
 	readonly bytes: number;
+	readonly frame: SseFrame;
 }
 
 type RingEntry = EncodedEvent & { event: Event };
@@ -35,7 +42,8 @@ export class EventHub {
 		} as Event;
 		const data = JSON.stringify(event);
 		const bytes = Buffer.byteLength(data);
-		const entry: RingEntry = { event, data, bytes };
+		const frame: SseFrame = { id: `${event.epoch}:${event.seq}`, event: event.type, data };
+		const entry: RingEntry = { event, data, bytes, frame };
 		this.seq = event.seq;
 		this.ring.set(event.seq, entry);
 		this.bytes += bytes;
@@ -80,6 +88,7 @@ export class EventHub {
 			? { ...base, type: "resync", payload: { ...cursor, reason } }
 			: { ...base, type: "hello", payload: cursor };
 		const data = JSON.stringify(event);
-		receive(event, { data, bytes: Buffer.byteLength(data) });
+		const frame: SseFrame = { id: `${event.epoch}:${event.seq}`, event: event.type, data };
+		receive(event, { data, bytes: Buffer.byteLength(data), frame });
 	}
 }

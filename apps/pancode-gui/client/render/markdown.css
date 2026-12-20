@@ -211,6 +211,7 @@
 }
 .code-block__head {
 	display: flex;
+	flex-wrap: wrap;
 	align-items: center;
 	gap: var(--space-1);
 	min-height: 38px;
@@ -629,4 +630,20 @@
 }
 .json-tree__more:hover {
 	color: var(--code-ink);
+}
+@media (pointer: coarse) {
+	.md-table__action {
+		position: static;
+		top: auto;
+		right: auto;
+		display: flex;
+		justify-content: flex-end;
+		margin-top: var(--space-1);
+		opacity: 1;
+	}
+	.code-block__head button,
+	.code-block__fold,
+	.md-table__action button {
+		min-height: 44px;
+	}
 }

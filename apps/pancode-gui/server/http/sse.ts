@@ -2,8 +2,8 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import type { Context } from "hono";
 import { type SSEStreamingApi, streamSSE } from "hono/streaming";
-import { type Event, EventCursor } from "../../contracts/events.js";
-import type { EncodedEvent, EventHub } from "../services/event-hub.js";
+import { EventCursor } from "../../contracts/events.js";
+import type { EventHub } from "../services/event-hub.js";
 import { MAX_RING_BYTES } from "../services/event-hub.js";
 import { AppProblem } from "../services/problem.js";
 import { parse } from "./validate.js";
@@ -32,7 +32,7 @@ function createSseWriter(stream: SSEStreamingApi, maxQueuedBytes: number, onStop
 	return {
 		isStopped: () => stopped,
 		stop,
-		write(frame: { id?: string; event: string; data: string }, bytes: number): void {
+		write(frame: { readonly id?: string; readonly event: string; readonly data: string }, bytes: number): void {
 			if (stopped) return;
 			queuedBytes += bytes;
 			if (queuedBytes > maxQueuedBytes) {
@@ -110,8 +110,8 @@ export function events(context: Context, hub: EventHub, after?: string, present?
 		// write drains. Reserve that burst plus 512 KiB for concurrent live work.
 		const writer = createSseWriter(stream, MAX_RING_BYTES + 512 * 1024, () => finish());
 		const release = present?.(writer.stop);
-		const unsubscribe = hub.connect(cursor, (event: Event, encoded: EncodedEvent) => {
-			writer.write({ id: `${event.epoch}:${event.seq}`, event: event.type, data: encoded.data }, encoded.bytes);
+		const unsubscribe = hub.connect(cursor, (_event, encoded) => {
+			writer.write(encoded.frame, encoded.bytes);
 		});
 		try {
 			await done;

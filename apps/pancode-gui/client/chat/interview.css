@@ -21,6 +21,7 @@
 }
 .interview-dialog__header {
 	display: flex;
+	flex-wrap: wrap;
 	align-items: center;
 	justify-content: space-between;
 	gap: var(--space-4);
@@ -88,12 +89,20 @@
 	align-items: center;
 	gap: var(--space-3);
 	width: 100%;
+	min-width: 0;
+	min-height: 44px;
 	padding: var(--space-3);
 	border: 1px solid transparent;
 	background: transparent;
 	text-align: left;
 	color: var(--ink-muted);
 	font-size: var(--text-meta);
+}
+.interview-dialog__steps li > button > span:last-child {
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
 }
 .interview-dialog__steps li > button:hover {
 	background: var(--wb-hover);
@@ -264,12 +273,14 @@
 }
 .interview-dialog__chosen {
 	display: inline-block;
+	max-width: 100%;
 	margin: 0 var(--space-2) var(--space-2) 0;
 	padding: var(--space-2) var(--space-3);
 	border: 1px solid var(--accent);
 	border-radius: var(--radius-sm);
 	color: var(--accent);
 	font-size: var(--text-meta);
+	overflow-wrap: anywhere;
 }
 .interview-dialog__review blockquote {
 	margin: var(--space-2) 0 0;
@@ -316,6 +327,7 @@
 }
 .interview-dialog__footer > div {
 	display: flex;
+	flex-wrap: wrap;
 	gap: var(--space-3);
 }
 .interview-dialog__footer button {
@@ -362,6 +374,8 @@
 		flex: none;
 	}
 	.interview-dialog__steps li > button {
+		max-width: 14rem;
+		min-height: 44px;
 		padding: var(--space-2);
 		font-size: var(--text-exact);
 	}
@@ -380,5 +394,22 @@
 	}
 	.interview-dialog__footer > div {
 		margin-left: auto;
+	}
+}
+@media (max-width: 750px), (pointer: coarse) {
+	.interview-dialog__header button,
+	.interview-dialog__footer button,
+	.interview-dialog__cancel button,
+	.interview-dialog__review article button,
+	.interview-dialog__clear {
+		min-height: 44px;
+	}
+	.interview-dialog__header .task-state__actions button {
+		min-width: 44px;
+		min-height: 44px;
+	}
+	.interview-dialog__header .task-state__actions button[aria-label^="Cancel"] {
+		width: 44px;
+		height: 44px;
 	}
 }

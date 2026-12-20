@@ -2,15 +2,14 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import type { SessionSnapshot } from "../../contracts/sessions.js";
 
+export type SessionPanelSlice = Pick<SessionSnapshot, "id" | "state" | "fleet"> & { running: boolean };
+
 /** Text streaming leaves this observer's projection unchanged through query structural sharing. */
-export function selectSessionPanel(session: SessionSnapshot): SessionSnapshot {
+export function selectSessionPanel(session: SessionSnapshot): SessionPanelSlice {
 	return {
-		...session,
-		// The transcript revision changes on every text delta; this view reads only session facts.
-		revision: 0,
-		timeline: session.timeline.filter((item) => item.kind === "notice"),
-		permissions: [],
-		health: [],
-		turns: session.turns.map((turn) => ({ ...turn, prompt: "" })),
+		id: session.id,
+		state: session.state,
+		fleet: session.fleet,
+		running: session.turns.at(-1)?.status === "running",
 	};
 }

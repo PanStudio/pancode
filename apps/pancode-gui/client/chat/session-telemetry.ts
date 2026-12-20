@@ -3,8 +3,11 @@
 // Pushed context and totals share the session snapshot; settled accounting still supplies model and quota details.
 
 import { queryOptions, skipToken, useQuery, useQueryClient } from "@tanstack/react-query";
+import { useCallback } from "react";
 import type { ContextLedger } from "../../contracts/context-ledger.js";
 import { routes } from "../../contracts/runtime-routes.js";
+import type { SessionTelemetry } from "../../contracts/session-telemetry.js";
+import type { SessionSnapshot } from "../../contracts/sessions.js";
 import type { Client } from "../api/client.js";
 import { sessionCapabilitiesQuery } from "../api/queries.js";
 import { heldSessionQuery } from "../api/session-query.js";
@@ -33,10 +36,15 @@ export function useSessionCapabilities(client: Client, sessionId: string, open: 
 	});
 }
 
-export function useSessionTelemetry(client: Client, sessionId: string) {
+export function useSessionTelemetry<K extends keyof SessionTelemetry>(
+	client: Client,
+	sessionId: string,
+	key: K,
+): SessionTelemetry[K] | undefined {
+	const select = useCallback((snapshot: SessionSnapshot) => snapshot.telemetry?.[key], [key]);
 	return useQuery({
 		...heldSessionQuery(client, sessionId),
-		select: (snapshot) => snapshot.telemetry ?? null,
+		select,
 	}).data;
 }
 
@@ -52,7 +60,7 @@ export function useContextWork(client: Client, sessionId: string) {
 export function useContextLedger(client: Client, sessionId: string, enabled: boolean) {
 	const queries = useQueryClient();
 	const settled = useSettledKey(client, sessionId);
-	const live = useSessionTelemetry(client, sessionId)?.usage?.context;
+	const live = useSessionTelemetry(client, sessionId, "usage")?.context;
 	const operation = useContextWork(client, sessionId)?.latest;
 	const pushedRevision =
 		useQuery<number>({

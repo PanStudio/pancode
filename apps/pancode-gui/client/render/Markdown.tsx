@@ -205,7 +205,7 @@ export function CopyButton({ text, label = "Copy", short }: { text: string; labe
 	);
 }
 
-function HighlightedCode({ tokens }: { tokens: readonly HighlightToken[] }) {
+const HighlightedCode = memo(function HighlightedCode({ tokens }: { tokens: readonly HighlightToken[] }) {
 	return (
 		<>
 			{tokens.map((token) =>
@@ -223,7 +223,7 @@ function HighlightedCode({ tokens }: { tokens: readonly HighlightToken[] }) {
 			)}
 		</>
 	);
-}
+});
 
 const DIFF_LINE_LABEL: Readonly<Partial<Record<DiffLineKind, string>>> = { add: "added", remove: "removed" };
 
@@ -233,7 +233,7 @@ const DIFF_LINE_LABEL: Readonly<Partial<Record<DiffLineKind, string>>> = { add: 
  * ranges, a gutter numbers each line in the old and new file; it is drawn content, so a selection or a
  * copy takes only the diff.
  */
-function DiffLines({ code }: { code: string }) {
+const DiffLines = memo(function DiffLines({ code }: { code: string }) {
 	const lines = useMemo(() => diffLines(code), [code]);
 	const width = useMemo(() => diffGutterWidth(lines), [lines]);
 	const text = useMemo(() => code.split("\n"), [code]);
@@ -257,7 +257,7 @@ function DiffLines({ code }: { code: string }) {
 			})}
 		</>
 	);
-}
+});
 
 interface CodeBlockProps {
 	readonly code: string;
@@ -288,7 +288,7 @@ export const CodeBlock = memo(function CodeBlock({ code, info, settled }: CodeBl
 		};
 	}, [wantsHighlight, code, grammar]);
 	const tokens = highlight?.code === code && highlight.grammar === grammar ? highlight.tokens : null;
-	const lineCount = codeLineCount(code);
+	const lineCount = useMemo(() => codeLineCount(code), [code]);
 	const [wrap, setWrap] = useState(false);
 	// Offered once the block has settled, so the control does not appear and vanish while it streams.
 	const wrappable = useMemo(() => settled && hasLongLine(code), [settled, code]);

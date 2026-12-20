@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import type { AgentCapabilities } from "../../contracts/capabilities.js";
+import type { SessionTelemetry } from "../../contracts/session-telemetry.js";
 import type { SessionSnapshot, TimelineItem } from "../../contracts/sessions.js";
 
 /**
@@ -49,7 +50,7 @@ export interface PaneSession {
 	readonly state: SessionSnapshot["state"];
 	readonly turns: SessionSnapshot["turns"];
 	readonly fleet: SessionSnapshot["fleet"];
-	readonly telemetry: SessionSnapshot["telemetry"];
+	readonly telemetry: Omit<SessionTelemetry, "readouts"> | undefined;
 	readonly contextWork: SessionSnapshot["contextWork"];
 	readonly health: SessionSnapshot["health"];
 	readonly timelineTruncated: boolean;
@@ -65,18 +66,41 @@ export interface PaneSession {
 const readsPane = (item: TimelineItem): boolean =>
 	item.kind === "tool" && (item.toolKind === "edit" || (item.locations?.length ?? 0) > 0);
 
+const paneItemsCache = new WeakMap<SessionSnapshot["timeline"], Pick<PaneSession, "tools" | "notices">>();
+
+function paneItems(timeline: SessionSnapshot["timeline"]): Pick<PaneSession, "tools" | "notices"> {
+	const cached = paneItemsCache.get(timeline);
+	if (cached !== undefined) return cached;
+	const tools: TimelineItem[] = [];
+	const notices: TimelineItem[] = [];
+	for (const item of timeline) {
+		if (readsPane(item)) tools.push(item);
+		else if (item.kind === "notice") notices.push(item);
+	}
+	const result = { tools, notices };
+	paneItemsCache.set(timeline, result);
+	return result;
+}
+
+function paneTelemetry(telemetry: SessionSnapshot["telemetry"]): PaneSession["telemetry"] {
+	if (telemetry === undefined) return undefined;
+	const { readouts: _readouts, ...rest } = telemetry;
+	return rest;
+}
+
 export function selectPaneSession(session: SessionSnapshot): PaneSession {
+	const { tools, notices } = paneItems(session.timeline);
 	return {
 		id: session.id,
 		state: session.state,
 		turns: session.turns,
 		fleet: session.fleet,
-		telemetry: session.telemetry,
+		telemetry: paneTelemetry(session.telemetry),
 		contextWork: session.contextWork,
 		health: session.health,
 		timelineTruncated: session.timelineTruncated,
-		tools: session.timeline.filter(readsPane),
-		notices: session.timeline.filter((item) => item.kind === "notice"),
+		tools,
+		notices,
 	};
 }
 

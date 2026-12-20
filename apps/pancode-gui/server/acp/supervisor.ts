@@ -259,6 +259,10 @@ export class Supervisor {
 	get(id: string) {
 		return structuredClone(this.snapshot(id));
 	}
+	/** Returns the workspaceId of a held session without cloning its transcript. */
+	workspaceIdFor(id: string): string {
+		return this.snapshot(id).workspaceId;
+	}
 	/** Returns the live non-closing ACP child and workspaceId for an active owned session, or null when starting/parked/closed. */
 	activeChild(id: string): { readonly client: AcpClient; readonly workspaceId: string } | null {
 		const entry = this.entries.get(id);

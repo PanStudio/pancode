@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { type RefObject, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { type RefObject, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import type { Client } from "../api/client.js";
 import { sessionReadScope } from "../api/sessions.js";
 import type { FollowLatest } from "../render/follow-latest.js";
@@ -91,9 +91,10 @@ export function useTranscriptView(
 		},
 		[scope, store, sessionId],
 	);
+	const visibleTurns = useMemo(() => turns.slice(mounted), [turns, mounted]);
 	return {
 		start,
-		turns: turns.slice(mounted),
+		turns: visibleTurns,
 		earlier: () => {
 			const page = earlierPage(turns, start, mounted);
 			follow.restore({ ...follow.snapshot(), following: false });

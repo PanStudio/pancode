@@ -62,3 +62,17 @@ export function interviewSubmission(
 		? { answers: answers.map((answer) => ({ selected: answer.selected, text: answer.text })) }
 		: null;
 }
+
+/**
+ * Next step for the primary footer button on question `index`: advance sequentially until the last
+ * question, then jump to the first unanswered question or open review once every question is ready.
+ */
+export function interviewNext(
+	questions: readonly InterviewQuestion[],
+	answers: readonly InterviewDraft[],
+	index: number,
+): number | "review" {
+	if (index < questions.length - 1) return index + 1;
+	const missing = questions.findIndex((question, at) => !answerReady(question, answers[at]));
+	return missing >= 0 ? missing : "review";
+}

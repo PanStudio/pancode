@@ -91,26 +91,26 @@ export function controlGuard(
 	};
 }
 
-/** `live` throws not_found for a session this server does not hold, so no id from a path is held blindly. */
+/** `workspaceIdFor` throws not_found for a session this server does not hold, so no id from a path is held blindly. */
 export function controlRoutes(
 	app: Hono,
 	hub: EventHub,
 	controls: SessionControls,
-	live: (id: string) => { workspaceId: string },
+	workspaceIdFor: (id: string) => string,
 	resolveOwned: (id: string) => LiveOwnedChild | null,
 ) {
 	register(app, hub, routes.sessionControl, ({ params }, context) => {
-		const session = live(params.id);
+		const workspaceId = workspaceIdFor(params.id);
 		const owned = resolveOwned(params.id);
-		return controls.viewOwned(params.id, session.workspaceId, requestClient(context).clientId, owned?.client ?? null);
+		return controls.viewOwned(params.id, workspaceId, requestClient(context).clientId, owned?.client ?? null);
 	});
 	register(app, hub, routes.transferSessionControl, ({ params, body }, context) => {
-		const session = live(params.id);
+		const workspaceId = workspaceIdFor(params.id);
 		const owned = resolveOwned(params.id);
 		const headerGrantId = parseGrantHeader(context.req.header("x-pancode-grant-id"));
 		return controls.transferOwned(
 			params.id,
-			session.workspaceId,
+			workspaceId,
 			requestClient(context).clientId,
 			owned?.client ?? null,
 			body,

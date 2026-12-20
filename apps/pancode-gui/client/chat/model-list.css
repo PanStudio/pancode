@@ -79,10 +79,6 @@
 	color: var(--disabled-fg);
 	cursor: not-allowed;
 }
-.model-list__row[aria-disabled="true"] .model-list__model,
-.model-list__row[aria-disabled="true"] .model-list__meta {
-	color: var(--disabled-fg);
-}
 .model-list__head {
 	display: flex;
 	align-items: baseline;
@@ -166,6 +162,10 @@
 	font-size: var(--text-exact);
 	color: var(--ink-muted);
 	font-variant-numeric: tabular-nums;
+}
+.model-list__row[aria-disabled="true"] .model-list__model,
+.model-list__row[aria-disabled="true"] .model-list__meta {
+	color: var(--disabled-fg);
 }
 .model-list__caps {
 	font-family: var(--font-mono);

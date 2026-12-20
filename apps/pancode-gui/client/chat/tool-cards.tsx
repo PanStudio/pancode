@@ -110,7 +110,10 @@ function OutputBlock({ pane }: { pane: OutputPane }) {
 	const spans = useMemo(() => (pane.styled === null ? null : parseAnsi(pane.styled)), [pane.styled]);
 	const [expanded, setExpanded] = useState(false);
 	// Offered once the output is final, so a running command's well does not change height under it.
-	const lines = pane.source === "final" && pane.text ? lineCountOf(pane.text) : 0;
+	const lines = useMemo(
+		() => (pane.source === "final" && pane.text ? lineCountOf(pane.text) : 0),
+		[pane.source, pane.text],
+	);
 	const foldable = lines > OUTPUT_VISIBLE_LINES;
 	const json = useMemo(
 		() => (lines > 0 && offersJsonTree(lines, pane.text.length) ? parseJsonContainer(pane.text) : undefined),
@@ -354,7 +357,7 @@ interface ResolvedToolCardProps {
 }
 
 const ToolCardBody = memo(function ToolCardBody({ item, options, agent, elapsed, detail }: ResolvedToolCardProps) {
-	const card = presentTool(item, options ?? {});
+	const card = useMemo(() => presentTool(item, options), [item, options]);
 	const [userOpen, setUserOpen] = useState<boolean | null>(null);
 	const [trackedDetail, setTrackedDetail] = useState<OutputDetail>(detail);
 	if (trackedDetail !== detail) {
