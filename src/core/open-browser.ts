@@ -45,15 +45,22 @@ export function canOpenBrowser(
 	return isWsl(env) && findExecutableOnPath("wslview", { env, platform }) !== null;
 }
 
+interface OpenBrowserOptions {
+	/** An explicit chat click (#92) can follow remote HTTP. Provider-supplied links must not opt in. */
+	readonly allowRemoteHttp?: boolean;
+}
+
 /**
- * Only https: and loopback http: URLs reach a platform opener. Provider and
+ * Only https: and loopback http: URLs reach a platform opener by default. Provider and
  * device-code servers supply some of these links, so a `file:`, custom-scheme
  * or remote plain-http link is printed, never opened (R1-safety-secrets-07).
  * The opener gets the parsed URL with shell-active characters percent-encoded,
  * never the raw string: `wslview` ends in a double-quoted PowerShell `Start`,
  * where `$(...)` would run (R2-safety-secrets-18). Null means refused.
  */
-export function openableUrl(url: string): string | null {
+export function openableUrl(url: string, options?: OpenBrowserOptions): string | null {
+	// biome-ignore lint/suspicious/noControlCharactersInRegex: reject controls before URL strips tabs and newlines.
+	if (/[\u0000-\u001f\u007f]/u.test(url)) return null;
 	let parsed: URL;
 	try {
 		parsed = new URL(url);
@@ -62,7 +69,8 @@ export function openableUrl(url: string): string | null {
 	}
 	if (parsed.protocol === "http:") {
 		const host = parsed.hostname.toLowerCase();
-		if (!(host === "localhost" || host === "[::1]" || /^127(\.\d{1,3}){3}$/u.test(host))) return null;
+		const loopback = host === "localhost" || host === "[::1]" || /^127(\.\d{1,3}){3}$/u.test(host);
+		if (host.length === 0 || (!loopback && options?.allowRemoteHttp !== true)) return null;
 	} else if (parsed.protocol !== "https:") return null;
 	return parsed.href.replace(
 		/[$`"'();\s]/gu,
@@ -121,8 +129,8 @@ export function urlOpener(
  * Launches `BROWSER` or the platform opener for `url`, the one opener every surface shares. Returns false when
  * this session has no local browser (an SSH session prints the URL instead) or the URL is refused.
  */
-export function openBrowser(url: string, env: NodeJS.ProcessEnv = process.env): boolean {
-	const href = openableUrl(url);
+export function openBrowser(url: string, env: NodeJS.ProcessEnv = process.env, options?: OpenBrowserOptions): boolean {
+	const href = openableUrl(url, options);
 	if (!canOpenBrowser(env) || href === null) return false;
 	const platform = process.platform;
 	const opener = urlOpener(href, env, platform);
