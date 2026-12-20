@@ -11,6 +11,7 @@ import type {
 import { HStack, ScrollView, TuiAltScreen, truncateToWidth, VStack, visibleWidth } from "../engine/tui.js";
 import { type BottomRegionManager, type BottomRegionSlot, createBottomRegionManager } from "./bottom-region.js";
 import { afterCanvasImage, isGraphicsRow } from "./canvas-image-boundary.js";
+import { resolveChatLinkAt } from "./chat-link.js";
 import type { ChatPanelRegions } from "./chat-panel.js";
 import { MIN_EDITOR_ROWS } from "./dock.js";
 import { keptRows } from "./kept-rows.js";
@@ -54,6 +55,7 @@ interface LayoutOptions {
 	mode?: TuiMode;
 	fullscreenScrollbar?: ScrollViewScrollbar;
 	onTranscript?: (view: ScrollView) => void;
+	onOpenLink?: (url: string) => void;
 	requestContentRender?: () => void;
 	/** Terminal height. With it the bottom-region manager keeps to the transcript's budget and folds on a short screen. */
 	getTerminalRows?: () => number;
@@ -198,8 +200,12 @@ function transcriptDocument(
 	banner: Component,
 	chat: TranscriptComponent,
 	view: () => TranscriptScrollView | undefined,
+	onOpenLink?: (url: string) => void,
 ): Component {
 	const viewportRows = (): number => view()?.viewportHeight ?? 0;
+	let lastRendered: readonly string[] = [];
+	let pressedLink: { url: string; screenX: number; screenY: number; moved: boolean } | null = null;
+	let suppressNextClick = false;
 	let source: unknown;
 	let anchored: { version: number; rows: number; lines: string[] } | null = null;
 	let version = 0;
@@ -293,7 +299,36 @@ function transcriptDocument(
 				// History re-laid out around the viewport: the rows it showed moved by the shift, and by the banner's change.
 				if (fresh && regions?.shift !== undefined) view()?.holdRows(regions.shift + header.length - headerRows);
 			}
-			return bottomAnchored(lines);
+			const rendered = bottomAnchored(lines);
+			lastRendered = rendered;
+			return rendered;
+		},
+		handleMouse(event: TuiMouseEvent): TuiMouseEventResult | undefined {
+			if (!onOpenLink) return undefined;
+			const { screenX, screenY } = event;
+			if (event.type === "press") {
+				pressedLink = null;
+				suppressNextClick = false;
+				if (event.button !== "left" || !event.ctrl || event.alt || event.shift) return undefined;
+				const url = resolveChatLinkAt(lastRendered, event.y, event.x, event.width);
+				if (url === null) return undefined;
+				pressedLink = { url, screenX, screenY, moved: false };
+			} else if (event.type === "drag" && pressedLink) {
+				if (screenX !== pressedLink.screenX || screenY !== pressedLink.screenY) pressedLink.moved = true;
+			} else if (event.type === "release" && pressedLink) {
+				// Ctrl may be up by release. Use the press target and consume pi-tui's following click (#92).
+				const pending = pressedLink;
+				pressedLink = null;
+				if (!pending.moved && screenX === pending.screenX && screenY === pending.screenY) {
+					suppressNextClick = true;
+					onOpenLink(pending.url);
+				}
+			} else if (event.type === "click" && suppressNextClick) {
+				suppressNextClick = false;
+			} else {
+				return undefined;
+			}
+			return { handled: true, render: false };
 		},
 		invalidate(): void {
 			source = undefined;
@@ -394,7 +429,7 @@ class TranscriptScrollView extends ScrollView {
 
 function buildFullscreenLayout(parts: LayoutParts, options: LayoutOptions = {}): FullscreenLayout {
 	let transcript: TranscriptScrollView | undefined;
-	const document = transcriptDocument(parts.banner, parts.chat, () => transcript);
+	const document = transcriptDocument(parts.banner, parts.chat, () => transcript, options.onOpenLink);
 	const theme = pancodeTheme();
 	transcript = new TranscriptScrollView(document, {
 		follow: "end",

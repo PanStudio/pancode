@@ -6,7 +6,8 @@
  * the root layout, mounted with the editor.
  */
 
-import type { Component } from "../../engine/tui.js";
+import { type Component, TuiAltScreen } from "../../engine/tui.js";
+import { formatChatLinkFlash, openChatLink } from "../chat-link.js";
 import { processAutoPacingAllowed } from "../stream-pacing-policy.js";
 import type { PresentationScope } from "./scope.js";
 
@@ -85,6 +86,13 @@ export function createPresentationLayout(
 			requestContentRender: requestRender,
 			onTranscript: (view) => {
 				scope.transcriptView = view;
+			},
+			onOpenLink: (url) => {
+				const result = openChatLink(url);
+				if (deps.tui instanceof TuiAltScreen) {
+					const feedback = formatChatLinkFlash(result);
+					deps.tui.flash(feedback.message, feedback.durationMs);
+				}
 			},
 			// After the frame that asked: a forced request resets the renderer's baseline, which the frame still reads.
 			requestFullRedraw: () => queueMicrotask(() => deps.tui.requestRender(true)),
