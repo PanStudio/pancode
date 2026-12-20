@@ -48,7 +48,7 @@ export type RouteEntryValue =
 /** A scope's `routes` map in YAML or a thread config: role/group entries, optional `use`, and `task.<job>` entries. */
 export type RouteTableRaw = Record<string, RouteEntryValue | null>;
 
-/** A named route set body under `routeSets` (the same map shape without `use`). */
+/** A named route set under `routeSets`: the same map without `use`, plus an optional string `description`. */
 export type RouteSetRaw = Record<string, RouteEntryValue>;
 
 /** All named route sets under `routeSets`. */
@@ -84,7 +84,7 @@ export interface SetRouteOptions {
 }
 
 const EMPTY_ROUTE_TABLE: RouteTable = { routes: {}, tasks: {} };
-const FORBIDDEN_ROUTE_KEYS: ReadonlySet<string> = new Set(["__proto__", "constructor", "prototype"]);
+const FORBIDDEN_ROUTE_KEYS: ReadonlySet<string> = new Set(["__proto__", "constructor", "prototype", "description"]);
 const SCOPE_RANK: Readonly<Record<RouteScope, number>> = Object.fromEntries(
 	ROUTE_SCOPES.map((scope, index) => [scope, index]),
 ) as Readonly<Record<RouteScope, number>>;
@@ -468,8 +468,7 @@ export function parseRouteFlag(spec: string): { role: string; target: string } |
 	const role = spec.slice(0, eq).trim();
 	const target = spec.slice(eq + 1).trim();
 	if (!role || !target) return "expected role=target (for example main=litellm/model)";
-	if (role === "use" || role === "__proto__" || role === "constructor" || role === "prototype")
-		return `invalid route role '${role}'`;
+	if (role === "use" || FORBIDDEN_ROUTE_KEYS.has(role)) return `invalid route role '${role}'`;
 	const parsed = parseRouteTable({ [role]: target });
 	if (parsed.issues.length > 0) return parsed.issues[0]?.message ?? `invalid route '${spec}'`;
 	return { role, target };

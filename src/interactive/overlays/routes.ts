@@ -4,7 +4,9 @@
 
 import type { PancodeSettings } from "../../core/config.js";
 import {
+	attachRouteLayers,
 	formatRouteEntry,
+	type RouteSettingsView,
 	routeLayersOf,
 	routeOf,
 	setRoute,
@@ -12,7 +14,9 @@ import {
 } from "../../core/route-layers.js";
 import {
 	activeRouteSet,
+	buildRouteRow,
 	buildRouteRows,
+	findRoleSpec,
 	formatRouteEntryText,
 	formatRowOrigin,
 	formatRowTarget,
@@ -22,8 +26,24 @@ import {
 	type RouteRow,
 	routeConnectionLookup,
 } from "../../core/route-rows.js";
-import { formatRouteTarget, type RouteScope } from "../../core/routes.js";
+import {
+	agentRole,
+	formatRouteTarget,
+	MAIN_ROLE,
+	parseRouteTable,
+	ROLE_WANTS,
+	type RoleSpec,
+	type RoleWant,
+	type RouteLayer,
+	type RouteScope,
+	type RouteTable,
+} from "../../core/routes.js";
 import { dataClassWord } from "../../core/views/data-class-words.js";
+import {
+	type RouteSetPreview,
+	type RouteSetPreviewAssignment,
+	summarizeRouteSetDescription,
+} from "../../core/views/route-set-preview.js";
 import type { RouteBreakerView } from "../../domains/dispatch/contract.js";
 import { createMeasuredRouteOrderer } from "../../domains/dispatch/index.js";
 import {
@@ -34,11 +54,25 @@ import {
 } from "../../domains/providers/index.js";
 import { getRuntimeRegistry } from "../../domains/providers/registry.js";
 import type { Component, OverlayHandle, TUI } from "../../engine/tui.js";
-import { getKeybindings, matchesKey, truncateToWidth, wrapTextWithAnsi } from "../../engine/tui.js";
+import {
+	getKeybindings,
+	getSelectPageIndex,
+	matchesKey,
+	stripTerminalSequences,
+	truncateToWidth,
+	visibleWidth,
+	wrapTextWithAnsi,
+} from "../../engine/tui.js";
 import { localKey } from "../keyboard-owner.js";
-import { buildResponsiveHint, type HintEntry, showPancodeOverlayFrame, windowRows } from "../overlay-frame.js";
+import {
+	buildResponsiveHint,
+	cutRowWithEllipsis,
+	type HintEntry,
+	showPancodeOverlayFrame,
+	windowRows,
+} from "../overlay-frame.js";
 import type { PancodeTheme, PancodeToken } from "../theme/index.js";
-import { chip, emptyState, GLYPH, pancodeTheme, positionRow, tableRows } from "../theme/index.js";
+import { chip, emptyState, GLYPH, padAnsi, pancodeTheme, positionRow, sectionRule, tableRows } from "../theme/index.js";
 
 export interface OpenRoutesOverlayDeps {
 	getSettings: () => Readonly<PancodeSettings>;
@@ -59,13 +93,14 @@ interface SubMenuItem {
 	apply: () => boolean;
 }
 
-interface SubMenu {
-	readonly kind: "clear" | "use" | "plan";
+type SubMenu = {
 	readonly heading: string;
 	readonly emptyMsg: string;
 	readonly unit: string;
-	readonly items: SubMenuItem[];
-}
+} & (
+	| { readonly kind: "clear" | "plan"; readonly items: SubMenuItem[] }
+	| { readonly kind: "use"; readonly items: (SubMenuItem & { readonly preview: RouteSetPreview })[] }
+);
 
 const STATE_TOKEN: Readonly<Record<RouteProbeState, PancodeToken>> = {
 	resident: "success",
@@ -110,6 +145,171 @@ const HINTS: Readonly<Record<"table" | "why" | "clear" | "use" | "plan", Readonl
 };
 
 const errMsg = (error: unknown): string => (error instanceof Error ? error.message : String(error));
+const plainLine = (text: string): string =>
+	stripTerminalSequences(text)
+		.replace(/[\s\p{Cc}]+/gu, " ")
+		.trim();
+
+const SIDE_GROUP: RoleSpec = {
+	id: "side",
+	group: "side",
+	wants: "fast",
+	verbs: ["chat"],
+	tools: false,
+	images: false,
+	fallsBackToMain: false,
+};
+
+type RowOptions = ReturnType<typeof routeTableOptions>;
+
+function routeSetPreviews(settings: Readonly<PancodeSettings>, options: RowOptions): RouteSetPreview[] {
+	const layers = routeLayersOf(settings);
+	const session = layers.find((layer) => layer.scope === "session");
+	const wider = layers.filter((layer) => layer.scope !== "session" && layer.scope !== "call");
+	const saved = wider.find((layer) => layer.set)?.set?.name;
+	const active = activeRouteSet(settings);
+	const agent = (id: string, fallback: RoleWant) =>
+		agentRole(id, options.agents?.find((item) => item.id === id)?.wants ?? fallback);
+	const roles: ReadonlyArray<{ spec: RoleSpec; optional: boolean }> = [
+		{ spec: MAIN_ROLE, optional: false },
+		{ spec: agent("coder", "balanced"), optional: false },
+		{ spec: agent("reviewer", "balanced"), optional: false },
+		{ spec: agent("scout", "fast"), optional: false },
+		{ spec: SIDE_GROUP, optional: true },
+		{ spec: agent("architect", "deep"), optional: true },
+	];
+	const orderMeasured = createMeasuredRouteOrderer();
+	const empty: RouteTable = { routes: {}, tasks: {} };
+	const own = session?.table ?? empty;
+	const names: (string | null)[] = Object.keys(settings.routeSets ?? {});
+	if (session?.set) names.unshift(null);
+
+	return names.map((name): RouteSetPreview => {
+		const parsed = name === null ? null : parseRouteTable(settings.routeSets[name]);
+		const table = parsed?.table ?? empty;
+		const set = name === null ? undefined : { name, table };
+		// Never attach simulated layers to the live settings or even its routes object (#97). buildRouteRow
+		// runs the same resolver, trust checks, default-model lookup and measured order as the main table.
+		const view = (pins: RouteTable): RouteSettingsView => {
+			const snapshot = { connections: settings.connections };
+			const layer: RouteLayer = { scope: "session", table: pins, ...(set ? { set } : {}) };
+			attachRouteLayers(snapshot, [layer, ...wider]);
+			return snapshot;
+		};
+		const preview = view(set ? empty : own);
+		const assignments: RouteSetPreviewAssignment[] = [];
+		for (const { spec, optional } of roles) {
+			const row = buildRouteRow(preview, spec, { unusable: options.unusable, orderMeasured });
+			if (
+				optional &&
+				row.status !== "routed" &&
+				!Object.hasOwn(table.routes, spec.id) &&
+				!(spec.group === "agents" && Object.hasOwn(table.routes, `agents.${spec.wants}`))
+			) {
+				continue;
+			}
+			assignments.push({
+				role: spec.id,
+				targetText: plainLine(row.targetText),
+				status: row.status,
+				fallbacksCount: row.fallbacks.length,
+				fromSet: row.origin?.scope === "session" && row.origin.set === name,
+				viaKey: row.origin?.key ?? null,
+			});
+		}
+
+		const keys = Object.keys(table.routes);
+		const tasks = Object.keys(table.tasks);
+		const shadowed = keys.filter((key) => Object.hasOwn(own.routes, key));
+		if (set && session) {
+			// A more specific pin can also take a role from a group, e.g. coder from agents.balanced.
+			// Ask the resolver rather than guessing whether the pin or the group's target is usable.
+			const pinned = view(own);
+			for (const key of Object.keys(own.routes)) {
+				if (Object.hasOwn(table.routes, key) || key === "agents" || key === "side") continue;
+				const group = ROLE_WANTS.find((want) => key === `agents.${want}`);
+				const spec =
+					roles.find((entry) => entry.spec.id === key)?.spec ??
+					(group ? agentRole(key, group) : findRoleSpec(key, options.agents));
+				const winner = (source: RouteSettingsView) =>
+					routeOf(source, spec, options.unusable).steps.find((step) => step.skipped === null);
+				const before = winner(preview);
+				if (before?.scope !== "session" || before.set !== name) continue;
+				const after = winner(pinned);
+				if (after?.scope === "session" && after.key === key && !after.set) shadowed.push(key);
+			}
+			for (const job of tasks) if (Object.hasOwn(own.tasks, job)) shadowed.push(`task.${job}`);
+		}
+		return {
+			name: name ?? "Clear session route set",
+			active: name !== null && name === active,
+			isClear: name === null,
+			description: summarizeRouteSetDescription(parsed, saved),
+			descriptionSource: parsed?.description ? "explicit" : "auto",
+			assignments,
+			extraKeys: [
+				...keys.filter((key) => !assignments.some((row) => row.role === key)),
+				...tasks.map((job) => `task.${job}`),
+			],
+			shadowedBySession: shadowed,
+		};
+	});
+}
+
+function modelRows(theme: PancodeTheme, width: number, assignments: readonly RouteSetPreviewAssignment[]): string[] {
+	const columns = width >= 88 ? 2 : 1;
+	const cellWidth = columns === 2 ? Math.floor((width - 2) / 2) : width;
+	const cells = assignments.map((row) => {
+		const label = theme.fg(row.fromSet ? "body" : "annotation", row.role.padEnd(9));
+		const color =
+			row.status === "unrouted" ? "warning" : row.status === "off" || !row.fromSet ? "annotation" : "activeModelIdentity";
+		const suffix = row.fallbacksCount ? theme.fg("annotation", ` (+${row.fallbacksCount})`) : "";
+		const room = Math.max(1, cellWidth - visibleWidth(label) - 2 - visibleWidth(suffix));
+		const target = truncateToWidth(row.targetText, room, GLYPH.ellipsis);
+		return padAnsi(`${label}  ${theme.fg(color, target)}${suffix}`, cellWidth, GLYPH.ellipsis);
+	});
+	if (columns === 1) return cells;
+	const rows: string[] = [];
+	for (let i = 0; i < cells.length; i += 2) rows.push(`${cells[i]}  ${cells[i + 1] ?? ""}`);
+	return rows;
+}
+
+function previewLines(theme: PancodeTheme, width: number, height: number, preview: RouteSetPreview): string[] {
+	const models = modelRows(theme, width, preview.assignments);
+	const lines: string[] = [];
+	const warn = preview.shadowedBySession.length > 0;
+	const budget = height - Number(warn);
+	const fullTitle = budget >= models.length + 2;
+	const title = plainLine(preview.name);
+	if (fullTitle) {
+		const inherited = !preview.isClear && preview.assignments.some((row) => !row.fromSet && row.status === "routed");
+		lines.push(sectionRule(theme, width, title, inherited && width >= 48 ? { meta: "dim = inherited" } : {}));
+	}
+	// On short docks fold the title into the description before giving up a model row. Keep warnings visible.
+	const also = preview.extraKeys.length > 0 && budget - lines.length >= models.length + 2;
+	if (budget > 1) {
+		const spare = budget - lines.length - models.length - Number(also);
+		const descriptionRows = Math.min(2, Math.max(1, spare));
+		let prefix = "";
+		if (!fullTitle) {
+			prefix = `${theme.fg("border", GLYPH.rule.repeat(2))} `;
+			if (visibleWidth(title) < width / 2) prefix += `${theme.fg("heading", title)} ${GLYPH.sep} `;
+		}
+		const text = truncateToWidth(preview.description, width * descriptionRows, GLYPH.ellipsis);
+		const wrapped = wrapTextWithAnsi(`${prefix}${theme.fg("body", text)}`, width);
+		if (wrapped.length > descriptionRows) {
+			const last = descriptionRows - 1;
+			lines.push(...wrapped.slice(0, last), cutRowWithEllipsis(wrapped[last] ?? "", width));
+		} else lines.push(...wrapped);
+	}
+	lines.push(...models.slice(0, Math.max(0, budget - lines.length)));
+	if (also) lines.push(theme.fg("annotation", `Also sets: ${plainLine(preview.extraKeys.join(", "))}`));
+	if (warn) {
+		const label = width >= 36 ? "Session overrides shadow" : "Shadowed";
+		lines.push(theme.fg("warning", `${label}: ${plainLine(preview.shadowedBySession.join(", "))}`));
+	}
+	return lines.map((line) => truncateToWidth(line, width, GLYPH.ellipsis));
+}
 
 class RoutesOverlayView implements Component {
 	private rows: RouteRow[] = [];
@@ -118,7 +318,8 @@ class RoutesOverlayView implements Component {
 	private showWhy = false;
 	private subMenu: SubMenu | null = null;
 	private bodyRows = 12;
-	private rowOptions: ReturnType<typeof routeTableOptions> = { unusable: () => null };
+	private usePageRows = 3;
+	private rowOptions: RowOptions = { unusable: () => null };
 
 	constructor(
 		private readonly deps: OpenRoutesOverlayDeps,
@@ -167,7 +368,39 @@ class RoutesOverlayView implements Component {
 		return buildResponsiveHint(HINTS[mode], null)(innerWidth);
 	}
 
+	private renderUseMenu(theme: PancodeTheme, width: number, menu: Extract<SubMenu, { kind: "use" }>): string[] {
+		const selected = menu.items[this.subIndex];
+		if (!selected) {
+			return [theme.style("heading", menu.heading, { bold: true }), ...emptyState(theme, menu.emptyMsg, width)];
+		}
+		// Keep the list stationary as descriptions and optional assignments change under the cursor.
+		const wide = width >= 88;
+		const detailRows = (wide ? 3 : 6) + 4;
+		const visible = Math.max(this.bodyRows >= 11 ? 3 : 2, this.bodyRows - 1 - detailRows);
+		const win = windowRows(menu.items, this.subIndex - Math.floor(visible / 2), visible);
+		this.usePageRows = win.window.length;
+		const count = win.position ? ` ${positionRow(theme, { ...win.position, unit: menu.unit }, width - 6)}` : "";
+		const room = width - visibleWidth(count);
+		const active = menu.items.find((item) => item.preview.active);
+		const heading = theme.style("heading", room < 18 ? "Sets" : menu.heading, { bold: true });
+		const tag = active && room >= 34 ? `  ${chip(theme, `active: ${active.label}`, "accent")}` : "";
+		const lines = [`${padAnsi(heading + tag, room, GLYPH.ellipsis)}${count}`];
+		for (const [offset, item] of win.window.entries()) {
+			const focused = win.start + offset === this.subIndex;
+			const cursor = focused ? theme.fg("accent", `${GLYPH.cursor} `) : "  ";
+			const badge = item.preview.active ? ` ${chip(theme, "(active)", "accent")}` : "";
+			const labelWidth = (wide ? 30 : width - 2) - visibleWidth(badge);
+			const label = truncateToWidth(item.label, labelWidth, GLYPH.ellipsis);
+			const name = focused ? theme.style("accent", label, { bold: true }) : theme.fg("body", label);
+			const row = `${cursor}${name}${badge}`;
+			const snippet = wide ? `  ${theme.fg("annotation", item.preview.description)}` : "";
+			lines.push(wide ? truncateToWidth(padAnsi(row, 32) + snippet, width, GLYPH.ellipsis) : row);
+		}
+		return [...lines, ...previewLines(theme, width, this.bodyRows - lines.length, selected.preview)];
+	}
+
 	private renderSubMenu(theme: PancodeTheme, width: number, menu: SubMenu): string[] {
+		if (menu.kind === "use") return this.renderUseMenu(theme, width, menu);
 		const lines: string[] = [theme.style("heading", menu.heading, { bold: true }), ""];
 		if (menu.items.length === 0) return [...lines, ...emptyState(theme, menu.emptyMsg, width)];
 		const hasDetail = menu.items.some((item) => item.detail !== undefined);
@@ -277,7 +510,8 @@ class RoutesOverlayView implements Component {
 
 	private openSubMenu(menu: SubMenu): void {
 		this.subMenu = menu;
-		this.subIndex = 0;
+		const active = menu.kind === "use" ? menu.items.findIndex((item) => item.preview.active) : -1;
+		this.subIndex = Math.max(0, active);
 		this.requestRender();
 	}
 
@@ -315,25 +549,22 @@ class RoutesOverlayView implements Component {
 	}
 
 	private openUseMenu(): void {
-		const settings = this.deps.getSettings();
-		const hasSessionSet = routeLayersOf(settings, { includeDefault: false }).some(
-			(l) => l.scope === "session" && l.set !== undefined,
-		);
-		const names = [...(hasSessionSet ? ["(clear)"] : []), ...Object.keys(settings.routeSets ?? {})];
+		const previews = routeSetPreviews(this.deps.getSettings(), this.rowOptions);
 		this.openSubMenu({
 			kind: "use",
-			heading: "Switch route set for this session",
+			heading: "Session route set",
 			emptyMsg: "No routeSets defined in settings.yaml.",
 			unit: "sets",
-			items: names.map((name) => ({
-				label: name === "(clear)" ? "Clear session route set" : name,
+			items: previews.map((preview) => ({
+				label: plainLine(preview.name),
+				preview,
 				apply: () => {
 					try {
-						setRoute("session", "use", name === "(clear)" ? null : name);
+						setRoute("session", "use", preview.isClear ? null : preview.name);
 						this.reload(this.selectedRow()?.role);
 						this.deps.onChanged(
 							"success",
-							name === "(clear)" ? "cleared session route set" : `active this session: route set ${name}`,
+							preview.isClear ? "cleared session route set" : `active this session: route set ${plainLine(preview.name)}`,
 						);
 						return true;
 					} catch (error) {
@@ -421,12 +652,18 @@ class RoutesOverlayView implements Component {
 		}
 		if (this.subMenu) {
 			const menu = this.subMenu;
+			let jump: number | undefined;
+			if (menu.kind === "use" && menu.items.length > 0) {
+				if (matchesKey(data, "home")) jump = 0;
+				else if (matchesKey(data, "end")) jump = menu.items.length - 1;
+				else jump = getSelectPageIndex(kb, data, this.subIndex, menu.items.length, this.usePageRows) ?? undefined;
+			}
 			if (isCancel) {
 				if (menu.kind === "plan") this.reload(this.selectedRow()?.role);
 				this.subMenu = null;
 				this.requestRender();
-			} else if (delta !== 0 && menu.items.length > 0) {
-				this.subIndex = Math.max(0, Math.min(menu.items.length - 1, this.subIndex + delta));
+			} else if (jump !== undefined || (delta !== 0 && menu.items.length > 0)) {
+				this.subIndex = jump ?? Math.max(0, Math.min(menu.items.length - 1, this.subIndex + delta));
 				this.requestRender();
 			} else if (isConfirm) {
 				const item = menu.items[this.subIndex];

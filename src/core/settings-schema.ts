@@ -392,7 +392,13 @@ export const SETTINGS_SCHEMA = {
 			flags: ["structured", "everyday"],
 			keys: ["to", "host", "order", "use", "agents"],
 		},
-		routeSets: { check: custom("routeSets"), default: {}, kind: "nextTurn", flags: ["structured", "everyday"] },
+		routeSets: {
+			check: custom("routeSets"),
+			default: {},
+			kind: "nextTurn",
+			flags: ["structured", "everyday"],
+			keys: ["description"],
+		},
 		chat: {
 			kind: "nextTurn",
 			fields: {
