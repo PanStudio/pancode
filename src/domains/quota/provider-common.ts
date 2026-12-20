@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+import { readFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import { isTimeoutError, timeoutAbortReason } from "../../core/timeout-reason.js";
@@ -131,6 +132,21 @@ export async function readJsonCredentials<T>(path: string, parse: (raw: unknown)
 	let text: string;
 	try {
 		text = await readFile(path, "utf8");
+	} catch {
+		return null;
+	}
+	try {
+		return parse(JSON.parse(text));
+	} catch {
+		return null;
+	}
+}
+
+/** Synchronous local-only sibling of `readJsonCredentials` for cache-only credential scope verification. */
+export function readJsonCredentialsSync<T>(path: string, parse: (raw: unknown) => T | null): T | null {
+	let text: string;
+	try {
+		text = readFileSync(path, "utf8");
 	} catch {
 		return null;
 	}

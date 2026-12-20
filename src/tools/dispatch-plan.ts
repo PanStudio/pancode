@@ -27,6 +27,7 @@ import { parseWorkerContextProvenance } from "../lib/worker-wire/context-seed.js
 
 import { sha256Hex } from "../core/hash.js";
 import { gitExecFileSync } from "../core/internal-git-run.js";
+import { splitRouteReason } from "../core/routes.js";
 import { isRecord } from "../core/type-guards.js";
 import { THINKING_LEVELS } from "../core/views/thinking-levels.js";
 import type { ResultContract } from "../domains/agents/result-contract-types.js";
@@ -596,10 +597,28 @@ function renderPlanText(
 		if (task.record === true) lines.push("    record=true (bounded redacted display asciicast)");
 		if (task.limits !== undefined) lines.push(`    limits: ${safeField(task.limits)}`);
 		if (task.writes !== undefined) lines.push(`    writes: ${safeField(task.writes)}`);
-		if (task.route !== undefined) lines.push(`    route: ${safeField(task.route)}`);
+		const liveClauses: string[] = [];
+		for (const reason of task.routeResolution?.reasons ?? []) {
+			const { live } = splitRouteReason(reason);
+			if (live !== null && !liveClauses.includes(live)) liveClauses.push(live);
+		}
+		const liveSummary = liveClauses.length > 0 ? liveClauses.join("; ") : undefined;
+		if (task.route !== undefined && liveSummary !== undefined) {
+			lines.push(`    route: ${safeField(task.route)}; ${safeField(liveSummary)}`);
+		} else if (task.route !== undefined) {
+			lines.push(`    route: ${safeField(task.route)}`);
+		} else if (liveSummary !== undefined) {
+			lines.push(`    route: ${safeField(liveSummary)}`);
+		}
 		if (task.routeResolution?.order === "measured" && task.routeResolution.reasons.length > 0) {
-			lines.push("    order follows run history");
-			for (const reason of task.routeResolution.reasons) lines.push(`      ${safeField(reason)}`);
+			const historyLines = task.routeResolution.reasons.flatMap((reason) => {
+				const { history } = splitRouteReason(reason);
+				return history !== null ? [history] : [];
+			});
+			if (historyLines.length > 0) {
+				lines.push("    order follows run history");
+				for (const reason of historyLines) lines.push(`      ${safeField(reason)}`);
+			}
 		}
 		for (const line of task.withheld ?? []) lines.push(`    withheld: ${safeField(line)}`);
 		for (const line of task.forecasts ?? []) lines.push(`    forecast: ${safeField(line)}`);

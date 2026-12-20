@@ -113,6 +113,11 @@ export interface QuotaProvider {
 	 * An adapter without it is never shared across processes.
 	 */
 	credentialScope?(): Promise<string | null>;
+	/**
+	 * Synchronous local-only sibling of `credentialScope` for cache-only route checks. Reads only local files or stat
+	 * metadata without starting any network call, CLI command, or SDK discovery; returns null when unavailable.
+	 */
+	localCredentialScope?(): string | null;
 	/** True when usable credentials are present, without spending a network call. */
 	detect(): Promise<boolean>;
 	/** Read current usage, reporting failure as a snapshot status rather than throwing. */

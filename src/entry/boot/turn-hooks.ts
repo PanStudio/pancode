@@ -246,18 +246,24 @@ export function registerBootTurnHooks(input: BootTurnHooksInput) {
 		}),
 	);
 	const changesTree = sessionChangesTree(getCurrentSettings);
+	let constrainedWorkerRoles: ReadonlySet<string> = new Set();
 	for (const registration of createExplorationNudgeRegistrations({
 		workspaceRoot: memoryWorkspaceRoot,
 		readStreak: { repeatsAsRead: callRepeatsAsRead, readWidth: callReadWidth, changesTree },
 		readStreakObserver: turnOutcomeCollector,
 		readStreakStall: (detail) => autonomyWindow.haltFor("exploration", detail),
+		workerRouteHints: () => dispatch.workerRouteHints?.() ?? null,
+		onConstrainedWorkerRoles: (roles) => {
+			constrainedWorkerRoles = roles;
+		},
 	}))
 		middlewareRegistrar.registerHook(registration);
 	// Main session only (workers never see the turn-plan cue). It names a parallel dispatch only where writing tasks can
 	// run: yolo, or an operator (TUI/ACP) to approve them; headless default denies approvals, so it keeps the board part.
 	middlewareRegistrar.registerHook(
 		createTurnPlanCueRegistration((args) => changesTree(ToolNames.Bash, args, memoryWorkspaceRoot()), {
-			dispatchRuns: () => resolveEffectiveAutonomy() === "yolo" || interactive || acpMode,
+			dispatchRuns: () =>
+				(resolveEffectiveAutonomy() === "yolo" || interactive || acpMode) && !constrainedWorkerRoles.has("coder"),
 		}),
 	);
 	middlewareRegistrar.registerHook(createSignOffCueRegistration());

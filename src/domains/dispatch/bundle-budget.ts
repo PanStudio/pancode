@@ -121,6 +121,18 @@ export function createBudgetGate(rt: DispatchRuntime) {
 	}
 
 	/**
+	 * Remaining session/run cost headroom after settled and unjournaled in-flight worker spend, or undefined when no
+	 * positive ceiling is configured.
+	 */
+	function remainingRouteCostUsd(): number | undefined {
+		const preflight = scheduling.preflight();
+		if (!Number.isFinite(preflight.ceilingUsd) || preflight.ceilingUsd <= 0) return undefined;
+		const currentUsd = preflight.currentUsd + inFlightSpendUsd();
+		if (!Number.isFinite(currentUsd)) return undefined;
+		return Math.max(0, preflight.ceilingUsd - currentUsd);
+	}
+
+	/**
 	 * Priced spend metered by workers still running, beyond what the session's read model already folds from their run
 	 * journals. Without it a fan-out admitted every member against settled spend alone; counted whole, a call that
 	 * settled into a running worker's journal would count twice, once spent and once projected (#434).
@@ -315,6 +327,7 @@ export function createBudgetGate(rt: DispatchRuntime) {
 		assertNoFreshQuotaDenial,
 		budgetEconomics,
 		intentCeilingRefusal,
+		remainingRouteCostUsd,
 		sessionCeilingRefusal,
 		stopRunsAtCostCeiling,
 	};

@@ -9,6 +9,7 @@
  * endpoint. `agy usage` takes no profile flag and reads `$HOME/.gemini/antigravity-cli`, so only a login kept in a
  * directory of that shape has a reading: agy's default, or an `ANTIGRAVITY_HOME` that ends the same way.
  */
+import { statSync } from "node:fs";
 import { stat } from "node:fs/promises";
 import path from "node:path";
 import { antigravityCertificateEnv } from "../../core/antigravity-profile.js";
@@ -107,18 +108,30 @@ export function createAntigravityQuotaProvider(options: AntigravityQuotaOptions 
 			};
 		});
 	const snapshot = snapshotFactory(ANTIGRAVITY_QUOTA_PROVIDER_ID, DISPLAY_NAME, options.now ?? (() => new Date()));
+	/** Shared stat-metadata fingerprint formatter so sync and async scopes agree byte-for-byte. */
+	const tokenStatScope = (info: { isFile(): boolean; mtimeMs: number; size: number } | null): string | null =>
+		tokenPath !== null && info?.isFile()
+			? credentialFingerprint(ANTIGRAVITY_QUOTA_PROVIDER_ID, `${tokenPath}\0${info.mtimeMs}\0${info.size}`)
+			: null;
+	/** Local-only stat identity for cache-only route checks without async I/O. */
+	const localCredentialScope = (): string | null => {
+		if (tokenPath === null || home === null) return null;
+		try {
+			return tokenStatScope(statSync(tokenPath));
+		} catch {
+			return null;
+		}
+	};
 	/** The sign-in file's identity from metadata alone; a new sign-in or a refresh rewrites the file and changes it. */
 	const credentialScope = async (): Promise<string | null> => {
 		if (tokenPath === null || home === null) return null;
-		const file = await stat(tokenPath).catch(() => null);
-		return file?.isFile()
-			? credentialFingerprint(ANTIGRAVITY_QUOTA_PROVIDER_ID, `${tokenPath}\0${file.mtimeMs}\0${file.size}`)
-			: null;
+		return tokenStatScope(await stat(tokenPath).catch(() => null));
 	};
 
 	return {
 		id: ANTIGRAVITY_QUOTA_PROVIDER_ID,
 		displayName: DISPLAY_NAME,
+		localCredentialScope,
 		credentialScope,
 		async detect(): Promise<boolean> {
 			return (await credentialScope()) !== null;

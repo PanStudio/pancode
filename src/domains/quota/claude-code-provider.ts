@@ -20,11 +20,12 @@ import {
 	DEFAULT_QUOTA_TIMEOUT_MS,
 	interopCredentialsPath,
 	readJsonCredentials,
+	readJsonCredentialsSync,
 	snapshotFactory,
 	tokenCredentialMethods,
 } from "./provider-common.js";
 import type { QuotaProvider, UsageSnapshot } from "./types.js";
-import { formatPlan } from "./types.js";
+import { credentialFingerprint, formatPlan } from "./types.js";
 
 export const CLAUDE_CODE_QUOTA_PROVIDER_ID = "claude-code";
 
@@ -106,6 +107,17 @@ export function createClaudeCodeQuotaProvider(options: ClaudeCodeQuotaOptions = 
 		displayName: DISPLAY_NAME,
 		endpoint: ANTHROPIC_USAGE_URL,
 		...tokenCredentialMethods(CLAUDE_CODE_QUOTA_PROVIDER_ID, readCredentials),
+		...(options.readCredentials === undefined
+			? {
+					localCredentialScope(): string | null {
+						if (credentialsPath === null) return null;
+						const credentials = readJsonCredentialsSync(credentialsPath, parseClaudeCredentials);
+						return credentials === null
+							? null
+							: credentialFingerprint(CLAUDE_CODE_QUOTA_PROVIDER_ID, credentials.accessToken);
+					},
+				}
+			: {}),
 
 		async fetch(): Promise<UsageSnapshot> {
 			const credentials = await readCredentials();

@@ -6,13 +6,15 @@
  * chain. One target means no failover.
  */
 
-import { formatRouteTarget } from "../../core/routes.js";
+import { combineRouteReason, formatRouteTarget, type RouteTarget } from "../../core/routes.js";
 import type { AgentsContract } from "../agents/contract.js";
 import type { ProvidersContract, ThinkingLevel } from "../providers/index.js";
 import type { ActiveRun } from "./bundle-types.js";
 import type { ConnectionBreaker } from "./connection-breaker.js";
 import {
 	capabilityInfoForModel,
+	type LiveRouteCandidate,
+	type LiveRouteContext,
 	type MeasuredRouteContext,
 	resolveDispatchConnection,
 	resolveDispatchRoute,
@@ -33,6 +35,22 @@ export interface PlannedRetryRoute extends DispatchFailoverCandidate {
 	routeResolution?: RouteResolutionSummary;
 }
 
+/** Live-fact selector applied only to the legally eligible subsequence of an authorized free retry chain walk. */
+export type LiveRetryOrder = (input: {
+	run: Pick<ActiveRun, "agentId" | "connectionId" | "wireModelId" | "host"> & {
+		runId?: string;
+		lineage?: Pick<ActiveRun["lineage"], "rootRunId">;
+	};
+	req: DispatchRequest;
+	hostId: string;
+	settings: EffectiveSettings;
+	candidates: ReadonlyArray<LiveRouteCandidate>;
+}) => {
+	targets: ReadonlyArray<RouteTarget>;
+	changed: boolean;
+	reasons: ReadonlyArray<string>;
+};
+
 /** What retry and failover route planning reads from the dispatch bundle; createDispatchBundle passes its own. */
 interface RetryRouteScope {
 	agents: AgentsContract;
@@ -43,6 +61,8 @@ interface RetryRouteScope {
 	cooldownKey: (connectionId: string, runtimeId: string, wireModelId: string) => string;
 	connectionCooldownReason: (connectionId: string, runtimeId: string, wireModelId: string) => string | null;
 	samplesFor?: MeasuredRouteContext["samplesFor"] | undefined;
+	live?: LiveRouteContext | undefined;
+	liveRetry?: LiveRetryOrder | undefined;
 	approvedRetryCandidates: (run: ActiveRun, decision: RetryDecision) => DispatchFailoverCandidate[];
 	memberRetryAttempt: (run: ActiveRun) => number;
 }
@@ -60,7 +80,7 @@ export interface ChainTargetChoice {
 
 /** The connection identity a request resolves to, without composing a worker. */
 function resolveConnectionIdentity(
-	{ agents, providers, samplesFor }: Pick<RetryRouteScope, "agents" | "providers" | "samplesFor">,
+	{ agents, providers, samplesFor, live }: Pick<RetryRouteScope, "agents" | "providers" | "samplesFor" | "live">,
 	req: DispatchRequest,
 	settings: EffectiveSettings,
 	hostId = req.host ?? "local",
@@ -70,13 +90,10 @@ function resolveConnectionIdentity(
 		throw new Error(
 			`dispatch: unknown agent recipe: ${req.agentId}; run 'pancode agents' to list available agent recipes`,
 		);
-	const connection = resolveDispatchConnection(
-		req,
-		recipe,
-		settings,
-		providers,
-		samplesFor !== undefined ? { measured: { hostId, samplesFor } } : {},
-	);
+	const connection = resolveDispatchConnection(req, recipe, settings, providers, {
+		...(samplesFor !== undefined ? { measured: { hostId, samplesFor } } : {}),
+		...(live !== undefined ? { live } : {}),
+	});
 	return {
 		connectionId: connection.connection.id,
 		runtimeId: connection.runtime.id,
@@ -96,8 +113,15 @@ export function nextChainTarget(
 		providers,
 		connectionCooldownReason,
 		samplesFor,
-	}: Pick<RetryRouteScope, "agents" | "getEffectiveSettings" | "providers" | "connectionCooldownReason" | "samplesFor">,
-	run: Pick<ActiveRun, "agentId" | "connectionId" | "wireModelId" | "host">,
+		liveRetry,
+	}: Pick<
+		RetryRouteScope,
+		"agents" | "getEffectiveSettings" | "providers" | "connectionCooldownReason" | "samplesFor" | "liveRetry"
+	>,
+	run: Pick<ActiveRun, "agentId" | "connectionId" | "wireModelId" | "host"> & {
+		runId?: string;
+		lineage?: Pick<ActiveRun["lineage"], "rootRunId">;
+	},
 	req: DispatchRequest,
 	options: {
 		excludedParts?: ReadonlyArray<RoutePart>;
@@ -123,6 +147,12 @@ export function nextChainTarget(
 	// The order is measured again on each retry, so position says nothing about what already ran: walk the whole chain
 	// and skip every target this request's attempts used.
 	const tried = [{ connection: run.connectionId, model: run.wireModelId }, ...(req.routeTried ?? [])];
+	interface EligibleEntry {
+		position: number;
+		candidate: LiveRouteCandidate;
+		contextWindow: number;
+	}
+	const eligible: EligibleEntry[] = [];
 	for (const [position, target] of resolution.targets.entries()) {
 		const evalResult = evaluated.get(formatRouteTarget(target));
 		if (evalResult === undefined) continue;
@@ -141,26 +171,115 @@ export function nextChainTarget(
 		const contextWindow = evalResult.modelCapabilities?.contextWindow ?? 0;
 		if (options.minContextWindow !== undefined && contextWindow <= options.minContextWindow) continue;
 		if (connectionCooldownReason(connectionId, evalResult.runtime.id, wireModelId) !== null) continue;
-		return {
-			agentId: req.agentId,
-			connection: connectionId,
-			model: wireModelId,
-			thinkingLevel: evalResult.thinkingLevel,
-			host,
-			contextWindow,
-			routeFrom,
-			routeResolution: routeResolutionSummary({
-				role: req.agentId,
-				resolution,
-				connection: connectionId,
-				model: wireModelId,
+		eligible.push({
+			position,
+			candidate: {
+				target,
+				connection: evalResult.connection,
+				runtime: evalResult.runtime,
+				wireModelId,
 				thinkingLevel: evalResult.thinkingLevel,
-				host,
-				position,
-			}),
-		};
+				modelCapabilities: evalResult.modelCapabilities,
+				effectivePricing: evalResult.effectivePricing,
+			},
+			contextWindow,
+		});
 	}
-	return null;
+	if (eligible.length === 0) return null;
+
+	let effectiveResolution = resolution;
+	let chosen = eligible[0] as EligibleEntry;
+	let chosenPosition = chosen.position;
+	const explicitSinglePin =
+		typeof req.route === "string" ||
+		(Array.isArray(req.route) && req.route.length === 1) ||
+		(req.route === undefined &&
+			req.routeFree !== true &&
+			(req.connection !== undefined || req.model !== undefined) &&
+			req.routeMove === undefined);
+	if (
+		liveRetry !== undefined &&
+		eligible.length >= 2 &&
+		req.delegationAgentId === undefined &&
+		req.continueRunId === undefined &&
+		!explicitSinglePin
+	) {
+		const ordered = liveRetry({
+			run,
+			req,
+			hostId: host,
+			settings,
+			candidates: eligible.map((entry) => entry.candidate),
+		});
+		if (ordered.changed && ordered.targets.length === eligible.length) {
+			const used = new Set<number>();
+			const reordered: EligibleEntry[] = [];
+			for (const target of ordered.targets) {
+				const byRef = eligible.findIndex((entry, idx) => entry.candidate.target === target && !used.has(idx));
+				const matchIndex =
+					byRef >= 0
+						? byRef
+						: eligible.findIndex(
+								(entry, idx) => !used.has(idx) && formatRouteTarget(entry.candidate.target) === formatRouteTarget(target),
+							);
+				if (matchIndex >= 0) {
+					used.add(matchIndex);
+					reordered.push(eligible[matchIndex] as EligibleEntry);
+				}
+			}
+			if (reordered.length === eligible.length) {
+				const splicedTargets = [...resolution.targets];
+				const origReasons = resolution.reasons ?? [];
+				const splicedReasons = resolution.order === "measured" ? [...origReasons] : undefined;
+				const eligiblePositions = eligible.map((entry) => entry.position);
+				for (let index = 0; index < eligiblePositions.length; index += 1) {
+					const targetPosition = eligiblePositions[index] as number;
+					const entry = reordered[index] as EligibleEntry;
+					splicedTargets[targetPosition] = entry.candidate.target;
+					if (splicedReasons !== undefined) {
+						splicedReasons[targetPosition] = origReasons[entry.position] ?? "";
+					}
+				}
+				const liveLine = ordered.reasons[0];
+				const winnerPosition = eligiblePositions[0] as number;
+				let finalReasons: string[] | undefined;
+				if (resolution.order === "measured" && splicedReasons !== undefined) {
+					if (liveLine !== undefined) {
+						splicedReasons[winnerPosition] = combineRouteReason(liveLine, splicedReasons[winnerPosition]);
+					}
+					finalReasons = splicedReasons;
+				} else if (liveLine !== undefined) {
+					finalReasons = [liveLine];
+				}
+				effectiveResolution = {
+					...resolution,
+					targets: splicedTargets,
+					...(finalReasons !== undefined ? { reasons: finalReasons } : {}),
+				};
+				chosen = reordered[0] as EligibleEntry;
+				chosenPosition = winnerPosition;
+			}
+		}
+	}
+
+	return {
+		agentId: req.agentId,
+		connection: chosen.candidate.connection.id,
+		model: chosen.candidate.wireModelId,
+		thinkingLevel: chosen.candidate.thinkingLevel,
+		host,
+		contextWindow: chosen.contextWindow,
+		routeFrom,
+		routeResolution: routeResolutionSummary({
+			role: req.agentId,
+			resolution: effectiveResolution,
+			connection: chosen.candidate.connection.id,
+			model: chosen.candidate.wireModelId,
+			thinkingLevel: chosen.candidate.thinkingLevel,
+			host,
+			position: chosenPosition,
+		}),
+	};
 }
 
 export function routeAroundCoolingConnection(
@@ -172,6 +291,8 @@ export function routeAroundCoolingConnection(
 		connectionBreaker,
 		connectionCooldownReason,
 		samplesFor,
+		live,
+		liveRetry,
 	}: Pick<
 		RetryRouteScope,
 		| "agents"
@@ -181,6 +302,8 @@ export function routeAroundCoolingConnection(
 		| "connectionBreaker"
 		| "connectionCooldownReason"
 		| "samplesFor"
+		| "live"
+		| "liveRetry"
 	>,
 	req: DispatchRequest,
 	settings: EffectiveSettings,
@@ -191,7 +314,7 @@ export function routeAroundCoolingConnection(
 	if (mode === "none") return null;
 	const recipe = agents.get(req.agentId);
 	if (!recipe) return null;
-	const resolved = resolveConnectionIdentity({ agents, providers, samplesFor }, req, settings, hostId);
+	const resolved = resolveConnectionIdentity({ agents, providers, samplesFor, live }, req, settings, hostId);
 	const cooling = connectionBreaker.blocked(
 		cooldownKey(resolved.connectionId, resolved.runtimeId, resolved.wireModelId),
 	);
@@ -232,7 +355,7 @@ export function routeAroundCoolingConnection(
 	}
 
 	const next = nextChainTarget(
-		{ agents, getEffectiveSettings: () => settings, providers, connectionCooldownReason, samplesFor },
+		{ agents, getEffectiveSettings: () => settings, providers, connectionCooldownReason, samplesFor, liveRetry },
 		{
 			agentId: req.agentId,
 			connectionId: resolved.connectionId,
@@ -269,6 +392,7 @@ export function planObligationRetry(
 		providers,
 		connectionCooldownReason,
 		samplesFor,
+		liveRetry,
 	}: Pick<
 		RetryRouteScope,
 		| "agents"
@@ -278,6 +402,7 @@ export function planObligationRetry(
 		| "providers"
 		| "connectionCooldownReason"
 		| "samplesFor"
+		| "liveRetry"
 	>,
 	run: ActiveRun,
 	obligation: Obligation,
@@ -305,7 +430,7 @@ export function planObligationRetry(
 			: unmet(`the approved failover envelope has no model other than ${run.wireModelId}, which left it unmet`);
 	}
 	const next = nextChainTarget(
-		{ agents, getEffectiveSettings, providers, connectionCooldownReason, samplesFor },
+		{ agents, getEffectiveSettings, providers, connectionCooldownReason, samplesFor, liveRetry },
 		run,
 		run.req,
 		{
@@ -344,6 +469,7 @@ export function planOverflowRetry(
 		providers,
 		connectionCooldownReason,
 		samplesFor,
+		liveRetry,
 	}: Pick<
 		RetryRouteScope,
 		| "agents"
@@ -353,6 +479,7 @@ export function planOverflowRetry(
 		| "providers"
 		| "connectionCooldownReason"
 		| "samplesFor"
+		| "liveRetry"
 	>,
 	run: ActiveRun,
 	currentRetryReason: string | null,
@@ -396,7 +523,7 @@ export function planOverflowRetry(
 		};
 	}
 	const next = nextChainTarget(
-		{ agents, getEffectiveSettings, providers, connectionCooldownReason, samplesFor },
+		{ agents, getEffectiveSettings, providers, connectionCooldownReason, samplesFor, liveRetry },
 		run,
 		run.req,
 		{

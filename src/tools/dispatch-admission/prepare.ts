@@ -4,7 +4,7 @@ import { relative, resolve } from "node:path";
 import { relativePathEscapes } from "../../core/path-containment.js";
 import { isRecord } from "../../core/type-guards.js";
 import { selectWorkerContext } from "../../domains/context/worker/select.js";
-import type { DispatchRequest, DispatchSelectRule } from "../../domains/dispatch/contract.js";
+import type { DispatchPreviewWave, DispatchRequest, DispatchSelectRule } from "../../domains/dispatch/contract.js";
 import {
 	type AgentRoleFactsResolver,
 	councilJudgeAgentId,
@@ -24,6 +24,7 @@ import {
 } from "../../domains/dispatch/gate-role-prompts.js";
 import { narrowDispatchIntentToReadOnly } from "../../domains/dispatch/intent.js";
 import { renderDispatchReviewerTask } from "../../domains/dispatch/intent-requirements.js";
+import type { ReservationTopology } from "../../domains/dispatch/reservation-store.js";
 import { planCardLimitsUnderTimeout } from "../../domains/dispatch/run-limits.js";
 import { confineGrantOnlyWriters, writerSetConflict } from "../../domains/dispatch/writer-set.js";
 import { parseCompeteBranch } from "../compete-worktrees.js";
@@ -191,6 +192,140 @@ function envelopeRefusal(
 		return `dispatch: envelope.tokens (${envelope.tokens}) must allow at least 1 token per run (${expectedRuns} runs)`;
 	}
 	return null;
+}
+
+function resolveParallelBatchTasks(input: {
+	args: Record<string, unknown>;
+	requests: ReadonlyArray<DispatchRequest>;
+	positions: ReadonlyArray<number>;
+	specs: ReturnType<DispatchToolDeps["getAgentSpecs"]>;
+	openWave: (width: number) => DispatchPreviewWave | undefined;
+	resolveTask: StrippedArgumentScope["resolveTask"];
+}): ResolvedDispatchPlanArtifact["tasks"] {
+	const { args, requests, positions, specs, openWave, resolveTask } = input;
+	const tasks: ResolvedDispatchPlanArtifact["tasks"] = [];
+	const isWriterRequest = (request: DispatchRequest): boolean =>
+		request.readOnly !== true && specs.find((spec) => spec.id === request.agentId)?.capabilityClass === "workspace-edit";
+	if (args.writers === 1) {
+		let countedFirstWriter = false;
+		const simultaneousWidth = requests.filter((request) => {
+			if (!isWriterRequest(request)) return true;
+			if (!countedFirstWriter) {
+				countedFirstWriter = true;
+				return true;
+			}
+			return false;
+		}).length;
+		const batchWave = openWave(simultaneousWidth);
+		let firstWriterScheduled = false;
+		for (const [index, request] of requests.entries()) {
+			let taskWave = batchWave;
+			if (isWriterRequest(request)) {
+				if (!firstWriterScheduled) firstWriterScheduled = true;
+				else taskWave = undefined;
+			}
+			tasks.push(resolveTask(request, "task", positions[index] ?? index + 1, taskWave));
+		}
+		return tasks;
+	}
+	const batchWave = openWave(requests.length);
+	for (const [index, request] of requests.entries()) {
+		tasks.push(resolveTask(request, "task", positions[index] ?? index + 1, batchWave));
+	}
+	return tasks;
+}
+
+function resolveCouncilBatchTasks(input: {
+	args: Record<string, unknown>;
+	base: DispatchRequest;
+	council: NonNullable<Extract<ReturnType<typeof councilSettingsFromArgs>, { ok: true }>["council"]>;
+	deps: DispatchToolDeps;
+	openWave: (width: number) => DispatchPreviewWave | undefined;
+	resolveTask: StrippedArgumentScope["resolveTask"];
+	shapeRejection: StrippedArgumentScope["shapeRejection"];
+}):
+	| { ok: true; tasks: ResolvedDispatchPlanArtifact["tasks"]; downSeats: Array<{ label: string; reason: string }> }
+	| { ok: false; rejected: Record<string, unknown> } {
+	const { args, base, council, deps, openWave, resolveTask, shapeRejection } = input;
+	const tasks: ResolvedDispatchPlanArtifact["tasks"] = [];
+	const subjects: Array<{ runId: string; digest: null }> = [];
+	// A seat whose connection is down in round 1 sits out every round as a failed seat (FL-4).
+	const downSeats: Array<{ label: string; reason: string }> = [];
+	for (let round = 1; round <= council.rounds; round += 1) {
+		const roundWave = openWave(council.members.length - downSeats.length);
+		for (const [index, member] of council.members.entries()) {
+			if (downSeats.some((seat) => seat.label === member.label)) continue;
+			const memberRequest: DispatchRequest = {
+				...base,
+				...(member.agent !== undefined ? { agentId: member.agent } : {}),
+				executionRole: "seat",
+				readOnly: true,
+				toolProfile: "council-read-only",
+				...(base.intent === undefined ? {} : { intent: narrowDispatchIntentToReadOnly(base.intent) }),
+				...(council.synthesis === "vote"
+					? {
+							task: renderCouncilVoteMemberTask(base.task),
+							resultContractOverride: councilBallotContract(base.task),
+							...councilVoterPersona(deps.getAgentSpecs().find((spec) => spec.id === (member.agent ?? base.agentId))),
+						}
+					: {}),
+				...(member.route !== undefined ? { route: member.route } : {}),
+				gate: { role: "member", group: "plan-preview", cycle: round },
+			};
+			let task: ResolvedPlanTask;
+			try {
+				task = resolveTask(memberRequest, "member", (round - 1) * council.members.length + index + 1, roundWave);
+			} catch (error) {
+				const reason = round === 1 ? councilSeatDownReason(error) : null;
+				if (reason === null) throw error;
+				downSeats.push({ label: member.label, reason });
+				continue;
+			}
+			if (task.host !== "local" || task.hostKind !== "local") {
+				return { ok: false, rejected: shapeRejection(args, `council_member_remote_host: ${member.label}`) };
+			}
+			task.council = {
+				label: member.label,
+				...(member.color ? { color: member.color } : {}),
+				round,
+				rounds: council.rounds,
+				synthesis: council.synthesis,
+			};
+			if (round === council.rounds) subjects.push({ runId: `plan-member-${member.label}`, digest: null });
+			tasks.push(task);
+		}
+		if (round === 1 && council.members.length - downSeats.length < COUNCIL_MIN_MEMBERS) {
+			return { ok: false, rejected: shapeRejection(args, councilTooFewLiveSeats(council.members.length, downSeats)) };
+		}
+	}
+	if (council.synthesis === "judge") {
+		const judgeRequest: DispatchRequest = {
+			agentId: councilJudgeAgentId(council.judge?.agent, base.agentId),
+			...(base.budget === undefined ? {} : { budget: base.budget }),
+			...(base.record === undefined ? {} : { record: base.record }),
+			executionRole: "judge",
+			task: "Plan-time capability check for council synthesis.",
+			systemPrompt: COUNCIL_JUDGE_PROMPT,
+			readOnly: true,
+			toolProfile: "council-read-only",
+			gate: { role: "synthesis", group: "plan-preview", cycle: council.rounds, subjects },
+			...(council.judge?.host ? { host: council.judge.host } : {}),
+			...(council.judge?.hosts ? { hosts: [...council.judge.hosts] } : {}),
+			...(council.judge?.route !== undefined ? { route: council.judge.route } : {}),
+		};
+		const judgeTask = resolveTask(judgeRequest, "synthesis", 1);
+		if (judgeTask.host !== "local" || judgeTask.hostKind !== "local") {
+			return { ok: false, rejected: shapeRejection(args, "council_member_remote_host: judge") };
+		}
+		judgeTask.council = {
+			label: "synthesis",
+			round: council.rounds,
+			rounds: council.rounds,
+			synthesis: council.synthesis,
+		};
+		tasks.push(judgeTask);
+	}
+	return { ok: true, tasks, downSeats };
 }
 
 export function prepareStrippedArguments(
@@ -447,6 +582,9 @@ export function prepareStrippedArguments(
 		return trustExecution(marked, dispatchExecutionSnapshot(marked, snapshotFields));
 	}
 	try {
+		const topology = dispatchPlanTopology(args);
+		const waveTopology: ReservationTopology = topology === "fleet" ? "parallel" : topology;
+		const openWave = (width: number) => (width > 1 ? deps.dispatch.beginPreviewWave?.(waveTopology, width) : undefined);
 		const tasks: ResolvedDispatchPlanArtifact["tasks"] = [];
 		if (reviewResult.review !== undefined) {
 			const base = parsed.requests[0];
@@ -490,6 +628,7 @@ export function prepareStrippedArguments(
 			const subjects: Array<{ runId: string; digest: null }> = [];
 			const teamSize = compete.team ?? 1;
 			const candidateTask = renderCompeteTeamMemberTask(base.task, teamSize);
+			const candidateWave = openWave(compete.candidates * teamSize);
 			let position = 0;
 			for (let candidate = 1; candidate <= compete.candidates; candidate += 1) {
 				for (let member = 1; member <= teamSize; member += 1) {
@@ -507,6 +646,7 @@ export function prepareStrippedArguments(
 							),
 							"candidate",
 							position,
+							candidateWave,
 						),
 					);
 				}
@@ -539,90 +679,30 @@ export function prepareStrippedArguments(
 			const base = parsed.requests[0];
 			if (council === undefined || base === undefined)
 				throw new Error("dispatch: council admission settings are unavailable");
-			const subjects: Array<{ runId: string; digest: null }> = [];
-			// A seat whose connection is down in round 1 sits out every round as a failed seat (FL-4).
-			const downSeats: Array<{ label: string; reason: string }> = [];
-			for (let round = 1; round <= council.rounds; round += 1) {
-				for (const [index, member] of council.members.entries()) {
-					if (downSeats.some((seat) => seat.label === member.label)) continue;
-					const memberRequest: DispatchRequest = {
-						...base,
-						...(member.agent !== undefined ? { agentId: member.agent } : {}),
-						executionRole: "seat",
-						readOnly: true,
-						toolProfile: "council-read-only",
-						// A member inherits the caller's declared scope but never its
-						// write authority: the same trees arrive as read roots, so the
-						// declaration stays enforceable against a read-only run instead of
-						// claiming a write scope nothing can grant.
-						...(base.intent === undefined ? {} : { intent: narrowDispatchIntentToReadOnly(base.intent) }),
-						// The runner reuses this composed task from the resolved plan, so
-						// the approval artifact the plan hash binds shows the operator the
-						// exact ballot the member is asked to cast.
-						...(council.synthesis === "vote"
-							? {
-									task: renderCouncilVoteMemberTask(base.task),
-									resultContractOverride: councilBallotContract(base.task),
-									...councilVoterPersona(deps.getAgentSpecs().find((spec) => spec.id === (member.agent ?? base.agentId))),
-								}
-							: {}),
-						...(member.route !== undefined ? { route: member.route } : {}),
-						gate: { role: "member", group: "plan-preview", cycle: round },
-					};
-					let task: ResolvedPlanTask;
-					try {
-						task = resolveTask(memberRequest, "member", (round - 1) * council.members.length + index + 1);
-					} catch (error) {
-						const reason = round === 1 ? councilSeatDownReason(error) : null;
-						if (reason === null) throw error;
-						downSeats.push({ label: member.label, reason });
-						continue;
-					}
-					if (task.host !== "local" || task.hostKind !== "local") {
-						return shapeRejection(args, `council_member_remote_host: ${member.label}`);
-					}
-					task.council = {
-						label: member.label,
-						...(member.color ? { color: member.color } : {}),
-						round,
-						rounds: council.rounds,
-						synthesis: council.synthesis,
-					};
-					if (round === council.rounds) subjects.push({ runId: `plan-member-${member.label}`, digest: null });
-					tasks.push(task);
-				}
-				if (round === 1 && council.members.length - downSeats.length < COUNCIL_MIN_MEMBERS) {
-					return shapeRejection(args, councilTooFewLiveSeats(council.members.length, downSeats));
-				}
-			}
-			if (downSeats.length > 0) snapshotFields.council = { ...council, downSeats };
-			if (council.synthesis === "judge") {
-				const judgeRequest: DispatchRequest = {
-					agentId: councilJudgeAgentId(council.judge?.agent, base.agentId),
-					...(base.budget === undefined ? {} : { budget: base.budget }),
-					...(base.record === undefined ? {} : { record: base.record }),
-					executionRole: "judge",
-					task: "Plan-time capability check for council synthesis.",
-					systemPrompt: COUNCIL_JUDGE_PROMPT,
-					readOnly: true,
-					toolProfile: "council-read-only",
-					gate: { role: "synthesis", group: "plan-preview", cycle: council.rounds, subjects },
-					...(council.judge?.host ? { host: council.judge.host } : {}),
-					...(council.judge?.hosts ? { hosts: [...council.judge.hosts] } : {}),
-					...(council.judge?.route !== undefined ? { route: council.judge.route } : {}),
-				};
-				const judgeTask = resolveTask(judgeRequest, "synthesis", 1);
-				if (judgeTask.host !== "local" || judgeTask.hostKind !== "local") {
-					return shapeRejection(args, "council_member_remote_host: judge");
-				}
-				judgeTask.council = {
-					label: "synthesis",
-					round: council.rounds,
-					rounds: council.rounds,
-					synthesis: council.synthesis,
-				};
-				tasks.push(judgeTask);
-			}
+			const resolvedCouncil = resolveCouncilBatchTasks({
+				args,
+				base,
+				council,
+				deps,
+				openWave,
+				resolveTask,
+				shapeRejection,
+			});
+			if (!resolvedCouncil.ok) return resolvedCouncil.rejected;
+			tasks.push(...resolvedCouncil.tasks);
+			if (resolvedCouncil.downSeats.length > 0)
+				snapshotFields.council = { ...council, downSeats: resolvedCouncil.downSeats };
+		} else if (mode === "parallel") {
+			tasks.push(
+				...resolveParallelBatchTasks({
+					args,
+					requests: parsed.requests,
+					positions: parsed.positions,
+					specs,
+					openWave,
+					resolveTask,
+				}),
+			);
 		} else {
 			for (const [index, request] of parsed.requests.entries())
 				tasks.push(resolveTask(request, "task", parsed.positions[index] ?? index + 1));
@@ -635,7 +715,6 @@ export function prepareStrippedArguments(
 
 		// Scope has already been resolved on tasks. Rendering the raw call here
 		// would discard its typed intent and run legacy prose inference again.
-		const topology = dispatchPlanTopology(args);
 		const planScale =
 			tasks.length > 1 ||
 			topology === "compete" ||

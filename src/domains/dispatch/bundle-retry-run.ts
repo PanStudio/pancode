@@ -183,7 +183,14 @@ export function createRetryRunner(rt: DispatchRuntime) {
 					if (otherModelFallThrough) {
 						nextRoute = (refused) => {
 							const next = nextChainTarget(
-								{ agents, getEffectiveSettings, providers, connectionCooldownReason, samplesFor: retrySamples },
+								{
+									agents,
+									getEffectiveSettings,
+									providers,
+									connectionCooldownReason,
+									samplesFor: retrySamples,
+									liveRetry: rt.route.liveRetryOrderFor,
+								},
 								run,
 								retryReq,
 								{ excludedParts: ["model"], allowed: notRefused(refused) },
@@ -212,7 +219,14 @@ export function createRetryRunner(rt: DispatchRuntime) {
 						(part): part is "connection" | "model" => part === "connection" || part === "model",
 					);
 					const alternate = nextChainTarget(
-						{ agents, getEffectiveSettings, providers, connectionCooldownReason, samplesFor: retrySamples },
+						{
+							agents,
+							getEffectiveSettings,
+							providers,
+							connectionCooldownReason,
+							samplesFor: retrySamples,
+							liveRetry: rt.route.liveRetryOrderFor,
+						},
 						run,
 						retryReq,
 						{ excludedParts },
@@ -226,7 +240,14 @@ export function createRetryRunner(rt: DispatchRuntime) {
 						retryReq.routeResolution = alternate.routeResolution;
 						nextRoute = (refused) => {
 							const next = nextChainTarget(
-								{ agents, getEffectiveSettings, providers, connectionCooldownReason, samplesFor: retrySamples },
+								{
+									agents,
+									getEffectiveSettings,
+									providers,
+									connectionCooldownReason,
+									samplesFor: retrySamples,
+									liveRetry: rt.route.liveRetryOrderFor,
+								},
 								run,
 								retryReq,
 								{ excludedParts, allowed: notRefused(refused) },

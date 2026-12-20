@@ -17,3 +17,5 @@ export {
 	quotaReadingFromMessage,
 	watchCopilotStreamQuota,
 } from "./reading.js";
+export { windowAtWarning } from "./severity.js";
+export { credentialFingerprint } from "./types.js";

@@ -46,7 +46,7 @@ import { discoverAgentRecipes } from "../domains/agents/index.js";
 import { createAgentsDomainModule } from "../domains/agents/module.js";
 import { isUserVisibleAgent } from "../domains/agents/spec.js";
 import { ConfigDomainModule } from "../domains/config/module.js";
-import { createMeasuredRouteOrderer } from "../domains/dispatch/index.js";
+import { createLiveRouteOrderer, createMeasuredRouteOrderer } from "../domains/dispatch/index.js";
 import { createExtensionsDomainModule } from "../domains/extensions/module.js";
 import { loadSkills } from "../domains/hub/skills/loader.js";
 import { ensurePancodeState } from "../domains/install/index.js";
@@ -179,6 +179,7 @@ interface LoadedRouteEnv {
 	settings: ReturnType<typeof readStrictLayeredSettings>["settings"];
 	agents: RouteInventoryAgent[];
 	statuses: ReadonlyArray<RouteStatusSnapshot>;
+	providers?: ProvidersContract;
 	knowledgeBase?: ProvidersContract["knowledgeBase"];
 }
 
@@ -216,6 +217,7 @@ async function withRouteEnv(
 			settings: readStrictLayeredSettings(cwd).settings,
 			agents: visible.map((s) => ({ id: s.id, wants: s.latencyClass, capabilityClass: s.capabilityClass })),
 			statuses,
+			...(providers !== undefined ? { providers } : {}),
 			...(providers?.knowledgeBase !== undefined ? { knowledgeBase: providers.knowledgeBase } : {}),
 		});
 	} catch (error) {
@@ -563,7 +565,14 @@ export async function runRoutesCommand(args: ReadonlyArray<string>, cwd = proces
 				orderMeasured,
 			};
 			if (whyRole !== undefined) {
-				const row = buildRouteRow(env.settings, findRoleSpec(whyRole, env.agents), options);
+				const orderLive =
+					env.providers !== undefined
+						? createLiveRouteOrderer({ settings: env.settings, providers: env.providers })
+						: undefined;
+				const row = buildRouteRow(env.settings, findRoleSpec(whyRole, env.agents), {
+					...options,
+					...(orderLive !== undefined ? { orderLive } : {}),
+				});
 				if (json) writeJson(process.stdout, jsonDocument({ row, explanation: row.explanation }));
 				else process.stdout.write(`${row.explanation.join("\n")}\n`);
 				return EXIT_CODES.success;
@@ -573,6 +582,6 @@ export async function runRoutesCommand(args: ReadonlyArray<string>, cwd = proces
 			else process.stdout.write(formatTable(snapshot.rows, snapshot.activeSet));
 			return EXIT_CODES.success;
 		},
-		{ live: true },
+		{ live: whyRole === undefined },
 	);
 }

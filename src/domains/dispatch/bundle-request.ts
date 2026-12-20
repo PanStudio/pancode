@@ -60,8 +60,10 @@ export function createDispatchRequests(rt: DispatchRuntime) {
 			const pathScope = withStoreGrantBoundaries(req, resolveDispatchPathScope(req), () => placement.host);
 			if (pathScope.writeBoundaries.length === 0) return false;
 			const settings = getEffectiveSettings();
+			const reads = rt.route.routeReads(checkoutRoot, settings);
 			const connection = resolveDispatchConnection(req, recipe, settings, providers, {
-				measured: { hostId: placement.host.id, samplesFor: rt.core.routeObserver.snapshot().samplesFor },
+				measured: { hostId: placement.host.id, samplesFor: reads.snapshot.samplesFor },
+				live: rt.route.liveContextFor(req, settings, placement.host.id, reads),
 			});
 			return placedInWorktree(
 				writeModeInput({

@@ -10,6 +10,7 @@ import { isReadOnlyExplorer } from "../domains/agents/spec.js";
 import type {
 	DispatchDerivedGrants,
 	DispatchPlanTaskResolution,
+	DispatchPreviewWave,
 	DispatchRequest,
 } from "../domains/dispatch/contract.js";
 import type { ExecutionPlan } from "../domains/dispatch/execution-plan.js";
@@ -353,8 +354,9 @@ export function createDispatchAdmissionController(deps: DispatchToolDeps): Dispa
 		request: DispatchRequest,
 		role: NonNullable<ResolvedPlanTask["role"]>,
 		position: number,
+		wave?: DispatchPreviewWave,
 	): ResolvedPlanTask => {
-		const resolution = deps.dispatch.preview?.(request);
+		const resolution = wave !== undefined ? wave.preview(request) : deps.dispatch.preview?.(request);
 		if (resolution === undefined) throw new Error("dispatch preview is unavailable");
 		if (request.resolvedVerification?.length && resolution.runtimeId === "claude-code") {
 			throw new Error("verification_unsupported_runtime: claude-code subprocess dispatch cannot run host verification");
@@ -420,6 +422,7 @@ export function createDispatchAdmissionController(deps: DispatchToolDeps): Dispa
 				: {}),
 		};
 		state.taskResolutions.set(task, resolution);
+		wave?.placed(resolution);
 		return task;
 	};
 	const resolvedCostCeiling = (): number => {

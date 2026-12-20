@@ -8,6 +8,7 @@ import {
 	type EndpointCapacity,
 	endpointCapacityFor,
 	endpointCapacityForStatus,
+	foregroundStreamUsage,
 	resolveEndpointCapacities,
 } from "../providers/index.js";
 import { describeLocalCapacityRefusal, resolveGlobalConcurrency } from "../scheduling/local-capacity.js";
@@ -16,7 +17,13 @@ import type { LocalCapacityWaitBound } from "./admission-error.js";
 import { AdmissionCanceledError, AdmissionTimedOutError } from "./admission-error.js";
 import type { DispatchRuntime } from "./bundle-runtime.js";
 import type { PendingCapacityAdmission } from "./bundle-types.js";
-import { capacityLeaseUsage, capacityLeaseUsageAsync, createHostLeaseUsageReader } from "./capacity-lease.js";
+import {
+	capacityLeaseUsage,
+	capacityLeaseUsageAsync,
+	createHostLeaseUsageReader,
+	endpointCapacityUsage,
+	readEndpointAdvisoryUsage,
+} from "./capacity-lease.js";
 import type { DispatchContract, DispatchRequest } from "./contract.js";
 import { reportDispatchDiagnostic } from "./dispatch-diagnostic.js";
 import type { EffectiveSettings } from "./envelope-stage.js";
@@ -30,12 +37,36 @@ import {
 	rebindDispatchReservationMember,
 	reservedPlanPeakSlots,
 	rollbackDispatchReservation,
+	wouldStartNextWave,
 } from "./reservation-store.js";
 import type { DispatchRequestOrigin, RunHostIdentity, RunLineage, RunOutcome, RunPhaseMarks } from "./types.js";
 
 export interface AdmissionOrderTicket {
 	waitTurn(signal?: AbortSignal): Promise<void>;
 	release(): void;
+}
+
+function readAdvisoryEndpointOccupancy(options?: {
+	nowMs?: number;
+	timeoutMs?: number;
+}): Readonly<Record<string, number>> | null {
+	try {
+		return endpointCapacityUsage(options);
+	} catch {
+		return null;
+	}
+}
+
+function readAdvisoryEndpointUsageForAssignment(options: {
+	nowMs?: number;
+	timeoutMs?: number;
+	assignmentId?: string;
+}): { usage: Readonly<Record<string, number>>; ownedEndpointKey: string | null } | null {
+	try {
+		return readEndpointAdvisoryUsage(options);
+	} catch {
+		return null;
+	}
 }
 
 export function createCapacityMachine(rt: DispatchRuntime) {
@@ -125,16 +156,62 @@ export function createCapacityMachine(rt: DispatchRuntime) {
 		}
 	}
 
+	function endpointCapacityLookup(
+		settings: EffectiveSettings = getEffectiveSettings(),
+	): (connectionId: string) => EndpointCapacity | null {
+		const statuses = providers.list();
+		const byConnection = new Map(statuses.map((entry) => [entry.connection.id, entry]));
+		const capacities = resolveEndpointCapacities({
+			statuses,
+			connections: settings?.connections ?? [],
+			runtimeFor: (runtimeId) => providers.getRuntime(runtimeId),
+		});
+		return (connectionId) => {
+			const status = byConnection.get(connectionId);
+			const connection = status?.connection ?? providers.getConnection(connectionId);
+			if (connection === null || connection === undefined) return null;
+			const endpoint =
+				status === undefined
+					? endpointCapacityFor({ connection, runtime: providers.getRuntime(connection.runtime) })
+					: endpointCapacityForStatus(status);
+			if (endpoint === null) return null;
+			return capacities[endpoint.key] ?? endpoint;
+		};
+	}
+
 	function endpointCapacityForConnection(connectionId: string): EndpointCapacity | null {
-		const status = providers.list().find((entry) => entry.connection.id === connectionId);
-		const connection = status?.connection ?? providers.getConnection(connectionId);
-		if (connection === null || connection === undefined) return null;
-		const endpoint =
-			status === undefined
-				? endpointCapacityFor({ connection, runtime: providers.getRuntime(connection.runtime) })
-				: endpointCapacityForStatus(status);
-		if (endpoint === null) return null;
-		return configuredEndpointCapacities()[endpoint.key] ?? endpoint;
+		return endpointCapacityLookup()(connectionId);
+	}
+
+	/**
+	 * Effective configured concurrency limits and foreground stream counts for wave-split prediction, matching
+	 * `reservationCapacitySnapshot` without holding a cross-process lock across preview calls.
+	 */
+	function waveSplitCapacity(
+		settings: EffectiveSettings = getEffectiveSettings(),
+	): Pick<ReservationCapacitySnapshot, "global" | "hosts" | "endpoints"> {
+		const localCapacity = scheduling.localCapacity?.();
+		const hosts: Record<string, { active: number; limit: number }> = {
+			local: { active: 0, limit: localCapacity?.limit ?? configuredGlobalCapacity(settings) },
+		};
+		for (const host of settings?.fleet?.hosts ?? []) hosts[host.id] = { active: 0, limit: host.maxWorkers };
+		const foreground = foregroundStreamUsage();
+		const capacities = resolveEndpointCapacities({
+			statuses: providers.list(),
+			connections: settings?.connections ?? [],
+			runtimeFor: (runtimeId) => providers.getRuntime(runtimeId),
+		});
+		const endpoints = Object.fromEntries(
+			Object.entries(capacities).map(([key, value]) => [
+				key,
+				{ active: 0, limit: value.limit, foregroundStreams: foreground[key] ?? 0 },
+			]),
+		);
+		return {
+			global: { active: 0, limit: configuredGlobalCapacity(settings) },
+			hosts,
+			endpoints,
+		};
 	}
 
 	/** Initial plan preparation has a synchronous host contract. */
@@ -447,9 +524,12 @@ export function createCapacityMachine(rt: DispatchRuntime) {
 	return {
 		acquireDispatchLaunch,
 		adoptLaunchLease,
+		advisoryEndpointOccupancy: readAdvisoryEndpointOccupancy,
+		advisoryEndpointUsageForAssignment: readAdvisoryEndpointUsageForAssignment,
 		capacityAdmission,
 		configuredGlobalCapacity,
 		endpointCapacityForConnection,
+		endpointCapacityLookup,
 		enterAdmissionOrder,
 		pendingCapacity,
 		preAdmissionCount: () => preAdmissionActive,
@@ -458,5 +538,7 @@ export function createCapacityMachine(rt: DispatchRuntime) {
 		rebindReservationSlot,
 		releaseCapacityAtStop,
 		stopIfCapacityLost,
+		waveSplitCapacity,
+		wouldStartNextWave,
 	};
 }
