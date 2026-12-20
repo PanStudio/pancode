@@ -1157,7 +1157,7 @@ export const SETTINGS_COPY: Readonly<Partial<Record<SettingsLeafPath | SettingsC
 		label: "Hub signed index",
 		description: "Where PanCode fetches the signed hub index; blank turns remote refresh off.",
 		help:
-			"Base URL holding signing.json, index.envelope.json, index.mldsa65.json and index.yaml. Publication signs and verifies both Ed25519 and ML-DSA-65; clients in this release verify the Ed25519 chain against the root key it ships with. Blank keeps the bundled index only.",
+			"Base URL holding signing.json, index.envelope.json, index.mldsa65.json and index.yaml. PanCode offers the remote rows only after both Ed25519 and ML-DSA-65 chains verify against the compiled root keys. Blank keeps the bundled index only.",
 	},
 	"integrations.hub.trustProjectImports": {
 		label: "Trust project imports",

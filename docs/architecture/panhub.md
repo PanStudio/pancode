@@ -2,7 +2,7 @@
 
 The hub is how PanCode names, pins, installs and trusts packs. This page states the invariants every pack lifecycle keeps and the signed index that carries newer indexes to clients between releases; the [hub guide](../guide/panhub.md) covers commands and operator controls, and [authoring-plugins.md](../guide/authoring-plugins.md) owns the manifest fields.
 
-Discovery, registration and install plans are `discoverHub`, `planHubInstall` and `commitHubInstallPlan` in [hub.ts](../../src/domains/hub/hub.ts); lifecycle plans are `planHubAction` and `applyHubAction` in [hub-actions.ts](../../src/domains/hub/hub-actions.ts); index rows are checked by `parseHubIndexRows` in [catalog.ts](../../src/domains/plugins/catalog.ts); the signed index is `refreshRemoteIndex` in [hub-trust.ts](../../src/domains/hub/hub-trust.ts) over `verifyKeyCertificate` and `verifyIndexStatement` in [hub-signature.ts](../../src/domains/hub/hub-signature.ts); the root key list is `HUB_ROOT_PUBLIC_KEYS` in [hub-keys.ts](../../src/domains/hub/hub-keys.ts); revocation is `revokedHubDigests` in [hub-revocations.ts](../../src/core/hub-revocations.ts); the CLI is `runHubCommand` in [hub.ts](../../src/cli/hub.ts).
+Discovery, registration and install plans are `discoverHub`, `planHubInstall` and `commitHubInstallPlan` in [hub.ts](../../src/domains/hub/hub.ts); lifecycle plans are `planHubAction` and `applyHubAction` in [hub-actions.ts](../../src/domains/hub/hub-actions.ts); index rows are checked by `parseHubIndexRows` in [catalog.ts](../../src/domains/plugins/catalog.ts); the signed index is `refreshRemoteIndex` in [hub-trust.ts](../../src/domains/hub/hub-trust.ts) over `verifyKeyCertificate`, `verifyIndexStatement` and `verifyPqIndexSidecar` in [hub-signature.ts](../../src/domains/hub/hub-signature.ts); the root key lists are `HUB_ROOT_PUBLIC_KEYS` and `HUB_PQ_ROOT_PUBLIC_KEYS` in [hub-keys.ts](../../src/domains/hub/hub-keys.ts); revocation is `revokedHubDigests` in [hub-revocations.ts](../../src/core/hub-revocations.ts); the CLI is `runHubCommand` in [hub.ts](../../src/cli/hub.ts).
 
 PanHub distributes three installable package kinds (`skill`, `plugin`, and `extension`), classified across six primary browse domains (`category`) and four editorial authorship badges (`lineage`: `native`, `curated`, `synthesized`, `community`). The CLI `pancode hub`, the slash command `/hub`, the hub browser and the bundled `hub/index.yaml` describe the same catalog.
 
@@ -40,7 +40,7 @@ A remote first-party row (a `sourceUrl` under `packs/`) is offered only when the
 
 ## Marketplace trust
 
-The bundled index is trusted because it ships inside the published npm package. Newer indexes reach clients between releases through signed assets published under `/hub-index/`. Publication signs and verifies two independent chains, Ed25519 (`signing.json` + `index.envelope.json`) and a detached ML-DSA-65 companion sidecar (`index.mldsa65.json`), so both signatures are live before clients require both. Clients in this release verify the Ed25519 chain; the next release will require both.
+The bundled index is trusted because it ships inside the published npm package. Newer indexes reach clients between releases through two independent signature chains that must both verify: Ed25519 (`signing.json` + `index.envelope.json`, kept intact for older clients) and a detached ML-DSA-65 companion sidecar (`index.mldsa65.json`).
 
 ### Keys
 
@@ -50,7 +50,7 @@ The bundled index is trusted because it ships inside the published npm package. 
 
 A key id is the first 16 hex characters of the SHA-256 of the raw public key bytes (32 bytes for Ed25519, 1952 bytes for ML-DSA-65).
 
-If a build compiles no Ed25519 root key, `pancode hub refresh` stops at `no-root-key` before any network request and clients use the bundled index. CI verification requires both root key sets.
+If a build compiles either root key list empty, `pancode hub refresh` stops at `no-root-key` before any network request and clients use the bundled index (no single-algorithm fallback).
 
 ### Envelopes
 
@@ -82,20 +82,21 @@ The `hub index` workflow ([hub-index.yml](https://github.com/PanStudio/pancode/b
 
 ### What a client accepts
 
-Clients in this release verify the Ed25519 chain (the next release will require both Ed25519 and ML-DSA-65). `refreshRemoteIndex` reads `integrations.hub.index` (default `https://pancode.dev/hub-index/`). Blank is `off`. The URL must be `https`, loopback `http` or `file`, with no credentials, query or fragment, and a redirect away from `https` is refused (`bad-url`). With no Ed25519 root key it stops at `no-root-key`. Otherwise it fetches `signing.json`, `index.envelope.json` and `index.yaml` (at most 4 MiB each, 20 seconds each; a failure is `unreachable`) and accepts them only when all of these hold:
+`refreshRemoteIndex` reads `integrations.hub.index` (default `https://pancode.dev/hub-index/`). Blank is `off`. The URL must be `https`, loopback `http` or `file`, with no credentials, query or fragment, and a redirect away from `https` is refused (`bad-url`). With either root key list empty it stops at `no-root-key`. Otherwise it fetches all four assets (at most 4 MiB each, 20 seconds each; a failure is `unreachable`) and accepts them only when all of these hold:
 
-1. The certificate carries at least one valid signature by a compiled root key; signatures by other keys are ignored, so a root rotation can dual-sign (`bad-root-signature`).
-2. The certificate sequence is not lower than the one kept (`certificate-rollback`).
-3. The statement carries a valid signature by a certified key that the certificate does not revoke, inside that key's `notBefore`/`notAfter` window (`unknown-key`, `revoked-key`, `key-not-valid-now`, `bad-signature`).
+1. The Ed25519 certificate carries at least one valid signature by a compiled Ed25519 root key; signatures by other keys are ignored, so a root rotation can dual-sign (`bad-root-signature`).
+2. The Ed25519 certificate sequence is not lower than the one kept (`certificate-rollback`).
+3. The Ed25519 statement carries a valid signature by a certified, unrevoked Ed25519 key inside its `notBefore`/`notAfter` window (`unknown-key`, `revoked-key`, `key-not-valid-now`, `bad-signature`).
 4. The statement is well formed: a sequence, a `generatedAt` before `expires`, a 40-hex commit, an `indexPath` and a SHA-256 (`malformed`).
 5. `index.yaml` hashes to `indexSha256` (`index-hash-mismatch`).
 6. The index sequence is not lower than the one kept (`index-rollback`), and the kept sequence is not reused for different bytes (`sequence-reused`).
 7. The statement has not expired (`expired`).
-8. `index.yaml` parses as a remote-mode index with a valid `revoked` list (`malformed`).
+8. The detached `index.mldsa65.json` sidecar carries a valid ML-DSA-65 key certificate signed by a compiled ML-DSA-65 root key whose `ed25519CertSha256` matches the exact `signing.json` bytes and whose sequence is not lower than the kept `pqCertificateSequence`, and an unrevoked, currently-valid certified ML-DSA-65 key paired with a verified Ed25519 signer of `index.envelope.json` validly signs the exact same typed statement bytes (`bad-root-signature`, `certificate-rollback`, `unknown-key`, `revoked-key`, `key-not-valid-now`, `bad-signature`).
+9. `index.yaml` parses as a remote-mode index with a valid `revoked` list and honors the kept index's revocations and immutability baseline (`malformed`).
 
-On acceptance PanCode writes the three assets to `<stateDir>/hub-index/` and then `<stateDir>/hub-trust.json` (version, both sequences, signing key id, commit, `generatedAt`, `expires`, `verifiedAt`, `indexSha256` and the revocations). The index is written before the state that names its digest, so a crash between the two offers no remote rows rather than unverified ones. A refusal writes only `<stateDir>/hub-index/last-refusal.json` and leaves the kept index, sequences and revocations unchanged.
+On acceptance PanCode stages all four assets under `<stateDir>/hub-index/.pending/<indexSequence>-<certificateSequence>-<pqCertificateSequence>-<indexSha256>/`, writes `<stateDir>/hub-trust.json` (`version: 2`, all three sequences, both signing key ids, commit, `generatedAt`, `expires`, `verifiedAt`, `indexSha256` and the revocations), and promotes them into `<stateDir>/hub-index/`. A refusal writes only `<stateDir>/hub-index/last-refusal.json` and leaves the kept index, sequences and revocations unchanged. When an older state file sits on disk before the first `version: 2` refresh, row admission stays `version: 2` only while `refreshRemoteIndex` retains the file's sequence and revocation floors under lock.
 
-`hub search`, `hub install` and `hub update` refresh first when the last verification or refusal is six hours old or older. Remote rows are offered only while the remote index is on, a verified state exists, the kept `index.yaml` still matches `indexSha256`, and `expires` is in the future. An expired index offers no rows; installed packages keep loading.
+`hub search`, `hub install` and `hub update` refresh first when the last dual-verified refresh or refusal is six hours old or older. Remote rows are offered only while the remote index is on, both root key sets are compiled in, a `version: 2` verified state exists, the kept `index.yaml` still matches `indexSha256`, and `expires` is in the future. An expired index offers no rows; installed packages keep loading.
 
 ### Revocation
 
