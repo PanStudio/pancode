@@ -20,7 +20,6 @@ import {
 } from "../engine/tui.js";
 import { sanitizeCallTargetText, sanitizeMultilineDisplayText } from "../lib/call-target/call-target.js";
 import {
-	assistantAccentText,
 	dimLine,
 	dimText,
 	GUIDANCE,
@@ -86,7 +85,7 @@ import { hasToolBody, isTaskFold, renderFoldedGroup, type ToolFoldFamily } from 
 import type { WorkerEntryRenderOptions } from "./renderers/worker-entry.js";
 import { renderWorkerEntryLines } from "./renderers/worker-entry.js";
 import { UNMEASURED_REASONING } from "./status/index.js";
-import { assistantMarkerGlyph, GLYPH, pancodeTheme, SGR_BOLD, SGR_BOLD_OFF } from "./theme/index.js";
+import { GLYPH, type PancodeTheme, pancodeTheme, SGR_BOLD, SGR_BOLD_OFF } from "./theme/index.js";
 import { skinEpoch } from "./theme/tokens.js";
 import type { TranscriptDetailPolicy } from "./transcript-detail.js";
 
@@ -125,8 +124,8 @@ function renderErrorSegmentLines(seg: ErrorSegment, width: number, unbounded: bo
 	return out;
 }
 
-/** Clean non-stop-button assistant-message marker; byte-stable between streaming and settled frames. */
-const PANCODE_PREFIX = () => `${assistantAccentText(assistantMarkerGlyph())} `;
+/** Neutral assistant-message marker; byte-stable between streaming and settled frames. */
+const PANCODE_PREFIX = () => `${dimText(GLYPH.agent)} `;
 /** PanCode wrote this about a failure, so it never wears the mark of something the model said. */
 const PANCODE_PREFIX_ERROR = () => `${RED_CRIT()}${GLYPH.error}${RESET} `;
 /**
@@ -273,7 +272,7 @@ function appendUserRowTail(rendered: string[], tail: string, width: number, mark
 	}
 }
 
-/** One-row speaker header (`▌ You` / `✦ Panos`) fitted safely within `width`. */
+/** One-row speaker header (`▌ You` / `■ Panos`) fitted safely within `width`. */
 function speakerHeaderRow(
 	prefix: string,
 	label: string,
@@ -288,6 +287,28 @@ function speakerHeaderRow(
 	const contentWidth = width - PROSE_GUTTER_WIDTH;
 	const fitted = visibleWidth(label) <= contentWidth ? label : truncateToWidth(label, contentWidth, "", false);
 	return `${mark}${prefix}${styleLabel(fitted)}`;
+}
+
+let panosHeaderChunkCache: { theme: PancodeTheme; key: string; chunk: readonly [string] } | null = null;
+
+/** Immutable one-row `■ Panos` speaker chunk reused across split-stream frames at matching width/marks/skin/context. */
+function panosHeaderChunk(width: number, copyMarks: boolean): readonly [string] {
+	const theme = pancodeTheme();
+	const { surface, mode } = theme.context;
+	const key = `${width}|${copyMarks ? 1 : 0}|${skinEpoch()}|${theme.depth}|${surface}|${mode}`;
+	if (panosHeaderChunkCache !== null && panosHeaderChunkCache.theme === theme && panosHeaderChunkCache.key === key) {
+		return panosHeaderChunkCache.chunk;
+	}
+	const row = speakerHeaderRow(
+		`${theme.fg("annotation", GLYPH.agent)} `,
+		"Panos",
+		(label) => theme.style("heading", label, { bold: true }),
+		width,
+		copyMarks,
+	);
+	const chunk = Object.freeze([row]) as readonly [string];
+	panosHeaderChunkCache = { theme, key, chunk };
+	return chunk;
 }
 
 function trimLeadingBlanks(rows: string[]): string[] {
@@ -942,8 +963,6 @@ export function renderEntryLines(
 		blocks.push(lastMarker);
 	};
 	const buildProseBlock = (target: TextSegment): TurnBlock | null => {
-		const panosHeader = (): string =>
-			speakerHeaderRow(PANCODE_PREFIX(), "Panos", (label) => assistantAccentText(label, true), width, copyMarks);
 		if (split !== undefined && entry.pending && !target.finalized) {
 			const parts = renderTextSegmentParts(target, proseWidth, bareFences, copyMarks);
 			if (parts.chunks.length === 0 && (parts.tail.length === 0 || parts.tail.every(isBlankRow))) return null;
@@ -952,12 +971,15 @@ export function renderEntryLines(
 			const firstPrefix = firstProse ? PROSE_GUTTER : PANCODE_PREFIX();
 			if (parts.chunks.length === 0) {
 				const body = hangSegmentLines(target, parts.tail, firstPrefix, copyMarks);
-				return { kind: "prose", lines: firstProse ? [panosHeader(), ...trimLeadingBlanks(body)] : body };
+				return {
+					kind: "prose",
+					lines: firstProse ? [panosHeaderChunk(width, copyMarks)[0], ...trimLeadingBlanks(body)] : body,
+				};
 			}
 			const hung = hangSegmentParts(target, parts, firstPrefix, copyMarks);
 			return {
 				kind: "prose",
-				chunks: firstProse ? [[panosHeader()], ...hung.chunks] : hung.chunks,
+				chunks: firstProse ? [panosHeaderChunk(width, copyMarks), ...hung.chunks] : hung.chunks,
 				lines: hung.tail,
 			};
 		}
@@ -967,7 +989,10 @@ export function renderEntryLines(
 		panosHeaderEmitted = true;
 		const firstPrefix = firstProse ? PROSE_GUTTER : PANCODE_PREFIX();
 		const body = hangSegmentLines(target, rendered, firstPrefix, copyMarks);
-		return { kind: "prose", lines: firstProse ? [panosHeader(), ...trimLeadingBlanks(body)] : body };
+		return {
+			kind: "prose",
+			lines: firstProse ? [panosHeaderChunk(width, copyMarks)[0], ...trimLeadingBlanks(body)] : body,
+		};
 	};
 	const toolScope: ToolBlockScope = {
 		segments: entry.segments,

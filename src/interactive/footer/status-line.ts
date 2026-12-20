@@ -333,7 +333,7 @@ function renderPhaseText(theme: PancodeTheme, state: FooterDashboardRenderState,
 
 	switch (status.phase) {
 		case "tool_blocked":
-			return `${theme.fg("attention", SURFACE_GLYPH.waiting)} ${theme.fg("warning", width >= 96 ? "needs approval" : "approval")}`;
+			return `${theme.fg("attention", GLYPH.phaseBlocked)} ${theme.style("decisionCue", width >= 96 ? "needs approval" : "approval", { bold: true })}`;
 		case "cancelling":
 			return withClock(theme.fg("counter", GLYPH.cancelled), "canceling", { token: "counter", shimmer: false });
 		case "retrying": {
@@ -379,7 +379,7 @@ function renderPhaseText(theme: PancodeTheme, state: FooterDashboardRenderState,
 			const tool = status.tool;
 			const name = tool?.toolName?.trim() ?? "tool";
 			if (name === ToolNames.AskUser) {
-				return `${theme.fg("attention", SURFACE_GLYPH.waiting)} ${theme.fg("warning", width >= 80 ? "needs input" : "input")}`;
+				return `${theme.fg("attention", GLYPH.phaseBlocked)} ${theme.style("decisionCue", width >= 80 ? "needs input" : "input", { bold: true })}`;
 			}
 			if (name === ToolNames.Dispatch) return waitingForWorkers();
 			if (tool?.judging === true) return withClock(spin, "checking permission", { shortSubject: "checking" });
@@ -444,7 +444,7 @@ function renderModelSegment(
 	const connection = state.session.connectionId ? clean(state.session.connectionId) : null;
 	const rawId = model ?? clean(state.session.connection ?? "not configured");
 	const fittedModel = elideModelId(rawId, maxModelCells);
-	const paintedModel = theme.style("activeModelIdentity", fittedModel, { bold: true });
+	const paintedModel = theme.fg("modelIdentity", fittedModel);
 	const dataWord = state.session.dataClassWord ? clean(state.session.dataClassWord) : null;
 	const dataMark = dataWord ? `${theme.fg("separator", ` ${GLYPH.sep} `)}${theme.fg("annotation", dataWord)}` : "";
 	const sessionMark = state.session.hasSessionRoute === true ? theme.fg("accent", " [session]") : "";
@@ -498,6 +498,10 @@ interface StatusBarPlan {
 interface SegmentSpan {
 	readonly text: string;
 	readonly action?: FooterClickAction;
+}
+
+interface MeasuredSegmentSpan extends SegmentSpan {
+	readonly width: number;
 }
 
 function joinSegmentsWithHits(
@@ -567,71 +571,113 @@ function renderStatusBar(
 						? "word"
 						: "none";
 	// Each rail unit is built at most once across the shedding plans below.
-	const ctxUnits: Partial<Record<"bar" | "bare" | "percent", string>> = {};
-	const thinkUnits: Partial<Record<"marks" | "word", string | null>> = {};
+	const ctxUnits: Partial<Record<"bar" | "bare" | "percent", { text: string; width: number }>> = {};
+	const thinkUnits: Partial<Record<"marks" | "word", { text: string; width: number } | null>> = {};
+	const modelUnits = new Map<string, { text: string; width: number }>();
+	const feedbackUnits = new Map<number, { text: string; width: number }>();
+	const leftUnits = new Map<string, { readonly text: string; readonly width: number; readonly autonomyWidth: number }>();
+	const autonomyUnits: Partial<Record<"full" | "short", { text: string; required: boolean; width: number }>> = {};
 	const initialCtx: "bar" | "bare" | "percent" | "none" = survival
 		? "none"
 		: width < 80 && (isCompact || busy)
 			? "percent"
 			: "bar";
 	const rightSep = isCompact ? sep : railSep;
-	const doorReserve = options.compactKeysDoor ? visibleWidth(rightSep) + 1 : 0;
+	const rightSepWidth = visibleWidth(rightSep);
+	const doorReserve = options.compactKeysDoor ? rightSepWidth + 1 : 0;
 	const feedbackText = options.inlineFeedback ? clean(options.inlineFeedback.text) : null;
 	const compactWorkspace =
 		isCompact && feedbackText === null && state.workspaceLine?.trim() ? state.workspaceLine.trim() : null;
 
-	// Collapsed clickable worker pill (`[● N]`) when active workers exist and the fleet board/band isn't already open.
+	// Collapsed clickable worker pill (`● N`) when active workers exist and the fleet board/band isn't already open.
 	const liveWorkers =
 		!survival && state.fleetBoardOpen !== true && state.fleetBandVisible !== true
 			? activeWorkerCount(state.dispatchRows)
 			: 0;
-	const workerChip = liveWorkers > 0 ? theme.style("wordmark", `${GLYPH.running} ${liveWorkers}`, { bold: true }) : "";
+	const workerChip = liveWorkers > 0 ? theme.fg("activity", `${GLYPH.running} ${liveWorkers}`) : "";
+	const workerChipWidth = workerChip ? visibleWidth(workerChip) : 0;
+	const helpChip = options.compactKeysDoor ? theme.fg("keyboardHint", "?") : "";
+	const helpChipWidth = helpChip ? visibleWidth(helpChip) : 0;
 	const deckGlyph = asciiOnly() ? (state.deckOpen === true ? "v" : "^") : state.deckOpen === true ? "▾" : "▴";
 	const menuGlyph = asciiOnly() ? "=" : "≡";
 	const deckChip = theme.fg("keyboardHint", deckGlyph);
 	const menuChip = theme.fg("keyboardHint", menuGlyph);
+	const deckChipWidth = visibleWidth(deckChip);
+	const menuChipWidth = visibleWidth(menuChip);
+	const controlsWidth = deckChipWidth + 1 + menuChipWidth;
+	const controlsStr = `${deckChip} ${menuChip}`;
 
-	const buildRightSegments = (
+	const getModelUnit = (connection: boolean, modelMax: number): { text: string; width: number } => {
+		const key = `${connection ? 1 : 0}:${modelMax}`;
+		let hit = modelUnits.get(key);
+		if (hit === undefined) {
+			const text = renderModelSegment(theme, state, connection, modelMax);
+			hit = { text, width: visibleWidth(text) };
+			modelUnits.set(key, hit);
+		}
+		return hit;
+	};
+	const getFeedbackUnit = (maxCells: number): { text: string; width: number } | null => {
+		if (!feedbackText && !compactWorkspace) return null;
+		let hit = feedbackUnits.get(maxCells);
+		if (hit === undefined) {
+			const text =
+				feedbackText !== null
+					? formatCalmFeedback(theme, feedbackText, maxCells)
+					: compactWorkspace !== null
+						? truncateToWidth(compactWorkspace, maxCells, GLYPH.ellipsis, false)
+						: "";
+			hit = { text, width: visibleWidth(text) };
+			feedbackUnits.set(maxCells, hit);
+		}
+		return hit;
+	};
+
+	const buildRightData = (
 		cfg: Pick<StatusBarPlan, "workers" | "ctx" | "think" | "connection" | "modelMax" | "feedbackMax">,
-	): SegmentSpan[] => {
-		const parts: SegmentSpan[] = [];
-		if (feedbackText && (cfg.feedbackMax ?? 0) > 0) {
-			parts.push({ text: formatCalmFeedback(theme, feedbackText, cfg.feedbackMax ?? 24) });
-		} else if (compactWorkspace && (cfg.feedbackMax ?? 0) > 0) {
-			parts.push({ text: truncateToWidth(compactWorkspace, cfg.feedbackMax ?? 24, GLYPH.ellipsis, false) });
+	): { readonly mainSegments: MeasuredSegmentSpan[]; readonly mainWidth: number; readonly rightWidth: number } => {
+		const mainSegments: MeasuredSegmentSpan[] = [];
+		let mainWidth = 0;
+		const pushMain = (seg: MeasuredSegmentSpan): void => {
+			if (seg.text.length === 0) return;
+			if (mainSegments.length > 0) mainWidth += rightSepWidth;
+			mainSegments.push(seg);
+			mainWidth += seg.width;
+		};
+		if ((feedbackText || compactWorkspace) && (cfg.feedbackMax ?? 0) > 0) {
+			const fb = getFeedbackUnit(cfg.feedbackMax ?? 24);
+			if (fb !== null) pushMain({ text: fb.text, width: fb.width });
 		} else {
 			if (cfg.workers && workerChip) {
-				parts.push({ text: workerChip, action: { kind: "workers" } });
+				pushMain({ text: workerChip, width: workerChipWidth, action: { kind: "workers" } });
 			}
 			const { ctx, think } = cfg;
 			if (ctx !== "none") {
-				const ctxText = ctxUnits[ctx] ?? contextRailUnit(contextFacts, theme, CONTEXT_FORMS[ctx]);
-				ctxUnits[ctx] = ctxText;
-				if (ctxText) parts.push({ text: ctxText, action: { kind: "context" } });
+				let ctxUnit = ctxUnits[ctx];
+				if (ctxUnit === undefined) {
+					const ctxText = contextRailUnit(contextFacts, theme, CONTEXT_FORMS[ctx]);
+					ctxUnit = { text: ctxText, width: ctxText ? visibleWidth(ctxText) : 0 };
+					ctxUnits[ctx] = ctxUnit;
+				}
+				if (ctxUnit.text) pushMain({ text: ctxUnit.text, width: ctxUnit.width, action: { kind: "context" } });
 			}
 			if (think !== "none" && thinking !== undefined) {
-				const thinkText = thinkUnits[think] ?? thinkingRailUnit(theme, thinking, think);
-				thinkUnits[think] = thinkText;
-				if (thinkText) parts.push({ text: thinkText, action: { kind: "thinking" } });
+				let thinkUnit = thinkUnits[think];
+				if (thinkUnit === undefined) {
+					const thinkText = thinkingRailUnit(theme, thinking, think);
+					thinkUnit = thinkText ? { text: thinkText, width: visibleWidth(thinkText) } : null;
+					thinkUnits[think] = thinkUnit;
+				}
+				if (thinkUnit !== null) pushMain({ text: thinkUnit.text, width: thinkUnit.width, action: { kind: "thinking" } });
 			}
 		}
-		parts.push({
-			text: renderModelSegment(theme, state, cfg.connection, cfg.modelMax),
-			action: { kind: "model" },
-		});
+		const model = getModelUnit(cfg.connection, cfg.modelMax);
+		pushMain({ text: model.text, width: model.width, action: { kind: "model" } });
 		if (options.compactKeysDoor) {
-			parts.push({ text: theme.fg("keyboardHint", "?"), action: { kind: "help" } });
+			pushMain({ text: helpChip, width: helpChipWidth, action: { kind: "help" } });
 		}
-		parts.push({ text: deckChip, action: { kind: "toggle-deck" } });
-		parts.push({ text: menuChip, action: { kind: "actions-menu" } });
-		return parts;
-	};
-	const renderRightString = (segments: ReadonlyArray<SegmentSpan>): string => {
-		const main = segments.slice(0, -2);
-		const controls = segments.slice(-2);
-		const mainStr = main.map((seg) => seg.text).join(rightSep);
-		const ctrlStr = controls.map((seg) => seg.text).join(" ");
-		return mainStr ? `${mainStr} ${ctrlStr}` : ctrlStr;
+		const rightWidth = mainSegments.length > 0 ? mainWidth + 1 + controlsWidth : controlsWidth;
+		return { mainSegments, mainWidth, rightWidth };
 	};
 
 	const cwdStyle = width >= ROUTE_CONNECTION_MIN_COLS ? (isCompact ? "parent" : "full") : "base";
@@ -639,18 +685,36 @@ function renderStatusBar(
 	const branch = renderBranchSegment(theme, state);
 	const dropCwdFirst = width < 80 && branch !== "" && (isCompact || busy);
 
+	const getAutonomyUnit = (shortForm: boolean): { text: string; required: boolean; width: number } => {
+		const slot = shortForm ? "short" : "full";
+		let hit = autonomyUnits[slot];
+		if (hit === undefined) {
+			const raw = renderAutonomySegment(theme, state, width, shortForm);
+			hit = { text: raw.text, required: raw.required, width: raw.text ? visibleWidth(raw.text) : 0 };
+			autonomyUnits[slot] = hit;
+		}
+		return hit;
+	};
+
 	const buildLeftData = (
 		cfg: Pick<StatusBarPlan, "autonomy" | "cwdIndex" | "branch">,
-	): { readonly text: string; readonly autonomyWidth: number } => {
-		const auto = renderAutonomySegment(theme, state, width, cfg.autonomy !== "full");
+	): { readonly text: string; readonly width: number; readonly autonomyWidth: number } => {
+		const key = `${cfg.autonomy}:${cfg.cwdIndex}:${cfg.branch ? 1 : 0}`;
+		const cached = leftUnits.get(key);
+		if (cached !== undefined) return cached;
+		const auto = getAutonomyUnit(cfg.autonomy !== "full");
 		const autoText = auto.text && (cfg.autonomy !== "none" || auto.required) ? auto.text : "";
 		const chosenCwd = cfg.cwdIndex >= 0 ? cwdList[Math.min(cfg.cwdIndex, cwdList.length - 1)] : undefined;
 		const cwdText = chosenCwd ? theme.fg("workspacePath", chosenCwd) : "";
 		const branchText = cfg.branch ? branch : "";
-		return {
-			text: formatIdentity(autoText, cwdText, branchText, sep),
-			autonomyWidth: autoText ? visibleWidth(autoText) : 0,
+		const text = formatIdentity(autoText, cwdText, branchText, sep);
+		const built = {
+			text,
+			width: text ? visibleWidth(text) : 0,
+			autonomyWidth: autoText ? auto.width : 0,
 		};
+		leftUnits.set(key, built);
+		return built;
 	};
 
 	const includeConnection = !isCompact && width >= ROUTE_CONNECTION_MIN_COLS;
@@ -658,11 +722,12 @@ function renderStatusBar(
 	const firstCwd = dropCwdFirst ? -1 : 0;
 	const elidedCwd = dropCwdFirst ? -1 : Math.min(1, Math.max(0, cwdList.length - 1));
 	const lastCwd = dropCwdFirst ? -1 : Math.max(0, cwdList.length - 1);
-	const controlsReserve = visibleWidth(deckChip) + 1 + visibleWidth(menuChip) + 1;
+	const controlsReserve = controlsWidth + 1;
 	const markOnlyModelMax = Math.max(MODEL_ID_MIN_CELLS, innerWidth - doorReserve - controlsReserve);
 	const inlineText = feedbackText ?? compactWorkspace;
-	const fbFull = inlineText ? Math.min(40, visibleWidth(inlineText)) : 0;
-	const fbShort = inlineText ? Math.min(24, visibleWidth(inlineText)) : 0;
+	const inlineWidth = inlineText ? visibleWidth(inlineText) : 0;
+	const fbFull = inlineWidth > 0 ? Math.min(40, inlineWidth) : 0;
+	const fbShort = inlineWidth > 0 ? Math.min(24, inlineWidth) : 0;
 	const stepThink = (target: "marks" | "word" | "none"): "marks" | "word" | "none" => {
 		if (initialThink === "none" || target === "none") return "none";
 		if (initialThink === "word" || target === "word") return "word";
@@ -712,34 +777,32 @@ function renderStatusBar(
 	];
 
 	let chosenLeft = "";
+	let leftW = 0;
 	let chosenAutonomyWidth = 0;
-	let chosenRightSegments: SegmentSpan[] = [];
-	let chosenRight = "";
+	let chosenRightData: ReturnType<typeof buildRightData> | null = null;
 	for (const plan of plans) {
-		const rightSegs = buildRightSegments(plan);
-		const right = renderRightString(rightSegs);
-		const rightWidth = visibleWidth(right);
+		const rightData = buildRightData(plan);
 		const left = buildLeftData(plan);
-		if (visibleWidth(left.text) + (left.text ? 2 : 0) + rightWidth <= innerWidth) {
+		if (left.width + (left.text ? 2 : 0) + rightData.rightWidth <= innerWidth) {
 			chosenLeft = left.text;
+			leftW = left.width;
 			chosenAutonomyWidth = left.autonomyWidth;
-			chosenRightSegments = rightSegs;
-			chosenRight = right;
+			chosenRightData = rightData;
 			break;
 		}
 	}
-	if (!chosenLeft && !chosenRight) {
-		chosenRightSegments = buildRightSegments({
+	if (chosenRightData === null) {
+		chosenRightData = buildRightData({
 			workers: false,
 			ctx: "none",
 			think: "none",
 			connection: false,
 			modelMax: MODEL_ID_MIN_CELLS,
 		});
-		chosenRight = renderRightString(chosenRightSegments);
 	}
-	const leftW = visibleWidth(chosenLeft);
-	const rightW = visibleWidth(chosenRight);
+	const { mainSegments: chosenMainSegments, mainWidth: chosenMainWidth, rightWidth: rightW } = chosenRightData;
+	const mainStr = chosenMainSegments.map((seg) => seg.text).join(rightSep);
+	const chosenRight = mainStr ? `${mainStr} ${controlsStr}` : controlsStr;
 	let rightStartCol: number;
 	const inner = chosenLeft
 		? leftW + 1 + rightW <= innerWidth
@@ -773,14 +836,32 @@ function renderStatusBar(
 			action: { kind: "autonomy" },
 		});
 	}
-	if (chosenRightSegments.length >= 2) {
-		const mainSegs = chosenRightSegments.slice(0, -2);
-		const ctrlSegs = chosenRightSegments.slice(-2);
-		const mainJoined = joinSegmentsWithHits(mainSegs, rightSep, rightStartCol, 0, maxCol);
-		hits.push(...mainJoined.hits);
-		const ctrlBase = rightStartCol + visibleWidth(mainJoined.text) + (mainJoined.text ? 1 : 0);
-		const ctrlJoined = joinSegmentsWithHits(ctrlSegs, " ", ctrlBase, 0, maxCol);
-		hits.push(...ctrlJoined.hits);
+	let col = rightStartCol;
+	for (let i = 0; i < chosenMainSegments.length; i += 1) {
+		const seg = chosenMainSegments[i] as MeasuredSegmentSpan;
+		if (i > 0) col += rightSepWidth;
+		if (seg.action !== undefined && col < maxCol) {
+			hits.push({ row: 0, start: col, end: Math.min(maxCol, col + seg.width), action: seg.action });
+		}
+		col += seg.width;
+	}
+	const ctrlBase = rightStartCol + chosenMainWidth + (chosenMainSegments.length > 0 ? 1 : 0);
+	if (ctrlBase < maxCol) {
+		hits.push({
+			row: 0,
+			start: ctrlBase,
+			end: Math.min(maxCol, ctrlBase + deckChipWidth),
+			action: { kind: "toggle-deck" },
+		});
+	}
+	const menuCol = ctrlBase + deckChipWidth + 1;
+	if (menuCol < maxCol) {
+		hits.push({
+			row: 0,
+			start: menuCol,
+			end: Math.min(maxCol, menuCol + menuChipWidth),
+			action: { kind: "actions-menu" },
+		});
 	}
 	return { line: paintRaisedSurfaceRow(baseTheme, inner, width, GLYPH.ellipsis), hits };
 }
@@ -989,7 +1070,7 @@ function renderKeyWhisperRow(
 	const deckKey = actionKeyLabel("pancode.status.toggle");
 	// A disabled details key has no cue: the row never names a key that does nothing.
 	const deckCue =
-		deckKey === null ? "" : theme.fg("keyboardHint", state.deckOpen === true ? `${deckKey} fold` : `${deckKey} harness`);
+		deckKey === null ? "" : theme.fg("keyboardHint", state.deckOpen === true ? `${deckKey} fold` : `${deckKey} details`);
 	const deckWidth = visibleWidth(deckCue);
 
 	const composeAnchored = (

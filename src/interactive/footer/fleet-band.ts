@@ -9,7 +9,6 @@
  */
 
 import { formatElapsed } from "../../core/format-time.js";
-import { SURFACE_GLYPH } from "../../core/glyphs.js";
 import { presentationTier, tierPolicy, tierRevision } from "../../core/presentation-tier.js";
 import {
 	compareRuns,
@@ -350,7 +349,7 @@ function livePhase(row: DispatchBoardRow, room = 48): string {
 	return workerActivityWords(row.progress, { room, history: row.routeFirstOutput ?? null });
 }
 
-function runFactsOf(row: DispatchBoardRow, now: number): RunFacts {
+function runFactsOf(row: DispatchBoardRow, now: number, precomputedApproval?: RunApprovalFacts): RunFacts {
 	const task = row.taskSummary === undefined ? undefined : sanitizeCallTargetText(row.taskSummary);
 	const base = {
 		agent: sanitizeCallTargetText(row.plan !== undefined ? `plan ${row.plan.name}` : (row.council?.label ?? row.agentId)),
@@ -393,7 +392,7 @@ function runFactsOf(row: DispatchBoardRow, now: number): RunFacts {
 			};
 		}
 		default: {
-			const approval = approvalOf(row, now);
+			const approval = precomputedApproval ?? approvalOf(row, now);
 			return {
 				...base,
 				outcome: "running",
@@ -468,7 +467,7 @@ function renderWorkerRow(row: DispatchBoardRow, fact: RunFacts, width: number, s
 		!isPartial && (fact.outcome === "failed" || fact.validation === "failed" || fact.integrity === "compromised");
 	const isWaiting = fact.approval !== undefined;
 	const failureTone = requiresOperatorAction(row) ? "error" : "annotation";
-	const glyphTone = isFailed ? failureTone : isPartial || isWaiting ? "warning" : "workerIdentity";
+	const glyphTone = isFailed ? failureTone : isPartial ? "warning" : isWaiting ? "annotation" : "workerIdentity";
 	const agentText = theme.fg("workerIdentity", padRightVisible(fact.agent, agentWidth));
 	const timeText = theme.fg("counter", padLeftVisible(fact.elapsed ?? "", 6));
 	const lead = `  ${theme.fg(glyphTone, originGlyph)} ${agentText} ${timeText}  `;
@@ -476,6 +475,7 @@ function renderWorkerRow(row: DispatchBoardRow, fact: RunFacts, width: number, s
 	const remaining = Math.max(1, width - leadWidth);
 
 	let rightText = "";
+	let rightWidth = 0;
 	if (showTelemetry) {
 		const sep = theme.fg("separator", ` ${GLYPH.sep} `);
 		const tokens = compactTokenCount(row);
@@ -486,11 +486,15 @@ function renderWorkerRow(row: DispatchBoardRow, fact: RunFacts, width: number, s
 		];
 		if (rightParts.length > 0) {
 			const candidate = theme.fg("annotation", rightParts.join(sep));
-			if (remaining - visibleWidth(candidate) - 2 >= 20) rightText = candidate;
+			const candidateWidth = visibleWidth(candidate);
+			if (remaining - candidateWidth - 2 >= 20) {
+				rightText = candidate;
+				rightWidth = candidateWidth;
+			}
 		}
 	}
 
-	const phaseRoom = rightText ? remaining - visibleWidth(rightText) - 2 : remaining;
+	const phaseRoom = rightText ? remaining - rightWidth - 2 : remaining;
 	let phaseText: string;
 	if (isPartial) {
 		const headline = fact.reason ?? PARTIAL_WORK_LABEL;
@@ -501,7 +505,7 @@ function renderWorkerRow(row: DispatchBoardRow, fact: RunFacts, width: number, s
 	} else if (isWaiting && fact.approval) {
 		const waitWords = fact.approval.words(Math.max(1, phaseRoom - 2));
 		phaseText = truncateToWidth(
-			`${theme.fg("attention", SURFACE_GLYPH.waiting)} ${theme.fg("warning", waitWords)}`,
+			`${theme.fg("attention", GLYPH.phaseBlocked)} ${theme.style("decisionCue", waitWords, { bold: true })}`,
 			phaseRoom,
 			GLYPH.ellipsis,
 			false,
@@ -524,7 +528,7 @@ function renderWorkerRow(row: DispatchBoardRow, fact: RunFacts, width: number, s
 	}
 
 	if (!rightText) return `${lead}${phaseText}`;
-	const gap = Math.max(2, remaining - visibleWidth(phaseText) - visibleWidth(rightText));
+	const gap = Math.max(2, remaining - visibleWidth(phaseText) - rightWidth);
 	return `${lead}${phaseText}${" ".repeat(gap)}${rightText}`;
 }
 
@@ -727,11 +731,24 @@ export function createFleetBand(deps: FleetBandDeps): FleetBand {
 		const monoNow = monotonicNow();
 		const { runs, nextExpiryAt } = currentFeed(now, monoNow);
 		syncExpiryTimer(nextExpiryAt, monoNow);
-		const waiting = runs
-			.map((row) => ({ row, fact: runFactsOf(row, now) }))
-			.filter((entry) => entry.fact.approval !== undefined)
-			.sort((a, b) => compareRuns(a.fact, b.fact));
+		const waiting: Array<{ row: DispatchBoardRow; fact: RunFacts }> = [];
+		for (const row of runs) {
+			if (
+				row.status === "enqueued" ||
+				row.status === "cancelling" ||
+				row.status === "aborted" ||
+				row.status === "failed" ||
+				row.status === "dead" ||
+				row.status === "completed"
+			) {
+				continue;
+			}
+			const approval = approvalOf(row, now);
+			if (approval === undefined) continue;
+			waiting.push({ row, fact: runFactsOf(row, now, approval) });
+		}
 		if (waiting.length === 0) return EMPTY_BAND_LINES;
+		waiting.sort((a, b) => compareRuns(a.fact, b.fact));
 		const safeWidth = Math.max(1, Math.floor(width));
 		const policy = tierPolicy(presentationTier());
 		const showTelemetry = policy.provenance || safeWidth >= TELEMETRY_WIDE_COLS;

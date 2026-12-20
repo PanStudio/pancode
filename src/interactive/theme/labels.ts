@@ -78,15 +78,6 @@ export function joinFacts(facts: ReadonlyArray<string>, style: (separator: strin
 	return facts.map(holdFact).join(` ${style(GLYPH.sep)} `);
 }
 
-/**
- * Every space of `text` held, for a unit that must never break (a key and its verb, a tab's number and its name).
- * The held space is a wrap marker, not a glyph: whoever wraps the row hands it to {@link releaseSpaces} before it is
- * painted, so ASCII mode never prints it.
- */
-export function holdSpaces(text: string): string {
-	return text.replaceAll(" ", HELD_SPACE);
-}
-
 /** A wrapped row as the terminal shows it: its held spaces back to ordinary ones. */
 export function releaseSpaces(row: string): string {
 	return row.replaceAll(HELD_SPACE, " ");

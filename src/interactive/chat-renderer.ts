@@ -341,9 +341,15 @@ export function createCoalescingChatRenderer(deps: CreateCoalescingChatRendererD
 		},
 		async flushAndCommit(reason = "final-frame") {
 			if (disposed) return;
-			transaction(drainPacer);
-			if (deps.commitFrame) await deps.commitFrame(reason);
-			else deps.requestRender();
+			if (deps.commitFrame) {
+				transaction(drainPacer);
+				await deps.commitFrame(reason);
+				return;
+			}
+			transaction(() => {
+				drainPacer();
+				requestTransactionalRender();
+			});
 		},
 		setSmoothStreamingMode,
 		dispose() {
@@ -728,10 +734,20 @@ function replayEntries(
 		if (stillRunning === true) workerSpans.set(entry.runId, { startedAtMs, endedAtMs: Number.POSITIVE_INFINITY });
 		else if (durationMs !== undefined) workerSpans.set(entry.runId, { startedAtMs, endedAtMs: startedAtMs + durationMs });
 	}
-	const workersRunningAt = (atMs: number): number =>
-		[...workerSpans.values()].filter((span) => span.startedAtMs <= atMs && span.endedAtMs > atMs).length;
-	const workerRunIdsRunningAt = (atMs: number): string[] =>
-		[...workerSpans].flatMap(([runId, span]) => (span.startedAtMs <= atMs && span.endedAtMs > atMs ? [runId] : []));
+	const workersRunningAt = (atMs: number): number => {
+		let count = 0;
+		for (const span of workerSpans.values()) {
+			if (span.startedAtMs <= atMs && span.endedAtMs > atMs) count += 1;
+		}
+		return count;
+	};
+	const workerRunIdsRunningAt = (atMs: number): string[] => {
+		const runIds: string[] = [];
+		for (const [runId, span] of workerSpans) {
+			if (span.startedAtMs <= atMs && span.endedAtMs > atMs) runIds.push(runId);
+		}
+		return runIds;
+	};
 	const placedAssignments = new Set<string>();
 	// A settled run's duration and operator wait as the live clocks measured them, which ledger rows only approximate.
 	const turnTimings = recordedTurnTimings(selected);

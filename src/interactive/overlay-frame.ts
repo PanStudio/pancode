@@ -571,7 +571,7 @@ export interface HintEntry {
 	 */
 	short?: string;
 	/**
-	 * Overrides `isCriticalHintKey`. A critical entry survives every narrowing
+	 * Overrides `isCriticalCanonicalKey`. A critical entry survives every narrowing
 	 * pass except the last, so a surface can protect a key the default
 	 * classification does not know about, or release one it does.
 	 */
@@ -587,16 +587,11 @@ export interface HintEntry {
  * dropped `[Enter] use`, which is the only way to commit. The commit key and
  * the way out are what a narrow footer is for.
  */
-function isCriticalHintKey(key: string): boolean {
-	const canonical = canonicalizeKey(key);
+function isCriticalCanonicalKey(canonical: string): boolean {
 	// `type` joins the commit key and the way out because on a list of a hundred
 	// models, typing is how a reader reaches the row they want at all; the
 	// per-row verbs beside it (refresh, favorite) are conveniences.
 	return canonical === "Esc" || canonical === "Enter" || canonical === "Enter/Space" || canonical === "type";
-}
-
-function isCriticalEntry(entry: HintEntry): boolean {
-	return entry.critical ?? isCriticalHintKey(entry.key);
 }
 
 /** Every label short (`true`), every label full (`false`), or every label short but the Esc entry's (`"keep-esc"`). */
@@ -605,13 +600,78 @@ type HintSpelling = boolean | "keep-esc";
 /** Between two `[key] verb` entries of a key rail; the rail is split on the same string it is joined with. */
 const HINT_SEP = ` ${GLYPH.sep} `;
 
-function renderHintEntries(entries: ReadonlyArray<HintEntry>, short: HintSpelling): string {
-	return entries
-		.map((entry) => {
-			const shortened = short === true || (short === "keep-esc" && canonicalizeKey(entry.key) !== "Esc");
-			return `[${canonicalizeKey(entry.key)}] ${shortened ? (entry.short ?? entry.verb) : entry.verb}`;
-		})
-		.join(HINT_SEP);
+interface MeasuredHintEntry {
+	readonly entry: HintEntry;
+	readonly isEsc: boolean;
+	readonly critical: boolean;
+	readonly fullText: string;
+	readonly fullWidth: number;
+	readonly shortText: string;
+	readonly shortWidth: number;
+}
+
+function fitMeasuredHintEntries(
+	entries: ReadonlyArray<HintEntry>,
+	maxWidth: number,
+): { kept: MeasuredHintEntry[]; short: HintSpelling } {
+	if (entries.length === 0) return { kept: [], short: false };
+	const sepWidth = visibleWidth(HINT_SEP);
+	const measured: MeasuredHintEntry[] = [];
+	let allFull = sepWidth * (entries.length - 1);
+	let allKeepEsc = allFull;
+	let allShort = allFull;
+	for (const entry of entries) {
+		const canonical = canonicalizeKey(entry.key);
+		const isEsc = canonical === "Esc";
+		const critical = entry.critical ?? isCriticalCanonicalKey(canonical);
+		const fullText = `[${canonical}] ${entry.verb}`;
+		const fullWidth = visibleWidth(fullText);
+		const shortVerb = entry.short ?? entry.verb;
+		const shortText = shortVerb === entry.verb ? fullText : `[${canonical}] ${shortVerb}`;
+		const shortWidth = shortText === fullText ? fullWidth : visibleWidth(shortText);
+		measured.push({ entry, isEsc, critical, fullText, fullWidth, shortText, shortWidth });
+		allFull += fullWidth;
+		allKeepEsc += isEsc ? fullWidth : shortWidth;
+		allShort += shortWidth;
+	}
+	// Esc keeps its whole verb longest, because it is the key whose word says
+	// what backing out costs (`cancel interview`, `discard text`); the keys
+	// beside it give up their long spellings first.
+	if (allFull <= maxWidth) return { kept: measured, short: false };
+	if (allKeepEsc <= maxWidth) return { kept: measured, short: "keep-esc" };
+	if (allShort <= maxWidth) return { kept: measured, short: true };
+
+	const requiredNonEsc: MeasuredHintEntry[] = [];
+	const requiredEsc: MeasuredHintEntry[] = [];
+	for (const item of measured) {
+		if (!item.critical) continue;
+		if (item.isEsc) requiredEsc.push(item);
+		else requiredNonEsc.push(item);
+	}
+	const required: MeasuredHintEntry[] = [...requiredNonEsc, ...requiredEsc];
+	let requiredWidth = required.length > 0 ? sepWidth * (required.length - 1) : 0;
+	for (const item of required) requiredWidth += item.shortWidth;
+	while (required.length > 1 && requiredWidth > maxWidth) {
+		const dropped = required.shift() as MeasuredHintEntry;
+		requiredWidth -= dropped.shortWidth + sepWidth;
+	}
+	const extras: MeasuredHintEntry[] = [];
+	let usedWidth = requiredWidth;
+	let keptCount = required.length;
+	for (let index = measured.length - 1; index >= 0; index -= 1) {
+		const item = measured[index] as MeasuredHintEntry;
+		if (item.critical) continue;
+		// The first that does not fit ends it, so a short key listed earlier never outlives a later one (the terms key).
+		const addWidth = (keptCount > 0 ? sepWidth : 0) + item.shortWidth;
+		if (usedWidth + addWidth > maxWidth) break;
+		extras.unshift(item);
+		usedWidth += addWidth;
+		keptCount += 1;
+	}
+	// The way out closes the row wherever it is read, so a kept extra never lands after it.
+	const kept = [...required.filter((item) => !item.isEsc), ...extras, ...required.filter((item) => item.isEsc)];
+	// One entry always survives, so a footer never renders empty.
+	return { kept: kept.length > 0 ? kept : [measured[measured.length - 1] as MeasuredHintEntry], short: true };
 }
 
 /**
@@ -624,8 +684,10 @@ function renderHintEntries(entries: ReadonlyArray<HintEntry>, short: HintSpellin
  */
 export function fitHintEntries(entries: ReadonlyArray<HintEntry>, maxWidth: number): string {
 	if (entries.length === 0) return "";
-	const { kept, short } = fitHintEntryList(entries, maxWidth);
-	return renderHintEntries(kept, short);
+	const { kept, short } = fitMeasuredHintEntries(entries, maxWidth);
+	return kept
+		.map((item) => (short === true || (short === "keep-esc" && !item.isEsc) ? item.shortText : item.fullText))
+		.join(HINT_SEP);
 }
 
 /**
@@ -638,29 +700,8 @@ export function fitHintEntryList(
 	entries: ReadonlyArray<HintEntry>,
 	maxWidth: number,
 ): { kept: HintEntry[]; short: HintSpelling } {
-	if (entries.length === 0) return { kept: [], short: false };
-	// Esc keeps its whole verb longest, because it is the key whose word says
-	// what backing out costs (`cancel interview`, `discard text`); the keys
-	// beside it give up their long spellings first.
-	for (const short of [false, "keep-esc", true] as const) {
-		if (visibleWidth(renderHintEntries(entries, short)) <= maxWidth) return { kept: [...entries], short };
-	}
-	const fits = (list: ReadonlyArray<HintEntry>): boolean => visibleWidth(renderHintEntries(list, true)) <= maxWidth;
-	const isEsc = (entry: HintEntry): boolean => canonicalizeKey(entry.key) === "Esc";
-	const critical = entries.filter(isCriticalEntry);
-	const required = [...critical.filter((entry) => !isEsc(entry)), ...critical.filter(isEsc)];
-	while (required.length > 1 && !fits(required)) required.shift();
-	const extras: HintEntry[] = [];
-	for (const entry of [...entries].reverse()) {
-		if (isCriticalEntry(entry)) continue;
-		// The first that does not fit ends it, so a short key listed earlier never outlives a later one (the terms key).
-		if (!fits([...required, entry, ...extras])) break;
-		extras.unshift(entry);
-	}
-	// The way out closes the row wherever it is read, so a kept extra never lands after it.
-	const kept = [...required.filter((entry) => !isEsc(entry)), ...extras, ...required.filter(isEsc)];
-	// One entry always survives, so a footer never renders empty.
-	return { kept: kept.length > 0 ? kept : [entries.at(-1) as HintEntry], short: true };
+	const { kept, short } = fitMeasuredHintEntries(entries, maxWidth);
+	return { kept: kept.map((item) => item.entry), short };
 }
 
 /**
