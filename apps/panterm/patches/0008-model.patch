@@ -460,10 +460,10 @@ index 0000000..c5ee971
 +}
 diff --git a/frontends/rioterm/src/context/panterm.rs b/frontends/rioterm/src/context/panterm.rs
 new file mode 100644
-index 0000000..698c7cb
+index 0000000..9c24f68
 --- /dev/null
 +++ b/frontends/rioterm/src/context/panterm.rs
-@@ -0,0 +1,947 @@
+@@ -0,0 +1,975 @@
 +use super::*;
 +use crate::panterm_tab::{TabStatus, TabStyle};
 +use crate::screen::Screen;
@@ -632,15 +632,14 @@ index 0000000..698c7cb
 +    pub(crate) fn next_waiting(&self) -> Option<PaneId> {
 +        let mut first = None;
 +        let mut past_current = false;
++        let current_idx = self.current_index;
 +        let current_route = self.current_route();
-+        for grid in self.tabs() {
++        for (idx, grid) in self.tabs().iter().enumerate() {
 +            let (count, pane_waits) = Self::grid_waiting_targets(grid);
-+            if count == 0
-+                && !grid
-+                    .contexts()
-+                    .values()
-+                    .any(|i| i.val.route_id == current_route)
-+            {
++            if count == 0 {
++                if idx == current_idx {
++                    past_current = true;
++                }
 +                continue;
 +            }
 +            for node in grid.drawable_panes() {
@@ -784,7 +783,7 @@ index 0000000..698c7cb
 +impl Screen<'_> {
 +    /// Shared native/control entry point. IDs, never strip indices or Taffy keys.
 +    pub fn window_op(&mut self, op: WindowOp) -> Result<(), String> {
-+        let reveal = matches!(&op, WindowOp::Focus(_) | WindowOp::Show(_));
++        let reveal = matches!(&op, WindowOp::Show(_));
 +        let tabs = &mut self.context_manager;
 +        let index = |tab| {
 +            tabs.visible_index(tab)
@@ -802,14 +801,21 @@ index 0000000..698c7cb
 +                }
 +            }
 +            WindowOp::Focus(id) => {
-+                if tabs.is_parked(id) || tabs.route_parked(id) {
++                let loc = tabs.route_location(id);
++                if tabs.is_parked(id)
++                    || loc.is_some_and(|(tab_id, _)| tabs.is_parked(tab_id))
++                {
 +                    return Err("show the tab before focusing it".into());
 +                }
-+                let node = tabs.route_location(id).map(|(_, node)| node);
-+                let at = tabs
-+                    .visible_index(id)
-+                    .or_else(|| tabs.tab_index_for_route(id))
-+                    .ok_or_else(|| format!("no visible surface {id}"))?;
++                let node = loc.map(|(_, node)| node);
++                let at = match loc {
++                    Some((tab_id, _)) => tabs.visible_index(tab_id),
++                    None => tabs
++                        .visible_index(id)
++                        .or_else(|| tabs.tab_index_for_route(id)),
++                }
++                .ok_or_else(|| format!("no visible surface {id}"))?;
++                let prev_index = tabs.current_index();
 +                tabs.select_tab(at);
 +                if let Some(node) = node {
 +                    let grid = tabs.current_grid_mut();
@@ -817,6 +823,22 @@ index 0000000..698c7cb
 +                    grid.raise_float(node);
 +                    tabs.select_route_from_current_grid();
 +                }
++                let new_index = tabs.current_index();
++                tabs.current_grid_mut().settle_zoom(&mut self.sugarloaf);
++                if prev_index != new_index {
++                    tabs.switch_context_visibility(
++                        &mut self.sugarloaf,
++                        prev_index,
++                        new_index,
++                    );
++                } else {
++                    tabs.current_grid()
++                        .set_all_rich_text_visibility(&mut self.sugarloaf, true);
++                }
++                self.reveal_sidebar_tab();
++                self.mark_dirty();
++                crate::panterm_control::changed();
++                return Ok(());
 +            }
 +            WindowOp::Rename(tab, title) => {
 +                if let Some(at) = tabs.visible_index(tab) {
@@ -850,6 +872,12 @@ index 0000000..698c7cb
 +            WindowOp::Place { pane, placement } => {
 +                tabs.move_pane(pane, placement, &mut self.sugarloaf)?;
 +                if placement != Placement::Parked {
++                    for grid in tabs.all_grids_mut() {
++                        grid.settle_zoom(&mut self.sugarloaf);
++                    }
++                    tabs.keep_only_active_context_visible(&mut self.sugarloaf);
++                    let count = tabs.len();
++                    self.resize_top_or_bottom_line(count);
 +                    return self.window_op(WindowOp::Focus(pane));
 +                }
 +            }
@@ -2399,10 +2427,10 @@ index 0000000..5d00326
 +}
 diff --git a/frontends/rioterm/src/context/tabs.rs b/frontends/rioterm/src/context/tabs.rs
 new file mode 100644
-index 0000000..f0dd9d7
+index 0000000..25c8dbd
 --- /dev/null
 +++ b/frontends/rioterm/src/context/tabs.rs
-@@ -0,0 +1,582 @@
+@@ -0,0 +1,900 @@
 +use super::*;
 +
 +/// One equal-width place in the tab strip: a tab, or a folded group's tabs
@@ -2420,6 +2448,72 @@ index 0000000..f0dd9d7
 +            StripSlot::Tab(at) => at == tab,
 +            StripSlot::Stack { first, len } => (first..first + len).contains(&tab),
 +        })
++    }
++}
++
++impl<T: EventListener> ContextGrid<T> {
++    /// Borrowed equivalent of [`ContextGrid::group_key`] with zero allocations:
++    /// returns the explicit override key, else the session that opened this
++    /// tab, else the lexicographically smallest non-empty session hosted by its
++    /// panes. Pinned tabs and explicitly ungrouped tabs return `None`.
++    #[inline]
++    pub fn group_key_ref(&self) -> Option<&str> {
++        if self.style.pinned {
++            return None;
++        }
++        if let Some(key) = &self.group_override {
++            return (!key.is_empty()).then_some(key.as_str());
++        }
++        if let Some(opener) = self.opener() {
++            return Some(opener);
++        }
++        self.contexts()
++            .values()
++            .filter_map(|item| item.val.workspace.target().map(|t| t.session.as_str()))
++            .filter(|session| !session.is_empty())
++            .min()
++    }
++}
++
++/// Streaming iterator over contiguous runs of two or more neighbouring strip
++/// tabs sharing the same borrowed group key, yielding `(first, len, key)`.
++struct StripGroupRuns<'a, T: EventListener> {
++    tabs: &'a [ContextGrid<T>],
++    next: usize,
++    peeked: Option<Option<&'a str>>,
++}
++
++impl<'a, T: EventListener> Iterator for StripGroupRuns<'a, T> {
++    type Item = (usize, usize, &'a str);
++
++    fn next(&mut self) -> Option<Self::Item> {
++        let len = self.tabs.len();
++        while self.next < len {
++            let first = self.next;
++            let key = match self.peeked.take() {
++                Some(k) => k,
++                None => self.tabs[first].group_key_ref(),
++            };
++            let Some(key) = key else {
++                self.next += 1;
++                continue;
++            };
++            let mut end = first + 1;
++            while end < len {
++                let next_key = self.tabs[end].group_key_ref();
++                if next_key == Some(key) {
++                    end += 1;
++                } else {
++                    self.peeked = Some(next_key);
++                    break;
++                }
++            }
++            self.next = end;
++            if end - first > 1 {
++                return Some((first, end - first, key));
++            }
++        }
++        None
 +    }
 +}
 +
@@ -2787,25 +2881,106 @@ index 0000000..f0dd9d7
 +        }
 +    }
 +
-+    /// Each strip tab's group.
-+    fn strip_keys(&self) -> Vec<Option<String>> {
-+        self.tabs().iter().map(|grid| grid.group_key()).collect()
++    /// Stream contiguous runs of two or more neighbouring tabs sharing one
++    /// borrowed group key, yielding `(first, len, key)` without allocating.
++    #[inline]
++    pub fn strip_group_runs(&self) -> impl Iterator<Item = (usize, usize, &str)> {
++        StripGroupRuns {
++            tabs: &self.contexts,
++            next: 0,
++            peeked: None,
++        }
++    }
++
++    /// Populate `out` with runs of two or more neighbouring tabs of one group,
++    /// as `(first, len)`, reusing `out`'s allocation.
++    #[inline]
++    pub fn strip_groups_into(&self, out: &mut Vec<(usize, usize)>) {
++        out.clear();
++        for (first, len, _) in self.strip_group_runs() {
++            out.push((first, len));
++        }
 +    }
 +
 +    /// Runs of two or more neighbouring tabs of one group, as (first, len).
 +    pub fn strip_groups(&self) -> Vec<(usize, usize)> {
-+        let keys = self.strip_keys();
 +        let mut runs = Vec::new();
-+        let mut first = 0;
-+        for at in 1..=keys.len() {
-+            if at == keys.len() || keys[at].is_none() || keys[at] != keys[first] {
-+                if at - first > 1 {
-+                    runs.push((first, at - first));
-+                }
-+                first = at;
++        self.strip_groups_into(&mut runs);
++        runs
++    }
++
++    fn fill_strip_slots<'a>(
++        &self,
++        fits: usize,
++        runs: impl Iterator<Item = (usize, usize, Option<&'a str>)>,
++        slots: &mut Vec<StripSlot>,
++    ) {
++        let current = self.current_index;
++        let mut folded: SmallVec<[(usize, usize); 8]> = SmallVec::new();
++        let mut auto: SmallVec<[(usize, usize, Option<u64>); 8]> = SmallVec::new();
++        for (first, len, key) in runs {
++            if (first..first + len).contains(&current) {
++                continue;
++            }
++            let manual = key.is_some_and(|k| self.folded_groups.contains(k));
++            if manual {
++                folded.push((first, len));
++            } else {
++                let last_seen = self.contexts[first..first + len]
++                    .iter()
++                    .map(|grid| grid.seen)
++                    .max();
++                auto.push((first, len, last_seen));
 +            }
 +        }
-+        runs
++        if auto.len() > 1 {
++            auto.sort_by_key(|&(_, _, seen)| seen);
++        }
++        let pinned = self.strip_pinned();
++        let mut count = self.len() - pinned;
++        for &(_, len) in &folded {
++            count -= len - 1;
++        }
++        for (first, len, _) in auto {
++            if count > fits {
++                count -= len - 1;
++                folded.push((first, len));
++            }
++        }
++        if folded.len() > 1 {
++            folded.sort_unstable_by_key(|&(first, _)| first);
++        }
++        slots.clear();
++        slots.reserve(count);
++        let mut at = pinned;
++        let mut folded_cursor = 0usize;
++        while at < self.len() {
++            while folded_cursor < folded.len() && folded[folded_cursor].0 < at {
++                folded_cursor += 1;
++            }
++            if let Some(&(first, len)) = folded.get(folded_cursor) {
++                if first == at {
++                    slots.push(StripSlot::Stack { first, len });
++                    at += len;
++                    folded_cursor += 1;
++                    continue;
++                }
++            }
++            slots.push(StripSlot::Tab(at));
++            at += 1;
++        }
++    }
++
++    /// Populate `out` with the slots the strip shows after its pinned tabs
++    /// when only `fits` slots are legible, streaming group runs without
++    /// intermediate key or group-run allocations.
++    pub fn strip_slots_into(&self, fits: usize, out: &mut Vec<StripSlot>) {
++        self.fill_strip_slots(
++            fits,
++            self.strip_group_runs()
++                .map(|(first, len, key)| (first, len, Some(key))),
++            out,
++        );
 +    }
 +
 +    /// What the strip shows after its pinned tabs when only `fits` slots are
@@ -2813,8 +2988,30 @@ index 0000000..f0dd9d7
 +    /// stack each, least recently shown first, until the rest fits. The
 +    /// current tab's group never folds.
 +    pub fn strip_slots(&self, fits: usize) -> Vec<StripSlot> {
-+        let groups = self.strip_groups();
-+        self.strip_slots_from_groups(fits, &groups)
++        let mut slots = Vec::new();
++        self.strip_slots_into(fits, &mut slots);
++        slots
++    }
++
++    /// Populate `out` with strip slots derived from precomputed `groups`
++    /// without cloning `groups` or allocating group-key strings.
++    pub fn strip_slots_from_groups_into(
++        &self,
++        fits: usize,
++        groups: &[(usize, usize)],
++        out: &mut Vec<StripSlot>,
++    ) {
++        let has_folded = !self.folded_groups.is_empty();
++        self.fill_strip_slots(
++            fits,
++            groups.iter().copied().map(|(first, len)| {
++                let key = has_folded
++                    .then(|| self.contexts[first].group_key_ref())
++                    .flatten();
++                (first, len, key)
++            }),
++            out,
++        );
 +    }
 +
 +    pub fn strip_slots_from_groups(
@@ -2822,53 +3019,8 @@ index 0000000..f0dd9d7
 +        fits: usize,
 +        groups: &[(usize, usize)],
 +    ) -> Vec<StripSlot> {
-+        let last_seen = |&(first, len): &(usize, usize)| {
-+            self.contexts[first..first + len]
-+                .iter()
-+                .map(|grid| grid.seen)
-+                .max()
-+        };
-+        let mut groups = groups.to_vec();
-+        let current = self.current_index;
-+        groups.retain(|&(first, len)| !(first..first + len).contains(&current));
-+        let mut folded = Vec::new();
-+        let mut auto = Vec::new();
-+        for group @ (first, _) in groups {
-+            let manual = self.contexts[first]
-+                .group_key()
-+                .is_some_and(|k| self.folded_groups.contains(&k));
-+            if manual {
-+                folded.push(group);
-+            } else {
-+                auto.push(group);
-+            }
-+        }
-+        auto.sort_by_key(last_seen);
-+        let pinned = self.strip_pinned();
-+        let mut count = self.len() - pinned;
-+        for &(_, len) in &folded {
-+            count -= len - 1;
-+        }
-+        for group @ (_, len) in auto {
-+            if count > fits {
-+                count -= len - 1;
-+                folded.push(group);
-+            }
-+        }
-+        let mut slots = Vec::with_capacity(count);
-+        let mut at = pinned;
-+        while at < self.len() {
-+            match folded.iter().find(|&&(first, _)| first == at) {
-+                Some(&(first, len)) => {
-+                    slots.push(StripSlot::Stack { first, len });
-+                    at += len;
-+                }
-+                None => {
-+                    slots.push(StripSlot::Tab(at));
-+                    at += 1;
-+                }
-+            }
-+        }
++        let mut slots = Vec::new();
++        self.strip_slots_from_groups_into(fits, groups, &mut slots);
 +        slots
 +    }
 +
@@ -2891,14 +3043,25 @@ index 0000000..f0dd9d7
 +        if self.contexts[at].style.pinned {
 +            return;
 +        }
-+        let left = at.checked_sub(1).and_then(|i| self.contexts[i].group_key());
-+        let right = self.contexts.get(at + 1).and_then(ContextGrid::group_key);
-+        let grid = &mut self.contexts[at];
-+        let old = grid.group_key();
-+        if left.is_some() && left == right {
-+            grid.group_override = left;
-+        } else if old.is_some() && old != left && old != right {
-+            grid.group_override = Some(String::new());
++        let new_override = {
++            let left = at
++                .checked_sub(1)
++                .and_then(|i| self.contexts[i].group_key_ref());
++            let right = self
++                .contexts
++                .get(at + 1)
++                .and_then(ContextGrid::group_key_ref);
++            let old = self.contexts[at].group_key_ref();
++            if left.is_some() && left == right {
++                left.map(str::to_owned)
++            } else if old.is_some() && old != left && old != right {
++                Some(String::new())
++            } else {
++                None
++            }
++        };
++        if let Some(value) = new_override {
++            self.contexts[at].group_override = Some(value);
 +        }
 +        crate::panterm_control::changed();
 +    }
@@ -2934,12 +3097,15 @@ index 0000000..f0dd9d7
 +        {
 +            return;
 +        }
-+        let Some(key) = owner.group_key() else { return };
-+        let first =
-+            self.contexts.iter().enumerate().find(|(at, grid)| {
-+                *at != from && grid.group_key().as_ref() == Some(&key)
-+            });
-+        if let Some((first, _)) = first {
++        let first = {
++            let Some(key) = owner.group_key_ref() else {
++                return;
++            };
++            self.contexts.iter().enumerate().find_map(|(at, grid)| {
++                (at != from && grid.group_key_ref() == Some(key)).then_some(at)
++            })
++        };
++        if let Some(first) = first {
 +            let to = if first > from { first - 1 } else { first };
 +            if to != from {
 +                self.reorder_tab(from, to);
@@ -2949,14 +3115,14 @@ index 0000000..f0dd9d7
 +
 +    /// Moves a tab a session opened to the end of that session's group.
 +    pub(super) fn place_by_opener(&mut self, from: usize) {
-+        let Some(key) = self.contexts[from].group_key() else {
-+            return;
-+        };
-+        let same = |grid: &ContextGrid<T>| grid.group_key().as_ref() == Some(&key);
-+        let Some(last) = (0..self.len())
-+            .rev()
-+            .find(|&at| at != from && same(&self.contexts[at]))
-+        else {
++        let Some(last) = ({
++            let Some(key) = self.contexts[from].group_key_ref() else {
++                return;
++            };
++            (0..self.len())
++                .rev()
++                .find(|&at| at != from && self.contexts[at].group_key_ref() == Some(key))
++        }) else {
 +            return;
 +        };
 +        let to = if last < from { last + 1 } else { last };
@@ -2983,6 +3149,186 @@ index 0000000..f0dd9d7
 +            }
 +            _ => false,
 +        }
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++    use crate::event::VoidListener;
++    use crate::panterm_workspace::{Binding, Target};
++    use rio_backend::event::WindowId;
++
++    fn make_tabs(tags: &[&str]) -> ContextManager<VoidListener> {
++        let mut cm =
++            ContextManager::start_with_capacity(24, VoidListener {}, WindowId::from(0))
++                .unwrap();
++        for _ in 1..tags.len() {
++            cm.add_context(false, 0);
++        }
++        for (grid, tag) in cm.contexts.iter_mut().zip(tags) {
++            grid.tag = (*tag).to_owned();
++            grid.current_mut().launch_metadata(tag, "", !tag.is_empty(), "");
++        }
++        cm
++    }
++
++    #[test]
++    fn borrowed_group_runs_preserve_fold_order() {
++        // Layout across 12 tabs:
++        // 0: pinned (must stand alone even with opener tag "p")
++        // 1: pinned (must stand alone even with same opener tag "p")
++        // 2..=4: group "alpha" (manual fold; seen max = 50)
++        // 5: ungrouped override Some("") despite opener "alpha"
++        // 6..=7: group "beta" (auto; seen max = 10 -> ties with "gamma", preserves strip order)
++        // 8..=9: group "gamma" via workspace Binding::Bound (auto; seen max = 10 tie -> folds after "beta")
++        // 10..=11: group "delta" (auto; seen max = 3 -> least recently seen, folds first out of strip order)
++        let mut cm = make_tabs(&[
++            "p/command/0",
++            "p/command/1",
++            "alpha/command/a",
++            "alpha/command/b",
++            "alpha/command/c",
++            "alpha/command/ungrouped",
++            "beta/command/a",
++            "beta/command/b",
++            "",
++            "",
++            "delta/command/a",
++            "delta/command/b",
++        ]);
++        for i in [0, 1] {
++            cm.contexts[i].style.pinned = true;
++        }
++        cm.contexts[5].group_override = Some(String::new());
++        for i in [8, 9] {
++            cm.contexts[i].current_mut().workspace =
++                Binding::Bound(Target::new("/work", "gamma").unwrap());
++        }
++
++        // Seen timestamps: alpha=50, beta=10, gamma=10 (tie with beta), delta=3 (oldest).
++        cm.contexts[2].seen = 50;
++        cm.contexts[3].seen = 5;
++        cm.contexts[4].seen = 12;
++        cm.contexts[6].seen = 4;
++        cm.contexts[7].seen = 10;
++        cm.contexts[8].seen = 10;
++        cm.contexts[9].seen = 2;
++        cm.contexts[10].seen = 3;
++        cm.contexts[11].seen = 1;
++
++        // Borrowed group_key_ref matches owned group_key on every single tab.
++        for grid in cm.tabs() {
++            assert_eq!(grid.group_key_ref(), grid.group_key().as_deref());
++        }
++
++        // Streamed runs match pinned/override/opener/workspace semantics.
++        let expected_runs = vec![
++            (2, 3, "alpha"),
++            (6, 2, "beta"),
++            (8, 2, "gamma"),
++            (10, 2, "delta"),
++        ];
++        let streamed: Vec<_> = cm.strip_group_runs().collect();
++        assert_eq!(streamed, expected_runs);
++
++        let expected_ranges: Vec<(usize, usize)> =
++            expected_runs.iter().map(|&(f, l, _)| (f, l)).collect();
++        assert_eq!(cm.strip_groups(), expected_ranges);
++        let mut reused_runs = vec![(99, 99)];
++        cm.strip_groups_into(&mut reused_runs);
++        assert_eq!(reused_runs, expected_ranges);
++
++        // Streamed runs agree with every tab position.
++        let run_at = |index: usize| {
++            cm.strip_group_runs()
++                .find(|&(first, len, _)| (first..first + len).contains(&index))
++                .map(|(first, len, _)| (first, len))
++        };
++        assert_eq!(run_at(0), None);
++        assert_eq!(run_at(1), None);
++        assert_eq!(run_at(3), Some((2, 3)));
++        assert_eq!(run_at(5), None);
++        assert_eq!(run_at(7), Some((6, 2)));
++        assert_eq!(run_at(8), Some((8, 2)));
++        assert_eq!(run_at(11), Some((10, 2)));
++        assert_eq!(run_at(99), None);
++
++        // Mark "alpha" manually folded. Select ungrouped tab 5 so all 4 groups
++        // are background groups. Non-pinned count = 10; manual fold of alpha
++        // (len 3 -> saves 2) reduces count to 8.
++        cm.folded_groups.insert("alpha".to_owned());
++        cm.set_current(5);
++
++        // fits = 8 -> only manually folded "alpha" folds.
++        let expected_manual_only = vec![
++            StripSlot::Stack { first: 2, len: 3 },
++            StripSlot::Tab(5),
++            StripSlot::Tab(6),
++            StripSlot::Tab(7),
++            StripSlot::Tab(8),
++            StripSlot::Tab(9),
++            StripSlot::Tab(10),
++            StripSlot::Tab(11),
++        ];
++        assert_eq!(cm.strip_slots(8), expected_manual_only);
++        assert_eq!(
++            cm.strip_slots_from_groups(8, &expected_ranges),
++            expected_manual_only
++        );
++
++        // fits = 7 -> least-recently-seen auto group ("delta", seen=3) folds
++        // first even though it sits at the end of the strip.
++        let expected_delta_first = vec![
++            StripSlot::Stack { first: 2, len: 3 },
++            StripSlot::Tab(5),
++            StripSlot::Tab(6),
++            StripSlot::Tab(7),
++            StripSlot::Tab(8),
++            StripSlot::Tab(9),
++            StripSlot::Stack { first: 10, len: 2 },
++        ];
++        assert_eq!(cm.strip_slots(7), expected_delta_first);
++        let mut reused_slots = vec![StripSlot::Tab(99)];
++        cm.strip_slots_into(7, &mut reused_slots);
++        assert_eq!(reused_slots, expected_delta_first);
++        cm.strip_slots_from_groups_into(7, &expected_ranges, &mut reused_slots);
++        assert_eq!(reused_slots, expected_delta_first);
++
++        // fits = 6 -> "delta" (seen=3) and "beta" (seen=10, first among equal
++        // seen ties) fold while "gamma" (seen=10) stays unfolded; emitted slots
++        // still stay in strict strip order despite out-of-order folding.
++        let expected_delta_and_beta = vec![
++            StripSlot::Stack { first: 2, len: 3 },
++            StripSlot::Tab(5),
++            StripSlot::Stack { first: 6, len: 2 },
++            StripSlot::Tab(8),
++            StripSlot::Tab(9),
++            StripSlot::Stack { first: 10, len: 2 },
++        ];
++        assert_eq!(cm.strip_slots(6), expected_delta_and_beta);
++        assert_eq!(
++            cm.strip_slots_from_groups(6, &expected_ranges),
++            expected_delta_and_beta
++        );
++
++        // Selecting a tab inside manually folded "alpha" unfolds "alpha"
++        // (current tab's group never folds), even when fits is tiny.
++        cm.set_current(3);
++        let expected_current_alpha = vec![
++            StripSlot::Tab(2),
++            StripSlot::Tab(3),
++            StripSlot::Tab(4),
++            StripSlot::Tab(5),
++            StripSlot::Stack { first: 6, len: 2 },
++            StripSlot::Stack { first: 8, len: 2 },
++            StripSlot::Stack { first: 10, len: 2 },
++        ];
++        assert_eq!(cm.strip_slots(1), expected_current_alpha);
++        assert_eq!(
++            cm.strip_slots_from_groups(1, &expected_ranges),
++            expected_current_alpha
++        );
 +    }
 +}
 diff --git a/frontends/rioterm/src/panterm_exit.rs b/frontends/rioterm/src/panterm_exit.rs
@@ -4720,7 +5066,7 @@ index 0000000..843eb31
 +}
 diff --git a/frontends/rioterm/src/sidebar_tree.rs b/frontends/rioterm/src/sidebar_tree.rs
 new file mode 100644
-index 0000000..af5ffc9
+index 0000000..d1d9c58
 --- /dev/null
 +++ b/frontends/rioterm/src/sidebar_tree.rs
 @@ -0,0 +1,1136 @@
