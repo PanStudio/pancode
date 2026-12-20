@@ -231,6 +231,8 @@ export function createTurnContextSession(shared: TurnContextAfterCache) {
 			shared.memoryTurn = null;
 			shared.memoryAuthorityEpoch += 1;
 			shared.compactionController?.abort();
+			shared.late.discardBackgroundCompaction();
+			shared.lastUnsuccessfulBackgroundKey = null;
 			// An in-process switch replaces the whole prefix: the backend's slot
 			// still holds the outgoing session's prompt and history, so the first
 			// turn on the incoming one is expected-cold on every tier, exactly as
@@ -309,6 +311,8 @@ export function createTurnContextSession(shared: TurnContextAfterCache) {
 		dispose(): void {
 			shared.disposed = true;
 			shared.compactionController?.abort();
+			shared.late.discardBackgroundCompaction();
+			shared.lastUnsuccessfulBackgroundKey = null;
 			for (const unsubscribe of shared.unsubscribeColdReasonSources) unsubscribe?.();
 		},
 	};

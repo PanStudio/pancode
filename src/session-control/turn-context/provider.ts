@@ -5,6 +5,7 @@ import { providerCheckpointFromMessage, providerFallbackDigests } from "../../co
 import type { LiveBudgetView } from "../../domains/context/budget/live-view.js";
 import { requestFits } from "../../domains/context/budget/request-fit.js";
 import { supersededStageApplies } from "../../domains/context/fold/contract.js";
+import { shouldPreCompact } from "../../domains/session/compaction/auto.js";
 import { withProviderCheckpointMeasurements } from "../../domains/session/entries.js";
 import { findLastEntry } from "../../domains/session/tree/active-path.js";
 import {
@@ -224,12 +225,32 @@ export function createTurnContextProvider(shared: TurnContextAfterBudget) {
 						? shared.refreshLiveBudget(undefined, history, before)
 						: shared.refreshLiveBudget();
 				knownWindow = before.contextWindow > 0;
-				const verdict = shared.routeCompaction(agentRuntime, shared.deps.getSettings()).shouldCompact(before.tokens);
+				const settings = shared.deps.getSettings();
+				const route = shared.routeCompaction(agentRuntime, settings);
+				const verdict = route.shouldCompact(before.tokens);
 				// An automatic pass the trigger asks for runs first (A5); the A4 count then decides the overflow pass.
 				mustFit = knownWindow && (!viewFits(beforeView) || (!verdict.shouldCompact && !a4Fits(beforeView)));
+				// A ready background compaction commits at this clean tool-batch boundary so the next model call sees it.
+				const hasReadyBackground =
+					settings.context.compaction.auto !== false && shared.compactionTrigger.hasReadyBackground();
 				// S0 commits under the trigger on an uncached route, so the guard asks there too (SPEC §3.4).
-				const attempted = mustFit || verdict.shouldCompact || supersededStageApplies(agentRuntime.runtimeResolution);
-				return attempted ? { attempted: true as const } : { attempted: false as const, update: finish(beforeView) };
+				const attempted =
+					mustFit || verdict.shouldCompact || hasReadyBackground || supersededStageApplies(agentRuntime.runtimeResolution);
+				if (!attempted) {
+					if (
+						shouldPreCompact(
+							before.tokens,
+							route.economic.threshold,
+							route.economic.triggerWindow,
+							route.triggerReserve(before.tokens),
+							{ auto: settings.context.compaction.auto !== false },
+						).shouldPreCompact
+					) {
+						shared.late.maybeStartBackgroundCompaction(agentRuntime, undefined, before);
+					}
+					return { attempted: false as const, update: finish(beforeView) };
+				}
+				return { attempted: true as const };
 			});
 			if (!decision.attempted) return decision.update;
 			await compact(mustFit);

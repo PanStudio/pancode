@@ -44,6 +44,12 @@ export interface TurnContextLate {
 	readonly contextFold: ReturnType<typeof createContextFold>;
 	readonly refreshAgentMessagesFromSession: TurnContext["refreshAgentMessagesFromSession"];
 	readonly runAutoCompact: TurnContext["runAutoCompact"];
+	readonly maybeStartBackgroundCompaction: (
+		agentRuntime: AgentRuntime,
+		pendingUserText?: string,
+		estimate?: LiveContextEstimate,
+	) => void;
+	readonly discardBackgroundCompaction: () => void;
 	readonly bindMemoryScope: () => { sessionId: string; branchAnchorTurnId: string | null } | null;
 	readonly notifyMemoryCommit: TurnContext["notifyMemoryCommit"];
 	readonly controller: TurnContext;
@@ -66,6 +72,15 @@ export interface TurnContextBaseScope {
 	readonly overflowPinArmed: () => boolean;
 	readonly late: TurnContextLate;
 	compactionController: AbortController | null;
+	backgroundCompactionController: AbortController | null;
+	backgroundCompactionMeta: {
+		snapshotKey: string;
+		sessionId: string;
+		navigationEpoch: number;
+		branchAnchorTurnId: string | null;
+		routeKey: string;
+	} | null;
+	lastUnsuccessfulBackgroundKey: string | null;
 	disposed: boolean;
 	currentContextSnapshot: ContextSnapshot | null;
 	promptDigest: { prompt: string | null; digest: string } | null;

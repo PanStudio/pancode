@@ -212,9 +212,38 @@ export type CompactEmptyReason =
 	| "nothing-to-summarize"
 	| "below-summary-room";
 
+/** Options supplied when committing a deferred background compaction checkpoint at a clean boundary. */
+export interface BackgroundCompactionCommitOptions {
+	signal?: AbortSignal;
+	leafTurnId?: string;
+	pendingOperatorTurn?: boolean;
+	checkpointTokenFigures?: CompactInput["checkpointTokenFigures"];
+	checkpointForSummary?: CompactInput["checkpointForSummary"];
+}
+
+/** Deferred commit/discard handle returned on `CompactResult` when `runCompactionFlow` ran in background mode. */
+export interface PreparedBackgroundCompaction {
+	readonly sessionId: string;
+	readonly snapshotEntryCount: number;
+	commit(options?: BackgroundCompactionCommitOptions): CompactResult;
+	discard(): void;
+}
+
+/** Background pre-compaction mode options threaded through `CompactionFlowBudget`. */
+export interface BackgroundCompactionBudget {
+	/** Immutable active-path prefix snapshot to summarize instead of re-reading live growing entries. */
+	snapshotEntries: ReadonlyArray<SessionEntry>;
+	/** True while the snapshot's session and branch lineage are still valid. */
+	isLineageValid: () => boolean;
+	/** Do not mutate `session` when the summary settles; return a `preparedBackground` handle instead. */
+	deferCommit: true;
+}
+
 export interface CompactResult {
 	/** Journal calls belonging to this checkpoint attempt, including retries (#434). */
 	callIds?: string[];
+	/** Deferred commit/discard handle when `runCompactionFlow` ran in background mode (`deferCommit: true`). */
+	preparedBackground?: PreparedBackgroundCompaction;
 	providerCheckpoint?: ProviderCheckpointHandle;
 	/** Called synchronously by the session owner immediately before its durable ledger append (#423). */
 	publishProviderCheckpoint?: () => void;
