@@ -963,6 +963,30 @@ export const SETTINGS_SCHEMA = {
 						},
 					},
 				},
+				homeMap: {
+					order: ["enabled", "ignore", "extraRoots"],
+					fields: {
+						enabled: {
+							check: BOOL,
+							default: false,
+							kind: "nextTurn",
+							place: at("context", "Home map"),
+							flags: ["menu"],
+						},
+						ignore: {
+							check: STRINGS,
+							default: [],
+							kind: "nextTurn",
+							place: at("context", "Home map"),
+						},
+						extraRoots: {
+							check: STRINGS,
+							default: [],
+							kind: "nextTurn",
+							place: at("context", "Home map"),
+						},
+					},
+				},
 			},
 		},
 		systemOne: {

@@ -7,13 +7,15 @@
  *
  * Sessions are listed from each `meta.json` only; a transcript is never read for a label, because that costs boot time.
  */
-import { existsSync, lstatSync, readdirSync, realpathSync, statSync } from "node:fs";
+import { existsSync, lstatSync, opendirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import { hostname } from "node:os";
 import path from "node:path";
 import { expandHome } from "../../core/expand-home.js";
 import { GLYPH } from "../../core/glyphs.js";
+import { readLayeredSettings } from "../../core/settings-layers.js";
 import { isLauncherWindow } from "../../core/terminal-host.js";
 import { workspaceConcern } from "../../core/workspace-concern.js";
+import { pancodeStateDir } from "../../core/xdg.js";
 import { sanitizeCallTargetText } from "../../lib/call-target/call-target.js";
 import { type LiveSessionView, listLiveSessions } from "../../lib/heartbeat/heartbeat.js";
 import { otherProcessSessionState } from "../../lib/heartbeat/live-owner.js";
@@ -66,6 +68,7 @@ const PROJECT_MARKERS = [
 
 const MAX_SCAN_ENTRIES = 200;
 const MAX_SUGGESTED_PROJECTS = 8;
+const MAX_HOME_MAP_BYTES = 2 * 1024 * 1024;
 
 export function expandFolderInput(raw: string, base: string, canonicalHome: string): string {
 	return path.resolve(base, expandHome(raw.trim(), canonicalHome));
@@ -129,12 +132,31 @@ export function discoverProjectFolders(canonicalHome: string): Array<{ dir: stri
 
 	const inspectDir = (dir: string, depth: number): void => {
 		if (scanned >= MAX_SCAN_ENTRIES) return;
-		let entries: string[];
+		const entries: string[] = [];
+		let dirHandle: ReturnType<typeof opendirSync>;
 		try {
-			entries = readdirSync(dir).sort((a, b) => a.localeCompare(b));
+			dirHandle = opendirSync(dir);
 		} catch {
 			return;
 		}
+		try {
+			let readCount = 0;
+			while (readCount < MAX_SCAN_ENTRIES) {
+				const dirent = dirHandle.readSync();
+				if (dirent === null) break;
+				readCount += 1;
+				entries.push(dirent.name);
+			}
+		} catch {
+			// Skip unreadable entries while keeping entries already collected.
+		} finally {
+			try {
+				dirHandle.closeSync();
+			} catch {
+				// Ignore close errors on bounded directory discovery.
+			}
+		}
+		entries.sort((a, b) => a.localeCompare(b));
 		for (const name of entries) {
 			if (scanned >= MAX_SCAN_ENTRIES) return;
 			if (name.startsWith(".") || name === "node_modules") continue;
@@ -266,11 +288,174 @@ function toProjectEntry(record: RecentProjectRecord): HomeEntry & { kind: "proje
 	};
 }
 
+function toPosix(value: string): string {
+	return value.split(path.sep).join("/");
+}
+
+function stripTrailingGlob(raw: string): string {
+	let cleaned = raw;
+	while (cleaned.length > 1) {
+		if (cleaned.endsWith("/**")) {
+			cleaned = cleaned.slice(0, -3);
+		} else if (cleaned.endsWith("/*")) {
+			cleaned = cleaned.slice(0, -2);
+		} else if (cleaned.endsWith("/")) {
+			cleaned = cleaned.slice(0, -1);
+		} else {
+			break;
+		}
+	}
+	if (cleaned === "/**" || cleaned === "/*") return "";
+	return cleaned;
+}
+
+function createHomeMapIgnorePredicate(
+	patterns: ReadonlyArray<string>,
+	canonicalHome: string,
+): (targetPath: string, rootPath: string) => boolean {
+	const bareNames = new Set<string>();
+	const absPaths = new Set<string>();
+	const relPaths = new Set<string>();
+
+	for (const raw of patterns) {
+		if (typeof raw !== "string") continue;
+		const trimmed = raw.trim();
+		if (trimmed.length === 0) continue;
+		const cleaned = stripTrailingGlob(trimmed.replaceAll("\\", "/"));
+		if (cleaned.length === 0) continue;
+		if (!cleaned.includes("/") && !cleaned.startsWith("~")) {
+			bareNames.add(cleaned.toLowerCase());
+			continue;
+		}
+		const expanded = expandHome(cleaned, canonicalHome);
+		const resolved = path.resolve(canonicalHome, expanded);
+		const resolvedPosix = toPosix(resolved);
+		absPaths.add(resolvedPosix);
+		try {
+			const real = toPosix(realpathSync(resolved));
+			if (real !== resolvedPosix) absPaths.add(real);
+		} catch {
+			// Pattern may point to a path that does not currently exist.
+		}
+		if (!cleaned.startsWith("/") && !cleaned.startsWith("~")) {
+			const relNorm = path.posix.normalize(cleaned).replace(/^\.\//, "");
+			if (relNorm.length > 0 && relNorm !== "." && !relNorm.startsWith("..")) {
+				relPaths.add(relNorm);
+			}
+		}
+	}
+
+	const absList = [...absPaths];
+	const relList = [...relPaths];
+
+	return (targetPath: string, rootPath: string): boolean => {
+		const targetPosix = toPosix(targetPath);
+		if (bareNames.has(path.basename(targetPath).toLowerCase())) return true;
+		for (const norm of absList) {
+			if (targetPosix === norm || targetPosix.startsWith(`${norm}/`)) return true;
+		}
+		const rel = toPosix(path.relative(rootPath, targetPath));
+		if (rel.length > 0 && !rel.startsWith("..") && !path.isAbsolute(rel)) {
+			for (const segment of rel.split("/")) {
+				if (bareNames.has(segment.toLowerCase())) return true;
+			}
+			for (const relNorm of relList) {
+				if (rel === relNorm || rel.startsWith(`${relNorm}/`)) return true;
+			}
+		}
+		return false;
+	};
+}
+
+function readPersistedHomeMapProjects(
+	canonicalHome: string,
+	cwd: string,
+): Array<{ dir: string; label: string; hint: string }> | null {
+	const mapPath = path.join(pancodeStateDir(), "home-map.json");
+	if (!existsSync(mapPath)) return null;
+
+	let ignorePatterns: ReadonlyArray<string>;
+	try {
+		const homeMap = readLayeredSettings(cwd).settings.context.homeMap;
+		if (!homeMap.enabled) return null;
+		ignorePatterns = homeMap.ignore;
+	} catch {
+		return null;
+	}
+
+	let parsed: unknown;
+	try {
+		const stat = statSync(mapPath);
+		if (!stat.isFile() || stat.size > MAX_HOME_MAP_BYTES) return null;
+		parsed = JSON.parse(readFileSync(mapPath, "utf8"));
+	} catch {
+		return null;
+	}
+
+	if (typeof parsed !== "object" || parsed === null) return null;
+	const doc = parsed as Record<string, unknown>;
+	if (doc.version !== 1 || doc.home !== canonicalHome || !Array.isArray(doc.roots)) return null;
+
+	const isIgnored = createHomeMapIgnorePredicate(ignorePatterns, canonicalHome);
+	const candidates: Array<{ dir: string; label: string; hint: string }> = [];
+	const seen = new Set<string>();
+
+	for (const rawRoot of doc.roots) {
+		if (typeof rawRoot !== "object" || rawRoot === null) continue;
+		const rootRec = rawRoot as Record<string, unknown>;
+		if (typeof rootRec.root !== "string" || !Array.isArray(rootRec.areas)) continue;
+		const rootPath = rootRec.root;
+		if (rootRec.isHome !== true && isIgnored(rootPath, rootPath)) continue;
+
+		for (const rawArea of rootRec.areas) {
+			if (typeof rawArea !== "object" || rawArea === null) continue;
+			const areaRec = rawArea as Record<string, unknown>;
+			if (typeof areaRec.path !== "string" || !Array.isArray(areaRec.entries)) continue;
+			if (isIgnored(areaRec.path, rootPath)) continue;
+
+			for (const rawEntry of areaRec.entries) {
+				if (typeof rawEntry !== "object" || rawEntry === null) continue;
+				const entryRec = rawEntry as Record<string, unknown>;
+				if (typeof entryRec.path !== "string" || !Array.isArray(entryRec.markers)) continue;
+				const markers = entryRec.markers.filter((item): item is string => typeof item === "string");
+				if (markers.length === 0) continue;
+				if (isIgnored(entryRec.path, rootPath)) continue;
+
+				const real = existingProjectDir(entryRec.path);
+				if (real === null || seen.has(real) || workspaceConcern(real, canonicalHome) !== null) continue;
+				if (isIgnored(real, rootPath)) continue;
+				seen.add(real);
+
+				const display =
+					typeof entryRec.display === "string" && entryRec.display.length > 0
+						? entryRec.display
+						: displayProjectPath(real, canonicalHome);
+				const remotes = Array.isArray(entryRec.remotes)
+					? entryRec.remotes.filter((item): item is string => typeof item === "string" && item.length > 0)
+					: [];
+				const hint = markers.includes(".git")
+					? remotes[0]
+						? `git repository (${remotes[0]})`
+						: "git repository"
+					: "project";
+				candidates.push({ dir: real, label: display, hint });
+			}
+		}
+	}
+
+	if (candidates.length === 0) return null;
+	return candidates.sort((a, b) => a.label.localeCompare(b.label)).slice(0, MAX_SUGGESTED_PROJECTS);
+}
+
 function discoveredProjects(
 	sources: Partial<HomeEntrySources> | undefined,
 	home: string,
+	cwd: string,
 ): Array<HomeEntry & { kind: "project" }> {
-	const discovered = sources?.discover !== undefined ? sources.discover(home) : discoverProjectFolders(home);
+	const discovered =
+		sources?.discover !== undefined
+			? sources.discover(home)
+			: (readPersistedHomeMapProjects(home, cwd) ?? discoverProjectFolders(home));
 	return discovered.slice(0, MAX_RECENT_PROJECTS).map((item) => ({
 		kind: "project",
 		dir: item.dir,
@@ -487,7 +672,7 @@ export function buildHomeEntries(input: HomeEntriesInput): HomeSection[] {
 		sessionsByProject,
 	});
 	const liveIds = new Set(live.map((entry) => entry.id));
-	const projects = recent.length > 0 ? recent.map(toProjectEntry) : discoveredProjects(sources, input.home);
+	const projects = recent.length > 0 ? recent.map(toProjectEntry) : discoveredProjects(sources, input.home, input.cwd);
 	const sections: HomeSection[] = [];
 	if (live.length > 0) sections.push({ id: "live", title: "Still running", entries: live });
 	if (projects.length > 0) {

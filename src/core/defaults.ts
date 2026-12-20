@@ -627,6 +627,12 @@ interface SemanticSettings {
 	inboxes: Array<{ id: string; root: string; scope: "project" | "global"; project: string | null }>;
 }
 
+export interface HomeMapSettings {
+	enabled: boolean;
+	ignore: string[];
+	extraRoots: string[];
+}
+
 export interface ContextSettings {
 	toolResultMaxBytes: number;
 	workingSet: WorkingSetSettings;
@@ -634,6 +640,7 @@ export interface ContextSettings {
 	memory: MemorySettings;
 	semantic: SemanticSettings;
 	wiki: { autoUpdate: boolean };
+	homeMap: HomeMapSettings;
 }
 
 export interface SafetySettings {
