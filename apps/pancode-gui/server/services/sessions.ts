@@ -122,7 +122,13 @@ export class SessionService {
 	readonly board: BoardViewService;
 	private readonly historyReads = new Map<
 		string,
-		{ controller: AbortController; readers: Set<symbol>; result: Promise<SessionSummary[]> }
+		{
+			controller: AbortController;
+			readers: Set<symbol>;
+			result: Promise<SessionSummary[]>;
+			settled: boolean;
+			handedOff: boolean;
+		}
 	>();
 	/** Active viewer-scoped live attach subscriptions keyed by unique server subscriptionId (never ACP-local watchId). */
 	private readonly observeSubscriptions = new Map<string, ObserveSubscription>();
@@ -140,10 +146,17 @@ export class SessionService {
 		let read = this.historyReads.get(workspaceId);
 		if (!read || read.controller.signal.aborted) {
 			const controller = new AbortController();
-			read = { controller, readers: new Set(), result: this.readHistory(workspaceId, controller.signal) };
+			read = {
+				controller,
+				readers: new Set(),
+				result: this.readHistory(workspaceId, controller.signal),
+				settled: false,
+				handedOff: false,
+			};
 			this.historyReads.set(workspaceId, read);
 			const current = read;
 			const settled = () => {
+				current.settled = true;
 				if (this.historyReads.get(workspaceId) === current) this.historyReads.delete(workspaceId);
 			};
 			void read.result.then(settled, settled);
@@ -166,7 +179,15 @@ export class SessionService {
 				(rows) => {
 					release();
 					if (signal?.aborted) reject(signal.reason);
-					else resolve(structuredClone(rows));
+					else if (
+						shared.settled &&
+						!shared.handedOff &&
+						shared.readers.size === 0 &&
+						this.historyReads.get(workspaceId) !== shared
+					) {
+						shared.handedOff = true;
+						resolve(rows);
+					} else resolve(structuredClone(rows));
 				},
 				(error: unknown) => {
 					release();

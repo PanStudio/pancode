@@ -457,8 +457,17 @@
    glyph, the agent, its task, how it stands, and Guide and Stop at the row's end. It belongs to the
    live edge, so it sits closer to the last turn than one turn does to the next. */
 .live-workers {
+	container: live-workers / inline-size;
 	min-width: 0;
 	margin-top: calc(-1 * var(--space-5));
+}
+.live-workers__heading {
+	margin: 0 0 var(--space-2);
+	font-family: var(--font-mono);
+	font-size: var(--text-caption);
+	font-weight: 500;
+	letter-spacing: var(--tracking-instrument);
+	color: var(--ink-muted);
 }
 /* Loops sit under the workers when both are live; alone they take the workers' place at the live edge. */
 .live-workers + .live-jobs {
@@ -480,7 +489,13 @@
 .live-workers .fleet-run:first-child {
 	border-top: 0;
 }
+.live-workers .fleet-run__agent,
+.live-workers .fleet-run__state {
+	min-width: 0;
+	overflow-wrap: anywhere;
+}
 .live-workers .fleet-run__task {
+	min-width: 0;
 	color: var(--ink);
 }
 /* Idle, the controls are the row's last cell and a steering outcome takes the line under the task.
@@ -508,10 +523,11 @@
 	color: var(--status-fail-fg);
 }
 
-@media (max-width: 760px) {
+@container live-workers (max-width: 760px) {
 	/* The row keeps who and how it stands on one line, the task under them, and the controls last. */
 	.live-workers .fleet-run {
-		grid-template-columns: 1.25rem minmax(0, 1fr) auto;
+		grid-template-columns: 1.25rem minmax(0, 1fr) fit-content(50%);
+		align-items: baseline;
 	}
 	.live-workers .fleet-run__glyph {
 		grid-area: 1 / 1;
@@ -532,6 +548,38 @@
 	}
 	.live-workers .fleet-steer[data-mode="idle"] > .fleet-steer__outcome {
 		grid-area: 4 / 2 / auto / -1;
+	}
+}
+@media (max-width: 760px) {
+	/* Fallback when container queries are absent, plus phone stacked layout. */
+	.live-workers .fleet-run {
+		grid-template-columns: 1.25rem minmax(0, 1fr) fit-content(50%);
+		align-items: baseline;
+	}
+	.live-workers .fleet-run__glyph {
+		grid-area: 1 / 1;
+	}
+	.live-workers .fleet-run__agent {
+		grid-area: 1 / 2;
+	}
+	.live-workers .fleet-run__state {
+		grid-area: 1 / 3;
+	}
+	.live-workers .fleet-run__task {
+		grid-area: 2 / 2 / auto / -1;
+	}
+	.live-workers .fleet-steer,
+	.live-workers .fleet-steer[data-mode="idle"] > .fleet-steer__actions {
+		grid-area: 3 / 2 / auto / -1;
+		justify-content: flex-start;
+	}
+	.live-workers .fleet-steer[data-mode="idle"] > .fleet-steer__outcome {
+		grid-area: 4 / 2 / auto / -1;
+	}
+}
+@media (max-width: 760px), (pointer: coarse) {
+	.live-workers .fleet-steer button {
+		min-height: 44px;
 	}
 }
 

@@ -904,6 +904,43 @@ function scrollingAncestor(element: HTMLElement): HTMLElement | null {
 	return null;
 }
 
+interface ColumnObserverPool {
+	readonly observer: ResizeObserver;
+	width: number | undefined;
+	readonly listeners: Set<() => void>;
+}
+
+const columnObservers = new WeakMap<HTMLElement, ColumnObserverPool>();
+
+function observeColumnWidth(viewport: HTMLElement, notify: () => void): () => void {
+	let pool = columnObservers.get(viewport);
+	if (pool === undefined) {
+		const listeners = new Set<() => void>();
+		const entry: ColumnObserverPool = {
+			observer: new ResizeObserver((entries) => {
+				const latest = entries.at(-1);
+				if (latest === undefined || latest.contentRect.width === entry.width) return;
+				entry.width = latest.contentRect.width;
+				for (const listener of [...entry.listeners]) if (entry.listeners.has(listener)) listener();
+			}),
+			width: undefined,
+			listeners,
+		};
+		entry.observer.observe(viewport);
+		columnObservers.set(viewport, entry);
+		pool = entry;
+	}
+	pool.listeners.add(notify);
+	const current = pool;
+	return () => {
+		current.listeners.delete(notify);
+		if (current.listeners.size === 0) {
+			current.observer.disconnect();
+			if (columnObservers.get(viewport) === current) columnObservers.delete(viewport);
+		}
+	};
+}
+
 /**
  * A table wider than its column scrolls inside this wrapper. A scrolling region has to take focus
  * so the keyboard can move it, but a table that fits should not add a Tab stop, so focus and the
@@ -924,16 +961,10 @@ function TableViewport({ children, action }: { children: ReactNode; action: Reac
 			// A settled turn off screen skips layout (content-visibility), so the table hears nothing when the
 			// transcript narrows. The scroller it sits in is never skipped; only its width bears on the table.
 			const viewport = scrollingAncestor(element);
-			let width: number | undefined;
-			const column = new ResizeObserver(([entry]) => {
-				if (entry === undefined || entry.contentRect.width === width) return;
-				width = entry.contentRect.width;
-				measure();
-			});
-			if (viewport) column.observe(viewport);
+			const stopColumn = viewport === null ? null : observeColumnWidth(viewport, measure);
 			return () => {
 				observer.disconnect();
-				column.disconnect();
+				stopColumn?.();
 			};
 		}
 		// A browser without ResizeObserver can still render and keyboard-scroll wide tables.

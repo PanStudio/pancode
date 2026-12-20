@@ -38,6 +38,113 @@ function recordedInstant(value: unknown): string | null {
 	return Number.isFinite(ms) ? new Date(ms).toISOString() : null;
 }
 
+interface TurnToolIndex {
+	readonly turnId: string;
+	readonly positions: Map<string, number>;
+}
+
+const toolCallIndexes = new WeakMap<readonly TimelineItem[], TurnToolIndex>();
+
+function findToolCallReverse(
+	timeline: readonly TimelineItem[],
+	turnId: string,
+	toolCallId: string,
+): { item: TimelineItem; index: number } | undefined {
+	for (let i = timeline.length - 1; i >= 0; i--) {
+		const candidate = timeline[i];
+		if (candidate && candidate.turnId === turnId && candidate.toolCallId === toolCallId) {
+			return { item: candidate, index: i };
+		}
+	}
+	return undefined;
+}
+
+function buildTurnToolIndex(timeline: readonly TimelineItem[], turnId: string): TurnToolIndex {
+	const positions = new Map<string, number>();
+	for (let i = 0; i < timeline.length; i++) {
+		const candidate = timeline[i];
+		if (candidate && candidate.turnId === turnId && candidate.toolCallId !== undefined) {
+			positions.set(candidate.toolCallId, i);
+		}
+	}
+	return { turnId, positions };
+}
+
+function lookupPreviousToolCall(
+	timeline: readonly TimelineItem[],
+	turnId: string,
+	toolCallId: string,
+): {
+	previous: TimelineItem | undefined;
+	previousIndex: number | undefined;
+	index: TurnToolIndex | undefined;
+} {
+	const cached = toolCallIndexes.get(timeline);
+	if (cached !== undefined && cached.turnId === turnId) {
+		const pos = cached.positions.get(toolCallId);
+		if (pos === undefined) return { previous: undefined, previousIndex: undefined, index: cached };
+		const candidate = timeline[pos];
+		if (candidate && candidate.turnId === turnId && candidate.toolCallId === toolCallId) {
+			return { previous: candidate, previousIndex: pos, index: cached };
+		}
+		toolCallIndexes.delete(timeline);
+		const fallback = findToolCallReverse(timeline, turnId, toolCallId);
+		return { previous: fallback?.item, previousIndex: fallback?.index, index: undefined };
+	}
+	// Direct last-row fast path avoids rebuilding an index when activity alternates text and newest-tool updates.
+	const lastIndex = timeline.length - 1;
+	const last = lastIndex >= 0 ? timeline[lastIndex] : undefined;
+	if (last && last.turnId === turnId && last.toolCallId === toolCallId) {
+		return { previous: last, previousIndex: lastIndex, index: undefined };
+	}
+	const built = buildTurnToolIndex(timeline, turnId);
+	toolCallIndexes.set(timeline, built);
+	const pos = built.positions.get(toolCallId);
+	if (pos === undefined) return { previous: undefined, previousIndex: undefined, index: built };
+	const candidate = timeline[pos];
+	if (candidate && candidate.turnId === turnId && candidate.toolCallId === toolCallId) {
+		return { previous: candidate, previousIndex: pos, index: built };
+	}
+	toolCallIndexes.delete(timeline);
+	const fallback = findToolCallReverse(timeline, turnId, toolCallId);
+	return { previous: fallback?.item, previousIndex: fallback?.index, index: undefined };
+}
+
+function transferToolCallIndex(
+	oldTimeline: readonly TimelineItem[],
+	nextTimeline: readonly TimelineItem[],
+	index: TurnToolIndex,
+	turnId: string,
+	toolCallId: string,
+	itemId: string,
+	previousIndex: number | undefined,
+): void {
+	if (nextTimeline === oldTimeline) return;
+	const oldLength = oldTimeline.length;
+	const sameFirstSequence =
+		oldLength === 0 || (oldTimeline[0] !== undefined && nextTimeline[0]?.sequence === oldTimeline[0].sequence);
+	if (previousIndex === undefined) {
+		const appended = nextTimeline.length === oldLength + 1 && sameFirstSequence ? nextTimeline[oldLength] : undefined;
+		if (appended && appended.id === itemId && appended.turnId === turnId && appended.toolCallId === toolCallId) {
+			toolCallIndexes.delete(oldTimeline);
+			index.positions.set(toolCallId, oldLength);
+			toolCallIndexes.set(nextTimeline, index);
+			return;
+		}
+		toolCallIndexes.delete(oldTimeline);
+		return;
+	}
+	const replaced =
+		nextTimeline.length === oldLength && oldLength > 0 && sameFirstSequence ? nextTimeline[previousIndex] : undefined;
+	if (replaced && replaced.id === itemId && replaced.turnId === turnId && replaced.toolCallId === toolCallId) {
+		toolCallIndexes.delete(oldTimeline);
+		index.positions.set(toolCallId, previousIndex);
+		toolCallIndexes.set(nextTimeline, index);
+		return;
+	}
+	toolCallIndexes.delete(oldTimeline);
+}
+
 export function update(host: SessionUpdateHost, entry: Entry, value: unknown) {
 	const params = record(value),
 		update = record(params.update),
@@ -201,16 +308,20 @@ export function update(host: SessionUpdateHost, entry: Entry, value: unknown) {
 		if (typeof update.toolCallId !== "string" || update.toolCallId.length > 128)
 			throw new AppProblem("upstream_acp", "ACP tool identity is invalid.");
 		const timeline = host.snapshot(entry.id).timeline;
-		let previous: TimelineItem | undefined;
-		for (let i = timeline.length - 1; i >= 0; i--) {
-			const candidate = timeline[i];
-			if (candidate && candidate.turnId === entry.turnId && candidate.toolCallId === update.toolCallId) {
-				previous = candidate;
-				break;
-			}
-		}
+		const { previous, previousIndex, index } = lookupPreviousToolCall(timeline, entry.turnId, update.toolCallId);
 		const item = projectToolCall(update, update.toolCallId, meta, previous, entry.turnId, origin, provenance);
 		host.publish({ type: "turn.tool", payload: { resource: entry.id, revision: host.revision(entry.id), item } });
+		if (index !== undefined) {
+			transferToolCallIndex(
+				timeline,
+				host.snapshot(entry.id).timeline,
+				index,
+				entry.turnId,
+				update.toolCallId,
+				item.id,
+				previousIndex,
+			);
+		}
 		return;
 	}
 	// A `sessionUpdate` kind this build does not know is a newer engine, not a

@@ -51,6 +51,8 @@ export interface ActivityGroupProps {
 	readonly client: Client;
 	readonly session: SessionSnapshot;
 	readonly workspaceRoot: string | undefined;
+	/** The turn's recorded start timestamp, or null when unavailable (e.g., undated replay). */
+	readonly turnStartedAt: string | null;
 	/** The shared second. Zero for a settled turn, so the clock cannot invalidate it. */
 	readonly nowMs: number;
 }
@@ -110,12 +112,13 @@ const ActivityRow = memo(function ActivityRow({
 	client,
 	session,
 	workspaceRoot,
+	turnStartedAt,
 	nowMs,
 	decision,
 	outputDetail,
 }: ActivityRowProps) {
-	const turnStartedAt = session.turns.find((turn) => turn.id === item.turnId)?.startedAt;
-	const startedAtMs = observeStart(item.id, nowMs, turnStartedAt ? Date.parse(turnStartedAt) : Number.NaN);
+	const floorMs = nowMs > 0 && turnStartedAt ? Date.parse(turnStartedAt) : Number.NaN;
+	const startedAtMs = observeStart(item.id, nowMs, floorMs);
 	const elapsedMs = nowMs === 0 ? 0 : Math.max(0, nowMs - startedAtMs);
 	const baseline = useProposalBaseline(client, session.workspaceId, item);
 	// A fresh object per render would defeat ToolCard's memo on every streamed delta.
@@ -165,6 +168,7 @@ function sameActivityRow(previous: ActivityRowProps, next: ActivityRowProps): bo
 		previous.item === next.item &&
 		previous.client === next.client &&
 		previous.workspaceRoot === next.workspaceRoot &&
+		previous.turnStartedAt === next.turnStartedAt &&
 		previous.nowMs === next.nowMs &&
 		previous.decision === next.decision &&
 		previous.outputDetail === next.outputDetail &&
@@ -177,6 +181,7 @@ interface ActivityRowProps {
 	readonly client: Client;
 	readonly session: SessionSnapshot;
 	readonly workspaceRoot: string | undefined;
+	readonly turnStartedAt: string | null;
 	readonly nowMs: number;
 	/** The status of the newest approval request for this call, which names a declined change. */
 	readonly decision: string | undefined;
@@ -192,6 +197,7 @@ function sameActivityGroup(previous: ActivityGroupProps, next: ActivityGroupProp
 		previous.settled === next.settled &&
 		previous.client === next.client &&
 		previous.workspaceRoot === next.workspaceRoot &&
+		previous.turnStartedAt === next.turnStartedAt &&
 		previous.nowMs === next.nowMs &&
 		// The group hides pending notices while any request in the session waits for an answer.
 		previous.session.permissions.some(isAwaitingAnswer) === next.session.permissions.some(isAwaitingAnswer) &&
@@ -205,6 +211,7 @@ export const ActivityGroup = memo(function ActivityGroup({
 	client,
 	session,
 	workspaceRoot,
+	turnStartedAt,
 	nowMs,
 }: ActivityGroupProps) {
 	// Null means "nobody has touched this". Once the operator toggles, their choice wins forever.
@@ -248,6 +255,7 @@ export const ActivityGroup = memo(function ActivityGroup({
 							client={client}
 							session={session}
 							workspaceRoot={workspaceRoot}
+							turnStartedAt={turnStartedAt}
 							nowMs={item.status === "in_progress" ? nowMs : 0}
 							decision={item.toolCallId === undefined ? undefined : decisions.get(item.toolCallId)}
 							outputDetail={outputDetail}

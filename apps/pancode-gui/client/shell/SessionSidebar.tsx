@@ -477,11 +477,11 @@ function TaskItem({
 		<>
 			<span className="wb-task__glyph">{glyph}</span>
 			<span className="wb-task__title">{actions.resuming === row.id ? "Opening…" : row.title}</span>
-			{/* A queued turn says so in place of the age: nothing else on the row would show it is not running. */}
+			{/* State stays in its own slot so hover, focus and touch never hide what distinguishes waiting from running. */}
 			{row.liveElsewhere ? (
-				<span className="wb-task__age">Live</span>
+				<span className="wb-task__state">Live</span>
 			) : row.state === "waiting" || row.state === "paused" ? (
-				<span className="wb-task__age">{label}</span>
+				<span className="wb-task__state">{label}</span>
 			) : (
 				<>
 					{label ? <span className="sr-only">{label}</span> : null}

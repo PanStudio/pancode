@@ -17,12 +17,36 @@
 	min-height: 0;
 	display: grid;
 	grid-template-columns: minmax(0, 1fr);
-	/* bar, approval, transcript, jump anchor, composer: one track per child, in source order. Notices
+	/* header, approval, transcript, jump anchor, composer: one track per child, in source order. Notices
 	   render in their own row of the app layout grid, outside this column; a missing child shifts
 	   the transcript out of the 1fr track. */
 	grid-template-rows: auto max-content minmax(6rem, 1fr) 0 max-content;
 	overflow-y: auto;
 	overscroll-behavior: contain;
+}
+.conversation__header {
+	container: conversation-header / inline-size;
+	min-width: 0;
+}
+.conversation__header .wb-bar__end {
+	margin-inline-start: auto;
+}
+/* Keep the polite live node without reserving a visible band when only optional readouts exist at narrow widths. */
+@container conversation-header (max-width: 760px) {
+	.wb-bar__readings:not(:has(.wb-chip--meter, .wb-chip--quota, .wb-chip--figure, .wb-readouts__chip[data-essential])) {
+		padding: 0;
+		border: 0;
+		background: transparent;
+	}
+}
+@supports not (container-type: inline-size) {
+	@media (max-width: 760px) {
+		.wb-bar__readings:not(:has(.wb-chip--meter, .wb-chip--quota, .wb-chip--figure, .wb-readouts__chip[data-essential])) {
+			padding: 0;
+			border: 0;
+			background: transparent;
+		}
+	}
 }
 .conversation__health {
 	display: grid;
@@ -54,12 +78,14 @@
 		--chat-gutter: var(--space-5);
 	}
 }
+@media (max-width: 760px) {
+	.conversation .conversation__dock {
+		padding-bottom: max(var(--space-3), env(safe-area-inset-bottom, 0px));
+	}
+}
 @media (max-width: 650px) {
 	.conversation {
 		--chat-gutter: var(--space-4);
-	}
-	.conversation__dock {
-		padding-bottom: var(--space-3);
 	}
 }
 
