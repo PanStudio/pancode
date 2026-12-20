@@ -144,7 +144,12 @@ export function createChatLoopComposition(loop: ChatLoopBase, state: ChatLoopCom
 		isStreaming: () => state.streaming,
 		isCancelling: () => state.submitOwner?.signal.aborted === true || state.activeInterruptReason !== null,
 		queueFollowUp: (text, origin) => queues.queueFollowUp(text, undefined, { origin })?.id ?? null,
-		steer: (text, origin) => queues.steer(text, undefined, { origin, wakesWaits: true })?.id ?? null,
+		steer: (text, origin, interruptCommand) =>
+			queues.steer(text, undefined, {
+				origin,
+				wakesWaits: true,
+				...(interruptCommand === true ? { interruptCommand: true } : {}),
+			})?.id ?? null,
 		headless: deps.headless === true,
 		emitNotice: (text) => emitNotice(text, "warning"),
 	});

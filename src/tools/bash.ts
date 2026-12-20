@@ -145,6 +145,7 @@ export function shapeBashProgress(rawOutput: string, outputBytes: number, policy
 		kind: "ok",
 		output,
 		details: {
+			progress: { outputBytes },
 			resultSize: {
 				bytes: outputBytes,
 				shownBytes: byteLength(output),
@@ -526,6 +527,31 @@ function bashAbortStatus(elapsedMs: number, timeoutMs: number, cause: string | n
 		: `bash: command aborted ${span}. The host ended the run: ${cause}`;
 }
 
+const BASH_URGENT_MAIL_STOP_STATUS =
+	"bash: stopped for urgent creator/operator mail; output may be partial; read the steer before retrying";
+const BASH_URGENT_MAIL_NOT_STARTED_STATUS =
+	"bash: not started because urgent creator/operator mail is waiting; read the steer before retrying";
+
+function bashUrgentMailNotStartedResult(): ToolResult {
+	return {
+		kind: "error",
+		message: BASH_URGENT_MAIL_NOT_STARTED_STATUS,
+		details: {
+			outcome: "abort",
+			aborted: true,
+			timedOut: false,
+			outputCapped: false,
+			exitCode: null,
+			signal: null,
+			outputBytes: 0,
+			retainedBytes: 0,
+			stdoutBytes: 0,
+			stderrBytes: 0,
+			abortCause: "urgent-mail",
+		},
+	};
+}
+
 function backgroundedBashResult(id: string, command: string): ToolResult {
 	return {
 		kind: "ok",
@@ -541,6 +567,7 @@ async function startBash(
 	outputPolicy: BashOutputPolicy,
 	options: ToolInvokeOptions | undefined,
 	signal: AbortSignal | undefined,
+	isMailStopped?: () => boolean,
 ): Promise<ToolResult> {
 	const requested =
 		typeof args.timeout_ms === "number" && args.timeout_ms > 0 ? args.timeout_ms : BASH_DEFAULT_TIMEOUT_MS;
@@ -552,6 +579,7 @@ async function startBash(
 		// and any offload all read the masked text. Each stream is masked once as it grows, and a progress frame holds
 		// back a credential its snapshot may have cut.
 		const secrets = await bashSecretValues(options?.shellSandbox?.env.secretNames);
+		if (isMailStopped?.() === true) return bashUrgentMailNotStartedResult();
 		const stdoutMask = new CumulativeOutputMask(secrets);
 		const stderrMask = new CumulativeOutputMask(secrets);
 		const runOptions: Parameters<typeof runBashCommand>[1] = {
@@ -607,6 +635,15 @@ async function startBash(
 		const deadlineStop =
 			deadlineAt !== null &&
 			((timedOut && limit.by === "run-deadline") || (aborted && abortCause === null && performance.now() >= deadlineAt));
+		const mailWon = aborted && !timedOut && !outputCapped && !deadlineStop && isMailStopped?.() === true;
+		if (mailWon) {
+			const partial = outputPolicy === "metadata-only" ? "" : output;
+			return noted({
+				kind: "error",
+				message: partial.length > 0 ? `${BASH_URGENT_MAIL_STOP_STATUS}\n\n${partial}` : BASH_URGENT_MAIL_STOP_STATUS,
+				details: { ...bashResultDetails(result, rawOutput, "abort", elapsedMs), abortCause: "urgent-mail" },
+			});
+		}
 		// An abort with no cause on a command its own timer already stopped is that timeout, not an unexplained abort.
 		if (aborted && !deadlineStop && (abortCause !== null || !timedOut)) {
 			const status = bashAbortStatus(elapsedMs, limit.ms, abortCause);
@@ -771,15 +808,22 @@ export const bashTool: BuiltinToolSurface = {
 				message: "bash: background needs a session that collects it later; run it in the foreground with timeout_ms",
 			};
 		}
-		if (backgroundWork === undefined || options === undefined) {
-			return startBash(args, command, cwd, outputPolicy, options, options?.signal);
+		if (options === undefined) {
+			return startBash(args, command, cwd, outputPolicy, undefined, undefined);
+		}
+		const parentSignal = options.signal;
+		const commandInterrupt = args.background === true ? undefined : options.commandInterrupt;
+		if (backgroundWork === undefined && commandInterrupt === undefined) {
+			return startBash(args, command, cwd, outputPolicy, options, parentSignal);
 		}
 		let moved = false;
+		let mailStopped = false;
 		let cause: string | null = null;
 		const controller = new AbortController();
-		const parentSignal = options.signal;
 		let release = (): void => {};
+		let detachMail = (): void => {};
 		const forwardAbort = (): void => {
+			detachMail();
 			release();
 			controller.abort();
 		};
@@ -787,86 +831,109 @@ export const bashTool: BuiltinToolSurface = {
 			if (parentSignal.aborted) controller.abort();
 			else parentSignal.addEventListener("abort", forwardAbort, { once: true });
 		}
-		const childOptions: ToolInvokeOptions = {
-			...options,
-			...(options.onUpdate === undefined
-				? {}
-				: {
-						onUpdate: (partial) => {
-							if (!moved) options.onUpdate?.(partial);
-						},
-					}),
-			abortCause: () => cause ?? options.abortCause?.() ?? null,
+		const triggerMailStop = (): void => {
+			if (moved || mailStopped || parentSignal?.aborted === true || controller.signal.aborted) return;
+			if (commandInterrupt?.pending() !== true) return;
+			mailStopped = true;
+			detachMail();
+			release();
+			controller.abort();
 		};
-		const settle = startBash(args, command, cwd, outputPolicy, childOptions, controller.signal);
-		const moveToBackground = () => {
-			moved = true;
-			parentSignal?.removeEventListener("abort", forwardAbort);
-			// Carry the launching invocation's effective model-result cap into the background store (#66).
-			const launchMaxBytes = Math.min(BASH_HARD_CAP_BYTES, invocationToolResultMaxBytes(childOptions));
-			const shell = backgroundWork.startShell({
-				sessionId: options.sessionId ?? null,
-				command,
-				...(typeof args.cwd === "string" && args.cwd.length > 0 ? { cwd: args.cwd } : {}),
-				maxOutputBytes: launchMaxBytes,
-				abort: (why) => {
-					cause = why;
-					controller.abort();
-				},
-			});
-			void settle.then(async (result) => {
-				// The catalog reads this module while it loads, so a static import here would close a cycle.
-				const { builtin } = await import("./builtin-tool-catalog.js");
-				backgroundWork.settleShell(
-					shell.id,
-					shapeToolResult(
-						builtin(bashTool, { path: "src/tools/bash.ts", scope: "core" }),
-						result,
-						childOptions,
-						resolveBashResultDisposition(args),
-					),
-				);
-			});
-			return shell;
-		};
-		if (args.background === true) {
-			const shell = moveToBackground();
-			return backgroundedBashResult(shell.id, command);
-		}
-		if (options.toolCallId === undefined || options.toolCallId.length === 0) {
-			try {
-				return await settle;
-			} finally {
-				parentSignal?.removeEventListener("abort", forwardAbort);
-			}
-		}
-		let resolveMoved: (result: ToolResult) => void = () => {};
-		const movedPromise = new Promise<ToolResult>((resolve) => {
-			resolveMoved = resolve;
-		});
-		const label = backgroundShellLabel(command);
-		if (!controller.signal.aborted && !parentSignal?.aborted) {
-			release = backgroundWork.register({
-				toolCallId: options.toolCallId,
-				level: "shell",
-				label,
-				convert: () => {
-					if (controller.signal.aborted || parentSignal?.aborted) {
-						release();
-						return { ok: false, message: `${label} is already cancelling` };
-					}
-					// Drop the control before moving so a second press reaches whatever sits behind this shell (#58).
-					release();
-					const shell = moveToBackground();
-					resolveMoved(backgroundedBashResult(shell.id, command));
-					return { ok: true, message: `${label} moved to the background as ${shell.id}` };
-				},
-			});
-		}
+		const isMailStopped = (): boolean => mailStopped && parentSignal?.aborted !== true;
 		try {
+			if (commandInterrupt !== undefined && parentSignal?.aborted !== true) {
+				const unsubscribe = commandInterrupt.subscribe(triggerMailStop);
+				detachMail = () => {
+					unsubscribe();
+					detachMail = () => {};
+				};
+				if (commandInterrupt.pending()) {
+					triggerMailStop();
+				}
+			}
+			if (isMailStopped()) {
+				return bashUrgentMailNotStartedResult();
+			}
+			const childOptions: ToolInvokeOptions = {
+				...options,
+				...(options.onUpdate === undefined
+					? {}
+					: {
+							onUpdate: (partial) => {
+								if (!moved) options.onUpdate?.(partial);
+							},
+						}),
+				abortCause: () => cause ?? options.abortCause?.() ?? null,
+			};
+			const settle = startBash(args, command, cwd, outputPolicy, childOptions, controller.signal, isMailStopped);
+			if (backgroundWork === undefined) {
+				return await settle;
+			}
+			const moveToBackground = () => {
+				moved = true;
+				detachMail();
+				parentSignal?.removeEventListener("abort", forwardAbort);
+				// Carry the launching invocation's effective model-result cap into the background store (#66).
+				const launchMaxBytes = Math.min(BASH_HARD_CAP_BYTES, invocationToolResultMaxBytes(childOptions));
+				const shell = backgroundWork.startShell({
+					sessionId: options.sessionId ?? null,
+					command,
+					...(typeof args.cwd === "string" && args.cwd.length > 0 ? { cwd: args.cwd } : {}),
+					maxOutputBytes: launchMaxBytes,
+					abort: (why) => {
+						cause = why;
+						controller.abort();
+					},
+				});
+				void settle.then(async (result) => {
+					// The catalog reads this module while it loads, so a static import here would close a cycle.
+					const { builtin } = await import("./builtin-tool-catalog.js");
+					backgroundWork.settleShell(
+						shell.id,
+						shapeToolResult(
+							builtin(bashTool, { path: "src/tools/bash.ts", scope: "core" }),
+							result,
+							childOptions,
+							resolveBashResultDisposition(args),
+						),
+					);
+				});
+				return shell;
+			};
+			if (args.background === true) {
+				const shell = moveToBackground();
+				return backgroundedBashResult(shell.id, command);
+			}
+			if (options.toolCallId === undefined || options.toolCallId.length === 0) {
+				return await settle;
+			}
+			let resolveMoved: (result: ToolResult) => void = () => {};
+			const movedPromise = new Promise<ToolResult>((resolve) => {
+				resolveMoved = resolve;
+			});
+			const label = backgroundShellLabel(command);
+			if (!mailStopped && !controller.signal.aborted && !parentSignal?.aborted) {
+				release = backgroundWork.register({
+					toolCallId: options.toolCallId,
+					level: "shell",
+					label,
+					convert: () => {
+						if (mailStopped || controller.signal.aborted || parentSignal?.aborted) {
+							release();
+							return { ok: false, message: `${label} is already cancelling` };
+						}
+						// Drop the control before moving so a second press reaches whatever sits behind this shell (#58).
+						release();
+						const shell = moveToBackground();
+						resolveMoved(backgroundedBashResult(shell.id, command));
+						return { ok: true, message: `${label} moved to the background as ${shell.id}` };
+					},
+				});
+			}
 			return await Promise.race([settle, movedPromise]);
 		} finally {
 			release();
+			detachMail();
 			parentSignal?.removeEventListener("abort", forwardAbort);
 		}
 	},

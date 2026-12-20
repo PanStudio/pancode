@@ -748,6 +748,11 @@ class ByteLogMask {
 	}
 }
 
+const RUN_SCRIPT_URGENT_MAIL_STOP_STATUS =
+	"run_script: stopped for urgent creator/operator mail; output may be partial; read the steer before retrying";
+const RUN_SCRIPT_URGENT_MAIL_NOT_STARTED_STATUS =
+	"run_script: not started because urgent creator/operator mail is waiting; read the steer before retrying";
+
 export function createRunScriptTool(deps: RunScriptToolDeps = {}): BuiltinToolSurface {
 	const getWorkspaceRoot = deps.getWorkspaceRoot ?? (() => process.cwd());
 	return {
@@ -765,321 +770,379 @@ export function createRunScriptTool(deps: RunScriptToolDeps = {}): BuiltinToolSu
 			const request = validation.request;
 			const workspaceRoot = request.workspaceRoot;
 			const signal = options?.signal;
-			const abortedBeforeExecution = (): ToolResult => ({
-				kind: "error",
-				message: "run_script: aborted before execution",
-			});
-			if (signal?.aborted) return abortedBeforeExecution();
-
-			// Pre-run provenance. Reads are bounded and asynchronous, and a
-			// cancellation here ends the run before any record exists.
-			const scriptHash = await observeFileHash(request.scriptRealPath, request.scriptBytes, signal);
-			if (scriptHash.hashOmitted === "cancelled") return abortedBeforeExecution();
-			if (scriptHash.hashOmitted === "unreadable") {
-				return { kind: "error", message: `run_script: script cannot be read: ${request.scriptDeclared}` };
-			}
-			const storeInputs = await resolveStoreInputs(request, signal);
-			if (typeof storeInputs === "string") return { kind: "error", message: `run_script: ${storeInputs}` };
-			if (signal?.aborted) return abortedBeforeExecution();
-			const inputRefs: RunFileRef[] = [];
-			for (const [index, ref] of request.inputs.entries()) {
-				const store = storeInputs[index];
-				if (store === null || store === undefined) {
-					inputRefs.push(await captureFileRef(workspaceRoot, ref.declared, { signal }));
-					continue;
+			const commandInterrupt = options?.commandInterrupt;
+			const mailAbort = new AbortController();
+			let mailStopped = false;
+			let detachMail = (): void => {};
+			const isMailStopped = (): boolean => mailStopped && signal?.aborted !== true;
+			const triggerMailStop = (): void => {
+				if (mailStopped || signal?.aborted === true || mailAbort.signal.aborted) return;
+				if (commandInterrupt?.pending() !== true) return;
+				mailStopped = true;
+				detachMail();
+				mailAbort.abort();
+			};
+			try {
+				if (commandInterrupt !== undefined && signal?.aborted !== true) {
+					const unsubscribe = commandInterrupt.subscribe(triggerMailStop);
+					detachMail = () => {
+						unsubscribe();
+						detachMail = () => {};
+					};
+					if (commandInterrupt.pending()) {
+						triggerMailStop();
+					}
 				}
-				const { path: readPath, ...observed } = await captureFileRef(workspaceRoot, store.path, { signal });
-				inputRefs.push({ path: readPath, store: { tag: store.tag, blob: store.blob }, ...observed });
-			}
-			// The script reads a `<tag>:<blob>` input at the path it resolved to; the manifest's argv records that path.
-			const storeArgs = new Map<string, string>();
-			for (const [index, ref] of request.inputs.entries()) {
-				const store = storeInputs[index];
-				if (ref.store?.kind === "ref" && store !== null && store !== undefined) storeArgs.set(ref.declared, store.path);
-			}
-			const scriptArgs = request.args.map((arg) => storeArgs.get(arg) ?? arg);
-			const outputsBefore: RunFileRef[] = [];
-			for (const ref of request.outputs) {
-				outputsBefore.push(await captureFileRef(workspaceRoot, ref.declared, { signal }));
-			}
-			if (signal?.aborted) return abortedBeforeExecution();
+				const preflightSignal = signal ? AbortSignal.any([signal, mailAbort.signal]) : mailAbort.signal;
+				const abortedBeforeExecution = (): ToolResult =>
+					isMailStopped()
+						? {
+								kind: "error",
+								message: RUN_SCRIPT_URGENT_MAIL_NOT_STARTED_STATUS,
+								details: { outcome: "aborted", aborted: true, abortCause: "urgent-mail" },
+							}
+						: {
+								kind: "error",
+								message: "run_script: aborted before execution",
+							};
+				if (signal?.aborted || isMailStopped()) return abortedBeforeExecution();
 
-			let paths: RunRecordPaths;
-			let logs: { stdout: AsyncLog; stderr: AsyncLog };
-			const logAbort = new AbortController();
-			let logWriteError: string | null = null;
-			const onLogWriteError = (message: string): void => {
-				if (logWriteError === null) logWriteError = message;
-				if (!logAbort.signal.aborted) logAbort.abort();
-			};
-			try {
-				paths = createRunRecord(workspaceRoot);
-				logs = await openLogs(paths, onLogWriteError);
-			} catch (error) {
-				return {
-					kind: "error",
-					message: `run_script: cannot create the run record, script not run: ${error instanceof Error ? error.message : String(error)}`,
+				// Pre-run provenance. Reads are bounded and asynchronous, and a
+				// cancellation here ends the run before any record exists.
+				const scriptHash = await observeFileHash(request.scriptRealPath, request.scriptBytes, preflightSignal);
+				if (scriptHash.hashOmitted === "cancelled") return abortedBeforeExecution();
+				if (scriptHash.hashOmitted === "unreadable") {
+					return { kind: "error", message: `run_script: script cannot be read: ${request.scriptDeclared}` };
+				}
+				const storeInputs = await resolveStoreInputs(request, preflightSignal);
+				if (signal?.aborted || isMailStopped()) return abortedBeforeExecution();
+				if (typeof storeInputs === "string") return { kind: "error", message: `run_script: ${storeInputs}` };
+				const inputRefs: RunFileRef[] = [];
+				for (const [index, ref] of request.inputs.entries()) {
+					const store = storeInputs[index];
+					if (store === null || store === undefined) {
+						inputRefs.push(await captureFileRef(workspaceRoot, ref.declared, { signal: preflightSignal }));
+						continue;
+					}
+					const { path: readPath, ...observed } = await captureFileRef(workspaceRoot, store.path, {
+						signal: preflightSignal,
+					});
+					inputRefs.push({ path: readPath, store: { tag: store.tag, blob: store.blob }, ...observed });
+				}
+				// The script reads a `<tag>:<blob>` input at the path it resolved to; the manifest's argv records that path.
+				const storeArgs = new Map<string, string>();
+				for (const [index, ref] of request.inputs.entries()) {
+					const store = storeInputs[index];
+					if (ref.store?.kind === "ref" && store !== null && store !== undefined) storeArgs.set(ref.declared, store.path);
+				}
+				const scriptArgs = request.args.map((arg) => storeArgs.get(arg) ?? arg);
+				const outputsBefore: RunFileRef[] = [];
+				for (const ref of request.outputs) {
+					outputsBefore.push(await captureFileRef(workspaceRoot, ref.declared, { signal: preflightSignal }));
+				}
+				// The same known-value masking bash output gets: credential values from the environment bash would see, the
+				// credentials PanCode resolved, and any credential-named value the call itself declared for the script.
+				const secrets = [
+					...(await bashSecretValues(options?.shellSandbox?.env.secretNames)),
+					...knownSecretValues(request.env),
+				];
+				if (signal?.aborted || isMailStopped()) return abortedBeforeExecution();
+
+				let paths: RunRecordPaths;
+				let logs: { stdout: AsyncLog; stderr: AsyncLog };
+				const logAbort = new AbortController();
+				let logWriteError: string | null = null;
+				const onLogWriteError = (message: string): void => {
+					if (logWriteError === null) logWriteError = message;
+					if (!logAbort.signal.aborted) logAbort.abort();
 				};
-			}
+				try {
+					paths = createRunRecord(workspaceRoot);
+					logs = await openLogs(paths, onLogWriteError);
+				} catch (error) {
+					return {
+						kind: "error",
+						message: `run_script: cannot create the run record, script not run: ${error instanceof Error ? error.message : String(error)}`,
+					};
+				}
 
-			const label = [request.interpreter, ...request.interpreterArgs, request.scriptRelative, ...request.args].join(" ");
-			// The same known-value masking bash output gets: credential values from the environment bash would see, the
-			// credentials PanCode resolved, and any credential-named value the call itself declared for the script.
-			const secrets = [
-				...(await bashSecretValues(options?.shellSandbox?.env.secretNames)),
-				...knownSecretValues(request.env),
-			];
-			// A progress tail is a frame of output still growing, which holds back a credential it may have cut.
-			const mask = (text: string): string => maskCommandOutput(text, secrets, "open");
-			const logMasks = { stdout: new ByteLogMask(secrets), stderr: new ByteLogMask(secrets) };
-			const progress =
-				options?.onUpdate === undefined
-					? null
-					: createRunScriptProgressController({
-							onUpdate: options.onUpdate,
-							label,
-							mask,
+				const label = [request.interpreter, ...request.interpreterArgs, request.scriptRelative, ...request.args].join(" ");
+				// A progress tail is a frame of output still growing, which holds back a credential it may have cut.
+				const mask = (text: string): string => maskCommandOutput(text, secrets, "open");
+				const logMasks = { stdout: new ByteLogMask(secrets), stderr: new ByteLogMask(secrets) };
+				const progress =
+					options?.onUpdate === undefined
+						? null
+						: createRunScriptProgressController({
+								onUpdate: options.onUpdate,
+								label,
+								mask,
+							});
+				const vector = [...request.interpreterArgs, request.scriptRealPath, ...scriptArgs];
+				const written = { stdout: 0, stderr: 0 };
+				const startedAt = new Date();
+				const startedMono = performance.now();
+				let result: SafeCommandResult;
+				let failure: string | null = null;
+				// A run the runner stopped, or one that never resolved, may end inside a credential.
+				let outputEnding: "complete" | "cut-off" = "cut-off";
+				const runSignal = signal
+					? AbortSignal.any([signal, logAbort.signal, mailAbort.signal])
+					: AbortSignal.any([logAbort.signal, mailAbort.signal]);
+				progress?.start();
+				try {
+					if (runSignal.aborted) {
+						result = runnerFailureResult(
+							request.interpreterPath,
+							vector,
+							request.cwdExecution,
+							startedAt,
+							startedMono,
+							written,
+							signal?.aborted === true || mailAbort.signal.aborted,
+						);
+					} else {
+						result = await runCommandVector(request.interpreterPath, vector, {
+							cwd: request.cwdExecution,
+							// The runner confines cwd to this root; an admitted outside cwd is its own root.
+							workspaceRoot: isSameOrDescendant(request.cwdExecution, workspaceRoot) ? workspaceRoot : request.cwdExecution,
+							timeoutMs: request.timeoutMs,
+							env: request.env,
+							signal: runSignal,
+							...(options?.shellSandbox === undefined ? {} : { shellSandbox: options.shellSandbox }),
+							...(options?.resourceLimits === undefined ? {} : { resourceLimits: options.resourceLimits }),
+							output: {
+								retainHeadBytes: 0,
+								retainTailBytes: RUN_SCRIPT_CAPS.resultTailBytes,
+								onStdout(chunk) {
+									const pending = logs.stdout.write(logMasks.stdout.push(chunk));
+									written.stdout += chunk.byteLength;
+									progress?.append("stdout", chunk);
+									return pending;
+								},
+								onStderr(chunk) {
+									const pending = logs.stderr.write(logMasks.stderr.push(chunk));
+									written.stderr += chunk.byteLength;
+									progress?.append("stderr", chunk);
+									return pending;
+								},
+							},
 						});
-			const vector = [...request.interpreterArgs, request.scriptRealPath, ...scriptArgs];
-			const written = { stdout: 0, stderr: 0 };
-			const startedAt = new Date();
-			const startedMono = performance.now();
-			let result: SafeCommandResult;
-			let failure: string | null = null;
-			// A run the runner stopped, or one that never resolved, may end inside a credential.
-			let outputEnding: "complete" | "cut-off" = "cut-off";
-			const runSignal = signal ? AbortSignal.any([signal, logAbort.signal]) : logAbort.signal;
-			progress?.start();
-			try {
-				result = await runCommandVector(request.interpreterPath, vector, {
-					cwd: request.cwdExecution,
-					// The runner confines cwd to this root; an admitted outside cwd is its own root.
-					workspaceRoot: isSameOrDescendant(request.cwdExecution, workspaceRoot) ? workspaceRoot : request.cwdExecution,
-					timeoutMs: request.timeoutMs,
-					env: request.env,
-					signal: runSignal,
-					...(options?.shellSandbox === undefined ? {} : { shellSandbox: options.shellSandbox }),
-					...(options?.resourceLimits === undefined ? {} : { resourceLimits: options.resourceLimits }),
-					output: {
-						retainHeadBytes: 0,
-						retainTailBytes: RUN_SCRIPT_CAPS.resultTailBytes,
-						onStdout(chunk) {
-							const pending = logs.stdout.write(logMasks.stdout.push(chunk));
-							written.stdout += chunk.byteLength;
-							progress?.append("stdout", chunk);
-							return pending;
-						},
-						onStderr(chunk) {
-							const pending = logs.stderr.write(logMasks.stderr.push(chunk));
-							written.stderr += chunk.byteLength;
-							progress?.append("stderr", chunk);
-							return pending;
-						},
+						if (!result.aborted && !result.timedOut && !result.outputCapped) outputEnding = "complete";
+					}
+				} catch (error) {
+					// The runner threw or rejected instead of resolving: the run never
+					// produced a process outcome, but its directory exists and the
+					// manifest below says so instead of leaving an unexplained gap.
+					failure = error instanceof Error ? error.message : String(error);
+					result = runnerFailureResult(
+						request.interpreterPath,
+						vector,
+						request.cwdExecution,
+						startedAt,
+						startedMono,
+						written,
+						signal?.aborted === true || mailAbort.signal.aborted,
+					);
+				} finally {
+					// Whatever happened above, queued writes flush and both descriptors close once here.
+					progress?.settle();
+					await Promise.all([
+						logs.stdout.finish(logMasks.stdout.end(outputEnding)),
+						logs.stderr.finish(logMasks.stderr.end(outputEnding)),
+					]);
+				}
+				if (logWriteError !== null) {
+					result = { ...result, aborted: signal?.aborted === true, sinkError: result.sinkError ?? logWriteError };
+				}
+
+				// The tails and the logs are masked alike, so no copy of a credential the script printed stays readable.
+				result = {
+					...result,
+					stdout: maskCommandOutput(result.stdout, secrets, outputEnding),
+					stderr: maskCommandOutput(result.stderr, secrets, outputEnding),
+				};
+				const finishedAt = new Date();
+				const outcome = classifyOutcome(result);
+				const mailWon =
+					result.aborted && !result.timedOut && !result.outputCapped && logWriteError === null && isMailStopped();
+				const outputRefs: RunOutputRef[] = [];
+				for (const [index, ref] of request.outputs.entries()) {
+					outputRefs.push(
+						await captureOutputRef(workspaceRoot, ref.declared, outputsBefore[index] as RunFileRef, { signal }),
+					);
+				}
+				const declaredKeys = Object.keys(request.env).sort();
+				const manifest: RunManifest = {
+					version: 1,
+					runId: paths.runId,
+					tool: "run_script",
+					startedAt: startedAt.toISOString(),
+					finishedAt: finishedAt.toISOString(),
+					durationMs: result.durationMs,
+					script: {
+						path: request.scriptRelative,
+						realPath: request.scriptRealPath,
+						sha256: scriptHash.sha256,
+						...(scriptHash.hashOmitted === undefined ? {} : { hashOmitted: scriptHash.hashOmitted }),
+						bytes: request.scriptBytes,
 					},
-				});
-				if (!result.aborted && !result.timedOut && !result.outputCapped) outputEnding = "complete";
-			} catch (error) {
-				// The runner threw or rejected instead of resolving: the run never
-				// produced a process outcome, but its directory exists and the
-				// manifest below says so instead of leaving an unexplained gap.
-				failure = error instanceof Error ? error.message : String(error);
-				result = runnerFailureResult(
-					request.interpreterPath,
-					vector,
-					request.cwdExecution,
-					startedAt,
-					startedMono,
-					written,
-					signal?.aborted === true,
-				);
+					interpreter: {
+						name: request.interpreter,
+						resolvedPath: request.interpreterPath,
+						args: [...request.interpreterArgs],
+					},
+					argv: [result.file, ...result.args],
+					cwd: request.cwdRelative,
+					env: { declaredKeys, redactedKeys: declaredKeys.filter((key) => isSecretArgKey(key)) },
+					timeoutMs: request.timeoutMs,
+					outcome,
+					exitCode: result.exitCode,
+					leaderExit: result.leaderExit ?? null,
+					pipeDrainIncomplete: result.pipeDrainIncomplete === true,
+					signal: result.signal,
+					stdoutBytes: result.stdoutBytes ?? 0,
+					stderrBytes: result.stderrBytes ?? 0,
+					logs: { stdout: path.basename(paths.stdoutPath), stderr: path.basename(paths.stderrPath) },
+					inputs: inputRefs,
+					outputs: outputRefs,
+					cleanup: {
+						descendantsCleaned: result.descendantsCleaned === true,
+						incomplete: result.cleanupIncomplete === true,
+					},
+					...(failure === null ? {} : { failure }),
+				};
+				let manifestError: string | null = null;
+				try {
+					writeRunManifest(paths, manifest);
+				} catch (error) {
+					manifestError = error instanceof Error ? error.message : String(error);
+				}
+				const sweep = sweepRunRecords(workspaceRoot, { keep: RUN_RECORDS_DEFAULT_KEEP });
+
+				const runRelative = workspaceRelativePath(workspaceRoot, paths.dir) ?? paths.dir;
+				const stdoutRelative = workspaceRelativePath(workspaceRoot, paths.stdoutPath) ?? paths.stdoutPath;
+				const stderrRelative = workspaceRelativePath(workspaceRoot, paths.stderrPath) ?? paths.stderrPath;
+				const reportedExit = result.leaderExit ?? { code: result.exitCode, signal: result.signal };
+				const ending =
+					reportedExit.code !== null
+						? `exit ${reportedExit.code}`
+						: reportedExit.signal !== null
+							? `signal ${reportedExit.signal}`
+							: "did not start";
+				const headline = `run_script ${outcome}: ${label} (${ending}, ${formatElapsed(result.durationMs)})`;
+				const lines = [
+					...(mailWon ? [RUN_SCRIPT_URGENT_MAIL_STOP_STATUS] : []),
+					headline,
+					`run: ${runRelative}`,
+					streamLine(
+						"stdout",
+						manifest.stdoutBytes,
+						result.stdoutRetained === true,
+						stdoutRelative,
+						RUN_SCRIPT_CAPS.resultTailBytes,
+					),
+					streamLine(
+						"stderr",
+						manifest.stderrBytes,
+						result.stderrRetained === true,
+						stderrRelative,
+						RUN_SCRIPT_CAPS.resultTailBytes,
+					),
+					...refsTable("inputs", inputRefs),
+					...refsTable("outputs", outputRefs),
+					...tailSection("stdout", result.stdout),
+					...tailSection("stderr", result.stderr),
+				];
+				if (outcome === "timed-out") {
+					lines.push(
+						`the run timed out after ${request.timeoutMs}ms (SIGTERM, then SIGKILL); the logs end where the script was stopped`,
+					);
+				} else if (outcome === "aborted") {
+					lines.push(
+						mailWon
+							? "the run was stopped for urgent creator/operator mail; the logs end where the script was stopped"
+							: "the run was cancelled; the logs end where the script was stopped",
+					);
+				} else if (outcome === "spawn-failed") {
+					lines.push(`the interpreter did not start: ${failure ?? (result.stderr.trim() || "unknown spawn failure")}`);
+				}
+				// The tail sections hold the end of each stream, where a refused write reports itself.
+				const sandboxHint =
+					outcome === "succeeded" || options?.shellSandbox === undefined
+						? null
+						: mainSandboxWriteHint(`${result.stdout}\n${result.stderr}`, options.shellSandbox);
+				if (sandboxHint !== null) lines.push(sandboxHint);
+				const egressNote = egressResultNote(result.egress);
+				if (egressNote !== null) lines.push(egressNote);
+				if (result.resourceNote !== undefined) lines.push(result.resourceNote);
+				if (result.sinkError !== undefined) {
+					lines.push(`log write failed (${result.sinkError}); the script was stopped and the logs are incomplete`);
+				}
+				if (manifest.cleanup.descendantsCleaned) {
+					lines.push(
+						"processes the script started were still running in its process group after it ended; they were sent SIGTERM, then SIGKILL",
+					);
+				}
+				if (result.pipeDrainIncomplete) {
+					lines.push(
+						"output pipe draining incomplete after leader exit; logs may be incomplete and escaped processes are not contained",
+					);
+				}
+				if (manifest.cleanup.incomplete) {
+					lines.push(
+						`${result.failure ?? `process group cleanup incomplete: members were still present ${SAFE_EXEC_GROUP_TEARDOWN_BOUND_MS}ms after SIGKILL`}; check for stuck processes before trusting the outputs`,
+					);
+				}
+				if ((outcome === "cleanup-incomplete" || result.pipeDrainIncomplete) && outputRefs.length > 0) {
+					lines.push(
+						result.pipeDrainIncomplete
+							? "outputs listed above may still change; processes outside the original group may still be running"
+							: "outputs listed above may still change; processes the script started are still present",
+					);
+				} else if (outcome !== "succeeded" && outputRefs.length > 0) {
+					lines.push(
+						reportedExit.code === 0
+							? "outputs listed above may be partial; the run did not complete successfully"
+							: "outputs listed above may be partial; the script did not exit 0",
+					);
+				}
+				if (manifestError !== null) lines.push(`manifest write failed: ${manifestError}`);
+				const text = lines.join("\n");
+
+				const details = {
+					runId: paths.runId,
+					runDir: paths.dir,
+					manifestPath: paths.manifestPath,
+					outcome,
+					exitCode: result.exitCode,
+					leaderExit: result.leaderExit ?? null,
+					pipeDrainIncomplete: result.pipeDrainIncomplete === true,
+					signal: result.signal,
+					timedOut: result.timedOut,
+					aborted: result.aborted,
+					...(mailWon ? { abortCause: "urgent-mail" } : {}),
+					durationMs: result.durationMs,
+					stdoutBytes: manifest.stdoutBytes,
+					stderrBytes: manifest.stderrBytes,
+					stdoutPath: paths.stdoutPath,
+					stderrPath: paths.stderrPath,
+					script: { path: request.scriptRelative, sha256: scriptHash.sha256 },
+					argv: manifest.argv,
+					cwd: request.cwdRelative,
+					inputs: inputRefs,
+					outputs: outputRefs,
+					cleanup: manifest.cleanup,
+					sweep,
+					...(failure === null ? {} : { failure }),
+					...(manifestError === null ? {} : { manifestError }),
+					...(result.sandbox === undefined ? {} : { sandbox: result.sandbox }),
+				};
+				if (outcome === "succeeded" && manifestError === null) return { kind: "ok", output: text, details };
+				return { kind: "error", message: text, details };
 			} finally {
-				// Whatever happened above, queued writes flush and both descriptors close once here.
-				progress?.settle();
-				await Promise.all([
-					logs.stdout.finish(logMasks.stdout.end(outputEnding)),
-					logs.stderr.finish(logMasks.stderr.end(outputEnding)),
-				]);
+				detachMail();
 			}
-			if (logWriteError !== null) {
-				result = { ...result, aborted: signal?.aborted === true, sinkError: result.sinkError ?? logWriteError };
-			}
-
-			// The tails and the logs are masked alike, so no copy of a credential the script printed stays readable.
-			result = {
-				...result,
-				stdout: maskCommandOutput(result.stdout, secrets, outputEnding),
-				stderr: maskCommandOutput(result.stderr, secrets, outputEnding),
-			};
-			const finishedAt = new Date();
-			const outcome = classifyOutcome(result);
-			const outputRefs: RunOutputRef[] = [];
-			for (const [index, ref] of request.outputs.entries()) {
-				outputRefs.push(
-					await captureOutputRef(workspaceRoot, ref.declared, outputsBefore[index] as RunFileRef, { signal }),
-				);
-			}
-			const declaredKeys = Object.keys(request.env).sort();
-			const manifest: RunManifest = {
-				version: 1,
-				runId: paths.runId,
-				tool: "run_script",
-				startedAt: startedAt.toISOString(),
-				finishedAt: finishedAt.toISOString(),
-				durationMs: result.durationMs,
-				script: {
-					path: request.scriptRelative,
-					realPath: request.scriptRealPath,
-					sha256: scriptHash.sha256,
-					...(scriptHash.hashOmitted === undefined ? {} : { hashOmitted: scriptHash.hashOmitted }),
-					bytes: request.scriptBytes,
-				},
-				interpreter: {
-					name: request.interpreter,
-					resolvedPath: request.interpreterPath,
-					args: [...request.interpreterArgs],
-				},
-				argv: [result.file, ...result.args],
-				cwd: request.cwdRelative,
-				env: { declaredKeys, redactedKeys: declaredKeys.filter((key) => isSecretArgKey(key)) },
-				timeoutMs: request.timeoutMs,
-				outcome,
-				exitCode: result.exitCode,
-				leaderExit: result.leaderExit ?? null,
-				pipeDrainIncomplete: result.pipeDrainIncomplete === true,
-				signal: result.signal,
-				stdoutBytes: result.stdoutBytes ?? 0,
-				stderrBytes: result.stderrBytes ?? 0,
-				logs: { stdout: path.basename(paths.stdoutPath), stderr: path.basename(paths.stderrPath) },
-				inputs: inputRefs,
-				outputs: outputRefs,
-				cleanup: {
-					descendantsCleaned: result.descendantsCleaned === true,
-					incomplete: result.cleanupIncomplete === true,
-				},
-				...(failure === null ? {} : { failure }),
-			};
-			let manifestError: string | null = null;
-			try {
-				writeRunManifest(paths, manifest);
-			} catch (error) {
-				manifestError = error instanceof Error ? error.message : String(error);
-			}
-			const sweep = sweepRunRecords(workspaceRoot, { keep: RUN_RECORDS_DEFAULT_KEEP });
-
-			const runRelative = workspaceRelativePath(workspaceRoot, paths.dir) ?? paths.dir;
-			const stdoutRelative = workspaceRelativePath(workspaceRoot, paths.stdoutPath) ?? paths.stdoutPath;
-			const stderrRelative = workspaceRelativePath(workspaceRoot, paths.stderrPath) ?? paths.stderrPath;
-			const reportedExit = result.leaderExit ?? { code: result.exitCode, signal: result.signal };
-			const ending =
-				reportedExit.code !== null
-					? `exit ${reportedExit.code}`
-					: reportedExit.signal !== null
-						? `signal ${reportedExit.signal}`
-						: "did not start";
-			const headline = `run_script ${outcome}: ${label} (${ending}, ${formatElapsed(result.durationMs)})`;
-			const lines = [
-				headline,
-				`run: ${runRelative}`,
-				streamLine(
-					"stdout",
-					manifest.stdoutBytes,
-					result.stdoutRetained === true,
-					stdoutRelative,
-					RUN_SCRIPT_CAPS.resultTailBytes,
-				),
-				streamLine(
-					"stderr",
-					manifest.stderrBytes,
-					result.stderrRetained === true,
-					stderrRelative,
-					RUN_SCRIPT_CAPS.resultTailBytes,
-				),
-				...refsTable("inputs", inputRefs),
-				...refsTable("outputs", outputRefs),
-				...tailSection("stdout", result.stdout),
-				...tailSection("stderr", result.stderr),
-			];
-			if (outcome === "timed-out") {
-				lines.push(
-					`the run timed out after ${request.timeoutMs}ms (SIGTERM, then SIGKILL); the logs end where the script was stopped`,
-				);
-			} else if (outcome === "aborted") {
-				lines.push("the run was cancelled; the logs end where the script was stopped");
-			} else if (outcome === "spawn-failed") {
-				lines.push(`the interpreter did not start: ${failure ?? (result.stderr.trim() || "unknown spawn failure")}`);
-			}
-			// The tail sections hold the end of each stream, where a refused write reports itself.
-			const sandboxHint =
-				outcome === "succeeded" || options?.shellSandbox === undefined
-					? null
-					: mainSandboxWriteHint(`${result.stdout}\n${result.stderr}`, options.shellSandbox);
-			if (sandboxHint !== null) lines.push(sandboxHint);
-			const egressNote = egressResultNote(result.egress);
-			if (egressNote !== null) lines.push(egressNote);
-			if (result.resourceNote !== undefined) lines.push(result.resourceNote);
-			if (result.sinkError !== undefined) {
-				lines.push(`log write failed (${result.sinkError}); the script was stopped and the logs are incomplete`);
-			}
-			if (manifest.cleanup.descendantsCleaned) {
-				lines.push(
-					"processes the script started were still running in its process group after it ended; they were sent SIGTERM, then SIGKILL",
-				);
-			}
-			if (result.pipeDrainIncomplete) {
-				lines.push(
-					"output pipe draining incomplete after leader exit; logs may be incomplete and escaped processes are not contained",
-				);
-			}
-			if (manifest.cleanup.incomplete) {
-				lines.push(
-					`${result.failure ?? `process group cleanup incomplete: members were still present ${SAFE_EXEC_GROUP_TEARDOWN_BOUND_MS}ms after SIGKILL`}; check for stuck processes before trusting the outputs`,
-				);
-			}
-			if ((outcome === "cleanup-incomplete" || result.pipeDrainIncomplete) && outputRefs.length > 0) {
-				lines.push(
-					result.pipeDrainIncomplete
-						? "outputs listed above may still change; processes outside the original group may still be running"
-						: "outputs listed above may still change; processes the script started are still present",
-				);
-			} else if (outcome !== "succeeded" && outputRefs.length > 0) {
-				lines.push(
-					reportedExit.code === 0
-						? "outputs listed above may be partial; the run did not complete successfully"
-						: "outputs listed above may be partial; the script did not exit 0",
-				);
-			}
-			if (manifestError !== null) lines.push(`manifest write failed: ${manifestError}`);
-			const text = lines.join("\n");
-
-			const details = {
-				runId: paths.runId,
-				runDir: paths.dir,
-				manifestPath: paths.manifestPath,
-				outcome,
-				exitCode: result.exitCode,
-				leaderExit: result.leaderExit ?? null,
-				pipeDrainIncomplete: result.pipeDrainIncomplete === true,
-				signal: result.signal,
-				timedOut: result.timedOut,
-				aborted: result.aborted,
-				durationMs: result.durationMs,
-				stdoutBytes: manifest.stdoutBytes,
-				stderrBytes: manifest.stderrBytes,
-				stdoutPath: paths.stdoutPath,
-				stderrPath: paths.stderrPath,
-				script: { path: request.scriptRelative, sha256: scriptHash.sha256 },
-				argv: manifest.argv,
-				cwd: request.cwdRelative,
-				inputs: inputRefs,
-				outputs: outputRefs,
-				cleanup: manifest.cleanup,
-				sweep,
-				...(failure === null ? {} : { failure }),
-				...(manifestError === null ? {} : { manifestError }),
-				...(result.sandbox === undefined ? {} : { sandbox: result.sandbox }),
-			};
-			if (outcome === "succeeded" && manifestError === null) return { kind: "ok", output: text, details };
-			return { kind: "error", message: text, details };
 		},
 	};
 }

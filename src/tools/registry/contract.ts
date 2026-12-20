@@ -294,6 +294,18 @@ export interface OperatorMailChannel {
 	subscribe(onWake: () => void): () => void;
 }
 
+/**
+ * Foreground command-stop channel for explicit urgent mail from this session's direct creator or the operator.
+ * Only foreground `bash` and `run_script` invocations consult it; ordinary steers, auto-urgent replies, receipts,
+ * waiting-mail notices, held queues, and background shells never trigger it.
+ */
+export interface CommandInterruptChannel {
+	/** True while an unheld steer marked with command-stop authority is queued or in flight. */
+	pending(): boolean;
+	/** Subscribe to notifications when command-stop authority becomes pending. */
+	subscribe(onInterrupt: () => void): () => void;
+}
+
 export interface ToolInvokeOptions {
 	/**
 	 * Host-owned, ask_user only: the session-scope option the registry offers for the escape contained yolo just
@@ -330,6 +342,8 @@ export interface ToolInvokeOptions {
 	abortCause?: () => string | null;
 	/** Main session only: cooperative wait-yield channel for pending unheld operator `steer` mail. */
 	operatorMail?: OperatorMailChannel;
+	/** Main session only: foreground command-stop channel for explicit urgent creator or operator mail. */
+	commandInterrupt?: CommandInterruptChannel;
 	/**
 	 * The main session's background registry; a worker never sets it, so `bash` refuses `background: true` there (#58).
 	 */
