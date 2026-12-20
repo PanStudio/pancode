@@ -17,7 +17,7 @@ import { GLYPH } from "../theme/index.js";
 import { type RenderMemo, render as renderListOverlay } from "./list-overlay/compose.js";
 import type { DetailMemo } from "./list-overlay/detail-pane.js";
 import { hintEntries } from "./list-overlay/hints.js";
-import { type FilterMemo, filteredItems, type SelectionReserve } from "./list-overlay/rows.js";
+import { type FilterMemo, filteredItems, type RowProjection, type SelectionReserve } from "./list-overlay/rows.js";
 import type { ListOverlayItem, ListOverlayTab } from "./list-overlay-model.js";
 
 export interface ListOverlayOptions {
@@ -115,6 +115,8 @@ export class ListOverlayView implements Component {
 	armedAction: { key: string; id: string } | null = null;
 	viewportRows = 24;
 	selectedIndex = 0;
+	/** Id of the currently selected row, tracked independently so in-place array mutation before setItems still re-anchors on it. */
+	private selectedItemId: string | undefined = undefined;
 	filterText = "";
 	isFilterFocused = false;
 	showDetail = false;
@@ -178,10 +180,14 @@ export class ListOverlayView implements Component {
 	 * overlay frame's identity cache, since each frame returned a fresh array.
 	 */
 	filterMemo: FilterMemo | null = null;
+	/** Grouped rows and column widths for the current filtered list, rebuilt only when rows or query change. */
+	rowProjection: RowProjection | null = null;
 	/** Detail pane memo: one Markdown render per (item, width), not per frame. */
 	detailMemo: DetailMemo | null = null;
 	/** Rendered-frame memo keyed on every render input, for frame-cache identity. */
 	renderMemo: RenderMemo | null = null;
+	/** Bumped by invalidate() to force a repaint without clearing renderMemo's prior-frame sentinel. */
+	paintEpoch = 0;
 	/** Bumped on every keystroke routed into the filter input; part of the memo key. */
 	inputEpoch = 0;
 	/** Active tab id, or the empty string on an untabbed overlay. */
@@ -201,6 +207,7 @@ export class ListOverlayView implements Component {
 		if (options.initialFilter) {
 			this.input.setValue(options.initialFilter);
 		}
+		this.selectedItemId = filteredItems(this)[this.selectedIndex]?.id;
 		const tabs = options.tabs;
 		if (tabs && tabs.length > 0) {
 			const requested = tabs.find((tab) => tab.id === options.activeTabId);
@@ -320,9 +327,8 @@ export class ListOverlayView implements Component {
 		// After the rows, not before: setItems re-anchors the cursor on the id it
 		// was on, and on a tab switch that id belongs to a list the operator has
 		// left. A new tab starts at its first row.
-		this.selectedIndex = 0;
+		this.selectIndex(0);
 		this.listScrollOffset = 0;
-		this.detailScrollOffset = 0;
 		this.renderMemo = null;
 	}
 
@@ -359,22 +365,27 @@ export class ListOverlayView implements Component {
 	 * selected; on any other row it is a position in a document that is gone.
 	 */
 	setItems(items: ReadonlyArray<ListOverlayItem>): void {
-		const selectedId = filteredItems(this)[this.selectedIndex]?.id;
+		const selectedId = this.selectedItemId;
 		this.items = items;
 		this.itemsEpoch += 1;
 		this.filterMemo = null;
+		this.rowProjection = null;
+		this.detailMemo = null;
 		this.renderMemo = null;
-		const nextIndex = selectedId === undefined ? -1 : filteredItems(this).findIndex((item) => item.id === selectedId);
+		const nextFiltered = filteredItems(this);
+		const nextIndex = selectedId === undefined ? -1 : nextFiltered.findIndex((item) => item.id === selectedId);
 		if (nextIndex === -1) {
-			this.selectIndex(Math.max(0, Math.min(this.selectedIndex, filteredItems(this).length - 1)));
+			this.selectIndex(Math.max(0, Math.min(this.selectedIndex, nextFiltered.length - 1)));
 			return;
 		}
 		this.selectedIndex = nextIndex;
+		this.selectedItemId = nextFiltered[nextIndex]?.id;
 	}
 
 	selectIndex(index: number): void {
 		this.selectedIndex = index;
 		this.detailScrollOffset = 0;
+		this.selectedItemId = filteredItems(this)[index]?.id;
 	}
 
 	/**
@@ -699,6 +710,9 @@ export class ListOverlayView implements Component {
 	}
 
 	invalidate(): void {
+		this.rowProjection = null;
+		this.detailMemo = null;
+		this.paintEpoch += 1;
 		this.input.invalidate();
 	}
 }

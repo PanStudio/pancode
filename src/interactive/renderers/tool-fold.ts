@@ -189,11 +189,15 @@ function cellPathTail(full: string, cellBudget: number): string | null {
  * Fits a burst call's rendered object (including any backticks or ANSI styling) into `cellBudget` visible terminal
  * cells. Returns null when the budget cannot fit even a minimal abbreviated object.
  */
-function fitBurstObject(row: ReturnType<typeof resolveRow>, wholeObject: string, cellBudget: number): string | null {
+function fitBurstObject(
+	display: ReturnType<typeof objectDisplay>,
+	wholeObject: string,
+	wholeObjectWidth: number,
+	ellipsisWidth: number,
+	cellBudget: number,
+): string | null {
 	if (wholeObject.length === 0) return "";
-	if (visibleWidth(wholeObject) <= cellBudget) return wholeObject;
-	const ellipsisWidth = visibleWidth(GLYPH.ellipsis);
-	const display = objectDisplay(row, undefined, Number.MAX_SAFE_INTEGER);
+	if (wholeObjectWidth <= cellBudget) return wholeObject;
 	if (display !== null && display.style === "path") {
 		const tail = cellPathTail(display.full, cellBudget);
 		return tail === null ? null : theme.fg("toolTarget", tail);
@@ -218,8 +222,6 @@ function burstChildRow(wire: ToolExecutionFinished, width: number): string {
 	const scope = row.spec.scope?.(row.args, row.context) ?? null;
 	const cleanScope = scope === null ? null : sanitizeCallTargetText(scope);
 	const fullScopeText = cleanScope === null ? "" : ` in ${cleanScope}`;
-	const shortScopeText =
-		cleanScope === null ? "" : ` in ${truncateToWidth(cleanScope, ARG_PREVIEW_LIMIT, GLYPH.ellipsis)}`;
 	const wordsFor = (object: string, scopeText: string): string =>
 		releaseSpaces(`${verbWords}${object.length > 0 ? ` ${object}` : ""}${scopeText}`);
 	const ok = green(STATUS_OK_GLYPH);
@@ -228,72 +230,101 @@ function burstChildRow(wire: ToolExecutionFinished, width: number): string {
 	const wholeObject = rowObject(row, call, undefined, Number.MAX_SAFE_INTEGER);
 	const wholeWords = wordsFor(wholeObject, fullScopeText);
 	const wholeWidth = visibleWidth(wholeWords);
+	const wholeFull = fitMetricRow(wholeWords, fullRail, width, wholeWidth);
+	if (wholeFull !== null) return theme.base("toolSummary", wholeFull);
+
+	const narrow = width < NARROW_BURST_CONTENT_WIDTH;
+	if (narrow) {
+		const wholeOk = fitMetricRow(wholeWords, ok, width, wholeWidth);
+		if (wholeOk !== null) return theme.base("toolSummary", wholeOk);
+	}
+
+	const verbWidth = visibleWidth(verbWords);
+	const wholeObjectWidth = wholeObject.length > 0 ? visibleWidth(wholeObject) : 0;
 	const sepGap = wholeObject.length > 0 ? 1 : 0;
+	const ellipsisWidth = visibleWidth(GLYPH.ellipsis);
+	const display = objectDisplay(row, undefined, Number.MAX_SAFE_INTEGER);
+	const shortScopeText =
+		cleanScope === null ? "" : ` in ${truncateToWidth(cleanScope, ARG_PREVIEW_LIMIT, GLYPH.ellipsis)}`;
+	const shortScopeWidth = shortScopeText.length > 0 ? visibleWidth(shortScopeText) : 0;
+	const cleanScopeWidth = cleanScope === null ? 0 : visibleWidth(cleanScope);
+
 	// Fit any decorated/grapheme object to the exact visible cell budget remaining beside `rail` and `scopeText`.
-	const fitObjectFor = (rail: string, scopeText: string): { row: string; obj: string } | null => {
-		const objRoom = width - visibleWidth(rail) - 2 - visibleWidth(verbWords) - sepGap - visibleWidth(scopeText);
-		const obj = fitBurstObject(row, wholeObject, objRoom);
+	const fitObjectFor = (
+		rail: string,
+		railWidth: number,
+		scopeText: string,
+		scopeWidth: number,
+	): { row: string; obj: string } | null => {
+		const objRoom = width - railWidth - 2 - verbWidth - sepGap - scopeWidth;
+		const obj = fitBurstObject(display, wholeObject, wholeObjectWidth, ellipsisWidth, objRoom);
 		if (obj === null) return null;
 		const words = wordsFor(obj, scopeText);
 		const fitted = fitMetricRow(words, rail, width, visibleWidth(words));
 		return fitted === null ? null : { row: fitted, obj };
 	};
-	const display = objectDisplay(row, undefined, Number.MAX_SAFE_INTEGER);
-	const fitCutScope = (rail: string): { row: string; obj: string } | null => {
+	const fitCutScope = (rail: string, railWidth: number): { row: string; obj: string } | null => {
 		if (cleanScope === null) return null;
-		const scopeRoom = width - visibleWidth(rail) - 2 - visibleWidth(verbWords) - sepGap - visibleWidth(wholeObject) - 4;
-		if (scopeRoom < visibleWidth(GLYPH.ellipsis) + 1) return null;
-		return fitObjectFor(rail, ` in ${truncateToWidth(cleanScope, scopeRoom, GLYPH.ellipsis)}`);
+		const scopeRoom = width - railWidth - 2 - verbWidth - sepGap - wholeObjectWidth - 4;
+		if (scopeRoom < ellipsisWidth + 1) return null;
+		const cutScope = ` in ${truncateToWidth(cleanScope, scopeRoom, GLYPH.ellipsis)}`;
+		return fitObjectFor(rail, railWidth, cutScope, visibleWidth(cutScope));
 	};
 	// When both object and scope exceed the remaining rail room, split the budget between them before dropping the rail.
-	const fitJointObjectAndScope = (rail: string): { row: string; obj: string } | null => {
+	const fitJointObjectAndScope = (rail: string, railWidth: number): { row: string; obj: string } | null => {
 		if (cleanScope === null || wholeObject.length === 0) return null;
-		const ellipsisWidth = visibleWidth(GLYPH.ellipsis);
 		const minObj = display?.style === "code" ? 2 + ellipsisWidth + 1 : ellipsisWidth + 1;
-		const scopeFullWidth = visibleWidth(cleanScope);
-		const minScope = Math.min(scopeFullWidth, ellipsisWidth + 1);
-		const jointRoom = width - visibleWidth(rail) - 2 - visibleWidth(verbWords) - sepGap - 4;
+		const minScope = Math.min(cleanScopeWidth, ellipsisWidth + 1);
+		const jointRoom = width - railWidth - 2 - verbWidth - sepGap - 4;
 		if (jointRoom < minObj + minScope) return null;
-		const scopeShare = Math.min(scopeFullWidth, jointRoom - minObj, Math.max(minScope, Math.floor(jointRoom / 3)));
-		const cutScope = scopeShare >= scopeFullWidth ? cleanScope : truncateToWidth(cleanScope, scopeShare, GLYPH.ellipsis);
-		return fitObjectFor(rail, ` in ${cutScope}`);
+		const scopeShare = Math.min(cleanScopeWidth, jointRoom - minObj, Math.max(minScope, Math.floor(jointRoom / 3)));
+		const cutScope = scopeShare >= cleanScopeWidth ? cleanScope : truncateToWidth(cleanScope, scopeShare, GLYPH.ellipsis);
+		const scopeText = ` in ${cutScope}`;
+		return fitObjectFor(rail, railWidth, scopeText, visibleWidth(scopeText));
 	};
-	const wholeFull = fitMetricRow(wholeWords, fullRail, width, wholeWidth);
-	const wholeOk = fitMetricRow(wholeWords, ok, width, wholeWidth);
-	// Try the exact remaining scope budget before the fixed preview cap, then a joint object+scope split.
-	const railFit = fitCutScope(fullRail) ?? fitObjectFor(fullRail, shortScopeText) ?? fitJointObjectAndScope(fullRail);
-	// Shorten or drop scope before truncating a quoted pattern or path when fitting beside `✓`.
-	const okFit =
-		fitCutScope(ok) ??
-		fitObjectFor(ok, shortScopeText) ??
-		fitJointObjectAndScope(ok) ??
-		(shortScopeText.length > 0 ? fitObjectFor(ok, "") : null);
-	// On narrow panes (<76 cols), drop optional metrics whenever they cut a path's leaf that `✓` alone preserves intact.
-	const leaf =
-		display?.style === "path"
-			? (display.full
-					.replace(/[\\/]+$/u, "")
-					.split(/[\\/]/u)
-					.at(-1) ?? "")
-			: "";
-	const narrowRailRow =
-		width < NARROW_BURST_CONTENT_WIDTH &&
-		leaf.length > 0 &&
-		railFit !== null &&
-		okFit !== null &&
-		!stripTerminalSequences(railFit.obj).includes(leaf) &&
-		stripTerminalSequences(okFit.obj).includes(leaf)
-			? null
-			: (railFit?.row ?? null);
+	const fitForRail = (rail: string, railWidth: number): { row: string; obj: string } | null =>
+		fitCutScope(rail, railWidth) ??
+		fitObjectFor(rail, railWidth, shortScopeText, shortScopeWidth) ??
+		fitJointObjectAndScope(rail, railWidth);
+
+	const fullRailWidth = visibleWidth(fullRail);
+	const railFit = fitForRail(fullRail, fullRailWidth);
+	const computeOkFit = (): { row: string; obj: string } | null => {
+		const okWidth = visibleWidth(ok);
+		return fitForRail(ok, okWidth) ?? (shortScopeText.length > 0 ? fitObjectFor(ok, okWidth, "", 0) : null);
+	};
+
+	if (narrow) {
+		if (railFit !== null) {
+			// On narrow panes (<76 cols), drop optional metrics whenever they cut a path's leaf that `✓` alone preserves intact.
+			const leaf =
+				display?.style === "path"
+					? (display.full
+							.replace(/[\\/]+$/u, "")
+							.split(/[\\/]/u)
+							.at(-1) ?? "")
+					: "";
+			if (leaf.length === 0 || stripTerminalSequences(railFit.obj).includes(leaf)) {
+				return theme.base("toolSummary", railFit.row);
+			}
+			const okFit = computeOkFit();
+			if (okFit !== null && stripTerminalSequences(okFit.obj).includes(leaf)) {
+				return theme.base("toolSummary", okFit.row);
+			}
+			return theme.base("toolSummary", railFit.row);
+		}
+		const okFit = computeOkFit();
+		if (okFit !== null) return theme.base("toolSummary", okFit.row);
+	} else {
+		if (railFit !== null) return theme.base("toolSummary", railFit.row);
+		const wholeOk = fitMetricRow(wholeWords, ok, width, wholeWidth);
+		if (wholeOk !== null) return theme.base("toolSummary", wholeOk);
+		const okFit = computeOkFit();
+		if (okFit !== null) return theme.base("toolSummary", okFit.row);
+	}
+
 	const okElided = wordsFor(rowObject(row, call, width), shortScopeText);
-	// Wide/split panes (>=76 cols) elide long targets beside full metrics first, then retry the whole target beside `✓`;
-	// narrow panes (<76 cols) drop optional metrics before cutting a whole target or path leaf that fits beside `✓`.
-	const rowText =
-		wholeFull ??
-		(width < NARROW_BURST_CONTENT_WIDTH ? (wholeOk ?? narrowRailRow) : (railFit?.row ?? null ?? wholeOk)) ??
-		okFit?.row ??
-		fitMetricRow(okElided, ok, width) ??
-		packWithStatus(okElided, ok, width);
+	const rowText = fitMetricRow(okElided, ok, width) ?? packWithStatus(okElided, ok, width);
 	return theme.base("toolSummary", rowText);
 }
 
@@ -316,7 +347,10 @@ function renderExploreBurst(calls: readonly ToolExecutionFinished[], width: numb
 	const hidden = calls.length - shown.length;
 	if (hidden > 0) {
 		rows.push(
-			railedChild(railRow(toolMeta(`${GLYPH.ellipsis} ${hidden} more calls`), toolMeta("/views"), childWidth), width),
+			railedChild(
+				railRow(toolMeta(`${GLYPH.ellipsis} ${hidden} more calls`), theme.fg("guidance", "/views"), childWidth),
+				width,
+			),
 		);
 	}
 	return rows;

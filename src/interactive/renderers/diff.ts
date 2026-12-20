@@ -125,28 +125,53 @@ function styleGutter(gutter: string, kind: DiffViewRowKind, color: boolean, them
 	return theme.fg(gutterRole(kind), gutter);
 }
 
-/**
- * Intersect syntax token spans with inline change spans on `text`, painting each
- * atomic interval with `PancodeTheme`. Inline changed spans receive non-color
- * emphasis (`bold: true, underline: true`) so word diffs remain distinct without
- * background fills. Plain mode (`color === false`) emits zero ANSI sequences.
- */
-function paintAnnotatedText(
+function isOrderedNonOverlapping(spans: readonly { start: number; end: number }[], maxLen: number): boolean {
+	let prevEnd = 0;
+	for (let i = 0; i < spans.length; i += 1) {
+		const span = spans[i];
+		if (span === undefined) return false;
+		const { start, end } = span;
+		if (!Number.isInteger(start) || !Number.isInteger(end) || start < prevEnd || end <= start || end > maxLen) {
+			return false;
+		}
+		prevEnd = end;
+	}
+	return true;
+}
+
+function paintInterval(
+	chunk: string,
+	syntaxRole: SemanticRole | undefined,
+	inlineKind: InlineSpan["kind"] | undefined,
+	fallbackRole: SemanticRole | undefined,
+	theme: PancodeTheme,
+): string {
+	const fgRole: SemanticRole | undefined =
+		syntaxRole ??
+		(inlineKind === "add"
+			? "success"
+			: inlineKind === "del"
+				? "error"
+				: inlineKind === "change"
+					? (fallbackRole ?? "warning")
+					: fallbackRole);
+	if (inlineKind !== undefined) {
+		return theme.paint(chunk, {
+			...(fgRole !== undefined ? { fg: fgRole } : {}),
+			bold: true,
+			underline: true,
+		});
+	}
+	return fgRole !== undefined ? theme.fg(fgRole, chunk) : chunk;
+}
+
+function paintAnnotatedTextFallback(
 	text: string,
 	syntaxSpans: readonly CodeInkSpan[],
 	inlineSpans: readonly InlineSpan[],
-	rowKind: DiffViewRowKind,
-	color: boolean,
+	fallbackRole: SemanticRole | undefined,
 	theme: PancodeTheme,
 ): string {
-	if (!color) return expandTabs(text);
-	if (text.length === 0) return "";
-	const fallbackRole = defaultTextRole(rowKind);
-	if (syntaxSpans.length === 0 && inlineSpans.length === 0) {
-		const expanded = expandTabs(text);
-		return fallbackRole !== undefined ? theme.fg(fallbackRole, expanded) : expanded;
-	}
-
 	const pointSet = new Set<number>([0, text.length]);
 	for (const span of syntaxSpans) {
 		const s = Math.max(0, Math.min(text.length, span.start));
@@ -186,26 +211,61 @@ function paintAnnotatedText(
 				break;
 			}
 		}
-		const fgRole: SemanticRole | undefined =
-			syntaxRole ??
-			(inlineKind === "add"
-				? "success"
-				: inlineKind === "del"
-					? "error"
-					: inlineKind === "change"
-						? (fallbackRole ?? "warning")
-						: fallbackRole);
-		if (inlineKind !== undefined) {
-			out += theme.paint(chunk, {
-				...(fgRole !== undefined ? { fg: fgRole } : {}),
-				bold: true,
-				underline: true,
-			});
-		} else if (fgRole !== undefined) {
-			out += theme.fg(fgRole, chunk);
-		} else {
-			out += chunk;
+		out += paintInterval(chunk, syntaxRole, inlineKind, fallbackRole, theme);
+	}
+	return out;
+}
+
+/**
+ * Intersect syntax token spans with inline change spans on `text`, painting each
+ * atomic interval with `PancodeTheme`. Inline changed spans receive non-color
+ * emphasis (`bold: true, underline: true`) so word diffs remain distinct without
+ * background fills. Plain mode (`color === false`) emits zero ANSI sequences.
+ */
+function paintAnnotatedText(
+	text: string,
+	syntaxSpans: readonly CodeInkSpan[],
+	inlineSpans: readonly InlineSpan[],
+	rowKind: DiffViewRowKind,
+	color: boolean,
+	theme: PancodeTheme,
+): string {
+	if (!color) return expandTabs(text);
+	if (text.length === 0) return "";
+	const fallbackRole = defaultTextRole(rowKind);
+	if (syntaxSpans.length === 0 && inlineSpans.length === 0) {
+		const expanded = expandTabs(text);
+		return fallbackRole !== undefined ? theme.fg(fallbackRole, expanded) : expanded;
+	}
+	if (!isOrderedNonOverlapping(syntaxSpans, text.length) || !isOrderedNonOverlapping(inlineSpans, text.length)) {
+		return paintAnnotatedTextFallback(text, syntaxSpans, inlineSpans, fallbackRole, theme);
+	}
+
+	let out = "";
+	let pos = 0;
+	let si = 0;
+	let ii = 0;
+	const len = text.length;
+	while (pos < len) {
+		while (si < syntaxSpans.length && (syntaxSpans[si] as CodeInkSpan).end <= pos) si += 1;
+		while (ii < inlineSpans.length && (inlineSpans[ii] as InlineSpan).end <= pos) ii += 1;
+		const sSpan = si < syntaxSpans.length ? syntaxSpans[si] : undefined;
+		const iSpan = ii < inlineSpans.length ? inlineSpans[ii] : undefined;
+		const sActive = sSpan !== undefined && sSpan.start <= pos;
+		const iActive = iSpan !== undefined && iSpan.start <= pos;
+		let next = len;
+		if (sSpan !== undefined) {
+			const sBound = sActive ? sSpan.end : sSpan.start;
+			if (sBound < next) next = sBound;
 		}
+		if (iSpan !== undefined) {
+			const iBound = iActive ? iSpan.end : iSpan.start;
+			if (iBound < next) next = iBound;
+		}
+		if (next <= pos) break;
+		const chunk = expandTabs(text.slice(pos, next));
+		out += paintInterval(chunk, sActive ? sSpan.role : undefined, iActive ? iSpan.kind : undefined, fallbackRole, theme);
+		pos = next;
 	}
 	return out;
 }
@@ -309,26 +369,73 @@ function paintRowContent(
 	return body;
 }
 
-function wrapDiffRow(
+interface HangCacheEntry {
+	readonly styledHang: string;
+	readonly hangWidth: number;
+}
+
+const HANG_MEMO_LIMIT = 32;
+const MAX_CACHED_SCAN_LENGTH = 1024;
+
+function carriesEqual(a: CodeInkCarry, b: CodeInkCarry): boolean {
+	if (a.kind !== b.kind) return false;
+	return a.kind !== "triple" || (b.kind === "triple" && a.quote === b.quote);
+}
+
+function resolveHang(
+	kind: DiffViewRowKind,
+	gutterWidth: number,
+	color: boolean,
+	theme: PancodeTheme,
+	codeWrapWidth: number,
+	hangMemo: Map<string, HangCacheEntry>,
+): HangCacheEntry {
+	const key = `${kind}:${gutterWidth}`;
+	const hit = hangMemo.get(key);
+	if (hit !== undefined) return hit;
+	const hangSign = semanticSign(kind);
+	const hangSignWidth = visibleWidth(hangSign);
+	const pad = Math.max(0, gutterWidth - hangSignWidth - codeWrapWidth - 1);
+	const spaces = " ".repeat(pad);
+	let styledHang: string;
+	if (color) {
+		const styledSign = hangSign.length > 0 ? theme.fg(gutterRole(kind), hangSign) : "";
+		styledHang = `${styledSign}${spaces}${theme.fg("annotation", GLYPH.codeWrap)} `;
+	} else {
+		styledHang = `${hangSign}${spaces}${GLYPH.codeWrap} `;
+	}
+	const entry: HangCacheEntry = {
+		styledHang,
+		hangWidth: Math.max(gutterWidth, hangSignWidth + pad + codeWrapWidth + 1),
+	};
+	if (hangMemo.size < HANG_MEMO_LIMIT) hangMemo.set(key, entry);
+	return entry;
+}
+
+function pushWrappedDiffRow(
+	out: string[],
 	plainGutter: string,
 	styledContent: string,
 	kind: DiffViewRowKind,
 	bounded: number,
 	color: boolean,
 	theme: PancodeTheme,
-): string[] {
+	codeWrapWidth: number,
+	hangMemo: Map<string, HangCacheEntry>,
+): void {
 	const gutterWidth = visibleWidth(plainGutter);
 	const styledGutter = styleGutter(plainGutter, kind, color, theme);
 	if (gutterWidth === 0 || bounded - gutterWidth < MIN_HANGING_CONTENT) {
-		return wrapTextWithAnsi(`${styledGutter}${styledContent}`, bounded);
+		const wrapped = wrapTextWithAnsi(`${styledGutter}${styledContent}`, bounded);
+		for (let i = 0; i < wrapped.length; i += 1) out.push(wrapped[i] ?? "");
+		return;
 	}
-	const hangSign = semanticSign(kind);
-	const pad = Math.max(0, gutterWidth - visibleWidth(hangSign) - visibleWidth(GLYPH.codeWrap) - 1);
-	const plainHang = `${hangSign}${" ".repeat(pad)}${GLYPH.codeWrap} `;
-	const styledHang = styleGutter(plainHang, kind, color, theme);
-	const contentWidth = Math.max(1, bounded - Math.max(gutterWidth, visibleWidth(plainHang)));
+	const hang = resolveHang(kind, gutterWidth, color, theme, codeWrapWidth, hangMemo);
+	const contentWidth = Math.max(1, bounded - Math.max(gutterWidth, hang.hangWidth));
 	const wrapped = wrapTextWithAnsi(styledContent, contentWidth);
-	return wrapped.map((part, index) => `${index === 0 ? styledGutter : styledHang}${part}`);
+	for (let i = 0; i < wrapped.length; i += 1) {
+		out.push(`${i === 0 ? styledGutter : hang.styledHang}${wrapped[i] ?? ""}`);
+	}
 }
 
 /**
@@ -363,15 +470,45 @@ export function renderDiffViewModel(view: DiffViewModel, width: number, options:
 		view.kind === "code"
 			? (view.language ?? (view.filePath !== undefined ? codeInkLangForPath(view.filePath) : undefined))
 			: undefined;
+	const codeWrapWidth = visibleWidth(GLYPH.codeWrap);
+	const hangMemo = new Map<string, HangCacheEntry>();
 	let oldCarry: CodeInkCarry = START_CARRY;
 	let newCarry: CodeInkCarry = START_CARRY;
 	let fenceLanguage: string | undefined;
+	let lastScan: {
+		text: string;
+		language: string;
+		carryKind: CodeInkCarry["kind"];
+		carryQuote: string;
+		result: { spans: readonly CodeInkSpan[]; carry: CodeInkCarry };
+	} | null = null;
+	const scanLine = (
+		text: string,
+		language: string,
+		carry: CodeInkCarry,
+	): { spans: readonly CodeInkSpan[]; carry: CodeInkCarry } => {
+		if (text.length > MAX_CACHED_SCAN_LENGTH) return codeInkSpans(text, language, carry);
+		const carryQuote = carry.kind === "triple" ? carry.quote : "";
+		if (
+			lastScan !== null &&
+			lastScan.text === text &&
+			lastScan.language === language &&
+			lastScan.carryKind === carry.kind &&
+			lastScan.carryQuote === carryQuote
+		) {
+			return lastScan.result;
+		}
+		const result = codeInkSpans(text, language, carry);
+		lastScan = { text, language, carryKind: carry.kind, carryQuote, result };
+		return result;
+	};
 
 	const out: string[] = [];
 	for (const row of view.rows) {
 		if (row.kind === "elision" || row.kind === "header" || row.kind === "notice") {
 			oldCarry = START_CARRY;
 			newCarry = START_CARRY;
+			lastScan = null;
 			if (view.kind === "prose") {
 				if (row.kind === "header" && row.text.startsWith("```")) {
 					const tag = row.text.slice(3).trim();
@@ -386,25 +523,32 @@ export function renderDiffViewModel(view: DiffViewModel, width: number, options:
 		const activeLanguage = view.kind === "code" ? codeLanguage : view.kind === "prose" ? fenceLanguage : undefined;
 		if (color && activeLanguage !== undefined) {
 			if (row.kind === "del" || row.kind === "moved-out") {
-				const scanned = codeInkSpans(row.text, activeLanguage, oldCarry);
+				const scanned = scanLine(row.text, activeLanguage, oldCarry);
 				syntaxSpans = scanned.spans;
 				oldCarry = scanned.carry;
 			} else if (row.kind === "add" || row.kind === "moved-in") {
-				const scanned = codeInkSpans(row.text, activeLanguage, newCarry);
+				const scanned = scanLine(row.text, activeLanguage, newCarry);
 				syntaxSpans = scanned.spans;
 				newCarry = scanned.carry;
 			} else if (row.kind === "context") {
-				const scannedOld = codeInkSpans(row.text, activeLanguage, oldCarry);
-				const scannedNew = codeInkSpans(row.text, activeLanguage, newCarry);
-				syntaxSpans = scannedOld.spans;
-				oldCarry = scannedOld.carry;
-				newCarry = scannedNew.carry;
+				if (carriesEqual(oldCarry, newCarry)) {
+					const scanned = scanLine(row.text, activeLanguage, oldCarry);
+					syntaxSpans = scanned.spans;
+					oldCarry = scanned.carry;
+					newCarry = scanned.carry;
+				} else {
+					const scannedOld = scanLine(row.text, activeLanguage, oldCarry);
+					const scannedNew = scanLine(row.text, activeLanguage, newCarry);
+					syntaxSpans = scannedOld.spans;
+					oldCarry = scannedOld.carry;
+					newCarry = scannedNew.carry;
+				}
 			}
 		}
 
 		const plainGutter = formatGutter(row, maxDigits);
 		const styledContent = paintRowContent(row, syntaxSpans, color, theme);
-		out.push(...wrapDiffRow(plainGutter, styledContent, row.kind, bounded, color, theme));
+		pushWrappedDiffRow(out, plainGutter, styledContent, row.kind, bounded, color, theme, codeWrapWidth, hangMemo);
 	}
 	return out;
 }

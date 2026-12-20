@@ -77,15 +77,14 @@ export function renderDetail(
 		return [];
 	}
 	const all = detailLines(ctx, width, selectedItem);
-	const fit = (line: string): string => {
-		const w = visibleWidth(line);
-		if (w >= width) return truncateToWidth(line, width, GLYPH.ellipsis, true);
-		return line + " ".repeat(width - w);
-	};
 	if (all.length <= height) {
 		ctx.detailScrollOffset = 0;
 		ctx.detailPage = Math.max(1, height);
-		return all.map(fit);
+		const out: string[] = [];
+		for (let i = 0; i < all.length; i += 1) {
+			out.push(padLine(all[i] ?? "", width));
+		}
+		return out;
 	}
 	// A pinned head keeps the title, status and keys on screen; it gives way
 	// when it would leave fewer than two rows to scroll, because a pane that
@@ -104,30 +103,44 @@ export function renderDetail(
 			? Math.min(wanted, all.length)
 			: 0;
 	const divider = head > 0 ? 1 : 0;
-	const scrollable = all.slice(head > 0 && blankAfter(head) ? head + 1 : head);
+	const bodyStart = head > 0 && blankAfter(head) ? head + 1 : head;
+	const bodyCount = Math.max(0, all.length - bodyStart);
 	const below = height - head - divider;
 	const withPosition = below >= 2;
 	const page = withPosition ? below - 1 : Math.max(1, below);
-	const maxScrollOffset = Math.max(0, scrollable.length - page);
+	const maxScrollOffset = Math.max(0, bodyCount - page);
 	ctx.detailScrollOffset = Math.max(0, Math.min(ctx.detailScrollOffset, maxScrollOffset));
 	ctx.detailPage = page;
-	const headRows = all.slice(0, head).map(fit);
-	ctx.detailHeadText = stripTerminalSequences(headRows.join("\n"));
-	if (divider > 0) headRows.push(pancodeTheme().fg("divider", GLYPH.rule.repeat(Math.max(1, width))));
-	const window = scrollable.slice(ctx.detailScrollOffset, ctx.detailScrollOffset + page).map(fit);
-	if (!withPosition) return [...headRows, ...window];
-	const position = padLine(
-		positionRow(
-			pancodeTheme(),
-			{
-				start: ctx.detailScrollOffset + 1,
-				end: ctx.detailScrollOffset + window.length,
-				total: scrollable.length,
-				keys: ["PgUp/PgDn scroll"],
-			},
-			width,
-		),
-		width,
-	);
-	return [...headRows, ...window, position];
+	const out: string[] = [];
+	if (head > 0) {
+		for (let i = 0; i < head; i += 1) {
+			out.push(padLine(all[i] ?? "", width));
+		}
+		ctx.detailHeadText = stripTerminalSequences(out.join("\n"));
+	}
+	if (divider > 0) out.push(pancodeTheme().fg("divider", GLYPH.rule.repeat(Math.max(1, width))));
+	const windowStart = bodyStart + ctx.detailScrollOffset;
+	const windowEnd = Math.min(all.length, windowStart + page);
+	for (let i = windowStart; i < windowEnd; i += 1) {
+		out.push(padLine(all[i] ?? "", width));
+	}
+	const windowLength = Math.max(0, windowEnd - windowStart);
+	if (withPosition) {
+		out.push(
+			padLine(
+				positionRow(
+					pancodeTheme(),
+					{
+						start: ctx.detailScrollOffset + 1,
+						end: ctx.detailScrollOffset + windowLength,
+						total: bodyCount,
+						keys: ["PgUp/PgDn scroll"],
+					},
+					width,
+				),
+				width,
+			),
+		);
+	}
+	return out;
 }

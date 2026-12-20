@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { escapeTerminalControls } from "../../../core/terminal-controls.js";
 import type { DecisionPresentation } from "../../../domains/safety/decision-presentation.js";
-import { type SelectList, type TUI, visibleWidth, wrapTextWithAnsi } from "../../../engine/tui.js";
+import { type SelectList, type TUI, truncateToWidth, visibleWidth, wrapTextWithAnsi } from "../../../engine/tui.js";
 import type { AskUserAnswer, AskUserQuestion } from "../../../tools/ask-user.js";
 import type { ToolInvokeOptions } from "../../../tools/registry/contract.js";
 import type { EscapeLayers } from "../../escape-layers.js";
@@ -118,14 +118,18 @@ export function renderBody(ctx: AskUserBodyLayoutState, width: number, hasMenu: 
 	if (ctx.phase !== "asking") return renderWaiting(ctx, safeWidth, maxRows);
 	const question = ctx.currentQuestion();
 	if (!question) return emptyState(pancodeTheme(), "No questions.", safeWidth);
+	const theme = pancodeTheme();
+	const questionRows: readonly string[] = formatAskUserQuestion(question.question, safeWidth).map((line) =>
+		theme.fg("decisionQuestion", line),
+	);
 	const compact = maxRows <= COMPACT_BODY_ROWS;
 	for (const fit of BODY_FITS) {
-		const attempt = composeSettled(ctx, question, safeWidth, hasMenu, maxRows, fit);
+		const attempt = composeSettled(ctx, questionRows, safeWidth, hasMenu, maxRows, fit);
 		if (attempt.fits) return attempt.rows;
 	}
 	// Nothing lists every choice whole, so the list windows around the focused one; a short card gives the window
 	// its header and legend rows too.
-	return composeSettled(ctx, question, safeWidth, hasMenu, maxRows, compact ? BARE_FIT : TIGHT_FIT).rows;
+	return composeSettled(ctx, questionRows, safeWidth, hasMenu, maxRows, compact ? BARE_FIT : TIGHT_FIT).rows;
 }
 
 /**
@@ -139,24 +143,24 @@ export function renderBody(ctx: AskUserBodyLayoutState, width: number, hasMenu: 
  */
 function composeSettled(
 	ctx: AskUserBodyLayoutState,
-	question: AskUserQuestion,
+	questionRows: readonly string[],
 	width: number,
 	hasMenu: boolean,
 	maxRows: number,
 	fit: BodyFit,
 ): { rows: string[]; fits: boolean } {
 	const overflowed = ctx.questionOverflows;
-	const attempt = composeBody(ctx, question, width, hasMenu, maxRows, fit);
+	const attempt = composeBody(ctx, questionRows, width, hasMenu, maxRows, fit);
 	if (ctx.questionOverflows === overflowed) return attempt;
-	const settled = composeBody(ctx, question, width, hasMenu, maxRows, fit);
+	const settled = composeBody(ctx, questionRows, width, hasMenu, maxRows, fit);
 	if (ctx.questionOverflows !== overflowed) return settled;
 	ctx.questionOverflows = true;
-	return composeBody(ctx, question, width, hasMenu, maxRows, fit, true);
+	return composeBody(ctx, questionRows, width, hasMenu, maxRows, fit, true);
 }
 
 function composeBody(
 	ctx: AskUserBodyLayoutState,
-	question: AskUserQuestion,
+	questionRows: readonly string[],
 	width: number,
 	hasMenu: boolean,
 	maxRows: number,
@@ -197,10 +201,7 @@ function composeBody(
 			];
 	const details = renderDecisionContext(ctx, width);
 	const status = ctx.status.length > 0 ? wrapTextWithAnsi(statusChip(theme, "warning", ctx.status), width) : [];
-	const body = [
-		...(ctx.harnessInterview?.intro?.(width) ?? []),
-		...formatAskUserQuestion(question.question, width).map((line) => theme.fg("decisionQuestion", line)),
-	];
+	const body = [...(ctx.harnessInterview?.intro?.(width) ?? []), ...questionRows];
 	const fixedTop = [...strip, ...details];
 	// The question is what the options answer, so it is sized first: it keeps up
 	// to three fifths of the rows the chrome leaves before the options are laid
@@ -374,9 +375,81 @@ function positionWords(ctx: AskUserBodyLayoutState): string {
 	return parts.join(SEP);
 }
 
+function fitActiveStripAtom(
+	theme: ReturnType<typeof pancodeTheme>,
+	activeIndex: number,
+	title: string,
+	fullAtom: string,
+	maxWidth: number,
+): string {
+	if (visibleWidth(fullAtom) <= maxWidth) return fullAtom;
+	const numberLabel = `Q${activeIndex + 1}`;
+	const cursorWidth = visibleWidth(GLYPH.cursor);
+	const prefixPlain = `${GLYPH.cursor} ${numberLabel}`;
+	const prefixWidth = visibleWidth(prefixPlain);
+	const cursorStyled = theme.fg("selectedOption", GLYPH.cursor);
+	if (prefixWidth > maxWidth) {
+		if (maxWidth <= cursorWidth) {
+			return theme.fg("selectedOption", truncateToWidth(GLYPH.cursor, maxWidth, "", false));
+		}
+		const spacedRoom = maxWidth - cursorWidth - 1;
+		if (spacedRoom >= 2) {
+			const num = truncateToWidth(numberLabel, spacedRoom, "", false);
+			return `${cursorStyled} ${theme.style("selectedOption", num, { bold: true })}`;
+		}
+		const num = truncateToWidth(numberLabel, maxWidth - cursorWidth, "", false);
+		return `${cursorStyled}${theme.style("selectedOption", num, { bold: true })}`;
+	}
+	const prefixStyled = `${cursorStyled} ${theme.style("selectedOption", numberLabel, { bold: true })}`;
+	const titleRoom = maxWidth - prefixWidth - 1;
+	if (titleRoom <= 0 || title.length === 0) return prefixStyled;
+	if (visibleWidth(title) <= titleRoom) {
+		return `${prefixStyled} ${theme.style("selectedOption", title, { bold: true })}`;
+	}
+	const ellipsisWidth = visibleWidth(GLYPH.ellipsis);
+	if (titleRoom <= ellipsisWidth) return prefixStyled;
+	const fittedTitle = truncateToWidth(title, titleRoom, GLYPH.ellipsis, false);
+	if (visibleWidth(fittedTitle) === 0) return prefixStyled;
+	return `${prefixStyled} ${theme.style("selectedOption", fittedTitle, { bold: true })}`;
+}
+
+function packAtomsInTwoRows(
+	atoms: readonly { text: string; width: number }[],
+	sep: string,
+	sepWidth: number,
+	width: number,
+): string[] | null {
+	const row1: string[] = [];
+	const row2: string[] = [];
+	let w1 = 0;
+	let w2 = 0;
+	let onSecond = false;
+	for (const atom of atoms) {
+		if (atom.width > width) return null;
+		if (!onSecond) {
+			const nextW = row1.length === 0 ? atom.width : w1 + sepWidth + atom.width;
+			if (nextW <= width) {
+				row1.push(atom.text);
+				w1 = nextW;
+				continue;
+			}
+			onSecond = true;
+		}
+		const nextW = row2.length === 0 ? atom.width : w2 + sepWidth + atom.width;
+		if (nextW > width) return null;
+		row2.push(atom.text);
+		w2 = nextW;
+	}
+	if (row1.length === 0) return null;
+	return row2.length > 0 ? [row1.join(sep), row2.join(sep)] : [row1.join(sep)];
+}
+
 function renderQuestionStrip(ctx: AskUserBodyLayoutState, width: number, spacing = true): string[] {
 	const theme = pancodeTheme();
 	if (ctx.questions.length <= 1) return [];
+	const safeWidth = Math.max(1, width);
+	const sep = dotSep(theme);
+	const sepWidth = visibleWidth(sep);
 	const parts = ctx.questions.map((question, index) => {
 		const state = ctx.states[index];
 		const active = index === ctx.index;
@@ -394,7 +467,75 @@ function renderQuestionStrip(ctx: AskUserBodyLayoutState, width: number, spacing
 		return `${mark}${title}`;
 	});
 	const round = ctx.roundsAnswered > 0 ? [theme.fg("annotation", `Round ${ctx.roundsAnswered + 1}`)] : [];
-	const strip = wrapTextWithAnsi([...round, ...parts].join(dotSep(theme)), width).slice(0, 2);
+	const full = wrapTextWithAnsi([...round, ...parts].join(sep), safeWidth);
+	if (full.length <= 2) return spacing ? [...full, ""] : full;
+	// Once the full strip exceeds two rows, drop any duplicate round prefix (the position row states it)
+	// and pack whole atoms around the active question so `❯ Qn` is never split across lines.
+	const activeIndex = Math.max(0, Math.min(ctx.index, parts.length - 1));
+	const activeQuestion = ctx.questions[activeIndex];
+	const activeFull = parts[activeIndex] ?? "";
+	const activeTitle = activeQuestion ? compactTitle(activeQuestion) : "";
+	const moreText = theme.fg("annotation", GLYPH.ellipsis);
+	const moreAtom = { text: moreText, width: visibleWidth(GLYPH.ellipsis) };
+	const atoms = parts.map((text, index) => {
+		if (index === activeIndex) {
+			const fitted = fitActiveStripAtom(theme, activeIndex, activeTitle, activeFull, safeWidth);
+			return { text: fitted, width: visibleWidth(fitted) };
+		}
+		return { text, width: visibleWidth(text) };
+	});
+	const packSlice = (lo: number, hi: number, leadingMore: boolean, trailingMore: boolean): string[] | null => {
+		const seq: Array<{ text: string; width: number }> = [];
+		if (leadingMore) seq.push(moreAtom);
+		for (let i = lo; i <= hi; i += 1) {
+			const atom = atoms[i];
+			if (atom !== undefined) seq.push(atom);
+		}
+		if (trailingMore) seq.push(moreAtom);
+		return packAtomsInTwoRows(seq, sep, sepWidth, safeWidth);
+	};
+	let lo = activeIndex;
+	let hi = activeIndex;
+	let strip = packSlice(lo, hi, false, false) ?? [atoms[activeIndex]?.text ?? ""];
+	let grew = true;
+	while (grew) {
+		grew = false;
+		const canRight = hi + 1 < atoms.length;
+		const canLeft = lo - 1 >= 0;
+		if (!canRight && !canLeft) break;
+		const distRight = canRight ? hi + 1 - activeIndex : Number.POSITIVE_INFINITY;
+		const distLeft = canLeft ? activeIndex - (lo - 1) : Number.POSITIVE_INFINITY;
+		const order: ReadonlyArray<"left" | "right"> = distRight <= distLeft ? ["right", "left"] : ["left", "right"];
+		for (const side of order) {
+			if (side === "right" && canRight) {
+				const next = packSlice(lo, hi + 1, false, false);
+				if (next !== null) {
+					hi += 1;
+					strip = next;
+					grew = true;
+					break;
+				}
+			} else if (side === "left" && canLeft) {
+				const next = packSlice(lo - 1, hi, false, false);
+				if (next !== null) {
+					lo -= 1;
+					strip = next;
+					grew = true;
+					break;
+				}
+			}
+		}
+	}
+	// Only add omission markers after choosing kept neighbors, and only where they fit in the remaining two-row space.
+	const hasLeft = lo > 0;
+	const hasRight = hi < atoms.length - 1;
+	if (hasLeft && hasRight) {
+		strip = packSlice(lo, hi, true, true) ?? packSlice(lo, hi, false, true) ?? packSlice(lo, hi, true, false) ?? strip;
+	} else if (hasLeft) {
+		strip = packSlice(lo, hi, true, false) ?? strip;
+	} else if (hasRight) {
+		strip = packSlice(lo, hi, false, true) ?? strip;
+	}
 	return spacing ? [...strip, ""] : strip;
 }
 

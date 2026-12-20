@@ -19,6 +19,7 @@ import {
 	positionRow,
 	selectionRow,
 } from "../../theme/index.js";
+import { skinEpoch } from "../../theme/tokens.js";
 import type { ListOverlayItem, RenderedRow } from "../list-overlay-model.js";
 import { groupedByBestMatch, NARROW_ROW_WIDTH } from "../list-overlay-model.js";
 import { type DetailMemo, detailLines, padLine } from "./detail-pane.js";
@@ -47,6 +48,33 @@ export interface SelectionReserve {
 	rows: number;
 }
 
+interface ColumnMeasurement {
+	readonly innerWidth: number;
+	readonly tier: number;
+	readonly epoch: number;
+	readonly lead: number;
+	readonly meta: number;
+	cut: boolean | null;
+}
+
+export interface FrameColumnCache {
+	lead: number | null;
+	meta: number | null;
+	cut: boolean | null;
+}
+
+export interface RowProjection {
+	readonly source: ReadonlyArray<ListOverlayItem>;
+	readonly itemsEpoch: number;
+	readonly query: string;
+	readonly rows: readonly RenderedRow[];
+	readonly rowOfItem: Int32Array;
+	readonly itemPrefix: Uint32Array;
+	readonly hasDynamicCells: boolean;
+	readonly hasDynamicMeta: boolean;
+	columns: ColumnMeasurement | null;
+}
+
 /** The ListOverlayView members row filtering and list rendering read and write. */
 export interface ListOverlayRowsState {
 	readonly options: {
@@ -61,6 +89,7 @@ export interface ListOverlayRowsState {
 	readonly filterText: string;
 	readonly selectedIndex: number;
 	filterMemo: FilterMemo | null;
+	rowProjection: RowProjection | null;
 	selectionReserve: SelectionReserve;
 	listScrollOffset: number;
 	listPage: number;
@@ -184,10 +213,11 @@ function focusLineRows(width: number, focused: ListOverlayItem | undefined): str
 			index === 0 ? `${theme.fg("menuOption", lead)}  ${row}` : `${" ".repeat(textColumn)}${row}`,
 		);
 	} else if (cells) {
-		wrapped = [
-			...wrapTextWithAnsi(theme.fg("menuOption", lead), room).slice(0, 1),
-			...wrapTextWithAnsi(theme.fg("menuDescription", cells.text), room),
-		];
+		const fittedLead =
+			visibleWidth(lead) <= room
+				? theme.fg("menuOption", lead)
+				: theme.fg("menuOption", truncateToWidth(lead, room, GLYPH.ellipsis, false));
+		wrapped = [fittedLead, ...wrapTextWithAnsi(theme.fg("menuDescription", cells.text), room)];
 	}
 	for (let index = 0; index < FOCUS_LINE_ROWS - 1; index += 1) {
 		const row = wrapped[index] ?? "";
@@ -244,41 +274,50 @@ function reservedSelectionBlock(
 	return rows;
 }
 
-/** The list's rows in draw order: each group header, then its items. */
-export function renderedRowsFor(filteredItems: ReadonlyArray<ListOverlayItem>): RenderedRow[] {
+function hasAccessorProperty(obj: object, prop: string): boolean {
+	let current: object | null = obj;
+	while (current !== null && current !== Object.prototype) {
+		const desc = Object.getOwnPropertyDescriptor(current, prop);
+		if (desc !== undefined) return typeof desc.get === "function";
+		current = Object.getPrototypeOf(current) as object | null;
+	}
+	return false;
+}
+
+/** Fallback row builder preserving legacy indexOf-last semantics when duplicate item references appear. */
+function buildRowsWithDuplicateFallback(source: ReadonlyArray<ListOverlayItem>): RenderedRow[] {
 	const uniqueGroups: string[] = [];
 	const seenGroups = new Set<string>();
-	// A search has already put the best group first; with no search this is the list's own order.
-	for (const item of filteredItems) {
-		if (item.group && !seenGroups.has(item.group)) {
-			seenGroups.add(item.group);
-			uniqueGroups.push(item.group);
-		}
-	}
-
 	const grouped = new Map<string | undefined, ListOverlayItem[]>();
-	for (const item of filteredItems) {
-		const g = item.group;
-		if (!grouped.has(g)) {
-			grouped.set(g, []);
-		}
-		grouped.get(g)?.push(item);
-	}
-
-	// Indexes come from one pass over the filtered rows; `indexOf` per row
-	// made a five-thousand-row list quadratic on every keystroke.
 	const indexOf = new Map<ListOverlayItem, number>();
-	for (const [index, item] of filteredItems.entries()) indexOf.set(item, index);
+	for (let index = 0; index < source.length; index += 1) {
+		const item = source[index];
+		if (item === undefined) continue;
+		indexOf.set(item, index);
+		const g = item.group;
+		if (g && !seenGroups.has(g)) {
+			seenGroups.add(g);
+			uniqueGroups.push(g);
+		}
+		let bucket = grouped.get(g);
+		if (bucket === undefined) {
+			bucket = [];
+			grouped.set(g, bucket);
+		}
+		bucket.push(item);
+	}
 	const renderedRows: RenderedRow[] = [];
-	if (grouped.has(undefined)) {
-		for (const item of grouped.get(undefined) ?? []) {
+	const ungrouped = grouped.get(undefined);
+	if (ungrouped !== undefined) {
+		for (const item of ungrouped) {
 			renderedRows.push({ type: "item", item, itemIndex: indexOf.get(item) ?? -1 });
 		}
 	}
 	for (const group of uniqueGroups) {
-		if (grouped.has(group)) {
+		const bucket = grouped.get(group);
+		if (bucket !== undefined) {
 			renderedRows.push({ type: "group", groupName: group });
-			for (const item of grouped.get(group) ?? []) {
+			for (const item of bucket) {
 				renderedRows.push({ type: "item", item, itemIndex: indexOf.get(item) ?? -1 });
 			}
 		}
@@ -286,13 +325,179 @@ export function renderedRowsFor(filteredItems: ReadonlyArray<ListOverlayItem>): 
 	return renderedRows;
 }
 
+/**
+ * Grouped list rows, item-to-row lookup and selectable-row prefix counts for the current filtered list,
+ * cached on the view until the filtered identity, items epoch or query changes.
+ */
+export function rowProjectionFor(
+	ctx: Pick<ListOverlayRowsState, "filterText" | "itemsEpoch" | "rowProjection">,
+	source: ReadonlyArray<ListOverlayItem>,
+): RowProjection {
+	const query = ctx.filterText.trim();
+	const existing = ctx.rowProjection;
+	if (
+		existing !== null &&
+		existing.source === source &&
+		existing.itemsEpoch === ctx.itemsEpoch &&
+		existing.query === query
+	) {
+		return existing;
+	}
+	const ungrouped: Array<{ item: ListOverlayItem; index: number }> = [];
+	const grouped = new Map<string, Array<{ item: ListOverlayItem; index: number }>>();
+	const seenItems = new Set<ListOverlayItem>();
+	let hasDuplicates = false;
+	let hasDynamicMeta = false;
+	let hasDynamicCells = false;
+	for (let index = 0; index < source.length; index += 1) {
+		const item = source[index];
+		if (item === undefined) continue;
+		if (!hasDuplicates) {
+			if (seenItems.has(item)) hasDuplicates = true;
+			else seenItems.add(item);
+		}
+		if (!hasDynamicMeta && hasAccessorProperty(item, "meta")) hasDynamicMeta = true;
+		if (!hasDynamicCells) {
+			if (hasAccessorProperty(item, "cells")) {
+				hasDynamicCells = true;
+			} else if (item.cells !== undefined) {
+				if (
+					hasAccessorProperty(item.cells, "lead") ||
+					hasAccessorProperty(item.cells, "narrowLead") ||
+					hasAccessorProperty(item.cells, "text")
+				) {
+					hasDynamicCells = true;
+				}
+			}
+		}
+		const group = item.group;
+		if (group === undefined) {
+			ungrouped.push({ item, index });
+		} else if (group.length > 0) {
+			let bucket = grouped.get(group);
+			if (bucket === undefined) {
+				bucket = [];
+				grouped.set(group, bucket);
+			}
+			bucket.push({ item, index });
+		}
+	}
+	let rows: RenderedRow[];
+	if (hasDuplicates) {
+		rows = buildRowsWithDuplicateFallback(source);
+	} else {
+		rows = [];
+		for (const entry of ungrouped) {
+			rows.push({ type: "item", item: entry.item, itemIndex: entry.index });
+		}
+		for (const [groupName, bucket] of grouped) {
+			rows.push({ type: "group", groupName });
+			for (const entry of bucket) {
+				rows.push({ type: "item", item: entry.item, itemIndex: entry.index });
+			}
+		}
+	}
+	const rowOfItem = new Int32Array(source.length);
+	rowOfItem.fill(-1);
+	const itemPrefix = new Uint32Array(rows.length + 1);
+	let selectable = 0;
+	for (let rowIndex = 0; rowIndex < rows.length; rowIndex += 1) {
+		itemPrefix[rowIndex] = selectable;
+		const row = rows[rowIndex];
+		if (row?.type === "item") {
+			selectable += 1;
+			const itemIndex = row.itemIndex;
+			if (itemIndex !== undefined && itemIndex >= 0 && itemIndex < rowOfItem.length && rowOfItem[itemIndex] === -1) {
+				rowOfItem[itemIndex] = rowIndex;
+			}
+		}
+	}
+	itemPrefix[rows.length] = selectable;
+	const projection: RowProjection = {
+		source,
+		itemsEpoch: ctx.itemsEpoch,
+		query,
+		rows,
+		rowOfItem,
+		itemPrefix,
+		hasDynamicCells,
+		hasDynamicMeta,
+		columns: null,
+	};
+	ctx.rowProjection = projection;
+	return projection;
+}
+
+function resolveColumns(
+	projection: RowProjection,
+	innerWidth: number,
+	frameColumns: Map<number, FrameColumnCache> | undefined,
+): { lead: number; metaColumn: number; isCut: () => boolean } {
+	const items = projection.source;
+	const tier = tierRevision();
+	const epoch = skinEpoch();
+	const dynamicMeta = projection.hasDynamicMeta || projection.hasDynamicCells;
+	let cols = projection.columns;
+	if (cols === null || cols.innerWidth !== innerWidth || cols.tier !== tier || cols.epoch !== epoch) {
+		cols = {
+			innerWidth,
+			tier,
+			epoch,
+			lead: projection.hasDynamicCells ? -1 : leadWidth(innerWidth, items),
+			meta: dynamicMeta ? -1 : metaWidth(items),
+			cut: null,
+		};
+		projection.columns = cols;
+	}
+	if (!dynamicMeta) {
+		const settled = cols;
+		return {
+			lead: settled.lead,
+			metaColumn: settled.meta,
+			isCut: () => {
+				if (settled.cut === null) settled.cut = anyRowCut(innerWidth, items, settled.lead);
+				return settled.cut;
+			},
+		};
+	}
+	let frameEntry = frameColumns?.get(innerWidth);
+	if (frameEntry === undefined) {
+		frameEntry = { lead: null, meta: null, cut: null };
+		frameColumns?.set(innerWidth, frameEntry);
+	}
+	let lead: number;
+	if (projection.hasDynamicCells) {
+		if (frameEntry.lead === null) frameEntry.lead = leadWidth(innerWidth, items);
+		lead = frameEntry.lead;
+	} else {
+		lead = cols.lead;
+	}
+	if (frameEntry.meta === null) frameEntry.meta = metaWidth(items);
+	const metaColumn = frameEntry.meta;
+	const settled = cols;
+	const frameBox = frameEntry;
+	return {
+		lead,
+		metaColumn,
+		isCut: () => {
+			if (projection.hasDynamicCells) {
+				if (frameBox.cut === null) frameBox.cut = anyRowCut(innerWidth, items, lead);
+				return frameBox.cut;
+			}
+			if (settled.cut === null) settled.cut = anyRowCut(innerWidth, items, lead);
+			return settled.cut;
+		},
+	};
+}
+
 export function renderList(
 	ctx: ListOverlayRowsState,
 	width: number,
 	listMaxLines: number,
 	filteredItems: ReadonlyArray<ListOverlayItem>,
-	renderedRows: ReadonlyArray<RenderedRow>,
+	projection: RowProjection,
 	focusLine = false,
+	frameColumns?: Map<number, FrameColumnCache>,
 ): string[] {
 	const lines: string[] = [];
 	const allItems = ctx.items;
@@ -322,12 +527,13 @@ export function renderList(
 			lines.push(padLine(`  ${wrapped}${cut ? ` ${GLYPH.ellipsis}` : ""}`, width));
 		}
 	} else {
-		const lead = leadWidth(width - 2, filteredItems);
-		const metaColumn = metaWidth(filteredItems);
+		const renderedRows = projection.rows;
+		const innerWidth = width - 2;
+		const { lead, metaColumn, isCut } = resolveColumns(projection, innerWidth, frameColumns);
 		// With no detail pane, a two-column row the width cuts is stated whole under the list for the focused
 		// row. The rows are reserved whenever any row is cut, so moving the cursor never resizes the window.
 		let focus =
-			focusLine && listMaxLines >= FOCUS_LINE_MIN_LIST_ROWS && anyRowCut(width - 2, filteredItems, lead)
+			focusLine && listMaxLines >= FOCUS_LINE_MIN_LIST_ROWS && isCut()
 				? focusLineRows(width, filteredItems[ctx.selectedIndex])
 				: [];
 		// With no pane the tier states the selection under the list, whether or not the width cut its text: the focus
@@ -345,7 +551,7 @@ export function renderList(
 		while (blockRows > 0 && windowFor(blockRows).itemRows < listFloor) blockRows -= 1;
 		const scrollRows = windowFor(blockRows).scrollRows;
 		const itemRows = Math.max(1, windowFor(blockRows).itemRows);
-		const selectedRowIndex = renderedRows.findIndex((row) => row.type === "item" && row.itemIndex === ctx.selectedIndex);
+		const selectedRowIndex = projection.rowOfItem[ctx.selectedIndex] ?? -1;
 
 		if (selectedRowIndex !== -1) {
 			if (selectedRowIndex < ctx.listScrollOffset) {
@@ -358,9 +564,12 @@ export function renderList(
 		ctx.listScrollOffset = Math.max(0, Math.min(ctx.listScrollOffset, renderedRows.length - itemRows));
 		ctx.listPage = Math.max(1, itemRows);
 
-		const visibleRows = renderedRows.slice(ctx.listScrollOffset, ctx.listScrollOffset + itemRows);
+		const lo = ctx.listScrollOffset;
+		const hi = Math.min(renderedRows.length, lo + itemRows);
 
-		for (const row of visibleRows) {
+		for (let rowIndex = lo; rowIndex < hi; rowIndex += 1) {
+			const row = renderedRows[rowIndex];
+			if (row === undefined) continue;
 			if (row.type === "group") {
 				lines.push(padLine(listGroupHeader(pancodeTheme(), row.groupName ?? "", width), width));
 			} else {
@@ -379,7 +588,7 @@ export function renderList(
 				lines.push(
 					...selectionRow(pancodeTheme(), {
 						focused: isSelected,
-						label: rowLabel(item, isSelected, width - 2, lead),
+						label: rowLabel(item, isSelected, innerWidth, lead),
 						...(meta !== undefined && meta.length > 0 ? { meta } : {}),
 						...(item.cells !== undefined && metaColumn > 0 ? { metaWidth: metaColumn } : {}),
 						width,
@@ -392,9 +601,10 @@ export function renderList(
 		if (scrollRows > 0) {
 			// The position counts the rows a reader can select; a group header slides
 			// with the window but is not one of them. The unit says what the rows are.
-			const before = renderedRows.slice(0, ctx.listScrollOffset).filter((row) => row.type === "item").length;
-			const shown = visibleRows.filter((row) => row.type === "item").length;
-			const total = renderedRows.filter((row) => row.type === "item").length;
+			const prefix = projection.itemPrefix;
+			const before = prefix[lo] ?? 0;
+			const shown = (prefix[hi] ?? before) - before;
+			const total = prefix[renderedRows.length] ?? 0;
 			const start = Math.min(before + 1, total);
 			lines.push(
 				padLine(

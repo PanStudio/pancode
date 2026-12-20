@@ -82,9 +82,11 @@ const CHAT_MARKDOWN_OPTIONS = {
 	transform: (source: string, width: number) => {
 		const text = holdInlineMath(source, CODE_SPACE);
 		// Both transforms need a lex of the whole answer, so each runs only when the text can use it.
-		if (!mayNeedTableFit(text, width)) return /mermaid/iu.test(text) ? mermaidTransform(text, width) : text;
+		if (!text.includes("|")) return /mermaid/iu.test(text) ? mermaidTransform(text, width) : text;
+		const measureCell = createCellWidthMeasurer();
+		if (!mayNeedTableFit(text, width, measureCell)) return /mermaid/iu.test(text) ? mermaidTransform(text, width) : text;
 		const tokens = tableParser.lexer(text);
-		const fitted = fitMarkdownTables(tokens, width);
+		const fitted = fitMarkdownTables(tokens, width, measureCell);
 		if (!/mermaid/iu.test(fitted.text)) return fitted.text;
 		// A rewritten table can change how the text after it parses, so those tokens no longer describe it.
 		return mermaidTransform(fitted.text, width, fitted.rewritten ? undefined : tokens);
@@ -129,6 +131,35 @@ const tableParser = new Marked();
 // Marked's GFM delimiter row. A table has exactly as many columns as this row, so it alone decides the width test.
 const TABLE_DELIMITER_ROW = /^ {0,3}((?:\| *)?:?-+:? *(?:\| *:?-+:? *)*(?:\| *)?)$/gmu;
 
+const TABLE_CELL_MEMO_LIMIT = 128;
+const TABLE_CELL_MAX_LENGTH = 96;
+
+function isPrintableAscii(text: string): boolean {
+	for (let i = 0; i < text.length; i += 1) {
+		const code = text.charCodeAt(i);
+		if (code < 0x20 || code > 0x7e) return false;
+	}
+	return true;
+}
+
+/** Invocation-local cell width measurer shared between raw table checks and lexed table rewrites. */
+function createCellWidthMeasurer(): (cell: string) => number {
+	let memo: Map<string, number> | null = null;
+	return (cell: string): number => {
+		if (cell.length === 0) return 0;
+		if (cell.length <= TABLE_CELL_MAX_LENGTH && memo !== null) {
+			const cached = memo.get(cell);
+			if (cached !== undefined) return cached;
+		}
+		const measured = isPrintableAscii(cell) ? cell.length : visibleWidth(cell);
+		if (cell.length <= TABLE_CELL_MAX_LENGTH) {
+			memo ??= new Map<string, number>();
+			if (memo.size < TABLE_CELL_MEMO_LIMIT) memo.set(cell, measured);
+		}
+		return measured;
+	};
+}
+
 /** Keep Pi's wrapped cells unless borders leave fewer than 12 columns per field. */
 function tableFitsWidth(columns: number, width: number): boolean {
 	return width >= columns * 15 + 1;
@@ -139,21 +170,21 @@ function tableFitsWidth(columns: number, width: number): boolean {
  * to under 1.75 times the room the borders leave. Past that the long fields wrap into tall columns of two or three
  * words a row (an 80-column summary drew a six-row cell per record), and records read better.
  */
-function tableGridReads(table: Tokens.Table, width: number): boolean {
+function tableGridReads(table: Tokens.Table, width: number, measureCell: (cell: string) => number): boolean {
 	const columns = table.header.length;
 	if (!tableFitsWidth(columns, width)) return false;
 	const room = width - (columns * 3 + 1);
 	let natural = 0;
 	for (let index = 0; index < columns; index += 1) {
-		let widest = visibleWidth(table.header[index]?.text ?? "");
-		for (const row of table.rows) widest = Math.max(widest, visibleWidth(row[index]?.text ?? ""));
+		let widest = measureCell(table.header[index]?.text ?? "");
+		for (const row of table.rows) widest = Math.max(widest, measureCell(row[index]?.text ?? ""));
 		natural += widest;
 	}
 	return natural <= room * 1.75;
 }
 
 /** Whether a lex could find a table to rewrite. A false positive costs one lex; a false negative would keep a table. */
-function mayNeedTableFit(text: string, width: number): boolean {
+function mayNeedTableFit(text: string, width: number, measureCell: (cell: string) => number): boolean {
 	if (!text.includes("|")) return false;
 	// A lex also removes a repeated link definition, which closes up the blank rows around it, so keep it for those.
 	const definition = text.indexOf("]:");
@@ -161,7 +192,7 @@ function mayNeedTableFit(text: string, width: number): boolean {
 	for (const match of text.matchAll(TABLE_DELIMITER_ROW)) {
 		const row = match[1] ?? "";
 		if (!/[:|]/u.test(row)) continue;
-		if (!tableMayRead(text, match.index, row, width)) return true;
+		if (!tableMayRead(text, match.index, row, width, measureCell)) return true;
 	}
 	return false;
 }
@@ -172,7 +203,13 @@ function mayNeedTableFit(text: string, width: number): boolean {
  * blank line, which is never fewer than Marked takes, so a table this passes also passes tableGridReads.
  * An escaped pipe would shift the split, so a table holding one goes to the lex.
  */
-function tableMayRead(text: string, delimiterAt: number, delimiter: string, width: number): boolean {
+function tableMayRead(
+	text: string,
+	delimiterAt: number,
+	delimiter: string,
+	width: number,
+	measureCell: (cell: string) => number,
+): boolean {
 	const columns = tableCells(delimiter).length;
 	if (!tableFitsWidth(columns, width)) return false;
 	const headerEnd = delimiterAt - 1;
@@ -183,7 +220,7 @@ function tableMayRead(text: string, delimiterAt: number, delimiter: string, widt
 		if (line.includes("\\|")) return false;
 		const cells = tableCells(line);
 		for (let index = 0; index < columns; index += 1)
-			widest[index] = Math.max(widest[index] ?? 0, visibleWidth(cells[index] ?? ""));
+			widest[index] = Math.max(widest[index] ?? 0, measureCell(cells[index] ?? ""));
 		return true;
 	};
 	if (!measure(header)) return false;
@@ -208,23 +245,28 @@ function tableCells(line: string): string[] {
 		.map((cell) => cell.trim());
 }
 
-function fitMarkdownTables(tokens: readonly Tokens.Generic[], width: number): { text: string; rewritten: boolean } {
+function fitMarkdownTables(
+	tokens: readonly Tokens.Generic[],
+	width: number,
+	measureCell: (cell: string) => number,
+): { text: string; rewritten: boolean } {
 	let rewritten = false;
 	const text = tokens
 		.map((token) => {
 			if (token.type !== "table") return token.raw;
 			const table = token as Tokens.Table;
-			if (tableGridReads(table, width) || table.rows.length === 0) {
+			if (tableGridReads(table, width, measureCell) || table.rows.length === 0) {
 				return token.raw;
 			}
 			rewritten = true;
+			const headers = table.header.map((cell) => cell.text.trim());
 			// Each row becomes one compact record: its first field in bold names it,
 			// the other fields follow on hard line breaks, and a blank line parts records.
 			return `${table.rows
 				.map((row) =>
 					row
 						.map((cell, index) => {
-							const label = table.header[index]?.text.trim() ?? "";
+							const label = headers[index] ?? "";
 							if (index === 0) return label ? `**${label}: ${cell.text}**` : `**${cell.text}**`;
 							return label ? `**${label}:** ${cell.text}` : cell.text;
 						})
@@ -292,10 +334,28 @@ const FENCE_ROW = /^( *)\uFDD0?```/u;
  * The opening fence as a quiet `╌╌ python` label in the supporting role, at the fence's own indent. A fence that names
  * no language, or names `text`, says nothing a reader needs, so it draws no label row (null).
  */
-function fenceLabelRow(plain: string, fenceEnd: number, indent: string): string | null {
+function fenceLabelRow(plain: string, fenceEnd: number, indent: string, width: number): string | null {
 	const lang = plain.slice(fenceEnd).trim().split(/\s+/u, 1)[0] ?? "";
 	if (lang.length === 0 || lang.toLowerCase() === "text") return null;
-	return `${indent}${pancodeTheme().fg("annotation", `${GLYPH.innerDivider}${GLYPH.innerDivider} ${lang}`)}`;
+	const theme = pancodeTheme();
+	const safeWidth = Math.max(1, width);
+	const indentWidth = visibleWidth(indent);
+	const full = `${GLYPH.innerDivider}${GLYPH.innerDivider} ${lang}`;
+	if (indentWidth + visibleWidth(full) <= safeWidth) {
+		return `${indent}${theme.fg("annotation", full)}`;
+	}
+	const single = `${GLYPH.innerDivider} ${lang}`;
+	if (indentWidth + visibleWidth(single) <= safeWidth) {
+		return `${indent}${theme.fg("annotation", single)}`;
+	}
+	if (indentWidth + visibleWidth(lang) <= safeWidth) {
+		return `${indent}${theme.fg("annotation", lang)}`;
+	}
+	const keptIndent = indentWidth < safeWidth ? indent : indent.slice(0, Math.max(0, safeWidth - 1));
+	const room = Math.max(1, safeWidth - visibleWidth(keptIndent));
+	const ellipsis = visibleWidth(GLYPH.ellipsis) <= room ? GLYPH.ellipsis : "";
+	const fitted = truncateToWidth(lang, room, ellipsis, false);
+	return fitted.length > 0 ? `${keptIndent}${theme.fg("annotation", fitted)}` : null;
 }
 
 /**
@@ -318,11 +378,29 @@ function fitCodeLine(line: string, fenceIndent: string, width: number, bareFence
 		return [`${copyMark("row", Math.min(lead.length, plain.length - plain.trimStart().length))}${row}`];
 	}
 	const body = text.startsWith(lead) ? text.slice(lead.length) : text.replace(/^ +/u, "");
-	const mark = bareFences ? lead : `${lead}${theme.fg("annotation", GLYPH.codeWrap)} `;
-	const markWidth = visibleWidth(mark);
-	const room = Math.max(1, width - markWidth);
+	let firstPrefix = lead;
+	let firstWidth = visibleWidth(lead);
+	let contPrefix = lead;
+	let contWidth = firstWidth;
+	if (!bareFences) {
+		const decorated = `${lead}${theme.fg("annotation", GLYPH.codeWrap)} `;
+		const decoratedWidth = visibleWidth(decorated);
+		if (width - decoratedWidth >= 2) {
+			contPrefix = decorated;
+			contWidth = decoratedWidth;
+		} else if (width - firstWidth < 2) {
+			const reduced = lead.slice(0, Math.max(0, Math.min(lead.length, width - 2)));
+			firstPrefix = reduced;
+			contPrefix = reduced;
+			firstWidth = visibleWidth(reduced);
+			contWidth = firstWidth;
+		}
+	}
+	const room = Math.max(1, width - Math.max(firstWidth, contWidth));
 	const parts = wrapPaths(body, room);
-	const rows = parts.map((part, index) => theme.base("assistantProse", `${index === 0 ? lead : mark}${part}`));
+	const rows = parts.map((part, index) =>
+		theme.base("assistantProse", `${index === 0 ? firstPrefix : contPrefix}${part}`),
+	);
 	if (!marks) return rows;
 	const source = stripTerminalSequences(body);
 	let at = 0;
@@ -331,8 +409,8 @@ function fitCodeLine(line: string, fenceIndent: string, width: number, bareFence
 		const found = source.indexOf(piece, at);
 		const spaced = found !== at;
 		at = found < 0 ? at : found + piece.length;
-		if (index === 0) return `${copyMark("row", visibleWidth(lead))}${row}`;
-		return `${copyMark(spaced ? "join" : "tight", markWidth)}${row}`;
+		if (index === 0) return `${copyMark("row", firstWidth)}${row}`;
+		return `${copyMark(spaced ? "join" : "tight", contWidth)}${row}`;
 	});
 }
 
@@ -453,11 +531,12 @@ function markdownRows(
 	};
 	const flushCode = (): void => {
 		if (code === null) return;
-		const key = `\0code${marks ? "\0m" : ""}\0${code}`;
+		const indent = fenceIndent ?? "";
+		const key = `\0code${marks ? "\0m" : ""}\0${indent}\0${code}`;
 		codeKeys.push(key);
 		let parts = memo?.rows.get(key);
 		if (parts === undefined) {
-			parts = fitCodeLine(code, fenceIndent ?? "", width, bareFences, marks);
+			parts = fitCodeLine(code, indent, width, bareFences, marks);
 			memo?.rows.set(key, parts);
 		}
 		for (const part of parts) rows.push(part);
@@ -472,7 +551,7 @@ function markdownRows(
 			if (!bareFences) {
 				// The reader needs where code starts and what language it is, not the Markdown that said so: the
 				// opening fence becomes the language as a quiet label and the closing fence draws nothing.
-				const label = fenceIndent === null ? null : fenceLabelRow(plainRow(row), fence[0].length, fenceIndent);
+				const label = fenceIndent === null ? null : fenceLabelRow(plainRow(row), fence[0].length, fenceIndent, width);
 				if (label !== null) rows.push(label);
 				continue;
 			}
@@ -599,7 +678,14 @@ export function renderTextSegmentParts(
 	const rendered = currentRendered(seg, epoch);
 	const key = `${width}|${bareFences}|${marks}`;
 	const cached = rendered.parts.get(key);
-	if (cached !== undefined) return cached;
+	if (cached !== undefined) {
+		if (rendered.parts.size > 1 && rendered.lastPartsKey !== key) {
+			rendered.parts.delete(key);
+			rendered.parts.set(key, cached);
+			rendered.lastPartsKey = key;
+		}
+		return cached;
+	}
 	const startedAt = seg.finalized ? 0 : performance.now();
 	seg.prose ??= new AssistantProseProjection();
 	// A per-character map, so it composes with the projection's appends.
@@ -622,8 +708,8 @@ export function renderTextSegmentParts(
 	}
 	if (parts === null) {
 		const prose = seg.secrets.textFrom(0);
-		if (seg.markdown === undefined || seg.markdown.epoch !== epoch)
-			seg.markdown = { view: chatMarkdown(prose, bareFences), source: prose, epoch };
+		if (seg.markdown === undefined || seg.markdown.epoch !== epoch || seg.markdown.bareFences !== bareFences)
+			seg.markdown = { view: chatMarkdown(prose, bareFences), source: prose, epoch, bareFences };
 		else if (seg.markdown.source !== prose) {
 			seg.markdown.view.setText(prose);
 			seg.markdown.source = prose;
@@ -634,6 +720,7 @@ export function renderTextSegmentParts(
 	if (!seg.finalized) {
 		seg.liveRender = { durationMs: performance.now() - startedAt, codeUnits: seg.text.length };
 		rendered.parts.set(key, parts);
+		rendered.lastPartsKey = key;
 		if (rendered.parts.size > 3) {
 			const oldest = rendered.parts.keys().next().value;
 			if (oldest !== undefined) rendered.parts.delete(oldest);
@@ -658,10 +745,18 @@ export function renderTextSegmentLines(seg: TextSegment, width: number, bareFenc
 	const rendered = currentRendered(seg, skinEpoch());
 	const key = `${width}|${bareFences}|${marks}`;
 	const cached = rendered.layouts.get(key);
-	if (cached !== undefined) return cached;
+	if (cached !== undefined) {
+		if (rendered.layouts.size > 1 && rendered.lastLayoutKey !== key) {
+			rendered.layouts.delete(key);
+			rendered.layouts.set(key, cached);
+			rendered.lastLayoutKey = key;
+		}
+		return cached;
+	}
 	const parts = renderTextSegmentParts(seg, width, bareFences, marks);
 	const lines = parts.chunks.length === 0 ? parts.tail : NO_ROW_LIST.concat(...parts.chunks, parts.tail);
 	rendered.layouts.set(key, lines);
+	rendered.lastLayoutKey = key;
 	if (rendered.layouts.size > 3) {
 		const oldest = rendered.layouts.keys().next().value;
 		if (oldest !== undefined) rendered.layouts.delete(oldest);
@@ -731,12 +826,13 @@ function renderSettledSplitParts(
 			pendingBlanks: [],
 			started: false,
 			through: 0,
+			nextCut: 0,
 		};
 		settled.layout = layout;
 	}
 	const last = settled.cuts.length - 1;
 	let runStart = -1;
-	for (let index = 0; index <= last; index += 1) {
+	for (let index = layout.nextCut; index <= last; index += 1) {
 		const cut = settled.cuts[index] ?? 0;
 		if (cut <= layout.through) continue;
 		if (runStart < 0) runStart = index;
@@ -752,6 +848,7 @@ function renderSettledSplitParts(
 		}
 		appendChunkRows(layout, rows, SETTLED_CHUNK_MIN_ROWS);
 		layout.through = cut;
+		layout.nextCut = index + 1;
 		runStart = -1;
 	}
 	const fenceRows = fence === null ? null : openFenceRows(fence, region, width, bareFences, epoch, marks, layout, memo);
