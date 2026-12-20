@@ -1,12 +1,10 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: akougkas <akougkas@users.noreply.github.com>
-Date: Mon, 14 Dec 2026 07:20:38 -0600
-Subject: [PATCH] panterm: bind native menus, Option, window identity and
- notifications
-
+Date: Sun, 20 Dec 2026 08:00:00 -0600
+Subject: [PATCH] panterm: platform hooks for menus, option keys, window identity and Wayland chrome
 
 diff --git a/frontends/rioterm/src/router/window.rs b/frontends/rioterm/src/router/window.rs
-index 043535d15d7d1c427b9469d1139e227458956eec..fdd99e2984cc46b86766ed369b21d58d7a3cf575 100644
+index 043535d..ccb2c99 100644
 --- a/frontends/rioterm/src/router/window.rs
 +++ b/frontends/rioterm/src/router/window.rs
 @@ -1,10 +1,8 @@
@@ -17,7 +15,7 @@ index 043535d15d7d1c427b9469d1139e227458956eec..fdd99e2984cc46b86766ed369b21d58d
 -    CursorIcon, Fullscreen, Icon, ImePurpose, Window, WindowAttributes,
 -};
 +use rio_window::window::{CursorIcon, Icon, ImePurpose, Window, WindowAttributes};
-
+ 
 -pub const LOGO_ICON: &[u8; 410598] = include_bytes!("./resources/images/rio-logo.ico");
 +pub const LOGO_ICON: &[u8] = include_bytes!("./resources/images/panterm-logo.ico");
  // Terminal W/H constraints
@@ -29,30 +27,38 @@ index 043535d15d7d1c427b9469d1139e227458956eec..fdd99e2984cc46b86766ed369b21d58d
  ))]
 -pub const APPLICATION_ID: &str = "Rio";
 +pub const APPLICATION_ID: &str = env!("PANTERM_APP_ID");
-
+ 
  pub fn create_window_builder(
      title: &str,
-@@ -73,14 +71,14 @@ pub fn create_window_builder(
+@@ -73,14 +71,22 @@ pub fn create_window_builder(
      {
          use rio_window::platform::x11::WindowAttributesExtX11;
          let app_name = app_id.unwrap_or(APPLICATION_ID);
 -        window_builder = window_builder.with_name(app_name.to_lowercase(), app_name);
 +        window_builder = window_builder.with_name(app_name, app_name);
      }
-
+ 
      #[cfg(all(feature = "wayland", not(any(target_os = "macos", windows))))]
      {
          use rio_window::platform::wayland::WindowAttributesExtWayland;
          let app_name = app_id.unwrap_or(APPLICATION_ID);
 -        window_builder = window_builder.with_name(app_name.to_lowercase(), app_name);
 +        window_builder = window_builder.with_name(app_name, app_name);
++        // Only replace a client frame when the strip is always available.
++        // RequestServer still gets first refusal on SSD compositors.
++        #[cfg(target_os = "linux")]
++        if !quake && config.window.decorations == Decorations::Enabled
++            && config.navigation.chrome_band_reserved(1)
++        {
++            window_builder = window_builder.with_integrated_csd();
++        }
      }
-
+ 
      #[cfg(target_os = "windows")]
-@@ -150,27 +148,9 @@ pub fn create_window_builder(
+@@ -150,27 +156,9 @@ pub fn create_window_builder(
          window_builder = window_builder.with_cloaked(true);
      }
-
+ 
 -    // The quake window ignores `window.mode`: a fullscreen or
 -    // maximized mode would defeat the dropdown, and its geometry is
 -    // recomputed from the target monitor on every show anyway.
@@ -77,19 +83,19 @@ index 043535d15d7d1c427b9469d1139e227458956eec..fdd99e2984cc46b86766ed369b21d58d
 +    // Non-quake startup geometry (first-launch maximized + persisted
 +    // size/position/maximized restore) is applied in `RouteWindow::from_target`
 +    // via `panterm_geometry::apply_startup_geometry`.
-
+ 
      window_builder
  }
-@@ -208,6 +188,7 @@ pub fn configure_window(winit_window: &Window, config: &Config) {
+@@ -208,6 +196,7 @@ pub fn configure_window(winit_window: &Window, config: &Config) {
              "both" => winit_window.set_option_as_alt(OptionAsAlt::Both),
              "left" => winit_window.set_option_as_alt(OptionAsAlt::OnlyLeft),
              "right" => winit_window.set_option_as_alt(OptionAsAlt::OnlyRight),
 +            "auto" => winit_window.set_option_as_alt(OptionAsAlt::Auto),
              _ => {}
          }
-
+ 
 diff --git a/rio-notifier/src/lib.rs b/rio-notifier/src/lib.rs
-index c4fd813d1dc3dc2f4a3e6449c0fb84057e7f52aa..25968537b1ee8bc802cc4c9a768425d048b88cd5 100644
+index c4fd813..2596853 100644
 --- a/rio-notifier/src/lib.rs
 +++ b/rio-notifier/src/lib.rs
 @@ -1,3 +1,5 @@
@@ -110,13 +116,13 @@ index c4fd813d1dc3dc2f4a3e6449c0fb84057e7f52aa..25968537b1ee8bc802cc4c9a768425d0
 +        return;
      };
 -    let body = body.to_string();
-
+ 
      std::thread::spawn(move || {
          platform::notify(&title, &body);
 @@ -79,7 +78,8 @@ mod platform {
              content.setTitle(&NSString::from_str(title));
              content.setBody(&NSString::from_str(body));
-
+ 
 -            let identifier = NSString::from_str("rio-notification");
 +            let id_str = crate::panterm::next_notification_id();
 +            let identifier = NSString::from_str(&id_str);
@@ -170,7 +176,7 @@ index c4fd813d1dc3dc2f4a3e6449c0fb84057e7f52aa..25968537b1ee8bc802cc4c9a768425d0
          };
 diff --git a/rio-notifier/src/panterm.rs b/rio-notifier/src/panterm.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..4d60e30853fe6b9c97cd908db9c08e7019ed0506
+index 0000000..4d60e30
 --- /dev/null
 +++ b/rio-notifier/src/panterm.rs
 @@ -0,0 +1,112 @@
@@ -287,7 +293,7 @@ index 0000000000000000000000000000000000000000..4d60e30853fe6b9c97cd908db9c08e70
 +    }
 +}
 diff --git a/rio-window/examples/window.rs b/rio-window/examples/window.rs
-index eef29be31bf2a9a66a49ba307af605d7c2b5f0a5..9665925a025c01687aab5fa60537cf429903f2aa 100644
+index eef29be..9665925 100644
 --- a/rio-window/examples/window.rs
 +++ b/rio-window/examples/window.rs
 @@ -683,7 +683,7 @@ impl WindowState {
@@ -300,22 +306,22 @@ index eef29be31bf2a9a66a49ba307af605d7c2b5f0a5..9665925a025c01687aab5fa60537cf42
          info!("Setting option as alt {:?}", self.option_as_alt);
          self.window.set_option_as_alt(self.option_as_alt);
 diff --git a/rio-window/src/application.rs b/rio-window/src/application.rs
-index da7fe8efdddb6a783d5fa6f2974356563a1364d9..da095b4ae135f9f518e3a3e3776b1cb750faf5fe 100644
+index da7fe8e..da095b4 100644
 --- a/rio-window/src/application.rs
 +++ b/rio-window/src/application.rs
 @@ -1,7 +1,6 @@
  //! End user application handling.
-
+ 
 -use crate::event::{DeviceEvent, DeviceId, StartCause, WindowEvent};
 -use crate::event::{KeyEvent, Modifiers};
 +use crate::event::{DeviceEvent, DeviceId, MenuAction, StartCause, WindowEvent};
  use crate::event_loop::ActiveEventLoop;
  use crate::window::WindowId;
-
+ 
 @@ -232,12 +231,7 @@ pub trait ApplicationHandler<T: 'static = ()> {
          let _ = event_loop;
      }
-
+ 
 -    fn hook_event(
 -        &mut self,
 -        event_loop: &ActiveEventLoop,
@@ -328,12 +334,12 @@ index da7fe8efdddb6a783d5fa6f2974356563a1364d9..da095b4ae135f9f518e3a3e3776b1cb7
      }
  }
 diff --git a/rio-window/src/event.rs b/rio-window/src/event.rs
-index 288b0c3c87365fa4e73f9df4fae5154070f8843d..6253ae605b9a88d919464391d9dc44765beaa690 100644
+index 288b0c3..6253ae6 100644
 --- a/rio-window/src/event.rs
 +++ b/rio-window/src/event.rs
 @@ -113,7 +113,17 @@ pub enum Event<T: 'static> {
      },
-
+ 
      OpenConfig,
 -    HookEvent(KeyEvent, Modifiers),
 +    MenuAction(MenuAction),
@@ -348,7 +354,7 @@ index 288b0c3c87365fa4e73f9df4fae5154070f8843d..6253ae605b9a88d919464391d9dc4476
 +    SplitRight,
 +    SplitDown,
  }
-
+ 
  impl<T> Event<T> {
 @@ -132,7 +142,7 @@ impl<T> Event<T> {
              MemoryWarning => Ok(MemoryWarning),
@@ -360,7 +366,7 @@ index 288b0c3c87365fa4e73f9df4fae5154070f8843d..6253ae605b9a88d919464391d9dc4476
      }
  }
 diff --git a/rio-window/src/event_loop.rs b/rio-window/src/event_loop.rs
-index d45de4e02a9b210098bd6ca20850765896715074..3a309400a05e54919990e85ec6b7069af6d22fab 100644
+index d45de4e..3a30940 100644
 --- a/rio-window/src/event_loop.rs
 +++ b/rio-window/src/event_loop.rs
 @@ -703,9 +703,7 @@ pub(crate) fn dispatch_event_for_app<T: 'static, A: ApplicationHandler<T>>(
@@ -375,7 +381,7 @@ index d45de4e02a9b210098bd6ca20850765896715074..3a309400a05e54919990e85ec6b7069a
      }
  }
 diff --git a/rio-window/src/platform/macos.rs b/rio-window/src/platform/macos.rs
-index 77de346984fd7e05eadee268bd441c520b46c0a2..7951c40159cf8c5a7ab4af8ba2ee5bc66a58192c 100644
+index 77de346..7951c40 100644
 --- a/rio-window/src/platform/macos.rs
 +++ b/rio-window/src/platform/macos.rs
 @@ -593,7 +593,7 @@ impl ActiveEventLoopExtMacOS for ActiveEventLoop {
@@ -407,8 +413,167 @@ index 77de346984fd7e05eadee268bd441c520b46c0a2..7951c40159cf8c5a7ab4af8ba2ee5bc6
 +        self.platform_specific.option_as_alt
 +    }
  }
+diff --git a/rio-window/src/platform/wayland.rs b/rio-window/src/platform/wayland.rs
+index aa75bb2..7219b42 100644
+--- a/rio-window/src/platform/wayland.rs
++++ b/rio-window/src/platform/wayland.rs
+@@ -66,6 +66,9 @@
+
+ /// Additional methods on [`WindowAttributes`] that are specific to Wayland.
+ pub trait WindowAttributesExtWayland {
++    /// Draw client decorations in the application, if the server declines SSD.
++    fn with_integrated_csd(self) -> Self;
++
+     /// Build window with the given name.
+     ///
+     /// The `general` name sets an application ID, which should match the `.desktop`
+@@ -77,6 +80,11 @@
+ }
+
+ impl WindowAttributesExtWayland for WindowAttributes {
++    fn with_integrated_csd(mut self) -> Self {
++        self.platform_specific.integrated_csd = true;
++        self
++    }
++
+     #[inline]
+     fn with_name(
+         mut self,
+diff --git a/rio-window/src/platform_impl/linux/mod.rs b/rio-window/src/platform_impl/linux/mod.rs
+index 4b05714..90825a7 100644
+--- a/rio-window/src/platform_impl/linux/mod.rs
++++ b/rio-window/src/platform_impl/linux/mod.rs
+@@ -75,6 +75,8 @@
+
+ #[derive(Clone, Debug)]
+ pub struct PlatformSpecificWindowAttributes {
++    #[cfg(wayland_platform)]
++    pub integrated_csd: bool,
+     pub name: Option<ApplicationName>,
+     pub activation_token: Option<ActivationToken>,
+     #[cfg(x11_platform)]
+@@ -98,6 +100,8 @@
+ impl Default for PlatformSpecificWindowAttributes {
+     fn default() -> Self {
+         Self {
++            #[cfg(wayland_platform)]
++            integrated_csd: false,
+             name: None,
+             activation_token: None,
+             #[cfg(x11_platform)]
+diff --git a/rio-window/src/platform_impl/linux/wayland/window/mod.rs b/rio-window/src/platform_impl/linux/wayland/window/mod.rs
+index 61a96fa..d388e1b 100644
+--- a/rio-window/src/platform_impl/linux/wayland/window/mod.rs
++++ b/rio-window/src/platform_impl/linux/wayland/window/mod.rs
+@@ -119,6 +119,7 @@
+             size,
+             window.clone(),
+             attributes.preferred_theme,
++            attributes.platform_specific.integrated_csd,
+         );
+
+         // Set transparency hint.
+@@ -442,6 +443,20 @@
+     }
+
+     #[inline]
++    pub fn uses_integrated_csd(&self) -> bool {
++        self.window_state.lock().unwrap().uses_integrated_csd()
++    }
++
++    pub fn is_tiled(&self) -> bool {
++        self.window_state
++            .lock()
++            .unwrap()
++            .last_configure
++            .as_ref()
++            .is_some_and(|configure| configure.is_tiled())
++    }
++
++    #[inline]
+     pub fn is_decorated(&self) -> bool {
+         self.window_state.lock().unwrap().is_decorated()
+     }
+diff --git a/rio-window/src/platform_impl/linux/wayland/window/state.rs b/rio-window/src/platform_impl/linux/wayland/window/state.rs
+index 9294c71..24cfe9a 100644
+--- a/rio-window/src/platform_impl/linux/wayland/window/state.rs
++++ b/rio-window/src/platform_impl/linux/wayland/window/state.rs
+@@ -125,6 +125,8 @@
+
+     /// Whether we should decorate the frame.
+     decorate: bool,
++    /// The application supplies the frame inside its own surface.
++    integrated_csd: bool,
+
+     /// Min size.
+     min_inner_size: LogicalSize<u32>,
+@@ -174,6 +176,7 @@
+         initial_size: Size,
+         window: Window,
+         theme: Option<Theme>,
++        integrated_csd: bool,
+     ) -> Self {
+         let compositor = winit_state.compositor_state.clone();
+         let pointer_constraints = winit_state.pointer_constraints.clone();
+@@ -200,6 +203,7 @@
+             selected_cursor: Default::default(),
+             cursor_visible: true,
+             decorate: true,
++            integrated_csd,
+             fractional_scale,
+             frame: None,
+             frame_callback_state: FrameCallbackState::None,
+@@ -286,6 +290,7 @@
+
+         if let Some(subcompositor) = subcompositor.as_ref().filter(|_| {
+             configure.decoration_mode == DecorationMode::Client
++                && !self.integrated_csd
+                 && self.frame.is_none()
+                 && !self.csd_fails
+         }) {
+@@ -355,6 +360,11 @@
+                 .unwrap_or(new_size.height);
+         }
+
++        // A compositor can change decoration mode without resizing the surface.
++        let mode_changed = self.integrated_csd
++            && self.last_configure.as_ref().is_some_and(|last| {
++                last.decoration_mode != configure.decoration_mode
++            });
+         let new_state = configure.state;
+         let old_state = self
+             .last_configure
+@@ -374,7 +384,7 @@
+         // NOTE: Set the configure before doing a resize, since we query it during it.
+         self.last_configure = Some(configure);
+
+-        if state_change_requires_resize || new_size != self.inner_size() {
++        if mode_changed || state_change_requires_resize || new_size != self.inner_size() {
+             self.resize(new_size);
+             true
+         } else {
+@@ -572,8 +582,19 @@
+         self.last_configure.is_some()
+     }
+
++    pub fn uses_integrated_csd(&self) -> bool {
++        self.integrated_csd
++            && self.decorate
++            && self.last_configure.as_ref().is_some_and(|c| {
++                c.decoration_mode == DecorationMode::Client && !c.is_fullscreen()
++            })
++    }
++
+     #[inline]
+     pub fn is_decorated(&mut self) -> bool {
++        if self.integrated_csd {
++            return self.decorate;
++        }
+         let csd = self
+             .last_configure
+             .as_ref()
 diff --git a/rio-window/src/platform_impl/macos/app_delegate.rs b/rio-window/src/platform_impl/macos/app_delegate.rs
-index 201dbfcc1b764d62c2e88020d1fc3d437406b5aa..31e29651731b112badd4f1759bba858b3f5cce87 100644
+index 201dbfc..31e2965 100644
 --- a/rio-window/src/platform_impl/macos/app_delegate.rs
 +++ b/rio-window/src/platform_impl/macos/app_delegate.rs
 @@ -1,5 +1,3 @@
@@ -428,7 +593,7 @@ index 201dbfcc1b764d62c2e88020d1fc3d437406b5aa..31e29651731b112badd4f1759bba858b
  use crate::window::WindowId as RootWindowId;
 @@ -113,7 +111,7 @@ declare_class!(
                  let panel: *mut Object = msg_send![class!(NSAlert), new];
-
+ 
                  let prompt = "All sessions will be closed";
 -                let title = "Quit Rio terminal?";
 +                let title = "Quit PanCode?";
@@ -474,7 +639,7 @@ index 201dbfcc1b764d62c2e88020d1fc3d437406b5aa..31e29651731b112badd4f1759bba858b
 +                self.dispatch_menu_action(MenuAction::Copy);
              }
          }
-
+ 
          #[method(paste:)]
          fn paste(&self, _sender: Option<&AnyObject>) {
              if self.is_launched() {
@@ -489,7 +654,7 @@ index 201dbfcc1b764d62c2e88020d1fc3d437406b5aa..31e29651731b112badd4f1759bba858b
 +                self.dispatch_menu_action(MenuAction::Paste);
              }
          }
-
+ 
          #[method(rioCreateTab:)]
          fn create_tab(&self, _sender: Option<&AnyObject>) {
              if self.is_launched() {
@@ -504,7 +669,7 @@ index 201dbfcc1b764d62c2e88020d1fc3d437406b5aa..31e29651731b112badd4f1759bba858b
 +                self.dispatch_menu_action(MenuAction::CreateTab);
              }
          }
-
+ 
          #[method(rioClose:)]
          fn close_tab(&self, _sender: Option<&AnyObject>) {
              if self.is_launched() {
@@ -519,7 +684,7 @@ index 201dbfcc1b764d62c2e88020d1fc3d437406b5aa..31e29651731b112badd4f1759bba858b
 +                self.dispatch_menu_action(MenuAction::CloseTab);
              }
          }
-
+ 
          #[method(rioSplitRight:)]
          fn split_right(&self, _sender: Option<&AnyObject>) {
              if self.is_launched() {
@@ -534,7 +699,7 @@ index 201dbfcc1b764d62c2e88020d1fc3d437406b5aa..31e29651731b112badd4f1759bba858b
 +                self.dispatch_menu_action(MenuAction::SplitRight);
              }
          }
-
+ 
          #[method(rioSplitDown:)]
          fn split_down(&self, _sender: Option<&AnyObject>) {
              if self.is_launched() {
@@ -549,11 +714,11 @@ index 201dbfcc1b764d62c2e88020d1fc3d437406b5aa..31e29651731b112badd4f1759bba858b
 +                self.dispatch_menu_action(MenuAction::SplitDown);
              }
          }
-
+ 
 @@ -614,40 +561,8 @@ impl ApplicationDelegate {
          self.handle_event(Event::NewEvents(StartCause::CreateWindow));
      }
-
+ 
 -    pub fn dispatch_hook(&self, key: KeyEvent, modifiers: Modifiers) {
 -        self.handle_event(Event::HookEvent(key, modifiers));
 -    }
@@ -591,10 +756,10 @@ index 201dbfcc1b764d62c2e88020d1fc3d437406b5aa..31e29651731b112badd4f1759bba858b
 +    pub fn dispatch_menu_action(&self, action: MenuAction) {
 +        self.handle_event(Event::MenuAction(action));
      }
-
+ 
      pub fn dispatch_open_configuration(&self) {
 diff --git a/rio-window/src/platform_impl/macos/event.rs b/rio-window/src/platform_impl/macos/event.rs
-index dc6f84bfd934434c8551655511f17aeb7ac895c4..4baa025d8b00807dac4b3c329983b569453552f4 100644
+index dc6f84b..4baa025 100644
 --- a/rio-window/src/platform_impl/macos/event.rs
 +++ b/rio-window/src/platform_impl/macos/event.rs
 @@ -12,12 +12,14 @@ use crate::keyboard::{
@@ -603,14 +768,14 @@ index dc6f84bfd934434c8551655511f17aeb7ac895c4..4baa025d8b00807dac4b3c329983b569
  };
 +use crate::platform::macos::OptionAsAlt;
  use crate::platform_impl::platform::ffi;
-
+ 
  #[derive(Debug, Clone, PartialEq, Eq, Hash)]
  pub struct KeyEventExtra {
      pub text_with_all_modifiers: Option<SmolStr>,
      pub key_without_modifiers: Key,
 +    pub option_as_alt: OptionAsAlt,
  }
-
+ 
  /// Ignores ALL modifiers.
 @@ -117,6 +119,7 @@ pub(crate) fn create_key_event(
      is_press: bool,
@@ -629,12 +794,12 @@ index dc6f84bfd934434c8551655511f17aeb7ac895c4..4baa025d8b00807dac4b3c329983b569
      }
  }
 diff --git a/rio-window/src/platform_impl/macos/menu.rs b/rio-window/src/platform_impl/macos/menu.rs
-index c399c05a228fa68fde15a2256c092a91a5f48e33..7ffe3de6e59cac3654d2694918846a671f024f34 100644
+index c399c05..7ffe3de 100644
 --- a/rio-window/src/platform_impl/macos/menu.rs
 +++ b/rio-window/src/platform_impl/macos/menu.rs
 @@ -14,14 +14,14 @@ pub fn initialize(app: &NSApplication) {
      let menubar = NSMenu::new(mtm);
-
+ 
      let app_menu_item = NSMenuItem::new(mtm);
 -    let shell_menu_item = NSMenuItem::new(mtm);
 +    let tab_menu_item = NSMenuItem::new(mtm);
@@ -642,7 +807,7 @@ index c399c05a228fa68fde15a2256c092a91a5f48e33..7ffe3de6e59cac3654d2694918846a67
      let view_menu_item = NSMenuItem::new(mtm);
      let help_menu_item = NSMenuItem::new(mtm);
      let window_menu_item = NSMenuItem::new(mtm);
-
+ 
      menubar.addItem(&app_menu_item);
 -    menubar.addItem(&shell_menu_item);
 +    menubar.addItem(&tab_menu_item);
@@ -652,7 +817,7 @@ index c399c05a228fa68fde15a2256c092a91a5f48e33..7ffe3de6e59cac3654d2694918846a67
 @@ -47,28 +47,9 @@ pub fn initialize(app: &NSApplication) {
      // Separator menu item
      let sep_first = NSMenuItem::separatorItem(mtm);
-
+ 
 -    let open_config_title = ns_string!("Edit Configuration");
 -    let open_config = menu_item(
 -        mtm,
@@ -676,7 +841,7 @@ index c399c05a228fa68fde15a2256c092a91a5f48e33..7ffe3de6e59cac3654d2694918846a67
 -        }),
 -    );
 +    let hide_item = menu_item(mtm, &hide_item_title, Some(sel!(hide:)), None);
-
+ 
      // Hide other applications menu item
      let hide_others_item_title = ns_string!("Hide Others");
 @@ -76,13 +57,7 @@ pub fn initialize(app: &NSApplication) {
@@ -692,10 +857,10 @@ index c399c05a228fa68fde15a2256c092a91a5f48e33..7ffe3de6e59cac3654d2694918846a67
 -        }),
 +        None,
      );
-
+ 
      // Show applications menu item
 @@ -99,27 +74,7 @@ pub fn initialize(app: &NSApplication) {
-
+ 
      // Quit application menu item
      let quit_item_title = ns_string!("Quit ").stringByAppendingString(&process_name);
 -    let quit_item = menu_item(
@@ -720,13 +885,13 @@ index c399c05a228fa68fde15a2256c092a91a5f48e33..7ffe3de6e59cac3654d2694918846a67
 -        }),
 -    );
 +    let quit_item = menu_item(mtm, &quit_item_title, Some(sel!(terminate:)), None);
-
+ 
      let create_tab_item_title = ns_string!("New Tab");
      let create_tab_item = menu_item(
 @@ -132,7 +87,7 @@ pub fn initialize(app: &NSApplication) {
          }),
      );
-
+ 
 -    let close_item_title = ns_string!("Close");
 +    let close_item_title = ns_string!("Close Tab");
      let close_item = menu_item(
@@ -742,7 +907,7 @@ index c399c05a228fa68fde15a2256c092a91a5f48e33..7ffe3de6e59cac3654d2694918846a67
 -        }),
 +        None,
      );
-
+ 
      let create_split_vertical_item_title = ns_string!("Split Down");
 @@ -159,13 +111,7 @@ pub fn initialize(app: &NSApplication) {
          mtm,
@@ -757,12 +922,12 @@ index c399c05a228fa68fde15a2256c092a91a5f48e33..7ffe3de6e59cac3654d2694918846a67
 -        }),
 +        None,
      );
-
+ 
      let copy_title = ns_string!("Copy");
 @@ -189,7 +135,7 @@ pub fn initialize(app: &NSApplication) {
          }),
      );
-
+ 
 -    let shell_menu = unsafe { NSMenu::initWithTitle(mtm.alloc(), ns_string!("Shell")) };
 +    let tab_menu = unsafe { NSMenu::initWithTitle(mtm.alloc(), ns_string!("Tab")) };
      let edit_menu = unsafe { NSMenu::initWithTitle(mtm.alloc(), ns_string!("Edit")) };
@@ -794,7 +959,7 @@ index c399c05a228fa68fde15a2256c092a91a5f48e33..7ffe3de6e59cac3654d2694918846a67
      edit_menu.addItem(&paste_item);
      edit_menu_item.setSubmenu(Some(&edit_menu));
 diff --git a/rio-window/src/platform_impl/macos/mod.rs b/rio-window/src/platform_impl/macos/mod.rs
-index b718231a39d94a95ea29c7342cb3fa8e0d2ea570..59e42028fdafd54c77eb0af5d1b6ef837a8e4a7e 100644
+index b718231..59e4202 100644
 --- a/rio-window/src/platform_impl/macos/mod.rs
 +++ b/rio-window/src/platform_impl/macos/mod.rs
 @@ -14,6 +14,7 @@ mod glass;
@@ -807,7 +972,7 @@ index b718231a39d94a95ea29c7342cb3fa8e0d2ea570..59e42028fdafd54c77eb0af5d1b6ef83
  mod window_delegate;
 diff --git a/rio-window/src/platform_impl/macos/panterm_option.rs b/rio-window/src/platform_impl/macos/panterm_option.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..a71344f07046ce013f1b4b26fa5c38815a84388c
+index 0000000..a71344f
 --- /dev/null
 +++ b/rio-window/src/platform_impl/macos/panterm_option.rs
 @@ -0,0 +1,149 @@
@@ -961,7 +1126,7 @@ index 0000000000000000000000000000000000000000..a71344f07046ce013f1b4b26fa5c3881
 +    }
 +}
 diff --git a/rio-window/src/platform_impl/macos/view.rs b/rio-window/src/platform_impl/macos/view.rs
-index dd3b3d141a224bf669188d58fd9412ca99777e3a..83fb9bb2715c4d46d7dd6c8ee21f83c7b90271c9 100644
+index dd3b3d1..83fb9bb 100644
 --- a/rio-window/src/platform_impl/macos/view.rs
 +++ b/rio-window/src/platform_impl/macos/view.rs
 @@ -22,6 +22,7 @@ use super::event::{
@@ -973,12 +1138,12 @@ index dd3b3d141a224bf669188d58fd9412ca99777e3a..83fb9bb2715c4d46d7dd6c8ee21f83c7
  use super::window_delegate::WindowDelegate;
  use super::DEVICE_ID;
 @@ -154,6 +155,8 @@ pub struct ViewState {
-
+ 
      /// The state of the `Option` as `Alt`.
      option_as_alt: Cell<OptionAsAlt>,
 +    /// PanTerm: `OptionAsAlt::Auto` resolved for the active layout.
 +    option_as_alt_auto: RefCell<AutoOptionAsAlt>,
-
+ 
      /// Modifier mask deciding when a key event is forwarded to the IME.
      /// A key event is forwarded when no modifier is pressed, or when the
 @@ -533,7 +536,8 @@ declare_class!(
@@ -988,7 +1153,7 @@ index dd3b3d141a224bf669188d58fd9412ca99777e3a..83fb9bb2715c4d46d7dd6c8ee21f83c7
 -            let event = replace_event(event, self.option_as_alt());
 +            let option_as_alt = self.effective_option_as_alt();
 +            let event = replace_event(event, option_as_alt);
-
+ 
              // Snapshot the NSEvent characters so `insertText:` can tell IME
              // direct commits (e.g. SKK hiragana mode) from raw key pass-through.
 @@ -616,7 +620,13 @@ declare_class!(
@@ -1009,12 +1174,12 @@ index dd3b3d141a224bf669188d58fd9412ca99777e3a..83fb9bb2715c4d46d7dd6c8ee21f83c7
 @@ -636,7 +646,8 @@ declare_class!(
              // Set flag to indicate we're in a key event
              self.ivars().in_key_event.set(true);
-
+ 
 -            let event = replace_event(event, self.option_as_alt());
 +            let option_as_alt = self.effective_option_as_alt();
 +            let event = replace_event(event, option_as_alt);
              self.update_modifiers(&event, false);
-
+ 
              // We want to send keyboard input when we are currently in the ground state.
 @@ -646,7 +657,7 @@ declare_class!(
              ) {
@@ -1027,7 +1192,7 @@ index dd3b3d141a224bf669188d58fd9412ca99777e3a..83fb9bb2715c4d46d7dd6c8ee21f83c7
              }
 @@ -696,7 +707,13 @@ declare_class!(
                  .expect("could not find current event");
-
+ 
              self.update_modifiers(&event, false);
 -            let event = create_key_event(&event, true, unsafe { event.isARepeat() }, None);
 +            let event = create_key_event(
@@ -1037,7 +1202,7 @@ index dd3b3d141a224bf669188d58fd9412ca99777e3a..83fb9bb2715c4d46d7dd6c8ee21f83c7
 +                None,
 +                self.effective_option_as_alt(),
 +            );
-
+ 
              self.queue_event(WindowEvent::KeyboardInput {
                  device_id: DEVICE_ID,
 @@ -959,6 +976,7 @@ impl WinitView {
@@ -1051,7 +1216,7 @@ index dd3b3d141a224bf669188d58fd9412ca99777e3a..83fb9bb2715c4d46d7dd6c8ee21f83c7
 @@ -1127,6 +1145,14 @@ impl WinitView {
          self.ivars().option_as_alt.get()
      }
-
+ 
 +    /// PanTerm: the behavior a key event gets now, with `Auto` resolved for the active layout.
 +    fn effective_option_as_alt(&self) -> OptionAsAlt {
 +        match self.option_as_alt() {
@@ -1065,7 +1230,7 @@ index dd3b3d141a224bf669188d58fd9412ca99777e3a..83fb9bb2715c4d46d7dd6c8ee21f83c7
      }
 @@ -1157,8 +1183,13 @@ impl WinitView {
                  let physical_key = scancode_to_physicalkey(scancode as u32);
-
+ 
                  // We'll correct the `is_press` later.
 -                let mut event =
 -                    create_key_event(ns_event, false, false, Some(physical_key));
@@ -1076,19 +1241,54 @@ index dd3b3d141a224bf669188d58fd9412ca99777e3a..83fb9bb2715c4d46d7dd6c8ee21f83c7
 +                    Some(physical_key),
 +                    self.effective_option_as_alt(),
 +                );
-
+ 
                  let key = code_to_key(physical_key, scancode);
                  // Ignore processing of unknown modifiers because we can't determine whether
 diff --git a/rio-window/src/platform_impl/windows/event_loop.rs b/rio-window/src/platform_impl/windows/event_loop.rs
-index fd9d615e1cb78b6ce4fd48e30fd7b19181669aa1..35ddcd831d70f07768ebc70533e76b1ec858d17a 100644
+index fd9d615..35ddcd8 100644
 --- a/rio-window/src/platform_impl/windows/event_loop.rs
 +++ b/rio-window/src/platform_impl/windows/event_loop.rs
 @@ -2931,7 +2931,7 @@ unsafe fn confirm_close_native(hwnd: HWND) -> bool {
      use std::iter::once;
      use std::os::windows::ffi::OsStrExt;
-
+ 
 -    let title: Vec<u16> = OsStr::new("Close Rio terminal?")
 +    let title: Vec<u16> = OsStr::new("Close PanCode?")
          .encode_wide()
          .chain(once(0))
          .collect();
+diff --git a/rio-window/src/window.rs b/rio-window/src/window.rs
+index b19897a..383c429 100644
+--- a/rio-window/src/window.rs
++++ b/rio-window/src/window.rs
+@@ -1206,6 +1206,30 @@
+             .maybe_wait_on_main(|w| w.fullscreen().map(|f| f.into()))
+     }
+
++    /// Whether the latest Linux Wayland configure asks the app to draw its frame.
++    pub fn uses_integrated_csd(&self) -> bool {
++        #[cfg(all(target_os = "linux", wayland_platform))]
++        {
++            matches!(&self.window, platform_impl::Window::Wayland(w) if w.uses_integrated_csd())
++        }
++        #[cfg(not(all(target_os = "linux", wayland_platform)))]
++        {
++            false
++        }
++    }
++
++    /// Whether a Wayland compositor reports one or more tiled edges.
++    pub fn is_tiled(&self) -> bool {
++        #[cfg(all(target_os = "linux", wayland_platform))]
++        {
++            matches!(&self.window, platform_impl::Window::Wayland(w) if w.is_tiled())
++        }
++        #[cfg(not(all(target_os = "linux", wayland_platform)))]
++        {
++            false
++        }
++    }
++
+     /// Turn window decorations on or off.
+     ///
+     /// Enable/disable window decorations provided by the server or Winit.

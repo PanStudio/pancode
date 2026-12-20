@@ -1,13 +1,11 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: akougkas <akougkas@users.noreply.github.com>
-Date: Mon, 14 Dec 2026 07:20:38 -0600
-Subject: [PATCH] panterm: own the strip, groups, menus, status marks and
- recovery rail
-
+Date: Sun, 20 Dec 2026 08:00:00 -0600
+Subject: [PATCH] panterm: unified top bar, vertical sidebar, strip marks, menus and pickers
 
 diff --git a/frontends/rioterm/src/panterm_tab.rs b/frontends/rioterm/src/panterm_tab.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..9ce0d139a4662787c3b086405c8fef9fec8a8a50
+index 0000000..9ce0d13
 --- /dev/null
 +++ b/frontends/rioterm/src/panterm_tab.rs
 @@ -0,0 +1,126 @@
@@ -139,92 +137,26 @@ index 0000000000000000000000000000000000000000..9ce0d139a4662787c3b086405c8fef9f
 +}
 diff --git a/frontends/rioterm/src/renderer/island/panterm/badge.rs b/frontends/rioterm/src/renderer/island/panterm/badge.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..a2dea992661333e756a8f01890a6a87fa13bf841
+index 0000000..6253560
 --- /dev/null
 +++ b/frontends/rioterm/src/renderer/island/panterm/badge.rs
-@@ -0,0 +1,99 @@
+@@ -0,0 +1,27 @@
 +use super::*;
 +
-+fn prepare_host_badge<'a>(
-+    sugarloaf: &mut Sugarloaf,
-+    badge: &'a str,
-+    max_avail: f32,
-+) -> (Cow<'a, str>, f32, f32) {
-+    if badge.is_empty() || max_avail <= BADGE_PAD_X * 2.0 + 4.0 {
-+        return (Cow::Borrowed(""), 0.0, 0.0);
-+    }
-+    let badge_cap = if max_avail < 56.0 {
-+        max_avail
-+    } else {
-+        (max_avail * 0.55).max(36.0).min(max_avail)
-+    };
-+    let max_text_w = (badge_cap - BADGE_PAD_X * 2.0).max(0.0);
-+    let attrs = Attributes::default();
-+    let fitted = fit_title_with_widths(badge, max_text_w, |c| {
-+        sugarloaf.char_advance(c, attrs, BADGE_FONT_SIZE)
-+    });
-+    let opts = DrawOpts {
-+        font_size: BADGE_FONT_SIZE,
-+        ..DrawOpts::default()
-+    };
-+    let text_w = sugarloaf.text_mut().measure(&fitted, &opts);
-+    let pill_w = (text_w + BADGE_PAD_X * 2.0).min(badge_cap);
-+    let total_w = if pill_w + BADGE_GAP <= max_avail {
-+        pill_w + BADGE_GAP
-+    } else {
-+        pill_w
-+    };
-+    (fitted, pill_w, total_w)
-+}
-+
-+#[allow(clippy::too_many_arguments)]
-+pub(super) fn draw_host_badge(
-+    sugarloaf: &mut Sugarloaf,
-+    fitted: &str,
-+    x: f32,
-+    pill_w: f32,
-+    text_color: [f32; 4],
-+    order: u8,
-+) {
-+    if fitted.is_empty() || pill_w <= 0.0 {
-+        return;
-+    }
-+    let pill_y = (ISLAND_HEIGHT - BADGE_HEIGHT) / 2.0;
-+    let fill = [text_color[0], text_color[1], text_color[2], 0.16];
-+    sugarloaf.rounded_rect(None, x, pill_y, pill_w, BADGE_HEIGHT, fill, 0.0, 4.0, order);
-+    let opts = DrawOpts {
-+        font_size: BADGE_FONT_SIZE,
-+        color: color_u8(text_color),
-+        ..DrawOpts::default()
-+    };
-+    let text_y = pill_y + (BADGE_HEIGHT - BADGE_FONT_SIZE) / 2.0;
-+    sugarloaf
-+        .text_mut()
-+        .draw(x + BADGE_PAD_X, text_y, fitted, &opts);
-+}
-+
 +pub(super) struct FittedTabLabel<'a> {
-+    pub(super) badge: Cow<'a, str>,
-+    pub(super) badge_pill_w: f32,
-+    pub(super) badge_total_w: f32,
 +    pub(super) title: Cow<'a, str>,
 +    pub(super) title_w: f32,
 +}
 +
-+pub(super) fn fit_tab_badge_and_title<'a>(
++pub(super) fn fit_tab_title<'a>(
 +    sugarloaf: &mut Sugarloaf,
-+    badge: Option<&'a str>,
 +    raw_title: &'a str,
 +    avail_width: f32,
 +    title_opts: &DrawOpts,
 +    has_leading_mark: bool,
 +) -> FittedTabLabel<'a> {
-+    let (badge, badge_pill_w, badge_total_w) = match badge {
-+        Some(label) => prepare_host_badge(sugarloaf, label, avail_width),
-+        None => (Cow::Borrowed(""), 0.0, 0.0),
-+    };
-+    let max_text_width = (avail_width - badge_total_w).max(0.0);
-+    let title = if (has_leading_mark || badge_total_w > 0.0) && max_text_width == 0.0 {
++    let max_text_width = avail_width.max(0.0);
++    let title = if has_leading_mark && max_text_width == 0.0 {
 +        Cow::Borrowed("")
 +    } else {
 +        fit_title_to_width(sugarloaf, raw_title, max_text_width)
@@ -234,262 +166,14 @@ index 0000000000000000000000000000000000000000..a2dea992661333e756a8f01890a6a87f
 +    } else {
 +        sugarloaf.text_mut().measure(&title, title_opts)
 +    };
-+    FittedTabLabel {
-+        badge,
-+        badge_pill_w,
-+        badge_total_w,
-+        title,
-+        title_w,
-+    }
-+}
-diff --git a/frontends/rioterm/src/renderer/island/panterm/chooser.rs b/frontends/rioterm/src/renderer/island/panterm/chooser.rs
-new file mode 100644
-index 0000000000000000000000000000000000000000..59101532fb57d81efbff60ccca7bfaa7c23dcdea
---- /dev/null
-+++ b/frontends/rioterm/src/renderer/island/panterm/chooser.rs
-@@ -0,0 +1,236 @@
-+use super::*;
-+
-+const CHOOSER_WIDTH: f32 = 264.0;
-+const CHOOSER_ROW_HEIGHT: f32 = 30.0;
-+const CHOOSER_PADDING: f32 = 8.0;
-+
-+#[derive(Clone, Debug)]
-+pub struct TabChooser {
-+    pub local_label: String,
-+    pub hosts: Vec<String>,
-+    pub selected: usize,
-+}
-+
-+impl TabChooser {
-+    fn count(&self) -> usize {
-+        1 + self.hosts.len()
-+    }
-+
-+    fn label_at(&self, idx: usize) -> Option<&str> {
-+        if idx == 0 {
-+            Some(&self.local_label)
-+        } else {
-+            self.hosts.get(idx - 1).map(String::as_str)
-+        }
-+    }
-+
-+    fn destination_at(&self, idx: usize) -> Option<Option<String>> {
-+        if idx == 0 {
-+            Some(None)
-+        } else {
-+            self.hosts.get(idx - 1).map(|id| Some(id.clone()))
-+        }
-+    }
-+}
-+
-+pub enum TabChooserClick {
-+    Selected(Option<String>),
-+    Dismissed,
-+    Ignored,
-+}
-+
-+impl Strip {
-+    pub fn is_tab_chooser_open(&self) -> bool {
-+        self.tab_chooser.is_some()
-+    }
-+
-+    pub fn open_tab_chooser(&mut self, local_label: String, hosts: Vec<String>) {
-+        self.color_picker_tab = None;
-+        self.tab_chooser = Some(TabChooser {
-+            local_label,
-+            hosts,
-+            selected: 0,
-+        });
-+    }
-+
-+    pub fn close_tab_chooser(&mut self) {
-+        self.tab_chooser = None;
-+    }
-+
-+    pub fn move_tab_chooser(&mut self, down: bool) {
-+        let Some(chooser) = self.tab_chooser.as_mut() else {
-+            return;
-+        };
-+        let count = chooser.count();
-+        if count == 0 {
-+            return;
-+        }
-+        chooser.selected = if down {
-+            (chooser.selected + 1) % count
-+        } else if chooser.selected == 0 {
-+            count - 1
-+        } else {
-+            chooser.selected - 1
-+        };
-+    }
-+
-+    pub fn selected_tab_chooser_destination(&self) -> Option<Option<String>> {
-+        self.tab_chooser
-+            .as_ref()
-+            .and_then(|c| c.destination_at(c.selected))
-+    }
-+
-+    fn chooser_window(chooser: &TabChooser) -> (usize, usize) {
-+        let count = chooser.count();
-+        let rows = count.min(12);
-+        let start = chooser
-+            .selected
-+            .saturating_sub(rows / 2)
-+            .min(count.saturating_sub(rows));
-+        (start, rows)
-+    }
-+
-+    fn chooser_rect(
-+        chooser: &TabChooser,
-+        width: f32,
-+        height: f32,
-+    ) -> (f32, f32, f32, f32) {
-+        let (_, rows) = Self::chooser_window(chooser);
-+        let h = CHOOSER_PADDING * 2.0 + 24.0 + rows as f32 * CHOOSER_ROW_HEIGHT + 22.0;
-+        let w = CHOOSER_WIDTH.min((width - 24.0).max(160.0));
-+        let x = (width - w) / 2.0;
-+        let y = (ISLAND_HEIGHT + 12.0).min((height - h - 8.0).max(ISLAND_HEIGHT));
-+        (x, y, w, h)
-+    }
-+
-+    pub fn handle_tab_chooser_click(
-+        &mut self,
-+        mx: f32,
-+        my: f32,
-+        width: f32,
-+        height: f32,
-+    ) -> TabChooserClick {
-+        let Some(chooser) = self.tab_chooser.as_ref() else {
-+            return TabChooserClick::Ignored;
-+        };
-+        let (x, y, w, h) = Self::chooser_rect(chooser, width, height);
-+        if !(x..=x + w).contains(&mx) || !(y..=y + h).contains(&my) {
-+            self.tab_chooser = None;
-+            return TabChooserClick::Dismissed;
-+        }
-+        let list_y = y + CHOOSER_PADDING + 24.0;
-+        let (start, rows) = Self::chooser_window(chooser);
-+        if my >= list_y {
-+            let slot = ((my - list_y) / CHOOSER_ROW_HEIGHT) as usize;
-+            if slot < rows {
-+                if let Some(dest) = chooser.destination_at(start + slot) {
-+                    self.tab_chooser = None;
-+                    return TabChooserClick::Selected(dest);
-+                }
-+            }
-+        }
-+        TabChooserClick::Ignored
-+    }
-+
-+    pub(super) fn render_tab_chooser(
-+        &self,
-+        sugarloaf: &mut Sugarloaf,
-+        width: f32,
-+        height: f32,
-+        bg: [f32; 4],
-+    ) {
-+        let Some(chooser) = self.tab_chooser.as_ref() else {
-+            return;
-+        };
-+        let (x, y, w, h) = Self::chooser_rect(chooser, width, height);
-+        let light = luminance(bg) > 0.5;
-+        let panel_bg = if light {
-+            [0.96, 0.97, 0.98, 0.98]
-+        } else {
-+            [0.13, 0.14, 0.16, 0.98]
-+        };
-+        let accent = if light {
-+            [0.02, 0.40, 0.47, 1.0]
-+        } else {
-+            [0.27, 0.83, 0.86, 1.0]
-+        };
-+        let ink = if light {
-+            [22, 30, 36, 255]
-+        } else {
-+            [233, 242, 244, 255]
-+        };
-+        let mut quiet = ink;
-+        quiet[3] = 175;
-+        sugarloaf.rounded_rect(
-+            None,
-+            x - 1.0,
-+            y - 1.0,
-+            w + 2.0,
-+            h + 2.0,
-+            accent,
-+            0.0,
-+            9.0,
-+            14,
-+        );
-+        sugarloaf.rounded_rect(None, x, y, w, h, panel_bg, 0.0, 8.0, 14);
-+        let title_opts = DrawOpts {
-+            font_size: TITLE_FONT_SIZE,
-+            color: ink,
-+            ..DrawOpts::default()
-+        };
-+        let quiet_opts = DrawOpts {
-+            font_size: BADGE_FONT_SIZE,
-+            color: quiet,
-+            ..DrawOpts::default()
-+        };
-+        sugarloaf.text_mut().draw(
-+            x + CHOOSER_PADDING + 4.0,
-+            y + CHOOSER_PADDING + 2.0,
-+            "New tab destination",
-+            &title_opts,
-+        );
-+        let list_y = y + CHOOSER_PADDING + 24.0;
-+        let (start, rows) = Self::chooser_window(chooser);
-+        for slot in 0..rows {
-+            let idx = start + slot;
-+            let Some(label) = chooser.label_at(idx) else {
-+                continue;
-+            };
-+            let ry = list_y + slot as f32 * CHOOSER_ROW_HEIGHT;
-+            let row_opts = if idx == chooser.selected {
-+                sugarloaf.rounded_rect(
-+                    None,
-+                    x + CHOOSER_PADDING,
-+                    ry + 1.0,
-+                    w - CHOOSER_PADDING * 2.0,
-+                    CHOOSER_ROW_HEIGHT - 2.0,
-+                    accent,
-+                    0.0,
-+                    5.0,
-+                    15,
-+                );
-+                DrawOpts {
-+                    font_size: TITLE_FONT_SIZE,
-+                    color: color_u8(swatch_ink(accent)),
-+                    ..DrawOpts::default()
-+                }
-+            } else {
-+                title_opts.clone()
-+            };
-+            let line =
-+                fit_title_to_width(sugarloaf, label, w - CHOOSER_PADDING * 2.0 - 16.0);
-+            sugarloaf.text_mut().draw(
-+                x + CHOOSER_PADDING + 8.0,
-+                ry + 8.0,
-+                &line,
-+                &row_opts,
-+            );
-+        }
-+        sugarloaf.text_mut().draw(
-+            x + CHOOSER_PADDING + 4.0,
-+            y + h - 18.0,
-+            "Enter to open · Esc to cancel",
-+            &quiet_opts,
-+        );
-+    }
++    FittedTabLabel { title, title_w }
 +}
 diff --git a/frontends/rioterm/src/renderer/island/panterm/geometry.rs b/frontends/rioterm/src/renderer/island/panterm/geometry.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..b3e9a3a4bf0807aaa90f4651eec9294e29fac945
+index 0000000..404b362
 --- /dev/null
 +++ b/frontends/rioterm/src/renderer/island/panterm/geometry.rs
-@@ -0,0 +1,210 @@
+@@ -0,0 +1,276 @@
 +use super::*;
 +
 +const NEW_TAB_BUTTON_WIDTH: f32 = 24.0;
@@ -503,6 +187,8 @@ index 0000000000000000000000000000000000000000..b3e9a3a4bf0807aaa90f4651eec9294e
 +const HIDDEN_COUNT_GAP: f32 = 6.0;
 +
 +pub(crate) enum StripHit {
++    Toggle,
++    Waiting,
 +    Tab(TabId),
 +    Close(TabId),
 +    Stack(TabId),
@@ -546,16 +232,84 @@ index 0000000000000000000000000000000000000000..b3e9a3a4bf0807aaa90f4651eec9294e
 +/// after them, and the hidden-tab count at the right when a tab is hidden.
 +#[derive(Clone, Copy, PartialEq)]
 +pub struct StripGeometry {
-+    /// The pinned zone, one `PINNED_TAB_WIDTH` place per pinned tab. A
-+    /// pinned tab's place is its tab index.
++    /// A pinned tab's place is its tab index. Narrow integrated headers
++    /// can compress these places, so draw, hit testing and drag use `pins`.
++    pinned: usize,
 +    pub pins: TabStripLayout,
 +    pub slots: TabStripLayout,
 +    /// The window width the new-tab button may use, in physical px: all
-+    /// of it but the hidden-tab count.
++    /// of it but the hidden-tab count and the right header controls.
 +    pub button_width: f32,
 +}
 +
 +impl StripGeometry {
++    /// Reserve the header ends and buttons first, then the pinned zone. Until
++    /// the groups fold, `slots` describes all the remaining room as one slot.
++    pub(super) fn reserve(
++        window_width: f32,
++        scale: f32,
++        insets: HeaderInsets,
++        pinned: usize,
++        tabs: usize,
++        hidden: bool,
++    ) -> Self {
++        let count = if hidden {
++            HIDDEN_COUNT_WIDTH + HIDDEN_COUNT_GAP
++        } else {
++            0.0
++        };
++        let button_width = window_width - (insets.right + count) * scale;
++        let shared = button_width
++            - (insets.left + NEW_TAB_BUTTON_GAP + NEW_TAB_BUTTON_WIDTH) * scale;
++        let mut slots = tab_strip_layout(shared, scale, 1, f32::MAX);
++        slots.left_margin += insets.left;
++        // Preserve at least one unpinned place on narrow CSD windows.
++        let pin_width = if pinned > 0 && insets != HeaderInsets::default() {
++            let places = pinned + usize::from(tabs > pinned);
++            PINNED_TAB_WIDTH.min(slots.tab_width / places as f32)
++        } else {
++            PINNED_TAB_WIDTH
++        };
++        let pins = TabStripLayout {
++            left_margin: slots.left_margin,
++            tab_width: pin_width,
++            tabs_width: pinned as f32 * pin_width,
++        };
++        slots.left_margin += pins.tabs_width;
++        slots.tab_width = (slots.tab_width - pins.tabs_width).max(0.0);
++        slots.tabs_width = slots.tab_width;
++        Self {
++            pins,
++            pinned,
++            slots,
++            button_width,
++        }
++    }
++
++    /// On an integrated frame, the gaps around the painted islands are
++    /// draggable even when the tabs fill every available horizontal slot.
++    pub(crate) fn over_tab(&self, strip: &Strip, tabs: usize, x: f32, y: f32) -> bool {
++        if strip.window_chrome == WindowChrome::Native {
++            return true;
++        }
++        if !(TAB_INSET_Y..ISLAND_HEIGHT - TAB_INSET_Y).contains(&y) {
++            return false;
++        }
++        if tabs == 1 {
++            return strip.single_title.as_ref().is_some_and(|r| r.contains(&x));
++        }
++        let zone = if x < self.slots.left_margin {
++            self.pins
++        } else {
++            self.slots
++        };
++        let at = x - zone.left_margin;
++        (0.0..zone.tabs_width).contains(&at)
++            && (zone.tab_width <= TAB_GAP * 2.0
++                || (TAB_GAP / 2.0..zone.tab_width - TAB_GAP / 2.0)
++                    .contains(&(at % zone.tab_width)))
++    }
++
 +    pub(crate) fn hit(
 +        &self,
 +        tabs: &ContextManager<EventProxy>,
@@ -606,7 +360,7 @@ index 0000000000000000000000000000000000000000..b3e9a3a4bf0807aaa90f4651eec9294e
 +    }
 +
 +    pub fn pinned(&self) -> usize {
-+        (self.pins.tabs_width / PINNED_TAB_WIDTH).round() as usize
++        self.pinned
 +    }
 +
 +    /// The pinned tab under `x`, in logical px.
@@ -614,7 +368,7 @@ index 0000000000000000000000000000000000000000..b3e9a3a4bf0807aaa90f4651eec9294e
 +        let at = x - self.pins.left_margin;
 +        (0.0..self.pins.tabs_width)
 +            .contains(&at)
-+            .then(|| (at / PINNED_TAB_WIDTH) as usize)
++            .then(|| ((at / self.pins.tab_width) as usize).min(self.pinned - 1))
 +    }
 +
 +    /// The zone and place of a tab or its folded stack.
@@ -670,53 +424,67 @@ index 0000000000000000000000000000000000000000..b3e9a3a4bf0807aaa90f4651eec9294e
 +
 +/// What the strip shows and where. The pinned zone and the hidden-tab count
 +/// come off the width the slots share, so groups fold for them too.
-+pub fn strip(
++pub(crate) fn strip(
 +    window_width: f32,
 +    scale_factor: f32,
 +    max_tab_width: f32,
++    insets: HeaderInsets,
 +    tabs: &ContextManager<EventProxy>,
 +) -> (Vec<StripSlot>, StripGeometry) {
-+    let zone = tabs.strip_pinned() as f32 * PINNED_TAB_WIDTH;
-+    let count = if tabs.hidden_tabs().is_empty() {
-+        0.0
-+    } else {
-+        HIDDEN_COUNT_WIDTH + HIDDEN_COUNT_GAP
-+    };
-+    let shared = window_width
-+        - (zone + count + NEW_TAB_BUTTON_GAP + NEW_TAB_BUTTON_WIDTH) * scale_factor;
-+    let room = tab_strip_layout(shared, scale_factor, 1, f32::MAX).tab_width;
-+    let slots = tabs.strip_slots(((room / TAB_MIN_WIDTH) as usize).max(1));
-+    let mut layout = tab_strip_layout(shared, scale_factor, slots.len(), max_tab_width);
-+    let pins = TabStripLayout {
-+        left_margin: layout.left_margin,
-+        tab_width: PINNED_TAB_WIDTH,
-+        tabs_width: zone,
-+    };
-+    layout.left_margin += zone;
-+    let geometry = StripGeometry {
-+        pins,
-+        slots: layout,
-+        button_width: window_width - count * scale_factor,
-+    };
++    let mut geometry = StripGeometry::reserve(
++        window_width,
++        scale_factor,
++        insets,
++        tabs.strip_pinned(),
++        tabs.len(),
++        !tabs.hidden_tabs().is_empty(),
++    );
++    let room = geometry.slots.tabs_width;
++    let fits = ((room / TAB_MIN_WIDTH) as usize).max(1);
++    if tabs.set_strip_fits(fits) {
++        crate::panterm_control::changed();
++    }
++    let slots = tabs.strip_slots(fits);
++    geometry.slots.tab_width =
++        (room / slots.len().max(1) as f32).min(max_tab_width.max(0.0));
++    geometry.slots.tabs_width = geometry.slots.tab_width * slots.len() as f32;
 +    (slots, geometry)
 +}
 diff --git a/frontends/rioterm/src/renderer/island/panterm/menu.rs b/frontends/rioterm/src/renderer/island/panterm/menu.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..5b9ac66cf8dfa9d13a41dd99f63958fb36fe129e
+index 0000000..6a668fb
 --- /dev/null
 +++ b/frontends/rioterm/src/renderer/island/panterm/menu.rs
-@@ -0,0 +1,243 @@
+@@ -0,0 +1,296 @@
 +use super::*;
 +use crate::context::panterm::{PaneId, Placement};
 +use rio_window::event::{ElementState, MouseButton, MouseScrollDelta, WindowEvent};
 +use rio_window::keyboard::{Key, NamedKey};
 +
++use crate::sidebar_state::{Accent, IslandIcon, ProjectKey};
++
++pub(crate) enum SidebarAction {
++    Rename(String),
++    Colors(String),
++    Icons(String),
++    Color(String, Accent),
++    Icon(String, IslandIcon),
++    MoveIsland(String, isize),
++    FoldIsland(String, bool),
++    Delete(String),
++    Destinations(ProjectKey),
++    Assign(ProjectKey, Option<String>),
++    MoveProject(ProjectKey, isize),
++    FoldProject(ProjectKey, bool),
++    NewTab(ProjectKey),
++}
++
 +pub(crate) enum MenuAction {
++    Sidebar(SidebarAction),
 +    Edit(TabId),
 +    Pin(TabId, bool),
 +    Show(TabId),
 +    Move(PaneId, Placement),
-+    Remote(TabId, RemoteAction),
 +    Close(Vec<usize>),
 +    Hide(Vec<usize>),
 +    End(Vec<usize>),
@@ -771,6 +539,13 @@ index 0000000000000000000000000000000000000000..5b9ac66cf8dfa9d13a41dd99f63958fb
 +
 +    pub(crate) fn add(&mut self, label: impl Into<String>, action: MenuAction) {
 +        self.rows.push((label.into(), action));
++    }
++
++    pub(super) fn covers_sidebar(&self, sl: &Sugarloaf, width: f32, y: f32) -> bool {
++        let size = sl.window_size();
++        let scale = sl.scale_factor();
++        let b = self.bounds((size.width / scale, size.height / scale));
++        b.x < width && (b.y - 10.0..b.y + b.height + 10.0).contains(&y)
 +    }
 +
 +    fn bounds(&self, (w, h): (f32, f32)) -> Bounds {
@@ -931,8 +706,36 @@ index 0000000000000000000000000000000000000000..5b9ac66cf8dfa9d13a41dd99f63958fb
 +            } else {
 +                color_u8(ink)
 +            };
-+            let text = fit_title_to_width(sugarloaf, &self.rows[i].0, budget);
-+            sugarloaf.text_mut().draw(text_x, ry + inset, &text, &opts);
++            let offset = match &self.rows[i].1 {
++                MenuAction::Sidebar(SidebarAction::Color(_, color)) => {
++                    sugarloaf.rounded_rect(
++                        None,
++                        text_x,
++                        ry + 7.0,
++                        14.0,
++                        14.0,
++                        sidebar::accent_color(*color, panel),
++                        0.0,
++                        4.0,
++                        15,
++                    );
++                    24.0
++                }
++                MenuAction::Sidebar(SidebarAction::Icon(_, icon)) => {
++                    sugarloaf.text_mut().draw(
++                        text_x,
++                        ry + inset,
++                        sidebar::icon_mark(*icon),
++                        &opts,
++                    );
++                    24.0
++                }
++                _ => 0.0,
++            };
++            let text = fit_title_to_width(sugarloaf, &self.rows[i].0, budget - offset);
++            sugarloaf
++                .text_mut()
++                .draw(text_x + offset, ry + inset, &text, &opts);
 +        }
 +        if count < self.rows.len() {
 +            let step = count as f32 * ROW / self.rows.len() as f32;
@@ -951,10 +754,10 @@ index 0000000000000000000000000000000000000000..5b9ac66cf8dfa9d13a41dd99f63958fb
 +}
 diff --git a/frontends/rioterm/src/renderer/island/panterm/mod.rs b/frontends/rioterm/src/renderer/island/panterm/mod.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..0b60b50d79c8958e364fb59be1bb0aa3776925b1
+index 0000000..4e48307
 --- /dev/null
 +++ b/frontends/rioterm/src/renderer/island/panterm/mod.rs
-@@ -0,0 +1,1139 @@
+@@ -0,0 +1,1135 @@
 +// Copyright (c) 2023-present, Raphael Amorim.
 +//
 +// This source code is licensed under the MIT license found in the
@@ -964,34 +767,29 @@ index 0000000000000000000000000000000000000000..0b60b50d79c8958e364fb59be1bb0aa3
 +// which is licensed under MIT license.
 +
 +mod badge;
-+mod chooser;
 +mod geometry;
 +mod menu;
 +mod picker;
 +mod recovery;
++mod sidebar;
++mod window_chrome;
 +
 +use super::*;
 +use super::Island as RioIsland;
 +use crate::context::{panterm::TabId, StripSlot};
-+use crate::panterm_remote::{AttachmentState, RemoteAction};
 +use crate::panterm_tab::{TabStatus, TabStyle, SWATCHES};
 +use crate::panterm_workspace::Binding;
 +use badge::*;
-+pub use chooser::*;
 +pub use geometry::*;
 +pub(crate) use menu::*;
 +pub use picker::*;
 +pub use recovery::*;
++pub(crate) use sidebar::*;
++pub(crate) use window_chrome::*;
 +
 +const RESUME_WIDTH: f32 = 184.0;
 +const RESUME_HEIGHT: f32 = 34.0;
-+const REMOTE_ACTION_WIDTH: f32 = 88.0;
-+const REMOTE_ACTION_HEIGHT: f32 = 26.0;
-+const REMOTE_ACTION_GAP: f32 = 8.0;
 +const BADGE_FONT_SIZE: f32 = 10.5;
-+const BADGE_PAD_X: f32 = 5.0;
-+const BADGE_GAP: f32 = 5.0;
-+const BADGE_HEIGHT: f32 = 17.0;
 +const STATUS_FILL_ACTIVE_ALPHA: f32 = 0.24;
 +const STATUS_FILL_INACTIVE_ALPHA: f32 = 0.16;
 +const STATUS_RING_ALPHA: f32 = 0.75;
@@ -1043,7 +841,19 @@ index 0000000000000000000000000000000000000000..0b60b50d79c8958e364fb59be1bb0aa3
 +    mark: [f32; 4],
 +    order: u8,
 +) {
-+    let y = ISLAND_HEIGHT / 2.0;
++    draw_marks_at(sugarloaf, style, left, right, ink, mark, order, ISLAND_HEIGHT / 2.0);
++}
++
++fn draw_marks_at(
++    sugarloaf: &mut Sugarloaf,
++    style: TabStyle,
++    left: f32,
++    right: f32,
++    ink: [f32; 4],
++    mark: [f32; 4],
++    order: u8,
++    y: f32,
++) {
 +    match style.status {
 +        TabStatus::Idle => {}
 +        TabStatus::Working => {
@@ -1104,7 +914,11 @@ index 0000000000000000000000000000000000000000..0b60b50d79c8958e364fb59be1bb0aa3
 +
 +pub struct Strip {
 +    rio: RioIsland,
-+    pub(crate) recovery_view: rail::View,
++    pub(crate) window_chrome: WindowChrome,
++    pub(crate) window_hover: Option<WindowButton>,
++    pub(crate) window_pressed: Option<WindowButton>,
++    pub(crate) single_title: Option<std::ops::Range<f32>>,
++    pub(crate) sidebar: Sidebar,
 +    /// Working, waiting, done and failed mark colours, see `status_colors`.
 +    pub status_colors: [[f32; 4]; 4],
 +    color_picker_tab: Option<TabId>,
@@ -1115,8 +929,6 @@ index 0000000000000000000000000000000000000000..0b60b50d79c8958e364fb59be1bb0aa3
 +    pub(crate) captured_key: Option<rio_window::keyboard::PhysicalKey>,
 +    pub(crate) menu: Option<Menu>,
 +    pub(crate) menu_owner: Option<(TabId, Option<crate::context::panterm::PaneId>)>,
-+    /// Open destination chooser for native New Tab when remote hosts exist.
-+    tab_chooser: Option<TabChooser>,
 +}
 +
 +// Rio owns the drawing primitives and transient slot animations. Surface
@@ -1142,7 +954,11 @@ index 0000000000000000000000000000000000000000..0b60b50d79c8958e364fb59be1bb0aa3
 +        max_tab_width: f32,
 +    ) -> Self {
 +        Self {
-+            recovery_view: rail::View::Home,
++            sidebar: Sidebar::default(),
++            window_chrome: WindowChrome::Native,
++            window_hover: None,
++            window_pressed: None,
++            single_title: None,
 +            rio: RioIsland::new(
 +                inactive_text_color,
 +                active_text_color,
@@ -1158,7 +974,6 @@ index 0000000000000000000000000000000000000000..0b60b50d79c8958e364fb59be1bb0aa3
 +            captured_key: None,
 +            menu: None,
 +            menu_owner: None,
-+            tab_chooser: None,
 +        }
 +    }
 +
@@ -1205,6 +1020,7 @@ index 0000000000000000000000000000000000000000..0b60b50d79c8958e364fb59be1bb0aa3
 +        context_manager: &ContextManager<EventProxy>,
 +        tab: usize,
 +        slot_x: f32,
++        slot_width: f32,
 +        fills: &IslandFills,
 +        bg_color: [f32; 4],
 +        order: u8,
@@ -1234,7 +1050,7 @@ index 0000000000000000000000000000000000000000..0b60b50d79c8958e364fb59be1bb0aa3
 +                fills.inactive
 +            });
 +        let outline = surface.map(|(_, ring)| ring).or(fills.outline);
-+        let (ix, iy, iw, ih, radius) = island_rect(slot_x, PINNED_TAB_WIDTH);
++        let (ix, iy, iw, ih, radius) = island_rect(slot_x, slot_width);
 +        if lifted {
 +            sugarloaf.rounded_rect(None, ix, iy, iw, ih, bg_color, 0.05, radius, order);
 +        }
@@ -1250,6 +1066,9 @@ index 0000000000000000000000000000000000000000..0b60b50d79c8958e364fb59be1bb0aa3
 +            (!lifted).then_some(bg_color),
 +            order,
 +        );
++        if iw < 36.0 {
++            return;
++        }
 +        let gutter = 11.0;
 +        let mark = self.mark_color(style, ink);
 +        draw_tab_marks(
@@ -1269,7 +1088,7 @@ index 0000000000000000000000000000000000000000..0b60b50d79c8958e364fb59be1bb0aa3
 +        };
 +        let title = self.get_title_for_tab(context_manager, tab);
 +        let room = (iw - gutter * 4.0).max(0.0);
-+        let fitted = fit_tab_badge_and_title(sugarloaf, None, &title, room, &opts, false);
++        let fitted = fit_tab_title(sugarloaf, &title, room, &opts, false);
 +        if !fitted.title.is_empty() {
 +            sugarloaf.text_mut().draw(
 +                ix + (iw - fitted.title_w) / 2.0,
@@ -1459,7 +1278,7 @@ index 0000000000000000000000000000000000000000..0b60b50d79c8958e364fb59be1bb0aa3
 +        }
 +        let title = Self::stack_title(context_manager, tabs.start);
 +        let room = (ix + iw - TAB_PADDING_X + TAB_GAP / 2.0 - title_left).max(0.0);
-+        let fitted = fit_tab_badge_and_title(sugarloaf, None, &title, room, &opts, false);
++        let fitted = fit_tab_title(sugarloaf, &title, room, &opts, false);
 +        if !fitted.title.is_empty() {
 +            sugarloaf.text_mut().draw(
 +                title_left + (room - fitted.title_w) / 2.0,
@@ -1557,24 +1376,22 @@ index 0000000000000000000000000000000000000000..0b60b50d79c8958e364fb59be1bb0aa3
 +            window_width,
 +            scale_factor,
 +            self.max_tab_width,
++            self.strip_insets(),
 +            context_manager,
 +        );
-+        if self.menu.is_none()
-+            && !self.is_color_picker_open()
-+            && !self.is_tab_chooser_open()
-+        {
++        self.single_title = None;
++        self.window_chrome
++            .draw(sugarloaf, dimensions, bg_color, self.window_hover);
++        let sidebar_width = self.draw_sidebar(
++            sugarloaf, dimensions, context_manager, &geometry, bg_color,
++        );
++        if self.menu.is_none() && !self.is_color_picker_open() {
 +            draw_resume(
 +                sugarloaf,
 +                context_manager,
-+                self.recovery_view,
++                sidebar_width,
 +                window_width / scale_factor,
 +                window_height / scale_factor,
-+                bg_color,
-+            );
-+            draw_remote_live_banner(
-+                sugarloaf,
-+                context_manager,
-+                window_width / scale_factor,
 +                bg_color,
 +            );
 +        }
@@ -1589,6 +1406,12 @@ index 0000000000000000000000000000000000000000..0b60b50d79c8958e364fb59be1bb0aa3
 +                context_manager.hidden_status(),
 +                geometry.hidden_x(scale_factor),
 +                bg_color,
++            );
++        }
++        if sidebar_width > 0.0 {
++            self.cancel_drag();
++            return self.render_overlays(
++                sugarloaf, dimensions, context_manager, bg_color, &geometry, &slots,
 +            );
 +        }
 +        if num_tabs == 1 {
@@ -1653,8 +1476,11 @@ index 0000000000000000000000000000000000000000..0b60b50d79c8958e364fb59be1bb0aa3
 +        let fills = island_fills(bg_color);
 +
 +        for pin in (0..geometry.pinned()).filter(|pin| Some(*pin) != drag_pin) {
-+            let x = geometry.pins.left_margin + pin as f32 * PINNED_TAB_WIDTH;
-+            self.draw_pinned(sugarloaf, context_manager, pin, x, &fills, bg_color, 0);
++            let x = geometry.pins.left_margin + pin as f32 * geometry.pins.tab_width;
++            self.draw_pinned(
++                sugarloaf, context_manager, pin, x, geometry.pins.tab_width, &fills,
++                bg_color, 0,
++            );
 +        }
 +
 +        // A group's tabs sit on one tray: the session and what it opened.
@@ -1704,11 +1530,17 @@ index 0000000000000000000000000000000000000000..0b60b50d79c8958e364fb59be1bb0aa3
 +
 +            // Slot position plus any slide-spring offset (tab still
 +            // animating into its slot after a reorder).
-+            let tab_x = x_position
++            let mut tab_x = x_position
 +                + self
 +                    .slide_springs
 +                    .get(&slot_index)
 +                    .map_or(0.0, |s| s.position);
++            if self.window_chrome != WindowChrome::Native {
++                // A spring from before a resize must not slide under the controls.
++                tab_x = tab_x.max(left_margin).min(
++                    left_margin + (layout.tabs_width - tab_width).max(0.0),
++                );
++            }
 +
 +            // Get title for this tab, then truncate with a trailing
 +            // ellipsis so overflowing titles can't bleed into the next
@@ -1751,23 +1583,26 @@ index 0000000000000000000000000000000000000000..0b60b50d79c8958e364fb59be1bb0aa3
 +            // onto the title would shape the whole title in the emoji font.
 +            let bell = context_manager.bell(tab_index);
 +            let bell_width = if bell { BELL_DOT_SIZE + BELL_GAP } else { 0.0 };
-+            let badge_raw = context_manager.tab_host_badge(tab_index);
 +
++            let integrated = self.window_chrome != WindowChrome::Native;
++            let title_width = if single && integrated {
++                // A lone title is centred between the controls, before the `+`.
++                let (plus_x, ..) = new_tab_button_rect(
++                    &layout, geometry.button_width, scale_factor, num_tabs,
++                );
++                plus_x * scale_factor
++            } else {
++                geometry.button_width
++            };
 +            let avail_width = if single {
-+                single_title_budget(geometry.button_width, scale_factor, left_margin)
++                single_title_budget(title_width, scale_factor, left_margin)
 +                    - bell_width
 +            } else {
 +                tab_width - TAB_PADDING_X * 2.0 - bell_width
 +            }
 +            .max(0.0);
-+            let fitted = fit_tab_badge_and_title(
-+                sugarloaf,
-+                badge_raw.as_deref(),
-+                &raw_title,
-+                avail_width,
-+                &title_opts,
-+                bell,
-+            );
++            let fitted =
++                fit_tab_title(sugarloaf, &raw_title, avail_width, &title_opts, bell);
 +
 +            // UI text always paints in a final pass above every rect,
 +            // so the floating tab's opaque background can't occlude
@@ -1781,10 +1616,13 @@ index 0000000000000000000000000000000000000000..0b60b50d79c8958e364fb59be1bb0aa3
 +
 +            if !hidden_by_drag {
 +                // Measure → centre → draw. Immediate mode, no cached
-+                // text_id bookkeeping. The bell mark, noneditable host badge,
-+                // and title are centred as one group.
-+                let text_width = bell_width + fitted.badge_total_w + fitted.title_w;
-+                let text_x = if single {
++                // text_id bookkeeping. The bell mark and title are centred
++                // as one group.
++                let text_width = bell_width + fitted.title_w;
++                let text_x = if single && integrated {
++                    left_margin
++                        + (title_width / scale_factor - left_margin - text_width) * 0.5
++                } else if single {
 +                    single_title_x(
 +                        geometry.button_width,
 +                        scale_factor,
@@ -1796,6 +1634,7 @@ index 0000000000000000000000000000000000000000..0b60b50d79c8958e364fb59be1bb0aa3
 +                };
 +                let text_y = (ISLAND_HEIGHT / 2.0) - (TITLE_FONT_SIZE / 2.);
 +                if single {
++                    self.single_title = Some(text_x - 12.0..text_x + text_width + 12.0);
 +                    draw_tab_marks(
 +                        sugarloaf,
 +                        style,
@@ -1831,19 +1670,9 @@ index 0000000000000000000000000000000000000000..0b60b50d79c8958e364fb59be1bb0aa3
 +                        BELL_DOT_ORDER,
 +                    );
 +                }
-+                if fitted.badge_pill_w > 0.0 {
-+                    draw_host_badge(
-+                        sugarloaf,
-+                        &fitted.badge,
-+                        text_x + bell_width,
-+                        fitted.badge_pill_w,
-+                        text_color,
-+                        1,
-+                    );
-+                }
 +                if !fitted.title.is_empty() {
 +                    sugarloaf.text_mut().draw(
-+                        text_x + bell_width + fitted.badge_total_w,
++                        text_x + bell_width,
 +                        text_y,
 +                        &fitted.title,
 +                        &title_opts,
@@ -1887,7 +1716,7 @@ index 0000000000000000000000000000000000000000..0b60b50d79c8958e364fb59be1bb0aa3
 +
 +            let mark = self.mark_color(style, text_color);
 +            draw_island_marks(sugarloaf, style, ix, iw, text_color, mark, 1);
-+            if context_manager.is_saved_or_remote_activatable(tab_index) && iw >= 14.0 {
++            if context_manager.saved_target(tab_index).is_some() && iw >= 14.0 {
 +                let center = ix + iw / 2.0;
 +                sugarloaf.line(
 +                    center - 4.0,
@@ -1938,7 +1767,10 @@ index 0000000000000000000000000000000000000000..0b60b50d79c8958e364fb59be1bb0aa3
 +
 +        // Draw the floating (dragged) tab above the slot tabs.
 +        if let (Some(pin), Some(x)) = (drag_pin, floating_left) {
-+            self.draw_pinned(sugarloaf, context_manager, pin, x, &fills, bg_color, 11);
++            self.draw_pinned(
++                sugarloaf, context_manager, pin, x, geometry.pins.tab_width, &fills,
++                bg_color, 11,
++            );
 +        }
 +        let dragged = drag_index.and_then(|slot| slots.get(slot).copied());
 +        if let (Some(StripSlot::Tab(drag_idx)), Some(floating_x)) =
@@ -2000,42 +1832,22 @@ index 0000000000000000000000000000000000000000..0b60b50d79c8958e364fb59be1bb0aa3
 +            }
 +
 +            let raw_title = self.get_title_for_tab(context_manager, drag_idx);
-+            let badge_raw = context_manager.tab_host_badge(drag_idx);
-+            if !raw_title.is_empty() || badge_raw.is_some() {
++            if !raw_title.is_empty() {
 +                let avail = (tab_width - TAB_PADDING_X * 2.0).max(0.0);
 +                let title_opts = DrawOpts {
 +                    font_size: TITLE_FONT_SIZE,
 +                    color: color_u8(ink),
 +                    ..DrawOpts::default()
 +                };
-+                let fitted = fit_tab_badge_and_title(
-+                    sugarloaf,
-+                    badge_raw.as_deref(),
-+                    &raw_title,
-+                    avail,
-+                    &title_opts,
-+                    false,
-+                );
-+                let text_width = fitted.badge_total_w + fitted.title_w;
++                let fitted =
++                    fit_tab_title(sugarloaf, &raw_title, avail, &title_opts, false);
++                let text_width = fitted.title_w;
 +                let text_x = floating_x + (tab_width - text_width) / 2.0;
 +                let text_y = (ISLAND_HEIGHT / 2.0) - (TITLE_FONT_SIZE / 2.);
-+                if fitted.badge_pill_w > 0.0 {
-+                    draw_host_badge(
-+                        sugarloaf,
-+                        &fitted.badge,
-+                        text_x,
-+                        fitted.badge_pill_w,
-+                        ink,
-+                        12,
-+                    );
-+                }
 +                if !fitted.title.is_empty() {
-+                    sugarloaf.text_mut().draw(
-+                        text_x + fitted.badge_total_w,
-+                        text_y,
-+                        &fitted.title,
-+                        &title_opts,
-+                    );
++                    sugarloaf
++                        .text_mut()
++                        .draw(text_x, text_y, &fitted.title, &title_opts);
 +                }
 +            }
 +        }
@@ -2074,56 +1886,24 @@ index 0000000000000000000000000000000000000000..0b60b50d79c8958e364fb59be1bb0aa3
 +                    sugarloaf,
 +                    x,
 +                    context_manager.tab_style(picker_tab),
-+                    context_manager.is_remote_tab(picker_tab),
-+                    context_manager.tab_has_live_child(picker_tab),
-+                    context_manager.remote_is_ended(picker_tab),
 +                );
 +            } else {
 +                self.dismiss_color_picker();
 +            }
 +        }
-+
-+        // Render destination chooser overlay if open
-+        if self.is_tab_chooser_open() {
-+            self.render_tab_chooser(
-+                sugarloaf,
-+                window_width / scale_factor,
-+                window_height / scale_factor,
-+                bg_color,
-+            );
-+        }
 +    }
 +}
 diff --git a/frontends/rioterm/src/renderer/island/panterm/picker.rs b/frontends/rioterm/src/renderer/island/panterm/picker.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..e62d405733e9e3696c64839c74cb866162357424
+index 0000000..5b9570c
 --- /dev/null
 +++ b/frontends/rioterm/src/renderer/island/panterm/picker.rs
-@@ -0,0 +1,354 @@
+@@ -0,0 +1,341 @@
 +use super::*;
 +
 +pub enum ColorPickerOutcome {
 +    Consumed,
 +    Ignored,
-+    RemoteAction(usize, RemoteAction),
-+}
-+
-+pub(crate) fn remote_actions(
-+    live: bool,
-+    ended: bool,
-+) -> [(&'static str, RemoteAction); 3] {
-+    let first = if live {
-+        ("Detach", RemoteAction::Detach)
-+    } else if ended {
-+        ("New session", RemoteAction::Reattach)
-+    } else {
-+        ("Reattach", RemoteAction::Reattach)
-+    };
-+    [
-+        first,
-+        ("End session", RemoteAction::End),
-+        ("Manage orphans", RemoteAction::Orphans),
-+    ]
 +}
 +
 +const PICKER_WIDTH: f32 =
@@ -2136,26 +1916,6 @@ index 0000000000000000000000000000000000000000..e62d405733e9e3696c64839c74cb8661
 +    + PICKER_INPUT_HEIGHT;
 +const PICKER_HEIGHT: f32 =
 +    PICKER_PIN_Y - ISLAND_HEIGHT + PICKER_INPUT_HEIGHT + PICKER_PADDING;
-+const PICKER_REMOTE_ROW_GAP: f32 = 4.0;
-+const PICKER_REMOTE_ROWS: usize = 3;
-+const PICKER_REMOTE_EXTRA_HEIGHT: f32 =
-+    PICKER_REMOTE_ROWS as f32 * (PICKER_INPUT_HEIGHT + PICKER_REMOTE_ROW_GAP);
-+
-+fn picker_height_for(is_remote: bool) -> f32 {
-+    if is_remote {
-+        PICKER_HEIGHT + PICKER_REMOTE_EXTRA_HEIGHT
-+    } else {
-+        PICKER_HEIGHT
-+    }
-+}
-+
-+fn picker_remote_row_y(row: usize) -> f32 {
-+    PICKER_PIN_Y
-+        + PICKER_INPUT_HEIGHT
-+        + PICKER_REMOTE_ROW_GAP
-+        + row as f32 * (PICKER_INPUT_HEIGHT + PICKER_REMOTE_ROW_GAP)
-+}
-+
 +impl StripGeometry {
 +    pub(super) fn picker_x(
 +        &self,
@@ -2171,7 +1931,82 @@ index 0000000000000000000000000000000000000000..e62d405733e9e3696c64839c74cb8661
 +    }
 +}
 +
++pub(crate) enum IslandEdit {
++    Create,
++    Rename(String),
++}
++
 +impl Strip {
++    /// Reuse the strip's single text buffer and printable/IME input policy.
++    pub(crate) fn edit_island(&mut self, target: IslandEdit, name: String) {
++        self.dismiss_color_picker();
++        self.rename_input = name;
++        self.sidebar.editor = Some(target);
++    }
++
++    pub(crate) fn island_editor_input(
++        &mut self,
++        event: &rio_window::event::WindowEvent,
++    ) -> bool {
++        use rio_window::event::{ElementState, Ime, WindowEvent};
++        use rio_window::keyboard::{Key, NamedKey};
++        if !self.sidebar.editing() {
++            return false;
++        }
++        match event {
++            WindowEvent::KeyboardInput { event, .. }
++                if event.state == ElementState::Pressed =>
++            {
++                self.captured_key = Some(event.physical_key);
++                match event.logical_key {
++                    Key::Named(NamedKey::Escape) => self.sidebar.cancel_edit(),
++                    Key::Named(NamedKey::Enter) => {
++                        if !self.rename_input.trim().is_empty() && !event.repeat {
++                            let name = self.rename_input.trim().to_owned();
++                            let target = self.sidebar.editor.take();
++                            crate::sidebar_state::edit(|s| match target {
++                                Some(IslandEdit::Rename(id)) => {
++                                    s.rename_island(&id, &name)
++                                }
++                                Some(IslandEdit::Create) => {
++                                    s.create_island(&name);
++                                }
++                                None => {}
++                            });
++                        }
++                    }
++                    Key::Named(NamedKey::Backspace) => {
++                        self.rename_input.pop();
++                    }
++                    _ => {
++                        if let Some(text) = event.text.as_ref() {
++                            self.append_rename_text(text.as_str());
++                        }
++                    }
++                }
++            }
++            WindowEvent::KeyboardInput { event, .. } => {
++                if self.captured_key == Some(event.physical_key) {
++                    self.captured_key = None;
++                }
++            }
++            WindowEvent::Ime(Ime::Commit(text)) => {
++                self.append_rename_text(text);
++            }
++            WindowEvent::Ime(_) => {}
++            WindowEvent::MouseInput {
++                state: ElementState::Pressed,
++                button,
++                ..
++            } => {
++                self.captured_button = Some(*button);
++                self.sidebar.cancel_edit();
++            }
++            _ => return false,
++        }
++        true
++    }
++
 +    pub fn toggle_color_picker(
 +        &mut self,
 +        tab_index: usize,
@@ -2268,7 +2103,9 @@ index 0000000000000000000000000000000000000000..e62d405733e9e3696c64839c74cb8661
 +    /// whether text was actually appended (same contract as
 +    /// `CommandPalette::append_query`).
 +    pub fn append_rename_text(&mut self, text: &str) -> bool {
-+        if self.color_picker_tab.is_none() || !crate::renderer::is_printable_text(text) {
++        if (self.color_picker_tab.is_none() && !self.sidebar.editing())
++            || !crate::renderer::is_printable_text(text)
++        {
 +            return false;
 +        }
 +        self.rename_input.push_str(text);
@@ -2296,14 +2133,13 @@ index 0000000000000000000000000000000000000000..e62d405733e9e3696c64839c74cb8661
 +
 +        let mouse_x_unscaled = mouse_x / scale_factor;
 +        let mouse_y_unscaled = mouse_y / scale_factor;
-+        let is_remote = context_manager.is_remote_tab(picker_tab);
-+        let picker_height = picker_height_for(is_remote);
 +
 +        // Compute the same tab layout as render()
 +        let (slots, geometry) = strip(
 +            window_width,
 +            scale_factor,
 +            self.max_tab_width,
++            self.strip_insets(),
 +            context_manager,
 +        );
 +        let picker_start_x =
@@ -2314,7 +2150,7 @@ index 0000000000000000000000000000000000000000..e62d405733e9e3696c64839c74cb8661
 +
 +        // Check if click is within picker vertical range
 +        if mouse_y_unscaled < picker_y
-+            || mouse_y_unscaled > picker_y + picker_height
++            || mouse_y_unscaled > picker_y + PICKER_HEIGHT
 +            || !(picker_start_x - PICKER_PADDING
 +                ..=picker_start_x + PICKER_WIDTH + PICKER_PADDING)
 +                .contains(&mouse_x_unscaled)
@@ -2336,23 +2172,6 @@ index 0000000000000000000000000000000000000000..e62d405733e9e3696c64839c74cb8661
 +            context_manager.set_tab_style(picker_tab, style);
 +            self.cancel_drag();
 +            return ColorPickerOutcome::Consumed;
-+        }
-+
-+        if is_remote
-+            && (picker_start_x..=picker_start_x + PICKER_WIDTH)
-+                .contains(&mouse_x_unscaled)
-+        {
-+            let actions = remote_actions(
-+                context_manager.tab_has_live_child(picker_tab),
-+                context_manager.remote_is_ended(picker_tab),
-+            );
-+            for (row, (_, action)) in actions.into_iter().enumerate() {
-+                let ry = picker_remote_row_y(row);
-+                if (ry..=ry + PICKER_INPUT_HEIGHT).contains(&mouse_y_unscaled) {
-+                    self.close_color_picker(context_manager);
-+                    return ColorPickerOutcome::RemoteAction(picker_tab, action);
-+                }
-+            }
 +        }
 +
 +        // Rio draws one reset swatch immediately after the colours.
@@ -2377,9 +2196,6 @@ index 0000000000000000000000000000000000000000..e62d405733e9e3696c64839c74cb8661
 +        sugarloaf: &mut Sugarloaf,
 +        content_x: f32,
 +        style: TabStyle,
-+        is_remote: bool,
-+        has_live_child: bool,
-+        is_ended: bool,
 +    ) {
 +        let text_inset = PICKER_PADDING;
 +        let inner_width = PICKER_WIDTH;
@@ -2388,7 +2204,7 @@ index 0000000000000000000000000000000000000000..e62d405733e9e3696c64839c74cb8661
 +            content_x - PICKER_PADDING,
 +            ISLAND_HEIGHT,
 +            inner_width + 2.0 * PICKER_PADDING,
-+            picker_height_for(is_remote),
++            PICKER_HEIGHT,
 +            [0.15, 0.15, 0.15, 1.0],
 +            0.0,
 +            4.0,
@@ -2417,36 +2233,6 @@ index 0000000000000000000000000000000000000000..e62d405733e9e3696c64839c74cb8661
 +                ..DrawOpts::default()
 +            },
 +        );
-+        if is_remote {
-+            let row_opts = DrawOpts {
-+                font_size: PICKER_INPUT_FONT_SIZE,
-+                color: [240, 240, 240, 255],
-+                ..DrawOpts::default()
-+            };
-+            for (row, (label, _)) in remote_actions(has_live_child, is_ended)
-+                .into_iter()
-+                .enumerate()
-+            {
-+                let ry = picker_remote_row_y(row);
-+                sugarloaf.rounded_rect(
-+                    None,
-+                    content_x,
-+                    ry,
-+                    inner_width,
-+                    PICKER_INPUT_HEIGHT,
-+                    [0.24, 0.24, 0.24, 1.0],
-+                    0.0,
-+                    3.0,
-+                    10,
-+                );
-+                sugarloaf.text_mut().draw(
-+                    content_x + text_inset,
-+                    ry + (PICKER_INPUT_HEIGHT - PICKER_INPUT_FONT_SIZE) / 2.0,
-+                    label,
-+                    &row_opts,
-+                );
-+            }
-+        }
 +    }
 +
 +    /// Whether the color picker is currently open
@@ -2456,10 +2242,10 @@ index 0000000000000000000000000000000000000000..e62d405733e9e3696c64839c74cb8661
 +}
 diff --git a/frontends/rioterm/src/renderer/island/panterm/recovery.rs b/frontends/rioterm/src/renderer/island/panterm/recovery.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..5dfcef8a66ab4bf939ae06dc6d25c2c76b38273f
+index 0000000..44507ac
 --- /dev/null
 +++ b/frontends/rioterm/src/renderer/island/panterm/recovery.rs
-@@ -0,0 +1,221 @@
+@@ -0,0 +1,102 @@
 +use super::*;
 +
 +fn resume_position(left: f32, width: f32, height: f32) -> (f32, f32) {
@@ -2473,109 +2259,19 @@ index 0000000000000000000000000000000000000000..5dfcef8a66ab4bf939ae06dc6d25c2c7
 +    (x..=x + RESUME_WIDTH).contains(&mx) && (y..=y + RESUME_HEIGHT).contains(&my)
 +}
 +
-+fn remote_action_rects(
-+    left: f32,
-+    width: f32,
-+    height: f32,
-+) -> [(RemoteAction, &'static str, f32, f32, f32, f32); 2] {
-+    let (rx, ry) = resume_position(left, width, height);
-+    let total_w = REMOTE_ACTION_WIDTH * 2.0 + REMOTE_ACTION_GAP;
-+    let start_x = rx + (RESUME_WIDTH - total_w) / 2.0;
-+    let y = ry + RESUME_HEIGHT + 10.0;
-+    [
-+        (
-+            RemoteAction::End,
-+            "End",
-+            start_x,
-+            y,
-+            REMOTE_ACTION_WIDTH,
-+            REMOTE_ACTION_HEIGHT,
-+        ),
-+        (
-+            RemoteAction::Orphans,
-+            "Orphans",
-+            start_x + REMOTE_ACTION_WIDTH + REMOTE_ACTION_GAP,
-+            y,
-+            REMOTE_ACTION_WIDTH,
-+            REMOTE_ACTION_HEIGHT,
-+        ),
-+    ]
-+}
-+
-+pub fn remote_card_action_hit(
-+    left: f32,
-+    width: f32,
-+    height: f32,
-+    mx: f32,
-+    my: f32,
-+) -> Option<RemoteAction> {
-+    for (action, _, x, y, w, h) in remote_action_rects(left, width, height) {
-+        if (x..=x + w).contains(&mx) && (y..=y + h).contains(&my) {
-+            return Some(action);
-+        }
-+    }
-+    None
-+}
-+
-+pub(super) fn draw_remote_live_banner(
-+    sugarloaf: &mut Sugarloaf,
-+    tabs: &ContextManager<EventProxy>,
-+    width: f32,
-+    bg: [f32; 4],
-+) {
-+    let current = tabs.current();
-+    if !current.has_live_child() {
-+        return;
-+    }
-+    let Some(remote) = current.remote.as_ref() else {
-+        return;
-+    };
-+    let Some(banner) = remote.status_banner() else {
-+        return;
-+    };
-+    let light = luminance(bg) > 0.5;
-+    let fill = if light {
-+        [0.92, 0.87, 0.72, 0.96]
-+    } else {
-+        [0.24, 0.20, 0.12, 0.96]
-+    };
-+    let ink = if light {
-+        [30, 26, 18, 255]
-+    } else {
-+        [244, 232, 200, 255]
-+    };
-+    let text = format!("[{}] {}", remote.target.id, banner);
-+    let opts = DrawOpts {
-+        font_size: TITLE_FONT_SIZE,
-+        color: ink,
-+        ..DrawOpts::default()
-+    };
-+    let bar_h = 26.0;
-+    sugarloaf.rect(None, 0.0, ISLAND_HEIGHT, width, bar_h, fill, 0.0, 6);
-+    let line = fit_title_to_width(sugarloaf, &text, (width - 24.0).max(0.0));
-+    let ui = sugarloaf.text_mut();
-+    let w = ui.measure(&line, &opts);
-+    ui.draw((width - w) / 2.0, ISLAND_HEIGHT + 6.0, &line, &opts);
-+}
-+
 +pub(super) fn draw_resume(
 +    sugarloaf: &mut Sugarloaf,
 +    tabs: &ContextManager<EventProxy>,
-+    view: rail::View,
++    left: f32,
 +    width: f32,
 +    height: f32,
 +    bg: [f32; 4],
 +) {
-+    let current = tabs.current();
-+    let remote_activatable = current.is_remote_activatable();
-+    let binding = &current.workspace;
-+    let local_offer = binding.offer();
-+    if local_offer.is_none() && !remote_activatable {
++    let binding = &tabs.current().workspace;
++    let Some(target) = binding.offer() else {
 +        return;
-+    }
-+    let failed =
-+        matches!(binding, Binding::Failed(_)) || (remote_activatable && current.exited);
-+    let left = rail::width(tabs, width, height);
++    };
++    let failed = matches!(binding, Binding::Failed(_));
 +    let (x, y) = resume_position(left, width, height);
 +    let light = luminance(bg) > 0.5;
 +    let ink = if light {
@@ -2589,71 +2285,55 @@ index 0000000000000000000000000000000000000000..5dfcef8a66ab4bf939ae06dc6d25c2c7
 +        [0.27, 0.83, 0.86, 1.0]
 +    };
 +    let title = tabs.displayed_title_for_current_tab();
-+    let (heading, detail, label) = if let Some(remote) = remote_activatable
-+        .then(|| current.remote.as_ref())
-+        .flatten()
-+    {
-+        let heading = format!("[{}] {}", remote.target.id, title);
-+        let status = remote.status_banner().unwrap_or("Saved remote tab");
-+        let loc = if remote.target.cwd.is_empty() {
-+            "Remote Home"
-+        } else {
-+            remote.target.cwd.as_str()
-+        };
-+        let detail = format!("{status} · {loc}");
-+        let label = if remote.attachment == AttachmentState::Ended {
-+            "New session (Enter)"
-+        } else {
-+            "Reattach (Enter)"
-+        };
-+        (heading, detail, label)
++    let label = if failed {
++        "Retry (Enter)"
++    } else if target.host.is_some() {
++        "Reconnect (Enter)"
++    } else if target.cwd.is_empty() {
++        "Open PanCode (Enter)"
++    } else if target.session.is_empty() {
++        "Open folder (Enter)"
 +    } else {
-+        let Some(target) = local_offer else {
-+            return;
-+        };
-+        let label = if failed {
-+            "Retry (Enter)"
-+        } else if target.cwd.is_empty() {
-+            "Open PanCode (Enter)"
-+        } else if target.session.is_empty() {
-+            "Open folder (Enter)"
++        "Resume (Enter)"
++    };
++    let detail = if failed {
++        if let Some(host) = &target.host {
++            format!("Could not reconnect to {host}. Check the host and connection.")
 +        } else {
-+            "Resume (Enter)"
-+        };
-+        let detail = if failed {
 +            "Could not resume. Check the folder and conversation.".to_string()
-+        } else if target.cwd.is_empty() {
-+            "New session only. The previous command was not saved.".to_string()
++        }
++    } else if let Some(host) = &target.host {
++        if target.cwd.is_empty() {
++            format!("Host {host} ({})", target.session)
 +        } else {
-+            target.cwd.clone()
-+        };
-+        (title, detail, label)
++            format!("{host}:{} ({})", target.cwd, target.session)
++        }
++    } else if target.cwd.is_empty() {
++        "New session only. The previous command was not saved.".to_string()
++    } else {
++        target.cwd.clone()
 +    };
 +    let opts = DrawOpts {
 +        font_size: TITLE_FONT_SIZE,
 +        color: ink,
 +        ..DrawOpts::default()
 +    };
-+    if left > 0.0 {
-+        rail::draw(sugarloaf, tabs, view, height, bg, &opts, accent);
-+    }
 +    let budget = (width - left - 48.0).clamp(0.0, 580.0);
 +    if failed {
 +        // Leave the child's original diagnostic visible outside the retry card.
-+        let card_h = if remote_activatable { 150.0 } else { 115.0 };
 +        sugarloaf.rounded_rect(
 +            None,
 +            (left + width - budget) / 2.0 - 12.0,
 +            y - 64.0,
 +            budget + 24.0,
-+            card_h,
++            115.0,
 +            bg,
 +            0.0,
 +            9.0,
 +            4,
 +        );
 +    }
-+    for (text, dy) in [(heading.as_str(), -53.0), (detail.as_str(), -30.0)] {
++    for (text, dy) in [(title.as_str(), -53.0), (detail.as_str(), -30.0)] {
 +        let line = fit_title_to_width(sugarloaf, text, budget);
 +        let ui = sugarloaf.text_mut();
 +        let w = ui.measure(&line, &opts);
@@ -2667,318 +2347,2259 @@ index 0000000000000000000000000000000000000000..5dfcef8a66ab4bf939ae06dc6d25c2c7
 +    let ui = sugarloaf.text_mut();
 +    let w = ui.measure(label, &button);
 +    ui.draw((left + width - w) / 2.0, y + 9.0, label, &button);
-+    if remote_activatable {
-+        let secondary_fill = if light {
-+            [0.0, 0.0, 0.0, 0.09]
-+        } else {
-+            [1.0, 1.0, 1.0, 0.12]
-+        };
-+        for (_, btn_label, bx, by, bw, bh) in remote_action_rects(left, width, height) {
-+            sugarloaf.rounded_rect(None, bx, by, bw, bh, secondary_fill, 0.0, 6.0, 5);
-+            let ui = sugarloaf.text_mut();
-+            let tw = ui.measure(btn_label, &opts);
-+            ui.draw(bx + (bw - tw) / 2.0, by + 6.0, btn_label, &opts);
++}
+diff --git a/frontends/rioterm/src/renderer/island/panterm/sidebar.rs b/frontends/rioterm/src/renderer/island/panterm/sidebar.rs
+new file mode 100644
+index 0000000..c89deed
+--- /dev/null
++++ b/frontends/rioterm/src/renderer/island/panterm/sidebar.rs
+@@ -0,0 +1,1134 @@
++//! Window-local sidebar layout. Keep one set of logical row rectangles for
++//! painting, scrolling, pointer hit tests and drop feedback.
++use super::*;
++use crate::sidebar_state::{self, Accent, IslandIcon, MAX_WIDTH, MIN_WIDTH};
++use crate::sidebar_tree::{DirectoryCache, Projection, SidebarRow, Summary};
++use SidebarRow::{
++    EmptyIslandDrop, GroupSubheader, Island, Project, Tab, UngroupedHeader,
++};
++
++pub(crate) const RESIZE_GRIP: f32 = 6.0;
++pub(crate) const LIST_TOP: f32 = ISLAND_HEIGHT + 36.0;
++pub(crate) const ADD_WIDTH: f32 = 82.0;
++const TOGGLE: f32 = 32.0;
++const WAITING: f32 = 52.0;
++const ISLAND_FONT: f32 = 15.0;
++const PROJECT_FONT: f32 = 13.5;
++const TAB_FONT: f32 = 12.5;
++const ISLAND_ROW: f32 = 32.0;
++const PROJECT_ROW: f32 = 28.0;
++const TAB_ROW: f32 = 24.0;
++const ISLAND_LABEL: f32 = 39.0;
++const PROJECT_LABEL: f32 = 48.0;
++const GUIDE: f32 = 34.0;
++const INDENT: f32 = 12.0;
++
++pub(crate) enum Capture {
++    Resize {
++        grab: f32,
++        preview: f32,
++    },
++    Row {
++        source: SidebarRow,
++        origin: (f32, f32),
++        point: (f32, f32),
++        dragging: bool,
++    },
++}
++impl Capture {
++    pub(crate) fn motion(&mut self, x: f32, y: f32) {
++        match self {
++            Self::Resize { grab, preview } => {
++                *preview = (x + *grab).clamp(MIN_WIDTH, MAX_WIDTH)
++            }
++            Self::Row {
++                origin,
++                point,
++                dragging,
++                ..
++            } => {
++                *point = (x, y);
++                *dragging |= (origin.0 - x).hypot(origin.1 - y) >= 5.0;
++            }
 +        }
 +    }
 +}
-diff --git a/frontends/rioterm/src/renderer/island/rail.rs b/frontends/rioterm/src/renderer/island/rail.rs
-new file mode 100644
-index 0000000000000000000000000000000000000000..61741b51de8194f6af6600ff8a8e28f81270c49a
---- /dev/null
-+++ b/frontends/rioterm/src/renderer/island/rail.rs
-@@ -0,0 +1,277 @@
-+//! Navigation for saved and detached tabs, grouped by host and folder.
-+//! Never draws an overlay over a live terminal or failed child's output.
-+use super::{fit_title_to_width, island_fills, ContextManager, DrawOpts, EventProxy};
-+use super::{Sugarloaf, ISLAND_HEIGHT};
-+use crate::panterm_tab::TabStatus;
 +
-+const WIDTH: f32 = 272.0;
-+const FIRST: f32 = ISLAND_HEIGHT + 48.0;
-+const ROW: f32 = 46.0;
-+const SEGMENT: f32 = (WIDTH - 16.0) / 3.0;
-+
-+#[derive(Clone, Copy, PartialEq, Eq)]
-+pub(crate) enum View {
-+    Home,
-+    Threads,
-+    Projects,
++struct Placed {
++    top: f32,
++    height: f32,
++    row: SidebarRow,
++}
++pub(crate) struct DropSite {
++    pub row: SidebarRow,
++    pub after: bool,
++    line: f32,
 +}
 +
-+const VIEWS: [(View, &str); 3] = [
-+    (View::Home, "Home"),
-+    (View::Threads, "Threads"),
-+    (View::Projects, "Projects"),
-+];
-+
-+impl View {
-+    pub(crate) fn step(self, right: bool) -> Self {
-+        let offset = if right { 1 } else { VIEWS.len() - 1 };
-+        VIEWS[(self as usize + offset) % VIEWS.len()].0
++#[derive(Default)]
++pub(crate) struct Sidebar {
++    cache: DirectoryCache,
++    rows: Vec<Placed>,
++    scroll: f32,
++    max_scroll: f32,
++    active: Option<TabId>,
++    pub(crate) reveal_tab: Option<TabId>,
++    scroll_to: Option<TabId>,
++    pub(crate) capture: Option<Capture>,
++    pub(crate) hover: Option<f32>,
++    pub(crate) editor: Option<IslandEdit>,
++    pub(crate) revision: u64,
++    pub(crate) unassigned_folded: bool,
++}
++impl Sidebar {
++    pub(crate) fn shows_project(&self, key: &str) -> bool {
++        self.rows
++            .iter()
++            .any(|p| matches!(&p.row,Project{project_key,..} if project_key==key))
 +    }
-+
-+    pub(crate) fn at(x: f32, y: f32) -> Option<Self> {
-+        if !(8.0..WIDTH - 8.0).contains(&x) || !(FIRST - 40.0..FIRST - 8.0).contains(&y) {
++    pub(crate) fn capturing(&self) -> bool {
++        self.capture.is_some()
++    }
++    pub(crate) fn editing(&self) -> bool {
++        self.editor.is_some()
++    }
++    pub(crate) fn cancel_edit(&mut self) {
++        self.editor = None;
++    }
++    pub(crate) fn width(&self, window_w: f32) -> f32 {
++        let width = sidebar_state::read(|s| s.effective_width(window_w));
++        match self.capture {
++            Some(Capture::Resize { preview, .. }) if width > 0.0 => preview,
++            _ => width,
++        }
++    }
++    pub(crate) fn reveal(&mut self, id: TabId) {
++        self.reveal_tab = Some(id);
++        self.scroll_to = Some(id);
++    }
++    pub(crate) fn refold(&mut self) {
++        self.reveal_tab = None;
++        self.scroll_to = None;
++    }
++    pub(crate) fn scroll_by(&mut self, delta: f32) {
++        self.scroll = (self.scroll + delta).clamp(0.0, self.max_scroll);
++    }
++    fn placed(&self, y: f32) -> Option<&Placed> {
++        if y < LIST_TOP {
 +            return None;
 +        }
-+        VIEWS.get(((x - 8.0) / SEGMENT) as usize).map(|v| v.0)
++        let at = y + self.scroll;
++        self.rows
++            .iter()
++            .find(|p| (p.top..p.top + p.height).contains(&at))
 +    }
-+}
-+
-+pub(crate) fn width(tabs: &ContextManager<EventProxy>, w: f32, h: f32) -> f32 {
-+    // Preserve the original single card on small screens and the diagnostic
-+    // output after a failed child exits.
-+    if tabs.current().is_workspace_placeholder() && w >= WIDTH + 380.0 && h >= 300.0 {
-+        WIDTH
-+    } else {
-+        0.0
++    pub(crate) fn hit(&self, y: f32) -> Option<SidebarRow> {
++        Some(self.placed(y)?.row.clone())
 +    }
-+}
-+
-+struct RowMeta<'a> {
-+    host_id: &'a str,
-+    cwd: &'a str,
-+    has_conversation: bool,
-+    status_note: Option<&'static str>,
-+}
-+
-+fn row_meta(tabs: &ContextManager<EventProxy>, index: usize) -> Option<RowMeta<'_>> {
-+    if let Some(target) = tabs.saved_target(index) {
-+        return Some(RowMeta {
-+            host_id: "",
-+            cwd: target.cwd.as_str(),
-+            has_conversation: !target.session.is_empty(),
-+            status_note: None,
-+        });
-+    }
-+    let remote = tabs.saved_remote_target(index)?;
-+    let status_note = tabs.remote_status_banner(index);
-+    Some(RowMeta {
-+        host_id: remote.id.as_str(),
-+        cwd: remote.cwd.as_str(),
-+        has_conversation: !remote.member.is_empty(),
-+        status_note,
-+    })
-+}
-+
-+fn rows(tabs: &ContextManager<EventProxy>, view: View) -> Vec<usize> {
-+    let mut rows: Vec<_> = (0..tabs.len())
-+        .filter(|&i| {
-+            row_meta(tabs, i).is_some_and(|meta| match view {
-+                View::Home => true,
-+                View::Threads => meta.has_conversation,
-+                View::Projects => !meta.cwd.is_empty(),
-+            })
++    pub(crate) fn drop_site(&self, width: f32, height: f32) -> Option<DropSite> {
++        let Capture::Row {
++            source,
++            point: (x, y),
++            dragging: true,
++            ..
++        } = self.capture.as_ref()?
++        else {
++            return None;
++        };
++        if !(0.0..width).contains(x) || !(LIST_TOP..height).contains(y) {
++            return None;
++        }
++        let target = self.placed(*y).or_else(|| self.rows.last())?;
++        let mut after = *y + self.scroll >= target.top + target.height / 2.0;
++        let at = match source {
++            Island { .. } => {
++                let header = self.rows.iter().rev().find(|r| {
++                    r.top <= target.top
++                        && matches!(r.row, Island { .. } | UngroupedHeader)
++                })?;
++                if !matches!(target.row, Island { .. }) {
++                    after = true;
++                }
++                if matches!(header.row, UngroupedHeader) {
++                    after = false;
++                }
++                header
++            }
++            Project { .. } => match &target.row {
++                Island { .. } | EmptyIslandDrop { .. } | UngroupedHeader => {
++                    after = true;
++                    target
++                }
++                Project { .. } => target,
++                Tab { project_key, .. } | GroupSubheader { project_key, .. } => {
++                    after = true;
++                    self.rows.iter().find(|r|matches!(&r.row,Project{project_key:key,..} if key==project_key))?
++                }
++            },
++            Tab { project_key, .. } if matches!(&target.row,Tab{project_key:key,..} if key==project_key) => {
++                target
++            }
++            _ => return None,
++        };
++        let bottom = if after
++            && matches!(at.row, Island { .. } | Project { .. } | UngroupedHeader)
++        {
++            self.rows
++                .iter()
++                .find(|r| {
++                    r.top > at.top
++                        && (matches!(r.row, Island { .. } | UngroupedHeader)
++                            || (matches!(at.row, Project { .. })
++                                && matches!(r.row, Project { .. })))
++                })
++                .map_or_else(
++                    || self.rows.last().map_or(at.top, |p| p.top + p.height),
++                    |p| p.top,
++                )
++        } else {
++            at.top + at.height
++        };
++        let line = if after { bottom } else { at.top };
++        Some(DropSite {
++            row: at.row.clone(),
++            after,
++            line: (line - self.scroll).clamp(LIST_TOP, height.max(LIST_TOP)),
 +        })
-+        .collect();
-+    // Group recovery rows by host + folder; on Home bring failed/disconnected rows forward.
-+    rows.sort_by(|&a, &b| {
-+        let ma = row_meta(tabs, a);
-+        let mb = row_meta(tabs, b);
-+        let prio_a = view == View::Home
-+            && !matches!(
-+                tabs.shown_tab_style(a).status,
-+                TabStatus::Failed | TabStatus::Waiting
-+            );
-+        let prio_b = view == View::Home
-+            && !matches!(
-+                tabs.shown_tab_style(b).status,
-+                TabStatus::Failed | TabStatus::Waiting
-+            );
-+        let key_a = (
-+            prio_a,
-+            ma.as_ref().map_or("", |m| m.host_id),
-+            ma.as_ref().map_or("", |m| m.cwd),
-+        );
-+        let key_b = (
-+            prio_b,
-+            mb.as_ref().map_or("", |m| m.host_id),
-+            mb.as_ref().map_or("", |m| m.cwd),
-+        );
-+        key_a.cmp(&key_b)
-+    });
-+    rows
-+}
-+
-+pub(crate) fn adjacent(
-+    tabs: &ContextManager<EventProxy>,
-+    view: View,
-+    down: bool,
-+) -> Option<usize> {
-+    let rows = rows(tabs, view);
-+    let Some(at) = rows.iter().position(|&i| i == tabs.current_index()) else {
-+        return if down { rows.first() } else { rows.last() }.copied();
-+    };
-+    let next = if down { at + 1 } else { at.checked_sub(1)? };
-+    rows.get(next).copied()
-+}
-+
-+fn visible(rows: &[usize], selected: usize, height: f32) -> &[usize] {
-+    let count = ((height - FIRST - 36.0) / ROW) as usize;
-+    let at = rows.iter().position(|&i| i == selected).unwrap_or(0);
-+    let start = at
-+        .saturating_sub(count / 2)
-+        .min(rows.len().saturating_sub(count));
-+    &rows[start..(start + count).min(rows.len())]
-+}
-+
-+pub(crate) fn hit(
-+    tabs: &ContextManager<EventProxy>,
-+    view: View,
-+    height: f32,
-+    y: f32,
-+) -> Option<usize> {
-+    if y < FIRST {
-+        return None;
 +    }
-+    let rows = rows(tabs, view);
-+    visible(&rows, tabs.current_index(), height)
-+        .get(((y - FIRST) / ROW) as usize)
-+        .copied()
++    pub(crate) fn autoscroll(&mut self, height: f32) -> bool {
++        let Some(Capture::Row {
++            point: (_, y),
++            dragging: true,
++            ..
++        }) = self.capture
++        else {
++            return false;
++        };
++        let old = self.scroll;
++        if y < LIST_TOP + 24.0 {
++            self.scroll_by(-8.0);
++        } else if y > height - 24.0 {
++            self.scroll_by(8.0);
++        }
++        self.scroll != old
++    }
++    fn layout(&mut self, rows: Vec<SidebarRow>, height: f32) {
++        self.rows.clear();
++        let mut top = LIST_TOP;
++        for row in rows {
++            let h = match row {
++                Island { .. } | UngroupedHeader => ISLAND_ROW,
++                Project { .. } => PROJECT_ROW,
++                _ => TAB_ROW,
++            };
++            if matches!(&row,Tab{tab_id,..} if Some(*tab_id)==self.scroll_to) {
++                self.scroll = self.scroll.min(top - LIST_TOP).max(top + h - height);
++                self.scroll_to = None;
++            }
++            self.rows.push(Placed {
++                top,
++                height: h,
++                row,
++            });
++            top += h;
++        }
++        self.max_scroll = (top - height).max(0.0);
++        self.scroll_by(0.0);
++        if let Some(Capture::Row { source, .. }) = &self.capture {
++            let present = self.rows.iter().any(|r| match (source, &r.row) {
++                (Island { island_id: a, .. }, Island { island_id: b, .. }) => a == b,
++                (Project { project_key: a, .. }, Project { project_key: b, .. }) => {
++                    a == b
++                }
++                (Tab { tab_id: a, .. }, Tab { tab_id: b, .. }) => a == b,
++                _ => false,
++            });
++            if !present {
++                self.capture = None;
++            }
++        }
++    }
 +}
 +
-+pub(super) fn draw(
-+    surface: &mut Sugarloaf,
-+    tabs: &ContextManager<EventProxy>,
-+    view: View,
-+    height: f32,
-+    bg: [f32; 4],
-+    ink: &DrawOpts,
-+    accent: [f32; 4],
-+) {
-+    let rows = rows(tabs, view);
-+    let selected = tabs.current_index();
-+    let fills = island_fills(bg);
-+    surface.rect(
-+        None,
-+        0.0,
-+        ISLAND_HEIGHT,
-+        WIDTH,
-+        height - ISLAND_HEIGHT,
-+        fills.inactive,
-+        0.0,
-+        1,
-+    );
-+    let mut quiet = DrawOpts {
-+        font_size: ink.font_size,
-+        color: ink.color,
-+        ..DrawOpts::default()
-+    };
-+    quiet.color[3] = 185;
-+    for (i, (choice, name)) in VIEWS.into_iter().enumerate() {
-+        let x = 8.0 + i as f32 * SEGMENT;
-+        let opts = if choice == view {
-+            surface.rect(
++/// Geometry shared with strip_input. The desktop buttons are reserved first;
++/// the toggle is inside that reservation, after macOS traffic lights as well.
++impl Strip {
++    pub(crate) fn strip_insets(&self) -> HeaderInsets {
++        let mut ends = self.window_chrome.insets();
++        ends.left += TOGGLE;
++        ends
++    }
++    pub(crate) fn sidebar_bar_hit(
++        &self,
++        geometry: &StripGeometry,
++        scale: f32,
++        x: f32,
++        y: f32,
++        expanded: bool,
++        waiting: bool,
++    ) -> Option<StripHit> {
++        if (TAB_INSET_Y..ISLAND_HEIGHT - TAB_INSET_Y).contains(&y) {
++            let left = geometry.pins.left_margin;
++            if (left - TOGGLE..left).contains(&x) {
++                return Some(StripHit::Toggle);
++            }
++            if expanded {
++                let right = geometry.button_width / scale - ISLAND_MARGIN_RIGHT;
++                if (right - 24.0..right).contains(&x) {
++                    return Some(StripHit::New);
++                }
++                if waiting && (right - 28.0 - WAITING..right - 28.0).contains(&x) {
++                    return Some(StripHit::Waiting);
++                }
++            }
++        }
++        expanded.then_some(StripHit::Chrome)
++    }
++    pub(super) fn draw_sidebar(
++        &mut self,
++        sl: &mut Sugarloaf,
++        dimensions: (f32, f32, f32),
++        tabs: &ContextManager<EventProxy>,
++        geometry: &StripGeometry,
++        bg: [f32; 4],
++    ) -> f32 {
++        let (w, h, scale) = dimensions;
++        let height = h / scale;
++        let width = self.sidebar.width(w / scale);
++        let left = geometry.pins.left_margin;
++        let ink = self.active_text_color;
++        let cy = ISLAND_HEIGHT / 2.0;
++        let x = left - TOGGLE + 8.0;
++        sl.rounded_rect(
++            None,
++            x,
++            cy - 7.0,
++            17.0,
++            14.0,
++            with_alpha(ink, 0.22),
++            0.0,
++            2.0,
++            2,
++        );
++        sl.rect(
++            None,
++            x + 2.0,
++            cy - 5.0,
++            if width > 0.0 { 5.0 } else { 2.0 },
++            10.0,
++            ink,
++            0.0,
++            3,
++        );
++        let active = tabs.current_grid().tab_id;
++        if self.sidebar.active != Some(active) {
++            self.sidebar.active = Some(active);
++            self.sidebar.reveal(active);
++        }
++        let mut tree = Projection::collect(tabs, &mut self.sidebar.cache);
++        sidebar_state::remember(&tree.keys);
++        if width == 0.0 {
++            self.sidebar.capture = None;
++            self.sidebar.cancel_edit();
++            self.sidebar.reveal(active);
++            return 0.0;
++        }
++        tree.unassigned_folded = self.sidebar.unassigned_folded;
++        let rows = sidebar_state::read(|s| tree.rows(s, self.sidebar.reveal_tab));
++        self.sidebar.layout(rows, height);
++        let right = geometry.button_width / scale - ISLAND_MARGIN_RIGHT;
++        sl.line(right - 17.0, cy, right - 7.0, cy, 1.5, 0.0, ink, 2);
++        sl.line(
++            right - 12.0,
++            cy - 5.0,
++            right - 12.0,
++            cy + 5.0,
++            1.5,
++            0.0,
++            ink,
++            2,
++        );
++        let palette = Palette::new(bg);
++        let mut end = right - 28.0;
++        if tree.waiting > 0 {
++            end -= WAITING;
++            let color = palette.status(TabStatus::Waiting);
++            sl.rounded_rect(
 +                None,
-+                x + 8.0,
-+                FIRST - 10.0,
-+                SEGMENT - 16.0,
-+                2.0,
-+                accent,
++                end,
++                cy - 11.0,
++                WAITING,
++                22.0,
++                with_alpha(color, 0.16),
 +                0.0,
++                8.0,
 +                2,
 +            );
-+            ink
-+        } else {
-+            &quiet
-+        };
-+        let text = surface.text_mut();
-+        let w = text.measure(name, opts);
-+        text.draw(x + (SEGMENT - w) / 2.0, FIRST - 33.0, name, opts);
++            text(
++                sl,
++                end + 7.0,
++                cy,
++                WAITING - 10.0,
++                &format!("!{}", tree.waiting),
++                color,
++                BADGE_FONT_SIZE,
++                false,
++            );
++        }
++        text(
++            sl,
++            left + 8.0,
++            cy,
++            end - left - 22.0,
++            &tree.breadcrumb(active),
++            ink,
++            PROJECT_FONT,
++            false,
++        );
++        if height > ISLAND_HEIGHT {
++            sl.with_clip(
++                [
++                    0.0,
++                    ISLAND_HEIGHT * scale,
++                    width * scale,
++                    (height - ISLAND_HEIGHT) * scale,
++                ],
++                |sl| {
++                    self.draw_sidebar_panel(sl, width, height, scale, palette);
++                },
++            );
++        }
++        width
 +    }
-+    if rows.is_empty() {
-+        let empty = match view {
-+            View::Threads => "No saved conversations",
-+            View::Projects => "No saved folders",
-+            View::Home => "No saved tabs",
++
++    fn draw_sidebar_panel(
++        &self,
++        sl: &mut Sugarloaf,
++        width: f32,
++        height: f32,
++        scale: f32,
++        palette: Palette,
++    ) {
++        let Palette {
++            ink,
++            muted,
++            brand,
++            ground,
++            ..
++        } = palette;
++        let cy = (ISLAND_HEIGHT + LIST_TOP) / 2.0;
++        sl.rect(
++            None,
++            0.0,
++            ISLAND_HEIGHT,
++            width,
++            height - ISLAND_HEIGHT,
++            ground,
++            0.0,
++            3,
++        );
++        if self.sidebar.editing() {
++            sl.rounded_rect(
++                None,
++                6.0,
++                cy - 13.0,
++                width - 14.0,
++                26.0,
++                with_alpha(brand, 0.11),
++                0.0,
++                4.0,
++                5,
++            );
++            sl.rect(None, 9.0, cy + 12.0, width - 20.0, 1.0, brand, 0.0, 6);
++            let value = if self.rename_input.is_empty() {
++                "Island name".to_owned()
++            } else {
++                format!("{}|", self.rename_input)
++            };
++            text(sl, 12.0, cy, width - 24.0, &value, ink, PROJECT_FONT, false);
++        } else {
++            text(sl, 12.0, cy, 16.0, "\u{2200}", brand, ISLAND_FONT, true);
++            text(
++                sl,
++                29.0,
++                cy,
++                width - ADD_WIDTH - 33.0,
++                "Islands",
++                ink,
++                ISLAND_FONT,
++                true,
++            );
++            sl.rounded_rect(
++                None,
++                width - ADD_WIDTH,
++                cy - 12.0,
++                ADD_WIDTH - 9.0,
++                24.0,
++                with_alpha(brand, 0.12),
++                0.0,
++                4.0,
++                5,
++            );
++            text(
++                sl,
++                width - ADD_WIDTH + 6.0,
++                cy,
++                ADD_WIDTH - 17.0,
++                "+ Island",
++                brand,
++                TAB_FONT,
++                true,
++            );
++        }
++        if height > LIST_TOP {
++            sl.with_clip(
++                [
++                    0.0,
++                    LIST_TOP * scale,
++                    width * scale,
++                    (height - LIST_TOP) * scale,
++                ],
++                |sl| {
++                    // Frame the whole section, even when its header has scrolled away.
++                    for rows in self.sidebar.rows.chunk_by(|_, next| {
++                        !matches!(next.row, Island { .. } | UngroupedHeader)
++                    }) {
++                        let top = rows[0].top - self.sidebar.scroll;
++                        let last = rows.last().unwrap();
++                        let bottom = last.top + last.height - self.sidebar.scroll;
++                        if top >= height {
++                            break;
++                        }
++                        if bottom <= LIST_TOP {
++                            continue;
++                        }
++                        let (tint, surface) = match &rows[0].row {
++                            Island { accent, .. } => {
++                                let tint = accent_color(*accent, ground);
++                                let fill = wash(ground, tint, 0.06);
++                                let border = wash(ground, tint, 0.28);
++                                let h = bottom - top;
++                                sl.rounded_rect(
++                                    None,
++                                    4.0,
++                                    top + 1.0,
++                                    width - 10.0,
++                                    h - 3.0,
++                                    border,
++                                    0.0,
++                                    7.0,
++                                    4,
++                                );
++                                sl.rounded_rect(
++                                    None,
++                                    5.0,
++                                    top + 2.0,
++                                    width - 12.0,
++                                    h - 5.0,
++                                    fill,
++                                    0.0,
++                                    6.0,
++                                    5,
++                                );
++                                sl.rounded_rect(
++                                    None,
++                                    5.0,
++                                    top + 6.0,
++                                    3.0,
++                                    h - 13.0,
++                                    tint,
++                                    0.0,
++                                    1.5,
++                                    6,
++                                );
++                                (tint, fill)
++                            }
++                            _ => (accent_color(Accent::Azure, ground), ground),
++                        };
++                        for r in rows {
++                            let y = r.top - self.sidebar.scroll;
++                            if y >= height {
++                                break;
++                            }
++                            // Text is a final pass, not a quad. Do not submit a run
++                            // outside the clipped list or behind an open menu.
++                            let cy = y + r.height / 2.0;
++                            if cy < LIST_TOP + 9.0
++                                || cy > height - 9.0
++                                || self
++                                    .menu
++                                    .as_ref()
++                                    .is_some_and(|m| m.covers_sidebar(sl, width, cy))
++                                || self.is_color_picker_open()
++                            {
++                                continue;
++                            }
++                            let mut fill = surface;
++                            if self
++                                .sidebar
++                                .hover
++                                .is_some_and(|p| (y..y + r.height).contains(&p))
++                            {
++                                fill = wash(surface, ink, 0.06);
++                                sl.rounded_rect(
++                                    None,
++                                    10.0,
++                                    y + 3.0,
++                                    width - 20.0,
++                                    r.height - 6.0,
++                                    fill,
++                                    0.0,
++                                    4.0,
++                                    6,
++                                );
++                            }
++                            self.draw_sidebar_row(
++                                sl,
++                                &r.row,
++                                width,
++                                cy,
++                                palette,
++                                (tint, fill),
++                            );
++                        }
++                    }
++                    if let Some(site) = self.sidebar.drop_site(width, height) {
++                        sl.rect(
++                            None,
++                            6.0,
++                            site.line - 1.0,
++                            width - 12.0,
++                            2.0,
++                            ink,
++                            0.0,
++                            9,
++                        );
++                    }
++                },
++            );
++        }
++        let px = 1.0 / scale;
++        sl.rect(
++            None,
++            width - px,
++            ISLAND_HEIGHT,
++            px,
++            height - ISLAND_HEIGHT,
++            with_alpha(muted, 0.36),
++            0.0,
++            8,
++        );
++    }
++    fn draw_sidebar_row(
++        &self,
++        sl: &mut Sugarloaf,
++        row: &SidebarRow,
++        width: f32,
++        cy: f32,
++        palette: Palette,
++        (tint, mut fill): (Color, Color),
++    ) {
++        let Palette {
++            ink, muted, brand, ..
++        } = palette;
++        if matches!(row, Tab { .. } | GroupSubheader { .. }) {
++            sl.rect(
++                None,
++                GUIDE,
++                cy - TAB_ROW / 2.0,
++                1.0,
++                TAB_ROW,
++                with_alpha(ink, 0.14),
++                0.0,
++                7,
++            );
++        }
++        match row {
++            Island {
++                name,
++                icon,
++                collapsed,
++                summary,
++                ..
++            } => {
++                chevron(sl, 16.0, cy, *collapsed, muted);
++                text(
++                    sl,
++                    24.0,
++                    cy,
++                    14.0,
++                    icon_mark(*icon),
++                    tint,
++                    ISLAND_FONT,
++                    true,
++                );
++                let mut badges = Badges::new(width, ISLAND_LABEL);
++                badges.summary(sl, cy, *summary, *collapsed, palette);
++                text(
++                    sl,
++                    ISLAND_LABEL,
++                    cy,
++                    badges.budget(),
++                    name,
++                    ink,
++                    ISLAND_FONT,
++                    true,
++                );
++            }
++            EmptyIslandDrop { .. } => text(
++                sl,
++                28.0,
++                cy,
++                width - 38.0,
++                "Drop a project here",
++                muted,
++                TAB_FONT,
++                false,
++            ),
++            UngroupedHeader => {
++                let count: usize = self
++                    .sidebar
++                    .rows
++                    .iter()
++                    .filter_map(|r| match &r.row {
++                        Project {
++                            island_id: None,
++                            summary,
++                            ..
++                        } => Some(summary.tab_count),
++                        _ => None,
++                    })
++                    .sum();
++                sl.rect(
++                    None,
++                    12.0,
++                    cy - 15.0,
++                    width - 24.0,
++                    1.0,
++                    with_alpha(ink, 0.14),
++                    0.0,
++                    6,
++                );
++                let mut badges = Badges::new(width, 12.0);
++                badges.draw(sl, cy, &format!("[{count}]"), muted);
++                text(
++                    sl,
++                    12.0,
++                    cy,
++                    badges.budget(),
++                    "Ungrouped",
++                    muted,
++                    ISLAND_FONT,
++                    true,
++                );
++            }
++            Project {
++                project_key,
++                label,
++                active,
++                collapsed,
++                summary,
++                ..
++            } => {
++                let icon = if project_key.starts_with("host:") {
++                    "\u{f120}"
++                } else if *collapsed {
++                    "\u{f07b}"
++                } else {
++                    "\u{f07c}"
++                };
++                chevron(sl, 24.0, cy, *collapsed, muted);
++                text(sl, 31.0, cy, 15.0, icon, tint, PROJECT_FONT, false);
++                let mut badges = Badges::new(width, PROJECT_LABEL);
++                badges.summary(sl, cy, *summary, *collapsed, palette);
++                text(
++                    sl,
++                    PROJECT_LABEL,
++                    cy,
++                    badges.budget(),
++                    label,
++                    ink,
++                    PROJECT_FONT,
++                    *active,
++                );
++            }
++            GroupSubheader {
++                group_key,
++                collapsed,
++                ..
++            } => {
++                chevron(sl, 44.0, cy, *collapsed, muted);
++                text(sl, 52.0, cy, 13.0, "\u{e725}", tint, TAB_FONT, false);
++                text(
++                    sl,
++                    66.0,
++                    cy,
++                    width - 78.0,
++                    group_key.strip_prefix("group:").unwrap_or(group_key),
++                    muted,
++                    TAB_FONT,
++                    true,
++                );
++            }
++            Tab {
++                tab_id,
++                title,
++                style,
++                offered,
++                grouped,
++                ..
++            } => {
++                let selected = self.sidebar.active == Some(*tab_id);
++                let x = GUIDE + 5.0 + if *grouped { INDENT } else { 0.0 };
++                if *grouped {
++                    sl.rect(
++                        None,
++                        GUIDE + INDENT,
++                        cy - TAB_ROW / 2.0,
++                        1.0,
++                        TAB_ROW,
++                        with_alpha(ink, 0.14),
++                        0.0,
++                        7,
++                    );
++                }
++                if let Some(color) = if selected { Some(brand) } else { style.color } {
++                    fill = wash(fill, color, if selected { 0.12 } else { 0.08 });
++                    sl.rounded_rect(
++                        None,
++                        x,
++                        cy - 10.0,
++                        width - x - 10.0,
++                        20.0,
++                        fill,
++                        0.0,
++                        4.0,
++                        7,
++                    );
++                }
++                if selected {
++                    sl.rect(None, x, cy - 8.0, 3.0, 16.0, brand, 0.0, 8);
++                }
++                let mark = palette.status(style.status);
++                let left = x + 12.0;
++                if style.status == TabStatus::Idle {
++                    // Sugarloaf arcs always render at order 0, below the panel.
++                    for (radius, color) in [(3.5, mark), (2.25, fill)] {
++                        sl.rounded_rect(
++                            None,
++                            left - radius,
++                            cy - radius,
++                            2.0 * radius,
++                            2.0 * radius,
++                            color,
++                            0.0,
++                            radius,
++                            8,
++                        );
++                    }
++                }
++                let mut badges = Badges::new(width, x + 22.0);
++                draw_marks_at(sl, *style, left, badges.right - 4.0, ink, mark, 8, cy);
++                if style.pinned {
++                    badges.right -= 12.0;
++                }
++                if *offered {
++                    badges.draw(sl, cy, "Resume", tint);
++                }
++                text(
++                    sl,
++                    badges.left,
++                    cy,
++                    badges.budget(),
++                    title,
++                    if selected { ink } else { muted },
++                    TAB_FONT,
++                    selected,
++                );
++            }
++        }
++    }
++}
++
++/// Reserve real advances, padding and gaps from right to left before fitting text.
++struct Badges {
++    left: f32,
++    right: f32,
++}
++impl Badges {
++    const PAD: f32 = 2.0;
++    const GAP: f32 = 2.0;
++
++    fn new(width: f32, left: f32) -> Self {
++        Self {
++            left,
++            right: width - 12.0,
++        }
++    }
++
++    fn budget(&self) -> f32 {
++        (self.right - self.left).max(0.0)
++    }
++
++    fn reserve(&mut self, advance: f32) -> Option<(f32, f32)> {
++        let width = advance + 2.0 * Self::PAD;
++        let x = self.right - width;
++        if x < self.left {
++            return None;
++        }
++        self.right = x - Self::GAP;
++        Some((x, width))
++    }
++
++    fn draw(&mut self, sl: &mut Sugarloaf, cy: f32, label: &str, color: Color) {
++        let opts = DrawOpts {
++            font_size: BADGE_FONT_SIZE,
++            color: color_u8(color),
++            ..DrawOpts::default()
 +        };
-+        surface.text_mut().draw(20.0, FIRST + 8.0, empty, &quiet);
++        let advance = sl.text_mut().measure(label, &opts);
++        if let Some((x, width)) = self.reserve(advance) {
++            sl.rounded_rect(
++                None,
++                x,
++                cy - 7.0,
++                width,
++                15.0,
++                with_alpha(color, 0.11),
++                0.0,
++                4.0,
++                8,
++            );
++            sl.text_mut()
++                .draw(x + Self::PAD, cy - BADGE_FONT_SIZE / 2.0, label, &opts);
++        }
++    }
++
++    fn summary(
++        &mut self,
++        sl: &mut Sugarloaf,
++        cy: f32,
++        s: Summary,
++        collapsed: bool,
++        palette: Palette,
++    ) {
++        self.draw(sl, cy, &format!("[{}]", s.tab_count), palette.muted);
++        if collapsed {
++            for (mark, count, status) in [
++                ("✗", s.failed_count, TabStatus::Failed),
++                ("●", s.working_count, TabStatus::Working),
++                ("!", s.waiting_count, TabStatus::Waiting),
++            ] {
++                if count > 0 {
++                    self.draw(
++                        sl,
++                        cy,
++                        &format!("{mark}{count}"),
++                        palette.status(status),
++                    );
++                }
++            }
++        }
++    }
++}
++
++fn text(
++    sl: &mut Sugarloaf,
++    x: f32,
++    cy: f32,
++    budget: f32,
++    label: &str,
++    color: [f32; 4],
++    size: f32,
++    bold: bool,
++) {
++    if budget < 5.0 {
 +        return;
 +    }
-+    for (slot, &index) in visible(&rows, selected, height).iter().enumerate() {
-+        let Some(meta) = row_meta(tabs, index) else {
-+            continue;
-+        };
-+        let y = FIRST + slot as f32 * ROW;
-+        let style = tabs.shown_tab_style(index);
-+        if selected == index {
-+            surface.rounded_rect(
-+                None,
-+                8.0,
-+                y,
-+                WIDTH - 16.0,
-+                ROW - 2.0,
-+                fills.active,
-+                0.0,
-+                6.0,
-+                2,
++    let opts = DrawOpts {
++        font_size: size,
++        color: color_u8(color),
++        bold,
++        ..DrawOpts::default()
++    };
++    let ui = sl.text_mut();
++    if ui.measure(label, &opts) <= budget {
++        ui.draw(x, cy - size / 2.0, label, &opts);
++    } else {
++        let mut ends = label.char_indices().map(|(idx, _)| idx).collect::<Vec<_>>();
++        ends.push(label.len());
++        let fit = ends.partition_point(|&n| {
++            ui.measure(&format!("{}…", &label[..n]), &opts) <= budget
++        });
++        if fit > 0 {
++            ui.draw(
++                x,
++                cy - size / 2.0,
++                &format!("{}…", &label[..ends[fit - 1]]),
++                &opts,
 +            );
 +        }
-+        if let Some(color) = style.color.or((selected == index).then_some(accent)) {
-+            surface.rounded_rect(None, 16.0, y + 9.0, 4.0, 26.0, color, 0.0, 2.0, 3);
-+        }
-+        let name = tabs.displayed_title_for_tab(index);
-+        let folder = meta
-+            .cwd
-+            .rsplit(['/', '\\'])
-+            .find(|part| !part.is_empty())
-+            .unwrap_or(meta.cwd);
-+        let kind = if let Some(note) = meta.status_note {
-+            note
-+        } else if meta.has_conversation {
-+            "Conversation"
-+        } else if !meta.cwd.is_empty() {
-+            "Folder"
-+        } else if !meta.host_id.is_empty() {
-+            "Remote Home"
-+        } else {
-+            "New session"
-+        };
-+        let (title, subtitle) = match view {
-+            View::Home => (name.as_str(), kind),
-+            View::Threads => (
-+                name.as_str(),
-+                if folder.is_empty() { "Home" } else { folder },
-+            ),
-+            View::Projects => (folder, name.as_str()),
-+        };
-+        let host_prefix = tabs
-+            .tab_host_badge(index)
-+            .map(|h| format!("{h} · "))
-+            .unwrap_or_default();
-+        let pin = if style.pinned { "Pinned / " } else { "" };
-+        let retry = if style.status == TabStatus::Failed {
-+            "Retry / "
-+        } else {
-+            ""
-+        };
-+        let detail = format!("{host_prefix}{retry}{pin}{subtitle}");
-+        let title = fit_title_to_width(surface, title, WIDTH - 48.0);
-+        let detail = fit_title_to_width(surface, &detail, WIDTH - 48.0);
-+        let text = surface.text_mut();
-+        text.draw(28.0, y + 6.0, &title, ink);
-+        text.draw(28.0, y + 23.0, &detail, &quiet);
 +    }
-+    let footer = format!("{} saved   /   Up or Down to select", rows.len());
-+    surface
-+        .text_mut()
-+        .draw(20.0, height - 26.0, &footer, &quiet);
++}
++fn chevron(sl: &mut Sugarloaf, x: f32, y: f32, closed: bool, ink: [f32; 4]) {
++    let (dx, dy) = if closed { (2.0, 0.0) } else { (0.0, 2.0) };
++    for sign in [-1.0, 1.0] {
++        sl.line(
++            x - dx + sign * dy * 1.7,
++            y - dy + sign * dx * 1.7,
++            x + dx,
++            y + dy,
++            1.4,
++            0.0,
++            ink,
++            7,
++        );
++    }
++}
++pub(super) fn icon_mark(icon: IslandIcon) -> &'static str {
++    match icon {
++        IslandIcon::Cube => "\u{f1b2}",
++        IslandIcon::Code => "\u{f121}",
++        IslandIcon::Book => "\u{f02d}",
++        IslandIcon::Flask => "\u{f0c3}",
++        IslandIcon::Star => "\u{f005}",
++        IslandIcon::Globe => "\u{f0ac}",
++    }
++}
++
++type Color = [f32; 4];
++
++fn rgb(hex: u32) -> Color {
++    let [_, r, g, b] = hex.to_be_bytes();
++    [r as f32 / 255.0, g as f32 / 255.0, b as f32 / 255.0, 1.0]
++}
++
++fn wash(ground: Color, tint: Color, amount: f32) -> Color {
++    std::array::from_fn(|i| ground[i] + amount * (tint[i] - ground[i]))
++}
++
++#[derive(Clone, Copy)]
++struct Palette {
++    ground: Color,
++    ink: Color,
++    muted: Color,
++    brand: Color,
++    working: Color,
++}
++
++impl Palette {
++    fn new(bg: Color) -> Self {
++        let (ground, ink, brand, working) = if luminance(bg) > 0.5 {
++            (0xf6f1e6, 0x151c1f, 0x00755b, 0x00755b)
++        } else {
++            (0x0e1113, 0xebeff2, 0x07e4b4, 0x08d4a7)
++        };
++        Self {
++            ground: rgb(ground),
++            ink: rgb(ink),
++            muted: with_alpha(rgb(ink), 0.72),
++            brand: rgb(brand),
++            working: rgb(working),
++        }
++    }
++
++    fn status(self, status: TabStatus) -> Color {
++        match status {
++            TabStatus::Idle => accent_color(Accent::Neutral, self.ground),
++            TabStatus::Working => self.working,
++            TabStatus::Waiting => accent_color(Accent::Amber, self.ground),
++            TabStatus::Done => accent_color(Accent::Azure, self.ground),
++            TabStatus::Failed => accent_color(Accent::Red, self.ground),
++        }
++    }
++}
++
++pub(super) fn accent_color(accent: Accent, bg: Color) -> Color {
++    let (dark, light) = match accent {
++        Accent::Azure => (0x4aa8ff, 0x0d5d9d),
++        Accent::Amber => (0xf2b106, 0x765400),
++        Accent::Violet => (0xc3affe, 0x6343a6),
++        Accent::Leaf => (0x61e165, 0x1c6a21),
++        Accent::Red => (0xff6b60, 0xac0512),
++        Accent::Neutral => (0x899499, 0x657073),
++    };
++    rgb(if luminance(bg) > 0.5 { light } else { dark })
++}
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn bundled_mono_island_icons() {
++        assert_eq!(
++            IslandIcon::ALL.map(icon_mark),
++            ["\u{f1b2}", "\u{f121}", "\u{f02d}", "\u{f0c3}", "\u{f005}", "\u{f0ac}"]
++        );
++    }
++
++    #[test]
++    fn graphite_and_cream_accents_contrast_with_their_cards() {
++        let light = |color: Color| {
++            luminance(color.map(|v| {
++                if v <= 0.04045 {
++                    v / 12.92
++                } else {
++                    ((v + 0.055) / 1.055).powf(2.4)
++                }
++            })) + 0.05
++        };
++        for (bg, ink, brand, working, accents) in [
++            (
++                0x0e1113,
++                0xebeff2,
++                0x07e4b4,
++                0x08d4a7,
++                [0x4aa8ff, 0xf2b106, 0xc3affe, 0x61e165, 0xff6b60, 0x899499],
++            ),
++            (
++                0xf6f1e6,
++                0x151c1f,
++                0x00755b,
++                0x00755b,
++                [0x0d5d9d, 0x765400, 0x6343a6, 0x1c6a21, 0xac0512, 0x657073],
++            ),
++        ] {
++            let p = Palette::new(rgb(bg));
++            assert_eq!((p.ground, p.ink, p.brand), (rgb(bg), rgb(ink), rgb(brand)));
++            assert_eq!(p.status(TabStatus::Working), rgb(working));
++            assert_eq!(p.status(TabStatus::Idle), rgb(accents[5]));
++            for (accent, expected) in Accent::ALL.into_iter().zip(accents) {
++                let tint = accent_color(accent, p.ground);
++                assert_eq!(tint, rgb(expected));
++                let a = light(tint);
++                let b = light(wash(p.ground, tint, 0.06));
++                assert!(a.max(b) / a.min(b) >= 3.0);
++            }
++        }
++    }
++
++    #[test]
++    fn type_tiers_and_measured_badges_leave_disjoint_label_budgets() {
++        assert_eq!(
++            [ISLAND_FONT, PROJECT_FONT, TAB_FONT, BADGE_FONT_SIZE],
++            [15.0, 13.5, 12.5, 10.5]
++        );
++        assert_eq!([ISLAND_ROW, PROJECT_ROW, TAB_ROW], [32.0, 28.0, 24.0]);
++        for width in [MIN_WIDTH, sidebar_state::DEFAULT_WIDTH, MAX_WIDTH] {
++            for left in [ISLAND_LABEL, PROJECT_LABEL] {
++                let mut badges = Badges::new(width, left);
++                // [128], failure, working and waiting, with fractional advances.
++                for advance in [33.0, 19.75, 19.75, 19.75] {
++                    let right = badges.right;
++                    let (x, w) = badges.reserve(advance).unwrap();
++                    assert_eq!(x + w, right);
++                    assert_eq!(w, advance + 2.0 * Badges::PAD);
++                    assert_eq!(left + badges.budget() + Badges::GAP, x);
++                }
++                assert!(badges.budget() >= 9.0);
++                assert!(badges.reserve(width).is_none());
++            }
++        }
++    }
++}
+diff --git a/frontends/rioterm/src/renderer/island/panterm/window_chrome.rs b/frontends/rioterm/src/renderer/island/panterm/window_chrome.rs
+new file mode 100644
+index 0000000..55bdd0d
+--- /dev/null
++++ b/frontends/rioterm/src/renderer/island/panterm/window_chrome.rs
+@@ -0,0 +1,500 @@
++//! The integrated frame occupies the existing strip. All geometry below is
++//! logical, including the pointer and the left/right header reservations.
++use super::{island_fills, luminance, with_alpha, Sugarloaf, ISLAND_HEIGHT};
++use rio_window::window::{ResizeDirection, Window};
++use std::sync::OnceLock;
++
++const BUTTON: f32 = 32.0;
++const PAD: f32 = 8.0;
++
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++pub(crate) enum WindowButton {
++    Minimize,
++    Maximize,
++    Close,
++}
++
++#[derive(Debug, PartialEq, Eq)]
++struct ButtonLayout {
++    left: Vec<WindowButton>,
++    right: Vec<WindowButton>,
++}
++
++impl Default for ButtonLayout {
++    fn default() -> Self {
++        use WindowButton::*;
++        Self {
++            left: vec![],
++            right: vec![Minimize, Maximize, Close],
++        }
++    }
++}
++
++impl ButtonLayout {
++    fn parse(value: &str) -> Option<Self> {
++        let value = value.trim();
++        let value = match value.as_bytes().first()? {
++            b'\'' => value.strip_prefix('\'')?.strip_suffix('\'')?,
++            b'"' => value.strip_prefix('"')?.strip_suffix('"')?,
++            _ => value,
++        };
++        let (left, right) = value.split_once(':')?;
++        let mut seen = Vec::new();
++        let mut side = |list: &str| {
++            let mut buttons = Vec::new();
++            if !list.trim().is_empty() {
++                for name in list.split(',') {
++                    let button = match name.trim() {
++                        "minimize" => WindowButton::Minimize,
++                        "maximize" => WindowButton::Maximize,
++                        "close" => WindowButton::Close,
++                        // GTK also reserves places for its own application menu.
++                        "menu" | "appmenu" | "icon" | "spacer" => continue,
++                        _ => return None,
++                    };
++                    if !seen.contains(&button) {
++                        buttons.push(button);
++                        seen.push(button);
++                    }
++                }
++            }
++            Some(buttons)
++        };
++        let layout = Self {
++            left: side(left)?,
++            right: side(right)?,
++        };
++        (!seen.is_empty()).then_some(layout)
++    }
++
++    fn gtk(settings: &str) -> Option<Self> {
++        settings.lines().find_map(|line| {
++            let (key, value) = line.split_once('=')?;
++            if key.trim() == "gtk-decoration-layout" {
++                Self::parse(value)
++            } else {
++                None
++            }
++        })
++    }
++
++    #[cfg(target_os = "linux")]
++    fn gsettings() -> Option<Self> {
++        use std::process::{Command, Stdio};
++        use std::time::{Duration, Instant};
++
++        // Never wait indefinitely for dconf or a missing desktop session.
++        let mut child = Command::new("gsettings")
++            .args(["get", "org.gnome.desktop.wm.preferences", "button-layout"])
++            .stdin(Stdio::null())
++            .stdout(Stdio::piped())
++            .stderr(Stdio::null())
++            .spawn()
++            .ok()?;
++        let until = Instant::now() + Duration::from_millis(75);
++        loop {
++            match child.try_wait() {
++                Ok(Some(status)) if status.success() => break,
++                Ok(Some(_)) => return None,
++                Ok(None) if Instant::now() < until => {
++                    std::thread::sleep(Duration::from_millis(3))
++                }
++                _ => {
++                    let _ = child.kill();
++                    let _ = child.wait();
++                    return None;
++                }
++            }
++        }
++        let output = child.wait_with_output().ok()?;
++        Self::parse(&String::from_utf8_lossy(&output.stdout))
++    }
++
++    #[cfg(target_os = "linux")]
++    fn desktop() -> Option<Self> {
++        use std::{env, fs, path::PathBuf};
++
++        if let Some(layout) = Self::gsettings() {
++            return Some(layout);
++        }
++        let config = env::var_os("XDG_CONFIG_HOME")
++            .map(PathBuf::from)
++            .filter(|p| p.is_absolute())
++            .or_else(|| env::var_os("HOME").map(|p| PathBuf::from(p).join(".config")))?;
++        ["gtk-4.0", "gtk-3.0"].into_iter().find_map(|gtk| {
++            Self::gtk(&fs::read_to_string(config.join(gtk).join("settings.ini")).ok()?)
++        })
++    }
++
++    fn insets(&self) -> HeaderInsets {
++        HeaderInsets {
++            left: PAD + BUTTON * self.left.len() as f32,
++            right: if self.right.is_empty() {
++                0.0
++            } else {
++                PAD + BUTTON * self.right.len() as f32
++            },
++        }
++    }
++
++    fn positions(&self, width: f32) -> impl Iterator<Item = (WindowButton, f32)> + '_ {
++        let right = width - self.insets().right;
++        self.left
++            .iter()
++            .enumerate()
++            .map(|(i, &b)| (b, PAD + i as f32 * BUTTON))
++            .chain(
++                self.right
++                    .iter()
++                    .enumerate()
++                    .map(move |(i, &b)| (b, right + i as f32 * BUTTON)),
++            )
++    }
++
++    fn hit(&self, width: f32, x: f32, y: f32) -> Option<WindowButton> {
++        if !(0.0..ISLAND_HEIGHT).contains(&y) {
++            return None;
++        }
++        self.positions(width).find_map(|(button, left)| {
++            (left..left + BUTTON).contains(&x).then_some(button)
++        })
++    }
++}
++
++/// Additional space unavailable to header content, independent of what the
++/// header contains (tabs, or a sidebar toggle and an active breadcrumb).
++#[derive(Clone, Copy, Default, Debug, PartialEq)]
++pub(crate) struct HeaderInsets {
++    pub left: f32,
++    pub right: f32,
++}
++
++#[derive(Clone, Copy, Default, PartialEq, Eq)]
++pub(crate) enum WindowChrome {
++    /// Includes SSD, fullscreen, undecorated windows and all other platforms.
++    #[default]
++    Native,
++    Floating,
++    Maximized,
++    Tiled,
++}
++
++impl WindowChrome {
++    pub(crate) fn query(window: &Window) -> Self {
++        if !window.uses_integrated_csd() {
++            Self::Native
++        } else if window.is_maximized() {
++            Self::Maximized
++        } else if window.is_tiled() {
++            Self::Tiled
++        } else {
++            Self::Floating
++        }
++    }
++
++    fn layout(self) -> Option<&'static ButtonLayout> {
++        if self == Self::Native {
++            return None;
++        }
++        static LAYOUT: OnceLock<ButtonLayout> = OnceLock::new();
++        Some(LAYOUT.get_or_init(|| {
++            #[cfg(target_os = "linux")]
++            if let Some(layout) = ButtonLayout::desktop() {
++                return layout;
++            }
++            ButtonLayout::default()
++        }))
++    }
++
++    pub(crate) fn insets(self) -> HeaderInsets {
++        self.layout().map(ButtonLayout::insets).unwrap_or_default()
++    }
++
++    pub(crate) fn button(self, width: f32, x: f32, y: f32) -> Option<WindowButton> {
++        self.layout()?.hit(width, x, y)
++    }
++
++    pub(crate) fn resize(
++        self,
++        (w, h): (f32, f32),
++        x: f32,
++        y: f32,
++    ) -> Option<ResizeDirection> {
++        use ResizeDirection::*;
++        if self != Self::Floating || !(0.0..w).contains(&x) || !(0.0..h).contains(&y) {
++            return None;
++        }
++        // Keep both ends half-open: at integer scale a six-pixel grip
++        // contains exactly six pixel columns on either side.
++        let near = |at: f32, extent: f32, grip: f32| at < grip || at >= extent - grip;
++        let west = x < w * 0.5;
++        let north = y < h * 0.5;
++        if near(x, w, 10.0) && near(y, h, 10.0) {
++            Some(match (west, north) {
++                (true, true) => NorthWest,
++                (false, true) => NorthEast,
++                (true, false) => SouthWest,
++                (false, false) => SouthEast,
++            })
++        } else if near(x, w, 6.0) {
++            Some(if west { West } else { East })
++        } else if near(y, h, 6.0) {
++            Some(if north { North } else { South })
++        } else {
++            None
++        }
++    }
++
++    pub(super) fn draw(
++        self,
++        sl: &mut Sugarloaf,
++        dimensions: (f32, f32, f32),
++        bg: [f32; 4],
++        hover: Option<WindowButton>,
++    ) {
++        let Some(layout) = self.layout() else {
++            return;
++        };
++        let (width, height, scale) = dimensions;
++        let (w, h) = (width / scale, height / scale);
++        let fills = island_fills(bg);
++        if self == Self::Floating {
++            let px = 1.0 / scale;
++            let border = fills.outline.unwrap_or(fills.close_hover);
++            for y in [0.0, h - px] {
++                sl.rect(None, 0.0, y, w, px, border, 0.0, 13);
++            }
++            for x in [0.0, w - px] {
++                sl.rect(None, x, px, px, h - 2.0 * px, border, 0.0, 13);
++            }
++        }
++        let light = luminance(bg) > 0.5;
++        let rgb = |r: u8, g: u8, b: u8| {
++            [r as f32 / 255.0, g as f32 / 255.0, b as f32 / 255.0, 1.0]
++        };
++        let ink = if light {
++            rgb(0x15, 0x1c, 0x1f)
++        } else {
++            rgb(0xeb, 0xef, 0xf2)
++        };
++        let red = if light {
++            rgb(0xac, 0x05, 0x12)
++        } else {
++            rgb(0xff, 0x6b, 0x60)
++        };
++        for (kind, left) in layout.positions(w) {
++            let x = left + BUTTON / 2.0;
++            let y = ISLAND_HEIGHT / 2.0;
++            let hot = hover == Some(kind);
++            let close = hot && kind == WindowButton::Close;
++            if hot {
++                let fill = if close {
++                    with_alpha(red, 0.16)
++                } else {
++                    fills.close_hover
++                };
++                sl.rounded_rect(None, x - 13.0, y - 13.0, 26.0, 26.0, fill, 0.0, 7.0, 3);
++            }
++            let ink = if close { red } else { ink };
++            // Snap both ends to the physical pixel grid on fractional outputs.
++            let snap = |p: f32| (p * scale).round() / scale;
++            let mut bar = |dx: f32, dy: f32, width: f32, height: f32| {
++                let (x, y) = (x + dx, y + dy);
++                sl.rect(
++                    None,
++                    snap(x),
++                    snap(y),
++                    snap(x + width) - snap(x),
++                    snap(y + height) - snap(y),
++                    ink,
++                    0.0,
++                    4,
++                );
++            };
++            match kind {
++                WindowButton::Minimize => bar(-5.0, 3.0, 10.0, 1.0),
++                WindowButton::Maximize => {
++                    // Only draw the exposed parts of the rear square on restore.
++                    let (top, edge) = if self == Self::Maximized {
++                        bar(-3.0, -5.0, 8.0, 1.0);
++                        bar(4.0, -4.0, 1.0, 7.0);
++                        bar(-3.0, -4.0, 1.0, 1.0);
++                        bar(3.0, 2.0, 1.0, 1.0);
++                        (-3.0, 8.0)
++                    } else {
++                        (-5.0, 10.0)
++                    };
++                    bar(-5.0, top, edge, 1.0);
++                    bar(-5.0, 4.0, edge, 1.0);
++                    bar(-5.0, top + 1.0, 1.0, edge - 2.0);
++                    bar(edge - 6.0, top + 1.0, 1.0, edge - 2.0);
++                }
++                WindowButton::Close => {
++                    sl.line(x - 4.5, y - 4.5, x + 4.5, y + 4.5, 1.5, 0.0, ink, 4);
++                    sl.line(x + 4.5, y - 4.5, x - 4.5, y + 4.5, 1.5, 0.0, ink, 4);
++                }
++            }
++        }
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::WindowButton::*;
++    use super::*;
++
++    #[test]
++    fn desktop_layout_orders_both_sides() {
++        assert_eq!(
++            ButtonLayout::parse("':minimize,maximize,close'\n"),
++            Some(ButtonLayout::default())
++        );
++        let left = ButtonLayout::parse("close,minimize,maximize:").unwrap();
++        assert_eq!(left.left, [Close, Minimize, Maximize]);
++        assert!(left.right.is_empty());
++        let split = ButtonLayout::gtk(
++            "[Settings]\ngtk-decoration-layout = icon, close : maximize,minimize\n",
++        )
++        .unwrap();
++        assert_eq!(split.left, [Close]);
++        assert_eq!(split.right, [Maximize, Minimize]);
++        assert_eq!(ButtonLayout::parse(":close").unwrap().right, [Close]);
++    }
++
++    #[test]
++    fn malformed_or_empty_layout_uses_default() {
++        for value in [
++            "",
++            ":",
++            "menu:",
++            "close",
++            "left:right",
++            "close::",
++            "':close",
++            ":close,,minimize",
++        ] {
++            assert!(ButtonLayout::parse(value).is_none(), "{value}");
++            assert_eq!(
++                ButtonLayout::parse(value).unwrap_or_default(),
++                ButtonLayout::default()
++            );
++        }
++    }
++
++    #[test]
++    fn strip_and_hit_testing_share_button_insets() {
++        let layout = ButtonLayout::parse("close:minimize,maximize").unwrap();
++        let width = 640.0;
++        let insets = layout.insets();
++        assert_eq!(
++            insets,
++            HeaderInsets {
++                left: 40.0,
++                right: 72.0
++            }
++        );
++        assert_eq!(layout.hit(width, 8.0, 19.0), Some(Close));
++        assert_eq!(layout.hit(width, 40.0, 19.0), None);
++        assert_eq!(layout.hit(width, 568.0, 19.0), Some(Minimize));
++        assert_eq!(layout.hit(width, 600.0, 19.0), Some(Maximize));
++        assert_eq!(layout.hit(width, 632.0, 19.0), None);
++        assert_eq!(layout.hit(width, 600.0, ISLAND_HEIGHT), None);
++        let geometry =
++            super::super::StripGeometry::reserve(width * 2.0, 2.0, insets, 1, 3, true);
++        assert!(geometry.pins.left_margin >= insets.left);
++        assert!(
++            geometry.slots.left_margin
++                >= geometry.pins.left_margin + geometry.pins.tabs_width
++        );
++        let (x, _, w, _) = super::super::new_tab_button_rect(
++            &geometry.slots,
++            geometry.button_width,
++            2.0,
++            3,
++        );
++        assert!(geometry.slots.left_margin + geometry.slots.tabs_width <= x);
++        assert!(x + w <= geometry.hidden_x(2.0));
++        assert!(
++            geometry.hidden_x(2.0) + super::super::HIDDEN_COUNT_WIDTH
++                <= width - insets.right
++        );
++        assert_eq!(WindowChrome::Native.insets(), HeaderInsets::default());
++    }
++
++    #[test]
++    fn narrow_headers_preserve_pinned_hit_targets_and_the_new_tab_button() {
++        let insets = ButtonLayout::default().insets();
++        let geometry =
++            super::super::StripGeometry::reserve(450.0, 1.5, insets, 5, 7, true);
++        for pin in 0..geometry.pinned() {
++            let center =
++                geometry.pins.left_margin + (pin as f32 + 0.5) * geometry.pins.tab_width;
++            assert_eq!(geometry.pin_at(center), Some(pin));
++        }
++        assert!(geometry.slots.tab_width > 0.0);
++        let (x, _, w, _) = super::super::new_tab_button_rect(
++            &geometry.slots,
++            geometry.button_width,
++            1.5,
++            7,
++        );
++        assert!(geometry.slots.left_margin + geometry.slots.tabs_width <= x);
++        assert!(x + w <= geometry.hidden_x(1.5));
++        assert!(
++            geometry.hidden_x(1.5) + super::super::HIDDEN_COUNT_WIDTH
++                <= 300.0 - insets.right
++        );
++    }
++
++    #[test]
++    fn only_painted_tabs_claim_integrated_title_bar_space() {
++        let mut strip = super::super::Strip::new([1.0; 4], [1.0; 4], false, 200.0);
++        let geometry = super::super::StripGeometry::reserve(
++            640.0,
++            1.0,
++            ButtonLayout::default().insets(),
++            0,
++            2,
++            false,
++        );
++        let left = geometry.slots.left_margin;
++        // Native strips retain their original full-height slot targets.
++        assert!(geometry.over_tab(&strip, 2, left + 20.0, 35.0));
++        strip.window_chrome = WindowChrome::Floating;
++        assert!(!geometry.over_tab(&strip, 2, left + 20.0, 35.0));
++        assert!(!geometry.over_tab(&strip, 2, left + 1.0, 19.0));
++        assert!(geometry.over_tab(&strip, 2, left + 20.0, 19.0));
++        strip.single_title = Some(210.0..350.0);
++        assert!(geometry.over_tab(&strip, 1, 300.0, 19.0));
++        assert!(!geometry.over_tab(&strip, 1, 400.0, 19.0));
++    }
++
++    #[test]
++    fn floating_edges_and_corners_only() {
++        use ResizeDirection::*;
++        let size = (600.0, 400.0);
++        for (x, y, direction) in [
++            (9.0, 9.0, NorthWest),
++            (300.0, 5.0, North),
++            (590.0, 9.0, NorthEast),
++            (5.0, 200.0, West),
++            (594.0, 200.0, East),
++            (9.0, 391.0, SouthWest),
++            (300.0, 394.0, South),
++            (591.0, 391.0, SouthEast),
++        ] {
++            assert_eq!(WindowChrome::Floating.resize(size, x, y), Some(direction));
++            // Fullscreen returns Native, even on a CSD compositor.
++            for mode in [
++                WindowChrome::Maximized,
++                WindowChrome::Tiled,
++                WindowChrome::Native,
++            ] {
++                assert_eq!(mode.resize(size, x, y), None);
++            }
++        }
++        for (x, y) in [(10.0, 10.0), (6.0, 100.0), (-1.0, 0.0), (600.0, 0.0)] {
++            assert_eq!(WindowChrome::Floating.resize(size, x, y), None);
++        }
++    }
++}
+diff --git a/frontends/rioterm/src/screen/panterm/sidebar_input.rs b/frontends/rioterm/src/screen/panterm/sidebar_input.rs
+new file mode 100644
+index 0000000..3384195
+--- /dev/null
++++ b/frontends/rioterm/src/screen/panterm/sidebar_input.rs
+@@ -0,0 +1,587 @@
++//! Sidebar input runs before pane and float hit testing. State-changing drops
++//! resolve their stable IDs again at release, never a cached row index.
++use super::*;
++use crate::context::panterm::{Placement, WindowOp};
++use crate::renderer::island::{
++    Capture, DropSite, IslandEdit, Menu, MenuAction, SidebarAction as Action, ADD_WIDTH,
++    ISLAND_HEIGHT, LIST_TOP, RESIZE_GRIP,
++};
++use crate::sidebar_state::{self, Accent, IslandIcon, SidebarState, UNASSIGNED};
++use crate::sidebar_tree::SidebarRow::{self, *};
++use rio_window::event::{ElementState, MouseButton, MouseScrollDelta};
++use rio_window::keyboard::{Key, NamedKey};
++use rio_window::window::CursorIcon;
++
++impl Screen<'_> {
++    pub(super) fn sidebar_width(&self, window_w: f32) -> f32 {
++        self.renderer
++            .island
++            .as_ref()
++            .map_or(0.0, |s| s.sidebar.width(window_w))
++    }
++    pub(in crate::screen) fn sidebar_left(&self) -> f32 {
++        let scale = self.sugarloaf.scale_factor();
++        (self.renderer.margin.left
++            + self.sidebar_width(self.sugarloaf.window_size().width / scale))
++            * scale
++    }
++    pub(crate) fn reveal_sidebar_tab(&mut self) {
++        let active = self.ctx().current_grid().tab_id;
++        if let Some(strip) = &mut self.renderer.island {
++            strip.sidebar.reveal(active);
++        }
++    }
++    pub(in crate::screen) fn toggle_sidebar(&mut self) {
++        self.end_sidebar_capture(false);
++        sidebar_state::edit(|s| s.set_visible(!s.visible));
++        self.reveal_sidebar_tab();
++        self.resize_top_or_bottom_line(self.ctx().len());
++        self.mark_dirty();
++    }
++    pub(crate) fn sidebar_changed(&mut self, revision: u64) -> bool {
++        let Some(strip) = &mut self.renderer.island else {
++            return false;
++        };
++        let changed = strip.sidebar.revision != revision;
++        strip.sidebar.revision = revision;
++        let height = self.sugarloaf.window_size().height / self.sugarloaf.scale_factor();
++        if strip.sidebar.autoscroll(height) || changed {
++            self.mark_dirty();
++            return true;
++        }
++        false
++    }
++    /// A blur commits a resize but never turns a press into a click or drop.
++    pub(super) fn end_sidebar_capture(&mut self, commit: bool) -> bool {
++        let Some(strip) = &mut self.renderer.island else {
++            return false;
++        };
++        let Some(capture) = strip.sidebar.capture.take() else {
++            return false;
++        };
++        if let Capture::Resize { preview, .. } = capture {
++            if commit {
++                sidebar_state::edit(|s| s.set_width(preview));
++            }
++        }
++        self.mark_dirty();
++        true
++    }
++    pub(super) fn sidebar_input(
++        &mut self,
++        event: &WindowEvent,
++        window: &Window,
++        clipboard: &mut Clipboard,
++    ) -> bool {
++        let scale = self.sugarloaf.scale_factor();
++        let size = self.sugarloaf.window_size();
++        let width = self.sidebar_width(size.width / scale);
++        let height = size.height / scale;
++        let Some(strip) = &mut self.renderer.island else {
++            return false;
++        };
++        if strip.island_editor_input(event) {
++            self.mark_dirty();
++            return true;
++        }
++        if strip.sidebar.capturing() {
++            match event {
++                WindowEvent::KeyboardInput { event, .. } => {
++                    if event.state == ElementState::Pressed
++                        && event.logical_key == Key::Named(NamedKey::Escape)
++                    {
++                        strip.captured_key = Some(event.physical_key);
++                        self.end_sidebar_capture(false);
++                        window.set_cursor(CursorIcon::Default);
++                    }
++                    return true;
++                }
++                WindowEvent::Ime(_) => return true,
++                WindowEvent::MouseInput {
++                    state: ElementState::Released,
++                    button: MouseButton::Left,
++                    ..
++                } => {
++                    strip.captured_button = None;
++                    let site = strip.sidebar.drop_site(width, height);
++                    let capture = strip.sidebar.capture.take();
++                    window.set_cursor(CursorIcon::Default);
++                    match capture {
++                        Some(Capture::Resize { preview, .. }) => {
++                            sidebar_state::edit(|s| s.set_width(preview))
++                        }
++                        Some(Capture::Row {
++                            source, dragging, ..
++                        }) => {
++                            if dragging {
++                                if let Some(site) = site {
++                                    self.sidebar_drop(source, site);
++                                }
++                            } else if self.mouse.inside_window {
++                                self.sidebar_click(source, clipboard);
++                            }
++                        }
++                        None => {}
++                    }
++                    self.mark_dirty();
++                    return true;
++                }
++                WindowEvent::MouseInput { .. } | WindowEvent::MouseWheel { .. } => {
++                    return true
++                }
++                _ => {}
++            }
++        }
++        if width == 0.0
++            || strip.drag_tab.is_some()
++            || strip.menu.is_some()
++            || strip.is_color_picker_open()
++            || self.renderer.confirm_quit.is_active()
++            || self.renderer.command_palette.is_enabled()
++            || self.renderer.assistant.is_active()
++            || self.renderer.search.is_active()
++        {
++            return false;
++        }
++        let point = match event {
++            WindowEvent::CursorMoved { position, .. } => (position.x, position.y),
++            WindowEvent::MouseInput { .. } | WindowEvent::MouseWheel { .. } => {
++                (self.mouse.x, self.mouse.y)
++            }
++            WindowEvent::CursorLeft { .. } => {
++                if strip.sidebar.hover.take().is_some() {
++                    self.mark_dirty();
++                    window.request_redraw();
++                }
++                return false;
++            }
++            _ => return false,
++        };
++        let (x, y) = (point.0 as f32 / scale, point.1 as f32 / scale);
++        let inside = (0.0..width).contains(&x) && y > ISLAND_HEIGHT && y < height;
++        if !inside && !strip.sidebar.capturing() {
++            if strip.sidebar.hover.take().is_some() {
++                self.mark_dirty();
++                window.request_redraw();
++            }
++            return false;
++        }
++        // A pane/scrollbar that already owns the press still needs its release.
++        if !strip.sidebar.capturing()
++            && !matches!(event, WindowEvent::MouseWheel { .. })
++            && (self.resize_state.is_some()
++                || self.renderer.scrollbar.is_dragging()
++                || self.mouse.left_button_state == ElementState::Pressed
++                || self.mouse.right_button_state == ElementState::Pressed
++                || self.mouse.middle_button_state == ElementState::Pressed)
++        {
++            return false;
++        }
++        let grip = x >= width - RESIZE_GRIP;
++        match event {
++            WindowEvent::CursorMoved { .. } => {
++                self.mouse.x = point.0;
++                self.mouse.y = point.1;
++                self.mouse.raw_y = point.1;
++                self.mouse.inside_window = true;
++                self.mouse.inside_text_area = false;
++                self.mouse.last_cell = None;
++                strip.sidebar.hover = inside.then_some(y);
++                let icon = if let Some(capture) = &mut strip.sidebar.capture {
++                    capture.motion(x, y);
++                    match capture {
++                        Capture::Resize { .. } => CursorIcon::ColResize,
++                        _ => CursorIcon::Grabbing,
++                    }
++                } else if grip {
++                    CursorIcon::ColResize
++                } else {
++                    CursorIcon::Default
++                };
++                window.set_cursor_visible(true);
++                window.set_cursor(icon);
++                self.clear_highlighted_hint();
++                self.clear_close_button_hover();
++            }
++            WindowEvent::MouseWheel { delta, .. } => {
++                let dy = match delta {
++                    MouseScrollDelta::LineDelta(_, y) => *y * 28.0,
++                    MouseScrollDelta::PixelDelta(p) => p.y as f32 / scale,
++                };
++                strip.sidebar.scroll_by(-dy);
++            }
++            WindowEvent::MouseInput {
++                state: ElementState::Pressed,
++                button,
++                ..
++            } => {
++                strip.captured_button = Some(*button);
++                self.mouse.hint_click_latched = None;
++                let row = strip.sidebar.hit(y);
++                match button {
++                    MouseButton::Left if grip => {
++                        strip.sidebar.capture = Some(Capture::Resize {
++                            grab: width - x,
++                            preview: width,
++                        });
++                        window.set_cursor(CursorIcon::ColResize);
++                    }
++                    MouseButton::Left if y < LIST_TOP && x >= width - ADD_WIDTH => {
++                        strip.edit_island(IslandEdit::Create, String::new())
++                    }
++                    MouseButton::Left => match row {
++                        Some(source @ (Island { .. } | Project { .. } | Tab { .. })) => {
++                            strip.sidebar.capture = Some(Capture::Row {
++                                source,
++                                origin: (x, y),
++                                point: (x, y),
++                                dragging: false,
++                            });
++                        }
++                        Some(row) => self.sidebar_click(row, clipboard),
++                        _ => {}
++                    },
++                    MouseButton::Right => {
++                        if let Some(row) = row {
++                            self.sidebar_menu(row, (x, y));
++                        }
++                    }
++                    _ => {}
++                }
++                self.take_chrome_press();
++            }
++            WindowEvent::MouseInput {
++                state: ElementState::Released,
++                button,
++                ..
++            } => {
++                if strip.captured_button == Some(*button) {
++                    strip.captured_button = None;
++                }
++            }
++            _ => return false,
++        }
++        self.mark_dirty();
++        true
++    }
++
++    fn sidebar_click(&mut self, row: SidebarRow, clipboard: &mut Clipboard) {
++        let result = match row {
++            Island {
++                island_id,
++                collapsed,
++                ..
++            } => {
++                self.sidebar_action(Action::FoldIsland(island_id, !collapsed), clipboard)
++            }
++            Project {
++                project_key,
++                collapsed,
++                ..
++            } => self
++                .sidebar_action(Action::FoldProject(project_key, !collapsed), clipboard),
++            GroupSubheader {
++                tab_id, collapsed, ..
++            } => {
++                if !collapsed {
++                    self.sidebar_refold();
++                }
++                self.context_manager
++                    .set_fold(tab_id, !collapsed)
++                    .map(|_| ())
++            }
++            Tab { tab_id, .. } => {
++                if self.ctx().visible_index(tab_id).is_none() {
++                    return;
++                }
++                self.select_strip_id(tab_id, clipboard);
++                if self.ctx().current_grid().tab_id == tab_id
++                    && self
++                        .ctx()
++                        .current_grid()
++                        .contexts()
++                        .values()
++                        .any(|item| item.val.workspace.offer().is_some())
++                {
++                    self.resume_saved_tab();
++                }
++                self.reveal_sidebar_tab();
++                Ok(())
++            }
++            _ => Ok(()),
++        };
++        if let Err(err) = result {
++            tracing::warn!("Sidebar action failed: {err}");
++        }
++    }
++    fn sidebar_refold(&mut self) {
++        if let Some(strip) = &mut self.renderer.island {
++            strip.sidebar.refold();
++        }
++    }
++    fn sidebar_menu(&mut self, row: SidebarRow, point: (f32, f32)) {
++        let menu = match row {
++            Island {
++                island_id: id,
++                name,
++                collapsed,
++                ..
++            } => {
++                let mut m = Menu::new(name, Some(point));
++                m.add("Rename", MenuAction::Sidebar(Action::Rename(id.clone())));
++                m.add("Color", MenuAction::Sidebar(Action::Colors(id.clone())));
++                m.add("Icon", MenuAction::Sidebar(Action::Icons(id.clone())));
++                m.add(
++                    "Move Up",
++                    MenuAction::Sidebar(Action::MoveIsland(id.clone(), -1)),
++                );
++                m.add(
++                    "Move Down",
++                    MenuAction::Sidebar(Action::MoveIsland(id.clone(), 1)),
++                );
++                m.add(
++                    if collapsed { "Expand" } else { "Collapse" },
++                    MenuAction::Sidebar(Action::FoldIsland(id.clone(), !collapsed)),
++                );
++                m.add("Delete Island", MenuAction::Sidebar(Action::Delete(id)));
++                m
++            }
++            Project {
++                project_key: key,
++                label,
++                collapsed,
++                ..
++            } => {
++                let mut m = Menu::new(label, Some(point));
++                if key != UNASSIGNED {
++                    m.add(
++                        "Move to Island",
++                        MenuAction::Sidebar(Action::Destinations(key.clone())),
++                    );
++                    m.add(
++                        "Move Up",
++                        MenuAction::Sidebar(Action::MoveProject(key.clone(), -1)),
++                    );
++                    m.add(
++                        "Move Down",
++                        MenuAction::Sidebar(Action::MoveProject(key.clone(), 1)),
++                    );
++                }
++                m.add(
++                    if collapsed { "Expand" } else { "Collapse" },
++                    MenuAction::Sidebar(Action::FoldProject(key.clone(), !collapsed)),
++                );
++                m.add("New Tab", MenuAction::Sidebar(Action::NewTab(key)));
++                m
++            }
++            Tab { tab_id, .. } => {
++                self.surface_menu(tab_id, None, point);
++                return;
++            }
++            _ => return,
++        };
++        self.open_strip_menu(menu, None);
++    }
++    pub(super) fn sidebar_action(
++        &mut self,
++        action: Action,
++        clipboard: &mut Clipboard,
++    ) -> Result<(), String> {
++        let scale = self.sugarloaf.scale_factor();
++        let anchor = Some((self.mouse.x as f32 / scale, self.mouse.y as f32 / scale));
++        match action {
++            Action::Rename(id) => {
++                let name = sidebar_state::read(|s| s.island(&id).map(|i| i.name.clone()))
++                    .ok_or("island removed")?;
++                if let Some(strip) = &mut self.renderer.island {
++                    strip.edit_island(IslandEdit::Rename(id), name);
++                }
++            }
++            Action::Colors(id) => {
++                let mut menu = Menu::new("Color".into(), anchor);
++                for color in Accent::ALL {
++                    menu.add(
++                        format!("{color:?}"),
++                        MenuAction::Sidebar(Action::Color(id.clone(), color)),
++                    );
++                }
++                self.open_strip_menu(menu, None);
++            }
++            Action::Icons(id) => {
++                let mut menu = Menu::new("Icon".into(), anchor);
++                for icon in IslandIcon::ALL {
++                    menu.add(
++                        format!("{icon:?}"),
++                        MenuAction::Sidebar(Action::Icon(id.clone(), icon)),
++                    );
++                }
++                self.open_strip_menu(menu, None);
++            }
++            Action::Color(id, color) => {
++                sidebar_state::edit(|s| s.set_island_accent(&id, color))
++            }
++            Action::Icon(id, icon) => {
++                sidebar_state::edit(|s| s.set_island_icon(&id, icon))
++            }
++            Action::MoveIsland(id, offset) => sidebar_state::edit(|s| {
++                if let Some(at) = s.islands.iter().position(|i| i.id == id) {
++                    s.move_island(&id, at.saturating_add_signed(offset));
++                }
++            }),
++            Action::FoldIsland(id, closed) => {
++                if closed {
++                    self.sidebar_refold();
++                }
++                sidebar_state::edit(|s| {
++                    if s.island(&id).is_some_and(|i| i.collapsed != closed) {
++                        s.toggle_island_collapsed(&id);
++                    }
++                });
++            }
++            Action::Delete(id) => sidebar_state::edit(|s| s.delete_island(&id)),
++            Action::Destinations(key) => {
++                let mut menu = Menu::new("Move to Island".into(), anchor);
++                sidebar_state::read(|s| {
++                    for i in &s.islands {
++                        menu.add(
++                            i.name.clone(),
++                            MenuAction::Sidebar(Action::Assign(
++                                key.clone(),
++                                Some(i.id.clone()),
++                            )),
++                        );
++                    }
++                });
++                menu.add("Ungrouped", MenuAction::Sidebar(Action::Assign(key, None)));
++                self.open_strip_menu(menu, None);
++            }
++            Action::Assign(key, id) => {
++                sidebar_state::edit(|s| s.assign_project(&key, id.as_deref(), usize::MAX))
++            }
++            Action::MoveProject(key, offset) => {
++                if let Some(strip) = self.renderer.island.as_ref() {
++                    sidebar_state::edit(|s| {
++                        s.move_project(&key, offset, |k| strip.sidebar.shows_project(k))
++                    });
++                }
++            }
++            Action::FoldProject(key, closed) => {
++                if closed {
++                    self.sidebar_refold();
++                }
++                if key == UNASSIGNED {
++                    if let Some(strip) = &mut self.renderer.island {
++                        strip.sidebar.unassigned_folded = closed;
++                    }
++                } else {
++                    sidebar_state::edit(|s| {
++                        if s.collapsed_projects.contains(&key) != closed {
++                            s.toggle_project_collapsed(&key);
++                        }
++                    });
++                }
++            }
++            Action::NewTab(key) => {
++                if let Some(cwd) = key.strip_prefix("path:") {
++                    // Launch the configured program, never text from a session or title.
++                    let mut config = self.context_manager.config.clone();
++                    config.working_dir = Some(cwd.into());
++                    config.cwd = false;
++                    let (id, _) = self.context_manager.launch_placed(
++                        Placement::Tile {
++                            near: None,
++                            down: false,
++                            share: 0.5,
++                        },
++                        &config,
++                        "",
++                        "",
++                        cwd,
++                        "",
++                        false,
++                        &mut self.sugarloaf,
++                    )?;
++                    self.select_strip_id(id, clipboard);
++                } else {
++                    self.request_new_tab(clipboard);
++                }
++            }
++        }
++        self.mark_dirty();
++        Ok(())
++    }
++    fn sidebar_drop(&mut self, source: SidebarRow, site: DropSite) {
++        let after = usize::from(site.after);
++        match source {
++            Island { island_id: id, .. } => sidebar_state::edit(|s| {
++                let mut others = s.islands.iter().filter(|i| i.id != id);
++                let to = match site.row {
++                    Island { island_id, .. } => {
++                        others.position(|i| i.id == island_id).map(|i| i + after)
++                    }
++                    UngroupedHeader => Some(usize::MAX),
++                    _ => None,
++                };
++                if let Some(to) = to {
++                    s.move_island(&id, to);
++                }
++            }),
++            Project {
++                project_key: key, ..
++            } if key != UNASSIGNED => {
++                sidebar_state::edit(|s| drop_project(s, &key, site.row, after))
++            }
++            Tab { tab_id: id, .. } => {
++                let Tab { tab_id: target, .. } = site.row else {
++                    return;
++                };
++                let (Some(from), Some(to)) = (
++                    self.ctx().visible_index(id),
++                    self.ctx().visible_index(target),
++                ) else {
++                    return;
++                };
++                if from == to
++                    || self.ctx().tab_style(from).pinned
++                        != self.ctx().tab_style(to).pinned
++                {
++                    return;
++                }
++                let index = to + after - usize::from(from < to);
++                if let Err(err) = self.window_op(WindowOp::MoveTab { tab: id, index }) {
++                    tracing::warn!("{err}");
++                }
++            }
++            _ => {}
++        }
++    }
++}
++fn drop_project(s: &mut SidebarState, key: &str, target: SidebarRow, after: usize) {
++    match target {
++        Island { island_id, .. } | EmptyIslandDrop { island_id } => {
++            s.assign_project(key, Some(&island_id), usize::MAX)
++        }
++        UngroupedHeader => s.assign_project(key, None, usize::MAX),
++        Project {
++            island_id,
++            project_key: anchor,
++            ..
++        } => {
++            let id = island_id.as_deref();
++            if anchor == UNASSIGNED {
++                s.assign_project(key, None, usize::MAX);
++                return;
++            }
++            let at = s.order(id).and_then(|order| {
++                order
++                    .iter()
++                    .filter(|k| k.as_str() != key)
++                    .position(|k| k == &anchor)
++            });
++            if let Some(at) = at {
++                s.assign_project(key, id, at + after);
++            }
++        }
++        _ => {}
++    }
 +}
 diff --git a/frontends/rioterm/src/screen/panterm/strip.rs b/frontends/rioterm/src/screen/panterm/strip.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..a58f50842fd3c4cfe373d3b2ae146043b79095f1
+index 0000000..0298eea
 --- /dev/null
 +++ b/frontends/rioterm/src/screen/panterm/strip.rs
-@@ -0,0 +1,685 @@
+@@ -0,0 +1,699 @@
 +use super::*;
 +use crate::context::panterm::{
 +    CloseChoice, FloatRect, PaneId, Placement, TabId, WindowOp,
 +};
 +use crate::context::Context;
 +use crate::panterm_tab::TabStatus;
-+use crate::renderer::island::{
-+    remote_actions, Menu, MenuAction, StripHit, ISLAND_HEIGHT,
-+};
++use crate::renderer::island::{Menu, MenuAction, StripHit, WindowChrome, ISLAND_HEIGHT};
 +use rio_backend::event::EventProxy;
 +use rio_window::event::{ElementState, MouseButton};
 +use rio_window::keyboard::{KeyCode, ModifiersState};
@@ -3064,7 +4685,7 @@ index 0000000000000000000000000000000000000000..a58f50842fd3c4cfe373d3b2ae146043
 +            self.mark_dirty();
 +            return true;
 +        }
-+        let editing = strip.is_color_picker_open() || strip.is_tab_chooser_open();
++        let editing = strip.is_color_picker_open();
 +        match event {
 +            WindowEvent::KeyboardInput {
 +                event,
@@ -3114,7 +4735,7 @@ index 0000000000000000000000000000000000000000..a58f50842fd3c4cfe373d3b2ae146043
 +                        .renderer
 +                        .navigation
 +                        .chrome_band_reserved(self.context_manager.len());
-+                let handled = if strip.is_tab_chooser_open() || (editing && !in_strip) {
++                let handled = if editing && !in_strip {
 +                    let prev = self.take_chrome_press();
 +                    self.handle_strip_click(window, clipboard, right, prev);
 +                    true
@@ -3129,7 +4750,7 @@ index 0000000000000000000000000000000000000000..a58f50842fd3c4cfe373d3b2ae146043
 +                    let (px, py) = (self.mouse.x as f32, self.mouse.y as f32);
 +                    let node = grid.find_context_at_position(px, py);
 +                    match node.and_then(|n| grid.get(n)) {
-+                        // PanCode's rail and header have right-click menus of their own.
++                        // Leave application-owned right clicks in the terminal.
 +                        // Shift, a floating pane's header and the tab reach the window's.
 +                        Some(item)
 +                            if !self.modifiers.state().shift_key()
@@ -3173,7 +4794,17 @@ index 0000000000000000000000000000000000000000..a58f50842fd3c4cfe373d3b2ae146043
 +        clipboard: &mut Clipboard,
 +    ) -> bool {
 +        let (slots, geometry, _) = self.island_strip();
-+        let hit = geometry.hit(self.ctx(), &slots, self.sugarloaf.scale_factor(), x, y);
++        let scale = self.sugarloaf.scale_factor();
++        let mut hit = geometry.hit(self.ctx(), &slots, scale, x, y);
++        if !matches!(hit, StripHit::Hidden) {
++            let expanded = self.sidebar_width(self.sugarloaf.window_size().width / scale) > 0.0;
++            if let Some(strip) = self.renderer.island.as_ref() {
++                let waiting = self.ctx().tabs().iter().any(|grid| grid.status() == TabStatus::Waiting);
++                if let Some(button) = strip.sidebar_bar_hit(&geometry, scale, x, y, expanded, waiting) {
++                    hit = button;
++                }
++            }
++        }
 +        if matches!(hit, StripHit::Hidden) {
 +            let mut menu = Menu::new("Hidden tabs".into(), Some((x, ISLAND_HEIGHT)));
 +            for grid in self.ctx().hidden_tabs() {
@@ -3197,6 +4828,22 @@ index 0000000000000000000000000000000000000000..a58f50842fd3c4cfe373d3b2ae146043
 +        }
 +        if !self.renderer.navigation.island_visible(self.ctx().len()) {
 +            return false;
++        }
++        // On CSD, leave unclaimed header pixels to the existing chrome
++        // double-click sequence or the compositor's window menu.
++        let Some(strip) = self.renderer.island.as_ref() else {
++            return false;
++        };
++        let integrated = strip.window_chrome != WindowChrome::Native;
++        let free = match hit {
++            StripHit::Chrome => true,
++            StripHit::Tab(_) | StripHit::Close(_) => {
++                !geometry.over_tab(strip, self.ctx().len(), x, y)
++            }
++            _ => false,
++        };
++        if integrated && free {
++            return !right && self.is_close_press_tail(x);
 +        }
 +        if right {
 +            match hit {
@@ -3240,7 +4887,14 @@ index 0000000000000000000000000000000000000000..a58f50842fd3c4cfe373d3b2ae146043
 +                    strip.drag_tab = Some(id);
 +                }
 +            }
++            StripHit::Tab(_) if integrated => {} // A lone tab cannot be reordered.
 +            StripHit::Stack(id) => self.select_strip_id(id, clipboard),
++            StripHit::Toggle => self.toggle_sidebar(),
++            StripHit::Waiting => {
++                if let Err(err) = self.window_op(WindowOp::NextWaiting) {
++                    tracing::debug!("{err}");
++                }
++            }
 +            StripHit::New => self.request_new_tab(clipboard),
 +            StripHit::Close(id) => {
 +                self.last_close_press = Some((std::time::Instant::now(), x));
@@ -3251,7 +4905,7 @@ index 0000000000000000000000000000000000000000..a58f50842fd3c4cfe373d3b2ae146043
 +        true
 +    }
 +
-+    fn open_strip_menu(
++    pub(super) fn open_strip_menu(
 +        &mut self,
 +        menu: Menu,
 +        owner: Option<(TabId, Option<PaneId>)>,
@@ -3259,14 +4913,13 @@ index 0000000000000000000000000000000000000000..a58f50842fd3c4cfe373d3b2ae146043
 +        if let Some(strip) = &mut self.renderer.island {
 +            strip.cancel_drag();
 +            strip.dismiss_color_picker();
-+            strip.close_tab_chooser();
 +            strip.menu = Some(menu);
 +            strip.menu_owner = owner;
 +            self.mark_dirty();
 +        }
 +    }
 +
-+    fn surface_menu(&mut self, tab: TabId, pane: Option<PaneId>, anchor: (f32, f32)) {
++    pub(super) fn surface_menu(&mut self, tab: TabId, pane: Option<PaneId>, anchor: (f32, f32)) {
 +        let tabs = self.ctx();
 +        let Some(index) = tabs.visible_index(tab) else {
 +            return;
@@ -3294,19 +4947,10 @@ index 0000000000000000000000000000000000000000..a58f50842fd3c4cfe373d3b2ae146043
 +            if pinned { "Unpin tab" } else { "Pin tab" },
 +            MenuAction::Pin(tab, !pinned),
 +        );
-+        if grid.is_remote() {
-+            for (label, action) in remote_actions(
-+                tabs.tab_has_live_child(index),
-+                tabs.remote_is_ended(index),
-+            ) {
-+                menu.add(label, MenuAction::Remote(tab, action));
-+            }
-+        } else {
-+            if self.can_park_surface(id) {
-+                menu.add("Hide", MenuAction::Hide(vec![id]));
-+            }
-+            self.placement_actions(&mut menu, index, source);
++        if self.can_park_surface(id) {
++            menu.add("Hide", MenuAction::Hide(vec![id]));
 +        }
++        self.placement_actions(&mut menu, index, source);
 +        if separate || (!pinned && tabs.len() > 1) {
 +            menu.add(
 +                if separate { "Close pane" } else { "Close tab" },
@@ -3365,12 +5009,12 @@ index 0000000000000000000000000000000000000000..a58f50842fd3c4cfe373d3b2ae146043
 +                .map(|(_, _, id)| id)
 +        };
 +        // Keep the pane in its tab when possible. A singleton needs another
-+        // local tab: prefer the one in view, then the closest neighbour.
++        // tab: prefer the one in view, then the closest neighbour.
 +        let destination = if floating || grid.len() > grid.floats.len() + 1 {
 +            Some(index)
 +        } else {
 +            (0..tabs.len())
-+                .filter(|&i| i != index && !tabs.tabs()[i].is_remote())
++                .filter(|&i| i != index)
 +                .min_by_key(|&i| (i != tabs.current_index(), i.abs_diff(index)))
 +        };
 +        let mut add =
@@ -3426,6 +5070,7 @@ index 0000000000000000000000000000000000000000..a58f50842fd3c4cfe373d3b2ae146043
 +        clipboard: &mut Clipboard,
 +    ) -> Result<(), String> {
 +        match action {
++            MenuAction::Sidebar(action) => self.sidebar_action(action, clipboard)?,
 +            MenuAction::Edit(tab) => {
 +                let index = self.ctx().visible_index(tab).ok_or("tab closed")?;
 +                let title = self.ctx().displayed_title_for_tab(index);
@@ -3445,14 +5090,6 @@ index 0000000000000000000000000000000000000000..a58f50842fd3c4cfe373d3b2ae146043
 +            }
 +            MenuAction::Move(pane, placement) => {
 +                self.window_op(WindowOp::Place { pane, placement })?
-+            }
-+            MenuAction::Remote(tab, action) => {
-+                let index = self.ctx().visible_index(tab).ok_or("tab closed")?;
-+                self.context_manager.trigger_remote_action(
-+                    index,
-+                    action,
-+                    &mut self.sugarloaf,
-+                )?;
 +            }
 +            MenuAction::Close(ids) => self.request_close_set(ids),
 +            MenuAction::End(ids) => self.finish_close(ids, false)?,
@@ -3587,7 +5224,7 @@ index 0000000000000000000000000000000000000000..a58f50842fd3c4cfe373d3b2ae146043
 +        Ok(())
 +    }
 +
-+    fn select_strip_id(&mut self, id: TabId, clipboard: &mut Clipboard) {
++    pub(super) fn select_strip_id(&mut self, id: TabId, clipboard: &mut Clipboard) {
 +        if self.ctx().current_grid().tab_id != id {
 +            self.stop_hint_mode_if_active();
 +            self.cancel_search(clipboard);

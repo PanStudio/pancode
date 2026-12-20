@@ -9,6 +9,7 @@ import { truncateToWidth, visibleWidth } from "../engine/tui.js";
 import { sanitizeCallTargetText, sanitizeMultilineDisplayText } from "../lib/call-target/call-target.js";
 import { redactStreamingSecretString } from "../lib/secrets/redaction.js";
 import { COUNCIL_SYNTHESIS_LABEL } from "../session-control/council.js";
+import { rowNeedsInput } from "./activity-marks.js";
 import type { CouncilGroupView, CouncilMemberView } from "./council-grid.js";
 import {
 	completedRunFailure,
@@ -29,7 +30,6 @@ import {
 	exactWorkerAnswerObject,
 	presentWorkerContractAnswer,
 } from "./renderers/worker-answer.js";
-import { rowNeedsInput } from "./sidebar-nav-model.js";
 import type { PancodeTheme, PancodeToken } from "./theme/index.js";
 import { animationStep, formatConnectionLabel, GLYPH } from "./theme/index.js";
 import { completedRunMark } from "./worker-activity.js";

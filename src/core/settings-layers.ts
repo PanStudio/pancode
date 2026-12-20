@@ -1276,6 +1276,32 @@ function stripProjectSession(
 	return Object.keys(nextSession).length > 0 ? { ...cleaned, session: nextSession } : cleaned;
 }
 
+function stripProjectWindow(
+	blob: Record<string, unknown>,
+	origin: SettingsOrigin,
+	issues: SettingsLayerIssue[],
+): Record<string, unknown> {
+	if (!Object.hasOwn(blob, "window")) return blob;
+	const { window: win, ...cleaned } = blob;
+	if (!isRecord(win)) {
+		issues.push({
+			origin,
+			path: "window",
+			message: "window.restoreOnLaunch is set only in user settings; project value ignored",
+		});
+		return cleaned;
+	}
+	if (!Object.hasOwn(win, "restoreOnLaunch")) return blob;
+	issues.push({
+		origin,
+		path: "window.restoreOnLaunch",
+		message: "window.restoreOnLaunch is set only in user settings; project value ignored",
+	});
+	const nextWindow = { ...win };
+	delete nextWindow.restoreOnLaunch;
+	return Object.keys(nextWindow).length > 0 ? { ...cleaned, window: nextWindow } : cleaned;
+}
+
 /** The user layer without `store.projectId`, which only a project's tracked file sets; reported when present. */
 function stripUserStoreProjectId(layer: RawLayer, issues: SettingsLayerIssue[]): RawLayer {
 	if (userStoreProjectIdIssue(layer.blob) === null || layer.blob === undefined) return layer;
@@ -1425,7 +1451,11 @@ function stripProjectLayer(
 							stripProjectFunding(
 								stripProjectJudgeRoutes(
 									stripProjectUserInterface(
-										stripProjectSession(stripProjectStore(blob, origin, issues), origin, issues),
+										stripProjectWindow(
+											stripProjectSession(stripProjectStore(blob, origin, issues), origin, issues),
+											origin,
+											issues,
+										),
 										origin,
 										issues,
 									),

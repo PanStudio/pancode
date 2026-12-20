@@ -77,8 +77,6 @@ export interface OverlayGeneralOpenersDeps {
 	requestRender: () => void;
 	getTaskBoard?: Parameters<typeof openTasksOverlay>[1];
 	terminalHost?: import("../../session-control/terminal-host.js").TerminalHost;
-	/** Capture a one-shot release for the sidebar rail's current focus before an async managed open. */
-	captureSidebarRailFocusRelease?: () => (() => void) | null;
 	editTaskBoard?: NonNullable<Parameters<typeof openTasksOverlay>[2]>["onEditBoard"];
 	userTasks?: UserTasksStore;
 	/** The live inbox an open /tasks overlay follows, so another terminal's edit shows without a key. */

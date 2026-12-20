@@ -52,7 +52,6 @@ function createFloatingBoard(app: OverlayGeneralOpenersDeps, config: FloatingBoa
 			return;
 		}
 		const epoch = ++openEpoch;
-		const releaseSidebarFocus = restore ? null : (app.captureSidebarRailFocusRelease?.() ?? null);
 		const listed = await host.snapshot();
 		if (disposed || epoch !== openEpoch || app.getSessionMeta()?.id !== meta.id) return;
 		if (!listed.ok || !listed.snapshot.find("self")?.place) {
@@ -70,15 +69,6 @@ function createFloatingBoard(app: OverlayGeneralOpenersDeps, config: FloatingBoa
 		if (!result.ok) {
 			warn(result.error);
 			return;
-		}
-		if (
-			!restore &&
-			!disposed &&
-			epoch === openEpoch &&
-			app.getSessionMeta()?.id === meta.id &&
-			app.transitions.state === "closed"
-		) {
-			releaseSidebarFocus?.();
 		}
 	};
 	const resume = () => {

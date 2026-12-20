@@ -275,8 +275,9 @@ export function createArrangeOps(ctx: ArrangeHostContext): ArrangeOps {
 					"show",
 					(client) => client.show(entry.id),
 					() => {
-						const tab = registry.surface(entry.id);
-						return tab !== undefined && tab.hidden !== true;
+						const surface =
+							registry.surface(entry.id) ?? (entry.paneId !== null ? registry.surface(entry.paneId) : undefined);
+						return surface !== undefined && surface.hidden !== true;
 					},
 				),
 

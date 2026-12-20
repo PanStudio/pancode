@@ -49,7 +49,7 @@ export interface KeyHintFacts {
 	/** The focused rail, for the `focus` context. */
 	focus?: RailFocusHint;
 	/** Which empty-composer arrow destinations are live now (keys spec row E). */
-	edges?: { readonly workers: boolean; readonly tasks: boolean; readonly rail: boolean };
+	edges?: { readonly workers: boolean; readonly tasks: boolean };
 }
 
 /** What an empty idle composer always offers: the key card, the command menu and the model picker (4.2). */

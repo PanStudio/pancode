@@ -594,6 +594,14 @@ The tier settles once per model in a process, so it never changes under a runnin
 | --- | --- | --- |
 | `session.attach` | `off` | next session; `off` \| `observe` \| `approve` \| `pair`; user layer only |
 
+### Window
+
+`window.restoreOnLaunch` automatically reopens and resumes the previous PanCode window's saved tabs, sessions and fleet host tabs when a new window starts. Set it only in user settings; project layers are ignored.
+
+| Key | Default | When it applies |
+| --- | --- | --- |
+| `window.restoreOnLaunch` | `false` | restart (next window launch); user settings only |
+
 ---
 
 ## Configure connections

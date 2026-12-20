@@ -1,16 +1,14 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: akougkas <akougkas@users.noreply.github.com>
-Date: Mon, 14 Dec 2026 07:20:38 -0600
-Subject: [PATCH] panterm: own tiled and floating pane geometry, drawing and
- input
-
+Date: Sun, 20 Dec 2026 08:00:00 -0600
+Subject: [PATCH] panterm: split shares, floating panes, docking, clipping and pointer/wheel routing
 
 diff --git a/frontends/rioterm/src/layout/panterm.rs b/frontends/rioterm/src/layout/panterm.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..c8868665070ecc455dc5ffb66f5bc12c245a2832
+index 0000000..16f2047
 --- /dev/null
 +++ b/frontends/rioterm/src/layout/panterm.rs
-@@ -0,0 +1,357 @@
+@@ -0,0 +1,395 @@
 +use super::*;
 +use crate::context::panterm::{FloatRect, FloatingPane};
 +
@@ -104,6 +102,14 @@ index 0000000000000000000000000000000000000000..c8868665070ecc455dc5ffb66f5bc12c
 +        node: NodeId,
 +        sugarloaf: &mut Sugarloaf,
 +    ) -> Result<Context<T>, String> {
++        self.extract_pane_opt(node, Some(sugarloaf))
++    }
++
++    pub(crate) fn extract_pane_opt(
++        &mut self,
++        node: NodeId,
++        mut sugarloaf: Option<&mut Sugarloaf>,
++    ) -> Result<Context<T>, String> {
 +        let floating = self.inner.get(&node).ok_or("no pane")?.is_float();
 +        let next = if self.current != node {
 +            Some(self.current)
@@ -126,6 +132,12 @@ index 0000000000000000000000000000000000000000..c8868665070ecc455dc5ffb66f5bc12c
 +
 +        self.tree.remove(node).map_err(|e| e.to_string())?;
 +        let item = self.inner.remove(&node).expect("validated pane");
++        let unzoomed = if self.zoomed == Some(node) {
++            self.zoomed = None;
++            true
++        } else {
++            false
++        };
 +        self.focus_history.retain(|&n| n != node);
 +        if floating {
 +            self.floats.retain(|f| f.node != node);
@@ -151,8 +163,11 @@ index 0000000000000000000000000000000000000000..c8868665070ecc455dc5ffb66f5bc12c
 +                self.reset_panel_styles_to_flexible();
 +            }
 +            if self.root.is_some() {
-+                self.apply_taffy_layout(sugarloaf);
++                self.apply_taffy_layout_no_surface();
 +            }
++        }
++        if unzoomed {
++            self.mark_all_panes_for_zoom_change_opt(sugarloaf.as_deref_mut());
 +        }
 +        if let Some(next) = next {
 +            if self.current == node {
@@ -179,7 +194,9 @@ index 0000000000000000000000000000000000000000..c8868665070ecc455dc5ffb66f5bc12c
 +                .map(|i| i.val.tag.clone())
 +                .unwrap_or_default();
 +        }
-+        sugarloaf.clear_image_overlays_for(item.val.rich_text_id);
++        if let Some(sugarloaf) = sugarloaf {
++            sugarloaf.clear_image_overlays_for(item.val.rich_text_id);
++        }
 +        Ok(item.val)
 +    }
 +
@@ -190,21 +207,40 @@ index 0000000000000000000000000000000000000000..c8868665070ecc455dc5ffb66f5bc12c
 +        near: NodeId,
 +        down: bool,
 +        share: f32,
++        pane: Context<T>,
++        sugarloaf: Option<&mut Sugarloaf>,
++    ) -> Result<NodeId, (String, Context<T>)> {
++        self.attach_tile_side(near, down, false, share, pane, sugarloaf)
++    }
++
++    pub fn attach_tile_side(
++        &mut self,
++        near: NodeId,
++        down: bool,
++        before: bool,
++        share: f32,
 +        mut pane: Context<T>,
 +        sugarloaf: Option<&mut Sugarloaf>,
 +    ) -> Result<NodeId, (String, Context<T>)> {
-+        let node = match self.split_leaf(near, down, share) {
++        let node = match self.split_leaf(near, down, before, share) {
 +            Ok(node) => node,
-+            Err(err) => return Err((err.to_string(), pane)),
++            Err(err) => return Err((err, pane)),
 +        };
 +        pane.tab_id = self.tab_id;
++        let unzoomed = self.zoomed.take().is_some();
 +        self.inner.insert(node, ContextGridItem::new(pane));
 +        if let Some(sugarloaf) = sugarloaf {
 +            self.remember_focus();
 +            self.current = node;
 +            self.apply_taffy_layout(sugarloaf);
++            if unzoomed {
++                self.mark_all_panes_for_zoom_change(sugarloaf);
++            }
 +        } else {
 +            self.calculate_positions();
++            if unzoomed {
++                self.mark_all_panes_for_zoom_change_opt(None);
++            }
 +        }
 +        Ok(node)
 +    }
@@ -368,17 +404,676 @@ index 0000000000000000000000000000000000000000..c8868665070ecc455dc5ffb66f5bc12c
 +            && self.tree.parent(border.right_or_bottom).is_some()
 +    }
 +}
+diff --git a/frontends/rioterm/src/layout/panterm_api.rs b/frontends/rioterm/src/layout/panterm_api.rs
+new file mode 100644
+index 0000000..19fdfde
+--- /dev/null
++++ b/frontends/rioterm/src/layout/panterm_api.rs
+@@ -0,0 +1,650 @@
++//! PanTerm window API: float ordering, split share read-back, zoom, and atomic layout topology.
++
++use super::{ContextGrid, ContextGridItem};
++use crate::context::panterm::{FloatRect, FloatingPane};
++use rio_backend::event::EventListener;
++use rio_backend::sugarloaf::Sugarloaf;
++use rustc_hash::{FxHashMap, FxHashSet};
++use taffy::{geometry, style_helpers::length, Display, FlexDirection, NodeId, Style};
++
++use super::panterm_share::MAX_SPLIT_DEPTH;
++
++#[derive(Clone, Debug, PartialEq, Eq)]
++pub enum TopologyNode {
++    Pane(usize),
++    Split {
++        down: bool,
++        ratio_milli: u16,
++        first: Box<TopologyNode>,
++        second: Box<TopologyNode>,
++    },
++}
++
++#[derive(Clone, Debug, PartialEq, Eq)]
++pub struct Topology {
++    pub zoomed: Option<usize>,
++    pub floats: Vec<(usize, FloatRect)>,
++    pub tiles: TopologyNode,
++}
++
++impl Topology {
++    pub fn encode(&self) -> Vec<String> {
++        let mut out = Vec::new();
++        out.push(
++            self.zoomed
++                .map_or_else(String::new, |id| id.to_string()),
++        );
++        out.push(self.floats.len().to_string());
++        for (pane, rect) in &self.floats {
++            out.push(pane.to_string());
++            out.push(rect.x.to_string());
++            out.push(rect.y.to_string());
++            out.push(rect.width.to_string());
++            out.push(rect.height.to_string());
++        }
++        encode_node(&self.tiles, &mut out);
++        out
++    }
++
++    pub fn decode(fields: &[String]) -> Result<Self, String> {
++        let mut cursor = 0usize;
++        let next = |cursor: &mut usize| -> Result<&str, String> {
++            let field = fields.get(*cursor).ok_or_else(|| "bad layout".to_string())?;
++            *cursor += 1;
++            Ok(field.as_str())
++        };
++        let zoomed_str = next(&mut cursor)?;
++        let zoomed = if zoomed_str.is_empty() {
++            None
++        } else {
++            Some(
++                zoomed_str
++                    .parse::<usize>()
++                    .map_err(|_| "bad layout".to_string())?,
++            )
++        };
++        let nfloat: usize = next(&mut cursor)?
++            .parse()
++            .map_err(|_| "bad layout".to_string())?;
++        if nfloat > (fields.len() - cursor) / 5 {
++            return Err("bad layout".into());
++        }
++        let mut floats = Vec::with_capacity(nfloat);
++        for _ in 0..nfloat {
++            let pane: usize = next(&mut cursor)?
++                .parse()
++                .map_err(|_| "bad layout".to_string())?;
++            let x: u16 = next(&mut cursor)?
++                .parse()
++                .map_err(|_| "bad layout".to_string())?;
++            let y: u16 = next(&mut cursor)?
++                .parse()
++                .map_err(|_| "bad layout".to_string())?;
++            let width: u16 = next(&mut cursor)?
++                .parse()
++                .map_err(|_| "bad layout".to_string())?;
++            let height: u16 = next(&mut cursor)?
++                .parse()
++                .map_err(|_| "bad layout".to_string())?;
++            floats.push((
++                pane,
++                FloatRect {
++                    x,
++                    y,
++                    width,
++                    height,
++                },
++            ));
++        }
++        let tiles = decode_node(fields, &mut cursor, 0)?;
++        if cursor != fields.len() {
++            return Err("bad layout".into());
++        }
++        Ok(Self {
++            zoomed,
++            floats,
++            tiles,
++        })
++    }
++}
++
++fn encode_node(node: &TopologyNode, out: &mut Vec<String>) {
++    match node {
++        TopologyNode::Pane(id) => {
++            out.push("p".into());
++            out.push(id.to_string());
++        }
++        TopologyNode::Split {
++            down,
++            ratio_milli,
++            first,
++            second,
++        } => {
++            out.push("s".into());
++            out.push(if *down { "down" } else { "right" }.into());
++            out.push(ratio_milli.to_string());
++            encode_node(first, out);
++            encode_node(second, out);
++        }
++    }
++}
++
++fn decode_node(
++    fields: &[String],
++    cursor: &mut usize,
++    depth: usize,
++) -> Result<TopologyNode, String> {
++    let tag = fields
++        .get(*cursor)
++        .ok_or_else(|| "bad layout".to_string())?
++        .as_str();
++    *cursor += 1;
++    match tag {
++        "p" => {
++            let id: usize = fields
++                .get(*cursor)
++                .ok_or_else(|| "bad layout".to_string())?
++                .parse()
++                .map_err(|_| "bad layout".to_string())?;
++            *cursor += 1;
++            Ok(TopologyNode::Pane(id))
++        }
++        "s" => {
++            if depth >= MAX_SPLIT_DEPTH {
++                return Err(
++                    "a tab's panes are split more than 8 levels deep".into(),
++                );
++            }
++            let dir = fields
++                .get(*cursor)
++                .ok_or_else(|| "bad layout".to_string())?
++                .as_str();
++            *cursor += 1;
++            let down = match dir {
++                "right" => false,
++                "down" => true,
++                _ => return Err("bad layout".into()),
++            };
++            let ratio_milli: u16 = fields
++                .get(*cursor)
++                .ok_or_else(|| "bad layout".to_string())?
++                .parse()
++                .map_err(|_| "bad layout".to_string())?;
++            *cursor += 1;
++            let first = decode_node(fields, cursor, depth + 1)?;
++            let second = decode_node(fields, cursor, depth + 1)?;
++            Ok(TopologyNode::Split {
++                down,
++                ratio_milli,
++                first: Box::new(first),
++                second: Box::new(second),
++            })
++        }
++        _ => Err("bad layout".into()),
++    }
++}
++
++impl<T: EventListener> ContextGrid<T> {
++    pub fn set_float_z(
++        &mut self,
++        node: NodeId,
++        to: &str,
++    ) -> Result<(usize, usize), String> {
++        let count = self.floats.len();
++        let pos = self
++            .floats
++            .iter()
++            .position(|f| f.node == node)
++            .ok_or("not a float")?;
++        let target = match to {
++            "front" => count - 1,
++            "back" => 0,
++            "up" => (pos + 1).min(count - 1),
++            "down" => pos.saturating_sub(1),
++            raw => {
++                let z: usize = raw.parse().map_err(|_| "bad float order".to_string())?;
++                if z == 0 || z > count {
++                    return Err("bad float order".into());
++                }
++                z - 1
++            }
++        };
++        if target != pos {
++            let entry = self.floats.remove(pos);
++            self.floats.insert(target, entry);
++        }
++        Ok((target + 1, count))
++    }
++
++    pub fn share_of(&self, node: NodeId) -> Option<u16> {
++        if self.inner.get(&node)?.is_float() {
++            return None;
++        }
++        let parent = self
++            .tree
++            .parent(node)
++            .filter(|&parent| parent != self.root_node)?;
++        let children = self.tree.children(parent).ok()?;
++        let [a, b] = children.as_slice() else {
++            return None;
++        };
++        let sibling = if *a == node {
++            *b
++        } else if *b == node {
++            *a
++        } else {
++            return None;
++        };
++        let w_self = self.tree.style(node).ok()?.flex_grow.max(0.0);
++        let w_other = self.tree.style(sibling).ok()?.flex_grow.max(0.0);
++        let total = w_self + w_other;
++        if total <= 0.0 {
++            return Some(500);
++        }
++        Some(((w_self / total) * 1000.0).round().clamp(1.0, 999.0) as u16)
++    }
++
++    pub fn topology(&self) -> Result<Topology, String> {
++        if self
++            .inner
++            .values()
++            .any(|item| item.context().is_workspace_placeholder())
++        {
++            return Err("the tab holds a pane that is not running".into());
++        }
++        let children = self
++            .tree
++            .children(self.root_node)
++            .map_err(|_| "the tab holds a pane that is not running".to_string())?;
++        let &top = children
++            .first()
++            .ok_or_else(|| "a float needs another pane beneath it".to_string())?;
++        let tiles = self
++            .capture_topology_node(top)
++            .ok_or_else(|| "bad layout".to_string())?;
++        let floats = self
++            .floats
++            .iter()
++            .filter_map(|f| {
++                self.inner
++                    .get(&f.node)
++                    .map(|item| (item.val.route_id, f.rect))
++            })
++            .collect();
++        let zoomed = self
++            .zoomed
++            .and_then(|node| self.inner.get(&node))
++            .map(|item| item.val.route_id);
++        Ok(Topology {
++            zoomed,
++            floats,
++            tiles,
++        })
++    }
++
++    fn capture_topology_node(&self, node: NodeId) -> Option<TopologyNode> {
++        if let Some(item) = self.inner.get(&node) {
++            return Some(TopologyNode::Pane(item.val.route_id));
++        }
++        let children = self.tree.children(node).ok()?;
++        if children.len() == 1 {
++            return self.capture_topology_node(children[0]);
++        }
++        let [first_id, second_id] = children.as_slice() else {
++            return None;
++        };
++        let style = self.tree.style(node).ok()?;
++        let down = matches!(
++            style.flex_direction,
++            FlexDirection::Column | FlexDirection::ColumnReverse
++        );
++        let w1 = self
++            .tree
++            .style(*first_id)
++            .map(|s| s.flex_grow.max(0.0))
++            .unwrap_or(1.0);
++        let w2 = self
++            .tree
++            .style(*second_id)
++            .map(|s| s.flex_grow.max(0.0))
++            .unwrap_or(1.0);
++        let total = w1 + w2;
++        let ratio = if total > 0.0 { w2 / total } else { 0.5 };
++        let ratio_milli = (ratio * 1000.0).round().clamp(100.0, 900.0) as u16;
++        let first = self.capture_topology_node(*first_id)?;
++        let second = self.capture_topology_node(*second_id)?;
++        Some(TopologyNode::Split {
++            down,
++            ratio_milli,
++            first: Box::new(first),
++            second: Box::new(second),
++        })
++    }
++
++    pub fn apply_topology(
++        &mut self,
++        topology: &Topology,
++        sugarloaf: &mut Sugarloaf,
++    ) -> Result<(), String> {
++        if self
++            .inner
++            .values()
++            .any(|item| item.context().is_workspace_placeholder())
++        {
++            return Err("the tab holds a pane that is not running".into());
++        }
++
++        let by_route: FxHashMap<usize, NodeId> = self
++            .inner
++            .iter()
++            .map(|(&node, item)| (item.val.route_id, node))
++            .collect();
++
++        let mut seen = FxHashSet::default();
++        let mut tile_nodes = FxHashSet::default();
++        let mut first_tile: Option<NodeId> = None;
++        validate_topology_node(
++            &topology.tiles,
++            0,
++            &by_route,
++            &mut seen,
++            &mut tile_nodes,
++            &mut first_tile,
++        )?;
++        let Some(first_tile) = first_tile else {
++            return Err("a float needs another pane beneath it".into());
++        };
++
++        let mut new_floats = Vec::with_capacity(topology.floats.len());
++        for &(pane_id, rect) in &topology.floats {
++            if !rect.valid() {
++                return Err("invalid floating rectangle".into());
++            }
++            let &node = by_route.get(&pane_id).ok_or_else(|| {
++                format!("the layout names pane {pane_id} which is not in the tab")
++            })?;
++            if !seen.insert(pane_id) {
++                return Err(format!("pane {pane_id} appears twice"));
++            }
++            new_floats.push(FloatingPane { node, rect });
++        }
++
++        for &pane_id in by_route.keys() {
++            if !seen.contains(&pane_id) {
++                return Err(format!("the layout leaves out pane {pane_id}"));
++            }
++        }
++
++        let new_zoomed = match topology.zoomed {
++            None => None,
++            Some(pane_id) => {
++                let &node = by_route.get(&pane_id).ok_or_else(|| {
++                    format!("the layout names pane {pane_id} which is not in the tab")
++                })?;
++                if !tile_nodes.contains(&node) {
++                    return Err("a float cannot be zoomed".into());
++                }
++                if tile_nodes.len() <= 1 {
++                    return Err("the pane is not split".into());
++                }
++                Some(node)
++            }
++        };
++
++        // Validation succeeded. Detach old containers and rebuild the tree in place.
++        let mut old_containers = Vec::new();
++        if let Ok(children) = self.tree.children(self.root_node) {
++            let mut stack = children;
++            while let Some(node) = stack.pop() {
++                if !self.inner.contains_key(&node) {
++                    if let Ok(kids) = self.tree.children(node) {
++                        stack.extend(kids);
++                    }
++                    old_containers.push(node);
++                }
++            }
++        }
++        self.tree
++            .set_children(self.root_node, &[])
++            .map_err(|e| e.to_string())?;
++        for &container in &old_containers {
++            let _ = self.tree.set_children(container, &[]);
++        }
++        for container in old_containers {
++            let _ = self.tree.remove(container);
++        }
++
++        let panel_style = self.create_panel_style();
++        for &node in &tile_nodes {
++            if let Some(item) = self.inner.get_mut(&node) {
++                item.float_header = 0.0;
++            }
++            self.tree
++                .set_style(node, panel_style.clone())
++                .map_err(|e| e.to_string())?;
++        }
++        for float in &new_floats {
++            self.tree
++                .set_style(float.node, Style::default())
++                .map_err(|e| e.to_string())?;
++        }
++
++        let top = self.build_topology_node(&topology.tiles, &by_route)?;
++        self.tree
++            .set_children(self.root_node, &[top])
++            .map_err(|e| e.to_string())?;
++        self.root = Some(first_tile);
++        self.floats = new_floats;
++        if tile_nodes.len() == 1 {
++            self.reset_panel_styles_to_flexible();
++        }
++        self.zoomed = new_zoomed;
++        if let Some(z) = self.zoomed {
++            if self.current != z
++                && !self.floats.iter().any(|f| f.node == self.current)
++            {
++                self.current = z;
++            }
++        }
++        self.apply_taffy_layout(sugarloaf);
++        self.mark_all_panes_for_zoom_change(sugarloaf);
++        Ok(())
++    }
++
++    fn build_topology_node(
++        &mut self,
++        node: &TopologyNode,
++        by_route: &FxHashMap<usize, NodeId>,
++    ) -> Result<NodeId, String> {
++        match node {
++            TopologyNode::Pane(id) => Ok(by_route[id]),
++            TopologyNode::Split {
++                down,
++                ratio_milli,
++                first,
++                second,
++            } => {
++                let first_node = self.build_topology_node(first, by_route)?;
++                let second_node = self.build_topology_node(second, by_route)?;
++                let scale = self.scale;
++                let container_style = Style {
++                    display: Display::Flex,
++                    flex_direction: if *down {
++                        FlexDirection::Column
++                    } else {
++                        FlexDirection::Row
++                    },
++                    flex_grow: 1.0,
++                    flex_shrink: 1.0,
++                    gap: geometry::Size {
++                        width: length(self.panel_config.column_gap * scale),
++                        height: length(self.panel_config.row_gap * scale),
++                    },
++                    ..Default::default()
++                };
++                let container = self
++                    .tree
++                    .new_leaf(container_style)
++                    .map_err(|e| e.to_string())?;
++                self.tree
++                    .add_child(container, first_node)
++                    .map_err(|e| e.to_string())?;
++                self.tree
++                    .add_child(container, second_node)
++                    .map_err(|e| e.to_string())?;
++                let share = (*ratio_milli as f32 / 1000.0).clamp(0.1, 0.9);
++                self.set_split_weights(second_node, first_node, share)
++                    .map_err(|e| e.to_string())?;
++                Ok(container)
++            }
++        }
++    }
++
++    pub(super) fn apply_zoom_layout_rect(&mut self) {
++        let Some(z) = self.zoomed else {
++            return;
++        };
++        let [w, h] = self.content_size();
++        if let Some(item) = self.inner.get_mut(&z) {
++            if !item.is_float() {
++                item.layout_rect = [0.0, 0.0, w, h];
++            }
++        }
++    }
++
++    pub fn set_zoom(
++        &mut self,
++        node: NodeId,
++        on: bool,
++        sugarloaf: &mut Sugarloaf,
++    ) -> Result<Option<usize>, String> {
++        let item = self.inner.get(&node).ok_or("no pane")?;
++        if item.is_float() {
++            return Err("a float cannot be zoomed".into());
++        }
++        if on {
++            let tile_count = self.inner.len().saturating_sub(self.floats.len());
++            if tile_count <= 1 {
++                return Err("the pane is not split".into());
++            }
++            if self.current != node
++                && !self
++                    .inner
++                    .get(&self.current)
++                    .is_some_and(ContextGridItem::is_float)
++            {
++                self.focus_pane(node);
++            }
++            self.zoomed = Some(node);
++        } else {
++            self.zoomed = None;
++        }
++        self.apply_taffy_layout(sugarloaf);
++        self.mark_all_panes_for_zoom_change(sugarloaf);
++        Ok(self
++            .zoomed
++            .and_then(|z| self.inner.get(&z))
++            .map(|item| item.val.route_id))
++    }
++
++    pub fn settle_zoom(&mut self, sugarloaf: &mut Sugarloaf) -> bool {
++        let Some(z) = self.zoomed else {
++            return false;
++        };
++        let tile_count = self.inner.len().saturating_sub(self.floats.len());
++        let z_valid = tile_count > 1
++            && self
++                .inner
++                .get(&z)
++                .is_some_and(|item| !item.is_float());
++        let current_is_float = self
++            .inner
++            .get(&self.current)
++            .is_some_and(ContextGridItem::is_float);
++        if z_valid && (self.current == z || current_is_float) {
++            return false;
++        }
++        self.zoomed = None;
++        self.apply_taffy_layout(sugarloaf);
++        self.mark_all_panes_for_zoom_change(sugarloaf);
++        true
++    }
++
++    pub(crate) fn mark_all_panes_for_zoom_change(&mut self, sugarloaf: &mut Sugarloaf) {
++        self.mark_all_panes_for_zoom_change_opt(Some(sugarloaf));
++    }
++
++    pub(crate) fn mark_all_panes_for_zoom_change_opt(
++        &mut self,
++        mut sugarloaf: Option<&mut Sugarloaf>,
++    ) {
++        let zoomed = self.zoomed;
++        for (&node, item) in &mut self.inner {
++            if zoomed.is_some_and(|z| !item.is_float() && node != z) {
++                if let Some(sugarloaf) = sugarloaf.as_deref_mut() {
++                    sugarloaf.clear_image_overlays_for(item.val.rich_text_id);
++                }
++            } else {
++                item.val.terminal.lock().graphics.kitty_graphics_dirty = true;
++            }
++            item.val
++                .renderable_content
++                .pending_update
++                .set_terminal_damage(rio_backend::event::TerminalDamage::Full);
++        }
++    }
++}
++
++fn validate_topology_node(
++    node: &TopologyNode,
++    depth: usize,
++    by_route: &FxHashMap<usize, NodeId>,
++    seen: &mut FxHashSet<usize>,
++    tile_nodes: &mut FxHashSet<NodeId>,
++    first_tile: &mut Option<NodeId>,
++) -> Result<(), String> {
++    match node {
++        TopologyNode::Pane(pane_id) => {
++            let &node_id = by_route.get(pane_id).ok_or_else(|| {
++                format!("the layout names pane {pane_id} which is not in the tab")
++            })?;
++            if !seen.insert(*pane_id) {
++                return Err(format!("pane {pane_id} appears twice"));
++            }
++            tile_nodes.insert(node_id);
++            first_tile.get_or_insert(node_id);
++            Ok(())
++        }
++        TopologyNode::Split {
++            ratio_milli,
++            first,
++            second,
++            ..
++        } => {
++            if depth >= MAX_SPLIT_DEPTH {
++                return Err(
++                    "a tab's panes are split more than 8 levels deep".into(),
++                );
++            }
++            if !(100..=900).contains(ratio_milli) {
++                return Err("invalid workspace split ratio".into());
++            }
++            validate_topology_node(
++                first,
++                depth + 1,
++                by_route,
++                seen,
++                tile_nodes,
++                first_tile,
++            )?;
++            validate_topology_node(
++                second,
++                depth + 1,
++                by_route,
++                seen,
++                tile_nodes,
++                first_tile,
++            )
++        }
++    }
++}
 diff --git a/frontends/rioterm/src/layout/panterm_share.rs b/frontends/rioterm/src/layout/panterm_share.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..02be8b9e4f86d9c06cb4bb6f170aff3444395ecf
+index 0000000..f4b5889
 --- /dev/null
 +++ b/frontends/rioterm/src/layout/panterm_share.rs
-@@ -0,0 +1,150 @@
+@@ -0,0 +1,282 @@
 +//! PanTerm control: split share adjustments and workspace split-tree snapshots.
 +
 +use super::ContextGrid;
++use crate::context::panterm::ParkedSplitOrigin;
 +use crate::context::Context;
 +use crate::panterm_workspace::{SavedNode, SavedPaneTarget, SavedSplitDirection};
++
++pub(crate) const MAX_SPLIT_DEPTH: usize = 8;
 +use rio_backend::event::EventListener;
 +use rio_backend::sugarloaf::Sugarloaf;
 +use taffy::{
@@ -475,20 +1170,121 @@ index 0000000000000000000000000000000000000000..02be8b9e4f86d9c06cb4bb6f170aff34
 +        })
 +    }
 +
++    /// Split-container nesting depth of a tiled leaf below `root_node`
++    /// (0 for a lone root pane, 1 after one split, etc.).
++    pub fn leaf_split_depth(&self, node: NodeId) -> Option<usize> {
++        if !self.inner.contains_key(&node) {
++            return None;
++        }
++        let mut depth = 0usize;
++        let mut cur = node;
++        while let Some(parent) = self.tree.parent(cur) {
++            if parent == self.root_node {
++                return Some(depth);
++            }
++            if self.tree.children(parent).is_ok_and(|c| c.len() > 1) {
++                depth += 1;
++            }
++            cur = parent;
++        }
++        None
++    }
++
++    pub fn can_split_leaf(&self, node: NodeId) -> bool {
++        self.leaf_split_depth(node)
++            .is_some_and(|depth| depth < MAX_SPLIT_DEPTH)
++    }
++
++    /// Project identity follows the first leaf of the saved split tree, never
++    /// focus, zoom, the last pane that reported a title, or a floating pane.
++    pub(crate) fn primary_pane(&self) -> &Context<T> {
++        self.first_tiled_leaf(self.root_node)
++            .and_then(|node| self.get(node))
++            .map(|item| item.context())
++            .unwrap_or_else(|| self.current())
++    }
++
++    fn first_tiled_leaf(&self, node: NodeId) -> Option<NodeId> {
++        if self.inner.get(&node).is_some_and(|item| !item.is_float()) {
++            return Some(node);
++        }
++        let children = self.tree.children(node).ok()?;
++        for child in children {
++            if let Some(leaf) = self.first_tiled_leaf(child) {
++                return Some(leaf);
++            }
++        }
++        None
++    }
++
++    /// Capture the split placement of a tiled pane inside a split before parking it.
++    pub fn split_origin(&self, node: NodeId) -> Option<ParkedSplitOrigin> {
++        if self.inner.get(&node)?.is_float() {
++            return None;
++        }
++        let parent = self
++            .tree
++            .parent(node)
++            .filter(|&parent| parent != self.root_node)?;
++        let children = self.tree.children(parent).ok()?;
++        let [first, second] = children.as_slice() else {
++            return None;
++        };
++        let (before, sibling_node) = if *first == node {
++            (true, *second)
++        } else if *second == node {
++            (false, *first)
++        } else {
++            return None;
++        };
++        let style = self.tree.style(parent).ok()?;
++        let down = matches!(
++            style.flex_direction,
++            FlexDirection::Column | FlexDirection::ColumnReverse
++        );
++        let w_self = self.tree.style(node).ok()?.flex_grow.max(0.0);
++        let w_other = self.tree.style(sibling_node).ok()?.flex_grow.max(0.0);
++        let total = w_self + w_other;
++        let share = if total > 0.0 {
++            (w_self / total).clamp(0.1, 0.9)
++        } else {
++            0.5
++        };
++        let sibling_leaf = self.first_tiled_leaf(sibling_node)?;
++        let sibling = self.inner.get(&sibling_leaf)?.val.route_id;
++        Some(ParkedSplitOrigin {
++            tab: self.tab_id,
++            sibling,
++            down,
++            before,
++            share,
++        })
++    }
++
 +    pub(super) fn split_leaf(
 +        &mut self,
 +        current_node: NodeId,
 +        down: bool,
++        before: bool,
 +        share: f32,
-+    ) -> Result<NodeId, TaffyError> {
-+        if !self.inner.contains_key(&current_node) {
-+            return Err(TaffyError::InvalidInputNode(current_node));
++    ) -> Result<NodeId, String> {
++        let depth = self
++            .leaf_split_depth(current_node)
++            .ok_or_else(|| "the split target must be a tiled terminal".to_string())?;
++        if depth >= MAX_SPLIT_DEPTH {
++            return Err(format!(
++                "a tab's panes cannot be split more than {MAX_SPLIT_DEPTH} levels deep"
++            ));
 +        }
 +        let parent_node = self
 +            .tree
 +            .parent(current_node)
-+            .ok_or(TaffyError::InvalidInputNode(current_node))?;
-+        let current_style = self.tree.style(current_node)?.clone();
++            .ok_or_else(|| "no parent node".to_string())?;
++        let current_style = self
++            .tree
++            .style(current_node)
++            .map_err(|e| e.to_string())?
++            .clone();
 +        let scale = self.scale;
 +        let container_style = Style {
 +            display: Display::Flex,
@@ -506,27 +1302,55 @@ index 0000000000000000000000000000000000000000..02be8b9e4f86d9c06cb4bb6f170aff34
 +            },
 +            ..Default::default()
 +        };
-+        let container_node = self.tree.new_leaf(container_style)?;
-+        let new_node = self.tree.new_leaf(self.create_panel_style())?;
-+        self.set_split_weights(new_node, current_node, share)?;
++        let container_node = self
++            .tree
++            .new_leaf(container_style)
++            .map_err(|e| e.to_string())?;
++        let new_node = self
++            .tree
++            .new_leaf(self.create_panel_style())
++            .map_err(|e| e.to_string())?;
++        self.set_split_weights(new_node, current_node, share)
++            .map_err(|e| e.to_string())?;
 +
-+        let children = self.tree.children(parent_node)?;
++        let children = self
++            .tree
++            .children(parent_node)
++            .map_err(|e| e.to_string())?;
 +        let current_index = children.iter().position(|&n| n == current_node);
-+        self.tree.remove_child(parent_node, current_node)?;
-+        self.tree.add_child(container_node, current_node)?;
-+        self.tree.add_child(container_node, new_node)?;
++        self.tree
++            .remove_child(parent_node, current_node)
++            .map_err(|e| e.to_string())?;
++        if before {
++            self.tree
++                .add_child(container_node, new_node)
++                .map_err(|e| e.to_string())?;
++            self.tree
++                .add_child(container_node, current_node)
++                .map_err(|e| e.to_string())?;
++        } else {
++            self.tree
++                .add_child(container_node, current_node)
++                .map_err(|e| e.to_string())?;
++            self.tree
++                .add_child(container_node, new_node)
++                .map_err(|e| e.to_string())?;
++        }
 +        if let Some(idx) = current_index {
 +            self.tree
-+                .insert_child_at_index(parent_node, idx, container_node)?;
++                .insert_child_at_index(parent_node, idx, container_node)
++                .map_err(|e| e.to_string())?;
 +        } else {
-+            self.tree.add_child(parent_node, container_node)?;
++            self.tree
++                .add_child(parent_node, container_node)
++                .map_err(|e| e.to_string())?;
 +        }
 +        Ok(new_node)
 +    }
 +}
 diff --git a/frontends/rioterm/src/renderer/panterm.rs b/frontends/rioterm/src/renderer/panterm.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..7d7778943dc14001520f625168c2022c8f2c165c
+index 0000000..7d77789
 --- /dev/null
 +++ b/frontends/rioterm/src/renderer/panterm.rs
 @@ -0,0 +1,138 @@
@@ -670,17 +1494,26 @@ index 0000000000000000000000000000000000000000..7d7778943dc14001520f625168c2022c
 +}
 diff --git a/frontends/rioterm/src/screen/panterm/chrome.rs b/frontends/rioterm/src/screen/panterm/chrome.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..1a1f35fc0ea5fb15e3876982a4158bef0a574031
+index 0000000..51abeb9
 --- /dev/null
 +++ b/frontends/rioterm/src/screen/panterm/chrome.rs
-@@ -0,0 +1,315 @@
+@@ -0,0 +1,406 @@
 +use super::*;
 +use crate::context::StripSlot;
 +use crate::crosswords::Mode;
-+use crate::renderer::island::{self, StripGeometry, ISLAND_HEIGHT};
++use crate::renderer::island::{
++    self, StripGeometry, WindowButton, WindowChrome, ISLAND_HEIGHT,
++};
 +use crate::screen::ChromePress;
-+use rio_window::event::{ElementState, KeyEvent};
++use rio_window::event::{ElementState, KeyEvent, MouseButton};
 +use rio_window::keyboard::{Key, NamedKey};
++use rio_window::window::CursorIcon;
++
++pub(crate) enum FrameInput {
++    Pass,
++    Handled,
++    Close,
++}
 +
 +impl Screen<'_> {
 +    pub(in crate::screen) fn recovery_key(
@@ -706,17 +1539,14 @@ index 0000000000000000000000000000000000000000..1a1f35fc0ea5fb15e3876982a4158bef
 +            }
 +            Key::Named(NamedKey::ArrowUp | NamedKey::ArrowDown) => {
 +                let down = key.logical_key == Key::Named(NamedKey::ArrowDown);
-+                let view = self.recovery_view().unwrap_or(island::rail::View::Home);
-+                if let Some(index) = island::rail::adjacent(self.ctx(), view, down) {
++                let current = self.ctx().current_index();
++                let len = self.ctx().len();
++                let next = (1..len)
++                    .map(|n| (current + if down { n } else { len - n }) % len)
++                    .find(|&i| self.ctx().saved_target(i).is_some());
++                if let Some(index) = next {
 +                    self.focus_strip_tab(index, clipboard);
 +                }
-+            }
-+            Key::Named(NamedKey::ArrowLeft | NamedKey::ArrowRight) => {
-+                let Some(view) = self.recovery_view() else {
-+                    return false;
-+                };
-+                let right = key.logical_key == Key::Named(NamedKey::ArrowRight);
-+                self.show_recovery_view(view.step(right));
 +            }
 +            _ => return false,
 +        }
@@ -724,28 +1554,10 @@ index 0000000000000000000000000000000000000000..1a1f35fc0ea5fb15e3876982a4158bef
 +    }
 +
 +    pub(super) fn recovery_active(&self) -> bool {
-+        let current = self.ctx().current();
-+        current.workspace.offer().is_some() || current.is_remote_activatable()
++        self.ctx().current().workspace.offer().is_some()
 +    }
 +
-+    fn recovery_view(&self) -> Option<island::rail::View> {
-+        let size = self.sugarloaf.window_size();
-+        let scale = self.sugarloaf.scale_factor();
-+        if island::rail::width(self.ctx(), size.width / scale, size.height / scale) == 0.0
-+        {
-+            return None;
-+        }
-+        self.renderer.island.as_ref().map(|i| i.recovery_view)
-+    }
-+
-+    fn show_recovery_view(&mut self, view: island::rail::View) {
-+        if let Some(island) = &mut self.renderer.island {
-+            island.recovery_view = view;
-+            self.mark_dirty();
-+        }
-+    }
-+
-+    fn resume_saved_tab(&mut self) {
++    pub(super) fn resume_saved_tab(&mut self) {
 +        if let Err(err) = self.context_manager.resume_tab(&mut self.sugarloaf) {
 +            tracing::error!("{err}");
 +            let pane = self.context_manager.current_mut();
@@ -756,6 +1568,148 @@ index 0000000000000000000000000000000000000000..1a1f35fc0ea5fb15e3876982a4158bef
 +            pane.status = crate::panterm_tab::TabStatus::Failed;
 +        }
 +        self.mark_dirty();
++    }
++
++    /// Called at startup and after compositor configures, even at unchanged size.
++    pub(crate) fn sync_window_chrome(&mut self, window: &Window) {
++        let Some(strip) = &mut self.renderer.island else {
++            return;
++        };
++        let chrome = WindowChrome::query(window);
++        if strip.window_chrome != chrome {
++            strip.window_chrome = chrome;
++            strip.window_hover = None;
++            strip.window_pressed = None;
++            self.mark_dirty();
++        }
++    }
++
++    /// Frame targets precede pane hit testing, but never steal a drag that
++    /// started in a tab, a pane, a scrollbar or the terminal. Only window
++    /// buttons and resize grips are handled here; the strip owns free space.
++    pub(crate) fn frame_input(
++        &mut self,
++        event: &WindowEvent,
++        window: &Window,
++    ) -> FrameInput {
++        if !matches!(
++            event,
++            WindowEvent::CursorMoved { .. }
++                | WindowEvent::MouseInput { .. }
++                | WindowEvent::CursorLeft { .. }
++        ) || self.float_drag.is_some()
++            || self.resize_state.is_some()
++            || self.renderer.scrollbar.is_dragging()
++            || self.window_overlay_active()
++            || self.mouse.left_button_state == ElementState::Pressed
++            || self.mouse.middle_button_state == ElementState::Pressed
++            || self.mouse.right_button_state == ElementState::Pressed
++        {
++            return FrameInput::Pass;
++        }
++        let Some(strip) = &mut self.renderer.island else {
++            return FrameInput::Pass;
++        };
++        let chrome = strip.window_chrome;
++        if chrome == WindowChrome::Native
++            || strip.drag_tab.is_some()
++            || strip.sidebar.capturing()
++        {
++            return FrameInput::Pass;
++        }
++        let (px, py) = match event {
++            WindowEvent::CursorMoved { position, .. } => (position.x, position.y),
++            WindowEvent::MouseInput { .. } => (self.mouse.x, self.mouse.y),
++            WindowEvent::CursorLeft { .. } => {
++                if strip.window_hover.take().is_some() {
++                    self.mark_dirty();
++                    window.request_redraw();
++                }
++                return FrameInput::Pass;
++            }
++            _ => return FrameInput::Pass,
++        };
++        let scale = self.sugarloaf.scale_factor();
++        let size = self.sugarloaf.window_size();
++        let dimensions = (size.width / scale, size.height / scale);
++        let (x, y) = (px as f32 / scale, py as f32 / scale);
++        let edge = chrome.resize(dimensions, x, y);
++        let button = chrome.button(dimensions.0, x, y).filter(|_| edge.is_none());
++        match event {
++            WindowEvent::CursorMoved { .. } => {
++                let changed = strip.window_hover != button;
++                strip.window_hover = button;
++                let owns =
++                    edge.is_some() || button.is_some() || strip.window_pressed.is_some();
++                if changed {
++                    self.mark_dirty();
++                    window.request_redraw();
++                }
++                if !owns {
++                    return FrameInput::Pass;
++                }
++                self.mouse.x = px;
++                self.mouse.y = py;
++                self.mouse.raw_y = py;
++                self.mouse.inside_window = true;
++                self.mouse.inside_text_area = false;
++                self.mouse.last_cell = None;
++                if self.clear_highlighted_hint() | self.clear_close_button_hover() {
++                    self.mark_dirty();
++                    window.request_redraw();
++                }
++                window.set_cursor_visible(true);
++                window.set_cursor(
++                    edge.map(CursorIcon::from).unwrap_or(CursorIcon::Default),
++                );
++            }
++            WindowEvent::MouseInput {
++                state: ElementState::Pressed,
++                button: mouse,
++                ..
++            } => {
++                // The compositor can consume a move/resize release. A new
++                // press ends any such outstanding release capture.
++                if strip.captured_button == Some(*mouse) {
++                    strip.captured_button = None;
++                }
++                if *mouse == MouseButton::Left {
++                    strip.window_pressed = button;
++                    if let Some(direction) = edge {
++                        strip.captured_button = Some(*mouse);
++                        let _ = window.drag_resize_window(direction);
++                    } else if button.is_none() {
++                        return FrameInput::Pass;
++                    }
++                } else if button.is_some() {
++                    strip.captured_button = Some(*mouse);
++                } else {
++                    return FrameInput::Pass;
++                }
++                self.take_chrome_press();
++                self.mouse.hint_click_latched = None;
++            }
++            WindowEvent::MouseInput {
++                state: ElementState::Released,
++                button: MouseButton::Left,
++                ..
++            } => {
++                let Some(pressed) = strip.window_pressed.take() else {
++                    return FrameInput::Pass;
++                };
++                if self.mouse.inside_window && button == Some(pressed) {
++                    match pressed {
++                        WindowButton::Minimize => window.set_minimized(true),
++                        WindowButton::Maximize => {
++                            window.set_maximized(!window.is_maximized())
++                        }
++                        WindowButton::Close => return FrameInput::Close,
++                    }
++                }
++            }
++            _ => return FrameInput::Pass,
++        }
++        FrameInput::Handled
 +    }
 +
 +    /// The slots the strip shows, where its zones are, and the current
@@ -771,6 +1725,11 @@ index 0000000000000000000000000000000000000000..1a1f35fc0ea5fb15e3876982a4158bef
 +            self.sugarloaf.window_size().width,
 +            self.sugarloaf.scale_factor(),
 +            max_tab_width,
++            self.renderer
++                .island
++                .as_ref()
++                .map(|i| i.strip_insets())
++                .unwrap_or_default(),
 +            &self.context_manager,
 +        );
 +        let current = StripSlot::of(&slots, self.context_manager.current_index());
@@ -781,21 +1740,27 @@ index 0000000000000000000000000000000000000000..1a1f35fc0ea5fb15e3876982a4158bef
 +        let num_tabs = self.context_manager.len();
 +        let scale_factor = self.sugarloaf.scale_factor();
 +
-+        let hovering = num_tabs > 1
++        let hovering = self.sidebar_width(self.sugarloaf.window_size().width / scale_factor) == 0.0
++            && num_tabs > 1
 +            && self.renderer.navigation.island_visible(num_tabs)
 +            && mouse_y <= (ISLAND_HEIGHT * scale_factor) as f64
 +            && {
 +                let (_, geometry, current) = self.island_strip();
 +                let x = mouse_x as f32 / scale_factor;
++                let y = mouse_y as f32 / scale_factor;
 +                current.is_some_and(|slot| {
 +                    island::close_button_hit(&geometry.slots, slot, x)
-+                })
++                }) && self
++                    .renderer
++                    .island
++                    .as_ref()
++                    .is_some_and(|strip| geometry.over_tab(strip, num_tabs, x, y))
 +            };
 +
 +        self.apply_close_hover(hovering)
 +    }
 +
-+    fn focus_strip_tab(&mut self, index: usize, clipboard: &mut Clipboard) {
++    pub(super) fn focus_strip_tab(&mut self, index: usize, clipboard: &mut Clipboard) {
 +        if self.ctx().current_index() != index {
 +            self.stop_hint_mode_if_active();
 +            self.cancel_search(clipboard);
@@ -812,7 +1777,7 @@ index 0000000000000000000000000000000000000000..1a1f35fc0ea5fb15e3876982a4158bef
 +    pub fn handle_strip_click(
 +        &mut self,
 +        window: &rio_window::window::Window,
-+        clipboard: &mut Clipboard,
++        _clipboard: &mut Clipboard,
 +        is_right_click: bool,
 +        chrome_press: Option<ChromePress>,
 +    ) -> bool {
@@ -831,36 +1796,6 @@ index 0000000000000000000000000000000000000000..1a1f35fc0ea5fb15e3876982a4158bef
 +        let num_tabs = self.context_manager.len();
 +        let island_visible = self.renderer.navigation.island_visible(num_tabs);
 +
-+        if self
-+            .renderer
-+            .island
-+            .as_ref()
-+            .is_some_and(|i| i.is_tab_chooser_open())
-+        {
-+            let width = window_width / scale_factor;
-+            let height = self.sugarloaf.window_size().height / scale_factor;
-+            let x = mouse_x as f32 / scale_factor;
-+            let y = mouse_y as f32 / scale_factor;
-+            let click = if is_right_click {
-+                if let Some(ref mut island) = self.renderer.island {
-+                    island.close_tab_chooser();
-+                }
-+                island::TabChooserClick::Dismissed
-+            } else if let Some(ref mut island) = self.renderer.island {
-+                island.handle_tab_chooser_click(x, y, width, height)
-+            } else {
-+                island::TabChooserClick::Ignored
-+            };
-+            if let island::TabChooserClick::Selected(dest) = click {
-+                match dest {
-+                    Some(host_id) => self.create_remote_tab(&host_id, clipboard),
-+                    None => self.create_tab(clipboard),
-+                }
-+            }
-+            self.mark_dirty();
-+            return true;
-+        }
-+
 +        let picking = self
 +            .renderer
 +            .island
@@ -871,36 +1806,10 @@ index 0000000000000000000000000000000000000000..1a1f35fc0ea5fb15e3876982a4158bef
 +            let height = self.sugarloaf.window_size().height / scale_factor;
 +            let x = mouse_x as f32 / scale_factor;
 +            let y = mouse_y as f32 / scale_factor;
-+            let left = island::rail::width(self.ctx(), width, height);
-+            if (0.0..left).contains(&x) && y > ISLAND_HEIGHT {
-+                if let Some(choice) = island::rail::View::at(x, y) {
-+                    self.show_recovery_view(choice);
-+                } else if let Some(view) = self.recovery_view() {
-+                    if let Some(index) = island::rail::hit(self.ctx(), view, height, y) {
-+                        self.focus_strip_tab(index, clipboard);
-+                    }
-+                }
-+                return true;
-+            }
++            let left = self.sidebar_width(width);
 +            if island::resume_hit(left, width, height, x, y) {
 +                self.resume_saved_tab();
 +                return true;
-+            }
-+            if self.ctx().current().is_remote_activatable() {
-+                if let Some(action) =
-+                    island::remote_card_action_hit(left, width, height, x, y)
-+                {
-+                    let idx = self.context_manager.current_index();
-+                    if let Err(err) = self.context_manager.trigger_remote_action(
-+                        idx,
-+                        action,
-+                        &mut self.sugarloaf,
-+                    ) {
-+                        tracing::error!("{err}");
-+                    }
-+                    self.mark_dirty();
-+                    return true;
-+                }
 +            }
 +        }
 +
@@ -922,17 +1831,6 @@ index 0000000000000000000000000000000000000000..1a1f35fc0ea5fb15e3876982a4158bef
 +        };
 +        match picker_outcome {
 +            island::ColorPickerOutcome::Consumed => {
-+                self.mark_dirty();
-+                return true;
-+            }
-+            island::ColorPickerOutcome::RemoteAction(tab, action) => {
-+                if let Err(err) = self.context_manager.trigger_remote_action(
-+                    tab,
-+                    action,
-+                    &mut self.sugarloaf,
-+                ) {
-+                    tracing::error!("{err}");
-+                }
 +                self.mark_dirty();
 +                return true;
 +            }
@@ -983,6 +1881,23 @@ index 0000000000000000000000000000000000000000..1a1f35fc0ea5fb15e3876982a4158bef
 +        }
 +
 +        // Tab and menu presses have already been offered to strip_input.
++        // A compositor grab may swallow the release. Do not leave a terminal
++        // button down or leak a release to the underlying program.
++        if let Some(strip) = &mut self.renderer.island {
++            if strip.window_chrome != WindowChrome::Native {
++                self.mouse.hint_click_latched = None;
++                if is_right_click {
++                    self.mouse.right_button_state = ElementState::Released;
++                    strip.captured_button = Some(MouseButton::Right);
++                    window.show_window_menu(rio_window::dpi::PhysicalPosition::new(
++                        mouse_x, mouse_y,
++                    ));
++                } else {
++                    self.mouse.left_button_state = ElementState::Released;
++                    strip.captured_button = Some(MouseButton::Left);
++                }
++            }
++        }
 +        if !is_right_click {
 +            self.on_chrome_press(window, chrome_press);
 +        }
@@ -991,10 +1906,10 @@ index 0000000000000000000000000000000000000000..1a1f35fc0ea5fb15e3876982a4158bef
 +}
 diff --git a/frontends/rioterm/src/screen/panterm/commands.rs b/frontends/rioterm/src/screen/panterm/commands.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..f89ab0627d5ad5750960fb200c7b8609b7255efe
+index 0000000..6fcaa4b
 --- /dev/null
 +++ b/frontends/rioterm/src/screen/panterm/commands.rs
-@@ -0,0 +1,105 @@
+@@ -0,0 +1,75 @@
 +use super::*;
 +
 +impl Screen<'_> {
@@ -1048,37 +1963,7 @@ index 0000000000000000000000000000000000000000..f89ab0627d5ad5750960fb200c7b8609
 +    }
 +
 +    pub fn request_new_tab(&mut self, clipboard: &mut Clipboard) {
-+        let hosts = crate::panterm_remote::tab_hosts_snapshot();
-+        if hosts.ids.is_empty() {
-+            self.create_tab(clipboard);
-+            return;
-+        }
-+        if let Some(ref mut island) = self.renderer.island {
-+            island.open_tab_chooser(hosts.local_label, hosts.ids);
-+            self.mark_dirty();
-+        } else {
-+            self.create_tab(clipboard);
-+        }
-+    }
-+
-+    pub fn create_remote_tab(&mut self, host_id: &str, clipboard: &mut Clipboard) {
-+        let num_tabs = self.ctx().len();
-+        let old_index = self.context_manager.current_index();
-+        self.resize_top_or_bottom_line(num_tabs + 1);
-+
-+        #[cfg(not(target_os = "macos"))]
-+        self.context_manager.contexts_mut()[old_index]
-+            .update_dimensions(&mut self.sugarloaf);
-+
-+        if let Err(err) = self
-+            .context_manager
-+            .create_remote_tab(host_id, &mut self.sugarloaf)
-+        {
-+            tracing::error!("{err}");
-+            self.resize_top_or_bottom_line(self.ctx().len());
-+        }
-+        self.cancel_search(clipboard);
-+        self.mark_dirty();
++        self.create_tab(clipboard);
 +    }
 +
 +    pub fn panterm_close_split_or_tab(&mut self, clipboard: &mut Clipboard) {
@@ -1102,10 +1987,10 @@ index 0000000000000000000000000000000000000000..f89ab0627d5ad5750960fb200c7b8609
 +}
 diff --git a/frontends/rioterm/src/screen/panterm/floating.rs b/frontends/rioterm/src/screen/panterm/floating.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..520d5d5b11f7acfb5470f2d84f811eeaf8643fec
+index 0000000..b9d5a2d
 --- /dev/null
 +++ b/frontends/rioterm/src/screen/panterm/floating.rs
-@@ -0,0 +1,397 @@
+@@ -0,0 +1,396 @@
 +use super::*;
 +use crate::context::panterm::{FloatRect, PaneId, Placement, TabId, WindowOp};
 +use crate::renderer::island::{self, ISLAND_HEIGHT};
@@ -1192,9 +2077,11 @@ index 0000000000000000000000000000000000000000..520d5d5b11f7acfb5470f2d84f811eea
 +            || self.renderer.command_palette.is_enabled()
 +            || self.renderer.assistant.is_active()
 +            || self.renderer.search.is_active()
-+            || self.renderer.island.as_ref().is_some_and(|i| {
-+                i.menu.is_some() || i.is_color_picker_open() || i.is_tab_chooser_open()
-+            })
++            || self
++                .renderer
++                .island
++                .as_ref()
++                .is_some_and(|i| i.menu.is_some() || i.is_color_picker_open() || i.sidebar.editing())
 +    }
 +
 +    pub(super) fn float_input(&mut self, event: &WindowEvent, window: &Window) -> bool {
@@ -1243,16 +2130,13 @@ index 0000000000000000000000000000000000000000..520d5d5b11f7acfb5470f2d84f811eea
 +        if self.recovery_active() {
 +            let size = self.sugarloaf.window_size();
 +            let (width, height) = (size.width / scale, size.height / scale);
-+            let rail = island::rail::width(self.ctx(), width, height);
-+            if point[0] < rail * scale
-+                || island::resume_hit(
-+                    rail,
-+                    width,
-+                    height,
-+                    point[0] / scale,
-+                    point[1] / scale,
-+                )
-+            {
++            if island::resume_hit(
++                self.sidebar_width(width),
++                width,
++                height,
++                point[0] / scale,
++                point[1] / scale,
++            ) {
 +                return false;
 +            }
 +        }
@@ -1505,17 +2389,19 @@ index 0000000000000000000000000000000000000000..520d5d5b11f7acfb5470f2d84f811eea
 +}
 diff --git a/frontends/rioterm/src/screen/panterm/mod.rs b/frontends/rioterm/src/screen/panterm/mod.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..9fd7d621b2c1c76b06c9352caf03d11a0b98339a
+index 0000000..026c0b7
 --- /dev/null
 +++ b/frontends/rioterm/src/screen/panterm/mod.rs
-@@ -0,0 +1,103 @@
+@@ -0,0 +1,112 @@
 +mod chrome;
 +mod commands;
 +mod floating;
++mod sidebar_input;
 +pub mod strip;
 +mod wheel;
 +
 +use super::Screen;
++pub(crate) use chrome::FrameInput;
 +pub(super) use floating::FloatDrag;
 +use rio_backend::clipboard::Clipboard;
 +use rio_window::{event::WindowEvent, window::Window};
@@ -1556,13 +2442,18 @@ index 0000000000000000000000000000000000000000..9fd7d621b2c1c76b06c9352caf03d11a
 +
 +    /// Cancel active drags, pointer capture and open strip menus when the window loses focus.
 +    pub(crate) fn on_window_blur(&mut self) -> bool {
-+        let dragged =
-+            self.float_drag.take().is_some() | self.resize_state.take().is_some();
++        let dragged = self.end_sidebar_capture(true)
++            | self.float_drag.take().is_some()
++            | self.resize_state.take().is_some();
 +        if let Some(island) = &mut self.renderer.island {
 +            if island.is_dragging() {
 +                island.cancel_drag();
 +            }
++            island.sidebar.cancel_edit();
 +            island.captured_button = None;
++            island.captured_key = None;
++            island.window_hover = None;
++            island.window_pressed = None;
 +            island.menu = None;
 +            island.menu_owner = None;
 +        }
@@ -1609,12 +2500,14 @@ index 0000000000000000000000000000000000000000..9fd7d621b2c1c76b06c9352caf03d11a
 +                return true;
 +            }
 +        }
-+        self.float_input(event, window) || self.strip_input(event, window, clipboard)
++        self.sidebar_input(event, window, clipboard)
++            || self.float_input(event, window)
++            || self.strip_input(event, window, clipboard)
 +    }
 +}
 diff --git a/frontends/rioterm/src/screen/panterm/wheel.rs b/frontends/rioterm/src/screen/panterm/wheel.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..e93462c4350499538eee49fd87ef7fe19cf9086f
+index 0000000..e93462c
 --- /dev/null
 +++ b/frontends/rioterm/src/screen/panterm/wheel.rs
 @@ -0,0 +1,79 @@

@@ -879,6 +879,14 @@ interface SessionSettings {
 	attach: SessionAttachDefault;
 }
 
+interface WindowSettings {
+	/**
+	 * Reopen and resume the previous window's saved tabs, sessions and fleet host tabs when the window starts;
+	 * user settings only.
+	 */
+	restoreOnLaunch: boolean;
+}
+
 /** The whole settings document; `SETTINGS_SCHEMA` states each leaf's default, check and surfaces. */
 export interface PancodeSettings {
 	version: 2;
@@ -899,6 +907,7 @@ export interface PancodeSettings {
 	models: ModelSettings;
 	store: StoreSettings;
 	session: SessionSettings;
+	window: WindowSettings;
 }
 
 export const DEFAULT_SETTINGS = buildDefaults(SETTINGS_SCHEMA) as unknown as PancodeSettings;

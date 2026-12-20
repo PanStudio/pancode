@@ -50,8 +50,7 @@ const OFF_CARD: ReadonlySet<PancodeKeybinding> = new Set([
 	"pancode.suggestion.rotate",
 ]);
 
-/** `rail`: Left reaches a mounted side rail; without one the card does not offer it. */
-function composerRows(menuKey: string | null, wide: boolean, rail: boolean): QuickHelpRow[] {
+function composerRows(menuKey: string | null, wide: boolean): QuickHelpRow[] {
 	return [
 		{ key: "/", verb: "commands" },
 		{ key: "!", verb: "shared shell" },
@@ -59,7 +58,6 @@ function composerRows(menuKey: string | null, wide: boolean, rail: boolean): Qui
 		{ key: "@", verb: "attach a file" },
 		{ key: asciiOnly() ? keyName("down") : GLYPH.down, verb: "agents" },
 		{ key: asciiOnly() ? keyName("right") : GLYPH.right, verb: "tasks" },
-		...(rail ? [{ key: asciiOnly() ? keyName("left") : GLYPH.left, verb: "side rail" }] : []),
 		...(menuKey ? [{ key: menuKey, verb: wide ? "actions menu by letter" : "actions menu" }] : []),
 		{ key: "Esc", verb: wide ? "stop a run (keeps draft)" : "stop a run" },
 		{ key: `${keyName("ctrl+c")} ${GLYPH.times}2`, verb: "exit" },
@@ -235,7 +233,7 @@ function quickHelpBodyRows(
 	const menuKey = leader ? formatKeyLabel(leader) : null;
 	// The rule that makes the right column memorable is the card's one description row.
 	const header = menuKey && policy.listDescriptions === "all" ? ruleHeader(menuKey, width) : null;
-	const left = composerRows(menuKey, wide, !omit("pancode.sidebar.toggle"));
+	const left = composerRows(menuKey, wide);
 	const right = actionRows(bindings, omit, wide);
 	const powers = powerColumns(wide, policy.provenance);
 	const base = powerColumns(wide, false);

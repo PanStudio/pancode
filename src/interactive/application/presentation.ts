@@ -16,6 +16,7 @@ import { createAgentProgress, TuiAltScreen } from "../../engine/tui.js";
 import { createAttachController } from "../../session-control/attach-host.js";
 import { reportLoopChanges } from "../../session-control/loop-command.js";
 import { backgroundShellOutcome } from "../../tools/background-work.js";
+import { rowNeedsInput } from "../activity-marks.js";
 import { createCommandClipboard, createTerminalClipboardCopy } from "../command-clipboard.js";
 import { appendNotice, appendReferenceCard, TURN_TIMING_ENTRY } from "../command-output.js";
 import { isTerminalStatus } from "../dispatch-row-model.js";
@@ -28,7 +29,6 @@ import { bindSuggestionEditorChrome } from "../presentation/editor.js";
 import { createProgramStatusReport, windowTab } from "../program-status.js";
 import { createProjectTrustSession } from "../project-trust-session.js";
 import { hydrateResumedSessionPresentation } from "../resumed-session-presentation.js";
-import { rowNeedsInput } from "../sidebar-nav-model.js";
 import { createStaleBuildNotice } from "../stale-build.js";
 import { SuggestionController } from "../suggestion-controller.js";
 import { followTerminalColors } from "../terminal-color-follow.js";
@@ -164,7 +164,7 @@ export function createAppPresentation(scope: ApplicationScope) {
 	});
 	const threadHeader = deps.session
 		? createThreadHeader({
-				read: (rescan) => scope.goalNav?.read(rescan).find((entry) => entry.row.current) ?? null,
+				read: (rescan) => scope.goalProjection?.readCurrent(rescan) ?? null,
 				current: () => deps.session?.current() ?? null,
 				settings: () => {
 					const settings = deps.getSettings?.();
@@ -178,12 +178,27 @@ export function createAppPresentation(scope: ApplicationScope) {
 				},
 				ask: (questions, options) => scope.overlayLifecycle.openTransientAskUserOverlayState(questions, options),
 				resume: async (sessionId) => {
-					const result = await scope.sidebarNav.runAction({ kind: "resume-thread", sessionId });
-					return result.kind === "workspace" && result.outcome.status === "blocked" ? result.outcome.reason : null;
+					const overlays = scope.overlayLifecycle;
+					if (tui instanceof TuiAltScreen && tui.isSearchFocused) {
+						return "Close transcript search before opening workspace items.";
+					}
+					if (
+						overlays.isAskUserWaiting() ||
+						overlays.permissionCards().cardOnScreen() !== null ||
+						deps.toolRegistry?.hasParkedCalls() === true
+					) {
+						return "Finish the active or pending prompt before opening workspace items.";
+					}
+					if (overlays.getState() !== "closed") return "Finish the active prompt before opening workspace items.";
+					if (editor.getText()) return "Finish or clear the composer draft first.";
+					if (deps.chat.isStreaming() || deps.chat.queueEntries().length || scope.editorSubmit.hasActiveEditorBash()) {
+						return "Finish the current work before switching goals.";
+					}
+					overlays.openResumeOverlayState(sessionId);
+					return null;
 				},
 				canInteract: () => !scope.leaderArmed && scope.overlayLifecycle?.getState() === "closed",
 				turnState: scope.turnState,
-				revealFolder: (path) => scope.sidebarRail?.revealFolder(path) ?? false,
 				...(canOpenBrowser() ? { openWeb } : {}),
 				notify: (text) => notify("info", text, "thread-header"),
 				requestRender: () => tui.requestRender(),
@@ -221,7 +236,6 @@ export function createAppPresentation(scope: ApplicationScope) {
 		extensionCommands: () => operatorExtensions?.commands(readLivePrompts()) ?? [],
 		getActiveExtensionHookCount: () => operatorExtensions?.activeHookCount() ?? 0,
 		...(workspaceSurfaces ? { workspaceSurfaces } : {}),
-		...(scope.sidebarRail ? { sideRail: scope.sidebarRail.component } : {}),
 		...(scope.contextBoard ? { transcriptSide: scope.contextBoard } : {}),
 		...(threadHeader ? { threadHeader: threadHeader.component, getThreadTitle: () => threadHeader.title() } : {}),
 		// Extension statuses reach the footer once, through the workspace surfaces' status facts, which
@@ -233,11 +247,10 @@ export function createAppPresentation(scope: ApplicationScope) {
 		getApprovalSteerTarget: () => scope.overlayLifecycle?.approvalSteerTarget() ?? null,
 		getOverlayState: () => scope.overlayLifecycle?.getState() ?? "closed",
 		focusedRailHint: () =>
-			[scope.sidebarRail, scope.contextBoard, threadHeader].find((rail) => rail?.isFocused() === true)?.focusHint() ??
-			null,
+			[scope.contextBoard, threadHeader].find((rail) => rail?.isFocused() === true)?.focusHint() ?? null,
 		edgeTargets: () => {
 			const panels = panelRouter.canSwitch();
-			return { workers: panels, tasks: panels, rail: scope.sidebarRail?.canFocus() === true };
+			return { workers: panels, tasks: panels };
 		},
 		getPermissionInspection: () => {
 			if (scope.overlayLifecycle === undefined || scope.overlayLifecycle === null) return "none";
@@ -306,11 +319,7 @@ export function createAppPresentation(scope: ApplicationScope) {
 				canDisplay: () => {
 					if ((scope.overlayLifecycle?.getState() ?? "closed") !== "closed") return false;
 					if (tui instanceof TuiAltScreen && tui.isSearchFocused) return false;
-					if (
-						[scope.sidebarRail, scope.contextBoard, threadHeader, footer.focusOwner].some(
-							(rail) => rail?.isFocused() === true,
-						)
-					) {
+					if ([scope.contextBoard, threadHeader, footer.focusOwner].some((rail) => rail?.isFocused() === true)) {
 						return false;
 					}
 					if (scope.arcade?.isOpen() === true) return false;

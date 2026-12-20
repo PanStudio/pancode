@@ -53,8 +53,9 @@
  * | `tab-layout, id`                                     | layout body       | Read a tab's split tree, floats and zoomed pane. See below. |
  * | `apply-layout, id, body...`                          | layout body       | Atomically rebuild a tab's split tree, floats and zoom over its existing panes. |
  * | `swap-panes, a, b`                                   | `tabA, tabB`      | Exchange two live local panes between their slots within one window. |
- * | `workspace-target, pane`                             | (none) or `cwd, session` | Saved target for an activated tab's pane; empty `session` is folder-only. |
+ * | `workspace-target, pane`                             | (none) or `cwd, session` or `cwd, session, host` | Saved target for an activated tab's pane; empty `session` is folder-only; third field names a fleet host. |
  * | `workspace-bind, pane, cwd, session`                 | (none)            | Records the pane's current folder and resumable session id. |
+ * | `workspace-bind-host, pane, host, cwd, session`      | (none)            | Records the pane's fleet host id, optional remote folder and keep-alive tmux session name. |
  *
  * Launch environment: `n` is a decimal count and each of the `n` fields after it is `NAME=value`. The pane's program
  * gets PanTerm's own environment with these set on top. A name that is empty, holds `=`, `:`, or `/`, starts with
@@ -122,7 +123,7 @@
  * `markPantermTab`, `stylePantermTab`, `resizePantermPane`, `sendPantermText`, `movePantermTab`, `groupPantermTab`,
  * `foldPantermGroup`, `orderPantermFloat`, `zoomPantermPane`, `titlePantermPane`, `focusNextWaitingPanterm`,
  * `readPantermTabLayout`, `applyPantermTabLayout`, `swapPantermPanes`, `subscribePantermEvents`,
- * `watchPantermWindow`, `queryPantermWorkspaceTarget`, `bindPantermWorkspace`.
+ * `watchPantermWindow`, `queryPantermWorkspaceTarget`, `bindPantermWorkspace`, `bindPantermWorkspaceHost`.
  */
 
 import type { SurfaceState } from "../../core/views/surface-state.js";
@@ -277,6 +278,8 @@ export type PantermWindowEvent =
 export interface PantermWorkspaceTarget {
 	readonly cwd: string;
 	readonly session: string;
+	/** Present for a saved fleet-host SSH+tmux tab; absent for a local pane. */
+	readonly host?: string;
 }
 
 /**

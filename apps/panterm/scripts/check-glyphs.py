@@ -9,6 +9,9 @@ skipping comments and regex literals) under:
   - src/engine/**
   - every module under src/** whose path contains 'theme', 'brand', or 'glyph'
 
+Also scans added Rust string and character literals in apps/panterm/patches/*.patch.
+Private-use Rust icons must be present in the first (primary Nerd Font) face.
+
 Checks every visible non-ASCII code point against the supplied TTF/OTF font files using a
 zero-dependency pure-Python OpenType CMAP (format 4 + format 12) parser, and exits non-zero
 if any code point has no embedded glyph.
@@ -22,9 +25,11 @@ from __future__ import annotations
 
 import argparse
 import json
+import re
 import struct
 import sys
 import unicodedata
+from collections.abc import Iterator
 from pathlib import Path
 
 # Keywords after which `/` begins a regex literal rather than division.
@@ -333,6 +338,72 @@ def extract_ts_string_literals(src: str) -> list[str]:
     return results
 
 
+# A bare apostrophe can introduce a lifetime or loop label, not just a char.
+RUST_LITERAL = re.compile(r"""(?:[bc]?r(#*))?"|'(?:\\(?:u\{[\da-fA-F_]+\}|x..|.)|[^'\\])'""")
+RUST_UNICODE = re.compile(r"\\u\{([\da-fA-F_]+)\}")
+
+
+def rust_patch_glyphs(path: Path) -> Iterator[tuple[int, int]]:
+    """Yield (patch line, code point) from the added side of Rust hunks.
+
+    Context advances the lexer too: additions can be inside multiline strings
+    or nested block comments. Never decode escapes inside raw strings.
+    """
+    rust = False
+    depth = 0
+    end = None
+    raw = False
+    for number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
+        if line.startswith("diff --git "):
+            rust = False
+        elif line.startswith("+++ "):
+            rust = line[4:].split("\t", 1)[0].endswith(".rs")
+        elif line.startswith("@@ "):
+            depth, end = 0, None
+        if not rust or not line.startswith(("+", " ")) or line.startswith("+++"):
+            continue
+        added = line.startswith("+")
+        i = 1
+        while i < len(line):
+            if depth:
+                if line.startswith("/*", i):
+                    depth += 1
+                    i += 2
+                elif line.startswith("*/", i):
+                    depth -= 1
+                    i += 2
+                else:
+                    i += 1
+            elif end is not None:
+                if line.startswith(end, i):
+                    i += len(end)
+                    end = None
+                    continue
+                if not raw and line[i] == "\\":
+                    escape = RUST_UNICODE.match(line, i)
+                    if not escape:
+                        i += 2
+                        continue
+                    cp = int(escape[1].replace("_", ""), 16)
+                    i = escape.end()
+                else:
+                    cp = ord(line[i])
+                    i += 1
+                if added and cp > 0x7F:
+                    yield number, cp
+            elif line.startswith("//", i):
+                break
+            elif line.startswith("/*", i):
+                depth = 1
+                i += 2
+            elif literal := RUST_LITERAL.match(line, i):
+                raw = literal[1] is not None
+                end = '"' + literal[1] if raw else line[i]
+                i = literal.end() if raw else i + 1
+            else:
+                i += 1
+
+
 def read_ttf_cmap(path: Path) -> set[int]:
     """Parse OpenType/TrueType CMAP subtables (format 4 and format 12) with no external deps."""
     data = path.read_bytes()
@@ -448,7 +519,7 @@ def main() -> int:
 
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
-        "--repo-root",
+        "--repo-root", "--repo",
         type=Path,
         default=repo_root_default,
         help="PanCode repository root",
@@ -472,6 +543,20 @@ def main() -> int:
         print(f"error: no source files found under {args.repo_root}/src", file=sys.stderr)
         return 1
 
+    icons: set[int] = set()
+    for path in sorted((args.repo_root / "apps/panterm/patches").glob("*.patch")):
+        files_scanned += 1
+        rel = path.relative_to(args.repo_root)
+        for number, cp in rust_patch_glyphs(path):
+            category = unicodedata.category(chr(cp))
+            if category == "Co":
+                icons.add(cp)
+            target = excluded if category in ("Cn", "Cf") else visible
+            locations = target.setdefault(cp, [])
+            location = f"{rel}:{number}"
+            if not locations or locations[-1] != location:
+                locations.append(location)
+
     font_cmaps: list[tuple[str, set[int]]] = []
     combined: set[int] = set()
     for font_path in args.font:
@@ -485,6 +570,7 @@ def main() -> int:
     primary_name, primary_cmap = font_cmaps[0]
     primary_gaps = sorted(cp for cp in visible if cp not in primary_cmap)
     uncovered = sorted(cp for cp in visible if cp not in combined)
+    missing_icons = sorted(icons - primary_cmap)
 
     if args.json:
         payload = {
@@ -512,6 +598,7 @@ def main() -> int:
                 for cp in primary_gaps
             ],
             "uncovered": [f"U+{cp:04X}" for cp in uncovered],
+            "missing_primary_icons": [f"U+{cp:04X}" for cp in missing_icons],
         }
         print(json.dumps(payload, indent=2, ensure_ascii=False))
     else:
@@ -524,12 +611,14 @@ def main() -> int:
             providers = [name for name, cmap in font_cmaps if cp in cmap]
             status = ", ".join(providers) if providers else "MISSING"
             print(f"  U+{cp:04X} ({chr(cp)}) {unicodedata.name(chr(cp), '<unnamed>')} -> {status}")
-        if uncovered:
-            print(f"FAIL: {len(uncovered)} code points have no embedded glyph", file=sys.stderr)
-        else:
+        for cp in sorted(set(uncovered) | set(missing_icons)):
+            required = f"primary font {primary_name}" if cp in icons else "embedded fonts"
+            for location in visible[cp]:
+                print(f"FAIL: {location}: U+{cp:04X} missing from {required}", file=sys.stderr)
+        if not (uncovered or missing_icons):
             print(f"PASS: all {len(visible)} visible code points covered by embedded fonts")
 
-    return 1 if uncovered else 0
+    return 1 if uncovered or missing_icons else 0
 
 
 if __name__ == "__main__":

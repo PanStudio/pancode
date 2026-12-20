@@ -15,12 +15,10 @@ import {
 	visibleWidth,
 	wrapTextWithAnsi,
 } from "../engine/tui.js";
-import { isPantermControlAvailable } from "../lib/panterm/control.js";
 import { appendNotice, type CommandOutputSink } from "./command-output.js";
 import { dockCanvasRows } from "./dock.js";
+import { headerBand } from "./header-band.js";
 import { PancodeOverlayFrame } from "./overlay-frame.js";
-import { railBand } from "./sidebar-popup.js";
-import { isSidebarRailEligible } from "./sidebar-rail.js";
 import { GLYPH, pancodeTheme } from "./theme/index.js";
 
 const STARTER_PROMPT = "Show me around PanCode";
@@ -29,25 +27,13 @@ const ACCESSIBLE_NOTICE =
 
 type Anchor = NonNullable<OverlayOptions["anchor"]>;
 type Action = "back" | "next" | "skip" | "prompt";
-type StepRow = readonly [title: string, anchor: Anchor, body: string, gate?: "rail" | "tabs"];
+type StepRow = readonly [title: string, anchor: Anchor, body: string];
 
 const STEPS: readonly StepRow[] = [
 	[
 		"Meet Panos",
 		"bottom-center",
 		"Panos is your coding agent in PanCode. Type a task or @file and press Enter. Use / for commands, ! for shell.",
-	],
-	[
-		"The side rail",
-		"top-left",
-		"Left rail: HOME (projects, sessions, open folder), THREADS, and FOLDERS. Click or Alt+H; right-click rows.",
-		"rail",
-	],
-	[
-		"Projects and tabs",
-		"top-left",
-		"Pick a project or session in HOME to open a new tab in the PanCode window while this Home tab stays open for switching folders.",
-		"tabs",
 	],
 	[
 		"Models and routes",
@@ -70,7 +56,7 @@ function chip(label: string, state: "disabled" | "active" | "primary" | "default
 	const theme = pancodeTheme();
 	const text = compact ? `[${label}]` : `[ ${label} ]`;
 	if (state === "disabled") return theme.fg("annotation", text);
-	if (state === "active") return railBand(theme.style("selectedOption", text, { bold: true }), visibleWidth(text));
+	if (state === "active") return headerBand(theme.style("selectedOption", text, { bold: true }), visibleWidth(text));
 	return state === "primary" ? theme.style("accent", text, { bold: true }) : theme.fg("body", text);
 }
 
@@ -80,14 +66,12 @@ export function launchOnboardingTour(
 	options: {
 		readonly firstRun: boolean;
 		readonly noticeSink: CommandOutputSink;
-		readonly getRailWidth?: () => number;
 		readonly onClose: () => void;
 		readonly onSubmitPrompt: (prompt: string) => void;
 	},
 ): OverlayHandle | null {
 	markWelcomeSeen();
-	const hasRail = isSidebarRailEligible(tui.mode);
-	const steps = STEPS.filter(([, , , gate]) => !gate || (hasRail && (gate === "rail" || isPantermControlAvailable())));
+	const steps = STEPS;
 	if (asciiOnly() || screenReaderMode()) {
 		const overview = `${steps.map(([title, , body], i) => `${i + 1}. ${title}: ${body}`).join("\n")}\nTry asking Panos: "${STARTER_PROMPT}".`;
 		appendNotice("info", options.firstRun ? ACCESSIBLE_NOTICE : overview, options.noticeSink);
@@ -110,8 +94,7 @@ export function launchOnboardingTour(
 		// On short terminals let the tour cover the composer before the frame drops its controls.
 		const tourRows = cols < 32 ? 14 : cols < 44 ? 10 : 8;
 		const bottom = Math.min(Math.max(5, rows - dockCanvasRows(tui) - 3), Math.max(0, rows - top - tourRows));
-		const rail = options.getRailWidth?.() ?? 0;
-		const left = Math.min(rail > 0 ? rail + 1 : 2, Math.max(1, cols - 32));
+		const left = Math.min(2, Math.max(1, cols - 32));
 		return { top, bottom, left, maxHeight: Math.max(6, rows - top - bottom) };
 	};
 

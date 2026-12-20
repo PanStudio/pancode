@@ -102,8 +102,6 @@ export interface InteractivePresentationDeps {
 	commandHidden?: (command: string) => boolean;
 	/** What an active extension workspace draws in place of the host's parts. */
 	workspaceSurfaces?: WorkspaceSurfaces;
-	/** Optional managed-window Projects/Fleet side rail mounted left of the fullscreen transcript/composer. */
-	sideRail?: Component;
 	/** The context board, sharing the fullscreen transcript's rows on the right while shown. */
 	transcriptSide?: TranscriptSide;
 	/** The current thread's two-row header (`thread-header.ts`). */
@@ -169,7 +167,7 @@ export interface InteractivePresentationDeps {
 	/** What the focused rail's keys do, or null while no rail holds the keyboard (keys spec row F). */
 	focusedRailHint?: () => import("./keyboard-owner.js").RailFocusHint | null;
 	/** Which empty-composer arrow destinations are live now (keys spec row E). */
-	edgeTargets?: () => { readonly workers: boolean; readonly tasks: boolean; readonly rail: boolean };
+	edgeTargets?: () => { readonly workers: boolean; readonly tasks: boolean };
 	/** Whether that prompt has a mutation to inspect, and whether it is open (issue #254). */
 	getPermissionInspection?: () => import("./permission-hint.js").PermissionInspectionHint;
 	/** Whether that prompt's terms are open, so the rail's Esc says it hides them rather than denying. */

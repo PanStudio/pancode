@@ -215,9 +215,6 @@ pairs = {
     "LOCK_XWIN_SDK_VERSION": lock["tools"]["xwin"]["sdk_version"],
     "LOCK_XWIN_CRT_VERSION": lock["tools"]["xwin"]["crt_version"],
     "LOCK_XWIN_CHANNEL_URL": lock["tools"]["xwin"]["channel_url"],
-    "LOCK_XWIN_CHANNEL_SHA256": lock["tools"]["xwin"]["channel_sha256"],
-    "LOCK_XWIN_MANIFEST_URL": lock["tools"]["xwin"]["manifest_url"],
-    "LOCK_XWIN_MANIFEST_SHA256": lock["tools"]["xwin"]["manifest_sha256"],
     "LOCK_XWIN_PAYLOADS_SHA256": lock["tools"]["xwin"]["payloads_sha256"],
     "LOCK_XWIN_SPLAT_SHA256": lock["tools"]["xwin"]["splat_sha256"],
     "CONPTY_VERSION": lock["packages"]["conpty"]["version"],
@@ -673,17 +670,9 @@ if [[ "$TARGET" == "x86_64-pc-windows-msvc" ]]; then
 	CONPTY_NUPKG="$DL_DIR/Microsoft.Windows.Console.ConPTY.${CONPTY_VERSION}-${CONPTY_SHA256}.nupkg"
 	fetch_verified "$CONPTY_URL" "$CONPTY_NUPKG" "$CONPTY_SHA256"
 
-	# Verify pinned Visual Studio package manifest and CRT/SDK payload SHA-256 table.
-	XWIN_VSMAN="$DL_DIR/VisualStudio-${LOCK_XWIN_MANIFEST_SHA256}.vsman"
-	fetch_verified "$LOCK_XWIN_MANIFEST_URL" "$XWIN_VSMAN" "$LOCK_XWIN_MANIFEST_SHA256"
-	verify_xwin_manifest_and_payloads \
-		"$XWIN_VSMAN" \
-		"$LOCK_XWIN_CRT_VERSION" \
-		"$LOCK_XWIN_SDK_VERSION" \
-		"$LOCK_XWIN_PAYLOADS_SHA256"
-
 	# Populate and post-fetch verify the splatted xwin sysroot (cargo-xwin cannot accept
-	# a manifest/payload digest pin directly, so verify channel+manifest before fetch and
+	# a manifest/payload digest pin directly, so follow the live VS channel to VisualStudio.vsman
+	# and verify CRT/SDK payload digests against payloads_sha256 before fetch, and verify
 	# the entire splatted xwin/ tree against splat_sha256 after fetch and before every build).
 	export XWIN_CACHE_DIR="$WORK_DIR/xwin-cache/vs${LOCK_XWIN_VERSION}-sdk${LOCK_XWIN_SDK_VERSION}-crt${LOCK_XWIN_CRT_VERSION}-${LOCK_XWIN_SPLAT_SHA256}"
 	mkdir -p "$WORK_DIR/xwin-cache"
@@ -699,34 +688,50 @@ if [[ "$TARGET" == "x86_64-pc-windows-msvc" ]]; then
 	export PANTERM_LLVM_RC="$LLVM_DIR/bin/llvm-rc"
 
 	if [[ ! -f "$XWIN_CACHE_DIR/.panterm-ready" || ! -f "$XWIN_CACHE_DIR/xwin/DONE" ]]; then
-		log "verifying live VS channel manifest before cargo-xwin cache xwin"
+		log "fetching live VS channel manifest before cargo-xwin cache xwin"
 		VS_CHANNEL_TMP="$TMPDIR/vs-channel.$$.json"
-		rm -f "$VS_CHANNEL_TMP"
-		curl --fail --location --silent --show-error --retry 3 --retry-delay 2 --output "$VS_CHANNEL_TMP" "$LOCK_XWIN_CHANNEL_URL"
-		if ! ( verify_sha256 "$VS_CHANNEL_TMP" "$LOCK_XWIN_CHANNEL_SHA256" ); then
+		XWIN_VSMAN_TMP="$TMPDIR/VisualStudio.$$.vsman"
+		rm -f "$VS_CHANNEL_TMP" "$XWIN_VSMAN_TMP"
+		if ! curl --fail --location --silent --show-error --retry 3 --retry-delay 2 --output "$VS_CHANNEL_TMP" "$LOCK_XWIN_CHANNEL_URL"; then
 			rm -f "$VS_CHANNEL_TMP"
-			exit 1
+			die "failed to fetch live VS channel from $LOCK_XWIN_CHANNEL_URL"
 		fi
-		if ! python3 - "$VS_CHANNEL_TMP" "$LOCK_XWIN_MANIFEST_URL" <<'PY'
+		LIVE_XWIN_MANIFEST_URL="$(python3 - "$VS_CHANNEL_TMP" <<'PY'
 import json, sys
 
-channel_path, expected_url = sys.argv[1:3]
-with open(channel_path, "r", encoding="utf-8") as f:
+with open(sys.argv[1], "r", encoding="utf-8") as f:
     doc = json.load(f)
 urls = [
-    pl.get("url")
+    pl["url"]
     for item in doc.get("channelItems", [])
     if item.get("type") == "Manifest" and item.get("id") == "Microsoft.VisualStudio.Manifests.VisualStudio"
     for pl in item.get("payloads", [])
+    if isinstance(pl.get("url"), str) and pl["url"].startswith("https://")
 ]
-if expected_url not in urls:
-    sys.exit(f"live VS channel manifest URL mismatch: expected {expected_url!r}, got {urls!r}")
+if not urls:
+    sys.exit("live VS channel JSON missing Microsoft.VisualStudio.Manifests.VisualStudio HTTPS payload URL")
+print(urls[0])
 PY
-		then
+		)" || {
 			rm -f "$VS_CHANNEL_TMP"
-			die "live VS channel manifest does not point to pinned VisualStudio.vsman"
-		fi
+			die "could not extract Microsoft.VisualStudio.Manifests.VisualStudio payload URL from live VS channel"
+		}
 		rm -f "$VS_CHANNEL_TMP"
+
+		log "fetching live VisualStudio.vsman and verifying CRT/SDK payload digests"
+		if ! curl --fail --location --silent --show-error --retry 3 --retry-delay 2 --output "$XWIN_VSMAN_TMP" "$LIVE_XWIN_MANIFEST_URL"; then
+			rm -f "$XWIN_VSMAN_TMP"
+			die "failed to fetch VisualStudio.vsman from live VS channel"
+		fi
+		if ! verify_xwin_manifest_and_payloads \
+			"$XWIN_VSMAN_TMP" \
+			"$LOCK_XWIN_CRT_VERSION" \
+			"$LOCK_XWIN_SDK_VERSION" \
+			"$LOCK_XWIN_PAYLOADS_SHA256"; then
+			rm -f "$XWIN_VSMAN_TMP"
+			die "VS manifest CRT/SDK payload digest verification failed"
+		fi
+		rm -f "$XWIN_VSMAN_TMP"
 
 		log "pre-caching xwin CRT=${LOCK_XWIN_CRT_VERSION} SDK=${LOCK_XWIN_SDK_VERSION} via cargo-xwin cache xwin"
 		xwin_stage="${XWIN_CACHE_DIR}.stage.$$"

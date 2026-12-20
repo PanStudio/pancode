@@ -1,11 +1,10 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: akougkas <akougkas@users.noreply.github.com>
-Date: Mon, 14 Dec 2026 07:20:37 -0600
-Subject: [PATCH] panterm: build identity, dependencies and native resources
-
+Date: Sun, 20 Dec 2026 08:00:00 -0600
+Subject: [PATCH] panterm: build identity, dependencies and Windows resources
 
 diff --git a/Cargo.lock b/Cargo.lock
-index de52ae7b6521575d0307c6b0d2ec778eba028903..a27dc698308c19b8a546e5f62a9f7e567ca5c77e 100644
+index de52ae7..a27dc69 100644
 --- a/Cargo.lock
 +++ b/Cargo.lock
 @@ -4100,10 +4100,12 @@ dependencies = [
@@ -30,17 +29,17 @@ index de52ae7b6521575d0307c6b0d2ec778eba028903..a27dc698308c19b8a546e5f62a9f7e56
   "fontconfig-parser",
   "futures",
 diff --git a/frontends/rioterm/Cargo.toml b/frontends/rioterm/Cargo.toml
-index 760d916e52cd35c2a7a8f631cb21b24f7bc20051..63fef683ea542e91c5fcf51aee320e117eef5d8e 100644
+index 760d916..63fef68 100644
 --- a/frontends/rioterm/Cargo.toml
 +++ b/frontends/rioterm/Cargo.toml
 @@ -13,7 +13,7 @@ documentation.workspace = true
  readme.workspace = true
-
+ 
  [[bin]]
 -name = "rio"
 +name = "panterm"
  path = "src/main.rs"
-
+ 
  [dependencies]
 @@ -46,6 +46,8 @@ image_rs = { workspace = true }
  libc = { workspace = true }
@@ -61,7 +60,7 @@ index 760d916e52cd35c2a7a8f631cb21b24f7bc20051..63fef683ea542e91c5fcf51aee320e11
      "Win32_UI_Shell",
      "Win32_UI_WindowsAndMessaging",
 diff --git a/frontends/rioterm/build.rs b/frontends/rioterm/build.rs
-index 93e27228190dada18633b18cbfc56895500b4c31..bc7426b304d8815ab409e60c8d88ed30c7c155fb 100644
+index 93e2722..bc7426b 100644
 --- a/frontends/rioterm/build.rs
 +++ b/frontends/rioterm/build.rs
 @@ -1,3 +1,5 @@
@@ -73,7 +72,7 @@ index 93e27228190dada18633b18cbfc56895500b4c31..bc7426b304d8815ab409e60c8d88ed30
 @@ -28,28 +30,5 @@ fn main() {
          println!("cargo:rustc-link-arg-bins=CoreGraphics");
      }
-
+ 
 -    #[cfg(windows)]
 -    load_app_icon();
 -}
@@ -102,7 +101,7 @@ index 93e27228190dada18633b18cbfc56895500b4c31..bc7426b304d8815ab409e60c8d88ed30
  }
 diff --git a/frontends/rioterm/panterm_build.rs b/frontends/rioterm/panterm_build.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..6e9ee1c7ffdf23399b2cfc423bcdd6e768e94577
+index 0000000..6e9ee1c
 --- /dev/null
 +++ b/frontends/rioterm/panterm_build.rs
 @@ -0,0 +1,225 @@
@@ -332,7 +331,7 @@ index 0000000000000000000000000000000000000000..6e9ee1c7ffdf23399b2cfc423bcdd6e7
 +    }
 +}
 diff --git a/frontends/rioterm/src/panic.rs b/frontends/rioterm/src/panic.rs
-index ca222dceebf0b2db8da680fe95680820e7466378..46a6d26fbf91dbc3e3950eeed755225e46b9176b 100644
+index ca222dc..46a6d26 100644
 --- a/frontends/rioterm/src/panic.rs
 +++ b/frontends/rioterm/src/panic.rs
 @@ -25,7 +25,7 @@ pub fn attach_handler() {
@@ -345,21 +344,21 @@ index ca222dceebf0b2db8da680fe95680820e7466378..46a6d26fbf91dbc3e3950eeed755225e
              );
          }
 diff --git a/frontends/rioterm/src/renderer/assistant.rs b/frontends/rioterm/src/renderer/assistant.rs
-index a24041ded96f90cb8ff4c130ca3198f4b78614c0..a1679d8e74d40d56b7c3d72902a85144c3751a07 100644
+index a24041d..a1679d8 100644
 --- a/frontends/rioterm/src/renderer/assistant.rs
 +++ b/frontends/rioterm/src/renderer/assistant.rs
 @@ -39,7 +39,7 @@ const HEADING_HEIGHT: f32 = 28.0;
  const LINK_ROW_HEIGHT: f32 = 24.0;
  const MAX_VISIBLE_LINES: usize = 16;
-
+ 
 -const DOCS_URL: &str = "rioterm.com/docs/config";
 +const DOCS_URL: &str = "pancode.dev";
-
+ 
  // Colors
  const BACKDROP_COLOR: [f32; 4] = [0.0, 0.0, 0.0, 0.35];
 diff --git a/rio-notifier/build.rs b/rio-notifier/build.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..fe9bb25dff35cd7d2f86b16a83697b1fe2a115a7
+index 0000000..fe9bb25
 --- /dev/null
 +++ b/rio-notifier/build.rs
 @@ -0,0 +1,49 @@
@@ -414,7 +413,7 @@ index 0000000000000000000000000000000000000000..fe9bb25dff35cd7d2f86b16a83697b1f
 +}
 diff --git a/rio-vt/build.rs b/rio-vt/build.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..19a40baaf49aa323d9b44a14f53de1b588886e75
+index 0000000..19a40ba
 --- /dev/null
 +++ b/rio-vt/build.rs
 @@ -0,0 +1,49 @@

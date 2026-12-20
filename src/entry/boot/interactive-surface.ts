@@ -391,7 +391,6 @@ export async function runInteractiveSurface(surface: BootSurfaceInput, seams: Bo
 		getRouteBreakers: () => result.getContract("dispatch")?.routeBreakers?.() ?? [],
 		onBackgroundDispatch: () => backgroundWork.backgroundNext(),
 		backgroundWork,
-		...(detectTerminalHost().panterm !== null ? { initialSidebarRailExpanded: true } : {}),
 		// A boot-time resume opens onto an existing conversation, so the welcome
 		// header starts collapsed rather than offering fresh-start onboarding.
 		...(cells.resumedSessionAtBoot ? { startsResumed: true } : {}),

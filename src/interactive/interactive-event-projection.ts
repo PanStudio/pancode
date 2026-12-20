@@ -418,6 +418,15 @@ export function createInteractiveEventProjection(deps: InteractiveEventProjectio
 						() => undefined,
 					);
 		}),
+		deps.bus.subscribe("config.restart_required", (payload) => {
+			if (payload.diff.restartRequired.includes("window.restoreOnLaunch"))
+				void import("../lib/panterm/window-launch.js")
+					.then(({ syncWindowSettings }) => syncWindowSettings("restoreOnLaunch"))
+					.catch(() => undefined);
+			deps.refreshSettingsOverlay();
+			deps.refreshFooter();
+			deps.requestRender();
+		}),
 		deps.bus.subscribe("config.reload_failed", (payload) => {
 			if (deps.isReloadReporting?.()) return;
 			const event = payload as ConfigReloadFailedPayload | null | undefined;

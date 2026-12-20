@@ -71,8 +71,8 @@ export function createAppOverlays(scope: ApplicationScope) {
 		scope.appEditor;
 	scope.overlayLifecycle = createOverlayLifecycle({
 		goalRows: (sessions) => {
-			if (!scope.goalNav) throw new Error("goals are unavailable without a session");
-			return scope.goalNav.rowsFor(sessions);
+			if (!scope.goalProjection) throw new Error("goals are unavailable without a session");
+			return scope.goalProjection.rowsFor(sessions);
 		},
 		// While the game is paused for a card, its phrase is held back from the card;
 		// compose with the lifecycle's host-control screen so local holder guards stay enforced.
@@ -167,8 +167,6 @@ export function createAppOverlays(scope: ApplicationScope) {
 			editor.setText(prompt);
 			editorSubmit.submitEditorText(prompt);
 		},
-		getSidebarRailWidth: () => scope.sidebarRail?.renderedWidth() ?? 0,
-		captureSidebarRailFocusRelease: () => scope.sidebarRail?.captureFocusRelease() ?? null,
 	});
 	// Bind attach screen ports only after `scope.overlayLifecycle` exists so `bindControlScreen`
 	// and `--attach` startup never dereference `overlayLifecycle` before it is constructed.

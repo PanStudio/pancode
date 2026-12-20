@@ -13,7 +13,8 @@ PanCode window (`0.5.32-10`, built on Rio `v0.5.32`) beside PanCode, and the app
 launcher, Start Menu or `~/Applications/PanCode.app` opens PanCode in the exact
 window version this build ships. In
 the PanCode window, unless your settings set `interface.mode` or
-`interface.frameRate`, PanCode runs fullscreen with the side rail and draws at
+`interface.frameRate`, PanCode runs fullscreen at full terminal width beside
+PanTerm's native sidebar (`Ctrl+Shift+B`) and draws at
 the refresh rate of the monitor its window is on, following the monitor when
 the window moves ([terminal-host.ts](../../src/core/terminal-host.ts)). The
 window bundles its own font, follows system light and dark appearance, keeps
@@ -64,66 +65,24 @@ and automatic focus relaunch after an upgrade activates a new build. Set
 `interface.home: off` in user settings to skip that pre-boot Home list in plain
 terminals and keep the startup folder confirmation prompt.
 
-Inside a fullscreen PanCode window, the collapsible side rail sits beside the
-transcript and starts **expanded**
-([interactive-surface.ts](../../src/entry/boot/interactive-surface.ts),
-[sidebar-rail.ts](../../src/interactive/sidebar-rail.ts)): on **HOME** in a
-home-folder session and on **THREADS** in a project session. Toggle it with
-`Alt+H` (`Ctrl+G` then `h`) or by clicking its edge, and focus it with `←` on
-an empty composer (expanding it if collapsed) or **Focus left rail** in `Ctrl+G`.
+Inside the PanCode window, PanTerm's native sidebar (`Ctrl+Shift+B`, stored in
+`<config_dir>/sidebar.json`) owns Islands, Projects and Live Tabs outside the
+TUI so PanCode's transcript, thread header and overlays use the full terminal
+width.
 
-The side rail has three views (**HOME**, **THREADS** and **FOLDERS**). Switch
-between them with `Tab`, `Shift+Tab`, `h`, `t`, `f` or by clicking a view tab
-in the rail header:
-
-- **HOME** ([home-rail-actions.ts](../../src/interactive/home-rail-actions.ts),
-  [home-entries.ts](../../src/domains/session/home-entries.ts)) lists **Recent
-  projects** (or discovered **Projects** when no recent session is recorded),
-  **Resume a session** (the two newest sessions of each of the first three
-  recent projects) and **Start** (**Open a folder…**, **New project…**, **Start
-  here**). Activating a project or resumed session opens it in a **new tab**;
-  if that session already has an open tab, the PanCode window focuses the
-  existing tab instead of duplicating it
-  ([thread-tabs.ts](../../src/lib/panterm/thread-tabs.ts)). When the window
-  control channel is unavailable, window-only tab actions (**Open in new tab**
-  in **HOME**, **New thread** in **FOLDERS**, and **Focus tab**, **Open tab**
-  and **Close** on `agents` rows) are hidden rather than shown disabled, and
-  activating a row opens in place, messages a live session or inspects a worker
-  run, or prints the shell command to run there.
-- **THREADS** lists open goal threads ordered **Needs you**, **Active** and
-  **Parked**, with **Settled** and **Archived** folded below, filtered to the
-  current folder unless you switch to all folders. Each goal owns every session
-  that advances it across forks, restarts and folder changes, and opens or
-  focuses its own tab. The thread header (`Ctrl+G` then `e`) shows the goal,
-  config chip, an **Open on the web** control (shown only where a browser can
-  open), attached folders and sessions (refreshing live when a session is
-  renamed). **Open on the web** and `/web` open this session in the local web
-  view, reusing a running web service or starting a private one that ends with
-  this PanCode; where no browser can open, `/web` prints the plain address and
-  `pancode gui --no-open --path /sessions/<id>` for a fresh signed-in link
-  ([thread-header.ts](../../src/interactive/thread-header.ts),
-  [web-open.ts](../../src/interactive/web-open.ts)). Per-thread routes and
-  autonomy layer above `.pancode/settings.local.yaml`, and attached folders
-  join the sandbox writable roots for that thread's sessions and local workers.
-  A folderless goal starts in an owner-only scratch directory.
-- **FOLDERS** browses your home folder and any extra roots in
-  `interface.linkedFolders` (also offered in the Windows Start Menu Jump List),
-  showing git branches on repository roots and keeping dot-folders behind `.`.
-  Its menu starts a thread in a folder (**New thread**, shown when tab control
-  is active), attaches a folder to the current thread, creates a project, links
-  or unlinks a root, and moves an unused project to Trash after confirmation.
-
-All three views support full mouse interaction (click, hover and scroll wheel)
-and keyboard navigation when focused: `↑`/`↓`, `j`/`k` and `PgUp`/`PgDn` move
-through rows, `Enter` activates the selected row, digits `1` to `9` quick-open
-entries in **HOME**, and `Esc` closes an open popup or returns focus to the
-composer. Right-clicking a row (or pressing `m`, Menu, `Shift+F10` or `→` while
-focused) opens its context menu; in **HOME**, project and session row menus
-offer **Open in new tab** (when tab control is active), **Open here** and
-**Copy path** (**Start here** offers **Open in new tab** when active and
-**Copy path**). Drag the rail's right edge to resize it (saved across tabs and
-restarts), double-click the edge to return to the default width, and hover or
-select a clipped row to show the hidden part of its name on the selection band.
+The thread header (`Ctrl+G` then `e`) sits above the transcript and shows the
+active thread's goal, config chip, an **Open on the web** control (shown only
+where a browser can open), attached folders and sessions (refreshing live when
+a session is renamed). **Open on the web** and `/web` open this session in the
+local web view, reusing a running web service or starting a private one that
+ends with this PanCode; where no browser can open, `/web` prints the plain
+address and `pancode gui --no-open --path /sessions/<id>` for a fresh signed-in
+link ([thread-header.ts](../../src/interactive/thread-header.ts),
+[goal-actions.ts](../../src/interactive/goal-actions.ts),
+[web-open.ts](../../src/interactive/web-open.ts)). Per-thread routes and
+autonomy layer above `.pancode/settings.local.yaml`, and attached folders join
+the sandbox writable roots for that thread's sessions and local workers. A
+folderless goal starts in an owner-only scratch directory.
 
 ### First-run tour
 
@@ -135,11 +94,8 @@ onboarding tour after the first painted frame
 so it never repeats automatically. It never opens on `--resume`, the resume
 picker, a YOLO-at-boot hold card or a `/restart` handoff.
 
-In the PanCode window with an active control channel, the tour has six anchored
-steps (**Meet Panos**, **The side rail**, **Projects and tabs**, **Models and
-routes**, **Approvals**, and **Where to go next**); without a
-control channel **Projects and tabs** is hidden (leaving five steps when the
-side rail is available, or the four base steps without the rail). Navigate
+The tour has four anchored steps (**Meet Panos**, **Models and routes**,
+**Approvals**, and **Where to go next**). Navigate
 with mouse hover and clicks or with `→`/`Enter` (next), `←`/`Backspace` (back)
 and `Esc` (skip). The final step offers `Enter` (or clicking its button) to
 send Panos `"Show me around PanCode"`. In screen-reader
@@ -156,21 +112,9 @@ Split Right and Split Down in the Tab menu on macOS, while `Cmd+D` and
 `Cmd+Shift+D` pass through to PanCode; see
 [PanCode window shortcuts](keyboard-and-terminals.md#pancode-window-shortcuts)):
 
-- **Rail `agents` section.** Under `THREADS` in the side rail, the `agents`
-  section lists this session's creator, direct child sessions and running
-  dispatched workers, followed by dimmed rows for other live sessions on this
-  machine ([sidebar-agents.ts](../../src/interactive/sidebar-agents.ts),
-  [sidebar-agent-tabs.ts](../../src/interactive/sidebar-agent-tabs.ts)). Live
-  heartbeat states show as `!` (waiting on operator), `○ idle`, `◐` (working)
-  or ended. Right-clicking a row (or pressing `m`, Menu, `Shift+F10` or `→`
-  while focused) opens actions to message the agent, inspect a worker run, and
-  (when tab control is active) focus or open its tab or close an owned session;
-  pressing `Enter` runs the row's primary action (focusing or opening its tab
-  when tab control is active, or messaging a live session or inspecting a
-  worker run otherwise).
 - **Worker tabs open on request.** Dispatching a worker opens no tab; its run
   shows on the Agents hub. With tab control active, pressing `o` on a run there
-  (or choosing the open action on a worker row in the side rail) opens the slim
+  opens the slim
   PanCode worker view in a PanTerm tab (showing the worker's messages, tool
   calls, diffs, and command output, with in-tab `Space` steer and `x` cancel
   controls while the run is live), or goes to the tab that run already has;
@@ -178,7 +122,7 @@ Split Right and Split Down in the Tab menu on macOS, while `Cmd+D` and
   `terminal` tool closes itself after its run ends, once you are not looking at
   it, and the run stays readable on the Agents hub; `pancode fleet view` stays
   plain text in other terminals and scripts
-  ([sidebar-agent-tabs.ts](../../src/interactive/sidebar-agent-tabs.ts),
+  ([dispatch-board-tabs.ts](../../src/interactive/dispatch-board-tabs.ts),
   [run.ts](../../src/interactive/worker-view/run.ts),
   [fleet-view.ts](../../src/cli/fleet-view.ts)).
 - **The `terminal` tool and `PANTERM_CONTROL`.** The PanCode window exposes a
@@ -267,16 +211,16 @@ heartbeats without a dispatch-ledger lookup.
   ([context/index.ts](../../src/tools/context/index.ts)). Both report `sameTab`
   and direct split neighbours (`left`, `right`, `above` or `below` via
   `paneSides()`) from the window's pane layout.
-- **One state vocabulary everywhere.** The tab strip, side rail, Agents hub,
-  worker tabs, web app and window map all share the same five states from
+- **One state vocabulary everywhere.** The tab strip, PanTerm sidebar, Agents
+  hub, worker tabs, web app and window map all share the same five states from
   [surface-state.ts](../../src/core/views/surface-state.ts): `idle`, `working`,
-  `waiting for input`, `done` and `failed`. Lists (side rail, Agents hub,
+  `waiting for input`, `done` and `failed`. Lists (Agents hub,
   hidden menu and web app) draw `○`, `●`, `!`, `✓` and `✗`; PanTerm's tab strip
   leaves `idle` tabs unmarked and draws `●`, `!`, `✓` and `✗` for the four
   active and settled states. A pane waiting for input is marked by push across
-  the PanCode window (tab strip, hidden count badge, side rail and Agents hub,
-  including on hidden surfaces) and appears on the next Mission Control refresh
-  in the web app.
+  the PanCode window (tab strip, native sidebar, hidden count badge and Agents
+  hub, including on hidden surfaces) and appears on the next Mission Control
+  refresh in the web app.
 
 ## Hidden surfaces
 
@@ -305,8 +249,7 @@ screen can run in hidden tabs with no place in the tab strip
   is hidden, the tab strip shows an always-visible hidden count badge. Open the
   Agents hub (`Alt+2`, `/fleet`) to see every hidden tab in one **Hidden tabs**
   list below the dispatched runs
-  ([dispatch-board-tabs.ts](../../src/interactive/dispatch-board-tabs.ts),
-  [sidebar-agent-tabs.ts](../../src/interactive/sidebar-agent-tabs.ts)). Each
+  ([dispatch-board-tabs.ts](../../src/interactive/dispatch-board-tabs.ts)). Each
   row shows the tab's name, what runs in it, its state, its live process-tree
   memory on Linux (`<n.n> MB proc`, excluding the window's own scrollback
   buffer), and its folder (never its screen contents). On a hidden tab row, `o`
@@ -517,11 +460,11 @@ Board views load in-process when first shown and on `r`. After a turn in which t
 
 | Key | Default | What it controls |
 | --- | --- | --- |
-| `interface.home` | `"auto"` | `auto` shows the pre-boot Home list when starting in a plain terminal in a home or system folder (opening PanCode from its launcher into the PanCode window boots straight into Panos at home with the HOME side rail); `off` skips the pre-boot list and keeps the startup folder prompt. |
+| `interface.home` | `"auto"` | `auto` shows the pre-boot Home list when starting in a plain terminal in a home or system folder (opening PanCode from its launcher into the PanCode window boots straight into Panos at home); `off` skips the pre-boot list and keeps the startup folder prompt. |
 | `interface.launchTarget` | `"home"` | `home` or `last-project`: what the first tab of a newly opened PanCode window opens (Home when the last project folder is gone), user settings only. |
 | `interface.windowStartState` | `"remembered"` | `remembered` or `maximized`: whether a newly opened PanCode window restores its saved size and position or opens maximized, user settings only. |
 | `interface.openAtLogin` | `false` | Opens the PanCode window minimized when you sign in to the computer, managing PanCode's own sign-in entry without touching others, user settings only. |
-| `interface.linkedFolders` | `[]` | Extra absolute workspace roots shown in the side rail's FOLDERS view and in the Windows Start Menu Jump List (user settings only). |
+| `interface.linkedFolders` | `[]` | Extra absolute workspace roots offered in the Windows Start Menu Jump List and desktop launcher (user settings only). |
 | `interface.optionAsAlt` | `"auto"` | `auto`, `both` or `left`: which macOS Option key runs PanCode shortcuts in the PanCode window and the desktop app (user settings only). |
 | `interface.keybindings."pancode.panel.board"` | `alt+4` | Rebind the board key. The leader entry `Ctrl+G` then `4` is fixed. |
 | `fleet.history.journal` | `true` | Whether dispatched runs write their display feed to `<stateDir>/runs/<runId>/feed.jsonl`, which the Agents panel's live stream and `fleet view` follow, and its structural projection to the run's telemetry journal. |

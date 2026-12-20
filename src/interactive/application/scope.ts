@@ -16,6 +16,7 @@ import type { ContextBoard } from "../context-board.js";
 import type { createDetachedBatchWake } from "../detached-batch-wake.js";
 import type { EditorSubmitController } from "../editor-submit.js";
 import type { createExitSummaryCollector } from "../exit-summary-collector.js";
+import type { GoalProjection } from "../goal-actions.js";
 import type { InteractiveDeps } from "../interactive-deps.js";
 import type { InteractivePresentation } from "../interactive-presentation.js";
 import type { createInteractiveRestart } from "../interactive-restart.js";
@@ -25,9 +26,6 @@ import type { createInteractiveSubscriptions } from "../interactive-subscription
 import type { OverlayLifecycleController } from "../overlay-lifecycle.js";
 import type { createSessionFileRecorder } from "../session-file.js";
 import type { SessionTranscript } from "../session-transcript.js";
-import type { GoalNav } from "../sidebar-goals.js";
-import type { SidebarNavController } from "../sidebar-nav.js";
-import type { SidebarRail } from "../sidebar-rail.js";
 import type { StreamIngress } from "../stream-pacer.js";
 import type { SuggestionController } from "../suggestion-controller.js";
 import type { TerminalLease } from "../terminal-lease.js";
@@ -108,12 +106,8 @@ export interface ApplicationScope {
 	readonly interactiveRestart: ReturnType<typeof createInteractiveRestart>;
 	readonly showMachineTurn: (text: string, origin: string) => void;
 	readonly startNewSession: (input?: { threadId?: string }) => Promise<void>;
-	/** Layout-independent Sidebar C controller shared by future rail/drawer views and keyboard/menu paths. */
-	readonly sidebarNav: SidebarNavController;
-	/** Goal navigation, shared by the rail and `/resume`; null without a session contract. */
-	readonly goalNav: GoalNav | null;
-	/** Managed-window Projects/Fleet side rail when host-eligible; null otherwise. */
-	readonly sidebarRail: SidebarRail | null;
+	/** Goal projection shared by the thread header and `/resume`; null without a session contract. */
+	readonly goalProjection: GoalProjection | null;
 	/** Next-prompt suggestion controller when `deps.nextPromptSuggestions` is provided; null otherwise (#55). */
 	suggestionController: SuggestionController | null;
 	/** This process's own turn: parked on the operator, in flight, or idle. The current thread's mark follows it. */

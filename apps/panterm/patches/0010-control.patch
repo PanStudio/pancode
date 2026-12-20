@@ -1,16 +1,14 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: akougkas <akougkas@users.noreply.github.com>
-Date: Mon, 14 Dec 2026 07:20:38 -0600
-Subject: [PATCH] panterm: provide local control, WSL relay and atomic window
- watches
-
+Date: Sun, 20 Dec 2026 08:00:00 -0600
+Subject: [PATCH] panterm: local control socket/pipe, window api verbs and watch-window-2 stream
 
 diff --git a/frontends/rioterm/src/panterm_control.rs b/frontends/rioterm/src/panterm_control.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..0957e4c37b1ea52b5b6f6aa6f49008026af7f8a4
+index 0000000..c263f0c
 --- /dev/null
 +++ b/frontends/rioterm/src/panterm_control.rs
-@@ -0,0 +1,2153 @@
+@@ -0,0 +1,2187 @@
 +//! Local control channel: the PanTerm instance that owns `--config-dir` listens on
 +//! `<base>/pancode/control-<hash>.sock` (a 0600 unix socket inside a private user-owned directory
 +//! under `$XDG_RUNTIME_DIR`, or the macOS per-user temp dir, when it fits `sun_path`, falling
@@ -38,7 +36,7 @@ index 0000000000000000000000000000000000000000..0957e4c37b1ea52b5b6f6aa6f4900802
 +//!   but the tab runs without a place in the strip: nothing is selected, nothing is drawn for
 +//!   it, it does not count against the strip's tab limit and the saved layout leaves it out.
 +//! - `hide`, `id`: take a tab out of the strip; it keeps running and gives up its drawing
-+//!   memory. The last tab of the strip, a pinned tab and a remote tab are refused.
++//!   memory. The last tab of the strip and a pinned tab are refused.
 +//! - `show`, `id`: give a hidden tab the last place in the strip without selecting it; refused
 +//!   when the strip is full.
 +//! - `open-tab`, `cwd`, `title`, `tag`, `n`, `env`..., `program`, `args`...: open a tab in the
@@ -52,11 +50,14 @@ index 0000000000000000000000000000000000000000..0957e4c37b1ea52b5b6f6aa6f4900802
 +//!   A pane `id` takes a status only (`color` and `pinned` empty): the tab shows the most
 +//!   urgent status among itself and its panes, and `tab-style` answers that.
 +//! - `tab-style`, `id`: `ok`, color, status, pinned. `list` and `events` keep their v2 shape.
-+//! - `workspace-target`, `pane`: `ok` for a normal launch, or `ok`, absolute folder,
-+//!   session id (empty for a folder) when a person explicitly activated a saved tab.
++//! - `workspace-target`, `pane`: `ok` for a normal launch, `ok`, absolute folder,
++//!   session id (empty for a folder) for a local saved tab, or `ok`, remote folder (or empty),
++//!   tmux session name, fleet host id for a saved fleet-host tab.
 +//! - `workspace-bind`, `pane`, `cwd`, `session`: record a validated folder and resumable
 +//!   conversation for this pane. Send after successful startup and on session changes.
 +//!   Before a bind, an unsuccessful resume retains the original target for retry.
++//! - `workspace-bind-host`, `pane`, `host`, `cwd`, `session`: record a validated fleet
++//!   host id, optional remote folder and keep-alive tmux session name on a host pane.
 +//! - `open-pane`, `target`, `dir`, `ratio`, `cwd`, `tag`, `n`, `env`..., `program`, `args`...:
 +//!   split `target` (a pane, a tab's active pane, or the focused one when empty) `right` or
 +//!   `down`, the new pane taking `ratio` (0.1..0.9, empty is half). `ok`, pane.
@@ -72,6 +73,34 @@ index 0000000000000000000000000000000000000000..0957e4c37b1ea52b5b6f6aa6f4900802
 +//!   `closed`/`kind`/`id`/`tab`, `exited`/`pane`/`code`, `focus`/`kind`/`id`, `title`/`kind`/`id`/`title`,
 +//!   `hidden`/`tab` and `shown`/`tab`. A tab opened hidden sends `opened` for itself and its
 +//!   pane, then `hidden`; hidden surfaces send no `focus`.
++//! - `watch-window`: `ok`, then 21-field `surface` frames (`surface, kind, id, tab, focused,
++//!   title, cwd, pid, exit, tag, hidden, window, order, place, x, y, width, height, z, status,
++//!   ref`), `ready`, and thereafter `surface`/`removed` frames followed by `sync`.
++//! - `watch-window-2`: same stream as `watch-window`, with 35-field `surface` frames appending
++//!   fields 22..35: `color` (`default`/swatch/`custom`), `pinned` (`1`/`0`), `group` (effective
++//!   key), `grouping` (`auto`/`none`/`set`), `folded` (`1`/`0`, empty when parked), `fold`
++//!   (`manual`/`auto`, empty when ungrouped), `mark` (tab's own status), `zoomed` (`1`/`0`),
++//!   `share` (thousandths inside a split), `fx`, `fy`, `fw`, `fh` (float thousandths), `label`
++//!   (`title-pane` text).
++//! - `move-tab`, `id`, `how`, `ref`: move strip tab `id` (`index`, `first`, `last`, `before`,
++//!   `after`) without selecting it. `ok`, final strip index.
++//! - `group-tab`, `id`, `mode`, `key`: set tab grouping (`auto`, `none`, `set`), joining the
++//!   group's run when visible. `ok`, effective group key, index.
++//! - `fold-group`, `id`, `state`: manually fold (`1`) or return to automatic (`0`) the group
++//!   of strip tab `id`. `ok`, group key, drawn folded (`1`/`0`).
++//! - `float-order`, `id`, `to`: reorder float `id` (`front`, `back`, `up`, `down`, or `1..N`)
++//!   without changing focus. `ok`, `z`, `count`.
++//! - `zoom-pane`, `id`, `state`: zoom (`1`) or unzoom (`0`) tiled pane `id` to fill its tab.
++//!   `ok`, zoomed pane id or empty.
++//! - `title-pane`, `id`, `text`: set or clear (empty) pane `id`'s printable label (<=120 chars).
++//! - `next-waiting`: focus the next waiting pane in the focused window. `ok`, tab, pane.
++//! - `tab-layout`, `id`: read the tab's layout body: `zoomed` (pane id or empty), `nfloat`,
++//!   per float back-to-front `pane, x, y, width, height` (thousandths), then the tiled tree in
++//!   preorder (`p, <pane>` or `s, <right|down>, <ratio_milli>, <first>, <second>`).
++//! - `apply-layout`, `id`, `body...`: atomically rebuild the tab's split tree, float list and
++//!   zoom over its existing panes from a layout body. `ok`, resulting layout body.
++//! - `swap-panes`, `a`, `b`: exchange two live local panes across visible tabs in one window.
++//!   `ok`, `tabA`, `tabB` (each pane's tab afterwards).
 +//!
 +//! Each change to a launch request's fields renames its verb, so a client never has
 +//! an older PanTerm run a field as the program: it answers the
@@ -90,10 +119,6 @@ index 0000000000000000000000000000000000000000..0957e4c37b1ea52b5b6f6aa6f4900802
 +
 +use crate::context::panterm::{FloatRect, Placement, WindowOp};
 +use crate::context::{Context, ContextManager};
-+use crate::panterm_remote::{
-+    replace_tab_hosts, tab_status_for_remote, ActivityState, AttachmentState,
-+    RemoteTarget, REMOTE_ENV, REMOTE_PROTOCOL_VERSION,
-+};
 +use crate::panterm_tab::TabStyle;
 +use crate::panterm_workspace::{Binding, Target, Workspace};
 +use crate::router::{Route, Router};
@@ -226,6 +251,8 @@ index 0000000000000000000000000000000000000000..0957e4c37b1ea52b5b6f6aa6f4900802
 +    Events,
 +    Initial,
 +    Watch,
++    Initial2,
++    Watch2,
 +}
 +
 +type Batch = Arc<Vec<Vec<u8>>>;
@@ -367,6 +394,8 @@ index 0000000000000000000000000000000000000000..0957e4c37b1ea52b5b6f6aa6f4900802
 +    };
 +    let stream = if request == ["watch-window"] {
 +        Stream::Initial
++    } else if request == ["watch-window-2"] {
++        Stream::Initial2
 +    } else if request == ["events"] {
 +        Stream::Events
 +    } else {
@@ -428,7 +457,6 @@ index 0000000000000000000000000000000000000000..0957e4c37b1ea52b5b6f6aa6f4900802
 +    std::env::remove_var(CONTROL_ENV);
 +    std::env::remove_var(TAB_ENV);
 +    std::env::remove_var(PANE_ENV);
-+    std::env::remove_var(REMOTE_ENV);
 +    let dispatch = move |request| ask_event_loop(&proxy, request);
 +    match imp::listen(&rio_backend::config::config_dir_path(), dispatch) {
 +        Ok(channel) => {
@@ -439,9 +467,9 @@ index 0000000000000000000000000000000000000000..0957e4c37b1ea52b5b6f6aa6f4900802
 +                "WSLENV",
 +                match std::env::var("WSLENV") {
 +                    Ok(list) if !list.is_empty() => {
-+                        format!("{list}:{CONTROL_ENV}:{TAB_ENV}:{PANE_ENV}:{REMOTE_ENV}")
++                        format!("{list}:{CONTROL_ENV}:{TAB_ENV}:{PANE_ENV}")
 +                    }
-+                    _ => format!("{CONTROL_ENV}:{TAB_ENV}:{PANE_ENV}:{REMOTE_ENV}"),
++                    _ => format!("{CONTROL_ENV}:{TAB_ENV}:{PANE_ENV}"),
 +                },
 +            );
 +            let _ = CHANNEL.set(channel);
@@ -962,10 +990,50 @@ index 0000000000000000000000000000000000000000..0957e4c37b1ea52b5b6f6aa6f4900802
 +    z: usize,
 +    status: crate::panterm_tab::TabStatus,
 +    reference: String,
++    color: &'static str,
++    pinned: Option<bool>,
++    group: String,
++    grouping: &'static str,
++    folded: Option<bool>,
++    fold: &'static str,
++    mark: Option<crate::panterm_tab::TabStatus>,
++    zoomed: Option<bool>,
++    share: Option<u16>,
++    float: Option<FloatRect>,
++    label: String,
++}
++
++fn status_name(status: crate::panterm_tab::TabStatus) -> &'static str {
++    match status {
++        crate::panterm_tab::TabStatus::Idle => "idle",
++        crate::panterm_tab::TabStatus::Waiting => "waiting",
++        crate::panterm_tab::TabStatus::Working => "working",
++        crate::panterm_tab::TabStatus::Done => "done",
++        crate::panterm_tab::TabStatus::Failed => "failed",
++    }
 +}
 +
 +impl Record {
-+    fn watch_frame(&self) -> Vec<u8> {
++    fn eq_v1(&self, other: &Self) -> bool {
++        self.kind == other.kind
++            && self.id == other.id
++            && self.tab == other.tab
++            && self.focused == other.focused
++            && self.hidden == other.hidden
++            && self.title == other.title
++            && self.cwd == other.cwd
++            && self.pid == other.pid
++            && self.exit == other.exit
++            && self.tag == other.tag
++            && self.window == other.window
++            && self.order == other.order
++            && self.rect == other.rect
++            && self.z == other.z
++            && self.status == other.status
++            && self.reference == other.reference
++    }
++
++    fn watch_frame_fields(&self) -> Vec<String> {
 +        let mut fields = vec!["surface".into()];
 +        fields.extend(record_fields(self.clone()));
 +        let place = if self.hidden {
@@ -988,14 +1056,46 @@ index 0000000000000000000000000000000000000000..0957e4c37b1ea52b5b6f6aa6f4900802
 +                .map(|r| r.map(|v| v.to_string()))
 +                .unwrap_or_default(),
 +        );
-+        let status = match self.status {
-+            crate::panterm_tab::TabStatus::Idle => "idle",
-+            crate::panterm_tab::TabStatus::Waiting => "waiting",
-+            crate::panterm_tab::TabStatus::Working => "working",
-+            crate::panterm_tab::TabStatus::Done => "done",
-+            crate::panterm_tab::TabStatus::Failed => "failed",
-+        };
-+        fields.extend([self.z.to_string(), status.into(), self.reference.clone()]);
++        fields.extend([
++            self.z.to_string(),
++            status_name(self.status).into(),
++            self.reference.clone(),
++        ]);
++        fields
++    }
++
++    fn watch_frame(&self) -> Vec<u8> {
++        encode(&self.watch_frame_fields())
++    }
++
++    fn watch_frame_2(&self) -> Vec<u8> {
++        let mut fields = self.watch_frame_fields();
++        fields.extend([
++            self.color.into(),
++            self.pinned
++                .map_or_else(String::new, |v| u8::from(v).to_string()),
++            self.group.clone(),
++            self.grouping.into(),
++            self.folded
++                .map_or_else(String::new, |v| u8::from(v).to_string()),
++            self.fold.into(),
++            self.mark
++                .map_or_else(String::new, |s| status_name(s).into()),
++            self.zoomed
++                .map_or_else(String::new, |v| u8::from(v).to_string()),
++            self.share.map_or_else(String::new, |v| v.to_string()),
++        ]);
++        if let Some(rect) = self.float {
++            fields.extend([
++                rect.x.to_string(),
++                rect.y.to_string(),
++                rect.width.to_string(),
++                rect.height.to_string(),
++            ]);
++        } else {
++            fields.extend([String::new(), String::new(), String::new(), String::new()]);
++        }
++        fields.push(self.label.clone());
 +        encode(&fields)
 +    }
 +}
@@ -1057,6 +1157,7 @@ index 0000000000000000000000000000000000000000..0957e4c37b1ea52b5b6f6aa6f4900802
 +        let tabs = route.window.screen.ctx_mut();
 +        tabs.render_dirty_titles();
 +        let selected = tabs.current_index();
++        let slots = tabs.strip_slots(tabs.strip_fits());
 +        let hidden = match dirty {
 +            Some(ids) => ids
 +                .iter()
@@ -1072,11 +1173,24 @@ index 0000000000000000000000000000000000000000..0957e4c37b1ea52b5b6f6aa6f4900802
 +        {
 +            let tab = grid.tab_id;
 +            let hidden = tabs.is_parked(tab);
-+            if grid.is_remote() {
-+                // Never expose remote tabs/panes as candidates for local cwd/title matching.
-+                continue;
-+            }
 +            let title = tabs.grid_title(grid);
++            let group = grid.group_key().unwrap_or_default();
++            let grouping = match grid.group_override.as_deref() {
++                None => "auto",
++                Some("") => "none",
++                Some(_) => "set",
++            };
++            let folded = (!hidden).then(|| {
++                crate::context::StripSlot::of(&slots, order)
++                    .is_some_and(|s| matches!(slots[s], crate::context::StripSlot::Stack { .. }))
++            });
++            let fold = if group.is_empty() {
++                ""
++            } else if tabs.is_group_folded_manual(&group) {
++                "manual"
++            } else {
++                "auto"
++            };
 +            out.push(Record {
 +                kind: "tab",
 +                id: tab,
@@ -1094,14 +1208,25 @@ index 0000000000000000000000000000000000000000..0957e4c37b1ea52b5b6f6aa6f4900802
 +                z: 0,
 +                status: grid.status(),
 +                reference: String::new(),
++                color: grid.style.color_name().unwrap_or("custom"),
++                pinned: Some(grid.style.pinned),
++                group,
++                grouping,
++                folded,
++                fold,
++                mark: Some(grid.style.status),
++                zoomed: None,
++                share: None,
++                float: None,
++                label: String::new(),
 +            });
 +            for (order, key) in grid.drawable_panes().into_iter().enumerate() {
 +                let Some(item) = grid.contexts().get(&key) else {
 +                    continue;
 +                };
 +                let pane = item.context();
-+                // An offered or remote pane is never exposed to local surface matching.
-+                if pane.is_workspace_placeholder() || pane.is_remote() {
++                // An offered pane is never exposed to local surface matching.
++                if pane.is_workspace_placeholder() {
 +                    continue;
 +                }
 +                let (cwd, pid) =
@@ -1147,6 +1272,21 @@ index 0000000000000000000000000000000000000000..0957e4c37b1ea52b5b6f6aa6f4900802
 +                    },
 +                    status: pane.status,
 +                    reference: pane.content_ref.clone(),
++                    color: "",
++                    pinned: None,
++                    group: String::new(),
++                    grouping: "",
++                    folded: None,
++                    fold: "",
++                    mark: None,
++                    zoomed: Some(grid.zoomed == Some(key)),
++                    share: grid.share_of(key),
++                    float: if hidden {
++                        None
++                    } else {
++                        grid.floats.iter().find(|f| f.node == key).map(|f| f.rect)
++                    },
++                    label: pane.label.clone().unwrap_or_default(),
 +                });
 +            }
 +        }
@@ -1178,9 +1318,13 @@ index 0000000000000000000000000000000000000000..0957e4c37b1ea52b5b6f6aa6f4900802
 +    retire_views(router);
 +    let mut dirty = BTreeSet::new();
 +    for route in router.routes.values_mut() {
-+        let tabs = route.window.screen.ctx_mut();
-+        tabs.mark_seen(route.window.is_focused);
-+        tabs.flush_parked(&mut dirty);
++        let screen = &mut route.window.screen;
++        screen.context_manager.mark_seen(route.window.is_focused);
++        screen.context_manager.prune_folded_groups();
++        for grid in screen.context_manager.all_grids_mut() {
++            grid.settle_zoom(&mut screen.sugarloaf);
++        }
++        screen.context_manager.flush_parked(&mut dirty);
 +    }
 +    Workspace::mark_dirty(router);
 +    let mut hub = lock(&HUB);
@@ -1190,10 +1334,12 @@ index 0000000000000000000000000000000000000000..0957e4c37b1ea52b5b6f6aa6f4900802
 +    }
 +    let initializing = hub.subscribers.iter().any(|s| s.stream == Stream::Initial);
 +    let watching = hub.subscribers.iter().any(|s| s.stream == Stream::Watch);
++    let initializing2 = hub.subscribers.iter().any(|s| s.stream == Stream::Initial2);
++    let watching2 = hub.subscribers.iter().any(|s| s.stream == Stream::Watch2);
 +    let first = hub.seen.is_none();
 +    let mut seen = hub.seen.take().unwrap_or_default();
 +    let windows = router.routes.keys().copied().map(u64::from).collect();
-+    let full = first || initializing || seen.windows != windows;
++    let full = first || initializing || initializing2 || seen.windows != windows;
 +    seen.windows = windows;
 +    let mut previous = std::mem::take(&mut seen.visible);
 +    if full {
@@ -1207,6 +1353,8 @@ index 0000000000000000000000000000000000000000..0957e4c37b1ea52b5b6f6aa6f4900802
 +    let now = surfaces(router, Some(&previous), (!full).then_some(&dirty));
 +    let mut initial = Vec::new();
 +    let mut changes = Vec::new();
++    let mut initial2 = Vec::new();
++    let mut changes2 = Vec::new();
 +    let mut frames: Vec<Vec<String>> = Vec::new();
 +    // A tab opened hidden says so once it and its panes are announced.
 +    let mut born_hidden: Vec<Vec<String>> = Vec::new();
@@ -1218,8 +1366,14 @@ index 0000000000000000000000000000000000000000..0957e4c37b1ea52b5b6f6aa6f4900802
 +        if initializing {
 +            initial.push(record.watch_frame());
 +        }
-+        if watching && old.as_ref() != Some(&record) {
++        if watching && old.as_ref().is_none_or(|o| !o.eq_v1(&record)) {
 +            changes.push(record.watch_frame());
++        }
++        if initializing2 {
++            initial2.push(record.watch_frame_2());
++        }
++        if watching2 && old.as_ref() != Some(&record) {
++            changes2.push(record.watch_frame_2());
 +        }
 +        match old.as_ref() {
 +            _ if !first && old.as_ref().is_none_or(|r| r.tab != tab) => {
@@ -1257,8 +1411,12 @@ index 0000000000000000000000000000000000000000..0957e4c37b1ea52b5b6f6aa6f4900802
 +    }
 +    frames.append(&mut born_hidden);
 +    for (id, old) in previous {
++        let removed = encode(&["removed".into(), id.to_string()]);
 +        if watching {
-+            changes.push(encode(&["removed".into(), id.to_string()]));
++            changes.push(removed.clone());
++        }
++        if watching2 {
++            changes2.push(removed);
 +        }
 +        frames.push(vec![
 +            "closed".into(),
@@ -1274,8 +1432,16 @@ index 0000000000000000000000000000000000000000..0957e4c37b1ea52b5b6f6aa6f4900802
 +    if !changes.is_empty() {
 +        changes.push(b"sync\0".to_vec());
 +    }
++    if initializing2 {
++        initial2.push(b"ready\0".to_vec());
++    }
++    if !changes2.is_empty() {
++        changes2.push(b"sync\0".to_vec());
++    }
 +    let initial = Arc::new(initial);
 +    let changes = Arc::new(changes);
++    let initial2 = Arc::new(initial2);
++    let changes2 = Arc::new(changes2);
 +    hub.subscribers.retain_mut(|s| match s.stream {
 +        Stream::Initial => {
 +            s.stream = Stream::Watch;
@@ -1283,6 +1449,13 @@ index 0000000000000000000000000000000000000000..0957e4c37b1ea52b5b6f6aa6f4900802
 +        }
 +        Stream::Watch if !changes.is_empty() => {
 +            s.sender.try_send(changes.clone()).is_ok()
++        }
++        Stream::Initial2 => {
++            s.stream = Stream::Watch2;
++            s.sender.try_send(initial2.clone()).is_ok()
++        }
++        Stream::Watch2 if !changes2.is_empty() => {
++            s.sender.try_send(changes2.clone()).is_ok()
 +        }
 +        _ => true,
 +    });
@@ -1303,9 +1476,6 @@ index 0000000000000000000000000000000000000000..0957e4c37b1ea52b5b6f6aa6f4900802
 +    let Some(item) = tabs.get_by_route_id(route_id) else {
 +        return;
 +    };
-+    if item.context().is_remote() {
-+        return;
-+    }
 +    let Some(status) = item.context().exit_status else {
 +        return;
 +    };
@@ -1320,7 +1490,7 @@ index 0000000000000000000000000000000000000000..0957e4c37b1ea52b5b6f6aa6f4900802
 +}
 +
 +/// The window, stable tab id and (for a pane) grid node of surface `id`.
-+fn find<'r, 'a>(
++pub(crate) fn find<'r, 'a>(
 +    router: &'r mut Router<'a>,
 +    id: &str,
 +) -> Result<(&'r mut Route<'a>, usize, Option<NodeId>), String> {
@@ -1343,7 +1513,7 @@ index 0000000000000000000000000000000000000000..0957e4c37b1ea52b5b6f6aa6f4900802
 +}
 +
 +/// The window a new tab or split without a target goes to.
-+fn focused<'r, 'a: 'r>(
++pub(crate) fn focused<'r, 'a: 'r>(
 +    routes: impl Iterator<Item = &'r mut Route<'a>>,
 +) -> Result<&'r mut Route<'a>, String> {
 +    routes
@@ -1427,51 +1597,7 @@ index 0000000000000000000000000000000000000000..0957e4c37b1ea52b5b6f6aa6f4900802
 +    }
 +}
 +
-+/// Locate a live remote pane and validate its per-launch capability.
-+/// Never echoes the capability in any error message.
-+fn find_live_remote_pane<'r, 'a>(
-+    router: &'r mut Router<'a>,
-+    id: &str,
-+    cap: &str,
-+) -> Result<(&'r mut Route<'a>, usize, NodeId), String> {
-+    let (route, tab, node) = find(router, id)?;
-+    let node = node.ok_or("SSH workspace requests name a pane")?;
-+    let grid = route.window.screen.ctx().grid(tab).ok_or("no tab")?;
-+    let pane = grid.get(node).ok_or("no pane")?.context();
-+    if !pane.is_remote() {
-+        return Err("SSH requests require a remote pane".into());
-+    }
-+    if !pane.has_live_child() {
-+        return Err("the pane's program has exited".into());
-+    }
-+    let remote = pane.remote.as_ref().ok_or("remote state unavailable")?;
-+    if !remote.verify_cap(cap) {
-+        return Err("invalid remote capability".into());
-+    }
-+    Ok((route, tab, node))
-+}
-+
-+fn parse_generation(value: &str, expected: u64) -> Result<(), String> {
-+    let parsed: u64 = value
-+        .parse()
-+        .map_err(|_| "bad launch generation".to_string())?;
-+    if parsed != expected {
-+        return Err("stale launch generation".into());
-+    }
-+    Ok(())
-+}
-+
-+fn parse_next_seq(value: &str, last_seq: u64) -> Result<u64, String> {
-+    let parsed: u64 = value
-+        .parse()
-+        .map_err(|_| "bad sequence number".to_string())?;
-+    if parsed <= last_seq {
-+        return Err("out-of-order sequence".into());
-+    }
-+    Ok(parsed)
-+}
-+
-+fn reconcile_interactive(route: &mut Route<'_>) {
++pub(crate) fn reconcile_interactive(route: &mut Route<'_>) {
 +    if route.window.screen.reconcile_interactive() {
 +        route
 +            .window
@@ -1658,10 +1784,7 @@ index 0000000000000000000000000000000000000000..0957e4c37b1ea52b5b6f6aa6f4900802
 +                            continue;
 +                        };
 +                        let pane = item.context();
-+                        if item.is_float()
-+                            || pane.is_workspace_placeholder()
-+                            || pane.is_remote()
-+                        {
++                        if item.is_float() || pane.is_workspace_placeholder() {
 +                            continue;
 +                        }
 +                        out.push(pane.route_id.to_string());
@@ -1688,113 +1811,9 @@ index 0000000000000000000000000000000000000000..0957e4c37b1ea52b5b6f6aa6f4900802
 +            route.request_control_redraw();
 +            Ok(Vec::new())
 +        }
-+        ("tab-hosts", [local_label, ids @ ..]) => {
-+            replace_tab_hosts(local_label, ids)?;
-+            for route in router.routes.values_mut() {
-+                route.request_control_overlay_redraw();
-+            }
-+            Ok(vec![
-+                REMOTE_PROTOCOL_VERSION.into(),
-+                env!("PANTERM_VERSION").into(),
-+            ])
-+        }
-+        ("workspace-target-ssh", [id, cap]) => {
-+            let (route, tab, node) = find_live_remote_pane(router, id, cap)?;
-+            let grid = route
-+                .window
-+                .screen
-+                .ctx_mut()
-+                .grid_mut(tab)
-+                .ok_or("no tab")?;
-+            let pane = grid.get_mut(node).ok_or("no pane")?.context_mut();
-+            let remote = pane.remote.as_mut().ok_or("remote state unavailable")?;
-+            let ticket = remote.ticket.take().unwrap_or_default();
-+            Ok(vec![
-+                REMOTE_PROTOCOL_VERSION.into(),
-+                env!("PANTERM_VERSION").into(),
-+                remote.generation.to_string(),
-+                remote.launch_target.id.clone(),
-+                remote.launch_target.peer.clone(),
-+                remote.launch_target.ref_id.clone(),
-+                remote.launch_target.cwd.clone(),
-+                remote.launch_target.member.clone(),
-+                ticket,
-+            ])
-+        }
-+        (
-+            "workspace-bind-ssh",
-+            [pane_id, cap, generation, seq, host_id, peer, ref_id, cwd, member],
-+        ) => {
-+            let (route, tab, node) = find_live_remote_pane(router, pane_id, cap)?;
-+            let grid = route
-+                .window
-+                .screen
-+                .ctx_mut()
-+                .grid_mut(tab)
-+                .ok_or("no tab")?;
-+            let pane = grid.get_mut(node).ok_or("no pane")?.context_mut();
-+            let remote = pane.remote.as_mut().ok_or("remote state unavailable")?;
-+            parse_generation(generation, remote.generation)?;
-+            let next_seq = parse_next_seq(seq, remote.last_seq)?;
-+            let target = RemoteTarget::bound(host_id, peer, ref_id, cwd, member)?;
-+            if target.id != remote.target.id {
-+                return Err("remote bind host id does not match pane".into());
-+            }
-+            if !remote.target.peer.is_empty() && target.peer != remote.target.peer {
-+                return Err("remote bind peer does not match pane".into());
-+            }
-+            if remote.bound && target.ref_id != remote.target.ref_id {
-+                return Err("remote bind ref cannot change once bound".into());
-+            }
-+            remote.last_seq = next_seq;
-+            remote.target = target.clone();
-+            remote.launch_target = target;
-+            remote.bound = true;
-+            changed();
-+            route.request_control_overlay_redraw();
-+            Ok(Vec::new())
-+        }
-+        ("attachment-state", [pane_id, cap, generation, seq, state, activity]) => {
-+            let (route, tab, node) = find_live_remote_pane(router, pane_id, cap)?;
-+            let grid = route
-+                .window
-+                .screen
-+                .ctx_mut()
-+                .grid_mut(tab)
-+                .ok_or("no tab")?;
-+            let pane = grid.get_mut(node).ok_or("no pane")?.context_mut();
-+            let remote = pane.remote.as_mut().ok_or("remote state unavailable")?;
-+            parse_generation(generation, remote.generation)?;
-+            let next_seq = parse_next_seq(seq, remote.last_seq)?;
-+            let attachment = AttachmentState::parse(state)?;
-+            let activity = ActivityState::parse(activity)?;
-+            remote.last_seq = next_seq;
-+            remote.attachment = attachment;
-+            remote.activity = activity;
-+            pane.status = tab_status_for_remote(attachment, activity);
-+            changed();
-+            route.request_control_overlay_redraw();
-+            Ok(Vec::new())
-+        }
-+        ("remote-action", [pane_id, cap, generation]) => {
-+            let (route, tab, node) = find_live_remote_pane(router, pane_id, cap)?;
-+            let grid = route
-+                .window
-+                .screen
-+                .ctx_mut()
-+                .grid_mut(tab)
-+                .ok_or("no tab")?;
-+            let pane = grid.get_mut(node).ok_or("no pane")?.context_mut();
-+            let remote = pane.remote.as_mut().ok_or("remote state unavailable")?;
-+            parse_generation(generation, remote.generation)?;
-+            let action = remote
-+                .pending_action
-+                .take()
-+                .map(|a| a.as_str().to_owned())
-+                .unwrap_or_default();
-+            Ok(vec![action])
-+        }
-+        ("workspace-target", [id]) | ("workspace-bind", [id, _, _]) => {
++        ("workspace-target", [id])
++        | ("workspace-bind", [id, _, _])
++        | ("workspace-bind-host", [id, _, _, _]) => {
 +            if router.workspace.is_none() {
 +                return Err("workspace recovery is unavailable".into());
 +            }
@@ -1810,33 +1829,50 @@ index 0000000000000000000000000000000000000000..0957e4c37b1ea52b5b6f6aa6f4900802
 +                .grid_mut(tab)
 +                .ok_or("no tab")?;
 +            let pane = grid.get_mut(node).ok_or("no pane")?.context_mut();
-+            if pane.is_remote() {
-+                return Err("use SSH workspace requests for remote panes".into());
-+            }
 +            if !pane.has_live_child() {
 +                return Err("the pane's program has exited".into());
 +            }
-+            let [_, cwd, session] = args else {
-+                return Ok(match &pane.workspace {
-+                    Binding::Opening(target) => {
-+                        vec![target.cwd.clone(), target.session.clone()]
++            match (verb.as_str(), args) {
++                ("workspace-target", [_]) => {
++                    return Ok(match &pane.workspace {
++                        Binding::Opening(target) => match &target.host {
++                            Some(host) => vec![
++                                target.cwd.clone(),
++                                target.session.clone(),
++                                host.clone(),
++                            ],
++                            None => vec![target.cwd.clone(), target.session.clone()],
++                        },
++                        _ => Vec::new(),
++                    });
++                }
++                ("workspace-bind", [_, cwd, session]) => {
++                    let target = Target::new(cwd, session)?;
++                    let new_owner = !session.is_empty()
++                        && pane.session() != Some(session.as_str());
++                    if pane.session().is_some_and(|old| old != session) {
++                        pane.release_views();
 +                    }
-+                    _ => Vec::new(),
-+                });
-+            };
-+            let target = Target::new(cwd, session)?;
-+            let new_owner =
-+                !session.is_empty() && pane.session() != Some(session.as_str());
-+            if pane.session().is_some_and(|old| old != session) {
-+                pane.release_views();
++                    pane.workspace = Binding::Bound(target);
++                    if pane.tag.is_empty() {
++                        pane.command = false;
++                    }
++                    if new_owner {
++                        route.window.screen.ctx_mut().place_bound_owner(tab);
++                    }
++                    changed();
++                    route.request_control_overlay_redraw();
++                    Ok(Vec::new())
++                }
++                ("workspace-bind-host", [_, host, cwd, session]) => {
++                    let target = Target::new_host(host, cwd, session)?;
++                    pane.workspace = Binding::Bound(target);
++                    changed();
++                    route.request_control_overlay_redraw();
++                    Ok(Vec::new())
++                }
++                _ => unreachable!(),
 +            }
-+            pane.workspace = Binding::Bound(target);
-+            if new_owner {
-+                route.window.screen.ctx_mut().place_bound_owner(tab);
-+            }
-+            changed();
-+            route.request_control_overlay_redraw();
-+            Ok(Vec::new())
 +        }
 +        (
 +            "open-tab" | "open-tab-styled" | "open-tab-hidden",
@@ -1960,9 +1996,6 @@ index 0000000000000000000000000000000000000000..0957e4c37b1ea52b5b6f6aa6f4900802
 +            };
 +            let screen = &mut route.window.screen;
 +            let grid = screen.ctx().grid(tab).ok_or("no tab")?;
-+            if grid.is_remote() {
-+                return Err("cannot split a remote tab with open-pane".into());
-+            }
 +            let explicit = command.first().is_some_and(|p| !p.is_empty());
 +            if screen.ctx().is_parked(tab)
 +                && !crate::context::panterm::may_park_launch(tag, explicit)
@@ -2048,9 +2081,6 @@ index 0000000000000000000000000000000000000000..0957e4c37b1ea52b5b6f6aa6f4900802
 +                None => Some(grid.current()),
 +            }
 +            .ok_or("no pane")?;
-+            if pane.is_remote() {
-+                return Err("send is refused on remote panes".into());
-+            }
 +            if !pane.has_live_child()
 +                || !pane.messenger.try_write(text.clone().into_bytes().into())
 +            {
@@ -2059,11 +2089,13 @@ index 0000000000000000000000000000000000000000..0957e4c37b1ea52b5b6f6aa6f4900802
 +            Ok(Vec::new())
 +        }
 +        // `serve` registered the subscriber; the `sync` in `handle` records where it starts.
-+        ("events" | "watch-window", []) => Ok(Vec::new()),
-+        _ => Err(format!(
-+            "unknown request {verb:?} with {} fields",
-+            args.len()
-+        )),
++        ("events" | "watch-window" | "watch-window-2", []) => Ok(Vec::new()),
++        _ => crate::panterm_control_api::run(router, verb, args).unwrap_or_else(|| {
++            Err(format!(
++                "unknown request {verb:?} with {} fields",
++                args.len()
++            ))
++        }),
 +    }
 +}
 +
@@ -2163,4 +2195,273 @@ index 0000000000000000000000000000000000000000..0957e4c37b1ea52b5b6f6aa6f4900802
 +        handle.join().unwrap();
 +        assert!(super::lock(&super::HUB).subscribers.is_empty());
 +    }
++}
+diff --git a/frontends/rioterm/src/panterm_control_api.rs b/frontends/rioterm/src/panterm_control_api.rs
+new file mode 100644
+index 0000000..53569ad
+--- /dev/null
++++ b/frontends/rioterm/src/panterm_control_api.rs
+@@ -0,0 +1,263 @@
++//! PanTerm window API control verbs.
++
++use crate::context::panterm::WindowOp;
++use crate::layout::panterm_api::Topology;
++use crate::panterm_control::{
++    changed, find, focused, reconcile_interactive, reveal,
++};
++use crate::router::Router;
++use rio_backend::event::WindowId;
++
++pub(crate) fn run(
++    router: &mut Router<'_>,
++    verb: &str,
++    args: &[String],
++) -> Option<Result<Vec<String>, String>> {
++    Some(match (verb, args) {
++        ("move-tab", [id, how, reference]) => move_tab(router, id, how, reference),
++        ("group-tab", [id, mode, key]) => group_tab(router, id, mode, key),
++        ("fold-group", [id, state]) => fold_group(router, id, state),
++        ("float-order", [id, to]) => float_order(router, id, to),
++        ("zoom-pane", [id, state]) => zoom_pane(router, id, state),
++        ("title-pane", [id, text]) => title_pane(router, id, text),
++        ("next-waiting", []) => next_waiting(router),
++        ("tab-layout", [id]) => tab_layout(router, id),
++        ("apply-layout", [id, body @ ..]) => apply_layout(router, id, body),
++        ("swap-panes", [a, b]) => swap_panes(router, a, b),
++        _ => return None,
++    })
++}
++
++fn move_tab(
++    router: &mut Router<'_>,
++    id: &str,
++    how: &str,
++    reference: &str,
++) -> Result<Vec<String>, String> {
++    let (route, tab, node) = find(router, id)?;
++    if node.is_some() {
++        return Err("move-tab names a tab".into());
++    }
++    let screen = &mut route.window.screen;
++    let index = screen.context_manager.move_tab(tab, how, reference)?;
++    screen.mark_dirty();
++    changed();
++    reconcile_interactive(route);
++    route.request_control_redraw();
++    Ok(vec![index.to_string()])
++}
++
++fn group_tab(
++    router: &mut Router<'_>,
++    id: &str,
++    mode: &str,
++    key: &str,
++) -> Result<Vec<String>, String> {
++    let (route, tab, node) = find(router, id)?;
++    if node.is_some() {
++        return Err("group-tab names a tab".into());
++    }
++    let screen = &mut route.window.screen;
++    let (group, index) = screen.context_manager.set_group(tab, mode, key)?;
++    screen.mark_dirty();
++    changed();
++    reconcile_interactive(route);
++    route.request_control_redraw();
++    Ok(vec![group, index.to_string()])
++}
++
++fn fold_group(
++    router: &mut Router<'_>,
++    id: &str,
++    state: &str,
++) -> Result<Vec<String>, String> {
++    let on = match state {
++        "1" => true,
++        "0" => false,
++        _ => return Err("bad fold state".into()),
++    };
++    let (route, tab, node) = find(router, id)?;
++    if node.is_some() {
++        return Err("fold-group names a tab".into());
++    }
++    let screen = &mut route.window.screen;
++    let (group, folded) = screen.context_manager.set_fold(tab, on)?;
++    screen.mark_dirty();
++    changed();
++    reconcile_interactive(route);
++    route.request_control_redraw();
++    Ok(vec![group, if folded { "1" } else { "0" }.into()])
++}
++
++fn float_order(
++    router: &mut Router<'_>,
++    id: &str,
++    to: &str,
++) -> Result<Vec<String>, String> {
++    let (route, tab, node) = find(router, id)?;
++    let node = node.ok_or("float-order names a pane")?;
++    let screen = &mut route.window.screen;
++    let grid = screen.context_manager.grid_mut(tab).ok_or("no tab")?;
++    let (z, count) = grid.set_float_z(node, to)?;
++    screen.mark_dirty();
++    changed();
++    reconcile_interactive(route);
++    route.request_control_redraw();
++    Ok(vec![z.to_string(), count.to_string()])
++}
++
++fn zoom_pane(
++    router: &mut Router<'_>,
++    id: &str,
++    state: &str,
++) -> Result<Vec<String>, String> {
++    let on = match state {
++        "1" => true,
++        "0" => false,
++        _ => return Err("bad zoom state".into()),
++    };
++    let (route, tab, node) = find(router, id)?;
++    let node = node.ok_or("zoom-pane names a pane")?;
++    let screen = &mut route.window.screen;
++    if screen.context_manager.is_parked(tab) {
++        return Err("show the tab before zooming a pane".into());
++    }
++    let pane = screen
++        .context_manager
++        .grid(tab)
++        .and_then(|g| g.get(node))
++        .ok_or("no pane")?
++        .context();
++    if pane.is_workspace_placeholder() {
++        return Err("cannot zoom an offered pane".into());
++    }
++    let grid = screen.context_manager.grid_mut(tab).ok_or("no tab")?;
++    let zoomed = grid.set_zoom(node, on, &mut screen.sugarloaf)?;
++    screen.context_manager.select_route_from_current_grid();
++    screen.mark_dirty();
++    changed();
++    reconcile_interactive(route);
++    route.request_control_redraw();
++    Ok(vec![zoomed.map_or_else(String::new, |z| z.to_string())])
++}
++
++fn title_pane(
++    router: &mut Router<'_>,
++    id: &str,
++    text: &str,
++) -> Result<Vec<String>, String> {
++    if !text.is_empty()
++        && (text.chars().count() > 120 || !crate::renderer::is_printable_text(text))
++    {
++        return Err("pane title must be printable".into());
++    }
++    let (route, tab, node) = find(router, id)?;
++    let node = node.ok_or("title-pane names a pane")?;
++    let screen = &mut route.window.screen;
++    let grid = screen.context_manager.grid_mut(tab).ok_or("no tab")?;
++    let pane = grid.get_mut(node).ok_or("no pane")?.context_mut();
++    if pane.is_workspace_placeholder() {
++        return Err("cannot title an offered pane".into());
++    }
++    pane.label = (!text.is_empty()).then(|| text.to_owned());
++    screen.mark_dirty();
++    changed();
++    reconcile_interactive(route);
++    route.request_control_redraw();
++    Ok(Vec::new())
++}
++
++fn next_waiting(router: &mut Router<'_>) -> Result<Vec<String>, String> {
++    let route = focused(router.routes.values_mut())?;
++    route.window.screen.window_op(WindowOp::NextWaiting)?;
++    let tabs = route.window.screen.ctx();
++    let tab = tabs.current_grid().tab_id;
++    let pane = tabs.current_route();
++    reconcile_interactive(route);
++    if route.window.winit_window.is_visible().unwrap_or(true) {
++        reveal(route);
++    } else {
++        route.request_redraw();
++    }
++    Ok(vec![tab.to_string(), pane.to_string()])
++}
++
++fn tab_layout(router: &mut Router<'_>, id: &str) -> Result<Vec<String>, String> {
++    let (route, tab, _) = find(router, id)?;
++    let grid = route.window.screen.ctx().grid(tab).ok_or("no tab")?;
++    Ok(grid.topology()?.encode())
++}
++
++fn apply_layout(
++    router: &mut Router<'_>,
++    id: &str,
++    body: &[String],
++) -> Result<Vec<String>, String> {
++    let (route, tab, _) = find(router, id)?;
++    let topology = Topology::decode(body)?;
++    let screen = &mut route.window.screen;
++    if topology.zoomed.is_some() && screen.context_manager.is_parked(tab) {
++        return Err("show the tab before zooming a pane".into());
++    }
++    let grid = screen.context_manager.grid_mut(tab).ok_or("no tab")?;
++    grid.apply_topology(&topology, &mut screen.sugarloaf)?;
++    let encoded = grid.topology()?.encode();
++    screen.context_manager.select_route_from_current_grid();
++    screen.mark_dirty();
++    changed();
++    reconcile_interactive(route);
++    route.request_control_redraw();
++    Ok(encoded)
++}
++
++fn find_pane_window(
++    router: &Router<'_>,
++    id_str: &str,
++) -> Result<(WindowId, usize), String> {
++    let id: usize = id_str
++        .parse()
++        .map_err(|_| format!("bad surface id {id_str:?}"))?;
++    for (&window_id, route) in &router.routes {
++        let tabs = route.window.screen.ctx();
++        if let Some((tab, node)) = tabs.route_location(id) {
++            if tabs
++                .grid(tab)
++                .and_then(|g| g.get(node))
++                .is_some_and(|i| !i.val.is_workspace_placeholder())
++            {
++                return Ok((window_id, id));
++            }
++            return Err(format!("no surface {id}"));
++        }
++        if tabs.grid(id).is_some() {
++            return Err("swap-panes names two panes".into());
++        }
++    }
++    Err(format!("no surface {id}"))
++}
++
++fn swap_panes(
++    router: &mut Router<'_>,
++    a: &str,
++    b: &str,
++) -> Result<Vec<String>, String> {
++    let (win_a, id_a) = find_pane_window(router, a)?;
++    let (win_b, id_b) = find_pane_window(router, b)?;
++    if id_a == id_b {
++        return Err("cannot swap a pane with itself".into());
++    }
++    if win_a != win_b {
++        return Err("swap-panes stays in one window".into());
++    }
++    let route = router.routes.get_mut(&win_a).ok_or("no window")?;
++    let screen = &mut route.window.screen;
++    let (tab_a, tab_b) =
++        screen
++            .context_manager
++            .swap_panes(id_a, id_b, &mut screen.sugarloaf)?;
++    screen.mark_dirty();
++    changed();
++    reconcile_interactive(route);
++    route.request_control_redraw();
++    Ok(vec![tab_a.to_string(), tab_b.to_string()])
 +}

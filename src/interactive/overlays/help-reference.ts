@@ -17,7 +17,6 @@ import {
 	permissionKeyLabel,
 	permissionSessionMenuLabel,
 } from "../permission-hint.js";
-import { isSidebarRailEligible } from "../sidebar-rail.js";
 import { compactArgumentHint } from "../slash-autocomplete.js";
 import { dotSep, type Fact, factRows, keyName, pancodeTheme, statusChip, titleRow } from "../theme/index.js";
 import { formatKeybindingDetailBodyLines } from "./keybinding-detail.js";
@@ -202,23 +201,15 @@ export function openHelpOverlay(
 
 	// Editor, selection and viewport primitives are tables inside two topics, and
 	// an action with no key and no menu letter is named in the keyboard topic.
-	const hasSideRail = isSidebarRailEligible(tui.mode);
-	const isActiveKey = (id: string): boolean => hasSideRail || id !== "pancode.sidebar.toggle";
 	const isUnbound = (id: Keybinding): boolean =>
 		manager.isDisabled(id) || (manager.getKeys(id).length === 0 && !manager.leaderTargets().some((t) => t.id === id));
 	const listedKeys = (unbound: boolean) =>
 		manager
 			.hotkeyEntries()
-			.filter(
-				(row) =>
-					!/^tui\.(editor|input|select|altScreen)\./u.test(row.id) && isActiveKey(row.id) && isUnbound(row.id) === unbound,
-			);
+			.filter((row) => !/^tui\.(editor|input|select|altScreen)\./u.test(row.id) && isUnbound(row.id) === unbound);
 
 	const keyItems = (): ListOverlayItem[] => {
-		const conflicts = manager
-			.getConflicts()
-			.map((entry) => ({ ...entry, keybindings: entry.keybindings.filter(isActiveKey) }))
-			.filter((entry) => entry.keybindings.length > 1);
+		const conflicts = manager.getConflicts().filter((entry) => entry.keybindings.length > 1);
 		return listedKeys(false).map((row): ListOverlayItem => {
 			const formattedKeys = formatKey(manager.fullActionLabel(row.id));
 			// A rebound key says so, and a key two actions share carries the warning
@@ -356,7 +347,7 @@ export function openHelpOverlay(
 					.join(", ")}; ${manager.actionLabel("pancode.thinking.cycle")} cycles thinking effort.`,
 				`${manager.actionLabel("pancode.panel.chat")} to ${manager.actionLabel("pancode.panel.views")} switch panels: Chat, Agents, Tasks, Board, Views. The open panel's own key goes back to Chat.`,
 				`${manager.actionLabel("pancode.leader")} opens the action menu, and the same letter runs the same action there, so it works in terminals that never deliver Alt. A few actions live only in the menu: x dismiss notice, y autonomy. Shift+Tab is t there. Arrows and Enter reach every entry.`,
-				`On an empty composer: ? shows the key card, / commands, ! shell, @ a file, down arrow the agents, right arrow the tasks${hasSideRail ? ", left arrow the side rail" : ""}. Esc stops a run; Ctrl+C twice or Ctrl+D exits.`,
+				"On an empty composer: ? shows the key card, / commands, ! shell, @ a file, down arrow the agents, right arrow the tasks. Esc stops a run; Ctrl+C twice or Ctrl+D exits.",
 				"Rebinding a direct key never moves its menu letter. An explicit [] disables both. This help lists your effective keys; settings are never rewritten.",
 				...unboundLine(),
 			],

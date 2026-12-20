@@ -11,7 +11,6 @@ import type { SafetyDecision } from "../../src/domains/safety/contract.js";
 import { operatorOnlyAsk } from "../../src/domains/safety/safety-judge.js";
 import { asksToLeaveSandbox } from "../../src/domains/safety/sandbox-escape.js";
 import { createWorkerSafety } from "../../src/engine/worker-tools.js";
-import { createAgentTabs } from "../../src/interactive/sidebar-agent-tabs.js";
 import { describeCallTarget } from "../../src/lib/call-target/call-target.js";
 import { TASK_RECEIPT_STATES } from "../../src/lib/mailbox/envelope.js";
 import type {
@@ -694,36 +693,6 @@ describe("terminal tool contract", () => {
 		strictEqual(second.entry.paneId, first.entry.paneId);
 		strictEqual(fake.placed.length, 1);
 		strictEqual(first.entry.tabId, "1");
-	});
-
-	it("two workers with one task each go to their own tab", async () => {
-		const work = makeWorkspace();
-		const fake = createFakePanterm(work, { places: true });
-		const { host } = makeHarness(fake, work);
-		const { TERM_PROGRAM, PANTERM_CONTROL } = process.env;
-		Object.assign(process.env, { TERM_PROGRAM: "panterm", PANTERM_CONTROL: path.join(work, "control.sock") });
-		try {
-			const tabs = createAgentTabs(host, {
-				defaultCwd: () => work,
-				sessionId: () => "S1",
-				rows: () => [],
-				onMapChange() {},
-				board: { setWindowTabs() {} },
-				warn() {},
-			});
-			const agent = (run: string) => ({ address: `worker:${run}`, name: "check the tests", ended: false });
-			ok(tabs);
-			strictEqual(await tabs.open(agent("r1")), null);
-			strictEqual(await tabs.open(agent("r2")), null);
-			strictEqual(await tabs.open(agent("r1")), null);
-			strictEqual(fake.placed.length, 2);
-			strictEqual(new Set(fake.focused).size, 2);
-			strictEqual(fake.focused.at(-1), fake.focused[0]);
-		} finally {
-			for (const [name, value] of Object.entries({ TERM_PROGRAM, PANTERM_CONTROL }))
-				if (value === undefined) delete process.env[name];
-				else process.env[name] = value;
-		}
 	});
 
 	it("only touching panes of the tab count as neighbours", () => {

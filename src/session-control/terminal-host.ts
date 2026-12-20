@@ -22,6 +22,8 @@ import { attachSocketReady } from "../domains/attach/index.js";
 import type { HostTab } from "../domains/dispatch/index.js";
 import { WORKER_CONTROL_TOKEN_ENV } from "../domains/dispatch/worker-control-mailbox.js";
 import {
+	bindPantermWorkspaceHost,
+	isPantermControlAvailable,
 	PANTERM_CLOSE_AFTER_RUN_FLAG,
 	PANTERM_LANE_FLAG,
 	PANTERM_PARENT_TAB_FLAG,
@@ -108,6 +110,10 @@ export interface PantermClient {
 	applyLayout?(id: string, layout: PantermTabLayout): Promise<PantermControlResult<{ layout: PantermTabLayout }>>;
 	swap?(a: string, b: string): Promise<PantermControlResult<{ tabA: string; tabB: string }>>;
 	style?(id: string, style: PantermTabStyle): Promise<PantermControlResult>;
+	bindWorkspaceHost?(
+		paneId: string,
+		target: { readonly host: string; readonly cwd: string; readonly session: string },
+	): Promise<PantermControlResult>;
 	/** One long-lived event stream; `onEnd` gets the failure that ended it, or null. The returned function ends it. */
 	subscribe(onEvent: (event: PantermEvent) => void, onEnd: (failure: PantermControlFailure | null) => void): () => void;
 }
@@ -813,7 +819,7 @@ export function createTerminalHost(options: TerminalHostOptions): TerminalHost {
 					ok: true,
 					entry,
 					snapshot: currentSnap,
-					note: board === "agents" ? "The agents board was already open." : "The task board was already open.",
+					note: board === "agents" ? "the agents board was already open" : "the task board was already open",
 				};
 			}
 		}
@@ -889,6 +895,18 @@ export function createTerminalHost(options: TerminalHostOptions): TerminalHost {
 			return failure("failed", `'${plan.name}' opened but was not reported by the window`);
 		if (legacy) legacyAppliedSeq = ++legacySeq;
 		registry.markOpened(launched, paneId);
+		if (plan.remote !== undefined) {
+			const hostTarget = {
+				host: plan.remote.endpoint.id,
+				cwd: plan.remote.cwd ?? "",
+				session: `pc-${plan.remote.name}`,
+			};
+			if (client.bindWorkspaceHost) {
+				await client.bindWorkspaceHost(paneId, hostTarget).catch(() => undefined);
+			} else if (isPantermControlAvailable()) {
+				await bindPantermWorkspaceHost(paneId, hostTarget).catch(() => undefined);
+			}
+		}
 		if (board !== null) notifyListeners();
 		// PanTerm selects what it opens in the strip; the operator's keyboard stays with this PanCode, as worker lane tabs do.
 		const home = binding.self.paneId ?? binding.self.tabId;

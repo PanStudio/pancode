@@ -32,10 +32,10 @@ import { AUTONOMY_LEVELS } from "../lib/autonomy/autonomy.js";
 import { sessionLiveOwner } from "../lib/heartbeat/live-owner.js";
 import { threadTabsAvailable } from "../lib/panterm/thread-tabs.js";
 import type { AskUserHandler } from "../tools/ask-user.js";
+import { goalMark } from "./activity-marks.js";
+import { askOne, type GoalEntry, openElsewhereNotice, openGoalMemberTab } from "./goal-actions.js";
+import { headerBand } from "./header-band.js";
 import type { RailFocusHint, RailFocusOwner } from "./keyboard-owner.js";
-import { type GoalEntry, openElsewhereNotice, openGoalMemberTab } from "./sidebar-goals.js";
-import { goalMark } from "./sidebar-nav-model.js";
-import { railBand } from "./sidebar-popup.js";
 import { pancodeTheme, RAIL_MARKS } from "./theme/index.js";
 import { collapseHomePath, fitPathLabel } from "./theme/labels.js";
 
@@ -54,8 +54,6 @@ interface ThreadHeaderDeps {
 	ask: AskUserHandler;
 	/** Resume a member in this process; returns why it cannot, or null. */
 	resume(sessionId: string): Promise<string | null>;
-	/** Show the folder in the rail's FOLDERS view; false when the rail cannot. */
-	revealFolder?: (path: string) => boolean;
 	/** Open the current session on the web; absent where this process cannot open a browser. */
 	openWeb?: () => Promise<void> | void;
 	/** True while no modal, prompt or menu owns the screen. */
@@ -439,14 +437,8 @@ export function createThreadHeader(deps: ThreadHeaderDeps): ThreadHeader {
 	const unsubscribe = deps.subscribe(schedule);
 	schedule(false);
 
-	const ask = async (header: string, question: string, options: string[], text = false) => {
-		const result = await deps.ask([
-			{ header, question, options: options.map((label) => ({ label })), ...(text ? {} : { fixedChoices: true }) },
-		]);
-		const answer = result.cancelled || result.timedOut !== undefined ? undefined : result.answers[0];
-		if (!answer || answer.auto || answer.scripted) return null;
-		return { option: answer.options?.[0], text: answer.value?.trim() || undefined };
-	};
+	const ask = (header: string, question: string, options: string[], text = false) =>
+		askOne(deps.ask, header, question, options, text);
 
 	const edit = (change: ThreadEdit): void => {
 		const current = deps.current();
@@ -532,8 +524,8 @@ export function createThreadHeader(deps: ThreadHeaderDeps): ThreadHeader {
 		if (blocked) deps.notify(blocked);
 	};
 
-	// Left-click shows the folder in the rail; the menu, reached by right-click or where no rail shows it, detaches
-	// an attached resource folder or offers to attach a member-session folder not yet recorded on the thread.
+	// Clicking a folder detaches an attached resource folder or offers to attach a member-session folder not yet
+	// recorded on the thread.
 	const folderMenu = async (thread: GoalEntry, path: string): Promise<void> => {
 		const label = collapseHomePath(path);
 		const attached = isAttachedFolder(thread, path);
@@ -554,8 +546,6 @@ export function createThreadHeader(deps: ThreadHeaderDeps): ThreadHeader {
 					if (button === "left") await deps.openWeb?.();
 					return;
 				case "folder":
-					// The rail takes the keyboard to show the folder, so the header lets go of it.
-					if (button === "left" && deps.revealFolder?.(action.path)) return blur();
 					return await folderMenu(thread, action.path);
 				case "attach": {
 					const answer = await ask("Attach folder", "Folder to attach to this thread (absolute or ~/path)", [], true);
@@ -607,7 +597,7 @@ export function createThreadHeader(deps: ThreadHeaderDeps): ThreadHeader {
 		if (!thread || width < 20) return [];
 		const theme = pancodeTheme();
 		const banded = (key: string, text: string): string =>
-			focused && key === selectedKey ? railBand(text, visibleWidth(text)) : text;
+			focused && key === selectedKey ? headerBand(text, visibleWidth(text)) : text;
 		const { row } = thread;
 		const policy = tierPolicy();
 		const compact = !policy.evidence;

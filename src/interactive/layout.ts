@@ -15,7 +15,6 @@ import { resolveChatLinkAt } from "./chat-link.js";
 import type { ChatPanelRegions } from "./chat-panel.js";
 import { MIN_EDITOR_ROWS } from "./dock.js";
 import { keptRows } from "./kept-rows.js";
-import { MIN_SIDEBAR_RAIL_TERMINAL_WIDTH } from "./sidebar-rail.js";
 import { GLYPH, padAnsi, pancodeTheme } from "./theme/index.js";
 import { skinEpoch } from "./theme/tokens.js";
 import type { TranscriptViewport } from "./transcript-runs.js";
@@ -33,8 +32,6 @@ interface TranscriptComponent extends Component {
 interface LayoutParts {
 	banner: Component;
 	chat: TranscriptComponent;
-	/** Optional managed-window left side rail (fullscreen only; never mounted in regular mode). */
-	sideRail?: Component;
 	/**
 	 * The thread header (`thread-header.ts`): above the transcript and the board beside it on the fullscreen screen,
 	 * and heading the dock on the regular screen, whose transcript is the terminal's own scrollback.
@@ -455,26 +452,9 @@ function buildFullscreenLayout(parts: LayoutParts, options: LayoutOptions = {}):
 	const root = new VStack();
 	const row = transcriptRow(transcript, parts.transcriptSide);
 	const header = { basis: "auto", grow: 0, shrink: 0, minSize: 0 } as const;
-	if (parts.sideRail) {
-		const body = new VStack();
-		if (parts.threadHeader) body.addChild(parts.threadHeader, header);
-		body.addChild(row, FILL);
-		body.addChild(dock, { basis: "auto", grow: 0, shrink: 1, minSize: 1 });
-		const columns = new HStack();
-		columns.addChild(parts.sideRail, {
-			basis: "auto",
-			grow: 0,
-			shrink: 0,
-			minSize: 0,
-			visible: (viewport) => viewport.width >= MIN_SIDEBAR_RAIL_TERMINAL_WIDTH,
-		});
-		columns.addChild(body, { basis: 0, grow: 1, shrink: 1, minSize: 20 });
-		root.addChild(columns, { basis: 0, grow: 1, shrink: 1, minSize: 1 });
-	} else {
-		if (parts.threadHeader) root.addChild(parts.threadHeader, header);
-		root.addChild(row, FILL);
-		root.addChild(dock, { basis: "auto", grow: 0, shrink: 1, minSize: 1 });
-	}
+	if (parts.threadHeader) root.addChild(parts.threadHeader, header);
+	root.addChild(row, FILL);
+	root.addChild(dock, { basis: "auto", grow: 0, shrink: 1, minSize: 1 });
 	return { root, transcript };
 }
 

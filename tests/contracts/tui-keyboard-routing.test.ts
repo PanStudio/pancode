@@ -100,7 +100,6 @@ function fixture(overrides: Record<string, string | string[]> = {}) {
 		output: 0,
 		agents: 0,
 		tasks: 0,
-		sidebar: 0,
 	};
 	const count =
 		(action: keyof typeof counts, by = 1) =>
@@ -158,10 +157,6 @@ function fixture(overrides: Record<string, string | string[]> = {}) {
 			openQueueNavigator: noop,
 			selectPanel: (panel) => {
 				if (panel === "agents" || panel === "tasks") counts[panel]++;
-				return true;
-			},
-			toggleSidebar: () => {
-				counts.sidebar++;
 				return true;
 			},
 		},
