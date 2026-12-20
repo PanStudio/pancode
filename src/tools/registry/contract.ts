@@ -281,6 +281,26 @@ export type ObservationPoolEvent = "refused" | "drained" | "delivered";
 export const OPERATOR_MAIL_YIELD_TEXT =
 	"A message is waiting (operator or agent mail); the wait yielded early so you can read it. Background runs continue independently.";
 
+const SHORT_CACHE_TTL_MAX_MS = 300_000;
+const CACHE_WAIT_SLICE_RATIO = 0.8;
+
+/**
+ * Maximum blocking wait slice for a short-TTL prompt cache (at most 5 minutes), leaving headroom to return a running
+ * snapshot and refresh the provider prefix cache before expiry. Returns undefined for uncached, unknown, or long-TTL routes.
+ */
+export function cacheWaitSliceMs(cacheTtlMs: number | undefined): number | undefined {
+	if (
+		typeof cacheTtlMs !== "number" ||
+		!Number.isFinite(cacheTtlMs) ||
+		cacheTtlMs <= 0 ||
+		cacheTtlMs > SHORT_CACHE_TTL_MAX_MS
+	) {
+		return undefined;
+	}
+	const slice = Math.floor(cacheTtlMs * CACHE_WAIT_SLICE_RATIO);
+	return slice >= 1 ? slice : undefined;
+}
+
 /**
  * Cooperative wait-yield channel for pending unheld `steer` mail: the operator's own, and agent mail from another
  * session that the mail seam steers (a receipt, a reply, urgent mail, the waiting-mail notice).
@@ -344,6 +364,11 @@ export interface ToolInvokeOptions {
 	operatorMail?: OperatorMailChannel;
 	/** Main session only: foreground command-stop channel for explicit urgent creator or operator mail. */
 	commandInterrupt?: CommandInterruptChannel;
+	/**
+	 * Host-owned: the active route's declared prompt-cache TTL in ms, or undefined when uncached or unknown.
+	 * Never taken from model arguments.
+	 */
+	promptCacheTtlMs?: number;
 	/**
 	 * The main session's background registry; a worker never sets it, so `bash` refuses `background: true` there (#58).
 	 */

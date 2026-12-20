@@ -20,6 +20,7 @@ import { mutationPathsForTool } from "../../domains/safety/finish-mutations.js";
 import { absentOutputs, namedOutputs } from "../../domains/session/output-obligations.js";
 import type { RetrySettings } from "../../domains/session/retry.js";
 import { activePath } from "../../domains/session/tree/active-path.js";
+import { cacheLifetimeMs } from "../../engine/cache-keepalive.js";
 import { createHeadlessObservationPool } from "../../tools/observation.js";
 import type { ToolInvokeOptions } from "../../tools/registry/contract.js";
 import type { CreateChatLoopDeps } from "../chat-loop.js";
@@ -248,6 +249,17 @@ export function toolInvokeOptions(
 		routeCallsPerRound(state.runtime?.agent.state.messages ?? [], state.runtime?.agent.state.model?.id),
 	);
 	if (scale > 1) options.turnBudgetScale = scale;
+	const model = state.runtime?.agent.state.model;
+	if (model !== undefined) {
+		try {
+			const ttl = cacheLifetimeMs(model, undefined);
+			if (typeof ttl === "number" && Number.isFinite(ttl) && ttl > 0) {
+				options.promptCacheTtlMs = ttl;
+			}
+		} catch {
+			/* invalid retention override surfaces on provider call; tool options never throw */
+		}
+	}
 	const hostRun = hostRunContext.getStore();
 	if (hostRun !== undefined) options.hostRun = hostRun;
 	const sessionId = deps.session?.current()?.id ?? null;

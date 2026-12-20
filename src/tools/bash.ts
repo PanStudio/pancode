@@ -27,12 +27,12 @@ import { readCommand } from "../domains/safety/command-reading.js";
 import { isCheckStep } from "../domains/safety/shell-command-verdict.js";
 import { UNSANDBOXED_REASON_DESCRIPTION } from "../domains/safety/unsandboxed-reason.js";
 import { CumulativeOutputMask } from "../lib/output-mask/output-mask.js";
-import { backgroundShellLabel } from "./background-work.js";
+import { type BackgroundShellLiveOutput, backgroundShellLabel } from "./background-work.js";
 import { bashObservedLines } from "./bash-observed-lines.js";
 import type { BuiltinToolSurface } from "./builtin-tool-catalog.js";
 import { expandPath } from "./path-utils.js";
 import { toolPresentationPolicy } from "./presentation.js";
-import type { ToolInvokeOptions } from "./registry/contract.js";
+import { cacheWaitSliceMs, type ToolInvokeOptions } from "./registry/contract.js";
 import {
 	deterministicDiagnosticSummary,
 	type NormalizedToolResultDisposition,
@@ -552,11 +552,54 @@ function bashUrgentMailNotStartedResult(): ToolResult {
 	};
 }
 
+const BASH_WAIT_SLICE_TAIL_BYTES = 4 * 1024;
+
+interface LiveBashOutputHolder {
+	read: (() => BackgroundShellLiveOutput) | undefined;
+}
+
+function formatElapsedSeconds(ms: number): string {
+	return `${Math.round(ms / 100) / 10}s`;
+}
+
 function backgroundedBashResult(id: string, command: string): ToolResult {
 	return {
 		kind: "ok",
 		output: `bash: running in the background as ${id} (${command}); PanCode names it when it ends; monitor(mode="collect", batch_id="${id}") returns its exit code and output.`,
 		details: { backgroundId: id, outcome: "backgrounded", unresolved: true },
+	};
+}
+
+function waitSlicedBashResult(
+	id: string,
+	command: string,
+	elapsedMs: number,
+	waitSliceMs: number,
+	live: BackgroundShellLiveOutput,
+): ToolResult {
+	const lines = [
+		`bash: running in the background as ${id} (${backgroundShellLabel(command)}) after ${formatElapsedSeconds(elapsedMs)}.`,
+		`Waiting yielded at the ${formatElapsedSeconds(waitSliceMs)} cache-TTL wait slice to keep the provider prompt cache warm; the command keeps running with its full timeout intact.`,
+		`Continue waiting or collect its exit code and output with monitor(mode="collect", batch_id=${JSON.stringify(id)}).`,
+	];
+	if (live.omittedByPolicy === true) {
+		lines.push(`captured ${live.outputBytes} bytes; stdout/stderr omitted by metadata-only policy.`);
+	} else if (live.output.trim().length > 0) {
+		lines.push(`tail of output:\n${live.output.trimEnd()}`);
+	}
+	return {
+		kind: "ok",
+		output: lines.join("\n"),
+		details: {
+			backgroundId: id,
+			outcome: "backgrounded",
+			unresolved: true,
+			state: "running",
+			waitSliced: true,
+			elapsedMs,
+			waitSliceMs,
+			outputBytes: live.outputBytes,
+		},
 	};
 }
 
@@ -568,6 +611,7 @@ async function startBash(
 	options: ToolInvokeOptions | undefined,
 	signal: AbortSignal | undefined,
 	isMailStopped?: () => boolean,
+	liveOutput?: LiveBashOutputHolder,
 ): Promise<ToolResult> {
 	const requested =
 		typeof args.timeout_ms === "number" && args.timeout_ms > 0 ? args.timeout_ms : BASH_DEFAULT_TIMEOUT_MS;
@@ -582,6 +626,32 @@ async function startBash(
 		if (isMailStopped?.() === true) return bashUrgentMailNotStartedResult();
 		const stdoutMask = new CumulativeOutputMask(secrets);
 		const stderrMask = new CumulativeOutputMask(secrets);
+		let liveProgress = { stdout: "", stderr: "", outputBytes: 0 };
+		let pendingStdout = "";
+		let pendingStderr = "";
+		let observedBytes = 0;
+		let liveActive = liveOutput !== undefined;
+		if (liveOutput !== undefined) {
+			liveOutput.read = () => {
+				const outputBytes = Math.max(liveProgress.outputBytes, observedBytes);
+				if (outputPolicy === "metadata-only") {
+					return { output: "", outputBytes, omittedByPolicy: true };
+				}
+				if (!liveActive) {
+					return { output: "", outputBytes };
+				}
+				const masked = combineLiveBashOutput({
+					stdout: stdoutMask.frame(liveProgress.stdout + pendingStdout),
+					stderr: stderrMask.frame(liveProgress.stderr + pendingStderr),
+				});
+				const { content } = truncateTailAtToken(
+					masked,
+					{ maxLines: DEFAULT_MAX_LINES, maxBytes: BASH_WAIT_SLICE_TAIL_BYTES },
+					"all",
+				);
+				return { output: neutralizeFraming(content), outputBytes };
+			};
+		}
 		const runOptions: Parameters<typeof runBashCommand>[1] = {
 			cwd,
 			timeoutMs: requested,
@@ -591,21 +661,45 @@ async function startBash(
 			...(options?.bashIdleMs !== undefined && options.bashIdleMs > 0 ? { idleMs: options.bashIdleMs } : {}),
 			...(options?.resourceLimits === undefined ? {} : { resourceLimits: options.resourceLimits }),
 			// Each piece is masked as it arrives, so a large output is not masked in one stall when the command ends (SC-7).
-			onOutput: (target, text) => (target === "stdout" ? stdoutMask : stderrMask).append(text),
+			onOutput: (target, text) => {
+				(target === "stdout" ? stdoutMask : stderrMask).append(text);
+				if (liveActive) {
+					if (target === "stdout") pendingStdout += text;
+					else pendingStderr += text;
+					observedBytes += byteLength(text);
+				}
+			},
 		};
-		if (options?.onUpdate !== undefined) {
+		const onUpdate = options?.onUpdate;
+		if (onUpdate !== undefined || liveOutput !== undefined) {
 			runOptions.onUpdate = (progress) => {
-				const output = combineLiveBashOutput({
-					stdout: stdoutMask.frame(progress.stdout),
-					stderr: stderrMask.frame(progress.stderr),
-				});
-				options.onUpdate?.(shapeBashProgress(output, progress.outputBytes, outputPolicy));
+				if (liveActive) {
+					liveProgress = progress;
+					pendingStdout = "";
+					pendingStderr = "";
+				}
+				if (onUpdate !== undefined) {
+					const output = combineLiveBashOutput({
+						stdout: stdoutMask.frame(progress.stdout),
+						stderr: stderrMask.frame(progress.stderr),
+					});
+					onUpdate(shapeBashProgress(output, progress.outputBytes, outputPolicy));
+				}
 			};
 		}
 		const receiptCommand = withoutLeadingCdTo(command, cwd);
 		const launcher = missingCheckLauncher(receiptCommand, cwd);
 		const startedAt = performance.now();
-		const captured = await runBashCommand(command, runOptions);
+		let captured: BashCommandResult;
+		try {
+			captured = await runBashCommand(command, runOptions);
+		} finally {
+			liveActive = false;
+			liveProgress = { stdout: "", stderr: "", outputBytes: 0 };
+			pendingStdout = "";
+			pendingStderr = "";
+			if (liveOutput !== undefined) liveOutput.read = undefined;
+		}
 		const elapsedMs = Math.round(performance.now() - startedAt);
 		// The proxy's note on what the command's network did rides after every outcome's text.
 		const egressNote = egressResultNote(captured.egress);
@@ -817,12 +911,21 @@ export const bashTool: BuiltinToolSurface = {
 			return startBash(args, command, cwd, outputPolicy, options, parentSignal);
 		}
 		let moved = false;
+		let settled = false;
 		let mailStopped = false;
 		let cause: string | null = null;
 		const controller = new AbortController();
 		let release = (): void => {};
 		let detachMail = (): void => {};
+		let sliceTimer: ReturnType<typeof setTimeout> | null = null;
+		const clearSliceTimer = (): void => {
+			if (sliceTimer !== null) {
+				clearTimeout(sliceTimer);
+				sliceTimer = null;
+			}
+		};
 		const forwardAbort = (): void => {
+			clearSliceTimer();
 			detachMail();
 			release();
 			controller.abort();
@@ -832,9 +935,10 @@ export const bashTool: BuiltinToolSurface = {
 			else parentSignal.addEventListener("abort", forwardAbort, { once: true });
 		}
 		const triggerMailStop = (): void => {
-			if (moved || mailStopped || parentSignal?.aborted === true || controller.signal.aborted) return;
+			if (moved || settled || mailStopped || parentSignal?.aborted === true || controller.signal.aborted) return;
 			if (commandInterrupt?.pending() !== true) return;
 			mailStopped = true;
+			clearSliceTimer();
 			detachMail();
 			release();
 			controller.abort();
@@ -865,12 +969,40 @@ export const bashTool: BuiltinToolSurface = {
 						}),
 				abortCause: () => cause ?? options.abortCause?.() ?? null,
 			};
-			const settle = startBash(args, command, cwd, outputPolicy, childOptions, controller.signal, isMailStopped);
+			const startedAt = performance.now();
+			const liveOutput: LiveBashOutputHolder | undefined = backgroundWork ? { read: undefined } : undefined;
+			const settle = startBash(
+				args,
+				command,
+				cwd,
+				outputPolicy,
+				childOptions,
+				controller.signal,
+				isMailStopped,
+				liveOutput,
+			);
+			void settle.then(
+				() => {
+					settled = true;
+					clearSliceTimer();
+				},
+				() => {
+					settled = true;
+					clearSliceTimer();
+				},
+			);
 			if (backgroundWork === undefined) {
 				return await settle;
 			}
+			const readLiveOutput = (): BackgroundShellLiveOutput =>
+				liveOutput?.read?.() ?? {
+					output: "",
+					outputBytes: 0,
+					...(outputPolicy === "metadata-only" ? { omittedByPolicy: true } : {}),
+				};
 			const moveToBackground = () => {
 				moved = true;
+				clearSliceTimer();
 				detachMail();
 				parentSignal?.removeEventListener("abort", forwardAbort);
 				// Carry the launching invocation's effective model-result cap into the background store (#66).
@@ -880,6 +1012,7 @@ export const bashTool: BuiltinToolSurface = {
 					command,
 					...(typeof args.cwd === "string" && args.cwd.length > 0 ? { cwd: args.cwd } : {}),
 					maxOutputBytes: launchMaxBytes,
+					readLiveOutput,
 					abort: (why) => {
 						cause = why;
 						controller.abort();
@@ -904,7 +1037,18 @@ export const bashTool: BuiltinToolSurface = {
 				const shell = moveToBackground();
 				return backgroundedBashResult(shell.id, command);
 			}
-			if (options.toolCallId === undefined || options.toolCallId.length === 0) {
+			const requested =
+				typeof args.timeout_ms === "number" && args.timeout_ms > 0 ? args.timeout_ms : BASH_DEFAULT_TIMEOUT_MS;
+			const sliceCandidate = cacheWaitSliceMs(options.promptCacheTtlMs);
+			const monitorAllowed =
+				(options.allowedTools === undefined || options.allowedTools.includes(ToolNames.Monitor)) &&
+				(options.turnConstraints?.allowedTools === undefined ||
+					options.turnConstraints.allowedTools.includes(ToolNames.Monitor));
+			const waitSliceMs =
+				sliceCandidate !== undefined && requested > sliceCandidate && monitorAllowed ? sliceCandidate : undefined;
+			const toolCallId =
+				options.toolCallId !== undefined && options.toolCallId.length > 0 ? options.toolCallId : undefined;
+			if (toolCallId === undefined && waitSliceMs === undefined) {
 				return await settle;
 			}
 			let resolveMoved: (result: ToolResult) => void = () => {};
@@ -912,13 +1056,13 @@ export const bashTool: BuiltinToolSurface = {
 				resolveMoved = resolve;
 			});
 			const label = backgroundShellLabel(command);
-			if (!mailStopped && !controller.signal.aborted && !parentSignal?.aborted) {
+			if (toolCallId !== undefined && !mailStopped && !controller.signal.aborted && !parentSignal?.aborted) {
 				release = backgroundWork.register({
-					toolCallId: options.toolCallId,
+					toolCallId,
 					level: "shell",
 					label,
 					convert: () => {
-						if (mailStopped || controller.signal.aborted || parentSignal?.aborted) {
+						if (moved || settled || mailStopped || controller.signal.aborted || parentSignal?.aborted) {
 							release();
 							return { ok: false, message: `${label} is already cancelling` };
 						}
@@ -930,8 +1074,19 @@ export const bashTool: BuiltinToolSurface = {
 					},
 				});
 			}
+			if (waitSliceMs !== undefined && !mailStopped && !controller.signal.aborted && !parentSignal?.aborted) {
+				sliceTimer = setTimeout(() => {
+					sliceTimer = null;
+					if (moved || settled || mailStopped || controller.signal.aborted || parentSignal?.aborted) return;
+					release();
+					const shell = moveToBackground();
+					const elapsedMs = Math.round(performance.now() - startedAt);
+					resolveMoved(waitSlicedBashResult(shell.id, command, elapsedMs, waitSliceMs, readLiveOutput()));
+				}, waitSliceMs);
+			}
 			return await Promise.race([settle, movedPromise]);
 		} finally {
+			clearSliceTimer();
 			release();
 			detachMail();
 			parentSignal?.removeEventListener("abort", forwardAbort);

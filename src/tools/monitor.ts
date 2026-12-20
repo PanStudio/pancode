@@ -36,7 +36,12 @@ import { collectBackgroundShell, collectRuns, durableRunEvidence } from "./monit
 import { monitorFleetRoot } from "./monitor-fleet.js";
 import { listJobMonitor, runJobMonitor } from "./monitor-jobs.js";
 import { monitorToolSurface } from "./monitor-surface.js";
-import { OPERATOR_MAIL_YIELD_TEXT, type OperatorMailChannel, type ToolInvokeOptions } from "./registry/contract.js";
+import {
+	cacheWaitSliceMs,
+	OPERATOR_MAIL_YIELD_TEXT,
+	type OperatorMailChannel,
+	type ToolInvokeOptions,
+} from "./registry/contract.js";
 import type { ToolResult } from "./tool-spec.js";
 import { truncateUtf8 } from "./truncate-utf8.js";
 import type { FinishedRun } from "./worker-evidence.js";
@@ -631,6 +636,7 @@ async function runWait(
 	signal: AbortSignal | undefined,
 	ownership: DispatchOwnership,
 	operatorMail?: OperatorMailChannel,
+	waitSliceMs?: number,
 ): Promise<ToolResult> {
 	const changes = observeDispatchChanges(deps.dispatch, operatorMail);
 	try {
@@ -682,14 +688,31 @@ async function runWait(
 				};
 			}
 			if (elapsed >= timeoutMs) {
+				const state = assignment?.status ?? run.status;
+				if (waitSliceMs !== undefined) {
+					const kindLabel = assignment ? "assignment" : "run";
+					return {
+						kind: "ok",
+						output: `${kindLabel} ${runId} is still ${state} after ${elapsed}ms. Waiting yielded at the ${waitSliceMs}ms cache-TTL wait slice to keep the provider prompt cache warm; it keeps running normally. Continue waiting with monitor(mode="wait", run_id=${JSON.stringify(runId)}). Only steer(action="cancel") if the result is no longer needed: canceling discards its work.`,
+						details: {
+							mode: "wait",
+							runId,
+							timedOut: true,
+							state,
+							waitedMs: elapsed,
+							waitSliced: true,
+							waitSliceMs,
+						},
+					};
+				}
 				return {
 					kind: "ok",
-					output: `wait timed out after ${timeoutMs}ms: ${assignment ? "assignment" : "run"} ${runId} is still ${assignment?.status ?? run.status} and keeps running normally. Wait again or collect later. Only steer(action="cancel") if the result is no longer needed: canceling discards its work.`,
+					output: `wait timed out after ${timeoutMs}ms: ${assignment ? "assignment" : "run"} ${runId} is still ${state} and keeps running normally. Wait again or collect later. Only steer(action="cancel") if the result is no longer needed: canceling discards its work.`,
 					details: {
 						mode: "wait",
 						runId,
 						timedOut: true,
-						state: assignment?.status ?? run.status,
+						state,
 						waitedMs: elapsed,
 					},
 				};
@@ -721,6 +744,19 @@ function boundedTimeout(raw: unknown, fallback: number): number {
 		: fallback;
 }
 
+function effectiveWaitTimeout(
+	raw: unknown,
+	fallback: number,
+	cacheTtlMs: number | undefined,
+): { timeoutMs: number; waitSliceMs: number | undefined } {
+	const requested = boundedTimeout(raw, fallback);
+	const slice = cacheWaitSliceMs(cacheTtlMs);
+	if (slice !== undefined && requested > slice) {
+		return { timeoutMs: slice, waitSliceMs: slice };
+	}
+	return { timeoutMs: requested, waitSliceMs: undefined };
+}
+
 async function runCollect(
 	deps: MonitorToolDeps,
 	batchId: string,
@@ -729,6 +765,7 @@ async function runCollect(
 	signal: AbortSignal | undefined,
 	ownership: DispatchOwnership,
 	operatorMail?: OperatorMailChannel,
+	waitSliceMs?: number,
 ): Promise<ToolResult> {
 	const changes = observeDispatchChanges(deps.dispatch, operatorMail);
 	try {
@@ -795,6 +832,17 @@ async function runCollect(
 				};
 			}
 			if (elapsed >= timeoutMs) {
+				if (waitSliceMs !== undefined) {
+					const handle =
+						batchId.length > 0
+							? `monitor(mode="collect", batch_id=${JSON.stringify(batchId)})`
+							: `monitor(mode="collect", run_ids=${JSON.stringify(runIds)})`;
+					return {
+						...result,
+						output: `${result.output}\n\ncollect waited ${elapsed}ms and yielded at the ${waitSliceMs}ms cache-TTL wait slice to keep the provider prompt cache warm; the runs keep running normally. Continue waiting with ${handle}.`,
+						details: { ...result.details, timedOut: true, waitedMs: elapsed, waitSliced: true, waitSliceMs },
+					};
+				}
 				return {
 					...result,
 					output: `${result.output}\n\ncollect waited ${elapsed}ms; the runs keep running normally.`,
@@ -844,13 +892,16 @@ export function createMonitorTool(deps: MonitorToolDeps): BuiltinToolSurface {
 			}
 			const batchArg = typeof args.batch_id === "string" ? args.batch_id.trim() : "";
 			if (mode !== "list" && isFleetRootId(runId) && batchArg.length === 0) {
+				const fallback = mode === "collect" ? COLLECT_DEFAULT_TIMEOUT_MS : WAIT_DEFAULT_TIMEOUT_MS;
+				const waitTimeout =
+					mode === "wait" || mode === "collect"
+						? effectiveWaitTimeout(args.timeout_ms, fallback, options?.promptCacheTtlMs)
+						: { timeoutMs: boundedTimeout(args.timeout_ms, fallback), waitSliceMs: undefined };
 				return monitorFleetRoot({
 					rootId: runId,
 					mode,
-					timeoutMs: boundedTimeout(
-						args.timeout_ms,
-						mode === "collect" ? COLLECT_DEFAULT_TIMEOUT_MS : WAIT_DEFAULT_TIMEOUT_MS,
-					),
+					timeoutMs: waitTimeout.timeoutMs,
+					...(waitTimeout.waitSliceMs !== undefined ? { waitSliceMs: waitTimeout.waitSliceMs } : {}),
 					signal: options?.signal,
 					ownership: ownershipFor(deps, options),
 					...(deps.fleetRuns !== undefined ? { onCollected: deps.fleetRuns.markCollected } : {}),
@@ -893,9 +944,20 @@ export function createMonitorTool(deps: MonitorToolDeps): BuiltinToolSurface {
 				if (batchId.length === 0 && runIds.length === 0) {
 					return { kind: "error", message: "monitor: mode=collect requires batch_id or a non-empty run_ids array" };
 				}
-				const timeoutMs = boundedTimeout(args.timeout_ms, COLLECT_DEFAULT_TIMEOUT_MS);
+				const { timeoutMs, waitSliceMs } = effectiveWaitTimeout(
+					args.timeout_ms,
+					COLLECT_DEFAULT_TIMEOUT_MS,
+					options?.promptCacheTtlMs,
+				);
 				if (batchId.startsWith(BACKGROUND_SHELL_PREFIX)) {
-					return collectBackgroundShell(deps.backgroundWork, batchId, timeoutMs, options?.signal, options?.operatorMail);
+					return collectBackgroundShell(
+						deps.backgroundWork,
+						batchId,
+						timeoutMs,
+						options?.signal,
+						options?.operatorMail,
+						waitSliceMs,
+					);
 				}
 				return runCollect(
 					deps,
@@ -905,6 +967,7 @@ export function createMonitorTool(deps: MonitorToolDeps): BuiltinToolSurface {
 					options?.signal,
 					ownershipFor(deps, options),
 					options?.operatorMail,
+					waitSliceMs,
 				);
 			}
 			if (runId.length === 0) {
@@ -921,13 +984,19 @@ export function createMonitorTool(deps: MonitorToolDeps): BuiltinToolSurface {
 				};
 			}
 			if (mode === "wait") {
+				const { timeoutMs, waitSliceMs } = effectiveWaitTimeout(
+					args.timeout_ms,
+					WAIT_DEFAULT_TIMEOUT_MS,
+					options?.promptCacheTtlMs,
+				);
 				return runWait(
 					deps,
 					runId,
-					boundedTimeout(args.timeout_ms, WAIT_DEFAULT_TIMEOUT_MS),
+					timeoutMs,
 					options?.signal,
 					ownershipFor(deps, options),
 					options?.operatorMail,
+					waitSliceMs,
 				);
 			}
 			const ownership = ownershipFor(deps, options);

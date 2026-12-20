@@ -141,6 +141,7 @@ async function waitForSeal(
 	timeoutMs: number,
 	signal: AbortSignal | undefined,
 	operatorMail?: OperatorMailChannel,
+	waitSliceMs?: number,
 ): Promise<ToolResult> {
 	const startedAt = performance.now();
 	let current = view;
@@ -172,6 +173,24 @@ async function waitForSeal(
 				};
 			}
 			if (elapsed >= timeoutMs) {
+				if (waitSliceMs !== undefined) {
+					return {
+						kind: "ok",
+						output: [
+							...runningLines(current),
+							`${mode} waited ${elapsed}ms and yielded at the ${waitSliceMs}ms cache-TTL wait slice to keep the provider prompt cache warm: fleet root ${rootId} keeps running normally. Continue waiting with monitor(mode=${JSON.stringify(mode)}, run_id=${JSON.stringify(rootId)}).`,
+						].join("\n"),
+						details: {
+							...viewDetails(current),
+							mode,
+							timedOut: true,
+							complete: false,
+							waitedMs: elapsed,
+							waitSliced: true,
+							waitSliceMs,
+						},
+					};
+				}
 				return {
 					kind: "ok",
 					output: [
@@ -228,6 +247,7 @@ export async function monitorFleetRoot(input: {
 	rootId: string;
 	mode: FleetRootMonitorMode;
 	timeoutMs: number;
+	waitSliceMs?: number;
 	signal: AbortSignal | undefined;
 	ownership: DispatchOwnership;
 	/** A wait or collect returned the sealed result, so the root no longer waits to be collected. */
@@ -251,7 +271,15 @@ export async function monitorFleetRoot(input: {
 		};
 	}
 	if (mode === "wait" || mode === "collect") {
-		const result = await waitForSeal(rootId, view, mode, input.timeoutMs, input.signal, input.operatorMail);
+		const result = await waitForSeal(
+			rootId,
+			view,
+			mode,
+			input.timeoutMs,
+			input.signal,
+			input.operatorMail,
+			input.waitSliceMs,
+		);
 		if (
 			(result.kind === "ok" && result.details?.complete === true && result.details.fleetEnd !== undefined) ||
 			result.details?.state === "result_not_saved"
