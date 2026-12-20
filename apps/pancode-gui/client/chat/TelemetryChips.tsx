@@ -44,15 +44,15 @@ export const TelemetryChips = memo(function TelemetryChips({
 	const capabilities = useSessionCapabilities(client, sessionId, open);
 	const ledger = useContextLedger(client, sessionId, open && !!capabilities.data?.context);
 	const usage = useSessionUsage(client, sessionId, open && !!capabilities.data?.telemetry);
-	const telemetry = useSessionTelemetry(client, sessionId);
+	const telemetryUsage = useSessionTelemetry(client, sessionId, "usage");
 	// The live hint's ledger carries the same server displays as the ledger read (#434).
-	const live = telemetry?.usage?.context;
+	const live = telemetryUsage?.context;
 	const meter = ledger.data ? contextMeter(ledger.data) : live ? contextMeter(live) : null;
 	const cold = useTelemetrySession(client, sessionId, true);
-	const context = telemetry?.usage?.session?.context ?? cold.data?.context;
+	const context = telemetryUsage?.session?.context ?? cold.data?.context;
 	const spend = sessionSpend({
 		usage: usage.data,
-		live: turns.at(-1)?.status === "running" || !usage.data || usage.isPlaceholderData ? telemetry?.usage : undefined,
+		live: turns.at(-1)?.status === "running" || !usage.data || usage.isPlaceholderData ? telemetryUsage : undefined,
 		cold: cold.data,
 	});
 	const figures = chipFigures(spend);

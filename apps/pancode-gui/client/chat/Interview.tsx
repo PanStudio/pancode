@@ -17,6 +17,7 @@ import {
 	answerReady,
 	blankInterview,
 	type InterviewDraft,
+	interviewNext,
 	interviewSubmission,
 	restoredAnswers,
 	selectInterviewChoice,
@@ -109,6 +110,7 @@ function InterviewDialog({
 	const [cancelRequested, setCancelRequested] = useState(false);
 	const dialog = useRef<HTMLDialogElement>(null);
 	const heading = useRef<HTMLHeadingElement>(null);
+	const stepsNav = useRef<HTMLElement>(null);
 	const submitting = useRef(false);
 	const submitted = useRef<{ body: string; key: string; grantId: string | null } | null>(null);
 	const title = useId();
@@ -121,7 +123,12 @@ function InterviewDialog({
 	}, []);
 	// A newly displayed question or confirmation receives a readable focus target.
 	// biome-ignore lint/correctness/useExhaustiveDependencies: these state changes replace the visible heading.
-	useEffect(() => heading.current?.focus(), [index, review, cancelRequested]);
+	useEffect(() => {
+		heading.current?.focus();
+		stepsNav.current
+			?.querySelector<HTMLElement>('[aria-current="step"]')
+			?.scrollIntoView({ block: "nearest", inline: "nearest" });
+	}, [index, review, cancelRequested]);
 	useEffect(() => {
 		try {
 			sessionStorage.setItem(`${INTERVIEW_DRAFT_PREFIX}${round.id}`, JSON.stringify(answers));
@@ -188,6 +195,7 @@ function InterviewDialog({
 	const question = round.questions[index];
 	const answer = answers[index];
 	if (!question || !answer) return null;
+	const nextStep = interviewNext(round.questions, answers, index);
 	const edit = (next: InterviewDraft) =>
 		setAnswers((previous) => previous.map((answer, at) => (at === index ? next : answer)));
 	return createPortal(
@@ -219,7 +227,7 @@ function InterviewDialog({
 				</div>
 			</header>
 			<div className="interview-dialog__layout">
-				<nav className="interview-dialog__steps" aria-label="Interview questions">
+				<nav ref={stepsNav} className="interview-dialog__steps" aria-label="Interview questions">
 					<p>
 						{completed} of {round.questions.length} answered
 					</p>
@@ -378,9 +386,13 @@ function InterviewDialog({
 								className="primary"
 								type="button"
 								disabled={!answerReady(question, answer) || send.isPending}
-								onClick={() => (index < round.questions.length - 1 ? move(index + 1) : setReview(true))}
+								onClick={() => (nextStep === "review" ? setReview(true) : move(nextStep))}
 							>
-								{index < round.questions.length - 1 ? "Next question" : "Review answers"}
+								{nextStep === "review" || nextStep === index
+									? "Review answers"
+									: nextStep === index + 1
+										? "Next question"
+										: "Next unanswered"}
 								<Icon name="chevronRight" />
 							</button>
 						)}

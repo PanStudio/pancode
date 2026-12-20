@@ -14,7 +14,7 @@
  *    diff that merely stops looks complete.
  */
 
-import { memo, type ReactNode, useEffect, useMemo, useState } from "react";
+import { memo, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
 import {
 	type DiffCodeRow,
 	type DiffDocument,
@@ -496,18 +496,31 @@ function useDiffCodeHighlight(
 	return null;
 }
 
+const DiffDocCopy = memo(function DiffDocCopy({ doc }: { doc: DiffDocument }) {
+	const text = useMemo(() => diffDocCopyText(doc), [doc]);
+	return <CopyButton text={text} label="Copy diff" />;
+});
+
+const ParsedDiffCopy = memo(function ParsedDiffCopy({ diff }: { diff: ParsedDiff }) {
+	const text = useMemo(() => diffCopyText(diff), [diff]);
+	return <CopyButton text={text} label="Copy diff" />;
+});
+
 function DiffCodeRows({
 	rows,
 	path,
 	languageHint,
+	ariaLabel,
 }: {
 	rows: readonly DiffViewRow[];
 	path: string | null;
 	languageHint: string | null | undefined;
+	ariaLabel: string;
 }) {
 	const highlighted = useDiffCodeHighlight(rows, path, languageHint);
 	return (
-		<div className="diff__grid diff__grid--code" role="presentation">
+		// biome-ignore lint/a11y/noNoninteractiveTabindex: Scrollable diff grid accepts keyboard focus for two-axis scrolling.
+		<section className="diff__grid diff__grid--code" tabIndex={0} aria-label={ariaLabel}>
 			{rows.map((row, index) => {
 				const lineTokens = highlighted?.get(index) ?? null;
 				return (
@@ -523,19 +536,22 @@ function DiffCodeRows({
 					</div>
 				);
 			})}
-		</div>
+		</section>
 	);
 }
 
 function DiffPairedOrSingleRows({
 	rows,
 	variant,
+	ariaLabel,
 }: {
 	rows: readonly DiffViewRow[];
 	variant: "prose" | "structured" | "table";
+	ariaLabel: string;
 }) {
 	return (
-		<div className={`diff__grid diff__grid--${variant}`} role="presentation">
+		// biome-ignore lint/a11y/noNoninteractiveTabindex: Scrollable diff grid accepts keyboard focus for two-axis scrolling.
+		<section className={`diff__grid diff__grid--${variant}`} tabIndex={0} aria-label={ariaLabel}>
 			{rows.map((row, index) => {
 				if (row.kind === "change" && row.secondaryText !== undefined) {
 					return (
@@ -572,7 +588,7 @@ function DiffPairedOrSingleRows({
 					</div>
 				);
 			})}
-		</div>
+		</section>
 	);
 }
 
@@ -608,6 +624,7 @@ function DiffDocumentView({ panel, doc, detail }: { panel: DiffPanel; doc: DiffD
 
 	const isCodeLike = doc.body.kind === "code" || doc.body.kind === "fallback";
 	const variant = doc.body.kind === "prose" ? "prose" : doc.body.kind === "structured" ? "structured" : "table";
+	const gridLabel = pathDetail ? `Diff for ${pathDetail}` : "Diff";
 
 	return (
 		<div className={`diff is-${panel.provenance} is-kind-${doc.kind}`}>
@@ -618,14 +635,14 @@ function DiffDocumentView({ panel, doc, detail }: { panel: DiffPanel; doc: DiffD
 					<StatusMark tone={tone} label={panel.label} detail={pathDetail} />
 				)}
 				<span className="diff__counts">{view.headline}</span>
-				<CopyButton text={diffDocCopyText(doc)} label="Copy diff" />
+				<DiffDocCopy doc={doc} />
 			</div>
 			{panel.note === null ? null : <p className="diff__note">{panel.note}</p>}
 			{view.rows.length > 0 ? (
 				isCodeLike ? (
-					<DiffCodeRows rows={view.rows} path={pathDetail} languageHint={languageHint} />
+					<DiffCodeRows rows={view.rows} path={pathDetail} languageHint={languageHint} ariaLabel={gridLabel} />
 				) : (
-					<DiffPairedOrSingleRows rows={view.rows} variant={variant} />
+					<DiffPairedOrSingleRows rows={view.rows} variant={variant} ariaLabel={gridLabel} />
 				)
 			) : null}
 			{view.truncated ? (
@@ -647,12 +664,13 @@ function ChangedText({ text, span }: { text: string; span: ChangeSpan | undefine
 	);
 }
 
-function DiffRows({ diff, plan }: { diff: ParsedDiff; plan: CollapsePlan }) {
+function DiffRows({ diff, plan, ariaLabel }: { diff: ParsedDiff; plan: CollapsePlan; ariaLabel: string }) {
 	const rows = diff.rows.slice(plan.start, plan.end + 1);
 	// Over the whole diff, so a pair split by the collapsed window keeps its emphasis.
 	const spans = useMemo(() => changeSpans(diff.rows), [diff.rows]);
 	return (
-		<div className="diff__grid" role="presentation">
+		// biome-ignore lint/a11y/noNoninteractiveTabindex: Scrollable diff grid accepts keyboard focus for two-axis scrolling.
+		<section className="diff__grid" tabIndex={0} aria-label={ariaLabel}>
 			{rows.map((row) => (
 				// `row.id` is assigned by the parser, which is where the identity
 				// decision belongs. See DiffRow in diff-model.ts.
@@ -668,7 +686,7 @@ function DiffRows({ diff, plan }: { diff: ParsedDiff; plan: CollapsePlan }) {
 					</code>
 				</div>
 			))}
-		</div>
+		</section>
 	);
 }
 
@@ -680,6 +698,7 @@ export const DiffView = memo(function DiffView({
 	detail?: OutputDetail;
 }) {
 	const [expanded, setExpanded] = useState(false);
+	const toggleRef = useRef<HTMLButtonElement>(null);
 	if (panel.doc !== undefined && panel.doc !== null) {
 		return <DiffDocumentView panel={panel} doc={panel.doc} detail={detail} />;
 	}
@@ -747,7 +766,7 @@ export const DiffView = memo(function DiffView({
 					/>
 				)}
 				{counts === null ? null : <span className="diff__counts">{counts}</span>}
-				<CopyButton text={diffCopyText(diff)} label="Copy diff" />
+				<ParsedDiffCopy diff={diff} />
 			</div>
 			{panel.note === null ? null : <p className="diff__note">{panel.note}</p>}
 			{diff.format === "unparsed" ? (
@@ -756,10 +775,25 @@ export const DiffView = memo(function DiffView({
 				</p>
 			) : null}
 			{diff.noNewlineAtEof ? <p className="diff__note">The file does not end with a newline.</p> : null}
-			<DiffRows diff={diff} plan={rendered} />
-			{plan.collapsed && !showAll ? (
-				<button type="button" className="diff__more" onClick={() => setExpanded(true)}>
-					Show all {diff.rows.length} lines
+			<DiffRows diff={diff} plan={rendered} ariaLabel={panel.path ? `Diff for ${panel.path}` : "Diff"} />
+			{plan.collapsed ? (
+				<button
+					ref={toggleRef}
+					type="button"
+					className="diff__more"
+					aria-expanded={expanded}
+					onClick={() => {
+						const collapsing = expanded;
+						setExpanded(!collapsing);
+						requestAnimationFrame(() => {
+							if (collapsing) toggleRef.current?.scrollIntoView({ block: "nearest" });
+							if (document.activeElement === document.body || document.activeElement === toggleRef.current) {
+								toggleRef.current?.focus();
+							}
+						});
+					}}
+				>
+					{expanded ? "Show fewer lines" : `Show all ${diff.rows.length} lines`}
 				</button>
 			) : null}
 			{diff.truncated ? (

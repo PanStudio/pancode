@@ -647,7 +647,7 @@ export class SessionService {
 		return value;
 	}
 	async ledgerCommand(id: string, action: "label" | "delete", workspaceId?: string, label?: string) {
-		const workspace = workspaceId ?? this.supervisor.get(id).workspaceId;
+		const workspace = workspaceId ?? this.supervisor.workspaceIdFor(id);
 		const row = await this.find(workspace, id);
 		if (action === "label" && row.unreadable)
 			throw new AppProblem("conflict", "An unreadable session cannot be renamed.");

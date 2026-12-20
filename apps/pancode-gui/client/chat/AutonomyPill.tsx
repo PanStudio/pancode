@@ -44,7 +44,7 @@ export function AutonomyPill({
 	chord: boolean;
 }) {
 	const queries = useQueryClient();
-	const pushed = useSessionTelemetry(client, sessionId)?.autonomy;
+	const pushed = useSessionTelemetry(client, sessionId, "autonomy");
 	const panel = useRef<HTMLDetailsElement>(null);
 	const [open, setOpen] = useState(false);
 	const [confirming, setConfirming] = useState(false);

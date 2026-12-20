@@ -114,3 +114,8 @@ export function soloActivity(
 		presentTool(only, workspaceRoot === undefined ? {} : { workspaceRoot }).body !== "diff"
 	);
 }
+
+export function longRequestPreview(text: string): string | null {
+	if (text.length <= 900 && text.split("\n", 11).length <= 10) return null;
+	return `${text.split("\n", 7).slice(0, 6).join("\n").slice(0, 600).trimEnd()}…`;
+}

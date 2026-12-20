@@ -170,14 +170,16 @@ export function useFollowLatest(
 
 	const setFollow = useCallback(
 		(next: boolean) => {
+			const changed = followingRef.current !== next;
 			followingRef.current = next;
 			const element = scrollRef.current;
-			if (element !== null) {
+			const nextAttr = next ? "on" : "away";
+			if (element !== null && (changed || element.dataset.followLatest !== nextAttr)) {
 				originalAnchor.current ??= element.style.overflowAnchor;
 				const anchor = originalAnchor.current;
 				element.style.overflowAnchor = next ? "none" : anchor;
 				// Read by follow-latest.css: a region the reader has left makes room for the jump control.
-				element.dataset.followLatest = next ? "on" : "away";
+				element.dataset.followLatest = nextAttr;
 			}
 			setFollowing((current) => (current === next ? current : next));
 			if (next) setUnseen(false);
@@ -198,7 +200,6 @@ export function useFollowLatest(
 		let shrunk: { readonly to: number; readonly at: number } | null = null;
 		const shrunkTo = () => (shrunk !== null && performance.now() - shrunk.at < CLAMP_WINDOW_MS ? shrunk.to : null);
 		const intended = () => pressed || performance.now() - intentAt < INTENT_MS;
-		const atBottom = () => element.scrollHeight - element.scrollTop - element.clientHeight <= BOTTOM_TOLERANCE_PX;
 		const readBelow = () => setBelow(hasContentBelow(element));
 		const pin = () => {
 			element.scrollTop = element.scrollHeight;
@@ -206,10 +207,11 @@ export function useFollowLatest(
 			viewportHeight = element.clientHeight;
 		};
 		const onScroll = () => {
-			readBelow();
 			const top = element.scrollTop;
 			const height = element.clientHeight;
 			const contentHeight = element.scrollHeight;
+			const remaining = contentHeight - top - height;
+			setBelow(remaining > 1);
 			// Focusing a growing composer can nudge scrollTop a few pixels before
 			// ResizeObserver pins the shorter viewport. Keep that resize at the live
 			// edge; a larger upward move still belongs to the reader.
@@ -222,8 +224,10 @@ export function useFollowLatest(
 				return;
 			}
 			viewportHeight = height;
-			if (atBottom()) {
-				markPinned(element);
+			if (remaining <= BOTTOM_TOLERANCE_PX) {
+				programmaticTop.current = top;
+				pinnedHeight.current = contentHeight;
+				pinnedViewport.current = height;
 				setFollow(true);
 				return;
 			}

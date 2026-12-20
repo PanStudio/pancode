@@ -297,10 +297,13 @@ export function FleetPage({ client }: { client: Client }) {
 			</p>
 			<InspectionSummary
 				figures={[
-					{ label: "Fleet executions loaded", value: loadedRoots.length },
+					{ label: "Fleet executions loaded", value: roots.data && !roots.isRefetchError ? loadedRoots.length : "—" },
 					{ label: "Collectives recorded", value: collectives.data ? loadedCollectives.length : "—" },
-					{ label: "Worker dispatches loaded", value: loadedRuns.length },
-					{ label: "Run journals loaded", value: loadedJournals.length },
+					{ label: "Worker dispatches loaded", value: runs.data && !runs.isRefetchError ? loadedRuns.length : "—" },
+					{
+						label: "Run journals loaded",
+						value: journalRuns.data && !journalRuns.isRefetchError ? loadedJournals.length : "—",
+					},
 					{ label: "Council groups recorded", value: councils.data?.councils.length ?? "—" },
 					{ label: "Authenticated decisions", value: gates.data?.decisions.length ?? "—" },
 				]}

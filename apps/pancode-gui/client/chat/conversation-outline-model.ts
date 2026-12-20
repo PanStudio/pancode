@@ -85,8 +85,3 @@ export function findConversation(entries: readonly ConversationEntry[], query: s
 		: entries;
 	return { rows: matching.slice(0, 100), total: matching.length, query: needle };
 }
-
-export function longRequestPreview(text: string): string | null {
-	if (text.length <= 900 && text.split("\n", 11).length <= 10) return null;
-	return `${text.split("\n", 7).slice(0, 6).join("\n").slice(0, 600).trimEnd()}…`;
-}

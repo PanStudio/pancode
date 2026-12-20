@@ -493,7 +493,14 @@
 	.wb-task__state {
 		flex: 1 0 100%;
 		padding-inline-start: calc(16px + var(--space-2));
+		white-space: normal;
 	}
+}
+.wb-task:is([data-state="approval"], [data-state="question"]) .wb-task__state {
+	color: var(--action-fg);
+}
+.wb-task[data-selected="true"]:is([data-state="approval"], [data-state="question"]) .wb-task__state {
+	color: var(--ink);
 }
 .wb-task__menu {
 	flex: none;

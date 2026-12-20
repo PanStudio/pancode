@@ -37,6 +37,7 @@ import {
 	sessionIdFromPath,
 	shortAge,
 	showsSettingsRail,
+	sidebarRows,
 	systemDetail,
 	type TaskRow,
 	taskRowState,
@@ -278,7 +279,8 @@ export function SessionSidebar({
 						))}
 						{ordered.length > shown ? (
 							<button type="button" className="wb-more" onClick={() => setShown((count) => count + PROJECTS_SHOWN)}>
-								Show {ordered.length - shown} more {ordered.length - shown === 1 ? "workspace" : "workspaces"}
+								Show {Math.min(PROJECTS_SHOWN, ordered.length - shown)} more{" "}
+								{Math.min(PROJECTS_SHOWN, ordered.length - shown) === 1 ? "workspace" : "workspaces"}
 							</button>
 						) : null}
 					</section>
@@ -350,8 +352,8 @@ function ProjectGroup({
 		enabled: expanded,
 	});
 	const rows = useMemo(
-		() => taskRows(workspace.id, sessions, history.data ?? []),
-		[workspace.id, sessions, history.data],
+		() => sidebarRows(taskRows(workspace.id, sessions, history.data ?? []), activeTask),
+		[workspace.id, sessions, history.data, activeTask],
 	);
 	// Keep the selected task visible even when it is older than the page of rows shown.
 	const visible = visibleTaskCount(limit, rows, activeTask);
@@ -438,7 +440,7 @@ function ProjectGroup({
 					{rows.length > visible ? (
 						<li>
 							<button type="button" className="wb-more" onClick={() => setLimit(visible + TASKS_PER_PROJECT)}>
-								Show {rows.length - visible} more
+								Show {Math.min(TASKS_PER_PROJECT, rows.length - visible)} more
 							</button>
 						</li>
 					) : null}
@@ -480,7 +482,7 @@ function TaskItem({
 			{/* State stays in its own slot so hover, focus and touch never hide what distinguishes waiting from running. */}
 			{row.liveElsewhere ? (
 				<span className="wb-task__state">Live</span>
-			) : row.state === "waiting" || row.state === "paused" ? (
+			) : row.state === "waiting" || row.state === "paused" || row.state === "approval" || row.state === "question" ? (
 				<span className="wb-task__state">{label}</span>
 			) : (
 				<>

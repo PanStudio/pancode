@@ -319,7 +319,7 @@ export function EvidencePage({ client }: { client: Client }) {
 					Refresh evidence
 				</button>
 			</div>
-			{inventory.isPending && <p>Reading evidence…</p>}
+			{inventory.isPending && <p role="status">Reading evidence…</p>}
 			{inventory.error && (
 				<InspectionError
 					title="Evidence inventory unavailable"
@@ -397,7 +397,7 @@ export function EvidenceDetail({ client }: { client: Client }) {
 		<section className="run-inspection">
 			<Link to={listDestination("/evidence", search, ["q", "verdict", "sort"])}>← Evidence inventory</Link>
 			<PanelHeading panel={PANELS.evidenceBundle} level={1} title={data ? evidenceRunLabel(data.run) : "Run evidence"} />
-			{detail.isPending && <p>Reading evidence…</p>}
+			{detail.isPending && <p role="status">Reading evidence…</p>}
 			{detail.error && (
 				<>
 					<InspectionError

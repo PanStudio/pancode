@@ -48,13 +48,21 @@ export function workerGraph(items: readonly FleetItem[], server?: readonly Sessi
 			missingParent: parent && !known.has(parent) ? parent : null,
 		};
 	});
+	const childrenByParent = new Map<string, WorkerNode[]>();
+	for (const node of nodes) {
+		if (node.parentRunId === null) continue;
+		const children = childrenByParent.get(node.parentRunId);
+		if (children) children.push(node);
+		else childrenByParent.set(node.parentRunId, [node]);
+	}
 	const ordered: WorkerNode[] = [];
 	const emitted = new Set<string>();
 	const emit = (node: WorkerNode) => {
 		if (emitted.has(node.run.runId)) return;
 		emitted.add(node.run.runId);
 		ordered.push(node);
-		for (const child of nodes) if (child.parentRunId === node.run.runId) emit(child);
+		const children = childrenByParent.get(node.run.runId);
+		if (children) for (const child of children) emit(child);
 	};
 	for (const node of nodes) if (node.parentRunId === null || node.missingParent !== null) emit(node);
 	for (const node of nodes) emit(node);
@@ -65,6 +73,16 @@ export function workerGraph(items: readonly FleetItem[], server?: readonly Sessi
 		failed: runs.filter((run) => run.state === "failed").length,
 		canceled: runs.filter((run) => run.state === "canceled").length,
 	};
+}
+
+/**
+ * Labels the graph when the server overview does not supply a complete authoritative live run list,
+ * so the view reflects only the bounded recent fleet feed.
+ */
+export function workerCoverage(
+	workers: { count: number; runs: readonly SessionWorkerRun[] | undefined } | undefined,
+): string | null {
+	return workers?.runs !== undefined && workers.runs.length === workers.count ? null : "Recent activity only";
 }
 
 /**

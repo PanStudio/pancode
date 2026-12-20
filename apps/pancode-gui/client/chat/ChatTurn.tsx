@@ -18,7 +18,7 @@
  * above it reads as the model having spoken unprompted.
  */
 
-import { lazy, memo, Suspense } from "react";
+import { lazy, memo, Suspense, useMemo } from "react";
 import type { Permission } from "../../contracts/permissions.js";
 import type { SessionSnapshot, TimelineItem, Turn } from "../../contracts/sessions.js";
 import type { Client } from "../api/client.js";
@@ -38,7 +38,6 @@ import {
 	turnStartedAt,
 } from "./chat-turn.js";
 import { turnOutcome } from "./composer-model.js";
-import { longRequestPreview } from "./conversation-outline-model.js";
 import type { HealthRow } from "./health.js";
 import { isLive, LIVE_GLYPHS, LIVE_TONES, type LiveStatus, livePlaceholder, liveStatus } from "./live-status.js";
 import { MessageActions, TurnOutcome } from "./message-actions.js";
@@ -48,7 +47,7 @@ import { ReasoningDisclosure } from "./Reasoning.js";
 import { WorkerRunRecord } from "./RunRecordLine.js";
 import { TurnChanges } from "./TurnChanges.js";
 import { describeTool } from "./tool-presentation.js";
-import { turnChip } from "./transcript-view-model.js";
+import { longRequestPreview, turnChip } from "./transcript-view-model.js";
 import { type ChatSegment, type ChatTurn, sameTurnView } from "./turns.js";
 import "./chat-turn.css";
 import "./session-states.css";
@@ -80,6 +79,8 @@ export interface ChatTurnProps {
 }
 
 function sameChatTurn(previous: ChatTurnProps, next: ChatTurnProps): boolean {
+	if (previous.client !== next.client) return false;
+	if (previous.workspaceRoot !== next.workspaceRoot) return false;
 	if (previous.row !== next.row) return false;
 	if (previous.liveWorkers !== next.liveWorkers) return false;
 	if (previous.notices !== next.notices) return false;
@@ -153,7 +154,8 @@ export const ChatTurnView = memo(function ChatTurnView({
 	const startedAt = turnStartedAt(row);
 	const prompt = request.missing ? null : request.text;
 	const requestPreview = prompt === null ? null : longRequestPreview(prompt);
-	const response = responseText(turn);
+	const response = useMemo(() => responseText(turn), [turn]);
+	const chunks = useMemo(() => segmentChunks(turn.segments), [turn.segments]);
 	return (
 		<article
 			className={`chat-turn${live ? " is-live" : " is-settled"}${turn.origin === "replay" ? " is-replay" : ""}`}
@@ -232,7 +234,7 @@ export const ChatTurnView = memo(function ChatTurnView({
 							<span aria-hidden="true">{LIVE_GLYPHS[status.state]}</span> {livePlaceholder(status)}
 						</p>
 					) : null}
-					{segmentChunks(turn.segments).map((chunk, index) => {
+					{chunks.map((chunk, index) => {
 						const first = index * SEGMENT_CHUNK;
 						const liveIndex = live ? turn.segments.length - 1 : -1;
 						return (

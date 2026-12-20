@@ -14,7 +14,11 @@ import type { Client } from "./client.js";
 import { clock } from "./clock.js";
 import { FrameEventBuffer } from "./frame-buffer.js";
 import { finishedOperationInvalidations } from "./operation-request-model.js";
-import { CONTEXT_OPERATION_REFRESH_KEYS, matchesSessionReadPrefix } from "./session-refresh-model.js";
+import {
+	CONFIGURED_REFRESH_KEYS,
+	CONTEXT_OPERATION_REFRESH_KEYS,
+	matchesSessionReadPrefix,
+} from "./session-refresh-model.js";
 import { advanceSessionReadScope, resetSessionBuffers, SESSION_CACHES, sessionBuffer } from "./sessions.js";
 import { releaseStreamReads } from "./stream-gate.js";
 
@@ -28,6 +32,10 @@ const LAUNCH_FRESH_MS = 10_000;
  */
 const OVERVIEW_COALESCE_MS = 150;
 const runtimeKeys = new Set(["session", "session-control", "operation", ...SESSION_CACHES]);
+const RESUME_SESSION_CACHES: ReadonlySet<string> = new Set(SESSION_CACHES);
+const RESET_SESSION_CACHES: ReadonlySet<string> = new Set(
+	SESSION_CACHES.filter((key) => key !== "session-capabilities"),
+);
 
 /** The monotonic clock and the one-shot timer behind the telemetry refresh throttle. */
 interface RefreshTimers {
@@ -335,7 +343,8 @@ export function subscribe(
 			if (event.type === "app.launch" && clock.now() - Date.parse(event.at) < LAUNCH_FRESH_MS)
 				launched = event.payload.path;
 		}
-		for (const id of new Set([...resumed, ...reset])) advanceSessionReadScope(id);
+		const scopeChanged = new Set([...resumed, ...reset]);
+		for (const id of scopeChanged) advanceSessionReadScope(id);
 		for (const [id, state] of snapshots) queries.setQueryData<SessionSnapshot>(["session", id], state);
 		// Equal-valued telemetry still supersedes an older in-flight read.
 		for (const id of contextPushes.keys())
@@ -345,15 +354,16 @@ export function subscribe(
 			if (state) projectAutonomy(state);
 		}
 		for (const id of gaps) void queries.invalidateQueries({ queryKey: ["session", id] }, { cancelRefetch: false });
-		for (const id of new Set([...resumed, ...reset]))
-			for (const key of SESSION_CACHES) {
-				// A branch switch runs inside the same agent process, so what that process announced still holds. Dropping it
-				// unmounted every surface it gates until the re-read landed, the branch panel and its focused heading too.
-				if (key === "session-capabilities" && !resumed.has(id)) continue;
-				void queries.cancelQueries({ queryKey: [key, id] });
-				// A replacement runtime or branch cannot inherit the previous read's successful data.
-				void queries.resetQueries({ queryKey: [key, id] });
-			}
+		for (const id of scopeChanged) {
+			// A branch switch runs inside the same agent process, so what that process announced still holds. Dropping it
+			// unmounted every surface it gates until the re-read landed, the branch panel and its focused heading too.
+			const topics = resumed.has(id) ? RESUME_SESSION_CACHES : RESET_SESSION_CACHES;
+			const predicate = ({ queryKey }: { readonly queryKey: readonly unknown[] }) =>
+				matchesSessionReadPrefix(queryKey, id, topics);
+			void queries.cancelQueries({ predicate });
+			// A replacement runtime or branch cannot inherit the previous read's successful data.
+			void queries.resetQueries({ predicate });
+		}
 		for (const [id, keys] of refreshReads) {
 			if (keys.size === 0) continue;
 			if (keys.size === 1) {
@@ -386,10 +396,10 @@ export function subscribe(
 		for (const id of configured) {
 			const held = sessionBuffer(id);
 			if (!resumed.has(id) && (held.hasGap || !held.value?.telemetry?.autonomy)) refreshAutonomy(id);
-			for (const key of ["session-settings", "session-connections", "session-context"]) {
-				void queries.cancelQueries({ queryKey: [key, id] });
-				void queries.invalidateQueries({ queryKey: [key, id] });
-			}
+			const predicate = ({ queryKey }: { readonly queryKey: readonly unknown[] }) =>
+				matchesSessionReadPrefix(queryKey, id, CONFIGURED_REFRESH_KEYS);
+			void queries.cancelQueries({ predicate });
+			void queries.invalidateQueries({ predicate });
 		}
 		for (const entry of operations) {
 			if (entry.operation)

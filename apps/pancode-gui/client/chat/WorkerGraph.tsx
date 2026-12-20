@@ -3,7 +3,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { type CSSProperties, memo, useId, useMemo, useState } from "react";
 import { Link } from "react-router";
-import type { SessionSnapshot } from "../../contracts/sessions.js";
 import type { Client } from "../api/client.js";
 import { Icon } from "../design/icons.js";
 import { StatusMark, TONE_GLYPHS } from "../design/status.js";
@@ -25,6 +24,7 @@ import {
 	isLiveRun,
 } from "./fleet-facts.js";
 import { RunRecordLine } from "./RunRecordLine.js";
+import type { SessionPanelSlice } from "./session-panel-model.js";
 import {
 	dispatchRecordPath,
 	noticeClock,
@@ -33,6 +33,7 @@ import {
 	type TreeGuide,
 	treeGuides,
 	type WorkerNode,
+	workerCoverage,
 	workerGraph,
 } from "./worker-graph-model.js";
 import "./agents.css";
@@ -190,9 +191,10 @@ export const WorkerGraph = memo(function WorkerGraph({
 	session,
 }: {
 	client: Client;
-	session: SessionSnapshot;
+	session: SessionPanelSlice;
 }) {
 	const workers = useSessionWorkers(client, session.id);
+	const coverage = workerCoverage(workers);
 	const graph = useMemo(
 		() => workerGraph(session.fleet, workers?.runs, workers?.asOf),
 		[session.fleet, workers?.runs, workers?.asOf],
@@ -210,7 +212,7 @@ export const WorkerGraph = memo(function WorkerGraph({
 	const shown = liveOnly ? graph.nodes.filter((node) => isLiveRun(node.run)) : graph.nodes;
 	const depths = shownDepths(shown).map((depth) => Math.min(depth, MAX_DEPTH));
 	const guides = treeGuides(depths);
-	const running = session.turns.at(-1)?.status === "running";
+	const running = session.running;
 	const open = session.state === "open";
 	const steering =
 		open && steeringAffordances(capabilities.data).dispatch ? { client, sessionId: session.id } : undefined;
@@ -237,6 +239,7 @@ export const WorkerGraph = memo(function WorkerGraph({
 						</div>
 					) : null}
 				</dl>
+				{coverage ? <span className="agents-coverage">{coverage}</span> : null}
 				{graph.nodes.length > 0 ? (
 					<button type="button" className="agents-filter" aria-pressed={liveOnly} onClick={() => setLiveOnly(!liveOnly)}>
 						Active only
@@ -271,7 +274,7 @@ export const WorkerGraph = memo(function WorkerGraph({
 			{graph.nodes.length === 0 ? (
 				<p className="pane-empty agents-empty">No agents have been dispatched in this session.</p>
 			) : shown.length === 0 ? (
-				<p className="pane-empty agents-empty">Every dispatched agent has settled.</p>
+				<p className="pane-empty agents-empty">No active agents shown.</p>
 			) : null}
 			{notices.length > 0 ? (
 				<section className="agents-section agents-notices" aria-labelledby={noticesId}>
