@@ -677,7 +677,7 @@ index 829e32f..cf01c96 100644
  
          // Derive the window bg color from the currently-active panel's
 diff --git a/frontends/rioterm/src/screen/mod.rs b/frontends/rioterm/src/screen/mod.rs
-index 69df910..a91cf59 100644
+index 69df910..9202049 100644
 --- a/frontends/rioterm/src/screen/mod.rs
 +++ b/frontends/rioterm/src/screen/mod.rs
 @@ -7,6 +7,7 @@
@@ -972,7 +972,18 @@ index 69df910..a91cf59 100644
  
          let terminal = item.context().terminal.lock();
          let display_offset = terminal.display_offset();
-@@ -3457,17 +3447,22 @@ impl Screen<'_> {
+@@ -2856,6 +2846,10 @@ impl Screen<'_> {
+             window_origin,
+             at: std::time::Instant::now(),
+         });
++        #[cfg(target_os = "linux")]
++        if window.uses_integrated_csd() {
++            let _ = window.drag_window();
++        }
+         #[cfg(target_os = "macos")]
+         if self.allow_manual_dragging {
+             self.start_window_drag(window);
+@@ -3457,17 +3451,22 @@ impl Screen<'_> {
          }
      }
  
@@ -1000,7 +1011,7 @@ index 69df910..a91cf59 100644
      }
  
      #[inline]
-@@ -3483,12 +3478,43 @@ impl Screen<'_> {
+@@ -3483,12 +3482,43 @@ impl Screen<'_> {
  
      #[inline]
      pub fn mouse_report(&mut self, button: u8, state: ElementState) {
@@ -1046,7 +1057,7 @@ index 69df910..a91cf59 100644
  
          // Assure the mouse pos is not in the scrollback.
          if pos.row < 0 {
-@@ -3504,9 +3530,9 @@ impl Screen<'_> {
+@@ -3504,9 +3534,9 @@ impl Screen<'_> {
          if mode.contains(Mode::MOUSE_REPORT_X10) {
              if state == ElementState::Pressed && button <= 2 {
                  if mode.contains(Mode::SGR_MOUSE) {
@@ -1058,7 +1069,7 @@ index 69df910..a91cf59 100644
                  }
              }
  
-@@ -3528,18 +3554,24 @@ impl Screen<'_> {
+@@ -3528,18 +3558,24 @@ impl Screen<'_> {
  
          // Report mouse events.
          if mode.contains(Mode::SGR_MOUSE) {
@@ -1088,7 +1099,7 @@ index 69df910..a91cf59 100644
  
          let max_point = if utf8 { 2015 } else { 223 };
  
-@@ -3568,7 +3600,9 @@ impl Screen<'_> {
+@@ -3568,7 +3604,9 @@ impl Screen<'_> {
              msg.push(32 + 1 + row.0 as u8);
          }
  
@@ -1099,7 +1110,7 @@ index 69df910..a91cf59 100644
      }
  
      #[inline]
-@@ -3578,6 +3612,7 @@ impl Screen<'_> {
+@@ -3578,6 +3616,7 @@ impl Screen<'_> {
              self.mark_dirty();
          }
          if !is_focused {
@@ -1107,7 +1118,7 @@ index 69df910..a91cf59 100644
              let rc = &mut self.context_manager.current_mut().renderable_content;
              if !rc.is_blinking_cursor_visible {
                  rc.is_blinking_cursor_visible = true;
-@@ -3606,20 +3641,39 @@ impl Screen<'_> {
+@@ -3606,20 +3645,39 @@ impl Screen<'_> {
          }
      }
  
@@ -1151,7 +1162,7 @@ index 69df910..a91cf59 100644
  
          const MOUSE_WHEEL_UP: u8 = 64;
          const MOUSE_WHEEL_DOWN: u8 = 65;
-@@ -3638,7 +3692,7 @@ impl Screen<'_> {
+@@ -3638,7 +3696,7 @@ impl Screen<'_> {
              let lines = (self.mouse.accumulated_scroll.y / height).abs() as usize;
  
              for _ in 0..lines {
@@ -1160,7 +1171,7 @@ index 69df910..a91cf59 100644
              }
  
              let code = if new_scroll_x_px > 0. {
-@@ -3649,7 +3703,7 @@ impl Screen<'_> {
+@@ -3649,7 +3707,7 @@ impl Screen<'_> {
              let columns = (self.mouse.accumulated_scroll.x / width).abs() as usize;
  
              for _ in 0..columns {
@@ -1169,7 +1180,7 @@ index 69df910..a91cf59 100644
              }
          } else if mode.contains(Mode::ALT_SCREEN | Mode::ALTERNATE_SCROLL)
              && !self.modifiers.state().shift_key()
-@@ -3682,7 +3736,11 @@ impl Screen<'_> {
+@@ -3682,7 +3740,11 @@ impl Screen<'_> {
              }
  
              if !content.is_empty() {
@@ -1182,7 +1193,7 @@ index 69df910..a91cf59 100644
              }
          } else {
              self.mouse.accumulated_scroll.y +=
-@@ -3690,12 +3748,17 @@ impl Screen<'_> {
+@@ -3690,12 +3752,17 @@ impl Screen<'_> {
              let lines = (self.mouse.accumulated_scroll.y / height) as i32;
  
              if lines != 0 {
@@ -1206,7 +1217,7 @@ index 69df910..a91cf59 100644
              }
          }
  
-@@ -3881,7 +3944,7 @@ impl Screen<'_> {
+@@ -3881,7 +3948,7 @@ impl Screen<'_> {
      }
  
      pub(crate) fn render(&mut self) -> Option<crate::context::renderable::WindowUpdate> {
@@ -1215,7 +1226,7 @@ index 69df910..a91cf59 100644
          if self.renderer.is_window_focused {
              self.context_manager.clear_current_bell();
          }
-@@ -3916,6 +3979,7 @@ impl Screen<'_> {
+@@ -3916,6 +3983,7 @@ impl Screen<'_> {
              &mut self.context_manager,
              search_dfas,
          );
@@ -1223,7 +1234,7 @@ index 69df910..a91cf59 100644
  
          if self.renderer.custom_mouse_cursor {
              let scale = self.sugarloaf.scale_factor();
-@@ -3939,7 +4003,7 @@ impl Screen<'_> {
+@@ -3939,7 +4007,7 @@ impl Screen<'_> {
                  let cell_height = layout.cell.cell_height as f32;
                  let scale_factor = self.sugarloaf.scale_factor();
  
@@ -1232,7 +1243,7 @@ index 69df910..a91cf59 100644
                  let origin_x = panel_rect[0] + scaled_margin.left;
                  let origin_y = panel_rect[1] + scaled_margin.top;
  
-@@ -3970,10 +4034,15 @@ impl Screen<'_> {
+@@ -3970,10 +4038,15 @@ impl Screen<'_> {
                      &current.renderable_content.term_colors,
                      current.renderable_content.is_vi_mode,
                  );
@@ -1251,7 +1262,7 @@ index 69df910..a91cf59 100644
                  );
              }
          }
-@@ -4002,6 +4071,7 @@ impl Screen<'_> {
+@@ -4002,6 +4075,7 @@ impl Screen<'_> {
              struct PanelFrame {
                  route_id: usize,
                  layout_rect: [f32; 4],
@@ -1259,7 +1270,7 @@ index 69df910..a91cf59 100644
                  cols: u32,
                  rows: u32,
                  cell_w: f32,
-@@ -4080,9 +4150,9 @@ impl Screen<'_> {
+@@ -4080,9 +4154,9 @@ impl Screen<'_> {
                  preedit_line: Option<rio_grid::preedit::PreeditLine>,
              }
  
@@ -1271,7 +1282,7 @@ index 69df910..a91cf59 100644
              };
              // Snapshot the window's focused search match before the
              // per-context borrow below. `search_state` lives on
-@@ -4096,6 +4166,15 @@ impl Screen<'_> {
+@@ -4096,6 +4170,15 @@ impl Screen<'_> {
                  .contexts_mut()
                  .iter_mut()
              {
@@ -1287,7 +1298,7 @@ index 69df910..a91cf59 100644
                  let ctx = &mut item.val;
                  let dim = ctx.dimension;
                  // Canonical integer cell stride — single source of
-@@ -4199,7 +4278,8 @@ impl Screen<'_> {
+@@ -4199,7 +4282,8 @@ impl Screen<'_> {
                      .cursor_color(&term_colors, ctx.renderable_content.is_vi_mode);
                  panels.push(PanelFrame {
                      route_id: ctx.route_id,
@@ -1297,7 +1308,7 @@ index 69df910..a91cf59 100644
                      cols: ctx.renderable_content.columns.max(1) as u32,
                      rows: ctx.renderable_content.screen_lines.max(1) as u32,
                      cell_w,
-@@ -4234,6 +4314,10 @@ impl Screen<'_> {
+@@ -4234,6 +4318,10 @@ impl Screen<'_> {
                  self.ensure_grid(p.route_id, p.cols, p.rows);
              }
  
@@ -1308,7 +1319,7 @@ index 69df910..a91cf59 100644
              // --- emit cells + build uniforms per panel ---
              let window_size = self.sugarloaf.window_size();
              let font_library = self.sugarloaf.font_library().clone();
-@@ -4245,10 +4329,7 @@ impl Screen<'_> {
+@@ -4245,10 +4333,7 @@ impl Screen<'_> {
              // colors. single `load_color` path.
              let input_colorspace = self.sugarloaf.input_colorspace();
  
@@ -1320,7 +1331,7 @@ index 69df910..a91cf59 100644
  
              let rasterizer = &mut self.grid_rasterizer;
              let renderer_ref = &self.renderer;
-@@ -4615,14 +4696,29 @@ impl Screen<'_> {
+@@ -4615,14 +4700,29 @@ impl Screen<'_> {
                      input_colorspace,
                  };
  
@@ -1352,7 +1363,7 @@ index 69df910..a91cf59 100644
                  }
                  // A dropped frame (no drawable, e.g. right after wake)
                  // already consumed this frame's damage; without a retry
-@@ -4770,7 +4866,7 @@ impl Screen<'_> {
+@@ -4770,7 +4870,7 @@ impl Screen<'_> {
  
          // Panel origin: layout_rect is relative to root container,
          // add scaled_margin to get absolute screen position

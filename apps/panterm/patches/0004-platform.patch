@@ -4,7 +4,7 @@ Date: Sun, 20 Dec 2026 08:00:00 -0600
 Subject: [PATCH] panterm: platform hooks for menus, option keys, window identity and Wayland chrome
 
 diff --git a/frontends/rioterm/src/router/window.rs b/frontends/rioterm/src/router/window.rs
-index 043535d..fdd99e2 100644
+index 043535d..ccb2c99 100644
 --- a/frontends/rioterm/src/router/window.rs
 +++ b/frontends/rioterm/src/router/window.rs
 @@ -1,10 +1,8 @@
@@ -30,7 +30,7 @@ index 043535d..fdd99e2 100644
  
  pub fn create_window_builder(
      title: &str,
-@@ -73,14 +71,14 @@ pub fn create_window_builder(
+@@ -73,14 +71,22 @@ pub fn create_window_builder(
      {
          use rio_window::platform::x11::WindowAttributesExtX11;
          let app_name = app_id.unwrap_or(APPLICATION_ID);
@@ -44,10 +44,18 @@ index 043535d..fdd99e2 100644
          let app_name = app_id.unwrap_or(APPLICATION_ID);
 -        window_builder = window_builder.with_name(app_name.to_lowercase(), app_name);
 +        window_builder = window_builder.with_name(app_name, app_name);
++        // Only replace a client frame when the strip is always available.
++        // RequestServer still gets first refusal on SSD compositors.
++        #[cfg(target_os = "linux")]
++        if !quake && config.window.decorations == Decorations::Enabled
++            && config.navigation.chrome_band_reserved(1)
++        {
++            window_builder = window_builder.with_integrated_csd();
++        }
      }
  
      #[cfg(target_os = "windows")]
-@@ -150,27 +148,9 @@ pub fn create_window_builder(
+@@ -150,27 +156,9 @@ pub fn create_window_builder(
          window_builder = window_builder.with_cloaked(true);
      }
  
@@ -78,7 +86,7 @@ index 043535d..fdd99e2 100644
  
      window_builder
  }
-@@ -208,6 +188,7 @@ pub fn configure_window(winit_window: &Window, config: &Config) {
+@@ -208,6 +196,7 @@ pub fn configure_window(winit_window: &Window, config: &Config) {
              "both" => winit_window.set_option_as_alt(OptionAsAlt::Both),
              "left" => winit_window.set_option_as_alt(OptionAsAlt::OnlyLeft),
              "right" => winit_window.set_option_as_alt(OptionAsAlt::OnlyRight),
@@ -405,6 +413,165 @@ index 77de346..7951c40 100644
 +        self.platform_specific.option_as_alt
 +    }
  }
+diff --git a/rio-window/src/platform/wayland.rs b/rio-window/src/platform/wayland.rs
+index aa75bb2..7219b42 100644
+--- a/rio-window/src/platform/wayland.rs
++++ b/rio-window/src/platform/wayland.rs
+@@ -66,6 +66,9 @@
+
+ /// Additional methods on [`WindowAttributes`] that are specific to Wayland.
+ pub trait WindowAttributesExtWayland {
++    /// Draw client decorations in the application, if the server declines SSD.
++    fn with_integrated_csd(self) -> Self;
++
+     /// Build window with the given name.
+     ///
+     /// The `general` name sets an application ID, which should match the `.desktop`
+@@ -77,6 +80,11 @@
+ }
+
+ impl WindowAttributesExtWayland for WindowAttributes {
++    fn with_integrated_csd(mut self) -> Self {
++        self.platform_specific.integrated_csd = true;
++        self
++    }
++
+     #[inline]
+     fn with_name(
+         mut self,
+diff --git a/rio-window/src/platform_impl/linux/mod.rs b/rio-window/src/platform_impl/linux/mod.rs
+index 4b05714..90825a7 100644
+--- a/rio-window/src/platform_impl/linux/mod.rs
++++ b/rio-window/src/platform_impl/linux/mod.rs
+@@ -75,6 +75,8 @@
+
+ #[derive(Clone, Debug)]
+ pub struct PlatformSpecificWindowAttributes {
++    #[cfg(wayland_platform)]
++    pub integrated_csd: bool,
+     pub name: Option<ApplicationName>,
+     pub activation_token: Option<ActivationToken>,
+     #[cfg(x11_platform)]
+@@ -98,6 +100,8 @@
+ impl Default for PlatformSpecificWindowAttributes {
+     fn default() -> Self {
+         Self {
++            #[cfg(wayland_platform)]
++            integrated_csd: false,
+             name: None,
+             activation_token: None,
+             #[cfg(x11_platform)]
+diff --git a/rio-window/src/platform_impl/linux/wayland/window/mod.rs b/rio-window/src/platform_impl/linux/wayland/window/mod.rs
+index 61a96fa..d388e1b 100644
+--- a/rio-window/src/platform_impl/linux/wayland/window/mod.rs
++++ b/rio-window/src/platform_impl/linux/wayland/window/mod.rs
+@@ -119,6 +119,7 @@
+             size,
+             window.clone(),
+             attributes.preferred_theme,
++            attributes.platform_specific.integrated_csd,
+         );
+
+         // Set transparency hint.
+@@ -442,6 +443,20 @@
+     }
+
+     #[inline]
++    pub fn uses_integrated_csd(&self) -> bool {
++        self.window_state.lock().unwrap().uses_integrated_csd()
++    }
++
++    pub fn is_tiled(&self) -> bool {
++        self.window_state
++            .lock()
++            .unwrap()
++            .last_configure
++            .as_ref()
++            .is_some_and(|configure| configure.is_tiled())
++    }
++
++    #[inline]
+     pub fn is_decorated(&self) -> bool {
+         self.window_state.lock().unwrap().is_decorated()
+     }
+diff --git a/rio-window/src/platform_impl/linux/wayland/window/state.rs b/rio-window/src/platform_impl/linux/wayland/window/state.rs
+index 9294c71..24cfe9a 100644
+--- a/rio-window/src/platform_impl/linux/wayland/window/state.rs
++++ b/rio-window/src/platform_impl/linux/wayland/window/state.rs
+@@ -125,6 +125,8 @@
+
+     /// Whether we should decorate the frame.
+     decorate: bool,
++    /// The application supplies the frame inside its own surface.
++    integrated_csd: bool,
+
+     /// Min size.
+     min_inner_size: LogicalSize<u32>,
+@@ -174,6 +176,7 @@
+         initial_size: Size,
+         window: Window,
+         theme: Option<Theme>,
++        integrated_csd: bool,
+     ) -> Self {
+         let compositor = winit_state.compositor_state.clone();
+         let pointer_constraints = winit_state.pointer_constraints.clone();
+@@ -200,6 +203,7 @@
+             selected_cursor: Default::default(),
+             cursor_visible: true,
+             decorate: true,
++            integrated_csd,
+             fractional_scale,
+             frame: None,
+             frame_callback_state: FrameCallbackState::None,
+@@ -286,6 +290,7 @@
+
+         if let Some(subcompositor) = subcompositor.as_ref().filter(|_| {
+             configure.decoration_mode == DecorationMode::Client
++                && !self.integrated_csd
+                 && self.frame.is_none()
+                 && !self.csd_fails
+         }) {
+@@ -355,6 +360,11 @@
+                 .unwrap_or(new_size.height);
+         }
+
++        // A compositor can change decoration mode without resizing the surface.
++        let mode_changed = self.integrated_csd
++            && self.last_configure.as_ref().is_some_and(|last| {
++                last.decoration_mode != configure.decoration_mode
++            });
+         let new_state = configure.state;
+         let old_state = self
+             .last_configure
+@@ -374,7 +384,7 @@
+         // NOTE: Set the configure before doing a resize, since we query it during it.
+         self.last_configure = Some(configure);
+
+-        if state_change_requires_resize || new_size != self.inner_size() {
++        if mode_changed || state_change_requires_resize || new_size != self.inner_size() {
+             self.resize(new_size);
+             true
+         } else {
+@@ -572,8 +582,19 @@
+         self.last_configure.is_some()
+     }
+
++    pub fn uses_integrated_csd(&self) -> bool {
++        self.integrated_csd
++            && self.decorate
++            && self.last_configure.as_ref().is_some_and(|c| {
++                c.decoration_mode == DecorationMode::Client && !c.is_fullscreen()
++            })
++    }
++
+     #[inline]
+     pub fn is_decorated(&mut self) -> bool {
++        if self.integrated_csd {
++            return self.decorate;
++        }
+         let csd = self
+             .last_configure
+             .as_ref()
 diff --git a/rio-window/src/platform_impl/macos/app_delegate.rs b/rio-window/src/platform_impl/macos/app_delegate.rs
 index 201dbfc..31e2965 100644
 --- a/rio-window/src/platform_impl/macos/app_delegate.rs
@@ -1090,3 +1257,38 @@ index fd9d615..35ddcd8 100644
          .encode_wide()
          .chain(once(0))
          .collect();
+diff --git a/rio-window/src/window.rs b/rio-window/src/window.rs
+index b19897a..383c429 100644
+--- a/rio-window/src/window.rs
++++ b/rio-window/src/window.rs
+@@ -1206,6 +1206,30 @@
+             .maybe_wait_on_main(|w| w.fullscreen().map(|f| f.into()))
+     }
+
++    /// Whether the latest Linux Wayland configure asks the app to draw its frame.
++    pub fn uses_integrated_csd(&self) -> bool {
++        #[cfg(all(target_os = "linux", wayland_platform))]
++        {
++            matches!(&self.window, platform_impl::Window::Wayland(w) if w.uses_integrated_csd())
++        }
++        #[cfg(not(all(target_os = "linux", wayland_platform)))]
++        {
++            false
++        }
++    }
++
++    /// Whether a Wayland compositor reports one or more tiled edges.
++    pub fn is_tiled(&self) -> bool {
++        #[cfg(all(target_os = "linux", wayland_platform))]
++        {
++            matches!(&self.window, platform_impl::Window::Wayland(w) if w.is_tiled())
++        }
++        #[cfg(not(all(target_os = "linux", wayland_platform)))]
++        {
++            false
++        }
++    }
++
+     /// Turn window decorations on or off.
+     ///
+     /// Enable/disable window decorations provided by the server or Winit.

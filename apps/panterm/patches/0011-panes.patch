@@ -1485,17 +1485,26 @@ index 0000000..7d77789
 +}
 diff --git a/frontends/rioterm/src/screen/panterm/chrome.rs b/frontends/rioterm/src/screen/panterm/chrome.rs
 new file mode 100644
-index 0000000..962f40b
+index 0000000..b75a367
 --- /dev/null
 +++ b/frontends/rioterm/src/screen/panterm/chrome.rs
-@@ -0,0 +1,257 @@
+@@ -0,0 +1,432 @@
 +use super::*;
 +use crate::context::StripSlot;
 +use crate::crosswords::Mode;
-+use crate::renderer::island::{self, StripGeometry, ISLAND_HEIGHT};
++use crate::renderer::island::{
++    self, StripGeometry, WindowButton, WindowChrome, ISLAND_HEIGHT,
++};
 +use crate::screen::ChromePress;
-+use rio_window::event::{ElementState, KeyEvent};
++use rio_window::event::{ElementState, KeyEvent, MouseButton};
 +use rio_window::keyboard::{Key, NamedKey};
++use rio_window::window::CursorIcon;
++
++pub(crate) enum FrameInput {
++    Pass,
++    Handled,
++    Close,
++}
 +
 +impl Screen<'_> {
 +    pub(in crate::screen) fn recovery_key(
@@ -1572,6 +1581,145 @@ index 0000000..962f40b
 +        self.mark_dirty();
 +    }
 +
++    /// Called at startup and after compositor configures, even at unchanged size.
++    pub(crate) fn sync_window_chrome(&mut self, window: &Window) {
++        let Some(strip) = &mut self.renderer.island else {
++            return;
++        };
++        let chrome = WindowChrome::query(window);
++        if strip.window_chrome != chrome {
++            strip.window_chrome = chrome;
++            strip.window_hover = None;
++            strip.window_pressed = None;
++            self.mark_dirty();
++        }
++    }
++
++    /// Frame targets precede pane hit testing, but never steal a drag that
++    /// started in a tab, a pane, a scrollbar or the terminal. Only window
++    /// buttons and resize grips are handled here; the strip owns free space.
++    pub(crate) fn frame_input(
++        &mut self,
++        event: &WindowEvent,
++        window: &Window,
++    ) -> FrameInput {
++        if !matches!(
++            event,
++            WindowEvent::CursorMoved { .. }
++                | WindowEvent::MouseInput { .. }
++                | WindowEvent::CursorLeft { .. }
++        ) || self.float_drag.is_some()
++            || self.resize_state.is_some()
++            || self.renderer.scrollbar.is_dragging()
++            || self.window_overlay_active()
++            || self.mouse.left_button_state == ElementState::Pressed
++            || self.mouse.middle_button_state == ElementState::Pressed
++            || self.mouse.right_button_state == ElementState::Pressed
++        {
++            return FrameInput::Pass;
++        }
++        let Some(strip) = &mut self.renderer.island else {
++            return FrameInput::Pass;
++        };
++        let chrome = strip.window_chrome;
++        if chrome == WindowChrome::Native || strip.drag_tab.is_some() {
++            return FrameInput::Pass;
++        }
++        let (px, py) = match event {
++            WindowEvent::CursorMoved { position, .. } => (position.x, position.y),
++            WindowEvent::MouseInput { .. } => (self.mouse.x, self.mouse.y),
++            WindowEvent::CursorLeft { .. } => {
++                if strip.window_hover.take().is_some() {
++                    self.mark_dirty();
++                    window.request_redraw();
++                }
++                return FrameInput::Pass;
++            }
++            _ => return FrameInput::Pass,
++        };
++        let scale = self.sugarloaf.scale_factor();
++        let size = self.sugarloaf.window_size();
++        let dimensions = (size.width / scale, size.height / scale);
++        let (x, y) = (px as f32 / scale, py as f32 / scale);
++        let edge = chrome.resize(dimensions, x, y);
++        let button = chrome.button(dimensions.0, x, y).filter(|_| edge.is_none());
++        match event {
++            WindowEvent::CursorMoved { .. } => {
++                let changed = strip.window_hover != button;
++                strip.window_hover = button;
++                let owns =
++                    edge.is_some() || button.is_some() || strip.window_pressed.is_some();
++                if changed {
++                    self.mark_dirty();
++                    window.request_redraw();
++                }
++                if !owns {
++                    return FrameInput::Pass;
++                }
++                self.mouse.x = px;
++                self.mouse.y = py;
++                self.mouse.raw_y = py;
++                self.mouse.inside_window = true;
++                self.mouse.inside_text_area = false;
++                self.mouse.last_cell = None;
++                if self.clear_highlighted_hint() | self.clear_close_button_hover() {
++                    self.mark_dirty();
++                    window.request_redraw();
++                }
++                window.set_cursor_visible(true);
++                window.set_cursor(
++                    edge.map(CursorIcon::from).unwrap_or(CursorIcon::Default),
++                );
++            }
++            WindowEvent::MouseInput {
++                state: ElementState::Pressed,
++                button: mouse,
++                ..
++            } => {
++                // The compositor can consume a move/resize release. A new
++                // press ends any such outstanding release capture.
++                if strip.captured_button == Some(*mouse) {
++                    strip.captured_button = None;
++                }
++                if *mouse == MouseButton::Left {
++                    strip.window_pressed = button;
++                    if let Some(direction) = edge {
++                        strip.captured_button = Some(*mouse);
++                        let _ = window.drag_resize_window(direction);
++                    } else if button.is_none() {
++                        return FrameInput::Pass;
++                    }
++                } else if button.is_some() {
++                    strip.captured_button = Some(*mouse);
++                } else {
++                    return FrameInput::Pass;
++                }
++                self.take_chrome_press();
++                self.mouse.hint_click_latched = None;
++            }
++            WindowEvent::MouseInput {
++                state: ElementState::Released,
++                button: MouseButton::Left,
++                ..
++            } => {
++                let Some(pressed) = strip.window_pressed.take() else {
++                    return FrameInput::Pass;
++                };
++                if self.mouse.inside_window && button == Some(pressed) {
++                    match pressed {
++                        WindowButton::Minimize => window.set_minimized(true),
++                        WindowButton::Maximize => {
++                            window.set_maximized(!window.is_maximized())
++                        }
++                        WindowButton::Close => return FrameInput::Close,
++                    }
++                }
++            }
++            _ => return FrameInput::Pass,
++        }
++        FrameInput::Handled
++    }
++
 +    /// The slots the strip shows, where its zones are, and the current
 +    /// tab's slot. A pinned tab has a place in the pinned zone and no slot.
 +    pub(super) fn island_strip(&self) -> (Vec<StripSlot>, StripGeometry, Option<usize>) {
@@ -1585,6 +1733,11 @@ index 0000000..962f40b
 +            self.sugarloaf.window_size().width,
 +            self.sugarloaf.scale_factor(),
 +            max_tab_width,
++            self.renderer
++                .island
++                .as_ref()
++                .map(|i| i.window_chrome.insets())
++                .unwrap_or_default(),
 +            &self.context_manager,
 +        );
 +        let current = StripSlot::of(&slots, self.context_manager.current_index());
@@ -1601,9 +1754,14 @@ index 0000000..962f40b
 +            && {
 +                let (_, geometry, current) = self.island_strip();
 +                let x = mouse_x as f32 / scale_factor;
++                let y = mouse_y as f32 / scale_factor;
 +                current.is_some_and(|slot| {
 +                    island::close_button_hit(&geometry.slots, slot, x)
-+                })
++                }) && self
++                    .renderer
++                    .island
++                    .as_ref()
++                    .is_some_and(|strip| geometry.over_tab(strip, num_tabs, x, y))
 +            };
 +
 +        self.apply_close_hover(hovering)
@@ -1740,6 +1898,23 @@ index 0000000..962f40b
 +        }
 +
 +        // Tab and menu presses have already been offered to strip_input.
++        // A compositor grab may swallow the release. Do not leave a terminal
++        // button down or leak a release to the underlying program.
++        if let Some(strip) = &mut self.renderer.island {
++            if strip.window_chrome != WindowChrome::Native {
++                self.mouse.hint_click_latched = None;
++                if is_right_click {
++                    self.mouse.right_button_state = ElementState::Released;
++                    strip.captured_button = Some(MouseButton::Right);
++                    window.show_window_menu(rio_window::dpi::PhysicalPosition::new(
++                        mouse_x, mouse_y,
++                    ));
++                } else {
++                    self.mouse.left_button_state = ElementState::Released;
++                    strip.captured_button = Some(MouseButton::Left);
++                }
++            }
++        }
 +        if !is_right_click {
 +            self.on_chrome_press(window, chrome_press);
 +        }
@@ -2234,10 +2409,10 @@ index 0000000..a986096
 +}
 diff --git a/frontends/rioterm/src/screen/panterm/mod.rs b/frontends/rioterm/src/screen/panterm/mod.rs
 new file mode 100644
-index 0000000..1dbf07e
+index 0000000..d2e3c11
 --- /dev/null
 +++ b/frontends/rioterm/src/screen/panterm/mod.rs
-@@ -0,0 +1,103 @@
+@@ -0,0 +1,106 @@
 +mod chrome;
 +mod commands;
 +mod floating;
@@ -2245,6 +2420,7 @@ index 0000000..1dbf07e
 +mod wheel;
 +
 +use super::Screen;
++pub(crate) use chrome::FrameInput;
 +pub(super) use floating::FloatDrag;
 +use rio_backend::clipboard::Clipboard;
 +use rio_window::{event::WindowEvent, window::Window};
@@ -2292,6 +2468,8 @@ index 0000000..1dbf07e
 +                island.cancel_drag();
 +            }
 +            island.captured_button = None;
++            island.window_hover = None;
++            island.window_pressed = None;
 +            island.menu = None;
 +            island.menu_owner = None;
 +        }

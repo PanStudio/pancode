@@ -170,10 +170,10 @@ index 0000000..6253560
 +}
 diff --git a/frontends/rioterm/src/renderer/island/panterm/geometry.rs b/frontends/rioterm/src/renderer/island/panterm/geometry.rs
 new file mode 100644
-index 0000000..4ee93e6
+index 0000000..b0077ae
 --- /dev/null
 +++ b/frontends/rioterm/src/renderer/island/panterm/geometry.rs
-@@ -0,0 +1,214 @@
+@@ -0,0 +1,274 @@
 +use super::*;
 +
 +const NEW_TAB_BUTTON_WIDTH: f32 = 24.0;
@@ -230,16 +230,84 @@ index 0000000..4ee93e6
 +/// after them, and the hidden-tab count at the right when a tab is hidden.
 +#[derive(Clone, Copy, PartialEq)]
 +pub struct StripGeometry {
-+    /// The pinned zone, one `PINNED_TAB_WIDTH` place per pinned tab. A
-+    /// pinned tab's place is its tab index.
++    /// A pinned tab's place is its tab index. Narrow integrated headers
++    /// can compress these places, so draw, hit testing and drag use `pins`.
++    pinned: usize,
 +    pub pins: TabStripLayout,
 +    pub slots: TabStripLayout,
 +    /// The window width the new-tab button may use, in physical px: all
-+    /// of it but the hidden-tab count.
++    /// of it but the hidden-tab count and the right header controls.
 +    pub button_width: f32,
 +}
 +
 +impl StripGeometry {
++    /// Reserve the header ends and buttons first, then the pinned zone. Until
++    /// the groups fold, `slots` describes all the remaining room as one slot.
++    pub(super) fn reserve(
++        window_width: f32,
++        scale: f32,
++        insets: HeaderInsets,
++        pinned: usize,
++        tabs: usize,
++        hidden: bool,
++    ) -> Self {
++        let count = if hidden {
++            HIDDEN_COUNT_WIDTH + HIDDEN_COUNT_GAP
++        } else {
++            0.0
++        };
++        let button_width = window_width - (insets.right + count) * scale;
++        let shared = button_width
++            - (insets.left + NEW_TAB_BUTTON_GAP + NEW_TAB_BUTTON_WIDTH) * scale;
++        let mut slots = tab_strip_layout(shared, scale, 1, f32::MAX);
++        slots.left_margin += insets.left;
++        // Preserve at least one unpinned place on narrow CSD windows.
++        let pin_width = if pinned > 0 && insets != HeaderInsets::default() {
++            let places = pinned + usize::from(tabs > pinned);
++            PINNED_TAB_WIDTH.min(slots.tab_width / places as f32)
++        } else {
++            PINNED_TAB_WIDTH
++        };
++        let pins = TabStripLayout {
++            left_margin: slots.left_margin,
++            tab_width: pin_width,
++            tabs_width: pinned as f32 * pin_width,
++        };
++        slots.left_margin += pins.tabs_width;
++        slots.tab_width = (slots.tab_width - pins.tabs_width).max(0.0);
++        slots.tabs_width = slots.tab_width;
++        Self {
++            pins,
++            pinned,
++            slots,
++            button_width,
++        }
++    }
++
++    /// On an integrated frame, the gaps around the painted islands are
++    /// draggable even when the tabs fill every available horizontal slot.
++    pub(crate) fn over_tab(&self, strip: &Strip, tabs: usize, x: f32, y: f32) -> bool {
++        if strip.window_chrome == WindowChrome::Native {
++            return true;
++        }
++        if !(TAB_INSET_Y..ISLAND_HEIGHT - TAB_INSET_Y).contains(&y) {
++            return false;
++        }
++        if tabs == 1 {
++            return strip.single_title.as_ref().is_some_and(|r| r.contains(&x));
++        }
++        let zone = if x < self.slots.left_margin {
++            self.pins
++        } else {
++            self.slots
++        };
++        let at = x - zone.left_margin;
++        (0.0..zone.tabs_width).contains(&at)
++            && (zone.tab_width <= TAB_GAP * 2.0
++                || (TAB_GAP / 2.0..zone.tab_width - TAB_GAP / 2.0)
++                    .contains(&(at % zone.tab_width)))
++    }
++
 +    pub(crate) fn hit(
 +        &self,
 +        tabs: &ContextManager<EventProxy>,
@@ -290,7 +358,7 @@ index 0000000..4ee93e6
 +    }
 +
 +    pub fn pinned(&self) -> usize {
-+        (self.pins.tabs_width / PINNED_TAB_WIDTH).round() as usize
++        self.pinned
 +    }
 +
 +    /// The pinned tab under `x`, in logical px.
@@ -298,7 +366,7 @@ index 0000000..4ee93e6
 +        let at = x - self.pins.left_margin;
 +        (0.0..self.pins.tabs_width)
 +            .contains(&at)
-+            .then(|| (at / PINNED_TAB_WIDTH) as usize)
++            .then(|| ((at / self.pins.tab_width) as usize).min(self.pinned - 1))
 +    }
 +
 +    /// The zone and place of a tab or its folded stack.
@@ -354,38 +422,30 @@ index 0000000..4ee93e6
 +
 +/// What the strip shows and where. The pinned zone and the hidden-tab count
 +/// come off the width the slots share, so groups fold for them too.
-+pub fn strip(
++pub(crate) fn strip(
 +    window_width: f32,
 +    scale_factor: f32,
 +    max_tab_width: f32,
++    insets: HeaderInsets,
 +    tabs: &ContextManager<EventProxy>,
 +) -> (Vec<StripSlot>, StripGeometry) {
-+    let zone = tabs.strip_pinned() as f32 * PINNED_TAB_WIDTH;
-+    let count = if tabs.hidden_tabs().is_empty() {
-+        0.0
-+    } else {
-+        HIDDEN_COUNT_WIDTH + HIDDEN_COUNT_GAP
-+    };
-+    let shared = window_width
-+        - (zone + count + NEW_TAB_BUTTON_GAP + NEW_TAB_BUTTON_WIDTH) * scale_factor;
-+    let room = tab_strip_layout(shared, scale_factor, 1, f32::MAX).tab_width;
++    let mut geometry = StripGeometry::reserve(
++        window_width,
++        scale_factor,
++        insets,
++        tabs.strip_pinned(),
++        tabs.len(),
++        !tabs.hidden_tabs().is_empty(),
++    );
++    let room = geometry.slots.tabs_width;
 +    let fits = ((room / TAB_MIN_WIDTH) as usize).max(1);
 +    if tabs.set_strip_fits(fits) {
 +        crate::panterm_control::changed();
 +    }
 +    let slots = tabs.strip_slots(fits);
-+    let mut layout = tab_strip_layout(shared, scale_factor, slots.len(), max_tab_width);
-+    let pins = TabStripLayout {
-+        left_margin: layout.left_margin,
-+        tab_width: PINNED_TAB_WIDTH,
-+        tabs_width: zone,
-+    };
-+    layout.left_margin += zone;
-+    let geometry = StripGeometry {
-+        pins,
-+        slots: layout,
-+        button_width: window_width - count * scale_factor,
-+    };
++    geometry.slots.tab_width =
++        (room / slots.len().max(1) as f32).min(max_tab_width.max(0.0));
++    geometry.slots.tabs_width = geometry.slots.tab_width * slots.len() as f32;
 +    (slots, geometry)
 +}
 diff --git a/frontends/rioterm/src/renderer/island/panterm/menu.rs b/frontends/rioterm/src/renderer/island/panterm/menu.rs
@@ -638,10 +698,10 @@ index 0000000..8b9000d
 +}
 diff --git a/frontends/rioterm/src/renderer/island/panterm/mod.rs b/frontends/rioterm/src/renderer/island/panterm/mod.rs
 new file mode 100644
-index 0000000..829a2c5
+index 0000000..38661ac
 --- /dev/null
 +++ b/frontends/rioterm/src/renderer/island/panterm/mod.rs
-@@ -0,0 +1,1068 @@
+@@ -0,0 +1,1112 @@
 +// Copyright (c) 2023-present, Raphael Amorim.
 +//
 +// This source code is licensed under the MIT license found in the
@@ -655,6 +715,7 @@ index 0000000..829a2c5
 +mod menu;
 +mod picker;
 +mod recovery;
++mod window_chrome;
 +
 +use super::*;
 +use super::Island as RioIsland;
@@ -666,6 +727,7 @@ index 0000000..829a2c5
 +pub(crate) use menu::*;
 +pub use picker::*;
 +pub use recovery::*;
++pub(crate) use window_chrome::*;
 +
 +const RESUME_WIDTH: f32 = 184.0;
 +const RESUME_HEIGHT: f32 = 34.0;
@@ -782,6 +844,10 @@ index 0000000..829a2c5
 +
 +pub struct Strip {
 +    rio: RioIsland,
++    pub(crate) window_chrome: WindowChrome,
++    pub(crate) window_hover: Option<WindowButton>,
++    pub(crate) window_pressed: Option<WindowButton>,
++    pub(crate) single_title: Option<std::ops::Range<f32>>,
 +    pub(crate) recovery_view: rail::View,
 +    /// Working, waiting, done and failed mark colours, see `status_colors`.
 +    pub status_colors: [[f32; 4]; 4],
@@ -819,6 +885,10 @@ index 0000000..829a2c5
 +    ) -> Self {
 +        Self {
 +            recovery_view: rail::View::Home,
++            window_chrome: WindowChrome::Native,
++            window_hover: None,
++            window_pressed: None,
++            single_title: None,
 +            rio: RioIsland::new(
 +                inactive_text_color,
 +                active_text_color,
@@ -880,6 +950,7 @@ index 0000000..829a2c5
 +        context_manager: &ContextManager<EventProxy>,
 +        tab: usize,
 +        slot_x: f32,
++        slot_width: f32,
 +        fills: &IslandFills,
 +        bg_color: [f32; 4],
 +        order: u8,
@@ -909,7 +980,7 @@ index 0000000..829a2c5
 +                fills.inactive
 +            });
 +        let outline = surface.map(|(_, ring)| ring).or(fills.outline);
-+        let (ix, iy, iw, ih, radius) = island_rect(slot_x, PINNED_TAB_WIDTH);
++        let (ix, iy, iw, ih, radius) = island_rect(slot_x, slot_width);
 +        if lifted {
 +            sugarloaf.rounded_rect(None, ix, iy, iw, ih, bg_color, 0.05, radius, order);
 +        }
@@ -925,6 +996,9 @@ index 0000000..829a2c5
 +            (!lifted).then_some(bg_color),
 +            order,
 +        );
++        if iw < 36.0 {
++            return;
++        }
 +        let gutter = 11.0;
 +        let mark = self.mark_color(style, ink);
 +        draw_tab_marks(
@@ -1232,8 +1306,12 @@ index 0000000..829a2c5
 +            window_width,
 +            scale_factor,
 +            self.max_tab_width,
++            self.window_chrome.insets(),
 +            context_manager,
 +        );
++        self.single_title = None;
++        self.window_chrome
++            .draw(sugarloaf, dimensions, bg_color, self.window_hover);
 +        if self.menu.is_none() && !self.is_color_picker_open() {
 +            draw_resume(
 +                sugarloaf,
@@ -1319,8 +1397,11 @@ index 0000000..829a2c5
 +        let fills = island_fills(bg_color);
 +
 +        for pin in (0..geometry.pinned()).filter(|pin| Some(*pin) != drag_pin) {
-+            let x = geometry.pins.left_margin + pin as f32 * PINNED_TAB_WIDTH;
-+            self.draw_pinned(sugarloaf, context_manager, pin, x, &fills, bg_color, 0);
++            let x = geometry.pins.left_margin + pin as f32 * geometry.pins.tab_width;
++            self.draw_pinned(
++                sugarloaf, context_manager, pin, x, geometry.pins.tab_width, &fills,
++                bg_color, 0,
++            );
 +        }
 +
 +        // A group's tabs sit on one tray: the session and what it opened.
@@ -1370,11 +1451,17 @@ index 0000000..829a2c5
 +
 +            // Slot position plus any slide-spring offset (tab still
 +            // animating into its slot after a reorder).
-+            let tab_x = x_position
++            let mut tab_x = x_position
 +                + self
 +                    .slide_springs
 +                    .get(&slot_index)
 +                    .map_or(0.0, |s| s.position);
++            if self.window_chrome != WindowChrome::Native {
++                // A spring from before a resize must not slide under the controls.
++                tab_x = tab_x.max(left_margin).min(
++                    left_margin + (layout.tabs_width - tab_width).max(0.0),
++                );
++            }
 +
 +            // Get title for this tab, then truncate with a trailing
 +            // ellipsis so overflowing titles can't bleed into the next
@@ -1418,8 +1505,18 @@ index 0000000..829a2c5
 +            let bell = context_manager.bell(tab_index);
 +            let bell_width = if bell { BELL_DOT_SIZE + BELL_GAP } else { 0.0 };
 +
++            let integrated = self.window_chrome != WindowChrome::Native;
++            let title_width = if single && integrated {
++                // A lone title is centred between the controls, before the `+`.
++                let (plus_x, ..) = new_tab_button_rect(
++                    &layout, geometry.button_width, scale_factor, num_tabs,
++                );
++                plus_x * scale_factor
++            } else {
++                geometry.button_width
++            };
 +            let avail_width = if single {
-+                single_title_budget(geometry.button_width, scale_factor, left_margin)
++                single_title_budget(title_width, scale_factor, left_margin)
 +                    - bell_width
 +            } else {
 +                tab_width - TAB_PADDING_X * 2.0 - bell_width
@@ -1443,7 +1540,10 @@ index 0000000..829a2c5
 +                // text_id bookkeeping. The bell mark and title are centred
 +                // as one group.
 +                let text_width = bell_width + fitted.title_w;
-+                let text_x = if single {
++                let text_x = if single && integrated {
++                    left_margin
++                        + (title_width / scale_factor - left_margin - text_width) * 0.5
++                } else if single {
 +                    single_title_x(
 +                        geometry.button_width,
 +                        scale_factor,
@@ -1455,6 +1555,7 @@ index 0000000..829a2c5
 +                };
 +                let text_y = (ISLAND_HEIGHT / 2.0) - (TITLE_FONT_SIZE / 2.);
 +                if single {
++                    self.single_title = Some(text_x - 12.0..text_x + text_width + 12.0);
 +                    draw_tab_marks(
 +                        sugarloaf,
 +                        style,
@@ -1587,7 +1688,10 @@ index 0000000..829a2c5
 +
 +        // Draw the floating (dragged) tab above the slot tabs.
 +        if let (Some(pin), Some(x)) = (drag_pin, floating_left) {
-+            self.draw_pinned(sugarloaf, context_manager, pin, x, &fills, bg_color, 11);
++            self.draw_pinned(
++                sugarloaf, context_manager, pin, x, geometry.pins.tab_width, &fills,
++                bg_color, 11,
++            );
 +        }
 +        let dragged = drag_index.and_then(|slot| slots.get(slot).copied());
 +        if let (Some(StripSlot::Tab(drag_idx)), Some(floating_x)) =
@@ -1712,10 +1816,10 @@ index 0000000..829a2c5
 +}
 diff --git a/frontends/rioterm/src/renderer/island/panterm/picker.rs b/frontends/rioterm/src/renderer/island/panterm/picker.rs
 new file mode 100644
-index 0000000..5a891f8
+index 0000000..a342615
 --- /dev/null
 +++ b/frontends/rioterm/src/renderer/island/panterm/picker.rs
-@@ -0,0 +1,263 @@
+@@ -0,0 +1,264 @@
 +use super::*;
 +
 +pub enum ColorPickerOutcome {
@@ -1879,6 +1983,7 @@ index 0000000..5a891f8
 +            window_width,
 +            scale_factor,
 +            self.max_tab_width,
++            self.window_chrome.insets(),
 +            context_manager,
 +        );
 +        let picker_start_x =
@@ -2090,6 +2195,512 @@ index 0000000..dd92ca6
 +    let ui = sugarloaf.text_mut();
 +    let w = ui.measure(label, &button);
 +    ui.draw((left + width - w) / 2.0, y + 9.0, label, &button);
++}
+diff --git a/frontends/rioterm/src/renderer/island/panterm/window_chrome.rs b/frontends/rioterm/src/renderer/island/panterm/window_chrome.rs
+new file mode 100644
+index 0000000..55bdd0d
+--- /dev/null
++++ b/frontends/rioterm/src/renderer/island/panterm/window_chrome.rs
+@@ -0,0 +1,500 @@
++//! The integrated frame occupies the existing strip. All geometry below is
++//! logical, including the pointer and the left/right header reservations.
++use super::{island_fills, luminance, with_alpha, Sugarloaf, ISLAND_HEIGHT};
++use rio_window::window::{ResizeDirection, Window};
++use std::sync::OnceLock;
++
++const BUTTON: f32 = 32.0;
++const PAD: f32 = 8.0;
++
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++pub(crate) enum WindowButton {
++    Minimize,
++    Maximize,
++    Close,
++}
++
++#[derive(Debug, PartialEq, Eq)]
++struct ButtonLayout {
++    left: Vec<WindowButton>,
++    right: Vec<WindowButton>,
++}
++
++impl Default for ButtonLayout {
++    fn default() -> Self {
++        use WindowButton::*;
++        Self {
++            left: vec![],
++            right: vec![Minimize, Maximize, Close],
++        }
++    }
++}
++
++impl ButtonLayout {
++    fn parse(value: &str) -> Option<Self> {
++        let value = value.trim();
++        let value = match value.as_bytes().first()? {
++            b'\'' => value.strip_prefix('\'')?.strip_suffix('\'')?,
++            b'"' => value.strip_prefix('"')?.strip_suffix('"')?,
++            _ => value,
++        };
++        let (left, right) = value.split_once(':')?;
++        let mut seen = Vec::new();
++        let mut side = |list: &str| {
++            let mut buttons = Vec::new();
++            if !list.trim().is_empty() {
++                for name in list.split(',') {
++                    let button = match name.trim() {
++                        "minimize" => WindowButton::Minimize,
++                        "maximize" => WindowButton::Maximize,
++                        "close" => WindowButton::Close,
++                        // GTK also reserves places for its own application menu.
++                        "menu" | "appmenu" | "icon" | "spacer" => continue,
++                        _ => return None,
++                    };
++                    if !seen.contains(&button) {
++                        buttons.push(button);
++                        seen.push(button);
++                    }
++                }
++            }
++            Some(buttons)
++        };
++        let layout = Self {
++            left: side(left)?,
++            right: side(right)?,
++        };
++        (!seen.is_empty()).then_some(layout)
++    }
++
++    fn gtk(settings: &str) -> Option<Self> {
++        settings.lines().find_map(|line| {
++            let (key, value) = line.split_once('=')?;
++            if key.trim() == "gtk-decoration-layout" {
++                Self::parse(value)
++            } else {
++                None
++            }
++        })
++    }
++
++    #[cfg(target_os = "linux")]
++    fn gsettings() -> Option<Self> {
++        use std::process::{Command, Stdio};
++        use std::time::{Duration, Instant};
++
++        // Never wait indefinitely for dconf or a missing desktop session.
++        let mut child = Command::new("gsettings")
++            .args(["get", "org.gnome.desktop.wm.preferences", "button-layout"])
++            .stdin(Stdio::null())
++            .stdout(Stdio::piped())
++            .stderr(Stdio::null())
++            .spawn()
++            .ok()?;
++        let until = Instant::now() + Duration::from_millis(75);
++        loop {
++            match child.try_wait() {
++                Ok(Some(status)) if status.success() => break,
++                Ok(Some(_)) => return None,
++                Ok(None) if Instant::now() < until => {
++                    std::thread::sleep(Duration::from_millis(3))
++                }
++                _ => {
++                    let _ = child.kill();
++                    let _ = child.wait();
++                    return None;
++                }
++            }
++        }
++        let output = child.wait_with_output().ok()?;
++        Self::parse(&String::from_utf8_lossy(&output.stdout))
++    }
++
++    #[cfg(target_os = "linux")]
++    fn desktop() -> Option<Self> {
++        use std::{env, fs, path::PathBuf};
++
++        if let Some(layout) = Self::gsettings() {
++            return Some(layout);
++        }
++        let config = env::var_os("XDG_CONFIG_HOME")
++            .map(PathBuf::from)
++            .filter(|p| p.is_absolute())
++            .or_else(|| env::var_os("HOME").map(|p| PathBuf::from(p).join(".config")))?;
++        ["gtk-4.0", "gtk-3.0"].into_iter().find_map(|gtk| {
++            Self::gtk(&fs::read_to_string(config.join(gtk).join("settings.ini")).ok()?)
++        })
++    }
++
++    fn insets(&self) -> HeaderInsets {
++        HeaderInsets {
++            left: PAD + BUTTON * self.left.len() as f32,
++            right: if self.right.is_empty() {
++                0.0
++            } else {
++                PAD + BUTTON * self.right.len() as f32
++            },
++        }
++    }
++
++    fn positions(&self, width: f32) -> impl Iterator<Item = (WindowButton, f32)> + '_ {
++        let right = width - self.insets().right;
++        self.left
++            .iter()
++            .enumerate()
++            .map(|(i, &b)| (b, PAD + i as f32 * BUTTON))
++            .chain(
++                self.right
++                    .iter()
++                    .enumerate()
++                    .map(move |(i, &b)| (b, right + i as f32 * BUTTON)),
++            )
++    }
++
++    fn hit(&self, width: f32, x: f32, y: f32) -> Option<WindowButton> {
++        if !(0.0..ISLAND_HEIGHT).contains(&y) {
++            return None;
++        }
++        self.positions(width).find_map(|(button, left)| {
++            (left..left + BUTTON).contains(&x).then_some(button)
++        })
++    }
++}
++
++/// Additional space unavailable to header content, independent of what the
++/// header contains (tabs, or a sidebar toggle and an active breadcrumb).
++#[derive(Clone, Copy, Default, Debug, PartialEq)]
++pub(crate) struct HeaderInsets {
++    pub left: f32,
++    pub right: f32,
++}
++
++#[derive(Clone, Copy, Default, PartialEq, Eq)]
++pub(crate) enum WindowChrome {
++    /// Includes SSD, fullscreen, undecorated windows and all other platforms.
++    #[default]
++    Native,
++    Floating,
++    Maximized,
++    Tiled,
++}
++
++impl WindowChrome {
++    pub(crate) fn query(window: &Window) -> Self {
++        if !window.uses_integrated_csd() {
++            Self::Native
++        } else if window.is_maximized() {
++            Self::Maximized
++        } else if window.is_tiled() {
++            Self::Tiled
++        } else {
++            Self::Floating
++        }
++    }
++
++    fn layout(self) -> Option<&'static ButtonLayout> {
++        if self == Self::Native {
++            return None;
++        }
++        static LAYOUT: OnceLock<ButtonLayout> = OnceLock::new();
++        Some(LAYOUT.get_or_init(|| {
++            #[cfg(target_os = "linux")]
++            if let Some(layout) = ButtonLayout::desktop() {
++                return layout;
++            }
++            ButtonLayout::default()
++        }))
++    }
++
++    pub(crate) fn insets(self) -> HeaderInsets {
++        self.layout().map(ButtonLayout::insets).unwrap_or_default()
++    }
++
++    pub(crate) fn button(self, width: f32, x: f32, y: f32) -> Option<WindowButton> {
++        self.layout()?.hit(width, x, y)
++    }
++
++    pub(crate) fn resize(
++        self,
++        (w, h): (f32, f32),
++        x: f32,
++        y: f32,
++    ) -> Option<ResizeDirection> {
++        use ResizeDirection::*;
++        if self != Self::Floating || !(0.0..w).contains(&x) || !(0.0..h).contains(&y) {
++            return None;
++        }
++        // Keep both ends half-open: at integer scale a six-pixel grip
++        // contains exactly six pixel columns on either side.
++        let near = |at: f32, extent: f32, grip: f32| at < grip || at >= extent - grip;
++        let west = x < w * 0.5;
++        let north = y < h * 0.5;
++        if near(x, w, 10.0) && near(y, h, 10.0) {
++            Some(match (west, north) {
++                (true, true) => NorthWest,
++                (false, true) => NorthEast,
++                (true, false) => SouthWest,
++                (false, false) => SouthEast,
++            })
++        } else if near(x, w, 6.0) {
++            Some(if west { West } else { East })
++        } else if near(y, h, 6.0) {
++            Some(if north { North } else { South })
++        } else {
++            None
++        }
++    }
++
++    pub(super) fn draw(
++        self,
++        sl: &mut Sugarloaf,
++        dimensions: (f32, f32, f32),
++        bg: [f32; 4],
++        hover: Option<WindowButton>,
++    ) {
++        let Some(layout) = self.layout() else {
++            return;
++        };
++        let (width, height, scale) = dimensions;
++        let (w, h) = (width / scale, height / scale);
++        let fills = island_fills(bg);
++        if self == Self::Floating {
++            let px = 1.0 / scale;
++            let border = fills.outline.unwrap_or(fills.close_hover);
++            for y in [0.0, h - px] {
++                sl.rect(None, 0.0, y, w, px, border, 0.0, 13);
++            }
++            for x in [0.0, w - px] {
++                sl.rect(None, x, px, px, h - 2.0 * px, border, 0.0, 13);
++            }
++        }
++        let light = luminance(bg) > 0.5;
++        let rgb = |r: u8, g: u8, b: u8| {
++            [r as f32 / 255.0, g as f32 / 255.0, b as f32 / 255.0, 1.0]
++        };
++        let ink = if light {
++            rgb(0x15, 0x1c, 0x1f)
++        } else {
++            rgb(0xeb, 0xef, 0xf2)
++        };
++        let red = if light {
++            rgb(0xac, 0x05, 0x12)
++        } else {
++            rgb(0xff, 0x6b, 0x60)
++        };
++        for (kind, left) in layout.positions(w) {
++            let x = left + BUTTON / 2.0;
++            let y = ISLAND_HEIGHT / 2.0;
++            let hot = hover == Some(kind);
++            let close = hot && kind == WindowButton::Close;
++            if hot {
++                let fill = if close {
++                    with_alpha(red, 0.16)
++                } else {
++                    fills.close_hover
++                };
++                sl.rounded_rect(None, x - 13.0, y - 13.0, 26.0, 26.0, fill, 0.0, 7.0, 3);
++            }
++            let ink = if close { red } else { ink };
++            // Snap both ends to the physical pixel grid on fractional outputs.
++            let snap = |p: f32| (p * scale).round() / scale;
++            let mut bar = |dx: f32, dy: f32, width: f32, height: f32| {
++                let (x, y) = (x + dx, y + dy);
++                sl.rect(
++                    None,
++                    snap(x),
++                    snap(y),
++                    snap(x + width) - snap(x),
++                    snap(y + height) - snap(y),
++                    ink,
++                    0.0,
++                    4,
++                );
++            };
++            match kind {
++                WindowButton::Minimize => bar(-5.0, 3.0, 10.0, 1.0),
++                WindowButton::Maximize => {
++                    // Only draw the exposed parts of the rear square on restore.
++                    let (top, edge) = if self == Self::Maximized {
++                        bar(-3.0, -5.0, 8.0, 1.0);
++                        bar(4.0, -4.0, 1.0, 7.0);
++                        bar(-3.0, -4.0, 1.0, 1.0);
++                        bar(3.0, 2.0, 1.0, 1.0);
++                        (-3.0, 8.0)
++                    } else {
++                        (-5.0, 10.0)
++                    };
++                    bar(-5.0, top, edge, 1.0);
++                    bar(-5.0, 4.0, edge, 1.0);
++                    bar(-5.0, top + 1.0, 1.0, edge - 2.0);
++                    bar(edge - 6.0, top + 1.0, 1.0, edge - 2.0);
++                }
++                WindowButton::Close => {
++                    sl.line(x - 4.5, y - 4.5, x + 4.5, y + 4.5, 1.5, 0.0, ink, 4);
++                    sl.line(x + 4.5, y - 4.5, x - 4.5, y + 4.5, 1.5, 0.0, ink, 4);
++                }
++            }
++        }
++    }
++}
++
++#[cfg(test)]
++mod tests {
++    use super::WindowButton::*;
++    use super::*;
++
++    #[test]
++    fn desktop_layout_orders_both_sides() {
++        assert_eq!(
++            ButtonLayout::parse("':minimize,maximize,close'\n"),
++            Some(ButtonLayout::default())
++        );
++        let left = ButtonLayout::parse("close,minimize,maximize:").unwrap();
++        assert_eq!(left.left, [Close, Minimize, Maximize]);
++        assert!(left.right.is_empty());
++        let split = ButtonLayout::gtk(
++            "[Settings]\ngtk-decoration-layout = icon, close : maximize,minimize\n",
++        )
++        .unwrap();
++        assert_eq!(split.left, [Close]);
++        assert_eq!(split.right, [Maximize, Minimize]);
++        assert_eq!(ButtonLayout::parse(":close").unwrap().right, [Close]);
++    }
++
++    #[test]
++    fn malformed_or_empty_layout_uses_default() {
++        for value in [
++            "",
++            ":",
++            "menu:",
++            "close",
++            "left:right",
++            "close::",
++            "':close",
++            ":close,,minimize",
++        ] {
++            assert!(ButtonLayout::parse(value).is_none(), "{value}");
++            assert_eq!(
++                ButtonLayout::parse(value).unwrap_or_default(),
++                ButtonLayout::default()
++            );
++        }
++    }
++
++    #[test]
++    fn strip_and_hit_testing_share_button_insets() {
++        let layout = ButtonLayout::parse("close:minimize,maximize").unwrap();
++        let width = 640.0;
++        let insets = layout.insets();
++        assert_eq!(
++            insets,
++            HeaderInsets {
++                left: 40.0,
++                right: 72.0
++            }
++        );
++        assert_eq!(layout.hit(width, 8.0, 19.0), Some(Close));
++        assert_eq!(layout.hit(width, 40.0, 19.0), None);
++        assert_eq!(layout.hit(width, 568.0, 19.0), Some(Minimize));
++        assert_eq!(layout.hit(width, 600.0, 19.0), Some(Maximize));
++        assert_eq!(layout.hit(width, 632.0, 19.0), None);
++        assert_eq!(layout.hit(width, 600.0, ISLAND_HEIGHT), None);
++        let geometry =
++            super::super::StripGeometry::reserve(width * 2.0, 2.0, insets, 1, 3, true);
++        assert!(geometry.pins.left_margin >= insets.left);
++        assert!(
++            geometry.slots.left_margin
++                >= geometry.pins.left_margin + geometry.pins.tabs_width
++        );
++        let (x, _, w, _) = super::super::new_tab_button_rect(
++            &geometry.slots,
++            geometry.button_width,
++            2.0,
++            3,
++        );
++        assert!(geometry.slots.left_margin + geometry.slots.tabs_width <= x);
++        assert!(x + w <= geometry.hidden_x(2.0));
++        assert!(
++            geometry.hidden_x(2.0) + super::super::HIDDEN_COUNT_WIDTH
++                <= width - insets.right
++        );
++        assert_eq!(WindowChrome::Native.insets(), HeaderInsets::default());
++    }
++
++    #[test]
++    fn narrow_headers_preserve_pinned_hit_targets_and_the_new_tab_button() {
++        let insets = ButtonLayout::default().insets();
++        let geometry =
++            super::super::StripGeometry::reserve(450.0, 1.5, insets, 5, 7, true);
++        for pin in 0..geometry.pinned() {
++            let center =
++                geometry.pins.left_margin + (pin as f32 + 0.5) * geometry.pins.tab_width;
++            assert_eq!(geometry.pin_at(center), Some(pin));
++        }
++        assert!(geometry.slots.tab_width > 0.0);
++        let (x, _, w, _) = super::super::new_tab_button_rect(
++            &geometry.slots,
++            geometry.button_width,
++            1.5,
++            7,
++        );
++        assert!(geometry.slots.left_margin + geometry.slots.tabs_width <= x);
++        assert!(x + w <= geometry.hidden_x(1.5));
++        assert!(
++            geometry.hidden_x(1.5) + super::super::HIDDEN_COUNT_WIDTH
++                <= 300.0 - insets.right
++        );
++    }
++
++    #[test]
++    fn only_painted_tabs_claim_integrated_title_bar_space() {
++        let mut strip = super::super::Strip::new([1.0; 4], [1.0; 4], false, 200.0);
++        let geometry = super::super::StripGeometry::reserve(
++            640.0,
++            1.0,
++            ButtonLayout::default().insets(),
++            0,
++            2,
++            false,
++        );
++        let left = geometry.slots.left_margin;
++        // Native strips retain their original full-height slot targets.
++        assert!(geometry.over_tab(&strip, 2, left + 20.0, 35.0));
++        strip.window_chrome = WindowChrome::Floating;
++        assert!(!geometry.over_tab(&strip, 2, left + 20.0, 35.0));
++        assert!(!geometry.over_tab(&strip, 2, left + 1.0, 19.0));
++        assert!(geometry.over_tab(&strip, 2, left + 20.0, 19.0));
++        strip.single_title = Some(210.0..350.0);
++        assert!(geometry.over_tab(&strip, 1, 300.0, 19.0));
++        assert!(!geometry.over_tab(&strip, 1, 400.0, 19.0));
++    }
++
++    #[test]
++    fn floating_edges_and_corners_only() {
++        use ResizeDirection::*;
++        let size = (600.0, 400.0);
++        for (x, y, direction) in [
++            (9.0, 9.0, NorthWest),
++            (300.0, 5.0, North),
++            (590.0, 9.0, NorthEast),
++            (5.0, 200.0, West),
++            (594.0, 200.0, East),
++            (9.0, 391.0, SouthWest),
++            (300.0, 394.0, South),
++            (591.0, 391.0, SouthEast),
++        ] {
++            assert_eq!(WindowChrome::Floating.resize(size, x, y), Some(direction));
++            // Fullscreen returns Native, even on a CSD compositor.
++            for mode in [
++                WindowChrome::Maximized,
++                WindowChrome::Tiled,
++                WindowChrome::Native,
++            ] {
++                assert_eq!(mode.resize(size, x, y), None);
++            }
++        }
++        for (x, y) in [(10.0, 10.0), (6.0, 100.0), (-1.0, 0.0), (600.0, 0.0)] {
++            assert_eq!(WindowChrome::Floating.resize(size, x, y), None);
++        }
++    }
 +}
 diff --git a/frontends/rioterm/src/renderer/island/rail.rs b/frontends/rioterm/src/renderer/island/rail.rs
 new file mode 100644
@@ -2347,17 +2958,17 @@ index 0000000..cf1db1d
 +}
 diff --git a/frontends/rioterm/src/screen/panterm/strip.rs b/frontends/rioterm/src/screen/panterm/strip.rs
 new file mode 100644
-index 0000000..27522e1
+index 0000000..2611c67
 --- /dev/null
 +++ b/frontends/rioterm/src/screen/panterm/strip.rs
-@@ -0,0 +1,665 @@
+@@ -0,0 +1,682 @@
 +use super::*;
 +use crate::context::panterm::{
 +    CloseChoice, FloatRect, PaneId, Placement, TabId, WindowOp,
 +};
 +use crate::context::Context;
 +use crate::panterm_tab::TabStatus;
-+use crate::renderer::island::{Menu, MenuAction, StripHit, ISLAND_HEIGHT};
++use crate::renderer::island::{Menu, MenuAction, StripHit, WindowChrome, ISLAND_HEIGHT};
 +use rio_backend::event::EventProxy;
 +use rio_window::event::{ElementState, MouseButton};
 +use rio_window::keyboard::{KeyCode, ModifiersState};
@@ -2577,6 +3188,22 @@ index 0000000..27522e1
 +        if !self.renderer.navigation.island_visible(self.ctx().len()) {
 +            return false;
 +        }
++        // On CSD, leave unclaimed header pixels to the existing chrome
++        // double-click sequence or the compositor's window menu.
++        let Some(strip) = self.renderer.island.as_ref() else {
++            return false;
++        };
++        let integrated = strip.window_chrome != WindowChrome::Native;
++        let free = match hit {
++            StripHit::Chrome => true,
++            StripHit::Tab(_) | StripHit::Close(_) => {
++                !geometry.over_tab(strip, self.ctx().len(), x, y)
++            }
++            _ => false,
++        };
++        if integrated && free {
++            return !right && self.is_close_press_tail(x);
++        }
 +        if right {
 +            match hit {
 +                StripHit::Tab(id) | StripHit::Close(id) | StripHit::Stack(id) => {
@@ -2619,6 +3246,7 @@ index 0000000..27522e1
 +                    strip.drag_tab = Some(id);
 +                }
 +            }
++            StripHit::Tab(_) if integrated => {} // A lone tab cannot be reordered.
 +            StripHit::Stack(id) => self.select_strip_id(id, clipboard),
 +            StripHit::New => self.request_new_tab(clipboard),
 +            StripHit::Close(id) => {
