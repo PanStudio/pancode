@@ -45,7 +45,7 @@ export const leaves = [
 		path: ["report", "send"],
 		summary: "",
 		hidden: false,
-		usage: "report send <id> [--yes] [--dry-run] [--json] [--on-duplicate comment|new|stop] [--reply-check]",
+		usage: "report send <id...> | --all [--yes] [--dry-run] [--json] [--on-duplicate comment|new|stop] [--reply-check]",
 	}),
 	defineCommandSpec({
 		path: ["report", "show"],

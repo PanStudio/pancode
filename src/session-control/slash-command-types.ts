@@ -83,6 +83,7 @@ type ReportCommandVariant =
 	| { kind: "report"; report: SlashReportKind; summary?: string; bundle?: BundleRequest }
 	| { kind: "report-status" }
 	| { kind: "report-send"; draftId: string; duplicate?: ReportTextDuplicate }
+	| { kind: "report-send-batch"; draftIds?: ReadonlyArray<string> }
 	| { kind: "report-forget"; id: string }
 	| { kind: "report-security" };
 
@@ -90,12 +91,13 @@ type ReportCommandVariant =
 export type SlashReportKind = "bug" | "feature" | "question";
 
 /**
- * What `/report` asks the host to open: a new draft of a kind, with the summary as its title, or a saved draft to
- * review and send. `security` opens the private advisory page instead of a public report.
+ * What `/report` asks the host to open: a new draft of a kind, with the summary as its title, one saved draft to
+ * review and send, or a batch of saved drafts. `security` opens the private advisory page instead of a public report.
  */
 export type SlashReportRequest =
 	| { kind: SlashReportKind; summary?: string }
 	| { kind: "draft"; draftId: string }
+	| { kind: "batch"; draftIds?: ReadonlyArray<string> }
 	| { kind: "security" };
 
 /** What `/hub <verb> <ref>` asks the browser to review once it is open. */

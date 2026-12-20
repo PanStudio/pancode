@@ -727,6 +727,7 @@ function reportHostWithMeta(
 			});
 		},
 		send: (draftId, choices) => seen(host.send(draftId, choices)),
+		sendBatch: (draftIds) => seen(host.sendBatch(draftIds)),
 		status: () => seen(host.status()),
 		forget: (id) => seen(host.forget(id)),
 	};

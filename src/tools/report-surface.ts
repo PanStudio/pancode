@@ -9,11 +9,11 @@ import type { ToolSurface } from "./lazy-tool.js";
 export const reportToolSurface = {
 	name: ToolNames.Report,
 	description:
-		'Draft a report about PanCode itself for the operator to review, check this session\'s report status, queue operator review of a saved draft from this session, or ask the operator once whether to draft one. action="draft" saves the draft and puts it in front of the operator; the harness adds versions and what it recorded. action="status" lists this session\'s reports. action="review" queues the operator\'s review overlay for draft_id from this session. action="offer" asks first, and the host may refuse. This tool never sends or deletes anything.',
+		'Draft one or more reports about PanCode itself for the operator to review, check this session\'s report status, queue operator review of saved draft(s) from this session, or ask the operator once whether to draft one. action="draft" saves a draft (call once per distinct PanCode issue when multiple issues are reported together) and queues it for operator review once the turn settles; the harness adds versions and what it recorded. action="status" lists this session\'s reports. action="review" queues the operator\'s review overlay for draft_id, draft_ids, or all unsent drafts in this session when both are omitted. action="offer" asks first, and the host may refuse. This tool never sends or deletes anything.',
 	parameters: Type.Object({
 		action: StringEnum(["offer", "draft", "status", "review"], {
 			description:
-				"offer asks the operator once; draft writes the report; status lists this session's reports; review queues operator review for a draft_id from this session.",
+				"offer asks the operator once; draft writes one report (call once per distinct issue); status lists this session's reports; review queues operator review for draft_id, draft_ids, or all unsent session drafts when omitted.",
 		}),
 		kind: Type.Optional(
 			StringEnum([...REPORT_KINDS], { description: "What kind of report (required for offer/draft)." }),
@@ -33,6 +33,13 @@ export const reportToolSurface = {
 			}),
 		),
 		area: Type.Optional(StringEnum([...REPORT_AREAS], { description: "The part of PanCode it concerns." })),
-		draft_id: Type.Optional(Type.String({ description: 'Draft id (rpt_...) from this session, for action="review".' })),
+		draft_id: Type.Optional(
+			Type.String({ description: 'Single draft id (rpt_...) from this session, for action="review".' }),
+		),
+		draft_ids: Type.Optional(
+			Type.Array(Type.String(), {
+				description: 'Multiple draft ids (rpt_...) from this session to review together, for action="review".',
+			}),
+		),
 	}),
 } satisfies ToolSurface;

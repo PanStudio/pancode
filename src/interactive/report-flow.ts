@@ -53,6 +53,7 @@ import type { SlashReportRequest } from "../session-control/slash-command-types.
 import type { OverlayTransitions } from "./overlay-transitions.js";
 import { openListOverlay } from "./overlays/list-overlay.js";
 import type { ListOverlayItem } from "./overlays/list-overlay-model.js";
+import { openReportBatchReviewOverlay, type ReportBatchDone } from "./overlays/report-batch-review.js";
 import {
 	HOST_REPORT_REVIEW_INPUT_GUARD_MS,
 	openReportReviewOverlay,
@@ -76,6 +77,7 @@ export interface ReportHostDeps {
 	findGh?: () => string | null;
 	detect?: (env: NodeJS.ProcessEnv) => Promise<ReportTransport>;
 	openReview?: typeof openReportReviewOverlay;
+	openBatchReview?: typeof openReportBatchReviewOverlay;
 	/** The report offer on screen, consumed by a bug report so its draft carries the offer's trigger and fingerprint. */
 	takeOffer?: () => ReportOfferPrefill | null;
 	/** Flush the live telemetry journals before a bundle reads them. */
@@ -104,7 +106,14 @@ export interface ReportHost {
 /** Why `/report` cannot open now, or null when it can. An approval waiting on the operator always wins. */
 function refusal(transitions: OverlayTransitions, request?: SlashReportRequest): string | null {
 	if (transitions.state === "closed") return null;
-	const retry = request?.kind === "draft" ? `/report send ${request.draftId}` : "/report again";
+	const retry =
+		request?.kind === "draft"
+			? `/report send ${request.draftId}`
+			: request?.kind === "batch"
+				? request.draftIds && request.draftIds.length > 0
+					? `/report send ${request.draftIds.join(" ")}`
+					: "/report send all"
+				: "/report again";
 	if (transitions.state === "permission-confirm") return `an approval is waiting; answer it, then run ${retry}`;
 	return `close the open panel first, then run ${retry}`;
 }
@@ -115,6 +124,183 @@ function overlayBlockReason(transitions: OverlayTransitions): string | null {
 	if (transitions.state === "permission-confirm") return "an approval is waiting";
 	if (transitions.state === "ask-user") return "a question is waiting";
 	return "another panel is open";
+}
+
+function summarizeBatchDone(summary: ReportBatchDone): { level: NotificationLevel; text: string } {
+	let sent = 0;
+	let stopped = 0;
+	let failed = 0;
+	const urls: string[] = [];
+	for (const item of summary.results) {
+		if (item.kind === "error") {
+			failed += 1;
+		} else if (item.outcome.kind === "stopped") {
+			stopped += 1;
+		} else if (item.outcome.result.status === "failed") {
+			failed += 1;
+		} else {
+			sent += 1;
+			if (
+				item.outcome.result.status === "sent" ||
+				item.outcome.result.status === "commented" ||
+				item.outcome.result.status === "reacted"
+			) {
+				urls.push(item.outcome.result.url);
+			}
+		}
+	}
+	const parts: string[] = [];
+	if (sent > 0) parts.push(`sent ${sent}${urls.length > 0 ? ` (${urls.join(", ")})` : ""}`);
+	if (stopped > 0) parts.push(`stopped ${stopped}`);
+	if (failed > 0) parts.push(`failed ${failed}`);
+	if (summary.forgotten.length > 0) parts.push(`forgot ${summary.forgotten.length}`);
+	if (summary.kept.length > 0) parts.push(`kept ${summary.kept.length}`);
+	if (parts.length === 0) parts.push("nothing sent");
+	const level: NotificationLevel =
+		failed > 0 ? "warning" : sent > 0 || summary.forgotten.length > 0 ? "success" : "info";
+	return { level, text: `report batch: ${parts.join("; ")}` };
+}
+
+function resolveHostBatchDrafts(
+	stateDir: string,
+	draftIds?: ReadonlyArray<string>,
+): { drafts: ReportDraft[]; skipped: string[] } {
+	const drafts: ReportDraft[] = [];
+	const skipped: string[] = [];
+	if (draftIds !== undefined && draftIds.length > 0) {
+		const seen = new Set<string>();
+		for (const id of draftIds) {
+			if (seen.has(id)) continue;
+			seen.add(id);
+			const entry = outboxEntry(stateDir, id);
+			if (entry !== null && (entry.state === "sent" || entry.state === "withdrawn" || entry.state === "sending")) {
+				skipped.push(`${id} (${entry.state})`);
+				continue;
+			}
+			const saved = readReportDraft(stateDir, id);
+			if (saved === null) {
+				skipped.push(`${id} (missing)`);
+				continue;
+			}
+			drafts.push(saved);
+		}
+		return { drafts, skipped };
+	}
+	for (const row of reportRows(stateDir)) {
+		if (row.state !== "draft") continue;
+		const saved = readReportDraft(stateDir, row.id);
+		if (saved !== null) drafts.push(saved);
+	}
+	drafts.sort((a, b) => a.createdAt.localeCompare(b.createdAt) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+	return { drafts, skipped };
+}
+
+function keepDraftInStore(stateDir: string, draft: ReportDraft, title: string): void {
+	saveReportDraft(stateDir, draft);
+	// A `sending` entry stays so: its last create may have filed, and the next send checks for it first.
+	const state = outboxEntry(stateDir, draft.id)?.state === "sending" ? "sending" : "draft";
+	updateOutbox(stateDir, draft.id, {
+		kind: draft.kind,
+		title,
+		state,
+		...(draft.sessionId !== null ? { sessionId: draft.sessionId } : {}),
+	});
+}
+
+function openReportStatusOverlay(
+	deps: ReportHostDeps,
+	env: NodeJS.ProcessEnv,
+	findGh: () => Promise<string | null>,
+	open: (request: SlashReportRequest) => void,
+): void {
+	const refused = refusal(deps.transitions);
+	if (refused !== null) {
+		deps.notify("warning", `report: ${refused}`, "report:refused");
+		return;
+	}
+	let rows = reportRows(deps.stateDir);
+	const draftCount = (): number => rows.filter((row) => row.state === "draft").length;
+	const items = (): ListOverlayItem[] => {
+		const multipleDrafts = draftCount() >= 2;
+		return rows.map((row) => ({
+			id: row.id,
+			label: row.title.length > 0 ? row.title : "(no title yet)",
+			meta: row.state,
+			detail: () => [
+				`kind: ${row.kind}`,
+				`state: ${row.state}`,
+				...(row.url !== null ? [`url: ${row.url}`] : []),
+				`consented to: ${row.consent === "none" ? "the public text only; no bundle" : row.consent}`,
+				`credit: ${row.credit ? "yes" : "no"}`,
+				...(row.state === "sent" ? [`reply check: ${row.replyCheck ? "on, once a day" : "off"}`] : []),
+				...(row.lastSeen !== null ? [`GitHub: ${row.lastSeen}`] : []),
+				`id: ${row.id}`,
+				...(row.state === "draft"
+					? [
+							"",
+							multipleDrafts
+								? "Enter reviews it (send or forget); a reviews and sends all drafts; /report forget <id> deletes it."
+								: "Enter reviews it (send or forget); /report forget <id> deletes it.",
+						]
+					: []),
+				...(row.replyCheck ? ["", "r turns the daily reply check off."] : []),
+			],
+			detailFormat: "rows" as const,
+		}));
+	};
+	deps.transitions.state = "report-status";
+	const handle = openListOverlay(deps.tui, {
+		markerId: "report-status",
+		size: "small",
+		title: "Your reports",
+		unit: "reports",
+		layout: "split",
+		emptyMessage: "No reports yet.",
+		emptyRemedy: "/report bug <summary> starts one.",
+		items: items(),
+		hints: (selected) => [
+			...(selected?.meta === "draft" ? [{ key: "Enter", verb: "review and send", short: "review", critical: true }] : []),
+			...(draftCount() >= 2 ? [{ key: "a", verb: "review and send all drafts", short: "send all" }] : []),
+			...(selected !== undefined && rows.find((row) => row.id === selected.id)?.replyCheck
+				? [{ key: "r", verb: "stop checking for replies", short: "no replies" }]
+				: []),
+		],
+		actions: {
+			a: () => {
+				if (draftCount() < 2) return;
+				deps.transitions.close();
+				open({ kind: "batch" });
+			},
+			r: (item) => {
+				if (!rows.find((row) => row.id === item.id)?.replyCheck) return;
+				setReplyCheck(deps.stateDir, item.id, false);
+				deps.notify("info", `report: no more reply checks for ${item.id}`, "report:reply-check");
+				reread();
+			},
+		},
+		onSelect: (item) => {
+			if (item.meta !== "draft") return;
+			deps.transitions.close();
+			open({ kind: "draft", draftId: item.id });
+		},
+		onClose: () => deps.transitions.close(),
+	});
+	deps.transitions.handle = handle;
+	// The open list takes the new rows in place, so the cursor stays on the report it was on.
+	function reread(): void {
+		rows = reportRows(deps.stateDir);
+		handle.setItems(items());
+	}
+	// The operator asked, so this reads GitHub with no further consent; the list then shows what it said.
+	void (async () => {
+		const gh = await findGh();
+		if (gh === null || !rows.some((row) => row.state === "sent")) return;
+		await refreshReportStatus(deps.stateDir, { findGh: () => gh, env });
+		if (deps.transitions.handle !== handle) return;
+		reread();
+	})().catch(() => {
+		// The stored state is already on screen; a failed read leaves it there.
+	});
 }
 
 export function createReportHost(deps: ReportHostDeps): ReportHost {
@@ -128,17 +314,7 @@ export function createReportHost(deps: ReportHostDeps): ReportHost {
 		return resolveProgramBinary("gh").binaryPath;
 	};
 
-	const keepDraft = (draft: ReportDraft, title: string): void => {
-		saveReportDraft(deps.stateDir, draft);
-		// A `sending` entry stays so: its last create may have filed, and the next send checks for it first.
-		const state = outboxEntry(deps.stateDir, draft.id)?.state === "sending" ? "sending" : "draft";
-		updateOutbox(deps.stateDir, draft.id, {
-			kind: draft.kind,
-			title,
-			state,
-			...(draft.sessionId !== null ? { sessionId: draft.sessionId } : {}),
-		});
-	};
+	const keepDraft = (draft: ReportDraft, title: string): void => keepDraftInStore(deps.stateDir, draft, title);
 
 	const edit = (draft: ReportDraft): ReportDraft | null => {
 		const command = resolveExternalEditor(env);
@@ -167,6 +343,11 @@ export function createReportHost(deps: ReportHostDeps): ReportHost {
 		const outcome = done.outcome;
 		if (outcome.kind === "stopped") deps.notify("info", `report: nothing sent; ${REPORT_DRAFT_SAVED}`, "report:stopped");
 		else deps.notify(outcome.result.status === "failed" ? "warning" : "success", `report: ${sentLine(outcome.result)}`);
+	};
+
+	const announceBatch = (summary: ReportBatchDone): void => {
+		const { level, text } = summarizeBatchDone(summary);
+		deps.notify(level, text, "report:batch-done");
 	};
 
 	const checkBlocked = (request: SlashReportRequest, options?: OpenReportOptions): string | null => {
@@ -305,6 +486,126 @@ export function createReportHost(deps: ReportHostDeps): ReportHost {
 		}
 	}
 
+	async function reviewBatch(
+		composedDrafts: ReadonlyArray<ReportDraft>,
+		request: SlashReportRequest,
+		options?: OpenReportOptions,
+	): Promise<void> {
+		opening = true;
+		try {
+			const identity: LocalIdentity = await localIdentity(cwd(), deps.identitySettings?.() ?? {}, { env });
+			const snapshots = new Map<string, ReportDraftSnapshot>();
+			const drafts: ReportDraft[] = [];
+			for (const composed of composedDrafts) {
+				const remembered = rememberIdentity(composed, identity);
+				if (JSON.stringify(remembered) !== JSON.stringify(composed)) saveReportDraft(deps.stateDir, remembered);
+				const snapshot = snapshotReportDraft(deps.stateDir, remembered.id);
+				if (snapshot !== null) snapshots.set(remembered.id, snapshot);
+				drafts.push(remembered);
+			}
+			const onDraftChange = (updated: ReportDraft): void => {
+				const expected = snapshots.get(updated.id);
+				if (expected === undefined) return;
+				if (!verifyReportDraftSnapshot(deps.stateDir, updated.id, expected).ok) return;
+				saveReportDraft(deps.stateDir, updated);
+				const next = snapshotReportDraft(deps.stateDir, updated.id);
+				if (next !== null) snapshots.set(updated.id, next);
+			};
+			const forgetDraft = (current: ReportDraft): { ok: true; message: string } | { ok: false; reason: string } => {
+				const expected = snapshots.get(current.id);
+				if (expected === undefined) return { ok: false, reason: "draft changed since review; reopen review to confirm" };
+				const result = forgetReport(deps.stateDir, current.id, expected);
+				if (result.ok) snapshots.delete(current.id);
+				return result;
+			};
+			const gh = await findGh();
+			let shown: ReportPlanTransport =
+				gh !== null ? { kind: "gh", login: null } : canOpenBrowser(env) ? { kind: "browser" } : { kind: "file" };
+			let detected: ReportTransport | null = null;
+			let detection: Promise<ReportTransport> | null = null;
+			const prepare = async (): Promise<boolean> => {
+				detection ??= detectHostReportTransport(deps, env, gh);
+				const transport = await detection;
+				const planned = shown.kind;
+				detected = transport;
+				shown = transport;
+				return transport.kind === planned;
+			};
+			const refused = checkBlocked(request, options);
+			if (refused !== null) {
+				rejectOpen(refused, options);
+				return;
+			}
+			const openBatch = deps.openBatchReview ?? openReportBatchReviewOverlay;
+			deps.transitions.state = "report-review";
+			const session = openBatch(deps.tui, {
+				drafts,
+				columns: deps.terminal?.columns ?? 80,
+				...(options?.hostOpened === true ? { inputGuardMs: HOST_REPORT_REVIEW_INPUT_GUARD_MS } : {}),
+				...(deps.now ? { now: deps.now } : {}),
+				plan: (current) => planReport(current, { identity, transport: shown, stateDir: deps.stateDir }),
+				prepare,
+				edit,
+				forget: forgetDraft,
+				onDraftChange,
+				send: (current, plan, choose, choices) => {
+					if (detected === null) throw new Error("the send step did not learn how to send");
+					const expected = snapshots.get(current.id);
+					const check =
+						expected === undefined
+							? { ok: false as const, reason: "draft changed since review; reopen review to confirm" }
+							: verifyReportDraftSnapshot(deps.stateDir, current.id, expected);
+					if (!check.ok) throw new Error(check.reason);
+					return runReportSend(current, plan.rendered, {
+						stateDir: deps.stateDir,
+						identity,
+						transport: detected,
+						env,
+						replyCheck: choices.replyCheck,
+						chooseDuplicate: choose,
+					});
+				},
+				onCancel: (remaining) => {
+					deps.transitions.close();
+					let keptCount = 0;
+					let changedCount = 0;
+					let failedWhy: string | null = null;
+					for (const { draft: current, plan } of remaining) {
+						try {
+							const expected = snapshots.get(current.id);
+							if (expected === undefined || !verifyReportDraftSnapshot(deps.stateDir, current.id, expected).ok) {
+								changedCount += 1;
+								continue;
+							}
+							keepDraft(current, plan.rendered.title);
+							keptCount += 1;
+						} catch (error) {
+							failedWhy = error instanceof Error ? error.message : String(error);
+						}
+					}
+					if (failedWhy !== null)
+						deps.notify("warning", `report: nothing sent; a draft was not fully kept: ${failedWhy}`, "report:cancelled");
+					else if (changedCount > 0 && keptCount === 0)
+						deps.notify("info", "report review closed; drafts already updated on disk.", "report:cancelled");
+					else if (changedCount > 0)
+						deps.notify(
+							"info",
+							`report: nothing sent; kept ${keptCount} draft(s) (${changedCount} already updated on disk).`,
+							"report:cancelled",
+						);
+					else deps.notify("info", `report: nothing sent; ${keptCount} drafts kept; /report status`, "report:cancelled");
+				},
+				onDone: (summary) => {
+					deps.transitions.close();
+					announceBatch(summary);
+				},
+			});
+			deps.transitions.handle = session;
+		} finally {
+			opening = false;
+		}
+	}
+
 	function start(task: () => Promise<void>, onUnavailable?: (reason: string) => void): void {
 		void task().catch((error: unknown) => {
 			if (deps.transitions.state === "report-review") deps.transitions.close();
@@ -329,6 +630,28 @@ export function createReportHost(deps: ReportHostDeps): ReportHost {
 				`Security problems go to a private advisory, not a public issue; only the maintainers see it: ${url}${opened ? " (opened in your browser)" : ""}`,
 				"report:security",
 			);
+			return;
+		}
+		if (request.kind === "batch") {
+			const { drafts, skipped } = resolveHostBatchDrafts(deps.stateDir, request.draftIds);
+			if (drafts.length === 0) {
+				if (!options?.onUnavailable) {
+					const suffix = skipped.length > 0 ? ` (skipped ${skipped.join(", ")})` : "";
+					deps.notify("info", `report: no unsent drafts to review${suffix}; /report status lists them`);
+				}
+				return;
+			}
+			if (skipped.length > 0 && !options?.onUnavailable) {
+				deps.notify("info", `report: skipping ${skipped.join(", ")}`, "report:batch-skipped");
+			}
+			if (drafts.length === 1) {
+				const only = drafts[0];
+				if (only !== undefined) {
+					start(() => review(only, { kind: "draft", draftId: only.id }, options), options?.onUnavailable);
+				}
+				return;
+			}
+			start(() => reviewBatch(drafts, request, options), options?.onUnavailable);
 			return;
 		}
 		if (request.kind === "draft") {
@@ -371,78 +694,7 @@ export function createReportHost(deps: ReportHostDeps): ReportHost {
 	}
 
 	function status(): void {
-		const refused = refusal(deps.transitions);
-		if (refused !== null) {
-			deps.notify("warning", `report: ${refused}`, "report:refused");
-			return;
-		}
-		let rows = reportRows(deps.stateDir);
-		const items = (): ListOverlayItem[] =>
-			rows.map((row) => ({
-				id: row.id,
-				label: row.title.length > 0 ? row.title : "(no title yet)",
-				meta: row.state,
-				detail: () => [
-					`kind: ${row.kind}`,
-					`state: ${row.state}`,
-					...(row.url !== null ? [`url: ${row.url}`] : []),
-					`consented to: ${row.consent === "none" ? "the public text only; no bundle" : row.consent}`,
-					`credit: ${row.credit ? "yes" : "no"}`,
-					...(row.state === "sent" ? [`reply check: ${row.replyCheck ? "on, once a day" : "off"}`] : []),
-					...(row.lastSeen !== null ? [`GitHub: ${row.lastSeen}`] : []),
-					`id: ${row.id}`,
-					...(row.state === "draft" ? ["", "Enter reviews it (send or forget); /report forget <id> deletes it."] : []),
-					...(row.replyCheck ? ["", "r turns the daily reply check off."] : []),
-				],
-				detailFormat: "rows" as const,
-			}));
-		deps.transitions.state = "report-status";
-		const handle = openListOverlay(deps.tui, {
-			markerId: "report-status",
-			size: "small",
-			title: "Your reports",
-			unit: "reports",
-			layout: "split",
-			emptyMessage: "No reports yet.",
-			emptyRemedy: "/report bug <summary> starts one.",
-			items: items(),
-			hints: (selected) => [
-				...(selected?.meta === "draft" ? [{ key: "Enter", verb: "review and send", short: "review", critical: true }] : []),
-				...(selected !== undefined && rows.find((row) => row.id === selected.id)?.replyCheck
-					? [{ key: "r", verb: "stop checking for replies", short: "no replies" }]
-					: []),
-			],
-			actions: {
-				r: (item) => {
-					if (!rows.find((row) => row.id === item.id)?.replyCheck) return;
-					setReplyCheck(deps.stateDir, item.id, false);
-					deps.notify("info", `report: no more reply checks for ${item.id}`, "report:reply-check");
-					reread();
-				},
-			},
-			onSelect: (item) => {
-				if (item.meta !== "draft") return;
-				deps.transitions.close();
-				open({ kind: "draft", draftId: item.id });
-			},
-			onClose: () => deps.transitions.close(),
-		});
-		deps.transitions.handle = handle;
-		// The open list takes the new rows in place, so the cursor stays on the report it was on.
-		function reread(): void {
-			rows = reportRows(deps.stateDir);
-			handle.setItems(items());
-		}
-		// The operator asked, so this reads GitHub with no further consent; the list then shows what it said.
-		void (async () => {
-			const gh = await findGh();
-			if (gh === null || !rows.some((row) => row.state === "sent")) return;
-			await refreshReportStatus(deps.stateDir, { findGh: () => gh, env });
-			if (deps.transitions.handle !== handle) return;
-			reread();
-		})().catch(() => {
-			// The stored state is already on screen; a failed read leaves it there.
-		});
+		openReportStatusOverlay(deps, env, findGh, open);
 	}
 
 	function forget(id: string): void {

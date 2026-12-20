@@ -49,11 +49,14 @@ const REPORT_NOT_YOURS = "You cannot send it; do not run gh or pancode for this.
 /** Sharing is the operator's own act; the agent may only name it (docs: troubleshooting.md#share-with-the-maintainers). */
 const REPORT_SHARE_NOTE =
 	"The operator may also share a diagnostic bundle, encrypted to the maintainers and deletable with forget; never pass --share or --send yourself, but you may tell them the command in docs/guide/troubleshooting.md#share-with-the-maintainers.";
+/** Unsent agent drafts one session may hold before the tool stops writing new ones. */
+const SESSION_AGENT_DRAFT_LIMIT = 8;
 /** Unsent agent drafts an install keeps before the tool stops writing new ones. */
-const AGENT_DRAFT_LIMIT = 3;
-/** Bounded output caps for `action="status"` so the tool result stays strictly under 4,096 bytes. */
+const AGENT_DRAFT_LIMIT = 12;
+/** Bounded output caps for `action="status"` and `action="review"` so tool results stay strictly under 4,096 bytes. */
 const STATUS_MAX_ROWS = 15;
 const STATUS_MAX_BYTES = 3_500;
+const REVIEW_MAX_BYTES = 3_500;
 
 const OFFER_QUESTION =
 	"This looks like a problem in PanCode itself. Should I draft a report? You read every word before anything is sent.";
@@ -97,7 +100,12 @@ interface DraftOrOfferArgs {
 	area: ReportArea | null;
 }
 
-type ReportArgs = DraftOrOfferArgs | { action: "status" } | { action: "review"; draftId: string };
+type ReportArgs =
+	| DraftOrOfferArgs
+	| { action: "status" }
+	| { action: "review"; mode: "single"; draftId: string }
+	| { action: "review"; mode: "batch"; draftIds: string[] }
+	| { action: "review"; mode: "session" };
 
 function text(value: unknown): string {
 	return typeof value === "string" ? stripHiddenText(value).trim() : "";
@@ -112,9 +120,30 @@ function parseArgs(args: Record<string, unknown>): ReportArgs | string {
 	const action = args.action;
 	if (action === "status") return { action: "status" };
 	if (action === "review") {
-		const draftId = text(args.draft_id);
-		if (!REPORT_ID.test(draftId)) return 'draft_id must be a report id (rpt_...) for action "review"';
-		return { action: "review", draftId };
+		const hasDraftId = args.draft_id !== undefined;
+		const hasDraftIds = args.draft_ids !== undefined;
+		if (hasDraftId && hasDraftIds) return 'pass either draft_id or draft_ids for action "review", not both';
+		if (hasDraftId) {
+			const draftId = text(args.draft_id);
+			if (!REPORT_ID.test(draftId)) return 'draft_id must be a report id (rpt_...) for action "review"';
+			return { action: "review", mode: "single", draftId };
+		}
+		if (hasDraftIds) {
+			if (!Array.isArray(args.draft_ids) || args.draft_ids.length === 0)
+				return 'draft_ids must be a non-empty array of report ids (rpt_...) for action "review"';
+			const draftIds: string[] = [];
+			const seen = new Set<string>();
+			for (const entry of args.draft_ids) {
+				const id = text(entry);
+				if (!REPORT_ID.test(id)) return 'every entry in draft_ids must be a report id (rpt_...) for action "review"';
+				if (!seen.has(id)) {
+					seen.add(id);
+					draftIds.push(id);
+				}
+			}
+			return { action: "review", mode: "batch", draftIds };
+		}
+		return { action: "review", mode: "session" };
 	}
 	if (action !== "offer" && action !== "draft") return 'action must be "offer", "draft", "status", or "review"';
 	if (!isOneOf(REPORT_KINDS, args.kind)) return `kind must be one of ${REPORT_KINDS.join(", ")}`;
@@ -143,6 +172,15 @@ function parseArgs(args: Record<string, unknown>): ReportArgs | string {
 
 function ok(output: string, details: Record<string, unknown> = {}): ToolResult {
 	return { kind: "ok", output, details };
+}
+
+function boundText(value: string, maxBytes: number): string {
+	if (Buffer.byteLength(value, "utf8") <= maxBytes) return value;
+	const suffix = " ...";
+	const budget = Math.max(0, maxBytes - Buffer.byteLength(suffix, "utf8"));
+	let out = value;
+	while (out.length > 0 && Buffer.byteLength(out, "utf8") > budget) out = out.slice(0, -1);
+	return `${out.trimEnd()}${suffix}`;
 }
 
 /** Unsent drafts the agent wrote, newest first. */
@@ -217,18 +255,18 @@ export function createReportTool(deps: ReportToolDeps): BuiltinToolSurface {
 		const session = deps.session();
 		const sessionId = session?.id ?? null;
 		const unsent = unsentAgentDrafts(deps.stateDir);
-		// Read the session rule from the store so a sent or forgotten draft frees the session (#45).
-		const waiting = sessionId !== null ? unsent.find((d) => d.sessionId === sessionId) : undefined;
-		if (waiting !== undefined)
+		const sessionUnsent = sessionId !== null ? unsent.filter((d) => d.sessionId === sessionId) : [];
+		const newestSession = sessionUnsent[0];
+		if (sessionId !== null && sessionUnsent.length >= SESSION_AGENT_DRAFT_LIMIT && newestSession !== undefined)
 			return ok(
-				`Draft ${waiting.id} from this session is still unsent, so no second draft was written. When the operator has sent or forgotten it, call report again for the next one; tell them that and what the next report is about.`,
-				{ draftId: waiting.id, created: false },
+				`${sessionUnsent.length} agent drafts from this session already wait unsent (newest ${newestSession.id}), so no new draft was written. The operator sends or forgets some first.`,
+				{ created: false, draftId: newestSession.id, draftIds: sessionUnsent.map((d) => d.id) },
 			);
 		const newest = unsent[0];
 		if (unsent.length >= AGENT_DRAFT_LIMIT && newest !== undefined)
 			return ok(
 				`${unsent.length} agent drafts already wait unsent on this machine (newest ${newest.id}), so no new draft was written. The operator sends or forgets one first.`,
-				{ draftId: newest.id, created: false },
+				{ created: false, draftId: newest.id, draftIds: unsent.map((d) => d.id) },
 			);
 
 		const cwd = session?.cwd ?? process.cwd();
@@ -312,7 +350,7 @@ export function createReportTool(deps: ReportToolDeps): BuiltinToolSurface {
 		return ok(lines.join("\n"), { sessionId, reports: shown, total: all.length, truncated: omitted });
 	};
 
-	const review = (draftId: string): ToolResult => {
+	const reviewSingle = (draftId: string): ToolResult => {
 		const sessionId = deps.session()?.id ?? null;
 		const uniformRefusal = `Draft ${draftId} is not an unsent draft in this session.`;
 		if (sessionId === null || !REPORT_ID.test(draftId)) return ok(uniformRefusal, { draftId, queued: false });
@@ -343,6 +381,83 @@ export function createReportTool(deps: ReportToolDeps): BuiltinToolSurface {
 		);
 	};
 
+	const queueBatchReview = (
+		validIds: string[],
+		refused: string[],
+		skipped: Array<{ id: string; state: string }>,
+	): ToolResult => {
+		const notes: string[] = [];
+		if (skipped.length > 0) notes.push(`Skipped: ${skipped.map((item) => `${item.id} (${item.state})`).join(", ")}.`);
+		if (refused.length > 0) notes.push(`Not unsent drafts in this session: ${refused.join(", ")}.`);
+		const extra = {
+			...(refused.length > 0 ? { refused } : {}),
+			...(skipped.length > 0 ? { skipped } : {}),
+		};
+		if (validIds.length === 0) {
+			const message = notes.length > 0 ? notes.join(" ") : "No unsent drafts in this session to review.";
+			return ok(boundText(message, REVIEW_MAX_BYTES), { draftIds: [], queued: false, ...extra });
+		}
+		const open = deps.openReview();
+		if (open !== null) {
+			for (const id of validIds) open(id);
+			const lead =
+				validIds.length === 1
+					? `Queued operator review for ${validIds[0]}. It opens once this turn settles (or falls back to a /report send notice if another panel is active). The operator decides whether to send, forget, or keep it. ${REPORT_NOT_YOURS}`
+					: `Queued operator review for ${validIds.length} drafts (${validIds.join(", ")}). Review opens once this turn settles (or falls back to a /report send notice if another panel is active). The operator decides which to send, forget, or keep. ${REPORT_NOT_YOURS}`;
+			const output = notes.length > 0 ? `${lead} ${notes.join(" ")}` : lead;
+			return ok(boundText(output, REVIEW_MAX_BYTES), { draftIds: validIds, queued: true, ...extra });
+		}
+		const lead = `No interactive review surface is attached here; the operator can review and send them in a terminal with \`pancode report send ${validIds.join(" ")}\`.`;
+		const output = notes.length > 0 ? `${lead} ${notes.join(" ")}` : lead;
+		return ok(boundText(output, REVIEW_MAX_BYTES), { draftIds: validIds, queued: false, ...extra });
+	};
+
+	const reviewBatch = (draftIds: ReadonlyArray<string>): ToolResult => {
+		const sessionId = deps.session()?.id ?? null;
+		if (sessionId === null) return queueBatchReview([], [...draftIds], []);
+		const validIds: string[] = [];
+		const refused: string[] = [];
+		const skipped: Array<{ id: string; state: string }> = [];
+		for (const id of draftIds) {
+			const savedDraft = readReportDraft(deps.stateDir, id);
+			const entry = outboxEntry(deps.stateDir, id);
+			// Ownership check FIRST so non-owned ids never leak cross-session outbox state.
+			const owned = savedDraft?.sessionId === sessionId || entry?.sessionId === sessionId;
+			if (!owned) {
+				refused.push(id);
+				continue;
+			}
+			if (entry?.state === "sending" || entry?.state === "sent" || entry?.state === "withdrawn") {
+				skipped.push({ id, state: entry.state });
+				continue;
+			}
+			if (savedDraft === null) {
+				refused.push(id);
+				continue;
+			}
+			validIds.push(id);
+		}
+		return queueBatchReview(validIds, refused, skipped);
+	};
+
+	const reviewSession = (): ToolResult => {
+		const sessionId = deps.session()?.id ?? null;
+		if (sessionId === null) return ok("No unsent drafts in this session to review.", { draftIds: [], queued: false });
+		const drafts: ReportDraft[] = [];
+		for (const row of sessionReportStatus(deps.stateDir, sessionId)) {
+			if (row.state !== "draft") continue;
+			const saved = readReportDraft(deps.stateDir, row.id);
+			if (saved !== null) drafts.push(saved);
+		}
+		drafts.sort((a, b) => a.createdAt.localeCompare(b.createdAt) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+		if (drafts.length === 0) return ok("No unsent drafts in this session to review.", { draftIds: [], queued: false });
+		return queueBatchReview(
+			drafts.map((d) => d.id),
+			[],
+			[],
+		);
+	};
+
 	return {
 		...reportToolSurface,
 		async run(raw, options): Promise<ToolResult> {
@@ -350,7 +465,11 @@ export function createReportTool(deps: ReportToolDeps): BuiltinToolSurface {
 			if (typeof args === "string") return { kind: "error", message: `report: ${args}` };
 			try {
 				if (args.action === "status") return status();
-				if (args.action === "review") return review(args.draftId);
+				if (args.action === "review") {
+					if (args.mode === "single") return reviewSingle(args.draftId);
+					if (args.mode === "batch") return reviewBatch(args.draftIds);
+					return reviewSession();
+				}
 				return args.action === "offer" ? await offer(args, options) : await draft(args);
 			} catch (error) {
 				return { kind: "error", message: `report: ${error instanceof Error ? error.message : String(error)}` };

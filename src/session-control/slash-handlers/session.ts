@@ -71,14 +71,14 @@ export const SESSION_SLASH_COMMANDS: ReadonlyArray<BuiltinSlashCommand> = [
 		},
 		description: "Preview, then send a bug, feature request or question to PanCode's maintainers",
 		group: "PanCode",
-		kinds: ["report", "report-status", "report-send", "report-forget", "report-security"],
+		kinds: ["report", "report-status", "report-send", "report-send-batch", "report-forget", "report-security"],
 		subcommandDescriptions: {
 			bug: "Report a bug; the summary becomes the title",
 			feature: "Ask for a feature",
 			question: "Ask the maintainers a question",
 			security: "Report a security problem privately",
 			status: "List your reports and saved drafts",
-			send: "Review and send a saved draft",
+			send: "Review and send saved draft(s) (one id, multiple ids, or --all)",
 			forget: "Delete a saved draft",
 		},
 		args: {
@@ -89,8 +89,10 @@ export const SESSION_SLASH_COMMANDS: ReadonlyArray<BuiltinSlashCommand> = [
 				security: {},
 				status: {},
 				send: {
-					positionals: [{ name: "draft", required: true }],
-					flags: [{ name: "--comment", takesValue: true, valueName: "n" }, { name: "--new" }],
+					positionals: [{ name: "draft", required: false, rest: true }],
+					flags: [{ name: "--all" }, { name: "--comment", takesValue: true, valueName: "n" }, { name: "--new" }],
+					parseFlagsInRest: true,
+					completeFlagsInRest: true,
 				},
 				forget: { positionals: [{ name: "id", required: true }] },
 			},
@@ -101,16 +103,39 @@ export const SESSION_SLASH_COMMANDS: ReadonlyArray<BuiltinSlashCommand> = [
 			if (sub === "status") return { kind: "report-status" };
 			if (sub === "security") return { kind: "report-security" };
 			if (sub === "send") {
-				const draftId = parsed.positionals[0] ?? "";
+				const tokens = (parsed.rest ?? "")
+					.trim()
+					.split(/\s+/u)
+					.filter((token) => token.length > 0);
+				const allFlag = parsed.flags.has("--all");
 				const comment = parsed.flags.get("--comment");
-				if (comment !== undefined && parsed.flags.has("--new"))
+				const hasNew = parsed.flags.has("--new");
+				const singleOnly = {
+					kind: "usage-error",
+					command: "report",
+					reason: "--comment and --new apply to one draft id at a time",
+				} as const;
+				if (allFlag && tokens.length > 0)
+					return { kind: "usage-error", command: "report", reason: "--all cannot be combined with draft ids" };
+				if (allFlag || tokens.length === 0 || (tokens.length === 1 && tokens[0] === "all")) {
+					if (comment !== undefined || hasNew) return singleOnly;
+					return { kind: "report-send-batch" };
+				}
+				if (tokens.length > 1) {
+					if (comment !== undefined || hasNew) return singleOnly;
+					if (tokens.includes("all"))
+						return { kind: "usage-error", command: "report", reason: '"all" cannot be combined with draft ids' };
+					return { kind: "report-send-batch", draftIds: tokens };
+				}
+				const draftId = tokens[0] ?? "";
+				if (comment !== undefined && hasNew)
 					return { kind: "usage-error", command: "report", reason: "--comment and --new are alternatives; pass one" };
 				if (comment !== undefined) {
 					if (typeof comment !== "string" || !/^[1-9]\d*$/u.test(comment))
 						return { kind: "usage-error", command: "report", reason: "--comment takes an issue number" };
 					return { kind: "report-send", draftId, duplicate: { comment: Number(comment) } };
 				}
-				return { kind: "report-send", draftId, ...(parsed.flags.has("--new") ? { duplicate: "new" as const } : {}) };
+				return { kind: "report-send", draftId, ...(hasNew ? { duplicate: "new" as const } : {}) };
 			}
 			if (sub === "forget") return { kind: "report-forget", id: parsed.positionals[0] ?? "" };
 			const report: SlashReportKind = sub === "feature" || sub === "question" ? sub : "bug";
@@ -154,6 +179,7 @@ export const SESSION_SLASH_COMMANDS: ReadonlyArray<BuiltinSlashCommand> = [
 				else if (command.kind === "report-forget") reply = text.forget(command.id);
 				else if (command.kind === "report-send")
 					reply = text.send(command.draftId, command.duplicate !== undefined ? { duplicate: command.duplicate } : {});
+				else if (command.kind === "report-send-batch") reply = text.sendBatch(command.draftIds);
 				else if (command.kind === "report-security") reply = text.plan({ kind: "security" });
 				else if (command.kind === "report")
 					reply = text.plan({
@@ -192,6 +218,8 @@ export const SESSION_SLASH_COMMANDS: ReadonlyArray<BuiltinSlashCommand> = [
 						`${command.duplicate === "new" ? "--new" : "--comment"} is not used here: the review asks whether to comment on a matching issue`,
 					);
 				ctx.openReport({ kind: "draft", draftId: command.draftId });
+			} else if (command.kind === "report-send-batch") {
+				ctx.openReport({ kind: "batch", ...(command.draftIds !== undefined ? { draftIds: command.draftIds } : {}) });
 			} else if (command.kind === "report-security") ctx.openReport({ kind: "security" });
 			else if (command.kind === "report")
 				ctx.openReport({ kind: command.report, ...(command.summary !== undefined ? { summary: command.summary } : {}) });

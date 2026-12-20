@@ -91,6 +91,8 @@ attended session check the filed issue once a day for a maintainer's reply (off
 unless asked).
 status prints what this machine stored about each report and asks GitHub nothing;
 status --refresh asks GitHub, through your gh, where each open report stands.
+send accepts one draft id, multiple draft ids, or --all to preview and send all
+pending drafts in chronological order after a single confirmation.
 status and show never touch GitHub or delete anything.
 Security problems go to a private advisory: pancode report security.
 --bundle mechanics builds a diagnostic bundle of the session's telemetry and needs
@@ -159,6 +161,16 @@ type ReportArgs =
 			onDuplicate: DuplicateChoice | null;
 			replyCheck: boolean;
 	  }
+	| {
+			verb: "send-batch";
+			ids: string[] | null;
+			share: boolean;
+			yes: boolean;
+			dryRun: boolean;
+			json: boolean;
+			onDuplicate: DuplicateChoice | null;
+			replyCheck: boolean;
+	  }
 	| { verb: "forget"; id: string }
 	| { verb: "selftest"; session: string | null; request: BundleRequest }
 	| { verb: "security" }
@@ -173,6 +185,7 @@ const OPTIONAL_VALUE = new Map([
 	["--transcript", (next: string) => /^[0-9]+$/u.test(next)],
 ]);
 const BOOLEAN_FLAGS = [
+	"--all",
 	"--last",
 	"--credit",
 	"--dry-run",
@@ -256,20 +269,35 @@ function parseReport(argv: ReadonlyArray<string>): ReportArgs | string {
 			return allow("show", []) ?? { verb: "show", id, bundle: bundle !== undefined };
 		}
 		case "send": {
-			const id = idOf("send");
-			if (typeof id !== "string") return id.error;
-			return (
-				allow("send", ["--share", "--yes", "--dry-run", "--json", "--on-duplicate", "--reply-check"]) ?? {
-					verb: "send",
-					id,
-					share: flags.has("--share"),
-					yes: flags.has("--yes"),
-					dryRun: flags.has("--dry-run"),
-					json: flags.has("--json"),
-					onDuplicate,
-					replyCheck: flags.has("--reply-check"),
+			const all = flags.has("--all");
+			const bad = allow("send", ["--all", "--share", "--yes", "--dry-run", "--json", "--on-duplicate", "--reply-check"]);
+			if (bad !== null) return bad;
+			if ((all && rest.length > 0) || (!all && rest.length === 0)) return "usage: pancode report send <id...> | --all";
+			for (const id of rest) {
+				if (!REPORT_ID.test(id)) return `not a report id: ${id} (they look like rpt_ and 26 letters and digits)`;
+			}
+			const shared = {
+				share: flags.has("--share"),
+				yes: flags.has("--yes"),
+				dryRun: flags.has("--dry-run"),
+				json: flags.has("--json"),
+				onDuplicate,
+				replyCheck: flags.has("--reply-check"),
+			};
+			if (!all && rest.length === 1) {
+				const id = rest[0];
+				if (id === undefined) return "usage: pancode report send <id...> | --all";
+				return { verb: "send", id, ...shared };
+			}
+			const ids: string[] = [];
+			const seen = new Set<string>();
+			for (const id of rest) {
+				if (!seen.has(id)) {
+					seen.add(id);
+					ids.push(id);
 				}
-			);
+			}
+			return { verb: "send-batch", ids: all ? null : ids, ...shared };
 		}
 		case "forget": {
 			const id = idOf("forget");
@@ -300,6 +328,7 @@ function parseReport(argv: ReadonlyArray<string>): ReportArgs | string {
 		return `unknown report kind or verb: ${verb}`;
 	if (rest.length > 0) return `unexpected argument: ${rest[0]} (quote the title and pass it with --title)`;
 	if (flags.has("--refresh")) return "--refresh applies only to report status";
+	if (flags.has("--all")) return "--all applies only to report send";
 	if (values.has("--session") && flags.has("--last")) return "--session and --last cannot be combined";
 	const attach = request(bundle);
 	if (typeof attach === "string") return attach;
@@ -868,6 +897,267 @@ async function sendSaved(
 	return confirmAndSend(draft, io, args);
 }
 
+interface SendBatchArgs {
+	ids: string[] | null;
+	share: boolean;
+	yes: boolean;
+	dryRun: boolean;
+	json: boolean;
+	onDuplicate: DuplicateChoice | null;
+	replyCheck: boolean;
+}
+
+function resolveBatchDrafts(io: Io, ids: string[] | null, json: boolean): ReportDraft[] | number {
+	const drafts: ReportDraft[] = [];
+	if (ids === null) {
+		const rows = reportRows(io.stateDir);
+		for (const row of rows) {
+			if (row.state === "sending") {
+				io.err(`skipping ${row.id} (state "sending"; run \`pancode report send ${row.id}\` to check its last attempt)\n`);
+			}
+		}
+		for (const row of rows) {
+			if (row.state !== "draft") continue;
+			const saved = readReportDraft(io.stateDir, row.id);
+			if (saved !== null) drafts.push(saved);
+		}
+		drafts.sort((a, b) => a.createdAt.localeCompare(b.createdAt) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+		return drafts;
+	}
+	for (const id of ids) {
+		const entry = outboxEntry(io.stateDir, id);
+		if (entry !== null && (entry.state === "sent" || entry.state === "withdrawn")) {
+			if (!json) io.out(`${id} is already ${entry.state}${entry.url !== null ? `: ${entry.url}` : ""}\n`);
+			continue;
+		}
+		if (entry?.state === "sending") {
+			io.err(`skipping ${id} (state "sending"; run \`pancode report send ${id}\` to check its last attempt)\n`);
+			continue;
+		}
+		const saved = readReportDraft(io.stateDir, id);
+		if (saved === null) {
+			fail(io, `no saved draft ${id}; pancode report status lists them`);
+			return 1;
+		}
+		drafts.push(saved);
+	}
+	return drafts;
+}
+
+function printBatchPreview(io: Io, items: ReadonlyArray<{ draft: ReportDraft; plan: ReportPlan }>): void {
+	items.forEach((item, index) => {
+		const bundled = Boolean(outboxEntry(io.stateDir, item.draft.id)?.bundle);
+		io.out(`=== Report ${index + 1} of ${items.length}: ${item.draft.id} (${item.draft.kind}) ===\n`);
+		io.out(formatReportPreview(item.plan, bundled));
+		if (index < items.length - 1) io.out("\n");
+	});
+}
+
+async function sendBatch(io: Io, args: SendBatchArgs): Promise<number> {
+	const resolved = resolveBatchDrafts(io, args.ids, args.json);
+	if (typeof resolved === "number") return resolved;
+	const drafts = resolved;
+	if (drafts.length === 0) {
+		if (args.json) io.out(`${JSON.stringify({ reports: [] }, null, 2)}\n`);
+		else io.out("no unsent drafts to send; pancode report status lists them\n");
+		return 0;
+	}
+
+	const fromSession = startedUnderPancodeAgent(io.env);
+	const hasAgentDraft = drafts.some((draft) => draft.origin === "agent");
+	if (!args.dryRun && (hasAgentDraft || fromSession) && (args.yes || !io.interactive || args.json)) {
+		const target = args.ids === null ? "--all" : drafts.map((draft) => draft.id).join(" ");
+		io.err(`nothing sent: agent drafts are reviewed in a terminal: run \`pancode report send ${target}\` yourself\n`);
+		return 2;
+	}
+	const ceiling = io.env.PANCODE_AUTONOMY_CEILING;
+	if (!args.dryRun && args.yes && ceiling !== undefined && ceiling !== "") {
+		io.err("nothing sent: --yes is refused in a command a PanCode session started; send it from your own terminal\n");
+		return 2;
+	}
+
+	const identity = await identityFor(io);
+	const findGh = await loadFindGh(io.deps);
+	const detect = async (): Promise<ReportTransport> =>
+		detectTransport(io.env, {
+			findGh,
+			...(io.deps.run !== undefined ? { run: io.deps.run } : {}),
+			...(io.deps.browserAvailable !== undefined ? { browserAvailable: io.deps.browserAvailable } : {}),
+		});
+
+	let transport: ReportTransport | null = null;
+	let planTransport: ReportPlanTransport;
+	if (!args.dryRun && args.yes) {
+		transport = await detect();
+		planTransport = transport;
+	} else {
+		planTransport = offlineTransport(io, findGh);
+	}
+
+	const interactive = io.interactive && !args.json;
+	const reviewed = !args.yes;
+	const planAll = (nextTransport: ReportPlanTransport) =>
+		drafts.map((initial) => {
+			const draft = rememberIdentity(initial, identity);
+			const plan = planReport(draft, { identity, transport: nextTransport, stateDir: io.stateDir, reviewed });
+			return { draft, plan };
+		});
+	let items = planAll(planTransport);
+
+	const emitJson = (results?: ReadonlyArray<unknown>): void => {
+		io.out(
+			`${JSON.stringify(
+				{
+					reports: items.map((item, index) => ({
+						draft: item.draft,
+						rendered: item.plan.rendered,
+						transport: planTransport,
+						plan: item.plan,
+						...(results?.[index] !== undefined ? { result: results[index] } : {}),
+					})),
+				},
+				null,
+				2,
+			)}\n`,
+		);
+	};
+
+	if (!args.json) printBatchPreview(io, items);
+	if (args.dryRun) {
+		if (args.json) emitJson();
+		else io.out("dry run: nothing sent\n");
+		return 0;
+	}
+	const blocked = items.filter((item) => item.plan.gates.length > 0);
+	if (blocked.length > 0) {
+		if (args.json) emitJson();
+		io.err(
+			`nothing sent: ${blocked.length} draft${blocked.length === 1 ? "" : "s"} cannot be sent yet (${blocked.map((item) => item.draft.id).join(", ")}); fix what the preview lists under "Cannot send yet"\n`,
+		);
+		return 2;
+	}
+	if (!args.yes && !interactive) {
+		if (args.json) emitJson();
+		io.err("nothing sent: add --yes to send these reports\n");
+		return 2;
+	}
+	if (!args.yes) {
+		for (;;) {
+			const choice = await promptSelect<"send" | "cancel">({
+				heading: `Send all ${items.length} reports?`,
+				choices: [
+					{ value: "send", label: `send all (${items.length})`, hint: items[0]?.plan.actions.join("; ") ?? "" },
+					{ value: "cancel", label: "cancel", hint: "keep all drafts, send nothing" },
+				],
+				backLabel: "cancel",
+				clearOnExit: true,
+				settleMs: REPORT_PROMPT_SETTLE_MS,
+			});
+			const picked = choice.kind === "selected" ? choice.value : "cancel";
+			if (picked !== "send") {
+				io.out(`nothing sent; kept ${items.length} drafts.\n`);
+				return 0;
+			}
+			const planned = planTransport.kind;
+			transport = await detect();
+			planTransport = transport;
+			items = planAll(planTransport);
+			if (items.some((item) => item.plan.gates.length > 0)) {
+				printBatchPreview(io, items);
+				io.err('nothing sent: fix what the preview lists under "Cannot send yet"\n');
+				return 2;
+			}
+			if (transport.kind === planned) break;
+			printBatchPreview(io, items);
+		}
+	}
+	if (transport === null) return 2;
+
+	let anyFailed = false;
+	let anyStopped = false;
+	let anySucceeded = false;
+	const jsonResults: unknown[] = [];
+
+	for (let i = 0; i < items.length; i += 1) {
+		const item = items[i];
+		if (item === undefined) continue;
+		if (!args.json) io.out(`\n[${i + 1}/${items.length}] Sending ${item.draft.id}: ${item.plan.rendered.title}\n`);
+		if (item.plan.rateWarning !== null && !args.json) io.err(`${item.plan.rateWarning}\n`);
+		try {
+			const outcome = await runReportSend(item.draft, item.plan.rendered, {
+				stateDir: io.stateDir,
+				identity,
+				transport,
+				...(io.deps.run !== undefined ? { run: io.deps.run } : {}),
+				env: io.env,
+				...(io.deps.open !== undefined ? { open: io.deps.open } : {}),
+				...(io.deps.now !== undefined ? { now: io.deps.now } : {}),
+				replyCheck: args.replyCheck,
+				reviewed,
+				related: {
+					...(io.deps.changelog !== undefined ? { changelog: io.deps.changelog } : {}),
+					...(io.deps.now !== undefined ? { now: io.deps.now } : {}),
+				},
+				chooseDuplicate: async (verdict, choices) => {
+					if (!args.json) {
+						io.out(
+							`\n[${i + 1}/${items.length}] ${item.draft.id} may already be reported:\n  ${"issue" in verdict ? relatedLine(verdict.issue) : ""}\n`,
+						);
+						if (verdict.kind === "upgrade")
+							io.out(
+								`  You are on ${verdict.installed}; the latest is ${verdict.latest}. pancode upgrade first may fix it.\n`,
+							);
+					}
+					const allowed = choices.map((choice) => choice.value);
+					if (args.yes && args.onDuplicate !== null) return allowed.includes(args.onDuplicate) ? args.onDuplicate : "stop";
+					if (!interactive) return "stop";
+					const picked = await promptSelect<DuplicateChoice>({
+						heading: `What should PanCode do for ${item.draft.id}?`,
+						choices: choices.map((choice) => ({ value: choice.value, label: choice.label })),
+						backLabel: "cancel",
+						clearOnExit: true,
+						settleMs: REPORT_PROMPT_SETTLE_MS,
+					});
+					return picked.kind === "selected" ? picked.value : "stop";
+				},
+			});
+			if (outcome.kind === "stopped") {
+				anyStopped = true;
+				jsonResults.push({ status: "stopped", verdict: outcome.verdict });
+				if (!args.json)
+					io.out(
+						`nothing sent; saved as draft ${outcome.draft.id}. Pass --on-duplicate comment or new with --yes, or run pancode report send ${outcome.draft.id} in a terminal.\n`,
+					);
+			} else if (outcome.result.status === "failed") {
+				anyFailed = true;
+				jsonResults.push(outcome.result);
+				if (!args.json) {
+					io.out(`${sentLine(outcome.result)}\n`);
+					fail(io, outcome.result.reason);
+				}
+			} else {
+				anySucceeded = true;
+				item.plan = { ...item.plan, rendered: outcome.rendered };
+				jsonResults.push(outcome.result);
+				if (!args.json) io.out(`${sentLine(outcome.result)}\n`);
+			}
+		} catch (error) {
+			anyFailed = true;
+			const message = error instanceof Error ? error.message : String(error);
+			jsonResults.push({ status: "failed", reason: message });
+			if (!args.json) fail(io, `${item.draft.id}: ${message}`);
+		}
+	}
+
+	if (args.json) emitJson(jsonResults);
+	else if (anySucceeded)
+		io.out(`\n${REPORT_THANKS}\npancode report status shows them; nothing more is sent without you.\n`);
+
+	if (anyFailed) return 1;
+	if (anyStopped) return 3;
+	return 0;
+}
+
 function forget(io: Io, id: string): number {
 	const result = forgetReport(io.stateDir, id);
 	if (!result.ok) {
@@ -960,7 +1250,7 @@ export async function runReport(argv: ReadonlyArray<string>, deps: ReportCliDeps
 		out(REPORT_HELP);
 		return 0;
 	}
-	if ((args.verb === "compose" || args.verb === "send") && args.share) {
+	if ((args.verb === "compose" || args.verb === "send" || args.verb === "send-batch") && args.share) {
 		err(`${REPORT_SHARING_OFF}\n`);
 		return 2;
 	}
@@ -975,7 +1265,7 @@ export async function runReport(argv: ReadonlyArray<string>, deps: ReportCliDeps
 	};
 	try {
 		// The expiry sweep runs first on the verbs that compose, send or forget, as the consent text says (C15).
-		if (args.verb === "compose" || args.verb === "send" || args.verb === "forget")
+		if (args.verb === "compose" || args.verb === "send" || args.verb === "send-batch" || args.verb === "forget")
 			sweepReportBundles(io.stateDir, io.deps.now?.() ?? new Date());
 		switch (args.verb) {
 			case "compose":
@@ -986,6 +1276,8 @@ export async function runReport(argv: ReadonlyArray<string>, deps: ReportCliDeps
 				return await show(io, args.id, args.bundle);
 			case "send":
 				return await sendSaved(io, args);
+			case "send-batch":
+				return await sendBatch(io, args);
 			case "forget":
 				return forget(io, args.id);
 			case "selftest": {

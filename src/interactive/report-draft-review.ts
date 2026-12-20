@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 /**
- * Routes an agent-saved report draft into the attended in-session masked review once the active turn settles.
- * Approvals, active modals, composer typing, queued turns, unattended yolo, or session changes keep precedence and
- * fall back to a `/report send <id>` notification.
+ * Routes agent-saved report draft(s) into the attended in-session masked review once the active turn settles.
+ * Multiple drafts saved during one turn (or one synchronous burst) accumulate in arrival order and open in the
+ * batch review overlay. Approvals, active modals, composer typing, queued turns, unattended yolo, or session
+ * changes keep precedence and fall back to a `/report send` notification.
  */
 
 import { getTerminationCoordinator } from "../core/termination.js";
@@ -18,15 +19,28 @@ export function registerReportDraftReview(scope: ApplicationScope): (() => void)
 	const { editorSubmit } = scope.appEditor;
 	let disposed = false;
 	let pendingGeneration = 0;
+	let pendingSessionId: string | null = null;
+	let pendingDraftIds: string[] = [];
+	let flushScheduled = false;
 
-	const fallbackNotice = (draftId: string, reason?: string): void => {
-		if (disposed) return;
+	const fallbackNotice = (draftIds: ReadonlyArray<string>, reason?: string): void => {
+		if (disposed || draftIds.length === 0) return;
 		const detail = reason ? ` (${reason})` : "";
-		notifications.add({
-			level: "info",
-			key: `report:draft:${draftId}`,
-			text: `PanCode drafted a report${detail}; /report send ${draftId} reviews it`,
-		});
+		if (draftIds.length === 1) {
+			const draftId = draftIds[0];
+			if (draftId === undefined) return;
+			notifications.add({
+				level: "info",
+				key: `report:draft:${draftId}`,
+				text: `PanCode drafted a report${detail}; /report send ${draftId} reviews it`,
+			});
+		} else {
+			notifications.add({
+				level: "info",
+				key: `report:draft:batch:${draftIds[0] ?? "all"}`,
+				text: `PanCode drafted ${draftIds.length} reports${detail}; /report send all reviews and sends them together`,
+			});
+		}
 		tui.requestRender();
 	};
 
@@ -57,37 +71,62 @@ export function registerReportDraftReview(scope: ApplicationScope): (() => void)
 
 	const unregister = deps.registerReportReviewOpener((draftId) => {
 		if (disposed) return;
-		const draftSessionId = deps.session?.current()?.id ?? null;
+		const currentSessionId = deps.session?.current()?.id ?? null;
+		if (pendingDraftIds.length > 0 && currentSessionId !== pendingSessionId) {
+			pendingDraftIds = [];
+			flushScheduled = false;
+			pendingGeneration += 1;
+		}
+		if (pendingDraftIds.length === 0) pendingSessionId = currentSessionId;
+		if (!pendingDraftIds.includes(draftId)) pendingDraftIds.push(draftId);
+		if (flushScheduled) return;
+
+		flushScheduled = true;
 		const generation = ++pendingGeneration;
+		const draftSessionId = pendingSessionId;
+		const drain = (): string[] => {
+			const ids = pendingDraftIds;
+			pendingDraftIds = [];
+			flushScheduled = false;
+			return ids;
+		};
 		const attempt = (): void => {
 			if (disposed || generation !== pendingGeneration) return;
+			const ids = drain();
+			if (ids.length === 0) return;
 			const blocked = blockReason(draftSessionId);
 			if (blocked !== null) {
-				if (blocked !== "session is closing") fallbackNotice(draftId, blocked);
+				if (blocked !== "session is closing") fallbackNotice(ids, blocked);
 				return;
 			}
-			scope.overlayLifecycle.openReportState(
-				{ kind: "draft", draftId },
-				{
-					hostOpened: true,
-					canOpen: () => blockReason(draftSessionId),
-					onUnavailable: (reason) => {
-						if (reason !== "session is closing") fallbackNotice(draftId, reason);
-					},
+			const first = ids[0];
+			if (first === undefined) return;
+			const request =
+				ids.length === 1 ? ({ kind: "draft", draftId: first } as const) : ({ kind: "batch", draftIds: ids } as const);
+			scope.overlayLifecycle.openReportState(request, {
+				hostOpened: true,
+				canOpen: () => blockReason(draftSessionId),
+				onUnavailable: (reason) => {
+					if (reason !== "session is closing") fallbackNotice(ids, reason);
 				},
-			);
+			});
 		};
 		const inFlight = deps.chat.isStreaming() || deps.chat.turnPreparation().phase !== "idle";
 		if (!inFlight) {
-			attempt();
+			queueMicrotask(attempt);
 			return;
 		}
-		void Promise.resolve(deps.chat.whenSettled?.()).then(attempt, () => fallbackNotice(draftId));
+		void Promise.resolve(deps.chat.whenSettled?.()).then(attempt, () => {
+			if (disposed || generation !== pendingGeneration) return;
+			fallbackNotice(drain());
+		});
 	});
 
 	return () => {
 		disposed = true;
 		pendingGeneration += 1;
+		pendingDraftIds = [];
+		flushScheduled = false;
 		unregister();
 	};
 }
