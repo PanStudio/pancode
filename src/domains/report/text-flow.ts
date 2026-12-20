@@ -9,6 +9,7 @@ import { sha256Hex } from "../../core/hash.js";
 import type { NoticeLevel } from "../../core/views/notice-words.js";
 import { rememberIdentity } from "./body.js";
 import { type BuiltBundle, buildBundle, type ConsentScopes, consentText, saveBuiltBundle } from "./bundle.js";
+import { REPORT_ID, type ReportDraft } from "./draft.js";
 import type { ReportSessionFacts } from "./environment.js";
 import { observeSession } from "./observe.js";
 import { outboxEntry, updateOutbox } from "./outbox.js";
@@ -50,6 +51,7 @@ export interface ReportTextBundle {
 export interface ReportTextHost {
 	plan(input: { kind: ReportKind | "security"; summary?: string; bundle?: ReportTextBundle }): Promise<ReportTextReply>;
 	send(draftId: string, choices?: { duplicate?: ReportTextDuplicate }): Promise<ReportTextReply>;
+	sendBatch(draftIds?: ReadonlyArray<string>): Promise<ReportTextReply>;
 	status(): Promise<ReportTextReply>;
 	forget(id: string): Promise<ReportTextReply>;
 }
@@ -100,6 +102,44 @@ function bundleLines(built: BuiltBundle): string[] {
 		...summary.scopesGranted.map((scope) => `  ${text[scope]}`),
 		...(summary.transcript !== null ? [`  ${text.transcript}`] : []),
 	];
+}
+
+/** Resolve explicit ids (deduplicated in order) or all pending drafts chronologically for ACP batch send. */
+function resolveTextBatchDrafts(
+	stateDir: string,
+	draftIds?: ReadonlyArray<string>,
+): { ok: true; drafts: ReportDraft[]; skipped: string[] } | { ok: false; reply: ReportTextReply } {
+	const drafts: ReportDraft[] = [];
+	const skipped: string[] = [];
+	if (draftIds !== undefined && draftIds.length > 0) {
+		const seen = new Set<string>();
+		for (const id of draftIds) {
+			if (seen.has(id)) continue;
+			seen.add(id);
+			if (!REPORT_ID.test(id)) return { ok: false, reply: { level: "error", text: `not a report id: ${id}` } };
+			const entry = outboxEntry(stateDir, id);
+			if (entry !== null && (entry.state === "sent" || entry.state === "withdrawn")) {
+				skipped.push(`${id} is already ${entry.state}${entry.url !== null ? `: ${entry.url}` : ""}`);
+				continue;
+			}
+			if (entry?.state === "sending") {
+				skipped.push(`${id} is in state "sending"; run \`pancode report send ${id}\` in a terminal to check`);
+				continue;
+			}
+			const saved = readReportDraft(stateDir, id);
+			if (saved === null)
+				return { ok: false, reply: { level: "error", text: `no saved draft ${id}; /report status lists them` } };
+			drafts.push(saved);
+		}
+		return { ok: true, drafts, skipped };
+	}
+	for (const row of reportRows(stateDir)) {
+		if (row.state !== "draft") continue;
+		const saved = readReportDraft(stateDir, row.id);
+		if (saved !== null) drafts.push(saved);
+	}
+	drafts.sort((a, b) => a.createdAt.localeCompare(b.createdAt) || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
+	return { ok: true, drafts, skipped };
 }
 
 export function createReportTextHost(deps: ReportTextDeps): ReportTextHost {
@@ -259,6 +299,117 @@ export function createReportTextHost(deps: ReportTextDeps): ReportTextHost {
 				level: result.status === "failed" ? "error" : "success",
 				text: result.status === "failed" ? sentLine(result) : `${sentLine(result)}\n${REPORT_THANKS}`,
 				report: { draftId: outcome.draft.id, state },
+			};
+		},
+
+		async sendBatch(draftIds) {
+			const resolved = resolveTextBatchDrafts(deps.stateDir, draftIds);
+			if (!resolved.ok) return resolved.reply;
+			const { drafts, skipped } = resolved;
+			if (drafts.length === 0) {
+				const text =
+					skipped.length > 0
+						? `Nothing to send.\n${skipped.join("\n")}`
+						: "No unsent drafts to send; /report status lists them.";
+				return { level: "info", text };
+			}
+			// Strict R-12 boundary: never send agent-origin drafts over ACP; check before any probe or transport call.
+			const agentDrafts = drafts.filter((draft) => draft.origin === "agent");
+			if (agentDrafts.length > 0) {
+				const command =
+					draftIds !== undefined && draftIds.length > 0
+						? `pancode report send ${drafts.map((draft) => draft.id).join(" ")}`
+						: "pancode report send --all";
+				return {
+					level: "warn",
+					text: `Nothing was sent. Agent-drafted reports (${agentDrafts.map((draft) => draft.id).join(", ")}) must be reviewed in a terminal: run \`${command}\` yourself.`,
+				};
+			}
+			const who = await identity();
+			const planned = drafts.map((draft) => ({
+				draft,
+				plan: planReport(draft, { identity: who, transport: { kind: "file" }, stateDir: deps.stateDir }),
+			}));
+			const gated = planned.filter((item) => item.plan.gates.length > 0);
+			if (gated.length > 0) {
+				return {
+					level: "warn",
+					text: [
+						"Nothing was sent. Some drafts cannot be sent yet:",
+						...gated.flatMap((item) => [
+							`  ${item.draft.id}:`,
+							...item.plan.gates.map((gate) => `    - ${gate}`),
+							`    Run \`pancode report send ${item.draft.id}\` in a terminal to edit it.`,
+						]),
+					].join("\n"),
+				};
+			}
+			const unshown = planned.filter((item) => shown.get(item.draft.id) !== digest(item.plan.rendered));
+			if (unshown.length > 0) {
+				const previewTransport = await offline();
+				const blocks: string[] = ["Nothing was sent. Previewing drafts not yet shown here (or changed since last shown):"];
+				for (const item of unshown) {
+					shown.set(item.draft.id, digest(item.plan.rendered));
+					const preview = planReport(item.draft, { identity: who, transport: previewTransport, stateDir: deps.stateDir });
+					blocks.push("", formatReportPlanText(preview, item.draft.id, bundles.get(item.draft.id)));
+				}
+				const resend =
+					draftIds !== undefined && draftIds.length > 0
+						? `/report send ${drafts.map((draft) => draft.id).join(" ")}`
+						: "/report send --all";
+				blocks.push("", `Run \`${resend}\` again to send all ${drafts.length} drafts.`);
+				return { level: "info", text: blocks.join("\n") };
+			}
+			const gh = await findGh();
+			const transport = await detectHostReportTransport(deps, env, gh);
+			const lines: string[] = [...skipped];
+			let anyFailed = false;
+			let anyStopped = false;
+			let anySucceeded = false;
+			for (const item of planned) {
+				const built = bundles.get(item.draft.id);
+				if (built !== undefined) saveBuiltBundle(deps.stateDir, item.draft, built, deps.now?.());
+				let duplicateHint = "";
+				try {
+					const outcome = await runReportSend(
+						item.draft,
+						item.plan.rendered,
+						hostReportSendDeps({
+							deps,
+							env,
+							identity: who,
+							transport,
+							choices: {},
+							includeReplyCheck: false,
+							onDuplicate: (verdict, allowed, number) => {
+								const issue = "issue" in verdict ? relatedLine(verdict.issue) : "";
+								const choices = [
+									...(allowed.includes("comment") ? [`/report send ${item.draft.id} --comment ${number}`] : []),
+									...(allowed.includes("new") ? [`/report send ${item.draft.id} --new`] : []),
+								];
+								duplicateHint = `may duplicate ${issue}${choices.length > 0 ? ` (${choices.join(" or ")})` : ""}`;
+							},
+						}),
+					);
+					if (outcome.kind === "stopped") {
+						anyStopped = true;
+						lines.push(`${item.draft.id}: stopped (${duplicateHint || "duplicate match"})`);
+					} else if (outcome.result.status === "failed") {
+						anyFailed = true;
+						lines.push(`${item.draft.id}: ${sentLine(outcome.result)}`);
+					} else {
+						anySucceeded = true;
+						lines.push(`${item.draft.id}: ${sentLine(outcome.result)}`);
+					}
+				} catch (error) {
+					anyFailed = true;
+					lines.push(`${item.draft.id}: Not sent: ${error instanceof Error ? error.message : String(error)}`);
+				}
+			}
+			if (anySucceeded) lines.push(REPORT_THANKS);
+			return {
+				level: anyFailed ? "error" : anyStopped ? "warn" : "success",
+				text: lines.join("\n"),
 			};
 		},
 

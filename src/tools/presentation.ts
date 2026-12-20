@@ -735,6 +735,7 @@ const TOOL_ROWS: Readonly<Record<string, ToolRowSpec>> = {
 			"not_known",
 			"area",
 			"draft_id",
+			"draft_ids",
 		],
 		dropsUnknownArgs: true,
 	},

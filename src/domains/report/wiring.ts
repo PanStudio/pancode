@@ -49,6 +49,7 @@ export function lazyReportTextHost(deps: ReportTextDeps): ReportTextHost {
 	return {
 		plan: async (input) => (await load()).plan(input),
 		send: async (draftId, choices) => (await load()).send(draftId, choices),
+		sendBatch: async (draftIds) => (await load()).sendBatch(draftIds),
 		status: async () => (await load()).status(),
 		forget: async (id) => (await load()).forget(id),
 	};

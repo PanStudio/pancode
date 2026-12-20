@@ -639,11 +639,12 @@ const TOOL_METADATA: Readonly<Record<string, ToolMetadata>> = {
 			"After rebuilding the tree this session runs from, request restart_session with what to do next; the session resumes on the new build and receives that text.",
 	},
 	[ToolNames.Report]: {
-		objective: "Draft a PanCode report, check session status, queue review, or ask to draft; never sends or deletes.",
+		objective:
+			"Draft PanCode report(s), check session status, queue single or batch review, or ask to draft; never sends or deletes.",
 		uiLabel: "Report",
 		resultSizePolicy: { kind: "exact", maxBytes: 4_096 },
 		promptHint:
-			'When PanCode itself is broken, call report via gateway: action="draft" drafts, "status" lists this session\'s reports, "review" queues review, "offer" asks once (host may refuse). Never sends or deletes reports; never file with gh. Sharing a bundle or telemetry is optional, encrypted, deletable with forget, and operator-only: never pass --share or --send, but you may give the command (docs/guide/troubleshooting.md#share-with-the-maintainers).',
+			'When PanCode itself is broken, call report via gateway: action="draft" drafts one ticket (call once per distinct PanCode issue when the operator narrates several in one turn), "status" lists this session\'s reports, "review" queues review for draft_id, draft_ids, or all unsent session drafts when omitted, and "offer" asks once (host may refuse). Never sends or deletes anything silently; never file with gh. Sharing a bundle or telemetry is optional, encrypted, deletable with forget, and operator-only: never pass --share or --send, but you may give the command (docs/guide/troubleshooting.md#share-with-the-maintainers).',
 	},
 	// ARTIFACT: terminal writers.
 	[ToolNames.Artifact]: {
