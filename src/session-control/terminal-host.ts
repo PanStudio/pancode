@@ -77,7 +77,9 @@ export interface TerminalMutationResult {
 
 /** The PanTerm control v2 client (`src/lib/panterm/control.ts`) as the binding hands it over; no call throws. */
 export interface PantermClient {
-	list(): Promise<PantermControlResult<{ surfaces: ReadonlyArray<PantermSurface> }>>;
+	/** Set for polling multiplexer adapters (`herdr`, `tmux`, `zellij`); absent for native PanTerm. */
+	readonly mux?: "herdr" | "tmux" | "zellij";
+	list(): Promise<PantermControlResult<{ surfaces: ReadonlyArray<PantermSurface & { readonly label?: string }> }>>;
 	watch?(
 		onSnapshot: (surfaces: readonly PantermWindowSurface[]) => void,
 		onEnd: (why: PantermControlFailure) => void,
@@ -116,6 +118,8 @@ export interface PantermClient {
 	): Promise<PantermControlResult>;
 	/** One long-lived event stream; `onEnd` gets the failure that ended it, or null. The returned function ends it. */
 	subscribe(onEvent: (event: PantermEvent) => void, onEnd: (failure: PantermControlFailure | null) => void): () => void;
+	/** Optional teardown hook for multiplexer adapters with temporary handoff files. */
+	dispose?(): void;
 }
 
 /** Stages a child's creator link and first mail before it starts (`prepareSessionLaunch`, cross-session mail). */
@@ -602,6 +606,414 @@ async function awaitLaunchCheckIn(
 	};
 }
 
+function joinNotes(...notes: ReadonlyArray<string | undefined>): string | undefined {
+	const parts = notes.filter((note): note is string => note !== undefined && note.length > 0);
+	return parts.length > 0 ? parts.join("; ") : undefined;
+}
+
+/**
+ * Restores keyboard focus after a mux open/split ONLY when the newly created
+ * surface actually stole focus. Never steals focus away from a third surface
+ * the operator switched to in the meantime, and never fails or relaunches the open.
+ */
+async function restoreMuxFocusIfStolen(params: {
+	readonly client: PantermClient;
+	readonly createdEntry: TerminalEntry;
+	readonly restoreTarget: string | null;
+	readonly snapshot: () => Promise<TerminalResult<{ snapshot: TerminalSnapshot }>>;
+}): Promise<string | undefined> {
+	const { client, createdEntry, restoreTarget, snapshot } = params;
+	if (!createdEntry.focused) return undefined;
+	if (restoreTarget === null || restoreTarget === createdEntry.paneId || restoreTarget === createdEntry.id) {
+		return "the new surface took focus and no prior surface could be targeted to restore it";
+	}
+	const restored = await client.focus(restoreTarget);
+	if (!restored.ok) {
+		return `the new surface took focus and restoring the prior surface failed (${restored.error})`;
+	}
+	const checked = await snapshot();
+	if (!checked.ok) return "the new surface took focus and focus restoration could not be confirmed";
+	const afterCreated = checked.snapshot.entries.find((item) => item.paneId === createdEntry.paneId);
+	if (afterCreated?.focused === true) {
+		return "the new surface kept focus after requesting focus restoration";
+	}
+	return undefined;
+}
+
+/**
+ * Closes one surface on a polling mux: refreshes first to verify live identity
+ * and ownership, applies `resolveCloseTarget` (downgrading to root pane if a
+ * foreign sibling appeared), and confirms absence by relist before returning.
+ */
+async function closeMuxSurface(params: {
+	readonly entry: TerminalEntry;
+	readonly client: PantermClient;
+	readonly registry: TerminalRegistry;
+	readonly snapshot: () => Promise<TerminalResult<{ snapshot: TerminalSnapshot }>>;
+}): Promise<TerminalResult<TerminalMutationResult & { readonly targetId: string }>> {
+	const { entry, client, registry, snapshot } = params;
+	const pre = await snapshot();
+	if (!pre.ok) return pre;
+	const live = pre.snapshot.entries.find((item) => item.kind === entry.kind && item.id === entry.id);
+	if (live === undefined) return failure("refused", `'${entry.name}' is no longer open`);
+	if (live.self) return failure("refused", "cannot close self");
+	if (entry.owned && !live.owned) return failure("refused", `'${entry.name}' is no longer owned by this session`);
+	if (live.tabId !== entry.tabId) return failure("refused", `'${entry.name}' moved to another tab before close`);
+	const target = resolveCloseTarget(entry, pre.snapshot);
+	if (!target.ok) return target;
+	const closed = await client.close(target.targetId);
+	if (!closed.ok) return closed;
+	const post = await snapshot();
+	if (!post.ok) return post;
+	if (registry.surface(target.targetId) !== undefined) {
+		return failure("failed", "the window accepted close but did not confirm it; list shows the current state");
+	}
+	registry.forget(target.targetId);
+	return { ok: true, snapshot: post.snapshot, targetId: target.targetId };
+}
+
+/**
+ * Extracted `closeOwned` implementation (keeps `createTerminalHost` well under Rule 23's 500-line ceiling).
+ * Closes tabs before panes, preserves foreign siblings inside mixed tabs, and confirms absence on muxes
+ * before counting any surface closed.
+ */
+async function closeOwnedSurfaces(params: {
+	readonly client: PantermClient;
+	readonly registry: TerminalRegistry;
+	readonly legacy: () => boolean;
+	readonly snapshot: () => Promise<TerminalResult<{ snapshot: TerminalSnapshot }>>;
+	readonly closeEntry: (entry: TerminalEntry) => Promise<TerminalResult<TerminalMutationResult>>;
+	readonly confirm: (predicate: () => boolean, ms?: number) => Promise<boolean>;
+}): Promise<TerminalResult<{ closed: string[]; failed: Array<{ name: string; error: string }> }>> {
+	const { client, registry, legacy, snapshot, closeEntry, confirm } = params;
+	const listed = await snapshot();
+	if (!listed.ok) return listed;
+	const owned = listed.snapshot.entries.filter((entry) => entry.owned);
+	const closedTabs = new Set<string>();
+	const closed: string[] = [];
+	const failed: Array<{ name: string; error: string }> = [];
+	const isMux = client.mux !== undefined;
+	// Tabs first: a tab takes its panes with it, unless it also holds a pane this session did not open.
+	for (const entry of [
+		...owned.filter((item) => item.kind === "tab"),
+		...owned.filter((item) => item.kind === "pane"),
+	]) {
+		if (entry.kind === "pane" && closedTabs.has(entry.tabId)) {
+			if (!isMux || registry.surface(entry.id) === undefined) {
+				closed.push(entry.name);
+				continue;
+			}
+		}
+		if (entry.kind === "tab" && entry.hasForeignPanes) {
+			// Never close an operator's pane inside an owned tab; close only the owned pane when one is absorbed.
+			if (entry.paneId === null) continue;
+			const paneId = entry.paneId;
+			const result = await client.close(paneId);
+			if (!result.ok) {
+				failed.push({ name: entry.name, error: result.error });
+			} else if (isMux) {
+				const refreshed = await snapshot();
+				if (!refreshed.ok) {
+					failed.push({ name: entry.name, error: refreshed.error });
+				} else if (registry.surface(paneId) === undefined) {
+					registry.forget(paneId);
+					closed.push(entry.name);
+				} else {
+					failed.push({
+						name: entry.name,
+						error: "the window accepted close but did not confirm it; list shows the current state",
+					});
+				}
+			} else if (legacy()) {
+				registry.forget(paneId);
+				closed.push(entry.name);
+			} else if (await confirm(() => registry.surface(paneId) === undefined)) {
+				closed.push(entry.name);
+			} else {
+				failed.push({
+					name: entry.name,
+					error: "the window accepted close but did not confirm it; list shows the current state",
+				});
+			}
+			continue;
+		}
+		const result = await closeEntry(entry);
+		if (result.ok) {
+			closed.push(entry.name);
+			// Only mark the tab closed if the whole tab actually disappeared (not a pane-only downgrade on mixed tabs).
+			if (entry.kind === "tab" && (!isMux || registry.surface(entry.id) === undefined)) {
+				closedTabs.add(entry.id);
+			}
+		} else {
+			failed.push({ name: entry.name, error: result.error });
+		}
+	}
+	return { ok: true, closed, failed };
+}
+
+interface LaunchSurfaceContext {
+	readonly registry: TerminalRegistry;
+	readonly sessionId: () => string | null;
+	readonly mintWorkerControlToken: TerminalHostOptions["mintWorkerControlToken"];
+	readonly probeHostTab: TerminalHostOptions["probeHostTab"];
+	readonly disposeSignal: AbortSignal;
+	readonly bind: () => Promise<TerminalResult<{ binding: TerminalBinding; client: PantermClient }>>;
+	readonly snapshot: () => Promise<TerminalResult<{ snapshot: TerminalSnapshot }>>;
+	readonly legacy: () => boolean;
+	readonly isDisposed: () => boolean;
+	readonly advanceLegacySeq: () => void;
+	readonly notifyListeners: () => void;
+	readonly moveSurface: TerminalHost["move"];
+	readonly confirm: (predicate: () => boolean, ms?: number) => Promise<boolean>;
+}
+
+async function launchTerminalSurface(
+	ctx: LaunchSurfaceContext,
+	plan: TerminalOpenPlan,
+	signal?: AbortSignal,
+): Promise<TerminalResult<TerminalOpened>> {
+	const { registry, bind, snapshot, notifyListeners } = ctx;
+	const callerAborted = (): boolean => signal?.aborted === true;
+	const bound = await bind();
+	if (!bound.ok) return bound;
+	if (callerAborted()) return failure("failed", "aborted before opening surface");
+	const { binding, client } = bound;
+	const sessionId = ctx.sessionId();
+	if (sessionId === null || !isSafeId(sessionId))
+		return failure("refused", "this PanCode has no addressable session yet, so nothing it opened could be owned");
+	const nameProblem = terminalNameProblem(plan.name);
+	if (nameProblem !== null) return failure("refused", nameProblem);
+	if (plan.hidden && plan.kind === "panos") return failure("refused", "a PanCode session cannot be hidden");
+	const listed = await snapshot();
+	if (!listed.ok) return listed;
+	const isMux = client.mux !== undefined;
+	if (plan.where === "float" && (ctx.legacy() || !client.place)) {
+		return failure(
+			"refused",
+			client.mux !== undefined
+				? `this window does not support floating panes on ${client.mux}`
+				: "this window does not support floating panes",
+		);
+	}
+	if (plan.hidden === true && client.mux !== undefined) {
+		return failure("refused", `this window does not support hidden tabs on ${client.mux}`);
+	}
+	const preOpenFocusTarget = (() => {
+		if (!isMux) return null;
+		const focusedPane = listed.snapshot.entries.find((item) => item.focused && item.paneId !== null);
+		const focusedAny = focusedPane ?? listed.snapshot.entries.find((item) => item.focused);
+		return focusedAny?.paneId ?? focusedAny?.id ?? binding.self.paneId ?? binding.self.tabId;
+	})();
+	const preExistingPanes = isMux
+		? new Set(listed.snapshot.entries.map((item) => item.paneId).filter((id): id is string => id !== null))
+		: null;
+	const board = singletonBoard(plan);
+	const self = listed.snapshot.find("self");
+	const target = plan.nearId ?? (plan.where === "float" ? self?.tabId : self?.paneId);
+	if (plan.where !== "tab" && !target)
+		return failure("refused", "this PanCode does not know its own pane, so name a surface with near");
+	const placement: PantermPlacement =
+		plan.where === "tab"
+			? { where: plan.hidden ? "parked" : "tab" }
+			: plan.where === "float"
+				? {
+						where: "float",
+						target: target ?? "",
+						rect: plan.rect ?? (board === "agents" ? AGENTS_FLOAT_RECT : DEFAULT_FLOAT_RECT),
+					}
+				: { where: plan.where, target: target ?? "", ...(plan.ratio !== undefined ? { ratio: plan.ratio } : {}) };
+	if (board !== null) {
+		const existing = listed.snapshot.entries.find((e) =>
+			board === "agents" ? e.owned && e.agentsBoard && !e.exited : e.owned && e.taskBoard && !e.exited,
+		);
+		if (existing) {
+			let entry = existing;
+			let currentSnap = listed.snapshot;
+			const targetTabId =
+				placement.where === "right" || placement.where === "down"
+					? (listed.snapshot.entries.find((e) => e.paneId === placement.target || e.id === placement.target)?.tabId ??
+						registry.surface(placement.target)?.tabId)
+					: undefined;
+			const needsMove =
+				placement.where === "parked"
+					? !existing.hidden
+					: placement.where === "tab"
+						? existing.hidden === true ||
+							existing.kind !== "tab" ||
+							existing.place !== "tile" ||
+							listed.snapshot.entries.some((e) => e.tabId === existing.tabId && e.id !== existing.id)
+						: placement.where === "float"
+							? existing.hidden === true ||
+								existing.tabId !== placement.target ||
+								existing.place !== "float" ||
+								(plan.rect !== undefined &&
+									(existing.floatRect?.x !== plan.rect.x ||
+										existing.floatRect?.y !== plan.rect.y ||
+										existing.floatRect?.width !== plan.rect.width ||
+										existing.floatRect?.height !== plan.rect.height))
+							: existing.hidden === true || existing.place !== "tile" || existing.tabId !== targetTabId;
+			if (needsMove) {
+				const moved = await ctx.moveSurface(existing, placement);
+				if (!moved.ok) return moved;
+				currentSnap = moved.snapshot;
+				const updated = currentSnap.entries.find((item) => item.paneId === existing.paneId);
+				if (updated) entry = updated;
+			}
+			return {
+				ok: true,
+				entry,
+				snapshot: currentSnap,
+				note: board === "agents" ? "the agents board was already open" : "the task board was already open",
+			};
+		}
+	}
+	const probed = plan.remote !== undefined ? await probeHostSession(plan.remote, ctx.probeHostTab) : null;
+	if (probed !== null && !probed.ok) return failure("refused", probed.error);
+	// tmux would attach to the running session and drop the launch token; its Panos takes the task by mail.
+	if (plan.remote !== undefined && probed?.state === "exists" && plan.task?.trim())
+		return failure(
+			"refused",
+			`pc-${plan.remote.name} already runs on ${plan.remote.endpoint.id}; send it the task with agents assign`,
+		);
+	const hostSessionExists = probed?.state === "exists";
+	const built = await programFor(plan, binding, sessionId, ctx.mintWorkerControlToken, hostSessionExists);
+	if (!built.ok) return built;
+	if (ctx.isDisposed() || callerAborted() || sessionId !== ctx.sessionId())
+		return failure("failed", "session changed before opening surface");
+	const { program } = built;
+	// A custom tab title masks the live task title sent by OSC 0.
+	const live = plan.remote === undefined && (plan.kind === "worker-view" || (plan.kind === "panos" && !plan.task));
+	const title = live ? "" : program.title;
+	const ref = plan.run ?? plan.session ?? (plan.kind === "dashboard" ? sessionId : undefined);
+	const launch = {
+		cwd: program.cwd,
+		tag: terminalTag(sessionId, plan.kind, plan.name),
+		program: program.program,
+		args: program.args,
+		...(program.env !== undefined ? { env: program.env } : {}),
+	};
+	const launched = {
+		kind: plan.kind,
+		cwd: plan.cwd,
+		...(board === "task" ? { taskBoard: true } : board === "agents" ? { agentsBoard: true } : {}),
+		...(plan.kind === "worker-view" && plan.run !== undefined ? { run: plan.run } : {}),
+	};
+	let paneId: string;
+	const placed =
+		client.place && !ctx.legacy()
+			? await client.place({
+					...placement,
+					source: "new",
+					focus: false,
+					launch: {
+						...launch,
+						...(plan.where === "tab" ? { title } : {}),
+						...(ref ? { ref } : {}),
+					},
+				})
+			: null;
+	if (placed && !placed.ok && !unknownPantermRequest(placed)) return placed;
+	if (placed?.ok) {
+		paneId = placed.paneId;
+	} else if (plan.where === "float") {
+		return failure("refused", "this window does not support floating panes");
+	} else if (plan.where === "tab") {
+		const opened = await client.open({
+			...launch,
+			title,
+			...(plan.hidden === true ? { hidden: true } : {}),
+		});
+		if (!opened.ok) return opened;
+		paneId = opened.paneId;
+	} else {
+		const split = await client.split({
+			...launch,
+			direction: plan.where,
+			...(target ? { target } : {}),
+			...(plan.ratio !== undefined ? { ratio: plan.ratio } : {}),
+		});
+		if (!split.ok) return split;
+		paneId = split.paneId;
+	}
+	let focusNote: string | undefined;
+	if (isMux) {
+		if (paneId.length === 0 || preExistingPanes?.has(paneId) === true) {
+			return failure("failed", `'${plan.name}' opened with an invalid or duplicate pane id`);
+		}
+		ctx.advanceLegacySeq();
+		const postOpen = await snapshot();
+		if (!postOpen.ok) return postOpen;
+		const createdEntry = postOpen.snapshot.entries.find((item) => item.paneId === paneId);
+		if (createdEntry === undefined || !registry.hasPane(paneId)) {
+			return failure(
+				"failed",
+				`'${plan.name}' opened but the PanCode window no longer lists it; its program may have exited`,
+			);
+		}
+		if (!createdEntry.owned || createdEntry.name.toLowerCase() !== plan.name.toLowerCase()) {
+			return failure("failed", `'${plan.name}' opened but its ownership tag was not confirmed by the window`);
+		}
+		registry.markOpened(launched, paneId);
+		if (board !== null) notifyListeners();
+		focusNote = await restoreMuxFocusIfStolen({
+			client,
+			createdEntry,
+			restoreTarget: preOpenFocusTarget,
+			snapshot,
+		});
+	} else {
+		if (!ctx.legacy() && !(await ctx.confirm(() => registry.hasPane(paneId))))
+			return failure("failed", `'${plan.name}' opened but was not reported by the window`);
+		if (ctx.legacy()) ctx.advanceLegacySeq();
+		registry.markOpened(launched, paneId);
+		if (plan.remote !== undefined) {
+			const hostTarget = {
+				host: plan.remote.endpoint.id,
+				cwd: plan.remote.cwd ?? "",
+				session: `pc-${plan.remote.name}`,
+			};
+			if (client.bindWorkspaceHost) {
+				await client.bindWorkspaceHost(paneId, hostTarget).catch(() => undefined);
+			} else if (isPantermControlAvailable()) {
+				await bindPantermWorkspaceHost(paneId, hostTarget).catch(() => undefined);
+			}
+		}
+		if (board !== null) notifyListeners();
+		// PanTerm selects what it opens in the strip; the operator's keyboard stays with this PanCode, as worker lane tabs do.
+		const home = binding.self.paneId ?? binding.self.tabId;
+		if (!placed?.ok && home !== null && plan.hidden !== true) await client.focus(home);
+	}
+	// The child is listed before it claims its launch; until then this session's own mail host calls it foreign.
+	let session: string | undefined;
+	let checkInNote: string | undefined;
+	if (built.launchToken !== undefined && binding.awaitLaunch !== undefined) {
+		const checkedIn = await awaitLaunchCheckIn(binding, sessionId, built.launchToken, ctx.disposeSignal, signal);
+		if (!checkedIn.ok) return checkedIn;
+		session = checkedIn.session;
+		checkInNote = checkedIn.note;
+	}
+	const note = joinNotes(built.note, focusNote, checkInNote);
+	const refreshed = await snapshot();
+	const entry = refreshed.ok ? refreshed.snapshot.entries.find((item) => item.paneId === paneId) : undefined;
+	if (!refreshed.ok || entry === undefined)
+		return failure(
+			"failed",
+			`'${plan.name}' opened but the PanCode window no longer lists it; its program may have exited`,
+		);
+	if (isMux && (!entry.owned || entry.name.toLowerCase() !== plan.name.toLowerCase())) {
+		return failure("failed", `'${plan.name}' ownership tag was not preserved after launch`);
+	}
+	return {
+		ok: true,
+		entry,
+		snapshot: refreshed.snapshot,
+		...(built.taskId !== undefined ? { taskId: built.taskId } : {}),
+		...(session !== undefined ? { session } : {}),
+		...(note !== undefined ? { note } : {}),
+		...(probed?.ok ? { hostSession: HOST_SESSION[probed.state] } : {}),
+	};
+}
+
 export function createTerminalHost(options: TerminalHostOptions): TerminalHost {
 	const surfaceUnavailable = options.surface === "tui" ? null : SURFACE_UNAVAILABLE[options.surface];
 	const registry = new TerminalRegistry();
@@ -746,197 +1158,28 @@ export function createTerminalHost(options: TerminalHostOptions): TerminalHost {
 		disposeSignal: disposeAbort.signal,
 	});
 
-	const launchSurface = async (
-		plan: TerminalOpenPlan,
-		signal?: AbortSignal,
-	): Promise<TerminalResult<TerminalOpened>> => {
-		const callerAborted = (): boolean => signal?.aborted === true;
-		const bound = await bind();
-		if (!bound.ok) return bound;
-		if (callerAborted()) return failure("failed", "aborted before opening surface");
-		const { binding, client } = bound;
-		const sessionId = options.sessionId();
-		if (sessionId === null || !isSafeId(sessionId))
-			return failure("refused", "this PanCode has no addressable session yet, so nothing it opened could be owned");
-		const nameProblem = terminalNameProblem(plan.name);
-		if (nameProblem !== null) return failure("refused", nameProblem);
-		if (plan.hidden && plan.kind === "panos") return failure("refused", "a PanCode session cannot be hidden");
-		const listed = await snapshot();
-		if (!listed.ok) return listed;
-		const board = singletonBoard(plan);
-		const self = listed.snapshot.find("self");
-		const target = plan.nearId ?? (plan.where === "float" ? self?.tabId : self?.paneId);
-		if (plan.where !== "tab" && !target)
-			return failure("refused", "this PanCode does not know its own pane, so name a surface with near");
-		const placement: PantermPlacement =
-			plan.where === "tab"
-				? { where: plan.hidden ? "parked" : "tab" }
-				: plan.where === "float"
-					? {
-							where: "float",
-							target: target ?? "",
-							rect: plan.rect ?? (board === "agents" ? AGENTS_FLOAT_RECT : DEFAULT_FLOAT_RECT),
-						}
-					: { where: plan.where, target: target ?? "", ...(plan.ratio !== undefined ? { ratio: plan.ratio } : {}) };
-		if (board !== null) {
-			const existing = listed.snapshot.entries.find((e) =>
-				board === "agents" ? e.owned && e.agentsBoard && !e.exited : e.owned && e.taskBoard && !e.exited,
-			);
-			if (existing) {
-				let entry = existing;
-				let currentSnap = listed.snapshot;
-				const targetTabId =
-					placement.where === "right" || placement.where === "down"
-						? (listed.snapshot.entries.find((e) => e.paneId === placement.target || e.id === placement.target)?.tabId ??
-							registry.surface(placement.target)?.tabId)
-						: undefined;
-				const needsMove =
-					placement.where === "parked"
-						? !existing.hidden
-						: placement.where === "tab"
-							? existing.hidden === true ||
-								existing.kind !== "tab" ||
-								existing.place !== "tile" ||
-								listed.snapshot.entries.some((e) => e.tabId === existing.tabId && e.id !== existing.id)
-							: placement.where === "float"
-								? existing.hidden === true ||
-									existing.tabId !== placement.target ||
-									existing.place !== "float" ||
-									(plan.rect !== undefined &&
-										(existing.floatRect?.x !== plan.rect.x ||
-											existing.floatRect?.y !== plan.rect.y ||
-											existing.floatRect?.width !== plan.rect.width ||
-											existing.floatRect?.height !== plan.rect.height))
-								: existing.hidden === true || existing.place !== "tile" || existing.tabId !== targetTabId;
-				if (needsMove) {
-					const moved = await arrange.methods.move(existing, placement);
-					if (!moved.ok) return moved;
-					currentSnap = moved.snapshot;
-					const updated = currentSnap.entries.find((item) => item.paneId === existing.paneId);
-					if (updated) entry = updated;
-				}
-				return {
-					ok: true,
-					entry,
-					snapshot: currentSnap,
-					note: board === "agents" ? "the agents board was already open" : "the task board was already open",
-				};
-			}
-		}
-		const probed = plan.remote !== undefined ? await probeHostSession(plan.remote, options.probeHostTab) : null;
-		if (probed !== null && !probed.ok) return failure("refused", probed.error);
-		// tmux would attach to the running session and drop the launch token; its Panos takes the task by mail.
-		if (plan.remote !== undefined && probed?.state === "exists" && plan.task?.trim())
-			return failure(
-				"refused",
-				`pc-${plan.remote.name} already runs on ${plan.remote.endpoint.id}; send it the task with agents assign`,
-			);
-		const hostSessionExists = probed?.state === "exists";
-		const built = await programFor(plan, binding, sessionId, options.mintWorkerControlToken, hostSessionExists);
-		if (!built.ok) return built;
-		if (disposed || callerAborted() || sessionId !== options.sessionId())
-			return failure("failed", "session changed before opening surface");
-		const { program } = built;
-		// A custom tab title masks the live task title sent by OSC 0.
-		const live = plan.remote === undefined && (plan.kind === "worker-view" || (plan.kind === "panos" && !plan.task));
-		const title = live ? "" : program.title;
-		const ref = plan.run ?? plan.session ?? (plan.kind === "dashboard" ? sessionId : undefined);
-		const launch = {
-			cwd: program.cwd,
-			tag: terminalTag(sessionId, plan.kind, plan.name),
-			program: program.program,
-			args: program.args,
-			...(program.env !== undefined ? { env: program.env } : {}),
-		};
-		const launched = {
-			kind: plan.kind,
-			cwd: plan.cwd,
-			...(board === "task" ? { taskBoard: true } : board === "agents" ? { agentsBoard: true } : {}),
-			...(plan.kind === "worker-view" && plan.run !== undefined ? { run: plan.run } : {}),
-		};
-		let paneId: string;
-		const placed =
-			client.place && !legacy
-				? await client.place({
-						...placement,
-						source: "new",
-						focus: false,
-						launch: {
-							...launch,
-							...(plan.where === "tab" ? { title } : {}),
-							...(ref ? { ref } : {}),
-						},
-					})
-				: null;
-		if (placed && !placed.ok && !unknownPantermRequest(placed)) return placed;
-		if (placed?.ok) {
-			paneId = placed.paneId;
-		} else if (plan.where === "float") {
-			return failure("refused", "this window does not support floating panes");
-		} else if (plan.where === "tab") {
-			const opened = await client.open({
-				...launch,
-				title,
-				...(plan.hidden === true ? { hidden: true } : {}),
-			});
-			if (!opened.ok) return opened;
-			paneId = opened.paneId;
-		} else {
-			const split = await client.split({
-				...launch,
-				direction: plan.where,
-				...(target ? { target } : {}),
-				...(plan.ratio !== undefined ? { ratio: plan.ratio } : {}),
-			});
-			if (!split.ok) return split;
-			paneId = split.paneId;
-		}
-		if (!legacy && !(await arrange.confirm(() => registry.hasPane(paneId))))
-			return failure("failed", `'${plan.name}' opened but was not reported by the window`);
-		if (legacy) legacyAppliedSeq = ++legacySeq;
-		registry.markOpened(launched, paneId);
-		if (plan.remote !== undefined) {
-			const hostTarget = {
-				host: plan.remote.endpoint.id,
-				cwd: plan.remote.cwd ?? "",
-				session: `pc-${plan.remote.name}`,
-			};
-			if (client.bindWorkspaceHost) {
-				await client.bindWorkspaceHost(paneId, hostTarget).catch(() => undefined);
-			} else if (isPantermControlAvailable()) {
-				await bindPantermWorkspaceHost(paneId, hostTarget).catch(() => undefined);
-			}
-		}
-		if (board !== null) notifyListeners();
-		// PanTerm selects what it opens in the strip; the operator's keyboard stays with this PanCode, as worker lane tabs do.
-		const home = binding.self.paneId ?? binding.self.tabId;
-		if (!placed?.ok && home !== null && plan.hidden !== true) await client.focus(home);
-		// The child is listed before it claims its launch; until then this session's own mail host calls it foreign.
-		let session: string | undefined;
-		let note = built.note;
-		if (built.launchToken !== undefined && binding.awaitLaunch !== undefined) {
-			const checkedIn = await awaitLaunchCheckIn(binding, sessionId, built.launchToken, disposeAbort.signal, signal);
-			if (!checkedIn.ok) return checkedIn;
-			session = checkedIn.session;
-			if (checkedIn.note !== undefined) note = checkedIn.note;
-		}
-		const refreshed = await snapshot();
-		const entry = refreshed.ok ? refreshed.snapshot.entries.find((item) => item.paneId === paneId) : undefined;
-		if (!refreshed.ok || entry === undefined)
-			return failure(
-				"failed",
-				`'${plan.name}' opened but the PanCode window no longer lists it; its program may have exited`,
-			);
-		return {
-			ok: true,
-			entry,
-			snapshot: refreshed.snapshot,
-			...(built.taskId !== undefined ? { taskId: built.taskId } : {}),
-			...(session !== undefined ? { session } : {}),
-			...(note !== undefined ? { note } : {}),
-			...(probed?.ok ? { hostSession: HOST_SESSION[probed.state] } : {}),
-		};
-	};
+	const launchSurface = (plan: TerminalOpenPlan, signal?: AbortSignal): Promise<TerminalResult<TerminalOpened>> =>
+		launchTerminalSurface(
+			{
+				registry,
+				sessionId: options.sessionId,
+				mintWorkerControlToken: options.mintWorkerControlToken,
+				probeHostTab: options.probeHostTab,
+				disposeSignal: disposeAbort.signal,
+				bind,
+				snapshot,
+				legacy: () => legacy,
+				isDisposed: () => disposed,
+				advanceLegacySeq() {
+					legacyAppliedSeq = ++legacySeq;
+				},
+				notifyListeners,
+				moveSurface: arrange.methods.move,
+				confirm: arrange.confirm,
+			},
+			plan,
+			signal,
+		);
 
 	const openingBoards = new Map<"task" | "agents", Promise<TerminalResult<TerminalOpened>>>();
 	const open: TerminalHost["open"] = (plan, signal) => {
@@ -955,6 +1198,10 @@ export function createTerminalHost(options: TerminalHostOptions): TerminalHost {
 	const close = async (entry: TerminalEntry): Promise<TerminalResult<TerminalMutationResult>> => {
 		const bound = await bind();
 		if (!bound.ok) return bound;
+		if (bound.client.mux !== undefined) {
+			const res = await closeMuxSurface({ entry, client: bound.client, registry, snapshot });
+			return res.ok ? { ok: true, snapshot: res.snapshot } : res;
+		}
 		const target = resolveCloseTarget(
 			entry,
 			registry.snapshot(options.sessionId(), bound.binding.self.paneId, bound.binding.self.tabId),
@@ -1001,48 +1248,14 @@ export function createTerminalHost(options: TerminalHostOptions): TerminalHost {
 		async closeOwned() {
 			const bound = await bind();
 			if (!bound.ok) return bound;
-			const listed = await snapshot();
-			if (!listed.ok) return listed;
-			const owned = listed.snapshot.entries.filter((entry) => entry.owned);
-			const closedTabs = new Set<string>();
-			const closed: string[] = [];
-			const failed: Array<{ name: string; error: string }> = [];
-			// Tabs first: a tab takes its panes with it, unless it also holds a pane this session did not open.
-			for (const entry of [
-				...owned.filter((item) => item.kind === "tab"),
-				...owned.filter((item) => item.kind === "pane"),
-			]) {
-				if (entry.kind === "pane" && closedTabs.has(entry.tabId)) {
-					closed.push(entry.name);
-					continue;
-				}
-				if (entry.kind === "tab" && entry.hasForeignPanes) {
-					// Never close an operator's pane inside an owned tab; close only the owned pane when one is absorbed.
-					if (entry.paneId === null) continue;
-					const paneId = entry.paneId;
-					const result = await bound.client.close(paneId);
-					if (!result.ok) {
-						failed.push({ name: entry.name, error: result.error });
-					} else if (legacy) {
-						registry.forget(paneId);
-						closed.push(entry.name);
-					} else if (await arrange.confirm(() => registry.surface(paneId) === undefined)) {
-						closed.push(entry.name);
-					} else {
-						failed.push({
-							name: entry.name,
-							error: "the window accepted close but did not confirm it; list shows the current state",
-						});
-					}
-					continue;
-				}
-				const result = await close(entry);
-				if (result.ok) {
-					closed.push(entry.name);
-					if (entry.kind === "tab") closedTabs.add(entry.id);
-				} else failed.push({ name: entry.name, error: result.error });
-			}
-			return { ok: true, closed, failed };
+			return await closeOwnedSurfaces({
+				client: bound.client,
+				registry,
+				legacy: () => legacy,
+				snapshot,
+				closeEntry: close,
+				confirm: arrange.confirm,
+			});
 		},
 		async layout() {
 			const bound = await bind();
@@ -1063,21 +1276,27 @@ export function createTerminalHost(options: TerminalHostOptions): TerminalHost {
 		},
 		dispose() {
 			if (disposed) return;
-			if (listedSelf && bound) {
-				const { paneId, tabId } = listedSelf;
-				const views = registry
-					.snapshot(options.sessionId(), paneId, tabId)
-					.entries.filter(
-						(entry) =>
-							entry.openedHere &&
-							entry.launch &&
-							(TERMINAL_VIEW_KINDS.has(entry.launch) || entry.launch === "worker-view") &&
-							!entry.exited,
-					);
+			if (bound) {
+				const views =
+					listedSelf !== null
+						? registry
+								.snapshot(options.sessionId(), listedSelf.paneId, listedSelf.tabId)
+								.entries.filter(
+									(entry) =>
+										entry.openedHere &&
+										entry.launch &&
+										(TERMINAL_VIEW_KINDS.has(entry.launch) || entry.launch === "worker-view") &&
+										!entry.exited,
+								)
+						: [];
 				// Never close a container: a command may now share it. The views also follow the owner across crashes.
 				void bound.then((binding) => {
 					if ("unavailable" in binding) return;
-					for (const view of views) if (view.paneId) void binding.client?.close(view.paneId);
+					const closes: Promise<unknown>[] = [];
+					for (const view of views) {
+						if (view.paneId && binding.client) closes.push(binding.client.close(view.paneId));
+					}
+					void Promise.allSettled(closes).finally(() => binding.client?.dispose?.());
 				});
 			}
 			disposed = true;

@@ -573,7 +573,8 @@ function shellCall(shell: ShellEffect): ClassifierCall {
 }
 
 const DESCRIPTION =
-	"Manage tabs and panes in the PanCode window by name. list shows every surface of the window with what runs in it, " +
+	"Manage tabs and panes in the PanCode window or an attended terminal multiplexer (herdr, tmux, Zellij) by name. " +
+	"list shows every surface of the window with what runs in it, " +
 	"who opened it and its exact state: place (tab, tile, float, hidden), order, rectangle, share of its split, float z, " +
 	"zoom, colour, pin, group and fold, status mark, title, focus. The ones this session opened carry the names it gave " +
 	"them, this PanCode's own pane is self, others are ext-<n>. Every action that changes something answers the same " +
@@ -593,7 +594,8 @@ const DESCRIPTION =
 	`All of this is free on what this session opened, up to ${TERMINAL_OWNED_CAP} open at once; close all closes them all. Anything on a ` +
 	"surface this session did not open asks the operator, and send types keys only into a view freely. On self only " +
 	"focus, resize, layout read, and zoom (without foreign panes) are free. Never type work into a PanCode session: send it a task or message with the " +
-	"agents tool. Works only in the PanCode window; an older window says which action it does not support.";
+	"agents tool. Works in the PanCode window and in attended herdr, tmux, or Zellij sessions; older windows and " +
+	"multiplexers report fewer fields and say which actions they do not support.";
 
 /** The model's door to PanTerm tabs and panes; admission and execution share the facts bound above. */
 export const terminalToolSurface = {

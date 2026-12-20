@@ -45,16 +45,18 @@ function failure(kind: PantermControlErrorKind, error: string): TerminalFailure 
 	return { ok: false, kind, error };
 }
 
-function unsupported(action: string): TerminalFailure {
-	return failure("refused", `this window does not support ${action}; a newer PanCode window does`);
+function unsupported(action: string, mux?: PantermClient["mux"]): TerminalFailure {
+	return mux !== undefined
+		? failure("refused", `this window does not support ${action} on ${mux}`)
+		: failure("refused", `this window does not support ${action}; a newer PanCode window does`);
 }
 
 function unconfirmed(action: string): TerminalFailure {
 	return failure("failed", `the window accepted ${action} but did not confirm it; list shows the current state`);
 }
 
-function mapVerbError(action: string, result: TerminalFailure): TerminalFailure {
-	return unknownPantermRequest(result) ? unsupported(action) : result;
+function mapVerbError(action: string, result: TerminalFailure, mux?: PantermClient["mux"]): TerminalFailure {
+	return unknownPantermRequest(result) ? unsupported(action, mux) : result;
 }
 
 function paneOf(entry: TerminalEntry): TerminalResult<{ readonly paneId: string }> {
@@ -189,7 +191,7 @@ export function createArrangeOps(ctx: ArrangeHostContext): ArrangeOps {
 		if (!listed.ok) return listed;
 		const bound = await ctx.local();
 		if (!bound.ok) return bound;
-		if (ctx.legacy()) return unsupported(action);
+		if (ctx.legacy()) return unsupported(action, bound.client.mux);
 		return bound;
 	};
 
@@ -207,11 +209,15 @@ export function createArrangeOps(ctx: ArrangeHostContext): ArrangeOps {
 			);
 		const bound = await ctx.local();
 		if (!bound.ok) return bound;
+		const mux = bound.client.mux;
 		const result = await call(bound.client);
-		if (!result.ok) return mapVerbError(verb, result);
+		if (!result.ok) return mapVerbError(verb, result, mux);
 		if (ctx.legacy()) {
 			if (verb !== "title") registry.apply({ type: verb === "hide" ? "hidden" : "shown", id: entry.id });
-			return await ctx.snapshot();
+			const refreshed = await ctx.snapshot();
+			if (!refreshed.ok) return refreshed;
+			if (mux !== undefined && !(emptyTitle && verb === "title") && !predicate()) return unconfirmed(verb);
+			return refreshed;
 		}
 		if (emptyTitle) {
 			await waitNextBatch();
@@ -230,9 +236,13 @@ export function createArrangeOps(ctx: ArrangeHostContext): ArrangeOps {
 					return failure("refused", "a PanCode session cannot be hidden");
 				const bound = await ctx.local();
 				if (!bound.ok) return bound;
-				if (!bound.client.place || ctx.legacy()) return failure("refused", "this window does not support moving panes");
+				if (!bound.client.place || ctx.legacy()) {
+					return bound.client.mux !== undefined
+						? unsupported("move", bound.client.mux)
+						: failure("refused", "this window does not support moving panes");
+				}
 				const moved = await bound.client.place({ ...placement, source: pane.paneId, focus: false });
-				if (!moved.ok) return mapVerbError("move", moved);
+				if (!moved.ok) return mapVerbError("move", moved, bound.client.mux);
 				const place = placement.where === "parked" || placement.where === "float" ? placement.where : "tile";
 				const extended = registry.extended;
 				const ok = await confirm(() => {
@@ -253,12 +263,19 @@ export function createArrangeOps(ctx: ArrangeHostContext): ArrangeOps {
 				const targetId = entry.paneId ?? entry.id;
 				const result = await bound.client.focus(targetId);
 				if (!result.ok) return result;
-				if (ctx.legacy()) return await ctx.snapshot();
-				return await finishConfirmed("focus", () => {
-					const pane = registry.surface(targetId);
+				const matchesFocus = (): boolean => {
 					const tab = registry.surface(entry.tabId);
-					return pane?.focused === true && tab?.focused === true;
-				});
+					if (tab?.focused !== true) return false;
+					const pane = registry.surface(targetId);
+					return pane?.focused === true;
+				};
+				if (ctx.legacy()) {
+					const refreshed = await ctx.snapshot();
+					if (!refreshed.ok) return refreshed;
+					if (bound.client.mux !== undefined && !matchesFocus()) return unconfirmed("focus");
+					return refreshed;
+				}
+				return await finishConfirmed("focus", matchesFocus);
 			},
 
 			hide: (entry) =>
@@ -297,7 +314,16 @@ export function createArrangeOps(ctx: ArrangeHostContext): ArrangeOps {
 				if (!bound.ok) return bound;
 				const result = await bound.client.resize(pane.paneId, ratio);
 				if (!result.ok) return result;
-				if (ctx.legacy()) return await ctx.snapshot();
+				if (ctx.legacy()) {
+					const refreshed = await ctx.snapshot();
+					if (!refreshed.ok) return refreshed;
+					if (bound.client.mux !== undefined) {
+						const share = registry.surface(pane.paneId)?.share;
+						const wanted = Math.round(ratio * 1000);
+						if (share === undefined || Math.abs(share - wanted) > 20) return unconfirmed("resize");
+					}
+					return refreshed;
+				}
 				if (!registry.extended) {
 					const snap = ctx.currentSnapshot();
 					return snap.ok ? { ...snap, confirmed: false as const } : snap;
@@ -358,11 +384,11 @@ export function createArrangeOps(ctx: ArrangeHostContext): ArrangeOps {
 			async style(entry: TerminalEntry, style: PantermTabStyle): Promise<TerminalResult<TerminalMutationResult>> {
 				const bound = await ctx.local();
 				if (!bound.ok) return bound;
-				if (!bound.client.style) return unsupported("style");
+				if (!bound.client.style) return unsupported("style", bound.client.mux);
 				const isTab = entry.kind === "tab" || entry.self;
 				const targetId = isTab ? entry.tabId : entry.id;
 				const result = await bound.client.style(targetId, style);
-				if (!result.ok) return mapVerbError("style", result);
+				if (!result.ok) return mapVerbError("style", result, bound.client.mux);
 				if (ctx.legacy()) return await ctx.snapshot();
 				if (!registry.extended) {
 					if (!isTab && style.status !== undefined && style.color === undefined && style.pinned === undefined) {
@@ -418,11 +444,20 @@ export function createArrangeOps(ctx: ArrangeHostContext): ArrangeOps {
 			async label(entry: TerminalEntry, text: string): Promise<TerminalResult<TerminalMutationResult>> {
 				const pane = paneOf(entry);
 				if (!pane.ok) return pane;
-				const bound = await requireModernLocal("title");
+				const listed = await ctx.snapshot();
+				if (!listed.ok) return listed;
+				const bound = await ctx.local();
 				if (!bound.ok) return bound;
-				if (!bound.client.titlePane) return unsupported("title");
+				const mux = bound.client.mux;
+				if (!bound.client.titlePane || (ctx.legacy() && mux === undefined)) return unsupported("title", mux);
 				const result = await bound.client.titlePane(pane.paneId, text);
-				if (!result.ok) return mapVerbError("title", result);
+				if (!result.ok) return mapVerbError("title", result, mux);
+				if (mux !== undefined) {
+					const refreshed = await ctx.snapshot();
+					if (!refreshed.ok) return refreshed;
+					if ((registry.surface(pane.paneId)?.label ?? "") !== text) return unconfirmed("title");
+					return refreshed;
+				}
 				return await finishConfirmed("title", () => (registry.surface(pane.paneId)?.label ?? "") === text);
 			},
 
