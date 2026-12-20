@@ -17,15 +17,25 @@ import { SMALL_WINDOW_TOKENS } from "../../domains/context/fold/pressure.js";
 import { withinRearmBand } from "../../domains/context/working-set/checkpoint.js";
 import { foldWorkingSet } from "../../domains/context/working-set/fold.js";
 import { resolveWorkingSetPolicy } from "../../domains/context/working-set/policies/index.js";
-import type { CompactInput, CompactResult } from "../../domains/memory/compaction/types.js";
+import type {
+	BackgroundCompactionCommitOptions,
+	CompactInput,
+	CompactResult,
+} from "../../domains/memory/compaction/types.js";
 import { compactionFailureOf } from "../../domains/memory/index.js";
+import { shouldPreCompact } from "../../domains/session/compaction/auto.js";
 import { DEFAULT_KEEP_RECENT_TOKENS } from "../../domains/session/compaction/defaults.js";
 import { estimateTokens } from "../../domains/session/compaction/tokens.js";
 import type { SessionContract } from "../../domains/session/contract.js";
-import { type CompactionTrigger, mainSkillContextState } from "../../domains/session/entries.js";
+import {
+	type CompactionSummaryEntry,
+	type CompactionTrigger,
+	mainSkillContextState,
+	type SessionEntry,
+} from "../../domains/session/entries.js";
 import { findLastEntry } from "../../domains/session/tree/active-path.js";
 import { compactEngineCodex, engineInitialSystemPrompt } from "../../engine/agent.js";
-import { prepareInPrefixSummary } from "../../engine/in-prefix-summary.js";
+import { type MainRequestRecord, prepareInPrefixSummary } from "../../engine/in-prefix-summary.js";
 import { HOST_STATUS_NOTICE_KEY } from "../chat-loop/messages.js";
 import { CONTEXT_STATUS_NOTICE_KEY, renderCompactionSummaryLine } from "../compaction-lines.js";
 import {
@@ -95,6 +105,7 @@ type CompactionRoute = ReturnType<TurnContextAfterProvider["routeCompaction"]>;
 interface AutoCompactPass {
 	agentRuntime: AgentRuntime;
 	force: boolean;
+	bypassBackground: boolean;
 	instructions: string | undefined;
 	pendingUserText: string | undefined;
 	signal: AbortSignal | undefined;
@@ -123,12 +134,691 @@ interface AutoCompactPass {
 	skipUnpaidNoChangeRecord: () => void;
 }
 
+function compactionRouteKey(agentRuntime: AgentRuntime, settings: Readonly<PancodeSettings>): string {
+	const compFirst = routeOf(settings, "compaction").targets[0];
+	const compactionSlot = compFirst ? targetWithDefaultModel(settings, compFirst) : null;
+	return JSON.stringify([
+		agentRuntime.connectionId,
+		agentRuntime.runtimeId,
+		agentRuntime.wireModelId,
+		compactionSlot !== null ? [compactionSlot.connection, compactionSlot.model] : null,
+	]);
+}
+
+function isPrefixLineageUnchanged(
+	current: ReadonlyArray<SessionEntry>,
+	snapshot: ReadonlyArray<SessionEntry>,
+): boolean {
+	if (current.length < snapshot.length) return false;
+	for (let index = 0; index < snapshot.length; index += 1) {
+		if (current[index]?.turnId !== snapshot[index]?.turnId) return false;
+	}
+	for (let index = snapshot.length; index < current.length; index += 1) {
+		if (current[index]?.kind === "compactionSummary") return false;
+	}
+	return true;
+}
+
+function seedSummaryRearm(
+	shared: TurnContextAfterProvider,
+	originSession: string | undefined,
+	rearmBand: (summaryChars: number) => number,
+): void {
+	if (originSession === undefined || shared.summaryRearmSeededFor === originSession) return;
+	shared.summaryRearmSeededFor = originSession;
+	const latest = findLastEntry(
+		shared.activeEntries(),
+		(entry) => (entry.kind === "compactionSummary" && entry.trigger !== "step") || entry.kind === "contextEviction",
+	);
+	if (shared.summaryRearm === null && latest?.kind === "compactionSummary" && latest.tokensAfter !== undefined)
+		shared.summaryRearm = { tokensAfter: latest.tokensAfter, band: rearmBand(latest.summary.length) };
+}
+
+function computeRequestCompactionBudget(input: {
+	agentRuntime: AgentRuntime;
+	estimate: LiveContextEstimate;
+	route: CompactionRoute;
+	knownWindow: boolean;
+	entries: ReadonlyArray<SessionEntry>;
+	footerTokensBefore: number;
+}): {
+	keepRecentTokens: number;
+	retainedTargetTokens: number;
+	fullContextTargetTokens: number | undefined;
+} {
+	const { agentRuntime, estimate, route, knownWindow, entries, footerTokensBefore } = input;
+	const { threshold: compactionThreshold, triggerWindow: compactionWindow, ceilingTokens } = route.economic;
+	const output = resolveFitOutputReserve(agentRuntime, estimate.tokens);
+	const inputTarget = knownWindow
+		? Math.min(compactionWindow * compactionThreshold, estimate.contextWindow - output)
+		: ceilingTokens;
+	const staticTokens = estimate.breakdown.systemPromptTokens + estimate.breakdown.toolSchemaTokens;
+	const calibration = Math.max(
+		0,
+		estimate.tokens - staticTokens - estimate.breakdown.messageTokens - estimate.breakdown.pendingUserTokens,
+	);
+	// History space is measured below the automatic trigger, not the request-fit target: a reasoning route's
+	// summary reserve can put the trigger far below that target, and a suffix sized against the target then
+	// kept nearly all history, so each summary landed just under the trigger and the next turn re-fired it
+	// (bt-18). The suffix keeps 30% of that space and the checkpoint takes about as much, so the cut lands
+	// near 60% and leaves 40% for growth before the next summary. Without room below the trigger the
+	// request-fit target still sizes the cut. The cut remains structural, so the continuation guard verifies it.
+	const fixedTokens = staticTokens + estimate.breakdown.pendingUserTokens + calibration;
+	const belowTrigger = Math.min(inputTarget, route.triggerTokens(estimate.tokens)) - fixedTokens;
+	const historyBudget = belowTrigger > 0 ? belowTrigger : inputTarget - fixedTokens;
+	// A cumulative checkpoint grows each cycle, so a fixed 30% suffix let the cut creep toward the trigger. The
+	// suffix gives back what the current checkpoint takes past its 30%, down to 10%, to hold the cut near 60%.
+	// It cannot drop below the newest tool batch, so the summary request also names the room 60% leaves it.
+	const checkpoint = findLastEntry(entries, (entry) => entry.kind === "compactionSummary");
+	const checkpointShare = checkpoint && historyBudget > 0 ? estimateTokens(checkpoint) / historyBudget : 0.3;
+	const suffixShare = Math.min(0.3, Math.max(0.1, 0.6 - checkpointShare));
+	const keepRecentTokens = Math.min(DEFAULT_KEEP_RECENT_TOKENS, Math.max(1, Math.floor(historyBudget * suffixShare)));
+	const retainedTargetTokens = Math.floor(historyBudget * 0.6);
+	let fullContextTargetTokens: number | undefined;
+	if (historyBudget > 0 && retainedTargetTokens > 0) {
+		const projectedFullTarget = fixedTokens + retainedTargetTokens;
+		if (projectedFullTarget >= fixedTokens && projectedFullTarget < footerTokensBefore) {
+			fullContextTargetTokens = projectedFullTarget;
+		}
+	}
+	return { keepRecentTokens, retainedTargetTokens, fullContextTargetTokens };
+}
+
+function buildCheckpointTokenFigures(input: {
+	shared: TurnContextAfterProvider;
+	agentRuntime: AgentRuntime;
+	route: CompactionRoute;
+	pendingUserText: string | undefined;
+	footerTokensBefore: number;
+	onRecordId?: (turnId: string) => void;
+}): NonNullable<CompactInput["checkpointTokenFigures"]> {
+	const { shared, agentRuntime, route, pendingUserText, footerTokensBefore, onRecordId } = input;
+	const { deps, liveContextEstimate, state } = shared;
+	return (entry: Readonly<Omit<CompactionSummaryEntry, "timestamp">>) => {
+		onRecordId?.(entry.turnId);
+		const stream = deps.readSessionEntries?.() ?? [];
+		const replayOptions = {
+			...(state.lastTurnId ? { activeLeafTurnId: state.lastTurnId } : {}),
+			continuity: continuityContextFromSession(deps.session),
+		};
+		const messages = buildModelReplayAgentMessagesFromTurns(
+			[...stream, { ...entry, timestamp: new Date().toISOString() }],
+			replayOptions,
+		);
+		const tokensAfter = liveContextEstimate(agentRuntime, pendingUserText, messages).tokens;
+		// Both sides on one estimate (CLI-P4): the live figure, or the replaced replay at the route's ratio when the
+		// runtime does not hold that history (a reset), whichever is larger.
+		const replayBefore = liveContextEstimate(
+			agentRuntime,
+			pendingUserText,
+			buildModelReplayAgentMessagesFromTurns(stream, replayOptions),
+		).tokens;
+		const triggerTokens = route.triggerTokens(tokensAfter);
+		// A cut that still sits above the trigger states by how much, never as negative headroom (CTX-2).
+		return {
+			tokensBefore: Math.max(footerTokensBefore, replayBefore),
+			tokensAfter,
+			headroomTokens: Math.max(0, triggerTokens - tokensAfter),
+			...(tokensAfter > triggerTokens ? { overTriggerTokens: tokensAfter - triggerTokens } : {}),
+			fitReserveTokens: resolveFitOutputReserve(agentRuntime, tokensAfter),
+		};
+	};
+}
+
+async function publishCommittedSummaryCheckpoint(input: {
+	shared: TurnContextAfterProvider;
+	compaction: CompactionLifecycle;
+	contextFold: ContextFold;
+	emitCompactionActivity: EmitCompactionActivity;
+	agentRuntime: AgentRuntime;
+	result: CompactResult;
+	reportedId: string | undefined;
+	preCompactSnapshot: ReturnType<TurnContextAfterProvider["captureRuntimeContextSnapshot"]>;
+	snapshotMetadata: NonNullable<Parameters<TurnContextAfterProvider["captureRuntimeContextSnapshot"]>[3]>;
+	footerTokensBefore: number;
+	compactionThreshold: number;
+	pendingUserText: string | undefined;
+	trigger: CompactionTrigger;
+	originSession: string | undefined;
+	originNavigation: number;
+	handoff: ContinuityReductionHooks | undefined;
+	requiredFit: boolean;
+	rearmBand: (summaryChars: number) => number;
+	decision: FoldDecision;
+}): Promise<true> {
+	const {
+		shared,
+		compaction,
+		contextFold,
+		emitCompactionActivity,
+		agentRuntime,
+		result,
+		reportedId,
+		preCompactSnapshot,
+		snapshotMetadata,
+		footerTokensBefore,
+		compactionThreshold,
+		pendingUserText,
+		trigger,
+		originSession,
+		originNavigation,
+		handoff,
+		requiredFit,
+		rearmBand,
+		decision,
+	} = input;
+	const { deps, pinOverflowFit, refreshLiveBudget } = shared;
+	const checkpoint = findLastEntry(
+		deps.readSessionEntries?.() ?? [],
+		(entry) => entry.kind === "compactionSummary" && (reportedId === undefined || entry.turnId === reportedId),
+	);
+	if (checkpoint?.kind !== "compactionSummary")
+		throw new Error("compaction returned a summary but no checkpoint is on the ledger");
+	const checkpointId = checkpoint.turnId;
+
+	if (deps.memoryCommitBridge && !handoff && deps.session?.flushAppends) {
+		deps.session.flushAppends();
+		await deps.session.checkpoint("context-summary");
+		if (originSession !== deps.session.current()?.id || originNavigation !== shared.navigationEpoch)
+			throw new Error("Context ownership changed during checkpoint.");
+		shared.late.notifyMemoryCommit(checkpointId, "summary", "summarized");
+	}
+
+	const { tokensBefore, tokensAfter } = await contextFold.publishCheckpoint({
+		checkpointId,
+		kind: "summary",
+		agentRuntime,
+		before: preCompactSnapshot,
+		threshold: compactionThreshold,
+		snapshotMetadata,
+		tokensBefore: footerTokensBefore,
+		pendingUserText,
+		trigger,
+		sessionId: originSession,
+	});
+	decision.committed({ tokensBefore, tokensAfter });
+	// The card states the notice's count in conversation messages; ledger entries also hold tool-call rows and
+	// bookkeeping, so an entry count disagreed with the notice beside it.
+	compaction.compactionFacts.push({
+		kind: "summarized",
+		unit: "messages",
+		count: result.conversationMessagesSummarized,
+	});
+	compaction.compactionTokens = { before: tokensBefore, after: tokensAfter, basis: "runtime-estimate" };
+	emitCompactionActivity("completed", "context compaction complete");
+	shared.autoCompactFailures = 0;
+	shared.autoCompactWindowPaused = false;
+	shared.noGainSummaryDigest = null;
+	shared.lastUnsuccessfulBackgroundKey = null;
+	// Publishing can change the prompt size. Arm from the same ledger figures a resume will read.
+	shared.summaryRearm =
+		checkpoint.tokensAfter === undefined
+			? null
+			: { tokensAfter: checkpoint.tokensAfter, band: rearmBand(checkpoint.summary.length) };
+
+	compaction.compactionNotice = renderCompactionSummaryLine({
+		messagesSummarized: result.conversationMessagesSummarized,
+		summaryChars: result.summary.length,
+		tokensBefore,
+		tokensAfter,
+		isSplitTurn: result.isSplitTurn,
+	});
+	deps.emitNotice(compaction.compactionNotice, "info", CONTEXT_STATUS_NOTICE_KEY);
+	// The requireFit summary cleared what the fold could not: the next main request pins the same A4 count.
+	if (requiredFit) pinOverflowFit(agentRuntime, pendingUserText);
+	refreshLiveBudget(pendingUserText);
+	return true;
+}
+
+interface BackgroundCommitContext {
+	agentRuntime: AgentRuntime;
+	originSession: string | undefined;
+	originNavigation: number;
+	pendingUserText: string | undefined;
+	pendingUserIsOperator: boolean;
+	signal: AbortSignal | undefined;
+	trigger: CompactionTrigger;
+	requiredFit: boolean;
+	route: CompactionRoute;
+	rearmBand: (summaryChars: number) => number;
+	openDecision: () => FoldDecision;
+	ensureOperationOpen: () => void;
+}
+
+async function commitAndPublishPreparedBackground(
+	shared: TurnContextAfterProvider,
+	compaction: CompactionLifecycle,
+	contextFold: ContextFold,
+	emitCompactionActivity: EmitCompactionActivity,
+	input: BackgroundCommitContext & { preparedResult: CompactResult },
+): Promise<boolean> {
+	const {
+		preparedResult,
+		agentRuntime,
+		originSession,
+		originNavigation,
+		pendingUserText,
+		pendingUserIsOperator,
+		signal,
+		trigger,
+		requiredFit,
+		route,
+		rearmBand,
+		openDecision,
+		ensureOperationOpen,
+	} = input;
+	const prepared = preparedResult.preparedBackground;
+	if (!prepared) return false;
+	const meta = shared.backgroundCompactionMeta;
+	shared.backgroundCompactionMeta = null;
+	shared.backgroundCompactionController = null;
+	if (
+		originSession === undefined ||
+		prepared.sessionId !== originSession ||
+		(meta !== null &&
+			(meta.sessionId !== originSession ||
+				meta.navigationEpoch !== originNavigation ||
+				meta.routeKey !== compaction.autoCompactRouteKey))
+	) {
+		prepared.discard();
+		return false;
+	}
+	const { captureRuntimeContextSnapshot, liveContextEstimate, middleware, state } = shared;
+	const compactionThreshold = route.economic.threshold;
+	const snapshotMetadata =
+		shared.currentContextSnapshot &&
+		shared.currentContextSnapshot.systemPrompt === engineInitialSystemPrompt(agentRuntime.agent)
+			? {
+					promptSegments: shared.currentContextSnapshot.promptSegments,
+					promptHash: shared.currentContextSnapshot.promptHash,
+				}
+			: {};
+	const preCompactSnapshot = captureRuntimeContextSnapshot(
+		agentRuntime,
+		state.activeUserTurnId || "compaction",
+		compactionThreshold,
+		snapshotMetadata,
+	);
+	const footerTokensBefore = liveContextEstimate(agentRuntime, pendingUserText).tokens;
+	let summaryRecordId: string | undefined;
+	const commitOptions: BackgroundCompactionCommitOptions = {
+		...(signal ? { signal } : {}),
+		...(state.lastTurnId ? { leafTurnId: state.lastTurnId } : {}),
+		...(pendingUserText !== undefined && state.activeUserTurnId === null && pendingUserIsOperator
+			? { pendingOperatorTurn: true }
+			: {}),
+		checkpointTokenFigures: buildCheckpointTokenFigures({
+			shared,
+			agentRuntime,
+			route,
+			pendingUserText,
+			footerTokensBefore,
+			onRecordId: (turnId) => {
+				summaryRecordId = turnId;
+			},
+		}),
+	};
+	let committed: CompactResult;
+	try {
+		committed = prepared.commit(commitOptions);
+	} catch (error) {
+		if (signal?.aborted || (error instanceof Error && error.name === "AbortError")) throw error;
+		if (compactionFailureOf(error, false).cause === "superseded") {
+			if (meta !== null) shared.lastUnsuccessfulBackgroundKey = meta.snapshotKey;
+			return false;
+		}
+		throw error;
+	}
+	if (committed.noGain || committed.summary.length === 0 || !committed.checkpointId) {
+		if (meta !== null) shared.lastUnsuccessfulBackgroundKey = meta.snapshotKey;
+		return false;
+	}
+	const decision = openDecision();
+	decision.measure(footerTokensBefore);
+	ensureOperationOpen();
+	if (!compaction.compactionLifecycleStarted) {
+		middleware.fireCompactionHook("llm_summary", trigger);
+		emitCompactionActivity("started", "saving checkpoint and rebuilding context", "state");
+	} else {
+		emitCompactionActivity("running", "saving checkpoint and rebuilding context", "state");
+	}
+	const recordId = committed.checkpointId ?? summaryRecordId;
+	decision.stage({
+		stage: "llm_summary",
+		outcome: "committed",
+		reason: "summarized",
+		...(recordId !== undefined ? { recordId } : {}),
+	});
+	return publishCommittedSummaryCheckpoint({
+		shared,
+		compaction,
+		contextFold,
+		emitCompactionActivity,
+		agentRuntime,
+		result: committed,
+		reportedId: recordId,
+		preCompactSnapshot,
+		snapshotMetadata,
+		footerTokensBefore,
+		compactionThreshold,
+		pendingUserText,
+		trigger,
+		originSession,
+		originNavigation,
+		handoff: undefined,
+		requiredFit,
+		rearmBand,
+		decision,
+	});
+}
+
+async function prepareSnapshotLivePrefix(
+	snapshotAgent: AgentRuntime["agent"],
+	agentRuntime: AgentRuntime,
+	snapshotLastMainRequest: MainRequestRecord | undefined,
+	snapshotConnection: string | null | undefined,
+	liveConnection: string | null | undefined,
+	signal?: AbortSignal,
+) {
+	if (snapshotAgent.state.model.api === "copilot-sdk") return null;
+	if (snapshotConnection !== agentRuntime.connectionId || liveConnection !== agentRuntime.connectionId) return null;
+	const prepared = await prepareInPrefixSummary(
+		snapshotAgent,
+		snapshotLastMainRequest,
+		{ free: agentRuntime.runtimeResolution.pricedBy === "free" },
+		signal,
+	);
+	if (typeof prepared === "string") return null;
+	const thinkingLevel = agentRuntime.runtimeResolution.effectiveThinkingLevel;
+	return thinkingLevel !== undefined ? { ...prepared, thinkingLevel } : prepared;
+}
+
+type BackgroundCompactionManager = ReturnType<typeof createBackgroundCompactionManager>;
+
+/** Coordinates soft-threshold background pre-compaction, promotion on hard threshold, and clean invalidation. */
+export function createBackgroundCompactionManager(
+	shared: TurnContextAfterProvider,
+	compaction: CompactionLifecycle,
+	contextFold: ContextFold,
+	emitCompactionActivity: EmitCompactionActivity,
+) {
+	const { activeEntries, compactionTrigger, deps, liveContextEstimate, routeCompaction, state, summaryOnChatRoute } =
+		shared;
+
+	const discardBackgroundCompaction = (): void => {
+		compactionTrigger.discardBackground();
+		shared.backgroundCompactionController?.abort();
+		shared.backgroundCompactionController = null;
+		shared.backgroundCompactionMeta = null;
+	};
+
+	const maybeStartBackgroundCompaction = (
+		agentRuntime: AgentRuntime,
+		pendingUserText?: string,
+		estimate?: LiveContextEstimate,
+	): void => {
+		if (shared.disposed) return;
+		const autoCompact = deps.autoCompact;
+		if (!autoCompact || !deps.readSessionEntries) return;
+		const currentSession = deps.session?.current();
+		if (!currentSession) return;
+		if (compactionTrigger.isBusy() || compactionTrigger.isBackgroundInFlight() || compactionTrigger.hasReadyBackground())
+			return;
+		const settings = deps.getSettings();
+		const cfg = settings.context.compaction;
+		if (cfg?.auto === false) return;
+		if (shared.autoCompactFailures >= AUTO_COMPACT_FAILURE_LIMIT) return;
+		if (cfg.provider === "native" && agentRuntime.runtimeId === "openai-codex") return;
+		const routeKey = compactionRouteKey(agentRuntime, settings);
+		if (routeKey !== compaction.autoCompactRouteKey) {
+			compaction.autoCompactRouteKey = routeKey;
+			shared.autoCompactFailures = 0;
+			shared.autoCompactWindowPaused = false;
+			shared.summaryRearm = null;
+			shared.lastUnsuccessfulBackgroundKey = null;
+			discardBackgroundCompaction();
+		}
+		const route = routeCompaction(agentRuntime, settings);
+		const compactionWindow = route.economic.triggerWindow;
+		const rearmBand = (summaryChars: number): number =>
+			Math.max(0.08 * compactionWindow, 2 * Math.ceil(summaryChars / 4));
+		seedSummaryRearm(shared, currentSession.id, rearmBand);
+		const currentEstimate = estimate ?? liveContextEstimate(agentRuntime, pendingUserText);
+		if (
+			shared.summaryRearm !== null &&
+			currentEstimate.tokens < shared.summaryRearm.tokensAfter + shared.summaryRearm.band
+		) {
+			return;
+		}
+		const preCompact = shouldPreCompact(
+			currentEstimate.tokens,
+			route.economic.threshold,
+			route.economic.triggerWindow,
+			route.triggerReserve(currentEstimate.tokens),
+			{ auto: true },
+		);
+		if (!preCompact.shouldPreCompact) return;
+		const sessionId = currentSession.id;
+		const navigationEpoch = shared.navigationEpoch;
+		const branchAnchorTurnId = shared.branchAnchorTurnId;
+		const leafTurnId = state.lastTurnId;
+		const snapshotEntries = [...activeEntries()];
+		if (snapshotEntries.length === 0 || !snapshotEntries.some((entry) => entry.kind === "message")) return;
+		const entryCount = snapshotEntries.length;
+		const snapshotKey = sha256Json([sessionId, navigationEpoch, leafTurnId, entryCount, routeKey]);
+		if (shared.lastUnsuccessfulBackgroundKey === snapshotKey) return;
+
+		const liveAgent = agentRuntime.agent;
+		const snapshotMessages = structuredClone(liveAgent.state.messages);
+		const snapshotModel = liveAgent.state.model;
+		const snapshotLastMainRequest =
+			state.lastMainRequest?.runtime === agentRuntime ? { ...state.lastMainRequest.record } : undefined;
+		const snapshotMainConnection = mainRoute(settings)?.connection ?? null;
+		const snapshotAgent = {
+			state: {
+				...liveAgent.state,
+				model: snapshotModel,
+				messages: snapshotMessages,
+			},
+			...(liveAgent.transformContext ? { transformContext: liveAgent.transformContext.bind(liveAgent) } : {}),
+			convertToLlm: liveAgent.convertToLlm.bind(liveAgent),
+			...(liveAgent.getApiKey ? { getApiKey: liveAgent.getApiKey.bind(liveAgent) } : {}),
+		} as unknown as AgentRuntime["agent"];
+
+		const effectiveWindow = agentRuntime.runtimeResolution.contextWindowDetails.effectiveContextWindow;
+		const knownWindow = effectiveWindow > 0;
+		const { keepRecentTokens, retainedTargetTokens } = computeRequestCompactionBudget({
+			agentRuntime,
+			estimate: currentEstimate,
+			route,
+			knownWindow,
+			entries: snapshotEntries,
+			footerTokensBefore: currentEstimate.tokens,
+		});
+		const skillContextState = mainSkillContextState(
+			snapshotEntries,
+			state.currentPendingSkillPolicy ?? state.activeSkillSurface,
+		);
+		const chargeTurnId =
+			state.activeUserTurnId ??
+			findLastEntry(snapshotEntries, (entry) => entry.kind === "message" && entry.role === "user")?.turnId;
+		const chatSummaryCap = resolveSummaryOutputCap(agentRuntime);
+		const summaryCap = summaryOnChatRoute(agentRuntime, settings) ? chatSummaryCap : undefined;
+		const bgBudget: Pick<
+			CompactInput,
+			| "skillContextState"
+			| "chargeTurnId"
+			| "summaryOutputCap"
+			| "keepRecentTokens"
+			| "retainedTargetTokens"
+			| "preserveUserTurnId"
+		> & { chatRouteSummaryOutputCap?: number } = {
+			keepRecentTokens,
+			retainedTargetTokens,
+			...(skillContextState !== undefined ? { skillContextState } : {}),
+			...(chargeTurnId !== undefined ? { chargeTurnId } : {}),
+			...(state.activeUserTurnId ? { preserveUserTurnId: state.activeUserTurnId } : {}),
+			...(summaryCap !== undefined
+				? { summaryOutputCap: summaryCap }
+				: chatSummaryCap !== undefined
+					? { chatRouteSummaryOutputCap: chatSummaryCap }
+					: {}),
+		};
+		const isLineageValid = (): boolean =>
+			!shared.disposed &&
+			deps.session?.current()?.id === sessionId &&
+			shared.navigationEpoch === navigationEpoch &&
+			shared.branchAnchorTurnId === branchAnchorTurnId &&
+			compaction.autoCompactRouteKey === routeKey &&
+			isPrefixLineageUnchanged(activeEntries(), snapshotEntries);
+
+		const controller = new AbortController();
+		shared.backgroundCompactionController = controller;
+		shared.backgroundCompactionMeta = {
+			snapshotKey,
+			sessionId,
+			navigationEpoch,
+			branchAnchorTurnId,
+			routeKey,
+		};
+		compactionTrigger.fireBackground(
+			async () => {
+				try {
+					const bgResult =
+						(await autoCompact(undefined, "auto", {
+							...bgBudget,
+							signal: controller.signal,
+							...(shared.noGainSummaryDigest !== null ? { skipSummaryDigest: shared.noGainSummaryDigest } : {}),
+							livePrefix: (prefixSignal?: AbortSignal) =>
+								prepareSnapshotLivePrefix(
+									snapshotAgent,
+									agentRuntime,
+									snapshotLastMainRequest,
+									snapshotMainConnection,
+									mainRoute(deps.getSettings())?.connection ?? null,
+									prefixSignal,
+								),
+							background: {
+								snapshotEntries,
+								isLineageValid,
+								deferCommit: true,
+							},
+						})) ?? null;
+					const ready =
+						bgResult !== null && !bgResult.noGain && bgResult.summary.length > 0 && bgResult.preparedBackground !== undefined;
+					if (shared.backgroundCompactionController === controller) {
+						shared.backgroundCompactionController = null;
+						if (!ready) shared.backgroundCompactionMeta = null;
+					}
+					if (!ready && !controller.signal.aborted) {
+						shared.lastUnsuccessfulBackgroundKey = snapshotKey;
+					}
+					return bgResult;
+				} catch (error) {
+					if (shared.backgroundCompactionController === controller) {
+						shared.backgroundCompactionController = null;
+						shared.backgroundCompactionMeta = null;
+					}
+					if (!controller.signal.aborted) {
+						shared.lastUnsuccessfulBackgroundKey = snapshotKey;
+					}
+					throw error;
+				}
+			},
+			{
+				onAbort: () => {
+					if (shared.backgroundCompactionController === controller) {
+						shared.backgroundCompactionController = null;
+						shared.backgroundCompactionMeta = null;
+					}
+					controller.abort();
+				},
+				onDiscard: (value) => {
+					if (shared.backgroundCompactionController === controller) {
+						shared.backgroundCompactionController = null;
+						shared.backgroundCompactionMeta = null;
+					}
+					value?.preparedBackground?.discard();
+				},
+				isReady: (value) =>
+					value !== null && !value.noGain && value.summary.length > 0 && value.preparedBackground !== undefined,
+			},
+		);
+	};
+
+	const commitPrepared = (input: BackgroundCommitContext & { preparedResult: CompactResult }): Promise<boolean> =>
+		commitAndPublishPreparedBackground(shared, compaction, contextFold, emitCompactionActivity, input);
+
+	const tryPromoteOrCommitBackground = async (
+		input: BackgroundCommitContext & {
+			startSummaryLifecycle: () => void;
+			ownershipChanged: () => boolean;
+		},
+	): Promise<boolean> => {
+		const ready = compactionTrigger.takeReadyBackground();
+		if (ready !== null) {
+			const committed = await commitPrepared({ ...input, preparedResult: ready });
+			if (committed) return true;
+		}
+		if (!compactionTrigger.isBackgroundInFlight()) return false;
+		const meta = shared.backgroundCompactionMeta;
+		if (
+			meta !== null &&
+			(meta.sessionId !== input.originSession ||
+				meta.navigationEpoch !== input.originNavigation ||
+				meta.routeKey !== compaction.autoCompactRouteKey)
+		) {
+			discardBackgroundCompaction();
+			return false;
+		}
+		const bgController = shared.backgroundCompactionController;
+		const promoted = compactionTrigger.promoteBackground();
+		if (promoted === null) return false;
+		const { signal, startSummaryLifecycle, ownershipChanged } = input;
+		const onAbort = (): void => {
+			bgController?.abort();
+		};
+		if (signal?.aborted) bgController?.abort();
+		else signal?.addEventListener("abort", onAbort, { once: true });
+		if (!compaction.compactionLifecycleStarted) startSummaryLifecycle();
+		emitCompactionActivity("running", "finishing background compaction summary", "summarize");
+		let bgResult: CompactResult | null = null;
+		try {
+			bgResult = await promoted;
+		} catch (error) {
+			if (signal?.aborted || (error instanceof Error && error.name === "AbortError")) throw error;
+			if (ownershipChanged()) throw new Error("Context ownership changed during compaction.");
+			if (meta !== null) shared.lastUnsuccessfulBackgroundKey = meta.snapshotKey;
+			return false;
+		} finally {
+			signal?.removeEventListener("abort", onAbort);
+			if (shared.backgroundCompactionController === bgController) shared.backgroundCompactionController = null;
+		}
+		signal?.throwIfAborted();
+		if (ownershipChanged()) throw new Error("Context ownership changed during compaction.");
+		if (bgResult === null || bgResult.noGain || bgResult.summary.length === 0 || !bgResult.preparedBackground) {
+			shared.backgroundCompactionMeta = null;
+			if (meta !== null) shared.lastUnsuccessfulBackgroundKey = meta.snapshotKey;
+			return false;
+		}
+		return commitPrepared({ ...input, preparedResult: bgResult });
+	};
+
+	return {
+		discardBackgroundCompaction,
+		maybeStartBackgroundCompaction,
+		commitPrepared,
+		tryPromoteOrCommitBackground,
+	};
+}
+
 /** The automatic compaction pass up to its summary: the pressure checks, the holds and the eviction stage. */
 export function createTurnContextAutoCompact(
 	shared: TurnContextAfterProvider,
 	compaction: CompactionLifecycle,
 	contextFold: ContextFold,
 	summarizeHistory: (pass: AutoCompactPass) => Promise<boolean>,
+	background: BackgroundCompactionManager,
 ) {
 	const {
 		activeEntries,
@@ -191,19 +881,14 @@ export function createTurnContextAutoCompact(
 		);
 		const settings = deps.getSettings();
 		const cfg = settings.context.compaction;
-		const compFirst = routeOf(settings, "compaction").targets[0];
-		const compactionSlot = compFirst ? targetWithDefaultModel(settings, compFirst) : null;
-		const routeKey = JSON.stringify([
-			agentRuntime.connectionId,
-			agentRuntime.runtimeId,
-			agentRuntime.wireModelId,
-			compactionSlot !== null ? [compactionSlot.connection, compactionSlot.model] : null,
-		]);
+		const routeKey = compactionRouteKey(agentRuntime, settings);
 		if (routeKey !== compaction.autoCompactRouteKey) {
 			compaction.autoCompactRouteKey = routeKey;
 			shared.autoCompactFailures = 0;
 			shared.autoCompactWindowPaused = false;
 			shared.summaryRearm = null;
+			shared.lastUnsuccessfulBackgroundKey = null;
+			background.discardBackgroundCompaction();
 		}
 		// The re-checks after a free stage use the same reserve, so a stage that stops short of it does not re-arm.
 		const route = routeCompaction(agentRuntime, settings);
@@ -213,6 +898,12 @@ export function createTurnContextAutoCompact(
 		const rearmBand = (summaryChars: number): number =>
 			Math.max(0.08 * compactionWindow, 2 * Math.ceil(summaryChars / 4));
 		const trigger: CompactionTrigger = triggerOverride ?? (force ? "force" : "auto");
+		const bypassBackground =
+			(force && trigger !== "overflow") ||
+			(instructions !== undefined && instructions.trim().length > 0) ||
+			handoff !== undefined ||
+			providerFallbackReason !== undefined;
+		if (bypassBackground) background.discardBackgroundCompaction();
 		// S0 (SPEC §3.4): automatic and fit checkpoints on an uncached route, never a manual force or an unknown-window
 		// overflow. It reads none of the summary's settings, so every exit below the trigger still runs it (§3.1).
 		const supersededApplies =
@@ -283,19 +974,87 @@ export function createTurnContextAutoCompact(
 			if (!stage.committed) compaction.supersededAttemptKey = key;
 			return settle();
 		};
-		if (!force && cfg?.auto === false) return supersededOnly(null);
-		if (originSession !== undefined && shared.summaryRearmSeededFor !== originSession) {
-			shared.summaryRearmSeededFor = originSession;
-			const latest = findLastEntry(
-				activeEntries(),
-				(entry) => (entry.kind === "compactionSummary" && entry.trigger !== "step") || entry.kind === "contextEviction",
+		if (!force && cfg?.auto === false) {
+			background.discardBackgroundCompaction();
+			return supersededOnly(null);
+		}
+		seedSummaryRearm(shared, originSession, rearmBand);
+		const operationCwd = process.cwd();
+		let preSummaryStageActed = false;
+		let recordOutcome = true;
+		const skipUnpaidNoChangeRecord = (): void => {
+			if (!preSummaryStageActed && compaction.compactionFacts.length === 0) recordOutcome = false;
+		};
+		const ownershipChanged = (): boolean =>
+			originSession !== deps.session?.current()?.id ||
+			originNavigation !== shared.navigationEpoch ||
+			operationCwd !== process.cwd();
+		const ensureOperationOpen = (): void => {
+			if (compaction.compactionOperation !== null) return;
+			compaction.compactionLifecycleTrigger = trigger;
+			compaction.compactionFacts = [];
+			compaction.compactionTokens = undefined;
+			compaction.compactionNotice = undefined;
+			compaction.compactionConclusion = "No useful reduction available";
+			compaction.compactionOperation = createContextOperation(
+				{
+					kind: "compaction",
+					sessionId: originSession ?? null,
+					cwd: operationCwd,
+					origin: trigger === "force" ? "operator" : "automatic",
+					reason:
+						trigger === "auto" ? "automatic threshold" : trigger === "overflow" ? "request overflow" : "manual request",
+				},
+				(event) => {
+					if (ownershipChanged()) return;
+					deps.bus?.emit("context.activity_changed", event);
+					if (recordOutcome && event.operation?.outcome && originSession && deps.session)
+						deps.session.appendEntry({
+							kind: "custom",
+							customType: CONTEXT_OPERATION_CUSTOM_TYPE,
+							parentTurnId: state.lastTurnId,
+							data: event.operation,
+						});
+				},
 			);
-			if (shared.summaryRearm === null && latest?.kind === "compactionSummary" && latest.tokensAfter !== undefined)
-				shared.summaryRearm = { tokensAfter: latest.tokensAfter, band: rearmBand(latest.summary.length) };
+			compaction.compactionOperation.start(
+				"compact",
+				`${compaction.compactionOperation.operation.reason}; preparing context`,
+			);
+		};
+		const batchOutgrows = requiredFit && pendingUserText === undefined && shared.latestBatchOutgrowsRoom(agentRuntime);
+		if (!bypassBackground && cfg?.auto !== false && !batchOutgrows && shared.compactionTrigger.hasReadyBackground()) {
+			const ready = shared.compactionTrigger.takeReadyBackground();
+			if (ready !== null) {
+				const committed = await background.commitPrepared({
+					preparedResult: ready,
+					agentRuntime,
+					originSession,
+					originNavigation,
+					pendingUserText,
+					pendingUserIsOperator,
+					signal,
+					trigger,
+					requiredFit,
+					route,
+					rearmBand,
+					openDecision,
+					ensureOperationOpen,
+				});
+				if (committed) {
+					if (!requiredFit || shared.pinOverflowFit(agentRuntime, pendingUserText)) return true;
+					preSummaryStageActed = true;
+				}
+			}
 		}
 		const pressureEstimate = force && !requiredFit ? null : liveContextEstimate(agentRuntime, pendingUserText);
-		if (pressureEstimate && !requiredFit && !route.shouldCompact(pressureEstimate.tokens).shouldCompact)
-			return supersededOnly(pressureEstimate);
+		if (pressureEstimate && !requiredFit && !route.shouldCompact(pressureEstimate.tokens).shouldCompact) {
+			supersededOnly(pressureEstimate);
+			if (!bypassBackground && cfg?.auto !== false) {
+				background.maybeStartBackgroundCompaction(agentRuntime, pendingUserText);
+			}
+			return false;
+		}
 		// Past the trigger, or forced: every stage this checkpoint reaches from here goes into its `context.fold` event.
 		const decision = openDecision();
 		if (pressureEstimate) decision.measure(pressureEstimate.tokens);
@@ -406,7 +1165,6 @@ export function createTurnContextAutoCompact(
 					})
 				: null;
 		if (attemptKey && shared.emptyAutoCompactContextKey === attemptKey) return false;
-		let preSummaryStageActed = false;
 		// G1 from smoke pass 2: a short session generates all its pressure inside
 		// the protection window, the non-destructive layer finds nothing, and the
 		// destructive summary ran with nothing in the transcript saying eviction
@@ -422,46 +1180,7 @@ export function createTurnContextAutoCompact(
 			shared.noUsefulCutBasisKey = liveBudgetInput(pendingUserText).reductionBasisKey;
 		};
 
-		compaction.compactionLifecycleTrigger = trigger;
-		const operationCwd = process.cwd();
-		compaction.compactionFacts = [];
-		compaction.compactionTokens = undefined;
-		compaction.compactionNotice = undefined;
-		compaction.compactionConclusion = "No useful reduction available";
-		let recordOutcome = true;
-		// Like a held checkpoint, a pass that made no call and changed nothing writes no session entry: a
-		// `session compact` that reports `compacted: false` leaves the ledger as it was (CLI audit 10).
-		const skipUnpaidNoChangeRecord = (): void => {
-			if (!preSummaryStageActed && compaction.compactionFacts.length === 0) recordOutcome = false;
-		};
-		const ownershipChanged = (): boolean =>
-			originSession !== deps.session?.current()?.id ||
-			originNavigation !== shared.navigationEpoch ||
-			operationCwd !== process.cwd();
-		compaction.compactionOperation = createContextOperation(
-			{
-				kind: "compaction",
-				sessionId: originSession ?? null,
-				cwd: operationCwd,
-				origin: trigger === "force" ? "operator" : "automatic",
-				reason: trigger === "auto" ? "automatic threshold" : trigger === "overflow" ? "request overflow" : "manual request",
-			},
-			(event) => {
-				if (ownershipChanged()) return;
-				deps.bus?.emit("context.activity_changed", event);
-				if (recordOutcome && event.operation?.outcome && originSession && deps.session)
-					deps.session.appendEntry({
-						kind: "custom",
-						customType: CONTEXT_OPERATION_CUSTOM_TYPE,
-						parentTurnId: state.lastTurnId,
-						data: event.operation,
-					});
-			},
-		);
-		compaction.compactionOperation.start(
-			"compact",
-			`${compaction.compactionOperation.operation.reason}; preparing context`,
-		);
+		ensureOperationOpen();
 		// Give the host a render opportunity before route discovery or the reducer awaits.
 		await new Promise<void>((resolve) => setImmediate(resolve));
 		signal?.throwIfAborted();
@@ -526,6 +1245,7 @@ export function createTurnContextAutoCompact(
 		return summarizeHistory({
 			agentRuntime,
 			force,
+			bypassBackground,
 			instructions,
 			pendingUserText,
 			signal,
@@ -587,6 +1307,7 @@ export function createAutoCompactSummary(
 	compaction: CompactionLifecycle,
 	contextFold: ContextFold,
 	emitCompactionActivity: EmitCompactionActivity,
+	background: BackgroundCompactionManager,
 ) {
 	const {
 		activeEntries,
@@ -595,8 +1316,6 @@ export function createAutoCompactSummary(
 		deps,
 		liveContextEstimate,
 		middleware,
-		pinOverflowFit,
-		refreshLiveBudget,
 		state,
 		summaryOnChatRoute,
 	} = shared;
@@ -604,6 +1323,7 @@ export function createAutoCompactSummary(
 		const {
 			agentRuntime,
 			force,
+			bypassBackground,
 			instructions,
 			pendingUserText,
 			signal,
@@ -625,13 +1345,12 @@ export function createAutoCompactSummary(
 			foldInput,
 			stageRoute,
 			decision,
-			preSummaryStageActed,
 			rememberEmptyAutomaticAttempt,
 			ownershipChanged,
 			skipUnpaidNoChangeRecord,
 		} = pass;
-		const { threshold: compactionThreshold, triggerWindow: compactionWindow, ceilingTokens } = route.economic;
-		let { evictionSkipNotice } = pass;
+		const { threshold: compactionThreshold } = route.economic;
+		let { evictionSkipNotice, preSummaryStageActed } = pass;
 		let summaryLifecycleStarted = false;
 		let summaryReportedAt = 0;
 		// Summary calls between entering beforeSummaryCall and its end; a split fold's two summaries may overlap (MD10).
@@ -642,6 +1361,28 @@ export function createAutoCompactSummary(
 			middleware.fireCompactionHook("llm_summary", trigger);
 			emitCompactionActivity("started", "summarizing session history", "summarize");
 		};
+		if (!bypassBackground && settings.context.compaction.auto !== false) {
+			const promotedCommitted = await background.tryPromoteOrCommitBackground({
+				agentRuntime,
+				originSession,
+				originNavigation,
+				pendingUserText,
+				pendingUserIsOperator,
+				signal,
+				trigger,
+				requiredFit,
+				route,
+				rearmBand,
+				openDecision: () => decision,
+				ensureOperationOpen: () => {},
+				startSummaryLifecycle,
+				ownershipChanged,
+			});
+			if (promotedCommitted) {
+				if (!requiredFit || shared.pinOverflowFit(agentRuntime, pendingUserText)) return true;
+				preSummaryStageActed = true;
+			}
+		}
 		// Started lazily, in beforeSummaryCall, for forced runs too. Starting it here
 		// made a forced compaction with no older history fire the llm_summary hook
 		// and end its activity rail on a success tick labelled complete (p8/B2).
@@ -707,40 +1448,17 @@ export function createAutoCompactSummary(
 		let fullContextTargetTokens: number | undefined;
 		if (useRequestBudget) {
 			const estimate = liveContextEstimate(agentRuntime, pendingUserText);
-			const output = resolveFitOutputReserve(agentRuntime, estimate.tokens);
-			const inputTarget = knownWindow
-				? Math.min(compactionWindow * compactionThreshold, estimate.contextWindow - output)
-				: ceilingTokens;
-			const staticTokens = estimate.breakdown.systemPromptTokens + estimate.breakdown.toolSchemaTokens;
-			const calibration = Math.max(
-				0,
-				estimate.tokens - staticTokens - estimate.breakdown.messageTokens - estimate.breakdown.pendingUserTokens,
-			);
-			// History space is measured below the automatic trigger, not the request-fit target: a reasoning route's
-			// summary reserve can put the trigger far below that target, and a suffix sized against the target then
-			// kept nearly all history, so each summary landed just under the trigger and the next turn re-fired it
-			// (bt-18). The suffix keeps 30% of that space and the checkpoint takes about as much, so the cut lands
-			// near 60% and leaves 40% for growth before the next summary. Without room below the trigger the
-			// request-fit target still sizes the cut. The cut remains structural, so the continuation guard verifies it.
-			const fixedTokens = staticTokens + estimate.breakdown.pendingUserTokens + calibration;
-			const belowTrigger = Math.min(inputTarget, route.triggerTokens(estimate.tokens)) - fixedTokens;
-			const historyBudget = belowTrigger > 0 ? belowTrigger : inputTarget - fixedTokens;
-			// A cumulative checkpoint grows each cycle, so a fixed 30% suffix let the cut creep toward the trigger. The
-			// suffix gives back what the current checkpoint takes past its 30%, down to 10%, to hold the cut near 60%.
-			// It cannot drop below the newest tool batch, so the summary request also names the room 60% leaves it.
-			const checkpoint = findLastEntry(activeEntries(), (entry) => entry.kind === "compactionSummary");
-			const checkpointShare = checkpoint && historyBudget > 0 ? estimateTokens(checkpoint) / historyBudget : 0.3;
-			const suffixShare = Math.min(0.3, Math.max(0.1, 0.6 - checkpointShare));
-			budget.keepRecentTokens = Math.min(DEFAULT_KEEP_RECENT_TOKENS, Math.max(1, Math.floor(historyBudget * suffixShare)));
-			budget.retainedTargetTokens = Math.floor(historyBudget * 0.6);
-			// Compare full context before (`footerTokensBefore`) against full context after (`fixedTokens + retainedTargetTokens`),
-			// omitting `targetTokens` whenever there is no positive history budget or the projected target drops below `fixedTokens`.
-			if (historyBudget > 0 && budget.retainedTargetTokens > 0) {
-				const projectedFullTarget = fixedTokens + budget.retainedTargetTokens;
-				if (projectedFullTarget >= fixedTokens && projectedFullTarget < footerTokensBefore) {
-					fullContextTargetTokens = projectedFullTarget;
-				}
-			}
+			const computed = computeRequestCompactionBudget({
+				agentRuntime,
+				estimate,
+				route,
+				knownWindow,
+				entries: activeEntries(),
+				footerTokensBefore,
+			});
+			budget.keepRecentTokens = computed.keepRecentTokens;
+			budget.retainedTargetTokens = computed.retainedTargetTokens;
+			fullContextTargetTokens = computed.fullContextTargetTokens;
 			if (requiredFit) budget.requireFit = true;
 			if (activeAutoTurnId) budget.preserveUserTurnId = activeAutoTurnId;
 		}
@@ -832,36 +1550,16 @@ export function createAutoCompactSummary(
 						...(automaticSummary && shared.noGainSummaryDigest !== null
 							? { skipSummaryDigest: shared.noGainSummaryDigest }
 							: {}),
-						checkpointTokenFigures: (entry) => {
-							// The figures are taken just before the append, so the last entry asked about is the one written.
-							summaryRecordId = entry.turnId;
-							const stream = deps.readSessionEntries?.() ?? [];
-							const replayOptions = {
-								...(state.lastTurnId ? { activeLeafTurnId: state.lastTurnId } : {}),
-								continuity: continuityContextFromSession(deps.session),
-							};
-							const messages = buildModelReplayAgentMessagesFromTurns(
-								[...stream, { ...entry, timestamp: new Date().toISOString() }],
-								replayOptions,
-							);
-							const tokensAfter = liveContextEstimate(agentRuntime, pendingUserText, messages).tokens;
-							// Both sides on one estimate (CLI-P4): the live figure, or the replaced replay at the route's ratio when the
-							// runtime does not hold that history (a reset), whichever is larger.
-							const replayBefore = liveContextEstimate(
-								agentRuntime,
-								pendingUserText,
-								buildModelReplayAgentMessagesFromTurns(stream, replayOptions),
-							).tokens;
-							const triggerTokens = route.triggerTokens(tokensAfter);
-							// A cut that still sits above the trigger states by how much, never as negative headroom (CTX-2).
-							return {
-								tokensBefore: Math.max(footerTokensBefore, replayBefore),
-								tokensAfter,
-								headroomTokens: Math.max(0, triggerTokens - tokensAfter),
-								...(tokensAfter > triggerTokens ? { overTriggerTokens: tokensAfter - triggerTokens } : {}),
-								fitReserveTokens: resolveFitOutputReserve(agentRuntime, tokensAfter),
-							};
-						},
+						checkpointTokenFigures: buildCheckpointTokenFigures({
+							shared,
+							agentRuntime,
+							route,
+							pendingUserText,
+							footerTokensBefore,
+							onRecordId: (turnId) => {
+								summaryRecordId = turnId;
+							},
+						}),
 						beforeSummaryCall: async () => {
 							// An entry that overlaps another keeps that one's progress line and pacing.
 							const overlapping = summaryEntriesOpen > 0;
@@ -1013,66 +1711,27 @@ export function createAutoCompactSummary(
 		}
 		if (!summaryLifecycleStarted) startSummaryLifecycle();
 		emitCompactionActivity("running", "saving checkpoint and rebuilding context", "state");
-		const reportedId = result.checkpointId ?? summaryRecordId;
-		const checkpoint = findLastEntry(
-			deps.readSessionEntries?.() ?? [],
-			(entry) => entry.kind === "compactionSummary" && (reportedId === undefined || entry.turnId === reportedId),
-		);
-		if (checkpoint?.kind !== "compactionSummary")
-			throw new Error("compaction returned a summary but no checkpoint is on the ledger");
-		const checkpointId = checkpoint.turnId;
-
-		if (deps.memoryCommitBridge && !handoff && deps.session?.flushAppends) {
-			deps.session.flushAppends();
-			await deps.session.checkpoint("context-summary");
-			if (originSession !== deps.session.current()?.id || originNavigation !== shared.navigationEpoch)
-				throw new Error("Context ownership changed during checkpoint.");
-			shared.late.notifyMemoryCommit(checkpointId, "summary", "summarized");
-		}
-
-		const { tokensBefore, tokensAfter } = await contextFold.publishCheckpoint({
-			checkpointId,
-			kind: "summary",
+		return publishCommittedSummaryCheckpoint({
+			shared,
+			compaction,
+			contextFold,
+			emitCompactionActivity,
 			agentRuntime,
-			before: preCompactSnapshot,
-			threshold: compactionThreshold,
+			result,
+			reportedId: result.checkpointId ?? summaryRecordId,
+			preCompactSnapshot,
 			snapshotMetadata,
-			tokensBefore: footerTokensBefore,
+			footerTokensBefore,
+			compactionThreshold,
 			pendingUserText,
 			trigger,
-			sessionId: originSession,
+			originSession,
+			originNavigation,
+			handoff,
+			requiredFit,
+			rearmBand,
+			decision,
 		});
-		decision.committed({ tokensBefore, tokensAfter });
-		// The card states the notice's count in conversation messages; ledger entries also hold tool-call rows and
-		// bookkeeping, so an entry count disagreed with the notice beside it.
-		compaction.compactionFacts.push({
-			kind: "summarized",
-			unit: "messages",
-			count: result.conversationMessagesSummarized,
-		});
-		compaction.compactionTokens = { before: tokensBefore, after: tokensAfter, basis: "runtime-estimate" };
-		emitCompactionActivity("completed", "context compaction complete");
-		shared.autoCompactFailures = 0;
-		shared.autoCompactWindowPaused = false;
-		shared.noGainSummaryDigest = null;
-		// Publishing can change the prompt size. Arm from the same ledger figures a resume will read.
-		shared.summaryRearm =
-			checkpoint.tokensAfter === undefined
-				? null
-				: { tokensAfter: checkpoint.tokensAfter, band: rearmBand(checkpoint.summary.length) };
-
-		compaction.compactionNotice = renderCompactionSummaryLine({
-			messagesSummarized: result.conversationMessagesSummarized,
-			summaryChars: result.summary.length,
-			tokensBefore,
-			tokensAfter,
-			isSplitTurn: result.isSplitTurn,
-		});
-		deps.emitNotice(compaction.compactionNotice, "info", CONTEXT_STATUS_NOTICE_KEY);
-		// The requireFit summary cleared what the fold could not: the next main request pins the same A4 count.
-		if (requiredFit) pinOverflowFit(agentRuntime, pendingUserText);
-		refreshLiveBudget(pendingUserText);
-		return true;
 	};
 	return summarizeHistory;
 }

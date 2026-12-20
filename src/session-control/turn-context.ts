@@ -39,7 +39,7 @@ import {
 import type { planEviction } from "../domains/context/working-set/engine.js";
 import type { ClassifyCall } from "../domains/context/working-set/superseded.js";
 import { type PinnedContextBlock, pinnedContextDelta } from "../domains/extensions/pinned-context.js";
-import type { CompactInput, CompactResult } from "../domains/memory/compaction/types.js";
+import type { BackgroundCompactionBudget, CompactInput, CompactResult } from "../domains/memory/compaction/types.js";
 import type { MemoryPromptRequest } from "../domains/memory/prompt-cache.js";
 import type { MemoryRecordStanding } from "../domains/memory/prompt-section.js";
 import type { CompiledSessionPrompt } from "../domains/prompts/compiler.js";
@@ -145,6 +145,8 @@ export interface TurnContextDeps {
 					chatRouteSummaryOutputCap?: number;
 					/** Told before the chat-route fallback attempt, so the live rail names the route it runs on. */
 					onRouteFallback?: (route: { connectionId: string; modelId: string }) => void;
+					/** Background snapshot + deferred-commit mode for soft pre-compaction. */
+					background?: BackgroundCompactionBudget;
 				},
 		  ) => Promise<CompactResult | null>)
 		| undefined;
@@ -513,6 +515,9 @@ export function createTurnContext(deps: TurnContextDeps): TurnContext {
 		overflowPinArmed,
 		late: {} as TurnContextLate,
 		compactionController: null,
+		backgroundCompactionController: null,
+		backgroundCompactionMeta: null,
+		lastUnsuccessfulBackgroundKey: null,
 		disposed: false,
 		currentContextSnapshot: null,
 		promptDigest: null,
@@ -624,8 +629,14 @@ export function createTurnContext(deps: TurnContextDeps): TurnContext {
 		resolveProviderReplay: providerReplay.resolveProviderReplay,
 	});
 
-	const { contextFold, refreshAgentMessagesFromSession, runAutoCompact, runStepCheckpoint } =
-		createTurnContextCompaction(afterProvider);
+	const {
+		contextFold,
+		refreshAgentMessagesFromSession,
+		runAutoCompact,
+		runStepCheckpoint,
+		maybeStartBackgroundCompaction,
+		discardBackgroundCompaction,
+	} = createTurnContextCompaction(afterProvider);
 	const afterCompaction = Object.assign(afterProvider, {
 		contextFold,
 		refreshAgentMessagesFromSession,
@@ -669,7 +680,10 @@ export function createTurnContext(deps: TurnContextDeps): TurnContext {
 		lastCompactionWasNoGain: () => shared.lastCompactionNoGain,
 		lastCompactionCardSettled: () => shared.lastCompactionCardSettled,
 		navigationRevision: () => shared.navigationEpoch,
-		cancelCompaction: () => shared.compactionController?.abort(),
+		cancelCompaction: () => {
+			shared.compactionController?.abort();
+			shared.late.discardBackgroundCompaction();
+		},
 
 		liveBudget: (): LiveBudgetView => budgetProducer.current() ?? budgeting.refreshLiveBudget(),
 		inspectLiveBudget: usageView.methods.inspectLiveBudget,
@@ -761,6 +775,8 @@ export function createTurnContext(deps: TurnContextDeps): TurnContext {
 		contextFold,
 		refreshAgentMessagesFromSession,
 		runAutoCompact,
+		maybeStartBackgroundCompaction,
+		discardBackgroundCompaction,
 		bindMemoryScope,
 		notifyMemoryCommit,
 		controller,

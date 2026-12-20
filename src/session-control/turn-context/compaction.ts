@@ -18,6 +18,7 @@ import {
 	type CompactionLifecycle,
 	compactionFailureMessage,
 	createAutoCompactSummary,
+	createBackgroundCompactionManager,
 	createTurnContextAutoCompact,
 } from "./auto-compact.js";
 import type { TurnContextAfterProvider } from "./scope.js";
@@ -150,11 +151,18 @@ export function createTurnContextCompaction(shared: TurnContextAfterProvider) {
 		},
 	});
 	const refreshAgentMessagesFromSession = contextFold.refreshAgentMessagesFromSession;
+	const backgroundCompaction = createBackgroundCompactionManager(
+		shared,
+		compaction,
+		contextFold,
+		emitCompactionActivity,
+	);
 	const performAutoCompact = createTurnContextAutoCompact(
 		shared,
 		compaction,
 		contextFold,
-		createAutoCompactSummary(shared, compaction, contextFold, emitCompactionActivity),
+		createAutoCompactSummary(shared, compaction, contextFold, emitCompactionActivity, backgroundCompaction),
+		backgroundCompaction,
 	);
 
 	const runAutoCompact: TurnContext["runAutoCompact"] = (...args) => {
@@ -247,6 +255,7 @@ export function createTurnContextCompaction(shared: TurnContextAfterProvider) {
 	 */
 	const runStepCheckpoint: TurnContext["runStepCheckpoint"] = async (agentRuntime, lead, pendingSkillPolicy) => {
 		if (compaction.reductionInFlight !== null || !deps.readSessionEntries || !deps.session?.current()) return false;
+		backgroundCompaction.discardBackgroundCompaction();
 		const sessionId = deps.session.current()?.id;
 		const active = activeEntries();
 		const visible = compactionCut(active).visible;
@@ -338,5 +347,12 @@ export function createTurnContextCompaction(shared: TurnContextAfterProvider) {
 		refreshLiveBudget();
 		return true;
 	};
-	return { contextFold, refreshAgentMessagesFromSession, runAutoCompact, runStepCheckpoint };
+	return {
+		contextFold,
+		refreshAgentMessagesFromSession,
+		runAutoCompact,
+		runStepCheckpoint,
+		maybeStartBackgroundCompaction: backgroundCompaction.maybeStartBackgroundCompaction,
+		discardBackgroundCompaction: backgroundCompaction.discardBackgroundCompaction,
+	};
 }

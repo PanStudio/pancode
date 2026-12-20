@@ -46,7 +46,7 @@ import type { QueuedMemberView } from "../core/views/steering-format.js";
 import type { BudgetInspection } from "../domains/context/budget/inspection.js";
 import type { DispatchContract } from "../domains/dispatch/index.js";
 import type { PinnedContextBlock } from "../domains/extensions/pinned-context.js";
-import type { CompactInput, CompactResult } from "../domains/memory/compaction/types.js";
+import type { BackgroundCompactionBudget, CompactInput, CompactResult } from "../domains/memory/compaction/types.js";
 import {
 	type CompletionFact,
 	createMiddlewareToolChoiceControl,
@@ -846,7 +846,9 @@ export interface CreateChatLoopDeps {
 			| "onSummaryOutput"
 			| "checkpointForSummary"
 			| "checkpointTokenFigures"
-		>,
+		> & {
+			background?: BackgroundCompactionBudget;
+		},
 	) => Promise<CompactResult | null>;
 	/** Optional telemetry sink for orchestrator chat token usage. */
 	telemetry?: TelemetryContract;
