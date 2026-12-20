@@ -44,6 +44,13 @@ export interface BackgroundShell {
 	result?: ToolResult;
 }
 
+/** Masked live-output snapshot read from a running background shell during a wait slice. */
+export interface BackgroundShellLiveOutput {
+	output: string;
+	outputBytes: number;
+	omittedByPolicy?: boolean;
+}
+
 /** What changed for a shell: it moved to the background, settled, was collected, or was stopped by `retire`. */
 type BackgroundShellChange = "started" | "finished" | "collected" | "retired";
 
@@ -69,6 +76,7 @@ export interface BackgroundWork {
 		command: string;
 		cwd?: string;
 		maxOutputBytes?: number;
+		readLiveOutput?: () => BackgroundShellLiveOutput;
 		abort: (why: string) => void;
 	}): BackgroundShell;
 	/** Store the settled result of a background shell. A retired or unknown id is ignored. */
@@ -108,6 +116,7 @@ export interface CollectedShellRecord {
 }
 
 const shellLaunchCaps = new WeakMap<BackgroundShell, number>();
+const shellLiveOutputs = new WeakMap<BackgroundShell, () => BackgroundShellLiveOutput>();
 const collectedShellRecords = new WeakMap<ToolResult, CollectedShellRecord>();
 
 function resolvedLaunchCap(value: number | undefined): number {
@@ -195,6 +204,18 @@ export function collectedShellRecord(result: ToolResult): CollectedShellRecord |
 	return collectedShellRecords.get(result);
 }
 
+/** Read a fresh masked live-output snapshot for a running background shell, or null once settled or unavailable. */
+export function backgroundShellLiveOutput(shell: BackgroundShell): BackgroundShellLiveOutput | null {
+	if (shell.state !== "running") return null;
+	const read = shellLiveOutputs.get(shell);
+	if (read === undefined) return null;
+	try {
+		return read();
+	} catch {
+		return null;
+	}
+}
+
 export function createBackgroundWork(): BackgroundWork {
 	// Map insertion order is registration order: the newest control in a level is the call the operator just watched
 	// start, so a press takes the last entry rather than asking a UI projection which segment is newest.
@@ -262,6 +283,7 @@ export function createBackgroundWork(): BackgroundWork {
 				state: "running",
 			};
 			shellLaunchCaps.set(shell, resolvedLaunchCap(input.maxOutputBytes));
+			if (input.readLiveOutput !== undefined) shellLiveOutputs.set(shell, input.readLiveOutput);
 			shells.set(shell.id, shell);
 			aborts.set(shell.id, input.abort);
 			emit(shell, "started");
@@ -271,6 +293,7 @@ export function createBackgroundWork(): BackgroundWork {
 			const shell = shells.get(id);
 			if (shell === undefined || shell.state !== "running") return;
 			aborts.delete(id);
+			shellLiveOutputs.delete(shell);
 			shell.state = "finished";
 			shell.result = capShellResult(result, shellLaunchCaps.get(shell) ?? DEFAULT_SETTINGS.context.toolResultMaxBytes);
 			emit(shell, "finished");
@@ -334,6 +357,7 @@ export function createBackgroundWork(): BackgroundWork {
 				retiredIds.add(shell.id);
 				if (shell.state === "running") {
 					stopped.push(shell);
+					shellLiveOutputs.delete(shell);
 					const abort = aborts.get(shell.id);
 					aborts.delete(shell.id);
 					try {

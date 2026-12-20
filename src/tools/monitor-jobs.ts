@@ -6,7 +6,7 @@ import { jobIsComplete } from "../domains/scheduling/index.js";
 import type { BuiltinToolSurface } from "./builtin-tool-catalog.js";
 import type { JobOperations } from "./job-types.js";
 import { monitorToolSurface } from "./monitor-surface.js";
-import { OPERATOR_MAIL_YIELD_TEXT, type ToolInvokeOptions } from "./registry/contract.js";
+import { cacheWaitSliceMs, OPERATOR_MAIL_YIELD_TEXT, type ToolInvokeOptions } from "./registry/contract.js";
 import type { ToolResult } from "./tool-spec.js";
 
 function jobLine(job: JobRecord): string {
@@ -55,6 +55,8 @@ export async function runJobMonitor(
 		(typeof timeout !== "number" || !Number.isSafeInteger(timeout) || timeout < 1 || timeout > 600_000)
 	)
 		return { kind: "error", message: "monitor: job wait timeout_ms must be an integer from 1 through 600000." };
+	const slice = mode === "wait" ? cacheWaitSliceMs(options?.promptCacheTtlMs) : undefined;
+	const waitSliceMs = slice !== undefined && (timeout as number) > slice ? slice : undefined;
 	let job = jobs.status(id);
 	if (!job)
 		return { kind: "error", message: "monitor: unknown job or creator session/process/cwd ownership does not match." };
@@ -107,10 +109,11 @@ export async function runJobMonitor(
 			});
 			if (operatorMail !== undefined) unsubscribeMail = operatorMail.subscribe(onMail);
 			options?.signal?.addEventListener("abort", abort, { once: true });
+			const effectiveTimeoutMs = waitSliceMs ?? (timeout as number);
 			timer = setTimeout(() => {
 				timedOut = true;
 				finish();
-			}, timeout as number);
+			}, effectiveTimeoutMs);
 			// Re-read after subscription so a settlement cannot fall between the two (#411).
 			job = jobs.status(id);
 			if (!job || jobIsComplete(job)) finish();
@@ -133,14 +136,28 @@ export async function runJobMonitor(
 			details: { job, complete: false, timedOut: false, canceled: false, operatorMailPending: true, waitedMs },
 		};
 	}
+	const waitedMs = Math.round(performance.now() - startedAt);
+	const slicedWaitMs = mode === "wait" && timedOut && !complete && !canceled ? waitSliceMs : undefined;
 	const lastOccurrence = job.history.at(-1);
 	const last = lastOccurrence?.evidence;
 	const lastDuration =
 		lastOccurrence?.durationMs !== undefined ? `; duration=${formatElapsed(lastOccurrence.durationMs)}` : "";
+	const waitLine =
+		mode !== "wait"
+			? ""
+			: slicedWaitMs !== undefined
+				? `\nwait: yielded at the ${slicedWaitMs}ms cache-TTL wait slice after ${waitedMs}ms to keep the provider prompt cache warm; the job keeps running normally. Continue waiting with monitor(mode="wait", job_id=${JSON.stringify(id)}).`
+				: `\nwait: ${canceled ? "observation cancelled" : timedOut ? "timed out" : "settled"}`;
 	return {
 		kind: "ok",
-		output: `${jobLine(job)}\nsession=${job.owner.sessionId}; cwd=${job.owner.cwd}${mode === "wait" ? `\nwait: ${canceled ? "observation cancelled" : timedOut ? "timed out" : "settled"}` : ""}${last ? `\nlast occurrence: ${last.outcome}${lastDuration}; displayTruncated=${last.truncated}; jsonComplete=${last.jsonComplete}\n${last.summary}` : ""}`,
-		details: { job, complete, timedOut, canceled },
+		output: `${jobLine(job)}\nsession=${job.owner.sessionId}; cwd=${job.owner.cwd}${waitLine}${last ? `\nlast occurrence: ${last.outcome}${lastDuration}; displayTruncated=${last.truncated}; jsonComplete=${last.jsonComplete}\n${last.summary}` : ""}`,
+		details: {
+			job,
+			complete,
+			timedOut,
+			canceled,
+			...(slicedWaitMs !== undefined ? { waitSliced: true, waitSliceMs: slicedWaitMs, waitedMs } : {}),
+		},
 	};
 }
 

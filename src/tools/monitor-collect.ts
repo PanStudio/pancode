@@ -33,7 +33,12 @@ import { inspectRunTrustStatus, type RunIntegrity } from "../domains/evidence/tr
 import { mergeFlowRestrictions } from "../domains/safety/information-flow.js";
 import { readRunRecord, readVerifiedRun } from "../domains/telemetry/index.js";
 import type { BackgroundShell, BackgroundWork } from "./background-work.js";
-import { backgroundShellLabel, markCollectedShellResult, renderBackgroundShellResult } from "./background-work.js";
+import {
+	backgroundShellLabel,
+	backgroundShellLiveOutput,
+	markCollectedShellResult,
+	renderBackgroundShellResult,
+} from "./background-work.js";
 import {
 	earlierFailedAttempts,
 	fitBatchResult,
@@ -263,6 +268,7 @@ export async function collectBackgroundShell(
 	timeoutMs: number,
 	signal: AbortSignal | undefined,
 	operatorMail?: OperatorMailChannel,
+	waitSliceMs?: number,
 ): Promise<ToolResult> {
 	if (backgroundWork === undefined) {
 		return { kind: "error", message: `monitor: unknown background command '${batchId}'` };
@@ -318,6 +324,38 @@ export async function collectBackgroundShell(
 					timedOut: false,
 					operatorMailPending: true,
 					waitedMs,
+				},
+			};
+		}
+		if (waitSliceMs !== undefined) {
+			const live = backgroundShellLiveOutput(shell);
+			const totalElapsedMs = Math.max(waitedMs, Date.now() - shell.startedAt);
+			const elapsedSeconds = `${Math.round(totalElapsedMs / 100) / 10}s`;
+			const sliceSeconds = `${Math.round(waitSliceMs / 100) / 10}s`;
+			const lines = [
+				`${batchId} is still running (${backgroundShellLabel(shell.command)}) after ${elapsedSeconds} (${waitedMs}ms waited this slice).`,
+				`Waiting yielded at the ${sliceSeconds} cache-TTL wait slice to keep the provider prompt cache warm; the command keeps running normally.`,
+				`Continue waiting or collect its exit code and output with monitor(mode="collect", batch_id=${JSON.stringify(batchId)}).`,
+			];
+			if (live?.omittedByPolicy === true) {
+				lines.push(`captured ${live.outputBytes} bytes; stdout/stderr omitted by metadata-only policy.`);
+			} else if (live !== null && live.output.trim().length > 0) {
+				lines.push(`tail of output:\n${live.output.trimEnd()}`);
+			}
+			return {
+				kind: "ok",
+				output: lines.join("\n"),
+				details: {
+					mode: "collect-shell",
+					batchId,
+					complete: false,
+					timedOut: true,
+					waitedMs,
+					elapsedMs: totalElapsedMs,
+					state: "running",
+					waitSliced: true,
+					waitSliceMs,
+					...(live !== null ? { outputBytes: live.outputBytes } : {}),
 				},
 			};
 		}
