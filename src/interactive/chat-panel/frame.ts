@@ -54,6 +54,53 @@ function computeTailBudget(
 const OUTPUT_STYLE_CYCLE: readonly OutputStyle[] = ["compact", "standard", "detailed"];
 /** The key of the run standing in for history a first layout has not laid out yet; it matches no layout. */
 const COLD_KEY = "cold";
+/** Target maximum transcript entries per newly built stable run so appends never rejoin all prior history. */
+const STABLE_RUN_TARGET_ENTRIES = 256;
+
+interface StretchMember {
+	readonly at: number;
+	readonly run?: EntryRun;
+}
+
+interface StableStretch {
+	readonly from: number;
+	to: number;
+	readonly parts: (readonly string[])[];
+	rows: number;
+	readonly members: StretchMember[];
+	key: string;
+}
+
+function buildStretchRun(stretch: StableStretch, to: number): EntryRun {
+	const starts = new Array<number>(to - stretch.from);
+	let cursor = 0;
+	for (let m = 0; m < stretch.members.length; m += 1) {
+		const member = stretch.members[m];
+		if (member === undefined) continue;
+		if (member.run === undefined) {
+			starts[cursor++] = member.at;
+		} else {
+			const oldStarts = member.run.starts;
+			const offset = member.at;
+			for (let s = 0; s < oldStarts.length; s += 1) {
+				starts[cursor++] = (oldStarts[s] as number) + offset;
+			}
+		}
+	}
+	return {
+		from: stretch.from,
+		to,
+		rows: joinRows(stretch.parts, stretch.rows),
+		starts,
+		key: stretch.key,
+	};
+}
+
+function hasDynamicStability(entry: TranscriptEntry): boolean {
+	return (
+		(entry.role === "user" && entry.status !== undefined) || (entry.role === "replayBlock" && entry.isLive !== undefined)
+	);
+}
 
 /**
  * The closest rendered predecessor before `index`, skipping pending user rows hidden as `queued`
@@ -507,17 +554,10 @@ export function createChatFrame(scope: ChatPanelScope) {
 			total += rows.length;
 		};
 		const nextRuns: EntryRun[] = [];
-		// The settled entries since the last live one, as the runs reused and the entries rendered that make them up.
-		let stretch: {
-			from: number;
-			parts: (readonly string[])[];
-			rows: number;
-			/** Per run reused or entry rendered, the row of the stretch it starts at. */
-			members: Array<{ at: number; run?: EntryRun }>;
-			key: string;
-		} | null = null;
-		const openStretch = (from: number): NonNullable<typeof stretch> => {
-			stretch ??= { from, parts: [], rows: 0, members: [], key: baseKey };
+		// The settled entries since the last live one, bounded so appends rejoin at most one tail run.
+		let stretch: StableStretch | null = null;
+		const openStretch = (from: number): StableStretch => {
+			stretch ??= { from, to: from, parts: [], rows: 0, members: [], key: baseKey };
 			return stretch;
 		};
 		const closeStretch = (to: number): void => {
@@ -528,16 +568,7 @@ export function createChatFrame(scope: ChatPanelScope) {
 				nextRuns.push(only);
 				emit(only.rows, only.from, only);
 			} else {
-				const starts = stretch.members.flatMap((member) =>
-					member.run === undefined ? [member.at] : member.run.starts.map((start) => start + member.at),
-				);
-				const run: EntryRun = {
-					from: stretch.from,
-					to,
-					rows: joinRows(stretch.parts, stretch.rows),
-					starts,
-					key: stretch.key,
-				};
+				const run = buildStretchRun(stretch, to);
 				nextRuns.push(run);
 				emit(run.rows, run.from, run);
 			}
@@ -551,11 +582,23 @@ export function createChatFrame(scope: ChatPanelScope) {
 		const held = runs.list;
 		let runAt = 0;
 		const reuse = (run: EntryRun): void => {
+			const runEntries = run.to - run.from;
+			if (runEntries >= STABLE_RUN_TARGET_ENTRIES) {
+				closeStretch(run.from);
+				nextRuns.push(run);
+				emit(run.rows, run.from, run);
+				return;
+			}
+			if (stretch !== null && run.to - stretch.from > STABLE_RUN_TARGET_ENTRIES) {
+				closeStretch(run.from);
+			}
 			const into = openStretch(run.from);
 			into.members.push({ at: into.rows, run });
 			into.parts.push(run.rows);
 			into.rows += run.rows.length;
+			into.to = run.to;
 			if (run.key === heightKey) into.key = heightKey;
+			if (into.to - into.from >= STABLE_RUN_TARGET_ENTRIES) closeStretch(into.to);
 		};
 		for (let i = 0; i < transcript.length; ) {
 			while (runAt < held.length && (held[runAt] as EntryRun).to <= i) runAt += 1;
@@ -609,8 +652,16 @@ export function createChatFrame(scope: ChatPanelScope) {
 			// 1,400 of them turned a 0.7 ms warm Alt+O revisit into 45 ms.
 			// Worker mutations invalidate their own entry; only elapsed time needs a tick (#428).
 			// A newly settled live receipt bypasses the cache for its 220 ms OKLCH settle, then caches permanently.
-			const cacheable =
-				!settlingReceipt && i >= transcript.length - capacity && (entryIsStable(entry) || entry.role === "worker");
+			let stableBefore: boolean | undefined;
+			let cacheable = false;
+			if (!settlingReceipt && i >= transcript.length - capacity) {
+				if (entry.role === "worker") {
+					cacheable = true;
+				} else {
+					stableBefore = entryIsStable(entry);
+					cacheable = stableBefore;
+				}
+			}
 			let rows: string[];
 			if (cacheable && cached !== undefined) {
 				rows = cached;
@@ -638,13 +689,19 @@ export function createChatFrame(scope: ChatPanelScope) {
 			if (heads !== undefined) for (const piece of heads) headRows += piece.length;
 			// An entry with nothing to show draws no gap either.
 			const gap = separated && (rows.length > 0 || headRows > 0);
-			if (heads === undefined && !settlingReceipt && entryIsStable(entry)) {
+			if (
+				heads === undefined &&
+				!settlingReceipt &&
+				(stableBefore !== undefined && !hasDynamicStability(entry) ? stableBefore : entryIsStable(entry))
+			) {
 				const into = openStretch(i);
 				into.members.push({ at: into.rows });
 				if (gap) into.parts.push(GAP_ROW);
 				into.parts.push(rows);
 				into.rows += (gap ? 1 : 0) + rows.length;
+				into.to = i + 1;
 				if (entry.role === "replayBlock") into.key = heightKey;
+				if (into.to - into.from >= STABLE_RUN_TARGET_ENTRIES) closeStretch(i + 1);
 			} else {
 				closeStretch(i);
 				if (gap) emit(GAP_ROW, i);
@@ -766,6 +823,16 @@ function createRegularScrollback(scope: ChatPanelScope, getLayout: () => readonl
 		const cutoff = totalRows + belowRows - terminalRows;
 		if (cutoff <= 0) {
 			frame = null;
+			return;
+		}
+		if (
+			frame !== null &&
+			frame.cutoff === cutoff &&
+			frame.width === width &&
+			frame.terminalRows === terminalRows &&
+			frame.detail === detail &&
+			frame.day === day
+		) {
 			return;
 		}
 		const baseKey = `${width}|${rowsBudget(detail, terminalRows)}|${detail.style}|${day}`;

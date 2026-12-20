@@ -117,7 +117,7 @@ export type TextSegment = {
 	/** URL credentials stay off screen; the segment's own text stays whole for the ledger and the next turn (#446). */
 	secrets?: RedactedStringProjection;
 	/** The segment's stock Markdown component and the source it last rendered. */
-	markdown?: { view: Markdown; source: string; epoch: number };
+	markdown?: { view: Markdown; source: string; epoch: number; bareFences: boolean };
 	/** While the segment streams, its settled leading blocks and its open tail; null once it cannot split (#428). */
 	settled?: SettledBlocks | null;
 	/** Reuse wrapped rows while another entry streams or its clock advances (#428). */
@@ -127,6 +127,8 @@ export type TextSegment = {
 		epoch: number;
 		layouts: Map<string, string[]>;
 		parts: Map<string, TextSegmentParts>;
+		lastLayoutKey?: string;
+		lastPartsKey?: string;
 	};
 	/** The last rows hung under the gutter, so an unchanged row keeps its hung string (#428). */
 	hung?: { input: string[]; prefix: string; marks: boolean; output: string[] };
@@ -182,6 +184,7 @@ export type SettledBlocks = {
 		epoch: number;
 		marks: boolean;
 		through: number;
+		nextCut: number;
 	};
 	/** The open tail's Markdown component and the source it last rendered. */
 	tail?: { view: Markdown; source: string; epoch: number; bareFences: boolean };

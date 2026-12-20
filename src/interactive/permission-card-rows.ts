@@ -74,21 +74,124 @@ function cachedDispatchPlan(
 	return { plan, scope };
 }
 
+const SIMPLE_PRINTABLE_ASCII = /^[\x20-\x7e]*$/u;
+const GRAPHEME_SEGMENTER = new Intl.Segmenter(undefined, { granularity: "grapheme" });
+
+function fitOversizedUnit(unit: string, room: number): string {
+	const ellipsis =
+		visibleWidth(GLYPH.ellipsis) <= room ? GLYPH.ellipsis : truncateToWidth(GLYPH.ellipsis, room, "", false);
+	if (room <= 1) return ellipsis.length > 0 ? ellipsis : truncateToWidth(unit, 1, "", false);
+	const fitted = truncateToWidth(unit, room, ellipsis, false);
+	return visibleWidth(fitted) > 0 ? fitted : ellipsis;
+}
+
+function wrapSimpleAsciiPlanLine(value: string, maxWidth: number, indent: string): string[] {
+	if (value.length <= maxWidth) return [value];
+	const lines: string[] = [];
+	const half = Math.floor(maxWidth / 2);
+	let cursor = 0;
+	let first = true;
+	while (cursor < value.length) {
+		const prefix = first ? "" : indent;
+		const room = maxWidth - prefix.length;
+		if (value.length - cursor <= room) {
+			lines.push(`${prefix}${value.slice(cursor)}`);
+			break;
+		}
+		const minSpaceIdx = cursor + Math.max(1, half - prefix.length);
+		const searchEnd = Math.min(value.length, cursor + room + 1);
+		let spaceAt = -1;
+		for (let i = searchEnd - 1; i >= minSpaceIdx; i -= 1) {
+			if (value.charCodeAt(i) === 32) {
+				spaceAt = i;
+				break;
+			}
+		}
+		const offset = spaceAt !== -1 ? spaceAt - cursor : room;
+		lines.push(`${prefix}${value.slice(cursor, cursor + offset)}`);
+		cursor += offset;
+		while (cursor < value.length && value.charCodeAt(cursor) === 32) cursor += 1;
+		first = false;
+	}
+	return lines;
+}
+
+function wrapGraphemePlanLine(value: string, maxWidth: number, indent: string): string[] {
+	if (visibleWidth(value) <= maxWidth) return [value];
+	const segments: Array<{ text: string; width: number; isSpace: boolean }> = [];
+	for (const { segment } of GRAPHEME_SEGMENTER.segment(value)) {
+		segments.push({
+			text: segment,
+			width: visibleWidth(segment),
+			isSpace: /^\s+$/u.test(segment),
+		});
+	}
+	const lines: string[] = [];
+	const half = Math.floor(maxWidth / 2);
+	let idx = 0;
+	let first = true;
+	while (idx < segments.length) {
+		const prefix = first ? "" : indent;
+		const room = maxWidth - prefix.length;
+		const minBreakWidth = Math.max(1, half - prefix.length);
+		let end = idx;
+		let used = 0;
+		let lastSpaceEnd = -1;
+		while (end < segments.length) {
+			const seg = segments[end];
+			if (seg === undefined) break;
+			if (used + seg.width > room) {
+				if (seg.isSpace && used >= minBreakWidth) lastSpaceEnd = end;
+				break;
+			}
+			if (seg.isSpace && used >= minBreakWidth) lastSpaceEnd = end;
+			used += seg.width;
+			end += 1;
+		}
+		if (end === segments.length) {
+			let chunk = "";
+			for (let k = idx; k < end; k += 1) chunk += segments[k]?.text ?? "";
+			lines.push(`${prefix}${chunk}`);
+			break;
+		}
+		if (lastSpaceEnd > idx) {
+			let chunk = "";
+			for (let k = idx; k < lastSpaceEnd; k += 1) chunk += segments[k]?.text ?? "";
+			lines.push(`${prefix}${chunk}`);
+			idx = lastSpaceEnd + 1;
+			while (idx < segments.length && segments[idx]?.isSpace === true) idx += 1;
+			first = false;
+			continue;
+		}
+		if (end === idx) {
+			const oversized = segments[idx]?.text ?? "";
+			lines.push(`${prefix}${fitOversizedUnit(oversized, room)}`);
+			idx += 1;
+			while (idx < segments.length && segments[idx]?.isSpace === true) idx += 1;
+			first = false;
+			continue;
+		}
+		let chunk = "";
+		for (let k = idx; k < end; k += 1) chunk += segments[k]?.text ?? "";
+		lines.push(`${prefix}${chunk}`);
+		idx = end;
+		while (idx < segments.length && segments[idx]?.isSpace === true) idx += 1;
+		first = false;
+	}
+	return lines;
+}
+
 /** The sealed plan text as rows, each field line wrapped on its own. */
 export function planTextRows(text: string, width: number): string[] {
-	return text.split(/\r?\n/u).flatMap((value) => {
-		if (value.length <= width) return [value];
-		const lines: string[] = [];
-		let remaining = value;
-		while (remaining.length > width) {
-			const whitespace = remaining.slice(0, width + 1).lastIndexOf(" ");
-			const cut = whitespace >= Math.floor(width / 2) ? whitespace : width;
-			lines.push(remaining.slice(0, cut));
-			remaining = `    ${remaining.slice(cut).trimStart()}`;
-		}
-		lines.push(remaining);
-		return lines;
-	});
+	const maxWidth = Number.isFinite(width) ? Math.max(1, Math.floor(width)) : 1;
+	const indent = " ".repeat(Math.min(4, Math.max(0, maxWidth - 2)));
+	return text
+		.split(/\r?\n/u)
+		.flatMap((value) =>
+			SIMPLE_PRINTABLE_ASCII.test(value)
+				? wrapSimpleAsciiPlanLine(value, maxWidth, indent)
+				: wrapGraphemePlanLine(value, maxWidth, indent),
+		);
 }
 
 /** A label keeps its value's row at every width so a window edge never strands a lone label on a 40-column card. */
@@ -129,19 +232,89 @@ function pushPlanSeries(
 
 /** One row per task: index, agent, the route when routes differ, and the task, cut with `…` to the row. */
 function planTaskRows(theme: PancodeTheme, plan: PlanSummary, routesDiffer: boolean, width: number): string[] {
+	const safeWidth = Number.isFinite(width) ? Math.max(1, Math.floor(width)) : 1;
+	const omitTask = headlineNamesTask(plan);
 	const names = plan.members.map((member) => member.label ?? member.agent);
-	const routes = plan.members.map(planRoute);
+	const nameWidths = names.map((name) => visibleWidth(name));
+	const routes = routesDiffer ? plan.members.map(planRoute) : [];
+	const routeWidths = routesDiffer ? routes.map((route) => visibleWidth(route)) : [];
 	const indexWidth = String(plan.members.length).length;
-	const nameWidth = names.reduce((max, name) => Math.max(max, visibleWidth(name)), 0);
-	const routeWidth = routesDiffer ? routes.reduce((max, route) => Math.max(max, visibleWidth(route)), 0) : 0;
-	return plan.members.map((member, index) => {
+	const nameWidth = nameWidths.reduce((max, w) => Math.max(max, w), 0);
+	const routeWidth = routeWidths.reduce((max, w) => Math.max(max, w), 0);
+	const hang = " ".repeat(Math.min(2, Math.max(0, safeWidth - 2)));
+	const ellipsis = visibleWidth(GLYPH.ellipsis) <= safeWidth ? GLYPH.ellipsis : "";
+	const rows: string[] = [];
+	for (let index = 0; index < plan.members.length; index += 1) {
+		const member = plan.members[index];
+		if (member === undefined) continue;
 		// A task every seat shares is the card's headline; the seat rows would only say it again.
-		const task = headlineNamesTask(plan) ? "" : (member.task ?? plan.sharedTask ?? "").replace(/\s+/gu, " ").trim();
-		const lead = `${theme.fg("annotation", String(index + 1).padStart(indexWidth))} ${padAnsi(names[index] ?? "", nameWidth)}`;
-		const route = routesDiffer ? `  ${theme.fg("annotation", padAnsi(routes[index] ?? "", routeWidth))}` : "";
-		const row = `${lead}${route}${task.length > 0 ? `  ${task}` : ""}`;
-		return visibleWidth(row) <= width ? row : truncateToWidth(row, width, GLYPH.ellipsis, false);
-	});
+		const task = omitTask ? "" : (member.task ?? plan.sharedTask ?? "").replace(/\s+/gu, " ").trim();
+		const taskWidth = task.length > 0 ? visibleWidth(task) : 0;
+		const minTaskCells = taskWidth > 0 ? Math.min(12, taskWidth) : 0;
+		const indexStr = String(index + 1);
+		const name = names[index] ?? "";
+		const memberNameWidth = nameWidths[index] ?? 0;
+		const routeText = routesDiffer ? (routes[index] ?? "") : "";
+		const memberRouteWidth = routesDiffer ? (routeWidths[index] ?? 0) : 0;
+		const alignedPrefixWidth = indexWidth + 1 + nameWidth + (routesDiffer ? 2 + routeWidth : 0);
+		const alignedRowWidth = alignedPrefixWidth + (taskWidth > 0 ? 2 + taskWidth : 0);
+		if (alignedRowWidth <= safeWidth || (taskWidth > 0 && safeWidth - alignedPrefixWidth - 2 >= minTaskCells)) {
+			const lead = `${theme.fg("annotation", indexStr.padStart(indexWidth))} ${padAnsi(name, nameWidth)}`;
+			const route = routesDiffer ? `  ${theme.fg("annotation", padAnsi(routeText, routeWidth))}` : "";
+			const row = `${lead}${route}${task.length > 0 ? `  ${task}` : ""}`;
+			rows.push(alignedRowWidth <= safeWidth ? row : truncateToWidth(row, safeWidth, ellipsis, false));
+			continue;
+		}
+		const unpaddedLead = `${theme.fg("annotation", indexStr)} ${name}`;
+		const unpaddedLeadWidth = indexStr.length + 1 + memberNameWidth;
+		const hasRoute = routesDiffer && routeText.length > 0;
+		const unpaddedRoute = hasRoute ? `  ${theme.fg("annotation", routeText)}` : "";
+		const unpaddedPrefixWidth = unpaddedLeadWidth + (hasRoute ? 2 + memberRouteWidth : 0);
+		if (taskWidth === 0) {
+			if (unpaddedPrefixWidth <= safeWidth) {
+				rows.push(`${unpaddedLead}${unpaddedRoute}`);
+				continue;
+			}
+			if (hasRoute) {
+				for (const part of wrapTextWithAnsi(unpaddedLead, safeWidth)) {
+					rows.push(visibleWidth(part) <= safeWidth ? part : truncateToWidth(part, safeWidth, ellipsis, false));
+				}
+				const routeRoom = Math.max(1, safeWidth - hang.length);
+				const routeEllipsis = visibleWidth(GLYPH.ellipsis) <= routeRoom ? GLYPH.ellipsis : "";
+				for (const part of wrapTextWithAnsi(theme.fg("annotation", routeText), routeRoom)) {
+					const fitted = visibleWidth(part) <= routeRoom ? part : truncateToWidth(part, routeRoom, routeEllipsis, false);
+					rows.push(`${hang}${fitted}`);
+				}
+				continue;
+			}
+			const lead = `${theme.fg("annotation", indexStr.padStart(indexWidth))} ${padAnsi(name, nameWidth)}`;
+			const route = routesDiffer ? `  ${theme.fg("annotation", padAnsi(routeText, routeWidth))}` : "";
+			rows.push(truncateToWidth(`${lead}${route}`, safeWidth, ellipsis, false));
+			continue;
+		}
+		if (safeWidth - unpaddedPrefixWidth - 2 >= minTaskCells) {
+			const unpaddedRow = `${unpaddedLead}${unpaddedRoute}  ${task}`;
+			const unpaddedRowWidth = unpaddedPrefixWidth + 2 + taskWidth;
+			rows.push(unpaddedRowWidth <= safeWidth ? unpaddedRow : truncateToWidth(unpaddedRow, safeWidth, ellipsis, false));
+			continue;
+		}
+		for (const part of wrapTextWithAnsi(unpaddedLead, safeWidth)) {
+			rows.push(visibleWidth(part) <= safeWidth ? part : truncateToWidth(part, safeWidth, ellipsis, false));
+		}
+		if (hasRoute) {
+			const routeRoom = Math.max(1, safeWidth - hang.length);
+			const routeEllipsis = visibleWidth(GLYPH.ellipsis) <= routeRoom ? GLYPH.ellipsis : "";
+			for (const part of wrapTextWithAnsi(theme.fg("annotation", routeText), routeRoom)) {
+				const fitted = visibleWidth(part) <= routeRoom ? part : truncateToWidth(part, routeRoom, routeEllipsis, false);
+				rows.push(`${hang}${fitted}`);
+			}
+		}
+		const taskRoom = Math.max(1, safeWidth - hang.length);
+		const taskEllipsis = visibleWidth(GLYPH.ellipsis) <= taskRoom ? GLYPH.ellipsis : "";
+		const fittedTask = taskWidth <= taskRoom ? task : truncateToWidth(task, taskRoom, taskEllipsis, false);
+		rows.push(`${hang}${fittedTask}`);
+	}
+	return rows;
 }
 
 /** Card-face warning when changed git hooks kept the safety judge from deciding a worker's git call. */

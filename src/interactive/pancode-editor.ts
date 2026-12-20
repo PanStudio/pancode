@@ -100,6 +100,7 @@ let latestRail: typeof LatestRail | undefined;
 export class PancodeEditor extends Editor {
 	private pastedBangOffsets = new Set<number>();
 	private pasteExpansion: { revision: number; visible: string; text: string } | null = null;
+	private pasteExpansionEpoch = 0;
 	private bracketedPasteActive = false;
 	private revision = 0;
 	private renderedSkinEpoch = skinEpoch();
@@ -507,7 +508,13 @@ export class PancodeEditor extends Editor {
 	private loopFireInitialized = false;
 	private loopSweepMotion: { startedAt: number; tone: PancodeToken } | null = null;
 
-	private cachedLineCount: { revision: number; hasPaste: boolean; expanded: number; raw: number } | null = null;
+	private cachedLineCount: {
+		revision: number;
+		hasPaste: boolean;
+		pasteEpoch: number;
+		expanded: number;
+		raw: number;
+	} | null = null;
 
 	constructor(
 		tui: ApplicationInputTui,
@@ -834,12 +841,18 @@ export class PancodeEditor extends Editor {
 		return `${copyMark(kind, info.paddingX)}${line}`;
 	}
 
-	private readLogicalLineCounts(text: string): { expanded: number; raw: number } {
-		const hasPaste = text.includes("[paste #");
-		if (this.cachedLineCount?.revision === this.revision && this.cachedLineCount.hasPaste === hasPaste) {
+	private readLogicalLineCounts(hasPaste: boolean): { expanded: number; raw: number } {
+		const raw = this.getLines().length;
+		const pasteEpoch = hasPaste ? this.pasteExpansionEpoch : 0;
+		if (
+			this.cachedLineCount !== null &&
+			this.cachedLineCount.revision === this.revision &&
+			this.cachedLineCount.hasPaste === hasPaste &&
+			this.cachedLineCount.pasteEpoch === pasteEpoch &&
+			this.cachedLineCount.raw === raw
+		) {
 			return { expanded: this.cachedLineCount.expanded, raw: this.cachedLineCount.raw };
 		}
-		const raw = this.getLines().length;
 		let expanded = raw;
 		if (hasPaste && this.pasteExpansion !== null) {
 			const full = this.pasteExpansion.text;
@@ -848,13 +861,14 @@ export class PancodeEditor extends Editor {
 				if (full.charCodeAt(i) === 10) expanded += 1;
 			}
 		}
-		this.cachedLineCount = { revision: this.revision, hasPaste, expanded, raw };
+		this.cachedLineCount = { revision: this.revision, hasPaste, pasteEpoch, expanded, raw };
 		return { expanded, raw };
 	}
 
 	private readFrame(width: number, completing: boolean, docked: boolean) {
 		const text = this.getText();
 		const submitted = this.getTextForSubmit(text);
+		const hasPaste = this.pasteExpansion !== null;
 		const draftOp = this.chrome.getDraftOperator?.(submitted) ?? null;
 		const target = this.steerTarget(submitted, draftOp);
 		const willSteer = submitted.length > 0 && !draftOp && (target !== null || !parseEditorSteerMention(submitted));
@@ -874,13 +888,17 @@ export class PancodeEditor extends Editor {
 		const loops = this.chrome.getLoops?.() ?? [];
 		const loopNow = this.chrome.now?.() ?? Date.now();
 		const eligible = !docked && !completing && mode !== "CONFIRM" && !steer;
+		const normalMultiline = eligible && mode === "MESSAGE" && draftOp !== "shell" && loops.length === 0;
 		const sweep = this.resolveLoopSweepMotion(loops, loopNow, eligible);
 		const voiceSweep = this.resolveVoiceSweepMotion(!docked && !completing && mode !== "CONFIRM");
 		const loopKey = eligible ? loopRailCacheKey(loops, loopNow, width, tuiMotionAllowed()) : "";
 		const base = `${width}|${skinEpoch()}|${tierRevision()}|${mode}|${yolo}|${!!text}|${steerKey}${this.railMotionKey(railMotion)}`;
+		const normalFlag = normalMultiline ? 1 : 0;
 		return {
 			text,
 			submitted,
+			hasPaste,
+			normalMultiline,
 			mode,
 			yolo,
 			steer,
@@ -898,7 +916,7 @@ export class PancodeEditor extends Editor {
 			loopNow,
 			bottomMotion: railMotion ?? (eligible ? sweep : undefined),
 			topKey: `${base}|${draftOp}|${note}|${queuedCount}|${queueKey}|${this.showLatest}${this.railMotionKey(voiceSweep)}`,
-			bottomKey: `${base}|${inspection}|${terms}|${shellLearned}|${loopKey}${this.railMotionKey(sweep)}`,
+			bottomKey: `${base}|${inspection}|${terms}|${shellLearned}|${loopKey}|${normalFlag}${this.railMotionKey(sweep)}`,
 		};
 	}
 
@@ -995,19 +1013,45 @@ export class PancodeEditor extends Editor {
 			: "";
 		let left = "";
 		if (lead !== undefined && keysOnlyRoom === undefined && (lead.shell.length > 0 || lead.lines !== null)) {
-			const leftOf = (shell: string | undefined): string =>
-				[shell === undefined ? "" : this.paintShellUnit(theme, shell), lead.lines ?? ""].filter(Boolean).join(separator);
 			const room = Math.max(
-				1,
+				0,
 				width - (fittedRight ? visibleWidth(fittedRight) + OVERLAY_RULE_CHROME : OVERLAY_RULE_BARE),
 			);
-			let leftWidth = 0;
-			for (const form of lead.shell.length > 0 ? lead.shell : [undefined]) {
-				left = leftOf(form);
-				leftWidth = visibleWidth(left);
-				if (leftWidth <= room) break;
+			if (room > 0) {
+				if (lead.shell.length > 0) {
+					let matched = false;
+					if (lead.lines !== null) {
+						for (const form of lead.shell) {
+							const candidate = `${this.paintShellUnit(theme, form)}${separator}${lead.lines}`;
+							if (visibleWidth(candidate) <= room) {
+								left = candidate;
+								matched = true;
+								break;
+							}
+						}
+					}
+					if (!matched) {
+						let lastForm = "";
+						let lastWidth = 0;
+						for (const form of lead.shell) {
+							const candidate = this.paintShellUnit(theme, form);
+							const candidateWidth = visibleWidth(candidate);
+							lastForm = candidate;
+							lastWidth = candidateWidth;
+							if (candidateWidth <= room) {
+								left = candidate;
+								matched = true;
+								break;
+							}
+						}
+						if (!matched) {
+							left = lastWidth > room ? truncateToWidth(lastForm, room, GLYPH.ellipsis, false) : lastForm;
+						}
+					}
+				} else if (lead.lines !== null && visibleWidth(lead.lines) <= room) {
+					left = lead.lines;
+				}
 			}
-			if (leftWidth > room) left = truncateToWidth(left, room, GLYPH.ellipsis, false);
 		}
 		return renderEditorRail(
 			theme,
@@ -1038,15 +1082,30 @@ export class PancodeEditor extends Editor {
 	}
 
 	private inputRail(width: number, hiddenLineCount: number, frame: ReturnType<PancodeEditor["readFrame"]>): string {
-		const { text, mode, steer, inspection, terms, loops, loopNow, bottomMotion, shellLearned, submitted, draftOp } =
-			frame;
+		const {
+			text,
+			mode,
+			steer,
+			inspection,
+			terms,
+			loops,
+			loopNow,
+			bottomMotion,
+			shellLearned,
+			submitted,
+			draftOp,
+			hasPaste,
+			normalMultiline,
+		} = frame;
 		const showingAutocomplete = this.isShowingAutocomplete();
 		const hiddenTotal = this.renderedTopHidden + hiddenLineCount;
 		const leadShellKind = draftOp === "shell" ? (submitted.startsWith("!!") ? "private" : "shared") : "";
 		let leadLineCount = 0;
-		if (hiddenTotal > 0 || text.includes("[paste #")) {
-			const counts = this.readLogicalLineCounts(text);
-			if (hiddenTotal > 0 || counts.expanded > counts.raw) leadLineCount = counts.expanded;
+		if (hiddenTotal > 0 || hasPaste || (normalMultiline && this.getLines().length >= 2)) {
+			const counts = this.readLogicalLineCounts(hasPaste);
+			if (counts.expanded >= 2 && (normalMultiline || hiddenTotal > 0 || counts.expanded > counts.raw)) {
+				leadLineCount = counts.expanded;
+			}
 		}
 		const cacheKey = showingAutocomplete
 			? null
@@ -1098,12 +1157,10 @@ export class PancodeEditor extends Editor {
 								hintRoom,
 							)
 						: "";
-		// A shell or line-count lead keeps half the rail; otherwise the chip may take the rail's whole right end.
+		// A required shell disclosure keeps half the rail; a count-only lead yields to the loop chip when tight.
 		const loopRoom = Math.max(
 			0,
-			(leadShellKind !== "" || leadLineCount > 0
-				? Math.floor((width - OVERLAY_RULE_CHROME) / 2)
-				: width - OVERLAY_RULE_BARE) - scrollCells,
+			(leadShellKind !== "" ? Math.floor((width - OVERLAY_RULE_CHROME) / 2) : width - OVERLAY_RULE_BARE) - scrollCells,
 		);
 		const loopChip = hint === "" ? renderLoopRailChip(loops, width, loopRoom, loopNow, { theme }) : null;
 		const right = [
@@ -1612,6 +1669,9 @@ export class PancodeEditor extends Editor {
 				const fittedDesc = fitMeasured(description, Math.max(1, cells - labelWidth - 2), descWidth);
 				shown = fittedDesc.text;
 				shownWidth = fittedDesc.width;
+			} else if (item.file !== undefined) {
+				label = fitPathLabel(name, cells);
+				labelWidth = label === name && nameWidth !== undefined ? nameWidth : visibleWidth(label);
 			} else {
 				const fittedLabel = fitMeasured(name, cells, nameWidth);
 				label = fittedLabel.text;
@@ -1625,18 +1685,16 @@ export class PancodeEditor extends Editor {
 			if (selected) return `${theme.style("selectedOption", `${lead}${head}`, { bold: true })}${tail}`;
 			return `${lead}${label}${shown ? theme.fg("menuDescription", `${gap}${shown}`) : ""}${tail}`;
 		};
-		const items = composed
-			? visible.map((item, index) => slashRow(item, index, range !== undefined && range.startIndex + index === focused))
-			: engineItems;
-		const selected = Math.max(
-			0,
-			items.findIndex((line) => stripTerminalSequences(line).trimStart().startsWith(`${GLYPH.cursor} `)),
-		);
-		const [start, end] = centeredWindow(
-			items.length,
-			selected,
-			Math.max(1, listRoom - (hasCount && listRoom > 1 ? 1 : 0)),
-		);
+		const itemCount = composed ? visible.length : engineItems.length;
+		const selected = composed
+			? focused !== undefined && range !== undefined && focused >= range.startIndex && focused < range.endIndex
+				? focused - range.startIndex
+				: 0
+			: Math.max(
+					0,
+					engineItems.findIndex((line) => stripTerminalSequences(line).trimStart().startsWith(`${GLYPH.cursor} `)),
+				);
+		const [start, end] = centeredWindow(itemCount, selected, Math.max(1, listRoom - (hasCount && listRoom > 1 ? 1 : 0)));
 		const appendSuggestion = (line: string, sourceRow: number): void => {
 			// The engine pads each list row to the full width, so only real content past the room earns an ellipsis.
 			const overflows = visibleWidth(stripTerminalSequences(line).trimEnd()) > rowRoom;
@@ -1648,7 +1706,12 @@ export class PancodeEditor extends Editor {
 			);
 			rowMap.push(sourceRow);
 		};
-		for (let index = start; index < end; index++) appendSuggestion(items[index] ?? "", sourceStart + index);
+		for (let index = start; index < end; index++) {
+			const line = composed
+				? slashRow(visible[index] ?? {}, index, range !== undefined && range.startIndex + index === focused)
+				: (engineItems[index] ?? "");
+			appendSuggestion(line, sourceStart + index);
+		}
 		// The count row exists only when the list overflows, which is when the page keys move it.
 		if (hasCount && listRoom > 1 && last !== undefined)
 			appendSuggestion(
@@ -2011,9 +2074,14 @@ export class PancodeEditor extends Editor {
 	getTextForSubmit(visible = this.getText()): string {
 		// Both the footer and the rails read this on every paint. Expand an opaque
 		// marker only once per edit, including a paste with the same visible size.
-		if (!visible.includes("[paste #")) this.pasteExpansion = null;
-		else if (this.pasteExpansion?.revision !== this.revision || this.pasteExpansion.visible !== visible) {
+		if (!visible.includes("[paste #")) {
+			if (this.pasteExpansion !== null) {
+				this.pasteExpansion = null;
+				this.pasteExpansionEpoch += 1;
+			}
+		} else if (this.pasteExpansion?.revision !== this.revision || this.pasteExpansion.visible !== visible) {
 			this.pasteExpansion = { revision: this.revision, visible, text: this.getExpandedText() };
+			this.pasteExpansionEpoch += 1;
 		}
 		return guardPastedEditorOperator((this.pasteExpansion?.text ?? visible).trim(), visible, this.pastedBangOffsets);
 	}

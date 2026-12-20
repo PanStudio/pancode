@@ -9,10 +9,11 @@ import type { ListOverlayTab } from "../list-overlay-model.js";
 import { type ListOverlayDetailState, padLine, renderDetail } from "./detail-pane.js";
 import { droppedKeys, hintEntries, keyRows, type ListOverlayHintState } from "./hints.js";
 import {
+	type FrameColumnCache,
 	filteredItems,
 	type ListOverlayRowsState,
-	renderedRowsFor,
 	renderList,
+	rowProjectionFor,
 	STACKED_LIST_MIN_ROWS,
 } from "./rows.js";
 
@@ -22,6 +23,8 @@ const STACKED_DETAIL_MIN_ROWS = 2;
 export interface RenderMemo {
 	key: string;
 	lines: string[];
+	readonly dynamic: boolean;
+	readonly state: LayoutSnapshot | null;
 }
 
 /** The ListOverlayView members frame composition reads and writes. */
@@ -37,6 +40,7 @@ interface ListOverlayComposeState extends ListOverlayDetailState, ListOverlayRow
 	readonly showDetail: boolean;
 	readonly paneDismissed: boolean;
 	readonly takeoverAllowed: boolean;
+	readonly paintEpoch: number;
 	readonly inputEpoch: number;
 	readonly activeTabId: string;
 	readonly tabCounts: ReadonlyMap<string, number>;
@@ -47,6 +51,36 @@ interface ListOverlayComposeState extends ListOverlayDetailState, ListOverlayRow
 	detailTakeover: boolean;
 	renderMemo: RenderMemo | null;
 	selectIndex(index: number): void;
+}
+
+function fitCompactActiveTab(label: string, count: number, position: number, total: number, width: number): string {
+	const safeWidth = Math.max(1, width);
+	const lead = `${GLYPH.cursor} `;
+	const countText = String(count);
+	const posText = `${position}/${total}`;
+	const full = `${lead}${label} ${countText} ${GLYPH.sep} ${posText} ${GLYPH.leftRight}`;
+	if (visibleWidth(full) <= safeWidth) return full;
+	const labelWidth = visibleWidth(label);
+	const ellipsisWidth = visibleWidth(GLYPH.ellipsis);
+	const ellipsis = ellipsisWidth <= safeWidth ? GLYPH.ellipsis : "";
+	const minLabel = labelWidth === 0 ? 0 : Math.min(labelWidth, ellipsisWidth + 1);
+	const leadWidth = visibleWidth(lead);
+	const suffixes = [
+		` ${countText} ${GLYPH.sep} ${posText} ${GLYPH.leftRight}`,
+		` ${countText} ${GLYPH.sep} ${posText}`,
+		` ${countText} ${posText}`,
+		` ${posText}`,
+	];
+	for (const suffix of suffixes) {
+		const fixedWidth = leadWidth + visibleWidth(suffix);
+		const room = safeWidth - fixedWidth;
+		if (room >= minLabel) {
+			const fitted = labelWidth <= room ? label : truncateToWidth(label, room, ellipsis, false);
+			return `${lead}${fitted}${suffix}`;
+		}
+	}
+	const minimal = `${lead}${posText}`;
+	return visibleWidth(minimal) <= safeWidth ? minimal : truncateToWidth(minimal, safeWidth, ellipsis, false);
 }
 
 /** The tab bar: every tab with its count, the active one in the accent token. */
@@ -68,18 +102,74 @@ function renderTabBar(
 		const active = ctx.activeTab();
 		if (active) {
 			const position = tabs.findIndex((tab) => tab.id === active.id) + 1;
-			return [
-				padLine(
-					theme.fg(
-						"selectedOption",
-						`${GLYPH.cursor} ${active.label} ${ctx.tabCounts.get(active.id) ?? 0} ${GLYPH.sep} ${position}/${tabs.length} ${GLYPH.leftRight}`,
-					),
-					width,
-				),
-			];
+			const compact = fitCompactActiveTab(active.label, ctx.tabCounts.get(active.id) ?? 0, position, tabs.length, width);
+			return [padLine(theme.fg("selectedOption", compact), width)];
 		}
 	}
 	return [padLine(full, width)];
+}
+
+interface LayoutSnapshot {
+	readonly listScrollOffset: number;
+	readonly listPage: number;
+	readonly detailScrollOffset: number;
+	readonly detailPage: number;
+	readonly detailHeadText: string;
+	readonly detailPaneDrawn: boolean;
+	readonly detailPaneSplit: boolean;
+	readonly detailTakeover: boolean;
+	readonly selectionReserveKey: string;
+	readonly selectionReserveRows: number;
+}
+
+function captureLayoutState(ctx: ListOverlayComposeState): LayoutSnapshot {
+	return {
+		listScrollOffset: ctx.listScrollOffset,
+		listPage: ctx.listPage,
+		detailScrollOffset: ctx.detailScrollOffset,
+		detailPage: ctx.detailPage,
+		detailHeadText: ctx.detailHeadText,
+		detailPaneDrawn: ctx.detailPaneDrawn,
+		detailPaneSplit: ctx.detailPaneSplit,
+		detailTakeover: ctx.detailTakeover,
+		selectionReserveKey: ctx.selectionReserve.key,
+		selectionReserveRows: ctx.selectionReserve.rows,
+	};
+}
+
+function restoreLayoutState(ctx: ListOverlayComposeState, snap: LayoutSnapshot): void {
+	ctx.listScrollOffset = snap.listScrollOffset;
+	ctx.listPage = snap.listPage;
+	ctx.detailScrollOffset = snap.detailScrollOffset;
+	ctx.detailPage = snap.detailPage;
+	ctx.detailHeadText = snap.detailHeadText;
+	ctx.detailPaneDrawn = snap.detailPaneDrawn;
+	ctx.detailPaneSplit = snap.detailPaneSplit;
+	ctx.detailTakeover = snap.detailTakeover;
+	ctx.selectionReserve = { key: snap.selectionReserveKey, rows: snap.selectionReserveRows };
+}
+
+function layoutStatesEqual(a: LayoutSnapshot, b: LayoutSnapshot): boolean {
+	return (
+		a.listScrollOffset === b.listScrollOffset &&
+		a.listPage === b.listPage &&
+		a.detailScrollOffset === b.detailScrollOffset &&
+		a.detailPage === b.detailPage &&
+		a.detailHeadText === b.detailHeadText &&
+		a.detailPaneDrawn === b.detailPaneDrawn &&
+		a.detailPaneSplit === b.detailPaneSplit &&
+		a.detailTakeover === b.detailTakeover &&
+		a.selectionReserveKey === b.selectionReserveKey &&
+		a.selectionReserveRows === b.selectionReserveRows
+	);
+}
+
+function linesEqual(a: readonly string[], b: readonly string[]): boolean {
+	if (a.length !== b.length) return false;
+	for (let i = 0; i < a.length; i += 1) {
+		if (a[i] !== b[i]) return false;
+	}
+	return true;
 }
 
 export function render(ctx: ListOverlayComposeState, width: number): string[] {
@@ -99,28 +189,48 @@ export function render(ctx: ListOverlayComposeState, width: number): string[] {
 	const pickerDetail = tierPolicy().pickerDetail;
 	const isSplit = ctx.options.layout === "split" && width >= 90 && pickerDetail !== "status";
 	const paneByTier = pickerDetail === "pane" && !ctx.paneDismissed;
+	const currentSkinEpoch = skinEpoch();
+	const currentTierRevision = tierRevision();
+	const buildMemoKey = (listScroll: number, detailScroll: number): string =>
+		[
+			currentSkinEpoch,
+			currentTierRevision,
+			width,
+			ctx.viewportRows,
+			ctx.railRoom,
+			ctx.filterText,
+			ctx.selectedIndex,
+			ctx.isFilterFocused,
+			ctx.showDetail,
+			ctx.paneDismissed,
+			ctx.takeoverAllowed,
+			listScroll,
+			detailScroll,
+			ctx.paintEpoch,
+			ctx.inputEpoch,
+			ctx.itemsEpoch,
+			ctx.activeTabId,
+			status,
+		].join("|");
+	const initialListScroll = ctx.listScrollOffset;
+	const initialDetailScroll = ctx.detailScrollOffset;
+	const initialReserveKey = ctx.selectionReserve.key;
+	const initialReserveRows = ctx.selectionReserve.rows;
 	// Frame memo: identical inputs return the identical array, which lets the
 	// overlay frame's childLines identity cache short-circuit the whole frame.
-	const memoKey = [
-		skinEpoch(),
-		tierRevision(),
-		width,
-		ctx.viewportRows,
-		ctx.railRoom,
-		ctx.filterText,
-		ctx.selectedIndex,
-		ctx.isFilterFocused,
-		ctx.showDetail,
-		ctx.paneDismissed,
-		ctx.takeoverAllowed,
-		ctx.listScrollOffset,
-		ctx.detailScrollOffset,
-		ctx.inputEpoch,
-		ctx.itemsEpoch,
-		ctx.activeTabId,
-		status,
-	].join("|");
-	if (ctx.renderMemo?.key === memoKey) return ctx.renderMemo.lines;
+	// Projections with getter-backed meta/cells bypass the early shortcut so
+	// live values are re-read every frame, reusing prevMemo.lines by identity
+	// only when the recomposed output and scalar state are unchanged.
+	const memoKey = buildMemoKey(initialListScroll, initialDetailScroll);
+	const prevMemo = ctx.renderMemo;
+	if (
+		prevMemo !== null &&
+		prevMemo.key === memoKey &&
+		!prevMemo.dynamic &&
+		!(ctx.rowProjection?.hasDynamicMeta || ctx.rowProjection?.hasDynamicCells)
+	) {
+		return prevMemo.lines;
+	}
 	const theme = pancodeTheme();
 
 	let tabRows = renderTabBar(ctx, width);
@@ -128,12 +238,13 @@ export function render(ctx: ListOverlayComposeState, width: number): string[] {
 	let filterRows: string[] = [];
 	if (ctx.options.filterable) {
 		ctx.input.focused = ctx.isFilterFocused;
-		filterRows = ctx.input.render(width).map((line) => theme.base("searchQuery", line));
 		if (ctx.filterText.length === 0 && width > 6) {
 			// The prompt and its cursor at their own width, so the words follow the cursor instead of the padding.
 			const prompt = ctx.input.render(3).map((line) => theme.base("searchQuery", line))[0] ?? "";
 			const placeholder = ctx.options.filterPlaceholder ?? "type to filter";
 			filterRows = [truncateToWidth(`${prompt} ${theme.fg("annotation", placeholder)}`, width, GLYPH.ellipsis, false)];
+		} else {
+			filterRows = ctx.input.render(width).map((line) => theme.base("searchQuery", line));
 		}
 	}
 	// The dock's rows are the budget. When they would leave no row for the
@@ -149,7 +260,9 @@ export function render(ctx: ListOverlayComposeState, width: number): string[] {
 
 	// Every list is docked now and the dock's rows are the budget, so a list
 	// fills them rather than stopping at the twelve rows a floating box kept.
-	const renderedRows = renderedRowsFor(filtered);
+	const projection = rowProjectionFor(ctx, filtered);
+	const isDynamic = projection.hasDynamicCells || projection.hasDynamicMeta;
+	const frameColumns = isDynamic ? new Map<number, FrameColumnCache>() : undefined;
 	const paneWanted = hasDetail && (isSplit || ctx.showDetail || paneByTier);
 
 	interface Layout {
@@ -187,7 +300,7 @@ export function render(ctx: ListOverlayComposeState, width: number): string[] {
 				// pane's first word never touch the rule between them.
 				const detailWidth = Math.max(32, Math.floor(width * 0.45)) - 1;
 				const listWidth = width - detailWidth - 3;
-				const listLines = renderList(ctx, listWidth, avail, filtered, renderedRows);
+				const listLines = renderList(ctx, listWidth, avail, filtered, projection, false, frameColumns);
 				const detailLines = renderDetail(ctx, detailWidth, avail, selectedItem);
 				const rows = Math.min(avail, Math.max(listLines.length, detailLines.length));
 				const separator = theme.fg("border", GLYPH.rail);
@@ -205,12 +318,12 @@ export function render(ctx: ListOverlayComposeState, width: number): string[] {
 				// over instead, titled by the row it describes, so the detail key is
 				// never dead while two rows exist, and Tab brings the list back.
 				const listFloor = Math.min(STACKED_LIST_MIN_ROWS, avail);
-				const listShare = Math.max(listFloor, Math.min(renderedRows.length, Math.floor((avail - 1) / 2)));
+				const listShare = Math.max(listFloor, Math.min(projection.rows.length, Math.floor((avail - 1) / 2)));
 				const detailCeiling = avail - 1 - listShare;
 				if (detailCeiling >= STACKED_DETAIL_MIN_ROWS) {
 					const detailLines = renderDetail(ctx, width, detailCeiling, selectedItem);
 					const listMaxLines = Math.max(listFloor, avail - 1 - detailLines.length);
-					lines.push(...renderList(ctx, width, listMaxLines, filtered, renderedRows));
+					lines.push(...renderList(ctx, width, listMaxLines, filtered, projection, false, frameColumns));
 					lines.push(...keyLines);
 					lines.push(rule(theme, width));
 					lines.push(...detailLines);
@@ -230,7 +343,7 @@ export function render(ctx: ListOverlayComposeState, width: number): string[] {
 				}
 			}
 			ctx.detailHeadText = "";
-			lines.push(...renderList(ctx, width, avail, filtered, renderedRows, true));
+			lines.push(...renderList(ctx, width, avail, filtered, projection, true, frameColumns));
 			lines.push(...keyLines);
 			return { lines, headText: "", drawn: false, takeover: false, paneRows: 0 };
 		};
@@ -277,7 +390,13 @@ export function render(ctx: ListOverlayComposeState, width: number): string[] {
 			}
 			return kept;
 		};
+		ctx.listScrollOffset = initialListScroll;
+		ctx.detailScrollOffset = initialDetailScroll;
+		ctx.selectionReserve = { key: initialReserveKey, rows: initialReserveRows };
 		const first = layout(cap(droppedKeys(ctx, entries, esc, chromeText)));
+		ctx.listScrollOffset = initialListScroll;
+		ctx.detailScrollOffset = initialDetailScroll;
+		ctx.selectionReserve = { key: initialReserveKey, rows: initialReserveRows };
 		overflow = 0;
 		const final = layout(cap(droppedKeys(ctx, entries, esc, `${chromeText}\n${first.headText}`)));
 		return { chrome, final, overflow };
@@ -307,10 +426,14 @@ export function render(ctx: ListOverlayComposeState, width: number): string[] {
 			next.final.paneRows > prev.final.paneRows &&
 			next.overflow <= prev.overflow);
 	const tryShed = (assumeDrawn: boolean, shed: () => void, restore: () => void): void => {
+		const accepted = captureLayoutState(ctx);
 		shed();
 		const next = compose(assumeDrawn);
 		if (better(next, composed)) composed = next;
-		else restore();
+		else {
+			restore();
+			restoreLayoutState(ctx, accepted);
+		}
 	};
 	const shedForRoom = (assumeDrawn: boolean): void => {
 		if (wantsRoom() && filterSheddable()) {
@@ -378,6 +501,23 @@ export function render(ctx: ListOverlayComposeState, width: number): string[] {
 	ctx.detailPaneSplit = composed.final.drawn && isSplit;
 	const lines = [...composed.chrome, ...composed.final.lines];
 
-	ctx.renderMemo = { key: memoKey, lines };
+	const finalMemoKey =
+		ctx.listScrollOffset === initialListScroll && ctx.detailScrollOffset === initialDetailScroll
+			? memoKey
+			: buildMemoKey(ctx.listScrollOffset, ctx.detailScrollOffset);
+	if (isDynamic) {
+		const finalState = captureLayoutState(ctx);
+		const resultLines =
+			prevMemo !== null &&
+			prevMemo.key === finalMemoKey &&
+			prevMemo.state !== null &&
+			layoutStatesEqual(prevMemo.state, finalState) &&
+			linesEqual(prevMemo.lines, lines)
+				? prevMemo.lines
+				: lines;
+		ctx.renderMemo = { key: finalMemoKey, lines: resultLines, dynamic: true, state: finalState };
+		return resultLines;
+	}
+	ctx.renderMemo = { key: finalMemoKey, lines, dynamic: false, state: null };
 	return lines;
 }
