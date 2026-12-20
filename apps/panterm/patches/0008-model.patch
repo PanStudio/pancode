@@ -460,10 +460,10 @@ index 0000000..c5ee971
 +}
 diff --git a/frontends/rioterm/src/context/panterm.rs b/frontends/rioterm/src/context/panterm.rs
 new file mode 100644
-index 0000000..760f24a
+index 0000000..698c7cb
 --- /dev/null
 +++ b/frontends/rioterm/src/context/panterm.rs
-@@ -0,0 +1,864 @@
+@@ -0,0 +1,947 @@
 +use super::*;
 +use crate::panterm_tab::{TabStatus, TabStyle};
 +use crate::screen::Screen;
@@ -603,20 +603,54 @@ index 0000000..760f24a
 +        self.tabs().iter().position(|grid| grid.tab_id == tab)
 +    }
 +
++    fn grid_waiting_targets(grid: &ContextGrid<T>) -> (usize, bool) {
++        let explicit = grid
++            .contexts()
++            .values()
++            .filter(|i| !i.val.exited && i.val.status == TabStatus::Waiting)
++            .count();
++        if explicit > 0 {
++            (explicit, true)
++        } else if grid.style.status == TabStatus::Waiting
++            && grid.get(grid.current).is_some()
++        {
++            (1, false)
++        } else {
++            (0, false)
++        }
++    }
++
++    /// Exact number of jump targets `next_waiting()` visits across visible tabs
++    /// (excluding parked tabs, without allocating `drawable_panes()`).
++    pub fn waiting_count(&self) -> usize {
++        self.tabs()
++            .iter()
++            .map(|grid| Self::grid_waiting_targets(grid).0)
++            .sum()
++    }
++
 +    pub(crate) fn next_waiting(&self) -> Option<PaneId> {
 +        let mut first = None;
 +        let mut past_current = false;
++        let current_route = self.current_route();
 +        for grid in self.tabs() {
-+            let pane_waits = grid
-+                .contexts()
-+                .values()
-+                .any(|i| !i.val.exited && i.val.status == TabStatus::Waiting);
++            let (count, pane_waits) = Self::grid_waiting_targets(grid);
++            if count == 0
++                && !grid
++                    .contexts()
++                    .values()
++                    .any(|i| i.val.route_id == current_route)
++            {
++                continue;
++            }
 +            for node in grid.drawable_panes() {
 +                let pane = grid.get(node)?.context();
 +                let waiting = if pane_waits {
 +                    !pane.exited && pane.status == TabStatus::Waiting
 +                } else {
-+                    grid.current == node && grid.style.status == TabStatus::Waiting
++                    count > 0
++                        && grid.current == node
++                        && grid.style.status == TabStatus::Waiting
 +                };
 +                if waiting {
 +                    if past_current {
@@ -624,7 +658,7 @@ index 0000000..760f24a
 +                    }
 +                    first.get_or_insert(pane.route_id);
 +                }
-+                past_current |= pane.route_id == self.current_route();
++                past_current |= pane.route_id == current_route;
 +            }
 +        }
 +        first
@@ -980,6 +1014,55 @@ index 0000000..760f24a
 +        assert_eq!(tabs.next_waiting(), Some(first));
 +        tabs.contexts[1].current_mut().exited = true;
 +        assert_eq!(tabs.next_waiting(), Some(last));
++    }
++
++    #[test]
++    fn waiting_count_matches_split_walk_and_tab_fallback() {
++        let mut cm = tabs(&["", "s1/command/a", "s1/command/b"]);
++        assert_eq!(cm.waiting_count(), 0);
++
++        // Split tab 0 into two live waiting panes; both count as jump targets.
++        let root = cm.contexts[0].current;
++        let split_node = cm.contexts[0]
++            .attach_tile(root, false, 0.5, dead_pane("s1/command/split"), None)
++            .ok()
++            .unwrap();
++        cm.index_tab(0);
++        cm.contexts[0].get_mut(root).unwrap().val.status = TabStatus::Waiting;
++        cm.contexts[0].get_mut(split_node).unwrap().val.status = TabStatus::Waiting;
++        // Tab-level style.status == Waiting must not double-count when explicit panes wait.
++        cm.contexts[0].style.status = TabStatus::Waiting;
++        assert_eq!(cm.waiting_count(), 2);
++
++        // Tab 1 falls back to its current pane when no pane explicitly waits.
++        cm.contexts[1].style.status = TabStatus::Waiting;
++        assert_eq!(cm.waiting_count(), 3);
++
++        // Parked waiting tab must NOT be counted.
++        cm.contexts[2].current_mut().status = TabStatus::Waiting;
++        assert_eq!(cm.waiting_count(), 4);
++        cm.hide_tab_opt(2, None).unwrap();
++        assert_eq!(cm.waiting_count(), 3);
++
++        // Exited waiting pane drops from explicit count; if another explicit pane remains,
++        // tab fallback still does not double-count.
++        cm.contexts[0].get_mut(root).unwrap().val.exited = true;
++        assert_eq!(cm.waiting_count(), 2);
++
++        // Walk every unique jump target with next_waiting() and verify exact match with waiting_count().
++        let mut visited = Vec::new();
++        for _ in 0..cm.waiting_count() {
++            let route = cm.next_waiting().expect("waiting target");
++            assert!(!visited.contains(&route), "duplicate jump target before wrap");
++            visited.push(route);
++            let (tab_id, node) = cm.route_location(route).unwrap();
++            let idx = cm.visible_index(tab_id).unwrap();
++            cm.set_current(idx);
++            cm.contexts[idx].current = node;
++        }
++        assert_eq!(visited.len(), cm.waiting_count());
++        // Next step wraps to first target.
++        assert_eq!(cm.next_waiting(), Some(visited[0]));
 +    }
 +
 +    #[test]
@@ -2316,10 +2399,10 @@ index 0000000..5d00326
 +}
 diff --git a/frontends/rioterm/src/context/tabs.rs b/frontends/rioterm/src/context/tabs.rs
 new file mode 100644
-index 0000000..e97cf24
+index 0000000..f0dd9d7
 --- /dev/null
 +++ b/frontends/rioterm/src/context/tabs.rs
-@@ -0,0 +1,573 @@
+@@ -0,0 +1,582 @@
 +use super::*;
 +
 +/// One equal-width place in the tab strip: a tab, or a folded group's tabs
@@ -2730,13 +2813,22 @@ index 0000000..e97cf24
 +    /// stack each, least recently shown first, until the rest fits. The
 +    /// current tab's group never folds.
 +    pub fn strip_slots(&self, fits: usize) -> Vec<StripSlot> {
++        let groups = self.strip_groups();
++        self.strip_slots_from_groups(fits, &groups)
++    }
++
++    pub fn strip_slots_from_groups(
++        &self,
++        fits: usize,
++        groups: &[(usize, usize)],
++    ) -> Vec<StripSlot> {
 +        let last_seen = |&(first, len): &(usize, usize)| {
 +            self.contexts[first..first + len]
 +                .iter()
 +                .map(|grid| grid.seen)
 +                .max()
 +        };
-+        let mut groups = self.strip_groups();
++        let mut groups = groups.to_vec();
 +        let current = self.current_index;
 +        groups.retain(|&(first, len)| !(first..first + len).contains(&current));
 +        let mut folded = Vec::new();
@@ -4142,10 +4234,10 @@ index 0000000..c56a253
 +}
 diff --git a/frontends/rioterm/src/sidebar_state.rs b/frontends/rioterm/src/sidebar_state.rs
 new file mode 100644
-index 0000000..2f811b3
+index 0000000..843eb31
 --- /dev/null
 +++ b/frontends/rioterm/src/sidebar_state.rs
-@@ -0,0 +1,475 @@
+@@ -0,0 +1,480 @@
 +//! Config-scoped organization. No session, terminal or transient view state lives here.
 +use serde::{Deserialize, Serialize};
 +use std::cell::RefCell;
@@ -4159,7 +4251,12 @@ index 0000000..2f811b3
 +pub const DEFAULT_WIDTH: f32 = 248.0;
 +pub const MIN_WIDTH: f32 = 188.0;
 +pub const MAX_WIDTH: f32 = 360.0;
++pub const COMPACT_MIN_WINDOW_WIDTH: f32 = 640.0;
 +pub const UNASSIGNED: &str = "unassigned";
++
++pub fn allows_sidebar(window_w: f32) -> bool {
++    window_w >= COMPACT_MIN_WINDOW_WIDTH
++}
 +pub type ProjectKey = String;
 +
 +#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -4263,7 +4360,7 @@ index 0000000..2f811b3
 +        Ok(state)
 +    }
 +    pub fn effective_width(&self, window_w: f32) -> f32 {
-+        if self.visible && window_w >= 640.0 {
++        if self.visible && allows_sidebar(window_w) {
 +            self.width.clamp(MIN_WIDTH, MAX_WIDTH)
 +        } else {
 +            0.0
@@ -4623,10 +4720,10 @@ index 0000000..2f811b3
 +}
 diff --git a/frontends/rioterm/src/sidebar_tree.rs b/frontends/rioterm/src/sidebar_tree.rs
 new file mode 100644
-index 0000000..5e8b6c7
+index 0000000..af5ffc9
 --- /dev/null
 +++ b/frontends/rioterm/src/sidebar_tree.rs
-@@ -0,0 +1,476 @@
+@@ -0,0 +1,1136 @@
 +//! One projection of the manager's visible grids, including #95 offers. Stable
 +//! identities survive tab moves; no separate tree of sessions is maintained.
 +use crate::context::{panterm::TabId, Context, ContextManager};
@@ -4635,6 +4732,7 @@ index 0000000..5e8b6c7
 +use rio_backend::event::EventListener;
 +use std::collections::{BTreeMap, BTreeSet};
 +use std::path::{Component, Path, PathBuf};
++use std::time::{Duration, Instant};
 +
 +#[derive(Default, Clone, Copy, Debug, PartialEq, Eq)]
 +pub struct Summary {
@@ -4653,6 +4751,14 @@ index 0000000..5e8b6c7
 +        self.most_urgent = TabStatus::most_urgent([self.most_urgent, status]);
 +    }
 +}
++
++#[derive(Clone, Debug, Default, PartialEq, Eq)]
++pub struct Breadcrumb {
++    pub island: Option<String>,
++    pub project: String,
++    pub title: String,
++}
++
 +#[derive(Clone)]
 +pub enum SidebarRow {
 +    Island {
@@ -4660,13 +4766,19 @@ index 0000000..5e8b6c7
 +        name: String,
 +        accent: Accent,
 +        icon: IslandIcon,
++        active: bool,
 +        collapsed: bool,
 +        summary: Summary,
 +    },
 +    EmptyIslandDrop {
 +        island_id: String,
 +    },
-+    UngroupedHeader,
++    UngroupedHeader {
++        tab_count: usize,
++    },
++    IslandsHeader {
++        count: usize,
++    },
 +    Project {
 +        island_id: Option<String>,
 +        project_key: ProjectKey,
@@ -4680,6 +4792,8 @@ index 0000000..5e8b6c7
 +        group_key: String,
 +        tab_id: TabId,
 +        collapsed: bool,
++        summary: Summary,
++        active: bool,
 +    },
 +    Tab {
 +        project_key: ProjectKey,
@@ -4689,6 +4803,10 @@ index 0000000..5e8b6c7
 +        grouped: bool,
 +        offered: bool,
 +    },
++}
++
++pub fn tab_style_eq(a: TabStyle, b: TabStyle) -> bool {
++    a.color == b.color && a.status == b.status && a.pinned == b.pinned
 +}
 +
 +fn path_key(raw: &str) -> Option<ProjectKey> {
@@ -4727,57 +4845,152 @@ index 0000000..5e8b6c7
 +    Some(format!("path:{}", out.to_str()?.replace('\\', "/")))
 +}
 +
++#[derive(Clone, PartialEq, Eq)]
++enum DirSource {
++    Host(String),
++    Path(String),
++}
++
++struct DirMemo {
++    source: DirSource,
++    key: ProjectKey,
++}
++
 +// Looking up a foreground process can require several system calls. Never
 +// poll it on every frame of an animation or a resize.
 +#[derive(Default)]
 +pub struct DirectoryCache {
++    memo: BTreeMap<usize, DirMemo>,
 +    #[cfg(unix)]
-+    paths: BTreeMap<usize, (std::time::Instant, Option<ProjectKey>)>,
++    paths: BTreeMap<usize, (Instant, Option<ProjectKey>)>,
++    #[cfg(test)]
++    fallback_probes: usize,
++    #[cfg(test)]
++    test_fallback: Option<Box<dyn FnMut(usize) -> Option<String>>>,
 +}
++
 +impl DirectoryCache {
-+    fn project<T: EventListener>(&mut self, pane: &Context<T>) -> ProjectKey {
++    fn memo_host(&mut self, route: usize, host: &str) -> &str {
++        let hit = self
++            .memo
++            .get(&route)
++            .is_some_and(|m| matches!(&m.source, DirSource::Host(h) if h == host));
++        if !hit {
++            self.memo.insert(
++                route,
++                DirMemo {
++                    source: DirSource::Host(host.to_owned()),
++                    key: format!("host:{host}"),
++                },
++            );
++        }
++        self.memo[&route].key.as_str()
++    }
++
++    fn memo_path(&mut self, route: usize, raw: &str) -> Option<&str> {
++        let hit = self
++            .memo
++            .get(&route)
++            .is_some_and(|m| matches!(&m.source, DirSource::Path(p) if p == raw));
++        if hit {
++            return Some(self.memo[&route].key.as_str());
++        }
++        let key = path_key(raw)?;
++        self.memo.insert(
++            route,
++            DirMemo {
++                source: DirSource::Path(raw.to_owned()),
++                key,
++            },
++        );
++        Some(self.memo[&route].key.as_str())
++    }
++
++    pub fn resolve_at<T: EventListener>(
++        &mut self,
++        pane: &Context<T>,
++        now: Instant,
++    ) -> &str {
++        let route = pane.route_id;
 +        if let Some(target) = pane.workspace.target() {
 +            if let Some(host) = &target.host {
-+                return format!("host:{host}");
++                return self.memo_host(route, host);
 +            }
-+            if let Some(key) = path_key(&target.cwd) {
-+                return key;
++            if !target.cwd.is_empty() && self.memo_path(route, &target.cwd).is_some() {
++                return self.memo[&route].key.as_str();
 +            }
 +        }
-+        if let Some(key) = crate::panterm_control::reported_directory(pane)
-+            .as_deref()
-+            .and_then(path_key)
-+        {
-+            return key;
++        if let Some(dir) = crate::panterm_control::reported_directory(pane) {
++            if self.memo_path(route, &dir).is_some() {
++                return self.memo[&route].key.as_str();
++            }
 +        }
 +        #[cfg(unix)]
-+        if pane.has_live_child() && *pane.main_fd >= 0 {
-+            use std::time::{Duration, Instant};
-+            let now = Instant::now();
-+            let (until, key) = self.paths.entry(pane.route_id).or_insert((now, None));
-+            if now >= *until {
-+                *until = now + Duration::from_secs(1);
-+                *key = teletypewriter::foreground_process_path(
-+                    *pane.main_fd,
-+                    pane.shell_pid,
-+                )
-+                .ok()
-+                .and_then(|p| path_key(p.to_str()?));
-+            }
-+            if let Some(key) = key {
-+                return key.clone();
++        {
++            #[cfg(test)]
++            let allow_fallback =
++                (pane.has_live_child() && *pane.main_fd >= 0) || self.test_fallback.is_some();
++            #[cfg(not(test))]
++            let allow_fallback = pane.has_live_child() && *pane.main_fd >= 0;
++
++            if allow_fallback {
++                let expired = self
++                    .paths
++                    .get(&route)
++                    .is_none_or(|(until, _)| now >= *until);
++                if expired {
++                    #[cfg(test)]
++                    let probed = {
++                        self.fallback_probes += 1;
++                        if let Some(hook) = self.test_fallback.as_mut() {
++                            hook(route).and_then(|p| path_key(&p))
++                        } else if pane.has_live_child() && *pane.main_fd >= 0 {
++                            teletypewriter::foreground_process_path(
++                                *pane.main_fd,
++                                pane.shell_pid,
++                            )
++                            .ok()
++                            .and_then(|p| path_key(p.to_str()?))
++                        } else {
++                            None
++                        }
++                    };
++                    #[cfg(not(test))]
++                    let probed = teletypewriter::foreground_process_path(
++                        *pane.main_fd,
++                        pane.shell_pid,
++                    )
++                    .ok()
++                    .and_then(|p| path_key(p.to_str()?));
++                    self.paths
++                        .insert(route, (now + Duration::from_secs(1), probed));
++                }
++                if self.paths.get(&route).is_some_and(|(_, k)| k.is_some()) {
++                    return self.paths[&route].1.as_deref().unwrap();
++                }
 +            }
 +        }
-+        pane.launch_dir
-+            .as_deref()
-+            .and_then(path_key)
-+            .unwrap_or_else(|| UNASSIGNED.into())
++        if let Some(dir) = pane.launch_dir.as_deref() {
++            if self.memo_path(route, dir).is_some() {
++                return self.memo[&route].key.as_str();
++            }
++        }
++        UNASSIGNED
++    }
++
++    pub fn prune(&mut self, live_routes: &[usize]) {
++        self.memo.retain(|route, _| live_routes.contains(route));
++        #[cfg(unix)]
++        self.paths.retain(|route, _| live_routes.contains(route));
 +    }
 +}
 +
 +fn label(key: &str, keys: &[ProjectKey]) -> String {
 +    let Some(path) = key.strip_prefix("path:") else {
-+        return key.strip_prefix("host:").unwrap_or("Unassigned").to_owned();
++        return key
++            .strip_prefix("host:")
++            .unwrap_or(if key == UNASSIGNED { "No folder" } else { key })
++            .to_owned();
 +    };
 +    for (index, _) in path.rmatch_indices('/') {
 +        let suffix = &path[index..];
@@ -4790,6 +5003,24 @@ index 0000000..5e8b6c7
 +        }
 +    }
 +    path.into()
++}
++
++#[derive(Clone)]
++pub struct TabInput {
++    pub tab_id: TabId,
++    pub primary_route: usize,
++    pub project_key: ProjectKey,
++    pub title: String,
++    pub style: TabStyle,
++    pub group: Option<String>,
++    pub folded: bool,
++    pub offered: bool,
++}
++
++#[derive(Clone, Default)]
++pub struct ProjectionInput {
++    pub active: Option<TabId>,
++    pub tabs: Vec<TabInput>,
 +}
 +
 +struct Tab {
@@ -4809,22 +5040,40 @@ index 0000000..5e8b6c7
 +#[derive(Default)]
 +pub struct Projection {
 +    pub keys: Vec<ProjectKey>,
-+    pub waiting: usize,
 +    pub unassigned_folded: bool,
++    active: Option<TabId>,
 +    projects: BTreeMap<ProjectKey, Project>,
 +}
++
++pub struct SyncDelta {
++    pub keys_changed: bool,
++    pub projection_changed: bool,
++}
++
 +impl Projection {
++    #[cfg(test)]
 +    pub fn collect<T: EventListener + Clone + Send + 'static>(
 +        tabs: &ContextManager<T>,
 +        cache: &mut DirectoryCache,
 +    ) -> Self {
-+        let mut tree = Self::default();
-+        #[cfg(unix)]
-+        cache
-+            .paths
-+            .retain(|_, (until, _)| *until > std::time::Instant::now());
++        Self::collect_at(tabs, cache, Instant::now())
++    }
++
++    #[cfg(test)]
++    pub fn collect_at<T: EventListener + Clone + Send + 'static>(
++        tabs: &ContextManager<T>,
++        cache: &mut DirectoryCache,
++        now: Instant,
++    ) -> Self {
++        let mut tree = Self {
++            active: tabs.tabs().get(tabs.current_index()).map(|g| g.tab_id),
++            ..Self::default()
++        };
++        let mut live_routes = Vec::with_capacity(tabs.tabs().len());
 +        for (index, grid) in tabs.tabs().iter().enumerate() {
-+            let key = cache.project(grid.primary_pane());
++            let primary = grid.primary_pane();
++            live_routes.push(primary.route_id);
++            let key = cache.resolve_at(primary, now).to_owned();
 +            let project = tree.projects.entry(key.clone()).or_insert_with(|| {
 +                tree.keys.push(key);
 +                Project::default()
@@ -4839,10 +5088,9 @@ index 0000000..5e8b6c7
 +                .is_some_and(|k| tabs.is_group_folded_manual(k));
 +            project.active |= index == tabs.current_index();
 +            project.summary.add(style.status);
-+            tree.waiting += usize::from(style.status == TabStatus::Waiting);
 +            project.tabs.push(Tab {
 +                tab_id: grid.tab_id,
-+                title: tabs.displayed_title_for_tab(index),
++                title: tabs.grid_title(grid),
 +                style,
 +                group,
 +                folded,
@@ -4852,68 +5100,273 @@ index 0000000..5e8b6c7
 +                    .any(|item| item.val.workspace.offer().is_some()),
 +            });
 +        }
++        cache.prune(&live_routes);
 +        tree
 +    }
-+    pub fn breadcrumb(&self, active: TabId) -> String {
-+        self.projects
-+            .iter()
-+            .find_map(|(key, p)| {
-+                let tab = p.tabs.iter().find(|t| t.tab_id == active)?;
-+                Some(format!("{} / {}", label(key, &self.keys), tab.title))
-+            })
-+            .unwrap_or_default()
++
++    /// Single-pass key discovery and zero-allocation input comparison.
++    /// In compact mode (`expanded == false`), updates `discovered_keys` on
++    /// change and skips projection input comparison and tree rebuilding.
++    #[allow(clippy::too_many_arguments)]
++    pub fn sync_from_tabs_at<T: EventListener + Clone + Send + 'static>(
++        &mut self,
++        tabs: &ContextManager<T>,
++        cache: &mut DirectoryCache,
++        now: Instant,
++        expanded: bool,
++        discovered_keys: &mut Vec<ProjectKey>,
++        discovered_initialized: &mut bool,
++        has_projection: &mut bool,
++        last_input: &mut ProjectionInput,
++        route_scratch: &mut Vec<usize>,
++    ) -> SyncDelta {
++        let grids = tabs.tabs();
++        let active = grids.get(tabs.current_index()).map(|g| g.tab_id);
++        route_scratch.clear();
++        route_scratch.reserve(grids.len().saturating_sub(route_scratch.capacity()));
++
++        let mut keys_changed = !*discovered_initialized;
++        let mut unique_matched = 0usize;
++        let mut input_changed = !expanded
++            || !*has_projection
++            || last_input.active != active
++            || last_input.tabs.len() != grids.len();
++
++        for (index, grid) in grids.iter().enumerate() {
++            let primary = grid.primary_pane();
++            route_scratch.push(primary.route_id);
++            let key = cache.resolve_at(primary, now);
++
++            if !keys_changed {
++                let already_seen = discovered_keys[..unique_matched]
++                    .iter()
++                    .any(|k| k.as_str() == key);
++                if !already_seen {
++                    if discovered_keys.get(unique_matched).map(String::as_str)
++                        == Some(key)
++                    {
++                        unique_matched += 1;
++                    } else {
++                        keys_changed = true;
++                    }
++                }
++            }
++
++            if expanded && !input_changed {
++                let prev = &last_input.tabs[index];
++                let style = tabs.shown_tab_style(index);
++                let group = grid
++                    .group_override
++                    .as_deref()
++                    .filter(|k| !k.is_empty() && !style.pinned);
++                let folded = group.is_some_and(|k| tabs.is_group_folded_manual(k));
++                let offered = grid
++                    .contexts()
++                    .values()
++                    .any(|item| item.val.workspace.offer().is_some());
++                let title = tabs.grid_title_ref(grid);
++                if prev.tab_id != grid.tab_id
++                    || prev.primary_route != primary.route_id
++                    || prev.project_key.as_str() != key
++                    || prev.title.as_str() != title
++                    || !tab_style_eq(prev.style, style)
++                    || prev.group.as_deref() != group
++                    || prev.folded != folded
++                    || prev.offered != offered
++                {
++                    input_changed = true;
++                }
++            }
++        }
++        if !keys_changed && unique_matched != discovered_keys.len() {
++            keys_changed = true;
++        }
++        cache.prune(route_scratch);
++
++        if keys_changed {
++            discovered_keys.clear();
++            for grid in grids {
++                let key = cache.resolve_at(grid.primary_pane(), now);
++                if !discovered_keys.iter().any(|k| k.as_str() == key) {
++                    discovered_keys.push(key.to_owned());
++                }
++            }
++            *discovered_initialized = true;
++        }
++
++        if !expanded {
++            return SyncDelta {
++                keys_changed,
++                projection_changed: false,
++            };
++        }
++
++        if !input_changed {
++            return SyncDelta {
++                keys_changed,
++                projection_changed: false,
++            };
++        }
++
++        let unassigned_folded = self.unassigned_folded;
++        last_input.active = active;
++        last_input.tabs.clear();
++        last_input.tabs.reserve(grids.len());
++
++        let mut next = Self {
++            unassigned_folded,
++            active,
++            ..Self::default()
++        };
++        for (index, grid) in grids.iter().enumerate() {
++            let primary = grid.primary_pane();
++            let key = cache.resolve_at(primary, now).to_owned();
++            let style = tabs.shown_tab_style(index);
++            let group = grid
++                .group_override
++                .clone()
++                .filter(|k| !k.is_empty() && !style.pinned);
++            let folded = group
++                .as_deref()
++                .is_some_and(|k| tabs.is_group_folded_manual(k));
++            let offered = grid
++                .contexts()
++                .values()
++                .any(|item| item.val.workspace.offer().is_some());
++            let title = tabs.grid_title(grid);
++
++            last_input.tabs.push(TabInput {
++                tab_id: grid.tab_id,
++                primary_route: primary.route_id,
++                project_key: key.clone(),
++                title: title.clone(),
++                style,
++                group: group.clone(),
++                folded,
++                offered,
++            });
++
++            let project = next.projects.entry(key.clone()).or_insert_with(|| {
++                next.keys.push(key);
++                Project::default()
++            });
++            project.active |= index == tabs.current_index();
++            project.summary.add(style.status);
++            project.tabs.push(Tab {
++                tab_id: grid.tab_id,
++                title,
++                style,
++                group,
++                folded,
++                offered,
++            });
++        }
++        *self = next;
++        *has_projection = true;
++        SyncDelta {
++            keys_changed,
++            projection_changed: true,
++        }
 +    }
++
++    pub fn breadcrumb(
++        &self,
++        state: &SidebarState,
++        active: TabId,
++    ) -> Option<Breadcrumb> {
++        self.projects.iter().find_map(|(key, p)| {
++            let tab = p.tabs.iter().find(|t| t.tab_id == active)?;
++            let island = state
++                .islands
++                .iter()
++                .find(|i| i.projects.iter().any(|k| k == key))
++                .map(|i| i.name.clone());
++            Some(Breadcrumb {
++                island,
++                project: label(key, &self.keys),
++                title: tab.title.clone(),
++            })
++        })
++    }
++
 +    pub fn rows(
 +        &self,
 +        state: &SidebarState,
 +        reveal_tab: Option<TabId>,
 +    ) -> Vec<SidebarRow> {
 +        let mut rows = vec![];
-+        for island in &state.islands {
-+            let mut summary = Summary::default();
-+            let mut reveal = false;
-+            for tab in island
-+                .projects
-+                .iter()
-+                .filter_map(|k| self.projects.get(k))
-+                .flat_map(|p| &p.tabs)
-+            {
-+                summary.add(tab.style.status);
-+                reveal |= Some(tab.tab_id) == reveal_tab;
-+            }
-+            let collapsed = island.collapsed && !reveal;
-+            rows.push(SidebarRow::Island {
-+                island_id: island.id.clone(),
-+                name: island.name.clone(),
-+                icon: island.icon,
-+                accent: island.accent,
-+                collapsed,
-+                summary,
-+            });
-+            if !collapsed {
-+                if summary.tab_count == 0 {
-+                    rows.push(SidebarRow::EmptyIslandDrop {
-+                        island_id: island.id.clone(),
-+                    });
-+                }
-+                for key in &island.projects {
-+                    self.project_rows(
-+                        &mut rows,
-+                        state,
-+                        Some(&island.id),
-+                        key,
-+                        reveal_tab,
-+                    );
-+                }
-+            }
-+        }
-+        rows.push(SidebarRow::UngroupedHeader);
++        let mut direct_tabs = 0usize;
++        let mut has_direct = false;
 +        for key in &state.ungrouped_order {
-+            self.project_rows(&mut rows, state, None, key, reveal_tab);
++            if let Some(p) = self.projects.get(key) {
++                direct_tabs += p.summary.tab_count;
++                has_direct = true;
++            }
 +        }
-+        self.project_rows(&mut rows, state, None, UNASSIGNED, reveal_tab);
++        if let Some(p) = self.projects.get(UNASSIGNED) {
++            direct_tabs += p.summary.tab_count;
++            has_direct = true;
++        }
++        if has_direct {
++            rows.push(SidebarRow::UngroupedHeader {
++                tab_count: direct_tabs,
++            });
++            for key in &state.ungrouped_order {
++                self.project_rows(&mut rows, state, None, key, reveal_tab);
++            }
++            self.project_rows(&mut rows, state, None, UNASSIGNED, reveal_tab);
++        }
++
++        if !state.islands.is_empty() {
++            rows.push(SidebarRow::IslandsHeader {
++                count: state.islands.len(),
++            });
++            for island in &state.islands {
++                let mut summary = Summary::default();
++                let mut active = false;
++                let mut reveal = false;
++                for project in island
++                    .projects
++                    .iter()
++                    .filter_map(|k| self.projects.get(k))
++                {
++                    active |= project.active;
++                    for tab in &project.tabs {
++                        summary.add(tab.style.status);
++                        reveal |= Some(tab.tab_id) == reveal_tab;
++                    }
++                }
++                let collapsed = island.collapsed && !reveal;
++                rows.push(SidebarRow::Island {
++                    island_id: island.id.clone(),
++                    name: island.name.clone(),
++                    icon: island.icon,
++                    accent: island.accent,
++                    active,
++                    collapsed,
++                    summary,
++                });
++                if !collapsed {
++                    if summary.tab_count == 0 {
++                        rows.push(SidebarRow::EmptyIslandDrop {
++                            island_id: island.id.clone(),
++                        });
++                    }
++                    for key in &island.projects {
++                        self.project_rows(
++                            &mut rows,
++                            state,
++                            Some(&island.id),
++                            key,
++                            reveal_tab,
++                        );
++                    }
++                }
++            }
++        }
 +        rows
 +    }
++
 +    fn project_rows(
 +        &self,
 +        rows: &mut Vec<SidebarRow>,
@@ -4940,22 +5393,32 @@ index 0000000..5e8b6c7
 +        if collapsed {
 +            return;
 +        }
-+        let mut groups = BTreeMap::new();
-+        for group in project.tabs.iter().filter_map(|t| t.group.as_deref()) {
-+            *groups.entry(group).or_insert(0usize) += 1;
++        let mut groups: BTreeMap<&str, (Summary, bool)> = BTreeMap::new();
++        for tab in &project.tabs {
++            if let Some(group) = tab.group.as_deref() {
++                let entry = groups.entry(group).or_default();
++                entry.0.add(tab.style.status);
++                entry.1 |= Some(tab.tab_id) == self.active;
++            }
 +        }
 +        let mut headers = BTreeSet::new();
 +        for tab in &project.tabs {
-+            let group = tab.group.as_deref().filter(|g| groups[g] > 1);
++            let group = tab
++                .group
++                .as_deref()
++                .filter(|g| groups[g].0.tab_count > 1);
 +            if let Some(group) = group {
 +                let collapsed = tab.folded
 +                    && revealed.and_then(|t| t.group.as_deref()) != Some(group);
 +                if headers.insert(group) {
++                    let (summary, active) = groups[group];
 +                    rows.push(SidebarRow::GroupSubheader {
 +                        project_key: key.into(),
 +                        group_key: format!("group:{group}"),
 +                        tab_id: tab.tab_id,
 +                        collapsed,
++                        summary,
++                        active,
 +                    });
 +                }
 +                if collapsed {
@@ -4982,18 +5445,225 @@ index 0000000..5e8b6c7
 +        Binding, SavedNode, SavedPaneTarget, SavedTab, Target,
 +    };
 +    use rio_backend::event::WindowId;
++    use std::cell::RefCell;
++    use std::rc::Rc;
++
 +    fn tabs() -> ContextManager<VoidListener> {
 +        ContextManager::start_with_capacity(10, VoidListener {}, WindowId::from(0))
 +            .unwrap()
 +    }
++
 +    #[test]
 +    fn lexical_keys_and_distinguishing_suffixes() {
 +        assert_eq!(path_key("/a//./b/../c/").as_deref(), Some("path:/a/c"));
 +        assert_eq!(path_key("relative"), None);
-+        let keys: Vec<String> = vec!["path:/a/c".into(), "path:/b/c".into(), "path:/a/d".into()];
++        let keys: Vec<String> = vec![
++            "path:/a/c".into(),
++            "path:/b/c".into(),
++            "path:/a/d".into(),
++        ];
 +        assert_eq!(label(&keys[0], &keys), "a/c");
 +        assert_eq!(label(&keys[2], &keys), "d");
++        assert_eq!(label(UNASSIGNED, &keys), "No folder");
++        assert_eq!(label("host:desk", &keys), "desk");
 +    }
++
++    #[test]
++    fn first_launch_projects_without_island_scaffolding() {
++        let mut cm = tabs();
++        cm.contexts_mut()[0].current_mut().workspace =
++            Binding::Bound(Target::new("/work/pancode", "s1").unwrap());
++        let mut state = SidebarState::default();
++        let tree = Projection::collect(&cm, &mut DirectoryCache::default());
++        state.remember(&tree.keys);
++        let rows = tree.rows(&state, None);
++        assert!(matches!(
++            rows[0],
++            SidebarRow::UngroupedHeader { tab_count: 1 }
++        ));
++        assert!(matches!(
++            &rows[1],
++            SidebarRow::Project {
++                island_id: None,
++                project_key,
++                label,
++                active: true,
++                ..
++            } if project_key == "path:/work/pancode" && label == "pancode"
++        ));
++        assert!(matches!(&rows[2], SidebarRow::Tab { .. }));
++        assert_eq!(rows.len(), 3);
++        assert!(!rows.iter().any(|r| matches!(
++            r,
++            SidebarRow::IslandsHeader { .. }
++                | SidebarRow::Island { .. }
++                | SidebarRow::EmptyIslandDrop { .. }
++        )));
++
++        // Only UNASSIGNED still emits Projects + "No folder" display label without writing key.
++        let cm_un = tabs();
++        let mut s_un = SidebarState::default();
++        let t_un = Projection::collect(&cm_un, &mut DirectoryCache::default());
++        s_un.remember(&t_un.keys);
++        assert!(s_un.ungrouped_order.is_empty());
++        let rows_un = t_un.rows(&s_un, None);
++        assert!(matches!(
++            rows_un[0],
++            SidebarRow::UngroupedHeader { tab_count: 1 }
++        ));
++        assert!(matches!(
++            &rows_un[1],
++            SidebarRow::Project {
++                project_key,
++                label,
++                ..
++            } if project_key == UNASSIGNED && label == "No folder"
++        ));
++
++        // Zero rows (empty projection and no islands) emits no headers at all.
++        let empty = Projection::default();
++        assert!(empty.rows(&SidebarState::default(), None).is_empty());
++    }
++
++    #[test]
++    fn direct_then_islands_no_duplicates_or_empty_sections() {
++        let mut cm = tabs();
++        cm.add_context(false, 0);
++        cm.add_context(false, 0);
++        cm.add_context(false, 0);
++        // Duplicate basenames (/a/app vs /b/app), host offer, and unassigned tab.
++        cm.contexts_mut()[0].current_mut().workspace =
++            Binding::Bound(Target::new("/a/app", "s1").unwrap());
++        cm.contexts_mut()[1].current_mut().workspace =
++            Binding::Bound(Target::new("/b/app", "s2").unwrap());
++        cm.contexts_mut()[2].current_mut().workspace =
++            Binding::Offered(Target::new_host("prod", "/srv", "s3").unwrap());
++        // tab 3 remains UNASSIGNED
++
++        let mut state = SidebarState::default();
++        let tree = Projection::collect(&cm, &mut DirectoryCache::default());
++        state.remember(&tree.keys);
++        let rel = state.create_island("Release").unwrap();
++        let empty_isl = state.create_island("Empty").unwrap();
++        // Assign /b/app and an absent mount to Release.
++        state.assign_project("path:/b/app", Some(&rel), 0);
++        state.assign_project("path:/absent/mount", Some(&rel), 1);
++
++        let rows = tree.rows(&state, None);
++        // Order: Projects header -> direct projects (/a/app, host:prod, UNASSIGNED) -> IslandsHeader -> Release -> Empty
++        let proj_hdr = rows
++            .iter()
++            .position(|r| matches!(r, SidebarRow::UngroupedHeader { tab_count: 3 }))
++            .expect("Projects header with 3 direct tabs (including host offer and No folder)");
++        let isl_hdr = rows
++            .iter()
++            .position(|r| matches!(r, SidebarRow::IslandsHeader { count: 2 }))
++            .expect("Islands header with 2 islands");
++        assert!(proj_hdr < isl_hdr);
++
++        // No duplicate project keys across sections, absent mount not rendered.
++        let mut seen_projects = BTreeSet::new();
++        for row in &rows {
++            if let SidebarRow::Project {
++                project_key, label, ..
++            } = row
++            {
++                assert!(
++                    seen_projects.insert(project_key.clone()),
++                    "duplicate project {project_key}"
++                );
++                assert_ne!(project_key, "path:/absent/mount");
++                if project_key == "path:/a/app" {
++                    assert_eq!(label, "a/app");
++                }
++                if project_key == "path:/b/app" {
++                    assert_eq!(label, "b/app");
++                }
++                if project_key == UNASSIGNED {
++                    assert_eq!(label, "No folder");
++                }
++            }
++        }
++        assert_eq!(seen_projects.len(), 4);
++        assert!(rows.iter().any(|r| matches!(
++            r,
++            SidebarRow::EmptyIslandDrop { island_id } if island_id == &empty_isl
++        )));
++
++        // Breadcrumb resolves island/project/title even when collapsed.
++        state.toggle_island_collapsed(&rel);
++        let tab1 = cm.tabs()[1].tab_id;
++        let bc = tree.breadcrumb(&state, tab1).unwrap();
++        assert_eq!(bc.island.as_deref(), Some("Release"));
++        assert_eq!(bc.project, "b/app");
++
++        // Deleting an island moves its projects back to direct Projects without dropping tabs.
++        state.delete_island(&rel);
++        let rows_after = tree.rows(&state, None);
++        assert!(matches!(
++            rows_after[0],
++            SidebarRow::UngroupedHeader { tab_count: 4 }
++        ));
++    }
++
++    #[test]
++    fn collapsed_group_keeps_active_and_attention() {
++        let mut cm = tabs();
++        cm.add_context(false, 0);
++        let first = cm.tabs()[0].tab_id;
++        let second = cm.tabs()[1].tab_id;
++        for (grid, status) in cm
++            .contexts_mut()
++            .iter_mut()
++            .zip([TabStatus::Idle, TabStatus::Waiting])
++        {
++            grid.group_override = Some("workers".into());
++            grid.current_mut().workspace =
++                Binding::Bound(Target::new("/work", "s").unwrap());
++            grid.style.status = status;
++            grid.current_mut().status = status;
++        }
++        cm.set_current(1); // active tab is inside the group
++        cm.set_fold(first, true).unwrap();
++
++        let mut state = SidebarState::default();
++        let tree = Projection::collect(&cm, &mut DirectoryCache::default());
++        state.remember(&tree.keys);
++        let rows = tree.rows(&state, None);
++        assert!(rows.iter().any(|r| matches!(
++            r,
++            SidebarRow::GroupSubheader {
++                collapsed: true,
++                active: true,
++                summary,
++                ..
++            } if summary.tab_count == 2
++                && summary.waiting_count == 1
++                && summary.most_urgent == TabStatus::Waiting
++        )));
++        // Reveal opens the collapsed group for active tab.
++        let revealed = tree.rows(&state, Some(second));
++        assert!(revealed.iter().any(|r| matches!(
++            r,
++            SidebarRow::Tab { tab_id, grouped: true, .. } if *tab_id == second
++        )));
++
++        // Collapsed island carries active = true and attention rollup.
++        let isl = state.create_island("Work").unwrap();
++        state.assign_project("path:/work", Some(&isl), 0);
++        state.toggle_island_collapsed(&isl);
++        let isl_rows = tree.rows(&state, None);
++        assert!(isl_rows.iter().any(|r| matches!(
++            r,
++            SidebarRow::Island {
++                active: true,
++                collapsed: true,
++                summary,
++                ..
++            } if summary.waiting_count == 1 && summary.tab_count == 2
++        )));
++    }
++
 +    #[test]
 +    fn recovery_offer_keeps_project_and_slot_until_bound() {
 +        let mut tabs = tabs();
@@ -5018,7 +5688,11 @@ index 0000000..5e8b6c7
 +        let mut cache = DirectoryCache::default();
 +        let tree = Projection::collect(&tabs, &mut cache);
 +        state.remember(&tree.keys);
-+        assert!(tree.rows(&state,None).iter().any(|r| matches!(r,SidebarRow::Tab{project_key,tab_id,offered:true,..} if project_key=="host:desk" && *tab_id==id)));
++        assert!(tree.rows(&state, None).iter().any(|r| matches!(
++            r,
++            SidebarRow::Tab { project_key, tab_id, offered: true, .. }
++            if project_key == "host:desk" && *tab_id == id
++        )));
 +        let target = Target::new_host("desk", "/work", "s").unwrap();
 +        for binding in [
 +            Binding::Failed(target.clone()),
@@ -5029,6 +5703,7 @@ index 0000000..5e8b6c7
 +            assert_eq!(Projection::collect(&tabs, &mut cache).keys, tree.keys);
 +        }
 +    }
++
 +    #[test]
 +    fn next_waiting_reveals_two_folds_and_delete_keeps_tabs() {
 +        let mut tabs = tabs();
@@ -5050,7 +5725,7 @@ index 0000000..5e8b6c7
 +        let shown = |s: &SidebarState, r| {
 +            tree.rows(s, r)
 +                .iter()
-+                .any(|row| matches!(row,SidebarRow::Tab{tab_id,..} if *tab_id==id))
++                .any(|row| matches!(row, SidebarRow::Tab { tab_id, .. } if *tab_id == id))
 +        };
 +        assert!(!shown(&state, None));
 +        assert!(shown(&state, Some(target)));
@@ -5061,6 +5736,7 @@ index 0000000..5e8b6c7
 +        assert!(!shown(&state, None));
 +        assert!(shown(&state, Some(id)));
 +    }
++
 +    #[test]
 +    fn explicit_group_fold_and_distinct_rollups() {
 +        let mut tabs = tabs();
@@ -5091,15 +5767,96 @@ index 0000000..5e8b6c7
 +            tab_count: 3,
 +            most_urgent: TabStatus::Waiting,
 +        };
-+        assert!(matches!(&rows[0], SidebarRow::Island{summary,..} if summary==&expected));
-+        assert!(
-+            matches!(&rows[1], SidebarRow::Project{summary,..} if summary==&expected)
-+        );
-+        assert!(
-+            matches!(&rows[2], SidebarRow::GroupSubheader{collapsed:true,group_key,..} if group_key=="group:agents")
-+        );
++        // No direct projects -> no UngroupedHeader; IslandsHeader precedes Island.
++        assert!(matches!(&rows[0], SidebarRow::IslandsHeader { count: 1 }));
++        assert!(matches!(&rows[1], SidebarRow::Island { summary, active: true, .. } if summary == &expected));
++        assert!(matches!(&rows[2], SidebarRow::Project { summary, .. } if summary == &expected));
++        assert!(matches!(
++            &rows[3],
++            SidebarRow::GroupSubheader {
++                collapsed: true,
++                group_key,
++                summary,
++                active: true,
++                ..
++            } if group_key == "group:agents" && summary == &expected
++        ));
 +        assert_eq!(rows.len(), 4);
 +        assert_eq!(tree.rows(&s, Some(first)).len(), 7);
 +        assert!(tabs.is_group_folded_manual("agents"));
++    }
++
++    #[cfg(unix)]
++    #[test]
++    fn osc7_and_expired_fallback_update_on_next_frame() {
++        let mut cm = tabs();
++        let fallback_dir: Rc<RefCell<Option<String>>> =
++            Rc::new(RefCell::new(None));
++        let hook_dir = fallback_dir.clone();
++        let mut cache = DirectoryCache {
++            test_fallback: Some(Box::new(move |_| hook_dir.borrow().clone())),
++            ..DirectoryCache::default()
++        };
++
++        let t0 = Instant::now();
++        // Negative lookup is cached for 1s without re-probing.
++        assert_eq!(cache.resolve_at(cm.tabs()[0].primary_pane(), t0), UNASSIGNED);
++        assert_eq!(cache.fallback_probes, 1);
++        assert_eq!(
++            cache.resolve_at(
++                cm.tabs()[0].primary_pane(),
++                t0 + Duration::from_millis(500)
++            ),
++            UNASSIGNED
++        );
++        assert_eq!(cache.fallback_probes, 1);
++
++        // After 1s lease expires, the next naturally requested frame re-probes.
++        *fallback_dir.borrow_mut() = Some("/work/alpha".into());
++        assert_eq!(
++            cache.resolve_at(
++                cm.tabs()[0].primary_pane(),
++                t0 + Duration::from_secs(1)
++            ),
++            "path:/work/alpha"
++        );
++        assert_eq!(cache.fallback_probes, 2);
++
++        // OSC 7 reported directory overrides fallback immediately without waiting for lease expiry.
++        {
++            let mut term = cm.contexts_mut()[0].current().terminal.lock();
++            term.current_directory = Some(PathBuf::from("/work/osc7"));
++        }
++        assert_eq!(
++            cache.resolve_at(
++                cm.tabs()[0].primary_pane(),
++                t0 + Duration::from_millis(1200)
++            ),
++            "path:/work/osc7"
++        );
++        assert_eq!(cache.fallback_probes, 2);
++
++        // Clearing OSC 7 returns to cached fallback until its lease expires, then picks up new cwd.
++        {
++            let mut term = cm.contexts_mut()[0].current().terminal.lock();
++            term.current_directory = None;
++        }
++        *fallback_dir.borrow_mut() = Some("/work/beta".into());
++        assert_eq!(
++            cache.resolve_at(
++                cm.tabs()[0].primary_pane(),
++                t0 + Duration::from_millis(1500)
++            ),
++            "path:/work/alpha"
++        );
++        assert_eq!(cache.fallback_probes, 2);
++        assert_eq!(
++            cache.resolve_at(
++                cm.tabs()[0].primary_pane(),
++                t0 + Duration::from_secs(2)
++            ),
++            "path:/work/beta"
++        );
++        assert_eq!(cache.fallback_probes, 3);
 +    }
 +}
