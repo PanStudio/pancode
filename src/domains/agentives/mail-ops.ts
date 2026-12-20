@@ -36,6 +36,22 @@ import type {
  */
 export type AgentRelation = "creator" | "child" | "team" | "worker" | "foreign";
 
+/** Fixed allow-listed labels for active-tool progress; never raw arguments, paths, or output text. */
+export type ActiveToolName = "bash" | "run_script" | "verify" | "monitor" | "dispatch" | "gateway" | "tool";
+
+/** Sanitized snapshot of a live local child's selected active tool call, without owner credentials or snippets. */
+export interface ActiveToolSnapshot {
+	tool: ActiveToolName;
+	/** Unix epoch milliseconds when the selected tool call began. */
+	startedAt: number;
+	/** Unix epoch milliseconds of the last measured byte increase, or null before the first byte or when unknown. */
+	lastOutputAt: number | null;
+	/** Cumulative output bytes when the tool exposes a reliable counter, else null. */
+	bytes: number | null;
+	/** Number of other concurrent active tool calls on the same session besides the selected one. */
+	others: number;
+}
+
 export interface AgentListing {
 	address: AgentAddress;
 	relation: AgentRelation;
@@ -55,6 +71,8 @@ export interface AgentListing {
 	surface?: "tui" | "run" | "acp" | "worker";
 	/** The task this session assigned it most recently, at the state its receipts last reported. */
 	task?: { id: string; state: MailTaskState };
+	/** Measured active-tool progress for a live local direct child, when any tool call is running. */
+	activeTool?: ActiveToolSnapshot;
 }
 
 /**

@@ -132,26 +132,69 @@ async function sendReplacing(
 	};
 }
 
-function listingLine(entry: AgentListing, depth: number): string {
+const ACTIVE_TOOL_LABEL_MAX_CHARS = 24;
+const ACTIVE_TOOL_SILENCE_WARNING_SEC = 120;
+
+type ActiveToolView = NonNullable<AgentListing["activeTool"]>;
+
+function sanitizeToolLabel(raw: string): string {
+	// biome-ignore lint/suspicious/noControlCharactersInRegex: strip ANSI escapes and control chars from rendered labels.
+	const stripped = raw.replace(/\u001b\[[0-9;?]*[ -/]*[@-~]/gu, "").replace(/[\u0000-\u001f\u007f-\u009f]/gu, "");
+	const trimmed = stripped.trim().slice(0, ACTIVE_TOOL_LABEL_MAX_CHARS);
+	return trimmed.length > 0 ? trimmed : "tool";
+}
+
+function formatActiveBytes(bytes: number): string {
+	if (bytes < 1024) return `${bytes} B`;
+	if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+	if (bytes < 1024 * 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+	return `${(bytes / (1024 * 1024 * 1024)).toFixed(1)} GB`;
+}
+
+function formatActiveToolSummary(active: ActiveToolView, now: number): string {
+	const tool = sanitizeToolLabel(active.tool);
+	const elapsedSec = Math.max(0, Math.floor((now - active.startedAt) / 1000));
+	const silentSec = Math.max(0, Math.floor((now - (active.lastOutputAt ?? active.startedAt)) / 1000));
+	const parts: string[] = [];
+	if (active.bytes === null) {
+		parts.push(`${tool} ${elapsedSec}s`, "output unknown");
+	} else if (active.bytes > 0 && active.lastOutputAt !== null) {
+		parts.push(`${tool} ${elapsedSec}s`, formatActiveBytes(active.bytes), `silent ${silentSec}s`);
+	} else {
+		parts.push(`${tool} ${elapsedSec}s`, `no output yet (${elapsedSec}s)`);
+	}
+	if (active.bytes !== null && silentSec >= ACTIVE_TOOL_SILENCE_WARNING_SEC) {
+		parts.push("check progress");
+	}
+	if (active.others > 0) {
+		parts.push(`+${active.others} other ${active.others === 1 ? "call" : "calls"}`);
+	}
+	return parts.join(" · ");
+}
+
+function listingLine(entry: AgentListing, depth: number, now: number): string {
 	const name = entry.name === undefined ? "" : ` "${entry.name}"`;
 	const task = entry.task === undefined ? undefined : `task ${entry.task.id} ${entry.task.state}`;
 	const role = entry.relation === "foreign" ? "read-only" : entry.relation;
 	const orphan = entry.orphaned === true ? "orphaned (creator ended; operator acts from rail)" : undefined;
-	const facts = [role, orphan, entry.state, entry.surface, entry.cwd, task].filter((fact) => fact !== undefined);
+	const active = entry.activeTool === undefined ? undefined : formatActiveToolSummary(entry.activeTool, now);
+	const facts = [role, orphan, entry.state, entry.surface, entry.cwd, task, active].filter((fact) => fact !== undefined);
 	return `${"  ".repeat(depth)}- ${entry.address}${name} ${facts.join(" ")}`;
 }
 
 type TreeSelf = { address: string; createdBy?: string };
 
 /** Each listing under its creator, indented by depth; `self` is this session's own line. */
-function treeLines(entries: readonly AgentListing[], self?: TreeSelf): string[] {
+function treeLines(entries: readonly AgentListing[], self: TreeSelf | undefined, now: number): string[] {
 	const nodes: Array<AgentListing | TreeSelf> = self === undefined ? [...entries] : [self, ...entries];
 	return treeOrder(
 		nodes,
 		(entry) => entry.address,
 		(entry) => entry.createdBy,
 	).map(({ node, depth }) =>
-		node === self ? `${"  ".repeat(depth)}- ${node.address} (this session)` : listingLine(node as AgentListing, depth),
+		node === self
+			? `${"  ".repeat(depth)}- ${node.address} (this session)`
+			: listingLine(node as AgentListing, depth, now),
 	);
 }
 
@@ -216,6 +259,7 @@ function sendToWorker(deps: AgentsToolDeps, sessionId: string, to: string, messa
 }
 
 function list(host: MailHost, deps: AgentsToolDeps, sessionId: string): ToolResult {
+	const now = Date.now();
 	const entries = host.list();
 	const creator = host.creator();
 	const self: TreeSelf = { address: `session:${sessionId}`, ...(creator !== null ? { createdBy: creator } : {}) };
@@ -234,18 +278,28 @@ function list(host: MailHost, deps: AgentsToolDeps, sessionId: string): ToolResu
 	const foreign = entries.filter((entry) => entry.relation === "foreign").length;
 	const lines = [
 		`The creation tree around session:${sessionId} (one hop only: message your direct creator or direct children; assign only direct children; to reach deeper sessions, instruct their direct owner):`,
-		...(all.length === 0 ? ["- none yet"] : treeLines(all, self)),
+		...(all.length === 0 ? ["- none yet"] : treeLines(all, self, now)),
 	];
 	return { kind: "ok", output: lines.join("\n"), details: { reachable, foreign } };
 }
 
 function status(host: MailHost): ToolResult {
 	const { assigned, held } = host.tasks();
+	const now = Date.now();
+	const activeChildren = host.list().filter((entry) => entry.activeTool !== undefined);
 	const lines = [
 		"Tasks this session assigned:",
 		...(assigned.length === 0 ? ["- none"] : assigned.map((task) => taskLine(task, "assigned"))),
 		"Tasks this session holds:",
 		...(held.length === 0 ? ["- none"] : held.map((task) => taskLine(task, "held"))),
+		...(activeChildren.length === 0
+			? []
+			: [
+					"Active child tools:",
+					...activeChildren.map(
+						(entry) => `- ${entry.address} ${formatActiveToolSummary(entry.activeTool as ActiveToolView, now)}`,
+					),
+				]),
 	];
 	return { kind: "ok", output: lines.join("\n"), details: { assigned: assigned.length, held: held.length } };
 }

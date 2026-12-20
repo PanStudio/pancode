@@ -73,6 +73,7 @@ import {
 	taskKey,
 } from "./mail-lines.js";
 import type {
+	ActiveToolSnapshot,
 	AgentCommsOps,
 	AgentListing,
 	AgentRelation,
@@ -86,6 +87,11 @@ import type {
 } from "./mail-ops.js";
 import { type CreationTree, invertKin, kinOf, type ReachOp, reachRefusal } from "./mail-reach.js";
 import { closeMailRelays, type RelayEndpoint, resumeMailRelays, stageHostLaunch } from "./mail-relay.js";
+import {
+	type ActiveToolSidecarWriter,
+	createActiveToolSidecarWriter,
+	readActiveToolSidecar,
+} from "./mail-tool-activity.js";
 import { readAgentLedgerFiles } from "./store.js";
 import { heldLedger, hostLedger, releaseHostLedger } from "./writer-registry.js";
 
@@ -109,6 +115,11 @@ export interface MailDelivery {
 	/** Who sent it, in words for the transcript. */
 	origin: string;
 	urgent: boolean;
+	/**
+	 * Host-derived authority to stop a foreground `bash` or `run_script` command: set only for explicit
+	 * `urgent: true` messages/replies from this session's ledger-recorded direct creator or the operator rail.
+	 */
+	interruptCommand?: true;
 	/** The held task this delivery starts, `assigner\ntaskId`. */
 	task?: string;
 	/** What the mail is about, for the session title: a task's title or a message's text. A receipt or notice has none. */
@@ -135,6 +146,8 @@ export interface MailHost extends AgentCommsOps {
 	inbox(): MailDelivery[];
 	/** The session that claimed a launch this session staged, once recorded here; null after `timeoutMs`. */
 	childOf(token: string, timeoutMs: number, signal?: AbortSignal): Promise<SessionAddress | null>;
+	/** Publish this session's reduced active-tool snapshot (or null when idle) to the mailbox sidecar. */
+	setActiveTool?(snapshot: ActiveToolSnapshot | null): void;
 	close(): Promise<void>;
 }
 
@@ -247,13 +260,26 @@ function renderMail(envelope: ReadableMail, name: string | undefined, me: Sessio
 	return lines.join("\n");
 }
 
+/** Host-derived foreground command-stop authority: explicit urgent mail from ledger creator or operator rail only. */
+function grantsCommandInterrupt(envelope: ReadableMail, creator: SessionAddress | null): boolean {
+	if ((envelope.kind !== "message" && envelope.kind !== "reply") || envelope.urgent !== true) return false;
+	return envelope.from === creator || (envelope.kind === "message" && envelope.operator === true);
+}
+
 /** An admitted envelope as the seam hands it to the model; `task` is the held task it starts. */
-function deliveryOf(envelope: ReadableMail, name: string | undefined, me: SessionAddress, task?: string): MailDelivery {
+function deliveryOf(
+	envelope: ReadableMail,
+	name: string | undefined,
+	me: SessionAddress,
+	creator: SessionAddress | null,
+	task?: string,
+): MailDelivery {
 	const who = `${shortId(envelope.from)}${name === undefined ? "" : ` (${name})`}`;
 	const label =
 		envelope.kind === "task.assign" || envelope.kind === "task.status"
 			? `${RENDER_KIND[envelope.kind]} ${envelope.body.taskId} from ${who}`
 			: `${envelope.operator === true ? "operator message via" : `${RENDER_KIND[envelope.kind]} from`} ${who}: ${quoted(brief(envelope.body.text))}`;
+	const interruptCommand = grantsCommandInterrupt(envelope, creator);
 	return {
 		id: envelope.id,
 		text: renderMail(envelope, name, me),
@@ -264,6 +290,7 @@ function deliveryOf(envelope: ReadableMail, name: string | undefined, me: Sessio
 			envelope.urgent === true ||
 			envelope.kind === "reply" ||
 			(envelope.kind === "task.status" && envelope.body.assigner === me),
+		...(interruptCommand ? { interruptCommand: true as const } : {}),
 		label,
 		...(task === undefined ? {} : { task }),
 		...(envelope.kind === "task.assign"
@@ -506,6 +533,8 @@ async function openMailHostNow(options: MailHostOptions): Promise<MailHost> {
 		for (const waiters of [...launchWaiters.values()]) for (const resolve of [...waiters]) resolve(null);
 	};
 	let mailbox: OpenMailbox | null = null;
+	let activeToolWriter: ActiveToolSidecarWriter | null = null;
+	let bufferedActiveTool: ActiveToolSnapshot | null | undefined;
 	let closing = false;
 	let closed = false;
 	let tail: Promise<unknown> = Promise.resolve();
@@ -584,7 +613,7 @@ async function openMailHostNow(options: MailHostOptions): Promise<MailHost> {
 	};
 
 	const deliver = (envelope: ReadableMail, task?: string): void =>
-		options.deliver(deliveryOf(envelope, nameOf(envelope.from), me, task));
+		options.deliver(deliveryOf(envelope, nameOf(envelope.from), me, state.creator, task));
 
 	const post: MailCore["post"] = (draftOrBuild) =>
 		postMail(
@@ -812,6 +841,7 @@ async function openMailHostNow(options: MailHostOptions): Promise<MailHost> {
 
 	const ops = createMailOps({
 		me,
+		mailRoot,
 		state,
 		routed: (address) => mailRoute(addressedSession(address), options.sessionId, mailRoot),
 		live,
@@ -880,9 +910,19 @@ async function openMailHostNow(options: MailHostOptions): Promise<MailHost> {
 				wake();
 			});
 		},
+		setActiveTool(snapshot) {
+			if (closed || closing) return;
+			if (activeToolWriter === null) {
+				bufferedActiveTool = snapshot;
+				return;
+			}
+			activeToolWriter.publish(snapshot);
+		},
 		async close() {
 			if (closed || closing) return;
 			closing = true;
+			bufferedActiveTool = undefined;
+			activeToolWriter?.close();
 			hosts.delete(options.sessionId);
 			setSessionLiveCreator(options.sessionId, null);
 			cancelLaunchWaiters();
@@ -894,30 +934,11 @@ async function openMailHostNow(options: MailHostOptions): Promise<MailHost> {
 				timers.clear();
 				receipts.cancel();
 				cancelLaunchWaiters();
-				const shutdownReceipts: Envelope[] = [];
-				for (const task of state.held.values()) {
-					if (TASK_TERMINAL_STATES.has(task.state)) continue;
-					const note = "the assignee session closed before the task finished";
-					await record({ kind: "task", assigner: task.assigner, taskId: task.taskId, state: "failed", note });
-					const reportTo = task.def.reportTo as SessionAddress;
-					if (!task.def.notifyOn.includes("failed") || reportTo !== task.assigner || reportTo === me) continue;
-					if (sendRefusal(treeOf(), reportTo, "receipt") !== null) continue;
-					const parsed = parseEnvelope({
-						v: 1,
-						id: randomUUID(),
-						from: me,
-						to: reportTo,
-						kind: "task.status",
-						body: { assigner: task.assigner, taskId: task.taskId, state: "failed", note },
-						createdAt: new Date().toISOString(),
-					});
-					if (!parsed.ok) continue;
-					await record({ kind: "out", env: parsed.value });
-					shutdownReceipts.push(parsed.value);
-				}
+				const shutdownReceipts = await collectShutdownReceipts(state, me, record, treeOf, sendRefusal);
 				const held = heldLedger(ledgerId, options.root?.ledger);
 				if (held !== undefined) await held.flush();
 				for (const env of shutdownReceipts) postEnvelope(env, mailRoot);
+				activeToolWriter?.close();
 				mailbox?.close(true);
 				if (held !== undefined) await releaseHostLedger(ledgerId, options.root?.ledger);
 			})
@@ -934,22 +955,7 @@ async function openMailHostNow(options: MailHostOptions): Promise<MailHost> {
 	sweepMailboxesOnce(mailRoot);
 	// Enqueue init ahead of mailbox wakes so crash recovery, creator admission and gates run before incoming mail.
 	const init = serial(async () => {
-		const now = Date.now();
-		for (const task of state.held.values()) {
-			if (task.state === "claimed") {
-				await move(task, "failed", "the assignee process ended before the task finished");
-				continue;
-			}
-			if (task.state === "ready") {
-				if (task.deadline !== undefined && task.deadline <= now) {
-					await move(task, "timeout", `deadline ${new Date(task.deadline).toISOString()} passed`);
-					continue;
-				}
-				armDeadline(task);
-				const envelope = state.received.get(task.envelope);
-				if (envelope !== undefined) deliver(envelope, taskKey(task.assigner, task.taskId));
-			}
-		}
+		await recoverHeldTasksAtBoot(state, move, armDeadline, deliver);
 		await claimOwnLaunch();
 		if (state.creator !== null) setSessionLiveCreator(options.sessionId, state.creator);
 		for (const task of state.held.values()) armDeadline(task);
@@ -957,6 +963,11 @@ async function openMailHostNow(options: MailHostOptions): Promise<MailHost> {
 		await flushHeldLedger();
 	});
 	mailbox = openMailbox(options.sessionId, wake, options.wake ?? {}, mailRoot);
+	activeToolWriter = createActiveToolSidecarWriter(options.sessionId, mailRoot);
+	if (!closed && !closing && bufferedActiveTool !== undefined) {
+		activeToolWriter.publish(bufferedActiveTool);
+		bufferedActiveTool = undefined;
+	}
 	await init;
 	resumeRelaysAtBoot(options.sessionId, mailRoot);
 	try {
@@ -965,6 +976,63 @@ async function openMailHostNow(options: MailHostOptions): Promise<MailHost> {
 		// A refusal not recorded now is found again at the next boot, and pending ones keep their watcher.
 	}
 	return host;
+}
+
+/** Fail unfinished held tasks on session shutdown and return the receipts to post after the ledger flushes. */
+async function collectShutdownReceipts(
+	state: MailState,
+	me: SessionAddress,
+	record: (rec: MailRecord) => Promise<void>,
+	treeOf: () => CreationTree,
+	sendRefusal: (tree: CreationTree, to: SessionAddress, op: ReachOp) => string | null,
+): Promise<Envelope[]> {
+	const shutdownReceipts: Envelope[] = [];
+	for (const task of state.held.values()) {
+		if (TASK_TERMINAL_STATES.has(task.state)) continue;
+		const note = "the assignee session closed before the task finished";
+		await record({ kind: "task", assigner: task.assigner, taskId: task.taskId, state: "failed", note });
+		const reportTo = task.def.reportTo as SessionAddress;
+		if (!task.def.notifyOn.includes("failed") || reportTo !== task.assigner || reportTo === me) continue;
+		if (sendRefusal(treeOf(), reportTo, "receipt") !== null) continue;
+		const parsed = parseEnvelope({
+			v: 1,
+			id: randomUUID(),
+			from: me,
+			to: reportTo,
+			kind: "task.status",
+			body: { assigner: task.assigner, taskId: task.taskId, state: "failed", note },
+			createdAt: new Date().toISOString(),
+		});
+		if (!parsed.ok) continue;
+		await record({ kind: "out", env: parsed.value });
+		shutdownReceipts.push(parsed.value);
+	}
+	return shutdownReceipts;
+}
+
+/** Settle crashed claimed tasks and re-deliver still-ready held tasks when a mail host opens. */
+async function recoverHeldTasksAtBoot(
+	state: MailState,
+	move: (task: HeldTask, next: MailTaskState, note?: string) => Promise<{ sent: Promise<MailSendResult> } | null>,
+	armDeadline: (task: HeldTask) => void,
+	deliver: (envelope: ReadableMail, task?: string) => void,
+): Promise<void> {
+	const now = Date.now();
+	for (const task of state.held.values()) {
+		if (task.state === "claimed") {
+			await move(task, "failed", "the assignee process ended before the task finished");
+			continue;
+		}
+		if (task.state === "ready") {
+			if (task.deadline !== undefined && task.deadline <= now) {
+				await move(task, "timeout", `deadline ${new Date(task.deadline).toISOString()} passed`);
+				continue;
+			}
+			armDeadline(task);
+			const envelope = state.received.get(task.envelope);
+			if (envelope !== undefined) deliver(envelope, taskKey(task.assigner, task.taskId));
+		}
+	}
 }
 
 /** What posting one envelope needs from its session's host. */
@@ -1171,6 +1239,7 @@ function resumeRelaysAtBoot(sessionId: string, mailRoot: string): void {
 /** What the comms operations need from their session's host. */
 interface MailCore {
 	me: SessionAddress;
+	mailRoot: string;
 	state: MailState;
 	/** The route to a session on another machine, when this session has one. */
 	routed(address: SessionAddress): { host?: string } | null;
@@ -1198,6 +1267,7 @@ function createMailOps(core: MailCore): {
 } {
 	const {
 		me,
+		mailRoot,
 		state,
 		routed,
 		live,
@@ -1267,6 +1337,19 @@ function createMailOps(core: MailCore): {
 				const route = view === undefined ? routed(address) : null;
 				// A live session whose boss has no fresh heartbeat is orphaned; only the operator acts on it.
 				const orphaned = view !== undefined && createdBy !== null && createdBy !== me && !byAddress.has(createdBy);
+				const activeTool =
+					relation === "child" && view !== undefined && !view.stale && ownerOnThisHost(view) === "alive"
+						? readActiveToolSidecar(addressedSession(address), view.record, mailRoot)
+						: null;
+				const heartbeatState = view?.record.activity?.state;
+				const listingState: AgentListing["state"] =
+					view === undefined
+						? route === null
+							? "ended"
+							: undefined
+						: activeTool !== null && (heartbeatState === undefined || heartbeatState === "idle")
+							? "working"
+							: heartbeatState;
 				return {
 					address,
 					relation,
@@ -1276,14 +1359,9 @@ function createMailOps(core: MailCore): {
 					...(view?.record.name !== undefined ? { name: view.record.name } : {}),
 					...(view !== undefined ? { cwd: view.record.cwd, host: view.record.host, surface: view.record.surface } : {}),
 					...(route?.host !== undefined ? { host: route.host } : {}),
-					...(view === undefined
-						? route === null
-							? { state: "ended" as const }
-							: {}
-						: view.record.activity !== undefined
-							? { state: view.record.activity.state }
-							: {}),
+					...(listingState !== undefined ? { state: listingState } : {}),
 					...(task !== undefined ? { task: { id: task.taskId, state: assignedState(task) } } : {}),
+					...(activeTool !== null ? { activeTool } : {}),
 				};
 			};
 			const order = [

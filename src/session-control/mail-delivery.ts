@@ -65,9 +65,112 @@ interface MailDeliveryDeps {
 	isCancelling?(): boolean;
 	/** The queue entry's id, or null when the run could not take it (it ended in the same instant). */
 	queueFollowUp(text: string, origin: string): string | null;
-	steer(text: string, origin: string): string | null;
+	steer(text: string, origin: string, interruptCommand?: boolean): string | null;
 	headless: boolean;
 	emitNotice(text: string): void;
+}
+
+type ActiveToolSnapshot = NonNullable<Parameters<NonNullable<MailHost["setActiveTool"]>>[0]>;
+type ActiveToolName = ActiveToolSnapshot["tool"];
+
+const KNOWN_ACTIVE_TOOLS: ReadonlySet<ActiveToolName> = new Set([
+	"bash",
+	"run_script",
+	"verify",
+	"monitor",
+	"dispatch",
+	"gateway",
+]);
+
+interface TrackedActiveTool {
+	tool: ActiveToolName;
+	rawToolName: string;
+	foregroundCommand: boolean;
+	startedAt: number;
+	order: number;
+	lastOutputAt: number | null;
+	bytes: number | null;
+}
+
+function classifyActiveTool(toolName: string, args: unknown): ActiveToolName {
+	if (toolName === "gateway") {
+		if (args !== null && typeof args === "object" && !Array.isArray(args)) {
+			const record = args as Record<string, unknown>;
+			if (record.op === "call" && typeof record.capability === "string") {
+				const capability = record.capability.trim();
+				if (KNOWN_ACTIVE_TOOLS.has(capability as ActiveToolName)) return capability as ActiveToolName;
+			}
+		}
+		return "gateway";
+	}
+	return KNOWN_ACTIVE_TOOLS.has(toolName as ActiveToolName) ? (toolName as ActiveToolName) : "tool";
+}
+
+function isBackgroundBashCall(toolName: string, args: unknown): boolean {
+	if (args === null || typeof args !== "object" || Array.isArray(args)) return false;
+	const record = args as Record<string, unknown>;
+	if (toolName === "bash") return record.background === true;
+	if (toolName === "gateway" && record.op === "call" && record.capability === "bash") {
+		const inner = record.args;
+		return (
+			inner !== null &&
+			typeof inner === "object" &&
+			!Array.isArray(inner) &&
+			(inner as Record<string, unknown>).background === true
+		);
+	}
+	return false;
+}
+
+function isNonNegativeSafeInt(value: unknown): value is number {
+	return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
+}
+
+function extractProgressBytes(rawToolName: string, partialResult: unknown): number | null {
+	if (partialResult === null || typeof partialResult !== "object") return null;
+	const details = (partialResult as { details?: unknown }).details;
+	if (details === null || typeof details !== "object") return null;
+	const progress = (details as { progress?: unknown }).progress;
+	if (progress === null || typeof progress !== "object") return null;
+	const record = progress as Record<string, unknown>;
+	if (rawToolName === "bash") {
+		return isNonNegativeSafeInt(record.outputBytes) ? record.outputBytes : null;
+	}
+	if (rawToolName === "run_script") {
+		if (!isNonNegativeSafeInt(record.stdoutBytes) || !isNonNegativeSafeInt(record.stderrBytes)) return null;
+		const total = record.stdoutBytes + record.stderrBytes;
+		return Number.isSafeInteger(total) && total >= 0 ? total : null;
+	}
+	return null;
+}
+
+function selectActiveTool(activeTools: ReadonlyMap<string, TrackedActiveTool>): ActiveToolSnapshot | null {
+	if (activeTools.size === 0) return null;
+	let chosen: TrackedActiveTool | null = null;
+	for (const candidate of activeTools.values()) {
+		if (chosen === null) {
+			chosen = candidate;
+			continue;
+		}
+		if (candidate.foregroundCommand !== chosen.foregroundCommand) {
+			if (candidate.foregroundCommand) chosen = candidate;
+			continue;
+		}
+		if (
+			candidate.startedAt < chosen.startedAt ||
+			(candidate.startedAt === chosen.startedAt && candidate.order < chosen.order)
+		) {
+			chosen = candidate;
+		}
+	}
+	if (chosen === null) return null;
+	return {
+		tool: chosen.tool,
+		startedAt: chosen.startedAt,
+		lastOutputAt: chosen.lastOutputAt,
+		bytes: chosen.bytes,
+		others: activeTools.size - 1,
+	};
 }
 
 function runFailureNote(event: Extract<ChatLoopEvent, { type: "agent_end" }>): string | null {
@@ -162,9 +265,22 @@ export function createMailDelivery(deps: MailDeliveryDeps): () => void {
 	let afterCancel: MailDelivery[] = [];
 	/** Tasks a deadline's stop caught in the same turn as the expired one: handed back when that turn ends, not failed. */
 	const spared = new Set<string>();
+	/** Session-scoped active tool calls keyed by `toolCallId`, reduced to safe metadata for the sidecar. */
+	const activeTools = new Map<string, TrackedActiveTool>();
+	let toolOrderSeq = 0;
 	let turnInFlight = false;
 	let unsubscribe: (() => void) | null = null;
 	let unsubscribeReset: (() => void) | null = null;
+
+	const publishActiveTool = (): void => {
+		if (disposed || host === null || deps.sessionId() !== host.sessionId) return;
+		host.setActiveTool?.(selectActiveTool(activeTools));
+	};
+	const clearActiveTools = (): void => {
+		if (activeTools.size === 0) return;
+		activeTools.clear();
+		publishActiveTool();
+	};
 
 	const taskIdOf = (task: string): string => task.slice(task.indexOf("\n") + 1);
 	const spareSiblings = (expired: string): void => {
@@ -285,6 +401,43 @@ export function createMailDelivery(deps: MailDeliveryDeps): () => void {
 	};
 
 	const onEvent = (event: ChatLoopEvent): void => {
+		if (event.type === "tool_execution_start") {
+			if (typeof event.toolCallId !== "string" || event.toolCallId.length === 0) return;
+			if (deps.sessionId() !== sessionId) reconcile();
+			if (sessionId === null) return;
+			const tool = classifyActiveTool(event.toolName, event.args);
+			const backgroundBash = isBackgroundBashCall(event.toolName, event.args);
+			const directForeground = (event.toolName === "bash" && !backgroundBash) || event.toolName === "run_script";
+			const gatewayForeground =
+				event.toolName === "gateway" && !backgroundBash && (tool === "bash" || tool === "run_script");
+			activeTools.set(event.toolCallId, {
+				tool,
+				rawToolName: event.toolName,
+				foregroundCommand: directForeground || gatewayForeground,
+				startedAt: Date.now(),
+				order: ++toolOrderSeq,
+				lastOutputAt: null,
+				bytes: directForeground ? 0 : null,
+			});
+			publishActiveTool();
+			return;
+		}
+		if (event.type === "tool_execution_update") {
+			const tracked = typeof event.toolCallId === "string" ? activeTools.get(event.toolCallId) : undefined;
+			if (tracked === undefined || tracked.bytes === null) return;
+			const nextBytes = extractProgressBytes(tracked.rawToolName, event.partialResult);
+			if (nextBytes === null || nextBytes <= tracked.bytes) return;
+			tracked.bytes = nextBytes;
+			tracked.lastOutputAt = Math.max(tracked.startedAt, Date.now());
+			publishActiveTool();
+			return;
+		}
+		if (event.type === "tool_execution_end") {
+			if (typeof event.toolCallId === "string" && activeTools.delete(event.toolCallId)) {
+				publishActiveTool();
+			}
+			return;
+		}
 		if (event.type === "queued_user_turn") {
 			for (const info of inRun.values()) {
 				if (info.text === event.text && info.phase === "queued") {
@@ -299,7 +452,9 @@ export function createMailDelivery(deps: MailDeliveryDeps): () => void {
 			if (!disposed && pending.length > 0) setImmediate(pump);
 			return;
 		}
-		if (event.type !== "agent_end" || event.retryPending !== undefined) return;
+		if (event.type !== "agent_end") return;
+		clearActiveTools();
+		if (event.retryPending !== undefined) return;
 		const failure = runFailureNote(event);
 		const eventHost = host;
 		const carried = new Set<string>();
@@ -344,7 +499,11 @@ export function createMailDelivery(deps: MailDeliveryDeps): () => void {
 			try {
 				const api = deps.api();
 				unsubscribe = api.onEvent(onEvent);
-				unsubscribeReset = api.onSessionReset?.(() => reconcile()) ?? null;
+				unsubscribeReset =
+					api.onSessionReset?.(() => {
+						clearActiveTools();
+						reconcile();
+					}) ?? null;
 			} catch {
 				// The API is bound once composition returns; the next tick subscribes.
 			}
@@ -359,9 +518,11 @@ export function createMailDelivery(deps: MailDeliveryDeps): () => void {
 			noticeEntry = null;
 			queuedMail.clear();
 			spared.clear();
+			activeTools.clear();
 			inRun.clear();
 			inTurn.clear();
 			sessionId = current;
+			closing?.setActiveTool?.(null);
 			void closing?.close();
 			if (current !== null) {
 				const createdAt = Date.parse(deps.sessionCreatedAt() ?? "");
@@ -383,7 +544,12 @@ export function createMailDelivery(deps: MailDeliveryDeps): () => void {
 				}).then(
 					(opened) => {
 						if (disposed || sessionId !== current) void opened.close();
-						else host = opened;
+						else {
+							host = opened;
+							if (deps.sessionId() === current && activeTools.size > 0) {
+								opened.setActiveTool?.(selectActiveTool(activeTools));
+							}
+						}
 						pump();
 					},
 					(error: unknown) =>
@@ -416,7 +582,7 @@ export function createMailDelivery(deps: MailDeliveryDeps): () => void {
 			}
 			pending = pending.filter((delivery) => {
 				const entry = delivery.urgent
-					? deps.steer(delivery.text, delivery.origin)
+					? deps.steer(delivery.text, delivery.origin, delivery.interruptCommand === true)
 					: deps.queueFollowUp(delivery.text, delivery.origin);
 				if (entry !== null && !delivery.urgent) {
 					waiting.push({ delivery, entry });
@@ -508,6 +674,8 @@ export function createMailDelivery(deps: MailDeliveryDeps): () => void {
 		clearInterval(timer);
 		unsubscribe?.();
 		unsubscribeReset?.();
+		activeTools.clear();
+		host?.setActiveTool?.(null);
 		void host?.close();
 		host = null;
 	};

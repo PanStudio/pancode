@@ -216,6 +216,7 @@ export function toolInvokeOptions(
 		toolResultMaxBytes: deps.getSettings().context.toolResultMaxBytes,
 		abortCause: () => state.activeInterruptReason ?? state.toolProseAbortReason,
 		operatorMail: loop.queues.operatorMail,
+		commandInterrupt: loop.queues.commandInterrupt,
 		...(deps.backgroundWork !== undefined ? { backgroundWork: deps.backgroundWork } : {}),
 		...(callMatch?.toolCall.name === ToolNames.Finish
 			? (() => {

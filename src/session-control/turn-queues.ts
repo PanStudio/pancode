@@ -26,7 +26,7 @@ import type { createEngineAgent } from "../engine/agent.js";
 import type { AgentMessage } from "../engine/types.js";
 import type { LedgerDelivery } from "../lib/worker-wire/peer-data.js";
 import { createPeerDataInbox } from "../lib/worker-wire/peer-data.js";
-import type { OperatorMailChannel } from "../tools/registry/contract.js";
+import type { CommandInterruptChannel, OperatorMailChannel } from "../tools/registry/contract.js";
 import {
 	buildOperatorBatch,
 	createHandedBatches,
@@ -247,6 +247,8 @@ interface QueueEnqueueOptions {
 	operatorAuthored?: boolean;
 	/** See {@link QueuedChatMessage.wakesWaits}. */
 	wakesWaits?: boolean;
+	/** True only for explicit urgent creator or operator mail carrying foreground command-stop authority. */
+	interruptCommand?: boolean;
 	referencedPaths?: ReadonlyArray<string>;
 	/** This entry is a message already taken off the queue, such as a send-now the run refused: it keeps its identity. */
 	continues?: QueueContinuation;
@@ -376,6 +378,8 @@ interface TurnQueues {
 	hasPendingSteer(): boolean;
 	/** Cooperative wait-yield channel for pure waiting tools; driven strictly by unheld `steer` entries. */
 	readonly operatorMail: OperatorMailChannel;
+	/** Foreground command-stop channel for explicit urgent creator or operator mail. */
+	readonly commandInterrupt: CommandInterruptChannel;
 	/** True while at least one supported waiting tool is subscribed to `operatorMail`. */
 	hasActiveWaiter(): boolean;
 	/** Called when a triage round settles: wakes waiting tools at once if an unheld steer remains, else drops grace. */
@@ -605,6 +609,81 @@ function createOperatorMailController(deps: {
 	};
 }
 
+const isUnheldOperatorSteer = (entry: QueuedChatMessage): boolean =>
+	entry.kind === "steer" &&
+	entry.constraints === undefined &&
+	(entry.origin === undefined || entry.operatorAuthored === true || entry.wakesWaits === true);
+
+const fromMachine = (entry: QueuedChatMessage): boolean => entry.origin !== undefined;
+
+/**
+ * Foreground command-stop channel backed by a private `WeakSet` of owned machine steers, so stop authority never
+ * leaks into serialized queue payloads and disappears automatically if the entry is withdrawn or injected.
+ */
+function createCommandInterruptController(deps: {
+	isUnheld: () => boolean;
+	hasMatchingEntry: (predicate: (entry: QueuedChatMessage) => boolean) => boolean;
+}) {
+	const marked = new WeakSet<QueuedChatMessage>();
+	const subscribers = new Set<() => void>();
+	const isMarkedSteer = (entry: QueuedChatMessage): boolean =>
+		entry.kind === "steer" && entry.constraints === undefined && entry.origin !== undefined && marked.has(entry);
+	const pending = (): boolean => deps.isUnheld() && deps.hasMatchingEntry(isMarkedSteer);
+	const channel: CommandInterruptChannel = {
+		pending,
+		subscribe(onInterrupt) {
+			subscribers.add(onInterrupt);
+			return () => {
+				subscribers.delete(onInterrupt);
+			};
+		},
+	};
+	return {
+		channel,
+		mark(entry: OwnedQueuedMessage): void {
+			if (entry.kind === "steer" && entry.constraints === undefined && entry.origin !== undefined) marked.add(entry);
+		},
+		onSteerArrival(entry: OwnedQueuedMessage): void {
+			if (!isMarkedSteer(entry) || !pending() || subscribers.size === 0) return;
+			for (const notify of [...subscribers]) {
+				try {
+					notify();
+				} catch {
+					// One subscriber failing never stops other foreground commands from receiving the interrupt.
+				}
+			}
+		},
+	};
+}
+
+function buildOwnedEntry(
+	text: string,
+	kind: QueuedMessageKind,
+	sequence: number,
+	enqueuedAt: number,
+	nextShortId: () => number,
+	display: QueuedChatMessage["display"],
+	options: QueueEnqueueOptions | undefined,
+): OwnedQueuedMessage {
+	const paths = options?.referencedPaths ?? [];
+	return {
+		id: options?.continues?.id ?? `steer_${randomUUID().slice(0, 8)}_${sequence}`,
+		text,
+		kind,
+		enqueuedAt: options?.continues?.enqueuedAt ?? enqueuedAt,
+		shortId: options?.continues?.shortId ?? nextShortId(),
+		originalKind: options?.continues?.originalKind ?? kind,
+		revision: options?.continues?.revision ?? 1,
+		...(options?.continues?.pinned !== undefined ? { pinned: options.continues.pinned } : {}),
+		...(display ? { display } : {}),
+		...(paths.length > 0 ? { referencedPaths: [...paths] } : {}),
+		...(options?.origin !== undefined ? { origin: options.origin, pinned: true } : {}),
+		...(options?.origin !== undefined && options?.operatorAuthored === true ? { operatorAuthored: true } : {}),
+		...(options?.wakesWaits === true ? { wakesWaits: true } : {}),
+		...(options?.constraints !== undefined ? { constraints: options.constraints, pinned: true } : {}),
+	};
+}
+
 /** Host messages and peer-data blocks waiting for the next tool-batch boundary; never part of the operator queue. */
 function createHostLane(state: TurnQueuesState) {
 	const hostQueue: QueuedHostMessage[] = [];
@@ -668,18 +747,19 @@ export function createTurnQueues(deps: TurnQueuesDeps): TurnQueues {
 	const nextBatchId = (): string => `batch_${++batchSeq}`;
 	// Host messages waiting for the next tool-batch boundary.
 	const host = createHostLane(state);
-	const isUnheldOperatorSteer = (entry: QueuedChatMessage): boolean =>
-		entry.kind === "steer" &&
-		entry.constraints === undefined &&
-		(entry.origin === undefined || entry.operatorAuthored === true || entry.wakesWaits === true);
 	const mail = createOperatorMailController({
 		hasPendingSteer: () =>
 			heldFor === null && (queue.some(isUnheldOperatorSteer) || inFlight.some(isUnheldOperatorSteer)),
 		...(deps.shouldDelayMailWake !== undefined ? { shouldDelayWake: deps.shouldDelayMailWake } : {}),
 		...(deps.mailWakeGraceMs !== undefined ? { graceMs: deps.mailWakeGraceMs } : {}),
 	});
+	const cmdInterrupt = createCommandInterruptController({
+		isUnheld: () => heldFor === null,
+		hasMatchingEntry: (predicate) => queue.some(predicate) || inFlight.some(predicate),
+	});
 	const notifySteerArrival = (entry: OwnedQueuedMessage): void => {
 		if (heldFor === null && isUnheldOperatorSteer(entry)) mail.onSteerArrival(entry.pinned === true);
+		cmdInterrupt.onSteerArrival(entry);
 	};
 
 	const emitQueueUpdate = (): void => {
@@ -709,26 +789,11 @@ export function createTurnQueues(deps: TurnQueuesDeps): TurnQueues {
 		// produced it, which is the same defect the persisted echo had (issue #244).
 		if (text.trim().length === 0 || !state.streaming || !state.runtime) return null;
 		sequence += 1;
-		const paths = options?.referencedPaths ?? [];
 		// Unique across sessions: the id is the join key between the steer site's
 		// reading of this entry and the outcome rows written when it leaves.
-		const entry: OwnedQueuedMessage = {
-			id: options?.continues?.id ?? `steer_${randomUUID().slice(0, 8)}_${sequence}`,
-			text,
-			kind,
-			enqueuedAt: options?.continues?.enqueuedAt ?? now(),
-			shortId: options?.continues?.shortId ?? ++shortIdSeq,
-			originalKind: options?.continues?.originalKind ?? kind,
-			revision: options?.continues?.revision ?? 1,
-			...(options?.continues?.pinned !== undefined ? { pinned: options.continues.pinned } : {}),
-			...(display ? { display } : {}),
-			...(paths.length > 0 ? { referencedPaths: [...paths] } : {}),
-			...(options?.origin !== undefined ? { origin: options.origin, pinned: true } : {}),
-			...(options?.origin !== undefined && options?.operatorAuthored === true ? { operatorAuthored: true } : {}),
-			...(options?.wakesWaits === true ? { wakesWaits: true } : {}),
-			...(options?.constraints !== undefined ? { constraints: options.constraints, pinned: true } : {}),
-		};
+		const entry = buildOwnedEntry(text, kind, sequence, now(), () => ++shortIdSeq, display, options);
 		queuedAt.set(entry, performance.now());
+		if (options?.interruptCommand === true) cmdInterrupt.mark(entry);
 		if (heldFor === "operator" && options?.origin === undefined) typedAfterStop.add(entry);
 		if (options?.front === true) queue.unshift(entry);
 		else queue.push(entry);
@@ -737,8 +802,6 @@ export function createTurnQueues(deps: TurnQueuesDeps): TurnQueues {
 		notifySteerArrival(entry);
 		return { ...entry };
 	};
-
-	const fromMachine = (entry: QueuedChatMessage): boolean => entry.origin !== undefined;
 
 	const reportHeld = (why: QueueHoldReason): void => {
 		for (const entry of queue) {
@@ -853,6 +916,7 @@ export function createTurnQueues(deps: TurnQueuesDeps): TurnQueues {
 		hasPendingSteer: () =>
 			queue.some((entry) => entry.kind === "steer") || inFlight.some((entry) => entry.kind === "steer"),
 		operatorMail: mail.channel,
+		commandInterrupt: cmdInterrupt.channel,
 		hasActiveWaiter: mail.hasActiveWaiter,
 		notifyTriageSettled: mail.onTriageSettled,
 		removeEntry(id, reason = "removed") {
