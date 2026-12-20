@@ -4,7 +4,7 @@ Date: Sun, 20 Dec 2026 08:00:00 -0600
 Subject: [PATCH] panterm: connect Rio application, context manager, main, router and watcher
 
 diff --git a/frontends/rioterm/src/application.rs b/frontends/rioterm/src/application.rs
-index bb22a63..ff47567 100644
+index bb22a63..fdc590b 100644
 --- a/frontends/rioterm/src/application.rs
 +++ b/frontends/rioterm/src/application.rs
 @@ -1,8 +1,8 @@
@@ -336,21 +336,30 @@ index bb22a63..ff47567 100644
          if !self.config.navigation.is_native() {
              let config = &self.config;
              for url in urls {
-@@ -1354,8 +1408,72 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
+@@ -1354,8 +1408,87 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
              None => return,
          };
 
 +        use crate::screen::panterm::FrameInput;
-+        if matches!(event, WindowEvent::Resized(_) | WindowEvent::RedrawRequested) {
-+            route.window.screen.sync_window_chrome(&route.window.winit_window);
-+        }
++        let chrome_changed = if matches!(
++            event,
++            WindowEvent::Resized(_) | WindowEvent::RedrawRequested
++        ) {
++            route
++                .window
++                .screen
++                .sync_window_chrome(&route.window.winit_window)
++        } else {
++            false
++        };
 +        let event = match route.window.screen.frame_input(&event, &route.window.winit_window) {
 +            FrameInput::Pass => event,
 +            FrameInput::Handled => {
 +                if matches!(
 +                    &event,
 +                    WindowEvent::CursorMoved { .. } | WindowEvent::CursorLeft { .. }
-+                ) && route.window.screen.clear_sidebar_hover()
++                ) && (route.window.screen.clear_sidebar_hover()
++                    | route.window.screen.clear_header_hover())
 +                {
 +                    route.request_overlay_redraw();
 +                }
@@ -358,6 +367,7 @@ index bb22a63..ff47567 100644
 +            }
 +            FrameInput::Close => WindowEvent::CloseRequested,
 +        };
++        let _ = route.window.screen.take_float_damage();
 +        if matches!(
 +            &event,
 +            WindowEvent::MouseInput { .. }
@@ -371,7 +381,12 @@ index bb22a63..ff47567 100644
 +            &route.window.winit_window,
 +            &mut self.router.clipboard,
 +        ) {
-+            match route.window.screen.take_sidebar_damage() {
++            match route
++                .window
++                .screen
++                .take_float_damage()
++                .or_else(|| route.window.screen.take_sidebar_damage())
++            {
 +                Some(crate::renderer::island::SidebarDamage::Unchanged) => {}
 +                Some(crate::renderer::island::SidebarDamage::Overlay) => {
 +                    route.request_overlay_redraw();
@@ -409,7 +424,7 @@ index bb22a63..ff47567 100644
                  // macOS: Cmd+Q quit confirmation is handled by
                  // `applicationShouldTerminate` in rio-window.
                  // Windows: per-window close confirmation is handled
-@@ -1364,6 +1482,7 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
+@@ -1364,6 +1497,7 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
                  // Either way, by the time we see `CloseRequested`
                  // the user has already confirmed — just close.
                  if cfg!(any(target_os = "macos", target_os = "windows")) {
@@ -417,7 +432,7 @@ index bb22a63..ff47567 100644
                      self.router.routes.remove(&window_id);
                      if self.router.routes.is_empty() {
                          event_loop.exit();
-@@ -1375,6 +1494,7 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
+@@ -1375,6 +1509,7 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
                      route.confirm_quit();
                      return;
                  } else {
@@ -425,7 +440,7 @@ index bb22a63..ff47567 100644
                      self.router.routes.remove(&window_id);
                  }
 
-@@ -1515,6 +1635,7 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
+@@ -1515,10 +1650,14 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
                                      );
                                      route.window.screen.resize_state =
                                          Some(crate::layout::ResizeState {
@@ -433,7 +448,14 @@ index bb22a63..ff47567 100644
                                              border,
                                              start_pos,
                                              original_sizes: (size_a, size_b),
-@@ -1547,7 +1668,7 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
+                                         });
++                                    if route.window.screen.clear_header_hover() {
++                                        route.request_overlay_redraw();
++                                    }
+                                     return;
+                                 }
+                             }
+@@ -1547,7 +1686,7 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
                              }
 
                              let handled_by_island =
@@ -442,7 +464,13 @@ index bb22a63..ff47567 100644
                                      &route.window.winit_window,
                                      &mut self.router.clipboard,
                                      false,
-@@ -1579,7 +1700,7 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
+@@ -1574,12 +1713,13 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
+                             }
+
+                             if route.window.screen.handle_scrollbar_click() {
++                                route.window.screen.clear_header_hover();
+                                 route.request_redraw();
+                                 return;
                              }
                          } else if let MouseButton::Right = button {
                              let handled_by_island =
@@ -451,7 +479,7 @@ index bb22a63..ff47567 100644
                                      &route.window.winit_window,
                                      &mut self.router.clipboard,
                                      true,
-@@ -1681,7 +1802,7 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
+@@ -1681,7 +1821,7 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
                                  .as_ref()
                                  .is_some_and(|i| i.is_dragging())
                          {
@@ -460,15 +488,21 @@ index bb22a63..ff47567 100644
                              if started {
                                  route.request_redraw();
                                  return;
-@@ -1787,6 +1908,7 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
+@@ -1787,8 +1927,11 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
              }
 
              WindowEvent::CursorLeft { .. } => {
+-                if route.window.screen.clear_close_button_hover() {
+-                    route.request_redraw();
 +                route.window.screen.mouse.inside_window = false;
-                 if route.window.screen.clear_close_button_hover() {
-                     route.request_redraw();
++                if route.window.screen.clear_header_hover()
++                    | route.window.screen.clear_sidebar_hover()
++                {
++                    route.request_overlay_redraw();
                  }
-@@ -1808,6 +1930,7 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
+             }
+
+@@ -1808,10 +1951,14 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
                  route.window.screen.mouse.x = x;
                  route.window.screen.mouse.y = y;
                  route.window.screen.mouse.raw_y = position.y;
@@ -476,11 +510,35 @@ index bb22a63..ff47567 100644
 
                  if route.path != RoutePath::Terminal
                      || route.window.screen.renderer.confirm_quit.is_active()
-@@ -1908,13 +2031,13 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
+                 {
++                    if route.window.screen.clear_header_hover() {
++                        route.request_overlay_redraw();
++                    }
+                     route.window.winit_window.set_cursor(CursorIcon::Default);
+                     return;
+                 }
+@@ -1828,6 +1975,7 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
+                         .renderer
+                         .assistant
+                         .hover(mx, my, win_w, scale)
++                        | route.window.screen.clear_header_hover()
+                     {
+                         route.request_overlay_redraw();
+                     }
+@@ -1859,6 +2007,7 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
+                         .renderer
+                         .command_palette
+                         .hover(mx, my, win_w, scale)
++                        | route.window.screen.clear_header_hover()
+                     {
+                         route.request_overlay_redraw();
+                     }
+@@ -1908,14 +2057,16 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
                          .is_some_and(|i| i.is_dragging())
                  {
                      let scale = route.window.screen.sugarloaf.scale_factor();
 -                    route.window.screen.handle_tab_drag_move(x as f32 / scale);
++                    route.window.screen.clear_header_hover();
 +                    route.window.screen.handle_strip_drag_move(x as f32 / scale);
                      route.window.winit_window.set_cursor(CursorIcon::Default);
                      route.request_redraw();
@@ -488,11 +546,27 @@ index bb22a63..ff47567 100644
                  }
 
 -                if route.window.screen.update_close_button_hover(x, y) {
-+                if route.window.screen.update_strip_hover(x, y) {
-                     route.request_redraw();
+-                    route.request_redraw();
++                let header_hover = route.window.screen.update_strip_hover(x, y);
++                if header_hover.changed {
++                    route.request_overlay_redraw();
                  }
 
-@@ -1942,8 +2065,14 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
+                 // The macOS full-size content view keeps this band as custom
+@@ -1927,7 +2078,11 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
+                 let num_tabs = route.window.screen.ctx().len();
+                 let nav = &route.window.screen.renderer.navigation;
+                 if nav.chrome_band_reserved(num_tabs) && y <= island_height_px {
+-                    route.window.winit_window.set_cursor(CursorIcon::Default);
++                    route.window.winit_window.set_cursor(if header_hover.actionable {
++                        CursorIcon::Pointer
++                    } else {
++                        CursorIcon::Default
++                    });
+                     return;
+                 }
+
+@@ -1942,8 +2097,14 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
                  }
 
                  // Handle panel border resize
@@ -509,17 +583,48 @@ index bb22a63..ff47567 100644
                      let current_pos = match state.border.direction {
                          crate::layout::BorderDirection::Vertical => x as f32,
                          crate::layout::BorderDirection::Horizontal => y as f32,
-@@ -1962,6 +2091,7 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
+@@ -1951,7 +2112,7 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
+                     let delta = current_pos - state.start_pos;
+                     let border = state.border;
+                     let original_sizes = state.original_sizes;
+-                    route
++                    let changed = route
+                         .window
+                         .screen
+                         .context_manager
+@@ -1962,9 +2123,6 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
                              delta,
                              &mut route.window.screen.sugarloaf,
                          );
-+                    crate::panterm_control::changed();
-                     // Dragging a split divider displaces panel origins;
-                     // that is layout, not cursor travel.
-                     route.window.screen.renderer.trail_cursor.snap();
-@@ -2120,28 +2250,13 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
+-                    // Dragging a split divider displaces panel origins;
+-                    // that is layout, not cursor travel.
+-                    route.window.screen.renderer.trail_cursor.snap();
+                     let cursor = match border.direction {
+                         crate::layout::BorderDirection::Vertical => CursorIcon::ColResize,
+                         crate::layout::BorderDirection::Horizontal => {
+@@ -1972,8 +2130,14 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
+                         }
+                     };
+                     route.window.winit_window.set_cursor(cursor);
+-                    route.window.screen.context_manager.request_render();
+-                    route.request_redraw();
++                    if changed {
++                        crate::panterm_control::changed();
++                        // Dragging a split divider displaces panel origins;
++                        // that is layout, not cursor travel.
++                        route.window.screen.renderer.trail_cursor.snap();
++                        route.window.screen.context_manager.request_render();
++                        route.request_redraw();
++                    }
+                     return;
+                 }
 
-                 match delta {
+@@ -2118,48 +2282,34 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
+                     route.window.winit_window.set_cursor_visible(true);
+                 }
+
+-                match delta {
++                let changed = match delta {
                      MouseScrollDelta::LineDelta(columns, lines) => {
 -                        // One wheel notch is one line/column. Convert
 -                        // with the cell size: scroll() divides the
@@ -536,43 +641,127 @@ index bb22a63..ff47567 100644
 -                                .screen
 -                                .scroll(new_scroll_px_x as f64, new_scroll_px_y as f64);
 -                        }
-+                        route.window.screen.scroll_lines(columns, lines);
++                        route.window.screen.scroll_lines(columns, lines)
                      }
-                     MouseScrollDelta::PixelDelta(mut lpos) => {
-                         match phase {
-                             TouchPhase::Started => {
-                                 // Reset offset to zero.
+-                    MouseScrollDelta::PixelDelta(mut lpos) => {
+-                        match phase {
+-                            TouchPhase::Started => {
+-                                // Reset offset to zero.
 -                                route.window.screen.mouse.accumulated_scroll =
 -                                    Default::default();
-+                                route.window.screen.reset_mouse();
++                    MouseScrollDelta::PixelDelta(mut lpos) => match phase {
++                        TouchPhase::Started => {
++                            // Reset offset to zero.
++                            route.window.screen.reset_mouse();
++                            false
++                        }
++                        TouchPhase::Moved => {
++                            // When the angle between (x, 0) and (x, y) is lower than ~25 degrees
++                            // (cosine is larger that 0.9) we consider this scrolling as horizontal.
++                            if lpos.x.abs() / lpos.x.hypot(lpos.y) > 0.9 {
++                                lpos.y = 0.;
++                            } else {
++                                lpos.x = 0.;
                              }
-                             TouchPhase::Moved => {
-                                 // When the angle between (x, 0) and (x, y) is lower than ~25 degrees
-@@ -2277,6 +2392,9 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
+-                            TouchPhase::Moved => {
+-                                // When the angle between (x, 0) and (x, y) is lower than ~25 degrees
+-                                // (cosine is larger that 0.9) we consider this scrolling as horizontal.
+-                                if lpos.x.abs() / lpos.x.hypot(lpos.y) > 0.9 {
+-                                    lpos.y = 0.;
+-                                } else {
+-                                    lpos.x = 0.;
+-                                }
 
-                 let focus_changed = route.window.is_focused != focused;
-                 route.window.is_focused = focused;
-+                if focus_changed {
-+                    crate::panterm_control::changed();
+-                                route.window.screen.scroll(lpos.x, lpos.y);
+-                            }
+-                            _ => (),
++                            route.window.screen.scroll(lpos.x, lpos.y)
+                         }
+-                    }
+-                }
++                        _ => false,
++                    },
++                };
+
+-                route.request_redraw();
++                if changed {
++                    route.request_redraw();
 +                }
+             }
+
+             WindowEvent::KeyboardInput {
+@@ -2271,30 +2421,59 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
+             }
+
+             WindowEvent::Focused(focused) => {
+-                if self.config.hide_cursor_when_typing {
+-                    route.window.winit_window.set_cursor_visible(true);
+-                }
+-
+-                let focus_changed = route.window.is_focused != focused;
++                let plan = plan_focus_event(
++                    route.window.is_focused,
++                    route.window.focus_seen,
++                    focused,
++                );
+                 route.window.is_focused = focused;
                  route.window.focus_seen = true;
 
                  // Focus is a cheap checkpoint to catch backing-scale changes
-@@ -2294,6 +2412,13 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
-                     route.request_redraw();
+                 // whose ScaleFactorChanged never arrived (sleep/wake display
+                 // reconfiguration).
+-                if focused
++                let scale_changed = plan.check_scale
+                     && route
+                         .window
+                         .screen
+-                        .reconcile_scale(&route.window.winit_window)
+-                {
++                        .reconcile_scale(&route.window.winit_window);
++                if scale_changed {
+                     route.window.update_vblank_interval();
+-                    route.request_redraw();
+-                } else if focus_changed {
+-                    route.request_redraw();
                  }
 
++                if !plan.apply_focus {
++                    if scale_changed {
++                        route.request_redraw();
++                    }
++                    return;
++                }
++
++                if self.config.hide_cursor_when_typing {
++                    route.window.winit_window.set_cursor_visible(true);
++                }
++
++                if plan.focus_changed {
++                    crate::panterm_control::changed();
++                }
++
 +                if focused {
 +                    route.window.sync_refresh_rate();
 +                }
 +
-+                if !focused && route.window.screen.on_window_blur() {
-+                    route.window.winit_window.set_cursor(CursorIcon::Default);
++                let mut hover_cleared = false;
++                if !focused {
++                    hover_cleared = route.window.screen.clear_header_hover();
++                    if route.window.screen.on_window_blur() {
++                        route.window.winit_window.set_cursor(CursorIcon::Default);
++                    }
 +                }
                  route.window.screen.on_focus_change(focused);
++
++                if scale_changed || plan.focus_changed {
++                    route.request_redraw();
++                } else if hover_cleared {
++                    route.request_overlay_redraw();
++                }
              }
 
-@@ -2313,6 +2438,7 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
+             WindowEvent::Occluded(occluded) => {
+@@ -2313,6 +2492,7 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
                      {
                          route.window.update_vblank_interval();
                      }
@@ -580,7 +769,7 @@ index bb22a63..ff47567 100644
                      // An idle terminal produces no PTY traffic to trigger the
                      // deferred post-occlusion render; request it directly.
                      route.request_redraw();
-@@ -2342,12 +2468,20 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
+@@ -2342,16 +2522,46 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
                  route.window.screen.paste(&(path + " "), true);
              }
 
@@ -594,14 +783,44 @@ index bb22a63..ff47567 100644
                      return;
                  }
 
-                 route.window.screen.resize(new_size);
-+                crate::panterm_control::changed();
-+                route.window.note_geometry();
-+                route.window.sync_refresh_rate();
-                 if self.title_tracks_size {
-                     route.window.screen.refresh_titles();
+-                route.window.screen.resize(new_size);
+-                if self.title_tracks_size {
+-                    route.window.screen.refresh_titles();
++                let scale_changed = route
++                    .window
++                    .screen
++                    .reconcile_scale(&route.window.winit_window);
++                let cur = route.window.screen.sugarloaf.window_size();
++                let current_size =
++                    (cur.width.round() as u32, cur.height.round() as u32);
++                let plan = plan_resize_event(
++                    current_size,
++                    (new_size.width, new_size.height),
++                    chrome_changed,
++                    scale_changed,
++                );
++                if scale_changed {
++                    route.window.update_vblank_interval();
++                }
++                if plan.run_resize {
++                    route.window.screen.resize(new_size);
++                }
++                if plan.run_resize || scale_changed {
++                    crate::panterm_control::changed();
++                    route.window.note_geometry();
++                    route.window.sync_refresh_rate();
++                    if self.title_tracks_size {
++                        route.window.screen.refresh_titles();
++                    }
++                    route.request_redraw();
++                } else if plan.request_redraw {
++                    route.request_overlay_redraw();
                  }
-@@ -2363,7 +2497,10 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
+-                route.request_redraw();
+             }
+
+             WindowEvent::ScaleFactorChanged {
+@@ -2363,7 +2573,10 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
                      .window
                      .screen
                      .set_scale(scale, route.window.winit_window.inner_size());
@@ -612,7 +831,7 @@ index bb22a63..ff47567 100644
                  route.request_redraw();
              }
 
-@@ -2421,10 +2558,12 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
+@@ -2421,10 +2634,12 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
                  }
 
                  #[cfg(target_os = "windows")]
@@ -628,7 +847,7 @@ index bb22a63..ff47567 100644
                      use rio_window::platform::windows::WindowExtWindows;
                      route.window.winit_window.set_cloaked(false);
                      route.window.initial_frame_rendered = true;
-@@ -2477,7 +2616,30 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
+@@ -2477,7 +2692,30 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
              event_loop.exit();
              return;
          }
@@ -660,7 +879,7 @@ index bb22a63..ff47567 100644
              Some(instant) => ControlFlow::WaitUntil(instant),
              None => ControlFlow::Wait,
          };
-@@ -2485,6 +2647,10 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
+@@ -2485,6 +2723,10 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
      }
 
      fn open_config(&mut self, event_loop: &ActiveEventLoop) {
@@ -671,7 +890,7 @@ index bb22a63..ff47567 100644
          if self.config.navigation.open_config_with_split {
              self.router.open_config_split(&self.config);
          } else {
-@@ -2496,13 +2662,18 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
+@@ -2496,13 +2738,18 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
          }
      }
 
@@ -694,7 +913,7 @@ index bb22a63..ff47567 100644
              Some(window_id) => window_id,
              None => return,
          };
-@@ -2512,27 +2683,48 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
+@@ -2512,27 +2759,48 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
              None => return,
          };
 
@@ -758,7 +977,7 @@ index bb22a63..ff47567 100644
          // Ensure that all the windows are dropped, so the destructors for
          // Renderer and contexts ran.
          self.router.routes.clear();
-@@ -2541,6 +2733,9 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
+@@ -2541,6 +2809,9 @@ impl ApplicationHandler<EventPayload> for Application<'_> {
          // replace it with a safe no-op placeholder.
          self.router.clipboard = Clipboard::new_nop();
 
@@ -767,6 +986,158 @@ index bb22a63..ff47567 100644
 +        crate::panterm_tray::remove();
          std::process::exit(0);
      }
+ }
+@@ -2617,9 +2888,57 @@ where
+     Ok(())
+ }
+
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++struct FocusEventPlan {
++    apply_focus: bool,
++    focus_changed: bool,
++    check_scale: bool,
++}
++
++fn plan_focus_event(
++    last_focused: bool,
++    focus_seen: bool,
++    focused: bool,
++) -> FocusEventPlan {
++    let focus_changed = last_focused != focused;
++    FocusEventPlan {
++        apply_focus: !focus_seen || focus_changed,
++        focus_changed,
++        check_scale: focused,
++    }
++}
++
++#[derive(Clone, Copy, Debug, PartialEq, Eq)]
++struct ResizeEventPlan {
++    run_resize: bool,
++    request_redraw: bool,
++}
++
++fn plan_resize_event(
++    current_size: (u32, u32),
++    new_size: (u32, u32),
++    chrome_changed: bool,
++    scale_changed: bool,
++) -> ResizeEventPlan {
++    if new_size.0 == 0 || new_size.1 == 0 {
++        return ResizeEventPlan {
++            run_resize: false,
++            request_redraw: false,
++        };
++    }
++    let size_changed = current_size != new_size;
++    ResizeEventPlan {
++        run_resize: size_changed,
++        request_redraw: size_changed || chrome_changed || scale_changed,
++    }
++}
++
+ #[cfg(test)]
+ mod tests {
+-    use super::format_duration;
++    use super::{
++        format_duration, plan_focus_event, plan_resize_event, FocusEventPlan,
++        ResizeEventPlan,
++    };
+     use std::time::Duration;
+
+     #[test]
+@@ -2641,4 +2960,92 @@ mod tests {
+         assert_eq!(format_duration(Duration::from_micros(1_000_500)), "1s 1ms");
+         assert_eq!(format_duration(Duration::from_micros(400)), "0ms");
+     }
++
++    #[test]
++    fn duplicate_focus_and_resize_are_quiet() {
++        // First focus event always applies even when initial state matches.
++        assert_eq!(
++            plan_focus_event(true, false, true),
++            FocusEventPlan {
++                apply_focus: true,
++                focus_changed: false,
++                check_scale: true,
++            }
++        );
++
++        // Duplicate Focused(true) skips focus side effects while keeping scale check.
++        assert_eq!(
++            plan_focus_event(true, true, true),
++            FocusEventPlan {
++                apply_focus: false,
++                focus_changed: false,
++                check_scale: true,
++            }
++        );
++
++        // Duplicate Focused(false) is completely quiet.
++        assert_eq!(
++            plan_focus_event(false, true, false),
++            FocusEventPlan {
++                apply_focus: false,
++                focus_changed: false,
++                check_scale: false,
++            }
++        );
++
++        // Real focus transition applies side effects and marks changed.
++        assert_eq!(
++            plan_focus_event(true, true, false),
++            FocusEventPlan {
++                apply_focus: true,
++                focus_changed: true,
++                check_scale: false,
++            }
++        );
++
++        // Identical physical resize with unchanged chrome and scale is quiet.
++        assert_eq!(
++            plan_resize_event((1280, 720), (1280, 720), false, false),
++            ResizeEventPlan {
++                run_resize: false,
++                request_redraw: false,
++            }
++        );
++
++        // Identical physical resize after a chrome change requests overlay redraw only.
++        assert_eq!(
++            plan_resize_event((1280, 720), (1280, 720), true, false),
++            ResizeEventPlan {
++                run_resize: false,
++                request_redraw: true,
++            }
++        );
++
++        // Scale reconciliation at identical post-scale size requests redraw without re-resizing.
++        assert_eq!(
++            plan_resize_event((1280, 720), (1280, 720), false, true),
++            ResizeEventPlan {
++                run_resize: false,
++                request_redraw: true,
++            }
++        );
++
++        // Actual physical size change runs resize and redraw.
++        assert_eq!(
++            plan_resize_event((1280, 720), (1440, 900), false, false),
++            ResizeEventPlan {
++                run_resize: true,
++                request_redraw: true,
++            }
++        );
++
++        // Zero-sized resize is ignored.
++        assert_eq!(
++            plan_resize_event((1280, 720), (0, 720), true, true),
++            ResizeEventPlan {
++                run_resize: false,
++                request_redraw: false,
++            }
++        );
++    }
  }
 diff --git a/frontends/rioterm/src/context/mod.rs b/frontends/rioterm/src/context/mod.rs
 index da4a544..09cf1fb 100644

@@ -14,7 +14,7 @@ index 408f03d..69af9b9 100644
 +mod panterm_backend;
 +#[cfg(feature = "wgpu")]
  pub mod webgpu;
- 
+
  use crate::sugarloaf::{SugarloafBackend, SugarloafWindow};
 diff --git a/sugarloaf/src/context/panterm_backend.rs b/sugarloaf/src/context/panterm_backend.rs
 new file mode 100644
@@ -132,7 +132,7 @@ index 6b3be34..35f2dee 100644
 @@ -1047,19 +1047,20 @@ impl Drop for VulkanContext {
  // Pipeline cache (load on `new`, save on `Drop`)
  // =======================================================================
- 
+
 -/// Path to the on-disk pipeline cache. Returns `None` if neither
 -/// `XDG_CACHE_HOME` nor `HOME` is set.
 +static VULKAN_CACHE_DIR: std::sync::OnceLock<std::path::PathBuf> =
@@ -160,7 +160,7 @@ index 6b3be34..35f2dee 100644
 +        .get()
 +        .map(|dir| dir.join("sugarloaf-vulkan.cache"))
  }
- 
+
  fn create_pipeline_cache(device: &Device) -> vk::PipelineCache {
 diff --git a/sugarloaf/src/context/webgpu.rs b/sugarloaf/src/context/webgpu.rs
 index 1e37f44..16c134d 100644
@@ -173,12 +173,12 @@ index 1e37f44..16c134d 100644
 +    pub(crate) grid_pipelines:
 +        std::sync::OnceLock<std::sync::Arc<crate::grid::webgpu::WgpuGridPipelines>>,
  }
- 
+
  impl<'a> WgpuContext<'a> {
 @@ -25,6 +27,24 @@ impl<'a> WgpuContext<'a> {
          let size = sugarloaf_window.size;
          let scale = sugarloaf_window.scale;
- 
+
 +        if let Some((surface, adapter, device, queue)) =
 +            crate::context::panterm_backend::try_dx12_first(
 +                sugarloaf_window,
@@ -203,7 +203,7 @@ index 1e37f44..16c134d 100644
 @@ -170,6 +190,18 @@ impl<'a> WgpuContext<'a> {
              }
          };
- 
+
 +        Self::from_parts(size, scale, renderer_config, surface, adapter, device, queue)
 +    }
 +
@@ -218,7 +218,7 @@ index 1e37f44..16c134d 100644
 +    ) -> WgpuContext<'a> {
          let adapter_info = adapter.get_info();
          tracing::info!("Selected adapter: {:?}", adapter_info);
- 
+
 @@ -251,6 +283,7 @@ impl<'a> WgpuContext<'a> {
              supports_f16: false,
              colorspace: renderer_config.colorspace,
@@ -226,7 +226,7 @@ index 1e37f44..16c134d 100644
 +            grid_pipelines: std::sync::OnceLock::new(),
          }
      }
- 
+
 diff --git a/sugarloaf/src/grid/cpu.rs b/sugarloaf/src/grid/cpu.rs
 index 4e53f99..5a7c23d 100644
 --- a/sugarloaf/src/grid/cpu.rs
@@ -268,7 +268,7 @@ index 4e53f99..5a7c23d 100644
 @@ -473,8 +484,17 @@ impl CpuGridRenderer {
                      color = cursor_fg;
                  }
- 
+
 -                let ax = glyph.glyph_pos[0] as usize;
 -                let ay = glyph.glyph_pos[1] as usize;
 +                let dx = (left - glyph_x).max(0);
@@ -282,7 +282,7 @@ index 4e53f99..5a7c23d 100644
 +                let ay = glyph.glyph_pos[1] as usize + dy as usize;
 +                let glyph_x = glyph_x + dx;
 +                let glyph_y = glyph_y + dy;
- 
+
                  if glyph.atlas == CellText::ATLAS_COLOR {
                      blit_color(
 diff --git a/sugarloaf/src/grid/mod.rs b/sugarloaf/src/grid/mod.rs
@@ -292,7 +292,7 @@ index bdf28ac..46fed93 100644
 @@ -34,6 +34,33 @@ use crate::context::{Context, ContextType};
  pub use atlas::{AtlasSlot, GlyphKey, RasterizedGlyph};
  pub use cell::{CellBg, CellText, GridUniforms};
- 
+
 +/// One ordered surface. A backdrop clears and clips its own physical pixel
 +/// rectangle before any of the surface's images or cells are composited.
 +pub struct GridFrame<'a> {
@@ -334,7 +334,7 @@ index bdf28ac..46fed93 100644
 +            r.render_bg(buf, buf_w, buf_h, uniforms, clip);
          }
      }
- 
+
 @@ -283,9 +311,10 @@ impl GridRenderer {
          buf_w: u32,
          buf_h: u32,
@@ -346,7 +346,7 @@ index bdf28ac..46fed93 100644
 +            r.render_text(buf, buf_w, buf_h, uniforms, clip);
          }
      }
- 
+
 diff --git a/sugarloaf/src/grid/vulkan.rs b/sugarloaf/src/grid/vulkan.rs
 index 23b7493..00e1e13 100644
 --- a/sugarloaf/src/grid/vulkan.rs
@@ -354,14 +354,14 @@ index 23b7493..00e1e13 100644
 @@ -28,16 +28,14 @@ const TEXT_FRAG_SPV: &[u8] =
  /// Metal layout so the CPU emit code is byte-identical.
  const CURSOR_ROW_SLOTS: usize = 2;
- 
+
 -/// Per-page atlas side. 2048² @ R8 = 4 MiB; @ RGBA8 = 16 MiB. Pages
 +/// Per-page atlas side. 512² @ R8 = 256 KiB; @ RGBA8 = 1 MiB. Pages
  /// are never resized at runtime; this is the side every page is
  /// created at.
 -const ATLAS_PAGE_SIZE: u16 = 2048;
 +const ATLAS_PAGE_SIZE: u16 = 512;
- 
+
 -/// Cap on pages per kind. 16 pages × 2048² = 64 M pixels, matching the
 -/// effective area of an 8192² atlas while keeping each page small
 -/// enough to allocate on demand without ever touching an in-use image.
@@ -370,7 +370,7 @@ index 23b7493..00e1e13 100644
 +/// Cap on pages per kind. 32 pages × 512² = 8 M pixels per pane,
 +/// allocated on demand without pinning 4 MiB per idle split.
 +const MAX_PAGES: usize = 32;
- 
+
  /// One pending glyph upload — `bytes` were copied at insert time, so
  /// the rasterizer's buffer can be reused immediately. Drained by
 @@ -124,8 +122,6 @@ pub struct VulkanGlyphAtlas {
@@ -380,7 +380,7 @@ index 23b7493..00e1e13 100644
 -    queue: vk::Queue,
 -    queue_family_index: u32,
  }
- 
+
  impl VulkanGlyphAtlas {
 @@ -142,7 +138,6 @@ impl VulkanGlyphAtlas {
              descriptor_pool,
@@ -389,7 +389,7 @@ index 23b7493..00e1e13 100644
 -            true,
          )
      }
- 
+
 @@ -159,7 +154,6 @@ impl VulkanGlyphAtlas {
              descriptor_pool,
              descriptor_set_layout,
@@ -397,7 +397,7 @@ index 23b7493..00e1e13 100644
 -            false,
          )
      }
- 
+
 @@ -171,37 +165,18 @@ impl VulkanGlyphAtlas {
          descriptor_pool: vk::DescriptorPool,
          descriptor_set_layout: vk::DescriptorSetLayout,
@@ -437,10 +437,10 @@ index 23b7493..00e1e13 100644
 -            queue_family_index,
          }
      }
- 
+
 @@ -346,13 +321,14 @@ impl VulkanGlyphAtlas {
          }
- 
+
          // No existing page fit — append a new one (within the cap).
 -        if self.pages.len() >= MAX_PAGES {
 +        if self.pages.len() >= MAX_PAGES
@@ -459,7 +459,7 @@ index 23b7493..00e1e13 100644
 @@ -393,50 +369,21 @@ impl VulkanGlyphAtlas {
      }
  }
- 
+
 -/// Allocate a fresh atlas page: create the image + view, transition
 -/// it to `SHADER_READ_ONLY_OPTIMAL` via a oneshot submit, allocate a
 -/// descriptor set from `pool`, and point that set at the image +
@@ -525,7 +525,7 @@ index 23b7493..00e1e13 100644
 @@ -523,57 +470,6 @@ fn allocate_atlas_page_image(shared: &Arc<VkShared>, format: vk::Format) -> Vulk
      }
  }
- 
+
 -/// Build, submit, and wait on a one-shot command buffer. Inline
 -/// equivalent of `VulkanContext::submit_oneshot` for callers that
 -/// only hold an `Arc<VkShared>` plus the queue handles — used by
@@ -583,7 +583,7 @@ index 23b7493..00e1e13 100644
 @@ -598,6 +494,125 @@ fn update_page_descriptor_set(
      unsafe { device.update_descriptor_sets(&[write], &[]) };
  }
- 
+
 +/// What every grid on one device draws with: the descriptor set
 +/// layouts, the two pipelines and the sampler depend only on the
 +/// device and its swapchain format, so one set serves all panes
@@ -707,9 +707,9 @@ index 23b7493..00e1e13 100644
      /// Shared device handle. Cloned from `VulkanContext` at
      /// construction so this renderer's `Drop` can call `destroy_*` on
 @@ -619,11 +634,12 @@ pub struct VulkanGridRenderer {
- 
+
      uniform_buffers: [VulkanBuffer; FRAMES_IN_FLIGHT],
- 
+
 +    /// Layouts, pipelines and the sampler, shared by every grid on
 +    /// this device.
 +    pipelines: Arc<GridPipelines>,
@@ -719,13 +719,13 @@ index 23b7493..00e1e13 100644
      bg_descriptor_sets: [vk::DescriptorSet; FRAMES_IN_FLIGHT],
 -    bg_pipeline_layout: vk::PipelineLayout,
 -    bg_pipeline: vk::Pipeline,
- 
+
      fg_rows: Vec<Vec<CellText>>,
      fg_staging: Vec<CellText>,
 @@ -637,18 +653,10 @@ pub struct VulkanGridRenderer {
      /// by `render_text` to emit one draw per bucket.
      fg_buckets: [Vec<TextBucket>; FRAMES_IN_FLIGHT],
- 
+
 -    text_uniform_descriptor_set_layout: vk::DescriptorSetLayout,
 -    /// Layout for one atlas page's descriptor set (a single combined
 -    /// image+sampler at binding 0). Shared across all pages of both
@@ -738,13 +738,13 @@ index 23b7493..00e1e13 100644
 -    text_pipeline_layout: vk::PipelineLayout,
 -    text_pipeline: vk::Pipeline,
 -    sampler: vk::Sampler,
- 
+
      pub atlas_grayscale: VulkanGlyphAtlas,
      pub atlas_color: VulkanGlyphAtlas,
 @@ -669,12 +677,12 @@ impl VulkanGridRenderer {
              )
          });
- 
+
 -        let bg_descriptor_set_layout = create_bg_descriptor_set_layout(device);
 +        let pipelines = GridPipelines::for_device(ctx);
          let bg_descriptor_pool = create_bg_descriptor_pool(device);
@@ -769,7 +769,7 @@ index 23b7493..00e1e13 100644
 -            bg_pipeline_layout,
 -            ctx.swapchain_format(),
 -        );
- 
+
 -        // Text pipeline plumbing — built BEFORE the atlases so each
 +        // Text descriptor pool — built BEFORE the atlases so each
          // atlas can allocate its initial page's descriptor set from
@@ -780,7 +780,7 @@ index 23b7493..00e1e13 100644
 -        let text_atlas_descriptor_set_layout =
 -            create_text_atlas_descriptor_set_layout(device);
          let text_descriptor_pool = create_text_descriptor_pool(device);
- 
+
          let text_uniform_descriptor_sets = allocate_descriptor_sets(
              device,
              text_descriptor_pool,
@@ -828,7 +828,7 @@ index 23b7493..00e1e13 100644
 +            pipelines.text_atlas_descriptor_set_layout,
 +            pipelines.sampler,
          );
- 
+
          let bg_len = (cols as usize) * (rows as usize);
 @@ -761,11 +733,9 @@ impl VulkanGridRenderer {
              bg_dirty: [true; FRAMES_IN_FLIGHT],
@@ -944,15 +944,15 @@ index 91a3c13..2ccbcfd 100644
 +++ b/sugarloaf/src/grid/webgpu.rs
 @@ -10,15 +10,62 @@
  //! `CellText`, grayscale glyph atlas, instanced quad draws.
- 
+
  use rustc_hash::FxHashMap;
 +use std::sync::Arc;
- 
+
  use super::atlas::{AtlasSlot, GlyphKey, RasterizedGlyph};
  use super::cell::{CellBg, CellText, GridUniforms};
  use crate::context::webgpu::WgpuContext;
  use crate::renderer::image_cache::atlas::AtlasAllocator;
- 
+
 -const FRAMES_IN_FLIGHT: usize = 3;
  const CURSOR_ROW_SLOTS: usize = 2;
 -const ATLAS_SIZE: u32 = 2048;
@@ -1004,7 +1004,7 @@ index 91a3c13..2ccbcfd 100644
 +            .clone()
 +    }
 +}
- 
+
  pub struct WgpuGlyphAtlas {
      texture: wgpu::Texture,
 @@ -27,6 +74,7 @@ pub struct WgpuGlyphAtlas {
@@ -1013,7 +1013,7 @@ index 91a3c13..2ccbcfd 100644
      bytes_per_pixel: u32,
 +    label: &'static str,
  }
- 
+
  impl WgpuGlyphAtlas {
 @@ -36,6 +84,7 @@ impl WgpuGlyphAtlas {
              queue,
@@ -1108,24 +1108,24 @@ index 91a3c13..2ccbcfd 100644
 +        self.allocator.grow_to(side, side);
 +        true
      }
- 
+
      #[inline]
 @@ -162,15 +246,15 @@ pub struct WgpuGridRenderer {
      cols: u32,
      rows: u32,
- 
+
 -    bg_cpu: [Vec<CellBg>; FRAMES_IN_FLIGHT],
 -    bg_buffers: [wgpu::Buffer; FRAMES_IN_FLIGHT],
 +    bg_cpu: Vec<CellBg>,
 +    bg_buffer: wgpu::Buffer,
- 
+
      fg_rows: Vec<Vec<CellText>>,
 -    fg_buffers: [wgpu::Buffer; FRAMES_IN_FLIGHT],
 -    fg_capacity: [usize; FRAMES_IN_FLIGHT],
 +    fg_buffer: wgpu::Buffer,
 +    fg_capacity: usize,
      fg_staging: Vec<CellText>,
- 
+
 -    /// GPU-resident instance count in `fg_buffers[0]` from the last
 +    /// GPU-resident instance count in `fg_buffer` from the last
      /// flush. Reused on Noop/CursorOnly frames to skip the concat
@@ -1134,12 +1134,12 @@ index 91a3c13..2ccbcfd 100644
 @@ -179,26 +263,12 @@ pub struct WgpuGridRenderer {
      /// `bg_cpu` changed since the last `write_buffer`.
      bg_dirty: bool,
- 
+
 -    #[allow(dead_code)]
 -    frame: usize,
 -
      uniform_buffer: wgpu::Buffer,
- 
+
 -    // bg pipeline
 -    bg_bind_group_layout: wgpu::BindGroupLayout,
 +    pipelines: Arc<WgpuGridPipelines>,
@@ -1156,29 +1156,29 @@ index 91a3c13..2ccbcfd 100644
 -    text_atlas_bgl: wgpu::BindGroupLayout,
      text_atlas_bg: wgpu::BindGroup,
 -    text_pipeline: wgpu::RenderPipeline,
- 
+
      atlas_grayscale: WgpuGlyphAtlas,
      atlas_color: WgpuGlyphAtlas,
 @@ -214,12 +284,11 @@ impl WgpuGridRenderer {
          let queue = ctx.queue.clone();
- 
+
          let bg_len = (cols as usize) * (rows as usize);
 -        let bg_cpu = std::array::from_fn(|_| vec![CellBg::TRANSPARENT; bg_len]);
 -        let bg_buffers = std::array::from_fn(|_| alloc_bg_buffer(&device, cols, rows));
 +        let bg_cpu = vec![CellBg::TRANSPARENT; bg_len];
 +        let bg_buffer = alloc_bg_buffer(&device, cols, rows);
- 
+
          let initial_fg_capacity = bg_len.max(1);
 -        let fg_buffers =
 -            std::array::from_fn(|_| alloc_fg_buffer(&device, initial_fg_capacity));
 +        let fg_buffer = alloc_fg_buffer(&device, initial_fg_capacity);
- 
+
          let uniform_buffer = device.create_buffer(&wgpu::BufferDescriptor {
              label: Some("grid.uniforms"),
 @@ -228,67 +297,47 @@ impl WgpuGridRenderer {
              mapped_at_creation: false,
          });
- 
+
 -        // bg pipeline — uniforms + storage buffer.
 -        let bg_bind_group_layout = create_bg_bind_group_layout(&device);
 +        let pipelines = WgpuGridPipelines::for_context(ctx);
@@ -1190,7 +1190,7 @@ index 91a3c13..2ccbcfd 100644
 -            &bg_buffers[0],
 +            &bg_buffer,
          );
- 
+
 -        // text pipeline — uniforms in group(0), atlas textures in group(1).
          let atlas_grayscale = WgpuGlyphAtlas::new_grayscale(&device, queue.clone());
          let atlas_color = WgpuGlyphAtlas::new_color(&device, queue.clone());
@@ -1210,7 +1210,7 @@ index 91a3c13..2ccbcfd 100644
              atlas_grayscale.view(),
              atlas_color.view(),
          );
- 
+
 -        let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
 -            label: Some("grid.wgsl"),
 -            source: wgpu::ShaderSource::Wgsl(include_str!("shaders/grid.wgsl").into()),
@@ -1285,7 +1285,7 @@ index 91a3c13..2ccbcfd 100644
 +            &self.bg_buffer,
          );
      }
- 
+
 @@ -350,7 +397,7 @@ impl WgpuGridRenderer {
          }
          let row_start = (row as usize) * (self.cols as usize);
@@ -1307,7 +1307,7 @@ index 91a3c13..2ccbcfd 100644
 @@ -419,20 +466,12 @@ impl WgpuGridRenderer {
          self.bg_dirty = true;
      }
- 
+
 -    /// The wgpu atlas is fixed-size (no grow yet), so on atlas-full
 -    /// clear it once and rebuild every row.
      pub fn insert_glyph(
@@ -1324,7 +1324,7 @@ index 91a3c13..2ccbcfd 100644
 -        self.atlas_grayscale.insert(key, glyph)
 +        self.insert_into_atlas(key, glyph, false)
      }
- 
+
      pub fn insert_glyph_color(
 @@ -440,13 +479,45 @@ impl WgpuGridRenderer {
          key: GlyphKey,
@@ -1376,10 +1376,10 @@ index 91a3c13..2ccbcfd 100644
 +        }
 +        slot
      }
- 
+
      /// Record the cell-bg pass. Uploads the uniform buffer (cheap; the
 @@ -464,20 +535,20 @@ impl WgpuGridRenderer {
- 
+
          if self.bg_dirty {
              self.queue.write_buffer(
 -                &self.bg_buffers[0],
@@ -1390,13 +1390,13 @@ index 91a3c13..2ccbcfd 100644
              );
              self.bg_dirty = false;
          }
- 
+
 -        render_pass.set_pipeline(&self.bg_pipeline);
 +        render_pass.set_pipeline(&self.pipelines.bg_pipeline);
          render_pass.set_bind_group(0, &self.bg_bind_group, &[]);
          render_pass.draw(0..3, 0..1);
      }
- 
+
      /// Record the cell-text pass. Lazily flushes per-row CPU vecs to
 -    /// `fg_buffers[0]` only when `fg_dirty` — saves ~(rows × cols ×
 +    /// `fg_buffer` only when `fg_dirty` — saves ~(rows × cols ×
@@ -1406,7 +1406,7 @@ index 91a3c13..2ccbcfd 100644
 @@ -490,13 +561,13 @@ impl WgpuGridRenderer {
                  self.fg_staging.extend_from_slice(row);
              }
- 
+
 -            if self.fg_staging.len() > self.fg_capacity[0] {
 +            if self.fg_staging.len() > self.fg_capacity {
                  let new_cap = self.fg_staging.len().next_power_of_two();
@@ -1424,7 +1424,7 @@ index 91a3c13..2ccbcfd 100644
 @@ -509,10 +580,10 @@ impl WgpuGridRenderer {
              return;
          }
- 
+
 -        render_pass.set_pipeline(&self.text_pipeline);
 +        render_pass.set_pipeline(&self.pipelines.text_pipeline);
          render_pass.set_bind_group(0, &self.text_uniform_bg, &[]);
@@ -1435,7 +1435,7 @@ index 91a3c13..2ccbcfd 100644
      }
  }
 diff --git a/sugarloaf/src/renderer/batch.rs b/sugarloaf/src/renderer/batch.rs
-index 584bfb9..829a5bc 100644
+index 584bfb9..ccdd93b 100644
 --- a/sugarloaf/src/renderer/batch.rs
 +++ b/sugarloaf/src/renderer/batch.rs
 @@ -234,6 +234,7 @@ impl Batch {
@@ -1471,8 +1471,21 @@ index 584bfb9..829a5bc 100644
 -            clip_rect: [0.0; 4],
 +            clip_rect,
          });
- 
+
          true
+@@ -627,10 +628,10 @@ impl BatchManager {
+
+     #[inline]
+     pub fn reset(&mut self) {
+-        self.pool.append(&mut self.active);
+-        for batch in &mut self.pool {
++        for batch in &mut self.active {
+             batch.clear();
+         }
++        self.pool.append(&mut self.active);
+     }
+
+     #[inline]
 @@ -679,17 +680,19 @@ impl BatchManager {
          color: [f32; 4],
      ) {
@@ -1494,13 +1507,131 @@ index 584bfb9..829a5bc 100644
 +            x1, y1, x2, y2, x3, y3, color, depth, None, None, subpix, clip,
 +        );
      }
- 
+
      #[inline]
+@@ -1102,8 +1105,117 @@ impl BatchManager {
+     #[inline]
+     fn alloc_batch(&mut self, order: u8) -> &mut Batch {
+         let mut batch = self.pool.pop().unwrap_or_default();
++        debug_assert!(
++            batch.is_empty()
++                && batch.image.is_none()
++                && batch.mask.is_none()
++                && !batch.subpix
++                && batch.order == 0
++        );
+         batch.order = order;
+         self.active.push(batch);
+         self.active.last_mut().unwrap()
+     }
+ }
++
++#[cfg(test)]
++mod tests {
++    use super::*;
++
++    #[test]
++    fn batch_reuse_preserves_order_clip_and_empty_pool() {
++        let mut mgr = BatchManager::new();
++
++        // Frame 1: populate 3 distinct batches (different orders / atlas layer)
++        // with distinct clip rects.
++        mgr.clip_rect = [10.0, 20.0, 100.0, 50.0];
++        mgr.rect(&Rect::new(1.0, 2.0, 30.0, 40.0), 0.1, &[1.0, 0.0, 0.0, 1.0], 2);
++
++        mgr.clip_rect = [5.0, 6.0, 70.0, 80.0];
++        mgr.rect(&Rect::new(3.0, 4.0, 15.0, 25.0), 0.2, &[0.0, 1.0, 0.0, 1.0], 0);
++
++        mgr.clip_rect = [1.0, 1.0, 20.0, 20.0];
++        mgr.add_image_rect(
++            &Rect::new(5.0, 6.0, 10.0, 10.0),
++            0.3,
++            &[1.0, 1.0, 1.0, 1.0],
++            &[0.0, 0.0, 1.0, 1.0],
++            3,
++        );
++
++        assert_eq!(mgr.active.len(), 3);
++        assert!(mgr.pool.is_empty());
++
++        let (mut insts, mut verts, mut cmds) = (Vec::new(), Vec::new(), Vec::new());
++        mgr.build_display_list(&mut insts, &mut verts, &mut cmds);
++        assert_eq!(insts.len(), 3);
++        assert_eq!(insts[0].pos, [3.0, 4.0, 0.2]);
++        assert_eq!(insts[0].clip_rect, [5.0, 6.0, 70.0, 80.0]);
++        assert_eq!(insts[1].pos, [5.0, 6.0, 0.3]);
++        assert_eq!(insts[1].layers, [3, 0]);
++        assert_eq!(insts[1].clip_rect, [1.0, 1.0, 20.0, 20.0]);
++        assert_eq!(insts[2].pos, [1.0, 2.0, 0.1]);
++        assert_eq!(insts[2].clip_rect, [10.0, 20.0, 100.0, 50.0]);
++
++        // Reset clears active batches before moving them into the pool.
++        mgr.reset();
++        assert!(mgr.active.is_empty());
++        assert_eq!(mgr.pool.len(), 3);
++        assert!(mgr.pool.iter().all(|b| {
++            b.is_empty()
++                && b.image.is_none()
++                && b.mask.is_none()
++                && !b.subpix
++                && b.order == 0
++        }));
++
++        // Frame 2: reuse only 1 batch from the pool, leaving 2 historical
++        // batches untouched in the pool.
++        mgr.clip_rect = [40.0, 50.0, 200.0, 120.0];
++        mgr.rect(&Rect::new(9.0, 8.0, 12.0, 14.0), 0.5, &[0.0, 0.0, 1.0, 1.0], 1);
++        assert_eq!(mgr.active.len(), 1);
++        assert_eq!(mgr.pool.len(), 2);
++
++        insts.clear();
++        verts.clear();
++        cmds.clear();
++        mgr.build_display_list(&mut insts, &mut verts, &mut cmds);
++        assert_eq!(insts.len(), 1);
++        assert_eq!(insts[0].pos, [9.0, 8.0, 0.5]);
++        assert_eq!(insts[0].layers, [0, 0]);
++        assert_eq!(insts[0].clip_rect, [40.0, 50.0, 200.0, 120.0]);
++        assert!(verts.is_empty());
++
++        // Second reset clears only active and preserves the empty-pool invariant
++        // across both newly returned and previously pooled batches.
++        mgr.reset();
++        assert!(mgr.active.is_empty());
++        assert_eq!(mgr.pool.len(), 3);
++        assert!(mgr.pool.iter().all(|b| {
++            b.is_empty()
++                && b.image.is_none()
++                && b.mask.is_none()
++                && !b.subpix
++                && b.order == 0
++        }));
++
++        // Frame 3: reuse 2 batches in reverse order and confirm painter order
++        // and clip rects survive repeated reuse.
++        mgr.clip_rect = [0.0, 0.0, 0.0, 0.0];
++        mgr.rect(&Rect::new(20.0, 20.0, 5.0, 5.0), 0.0, &[1.0; 4], 4);
++        mgr.clip_rect = [12.0, 14.0, 30.0, 32.0];
++        mgr.add_triangle(0.0, 0.0, 10.0, 0.0, 0.0, 10.0, 0.4, [0.5; 4]);
++
++        insts.clear();
++        verts.clear();
++        cmds.clear();
++        mgr.build_display_list(&mut insts, &mut verts, &mut cmds);
++        assert_eq!(insts.len(), 1);
++        assert_eq!(insts[0].pos, [20.0, 20.0, 0.0]);
++        assert_eq!(insts[0].clip_rect, [0.0, 0.0, 0.0, 0.0]);
++        assert_eq!(verts.len(), 3);
++        assert!(verts.iter().all(|v| v.clip_rect == [12.0, 14.0, 30.0, 32.0]));
++        assert!(matches!(cmds[0], DrawCmd::Vertices { count: 3, .. }));
++        assert!(matches!(cmds[1], DrawCmd::Instanced { count: 1, .. }));
++    }
++}
 diff --git a/sugarloaf/src/renderer/cpu.rs b/sugarloaf/src/renderer/cpu.rs
-index f20b4bb..2db2e31 100644
+index f20b4bb..a1286bf 100644
 --- a/sugarloaf/src/renderer/cpu.rs
 +++ b/sugarloaf/src/renderer/cpu.rs
-@@ -288,7 +288,7 @@ pub fn render_cpu(
+@@ -288,18 +288,16 @@ pub fn render_cpu(
      renderer: &Renderer,
      cache: &mut CpuCache,
      background: Option<crate::sugarloaf::Color>,
@@ -1509,17 +1640,24 @@ index f20b4bb..2db2e31 100644
      text: &crate::text::Text,
      images: &ImageLayers,
  ) {
-@@ -299,7 +299,8 @@ pub fn render_cpu(
-     // and f32 bit patterns don't order correctly once negative.
-     let mut image_overlays: Vec<&GraphicOverlay> =
-         images.overlays.values().flatten().collect();
+-    // Flatten and z-sort image overlays once. The sort is stable and
+-    // each panel's vec arrives ordered (z, image_id, placement_id)
+-    // from the frontend, so equal keys keep their per-panel paint
+-    // order. Never key on screen position: it changes with scroll,
+-    // and f32 bit patterns don't order correctly once negative.
+-    let mut image_overlays: Vec<&GraphicOverlay> =
+-        images.overlays.values().flatten().collect();
 -    image_overlays.sort_by_key(|o| (o.z_index, o.image_id));
-+    image_overlays
-+        .sort_by_key(|o| (crate::image_key_route(o.image_id), o.z_index, o.image_id));
- 
++    // Flatten and z-sort image overlays once using the shared stack-backed
++    // helper. The sort is stable and each panel's vec arrives ordered
++    // (z, image_id, placement_id) from the frontend, so equal keys keep their
++    // per-panel paint order. Never key on screen position: it changes with
++    // scroll, and f32 bit patterns don't order correctly once negative.
++    let image_overlays = super::collect_sorted_overlays(images.overlays);
+
      let vertices = renderer.vertices();
      let quad_instances = renderer.instances();
-@@ -329,9 +330,14 @@ pub fn render_cpu(
+@@ -329,9 +327,14 @@ pub fn render_cpu(
          h.write(bytes);
          let inst_bytes: &[u8] = bytemuck::cast_slice(quad_instances);
          h.write(inst_bytes);
@@ -1537,7 +1675,7 @@ index f20b4bb..2db2e31 100644
                  cpu_grid.hash_state(&mut h);
              }
          }
-@@ -428,23 +434,59 @@ pub fn render_cpu(
+@@ -428,23 +431,59 @@ pub fn render_cpu(
      // then cell backgrounds, below-text images, glyphs, above-text
      // images.
      {
@@ -1563,7 +1701,7 @@ index f20b4bb..2db2e31 100644
 +        let mut clip = full;
 +        compose(
 +            grids,
-+            &image_overlays,
++            image_overlays.as_slice(),
 +            [ctx.width_px, ctx.height_px],
 +            |pass| {
 +                match pass {
@@ -1611,7 +1749,7 @@ index f20b4bb..2db2e31 100644
 +            },
 +        );
      }
- 
+
      // QuadInstance pass: split borders, panel rects, scrollbar, dim
 diff --git a/sugarloaf/src/renderer/grid_pass.rs b/sugarloaf/src/renderer/grid_pass.rs
 new file mode 100644
@@ -1724,7 +1862,7 @@ index 09352a7..6b1b5dc 100644
 @@ -275,6 +278,17 @@ mod tests {
          assert_eq!(pos2, None);
      }
- 
+
 +    #[test]
 +    fn growing_keeps_old_places_and_opens_the_new_width() {
 +        let mut atlas = AtlasAllocator::new(64, 64);
@@ -1740,7 +1878,7 @@ index 09352a7..6b1b5dc 100644
      fn test_clear() {
          let mut atlas = AtlasAllocator::new(100, 100);
 diff --git a/sugarloaf/src/renderer/mod.rs b/sugarloaf/src/renderer/mod.rs
-index 898ccb7..64b0c9a 100644
+index 898ccb7..27a752a 100644
 --- a/sugarloaf/src/renderer/mod.rs
 +++ b/sugarloaf/src/renderer/mod.rs
 @@ -1,6 +1,7 @@
@@ -1751,15 +1889,86 @@ index 898ccb7..64b0c9a 100644
  pub(crate) mod image_cache;
  #[cfg(target_os = "linux")]
  pub mod vulkan;
-@@ -14,6 +15,7 @@ use crate::layout::TextDimensions;
+@@ -14,7 +15,9 @@ use crate::layout::TextDimensions;
  use crate::renderer::image_cache::ImageCache;
  use crate::Graphics;
  use compositor::{Compositor, Rect, Vertex};
 +use grid_pass::{compose, Layered, Pass};
  use rustc_hash::FxHashMap;
++use smallvec::SmallVec;
  // Only the macOS Metal path and the wgpu path use bare `mem::` (they
  // thread `mem::size_of::<Vertex>()` etc. into pipeline strides). The
-@@ -841,7 +843,7 @@ pub struct Renderer {
+ // Linux+no-wgpu Vulkan path uses `std::mem::` qualified directly and
+@@ -828,6 +831,68 @@ struct ImageDraw {
+     layer: ImageLayer,
+ }
+
++/// Inline capacity for per-frame sorted overlay references; avoids a heap
++/// allocation for common terminal scenes with up to 16 image placements.
++pub(crate) type OverlayRefList<'a> =
++    SmallVec<[&'a crate::sugarloaf::graphics::GraphicOverlay; 16]>;
++
++/// Flatten and stably sort image overlays by `(route, z_index, image_id)`.
++///
++/// The sort is stable and each panel's vec arrives ordered
++/// `(z, image_id, placement_id)` from the frontend, so equal keys keep their
++/// per-panel paint order. Never key on screen position: it changes with
++/// scroll, and f32 bit patterns don't order correctly once negative.
++#[inline]
++pub(crate) fn collect_sorted_overlays<'a>(
++    image_overlays: &'a FxHashMap<
++        usize,
++        Vec<crate::sugarloaf::graphics::GraphicOverlay>,
++    >,
++) -> OverlayRefList<'a> {
++    let mut overlays: OverlayRefList<'a> =
++        image_overlays.values().flatten().collect();
++    if overlays.len() > 1 {
++        overlays.sort_by_key(|o| {
++            (crate::image_key_route(o.image_id), o.z_index, o.image_id)
++        });
++    }
++    overlays
++}
++
++/// Prepare per-frame overlay references for the active backend.
++///
++/// On the CPU backend (`is_cpu == true`), GPU overlay collection/sorting and
++/// texture upload are bypassed because `cpu::render_cpu` composites directly
++/// from `image_data`; any stale GPU `image_draws` are still cleared.
++///
++/// On GPU backends (`is_cpu == false`), overlays are collected and stably
++/// sorted; returns `Some(overlays)` when non-empty, or clears `image_draws`
++/// and returns `None` when no overlays are visible.
++#[inline]
++fn prepare_overlays_for_backend<'a>(
++    is_cpu: bool,
++    image_overlays: &'a FxHashMap<
++        usize,
++        Vec<crate::sugarloaf::graphics::GraphicOverlay>,
++    >,
++    image_draws: &mut Vec<ImageDraw>,
++) -> Option<OverlayRefList<'a>> {
++    if is_cpu {
++        image_draws.clear();
++        return None;
++    }
++    let overlays = collect_sorted_overlays(image_overlays);
++    if overlays.is_empty() {
++        // No overlays visible — clear draw commands so stale images
++        // don't keep rendering. Keep image_textures and image_data
++        // so images can be re-rendered when scrolling back.
++        image_draws.clear();
++        None
++    } else {
++        Some(overlays)
++    }
++}
++
+ /// Decoded background image pixels (RGBA8) waiting to be uploaded to the GPU.
+ pub struct BackgroundImagePixels {
+     pub width: u32,
+@@ -841,7 +906,7 @@ pub struct Renderer {
      /// `Sugarloaf::take_frame_dropped` to schedule a retry.
      pub(crate) frame_dropped: bool,
      brush_type: RendererType,
@@ -1768,20 +1977,61 @@ index 898ccb7..64b0c9a 100644
      instances: Vec<batch::QuadInstance>,
      vertices: Vec<Vertex>,
      draw_cmds: Vec<batch::DrawCmd>,
-@@ -1096,8 +1098,11 @@ impl Renderer {
+@@ -1094,16 +1159,16 @@ impl Renderer {
+
+         // Image overlays: rio is responsible for not leaving stale
          // overlays for hidden panels (callers `clear_image_overlays_for`
-         // on hide / panel removal). The renderer just drains whatever
-         // `image_overlays` currently holds.
+-        // on hide / panel removal). The renderer just drains whatever
+-        // `image_overlays` currently holds.
 -        let overlays: Vec<_> = image_overlays.values().flat_map(|v| v.iter()).collect();
-+        let mut overlays: Vec<_> = image_overlays.values().flatten().collect();
-         if !overlays.is_empty() {
-+            overlays.sort_by_key(|o| {
-+                (crate::image_key_route(o.image_id), o.z_index, o.image_id)
-+            });
+-        if !overlays.is_empty() {
++        // on hide / panel removal). The CPU backend composites overlays
++        // directly from `image_data` in `cpu::render_cpu`, so bypass GPU
++        // overlay collection/sorting/upload on `ContextType::Cpu` while
++        // still clearing any stale GPU `image_draws`.
++        if let Some(overlays) = prepare_overlays_for_backend(
++            matches!(&context.inner, crate::context::ContextType::Cpu(_)),
++            image_overlays,
++            &mut self.image_draws,
++        ) {
              self.render_graphic_overlays(context, image_data, &overlays);
-         } else {
-             // No overlays visible — clear draw commands so stale images
-@@ -1412,13 +1417,7 @@ impl Renderer {
+-        } else {
+-            // No overlays visible — clear draw commands so stale images
+-            // don't keep rendering. Keep image_textures and image_data
+-            // so images can be re-rendered when scrolling back.
+-            self.image_draws.clear();
+         }
+
+         // Upload pending background image (if any) before the render pass
+@@ -1201,6 +1266,14 @@ impl Renderer {
+         >,
+         overlays: &[&crate::sugarloaf::graphics::GraphicOverlay],
+     ) {
++        // CPU backend composites overlays directly from `image_data` in
++        // `cpu::render_cpu`; skip GPU texture upload and clear any stale
++        // GPU draw list.
++        if matches!(&context.inner, crate::context::ContextType::Cpu(_)) {
++            self.image_draws.clear();
++            return;
++        }
++
+         // Off-screen textures are kept until the byte budget below
+         // forces the least-recently-drawn ones out; they re-upload
+         // from `image_data` when scrolled back into view.
+@@ -1235,12 +1308,6 @@ impl Renderer {
+                 continue;
+             }
+
+-            // CPU backend composites overlays directly from
+-            // `image_data` in `cpu::render_cpu`; no GPU texture to
+-            // upload here.
+-            if matches!(&context.inner, crate::context::ContextType::Cpu(_)) {
+-                continue;
+-            }
+             // Vulkan: synchronous one-shot upload via the renderer's
+             // descriptor-set layout + sampler. The submit-and-wait
+             // is fine here — kitty placements come in bursts (a
+@@ -1412,13 +1479,7 @@ impl Renderer {
                      dest_size: [overlay.width, overlay.height],
                      source_rect: overlay.source_rect,
                  },
@@ -1796,7 +2046,7 @@ index 898ccb7..64b0c9a 100644
              });
          }
      }
-@@ -1440,16 +1439,10 @@ impl Renderer {
+@@ -1440,16 +1501,10 @@ impl Renderer {
          image_textures: &FxHashMap<u64, ImageTextureEntry>,
          brush: &MetalRenderer,
          render_encoder: &metal::RenderCommandEncoderRef,
@@ -1813,18 +2063,18 @@ index 898ccb7..64b0c9a 100644
          render_encoder.set_render_pipeline_state(&brush.image_pipeline_state);
          let globals_ptr = globals as *const Globals as *const std::ffi::c_void;
          let globals_size = mem::size_of::<Globals>() as u64;
-@@ -1460,7 +1453,7 @@ impl Renderer {
- 
+@@ -1460,7 +1515,7 @@ impl Renderer {
+
          let stride = mem::size_of::<ImageInstance>();
- 
+
 -        for draw in image_draws.iter().filter(|d| d.layer == layer) {
 +        for draw in image_draws {
              let img = match image_textures.get(&draw.image_id) {
                  Some(e) => e,
                  None => continue,
-@@ -1663,9 +1656,20 @@ impl Renderer {
+@@ -1663,9 +1718,20 @@ impl Renderer {
      }
- 
+
      pub fn evict_route_textures(&mut self, route_id: usize) {
 +        self.retain_textures(|id| id != route_id);
 +    }
@@ -1844,7 +2094,7 @@ index 898ccb7..64b0c9a 100644
              if !keep {
                  freed += entry.bytes;
              }
-@@ -1865,6 +1869,8 @@ impl Renderer {
+@@ -1865,6 +1931,8 @@ impl Renderer {
          &'pass mut self,
          ctx: &mut WgpuContext,
          rpass: &mut wgpu::RenderPass<'pass>,
@@ -1853,10 +2103,10 @@ index 898ccb7..64b0c9a 100644
      ) {
          // Destructure to get independent borrows of different fields
          let Self {
-@@ -1883,15 +1889,6 @@ impl Renderer {
+@@ -1883,15 +1951,6 @@ impl Renderer {
              let color_views = images.get_texture_views();
              let mask_texture_view = images.get_mask_texture_view();
- 
+
 -            let has_images = !image_draws.is_empty();
 -            let has_background = background_image_texture.is_some();
 -            if (color_views.is_empty() || (instances.is_empty() && vertices.is_empty()))
@@ -1869,10 +2119,10 @@ index 898ccb7..64b0c9a 100644
              // Background image: drawn first so all subsequent text/rects
              // composite on top. Single fullscreen instance, dedicated
              // vertex buffer, reuses the kitty image pipeline + sampler.
-@@ -1930,68 +1927,17 @@ impl Renderer {
+@@ -1930,68 +1989,17 @@ impl Renderer {
                  }
              }
- 
+
 -            if has_images && image_draws.iter().any(|d| d.layer == ImageLayer::BelowText)
 -            {
 -                // Each draw must use a unique slot in the shared vertex
@@ -1946,12 +2196,12 @@ index 898ccb7..64b0c9a 100644
 -                rpass.set_pipeline(&brush.pipeline);
 -                rpass.set_bind_group(0, &brush.constant_bind_group, &[]);
              }
- 
+
              // Upload buffers once
-@@ -2038,6 +1984,77 @@ impl Renderer {
+@@ -2038,6 +2046,77 @@ impl Renderer {
                  );
              }
- 
+
 +            let stride = mem::size_of::<ImageInstance>() as u64;
 +            let bytes = image_draws.len() as u64 * stride;
 +            if bytes > brush.image_vertex_buffer.size() {
@@ -2026,7 +2276,7 @@ index 898ccb7..64b0c9a 100644
              // Text pipeline: dispatch draw commands
              let mut current_pipeline_instanced = false;
              let mut pipeline_set = false;
-@@ -2100,55 +2117,6 @@ impl Renderer {
+@@ -2100,55 +2179,6 @@ impl Renderer {
                      }
                  }
              }
@@ -2081,8 +2331,8 @@ index 898ccb7..64b0c9a 100644
 -            }
          }
      }
- 
-@@ -2169,7 +2137,7 @@ impl Renderer {
+
+@@ -2169,7 +2199,7 @@ impl Renderer {
          &mut self,
          context: &MetalContext,
          bg_color: Option<[f32; 4]>,
@@ -2091,19 +2341,19 @@ index 898ccb7..64b0c9a 100644
          text: &mut crate::text::Text,
      ) {
          use block::ConcreteBlock;
-@@ -2236,7 +2204,10 @@ impl Renderer {
+@@ -2236,7 +2266,10 @@ impl Renderer {
              };
- 
+
              let physical_size = (context.size.width, context.size.height);
 -            let has_images = !self.image_draws.is_empty();
 +            let size = [
 +                surface_texture.texture.width() as u32,
 +                surface_texture.texture.height() as u32,
 +            ];
- 
+
              let ok = (|| {
                  // Always draw the window bg fill. With the grid
-@@ -2273,78 +2244,55 @@ impl Renderer {
+@@ -2273,78 +2306,55 @@ impl Renderer {
                  }
                  true
              })();
@@ -2230,10 +2480,10 @@ index 898ccb7..64b0c9a 100644
                      if !brush.render(
                          &self.instances,
                          &self.vertices,
-@@ -2465,22 +2413,7 @@ impl Renderer {
+@@ -2465,22 +2475,7 @@ impl Renderer {
          });
      }
- 
+
 -    /// Record sugarloaf's own draws inside the active dynamic-rendering
 -    /// pass that `Sugarloaf::render_vulkan` opens. Order:
 -    /// 1. Background image (full-screen quad).
@@ -2254,7 +2504,7 @@ index 898ccb7..64b0c9a 100644
      // `if let ImageTexture::Vulkan(...)` is irrefutable on Linux+no-wgpu
      // because that's the only variant compiled in (Wgpu / Metal arms
      // are cfg'd out). Keeping the `if let` form so the same code stays
-@@ -2489,9 +2422,12 @@ impl Renderer {
+@@ -2489,9 +2484,12 @@ impl Renderer {
      #[cfg(target_os = "linux")]
      pub fn render_vulkan(
          &mut self,
@@ -2267,13 +2517,13 @@ index 898ccb7..64b0c9a 100644
 +        let cmd = frame.cmd_buffer;
          let viewport = [frame.extent.width as f32, frame.extent.height as f32];
          let slot = frame.slot;
- 
-@@ -2500,30 +2436,13 @@ impl Renderer {
+
+@@ -2500,30 +2498,13 @@ impl Renderer {
          // texture lookup needs an immutable borrow on
          // `self.image_textures` which would conflict with the
          // brush's `&mut self`.
 -        let below: Vec<(ash::vk::DescriptorSet, ImageInstance)> = self
-+        let draws: Vec<_> = self
++        let draws: SmallVec<[(vk::DescriptorSet, ImageInstance); 16]> = self
              .image_draws
              .iter()
 -            .filter(|d| d.layer == ImageLayer::BelowText)
@@ -2303,11 +2553,11 @@ index 898ccb7..64b0c9a 100644
 +                _ => unreachable!("texture does not belong to the Vulkan renderer"),
              })
              .collect();
- 
-@@ -2539,10 +2458,63 @@ impl Renderer {
+
+@@ -2539,10 +2520,63 @@ impl Renderer {
                  }
              }
- 
+
 -            brush.render_image_overlays(cmd, slot, viewport, &below);
 +            brush.prepare_image_overlays(slot, viewport, &draws);
 +            let size = [frame.extent.width, frame.extent.height];
@@ -2370,14 +2620,134 @@ index 898ccb7..64b0c9a 100644
              brush.draw_bootstrap(cmd);
          }
      }
-@@ -3038,7 +3010,6 @@ impl WgpuRenderer {
- 
+@@ -3038,7 +3072,6 @@ impl WgpuRenderer {
+
          let image_vertex_buffer = context.device.create_buffer(&wgpu::BufferDescriptor {
              label: Some("image instance buffer"),
 -            // 1024 max — see `MAX_IMAGE_INSTANCES` comment in render path.
              size: mem::size_of::<ImageInstance>() as u64 * 1024,
              usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
              mapped_at_creation: false,
+@@ -3401,3 +3434,119 @@ mod texture_budget_tests {
+         assert_eq!(evict, vec![1], "freeing 400 reaches the budget");
+     }
+ }
++
++#[cfg(test)]
++mod overlay_prepare_tests {
++    use super::{
++        collect_sorted_overlays, prepare_overlays_for_backend, ImageDraw,
++        ImageInstance, ImageLayer, IMAGE_BG_LIMIT,
++    };
++    use crate::sugarloaf::graphics::{
++        kitty_image_key, route_image_key, GraphicOverlay,
++    };
++    use rustc_hash::FxHashMap;
++
++    fn overlay(route: usize, id: u32, z_index: i32, x: f32) -> GraphicOverlay {
++        GraphicOverlay {
++            image_id: route_image_key(route, kitty_image_key(id)),
++            x,
++            y: 0.0,
++            width: 16.0,
++            height: 16.0,
++            z_index,
++            source_rect: [0.0, 0.0, 1.0, 1.0],
++        }
++    }
++
++    fn stale_draw(image_id: u64) -> ImageDraw {
++        ImageDraw {
++            image_id,
++            instance: ImageInstance {
++                dest_pos: [0.0, 0.0],
++                dest_size: [16.0, 16.0],
++                source_rect: [0.0, 0.0, 1.0, 1.0],
++            },
++            layer: ImageLayer::AboveText,
++        }
++    }
++
++    #[test]
++    fn cpu_skips_gpu_overlay_preparation() {
++        let mut overlays: FxHashMap<usize, Vec<GraphicOverlay>> = FxHashMap::default();
++        let r2_above = overlay(2, 1, 5, 100.0);
++        let r1_below_bg = overlay(1, 2, IMAGE_BG_LIMIT - 1, 10.0);
++        let r1_below_text_first = overlay(1, 1, -1, 20.0);
++        let r1_below_text_second = overlay(1, 1, -1, 30.0);
++        let r1_above = overlay(1, 1, 0, 40.0);
++
++        overlays.insert(2, vec![r2_above.clone()]);
++        overlays.insert(
++            1,
++            vec![
++                r1_above.clone(),
++                r1_below_text_first.clone(),
++                r1_below_text_second.clone(),
++                r1_below_bg.clone(),
++            ],
++        );
++
++        // CPU path bypasses GPU overlay collection/preparation and clears stale draws.
++        let mut image_draws = vec![stale_draw(r2_above.image_id)];
++        let cpu_gpu_work =
++            prepare_overlays_for_backend(true, &overlays, &mut image_draws);
++        assert!(
++            cpu_gpu_work.is_none(),
++            "CPU backend must bypass GPU overlay preparation"
++        );
++        assert!(
++            image_draws.is_empty(),
++            "CPU backend must clear stale GPU image_draws"
++        );
++
++        // GPU path prepares overlays sorted stably by (route, z_index, image_id)
++        // in an inline SmallVec without spilling for small overlay sets.
++        let gpu_overlays =
++            prepare_overlays_for_backend(false, &overlays, &mut image_draws)
++                .expect("GPU backend prepares non-empty overlays");
++        assert!(!gpu_overlays.spilled());
++
++        let expected = vec![
++            (r1_below_bg.image_id, r1_below_bg.z_index, r1_below_bg.x.to_bits()),
++            (
++                r1_below_text_first.image_id,
++                r1_below_text_first.z_index,
++                r1_below_text_first.x.to_bits(),
++            ),
++            (
++                r1_below_text_second.image_id,
++                r1_below_text_second.z_index,
++                r1_below_text_second.x.to_bits(),
++            ),
++            (r1_above.image_id, r1_above.z_index, r1_above.x.to_bits()),
++            (r2_above.image_id, r2_above.z_index, r2_above.x.to_bits()),
++        ];
++        let gpu_order: Vec<_> = gpu_overlays
++            .iter()
++            .map(|o| (o.image_id, o.z_index, o.x.to_bits()))
++            .collect();
++        assert_eq!(
++            gpu_order, expected,
++            "GPU overlay order must be stable by (route, z_index, image_id)"
++        );
++
++        // CPU overlay sorting uses the same helper and produces the exact same order.
++        let cpu_overlays = collect_sorted_overlays(&overlays);
++        assert!(!cpu_overlays.spilled());
++        let cpu_order: Vec<_> = cpu_overlays
++            .iter()
++            .map(|o| (o.image_id, o.z_index, o.x.to_bits()))
++            .collect();
++        assert_eq!(cpu_order, expected);
++
++        // Empty overlays on GPU also clear stale draws and skip GPU preparation.
++        let empty: FxHashMap<usize, Vec<GraphicOverlay>> = FxHashMap::default();
++        image_draws.push(stale_draw(r1_above.image_id));
++        assert!(prepare_overlays_for_backend(false, &empty, &mut image_draws).is_none());
++        assert!(image_draws.is_empty());
++    }
++}
 diff --git a/sugarloaf/src/renderer/vulkan.rs b/sugarloaf/src/renderer/vulkan.rs
 index 65928ed..26f4455 100644
 --- a/sugarloaf/src/renderer/vulkan.rs
@@ -2385,7 +2755,7 @@ index 65928ed..26f4455 100644
 @@ -383,20 +383,10 @@ impl VulkanRenderer {
          }
      }
- 
+
 -    /// Draw a batch of image overlays (kitty / sixel placements) for
 -    /// one layer (BelowText or AboveText). Each `(descriptor_set,
 -    /// instance)` pair is one image placement — caller has resolved
@@ -2419,7 +2789,7 @@ index 65928ed..26f4455 100644
              }
          }
 +    }
- 
+
 +    pub fn render_image_overlays(
 +        &self,
 +        cmd: vk::CommandBuffer,
@@ -2465,7 +2835,7 @@ index 4b5a21d..b9503f3 100644
 @@ -92,6 +92,7 @@ pub struct SugarloafWindowSize {
      pub height: f32,
  }
- 
+
 +#[derive(Copy, Clone)]
  pub struct SugarloafWindow {
      pub handle: raw_window_handle::RawWindowHandle,
@@ -2473,7 +2843,7 @@ index 4b5a21d..b9503f3 100644
 @@ -697,6 +698,13 @@ impl Sugarloaf<'_> {
          );
      }
- 
+
 +    /// Scope the physical pixel clip for immediate-mode quads and triangles.
 +    pub fn with_clip(&mut self, rect: [f32; 4], draw: impl FnOnce(&mut Self)) {
 +        let old = std::mem::replace(&mut self.renderer.comp.batches.clip_rect, rect);
@@ -2493,12 +2863,12 @@ index 4b5a21d..b9503f3 100644
 -        }
 +        self.image_overlays.remove(&panel_id);
      }
- 
+
      #[inline]
 @@ -881,6 +887,17 @@ impl Sugarloaf<'_> {
          self.renderer.evict_route_textures(route_id);
      }
- 
+
 +    /// Keep the sole source copy of sixel/iTerm2 output. Kitty pixels are
 +    /// reconstructible from the terminal, and all GPU textures are caches.
 +    pub fn retain_drawable_images(&mut self, live: &rustc_hash::FxHashSet<usize>) {
@@ -2535,7 +2905,7 @@ index 4b5a21d..b9503f3 100644
              &mut self.renderer,
 @@ -952,10 +982,7 @@ impl Sugarloaf<'_> {
      }
- 
+
      #[inline]
 -    pub fn render_cpu(
 -        &mut self,
@@ -2567,7 +2937,7 @@ index 4b5a21d..b9503f3 100644
 -    ) {
 +    pub fn render_vulkan(&mut self, grids: &mut [crate::grid::GridFrame<'_>]) {
          use crate::renderer::vulkan as vkr;
- 
+
          let ctx = match &mut self.ctx.inner {
 @@ -1051,8 +1072,8 @@ impl Sugarloaf<'_> {
          // atlas uploads. MUST happen before `cmd_begin_rendering` —
@@ -2579,11 +2949,11 @@ index 4b5a21d..b9503f3 100644
 +            pane.grid.prepare_vulkan(ctx, cmd, frame.slot);
          }
          self.text.prepare_vulkan(ctx, cmd, frame.slot);
- 
+
 @@ -1092,21 +1113,7 @@ impl Sugarloaf<'_> {
              device.cmd_set_scissor(cmd, 0, &[scissor]);
          }
- 
+
 -        // Per-panel grid passes — draw cell backgrounds + grid text
 -        // underneath everything else. Vulkan doesn't yet interleave
 -        // kitty image layers around the bg/text split — same as the
@@ -2600,11 +2970,11 @@ index 4b5a21d..b9503f3 100644
 -        // sit on top.
 -        self.renderer.render_vulkan(cmd, &frame);
 +        self.renderer.render_vulkan(ctx, &frame, grids);
- 
+
          // UI text overlay (tab titles, search overlay labels,
          // command palette items, etc.). Drawn last so labels sit on
 @@ -1129,10 +1136,7 @@ impl Sugarloaf<'_> {
- 
+
      #[inline]
      #[cfg(feature = "wgpu")]
 -    pub fn render_wgpu(
@@ -2618,7 +2988,7 @@ index 4b5a21d..b9503f3 100644
 @@ -1202,23 +1206,12 @@ impl Sugarloaf<'_> {
                  multiview_mask: None,
              });
- 
+
 -            // Grid passes first — cell bg/text composite under
 -            // the rich-text UI overlays drawn below. Wgpu
 -            // doesn't yet interleave kitty image layers with
@@ -2642,6 +3012,6 @@ index 4b5a21d..b9503f3 100644
 +                grids,
 +                [frame.texture.width(), frame.texture.height()],
 +            );
- 
+
              // UI text pass (swash-backed). Lazy-init the
              // wgpu pipeline + atlases on the first frame.
