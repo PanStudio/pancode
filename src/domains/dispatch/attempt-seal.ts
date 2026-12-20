@@ -16,6 +16,8 @@ import type { FinalizingAttempt, LandedSettlement } from "./attempt-state.js";
 import type { DispatchRuntime } from "./bundle-runtime.js";
 import { runSettlementReceiptFields, sealRouteResolution } from "./bundle-support.js";
 import { changedCheckoutPaths, scopeCheckoutChangedPaths } from "./checkout-changes.js";
+import { type HomeDeliveryRecord, readHomeDeliveryRecord, updateHomeDeliveryRecord } from "./delivery-state.js";
+import { syncDeliveryStatusSnapshot } from "./delivery-status.js";
 import { reportDispatchDiagnostic } from "./dispatch-diagnostic.js";
 import { classifyFailure, hostComponentRemedy, isContextOverflowFailure } from "./failure-classification.js";
 import {
@@ -36,8 +38,19 @@ import type { WriteBoundaryAttributionDowngrade } from "./write-boundary.js";
 import { recordedLimitationsFromEntries } from "./write-root-requests.js";
 
 export async function sealAttemptReceipt(rt: DispatchRuntime, attempt: FinalizingAttempt, settling: LandedSettlement) {
+	const sshDelivery = attempt.worker.delivery;
+	try {
+		return await sealAttemptReceiptBody(rt, attempt, settling);
+	} finally {
+		sshDelivery?.releaseClaim();
+	}
+}
+
+async function sealAttemptReceiptBody(rt: DispatchRuntime, attempt: FinalizingAttempt, settling: LandedSettlement) {
 	const { context } = rt;
 	const { firstNotice, recordConnectionOutcome } = rt.core;
+	const sshDelivery = attempt.worker.delivery;
+	const verifiedDelivery = sshDelivery?.getVerifiedMeta() ?? null;
 	let worktreeReceipt = settling.worktreeReceipt;
 	const {
 		activeRun,
@@ -248,6 +261,14 @@ export async function sealAttemptReceipt(rt: DispatchRuntime, attempt: Finalizin
 			frameType: result.channelFailure ?? null,
 			usage: finalCallUsage?.facts,
 			...(attempt.reportedRepairRounds !== undefined ? { repairRounds: attempt.reportedRepairRounds } : {}),
+			...(verifiedDelivery !== null
+				? {
+						delivery: {
+							deliveryId: verifiedDelivery.meta.deliveryId,
+							rootDigest: verifiedDelivery.rootDigest,
+						},
+					}
+				: {}),
 		},
 	);
 	// Host-verified reproduce and numeric-compare verdicts become claims in the operator's project, keyed by the
@@ -329,7 +350,10 @@ export async function sealAttemptReceipt(rt: DispatchRuntime, attempt: Finalizin
 	await runRegistryRef.persist();
 	if (worktreeReceipt?.applied === true && req.taskWorktree !== undefined) {
 		try {
-			if (remoteReturn && attempt.remoteImport) await cleanupFleetChangeReturn(remoteReturn, attempt.remoteImport);
+			// v1 SSH deliveries never delete a user's remote checkout automatically (#41).
+			if (remoteReturn && attempt.remoteImport && sshDelivery === undefined) {
+				await cleanupFleetChangeReturn(remoteReturn, attempt.remoteImport);
+			}
 		} catch (cleanupError) {
 			reportDispatchDiagnostic(`clean applied task worktree ${req.taskWorktree.runId}`, cleanupError);
 		}
@@ -355,7 +379,7 @@ export async function sealAttemptReceipt(rt: DispatchRuntime, attempt: Finalizin
 			reportDispatchDiagnostic(`settle task worktree ${req.taskWorktree.runId}`, settleError);
 		}
 	}
-	if (remoteReturn && req.taskWorktree !== undefined && worktreeReceipt?.applied !== true) {
+	if (remoteReturn && req.taskWorktree !== undefined && worktreeReceipt?.applied !== true && sshDelivery === undefined) {
 		// The host side of a run that did not land here: a kept branch records it for its later land or discard, and
 		// anything else is released now. The host keeps whatever the worker left that the stamp does not cover.
 		const imported = attempt.remoteImport;
@@ -397,6 +421,33 @@ export async function sealAttemptReceipt(rt: DispatchRuntime, attempt: Finalizin
 		exitCode: receipt.exitCode,
 	});
 	await Promise.all([closeRunJournal(), flushRunFeed(envelope.id)]);
+	if (sshDelivery !== undefined && verifiedDelivery !== null) {
+		try {
+			if (readHomeDeliveryRecord(sshDelivery.stateDir, envelope.id) !== null) {
+				const checksState =
+					hostVerification?.status === "verified"
+						? ("passed" as const)
+						: hostVerification?.status === "rejected"
+							? ("failed" as const)
+							: ("not-run" as const);
+				updateHomeDeliveryRecord(sshDelivery.stateDir, envelope.id, (current) => {
+					const next: HomeDeliveryRecord = { ...current, phase: "sealed" };
+					const { snapshot } = syncDeliveryStatusSnapshot(next, { checks: checksState });
+					return { ...next, status: snapshot };
+				});
+			}
+		} catch (deliveryErr) {
+			reportDispatchDiagnostic(`update SSH delivery sealed status for ${envelope.id}`, deliveryErr);
+		}
+		try {
+			const receiptOutcome = await sshDelivery.sendSignedReceipt();
+			if (!receiptOutcome.ok) {
+				reportDispatchDiagnostic(`deliver signed SSH receipt for ${envelope.id}`, new Error(receiptOutcome.reason));
+			}
+		} catch (receiptError) {
+			reportDispatchDiagnostic(`deliver signed SSH receipt for ${envelope.id}`, receiptError);
+		}
+	}
 	rt.runs.active.delete(envelope.id);
 	rt.runs.accumulateFinalizedTotals(receipt);
 	attempt.terminalEventEmitted = true;

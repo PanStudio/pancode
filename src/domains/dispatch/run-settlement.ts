@@ -21,6 +21,7 @@ import {
 } from "../../core/telemetry/run-schemas.js";
 import { createRedactionTally, redactSecretsDeep } from "../../lib/secrets/redact.js";
 import { redactSecretString } from "../../lib/secrets/redaction.js";
+import { DELIVERY_ID_RE, SHA256_HEX_RE } from "../../lib/worker-wire/delivery-codec.js";
 import { type NumericDeviation, widestSpread } from "../../tools/verify/numeric.js";
 import type { DeclaredCheckReport } from "../../tools/verify/scripts.js";
 import { RESULT_CONTRACT_REPAIR_LIMIT } from "../agents/result-contract-repair.js";
@@ -312,6 +313,27 @@ function settledBlockedAttempts(attempts: ReadonlyArray<SafetyBlockedAttempt>): 
 	}));
 }
 
+/** The committed delivery identity and root digest bound into `run.settled` for v1 SSH recovery (#41). */
+export interface RunDeliveryBinding {
+	deliveryId: string;
+	rootDigest: string;
+}
+
+/** Require both delivery id and root digest together for a v1 SSH delivery; never accept one alone. */
+function validateDeliveryBinding(
+	delivery: RunDeliveryBinding | undefined,
+	runId: string,
+): RunDeliveryBinding | undefined {
+	if (delivery === undefined) return undefined;
+	if (typeof delivery.deliveryId !== "string" || !DELIVERY_ID_RE.test(delivery.deliveryId)) {
+		throw new Error(`run ${runId} delivery binding requires a valid 32-char lowercase hex deliveryId`);
+	}
+	if (typeof delivery.rootDigest !== "string" || !SHA256_HEX_RE.test(delivery.rootDigest)) {
+		throw new Error(`run ${runId} delivery binding requires a valid 64-char lowercase hex rootDigest`);
+	}
+	return { deliveryId: delivery.deliveryId, rootDigest: delivery.rootDigest };
+}
+
 /** The settlement of a run whose worker finished, from what its finalization sealed (#434). */
 export function settleFinishedRun(
 	receipt: RunResultDraft,
@@ -331,8 +353,12 @@ export function settleFinishedRun(
 		askedByTool?: ReadonlyMap<string, number>;
 		/** Repair rounds the run's own worker reported starting; absent when no report arrived. */
 		repairRounds?: number;
+		/** Verified v1 SSH recovery delivery identity and root digest bound into `run.settled` (#41). */
+		delivery?: RunDeliveryBinding;
 	},
 ): RunSettlement {
+	const delivery = validateDeliveryBinding(input.delivery, receipt.runId);
+	const hashTarget = delivery !== undefined ? { ...receipt, delivery: { rootDigest: delivery.rootDigest } } : receipt;
 	const usage = input.usage ?? unobservedRunUsageFacts();
 	const host = receipt.hostVerification;
 	// An ask refused without an answer, as a --timeout abort denies one, is a permission request the way `decisions`
@@ -463,7 +489,8 @@ export function settleFinishedRun(
 				: null,
 			hostVerification: settledHostVerification(host),
 			contextProvenance: runContextProvenance(receipt),
-			hashes: labelledRunHashes(receipt, receipt.agentId),
+			...(delivery !== undefined ? { deliveryId: delivery.deliveryId } : {}),
+			hashes: labelledRunHashes(hashTarget, receipt.agentId),
 		},
 		result: {
 			version: 1,
@@ -662,15 +689,19 @@ export function finishRunResult(
 		stepPipeline?: RunSettled["stepPipeline"];
 		askedByTool?: ReadonlyMap<string, number>;
 		repairRounds?: number;
+		delivery?: RunDeliveryBinding;
 	},
 ): FinishedRunResult {
 	if (draft.routingIntent === undefined) throw new Error(`run ${draft.runId} has no routing intent`);
+	const delivery = validateDeliveryBinding(input.delivery, draft.runId);
+	const hashTarget = delivery !== undefined ? { ...draft, delivery: { rootDigest: delivery.rootDigest } } : draft;
 	// R7: a hash without a declared function, canonicalization, subject and label is never settled (#434).
-	const undeclared = undeclaredRunHashes(draft, draft.agentId);
+	const undeclared = undeclaredRunHashes(hashTarget, draft.agentId);
 	if (undeclared.length > 0) throw new Error(`run ${draft.runId} carries undeclared hashes ${undeclared.join(", ")}`);
 	const settlement: RunSettlement = {
 		...settleFinishedRun(draft, {
 			...input,
+			...(delivery !== undefined ? { delivery } : {}),
 			phaseTiming: deriveEnvelopePhaseDurations(row, row.endedAt ?? draft.endedAt),
 		}),
 		assessment: runAssessmentContext(row),

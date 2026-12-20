@@ -16,6 +16,7 @@ import type { WorkerStdoutFailure } from "../../core/telemetry/run-vocabulary.js
 import { flushStdout } from "../../core/termination.js";
 import {
 	WORKER_BULK_FRAME_MAX_BYTES,
+	WORKER_DELIVERY_WIRE_FRAME_MAX_BYTES,
 	WORKER_STDOUT_BACKLOG_MAX_BYTES,
 	WORKER_STDOUT_DETACHED_REPLAY_EXIT,
 	WORKER_STDOUT_FAILURE_MARKER,
@@ -25,15 +26,28 @@ import {
 /** Start of the drain-timeout reason; failure classification reads it as the orchestrator falling behind (#425). */
 export const WORKER_STDOUT_UNDRAINED_REASON = "stdout did not drain within";
 
+/**
+ * Spool hook for bulk stdout lines. In encrypted v1 delivery mode it encrypts
+ * and appends `line` to `bulk.ndjson` and returns the exact wrapped
+ * `DeliveryRecordWireFrame` line to forward to stdout; returning `undefined`
+ * keeps legacy pass-through framing.
+ */
+export type StdoutSpoolSink = (line: string) => string | undefined;
+
 let failure: string | null = null;
 let failureHandler: ((reason: string) => void) | null = null;
 let errorListenerInstalled = false;
-let stdoutSpoolSink: ((line: string) => void) | null = null;
+let stdoutSpoolSink: StdoutSpoolSink | null = null;
 let stdoutDetached = false;
 let channelDetached = false;
 
-/** Configure the stdout spool (`sink` to mirror, `"detached"` for spool-only, `null` to disable) and return detached state. */
-export function configureStdoutSpool(mode?: ((line: string) => void) | "detached" | null): boolean {
+/** True once any stdout or spool write failure has poisoned the bulk lane. */
+export function hasStdoutFailure(): boolean {
+	return failure !== null;
+}
+
+/** Configure the stdout spool (`sink` to encrypt/mirror, `"detached"` for spool-only, `null` to disable) and return detached state. */
+export function configureStdoutSpool(mode?: StdoutSpoolSink | "detached" | null): boolean {
 	if (mode === "detached") {
 		stdoutDetached = true;
 		channelDetached = true;
@@ -119,11 +133,41 @@ export function emitEvent(event: unknown): void {
 		);
 		return;
 	}
+	let wireLine = line;
+	let wireBytes = bytes;
 	if (stdoutSpoolSink !== null) {
-		stdoutSpoolSink(line);
+		let wrapped: string | undefined;
+		try {
+			wrapped = stdoutSpoolSink(line);
+		} catch (err) {
+			failOutput(
+				`detach spool bulk write failed: ${err instanceof Error ? err.message : String(err)}`,
+				"write-failed",
+				err,
+				event,
+			);
+			return;
+		}
+		if (typeof wrapped === "string") {
+			wireLine = wrapped.endsWith("\n") ? wrapped : `${wrapped}\n`;
+			wireBytes = Buffer.byteLength(wireLine, "utf8");
+			if (wireBytes - 1 > WORKER_DELIVERY_WIRE_FRAME_MAX_BYTES) {
+				failOutput(
+					`wrapped delivery frame (${wireBytes} bytes) exceeds the ${WORKER_DELIVERY_WIRE_FRAME_MAX_BYTES} byte wire limit`,
+					"oversize-frame",
+					undefined,
+					event,
+				);
+				return;
+			}
+		}
 		if (stdoutDetached) return;
 	}
-	if (process.stdout.writableLength + bytes > WORKER_STDOUT_BACKLOG_MAX_BYTES) {
+	const backlogLimit =
+		stdoutSpoolSink !== null
+			? Math.max(WORKER_STDOUT_BACKLOG_MAX_BYTES, 4 * WORKER_DELIVERY_WIRE_FRAME_MAX_BYTES)
+			: WORKER_STDOUT_BACKLOG_MAX_BYTES;
+	if (process.stdout.writableLength + wireBytes > backlogLimit) {
 		if (stdoutSpoolSink !== null) {
 			stdoutDetached = true;
 			return;
@@ -137,7 +181,7 @@ export function emitEvent(event: unknown): void {
 		return;
 	}
 	try {
-		process.stdout.write(line, (err) => {
+		process.stdout.write(wireLine, (err) => {
 			if (err) handleWriteError(`stdout write failed: ${err.message}`, err, event);
 		});
 	} catch (err) {

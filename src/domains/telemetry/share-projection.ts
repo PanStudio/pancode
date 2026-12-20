@@ -197,6 +197,7 @@ export const SHARE_EVENT_PROJECTIONS: { readonly [N in ShareableEventName]: Payl
 		),
 		agentId: "name",
 		callIds: "id",
+		deliveryId: "id",
 		frameType: "token",
 		// Funding pools, payers and personal charges are private funding metadata; a share leaves them out.
 		economics: "drop",

@@ -25,6 +25,7 @@ export {
 	createCacheBaselineTracker,
 	getScopedCacheBaselineTracker,
 } from "./cache-physics.js";
+export { type RepairSealedScopeResult, repairSealedScopeDescriptors } from "./call-journal/seal-writer.js";
 export { openCallScope } from "./call-scope.js";
 export type {
 	PricedSpendRow,

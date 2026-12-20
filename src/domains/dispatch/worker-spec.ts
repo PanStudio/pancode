@@ -5,7 +5,7 @@
  * sandbox, session hooks it runs with or without, and the spec itself.
  */
 
-import { relative, resolve as resolvePath } from "node:path";
+import { isAbsolute, relative, resolve as resolvePath } from "node:path";
 import { DEFAULT_SETTINGS } from "../../core/defaults.js";
 import { devRootOwnerForWorkers } from "../../core/dev-roots.js";
 import { GUARDRAIL_DEFAULTS } from "../../core/guardrails.js";
@@ -29,6 +29,11 @@ import { toolSurfaceSources, workerTurnConstraints } from "../../core/turn-const
 import { attestedToolSchemaSignature } from "../../engine/worker-tools.js";
 import type { AutonomyLevel } from "../../lib/autonomy/autonomy.js";
 import { parseWorkerContextSeed } from "../../lib/worker-wire/context-seed.js";
+import {
+	normalizeWorkRelativePath,
+	validateWorkReturnPolicy,
+	type WorkReturnPolicy,
+} from "../../lib/worker-wire/delivery-work.js";
 import { type WorkerExtensionHook, workerStaticHead } from "../../lib/worker-wire/protocol.js";
 import {
 	DEFAULT_ESCALATION_FALLBACK,
@@ -332,6 +337,121 @@ export function isBlockingHook(hook: WorkerExtensionHook): boolean {
 /** Worker hook ids read `extension:<id>:<point>:<index>` (buildWorkerExtensionHooks). */
 export function hookExtensionIds(hooks: ReadonlyArray<WorkerExtensionHook>): string {
 	return [...new Set(hooks.map((hook) => hook.id.split(":")[1] ?? hook.id))].join(", ");
+}
+
+export interface BuildWorkReturnPolicyInput {
+	taskWorktree: {
+		root: string;
+		path: string;
+		branch: string;
+		base: string;
+	};
+	writeRoots: ReadonlyArray<string>;
+	protectedPaths?: ReadonlyArray<string>;
+	expectedOutputs?: ReadonlyArray<string>;
+}
+
+function normalizePathRuleForWorktree(
+	raw: string,
+	worktreePath: string,
+	repoRoot: string,
+	allowTrailingSlash: boolean,
+): { kind: "whole" } | { kind: "rule"; value: string } | { kind: "outside" } | { kind: "invalid" } {
+	const trimmed = raw.trim();
+	if (trimmed.length === 0) return { kind: "invalid" };
+	const posixRaw = trimmed.split("\\").join("/");
+	const trailingSlash = posixRaw.endsWith("/");
+	if (isAbsolute(trimmed)) {
+		const resolvedTarget = resolvePath(trimmed);
+		for (const base of [resolvePath(worktreePath), resolvePath(repoRoot)]) {
+			if (resolvedTarget === base) return { kind: "whole" };
+			const rel = relative(base, resolvedTarget).split("\\").join("/");
+			if (rel.length === 0 || rel === ".." || rel.startsWith("../") || isAbsolute(rel)) continue;
+			const candidate = allowTrailingSlash && trailingSlash ? `${rel}/` : rel;
+			const normalized = normalizeWorkRelativePath(candidate, {
+				allowTrailingSlash,
+				rejectGlobs: true,
+			});
+			return normalized === null ? { kind: "invalid" } : { kind: "rule", value: normalized };
+		}
+		return { kind: "outside" };
+	}
+	const normalized = normalizeWorkRelativePath(posixRaw, {
+		allowTrailingSlash,
+		rejectGlobs: true,
+	});
+	return normalized === null ? { kind: "invalid" } : { kind: "rule", value: normalized };
+}
+
+/**
+ * Derive a strict canonical `WorkReturnPolicy` from an approved task worktree,
+ * envelope write roots, frozen protected paths, and declared expected outputs (#41).
+ */
+export function buildWorkReturnPolicy(input: BuildWorkReturnPolicyInput): WorkReturnPolicy {
+	const worktreePath = resolvePath(input.taskWorktree.path);
+	const repoRoot = resolvePath(input.taskWorktree.root);
+
+	const writeRoots: string[] = [];
+	const seenWriteLower = new Set<string>();
+	let coversWholeWorktree = input.writeRoots.length === 0;
+
+	if (!coversWholeWorktree) {
+		for (const rawRoot of input.writeRoots) {
+			const mapped = normalizePathRuleForWorktree(rawRoot, worktreePath, repoRoot, true);
+			if (mapped.kind === "whole") {
+				coversWholeWorktree = true;
+				break;
+			}
+			if (mapped.kind === "rule") {
+				const key = mapped.value.toLowerCase();
+				if (!seenWriteLower.has(key)) {
+					seenWriteLower.add(key);
+					writeRoots.push(mapped.value);
+				}
+			}
+		}
+		if (!coversWholeWorktree && writeRoots.length === 0) {
+			throw new Error("dispatch: envelope write roots do not admit any path inside the approved task worktree");
+		}
+	}
+
+	const protectedPaths: string[] = [];
+	const seenProtectedLower = new Set<string>();
+	for (const rawProtected of input.protectedPaths ?? []) {
+		const mapped = normalizePathRuleForWorktree(rawProtected, worktreePath, repoRoot, true);
+		if (mapped.kind !== "rule") continue;
+		const key = mapped.value.toLowerCase();
+		if (!seenProtectedLower.has(key)) {
+			seenProtectedLower.add(key);
+			protectedPaths.push(mapped.value);
+		}
+	}
+
+	const declaredOutputs: string[] = [];
+	const seenOutputLower = new Set<string>();
+	for (const rawOutput of input.expectedOutputs ?? []) {
+		const mapped = normalizePathRuleForWorktree(rawOutput, worktreePath, repoRoot, false);
+		if (mapped.kind !== "rule") {
+			throw new Error(`dispatch: expected output '${rawOutput}' is not a valid repository-relative file path`);
+		}
+		const key = mapped.value.toLowerCase();
+		if (!seenOutputLower.has(key)) {
+			seenOutputLower.add(key);
+			declaredOutputs.push(mapped.value);
+		}
+	}
+
+	return validateWorkReturnPolicy(
+		{
+			baseCommit: input.taskWorktree.base,
+			branch: input.taskWorktree.branch,
+			worktreePath: input.taskWorktree.path,
+			writeRoots: coversWholeWorktree ? [] : writeRoots.sort(),
+			protectedPaths: protectedPaths.sort(),
+			declaredOutputs: declaredOutputs.sort(),
+		},
+		"buildWorkReturnPolicy",
+	);
 }
 
 export function buildDispatchWorkerSpec(input: DispatchWorkerSpecInput, config?: ConfigContract): WorkerSpec {

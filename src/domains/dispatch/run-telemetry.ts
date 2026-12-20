@@ -20,6 +20,7 @@ import { RUN_FEED_EVENTS, RUN_FEED_OUTCOMES } from "../../core/telemetry/run-sch
 import { pancodeStateDir } from "../../core/xdg.js";
 import type { RunAssessmentContext } from "../evidence/assessment.js";
 import type { CallJournal } from "../telemetry/call-journal.js";
+import { type RepairSealedScopeResult, repairSealedScopeDescriptors } from "../telemetry/index.js";
 import type { RunEventJournalBody } from "./run-event-journal.js";
 import type { RunFeedPosition } from "./run-feed.js";
 import type { RunSettlement } from "./run-settlement.js";
@@ -132,17 +133,41 @@ export function sealTerminalRunJournal(directory: string, settlement: RunSettlem
 	return completeRunJournal(directory, settlement, true);
 }
 
+/**
+ * Idempotently repair a run journal's terminal seal on crash recovery (#41):
+ *   - If `run.sealed` is already the terminal record in `journal.jsonl`, repairs missing
+ *     `sealed.json` and/or `bundle.json` without appending a second `run.sealed` or overwriting conflicts.
+ *   - If `run.settled` exists without a terminal `run.sealed`, seals the scope once.
+ *   - If neither `run.settled` nor `run.sealed` exists, leaves the journal untouched (`not-sealed`).
+ */
+export async function repairRunJournalSeal(directory: string, ownerMayLive = false): Promise<RepairSealedScopeResult> {
+	const repaired = await repairSealedScopeDescriptors(directory, { ownerMayLive });
+	if (repaired.status !== "not-sealed") return repaired;
+	await completeRunJournal(directory, null, ownerMayLive);
+	return repairSealedScopeDescriptors(directory, { ownerMayLive });
+}
+
 async function completeRunJournal(
 	directory: string,
 	settlement: RunSettlement | null,
 	ownerMayLive = false,
 ): Promise<void> {
 	const { openCallJournal, readCallJournal } = await import("../telemetry/call-journal.js");
-	const { telemetryBundlePath } = await import("../../core/telemetry/paths.js");
-	const { existsSync } = await import("node:fs");
 	const read = await readCallJournal(directory);
-	const settled = read.records.some(({ record }) => record.k === "run.settled");
-	if (settled && read.records.at(-1)?.record.k === "run.sealed" && existsSync(telemetryBundlePath(directory))) return;
+	const settledRecords = read.records.filter(({ record }) => record.k === "run.settled");
+	if (settledRecords.length > 1) {
+		throw new Error(`run journal holds ${settledRecords.length} run.settled records; refusing duplicate settlement`);
+	}
+	const settled = settledRecords.length === 1;
+	if (read.records.at(-1)?.record.k === "run.sealed") {
+		const repaired = await repairSealedScopeDescriptors(directory, { ownerMayLive });
+		if (repaired.status === "conflict") {
+			throw new Error(`run journal seal conflict: ${repaired.reason}`);
+		}
+		if (repaired.status === "already-sealed" || repaired.status === "repaired" || repaired.status === "locked") {
+			return;
+		}
+	}
 	if (!settled && settlement === null) return;
 	const context = read.records.map(({ record }) => record.ctx).find(isRunOwnerTelemetryContext);
 	if (!context) return;

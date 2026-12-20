@@ -42,7 +42,8 @@ import type {
 import { runKindSupportsLiveSteering } from "./types.js";
 import { sharedPrefixSignature } from "./worker-dynamic-prompt.js";
 import type { VerifyCallLog } from "./worker-event-fold.js";
-import type { SpawnedWorker } from "./worker-spawn.js";
+import type { SpawnedWorker, SshDeliverySpawnContext } from "./worker-spawn.js";
+import { buildWorkReturnPolicy } from "./worker-spec.js";
 
 /**
  * Mirrors `CACHE_PRESERVING_FORK_APIS` in `src/engine/worker-run/spec.ts` so dispatch stagger and
@@ -87,6 +88,80 @@ function preflightMachineForHost(hostId: string): string | null {
 	} catch {
 		// Unreadable preflight store skips mismatch detection rather than blocking a live worker.
 		return null;
+	}
+}
+
+function buildSshDeliveryContext(
+	rt: DispatchRuntime,
+	attempt: PreparedAttempt,
+	checkoutBaseline: PreparedAttempt["checkoutBaseline"],
+): SshDeliverySpawnContext | undefined {
+	if (attempt.host.kind !== "ssh") return undefined;
+	const { lifecycle, remoteReturn, req } = attempt;
+	const protectedPaths = rt.core.getProtectedArtifactState().artifacts.map((artifact) => artifact.path);
+	const workReturn =
+		remoteReturn !== undefined && req.taskWorktree !== undefined && attempt.spec.envelope.write.mode !== "none"
+			? buildWorkReturnPolicy({
+					taskWorktree: req.taskWorktree,
+					writeRoots: attempt.spec.envelope.write.roots,
+					protectedPaths,
+					...(req.intent?.expectedOutputs !== undefined && req.intent.expectedOutputs.length > 0
+						? { expectedOutputs: req.intent.expectedOutputs }
+						: {}),
+				})
+			: undefined;
+	return {
+		sessionId: req.ownerSessionId ?? null,
+		project: {
+			id: req.taskWorktree?.runId ?? req.runIdHint ?? "workspace",
+			root: req.taskWorktree?.root ?? lifecycle.cwd,
+			kind: req.taskWorktree !== undefined ? "git-worktree" : "workspace",
+			baseline: req.taskWorktree?.base ?? checkoutBaseline?.cleanHead ?? null,
+		},
+		attempt: req.lineage?.attempt ?? 0,
+		...(workReturn !== undefined ? { workReturn } : {}),
+		...(req.taskWorktree !== undefined
+			? {
+					taskWorktree: {
+						root: req.taskWorktree.root,
+						runId: req.taskWorktree.runId,
+						path: req.taskWorktree.path,
+						branch: req.taskWorktree.branch,
+						base: req.taskWorktree.base,
+						ownerToken: req.taskWorktree.ownerToken,
+					},
+				}
+			: {}),
+		agentId: req.agentId,
+		executionRole: req.executionRole ?? lifecycle.runRole,
+		origin: lifecycle.requestOrigin ?? null,
+		limits: attempt.spec.limits,
+		protectedPaths,
+		pinnedMachineFingerprint: preflightMachineForHost(attempt.host.id),
+	};
+}
+
+function handleSshAnnounce(
+	rt: DispatchRuntime,
+	attempt: PreparedAttempt,
+	attestation: { host: string; machine?: string; pid: number; processGroupId: number | null },
+): void {
+	if (attempt.host.kind !== "ssh") return;
+	const merged = resolveAttestedHost(attempt.host, attestation, preflightMachineForHost);
+	attempt.host = merged;
+	const runId = attempt.envelope?.id;
+	if (runId === undefined) return;
+	const active = rt.runs.active.get(runId);
+	if (active) active.host = merged;
+	const ledger = rt.runs.ledger;
+	if (ledger) {
+		ledger.update(runId, {
+			host: merged,
+			remotePid: attestation.pid,
+			remoteProcessGroupId: attestation.processGroupId,
+		});
+		// Persist remote pid/pgid immediately so startup recovery can reap an abandoned SSH worker after a crash.
+		void rt.runs.persistLedgerInBackground(ledger, runId);
 	}
 }
 
@@ -146,31 +221,15 @@ export async function spawnAttemptWorker(rt: DispatchRuntime, attempt: PreparedA
 		if (checkoutBaselineTaken !== null) checkoutBaseline = await checkoutBaselineTaken;
 		preparation?.signal?.throwIfAborted();
 		attempt.host = placement?.host ?? LOCAL_RUN_HOST;
+		const sshDeliveryContext = buildSshDeliveryContext(rt, attempt, checkoutBaseline);
 		const spawnOptions = {
 			cwd: lifecycle.cwd,
 			now,
 			monotonicNow,
 			onModelLoaded,
-			onAnnounce: (attestation: { host: string; machine?: string; pid: number; processGroupId: number | null }) => {
-				if (attempt.host.kind !== "ssh") return;
-				const merged = resolveAttestedHost(attempt.host, attestation, preflightMachineForHost);
-				attempt.host = merged;
-				const runId = attempt.envelope?.id;
-				if (runId !== undefined) {
-					const active = rt.runs.active.get(runId);
-					if (active) active.host = merged;
-					const ledger = rt.runs.ledger;
-					if (ledger) {
-						ledger.update(runId, {
-							host: merged,
-							remotePid: attestation.pid,
-							remoteProcessGroupId: attestation.processGroupId,
-						});
-						// Persist remote pid/pgid immediately so startup recovery can reap an abandoned SSH worker after a crash.
-						void rt.runs.persistLedgerInBackground(ledger, runId);
-					}
-				}
-			},
+			...(sshDeliveryContext !== undefined ? { deliveryContext: sshDeliveryContext } : {}),
+			onAnnounce: (attestation: { host: string; machine?: string; pid: number; processGroupId: number | null }) =>
+				handleSshAnnounce(rt, attempt, attestation),
 			onChannelFailure: (fact: EventPayload<"worker.channel_failed">) => attempt.runJournal?.channel(fact),
 			onScopedRulesDropped: () => {
 				const context = lifecycle.projectContext;

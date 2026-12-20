@@ -126,6 +126,7 @@ const DECLARATIONS: ReadonlyArray<DeclarationRow> = [
 		path: /^skillActivations\[\]\.owner\.(?:digest|envelopeDigest)$/u,
 		declaration: commitment("package-provenance", "json-sorted-v1"),
 	},
+	{ path: /^delivery\.rootDigest$/u, declaration: commitment("ssh-delivery", "json-sorted-v1") },
 ];
 
 const HASH_KEY = /(?:Hash|hash|Digest|digest|Signature|Fingerprint|fingerprint|^sha256)$/u;

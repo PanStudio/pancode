@@ -67,6 +67,8 @@ interface RunRecoveryOptions {
 	stateDir?: string;
 	/** Whether a run's journal exists without its sealed bundle; without it no terminal row is offered. */
 	journalUnsealed?: (runId: string) => boolean;
+	/** Run IDs owned by durable v1 SSH delivery recovery (`runs/<runId>/delivery.json`); never abandoned or reaped (#41). */
+	reservedRunIds?: ReadonlySet<string>;
 }
 
 const NON_TERMINAL_STATUSES: ReadonlySet<string> = new Set(["queued", "running", "stale", "dead"]);
@@ -259,6 +261,7 @@ export async function reapLocalOrphan(
  */
 export function recoverAbandonedRuns(ledger: RunRegistry, options: RunRecoveryOptions = {}): RunRecoverySummary {
 	const stateDir = options.stateDir ?? pancodeStateDir();
+	const reservedRunIds = options.reservedRunIds;
 	let abandoned = 0;
 	let sealed = 0;
 	const unsettled: RunRecoverySummary["unsettled"] = [];
@@ -267,6 +270,7 @@ export function recoverAbandonedRuns(ledger: RunRegistry, options: RunRecoveryOp
 	const localPidNs = ownerIdentity().pidNs;
 	// Only open rows can be abandoned; selecting them first spares cloning every finished row in the ring.
 	for (const row of ledger.list({ where: isOpenRunRow })) {
+		if (reservedRunIds?.has(row.id) === true) continue;
 		// Transport-scoped liveness: the recorded pid is always a process on
 		// the orchestrator host that created the row (for ssh runs it is the
 		// local ssh client, i.e. the channel itself). On a shared filesystem
@@ -344,6 +348,7 @@ export function recoverAbandonedRuns(ledger: RunRegistry, options: RunRecoveryOp
 	const journalUnsealed = options.journalUnsealed;
 	if (journalUnsealed === undefined) return { abandoned, sealed, unsettled, unsealed, remoteOrphans };
 	const terminalUnsealed = (row: RunEnvelope): boolean => {
+		if (reservedRunIds?.has(row.id) === true) return false;
 		const sameHost =
 			row.owner !== undefined
 				? ownerInSameEnvironment(row.owner)

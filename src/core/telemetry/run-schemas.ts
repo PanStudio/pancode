@@ -594,6 +594,8 @@ function runSettledSchema<const R extends readonly string[]>(roles: R) {
 			 * when the run settled; their hashes are in `hashes`, their text is never kept.
 			 */
 			contextProvenance: vocabulary(["recorded", "invalid", "not_applicable", "unknown"]),
+			/** Delivery identity bound to a v1 encrypted SSH recovery delivery (#41); absent for local/legacy runs. */
+			deliveryId: Type.Optional(Type.String({ pattern: "^[0-9a-f]{32}$" })),
 			hashes: Type.Array(RunHashSchema, { maxItems: 512 }),
 			result: ObjectRefSchema,
 		},
