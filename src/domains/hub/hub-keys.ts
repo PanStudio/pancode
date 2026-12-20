@@ -4,8 +4,8 @@
  * The hub root public keys:
  * - `HUB_ROOT_PUBLIC_KEYS`: base64 raw 32-byte Ed25519 keys whose holder certifies the CI Ed25519 keys (`hub/keys/signing.json`).
  * - `HUB_PQ_ROOT_PUBLIC_KEYS`: base64 raw 1952-byte ML-DSA-65 keys whose holder certifies the companion CI ML-DSA-65 keys
- *   (`hub/keys/signing.mldsa65.json`). This
- *   release publishes and verifies both chains in CI while clients verify Ed25519; the next release will require both.
+ *   (`hub/keys/signing.mldsa65.json`). Remote index verification requires both Ed25519 and ML-DSA-65 root key sets and
+ *   stays off when either is empty.
  *
  * The private halves are held offline by the maintainer. Never add a development or placeholder key here, since any key
  * in these lists is trusted by every release.

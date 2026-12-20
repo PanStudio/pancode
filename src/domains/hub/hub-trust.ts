@@ -1,10 +1,11 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 /**
- * The verified remote hub index. `refreshRemoteIndex` fetches the three files
+ * The verified remote hub index. `refreshRemoteIndex` fetches the four files
  * the hub-index workflow publishes to `gh-pages` under `/hub-index/`, verifies
- * the key certificate against the root keys this build ships with and the index
- * statement against the certificate, and only then replaces the kept copy in
+ * both the Ed25519 chain (`signing.json` + `index.envelope.json`) and the
+ * detached ML-DSA-65 companion sidecar (`index.mldsa65.json`) against the
+ * compiled root keys, and only then replaces the kept copy in
  * `<stateDir>/hub-index/` and the sequences in `<stateDir>/hub-trust.json`. A
  * refused or unreachable refresh leaves both as they were, so the last
  * verified index and its revocations keep applying.
@@ -22,29 +23,32 @@ import { pancodeStateDir } from "../../core/xdg.js";
 import { validateHubCatalog } from "../plugins/catalog.js";
 import type { HubPackEntry } from "../plugins/hub-types.js";
 import { HUB_INDEX_MAX_BYTES } from "../plugins/index.js";
-import { HUB_ROOT_PUBLIC_KEYS } from "./hub-keys.js";
+import { HUB_PQ_ROOT_PUBLIC_KEYS, HUB_ROOT_PUBLIC_KEYS } from "./hub-keys.js";
 import {
-	type HubKeyCertificate,
 	type HubRefusalReason,
 	verifyIndexStatement,
 	verifyKeyCertificate,
+	verifyPqIndexSidecar,
 } from "./hub-signature.js";
 
 export const HUB_CERTIFICATE_ASSET = "signing.json";
 export const HUB_ENVELOPE_ASSET = "index.envelope.json";
+export const HUB_PQ_ENVELOPE_ASSET = "index.mldsa65.json";
 export const HUB_INDEX_ASSET = "index.yaml";
 const HUB_ASSET_MAX_BYTES = HUB_INDEX_MAX_BYTES;
 const HUB_ASSET_TIMEOUT_MS = 20_000;
-/** `hub install`, `update` and `list` refresh first when the kept index is older than this. */
+/** `hub install`, `update` and unscoped `search` refresh first when the kept index is older than this. */
 const HUB_INDEX_REFRESH_AGE_MS = 6 * 60 * 60 * 1000;
 
 type HubTrustRefusalReason = HubRefusalReason | "sequence-reused" | "unreachable" | "bad-url" | "off";
 
 interface HubTrustState {
-	version: 1;
+	version: 2;
 	indexSequence: number;
 	certificateSequence: number;
+	pqCertificateSequence: number;
 	keyId: string;
+	pqKeyId: string;
 	commit: string;
 	generatedAt: string;
 	expires: string;
@@ -64,9 +68,10 @@ interface HubTrustRefusalRecord {
 export type HubAssetFetch = (url: URL, limits: { maxBytes: number; timeoutMs: number }) => Promise<Uint8Array>;
 
 interface HubTrustOptions {
-	/** Base URL of the three assets; defaults to `integrations.hub.index`. */
+	/** Base URL of the four assets; defaults to `integrations.hub.index`. */
 	url?: string;
 	rootKeys?: ReadonlyArray<string>;
+	pqRootKeys?: ReadonlyArray<string>;
 	now?: () => Date;
 	fetch?: HubAssetFetch;
 	stateDir?: string;
@@ -174,10 +179,18 @@ function isTrustState(value: unknown): value is HubTrustState {
 	if (!value || typeof value !== "object") return false;
 	const state = value as Record<string, unknown>;
 	return (
-		state.version === 1 &&
+		state.version === 2 &&
+		typeof state.indexSequence === "number" &&
 		Number.isSafeInteger(state.indexSequence) &&
+		state.indexSequence >= 0 &&
+		typeof state.certificateSequence === "number" &&
 		Number.isSafeInteger(state.certificateSequence) &&
+		state.certificateSequence >= 0 &&
+		typeof state.pqCertificateSequence === "number" &&
+		Number.isSafeInteger(state.pqCertificateSequence) &&
+		state.pqCertificateSequence >= 0 &&
 		typeof state.keyId === "string" &&
+		typeof state.pqKeyId === "string" &&
 		typeof state.commit === "string" &&
 		COMMIT.test(state.commit) &&
 		typeof state.generatedAt === "string" &&
@@ -189,7 +202,58 @@ function isTrustState(value: unknown): value is HubTrustState {
 	);
 }
 
-/** The kept verification, or undefined when none was ever accepted (or the file is damaged). */
+interface HubTrustFloor {
+	indexSequence: number;
+	certificateSequence: number;
+	pqCertificateSequence?: number;
+	indexSha256: string;
+	revoked: HubRevocation[];
+}
+
+/**
+ * Format-independent rollback and revocation floor read under lock when no v2 state is kept yet
+ * (for example, after an older shipped reader already accepted a newer dual-signed index). Never
+ * confers row admission or freshness; `readHubTrustState` remains strictly version 2.
+ */
+function readTrustFloor(stateDir: string): HubTrustFloor | undefined {
+	const file = hubTrustStatePath(stateDir);
+	try {
+		if (!existsSync(file)) return undefined;
+		const parsed = JSON.parse(readFileSync(file, "utf8")) as unknown;
+		if (!parsed || typeof parsed !== "object") return undefined;
+		const rec = parsed as Record<string, unknown>;
+		if (
+			typeof rec.indexSequence !== "number" ||
+			!Number.isSafeInteger(rec.indexSequence) ||
+			rec.indexSequence < 0 ||
+			typeof rec.certificateSequence !== "number" ||
+			!Number.isSafeInteger(rec.certificateSequence) ||
+			rec.certificateSequence < 0 ||
+			typeof rec.indexSha256 !== "string" ||
+			!SHA256.test(rec.indexSha256) ||
+			!Array.isArray(rec.revoked)
+		) {
+			return undefined;
+		}
+		const pqCertificateSequence =
+			typeof rec.pqCertificateSequence === "number" &&
+			Number.isSafeInteger(rec.pqCertificateSequence) &&
+			rec.pqCertificateSequence >= 0
+				? rec.pqCertificateSequence
+				: undefined;
+		return {
+			indexSequence: rec.indexSequence,
+			certificateSequence: rec.certificateSequence,
+			...(pqCertificateSequence !== undefined ? { pqCertificateSequence } : {}),
+			indexSha256: rec.indexSha256,
+			revoked: parseHubRevocations(rec.revoked),
+		};
+	} catch {
+		return undefined;
+	}
+}
+
+/** The kept dual-verified trust state, or undefined when none was accepted. */
 export function readHubTrustState(stateDir?: string): HubTrustState | undefined {
 	const file = hubTrustStatePath(stateDir);
 	try {
@@ -211,23 +275,6 @@ export function readHubTrustRefusal(stateDir?: string): HubTrustRefusalRecord | 
 	} catch {
 		return undefined;
 	}
-}
-
-/** The certified key that signed the statement, as `verifyIndexStatement` picked it. */
-function signingKeyId(envelope: Uint8Array, certificate: HubKeyCertificate, now: Date): string {
-	try {
-		const parsed = JSON.parse(Buffer.from(envelope).toString("utf8")) as { signatures?: { keyId?: unknown }[] };
-		const revoked = new Set(certificate.revoked);
-		for (const signature of parsed.signatures ?? []) {
-			const key = certificate.keys.find((item) => item.keyId === signature.keyId);
-			if (!key || revoked.has(key.keyId)) continue;
-			const at = now.getTime();
-			if (at >= Date.parse(key.notBefore) && at < Date.parse(key.notAfter)) return key.keyId;
-		}
-	} catch {
-		// Unreachable after verification; the caller still has a valid statement.
-	}
-	return "unknown";
 }
 
 function refuse(
@@ -264,7 +311,7 @@ function refuse(
 	};
 }
 
-/** Fetch, verify and keep the remote index. Never touches the kept copy unless every check passes. */
+/** Fetch, verify (Ed25519 + ML-DSA-65) and keep the remote index. Never touches the kept copy unless every check passes. */
 export async function refreshRemoteIndex(options: HubTrustOptions = {}): Promise<HubRefreshResult> {
 	const stateDir = options.stateDir ?? pancodeStateDir();
 	const now = (options.now ?? (() => new Date()))();
@@ -274,12 +321,21 @@ export async function refreshRemoteIndex(options: HubTrustOptions = {}): Promise
 	const url = checkHubIndexUrl(base);
 	if (typeof url === "string") return refuse(stateDir, base, "bad-url", `integrations.hub.index ${url}`, now);
 	const rootKeys = options.rootKeys ?? HUB_ROOT_PUBLIC_KEYS;
-	if (rootKeys.length === 0)
-		return refuse(stateDir, url.href, "no-root-key", "this build has no hub root key, so no index verifies", now);
+	const pqRootKeys = options.pqRootKeys ?? HUB_PQ_ROOT_PUBLIC_KEYS;
+	if (rootKeys.length === 0 || pqRootKeys.length === 0)
+		return refuse(
+			stateDir,
+			url.href,
+			"no-root-key",
+			rootKeys.length === 0
+				? "this build has no Ed25519 hub root key, so no remote index verifies"
+				: "this build has no ML-DSA-65 hub root key, so no remote index verifies",
+			now,
+		);
 	const fetchAsset = options.fetch ?? defaultHubAssetFetch;
 	const limits = { maxBytes: HUB_ASSET_MAX_BYTES, timeoutMs: HUB_ASSET_TIMEOUT_MS };
 	const assets: Uint8Array[] = [];
-	for (const name of [HUB_CERTIFICATE_ASSET, HUB_ENVELOPE_ASSET, HUB_INDEX_ASSET]) {
+	for (const name of [HUB_CERTIFICATE_ASSET, HUB_ENVELOPE_ASSET, HUB_PQ_ENVELOPE_ASSET, HUB_INDEX_ASSET]) {
 		try {
 			const bytes = await fetchAsset(new URL(name, url), limits);
 			if (bytes.byteLength > HUB_ASSET_MAX_BYTES) throw new Error(`${name} is larger than ${limits.maxBytes} bytes`);
@@ -297,13 +353,19 @@ export async function refreshRemoteIndex(options: HubTrustOptions = {}): Promise
 			);
 		}
 	}
-	const [certificateBytes, envelopeBytes, indexBytes] = assets as [Uint8Array, Uint8Array, Uint8Array];
+	const [certificateBytes, envelopeBytes, pqSidecarBytes, indexBytes] = assets as [
+		Uint8Array,
+		Uint8Array,
+		Uint8Array,
+		Uint8Array,
+	];
 	return withStateFileLockSync(hubTrustStatePath(stateDir), () => {
 		const kept = readHubTrustState(stateDir);
+		const floor: HubTrustFloor | undefined = kept ?? readTrustFloor(stateDir);
 		const certificate = verifyKeyCertificate({
 			envelope: certificateBytes,
 			rootKeys,
-			minSequence: kept?.certificateSequence ?? 0,
+			minSequence: floor?.certificateSequence ?? 0,
 		});
 		if (!certificate.ok) return refuse(stateDir, url.href, certificate.reason, certificate.message, now);
 		const statement = verifyIndexStatement({
@@ -311,20 +373,32 @@ export async function refreshRemoteIndex(options: HubTrustOptions = {}): Promise
 			indexBytes,
 			certificate: certificate.value,
 			now,
-			minSequence: kept?.indexSequence ?? 0,
+			minSequence: floor?.indexSequence ?? 0,
 		});
 		if (!statement.ok) return refuse(stateDir, url.href, statement.reason, statement.message, now);
-		if (kept && statement.value.sequence === kept.indexSequence && statement.value.indexSha256 !== kept.indexSha256)
+		const pq = verifyPqIndexSidecar({
+			sidecar: pqSidecarBytes,
+			statementBytes: statement.value.signedBytes,
+			verifiedEd25519KeyIds: statement.value.verifiedKeyIds,
+			expectedEd25519CertSha256: sha256Hex(certificateBytes),
+			pqRootKeys,
+			now,
+			minPqCertificateSequence: floor?.pqCertificateSequence ?? 0,
+		});
+		if (!pq.ok) return refuse(stateDir, url.href, pq.reason, pq.message, now);
+		if (floor && statement.value.sequence === floor.indexSequence && statement.value.indexSha256 !== floor.indexSha256)
 			return refuse(
 				stateDir,
 				url.href,
 				"sequence-reused",
-				`index sequence ${kept.indexSequence} is already kept with sha256 ${kept.indexSha256}; ${statement.value.indexSha256} reuses it`,
+				`index sequence ${floor.indexSequence} is already kept with sha256 ${floor.indexSha256}; ${statement.value.indexSha256} reuses it`,
 				now,
 			);
 		let keptEntries: ReadonlyArray<{ kind: string; name: string; version?: string; sha256?: string }> | undefined;
-		if (kept) {
-			const keptBytes = readVerifiedIndexBytes(stateDir, kept.indexSha256);
+		if (floor) {
+			const keptBytes = kept
+				? readVerifiedIndexBytes(stateDir, kept)
+				: readVerifiedFloorIndexBytes(stateDir, floor.indexSha256);
 			if (keptBytes) {
 				try {
 					const parsedKept = parseYaml(keptBytes.toString("utf8")) as { entries?: unknown } | null;
@@ -341,12 +415,12 @@ export async function refreshRemoteIndex(options: HubTrustOptions = {}): Promise
 					// Repair is allowed for the known digest; advancing to different bytes requires a verified baseline.
 				}
 			}
-			if (keptEntries === undefined && statement.value.indexSha256 !== kept.indexSha256) {
+			if (keptEntries === undefined && statement.value.indexSha256 !== floor.indexSha256) {
 				return refuse(
 					stateDir,
 					url.href,
 					"malformed",
-					`kept hub index at sequence ${kept.indexSequence} (${kept.indexSha256}) is missing or damaged; cannot verify version immutability before advancing to ${statement.value.indexSha256}`,
+					`kept hub index at sequence ${floor.indexSequence} (${floor.indexSha256}) is missing or damaged; cannot verify version immutability before advancing to ${statement.value.indexSha256}`,
 					now,
 				);
 			}
@@ -357,11 +431,11 @@ export async function refreshRemoteIndex(options: HubTrustOptions = {}): Promise
 			const validated = validateHubCatalog(parsed, HUB_INDEX_ASSET, {
 				mode: "remote",
 				bytes: indexBytes,
-				...(kept
+				...(floor
 					? {
 							baseline: {
-								label: `kept sequence ${kept.indexSequence}`,
-								revoked: kept.revoked,
+								label: `kept sequence ${floor.indexSequence}`,
+								revoked: floor.revoked,
 								...(keptEntries ? { entries: keptEntries } : {}),
 							},
 						}
@@ -387,10 +461,12 @@ export async function refreshRemoteIndex(options: HubTrustOptions = {}): Promise
 			);
 		}
 		const state: HubTrustState = {
-			version: 1,
+			version: 2,
 			indexSequence: statement.value.sequence,
 			certificateSequence: certificate.value.sequence,
-			keyId: signingKeyId(envelopeBytes, certificate.value, now),
+			pqCertificateSequence: pq.value.certificateSequence,
+			keyId: pq.value.ed25519KeyId,
+			pqKeyId: pq.value.keyId,
 			commit: statement.value.commit,
 			generatedAt: statement.value.generatedAt,
 			expires: statement.value.expires,
@@ -398,17 +474,23 @@ export async function refreshRemoteIndex(options: HubTrustOptions = {}): Promise
 			indexSha256: statement.value.indexSha256,
 			revoked,
 		};
-		const changed = kept?.indexSha256 !== state.indexSha256 || kept.certificateSequence !== state.certificateSequence;
+		const changed =
+			kept?.indexSha256 !== state.indexSha256 ||
+			kept.certificateSequence !== state.certificateSequence ||
+			kept.pqCertificateSequence !== state.pqCertificateSequence;
 		const dir = hubIndexDir(stateDir);
 		const pendingRoot = path.join(dir, ".pending");
-		const pendingGen = path.join(pendingRoot, state.indexSha256);
+		const genKey = pendingGenerationKey(state);
+		const pendingGen = path.join(pendingRoot, genKey);
 		const generationFiles: ReadonlyArray<readonly [string, Uint8Array]> = [
 			[HUB_CERTIFICATE_ASSET, certificateBytes],
 			[HUB_ENVELOPE_ASSET, envelopeBytes],
+			[HUB_PQ_ENVELOPE_ASSET, pqSidecarBytes],
 			[HUB_INDEX_ASSET, indexBytes],
 		];
 		const committedPending =
-			kept?.indexSha256 === state.indexSha256 &&
+			kept !== undefined &&
+			pendingGenerationKey(kept) === genKey &&
 			generationFiles.every(
 				([name, bytes]) => readVerifiedFileBytes(path.join(pendingGen, name), sha256Hex(bytes)) !== undefined,
 			);
@@ -433,8 +515,17 @@ export async function refreshRemoteIndex(options: HubTrustOptions = {}): Promise
 		for (const [name] of generationFiles) renameSync(path.join(pendingGen, name), path.join(dir, name));
 		fsyncDirectory(dir);
 		removePendingGen(pendingGen, pendingRoot);
+		if (kept && pendingGenerationKey(kept) !== genKey)
+			removePendingGen(path.join(pendingRoot, pendingGenerationKey(kept)), pendingRoot);
+		else if (!kept && floor) removePendingGen(path.join(pendingRoot, floor.indexSha256), pendingRoot);
 		return { ok: true, changed, state };
 	});
+}
+
+function pendingGenerationKey(
+	state: Pick<HubTrustState, "indexSequence" | "certificateSequence" | "pqCertificateSequence" | "indexSha256">,
+): string {
+	return `${state.indexSequence}-${state.certificateSequence}-${state.pqCertificateSequence}-${state.indexSha256}`;
 }
 
 function removePendingGen(pendingGen: string, pendingRoot: string): void {
@@ -456,7 +547,15 @@ function readVerifiedFileBytes(filePath: string, expectedSha256: string): Buffer
 	return undefined;
 }
 
-function readVerifiedIndexBytes(stateDir: string, expectedSha256: string): Buffer | undefined {
+function readVerifiedIndexBytes(stateDir: string, state: HubTrustState): Buffer | undefined {
+	const dir = hubIndexDir(stateDir);
+	return (
+		readVerifiedFileBytes(path.join(dir, HUB_INDEX_ASSET), state.indexSha256) ??
+		readVerifiedFileBytes(path.join(dir, ".pending", pendingGenerationKey(state), HUB_INDEX_ASSET), state.indexSha256)
+	);
+}
+
+function readVerifiedFloorIndexBytes(stateDir: string, expectedSha256: string): Buffer | undefined {
 	const dir = hubIndexDir(stateDir);
 	return (
 		readVerifiedFileBytes(path.join(dir, HUB_INDEX_ASSET), expectedSha256) ??
@@ -464,7 +563,7 @@ function readVerifiedIndexBytes(stateDir: string, expectedSha256: string): Buffe
 	);
 }
 
-/** Whether `hub install`, `update` or `list` should refresh first. A refusal also counts as a recent attempt. */
+/** Whether `hub install`, `update` or unscoped `search` should refresh first. A refusal also counts as a recent attempt. */
 function hubIndexNeedsRefresh(options: { now?: () => Date; stateDir?: string } = {}): boolean {
 	const now = (options.now ?? (() => new Date()))().getTime();
 	const stateDir = options.stateDir ?? pancodeStateDir();
@@ -486,29 +585,43 @@ export function describeRefusal(result: Extract<HubRefreshResult, { ok: false }>
 }
 
 /**
- * Refresh when the kept index is stale. Returns the line to print on refusal; the command continues either way. A
- * build with no root key cannot verify a remote index, so it never tries: the bundled index is its expected state,
- * which `hub status` reports and `hub refresh` explains.
+ * Refresh when no dual-verified index is kept or the kept index is stale (subject to the six-hour refusal cooldown).
+ * Returns the line to print on refusal; the command continues either way. A build missing either root key cannot
+ * dual-verify a remote index, so it never tries.
  */
 export async function autoRefreshRemoteIndex(options: HubTrustOptions = {}): Promise<string | undefined> {
 	const url = options.url ?? configuredHubIndexUrl();
-	if (url === "" || (options.rootKeys ?? HUB_ROOT_PUBLIC_KEYS).length === 0 || !hubIndexNeedsRefresh(options))
-		return undefined;
-	const result = await refreshRemoteIndex({ ...options, url });
+	const rootKeys = options.rootKeys ?? HUB_ROOT_PUBLIC_KEYS;
+	const pqRootKeys = options.pqRootKeys ?? HUB_PQ_ROOT_PUBLIC_KEYS;
+	if (url === "" || rootKeys.length === 0 || pqRootKeys.length === 0 || !hubIndexNeedsRefresh(options)) return undefined;
+	const result = await refreshRemoteIndex({ ...options, url, rootKeys, pqRootKeys });
 	return result.ok ? undefined : describeRefusal(result);
 }
 
 type RemoteIndexStatus = "off" | "none" | "expired" | "damaged" | "current";
 
 /**
- * The rows of the kept remote index, offered only while the index is on, verified, intact and unexpired.
- * Relative first-party rows resolve against `packsRoot` (the installed package's `hub/`).
+ * The rows of the kept dual-verified remote index, offered only while both root key sets are present and the kept
+ * index is dual-verified, intact and unexpired.
  */
 export function remoteIndexRows(
 	diagnostics: string[],
-	options: { now?: () => Date; stateDir?: string; packsRoot: string; url?: string },
+	options: {
+		now?: () => Date;
+		stateDir?: string;
+		packsRoot: string;
+		url?: string;
+		rootKeys?: ReadonlyArray<string>;
+		pqRootKeys?: ReadonlyArray<string>;
+	},
 ): { rows: HubPackEntry[]; status: RemoteIndexStatus; state?: HubTrustState } {
-	if ((options.url ?? configuredHubIndexUrl()) === "") return { rows: [], status: "off" };
+	if (
+		(options.url ?? configuredHubIndexUrl()) === "" ||
+		(options.rootKeys ?? HUB_ROOT_PUBLIC_KEYS).length === 0 ||
+		(options.pqRootKeys ?? HUB_PQ_ROOT_PUBLIC_KEYS).length === 0
+	) {
+		return { rows: [], status: "off" };
+	}
 	const stateDir = options.stateDir ?? pancodeStateDir();
 	const state = readHubTrustState(stateDir);
 	if (!state) return { rows: [], status: "none" };
@@ -520,7 +633,7 @@ export function remoteIndexRows(
 		return { rows: [], status: "expired", state };
 	}
 	const file = path.join(hubIndexDir(stateDir), HUB_INDEX_ASSET);
-	const bytes = readVerifiedIndexBytes(stateDir, state.indexSha256);
+	const bytes = readVerifiedIndexBytes(stateDir, state);
 	if (!bytes) {
 		if (existsSync(file)) {
 			diagnostics.push(`The hub remote index ${file} does not match its verified digest; run pancode hub refresh`);
