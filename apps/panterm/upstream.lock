@@ -64,16 +64,14 @@ glibc_floor = "2.28"
 # passed to cargo-xwin via XWIN_VERSION, XWIN_SDK_VERSION, XWIN_CRT_VERSION.
 # Note: xwin matches the VS manifest CRT id ("14.44.17.14", which provides MSVC 14.44.35220 headers / 14.44.35226 libs).
 # cargo-xwin (xwin 0.10.0) cannot accept a manifest or payload digest pin itself:
-# build.sh verifies the VS channel manifest, VisualStudio.vsman, and CRT/SDK payload digests
-# before running cargo-xwin cache xwin, and verifies the splatted xwin/ sysroot tree
+# build.sh follows the live VS channel to VisualStudio.vsman, verifies the pinned
+# CRT/SDK package payload digests against payloads_sha256 before running
+# cargo-xwin cache xwin, and verifies the splatted xwin/ sysroot tree
 # (crt/, sdk/, sorted DONE) against splat_sha256 after fetch and on every Windows build.
 version = "17"
 sdk_version = "10.0.26100"
 crt_version = "14.44.17.14"
 channel_url = "https://aka.ms/vs/17/release/channel"
-channel_sha256 = "14ccdd4929aa08b2a381f35cb19b2fd65242db2fa2a7dd387c595b817a7ed99b"
-manifest_url = "https://download.visualstudio.microsoft.com/download/pr/818333a1-5ddd-4c7f-90ab-8c5c9d9fe944/f026598c793676fad0c8dfd413108f108123689687c6f04063d6d8119c11bcb4/VisualStudio.vsman"
-manifest_sha256 = "bd78f6c7cb9edc1e9247ef071a42c47fb0a5fe5c5636a118744c8388d801dae1"
 payloads_sha256 = "eac074e7e2b9fa64b8eecb3f8a90a434f36742e744ba996ae2ec243c67fd255a"
 splat_sha256 = "800e1848fd50d812e7360f219e979a08e8786006d2e4a41219bedbe453cc802c"
 

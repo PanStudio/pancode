@@ -1,13 +1,11 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: akougkas <akougkas@users.noreply.github.com>
-Date: Mon, 14 Dec 2026 07:20:38 -0600
-Subject: [PATCH] panterm: own startup, tray, geometry, refresh and native
- events
-
+Date: Sun, 20 Dec 2026 08:00:00 -0600
+Subject: [PATCH] panterm: startup, tray handover, geometry, refresh and router helpers
 
 diff --git a/frontends/rioterm/src/application/panterm.rs b/frontends/rioterm/src/application/panterm.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..5fb8994aebd3878a575afb2c6ab8b40e99285c58
+index 0000000..5fb8994
 --- /dev/null
 +++ b/frontends/rioterm/src/application/panterm.rs
 @@ -0,0 +1,188 @@
@@ -201,7 +199,7 @@ index 0000000000000000000000000000000000000000..5fb8994aebd3878a575afb2c6ab8b40e
 +}
 diff --git a/frontends/rioterm/src/panterm_geometry.rs b/frontends/rioterm/src/panterm_geometry.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..a2e99bd28ddbc5349a7c22c68a0fa29949ca2b48
+index 0000000..a2e99bd
 --- /dev/null
 +++ b/frontends/rioterm/src/panterm_geometry.rs
 @@ -0,0 +1,660 @@
@@ -867,7 +865,7 @@ index 0000000000000000000000000000000000000000..a2e99bd28ddbc5349a7c22c68a0fa299
 +}
 diff --git a/frontends/rioterm/src/panterm_refresh.rs b/frontends/rioterm/src/panterm_refresh.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..8b2410ae2177437e1daf622b9793d383ec65a5a5
+index 0000000..8b2410a
 --- /dev/null
 +++ b/frontends/rioterm/src/panterm_refresh.rs
 @@ -0,0 +1,101 @@
@@ -974,7 +972,7 @@ index 0000000000000000000000000000000000000000..8b2410ae2177437e1daf622b9793d383
 +}
 diff --git a/frontends/rioterm/src/panterm_startup.rs b/frontends/rioterm/src/panterm_startup.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..b6be607cb86798de71bdf7a537f82d0bd9ed9ec7
+index 0000000..b6be607
 --- /dev/null
 +++ b/frontends/rioterm/src/panterm_startup.rs
 @@ -0,0 +1,120 @@
@@ -1100,7 +1098,7 @@ index 0000000000000000000000000000000000000000..b6be607cb86798de71bdf7a537f82d0b
 +}
 diff --git a/frontends/rioterm/src/panterm_tray.rs b/frontends/rioterm/src/panterm_tray.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..1ddc2b7e584975229df972e88d2061fd32f0562e
+index 0000000..1ddc2b7
 --- /dev/null
 +++ b/frontends/rioterm/src/panterm_tray.rs
 @@ -0,0 +1,500 @@
@@ -1606,10 +1604,10 @@ index 0000000000000000000000000000000000000000..1ddc2b7e584975229df972e88d2061fd
 +}
 diff --git a/frontends/rioterm/src/router/panterm.rs b/frontends/rioterm/src/router/panterm.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..3215ae2a58770cddd1e4e00673827818e916043c
+index 0000000..88773aa
 --- /dev/null
 +++ b/frontends/rioterm/src/router/panterm.rs
-@@ -0,0 +1,125 @@
+@@ -0,0 +1,72 @@
 +use super::*;
 +
 +impl RouteWindow<'_> {
@@ -1680,58 +1678,5 @@ index 0000000000000000000000000000000000000000..3215ae2a58770cddd1e4e00673827818
 +                }
 +            }
 +        }
-+    }
-+}
-+
-+impl Route<'_> {
-+    pub(super) fn chooser_key(
-+        &mut self,
-+        key_event: &rio_window::event::KeyEvent,
-+        clipboard: &mut Clipboard,
-+    ) -> bool {
-+        use rio_window::event::ElementState;
-+        if key_event.state == ElementState::Pressed {
-+            match &key_event.logical_key {
-+                Key::Named(NamedKey::Escape) => {
-+                    if let Some(ref mut island) = self.window.screen.renderer.island {
-+                        island.close_tab_chooser();
-+                    }
-+                }
-+                Key::Named(NamedKey::ArrowUp) => {
-+                    if let Some(ref mut island) = self.window.screen.renderer.island {
-+                        island.move_tab_chooser(false);
-+                    }
-+                }
-+                Key::Named(NamedKey::ArrowDown | NamedKey::Tab) => {
-+                    if let Some(ref mut island) = self.window.screen.renderer.island {
-+                        island.move_tab_chooser(true);
-+                    }
-+                }
-+                Key::Named(NamedKey::Enter) => {
-+                    let picked =
-+                        self.window
-+                            .screen
-+                            .renderer
-+                            .island
-+                            .as_mut()
-+                            .and_then(|island| {
-+                                let dest = island.selected_tab_chooser_destination();
-+                                island.close_tab_chooser();
-+                                dest
-+                            });
-+                    if let Some(dest) = picked {
-+                        match dest {
-+                            Some(host_id) => {
-+                                self.window.screen.create_remote_tab(&host_id, clipboard)
-+                            }
-+                            None => self.window.screen.create_tab(clipboard),
-+                        }
-+                    }
-+                }
-+                _ => (),
-+            }
-+            self.request_overlay_redraw();
-+        }
-+        true
 +    }
 +}

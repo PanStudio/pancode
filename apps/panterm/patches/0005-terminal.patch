@@ -1,24 +1,22 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: akougkas <akougkas@users.noreply.github.com>
-Date: Mon, 14 Dec 2026 07:20:38 -0600
-Subject: [PATCH] panterm: route VT events, restrict remote output and retain
- PTY exit status
-
+Date: Sun, 20 Dec 2026 08:00:00 -0600
+Subject: [PATCH] panterm: route VT progress/refresh reports, collect exit status and grow PTY buffer
 
 diff --git a/frontends/rioterm/src/messenger.rs b/frontends/rioterm/src/messenger.rs
-index 4b57a5c600ad52817fcc82bc7b6e563b3b62e826..695e971a4bd28ae7a40690199905290801296e32 100644
+index 4b57a5c..695e971 100644
 --- a/frontends/rioterm/src/messenger.rs
 +++ b/frontends/rioterm/src/messenger.rs
 @@ -2,13 +2,22 @@ use crate::event::Msg;
  use rio_backend::event::WindowSize;
  use std::borrow::Cow;
-
+ 
 +#[derive(Default)]
  pub struct Messenger {
 -    pub channel: corcovado::channel::Sender<Msg>,
 +    channel: Option<corcovado::channel::Sender<Msg>>,
  }
-
+ 
  impl Messenger {
      pub fn new(channel: corcovado::channel::Sender<Msg>) -> Messenger {
 -        Messenger { channel }
@@ -32,10 +30,10 @@ index 4b57a5c600ad52817fcc82bc7b6e563b3b62e826..695e971a4bd28ae7a406901999052908
 +            let _ = channel.send(Msg::Shutdown);
 +        }
      }
-
+ 
      #[inline]
 @@ -18,20 +27,20 @@ impl Messenger {
-
+ 
      #[inline]
      pub fn send_write<B: Into<Cow<'static, [u8]>>>(&self, bytes: B) {
 -        let bytes = bytes.into();
@@ -45,7 +43,7 @@ index 4b57a5c600ad52817fcc82bc7b6e563b3b62e826..695e971a4bd28ae7a406901999052908
 -        }
 +        self.try_write(bytes.into());
 +    }
-
+ 
 -        let _ = self.channel.send(Msg::Input(bytes));
 +    pub fn try_write(&self, bytes: Cow<'static, [u8]>) -> bool {
 +        // A zero-length write would stall the PTY.
@@ -53,7 +51,7 @@ index 4b57a5c600ad52817fcc82bc7b6e563b3b62e826..695e971a4bd28ae7a406901999052908
 +            bytes.is_empty() || channel.send(Msg::Input(bytes)).is_ok()
 +        })
      }
-
+ 
      #[inline]
 -    pub fn send_resize(&self, new_size: WindowSize) -> Result<&str, String> {
 -        match self.channel.send(Msg::Resize(new_size)) {
@@ -66,7 +64,7 @@ index 4b57a5c600ad52817fcc82bc7b6e563b3b62e826..695e971a4bd28ae7a406901999052908
      }
  }
 diff --git a/rio-vt/src/ansi/mode.rs b/rio-vt/src/ansi/mode.rs
-index 0c01d373d1bd77aa8648c16d7c92234909fc365b..56325604da0deddd0c1ae1714bb786b2f9312a60 100644
+index 0c01d37..5632560 100644
 --- a/rio-vt/src/ansi/mode.rs
 +++ b/rio-vt/src/ansi/mode.rs
 @@ -71,6 +71,7 @@ impl PrivateMode {
@@ -88,10 +86,10 @@ index 0c01d373d1bd77aa8648c16d7c92234909fc365b..56325604da0deddd0c1ae1714bb786b2
 +    /// changes (`0` if unknown). Reset (`CSI ? 7701 l`) stops reporting.
 +    RefreshRateReport = 7701,
  }
-
+ 
  /// Mode for clearing line.
 diff --git a/rio-vt/src/crosswords/mod.rs b/rio-vt/src/crosswords/mod.rs
-index 51733b3574a673c9cbd2a4df50a48f04a6de4003..143f2bbb8b88dbcf9722ca108ef5dace71fd49ac 100644
+index 51733b3..32358b2 100644
 --- a/rio-vt/src/crosswords/mod.rs
 +++ b/rio-vt/src/crosswords/mod.rs
 @@ -110,6 +110,8 @@ bitflags! {
@@ -112,25 +110,15 @@ index 51733b3574a673c9cbd2a4df50a48f04a6de4003..143f2bbb8b88dbcf9722ca108ef5dace
      scroll_region: Range<Line>,
      tabs: TabStops,
      event_proxy: U,
-@@ -484,6 +486,9 @@ where
-     /// so terminals that never use the protocol never wake the embedder
-     /// for it.
-     program_status_seen: bool,
-+    /// Restricted boundary for remote panes: drawing and bounded printable
-+    /// automatic titles only, enforced before any host side effects.
-+    restricted: bool,
-
-     /// When the running shell command started its output (OSC 133 `C`),
-     /// so `D` can report how long it ran. `None` between commands.
-@@ -516,7 +521,6 @@ impl<U: EventListener> Crosswords<U> {
+@@ -516,7 +518,6 @@ impl<U: EventListener> Crosswords<U> {
          let cols = dimensions.columns();
          let rows = dimensions.screen_lines();
          let grid = Grid::new(rows, cols, scrollback_history_limit);
 -        let alt = Grid::new(rows, cols, 0);
-
+ 
          let scroll_region = Line(0)..Line(rows as i32);
          let semantic_escape_chars = String::from(",│`|:\"' ()[]{}<>\t\0");
-@@ -530,7 +534,7 @@ impl<U: EventListener> Crosswords<U> {
+@@ -530,7 +531,7 @@ impl<U: EventListener> Crosswords<U> {
              semantic_escape_chars,
              selection: None,
              grid,
@@ -139,39 +127,8 @@ index 51733b3574a673c9cbd2a4df50a48f04a6de4003..143f2bbb8b88dbcf9722ca108ef5dace
              active_charset: CharsetIndex::default(),
              scroll_region,
              event_proxy,
-@@ -558,6 +562,7 @@ impl<U: EventListener> Crosswords<U> {
-             sync_update_started: None,
-             program_status_enabled: false,
-             program_status_seen: false,
-+            restricted: false,
-             command_started_at: None,
-             modify_other_keys: 0,
-             keyboard_mode_stack: Default::default(),
-@@ -578,6 +583,22 @@ impl<U: EventListener> Crosswords<U> {
-         self.program_status_enabled = enabled;
-     }
-
-+    /// Enable or disable the restricted remote-pane boundary. Must be set
-+    /// before starting the PTY reader so enforcement holds from the first byte.
-+    pub fn set_restricted(&mut self, restricted: bool) {
-+        self.restricted = restricted;
-+        if restricted {
-+            self.program_status_enabled = false;
-+            self.current_directory = None;
-+            self.title_stack.clear();
-+        }
-+    }
-+
-+    #[inline]
-+    pub fn is_restricted(&self) -> bool {
-+        self.restricted
-+    }
-+
-     pub fn set_grapheme_clustering(&mut self, enabled: bool) {
-         self.grapheme_clustering_default = enabled;
-         self.mode.set(Mode::GRAPHEME_CLUSTER, enabled);
-@@ -910,13 +931,17 @@ impl<U: EventListener> Crosswords<U> {
-
+@@ -910,13 +911,17 @@ impl<U: EventListener> Crosswords<U> {
+ 
          let is_alt = self.mode.contains(Mode::ALT_SCREEN);
          self.grid.track_reflow_remap = active_has_placements;
 -        self.inactive_grid.track_reflow_remap = inactive_has_placements;
@@ -189,10 +146,10 @@ index 51733b3574a673c9cbd2a4df50a48f04a6de4003..143f2bbb8b88dbcf9722ca108ef5dace
 +        } else {
 +            None
 +        };
-
+ 
          // Invalidate selection and tabs only when necessary.
          if old_cols != num_cols {
-@@ -1010,9 +1035,11 @@ impl<U: EventListener> Crosswords<U> {
+@@ -1010,9 +1015,11 @@ impl<U: EventListener> Crosswords<U> {
                  self.send_graphics_updates();
              }
          }
@@ -207,9 +164,9 @@ index 51733b3574a673c9cbd2a4df50a48f04a6de4003..143f2bbb8b88dbcf9722ca108ef5dace
              let inactive = &mut self.graphics.kitty_inactive_screen;
              for p in inactive.kitty_placements.values_mut() {
                  if let Some(abs) = remap.remap_abs(p.dest_row) {
-@@ -2477,35 +2504,38 @@ impl<U: EventListener> Crosswords<U> {
+@@ -2477,35 +2484,38 @@ impl<U: EventListener> Crosswords<U> {
      }
-
+ 
      pub fn swap_alt(&mut self) {
 -        if !self.mode.contains(Mode::ALT_SCREEN) {
 +        let entering_alt = !self.mode.contains(Mode::ALT_SCREEN);
@@ -220,14 +177,14 @@ index 51733b3574a673c9cbd2a4df50a48f04a6de4003..143f2bbb8b88dbcf9722ca108ef5dace
              // Set alt screen cursor to the current primary screen cursor.
 -            self.inactive_grid.cursor = self.grid.cursor.clone();
 +            inactive.cursor = self.grid.cursor.clone();
-
+ 
              // Style ids are local to a grid's table too: the cloned
              // template carries a primary-table id, so force the
              // `sync_template_style` below to re-intern `pending_style`
              // (the id-independent value) into the alt table.
 -            self.inactive_grid.cursor.style_dirty = true;
 +            inactive.cursor.style_dirty = true;
-
+ 
              // Extras ids are local to a grid's table. If the template
              // carries a hyperlink (OSC 8 open across the screen
              // switch), re-intern it into the alt table; a foreign id
@@ -256,15 +213,15 @@ index 51733b3574a673c9cbd2a4df50a48f04a6de4003..143f2bbb8b88dbcf9722ca108ef5dace
                      .cursor
                      .template
                      .set_extras_id(new_id.filter(|&id| id != 0));
-@@ -2515,13 +2545,15 @@ impl<U: EventListener> Crosswords<U> {
+@@ -2515,13 +2525,15 @@ impl<U: EventListener> Crosswords<U> {
              self.grid.saved_cursor = self.grid.cursor.clone();
-
+ 
              // Reset alternate screen contents.
 -            self.inactive_grid.sync_template_style();
 -            self.inactive_grid.reset_region(..);
 +            inactive.sync_template_style();
 +            inactive.reset_region(..);
-
+ 
              // The alt screen starts blank: sixel/iTerm2 placements
              // stashed from a previous alt session die with its
 -            // contents (DEC grid-plane semantics; kitty state
@@ -276,10 +233,10 @@ index 51733b3574a673c9cbd2a4df50a48f04a6de4003..143f2bbb8b88dbcf9722ca108ef5dace
              let stale = &mut self.graphics.kitty_inactive_screen;
              if !stale.atlas_placements.is_empty() {
                  let keys: Vec<u64> = stale.atlas_key_refs.keys().copied().collect();
-@@ -2546,7 +2578,21 @@ impl<U: EventListener> Crosswords<U> {
+@@ -2546,7 +2558,21 @@ impl<U: EventListener> Crosswords<U> {
              &mut self.inactive_keyboard_mode_idx,
          );
-
+ 
 -        mem::swap(&mut self.grid, &mut self.inactive_grid);
 +        if entering_alt {
 +            mem::swap(
@@ -298,19 +255,8 @@ index 51733b3574a673c9cbd2a4df50a48f04a6de4003..143f2bbb8b88dbcf9722ca108ef5dace
 +        }
          self.mode ^= Mode::ALT_SCREEN;
          self.selection = None;
-
-@@ -2830,6 +2876,10 @@ impl<U: EventListener> Crosswords<U> {
- }
-
- impl<U: EventListener> Handler for Crosswords<U> {
-+    #[inline]
-+    fn is_restricted(&self) -> bool {
-+        self.restricted
-+    }
-     #[inline]
-     fn set_mode(&mut self, mode: AnsiMode) {
-         let mode = match mode {
-@@ -2978,6 +3028,13 @@ impl<U: EventListener> Handler for Crosswords<U> {
+ 
+@@ -2978,6 +3004,13 @@ impl<U: EventListener> Handler for Crosswords<U> {
                  self.mode.insert(Mode::SYNC_UPDATE);
                  self.sync_update_started = Some(crate::time::Instant::now());
              }
@@ -323,8 +269,8 @@ index 51733b3574a673c9cbd2a4df50a48f04a6de4003..143f2bbb8b88dbcf9722ca108ef5dace
 +            }
          }
      }
-
-@@ -3047,6 +3104,9 @@ impl<U: EventListener> Handler for Crosswords<U> {
+ 
+@@ -3047,6 +3080,9 @@ impl<U: EventListener> Handler for Crosswords<U> {
              }
              NamedPrivateMode::GraphemeCluster => self.mode.remove(Mode::GRAPHEME_CLUSTER),
              NamedPrivateMode::SyncUpdate => self.end_sync_update(),
@@ -333,8 +279,8 @@ index 51733b3574a673c9cbd2a4df50a48f04a6de4003..143f2bbb8b88dbcf9722ca108ef5dace
 +            }
          }
      }
-
-@@ -3105,6 +3165,9 @@ impl<U: EventListener> Handler for Crosswords<U> {
+ 
+@@ -3105,6 +3141,9 @@ impl<U: EventListener> Handler for Crosswords<U> {
                  NamedPrivateMode::SyncUpdate => {
                      self.mode.contains(Mode::SYNC_UPDATE).into()
                  }
@@ -344,27 +290,7 @@ index 51733b3574a673c9cbd2a4df50a48f04a6de4003..143f2bbb8b88dbcf9722ca108ef5dace
                  NamedPrivateMode::ColumnMode => ModeState::NotSupported,
              },
              PrivateMode::Unknown(_) => ModeState::NotSupported,
-@@ -3272,6 +3335,9 @@ impl<U: EventListener> Handler for Crosswords<U> {
-
-     #[inline]
-     fn push_title(&mut self) {
-+        if self.restricted {
-+            return;
-+        }
-         trace!("Pushing '{:?}' onto title stack", self.title);
-
-         if self.title_stack.len() >= TITLE_STACK_MAX_DEPTH {
-@@ -3287,6 +3353,9 @@ impl<U: EventListener> Handler for Crosswords<U> {
-
-     #[inline]
-     fn pop_title(&mut self) {
-+        if self.restricted {
-+            return;
-+        }
-         trace!("Attempting to pop title from stack...");
-
-         if let Some(popped) = self.title_stack.pop() {
-@@ -3433,12 +3502,14 @@ impl<U: EventListener> Handler for Crosswords<U> {
+@@ -3433,12 +3472,14 @@ impl<U: EventListener> Handler for Crosswords<U> {
      #[inline]
      fn reset_state(&mut self) {
          if self.mode.contains(Mode::ALT_SCREEN) {
@@ -381,103 +307,20 @@ index 51733b3574a673c9cbd2a4df50a48f04a6de4003..143f2bbb8b88dbcf9722ca108ef5dace
          self.scroll_region = Line(0)..Line(self.grid.screen_lines() as i32);
          self.tabs = TabStops::new(self.grid.columns());
          self.title_stack = Vec::new();
-@@ -3570,7 +3641,15 @@ impl<U: EventListener> Handler for Crosswords<U> {
+@@ -3581,8 +3622,10 @@ impl<U: EventListener> Handler for Crosswords<U> {
      }
-
-     fn set_title(&mut self, title: Option<String>) {
--        let title = title.unwrap_or_default();
-+        let mut title = title.unwrap_or_default();
-+        if self.restricted {
-+            // Bounded printable automatic titles only on remote panes.
-+            title = title
-+                .chars()
-+                .filter(|c| !c.is_control())
-+                .take(256)
-+                .collect();
-+        }
-         if title != self.title {
-             self.title = title;
-             self.event_proxy.send_event(
-@@ -3581,12 +3660,17 @@ impl<U: EventListener> Handler for Crosswords<U> {
-     }
-
+ 
      fn set_progress_report(&mut self, report: crate::event::ProgressReport) {
 -        self.event_proxy
 -            .send_event(RioEvent::ProgressReport(report), self.window_id);
-+        if self.restricted {
-+            return;
-+        }
 +        self.event_proxy.send_event(
 +            RioEvent::ProgressReport(self.route_id, report),
 +            self.window_id,
 +        );
      }
-
+ 
      fn set_program_status(&mut self, status: crate::event::ProgramStatus) {
--        if !self.program_status_enabled {
-+        if self.restricted || !self.program_status_enabled {
-             return;
-         }
-         self.program_status_seen = true;
-@@ -3597,7 +3681,7 @@ impl<U: EventListener> Handler for Crosswords<U> {
-     }
-
-     fn report_program_status_support(&mut self, terminator: &str) {
--        if !self.program_status_enabled {
-+        if self.restricted || !self.program_status_enabled {
-             return;
-         }
-         // The reply only ever carries this fixed list, never anything a
-@@ -3611,6 +3695,9 @@ impl<U: EventListener> Handler for Crosswords<U> {
-     }
-
-     fn prompt_start(&mut self) {
-+        if self.restricted {
-+            return;
-+        }
-         // A running command stays open across `A`: a program that
-         // draws prompts of its own (a shell on an `ssh` host, a nested
-         // shell) must not make the shell's eventual `D` go unreported.
-@@ -3625,12 +3712,18 @@ impl<U: EventListener> Handler for Crosswords<U> {
-     }
-
-     fn command_start(&mut self) {
-+        if self.restricted {
-+            return;
-+        }
-         // A repeated `C` restarts the clock: the latest output mark is
-         // the one whose `D` will follow.
-         self.command_started_at = Some(crate::time::Instant::now());
-     }
-
-     fn command_end(&mut self, exit_status: Option<i32>) {
-+        if self.restricted {
-+            return;
-+        }
-         // Without a `C` there is no command to report: the shell is
-         // closing a command line it never ran, or marks only ends.
-         let Some(started) = self.command_started_at.take() else {
-@@ -3647,6 +3740,9 @@ impl<U: EventListener> Handler for Crosswords<U> {
-     }
-
-     fn set_current_directory(&mut self, path: Option<std::path::PathBuf>) {
-+        if self.restricted {
-+            return;
-+        }
-         trace!("Setting working directory {:?}", path);
-         if self.current_directory == path {
-             return;
-@@ -3699,6 +3795,9 @@ impl<U: EventListener> Handler for Crosswords<U> {
-     /// Store data into clipboard.
-     #[inline]
-     fn clipboard_store(&mut self, clipboard: u8, base64: &[u8]) {
-+        if self.restricted {
-+            return;
-+        }
-         let clipboard_type = match clipboard {
-             b'c' => ClipboardType::Clipboard,
-             b'p' | b's' => ClipboardType::Selection,
-@@ -4120,8 +4219,9 @@ impl<U: EventListener> Handler for Crosswords<U> {
+@@ -4120,8 +4163,9 @@ impl<U: EventListener> Handler for Crosswords<U> {
      #[inline]
      fn report_version(&mut self) {
          trace!("Reporting terminal version (XTVERSION)");
@@ -489,106 +332,7 @@ index 51733b3574a673c9cbd2a4df50a48f04a6de4003..143f2bbb8b88dbcf9722ca108ef5dace
          self.event_proxy
              .send_event(RioEvent::PtyWrite(self.route_id, text), self.window_id);
      }
-@@ -4383,6 +4483,9 @@ impl<U: EventListener> Handler for Crosswords<U> {
-
-     #[inline]
-     fn set_hyperlink(&mut self, hyperlink: Option<Hyperlink>) {
-+        if self.restricted {
-+            return;
-+        }
-         // OSC 8 hyperlinks live in `Grid::extras_table` after the cell
-         // repack. Setting one allocates a side-table slot holding the
-         // Hyperlink and stores its id on the cursor template, so every
-@@ -4451,12 +4554,18 @@ impl<U: EventListener> Handler for Crosswords<U> {
-
-     #[inline]
-     fn bell(&mut self) {
-+        if self.restricted {
-+            return;
-+        }
-         self.event_proxy
-             .send_event(RioEvent::Bell(self.route_id), self.window_id);
-     }
-
-     #[inline]
-     fn desktop_notification(&mut self, title: String, body: String) {
-+        if self.restricted {
-+            return;
-+        }
-         self.event_proxy.send_event(
-             RioEvent::DesktopNotification { title, body },
-             self.window_id,
-@@ -4470,6 +4579,9 @@ impl<U: EventListener> Handler for Crosswords<U> {
-
-     #[inline]
-     fn clipboard_load(&mut self, clipboard: u8, terminator: &str) {
-+        if self.restricted {
-+            return;
-+        }
-         let clipboard_type = match clipboard {
-             b'c' => ClipboardType::Clipboard,
-             b'p' | b's' => ClipboardType::Selection,
-@@ -4771,6 +4883,9 @@ impl<U: EventListener> Handler for Crosswords<U> {
-
-     #[inline]
-     fn sixel_graphic_start(&mut self, params: &Params) {
-+        if self.restricted {
-+            return;
-+        }
-         let palette = self.graphics.sixel_shared_palette.take();
-         self.graphics.sixel_parser = Some(Box::new(sixel::Parser::new(params, palette)));
-     }
-@@ -4818,6 +4933,9 @@ impl<U: EventListener> Handler for Crosswords<U> {
-         palette: Option<Vec<ColorRgb>>,
-         cursor_movement: Option<u8>,
-     ) {
-+        if self.restricted {
-+            return;
-+        }
-         debug!(
-             "insert_graphic called: id={}, {}x{}, format={:?}, cursor_movement={:?}",
-             graphic.id.get(),
-@@ -5471,6 +5589,9 @@ impl<U: EventListener> Handler for Crosswords<U> {
-         width: u8,
-         layout: rio_graphics::glyph_layout::GlyphLayout,
-     ) -> Result<(), crate::ansi::glyph_protocol::RegisterError> {
-+        if self.restricted {
-+            return Err(crate::ansi::glyph_protocol::RegisterError::MalformedPayload);
-+        }
-         use crate::ansi::glyph_protocol::{is_pua, GlyphPayload, RegisterError};
-         use rio_graphics::glyph::glyf_decode;
-         use rio_graphics::glyph::glyph_registry::{
-@@ -5592,6 +5713,9 @@ impl<U: EventListener> Handler for Crosswords<U> {
-     #[cfg(feature = "graphics")]
-     #[cfg(feature = "graphics")]
-     fn glyph_clear(&mut self, cp: Option<u32>) {
-+        if self.restricted {
-+            return;
-+        }
-         // Nothing to clear if nothing was ever registered.
-         let Some(registry) = self.glyph_registry.as_ref() else {
-             return;
-@@ -5606,6 +5730,9 @@ impl<U: EventListener> Handler for Crosswords<U> {
-     }
-
-     fn glyph_query(&mut self, cp: u32) {
-+        if self.restricted {
-+            return;
-+        }
-         // Defer to the frontend: only it has access to both the per-
-         // route registry and the FontLibrary, so only it can compute
-         // the System / Glossary / Both bits accurately. The frontend
-@@ -5624,6 +5751,9 @@ impl<U: EventListener> Handler for Crosswords<U> {
-     fn kitty_chunking_state_mut(
-         &mut self,
-     ) -> Option<&mut crate::ansi::kitty_graphics_protocol::KittyGraphicsState> {
-+        if self.restricted {
-+            return None;
-+        }
-         Some(&mut self.graphics.kitty_chunking_state)
-     }
- }
-@@ -8444,17 +8574,17 @@ mod tests {
+@@ -8444,17 +8488,17 @@ mod tests {
          // Verify the event is PtyWrite with the correct format
          match &captured_events[0] {
              RioEvent::PtyWrite(_route_id, text) => {
@@ -602,7 +346,7 @@ index 51733b3574a673c9cbd2a4df50a48f04a6de4003..143f2bbb8b88dbcf9722ca108ef5dace
 +                    "Should start with DCS>|PanTerm"
                  );
                  assert!(text.ends_with("\x1b\\"), "Should end with ST");
-
+ 
                  // Extract version from the response
 -                let version = env!("CARGO_PKG_VERSION");
 -                let expected = format!("\x1bP>|Rio {}\x1b\\", version);
@@ -611,10 +355,10 @@ index 51733b3574a673c9cbd2a4df50a48f04a6de4003..143f2bbb8b88dbcf9722ca108ef5dace
                  assert_eq!(
                      text, &expected,
                      "XTVERSION response should match expected format"
-@@ -9755,6 +9885,81 @@ mod tests {
+@@ -9755,6 +9799,81 @@ mod tests {
          assert!(!cw.mode().contains(Mode::GRAPHEME_CLUSTER));
      }
-
+ 
 +    #[test]
 +    fn mode_7701_refresh_rate_report_plumbing() {
 +        use crate::ansi::mode::{NamedPrivateMode, PrivateMode};
@@ -694,20 +438,22 @@ index 51733b3574a673c9cbd2a4df50a48f04a6de4003..143f2bbb8b88dbcf9722ca108ef5dace
      /// space stops being a per-occurrence budget.
      #[test]
 diff --git a/rio-vt/src/error/mod.rs b/rio-vt/src/error/mod.rs
-index f0deafd07ab58a7eeef3c7048eda519869a8c17e..2b37410303b1759d510d69e2283cc9362737e4ed 100644
+index f0deafd..e205af7 100644
 --- a/rio-vt/src/error/mod.rs
 +++ b/rio-vt/src/error/mod.rs
 @@ -62,6 +62,9 @@ pub enum RioErrorType {
      // background image referenced in config could not be loaded
      BackgroundImageLoadFailure(String),
-
+ 
 +    // a report in the reporter's own words, shown as it is
 +    Notice(String),
 +
      // reports that are ignored by RioErrorType
      IgnoredReport,
  }
-@@ -87,7 +90,8 @@ impl std::fmt::Display for RioErrorType {
+@@ -85,11 +88,12 @@ impl std::fmt::Display for RioErrorType {
+             //     write!(f, "Navigation has changed\n\nPlease reopen Rio terminal.")
+             // }
              RioErrorType::InitializationError(message) => {
 -                write!(f, "Error initializing Rio terminal:\n{message}")
 +                write!(f, "PanCode window error:\n{message}")
@@ -718,34 +464,36 @@ index f0deafd07ab58a7eeef3c7048eda519869a8c17e..2b37410303b1759d510d69e2283cc936
 -                write!(f, "Found an issue loading the configuration file:\n\n{message}\n\nRio will proceed with the default configuration")
 +                write!(f, "Found an issue loading the configuration file:\n\n{message}\n\nPanCode will proceed with the default configuration")
              }
+             RioErrorType::InvalidConfigurationTheme(message) => {
+                 write!(f, "Found an issue in the configured theme:\n\n{message}")
 diff --git a/rio-vt/src/event/mod.rs b/rio-vt/src/event/mod.rs
-index adee2347a1ae2fbe456f66e2e0a84a9f09268f27..8aac19841e6fc3aeffff9dd117b746baeccd3c6d 100644
+index adee234..8aac198 100644
 --- a/rio-vt/src/event/mod.rs
 +++ b/rio-vt/src/event/mod.rs
 @@ -251,13 +251,18 @@ pub enum RioEvent {
          Arc<dyn Fn(WindowSize) -> String + Sync + Send + 'static>,
      ),
-
+ 
 +    /// Request to immediately report the current monitor refresh rate
 +    /// (`CSI ? 7701 ; <millihertz> n`) to the PTY of `route_id`.
 +    RefreshRateReportRequest(usize),
 +
      /// Cursor blinking state has changed.
      CursorBlinkingChange,
-
+ 
      CursorBlinkingChangeOnRoute(usize),
-
+ 
      /// Progress bar report from OSC 9;4 sequence
 -    ProgressReport(ProgressReport),
 +    /// The reporting pane's route id, then its OSC 9;4 report.
 +    ProgressReport(usize, ProgressReport),
-
+ 
      /// OSC 7501 program status, or a lifecycle event that affects it.
      ProgramStatus(ProgramStatusEvent),
 @@ -287,6 +292,12 @@ pub enum RioEvent {
      /// Quit request.
      Quit,
-
+ 
 +    /// PanTerm tray command (open, new tab, quit).
 +    PantermTray(u8),
 +
@@ -754,7 +502,7 @@ index adee2347a1ae2fbe456f66e2e0a84a9f09268f27..8aac19841e6fc3aeffff9dd117b746ba
 +
      /// Leave current terminal.
      CloseTerminal(usize),
-
+ 
 @@ -322,6 +333,9 @@ impl Debug for RioEvent {
              RioEvent::TextAreaSizeRequest(route_id, _) => {
                  write!(f, "TextAreaSizeRequest(route={route_id})")
@@ -788,74 +536,13 @@ index adee2347a1ae2fbe456f66e2e0a84a9f09268f27..8aac19841e6fc3aeffff9dd117b746ba
              RioEvent::ChildExited(route, status) => {
                  write!(f, "ChildExited(route={route}, status={status:?})")
 diff --git a/rio-vt/src/performer/handler.rs b/rio-vt/src/performer/handler.rs
-index 54f59a8b4740e619fb4ed9b731809a081d8be358..f4d63f1772eb02cb10661878814ea9260992c04d 100644
+index 54f59a8..575e19a 100644
 --- a/rio-vt/src/performer/handler.rs
 +++ b/rio-vt/src/performer/handler.rs
-@@ -71,6 +71,12 @@ pub enum ScpUpdateMode {
- }
-
- pub trait Handler {
-+    /// True when this terminal is restricted to drawing and bounded printable
-+    /// automatic titles (remote panes).
-+    fn is_restricted(&self) -> bool {
-+        false
-+    }
-+
-     /// OSC to set window title.
-     fn set_title(&mut self, _: Option<String>) {}
-
-@@ -603,6 +609,10 @@ impl<'a, H: Handler + 'a> Performer<'a, H> {
-             buffer.as_slice()
-         };
-
-+        if self.handler.is_restricted() {
-+            return;
-+        }
-+
-         debug!(
-             "[process_apc_buffer] Processing {} bytes (stripped to {}), starts with: {}",
-             buffer.len(),
-@@ -847,7 +857,9 @@ impl<U: Handler> Perform for Performer<'_, U> {
-     ) {
-         match (action, intermediates) {
-             ('q', []) => {
--                self.handler.sixel_graphic_start(params);
-+                if !self.handler.is_restricted() {
-+                    self.handler.sixel_graphic_start(params);
-+                }
-             }
-             ('q', [b'+']) => {
-                 // XTGETTCAP request: DCS + q <hex-encoded-names> ST.
-@@ -948,6 +960,25 @@ impl<U: Handler> Perform for Performer<'_, U> {
-             return;
-         }
-
-+        if self.handler.is_restricted()
-+            && !matches!(
-+                params[0],
-+                b"0" | b"2"
-+                    | b"4"
-+                    | b"10"
-+                    | b"11"
-+                    | b"12"
-+                    | b"22"
-+                    | b"50"
-+                    | b"104"
-+                    | b"110"
-+                    | b"111"
-+                    | b"112"
-+            )
-+        {
-+            return;
-+        }
-+
-         match params[0] {
-             // Set window title. `parse_title` logs why it rejects a
-             // title; the payload can be large, so it is not dumped
-@@ -1067,11 +1098,14 @@ impl<U: Handler> Perform for Performer<'_, U> {
+@@ -1067,11 +1067,14 @@ impl<U: Handler> Perform for Performer<'_, U> {
                  None => unhandled(params),
              },
-
+ 
 -            // OSC 777 - rxvt notification.
 -            b"777" if params.len() >= 4 && params[1] == b"notify" => {
 +            // OSC 777 - rxvt notification (supports both 777;notify;<title>;<body>
@@ -869,24 +556,13 @@ index 54f59a8b4740e619fb4ed9b731809a081d8be358..f4d63f1772eb02cb10661878814ea926
 +                        .map_or_else(String::new, |p| osc::text_lossy(p).into_owned()),
                  );
              }
-
-@@ -1381,8 +1415,8 @@ impl<U: Handler> Perform for Performer<'_, U> {
-                 14 => handler.text_area_size_pixels(),
-                 16 => handler.cells_size_pixels(),
-                 18 => handler.text_area_size_chars(),
--                22 => handler.push_title(),
--                23 => handler.pop_title(),
-+                22 if !handler.is_restricted() => handler.push_title(),
-+                23 if !handler.is_restricted() => handler.pop_title(),
-                 _ => csi_unhandled!(),
-             },
-             ('u', [b'?']) => handler.report_keyboard_mode(),
+ 
 diff --git a/rio-vt/src/performer/mod.rs b/rio-vt/src/performer/mod.rs
-index 1514b47fa43fe71c4509f32b01bd8d8c61363b9b..6f619a9cea5f781ee65f389edec4ef7c334764f4 100644
+index 1514b47..6f619a9 100644
 --- a/rio-vt/src/performer/mod.rs
 +++ b/rio-vt/src/performer/mod.rs
 @@ -64,6 +64,11 @@ where
-
+ 
  #[cfg(feature = "pty")]
  const READ_BUFFER_SIZE: usize = 0x10_0000;
 +/// Idle per-pane read buffer size. Any full read ramps immediately to
@@ -912,7 +588,7 @@ index 1514b47fa43fe71c4509f32b01bd8d8c61363b9b..6f619a9cea5f781ee65f389edec4ef7c
          let mut result = Ok(ReadOutcome::Budget);
 @@ -275,8 +284,19 @@ where
          let mut held_before = None;
-
+ 
          loop {
 +            // Unparsed bytes pile up only while the terminal lock is
 +            // contended: grow toward the limit then, so an idle pane
@@ -952,7 +628,7 @@ index 1514b47fa43fe71c4509f32b01bd8d8c61363b9b..6f619a9cea5f781ee65f389edec4ef7c
 @@ -327,6 +350,12 @@ where
              }
          }
-
+ 
 +        // Give a burst's growth back once the PTY is drained.
 +        if buf.len() > IDLE_READ_BUFFER && !matches!(result, Ok(ReadOutcome::Budget)) {
 +            buf.truncate(IDLE_READ_BUFFER);
@@ -973,7 +649,7 @@ index 1514b47fa43fe71c4509f32b01bd8d8c61363b9b..6f619a9cea5f781ee65f389edec4ef7c
              (self, state)
          })
      }
-
+ 
 -    fn run(&mut self, state: &mut State, buf: &mut [u8]) -> io::Result<ExitReason> {
 +    fn run(
 +        &mut self,
@@ -981,18 +657,18 @@ index 1514b47fa43fe71c4509f32b01bd8d8c61363b9b..6f619a9cea5f781ee65f389edec4ef7c
 +        buf: &mut Vec<u8>,
 +    ) -> io::Result<ExitReason> {
          let mut tokens = (0..).map(Into::into);
-
+ 
          // The channel is drained to empty on every wakeup, which clears
 @@ -436,8 +469,10 @@ where
          self.pty
              .register(&self.poll, &mut tokens, Ready::readable(), poll_opts)?;
-
+ 
 -        let mut events = Events::with_capacity(1024);
 +        let mut events = Events::with_capacity(16);
          let mut last_interest = Ready::readable();
 +        #[cfg(target_os = "linux")]
 +        let mut pty_closed = false;
-
+ 
          loop {
              // Wakeup the event loop when a synchronized update timeout was reached.
 @@ -497,10 +532,37 @@ where
@@ -1025,7 +701,7 @@ index 1514b47fa43fe71c4509f32b01bd8d8c61363b9b..6f619a9cea5f781ee65f389edec4ef7c
 +                                Err(err) => return Err(err),
 +                            }
                          }
-
+ 
 -                        if !hung_up && event.readiness().is_writable() {
 +                        #[cfg(target_os = "linux")]
 +                        let can_write = !hung_up && !pty_closed;
@@ -1037,7 +713,7 @@ index 1514b47fa43fe71c4509f32b01bd8d8c61363b9b..6f619a9cea5f781ee65f389edec4ef7c
                      }
 @@ -509,13 +571,19 @@ where
              }
-
+ 
              // Update the PTY registration when write interest changed.
 -            let mut interest = Ready::readable();
 -            if state.needs_write() {
@@ -1072,12 +748,12 @@ index 1514b47fa43fe71c4509f32b01bd8d8c61363b9b..6f619a9cea5f781ee65f389edec4ef7c
      ) {
          if matches!(reason, Ok(ExitReason::ChildExited(_))) {
 diff --git a/rio-vt/src/performer/osc.rs b/rio-vt/src/performer/osc.rs
-index b1f70f0b6c1f8d3ca0977e23561e8c583ac13732..c7adf558d1408bae7ea3fd2ca9a1f738c2898d10 100644
+index b1f70f0..c7adf55 100644
 --- a/rio-vt/src/performer/osc.rs
 +++ b/rio-vt/src/performer/osc.rs
 @@ -284,9 +284,13 @@ fn parse_directory_url(param: &[u8]) -> Option<String> {
      }
-
+ 
      // Windows paths arrive as `/C:/...` in both flavors; drop the
 -    // leading slash.
 +    // leading slash. A path with no drive is a WSL program's Linux path
@@ -1088,13 +764,13 @@ index b1f70f0b6c1f8d3ca0977e23561e8c583ac13732..c7adf558d1408bae7ea3fd2ca9a1f738
 +        Some(rest) if starts_with_drive(rest) => rest,
 +        _ => path,
 +    };
-
+ 
      if !percent_encoded {
          // The kitty flavor is the path verbatim: `?`, `#` and `%` are
 @@ -300,6 +304,16 @@ fn parse_directory_url(param: &[u8]) -> Option<String> {
      percent_decode(path)
  }
-
+ 
 +/// Whether `path` starts with a drive letter and its colon (`C:` or `C:/...`).
 +#[cfg(windows)]
 +fn starts_with_drive(path: &str) -> bool {
@@ -1116,10 +792,10 @@ index b1f70f0b6c1f8d3ca0977e23561e8c583ac13732..c7adf558d1408bae7ea3fd2ca9a1f738
 +        assert_eq!(cwd("file://host/home/user"), Some("/home/user".into()));
 +        assert_eq!(cwd("file://host/a:b/dir"), Some("/a:b/dir".into()));
      }
-
+ 
      #[cfg(unix)]
 diff --git a/teletypewriter/src/unix/mod.rs b/teletypewriter/src/unix/mod.rs
-index 9971c5cc80c6ac52f4459aac7b8033fd645b125f..9e8860bde90875a5cad61c9c9f71a0c356249915 100644
+index 9971c5c..9e8860b 100644
 --- a/teletypewriter/src/unix/mod.rs
 +++ b/teletypewriter/src/unix/mod.rs
 @@ -136,6 +136,7 @@ pub struct Pty {
@@ -1129,13 +805,13 @@ index 9971c5cc80c6ac52f4459aac7b8033fd645b125f..9e8860bde90875a5cad61c9c9f71a0c3
 +    file_registered: bool,
      child_event_emitted: bool,
  }
-
+ 
 @@ -223,6 +224,7 @@ impl ProcessReadWrite for Pty {
              interest,
              poll_opts,
          )?;
 +        self.file_registered = true;
-
+ 
          self.signals_token = token.next().unwrap();
          poll.register(
 @@ -239,12 +241,27 @@ impl ProcessReadWrite for Pty {
@@ -1169,12 +845,12 @@ index 9971c5cc80c6ac52f4459aac7b8033fd645b125f..9e8860bde90875a5cad61c9c9f71a0c3
 +            )?;
 +            self.file_registered = true;
 +        }
-
+ 
          poll.reregister(
              &self.signals,
 @@ -255,7 +272,10 @@ impl ProcessReadWrite for Pty {
      }
-
+ 
      fn deregister(&mut self, poll: &corcovado::Poll) -> io::Result<()> {
 -        poll.deregister(&EventedFd(&self.file.as_raw_fd()))?;
 +        if self.file_registered {
@@ -1185,7 +861,7 @@ index 9971c5cc80c6ac52f4459aac7b8033fd645b125f..9e8860bde90875a5cad61c9c9f71a0c3
      }
  }
 @@ -723,6 +743,7 @@ pub fn create_pty_with_spawn(
-
+ 
              Ok(Pty {
                  child: child_unix,
 +                file_registered: false,
@@ -1193,7 +869,7 @@ index 9971c5cc80c6ac52f4459aac7b8033fd645b125f..9e8860bde90875a5cad61c9c9f71a0c3
                  file,
                  token: corcovado::Token::from(0),
 @@ -827,6 +848,7 @@ pub fn create_pty_with_fork(
-
+ 
              Ok(Pty {
                  child,
 +                file_registered: false,
@@ -1221,10 +897,10 @@ index 9971c5cc80c6ac52f4459aac7b8033fd645b125f..9e8860bde90875a5cad61c9c9f71a0c3
 +        self.child_event_emitted = true;
 +        Some(event)
      }
-
+ 
      #[inline]
 diff --git a/teletypewriter/src/windows/mod.rs b/teletypewriter/src/windows/mod.rs
-index 0bd7475e2e69fefe49c4047e299b03ee331ed1b4..9918bf1e26d3fefa64c454368de6b48fa14f93a8 100644
+index 0bd7475..9918bf1 100644
 --- a/teletypewriter/src/windows/mod.rs
 +++ b/teletypewriter/src/windows/mod.rs
 @@ -46,16 +46,44 @@ pub fn create_pty(
@@ -1247,7 +923,7 @@ index 0bd7475e2e69fefe49c4047e299b03ee331ed1b4..9918bf1e26d3fefa64c454368de6b48f
      });
      conpty::new(exec.as_deref(), working_directory, env, columns, rows)
  }
-
+ 
 +/// `arg` as one argument of a Windows command line, which a program splits back into
 +/// argv by the Microsoft C runtime's rules (`CommandLineToArgvW`). Quoted only when it
 +/// holds whitespace or a quote, so a plain argument reads as it always did.

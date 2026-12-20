@@ -650,7 +650,7 @@ export const terminalToolSurface = {
 		text: Type.Optional(
 			Type.String({
 				description:
-					"title: the tab title (empty restores the automatic one); title on a pane: its label. send: keys typed verbatim; end with \\r to press Enter.",
+					"title: the tab title (empty restores the automatic one); title on a pane: its label. send: keys typed verbatim; include a real carriage return (CR, U+000D) to press Enter, not the two characters backslash-r.",
 			}),
 		),
 		ratio: Type.Optional(

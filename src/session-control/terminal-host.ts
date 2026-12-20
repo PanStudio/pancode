@@ -813,7 +813,7 @@ export function createTerminalHost(options: TerminalHostOptions): TerminalHost {
 					ok: true,
 					entry,
 					snapshot: currentSnap,
-					note: board === "agents" ? "The agents board was already open." : "The task board was already open.",
+					note: board === "agents" ? "the agents board was already open" : "the task board was already open",
 				};
 			}
 		}

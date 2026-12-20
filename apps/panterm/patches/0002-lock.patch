@@ -1,17 +1,15 @@
 From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: akougkas <akougkas@users.noreply.github.com>
-Date: Mon, 14 Dec 2026 07:20:37 -0600
-Subject: [PATCH] panterm: enforce the single-purpose launcher and action
- policy
-
+Date: Sun, 20 Dec 2026 08:00:00 -0600
+Subject: [PATCH] panterm: require managed config and filter actions through panterm_policy
 
 diff --git a/frontends/rioterm/src/bindings/mod.rs b/frontends/rioterm/src/bindings/mod.rs
-index 4c99c3b982a219617ad9b9621d5d1a3aa211be1e..e7810f2e3088a70750b40f7fc20e77560b74649e 100644
+index 4c99c3b..e7810f2 100644
 --- a/frontends/rioterm/src/bindings/mod.rs
 +++ b/frontends/rioterm/src/bindings/mod.rs
 @@ -630,12 +630,14 @@ macro_rules! trigger {
  }
-
+ 
  pub fn default_mouse_bindings() -> Vec<MouseBinding> {
 -    bindings!(
 +    let mut bindings = bindings!(
@@ -24,19 +22,19 @@ index 4c99c3b982a219617ad9b9621d5d1a3aa211be1e..e7810f2e3088a70750b40f7fc20e7756
 +    bindings.retain(|b| crate::panterm_policy::is_action_allowed(&b.action));
 +    bindings
  }
-
+ 
  pub fn default_key_bindings(config: &rio_backend::config::Config) -> Vec<KeyBinding> {
 @@ -764,7 +766,10 @@ pub fn default_key_bindings(config: &rio_backend::config::Config) -> Vec<KeyBind
      // Add hint bindings
      bindings.extend(create_hint_bindings(&config.hints.rules));
-
+ 
 -    config_key_bindings(config.bindings.keys.to_owned(), bindings)
 +    bindings.retain(|b| crate::panterm_policy::is_action_allowed(&b.action));
 +    let mut resolved = config_key_bindings(config.bindings.keys.to_owned(), bindings);
 +    resolved.retain(|b| crate::panterm_policy::is_action_allowed(&b.action));
 +    resolved
  }
-
+ 
  #[derive(Clone, Debug, PartialEq, Eq)]
 @@ -1010,6 +1015,13 @@ pub fn config_key_bindings(
      for ckb in config_key_bindings {
@@ -60,15 +58,15 @@ index 4c99c3b982a219617ad9b9621d5d1a3aa211be1e..e7810f2e3088a70750b40f7fc20e7756
 +            Key::Named(PageDown), ModifiersState::CONTROL | ModifiersState::SHIFT; Action::MoveCurrentTabToNext;
          ));
      }
-
+ 
 @@ -1195,6 +1209,7 @@ pub fn platform_key_bindings(
          ));
      }
-
+ 
 +    key_bindings.retain(|b| crate::panterm_policy::is_action_allowed(&b.action));
      key_bindings
  }
-
+ 
 @@ -1202,7 +1217,7 @@ pub fn platform_key_bindings(
  #[cfg(not(any(target_os = "macos", target_os = "windows", test)))]
  pub fn platform_key_bindings(
@@ -86,7 +84,7 @@ index 4c99c3b982a219617ad9b9621d5d1a3aa211be1e..e7810f2e3088a70750b40f7fc20e7756
 +            Key::Named(PageDown), ModifiersState::CONTROL | ModifiersState::SHIFT; Action::MoveCurrentTabToNext;
          ));
      }
-
+ 
 -    if use_splits {
 -        key_bindings.extend(bindings!(
 -            KeyBinding;
@@ -104,7 +102,7 @@ index 4c99c3b982a219617ad9b9621d5d1a3aa211be1e..e7810f2e3088a70750b40f7fc20e7756
 +    key_bindings.retain(|b| crate::panterm_policy::is_action_allowed(&b.action));
      key_bindings
  }
-
+ 
 @@ -1265,12 +1269,13 @@ pub fn platform_key_bindings(
  #[cfg(all(target_os = "windows", not(test)))]
  pub fn platform_key_bindings(
@@ -142,13 +140,13 @@ index 4c99c3b982a219617ad9b9621d5d1a3aa211be1e..e7810f2e3088a70750b40f7fc20e7756
 +            Key::Named(PageDown), ModifiersState::CONTROL | ModifiersState::SHIFT; Action::MoveCurrentTabToNext;
          ));
      }
-
+ 
      // Note: Hint bindings are added separately in Screen::new() based on config
-
+ 
 +    key_bindings.retain(|b| crate::panterm_policy::is_action_allowed(&b.action));
      key_bindings
  }
-
+ 
 @@ -1771,7 +1765,7 @@ mod tests {
          }
          assert_eq!(
@@ -157,7 +155,7 @@ index 4c99c3b982a219617ad9b9621d5d1a3aa211be1e..e7810f2e3088a70750b40f7fc20e7756
 +            Vec::new(), // panterm_policy refuses search
          );
      }
-
+ 
 @@ -1785,7 +1779,7 @@ mod tests {
                  none,
                  KeyLocation::Numpad
@@ -166,14 +164,14 @@ index 4c99c3b982a219617ad9b9621d5d1a3aa211be1e..e7810f2e3088a70750b40f7fc20e7756
 +            Vec::new()
          );
      }
-
+ 
 diff --git a/frontends/rioterm/src/cli.rs b/frontends/rioterm/src/cli.rs
-index e6742a9a675709ecaee024a290835384424db492..cae20e95c164fb2da22027e0bac74008f531e5a3 100644
+index e6742a9..cae20e9 100644
 --- a/frontends/rioterm/src/cli.rs
 +++ b/frontends/rioterm/src/cli.rs
 @@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
  use std::path::PathBuf;
-
+ 
  #[derive(Parser, Default, Debug)]
 -#[clap(author, about, version)]
 +#[clap(name = "panterm", version = env!("PANTERM_VERSION"), about = "PanCode terminal window")]
@@ -181,7 +179,7 @@ index e6742a9a675709ecaee024a290835384424db492..cae20e95c164fb2da22027e0bac74008
      /// Options which can be passed via IPC.
      #[clap(flatten)]
 @@ -23,6 +23,10 @@ pub struct WindowOptions {
-
+ 
  #[derive(Serialize, Deserialize, Args, Default, Debug, Clone, PartialEq, Eq)]
  pub struct TerminalOptions {
 +    /// Configuration directory containing config.toml (the only config source PanCode reads).
@@ -194,7 +192,7 @@ index e6742a9a675709ecaee024a290835384424db492..cae20e95c164fb2da22027e0bac74008
 @@ -31,10 +35,6 @@ pub struct TerminalOptions {
      #[clap(short, long, value_hint = ValueHint::FilePath)]
      pub working_dir: Option<String>,
-
+ 
 -    /// Writes the config to a given path or the default location.
 -    #[clap(long, value_name = "PATH", value_hint = ValueHint::FilePath)]
 -    pub write_config: Option<Option<PathBuf>>,
@@ -212,11 +210,11 @@ index e6742a9a675709ecaee024a290835384424db492..cae20e95c164fb2da22027e0bac74008
 +    #[clap(long)]
 +    pub hidden: bool,
  }
-
+ 
  impl TerminalOptions {
 diff --git a/frontends/rioterm/src/panterm_policy.rs b/frontends/rioterm/src/panterm_policy.rs
 new file mode 100644
-index 0000000000000000000000000000000000000000..1d7c1f01517e70e2140957ffd9697a651df7a999
+index 0000000..1d7c1f0
 --- /dev/null
 +++ b/frontends/rioterm/src/panterm_policy.rs
 @@ -0,0 +1,156 @@
@@ -377,17 +375,17 @@ index 0000000000000000000000000000000000000000..1d7c1f01517e70e2140957ffd9697a65
 +    std::process::exit(1);
 +}
 diff --git a/rio-backend/src/config/defaults.rs b/rio-backend/src/config/defaults.rs
-index 7ac50ad3a35776fd0423a8d6809b485f6977d0d7..f55de445488e532db36716b7166d8e72d3d125d5 100644
+index 7ac50ad..f55de44 100644
 --- a/rio-backend/src/config/defaults.rs
 +++ b/rio-backend/src/config/defaults.rs
 @@ -22,16 +22,12 @@ pub fn default_scrollback_history_limit() -> usize {
-
+ 
  #[inline]
  pub fn default_title_placeholder() -> Option<String> {
 -    Some(String::from("▲"))
 +    Some(String::from("PanCode"))
  }
-
+ 
  #[inline]
  pub fn default_title_content() -> String {
 -    #[cfg(unix)]
@@ -397,10 +395,10 @@ index 7ac50ad3a35776fd0423a8d6809b485f6977d0d7..f55de445488e532db36716b7166d8e72
 -    return String::from("{{ TITLE || PROGRAM }}");
 +    String::from("{{ TITLE }}")
  }
-
+ 
  #[inline]
 @@ -41,20 +37,9 @@ pub fn default_margin() -> crate::config::layout::Margin {
-
+ 
  #[inline]
  pub fn default_shell() -> crate::config::Shell {
 -    #[cfg(not(target_os = "windows"))]
@@ -422,10 +420,10 @@ index 7ac50ad3a35776fd0423a8d6809b485f6977d0d7..f55de445488e532db36716b7166d8e72
 +        args: vec![],
      }
  }
-
+ 
 @@ -159,7 +144,5 @@ pub fn default_forward_to_ime_modifier_mask() -> Vec<String> {
  }
-
+ 
  pub fn default_config_file_content() -> String {
 -    String::from(
 -        "# See the full configuration reference: https://rioterm.com/docs/config\n",
@@ -433,13 +431,13 @@ index 7ac50ad3a35776fd0423a8d6809b485f6977d0d7..f55de445488e532db36716b7166d8e72
 +    String::from("# PanCode terminal configuration\n")
  }
 diff --git a/rio-backend/src/config/mod.rs b/rio-backend/src/config/mod.rs
-index e790a804b941a2a46fcc06a4d9961c3a43af7c95..e863ac2f5d6ae2d4452f89aafa0f81ee9d9d7e13 100644
+index e790a80..e863ac2 100644
 --- a/rio-backend/src/config/mod.rs
 +++ b/rio-backend/src/config/mod.rs
 @@ -270,39 +270,19 @@ pub struct CursorConfig {
      pub blinking_interval: u64,
  }
-
+ 
 -#[cfg(target_os = "macos")]
 -#[inline]
 -pub fn config_dir_path() -> PathBuf {
@@ -448,7 +446,7 @@ index e790a804b941a2a46fcc06a4d9961c3a43af7c95..e863ac2f5d6ae2d4452f89aafa0f81ee
 -        .unwrap_or(dirs::home_dir().unwrap().join(".config").join("rio"))
 -}
 +static CONFIG_DIR: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
-
+ 
 -#[cfg(target_os = "windows")]
 -#[inline]
 -pub fn config_dir_path() -> PathBuf {
@@ -465,7 +463,7 @@ index e790a804b941a2a46fcc06a4d9961c3a43af7c95..e863ac2f5d6ae2d4452f89aafa0f81ee
 +pub fn set_config_dir(path: PathBuf) {
 +    let _ = CONFIG_DIR.set(path);
  }
-
+ 
 -#[cfg(not(any(target_os = "windows", target_os = "macos")))]
  #[inline]
  pub fn config_dir_path() -> PathBuf {
@@ -482,5 +480,5 @@ index e790a804b941a2a46fcc06a4d9961c3a43af7c95..e863ac2f5d6ae2d4452f89aafa0f81ee
 +        .cloned()
 +        .expect("PanCode requires --config-dir to be set before reading configuration")
  }
-
+ 
  #[inline]

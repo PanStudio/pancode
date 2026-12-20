@@ -4,7 +4,7 @@ PanTerm (version in `upstream.lock`) is PanCode's single-purpose desktop window,
 
 ## Layout
 
-- `upstream.lock`: single tracked source of truth for PanTerm's identity and version (`[panterm]`), the pinned upstream Rio tag and full commit SHA (`[upstream]`), the pinned Rust release manifest (`[tools.rust]`), pinned build tools (`cargo-xwin`, LLVM, xwin VS channel/manifest/payload/splat digests, Khronos `glslang`, `cargo-zigbuild`, Zig), declared Linux glibc floor (`[linux].glibc_floor`), ConPTY NuGet package and member hashes, and embedded primary and fallback fonts (`[fonts.jetbrains_mono]`, `[fonts.dejavu]`). The Rust toolchain channel is read directly from upstream's `rust-toolchain.toml` and never duplicated here.
+- `upstream.lock`: single tracked source of truth for PanTerm's identity and version (`[panterm]`), the pinned upstream Rio tag and full commit SHA (`[upstream]`), the pinned Rust release manifest (`[tools.rust]`), pinned build tools (`cargo-xwin`, LLVM, xwin VS live channel URL and CRT/SDK payload/splat digests, Khronos `glslang`, `cargo-zigbuild`, Zig), declared Linux glibc floor (`[linux].glibc_floor`), ConPTY NuGet package and member hashes, and embedded primary and fallback fonts (`[fonts.jetbrains_mono]`, `[fonts.dejavu]`). The Rust toolchain channel is read directly from upstream's `rust-toolchain.toml` and never duplicated here.
 - `patches/`: ordered patch queue (every `*.patch` file under `patches/`), applied in lexical order with `git apply`. New logic lives in new files to minimize upstream merge conflicts when bumping the pin.
 - `brand/`: generated transparent-ground PanCode app icons (`panterm.ico`, `panterm-512.png`), macOS bundle template (`Info.plist`), and embedded font licences (`brand/fonts/`).
 - `scripts/generate-icons.py`: pure-stdlib Python generator and verifier for `brand/panterm.ico` (8 32-bit BGRA DIB frames, 16–256 px, transparent ground) and `brand/panterm-512.png` (512×512 RGBA8) from `site/assets/brand/pancode-mark.png`.
@@ -14,22 +14,21 @@ PanTerm (version in `upstream.lock`) is PanCode's single-purpose desktop window,
 
 ## What each patch gives PanCode
 
-Each source path belongs to one patch, except patch 0014. Apply the whole series before compiling. Patches 0001–0006 cover build and engine dependencies, 0007–0011 add only PanTerm files, 0012–0013 connect those modules to Rio, and 0014 adds the window control API on top of files that 0008–0013 own. On an upgrade, resolve a changed file in its owning patch rather than adding another patch over it, and fold 0014's hunks into their owning patches then.
+Each source path belongs to one patch (`0001`–`0013`, with the window control API folded into its owning patches `0008`–`0013`). Apply the whole series before compiling. Patches 0001–0006 cover build and engine dependencies, 0007–0011 add only PanTerm files, and 0012–0013 connect those modules to Rio. On an upgrade, resolve a changed file in its owning patch rather than adding another patch over it.
 
 1. **`0001-identity.patch`**: Build the `panterm` binary, wire up dependencies and derive PanCode identity and Windows resources from the staged lock and icon.
 2. **`0002-lock.patch`**: Require the managed configuration directory and filter bindings and native events through `panterm_policy.rs`. The exhaustive action match makes new Rio actions a compile-time decision.
 3. **`0003-fonts.patch`**: Embed JetBrains Mono Nerd Font and DejaVu and use DirectWrite for Windows fallback.
 4. **`0004-platform.patch`**: Adapt `rio-window` and `rio-notifier` for native menus, layout-aware macOS Option, window identity and desktop notifications.
-5. **`0005-terminal.patch`**: Route VT progress and refresh reports by pane, restrict SSH output before host side effects, collect child exit status and grow the PTY read buffer on demand.
+5. **`0005-terminal.patch`**: Route VT progress and refresh reports by pane, collect child exit status and grow the PTY read buffer on demand.
 6. **`0006-graphics.patch`**: Select the Windows GPU backend, share Vulkan pipelines, grow WebGPU glyph textures on demand and composite clipped pane layers in Sugarloaf.
 7. **`0007-window.patch`**: Handle startup, Windows tray handover, `window-state.toml`, monitor refresh and native events in PanTerm modules.
-8. **`0008-model.patch`**: Manage stable IDs, launch, transfers, parked tabs, grouping, exit policy, SSH attachment and `workspace.json` recovery. Read v1/v2/v3 and write v3 without replaying commands.
+8. **`0008-model.patch`**: Manage stable IDs, launch, transfers, parked tabs, grouping, folding, zoom, tab/pane arrangement, exit policy and `workspace.json` recovery (remote-tab machinery has been dropped; a remote tab is an ordinary tab running `ssh`). Read v1/v2/v3 and write v3 without replaying commands.
 9. **`0009-strip.patch`**: Draw the strip, pins, folded groups, status marks, menus and recovery rail. `screen/panterm/strip.rs` routes actions by ID.
-10. **`0010-control.patch`**: Provide the local socket or pipe, WSL relay, legacy requests, `place-pane` and `watch-window`. See the [wire contract](../../src/lib/panterm/control-types.ts).
-11. **`0011-panes.patch`**: Manage split shares, floating rectangles, pane transfer, clipping, docking, pointer capture and wheel targeting in the layout, renderer and screen modules.
+10. **`0010-control.patch`**: Provide the local socket or pipe, WSL relay, legacy requests, `place-pane`, window control API verbs (reorder, group, fold, stack, zoom, label, swap, layout), `watch-window` and `watch-window-2`. See the [wire contract](../../src/lib/panterm/control-types.ts).
+11. **`0011-panes.patch`**: Manage split shares, floating rectangles, zoom, pane transfer and swap, clipping, docking, pointer capture and wheel targeting in the layout, renderer and screen modules.
 12. **`0012-window-hooks.patch`**: Connect Rio's entry point, application, context manager, router and configuration watcher to PanTerm's window and model.
 13. **`0013-pane-hooks.patch`**: Connect Rio's layout, mouse, screen and renderer to PanTerm's panes and strip. Rio's original island remains in place; the strip reuses its drawing and animation helpers.
-14. **`0014-window-api.patch`**: Add the control verbs that let PanCode reorder, group, fold, stack, zoom, label, swap and lay out tabs and panes, and the `watch-window-2` stream that reports their state.
 
 Configuration stays out of the Rust patches and is generated by `pantermConfigFiles` in `src/lib/panterm/config.ts` (`config.toml` with `navigation.mode = "Tab"`, `hide-if-single = false`, `[title]` `content = "{{ TITLE }}"` / `placeholder = "PanCode"`, `shell-integration = false`, `[fonts]` `JetBrainsMono Nerd Font Mono` size 15 with `calt`/`liga` and `use-drawable-chars = true`, `strategy = "Events"`, `[cursor]` `Block` / `blinking = false`, `[window]` `decorations = "Enabled"` / `opacity = 1.0` / `colorspace = "srgb"`, `[shell]`, and `[adaptive-theme]`, `option-as-alt` from `interface.optionAsAlt` on macOS and `both` elsewhere, plus `[bindings]` holding the ten-action window allowlist and `ReceiveChar` unbinds for every other default, alongside `themes/pancode-dark.toml` and `themes/pancode-light.toml` generated from `src/core/theme-token-hex.ts`; `target-fps` stays unset and first-launch maximized geometry persists in `<config-dir>/window-state.toml`).
 
@@ -58,7 +57,7 @@ apps/panterm/build.sh \
   --accept-ms-crt-sdk-license
 ```
 
-- `--accept-ms-crt-sdk-license` is mandatory for Windows builds: `cargo-xwin` accepts the Microsoft Visual Studio CRT and Windows 11 SDK EULA on the caller's behalf to fetch build-time headers and import libraries (which are never redistributed). `build.sh` verifies the Visual Studio channel manifest, `VisualStudio.vsman`, the CRT/SDK payload table, and the splatted `xwin/` sysroot tree against the SHA-256 pins in `upstream.lock`.
+- `--accept-ms-crt-sdk-license` is mandatory for Windows builds: `cargo-xwin` accepts the Microsoft Visual Studio CRT and Windows 11 SDK EULA on the caller's behalf to fetch build-time headers and import libraries (which are never redistributed). `build.sh` follows the live Visual Studio `channel_url` to `VisualStudio.vsman` and verifies the CRT/SDK package payload digests (`payloads_sha256`) and the splatted `xwin/` sysroot tree (`splat_sha256`) against `upstream.lock`.
 - The binary links the MSVC CRT statically (`+crt-static`) while preserving upstream's `--cfg windows_slim_errors`. `build.sh` fails if `llvm-readobj --coff-imports` finds any `MSVCP*`, `VCRUNTIME*`, or `CONCRT*` import, or if `llvm-readobj --coff-resources` does not confirm 8 `ICON`, 1 `GROUP_ICON`, and 1 `VERSIONINFO` resource with PanTerm's identity strings and zero `rio` hits.
 - Output lands in `<out-dir>/panterm-x86_64-pc-windows-msvc/` containing `panterm.exe`, pinned `conpty.dll`, `x64/OpenConsole.exe`, and licence/notice files (`LICENSE`, `LICENSE-ConPTY.txt`, `LICENSE-JetBrainsMono.txt`, `LICENSE-DejaVu.txt`, `LICENSE-NerdFonts.txt`, `NOTICE-NerdFonts-Components.txt`). `.pdb` debug symbols remain in `--work-dir/target` and are never copied into the artifact.
 
