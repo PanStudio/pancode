@@ -416,7 +416,15 @@ export type ReplayBlockRenderer = (
  * live, the ledger entry's on replay. `/views` states each one's age from it.
  */
 export type TranscriptEntry =
-	| { role: "user"; text: string; at: number; status?: () => UserTurnStatus; origin?: string; queued?: true }
+	| {
+			role: "user";
+			text: string;
+			at: number;
+			status?: () => UserTurnStatus;
+			origin?: string;
+			/** Marks an already-delivered queued/interrupt turn committed via `queued_user_turn` (distinct from `status() === "queued"`). */
+			queued?: true;
+	  }
 	| { role: "retryStatus"; status: RetryStatusPayload; at: number }
 	| {
 			role: "assistant";
@@ -466,9 +474,10 @@ export type WorkerTranscriptEntry = Extract<TranscriptEntry, { role: "worker" }>
 /**
  * Whether a painted operator turn exists in the ledger yet. `pending` is the
  * window between the editor being consumed and admission; `queued` hides a
- * pending row whose submit landed in the active run's queue instead; `refused`
- * and `refused-restored` are submits that never reached the durable append,
- * distinguishing whether the draft returned to the composer.
+ * superseded optimistic user row whose live preview now renders in the queue
+ * tail until delivery commits it; `refused` and `refused-restored` are submits
+ * that never reached the durable append, distinguishing whether the draft
+ * returned to the composer.
  */
 export type UserTurnStatus = "pending" | "committed" | "queued" | "refused" | "refused-restored";
 

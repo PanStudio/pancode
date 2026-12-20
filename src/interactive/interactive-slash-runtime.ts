@@ -85,8 +85,8 @@ type SlashChat = Pick<
 	| "submit"
 	| "toolLimits"
 > &
-	Partial<Pick<ChatLoop, "attach">>;
-type SlashChatPanel = Pick<ChatPanel, "appendReplayBlock" | "appendUser">;
+	Partial<Pick<ChatLoop, "attach" | "turnPreparation">>;
+type SlashChatPanel = Pick<ChatPanel, "appendReplayBlock" | "appendUser" | "stagePendingUser">;
 type SlashResources = Pick<HubContract, "prompts" | "promptsForDisplay" | "expandPromptTemplate" | "reload">;
 type SlashExtensions = Pick<ExtensionsContract, "list">;
 type SlashAgents = Pick<AgentsContract, "getSpec" | "listSpecs">;

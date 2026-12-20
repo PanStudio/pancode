@@ -4,6 +4,7 @@ import { tierPolicy, tierRevision } from "../core/presentation-tier.js";
 import { formatQueueAge } from "../core/views/steering-format.js";
 import type { Component } from "../engine/tui.js";
 import { truncateToWidth, visibleWidth } from "../engine/tui.js";
+import { sanitizeCallTargetText, sanitizeMultilineDisplayText } from "../lib/call-target/call-target.js";
 import type { QueuedChatMessage } from "../session-control/chat-loop.js";
 import { queueEntryMarks, queueSlotWord } from "./overlays/queue-navigator.js";
 import { dotSep, GLYPH, type PancodeTheme, pancodeTheme, rule } from "./theme/index.js";
@@ -30,9 +31,17 @@ export interface FollowUpQueuePanelOptions {
 	now?: () => number;
 }
 
-/** A message as one line of text. */
-function flat(message: QueuedChatMessage): string {
-	return message.text.replace(/\s+/g, " ").trim();
+/** Sanitized one-line display text for an attributed peer message (never raw expanded payload or controls). */
+function peerDisplay(message: QueuedChatMessage): string {
+	return sanitizeMultilineDisplayText(message.display?.text ?? message.text)
+		.text.replace(/\s+/gu, " ")
+		.trim();
+}
+
+/** Fit `text` to `width`, dropping the ellipsis suffix when the ellipsis itself cannot fit (ASCII on 1–2 cells). */
+function fitLine(text: string, width: number): string {
+	const ellipsis = visibleWidth(GLYPH.ellipsis) <= width ? GLYPH.ellipsis : "";
+	return truncateToWidth(text, width, ellipsis, false);
 }
 
 /** The steer wears the user's glyph in the action tone; a message for later wears the queued glyph. */
@@ -44,17 +53,18 @@ function slotGlyph(theme: PancodeTheme, message: QueuedChatMessage): string {
 function edgeRow(left: string, right: string, width: number): string {
 	const rightWidth = visibleWidth(right);
 	if (rightWidth === 0 || width - rightWidth - RIGHT_GAP < MIN_TEXT_CELLS) {
-		return truncateToWidth(left, width, GLYPH.ellipsis);
+		return fitLine(left, width);
 	}
 	const room = width - rightWidth - RIGHT_GAP;
-	const shown = truncateToWidth(left, room, GLYPH.ellipsis);
+	const shown = fitLine(left, room);
 	return `${shown}${" ".repeat(Math.max(RIGHT_GAP, width - visibleWidth(shown) - rightWidth))}${right}`;
 }
 
 /**
- * The steering queue as an open island above the composer. Compact is one row: the count, the hold when there is
- * one and the next message. Standard is a `Queue N` rule with the composer keys at its right and up to three
- * messages under it; detailed adds each message's mode and age. The navigator is the whole list with its keys.
+ * Control strip above the composer for the actionable steering queue. The transcript's live preview tail owns
+ * operator prompt words; this panel avoids repeating them. Compact shows only a held warning with the review hint;
+ * Standard shows the held rule and attributed peer rows; Detailed adds compact metadata-only rows (`#n`, slot/marks,
+ * age) for up to three actionable entries plus peer attribution and `+N more`.
  */
 export function createFollowUpQueuePanel(options: FollowUpQueuePanelOptions = {}): FollowUpQueuePanel {
 	let messages: QueuedChatMessage[] = [];
@@ -100,12 +110,12 @@ export function createFollowUpQueuePanel(options: FollowUpQueuePanelOptions = {}
 		if (head === undefined) return [];
 
 		if (policy.queueRows === 0) {
-			// The top composer rail already renders `› N queued` at compact; keep the above-editor row only while held.
+			// The top composer rail already renders `› N queued` at compact; keep the above-editor row only while held,
+			// omitting repeated prompt text now owned by the transcript preview tail.
 			if (!held) return [];
 			const left = [
 				`${slotGlyph(theme, head)} ${theme.fg("body", `${messages.length} queued`)}`,
 				theme.fg("warning", HELD_WORDS),
-				`${theme.fg("annotation", "next:")} ${theme.fg("body", flat(head))}`,
 			].join(separator);
 			return [edgeRow(left, overlay === "closed" ? keyHint(review) : "", safe)];
 		}
@@ -130,19 +140,45 @@ export function createFollowUpQueuePanel(options: FollowUpQueuePanelOptions = {}
 				}),
 			);
 		}
-		for (const message of messages.slice(0, policy.queueRows)) {
-			const glyph = slotGlyph(theme, message);
-			if (!policy.queueRowDetail) {
-				rows.push(truncateToWidth(`${glyph} ${theme.fg("body", flat(message))}`, safe, GLYPH.ellipsis));
-				continue;
+		if (!policy.queueRowDetail) {
+			// Standard omits ordinary local text rows (owned by the transcript preview tail) and keeps attributed peer rows.
+			const peerMessages = messages.filter(
+				(message): message is QueuedChatMessage & { origin: string } => message.origin !== undefined,
+			);
+			for (const message of peerMessages.slice(0, policy.queueRows)) {
+				const glyph = slotGlyph(theme, message);
+				const origin = sanitizeCallTargetText(message.origin);
+				const text = peerDisplay(message);
+				const body =
+					text.length > 0
+						? `${theme.fg("annotation", `${origin}:`)} ${theme.fg("body", text)}`
+						: theme.fg("annotation", origin);
+				rows.push(fitLine(`${glyph} ${body}`, safe));
 			}
+			const hiddenPeers = peerMessages.length - policy.queueRows;
+			if (hiddenPeers > 0) rows.push(fitLine(`  ${theme.fg("annotation", `+${hiddenPeers} more`)}`, safe));
+			return rows;
+		}
+		for (const [index, message] of messages.slice(0, policy.queueRows).entries()) {
+			const glyph = slotGlyph(theme, message);
+			const num = theme.fg("annotation", `#${message.shortId ?? index + 1}`);
 			const mode = `${queueSlotWord(message)}${queueEntryMarks(message)}`;
 			const modeText = queueSlotWord(message) === "steer" ? theme.fg("attention", mode) : theme.fg("body", mode);
 			const age = theme.fg("annotation", formatQueueAge(now - message.enqueuedAt));
-			rows.push(edgeRow(`${glyph} ${modeText}  ${theme.fg("body", flat(message))}`, age, safe));
+			if (message.origin !== undefined) {
+				const origin = sanitizeCallTargetText(message.origin);
+				const text = peerDisplay(message);
+				const peerTail =
+					text.length > 0
+						? `${theme.fg("annotation", `${origin}:`)} ${theme.fg("body", text)}`
+						: theme.fg("annotation", origin);
+				rows.push(edgeRow(`${glyph} ${num} ${modeText}  ${peerTail}`, age, safe));
+			} else {
+				rows.push(edgeRow(`${glyph} ${num} ${modeText}`, age, safe));
+			}
 		}
 		const hidden = messages.length - policy.queueRows;
-		if (hidden > 0) rows.push(truncateToWidth(`  ${theme.fg("annotation", `+${hidden} more`)}`, safe, GLYPH.ellipsis));
+		if (hidden > 0) rows.push(fitLine(`  ${theme.fg("annotation", `+${hidden} more`)}`, safe));
 		return rows;
 	};
 

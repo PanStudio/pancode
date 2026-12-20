@@ -31,7 +31,25 @@ import {
 	type TranscriptViewport,
 	viewportWindow,
 } from "../transcript-runs.js";
+import { EMPTY_TAIL_ROWS } from "./queue-tail.js";
 import type { ChatPanelScope } from "./scope.js";
+
+/** Row budget for the live queue preview tail (separator included), reserving >= 2 rows for active work. */
+function computeTailBudget(
+	terminalRows: number,
+	viewport: TranscriptViewport | undefined,
+	belowRows: number,
+	previewBudget: number | undefined,
+	unboundedToolBodies: boolean,
+): number {
+	if (unboundedToolBodies) return 0;
+	const available = viewport !== undefined && viewport.rows > 0 ? viewport.rows : Math.max(0, terminalRows - belowRows);
+	let budget = previewBudget ?? Math.min(Math.floor(terminalRows / 3), Math.max(0, available - 2));
+	if (viewport !== undefined && viewport.rows > 0) {
+		budget = Math.min(budget, Math.max(0, viewport.rows - 1));
+	}
+	return Math.max(0, Math.floor(budget));
+}
 
 const OUTPUT_STYLE_CYCLE: readonly OutputStyle[] = ["compact", "standard", "detailed"];
 /** The key of the run standing in for history a first layout has not laid out yet; it matches no layout. */
@@ -291,6 +309,10 @@ export function createChatFrame(scope: ChatPanelScope) {
 	const { refreshReceipts } = scope.receipts;
 	let cachedWidth: number | undefined;
 	let cachedRegions: ChatPanelRegions = { pieces: [], rows: 0 };
+	let cachedHistoryPieces: readonly (readonly string[])[] = [];
+	let cachedHistoryRows = 0;
+	let cachedTailRows: readonly string[] = EMPTY_TAIL_ROWS;
+	let cachedTailGap = false;
 	/** The last frame concatenated, built on first request; null until someone asks for it. */
 	let cachedLines: string[] | null = [];
 	let cachedDetail: TranscriptDetailPolicy | undefined;
@@ -321,7 +343,12 @@ export function createChatFrame(scope: ChatPanelScope) {
 	 * only the live entries, wherever they sit. Passing a `viewport` marks the fullscreen caller, the one that keeps
 	 * its viewport on its rows when history joins above them.
 	 */
-	const renderFrame = (width: number, viewport?: TranscriptViewport, belowRows = 0): ChatPanelRegions => {
+	const renderFrame = (
+		width: number,
+		viewport?: TranscriptViewport,
+		belowRows = 0,
+		previewBudget?: number,
+	): ChatPanelRegions => {
 		syncSkin();
 		refreshReceipts();
 		const startedAt = performance.now();
@@ -362,11 +389,35 @@ export function createChatFrame(scope: ChatPanelScope) {
 			scope.dirty = true;
 			holdViewport = !reenterCold;
 		}
+		const tailBudget = computeTailBudget(terminalRows, viewport, belowRows, previewBudget, unboundedToolBodies);
+		const preTail = scope.queueTail.render(width, tailBudget, cachedHistoryRows > 0, copyMarks);
+		const tailChanged = preTail.rows !== cachedTailRows || preTail.gap !== cachedTailGap;
 		if (!scope.dirty && !layoutChanged && cachedTick === tick && cachedReceiptTick === receiptTick) {
-			scrollback.update(viewport, belowRows, cachedRegions.rows, terminalRows, cachedWidth, cachedDetail, day);
+			if (!tailChanged) {
+				scrollback.update(viewport, belowRows, cachedRegions.rows, terminalRows, cachedWidth, cachedDetail, day);
+				options.onRenderMetrics?.({
+					durationMs: performance.now() - startedAt,
+					cacheHit: true,
+					entriesRendered: 0,
+					segmentsRendered: 0,
+				});
+				return cachedRegions;
+			}
+			const nextPieces =
+				preTail.rows.length === 0
+					? cachedHistoryPieces
+					: preTail.gap
+						? [...cachedHistoryPieces, GAP_ROW, preTail.rows]
+						: [...cachedHistoryPieces, preTail.rows];
+			const nextTotal = cachedHistoryRows + (preTail.gap ? 1 : 0) + preTail.rows.length;
+			cachedTailRows = preTail.rows;
+			cachedTailGap = preTail.gap;
+			cachedRegions = { pieces: nextPieces, rows: nextTotal };
+			cachedLines = null;
+			scrollback.update(viewport, belowRows, nextTotal, terminalRows, width, detail, day);
 			options.onRenderMetrics?.({
 				durationMs: performance.now() - startedAt,
-				cacheHit: true,
+				cacheHit: false,
 				entriesRendered: 0,
 				segmentsRendered: 0,
 			});
@@ -607,6 +658,17 @@ export function createChatFrame(scope: ChatPanelScope) {
 		}
 		closeStretch(transcript.length);
 		runs.replace(nextRuns);
+		const historyPieces = pieces.slice();
+		const historyRows = total;
+		const finalTail = scope.queueTail.render(width, tailBudget, historyRows > 0, copyMarks);
+		if (finalTail.rows.length > 0) {
+			if (finalTail.gap) {
+				pieces.push(GAP_ROW);
+				total += 1;
+			}
+			pieces.push(finalTail.rows);
+			total += finalTail.rows.length;
+		}
 		let shift: number | undefined;
 		if (anchor !== null) {
 			const span = entryRows(layout, anchor.entry);
@@ -621,6 +683,10 @@ export function createChatFrame(scope: ChatPanelScope) {
 			}
 		}
 		frameLayout = layout;
+		cachedHistoryPieces = historyPieces;
+		cachedHistoryRows = historyRows;
+		cachedTailRows = finalTail.rows;
+		cachedTailGap = finalTail.gap;
 		cachedRegions = { pieces, rows: total, ...(shift !== undefined ? { shift } : {}) };
 		cachedLines = null;
 		cachedWidth = width;

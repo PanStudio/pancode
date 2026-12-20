@@ -7,6 +7,7 @@
  */
 
 import { assistantMessageNeverSent, assistantModelLabel } from "../../core/assistant-model.js";
+import { UNICODE_GLYPH } from "../../core/glyphs.js";
 import { isNarrationSummary } from "../../core/narration-summary.js";
 import { queuedMemberBadge } from "../../core/views/steering-format.js";
 import { wrapTextWithAnsi } from "../../engine/tui.js";
@@ -28,6 +29,7 @@ import {
 import { renderNoticeRow, renderTranscriptNotice } from "../renderers/notice.js";
 import { readProviderFailureRoute } from "../renderers/provider-error.js";
 import { renderSkillSurfaceRow } from "../renderers/skill-rows.js";
+import { GLYPH } from "../theme/index.js";
 import { modelNickname } from "../theme/labels.js";
 import type { ChatPanelScope } from "./scope.js";
 
@@ -124,16 +126,18 @@ export function createChatEvents(scope: ChatPanelScope) {
 			return;
 		}
 		if (event.type === "queued_user_turn") {
-			// A queued steer or follow-up the engine just injected. Rendering it
-			// here, at injection time, keeps the transcript in the order the
-			// model saw: enqueue time shows the text only in the queue panel.
-			// A framed batch draws each member's typed words as its own row, with its
-			// `#n` badge under it; the frame itself is the model's, never the operator's row.
+			scope.receipts.flushDeferred();
+			// A queued steer or follow-up the engine just injected or committed as a
+			// fresh prompt. The live queue preview tail renders pending operator
+			// messages until this event replaces them with the committed transcript
+			// entry in model-delivery order. A framed batch draws each member's typed
+			// words as its own row with its `#n` receipt badge under it; the frame
+			// itself is the model's, never the operator's row.
 			const members = event.members ?? [];
 			if (members.length > 0) {
 				for (const member of members) {
 					transcript.push({ role: "user", text: member.displayText, at: stamp(), queued: true });
-					const badge = queuedMemberBadge(member);
+					const badge = queuedMemberBadge(member).replaceAll(` ${UNICODE_GLYPH.sep} `, ` ${GLYPH.sep} `);
 					transcript.push({
 						role: "replayBlock",
 						renderBlock: (width) => wrapTextWithAnsi(`  ${badge}`, width),

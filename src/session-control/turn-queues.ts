@@ -261,6 +261,15 @@ export interface QueuedMessagesSnapshot {
 	followUp: ReadonlyArray<string>;
 }
 
+/** Read-only display projection of an operator message waiting in the queue or in transfer to the engine. */
+export interface PendingOperatorMessage {
+	readonly id: string;
+	readonly kind: QueuedMessageKind;
+	readonly text: string;
+	readonly note?: string;
+	readonly held: boolean;
+}
+
 /** The surface-neutral wording; the TUI replaces it with one naming its bound keys. */
 export function heldQueueNotice(count: number): string {
 	const subject = count === 1 ? "1 queued message is" : `${count} queued messages are`;
@@ -374,6 +383,17 @@ interface TurnQueues {
 	takeHostMessages(): QueuedHostMessage[];
 	/** Copies of the entries still in PanCode's hands, in delivery order. */
 	entries(): QueuedChatMessage[];
+	/**
+	 * Identity-stable read-only snapshot of operator messages currently pending delivery: detached fresh prompts in
+	 * take order, engine in-flight entries in delivery order, then actionable queue entries in queue order, deduped by
+	 * `id`. Peer/origin entries are excluded.
+	 */
+	pendingOperatorMessages(): readonly PendingOperatorMessage[];
+	/**
+	 * Retire detached fresh-prompt preview IDs after durable commit or unstarted abandonment. Returns true when at
+	 * least one detached entry was dropped; when `notify` is set, emits a queue update so views repaint.
+	 */
+	finishPendingDelivery(ids: readonly string[], options?: { notify?: boolean }): boolean;
 	/** True while a next-slot message is queued or handed over but not yet injected. */
 	hasPendingSteer(): boolean;
 	/** Cooperative wait-yield channel for pure waiting tools; driven strictly by unheld `steer` entries. */
@@ -609,13 +629,6 @@ function createOperatorMailController(deps: {
 	};
 }
 
-const isUnheldOperatorSteer = (entry: QueuedChatMessage): boolean =>
-	entry.kind === "steer" &&
-	entry.constraints === undefined &&
-	(entry.origin === undefined || entry.operatorAuthored === true || entry.wakesWaits === true);
-
-const fromMachine = (entry: QueuedChatMessage): boolean => entry.origin !== undefined;
-
 /**
  * Foreground command-stop channel backed by a private `WeakSet` of owned machine steers, so stop authority never
  * leaks into serialized queue payloads and disappears automatically if the entry is withdrawn or injected.
@@ -656,34 +669,6 @@ function createCommandInterruptController(deps: {
 	};
 }
 
-function buildOwnedEntry(
-	text: string,
-	kind: QueuedMessageKind,
-	sequence: number,
-	enqueuedAt: number,
-	nextShortId: () => number,
-	display: QueuedChatMessage["display"],
-	options: QueueEnqueueOptions | undefined,
-): OwnedQueuedMessage {
-	const paths = options?.referencedPaths ?? [];
-	return {
-		id: options?.continues?.id ?? `steer_${randomUUID().slice(0, 8)}_${sequence}`,
-		text,
-		kind,
-		enqueuedAt: options?.continues?.enqueuedAt ?? enqueuedAt,
-		shortId: options?.continues?.shortId ?? nextShortId(),
-		originalKind: options?.continues?.originalKind ?? kind,
-		revision: options?.continues?.revision ?? 1,
-		...(options?.continues?.pinned !== undefined ? { pinned: options.continues.pinned } : {}),
-		...(display ? { display } : {}),
-		...(paths.length > 0 ? { referencedPaths: [...paths] } : {}),
-		...(options?.origin !== undefined ? { origin: options.origin, pinned: true } : {}),
-		...(options?.origin !== undefined && options?.operatorAuthored === true ? { operatorAuthored: true } : {}),
-		...(options?.wakesWaits === true ? { wakesWaits: true } : {}),
-		...(options?.constraints !== undefined ? { constraints: options.constraints, pinned: true } : {}),
-	};
-}
-
 /** Host messages and peer-data blocks waiting for the next tool-batch boundary; never part of the operator queue. */
 function createHostLane(state: TurnQueuesState) {
 	const hostQueue: QueuedHostMessage[] = [];
@@ -712,20 +697,156 @@ function createHostLane(state: TurnQueuesState) {
 	};
 }
 
-export function createTurnQueues(deps: TurnQueuesDeps): TurnQueues {
-	const { state } = deps;
-	const now = deps.now ?? (() => Date.now());
-	const sessionOf = (): string | null => deps.currentSessionId?.() ?? null;
-	const queuedAt = new WeakMap<QueuedChatMessage, number>();
-	const { report, waited, removed, retire, reportDropped, reportReturned } = createQueueRecords(deps, queuedAt);
-	// Entries still in PanCode's hands, in delivery order.
-	const queue: OwnedQueuedMessage[] = [];
-	// Entries handed to the engine and not yet injected. Pi polls right after
-	// each hand-over, so this is normally empty between slots; a cancel between
-	// the two puts them back.
-	const inFlight: OwnedQueuedMessage[] = [];
-	const echoes = createPersistedEchoes();
-	let sequence = 0;
+/** Detached display projection kept while a fresh prompt waits on cancel settlement or preflight. */
+interface DetachedOperatorEntry {
+	readonly id: string;
+	readonly kind: QueuedMessageKind;
+	readonly text: string;
+	readonly note?: string;
+}
+
+/** Project one operator entry into its immutable pending-delivery view. */
+function projectPendingOperator(
+	entry: Pick<QueuedChatMessage, "id" | "kind" | "text" | "display">,
+	held: boolean,
+): PendingOperatorMessage {
+	const text = entry.display?.text ?? entry.text;
+	const note = entry.display?.note;
+	return Object.freeze({
+		id: entry.id,
+		kind: entry.kind,
+		text,
+		...(note !== undefined ? { note } : {}),
+		held,
+	});
+}
+
+/**
+ * Owns the read-only pending-operator snapshot and the detached display map for operator entries extracted from the
+ * editable queue for fresh-prompt delivery. Keeps the same array reference while unchanged so streamed frames stay O(1).
+ */
+function createPendingOperatorView() {
+	const detached = new Map<string, DetachedOperatorEntry>();
+	let cached: readonly PendingOperatorMessage[] | null = null;
+	const invalidate = (): void => {
+		cached = null;
+	};
+	const detach = (entries: ReadonlyArray<QueuedChatMessage>): void => {
+		let changed = false;
+		for (const entry of entries) {
+			if (entry.origin !== undefined) continue;
+			const text = entry.display?.text ?? entry.text;
+			const note = entry.display?.note;
+			detached.set(entry.id, {
+				id: entry.id,
+				kind: entry.kind,
+				text,
+				...(note !== undefined ? { note } : {}),
+			});
+			changed = true;
+		}
+		if (changed) cached = null;
+	};
+	const finish = (ids: ReadonlyArray<string>): boolean => {
+		let dropped = false;
+		for (const id of ids) {
+			if (detached.delete(id)) dropped = true;
+		}
+		if (dropped) cached = null;
+		return dropped;
+	};
+	const clear = (): void => {
+		detached.clear();
+		cached = null;
+	};
+	const snapshot = (
+		inFlight: ReadonlyArray<QueuedChatMessage>,
+		queue: ReadonlyArray<QueuedChatMessage>,
+		isHeld: (entry: QueuedChatMessage) => boolean,
+	): readonly PendingOperatorMessage[] => {
+		if (cached !== null) return cached;
+		const items: PendingOperatorMessage[] = [];
+		const seen = new Set<string>();
+		for (const entry of detached.values()) {
+			if (seen.has(entry.id)) continue;
+			seen.add(entry.id);
+			items.push(
+				Object.freeze({
+					id: entry.id,
+					kind: entry.kind,
+					text: entry.text,
+					...(entry.note !== undefined ? { note: entry.note } : {}),
+					held: false,
+				}),
+			);
+		}
+		for (const entry of inFlight) {
+			if (entry.origin !== undefined || seen.has(entry.id)) continue;
+			seen.add(entry.id);
+			items.push(projectPendingOperator(entry, false));
+		}
+		for (const entry of queue) {
+			if (entry.origin !== undefined || seen.has(entry.id)) continue;
+			seen.add(entry.id);
+			items.push(projectPendingOperator(entry, isHeld(entry)));
+		}
+		cached = Object.freeze(items);
+		return cached;
+	};
+	return { invalidate, detach, finish, clear, snapshot };
+}
+
+/** Construct a queue-owned entry, preserving continued identity when re-enqueuing an extracted entry. */
+function buildOwnedEntry(
+	text: string,
+	kind: QueuedMessageKind,
+	sequence: number,
+	nextShortId: () => number,
+	now: () => number,
+	display?: QueuedChatMessage["display"],
+	options?: QueueEnqueueOptions,
+): OwnedQueuedMessage {
+	const paths = options?.referencedPaths ?? [];
+	// Unique across sessions: the id is the join key between the steer site's
+	// reading of this entry and the outcome rows written when it leaves.
+	return {
+		id: options?.continues?.id ?? `steer_${randomUUID().slice(0, 8)}_${sequence}`,
+		text,
+		kind,
+		enqueuedAt: options?.continues?.enqueuedAt ?? now(),
+		shortId: options?.continues?.shortId ?? nextShortId(),
+		originalKind: options?.continues?.originalKind ?? kind,
+		revision: options?.continues?.revision ?? 1,
+		...(options?.continues?.pinned !== undefined ? { pinned: options.continues.pinned } : {}),
+		...(display ? { display } : {}),
+		...(paths.length > 0 ? { referencedPaths: [...paths] } : {}),
+		...(options?.origin !== undefined ? { origin: options.origin, pinned: true } : {}),
+		...(options?.origin !== undefined && options?.operatorAuthored === true ? { operatorAuthored: true } : {}),
+		...(options?.wakesWaits === true ? { wakesWaits: true } : {}),
+		...(options?.constraints !== undefined ? { constraints: options.constraints, pinned: true } : {}),
+	};
+}
+
+/** True when an entry carries machine/peer provenance rather than being a local operator message. */
+function fromMachine(entry: QueuedChatMessage): boolean {
+	return entry.origin !== undefined;
+}
+
+/** True when a queued entry wakes waiting tools under the cooperative operator-mail channel. */
+function isUnheldOperatorSteer(entry: QueuedChatMessage): boolean {
+	return (
+		entry.kind === "steer" &&
+		entry.constraints === undefined &&
+		(entry.origin === undefined || entry.operatorAuthored === true || entry.wakesWaits === true)
+	);
+}
+
+/** Owns the queue's interrupt/operator hold state, post-stop arrivals, hold announcements, and hold/release records. */
+function createHoldState(
+	queue: readonly OwnedQueuedMessage[],
+	deps: Pick<TurnQueuesDeps, "emitQueueHeld" | "emitNotice">,
+	report: (event: QueueEvent) => void,
+) {
 	// The queue waits instead of being resubmitted by the cancelled run's settle:
 	// for the fresh prompt an interrupt is about to send, or for the operator to
 	// act after a stop.
@@ -736,6 +857,89 @@ export function createTurnQueues(deps: TurnQueuesDeps): TurnQueues {
 	// Entries a hold was already reported for, so a second Esc reports nothing new and a release knows what it frees.
 	let reportedHeld = new WeakSet<QueuedChatMessage>();
 	let announcedHeld = 0;
+
+	return {
+		get mode(): "interrupt" | "operator" | null {
+			return heldFor;
+		},
+		set mode(next: "interrupt" | "operator" | null) {
+			heldFor = next;
+		},
+		isTypedAfterStop: (entry: QueuedChatMessage): boolean => typedAfterStop.has(entry),
+		markTypedAfterStop(entry: QueuedChatMessage): void {
+			typedAfterStop.add(entry);
+		},
+		clearTypedAfterStop(): void {
+			typedAfterStop = new WeakSet();
+		},
+		isOperatorHeld: (entry: QueuedChatMessage): boolean => heldFor === "operator" && !typedAfterStop.has(entry),
+		resetAnnounced(): void {
+			announcedHeld = 0;
+		},
+		reportHeld(why: QueueHoldReason): void {
+			for (const entry of queue) {
+				if (reportedHeld.has(entry)) continue;
+				reportedHeld.add(entry);
+				report({ type: "held", entry: { ...entry }, why });
+			}
+		},
+		reportReleased(): void {
+			for (const entry of queue) if (reportedHeld.has(entry)) report({ type: "released", entry: { ...entry } });
+			reportedHeld = new WeakSet();
+		},
+		// A count already announced stays quiet: a second Esc or a job's settle adds nothing.
+		announceHeld(): void {
+			if (heldFor !== "operator" || announcedHeld === queue.length) return;
+			announcedHeld = queue.length;
+			if (deps.emitQueueHeld) deps.emitQueueHeld(queue.length);
+			else deps.emitNotice(heldQueueNotice(queue.length));
+		},
+	};
+}
+
+/** Build an engine user message stamped with the current queue clock. */
+function toAgentMessage(text: string, now: () => number): AgentMessage {
+	return { role: "user", content: text, timestamp: now() } as AgentMessage;
+}
+
+/**
+ * Restore queue-owned fields on an entry handed back from outside the queue (preserving object identity for weak maps).
+ */
+function ensureOwnedEntry(
+	entry: QueuedChatMessage,
+	nextShortId: () => number,
+	queuedAt: WeakMap<QueuedChatMessage, number>,
+): OwnedQueuedMessage {
+	entry.shortId ??= nextShortId();
+	entry.originalKind ??= entry.kind;
+	entry.revision ??= 1;
+	if (!queuedAt.has(entry)) queuedAt.set(entry, performance.now());
+	return entry as OwnedQueuedMessage;
+}
+
+export function createTurnQueues(deps: TurnQueuesDeps): TurnQueues {
+	const { state } = deps;
+	const now = deps.now ?? (() => Date.now());
+	const sessionOf = (): string | null => deps.currentSessionId?.() ?? null;
+	const queuedAt = new WeakMap<QueuedChatMessage, number>();
+	const {
+		report,
+		waited,
+		removed,
+		retire,
+		reportDropped: emitDropped,
+		reportReturned,
+	} = createQueueRecords(deps, queuedAt);
+	// Entries still in PanCode's hands, in delivery order.
+	const queue: OwnedQueuedMessage[] = [];
+	// Entries handed to the engine and not yet injected. Pi polls right after
+	// each hand-over, so this is normally empty between slots; a cancel between
+	// the two puts them back.
+	const inFlight: OwnedQueuedMessage[] = [];
+	const pending = createPendingOperatorView();
+	const echoes = createPersistedEchoes();
+	const holdState = createHoldState(queue, deps, report);
+	let sequence = 0;
 	// `#n` is session-monotonic: a cancel or a new turn never reuses one.
 	let shortIdSeq = 0;
 	let queueGeneration = 0;
@@ -749,16 +953,16 @@ export function createTurnQueues(deps: TurnQueuesDeps): TurnQueues {
 	const host = createHostLane(state);
 	const mail = createOperatorMailController({
 		hasPendingSteer: () =>
-			heldFor === null && (queue.some(isUnheldOperatorSteer) || inFlight.some(isUnheldOperatorSteer)),
+			holdState.mode === null && (queue.some(isUnheldOperatorSteer) || inFlight.some(isUnheldOperatorSteer)),
 		...(deps.shouldDelayMailWake !== undefined ? { shouldDelayWake: deps.shouldDelayMailWake } : {}),
 		...(deps.mailWakeGraceMs !== undefined ? { graceMs: deps.mailWakeGraceMs } : {}),
 	});
 	const cmdInterrupt = createCommandInterruptController({
-		isUnheld: () => heldFor === null,
+		isUnheld: () => holdState.mode === null,
 		hasMatchingEntry: (predicate) => queue.some(predicate) || inFlight.some(predicate),
 	});
 	const notifySteerArrival = (entry: OwnedQueuedMessage): void => {
-		if (heldFor === null && isUnheldOperatorSteer(entry)) mail.onSteerArrival(entry.pinned === true);
+		if (holdState.mode === null && isUnheldOperatorSteer(entry)) mail.onSteerArrival(entry.pinned === true);
 		cmdInterrupt.onSteerArrival(entry);
 	};
 
@@ -767,16 +971,16 @@ export function createTurnQueues(deps: TurnQueuesDeps): TurnQueues {
 	};
 	const publishChange = (): void => {
 		queueGeneration += 1;
+		pending.invalidate();
 		emitQueueUpdate();
 	};
+	const reportDropped = (entries: ReadonlyArray<QueuedChatMessage>): void => {
+		pending.finish(entries.map((entry) => entry.id));
+		emitDropped(entries);
+	};
 
-	const toAgentMessage = (text: string): AgentMessage =>
-		({ role: "user", content: text, timestamp: now() }) as AgentMessage;
-
-	// Enqueue is silent in the transcript: the queue panel is the one signal
-	// that a message is pending, exactly as pi-coding-agent's pending container
-	// works. The former per-steer transcript notice duplicated the panel and
-	// left a permanent line for a transient state.
+	// Enqueue does not write a durable transcript row: the live preview tail
+	// reflects pending operator messages until injection or fresh-prompt commit.
 	const enqueue = (
 		text: string,
 		kind: QueuedMessageKind,
@@ -789,12 +993,11 @@ export function createTurnQueues(deps: TurnQueuesDeps): TurnQueues {
 		// produced it, which is the same defect the persisted echo had (issue #244).
 		if (text.trim().length === 0 || !state.streaming || !state.runtime) return null;
 		sequence += 1;
-		// Unique across sessions: the id is the join key between the steer site's
-		// reading of this entry and the outcome rows written when it leaves.
-		const entry = buildOwnedEntry(text, kind, sequence, now(), () => ++shortIdSeq, display, options);
+		const entry = buildOwnedEntry(text, kind, sequence, () => ++shortIdSeq, now, display, options);
+		if (options?.continues?.id !== undefined) pending.finish([options.continues.id]);
 		queuedAt.set(entry, performance.now());
 		if (options?.interruptCommand === true) cmdInterrupt.mark(entry);
-		if (heldFor === "operator" && options?.origin === undefined) typedAfterStop.add(entry);
+		if (holdState.mode === "operator" && options?.origin === undefined) holdState.markTypedAfterStop(entry);
 		if (options?.front === true) queue.unshift(entry);
 		else queue.push(entry);
 		publishChange();
@@ -803,37 +1006,8 @@ export function createTurnQueues(deps: TurnQueuesDeps): TurnQueues {
 		return { ...entry };
 	};
 
-	const reportHeld = (why: QueueHoldReason): void => {
-		for (const entry of queue) {
-			if (reportedHeld.has(entry)) continue;
-			reportedHeld.add(entry);
-			report({ type: "held", entry: { ...entry }, why });
-		}
-	};
-	const reportReleased = (): void => {
-		for (const entry of queue) if (reportedHeld.has(entry)) report({ type: "released", entry: { ...entry } });
-		reportedHeld = new WeakSet();
-	};
-	// A count already announced stays quiet: a second Esc or a job's settle adds nothing.
-	const announceHeld = (): void => {
-		if (heldFor !== "operator" || announcedHeld === queue.length) return;
-		announcedHeld = queue.length;
-		if (deps.emitQueueHeld) deps.emitQueueHeld(queue.length);
-		else deps.emitNotice(heldQueueNotice(queue.length));
-	};
-
 	const find = (id: string): number => queue.findIndex((entry) => entry.id === id);
-	/**
-	 * A message handed back from outside the queue, owned again in place (its identity keys the weak maps): a field it
-	 * lost is restored as enqueue would have set it.
-	 */
-	const owned = (entry: QueuedChatMessage): OwnedQueuedMessage => {
-		entry.shortId ??= ++shortIdSeq;
-		entry.originalKind ??= entry.kind;
-		entry.revision ??= 1;
-		if (!queuedAt.has(entry)) queuedAt.set(entry, performance.now());
-		return entry as OwnedQueuedMessage;
-	};
+	const owned = (entry: QueuedChatMessage): OwnedQueuedMessage => ensureOwnedEntry(entry, () => ++shortIdSeq, queuedAt);
 
 	/** Hand every entry of `kind` to the engine; returns how many went. */
 	const handOver = (agent: EngineAgent, kind: QueuedMessageKind, point: QueueDeliveryPoint): number => {
@@ -850,7 +1024,7 @@ export function createTurnQueues(deps: TurnQueuesDeps): TurnQueues {
 				? buildOperatorBatch(run, framedOnce ? [] : tombstones.take(), now(), kind, nextBatchId())
 				: peerBatch(head, kind, nextBatchId());
 			if (operator) framedOnce = true;
-			const message = toAgentMessage(batch.renderedText);
+			const message = toAgentMessage(batch.renderedText, now);
 			handed.hand(message, batch);
 			inFlight.push(...run);
 			if (kind === "steer") agent.steer(message);
@@ -862,14 +1036,18 @@ export function createTurnQueues(deps: TurnQueuesDeps): TurnQueues {
 		return due.length;
 	};
 
-	// A peer or template head of a stranded queue goes alone and unframed; its echo is suppressed, so it is emitted here.
+	// A peer or template head of a stranded queue goes alone and unframed. Peers keep their pre-preflight
+	// announcement; originless entries (constrained templates) stay in the detached preview until submit-commit emits.
 	const resubmitSingle = async (first: OwnedQueuedMessage, at: number, afterStop: boolean): Promise<boolean> => {
 		queue.splice(at, 1);
 		tombstones.clear();
+		if (first.origin === undefined) pending.detach([first]);
 		const riding = queue.filter((entry) => entry.constraints === undefined).length;
 		publishChange();
 		deps.emitNotice(strandedNotice(afterStop, riding, first));
-		deps.emitQueuedUserTurn(deliveryOf(peerBatch(first, first.kind, nextBatchId())));
+		if (first.origin !== undefined) {
+			deps.emitQueuedUserTurn(deliveryOf(peerBatch(first, first.kind, nextBatchId())));
+		}
 		removed([first], "resubmitted");
 		await deps.submit(first.text, singleResubmitOptions(first));
 		return true;
@@ -877,16 +1055,19 @@ export function createTurnQueues(deps: TurnQueuesDeps): TurnQueues {
 
 	// A prompt that never started: its entries return to the head of the queue.
 	const requeueAtHead = (entries: OwnedQueuedMessage[], holdOperator: boolean | undefined): void => {
+		pending.finish(entries.map((entry) => entry.id));
 		queue.unshift(...entries);
+		if (holdOperator === true) {
+			// An operator stop arrived while the prompt waited: an earlier settle may have released an empty queue, so the
+			// returned entries are held again until the operator acts, and no peer prompt carries them meanwhile.
+			holdState.mode = "operator";
+			holdState.clearTypedAfterStop();
+		}
 		publishChange();
 		reportReturned(entries, "prompt-not-started");
 		if (holdOperator !== true) return;
-		// An operator stop arrived while the prompt waited: an earlier settle may have released an empty queue, so the
-		// returned entries are held again until the operator acts, and no peer prompt carries them meanwhile.
-		heldFor = "operator";
-		typedAfterStop = new WeakSet();
-		reportHeld("operator-stop");
-		announceHeld();
+		holdState.reportHeld("operator-stop");
+		holdState.announceHeld();
 	};
 
 	/** Return entries handed to the engine that the settled run never injected so they are never lost or wiped. */
@@ -913,6 +1094,12 @@ export function createTurnQueues(deps: TurnQueuesDeps): TurnQueues {
 			};
 		},
 		entries: () => queue.map((entry) => ({ ...entry })),
+		pendingOperatorMessages: () => pending.snapshot(inFlight, queue, holdState.isOperatorHeld),
+		finishPendingDelivery(ids, options) {
+			const dropped = pending.finish(ids);
+			if (dropped && options?.notify === true) emitQueueUpdate();
+			return dropped;
+		},
 		hasPendingSteer: () =>
 			queue.some((entry) => entry.kind === "steer") || inFlight.some((entry) => entry.kind === "steer"),
 		operatorMail: mail.channel,
@@ -928,6 +1115,9 @@ export function createTurnQueues(deps: TurnQueuesDeps): TurnQueues {
 			const [entry] = queue.splice(idx, 1);
 			if (entry && reason === "removed" && !fromMachine(entry)) {
 				tombstones.restore([{ shortId: entry.shortId, enqueuedAt: entry.enqueuedAt, status: "withdrawn" }]);
+			}
+			if (entry && reason === "sent-now" && !fromMachine(entry)) {
+				pending.detach([entry]);
 			}
 			mail.syncGrace();
 			publishChange();
@@ -1008,11 +1198,13 @@ export function createTurnQueues(deps: TurnQueuesDeps): TurnQueues {
 			const drained = [...inFlight.splice(0, inFlight.length), ...queue.splice(0, queue.length)];
 			host.drop();
 			mail.clearGrace();
-			heldFor = null;
-			announcedHeld = 0;
+			holdState.mode = null;
+			holdState.resetAnnounced();
 			handed.drain();
 			tombstones.clear();
 			queueGeneration += 1;
+			pending.finish(drained.map((entry) => entry.id));
+			pending.invalidate();
 			if (state.runtime) {
 				state.runtime.agent.clearAllQueues();
 			}
@@ -1029,26 +1221,30 @@ export function createTurnQueues(deps: TurnQueuesDeps): TurnQueues {
 			// A host message rides only a boundary the run continues past; at its final turn it would carry a finished run on.
 			if (final) host.drop();
 			const agent = state.runtime?.agent;
-			if (!agent || heldFor !== null) return;
+			if (!agent || holdState.mode !== null) return;
 			const steered = handOver(agent, "steer", "finish-turn");
 			if (final && steered === 0) handOver(agent, "follow-up", "finish-turn");
 		},
 		handOverAfterPrepareNextTurn() {
 			const agent = state.runtime?.agent;
-			if (!agent || heldFor !== null) return;
+			if (!agent || holdState.mode !== null) return;
 			handOver(agent, "steer", "prepare-next-turn");
 		},
 		handOverBeforePrompt(agent, options) {
 			// A host message belongs to the run that queued it; a new prompt starts past it.
 			host.drop();
-			const wasHeld = heldFor !== null;
-			if (heldFor !== "operator" || options?.keepOperatorHold !== true) {
-				if (heldFor !== null) reportReleased();
-				heldFor = null;
-				announcedHeld = 0;
+			const wasHeld = holdState.mode !== null;
+			if (holdState.mode !== "operator" || options?.keepOperatorHold !== true) {
+				if (holdState.mode !== null) {
+					holdState.reportReleased();
+					pending.invalidate();
+				}
+				holdState.mode = null;
+				holdState.resetAnnounced();
 			}
 			// Unheld steers ride with a separately typed prompt as one framed batch at its opening poll (DESIGN §3.3).
-			if (options?.deliverPendingSteers === true && !wasHeld && heldFor === null) handOver(agent, "steer", "prompt");
+			if (options?.deliverPendingSteers === true && !wasHeld && holdState.mode === null)
+				handOver(agent, "steer", "prompt");
 		},
 		takeLeadingBatch(expectedHeadId) {
 			// Strictly the head: a flush never skips a peer to send mail queued behind it.
@@ -1059,6 +1255,7 @@ export function createTurnQueues(deps: TurnQueuesDeps): TurnQueues {
 			for (const entry of members) queue.splice(queue.indexOf(entry), 1);
 			const built = buildOperatorBatch(members, tombstones.take(), now(), dominantKind(members), nextBatchId());
 			const batch: PromptBatch = { ...built, originSessionId: sessionOf() };
+			pending.detach(members);
 			mail.syncGrace();
 			publishChange();
 			removed(members, "sent-now");
@@ -1084,15 +1281,16 @@ export function createTurnQueues(deps: TurnQueuesDeps): TurnQueues {
 			}
 			// Preservation must not clear an interrupt or a stop that already owns the queue (#411).
 			if (hold) {
-				heldFor = queue.length > 0 || state.streaming ? "interrupt" : null;
-				reportHeld("interrupt");
+				holdState.mode = queue.length > 0 || state.streaming ? "interrupt" : null;
+				holdState.reportHeld("interrupt");
 			} else if (!preserve && !settle) {
 				// Armed even with an empty queue: what arrives while the run dies must not
 				// reach a hand-over, and the settle clears an arm that caught nothing.
-				heldFor = queue.length > 0 || state.streaming ? "operator" : null;
-				typedAfterStop = new WeakSet();
-				reportHeld("operator-stop");
+				holdState.mode = queue.length > 0 || state.streaming ? "operator" : null;
+				holdState.clearTypedAfterStop();
+				holdState.reportHeld("operator-stop");
 			}
+			pending.invalidate();
 			state.runtime?.agent.clearAllQueues();
 			if (changed) emitQueueUpdate();
 		},
@@ -1102,55 +1300,64 @@ export function createTurnQueues(deps: TurnQueuesDeps): TurnQueues {
 			if (reclaimInFlight("run-cancelled")) publishChange();
 			// Tombstones clear when a run settles, but survive a prompt that never started and requeued its batch.
 			if (promptStarted || queue.length === 0) tombstones.clear();
+			const heldBefore = holdState.mode;
 			if (!promptStarted && queue.length > 0) {
-				heldFor = "operator";
+				holdState.mode = "operator";
 				// Whatever was said before, this attempt failed: say where the queue stands again.
-				announcedHeld = 0;
-				reportHeld("prompt-not-started");
+				holdState.resetAnnounced();
+				holdState.reportHeld("prompt-not-started");
 			}
 			if (queue.length === 0) {
-				if (heldFor === "operator" || !promptStarted) heldFor = null;
-				announcedHeld = 0;
+				if (holdState.mode === "operator" || !promptStarted) holdState.mode = null;
+				holdState.resetAnnounced();
+				if (holdState.mode !== heldBefore) pending.invalidate();
 				return;
 			}
+			if (holdState.mode !== heldBefore) pending.invalidate();
 			// A message typed behind a stop that stayed held was not in the queue when the stop was reported.
-			if (heldFor === "operator") reportHeld("operator-stop");
-			announceHeld();
+			if (holdState.mode === "operator") holdState.reportHeld("operator-stop");
+			holdState.announceHeld();
 		},
 		consumePersistedEcho: (text) => echoes.consume(text),
 		markPersistedUserEcho: (text, prompt) => echoes.mark(text, prompt),
 		acknowledgeInjected(message, text) {
-			let batch = handed.take(message, text, inFlight);
+			const batch = handed.take(message, text, inFlight);
 			if (batch === undefined) {
 				// Defensive: a text the engine produced from the queue without a
-				// hand-over this module saw still leaves the panel.
+				// hand-over this module saw leaves the pending view and commits synchronously.
 				const idx = queue.findIndex((candidate) => candidate.text === text);
 				const entry = idx >= 0 ? queue.splice(idx, 1)[0] : undefined;
 				if (!entry) return null;
-				publishChange();
-				batch = soloBatch(entry, now(), nextBatchId());
+				const fallback = soloBatch(entry, now(), nextBatchId());
+				queueGeneration += 1;
+				pending.invalidate();
+				deps.emitQueuedUserTurn(deliveryOf(fallback));
+				emitQueueUpdate();
+				for (const member of fallback.entries) report({ type: "injected", entry: { ...member } });
+				return fallback;
 			}
-			// The engine just injected this message into the run: this is the
-			// moment it moves from the queue panel into the transcript.
+			// Invalidate before emitting queued_user_turn so the delivery paint never shows both preview and committed row.
+			pending.invalidate();
 			deps.emitQueuedUserTurn(deliveryOf(batch));
 			for (const entry of batch.entries) report({ type: "injected", entry: { ...entry } });
 			return batch;
 		},
 		async resubmitStranded(): Promise<boolean> {
 			if (reclaimInFlight("run-cancelled")) publishChange();
-			if (heldFor === "interrupt") return false;
-			const afterStop = heldFor === "operator";
-			const start = heldFor === null ? 0 : queue.findIndex((entry) => typedAfterStop.has(entry));
+			if (holdState.mode === "interrupt") return false;
+			const afterStop = holdState.mode === "operator";
+			const start = holdState.mode === null ? 0 : queue.findIndex((entry) => holdState.isTypedAfterStop(entry));
 			const head = start >= 0 ? queue[start] : undefined;
 			if (!head) return false;
 			state.continuation.dropRequest();
 			state.runtime?.agent.clearAllQueues();
 			if (!isOperatorEntry(head)) return resubmitSingle(head, start, afterStop);
-			const admit = afterStop ? (entry: QueuedChatMessage) => typedAfterStop.has(entry) : () => true;
+			const admit = afterStop ? (entry: QueuedChatMessage) => holdState.isTypedAfterStop(entry) : () => true;
 			const members = leadingOperatorSegment(queue, start, admit);
 			for (const entry of members) queue.splice(queue.indexOf(entry), 1);
 			const built = buildOperatorBatch(members, tombstones.take(), now(), dominantKind(members), nextBatchId());
 			const batch: PromptBatch = { ...built, originSessionId: sessionOf() };
+			pending.detach(members);
 			// A queued template turn is never framed into another prompt; it waits for its own settle.
 			const riding = queue.filter((entry) => entry.constraints === undefined).length;
 			publishChange();
@@ -1180,19 +1387,20 @@ export function createTurnQueues(deps: TurnQueuesDeps): TurnQueues {
 				);
 			queue.length = 0;
 			inFlight.length = 0;
+			pending.clear();
 			handed.drain();
 			tombstones.clear();
 			if (options?.keepOperator !== true) shortIdSeq = 0;
 			host.drop();
 			mail.clearGrace();
 			echoes.clear();
-			heldFor = null;
+			holdState.mode = null;
 			if (options?.keepOperator === true && operator.length > 0) {
 				queue.push(...operator);
-				heldFor = "operator";
-				typedAfterStop = new WeakSet();
-				reportHeld("session-move");
-			} else announcedHeld = 0;
+				holdState.mode = "operator";
+				holdState.clearTypedAfterStop();
+				holdState.reportHeld("session-move");
+			} else holdState.resetAnnounced();
 			publishChange();
 		},
 	};

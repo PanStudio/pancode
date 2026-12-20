@@ -58,11 +58,17 @@ export function createChatLoopSubmit(loop: ChatLoopScope, state: ChatLoopSubmitS
 				else queues.reportDropped(batch.entries);
 				return;
 			}
-			if (options.queued === undefined) return;
-			returned = true;
-			if (generation === state.submitGeneration)
-				queues.requeueUnstarted(options.queued, { holdOperator: state.operatorStopSerial !== stopSerialAtStart });
-			else queues.reportDropped([options.queued]);
+			if (options.queued !== undefined) {
+				returned = true;
+				if (generation === state.submitGeneration)
+					queues.requeueUnstarted(options.queued, { holdOperator: state.operatorStopSerial !== stopSerialAtStart });
+				else queues.reportDropped([options.queued]);
+				return;
+			}
+			if (options.continuesMessage !== undefined) {
+				returned = true;
+				queues.finishPendingDelivery([options.continuesMessage.id], { notify: true });
+			}
 		};
 		if (!admissionCurrent()) {
 			returnUnstarted();

@@ -154,6 +154,7 @@ export function createPresentationPanels(scope: PresentationScope) {
 		getHumanWaitMs: () => humanWaitTotalMs(statusController.current(), Date.now()),
 		...(deps.recordTurnTiming ? { recordTurnTiming: deps.recordTurnTiming } : {}),
 		...(deps.adoptLiveWorker ? { adoptLiveWorker: deps.adoptLiveWorker } : {}),
+		getPendingOperatorMessages: () => deps.chat.pendingOperatorMessages?.() ?? [],
 		requestRender,
 		motionClock,
 		...(renderTrace ? { onRenderMetrics: (metrics) => renderTrace.recordPanelRender(metrics) } : {}),
@@ -177,7 +178,11 @@ export function createPresentationPanels(scope: PresentationScope) {
 		getNavigateKey: () => keybindings.actionLabel("pancode.queue.open"),
 		getSendNowKey: () => keybindings.actionLabel("pancode.message.interrupt"),
 		...(deps.getOverlayState ? { getOverlayState: deps.getOverlayState } : {}),
-		isHeld: () => !deps.chat.isStreaming() && deps.chat.turnPreparation().phase === "idle",
+		isHeld: () => {
+			const pending = deps.chat.pendingOperatorMessages?.();
+			if (pending !== undefined && pending.length > 0) return pending.some((entry) => entry.held);
+			return !deps.chat.isStreaming() && deps.chat.turnPreparation().phase === "idle";
+		},
 	});
 	const statusController = factories.createStatusController({
 		chat: deps.chat,

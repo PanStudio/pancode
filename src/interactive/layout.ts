@@ -21,7 +21,12 @@ import type { TranscriptViewport } from "./transcript-runs.js";
 
 /** A transcript that can hand over its rows as pieces it promises never to mutate. */
 interface TranscriptComponent extends Component {
-	renderRegions?(width: number, viewport?: TranscriptViewport, belowRows?: number): ChatPanelRegions;
+	renderRegions?(
+		width: number,
+		viewport?: TranscriptViewport,
+		belowRows?: number,
+		previewBudget?: number,
+	): ChatPanelRegions;
 }
 
 interface LayoutParts {
@@ -521,8 +526,43 @@ class RegularRoot implements Component {
 		const write = (lines: readonly string[], from = 0): void => {
 			for (let index = from; index < lines.length; index += 1) put(lines[index] as string);
 		};
+		const editor = this.parts.editor as DockAwareEditor;
+		const docked = !this.dockReleased && editor.isDocked?.() === true;
+		const height = docked && editor.isCanvasPage?.() ? this.options.getTerminalRows?.() : undefined;
+		if (height !== undefined && this.canvas === undefined) {
+			// Use the last *painted* image. Pi considers its old reservation as well as the next frame's.
+			const painted = editor.canvasViewport?.();
+			const origin = painted?.previousViewportTop ?? Math.max(0, this.totalRows - height);
+			const anchor = afterCanvasImage(painted?.previousLines ?? out, origin);
+			this.canvas = { anchor, imageRows: anchor - origin, top: anchor, rows: [] };
+		}
+		// Premeasure bottom regions once so the transcript sees this frame's actual below-row count and preview budget.
+		let aboveLines: ReadonlyArray<readonly string[]> = [];
+		let editorRows: readonly string[] = [];
+		let footerRows: readonly string[] = [];
+		let currentBottomRows = 0;
+		if (!this.dockReleased) {
+			// The footer publishes its height to the editor. A growing live band must not push a page into scrollback
+			// for one frame before its body learns the new budget.
+			const pageFooter = height === undefined ? undefined : this.bottomRegion.renderFooterStack(width);
+			editorRows = editor.render(width, height === undefined ? 0 : this.canvas?.imageRows);
+			footerRows = pageFooter ?? this.bottomRegion.renderFooterStack(width);
+			aboveLines = this.bottomRegion.budgetAboveEditor(width, editorRows.length, footerRows.length);
+			for (const lines of aboveLines) currentBottomRows += lines.length;
+			currentBottomRows += editorRows.length + footerRows.length;
+		}
+		const belowRows = this.dockReleased ? 0 : currentBottomRows + 1;
+		const terminalRows = this.options.getTerminalRows?.();
+		const previewBudget = this.dockReleased
+			? 0
+			: terminalRows !== undefined
+				? Math.min(
+						Math.floor(terminalRows / 3),
+						Math.max(0, terminalRows - (height !== undefined ? (this.canvas?.imageRows ?? 0) : 0) - belowRows - 2),
+					)
+				: undefined;
 		write(this.parts.banner.render(width));
-		const regions = this.parts.chat.renderRegions?.(width, undefined, this.totalRows > 0 ? this.bottomRows + 1 : 0);
+		const regions = this.parts.chat.renderRegions?.(width, undefined, belowRows, previewBudget);
 		let holds: Map<number, { rows: readonly string[]; fitsAt: number }> | undefined;
 		if (regions !== undefined) {
 			if (regions.rows > 0) {
@@ -554,25 +594,10 @@ class RegularRoot implements Component {
 			}
 		}
 		const bottomStart = row;
-		const editor = this.parts.editor as DockAwareEditor;
-		const docked = !this.dockReleased && editor.isDocked?.() === true;
-		const height = docked && editor.isCanvasPage?.() ? this.options.getTerminalRows?.() : undefined;
-		if (height !== undefined && this.canvas === undefined) {
-			// Use the last *painted* image. Pi considers its old reservation as well as the next frame's.
-			const painted = editor.canvasViewport?.();
-			const origin = painted?.previousViewportTop ?? Math.max(0, this.totalRows - height);
-			const anchor = afterCanvasImage(painted?.previousLines ?? out, origin);
-			this.canvas = { anchor, imageRows: anchor - origin, top: anchor, rows: [] };
-		}
 		if (!this.dockReleased) {
-			// The footer publishes its height to the editor. A growing live band must not push a page into scrollback
-			// for one frame before its body learns the new budget.
-			const pageFooter = height === undefined ? undefined : this.bottomRegion.renderFooterStack(width);
-			const editorRows = editor.render(width, height === undefined ? 0 : this.canvas?.imageRows);
-			const footer = pageFooter ?? this.bottomRegion.renderFooterStack(width);
-			for (const lines of this.bottomRegion.budgetAboveEditor(width, editorRows.length, footer.length)) write(lines);
+			for (const lines of aboveLines) write(lines);
 			write(editorRows);
-			write(footer);
+			write(footerRows);
 		}
 		this.heldPieces = holds;
 		out.length = row;

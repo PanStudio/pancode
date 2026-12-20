@@ -51,23 +51,29 @@ export function createSlashSubmit(scope: Pick<SlashRuntimeScope, "deps" | "cwd" 
 			deps.requestRender();
 			return Promise.resolve();
 		}
+		let dismissStaged: (() => void) | null = null;
+		const clearStaged = (): void => {
+			const dismiss = dismissStaged;
+			dismissStaged = null;
+			dismiss?.();
+		};
 		try {
-			// Enter while streaming becomes a steer inside chat.submit. The
-			// queue panel shows it until the engine injects it, and the
-			// injection emits queued_user_turn, which is when the transcript
-			// renders it. Appending here too showed the text twice and at
-			// the wrong point in the turn's order.
-			const willQueue = deps.chat.isStreaming();
-			// A new prompt is the operator asking for what comes next, so the view
-			// returns to where it writes. A steer corrects the live run and keeps a
-			// view the operator scrolled up to read earlier output where it is.
+			// Enter while streaming (or behind an already-open preparation ticket) queues
+			// inside chat.submit. Stage a transient `sending` preview in the queue tail
+			// until the loop accepts it into the authoritative pending view or commits it.
+			const streaming = deps.chat.isStreaming();
+			const preparing = !streaming && (deps.chat.turnPreparation?.().phase ?? "idle") !== "idle";
+			const willQueue = streaming || preparing;
+			const displayText = sub.display?.text ?? sub.text;
+			const displayNote = sub.display?.note;
+			// A new idle prompt asks for what comes next, so the view returns to the live
+			// edge. A busy steer or second prompt behind preparation leaves a detached
+			// reader where they scrolled.
 			if (!willQueue) deps.returnToLiveEdge?.();
-			if (willQueue && !captured) deps.recordFeature?.("steer");
+			if (streaming && !captured) deps.recordFeature?.("steer");
 			deps.refreshFooter();
-			// The row is painted now, so the operator sees their prompt land, but
-			// it is marked pending until the durable append at admission: nothing
-			// is in the ledger yet, and a refused preflight must not leave a row
-			// that reads like a committed turn (issue #251).
+			// For an idle submit, paint the optimistic row as pending until the durable
+			// append at admission so a refused preflight never reads as committed (#251).
 			let rowStatus: UserTurnStatus = "pending";
 			let settled: "pending" | "admitted" | "queued" = "pending";
 			let draftRestored: boolean | undefined;
@@ -77,10 +83,12 @@ export function createSlashSubmit(scope: Pick<SlashRuntimeScope, "deps" | "cwd" 
 				draftRestored = draft !== undefined && deps.restoreRefusedDraft?.(draft) === true;
 				return draftRestored;
 			};
-			if (!willQueue) {
-				deps.chatPanel.appendUser(sub.display?.text ?? sub.text, () => rowStatus);
-				if (sub.display?.note !== undefined) {
-					appendOperatorAside(sub.display.note, {
+			if (willQueue) {
+				dismissStaged = deps.chatPanel.stagePendingUser(displayText, displayNote);
+			} else {
+				deps.chatPanel.appendUser(displayText, () => rowStatus);
+				if (displayNote !== undefined) {
+					appendOperatorAside(displayNote, {
 						appendReplayBlock: (renderBlock) =>
 							deps.chatPanel.appendReplayBlock(
 								(width, detail, unbounded) => (rowStatus === "queued" ? [] : renderBlock(width, detail, unbounded)),
@@ -112,6 +120,8 @@ export function createSlashSubmit(scope: Pick<SlashRuntimeScope, "deps" | "cwd" 
 				...(!willQueue
 					? {
 							onPreparationVisible: async () => {
+								// If an earlier FIFO ticket acquired the stream while we waited, skip the fresh-submit flush.
+								if (deps.chat.isStreaming()) return;
 								stamp("preparation-start");
 								deps.beforeSemanticSubmit?.();
 								await deps.settleVisibleFrame?.("submit-preparing");
@@ -120,11 +130,13 @@ export function createSlashSubmit(scope: Pick<SlashRuntimeScope, "deps" | "cwd" 
 						}
 					: {}),
 				// Enter cleared the editor before this constrained turn was refused
-				// for the live run; the operator keeps the line to resend.
-				...(draft !== undefined && deps.restoreRefusedDraft
+				// for the live run; release staging and return the line to resend.
+				...(willQueue || (draft !== undefined && deps.restoreRefusedDraft)
 					? {
 							onRefused: () => {
+								clearStaged();
 								restoreDraftOnce();
+								deps.requestRender();
 							},
 						}
 					: {}),
@@ -135,34 +147,53 @@ export function createSlashSubmit(scope: Pick<SlashRuntimeScope, "deps" | "cwd" 
 					: {}),
 				onQueued: () => {
 					settled = "queued";
+					clearStaged();
+					if (!streaming && !captured) deps.recordFeature?.("steer");
 					if (!willQueue) rowStatus = "queued";
 					deps.requestRender();
 				},
 				onAdmitted: () => {
 					stamp("admission");
 					settled = "admitted";
-					if (!willQueue) rowStatus = "committed";
+					clearStaged();
+					if (willQueue) {
+						deps.chatPanel.appendUser(displayText, () => "committed");
+						if (displayNote !== undefined) {
+							appendOperatorAside(displayNote, {
+								appendReplayBlock: (renderBlock) => deps.chatPanel.appendReplayBlock(renderBlock),
+								requestRender: deps.requestRender,
+							});
+						}
+					} else {
+						rowStatus = "committed";
+					}
 					deps.requestRender();
 					if (awaitAdmission) acknowledgeAdmission();
 				},
 			});
 			const settlement = turn
-				.then(() => deps.settleVisibleFrame?.("submit-return"))
+				.then(() => (settled === "queued" ? undefined : deps.settleVisibleFrame?.("submit-return")))
 				.catch((err) => {
 					const msg = err instanceof Error ? err.message : String(err);
 					deps.io.stderr(`[interactive] chat failed: ${msg}\n`);
 				})
 				.finally(() => {
+					clearStaged();
 					// Settlement without admission or queueing is a real refusal: restore the
 					// draft when the editor is empty and tell the operator where the text is.
 					if (settled === "pending") {
 						const restored = restoreDraftOnce();
-						if (!willQueue) rowStatus = restored ? "refused-restored" : "refused";
+						if (!willQueue) {
+							rowStatus = restored ? "refused-restored" : "refused";
+						} else if (!restored && draft !== undefined && deps.restoreRefusedDraft !== undefined) {
+							deps.chatPanel.appendUser(displayText, () => "refused");
+						}
 					}
 					deps.requestRender();
 				});
 			return awaitAdmission ? Promise.race([admitted, settlement]) : settlement;
 		} catch (err) {
+			clearStaged();
 			const msg = err instanceof Error ? err.message : String(err);
 			deps.io.stderr(`[interactive] chat failed: ${msg}\n`);
 			deps.requestRender();
