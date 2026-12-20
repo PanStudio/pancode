@@ -171,6 +171,7 @@ routes:
 
 routeSets:
   copilot:
+    description: Use Copilot for coding and review, with a larger model for deep work.
     main: copilot/claude-opus-5.5:medium
     side: copilot/claude-haiku-5.5
     agents: copilot/claude-sonnet-5.5
@@ -229,7 +230,11 @@ Special rules:
 
 ### Named route sets (`routeSets`)
 
-`routeSets.<name>` holds a route table with the same keys as `routes`, except `use` is forbidden inside a set (and `__proto__`, `constructor` and `prototype` cannot name a set). Activate a set at any scope:
+`routeSets.<name>` holds a route table with the same keys as `routes`, except that a set can include an optional `description` string and cannot contain `use`. The names `__proto__`, `constructor` and `prototype` are reserved.
+
+In `/routes`, press `u` and move through the sets to preview their models before pressing Enter. Dimmed models come from outside the highlighted set. The picker warns when a session override would take precedence. Clearing the session set keeps individual session overrides. The picker and `/routes use` suggestions show the set's description, or a summary of its routes if the description is blank or omitted.
+
+Activate a set at any scope:
 
 - In settings YAML: `routes: { use: <name> }`.
 - From the CLI: `pancode routes use <set> [--scope user|project|local]`.
@@ -300,7 +305,7 @@ This inventory lists compiled defaults and selected optional settings in the ver
 | Key | Default | When it applies |
 | --- | --- | --- |
 | `routes` | `{}` | next turn; per-scope route table mapping roles/groups (`main`, `side`, side roles, `agents`, `agents.fast|balanced|deep`, agent ids, `use`, `task.<job>`) to targets |
-| `routeSets` | `{}` | next turn; named route tables activated via `routes.use`, `/routes use <set>`, or `--routes <set>` |
+| `routeSets` | `{}` | next turn; named route tables with an optional `description` per set, activated via `routes.use`, `/routes use <set>`, or `--routes <set>` |
 | `chat.modelPicker.cycleSet` | `[]` | immediately for this session; next session as the saved default |
 | `chat.modelPicker.favorites` | `[]` | immediately |
 | `chat.modelPicker.recentLimit` | `12` | immediately |

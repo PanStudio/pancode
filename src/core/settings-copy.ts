@@ -40,7 +40,7 @@ export const SETTINGS_COPY: Readonly<Partial<Record<SettingsLeafPath | SettingsC
 	routeSets: {
 		label: "Route sets",
 		description:
-			"Named route tables activated via routes.use or --routes. Each set uses the same map shape as routes without use.",
+			"Named route tables activated via routes.use or --routes. Each set accepts an optional description but not use.",
 	},
 	"chat.modelPicker.cycleSet": {
 		label: "Models in quick switch",

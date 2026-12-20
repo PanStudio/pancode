@@ -159,8 +159,11 @@ export function filterSnapshotKnownAgentRoutes(
 
 	const routeSets: RouteSetsRaw = {};
 	for (const [name, body] of Object.entries(baseline.routeSets)) {
-		const filtered = filterRouteTable(parseRouteTable(body).table, externalAgentIds, `routeSets.${name}`, recordNotice);
-		routeSets[name] = serializeRouteTableRaw(filtered);
+		const parsedSet = parseRouteTable(body);
+		const filtered = filterRouteTable(parsedSet.table, externalAgentIds, `routeSets.${name}`, recordNotice);
+		const serialized = serializeRouteTableRaw(filtered);
+		if (parsedSet.description !== null) serialized.description = parsedSet.description;
+		routeSets[name] = serialized;
 	}
 
 	const routeLayers: RouteLayer[] = [];
@@ -538,17 +541,23 @@ function validateRouteEntries(
 	}
 	let use: string | null = null;
 	if (!allowUse) {
+		if (parsed.description !== null) entries.description = parsed.description;
 		if (parsed.use !== null || (isRecord(rawValue) && Object.hasOwn(rawValue, "use"))) {
 			issues.add(`${prefix}.use`, "a route set cannot contain 'use'");
 		}
-	} else if (parsed.use !== null) {
-		if (Object.hasOwn(settings.routeSets, parsed.use)) use = parsed.use;
-		else issues.add(`${prefix}.use`, `no route set named '${parsed.use}'`);
+	} else {
+		if (parsed.description !== null || (isRecord(rawValue) && Object.hasOwn(rawValue, "description"))) {
+			issues.add(`${prefix}.description`, "description is only valid inside a route set");
+		}
+		if (parsed.use !== null) {
+			if (Object.hasOwn(settings.routeSets, parsed.use)) use = parsed.use;
+			else issues.add(`${prefix}.use`, `no route set named '${parsed.use}'`);
+		}
 	}
 	return { entries, use };
 }
 
-/** `routeSets`: named route tables with the same shape as `routes`, without `use`. */
+/** `routeSets`: named route tables with an optional `description` instead of `use`. */
 export function validateRouteSets(
 	issues: Issues,
 	rawValue: unknown,

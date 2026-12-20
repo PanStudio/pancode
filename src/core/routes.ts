@@ -116,6 +116,7 @@ export const RESERVED_ROUTE_NAMES: ReadonlySet<string> = new Set([
 	"main",
 	"off",
 	"use",
+	"description",
 	"side",
 	"agents",
 	"task",
@@ -208,15 +209,20 @@ function parseRouteEntry(value: unknown): RouteEntry | string {
 }
 
 /**
- * A `routes` map as any scope writes it. `use` names a route set, `task.<job>` names the agent a job dispatches, and
- * every other key is a role or a group. An entry that does not parse is reported and left out, so the scopes beneath
- * it still route the role.
+ * A `routes` map or named route set. `use` selects a set, `description` describes one, and `task.<job>` names
+ * the agent a job dispatches. An entry that does not parse is reported and left out so wider scopes still apply.
  */
-export function parseRouteTable(raw: unknown): { table: RouteTable; use: string | null; issues: RouteIssue[] } {
+export function parseRouteTable(raw: unknown): {
+	table: RouteTable;
+	use: string | null;
+	description: string | null;
+	issues: RouteIssue[];
+} {
 	const routes: Record<string, RouteEntry> = {};
 	const tasks: Record<string, string> = {};
 	const issues: RouteIssue[] = [];
 	let use: string | null = null;
+	let description: string | null = null;
 	if (raw !== undefined && raw !== null && !isRecord(raw)) issues.push({ key: "(root)", message: "routes is a map" });
 	for (const [key, value] of Object.entries(isRecord(raw) ? raw : {})) {
 		// YAML keeps these as own keys, and a role lookup must never reach Object.prototype.
@@ -225,6 +231,9 @@ export function parseRouteTable(raw: unknown): { table: RouteTable; use: string 
 		} else if (key === "use") {
 			if (typeof value === "string" && value.trim() !== "") use = value.trim();
 			else if (value !== null) issues.push({ key, message: "use names a route set" });
+		} else if (key === "description") {
+			if (typeof value === "string") description = value.trim() || null;
+			else if (value !== null) issues.push({ key, message: "description must be a string" });
 		} else if (key.startsWith("task.")) {
 			if (typeof value === "string" && value.trim() !== "" && key.length > "task.".length)
 				tasks[key.slice("task.".length)] = value.trim();
@@ -235,7 +244,7 @@ export function parseRouteTable(raw: unknown): { table: RouteTable; use: string 
 			else routes[key] = entry;
 		}
 	}
-	return { table: { routes, tasks }, use, issues };
+	return { table: { routes, tasks }, use, description, issues };
 }
 
 export interface RouteContext {

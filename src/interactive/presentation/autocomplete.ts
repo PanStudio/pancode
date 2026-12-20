@@ -5,6 +5,9 @@
 
 import { existsSync } from "node:fs";
 import { peekHarnessProfile } from "../../core/harness-profile.js";
+import { targetWithDefaultModel } from "../../core/route-layers.js";
+import { formatRouteTarget, parseRouteTable } from "../../core/routes.js";
+import { formatRouteSetAutocompleteDescription } from "../../core/views/route-set-preview.js";
 import { listPlaybooks } from "../../domains/agents/playbook.js";
 import { isUserVisibleAgent } from "../../domains/agents/spec.js";
 import { mcpPromptSlashRows } from "../../domains/hub/submit-expansion.js";
@@ -210,13 +213,18 @@ export function createPresentationAutocomplete(scope: PresentationScope) {
 				return items;
 			},
 			rosters: async () => settingKeys(deps.getSettings?.().fleet.rosters, "roster"),
-			presets: async () =>
-				Object.keys(deps.getSettings?.().routeSets ?? {}).map((name) => ({
+			presets: async () => {
+				const settings = deps.getSettings?.();
+				if (!settings) return [];
+				return Object.entries(settings.routeSets ?? {}).map(([name, set]) => ({
 					id: name,
 					value: name,
 					label: name,
-					description: "route set",
-				})),
+					description: formatRouteSetAutocompleteDescription(parseRouteTable(set), (target) =>
+						formatRouteTarget(targetWithDefaultModel(settings, target)),
+					),
+				}));
+			},
 			"shareable-runs": async () => runValues(true),
 			runs: async () => runValues(false),
 			paths: async ({ prefix, signal }) => {
