@@ -92,6 +92,7 @@ const COMPLETION_SLOT_ENTRIES = {
 	"archive/export:pos:path": "paths",
 	"archive/import:pos:path": "paths",
 	"export:pos:path": "paths",
+	"cwd:pos:folder": "folders",
 } as const satisfies Readonly<Record<string, CompletionSlotName>>;
 
 type AttachedCompletionSlot = (typeof COMPLETION_SLOT_ENTRIES)[keyof typeof COMPLETION_SLOT_ENTRIES];

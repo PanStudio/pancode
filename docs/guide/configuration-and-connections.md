@@ -394,6 +394,9 @@ To configure a different model for workers, use `/routes` in the TUI or `pancode
 | `context.semantic.background` | `false` | next turn; the bounded refresh it schedules starts with a session, so a running session keeps its schedule |
 | `context.semantic.inboxes` | `[]` | next turn or semantic CLI request; explicit registered roots only |
 | `context.wiki.autoUpdate` | `false` | next turn; when `true`, refreshes out-of-date `.pancode/wiki` pages in bounded idle batches on `routes.side` and yields immediately when foreground work starts |
+| `context.homeMap.enabled` | `false` | next turn; when `true`, builds a bounded per-machine map of folders under home and `context.homeMap.extraRoots` (`home-map.json` under the state root) for prompt orientation, start-screen suggestions, and `/cwd` completion |
+| `context.homeMap.ignore` | `[]` | next turn; folder names or paths excluded from the home map scan, persisted map, and prompt |
+| `context.homeMap.extraRoots` | `[]` | next turn; additional folders (such as a data disk or mount) scanned alongside home, each with its own entry budget and timeout |
 
 `context.compaction.maxTokens` is the working budget: an input ceiling that caps compaction on every route, chat and dispatched workers alike, whatever the model's window is, and it stands in for the window while the serving window is unknown. A model whose catalog price steps up above a token count lowers the effective ceiling to just under that boundary. `context.compaction.provider: native` uses Codex's own checkpoints on the `openai-codex` runtime and stores each one as a private file under `<stateDir>/provider-checkpoints/`; `off` keeps portable PanCode summaries. See [Threshold and ceiling compaction](../architecture/context-engine.md#threshold-and-ceiling-compaction).
 

@@ -10,6 +10,7 @@ import { formatRouteTarget, parseRouteTable } from "../../core/routes.js";
 import { formatRouteSetAutocompleteDescription } from "../../core/views/route-set-preview.js";
 import { listPlaybooks } from "../../domains/agents/playbook.js";
 import { isUserVisibleAgent } from "../../domains/agents/spec.js";
+import { homeMapFolderCompletions } from "../../domains/context/index.js";
 import { mcpPromptSlashRows } from "../../domains/hub/submit-expansion.js";
 import { thinkingLevelDisplayWord } from "../../domains/providers/index.js";
 import type { FileReferenceCompletionSource } from "../file-reference-completion.js";
@@ -241,6 +242,7 @@ export function createPresentationAutocomplete(scope: PresentationScope) {
 					return { id: value.id, value: path, label: path, description };
 				});
 			},
+			folders: async ({ prefix }) => homeMapFolderCompletions(deps.getSettings?.().context.homeMap, prefix, getCwd()),
 		},
 	});
 	editor.setAutocompleteProvider(autocomplete);

@@ -554,6 +554,24 @@ export const SETTINGS_COPY: Readonly<Partial<Record<SettingsLeafPath | SettingsC
 			false: "update the project wiki only when you ask",
 		},
 	},
+	"context.homeMap.enabled": {
+		label: "Home map",
+		description:
+			"Know where my things are on this computer. Builds a bounded per-machine map of folders under home for prompt orientation, start-screen suggestions, and /cwd completion.",
+		values: {
+			true: "map folders under home and extra roots so PanCode resolves folder names without searching",
+			false: "do not scan home or include a home map in prompts",
+		},
+	},
+	"context.homeMap.ignore": {
+		label: "Ignored folders",
+		description: "Folder names or paths excluded from the home map scan, persisted map, and prompt.",
+	},
+	"context.homeMap.extraRoots": {
+		label: "Extra roots",
+		description:
+			"Additional folders (such as a data disk or mount) scanned alongside home, each with its own entry budget and timeout.",
+	},
 	"safety.autonomy": {
 		label: "Autonomy level",
 		description: "Choose whether PanCode can pause and ask you to approve an action.",

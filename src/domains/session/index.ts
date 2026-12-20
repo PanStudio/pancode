@@ -102,6 +102,7 @@ export { projectMessage } from "./message-projection.js";
 export { protectedArtifactEntriesForCurrentSession } from "./protected-artifact-recording.js";
 export type { RecallTelemetry } from "./recall-telemetry.js";
 export { foldRecallTelemetry, formatRecallTelemetry, hasRecallTelemetry } from "./recall-telemetry.js";
+export { collectRecentProjects } from "./recent-projects.js";
 export { firstTokenStallLimitMs } from "./retry.js";
 export type { TaskBoardSnapshot } from "./task-board.js";
 export { foldTaskBoard, taskBoardCounts } from "./task-board.js";

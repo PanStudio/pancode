@@ -36,6 +36,7 @@ import {
 } from "./compiled-handbook.js";
 import type { ContextContract, ContextState, StartupHint } from "./contract.js";
 import { readHandbookFreshness } from "./handbook-ledger.js";
+import { ensureHomeMapFresh } from "./home-map.js";
 import {
 	bootstrapOperationFacts,
 	ContextOperationAbortError,
@@ -254,6 +255,12 @@ export function createContextBundle(
 		startupHints = collectStartupHints(lastCwd, options, pancode);
 		const sink = options.startupHintHost?.sink;
 		if (sink) for (const hint of startupHints) sink(hint);
+		const homeMap = _context.getContract("config")?.get().context.homeMap;
+		if (homeMap?.enabled === true) {
+			void ensureHomeMapFresh(homeMap).catch(() => {
+				// Home map refresh is best-effort at session start.
+			});
+		}
 	};
 
 	// Incremental updates coalesce all paths noted before the queued write runs

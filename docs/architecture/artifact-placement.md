@@ -54,6 +54,7 @@ Markdown.
 | Session ledgers | XDG state `sessions/` | Agent-to-agent |
 | Telemetry journals, objects and seals | XDG state `telemetry/` | Human transient (`pancode telemetry`) |
 | Interview transcripts | XDG state `interviews/` | Agent-to-agent |
+| Home folder map | XDG state `home-map.json`, mode `0600` ([home-map.ts](../../src/domains/context/home-map.ts)) | Agent-to-agent |
 | Caches | XDG cache | Agent-to-agent |
 
 `pancode paths` prints the resolved XDG directories for your machine. The
@@ -140,6 +141,7 @@ problem.
 | `protected-artifact-pending/<key>/` | Write-ahead records for pending protected artifacts |
 | `gui/` | Graphical application state: `workspaces.json`, `children.json` with `<name>.locks/` directories, private `foreground.json` for discovery of live GUI listeners, `tailnet-devices.json` (mode `0600`, SHA-256 credential hashes, labels and last-seen times of remembered Tailscale browsers), and `background/` (`server.json`, `owner.json` and the generated `pancode-gui-<id>.service` unit) |
 | `home.json`, `restart-intent-<pid>.json`, `restart-continuation-<sessionId>.json` | Install metadata, a pending relaunch scoped to its writer pid, and the task it continues scoped to its session id |
+| `home-map.json` | Bounded per-machine map of folders under home and `context.homeMap.extraRoots` (schema version `1`, mode `0600`), storing sanitized folder metadata (project markers, sanitized Git remote names, and first-line README titles) for prompt orientation, start-screen suggestions, and `/cwd` completion when `context.homeMap.enabled` is `true` ([home-map.ts](../../src/domains/context/home-map.ts)) |
 | `analytics.json` | Product analytics choice for this home, separate from workspace consent for local research telemetry |
 | `live/`, `running-builds/`, `launches/` | Open-session heartbeats (`<sessionId>.json`, carrying each open session's process owner, live activity state, and pending approval/question card) with each session's `<sessionId>.attach.sock` (the owner-only Unix socket `session attach` connects through, present only while the session admits clients with `/attach`; there is no TCP listener), the builds running processes loaded, and the installer launcher's receipts |
 | `jobs/`, `provider-checkpoints/`, `sandbox/`, `fleet-preflight.json` | Background job records, provider checkpoints, sandbox state (including `sandbox/startup-mounts.json`, the locked holder record of PanCode-created bubblewrap startup-path mount points shared within one state directory; [startup-paths.ts](../../src/core/sandbox/startup-paths.ts)) and the last fleet preflight |

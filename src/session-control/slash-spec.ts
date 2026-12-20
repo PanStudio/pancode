@@ -47,6 +47,7 @@ export const COMPLETION_SLOT_NAMES = [
 	"runs",
 	"thinking-levels",
 	"paths",
+	"folders",
 ] as const;
 
 export type CompletionSlotName = (typeof COMPLETION_SLOT_NAMES)[number];

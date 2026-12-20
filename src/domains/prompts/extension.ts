@@ -22,6 +22,7 @@ import type { ConfigContract } from "../config/contract.js";
 import {
 	type CompiledScopedRules,
 	compileScopedRules,
+	ensureHomeMapFresh,
 	type LoadedOperatorProfile,
 	loadOperatorProfile,
 	loadProjectRules,
@@ -29,6 +30,7 @@ import {
 	type ProjectPromptContext,
 	type ProjectRule,
 	type ProjectRulesLoad,
+	renderHomeMapPromptSection,
 	renderOperatorProfile,
 	selectActiveRules,
 	selectProjectPreload,
@@ -96,6 +98,7 @@ interface SessionPromptSourceSnapshot {
 	/** Rule ids already rendered into a turn tail for this snapshot, seeded off-hook for JIT delivery. */
 	renderedScopedRuleIds: Set<string>;
 	workspaceRoot: RenderedPromptFragment[];
+	homeMap: RenderedPromptFragment[];
 	/** The `<session-context>` block for the session's first user message (S-85). */
 	sessionContext: string;
 	pancodeRepoAwareness: RenderedPromptFragment[];
@@ -267,6 +270,15 @@ export function createPromptsBundle(
 			// Git facts are orientation, not authority; a failed probe renders none.
 		}
 		const customization = captureCustomizationSources(cwd, options);
+		const homeMapSettings = config()?.get().context.homeMap;
+		let homeMap: RenderedPromptFragment[] = [];
+		if (homeMapSettings?.enabled === true) {
+			const persistedMap = await ensureHomeMapFresh(homeMapSettings);
+			const renderedMap = renderHomeMapPromptSection(persistedMap);
+			if (renderedMap.text.length > 0) {
+				homeMap = [inlineFragment("context.home-map", "inline/home-map", renderedMap.text)];
+			}
+		}
 		return {
 			cwd,
 			capturedAt,
@@ -275,6 +287,7 @@ export function createPromptsBundle(
 			compiledScopedRules: compileScopedRules(customization.rules),
 			renderedScopedRuleIds: new Set(),
 			workspaceRoot: workspaceRootFragment(cwd),
+			homeMap,
 			sessionContext: renderSessionContext(
 				sessionStartFacts(cwd, sessionId, orientationCutoff, workspace),
 				projectContext?.orientationObservedAt,
@@ -414,6 +427,7 @@ export function createPromptsBundle(
 				sessionInputs,
 				additionalFragments: [
 					...sources.workspaceRoot,
+					...sources.homeMap,
 					...(sessionInputs.hasFleetHosts && sessionInputs.toolNames?.includes("dispatch")
 						? [inlineFragment("context.fleet", "inline/fleet", options.fleetInventory(settings))]
 						: []),

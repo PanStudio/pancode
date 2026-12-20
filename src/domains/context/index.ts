@@ -46,6 +46,16 @@ export type { FoldCursor, FoldOwner } from "./fold/contract.js";
 export { type FoldPlannerView, foldProjection } from "./fold/pressure.js";
 export { describeHandbookFreshness } from "./handbook-ledger.js";
 export {
+	ensureHomeMapFresh,
+	type HomeMapAreaRecord,
+	type HomeMapEntry,
+	type HomeMapRootRecord,
+	homeMapFolderCompletions,
+	type PersistedHomeMap,
+	readHomeMap,
+	renderHomeMapPromptSection,
+} from "./home-map.js";
+export {
 	type LoadedOperatorProfile,
 	loadOperatorProfile,
 	renderOperatorProfile,
