@@ -491,8 +491,8 @@ export interface ContinuityAppendable {
 export type ContinuityReadback =
 	| { status: "matching" }
 	| { status: "absent" }
-	| { status: "conflicting"; detail?: string }
-	| { status: "unresolved"; detail?: string };
+	| { status: "conflicting" }
+	| { status: "unresolved" };
 
 export interface ContinuityPersistencePorts {
 	/** Append one record. A throw proves neither success nor absence. */
@@ -527,25 +527,10 @@ export interface ContinuityRetrySchedule {
 
 export type ContinuityBarrier = { kind: "flush" } | { kind: "checkpoint"; reason: string };
 
-/**
- * Progress from a previous partial attempt at this same group.
- *
- * An entry id alone would let a changed payload hide behind an accepted id, so
- * each token carries the digest of the record that was actually accepted. A
- * token whose digest does not match this request's record of the same id is a
- * different request, and the group is refused rather than silently completed.
- */
-export interface ContinuityAcceptedProgress {
-	entryId: string;
-	payloadDigest: string;
-}
-
 export interface ContinuityPersistRequest {
 	/** Ordered group. One barrier runs after the complete group. */
 	entries: ReadonlyArray<ContinuityAppendable>;
 	barrier: ContinuityBarrier;
-	/** What a previous attempt at this exact group already got accepted. */
-	alreadyAccepted?: ReadonlyArray<ContinuityAcceptedProgress>;
 }
 
 export type ContinuityPersistBlockedReason =
@@ -558,14 +543,11 @@ export type ContinuityPersistBlockedReason =
 	| "origin_changed"
 	| "invalid_retry_schedule"
 	| "deadline_expired"
-	| "duplicate_group_entry"
-	| "progress_mismatch";
+	| "duplicate_group_entry";
 
 export type ContinuityPersistResult =
 	| {
 			status: "durable";
-			accepted: ReadonlyArray<ContinuityAcceptedProgress>;
-			barrierAttempts: number;
 			/**
 			 * True only when the barrier is **known** to have completed inside the
 			 * window: the clock stayed usable and monotonic throughout and had not
@@ -578,17 +560,4 @@ export type ContinuityPersistResult =
 			 */
 			confirmedWithinDeadline: boolean;
 	  }
-	| {
-			status: "uncertain";
-			reason: ContinuityPersistBlockedReason;
-			accepted: ReadonlyArray<ContinuityAcceptedProgress>;
-			barrierAttempts: number;
-			anomalies: ReadonlyArray<ContinuityAnomaly>;
-	  };
-
-export type ContinuityReconcileResult =
-	| { status: "accepted" }
-	/** Proven absent, and the re-append under the original id also failed. */
-	| { status: "absent"; detail?: string }
-	| { status: "conflicting"; detail?: string }
-	| { status: "unresolved"; detail?: string };
+	| { status: "uncertain"; reason: ContinuityPersistBlockedReason };

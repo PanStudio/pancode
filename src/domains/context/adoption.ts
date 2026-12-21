@@ -106,9 +106,6 @@ interface AdoptionScanOptions {
 
 interface AdoptionSourcesChangedOptions {
 	cwd?: string;
-	homeDir?: string;
-	includeGlobal?: boolean;
-	workspaceFiles?: ReadonlyArray<string>;
 	/** Re-read only recorded source paths without walking the workspace tree. */
 	recordedOnly?: boolean;
 }
@@ -885,8 +882,7 @@ export function adoptionSourcesChanged(
 	snapshots: ReadonlyArray<AdoptionSourceSnapshot>,
 	options: AdoptionSourcesChangedOptions = {},
 ): boolean {
-	const userHome =
-		options.homeDir ?? (interopUserHome() === null ? null : (inferAdoptionHome(snapshots) ?? interopUserHome()));
+	const userHome = interopUserHome() === null ? null : (inferAdoptionHome(snapshots) ?? interopUserHome());
 	const homeDir = resolve(userHome ?? homedir());
 	if (options.recordedOnly) return recordedAdoptionSourcesChanged(snapshots, homeDir, userHome !== null);
 	const cwd = options.cwd ? resolve(options.cwd) : inferAdoptionCwd(snapshots, homeDir);
@@ -895,9 +891,7 @@ export function adoptionSourcesChanged(
 	const current = scanAgentConfigs({
 		cwd,
 		homeDir,
-		includeGlobal:
-			userHome !== null && (options.includeGlobal ?? snapshots.some((snapshot) => snapshot.scope === "global")),
-		...(options.workspaceFiles ? { workspaceFiles: options.workspaceFiles } : {}),
+		includeGlobal: userHome !== null && snapshots.some((snapshot) => snapshot.scope === "global"),
 	}).sourceSnapshots;
 	return adoptionSnapshotsHash(current) !== adoptionSnapshotsHash(snapshots);
 }

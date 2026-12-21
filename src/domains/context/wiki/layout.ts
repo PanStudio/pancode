@@ -107,7 +107,3 @@ export function listWikiPagesInDir(dir: string): WikiPage[] {
 	}
 	return pages;
 }
-
-export function listWikiPages(cwd: string): WikiPage[] {
-	return listWikiPagesInDir(wikiDir(cwd));
-}

@@ -56,7 +56,7 @@ const RFC1918_192_RE = /^192\.168\.\d{1,3}\.\d{1,3}$/;
 
 export type WikiPreflightAction = "generate" | "update" | "continue";
 
-export interface WikiPreflightRouteInput {
+interface WikiPreflightRouteInput {
 	connection?: string;
 	model?: string;
 	useSideRoute?: boolean;

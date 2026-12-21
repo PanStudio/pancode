@@ -12,18 +12,15 @@ import { MAX_PAGE_ATTEMPTS } from "./plan-store.js";
 import { readWikiSnapshot, type WikiSnapshot } from "./reader.js";
 
 export const WIKI_IDLE_BATCH_PAGES = 3;
-const DEFAULT_IDLE_DELAY_MS = 15_000;
+const IDLE_DELAY_MS = 15_000;
 
-export interface WikiIdleUpdaterDeps {
+interface WikiIdleUpdaterDeps {
 	cwd: string;
 	enabled: () => boolean;
 	isForegroundActive: () => boolean;
 	isInteractiveWikiActive: () => boolean;
 	hasSideRoute: () => boolean;
 	runBatch: (signal: AbortSignal, maxPages: number) => Promise<void>;
-	idleDelayMs?: number;
-	readSnapshot?: (cwd: string) => Promise<WikiSnapshot>;
-	onError?: (error: unknown) => void;
 }
 
 export interface WikiIdleUpdater {
@@ -33,8 +30,6 @@ export interface WikiIdleUpdater {
 }
 
 export function createWikiIdleUpdater(deps: WikiIdleUpdaterDeps): WikiIdleUpdater {
-	const delayMs = deps.idleDelayMs ?? DEFAULT_IDLE_DELAY_MS;
-	const readSnapshot = deps.readSnapshot ?? readWikiSnapshot;
 	let timer: ReturnType<typeof setTimeout> | null = null;
 	let activeAbort: AbortController | null = null;
 	let stopped = false;
@@ -65,9 +60,9 @@ export function createWikiIdleUpdater(deps: WikiIdleUpdaterDeps): WikiIdleUpdate
 		if (activeAbort !== null || !canRun()) return;
 		let snapshot: WikiSnapshot;
 		try {
-			snapshot = await readSnapshot(deps.cwd);
-		} catch (error) {
-			deps.onError?.(error);
+			snapshot = await readWikiSnapshot(deps.cwd);
+		} catch {
+			// A later wake reads the wiki again.
 			return;
 		}
 		if (activeAbort !== null || !canRun()) return;
@@ -90,8 +85,8 @@ export function createWikiIdleUpdater(deps: WikiIdleUpdaterDeps): WikiIdleUpdate
 		activeAbort = controller;
 		try {
 			await deps.runBatch(controller.signal, WIKI_IDLE_BATCH_PAGES);
-		} catch (error) {
-			if (!controller.signal.aborted) deps.onError?.(error);
+		} catch {
+			// Best effort: a later wake retries.
 		} finally {
 			if (activeAbort === controller) activeAbort = null;
 		}
@@ -105,7 +100,7 @@ export function createWikiIdleUpdater(deps: WikiIdleUpdaterDeps): WikiIdleUpdate
 			timer = setTimeout(() => {
 				timer = null;
 				void tick();
-			}, delayMs);
+			}, IDLE_DELAY_MS);
 			timer.unref();
 		},
 		notifyForegroundStart(): void {

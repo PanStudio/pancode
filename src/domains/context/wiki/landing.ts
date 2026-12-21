@@ -52,7 +52,7 @@ export type WikiLandingExpected =
 	| { kind: "squash"; commit: string }
 	| { kind: "merge-commit"; commit: string; secondParent: string };
 
-export interface WikiLandingBefore {
+interface WikiLandingBefore {
 	workspace: string;
 	root: string;
 	ref: string;
@@ -290,13 +290,13 @@ function isValidExpected(expected: WikiLandingExpected): boolean {
 }
 
 /** Format the concise operator-facing post-landing wiki offer line. */
-export function formatWikiLandingOfferMessage(affectedPages: number): string {
+function formatWikiLandingOfferMessage(affectedPages: number): string {
 	const pageUnit = affectedPages === 1 ? "page" : "pages";
 	return `${affectedPages} wiki ${pageUnit} affected by this landing. Review changed pages: /context wiki --changed`;
 }
 
 /** Deduplication key binding a post-landing offer to session, workspace, ref, after OID, and snapshot. */
-export function wikiLandingOfferDedupKey(
+function wikiLandingOfferDedupKey(
 	offer: Pick<ContextWikiLandingOfferPayload, "sessionId" | "workspace" | "ref" | "after" | "snapshot">,
 ): string {
 	return `${offer.sessionId ?? ""}\u0000${offer.workspace}\u0000${offer.ref}\u0000${offer.after}\u0000${offer.snapshot}`;
@@ -516,7 +516,7 @@ function recordDedupKey(key: string): boolean {
  * Evaluate and emit one deduplicated `context.wiki_landing_offer` live fact.
  * Never throws; isolates all errors from the landing outcome.
  */
-export async function emitWikiLandingOffer(
+async function emitWikiLandingOffer(
 	capture: WikiLandingCapture,
 	hub?: Pick<TelemetryHub, "emit">,
 ): Promise<ContextWikiLandingOfferPayload | null> {

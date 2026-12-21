@@ -3,25 +3,8 @@
 import { readWikiSnapshotInWorker } from "../codewiki/coordinator.js";
 import type { ReadWikiSnapshotOptions, WikiSnapshot } from "./reader-types.js";
 
-export { formatWikiRead, resolveWikiPage, wikiPageId } from "./reader-format.js";
-export type {
-	ReadWikiSnapshotOptions,
-	WikiCompletenessState,
-	WikiDependencyChange,
-	WikiDependencyChangeKind,
-	WikiGitState,
-	WikiGitStatus,
-	WikiIntegrity,
-	WikiIntegrityIssue,
-	WikiIntegrityIssueCode,
-	WikiIntegrityState,
-	WikiPageResolution,
-	WikiPublicationState,
-	WikiReadPageStatus,
-	WikiSnapshot,
-	WikiSnapshotCompleteness,
-	WikiSnapshotPage,
-} from "./reader-types.js";
+export { formatWikiRead, resolveWikiPage } from "./reader-format.js";
+export type { WikiSnapshot, WikiSnapshotPage } from "./reader-types.js";
 
 /**
  * Read a bounded, strictly read-only snapshot of `.pancode/wiki` and live

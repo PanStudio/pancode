@@ -47,12 +47,7 @@ export { type FoldPlannerView, foldProjection } from "./fold/pressure.js";
 export { describeHandbookFreshness } from "./handbook-ledger.js";
 export {
 	ensureHomeMapFresh,
-	type HomeMapAreaRecord,
-	type HomeMapEntry,
-	type HomeMapRootRecord,
 	homeMapFolderCompletions,
-	type PersistedHomeMap,
-	readHomeMap,
 	renderHomeMapPromptSection,
 } from "./home-map.js";
 export {
@@ -76,62 +71,35 @@ export {
 	type BootstrapParserOutcome,
 	readPancodeState,
 } from "./state.js";
-export { findResumableWikiStagingDir, runWikiGenerate } from "./wiki/generate.js";
+export { runWikiGenerate } from "./wiki/generate.js";
 export {
 	createWikiIdleUpdater,
 	WIKI_IDLE_BATCH_PAGES,
 	type WikiIdleUpdater,
-	type WikiIdleUpdaterDeps,
 } from "./wiki/idle-update.js";
 export {
 	captureWikiLandingAfter,
 	captureWikiLandingBefore,
-	emitWikiLandingOffer,
 	evaluateWikiLandingOffer,
-	formatWikiLandingOfferMessage,
 	scheduleWikiLandingOffer,
-	type WikiLandingBefore,
 	type WikiLandingCapture,
 	type WikiLandingExpected,
-	wikiLandingOfferDedupKey,
 } from "./wiki/landing.js";
-export {
-	listWikiPages,
-	wikiDir,
-} from "./wiki/layout.js";
-export {
-	currentWikiGitHead,
-	readWikiMeta,
-} from "./wiki/meta.js";
+export { wikiDir } from "./wiki/layout.js";
+export { readWikiMeta } from "./wiki/meta.js";
 export {
 	type ComputeWikiPreflightInput,
 	computeWikiPreflight,
 	formatWikiPreflight,
 	type WikiPreflightAction,
 	type WikiPreflightResult,
-	type WikiPreflightRouteInput,
 } from "./wiki/preflight.js";
 export {
 	formatWikiRead,
-	type ReadWikiSnapshotOptions,
 	readWikiSnapshot,
 	resolveWikiPage,
-	type WikiCompletenessState,
-	type WikiDependencyChange,
-	type WikiDependencyChangeKind,
-	type WikiGitState,
-	type WikiGitStatus,
-	type WikiIntegrity,
-	type WikiIntegrityIssue,
-	type WikiIntegrityIssueCode,
-	type WikiIntegrityState,
-	type WikiPageResolution,
-	type WikiPublicationState,
-	type WikiReadPageStatus,
 	type WikiSnapshot,
-	type WikiSnapshotCompleteness,
 	type WikiSnapshotPage,
-	wikiPageId,
 } from "./wiki/reader.js";
 export { foldWorkingSet } from "./working-set/fold.js";
 export {

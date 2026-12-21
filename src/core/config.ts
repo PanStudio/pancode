@@ -471,98 +471,21 @@ export function updateSettings(mutate: SettingsMutator, options: SettingsUpdateO
 }
 
 /**
- * Settings mutations shared by the `pancode connections …` CLI (inside
- * updateSettings) and the settings overlay's Fleet and Connections rows (on the
- * effective view, committed per leaf). Registry-backed eligibility checks stay with the caller.
+ * Point chat and fleet at a connection's default model, each keeping its thinking level. Registry-backed eligibility
+ * checks stay with the caller.
  */
-interface UseConnectionOptions {
-	model?: string;
-	orchestratorModel?: string;
-	workerModel?: string;
-	workerConnectionId?: string;
-	backgroundModel?: string;
-}
-
-type ConnectionSelectionRole = "chat" | "fleet" | "memory";
-
-function isRoleScoped(options: UseConnectionOptions): boolean {
-	return (
-		options.orchestratorModel !== undefined ||
-		options.workerModel !== undefined ||
-		options.workerConnectionId !== undefined ||
-		options.backgroundModel !== undefined
-	);
-}
-
-/**
- * A role flag scopes `connections use` to the roles it names, and `--model` is only
- * the fallback for a selected role that has no model flag of its own. When no
- * selected role falls back to it, it would be dropped without a word, so the
- * call is refused instead. `connections use gateway --model X --fleet-connection Y
- * --fleet-model Z` changed fleet alone and left chat where it was.
- */
-function unusedSharedModelReason(connectionId: string, options: UseConnectionOptions): string | null {
-	if (options.model === undefined || !isRoleScoped(options)) return null;
-	// Scoped, chat is selected only by --orchestrator-model, which it then uses.
-	// Fleet falls back to --model only on this connection with no --fleet-model.
-	const fleetUsesShared =
-		options.workerModel === undefined &&
-		options.workerConnectionId !== undefined &&
-		options.workerConnectionId === connectionId;
-	if (fleetUsesShared) return null;
-	const flags = [
-		options.orchestratorModel !== undefined ? "--orchestrator-model" : null,
-		options.backgroundModel !== undefined ? "--background-model" : null,
-		options.workerConnectionId !== undefined ? "--fleet-connection" : null,
-		options.workerModel !== undefined ? "--fleet-model" : null,
-	].filter((flag): flag is string => flag !== null);
-	return `--model '${options.model}' would not be used: ${flags.join(" and ")} select${flags.length === 1 ? "s" : ""} only the roles named, and none of them falls back to --model. To set the chat model, pass --orchestrator-model '${options.model}', or drop the role flags to set chat and fleet together.`;
-}
-
-/** Thrown by {@link useConnectionInSettings} when an option would be silently ignored. */
-class ConnectionUseRefusal extends Error {}
-
-/** Select only explicitly named roles; without role options retain chat/fleet selection. */
-export function useConnectionInSettings(
-	settings: PancodeSettings,
-	connectionId: string,
-	options: UseConnectionOptions = {},
-): { workerConnectionId: string; roles: ConnectionSelectionRole[]; changedRoles: ConnectionSelectionRole[] } | null {
-	const refusal = unusedSharedModelReason(connectionId, options);
-	if (refusal !== null) throw new ConnectionUseRefusal(refusal);
+export function useConnectionInSettings(settings: PancodeSettings, connectionId: string): void {
 	const connection = settings.connections.find((entry) => entry.id === connectionId);
-	if (!connection) return null;
-	// A worker connection of its own is the split topology; its model defaults to that node's own default.
-	const workerConnection =
-		options.workerConnectionId !== undefined && options.workerConnectionId !== connection.id
-			? settings.connections.find((entry) => entry.id === options.workerConnectionId)
-			: connection;
-	if (!workerConnection) return null;
-	const scoped = isRoleScoped(options);
-	const roles: ConnectionSelectionRole[] = [];
-	if (!scoped || options.orchestratorModel !== undefined) roles.push("chat");
-	if (!scoped || options.workerModel !== undefined || options.workerConnectionId !== undefined) roles.push("fleet");
-	if (options.backgroundModel !== undefined) roles.push("memory");
-	const changedRoles: ConnectionSelectionRole[] = [];
-	const sharedModel = options.model ?? connection.defaultModel ?? null;
-	for (const role of roles) {
-		const routeKey = role === "chat" ? "main" : role === "fleet" ? "agents" : "memory";
-		const before = routeOf(settings, routeKey).targets[0] ?? null;
-		const nextConnection = role === "fleet" ? workerConnection.id : connection.id;
-		const nextModel =
-			role === "chat"
-				? (options.orchestratorModel ?? sharedModel)
-				: role === "fleet"
-					? (options.workerModel ??
-						(workerConnection === connection ? sharedModel : (workerConnection.defaultModel ?? null)))
-					: (options.backgroundModel ?? null);
-		const thinkingLevel = before?.thinkingLevel ?? null;
-		const formatted = formatRouteTarget({ connection: nextConnection, model: nextModel, thinkingLevel });
-		if (before?.connection !== nextConnection || before?.model !== nextModel) changedRoles.push(role);
-		settings.routes[routeKey] = formatted;
+	if (!connection) return;
+	for (const route of ["main", "agents"] as const) {
+		const thinkingLevel = routeOf(settings, route).targets[0]?.thinkingLevel ?? null;
+		settings.routes[route] = formatRouteTarget({
+			connection: connection.id,
+			model: connection.defaultModel ?? null,
+			thinkingLevel,
+		});
 		detachRouteLayers(settings);
 	}
-	return { workerConnectionId: workerConnection.id, roles, changedRoles };
 }
 
 function stripConnectionFromRouteTable(raw: Record<string, unknown>, id: string): void {

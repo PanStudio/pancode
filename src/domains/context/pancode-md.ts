@@ -32,7 +32,6 @@ export interface ParsedPancodeMd {
 	sectionsBeforeConventions?: number;
 	fingerprint: PancodeMdFingerprintFooter | null;
 	firstInit: boolean;
-	warnings: string[];
 }
 
 interface LoadedPancodeMdFile {
@@ -57,7 +56,7 @@ interface LoadedProjectPancodeMd {
 	value: ParsedPancodeMd | null;
 }
 
-type PancodeMdParseResult = { ok: true; value: ParsedPancodeMd } | { ok: false; errors: string[]; warnings: string[] };
+type PancodeMdParseResult = { ok: true; value: ParsedPancodeMd } | { ok: false; errors: string[] };
 
 interface SerializePancodeMdInput {
 	projectName: string;
@@ -170,18 +169,12 @@ function normalizeNestedMarkdown(value: string): string {
 	return out + body.slice(cursor);
 }
 
-function charLen(value: string): number {
-	return [...value].length;
-}
-
 function parseFooter(source: string): {
 	body: string;
 	footer: PancodeMdFingerprintFooter | null;
 	firstInit: boolean;
 	errors: string[];
-	warnings: string[];
 } {
-	const warnings: string[] = [];
 	const markerCount = (source.match(/pancode:fingerprint v1/g) ?? []).length;
 	const match = FOOTER_RE.exec(source);
 	if (!match) {
@@ -191,15 +184,11 @@ function parseFooter(source: string): {
 				footer: null,
 				firstInit: false,
 				errors: ["malformed fingerprint footer"],
-				warnings,
 			};
 		}
-		return { body: source, footer: null, firstInit: true, errors: [], warnings };
+		return { body: source, footer: null, firstInit: true, errors: [] };
 	}
 
-	const footerEnd = match.index + match[0].length;
-	const trailing = source.slice(footerEnd).trim();
-	if (trailing.length > 0) warnings.push("trailing content after fingerprint footer omitted from structured fields");
 	let parsed: unknown;
 	try {
 		parsed = JSON.parse(match[1] ?? "");
@@ -209,7 +198,6 @@ function parseFooter(source: string): {
 			footer: null,
 			firstInit: false,
 			errors: ["fingerprint footer is not valid JSON"],
-			warnings,
 		};
 	}
 	const footer = validateFooter(parsed);
@@ -219,7 +207,6 @@ function parseFooter(source: string): {
 			footer: null,
 			firstInit: false,
 			errors: ["fingerprint footer has invalid shape"],
-			warnings,
 		};
 	}
 	return {
@@ -227,7 +214,6 @@ function parseFooter(source: string): {
 		footer,
 		firstInit: false,
 		errors: [],
-		warnings,
 	};
 }
 
@@ -302,26 +288,22 @@ function parseNumbered(section: string): string[] {
 
 export function parsePancodeMd(source: string): PancodeMdParseResult {
 	const normalized = normalizeSource(source);
-	const warnings: string[] = [];
 	const footerResult = parseFooter(normalized);
-	warnings.push(...footerResult.warnings);
-	if (footerResult.errors.length > 0) return { ok: false, errors: footerResult.errors, warnings };
+	if (footerResult.errors.length > 0) return { ok: false, errors: footerResult.errors };
 
 	const h1Matches = [...maskNonHeadingRegions(footerResult.body).matchAll(H1_RE)];
-	if (h1Matches.length === 0) return { ok: false, errors: ["missing H1 heading"], warnings };
-	if (h1Matches.length > 1) return { ok: false, errors: ["more than one H1 heading"], warnings };
+	if (h1Matches.length === 0) return { ok: false, errors: ["missing H1 heading"] };
+	if (h1Matches.length > 1) return { ok: false, errors: ["more than one H1 heading"] };
 
 	const h1 = h1Matches[0];
-	if (!h1 || h1.index === undefined) return { ok: false, errors: ["missing H1 heading"], warnings };
+	if (!h1 || h1.index === undefined) return { ok: false, errors: ["missing H1 heading"] };
 	const projectName = (h1[1] ?? "").trim();
 	const errors: string[] = [];
 	if (projectName.length === 0) errors.push("project name must not be empty");
-	if (charLen(projectName) > 80) warnings.push("project name is longer than the generator target");
 
 	const afterH1 = footerResult.body.slice(h1.index + h1[0].length);
 	const identity = identityParagraph(afterH1);
 	if (identity.length === 0) errors.push("identity paragraph is required");
-	if (charLen(identity) > 600) warnings.push("identity paragraph is longer than the generator target");
 
 	const sections = readSections(afterH1);
 	const conventionsBody = sectionBody(sections, "conventions");
@@ -334,30 +316,7 @@ export function parsePancodeMd(source: string): PancodeMdParseResult {
 	const invariants = parseNumbered(sectionBody(sections, "hard invariants"));
 	const customSections = extraSections(sections);
 	const importedAgentContext = sectionBody(sections, "imported agent context") || null;
-	if (conventions.length > HANDBOOK_TARGETS.conventions) {
-		warnings.push(`conventions exceed the generator target of ${HANDBOOK_TARGETS.conventions} bullets`);
-	}
-	if (invariants.length > HANDBOOK_TARGETS.invariants) {
-		warnings.push(`hard invariants exceed the generator target of ${HANDBOOK_TARGETS.invariants} numbered rules`);
-	}
-	if (customSections.length > HANDBOOK_TARGETS.sections) {
-		warnings.push(`custom sections exceed the generator target of ${HANDBOOK_TARGETS.sections} H2 sections`);
-	}
-	for (const [index, item] of conventions.entries()) {
-		if (charLen(item) > HANDBOOK_TARGETS.conventionChars)
-			warnings.push(`convention ${index + 1} is longer than the generator target`);
-	}
-	for (const [index, item] of invariants.entries()) {
-		if (charLen(item) > HANDBOOK_TARGETS.invariantChars)
-			warnings.push(`hard invariant ${index + 1} is longer than the generator target`);
-	}
-	for (const [index, section] of customSections.entries()) {
-		if (charLen(section.title) > 80)
-			warnings.push(`custom section ${index + 1} title is longer than the generator target`);
-		if (charLen(section.body) > HANDBOOK_TARGETS.sectionChars)
-			warnings.push(`custom section ${index + 1} body is longer than the generator target`);
-	}
-	if (errors.length > 0) return { ok: false, errors, warnings };
+	if (errors.length > 0) return { ok: false, errors };
 
 	return {
 		ok: true,
@@ -372,7 +331,6 @@ export function parsePancodeMd(source: string): PancodeMdParseResult {
 			...(sectionsBeforeConventions > 0 ? { sectionsBeforeConventions } : {}),
 			fingerprint: footerResult.footer,
 			firstInit: footerResult.firstInit,
-			warnings,
 		},
 	};
 }
@@ -556,7 +514,6 @@ function mergePancodeMdFiles(files: ReadonlyArray<LoadedPancodeMdFile>): ParsedP
 				.join("\n\n") || null,
 		fingerprint: nearest.fingerprint,
 		firstInit: nearest.firstInit,
-		warnings: values.flatMap((value) => value.warnings),
 	};
 }
 

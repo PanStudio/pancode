@@ -15,7 +15,7 @@ import { boardContributions } from "./board.js";
 import { createPeerDelivery, type PeerDelivery } from "./delivery.js";
 import { type CollectiveView, foldLedger } from "./fold.js";
 import { AgentLedger } from "./ledger.js";
-import { agentivesRoot, ledgerDir, listLedgerIds } from "./segment.js";
+import { agentivesRoot, ledgerDir, ledgerFilesVersion, listLedgerIds } from "./segment.js";
 import type { LedgerSource } from "./store.js";
 import { readAgentLedgerFiles } from "./store.js";
 import { visibleEntries } from "./view.js";
@@ -167,6 +167,14 @@ export function listHostLedgerIds(root?: string): string[] {
 	return [...ids].sort();
 }
 
+/** One ledger's files as last read for a workspace; `source` is null when they name another workspace. */
+interface WorkspaceRead {
+	version: string;
+	source: LedgerSource | null;
+}
+/** The last `readWorkspaceLedgers` result: each worker prompt asks again, and nearly every ledger is long finished. */
+let workspaceReads = { key: "", ledgers: new Map<string, WorkspaceRead>() };
+
 /**
  * Read-only ledgers belonging to the same canonical workspace as `options.cwd`, excluding `options.excludeLedger`.
  * Fails closed when `options.cwd` resolves to no trusted workspace or a candidate ledger has no matching workspace.
@@ -174,19 +182,34 @@ export function listHostLedgerIds(root?: string): string[] {
 export function readWorkspaceLedgers(options: { cwd: string; excludeLedger?: string; root?: string }): LedgerSource[] {
 	const target = workspaceKeyOf(options.cwd);
 	if (target === null) return [];
+	const root = options.root ?? agentivesRoot();
+	const key = `${root}\n${target}`;
+	const prior = workspaceReads.key === key ? workspaceReads.ledgers : undefined;
+	const ledgers = new Map<string, WorkspaceRead>();
 	const matched: LedgerSource[] = [];
-	for (const id of listHostLedgerIds(options.root)) {
+	for (const id of listHostLedgerIds(root)) {
 		if (id === options.excludeLedger) continue;
-		let source: LedgerSource;
-		try {
-			source = readLedgerSource(id, options.root);
-		} catch {
-			continue;
+		let source: LedgerSource | undefined = heldLedger(id, root)?.source;
+		if (source === undefined) {
+			try {
+				const version = ledgerFilesVersion(ledgerDir(id, root));
+				let read = prior?.get(id);
+				if (read?.version !== version) {
+					const scan = readAgentLedgerFiles(id, root);
+					read = { version, source: (scan.workspace ?? target) === target ? scan : null };
+				}
+				ledgers.set(id, read);
+				if (read.source === null) continue;
+				source = read.source;
+			} catch {
+				continue;
+			}
 		}
-		const sourceWorkspace =
+		const sourceWorkspace: string | null =
 			source.workspace ?? (options.root === undefined ? workspaceKeyOf(liveSessionView(id)?.record.cwd) : null);
 		if (sourceWorkspace === target) matched.push(source);
 	}
+	workspaceReads = { key, ledgers };
 	return matched;
 }
 
