@@ -414,6 +414,9 @@ export function verificationWithHostVerdict(
 	host: RunHostVerification,
 ): RunResultVerification {
 	if (verification.state === "not_applicable") return verification;
+	// A declared check no toolchain could run is unanswered, so the worker's own pass does not stand in for it (#102).
+	if (host.checks.some((check) => check.notRun === "unavailable"))
+		return { state: "unverified", basis: "host-verification" };
 	const executed = host.checks.some((check) => !check.memo && check.notRun === undefined);
 	const reused = host.checks.some((check) => check.memo);
 	if (host.status === "verified" && executed && !reused) return { state: "verified", basis: "host-verification" };

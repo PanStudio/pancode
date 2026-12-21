@@ -3,6 +3,7 @@
 import { readFileSync, statSync } from "node:fs";
 import { basename, join, relative, resolve } from "node:path";
 import { gitExecFileSync } from "../../core/internal-git-run.js";
+import { jsPackageManagerOf } from "../../core/js-toolchain.js";
 import { relativePathEscapes } from "../../core/path-containment.js";
 import { taskWorktreeManifestsChanged } from "../../tools/task-worktree-dependencies.js";
 import type { DispatchRequest } from "./contract.js";
@@ -15,7 +16,7 @@ export type ResolvedCheck = NonNullable<DispatchRequest["resolvedVerification"]>
  * A declared command check is a lint or format check when its command runs a
  * known file-taking linter or formatter (biome, eslint, prettier, ruff, black,
  * stylelint) directly, through `npx`/`bunx`, or through `pnpm|npm|yarn exec`;
- * or when it is exactly `pnpm run <script>` or `npm run <script>` and the
+ * or when it is exactly `<npm|pnpm|yarn|bun> run <script>` and the
  * package.json script is a single such command with no shell operators,
  * quoting or globs (`biome check .`, not `biome check . && tsc`). The declared
  * id is not used: a name says nothing about how the command takes paths.
@@ -56,13 +57,25 @@ function lintFormatToolIndex(argv: ReadonlyArray<string>): number {
 export function lintFormatScopeArgv(check: Pick<ResolvedCheck, "argv" | "cwd" | "kind">): string[] | null {
 	if (check.kind !== undefined && check.kind !== "command") return null;
 	if (lintFormatToolIndex(check.argv) >= 0) return [...check.argv];
-	const [runner, verb, name, ...rest] = check.argv;
-	const runnerName = basename(runner ?? "");
-	if (runner === undefined || (runnerName !== "pnpm" && runnerName !== "npm") || verb !== "run") return null;
-	if (name === undefined || rest.length > 0) return null;
-	const segments = lintScriptSegments(check.cwd, name);
-	if (segments === null) return null;
-	return [runner, "exec", ...(runnerName === "npm" ? ["--"] : []), ...(segments[0] ?? [])];
+	const [runner = "", verb, name, ...rest] = check.argv;
+	const manager = jsPackageManagerOf(check.argv);
+	if (manager === null || verb !== "run" || name === undefined || rest.length > 0) return null;
+	const command = lintScriptSegments(check.cwd, name)?.[0];
+	if (command === undefined) return null;
+	// Yarn 1's `exec` drops the command's flags and paths; `run` reaches an installed binary in Yarn and Bun alike, unless
+	// a script has the tool's name, which could then write files.
+	const runs = manager === "yarn" || manager === "bun";
+	if (runs && packageScripts(check.cwd)[command[0] ?? ""] !== undefined) return null;
+	return [runner, ...(runs ? ["run"] : manager === "npm" ? ["exec", "--"] : ["exec"]), ...command];
+}
+
+function packageScripts(cwd: string): Record<string, unknown> {
+	try {
+		const manifest = JSON.parse(readFileSync(join(cwd, "package.json"), "utf8")) as { scripts?: Record<string, unknown> };
+		return manifest.scripts ?? {};
+	} catch {
+		return {};
+	}
 }
 
 /**
@@ -71,15 +84,7 @@ export function lintFormatScopeArgv(check: Pick<ResolvedCheck, "argv" | "cwd" | 
  * tsx scripts/ci/check-hygiene.ts` yields the Biome run and the hygiene check.
  */
 function lintScriptSegments(cwd: string, name: string): string[][] | null {
-	let script: unknown;
-	try {
-		const manifest = JSON.parse(readFileSync(join(cwd, "package.json"), "utf8")) as {
-			scripts?: Record<string, unknown>;
-		};
-		script = manifest.scripts?.[name];
-	} catch {
-		return null;
-	}
+	const script = packageScripts(cwd)[name];
 	if (typeof script !== "string") return null;
 	const parts = script.split("&&").map((part) => part.trim());
 	if (parts.some((part) => part === "" || SCRIPT_UNSAFE_RE.test(part))) return null;
@@ -96,10 +101,8 @@ function lintScriptSegments(cwd: string, name: string): string[][] | null {
  */
 export function lintScriptFollowUpChecks(check: ResolvedCheck): ResolvedCheck[] {
 	if (check.kind !== undefined && check.kind !== "command") return [];
-	const [runner, verb, name, ...rest] = check.argv;
-	const runnerName = basename(runner ?? "");
-	if ((runnerName !== "pnpm" && runnerName !== "npm") || verb !== "run" || name === undefined || rest.length > 0)
-		return [];
+	const [, verb, name, ...rest] = check.argv;
+	if (jsPackageManagerOf(check.argv) === null || verb !== "run" || name === undefined || rest.length > 0) return [];
 	const segments = lintScriptSegments(check.cwd, name);
 	return (segments ?? []).slice(1).map((argv) => ({ ...check, check: `${check.check}: ${argv.join(" ")}`, argv }));
 }
@@ -146,7 +149,7 @@ function scopeCheckToTask(check: ResolvedCheck, changed: ReadonlyArray<string> |
 		nothingChanged.add(scoped);
 		return scoped;
 	}
-	const toolIndex = lintFormatToolIndex(argv);
+	const toolIndex = argv.findIndex((arg) => LINT_FORMAT_TOOLS.has(basename(arg)));
 	const scopedArgv = argv.filter((arg, index) => index <= toolIndex || (arg !== "." && arg !== "./"));
 	if (basename(argv[toolIndex] ?? "") === "biome" && !scopedArgv.includes("--no-errors-on-unmatched"))
 		scopedArgv.push("--no-errors-on-unmatched");

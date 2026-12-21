@@ -533,6 +533,9 @@ function runValidationStatus(facts: RunTrustFacts): ValidationGroundingStatus {
 		if (answered !== null) return attributed("unknown", source, { kind: "validator", id: answered }, artifacts);
 		return attributed("validated", source, hostAuthority, artifacts);
 	}
+	// A check no toolchain could run validates nothing and fails nothing; the run's own failing evidence still counts.
+	if (host?.status === "unavailable" && !settledQualityFails(facts.quality))
+		return attributed("unknown", source, { kind: "validator", id: "host-verification-unavailable" }, artifacts);
 	// A batch member the failure was charged away from has no validator verdict of its own.
 	if (host?.status === "not_implicated") return attributed("unknown", source, hostAuthority, artifacts);
 	const commands =

@@ -281,6 +281,7 @@ function nextHostValidationAction(receipt: RunResult, readOnly = false): string 
 			(check) =>
 				check.notRun !== "no-tests" &&
 				check.notRun !== "checkout-changed" &&
+				check.notRun !== "unavailable" &&
 				!check.check.startsWith(REFUSED_PACKAGE_CHECK_PREFIX),
 		)
 	)

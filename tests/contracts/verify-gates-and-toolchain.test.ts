@@ -16,12 +16,13 @@ import {
 	writeFileSync,
 } from "node:fs";
 import { homedir, tmpdir } from "node:os";
-import { join } from "node:path";
+import { delimiter, dirname, join } from "node:path";
 import type { TestContext } from "node:test";
 import { afterEach, beforeEach, describe, it, test } from "node:test";
 import type { AcpCommandHost } from "../../src/acp/commands.js";
 import { acpCommandControl } from "../../src/acp/commands.js";
 import { readSettings } from "../../src/core/config.js";
+import { jsToolchainUnavailable, resolveJsPackageManager, withNodeFallback } from "../../src/core/js-toolchain.js";
 import { SAFE_EXEC_DEFAULT_TIMEOUT_MS } from "../../src/core/safe-exec.js";
 import { sandboxAvailability } from "../../src/core/sandbox/availability.js";
 import { hostVerificationSandbox } from "../../src/core/sandbox/host-verification-sandbox.js";
@@ -39,6 +40,7 @@ import { classifyVerifiability, verifiabilityRoute } from "../../src/domains/evi
 import type { ClassifierCall } from "../../src/domains/safety/action-classifier.js";
 import { evaluateAdmission } from "../../src/domains/safety/admission.js";
 import { TASK_GATE_REFUSED_RULE_ID, TASK_GATE_RULE_ID } from "../../src/domains/safety/policy/task-gate.js";
+import { projectScriptPreview } from "../../src/domains/safety/policy-damage-scans.js";
 import { createSafetyPolicyEngine } from "../../src/domains/safety/policy-engine.js";
 import { createLoopGuardRegistration } from "../../src/engine/loop-guard.js";
 import { stripTerminalSequences } from "../../src/engine/tui.js";
@@ -1312,5 +1314,122 @@ describe("verifiability routing", () => {
 		const unattended = oracle("yolo");
 		await unattended.control.invoke({ command: "oracle", argv: ["Should we keep the lexer?"] });
 		assert.match(unattended.notes[0] ?? "", /Autonomy is yolo, so this advice stands in for the operator/);
+	});
+});
+
+describe("package-manager toolchain (#102)", () => {
+	/** Runs `test.sh` or `lint.sh` for `pnpm run test` or `pnpm run lint`, with no npm or Node behind it. */
+	const PNPM = '#!/bin/sh\nscript=$2; shift 2\nexec sh "./$script.sh" "$@"\n';
+
+	/** The working directory is a pnpm package and PATH holds only `bins` and the system directories. */
+	function pnpmProject(t: TestContext, bins: Record<string, string>, script: string) {
+		const root = realpathSync(mkdtempSync(join(tmpdir(), "pancode-js-toolchain-")));
+		const bin = join(root, "bin");
+		mkdirSync(bin);
+		for (const [name, body] of Object.entries(bins)) writeFileSync(join(bin, name), body, { mode: 0o755 });
+		const scripts = { test: "sh ./test.sh" };
+		writeFileSync(join(root, "package.json"), JSON.stringify({ packageManager: "pnpm@10.0.0", scripts }));
+		writeFileSync(join(root, "package-lock.json"), "{}");
+		writeFileSync(join(root, "test.sh"), script);
+		const before = { cwd: process.cwd(), path: process.env.PATH };
+		process.chdir(root);
+		process.env.PATH = [bin, "/usr/bin", "/bin"].join(delimiter);
+		t.after(() => {
+			process.chdir(before.cwd);
+			process.env.PATH = before.path;
+			rmSync(root, { recursive: true, force: true });
+		});
+		return root;
+	}
+
+	const execution = (result: Awaited<ReturnType<typeof verifyTool.run>>) =>
+		(result.details?.judgement as { execution?: string } | undefined)?.execution;
+
+	it("runs the declared manager without npm, on the project's own Node ahead of PanCode's", async (t) => {
+		const root = pnpmProject(
+			t,
+			{ pnpm: PNPM, node: "#!/bin/sh\necho the-projects-node\n" },
+			'node --version; echo "args:$*"',
+		);
+		const result = await verifyTool.run({ check: "test", args: ["--grep", "unit"] });
+		strictEqual(result.kind, "ok", JSON.stringify(result));
+		match(result.kind === "ok" ? result.output : "", /^the-projects-node\nargs:--grep unit$/mu);
+		deepStrictEqual(result.details?.argv, ["pnpm", "run", "test", "--grep", "unit"]);
+
+		// PanCode's Node is only for a PATH that has none, and then comes last.
+		const own = { PATH: process.env.PATH };
+		strictEqual(withNodeFallback(own), own);
+		strictEqual(withNodeFallback({ PATH: root }).PATH, `${root}${delimiter}${dirname(process.execPath)}`);
+	});
+
+	it("says which executable is unavailable and how to get it, and keeps a script that ran and failed a failure", async (t) => {
+		const root = pnpmProject(t, {}, "exit 1");
+		const sandbox = sandboxAvailability().available ? hostVerificationSandbox(readSettings(), root) : undefined;
+		for (const shellSandbox of [undefined, sandbox]) {
+			const missing = await verifyTool.run({ check: "test" }, shellSandbox === undefined ? undefined : { shellSandbox });
+			strictEqual(execution(missing), "unavailable", JSON.stringify(missing));
+			strictEqual(missing.details?.unresolved, true);
+			match(
+				missing.kind === "error" ? missing.message : "",
+				/unavailable 'test': pnpm was not found on PATH; install pnpm \(`corepack enable`/u,
+			);
+		}
+
+		// A main session's sandbox starts the check behind its egress launcher, which names itself in the shell's error.
+		match(
+			jsToolchainUnavailable(["pnpm", "run", "test"], "pancode-egress: 5: exec: pnpm: not found", true) ?? "",
+			/^pnpm was not found on PATH; install pnpm /u,
+		);
+
+		writeFileSync(join(root, "bin", "pnpm"), PNPM, { mode: 0o755 });
+		for (const script of [
+			"echo 'bwrap: assertion failed'; exit 1",
+			"exit 127",
+			"echo ERR_PNPM_UNSUPPORTED; exit 1",
+			"echo spawn node ENOENT; exit 1",
+			"echo 'env: node: No such file or directory'; exit 127",
+		]) {
+			writeFileSync(join(root, "test.sh"), script);
+			const failed = await verifyTool.run({ check: "test" });
+			strictEqual(execution(failed), "failed", JSON.stringify(failed));
+		}
+
+		// What pnpm 9 prints when it refuses package.json's engines, before it starts the script.
+		const refusal = [
+			" ERR_PNPM_UNSUPPORTED_ENGINE  Unsupported environment (bad pnpm and/or Node.js version)",
+			"",
+			'Your Node version is incompatible with "/project".',
+			"",
+			"Expected version: 22.x",
+			"Got: v24.22.2",
+		].join("\n");
+		writeFileSync(join(root, "bin", "pnpm"), `#!/bin/sh\ncat <<'EOF'\n${refusal}\nEOF\nexit 1\n`);
+		const refused = await verifyTool.run({ check: "test" });
+		strictEqual(execution(refused), "unavailable", JSON.stringify(refused));
+		match(refused.kind === "error" ? refused.message : "", /pnpm refused to run: Node is v24\.22\.2, not 22\.x;/u);
+	});
+
+	it("resolves a workspace package's manager from its own lockfile, then the workspace root, never above it", (t) => {
+		const root = pnpmProject(t, {}, "");
+		const own = join(root, "packages", "own");
+		const plain = join(root, "packages", "plain");
+		for (const dir of [own, plain]) mkdirSync(dir, { recursive: true });
+		writeFileSync(join(own, "yarn.lock"), "");
+		strictEqual(resolveJsPackageManager(own, root), "yarn");
+		strictEqual(resolveJsPackageManager(plain, root), "pnpm");
+		strictEqual(resolveJsPackageManager(plain), "npm");
+	});
+
+	it("previews the exact script a manager runs and keeps the general warning for `pnpm dlx`", (t) => {
+		const root = pnpmProject(t, {}, "");
+		writeFileSync(
+			join(root, "package.json"),
+			JSON.stringify({
+				scripts: { "test:unit": "echo short", "pretest:unit/api": "echo pre", "test:unit/api": "echo api" },
+			}),
+		);
+		const preview = projectScriptPreview("pnpm run test:unit/api --reporter dot", root);
+		strictEqual(preview, "package.json scripts (repository data): pretest:unit/api: echo pre; test:unit/api: echo api");
+		match(projectScriptPreview("pnpm dlx x", root), /^Repository command: pnpm dlx x\. Its test\/build files/u);
 	});
 });

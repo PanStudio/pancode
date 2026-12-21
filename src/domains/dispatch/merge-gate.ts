@@ -5,6 +5,7 @@ import type { RunAssurance } from "../../core/telemetry/run-vocabulary.js";
 import { isTestFilePath } from "../../core/test-paths.js";
 import { mutationReportDeclaredChecks, mutationReportFailures } from "../agents/result-contract-builder-report.js";
 import type { ResultContract } from "../agents/result-contract-types.js";
+import { unavailableHostChecks } from "./host-verification-note.js";
 import type { RunHostVerificationCheck } from "./types.js";
 
 /**
@@ -140,7 +141,7 @@ interface MergeGateInput {
 	checkOutcomes?: ReadonlyMap<string, boolean>;
 	baselineFailures?: ReadonlyMap<string, string>;
 	/** Host verification checks when declared checks were configured for this run. */
-	hostVerification?: { checks: ReadonlyArray<Pick<RunHostVerificationCheck, "check" | "notRun">> };
+	hostVerification?: { checks: ReadonlyArray<Pick<RunHostVerificationCheck, "check" | "notRun" | "outputTail">> };
 	/** True for an `expect: red` step whose red outcome is host-observed failing checks (K8). */
 	expectedRed?: boolean;
 }
@@ -347,6 +348,8 @@ export function mergeGateVerdict(input: MergeGateInput): MergeGateVerdict | null
 		);
 		return { reason, appliesWhen };
 	}
+	const unavailable = unavailableHostChecks(input.hostVerification?.checks);
+	if (unavailable.length > 0) return { reason: unavailable.join("; "), appliesWhen: "if you accept it unchecked" };
 	const staleHostChecks =
 		input.hostVerification?.checks.filter((check) => check.notRun === "checkout-changed").map((check) => check.check) ??
 		[];

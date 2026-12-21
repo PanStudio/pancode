@@ -5,6 +5,7 @@ import path from "node:path";
 import { parseDocument } from "yaml";
 import { sha256Hex } from "../../core/hash.js";
 import type { DeclaredProof } from "../../core/hoare.js";
+import type { JsPackageManager } from "../../core/js-toolchain.js";
 import { compareCodepoints } from "../../core/ordering.js";
 import { pancodeProjectRoot } from "../../core/project-root.js";
 import { resolveSafeCwd, SAFE_EXEC_DEFAULT_TIMEOUT_MS } from "../../core/safe-exec.js";
@@ -683,11 +684,17 @@ export function defaultVerifyTimeoutMs(id: string, command?: readonly string[]):
 	return isBuildVerifyCheck(id, command) ? VERIFY_BUILD_DEFAULT_TIMEOUT_MS : SAFE_EXEC_DEFAULT_TIMEOUT_MS;
 }
 
-export function packageDeclaredCheck(id: string, packagePath: string, cwd: string, tags: string[]): DeclaredCheck {
+export function packageDeclaredCheck(
+	id: string,
+	packagePath: string,
+	cwd: string,
+	tags: string[],
+	manager: JsPackageManager,
+): DeclaredCheck {
 	return {
 		id,
 		description: `Run package.json script '${id}'.`,
-		command: ["npm", "run", id],
+		command: [manager, "run", id],
 		cwd,
 		timeoutMs: defaultVerifyTimeoutMs(id),
 		tags,

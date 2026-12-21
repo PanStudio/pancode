@@ -61,8 +61,8 @@ async function manifestsMatch(
 export interface BaseReplay {
 	exitCode: number | null;
 	incomplete: boolean;
-	/** The base tree could not resolve the check's toolchain; never cached, never compared. */
-	startFailed?: boolean;
+	/** Why the check could not start on the base tree; never cached, never compared. */
+	startFailed?: string;
 	/** The base run's output as {@link outputLines}. */
 	lines: string[];
 }

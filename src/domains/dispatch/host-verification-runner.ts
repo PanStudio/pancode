@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+import { existsSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { sha256Hex } from "../../core/hash.js";
+import { jsToolchainUnavailable, withNodeFallback } from "../../core/js-toolchain.js";
 import type { MainSandboxPolicy } from "../../core/sandbox/main-session.js";
 import { redactCommandOutputSecrets } from "../../lib/secrets/redact.js";
 import {
@@ -218,7 +220,7 @@ interface ResolvedCheckRun {
 export async function runResolvedCheck(input: ResolvedCheckRun): Promise<ResolvedCheckResult> {
 	try {
 		input.signal?.throwIfAborted();
-		const outcome = await checkInSlot(input);
+		const outcome = await checkInSlot({ ...input, env: withNodeFallback(input.env) });
 		input.signal?.throwIfAborted();
 		return outcome;
 	} catch (error) {
@@ -428,6 +430,27 @@ async function spawnResolvedCheck(
 		}
 	}
 	const { outcome, judgement } = chosen as NonNullable<typeof chosen>;
+	// A cwd that is gone fails the spawn with the manager's name too, and that is the check's failure.
+	const unavailable =
+		judgement.exitCode === 0 || !existsSync(resolvedCheck.cwd)
+			? null
+			: jsToolchainUnavailable(outcome.record.argv, outcome.rawOutput, outcome.launched);
+	if (unavailable !== null) {
+		return {
+			check: {
+				check: resolvedCheck.check,
+				argv: [...outcome.record.argv],
+				cwd: outcome.record.cwd,
+				exitCode: 0,
+				durationMs,
+				memo: false,
+				notRun: "unavailable",
+				outputTail: unavailable,
+				...(tree !== undefined ? { tree } : {}),
+			},
+			outputExcerpt: "",
+		};
+	}
 	const artifactPath = outcome.record.artifactPaths[0];
 	// A command check whose pytest or unittest run collected no test judged nothing: sealed as not run, never a failure
 	// the task is rejected for (CLI-P51). Only a run that completed on its own, with its whole raw capture and no changed

@@ -7,6 +7,7 @@ import { dirname, relative, resolve, sep } from "node:path";
 import { sha256Hex } from "../../core/hash.js";
 import { withoutRepositoryEnv } from "../../core/internal-git.js";
 import { gitExecFileSync } from "../../core/internal-git-run.js";
+import { jsToolchainUnavailable, withNodeFallback } from "../../core/js-toolchain.js";
 import { PATH_BOUNDARY_MAX_ENTRIES, resolvePathBoundary, writeRootsCover } from "../../core/path-boundary.js";
 import { relativePathEscapes } from "../../core/path-containment.js";
 import { runCommandVector } from "../../core/safe-exec.js";
@@ -166,9 +167,10 @@ export async function compareHostVerificationBase(input: {
 			};
 			continue;
 		}
+		const source = withNodeFallback(input.env ?? process.env);
 		const env = Object.fromEntries(
 			PLAYBOOK_COMMAND_BASE_ENV.flatMap((name) => {
-				const value = (input.env ?? process.env)[name];
+				const value = source[name];
 				return value === undefined ? [] : [[name, value]];
 			}),
 		);
@@ -277,14 +279,22 @@ export async function compareHostVerificationBase(input: {
 				maxOutputBytes: CODE_STEP_CAPTURE_MAX_BYTES,
 				...(input.signal !== undefined ? { signal: input.signal } : {}),
 			});
+			const unavailable =
+				outcome.exitCode === 0
+					? null
+					: jsToolchainUnavailable(declared.argv, `${outcome.stdout}${outcome.stderr}`, outcome.launched === true);
 			// The preflight, not the check's exit code, decides whether the check could start on the base.
 			const startFailed =
-				outcome.exitCode === BASE_PREFLIGHT_EXIT && /^base preflight: .* does not resolve$/mu.test(outcome.stderr);
+				unavailable !== null
+					? `unavailable on the base: ${unavailable}`
+					: outcome.exitCode === BASE_PREFLIGHT_EXIT && /^base preflight: .* does not resolve$/mu.test(outcome.stderr)
+						? "the check could not start on the base"
+						: undefined;
 			return {
 				exitCode: outcome.exitCode,
-				...(startFailed ? { startFailed } : {}),
+				...(startFailed !== undefined ? { startFailed } : {}),
 				incomplete:
-					startFailed ||
+					startFailed !== undefined ||
 					outcome.timedOut ||
 					outcome.signal !== null ||
 					outcome.outputCapped ||
@@ -341,12 +351,8 @@ export async function compareHostVerificationBase(input: {
 				}
 			}
 			const { exitCode, incomplete, startFailed, lines } = await pending;
-			if (startFailed === true) {
-				check.baseComparison = {
-					status: "not_compared",
-					base: worktree.base,
-					reason: "the check could not start on the base",
-				};
+			if (startFailed !== undefined) {
+				check.baseComparison = { status: "not_compared", base: worktree.base, reason: startFailed };
 				continue;
 			}
 			// A failure the base has too excuses the task only when the task's output
@@ -531,6 +537,9 @@ export async function runHostVerification(input: {
 		results.push(outcome.check);
 	}
 	if (input.signal?.aborted) return { status: "skipped", reason: "canceled", checks: results };
+	const passed = results.every((check) => check.exitCode === 0);
+	const unjudged = passed ? unjudgedVerdict(results) : null;
+	if (unjudged !== null) return { ...unjudged, checks: results };
 	if (input.request.candidateWorktree !== undefined) {
 		if (brokenPaths.length > 0) return { status: "rejected", reason: brokenPaths.join("; "), checks: results };
 		// A compete candidate's check that never started for a host cause (spawn failure, refusal, no configuration,
@@ -546,28 +555,24 @@ export async function runHostVerification(input: {
 			return { status: "skipped", reason: "check_not_started", checks: results };
 		}
 	}
-	if (results.some((check) => check.notRun === "checkout-changed") && results.every((check) => check.exitCode === 0)) {
-		return { status: "skipped", reason: CHECKOUT_CHANGED_REASON, checks: results };
-	}
-	if (judgedNothingForNoTests(results)) return { status: "skipped", reason: NO_TESTS_COLLECTED_REASON, checks: results };
-	return {
-		status: results.every((check) => check.exitCode === 0) ? "verified" : "rejected",
-		checks: results,
-	};
+	return { status: passed ? "verified" : "rejected", checks: results };
 }
 
-const NO_TESTS_COLLECTED_REASON = "no_tests_collected";
-const CHECKOUT_CHANGED_REASON = "checkout_changed";
-
 /**
- * No check ran a test, and one ran but collected none. Such a run is not `verified`: that status lets the merge gate
- * land the worktree and the board print a pass, while nothing was judged (CLI-P51).
+ * The verdict on checks that sealed no failure when one of them judged nothing, else null. Such a run is not
+ * `verified`: that status lets the merge gate land the worktree and the board print a pass. A missing toolchain (#102)
+ * or a moved checkout leaves a declared check unanswered whatever the others say; a run that collected no test does so
+ * only when no other check ran (CLI-P51).
  */
-function judgedNothingForNoTests(checks: ReadonlyArray<RunHostVerificationCheck>): boolean {
-	return (
-		checks.some((check) => check.notRun === "no-tests") &&
-		checks.every((check) => check.notRun !== undefined && check.exitCode === 0)
-	);
+function unjudgedVerdict(
+	checks: ReadonlyArray<RunHostVerificationCheck>,
+): Pick<RunHostVerification, "status" | "reason"> | null {
+	const some = (notRun: RunHostVerificationCheck["notRun"]) => checks.some((check) => check.notRun === notRun);
+	if (some("unavailable")) return { status: "unavailable", reason: "toolchain_unavailable" };
+	if (some("checkout-changed")) return { status: "skipped", reason: "checkout_changed" };
+	if (some("no-tests") && checks.every((check) => check.notRun !== undefined))
+		return { status: "skipped", reason: "no_tests_collected" };
+	return null;
 }
 
 function implicatedPaths(outputExcerpt: string, checkCwd: string): string[] {
@@ -871,21 +876,17 @@ export function createBatchVerificationGate(
 				if (chargedByKey.get(key)?.has(member.runId) === true) rejected = true;
 				else unimplicated = true;
 			}
-			const stale = own.some((check) => check.notRun === "checkout-changed");
-			const noTests = judgedNothingForNoTests(own);
 			entry.settle({
 				// `verified` states that every declared check passed, which is what
 				// `trust-status.ts:619` certifies and what the board and
 				// `worker-evidence.ts:161` print. An exculpated member's checks array
 				// still carries a non-zero exit code, so it seals its own status
 				// instead of borrowing that claim.
-				status: rejected ? "rejected" : unimplicated ? "not_implicated" : stale || noTests ? "skipped" : "verified",
-				...(!rejected && unimplicated ? { reason: "batch_settled_not_implicated" } : {}),
-				...(!rejected && !unimplicated && stale
-					? { reason: CHECKOUT_CHANGED_REASON }
-					: !rejected && !unimplicated && noTests
-						? { reason: NO_TESTS_COLLECTED_REASON }
-						: {}),
+				...(rejected
+					? { status: "rejected" as const }
+					: unimplicated
+						? { status: "not_implicated" as const, reason: "batch_settled_not_implicated" }
+						: (unjudgedVerdict(own) ?? { status: "verified" as const })),
 				checks: own,
 				strategy: "batch-settled",
 				// Copied per receipt so no two members of the batch share a mutable array.

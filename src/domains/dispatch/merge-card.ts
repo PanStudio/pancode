@@ -4,9 +4,9 @@ import { type RunRefusedPackageCheck, unrunPackageChecksOf } from "../../core/ho
 import type { AskUserHandler, AskUserQuestion, AskUserResult } from "../../tools/ask-user.js";
 import { createHarnessHold } from "../../tools/registry/contract.js";
 import type { DecisionPresentation } from "../safety/decision-presentation.js";
-import { hostCheckBaseNote } from "./host-verification-note.js";
+import { hostCheckBaseNote, unavailableHostChecks } from "./host-verification-note.js";
 import { boundedCheck } from "./merge-gate.js";
-import type { RunHostVerification } from "./types.js";
+import type { RunHostVerification, RunHostVerificationCheck } from "./types.js";
 
 /**
  * The operator's answer to a withheld task-worktree merge. The gate in
@@ -173,6 +173,10 @@ function mergeCardQuestion(input: MergeCardInput): AskUserQuestion {
 				);
 				return `Worker-reported check '${boundedCheck(name)}': ${compared && compared.exitCode !== 0 ? hostCheckBaseNote(compared) : "no matching host failure was compared on the task base; whether the failure predates the worker is unknown"}.`;
 			}),
+			// Named here only when another reason holds the merge.
+			...unavailableHostChecks(input.hostVerification?.checks)
+				.filter((clause) => !input.reason.includes(clause))
+				.map((clause) => `Not verified: ${clause}.`),
 			...(input.hostVerification?.checks
 				.filter((check) => check.exitCode !== 0)
 				.map((check) => `Host check '${check.check}': ${hostCheckBaseNote(check)}.`) ?? []),
@@ -293,6 +297,8 @@ interface LandCardInput {
 	uncommitted: number;
 	/** Refused `hub-confirm` package checks from the run; unrun entries are listed on the card (79). */
 	unrunPackageChecks?: ReadonlyArray<RunRefusedPackageCheck>;
+	/** The run's host checks; those a missing toolchain kept from running are listed on the card (#102). */
+	hostChecks?: ReadonlyArray<Pick<RunHostVerificationCheck, "check" | "notRun" | "outputTail">>;
 }
 
 async function askBinaryCard<T extends string>(
@@ -327,6 +333,7 @@ export function askLandCard(deps: MergeCardDeps, input: LandCardInput): Promise<
 					`Land first commits ${input.uncommitted} uncommitted ${input.uncommitted === 1 ? "path" : "paths"} in its worktree onto the branch.`,
 				]
 			: []),
+		...unavailableHostChecks(input.hostChecks).map((clause) => `Not verified: ${clause}.`),
 		...unrunPackageCheckLines(input.unrunPackageChecks),
 	].join("\n");
 	return askBinaryCard(

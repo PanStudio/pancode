@@ -14,6 +14,7 @@ import {
 	statSync,
 } from "node:fs";
 import path from "node:path";
+import { resolveJsPackageManager } from "../../core/js-toolchain.js";
 import { buildSafeToolEnv, resolveSafeCwd, SAFE_EXEC_DEFAULT_TIMEOUT_MS } from "../../core/safe-exec.js";
 import { parseTomlDocument, tomlTableAt } from "../../core/toml.js";
 import { isVerificationScriptName } from "../../core/verification-scripts.js";
@@ -643,11 +644,12 @@ export function discoverDeclaredProjectEntriesAtRoot(
 			diagnostics.push(`package.json: ${pkg.reason}; package script discovery skipped.`);
 		}
 		if (pkg.ok) {
+			const manager = resolveJsPackageManager(workspaceRoot);
 			for (const name of Object.keys(pkg.scripts).sort()) {
 				if (typeof pkg.scripts[name] !== "string") continue;
 				entries.push({
 					id: name,
-					command: ["npm", "run", name],
+					command: [manager, "run", name],
 					path: "package.json",
 					detail: `package.json script '${name}'`,
 					kind: "package-script",

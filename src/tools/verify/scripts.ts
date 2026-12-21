@@ -5,6 +5,7 @@ import { access, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { sha256Hex } from "../../core/hash.js";
+import { jsPackageManagerOf, jsToolchainUnavailable, withNodeFallback } from "../../core/js-toolchain.js";
 import { makeDirectory } from "../../core/make-directory.js";
 import {
 	resolveSafeCwd,
@@ -62,7 +63,7 @@ import { captureProofSnapshot } from "./proof.js";
 import { hashJudgedInputs, judgedInputDrift, runProvenanceProbes } from "./provenance.js";
 import { type ReproduceReport, renderReproduceReport } from "./reproduce.js";
 import { checkoutState, type ReproduceOutcome, runReproduce } from "./reproduce-run.js";
-import { availableToolchainChecks, declaredCheckRoot } from "./resolve.js";
+import { availableToolchainChecks, declaredCheckRoot, packageCheckArgv } from "./resolve.js";
 import { TASK_GATE_MAX_TIMEOUT_MS, taskGateFallbackHint, taskGates } from "./task-gates.js";
 import { discoverDeclaredProjectEntriesAtRoot, parsePackageJson, readRegularFileText } from "./toolchain.js";
 import {
@@ -239,10 +240,11 @@ export interface VerifyRunOptions {
 /**
  * What every verify check adds to the safe tool environment. A check observes the tree and does not author it: an
  * interpreter's bytecode cache written beside the sources (`__pycache__/*.pyc`) is a change nobody made, which a
- * no-edit checker's observed checkout delta then reported as the checker's mutation.
+ * no-edit checker's observed checkout delta then reported as the checker's mutation. PATH gains PanCode's Node only
+ * when it has none (#102).
  */
 function verifyCheckEnv(extra?: Record<string, string>): Record<string, string> {
-	return { PYTHONDONTWRITEBYTECODE: "1", ...extra };
+	return { PYTHONDONTWRITEBYTECODE: "1", PATH: withNodeFallback(process.env).PATH ?? "", ...extra };
 }
 
 /** The main-session sandbox's write hint for a contained check's failed output, on its own line, or "". */
@@ -801,16 +803,21 @@ function classifyUnavailable(result: ToolResult, check: string, command: Readonl
 			"",
 		)
 		.replace(/^verify:\s*/u, "");
+	const unavailable = jsToolchainUnavailable(command, diagnostic, result.details?.launched === true);
+	// Once a package manager starts, what its script prints is the check's own output, whatever it resembles.
+	const skipStartupHeuristic = jsPackageManagerOf(command) !== null && result.details?.launched === true;
 	const startup =
+		unavailable !== null ||
 		result.details?.launched === false ||
-		/^(?:spawn .+ (?:ENOENT|EACCES|EROFS)\b|bwrap:|sandbox:|sandbox-exec:|(?:sh|bash): .+Permission denied|\S+: No module named (?:pytest|tox|nox)\b)/u.test(
-			diagnostic,
-		) ||
-		(command[0] === "uv" &&
-			/^error:[\s\S]*(?:Read-only file system|Permission denied|os error (?:13|30)|No virtual environment found|No interpreter found)/u.test(
+		(!skipStartupHeuristic &&
+			(/^(?:spawn .+ (?:ENOENT|EACCES|EROFS)\b|bwrap:|sandbox:|sandbox-exec:|(?:sh|bash): .+Permission denied|\S+: No module named (?:pytest|tox|nox)\b)/u.test(
 				diagnostic,
-			)) ||
-		/^error:.*(?:\.venv|uv\/|toolchain).*\b(?:EROFS|EACCES)\b/u.test(diagnostic);
+			) ||
+				(command[0] === "uv" &&
+					/^error:[\s\S]*(?:Read-only file system|Permission denied|os error (?:13|30)|No virtual environment found|No interpreter found)/u.test(
+						diagnostic,
+					)) ||
+				/^error:.*(?:\.venv|uv\/|toolchain).*\b(?:EROFS|EACCES)\b/u.test(diagnostic)));
 	if (result.details?.timedOut || result.details?.aborted || result.details?.outputCapped) return result;
 	const recoverable = !startup && recoverableStartup(exitCode, diagnostic, command, pkg);
 	if (!startup && !recoverable) return result;
@@ -818,7 +825,7 @@ function classifyUnavailable(result: ToolResult, check: string, command: Readonl
 	if (recoverable) details.recoverable = true;
 	return {
 		...result,
-		message: `verify: unavailable '${check}': ${message.replace(/^verify: /u, "")}${recoverable ? "" : `. ${UNAVAILABLE_RETRY_DIRECTIVE}`}`,
+		message: `verify: unavailable '${check}': ${unavailable ?? message.replace(/^verify: /u, "")}${recoverable ? "" : `. ${UNAVAILABLE_RETRY_DIRECTIVE}`}`,
 		details,
 	};
 }
@@ -1387,8 +1394,9 @@ export async function recordPerfBaseline(
 	return { ok: true, path: check.perf.baseline, wallTimeMs: result.durationMs };
 }
 
+/** Run a resolved package check with the argv the safety scan and the approval card named. */
 export async function runScriptCheck(
-	check: string,
+	check: DeclaredCheck,
 	args: Record<string, unknown>,
 	options?: VerifyRunOptions,
 ): Promise<ToolResult> {
@@ -1407,33 +1415,30 @@ export async function runScriptCheck(
 	}
 	const pkg = parsePackageJson(packagePath, baseRoot);
 	if (!pkg.ok) return { kind: "error", message: `verify: ${packagePath}: ${pkg.reason}` };
-	if (!Object.hasOwn(pkg.scripts, check)) {
+	if (!Object.hasOwn(pkg.scripts, check.id)) {
 		const declared = declaredVerificationScripts(pkg.scripts);
 		const list = declared.length > 0 ? declared.join(", ") : "(none)";
 		return {
 			kind: "error",
-			message: `verify: package.json has no '${check}' script. Declared verification checks: ${list}.`,
+			message: `verify: package.json has no '${check.id}' script. Declared verification checks: ${list}.`,
 		};
 	}
-	const extraArgs = Array.isArray(args.args)
-		? args.args.filter((entry): entry is string => typeof entry === "string")
-		: [];
-	const vector = ["run", check];
-	if (extraArgs.length > 0) vector.push("--", ...extraArgs);
-	const { timeoutMs, verifyTimeoutMode } = resolveVerifyTimeout(args, defaultVerifyTimeoutMs(check));
+	const argv = packageCheckArgv(check, args);
+	const [file = "", ...vector] = argv;
+	const { timeoutMs, verifyTimeoutMode } = resolveVerifyTimeout(args, defaultVerifyTimeoutMs(check.id));
 	const maxOutputBytes = maxOutputArg(args);
 	return withCommandJudgement(
 		classifyUnavailable(
 			await runVectorTool(
 				"verify",
-				"npm",
+				file,
 				vector,
 				{ ...args, cwd, timeout_ms: timeoutMs },
 				{ ...options, env: verifyCheckEnv(), truncateOutputOnly: true, verifyTimeoutMode },
 			),
-			check,
-			["npm", ...vector],
-			{ path: packagePath, script: String(pkg.scripts[check] ?? ""), deps: pkg.dependencies },
+			check.id,
+			argv,
+			{ path: packagePath, script: String(pkg.scripts[check.id] ?? ""), deps: pkg.dependencies },
 		),
 		maxOutputBytes,
 	);

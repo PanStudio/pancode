@@ -237,6 +237,12 @@ function resolveTaskGate(rawArgs: Record<string, unknown>, gate: MatchedTaskGate
 	};
 }
 
+/** Only npm needs `--` before a script's own arguments; the others would pass it on. */
+export function packageCheckArgv(check: DeclaredCheck, args: Record<string, unknown>): string[] {
+	const extra = extraArgs(args);
+	return [...check.command, ...(extra.length > 0 && check.command[0] === "npm" ? ["--"] : []), ...extra];
+}
+
 /**
  * The argv a resolved verify call executes, or null when the resolution runs no
  * command. The safety scan and the approval card both name this one command, so
@@ -259,10 +265,8 @@ export function verifyResolutionArgv(
 			return resolution.argv;
 		case "task":
 			return resolution.check.command;
-		case "package": {
-			const extra = extraArgs(args);
-			return ["npm", "run", resolution.check.id, ...(extra.length > 0 ? ["--", ...extra] : [])];
-		}
+		case "package":
+			return packageCheckArgv(resolution.check, args);
 		default:
 			return null;
 	}

@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { existsSync } from "node:fs";
 import path from "node:path";
+import { resolveJsPackageManager } from "../../core/js-toolchain.js";
 import { resolveSafeCwd } from "../../core/safe-exec.js";
 import { declaredVerificationScripts } from "../../core/verification-scripts.js";
 import {
@@ -46,8 +47,9 @@ function packageCheckSource(
 		return null;
 	}
 	const cwd = workspaceRelative(workspaceRoot, packageRoot);
+	const manager = resolveJsPackageManager(packageRoot, containmentRoot);
 	const checks = declaredVerificationScripts(pkg.scripts).map((id) =>
-		packageDeclaredCheck(id, packagePath, cwd, packageTag(id)),
+		packageDeclaredCheck(id, packagePath, cwd, packageTag(id), manager),
 	);
 	return { kind: "package.json", path: packagePath, checks };
 }

@@ -8,6 +8,7 @@ import {
 	workerFailureHeadline,
 } from "../domains/dispatch/failure-headline.js";
 import { failedChecks, gateVerdict, sealedReport } from "../domains/dispatch/gate-verdict.js";
+import { unavailableHostChecks } from "../domains/dispatch/host-verification-note.js";
 import {
 	responseModelIdWords,
 	runModelRoutingLabel,
@@ -43,8 +44,13 @@ function executedCodeFailures(receipt: RunResult): string[] {
 	return report?.kind === "mutation-report" ? failedChecks(report.data.validations) : [];
 }
 
-/** DF-6: project only contract fields from the sealed result, never infer limits from narration. */
+/** What the sealed result leaves unverified: its report's own limits, then each host check no toolchain could run (#102). */
 function sealedResultLimitations(receipt: RunResult): string[] {
+	return [...reportLimitations(receipt), ...unavailableHostChecks(receipt.hostVerification?.checks)];
+}
+
+/** DF-6: project only contract fields from the sealed result, never infer limits from narration. */
+function reportLimitations(receipt: RunResult): string[] {
 	const report = sealedReport(receipt);
 	if (report === null) return [];
 	const { kind, data } = report;
@@ -285,7 +291,8 @@ const RECORDED_LIMITATION_WHY: Readonly<Record<string, string>> = {
  * its prose. A worker declares through its sealed final answer: exit 0 claims `done`, any other exit `not_done`. A
  * `done` is assessed `partly_done` when a check failed (a failed result-contract quality or a rejected host
  * verification) or when an execute call was refused and nothing verified the run, which is how a refused run of the
- * operator's named check reads. `unverified` holds the checks the sealed report names as not run. `limitations` also
+ * operator's named check reads, or when a host check's toolchain was unavailable (#102). `unverified` holds the checks
+ * the sealed report names as not run and those. `limitations` also
  * holds each limitation the worker recorded through its tool, which its report can leave out (row 371).
  */
 export function agentRunCompletion(receipt: RunResult): RunCompletionV2 {
@@ -310,6 +317,7 @@ export function agentRunCompletion(receipt: RunResult): RunCompletionV2 {
 	if (receipt.quality?.resultContract?.quality === "fail" || receipt.hostVerification?.status === "rejected")
 		facts.push("failed_check");
 	if (refused.length > 0 && receipt.verification?.state !== "verified") facts.push("refused_check");
+	if (unavailableHostChecks(receipt.hostVerification?.checks).length > 0) facts.push("unavailable_check");
 	const claimed = receipt.exitCode === 0 ? "done" : "not_done";
 	const assessed = claimed === "done" && facts.length > 0 ? "partly_done" : claimed;
 	return {

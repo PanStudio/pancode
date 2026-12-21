@@ -2,10 +2,11 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { deepStrictEqual, match, ok, strictEqual } from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdirSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
-import { dirname, join, relative, resolve } from "node:path";
+import { mkdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
+import { delimiter, dirname, join, relative, resolve } from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import { projectDispatchedRunOutcome } from "../../src/cli/modes/headless-dispatched-runs.js";
+import { agentRunCompletion } from "../../src/cli/run-output.js";
 import { DEFAULT_SETTINGS } from "../../src/core/defaults.js";
 import { appendHostHandoffNotes } from "../../src/core/host-verification.js";
 import { sandboxAvailability } from "../../src/core/sandbox/availability.js";
@@ -13,11 +14,14 @@ import { mutationReportFailures, validateMutation } from "../../src/domains/agen
 import type { ObservedRunEffects, ResultContract } from "../../src/domains/agents/result-contract-types.js";
 import { stopSisterRepositoryRefreshes } from "../../src/domains/context/sister-repository.js";
 import type { DispatchContract } from "../../src/domains/dispatch/contract.js";
+import { compareHostVerificationBase, runHostVerification } from "../../src/domains/dispatch/host-verification.js";
+import { lintFormatScopeArgv } from "../../src/domains/dispatch/host-verification-scope.js";
 import { mergeWithheldDetail } from "../../src/domains/dispatch/merge-gate.js";
 import type { SpawnedWorker, SpawnedWorkerResult } from "../../src/domains/dispatch/worker-spawn.js";
 import { inspectRunEvidence } from "../../src/domains/evidence/run-evidence.js";
 import { createSessionCodeConsent } from "../../src/domains/safety/session-code-consent.js";
 import { createWorkerSafety } from "../../src/engine/worker-tools.js";
+import type { AskUserQuestion } from "../../src/tools/ask-user.js";
 import { builtin } from "../../src/tools/builtin-tool-catalog.js";
 import { createDispatchTool } from "../../src/tools/dispatch.js";
 import { formatDispatchOutput } from "../../src/tools/dispatch-output.js";
@@ -1132,5 +1136,175 @@ describe("merge gate: declared checks", () => {
 			"No check is needed for docs. Run pnpm lint on the host.",
 		])
 			match(withheld(entry) ?? "", /the worker asked for a check the host did not run/u, entry);
+	});
+});
+
+describe("host checks whose package manager is missing (#102)", () => {
+	const path = process.env.PATH;
+	afterEach(() => {
+		process.env.PATH = path;
+	});
+
+	/** A committed pnpm project, with PATH holding only Node, the system directories and what the test puts in `bin`. */
+	function pnpmProject(files: Record<string, string> = {}): { root: string; bin: string } {
+		const root = project([]);
+		const bin = join(dirname(root), "bin");
+		mkdirSync(bin);
+		symlinkSync(process.execPath, join(bin, "node"));
+		process.env.PATH = [bin, "/usr/bin", "/bin"].join(delimiter);
+		const manifest = JSON.stringify({ packageManager: "pnpm@10.0.0", scripts: { test: "true" } });
+		for (const [name, body] of Object.entries({ "package.json": manifest, ...files }))
+			writeFileSync(join(root, name), body);
+		execFileSync("git", ["-C", root, "add", "-A"]);
+		execFileSync("git", ["-C", root, "commit", "-qm", "manifest"]);
+		return { root, bin };
+	}
+
+	const pnpmTest = (cwd: string) => ({ check: "test", argv: ["pnpm", "run", "test"], cwd, timeoutMs: 10_000 });
+	const WHY = /host check 'test' never ran: pnpm was not found on PATH; install pnpm \(/u;
+
+	it("holds the merge, credits no worker pass, and lands from the merge card or the later Land card", async () => {
+		const { root } = pnpmProject();
+		const settings = structuredClone(DEFAULT_SETTINGS);
+		settings.fleet.retry.maxRetries = 1;
+		const cards: AskUserQuestion[] = [];
+		const answers = ["Land", "Keep branch", "Land"];
+		let attempt = 0;
+		const bundle = makeDispatchBundle(dispatchStubContext({ settings }), {
+			operatorAsk: {
+				available: () => true,
+				ask: async ([question]) => {
+					ok(question);
+					const choice = answers[cards.length] ?? "";
+					cards.push(question);
+					return { answers: [{ question: question.question, answer: choice, options: [choice] }] };
+				},
+			},
+			spawnWorker: (_spec, options) => {
+				attempt += 1;
+				// The second task's first attempt loses its provider, so its retry is the run the later card must read.
+				const fails = attempt === 2;
+				if (!fails) writeFileSync(join(options?.cwd ?? "", "input.txt"), `change ${attempt}\n`);
+				const report = {
+					completion: { state: "done", limitations: [], unverified: [] },
+					mutatedPaths: ["input.txt"],
+					validations: [{ name: "verify test", passed: true, evidence: "exit 0" }],
+				};
+				return {
+					pid: null,
+					promise: Promise.resolve({
+						exitCode: fails ? 1 : 0,
+						signal: null,
+						...(fails ? { stderrTail: "[worker] provider error: HTTP 503 service unavailable" } : {}),
+					}),
+					heartbeatAt: { current: Date.now(), monotonic: 0 },
+					events: (async function* () {
+						if (fails) return;
+						const call = { toolCallId: "v", toolName: "verify", args: { check: "test" } };
+						yield { type: "tool_execution_start", ...call };
+						yield { type: "pancode_tool_finish", payload: { tool: "verify", toolCallId: "v", outcome: "ok", durationMs: 1 } };
+						yield {
+							type: "tool_execution_end",
+							...call,
+							isError: false,
+							result: { content: [], details: { check: "test" } },
+						};
+						yield {
+							type: "message_end",
+							message: { role: "assistant", stopReason: "stop", content: JSON.stringify(report) },
+						};
+					})(),
+					abort() {},
+				};
+			},
+		});
+		await bundle.extension.start();
+		try {
+			const dispatch = async () => {
+				const handle = await bundle.contract.dispatch({
+					agentId: "coder",
+					task: "Edit input.txt.",
+					executionRole: "builder",
+					requestOrigin: "internal",
+					resultContractOverride: { kind: "mutation-report" },
+					cwd: root,
+					worktree: true,
+					resolvedVerification: [pnpmTest(root)],
+				});
+				const receipt = await bundle.contract.assignments?.get(handle.runId)?.terminal;
+				ok(receipt);
+				return receipt;
+			};
+			const landed = await dispatch();
+			strictEqual(landed.hostVerification?.status, "unavailable");
+			strictEqual(landed.verification.state, "unverified");
+			strictEqual(landed.outcome, "succeeded", landed.outcomeDetail ?? "");
+			match(landed.outcomeDetail ?? "", WHY);
+			const completion = agentRunCompletion(landed);
+			strictEqual(completion.assessed, "partly_done");
+			deepStrictEqual(completion.facts, ["unavailable_check"]);
+			match(completion.unverified.join("\n"), WHY);
+			match(cards[0]?.question ?? "", WHY);
+			strictEqual(readFileSync(join(root, "input.txt"), "utf8"), "change 1\n");
+
+			const kept = await dispatch();
+			strictEqual(kept.outcomeCode, "merge_withheld");
+			match(kept.outcomeDetail ?? "", WHY);
+			strictEqual(readFileSync(join(root, "input.txt"), "utf8"), "change 1\n");
+			const branch = kept.worktree?.branch ?? "";
+			ok(!branch.endsWith(kept.runId), "the branch is named for the first attempt, not the retry that settled");
+			strictEqual((await bundle.contract.landKeptTask({ ref: branch, cwd: root })).outcome, "landed");
+			match(cards[2]?.question ?? "", WHY);
+			strictEqual(readFileSync(join(root, "input.txt"), "utf8"), "change 3\n");
+		} finally {
+			await bundle.extension.stop?.();
+		}
+	});
+
+	it("rejects a check whose cwd is gone, which fails the spawn the way a missing manager does", async () => {
+		const { root } = pnpmProject();
+		const request = {
+			resolvedVerification: [pnpmTest(join(root, "gone"))],
+		} as unknown as Parameters<typeof runHostVerification>[0]["request"];
+		const verification = await runHostVerification({ runId: "gone", workerSuccessful: true, request });
+		strictEqual(verification?.status, "rejected", JSON.stringify(verification));
+	});
+
+	it("scopes a yarn or bun lint script to paths only when no script has the tool's name", () => {
+		const { root } = pnpmProject({ "package.json": '{"scripts":{"lint":"prettier --check ."}}' });
+		const scoped = (manager: string) => lintFormatScopeArgv({ argv: [manager, "run", "lint"], cwd: root });
+		deepStrictEqual(scoped("yarn"), ["yarn", "run", "prettier", "--check", "."]);
+		writeFileSync(
+			join(root, "package.json"),
+			'{"scripts":{"lint":"prettier --check .","prettier":"prettier --write ."}}',
+		);
+		deepStrictEqual([scoped("yarn"), scoped("bun")], [null, null]);
+		deepStrictEqual(scoped("pnpm"), ["pnpm", "exec", "prettier", "--check", "."]);
+	});
+
+	it("rejects for a check that ran and failed beside one that never ran, and says why its base replay could not", async (t) => {
+		// This pnpm refuses to run while `refuse` exists, and the task under test removed it.
+		const { root, bin } = pnpmProject({ refuse: "", "package.json": '{"packageManager":"pnpm@10.0.0"}' });
+		writeFileSync(
+			join(bin, "pnpm"),
+			"#!/bin/sh\nif [ -e refuse ]; then echo ' ERR_PNPM_UNSUPPORTED_ENGINE  Unsupported environment'; fi\nexit 1\n",
+			{ mode: 0o755 },
+		);
+		execFileSync("git", ["-C", root, "rm", "-q", "refuse"]);
+		const missing = { ...pnpmTest(root), check: "bun-test", argv: ["bun", "run", "test"] };
+		const request = {
+			resolvedVerification: [pnpmTest(root), missing],
+			candidateWorktree: { root, path: root, base: "HEAD" },
+		} as unknown as Parameters<typeof runHostVerification>[0]["request"];
+		const verification = await runHostVerification({ runId: "mixed", workerSuccessful: true, request });
+		strictEqual(verification?.status, "rejected");
+		deepStrictEqual(
+			verification.checks.map((check) => check.notRun),
+			[undefined, "unavailable"],
+		);
+		if (sandboxAvailability().backend !== "bwrap") return t.skip("the base replay needs bubblewrap");
+		await compareHostVerificationBase({ verification, request });
+		strictEqual(verification.status, "rejected");
+		match(verification.checks[0]?.baseComparison?.reason ?? "", /^unavailable on the base: pnpm refused to run/u);
 	});
 });

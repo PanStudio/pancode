@@ -961,7 +961,8 @@ export interface RunHostVerificationCheck {
 	 * because it collected no test (CLI-P51): it judged nothing, so like `nothing-changed` it is sealed with exit code 0
 	 * and its output tail keeps the runner's own exit. `checkout-changed` means the checkout changed while waiting for
 	 * the verification slot or during execution (#18): it judged nothing, so it is sealed with exit code 0 and withholds
-	 * merging. Absent when it ran to a verdict.
+	 * merging. `unavailable` means the check's package manager or Node could not start (#102): sealed and withheld the
+	 * same way, with the reason and remedy as its output tail. Absent when it ran to a verdict.
 	 */
 	notRun?: HostCheckNotRunReason;
 	outputTail: string;
@@ -1017,6 +1018,7 @@ export interface RunHostVerification {
 	/**
 	 * `verified` states that every declared check passed, which is the claim
 	 * `trust-status.ts:619` turns into "validated by host-verification".
+	 * `unavailable` states that no check failed and at least one never ran because its toolchain is missing.
 	 * `not_implicated` is the batch-settled exculpation: a declared check failed
 	 * for the batch and this run's `checks` carries its non-zero exit code, but
 	 * the failure was charged elsewhere, so no validator speaks for this run.

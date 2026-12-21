@@ -42,6 +42,7 @@ import {
 } from "./merge-card.js";
 import { dispatchOwnership } from "./ownership.js";
 import { runResultReader } from "./run-result-facts.js";
+import type { RunEnvelope } from "./types.js";
 import { createWorkerApprovalWindows } from "./worker-approval-window.js";
 
 type DiscardOutcome = DispatchLandOutcome<"discarded" | "partial" | "kept" | "refused">;
@@ -177,6 +178,12 @@ function authoringRecipeId(
 		: undefined;
 }
 
+/** The run that last worked in the task worktree `runId` names: a retry reuses the worktree of the attempt it follows. */
+function lastAttemptOf(runs: ReadonlyArray<Pick<RunEnvelope, "id" | "lineage">>, runId: string): string {
+	const retry = runs.find((run) => run.lineage?.parentRunId === runId && run.lineage.attempt > 0);
+	return retry === undefined ? runId : lastAttemptOf(runs, retry.id);
+}
+
 export function createGrantDesk(rt: DispatchRuntime) {
 	const { context, options } = rt;
 	const { getEffectiveSettings, getProtectedArtifactState, monotonicNow, now, withLiveAutonomy } = rt.core;
@@ -278,9 +285,10 @@ export function createGrantDesk(rt: DispatchRuntime) {
 			return refused(error instanceof Error ? error.message : String(error));
 		}
 		const shown = landCardPin(plan);
-		const runRecord = runResultReader()(plan.runId).record;
+		const runRecord = runResultReader()(lastAttemptOf(rt.runs.ledger?.list() ?? [], plan.runId)).record;
 		const runResult = runRecord?.result;
 		const unrunPackageChecks = runResult?.state === "resolved" ? runResult.value.refusedPackageChecks : undefined;
+		const hostChecks = runResult?.state === "resolved" ? runResult.value.hostVerification?.checks : undefined;
 		let card: MergeCardOutcome;
 		try {
 			card = await mergeCardQueue(() =>
@@ -293,6 +301,7 @@ export function createGrantDesk(rt: DispatchRuntime) {
 						changed: plan.changed,
 						uncommitted: plan.uncommitted,
 						...(unrunPackageChecks !== undefined ? { unrunPackageChecks } : {}),
+						...(hostChecks !== undefined ? { hostChecks } : {}),
 					},
 				),
 			);

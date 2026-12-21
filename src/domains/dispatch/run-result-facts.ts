@@ -331,6 +331,7 @@ function validationFailureOf(
 			(check) =>
 				check.exitCode !== 0 ||
 				(check.notRun !== undefined &&
+					check.notRun !== "unavailable" &&
 					check.notRun !== "nothing-changed" &&
 					check.notRun !== "no-tests" &&
 					check.notRun !== "checkout-changed"),

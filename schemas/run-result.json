@@ -62,7 +62,8 @@
 							"uncollected_run",
 							"open_task",
 							"observation_budget",
-							"refused_check"
+							"refused_check",
+							"unavailable_check"
 						]
 					}
 				},

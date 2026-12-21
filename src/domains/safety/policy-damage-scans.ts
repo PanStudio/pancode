@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { readFileSync } from "node:fs";
 import path from "node:path";
+import { readBoundedFileSync } from "../../core/bounded-file.js";
 import { sha256Hex } from "../../core/hash.js";
 import { ToolNames } from "../../core/tool-names.js";
 import type { Classification, ClassifierCall } from "./action-classifier.js";
@@ -183,22 +183,29 @@ export function rulePackHash(rules: ReadonlyArray<DamageControlRule>): string {
 	return sha256Hex(JSON.stringify({ base }));
 }
 
+const SCRIPT_MANIFEST_MAX_BYTES = 1024 * 1024;
+
+/** The whole script name, so `test:unit/api` never previews `test:unit`. `bun test` is Bun's own runner, not a script. */
+const PACKAGE_SCRIPT_COMMAND = /^(?:(npm)\s+(?:run\s+)?|(?:pnpm|yarn)\s+(?:run\s+)?|bun\s+run\s+)([\w.:/=-]+)(?!\S)/u;
+
 export function projectScriptPreview(command: string, cwd: string): string {
-	const match = /^npm\s+(?:run\s+)?([\w:-]+)/.exec(command);
-	if (match) {
+	const [, npm, name] = PACKAGE_SCRIPT_COMMAND.exec(command) ?? [];
+	let scripts: string[] = [];
+	if (name !== undefined) {
 		try {
-			const manifest = JSON.parse(readFileSync(path.join(cwd, "package.json"), "utf8")) as {
-				scripts?: Record<string, unknown>;
-			};
-			const name = match[1] ?? "test";
-			const scripts = [`pre${name}`, name, `post${name}`].flatMap((key) =>
-				typeof manifest.scripts?.[key] === "string" ? [`${key}: ${manifest.scripts[key]}`] : [],
+			const tooLarge = () => new Error("package.json is not a readable regular file");
+			const bytes = readBoundedFileSync(path.join(cwd, "package.json"), SCRIPT_MANIFEST_MAX_BYTES, () => true, tooLarge);
+			const declared = (JSON.parse(bytes.toString("utf8")) as { scripts?: Record<string, unknown> }).scripts;
+			scripts = [`pre${name}`, name, `post${name}`].flatMap((key) =>
+				typeof declared?.[key] === "string" ? [`${key}: ${declared[key]}`] : [],
 			);
-			return `package.json scripts (repository data): ${scripts.join("; ") || "no script resolved"}`;
 		} catch {
-			return "package.json script body could not be resolved; repository code will execute.";
+			if (npm !== undefined) return "package.json script body could not be resolved; repository code will execute.";
 		}
 	}
+	// `pnpm dlx x` and other built-in commands name no script, so they keep the general warning.
+	if (scripts.length > 0 || npm !== undefined)
+		return `package.json scripts (repository data): ${scripts.join("; ") || "no script resolved"}`;
 	return `Repository command: ${command}. Its test/build files and dependencies execute with the child process permissions.`;
 }
 
