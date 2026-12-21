@@ -50,11 +50,12 @@ param(
 	[switch]$NoGui,
 	[switch]$Yes,
 	[switch]$Force,
-	[switch]$DryRun
+	[switch]$DryRun,
+	[switch]$PlainWindows
 )
 
 function Install-Pancode {
-	param($Options)
+	param($Options, $Resume = $null)
 	$ErrorActionPreference = "Stop"
 	$ProgressPreference = "SilentlyContinue"
 	# Windows PowerShell 5.1 defaults to TLS 1.0, which GitHub refuses.
@@ -183,7 +184,7 @@ function Install-Pancode {
 	if ($Options.Bundle -and $Options.IncludeClaudeSdk) { Fail "-IncludeClaudeSdk installs the Claude Agent SDK from npm, and a -Bundle install makes no network call; install without it, then run 'pancode programs install claude-sdk' when online" }
 
 	$arch = if ($env:PROCESSOR_ARCHITEW6432) { $env:PROCESSOR_ARCHITEW6432 } else { $env:PROCESSOR_ARCHITECTURE }
-	if ($arch -ne "AMD64") { Fail "no PanCode bundle for Windows on $arch; the bundle covers Windows x64. Install Node.js 24.7.0 or newer yourself, then: npm install -g $PackageName" }
+	if ($arch -ne "AMD64") { Fail "no PanCode bundle for Windows on $arch; the bundle covers Windows x64. Install Node.js 24.7.0 or newer (on Node 26, 26.15.1 or newer) yourself, then: npm install -g $PackageName" }
 	$build = "win-x64"
 	$installRoot = if ($Options.InstallDir) { $Options.InstallDir } elseif ($env:PANCODE_HOME) { Join-Path $env:PANCODE_HOME "install" } else { Join-Path $env:LOCALAPPDATA "pancode\install" }
 	$binDir = if ($Options.BinDir) { $Options.BinDir } else { Join-Path $env:USERPROFILE ".local\bin" }
@@ -231,6 +232,1693 @@ function Install-Pancode {
 	$exeLaunchFile = Join-Path $binDir "pancode.launch"
 	$bundleSource = if ($Options.Bundle) { Get-AbsolutePath $Options.Bundle } else { "PanCode $spec for $build from $ReleaseBase" }
 	if ($Options.Bundle -and -not (Test-Path -LiteralPath $bundleSource)) { Fail "-Bundle $bundleSource does not exist" }
+	$manifestFile = Join-Path $installRoot "install.json"
+
+	function Get-WslSystemPaths {
+		$sysDir = [Environment]::SystemDirectory
+		$wslExe = Join-Path $sysDir "wsl.exe"
+		$dismExe = Join-Path $sysDir "dism.exe"
+		$psExe = Join-Path $sysDir "WindowsPowerShell\v1.0\powershell.exe"
+		return [pscustomobject]@{
+			SystemDir = $sysDir
+			WslExe = $wslExe
+			WslExists = [bool](Test-Path -LiteralPath $wslExe)
+			DismExe = $dismExe
+			DismExists = [bool](Test-Path -LiteralPath $dismExe)
+			PowerShellExe = $psExe
+			PowerShellExists = [bool](Test-Path -LiteralPath $psExe)
+		}
+	}
+
+	function Get-WslHostFacts {
+		$identity = [Security.Principal.WindowsIdentity]::GetCurrent()
+		$isAdmin = [bool]([Security.Principal.WindowsPrincipal]::new($identity).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator))
+		$is64BitProcess = [Environment]::Is64BitProcess
+		$currentSid = if ($null -ne $identity.User) { [string]$identity.User.Value } else { "" }
+
+		$buildNumber = 0
+		$productType = 0
+		$lastBootUpTimeUtc = $null
+		try {
+			$os = Get-CimInstance -ClassName Win32_OperatingSystem -ErrorAction Stop
+			if ($null -ne $os) {
+				if ($null -ne $os.BuildNumber) { $buildNumber = [int]$os.BuildNumber }
+				if ($null -ne $os.ProductType) { $productType = [int]$os.ProductType }
+				if ($os.LastBootUpTime -is [datetime]) { $lastBootUpTimeUtc = $os.LastBootUpTime.ToUniversalTime() }
+			}
+		} catch {}
+
+		$partOfDomain = $false
+		$hypervisorPresent = $false
+		try {
+			$cs = Get-CimInstance -ClassName Win32_ComputerSystem -ErrorAction Stop
+			if ($null -ne $cs) {
+				if ($null -ne $cs.PartOfDomain) { $partOfDomain = [bool]$cs.PartOfDomain }
+				if ($null -ne $cs.HypervisorPresent) { $hypervisorPresent = [bool]$cs.HypervisorPresent }
+			}
+		} catch {}
+
+		$virtFirmware = $null
+		$slatEnabled = $null
+		$vmMonitorMode = $null
+		try {
+			$cpus = @(Get-CimInstance -ClassName Win32_Processor -ErrorAction Stop)
+			foreach ($cpu in $cpus) {
+				if ($null -ne $cpu.VirtualizationFirmwareEnabled -and $virtFirmware -ne $false) {
+					$virtFirmware = [bool]$cpu.VirtualizationFirmwareEnabled
+				}
+				if ($null -ne $cpu.SecondLevelAddressTranslationExtensions -and $slatEnabled -ne $false) {
+					$slatEnabled = [bool]$cpu.SecondLevelAddressTranslationExtensions
+				}
+				if ($null -ne $cpu.VMMonitorModeExtensions -and $vmMonitorMode -ne $false) {
+					$vmMonitorMode = [bool]$cpu.VMMonitorModeExtensions
+				}
+			}
+		} catch {}
+
+		$vmPlatformState = 4
+		$wslFeatureState = 4
+		try {
+			$features = @(Get-CimInstance -ClassName Win32_OptionalFeature -Filter "Name='VirtualMachinePlatform' OR Name='Microsoft-Windows-Subsystem-Linux'" -ErrorAction Stop)
+			foreach ($feat in $features) {
+				if ($feat.Name -eq "VirtualMachinePlatform" -and $null -ne $feat.InstallState) {
+					$vmPlatformState = [int]$feat.InstallState
+				} elseif ($feat.Name -eq "Microsoft-Windows-Subsystem-Linux" -and $null -ne $feat.InstallState) {
+					$wslFeatureState = [int]$feat.InstallState
+				}
+			}
+		} catch {}
+
+		$policyState = @{ Denied = $false }
+		function Test-PolicyAccessDenied($ErrRecord) {
+			if ($null -eq $ErrRecord -or $null -eq $ErrRecord.Exception) { return $false }
+			$ex = $ErrRecord.Exception
+			while ($null -ne $ex) {
+				if ($ex -is [System.Security.SecurityException] -or $ex -is [System.UnauthorizedAccessException]) { return $true }
+				$ex = $ex.InnerException
+			}
+			return $false
+		}
+		function Get-PolicyRegValue([string]$KeyPath, [string]$ValueName) {
+			try {
+				$props = Get-ItemProperty -LiteralPath $KeyPath -Name $ValueName -ErrorAction Stop
+				if ($null -ne $props -and $props.PSObject.Properties.Match($ValueName).Count -gt 0) {
+					return $props.$ValueName
+				}
+			} catch {
+				if (Test-PolicyAccessDenied $_) { $policyState.Denied = $true }
+			}
+			return $null
+		}
+		function Test-PolicyRegIntEquals([string]$KeyPath, [string]$ValueName, [int]$Expected) {
+			$val = Get-PolicyRegValue $KeyPath $ValueName
+			if ($null -eq $val) { return $false }
+			try { return ([int]$val -eq $Expected) } catch { return $false }
+		}
+
+		$mdmEnrolled = $false
+		try {
+			$enrollRoot = Get-Item -LiteralPath "HKLM:\SOFTWARE\Microsoft\Enrollments" -ErrorAction Stop
+			try {
+				foreach ($subName in @($enrollRoot.GetSubKeyNames())) {
+					try {
+						$subPath = Join-Path "HKLM:\SOFTWARE\Microsoft\Enrollments" $subName
+						$subProps = Get-ItemProperty -LiteralPath $subPath -ErrorAction Stop
+						$hasState = ($subProps.PSObject.Properties.Match("EnrollmentState").Count -gt 0) -and ($null -ne $subProps.EnrollmentState)
+						if ($hasState -and ([int]$subProps.EnrollmentState -eq 1)) {
+							$hasUpn = ($subProps.PSObject.Properties.Match("UPN").Count -gt 0) -and (-not [string]::IsNullOrWhiteSpace([string]$subProps.UPN))
+							$hasType = ($subProps.PSObject.Properties.Match("EnrollmentType").Count -gt 0) -and ($null -ne $subProps.EnrollmentType) -and (@(6, 13) -contains [int]$subProps.EnrollmentType)
+							if ($hasUpn -or $hasType) {
+								$mdmEnrolled = $true
+								break
+							}
+						}
+					} catch {}
+				}
+			} finally {
+				try { $enrollRoot.Close() } catch {}
+			}
+		} catch {
+			if (Test-PolicyAccessDenied $_) { $policyState.Denied = $true }
+		}
+
+		$wslPolicyBlocked = (
+			(Test-PolicyRegIntEquals "HKLM:\SOFTWARE\Policies\Microsoft\Windows\WSL" "AllowWSL" 0) -or
+			(Test-PolicyRegIntEquals "HKLM:\SOFTWARE\Policies\Microsoft\Windows\WSL" "AllowInboxWSL" 0) -or
+			(Test-PolicyRegIntEquals "HKLM:\SOFTWARE\Microsoft\PolicyManager\current\device\WSL" "AllowWSL" 0) -or
+			(Test-PolicyRegIntEquals "HKLM:\SOFTWARE\Microsoft\PolicyManager\current\device\WSL" "AllowInboxWSL" 0)
+		)
+		$storePolicyBlocked = (
+			(Test-PolicyRegIntEquals "HKLM:\SOFTWARE\Policies\Microsoft\WindowsStore" "RemoveWindowsStore" 1) -or
+			(Test-PolicyRegIntEquals "HKLM:\SOFTWARE\Policies\Microsoft\WindowsStore" "DisableStoreApps" 1) -or
+			(Test-PolicyRegIntEquals "HKCU:\SOFTWARE\Policies\Microsoft\WindowsStore" "RemoveWindowsStore" 1) -or
+			(Test-PolicyRegIntEquals "HKCU:\SOFTWARE\Policies\Microsoft\WindowsStore" "DisableStoreApps" 1)
+		)
+		$optionalFeaturePolicyBlocked = (
+			Test-PolicyRegIntEquals "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\Programs" "NoWindowsFeatures" 1
+		)
+		$wuBlocked = (
+			(Test-PolicyRegIntEquals "HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate" "DoNotConnectToWindowsUpdateInternetLocations" 1) -or
+			(Test-PolicyRegIntEquals "HKLM:\SOFTWARE\Policies\Microsoft\Windows\WindowsUpdate\AU" "UseWUServer" 1)
+		)
+		$runOnceBlocked = (
+			(Test-PolicyRegIntEquals "HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\Explorer" "DisableCurrentUserRunOnce" 1) -or
+			(Test-PolicyRegIntEquals "HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Policies\Explorer" "DisableCurrentUserRunOnce" 1)
+		)
+
+		$executionPolicyBlocked = $false
+		foreach ($epScope in @("MachinePolicy", "UserPolicy")) {
+			try {
+				$epVal = [string](Get-ExecutionPolicy -Scope $epScope -ErrorAction Stop)
+				if (@("Restricted", "AllSigned") -contains $epVal) { $executionPolicyBlocked = $true }
+			} catch {
+				if (Test-PolicyAccessDenied $_) { $policyState.Denied = $true }
+			}
+		}
+
+		$lxssList = New-Object System.Collections.Generic.List[string]
+		try {
+			$lxssRoot = Get-Item -LiteralPath "HKCU:\Software\Microsoft\Windows\CurrentVersion\Lxss" -ErrorAction Stop
+			try {
+				foreach ($subName in @($lxssRoot.GetSubKeyNames())) {
+					try {
+						$subPath = Join-Path "HKCU:\Software\Microsoft\Windows\CurrentVersion\Lxss" $subName
+						$subProps = Get-ItemProperty -LiteralPath $subPath -Name "DistributionName" -ErrorAction Stop
+						if ($subProps.PSObject.Properties.Match("DistributionName").Count -gt 0 -and -not [string]::IsNullOrWhiteSpace([string]$subProps.DistributionName)) {
+							[void]$lxssList.Add(([string]$subProps.DistributionName).Trim())
+						}
+					} catch {}
+				}
+			} finally {
+				try { $lxssRoot.Close() } catch {}
+			}
+		} catch {}
+
+		return [pscustomobject]@{
+			IsAdmin = $isAdmin
+			Is64BitProcess = $is64BitProcess
+			CurrentSid = $currentSid
+			BuildNumber = $buildNumber
+			ProductType = $productType
+			LastBootUpTimeUtc = $lastBootUpTimeUtc
+			PartOfDomain = $partOfDomain
+			HypervisorPresent = $hypervisorPresent
+			VirtualizationFirmwareEnabled = $virtFirmware
+			SlatEnabled = $slatEnabled
+			VmMonitorMode = $vmMonitorMode
+			VmPlatformState = $vmPlatformState
+			WslFeatureState = $wslFeatureState
+			PolicyReadDenied = [bool]$policyState.Denied
+			MdmEnrolled = $mdmEnrolled
+			WslPolicyBlocked = $wslPolicyBlocked
+			StorePolicyBlocked = $storePolicyBlocked
+			OptionalFeaturePolicyBlocked = $optionalFeaturePolicyBlocked
+			WuBlocked = $wuBlocked
+			RunOnceBlocked = $runOnceBlocked
+			ExecutionPolicyBlocked = $executionPolicyBlocked
+			LxssDistroNames = [string[]]$lxssList.ToArray()
+		}
+	}
+
+	function Invoke-WslProcess([string]$FilePath, [string[]]$ArgumentList, [byte[]]$InputBytes = $null, [int]$TimeoutMs = 15000, [switch]$Interactive) {
+		function Format-Win32Arg([string]$Arg) {
+			if ($null -eq $Arg -or $Arg.Length -eq 0) { return '""' }
+			if ($Arg -notmatch '[\s"]') { return $Arg }
+			$escaped = [regex]::Replace($Arg, '(\\*)"', '$1$1\"')
+			$escaped = [regex]::Replace($escaped, '(\\+)$', '$1$1')
+			return '"' + $escaped + '"'
+		}
+
+		$quotedArgs = New-Object System.Collections.Generic.List[string]
+		if ($null -ne $ArgumentList) {
+			foreach ($a in $ArgumentList) {
+				[void]$quotedArgs.Add((Format-Win32Arg ([string]$a)))
+			}
+		}
+
+		if ($Interactive) {
+			$psi = New-Object System.Diagnostics.ProcessStartInfo
+			$psi.FileName = $FilePath
+			$psi.Arguments = [string]::Join(" ", $quotedArgs.ToArray())
+			$psi.UseShellExecute = $false
+			$psi.CreateNoWindow = $false
+			$psi.WorkingDirectory = [Environment]::SystemDirectory
+			$psi.RedirectStandardInput = $false
+			$psi.RedirectStandardOutput = $false
+			$psi.RedirectStandardError = $false
+			$psi.EnvironmentVariables["WSL_UTF8"] = "1"
+
+			$p = New-Object System.Diagnostics.Process
+			$p.StartInfo = $psi
+			$exitCode = -1
+			try {
+				[void]$p.Start()
+				$p.WaitForExit()
+				$exitCode = [int]$p.ExitCode
+			} finally {
+				try { $p.Dispose() } catch {}
+			}
+			return [pscustomobject]@{
+				ExitCode = $exitCode
+				StdOutBytes = [byte[]]@()
+				StdErrBytes = [byte[]]@()
+				TimedOut = $false
+			}
+		}
+
+		$psi = New-Object System.Diagnostics.ProcessStartInfo
+		$psi.FileName = $FilePath
+		$psi.Arguments = [string]::Join(" ", $quotedArgs.ToArray())
+		$psi.UseShellExecute = $false
+		$psi.CreateNoWindow = $true
+		$psi.WorkingDirectory = [Environment]::SystemDirectory
+		$psi.RedirectStandardInput = $true
+		$psi.RedirectStandardOutput = $true
+		$psi.RedirectStandardError = $true
+		$psi.EnvironmentVariables["WSL_UTF8"] = "1"
+
+		$p = New-Object System.Diagnostics.Process
+		$p.StartInfo = $psi
+		$outStream = New-Object System.IO.MemoryStream
+		$errStream = New-Object System.IO.MemoryStream
+		$timedOut = $false
+		$exitCode = -1
+		$outBytes = [byte[]]@()
+		$errBytes = [byte[]]@()
+		try {
+			[void]$p.Start()
+			$outTask = $p.StandardOutput.BaseStream.CopyToAsync($outStream)
+			$errTask = $p.StandardError.BaseStream.CopyToAsync($errStream)
+			if ($null -ne $InputBytes -and $InputBytes.Length -gt 0) {
+				try {
+					$p.StandardInput.BaseStream.Write($InputBytes, 0, $InputBytes.Length)
+					$p.StandardInput.BaseStream.Flush()
+				} catch {}
+			}
+			try { $p.StandardInput.Close() } catch {}
+
+			$exited = $p.WaitForExit($TimeoutMs)
+			if (-not $exited) {
+				$timedOut = $true
+				try { $p.Kill() } catch {}
+				try { [void]$p.WaitForExit(3000) } catch {}
+			} else {
+				$exitCode = [int]$p.ExitCode
+			}
+			try { [void]$outTask.Wait(3000) } catch {}
+			try { [void]$errTask.Wait(3000) } catch {}
+			$outBytes = $outStream.ToArray()
+			$errBytes = $errStream.ToArray()
+		} finally {
+			try { $p.Dispose() } catch {}
+			try { $outStream.Dispose() } catch {}
+			try { $errStream.Dispose() } catch {}
+		}
+		return [pscustomobject]@{
+			ExitCode = $exitCode
+			StdOutBytes = $outBytes
+			StdErrBytes = $errBytes
+			TimedOut = $timedOut
+		}
+	}
+
+	function Read-WslPrompt([string]$PromptText) {
+		return (Read-Host $PromptText)
+	}
+
+	function ConvertFrom-WslBytes([byte[]]$Bytes) {
+		if ($null -eq $Bytes -or $Bytes.Length -eq 0) { return "" }
+		$text = ""
+		if ($Bytes.Length -ge 2 -and $Bytes[0] -eq 0xFF -and $Bytes[1] -eq 0xFE) {
+			$text = [Text.Encoding]::Unicode.GetString($Bytes, 2, $Bytes.Length - 2)
+		} elseif ($Bytes.Length -ge 2 -and $Bytes[0] -eq 0xFE -and $Bytes[1] -eq 0xFF) {
+			$text = [Text.Encoding]::BigEndianUnicode.GetString($Bytes, 2, $Bytes.Length - 2)
+		} else {
+			$isUtf16Le = $false
+			if ($Bytes.Length -ge 2 -and ($Bytes.Length % 2) -eq 0) {
+				$pairs = [Math]::Min([int]($Bytes.Length / 2), 64)
+				$oddNuls = 0
+				$evenNonNuls = 0
+				for ($i = 0; $i -lt $pairs; $i++) {
+					if ($Bytes[$i * 2] -ne 0) { $evenNonNuls++ }
+					if ($Bytes[$i * 2 + 1] -eq 0) { $oddNuls++ }
+				}
+				if ($evenNonNuls -gt 0 -and ($oddNuls * 2) -ge $pairs) {
+					$isUtf16Le = $true
+				}
+			}
+			if ($isUtf16Le) {
+				$text = [Text.Encoding]::Unicode.GetString($Bytes)
+			} else {
+				$utf8 = [Text.UTF8Encoding]::new($false, $false)
+				$text = $utf8.GetString($Bytes)
+			}
+		}
+		if ($text.Length -gt 0 -and $text[0] -eq [char]0xFEFF) {
+			$text = $text.Substring(1)
+		}
+		$text = $text.Replace("`0", "").Replace("`r", "")
+		return $text
+	}
+
+	function Parse-WslInventory([string]$VerboseText, [string]$QuietText, [string[]]$LxssNames, [int]$VerboseExit, [int]$QuietExit) {
+		$namePattern = '^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$'
+		$utilityPattern = '^(?i)(docker-desktop.*|rancher-desktop.*|podman.*|k3s.*)$'
+		$rowPattern = '^\s*(\*)?\s*([A-Za-z0-9][A-Za-z0-9._-]{0,63})\s+.+\s+([12])\s*$'
+
+		$lxssClean = New-Object System.Collections.Generic.List[string]
+		$lxssSet = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+		if ($null -ne $LxssNames) {
+			foreach ($n in $LxssNames) {
+				if (-not [string]::IsNullOrWhiteSpace($n)) {
+					$trimmed = $n.Trim()
+					if ($lxssSet.Add($trimmed)) { [void]$lxssClean.Add($trimmed) }
+				}
+			}
+		}
+
+		$quietNames = New-Object System.Collections.Generic.List[string]
+		$quietSet = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+		$hasAmbiguous = $false
+		$qText = if ($null -eq $QuietText) { "" } else { $QuietText }
+		foreach ($rawLine in ($qText -split "`n")) {
+			$line = $rawLine.Trim()
+			if ($line.Length -eq 0) { continue }
+			if ($line -notmatch $namePattern) {
+				$hasAmbiguous = $true
+				continue
+			}
+			if (-not $quietSet.Add($line)) {
+				$hasAmbiguous = $true
+				continue
+			}
+			[void]$quietNames.Add($line)
+		}
+
+		$verboseRows = New-Object System.Collections.Generic.List[object]
+		$verboseSet = [System.Collections.Generic.HashSet[string]]::new([System.StringComparer]::OrdinalIgnoreCase)
+		$vText = if ($null -eq $VerboseText) { "" } else { $VerboseText }
+		$vLines = New-Object System.Collections.Generic.List[string]
+		foreach ($rawLine in ($vText -split "`n")) {
+			if (-not [string]::IsNullOrWhiteSpace($rawLine)) { [void]$vLines.Add($rawLine) }
+		}
+
+		$anyVerboseRowMatch = $false
+		foreach ($vl in $vLines) {
+			if ($vl -match $rowPattern) { $anyVerboseRowMatch = $true; break }
+		}
+
+		$isCorroboratedEmpty = (
+			$VerboseExit -eq 0 -and
+			$QuietExit -eq 0 -and
+			-not $hasAmbiguous -and
+			$quietNames.Count -eq 0 -and
+			$lxssClean.Count -eq 0 -and
+			-not $anyVerboseRowMatch
+		)
+		$isEmptyBanner = ($vLines.Count -gt 0 -and ($vLines[0] -match '(?i)has no installed distributions'))
+		if ($isCorroboratedEmpty) {
+			# Localized or English empty banner corroborated by empty quiet output and empty Lxss registry.
+		} elseif ($isEmptyBanner) {
+			if ($quietNames.Count -gt 0 -or $lxssClean.Count -gt 0) {
+				$hasAmbiguous = $true
+			}
+		} elseif ($vLines.Count -eq 1) {
+			if ($anyVerboseRowMatch -or $vLines[0] -notmatch '^\s*[^\s:\.]+\s+[^\s:\.]+\s+[^\s:\.]+\s*$') {
+				$hasAmbiguous = $true
+			}
+		} elseif ($vLines.Count -gt 1) {
+			if ($vLines[0] -match $rowPattern) {
+				$hasAmbiguous = $true
+			}
+			for ($i = 1; $i -lt $vLines.Count; $i++) {
+				$rowLine = $vLines[$i]
+				if ($rowLine -match $rowPattern) {
+					$isDef = ($Matches[1] -eq "*")
+					$dName = $Matches[2]
+					$dVer = [int]$Matches[3]
+					if (-not $verboseSet.Add($dName)) {
+						$hasAmbiguous = $true
+						continue
+					}
+					[void]$verboseRows.Add([pscustomobject]@{
+						Name = $dName
+						Version = $dVer
+						IsDefault = $isDef
+						IsUtility = [bool]($dName -match $utilityPattern)
+					})
+				} else {
+					$hasAmbiguous = $true
+				}
+			}
+		}
+
+		$setsDisagree = $false
+		if ($verboseSet.Count -ne $quietSet.Count) {
+			$setsDisagree = $true
+		} else {
+			foreach ($n in $verboseSet) {
+				if (-not $quietSet.Contains($n)) { $setsDisagree = $true; break }
+			}
+		}
+		if ($lxssSet.Count -gt 0) {
+			if ($lxssSet.Count -ne $verboseSet.Count) {
+				$setsDisagree = $true
+			} else {
+				foreach ($n in $lxssSet) {
+					if (-not $verboseSet.Contains($n)) { $setsDisagree = $true; break }
+				}
+			}
+		}
+
+		$allDistros = @($verboseRows.ToArray())
+		$hasAny = ($allDistros.Count -gt 0 -or $quietNames.Count -gt 0 -or $lxssClean.Count -gt 0)
+
+		$status = "ok"
+		if ($VerboseExit -ne 0 -or $QuietExit -ne 0) {
+			$status = "error"
+		} elseif ($hasAmbiguous -or $setsDisagree) {
+			$status = "ambiguous"
+		} elseif ($quietNames.Count -eq 0 -and $verboseRows.Count -eq 0 -and $lxssClean.Count -eq 0) {
+			$status = "empty"
+		}
+
+		$eligibleList = New-Object System.Collections.Generic.List[object]
+		if ($status -eq "ok") {
+			foreach ($d in $allDistros) {
+				if (-not $d.IsUtility -and $d.Version -eq 2 -and $d.IsDefault) { [void]$eligibleList.Add($d) }
+			}
+			foreach ($d in $allDistros) {
+				if (-not $d.IsUtility -and $d.Version -eq 2 -and -not $d.IsDefault) { [void]$eligibleList.Add($d) }
+			}
+		}
+		$nonUtility = @($allDistros | Where-Object { -not $_.IsUtility })
+		$hasUtilityOnly = ($allDistros.Count -gt 0 -and $nonUtility.Count -eq 0)
+		$hasV1Only = ($nonUtility.Count -gt 0 -and (@($nonUtility | Where-Object { $_.Version -eq 2 }).Count -eq 0))
+
+		return [pscustomobject]@{
+			Status = $status
+			EligibleV2 = @($eligibleList.ToArray())
+			AllDistros = $allDistros
+			HasV1Only = $hasV1Only
+			HasUtilityOnly = $hasUtilityOnly
+			HasAnyRegistration = $hasAny
+		}
+	}
+
+	function Get-WslInventory($Paths, $Facts) {
+		$lxssNames = if ($null -ne $Facts -and $null -ne $Facts.LxssDistroNames) { [string[]]@($Facts.LxssDistroNames) } else { [string[]]@() }
+		if (-not $Paths.WslExists) {
+			if ($lxssNames.Count -eq 0) {
+				return [pscustomobject]@{
+					Status = "empty"
+					EligibleV2 = @()
+					AllDistros = @()
+					HasV1Only = $false
+					HasUtilityOnly = $false
+					HasAnyRegistration = $false
+				}
+			}
+			return [pscustomobject]@{
+				Status = "ambiguous"
+				EligibleV2 = @()
+				AllDistros = @()
+				HasV1Only = $false
+				HasUtilityOnly = $false
+				HasAnyRegistration = $true
+			}
+		}
+		try {
+			$vRes = Invoke-WslProcess -FilePath $Paths.WslExe -ArgumentList @("--list", "--verbose") -TimeoutMs 15000
+			$qRes = Invoke-WslProcess -FilePath $Paths.WslExe -ArgumentList @("--list", "--quiet") -TimeoutMs 15000
+		} catch {
+			return [pscustomobject]@{
+				Status = "error"
+				EligibleV2 = @()
+				AllDistros = @()
+				HasV1Only = $false
+				HasUtilityOnly = $false
+				HasAnyRegistration = ($lxssNames.Count -gt 0)
+			}
+		}
+		if ($vRes.TimedOut -or $qRes.TimedOut) {
+			return [pscustomobject]@{
+				Status = "error"
+				EligibleV2 = @()
+				AllDistros = @()
+				HasV1Only = $false
+				HasUtilityOnly = $false
+				HasAnyRegistration = ($lxssNames.Count -gt 0)
+			}
+		}
+		$vText = ConvertFrom-WslBytes $vRes.StdOutBytes
+		$vErr = ConvertFrom-WslBytes $vRes.StdErrBytes
+		$qText = ConvertFrom-WslBytes $qRes.StdOutBytes
+		$qErr = ConvertFrom-WslBytes $qRes.StdErrBytes
+		$parsed = Parse-WslInventory -VerboseText $vText -QuietText $qText -LxssNames $lxssNames -VerboseExit $vRes.ExitCode -QuietExit $qRes.ExitCode
+		if ($vRes.ExitCode -ne 0 -or $qRes.ExitCode -ne 0) {
+			if ($lxssNames.Count -gt 0) {
+				return [pscustomobject]@{
+					Status = "ambiguous"
+					EligibleV2 = @()
+					AllDistros = @()
+					HasV1Only = $false
+					HasUtilityOnly = $false
+					HasAnyRegistration = $true
+				}
+			}
+			$inboxStubDisabled = ($null -ne $Facts) -and (
+				($Facts.VmPlatformState -eq 2) -or
+				($Facts.VmPlatformState -ne 1 -and $Facts.WslFeatureState -eq 2)
+			)
+			$hasParsedRow = ($parsed.AllDistros.Count -gt 0) -or $parsed.HasAnyRegistration
+			if (-not $hasParsedRow) {
+				$stubRowPattern = '^\s*(\*)?\s*([A-Za-z0-9][A-Za-z0-9._-]{0,63})\s+.+\s+([12])\s*$'
+				foreach ($rl in ($vText -split "`n")) {
+					if ($rl -match $stubRowPattern) { $hasParsedRow = $true; break }
+				}
+			}
+			if (-not $hasParsedRow) {
+				$stubNamePattern = '^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$'
+				foreach ($ql in ($qText -split "`n")) {
+					$qt = $ql.Trim()
+					if ($qt.Length -gt 0 -and $qt -match $stubNamePattern) { $hasParsedRow = $true; break }
+				}
+			}
+			$combinedEmptyMsg = ($vText + "`n" + $vErr + "`n" + $qText + "`n" + $qErr)
+			if (-not $hasParsedRow -and ($inboxStubDisabled -or ($combinedEmptyMsg -match 'WSL_E_DEFAULT_DISTRO_NOT_FOUND|has no installed distributions'))) {
+				return [pscustomobject]@{
+					Status = "empty"
+					EligibleV2 = @()
+					AllDistros = @()
+					HasV1Only = $false
+					HasUtilityOnly = $false
+					HasAnyRegistration = $false
+				}
+			}
+		}
+		return $parsed
+	}
+
+	function Test-WslOfferEligible($Options, $InstallRoot, $BinDir, $ManifestFile) {
+		if ($Options.PlainWindows -or $Options.Yes -or $Options.Bundle -or $Options.Rollback -or $Options.DryRun -or $Options.LeavePrerelease) { return $false }
+		if ([bool]$Options.InstallDir -or [bool]$Options.BinDir) { return $false }
+		if ([bool]$env:PANCODE_HOME -or [bool]$env:PANCODE_CONFIG_DIR -or [bool]$env:PANCODE_DATA_DIR -or [bool]$env:PANCODE_STATE_DIR -or [bool]$env:PANCODE_CACHE_DIR) { return $false }
+		if (-not (Test-DesktopSession)) { return $false }
+		if ($null -ne $PSSenderInfo -or $Host.Name -eq "ServerRemoteHost") { return $false }
+		if (-not [Environment]::Is64BitProcess) { return $false }
+		if ($ManifestFile -and (Test-Path -LiteralPath $ManifestFile)) { return $false }
+		if ($InstallRoot) {
+			if (Test-Path -LiteralPath (Join-Path $InstallRoot ".installer-owner")) { return $false }
+			if (Test-Path -LiteralPath (Join-Path $InstallRoot ".install-lock")) { return $false }
+		}
+		return $true
+	}
+
+	function Resolve-WslCapabilityPlan($Facts, $Inventory, $Paths, [string]$Mirror, [bool]$WslStatusReady) {
+		if ($Facts.IsAdmin) {
+			return [pscustomobject]@{ Mode = "native-only"; Reason = "admin"; Distros = @() }
+		}
+		if ($Facts.BuildNumber -lt 19041 -or $Facts.ProductType -ne 1 -or -not $Facts.Is64BitProcess) {
+			return [pscustomobject]@{ Mode = "native-only"; Reason = "unsupported-os"; Distros = @() }
+		}
+		if ($Facts.WslPolicyBlocked) {
+			return [pscustomobject]@{ Mode = "native-only"; Reason = "policy-blocked"; Distros = @() }
+		}
+		if ($Inventory.Status -eq "ok" -and @($Inventory.EligibleV2).Count -gt 0) {
+			return [pscustomobject]@{ Mode = "reuse"; Reason = "existing-v2"; Distros = @($Inventory.EligibleV2) }
+		}
+		if ($Inventory.HasAnyRegistration) {
+			return [pscustomobject]@{ Mode = "native-only"; Reason = "existing-non-v2"; Distros = @() }
+		}
+		if ($Inventory.Status -ne "empty") {
+			return [pscustomobject]@{ Mode = "native-only"; Reason = "inventory-uncertain"; Distros = @() }
+		}
+		if (-not $Facts.HypervisorPresent -and ($Facts.VirtualizationFirmwareEnabled -ne $true -or $Facts.SlatEnabled -eq $false)) {
+			return [pscustomobject]@{ Mode = "native-only"; Reason = "no-virtualization"; Distros = @() }
+		}
+		if ($Facts.PartOfDomain -or $Facts.MdmEnrolled -or $Facts.PolicyReadDenied -or $Facts.StorePolicyBlocked -or $Facts.OptionalFeaturePolicyBlocked -or $Facts.WuBlocked) {
+			return [pscustomobject]@{ Mode = "native-only"; Reason = "managed-or-policy"; Distros = @() }
+		}
+		if ($Facts.VmPlatformState -eq 1 -and $Paths.WslExists -and $WslStatusReady) {
+			return [pscustomobject]@{ Mode = "provision-distro"; Reason = "platform-ready"; Distros = @() }
+		}
+		if ($Facts.RunOnceBlocked -or $Facts.ExecutionPolicyBlocked -or (-not [string]::IsNullOrWhiteSpace($Mirror)) -or (-not $Paths.WslExists -and -not $Paths.DismExists)) {
+			return [pscustomobject]@{ Mode = "native-only"; Reason = "resume-or-tooling-blocked"; Distros = @() }
+		}
+		return [pscustomobject]@{ Mode = "enable-and-provision"; Reason = "needs-enable"; Distros = @() }
+	}
+
+	function Select-WslUserChoice($CapabilityPlan) {
+		$nativeChoice = [pscustomobject]@{ Target = "Native"; Distro = $null; Action = "native" }
+		Write-Host ""
+		Write-Host "Choose how to install PanCode:"
+		Write-Host "  1) Linux (WSL 2, recommended): OS sandbox and native workers (when bubblewrap is available)."
+		if ($CapabilityPlan.Mode -eq "reuse" -and @($CapabilityPlan.Distros).Count -gt 0) {
+			$firstDistro = @($CapabilityPlan.Distros)[0]
+			Write-Host "     Reuses existing Linux: $($firstDistro.Name) (WSL 2); your existing Linux and default stay unchanged."
+		}
+		Write-Host "  2) Plain Windows: no OS sandbox; native workers stay off by default."
+		$rawChoice = Read-WslPrompt "Choice [1]"
+		if ($null -eq $rawChoice) { return $nativeChoice }
+		$choice = $rawChoice.Trim()
+		if ($choice -ne "" -and $choice -ne "1") { return $nativeChoice }
+
+		$chosenDistro = $null
+		if ($CapabilityPlan.Mode -eq "reuse") {
+			$distros = @($CapabilityPlan.Distros)
+			if ($distros.Count -eq 0) { return $nativeChoice }
+			if ($distros.Count -eq 1) {
+				$chosenDistro = [string]$distros[0].Name
+			} else {
+				Write-Host ""
+				Write-Host "Choose an existing Linux (WSL 2) distribution:"
+				for ($i = 0; $i -lt $distros.Count; $i++) {
+					$tag = if ($i -eq 0) { " (default)" } else { "" }
+					Write-Host ("  {0}) {1}{2}" -f ($i + 1), $distros[$i].Name, $tag)
+				}
+				Write-Host "  W) Plain Windows instead"
+				$dRaw = Read-WslPrompt "Distribution [1]"
+				if ($null -eq $dRaw) { return $nativeChoice }
+				$dChoice = $dRaw.Trim()
+				if ($dChoice -eq "") {
+					$chosenDistro = [string]$distros[0].Name
+				} elseif ($dChoice -match '^\d+$') {
+					$idx = [int]$dChoice
+					if ($idx -ge 1 -and $idx -le $distros.Count) {
+						$chosenDistro = [string]$distros[$idx - 1].Name
+					} else {
+						return $nativeChoice
+					}
+				} else {
+					return $nativeChoice
+				}
+			}
+		} elseif ($CapabilityPlan.Mode -in @("provision-distro", "enable-and-provision")) {
+			Write-Host ""
+			Write-Host "Choose a Linux distribution to install:"
+			Write-Host "  1) Ubuntu (default)"
+			Write-Host "  2) Debian"
+			Write-Host "  W) Plain Windows instead"
+			$dRaw = Read-WslPrompt "Distribution [1]"
+			if ($null -eq $dRaw) { return $nativeChoice }
+			$dChoice = $dRaw.Trim()
+			if ($dChoice -eq "" -or $dChoice -eq "1") {
+				$chosenDistro = "Ubuntu"
+			} elseif ($dChoice -eq "2") {
+				$chosenDistro = "Debian"
+			} else {
+				return $nativeChoice
+			}
+		} else {
+			return $nativeChoice
+		}
+
+		return [pscustomobject]@{
+			Target = "Wsl"
+			Distro = $chosenDistro
+			Action = $CapabilityPlan.Mode
+		}
+	}
+
+	function Confirm-WslPreChangeDisclosure($Selection) {
+		$isReuse = ($Selection.Action -eq "reuse")
+		$distroLabel = if ($Selection.Distro) { [string]$Selection.Distro } else { "Ubuntu" }
+		Write-Host ""
+		Write-Host "Before continuing with Linux (WSL 2) setup:"
+		if ($isReuse) {
+			Write-Host "  Download: PanCode and its runtime (~85 MB), desktop window component, and any requested SDK components."
+			Write-Host "  Disk space: at least 500 MB free inside Linux ($distroLabel) for PanCode."
+			Write-Host "  Permissions and restart: no administrator rights and no restart are needed; your existing Linux ($distroLabel) and default WSL distribution are never converted, replaced, or changed."
+		} else {
+			Write-Host "  Download: PanCode and its runtime (~85 MB), desktop window component, and any requested SDK components, plus WSL 2 and $distroLabel (~500-700 MB)."
+			Write-Host "  Disk space: at least 500 MB free inside Linux for PanCode, plus 2-3 GB free on Windows for $distroLabel."
+			Write-Host "  Permissions and restart: only the step turning on Windows WSL features asks for administrator approval via UAC; a restart may be needed, setup resumes automatically on sign-in with a self-cleaning handoff, and you will create a Linux username and password."
+		}
+		Write-Host "  Separate filesystem: Linux files, settings, credentials, and sessions live in their own WSL Linux filesystem, separate from your Windows user folder; Windows drives stay reachable under /mnt/c."
+		$ans = Read-WslPrompt "Continue with Linux (WSL 2) setup? [y/N]"
+		if ($null -eq $ans) { return $false }
+		return [bool]($ans.Trim() -match '^(?i)y(?:es)?$')
+	}
+	function Start-WslElevatedFeature([string]$FilePath, [string[]]$ArgumentList) {
+		try {
+			$proc = Start-Process -FilePath $FilePath -ArgumentList $ArgumentList -WorkingDirectory ([Environment]::SystemDirectory) -Verb RunAs -Wait -PassThru -ErrorAction Stop
+			return [pscustomobject]@{
+				ExitCode = [int]$proc.ExitCode
+				Cancelled = $false
+				Error = ""
+			}
+		} catch {
+			$ex = $_.Exception
+			while ($null -ne $ex) {
+				if ($ex -is [System.ComponentModel.Win32Exception] -and $ex.NativeErrorCode -eq 1223) {
+					return [pscustomobject]@{
+						ExitCode = -1
+						Cancelled = $true
+						Error = "UAC cancelled"
+					}
+				}
+				$ex = $ex.InnerException
+			}
+			return [pscustomobject]@{
+				ExitCode = -1
+				Cancelled = $false
+				Error = ([string]$_.Exception.Message)
+			}
+		}
+	}
+
+	function Get-WslLocalAppDataRoot {
+		try {
+			$dir = [Environment]::GetFolderPath([Environment+SpecialFolder]::LocalApplicationData)
+			if ([string]::IsNullOrWhiteSpace($dir)) { return $null }
+			if (-not [IO.Path]::IsPathRooted($dir)) { return $null }
+			if ($dir.StartsWith("\\")) { return $null }
+			if ($dir -notmatch '^[A-Za-z]:\\') { return $null }
+			$full = [IO.Path]::GetFullPath($dir).TrimEnd('\')
+			if (-not (Test-Path -LiteralPath $full -PathType Container)) { return $null }
+			$root = [IO.Path]::GetPathRoot($full)
+			if ([string]::IsNullOrWhiteSpace($root)) { return $null }
+			$drive = [IO.DriveInfo]::new($root)
+			if ($drive.DriveType -ne [IO.DriveType]::Fixed) { return $null }
+			$cur = $full
+			while (-not [string]::IsNullOrWhiteSpace($cur)) {
+				if (Test-Path -LiteralPath $cur) {
+					$attrs = [IO.File]::GetAttributes($cur)
+					if (($attrs -band [IO.FileAttributes]::ReparsePoint) -ne 0) { return $null }
+				}
+				if ($cur.TrimEnd('\') -ieq $root.TrimEnd('\')) { break }
+				$parent = [IO.Path]::GetDirectoryName($cur)
+				if ([string]::IsNullOrWhiteSpace($parent) -or $parent -ieq $cur) { break }
+				$cur = $parent
+			}
+			return $full
+		} catch {
+			return $null
+		}
+	}
+
+	function Get-WslRunOnceValue([string]$Name) {
+		if ([string]::IsNullOrWhiteSpace($Name)) { return $null }
+		$key = $null
+		try {
+			$key = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey("Software\Microsoft\Windows\CurrentVersion\RunOnce", $false)
+			if ($null -eq $key) { return $null }
+			$val = $key.GetValue($Name, $null, [Microsoft.Win32.RegistryValueOptions]::DoNotExpandEnvironmentNames)
+			if ($null -eq $val) { return $null }
+			return [string]$val
+		} catch {
+			return $null
+		} finally {
+			if ($null -ne $key) { try { $key.Dispose() } catch {} }
+		}
+	}
+
+	function Set-WslRunOnceValue([string]$Name, [string]$Value) {
+		$key = $null
+		try {
+			$key = [Microsoft.Win32.Registry]::CurrentUser.CreateSubKey("Software\Microsoft\Windows\CurrentVersion\RunOnce")
+			if ($null -eq $key) { throw "could not open RunOnce registry key" }
+			$key.SetValue($Name, $Value, [Microsoft.Win32.RegistryValueKind]::String)
+		} finally {
+			if ($null -ne $key) { try { $key.Dispose() } catch {} }
+		}
+	}
+
+	function Remove-WslRunOnceValue([string]$Name) {
+		if ([string]::IsNullOrWhiteSpace($Name)) { return }
+		$key = $null
+		try {
+			$key = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey("Software\Microsoft\Windows\CurrentVersion\RunOnce", $true)
+			if ($null -ne $key) {
+				$key.DeleteValue($Name, $false)
+			}
+		} catch {
+		} finally {
+			if ($null -ne $key) { try { $key.Dispose() } catch {} }
+		}
+	}
+
+	function Clear-WslPriorRunOnceValues {
+		$key = $null
+		try {
+			$key = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey("Software\Microsoft\Windows\CurrentVersion\RunOnce", $true)
+			if ($null -ne $key) {
+				foreach ($valName in @($key.GetValueNames())) {
+					if ($valName -cmatch '^PanCode\.WSL\.[0-9a-f]{16}$') {
+						$key.DeleteValue($valName, $false)
+					}
+				}
+			}
+		} catch {
+		} finally {
+			if ($null -ne $key) { try { $key.Dispose() } catch {} }
+		}
+	}
+
+	function Set-WslPrivateDirectoryAcl([string]$Path) {
+		$acl = Get-Acl -LiteralPath $Path
+		$acl.SetAccessRuleProtection($true, $false)
+		foreach ($existing in @($acl.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier]))) {
+			[void]$acl.RemoveAccessRule($existing)
+		}
+		$currentUserSid = [Security.Principal.WindowsIdentity]::GetCurrent().User
+		$systemSid = New-Object System.Security.Principal.SecurityIdentifier("S-1-5-18")
+		$inherit = [Security.AccessControl.InheritanceFlags]::ContainerInherit -bor [Security.AccessControl.InheritanceFlags]::ObjectInherit
+		$prop = [Security.AccessControl.PropagationFlags]::None
+		$rights = [Security.AccessControl.FileSystemRights]::FullControl
+		$allow = [Security.AccessControl.AccessControlType]::Allow
+		$acl.AddAccessRule((New-Object System.Security.AccessControl.FileSystemAccessRule($currentUserSid, $rights, $inherit, $prop, $allow)))
+		$acl.AddAccessRule((New-Object System.Security.AccessControl.FileSystemAccessRule($systemSid, $rights, $inherit, $prop, $allow)))
+		Set-Acl -LiteralPath $Path -AclObject $acl
+	}
+
+	function Get-WslUrlBytes([string]$Url, [string]$WorkDir, [string]$FileName) {
+		$out = Join-Path $WorkDir $FileName
+		Get-File $Url $out
+		return ,([IO.File]::ReadAllBytes($out))
+	}
+
+	function Get-WslBytesSha256([byte[]]$Bytes) {
+		$sha = [Security.Cryptography.SHA256]::Create()
+		try {
+			$hash = $sha.ComputeHash($Bytes)
+			return ([BitConverter]::ToString($hash).Replace("-", "").ToLowerInvariant())
+		} finally {
+			$sha.Dispose()
+		}
+	}
+
+	function New-WslResumeNonce {
+		$bytes = New-Object byte[] 8
+		$rng = [Security.Cryptography.RandomNumberGenerator]::Create()
+		try {
+			$rng.GetBytes($bytes)
+		} finally {
+			$rng.Dispose()
+		}
+		return ([BitConverter]::ToString($bytes).Replace("-", "").ToLowerInvariant())
+	}
+
+	function Remove-WslResume($Receipt) {
+		if ($null -eq $Receipt) { return }
+		try {
+			if (-not [string]::IsNullOrWhiteSpace($Receipt.RunOnceName)) {
+				Remove-WslRunOnceValue -Name ([string]$Receipt.RunOnceName)
+			}
+		} catch {}
+		foreach ($fp in @($Receipt.RunnerPath, $Receipt.StatePath)) {
+			try {
+				if (-not [string]::IsNullOrWhiteSpace($fp) -and (Test-Path -LiteralPath $fp -PathType Leaf)) {
+					$attrs = [IO.File]::GetAttributes($fp)
+					if (($attrs -band [IO.FileAttributes]::ReparsePoint) -eq 0) {
+						[IO.File]::Delete($fp)
+					}
+				}
+			} catch {}
+		}
+		try {
+			$dirPath = [string]$Receipt.Directory
+			if (-not [string]::IsNullOrWhiteSpace($dirPath) -and (Test-Path -LiteralPath $dirPath -PathType Container)) {
+				$dAttrs = [IO.File]::GetAttributes($dirPath)
+				if (($dAttrs -band [IO.FileAttributes]::ReparsePoint) -eq 0) {
+					if (@([IO.Directory]::GetFileSystemEntries($dirPath)).Length -eq 0) {
+						[IO.Directory]::Delete($dirPath, $false)
+					}
+				}
+			}
+		} catch {}
+	}
+
+	function Stage-WslResume($PlanOptions, [string]$TargetDistro, $Facts, $Paths) {
+		if ($null -eq $PlanOptions -or $null -eq $Facts -or $null -eq $Paths) { return $null }
+		if ($TargetDistro -cnotin @("Ubuntu", "Debian")) { return $null }
+		if (-not $Paths.PowerShellExists -or [string]::IsNullOrWhiteSpace($Paths.PowerShellExe)) { return $null }
+		if ([string]::IsNullOrWhiteSpace($Facts.CurrentSid)) { return $null }
+		if ($Facts.LastBootUpTimeUtc -isnot [datetime]) { return $null }
+		$verSpec = [string]$PlanOptions.VersionSpec
+		if ($verSpec -cne "latest" -and $verSpec -cnotmatch '^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$') { return $null }
+		if ([string]$PlanOptions.Auto -cnotin @("0", "1", "preserve")) { return $null }
+		if ([string]$PlanOptions.Gui -cnotin @("0", "1", "ask")) { return $null }
+
+		$localRoot = Get-WslLocalAppDataRoot
+		if ([string]::IsNullOrWhiteSpace($localRoot) -or $localRoot -match '["%\r\n\x00]') { return $null }
+
+		$nonce = New-WslResumeNonce
+		$dir = Join-Path $localRoot ("pcwsl-" + $nonce)
+		if ((Test-Path -LiteralPath $dir) -or $dir -match '["%\r\n\x00]') { return $null }
+
+		$runnerPath = Join-Path $dir "r.ps1"
+		$statePath = Join-Path $dir "state.json"
+		$runOnceName = "PanCode.WSL." + $nonce
+		$receipt = [pscustomobject]@{
+			Nonce = $nonce
+			RunOnceName = $runOnceName
+			Directory = $dir
+			RunnerPath = $runnerPath
+			StatePath = $statePath
+			StateSha256 = ""
+		}
+
+		try {
+			[void][IO.Directory]::CreateDirectory($dir)
+			Set-WslPrivateDirectoryAcl -Path $dir
+
+			$stateObj = [ordered]@{
+				schema = 1
+				nonce = $nonce
+				sid = [string]$Facts.CurrentSid
+				createdUtc = (Get-Date).ToUniversalTime().ToString("o")
+				bootUtc = $Facts.LastBootUpTimeUtc.ToUniversalTime().ToString("o")
+				distro = $TargetDistro
+				version = $verSpec
+				channel = "latest"
+				sdk = [bool]$PlanOptions.IncludeClaudeSdk
+				modifyPath = [bool]$PlanOptions.ModifyPath
+				auto = [string]$PlanOptions.Auto
+				post = [bool]$PlanOptions.Post
+				gui = [string]$PlanOptions.Gui
+				force = [bool]$PlanOptions.Force
+			}
+			$stateJson = ($stateObj | ConvertTo-Json -Compress -Depth 2)
+			$stateBytes = [Text.UTF8Encoding]::new($false).GetBytes($stateJson)
+			if ($stateBytes.Length -eq 0 -or $stateBytes.Length -gt 4096) {
+				throw "resume state size out of bounds"
+			}
+			[IO.File]::WriteAllBytes($statePath, $stateBytes)
+			$stateSha = Get-WslBytesSha256 -Bytes $stateBytes
+			$receipt.StateSha256 = $stateSha
+
+			$fnBody = (Get-Item Function:\Install-Pancode).ScriptBlock.ToString()
+			$runnerLines = @(
+				'param([string]$Digest)'
+				'function Install-Pancode {'
+				$fnBody
+				'}'
+				'$InvokedAsFile = $true'
+				'$exitCode = 0'
+				'try {'
+				'	$safeOpts = [pscustomobject]@{'
+				'		Version = ""; Channel = "latest"; Bundle = ""'
+				'		InstallDir = ""; BinDir = ""; IncludeClaudeSdk = $false; ModifyPath = $false'
+				'		NoModifyPath = $false; NoAutoUpdate = $false; AutoUpdate = $false; Rollback = $false'
+				'		LeavePrerelease = $false; NoPostInstall = $false; Gui = $false; NoGui = $false'
+				'		Yes = $false; Force = $false; DryRun = $false; PlainWindows = $false'
+				'	}'
+				'	Install-Pancode -Options $safeOpts -Resume ([pscustomobject]@{ Directory = $PSScriptRoot; Digest = $Digest })'
+				'} catch {'
+				'	$message = $_.Exception.Message'
+				'	if (-not $message.StartsWith("[install] error:")) { $message = "[install] error: $message`n$($_.InvocationInfo.PositionMessage)" }'
+				'	[Console]::Error.WriteLine($message)'
+				'	$exitCode = 1'
+				'} finally {'
+				'	if ([Environment]::UserInteractive) { try { if (-not [Console]::IsInputRedirected) { [void](Read-Host "Press Enter to close") } } catch {} }'
+				'}'
+				'if ($exitCode -ne 0) { exit $exitCode }'
+			)
+			$runnerContent = ($runnerLines -join "`r`n") + "`r`n"
+			[IO.File]::WriteAllText($runnerPath, $runnerContent, [Text.UTF8Encoding]::new($true))
+
+			$psExe = [string]$Paths.PowerShellExe
+			if ($runnerPath -match '["%\r\n\x00]' -or $psExe -match '["%\r\n\x00]') {
+				throw "unsafe characters in RunOnce command"
+			}
+			$cmd = '"' + $psExe + '" -NoProfile -ExecutionPolicy RemoteSigned -File "' + $runnerPath + '" ' + $stateSha
+			if ($cmd.Length -gt 512) {
+				throw "RunOnce command exceeds maximum length"
+			}
+
+			Clear-WslPriorRunOnceValues
+			Set-WslRunOnceValue -Name $runOnceName -Value $cmd
+			$readBack = Get-WslRunOnceValue -Name $runOnceName
+			if ($readBack -cne $cmd) {
+				throw "RunOnce readback mismatch"
+			}
+
+			return $receipt
+		} catch {
+			Remove-WslResume -Receipt $receipt
+			return $null
+		}
+	}
+
+	function Read-WslResume([string]$Directory, [string]$ExpectedDigest, $Facts) {
+		function ConvertFrom-WslIsoUtc($Value) {
+			if ($Value -is [datetime]) {
+				if ($Value.Kind -eq [DateTimeKind]::Unspecified) { return $null }
+				return $Value.ToUniversalTime()
+			}
+			if ($Value -is [string] -and $Value -match '^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$') {
+				$dt = [datetime]::MinValue
+				if ([datetime]::TryParseExact($Value, "o", [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::RoundtripKind, [ref]$dt)) {
+					return $dt.ToUniversalTime()
+				}
+				if ([datetime]::TryParse($Value, [Globalization.CultureInfo]::InvariantCulture, [Globalization.DateTimeStyles]::RoundtripKind, [ref]$dt)) {
+					return $dt.ToUniversalTime()
+				}
+			}
+			return $null
+		}
+
+		try {
+			if ([string]::IsNullOrWhiteSpace($Directory)) {
+				return [pscustomobject]@{ Valid = $false; State = $null; Reason = "missing resume directory" }
+			}
+			$leaf = [IO.Path]::GetFileName($Directory.TrimEnd('\', '/'))
+			if ($leaf -cnotmatch '^pcwsl-([0-9a-f]{16})$') {
+				return [pscustomobject]@{ Valid = $false; State = $null; Reason = "invalid resume directory name" }
+			}
+			$dirNonce = $Matches[1]
+			if ([string]::IsNullOrWhiteSpace($ExpectedDigest) -or $ExpectedDigest -cnotmatch '^[0-9a-f]{64}$') {
+				return [pscustomobject]@{ Valid = $false; State = $null; Reason = "invalid state digest" }
+			}
+			if (-not (Test-Path -LiteralPath $Directory -PathType Container)) {
+				return [pscustomobject]@{ Valid = $false; State = $null; Reason = "resume directory not found" }
+			}
+			if (([IO.File]::GetAttributes($Directory) -band [IO.FileAttributes]::ReparsePoint) -ne 0) {
+				return [pscustomobject]@{ Valid = $false; State = $null; Reason = "resume directory is a reparse point" }
+			}
+
+			$statePath = Join-Path $Directory "state.json"
+			if (-not (Test-Path -LiteralPath $statePath -PathType Leaf)) {
+				return [pscustomobject]@{ Valid = $false; State = $null; Reason = "state file not found" }
+			}
+			if (([IO.File]::GetAttributes($statePath) -band [IO.FileAttributes]::ReparsePoint) -ne 0) {
+				return [pscustomobject]@{ Valid = $false; State = $null; Reason = "state file is a reparse point" }
+			}
+			$info = [IO.FileInfo]::new($statePath)
+			if ($info.Length -le 0 -or $info.Length -gt 4096) {
+				return [pscustomobject]@{ Valid = $false; State = $null; Reason = "state file size out of bounds" }
+			}
+
+			[byte[]]$rawBytes = [IO.File]::ReadAllBytes($statePath)
+			if ($rawBytes.Length -le 0 -or $rawBytes.Length -gt 4096) {
+				return [pscustomobject]@{ Valid = $false; State = $null; Reason = "state content size out of bounds" }
+			}
+			$actualDigest = Get-WslBytesSha256 -Bytes $rawBytes
+			if ($actualDigest -cne $ExpectedDigest) {
+				return [pscustomobject]@{ Valid = $false; State = $null; Reason = "state digest mismatch" }
+			}
+
+			$jsonText = [Text.UTF8Encoding]::new($false, $true).GetString($rawBytes)
+			$obj = $jsonText | ConvertFrom-Json
+			if ($null -eq $obj) {
+				return [pscustomobject]@{ Valid = $false; State = $null; Reason = "empty state object" }
+			}
+
+			$expectedKeys = @("schema", "nonce", "sid", "createdUtc", "bootUtc", "distro", "version", "channel", "sdk", "modifyPath", "auto", "post", "gui", "force")
+			$actualKeys = @($obj.PSObject.Properties | ForEach-Object { $_.Name })
+			if ($actualKeys.Count -ne $expectedKeys.Count) {
+				return [pscustomobject]@{ Valid = $false; State = $null; Reason = "unexpected state schema keys" }
+			}
+			foreach ($k in $expectedKeys) {
+				if ($actualKeys -cnotcontains $k) {
+					return [pscustomobject]@{ Valid = $false; State = $null; Reason = "missing state key $k" }
+				}
+			}
+
+			if ((-not ($obj.schema -is [int] -or $obj.schema -is [long])) -or ([int]$obj.schema -ne 1)) {
+				return [pscustomobject]@{ Valid = $false; State = $null; Reason = "unsupported state schema" }
+			}
+			if (($obj.nonce -isnot [string]) -or ($obj.nonce -cne $dirNonce)) {
+				return [pscustomobject]@{ Valid = $false; State = $null; Reason = "nonce mismatch" }
+			}
+			if ($null -eq $Facts -or [string]::IsNullOrWhiteSpace($Facts.CurrentSid) -or ($obj.sid -isnot [string]) -or ($obj.sid -cne [string]$Facts.CurrentSid)) {
+				return [pscustomobject]@{ Valid = $false; State = $null; Reason = "account SID mismatch" }
+			}
+
+			$createdDt = ConvertFrom-WslIsoUtc $obj.createdUtc
+			if ($null -eq $createdDt) {
+				return [pscustomobject]@{ Valid = $false; State = $null; Reason = "invalid createdUtc timestamp" }
+			}
+			$age = (Get-Date).ToUniversalTime() - $createdDt
+			if ($age.TotalMinutes -lt -5 -or $age.TotalHours -gt 48) {
+				return [pscustomobject]@{ Valid = $false; State = $null; Reason = "resume state expired" }
+			}
+
+			$recordedBoot = ConvertFrom-WslIsoUtc $obj.bootUtc
+			if ($null -eq $recordedBoot -or $Facts.LastBootUpTimeUtc -isnot [datetime]) {
+				return [pscustomobject]@{ Valid = $false; State = $null; Reason = "invalid bootUtc timestamp" }
+			}
+			if ([Math]::Abs(($Facts.LastBootUpTimeUtc.ToUniversalTime() - $recordedBoot).TotalSeconds) -le 5) {
+				return [pscustomobject]@{ Valid = $false; State = $null; Reason = "system has not restarted since staging" }
+			}
+
+			if (($obj.distro -isnot [string]) -or ($obj.distro -cnotin @("Ubuntu", "Debian"))) {
+				return [pscustomobject]@{ Valid = $false; State = $null; Reason = "invalid target distribution" }
+			}
+			if (($obj.version -isnot [string]) -or (($obj.version -cne "latest") -and ($obj.version -cnotmatch '^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$'))) {
+				return [pscustomobject]@{ Valid = $false; State = $null; Reason = "invalid version specification" }
+			}
+			if (($obj.channel -isnot [string]) -or ($obj.channel -cne "latest")) {
+				return [pscustomobject]@{ Valid = $false; State = $null; Reason = "invalid channel" }
+			}
+			if (($obj.sdk -isnot [bool]) -or ($obj.modifyPath -isnot [bool]) -or ($obj.post -isnot [bool]) -or ($obj.force -isnot [bool])) {
+				return [pscustomobject]@{ Valid = $false; State = $null; Reason = "invalid boolean option in state" }
+			}
+			if (($obj.auto -isnot [string]) -or ($obj.auto -cnotin @("0", "1", "preserve"))) {
+				return [pscustomobject]@{ Valid = $false; State = $null; Reason = "invalid auto-update option" }
+			}
+			if (($obj.gui -isnot [string]) -or ($obj.gui -cnotin @("0", "1", "ask"))) {
+				return [pscustomobject]@{ Valid = $false; State = $null; Reason = "invalid desktop option" }
+			}
+
+			return [pscustomobject]@{ Valid = $true; State = $obj; Reason = "" }
+		} catch {
+			return [pscustomobject]@{ Valid = $false; State = $null; Reason = ([string]$_.Exception.Message) }
+		}
+	}
+
+	function Test-WslStatusReady($Paths) {
+		if ($null -eq $Paths -or -not $Paths.WslExists) { return $false }
+		try {
+			$res = Invoke-WslProcess -FilePath $Paths.WslExe -ArgumentList @("--status") -TimeoutMs 15000
+			return (-not $res.TimedOut -and $res.ExitCode -eq 0)
+		} catch {
+			return $false
+		}
+	}
+
+	function Enable-WslPlatform($Facts, $Paths, $ResumeReceipt) {
+		$hasNoDistro = $false
+		if ($Paths.WslExists) {
+			try {
+				$helpRes = Invoke-WslProcess -FilePath $Paths.WslExe -ArgumentList @("--help") -TimeoutMs 10000
+				if (-not $helpRes.TimedOut) {
+					$helpText = (ConvertFrom-WslBytes $helpRes.StdOutBytes) + "`n" + (ConvertFrom-WslBytes $helpRes.StdErrBytes)
+					if ($helpText -match '--no-distribution') { $hasNoDistro = $true }
+				}
+			} catch {}
+		}
+
+		$exe = ""
+		$argv = @()
+		if ($Paths.WslExists -and $hasNoDistro) {
+			$exe = $Paths.WslExe
+			$argv = @("--install", "--no-distribution")
+		} elseif ($Paths.DismExists) {
+			$exe = $Paths.DismExe
+			$argList = New-Object System.Collections.Generic.List[string]
+			[void]$argList.Add("/Online")
+			[void]$argList.Add("/Enable-Feature")
+			if ($Facts.VmPlatformState -ne 1) { [void]$argList.Add("/FeatureName:VirtualMachinePlatform") }
+			if ($Facts.WslFeatureState -ne 1) { [void]$argList.Add("/FeatureName:Microsoft-Windows-Subsystem-Linux") }
+			if ($argList.Count -eq 2) { [void]$argList.Add("/FeatureName:VirtualMachinePlatform") }
+			[void]$argList.Add("/All")
+			[void]$argList.Add("/NoRestart")
+			$argv = [string[]]$argList.ToArray()
+		} else {
+			Remove-WslResume -Receipt $ResumeReceipt
+			WarnOptional "Required Windows feature tools were not found; continuing with Plain Windows install."
+			return "Native"
+		}
+
+		$elev = Start-WslElevatedFeature -FilePath $exe -ArgumentList $argv
+		if ($elev.Cancelled) {
+			Remove-WslResume -Receipt $ResumeReceipt
+			WarnOptional "Administrator approval was declined; continuing with Plain Windows install."
+			return "Native"
+		}
+		if ($elev.ExitCode -eq 3010) {
+			Ok "Windows WSL 2 features were enabled; a restart is required to finish setup."
+			Say "Restart Windows to finish enabling WSL 2. PanCode Linux setup will continue automatically after you sign back in."
+			Say "To install on Plain Windows instead, run: & ([scriptblock]::Create((irm https://pancode.dev/install.ps1))) -PlainWindows"
+			return "PendingReboot"
+		}
+		if ($elev.ExitCode -eq 0) {
+			$postFacts = Get-WslHostFacts
+			if ($null -ne $postFacts -and $postFacts.VmPlatformState -eq 1 -and (Test-WslStatusReady $Paths)) {
+				Remove-WslResume -Receipt $ResumeReceipt
+				return "Ready"
+			}
+			Ok "Windows WSL 2 features were enabled; a restart is required to activate WSL 2."
+			Say "Restart Windows to finish enabling WSL 2. PanCode Linux setup will continue automatically after you sign back in."
+			Say "To install on Plain Windows instead, run: & ([scriptblock]::Create((irm https://pancode.dev/install.ps1))) -PlainWindows"
+			return "PendingReboot"
+		}
+
+		Remove-WslResume -Receipt $ResumeReceipt
+		WarnOptional "Enabling Windows WSL features failed (exit $($elev.ExitCode)); continuing with Plain Windows install."
+		return "Native"
+	}
+
+	function Install-WslDistribution($Paths, $Facts, [string]$TargetDistro) {
+		if ($TargetDistro -cnotin @("Ubuntu", "Debian")) { return $null }
+		if ($null -eq $Paths -or -not $Paths.WslExists) { return $null }
+		Say "Windows will install $TargetDistro without administrator rights and prompt for a new Linux username and password."
+		Say "If a Linux shell opens after creating your user, type 'exit' so PanCode setup continues."
+		try {
+			$installRes = Invoke-WslProcess -FilePath $Paths.WslExe -ArgumentList @("--install", "-d", $TargetDistro) -Interactive
+			if ($null -eq $installRes) { return $null }
+		} catch {
+			return $null
+		}
+		$postFacts = Get-WslHostFacts
+		$inv = Get-WslInventory -Paths $Paths -Facts $postFacts
+		if ($inv.Status -ne "ok" -or @($inv.EligibleV2).Count -eq 0) { return $null }
+		$elig = @($inv.EligibleV2)
+		foreach ($d in $elig) {
+			if ([string]$d.Name -ieq $TargetDistro) { return [string]$d.Name }
+		}
+		if ($elig.Count -eq 1 -and ([string]$elig[0].Name).StartsWith($TargetDistro + "-", [StringComparison]::OrdinalIgnoreCase)) {
+			return [string]$elig[0].Name
+		}
+		return $null
+	}
+
+	function Test-WslEnvironment($Paths, [string]$Distro) {
+		$probeCmd = @(
+			'printf "uid=%s\n" "$(id -u 2>/dev/null || echo 0)"'
+			'printf "home=%s\n" "${HOME:-}"'
+			'if [ -n "${HOME:-}" ] && [ -d "$HOME" ] && [ -w "$HOME" ]; then echo home_w=1; else echo home_w=0; fi'
+			'printf "os=%s\n" "$(uname -s 2>/dev/null || true)"'
+			'printf "arch=%s\n" "$(uname -m 2>/dev/null || true)"'
+			'gv=$(getconf GNU_LIBC_VERSION 2>/dev/null | awk ''{print $2}'' || true); if [ -z "$gv" ]; then gv=$(ldd --version 2>&1 | head -n 1 | awk ''{for(i=1;i<=NF;i++) if($i ~ /^[0-9]+\.[0-9]+$/) v=$i} END{print v}'' || true); fi; if printf "%s\n" "$gv" | awk -F. ''($1+0 > 2) || ($1+0 == 2 && $2+0 >= 28) {ok=1} END{exit !ok}''; then echo glibc_ok=1; else echo glibc_ok=0; fi'
+			'if grep -qiE "microsoft-standard-WSL2|WSL2" /proc/version 2>/dev/null || uname -r 2>/dev/null | grep -qi "WSL2"; then echo wsl2=1; else echo wsl2=0; fi'
+			'if command -v bash >/dev/null 2>&1; then echo bash=1; else echo bash=0; fi'
+			'if command -v tar >/dev/null 2>&1; then echo tar=1; else echo tar=0; fi'
+			'if command -v gzip >/dev/null 2>&1; then echo gzip=1; else echo gzip=0; fi'
+			'if command -v sha256sum >/dev/null 2>&1 || command -v shasum >/dev/null 2>&1 || command -v openssl >/dev/null 2>&1; then echo sha=1; else echo sha=0; fi'
+			'if command -v curl >/dev/null 2>&1 || command -v wget >/dev/null 2>&1; then echo dl=1; else echo dl=0; fi'
+			'if command -v bwrap >/dev/null 2>&1; then echo bwrap=1; else echo bwrap=0; fi'
+			'if command -v apt-get >/dev/null 2>&1; then echo apt=1; else echo apt=0; fi'
+			'if command -v sudo >/dev/null 2>&1; then echo sudo=1; else echo sudo=0; fi'
+		) -join '; '
+
+		function Invoke-WslEnvProbe {
+			try {
+				$probeBytes = [Text.UTF8Encoding]::new($false).GetBytes($probeCmd + "`n")
+				$res = Invoke-WslProcess -FilePath $Paths.WslExe -ArgumentList @("-d", $Distro, "--exec", "/bin/sh", "-s") -InputBytes $probeBytes -TimeoutMs 15000
+				if ($res.TimedOut -or $res.ExitCode -ne 0) { return $null }
+				$text = ConvertFrom-WslBytes $res.StdOutBytes
+				$m = @{}
+				foreach ($line in ($text -split "`n")) {
+					if ($line -match '^([a-z0-9_]+)=(.*)$') {
+						$m[$Matches[1]] = $Matches[2].Trim()
+					}
+				}
+				return $m
+			} catch {
+				return $null
+			}
+		}
+
+		function Test-WslEnvCoreValid($Map) {
+			if ($null -eq $Map) { return "Linux probe failed" }
+			if (-not $Map.ContainsKey("uid") -or $Map["uid"] -notmatch '^\d+$' -or [int]$Map["uid"] -eq 0) { return "default Linux user is root" }
+			if (-not $Map.ContainsKey("home") -or -not ([string]$Map["home"]).StartsWith("/") -or $Map["home"] -eq "/root" -or $Map["home_w"] -ne "1") { return "Linux home directory is not writable" }
+			if ($Map["os"] -ne "Linux") { return "unexpected Linux OS" }
+			if ($Map["arch"] -ne "x86_64") { return "unsupported Linux architecture" }
+			if ($Map["glibc_ok"] -ne "1") { return "glibc 2.28 or newer is required" }
+			if ($Map["wsl2"] -ne "1") { return "distribution is not running on WSL 2" }
+			return ""
+		}
+
+		$map = Invoke-WslEnvProbe
+		$coreErr = Test-WslEnvCoreValid $map
+		if ($coreErr) {
+			return [pscustomobject]@{ Ready = $false; HasBwrap = $false; Reason = $coreErr }
+		}
+
+		$allowlist = @("bash", "tar", "gzip", "curl", "ca-certificates", "bubblewrap")
+		$missingList = New-Object System.Collections.Generic.List[string]
+		if ($map["bash"] -ne "1") { [void]$missingList.Add("bash") }
+		if ($map["tar"] -ne "1") { [void]$missingList.Add("tar") }
+		if ($map["gzip"] -ne "1") { [void]$missingList.Add("gzip") }
+		if ($map["dl"] -ne "1") {
+			[void]$missingList.Add("curl")
+			[void]$missingList.Add("ca-certificates")
+		}
+		if ($map["bwrap"] -ne "1") { [void]$missingList.Add("bubblewrap") }
+
+		$pkgs = @($missingList.ToArray() | Where-Object { $allowlist -contains $_ } | Select-Object -Unique)
+		if ($pkgs.Count -gt 0 -and $map["apt"] -eq "1" -and $map["sudo"] -eq "1") {
+			Say ("Missing Linux packages in " + $Distro + ": " + ($pkgs -join ", "))
+			$ans = Read-WslPrompt ("Install missing Linux packages now using sudo apt-get in $Distro? [y/N]")
+			if ($null -ne $ans -and ($ans.Trim() -match '^(?i)y(?:es)?$')) {
+				$aptCmd = "sudo apt-get update && sudo apt-get install -y " + ($pkgs -join " ")
+				try {
+					$aptRes = Invoke-WslProcess -FilePath $Paths.WslExe -ArgumentList @("-d", $Distro, "--exec", "/bin/sh", "-c", $aptCmd) -Interactive
+					[void]$aptRes
+				} catch {}
+				$map = Invoke-WslEnvProbe
+				$coreErr = Test-WslEnvCoreValid $map
+				if ($coreErr) {
+					return [pscustomobject]@{ Ready = $false; HasBwrap = $false; Reason = $coreErr }
+				}
+			}
+		}
+
+		if ($map["bash"] -ne "1" -or $map["tar"] -ne "1" -or $map["gzip"] -ne "1" -or $map["dl"] -ne "1" -or $map["sha"] -ne "1") {
+			return [pscustomobject]@{ Ready = $false; HasBwrap = $false; Reason = "missing required Linux tools" }
+		}
+
+		if ($map["bwrap"] -ne "1") {
+			Say "PanCode's OS sandbox in Linux needs bubblewrap (bwrap), which is not installed in $Distro."
+			$bAns = Read-WslPrompt ("Continue installing PanCode in Linux ($Distro) without bubblewrap for now? [y/N]")
+			if ($null -eq $bAns -or ($bAns.Trim() -notmatch '^(?i)y(?:es)?$')) {
+				return [pscustomobject]@{ Ready = $false; HasBwrap = $false; Reason = "bubblewrap not installed" }
+			}
+		}
+
+		return [pscustomobject]@{ Ready = $true; HasBwrap = ($map["bwrap"] -eq "1"); Reason = "" }
+	}
+
+	function Get-VerifiedLinuxInstaller([string]$VersionSpec, [string]$ReleaseBaseUrl, [string]$ChannelBaseUrl) {
+		$workDir = Join-Path ([IO.Path]::GetTempPath()) ("pancode-wsl-dl-" + (New-WslResumeNonce).Substring(0, 8))
+		[void][IO.Directory]::CreateDirectory($workDir)
+		try {
+			$resolved = $VersionSpec
+			if ($resolved -eq "latest") {
+				[byte[]]$latestBytes = Get-WslUrlBytes -Url ($ChannelBaseUrl.TrimEnd("/") + "/latest") -WorkDir $workDir -FileName "latest"
+				$latestText = [Text.UTF8Encoding]::new($false).GetString($latestBytes)
+				if ($latestText.Length -gt 0 -and $latestText[0] -eq [char]0xFEFF) { $latestText = $latestText.Substring(1) }
+				$firstLine = ($latestText -split "`r?`n" | Where-Object { -not [string]::IsNullOrWhiteSpace($_) } | Select-Object -First 1)
+				$resolved = if ($null -ne $firstLine) { $firstLine.Trim() } else { "" }
+			}
+			if ([string]::IsNullOrWhiteSpace($resolved) -or $resolved -cnotmatch '^\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?$') {
+				throw "invalid resolved version '$resolved'"
+			}
+
+			$relBase = $ReleaseBaseUrl.TrimEnd("/")
+			[byte[]]$sumsBytes = Get-WslUrlBytes -Url ("$relBase/v$resolved/SHA256SUMS") -WorkDir $workDir -FileName "SHA256SUMS"
+			[byte[]]$shBytes = Get-WslUrlBytes -Url ("$relBase/v$resolved/install.sh") -WorkDir $workDir -FileName "install.sh"
+
+			$sumsText = [Text.UTF8Encoding]::new($false).GetString($sumsBytes)
+			if ($sumsText.Length -gt 0 -and $sumsText[0] -eq [char]0xFEFF) { $sumsText = $sumsText.Substring(1) }
+			$matchedHashes = New-Object System.Collections.Generic.List[string]
+			foreach ($rawLine in ($sumsText -split "`n")) {
+				$line = $rawLine.TrimEnd("`r")
+				if ($line -match '^([0-9a-fA-F]{64})\s+\*?install\.sh$') {
+					[void]$matchedHashes.Add($Matches[1].ToLowerInvariant())
+				}
+			}
+			if ($matchedHashes.Count -ne 1) {
+				throw "SHA256SUMS did not contain a unique entry for install.sh"
+			}
+			$expectedSha = $matchedHashes[0]
+			$actualSha = Get-WslBytesSha256 -Bytes $shBytes
+			if ($actualSha -cne $expectedSha) {
+				throw "install.sh SHA-256 verification failed"
+			}
+
+			return [pscustomobject]@{
+				Version = $resolved
+				ScriptBytes = $shBytes
+				Sha256 = $actualSha
+			}
+		} finally {
+			Remove-Item -LiteralPath $workDir -Recurse -Force -ErrorAction SilentlyContinue
+		}
+	}
+
+	function Invoke-WslInstall($Paths, [string]$Distro, [byte[]]$ShBytes, $PlanOptions, [string]$Mirror) {
+		$argv = New-Object System.Collections.Generic.List[string]
+		[void]$argv.Add("-d")
+		[void]$argv.Add($Distro)
+		[void]$argv.Add("--exec")
+		[void]$argv.Add("/usr/bin/env")
+
+		if (-not [string]::IsNullOrWhiteSpace($Mirror)) {
+			if ($Mirror -match '[\x00-\x1F\x7F"''\s]' -or $Mirror -notmatch '^(?i)(https?|file)://') {
+				WarnOptional "Unsupported release mirror URL for Linux setup; continuing with Plain Windows install."
+				return "Native"
+			}
+			$linuxMirror = $Mirror
+			if ($Mirror.StartsWith("file://", [StringComparison]::OrdinalIgnoreCase)) {
+				$localPath = ([uri]$Mirror).LocalPath
+				$wpRes = Invoke-WslProcess -FilePath $Paths.WslExe -ArgumentList @("-d", $Distro, "--exec", "wslpath", "-u", $localPath) -TimeoutMs 10000
+				if ($wpRes.TimedOut -or $wpRes.ExitCode -ne 0) {
+					WarnOptional "Could not map local release mirror path into Linux ($Distro); continuing with Plain Windows install."
+					return "Native"
+				}
+				$wslPath = (ConvertFrom-WslBytes $wpRes.StdOutBytes).Trim()
+				if (-not $wslPath.StartsWith("/") -or $wslPath -match '[\x00-\x1F\x7F]') {
+					WarnOptional "Invalid mapped release mirror path in Linux ($Distro); continuing with Plain Windows install."
+					return "Native"
+				}
+				$linuxMirror = "file://" + $wslPath
+			}
+			[void]$argv.Add("PANCODE_RELEASE_MIRROR=" + $linuxMirror)
+		}
+
+		[void]$argv.Add("/bin/sh")
+		[void]$argv.Add("-s")
+		[void]$argv.Add("--")
+		[void]$argv.Add("--yes")
+		[void]$argv.Add("--channel")
+		[void]$argv.Add("latest")
+		if (-not [string]::IsNullOrWhiteSpace($PlanOptions.VersionSpec) -and $PlanOptions.VersionSpec -ne "latest") {
+			[void]$argv.Add("--version")
+			[void]$argv.Add([string]$PlanOptions.VersionSpec)
+		}
+		if ($PlanOptions.IncludeClaudeSdk) { [void]$argv.Add("--include-claude-sdk") }
+		if ($PlanOptions.ModifyPath) { [void]$argv.Add("--modify-path") } else { [void]$argv.Add("--no-modify-path") }
+		if ($PlanOptions.Auto -eq "1") { [void]$argv.Add("--auto-update") } elseif ($PlanOptions.Auto -eq "0") { [void]$argv.Add("--no-auto-update") }
+		if (-not $PlanOptions.Post) { [void]$argv.Add("--no-post-install") }
+		if ($PlanOptions.Gui -ne "0") { [void]$argv.Add("--gui") } else { [void]$argv.Add("--no-gui") }
+		if ($PlanOptions.Force) { [void]$argv.Add("--force") }
+
+		$res = Invoke-WslProcess -FilePath $Paths.WslExe -ArgumentList ([string[]]$argv.ToArray()) -InputBytes $ShBytes -TimeoutMs 600000
+		$stdoutText = ConvertFrom-WslBytes $res.StdOutBytes
+		$stderrText = ConvertFrom-WslBytes $res.StdErrBytes
+		if (-not [string]::IsNullOrEmpty($stdoutText)) {
+			Write-Host ($stdoutText.TrimEnd("`n"))
+		}
+		if (-not [string]::IsNullOrEmpty($stderrText)) {
+			[Console]::Error.WriteLine($stderrText.TrimEnd("`n"))
+		}
+
+		if ($res.TimedOut -or $res.ExitCode -ne 0) {
+			WarnOptional "Installing PanCode inside Linux ($Distro) did not complete (exit $($res.ExitCode)); any partial Linux files remain inside $Distro. Continuing with Plain Windows install."
+			return "Native"
+		}
+
+		$sandboxSummary = "OS sandbox status could not be confirmed; run '~/.local/bin/pancode version --sandbox' inside $Distro to check."
+		try {
+			$sbBytes = [Text.UTF8Encoding]::new($false).GetBytes('HOME_BIN="${HOME}/.local/bin/pancode"; if [ -x "$HOME_BIN" ]; then "$HOME_BIN" version --sandbox 2>/dev/null; fi' + "`n")
+			$sbRes = Invoke-WslProcess -FilePath $Paths.WslExe -ArgumentList @("-d", $Distro, "--exec", "/bin/sh", "-s") -InputBytes $sbBytes -TimeoutMs 10000
+			if (-not $sbRes.TimedOut -and $sbRes.ExitCode -eq 0) {
+				$sbText = (ConvertFrom-WslBytes $sbRes.StdOutBytes).Trim()
+				if (-not [string]::IsNullOrWhiteSpace($sbText)) {
+					if ($sbText -match '(?i)(bwrap|bubblewrap)' -and $sbText -notmatch '(?i)(unavailable|disabled|none|missing)') {
+						$sandboxSummary = "OS sandbox is active inside Linux ($Distro)."
+					} elseif ($sbText -match '(?i)(unavailable|disabled|none|missing)') {
+						$sandboxSummary = "OS sandbox is not active inside Linux ($Distro); install bubblewrap in Linux to enable it."
+					} else {
+						$sandboxSummary = "OS sandbox check in Linux ($Distro): " + (($sbText -split "`n")[0].Trim())
+					}
+				}
+			}
+		} catch {}
+
+		Ok "PanCode is installed in Linux (WSL 2: $Distro)"
+		Say "Run: wsl.exe -d $Distro, then ~/.local/bin/pancode"
+		if ($PlanOptions.Gui -ne "0" -and ($stdoutText -match '(?i)Start Menu')) {
+			Say "Desktop shortcut: Start Menu (PanCode)"
+		}
+		Say $sandboxSummary
+		return "Installed"
+	}
+
+	function Invoke-WslSetup($Options, $Resume) {
+		$wslAuto = if ($Options.NoAutoUpdate -or $env:PANCODE_AUTO_UPDATE -eq "0") { "0" } elseif ($env:PANCODE_AUTO_UPDATE -eq "1") { "1" } else { "preserve" }
+		if ($Options.AutoUpdate) { $wslAuto = "1" }
+		$planOpts = [pscustomobject]@{
+			VersionSpec = [string]$spec
+			IncludeClaudeSdk = [bool]$Options.IncludeClaudeSdk
+			ModifyPath = [bool]$modifyPath
+			Auto = [string]$wslAuto
+			Post = (-not [bool]$Options.NoPostInstall)
+			Gui = [string]$installGui
+			Force = [bool]$Options.Force
+		}
+
+		if ($null -ne $Resume) {
+			$resumeDir = if ($null -ne $Resume.Directory) { [string]$Resume.Directory } else { "" }
+			$resumeDigest = if ($null -ne $Resume.Digest) { [string]$Resume.Digest } else { "" }
+			$dirLeaf = if (-not [string]::IsNullOrWhiteSpace($resumeDir)) { [IO.Path]::GetFileName($resumeDir.TrimEnd('\', '/')) } else { "" }
+			$runOnceName = if ($dirLeaf -cmatch '^pcwsl-([0-9a-f]{16})$') { "PanCode.WSL." + $Matches[1] } else { "" }
+			if ($runOnceName) { Remove-WslRunOnceValue -Name $runOnceName }
+			$cleanupReceipt = [pscustomobject]@{
+				RunOnceName = $runOnceName
+				Directory = $resumeDir
+				RunnerPath = if (-not [string]::IsNullOrWhiteSpace($resumeDir)) { Join-Path $resumeDir "r.ps1" } else { "" }
+				StatePath = if (-not [string]::IsNullOrWhiteSpace($resumeDir)) { Join-Path $resumeDir "state.json" } else { "" }
+			}
+			try {
+				if ($manifestFile -and (Test-Path -LiteralPath $manifestFile)) {
+					WarnOptional "PanCode is already installed on Windows; leaving the existing installation unchanged."
+					return "Installed"
+				}
+				$paths = Get-WslSystemPaths
+				$facts = Get-WslHostFacts
+				$readRes = Read-WslResume -Directory $resumeDir -ExpectedDigest $resumeDigest -Facts $facts
+				if (-not $readRes.Valid) {
+					WarnOptional ("Could not resume Linux (WSL 2) setup (" + $readRes.Reason + "); continuing with Plain Windows install using safe defaults.")
+					return "Native"
+				}
+				$state = $readRes.State
+				$planOpts.VersionSpec = [string]$state.version
+				$planOpts.IncludeClaudeSdk = [bool]$state.sdk
+				$planOpts.ModifyPath = [bool]$state.modifyPath
+				$planOpts.Auto = [string]$state.auto
+				$planOpts.Post = [bool]$state.post
+				$planOpts.Gui = [string]$state.gui
+				$planOpts.Force = [bool]$state.force
+				$Options.Version = if ($planOpts.VersionSpec -ne "latest") { $planOpts.VersionSpec } else { "" }
+				$Options.IncludeClaudeSdk = $planOpts.IncludeClaudeSdk
+				$Options.ModifyPath = $planOpts.ModifyPath
+				$Options.NoModifyPath = (-not $planOpts.ModifyPath)
+				$Options.AutoUpdate = ($planOpts.Auto -eq "1")
+				$Options.NoAutoUpdate = ($planOpts.Auto -eq "0")
+				$Options.NoPostInstall = (-not $planOpts.Post)
+				$Options.Gui = ($planOpts.Gui -eq "1")
+				$Options.NoGui = ($planOpts.Gui -eq "0")
+				$Options.Force = $planOpts.Force
+				Set-Variable -Scope 1 -Name spec -Value $planOpts.VersionSpec
+				Set-Variable -Scope 1 -Name installGui -Value $planOpts.Gui
+				Set-Variable -Scope 1 -Name modifyPath -Value $planOpts.ModifyPath
+				Set-Variable -Scope 1 -Name bundleSource -Value "PanCode $($planOpts.VersionSpec) for $build from $ReleaseBase"
+
+				if ($facts.IsAdmin -or $facts.WslPolicyBlocked -or $facts.PartOfDomain -or $facts.MdmEnrolled -or $facts.PolicyReadDenied) {
+					WarnOptional "System policy or session state does not allow automated Linux (WSL 2) setup; continuing with Plain Windows install."
+					return "Native"
+				}
+
+				$statusReady = Test-WslStatusReady -Paths $paths
+				$inv = Get-WslInventory -Paths $paths -Facts $facts
+				$targetDistro = $null
+				if ($inv.Status -eq "ok" -and @($inv.EligibleV2).Count -gt 0) {
+					$elig = @($inv.EligibleV2)
+					$targetDistro = [string]$elig[0].Name
+					foreach ($d in $elig) {
+						if ([string]$d.Name -ieq [string]$state.distro) { $targetDistro = [string]$d.Name; break }
+					}
+				} elseif ($inv.Status -eq "empty" -and -not $inv.HasAnyRegistration -and $statusReady -and $facts.VmPlatformState -eq 1 -and $paths.WslExists) {
+					$targetDistro = Install-WslDistribution -Paths $paths -Facts $facts -TargetDistro ([string]$state.distro)
+					if ([string]::IsNullOrWhiteSpace($targetDistro)) {
+						WarnOptional "Could not finish setting up $($state.distro) in WSL 2; continuing with Plain Windows install."
+						return "Native"
+					}
+				} else {
+					WarnOptional "WSL 2 is not ready after restart; continuing with Plain Windows install."
+					return "Native"
+				}
+
+				$envRes = Test-WslEnvironment -Paths $paths -Distro $targetDistro
+				if (-not $envRes.Ready) {
+					WarnOptional ("Linux environment in " + $targetDistro + " is not ready (" + $envRes.Reason + "); continuing with Plain Windows install.")
+					return "Native"
+				}
+
+				$verified = $null
+				try {
+					$verified = Get-VerifiedLinuxInstaller -VersionSpec $planOpts.VersionSpec -ReleaseBaseUrl $ReleaseBase -ChannelBaseUrl $ChannelBase
+				} catch {
+					WarnOptional ("Could not download or verify Linux installer (" + $_.Exception.Message + "); continuing with Plain Windows install.")
+					return "Native"
+				}
+				return (Invoke-WslInstall -Paths $paths -Distro $targetDistro -ShBytes $verified.ScriptBytes -PlanOptions $planOpts -Mirror $mirror)
+			} finally {
+				Remove-WslResume -Receipt $cleanupReceipt
+			}
+		}
+
+		if (-not (Test-WslOfferEligible -Options $Options -InstallRoot $installRoot -BinDir $binDir -ManifestFile $manifestFile)) {
+			return "Native"
+		}
+		$paths = Get-WslSystemPaths
+		$facts = Get-WslHostFacts
+		if ($facts.IsAdmin) {
+			WarnOptional "Running from an elevated PowerShell installs into this account's profile; restart in normal PowerShell for Linux (WSL 2) setup. Continuing with Plain Windows install."
+			return "Native"
+		}
+
+		$inv = Get-WslInventory -Paths $paths -Facts $facts
+		$statusReady = Test-WslStatusReady -Paths $paths
+		$cap = Resolve-WslCapabilityPlan -Facts $facts -Inventory $inv -Paths $paths -Mirror $mirror -WslStatusReady $statusReady
+		if ($cap.Mode -eq "native-only") {
+			if ($cap.Reason -eq "existing-non-v2") {
+				Say "Existing WSL distribution(s) were left unchanged (no eligible WSL 2 Linux found); continuing with Plain Windows install."
+			} elseif ($cap.Reason -in @("policy-blocked", "managed-or-policy")) {
+				Say "This PC's policy does not allow automated WSL 2 setup; continuing with Plain Windows install."
+			}
+			return "Native"
+		}
+
+		$sel = Select-WslUserChoice -CapabilityPlan $cap
+		if ($sel.Target -ne "Wsl") { return "Native" }
+		if (-not (Confirm-WslPreChangeDisclosure -Selection $sel)) {
+			Say "Continuing with Plain Windows install."
+			return "Native"
+		}
+
+		$targetDistro = $null
+		if ($sel.Action -eq "enable-and-provision") {
+			$receipt = Stage-WslResume -PlanOptions $planOpts -TargetDistro ([string]$sel.Distro) -Facts $facts -Paths $paths
+			if ($null -eq $receipt) {
+				WarnOptional "Could not register automatic post-restart resume; continuing with Plain Windows install."
+				return "Native"
+			}
+			$en = Enable-WslPlatform -Facts $facts -Paths $paths -ResumeReceipt $receipt
+			if ($en -eq "PendingReboot") { return "PendingReboot" }
+			if ($en -ne "Ready") { return "Native" }
+
+			$postFacts = Get-WslHostFacts
+			$postInv = Get-WslInventory -Paths $paths -Facts $postFacts
+			if ($postInv.Status -eq "ok" -and @($postInv.EligibleV2).Count -gt 0) {
+				$targetDistro = [string]@($postInv.EligibleV2)[0].Name
+			} elseif ($postInv.Status -eq "empty" -and -not $postInv.HasAnyRegistration) {
+				$targetDistro = Install-WslDistribution -Paths $paths -Facts $postFacts -TargetDistro ([string]$sel.Distro)
+			} else {
+				WarnOptional "Existing or uncertain WSL state was found after enabling features; continuing with Plain Windows install."
+				return "Native"
+			}
+			if ([string]::IsNullOrWhiteSpace($targetDistro)) {
+				WarnOptional "Could not finish setting up $($sel.Distro) in WSL 2; continuing with Plain Windows install."
+				return "Native"
+			}
+		} elseif ($sel.Action -eq "provision-distro") {
+			$reFacts = Get-WslHostFacts
+			$reInv = Get-WslInventory -Paths $paths -Facts $reFacts
+			if ($reInv.Status -ne "empty" -or $reInv.HasAnyRegistration) {
+				WarnOptional "Existing or uncertain WSL state was found; continuing with Plain Windows install."
+				return "Native"
+			}
+			$targetDistro = Install-WslDistribution -Paths $paths -Facts $reFacts -TargetDistro ([string]$sel.Distro)
+			if ([string]::IsNullOrWhiteSpace($targetDistro)) {
+				WarnOptional "Could not finish setting up $($sel.Distro) in WSL 2; continuing with Plain Windows install."
+				return "Native"
+			}
+		} else {
+			$targetDistro = [string]$sel.Distro
+		}
+
+		$envRes = Test-WslEnvironment -Paths $paths -Distro $targetDistro
+		if (-not $envRes.Ready) {
+			WarnOptional ("Linux environment in " + $targetDistro + " is not ready (" + $envRes.Reason + "); continuing with Plain Windows install.")
+			return "Native"
+		}
+
+		$verified = $null
+		try {
+			$verified = Get-VerifiedLinuxInstaller -VersionSpec $planOpts.VersionSpec -ReleaseBaseUrl $ReleaseBase -ChannelBaseUrl $ChannelBase
+		} catch {
+			WarnOptional ("Could not download or verify Linux installer (" + $_.Exception.Message + "); continuing with Plain Windows install.")
+			return "Native"
+		}
+		return (Invoke-WslInstall -Paths $paths -Distro $targetDistro -ShBytes $verified.ScriptBytes -PlanOptions $planOpts -Mirror $mirror)
+	}
+
+	$wslOutcome = "Native"
+	try {
+		$wslOutcome = Invoke-WslSetup -Options $Options -Resume $Resume
+	} catch {
+		WarnOptional ("Linux (WSL 2) setup could not complete (" + ($_.Exception.Message) + "); continuing with Plain Windows install.")
+		$wslOutcome = "Native"
+	}
+	if ($wslOutcome -eq "Installed" -or $wslOutcome -eq "PendingReboot") { return }
 
 	Say "platform:     Windows $build (PowerShell $($PSVersionTable.PSVersion))"
 	Say "bundle:       $bundleSource"
@@ -261,7 +1949,6 @@ function Install-Pancode {
 		return
 	}
 
-	$manifestFile = Join-Path $installRoot "install.json"
 	if ($Options.Rollback -and -not (Test-Path -LiteralPath $manifestFile)) { Fail "no installer manifest at $manifestFile; nothing to roll back" }
 	# The topmost directories this run creates; a run that ends with no installation removes them again.
 	function Get-CreatedTop([string]$Path) {
@@ -895,7 +2582,7 @@ for (const entry of fs.readdirSync(parent)) {
 			if ($envKey) { $envKey.Dispose() }
 		}
 		$onCurrentPath = Path-Contains $env:Path $binDir
-		$run = if (-not $InvokedAsFile -and $onCurrentPath) { "pancode" } else { "& '" + $launcher.Replace("'", "''") + "'" }
+		$run = if (-not [bool]$InvokedAsFile -and $onCurrentPath) { "pancode" } else { "& '" + $launcher.Replace("'", "''") + "'" }
 		if (-not $modifyPath -and -not $onCurrentPath) { Say "PATH changes disabled; use the launcher commands below." }
 
 		$guiReady = $false
@@ -1050,7 +2737,7 @@ try {
 		InstallDir = $InstallDir; BinDir = $BinDir; IncludeClaudeSdk = [bool]$IncludeClaudeSdk; ModifyPath = [bool]$ModifyPath
 		NoModifyPath = [bool]$NoModifyPath; NoAutoUpdate = [bool]$NoAutoUpdate; AutoUpdate = [bool]$AutoUpdate; Rollback = [bool]$Rollback
 		LeavePrerelease = [bool]$LeavePrerelease; NoPostInstall = [bool]$NoPostInstall; Gui = [bool]$Gui; NoGui = [bool]$NoGui
-		Yes = [bool]$Yes; Force = [bool]$Force; DryRun = [bool]$DryRun
+		Yes = [bool]$Yes; Force = [bool]$Force; DryRun = [bool]$DryRun; PlainWindows = [bool]$PlainWindows
 	})
 } catch {
 	# An installer refusal is one line with its fix, as on Linux; anything else keeps its position for a bug report.

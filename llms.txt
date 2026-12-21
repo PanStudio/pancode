@@ -10,7 +10,7 @@ PanCode is a product of PanStudio. It needs no account and no root, and sends no
 - Install on native Windows in PowerShell: `irm https://pancode.dev/install.ps1 | iex`
 - Install with npm (Node.js 24.7 or newer): `npm install -g @panstudio/pancode`
 - Connect a model in a project: `pancode configure`; open PanCode from your app menu for the PanCode window, run `pancode` in any terminal, run `/web` inside a session to open that session in your browser (or print its address where no browser can open), or run `pancode gui --open` for the web workspace.
-- Current release: v0.9.12. Source: https://github.com/PanStudio/pancode. License: PanCode License 1.0.
+- Current release: v0.9.13. Source: https://github.com/PanStudio/pancode. License: PanCode License 1.0.
 
 ## Start
 
@@ -26,7 +26,7 @@ PanCode is a product of PanStudio. It needs no account and no root, and sends no
 - [Sandbox and safety](https://pancode.dev/docs/guide/sandbox-and-safety.html): What a sandboxed command may do, what it hides, and when PanCode asks you.
 - [Save and resume work](https://pancode.dev/docs/guide/context-continuity.html): Resume conversations, manage context, and prepare a handoff.
 - [Memory and lessons](https://pancode.dev/docs/guide/proactive-memory.html): See what PanCode remembers, approve lessons, or turn memory off.
-- [The PanCode window, panels, files and the Board](https://pancode.dev/docs/guide/panes-and-files.html): Use the PanCode window with Home, side rails, agent tabs, attach, files and the Board.
+- [The PanCode window, panels, files and the Board](https://pancode.dev/docs/guide/panes-and-files.html): Use the PanCode window native sidebar, Home, agent tabs and panes, mux leads, attach, files and the Board.
 - [The desktop app](https://pancode.dev/docs/guide/gui.html): Open the desktop alpha, keep tasks in one window, and read the Session column.
 - [Data analytics with PanCode](https://pancode.dev/docs/guide/analytics.html): Profile tables with the data tool, install the data-analytics pack, and inspect results on the board.
 - [Keep results in PanStore](https://pancode.dev/docs/guide/panstore.html): Keep datasets and results outside the working tree, with a record of where each came from.
@@ -81,7 +81,7 @@ PanCode is a product of PanStudio. It needs no account and no root, and sends no
 - [Share a workspace and project rules across sessions](https://pancode.dev/tutorials/share-a-folder-with-a-teammate-or-a-second-terminal.html): Use the same working directory from two sessions. See which files and settings are shared, and which credentials and approvals stay with the user.
 - [Configure a team or lab from one setup file](https://pancode.dev/tutorials/set-up-a-lab-from-one-setup-file.html): Share the model and gateway settings your team needs in one YAML file. Each person reviews the destination and supplies their own credentials.
 - [Keep named files on approved model routes](https://pancode.dev/tutorials/information-flow-rules.html): Choose the connections that may receive a source file or tool result. Review the policy and see what happens to a request outside it.
-- [Draft a redacted bug report](https://pancode.dev/tutorials/report-a-problem-without-leaking-your-machine.html): Draft a bug report on your machine. Inspect the redacted text and any diagnostic bundle before choosing how to share them.
+- [Draft a redacted bug report](https://pancode.dev/tutorials/report-a-problem-without-leaking-your-machine.html): Draft redacted bug reports on your machine. Review one draft or a batch and any diagnostic bundle before choosing how to send them.
 - [Use diffusion models in the terminal](https://pancode.dev/tutorials/diffusion-models.html): Watch a Mercury diffusion model revise its answer in terminal chat. Use the same connection for workers that receive an ordinary text stream.
 - [Verify a numerical change with tolerances](https://pancode.dev/tutorials/temperature-calibration.html): Run the tests for a temperature converter and inspect the tolerance that keeps floating-point rounding from failing the absolute-zero check.
 - [Pre-register a benchmark before measuring](https://pancode.dev/tutorials/pre-register-a-benchmark.html): Set tolerances, environment pins and verdict rules in .pancode/validation.yaml before measuring, then optimize under those gates.
@@ -89,7 +89,7 @@ PanCode is a product of PanStudio. It needs no account and no root, and sends no
 - [Poll and convene multi-agent councils](https://pancode.dev/tutorials/ask-several-agents-at-once.html): Poll several agents for independent votes, or let a council discuss one question and ask a judge to combine the answers.
 - [Run a multi-stage playbook from plan to commit](https://pancode.dev/tutorials/run-a-playbook-and-land-it.html): Hand one task to the sdlc playbook. Follow it from planning through tests and review, then inspect the commits it leaves on your branch.
 - [Dispatch workers to remote SSH hosts](https://pancode.dev/tutorials/run-workers-on-another-machine.html): Keep the conversation on your laptop while a worker runs elsewhere. Register a host, check its project setup and send it one task.
-- [Run overnight work on a remote host](https://pancode.dev/tutorials/run-work-overnight-on-a-remote-host.html): Start a background worker on an SSH host and close your laptop. Collect what it finished in the same session and land its branch in the morning.
+- [Run overnight work on a remote host](https://pancode.dev/tutorials/run-work-overnight-on-a-remote-host.html): Start a background worker on an SSH host and close your laptop. Recover its encrypted spool after a restart and land its branch in the morning.
 - [Search by meaning and record worker runs](https://pancode.dev/tutorials/semantic-context-and-recordings.html): Find code and past runs with a local embedding model. Save a redacted terminal recording when you need to revisit a worker's session.
 - [Keep artifacts outside Git in PanStore](https://pancode.dev/tutorials/keep-results-in-the-project-store.html): Save a result outside Git with a name your scripts and workers can use. Check whether the file has changed and grant a worker one output tag.
 - [Run a metric campaign and blind model arena](https://pancode.dev/tutorials/run-a-research-campaign-and-a-blind-arena.html): Keep a measured improvement only when the correctness checks pass. Compare model answers in a separate blind vote before you reveal their names.

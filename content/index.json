@@ -80,6 +80,7 @@
     "headings": [
       "Ask for a bounded change",
       "Understand permission requests",
+      "Metered API calls",
       "What the sandbox hides",
       "Verify using your project's checks",
       "How tools reach the model",
@@ -98,6 +99,7 @@
       "What the sandbox hides",
       "Commands that leave the sandbox",
       "Stricter or looser",
+      "Metered API call approval",
       "Project configuration and /trust"
     ],
     "url": "/docs/guide/sandbox-and-safety.html"
@@ -111,6 +113,7 @@
       "Pick up a conversation",
       "Find sessions from the shell",
       "Keep long work focused",
+      "Cross-session recall and Home map",
       "Recover an interrupted handoff"
     ],
     "url": "/docs/guide/context-continuity.html"
@@ -126,6 +129,7 @@
       "See and approve lessons",
       "Turn it off or route it elsewhere",
       "Settings",
+      "Home map and background compaction",
       "Choose a cheap or local background model",
       "Cost and budget"
     ],
@@ -135,11 +139,11 @@
     "path": "guide/panes-and-files.md",
     "title": "The PanCode window, panels, files and the Board",
     "group": "Everyday use",
-    "excerpt": "Use the PanCode window with Home, side rails, agent tabs, attach, files and the Board.",
+    "excerpt": "Use the PanCode window native sidebar, Home, agent tabs and panes, mux leads, attach, files and the Board.",
     "headings": [
       "The PanCode window",
-      "Panos at home and the side rail",
-      "Agent tabs and panes",
+      "Panos at home and the native sidebar",
+      "Agent tabs, panes and multiplexers",
       "The window folder hook",
       "Attach to a running session",
       "Move between panels",
@@ -199,6 +203,7 @@
       "Write your own prompts and skills",
       "Command reference",
       "Review before installing",
+      "Verify the remote index",
       "Trust project packages",
       "Refresh a running session"
     ],
@@ -212,6 +217,7 @@
     "headings": [
       "Delegate a focused task",
       "Follow the work",
+      "Route, share, and plan in parallel",
       "Permissions, sandbox, and merges",
       "Run a playbook when you need one",
       "Compete, score and share a budget",
@@ -350,6 +356,7 @@
     "headings": [
       "Prefer the Settings Center",
       "Know where a change is saved",
+      "Notable user and context keys",
       "Look up an exact key"
     ],
     "url": "/docs/guide/configuration-reference.html"
@@ -436,6 +443,7 @@
     "headings": [
       "See the agents",
       "Shipped agents",
+      "Coordinate parallel agents",
       "Add your own",
       "What validation rejects"
     ],
