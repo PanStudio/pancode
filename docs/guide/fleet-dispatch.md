@@ -358,7 +358,7 @@ The [machine switcher](gui.md#switching-machines) uses the SSH host list of the 
 
 ### Exact client installation
 
-The host needs Node.js >=24.7 and npm on its noninteractive SSH PATH. PanCode can
+The host needs Node.js `>=24.7.0 <26 || >=26.15.1` (excluding Node 26.0.0 through 26.15.0) and npm on its noninteractive SSH PATH. PanCode can
 install the exact package this client runs at user level:
 
 ```sh
@@ -496,6 +496,16 @@ fleet hosts (`fleet.hosts`) over LAN or Tailscale (use
 `pancode fleet hosts discover` to list your own Tailscale computers and SSH config aliases) to scale workers across
 machines.
 
+#### Multiplexer leads (`herdr`, `tmux`, and Zellij)
+
+When a lead session runs in a TTY, [`bindTerminal`](../../src/session-control/terminal-binding.ts) resolves a `TerminalBinding` for tab and pane operations (`terminal` and cross-session launches). Inside the PanCode window, native window control is always preferred first. Outside the PanCode window, `TerminalBinding` adapts an attended terminal multiplexer to the polling `PantermClient` contract in this order:
+
+1. **`herdr`**: bound when outer `herdr` coordinates are present and the session is not already inside a managed `herdr` ref ([control-client.ts](../../src/lib/herdr/control-client.ts)). Target panes must run a POSIX shell (`sh`, `bash`, `dash`, or `zsh`).
+2. **`tmux`**: bound when `TMUX` and a numeric `TMUX_PANE` (`%<digits>`) are set ([tmux-client.ts](../../src/lib/mux/tmux-client.ts)). All queries and mutations target the pinned socket and session (`$S`), refuse operations on windows linked across multiple sessions, refuse sending keys while `synchronize-panes` is enabled or after a pane has exited, and reject tmux format expansion sequences or `;` command separators in metadata.
+3. **`zellij` (0.40+)**: bound when `ZELLIJ_SESSION_NAME` or an active `ZELLIJ` variable is set ([zellij-client.ts](../../src/lib/mux/zellij-client.ts)). The adapter targets `--session <name>` explicitly, parses bounded `dump-layout` KDL while excluding plugin panes, and fails closed on focus-only mutations (`rename-tab`, `close-tab`, `close-pane`, `write-chars`) unless explicit stable-ID targeting flags are probed and verified.
+
+All three multiplexer adapters preserve relocated PanCode home variables (`PANCODE_CONFIG_DIR`, `PANCODE_DATA_DIR`, `PANCODE_STATE_DIR`, `PANCODE_CACHE_DIR`, plus `PANCODE_INTEROP_HOME`, `PANCODE_AUTO_UPDATE`, and `TMPDIR`) without exposing sensitive launch tokens (`PANCODE_MAIL_LAUNCH`, `PANCODE_WORKER_CONTROL_TOKEN`) on command lines: `herdr` passes them in its RPC environment map (`buildLaunchEnv` in [control-client.ts](../../src/lib/herdr/control-client.ts)), while `tmux` and `zellij` pass them through private `0700`/`0600` one-shot Node `--env-file` files ([common.ts](../../src/lib/mux/common.ts)). Every multiplexer adapter reports unsupported for `hide`, `show`, `resize`, and `hidden` tabs. Zellij additionally reports unsupported for pane geometry (`layout`), split `ratio`, focusing an inactive pane, and resetting an automatic tab title.
+
 #### Bare `pancode` over `ssh -tt`
 
 If you launch bare `pancode` directly over `ssh -tt` (not inside `tmux`,
@@ -516,7 +526,7 @@ laptop sleeping:
 2. Run `pancode` and ask Panos to launch the work on that host in the
    background.
 3. Close the lid. The work keeps running on the host while the laptop sleeps.
-4. Back at the laptop, PanCode reconnects to the host, and Panos collects the
+4. Back at the laptop, PanCode reconnects to the host using [Single-host SSH recovery](#single-host-ssh-recovery), and Panos collects the
    finished run and offers to land it.
 5. Run `pancode fleet hosts setup --all --yes` before the next dispatch, so
    each host checkout fast-forwards to the commit you landed.
@@ -678,9 +688,9 @@ Placement and admission are separate, deterministic authorities:
    no deadline waits until capacity frees or it is canceled; `routing.deadlineMs`
    or an assignment deadline gives it one.
 
-The durable admission state file (`dispatch-admission.json` under the state
-directory) owns global and per-host leases, heartbeats, reservation transfer, retry
-rebinding and the operator drain. Each member (a top-level run, or one fleet step
+The durable admission state file (`dispatch-admission.json`, schema version 2, under the state
+directory; [capacity-lease.ts](../../src/domains/dispatch/capacity-lease.ts)) owns global and per-host capacity leases (`ownerPid`, `processBirthToken`, `endpointKey`, `cacheLane`, `heartbeatAt`, and `expiresAt`), cross-process reservations, reservation transfer, retry
+rebinding, and the operator drain. Each member (a top-level run, or one fleet step
 with its retries) holds its own capacity lease keyed by its own control root rather
 than sharing the fleet root, so sibling fleet members each hold their own slot and
 plan member and count against the plan peak. A parallel wave wider than free
@@ -996,6 +1006,15 @@ that lacks these fields is refused as unreadable, with its path; remove it once 
 that checkout. The lease remains held until the last
 writer settles, including writers collected from detached batches. Read-only
 runs never acquire it.
+
+Within a single parallel dispatch call, [`writerSetConflict`](../../src/domains/dispatch/writer-set.ts) checks every pair of non-worktree writers before any worker launches. Writers in one batch must declare disjoint `intent.write_roots` (or isolate into their own `worktree: true` task worktrees) and must not share a canonical result-contract file (`architect-plan` or `artifact-report`). Overlapping or undeclared write roots, or two writers requiring the same canonical contract path, fail admission with `writer_set_conflict:`.
+
+Parallel `architect` plan runs use selectable plan destinations ([intent-compatibility.ts](../../src/domains/dispatch/intent-compatibility.ts), [architect.md](../../src/domains/agents/builtins/architect.md)). For writable `architect` dispatches outside gate verdict and council roles (and without a coordinator contract override), the default contract `.pancode/artifacts/PLAN.md` can move under `.pancode/artifacts/` per task:
+
+- Declare disjoint `intent.write_roots` under `.pancode/artifacts/` on each task, such as `[".pancode/artifacts/a"]` and `[".pancode/artifacts/b"]`. When `intent.expected_outputs` is omitted, a subdirectory root resolves to `<root>/PLAN.md` and a `.md` file root resolves to that file.
+- Or declare one explicit file strictly under `.pancode/artifacts/` in `intent.expected_outputs` covered by `intent.write_roots` (for example `.pancode/artifacts/a/PLAN.md` or `.pancode/artifacts/a.md`).
+- When the selected contract path differs from the default `.pancode/artifacts/PLAN.md`, `architect` passes that exact `path` to `artifact(kind="plan", path=...)`.
+- Two parallel `architect` runs that still resolve to `.pancode/artifacts/PLAN.md` (or any colliding canonical path), paths outside `.pancode/artifacts/`, ambiguous multi-file destinations, or symlink redirections outside the canonical `.pancode/artifacts/` directory are refused before spawn. To keep a single shared destination, serialize attached writers with `writers: 1` or use `worktree: true` where supported.
 
 ### Declared step scope
 
@@ -1352,13 +1371,24 @@ files on the host before retrying, merging or deleting them. A local imported
 branch is also recoverable through the existing task-worktree guidance. Remote
 cleanup runs only after successful guarded application and checks ownership,
 commit identity and a clean tree again; a changed remote tree is preserved.
-There is no automatic remote branch recovery or deletion after a crash.
+Disrupted SSH links and home restarts are handled through [Single-host SSH recovery](#single-host-ssh-recovery), while held conflicts still require manual inspection rather than automatic remote branch deletion.
 
 The initial source checkouts must match at a clean baseline. This return path
 transfers commits from an admitted task; it does not synchronize arbitrary
 repositories. After a successful local merge, `pancode fleet hosts setup --all
 --yes` fast-forwards each clean host checkout to the new baseline before the
 next dispatch.
+
+### Single-host SSH recovery
+
+Single-host SSH recovery v1 preserves in-flight and completed remote SSH worker outputs across dropped links, laptop sleep, and home orchestrator restarts ([delivery-codec.ts](../../src/lib/worker-wire/delivery-codec.ts), [delivery-state.ts](../../src/domains/dispatch/delivery-state.ts), [delivery-recovery.ts](../../src/domains/dispatch/delivery-recovery.ts)):
+
+- **Encrypted 4-lane spool:** The remote worker writes encrypted delivery records across four lanes (`bulk`, `stderr`, `inbox`, and `work`, backing `bulk.ndjson`, `stderr.log`, `inbox.ndjson`, `work.bundle.enc`, and `work-files.enc`). Each lane key is derived via HKDF-SHA256 with domain info `pancode/ssh-delivery/v1/<lane>`, and every record is encrypted with AES-256-GCM.
+- **Durable home state and restart recovery:** Home-side custody records persist under `<stateDir>/runs/<runId>/` (`delivery.json`, `receipt-key.pem`, AES-256-GCM wrapped `token.enc`, exclusive `recovery.claim`, `stage/seed.enc`, and `stage/return.enc`). On startup, recovery scans `<stateDir>/runs/*` before legacy orphan cleanup so recoverable SSH runs are never closed as stalled or reaped. Each run resumes from its strongest verified durable evidence on disk, dialing pinned `--attach` with exponential backoff without relaunching the worker.
+- **Write-ahead recoverable work application (`apply-intent.json`):** Returned edits land through a write-ahead intent record in `<stateDir>/runs/<runId>/apply-intent.json` (`planned`, `applied`, or `held`), fsynced before mutating the local worktree ([delivery-return.ts](../../src/domains/dispatch/delivery-return.ts)). Rather than applying as a single all-or-nothing transaction, a clean pre-image writes `phase: "planned"`, runs a Git fast-forward (`git merge --ff-only`), publishes separate staged files individually with atomic file writes, verifies the resulting `HEAD`, tree, and file hashes, and records `phase: "applied"`. If a crash interrupts after the fast-forward while a `planned` intent is on disk and each separate file matches either its pre-image or post-image hash, partial-crash recovery publishes the remaining files, verifies the post-image, and records `phase: "applied"`. Failure, cancellation, drift, dirty working trees, incomplete export, or unaccounted remote work persist `phase: "held"` and preserve both copies without reset, stash, or overwrite.
+- **Ed25519 post-seal deletion receipt:** Remote spool deletion never rests on stream EOF or in-memory state. The home host signs an Ed25519 deletion receipt only after re-reading and verifying the locally sealed telemetry directly from disk (`journal.jsonl`, `sealed.json`, `bundle.json`, the resolved `run-result` object, and the unique `run.settled` record carrying matching `deliveryId` and `rootDigest`; [delivery-receipt.ts](../../src/domains/dispatch/delivery-receipt.ts)).
+- **8-hour suspend-inclusive boot-clock expiry:** Finalized remote spools expire after 8 hours (`DELIVERY_TTL_MS`), measured strictly on the host's suspend-inclusive boot clock (`boot_id` and `/proc/uptime` on Linux; `kern.bootsessionuuid` or `kern.boottime` with uptime on macOS; [detach-expiry.ts](../../src/worker/detach-expiry.ts)), never wall-clock time. A reboot (`boot_changed`), unavailable clock, or clock rollback fails closed as `unknown_age`, and a detached tokenless expiry sweeper purges expired spools and tombstones.
+- **`safeToStop` gating and operator notice:** [`projectDeliveryStatus`](../../src/domains/dispatch/delivery-status.ts) computes `safeToStop` solely from verified durable facts, never a cached boolean. It emits the exact notice `"This job no longer needs the rented host"` only when `phase` is `confirmed`, `receipt.state` is `confirmed` with `receipt.root` matching `rootDigest`, both `sealDigest` and `settlementDigest` are non-null, `work.state` is not `awaiting`, and zero unaccounted or unreturned work remains (for writable jobs with a frozen work-return policy, `unaccountedWork` must be `false` and `unreturnedCount` must be `0`). The projection never claims the whole host is idle when other jobs run on it, never recommends automatic shutdown, and notes that continuing disk or volume charges may still apply.
 
 ### Typed intent and host-run verification
 
@@ -1615,6 +1645,18 @@ reports, the findings taken from their run records. The same text is on the resu
 `agent ledger (0 entries, sequence 0)`.
 
 Run records do not record ledger contributions.
+
+Non-isolated collectives that share a ledger also share coordination and result entries across collective boundaries unless `shareAcrossCollectives` is `false` ([audience.ts](../../src/domains/agentives/audience.ts)). Member readers see their own collective plus shared entry kinds (`collective.open`, `collective.close`, `member.join`, `finding`, `claim`, `release`, `message`, `review`, `attempt.end`, and `submission`) from sibling non-isolated collectives, subject to round barriers and information-flow restrictions.
+
+### Cross-session agent mail, workspace sharing, and task watching
+
+Sessions coordinate directly through the `agents` tool across both local sessions and registered fleet hosts ([agents-surface.ts](../../src/tools/agents-surface.ts), [agents.ts](../../src/tools/agents.ts), [mail-reach.ts](../../src/domains/agentives/mail-reach.ts)):
+
+- **Workspace-wide peer messaging vs one-hop task control:** Live sessions in the same trusted canonical workspace may exchange `send` and `reply` messages as workspace peers (`workspace-peer (message only)` in `action="list"`). Task control (`assign`, task receipts, `close`, starting or stopping child sessions, remote status watching, and urgent foreground command interruption) stays strictly one hop between a direct creator and its direct children. Unrelated sessions in different or unknown workspaces appear as `read-only` and are refused on every send and control operation, because direct creator and child relationships take precedence over workspace comparison.
+- **Urgent mail and active child tool progress:** Explicit `urgent: true` on `agents` `send` or `reply` interrupts an active foreground `bash` or `run_script` command on the recipient only when sent by that session's direct creator or the operator (never a workspace peer, receipt, or ordinary steer; [mail-delivery.ts](../../src/session-control/mail-delivery.ts), [bash.ts](../../src/tools/bash.ts), [run-script.ts](../../src/tools/run-script.ts)). The stopped command returns `bash: stopped for urgent creator/operator mail; output may be partial; read the steer before retrying` (or the `run_script:` equivalent). Each live session also writes an owner-fenced sidecar at `<state>/mailbox/<sessionId>/active-tool.json` (throttled at 1000 ms for output-byte updates; [mail-tool-activity.ts](../../src/domains/agentives/mail-tool-activity.ts)) storing only the allow-listed tool label (`bash`, `run_script`, `verify`, `monitor`, `dispatch`, `gateway`, or `tool`), `startedAt`, `lastOutputAt`, cumulative `bytes`, and `others` (concurrent calls). `agents` `list` and `status` display this for live direct children as elapsed seconds, bytes, silent seconds, a `check progress` warning at 120 seconds of silence, and concurrent call counts.
+- **Cross-host relay v2 and registered-host pinning:** Cross-host agent mail reads fleet hosts exclusively from the user's `settings.yaml` (`fleet.hosts`) and pins each registration by `{ hostId, endpointHash }` (SHA-256 over normalized connection fields; [registered.ts](../../src/lib/mailbox/registered.ts)). Deleting or modifying a host in user settings immediately fences existing relays and routes. Traffic runs over SSH (`pancode worker --mail`) using relay protocol v2 (`RELAY_PROTOCOL = 2`, 256 KiB NDJSON line limit; [relay.ts](../../src/lib/mailbox/relay.ts), [mail-relay.ts](../../src/domains/agentives/mail-relay.ts)). Both ends exchange 32-byte connection nonces (`leadNonce` and `challenge`) and authenticate every operation with domain-separated mutual HMAC-SHA256 proofs ([control.ts](../../src/lib/mailbox/control.ts)): `computePeerListProof` and `computeChildListProof` for discovery, directional `computeOpenProof` (`lead->host` and `host->lead`) over the 128-bit launch token (`creator`/`child`) or locally derived cross-host workspace key (`peer`), and `computeWatchProof` for direct-child watching. Both sides enforce identical mail-reach rules, keep routes and durable outboxes (`<state>/mailbox/.outbox/`) side-isolated, and bridge `worker --mail` to running sessions solely through owner-fenced local control requests.
+- **Cross-host discovery and task watching:** Discover allowed sessions on a registered host with `agents` `action="list"`, `to="@<hostId>"`, which returns chunked `RemoteSessionCard` entries addressed as `session:<id>@<hostId>` ([mail-remote.ts](../../src/domains/agentives/mail-remote.ts), [watch.ts](../../src/lib/mailbox/watch.ts)). Watch a remote direct child's live state, `ActiveToolSnapshot`, and creator-assigned `TaskView` rows with `agents` `action="status"`, `to="session:<id>@<hostId>"` (`timeoutSeconds: 0` for a one-shot `SessionView` snapshot or `1` to `60` seconds for live watching).
+- **Attach task watching:** The attach host and client ([host.ts](../../src/domains/attach/host.ts), [client.ts](../../src/domains/attach/client.ts), [protocol.ts](../../src/domains/attach/protocol.ts), [comms.ts](../../src/domains/attach/comms.ts)) carry structured `AttachTasks` (`activeTool`, `plan`, `operatorTasks`, and `assigned`/`held` mail tasks) on status updates and `:brief` snapshots so attached observers and paired clients see live task progress alongside cross-host watching.
 
 ### Detached fan-out, backgrounding, and collect
 
@@ -2132,6 +2174,16 @@ fill the remaining positions: those clearing the quality (0.6) and reliability
 by targets below a floor in their listed order, with ties broken stably by
 listed index. `pancode routes --why <role>` prints each target's ordering reason.
 
+### Smart live-fact worker routing
+
+For unpinned multi-target worker routes, live-fact ordering runs on top of the listed or measured chain without inventing models or dropping any listed target ([route-smart-order.ts](../../src/domains/dispatch/route-smart-order.ts), [route-order.ts](../../src/domains/dispatch/route-order.ts)). Each candidate is evaluated against three live signals:
+
+1. **Live server occupancy:** whether the candidate endpoint is full (`occupied >= limit`), computed across all PanCode processes from the durable capacity leases and reservations in `dispatch-admission.json` (version 2; [capacity-lease.ts](../../src/domains/dispatch/capacity-lease.ts)) plus the orchestrator's active streaming slot.
+2. **Provider quota state:** whether the shared quota cache reports `warning` or `denied` for the candidate's credential pool.
+3. **Cost bounds:** whether the estimated call cost exceeds an applicable call cost limit or the remaining session cost budget (honoring `budgetExempt` and `requirePriced`).
+
+When the head target (index 0) has no proven live constraint, the chain keeps its listed or measured order. When the head is constrained, PanCode stably promotes at most one eligible listed alternative that is free of occupancy, quota, and cost flags to index 0 and records the live reason on index 0 (`applyLiveRouteOrder`). Single-target unpinned routes never reorder and instead surface a capacity or quota hint, and manually pinned routes are never reordered. On retry under `automatic` failover, connection-attributed failures exclude the failing connection and move to the next eligible route while deterministic cross-process capacity reservations in `dispatch-admission.json` prevent concurrent processes from oversubscribing endpoints. Run `pancode routes --why <role>` (or `pancode routes --why <role> --json`) to inspect the resolved chain along with its live and measured ordering reasons.
+
 ### Route history and settled labels
 
 Route history is a fold over this host's settled runs, not a file ([route-history.ts](../../src/domains/telemetry/route-history.ts)). Every run whose `run.settled` names a route decision contributes one entry, read from its sealed scope under `<stateDir>/telemetry/runs/` and re-read only when that scope's files change; a new process takes each unchanged sealed run from `route-history.json` in the cache root instead of reading its journal again. An entry holds the run digest, whether the run's seal verifies, the executed route identity and execution role, the decision hash and mode, `reliability` (`success`, `failure`, or `neutral` for operator cancels, policy denials and permission refusals), `firstPass`, the priced cost as a fact, cache use, phase timing and `settledAt`. Only a run whose seal verifies contributes quality, cost or timing. The route observer projects each entry to a `qualityLabel` (`pass`, `fail` or `unmeasured`, from independent evidence only) and refines it when later gate evidence verifies.
@@ -2546,7 +2598,7 @@ hard block.
 
 ### Agents panel live stream and takeover
 
-`Alt+2` (`pancode.panel.agents`, leader suffix `2`) and `/fleet` open the in-process Agents panel in any terminal, and a second `Alt+2` returns to Chat. A dispatch starting, detaching or failing never splits the terminal. Inside the PanCode window, opening a worker tab (with `o` on a run or from the side rail) launches the slim PanCode worker view showing messages, tool calls, diffs, and command output, with in-tab `Space` steer and `x` cancel controls for live runs; in other terminals and scripts, `pancode fleet view <runId> --follow` stays plain text.
+`Alt+2` (`pancode.panel.agents`, leader suffix `2`) and `/fleet` open the in-process Agents panel in any terminal, and a second `Alt+2` returns to Chat. A dispatch starting, detaching or failing never splits the terminal. Inside the PanCode window, pressing `o` on a run in the Agents panel launches or focuses a worker view tab running the slim PanCode worker view showing messages, tool calls, diffs, and command output, with in-tab `Space` steer and `x` cancel controls for live runs, while the native sidebar selects existing tabs once open; in other terminals and scripts, `pancode fleet view <runId> --follow` stays plain text.
 
 A second PanCode process on the same state directory also shows the live workers another process owns in this project, read from their run feeds, and draws their held approval asks as its own permission cards. An answer given there is written to the run's directory, bound to the ask's attempt and arguments, and the owning process applies it and records which process answered; the owner's open card closes. A run whose owning process is gone ends as dead and its asks are withdrawn. Cancelling a followed run records a durable cancel request, which its owner takes and seals as `canceled`. Nothing about another process's runs is journaled by the viewer ([cross-process-fleet.ts](../../src/domains/dispatch/cross-process-fleet.ts)).
 

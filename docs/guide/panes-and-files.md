@@ -9,15 +9,16 @@ This page covers the PanCode window, Panos at home, agent tabs and panes, the wi
 Bare `pancode` boots straight into the terminal it was started in. It starts no
 other program and installs nothing beyond PanCode itself. On Linux x64 (glibc
 2.28 or newer), WSL, macOS and native Windows x64, the installer places the
-PanCode window (`0.5.32-10`, built on Rio `v0.5.32`) beside PanCode, and the app
+PanCode window (`0.5.32-21`, built on Rio `v0.5.32`) beside PanCode, and the app
 launcher, Start Menu or `~/Applications/PanCode.app` opens PanCode in the exact
 window version this build ships. In
 the PanCode window, unless your settings set `interface.mode` or
 `interface.frameRate`, PanCode runs fullscreen at full terminal width beside
-PanTerm's native sidebar (`Ctrl+Shift+B`) and draws at
+the window's native left sidebar (`Ctrl+Shift+B`) and draws at
 the refresh rate of the monitor its window is on, following the monitor when
 the window moves ([terminal-host.ts](../../src/core/terminal-host.ts)). The
-window bundles its own font, follows system light and dark appearance, keeps
+window bundles its own font, follows system light and dark appearance using the
+shared Graphite (dark) and Cream (light) palette, keeps
 the tab strip visible even with one tab, and updates window and tab titles with
 the active thread or session name. Several sessions are separate tabs, splits
 or terminal windows, one PanCode in each.
@@ -65,10 +66,53 @@ and automatic focus relaunch after an upgrade activates a new build. Set
 `interface.home: off` in user settings to skip that pre-boot Home list in plain
 terminals and keep the startup folder confirmation prompt.
 
-Inside the PanCode window, PanTerm's native sidebar (`Ctrl+Shift+B`, stored in
-`<config_dir>/sidebar.json`) owns Islands, Projects and Live Tabs outside the
-TUI so PanCode's transcript, thread header and overlays use the full terminal
-width.
+Inside the PanCode window, the native vertical left sidebar (`Ctrl+Shift+B`,
+persisted atomically in `<config_dir>/sidebar.json`) owns workspaces, projects,
+islands, and live tabs outside the TUI so PanCode's transcript, thread header,
+and overlays keep the full terminal width.
+
+### Native sidebar and window chrome
+
+The PanCode window (`0.5.32-21`) renders its workspace navigation, top chrome,
+and context menus directly in the window layer (`apps/panterm/patches/0008-model.patch`,
+`apps/panterm/patches/0009-strip.patch`):
+
+- **Collapsible vertical left sidebar (`Ctrl+Shift+B`).** Drag the sidebar edge
+  to resize it, or press `Ctrl+Shift+B` to collapse it into a compact tab strip
+  with measured count and attention pills. When expanded, the sidebar leads with
+  **Workspace** and direct **Projects** first before conditional **Islands**
+  cards. Islands appear when tabs are grouped, using six high-contrast accent
+  bars and tinted cards, with drag-and-drop and menu project assignment. Local
+  project rows (`path:` entries) carry an inline `+` button to open a new tab
+  directly in that folder, while remote host (`host:`) and unassigned rows omit
+  the inline `+` button. Live tab rows display bundled Nerd Font Mono icons alongside
+  semantic vector status marks (`●`, `!`, `✓`, `✗`, `○`).
+- **Top bar breadcrumb and waiting badge.** While the sidebar is expanded, the
+  slim top bar shows the active breadcrumb and a waiting badge that matches
+  `next-waiting`, jumping directly to the next pane waiting for input and
+  revealing its sidebar ancestor.
+- **Linux Wayland title bar.** On Linux Wayland compositors without server-side
+  decorations (such as GNOME), the PanCode window suppresses the generic frame
+  and draws desktop-ordered PanCode-themed window controls inside the top strip
+  header, with drag move on unclaimed bar space, double-click maximize,
+  right-click window menu, and edge or corner resize. KDE Plasma, X11, Windows,
+  and macOS keep a single native title bar.
+- **Palette, hover hints, narrow headers, and scrolling.** The sidebar, focused
+  split segments, and floating-pane chrome share the Graphite (dark, `#07e4b4`
+  active accent) and Cream (light, `#00755b` active accent) palette. Header
+  controls show hover shortcut hints and pointer cursors. Narrow headers clamp
+  control reservations so unpainted controls cannot receive clicks. Overflowing
+  sidebar lists show overflow chevrons only on pointer hover or drag rather than
+  an always-visible scrollbar. Context menus support `Home`, `End`, `PageUp`,
+  and `PageDown` paging and show overflow range indicators.
+- **Reopening saved sessions on launch (`window.restoreOnLaunch`).** Set
+  `window.restoreOnLaunch: true` in user settings (default `false`; applies on
+  the next window launch) to sync the `restore-on-launch` marker beside
+  `config.toml` and automatically reopen and resume the previous window's saved
+  tabs, split layouts, sessions, and fleet-host SSH tabs from `workspace.json`
+  (reattaching live persistent sessions whose attach socket is open without
+  replaying arbitrary commands). With `false`, saved tabs remain inactive until
+  you choose to resume them.
 
 The thread header (`Ctrl+G` then `e`) sits above the transcript and shows the
 active thread's goal, config chip, an **Open on the web** control (shown only
@@ -115,7 +159,7 @@ Split Right and Split Down in the Tab menu on macOS, while `Cmd+D` and
 - **Worker tabs open on request.** Dispatching a worker opens no tab; its run
   shows on the Agents hub. With tab control active, pressing `o` on a run there
   opens the slim
-  PanCode worker view in a PanTerm tab (showing the worker's messages, tool
+  PanCode worker view in a tab of the PanCode window (showing the worker's messages, tool
   calls, diffs, and command output, with in-tab `Space` steer and `x` cancel
   controls while the run is live), or goes to the tab that run already has;
   that tab stays until you close it. A worker tab Panos opens through the
@@ -175,17 +219,59 @@ Split Right and Split Down in the Tab menu on macOS, while `Cmd+D` and
     exited pane.
   - Managing surfaces this session opened is free up to 8 open surfaces; acting
     on an unowned surface or opening past the cap asks operator confirmation.
-- **Cross-session agent mail.** Panos coordinates child sessions and workers
-  through the one-hop [`agents` tool](tool-usage.md#agents-one-hop-cross-session-agent-mail)
-  (`list`, `send`, `assign`, `status`, `reply`) rather than typing keystrokes
-  into another PanCode tab. The host enforces one-hop parent/child reach and
-  refuses operator-started sessions with the reason.
+- **Cross-session agent mail.** Panos coordinates child sessions, workers, and
+  same-workspace peers through the
+  [`agents` tool](tool-usage.md#agents-one-hop-cross-session-agent-mail)
+  (`list`, `send`, `assign`, `status`, `reply`, `inbox`, `withdraw`) rather than
+  typing keystrokes into another PanCode tab. Live same-workspace peers
+  (including operator-started sessions in the same trusted canonical workspace)
+  can message and reply, while task control (`assign`, `receipt`, `close`) stays
+  strictly one hop between a direct creator and its direct children; task
+  control against workspace peers and all operations against unrelated sessions
+  in different or unknown workspaces are refused with the reason
+  ([mail-reach.ts](../../src/domains/agentives/mail-reach.ts)).
+
+### Multiplexer leads (herdr, tmux, and Zellij)
+
+When PanCode runs on an interactive TTY outside the PanCode window, the
+`terminal` tool adapts an outer terminal multiplexer behind `TerminalBinding`
+([terminal-binding.ts](../../src/session-control/terminal-binding.ts)).
+Detection follows a strict priority order:
+
+1. **PanCode window (`PANTERM_CONTROL`).** Always preferred inside the PanCode
+   window, even when a multiplexer runs inside one of its tabs.
+2. **Outer `herdr` (`HERDR_*` coordinates).** Scoped to the caller's pinned
+   workspace (`wN`); refused inside a PanCode-managed `herdr` session
+   (`pancode --persist`) so inner sessions do not mutate the managed wrapper
+   ([control-client.ts](../../src/lib/herdr/control-client.ts)).
+3. **`tmux` (`TMUX` and `TMUX_PANE`).** Scoped to the caller's pinned session
+   (`$S`) after verifying server PID, session, window, and pane identity
+   ([tmux-client.ts](../../src/lib/mux/tmux-client.ts)).
+4. **`zellij` (`ZELLIJ_SESSION_NAME` or a truthy `ZELLIJ`).** Verified against
+   the installed Zellij CLI for the active session using bounded `dump-layout`
+   KDL snapshots ([zellij-client.ts](../../src/lib/mux/zellij-client.ts)).
+
+When the parent session uses a relocated PanCode home (`PANCODE_HOME`,
+`PANCODE_*_DIR`, `XDG_*_HOME`, or a non-default `HOME`) or isolation variables
+(`PANCODE_INTEROP_HOME`, `PANCODE_AUTO_UPDATE`, `TMPDIR`), `TerminalBinding`
+propagates `PANCODE_CONFIG_DIR`, `PANCODE_DATA_DIR`, `PANCODE_STATE_DIR`,
+`PANCODE_CACHE_DIR`, and those isolation variables to child PanCode tabs and
+panes so staged launches, mailboxes, credentials, and scratch paths stay shared.
+
+Multiplexers provide polling snapshots rather than PanCode window push streams,
+and each backend reports unsupported operations explicitly:
+
+| Multiplexer | Supported operations | Unsupported or refused operations |
+| --- | --- | --- |
+| `herdr` | `list`, `layout`, `open`, `split` (`right`/`down` with ratio), `focus`, `close`, non-empty tab `title`, pane labels, and `send` over the local JSON-RPC socket. | `hide`, `show`, `resize`, hidden tabs, and resetting automatic tab titles. Launching programs in panes requires a ready POSIX shell (`sh`, `bash`, `dash`, `zsh`) and is refused on Windows. |
+| `tmux` | `list`, `layout`, `open`, `split` (`right`/`down`, with ratio when `-l` is supported), `focus`, `close`, `title` (including resetting `automatic-rename` with an empty title), pane labels, and `send`. | `hide`, `show`, `resize`, and hidden tabs. Refuses mutations on windows linked across multiple sessions and refuses `send` on exited panes or while `synchronize-panes` is enabled. |
+| `zellij` | `list` and capability-gated `open`, `split` (currently focused anchor pane only when numeric `ZELLIJ_PANE_ID` matches a pane), tab `focus` (unique non-empty tab name), tab `title` (`--tab-id`), `close` (`--tab-id`/`--pane-id`), and `send` (`write-chars --pane-id`). | `hide`, `show`, `resize`, hidden tabs, pane geometry (`layout`), split ratios, focusing an inactive pane, and resetting automatic tab titles. Any capability-gated action whose explicit-ID flag the installed Zellij CLI does not advertise reports unsupported instead of acting on whichever surface currently has focus. |
 
 ## The window map and visibility rule
 
 Every PanCode reader that inspects the PanCode window shares one window map
 ([window-map.ts](../../src/tools/window-map.ts)). Interactive TUI sessions keep
-the map current via PanTerm's `watch-window-2` push stream with no polling
+the map current via the PanCode window's `watch-window-2` push stream with no polling
 (falling back to 21-field `watch-window` or a full listing on older windows) and join each tab and pane
 with live session heartbeats and the dispatch run ledger. One-shot worker
 `context(scope="workspace")` calls and web-app Mission Control snapshots
@@ -211,11 +297,11 @@ heartbeats without a dispatch-ledger lookup.
   ([context/index.ts](../../src/tools/context/index.ts)). Both report `sameTab`
   and direct split neighbours (`left`, `right`, `above` or `below` via
   `paneSides()`) from the window's pane layout.
-- **One state vocabulary everywhere.** The tab strip, PanTerm sidebar, Agents
+- **One state vocabulary everywhere.** The tab strip, the PanCode window sidebar, Agents
   hub, worker tabs, web app and window map all share the same five states from
   [surface-state.ts](../../src/core/views/surface-state.ts): `idle`, `working`,
   `waiting for input`, `done` and `failed`. Lists (Agents hub,
-  hidden menu and web app) draw `○`, `●`, `!`, `✓` and `✗`; PanTerm's tab strip
+  hidden menu and web app) draw `○`, `●`, `!`, `✓` and `✗`; the PanCode window's tab strip
   leaves `idle` tabs unmarked and draws `●`, `!`, `✓` and `✗` for the four
   active and settled states. A pane waiting for input is marked by push across
   the PanCode window (tab strip, native sidebar, hidden count badge and Agents
@@ -257,18 +343,13 @@ screen can run in hidden tabs with no place in the tab strip
   focus, and `x` twice closes it; on a dispatched run row, `h` hides its open
   worker tab.
 
-### Per-surface memory cost and capacity
+### Surface capacity
 
-Measured on Linux x64 with PanTerm `0.5.32-16`:
-
-| Surface | Window memory | Real memory (window + process) | Approximate capacity |
-| --- | --- | --- | --- |
-| Idle hidden shell (`/bin/sh`) | 0.08 MB | 0.19 MB | ~5,000+ per GB of RAM (OS file-descriptor and PID limits are reached before RAM) |
-| Full 10,000-line scrollback hidden shell (`/bin/sh`) | 7.47 MB | 7.59 MB | ~130 per GB of RAM (~1,580 in 12 GB on a 16 GB machine) |
-| Idle PanCode session (visible) | 0.23 MB | 101.78 MB (101.55 MB Node.js/PanCode process) | ~10 per GB of RAM (~115 in 12 GB on a 16 GB machine, ~235 in 24 GB on a 32 GB machine) |
-
-Memory usage on Windows and macOS is platform-dependent (on Windows, an idle
-hidden shell measured 0.50 MB working set and 0.60 MB private memory).
+Hidden tabs keep their terminal scrollback buffers and child processes running
+in place so moving a surface between visible and hidden restarts nothing. Hidden
+tabs do not count toward the 28-tab visible strip limit. Practical capacity is
+bounded by operating system file-descriptor and process limits alongside each
+running process's own memory footprint and accumulated scrollback buffer.
 
 ## Panes & tabs manager and quick shell
 
@@ -283,7 +364,7 @@ tabs, and your quick shell directly without asking Panos
   again to close it. Outside a local PanCode window, the footer chip and
   `Ctrl+G i` menu entry are hidden, and `Alt+I` reports that a local PanCode
   window is required.
-- **Live window view.** The manager subscribes to PanTerm's live window stream
+- **Live window view.** The manager subscribes to the PanCode window's live window stream
   and lists every visible tab (with nested split and floating panes, direct
   neighbour badges `left`/`right`/`above`/`below`, and shared `●`/`!`/`✓`/`✗`/`○`
   state marks) followed by a **Hidden tabs** section.
@@ -463,6 +544,7 @@ Board views load in-process when first shown and on `r`. After a turn in which t
 | `interface.home` | `"auto"` | `auto` shows the pre-boot Home list when starting in a plain terminal in a home or system folder (opening PanCode from its launcher into the PanCode window boots straight into Panos at home); `off` skips the pre-boot list and keeps the startup folder prompt. |
 | `interface.launchTarget` | `"home"` | `home` or `last-project`: what the first tab of a newly opened PanCode window opens (Home when the last project folder is gone), user settings only. |
 | `interface.windowStartState` | `"remembered"` | `remembered` or `maximized`: whether a newly opened PanCode window restores its saved size and position or opens maximized, user settings only. |
+| `window.restoreOnLaunch` | `false` | Reopens and resumes the previous window's saved tabs, split layouts, sessions, and fleet-host tabs automatically when the PanCode window starts (user settings only, applies on next launch). |
 | `interface.openAtLogin` | `false` | Opens the PanCode window minimized when you sign in to the computer, managing PanCode's own sign-in entry without touching others, user settings only. |
 | `interface.linkedFolders` | `[]` | Extra absolute workspace roots offered in the Windows Start Menu Jump List and desktop launcher (user settings only). |
 | `interface.optionAsAlt` | `"auto"` | `auto`, `both` or `left`: which macOS Option key runs PanCode shortcuts in the PanCode window and the desktop app (user settings only). |
@@ -476,8 +558,8 @@ The keys are also in the [Configuration Reference](configuration-reference.md).
 | Path | What |
 | --- | --- |
 | `<data>/tools/<id>/<version>/` | Vendored programs (`pancode programs`) with their license files and an install marker. |
-| `<state>/runs/<runId>/feed.jsonl` | The run's display feed, which the Agents panel's live stream, PanTerm worker view tabs, and `fleet view` follow. |
-| `<state>/runs/<runId>/feed-outputs.jsonl` | Redacted diffs and command output previews rendered in PanTerm worker view tabs. |
+| `<state>/runs/<runId>/feed.jsonl` | The run's display feed, which the Agents panel's live stream, worker view tabs in the PanCode window, and `fleet view` follow. |
+| `<state>/runs/<runId>/feed-outputs.jsonl` | Redacted diffs and command output previews rendered in worker view tabs in the PanCode window. |
 | `<state>/telemetry/runs/<runId>/journal.jsonl` | The run's telemetry journal. |
 
 Resolve `<data>` and `<state>` with `pancode paths`.

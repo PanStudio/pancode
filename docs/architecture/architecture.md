@@ -16,14 +16,14 @@ src/
 ├── entry/           # orchestrator bootstrap wiring (bootOrchestrator) and its boot stages under entry/boot
 ├── interactive/     # TUI panels, overlays, key routing, dashboard
 ├── lib/             # domain-free shared libraries (arena, autonomy, call-target, campaign, fragments,
-│                    #   heartbeat, herdr, image, mailbox, output-mask, panterm, programs, research,
+│                    #   heartbeat, herdr, image, mailbox, mux, output-mask, panterm, programs, research,
 │                    #   scratch-roots, secrets, turn-control, validation-wrappers, worker-wire)
 ├── session-control/ # surface-neutral chat loop, turn lifecycle, slash-command specifications
 ├── tools/           # built-in tool specs and registry admission boundary
 └── worker/          # worker subprocess entry and runtime rehydration
 apps/
 ├── pancode-gui/     # separate workspace package: the graphical application
-└── panterm/         # PanTerm (0.5.32-10), the terminal window: a 13-patch queue over Rio v0.5.32 (Rust, built apart)
+└── panterm/         # PanTerm (0.5.32-21), the terminal window: a 13-patch queue over Rio v0.5.32 (Rust, built apart)
 packages/
 ├── scidata/         # @pancode/scidata, the scientific data library behind the data tools
 ├── sdk/             # @pancode/sdk, the extension API
@@ -40,11 +40,11 @@ tests/
 
 System One is not a loaded domain. The boot pipeline builds it with `createSystemOne` in `buildBootSystemOne` ([system-one.ts](../../src/entry/boot/system-one.ts)) and hands it to the callers that ask it: the `consult` tool, the safety judge and the chat loop's steering triage. The remaining directories, which are agentives, attach, board-facts, claims, evidence, install, mcp, quota, report, semantic, share, store, system-one, user-tasks, and workspace-snapshots, are libraries or CLI-owned feature areas whose module functions callers import directly. Memory's own files are also imported as a library beside its loaded contract. Of the libraries, `user-tasks` has no domain-level `index.ts`, so callers import its files.
 
-Library surfaces outside `src/domains/`: the pinned external-program registry is [src/lib/programs](../../src/lib/programs/registry.ts), pure turn facts live in [src/lib/turn-control](../../src/lib/turn-control/index.ts), the file-backed cross-session mail store lives in `src/lib/mailbox/`, and the PanTerm control v2 client (including `watch-window-2` extended 35-field surface snapshots with `watch-window` fallback, window arrangement verbs, and watch-confirmed host operations in `src/session-control/terminal-host-arrange.ts`) and config generator live in `src/lib/panterm/`. Research campaigns are the bundled hub pack `hub/packs/extensions/research`, installable on request, which provides the `pancode research` verb.
+Library surfaces outside `src/domains/`: the pinned external-program registry is [src/lib/programs](../../src/lib/programs/registry.ts), pure turn facts live in [src/lib/turn-control](../../src/lib/turn-control/index.ts), the file-backed cross-session mail store lives in `src/lib/mailbox/`, and the PanTerm control v2 client (including `watch-window-2` extended 35-field surface snapshots with `watch-window` fallback, window arrangement verbs, and watch-confirmed host operations in `src/session-control/terminal-host-arrange.ts`) and config generator live in `src/lib/panterm/`. Terminal window and multiplexer binding resolves lazily in [terminal-binding.ts](../../src/session-control/terminal-binding.ts) (`TerminalBinding`), checking native PanTerm control v2 first, then an outer Herdr session ([control-client.ts](../../src/lib/herdr/control-client.ts)), `tmux` ([tmux-client.ts](../../src/lib/mux/tmux-client.ts)), and `zellij` ([zellij-client.ts](../../src/lib/mux/zellij-client.ts)) through the shared multiplexer adapter helpers in [common.ts](../../src/lib/mux/common.ts) before returning unavailable on non-TTY or unsupported sessions. Research campaigns are the bundled hub pack `hub/packs/extensions/research`, installable on request, which provides the `pancode research` verb.
 
 | Domain | Primary source | Public surface |
 | --- | --- | --- |
-| agentives | `src/domains/agentives/**` | The agent ledger (one per session or fleet root, framed canonical JSON segments chained by SHA-256 under `<state>/agentives/<ledgerId>/`, written by one owning process) for dispatch assignments, attempts, detached batches and coordination entries, plus cross-session one-hop agent mail (`mail-host.ts`, `mail-ops.ts`, `mail-reach.ts`, backed by `src/lib/mailbox/`) enforcing creation-tree reach, admission, outcome-only task receipts and deadline cancellation. See [Artifact placement](artifact-placement.md#state-root-machine-produced-state). |
+| agentives | `src/domains/agentives/**` | The agent ledger (one per session or fleet root, framed canonical JSON segments chained by SHA-256 under `<state>/agentives/<ledgerId>/`, written by one owning process) for dispatch assignments, attempts, detached batches and coordination entries, plus cross-session agent mail (`mail-host.ts`, `mail-ops.ts`, `mail-reach.ts`, `mail-relay.ts`, `mail-remote.ts`, backed by `src/lib/mailbox/`) enforcing one-hop creation-tree task control, same-workspace peer messaging, cross-host relay v2 over registered fleet hosts, outcome-only task receipts and deadline cancellation. See [Artifact placement](artifact-placement.md#state-root-machine-produced-state). |
 | agents | `src/domains/agents/**` | Built-in, plugin, user, and project agent recipes, playbooks, and result contracts. |
 | attach | `src/domains/attach/**` | The attach v2 wire protocol, host hub, Unix-socket transport, `AttachPagePort` (for `page_operator`), `ask_user` round forwarding, and the `comms` manager answering `talk` beside the main loop (`/attach`, `pancode session attach`). |
 | board-facts | `src/domains/board-facts/**` | Per-session board facts store (`board-facts.json`), collector middleware registration, fact-file reader, notebook output scan, and view projection for the Board panel. |

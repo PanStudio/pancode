@@ -36,11 +36,13 @@ root:
 curl -fsSL https://pancode.dev/install.sh | sh
 ```
 
-On Windows, PanCode supports two equal paths: run
-`irm https://pancode.dev/install.ps1 | iex` in PowerShell for native Windows
-(no administrator rights, Windows paths, no local OS sandbox), or run the
-`install.sh` command above inside WSL 2 for the Linux toolchain and OS sandbox
-(with the native PanCode window on WSL x64).
+On Windows, run `irm https://pancode.dev/install.ps1 | iex` in PowerShell. On an
+interactive desktop Windows x64 fresh install, the installer offers Linux
+(WSL 2, recommended) for the Linux toolchain, bubblewrap OS sandbox and native
+workers (with the native PanCode window on WSL x64), while keeping Plain Windows
+one choice away. Pass `-PlainWindows` to install directly on native Windows (no
+administrator rights, Windows paths, no local OS sandbox), or run the
+`install.sh` command above inside an existing WSL 2 distribution.
 
 The installer puts the launcher at `~/.local/bin/pancode` and adds it to
 `PATH` by default on interactive installs (pass `--no-modify-path` or
@@ -62,7 +64,7 @@ installer's `PATH` instruction, then run
 <details>
 <summary><strong>npm, building from source, HPC login nodes</strong></summary>
 
-With Node.js 24.7 or newer already installed:
+With Node.js `>=24.7.0 <26 || >=26.15.1` (Node 24.7 or newer, excluding Node 26.0.0 through 26.15.0) already installed:
 
 ```bash
 npm install -g @panstudio/pancode
@@ -125,8 +127,11 @@ pancode run --read-only "Summarize this repository and how to run its tests."
 
 - **Terminal and desktop.** The terminal is the primary interface: bare
   `pancode` runs in the terminal you start it from, or opens in the PanCode
-  window from your app launcher when available, with one set of keys for
-  Agents, Tasks, the Board and Views. File edits render as structured diffs,
+  window from your app launcher when available, with a native sidebar
+  (`Ctrl+Shift+B`), optional session restore on launch (`window.restoreOnLaunch`),
+  and one set of keys for Agents, Tasks, the Board and Views. Panos manages tabs
+  and panes in the PanCode window or in attended `herdr`, `tmux` and `zellij`
+  multiplexer sessions. File edits render as structured diffs,
   appearance adjusts through themes, contrast levels and window fonts, the
   scrollable prompt editor offers inline next-prompt suggestions alongside
   `/preview` and `/template`, and `Alt+~` opens a quick shell pane inside the
@@ -154,9 +159,11 @@ pancode run --read-only "Summarize this repository and how to run its tests."
   `pancode routes use <set>`, or for one launch with `pancode --routes <set>`,
   `pancode run --routes <set>`, or `--route <role=target>`. [Connect a model](docs/guide/configuration-and-connections.md) · [Routes](docs/guide/configuration-and-connections.md#routes)
 - **Safety.** Commands run in an OS sandbox (bubblewrap on Linux,
-  `sandbox-exec` on macOS) that only your approval lets them leave, and a
-  floor that no autonomy level removes refuses
-  wiping your home directory or rewriting PanCode's own settings. [Sandbox and safety](docs/guide/sandbox-and-safety.md)
+  `sandbox-exec` on macOS) that only your approval lets them leave, a floor
+  that no autonomy level removes refuses wiping your home directory or
+  rewriting PanCode's own settings, and a metered-call guard
+  (`safety.meteredCalls`, default `ask`) prompts before the first pay-per-token
+  call on a metered connection in a session. [Sandbox and safety](docs/guide/sandbox-and-safety.md)
 - **Verification.** A finished task is a claim that PanCode checks against
   the commands that ran, and `pancode run --verify "<cmd>" --fail-on-verify`
   exits 1 when the check fails. [Quality policies](docs/guide/quality-policy.md)
@@ -260,7 +267,8 @@ Questions are welcome as
 [issues](https://github.com/PanStudio/pancode/issues/new?template=question.yml). To ask one or
 report a bug, run `/report` inside PanCode or `pancode report` in a shell: it
 fills in your version and setup, masks private details, and shows you the
-text before it is sent.
+text before it is sent. Multiple issues can be drafted in one turn and reviewed
+or sent together with `/report send --all` or `pancode report send --all`.
 
 [Issues](https://github.com/PanStudio/pancode/issues) ·
 [Contributing and conduct](CONTRIBUTING.md) ·

@@ -34,7 +34,7 @@ On an unidentified terminal (such as an SSH session with no `LC_TERMINAL`), PanC
 | `Ctrl+X` | | Clear draft (`Ctrl+_` undoes) | |
 | `Alt+B` | `b` | Send the innermost running command or dispatch to the background | |
 | `Alt+A` | `a` | Rotate inline next-prompt suggestions on an empty composer (`Ctrl+G A`) | |
-| `Alt+~` | | Open a focused local PanTerm quick shell pane (50/50 split; also listed in the actions menu) | |
+| `Alt+~` | | Open a focused quick shell pane in the PanCode window (50/50 split; also listed in the actions menu) | |
 | | `x` | Dismiss oldest notification | |
 | | `y` | Toggle default / YOLO autonomy for this session | |
 
@@ -123,6 +123,20 @@ On macOS hosts where Option composes characters by default (Terminal.app, iTerm2
 ### Option as Alt in the PanCode window and the graphical app (macOS)
 
 `interface.optionAsAlt` in your user settings decides which Option key runs PanCode shortcuts. `auto` (the default) makes both Option keys Alt on layouts like US, and only left Option where right Option types characters the layout needs, such as `@` on German or `#` on UK. `both` makes either Option key Alt; `left` keeps right Option for typing. A project's settings cannot change it. The PanCode window applies a change when its window config is next written (`pancode gui background install`, or a new PanCode window); the graphical app applies it at its next settings read. Other terminals keep their own Option setting from the table above.
+
+## Submitting messages during an active turn
+
+Submitting a message while a turn is active displays it immediately below the active transcript in the chat panel (`src/interactive/chat-panel/queue-tail.ts`). A newly submitted entry starts marked `sending` while local staging finishes and switches to `queued` once held in PanCode's steering queue (`src/session-control/turn-queues.ts`). Up to three preview blocks render at once in canonical order, with a `+N earlier` row when additional messages wait ahead of them.
+
+Because the steering queue remains the source of truth for those blocks, press `Alt+Q` (`Ctrl+G q`) to open the queue navigator and edit (`e`), toggle between next-slot and end-of-turn delivery (`t`), reorder (`Shift+Up`/`Shift+Down`), send immediately (`Enter`), or remove (`x`) queued items. Press `Alt+S` (`Ctrl+G s`) to send immediately or flush held entries. See [Live Steering](commands-and-modes.md#live-steering).
+
+## Opening links with Ctrl+click
+
+In fullscreen chat, `Ctrl+click` opens hyperlinks under the pointer (`src/interactive/layout.ts`, `src/interactive/chat-link.ts`). Press and release the left mouse button with `Ctrl` held, without `Alt` or `Shift`, and without dragging to another cell; dragging selects text instead of opening the link.
+
+PanCode recognizes OSC 8 terminal hyperlinks and plain `http://` or `https://` URLs, including URLs wrapped across multiple lines, and passes valid HTTP(S) destinations to `BROWSER` or the local platform opener (`open` on macOS, `rundll32.exe` on Windows, `xdg-open` on Linux with `DISPLAY` or `WAYLAND_DISPLAY`, or `wslview` on WSL without a display server; `src/core/open-browser.ts`). Non-HTTP(S) schemes and malformed URLs are blocked. Over SSH (`SSH_CONNECTION`, `SSH_TTY`, or `SSH_CLIENT` set) or on headless Linux without a display server (except WSL with `wslview`), PanCode refuses to launch a browser.
+
+Each click flashes a status notice: `Opened link`, `Blocked unsafe link`, `Cannot open link over SSH`, `No local browser available`, or `Could not open link`. Link clicking requires fullscreen mode and a terminal that delivers SGR mouse events with modifier flags; regular mode leaves URL clicks to the terminal emulator.
 
 ## Known limits
 
