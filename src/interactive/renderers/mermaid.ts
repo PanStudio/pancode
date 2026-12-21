@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
-import { render, type Span } from "grok-mermaid";
+import { createRequire } from "node:module";
+import type { Span } from "grok-mermaid";
 import { MARKER } from "../../core/glyphs.js";
 import type { Tokens } from "../../engine/tui.js";
 import { Marked } from "../../engine/tui-markdown.js";
@@ -9,6 +10,16 @@ import type { PancodeTheme } from "../theme/index.js";
 import { MERMAID_LINE_ART } from "../theme/line-art.js";
 
 const markdownParser = new Marked();
+
+type MermaidModule = typeof import("grok-mermaid");
+type MermaidArt = ReturnType<MermaidModule["render"]>;
+
+const require = createRequire(import.meta.url);
+
+/** Loaded at the first diagram, since most sessions never draw one. */
+function render(source: string): MermaidArt {
+	return (require("grok-mermaid") as MermaidModule).render(source);
+}
 
 // Only a diagram that would bury the transcript falls back on height. The old
 // limit of about two rows per source line rejected every top-to-bottom chain
@@ -64,9 +75,9 @@ export function createMermaidMarkdownTransform(
 	// delta. Reuse its layout while continuing to apply the current theme below.
 	// Bound both the entry count and retained source/art size: partial diagrams
 	// and arbitrary model output must not turn this into a session-sized cache.
-	const layouts = new Map<string, { art: ReturnType<typeof render>; size: number }>();
+	const layouts = new Map<string, { art: MermaidArt; size: number }>();
 	let retained = 0;
-	const layout = (source: string, width: number): ReturnType<typeof render> => {
+	const layout = (source: string, width: number): MermaidArt => {
 		const key = `${width}:${source}`;
 		const cached = layouts.get(key);
 		if (cached !== undefined) {
