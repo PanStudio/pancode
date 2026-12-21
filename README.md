@@ -70,10 +70,10 @@ With Node.js `>=24.7.0 <26 || >=26.15.1` (Node 24.7 or newer, excluding Node 26.
 npm install -g @panstudio/pancode
 ```
 
-From source, build the v0.9.12 release:
+From source, build the v0.9.13 release:
 
 ```bash
-git clone --branch v0.9.12 https://github.com/PanStudio/pancode.git
+git clone --branch v0.9.13 https://github.com/PanStudio/pancode.git
 cd pancode
 corepack enable pnpm
 pnpm run install:local
