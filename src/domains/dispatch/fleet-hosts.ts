@@ -28,7 +28,7 @@ export interface FleetHostInspection {
 	readiness: FleetHostReadiness;
 	/** Whether the recorded check admits this host for this project; null when it is missing, old or about another build. */
 	eligible: boolean | null;
-	/** When the host was classified offline after its last passing check, else null. */
+	/** When the host was classified offline after the last check that reached it, else null. */
 	offlineAt: string | null;
 	reason: string | null;
 	checkedAt: string | null;
@@ -83,7 +83,8 @@ export function inspectFleetHosts(
 			latestState = entry;
 			if (entry.data.state === "online") latestOnlineAt = entry.t;
 		}
-		const checkedMs = record?.ok ? Date.parse(record.checkedAt) : Number.NEGATIVE_INFINITY;
+		// A later check that reached the host ends an offline spell, even when it failed for another reason (#107).
+		const checkedMs = record?.checks.reachable ? Date.parse(record.checkedAt) : Number.NEGATIVE_INFINITY;
 		const offlineState =
 			latestState !== null && latestState.data.state === "offline" && Date.parse(latestState.t) > checkedMs
 				? latestState

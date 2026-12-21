@@ -262,8 +262,7 @@ export function createLiveQuotaLookup(
 		let pollObs: EvaluatedQuotaObservation | null = null;
 		try {
 			const poll = sharedPoll(connection, runtime);
-			if (poll !== null)
-				pollObs = evaluateQuotaSnapshot(poll, nowMs, DEFAULT_QUOTA_CACHE_TTL_MS, wireModelId, "poll");
+			if (poll !== null) pollObs = evaluateQuotaSnapshot(poll, nowMs, DEFAULT_QUOTA_CACHE_TTL_MS, wireModelId, "poll");
 		} catch {
 			pollObs = null;
 		}

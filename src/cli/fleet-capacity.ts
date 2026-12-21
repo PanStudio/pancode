@@ -293,7 +293,7 @@ interface CapacityQuestion {
 }
 
 /** Null when the asked host is not configured. */
-export async function readCapacity(question: CapacityQuestion): Promise<CapacitySnapshot | null> {
+async function readCapacity(question: CapacityQuestion): Promise<CapacitySnapshot | null> {
 	const { project, target, need } = question;
 	const nowMs = Date.now();
 	const settings = effectiveSettings(undefined, project);
