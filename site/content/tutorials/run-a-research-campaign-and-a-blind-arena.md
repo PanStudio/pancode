@@ -1,4 +1,6 @@
-For a speed-up, choose a metric and the correctness checks that must still pass. Install `extension:research` and use `pancode research` or `/research` in the terminal to test candidates. To compare model answers blind instead, install `extension:arena` and use `pancode arena` or `/arena` (or install `extension:campaign` for `/campaign` model-roster comparisons), then vote before revealing the authors.
+For a speed-up, pick a metric and the correctness checks that must pass, then install `extension:research` and run `pancode research` or `/research`.
+
+To compare model answers blind instead, install `extension:arena` and run `pancode arena` or `/arena` (or `extension:campaign` for `/campaign` roster comparisons), then vote before revealing authors.
 
 ::: needs
 - PanCode installed, with a connected model.
@@ -68,7 +70,9 @@ stopped: max-iterations: ran 2 of 2 iterations
 
 ## Read the result line by line
 
-Start with the A/A line. Before any change, PanCode timed the unchanged code against itself in five interleaved pairs. The median moved less than the 5% threshold, and the 95% interval spanned zero, so the noise stayed under it. If the base against itself already looked like a change, the campaign would have stopped there unless you passed `--allow-noisy`.
+Start with the A/A line. Before any change, PanCode timed the unchanged code against itself in five interleaved pairs. The median moved less than the 5% threshold, and the 95% interval spanned zero, so noise stayed below the bar.
+
+If the base against itself already looked like a change, the campaign would have stopped there unless you passed `--allow-noisy`.
 
 Each iteration counts as improved only when the median moves at least 5% the right way and the bootstrap interval excludes zero. Both iterations cleared that bar, the second measured against the first iteration's commit, and both passed the `correct` gate.
 

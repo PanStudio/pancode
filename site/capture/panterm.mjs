@@ -686,7 +686,7 @@ export class PantermSession {
 				...envEntries,
 				...(action.program ? [action.program, ...(action.args ?? [])] : []),
 			];
-			const reply = await pantermControl(this.sockPath, fields);
+			const reply = await pantermControl(this.controlProxy ? this.proxySockPath : this.sockPath, fields);
 			if (reply[0] !== "ok") throw new Error(`${this.id}: PanTerm open-tab failed: ${reply.join(" ")}`);
 			return;
 		}
@@ -704,7 +704,7 @@ export class PantermSession {
 				...envEntries,
 				...(action.program ? [action.program, ...(action.args ?? [])] : []),
 			];
-			const reply = await pantermControl(this.sockPath, fields);
+			const reply = await pantermControl(this.controlProxy ? this.proxySockPath : this.sockPath, fields);
 			if (reply[0] !== "ok") throw new Error(`${this.id}: PanTerm open-pane failed: ${reply.join(" ")}`);
 			return;
 		}

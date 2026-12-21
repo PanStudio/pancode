@@ -18,7 +18,9 @@ Run guided setup:
 pancode configure
 ```
 
-On a first run, choose **Guided setup**. If PanCode lists routes it found, pick **Set up something else**. Choose **An API key** and type `$INCEPTION_API_KEY`; setup reads the provider from the variable name, picks `mercury-3`, and sends one short test message before saving. When you add Mercury to an existing setup instead, choose **A provider account or API**, then Inception.
+On a first run, choose **Guided setup**. If PanCode lists routes it found, pick **Set up something else**. Choose **An API key** and type `$INCEPTION_API_KEY`; setup reads the provider from the variable name, picks `mercury-3`, and sends one short test message before saving.
+
+When you add Mercury to an existing setup instead, choose **A provider account or API**, then Inception.
 
 Or add the connection directly:
 
@@ -32,7 +34,7 @@ The runtime lists `mercury-3`, its default, `mercury-2.5`, `mercury-2`, and `mer
 
 In the terminal, each update from the model carries the whole answer so far. PanCode replaces the visible text on every frame instead of appending to it, and dims the part that is still changing. There is no progress gauge.
 
-Tool calls, permission cards, `/views`, and run records work as they do with any chat model. Headless runs, workers, the desktop app, and editors connected over ACP receive an ordinary stream of text.
+Tool calls, permission cards, `/views`, and run records work as they do with any chat model. Headless runs, workers, the web app, and editors connected over ACP receive an ordinary stream of text.
 
 ## Where it fits
 

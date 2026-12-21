@@ -14,11 +14,12 @@ Costs are shown with their provenance: a measured figure, an estimate, and an un
 
 ```text
 /usage
+/usage session
 /context
 /usage health
 ```
 
-`/usage` covers session usage and supported subscription quotas. `/context` shows context use and the newest call's cache evidence. `/usage health` shows process health and route state.
+`/usage` covers session usage and supported subscription quotas, and its **Session** tab (or `/usage session`) shows the priced spend breakdown against `safety.limits.sessionCostUsd`. `/context` shows context use and the newest call's cache evidence, and `/usage health` shows process health and route state.
 
 By default, PanCode refreshes a hosted provider's prompt cache while a turn waits on its own tools, such as an attached worker, so the cache does not expire mid-turn. Each refresh is itself a request to the provider. Set `chat.cacheKeepalive: false` to turn it off.
 
@@ -68,6 +69,12 @@ Without `--send`, `share` writes an archive and uploads nothing. `content-free` 
 ::: result What you should see
 Figures labelled by provenance, and a `verify` result that names any gap. A clean verify shows the journals are internally consistent. The chain is unsigned, so it does not show who wrote them, and it says nothing about whether the work was correct.
 :::
+
+## Guard pay-per-token spend
+
+`safety.meteredCalls` guards pay-per-token routes (default `ask`, user settings only; project layers are ignored), even under `yolo`. In an attended session, **Allow once** covers one request or worker attempt and prompts again next time, while **Allow for this session** approves that connection for the rest of the session.
+
+Subscription seats are not metered, and local-native runtimes or declared free routes are exempt unless the connection declares positive pricing rates. Headless `pancode run` denies metered calls by default unless user settings set `safety.meteredCalls: allow`; setting `deny` refuses metered calls even after an earlier session approval.
 
 ## Control what is kept
 

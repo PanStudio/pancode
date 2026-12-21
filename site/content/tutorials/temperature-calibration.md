@@ -2,7 +2,7 @@ Why can a correct Fahrenheit conversion fail an equality test? Run the supplied 
 
 ::: needs
 - PanCode installed, with a connected model that supports tool calling.
-- Node.js 18.1 or newer and npm on your `PATH`. The installer's private Node.js is not added to `PATH`, so install them yourself.
+- Node.js 24.7.0 to <26, or 26.15.1+ (refusing Node 26.0.0 to 26.15.0) and npm on your `PATH`. The installer's private Node.js is not added to `PATH`, so install them yourself.
 - The example archive below, extracted into a project you can open.
 :::
 
@@ -16,7 +16,7 @@ Extract the archive into your project's `examples/` folder, so the files live in
 pancode
 ```
 
-Select a model that supports tool calling. You can also use the desktop alpha with `pancode gui --open`. To reproduce the authoring task in your own project, ask:
+Select a model that supports tool calling. You can also use the local web app with `pancode gui --open`. To reproduce the authoring task in your own project, ask:
 
 > Create four temperature conversion functions for Celsius, Kelvin, and Fahrenheit. Reject non-numeric and non-finite inputs with TypeError, and temperatures below absolute zero with RangeError. Use 273.15 for the Celsius/Kelvin offset. Add Node.js tests for freezing, boiling, absolute zero, round trips within 1e-10, and invalid inputs. Use no dependencies. Run the tests and report the actual result.
 
@@ -52,7 +52,7 @@ node --test examples/temperature-calibration/calibration.test.mjs
 
 ## Inspect the recorded result
 
-In the terminal, open `/views` and select the `checked test` row. The preview shows the check, its working directory, the exit status, and the output, so you can compare the answer with what ran. On the desktop alpha, **Artifacts** in the Session column lists the same record.
+In the terminal, open `/views` and select the `checked test` row. The preview shows the check, its working directory, the exit status, and the output, so you can compare the answer with what ran. In the web app, **Artifacts** in the Session column lists the same record.
 
 ::: capture tui-view-result
 :::

@@ -4,9 +4,11 @@ How far apart are repeated runs? Which facts explain the difference, which claim
 
 ## What is known so far
 
-The SHA-256 chain covers the journal plus segment and object sizes and hashes. Offline verification detects damage and partial edits. An unkeyed, unsigned seal proves neither authorship, correctness nor repeatability; someone with the files can reseal them.
+In PanCode 0.9.13, the SHA-256 chain covers the journal plus segment and object sizes and hashes. Offline verification detects damage and partial edits. An unkeyed, unsigned seal proves neither authorship, correctness, nor repeatability; someone with the files can reseal them.
 
-Missing counts stay unknown, refused or dropped entries leave gaps, and separate trust readings include grounding in observed commands.
+For detached SSH worker runs, deletion authority now relies on an Ed25519 post-seal receipt signed only after reading back and verifying the local sealed journal, `sealed.json`, `bundle.json`, and unique `run.settled` binding on disk ([delivery-receipt.ts](https://github.com/PanStudio/pancode/blob/main/src/domains/dispatch/delivery-receipt.ts)).
+
+Prefix-cache physics telemetry extends beyond main turns to native workers, side calls, and extensions, recording per-scope cache verdicts and divergent sections ([cache-physics.ts](https://github.com/PanStudio/pancode/blob/main/src/domains/telemetry/cache-physics.ts), [call-scope.ts](https://github.com/PanStudio/pancode/blob/main/src/domains/telemetry/call-scope.ts), [read-model-cache.ts](https://github.com/PanStudio/pancode/blob/main/src/domains/telemetry/read-model-cache.ts)). Missing counts stay unknown, refused or dropped entries leave gaps, and separate trust readings track grounding in observed commands.
 
 ::: compare
 | Profile | Scope |

@@ -6,7 +6,9 @@ Profile tables with the data tool, install the data-analytics pack, and inspect 
 
 Use the built-in `data` tool on CSV, TSV, `.xlsx` or Parquet without loading the whole file or running Python. `inspect` shows the schema or workbook sheets. `stats` profiles columns, filters rows with `where` and computes `group_by` counts, distinct counts, sums, means, extrema and `A*B` products with a reconciled `total`.
 
-Sums, means and standard deviations use exact decimal arithmetic, including Parquet `DECIMAL` columns. Missing-value sentinels (such as `NA`, `N/A`, `null`, `None`, `-` and `.xlsx` error cells) are counted apart from empty cells. Ambiguous day/month date columns are flagged in profiles and refused by `where` or `min`/`max` until `date_format` is given. See [Tools and permissions](/docs/guide/tool-usage.html) for every operator and format.
+Sums, means and standard deviations use exact decimal arithmetic, including Parquet `DECIMAL` columns. Missing-value sentinels (such as `NA`, `N/A`, `null`, `None`, `-` and `.xlsx` error cells) are counted apart from empty cells.
+
+Ambiguous day/month date columns are flagged in profiles and refused by `where` or `min`/`max` until `date_format` is given. See [Tools and permissions](/docs/guide/tool-usage.html) for every operator and format.
 
 ## Start a project with the data-analytics pack
 
@@ -17,7 +19,7 @@ pancode hub install plugin:data-analytics --project
 pancode
 ```
 
-`plugin:data-analytics` (0.2.2) ships nine skills (project setup and workspace check, grain checks, pandas summaries, Excel workflows, matplotlib and Plotly charts, AppTest-verified Streamlit dashboards, Tableau reconciliation, modelling and customer analytics), four agents (`data-analyst`, `dashboard-builder`, `dashboard-reviewer` and `data-quality`), and local DuckDB and Excel MCP servers via `uvx`.
+`plugin:data-analytics` (0.2.3) ships nine skills (project setup and workspace check, grain checks, pandas summaries, Excel workflows, matplotlib and Plotly charts, AppTest-verified Streamlit dashboards, Tableau reconciliation, modelling and customer analytics), four agents (`data-analyst`, `dashboard-builder`, `dashboard-reviewer` and `data-quality`), and local DuckDB and Excel MCP servers via `uvx`.
 
 Ask PanCode to start an analysis project in the folder. The `analysis-project` skill copies a pinned `uv` project (`pyproject.toml`, `uv.lock`, `.python-version` for Python 3.12), a `PANCODE.md` handbook and an empty `data/` directory, running `uv sync` only when you approve.
 

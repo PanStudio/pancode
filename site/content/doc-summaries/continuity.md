@@ -10,7 +10,9 @@ Use `/resume` to reopen a terminal conversation. Give it a recognizable name wit
 
 ## Keep long work focused
 
-Open `/context` to inspect context usage, output reservation, remaining headroom, and any pending handoff. PanCode compacts a long native session automatically when context use crosses its configured threshold, or you can request a focused summary:
+Open `/context` to inspect context usage, output reservation, remaining headroom, and any pending handoff. With `context.compaction.auto` (`true` by default), PanCode starts summarization asynchronously on a frozen prefix snapshot while your foreground turn continues, then applies the summary at a clean turn or tool boundary and rebases newer turns.
+
+Branch navigation, `/rewind`, a route change, or manual compaction discards an in-flight background summary cleanly. You can also request a focused summary at any time:
 
 ```text
 /context compact Keep the objective, decisions, changed files, test results, and remaining work.
@@ -19,6 +21,12 @@ Open `/context` to inspect context usage, output reservation, remaining headroom
 For a fresh session with a stated goal, use `/handoff <goal>`. When moving work between agents, make sure the handoff includes evidence and unresolved questions, then review what the receiving agent does.
 
 To keep a session well under the model's window, start it with `pancode --max-context-tokens <N>`. `pancode run` takes the same flag. It caps the context budget and never enlarges the server's window.
+
+## Cross-session recall and Home map
+
+Idle Look back (`context.memory.surfaces.history`, `off` by default) reviews future opted-in closed sessions for lessons when set to `on`. Older sessions lacking lookback metadata are ineligible, and PanCode reads zero transcript bytes from ineligible, unclosed, headless, or flow-restricted sessions. See [Memory and lessons](/docs/guide/proactive-memory.html).
+
+Enable the opt-in per-machine Home map (`context.homeMap.enabled: true`, `false` by default; `ignore` and `extraRoots` tune what it scans) to save a bounded folder index in `home-map.json` (mode `0600`). It supplies orientation context, start-screen project suggestions, and folder completions for `/cwd`.
 
 ## Recover an interrupted handoff
 

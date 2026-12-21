@@ -18,6 +18,8 @@ Review generated project material as you would any other change. Keep build comm
 
 The codemap locates structural information without reading every file into the conversation. It does not replace reading a function before changing its behavior.
 
+For cross-project navigation, opt into the per-machine Home map by setting `context.homeMap.enabled: true` in user settings (default `false`). PanCode builds a bounded map of folders under your home directory and `context.homeMap.extraRoots` (skipping `context.homeMap.ignore`) to feed prompt orientation, start-screen suggestions, and `/cwd` completions.
+
 ## Inspect before the context fills
 
 In the terminal, `/context` shows usage, output reservation, remaining headroom, and any pending handoff, while `/context board` (`Alt+K`) opens a live context board beside the fullscreen transcript showing cached tokens, prefilled tokens and cache breakpoints. On the desktop alpha, the Session column has **Context** and **Branches** cards, and typing `/` in the composer offers `/context`, `/tree`, `/fork`, and `/handoff`.
@@ -29,6 +31,8 @@ The terminal's context window, and a forked conversation in /tree.
 Watch what you are accumulating. A large test log, an old exploration branch, and a current design decision should not carry the same weight. Ask the agent to cite the file or tool result behind an important conclusion instead of a remembered paraphrase.
 
 ## Reduce with a stated purpose
+
+By default (`context.compaction.auto: true`), PanCode runs automatic compaction asynchronously in the background when context approaches the threshold and rebases the newer conversation suffix onto the summary so active work is not blocked. Manual `/context compact` and overflow recovery stay available when `context.compaction.auto` is `false`.
 
 ```text
 /context compact Keep the objective, decisions, changed files, test results, and remaining work.
@@ -48,7 +52,7 @@ Read the continuation. Compaction reduces history; it does not prove that the mo
 
 Handoffs are bound to the active conversation branch and its decisions. A fork can recall earlier notes without inheriting permission to resume its parent's pending transition. Use `/tree` and `/fork` deliberately, and confirm which branch you are continuing.
 
-To return to a session after quitting, pick its goal thread in `/resume` or the `HOME | THREADS | FOLDERS` rail (which opens projects and sessions in new tabs), run `pancode --resume <id>`, or run `pancode --continue`. Goal threads keep every session that advances one goal together across forks, restarts and folder changes.
+To return to a session after quitting, pick its goal thread from history in `/resume`, run `pancode --resume <id>`, or run `pancode --continue`. Goal threads keep every session that advances one goal together across forks, restarts and folder changes. In the PanCode window, the vertical sidebar (`Ctrl+Shift+B`) switches between projects and live tabs.
 
 ## Recover an interrupted transition explicitly
 
@@ -79,6 +83,8 @@ Proactive memory is separate from the working context. Open `/memory` and use it
 Global, procedural, runtime, and agent lessons wait for you. A repository note can become a lesson automatically once two other sessions demonstrate it with no contradiction, and a later contradiction demotes it.
 
 Run `pancode memory consolidate` (with optional `--distill`) for model-free hygiene, `pancode memory forget` to remove or expire records with a 30-day undo window (`pancode memory undo`), and `pancode memory log` to inspect the append-only decision journal.
+
+To review past sessions in this repository while idle, opt in with `context.memory.surfaces.history: "on"` (default `"off"`). Idle Look back reads only future operator-started sessions that opted in and confirmed at close, skipping older, restricted, headless, and agent-launched sessions, and proposes grounded lessons for review.
 
 `routes.memory` (or a [route set](/tutorials/switch-models-with-route-sets.html)) chooses where memory's model calls run, and `routes.side` acts as its group fallback. With no model route set, memory stays on rules. Turning **Proactive memory** off stops task memory, the memory section of the prompt and the `memory_note` tool.
 

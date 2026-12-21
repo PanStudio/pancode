@@ -46,7 +46,9 @@ Sending will, in this order:
 dry run: nothing sent
 ```
 
-The masks cover local paths, URLs other than PanCode's own, user, host, project, branch, remote and connection names, e-mail and IP addresses, and secrets, including the API keys the process holds. The review then searches the text again for this machine's names, and refuses to send while one slipped past or the text holds hidden characters.
+The masks cover local paths, URLs other than PanCode's own, user, host, project, branch, remote and connection names, e-mail and IP addresses, and secrets, including the API keys the process holds.
+
+The review then searches the text again for this machine's names, and refuses to send while one slipped past or the text holds hidden characters.
 
 In the session, `e` edits the text in `$EDITOR` and masks the edit again, `m` masks or unmasks one value, Enter moves to the next step and Esc closes the review and keeps a draft.
 
@@ -61,6 +63,14 @@ What happens at the end depends on what the machine has:
 
 The shell prompt can also save a draft for `pancode report send <id>` later. When the search finds an open report of the same problem, you choose to add your details to it, file a new issue that links it, or cancel. With `--yes`, `--on-duplicate stop` is the default: the draft is saved and the command exits 3.
 
+## Draft and send several reports in one batch
+
+When a session hits more than one bug or request, the agent can call its `report` tool with `action="draft"` once per issue (up to 8 unsent agent drafts per session and 12 per install). Each draft is scrubbed and stored separately on disk.
+
+To queue operator review, `action="review"` accepts `draft_id` for one draft, `draft_ids` for specific drafts, or omits both to review all unsent drafts from the current session once the turn settles.
+
+In an interactive session, run `/report send <id...>`, `/report send --all`, or bare `/report send` to open the batch review overlay and decide each draft. From a shell, pass multiple ids to `pancode report send <id...>` or run `pancode report send --all` to preview and send pending drafts in chronological order after one confirmation.
+
 ## Attach a diagnostic bundle only if you want to
 
 A bundle is opt-in and built only from a shell: add `--bundle mechanics --consent debug` with `--last` or `--session <id>`. Its preview lists what it keeps and what it never keeps:
@@ -74,9 +84,11 @@ Never kept:
   - Anything a schema does not bound.
 ```
 
-`--transcript [N]` adds the last turns, scrubbed. `debug` lets the maintainers read the bundle to fix this report, and `dataset` also lets its mechanics go into public datasets. `pancode report selftest` builds the same bundle in memory and writes nothing. Here it printed `0 identifiers found in 11370 bytes`, and it exits 1 when an identifier survives.
+`--transcript [N]` adds the last turns, scrubbed. `debug` lets the maintainers read the bundle to fix this report, and `dataset` also lets its mechanics go into public datasets.
 
-The bundle stays on your machine and the issue never carries it. `/report` in a session, over ACP or in the desktop app attaches no bundle.
+`pancode report selftest` builds the same bundle in memory without writing a file. It reports whether any machine identifier survived and exits 1 if one did.
+
+The bundle stays on your machine and the issue never carries it. `/report` in a session, over ACP or in the web app attaches no bundle.
 
 ## Sharing is turned off
 
@@ -95,7 +107,7 @@ Your local copy of a sent report's bundle is deleted once it is 30 days old, the
 ::: limits
 - The masks cover the names PanCode knows about this machine. Text you typed about another machine can pass, so read the preview.
 - A sent report is a public GitHub issue. Security problems never go there: `/report security` prints the link to the private advisory form.
-- The agent can save a draft, but never send one or share a bundle. Only your own review sends.
+- The agent can save drafts (up to 8 unsent per session and 12 per install), but never send one or share a bundle. Only your own review sends.
 :::
 
 ::: next

@@ -7,8 +7,10 @@ Resolve common connection, terminal, and runtime problems.
 | You see | Do this |
 | --- | --- |
 | `pancode: command not found` after installing | Open a new shell, or run the `export PATH=...` line the installer printed last. |
+| `pancode refuses Node.js 26.x ... (CVE-2026-143945)` | PanCode requires Node.js 24.7.0 to <26, or 26.15.1+ (Node 26.0.0 to 26.15.0 is refused). Switch to Node.js 24.7.0 to <26, or 26.15.1+, reinstall with the installer, or set `PANCODE_NODE`. |
 | `<connection> at <url> did not answer (...)` | Start the model server. If it is already running, check its address in `/config`. |
 | `<provider> has no key or sign-in stored.` or HTTP 401 | Run the `pancode auth login` command it names, or fix the key in `/config`. |
+| `Metered call denied: ...` in a headless run | `safety.meteredCalls` defaults to `ask` (user layer only) and denies unattended metered routes. Pick a non-metered route or set `safety.meteredCalls: allow` in user settings. |
 | `... reports no tool support` | Pick a model that calls tools with `/model`. |
 | `shell sandbox` is `WARN` in doctor | On Linux, install `bubblewrap`. PanCode still works; more commands ask first. |
 | A call was denied because nobody answered | Name the action in your request, or set `safety.unattendedAfterMs: 0` to wait for you. |
@@ -28,7 +30,9 @@ For slow first responses from a local model, check the server's load state and c
 
 ## Settings fail to load
 
-PanCode uses a strict version-2 settings schema. Unknown keys and invalid values produce a diagnostic naming the path. If you still have a version-1 file, move `settings.yaml` aside so the next `pancode` run writes a fresh version-2 file. For unknown keys or YAML 1.1 `on`/`off` booleans, plain `pancode doctor` previews repairs and `pancode doctor --fix` applies them.
+PanCode uses a strict version-2 settings schema. Unknown keys and invalid values produce a diagnostic naming the path. If you still have a version-1 file, move `settings.yaml` aside so the next `pancode` run writes a fresh version-2 file.
+
+For unknown keys or YAML 1.1 `on`/`off` booleans, plain `pancode doctor` previews repairs and `pancode doctor --fix` applies them.
 
 Use [Configuration essentials](/docs/guide/configuration-reference.html) to find the settings layers and the full reference.
 
@@ -50,9 +54,11 @@ For an interrupted context handoff, inspect `/context` and follow [save and resu
 pancode report bug --title "footer flickers on resize" --last --dry-run
 ```
 
-You review the draft exactly as it will be posted. Local paths, user, host, project and branch names, e-mail and IP addresses, and secrets are masked first, and a draft that still holds this machine's names is refused. Nothing is sent until you press `s` in the terminal, answer the prompt in a shell, or pass `--yes`. `--dry-run` stops after the preview.
+You review the draft exactly as it will be posted. Local paths, user, host, project and branch names, e-mail and IP addresses, and secrets are masked first, and a draft that still holds this machine's names is refused.
 
-With a signed-in `gh`, PanCode searches GitHub for the same problem, then posts a public issue under your account. Without `gh` it opens a prefilled form in the browser. A diagnostic bundle is opt-in, encrypted for the maintainers, and shared only from your own shell. PanCode never sends anything on its own.
+Nothing is sent until you press `s` in the terminal, answer the prompt in a shell, or pass `--yes`. `--dry-run` stops after the preview. When several drafts are queued, review and send them together with `/report send <id...>`, `/report send --all`, or `pancode report send --all`.
+
+With a signed-in `gh`, PanCode searches GitHub for the same problem, then posts a public issue under your account. Without `gh` it opens a prefilled form in the browser. A diagnostic bundle is opt-in, stored locally with owner-only permissions, and never sent automatically. PanCode never sends anything on its own.
 
 ## Exit codes
 

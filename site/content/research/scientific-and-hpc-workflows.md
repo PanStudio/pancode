@@ -4,9 +4,9 @@ When would a scientist accept a change? Can staged modernization pass independen
 
 ## What is known so far
 
-A version-1 `.pancode/validation.yaml` contract pins thresholds, tolerances, environment and verdicts before a study, sweep or comparison. PanHub lists `plugin:hpc` for Lmod, Spack, MPI-IO and Darshan analysis, `plugin:science-data` for dataset catalogs, and `skill:arxiv-literature` alongside `plugin:literature` and `plugin:pancite` for scholarly references.
+In PanCode 0.9.13, a version-1 `.pancode/validation.yaml` contract pins thresholds, tolerances, environment, and verdicts before a study, sweep, or comparison. PanHub lists `plugin:hpc` for Lmod, Spack, MPI-IO, and Darshan analysis, `plugin:science-data` for dataset catalogs, and `skill:arxiv-literature` alongside `plugin:literature` and `plugin:pancite` for scholarly references.
 
-PanCode installs without root on a login node. Agents can call Slurm, PBS, LSF or Flux clients outside the sandbox. At default autonomy the judge reviews those calls and asks if undecided. PanCode does not schedule its own workers through them.
+PanCode installs without root on a login node: the Linux x64 bundle brings its own Node.js 24 on glibc 2.28 or newer, while npm installs require Node.js 24.7.0 or newer (excluding 26.0.0 through 26.15.0). Agents can call Slurm, PBS, LSF, or Flux clients outside the sandbox under safety-judge review; PanCode does not schedule workers through them.
 
 The project store tags results outside the tree, hashes blobs up to 64 MiB on `put` (larger blobs are hashed explicitly with `store verify --hash-large`), and records provenance once. A `run_script` result names its script and inputs. There is no version history; the store was exercised only on Linux.
 

@@ -1,21 +1,25 @@
 Start long work on a machine that stays on, close your laptop, and collect the result in the same session the next morning. The worker keeps going on its host while the laptop sleeps, and PanCode picks it up when you return.
 
 ::: note Version scope
-Written for PanCode 0.9.9. The host is any machine PanCode can reach over SSH, such as a desktop at home or a lab workstation, and it must stay awake.
+Written for PanCode 0.9.13. The host is any machine PanCode can reach over SSH, such as a desktop at home or a lab workstation, and it must stay awake.
 :::
 
 ::: needs
 - Key-based, noninteractive SSH from the laptop to the host, with the host key already in `known_hosts`.
-- Node.js 24.7 or newer and npm on the host's noninteractive SSH `PATH`.
+- Node.js 24.7.0 to <26, or 26.15.1+ (refusing Node 26.0.0 to 26.15.0) and npm on the host's noninteractive SSH `PATH`.
 - The project as a Git checkout on a branch, committed and clean, on the laptop.
 - A model route the worker can use from the host.
 :::
 
 ## How the night works
 
-PanCode runs on your laptop and the worker runs on the host. When the laptop sleeps, the SSH link to the host eventually drops. The worker notices, keeps working to the run's own time limit, and records its output on the host.
+PanCode runs on your laptop and the worker runs on the host. When the laptop sleeps, the SSH link eventually drops. The worker keeps running to its time limit and writes its output to an AES-256-GCM encrypted remote spool keyed with HKDF-SHA256 per-lane keys.
 
-When the worker finishes while you are away, it exits and leaves its output and exit status under the host's PanCode state directory. The host makes no further decisions: it grants nothing, retries nothing and starts nothing new. When the laptop wakes, PanCode reconnects to the host, replays what the worker wrote, and the run settles as if you had watched it.
+The remote spool expires after an 8-hour monotonic window on the host and fails closed if the host reboots. While you are away, the host makes no new decisions: it grants nothing, retries nothing, and starts nothing new.
+
+When the laptop wakes, or even after your local PanCode process restarts, recovery reconnects to the host, replays the encrypted spool into sealed local telemetry, and records write-ahead apply intents. Only after verifying the sealed local record on disk does PanCode send an Ed25519 post-seal deletion receipt.
+
+`safeToStop` is derived strictly from verified durable facts: a confirmed deletion receipt and zero unaccounted or unreturned work. Only then does status report that this job no longer needs the host, while reminding you to check other jobs and host disk billing yourself.
 
 ## Prepare the host once
 
@@ -33,7 +37,7 @@ Setup saves the host, probes it over SSH and stops at a preview. On a fresh host
 ```text
 workstation: checking workstation over SSH
   project root /home/you/projects/app missing on host (provide shared storage or a matching clean checkout at this path); pancode not found on the host's SSH PATH (run 'pancode fleet hosts setup workstation --yes', or set fleet.hosts[].pancodeEntry)
-  Install client PanCode 0.9.9 on workstation (workstation).
+  Install client PanCode 0.9.13 on workstation (workstation).
   …
   Create the project checkout at /home/you/projects/app on workstation: branch main at commit b0710460.
   Transfer a Git bundle of main (…) over SSH; the host needs no access to the project's remote.
@@ -66,7 +70,7 @@ The same setup is available in the terminal interface: `/settings workers`, then
 ::: steps
 ### Open PanCode in the project folder
 
-Run bare `pancode` in the project folder. The session lives as long as that PanCode process, so leave its terminal open overnight. To be free to close the window too, start PanCode inside tmux or screen.
+Run bare `pancode` in the project folder. Keeping the terminal open (or running inside `tmux` or `screen`) lets PanCode reconnect automatically on wake. If your local PanCode process restarts overnight, startup recovery reconnects to the host while the remote spool remains within its 8-hour window.
 
 ### Ask for backgrounded work on the host
 
@@ -132,10 +136,18 @@ workstation: checks passed (recorded)
 
 From any other terminal, `pancode fleet status` lists the run with its host, and `pancode fleet view <runId>` shows what it did.
 
+## Watch remote sessions across registered hosts
+
+If you also run child PanCode sessions on registered SSH hosts, Panos can inspect them over the SSH mail relay without switching terminals. Every outbound host comes strictly from your user `fleet.hosts` settings; unregistered or project-only hosts are refused.
+
+The relay authenticates both sides with mutual HMAC-SHA256 challenge-response and workspace fingerprints. Panos lists allowed remote sessions with `agents` `list` (`to="@<hostId>"`) and watches a direct child's tasks and active tool progress with `agents` `status` (`to="session:<id>@<hostId>"`). Launch-authenticated direct children support one-hop task control and urgent creator-to-child command interrupts.
+
+Remote same-workspace peers allow `message`, `reply`, and `withdraw` of their own unread messages or replies only, with non-child task control and peer interrupts rejected. Relays also block operator rail mail, and removing or editing a host registration immediately fences the relay.
+
 ::: limits
-- Keep PanCode running rather than quitting it. This walkthrough covers a session that stays open on the laptop.
+- Single-host SSH recovery covers disconnects and local PanCode restarts within the host's 8-hour monotonic spool window. A host reboot invalidates the monotonic window and fails closed.
+- `safeToStop` confirms only that this job's sealed local record and deletion receipt are complete. It never powers down a machine or accounts for other jobs or continuing storage charges.
 - The run stops at its own time limit, the per-run limit on the approval card, whether or not you are back.
-- The host must stay awake and reachable. When PanCode cannot reconnect within five minutes of waking, the run fails and PanCode cleans up the host.
 - A request that needs your answer while you are away does not get one. Give the task what it needs up front.
 - The host's checkout must be clean and on the same branch for setup to fast-forward it; a dirty or diverged one is refused with the reason.
 :::

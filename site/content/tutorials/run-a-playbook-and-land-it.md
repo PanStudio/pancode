@@ -76,7 +76,19 @@ A summary with each loop's terminal reason and any steps that need your decision
 
 ## Start it from the conversation
 
-You can also ask Panos to run a playbook in a session. Name the folders it may read and change, and every step gets the same read roots, write roots and relevant paths. A request that also sets expected outputs or checks for the whole playbook is refused rather than silently dropping them. A resumed playbook keeps the scope it started with.
+You can also ask Panos to run a playbook in a session. Name the folders it may read and change, and every step gets the same read roots, write roots and relevant paths.
+
+A request that also sets expected outputs or checks for the whole playbook is refused rather than silently dropping them. A resumed playbook keeps the scope it started with.
+
+## Parallel planning, smart routing and live monitoring
+
+When parallel waves dispatch several `architect` workers, PanCode resolves distinct plan paths strictly under `.pancode/artifacts/` from `intent.expected_outputs` or `intent.write_roots`. That keeps writer-conflict checks accurate instead of colliding on the default `.pancode/artifacts/PLAN.md`.
+
+Multi-target worker routes for playbook agents are ordered after measured history by live endpoint load, fresh credential-matched quota warnings or denials, and known cost headroom, backed by deterministic cross-process reservations. `pancode routes --why` and dispatch plan cards record each `Live` reason.
+
+Sessions and workers in the same trusted workspace share findings, claims, releases, reviews, messages, previews, and submissions through workspace ledgers. Coord-only entries, claim ownership, blinded competition slots, and one-hop task control or urgent interrupts remain isolated.
+
+Explicit urgent mail from a direct creator or operator rail aborts a child's foreground `bash` or `run_script` call with partial output (`abortCause: "urgent-mail"`) without cancelling its turn. Sessions also publish metadata-only `active-tool.json` snapshots so `agents` `list` and `status` show elapsed time, output bytes, silence age, and a check-progress cue after 120 seconds of silence.
 
 ## Make it yours
 

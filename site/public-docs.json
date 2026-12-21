@@ -83,8 +83,8 @@
 		"source": "docs/guide/panes-and-files.md",
 		"title": "The PanCode window, panels, files and the Board",
 		"group": "Everyday use",
-		"excerpt": "Use the PanCode window with Home, side rails, agent tabs, attach, files and the Board.",
-		"description": "Use the PanCode window with Panos at home, side rails, agent tabs and panes, the window folder hook, attach, the @ file viewer and the Board panel.",
+		"excerpt": "Use the PanCode window native sidebar, Home, agent tabs and panes, mux leads, attach, files and the Board.",
+		"description": "Use the PanCode window native sidebar, Panos at home, agent tabs and panes, mux leads, attach, the @ file viewer and the Board panel.",
 		"summary": "panes.md"
 	},
 	{

@@ -34,16 +34,11 @@ Enter allows it, and Esc denies it without starting anyone. At `yolo` the plan r
 
 ## Read the vote
 
-Each participant appears with its time and the start of its answer. When all have voted, PanCode prints the distribution:
+Each participant appears with its elapsed time and the start of its answer. When all participants have voted, PanCode prints a summary line naming the tally outcome (`majority`, `plurality`, or `tie`) followed by one bar row per chosen option showing its vote count and share.
 
-```text
-poll       3 of 3 voted; majority: node:test
-node:test  ### 3 (100%)
-```
+`majority` means an answer has more than half the votes, `plurality` means it leads without a majority, and `tie` means the top two are level. The terminal image in Guide details shows a separate poll using one model for all three seats.
 
-`majority` means an answer has more than half the votes; `plurality` means it leads without a majority. A `tie` means the top two are level. The terminal image in Guide details shows a separate poll using one model for all three seats.
-
-Here all three chose `node:test`, on both models, and gave the same reason: it ships with Node and adds no dependency. `/views` opens each full answer. A participant whose vote names none of the options is asked again, with the options quoted.
+In this run, every seat picked `node:test` across both models and cited the same reason: it ships with Node and adds no dependency. `/views` opens each full answer. A participant whose vote names none of the options is asked again, with the options quoted.
 
 ## Declare a council roster
 
@@ -89,6 +84,18 @@ A council does not hide a weak member. `/views` shows each member's answer besid
 `--synthesis vote` tallies the members' votes instead, and `none`, the default, returns each answer as it is. `--rounds 2` or `3` shows each member the others' previous answers before it answers again. `--deadline 90s` stops a member that runs too long, and the council returns the rest marked partial.
 
 A member whose connection is down is reported as not run while the others deliberate, and a council with fewer than two live members is refused.
+
+## Smart routing, workspace sharing and live checks
+
+When a worker route lists multiple targets, PanCode orders them after measured history by live endpoint load, fresh credential-matched quota warnings or denials, and known cost headroom, using deterministic cross-process reservations. Plan cards and `pancode routes --why` report any `Live` promotion.
+
+Across a trusted workspace, sessions and workers share findings, claims, releases, reviews, messages, previews, and submissions through workspace ledgers. Coord-only entries, claim ownership, blinded competition slots, and one-hop task control or urgent interrupts stay isolated.
+
+When you dispatch parallel `architect` workers instead of a read-only poll, PanCode resolves distinct plan paths strictly under `.pancode/artifacts/` from `intent.expected_outputs` or `intent.write_roots`, preventing false writer conflicts while preserving overlap checks.
+
+For direct child sessions running long shell commands, explicit urgent mail from the direct creator or operator rail aborts foreground `bash` or `run_script` with partial output (`abortCause: "urgent-mail"`) without cancelling the turn.
+
+Metadata-only `active-tool.json` snapshots let `agents` `list` and `status` show elapsed time, bytes, silence age, and a check-progress cue after 120 seconds of silence.
 
 ::: result What you have
 A spread of independent answers to one question, and for a council either a tally or one written answer with every member's answer behind it. Each member's run has its own sealed run record, and no file in the project changed.

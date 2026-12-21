@@ -23,6 +23,8 @@ pancode run --max-cost-usd 2 --timeout 30m \
 
 `--require-priced` refuses a run that could reach a route with no price. `--max-requests <n>` and `--max-tool-calls <n>` cap the main agent's model requests and tool calls, and each exits 4 when reached. `--dry-run` prints the route, tools, and limits the run would use, then exits 0 without calling a model.
 
+Headless runs deny metered pay-per-token calls by default because `safety.meteredCalls` defaults to `ask` and no interactive operator is present. Set `safety.meteredCalls: allow` in user `settings.yaml` (project settings are ignored) when unattended runs should use a metered API route.
+
 ### Ask a question that cannot change anything
 
 ```sh
@@ -110,8 +112,9 @@ The real frame carries more fields, such as usage, timings, and tool counts. `pa
 :::
 
 ::: limits Boundaries
-- A contained command starts without credential variables and cannot open secret files, so name tools that need them. PanCode may rerun with `unsandboxed: true`, which the judge reviews. At unconfined `yolo` commands run unsandboxed whatever `safety.sandbox` says.
+- A contained command starts without credential variables and cannot open secret files. Explicit `unsandboxed: true` reruns are excluded from safety-judge review and require interactive operator approval or an operator-approved session scope, so headless runs deny them. At unconfined `yolo`, commands run unsandboxed regardless of `safety.sandbox`.
 - `yolo` does not carry over from `settings.yaml` to a headless run. It comes only from that run's own `--autonomy yolo`, and it exits 2 as root outside a detected container.
+- Metered pay-per-token routes are denied headless unless user settings set `safety.meteredCalls: allow`. Subscription seats are not metered, and local-native runtimes or declared free routes are exempt unless the connection declares positive pricing rates.
 :::
 
 ::: next

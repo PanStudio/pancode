@@ -4,7 +4,7 @@ Does a decision model improve the route through a task? Which questions fit, and
 
 ## What is measured so far
 
-These are small samples from earlier builds, not evidence that agents do better. See the [public record](https://github.com/PanStudio/pancode/commits/main/site/content/research/system-one-decisions.md).
+These are small samples from earlier builds, not evidence that agents do better. See the [public record](https://github.com/PanStudio/pancode/commits/main/site/content/research/system-one-decisions.md). In PanCode 0.9.13, `routes.decide` stays off by default, explicit `runtime: systemone` connections and capability profiles replace the retired `typesafe-jev` runtime, and steering triage reads `routes.triage`.
 
 ::: compare
 | Measure | Observation |
@@ -32,16 +32,18 @@ A slower decision can save a wrong turn; a fast mistake can undo the saving. Tra
 ## Use PanCode on it today
 
 ```sh
-pancode routes set decide jev
+pancode routes set decide <connection>
 pancode systemone status
-pancode systemone check jev --live
-pancode run --route decide=jev "<task>"
+pancode systemone check <connection> --live
+pancode run --route decide=<connection> "<task>"
 pancode run --route decide=off "<task>"
 pancode telemetry timeline <session-id>
 pancode telemetry inspect <session-id> --json
 ```
 
-Jev needs `TYPESAFE_API_KEY`; use your own declared engine for local control. `main` and chat routes return labels. The live check sends one content-free decision and identifies the serving build, not its quality. Selection applies next start; `--route decide=<target>` overrides one run. `/usage health` shows status. Inspect dispatched or headless work with `--run <run-id>`.
+Declare a `runtime: systemone` connection with its `systemOne.engines` profile, use `inception` with `mercury-decide`, or point `routes.decide` at a chat route or `main` for label answers. The live check sends one content-free decision and identifies the serving build, not its quality.
+
+Selection applies next start; `--route decide=<target>` or `--systemone <target>` overrides one run. `/usage health` shows engine status and breakers. Inspect dispatched or headless work with `--run <run-id>`.
 
 ::: limits Boundaries
 Hosted engines receive file digests and heads, snippets of results, web and MCP text, and queued messages. Redaction is best effort. The deterministic rules and judge still decide; the screen can only tighten. A filter miss, especially with `carried.partial`, proves nothing about absence.

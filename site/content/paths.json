@@ -29,7 +29,7 @@
       "id": "path-system",
       "label": "The whole system",
       "title": "Fleets, remote hosts and agent teams",
-      "summary": "Delegate across installed coding agents, convene councils, run multi-stage playbooks, and dispatch workers to remote SSH hosts.",
+      "summary": "Delegate across coding agents, convene councils, run multi-stage playbooks, and dispatch or recover workers on remote SSH hosts.",
       "steps": [
         "coordinate-your-coding-agents",
         "ask-several-agents-at-once",

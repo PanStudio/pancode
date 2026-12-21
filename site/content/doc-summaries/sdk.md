@@ -26,7 +26,7 @@ pancode extensions test .pancode/dev/extensions/lab-hello
 
 ## Write a tool server
 
-Any other Node project adds the package as a dependency with `npm install --save-dev pancode@npm:@panstudio/pancode` (Node 24.7 or later) and imports the subpaths:
+Any other Node project adds the package as a dependency with `npm install --save-dev pancode@npm:@panstudio/pancode`, requires Node.js 24.7.0 to <26, or 26.15.1+ (refusing Node 26.0.0 to 26.15.0), and imports the subpaths:
 
 ```js
 import { serveStdio } from "pancode/sdk/mcp-server";

@@ -4,7 +4,9 @@ Ask PanCode to walk you through itself, one stop at a time.
 
 ## Ask in your own words
 
-Your first interactive launch shows a once-only skippable tour (four core steps, plus a side-rail step when the rail is shown and a tabs step when window tab control is active, or a one-line notice in screen-reader and ASCII mode; replay with `/tour`). Its last step offers to ask Panos `Show me around PanCode`, or type it yourself in any session:
+Your first interactive launch shows a once-only skippable four-step tour (`Meet Panos`, `Models and routes`, `Approvals`, and `Where to go next`), or a one-line notice in screen-reader and ASCII mode. Replay it any time with `/tour`.
+
+Press **Enter** on step 4 to ask Panos `Show me around PanCode`, or type it yourself in any session:
 
 ```text
 Show me around PanCode

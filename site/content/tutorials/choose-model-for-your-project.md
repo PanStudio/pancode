@@ -7,7 +7,7 @@ A working connection does not establish a model's coding quality, and routes dif
 :::
 
 ::: needs
-- Linux, macOS, or WSL. The installer supplies Node.js.
+- Linux, macOS, WSL, or native Windows. The installer supplies Node.js (npm or bun installs need Node.js `>=24.7.0 <26 || >=26.15.1`).
 - A repository you know, so you can judge the first answer.
 - One model route you are allowed to use for this code: an app on your computer, a model server, an AI subscription, or a provider account.
 :::
@@ -85,11 +85,15 @@ The model answering you need not handle every delegated task. Terminal `/routes`
 
 Terminal `/settings`, `pancode configure --settings` and desktop Settings share seven areas (**Models**, **Chat and display**, **Workers**, **Context and memory**, **Safety and limits**, **Workspace** and **Advanced**), with **Everyday settings** first in the terminal. Open **Routes** under **Models** to assign roles, or save a named [route set](/tutorials/switch-models-with-route-sets.html) you can switch in one command.
 
+Inside `/routes`, press `u` to browse named [route sets](/tutorials/switch-models-with-route-sets.html). The picker previews each set's optional `description` and resolved key model assignments and warns when an active session override shadows any key in the set.
+
 ::: capture tui-settings-models tui-settings-workers
 Terminal settings keep the conversation model and the worker defaults apart.
 :::
 
 For example, keep a hosted model in the conversation while a local worker inspects tests. Change one assignment at a time to compare results.
+
+When a worker role lists several candidate targets, smart worker routing orders them automatically using live endpoint load, fresh quota warnings or denials, and known cost headroom, coordinating cross-process reservations across sessions. Inspect the active ranking and live reasons with `pancode routes --why <agent>`.
 
 A worker running on your machine against a remote model server is still a local worker: inference and tool execution are separate choices. To run the worker process on another machine, use the [fleet configuration](/docs/guide/fleet-dispatch.html).
 

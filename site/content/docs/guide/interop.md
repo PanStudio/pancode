@@ -26,9 +26,13 @@ The Antigravity CLI (`agy`) is a built-in ACP peer with the id `antigravity`. Si
 
 `agy` is also a fleet connection beside Copilot, Claude and Codex. Add it with `pancode configure`, **Add a connection**. Its models come live from your signed-in `agy`.
 
-It serves workspace-edit workers (`coder`, `tester`, `documenter`, `wiki-writer`, `wiki-repair`, `git-master`), read-only shadow recipes (`scout`, `beta-scout`, `oracle`, `researcher`, `provenance`, `world-knowledge`), and authored `workspace-edit` or `read-only` recipes. A read-only run needs `pancode-policy` or `deny-all` governance: `agy` stays in its default mode, PanCode denies every write and command, and the run stops immediately if `agy` switches modes. Panos chat on `agy` is not supported, and `agy` never runs on a remote fleet host.
+It serves workspace-edit workers (`coder`, `tester`, `documenter`, `wiki-writer`, `wiki-repair`, `git-master`), read-only shadow recipes (`scout`, `beta-scout`, `oracle`, `researcher`, `provenance`, `world-knowledge`), and authored `workspace-edit` or `read-only` recipes.
 
-Before it starts `agy`, PanCode resolves the profile folders and the recognized sign-in files in them, when present. Where the system has Unix user IDs, each must belong to you and no one else may write it; Windows has no user ID to compare, so that part does not run there. It reads metadata only and was verified on Linux. PanCode never reads `agy`'s credentials.
+A read-only run needs `pancode-policy` or `deny-all` governance: `agy` stays in its default mode, PanCode denies every write and command, and the run stops immediately if `agy` switches modes. Panos chat on `agy` is not supported, and `agy` never runs on a remote fleet host.
+
+Before it starts `agy`, PanCode resolves the profile folders and the recognized sign-in files in them, when present. Where the system has Unix user IDs, each must belong to you and no one else may write it.
+
+Windows has no user ID to compare, so that check does not run there. PanCode reads metadata only, verified on Linux, and never reads `agy`'s credentials.
 
 A dispatch can name a model and a thinking level, and a `<model>-<level>` id selects both. When `agy` does not offer the choice, the run fails and lists the values it does offer. A question from `agy` appears as a card headed "Delegated agent"; with no operator attached, it is cancelled.
 
@@ -59,7 +63,9 @@ These launch options are the operator's limits; a client can narrow them but nev
 | `--delegate-tools NAMES` | Limits the tools the session's dispatched workers may hold. |
 | `--read-only` | Holds every session at the read-only ceiling. No file outside PanCode's own home changes. |
 
-`pancode acp auth login` opens the interactive Quick Connect setup, so an editor's terminal sign-in step can create a connection. Stdout carries only protocol messages; diagnostics go to stderr. The [ACP protocol reference](../architecture/acp.md) covers capabilities, authentication, permissions, and telemetry in detail. Consult the full guide for peer-specific setup and for installing PanCode's portable skills and plugins in other agents.
+`pancode acp auth login` opens the interactive Quick Connect setup, so an editor's terminal sign-in step can create a connection. Stdout carries only protocol messages; diagnostics go to stderr.
+
+The [ACP protocol reference](../architecture/acp.md) covers capabilities, authentication, permissions, and telemetry in detail. Consult the full guide for peer-specific setup and for installing PanCode's portable skills and plugins in other agents.
 
 ## Pi libraries and the optional CLI
 

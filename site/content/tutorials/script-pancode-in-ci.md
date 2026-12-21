@@ -150,6 +150,7 @@ jobs:
           pancode configure --id ci --runtime anthropic \
             --model <model> --api-key-env ANTHROPIC_API_KEY
           pancode routes set main ci
+          pancode config set safety.meteredCalls allow --scope user
 
       - name: Preview
         run: |
@@ -172,9 +173,15 @@ jobs:
 
 Replace `<model>` with a model id from `pancode models --connection ci`. The key stays in the secret: `--api-key-env` names the variable, and PanCode reads it when it calls the model. If the installer put the launcher somewhere else, `command -v pancode` after the install step shows where.
 
+Because `pancode run` runs headless with no operator to answer prompts, metered pay-per-token routes such as an API key are denied by default. The `pancode config set safety.meteredCalls allow --scope user` command above enables metered calls in the runner's user `settings.yaml`; project settings cannot enable it.
+
 ## Limits to know
 
 A headless run has no one to ask. Requests that would need approval are denied, and the turn goes on without them unless you pass `--on-permission fail`.
+
+Metered pay-per-token routes require `safety.meteredCalls: allow` in user settings for headless runs. In interactive sessions at the default `ask` policy, **Allow once** covers one request or worker attempt while **Allow for this session** approves that connection for the session; headless runs deny them.
+
+Subscription seats are not metered, and local-native runtimes or declared free routes are exempt unless the connection declares positive pricing rates.
 
 `--max-cost-usd` bounds priced routes only. On a route with no price, stderr says the cap cannot bound it, and `--require-priced` turns that into a refusal.
 
