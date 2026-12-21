@@ -1267,7 +1267,8 @@ export function createProvidersBundle(
 			if (planOptions?.recompute === true || sessionRoutePlan === null) {
 				return computeAndInjectDefaultRoutes();
 			}
-			return sessionRoutePlan;
+			// The defaults stay as injected at boot; `main` is the session's own route, which a later pin moves (#99).
+			return { ...sessionRoutePlan, main: mainRoute(options.getSettings?.() ?? readConfig()) };
 		},
 	};
 
