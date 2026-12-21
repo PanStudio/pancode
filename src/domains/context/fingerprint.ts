@@ -118,7 +118,7 @@ function accumulateFile(
 	cached: DigestEntry | undefined,
 	next: Map<string, DigestEntry>,
 	now: number,
-): { loc: number; read: boolean } {
+): { loc: number; read: boolean; digest: string } {
 	// Read failures must invalidate the operation, never certify a partial tree.
 	const path = join(cwd, relPath);
 	const stats = statSync(path);
@@ -144,7 +144,7 @@ function accumulateFile(
 	if (now - Math.max(stats.mtimeMs, stats.ctimeMs) > RACY_WINDOW_MS) next.set(relPath, entry);
 	hash.update(`${JSON.stringify(relPath)}:${entry[4]}\n`);
 	const loc = artifactLoc === null && LOC_EXTENSIONS.has(extensionOf(relPath)) ? entry[5] : 0;
-	return { loc, read };
+	return { loc, read, digest: entry[4] };
 }
 
 interface ComputeFingerprintOptions {
@@ -154,6 +154,8 @@ interface ComputeFingerprintOptions {
 	 * fingerprint the artifact's own build stamped.
 	 */
 	artifactLoc?: number;
+	/** Filled with each file's content digest by path, so an index scan inside the same bracket skips unchanged files. */
+	digests?: Map<string, string>;
 }
 
 export function computeFingerprint(
@@ -173,6 +175,7 @@ export function computeFingerprint(
 	for (const relPath of files) {
 		const result = accumulateFile(cwd, relPath, hash, artifactLoc, cache?.entries.get(relPath), next, now);
 		loc += result.loc;
+		options.digests?.set(relPath, result.digest);
 		if (result.read) reads += 1;
 	}
 	if (cache && (reads > 0 || next.size !== cache.entries.size)) saveDigestCache(cache, next);

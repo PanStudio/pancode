@@ -44,6 +44,8 @@ export interface CodewikiBuildOptions {
 	 * resetting at each phase boundary. Defaults to a fresh slicer.
 	 */
 	slicer?: CooperativeSlicer;
+	/** Content digests by path from the caller's bracketing scan: a file matching its indexed hash is not read again. */
+	digests?: ReadonlyMap<string, string>;
 }
 
 let treeSitterExtractorPromise: Promise<TreeSitterExtractor> | null = null;
@@ -1352,12 +1354,13 @@ export async function syncCodewiki(
 		return indexed?.hash === hash && !reparse(indexed);
 	};
 	for (const [index, relPath] of currentPaths.entries()) {
-		// Reads and hashes every visible file in the workspace. Cheap per file,
-		// seconds in aggregate on a large repo.
+		// Without the caller's digests this reads and hashes every visible file:
+		// cheap per file, seconds in aggregate on a large repo.
 		await slicer.tick();
-		const oversize = oversizeHash(join(cwd, relPath));
-		const text = oversize === null ? readFile(join(cwd, relPath)) : null;
-		if (oversize !== null) currentFiles.set(relPath, oversize);
+		const digest = options.digests?.get(relPath)?.slice(0, 16);
+		const knownHash = digest !== undefined && unchanged(relPath, digest) ? digest : oversizeHash(join(cwd, relPath));
+		const text = knownHash === null ? readFile(join(cwd, relPath)) : null;
+		if (knownHash !== null) currentFiles.set(relPath, knownHash);
 		else if (text !== null) {
 			const hash = contentHash(text);
 			currentFiles.set(relPath, hash);

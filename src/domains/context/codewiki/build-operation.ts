@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { readFileSync } from "node:fs";
 import { detectProjectType } from "../../session/workspace/project-type.js";
-import { computeFingerprint, isStale } from "../fingerprint.js";
+import { computeFingerprint, type Fingerprint, isStale } from "../fingerprint.js";
 import { codewikiNeedsBackfill, readCodewiki } from "./artifact.js";
 import type {
 	CodewikiArtifactRef,
@@ -53,8 +53,11 @@ export async function executeCodewikiBuildOutcome(
 		return current;
 	};
 	let unreadable = false;
+	const digests = new Map<string, string>();
+	let before: Fingerprint | undefined;
 	const buildOptions: CodewikiBuildOptions = {
 		...options,
+		digests,
 		readFile: (path) => {
 			try {
 				const text = options.readFile ? options.readFile(path) : readFileSync(path, "utf8");
@@ -70,11 +73,11 @@ export async function executeCodewikiBuildOutcome(
 		const needsBackfill = isArtifactRef(handed) ? handed.needsBackfill : codewikiNeedsBackfill(handed);
 		if (!needsBackfill) {
 			options.onProgress?.({ stage: "hash" });
-			const fingerprint = isArtifactRef(handed)
-				? computeFingerprint(request.cwd, null, { artifactLoc: handed.loc })
-				: computeFingerprint(request.cwd, handed);
-			if (request.previous && !isStale(request.previous, fingerprint)) {
-				return { codewiki: isArtifactRef(handed) ? null : handed, fingerprint, changed: false };
+			before = isArtifactRef(handed)
+				? computeFingerprint(request.cwd, null, { artifactLoc: handed.loc, digests })
+				: computeFingerprint(request.cwd, handed, { digests });
+			if (request.previous && !isStale(request.previous, before)) {
+				return { codewiki: isArtifactRef(handed) ? null : handed, fingerprint: before, changed: false };
 			}
 		}
 	}
@@ -90,10 +93,10 @@ export async function executeCodewikiBuildOutcome(
 		}
 	}
 
+	before ??= computeFingerprint(request.cwd, current, { digests });
 	for (let attempt = 0; attempt < 3; attempt += 1) {
 		// Both scans bracket all source reads, including sync's cached parse inputs.
 		// Never stamp a post-build tree that changed after an earlier file was read.
-		const before = computeFingerprint(request.cwd, current);
 		unreadable = false;
 		current = current
 			? await syncCodewiki(request.cwd, current, buildOptions)
@@ -106,10 +109,12 @@ export async function executeCodewikiBuildOutcome(
 					},
 					buildOptions,
 				);
-		const after = computeFingerprint(request.cwd, current);
+		digests.clear();
+		const after = computeFingerprint(request.cwd, current, { digests });
 		if (!isStale(before, after) && !unreadable) {
 			return { codewiki: current, fingerprint: after, changed: true };
 		}
+		before = after;
 	}
 	throw new Error("codewiki source snapshot did not stabilize after 3 attempts; previous index preserved");
 }
