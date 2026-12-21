@@ -61,16 +61,14 @@ async function manifestsMatch(
 export interface BaseReplay {
 	exitCode: number | null;
 	incomplete: boolean;
-	/** The base tree could not resolve the check's toolchain; never cached, never compared. */
-	startFailed?: boolean;
-	/** Why the base replay could not start (for example, an unavailable JS toolchain). */
-	unavailableReason?: string;
+	/** Why the check could not start on the base tree; never cached, never compared. */
+	startFailed?: string;
 	/** The base run's output as {@link outputLines}. */
 	lines: string[];
 }
 
-// Version 4 drops replays recorded before the JS PATH overlay and unavailable-toolchain launch guards.
-const BASE_REPLAY_VERSION = 4;
+// Version 3 drops replays recorded before the base check ran under the secret masks.
+const BASE_REPLAY_VERSION = 3;
 
 export const BASE_REPLAY_CACHE_MAX = 64;
 

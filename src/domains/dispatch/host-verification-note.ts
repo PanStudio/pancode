@@ -6,12 +6,24 @@ import type { RunHostVerificationCheck } from "./types.js";
 export function hostCheckNotRunNote(notRun: NonNullable<RunHostVerificationCheck["notRun"]>): string {
 	if (notRun === "refused") return "refused before launch";
 	if (notRun === "unconfigured") return "the check is not configured";
-	if (notRun === "unavailable") return "its required toolchain is unavailable";
+	if (notRun === "unavailable") return "its toolchain is unavailable";
 	if (notRun === "nothing-changed") return "nothing changed under it";
 	if (notRun === "shutdown") return "a shutdown stopped it before it finished";
 	if (notRun === "no-tests") return "its runner collected no tests";
 	if (notRun === "checkout-changed") return "the checkout changed during verification";
 	return "its process could not start";
+}
+
+/** One clause per missing toolchain, naming every host check it kept from running, why, and the remedy (#102). */
+export function unavailableHostChecks(
+	checks: ReadonlyArray<Pick<RunHostVerificationCheck, "check" | "notRun" | "outputTail">> = [],
+): string[] {
+	const byReason = new Map<string, string[]>();
+	for (const { check, notRun, outputTail } of checks)
+		if (notRun === "unavailable") byReason.set(outputTail, [...(byReason.get(outputTail) ?? []), `'${check}'`]);
+	return [...byReason].map(
+		([reason, names]) => `host ${names.length === 1 ? "check" : "checks"} ${names.join(", ")} never ran: ${reason}`,
+	);
 }
 
 /** A failing check the base fails the same way: it predates the task and does not reject it. */

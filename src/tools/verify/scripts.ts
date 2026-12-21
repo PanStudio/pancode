@@ -5,21 +5,9 @@ import { access, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { sha256Hex } from "../../core/hash.js";
-import {
-	buildJsScriptArgv,
-	checkJsToolchainAvailability,
-	detectJsToolchainLaunchFailure,
-	isDeclaredPackageManagerFor,
-	jsPackageManagerForArgv,
-	jsToolchainEnvOverlay,
-	jsToolchainSpecForArgv,
-	resolveJsPackageManager,
-	type ToolchainUnavailable,
-} from "../../core/js-toolchain.js";
+import { jsPackageManagerOf, jsToolchainUnavailable, withNodeFallback } from "../../core/js-toolchain.js";
 import { makeDirectory } from "../../core/make-directory.js";
 import {
-	buildSafeToolEnv,
-	combineSafeOutput,
 	resolveSafeCwd,
 	runCommandVector,
 	SAFE_EXEC_DEFAULT_MAX_OUTPUT_BYTES,
@@ -37,13 +25,12 @@ import {
 	maxOutputArg,
 	runVectorTool,
 	safeCommandDetails,
-	timeoutArg,
 	trimOutputHeadTail,
 	type VerifyTimeoutMode,
 	verifyTimeoutStatus,
 } from "../safe-exec.js";
 import type { ToolResult } from "../tool-spec.js";
-import { byteLength, truncateUtf8, utf8Prefix, utf8Suffix } from "../truncate-utf8.js";
+import { byteLength, utf8Prefix, utf8Suffix } from "../truncate-utf8.js";
 import {
 	type DeclaredCheck,
 	type DeclaredCheckSource,
@@ -253,10 +240,11 @@ export interface VerifyRunOptions {
 /**
  * What every verify check adds to the safe tool environment. A check observes the tree and does not author it: an
  * interpreter's bytecode cache written beside the sources (`__pycache__/*.pyc`) is a change nobody made, which a
- * no-edit checker's observed checkout delta then reported as the checker's mutation.
+ * no-edit checker's observed checkout delta then reported as the checker's mutation. PATH gains PanCode's Node only
+ * when it has none (#102).
  */
 function verifyCheckEnv(extra?: Record<string, string>): Record<string, string> {
-	return { PYTHONDONTWRITEBYTECODE: "1", ...extra };
+	return { PYTHONDONTWRITEBYTECODE: "1", PATH: withNodeFallback(process.env).PATH ?? "", ...extra };
 }
 
 /** The main-session sandbox's write hint for a contained check's failed output, on its own line, or "". */
@@ -331,77 +319,26 @@ export async function runTaskGateCheck(
 ): Promise<ToolResult> {
 	const [file, ...vector] = check.command;
 	if (file === undefined) return { kind: "error", message: `verify: task gate '${check.id}' has empty argv` };
-	const baseRoot = options?.workspaceRoot ?? process.cwd();
-	const cwd = baseRoot;
 	const { timeoutMs, verifyTimeoutMode } = resolveVerifyTimeout(args, check.timeoutMs, TASK_GATE_MAX_TIMEOUT_MS);
 	const maxOutputBytes = Math.min(maxOutputArg(args), SAFE_EXEC_DEFAULT_MAX_OUTPUT_BYTES);
-	const jsSpec = jsToolchainSpecForArgv(check.command, cwd, baseRoot);
-	const safeBaseEnv = buildSafeToolEnv();
-	const pathOverlay = jsSpec !== null ? jsToolchainEnvOverlay(safeBaseEnv, process.execPath, process.platform, cwd) : {};
-	if (jsSpec !== null) {
-		const effectiveEnv = Object.keys(pathOverlay).length > 0 ? { ...safeBaseEnv, ...pathOverlay } : safeBaseEnv;
-		const preflight = checkJsToolchainAvailability({
-			...jsSpec,
-			cwd,
-			env: effectiveEnv,
-			...(options?.shellSandbox !== undefined ? { shellSandbox: options.shellSandbox } : {}),
-		});
-		if (preflight !== null) {
-			return withDeclaredEvidence(
-				jsToolchainUnavailableResult(check.id, check.command, cwd, preflight),
-				{ ...check, timeoutMs },
-				maxOutputBytes,
-			);
-		}
-	}
-	const { toolResult: result, execResult } = await runVerifyVector(
+	const result = await runVectorTool(
+		"verify",
 		file,
 		vector,
 		{
-			cwd,
+			cwd: process.cwd(),
 			timeout_ms: timeoutMs,
 			max_output_bytes: maxOutputBytes,
 		},
-		{ ...options, env: verifyCheckEnv(pathOverlay), truncateOutputOnly: true, verifyTimeoutMode },
+		{ ...options, env: verifyCheckEnv(), truncateOutputOnly: true, verifyTimeoutMode },
 	);
-	if (
-		jsSpec !== null &&
-		execResult !== null &&
-		result.kind === "error" &&
-		!execResult.timedOut &&
-		!execResult.aborted &&
-		!execResult.outputCapped
-	) {
-		const launchUnavailable = detectJsToolchainLaunchFailure(
-			check.command,
-			execResult.launched === true,
-			execResult.stderr,
-			{
-				exitCode: execResult.exitCode,
-				stdout: execResult.stdout,
-				stderr: execResult.stderr,
-				sandboxed: options?.shellSandbox !== undefined || execResult.sandbox?.confinement === "sandboxed",
-			},
-		);
-		if (launchUnavailable !== null) {
-			return withDeclaredEvidence(
-				jsToolchainUnavailableResult(check.id, check.command, cwd, launchUnavailable, result.details),
-				{ ...check, timeoutMs },
-				maxOutputBytes,
-			);
-		}
-	}
 	return withDeclaredEvidence(
-		await withRunnerUsageEvidence(result, check.command, cwd, options),
+		await withRunnerUsageEvidence(result, check.command, process.cwd(), options),
 		{
 			...check,
 			timeoutMs,
 		},
 		maxOutputBytes,
-		{
-			skipStartupHeuristic: jsSpec !== null && execResult?.launched === true,
-			hasStdout: (execResult?.stdout.trim().length ?? 0) > 0,
-		},
 	);
 }
 
@@ -559,20 +496,8 @@ function withCommandJudgement(result: ToolResult, maxOutputBytes?: number): Tool
 	);
 }
 
-interface ClassifyUnavailableOptions {
-	/** Raw JS launch classifier already evaluated this launched command; do not override with generic startup regexes. */
-	skipStartupHeuristic?: boolean;
-	/** Command produced non-empty stdout before exiting, proving user code ran rather than a shell startup failure. */
-	hasStdout?: boolean;
-}
-
-function withDeclaredEvidence(
-	result: ToolResult,
-	check: DeclaredCheck,
-	maxOutputBytes?: number,
-	classifyOptions?: ClassifyUnavailableOptions,
-): ToolResult {
-	const classified = classifyUnavailable(result, check.id, check.command, undefined, classifyOptions);
+function withDeclaredEvidence(result: ToolResult, check: DeclaredCheck, maxOutputBytes?: number): ToolResult {
+	const classified = classifyUnavailable(result, check.id, check.command);
 	const judged = check.kind === "command" ? withCommandJudgement(classified, maxOutputBytes) : classified;
 	return {
 		...judged,
@@ -833,13 +758,7 @@ function recoverableStartup(code: number | null, diag: string, cmd: ReadonlyArra
 }
 
 /** Startup diagnostics only: a test assertion mentioning permissions is still a failed test. */
-function classifyUnavailable(
-	result: ToolResult,
-	check: string,
-	command: ReadonlyArray<string>,
-	pkg?: StartupPkg,
-	options?: ClassifyUnavailableOptions,
-) {
+function classifyUnavailable(result: ToolResult, check: string, command: ReadonlyArray<string>, pkg?: StartupPkg) {
 	if (
 		result.kind !== "error" ||
 		(result.details?.judgement && (result.details.judgement as CheckJudgement).execution === "unavailable") ||
@@ -884,11 +803,13 @@ function classifyUnavailable(
 			"",
 		)
 		.replace(/^verify:\s*/u, "");
-	const jsLaunched = jsPackageManagerForArgv(command) !== null && result.details?.launched === true;
-	const skipStartup = (options?.skipStartupHeuristic === true && result.details?.launched === true) || jsLaunched;
+	const unavailable = jsToolchainUnavailable(command, diagnostic);
+	// Once a package manager starts, what its script prints is the check's own output, whatever it resembles.
+	const skipStartupHeuristic = jsPackageManagerOf(command) !== null && result.details?.launched === true;
 	const startup =
+		unavailable !== null ||
 		result.details?.launched === false ||
-		(!skipStartup &&
+		(!skipStartupHeuristic &&
 			(/^(?:spawn .+ (?:ENOENT|EACCES|EROFS)\b|bwrap:|sandbox:|sandbox-exec:|(?:sh|bash): .+Permission denied|\S+: No module named (?:pytest|tox|nox)\b)/u.test(
 				diagnostic,
 			) ||
@@ -898,14 +819,13 @@ function classifyUnavailable(
 					)) ||
 				/^error:.*(?:\.venv|uv\/|toolchain).*\b(?:EROFS|EACCES)\b/u.test(diagnostic)));
 	if (result.details?.timedOut || result.details?.aborted || result.details?.outputCapped) return result;
-	const recoverable =
-		!startup && !(skipStartup && options?.hasStdout === true) && recoverableStartup(exitCode, diagnostic, command, pkg);
+	const recoverable = !startup && recoverableStartup(exitCode, diagnostic, command, pkg);
 	if (!startup && !recoverable) return result;
 	const details: Record<string, unknown> = { ...result.details, check, judgement: judgement("unavailable", "not-run") };
 	if (recoverable) details.recoverable = true;
 	return {
 		...result,
-		message: `verify: unavailable '${check}': ${message.replace(/^verify: /u, "")}${recoverable ? "" : `. ${UNAVAILABLE_RETRY_DIRECTIVE}`}`,
+		message: `verify: unavailable '${check}': ${unavailable ?? message.replace(/^verify: /u, "")}${recoverable ? "" : `. ${UNAVAILABLE_RETRY_DIRECTIVE}`}`,
 		details,
 	};
 }
@@ -1085,8 +1005,6 @@ async function runJudgedCheck(
 	vector: ReadonlyArray<string>,
 	cwd: string,
 	options?: VerifyRunOptions,
-	pathOverlay?: Record<string, string>,
-	isJsPackageCommand = false,
 ): Promise<ToolResult> {
 	// Read before the command runs, so it names the tree the command saw rather than one the command left behind.
 	const checkout = check.kind === "numeric-compare" ? await checkoutState(cwd) : null;
@@ -1141,10 +1059,7 @@ async function runJudgedCheck(
 				...(options?.workspaceRoot !== undefined ? { workspaceRoot: options.workspaceRoot } : {}),
 				timeoutMs: check.timeoutMs,
 				maxOutputBytes: JUDGED_CHECK_MAX_OUTPUT_BYTES,
-				env: verifyCheckEnv({
-					...pathOverlay,
-					...(numeric?.seed !== undefined ? { [numeric.seed.env]: numeric.seed.value } : {}),
-				}),
+				env: verifyCheckEnv(numeric?.seed !== undefined ? { [numeric.seed.env]: numeric.seed.value } : undefined),
 				...(options?.signal !== undefined ? { signal: options.signal } : {}),
 				...(options?.shellSandbox !== undefined ? { shellSandbox: options.shellSandbox } : {}),
 				...(options?.resourceLimits !== undefined ? { resourceLimits: options.resourceLimits } : {}),
@@ -1170,22 +1085,6 @@ async function runJudgedCheck(
 			};
 		}
 		if (result.exitCode !== 0) {
-			if (isJsPackageCommand) {
-				const launchUnavailable = detectJsToolchainLaunchFailure(
-					[file, ...vector],
-					result.launched === true,
-					result.stderr,
-					{
-						exitCode: result.exitCode,
-						stdout: result.stdout,
-						stderr: result.stderr,
-						sandboxed: options?.shellSandbox !== undefined || result.sandbox?.confinement === "sandboxed",
-					},
-				);
-				if (launchUnavailable !== null) {
-					return jsToolchainUnavailableResult(check.id, [file, ...vector], cwd, launchUnavailable, facts);
-				}
-			}
 			const tail = `${result.stdout}${result.stderr}`.trim().slice(-2_000);
 			const hint = sandboxHint(`${result.stdout}\n${result.stderr}`, options, result.resourceNote);
 			return {
@@ -1299,113 +1198,6 @@ async function runReproduceCheck(check: DeclaredCheck, options?: VerifyRunOption
 	return reproduceToolResult(outcome);
 }
 
-function jsToolchainUnavailableResult(
-	check: string,
-	argv: ReadonlyArray<string>,
-	cwd: string,
-	unavailable: ToolchainUnavailable,
-	extraDetails?: Record<string, unknown>,
-): ToolResult {
-	return {
-		kind: "error",
-		message: `verify: unavailable '${check}': ${unavailable.reason}. ${unavailable.remedy} ${UNAVAILABLE_RETRY_DIRECTIVE}`,
-		details: {
-			...extraDetails,
-			check,
-			argv: [...argv],
-			cwd,
-			unavailable,
-			unresolved: true,
-			judgement: judgement("unavailable", "not-run"),
-		},
-	};
-}
-
-const VERIFY_TRUNCATION_MARKER = "\n[output truncated]\n";
-
-async function runVerifyVector(
-	file: string,
-	vectorArgs: ReadonlyArray<string>,
-	args: Record<string, unknown>,
-	options?: {
-		signal?: AbortSignal;
-		env?: Record<string, string>;
-		shellSandbox?: MainSandboxPolicy;
-		resourceLimits?: ResourceLimits;
-		workspaceRoot?: string;
-		truncateOutputOnly?: boolean;
-		verifyTimeoutMode?: VerifyTimeoutMode;
-	},
-): Promise<{ toolResult: ToolResult; execResult: SafeCommandResult | null }> {
-	const timeoutMs = timeoutArg(args);
-	const requestedMaxOutputBytes = maxOutputArg(args);
-	const truncateOnly = options?.truncateOutputOnly === true;
-	const processMaxOutputBytes = truncateOnly ? SAFE_EXEC_DEFAULT_MAX_OUTPUT_BYTES : requestedMaxOutputBytes;
-	try {
-		const runOptions: Parameters<typeof runCommandVector>[2] = { timeoutMs, maxOutputBytes: processMaxOutputBytes };
-		const cwd = typeof args.cwd === "string" && args.cwd.length > 0 ? args.cwd : undefined;
-		if (cwd !== undefined) runOptions.cwd = cwd;
-		if (options?.signal !== undefined) runOptions.signal = options.signal;
-		if (options?.env !== undefined) runOptions.env = options.env;
-		if (options?.shellSandbox !== undefined) runOptions.shellSandbox = options.shellSandbox;
-		if (options?.resourceLimits !== undefined) runOptions.resourceLimits = options.resourceLimits;
-		if (options?.workspaceRoot !== undefined) runOptions.workspaceRoot = options.workspaceRoot;
-		const result = await runCommandVector(file, vectorArgs, runOptions);
-		const combined = combineSafeOutput(result);
-		const output = truncateOnly
-			? trimOutputHeadTail(combined, requestedMaxOutputBytes)
-			: truncateUtf8(combined, requestedMaxOutputBytes, VERIFY_TRUNCATION_MARKER);
-		const details = safeCommandDetails(result);
-		const trimmed = output.trim();
-		if (result.aborted) {
-			return { toolResult: { kind: "error", message: "verify: aborted", details }, execResult: result };
-		}
-		if (result.timedOut) {
-			const status = verifyTimeoutStatus(timeoutMs, options?.verifyTimeoutMode);
-			return {
-				toolResult: {
-					kind: "error",
-					message: trimmed.length > 0 ? `${status}\n\n${trimmed}` : status,
-					details: { ...details, timeoutMs },
-				},
-				execResult: result,
-			};
-		}
-		if (result.outputCapped) {
-			return {
-				toolResult: {
-					kind: "error",
-					message:
-						trimmed.length > 0
-							? `verify: output exceeded ${processMaxOutputBytes} bytes\n\n${trimmed}`
-							: `verify: output exceeded ${processMaxOutputBytes} bytes`,
-					details,
-				},
-				execResult: result,
-			};
-		}
-		if (result.exitCode !== 0) {
-			const sandboxHint =
-				options?.shellSandbox === undefined ? null : mainSandboxWriteHint(combined, options.shellSandbox);
-			const hints = [result.resourceNote ?? null, sandboxHint].filter((hint): hint is string => hint !== null);
-			return {
-				toolResult: {
-					kind: "error",
-					message: `verify: exited with code ${result.exitCode ?? "?"}: ${trimmed}${hints.map((hint) => `\n${hint}`).join("")}`,
-					details,
-				},
-				execResult: result,
-			};
-		}
-		return { toolResult: { kind: "ok", output, details }, execResult: result };
-	} catch (err) {
-		return {
-			toolResult: { kind: "error", message: `verify: ${err instanceof Error ? err.message : String(err)}` },
-			execResult: null,
-		};
-	}
-}
-
 export async function runProjectCheck(check: DeclaredCheck, options?: VerifyRunOptions): Promise<ToolResult> {
 	const [file, ...vector] = check.command;
 	if (file === undefined) return { kind: "error", message: `verify: declared check '${check.id}' has empty argv` };
@@ -1417,84 +1209,22 @@ export async function runProjectCheck(check: DeclaredCheck, options?: VerifyRunO
 	if (check.kind === "reproduce") return withDeclaredEvidence(await runReproduceCheck(check, rootOptions), check);
 	if (check.kind === "browser")
 		return withDeclaredEvidence(await runBrowserDeclaredCheck(check, cwd, rootOptions), check);
-	const jsSpec = jsToolchainSpecForArgv(check.command, cwd, root);
-	const safeBaseEnv = buildSafeToolEnv();
-	const pathOverlay = jsSpec !== null ? jsToolchainEnvOverlay(safeBaseEnv, process.execPath, process.platform, cwd) : {};
-	// Proof checks construct their own mandatory read-only, offline sandbox; run JS preflight / non-host Node probes
-	// strictly inside that proof sandbox rather than before it.
-	if (check.kind === "command" && check.proof !== undefined) {
-		return withDeclaredEvidence(
-			await runProofCheck(check, file, vector, cwd, rootOptions, jsSpec, safeBaseEnv, pathOverlay),
-			check,
-			undefined,
-			{ skipStartupHeuristic: jsSpec !== null },
-		);
-	}
-	if (jsSpec !== null) {
-		const effectiveEnv = Object.keys(pathOverlay).length > 0 ? { ...safeBaseEnv, ...pathOverlay } : safeBaseEnv;
-		const preflight = checkJsToolchainAvailability({
-			...jsSpec,
-			cwd,
-			env: effectiveEnv,
-			...(rootOptions?.shellSandbox !== undefined ? { shellSandbox: rootOptions.shellSandbox } : {}),
-		});
-		if (preflight !== null) {
-			return withDeclaredEvidence(
-				jsToolchainUnavailableResult(check.id, check.command, cwd, preflight),
-				check,
-				check.kind === "command" ? SAFE_EXEC_DEFAULT_MAX_OUTPUT_BYTES : JUDGED_CHECK_MAX_OUTPUT_BYTES,
-			);
-		}
-	}
 	if (check.kind !== "command") {
-		return withDeclaredEvidence(
-			await runJudgedCheck(check, file, vector, cwd, rootOptions, pathOverlay, jsSpec !== null),
-			check,
-			undefined,
-			{ skipStartupHeuristic: jsSpec !== null },
-		);
+		return withDeclaredEvidence(await runJudgedCheck(check, file, vector, cwd, rootOptions), check);
 	}
-	const { toolResult: result, execResult } = await runVerifyVector(
+	if (check.proof !== undefined)
+		return withDeclaredEvidence(await runProofCheck(check, file, vector, cwd, rootOptions), check);
+	const result = await runVectorTool(
+		"verify",
 		file,
 		vector,
 		{ cwd, timeout_ms: check.timeoutMs },
-		{ ...rootOptions, env: verifyCheckEnv(pathOverlay), verifyTimeoutMode: "declared" },
+		{ ...rootOptions, env: verifyCheckEnv(), verifyTimeoutMode: "declared" },
 	);
-	if (
-		jsSpec !== null &&
-		execResult !== null &&
-		result.kind === "error" &&
-		!execResult.timedOut &&
-		!execResult.aborted &&
-		!execResult.outputCapped
-	) {
-		const launchUnavailable = detectJsToolchainLaunchFailure(
-			check.command,
-			execResult.launched === true,
-			execResult.stderr,
-			{
-				exitCode: execResult.exitCode,
-				stdout: execResult.stdout,
-				stderr: execResult.stderr,
-				sandboxed: rootOptions?.shellSandbox !== undefined || execResult.sandbox?.confinement === "sandboxed",
-			},
-		);
-		if (launchUnavailable !== null) {
-			return withDeclaredEvidence(
-				jsToolchainUnavailableResult(check.id, check.command, cwd, launchUnavailable, result.details),
-				check,
-				SAFE_EXEC_DEFAULT_MAX_OUTPUT_BYTES,
-			);
-		}
-	}
 	return withDeclaredEvidence(
 		await withRunnerUsageEvidence(result, check.command, cwd, rootOptions),
 		check,
 		SAFE_EXEC_DEFAULT_MAX_OUTPUT_BYTES,
-		{
-			skipStartupHeuristic: jsSpec !== null && execResult?.launched === true,
-			hasStdout: (execResult?.stdout.trim().length ?? 0) > 0,
-		},
 	);
 }
 
@@ -1544,9 +1274,6 @@ async function runProofCheck(
 	vector: string[],
 	cwd: string,
 	options?: VerifyRunOptions,
-	jsSpec?: ReturnType<typeof jsToolchainSpecForArgv>,
-	safeBaseEnv?: NodeJS.ProcessEnv,
-	pathOverlay?: Record<string, string>,
 ): Promise<ToolResult> {
 	const proof = check.proof;
 	if (proof === undefined || check.proofCatalogDigest === undefined)
@@ -1562,56 +1289,13 @@ async function runProofCheck(
 			scratchDir: scratch,
 			...(options?.shellSandbox?.homeReads !== undefined ? { homeReads: options.shellSandbox.homeReads } : {}),
 		});
-		const proofSandbox: MainSandboxPolicy = { ...sandbox, network: false };
-		if (jsSpec !== null && jsSpec !== undefined) {
-			const baseEnv = safeBaseEnv ?? buildSafeToolEnv();
-			const overlay = pathOverlay ?? {};
-			const effectiveEnv = Object.keys(overlay).length > 0 ? { ...baseEnv, ...overlay } : baseEnv;
-			const preflight = checkJsToolchainAvailability({
-				...jsSpec,
-				cwd,
-				env: effectiveEnv,
-				shellSandbox: proofSandbox,
-			});
-			if (preflight !== null) {
-				return jsToolchainUnavailableResult(check.id, check.command, cwd, preflight);
-			}
-		}
-		const { toolResult: result, execResult } = await runVerifyVector(
+		const result = await runVectorTool(
+			"verify",
 			file,
 			vector,
 			{ cwd, timeout_ms: check.timeoutMs },
-			{
-				...options,
-				env: verifyCheckEnv(pathOverlay),
-				shellSandbox: proofSandbox,
-				verifyTimeoutMode: "declared",
-			},
+			{ ...options, env: verifyCheckEnv(), shellSandbox: { ...sandbox, network: false }, verifyTimeoutMode: "declared" },
 		);
-		if (
-			jsSpec !== null &&
-			jsSpec !== undefined &&
-			execResult !== null &&
-			result.kind === "error" &&
-			!execResult.timedOut &&
-			!execResult.aborted &&
-			!execResult.outputCapped
-		) {
-			const launchUnavailable = detectJsToolchainLaunchFailure(
-				check.command,
-				execResult.launched === true,
-				execResult.stderr,
-				{
-					exitCode: execResult.exitCode,
-					stdout: execResult.stdout,
-					stderr: execResult.stderr,
-					sandboxed: true,
-				},
-			);
-			if (launchUnavailable !== null) {
-				return jsToolchainUnavailableResult(check.id, check.command, cwd, launchUnavailable, result.details);
-			}
-		}
 		if (result.kind === "error") return result;
 		if (
 			result.details?.launched !== true ||
@@ -1710,13 +1394,12 @@ export async function recordPerfBaseline(
 	return { ok: true, path: check.perf.baseline, wallTimeMs: result.durationMs };
 }
 
+/** Run a resolved package check with the argv the safety scan and the approval card named. */
 export async function runScriptCheck(
-	check: string | DeclaredCheck,
+	check: DeclaredCheck,
 	args: Record<string, unknown>,
 	options?: VerifyRunOptions,
 ): Promise<ToolResult> {
-	const checkId = typeof check === "string" ? check : check.id;
-	const resolvedCheck = typeof check === "string" ? undefined : check;
 	const baseRoot = options?.workspaceRoot ?? process.cwd();
 	let cwd: string;
 	try {
@@ -1732,85 +1415,30 @@ export async function runScriptCheck(
 	}
 	const pkg = parsePackageJson(packagePath, baseRoot);
 	if (!pkg.ok) return { kind: "error", message: `verify: ${packagePath}: ${pkg.reason}` };
-	if (!Object.hasOwn(pkg.scripts, checkId)) {
+	if (!Object.hasOwn(pkg.scripts, check.id)) {
 		const declared = declaredVerificationScripts(pkg.scripts);
 		const list = declared.length > 0 ? declared.join(", ") : "(none)";
 		return {
 			kind: "error",
-			message: `verify: package.json has no '${checkId}' script. Declared verification checks: ${list}.`,
+			message: `verify: package.json has no '${check.id}' script. Declared verification checks: ${list}.`,
 		};
 	}
-	const extraArgs = Array.isArray(args.args)
-		? args.args.filter((entry): entry is string => typeof entry === "string")
-		: [];
-	// When `verify` already resolved and safety-scanned the package check, execute its exact
-	// scanned manager and argv instead of re-resolving package.json/lockfiles after the scan.
-	const { manager, argv } =
-		resolvedCheck !== undefined
-			? packageCheckArgv(resolvedCheck, args)
-			: (() => {
-					const resolvedManager = resolveJsPackageManager(cwd, pkg.packageManager ?? null, baseRoot);
-					return { manager: resolvedManager, argv: buildJsScriptArgv(resolvedManager, checkId, extraArgs) };
-				})();
-	const [file, ...vector] = argv;
-	if (file === undefined) return { kind: "error", message: `verify: package script '${checkId}' has empty argv` };
-	const safeBaseEnv = buildSafeToolEnv();
-	const pathOverlay = jsToolchainEnvOverlay(safeBaseEnv, process.execPath, process.platform, cwd);
-	const effectiveEnv = Object.keys(pathOverlay).length > 0 ? { ...safeBaseEnv, ...pathOverlay } : safeBaseEnv;
-	const declaredPackageManager =
-		pkg.packageManager !== undefined && isDeclaredPackageManagerFor(pkg.packageManager, manager)
-			? pkg.packageManager
-			: undefined;
-	const preflight = checkJsToolchainAvailability({
-		manager,
-		cwd,
-		...(declaredPackageManager !== undefined ? { declaredPackageManager } : {}),
-		...(pkg.enginesNode !== undefined ? { enginesNode: pkg.enginesNode } : {}),
-		env: effectiveEnv,
-		...(options?.shellSandbox !== undefined ? { shellSandbox: options.shellSandbox } : {}),
-	});
-	if (preflight !== null) {
-		return jsToolchainUnavailableResult(checkId, argv, cwd, preflight);
-	}
-	const { timeoutMs, verifyTimeoutMode } = resolveVerifyTimeout(args, defaultVerifyTimeoutMs(checkId));
+	const argv = packageCheckArgv(check, args);
+	const [file = "", ...vector] = argv;
+	const { timeoutMs, verifyTimeoutMode } = resolveVerifyTimeout(args, defaultVerifyTimeoutMs(check.id));
 	const maxOutputBytes = maxOutputArg(args);
-	const { toolResult: rawResult, execResult } = await runVerifyVector(
-		file,
-		vector,
-		{ ...args, cwd, timeout_ms: timeoutMs },
-		{ ...options, env: verifyCheckEnv(pathOverlay), truncateOutputOnly: true, verifyTimeoutMode },
-	);
-	if (
-		execResult !== null &&
-		rawResult.kind === "error" &&
-		!execResult.timedOut &&
-		!execResult.aborted &&
-		!execResult.outputCapped
-	) {
-		const launchUnavailable = detectJsToolchainLaunchFailure(argv, execResult.launched === true, execResult.stderr, {
-			exitCode: execResult.exitCode,
-			stdout: execResult.stdout,
-			stderr: execResult.stderr,
-			sandboxed: options?.shellSandbox !== undefined || execResult.sandbox?.confinement === "sandboxed",
-		});
-		if (launchUnavailable !== null) {
-			return jsToolchainUnavailableResult(checkId, argv, cwd, launchUnavailable, rawResult.details);
-		}
-	}
 	return withCommandJudgement(
 		classifyUnavailable(
-			rawResult,
-			checkId,
+			await runVectorTool(
+				"verify",
+				file,
+				vector,
+				{ ...args, cwd, timeout_ms: timeoutMs },
+				{ ...options, env: verifyCheckEnv(), truncateOutputOnly: true, verifyTimeoutMode },
+			),
+			check.id,
 			argv,
-			{
-				path: packagePath,
-				script: String(pkg.scripts[checkId] ?? ""),
-				deps: pkg.dependencies,
-			},
-			{
-				skipStartupHeuristic: execResult?.launched === true,
-				hasStdout: (execResult?.stdout.trim().length ?? 0) > 0,
-			},
+			{ path: packagePath, script: String(pkg.scripts[check.id] ?? ""), deps: pkg.dependencies },
 		),
 		maxOutputBytes,
 	);

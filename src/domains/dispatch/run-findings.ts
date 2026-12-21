@@ -12,7 +12,6 @@ import { sanitizeCallTargetText } from "../../lib/call-target/call-target.js";
 import { createRedactionTally, redactSecretsText } from "../../lib/secrets/redact.js";
 import { isVerifyListing } from "../../tools/verify/surface.js";
 import type { CheckFreshness, RunEffects } from "../safety/run-effects.js";
-import { failsTheSameOnBase } from "./host-verification-note.js";
 import type {
 	RunHostVerification,
 	RunResultContractFact,
@@ -415,40 +414,14 @@ export function verificationWithHostVerdict(
 	host: RunHostVerification,
 ): RunResultVerification {
 	if (verification.state === "not_applicable") return verification;
+	// A declared check no toolchain could run is unanswered, so the worker's own pass does not stand in for it (#102).
+	if (host.checks.some((check) => check.notRun === "unavailable"))
+		return { state: "unverified", basis: "host-verification" };
 	const executed = host.checks.some((check) => !check.memo && check.notRun === undefined);
 	const reused = host.checks.some((check) => check.memo);
-	const unavailableCheck = host.checks.find((check) => check.notRun === "unavailable");
-	const hasUnavailable = host.status === "unavailable" || unavailableCheck !== undefined;
-	if (host.status === "verified" && executed && !reused && !hasUnavailable) {
-		return { state: "verified", basis: "host-verification" };
-	}
-	if (host.status === "unavailable") {
-		return {
-			state: "unverified",
-			basis: "host-verification",
-			...(host.reason !== undefined ? { detail: host.reason } : {}),
-		};
-	}
-	const changeFailed = host.checks.some(
-		(check) => check.exitCode !== 0 && check.notRun !== "unavailable" && !failsTheSameOnBase(check),
-	);
+	if (host.status === "verified" && executed && !reused) return { state: "verified", basis: "host-verification" };
+	const changeFailed = host.checks.some((check) => check.exitCode !== 0 && check.baseComparison?.status !== "failed");
 	if (host.status === "rejected" && changeFailed) return { state: "unverified", basis: "host-verification" };
-	// Never retain a worker verification pass whenever any required host check was unavailable,
-	// even if aggregate status is rejected (e.g. mixed baseline failure + unavailable check).
-	if (hasUnavailable) {
-		const detail =
-			host.reason ??
-			(unavailableCheck?.unavailable !== undefined
-				? `${unavailableCheck.check}: ${unavailableCheck.unavailable.reason}`
-				: unavailableCheck !== undefined
-					? `${unavailableCheck.check}: required toolchain unavailable`
-					: undefined);
-		return {
-			state: "unverified",
-			basis: "host-verification",
-			...(detail !== undefined ? { detail } : {}),
-		};
-	}
 	return verification;
 }
 

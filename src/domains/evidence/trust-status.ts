@@ -509,22 +509,9 @@ function runValidationStatus(facts: RunTrustFacts): ValidationGroundingStatus {
 	const hostAuthority: TrustStatusAuthority = { kind: "validator", id: "host-verification" };
 	if (host?.status === "rejected") {
 		// Every failing host check also failed on the task base, so it cannot establish a failure the change caused.
-		if (host.failed > 0 && host.failedOnBase === host.failed) {
-			if ((host.unavailable ?? 0) > 0) {
-				if (settledQualityFails(facts.quality))
-					return attributed("failed", source, { kind: "validator", id: "result-quality" }, artifacts);
-				return attributed("unknown", source, { kind: "validator", id: "host-verification-unavailable" }, artifacts);
-			}
+		if (host.failed > 0 && host.failedOnBase === host.failed)
 			return attributed("unknown", source, { kind: "validator", id: "host-verification-baseline-failed" }, artifacts);
-		}
 		return attributed("failed", source, hostAuthority, artifacts);
-	}
-	// Host verification could not run because a required toolchain was unavailable: never credit a worker pass
-	// and never label the change as failing tests unless the worker's own final-tree check failed.
-	if (host?.status === "unavailable" || (host?.unavailable ?? 0) > 0) {
-		if (settledQualityFails(facts.quality))
-			return attributed("failed", source, { kind: "validator", id: "result-quality" }, artifacts);
-		return attributed("unknown", source, { kind: "validator", id: "host-verification-unavailable" }, artifacts);
 	}
 	if (host?.status === "verified") {
 		// A participant's own report can lower assurance and never raise it (DESIGN 4.8): a check the worker saw fail
@@ -546,6 +533,9 @@ function runValidationStatus(facts: RunTrustFacts): ValidationGroundingStatus {
 		if (answered !== null) return attributed("unknown", source, { kind: "validator", id: answered }, artifacts);
 		return attributed("validated", source, hostAuthority, artifacts);
 	}
+	// A check no toolchain could run validates nothing and fails nothing; the run's own failing evidence still counts.
+	if (host?.status === "unavailable" && !settledQualityFails(facts.quality))
+		return attributed("unknown", source, { kind: "validator", id: "host-verification-unavailable" }, artifacts);
 	// A batch member the failure was charged away from has no validator verdict of its own.
 	if (host?.status === "not_implicated") return attributed("unknown", source, hostAuthority, artifacts);
 	const commands =

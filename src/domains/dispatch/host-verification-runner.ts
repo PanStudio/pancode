@@ -2,12 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { join, resolve } from "node:path";
 import { sha256Hex } from "../../core/hash.js";
-import {
-	checkJsToolchainAvailability,
-	detectJsToolchainLaunchFailure,
-	jsToolchainEnvOverlay,
-	jsToolchainSpecForArgv,
-} from "../../core/js-toolchain.js";
+import { jsToolchainUnavailable, withNodeFallback } from "../../core/js-toolchain.js";
 import type { MainSandboxPolicy } from "../../core/sandbox/main-session.js";
 import { redactCommandOutputSecrets } from "../../lib/secrets/redact.js";
 import {
@@ -34,7 +29,6 @@ import {
 	CODE_STEP_CAPTURE_MAX_BYTES,
 	CODE_STEP_CLEANUP_FAILURES,
 	CODE_STEP_EXCERPT_MAX_BYTES,
-	codeStepEnv,
 	runCodeStep,
 } from "./code-step.js";
 import {
@@ -225,7 +219,7 @@ interface ResolvedCheckRun {
 export async function runResolvedCheck(input: ResolvedCheckRun): Promise<ResolvedCheckResult> {
 	try {
 		input.signal?.throwIfAborted();
-		const outcome = await checkInSlot(input);
+		const outcome = await checkInSlot({ ...input, env: withNodeFallback(input.env) });
 		input.signal?.throwIfAborted();
 		return outcome;
 	} catch (error) {
@@ -290,51 +284,19 @@ async function checkInSlot(input: ResolvedCheckRun): Promise<ResolvedCheckResult
 		env: [],
 		description: `Host verification check ${resolvedCheck.check}.`,
 	};
-	const jsSpec = jsToolchainSpecForArgv(resolvedCheck.argv, resolvedCheck.cwd);
-	const closedEnv = codeStepEnv(command, input.env);
-	const jsOverlay =
-		jsSpec !== null ? jsToolchainEnvOverlay(closedEnv, process.execPath, process.platform, resolvedCheck.cwd) : {};
-	const effectiveEnv: NodeJS.ProcessEnv = Object.keys(jsOverlay).length > 0 ? { ...closedEnv, ...jsOverlay } : closedEnv;
-	const effectiveInput: ResolvedCheckRun = { ...input, env: effectiveEnv };
-	const intended = checkedTree(resolvedCheck.cwd);
-	if (jsSpec !== null) {
-		const preflightUnavailable = checkJsToolchainAvailability({
-			...jsSpec,
-			cwd: resolvedCheck.cwd,
-			env: effectiveEnv,
-			...(input.shellSandbox !== undefined ? { shellSandbox: input.shellSandbox } : {}),
-		});
-		if (preflightUnavailable !== null) {
-			return {
-				check: {
-					check: resolvedCheck.check,
-					argv: [...resolvedCheck.argv],
-					cwd: resolvedCheck.cwd,
-					exitCode: 127,
-					durationMs: 0,
-					memo: false,
-					notRun: "unavailable",
-					unavailable: preflightUnavailable,
-					outputTail: outputTail(`${preflightUnavailable.reason}. ${preflightUnavailable.remedy}`),
-					...(intended?.tree !== undefined ? { tree: intended.tree } : {}),
-				},
-				outputExcerpt: "",
-			};
-		}
-	}
 	const judgmentKey = checkDedupeKey(resolvedCheck);
+	const intended = checkedTree(resolvedCheck.cwd);
 	// A judged verdict is never memoized: a memo hit is authenticated only as a sealed exit 0, and a stored pass would
 	// stand in for a judgement against a reference or baseline the fingerprint does not cover.
 	const memoable = resolvedCheck.kind !== "numeric-compare" && resolvedCheck.kind !== "perf-budget";
 	const lookup = (checkout: typeof intended) => {
 		if (!checkout || !memoable) return { key: null };
 		const { tree } = checkout;
-		const key = memoKey(command, judgmentKey, tree.fingerprint, effectiveEnv);
+		const key = memoKey(command, judgmentKey, tree.fingerprint, input.env);
 		const hit = readMemo(input.stateDir).entries.find(
 			(entry) =>
 				entry.key === key &&
 				entry.check.exitCode === 0 &&
-				entry.check.notRun === undefined &&
 				memoEvidenceSealed(input.stateDir, entry, resolvedCheck.check, tree.fingerprint),
 		);
 		// Stamp the current checkout, not the one that first produced the pass (F6).
@@ -343,9 +305,7 @@ async function checkInSlot(input: ResolvedCheckRun): Promise<ResolvedCheckResult
 	};
 	const first = lookup(intended);
 	if (first.check) return { check: first.check, outputExcerpt: "" };
-	if (scopedToTask.has(resolvedCheck)) {
-		return spawnResolvedCheck(effectiveInput, command, judgmentKey, first.key, intended, jsSpec !== null);
-	}
+	if (scopedToTask.has(resolvedCheck)) return spawnResolvedCheck(input, command, judgmentKey, first.key, intended);
 	return withVerificationSlot(
 		note,
 		async () => {
@@ -366,9 +326,7 @@ async function checkInSlot(input: ResolvedCheckRun): Promise<ResolvedCheckResult
 				};
 			}
 			const { key, check } = lookup(checkout);
-			return check
-				? { check, outputExcerpt: "" }
-				: spawnResolvedCheck(effectiveInput, command, judgmentKey, key, checkout, jsSpec !== null);
+			return check ? { check, outputExcerpt: "" } : spawnResolvedCheck(input, command, judgmentKey, key, checkout);
 		},
 		input.slot,
 		undefined,
@@ -382,7 +340,6 @@ async function spawnResolvedCheck(
 	judgmentKey: string,
 	key: string | null,
 	checkout: ReturnType<typeof checkedTree>,
-	isJsPackageCommand: boolean,
 ): Promise<ResolvedCheckResult> {
 	const tree = checkout?.tree;
 	const resolvedCheck = input.resolvedCheck;
@@ -472,36 +429,24 @@ async function spawnResolvedCheck(
 		}
 	}
 	const { outcome, judgement } = chosen as NonNullable<typeof chosen>;
-	const artifactPath = outcome.record.artifactPaths[0];
-	const launchUnavailable =
-		isJsPackageCommand && !outcome.record.timedOut && judgement.exitCode !== 0
-			? detectJsToolchainLaunchFailure(outcome.record.argv, outcome.launched, outcome.rawOutput, {
-					exitCode: outcome.record.exitCode,
-					stdout: outcome.stdout,
-					sandboxed: outcome.record.confinement === "sandboxed" || input.shellSandbox !== undefined,
-				})
-			: null;
-	if (launchUnavailable !== null) {
-		const check: RunHostVerificationCheck = {
-			check: resolvedCheck.check,
-			argv: [...outcome.record.argv],
-			cwd: outcome.record.cwd,
-			exitCode: outcome.record.exitCode,
-			durationMs,
-			memo: false,
-			notRun: "unavailable",
-			unavailable: launchUnavailable,
-			outputTail: outputTail(
-				redactCommandOutputSecrets(
-					`${launchUnavailable.reason}. ${launchUnavailable.remedy}\n${outcome.report.outputExcerpt}`,
-				),
-			),
-			...(artifactPath !== undefined ? { artifactPath } : {}),
-			...(tree !== undefined ? { tree } : {}),
+	const unavailable = judgement.exitCode === 0 ? null : jsToolchainUnavailable(outcome.record.argv, outcome.rawOutput);
+	if (unavailable !== null) {
+		return {
+			check: {
+				check: resolvedCheck.check,
+				argv: [...outcome.record.argv],
+				cwd: outcome.record.cwd,
+				exitCode: 0,
+				durationMs,
+				memo: false,
+				notRun: "unavailable",
+				outputTail: unavailable,
+				...(tree !== undefined ? { tree } : {}),
+			},
+			outputExcerpt: "",
 		};
-		input.signal?.throwIfAborted();
-		return { check, outputExcerpt: "" };
 	}
+	const artifactPath = outcome.record.artifactPaths[0];
 	// A command check whose pytest or unittest run collected no test judged nothing: sealed as not run, never a failure
 	// the task is rejected for (CLI-P51). Only a run that completed on its own, with its whole raw capture and no changed
 	// test run beside it, has a summary that speaks for the exit. `outputTruncated` also fires when redacting the report

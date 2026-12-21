@@ -1,8 +1,5 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { type JsPackageManager, resolveJsPackageManager } from "../../core/js-toolchain.js";
 
-/** Handbook generation and live orientation must name the same executable. */
-export function packageManager(cwd: string): JsPackageManager {
-	return resolveJsPackageManager(cwd);
-}
+/** Handbook generation, live orientation and verify must name the same executable. */
+export { resolveJsPackageManager as packageManager } from "../../core/js-toolchain.js";

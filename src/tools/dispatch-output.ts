@@ -300,24 +300,6 @@ function nextHostValidationAction(receipt: RunResult, readOnly = false): string 
 }
 
 /**
- * Surface unavailable host verification clearly so the caller sees that checks could not run due to a missing or
- * incompatible toolchain rather than a code or test failure.
- */
-function unavailableHostVerificationNotice(receipt: RunResult): string | null {
-	if (receipt.hostVerification?.status !== "unavailable") return null;
-	const missing = receipt.hostVerification.checks
-		.filter((check) => check.notRun === "unavailable")
-		.map((check) =>
-			check.unavailable !== undefined
-				? `${check.check} (${check.unavailable.executable}: ${check.unavailable.reason}; ${check.unavailable.remedy})`
-				: check.check,
-		);
-	const detail =
-		missing.length > 0 ? missing.join("; ") : (receipt.hostVerification.reason ?? "required toolchain unavailable");
-	return `host_verification_unavailable ${receipt.runId}: host checks could not run (${detail}); result is unverified, not a test failure.`;
-}
-
-/**
  * A withheld merge keeps the worker's commit on its task branch. The worker's
  * own prose can say it did not commit, so the host states where the work is
  * (flywheel p7/A2).
@@ -509,7 +491,6 @@ export function formatDispatchOutput(
 			runs
 				.flatMap((run) => [
 					nextHostValidationAction(run.receipt, run.readOnly === true),
-					unavailableHostVerificationNotice(run.receipt),
 					withheldNotice(run),
 					withheldMergeNotice(run.receipt),
 					mcpSandboxNoNetworkNotice(run.receipt),

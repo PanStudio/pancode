@@ -413,13 +413,7 @@ export async function settleAcpRun(rt: DispatchRuntime, delegation: RunningDeleg
 					worktreeReceipt.commit !== undefined &&
 					(worktreeReceipt.changedPaths?.length ?? 0) > 0
 				) {
-					if (accounted !== undefined) {
-						settleTaskWorktree(req.taskWorktree, accounted, {
-							settledRunId: envelope.id,
-							verificationRequired: false,
-							verificationHold: false,
-						});
-					}
+					if (accounted !== undefined) settleTaskWorktree(req.taskWorktree, accounted);
 					const landing = await rt.grants.landKeptTask({
 						ref: req.taskWorktree.branch,
 						cwd: req.taskWorktree.root,
@@ -499,11 +493,7 @@ export async function settleAcpRun(rt: DispatchRuntime, delegation: RunningDeleg
 				try {
 					// A canceled run that never produced work leaves nothing to keep.
 					if (!(finalOutcome === "canceled" && discardIdleTaskWorktree(req.taskWorktree))) {
-						settleTaskWorktree(req.taskWorktree, accounted, {
-							settledRunId: envelope.id,
-							verificationRequired: false,
-							verificationHold: false,
-						});
+						settleTaskWorktree(req.taskWorktree, accounted);
 					}
 				} catch (settleError) {
 					reportDispatchDiagnostic(`settle task worktree ${req.taskWorktree.runId}`, settleError);

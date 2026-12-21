@@ -151,10 +151,7 @@ export function isSucceededCheckerVerdict(input: {
 	if (input.outcome !== "succeeded" || input.executionRole === "builder" || input.contract !== "pass") return false;
 	if (
 		input.hostStatus === "rejected" ||
-		input.hostStatus === "unavailable" ||
-		("authority" in input.grounding &&
-			(input.grounding.authority.id === "host-verification" ||
-				input.grounding.authority.id === "host-verification-unavailable"))
+		("authority" in input.grounding && input.grounding.authority.id === "host-verification")
 	) {
 		return false;
 	}
@@ -332,12 +329,12 @@ function validationFailureOf(
 	if (entry.authority.id === "host-verification") {
 		const failed = (result?.hostVerification?.checks ?? []).filter(
 			(check) =>
-				check.notRun !== "unavailable" &&
-				(check.exitCode !== 0 ||
-					(check.notRun !== undefined &&
-						check.notRun !== "nothing-changed" &&
-						check.notRun !== "no-tests" &&
-						check.notRun !== "checkout-changed")),
+				check.exitCode !== 0 ||
+				(check.notRun !== undefined &&
+					check.notRun !== "unavailable" &&
+					check.notRun !== "nothing-changed" &&
+					check.notRun !== "no-tests" &&
+					check.notRun !== "checkout-changed"),
 		);
 		if (failed.length > 0)
 			return `PanCode's own check failed: ${failed.map((check) => (check.notRun !== undefined ? `${check.check} did not run: ${hostCheckNotRunNote(check.notRun)}` : `${check.check} exited ${check.exitCode ?? "without a code"}`)).join(", ")}`;
@@ -576,15 +573,6 @@ function sealedChecks(run: SettledRun): Sealed {
 						check: clip(check.check),
 						exitCode: check.exitCode,
 						...(check.notRun !== undefined ? { notRun: check.notRun } : {}),
-						...(check.unavailable !== undefined
-							? {
-									unavailable: {
-										executable: clip(check.unavailable.executable, 128),
-										reason: clip(check.unavailable.reason, 512),
-										remedy: clip(check.unavailable.remedy, 512),
-									},
-								}
-							: {}),
 						durationMs: check.durationMs,
 						memo: check.memo,
 						outputTail: clip(check.outputTail, 16_384),

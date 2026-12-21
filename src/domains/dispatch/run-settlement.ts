@@ -5,7 +5,6 @@
  * it names, built together so the journal and the object never disagree.
  */
 
-import { boundToolchainUnavailable } from "../../core/js-toolchain.js";
 import {
 	cloneRunToolBudgetEnvelope,
 	formatBudgetPolicy,
@@ -33,7 +32,6 @@ import { runtimeResolutionWarnings } from "../providers/runtime-resolution.js";
 import { settledRunEconomics } from "../telemetry/economy-settlement.js";
 import { telemetryObjectRef } from "../telemetry/objects.js";
 import { runSettledDigest } from "../telemetry/run-digest.js";
-import { failsTheSameOnBase } from "./host-verification-note.js";
 import type { ResolvedTerminalReason } from "./outcome.js";
 import { deriveEnvelopePhaseDurations } from "./phase-timing.js";
 import { cloneRouteResolutionSummary, type RouteResolutionSummary } from "./route-decision.js";
@@ -553,7 +551,6 @@ export function settleFinishedRun(
 							outputTail: check.outputTail,
 							evidenceRunId: check.evidenceRunId ?? null,
 							...(check.notRun !== undefined ? { notRun: check.notRun } : {}),
-							...(check.unavailable !== undefined ? { unavailable: boundToolchainUnavailable(check.unavailable) } : {}),
 							baseComparison: check.baseComparison ? { ...check.baseComparison } : null,
 							...(check.report !== undefined ? { report: sealedCheckReport(check.report) } : {}),
 							...(check.tree !== undefined
@@ -719,20 +716,15 @@ export function finishRunResult(
 /** The host verification counts a run.settled record keeps; null when no check was configured. */
 function settledHostVerification(host: RunResultDraft["hostVerification"]): RunAssuranceFacts["hostVerification"] {
 	if (host === undefined) return null;
-	const unavailable = host.checks.filter((check) => check.notRun === "unavailable").length;
 	return {
 		status: host.status,
 		strategy: host.strategy ?? "single",
 		checks: host.checks.length,
-		failed: host.checks.filter((check) => check.exitCode !== 0 && check.notRun !== "unavailable").length,
-		failedOnBase: host.checks.filter(
-			(check) => check.exitCode !== 0 && check.notRun !== "unavailable" && failsTheSameOnBase(check),
-		).length,
+		failed: host.checks.filter((check) => check.exitCode !== 0).length,
+		failedOnBase: host.checks.filter((check) => check.exitCode !== 0 && check.baseComparison?.status === "failed").length,
 		executed: host.checks.filter((check) => !check.memo && check.notRun === undefined).length,
 		reused: host.checks.filter((check) => check.memo).length,
-		skipped: host.checks.filter((check) => !check.memo && check.notRun !== undefined && check.notRun !== "unavailable")
-			.length,
-		...(unavailable > 0 ? { unavailable } : {}),
+		skipped: host.checks.filter((check) => !check.memo && check.notRun !== undefined).length,
 	};
 }
 

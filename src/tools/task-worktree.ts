@@ -744,89 +744,18 @@ export function discardIdleTaskWorktree(worktree: TaskWorktree): boolean {
 }
 
 /**
- * Settlement metadata persisted on a kept worktree claim so manual landing (`fleet land`, `dispatch land`)
- * inspects the actual attempt that produced the kept worktree (including retries that reuse the original
- * worktree with a fresh attempt `runId`) and fails closed when required verification evidence cannot be read.
- */
-export interface TaskWorktreeSettlement {
-	settledRunId?: string;
-	verificationRequired?: boolean;
-	verificationHold?: boolean;
-	verificationHoldReason?: string;
-}
-
-/**
  * Record that a run ended and kept its worktree on purpose, so restart
  * recovery does not read the claim as a crash.
  */
-export function settleTaskWorktree(
-	worktree: TaskWorktree,
-	accounted?: TaskWorktreePreview,
-	settlement?: TaskWorktreeSettlement,
-): void {
+export function settleTaskWorktree(worktree: TaskWorktree, accounted?: TaskWorktreePreview): void {
 	assertOwnership(worktree);
 	const ownerPath = claimPathFor(worktree.root, worktree.runId);
 	const marker = JSON.parse(readFileSync(ownerPath, "utf8")) as Record<string, unknown>;
-	const nextMarker: Record<string, unknown> = {
+	replaceMarker(ownerPath, {
 		...marker,
 		state: "settled" satisfies TaskWorktreeState,
 		...(accounted !== undefined ? accountedField(accounted) : {}),
-	};
-	if (settlement !== undefined) {
-		if (settlement.settledRunId !== undefined && SAFE_RUN_ID.test(settlement.settledRunId)) {
-			nextMarker.settledRunId = settlement.settledRunId;
-		}
-		if (settlement.verificationRequired !== undefined) {
-			nextMarker.verificationRequired = settlement.verificationRequired;
-		}
-		if (settlement.verificationHold !== undefined) {
-			nextMarker.verificationHold = settlement.verificationHold;
-			if (!settlement.verificationHold) delete nextMarker.verificationHoldReason;
-		}
-		if (settlement.verificationHoldReason !== undefined && settlement.verificationHold !== false) {
-			nextMarker.verificationHoldReason = settlement.verificationHoldReason;
-		}
-	}
-	replaceMarker(ownerPath, nextMarker);
-}
-
-/**
- * Read the settlement metadata recorded on a kept worktree claim, or null when no claim or metadata exists.
- * Validates `settledRunId` against `SAFE_RUN_ID` so a malformed claim can never redirect telemetry lookup.
- */
-export function taskWorktreeSettlement(root: string, runId: string): TaskWorktreeSettlement | null {
-	if (!SAFE_RUN_ID.test(runId)) return null;
-	let marker: unknown;
-	try {
-		marker = JSON.parse(readFileSync(claimPathFor(root, runId), "utf8"));
-	} catch {
-		return null;
-	}
-	if (typeof marker !== "object" || marker === null || Array.isArray(marker)) return null;
-	const record = marker as Record<string, unknown>;
-	const settledRunId =
-		typeof record.settledRunId === "string" && SAFE_RUN_ID.test(record.settledRunId) ? record.settledRunId : undefined;
-	const verificationRequired =
-		typeof record.verificationRequired === "boolean" ? record.verificationRequired : undefined;
-	const verificationHold = typeof record.verificationHold === "boolean" ? record.verificationHold : undefined;
-	const verificationHoldReason =
-		typeof record.verificationHoldReason === "string" && record.verificationHoldReason.trim().length > 0
-			? record.verificationHoldReason.trim()
-			: undefined;
-	if (
-		settledRunId === undefined &&
-		verificationRequired === undefined &&
-		verificationHold === undefined &&
-		verificationHoldReason === undefined
-	) {
-		return null;
-	}
-	return {
-		...(settledRunId !== undefined ? { settledRunId } : {}),
-		...(verificationRequired !== undefined ? { verificationRequired } : {}),
-		...(verificationHold !== undefined ? { verificationHold } : {}),
-		...(verificationHoldReason !== undefined ? { verificationHoldReason } : {}),
-	};
+	});
 }
 
 /**
@@ -873,16 +802,7 @@ export function reopenTaskWorktree(worktree: TaskWorktree): void {
 	assertOwnership(worktree);
 	const ownerPath = claimPathFor(worktree.root, worktree.runId);
 	const marker = JSON.parse(readFileSync(ownerPath, "utf8")) as Record<string, unknown>;
-	const nextMarker: Record<string, unknown> = {
-		...marker,
-		state: "active" satisfies TaskWorktreeState,
-		owner: currentProcessLease(),
-	};
-	delete nextMarker.settledRunId;
-	delete nextMarker.verificationRequired;
-	delete nextMarker.verificationHold;
-	delete nextMarker.verificationHoldReason;
-	replaceMarker(ownerPath, nextMarker);
+	replaceMarker(ownerPath, { ...marker, state: "active" satisfies TaskWorktreeState, owner: currentProcessLease() });
 }
 
 /**

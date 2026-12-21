@@ -1,8 +1,9 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { statSync } from "node:fs";
-import { basename, relative, resolve } from "node:path";
+import { readFileSync, statSync } from "node:fs";
+import { basename, join, relative, resolve } from "node:path";
 import { gitExecFileSync } from "../../core/internal-git-run.js";
+import { jsPackageManagerOf } from "../../core/js-toolchain.js";
 import { relativePathEscapes } from "../../core/path-containment.js";
 import { taskWorktreeManifestsChanged } from "../../tools/task-worktree-dependencies.js";
 import type { DispatchRequest } from "./contract.js";
@@ -10,27 +11,28 @@ import type { DispatchRequest } from "./contract.js";
 export type ResolvedCheck = NonNullable<DispatchRequest["resolvedVerification"]>[number];
 
 /**
- * Per-task scoping of direct lint and format checks.
+ * Per-task scoping of lint and format checks.
  *
- * A declared command check is a lint or format check when its admitted argv
- * runs a known file-taking linter or formatter (biome, eslint, prettier, ruff,
- * black, stylelint) directly, through `npx`/`bunx`, or through
- * `pnpm|npm|yarn exec`. Declared package-manager script runs
- * (`pnpm|yarn|bun|npm run <script>`) are never rewritten into `exec` or
- * follow-up commands so the admitted package-manager argv and cwd are always
- * preserved verbatim.
+ * A declared command check is a lint or format check when its command runs a
+ * known file-taking linter or formatter (biome, eslint, prettier, ruff, black,
+ * stylelint) directly, through `npx`/`bunx`, or through `pnpm|npm|yarn exec`;
+ * or when it is exactly `<npm|pnpm|yarn|bun> run <script>` and the
+ * package.json script is a single such command with no shell operators,
+ * quoting or globs (`biome check .`, not `biome check . && tsc`). The declared
+ * id is not used: a name says nothing about how the command takes paths.
  *
  * For a task with a task worktree, such a check runs on the files the task
  * changed relative to its base commit (`git diff <base>` plus untracked files),
  * limited to those under the check's cwd: bare `.` path arguments are dropped
  * and each changed file is appended as `./<path>` (biome also gets
  * `--no-errors-on-unmatched`). A task that changed no such file passes the check
- * without running it. Every other check, typecheck and package-manager scripts
- * included, runs whole-repo as declared, and a whole-repo check takes the
- * machine's verification slot (see src/domains/dispatch/verification-slot.ts)
- * while a scoped one does not.
+ * without running it. Every other check, typecheck included, runs whole-repo as
+ * declared, and a whole-repo check takes the machine's verification slot (see
+ * src/domains/dispatch/verification-slot.ts) while a scoped one does not.
  */
 const LINT_FORMAT_TOOLS = new Set(["biome", "eslint", "prettier", "ruff", "black", "stylelint"]);
+
+const SCRIPT_UNSAFE_RE = /[&|;<>`$()'"\\\n*?{}]/u;
 
 const SCOPED_PATHS_MAX = 1_000;
 
@@ -51,15 +53,55 @@ function lintFormatToolIndex(argv: ReadonlyArray<string>): number {
 	return tool !== undefined && LINT_FORMAT_TOOLS.has(basename(tool)) ? index : -1;
 }
 
-/**
- * The command a lint or format check runs when it can take paths without
- * rewriting a declared `pnpm|yarn|bun|npm run <script>` into an unadmitted
- * command, or null when it must run as declared.
- */
+/** The command a lint or format check runs when it can take paths, or null when it is not one. */
 export function lintFormatScopeArgv(check: Pick<ResolvedCheck, "argv" | "cwd" | "kind">): string[] | null {
 	if (check.kind !== undefined && check.kind !== "command") return null;
 	if (lintFormatToolIndex(check.argv) >= 0) return [...check.argv];
-	return null;
+	const [runner = "", verb, name, ...rest] = check.argv;
+	const manager = jsPackageManagerOf(check.argv);
+	if (manager === null || verb !== "run" || name === undefined || rest.length > 0) return null;
+	const segments = lintScriptSegments(check.cwd, name);
+	if (segments === null) return null;
+	// Yarn 1's `exec` drops the command's flags and paths; `run` reaches an installed binary in Yarn and Bun alike.
+	const exec = manager === "yarn" || manager === "bun" ? ["run"] : manager === "npm" ? ["exec", "--"] : ["exec"];
+	return [runner, ...exec, ...(segments[0] ?? [])];
+}
+
+/**
+ * A package script's `&&`-joined commands as token lists when its first command
+ * runs a known linter or formatter, else null. `biome check . && node --import
+ * tsx scripts/ci/check-hygiene.ts` yields the Biome run and the hygiene check.
+ */
+function lintScriptSegments(cwd: string, name: string): string[][] | null {
+	let script: unknown;
+	try {
+		const manifest = JSON.parse(readFileSync(join(cwd, "package.json"), "utf8")) as {
+			scripts?: Record<string, unknown>;
+		};
+		script = manifest.scripts?.[name];
+	} catch {
+		return null;
+	}
+	if (typeof script !== "string") return null;
+	const parts = script.split("&&").map((part) => part.trim());
+	if (parts.some((part) => part === "" || SCRIPT_UNSAFE_RE.test(part))) return null;
+	const segments = parts.map((part) => part.split(/\s+/u));
+	if (!LINT_FORMAT_TOOLS.has(segments[0]?.[0] ?? "")) return null;
+	return segments;
+}
+
+/**
+ * The whole-repo commands a package lint script runs after its linter, such
+ * as the repository hygiene check, as checks of their own. Scoping narrows the
+ * linter to the task's files; these still run on the whole task worktree and
+ * are compared with the base like any whole-repo check.
+ */
+export function lintScriptFollowUpChecks(check: ResolvedCheck): ResolvedCheck[] {
+	if (check.kind !== undefined && check.kind !== "command") return [];
+	const [, verb, name, ...rest] = check.argv;
+	if (jsPackageManagerOf(check.argv) === null || verb !== "run" || name === undefined || rest.length > 0) return [];
+	const segments = lintScriptSegments(check.cwd, name);
+	return (segments ?? []).slice(1).map((argv) => ({ ...check, check: `${check.check}: ${argv.join(" ")}`, argv }));
 }
 
 /** Absolute paths of the files a task worktree changed against its base, or null when Git cannot say. */
@@ -104,7 +146,7 @@ function scopeCheckToTask(check: ResolvedCheck, changed: ReadonlyArray<string> |
 		nothingChanged.add(scoped);
 		return scoped;
 	}
-	const toolIndex = lintFormatToolIndex(argv);
+	const toolIndex = argv.findIndex((arg) => LINT_FORMAT_TOOLS.has(basename(arg)));
 	const scopedArgv = argv.filter((arg, index) => index <= toolIndex || (arg !== "." && arg !== "./"));
 	if (basename(argv[toolIndex] ?? "") === "biome" && !scopedArgv.includes("--no-errors-on-unmatched"))
 		scopedArgv.push("--no-errors-on-unmatched");
@@ -123,5 +165,8 @@ export function taskChecks(request: Pick<DispatchRequest, "resolvedVerification"
 	// every check runs exactly as declared.
 	if (taskWorktreeManifestsChanged(worktree)) return [...checks];
 	const changed = taskChangedPaths(worktree);
-	return checks.map((check) => scopeCheckToTask(check, changed));
+	return checks.flatMap((check) => {
+		const scoped = scopeCheckToTask(check, changed);
+		return scoped === check ? [check] : [scoped, ...lintScriptFollowUpChecks(check)];
+	});
 }

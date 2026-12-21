@@ -585,7 +585,6 @@ function runSettledSchema<const R extends readonly string[]>(roles: R) {
 						executed: Type.Optional(count),
 						reused: Type.Optional(count),
 						skipped: Type.Optional(count),
-						unavailable: Type.Optional(count),
 					},
 					closed,
 				),
@@ -693,15 +692,6 @@ const SealedCheckReportSchema = Type.Object(
 export type SealedCheckReport = Static<typeof SealedCheckReportSchema>;
 
 /** The `run-result` object a run.settled names: what the run delivered, redacted when it is stored (#434). */
-/** Structured reason a required toolchain could not launch a verification check. */
-const ToolchainUnavailableSchema = Type.Object(
-	{
-		executable: Type.String({ minLength: 1, maxLength: 128 }),
-		reason: Type.String({ minLength: 1, maxLength: 512 }),
-		remedy: Type.String({ minLength: 1, maxLength: 512 }),
-	},
-	closed,
-);
 /** A count with the first paths it covers, the bound a worktree receipt keeps its file lists to. */
 const boundedPathList = Type.Object({ count: Type.Integer({ minimum: 0 }), paths: Type.Array(Type.String()) }, closed);
 export const RunResultObjectSchema = Type.Object(
@@ -769,10 +759,8 @@ export const RunResultObjectSchema = Type.Object(
 								memo: Type.Boolean(),
 								outputTail: Type.String(),
 								evidenceRunId: nullable(Type.String()),
-								/** Why the check ran nothing (refused, unconfigured, unavailable toolchain, or its executable never started); absent when it ran. */
+								/** Why the check ran nothing (refused, unconfigured, or its executable never started); absent when it ran. */
 								notRun: Type.Optional(vocabulary(HOST_CHECK_NOT_RUN_REASONS)),
-								/** Structured toolchain-unavailability details when `notRun === "unavailable"`. */
-								unavailable: Type.Optional(ToolchainUnavailableSchema),
 								/** The same check replayed on the task base; null when it was not compared. */
 								baseComparison: nullable(
 									Type.Object(

@@ -121,8 +121,8 @@ export function integrityClause(status: CanonicalTrustStatus): string {
 }
 
 /**
- * Why passing host checks left validation unknown: some reused a pass from another run, were skipped, or settled
- * before the record said which. Undefined for any other authority.
+ * Why host checks left validation unknown: some reused a pass from another run, were skipped, had no toolchain, or
+ * settled before the record said which. Undefined for any other authority.
  */
 export function unexecutedHostChecksClause(authorityId: string): string | undefined {
 	if (authorityId === "host-verification-reused") return "host checks reused an earlier run's pass; validation unknown";
@@ -131,7 +131,7 @@ export function unexecutedHostChecksClause(authorityId: string): string | undefi
 	if (authorityId === "host-verification-unrecorded")
 		return "host checks passed without a record of which ran; validation unknown";
 	if (authorityId === "host-verification-unavailable")
-		return "host checks could not run: required toolchain unavailable; validation unknown";
+		return "a host check never ran: its toolchain is unavailable; validation unknown";
 	return undefined;
 }
 

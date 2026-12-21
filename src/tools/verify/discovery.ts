@@ -47,7 +47,7 @@ function packageCheckSource(
 		return null;
 	}
 	const cwd = workspaceRelative(workspaceRoot, packageRoot);
-	const manager = resolveJsPackageManager(packageRoot, pkg.packageManager ?? null, containmentRoot);
+	const manager = resolveJsPackageManager(packageRoot, containmentRoot);
 	const checks = declaredVerificationScripts(pkg.scripts).map((id) =>
 		packageDeclaredCheck(id, packagePath, cwd, packageTag(id), manager),
 	);

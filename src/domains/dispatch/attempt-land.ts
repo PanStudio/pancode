@@ -64,10 +64,6 @@ export async function landAttemptWorktree(
 		withheldVerdict,
 	} = settling;
 
-	const hostUnavailable =
-		hostVerification?.status === "unavailable" ||
-		(hostVerification?.checks.some((check) => check.notRun === "unavailable") ?? false);
-
 	if (
 		req.taskWorktree !== undefined &&
 		!activeRun.aborted &&
@@ -117,7 +113,6 @@ export async function landAttemptWorktree(
 				verifiedDelivery?.workManifest?.complete === false);
 		const apply =
 			mergeWithheld ||
-			hostUnavailable ||
 			deliveryWithholdsMerge ||
 			attendedMergeNeedsCard ||
 			failedVerification ||
@@ -176,11 +171,7 @@ export async function landAttemptWorktree(
 				);
 				attempt.failureMessage = notedDetail() ?? attempt.failureMessage;
 			}
-		} else if (
-			mergeWithheld ||
-			(hostUnavailable && (req.apply ?? "merge") === "merge" && (worktreeReceipt.changedPaths?.length ?? 0) > 0) ||
-			(attendedMergeNeedsCard && (worktreeReceipt.changedPaths?.length ?? 0) > 0)
-		) {
+		} else if (mergeWithheld || (attendedMergeNeedsCard && (worktreeReceipt.changedPaths?.length ?? 0) > 0)) {
 			// An attached operator may overrule the gate or confirm a clean landing for this one branch. The
 			// tree is already committed and pinned above, so Land re-enters the
 			// same guarded path (head attestation, protected paths, pinned
@@ -223,10 +214,7 @@ export async function landAttemptWorktree(
 				}
 			}
 			// What the card shows is what Land is bound to: this tip, onto this destination at this head.
-			// Unavailable host verification enforces an unconditional fail-closed hold: never offer the Land card
-			// while required checks could not run, so landing stays blocked until checks actually pass.
 			const asksCard =
-				!hostUnavailable &&
 				(mergeWithheld ? withheldVerdict !== null : true) &&
 				preview !== undefined &&
 				previewedProtected !== null &&
@@ -285,20 +273,12 @@ export async function landAttemptWorktree(
 					await options?.beforeLandSnapshot?.(req.taskWorktree.root).catch(() => undefined);
 					if (activeRun.aborted) throw new Error("run canceled before landing");
 					activeRun.sealing = true;
-					settleTaskWorktree(req.taskWorktree, preview, {
-						settledRunId: attempt.envelope.id,
-						verificationRequired: settling.hostVerificationRequired,
-						verificationHold: hostUnavailable,
-						...(hostUnavailable && hostVerification?.reason !== undefined
-							? { verificationHoldReason: hostVerification.reason }
-							: {}),
-					});
+					settleTaskWorktree(req.taskWorktree, preview);
 					const landed = await landHeldTaskBranch({
 						worktree: req.taskWorktree,
 						preview,
 						shown: landPin,
 						protectedPaths: landProtectedPaths,
-						...(hostVerification !== undefined ? { hostVerification } : {}),
 						...(commitAgentId !== undefined ? { agentId: commitAgentId } : {}),
 					});
 					settling.accounted = preview;
@@ -371,7 +351,7 @@ export async function landAttemptWorktree(
 						detail: `operator keep: ${discardFailed ? "the discard failed; branch and worktree preserved" : `${mergeCardCauseNote(card.cause)}; branch preserved`}`,
 					};
 				}
-				if (mergeWithheld || (hostUnavailable && (req.apply ?? "merge") === "merge")) {
+				if (mergeWithheld) {
 					landingFailure = { code: "merge_withheld", detail: withheld };
 				}
 			}

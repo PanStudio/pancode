@@ -1125,17 +1125,6 @@ const RunEvidenceSchema = Type.Object(
 											exitCode: Type.Integer(),
 											/** Set when the check never started, so `exitCode` reports no run; absent when it started. */
 											notRun: Type.Optional(vocabulary(HOST_CHECK_NOT_RUN_REASONS)),
-											/** Structured toolchain-unavailability details when `notRun === "unavailable"`. */
-											unavailable: Type.Optional(
-												Type.Object(
-													{
-														executable: Type.String({ minLength: 1, maxLength: 128 }),
-														reason: Type.String({ minLength: 1, maxLength: 512 }),
-														remedy: Type.String({ minLength: 1, maxLength: 512 }),
-													},
-													closed,
-												),
-											),
 											durationMs: nonNegative,
 											memo: Type.Boolean(),
 											outputTail: Type.String({ maxLength: 16_384 }),

@@ -5,7 +5,7 @@ import path from "node:path";
 import { parseDocument } from "yaml";
 import { sha256Hex } from "../../core/hash.js";
 import type { DeclaredProof } from "../../core/hoare.js";
-import { buildJsScriptArgv, type JsPackageManager } from "../../core/js-toolchain.js";
+import type { JsPackageManager } from "../../core/js-toolchain.js";
 import { compareCodepoints } from "../../core/ordering.js";
 import { pancodeProjectRoot } from "../../core/project-root.js";
 import { resolveSafeCwd, SAFE_EXEC_DEFAULT_TIMEOUT_MS } from "../../core/safe-exec.js";
@@ -689,12 +689,12 @@ export function packageDeclaredCheck(
 	packagePath: string,
 	cwd: string,
 	tags: string[],
-	manager: JsPackageManager = "npm",
+	manager: JsPackageManager,
 ): DeclaredCheck {
 	return {
 		id,
 		description: `Run package.json script '${id}'.`,
-		command: buildJsScriptArgv(manager, id),
+		command: [manager, "run", id],
 		cwd,
 		timeoutMs: defaultVerifyTimeoutMs(id),
 		tags,
