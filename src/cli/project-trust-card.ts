@@ -16,7 +16,8 @@ import {
 	recordProjectSurfaceTrust,
 } from "../core/workspace-trust.js";
 import { describeMissing } from "../domains/install/setup-status.js";
-import { MCP_TRUST_ACTION_CLASSES, resolveMcpServers } from "../domains/mcp/index.js";
+// The leaf, not the domain index: the index loads OAuth, the model SDK and node:http, all ahead of the first frame.
+import { MCP_TRUST_ACTION_CLASSES, resolveMcpServers } from "../domains/mcp/trust.js";
 import { loadUserHooks, type UserHookDeclarationBatch } from "../domains/middleware/hooks.js";
 import { loadProjectSafetyPolicy } from "../domains/safety/project-policy.js";
 import { sanitizeCallTargetText } from "../lib/call-target/call-target.js";
