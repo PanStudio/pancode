@@ -27,7 +27,7 @@ import { safeResourceWrite } from "../../core/safe-resource-write.js";
 import { pancodeStateDir } from "../../core/xdg.js";
 import { collectRecentProjects } from "../session/index.js";
 
-export interface HomeMapEntry {
+interface HomeMapEntry {
 	path: string;
 	display: string;
 	name: string;
@@ -38,7 +38,7 @@ export interface HomeMapEntry {
 	subfolders?: string[];
 }
 
-export interface HomeMapAreaRecord {
+interface HomeMapAreaRecord {
 	path: string;
 	name: string;
 	fingerprint: string;
@@ -46,7 +46,7 @@ export interface HomeMapAreaRecord {
 	truncated: boolean;
 }
 
-export interface HomeMapRootRecord {
+interface HomeMapRootRecord {
 	root: string;
 	isHome: boolean;
 	fingerprint: string;
@@ -56,7 +56,7 @@ export interface HomeMapRootRecord {
 	scannedAt: string;
 }
 
-export interface PersistedHomeMap {
+interface PersistedHomeMap {
 	version: 1;
 	home: string;
 	ignoreHash: string;
@@ -1064,7 +1064,7 @@ function filterMapByIgnore(map: PersistedHomeMap, matcher: IgnoreMatcher): Persi
  * Read the persisted home map when enabled, returning null with zero I/O when disabled.
  * Uses stat-keyed memoization and defensively filters out entries matching current ignore patterns.
  */
-export function readHomeMap(settings: HomeMapSettings): PersistedHomeMap | null {
+function readHomeMap(settings: HomeMapSettings): PersistedHomeMap | null {
 	if (!settings.enabled) return null;
 	const filePath = homeMapFilePath();
 	const persisted = readRawPersistedHomeMap(filePath);

@@ -198,9 +198,6 @@ export interface CodewikiCoordinatedResult {
 interface CodewikiCoordinateOptions {
 	signal?: AbortSignal;
 	onProgress?: (progress: CodewikiBuildProgress) => void;
-	/** Never create an artifact merely because a background session happened to start. */
-	requireExisting?: boolean;
-	beforeCommit?: (result: CodewikiBuildWorkerResult, workspace: string) => void | Promise<void>;
 	afterCommit?: (result: CodewikiBuildWorkerResult, workspace: string) => void | Promise<void>;
 }
 
@@ -226,18 +223,9 @@ export function coordinateCodewikiWrite(
 	return enqueueWorkspace(
 		workspace,
 		() => {
-			// Taking the lease creates the lock's parent, so a project that was never
-			// indexed gained an empty `.pancode/` from every successful write: the
-			// incremental refresh is contractually a no-op there, and it was
-			// materializing state before it could say so (issue #248). The check runs
-			// inside the queue, so a writer that built the codewiki ahead of this task
-			// has already finished and this one sees it. The recheck under the lock
-			// stays, and is what still decides the race.
-			if (options.requireExisting && !existsSync(codemapPath(workspace))) return Promise.resolve(null);
 			return withStateFileLock(
 				codemapPath(workspace),
 				async () => {
-					if (options.requireExisting && !existsSync(codemapPath(workspace))) return null;
 					const current = readCodewiki(workspace);
 					options.signal?.throwIfAborted();
 					const request = await select(current, workspace);
@@ -253,8 +241,6 @@ export function coordinateCodewikiWrite(
 					const codewiki = outcome.codewiki ?? handed ?? current;
 					if (!codewiki) throw new Error("codewiki reconciliation returned no artifact");
 					const worker: CodewikiBuildWorkerResult = { codewiki, fingerprint: outcome.fingerprint, changed: outcome.changed };
-					options.signal?.throwIfAborted();
-					await options.beforeCommit?.(worker, workspace);
 					options.signal?.throwIfAborted();
 					const wrote = worker.changed || !existsSync(codemapPath(workspace));
 					if (wrote) writeCodewiki(workspace, worker.codewiki);
@@ -466,6 +452,13 @@ export function coordinateCodewikiWorkerCommit(
 	return enqueueWorkspace(
 		workspace,
 		() => {
+			// Taking the lease creates the lock's parent, so a project that was never
+			// indexed gained an empty `.pancode/` from every successful write: the
+			// incremental refresh is contractually a no-op there, and it was
+			// materializing state before it could say so (issue #248). The check runs
+			// inside the queue, so a writer that built the codewiki ahead of this task
+			// has already finished and this one sees it. The recheck under the lock
+			// stays, and is what still decides the race.
 			if (options.requireExisting && !existsSync(codemapPath(workspace))) return Promise.resolve(null);
 			return withStateFileLock(
 				codemapPath(workspace),

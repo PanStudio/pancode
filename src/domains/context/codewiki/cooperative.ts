@@ -16,8 +16,6 @@ export interface CooperativeSlicer {
 	 * A no-op await otherwise, so hot loops can call it every iteration.
 	 */
 	tick(): Promise<void>;
-	/** Number of yields taken. Diagnostics only. */
-	readonly yields: number;
 }
 
 const settled = Promise.resolve();
@@ -30,19 +28,14 @@ const settled = Promise.resolve();
  * a mounted TUI for seconds and queued keystrokes silently. Slicing keeps the
  * total the same and makes the freeze disappear.
  */
-export function createSlicer(sliceMs: number = INDEX_SLICE_MS): CooperativeSlicer {
-	let deadline = performance.now() + sliceMs;
-	let yields = 0;
+export function createSlicer(): CooperativeSlicer {
+	let deadline = performance.now() + INDEX_SLICE_MS;
 	return {
 		tick(): Promise<void> {
 			if (performance.now() < deadline) return settled;
-			yields += 1;
 			return yieldToEventLoop().then(() => {
-				deadline = performance.now() + sliceMs;
+				deadline = performance.now() + INDEX_SLICE_MS;
 			});
-		},
-		get yields(): number {
-			return yields;
 		},
 	};
 }

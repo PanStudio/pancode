@@ -70,7 +70,6 @@ export interface CodewikiEntry {
 export interface BuildCodewikiInput {
 	cwd: string;
 	language: ProjectType;
-	generatedAt?: string;
 }
 
 export type CodewikiReadFile = (path: string) => string | null;

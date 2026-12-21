@@ -30,7 +30,6 @@ export interface RunContextClearInput {
 export interface RunContextClearResult {
 	action: "cleared" | "cancelled";
 	removed: string[];
-	preserved: string[];
 	/** Existing protected paths, measured after the operation. */
 	preservedExisting?: string[];
 }
@@ -65,7 +64,6 @@ export async function runContextClear(input: RunContextClearInput = {}): Promise
 		return {
 			action: "cancelled",
 			removed: [],
-			preserved: [...PRESERVED_CONTEXT_PATHS],
 			preservedExisting: PRESERVED_CONTEXT_PATHS.filter((path) => existsSync(contextPathIn(cwd, path))),
 		};
 	}
@@ -115,7 +113,6 @@ export async function runContextClear(input: RunContextClearInput = {}): Promise
 	return {
 		action: "cleared",
 		removed,
-		preserved,
 		preservedExisting: preserved.filter((path) => existsSync(contextPathIn(cwd, path))),
 	};
 }

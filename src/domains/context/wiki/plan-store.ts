@@ -241,9 +241,9 @@ function readPlanDocument(dir: string): unknown {
  * Read the harness's checkpoint. Returns null when absent, unreadable, or
  * unusable.
  */
-export function readWikiPlanFile(dir: string, previous?: WikiPlan): WikiPlan | null {
+export function readWikiPlanFile(dir: string): WikiPlan | null {
 	const document = readPlanDocument(dir);
-	return document === undefined ? null : sanitizeWikiPlan(document, previous, { trustStatus: true });
+	return document === undefined ? null : sanitizeWikiPlan(document, undefined, { trustStatus: true });
 }
 
 /**

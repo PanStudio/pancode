@@ -159,11 +159,8 @@ export interface RunBootstrapInput {
 export interface RunBootstrapResult {
 	pancodeMdPath: string;
 	statePath: string;
-	siblingFiles: ReadonlyArray<SiblingContextFile>;
-	output: BootstrapStructuredOutput;
 	projectType: ProjectType;
 	summary: RunBootstrapSummary;
-	adoption: AdoptionScanResult;
 	telemetry: {
 		generation: BootstrapGenerationTelemetry;
 	};

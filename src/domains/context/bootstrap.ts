@@ -995,11 +995,8 @@ async function runBootstrapWork(
 		return {
 			pancodeMdPath: join(cwd, "PANCODE.md"),
 			statePath: resolveStatePath(cwd),
-			siblingFiles,
-			output,
 			projectType,
 			summary,
-			adoption,
 			telemetry: { generation },
 			preload: measureProjectPreload(cwd),
 		};
@@ -1113,11 +1110,8 @@ async function runBootstrapWork(
 	return {
 		pancodeMdPath,
 		statePath,
-		siblingFiles,
-		output,
 		projectType,
 		summary,
-		adoption,
 		telemetry: { generation },
 		preload,
 	};
