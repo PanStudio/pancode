@@ -41,6 +41,7 @@ import {
 	type RefusedCheckCardInput,
 } from "./merge-card.js";
 import { dispatchOwnership } from "./ownership.js";
+import { recordRunLanding } from "./run-directory-records.js";
 import { keptTaskRun, type RunResultRead } from "./run-result-facts.js";
 import { createWorkerApprovalWindows } from "./worker-approval-window.js";
 
@@ -319,6 +320,7 @@ export function createGrantDesk(rt: DispatchRuntime) {
 			const remote = taskWorktreeRemote(landing.root, landing.runId);
 			const landAgentId = input.agentId ?? authoringRecipeId(rt.core.agents, runRecord, landing);
 			const result = await executeTaskLand(landing, landAgentId === undefined ? {} : { agentId: landAgentId });
+			recordRunLanding(landing.runId, result.landing);
 			const stayed = await releaseKeptRemoteTaskWorktree(landing.worktree, remote);
 			return {
 				outcome: "landed",

@@ -40,6 +40,7 @@ import {
 } from "../domains/dispatch/gate-role-prompts.js";
 import { narrowDispatchIntentToReadOnly } from "../domains/dispatch/intent.js";
 import { extractStructuredCommitAuthorship, taskWorktreeCommitMessage } from "../domains/dispatch/merge-gate.js";
+import { recordRunLanding } from "../domains/dispatch/run-directory-records.js";
 import type { RunGateSubjectRef, RunGateSubjectScore, RunResult } from "../domains/dispatch/types.js";
 import { workspaceCheckpointRef } from "../domains/dispatch/workspace-checkpoint.js";
 import type { AutonomyLevel } from "../lib/autonomy/autonomy.js";
@@ -1042,8 +1043,7 @@ export async function runCompete(
 				const { recorded, verdictId } = await recordVerdictDecision("winner", detail, packet, winnerRef, judge);
 				winner = { ...identity, applied: false };
 				if (autonomy !== "yolo") return finishOutcome(winner);
-				const winnerPosition = worktrees.indexOf(pickedWorktree);
-				const winnerRun = winnerPosition >= 0 ? candidateRuns[winnerPosition] : undefined;
+				const winnerRun = candidateRuns[worktrees.indexOf(pickedWorktree)];
 				const winnerAgentId =
 					winnerRun !== undefined &&
 					winnerRun.readOnly !== true &&
@@ -1057,6 +1057,7 @@ export async function runCompete(
 						winner,
 						`winner candidate ${competeCandidateTag(pick, member)} merge was refused (${merge.reason}); its branch ${branch} is preserved`,
 					);
+				recordRunLanding(subject.runId, merge.landing);
 				try {
 					await recordDecision({
 						...gateBase,
@@ -1362,6 +1363,7 @@ export async function runApplyWinner(
 				: {}),
 		};
 	}
+	recordRunLanding(winnerRef.subject.runId, merge.landing);
 	if (authority.outcome === "yolo-applied") {
 		try {
 			confirmation = await writeConfirmation();

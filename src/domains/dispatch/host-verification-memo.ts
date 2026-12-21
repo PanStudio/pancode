@@ -1,11 +1,12 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { existsSync, readFileSync, realpathSync } from "node:fs";
+import { existsSync, lstatSync, readFileSync, realpathSync } from "node:fs";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
 import { sha256Hex } from "../../core/hash.js";
 import { gitExecFileSync } from "../../core/internal-git-run.js";
 import { safeResourceWrite } from "../../core/safe-resource-write.js";
 import { withStateFileLockSync } from "../../core/state-file-lock.js";
+import { snapshotTree } from "../../tools/task-land.js";
 import { PLAYBOOK_COMMAND_BASE_ENV, type PlaybookCommand } from "../agents/playbook-commands.js";
 import { readVerifiedRun } from "../telemetry/run-record.js";
 import type { RunHostVerificationCheck } from "./types.js";
@@ -33,16 +34,39 @@ function repositoryRoot(cwd: string): string {
 	}).trim();
 }
 
+function listFiles(root: string, ...args: string[]): string {
+	return gitExecFileSync(["-C", root, "ls-files", ...args], {
+		encoding: "utf8",
+		stdio: ["ignore", "pipe", "pipe"],
+		timeout: 30_000,
+		maxBuffer: 64 * 1024 * 1024,
+	});
+}
+
 /** Untracked files git does not ignore under `root`; undefined when git cannot list them. */
 function untrackedPaths(root: string): Set<string> | undefined {
 	try {
-		const listed = gitExecFileSync(["-C", root, "ls-files", "--others", "--exclude-standard", "-z"], {
-			encoding: "utf8",
-			stdio: ["ignore", "pipe", "pipe"],
-			timeout: 30_000,
-			maxBuffer: 64 * 1024 * 1024,
-		});
+		const listed = listFiles(root, "--others", "--exclude-standard", "-z");
 		return new Set(listed.split("\0").filter((entry) => entry.length > 0));
+	} catch {
+		return undefined;
+	}
+}
+
+/** The untracked bytes a check's tree may hash; a workspace snapshot leaves out a file above the same size. */
+const MAX_UNTRACKED_BYTES = 16 * 1024 * 1024;
+
+/**
+ * The tree id of what a checkout holds, untracked files included, written outside the repository's object store since
+ * those may be secrets. Undefined when it could not name what the check read: too many untracked bytes, a file git was
+ * told not to compare (assume-unchanged, skip-worktree), or a git failure.
+ */
+function contentTree(root: string, head: string, untracked: ReadonlySet<string>): string | undefined {
+	try {
+		if (/^[a-zS] /mu.test(listFiles(root, "-v"))) return undefined;
+		const paths = [...untracked].map((path) => join(root, path));
+		if (paths.reduce((bytes, path) => bytes + lstatSync(path).size, 0) > MAX_UNTRACKED_BYTES) return undefined;
+		return snapshotTree(root, head, paths, true);
 	} catch {
 		return undefined;
 	}
@@ -50,9 +74,9 @@ function untrackedPaths(root: string): Set<string> | undefined {
 
 /**
  * The checkout a check judged: its root, HEAD, a digest of HEAD plus working-tree content, and how many untracked
- * files it held, which HEAD alone does not name.
+ * files it held, which HEAD alone does not name. `withContent` adds the Git tree id of all of it (#105).
  */
-export function checkedTree(cwd: string) {
+export function checkedTree(cwd: string, withContent = false) {
 	try {
 		const snapshot = captureWorkspaceSnapshot(repositoryRoot(cwd));
 		const fingerprint = sha256Hex(
@@ -62,11 +86,13 @@ export function checkedTree(cwd: string) {
 			}),
 		);
 		const untracked = untrackedPaths(snapshot.root);
+		const content = withContent && untracked ? contentTree(snapshot.root, snapshot.head, untracked) : undefined;
 		const tree = {
 			root: snapshot.root,
 			head: snapshot.head,
 			fingerprint,
 			...(untracked !== undefined ? { untracked: untracked.size } : {}),
+			...(content !== undefined ? { content } : {}),
 		};
 		return { tree, snapshot, untracked };
 	} catch {

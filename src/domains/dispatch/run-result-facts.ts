@@ -427,15 +427,41 @@ export function runResultReader(stateDir = pancodeStateDir()): (runId: string) =
 	};
 }
 
-/** The run that last worked in the task worktree `runId` names: a retry reuses the worktree of the attempt it follows. */
-function lastAttemptOf(runs: ReadonlyArray<Pick<RunEnvelope, "id" | "lineage">>, runId: string): string {
-	const retry = runs.find((run) => run.lineage?.parentRunId === runId && run.lineage.attempt > 0);
-	return retry === undefined ? runId : lastAttemptOf(runs, retry.id);
+type LineageRow = Pick<RunEnvelope, "id" | "lineage">;
+
+/**
+ * Every attempt of the task `runId` belongs to, oldest first: a retry names the attempt it follows and reuses its
+ * worktree. `complete` is false when the ledger no longer holds the first attempt, so there may have been others.
+ * `runs` is the ledger, newest first, and the newest of two retries is the one that counts.
+ */
+export function attemptChain(runs: ReadonlyArray<LineageRow>, runId: string): { ids: string[]; complete: boolean } {
+	const depths = new Map(runs.map(({ id, lineage }) => [id, lineage?.depth]));
+	const retries = runs.flatMap(({ id, lineage }): [string, string][] => {
+		if (lineage === undefined || lineage.attempt === 0 || lineage.parentRunId === null) return [];
+		// A fleet's loop counts its steps in `attempt` too, but such a step names what runs it: a plan step one level up,
+		// or the fleet, which has no ledger row and sits at depth 0. A retry keeps the depth of the attempt it follows.
+		return (depths.get(lineage.parentRunId) ?? 0) === lineage.depth ? [[id, lineage.parentRunId]] : [];
+	});
+	const followed = new Map(retries);
+	const retriedAs = new Map([...retries].reverse().map(([id, before]) => [before, id]));
+	const ids = [runId];
+	for (let id = followed.get(runId); id !== undefined && !ids.includes(id); id = followed.get(id)) ids.unshift(id);
+	for (let id = retriedAs.get(runId); id !== undefined && !ids.includes(id); id = retriedAs.get(id)) ids.push(id);
+	return { ids, complete: runs.find(({ id }) => id === ids[0])?.lineage?.attempt === 0 };
+}
+
+/**
+ * The run that last worked in the task worktree `runId` names. A fleet's worktree carries the fleet's id, which has no
+ * ledger row or checks of its own, so its newest loop step answers for it beside a task's newest retry.
+ */
+function lastRunIn(runs: ReadonlyArray<LineageRow>, runId: string): string {
+	const next = runs.find((run) => run.lineage?.parentRunId === runId && run.lineage.attempt > 0);
+	return next === undefined ? runId : lastRunIn(runs, next.id);
 }
 
 /** The record and sealed result behind the kept task branch `runId` names, as the Land card and `fleet land` read them. */
-export function keptTaskRun(runs: ReadonlyArray<Pick<RunEnvelope, "id" | "lineage">>, runId: string) {
-	const runRecord = runResultReader()(lastAttemptOf(runs, runId)).record;
+export function keptTaskRun(runs: ReadonlyArray<LineageRow>, runId: string) {
+	const runRecord = runResultReader()(lastRunIn(runs, runId)).record;
 	return { runRecord, runResult: runRecord?.result?.state === "resolved" ? runRecord.result.value : undefined };
 }
 

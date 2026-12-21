@@ -34,6 +34,9 @@ Exit codes:
   inspect exits 1 when the seal was checked and rejected or the run has not
   settled (a fleet root: has not sealed, or its seal does not verify). inspect --json prints its document and exits 0 for either; add
   --exit-code to exit 1 for them there too.
+
+inspect --json also joins the task the run is an attempt of, under task: every
+attempt, its checks and the tree each tested, its review and what landed.
 `;
 
 type EvidenceCommand = "inspect" | "list";

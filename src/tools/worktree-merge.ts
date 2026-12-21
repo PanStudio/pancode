@@ -4,6 +4,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { gitCommitAttributionEnabled, landCommitAttribution } from "../core/git-commit-attribution.js";
 import { withoutRepositoryEnv } from "../core/internal-git.js";
+import type { LandingReceipt } from "../core/telemetry/run-schemas.js";
 import {
 	captureWikiLandingAfter,
 	captureWikiLandingBefore,
@@ -13,6 +14,31 @@ import { WORKTREE_DESTINATION_BUSY } from "./task-worktree-reasons.js";
 import { hostCommitIdentity } from "./worktree-commit.js";
 import { git, gitErrorOutput, gitFailureReason } from "./worktree-git.js";
 
+/**
+ * The receipt of a landing that moved the destination from `before` to `landed`, the same commit when nothing merged.
+ * Undefined when Git cannot say: the destination has already moved, so an unreadable receipt never fails the landing.
+ */
+export function landingReceipt(
+	root: string,
+	source: string,
+	before: string,
+	landed: string,
+): LandingReceipt | undefined {
+	try {
+		const [from, after, treeBefore, tree] = git(root, [
+			"rev-parse",
+			before,
+			landed,
+			`${before}^{tree}`,
+			`${landed}^{tree}`,
+		]).split("\n");
+		if (!from || !after || !tree) return undefined;
+		return { version: 1, source, before: from, after, tree, changed: treeBefore !== tree };
+	} catch {
+		return undefined;
+	}
+}
+
 export function mergeWorktreeBranch(
 	root: string,
 	branch: string,
@@ -21,7 +47,7 @@ export function mergeWorktreeBranch(
 	message?: string,
 	/** Recipe id of the agent that materially authored the merged branch, when known. */
 	agentId?: string,
-): { ok: true } | { ok: false; reason: string; code?: typeof WORKTREE_DESTINATION_BUSY } {
+): { ok: true; landing?: LandingReceipt } | { ok: false; reason: string; code?: typeof WORKTREE_DESTINATION_BUSY } {
 	let mergeAttempted = false;
 	let targetCommit: string | undefined;
 	let mergeHeadPath: string | undefined;
@@ -47,6 +73,8 @@ export function mergeWorktreeBranch(
 			};
 		}
 		const landingBefore = captureWikiLandingBefore(root);
+		// The wiki capture is null on a detached HEAD, which a merge still moves.
+		const headBefore = landingBefore?.before ?? git(root, ["rev-parse", "HEAD"]);
 		mergeAttempted = true;
 		git(
 			root,
@@ -64,7 +92,8 @@ export function mergeWorktreeBranch(
 			{ env: mergeEnv },
 		);
 		scheduleWikiLandingOffer(captureWikiLandingAfter(root, landingBefore, { kind: "ff-or-merge", target: targetCommit }));
-		return { ok: true };
+		const landing = landingReceipt(root, targetCommit, headBefore, "HEAD");
+		return { ok: true, ...(landing !== undefined ? { landing } : {}) };
 	} catch (error) {
 		const stdout = gitErrorOutput(error, "stdout");
 		const conflictLines = stdout.split(/\r?\n/).filter((line) => line.startsWith("CONFLICT "));

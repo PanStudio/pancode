@@ -23,6 +23,7 @@ import type { WorkerSandboxReceipt } from "../../core/sandbox/worker-policy.js";
 import type { SkillActivation } from "../../core/skill-activation.js";
 import type { RunTerminalReason } from "../../core/telemetry/enums.js";
 import type { RunSpendSums } from "../../core/telemetry/pricing.js";
+import type { LandingReceipt } from "../../core/telemetry/run-schemas.js";
 import type {
 	CallStopReason,
 	DispatchRequestOrigin,
@@ -975,10 +976,12 @@ export interface RunHostVerificationCheck {
 	 * The checkout this verdict judged: the task worktree for a `worktree: true`
 	 * run, else the source checkout. `fingerprint` digests HEAD plus the
 	 * working-tree content the check saw; `untracked` counts the untracked files
-	 * git does not ignore there, which HEAD does not name. Absent outside a Git
+	 * git does not ignore there, which HEAD does not name. `content` is the Git
+	 * tree id of all of it, untracked files included, taken for a task worktree
+	 * so a landed tree can be compared with it (#105). Absent outside a Git
 	 * checkout (F6).
 	 */
-	tree?: { root: string; head: string; fingerprint: string; untracked?: number };
+	tree?: { root: string; head: string; fingerprint: string; untracked?: number; content?: string };
 }
 
 /**
@@ -1176,7 +1179,9 @@ export interface RunResult {
 		/** Pinned task commit that application merged or preserved (F5). */
 		commit?: string;
 		apply: "merge" | "preserve";
+		/** The work is on the destination; `landing.changed` says whether that changed anything (#105). */
 		applied: boolean;
+		landing?: LandingReceipt;
 		reason?: string;
 		detail?: string;
 		/** New files the host commit left out: no mutation call wrote them and the worker did not stage them. */
