@@ -3,9 +3,8 @@
 import { listClaudeSdkModels } from "../../../../engine/ai.js";
 import type { Api, Model } from "../../../../engine/types.js";
 
-import { capabilitiesFromCatalogModel, getCatalogModelForRuntime } from "../../catalog.js";
+import { getCatalogModelForRuntime } from "../../catalog.js";
 import { readConnectionModelSnapshot, recordConnectionModelSnapshot } from "../../connection-model-cache.js";
-import type { CapabilityFlags } from "../../types/capability-flags.js";
 import type { ConnectionDescriptor } from "../../types/connection-descriptor.js";
 import type { KnowledgeBaseHit } from "../../types/knowledge-base.js";
 import type { ProbeContext, ProbeResult, RuntimeDescriptor } from "../../types/runtime-descriptor.js";
@@ -35,7 +34,6 @@ async function probeClaudeSdkModels(
 		const rows = await listModels(connection, ctx);
 		const models: string[] = [];
 		const modelLabels: Record<string, string> = {};
-		const modelCapabilities: Record<string, Partial<CapabilityFlags>> = {};
 		// #416: concrete ids use family or catalog names even when only "default" resolves to them.
 		const familyLabels = new Map(rows.filter((row) => row.id !== "default").map((row) => [row.catalogId, row.label]));
 		for (const row of rows) {
@@ -46,10 +44,6 @@ async function probeClaudeSdkModels(
 					id === row.id
 						? row.label
 						: (familyLabels.get(id) ?? getCatalogModelForRuntime("claude-sdk", id)?.name ?? row.label);
-				modelCapabilities[id] = capabilitiesFromCatalogModel(
-					claudeCodeCapabilities,
-					getCatalogModelForRuntime("claude-sdk", row.catalogId),
-				);
 			}
 		}
 		if (models.length === 0) {
@@ -58,7 +52,7 @@ async function probeClaudeSdkModels(
 		ctx.signal?.throwIfAborted();
 		// #416: doctor and direct listing callers also need to seed the shared TTL cache.
 		recordConnectionModelSnapshot(connection, models, { modelLabels });
-		return { ok: true, models, modelLabels, modelCapabilities };
+		return { ok: true, models, modelLabels };
 	} catch (err) {
 		return {
 			ok: false,

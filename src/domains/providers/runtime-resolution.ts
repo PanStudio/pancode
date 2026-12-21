@@ -6,7 +6,7 @@ import { pricingBasisFields } from "../../core/telemetry/pricing.js";
 import { connectionRequiresAuth } from "./auth/index.js";
 import { ignoredCapabilityRaises } from "./capabilities.js";
 import type { EffectivePricing } from "./catalog.js";
-import { getCatalogModelForRuntime, resolveEffectivePricing } from "./catalog.js";
+import { catalogProviderForRuntime, getCatalogModelForRuntime, resolveEffectivePricing } from "./catalog.js";
 import type { ConnectionStatus, ProvidersContract } from "./contract.js";
 import { isConnectionEligibleRuntime, isOrchestratorEligibleRuntime } from "./eligibility.js";
 import {
@@ -957,13 +957,14 @@ export function resolveContextWindowDetails(
 		source = "probe";
 		kind = "serving-limit";
 	} else if (
-		runtime.tier === "cloud" &&
+		(runtime.tier === "cloud" ||
+			(runtime.tier === "subscription" && catalogProviderForRuntime(runtime.id) !== undefined)) &&
 		typeof runtime.probeServingWindows !== "function" &&
 		modelDeclared !== undefined
 	) {
-		// A hosted provider with no window endpoint keeps working through Pi's catalog row,
-		// labeled an estimate so it is never read as a server report. A provider that does
-		// have a window read stays unknown until it answers, and a local route never gets here.
+		// A hosted or catalog-backed subscription provider with no window endpoint keeps working
+		// through Pi's catalog row, labeled an estimate so it is never read as a server report.
+		// A provider that does have a window read stays unknown until it answers, and a local route never gets here.
 		effective = modelDeclared;
 		source = "catalog";
 		kind = "default";
