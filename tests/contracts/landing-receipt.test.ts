@@ -1,16 +1,22 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { deepStrictEqual, strictEqual } from "node:assert/strict";
+import { deepStrictEqual, doesNotMatch, notStrictEqual, strictEqual } from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
 import { pancodeStateDir } from "../../src/core/xdg.js";
+import { runHostVerification } from "../../src/domains/dispatch/host-verification.js";
 import { readRunLanding, recordRunLanding } from "../../src/domains/dispatch/run-directory-records.js";
+import { openRunRegistry } from "../../src/domains/dispatch/state.js";
+import { readTaskOutcome } from "../../src/domains/dispatch/task-outcome.js";
+import type { RunResultDraft } from "../../src/domains/dispatch/types.js";
 import { executeTaskLand, planTaskLand } from "../../src/tools/task-land.js";
 import { applyTaskWorktree, createTaskWorktree, settleTaskWorktree } from "../../src/tools/task-worktree.js";
+import { fixtureEnvelope, fixtureReceiptDraft } from "../harness/receipt.js";
 import { type IsolatedPancodeEnv, isolatePancodeEnv } from "../harness/scratch-env.js";
+import { writeSettledRun } from "../harness/settled-run.js";
 
 let env: IsolatedPancodeEnv;
 beforeEach(async () => {
@@ -87,4 +93,111 @@ test("a landing's receipt names the full source, before and after commits and sa
 	strictEqual(again?.changed, false);
 	recordRunLanding("run-kept", again);
 	deepStrictEqual(readRunLanding(pancodeStateDir(), "run-kept"), landing);
+});
+
+const PROMPT = "PROMPT-TEXT rename the widget";
+
+/** A ledger row for `id`, following `after` when it is a retry, and its sealed result. */
+async function settle(id: string, after: string | null, result: Partial<RunResultDraft>): Promise<void> {
+	const { agentId, executionRole, connectionId, wireModelId, runtimeId, runtimeKind, cwd } = fixtureEnvelope(id);
+	const row = { id, agentId, executionRole, connectionId, wireModelId, runtimeId, runtimeKind, cwd };
+	const ledger = openRunRegistry();
+	ledger.create({ ...row, task: PROMPT, sessionId: null });
+	ledger.update(id, {
+		lineage: { parentRunId: after, rootRunId: after ?? id, attempt: after === null ? 0 : 1, depth: 0 },
+	});
+	await ledger.persist();
+	await writeSettledRun(pancodeStateDir(), {
+		...fixtureReceiptDraft(fixtureEnvelope(id)),
+		task: PROMPT,
+		output: { state: "final", text: "ANSWER-TEXT done", bytes: 16, truncated: false },
+		...result,
+	});
+}
+
+test("a failed attempt and the one that landed are one outcome, and only a check of the landed tree speaks for it (#105)", async () => {
+	const root = repository();
+	const worktree = await createTaskWorktree(root, "run-first");
+	const verify = async (runId: string, check: string) => {
+		const verification = await runHostVerification({
+			runId,
+			workerSuccessful: true,
+			request: {
+				resolvedVerification: [{ check, argv: ["true"], cwd: worktree.path, timeoutMs: 30_000, kind: "command" }],
+				taskWorktree: worktree,
+			},
+		});
+		if (verification === undefined) throw new Error("the check did not run");
+		return verification;
+	};
+	writeFileSync(join(worktree.path, "a.txt"), "two\n");
+	await settle("run-first", null, {
+		outcome: "failed",
+		exitCode: 1,
+		hostVerification: await verify("run-first", "early"),
+	});
+	// The retry edits on in the same worktree, adding a file, so the early pass judged another tree.
+	writeFileSync(join(worktree.path, "new.txt"), "new\n");
+	const hostVerification = await verify("run-second", "final");
+	const landed = await applyTaskWorktree({ worktree, apply: "merge", authoredPaths: null });
+	await settle("run-second", "run-first", { worktree: landed, hostVerification });
+
+	const outcome = await readTaskOutcome(pancodeStateDir(), "run-first");
+	deepStrictEqual(await readTaskOutcome(pancodeStateDir(), "run-second"), outcome, "any attempt names the same task");
+	strictEqual(outcome.taskId, "run-first");
+	strictEqual(outcome.attemptCoverage, "complete");
+	deepStrictEqual(
+		outcome.attempts.map(({ runId, outcome: ended, compactions }) => [runId, ended, compactions]),
+		[
+			["run-first", "failed", "unknown"],
+			["run-second", "succeeded", "unknown"],
+		],
+	);
+	deepStrictEqual(
+		[outcome.delivery, outcome.completion, outcome.review],
+		["final", "succeeded", "unknown"],
+		"an unreviewed run that finished is not a reviewed one",
+	);
+	deepStrictEqual(outcome.landing, {
+		state: "landed",
+		evidence: "sealed",
+		receipt: landed.landing,
+		checked: "passed",
+	});
+	deepStrictEqual(
+		outcome.checks.map(({ check, result, landedTree }) => [check, result, landedTree]),
+		[
+			["early", "passed", false],
+			["final", "passed", true],
+		],
+	);
+	notStrictEqual(outcome.checks[0]?.tested.tree, "unknown");
+	doesNotMatch(JSON.stringify(outcome), new RegExp(`PROMPT-TEXT|ANSWER-TEXT|${root}`, "u"));
+});
+
+test("an advisory reply earns no change, and an older run's landing and checks read unknown (#105)", async () => {
+	const nothing = { cwd: "/workspace", changedPaths: [], attribution: "observed-delta" as const };
+	await settle("run-advice", null, { executionRole: "explorer", checkoutChanges: nothing });
+	const advice = await readTaskOutcome(pancodeStateDir(), "run-advice");
+	deepStrictEqual([advice.delivery, advice.completion], ["final", "succeeded"]);
+	deepStrictEqual(advice.landing, { state: "none", evidence: "unknown", receipt: null, checked: "unknown" });
+
+	// Settled before receipts and tested trees existed, and no longer in the ledger.
+	const id = "run-older";
+	await writeSettledRun(pancodeStateDir(), {
+		...fixtureReceiptDraft(fixtureEnvelope(id)),
+		worktree: {
+			path: "/w",
+			branch: "pancode/task/run-older",
+			base: "b",
+			diffHash: null,
+			changedPaths: ["a.txt"],
+			apply: "merge",
+			applied: true,
+			detail: "merged abc1234 onto main",
+		},
+	});
+	const older = await readTaskOutcome(pancodeStateDir(), id);
+	strictEqual(older.attemptCoverage, "unknown");
+	deepStrictEqual(older.landing, { state: "unknown", evidence: "unknown", receipt: null, checked: "unknown" });
 });

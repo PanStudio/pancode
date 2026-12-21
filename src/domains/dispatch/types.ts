@@ -976,10 +976,12 @@ export interface RunHostVerificationCheck {
 	 * The checkout this verdict judged: the task worktree for a `worktree: true`
 	 * run, else the source checkout. `fingerprint` digests HEAD plus the
 	 * working-tree content the check saw; `untracked` counts the untracked files
-	 * git does not ignore there, which HEAD does not name. Absent outside a Git
+	 * git does not ignore there, which HEAD does not name. `content` is the Git
+	 * tree id of all of it, untracked files included, taken for a task worktree
+	 * so a landed tree can be compared with it (#105). Absent outside a Git
 	 * checkout (F6).
 	 */
-	tree?: { root: string; head: string; fingerprint: string; untracked?: number };
+	tree?: { root: string; head: string; fingerprint: string; untracked?: number; content?: string };
 }
 
 /**

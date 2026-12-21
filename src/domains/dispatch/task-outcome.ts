@@ -1,0 +1,231 @@
+// SPDX-License-Identifier: LicenseRef-PanCode-1.0
+// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+/**
+ * What one logical task came to, joined from the records its attempts already hold (#105): every retry of the task is
+ * an attempt of it, so a failed attempt and the one that landed are one outcome.
+ *
+ * Delivery, completion, validation and review stay separate facts, and no field combines them. A fact no record states
+ * is `unknown`: a run settled before the fact was recorded, a ledger that let the attempt go, a seal that does not
+ * verify, or a branch merged by hand. The projection is content-free: identities, digests, counts and closed
+ * vocabulary, never a prompt, an answer, a command or a path.
+ */
+
+import type { RunTelemetryV1 } from "../../core/telemetry/dto.js";
+import type { LandingReceipt, RunHash, RunResultObject } from "../../core/telemetry/run-schemas.js";
+import type { RunHashSubject } from "../../core/telemetry/run-vocabulary.js";
+import { inspectRunEvidence, type RunEvidence } from "../evidence/index.js";
+import { readRunJournalRecords, readRunRecord } from "../telemetry/index.js";
+import { readRunLanding } from "./run-directory-records.js";
+import { attemptChain } from "./run-result-facts.js";
+import { readLedgerSnapshot } from "./state.js";
+
+type Unknown = "unknown";
+
+interface TaskAttempt {
+	runId: string;
+	outcome: string;
+	/** The digest of the run.settled the attempt's seal covers: the reference to what it delivered. */
+	record: string;
+	integrity: RunEvidence["integrity"]["state"];
+	/** Digests of the context the attempt was sent, to compare two choices without their text. */
+	context: { provenance: string; digests: Pick<RunHash, "field" | "subject" | "hash">[] } | Unknown;
+	use:
+		| (Pick<RunTelemetryV1["row"], "apiCalls" | "tokens" | "usd"> & {
+				contextTokens: NonNullable<RunTelemetryV1["activity"]["contextTokens"]> | Unknown;
+		  })
+		| Unknown;
+	/** Compactions the attempt's own journal committed; no event says that a run needed none. */
+	compactions: number | Unknown;
+}
+
+interface TaskCheck {
+	runId: string;
+	/** `host` checks are declared ones PanCode ran on the finished work; `worker` checks are those the run ran itself. */
+	by: "host" | "worker";
+	check: string;
+	result: "passed" | "failed" | "not-run";
+	/** The commit checked out and the Git tree of all the content the check saw. */
+	tested: { commit: string; tree: string };
+	/** Whether that tree is the one the landing left. Only `true` lets the check speak for what landed. */
+	landedTree: boolean | Unknown;
+}
+
+interface TaskLanding {
+	/**
+	 * `landed` changed the destination and `unchanged` merged without changing it. `none` is a task whose record shows no
+	 * change to land, such as an advisory reply. Work kept on a branch or written into the checkout is `unknown`, since a
+	 * landing made outside PanCode is not observed.
+	 */
+	state: "landed" | "unchanged" | "none" | Unknown;
+	/** `sealed` with the run's result, or `recorded` in its run directory when it landed after the seal. */
+	evidence: "sealed" | "recorded" | Unknown;
+	receipt: LandingReceipt | null;
+	/** What the checks that tested exactly the landed tree said; `none` when no check tested it. */
+	checked: "passed" | "failed" | "none" | Unknown;
+}
+
+export interface TaskOutcome {
+	version: 1;
+	/** The first attempt known; it names the task's worktree and branch. */
+	taskId: string;
+	/** `unknown` when the run ledger no longer holds the task's first attempt, so there may have been others. */
+	attemptCoverage: "complete" | Unknown;
+	attempts: TaskAttempt[];
+	/** The four facts below are the last attempt's, which answers for the task. */
+	delivery: "final" | "partial" | "none" | Unknown;
+	completion: string;
+	validation: string;
+	review: string;
+	checks: TaskCheck[];
+	landing: TaskLanding;
+}
+
+const CONTEXT_SUBJECTS: ReadonlySet<RunHashSubject> = new Set([
+	"worker-prompt",
+	"compiled-system-prompt",
+	"dynamic-messages",
+	"briefing",
+	"worker-context-snapshot",
+	"worker-context-seed",
+	"project-context",
+]);
+
+type SettledRun = NonNullable<RunTelemetryV1["settled"]>;
+
+/** One attempt's facts; `settled` and `result` are null unless its seal verifies, so nothing unauthenticated is read. */
+interface AttemptRead {
+	runId: string;
+	evidence: RunEvidence;
+	record: RunTelemetryV1 | null;
+	settled: SettledRun | null;
+	result: RunResultObject | null;
+}
+
+async function readAttempt(stateDir: string, runId: string): Promise<AttemptRead> {
+	const evidence = await inspectRunEvidence(stateDir, runId);
+	const record = evidence.integrity.state === "verified" ? readRunRecord(stateDir, runId) : null;
+	return {
+		runId,
+		evidence,
+		record,
+		settled: record?.settled ?? null,
+		result: record?.result?.state === "resolved" ? record.result.value : null,
+	};
+}
+
+/** An axis with nothing recorded behind it reads `unknown` here; the run's own evidence says why it is absent. */
+const axis = ({ state }: { state: string }): string => (state === "absent" ? "unknown" : state);
+
+function attemptOf(stateDir: string, { runId, evidence, record, settled }: AttemptRead): TaskAttempt {
+	const compactions =
+		record === null
+			? []
+			: readRunJournalRecords(stateDir, runId).flatMap((entry) => (entry.k === "compaction.settled" ? [entry.data] : []));
+	return {
+		runId,
+		outcome: settled?.outcome ?? "unknown",
+		record: settled?.digest ?? "unknown",
+		integrity: evidence.integrity.state,
+		context:
+			settled === null
+				? "unknown"
+				: {
+						provenance: axis(evidence.trust.contextProvenance),
+						digests: settled.hashes
+							.filter((entry) => CONTEXT_SUBJECTS.has(entry.subject))
+							.map(({ field, subject, hash }) => ({ field, subject, hash })),
+					},
+		use:
+			record === null || settled === null
+				? "unknown"
+				: {
+						apiCalls: record.row.apiCalls,
+						tokens: record.row.tokens,
+						usd: record.row.usd,
+						contextTokens: record.activity.contextTokens ?? "unknown",
+					},
+		compactions:
+			compactions.length === 0 ? "unknown" : compactions.filter(({ outcome }) => outcome === "committed").length,
+	};
+}
+
+function checksOf({ runId, settled, result }: AttemptRead, landed: LandingReceipt | null): TaskCheck[] {
+	const host = (result?.hostVerification?.checks ?? []).map((check): TaskCheck => {
+		const tree = check.tree?.content;
+		return {
+			runId,
+			by: "host",
+			check: check.check,
+			result: check.notRun !== undefined ? "not-run" : check.exitCode === 0 ? "passed" : "failed",
+			tested: { commit: check.tree?.head ?? "unknown", tree: tree ?? "unknown" },
+			landedTree: landed === null || tree === undefined ? "unknown" : tree === landed.tree,
+		};
+	});
+	// A worker's own check records no tree, and an observed command's source id is the command's text.
+	const worker = (settled?.quality?.typedValidations ?? []).map(
+		({ sourceId, passed }): TaskCheck => ({
+			runId,
+			by: "worker",
+			check: sourceId === "tool:verify" ? "verify" : "command",
+			result: passed ? "passed" : "failed",
+			tested: { commit: "unknown", tree: "unknown" },
+			landedTree: "unknown",
+		}),
+	);
+	return [...host, ...worker];
+}
+
+/** Whether the attempt's sealed record shows that it changed no file. */
+function changedNothing({ settled, result }: AttemptRead): boolean {
+	if (settled === null) return false;
+	const delta = result?.worktree?.changedPaths ?? result?.checkoutChanges?.changedPaths;
+	if (delta !== undefined) return delta.length === 0;
+	// An external peer that ran its own tools may have written without PanCode seeing it.
+	if (settled.toolGovernance === "agent-managed") return false;
+	return settled.envelope?.write.mode === "none" || settled.toolActivity?.mutatingSucceeded === false;
+}
+
+/** The task's one landing: the latest that changed its destination, since landing the same work again changes nothing. */
+function landingOf(stateDir: string, attempts: AttemptRead[]): Pick<TaskLanding, "state" | "evidence" | "receipt"> {
+	const sealed = attempts.flatMap(({ result }) => result?.worktree?.landing ?? []);
+	const recorded = attempts.flatMap(({ runId }) => readRunLanding(stateDir, runId) ?? []);
+	const all = [...sealed, ...recorded];
+	const receipt = all.filter(({ changed }) => changed).at(-1) ?? all.at(-1);
+	if (receipt === undefined)
+		return { state: attempts.every(changedNothing) ? "none" : "unknown", evidence: "unknown", receipt: null };
+	return {
+		state: receipt.changed ? "landed" : "unchanged",
+		evidence: recorded.includes(receipt) ? "recorded" : "sealed",
+		receipt,
+	};
+}
+
+function landedChecks(attempts: AttemptRead[], checks: TaskCheck[], landed: LandingReceipt | null) {
+	if (landed === null) return "unknown";
+	const ran = checks.filter(({ result }) => result !== "not-run");
+	const onLanded = ran.filter(({ landedTree }) => landedTree === true);
+	if (onLanded.length > 0) return onLanded.some(({ result }) => result === "failed") ? "failed" : "passed";
+	const unread = attempts.some(({ result }) => result === null);
+	return unread || ran.some(({ landedTree }) => landedTree === "unknown") ? "unknown" : "none";
+}
+
+/** The outcome of the task `runId` is an attempt of. */
+export async function readTaskOutcome(stateDir: string, runId: string): Promise<TaskOutcome> {
+	const { ids, complete } = attemptChain(readLedgerSnapshot(null, stateDir).runs, runId);
+	const attempts = await Promise.all(ids.map((id) => readAttempt(stateDir, id)));
+	const last = attempts.at(-1) as AttemptRead;
+	const landing = landingOf(stateDir, attempts);
+	const checks = attempts.flatMap((attempt) => checksOf(attempt, landing.receipt));
+	return {
+		version: 1,
+		taskId: ids[0] ?? runId,
+		attemptCoverage: complete ? "complete" : "unknown",
+		attempts: attempts.map((attempt) => attemptOf(stateDir, attempt)),
+		delivery: last.result === null ? "unknown" : (last.result.output?.state ?? "none"),
+		completion: last.settled?.outcome ?? "unknown",
+		validation: axis(last.evidence.trust.validationGrounding),
+		review: axis(last.evidence.trust.independentReview),
+		checks,
+		landing: { ...landing, checked: landedChecks(attempts, checks, landing.receipt) },
+	};
+}

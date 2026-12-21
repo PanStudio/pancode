@@ -802,6 +802,8 @@ export const RunResultObjectSchema = Type.Object(
 											fingerprint: Type.String(),
 											/** Untracked files git does not ignore in that checkout; absent when git could not count them. */
 											untracked: Type.Optional(count),
+											/** Git tree id of everything the check saw; absent outside a task worktree and on older runs (#105). */
+											content: Type.Optional(Type.String()),
 										},
 										closed,
 									),

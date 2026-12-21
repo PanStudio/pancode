@@ -560,6 +560,7 @@ export function settleFinishedRun(
 											head: check.tree.head,
 											fingerprint: check.tree.fingerprint,
 											...(check.tree.untracked !== undefined ? { untracked: check.tree.untracked } : {}),
+											...(check.tree.content !== undefined ? { content: check.tree.content } : {}),
 										},
 									}
 								: {}),

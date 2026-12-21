@@ -427,15 +427,27 @@ export function runResultReader(stateDir = pancodeStateDir()): (runId: string) =
 	};
 }
 
-/** The run that last worked in the task worktree `runId` names: a retry reuses the worktree of the attempt it follows. */
-function lastAttemptOf(runs: ReadonlyArray<Pick<RunEnvelope, "id" | "lineage">>, runId: string): string {
-	const retry = runs.find((run) => run.lineage?.parentRunId === runId && run.lineage.attempt > 0);
-	return retry === undefined ? runId : lastAttemptOf(runs, retry.id);
+type LineageRow = Pick<RunEnvelope, "id" | "lineage">;
+
+/**
+ * Every attempt of the task `runId` belongs to, oldest first: a retry names the attempt it follows and reuses its
+ * worktree. `complete` is false when the ledger no longer holds the first attempt, so there may have been others.
+ */
+export function attemptChain(runs: ReadonlyArray<LineageRow>, runId: string): { ids: string[]; complete: boolean } {
+	const retries = runs.flatMap(({ id, lineage }): [string, string][] =>
+		lineage !== undefined && lineage.attempt > 0 && lineage.parentRunId !== null ? [[id, lineage.parentRunId]] : [],
+	);
+	const followed = new Map(retries);
+	const retriedAs = new Map(retries.map(([id, before]) => [before, id]));
+	const ids = [runId];
+	for (let id = followed.get(runId); id !== undefined && !ids.includes(id); id = followed.get(id)) ids.unshift(id);
+	for (let id = retriedAs.get(runId); id !== undefined && !ids.includes(id); id = retriedAs.get(id)) ids.push(id);
+	return { ids, complete: runs.find(({ id }) => id === ids[0])?.lineage?.attempt === 0 };
 }
 
 /** The record and sealed result behind the kept task branch `runId` names, as the Land card and `fleet land` read them. */
-export function keptTaskRun(runs: ReadonlyArray<Pick<RunEnvelope, "id" | "lineage">>, runId: string) {
-	const runRecord = runResultReader()(lastAttemptOf(runs, runId)).record;
+export function keptTaskRun(runs: ReadonlyArray<LineageRow>, runId: string) {
+	const runRecord = runResultReader()(attemptChain(runs, runId).ids.at(-1) ?? runId).record;
 	return { runRecord, runResult: runRecord?.result?.state === "resolved" ? runRecord.result.value : undefined };
 }
 

@@ -6,6 +6,7 @@ import { sha256Hex } from "../../core/hash.js";
 import { gitExecFileSync } from "../../core/internal-git-run.js";
 import { safeResourceWrite } from "../../core/safe-resource-write.js";
 import { withStateFileLockSync } from "../../core/state-file-lock.js";
+import { snapshotTree } from "../../tools/task-land.js";
 import { PLAYBOOK_COMMAND_BASE_ENV, type PlaybookCommand } from "../agents/playbook-commands.js";
 import { readVerifiedRun } from "../telemetry/run-record.js";
 import type { RunHostVerificationCheck } from "./types.js";
@@ -48,11 +49,24 @@ function untrackedPaths(root: string): Set<string> | undefined {
 	}
 }
 
+/** The tree id of what a checkout holds, untracked files included; undefined when git cannot write it. */
+function contentTree(root: string, head: string, untracked: ReadonlySet<string>): string | undefined {
+	try {
+		return snapshotTree(
+			root,
+			head,
+			[...untracked].map((path) => join(root, path)),
+		);
+	} catch {
+		return undefined;
+	}
+}
+
 /**
  * The checkout a check judged: its root, HEAD, a digest of HEAD plus working-tree content, and how many untracked
- * files it held, which HEAD alone does not name.
+ * files it held, which HEAD alone does not name. `withContent` adds the Git tree id of all of it (#105).
  */
-export function checkedTree(cwd: string) {
+export function checkedTree(cwd: string, withContent = false) {
 	try {
 		const snapshot = captureWorkspaceSnapshot(repositoryRoot(cwd));
 		const fingerprint = sha256Hex(
@@ -62,11 +76,13 @@ export function checkedTree(cwd: string) {
 			}),
 		);
 		const untracked = untrackedPaths(snapshot.root);
+		const content = withContent && untracked ? contentTree(snapshot.root, snapshot.head, untracked) : undefined;
 		const tree = {
 			root: snapshot.root,
 			head: snapshot.head,
 			fingerprint,
 			...(untracked !== undefined ? { untracked: untracked.size } : {}),
+			...(content !== undefined ? { content } : {}),
 		};
 		return { tree, snapshot, untracked };
 	} catch {

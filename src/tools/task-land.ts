@@ -177,7 +177,7 @@ const PATHSPEC_BATCH = 256;
  * keeps the index's racily clean entries racy, so a same-size edit made in the
  * second the index was written is rehashed, not skipped.
  */
-function snapshotTree(path: string, tip: string, untracked: ReadonlyArray<string>): string {
+export function snapshotTree(path: string, tip: string, untracked: ReadonlyArray<string>): string {
 	const scratchRoot = join(pancodeStateDir(), "scratch", "land-index");
 	makeDirectorySync(scratchRoot, 0o700);
 	const directory = mkdtempSync(join(scratchRoot, "pancode-land-index-"));

@@ -212,6 +212,8 @@ interface ResolvedCheckRun {
 	stateDir: string;
 	env: NodeJS.ProcessEnv;
 	shellSandbox?: MainSandboxPolicy;
+	/** The check judges a task worktree, whose landed tree a reader later compares with the one it tested (#105). */
+	taskWorktree?: boolean;
 	onDiagnostic?: (error: unknown) => void;
 	slot?: VerificationSlotEvents;
 	signal?: AbortSignal;
@@ -286,13 +288,13 @@ async function checkInSlot(input: ResolvedCheckRun): Promise<ResolvedCheckResult
 		description: `Host verification check ${resolvedCheck.check}.`,
 	};
 	const judgmentKey = checkDedupeKey(resolvedCheck);
-	const intended = checkedTree(resolvedCheck.cwd);
+	const intended = checkedTree(resolvedCheck.cwd, input.taskWorktree);
 	// A judged verdict is never memoized: a memo hit is authenticated only as a sealed exit 0, and a stored pass would
 	// stand in for a judgement against a reference or baseline the fingerprint does not cover.
 	const memoable = resolvedCheck.kind !== "numeric-compare" && resolvedCheck.kind !== "perf-budget";
-	const lookup = (checkout: typeof intended) => {
-		if (!checkout || !memoable) return { key: null };
-		const { tree } = checkout;
+	const lookup = () => {
+		if (!intended || !memoable) return { key: null };
+		const { tree } = intended;
 		const key = memoKey(command, judgmentKey, tree.fingerprint, input.env);
 		const hit = readMemo(input.stateDir).entries.find(
 			(entry) =>
@@ -304,7 +306,7 @@ async function checkInSlot(input: ResolvedCheckRun): Promise<ResolvedCheckResult
 		const check = hit && { ...hit.check, argv: [...hit.check.argv], memo: true, evidenceRunId: hit.runId, tree };
 		return { key, check };
 	};
-	const first = lookup(intended);
+	const first = lookup();
 	if (first.check) return { check: first.check, outputExcerpt: "" };
 	if (scopedToTask.has(resolvedCheck)) return spawnResolvedCheck(input, command, judgmentKey, first.key, intended);
 	return withVerificationSlot(
@@ -326,8 +328,8 @@ async function checkInSlot(input: ResolvedCheckRun): Promise<ResolvedCheckResult
 					outputExcerpt: "",
 				};
 			}
-			const { key, check } = lookup(checkout);
-			return check ? { check, outputExcerpt: "" } : spawnResolvedCheck(input, command, judgmentKey, key, checkout);
+			const { key, check } = lookup();
+			return check ? { check, outputExcerpt: "" } : spawnResolvedCheck(input, command, judgmentKey, key, intended);
 		},
 		input.slot,
 		undefined,
