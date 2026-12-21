@@ -15,17 +15,22 @@ import { hostCommitIdentity } from "./worktree-commit.js";
 import { git, gitErrorOutput, gitFailureReason } from "./worktree-git.js";
 
 /**
- * The receipt of a landing that just ended on `root`'s HEAD. Without `before` nothing was merged, so HEAD is both sides.
+ * The receipt of a landing that moved the destination from `before` to `landed`, the same commit when nothing merged.
  * Undefined when Git cannot say: the destination has already moved, so an unreadable receipt never fails the landing.
  */
-export function landingReceipt(root: string, source: string, before = "HEAD"): LandingReceipt | undefined {
+export function landingReceipt(
+	root: string,
+	source: string,
+	before: string,
+	landed: string,
+): LandingReceipt | undefined {
 	try {
 		const [from, after, treeBefore, tree] = git(root, [
 			"rev-parse",
 			before,
-			"HEAD",
+			landed,
 			`${before}^{tree}`,
-			"HEAD^{tree}",
+			`${landed}^{tree}`,
 		]).split("\n");
 		if (!from || !after || !tree) return undefined;
 		return { version: 1, source, before: from, after, tree, changed: treeBefore !== tree };
@@ -87,7 +92,7 @@ export function mergeWorktreeBranch(
 			{ env: mergeEnv },
 		);
 		scheduleWikiLandingOffer(captureWikiLandingAfter(root, landingBefore, { kind: "ff-or-merge", target: targetCommit }));
-		const landing = landingReceipt(root, targetCommit, headBefore);
+		const landing = landingReceipt(root, targetCommit, headBefore, "HEAD");
 		return { ok: true, ...(landing !== undefined ? { landing } : {}) };
 	} catch (error) {
 		const stdout = gitErrorOutput(error, "stdout");

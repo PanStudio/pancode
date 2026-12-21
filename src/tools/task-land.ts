@@ -11,7 +11,7 @@
  */
 
 import { existsSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
-import { isAbsolute, join, relative, sep } from "node:path";
+import { join, relative, resolve, sep } from "node:path";
 import { writeDiagnostic } from "../core/diagnostics.js";
 import { landCommitAttribution } from "../core/git-commit-attribution.js";
 import { copyGitIndex } from "../core/git-index-copy.js";
@@ -175,16 +175,22 @@ const PATHSPEC_BATCH = 256;
  * The copy keeps what the worker staged, and the adds take tracked changes and
  * `untracked`, what `commitWorktreePath` takes for the same list. The copy
  * keeps the index's racily clean entries racy, so a same-size edit made in the
- * second the index was written is rehashed, not skipped.
+ * second the index was written is rehashed, not skipped. `idOnly` writes no
+ * object to the repository, so only the returned id outlives the call.
  */
-export function snapshotTree(path: string, tip: string, untracked: ReadonlyArray<string>): string {
+export function snapshotTree(path: string, tip: string, untracked: ReadonlyArray<string>, idOnly = false): string {
 	const scratchRoot = join(pancodeStateDir(), "scratch", "land-index");
 	makeDirectorySync(scratchRoot, 0o700);
 	const directory = mkdtempSync(join(scratchRoot, "pancode-land-index-"));
 	try {
-		const env = { GIT_INDEX_FILE: join(directory, "index") };
-		const gitPathIndex = git(path, ["rev-parse", "--git-path", "index"]);
-		const index = isAbsolute(gitPathIndex) ? gitPathIndex : join(path, gitPathIndex);
+		const gitPath = (name: string) => resolve(path, git(path, ["rev-parse", "--git-path", name]));
+		const env: NodeJS.ProcessEnv & { GIT_INDEX_FILE: string } = { GIT_INDEX_FILE: join(directory, "index") };
+		if (idOnly) {
+			env.GIT_OBJECT_DIRECTORY = join(directory, "objects");
+			env.GIT_ALTERNATE_OBJECT_DIRECTORIES = gitPath("objects");
+			makeDirectorySync(env.GIT_OBJECT_DIRECTORY, 0o700);
+		}
+		const index = gitPath("index");
 		if (existsSync(index)) copyGitIndex(index, env.GIT_INDEX_FILE);
 		else git(path, ["read-tree", tip], env);
 		git(path, ["add", "-u", "--", "."], env);
@@ -379,7 +385,6 @@ export async function executeTaskLand(
 	}
 	let landed: string | null = null;
 	let wikiLanding: WikiLandingCapture | null = null;
-	let destinationBefore: string | undefined;
 	if (!plan.alreadyLanded) {
 		let landing = source;
 		let expected: WikiLandingExpected = { kind: "ff-or-merge", target: source };
@@ -416,11 +421,10 @@ export async function executeTaskLand(
 				`Git refused to fast-forward ${plan.destination}: ${refusalText(fastForwarded.stderr)}; nothing changed on ${plan.destination}${source !== plan.tip ? `, and the worktree's work is committed on ${plan.branch}` : ""}`,
 			);
 		landed = landing;
-		destinationBefore = landingBefore?.before ?? plan.destinationHead;
 		wikiLanding = captureWikiLandingAfter(plan.root, landingBefore, expected);
 		if (!options.deferWikiOffer) scheduleWikiLandingOffer(wikiLanding);
 	}
-	const receipt = landingReceipt(plan.root, source, destinationBefore);
+	const receipt = landingReceipt(plan.root, source, plan.destinationHead, landed ?? plan.destinationHead);
 	const landingField = {
 		...(receipt !== undefined ? { landing: receipt } : {}),
 		...(wikiLanding !== null ? { wikiLanding } : {}),

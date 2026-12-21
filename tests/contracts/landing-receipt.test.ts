@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { deepStrictEqual, doesNotMatch, notStrictEqual, strictEqual } from "node:assert/strict";
 import { execFileSync } from "node:child_process";
-import { mkdtempSync, realpathSync, writeFileSync } from "node:fs";
+import { mkdtempSync, realpathSync, truncateSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
@@ -12,9 +12,10 @@ import { telemetrySessionDirectory } from "../../src/core/telemetry/paths.js";
 import { pancodeStateDir } from "../../src/core/xdg.js";
 import { runHostVerification } from "../../src/domains/dispatch/host-verification.js";
 import { readRunLanding, recordRunLanding } from "../../src/domains/dispatch/run-directory-records.js";
-import { openRunRegistry } from "../../src/domains/dispatch/state.js";
+import { attemptChain, keptTaskRun } from "../../src/domains/dispatch/run-result-facts.js";
+import { openRunRegistry, readLedgerSnapshot } from "../../src/domains/dispatch/state.js";
 import { readTaskOutcome } from "../../src/domains/dispatch/task-outcome.js";
-import type { RunResultDraft } from "../../src/domains/dispatch/types.js";
+import type { RunLineage, RunResultDraft } from "../../src/domains/dispatch/types.js";
 import { openCallJournal } from "../../src/domains/telemetry/call-journal.js";
 import { executeTaskLand, planTaskLand } from "../../src/tools/task-land.js";
 import { applyTaskWorktree, createTaskWorktree, settleTaskWorktree } from "../../src/tools/task-worktree.js";
@@ -102,13 +103,18 @@ test("a landing's receipt names the full source, before and after commits and sa
 const PROMPT = "PROMPT-TEXT rename the widget";
 
 /** A ledger row for `id`, following `after` when it is a retry, and its sealed result. */
-async function settle(id: string, after: string | null, result: Partial<RunResultDraft>): Promise<void> {
+async function settle(
+	id: string,
+	after: string | null,
+	result: Partial<RunResultDraft>,
+	lineage: Partial<RunLineage> = {},
+): Promise<void> {
 	const { agentId, executionRole, connectionId, wireModelId, runtimeId, runtimeKind, cwd } = fixtureEnvelope(id);
 	const row = { id, agentId, executionRole, connectionId, wireModelId, runtimeId, runtimeKind, cwd };
 	const ledger = openRunRegistry();
 	ledger.create({ ...row, task: PROMPT, sessionId: null });
 	ledger.update(id, {
-		lineage: { parentRunId: after, rootRunId: after ?? id, attempt: after === null ? 0 : 1, depth: 0 },
+		lineage: { parentRunId: after, rootRunId: after ?? id, attempt: after === null ? 0 : 1, depth: 0, ...lineage },
 	});
 	await ledger.persist();
 	await writeSettledRun(pancodeStateDir(), {
@@ -177,6 +183,85 @@ test("a failed attempt and the one that landed are one outcome, and only a check
 	);
 	notStrictEqual(outcome.checks[0]?.tested.tree, "unknown");
 	doesNotMatch(JSON.stringify(outcome), new RegExp(`PROMPT-TEXT|ANSWER-TEXT|${root}`, "u"));
+});
+
+const hostChecks = (check: string, exitCode: number): Pick<RunResultDraft, "hostVerification"> => ({
+	hostVerification: {
+		status: exitCode === 0 ? "verified" : "rejected",
+		checks: [{ check, argv: ["t"], cwd: "/w", exitCode, durationMs: 1, memo: false, outputTail: "" }],
+	},
+});
+
+test("the newest retry answers for a task, and a fleet's steps are no retries of the fleet or its plan step (#105)", async () => {
+	const step = { rootRunId: "fleet-1", depth: 1 };
+	await settle("builder", "fleet-1", {}, { ...step, attempt: 0 });
+	await settle("repair-1", "fleet-1", { ...hostChecks("test", 1), outcome: "failed", exitCode: 1 }, step);
+	await settle("repair-2", "fleet-1", hostChecks("test", 0), { ...step, attempt: 2 });
+	await settle("child", "builder", {}, { ...step, depth: 2 });
+	await settle("resumed", "fleet-0", {}, step);
+	await settle("repair-2-retry-a", "repair-2", {}, { ...step, attempt: 3 });
+	await settle("repair-2-retry-b", "repair-2", hostChecks("newest", 0), { ...step, attempt: 3 });
+	const { runs } = readLedgerSnapshot(null, pancodeStateDir());
+	const chain = (id: string) => attemptChain(runs, id).ids;
+	for (const id of ["fleet-1", "builder", "repair-1", "child", "resumed"]) deepStrictEqual(chain(id), [id]);
+	deepStrictEqual(chain("repair-2"), ["repair-2", "repair-2-retry-b"]);
+	// The fleet's own id names its worktree, whose last checks are the newest step's.
+	strictEqual(keptTaskRun(runs, "fleet-1").runResult?.hostVerification?.checks[0]?.check, "newest");
+});
+
+test("a check is published by its declared id, never the command line of a script's follow-up (#105)", async () => {
+	await settle("run-lint", null, hostChecks("lint: node scripts/private/acme.mjs --token=abc", 0));
+	const { checks } = await readTaskOutcome(pancodeStateDir(), "run-lint");
+	deepStrictEqual(
+		checks.map(({ check, result }) => [check, result]),
+		[["lint", "passed"]],
+	);
+});
+
+test("work a landing found already on the destination reads unknown, and unchanged is only for no work at all (#105)", async () => {
+	const root = repository();
+	const worktree = await createTaskWorktree(root, "run-hand");
+	writeFileSync(join(worktree.path, "a.txt"), "two\n");
+	await settle("run-hand", null, {
+		worktree: await applyTaskWorktree({ worktree, apply: "preserve", authoredPaths: null }),
+	});
+	settleTaskWorktree(worktree);
+	git(root, "merge", "-q", "--no-ff", "-m", "by hand", "pancode/task/run-hand");
+	const { landing } = await executeTaskLand(planTaskLand({ root, ref: "run-hand", mode: "merge" }), {});
+	strictEqual(landing?.changed, false);
+	recordRunLanding("run-hand", landing);
+	const unknown = { state: "unknown", evidence: "unknown", receipt: null, checked: "unknown" };
+	deepStrictEqual((await readTaskOutcome(pancodeStateDir(), "run-hand")).landing, unknown);
+
+	const idle = await createTaskWorktree(root, "run-idle");
+	await settle("run-idle", null, {
+		worktree: await applyTaskWorktree({ worktree: idle, apply: "merge", authoredPaths: null }),
+	});
+	strictEqual((await readTaskOutcome(pancodeStateDir(), "run-idle")).landing.state, "unchanged");
+});
+
+test("a check's tree is named without storing an untracked file in the repository or hashing a huge one (#105)", async () => {
+	const root = repository();
+	const worktree = await createTaskWorktree(root, "run-env");
+	const tested = async (check: string) => {
+		const verification = await runHostVerification({
+			runId: "run-env",
+			workerSuccessful: true,
+			request: {
+				resolvedVerification: [{ check, argv: ["true"], cwd: worktree.path, timeoutMs: 30_000, kind: "command" }],
+				taskWorktree: worktree,
+			},
+		});
+		return verification?.checks[0]?.tree;
+	};
+	const objects = () => git(root, "count-objects", "-v");
+	const before = objects();
+	writeFileSync(join(worktree.path, "creds.env"), "SECRET=hunter2\n");
+	notStrictEqual((await tested("small"))?.content, undefined);
+	strictEqual(objects(), before);
+	truncateSync(join(worktree.path, "creds.env"), 16 * 1024 * 1024 + 1);
+	const huge = await tested("huge");
+	deepStrictEqual([huge?.untracked, huge?.content], [1, undefined]);
 });
 
 test("an advisory reply earns no change, and an older run's landing and checks read unknown (#105)", async () => {

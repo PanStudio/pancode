@@ -39,6 +39,7 @@ import type {
 import { type LandingReceipt, LandingReceiptSchema } from "../../core/telemetry/run-schemas.js";
 import { pancodeStateDir } from "../../core/xdg.js";
 import { deferRecord } from "./deferred-writes.js";
+import { reportDispatchDiagnostic } from "./dispatch-diagnostic.js";
 import { isSafeRunId } from "./run-id.js";
 
 const RUN_OWNER_FILE = "owner.json";
@@ -153,14 +154,12 @@ export function readRunOwnerRecord(stateDir: string, runId: string): RunOwnerRec
 // ---------------------------------------------------------------------------
 
 /** Keep a landing made after the run sealed. Landing the same branch again changes nothing and never hides the one that did. */
-export function recordRunLanding(
-	runId: string,
-	landing: LandingReceipt | undefined,
-	stateDir: string = pancodeStateDir(),
-): void {
+export function recordRunLanding(runId: string, landing: LandingReceipt | undefined): void {
 	if (landing === undefined || !isSafeRunId(runId)) return;
+	const stateDir = pancodeStateDir();
 	if (!landing.changed && readRunLanding(stateDir, runId) !== null) return;
-	writeRecord(stateDir, runId, RUN_LANDING_FILE, landing, true);
+	if (!writeRecord(stateDir, runId, RUN_LANDING_FILE, landing, true))
+		reportDispatchDiagnostic(`landing record for ${runId}`, "the work landed, but its receipt could not be written");
 }
 
 export function readRunLanding(stateDir: string, runId: string): LandingReceipt | null {

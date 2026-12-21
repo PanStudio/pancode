@@ -164,7 +164,7 @@ async function runRefusedPackageChecks(
 			resolvedCheck,
 			stateDir: pancodeStateDir(),
 			env,
-			taskWorktree: req.taskWorktree !== undefined,
+			taskWorktree: (req.taskWorktree ?? req.candidateWorktree) !== undefined,
 			shellSandbox: sandbox,
 		});
 		// Aborted, unexecuted or stale checks stay unrun and never reject the run.

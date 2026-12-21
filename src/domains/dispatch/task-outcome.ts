@@ -44,7 +44,7 @@ interface TaskCheck {
 	by: "host" | "worker";
 	check: string;
 	result: "passed" | "failed" | "not-run";
-	/** The commit checked out and the Git tree of all the content the check saw. */
+	/** The commit checked out and the Git tree of its files as the check found them, ignored ones left out. */
 	tested: { commit: string; tree: string };
 	/** Whether that tree is the one the landing left. Only `true` lets the check speak for what landed. */
 	landedTree: boolean | Unknown;
@@ -54,7 +54,8 @@ interface TaskLanding {
 	/**
 	 * `landed` changed the destination and `unchanged` merged without changing it. `none` is a task whose record shows no
 	 * change to land, such as an advisory reply. Work kept on a branch or written into the checkout is `unknown`, since a
-	 * landing made outside PanCode is not observed.
+	 * landing made outside PanCode is not observed, and so is work a landing found already there: it was merged by hand,
+	 * or by a landing that ended before it was recorded.
 	 */
 	state: "landed" | "unchanged" | "none" | Unknown;
 	/** `sealed` with the run's result, or `recorded` in its run directory when it landed after the seal. */
@@ -164,7 +165,8 @@ function checksOf({ runId, settled, result }: AttemptRead, landed: LandingReceip
 		return {
 			runId,
 			by: "host",
-			check: check.check,
+			// A lint script's follow-up is named `<declared id>: <command line>`, and a command never leaves the record.
+			check: check.check.replace(/: .*$/su, ""),
 			result: check.notRun !== undefined ? "not-run" : check.exitCode === 0 ? "passed" : "failed",
 			tested: { commit: check.tree?.head ?? "unknown", tree: tree ?? "unknown" },
 			landedTree: landed === null || tree === undefined ? "unknown" : tree === landed.tree,
@@ -200,8 +202,9 @@ function landingOf(stateDir: string, attempts: AttemptRead[]): Pick<TaskLanding,
 	const recorded = attempts.flatMap(({ runId }) => readRunLanding(stateDir, runId) ?? []);
 	const all = [...sealed, ...recorded];
 	const receipt = all.filter(({ changed }) => changed).at(-1) ?? all.at(-1);
-	if (receipt === undefined)
-		return { state: attempts.every(changedNothing) ? "none" : "unknown", evidence: "unknown", receipt: null };
+	const idle = attempts.every(changedNothing);
+	if (receipt === undefined || (receipt.before === receipt.after && !idle))
+		return { state: idle ? "none" : "unknown", evidence: "unknown", receipt: null };
 	return {
 		state: receipt.changed ? "landed" : "unchanged",
 		evidence: recorded.includes(receipt) ? "recorded" : "sealed",

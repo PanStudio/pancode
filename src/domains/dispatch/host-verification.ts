@@ -529,7 +529,7 @@ export async function runHostVerification(input: {
 			resolvedCheck,
 			stateDir,
 			env,
-			taskWorktree: input.request.taskWorktree !== undefined,
+			taskWorktree: (input.request.taskWorktree ?? input.request.candidateWorktree) !== undefined,
 			...(input.signal ? { signal: input.signal } : {}),
 			...(input.shellSandbox !== undefined ? { shellSandbox: input.shellSandbox } : {}),
 			...(input.onDiagnostic !== undefined ? { onDiagnostic: input.onDiagnostic } : {}),
