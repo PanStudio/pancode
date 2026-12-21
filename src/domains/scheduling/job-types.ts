@@ -48,6 +48,8 @@ export interface JobRunResult {
 }
 export interface JobRunnerPorts {
 	isCurrent(owner: JobOwner): boolean;
+	/** Optional diagnostic refusal reason when `owner` is not current, or `null` when valid; never weakens a false `isCurrent`. */
+	ownerRefusal?(owner: JobOwner): string | null;
 	admit(context: JobAdmissionContext): Promise<JobAdmission>;
 	/** Call start() before effects. Resolve after cleanup, or explicitly return cleanupUnresolved on bounded cleanup failure. */
 	run(context: JobExecutionContext): Promise<JobRunResult>;

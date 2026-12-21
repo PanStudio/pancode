@@ -787,8 +787,16 @@ export async function runLoopCommand(command: LoopCommand, host: LoopHost): Prom
 		}
 		let jobId = command.kind === "control" ? command.id : undefined;
 		if (command.kind === "control" && jobId === undefined) {
-			const active = command.action === "cancel" ? jobs.list().filter((job) => job.state === "active") : [];
+			const all = jobs.list();
+			const active = command.action === "cancel" ? all.filter((job) => job.state === "active") : [];
 			if (active.length !== 1) {
+				if (active.length === 0 && all.length === 0) {
+					const probe = await jobs.invoke({ action: command.action, ...(command.now ? { now: true } : {}) });
+					if (probe.kind === "error" && probe.details?.ownerRefusal === true) {
+						host.notice("error", probe.message);
+						return;
+					}
+				}
 				host.notice(
 					"error",
 					active.length === 0

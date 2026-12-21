@@ -101,23 +101,61 @@ export function createJobHost(deps: JobHostDeps): JobHost {
 				: !deps.session
 					? "job: this host has no persistent conversation session; use an attended terminal or ACP conversation."
 					: null;
-	const isCurrent = (owner: JobOwner): boolean => {
-		if (
-			closed ||
-			parkedSession !== null ||
-			current === null ||
-			owner.sessionId !== current.sessionId ||
-			owner.generation !== current.generation ||
-			owner.cwd !== cwd
-		)
-			return false;
-		const meta = deps.session?.current();
+	const hostWorkspaceRefusal = (): string | null => {
 		try {
-			return meta?.id === owner.sessionId && realpathSync(meta.cwd) === cwd && realpathSync(deps.cwd) === cwd;
+			if (realpathSync(deps.cwd) === cwd) return null;
 		} catch {
-			return false; /* A removed/replaced workspace cannot retain admission (#411). */
+			/* A removed/replaced workspace cannot retain admission (#411). */
 		}
+		return "this host's workspace directory was removed or retargeted; reopen PanCode in the replacement workspace.";
 	};
+	const sessionWorkspaceRefusal = (metaCwd: string): string | null => {
+		let canonical: string;
+		try {
+			canonical = realpathSync(metaCwd);
+		} catch {
+			// A conversation whose directory is gone owns no jobs here, as isCurrent rules (C199, #411).
+			return "the current conversation's directory no longer exists; fork it here to own jobs in this workspace.";
+		}
+		if (canonical !== cwd)
+			return "the current conversation cwd differs from this process's canonical workspace; open a host in that workspace.";
+		return null;
+	};
+	const currentOwnerRefusal = (): string | null => {
+		if (closed) return "this conversation host is closing; open a new attended conversation.";
+		if (!deps.session)
+			return "this host has no persistent conversation session; use an attended terminal or ACP conversation.";
+		const meta = deps.session.current();
+		if (!meta) {
+			if (parkedSession !== null) return "this conversation is parked; resume/reattach it or open an active conversation.";
+			return "open a conversation in an attended or ACP host before controlling session-owned jobs.";
+		}
+		if (parkedSession === meta.id)
+			return "this conversation is parked; resume/reattach it or create the job from the active conversation.";
+		const sessionRefusal = sessionWorkspaceRefusal(meta.cwd);
+		if (sessionRefusal !== null) return sessionRefusal;
+		return hostWorkspaceRefusal();
+	};
+	const ownerRefusal = (candidate: JobOwner): string | null => {
+		if (closed) return "this conversation host is closing; open a new attended conversation.";
+		if (parkedSession === candidate.sessionId)
+			return "this conversation is parked; resume/reattach it or create the job from the active conversation.";
+		if (current === null)
+			return "no active conversation owns jobs on this host (the previous owner was parked or retired); start or resume a conversation first.";
+		if (candidate.sessionId !== current.sessionId)
+			return "conversation switched to another session; retry from the active conversation.";
+		if (candidate.generation !== current.generation)
+			return "conversation ownership generation was retired (park, reattach, or branch switch); retry from the current turn.";
+		if (candidate.cwd !== cwd)
+			return "job workspace does not match this host's canonical workspace; open a host in that workspace.";
+		const meta = deps.session?.current();
+		if (!meta || meta.id !== candidate.sessionId)
+			return "live session does not match the job owner; switch to or start the active conversation.";
+		const sessionRefusal = sessionWorkspaceRefusal(meta.cwd);
+		if (sessionRefusal !== null) return sessionRefusal;
+		return hostWorkspaceRefusal();
+	};
+	const isCurrent = (candidate: JobOwner): boolean => ownerRefusal(candidate) === null;
 	const retireCurrent = (reason: string): void => {
 		const owner = current;
 		current = null;
@@ -135,24 +173,15 @@ export function createJobHost(deps: JobHostDeps): JobHost {
 	const owner = (create = false): JobOwner | null => {
 		if (closed || !deps.session) return null;
 		if (create && !deps.session.current() && hostRefusal() === null) deps.createSession();
-		const meta = deps.session.current();
-		if (!meta || parkedSession === meta.id) return null;
-		let canonical: string;
-		try {
-			canonical = realpathSync(meta.cwd);
-		} catch {
-			// A conversation whose directory is gone owns no jobs here, as isCurrent rules (C199, #411).
-			if (create)
-				throw new Error(
-					"job: the current conversation's directory no longer exists; fork it here to own jobs in this workspace.",
-				);
+		const refusal = currentOwnerRefusal();
+		if (refusal !== null) {
+			if (create) throw new Error(`job: ${refusal}`);
 			return null;
 		}
-		if (canonical !== cwd)
-			throw new Error(
-				"job: the current conversation cwd differs from this process's canonical workspace; open a host in that workspace.",
-			);
+		const meta = deps.session.current();
+		if (!meta) return null;
 		if (current?.sessionId !== meta.id) {
+			parkedSession = null;
 			retireCurrent("creator conversation replaced");
 			current = { sessionId: meta.id, cwd, generation: randomUUID() };
 			controller.recover(current);
@@ -187,8 +216,9 @@ export function createJobHost(deps: JobHostDeps): JobHost {
 	const canDeliverNotice = (jobOwner: JobOwner): boolean =>
 		!closed && isCurrent(jobOwner) && noticeSink?.canDeliver(jobOwner) === true;
 	const deliverNotice = async (notice: JobNoticeDelivery, signal?: AbortSignal): Promise<JobNoticeHandoffResult> => {
-		if (closed || !isCurrent(notice.owner)) {
-			return { handedOff: false, reason: "The creator session, workspace or generation is no longer current." };
+		const refusal = ownerRefusal(notice.owner);
+		if (refusal !== null) {
+			return { handedOff: false, reason: refusal };
 		}
 		if (noticeSink === null || !noticeSink.canDeliver(notice.owner)) {
 			return { handedOff: false, reason: "No live operator surface is bound to receive the job notice." };
@@ -206,6 +236,7 @@ export function createJobHost(deps: JobHostDeps): JobHost {
 	const runtimeDeps = {
 		chat: () => chat,
 		isCurrent,
+		ownerRefusal,
 		constraints: () => chat?.jobConstraints?.() ?? chat?.currentTurnConstraints?.(),
 		safety: deps.safety,
 		autonomy: admissionAutonomy,
@@ -280,6 +311,8 @@ export function createJobHost(deps: JobHostDeps): JobHost {
 		...(deps.untilStoppedDefault !== undefined ? { untilStoppedDefault: deps.untilStoppedDefault } : {}),
 		registry: deps.registry,
 		owner,
+		currentOwnerRefusal,
+		ownerRefusal,
 		constraints: runtimeDeps.constraints,
 		hostRefusal,
 		autonomy: admissionAutonomy,
@@ -292,9 +325,13 @@ export function createJobHost(deps: JobHostDeps): JobHost {
 	});
 	const subscriptions = [
 		deps.bus.subscribe("session.parked", ({ sessionId, reason }) => {
-			if (current?.sessionId !== sessionId) return;
+			if (current?.sessionId !== sessionId && deps.session?.current()?.id !== sessionId) return;
 			parkedSession = sessionId;
-			retireCurrent(reason);
+			if (current?.sessionId === sessionId) retireCurrent(reason);
+		}),
+		deps.bus.subscribe("session.created", ({ sessionId }) => {
+			if (parkedSession !== null && parkedSession !== sessionId) parkedSession = null;
+			if (current !== null && current.sessionId !== sessionId) retireCurrent("creator conversation replaced");
 		}),
 		deps.bus.subscribe("session.reattached", () => {
 			parkedSession = null;
@@ -309,11 +346,29 @@ export function createJobHost(deps: JobHostDeps): JobHost {
 	const operations: JobOperations = {
 		async invoke(args, options) {
 			try {
-				if (options?.sessionId !== undefined && options.sessionId !== deps.session?.current()?.id)
-					return { kind: "error", message: "job: command session does not match the current creator conversation." };
+				if (options?.sessionId !== undefined) {
+					const activeId = deps.session?.current()?.id;
+					if (activeId !== options.sessionId) {
+						if (closed || (activeId === undefined && parkedSession === options.sessionId)) {
+							const reason = currentOwnerRefusal();
+							if (reason !== null)
+								return {
+									kind: "error",
+									message: reason.startsWith("job: ") ? reason : `job: ${reason}`,
+									details: { ownerRefusal: true },
+								};
+						}
+						return {
+							kind: "error",
+							message: "job: command session does not match the current creator conversation.",
+							details: { ownerRefusal: true },
+						};
+					}
+				}
 				return await tool.invoke(args, options);
 			} catch (error) {
-				return { kind: "error", message: `job: ${error instanceof Error ? error.message : String(error)}` };
+				const message = error instanceof Error ? error.message : String(error);
+				return { kind: "error", message: message.startsWith("job: ") ? message : `job: ${message}` };
 			}
 		},
 		list() {

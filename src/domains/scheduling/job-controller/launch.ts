@@ -4,6 +4,7 @@ import { randomUUID } from "node:crypto";
 import { jobExecutionTimeoutMs, jobHasUnresolvedCleanup, jobIsComplete, sameJobOwner } from "../job-model.js";
 import type { JobExecutionContext, JobRunResult } from "../job-types.js";
 import { executionTimeoutReason } from "./continuation.js";
+import { ownerFailure } from "./recover.js";
 import {
 	copy,
 	deadlineAdmits,
@@ -95,7 +96,13 @@ function launch(rt: LaunchRuntime, id: string, kind: LiveExecution["kind"]): voi
 					commit(latest, (draft) => dropDelivery(draft, "deadline"));
 					return;
 				}
-				result = { outcome: "deferred", summary: "scope unavailable after admission" };
+				const ownerIssue = ownerFailure(options.ports, latest.owner);
+				result = {
+					outcome: "deferred",
+					summary: ownerIssue?.detail
+						? `scope unavailable after admission: ${ownerIssue.detail}`
+						: "scope unavailable after admission",
+				};
 				return;
 			}
 			if (admission.status !== "ready") {
@@ -177,9 +184,17 @@ export function tick(rt: LaunchRuntime & Pick<JobRuntime, "closed" | "pumping" |
 					job = current(id);
 				}
 				if (job.persistenceError !== null) continue;
-				if ((job.state === "active" || job.delivery?.state === "pending") && !options.ports.isCurrent(job.owner)) {
-					pauseForNavigation(id, "owning session is no longer current");
-					continue;
+				if (job.state === "active" || job.delivery?.state === "pending") {
+					const ownerIssue = ownerFailure(options.ports, job.owner);
+					if (ownerIssue !== null) {
+						pauseForNavigation(
+							id,
+							ownerIssue.detail
+								? `owning session is no longer current: ${ownerIssue.detail}`
+								: "owning session is no longer current",
+						);
+						continue;
+					}
 				}
 				if (job.state === "active" && job.nextDueAt !== null && job.nextDueAt <= now()) {
 					job = commit(job, (draft) => {

@@ -9,8 +9,33 @@ import {
 	normalizeJobOwner,
 	sameJobOwner,
 } from "../job-model.js";
-import type { JobOwner, JobRecord } from "../job-types.js";
+import type { JobOwner, JobRecord, JobRunnerPorts } from "../job-types.js";
 import { copy, type JobRuntime } from "./runtime.js";
+
+export const CONTROLLER_CLOSED_MESSAGE = "job: controller closed; reopen or resume an attended conversation.";
+
+export function ownerFailure(
+	ports: Pick<JobRunnerPorts, "isCurrent" | "ownerRefusal">,
+	owner: JobOwner,
+): { detail: string | null } | null {
+	const current = ports.isCurrent(owner);
+	const rawDetail = ports.ownerRefusal?.(owner) ?? null;
+	if (!current || rawDetail !== null) {
+		const detail = rawDetail !== null && rawDetail.trim().length > 0 ? rawDetail : null;
+		return { detail };
+	}
+	return null;
+}
+
+export function assertOwnerCurrent(
+	rt: Pick<JobRuntime, "closed" | "options">,
+	owner: JobOwner,
+	prefix: "job: owner is not current" | "job: owner changed during admission",
+): void {
+	if (rt.closed) throw new Error(CONTROLLER_CLOSED_MESSAGE);
+	const failure = ownerFailure(rt.options.ports, owner);
+	if (failure !== null) throw new Error(failure.detail ? `${prefix}: ${failure.detail}` : prefix);
+}
 
 export function recover(
 	rt: Pick<
@@ -41,7 +66,7 @@ export function recover(
 		dropDelivery,
 		schedule,
 	} = rt;
-	if (rt.closed) throw new Error("job: controller closed");
+	if (rt.closed) throw new Error(CONTROLLER_CLOSED_MESSAGE);
 	const owner = normalizeJobOwner(ownerInput);
 	for (const stored of store.list(owner)) {
 		const cached = records.get(stored.id);
@@ -105,7 +130,7 @@ export async function authorization(
 	phase: "create" | "resume",
 ): Promise<void> {
 	const { options, lifetime, now } = rt;
-	if (rt.closed || !options.ports.isCurrent(job.owner)) throw new Error("job: owner is not current");
+	assertOwnerCurrent(rt, job.owner, "job: owner is not current");
 	const abort = new AbortController();
 	const onClose = (): void => abort.abort(lifetime.signal.reason);
 	lifetime.signal.addEventListener("abort", onClose, { once: true });
@@ -119,10 +144,12 @@ export async function authorization(
 	timeout.unref();
 	try {
 		const admission = await options.ports.admit({ job: copy(job), phase, signal: abort.signal });
+		if (rt.closed) throw new Error(CONTROLLER_CLOSED_MESSAGE);
 		abort.signal.throwIfAborted();
-		if (rt.closed || !options.ports.isCurrent(job.owner)) throw new Error("job: owner changed during admission");
+		assertOwnerCurrent(rt, job.owner, "job: owner changed during admission");
 		if (job.spec.deadlineAt !== null && now() >= job.spec.deadlineAt) throw new Error("job: deadline expired");
-		if (admission.status !== "ready") throw new Error(`job: ${admission.reason}`);
+		if (admission.status !== "ready")
+			throw new Error(admission.reason.startsWith("job: ") ? admission.reason : `job: ${admission.reason}`);
 	} finally {
 		clearTimeout(timeout);
 		lifetime.signal.removeEventListener("abort", onClose);

@@ -5,7 +5,13 @@ import { JobClockExpired } from "../../core/job-types.js";
 import { processBirthToken } from "../../core/process-identity.js";
 import { queueContinuation } from "./job-controller/continuation.js";
 import { tick } from "./job-controller/launch.js";
-import { authorization, recover } from "./job-controller/recover.js";
+import {
+	assertOwnerCurrent,
+	authorization,
+	CONTROLLER_CLOSED_MESSAGE,
+	ownerFailure,
+	recover,
+} from "./job-controller/recover.js";
 import {
 	copy,
 	deadlineAdmits,
@@ -227,7 +233,7 @@ export function createJobController(options: JobControllerOptions): JobControlle
 			spanNow() < execution.timeoutAt &&
 			job.persistenceError === null &&
 			job.generation === execution.generation &&
-			options.ports.isCurrent(job.owner) &&
+			ownerFailure(options.ports, job.owner) === null &&
 			deadlineAdmits(job, execution.kind, now()) &&
 			(execution.kind === "delivery"
 				? job.state !== "paused" && job.delivery?.state === "pending"
@@ -320,7 +326,7 @@ export function createJobController(options: JobControllerOptions): JobControlle
 		create(input, ownerInput) {
 			return track(
 				(async () => {
-					if (closed) throw new Error("job: controller closed");
+					if (closed) throw new Error(CONTROLLER_CLOSED_MESSAGE);
 					const owner = normalizeJobOwner(ownerInput);
 					recover(rt, owner);
 					const createdAt = now();
@@ -352,6 +358,7 @@ export function createJobController(options: JobControllerOptions): JobControlle
 						persistenceError: null,
 					};
 					await authorization(rt, job, "create");
+					assertOwnerCurrent(rt, owner, "job: owner changed during admission");
 					// First run is due immediately after admission (#417), never before it (#411). An event job waits for an arrival.
 					job.nextDueAt = eventJob(job) ? null : now();
 					store.write(job, null);
@@ -373,7 +380,7 @@ export function createJobController(options: JobControllerOptions): JobControlle
 		control(id, action, ownerInput, controlOptions) {
 			return track(
 				(async () => {
-					if (closed) throw new Error("job: controller closed");
+					if (closed) throw new Error(CONTROLLER_CLOSED_MESSAGE);
 					const owner = normalizeJobOwner(ownerInput);
 					let job = scoped(id, owner);
 					if (jobHasUnresolvedCleanup(job)) {
@@ -402,6 +409,7 @@ export function createJobController(options: JobControllerOptions): JobControlle
 							throw new Error("job: count exhausted");
 						const revision = job.revision;
 						await authorization(rt, { ...copy(job), owner }, "resume");
+						assertOwnerCurrent(rt, owner, "job: owner changed during admission");
 						job = current(id);
 						if (job.revision !== revision || live.has(id)) throw new Error("job: job changed during resume admission");
 						job = commit(job, (draft) => {
@@ -451,7 +459,7 @@ export function createJobController(options: JobControllerOptions): JobControlle
 		},
 		async close() {
 			closed = true;
-			lifetime.abort(new Error("job: host exited"));
+			lifetime.abort(new Error(CONTROLLER_CLOSED_MESSAGE));
 			if (timer !== null) clearTimeout(timer);
 			timer = null;
 			for (const job of records.values()) {
