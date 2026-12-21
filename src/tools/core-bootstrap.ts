@@ -133,8 +133,8 @@ export interface CoreToolBootstrapDeps {
 	getSavedSettings?: () => Readonly<PancodeSettings>;
 	/** Persist a saved settings mutation through the config domain (config.update). */
 	updateSavedSettings?: (mutate: SettingsMutator) => Readonly<PancodeSettings>;
-	/** Persist a project-local settings mutation (`.pancode/settings.local.yaml`). */
-	updateProjectSettings?: (mutate: SettingsMutator) => Readonly<PancodeSettings>;
+	/** Take routes just saved to a settings file into the running session. */
+	reloadSavedRoutes?: () => void;
 	/** Read-only default route plan (R4's `planRoutes()`) for context settings, plan and review scopes. */
 	getRoutePlan?: () => RoutePlan | null;
 	/** Effective keymap (registry plus operator overrides) projected by the host for context(scope="keys"). */
@@ -599,10 +599,7 @@ export function registerCoreTools(registry: ToolRegistry, deps: CoreToolBootstra
 }
 
 export function configurePancodeBuiltin(
-	deps: Pick<
-		CoreToolBootstrapDeps,
-		"getAutonomy" | "getSavedSettings" | "updateSavedSettings" | "updateProjectSettings"
-	>,
+	deps: Pick<CoreToolBootstrapDeps, "getAutonomy" | "getSavedSettings" | "updateSavedSettings" | "reloadSavedRoutes">,
 	interactive: boolean,
 	getCwd: () => string,
 ): ToolSpec {
@@ -613,7 +610,7 @@ export function configurePancodeBuiltin(
 			...(deps.getAutonomy ? { getAutonomy: deps.getAutonomy } : {}),
 			...(deps.getSavedSettings ? { getSavedSettings: deps.getSavedSettings } : {}),
 			...(deps.updateSavedSettings ? { updateSavedSettings: deps.updateSavedSettings } : {}),
-			...(deps.updateProjectSettings ? { updateProjectSettings: deps.updateProjectSettings } : {}),
+			...(deps.reloadSavedRoutes ? { reloadSavedRoutes: deps.reloadSavedRoutes } : {}),
 		}),
 		{ path: "src/tools/configure-pancode.ts", scope: "core" },
 	);

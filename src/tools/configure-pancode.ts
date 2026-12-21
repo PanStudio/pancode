@@ -34,8 +34,8 @@ export interface ConfigurePancodeDeps {
 	getSavedSettings?: () => Readonly<PancodeSettings>;
 	/** Persist through the config domain (config.update), checking project-layer precedence and updating the live snapshot. */
 	updateSavedSettings?: (mutate: SettingsMutator) => Readonly<PancodeSettings>;
-	/** Persist a project-local settings mutation (`.pancode/settings.local.yaml`). */
-	updateProjectSettings?: (mutate: SettingsMutator) => Readonly<PancodeSettings>;
+	/** Take routes just saved to a settings file into the running session. */
+	reloadSavedRoutes?: () => void;
 }
 
 export type ConfigurePancodeChange =

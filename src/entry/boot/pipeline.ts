@@ -783,6 +783,7 @@ async function runBootRuntime(
 		memoryWorkspaceRoot: memory.memoryWorkspaceRoot,
 		options,
 		persistSavedMutation: settings.persistSavedMutation,
+		reloadSavedRoutes: settings.reloadSavedRoutes,
 		projectKeymap: seams.projectKeymap,
 		providers,
 		reportSession: registry.reportSession,

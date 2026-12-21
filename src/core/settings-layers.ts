@@ -54,6 +54,7 @@ import {
 	buildRouteLayer,
 	keepRouteLayers,
 	type RouteEntryValue,
+	type RouteSetsRaw,
 	registerRouteWriters,
 	validateRouteWriteEntry,
 } from "./route-layers.js";
@@ -2257,8 +2258,13 @@ export function layeredSandboxMode(cwd: string | null): SandboxMode {
 function mutateRawRoutesBatch(
 	blob: Record<string, unknown>,
 	entries: ReadonlyArray<{ key: string; value: RouteEntryValue | null }>,
+	routeSets: RouteSetsRaw | undefined,
 ): Record<string, unknown> {
 	const next: Record<string, unknown> = structuredClone(blob);
+	if (routeSets !== undefined) {
+		if (Object.keys(routeSets).length === 0) delete next.routeSets;
+		else next.routeSets = routeSets;
+	}
 	const routes: Record<string, unknown> = isRecord(next.routes) ? { ...next.routes } : {};
 	for (const { key, value } of entries) {
 		if (value === null) delete routes[key];
@@ -2269,10 +2275,14 @@ function mutateRawRoutesBatch(
 	return next;
 }
 
-/** Atomically validate and commit a batch of user-scope route entries under one settings file lock. */
+/**
+ * Atomically validate and commit a batch of user-scope route entries under one settings file lock. `routeSets`, when
+ * given, replaces the file's own sets.
+ */
 export function writeUserRoutes(
 	entries: ReadonlyArray<{ key: string; value: RouteEntryValue | null }>,
 	cwd: string | null,
+	routeSets?: RouteSetsRaw,
 ): void {
 	const normalized = entries.map(({ key, value }) => ({ key, value: validateRouteWriteEntry(key, value) }));
 	const touchedPaths = new Set(normalized.map(({ key }) => `routes.${key}`));
@@ -2283,7 +2293,7 @@ export function writeUserRoutes(
 				.issues.filter((issue) => issue.notice && !touchedPaths.has(issue.path))
 				.map(noticeKey),
 		);
-		const nextSaved = mutateRawRoutesBatch(userBlob, normalized);
+		const nextSaved = mutateRawRoutesBatch(userBlob, normalized, routeSets);
 		const projectIdIssue = userStoreProjectIdIssue(nextSaved);
 		if (projectIdIssue !== null) throw new SettingsValidationError([projectIdIssue]);
 		assertUserDocumentStandsAlone(nextSaved, cwd, standingNotices);
@@ -2291,14 +2301,15 @@ export function writeUserRoutes(
 	});
 }
 
-/** Atomically validate and commit a batch of project-local route entries under one file lock. */
+/** `writeUserRoutes` for the project-local file. */
 export function writeProjectLocalRoutes(
 	entries: ReadonlyArray<{ key: string; value: RouteEntryValue | null }>,
 	cwd: string,
+	routeSets?: RouteSetsRaw,
 ): void {
 	const normalized = entries.map(({ key, value }) => ({ key, value: validateRouteWriteEntry(key, value) }));
 	withProjectLocalSettingsLock(cwd, ({ localFile, readLocalBlob, commitLocal }) => {
-		const saved = mutateRawRoutesBatch(readLocalBlob(), normalized);
+		const saved = mutateRawRoutesBatch(readLocalBlob(), normalized, routeSets);
 		const userIssues: SettingsLayerIssue[] = [];
 		const user = readRawLayer("user", settingsPath(), userIssues);
 		const judgeIssues: SettingsLayerIssue[] = [];

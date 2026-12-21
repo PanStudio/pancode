@@ -115,6 +115,7 @@ interface BootToolsInput {
 	memoryWorkspaceRoot: () => string;
 	options: BootOptions;
 	persistSavedMutation: SessionSettingsView["persistSavedMutation"];
+	reloadSavedRoutes: SessionSettingsView["reloadSavedRoutes"];
 	projectKeymap: (settings: Readonly<PancodeSettings>) => KeymapView;
 	providers: ProvidersContract;
 	reportSession: {
@@ -175,6 +176,7 @@ export function registerBootTools(input: BootToolsInput) {
 		memoryWorkspaceRoot,
 		options,
 		persistSavedMutation,
+		reloadSavedRoutes,
 		projectKeymap,
 		providers,
 		reportSession,
@@ -381,14 +383,7 @@ export function registerBootTools(input: BootToolsInput) {
 					},
 				}
 			: {}),
-		...(config?.updateProject
-			? {
-					updateProjectSettings: (mutate) => {
-						config.updateProject?.(mutate, "settings-ui");
-						return config.get();
-					},
-				}
-			: {}),
+		reloadSavedRoutes,
 		termination,
 		captureWorkerContext: () => cells.chat.captureWorkerContext?.() ?? null,
 		...(session

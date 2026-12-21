@@ -837,6 +837,7 @@ export function createSessionSettingsView(deps: SessionSettingsViewDeps) {
 		persistCurrentThinkingLevel,
 		settingOrigin,
 		persistSavedMutation,
+		reloadSavedRoutes: reloadWithoutPreservation,
 		applyRoutingAtScope,
 		selectAtScope,
 		clampAtScope,
