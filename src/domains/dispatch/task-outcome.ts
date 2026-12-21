@@ -14,7 +14,7 @@ import type { RunTelemetryV1 } from "../../core/telemetry/dto.js";
 import type { LandingReceipt, RunHash, RunResultObject } from "../../core/telemetry/run-schemas.js";
 import type { RunHashSubject } from "../../core/telemetry/run-vocabulary.js";
 import { inspectRunEvidence, type RunEvidence } from "../evidence/index.js";
-import { readRunJournalRecords, readRunRecord } from "../telemetry/index.js";
+import { loadSessionTelemetrySource, readRunRecord } from "../telemetry/index.js";
 import { readRunLanding } from "./run-directory-records.js";
 import { attemptChain } from "./run-result-facts.js";
 import { readLedgerSnapshot } from "./state.js";
@@ -34,7 +34,7 @@ interface TaskAttempt {
 				contextTokens: NonNullable<RunTelemetryV1["activity"]["contextTokens"]> | Unknown;
 		  })
 		| Unknown;
-	/** Compactions the attempt's own journal committed; no event says that a run needed none. */
+	/** Compactions committed while the attempt ran; no event says that a run needed none. */
 	compactions: number | Unknown;
 }
 
@@ -116,11 +116,21 @@ async function readAttempt(stateDir: string, runId: string): Promise<AttemptRead
 /** An axis with nothing recorded behind it reads `unknown` here; the run's own evidence says why it is absent. */
 const axis = ({ state }: { state: string }): string => (state === "absent" ? "unknown" : state);
 
-function attemptOf(stateDir: string, { runId, evidence, record, settled }: AttemptRead): TaskAttempt {
-	const compactions =
-		record === null
-			? []
-			: readRunJournalRecords(stateDir, runId).flatMap((entry) => (entry.k === "compaction.settled" ? [entry.data] : []));
+/** A session journals its compactions, and only a main-agent run drives one: a worker's session is its parent's. */
+function compactionsOf(stateDir: string, { record, settled }: AttemptRead): number | Unknown {
+	const sessionId = record?.row.sessionId ?? null;
+	if (settled?.agentId !== "main-agent" || sessionId === null) return "unknown";
+	const [from, to] = [Date.parse(settled.startedAt), Date.parse(settled.endedAt)];
+	const outcomes = (loadSessionTelemetrySource(stateDir, sessionId)?.journal.records ?? []).flatMap((entry) =>
+		entry.k === "compaction.settled" && Date.parse(entry.t) >= from && Date.parse(entry.t) <= to
+			? [entry.data.outcome]
+			: [],
+	);
+	return outcomes.length === 0 ? "unknown" : outcomes.filter((outcome) => outcome === "committed").length;
+}
+
+function attemptOf(stateDir: string, attempt: AttemptRead): TaskAttempt {
+	const { runId, evidence, record, settled } = attempt;
 	return {
 		runId,
 		outcome: settled?.outcome ?? "unknown",
@@ -144,8 +154,7 @@ function attemptOf(stateDir: string, { runId, evidence, record, settled }: Attem
 						usd: record.row.usd,
 						contextTokens: record.activity.contextTokens ?? "unknown",
 					},
-		compactions:
-			compactions.length === 0 ? "unknown" : compactions.filter(({ outcome }) => outcome === "committed").length,
+		compactions: compactionsOf(stateDir, attempt),
 	};
 }
 

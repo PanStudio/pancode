@@ -6,12 +6,16 @@ import { mkdtempSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, test } from "node:test";
+import { mainAgent } from "../../src/core/telemetry/context.js";
+import { newCallId } from "../../src/core/telemetry/ids.js";
+import { telemetrySessionDirectory } from "../../src/core/telemetry/paths.js";
 import { pancodeStateDir } from "../../src/core/xdg.js";
 import { runHostVerification } from "../../src/domains/dispatch/host-verification.js";
 import { readRunLanding, recordRunLanding } from "../../src/domains/dispatch/run-directory-records.js";
 import { openRunRegistry } from "../../src/domains/dispatch/state.js";
 import { readTaskOutcome } from "../../src/domains/dispatch/task-outcome.js";
 import type { RunResultDraft } from "../../src/domains/dispatch/types.js";
+import { openCallJournal } from "../../src/domains/telemetry/call-journal.js";
 import { executeTaskLand, planTaskLand } from "../../src/tools/task-land.js";
 import { applyTaskWorktree, createTaskWorktree, settleTaskWorktree } from "../../src/tools/task-worktree.js";
 import { fixtureEnvelope, fixtureReceiptDraft } from "../harness/receipt.js";
@@ -200,4 +204,32 @@ test("an advisory reply earns no change, and an older run's landing and checks r
 	const older = await readTaskOutcome(pancodeStateDir(), id);
 	strictEqual(older.attemptCoverage, "unknown");
 	deepStrictEqual(older.landing, { state: "unknown", evidence: "unknown", receipt: null, checked: "unknown" });
+});
+
+test("a main-agent run counts the compactions its session committed while it ran, and a worker's are unknown (#105)", async () => {
+	const ctx = { sessionId: "session-1", agent: mainAgent("session-1") };
+	const writer = await openCallJournal({
+		directory: telemetrySessionDirectory(pancodeStateDir(), "session-1"),
+		context: ctx,
+		writer: { pancodeVersion: "test", piVersion: "test" },
+	});
+	const [wall, mono] = [Date.now(), performance.now()];
+	const settled = (outcome: "committed" | "failed", afterMs: number) =>
+		writer.enqueue({
+			kind: "compaction.settled",
+			data: { callIds: [newCallId()], outcome, checkpointTurnId: outcome === "committed" ? "turn-1" : null },
+			ctx,
+			wallMs: wall + afterMs,
+			mono: mono + afterMs,
+		});
+	settled("committed", 1_000);
+	settled("failed", 2_000);
+	settled("committed", 60_000);
+	await writer.close();
+	const during = { startedAt: new Date(wall).toISOString(), endedAt: new Date(wall + 5_000).toISOString() };
+	await settle("run-main", null, { agentId: "main-agent", ...during });
+	await settle("run-worker", null, during);
+	const compactions = async (id: string) =>
+		(await readTaskOutcome(pancodeStateDir(), id)).attempts.map((attempt) => attempt.compactions);
+	deepStrictEqual([await compactions("run-main"), await compactions("run-worker")], [[1], ["unknown"]]);
 });
