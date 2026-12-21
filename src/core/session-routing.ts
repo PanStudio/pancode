@@ -105,7 +105,10 @@ export function applySessionRouting(saved: Readonly<PancodeSettings>, routing: S
 		layers.push(layer);
 	}
 	if (received !== undefined)
-		layers.push(buildRouteLayer("team", received.routes, view.routeSets), { ...sessionLayer(true), launch: true });
+		layers.push(
+			{ ...buildRouteLayer("team", received.routes, view.routeSets), received: true },
+			{ ...sessionLayer(true), launch: true },
+		);
 	attachRouteLayers(view, layers);
 	view.chat.modelPicker.cycleSet = [...routing.scope];
 	return view;

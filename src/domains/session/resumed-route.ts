@@ -54,8 +54,8 @@ interface ResumedRouteRestorePorts {
 	currentSettings(): Readonly<PancodeSettings>;
 	/** The configured thinking level a ledger without a thinking row falls back to. */
 	defaultThinkingLevel(): ThinkingLevel;
-	/** Apply a session-scoped routing patch to the live route. */
-	applyPatch(patch: RoutingPatch): void;
+	/** Apply a session-scoped routing patch to the live route. `asLaunched`: the session never left its header's route. */
+	applyPatch(patch: RoutingPatch, asLaunched: boolean): void;
 	/** Record the live thinking level on the session ledger. */
 	persistThinkingLevel(): void;
 	/** Configured user chat route, used only to name the fallback option in startup notices. */
@@ -142,7 +142,7 @@ export function restoreResumedSessionRoute(
 		return null;
 	}
 	const plan = planResumedRouting(recorded, ports.currentSettings(), pinned, ports.defaultThinkingLevel());
-	if (plan.patch) ports.applyPatch(plan.patch);
+	if (plan.patch) ports.applyPatch(plan.patch, !entries.some((entry) => entry.kind === "modelChange"));
 	const settings = ports.currentSettings();
 	const effective = mainRoute(settings);
 	const parentTurnId = (() => {

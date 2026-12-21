@@ -77,6 +77,8 @@ export interface RouteLayer {
 	set?: { name: string; table: RouteTable };
 	/** A lane's routes that its launch flags gave and nobody changed since; they rank below its lead's `team` (#99). */
 	launch?: true;
+	/** A lane's copy of its lead's `team` table, which only the lead can change (#99). */
+	received?: true;
 }
 
 export const ROLE_WANTS = ["fast", "balanced", "deep"] as const;

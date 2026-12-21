@@ -143,6 +143,7 @@ export function createChatLoopComposition(loop: ChatLoopBase, state: ChatLoopCom
 		},
 		api: () => loop.late.api,
 		isStreaming: () => state.streaming,
+		isTurnActive: () => state.streaming || state.turnPreparation !== "idle",
 		isCancelling: () => state.submitOwner?.signal.aborted === true || state.activeInterruptReason !== null,
 		queueFollowUp: (text, origin) => queues.queueFollowUp(text, undefined, { origin })?.id ?? null,
 		steer: (text, origin, interruptCommand) =>

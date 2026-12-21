@@ -159,13 +159,19 @@ function routesPatchEditsMain(
 
 /** A resumed lane is back on the route it last ran. When that is its team's, it is no pin of the lane's own (#99). */
 function releaseResumedMain(
-	routing: SessionRoutingState,
+	deps: SessionSettingsViewDeps,
 	saved: Readonly<PancodeSettings>,
 	kept: ReturnType<typeof mainRoute>,
 ): void {
+	const { sessionRouting: routing, providers } = deps;
 	const { main: _resumed, ...routes } = routing.routes;
 	const main = mainRoute(applySessionRouting(saved, { ...routing, routes }));
-	if (main?.connection === kept?.connection && main?.model === kept?.model) routing.routes = routes;
+	if (!main || main.connection !== kept?.connection || main.model !== kept.model) return;
+	// The ledger keeps the level the model ran at, which can be lower than the one the team's route asks for.
+	const [level, keptLevel] = [main, kept].map((route) =>
+		deps.clampThinkingLevel(providers, route.connection, route.model, route.thinkingLevel ?? "off"),
+	);
+	if (level === keptLevel) routing.routes = routes;
 }
 
 const TOP_LEVEL_SKIP_KEYS: ReadonlySet<string> = new Set(["routes"]);
@@ -454,6 +460,7 @@ export function createSessionSettingsView(deps: SessionSettingsViewDeps) {
 		routeSets: PancodeSettings["routeSets"],
 	) => {
 		if (!routesPatchEditsMain(routes, routeSets)) return;
+		resumedMain = false;
 		if (preservedMainByDivergence) delete sessionRouting.routes.main;
 		preservedMainByDivergence = false;
 	};
@@ -692,12 +699,12 @@ export function createSessionSettingsView(deps: SessionSettingsViewDeps) {
 		const received = team.received?.routes;
 		const refusal = received === undefined ? null : liveRouteProblem(previous, received);
 		if (refusal !== null) return { refusal };
-		clearPreservedMain(received, previous.routeSets);
 		sessionRouting.team = team;
 		if (received !== undefined && resumedMain) {
-			releaseResumedMain(sessionRouting, config?.get() ?? effectiveSettings(), mainRoute(previous));
+			releaseResumedMain(deps, config?.get() ?? effectiveSettings(), mainRoute(previous));
 			resumedMain = false;
 		}
+		clearPreservedMain(received, previous.routeSets);
 		applyRoutingAtScope({}, "session", "slash-command");
 		return { mainMoved: JSON.stringify(mainRoute(previous)) !== JSON.stringify(mainRoute(getCurrentSettings())) };
 	};
@@ -825,17 +832,18 @@ export function createSessionSettingsView(deps: SessionSettingsViewDeps) {
 		apply: (patch, scope) => applyRoutingAtScope(patch, scope, "keybinding"),
 	});
 	const restoreResumedRoute = (pinned?: { route?: boolean; thinking?: boolean }): string | null => {
-		const notice = restoreResumedSessionRoute(
+		return restoreResumedSessionRoute(
 			{
 				session: session ?? null,
 				currentSettings: getCurrentSettings,
 				defaultThinkingLevel: () => mainRoute(effectiveSettings(config))?.thinkingLevel ?? "off",
-				applyPatch: (patch) => {
+				applyPatch: (patch, asLaunched) => {
 					if (patch.routes && Object.hasOwn(patch.routes, "main")) {
 						preservedMainByDivergence = false;
 						resumedMain = true;
 					}
 					applyRoutingPatch(sessionRouting, patch);
+					if (asLaunched) sessionRouting.launch?.add("main");
 					bumpSessionState();
 				},
 				persistThinkingLevel: persistCurrentThinkingLevel,
@@ -851,7 +859,6 @@ export function createSessionSettingsView(deps: SessionSettingsViewDeps) {
 			},
 			pinned,
 		);
-		return notice;
 	};
 	const routedSessionInput = () => {
 		// Build the new header from the reset route view: async `/new` reads this before `session.created` resets

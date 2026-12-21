@@ -71,6 +71,8 @@ interface MailDeliveryDeps {
 	/** Late-bound: the loop's API exists once composition returns. */
 	api(): ChatLoop;
 	isStreaming(): boolean;
+	/** True from the moment a turn is being prepared, when its route may already be chosen, until it ends. */
+	isTurnActive(): boolean;
 	/** True while the active run is being cancelled (for example during a session switch settlement). */
 	isCancelling?(): boolean;
 	/** The queue entry's id, or null when the run could not take it (it ended in the same instant). */
@@ -301,14 +303,14 @@ export function createMailDelivery(deps: MailDeliveryDeps): () => void {
 		const rev = team.received?.rev;
 		if (seat === undefined || rev === undefined) return null;
 		if (taken.mainMoved) {
-			oldRouteRuns = deps.isStreaming();
+			oldRouteRuns = deps.isTurnActive();
 			const when = oldRouteRuns ? "; the running turn ends on the old one" : "";
 			deps.emitNotice(`[PanCode] The session that started this one changed its main route${when}. /model pins your own.`);
 		}
 		setSessionLiveTeamRoutes(id, () => {
 			const pinned = seat.pins();
 			if (pinned.length > 0) return { rev, state: "pinned", pinned };
-			return { rev, state: oldRouteRuns && deps.isStreaming() ? "in flight" : "adopted" };
+			return { rev, state: oldRouteRuns && deps.isTurnActive() ? "in flight" : "adopted" };
 		});
 		return null;
 	};
@@ -569,7 +571,9 @@ export function createMailDelivery(deps: MailDeliveryDeps): () => void {
 							: Promise.resolve("the assignee session was switched away"),
 					takeWaiting: () => (sessionId === current && !disposed ? takeWaiting() : []),
 					takeTeamRoutes: (team) =>
-						sessionId === current && !disposed ? takeTeamRoutes(current, team) : "the session was switched away",
+						sessionId === current && deps.sessionId() === current && !disposed
+							? takeTeamRoutes(current, team)
+							: "the session was switched away",
 					withdraw: (mailId) => (sessionId === current && !disposed ? withdrawMail(mailId) : "delivered"),
 					deliver: (delivery) => {
 						if (sessionId !== current || disposed) return;

@@ -135,23 +135,31 @@ function readScopeBase(
 	return base;
 }
 
-const isRouteTablePath = (path: string): boolean => path === "routeSets" || routeKeyOf(path) !== null;
+const isRouteTablePath = (path: string): boolean =>
+	path === "routes" || path === "routeSets" || routeKeyOf(path) !== null;
 
 /**
- * Save `paths` as `next` holds them straight into the scope's own file, or return false when one of them is not a
- * route or `routeSets`. A save through the effective settings would drop a value another layer already gives (#99).
+ * Save `paths` as `next` holds them straight into the scope's own file, or return false when a user change names more
+ * than routes. A save through the effective settings would drop a value another layer already gives, and it writes the
+ * user's file, so a project change that is not all routes is refused (#99).
  */
 function saveOwnRoutes(
 	scope: "project" | "user",
 	cwd: string,
 	paths: ReadonlyArray<string>,
+	before: Readonly<PancodeSettings>,
 	next: Readonly<PancodeSettings>,
 	deps: ConfigurePancodeDeps,
 ): boolean {
+	const refusal = validatePathsForScope(scope, paths);
+	if (refusal !== null) throw new Error(refusal);
 	if (!paths.every(isRouteTablePath)) return false;
-	const keys = paths.flatMap((path) => routeKeyOf(path) ?? []);
+	const routes = next.routes ?? {};
+	const keys = paths.flatMap((path) =>
+		path === "routes" ? [...new Set([...Object.keys(before.routes), ...Object.keys(routes)])] : (routeKeyOf(path) ?? []),
+	);
 	(scope === "project" ? writeProjectLocalRoutes : writeUserRoutes)(
-		keys.map((key) => ({ key, value: next.routes[key] ?? null })),
+		keys.map((key) => ({ key, value: routes[key] ?? null })),
 		cwd,
 		paths.includes("routeSets") ? next.routeSets : undefined,
 	);
@@ -563,12 +571,13 @@ async function runApply(
 	}
 	const targetScope: "project" | "user" = proposal.scope === "project" ? "project" : "user";
 	try {
-		const next = structuredClone(readScopeBase(targetScope, proposal.cwd, readSaved)) as PancodeSettings;
+		const before = readScopeBase(targetScope, proposal.cwd, readSaved);
+		const next = structuredClone(before) as PancodeSettings;
 		if (snapshotKey(next, proposal.changes) !== proposal.beforeKey) {
 			return { kind: "error", message: "saved setting changed since preview; preview it again" };
 		}
 		for (const change of proposal.changes) applyChange(next, change);
-		if (!saveOwnRoutes(targetScope, proposal.cwd, proposal.changes.map(changePath), next, deps)) {
+		if (!saveOwnRoutes(targetScope, proposal.cwd, proposal.changes.map(changePath), before, next, deps)) {
 			writeSaved((current) => {
 				if (snapshotKey(current, proposal.changes) !== proposal.beforeKey) {
 					throw new Error("saved setting changed during approval; preview it again");
@@ -729,7 +738,7 @@ async function runRollback(
 		applyRollbackSnapshot(previewCandidate, entry, touchedControls, touchedConnectionIds);
 		if (settingsValuesEqual(beforeRollback, previewCandidate)) return noop();
 		const restoredPaths = [...touchedControls, ...[...touchedConnectionIds].map((id) => `connections.${id}`)];
-		if (!saveOwnRoutes(targetScope, entryCwd, restoredPaths, previewCandidate, deps)) {
+		if (!saveOwnRoutes(targetScope, entryCwd, restoredPaths, beforeRollback, previewCandidate, deps)) {
 			writeSaved((current) => {
 				applyRollbackSnapshot(current, entry, touchedControls, touchedConnectionIds);
 				return current;
