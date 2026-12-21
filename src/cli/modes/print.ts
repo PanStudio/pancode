@@ -658,7 +658,7 @@ export async function runHeadlessMainAgent(chat: ChatLoop, options: HeadlessMain
 		process.stderr.write(`pancode run: ${redactUrlCredentials(unreportedUsage)}\n`);
 	writeUnusedAnswers();
 	if (mode === "json") writeJsonHeader(true, true);
-	writeRunEnd(terminal);
+	writeRunEnd(terminal, answerState);
 	await flushFrames();
 	await flushRawStdout();
 	return exitCode;

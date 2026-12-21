@@ -326,6 +326,7 @@ const entries = {
 	// The public `pancode/sdk/<subpath>` modules (package.json exports), built from packages/sdk/ alone.
 	"sdk/extension": "packages/sdk/src/extension/index.ts",
 	"sdk/pack": "packages/sdk/src/pack/index.ts",
+	"sdk/run-result": "packages/sdk/src/run-result/index.ts",
 	"sdk/testing": "packages/sdk/src/testing/index.ts",
 	"sdk/tool": "packages/sdk/src/tool/index.ts",
 	"sdk/mcp-server": "packages/sdk/src/mcp-server/index.ts",
@@ -385,6 +386,7 @@ export default defineConfig({
 		entry: {
 			"sdk/extension": "packages/sdk/src/extension/index.ts",
 			"sdk/pack": "packages/sdk/src/pack/index.ts",
+			"sdk/run-result": "packages/sdk/src/run-result/index.ts",
 			"sdk/testing": "packages/sdk/src/testing/index.ts",
 			"sdk/tool": "packages/sdk/src/tool/index.ts",
 			"sdk/mcp-server": "packages/sdk/src/mcp-server/index.ts",
