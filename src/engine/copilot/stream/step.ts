@@ -135,11 +135,15 @@ export class Step {
 	};
 	/** The tools this step declared, so a channel marker in the reply text that names one is recognized (M-47). */
 	declaredTools: ReadonlySet<string> = new Set();
-	/** The reply text Copilot sent this step, and how much of it reached the stream. */
-	private textSeen = "";
-	private textShown = 0;
-	/** Where a dropped channel marker began; nothing after it is reply text. */
-	private markerAt: number | null = null;
+	/**
+	 * The reply text not yet on the stream, behind the last character that is (a marker needs whitespace before it).
+	 * Keeping the whole reply here made every delta rescan it. Empty only while Copilot has sent no text.
+	 */
+	private heldText = "";
+	/** Where the unshown part of `heldText` starts: 0 before anything is shown, then 1. */
+	private heldFrom = 0;
+	/** Set once a channel marker is dropped; nothing after it is reply text. */
+	private markerDropped = false;
 	private textIndex: number | null = null;
 	private thinkingIndex: number | null = null;
 	/** Tool calls whose input is streaming, by Copilot's tool call id, before the message that requests them. */
@@ -222,23 +226,24 @@ export class Step {
 	 * drop is stamped on the message. Prose that quotes a marker without that shape is kept (M-52).
 	 */
 	private text(delta: string): void {
-		if (delta.length === 0 || this.markerAt !== null) return;
-		this.textSeen += delta;
+		if (delta.length === 0 || this.markerDropped) return;
+		this.heldText += delta;
 		this.release(false);
 	}
 
 	/** Forwards the reply text no marker can still claim; `final` once Copilot has sent the call's whole text. */
 	private release(final: boolean): void {
-		if (this.markerAt !== null) return;
-		const marker = toolChannelMarker(this.textSeen, this.textShown, this.declaredTools, final);
+		if (this.markerDropped) return;
+		const marker = toolChannelMarker(this.heldText, this.heldFrom, this.declaredTools, final);
 		if (marker?.call === true) {
-			this.markerAt = marker.at;
+			this.markerDropped = true;
 			this.message.copilotDroppedToolMarkers = [...(this.message.copilotDroppedToolMarkers ?? []), marker.tool];
 		}
-		const until = marker?.at ?? (final ? this.textSeen.length : shownUntil(this.textSeen, this.textShown));
-		if (until <= this.textShown) return;
-		const shown = this.textSeen.slice(this.textShown, until);
-		this.textShown = until;
+		const until = marker?.at ?? (final ? this.heldText.length : shownUntil(this.heldText, this.heldFrom));
+		if (until <= this.heldFrom) return;
+		const shown = this.heldText.slice(this.heldFrom, until);
+		this.heldText = this.heldText.slice(until - 1);
+		this.heldFrom = 1;
 		this.emitText(shown);
 	}
 
@@ -493,7 +498,7 @@ export class Step {
 				const msgId = typeof event.data.messageId === "string" ? event.data.messageId : "";
 				this.foldMeta(msgId ? ["a", msgId, event.data.reasoningBlocks ?? null] : null);
 				if (typeof event.data.apiCallId === "string") this.callIds.add(event.data.apiCallId);
-				const streamed = this.textSeen.length > 0;
+				const streamed = this.heldText.length > 0;
 				this.narration(event.data.reasoningBlocks);
 				if (!streamed && event.data.content) this.text(event.data.content);
 				// The message holds the call's whole text, so a held tail is either a marker or reply text now.
