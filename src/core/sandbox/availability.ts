@@ -415,13 +415,11 @@ export function sandboxAvailability(
 	const early = prewarmed;
 	prewarmed = null;
 	// The prewarm probed the binary the trusted lookup took then; it answers only while the lookup still takes it.
-	// Its probe passes no mask, so the launch-option check runs here too.
 	if (early !== null) {
 		const found = findBwrap(env);
 		if ("path" in found && found.path === early.executable) {
-			const tooOld = bwrapLacksLaunchOptions(found.path);
-			cached = tooOld === null ? early : unavailable(tooOld, { found: found.path }).availability;
-			if (tooOld === null) cachedNetIsolation = null;
+			cached = early;
+			cachedNetIsolation = null;
 			return cached;
 		}
 	}
@@ -433,16 +431,20 @@ export function sandboxAvailability(
 	return detected.availability;
 }
 
-/** Whether one probe passes, run off the event loop; a failure or a timeout is left for the synchronous probe. */
-function passesAsync(invocation: SandboxInvocation, input?: Buffer): Promise<boolean> {
+/** One passing probe's stdout, run off the event loop; null leaves a failure or a timeout for the synchronous probe. */
+function passesAsync(invocation: SandboxInvocation, input?: Buffer): Promise<string | null> {
 	return new Promise((resolve) => {
 		try {
 			const child = spawn(invocation.file, invocation.args, {
-				stdio: [input === undefined ? "ignore" : "pipe", "ignore", "ignore"],
+				stdio: [input === undefined ? "ignore" : "pipe", "pipe", "ignore"],
 				timeout: PROBE_TIMEOUT_MS,
 			});
-			child.once("error", () => resolve(false));
-			child.once("exit", (code, signal) => resolve(code === 0 && signal === null));
+			let stdout = "";
+			child.stdout?.setEncoding("utf8").on("data", (text: string) => {
+				stdout += text;
+			});
+			child.once("error", () => resolve(null));
+			child.once("close", (code, signal) => resolve(code === 0 && signal === null ? stdout : null));
 			if (input !== undefined) {
 				child.stdin?.once("error", () => {
 					// A probe that exits before reading its filter fails by its exit status.
@@ -450,7 +452,7 @@ function passesAsync(invocation: SandboxInvocation, input?: Buffer): Promise<boo
 				child.stdin?.end(input);
 			}
 		} catch {
-			resolve(false);
+			resolve(null);
 		}
 	});
 }
@@ -469,8 +471,12 @@ export function prewarmSandboxAvailability(): Promise<void> {
 	const all = "path" in found ? seccompProbe(found.path, false) : null;
 	if (!("path" in found) || all === null) return Promise.resolve();
 	const bwrap = found.path;
-	prewarming = passesAsync(all.invocation, all.program).then((passed) => {
-		if (passed && cached === null) prewarmed = fullBackend("bwrap", bwrap);
+	// The combined probe passes no mask, so the launch option every real launch needs is checked beside it.
+	prewarming = Promise.all([
+		passesAsync(all.invocation, all.program),
+		passesAsync({ file: bwrap, args: ["--help"] }),
+	]).then(([passed, help]) => {
+		if (passed !== null && help?.includes("--json-status-fd") && cached === null) prewarmed = fullBackend("bwrap", bwrap);
 	});
 	return prewarming;
 }
