@@ -81,6 +81,8 @@ export interface CapacityObservations {
 	admission: SlotUse & { draining: string | null };
 	hosts: ReadonlyArray<HostObservation>;
 	routes: ReadonlyArray<RouteObservation>;
+	/** Why `routes` is empty although a session could still find a route; null when nothing could serve. */
+	unrouted: string | null;
 	/** The newest reading of each pool, keyed by pool id. */
 	readings: ReadonlyMap<string, QuotaReading>;
 }
@@ -323,21 +325,22 @@ function openRequests({ concurrency }: RouteRow): number {
 		: concurrency.free;
 }
 
-function inferenceAnswer(need: number, routes: ReadonlyArray<RouteRow>): Answer {
-	if (routes.length === 0) return blocked("no configured connection serves this workload's route");
+function inferenceAnswer(need: number, routes: ReadonlyArray<RouteRow>, unrouted: string | null): Answer {
+	if (routes.length === 0) return unrouted === null ? blocked("no route serves workers here") : unknown(unrouted);
+	const needs = `needs ${need} inference request${need === 1 ? "" : "s"} at once`;
 	/** Requests at once the counted routes take, each source once: its aliases are ways to reach the same limit. */
 	const room = (counts: (route: RouteRow) => boolean): number =>
 		inferenceSources(routes).reduce((sum, source) => sum + Math.max(0, ...source.filter(counts).map(openRequests)), 0);
 	const proven = room((route) => route.status === "fits");
 	const say = (count: number) => (Number.isFinite(count) ? `${count} free` : "no request limit");
-	if (need <= proven) return fits(`needs ${need} requests at once; ${say(proven)}`);
+	if (need <= proven) return fits(`${needs}; ${say(proven)}`);
 	const first = (status: CapacityVerdict) => {
 		const route = routes.find((candidate) => candidate.status === status);
 		return `${route?.connection}: ${route?.checks.find((check) => check.status === status)?.reason}`;
 	};
 	const possible = room((route) => route.status !== "blocked");
 	if (need <= possible) return unknown(first("unknown"));
-	return blocked(possible > 0 ? `needs ${need} requests at once; ${say(possible)}` : first("blocked"));
+	return blocked(possible > 0 ? `${needs}; ${say(possible)}` : first("blocked"));
 }
 
 /**
@@ -353,7 +356,7 @@ export function evaluateCapacity(input: CapacityObservations) {
 			(held, host) => (held === null || RANK[host.status] < RANK[held.status] ? host : held),
 			null,
 		);
-	const inference = inferenceAnswer(input.need.workers, routes);
+	const inference = inferenceAnswer(input.need.workers, routes, input.unrouted);
 	const requirements: Array<CapacityCheck & { host: string | null }> = [
 		...(best === null
 			? [{ requirement: "project" as const, ...blocked("no host is configured for this workload"), host: null }]

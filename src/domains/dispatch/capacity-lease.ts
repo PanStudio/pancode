@@ -1219,7 +1219,43 @@ export function capacityLeaseUsageUnsafe(options?: {
 	const before = file.leases.length;
 	reclaim(file, options?.nowMs ?? Date.now(), options?.probe ?? defaultProbe);
 	if (before !== file.leases.length) writeCapacityStateUnsafe(file);
-	const leases = file.leases;
+	return leaseUsage(file.leases);
+}
+
+/**
+ * Slots in use as admission counts them, held reservations included, for a reader that must leave the home as it found
+ * it (#107): no lock file, no state root and no reclaim write. The store is only ever replaced by rename, so a read
+ * without the lock still sees one whole state. Throws when the store is one admission would refuse.
+ */
+export function observeCapacityUse(nowMs: number): {
+	global: number;
+	hosts: Readonly<Record<string, number>>;
+	endpoints: Readonly<Record<string, number>>;
+	/** Workers holding a lease on this machine, without the reserved ones that have not started. */
+	runningHere: number;
+	drain: CapacityDrain | null;
+} {
+	const file: CapacityStateFile = capacityStateExists()
+		? readCapacityStateUnsafe()
+		: { version: 2, draining: null, leases: [], reservations: [] };
+	reclaim(file, nowMs, defaultProbe);
+	const leased = leaseUsage(file.leases);
+	const held = heldReservationUsage(file.reservations);
+	const sum = (left: Readonly<Record<string, number>>, right: Readonly<Record<string, number>>) => {
+		const total = { ...left };
+		for (const [key, count] of Object.entries(right)) total[key] = (total[key] ?? 0) + count;
+		return total;
+	};
+	return {
+		global: leased.global + held.global,
+		hosts: sum(leased.hosts, held.hosts),
+		endpoints: sum(leased.endpoints, held.endpoints),
+		runningHere: leased.hosts[LOCAL_HOST_ID] ?? 0,
+		drain: activeCapacityDrainUnsafe(file, nowMs),
+	};
+}
+
+function leaseUsage(leases: ReadonlyArray<CapacityLease>): ReturnType<typeof capacityLeaseUsage> {
 	let global = 0;
 	const hosts: Record<string, number> = {};
 	const foreground = foregroundStreamUsage();

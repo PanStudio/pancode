@@ -380,9 +380,9 @@ function* withAccountQuota(stateDir: string, load: Load<SessionSource | null>): 
 	return accountQuota.length > 0 ? { ...source, accountQuota } : source;
 }
 
-/** This host's journaled quota readings, for the live quota view's seed (#434). */
-export function loadHostQuotaRecordsAsync(stateDir: string): Promise<TelemetryRecord[]> {
-	return runAsync(stateDir, hostQuotaRecords(stateDir, null));
+/** This host's journaled quota readings, for the live quota view's seed (#434); `since` as in `hostQuotaRecords`. */
+export function loadHostQuotaRecordsAsync(stateDir: string, since: number | null = null): Promise<TelemetryRecord[]> {
+	return runAsync(stateDir, hostQuotaRecords(stateDir, since));
 }
 
 export type FleetHostStateRecord = Extract<TelemetryRecord, { k: "host.state_changed" }>;

@@ -1041,7 +1041,7 @@ function resolvedPlaybookName(requested: string): string {
 }
 
 export async function runFleetCommand(args: ReadonlyArray<string>): Promise<number> {
-	// src/cli/index.ts answers help, hosts, land, transfer and status before it loads this module.
+	// src/cli/index.ts answers help, hosts, capacity, land, transfer and status before it loads this module.
 	const sub = args[0];
 	switch (sub) {
 		case "run": {

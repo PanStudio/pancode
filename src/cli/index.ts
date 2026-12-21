@@ -576,6 +576,7 @@ const COMMAND_HANDLERS = new Map<string, CommandEntry>([
 		{
 			run: async (subArgs) => {
 				if (subArgs[0] === "hosts") return (await import("./fleet-hosts.js")).runFleetHosts(subArgs.slice(1));
+				if (subArgs[0] === "capacity") return (await import("./fleet-capacity.js")).runFleetCapacity(subArgs.slice(1));
 				if (subArgs[0] === "land") return (await import("./fleet-land.js")).runFleetLand(subArgs.slice(1));
 				if (subArgs[0] === "transfer") return (await import("./fleet-transfer.js")).runFleetTransfer(subArgs.slice(1));
 				// The group help answers from a leaf, before fleet.js and its domain graph load.

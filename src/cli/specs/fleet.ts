@@ -23,6 +23,14 @@ export const leaves = [
 		exit: { codes: [0, 1, 2, 75] },
 	}),
 	defineCommandSpec({
+		path: ["fleet", "capacity"],
+		summary: "say from cached observations whether a workload would fit, without starting it",
+		hidden: false,
+		usage:
+			"fleet capacity [--workers <n>] [--disk <size>] [--memory <size>] [--cpus <n>] [--gpus <n>] [--vram <size>] [--path <dir>] [--host <id>] [--route <connection/model>] [--json]",
+		effects: ["read"],
+	}),
+	defineCommandSpec({
 		path: ["fleet", "code-steps"],
 		summary: "list the deterministic code steps one fleet root ran",
 		hidden: false,

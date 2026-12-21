@@ -66,6 +66,7 @@ const check = (over: Partial<CapacityObservations> = {}): CapacitySnapshot =>
 		admission: { limit: 16, used: 0, draining: null },
 		hosts: [host()],
 		routes: [route()],
+		unrouted: null,
 		readings: new Map([["p", HALF_USED]]),
 		...over,
 	});
@@ -97,7 +98,7 @@ describe("fleet capacity check (#107)", () => {
 			shared.inference.pools.map((pool) => [pool.id, pool.connections, pool.allowance]),
 			[["p", ["a", "b"], "finite"]],
 		);
-		deepStrictEqual(answer(shared, "inference"), ["blocked", "needs 5 requests at once; 4 free"]);
+		deepStrictEqual(answer(shared, "inference"), ["blocked", "needs 5 inference requests at once; 4 free"]);
 		const readings = new Map([
 			["p", HALF_USED],
 			["q", HALF_USED],

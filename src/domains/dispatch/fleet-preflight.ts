@@ -201,6 +201,8 @@ export function fleetConnectionHash(host: SshHostEndpoint): string {
 
 interface FleetPreflightVerdict {
 	ok: boolean;
+	/** The record is under a day old and about this host entry and build, so a denial is what the host itself showed. */
+	current: boolean;
 	reason: string | null;
 }
 
@@ -214,7 +216,7 @@ export function fleetPreflightVerdict(
 	projectRoot: string,
 	records: ReadonlyArray<FleetPreflightRecord> = readFleetPreflightRecords(),
 ): FleetPreflightVerdict {
-	const deny = (reason: string): FleetPreflightVerdict => ({ ok: false, reason });
+	const deny = (reason: string, current = false): FleetPreflightVerdict => ({ ok: false, current, reason });
 	const record = records.find((entry) => entry.hostId === host.id && entry.projectRoot === projectRoot);
 	if (!record)
 		return deny(
@@ -243,7 +245,7 @@ export function fleetPreflightVerdict(
 			`host '${host.id}' preflight expired (checks last one day); run 'pancode fleet hosts test ${host.id} --record'`,
 		);
 	if (!record.ok)
-		return deny(`host '${host.id}' failed its last fleet preflight: ${record.detail ?? "see pancode doctor"}`);
+		return deny(`host '${host.id}' failed its last fleet preflight: ${record.detail ?? "see pancode doctor"}`, true);
 	if (
 		pancodeEntryCliBase(host) !== null &&
 		hasBuildIdentity(localBuild) &&
@@ -252,7 +254,7 @@ export function fleetPreflightVerdict(
 		return deny(
 			`host '${host.id}' preflight did not verify this build of ${record.localVersion}; run 'pancode fleet hosts setup ${host.id} --yes'`,
 		);
-	return { ok: true, reason: null };
+	return { ok: true, current: true, reason: null };
 }
 
 /** The sandbox the placed host recorded for this project, or null when it has no record. */
