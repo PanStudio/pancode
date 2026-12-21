@@ -61,6 +61,8 @@ export interface AgentListing {
 	task?: { id: string; state: MailTaskState };
 	/** Measured active-tool progress for a live local direct child, when any tool call is running. */
 	activeTool?: ActiveToolSnapshot;
+	/** For a direct child, what became of the team routes this session sent it. */
+	teamRoutes?: string;
 }
 
 /**

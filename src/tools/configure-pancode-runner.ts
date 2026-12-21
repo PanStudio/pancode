@@ -47,6 +47,8 @@ import {
 	configurePancodeApplyRefusal,
 	findRestorableSettingsChange,
 	isEligibleSettingPath,
+	isLiveRouteScope,
+	type LiveRouteScope,
 	liveRouteNeedsApproval,
 	validateConnectionPatchFields,
 	validateRollbackEntry,
@@ -80,7 +82,7 @@ function parseScope(args: Record<string, unknown>): ConfigurePancodeScope | { er
 }
 
 function validatePathsForScope(scope: ConfigurePancodeScope, paths: ReadonlyArray<string>): string | null {
-	if (scope === "session" || scope === "thread") {
+	if (isLiveRouteScope(scope)) {
 		const bad = paths.find((p) => routeKeyOf(p) === null);
 		return bad !== undefined
 			? `scope "${scope}" only accepts routes.<key> paths (for example routes.reviewer or routes.use); use scope "project" or "user" for ${bad}`
@@ -175,7 +177,7 @@ function formatRouteVal(value: RouteEntryValue): string {
 
 function runLiveRoute(
 	action: unknown,
-	scope: "session" | "thread",
+	scope: LiveRouteScope,
 	cwd: string,
 	args: Record<string, unknown>,
 	state: ConfigurePancodeState,
@@ -286,7 +288,9 @@ function runLiveRoute(
 			: `Applied at ${scope} scope (live; settings files untouched): ${entries
 					.map(({ path, value }) => (value === null ? `${path} cleared` : `${path} = ${formatRouteVal(value)}`))
 					.join(", ")}. Clear by setting value="" or calling action="rollback" with scope="${scope}" and the same path.`;
-	return { kind: "ok", output, details: { scope, path: label, paths } };
+	const uptake =
+		scope === "team" ? ' Your lanes take it at their next turn; agents(action="list") shows which did.' : "";
+	return { kind: "ok", output: `${output}${uptake}`, details: { scope, path: label, paths } };
 }
 
 export function configurePancodeRunner(
@@ -319,7 +323,7 @@ export function configurePancodeRunner(
 				state.pending.id === args.proposalId
 					? state.pending.scope
 					: parsedScope;
-			if (effectiveScope === "session" || effectiveScope === "thread") {
+			if (isLiveRouteScope(effectiveScope)) {
 				return runLiveRoute(args.action, effectiveScope, cwd, args, state, readOnly, refusal(readOnly), readSaved);
 			}
 			const blocked = refusal(readOnly);

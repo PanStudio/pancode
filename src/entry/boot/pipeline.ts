@@ -916,6 +916,7 @@ async function runBootRuntime(
 		extensions: sessionStart.extensions,
 		flowLedger: sessionStart.flowLedger,
 		getCurrentSettings: settings.getCurrentSettings,
+		teamRoutes: settings.teamRoutes,
 		getReadySkillCount: autonomy.getReadySkillCount,
 		isSkillStillAvailable: autonomy.isSkillStillAvailable,
 		interactive,

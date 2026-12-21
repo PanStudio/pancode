@@ -38,7 +38,9 @@
  */
 import { randomUUID } from "node:crypto";
 import { JobClockExpired } from "../core/job-types.js";
+import type { TeamRouting } from "../core/session-routing.js";
 import { type MailDelivery, type MailHost, openMailHost } from "../domains/agentives/index.js";
+import { setSessionLiveTeamRoutes } from "../lib/heartbeat/heartbeat.js";
 import type { ChatLoop, ChatLoopEvent } from "./chat-loop.js";
 
 /** How often the seam looks for a session change, and retries mail a busy or blocked loop could not take. */
@@ -52,7 +54,15 @@ const HOST_ORIGIN = "PanCode mail host";
 /** When this process started, for telling a session it created from one it resumed. */
 const PROCESS_STARTED_MS = Date.now() - process.uptime() * 1000;
 
+/** The session's live routes, as the mail host moves them for its lead (#99). */
+export interface TeamRouteSeat {
+	take(team: TeamRouting): { refusal: string } | { mainMoved: boolean };
+	/** Keys the lead's table names that this session's own pins keep. */
+	pins(): string[];
+}
+
 interface MailDeliveryDeps {
+	teamRoutes?: TeamRouteSeat | undefined;
 	sessionId(): string | null;
 	/** The current session's `createdAt`. */
 	sessionCreatedAt(): string | null;
@@ -269,6 +279,8 @@ export function createMailDelivery(deps: MailDeliveryDeps): () => void {
 	const activeTools = new Map<string, TrackedActiveTool>();
 	let toolOrderSeq = 0;
 	let turnInFlight = false;
+	/** Whether the run in flight still ends on the route it had before the lead's table. */
+	let oldRouteRuns = false;
 	let unsubscribe: (() => void) | null = null;
 	let unsubscribeReset: (() => void) | null = null;
 
@@ -280,6 +292,25 @@ export function createMailDelivery(deps: MailDeliveryDeps): () => void {
 		if (activeTools.size === 0) return;
 		activeTools.clear();
 		publishActiveTool();
+	};
+
+	const takeTeamRoutes = (id: string, team: TeamRouting): string | null => {
+		const seat = deps.teamRoutes;
+		const taken = seat?.take(team) ?? { refusal: "this session has no live routes" };
+		if ("refusal" in taken) return taken.refusal;
+		const rev = team.received?.rev;
+		if (seat === undefined || rev === undefined) return null;
+		if (taken.mainMoved) {
+			oldRouteRuns = deps.isStreaming();
+			const when = oldRouteRuns ? "; the running turn ends on the old one" : "";
+			deps.emitNotice(`[PanCode] The session that started this one changed its main route${when}. /model pins your own.`);
+		}
+		setSessionLiveTeamRoutes(id, () => {
+			const pinned = seat.pins();
+			if (pinned.length > 0) return { rev, state: "pinned", pinned };
+			return { rev, state: oldRouteRuns && deps.isStreaming() ? "in flight" : "adopted" };
+		});
+		return null;
 	};
 
 	const taskIdOf = (task: string): string => task.slice(task.indexOf("\n") + 1);
@@ -455,6 +486,7 @@ export function createMailDelivery(deps: MailDeliveryDeps): () => void {
 		if (event.type !== "agent_end") return;
 		clearActiveTools();
 		if (event.retryPending !== undefined) return;
+		oldRouteRuns = false;
 		const failure = runFailureNote(event);
 		const eventHost = host;
 		const carried = new Set<string>();
@@ -521,6 +553,7 @@ export function createMailDelivery(deps: MailDeliveryDeps): () => void {
 			activeTools.clear();
 			inRun.clear();
 			inTurn.clear();
+			oldRouteRuns = false;
 			sessionId = current;
 			closing?.setActiveTool?.(null);
 			void closing?.close();
@@ -535,6 +568,8 @@ export function createMailDelivery(deps: MailDeliveryDeps): () => void {
 							? interruptTask(task, notice)
 							: Promise.resolve("the assignee session was switched away"),
 					takeWaiting: () => (sessionId === current && !disposed ? takeWaiting() : []),
+					takeTeamRoutes: (team) =>
+						sessionId === current && !disposed ? takeTeamRoutes(current, team) : "the session was switched away",
 					withdraw: (mailId) => (sessionId === current && !disposed ? withdrawMail(mailId) : "delivered"),
 					deliver: (delivery) => {
 						if (sessionId !== current || disposed) return;

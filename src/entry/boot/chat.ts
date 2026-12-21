@@ -123,6 +123,7 @@ interface BootChatInput {
 	extensions: ExtensionsContract | undefined;
 	flowLedger: ReturnType<typeof createFlowLedger>;
 	getCurrentSettings: SessionSettingsView["getCurrentSettings"];
+	teamRoutes: SessionSettingsView["teamRoutes"];
 	getReadySkillCount: () => number;
 	isSkillStillAvailable: (name: string) => boolean;
 	interactive: boolean;
@@ -321,6 +322,7 @@ export function startBootChat(input: BootChatInput) {
 		turnControl,
 		turnOutcomeCollector,
 		hostCompletionFacts: () => cells.declaredCompletionFacts,
+		teamRoutes: input.teamRoutes,
 		...(dispatch ? { outcomeDispatch: dispatch } : {}),
 		getTaskEstablished: taskEstablished,
 		visionSidecar,

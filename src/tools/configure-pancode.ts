@@ -22,8 +22,12 @@ import type { BuiltinToolSurface } from "./builtin-tool-catalog.js";
 import { lazyTool, type ToolSurface } from "./lazy-tool.js";
 import type { ToolConfirmation } from "./tool-spec.js";
 
-export const CONFIGURE_PANCODE_SCOPES = ["session", "thread", "project", "user"] as const;
+export const CONFIGURE_PANCODE_SCOPES = ["session", "team", "thread", "project", "user"] as const;
 export type ConfigurePancodeScope = (typeof CONFIGURE_PANCODE_SCOPES)[number];
+/** Scopes whose routes apply live and touch no settings file. */
+export type LiveRouteScope = Exclude<ConfigurePancodeScope, "project" | "user">;
+export const isLiveRouteScope = (scope: unknown): scope is LiveRouteScope =>
+	scope === "session" || scope === "team" || scope === "thread";
 
 export interface ConfigurePancodeDeps {
 	/** An operator is attached who can answer the approval card. False for headless runs. */
@@ -330,13 +334,14 @@ export function configurePancodeApplyRefusal(context: {
 }
 
 /**
- * A live route write the operator must approve. A thread route outlives the turn; at session scope `main`, `side` and
+ * A live route write the operator must approve. A thread route outlives the turn and a team route moves the sessions
+ * this one started; at session scope `main`, `side` and
  * `judge` move the model that answers the operator or the one that reviews the agent's own calls, and `use` can carry
  * all three.
  */
-export function liveRouteNeedsApproval(scope: "session" | "thread", path: string): boolean {
+export function liveRouteNeedsApproval(scope: LiveRouteScope, path: string): boolean {
 	const key = path.startsWith("routes.") ? path.slice("routes.".length).trim() : null;
-	return scope === "thread" || (key !== null && ["main", "side", "judge", "use"].includes(key));
+	return scope !== "session" || (key !== null && ["main", "side", "judge", "use"].includes(key));
 }
 
 /** The `{ path, value }` requests a live route call names directly: `path` and `value`, or `changes`. */
@@ -365,7 +370,7 @@ export function createConfigurePancodeTool(deps: ConfigurePancodeDeps): BuiltinT
 	const surface: ToolSurface = {
 		name: ToolNames.ConfigurePancode,
 		description:
-			'Edit PanCode routes and settings. scope (default user): session or thread applies live for routes.<key> without touching files (clear with value="" or action=rollback), and a thread route or a session main, side, judge or use route needs an operator approval card; project writes .pancode/settings.local.yaml for routes.<key>, routes, or routeSets with preview, apply approval card and rollback; user writes settings.yaml with preview, apply approval card and rollback. action=preview with path and value (or changes=[{path, value}, ...]) returns the diff; action=apply applies the proposalId (or applies directly for session/thread); action=rollback restores a logged change (or clears a session/thread route). Paths: routes, routes.*, routeSets, fleet.rosters, fleet.concurrency, fleet.limits.*, fleet.retry.*, context.compaction.*, interface display settings, and connections.<id> (JSON with runtime, url, defaultModel, wireModels, modelRouter, capabilities, auth.apiKeyEnvVar NAME or auth.oauthProfile; never pass secrets). Headless/read-only runs only preview persistent edits and those approved live routes. Never edit routes for a one-off dispatch: pass route on dispatch instead.',
+			'Edit PanCode routes and settings. scope (default user): session, team or thread applies live for routes.<key> without touching files (clear with value="" or action=rollback); team reaches every session this one started (routes.main moves their chat model, never yours) and your own workers, and agents(action="list") shows who adopted it; a team or thread route or a session main, side, judge or use route needs an operator approval card; project writes .pancode/settings.local.yaml for routes.<key>, routes, or routeSets with preview, apply approval card and rollback; user writes settings.yaml with preview, apply approval card and rollback. action=preview with path and value (or changes=[{path, value}, ...]) returns the diff; action=apply applies the proposalId (or applies directly for session/team/thread); action=rollback restores a logged change (or clears a session/team/thread route). Paths: routes, routes.*, routeSets, fleet.rosters, fleet.concurrency, fleet.limits.*, fleet.retry.*, context.compaction.*, interface display settings, and connections.<id> (JSON with runtime, url, defaultModel, wireModels, modelRouter, capabilities, auth.apiKeyEnvVar NAME or auth.oauthProfile; never pass secrets). Headless/read-only runs only preview persistent edits and those approved live routes. Never edit routes for a one-off dispatch: pass route on dispatch instead.',
 		placement: "gateway",
 		parameters: Type.Object({
 			action: StringEnum(["preview", "apply", "rollback"]),
@@ -406,7 +411,7 @@ export function createConfigurePancodeTool(deps: ConfigurePancodeDeps): BuiltinT
 			};
 			const fileLabel = (scope: ConfigurePancodeScope): string =>
 				scope === "project" ? "your project settings (.pancode/settings.local.yaml)" : "your user settings (settings.yaml)";
-			if (liveScope === "session" || liveScope === "thread") {
+			if (isLiveRouteScope(liveScope)) {
 				if (args.action !== "apply" && args.action !== "rollback") return undefined;
 				const requests =
 					proposal !== null

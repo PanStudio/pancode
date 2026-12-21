@@ -16,6 +16,7 @@
  *   creator   the session that created this one, from the launch this session claimed at boot (with optional `via`)
  */
 import { Type } from "typebox";
+import type { TeamRouteTable, TeamRouting } from "../../core/session-routing.js";
 import {
 	ENVELOPE_MAX_BYTES,
 	type Envelope,
@@ -124,6 +125,14 @@ export const MailRecordSchema = Type.Union([
 		},
 		Strict,
 	),
+	Type.Object(
+		{
+			kind: Type.Literal("routes"),
+			rev: Type.Integer({ minimum: 1 }),
+			routes: Type.Object({}, { additionalProperties: true }),
+		},
+		Strict,
+	),
 ]);
 
 export type MailRecord =
@@ -143,7 +152,8 @@ export type MailRecord =
 	| { kind: "handoff"; assigner: SessionAddress; taskId: string }
 	| { kind: "launch"; token: string; first?: NonNullable<LaunchRecord["first"]>; via?: HostPin }
 	| { kind: "child"; child: SessionAddress; token: string; via?: HostPin }
-	| { kind: "creator"; by: SessionAddress; token: string; via?: HostPin };
+	| { kind: "creator"; by: SessionAddress; token: string; via?: HostPin }
+	| ({ kind: "routes" } & TeamRouteTable);
 
 /** One mail line as stored: its own sequence `n`, the writer's epoch, and the chain link. */
 export interface MailLine {
@@ -194,6 +204,7 @@ function clampEnvelopeBody(kind: Envelope["kind"], body: Envelope["body"]): Enve
 			};
 		}
 		case "withdraw":
+		case "routes":
 			return body;
 	}
 }
@@ -230,6 +241,7 @@ export function clampMailRecord(rec: MailRecord): MailRecord {
 		case "handoff":
 		case "child":
 		case "creator":
+		case "routes":
 			return rec;
 		case "refused":
 			return { ...rec, reason: trim(rec.reason, 400) };
@@ -256,8 +268,8 @@ export function clampMailRecord(rec: MailRecord): MailRecord {
 	}
 }
 
-/** Mail a model can be handed. A withdraw is the hosts' own exchange and is never rendered, kept or replied to. */
-export type ReadableMail = Exclude<Envelope, { kind: "withdraw" }>;
+/** Mail a model can be handed. A withdraw or a route table is the hosts' own exchange: never rendered, kept or replied to. */
+export type ReadableMail = Exclude<Envelope, { kind: "withdraw" | "routes" }>;
 
 /** A task this session holds as assignee. */
 export interface HeldTask {
@@ -354,6 +366,10 @@ export interface MailState {
 	assigned: Map<string, AssignedTask>;
 	/** Tasks of another assigner this session was told reached a terminal state, `assigner\ntaskId` to the state. */
 	settledElsewhere: Map<string, string>;
+	/** The route table this session keeps for its own lanes, and the one its creator sent it. */
+	team: TeamRouting;
+	/** The last team table posted to each child, with its host's reason when it was refused. */
+	teamSent: Map<SessionAddress, { id: string; rev: number; at: number; refusal?: string }>;
 }
 
 export function taskKey(assigner: SessionAddress, taskId: string): string {
@@ -381,6 +397,8 @@ function emptyMailState(): MailState {
 		held: new Map(),
 		assigned: new Map(),
 		settledElsewhere: new Map(),
+		team: {},
+		teamSent: new Map(),
 	};
 }
 
@@ -426,6 +444,9 @@ export function applyMailLine(state: MailState, line: Pick<MailLine, "at" | "rec
 				if (rec.via !== undefined) state.creatorVia = rec.via;
 			}
 			return;
+		case "routes":
+			if (rec.rev >= (state.team.own?.rev ?? 0)) state.team.own = { rev: rec.rev, routes: rec.routes };
+			return;
 		case "out": {
 			state.pendingRemoteFirsts.delete(rec.env.id);
 			const taskId = rec.env.kind === "task.assign" ? rec.env.body.taskId : undefined;
@@ -447,6 +468,8 @@ export function applyMailLine(state: MailState, line: Pick<MailLine, "at" | "rec
 					updatedAt: at,
 					...(rec.via !== undefined ? { via: rec.via } : {}),
 				});
+			else if (rec.env.kind === "routes")
+				state.teamSent.set(rec.env.to, { id: rec.env.id, rev: rec.env.body.rev, at: Date.parse(at) });
 			else if (rec.env.kind === "message" || rec.env.kind === "reply")
 				state.sent.set(rec.env.id, {
 					to: rec.env.to,
@@ -463,6 +486,7 @@ export function applyMailLine(state: MailState, line: Pick<MailLine, "at" | "rec
 			state.refusedIds.add(rec.id);
 			state.acceptedIds.delete(rec.id);
 			state.pendingRemoteFirsts.delete(rec.id);
+			for (const sent of state.teamSent.values()) if (sent.id === rec.id) sent.refusal = rec.reason;
 			for (const task of state.assigned.values()) {
 				if (task.envelope !== rec.id) continue;
 				// Never regress an already terminal task state.
@@ -485,6 +509,10 @@ export function applyMailLine(state: MailState, line: Pick<MailLine, "at" | "rec
 			if (rec.via !== undefined) state.receivedVia.set(rec.env.id, rec.via);
 			if (rec.env.kind === "withdraw") {
 				if (rec.outcome === "withdrawn") state.withdrawn.add(rec.env.body.mailId);
+				return;
+			}
+			if (rec.env.kind === "routes") {
+				if (rec.env.body.rev >= (state.team.received?.rev ?? 0)) state.team.received = rec.env.body;
 				return;
 			}
 			applyAdmitted(state, rec.env, at, rec.routed === true);

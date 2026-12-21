@@ -471,7 +471,7 @@ function settingsChangePolicy(inputs: SessionPromptInputs, autonomyLevel: string
 	)
 		return inputs.headless === true || inputs.turnConstraints?.readOnly === true
 			? 'To change a PanCode setting, route or connection, call gateway(op="call", capability="configure_pancode") with action="preview". This session cannot apply persistent edits: show the operator the returned diff and steps. Never run pancode configure, routes, connections or auth commands yourself.'
-			: 'To change a PanCode setting, route or connection, call gateway(op="call", capability="configure_pancode") (session/thread routes apply live; project/user edits preview then apply on an operator approval card). Never run pancode configure, routes, connections or auth commands yourself.';
+			: 'To change a PanCode setting, route or connection, call gateway(op="call", capability="configure_pancode") (session/team/thread routes apply live; project/user edits preview then apply on an operator approval card). Never run pancode configure, routes, connections or auth commands yourself.';
 	return "Changing a setting is the operator's step: name the /settings area or the pancode configure command that changes it.";
 }
 

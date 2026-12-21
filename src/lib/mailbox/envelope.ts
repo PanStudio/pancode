@@ -29,10 +29,14 @@
  * `withdraw` takes back a `message` or `reply` its sender posted earlier, named by `body.mailId`. It is the two hosts'
  * own exchange and never reaches a model: the receiver's host removes the mail if its model has not read it, and its
  * receipt's `outcome` says which happened.
+ *
+ * `routes` carries a lead's whole team route table to a session it started. Like `withdraw` it is the two hosts' own
+ * exchange: the receiver's host puts the table in force or refuses it, and no model turn runs for it (#99).
  */
 import type { Static, TSchema } from "typebox";
 import { Type } from "typebox";
 import { Value } from "typebox/value";
+import type { TeamRouteTable } from "../../core/session-routing.js";
 import { checkRecordSchema } from "../../core/telemetry/record-check.js";
 
 /** One envelope's JSON; a larger one is refused, never truncated. */
@@ -109,6 +113,14 @@ const TaskStatusBody = Type.Object(
 	Strict,
 );
 
+/** The receiver checks each route against its own settings, so only the table's shape is checked here. */
+const TeamRoutes = Type.Unsafe<TeamRouteTable>(
+	Type.Object(
+		{ rev: Type.Integer({ minimum: 1 }), routes: Type.Record(Type.String({ maxLength: 128 }), Type.Unknown()) },
+		Strict,
+	),
+);
+
 const MAIL_BODIES = {
 	message: Type.Object({ text: Text(4000) }, Strict),
 	reply: Type.Object({ text: Text(4000) }, Strict),
@@ -116,6 +128,7 @@ const MAIL_BODIES = {
 	"task.status": TaskStatusBody,
 	/** The id of the envelope this one takes back. */
 	withdraw: Type.Object({ mailId: EnvelopeId }, Strict),
+	routes: TeamRoutes,
 } as const;
 
 export type MailKind = keyof typeof MAIL_BODIES;
@@ -136,6 +149,7 @@ const EnvelopeSchema = Type.Object(
 			Type.Literal("task.assign"),
 			Type.Literal("task.status"),
 			Type.Literal("withdraw"),
+			Type.Literal("routes"),
 		]),
 		body: Type.Object({}, { additionalProperties: true }),
 		/** The envelope this one answers; required on a `reply`. */
@@ -195,6 +209,8 @@ const LaunchRecordSchema = Type.Object(
 		createdAt: IsoTime,
 		/** The child's first mail, from `createdBy`; the child addresses it to itself when it claims the launch. */
 		first: Type.Optional(Type.Omit(EnvelopeSchema, ["v", "from", "to"])),
+		/** The creator's team routes, which the child reads before its first turn. */
+		routes: Type.Optional(TeamRoutes),
 	},
 	Strict,
 );

@@ -52,6 +52,7 @@ import { liveRouteProblem } from "../core/settings-validate.js";
 import type { TelemetryHub } from "../core/telemetry/hub.js";
 import type { ConfigChangeSource } from "../core/telemetry/live-events.js";
 import { type HostSettingOrigin, hostInterfaceValues } from "../core/terminal-host.js";
+import { mailHost } from "../domains/agentives/index.js";
 import type { ConfigContract } from "../domains/config/contract.js";
 import { diffSettings } from "../domains/config/index.js";
 import { configureRunEventJournal } from "../domains/dispatch/run-event-journal.js";
@@ -165,13 +166,6 @@ function releaseResumedMain(
 	const { main: _resumed, ...routes } = routing.routes;
 	const main = mainRoute(applySessionRouting(saved, { ...routing, routes }));
 	if (main?.connection === kept?.connection && main?.model === kept?.model) routing.routes = routes;
-}
-
-/** Keys the lead's table names that a pin made in this session keeps for itself (#99). */
-function teamPins(routing: SessionRoutingState, settings: Readonly<PancodeSettings>): string[] {
-	return Object.keys(routing.team?.received?.routes ?? {}).filter(
-		(key) => routeWriteShadows(settings, "team", key).length > 0,
-	);
 }
 
 const TOP_LEVEL_SKIP_KEYS: ReadonlySet<string> = new Set(["routes"]);
@@ -620,6 +614,11 @@ export function createSessionSettingsView(deps: SessionSettingsViewDeps) {
 				publishSessionSettingsChange(previous, "slash-command");
 				if (key === "main" || key === "use") persistCurrentThinkingLevel();
 			},
+			team(key, value) {
+				const host = mailHost(session?.current()?.id ?? "");
+				if (host === undefined) throw new Error("team routes need a running session with agent mail");
+				host.setTeamRoute(key, value);
+			},
 			user: (key, value) => writeSavedRoute(persistSavedMutation, key, value),
 			"project.local": (key, value) => writeSavedRoute(persistProjectMutation, key, value),
 		});
@@ -704,6 +703,10 @@ export function createSessionSettingsView(deps: SessionSettingsViewDeps) {
 		persistCurrentThinkingLevel();
 		return { mainMoved: JSON.stringify(mainRoute(previous)) !== JSON.stringify(mainRoute(getCurrentSettings())) };
 	};
+	const teamPins = (): string[] =>
+		Object.keys(sessionRouting.team?.received?.routes ?? {}).filter(
+			(key) => routeWriteShadows(getCurrentSettings(), "team", key).length > 0,
+		);
 	const selectAtScope = (
 		choice: { connection: string; model: string; thinkingLevel?: ThinkingLevel | undefined },
 		scope: SettingsScope,
@@ -886,8 +889,7 @@ export function createSessionSettingsView(deps: SessionSettingsViewDeps) {
 		persistSavedMutation,
 		reloadSavedRoutes: reloadWithoutPreservation,
 		applyRoutingAtScope,
-		takeTeamRoutes,
-		teamPins: () => teamPins(sessionRouting, getCurrentSettings()),
+		teamRoutes: { take: takeTeamRoutes, pins: teamPins },
 		selectAtScope,
 		clampAtScope,
 		readAcpSafeSettings,

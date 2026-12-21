@@ -134,6 +134,7 @@ export function createChatLoopComposition(loop: ChatLoopBase, state: ChatLoopCom
 	// Mail other sessions send this one: a fresh turn when idle, the follow-up or steering queue when busy. Only what
 	// this seam steers wakes a waiting tool as the operator's own steer does; its follow-ups never do.
 	const detachMail = createMailDelivery({
+		teamRoutes: deps.teamRoutes,
 		sessionId: () => deps.session?.current()?.id ?? null,
 		sessionCreatedAt: () => deps.session?.current()?.createdAt ?? null,
 		sessionFresh: () => {

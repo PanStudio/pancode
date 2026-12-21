@@ -97,6 +97,15 @@ export interface LiveSessionRecord {
 	 * claimed; absent for a session the operator started. Every reader lays out the creation tree from it.
 	 */
 	createdBy?: string;
+	/** What this session made of the team routes its lead sent, for the lead to read (#99). */
+	teamRoutes?: LiveTeamRoutes;
+}
+
+/** `in flight`: the running turn still ends on the route before this table. `pinned`: the session's own pins of these keys win. */
+export interface LiveTeamRoutes {
+	rev: number;
+	state: "in flight" | "adopted" | "pinned";
+	pinned?: string[];
 }
 
 export interface SessionRequester {
@@ -133,6 +142,8 @@ interface HeldSessionHeartbeat {
 const heldSessions = new Map<PancodeSessionWriter, HeldSessionHeartbeat>();
 /** Each session's `createdBy`, as its mail host recorded it; set before or after its heartbeat starts. */
 const sessionCreators = new Map<string, string>();
+/** Reads a lane's standing on its team routes at every publish, so a pin made later shows on the next beat. */
+const sessionTeamRoutes = new Map<string, () => LiveTeamRoutes>();
 
 /** A process can host several bundles. A parked writer cannot release another writer's claim. */
 export function localSessionWriter(id: string, except?: PancodeSessionWriter): PancodeSessionWriter | undefined {
@@ -163,6 +174,12 @@ export function updateSessionLiveActivity(id: string, activity: LiveSessionActiv
 export function setSessionLiveCreator(id: string, createdBy: string | null): void {
 	if (createdBy === null) sessionCreators.delete(id);
 	else sessionCreators.set(id, createdBy);
+	for (const [writer, held] of heldSessions) if (held.id === id && !writer.fenced) held.republish();
+}
+
+/** Publish how `id` stands to its team routes now and on every later beat. */
+export function setSessionLiveTeamRoutes(id: string, read: () => LiveTeamRoutes): void {
+	sessionTeamRoutes.set(id, read);
 	for (const [writer, held] of heldSessions) if (held.id === id && !writer.fenced) held.republish();
 }
 
@@ -308,6 +325,7 @@ function isLiveRecord(value: unknown): value is LiveSessionRecord {
 		(record.connection === undefined || typeof record.connection === "string") &&
 		isOptionalString(record.pantermPane) &&
 		isOptionalString(record.createdBy) &&
+		(record.teamRoutes === undefined || Number.isSafeInteger(record.teamRoutes?.rev)) &&
 		(record.activity === undefined || isLiveActivity(record.activity))
 	);
 }
@@ -554,6 +572,7 @@ export function startSessionHeartbeat(input: {
 		if (stopped || ending || writer.fenced || stateRootRemoved()) return false;
 		const effectiveName = liveName ?? meta.name;
 		const createdBy = sessionCreators.get(meta.id);
+		const teamRoutes = sessionTeamRoutes.get(meta.id)?.();
 		const record: LiveSessionRecord = {
 			...base,
 			at: new Date().toISOString(),
@@ -562,6 +581,7 @@ export function startSessionHeartbeat(input: {
 			...(meta.connection ? { connection: meta.connection } : {}),
 			...(activity !== undefined ? { activity } : {}),
 			...(createdBy !== undefined ? { createdBy } : {}),
+			...(teamRoutes !== undefined ? { teamRoutes } : {}),
 		};
 		try {
 			safeResourceWrite(liveRecordPath(meta.id), `${JSON.stringify(record)}\n`, { durable: false });
