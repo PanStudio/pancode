@@ -179,6 +179,7 @@ export async function openAttemptRun(rt: DispatchRuntime, attempt: FoldingAttemp
 		const ledgerLineage = publishedLineage(attempt.lineage, hostRun);
 		const announced = attempt.host.kind === "ssh" ? (worker.attestation?.() ?? null) : null;
 		runRegistryRef.update(envelope.id, {
+			agent: { instanceId: envelope.id, revisionHash: lifecycle.recipe?.revisionHash ?? null },
 			status: "running",
 			pid: worker.pid,
 			lineage: ledgerLineage,

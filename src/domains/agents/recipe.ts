@@ -140,6 +140,8 @@ export interface AgentRecipe {
 	tags: ReadonlyArray<string>;
 	source: "builtin" | "plugin" | "user" | "project";
 	filepath: string;
+	/** Digest of the definition as its file states it, before any path or skill of this machine is resolved into it. */
+	revisionHash?: string;
 	/** Persona prompt body. */
 	body: string;
 }

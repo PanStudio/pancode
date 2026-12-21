@@ -18,11 +18,24 @@ import { loadSessionTelemetrySource, readRunRecord } from "../telemetry/index.js
 import { readRunLanding } from "./run-directory-records.js";
 import { attemptChain } from "./run-result-facts.js";
 import { readLedgerSnapshot } from "./state.js";
+import type { RunEnvelope } from "./types.js";
 
 type Unknown = "unknown";
 
 interface TaskAttempt {
 	runId: string;
+	/** Who did the attempt (#104), as recorded when it was dispatched; the definition may have changed since. */
+	agent: {
+		/** The recipe's name, which a later definition may reuse. */
+		definitionId: string;
+		/** Digest of the definition the agent started from. */
+		revision: string;
+		/** The one agent, opaque: two attempts share it only when the second resumed the first one's session. */
+		instanceId: string;
+		sessionId: string;
+		/** 0 for the first attempt. */
+		attempt: number | Unknown;
+	};
 	outcome: string;
 	/** The digest of the run.settled the attempt's seal covers: the reference to what it delivered. */
 	record: string;
@@ -93,20 +106,23 @@ const CONTEXT_SUBJECTS: ReadonlySet<RunHashSubject> = new Set([
 
 type SettledRun = NonNullable<RunTelemetryV1["settled"]>;
 
-/** One attempt's facts; `settled` and `result` are null unless its seal verifies, so nothing unauthenticated is read. */
+/**
+ * One attempt's facts. `row` is its ledger row, null once the ring let it go. `settled` and `result` are null unless its seal verifies, so nothing unauthenticated is read. */
 interface AttemptRead {
 	runId: string;
+	row: RunEnvelope | null;
 	evidence: RunEvidence;
 	record: RunTelemetryV1 | null;
 	settled: SettledRun | null;
 	result: RunResultObject | null;
 }
 
-async function readAttempt(stateDir: string, runId: string): Promise<AttemptRead> {
+async function readAttempt(stateDir: string, runId: string, row: RunEnvelope | null): Promise<AttemptRead> {
 	const evidence = await inspectRunEvidence(stateDir, runId);
 	const record = evidence.integrity.state === "verified" ? readRunRecord(stateDir, runId) : null;
 	return {
 		runId,
+		row,
 		evidence,
 		record,
 		settled: record?.settled ?? null,
@@ -131,9 +147,18 @@ function compactionsOf(stateDir: string, { record, settled }: AttemptRead): numb
 }
 
 function attemptOf(stateDir: string, attempt: AttemptRead): TaskAttempt {
-	const { runId, evidence, record, settled } = attempt;
+	const { runId, row, evidence, record, settled } = attempt;
+	// The dispatch wrote both, and the seal outlives the row; until it settles, a run has only the row.
+	const dispatched = settled ?? row;
 	return {
 		runId,
+		agent: {
+			definitionId: dispatched?.agentId ?? "unknown",
+			revision: dispatched?.agent?.revisionHash ?? "unknown",
+			instanceId: dispatched?.agent?.instanceId ?? "unknown",
+			sessionId: record?.row.sessionId ?? row?.sessionId ?? "unknown",
+			attempt: settled?.attempt ?? row?.lineage?.attempt ?? "unknown",
+		},
 		outcome: settled?.outcome ?? "unknown",
 		record: settled?.digest ?? "unknown",
 		integrity: evidence.integrity.state,
@@ -223,8 +248,10 @@ function landedChecks(attempts: AttemptRead[], checks: TaskCheck[], landed: Land
 
 /** The outcome of the task `runId` is an attempt of. */
 export async function readTaskOutcome(stateDir: string, runId: string): Promise<TaskOutcome> {
-	const { ids, complete } = attemptChain(readLedgerSnapshot(null, stateDir).runs, runId);
-	const attempts = await Promise.all(ids.map((id) => readAttempt(stateDir, id)));
+	const { runs } = readLedgerSnapshot(null, stateDir);
+	const { ids, complete } = attemptChain(runs, runId);
+	const rows = new Map(runs.map((run) => [run.id, run]));
+	const attempts = await Promise.all(ids.map((id) => readAttempt(stateDir, id, rows.get(id) ?? null)));
 	const last = attempts.at(-1) as AttemptRead;
 	const landing = landingOf(stateDir, attempts);
 	const checks = attempts.flatMap((attempt) => checksOf(attempt, landing.receipt));

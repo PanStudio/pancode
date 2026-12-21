@@ -47,6 +47,7 @@ const resolvable = (
 const systemPrompt = commitment("compiled-system-prompt", "utf8-text");
 
 const DECLARATIONS: ReadonlyArray<DeclarationRow> = [
+	{ path: /^agent\.revisionHash$/u, declaration: commitment("agent-spec", "json-sorted-v1") },
 	{
 		path: /^compiledPromptHash$/u,
 		declaration: commitment("worker-prompt", "trimmed-parts-v1"),

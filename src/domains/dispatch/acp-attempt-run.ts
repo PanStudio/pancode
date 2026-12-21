@@ -31,6 +31,7 @@ export async function openAcpRun(rt: DispatchRuntime, delegation: SpawnedDelegat
 		acp,
 		budgetEnvelope,
 		closeRunJournal,
+		continuation,
 		foldAcpEvent,
 		hostRun,
 		launch,
@@ -103,8 +104,14 @@ export async function openAcpRun(rt: DispatchRuntime, delegation: SpawnedDelegat
 				capabilities: acp.capabilities?.() ?? acpDelegationCapabilities(lifecycle.agentConfig),
 			});
 		const ledgerLineage = publishedLineage(lineage, hostRun);
+		// A reopened peer session still holds the prompt its first run sent, so the agent and its revision are that run's.
+		const agent =
+			continuation?.kind === "reopen"
+				? continuation.agent
+				: { instanceId: envelope.id, revisionHash: lifecycle.recipeRevisionHash };
 		runRegistryRef.update(envelope.id, {
 			...(joined ? { ledgerLocator: { ledger: seat.ref.id, collective: seat.ref.collective, member: seat.member } } : {}),
+			...(agent !== undefined ? { agent } : {}),
 			budget: budgetEnvelope,
 			status: "running",
 			pid: acp.pid,
