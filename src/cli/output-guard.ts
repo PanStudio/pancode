@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+import { writeSync } from "node:fs";
+
 interface StdoutTakeoverState {
 	rawStdoutWrite: (chunk: string, callback?: (error?: Error | null) => void) => boolean;
 	originalStdoutWrite: typeof process.stdout.write;
@@ -27,6 +29,38 @@ export function handleRunStdoutErrors(shutdown: (code: number) => unknown): void
 		void shutdown(error.code === "EPIPE" ? 141 : 1);
 	};
 	process.stdout.on("error", onStdoutFailure);
+}
+
+/** How long an exiting run waits for a reader that takes nothing. */
+const STALLED_READER_MS = 10_000;
+const READER_POLL_MS = 10;
+
+/**
+ * Write `text` to stdout from an `exit` handler, where nothing can be awaited. A pipe takes only what fits, so this
+ * waits for the reader until all of it is out. Returns the exit status of a write that failed, as
+ * `handleRunStdoutErrors` gives it, or null.
+ */
+export function writeStdoutAtExit(text: string): number | null {
+	const bytes = Buffer.from(text);
+	const sleeper = new Int32Array(new SharedArrayBuffer(4));
+	let stalledMs = 0;
+	for (let offset = 0; offset < bytes.length; ) {
+		try {
+			offset += writeSync(1, bytes, offset);
+			stalledMs = 0;
+		} catch (error) {
+			const { code, message } = error as NodeJS.ErrnoException;
+			if (code === "EPIPE") return 141;
+			if (code !== "EAGAIN" || stalledMs >= STALLED_READER_MS) {
+				const reason = code === "EAGAIN" ? `its reader took nothing for ${STALLED_READER_MS / 1000} s` : message;
+				process.stderr.write(`pancode run: cannot write output: ${reason}\n`);
+				return 1;
+			}
+			Atomics.wait(sleeper, 0, 0, READER_POLL_MS);
+			stalledMs += READER_POLL_MS;
+		}
+	}
+	return null;
 }
 
 export function takeOverStdout(): void {

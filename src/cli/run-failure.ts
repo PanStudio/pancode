@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
 import { AsyncLocalStorage } from "node:async_hooks";
-import { existsSync, rmSync, statSync, writeSync } from "node:fs";
+import { existsSync, rmSync, statSync } from "node:fs";
 import path from "node:path";
 import { type TurnAnswerEntry, turnAnswer } from "../core/answer-segments.js";
 import { readPancodeVersion } from "../core/package-root.js";
@@ -43,7 +43,7 @@ import {
 	signalForExitCode,
 	verifyChecksV2,
 } from "./modes/run-json-schema-v2.js";
-import { flushRawStdout, isStdoutDead, writeRawStdout } from "./output-guard.js";
+import { flushRawStdout, isStdoutDead, writeRawStdout, writeStdoutAtExit } from "./output-guard.js";
 import type { RecordedScriptedAnswer } from "./run-answers.js";
 import type { KeyedRun } from "./run-keyed.js";
 
@@ -912,7 +912,8 @@ export async function withRunResultV2(request: RunResultV2Request, run: () => Pr
 		if (out.exitCode !== exitCode) process.exitCode = out.exitCode;
 		if (written || isStdoutDead()) return;
 		written = true;
-		writeSync(1, out.lines);
+		const failed = writeStdoutAtExit(out.lines);
+		if (failed !== null) process.exitCode = failed;
 	};
 	const finish = async (code: number): Promise<number> => {
 		// `-o` is written only on success, and `--exit-code` decides success, so the mapping comes first.
