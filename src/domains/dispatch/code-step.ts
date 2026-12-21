@@ -225,7 +225,7 @@ function resolveCwd(command: PlaybookCommand, workspaceRoot: string): string {
 }
 
 /** Closed environment: the base allowlist plus whatever this command declared. */
-function codeStepEnv(command: PlaybookCommand, source: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+export function codeStepEnv(command: PlaybookCommand, source: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
 	const names = [...PLAYBOOK_COMMAND_BASE_ENV, ...command.env];
 	const env: NodeJS.ProcessEnv = {};
 	for (const name of names) {

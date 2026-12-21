@@ -415,7 +415,13 @@ export function createTelemetryProjection(bus: TelemetryHub, deps: ProjectionRea
 
 	function applyTerminalDetail(summary: RunEntry, payload: Record<string, unknown>): void {
 		const host = payload.hostVerification;
-		if (host === "verified" || host === "rejected" || host === "skipped" || host === "not_implicated")
+		if (
+			host === "verified" ||
+			host === "rejected" ||
+			host === "unavailable" ||
+			host === "skipped" ||
+			host === "not_implicated"
+		)
 			summary.hostVerification = host;
 		if (payload.reason !== "retry_denied") summary.runRecordId = summary.runId;
 		delete summary.retry;

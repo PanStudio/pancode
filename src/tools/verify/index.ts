@@ -152,7 +152,7 @@ async function runResolvedVerify(
 				typeof args.cwd === "string" && args.cwd.length > 0
 					? options
 					: { ...options, workspaceRoot: resolution.packageRoot };
-			const result = await runScriptCheck(resolution.check.id, args, scriptOptions);
+			const result = await runScriptCheck(resolution.check, args, scriptOptions);
 			return {
 				...result,
 				details: {

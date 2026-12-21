@@ -9,6 +9,7 @@ import { Type } from "typebox";
 import { Value } from "typebox/value";
 import { canonicalJsonStrict } from "../../core/canonical-json.js";
 import { sha256Hex } from "../../core/hash.js";
+import { boundToolchainUnavailable, type ToolchainUnavailable } from "../../core/js-toolchain.js";
 import { makeDirectory } from "../../core/make-directory.js";
 import { fsyncMadeDirectories, safeResourceWriteAsync } from "../../core/safe-resource-write.js";
 import { literalUnion } from "../../core/telemetry/enums.js";
@@ -325,6 +326,42 @@ export function readStoredRunResult(value: unknown): unknown {
 	}
 }
 
+function isToolchainUnavailableObject(value: unknown): value is ToolchainUnavailable {
+	if (value === null || typeof value !== "object" || Array.isArray(value)) return false;
+	const record = value as Record<string, unknown>;
+	return (
+		typeof record.executable === "string" &&
+		typeof record.reason === "string" &&
+		typeof record.remedy === "string" &&
+		Object.keys(record).length === 3
+	);
+}
+
+/**
+ * Re-apply persisted schema bounds (`128`/`512`/`512`) to any `unavailable` toolchain diagnostic after redaction,
+ * since redaction markers can expand a short token past schema `maxLength` and break readback validation.
+ */
+function reboundUnavailableDiagnostics(value: unknown): unknown {
+	if (Array.isArray(value)) return value.map((item) => reboundUnavailableDiagnostics(item));
+	if (value === null || typeof value !== "object") return value;
+	let changed = false;
+	const next: Record<string, unknown> = {};
+	for (const [key, item] of Object.entries(value as Record<string, unknown>)) {
+		if (key === "unavailable" && isToolchainUnavailableObject(item)) {
+			const bounded = boundToolchainUnavailable(item);
+			if (bounded.executable !== item.executable || bounded.reason !== item.reason || bounded.remedy !== item.remedy) {
+				changed = true;
+			}
+			next[key] = bounded;
+		} else {
+			const updated = reboundUnavailableDiagnostics(item);
+			if (updated !== item) changed = true;
+			next[key] = updated;
+		}
+	}
+	return changed ? next : value;
+}
+
 /** The redacted canonical bytes an object stores and the reference they hash to; no I/O. */
 function storedPreimage(subject: StoredSubject, value: unknown): { ref: ObjectRef; bytes: string } {
 	if (!storedSubjects.has(subject)) throw new Error("telemetry object subject is not enabled for capture");
@@ -332,7 +369,10 @@ function storedPreimage(subject: StoredSubject, value: unknown): { ref: ObjectRe
 	if (shape !== undefined && !Value.Check(shape, value))
 		throw new Error(`telemetry ${subject} object contains unsupported fields`);
 	// Validate before JSON's replacer could silently convert non-finite numbers to null (#434).
-	const bytes = canonicalJsonStrict(redactTelemetryValue(value, createRedactionTally(), subject === "config"));
+	const redacted = reboundUnavailableDiagnostics(
+		redactTelemetryValue(value, createRedactionTally(), subject === "config"),
+	);
+	const bytes = canonicalJsonStrict(redacted);
 	if (Buffer.byteLength(bytes) > maximumBytes) throw new Error("telemetry object exceeds size limit");
 	return { ref: reference(subject, bytes, "resolvable"), bytes };
 }

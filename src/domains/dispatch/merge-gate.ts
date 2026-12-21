@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { taskCommitSubject } from "../../core/commit-message.js";
-import type { RunAssurance } from "../../core/telemetry/run-vocabulary.js";
+import type { HostVerificationStatus, RunAssurance } from "../../core/telemetry/run-vocabulary.js";
 import { isTestFilePath } from "../../core/test-paths.js";
 import { mutationReportDeclaredChecks, mutationReportFailures } from "../agents/result-contract-builder-report.js";
 import type { ResultContract } from "../agents/result-contract-types.js";
@@ -140,7 +140,11 @@ interface MergeGateInput {
 	checkOutcomes?: ReadonlyMap<string, boolean>;
 	baselineFailures?: ReadonlyMap<string, string>;
 	/** Host verification checks when declared checks were configured for this run. */
-	hostVerification?: { checks: ReadonlyArray<Pick<RunHostVerificationCheck, "check" | "notRun">> };
+	hostVerification?: {
+		status?: HostVerificationStatus;
+		reason?: string;
+		checks: ReadonlyArray<Pick<RunHostVerificationCheck, "check" | "notRun" | "unavailable">>;
+	};
 	/** True for an `expect: red` step whose red outcome is host-observed failing checks (K8). */
 	expectedRed?: boolean;
 }
@@ -327,6 +331,30 @@ export function taskRequestsTestRemoval(task: string): boolean {
  * a passing suite says nothing about a test that is gone.
  */
 export function mergeGateVerdict(input: MergeGateInput): MergeGateVerdict | null {
+	// Unconditional fail-closed hold: if required host verification could not run because a toolchain was unavailable,
+	// landing stays blocked before any exemptions (expectedRed, grounded, contract === null, etc.).
+	const unavailableHostChecks = input.hostVerification?.checks.filter((check) => check.notRun === "unavailable") ?? [];
+	if (input.hostVerification?.status === "unavailable" || unavailableHostChecks.length > 0) {
+		const named = unavailableHostChecks
+			.slice(0, 3)
+			.map((check) =>
+				check.unavailable !== undefined
+					? `${boundedCheck(check.check)} (${boundedCheck(check.unavailable.executable)}: ${boundedCheck(check.unavailable.reason)})`
+					: boundedCheck(check.check),
+			)
+			.join("; ");
+		const more = unavailableHostChecks.length > 3 ? `; and ${unavailableHostChecks.length - 3} more` : "";
+		const detail =
+			named.length > 0
+				? ` (${named}${more})`
+				: input.hostVerification?.reason !== undefined
+					? ` (${boundedCheck(input.hostVerification.reason)})`
+					: "";
+		return {
+			reason: `host verification could not run because the required toolchain is unavailable${detail}`,
+			appliesWhen: "once the required toolchain is available and declared checks pass",
+		};
+	}
 	const removedTests = input.removedTests ?? [];
 	if (removedTests.length > 0) {
 		const shown = removedTests.slice(0, 2).map(boundedCheck).join("; ");

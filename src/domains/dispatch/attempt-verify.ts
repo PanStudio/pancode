@@ -409,11 +409,27 @@ export async function verifyAttemptOnHost(rt: DispatchRuntime, attempt: Finalizi
 			? `untracked files this run left in the checkout: ${strayFiles.slice(0, 5).join(", ")}${strayFiles.length > 5 ? `, and ${strayFiles.length - 5} more` : ""}`
 			: null;
 	const hostRejection = hostVerificationRejection(hostVerification);
+	const hostUnavailable =
+		hostVerification?.status === "unavailable" ||
+		(hostVerification?.checks.some((check) => check.notRun === "unavailable") ?? false);
 	const workerSucceeded = settling.finalOutcome === "succeeded";
 	gradeFacts.host = {
 		rejection: hostRejection === null ? null : { code: hostRejection.outcomeCode, detail: hostRejection.detail },
+		...(hostUnavailable ? { unavailable: true } : {}),
 	};
 	applyGrade(grade(gradeContract, gradeFacts));
+	if (hostVerification?.status === "unavailable") {
+		const missing = hostVerification.checks
+			.filter((check) => check.notRun === "unavailable")
+			.map((check) =>
+				check.unavailable !== undefined
+					? `${check.check} (${check.unavailable.executable}: ${check.unavailable.reason}; ${check.unavailable.remedy})`
+					: check.check,
+			);
+		detailNotes.push(
+			`host verification unavailable: ${missing.length > 0 ? missing.join("; ") : (hostVerification.reason ?? "required toolchain unavailable")}`,
+		);
+	}
 	// A run in the current tree has no merge to withhold, so a change that
 	// deletes existing test cases fails the run instead; the edits stay for
 	// the operator to judge (flywheel F-D1). A task that asks for the removal is exempt.
@@ -547,6 +563,7 @@ export async function verifyAttemptOnHost(rt: DispatchRuntime, attempt: Finalizi
 	settling.operatorMerged = operatorMerged;
 	return {
 		hostVerification,
+		hostVerificationRequired: runHostChecks || ranResolvedChecks.length > 0,
 		refusedPackageChecks,
 		checkoutBefore,
 		checkoutAfter,

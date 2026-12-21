@@ -22,11 +22,17 @@ import { afterEach, beforeEach, describe, it, test } from "node:test";
 import type { AcpCommandHost } from "../../src/acp/commands.js";
 import { acpCommandControl } from "../../src/acp/commands.js";
 import { readSettings } from "../../src/core/config.js";
+import {
+	buildJsScriptArgv,
+	checkJsToolchainAvailability,
+	resolveJsPackageManager,
+} from "../../src/core/js-toolchain.js";
 import { SAFE_EXEC_DEFAULT_TIMEOUT_MS } from "../../src/core/safe-exec.js";
 import { sandboxAvailability } from "../../src/core/sandbox/availability.js";
 import { hostVerificationSandbox } from "../../src/core/sandbox/host-verification-sandbox.js";
 import { resolveWorkerSandboxSpec } from "../../src/core/sandbox/worker-policy.js";
 import { configureWorkerProcessSandbox } from "../../src/core/sandbox/worker-process.js";
+import { satisfiesSemVerRange } from "../../src/core/semver.js";
 import { createTelemetryHub } from "../../src/core/telemetry/hub.js";
 import { ToolNames } from "../../src/core/tool-names.js";
 import { pancodeConfigDir, pancodeStatePath } from "../../src/core/xdg.js";
@@ -39,6 +45,7 @@ import { classifyVerifiability, verifiabilityRoute } from "../../src/domains/evi
 import type { ClassifierCall } from "../../src/domains/safety/action-classifier.js";
 import { evaluateAdmission } from "../../src/domains/safety/admission.js";
 import { TASK_GATE_REFUSED_RULE_ID, TASK_GATE_RULE_ID } from "../../src/domains/safety/policy/task-gate.js";
+import { projectScriptPreview } from "../../src/domains/safety/policy-damage-scans.js";
 import { createSafetyPolicyEngine } from "../../src/domains/safety/policy-engine.js";
 import { createLoopGuardRegistration } from "../../src/engine/loop-guard.js";
 import { stripTerminalSequences } from "../../src/engine/tui.js";
@@ -53,7 +60,8 @@ import { createRegistry } from "../../src/tools/registry.js";
 import { runVectorTool } from "../../src/tools/safe-exec.js";
 import { discoverDeclaredChecks } from "../../src/tools/verify/discovery.js";
 import { verifyTool } from "../../src/tools/verify/index.js";
-import { collectedNoTests, runProjectCheck, runTaskGateCheck } from "../../src/tools/verify/scripts.js";
+import { resolveVerifyCall, verifyResolutionArgv } from "../../src/tools/verify/resolve.js";
+import { collectedNoTests, runProjectCheck, runScriptCheck, runTaskGateCheck } from "../../src/tools/verify/scripts.js";
 import {
 	clearTaskGates,
 	configureTaskGates,
@@ -1312,5 +1320,286 @@ describe("verifiability routing", () => {
 		const unattended = oracle("yolo");
 		await unattended.control.invoke({ command: "oracle", argv: ["Should we keep the lexer?"] });
 		assert.match(unattended.notes[0] ?? "", /Autonomy is yolo, so this advice stands in for the operator/);
+	});
+});
+
+describe("js toolchain resolution, availability, and launch classification", () => {
+	function makeFakePnpmBin(dir: string): string {
+		const binDir = join(dir, "fake-bin");
+		mkdirSync(binDir, { recursive: true });
+		symlinkSync(process.execPath, join(binDir, "node"));
+		const pnpmPath = join(binDir, "pnpm");
+		// Minimal deterministic fake pnpm (direct Node shebang, zero dependency on system /usr/bin or npm).
+		writeFileSync(
+			pnpmPath,
+			[
+				`#!${process.execPath}`,
+				'const fs = require("node:fs");',
+				'const cp = require("node:child_process");',
+				"const args = process.argv.slice(2);",
+				'if (args[0] !== "run" || !args[1]) process.exit(2);',
+				'const pkg = JSON.parse(fs.readFileSync("package.json", "utf8"));',
+				"const body = pkg.scripts && pkg.scripts[args[1]];",
+				'if (typeof body !== "string") process.exit(1);',
+				"const extra = args.slice(2);",
+				'const cmd = extra.length ? body + " " + extra.join(" ") : body;',
+				'const res = cp.spawnSync("/bin/sh", ["-c", cmd], { stdio: "inherit", env: process.env });',
+				"process.exit(res.status === null ? 1 : res.status);",
+				"",
+			].join("\n"),
+			"utf8",
+		);
+		chmodSync(pnpmPath, 0o755);
+		return binDir;
+	}
+
+	it("enforces packageManager precedence (pnpm > lockfiles > npm, no silent fallback) and verifyResolutionArgv/runScriptCheck parity without npm on PATH", async () => {
+		const root = realpathSync(mkdtempSync(join(tmpdir(), "pancode-js-precedence-")));
+		const prevPath = process.env.PATH;
+		try {
+			// Precedence: packageManager beats all lockfiles; lockfiles beat default npm.
+			const lockOnlyYarn = join(root, "lock-yarn");
+			mkdirSync(lockOnlyYarn, { recursive: true });
+			writeFileSync(join(lockOnlyYarn, "package.json"), JSON.stringify({ name: "a", scripts: { test: "echo ok" } }));
+			writeFileSync(join(lockOnlyYarn, "yarn.lock"), "");
+			writeFileSync(join(lockOnlyYarn, "package-lock.json"), "{}");
+			strictEqual(resolveJsPackageManager(lockOnlyYarn), "yarn");
+
+			const lockOnlyNpm = join(root, "lock-npm");
+			mkdirSync(lockOnlyNpm, { recursive: true });
+			writeFileSync(join(lockOnlyNpm, "package.json"), JSON.stringify({ name: "b", scripts: { test: "echo ok" } }));
+			strictEqual(resolveJsPackageManager(lockOnlyNpm), "npm");
+
+			const pnpmPkg = join(root, "pnpm-declared");
+			mkdirSync(pnpmPkg, { recursive: true });
+			writeFileSync(join(pnpmPkg, "runner.cjs"), 'console.log("RAN_WITH:" + process.argv.slice(2).join(","));\n');
+			writeFileSync(
+				join(pnpmPkg, "package.json"),
+				JSON.stringify({
+					name: "c",
+					packageManager: "pnpm@10.0.0",
+					scripts: { test: "node ./runner.cjs" },
+				}),
+			);
+			writeFileSync(join(pnpmPkg, "package-lock.json"), "{}");
+			writeFileSync(join(pnpmPkg, "yarn.lock"), "");
+			strictEqual(resolveJsPackageManager(pnpmPkg), "pnpm");
+			deepStrictEqual(buildJsScriptArgv("pnpm", "test", ["--grep", "unit"]), ["pnpm", "run", "test", "--grep", "unit"]);
+			deepStrictEqual(buildJsScriptArgv("npm", "test", ["--grep", "unit"]), [
+				"npm",
+				"run",
+				"test",
+				"--",
+				"--grep",
+				"unit",
+			]);
+
+			const fakeBin = makeFakePnpmBin(root);
+			// No npm in fakeBin: pnpm is available while npm is reported unavailable (no silent fallback).
+			strictEqual(
+				checkJsToolchainAvailability({
+					manager: "pnpm",
+					declaredPackageManager: "pnpm@10.0.0",
+					cwd: pnpmPkg,
+					env: { PATH: fakeBin },
+					execPath: join(fakeBin, "node"),
+				}),
+				null,
+			);
+			const npmMissing = checkJsToolchainAvailability({
+				manager: "npm",
+				cwd: pnpmPkg,
+				env: { PATH: fakeBin },
+				execPath: join(fakeBin, "node"),
+			});
+			ok(npmMissing !== null);
+			strictEqual(npmMissing.executable, "npm");
+
+			const callArgs = { check: "test", args: ["--grep", "unit"] };
+			const resolution = resolveVerifyCall(pnpmPkg, callArgs);
+			strictEqual(resolution.kind, "package");
+			deepStrictEqual(verifyResolutionArgv(resolution, callArgs, pnpmPkg), ["pnpm", "run", "test", "--grep", "unit"]);
+
+			process.env.PATH = fakeBin;
+			const run = await runScriptCheck(resolution.check, callArgs, { workspaceRoot: pnpmPkg });
+			strictEqual(run.kind, "ok");
+			match(run.output, /RAN_WITH:--grep,unit/u);
+			deepStrictEqual(run.details?.argv, ["pnpm", "run", "test", "--grep", "unit"]);
+		} finally {
+			if (prevPath === undefined) delete process.env.PATH;
+			else process.env.PATH = prevPath;
+			rmSync(root, { recursive: true, force: true });
+		}
+	});
+
+	it("returns structured unavailable for missing declared manager and incompatible prerelease engines.node, while keeping running-script failures (bwrap text and exit 127) as failed checks across direct verify and task gates", async () => {
+		const root = realpathSync(mkdtempSync(join(tmpdir(), "pancode-js-unavailable-")));
+		const prevPath = process.env.PATH;
+		try {
+			// Prerelease semver rules (src/core/semver.ts): prerelease on a different tuple does not satisfy release range.
+			strictEqual(satisfiesSemVerRange("22.1.0-alpha.1", ">=22.0.0"), false);
+			strictEqual(satisfiesSemVerRange("22.0.0-alpha.2", ">=22.0.0-alpha.1 <22.0.0"), true);
+
+			const fakeBin = makeFakePnpmBin(root);
+			const missingMgr = checkJsToolchainAvailability({
+				manager: "yarn",
+				declaredPackageManager: "yarn@4.5.0",
+				cwd: root,
+				env: { PATH: fakeBin },
+				execPath: join(fakeBin, "node"),
+			});
+			ok(missingMgr !== null);
+			strictEqual(missingMgr.executable, "yarn");
+			match(missingMgr.reason, /yarn@4\.5\.0/u);
+			ok(missingMgr.remedy.length > 0);
+
+			const prereleaseMismatch = checkJsToolchainAvailability({
+				manager: "pnpm",
+				cwd: root,
+				enginesNode: ">=22.0.0",
+				nodeVersion: "22.1.0-rc.1",
+				env: { PATH: fakeBin },
+				execPath: join(fakeBin, "node"),
+			});
+			ok(prereleaseMismatch !== null);
+			strictEqual(prereleaseMismatch.executable, "node");
+			match(prereleaseMismatch.reason, /22\.1\.0-rc\.1/u);
+			ok(prereleaseMismatch.remedy.length > 0);
+
+			// Incompatible prerelease engines.node through both runScriptCheck and runTaskGateCheck (HOLD 2b).
+			const enginePkg = join(root, "engine-mismatch");
+			mkdirSync(enginePkg, { recursive: true });
+			writeFileSync(
+				join(enginePkg, "package.json"),
+				JSON.stringify({
+					name: "engine-mismatch",
+					packageManager: "pnpm@10.0.0",
+					engines: { node: ">=99.0.0-rc.1" },
+					scripts: { test: "node -e 'process.exit(0)'" },
+				}),
+			);
+			process.env.PATH = fakeBin;
+			const directUnavailable = await runScriptCheck("test", {}, { workspaceRoot: enginePkg });
+			strictEqual(directUnavailable.kind, "error");
+			strictEqual((directUnavailable.details?.judgement as { execution?: string } | undefined)?.execution, "unavailable");
+			const directDiag = directUnavailable.details?.unavailable as
+				| { executable: string; reason: string; remedy: string }
+				| undefined;
+			ok(directDiag !== undefined);
+			strictEqual(directDiag.executable, "node");
+			match(directDiag.reason, /engines\.node/u);
+			ok(directDiag.remedy.length > 0);
+
+			const gateUnavailable = await runTaskGateCheck(
+				{
+					id: "gate:pnpm-test",
+					kind: "command",
+					description: "pnpm run test",
+					command: ["pnpm", "run", "test"],
+					cwd: ".",
+					timeoutMs: 10_000,
+					tags: [],
+					source: { kind: "task", path: "task" },
+				},
+				{},
+				{ workspaceRoot: enginePkg },
+			);
+			strictEqual(gateUnavailable.kind, "error");
+			strictEqual((gateUnavailable.details?.judgement as { execution?: string } | undefined)?.execution, "unavailable");
+			const gateDiag = gateUnavailable.details?.unavailable as
+				| { executable: string; reason: string; remedy: string }
+				| undefined;
+			ok(gateDiag !== undefined);
+			strictEqual(gateDiag.executable, "node");
+			ok(gateDiag.reason.length > 0 && gateDiag.remedy.length > 0);
+
+			// Running script printing `bwrap: assertion failed` (exit 1) and bare `process.exit(127)` must stay real failures (HOLD 2a + 2b).
+			const failPkg = join(root, "real-failures");
+			mkdirSync(failPkg, { recursive: true });
+			writeFileSync(
+				join(failPkg, "package.json"),
+				JSON.stringify({
+					name: "real-failures",
+					packageManager: "pnpm@10.0.0",
+					scripts: {
+						test: "node -e \"console.error('bwrap: assertion failed'); process.exit(1)\"",
+						"test:exit127": 'node -e "process.exit(127)"',
+					},
+				}),
+			);
+			const bwrapTextFailure = await runScriptCheck("test", {}, { workspaceRoot: failPkg });
+			strictEqual(bwrapTextFailure.kind, "error");
+			match(bwrapTextFailure.message, /bwrap: assertion failed/u);
+			strictEqual(bwrapTextFailure.details?.exitCode, 1);
+			strictEqual(bwrapTextFailure.details?.unavailable, undefined);
+			strictEqual((bwrapTextFailure.details?.judgement as { execution?: string } | undefined)?.execution, "failed");
+
+			const exit127Failure = await runScriptCheck("test:exit127", {}, { workspaceRoot: failPkg });
+			strictEqual(exit127Failure.kind, "error");
+			strictEqual(exit127Failure.details?.exitCode, 127);
+			strictEqual(exit127Failure.details?.unavailable, undefined);
+			strictEqual((exit127Failure.details?.judgement as { execution?: string } | undefined)?.execution, "failed");
+
+			const gateBwrapFailure = await runTaskGateCheck(
+				{
+					id: "gate:pnpm-bwrap-text",
+					kind: "command",
+					description: "pnpm run test",
+					command: ["pnpm", "run", "test"],
+					cwd: ".",
+					timeoutMs: 10_000,
+					tags: [],
+					source: { kind: "task", path: "task" },
+				},
+				{},
+				{ workspaceRoot: failPkg },
+			);
+			strictEqual(gateBwrapFailure.kind, "error");
+			match(gateBwrapFailure.message, /bwrap: assertion failed/u);
+			strictEqual(gateBwrapFailure.details?.exitCode, 1);
+			strictEqual(gateBwrapFailure.details?.unavailable, undefined);
+			strictEqual((gateBwrapFailure.details?.judgement as { execution?: string } | undefined)?.execution, "failed");
+		} finally {
+			if (prevPath === undefined) delete process.env.PATH;
+			else process.env.PATH = prevPath;
+			rmSync(root, { recursive: true, force: true });
+		}
+	});
+
+	it("projectScriptPreview preserves full script names like pnpm run test:unit/api and refuses symlinked package.json outside workspace", () => {
+		const root = realpathSync(mkdtempSync(join(tmpdir(), "pancode-script-preview-")));
+		try {
+			const workspace = join(root, "workspace");
+			mkdirSync(workspace, { recursive: true });
+			writeFileSync(
+				join(workspace, "package.json"),
+				JSON.stringify({
+					name: "preview",
+					scripts: {
+						"test:unit": "echo truncated-wrong",
+						"pretest:unit/api": "echo pre-api-hook",
+						"test:unit/api": "echo real-api-suite",
+					},
+				}),
+			);
+			const preview = projectScriptPreview("pnpm run test:unit/api --reporter dot", workspace);
+			match(preview, /pretest:unit\/api: echo pre-api-hook/u);
+			match(preview, /test:unit\/api: echo real-api-suite/u);
+			doesNotMatch(preview, /truncated-wrong/u);
+
+			const outsideDir = join(root, "outside");
+			mkdirSync(outsideDir, { recursive: true });
+			const outsidePkg = join(outsideDir, "package.json");
+			writeFileSync(outsidePkg, JSON.stringify({ scripts: { test: "echo secret-outside-body" } }));
+
+			const symlinkWorkspace = join(root, "symlink-workspace");
+			mkdirSync(symlinkWorkspace, { recursive: true });
+			symlinkSync(outsidePkg, join(symlinkWorkspace, "package.json"));
+			const refusedPreview = projectScriptPreview("pnpm run test", symlinkWorkspace);
+			strictEqual(refusedPreview, "package.json script body could not be resolved; repository code will execute.");
+			doesNotMatch(refusedPreview, /secret-outside-body/u);
+		} finally {
+			rmSync(root, { recursive: true, force: true });
+		}
 	});
 });

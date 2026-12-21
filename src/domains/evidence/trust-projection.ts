@@ -130,6 +130,8 @@ export function unexecutedHostChecksClause(authorityId: string): string | undefi
 		return "no host check ran: nothing changed under any of them; validation unknown";
 	if (authorityId === "host-verification-unrecorded")
 		return "host checks passed without a record of which ran; validation unknown";
+	if (authorityId === "host-verification-unavailable")
+		return "host checks could not run: required toolchain unavailable; validation unknown";
 	return undefined;
 }
 

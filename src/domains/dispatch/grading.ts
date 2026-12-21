@@ -70,7 +70,7 @@ export interface GradeFacts {
 	/** V3: what the run did, for its obligation. */
 	work?: WorkFacts;
 	/** V4: host verification; undefined until it ran. */
-	host?: { rejection: { code: RunOutcomeCode; detail: string } | null };
+	host?: { rejection: { code: RunOutcomeCode; detail: string } | null; unavailable?: boolean };
 	/** V4: existing test cases the change removed; undefined until checked. */
 	removedTests?: ReadonlyArray<string>;
 	/**
@@ -564,7 +564,9 @@ const RULES: ReadonlyArray<GradeRule> = [
 		check: (facts) => {
 			if (facts.host === undefined) return NOT_APPLICABLE;
 			const rejection = facts.host.rejection;
-			return rejection === null ? PASS : { status: "fail", code: rejection.code, detail: rejection.detail };
+			if (rejection !== null) return { status: "fail", code: rejection.code, detail: rejection.detail };
+			if (facts.host.unavailable === true) return UNKNOWN;
+			return PASS;
 		},
 	},
 	{

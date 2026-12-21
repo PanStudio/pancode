@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { parseDuration } from "../../core/duration.js";
+import { isJsPackageManager } from "../../core/js-toolchain.js";
 import { packageDeclaredCheck } from "../../tools/verify/catalog.js";
 import { discoverDeclaredChecksAtRoot, discoverDeclaredProjectEntriesAtRoot } from "../../tools/verify/scripts.js";
 import type { UserTaskAcceptance } from "../user-tasks/acceptance.js";
@@ -31,8 +32,11 @@ export function acceptanceFromTaskFlags(
 		discovery.sources.flatMap((source) => source.checks.map((check) => [check.id, check] as const)),
 	);
 	for (const entry of discoverDeclaredProjectEntriesAtRoot(cwd)) {
-		if (entry.kind === "package-script" && !checks.has(entry.id))
-			checks.set(entry.id, packageDeclaredCheck(entry.id, entry.path, ".", []));
+		if (entry.kind === "package-script" && !checks.has(entry.id)) {
+			const head = entry.command[0];
+			const manager = head !== undefined && isJsPackageManager(head) ? head : "npm";
+			checks.set(entry.id, packageDeclaredCheck(entry.id, entry.path, ".", [], manager));
+		}
 	}
 	const verification = verify.map((value) => {
 		const suffix = checks.has(value) ? null : /^(.*):(\d+(?:\.\d+)?(?:ms|s|m|h)?)$/u.exec(value);

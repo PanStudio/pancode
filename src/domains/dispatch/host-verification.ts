@@ -1,12 +1,25 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
+import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { lstatSync } from "node:fs";
-import { dirname, relative, resolve, sep } from "node:path";
+import { delimiter, dirname, isAbsolute, relative, resolve, sep } from "node:path";
 import { sha256Hex } from "../../core/hash.js";
 import { withoutRepositoryEnv } from "../../core/internal-git.js";
 import { gitExecFileSync } from "../../core/internal-git-run.js";
+import {
+	boundToolchainUnavailable,
+	checkJsToolchainAvailability,
+	detectJsToolchainLaunchFailure,
+	isDeclaredPackageManagerFor,
+	type JsManifestMetadata,
+	type JsPackageManager,
+	jsPackageManagerForArgv,
+	jsToolchainEnvOverlay,
+	parseJsManifestMetadata,
+	type ToolchainUnavailable,
+} from "../../core/js-toolchain.js";
 import { PATH_BOUNDARY_MAX_ENTRIES, resolvePathBoundary, writeRootsCover } from "../../core/path-boundary.js";
 import { relativePathEscapes } from "../../core/path-containment.js";
 import { runCommandVector } from "../../core/safe-exec.js";
@@ -19,6 +32,7 @@ import { discoverSecretMasks } from "../../core/sandbox/secret-files.js";
 import type { HomeReadList } from "../../core/sandbox/types.js";
 import { sandboxLaunchFilters } from "../../core/sandbox/unix-sockets.js";
 import { physicalSandboxPath, settingsFileMasks, workerSandboxMasks } from "../../core/sandbox/worker-process.js";
+import { isValidSemVerRange, parseSemVer, satisfiesSemVerRange } from "../../core/semver.js";
 import { pancodeStateDir } from "../../core/xdg.js";
 import { PLAYBOOK_COMMAND_BASE_ENV } from "../agents/playbook-commands.js";
 import { CODE_STEP_CAPTURE_MAX_BYTES } from "./code-step.js";
@@ -40,12 +54,7 @@ import {
 	taskRoots,
 } from "./host-verification-replay.js";
 import { checkDedupeKey, outputTail, runResolvedCheck } from "./host-verification-runner.js";
-import {
-	lintFormatScopeArgv,
-	lintScriptFollowUpChecks,
-	type ResolvedCheck,
-	taskChecks,
-} from "./host-verification-scope.js";
+import { lintFormatScopeArgv, type ResolvedCheck, taskChecks } from "./host-verification-scope.js";
 import type { RunHostVerification, RunHostVerificationAttribution, RunHostVerificationCheck } from "./types.js";
 import { type VerificationSlotEvents, withVerificationSlot } from "./verification-slot.js";
 
@@ -64,6 +73,279 @@ const CHECK_OUTPUT_PATH_RE =
 
 /** Implicated paths recorded on a receipt, matching the intent path-list cap. */
 const IMPLICATED_PATH_CAP = PATH_BOUNDARY_MAX_ENTRIES;
+
+const BASE_MANIFEST_CAP_BYTES = 1024 * 1024;
+const BASE_NODE_PROBE_TIMEOUT_MS = 10_000;
+
+/**
+ * Read `package.json` metadata directly from `baseRef` at `relativeCwd`, accepting only a regular
+ * blob (100644/100755) within the size cap so task-checkout edits never poison base availability.
+ */
+function readBaseCommitManifest(repoDir: string, baseRef: string, relativeCwd: string): JsManifestMetadata | null {
+	const manifestRel =
+		relativeCwd === "" || relativeCwd === "." ? "package.json" : `${relativeCwd.split(sep).join("/")}/package.json`;
+	const gitEnv = { ...withoutRepositoryEnv(), GIT_LITERAL_PATHSPECS: "1" };
+	try {
+		const entry = gitExecFileSync(["-C", repoDir, "ls-tree", "--full-tree", "-z", baseRef, "--", manifestRel], {
+			encoding: "utf8",
+			stdio: ["ignore", "pipe", "ignore"],
+			timeout: 30_000,
+			env: gitEnv,
+		});
+		const record = entry.split("\0")[0] ?? "";
+		const match = /^(100644|100755) blob ([0-9a-f]{40,64})\t/u.exec(record);
+		if (match === null) return null;
+		const blobSha = match[2] ?? "";
+		const sizeText = gitExecFileSync(["-C", repoDir, "cat-file", "-s", blobSha], {
+			encoding: "utf8",
+			stdio: ["ignore", "pipe", "ignore"],
+			timeout: 30_000,
+			env: gitEnv,
+		}).trim();
+		const size = Number(sizeText);
+		if (!Number.isSafeInteger(size) || size < 0 || size > BASE_MANIFEST_CAP_BYTES) return null;
+		const raw = gitExecFileSync(["-C", repoDir, "cat-file", "blob", blobSha], {
+			encoding: "utf8",
+			stdio: ["ignore", "pipe", "ignore"],
+			timeout: 30_000,
+			maxBuffer: BASE_MANIFEST_CAP_BYTES * 2,
+			env: gitEnv,
+		});
+		return parseJsManifestMetadata(raw);
+	} catch {
+		return null;
+	}
+}
+
+interface BaseJsSpec {
+	manager: JsPackageManager;
+	declaredPackageManager?: string;
+	enginesNode?: string;
+}
+
+function baseJsToolchainSpec(
+	argv: ReadonlyArray<string>,
+	repoDir: string,
+	baseRef: string,
+	relativeCwd: string,
+): BaseJsSpec | null {
+	const manager = jsPackageManagerForArgv(argv);
+	if (manager === null) return null;
+	const manifest = readBaseCommitManifest(repoDir, baseRef, relativeCwd);
+	return {
+		manager,
+		...(manifest?.packageManager !== undefined && isDeclaredPackageManagerFor(manifest.packageManager, manager)
+			? { declaredPackageManager: manifest.packageManager }
+			: {}),
+		...(manifest?.enginesNode !== undefined ? { enginesNode: manifest.enginesNode } : {}),
+	};
+}
+
+function envHasRelativePathEntry(env: NodeJS.ProcessEnv): boolean {
+	return (env.PATH ?? "").split(delimiter).some((raw) => {
+		const trimmed = raw.trim();
+		return trimmed.length > 0 && !isAbsolute(trimmed);
+	});
+}
+
+const BASE_RELATIVE_JS_PROBE_SCRIPT = [
+	'const fs = require("node:fs"); const path = require("node:path"); const { execFileSync } = require("node:child_process");',
+	"const [manager, needNodeVersion] = process.argv.slice(1);",
+	"const isExec = (p) => { try { if (!fs.statSync(p).isFile()) return false; fs.accessSync(p, fs.constants.X_OK); return true; } catch { return false; } };",
+	"const findBin = (name) => { for (const raw of (process.env.PATH || '').split(path.delimiter)) { const d = raw.trim(); if (!d) continue; const cand = path.join(path.isAbsolute(d) ? d : path.resolve(process.cwd(), d), name); if (isExec(cand)) return cand; } return null; };",
+	"const managerPath = findBin(manager);",
+	"const nodePath = manager === 'bun' ? null : findBin('node');",
+	"let nodeVersion = null; let nodeProbeError = null;",
+	"if (nodePath && needNodeVersion === '1') {",
+	"  let same = false;",
+	"  try { same = fs.realpathSync(nodePath) === fs.realpathSync(process.execPath); } catch { same = false; }",
+	"  if (same) { nodeVersion = process.versions.node; }",
+	"  else { try { nodeVersion = execFileSync(nodePath, ['--version'], { cwd: process.cwd(), env: process.env, encoding: 'utf8', timeout: 2000, maxBuffer: 65536, stdio: ['ignore', 'pipe', 'ignore'] }).trim(); } catch (err) { nodeProbeError = err && err.message ? String(err.message).split(/\\r?\\n/)[0] : String(err); } }",
+	"}",
+	"process.stdout.write(JSON.stringify({ managerFound: managerPath !== null, nodePath, nodeVersion, nodeProbeError }));",
+].join("\n");
+
+function preflightBaseJsInSandbox(input: {
+	jsSpec: BaseJsSpec;
+	basePath: string;
+	worktreePath: string;
+	baseRef: string;
+	relativeCwd: string;
+	links: ReadonlyArray<{ target: string; relativePath: string }>;
+	env: NodeJS.ProcessEnv;
+	backend: "bwrap";
+	executable: string;
+	masks: Parameters<typeof buildSandboxInvocation>[0]["maskedPaths"];
+	socketFields: ReturnType<typeof sandboxLaunchFilters>["fields"];
+	homeReads: ReturnType<typeof planHomeReads> extends infer R ? Exclude<R, Error> | undefined : never;
+}): ToolchainUnavailable | null {
+	const extractLines = [
+		'base_dir="$1"; source_dir="$2"; base_ref="$3"; relative_cwd="$4"; link_count="$5"; shift 5',
+		'mkdir -p "$base_dir" || exit 125',
+		'git -C "$source_dir" archive "$base_ref" | tar -x -C "$base_dir" || exit 125',
+		'while [ "$link_count" -gt 0 ]; do',
+		'  link_path="$base_dir/$2"; mkdir -p "$(dirname "$link_path")" || exit 125',
+		'  rm -rf "$link_path"; ln -s "$1" "$link_path" || exit 125',
+		"  shift 2; link_count=$((link_count - 1))",
+		"done",
+		'cd "$base_dir/$relative_cwd" || exit 125',
+		'case "$(pwd -P)/" in "$base_dir/"*) ;; *) exit 125 ;; esac',
+		'export TMPDIR="$base_dir" TMP="$base_dir" TEMP="$base_dir"',
+	];
+	const runInExtractedBase = (tailCommand: string, extraArgs: ReadonlyArray<string>): string => {
+		const invocation = buildSandboxInvocation(
+			{
+				command: {
+					argv: [
+						"/bin/bash",
+						"-o",
+						"pipefail",
+						"-c",
+						[...extractLines, tailCommand].join("\n"),
+						"base-js-probe",
+						input.basePath,
+						input.worktreePath,
+						input.baseRef,
+						input.relativeCwd,
+						String(input.links.length),
+						...input.links.flatMap((link) => [link.target, link.relativePath]),
+						...extraArgs,
+					],
+				},
+				cwd: input.worktreePath,
+				writableRoots: [],
+				network: false,
+				maskedPaths: [...input.masks, ...(input.homeReads?.masks ?? [])],
+				...input.socketFields,
+				...(input.homeReads !== undefined ? { readRestriction: input.homeReads.restriction } : {}),
+			},
+			input.backend,
+			input.executable,
+		);
+		return execFileSync(invocation.file, invocation.args, {
+			cwd: input.worktreePath,
+			env: input.env,
+			encoding: "utf8",
+			timeout: BASE_NODE_PROBE_TIMEOUT_MS,
+			maxBuffer: 64 * 1024,
+			stdio: ["ignore", "pipe", "ignore"],
+		});
+	};
+	if (!envHasRelativePathEntry(input.env)) {
+		return checkJsToolchainAvailability({
+			...input.jsSpec,
+			env: input.env,
+			cwd: input.worktreePath,
+			probeNodeVersion: (resolvedNode) => {
+				try {
+					const stdout = runInExtractedBase('exec "$1" --version', [resolvedNode]);
+					return { ok: true, stdout };
+				} catch (error) {
+					const detail = error instanceof Error ? (error.message.split(/\r?\n/u)[0] ?? "probe failed") : String(error);
+					return { ok: false, detail };
+				}
+			},
+		});
+	}
+	// Relative PATH entries must resolve against the extracted BASE worktree directory, never the task checkout.
+	const enginesNode = input.jsSpec.enginesNode?.trim();
+	const checkEngines = enginesNode !== undefined && enginesNode.length > 0 && isValidSemVerRange(enginesNode);
+	let stdout: string;
+	try {
+		stdout = runInExtractedBase('exec "$1" -e "$2" "$3" "$4"', [
+			process.execPath,
+			BASE_RELATIVE_JS_PROBE_SCRIPT,
+			input.jsSpec.manager,
+			checkEngines ? "1" : "0",
+		]);
+	} catch (error) {
+		const detail = error instanceof Error ? (error.message.split(/\r?\n/u)[0] ?? "probe failed") : String(error);
+		return boundToolchainUnavailable({
+			executable: input.jsSpec.manager,
+			reason: `isolated base JS toolchain probe failed before running ${input.jsSpec.manager}: ${detail}`,
+			remedy: `Ensure ${input.jsSpec.manager} and Node.js are accessible inside the verification sandbox and rerun verification.`,
+		});
+	}
+	let parsed: unknown;
+	try {
+		parsed = JSON.parse(stdout);
+	} catch (error) {
+		const detail = error instanceof Error ? (error.message.split(/\r?\n/u)[0] ?? "invalid JSON") : String(error);
+		return boundToolchainUnavailable({
+			executable: input.jsSpec.manager,
+			reason: `isolated base JS toolchain probe returned unreadable output for ${input.jsSpec.manager}: ${detail}`,
+			remedy: `Ensure ${input.jsSpec.manager} and Node.js are accessible inside the verification sandbox and rerun verification.`,
+		});
+	}
+	const parsedRecord =
+		parsed !== null && typeof parsed === "object" && !Array.isArray(parsed) ? (parsed as Record<string, unknown>) : null;
+	if (
+		parsedRecord === null ||
+		typeof parsedRecord.managerFound !== "boolean" ||
+		(parsedRecord.nodePath !== null && typeof parsedRecord.nodePath !== "string") ||
+		(parsedRecord.nodeVersion !== null && typeof parsedRecord.nodeVersion !== "string") ||
+		(parsedRecord.nodeProbeError !== null && typeof parsedRecord.nodeProbeError !== "string")
+	) {
+		return boundToolchainUnavailable({
+			executable: input.jsSpec.manager,
+			reason: `isolated base JS toolchain probe returned malformed output for ${input.jsSpec.manager}`,
+			remedy: `Ensure ${input.jsSpec.manager} and Node.js are accessible inside the verification sandbox and rerun verification.`,
+		});
+	}
+	const probe = {
+		managerFound: parsedRecord.managerFound,
+		nodePath: parsedRecord.nodePath as string | null,
+		nodeVersion: parsedRecord.nodeVersion as string | null,
+		nodeProbeError: parsedRecord.nodeProbeError as string | null,
+	};
+	if (!probe.managerFound) {
+		const declaredPreview =
+			input.jsSpec.declaredPackageManager !== undefined
+				? input.jsSpec.declaredPackageManager.trim().slice(0, 64)
+				: undefined;
+		const declared = declaredPreview !== undefined ? ` (declared by packageManager '${declaredPreview}')` : "";
+		return boundToolchainUnavailable({
+			executable: input.jsSpec.manager,
+			reason: `${input.jsSpec.manager}${declared} was not found on PATH`,
+			remedy: `Install ${input.jsSpec.manager} and ensure it is on PATH.`,
+		});
+	}
+	if (input.jsSpec.manager !== "bun") {
+		if (probe.nodePath === null) {
+			return boundToolchainUnavailable({
+				executable: "node",
+				reason: `node is required to run ${input.jsSpec.manager} scripts but was not found on PATH`,
+				remedy: "Install Node.js and ensure node is on PATH.",
+			});
+		}
+		if (checkEngines) {
+			if (probe.nodeProbeError !== null) {
+				return boundToolchainUnavailable({
+					executable: "node",
+					reason: `node at '${probe.nodePath}' failed '--version' check: ${probe.nodeProbeError}`,
+					remedy: "Ensure a working Node.js binary is ahead on PATH.",
+				});
+			}
+			const rawVersion = (probe.nodeVersion ?? "").trim();
+			if (parseSemVer(rawVersion) === null) {
+				return boundToolchainUnavailable({
+					executable: "node",
+					reason: `node at '${probe.nodePath}' returned unreadable version output${rawVersion.length > 0 ? ` (${JSON.stringify(rawVersion.slice(0, 64))})` : " (empty output)"}`,
+					remedy: "Ensure a working Node.js binary is ahead on PATH.",
+				});
+			}
+			const normalized = rawVersion.replace(/^v/iu, "");
+			if (!satisfiesSemVerRange(normalized, enginesNode)) {
+				return boundToolchainUnavailable({
+					executable: "node",
+					reason: `Node.js ${normalized} does not satisfy package.json engines.node '${enginesNode}'`,
+					remedy: `Install a Node.js version satisfying '${enginesNode}' and place it ahead on PATH.`,
+				});
+			}
+		}
+	}
+	return null;
+}
 
 /**
  * Compare each failing whole-repo check against the task's base commit.
@@ -93,7 +375,8 @@ export async function compareHostVerificationBase(input: {
 	/** The host checks' `listed` home reads, which the base replay keeps. */
 	homeReads?: HomeReadList;
 }): Promise<void> {
-	const failures = input.verification?.checks.filter((check) => check.exitCode !== 0) ?? [];
+	const failures =
+		input.verification?.checks.filter((check) => check.exitCode !== 0 && check.notRun !== "unavailable") ?? [];
 	if (failures.length === 0) return;
 	// A compete candidate's checkout is isolated from the base it was cut from, as a task worktree is.
 	const worktree = input.request.taskWorktree ?? input.request.candidateWorktree;
@@ -101,9 +384,7 @@ export async function compareHostVerificationBase(input: {
 		check.baseComparison = { status: "not_compared", reason: "no isolated task base available" };
 	if (worktree === undefined) return;
 	const candidates = failures.flatMap((check) => {
-		const declared = (input.request.resolvedVerification ?? [])
-			.flatMap((entry) => [entry, ...lintScriptFollowUpChecks(entry)])
-			.find((entry) => entry.check === check.check);
+		const declared = (input.request.resolvedVerification ?? []).find((entry) => entry.check === check.check);
 		const reason =
 			declared === undefined
 				? "declared check unavailable"
@@ -166,12 +447,14 @@ export async function compareHostVerificationBase(input: {
 			};
 			continue;
 		}
-		const env = Object.fromEntries(
+		const baseEnv = Object.fromEntries(
 			PLAYBOOK_COMMAND_BASE_ENV.flatMap((name) => {
 				const value = (input.env ?? process.env)[name];
 				return value === undefined ? [] : [[name, value]];
 			}),
 		);
+		const jsSpec = baseJsToolchainSpec(declared.argv, worktree.path, worktree.base, relativeCwd);
+		const env = jsSpec !== null ? { ...baseEnv, ...jsToolchainEnvOverlay(baseEnv) } : baseEnv;
 		const baseSha = resolvedBaseSha(worktree.path, worktree.base);
 		const links = linksByCwd.get(declared.cwd) ?? [];
 		const cacheKey =
@@ -192,21 +475,6 @@ export async function compareHostVerificationBase(input: {
 			// The archive lives only in bubblewrap's private tmpfs. Even SIGKILL
 			// cannot leave a checkout or shared Git registration behind (flywheel p9/C1).
 			const basePath = `/tmp/verification-base-${randomUUID()}`;
-			const script = [
-				'base_dir="$1"; source_dir="$2"; base_ref="$3"; relative_cwd="$4"; node_bin="$5"; preflight="$6"; link_count="$7"; shift 7',
-				'mkdir -p "$base_dir" || exit 125',
-				'git -C "$source_dir" archive "$base_ref" | tar -x -C "$base_dir" || exit 125',
-				'while [ "$link_count" -gt 0 ]; do',
-				'  link_path="$base_dir/$2"; mkdir -p "$(dirname "$link_path")" || exit 125',
-				'  rm -rf "$link_path"; ln -s "$1" "$link_path" || exit 125',
-				"  shift 2; link_count=$((link_count - 1))",
-				"done",
-				'cd "$base_dir/$relative_cwd" || exit 125',
-				'case "$(pwd -P)/" in "$base_dir/"*) ;; *) exit 125 ;; esac',
-				'export TMPDIR="$base_dir" TMP="$base_dir" TEMP="$base_dir"',
-				'"$node_bin" -e "$preflight" "$base_dir" "$1" || exit $?',
-				'exec "$@"',
-			].join("\n");
 			// The base check runs repository code, so it gets a worker command's
 			// credential, settings, escape-socket and workspace secret masks too,
 			// over the worktree and the source checkout it was cut from.
@@ -237,6 +505,46 @@ export async function compareHostVerificationBase(input: {
 							cwd: physicalSandboxPath(worktree.path),
 						});
 			if (homeReads instanceof Error) return { exitCode: null, incomplete: true, lines: [] };
+			if (jsSpec !== null) {
+				const preflight = preflightBaseJsInSandbox({
+					jsSpec,
+					basePath: `/tmp/verification-base-probe-${randomUUID()}`,
+					worktreePath: worktree.path,
+					baseRef: worktree.base,
+					relativeCwd,
+					links,
+					env,
+					backend,
+					executable,
+					masks,
+					socketFields: sockets.fields,
+					homeReads,
+				});
+				if (preflight !== null) {
+					return {
+						exitCode: null,
+						startFailed: true,
+						unavailableReason: `${preflight.reason}. ${preflight.remedy}`,
+						incomplete: true,
+						lines: [],
+					};
+				}
+			}
+			const script = [
+				'base_dir="$1"; source_dir="$2"; base_ref="$3"; relative_cwd="$4"; node_bin="$5"; preflight="$6"; link_count="$7"; shift 7',
+				'mkdir -p "$base_dir" || exit 125',
+				'git -C "$source_dir" archive "$base_ref" | tar -x -C "$base_dir" || exit 125',
+				'while [ "$link_count" -gt 0 ]; do',
+				'  link_path="$base_dir/$2"; mkdir -p "$(dirname "$link_path")" || exit 125',
+				'  rm -rf "$link_path"; ln -s "$1" "$link_path" || exit 125',
+				"  shift 2; link_count=$((link_count - 1))",
+				"done",
+				'cd "$base_dir/$relative_cwd" || exit 125',
+				'case "$(pwd -P)/" in "$base_dir/"*) ;; *) exit 125 ;; esac',
+				'export TMPDIR="$base_dir" TMP="$base_dir" TEMP="$base_dir"',
+				'"$node_bin" -e "$preflight" "$base_dir" "$1" || exit $?',
+				'exec "$@"',
+			].join("\n");
 			const invocation = buildSandboxInvocation(
 				{
 					command: {
@@ -278,11 +586,28 @@ export async function compareHostVerificationBase(input: {
 				...(input.signal !== undefined ? { signal: input.signal } : {}),
 			});
 			// The preflight, not the check's exit code, decides whether the check could start on the base.
-			const startFailed =
-				outcome.exitCode === BASE_PREFLIGHT_EXIT && /^base preflight: .* does not resolve$/mu.test(outcome.stderr);
+			const preflightMatch = /^base preflight: (.* does not resolve)$/mu.exec(outcome.stderr);
+			const preflightFailed = outcome.exitCode === BASE_PREFLIGHT_EXIT && preflightMatch !== null;
+			const launchUnavailable =
+				!preflightFailed && jsSpec !== null && !outcome.timedOut && outcome.exitCode !== 0
+					? detectJsToolchainLaunchFailure(declared.argv, outcome.launched === true, outcome.stderr, {
+							exitCode: outcome.exitCode,
+							stdout: outcome.stdout,
+							stderr: outcome.stderr,
+							sandboxed: true,
+						})
+					: null;
+			const startFailed = preflightFailed || launchUnavailable !== null;
+			const unavailableReason =
+				launchUnavailable !== null
+					? `${launchUnavailable.reason}. ${launchUnavailable.remedy}`
+					: preflightFailed
+						? `the check could not start on the base (${preflightMatch[1]})`
+						: undefined;
 			return {
 				exitCode: outcome.exitCode,
 				...(startFailed ? { startFailed } : {}),
+				...(unavailableReason !== undefined ? { unavailableReason } : {}),
 				incomplete:
 					startFailed ||
 					outcome.timedOut ||
@@ -340,12 +665,12 @@ export async function compareHostVerificationBase(input: {
 					);
 				}
 			}
-			const { exitCode, incomplete, startFailed, lines } = await pending;
+			const { exitCode, incomplete, startFailed, unavailableReason, lines } = await pending;
 			if (startFailed === true) {
 				check.baseComparison = {
 					status: "not_compared",
 					base: worktree.base,
-					reason: "the check could not start on the base",
+					reason: unavailableReason ?? "the check could not start on the base",
 				};
 				continue;
 			}
@@ -391,10 +716,16 @@ export async function compareHostVerificationBase(input: {
 	// A candidate's check that never started judged nothing, so it cannot keep its run rejected either (M10a).
 	const judged =
 		input.request.candidateWorktree === undefined ? failures : failures.filter((check) => check.notRun === undefined);
-	if (verification?.status === "rejected" && judged.every(failsTheSameOnBase)) {
-		// Every failure is already present on the base: the task did not cause it.
-		verification.status = "not_implicated";
-		verification.reason = "failures_present_on_base";
+	if (verification?.status === "rejected" && judged.length > 0 && judged.every(failsTheSameOnBase)) {
+		if (verification.checks.some((check) => check.notRun === "unavailable")) {
+			// Real failures were already on base, but another required check could not launch: stay unavailable, never excused.
+			verification.status = "unavailable";
+			verification.reason = unavailableHostReason(verification.checks);
+		} else {
+			// Every failure is already present on the base: the task did not cause it.
+			verification.status = "not_implicated";
+			verification.reason = "failures_present_on_base";
+		}
 	}
 }
 
@@ -402,10 +733,11 @@ export function hostVerificationRejection(
 	verification: RunHostVerification | undefined,
 ): { outcomeCode: "host_verification_rejected"; detail: string } | null {
 	if (verification?.status !== "rejected") return null;
-	// Name a failure the run is rejected for, not one its base already has.
+	// Name a failure the run is rejected for, not one its base already has or an unavailable toolchain.
 	const failedCheck =
-		verification.checks.find((check) => check.exitCode !== 0 && !failsTheSameOnBase(check)) ??
-		verification.checks.find((check) => check.exitCode !== 0);
+		verification.checks.find(
+			(check) => check.exitCode !== 0 && check.notRun !== "unavailable" && !failsTheSameOnBase(check),
+		) ?? verification.checks.find((check) => check.exitCode !== 0 && check.notRun !== "unavailable");
 	return {
 		outcomeCode: "host_verification_rejected",
 		detail:
@@ -531,10 +863,10 @@ export async function runHostVerification(input: {
 		results.push(outcome.check);
 	}
 	if (input.signal?.aborted) return { status: "skipped", reason: "canceled", checks: results };
+	const hasUnavailable = results.some((check) => check.notRun === "unavailable");
 	if (input.request.candidateWorktree !== undefined) {
 		if (brokenPaths.length > 0) return { status: "rejected", reason: brokenPaths.join("; "), checks: results };
-		// A compete candidate's check that never started for a host cause (spawn failure, refusal, no configuration,
-		// shutdown) judged nothing: it is not run, never a rejection (M10a).
+		// Real failures dominate unavailability; otherwise unavailable toolchain surfaces as unavailable, not skipped/passed.
 		const judged = results.filter(
 			(check) =>
 				check.notRun === undefined ||
@@ -542,22 +874,46 @@ export async function runHostVerification(input: {
 				check.notRun === "no-tests" ||
 				check.notRun === "checkout-changed",
 		);
-		if (judged.length < results.length && judged.every((check) => check.exitCode === 0)) {
+		if (judged.some((check) => check.exitCode !== 0)) return { status: "rejected", checks: results };
+		if (hasUnavailable) {
+			return { status: "unavailable", reason: unavailableHostReason(results), checks: results };
+		}
+		// A compete candidate's check that never started for a host cause (spawn failure, refusal, no configuration,
+		// shutdown) judged nothing: it is not run, never a rejection (M10a).
+		if (judged.length < results.length) {
 			return { status: "skipped", reason: "check_not_started", checks: results };
 		}
 	}
+	const hasRealFailure = results.some((check) => check.exitCode !== 0 && check.notRun !== "unavailable");
+	if (hasRealFailure) return { status: "rejected", checks: results };
+	if (hasUnavailable) return { status: "unavailable", reason: unavailableHostReason(results), checks: results };
 	if (results.some((check) => check.notRun === "checkout-changed") && results.every((check) => check.exitCode === 0)) {
 		return { status: "skipped", reason: CHECKOUT_CHANGED_REASON, checks: results };
 	}
 	if (judgedNothingForNoTests(results)) return { status: "skipped", reason: NO_TESTS_COLLECTED_REASON, checks: results };
 	return {
-		status: results.every((check) => check.exitCode === 0) ? "verified" : "rejected",
+		status: "verified",
 		checks: results,
 	};
 }
 
 const NO_TESTS_COLLECTED_REASON = "no_tests_collected";
 const CHECKOUT_CHANGED_REASON = "checkout_changed";
+
+function unavailableHostReason(checks: ReadonlyArray<RunHostVerificationCheck>): string {
+	const details = [
+		...new Set(
+			checks
+				.filter((check) => check.notRun === "unavailable")
+				.map((check) =>
+					check.unavailable !== undefined
+						? `${check.check}: ${check.unavailable.reason}`
+						: `${check.check}: required toolchain unavailable`,
+				),
+		),
+	];
+	return details.length > 0 ? `toolchain_unavailable: ${details.join("; ")}` : "toolchain_unavailable";
+}
 
 /**
  * No check ran a test, and one ran but collected none. Such a run is not `verified`: that status lets the merge gate
@@ -828,7 +1184,7 @@ export function createBatchVerificationGate(
 		const attribution: RunHostVerificationAttribution[] = [];
 		const chargedByKey = new Map<string, Set<string>>();
 		for (const [key, entry] of ran) {
-			if (entry.check.exitCode === 0) continue;
+			if (entry.check.exitCode === 0 || entry.check.notRun === "unavailable") continue;
 			const declarers = distinct.get(key)?.declarers ?? [];
 			const implicated = implicatedPaths(entry.outputExcerpt, entry.check.cwd);
 			const verdict = attributeFailure({ implicated, declarers, wave: members });
@@ -857,6 +1213,7 @@ export function createBatchVerificationGate(
 			const own: RunHostVerificationCheck[] = [];
 			let rejected = false;
 			let unimplicated = false;
+			let unavailable = false;
 			for (const resolvedCheck of memberChecks.get(member) ?? []) {
 				const key = checkKeys.get(resolvedCheck);
 				if (key === undefined) throw new Error("host verification: declared check has no batch identity");
@@ -867,6 +1224,10 @@ export function createBatchVerificationGate(
 						? { ...shared.check, argv: [...shared.check.argv] }
 						: { ...shared.check, argv: [...shared.check.argv], evidenceRunId: shared.owner },
 				);
+				if (shared.check.notRun === "unavailable") {
+					unavailable = true;
+					continue;
+				}
 				if (shared.check.exitCode === 0) continue;
 				if (chargedByKey.get(key)?.has(member.runId) === true) rejected = true;
 				else unimplicated = true;
@@ -875,17 +1236,27 @@ export function createBatchVerificationGate(
 			const noTests = judgedNothingForNoTests(own);
 			entry.settle({
 				// `verified` states that every declared check passed, which is what
-				// `trust-status.ts:619` certifies and what the board and
-				// `worker-evidence.ts:161` print. An exculpated member's checks array
-				// still carries a non-zero exit code, so it seals its own status
-				// instead of borrowing that claim.
-				status: rejected ? "rejected" : unimplicated ? "not_implicated" : stale || noTests ? "skipped" : "verified",
-				...(!rejected && unimplicated ? { reason: "batch_settled_not_implicated" } : {}),
-				...(!rejected && !unimplicated && stale
-					? { reason: CHECKOUT_CHANGED_REASON }
-					: !rejected && !unimplicated && noTests
-						? { reason: NO_TESTS_COLLECTED_REASON }
-						: {}),
+				// `trust-status.ts` certifies and what the board and
+				// `worker-evidence.ts:161` print. Real failure dominates unavailability;
+				// unavailable stays unverified and fail-closed rather than passing or failing.
+				status: rejected
+					? "rejected"
+					: unavailable
+						? "unavailable"
+						: unimplicated
+							? "not_implicated"
+							: stale || noTests
+								? "skipped"
+								: "verified",
+				...(!rejected && unavailable
+					? { reason: unavailableHostReason(own) }
+					: !rejected && unimplicated
+						? { reason: "batch_settled_not_implicated" }
+						: !rejected && stale
+							? { reason: CHECKOUT_CHANGED_REASON }
+							: !rejected && noTests
+								? { reason: NO_TESTS_COLLECTED_REASON }
+								: {}),
 				checks: own,
 				strategy: "batch-settled",
 				// Copied per receipt so no two members of the batch share a mutable array.

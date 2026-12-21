@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { readFileSync } from "node:fs";
+import { closeSync, constants, fstatSync, lstatSync, openSync, readSync, realpathSync } from "node:fs";
 import path from "node:path";
 import { sha256Hex } from "../../core/hash.js";
 import { ToolNames } from "../../core/tool-names.js";
@@ -183,21 +183,90 @@ export function rulePackHash(rules: ReadonlyArray<DamageControlRule>): string {
 	return sha256Hex(JSON.stringify({ base }));
 }
 
+const PROJECT_SCRIPT_MANIFEST_CAP_BYTES = 512 * 1024;
+
+function readContainedPackageScripts(cwd: string): Record<string, unknown> | null {
+	let fd: number | undefined;
+	try {
+		const realCwd = realpathSync(cwd);
+		const dirStatBefore = lstatSync(realCwd);
+		if (!dirStatBefore.isDirectory() || dirStatBefore.isSymbolicLink()) return null;
+		const manifestPath = path.join(realCwd, "package.json");
+		const lstat = lstatSync(manifestPath);
+		if (!lstat.isFile() || lstat.isSymbolicLink() || lstat.size > PROJECT_SCRIPT_MANIFEST_CAP_BYTES) return null;
+		const realManifest = realpathSync(manifestPath);
+		const rel = path.relative(realCwd, realManifest);
+		if (realManifest !== manifestPath || rel !== "package.json" || path.isAbsolute(rel)) return null;
+		fd = openSync(manifestPath, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
+		const stat = fstatSync(fd);
+		if (
+			!stat.isFile() ||
+			stat.size > PROJECT_SCRIPT_MANIFEST_CAP_BYTES ||
+			stat.dev !== lstat.dev ||
+			stat.ino !== lstat.ino
+		) {
+			return null;
+		}
+		const dirStatAfter = lstatSync(realCwd);
+		if (
+			!dirStatAfter.isDirectory() ||
+			dirStatAfter.isSymbolicLink() ||
+			dirStatAfter.dev !== dirStatBefore.dev ||
+			dirStatAfter.ino !== dirStatBefore.ino ||
+			realpathSync(cwd) !== realCwd
+		) {
+			return null;
+		}
+		const lstatAfter = lstatSync(manifestPath);
+		if (
+			lstatAfter.isSymbolicLink() ||
+			!lstatAfter.isFile() ||
+			lstatAfter.dev !== stat.dev ||
+			lstatAfter.ino !== stat.ino
+		) {
+			return null;
+		}
+		const buffer = Buffer.allocUnsafe(PROJECT_SCRIPT_MANIFEST_CAP_BYTES + 1);
+		let total = 0;
+		while (total < buffer.length) {
+			const bytesRead = readSync(fd, buffer, total, buffer.length - total, null);
+			if (bytesRead === 0) break;
+			total += bytesRead;
+		}
+		if (total > PROJECT_SCRIPT_MANIFEST_CAP_BYTES) return null;
+		const parsed: unknown = JSON.parse(buffer.subarray(0, total).toString("utf8"));
+		if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) return null;
+		const scripts = (parsed as { scripts?: unknown }).scripts;
+		return scripts !== null && typeof scripts === "object" && !Array.isArray(scripts)
+			? (scripts as Record<string, unknown>)
+			: {};
+	} catch {
+		return null;
+	} finally {
+		if (fd !== undefined) {
+			try {
+				closeSync(fd);
+			} catch {
+				// Best-effort close on an already-failed descriptor.
+			}
+		}
+	}
+}
+
 export function projectScriptPreview(command: string, cwd: string): string {
-	const match = /^npm\s+(?:run\s+)?([\w:-]+)/.exec(command);
+	// Match the full script-name token (matching policy-command-tables.ts's admitted charset) ending at whitespace or EOS
+	// so `test:unit/api` or `test:unit=x` is never truncated to `test:unit`.
+	const match = /^(?:(?:npm|pnpm|yarn)\s+(?:run\s+)?|bun\s+run\s+)([\w.:/=][\w=./:-]*)(?=\s|$)/.exec(command);
 	if (match) {
-		try {
-			const manifest = JSON.parse(readFileSync(path.join(cwd, "package.json"), "utf8")) as {
-				scripts?: Record<string, unknown>;
-			};
-			const name = match[1] ?? "test";
-			const scripts = [`pre${name}`, name, `post${name}`].flatMap((key) =>
-				typeof manifest.scripts?.[key] === "string" ? [`${key}: ${manifest.scripts[key]}`] : [],
-			);
-			return `package.json scripts (repository data): ${scripts.join("; ") || "no script resolved"}`;
-		} catch {
+		const scriptsMap = readContainedPackageScripts(cwd);
+		if (scriptsMap === null) {
 			return "package.json script body could not be resolved; repository code will execute.";
 		}
+		const name = match[1] ?? "test";
+		const scripts = [`pre${name}`, name, `post${name}`].flatMap((key) =>
+			Object.hasOwn(scriptsMap, key) && typeof scriptsMap[key] === "string" ? [`${key}: ${scriptsMap[key]}`] : [],
+		);
+		return `package.json scripts (repository data): ${scripts.join("; ") || "no script resolved"}`;
 	}
 	return `Repository command: ${command}. Its test/build files and dependencies execute with the child process permissions.`;
 }

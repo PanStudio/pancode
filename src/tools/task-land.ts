@@ -10,7 +10,7 @@
  * when it would overwrite a local change.
  */
 
-import { existsSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { isAbsolute, join, relative, sep } from "node:path";
 import { writeDiagnostic } from "../core/diagnostics.js";
 import { landCommitAttribution } from "../core/git-commit-attribution.js";
@@ -20,6 +20,7 @@ import { withoutRepositoryEnv } from "../core/internal-git.js";
 import { gitSpawnSync } from "../core/internal-git-run.js";
 import { makeDirectorySync } from "../core/make-directory.js";
 import { SAFE_TASK_RUN_ID } from "../core/task-worktree-claim.js";
+import { telemetryRunDirectory } from "../core/telemetry/paths.js";
 import { dropHostTerminalEnv, TOOL_SESSION_SPAWN } from "../core/tool-env-controls.js";
 import { pancodeStateDir } from "../core/xdg.js";
 import {
@@ -29,6 +30,7 @@ import {
 	type WikiLandingCapture,
 	type WikiLandingExpected,
 } from "../domains/context/index.js";
+import { readRunRecord } from "../domains/telemetry/index.js";
 import {
 	type CompeteDiscardPlan,
 	cleanupCompeteGroup,
@@ -42,7 +44,9 @@ import {
 	leftOutOfLanding,
 	recordTaskWorktreeAccounted,
 	type TaskWorktree,
+	type TaskWorktreeSettlement,
 	type TaskWorktreeState,
+	taskWorktreeSettlement,
 } from "./task-worktree.js";
 import { listPreservedTaskWorktrees, loadKeptTaskWorktree, pruneMergedTaskWorktrees } from "./task-worktree-claims.js";
 import {
@@ -61,6 +65,8 @@ export type TaskLandMode = "merge" | "squash";
 export interface TaskLandPlan {
 	root: string;
 	runId: string;
+	/** Actual settled attempt run id that produced the kept worktree (differs from `runId` after retries). */
+	settledRunId: string;
 	branch: string;
 	/** The run's claimed worktree; null for a branch whose claim was already released. */
 	worktree: TaskWorktree | null;
@@ -200,6 +206,8 @@ export function planTaskLand(input: {
 	ref: string;
 	mode: TaskLandMode;
 	allowedParents?: ReadonlyArray<string>;
+	stateDir?: string;
+	hostVerification?: HostLandVerification | null;
 }): TaskLandPlan {
 	const root = git(input.root, ["rev-parse", "--show-toplevel"]);
 	const runId = input.ref.startsWith("pancode/task/") ? input.ref.slice("pancode/task/".length) : input.ref;
@@ -218,6 +226,13 @@ export function planTaskLand(input: {
 	const base = worktree?.base ?? configuredBranchBase(root, branch) ?? git(root, ["merge-base", "HEAD", tip]);
 	const sourceBranch = worktree?.sourceBranch ?? configured(root, `branch.${branch}.pancode-source`) ?? undefined;
 	const refusals: string[] = [];
+	const settlement = taskWorktreeSettlement(root, runId);
+	const settledRunId = resolveSettledAttemptRunId(root, runId, input.stateDir, settlement);
+	const verificationRefusal =
+		input.hostVerification !== undefined && input.hostVerification !== null
+			? hostVerificationLandRefusal(branch, input.hostVerification)
+			: hostVerificationLandRefusal(branch, storedHostVerificationForRun(settledRunId, input.stateDir, settlement));
+	if (verificationRefusal !== null) refusals.push(verificationRefusal);
 
 	let uncommitted = 0;
 	let offBranch: string | null = null;
@@ -291,6 +306,7 @@ export function planTaskLand(input: {
 	return {
 		root,
 		runId,
+		settledRunId,
 		branch,
 		worktree,
 		uncommitted,
@@ -353,9 +369,23 @@ function squashCommit(plan: TaskLandPlan, source: string, message: string | unde
 
 export async function executeTaskLand(
 	plan: TaskLandPlan,
-	options: { message?: string; keep?: boolean; agentId?: string; deferWikiOffer?: boolean } = {},
+	options: {
+		message?: string;
+		keep?: boolean;
+		agentId?: string;
+		deferWikiOffer?: boolean;
+		stateDir?: string;
+		hostVerification?: HostLandVerification | null;
+	} = {},
 ): Promise<TaskLandResult> {
 	if (plan.refusal !== null) throw new Error(plan.refusal);
+	const settlement = taskWorktreeSettlement(plan.root, plan.runId);
+	const settledRunId = resolveSettledAttemptRunId(plan.root, plan.runId, options.stateDir, settlement);
+	const verificationRefusal =
+		options.hostVerification !== undefined && options.hostVerification !== null
+			? hostVerificationLandRefusal(plan.branch, options.hostVerification)
+			: hostVerificationLandRefusal(plan.branch, storedHostVerificationForRun(settledRunId, options.stateDir, settlement));
+	if (verificationRefusal !== null) throw new Error(verificationRefusal);
 	const tipNow = git(plan.root, ["rev-parse", "--verify", "--end-of-options", `refs/heads/${plan.branch}^{commit}`]);
 	if (tipNow !== plan.tip) throw new Error(`${plan.branch} moved since it was planned; plan again`);
 	let source = plan.tip;
@@ -590,13 +620,315 @@ export async function discardCompeteResult(plan: CompeteDiscardPlan): Promise<Di
 	}
 }
 
+export interface HostLandVerificationCheck {
+	check: string;
+	notRun?: string;
+	unavailable?: {
+		executable: string;
+		reason: string;
+		remedy: string;
+	};
+}
+
+export interface HostLandVerification {
+	status?: string;
+	reason?: string | null;
+	unavailableCount?: number;
+	checks?: ReadonlyArray<HostLandVerificationCheck>;
+	/**
+	 * True when required or held verification evidence could not be read from telemetry
+	 * (missing run scope, corrupt/unreadable record, failed seal, or missing result object).
+	 */
+	evidenceUnreadable?: boolean;
+}
+
+interface RunEnvelopeVerificationHint {
+	present: boolean;
+	verificationIndicated: boolean;
+	latestRetryRunId?: string;
+}
+
+function readRunsJsonEntries(stateDir: string): ReadonlyArray<Record<string, unknown>> | null {
+	const runsPath = join(stateDir, "runs.json");
+	if (!existsSync(runsPath)) return null;
+	try {
+		const parsed: unknown = JSON.parse(readFileSync(runsPath, "utf8"));
+		if (!Array.isArray(parsed)) return null;
+		return parsed.filter(
+			(entry): entry is Record<string, unknown> => typeof entry === "object" && entry !== null && !Array.isArray(entry),
+		);
+	} catch {
+		return null;
+	}
+}
+
+function envelopeIndicatesVerification(entry: Record<string, unknown>): boolean {
+	if (entry.verificationRequired === true) return true;
+	if (entry.outcomeCode === "merge_withheld" || entry.outcomeCode === "host_verification_rejected") return true;
+	if (
+		typeof entry.outcomeDetail === "string" &&
+		/\b(?:host verification unavailable|required host verification|host verification)\b/iu.test(entry.outcomeDetail)
+	) {
+		return true;
+	}
+	return false;
+}
+
+function readRunEnvelopeHint(stateDir: string, runId: string): RunEnvelopeVerificationHint {
+	const entries = readRunsJsonEntries(stateDir);
+	if (entries === null) return { present: false, verificationIndicated: false };
+	let present = false;
+	let verificationIndicated = false;
+	let latestAttempt = -1;
+	let latestRetryRunId: string | undefined;
+	for (const entry of entries) {
+		if (entry.id === runId) {
+			present = true;
+			if (envelopeIndicatesVerification(entry)) verificationIndicated = true;
+		}
+		const lineage = entry.lineage;
+		if (
+			typeof entry.id === "string" &&
+			SAFE_TASK_RUN_ID.test(entry.id) &&
+			typeof lineage === "object" &&
+			lineage !== null &&
+			!Array.isArray(lineage) &&
+			(lineage as { rootRunId?: unknown }).rootRunId === runId
+		) {
+			const attempt =
+				typeof (lineage as { attempt?: unknown }).attempt === "number" ? (lineage as { attempt: number }).attempt : 0;
+			if (attempt >= latestAttempt) {
+				latestAttempt = attempt;
+				latestRetryRunId = entry.id;
+			}
+		}
+	}
+	return {
+		present,
+		verificationIndicated,
+		...(latestRetryRunId !== undefined ? { latestRetryRunId } : {}),
+	};
+}
+
+/**
+ * Resolve the actual settled attempt `runId` that produced a kept task worktree.
+ * Retries reuse the original worktree with a fresh attempt `runId`, so the claim's `settledRunId`
+ * (or, when the claim was released, the latest retry row under `runs.json`) takes precedence over
+ * the branch's original `runId`.
+ */
+export function resolveSettledAttemptRunId(
+	root: string,
+	branchRunId: string,
+	stateDir: string = pancodeStateDir(),
+	settlement?: TaskWorktreeSettlement | null,
+): string {
+	const resolvedSettlement = settlement === undefined ? taskWorktreeSettlement(root, branchRunId) : settlement;
+	if (resolvedSettlement?.settledRunId !== undefined && SAFE_TASK_RUN_ID.test(resolvedSettlement.settledRunId)) {
+		return resolvedSettlement.settledRunId;
+	}
+	const hint = readRunEnvelopeHint(stateDir, branchRunId);
+	if (hint.latestRetryRunId !== undefined) return hint.latestRetryRunId;
+	return branchRunId;
+}
+
+/**
+ * Read a finished run's stored host-verification record from telemetry so every landing path
+ * (`dispatch land` and `pancode fleet land --yes`) enforces the unavailable-toolchain refusal
+ * and fails closed whenever required or held verification evidence cannot be read.
+ */
+export function storedHostVerificationForRun(
+	runId: string,
+	stateDir: string = pancodeStateDir(),
+	settlement?: TaskWorktreeSettlement | null,
+): HostLandVerification | undefined {
+	const claimRequired = settlement?.verificationRequired === true;
+	const claimHeld = settlement?.verificationHold === true;
+	const envelopeHint = readRunEnvelopeHint(stateDir, runId);
+	const verificationRequiredOrHeld = claimRequired || claimHeld || envelopeHint.verificationIndicated;
+
+	let record: ReturnType<typeof readRunRecord>;
+	try {
+		record = readRunRecord(stateDir, runId);
+	} catch (error) {
+		return {
+			status: "unreadable",
+			evidenceUnreadable: true,
+			reason: `host verification telemetry for run ${runId} could not be read (${firstErrorLine(error) || "unreadable run record"})`,
+			checks: [],
+		};
+	}
+
+	if (record === null) {
+		if (claimHeld) {
+			return {
+				status: "unavailable",
+				evidenceUnreadable: true,
+				reason:
+					settlement?.verificationHoldReason ??
+					`worktree claim records a host-verification hold for run ${runId}, but its telemetry record is missing`,
+				checks: [],
+			};
+		}
+		if (verificationRequiredOrHeld) {
+			return {
+				status: "unreadable",
+				evidenceUnreadable: true,
+				reason: `required host verification evidence for run ${runId} is missing from telemetry`,
+				checks: [],
+			};
+		}
+		if (existsSync(telemetryRunDirectory(stateDir, runId))) {
+			return {
+				status: "unreadable",
+				evidenceUnreadable: true,
+				reason: `host verification telemetry directory for run ${runId} exists but could not be read`,
+				checks: [],
+			};
+		}
+		return undefined;
+	}
+
+	const settledHost = record.settled?.hostVerification ?? null;
+	const resultHost = record.result?.state === "resolved" ? record.result.value.hostVerification : null;
+	const hasStoredHost = settledHost !== null || resultHost !== null;
+
+	if (record.seal?.status === "failed" && (verificationRequiredOrHeld || hasStoredHost)) {
+		return {
+			status: "unreadable",
+			evidenceUnreadable: true,
+			reason: `telemetry seal verification failed for run ${runId}, so required host verification evidence cannot be trusted`,
+			checks: [],
+		};
+	}
+
+	if (record.settled === null) {
+		if (verificationRequiredOrHeld) {
+			return {
+				status: "unreadable",
+				evidenceUnreadable: true,
+				reason: `run ${runId} has no settled telemetry record to confirm required host verification`,
+				checks: [],
+			};
+		}
+		return undefined;
+	}
+
+	if (!hasStoredHost) {
+		if (claimHeld) {
+			return {
+				status: "unavailable",
+				evidenceUnreadable: true,
+				reason:
+					settlement?.verificationHoldReason ??
+					`worktree claim records a host-verification hold for run ${runId}, but stored telemetry has no host verification record`,
+				checks: [],
+			};
+		}
+		if (verificationRequiredOrHeld) {
+			return {
+				status: "unreadable",
+				evidenceUnreadable: true,
+				reason: `required host verification evidence for run ${runId} is absent from settled telemetry`,
+				checks: [],
+			};
+		}
+		return undefined;
+	}
+
+	const checks = (resultHost?.checks ?? []).map((check) => ({
+		check: check.check,
+		...(check.notRun !== undefined ? { notRun: check.notRun } : {}),
+		...(check.unavailable !== undefined ? { unavailable: { ...check.unavailable } } : {}),
+	}));
+	const status =
+		settledHost?.status ?? (checks.some((check) => check.notRun === "unavailable") ? "unavailable" : "skipped");
+	const unavailableCount = settledHost?.unavailable;
+
+	if (claimHeld && status !== "verified") {
+		return {
+			status: "unavailable",
+			...(resultHost?.reason != null
+				? { reason: resultHost.reason }
+				: settlement?.verificationHoldReason !== undefined
+					? { reason: settlement.verificationHoldReason }
+					: {}),
+			...(unavailableCount !== undefined ? { unavailableCount } : {}),
+			checks,
+		};
+	}
+
+	if (
+		record.result?.state === "missing" &&
+		verificationRequiredOrHeld &&
+		(status !== "verified" || record.seal?.status !== "verified") &&
+		status !== "unavailable" &&
+		(unavailableCount ?? 0) === 0
+	) {
+		return {
+			status: "unreadable",
+			evidenceUnreadable: true,
+			reason: `run result object for run ${runId} is missing, so required host verification details could not be read`,
+			checks: [],
+		};
+	}
+
+	return {
+		status,
+		...(resultHost?.reason != null ? { reason: resultHost.reason } : {}),
+		...(unavailableCount !== undefined ? { unavailableCount } : {}),
+		checks,
+	};
+}
+
+/**
+ * Refusal wording when a kept branch's stored host verification has unavailable required checks
+ * or unreadable/missing verification evidence when verification was required/held.
+ * Returns null when verification was genuinely unconfigured or passed without unavailability.
+ */
+export function hostVerificationLandRefusal(
+	branch: string,
+	hostVerification: HostLandVerification | null | undefined,
+): string | null {
+	if (hostVerification === null || hostVerification === undefined) return null;
+	if (hostVerification.evidenceUnreadable === true || hostVerification.status === "unreadable") {
+		const reason = hostVerification.reason?.trim();
+		return `${branch} cannot land because required host verification evidence could not be read${reason ? `: ${reason}` : ""}; restore telemetry or rerun verification first`;
+	}
+	const unavailableChecks = (hostVerification.checks ?? []).filter((check) => check.notRun === "unavailable");
+	const hasUnavailable =
+		hostVerification.status === "unavailable" ||
+		(hostVerification.unavailableCount ?? 0) > 0 ||
+		unavailableChecks.length > 0;
+	if (!hasUnavailable) return null;
+	if (unavailableChecks.length > 0) {
+		const listed = unavailableChecks
+			.slice(0, 3)
+			.map((check) =>
+				check.unavailable !== undefined
+					? `'${check.check}' (${check.unavailable.executable}: ${check.unavailable.reason}. ${check.unavailable.remedy})`
+					: `'${check.check}' (required toolchain is unavailable)`,
+			)
+			.join("; ");
+		const more = unavailableChecks.length > 3 ? `; and ${unavailableChecks.length - 3} more` : "";
+		return `${branch} cannot land because required host verification could not run: ${listed}${more}`;
+	}
+	const reason = hostVerification.reason?.trim();
+	return `${branch} cannot land because required host verification could not run${reason ? `: ${reason}` : " (required toolchain is unavailable)"}; install the required toolchain and rerun verification first`;
+}
+
 /**
  * The checks a Land the host carries out for the operator runs: every refusal
- * `fleet land` makes, work no commit accounts for, and the protected paths no
- * merge ever lands, read on the branch and on the exact tree that would land.
- * Null when the plan may land.
+ * `fleet land` makes, unavailable required host verification, work no commit
+ * accounts for, and the protected paths no merge ever lands, read on the branch
+ * and on the exact tree that would land. Null when the plan may land.
  */
-export function hostLandRefusal(plan: TaskLandPlan, protectedPaths: ReadonlyArray<string>): string | null {
+export function hostLandRefusal(
+	plan: TaskLandPlan,
+	protectedPaths: ReadonlyArray<string>,
+	hostVerification?: HostLandVerification | null,
+): string | null {
+	const verificationRefusal = hostVerificationLandRefusal(plan.branch, hostVerification);
+	if (verificationRefusal !== null) return verificationRefusal;
 	if (plan.refusal !== null) return plan.refusal;
 	if (plan.uncommitted > 0)
 		return `its worktree holds ${plan.uncommitted} uncommitted ${plan.uncommitted === 1 ? "path" : "paths"} no commit accounts for; commit or remove them first`;
@@ -655,6 +987,7 @@ export async function landHeldTaskBranch(input: {
 	preview: TaskWorktreePreview;
 	shown: LandCardPin;
 	protectedPaths: ReadonlyArray<string>;
+	hostVerification?: HostLandVerification | null;
 	agentId?: string;
 }): Promise<{ landed: string | null; destination: string }> {
 	const drift = taskWorktreeChangedSincePreview(input.worktree, input.preview);
@@ -664,17 +997,19 @@ export async function landHeldTaskBranch(input: {
 		ref: input.worktree.runId,
 		mode: "merge",
 		...(input.worktree.parent !== undefined ? { allowedParents: [input.worktree.parent] } : {}),
+		...(input.hostVerification !== undefined ? { hostVerification: input.hostVerification } : {}),
 	});
 	if (plan.worktree === null) throw new Error(`the claim of task ${plan.runId} could not be read`);
 	const moved = landCardPinDrift(plan, input.shown);
 	if (moved !== null) throw new Error(moved);
-	const refusal = hostLandRefusal(plan, input.protectedPaths);
+	const refusal = hostLandRefusal(plan, input.protectedPaths, input.hostVerification);
 	if (refusal !== null) throw new Error(refusal);
 	return {
 		landed: (
 			await executeTaskLand(plan, {
 				keep: true,
 				...(input.agentId !== undefined ? { agentId: input.agentId } : {}),
+				...(input.hostVerification !== undefined ? { hostVerification: input.hostVerification } : {}),
 			})
 		).landed,
 		destination: plan.destination,

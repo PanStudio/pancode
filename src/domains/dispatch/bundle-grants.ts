@@ -9,14 +9,17 @@ import {
 	executeTaskLand,
 	firstErrorLine,
 	hostLandRefusal,
+	hostVerificationLandRefusal,
 	landCardPin,
 	landCardPinDrift,
 	type PlannedDiscardTarget,
 	planDiscardTarget,
 	planTaskLand,
+	resolveSettledAttemptRunId,
+	storedHostVerificationForRun,
 	type TaskLandPlan,
 } from "../../tools/task-land.js";
-import { taskWorktreeRemote } from "../../tools/task-worktree.js";
+import { taskWorktreeRemote, taskWorktreeSettlement } from "../../tools/task-worktree.js";
 import { allowedWorktreeParents } from "../../tools/worktree-root.js";
 import type { DispatchRuntime } from "./bundle-runtime.js";
 import { operatorContainedYolo } from "./bundle-support.js";
@@ -34,6 +37,7 @@ import {
 	askMergeCard,
 	askRefusedCheckCard,
 	createMergeCardQueue,
+	type LandCardHostVerification,
 	type MergeCardDeps,
 	type MergeCardInput,
 	type MergeCardOutcome,
@@ -43,6 +47,27 @@ import {
 import { dispatchOwnership } from "./ownership.js";
 import { runResultReader } from "./run-result-facts.js";
 import { createWorkerApprovalWindows } from "./worker-approval-window.js";
+
+function storedHostVerificationForLand(
+	record: ReturnType<ReturnType<typeof runResultReader>>["record"],
+): LandCardHostVerification | undefined {
+	const settledHost = record?.settled?.hostVerification ?? null;
+	const resultHost = record?.result?.state === "resolved" ? record.result.value.hostVerification : null;
+	if (settledHost === null && resultHost === null) return undefined;
+	const checks = (resultHost?.checks ?? []).map((check) => ({
+		check: check.check,
+		...(check.notRun !== undefined ? { notRun: check.notRun } : {}),
+		...(check.unavailable !== undefined ? { unavailable: { ...check.unavailable } } : {}),
+	}));
+	const status =
+		settledHost?.status ?? (checks.some((check) => check.notRun === "unavailable") ? "unavailable" : "skipped");
+	return {
+		status,
+		...(resultHost?.reason != null ? { reason: resultHost.reason } : {}),
+		...(settledHost?.unavailable !== undefined ? { unavailableCount: settledHost.unavailable } : {}),
+		checks,
+	};
+}
 
 type DiscardOutcome = DispatchLandOutcome<"discarded" | "partial" | "kept" | "refused">;
 
@@ -177,9 +202,137 @@ function authoringRecipeId(
 		: undefined;
 }
 
+async function executeLandKeptTask(
+	rt: DispatchRuntime,
+	mergeCardQueue: ReturnType<typeof createMergeCardQueue>,
+	input: {
+		ref: string;
+		cwd: string;
+		signal?: AbortSignal;
+		agentId?: string;
+	},
+): Promise<DispatchLandOutcome> {
+	const { options } = rt;
+	const { getEffectiveSettings, getProtectedArtifactState } = rt.core;
+	const refused = (why: string, allowManualHint = true): DispatchLandOutcome => ({
+		outcome: "refused",
+		detail: allowManualHint
+			? `${why}; nothing landed, and the operator can land it with \`pancode fleet land ${input.ref}\``
+			: `${why}; nothing landed`,
+	});
+	const operator = cardOperatorFor(rt, "Land card");
+	if (typeof operator === "string") return refused(operator);
+	const protectedNow = (): string[] => getProtectedArtifactState().artifacts.map((artifact) => artifact.path);
+	const planNow = (): TaskLandPlan =>
+		planTaskLand({
+			root: input.cwd,
+			ref: input.ref,
+			mode: "merge",
+			allowedParents: allowedWorktreeParents(getEffectiveSettings()?.fleet?.worktrees?.root ?? "disk", input.cwd),
+		});
+	let plan: TaskLandPlan;
+	let runRecord: ReturnType<ReturnType<typeof runResultReader>>["record"];
+	let hostVerification:
+		| ReturnType<typeof storedHostVerificationForRun>
+		| ReturnType<typeof storedHostVerificationForLand>;
+	try {
+		plan = planNow();
+		const settlement = taskWorktreeSettlement(plan.root, plan.runId);
+		const verificationRunId = resolveSettledAttemptRunId(plan.root, plan.runId, undefined, settlement);
+		runRecord = runResultReader()(verificationRunId).record;
+		hostVerification =
+			storedHostVerificationForRun(verificationRunId, undefined, settlement) ?? storedHostVerificationForLand(runRecord);
+		const verificationRefusal = hostVerificationLandRefusal(plan.branch, hostVerification);
+		if (verificationRefusal !== null)
+			return { ...refused(`cannot land: ${verificationRefusal}`, false), branch: plan.branch };
+		const refusal = hostLandRefusal(plan, protectedNow(), hostVerification);
+		if (refusal !== null) return { ...refused(`cannot land: ${refusal}`), branch: plan.branch };
+	} catch (error) {
+		return refused(error instanceof Error ? error.message : String(error));
+	}
+	const shown = landCardPin(plan);
+	const runResult = runRecord?.result;
+	const unrunPackageChecks = runResult?.state === "resolved" ? runResult.value.refusedPackageChecks : undefined;
+	const cardHostVerification: LandCardHostVerification | undefined =
+		hostVerification === undefined
+			? undefined
+			: {
+					status: hostVerification.status ?? "skipped",
+					...(typeof hostVerification.reason === "string" ? { reason: hostVerification.reason } : {}),
+					...(hostVerification.unavailableCount !== undefined
+						? { unavailableCount: hostVerification.unavailableCount }
+						: {}),
+					checks: hostVerification.checks ?? [],
+				};
+	let card: MergeCardOutcome;
+	try {
+		card = await mergeCardQueue(() =>
+			askLandCard(
+				{ ask: operator.ask, ...(input.signal !== undefined ? { signal: input.signal } : {}) },
+				{
+					branch: plan.branch,
+					destination: plan.destination,
+					commits: plan.commits,
+					changed: plan.changed,
+					uncommitted: plan.uncommitted,
+					...(unrunPackageChecks !== undefined ? { unrunPackageChecks } : {}),
+					...(cardHostVerification !== undefined ? { hostVerification: cardHostVerification } : {}),
+				},
+			),
+		);
+	} catch (error) {
+		reportDispatchDiagnostic(`land card for ${plan.runId}`, error);
+		return { ...refused("the Land card could not be shown"), branch: plan.branch };
+	}
+	if (card.choice !== "land")
+		return {
+			outcome: "kept",
+			branch: plan.branch,
+			detail: `the operator kept ${plan.branch} (${mergeCardCauseNote(card.cause)}); nothing landed`,
+		};
+	try {
+		// The card waits as long as the operator takes, so the branch, its worktree, the destination and
+		// protection are all read again here, and Land holds only for what the card showed.
+		const landing = planNow();
+		const moved = landCardPinDrift(landing, shown);
+		if (moved !== null) return { ...refused(`the operator chose Land, but ${moved}`), branch: plan.branch };
+		const latestSettlement = taskWorktreeSettlement(landing.root, landing.runId);
+		const latestVerificationRunId = resolveSettledAttemptRunId(landing.root, landing.runId, undefined, latestSettlement);
+		const latestRecord = runResultReader()(latestVerificationRunId).record;
+		const latestHostVerification =
+			storedHostVerificationForRun(latestVerificationRunId, undefined, latestSettlement) ??
+			storedHostVerificationForLand(latestRecord) ??
+			hostVerification;
+		const latestVerificationRefusal = hostVerificationLandRefusal(landing.branch, latestHostVerification);
+		if (latestVerificationRefusal !== null) {
+			return {
+				...refused(`the operator chose Land, but ${latestVerificationRefusal}`, false),
+				branch: plan.branch,
+			};
+		}
+		const refusal = hostLandRefusal(landing, protectedNow(), latestHostVerification);
+		if (refusal !== null) return { ...refused(`the operator chose Land, but ${refusal}`), branch: plan.branch };
+		await options?.beforeLandSnapshot?.(input.cwd).catch(() => undefined);
+		const remote = taskWorktreeRemote(landing.root, landing.runId);
+		const landAgentId = input.agentId ?? authoringRecipeId(rt.core.agents, latestRecord ?? runRecord, landing);
+		const result = await executeTaskLand(landing, landAgentId === undefined ? {} : { agentId: landAgentId });
+		const stayed = await releaseKeptRemoteTaskWorktree(landing.worktree, remote);
+		return {
+			outcome: "landed",
+			branch: landing.branch,
+			detail: `${result.landed !== null ? `landed ${result.landed.slice(0, 9)} on ${landing.destination}` : `nothing new to land on ${landing.destination}`} on the operator's Land; ${result.detail}${stayed !== null ? `; ${stayed}` : ""}`,
+		};
+	} catch (error) {
+		return {
+			...refused(`the operator chose Land, but ${error instanceof Error ? error.message : String(error)}`),
+			branch: plan.branch,
+		};
+	}
+}
+
 export function createGrantDesk(rt: DispatchRuntime) {
 	const { context, options } = rt;
-	const { getEffectiveSettings, getProtectedArtifactState, monotonicNow, now, withLiveAutonomy } = rt.core;
+	const { getEffectiveSettings, monotonicNow, now, withLiveAutonomy } = rt.core;
 	// Phase D: the trusted broker for worker asks routed to the main agent. It
 	// is process-local, like the workers it answers.
 	// Contained yolo never waits for the operator, so its worker asks and
@@ -249,88 +402,12 @@ export function createGrantDesk(rt: DispatchRuntime) {
 	// `dispatch land`: the agent asks, the operator answers a Land card, and the
 	// host lands the branch with fleet land's checks, so a sandboxed agent never
 	// needs a sandbox escape to land a branch the operator approves.
-	const landKeptTask = async (input: {
+	const landKeptTask = (input: {
 		ref: string;
 		cwd: string;
 		signal?: AbortSignal;
 		agentId?: string;
-	}): Promise<DispatchLandOutcome> => {
-		const refused = (why: string): DispatchLandOutcome => ({
-			outcome: "refused",
-			detail: `${why}; nothing landed, and the operator can land it with \`pancode fleet land ${input.ref}\``,
-		});
-		const operator = cardOperatorFor(rt, "Land card");
-		if (typeof operator === "string") return refused(operator);
-		const protectedNow = (): string[] => getProtectedArtifactState().artifacts.map((artifact) => artifact.path);
-		const planNow = (): TaskLandPlan =>
-			planTaskLand({
-				root: input.cwd,
-				ref: input.ref,
-				mode: "merge",
-				allowedParents: allowedWorktreeParents(getEffectiveSettings()?.fleet?.worktrees?.root ?? "disk", input.cwd),
-			});
-		let plan: TaskLandPlan;
-		try {
-			plan = planNow();
-			const refusal = hostLandRefusal(plan, protectedNow());
-			if (refusal !== null) return { ...refused(`cannot land: ${refusal}`), branch: plan.branch };
-		} catch (error) {
-			return refused(error instanceof Error ? error.message : String(error));
-		}
-		const shown = landCardPin(plan);
-		const runRecord = runResultReader()(plan.runId).record;
-		const runResult = runRecord?.result;
-		const unrunPackageChecks = runResult?.state === "resolved" ? runResult.value.refusedPackageChecks : undefined;
-		let card: MergeCardOutcome;
-		try {
-			card = await mergeCardQueue(() =>
-				askLandCard(
-					{ ask: operator.ask, ...(input.signal !== undefined ? { signal: input.signal } : {}) },
-					{
-						branch: plan.branch,
-						destination: plan.destination,
-						commits: plan.commits,
-						changed: plan.changed,
-						uncommitted: plan.uncommitted,
-						...(unrunPackageChecks !== undefined ? { unrunPackageChecks } : {}),
-					},
-				),
-			);
-		} catch (error) {
-			reportDispatchDiagnostic(`land card for ${plan.runId}`, error);
-			return { ...refused("the Land card could not be shown"), branch: plan.branch };
-		}
-		if (card.choice !== "land")
-			return {
-				outcome: "kept",
-				branch: plan.branch,
-				detail: `the operator kept ${plan.branch} (${mergeCardCauseNote(card.cause)}); nothing landed`,
-			};
-		try {
-			// The card waits as long as the operator takes, so the branch, its worktree, the destination and
-			// protection are all read again here, and Land holds only for what the card showed.
-			const landing = planNow();
-			const moved = landCardPinDrift(landing, shown);
-			if (moved !== null) return { ...refused(`the operator chose Land, but ${moved}`), branch: plan.branch };
-			const refusal = hostLandRefusal(landing, protectedNow());
-			if (refusal !== null) return { ...refused(`the operator chose Land, but ${refusal}`), branch: plan.branch };
-			await options?.beforeLandSnapshot?.(input.cwd).catch(() => undefined);
-			const remote = taskWorktreeRemote(landing.root, landing.runId);
-			const landAgentId = input.agentId ?? authoringRecipeId(rt.core.agents, runRecord, landing);
-			const result = await executeTaskLand(landing, landAgentId === undefined ? {} : { agentId: landAgentId });
-			const stayed = await releaseKeptRemoteTaskWorktree(landing.worktree, remote);
-			return {
-				outcome: "landed",
-				branch: landing.branch,
-				detail: `${result.landed !== null ? `landed ${result.landed.slice(0, 9)} on ${landing.destination}` : `nothing new to land on ${landing.destination}`} on the operator's Land; ${result.detail}${stayed !== null ? `; ${stayed}` : ""}`,
-			};
-		} catch (error) {
-			return {
-				...refused(`the operator chose Land, but ${error instanceof Error ? error.message : String(error)}`),
-				branch: plan.branch,
-			};
-		}
-	};
+	}): Promise<DispatchLandOutcome> => executeLandKeptTask(rt, mergeCardQueue, input);
 	const grantRunFallbacks = new Map<string, "deny" | "fail">();
 	const grantPendingListeners = new Set<(view: WorkerGrantView) => void>();
 	const grantView = (record: GrantRecord): WorkerGrantView => ({

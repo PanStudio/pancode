@@ -281,6 +281,7 @@ function nextHostValidationAction(receipt: RunResult, readOnly = false): string 
 			(check) =>
 				check.notRun !== "no-tests" &&
 				check.notRun !== "checkout-changed" &&
+				check.notRun !== "unavailable" &&
 				!check.check.startsWith(REFUSED_PACKAGE_CHECK_PREFIX),
 		)
 	)
@@ -296,6 +297,24 @@ function nextHostValidationAction(receipt: RunResult, readOnly = false): string 
 			? `run ${declared.map((check) => `verify(check=${JSON.stringify(check)})`).join(", ")} in the host workspace`
 			: "inspect the worker diff, list available host checks with verify(), then run the applicable test or build check in the host workspace";
 	return `next host validation for ${receipt.runId}: ${action}; inspect the actual exit code and output, and record that result before reporting verified completion. The worker claimed validation but executed no check.`;
+}
+
+/**
+ * Surface unavailable host verification clearly so the caller sees that checks could not run due to a missing or
+ * incompatible toolchain rather than a code or test failure.
+ */
+function unavailableHostVerificationNotice(receipt: RunResult): string | null {
+	if (receipt.hostVerification?.status !== "unavailable") return null;
+	const missing = receipt.hostVerification.checks
+		.filter((check) => check.notRun === "unavailable")
+		.map((check) =>
+			check.unavailable !== undefined
+				? `${check.check} (${check.unavailable.executable}: ${check.unavailable.reason}; ${check.unavailable.remedy})`
+				: check.check,
+		);
+	const detail =
+		missing.length > 0 ? missing.join("; ") : (receipt.hostVerification.reason ?? "required toolchain unavailable");
+	return `host_verification_unavailable ${receipt.runId}: host checks could not run (${detail}); result is unverified, not a test failure.`;
 }
 
 /**
@@ -490,6 +509,7 @@ export function formatDispatchOutput(
 			runs
 				.flatMap((run) => [
 					nextHostValidationAction(run.receipt, run.readOnly === true),
+					unavailableHostVerificationNotice(run.receipt),
 					withheldNotice(run),
 					withheldMergeNotice(run.receipt),
 					mcpSandboxNoNetworkNotice(run.receipt),

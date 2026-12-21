@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import type { RunRefusedPackageCheck } from "../../core/host-verification.js";
+import type { ToolchainUnavailable } from "../../core/js-toolchain.js";
 import type { GrantExecution } from "../../core/telemetry/session-vocabulary.js";
 import type { ToolRoundRecord } from "../../engine/types.js";
 import type { WorkerContextProvenance } from "../context/worker/contract.js";
@@ -954,16 +955,19 @@ export interface RunHostVerificationCheck {
 	memo: boolean;
 	/**
 	 * Set when the check never started or its result was discarded, so its exit code reports no run: `refused` before
-	 * launch (a reproduce precondition), `unconfigured` (a sealed check without its parameters), or `spawn-failed` (no
-	 * process could be created). `nothing-changed` is a lint or format check skipped because the task changed no file
-	 * under it; its exit code is 0 but it judged nothing. `shutdown` is a `run --verify` check a deadline or signal
-	 * stopped before it finished, whose result was discarded. `no-tests` is a pytest or unittest run that exited 5
-	 * because it collected no test (CLI-P51): it judged nothing, so like `nothing-changed` it is sealed with exit code 0
-	 * and its output tail keeps the runner's own exit. `checkout-changed` means the checkout changed while waiting for
-	 * the verification slot or during execution (#18): it judged nothing, so it is sealed with exit code 0 and withholds
-	 * merging. Absent when it ran to a verdict.
+	 * launch (a reproduce precondition), `unconfigured` (a sealed check without its parameters), `spawn-failed` (no
+	 * process could be created), or `unavailable` (required JS package manager or compatible Node runtime was
+	 * unavailable on PATH; raw exit code is preserved when a launch attempt failed). `nothing-changed` is a lint or
+	 * format check skipped because the task changed no file under it; its exit code is 0 but it judged nothing.
+	 * `shutdown` is a `run --verify` check a deadline or signal stopped before it finished, whose result was discarded.
+	 * `no-tests` is a pytest or unittest run that exited 5 because it collected no test (CLI-P51): it judged nothing,
+	 * so like `nothing-changed` it is sealed with exit code 0 and its output tail keeps the runner's own exit.
+	 * `checkout-changed` means the checkout changed while waiting for the verification slot or during execution (#18):
+	 * it judged nothing, so it is sealed with exit code 0 and withholds merging. Absent when it ran to a verdict.
 	 */
 	notRun?: HostCheckNotRunReason;
+	/** Structured missing/incompatible toolchain details when `notRun === "unavailable"`. */
+	unavailable?: ToolchainUnavailable;
 	outputTail: string;
 	artifactPath?: string;
 	/** Structured verdict of a numeric-compare or perf-budget check; absent for a command check. Covered by the receipt digest through `hostVerification`. */
@@ -1016,7 +1020,10 @@ export interface RunHostVerificationAttribution {
 export interface RunHostVerification {
 	/**
 	 * `verified` states that every declared check passed, which is the claim
-	 * `trust-status.ts:619` turns into "validated by host-verification".
+	 * `trust-status.ts` turns into "validated by host-verification".
+	 * `unavailable` states that no check ran and failed, but at least one
+	 * required check could not run because its toolchain was unavailable:
+	 * unverified (not passed, not failed) and held fail-closed from merging.
 	 * `not_implicated` is the batch-settled exculpation: a declared check failed
 	 * for the batch and this run's `checks` carries its non-zero exit code, but
 	 * the failure was charged elsewhere, so no validator speaks for this run.

@@ -114,11 +114,14 @@ function landAuthorization(destination: { destination?: string }): string {
 
 function choosePresentation(input: MergeCardInput): DecisionPresentation {
 	const offerLand = offersLand(input);
+	const noLandReason = hostVerificationUnavailable(input)
+		? "Land is not offered because required host verification could not run (toolchain unavailable)."
+		: "Land is not offered because the branch changes protected paths.";
 	return mergeCardPresentation(
 		"Land task branch?",
 		offerLand
 			? `${landAuthorization(input)} Keep branch merges nothing. Discard asks once more before deleting.`
-			: "Keep branch merges nothing. Discard asks once more before deleting. Land is not offered because the branch changes protected paths.",
+			: `Keep branch merges nothing. Discard asks once more before deleting. ${noLandReason}`,
 		offerLand
 			? "Reversible: Land and Keep branch can be undone or redone with git. Discard deletes the branch and cannot be undone."
 			: "Reversible: Keep branch can be undone with git. Discard deletes the branch and cannot be undone.",
@@ -131,8 +134,48 @@ const CONFIRM_PRESENTATION = mergeCardPresentation(
 	"Reversible: no. The deleted branch is not recoverable from PanCode.",
 );
 
+export interface LandCardHostVerificationCheck {
+	check: string;
+	notRun?: string;
+	unavailable?: { executable: string; reason: string; remedy: string };
+}
+
+export interface LandCardHostVerification {
+	status?: string;
+	reason?: string;
+	unavailableCount?: number;
+	checks: ReadonlyArray<LandCardHostVerificationCheck>;
+}
+
+function hostVerificationUnavailable(input: { hostVerification?: LandCardHostVerification }): boolean {
+	return (
+		input.hostVerification?.status === "unavailable" ||
+		(input.hostVerification?.unavailableCount ?? 0) > 0 ||
+		(input.hostVerification?.checks.some((check) => check.notRun === "unavailable") ?? false)
+	);
+}
+
+function unavailableHostCheckLines(hostVerification: LandCardHostVerification | undefined): string[] {
+	if (hostVerification === undefined) return [];
+	const lines = hostVerification.checks
+		.filter((check) => check.notRun === "unavailable")
+		.map(
+			(check) =>
+				`Host check '${check.check}' could not run (toolchain unavailable): ${check.unavailable !== undefined ? `${check.unavailable.reason}. ${check.unavailable.remedy}` : "required toolchain is unavailable"}`,
+		);
+	if (
+		lines.length === 0 &&
+		(hostVerification.status === "unavailable" || (hostVerification.unavailableCount ?? 0) > 0)
+	) {
+		lines.push(
+			`Required host verification could not run (toolchain unavailable)${hostVerification.reason !== undefined ? `: ${hostVerification.reason}` : ""}.`,
+		);
+	}
+	return lines;
+}
+
 function offersLand(input: MergeCardInput): boolean {
-	return (input.protectedPaths?.length ?? 0) === 0;
+	return (input.protectedPaths?.length ?? 0) === 0 && !hostVerificationUnavailable(input);
 }
 
 function clipMiddleCommand(text: string): string {
@@ -171,10 +214,11 @@ function mergeCardQuestion(input: MergeCardInput): AskUserQuestion {
 				const compared = input.hostVerification?.checks.find(
 					(check) => check.check === name || check.argv.join(" ") === name,
 				);
-				return `Worker-reported check '${boundedCheck(name)}': ${compared && compared.exitCode !== 0 ? hostCheckBaseNote(compared) : "no matching host failure was compared on the task base; whether the failure predates the worker is unknown"}.`;
+				return `Worker-reported check '${boundedCheck(name)}': ${compared && compared.exitCode !== 0 && compared.notRun !== "unavailable" ? hostCheckBaseNote(compared) : "no matching host failure was compared on the task base; whether the failure predates the worker is unknown"}.`;
 			}),
+			...unavailableHostCheckLines(input.hostVerification),
 			...(input.hostVerification?.checks
-				.filter((check) => check.exitCode !== 0)
+				.filter((check) => check.exitCode !== 0 && check.notRun !== "unavailable")
 				.map((check) => `Host check '${check.check}': ${hostCheckBaseNote(check)}.`) ?? []),
 			...unrunPackageCheckLines(input.unrunPackageChecks),
 			...(protectedPaths.length > 0
@@ -293,6 +337,8 @@ interface LandCardInput {
 	uncommitted: number;
 	/** Refused `hub-confirm` package checks from the run; unrun entries are listed on the card (79). */
 	unrunPackageChecks?: ReadonlyArray<RunRefusedPackageCheck>;
+	/** Stored host verification from the run; unavailable required checks block Land override fail-closed. */
+	hostVerification?: LandCardHostVerification;
 }
 
 async function askBinaryCard<T extends string>(
@@ -315,8 +361,9 @@ async function askBinaryCard<T extends string>(
 	}
 }
 
-/** Land card for a kept task branch (`dispatch land`): offers Land and Keep branch; Esc/abort settle on Keep. */
+/** Land card for a kept task branch (`dispatch land`): offers Land and Keep branch (never Land when required checks are unavailable); Esc/abort settle on Keep. */
 export function askLandCard(deps: MergeCardDeps, input: LandCardInput): Promise<MergeCardOutcome> {
+	const offerLand = !hostVerificationUnavailable(input);
 	const listed = input.commits.slice(0, LISTED_PATHS).map((line) => `- ${boundedCheck(line)}`);
 	const prompt = [
 		`The agent asks to land kept branch ${input.branch} (${boundedCheck(input.changed)}):`,
@@ -327,27 +374,36 @@ export function askLandCard(deps: MergeCardDeps, input: LandCardInput): Promise<
 					`Land first commits ${input.uncommitted} uncommitted ${input.uncommitted === 1 ? "path" : "paths"} in its worktree onto the branch.`,
 				]
 			: []),
+		...unavailableHostCheckLines(input.hostVerification),
 		...unrunPackageCheckLines(input.unrunPackageChecks),
+		...(!offerLand
+			? ["Land is not offered: required host verification could not run because the toolchain is unavailable."]
+			: []),
 	].join("\n");
+	const options = [
+		...(offerLand ? [{ label: LAND, description: `PanCode lands it on ${destinationOf(input)} now.` }] : []),
+		{ label: KEEP, description: keepDescription(input.branch) },
+	];
 	return askBinaryCard(
 		deps,
 		{
 			header: "Land task branch?",
 			// Opens on Keep branch: an Enter that lands as the card appears must not merge.
-			defaultOption: 1,
+			defaultOption: options.findIndex((option) => option.label === KEEP),
 			question: prompt,
-			options: [
-				{ label: LAND, description: `PanCode lands it on ${destinationOf(input)} now.` },
-				{ label: KEEP, description: keepDescription(input.branch) },
-			],
+			options,
 		},
 		mergeCardPresentation(
 			"Land task branch?",
-			`${landAuthorization(input)} Keep branch merges nothing.`,
-			"Reversible: Land and Keep branch can be undone or redone with git.",
+			offerLand
+				? `${landAuthorization(input)} Keep branch merges nothing.`
+				: "Keep branch merges nothing. Land is not offered because required host verification could not run (toolchain unavailable).",
+			offerLand
+				? "Reversible: Land and Keep branch can be undone or redone with git."
+				: "Reversible: Keep branch merges nothing and can be undone or redone with git.",
 			{ requestedByCopy: "the agent's dispatch land request" },
 		),
-		[LAND, "land"],
+		offerLand ? [LAND, "land"] : [KEEP, "keep"],
 		[KEEP, "keep"],
 	);
 }

@@ -14,6 +14,7 @@ import {
 	statSync,
 } from "node:fs";
 import path from "node:path";
+import { buildJsScriptArgv, resolveJsPackageManager } from "../../core/js-toolchain.js";
 import { buildSafeToolEnv, resolveSafeCwd, SAFE_EXEC_DEFAULT_TIMEOUT_MS } from "../../core/safe-exec.js";
 import { parseTomlDocument, tomlTableAt } from "../../core/toml.js";
 import { isVerificationScriptName } from "../../core/verification-scripts.js";
@@ -643,11 +644,12 @@ export function discoverDeclaredProjectEntriesAtRoot(
 			diagnostics.push(`package.json: ${pkg.reason}; package script discovery skipped.`);
 		}
 		if (pkg.ok) {
+			const manager = resolveJsPackageManager(workspaceRoot, pkg.packageManager ?? null, workspaceRoot);
 			for (const name of Object.keys(pkg.scripts).sort()) {
 				if (typeof pkg.scripts[name] !== "string") continue;
 				entries.push({
 					id: name,
-					command: ["npm", "run", name],
+					command: buildJsScriptArgv(manager, name),
 					path: "package.json",
 					detail: `package.json script '${name}'`,
 					kind: "package-script",
@@ -702,7 +704,13 @@ export function discoverTaskRunnerEntriesAtRoot(workspaceRoot: string, diagnosti
 }
 
 type PackageJsonParse =
-	| { ok: true; scripts: Record<string, unknown>; dependencies: ReadonlySet<string> }
+	| {
+			ok: true;
+			scripts: Record<string, unknown>;
+			dependencies: ReadonlySet<string>;
+			packageManager?: string;
+			enginesNode?: string;
+	  }
 	| { ok: false; reason: string };
 
 /** A package.json without scripts is ordinary, not a defect worth a diagnostic. */
@@ -725,7 +733,19 @@ function parsePackageJsonText(text: string): PackageJsonParse {
 	}
 	const deps = (v: unknown) => (v && typeof v === "object" && !Array.isArray(v) ? Object.keys(v) : []);
 	const dependencies = new Set([...deps(record.dependencies), ...deps(record.devDependencies)]);
-	return { ok: true, scripts: scripts as Record<string, unknown>, dependencies };
+	const packageManager = typeof record.packageManager === "string" ? record.packageManager : undefined;
+	const engines =
+		record.engines !== null && typeof record.engines === "object" && !Array.isArray(record.engines)
+			? (record.engines as Record<string, unknown>)
+			: undefined;
+	const enginesNode = typeof engines?.node === "string" ? engines.node : undefined;
+	return {
+		ok: true,
+		scripts: scripts as Record<string, unknown>,
+		dependencies,
+		...(packageManager !== undefined ? { packageManager } : {}),
+		...(enginesNode !== undefined ? { enginesNode } : {}),
+	};
 }
 
 /** Contained like every other declaration read, so a package.json symlinked outside the workspace is never parsed. */

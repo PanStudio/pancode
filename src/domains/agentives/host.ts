@@ -327,7 +327,8 @@ export function submissionCheckSummary(
 ): SubmissionFact["check"] {
 	if (hv === undefined || hv.checks.length === 0) return undefined;
 	const ids = hv.checks.map((c) => c.check).join(",");
-	const status = hv.status === "verified" ? "passed" : hv.status === "skipped" ? "skipped" : "failed";
+	const status =
+		hv.status === "verified" ? "passed" : hv.status === "skipped" || hv.status === "unavailable" ? "skipped" : "failed";
 	return { id: ids.slice(0, 128), status };
 }
 

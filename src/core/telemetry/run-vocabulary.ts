@@ -121,7 +121,7 @@ export const RECEIPT_VERIFICATION_BASES = [
 export type ReceiptVerificationBasis = (typeof RECEIPT_VERIFICATION_BASES)[number];
 
 /** The host's verdict on a run's declared checks, run after the worker finished. */
-export const HOST_VERIFICATION_STATUSES = ["verified", "rejected", "skipped", "not_implicated"] as const;
+export const HOST_VERIFICATION_STATUSES = ["verified", "rejected", "unavailable", "skipped", "not_implicated"] as const;
 export type HostVerificationStatus = (typeof HOST_VERIFICATION_STATUSES)[number];
 
 /** Why a host verification check never started, so its exit code reports no run. */
@@ -129,6 +129,7 @@ export const HOST_CHECK_NOT_RUN_REASONS = [
 	"refused",
 	"unconfigured",
 	"spawn-failed",
+	"unavailable",
 	"nothing-changed",
 	"shutdown",
 	"no-tests",

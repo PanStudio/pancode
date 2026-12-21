@@ -9,12 +9,15 @@ import { cleanupCompeteGroup } from "../tools/compete-worktrees.js";
 import {
 	discardTaskLandResult,
 	executeTaskLand,
+	hostVerificationLandRefusal,
 	listLandableTasks,
 	planDiscardTarget,
 	planTaskLand,
+	resolveSettledAttemptRunId,
+	storedHostVerificationForRun,
 	type TaskLandMode,
 } from "../tools/task-land.js";
-import { taskWorktreeRemote } from "../tools/task-worktree.js";
+import { taskWorktreeRemote, taskWorktreeSettlement } from "../tools/task-worktree.js";
 import { allowedWorktreeParents } from "../tools/worktree-root.js";
 import { DETAIL_MAX_WIDTH, sanitizeBounded } from "./fleet-view-model.js";
 
@@ -136,6 +139,16 @@ export async function runFleetLand(args: ReadonlyArray<string>): Promise<number>
 				`Land it: pancode fleet land ${plan.runId} --yes --plan ${plan.planId}${mode === "squash" ? " --squash" : ""}\n`,
 			);
 			return 0;
+		}
+		const settlement = taskWorktreeSettlement(plan.root, plan.runId);
+		const verificationRunId = resolveSettledAttemptRunId(plan.root, plan.runId, undefined, settlement);
+		const verificationRefusal = hostVerificationLandRefusal(
+			plan.branch,
+			storedHostVerificationForRun(verificationRunId, undefined, settlement),
+		);
+		if (verificationRefusal !== null) {
+			process.stderr.write(`pancode fleet land: ${sanitizeCallTargetText(verificationRefusal)}\n`);
+			return 1;
 		}
 		const message = values.get("--message");
 		// No session installed `integrations.git` in this process, and the landing commit's author follows it.

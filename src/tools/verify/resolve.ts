@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { type Dirent, readdirSync, realpathSync, statSync } from "node:fs";
 import path from "node:path";
+import { buildJsScriptArgv, isJsPackageManager, type JsPackageManager } from "../../core/js-toolchain.js";
 import { resolveSafeCwd } from "../../core/safe-exec.js";
 import { isVerificationScriptName, VERIFICATION_SCRIPT_FAMILY_HINT } from "../../core/verification-scripts.js";
 import { type DeclaredCheck, PROJECT_VERIFIER_CATALOG_RELATIVE_PATH } from "./catalog.js";
@@ -237,6 +238,16 @@ function resolveTaskGate(rawArgs: Record<string, unknown>, gate: MatchedTaskGate
 	};
 }
 
+/** Resolve the scanned package manager and argv from a resolved package `DeclaredCheck` without re-reading disk. */
+export function packageCheckArgv(
+	check: Pick<DeclaredCheck, "id" | "command">,
+	args: Record<string, unknown>,
+): { manager: JsPackageManager; argv: string[] } {
+	const head = check.command[0];
+	const manager: JsPackageManager = head !== undefined && isJsPackageManager(head) ? head : "npm";
+	return { manager, argv: buildJsScriptArgv(manager, check.id, extraArgs(args)) };
+}
+
 /**
  * The argv a resolved verify call executes, or null when the resolution runs no
  * command. The safety scan and the approval card both name this one command, so
@@ -259,10 +270,8 @@ export function verifyResolutionArgv(
 			return resolution.argv;
 		case "task":
 			return resolution.check.command;
-		case "package": {
-			const extra = extraArgs(args);
-			return ["npm", "run", resolution.check.id, ...(extra.length > 0 ? ["--", ...extra] : [])];
-		}
+		case "package":
+			return packageCheckArgv(resolution.check, args).argv;
 		default:
 			return null;
 	}

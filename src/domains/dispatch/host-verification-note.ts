@@ -6,6 +6,7 @@ import type { RunHostVerificationCheck } from "./types.js";
 export function hostCheckNotRunNote(notRun: NonNullable<RunHostVerificationCheck["notRun"]>): string {
 	if (notRun === "refused") return "refused before launch";
 	if (notRun === "unconfigured") return "the check is not configured";
+	if (notRun === "unavailable") return "its required toolchain is unavailable";
 	if (notRun === "nothing-changed") return "nothing changed under it";
 	if (notRun === "shutdown") return "a shutdown stopped it before it finished";
 	if (notRun === "no-tests") return "its runner collected no tests";

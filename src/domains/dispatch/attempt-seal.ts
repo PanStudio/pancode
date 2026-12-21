@@ -373,7 +373,17 @@ async function sealAttemptReceiptBody(rt: DispatchRuntime, attempt: FinalizingAt
 					discardIdleTaskWorktree(req.taskWorktree)
 				)
 			) {
-				settleTaskWorktree(req.taskWorktree, settling.accounted);
+				const hostUnavailable =
+					hostVerification?.status === "unavailable" ||
+					(hostVerification?.checks.some((check) => check.notRun === "unavailable") ?? false);
+				settleTaskWorktree(req.taskWorktree, settling.accounted, {
+					settledRunId: envelope.id,
+					verificationRequired: settling.hostVerificationRequired,
+					verificationHold: hostUnavailable,
+					...(hostUnavailable && hostVerification?.reason !== undefined
+						? { verificationHoldReason: hostVerification.reason }
+						: {}),
+				});
 			}
 		} catch (settleError) {
 			reportDispatchDiagnostic(`settle task worktree ${req.taskWorktree.runId}`, settleError);
