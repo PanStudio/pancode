@@ -85,6 +85,7 @@ import {
 } from "../../contracts/wire.js";
 import { type AcpJsonRpcTransport, AcpProtocolError, AcpTimeoutError } from "../pancode/http-shims.js";
 import { AppProblem } from "../services/problem.js";
+import type { BoundHostGrant } from "../services/session-control.js";
 import { missingComponentRemedy, modelSelectionRefusal, promptAdmissionDetail } from "./error-model.js";
 import { projectConfigOptions } from "./session-config.js";
 import { sessionResultTelemetry } from "./telemetry.js";
@@ -465,7 +466,7 @@ export class AcpClient {
 		text: string,
 		images: ReadonlyArray<TurnImage> = [],
 		files: ReadonlyArray<TurnFile> = [],
-		control?: { readonly linkId: string; readonly grantId: string },
+		control?: BoundHostGrant,
 	) {
 		const result = await this.request<unknown>(
 			"session/prompt",

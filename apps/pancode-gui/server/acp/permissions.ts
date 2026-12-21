@@ -35,22 +35,9 @@ type Pending = {
 	stop?: string;
 	/** Present when the agent offered a session option for a sandbox escape. */
 	scope?: string;
-	resolveOnce: (response: AcpRequestPermissionResponse) => void;
+	resolve: (response: AcpRequestPermissionResponse) => void;
 	timers: ReturnType<typeof setTimeout>[];
-	/** Number of host-adjudicated `_pancode/control/decision/decide` calls currently in flight for this ask. */
-	inflightDirect: number;
-	withdrawnByHost: boolean;
-	published: boolean;
-	/** Fallback outcome used ONLY if a legacy host omits `status` on `_pancode/permission/withdraw`. */
-	acceptedFallback?: "allowed" | "rejected";
 };
-
-export interface DirectPermissionAttempt {
-	readonly guiId: string;
-	readonly hostRequestId: string | undefined;
-	readonly optionId: string;
-	readonly allowed: boolean;
-}
 
 /**
  * Lenient optional metadata projection: dropped whole on a mismatch so an ask stays answerable without auxiliary
@@ -66,8 +53,6 @@ export class Permissions {
 	private pending: Pending | undefined;
 	/** Accepted direct RPC asks waiting for the host's authoritative winning status on `_pancode/permission/withdraw`. */
 	private readonly awaitingOutcome = new Map<string, Pending>();
-	/** Legacy withdrawn asks (no host `status`) still awaiting an in-flight direct RPC reply, keyed by GUI permission id. */
-	private readonly withdrawnInflight = new Map<string, Pending>();
 	constructor(
 		private readonly publish: (
 			type: "permission.requested" | "permission.escalated" | "permission.resolved" | "permission.expired",
@@ -169,12 +154,6 @@ export class Permissions {
 			...(worker ? { worker } : {}),
 		};
 		return new Promise<AcpRequestPermissionResponse>((resolve) => {
-			let transportResolved = false;
-			const resolveOnce = (response: AcpRequestPermissionResponse) => {
-				if (transportResolved) return;
-				transportResolved = true;
-				resolve(response);
-			};
 			const pending: Pending = {
 				value: permission,
 				...(hostRequestId !== undefined ? { hostRequestId } : {}),
@@ -182,28 +161,22 @@ export class Permissions {
 				reject: rejectId,
 				...(stop ? { stop: stop.optionId as string } : {}),
 				...(scopeName ? { scope: scopeOption?.optionId as string } : {}),
-				resolveOnce,
+				resolve,
 				timers: [],
-				inflightDirect: 0,
-				withdrawnByHost: false,
-				published: false,
 			};
 			this.pending = pending;
 			const expire = () => {
 				if (this.pending !== pending) return;
 				this.take(pending);
-				if (!pending.published) {
-					pending.published = true;
-					this.publish("permission.expired", { ...pending.value, status: "expired" });
-				}
+				this.publish("permission.expired", { ...pending.value, status: "expired" });
 				// The agent has already denied the worker by now; only the main agent's own ask stops the turn.
 				if (workerWindow !== undefined) {
-					pending.resolveOnce({ outcome: { outcome: "cancelled" } });
+					pending.resolve({ outcome: { outcome: "cancelled" } });
 					return;
 				}
 				// Cancellation crosses ACP before the parked request is released. No decision is invented.
 				void this.cancelTurn()
-					.finally(() => pending.resolveOnce({ outcome: { outcome: "cancelled" } }))
+					.finally(() => pending.resolve({ outcome: { outcome: "cancelled" } }))
 					.catch(() => undefined);
 			};
 			// Chain expiration after escalation so an event-loop stall past budgetMs cannot fire both timers in the
@@ -226,57 +199,18 @@ export class Permissions {
 		});
 	}
 	/**
-	 * Validates a pending permission decision and its offered options without consuming the card,
-	 * tracking an in-flight direct RPC so a host withdrawal arriving first cannot prematurely
-	 * publish `cancelled` on an accepted approval or block the next permission request.
+	 * The host took this screen's `_pancode/control/decision/decide`. That does not prove the outcome (a worker ask can
+	 * race expiry), so the card closes, the parked transport request ends as cleanup, and the ask waits for the host's
+	 * withdrawal to name the winner. A withdrawal that came first already settled it.
 	 */
-	beginDirectDecision(id: string, decision: PermissionDecision): DirectPermissionAttempt {
-		const prepared = this.prepareDecision(id, decision);
-		const pending = this.pending;
-		if (!pending || pending.value.id !== id) throw new AppProblem("conflict", "Permission is no longer waiting.");
-		pending.inflightDirect += 1;
-		return { guiId: id, ...prepared };
+	decisionAccepted(pending: Pending) {
+		if (this.pending !== pending || pending.hostRequestId === undefined) return;
+		this.take(pending);
+		pending.resolve({ outcome: { outcome: "cancelled" } });
+		this.awaitingOutcome.set(pending.hostRequestId, pending);
 	}
-	/**
-	 * Coordinates completion of `_pancode/control/decision/decide` with host `_pancode/permission/withdraw`:
-	 * - RPC acceptance alone does NOT prove the final outcome (e.g. a worker ask can race expiry after `ok: true`).
-	 * - If the host already emitted a winning withdrawal status, this is a no-op (never overrides the winner).
-	 * - If withdrawal has not arrived yet, frees `this.pending`, closes the parked transport request once as
-	 *   `cancelled` transport cleanup (never a second decision), and awaits the host's withdrawal status by `hostRequestId`.
-	 * - Refusals (`accepted === false`) leave `this.pending` open and untouched unless already withdrawn.
-	 */
-	finishDirectDecision(attempt: DirectPermissionAttempt, accepted: boolean) {
-		const pending = this.pending?.value.id === attempt.guiId ? this.pending : this.withdrawnInflight.get(attempt.guiId);
-		if (!pending) return;
-		pending.inflightDirect = Math.max(0, pending.inflightDirect - 1);
-		if (accepted) {
-			const fallback: "allowed" | "rejected" = attempt.allowed ? "allowed" : "rejected";
-			if (this.pending === pending) this.take(pending);
-			else this.clearTimers(pending);
-			pending.resolveOnce({ outcome: { outcome: "cancelled" } });
-			if (pending.withdrawnByHost) {
-				this.withdrawnInflight.delete(attempt.guiId);
-				this.publishOnce(pending, "permission.resolved", fallback);
-				return;
-			}
-			pending.acceptedFallback = fallback;
-			if (pending.hostRequestId !== undefined) {
-				this.awaitingOutcome.set(pending.hostRequestId, pending);
-			} else {
-				this.publishOnce(pending, "permission.resolved", fallback);
-			}
-			return;
-		}
-		if (pending.withdrawnByHost && pending.inflightDirect === 0) {
-			this.withdrawnInflight.delete(attempt.guiId);
-			pending.resolveOnce({ outcome: { outcome: "cancelled" } });
-			this.publishOnce(pending, "permission.resolved", "cancelled");
-		}
-	}
-	private prepareDecision(
-		id: string,
-		decision: PermissionDecision,
-	): { readonly hostRequestId: string | undefined; readonly optionId: string; readonly allowed: boolean } {
+	/** Checks a decision against the waiting ask and the options it offered, leaving the card open. */
+	prepareDecision(id: string, decision: PermissionDecision) {
 		const pending = this.pending;
 		if (!pending || pending.value.id !== id) throw new AppProblem("conflict", "Permission is no longer waiting.");
 		// A turn-ending refusal the agent never offered would land on an unknown
@@ -295,18 +229,13 @@ export class Permissions {
 					: decision === "reject-and-stop"
 						? (pending.stop as string)
 						: pending.reject;
-		return { hostRequestId: pending.hostRequestId, optionId, allowed };
+		return { pending, optionId, allowed };
 	}
 	decide(id: string, decision: PermissionDecision) {
-		const { optionId, allowed } = this.prepareDecision(id, decision);
-		const pending = this.pending;
-		if (!pending || pending.value.id !== id) throw new AppProblem("conflict", "Permission is no longer waiting.");
+		const { pending, optionId, allowed } = this.prepareDecision(id, decision);
 		this.take(pending);
-		if (!pending.published) {
-			pending.published = true;
-			this.publish("permission.resolved", { ...pending.value, status: allowed ? "allowed" : "rejected" });
-		}
-		pending.resolveOnce({ outcome: { outcome: "selected", optionId } });
+		this.publish("permission.resolved", { ...pending.value, status: allowed ? "allowed" : "rejected" });
+		pending.resolve({ outcome: { outcome: "selected", optionId } });
 	}
 	/**
 	 * Handles `_pancode/permission/withdraw` using the host's authoritative winning outcome (`status`:
@@ -321,54 +250,27 @@ export class Permissions {
 		if (!pending) return;
 		this.take(pending);
 		this.awaitingOutcome.delete(withdrawn.requestId);
-		pending.withdrawnByHost = true;
-		pending.resolveOnce({ outcome: { outcome: "cancelled" } });
-		if (withdrawn.status !== undefined) {
-			this.withdrawnInflight.delete(pending.value.id);
-			if (withdrawn.status === "granted") this.publishOnce(pending, "permission.resolved", "allowed");
-			else if (withdrawn.status === "denied") this.publishOnce(pending, "permission.resolved", "rejected");
-			else if (withdrawn.status === "expired") this.publishOnce(pending, "permission.expired", "expired");
-			else this.publishOnce(pending, "permission.resolved", "cancelled");
-			return;
-		}
-		// Legacy host omitting `status`: wait for any in-flight direct RPC if not already accepted.
-		if (pending.inflightDirect > 0 && pending.acceptedFallback === undefined) {
-			this.withdrawnInflight.set(pending.value.id, pending);
-			return;
-		}
-		this.publishOnce(pending, "permission.resolved", pending.acceptedFallback ?? "cancelled");
+		pending.resolve({ outcome: { outcome: "cancelled" } });
+		if (withdrawn.status === "expired") this.publish("permission.expired", { ...pending.value, status: "expired" });
+		else
+			this.publish("permission.resolved", {
+				...pending.value,
+				status: withdrawn.status === "granted" ? "allowed" : withdrawn.status === "denied" ? "rejected" : "cancelled",
+			});
 	}
 	cancel() {
-		const pending = this.pending;
-		if (pending) {
+		// Accepted asks whose child ended before the host named an outcome are settled too; never fake approval.
+		const unsettled = [...(this.pending ? [this.pending] : []), ...this.awaitingOutcome.values()];
+		this.awaitingOutcome.clear();
+		for (const pending of unsettled) {
 			this.take(pending);
-			pending.withdrawnByHost = true;
-			pending.resolveOnce({ outcome: { outcome: "cancelled" } });
-			this.publishOnce(pending, "permission.resolved", "cancelled");
+			pending.resolve({ outcome: { outcome: "cancelled" } });
+			this.publish("permission.resolved", { ...pending.value, status: "cancelled" });
 		}
-		// Flush any accepted asks whose child ended before emitting a host withdrawal outcome; never fake approval.
-		for (const [requestId, awaiting] of [...this.awaitingOutcome]) {
-			this.awaitingOutcome.delete(requestId);
-			awaiting.withdrawnByHost = true;
-			awaiting.resolveOnce({ outcome: { outcome: "cancelled" } });
-			this.publishOnce(awaiting, "permission.resolved", "cancelled");
-		}
-	}
-	private publishOnce(
-		pending: Pending,
-		event: "permission.resolved" | "permission.expired",
-		status: Permission["status"],
-	) {
-		if (pending.published) return;
-		pending.published = true;
-		this.publish(event, { ...pending.value, status });
-	}
-	private clearTimers(pending: Pending) {
-		for (const timer of pending.timers) clearTimeout(timer);
-		pending.timers.length = 0;
 	}
 	private take(pending: Pending) {
 		if (this.pending === pending) this.pending = undefined;
-		this.clearTimers(pending);
+		for (const timer of pending.timers) clearTimeout(timer);
+		pending.timers.length = 0;
 	}
 }
