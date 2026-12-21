@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { realpathSync } from "node:fs";
+import { readFileSync, realpathSync } from "node:fs";
 import path from "node:path";
 import { performance } from "node:perf_hooks";
+import { canonicalJson } from "../core/canonical-json.js";
 import type { PancodeSettings } from "../core/config.js";
+import { EXIT_CODES } from "../core/exit-codes.js";
 import { setAutonomousCommitProcess } from "../core/git-commit-attribution.js";
 import { parseJsonObjectPayload } from "../core/json-payload.js";
 import { readPancodeVersion } from "../core/package-root.js";
@@ -54,6 +56,7 @@ import {
 	writeRunDiagnostic,
 } from "./run-failure.js";
 import { RUN_USAGE as USAGE } from "./run-help.js";
+import { KeyedRun } from "./run-keyed.js";
 import { setupSteerChannel, steerChannelRefusal } from "./steer-channel.js";
 import { parseRunArgsWithTaskFile } from "./task-envelope.js";
 
@@ -381,7 +384,12 @@ export async function runPancodeRun(
 ): Promise<number> {
 	const parsed = await parseRunArgsWithTaskFile(args);
 	const coordinator = getTerminationCoordinator();
-	handleRunStdoutErrors((code) => coordinator.shutdown(code));
+	const keyed =
+		parsed.idempotencyKey === undefined ? undefined : new KeyedRun(parsed.idempotencyKey, parsed.idempotencyTtlSeconds);
+	// An accepted keyed run outlives its reader: the result is stored for --result, so a closed pipe cancels nothing.
+	handleRunStdoutErrors((code) =>
+		keyed?.accepted === true && code === EXIT_CODES.readerClosed ? undefined : coordinator.shutdown(code),
+	);
 	// Nobody attends a headless run, so its commits are autonomous (integrations.git.commitAuthor).
 	setAutonomousCommitProcess(true);
 	const v2Format =
@@ -395,7 +403,7 @@ export async function runPancodeRun(
 	}
 	const execute = async (): Promise<number> => {
 		try {
-			return await executeRunCommand(parsed, options);
+			return await executeRunCommand(parsed, options, keyed);
 		} catch (error) {
 			if (!(error instanceof FileReferenceError)) throw error;
 			writeRunDiagnostic(`${error.message}\n`);
@@ -415,6 +423,7 @@ export async function runPancodeRun(
 				limits: requestedRunLimits(parsed),
 				...(parsed.exitCodeVerdict === true ? { exitCode: true as const } : {}),
 				...(parsed.fullUsage === true ? { fullUsage: true as const } : {}),
+				...(keyed !== undefined ? { keyed } : {}),
 			},
 			execute,
 		);
@@ -439,6 +448,7 @@ async function executeRunCommand(
 		noMcp?: boolean;
 		skillPaths?: ReadonlyArray<string>;
 	},
+	keyed: KeyedRun | undefined,
 ): Promise<number> {
 	// One-run overrides ride the scoped run-overrides transport (restored on
 	// exit) so dispatched worker subprocesses inherit them; see
@@ -636,6 +646,32 @@ async function executeRunCommand(
 							);
 							return 2;
 						}
+					}
+					// Claimed last, so a start refused above leaves its key unused.
+					if (keyed !== undefined) {
+						// What the caller asked for: its flags, task and attachments, not settings or where the envelope was read from.
+						const request = canonicalJson({
+							...options,
+							...parsed,
+							...assembled,
+							cwd: process.cwd(),
+							skillPaths,
+							noSkills,
+							outputSchema,
+							answers: parsed.answersFile === undefined ? undefined : readFileSync(parsed.answersFile, "utf8"),
+							apiKey: undefined,
+							taskFile: undefined,
+							idempotencyKey: undefined,
+							idempotencyTtlSeconds: undefined,
+						});
+						if (!keyed.claim(request)) {
+							writeRunDiagnostic(
+								"pancode run: --idempotency-key already names a different request; repeat that request exactly (task, flags and directory) or use a new key\n",
+								"idempotency_conflict",
+							);
+							return 2;
+						}
+						if (keyed.repeated !== undefined) return keyed.repeated.exitCode;
 					}
 					// The boot path's graph loads here, after every pre-boot refusal above has had its say.
 					const { runPancodeCommand } = await import("./pancode.js");

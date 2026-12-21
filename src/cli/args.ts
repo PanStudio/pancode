@@ -138,6 +138,12 @@ export interface RunCliArgs {
 	 * `output.lastMessage`, `steerChannel`, and `attachments` outside the run directory).
 	 */
 	trustTaskFile?: boolean;
+	/** `--idempotency-key`: a start with a key already used returns the earlier run instead of running again (#106). */
+	idempotencyKey?: string;
+	/** `--idempotency-ttl`: how long a keyed run is kept after it ends, in seconds. */
+	idempotencyTtlSeconds?: number;
+	/** `--status` or `--result`: read a keyed run; nothing is started. */
+	lookup?: RunLookup;
 	fileArgs: string[];
 	messages: string[];
 	diagnostics: CliArgDiagnostic[];
@@ -147,6 +153,27 @@ export interface RunCliArgs {
 export interface InlineOutputSchema {
 	readonly inline: unknown;
 	readonly label: string;
+}
+
+/** Which keyed run to read. The key reads its status; the result takes the handle its submitter was given. */
+export type RunLookup =
+	| { readonly want: "status"; readonly key: string }
+	| { readonly want: "status" | "result"; readonly handle: string };
+
+function parseRunLookup(flag: "--status" | "--result", value: string, alone: boolean, parsed: RunCliArgs): void {
+	const handle = /^handle:([0-9a-f]{32}\.[0-9a-f]{32})$/u.exec(value)?.[1];
+	const key = /^key:(.+)$/su.exec(value)?.[1];
+	if (!alone) parsed.diagnostics.push({ type: "error", message: `${flag} takes no other arguments` });
+	else if (handle !== undefined) parsed.lookup = { want: flag === "--result" ? "result" : "status", handle };
+	else if (key !== undefined && flag === "--status") parsed.lookup = { want: "status", key };
+	else
+		parsed.diagnostics.push({
+			type: "error",
+			message:
+				flag === "--status"
+					? "--status takes key:<key> or handle:<handle>"
+					: "--result takes handle:<handle>, which the submitting run wrote to stderr; a key reads only --status",
+		});
 }
 
 const VALID_THINKING: ReadonlyArray<ThinkingLevel> = THINKING_LEVELS;
@@ -184,6 +211,7 @@ function dispatchOnlyFlagConflict(parsed: RunCliArgs): string | null {
  * | --systemone                                                    | ok    | usage |
  * | @<image> (png, jpeg, gif, webp)                                | ok    | usage |
  * | --autonomy                                                     | ok    | usage |
+ * | --idempotency-key (needs --output-format json, no -o)          | ok    | usage |
  * | --resume with --continue                                       | usage | usage |
  * | --fork without --resume or --continue                          | usage | usage |
  */
@@ -201,6 +229,12 @@ function runModeMatrixErrors(parsed: RunCliArgs): CliArgDiagnostic[] {
 			type: "error",
 			message: "--fork branches the session --resume <id> or --continue names; pass one of them",
 		});
+	}
+	if (parsed.idempotencyKey === undefined) {
+		if (parsed.idempotencyTtlSeconds !== undefined)
+			errors.push({ type: "error", message: "--idempotency-ttl applies only with --idempotency-key" });
+	} else if (parsed.outputFormat !== "json" || parsed.outputLastMessage !== undefined) {
+		conflict("--idempotency-key keeps the run_end document; pass --output-format json, and no --output-last-message");
 	}
 	if (parsed.agentId === undefined) {
 		if (parsed.attach === "pair" && parsed.steerChannel !== undefined)
@@ -238,6 +272,7 @@ function runModeMatrixErrors(parsed: RunCliArgs): CliArgDiagnostic[] {
 		[parsed.answersFile !== undefined, "--answers"],
 		[parsed.outputs.length > 0, "--output"],
 		[parsed.systemOne !== undefined, "--systemone"],
+		[parsed.idempotencyKey !== undefined, "--idempotency-key"],
 	];
 	for (const [present, flag] of mainOnly) {
 		if (present) conflict(`${flag} applies to the main agent, not --agent dispatch`);
@@ -654,6 +689,23 @@ export function parseRunCliArgs(argv: ReadonlyArray<string>): RunCliArgs {
 			if (value === "deny" || value === "fail") parsed.onPermission = value;
 			else if (value !== null)
 				parsed.diagnostics.push({ type: "error", message: `--on-permission must be deny or fail, not ${value}` });
+			continue;
+		}
+		if (arg === "--idempotency-key" || arg?.startsWith("--idempotency-key=")) {
+			const value = arg === "--idempotency-key" ? need(arg) : arg.slice("--idempotency-key=".length);
+			if (value !== null && value.trim().length > 0) parsed.idempotencyKey = value;
+			else if (value !== null) parsed.diagnostics.push({ type: "error", message: "--idempotency-key requires a key" });
+			continue;
+		}
+		if (arg === "--idempotency-ttl" || arg?.startsWith("--idempotency-ttl=")) {
+			const value = arg === "--idempotency-ttl" ? need(arg) : arg.slice("--idempotency-ttl=".length);
+			const seconds = value === null ? null : durationSeconds("--idempotency-ttl", value, parsed);
+			if (seconds !== null) parsed.idempotencyTtlSeconds = seconds;
+			continue;
+		}
+		if (arg === "--status" || arg === "--result") {
+			const value = need(arg);
+			if (value !== null) parseRunLookup(arg, value, argv.length === 2, parsed);
 			continue;
 		}
 		if (arg === "--dry-run") {

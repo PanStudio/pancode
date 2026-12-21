@@ -45,6 +45,7 @@ import {
 } from "./modes/run-json-schema-v2.js";
 import { flushRawStdout, isStdoutDead, writeRawStdout } from "./output-guard.js";
 import type { RecordedScriptedAnswer } from "./run-answers.js";
+import type { KeyedRun } from "./run-keyed.js";
 
 /**
  * The C17 slugs a refusal before any work names as its own v2 cause (SPEC C17, 6.2-6.9); any other slug, `usage`
@@ -60,8 +61,9 @@ const RUN_REFUSAL_SLUGS = [
 	"schema_unsupported",
 	"not_configured",
 	"session_live",
+	"idempotency_conflict",
 	"io",
-] as const satisfies ReadonlyArray<ErrorSlug & RunCauseCode>;
+] as const satisfies ReadonlyArray<RunCauseCode>;
 
 type RunRefusalSlug = (typeof RUN_REFUSAL_SLUGS)[number];
 
@@ -71,8 +73,8 @@ export interface RunRefusal {
 	readonly message: string;
 }
 
-function isRunRefusalSlug(slug: ErrorSlug): slug is RunRefusalSlug {
-	return (RUN_REFUSAL_SLUGS as ReadonlyArray<ErrorSlug>).includes(slug);
+function isRunRefusalSlug(slug: ErrorSlug | RunRefusalSlug): slug is RunRefusalSlug {
+	return (RUN_REFUSAL_SLUGS as ReadonlyArray<ErrorSlug | RunRefusalSlug>).includes(slug);
 }
 
 interface RunFailureState {
@@ -85,7 +87,7 @@ interface RunFailureState {
 const runFailureState = new AsyncLocalStorage<RunFailureState>();
 
 /** Keep the first refusal that carries a narrower slug than `not_started`; later ones do not displace it. */
-function noteRefusal(state: RunFailureState, slug: ErrorSlug | undefined, message: string): void {
+function noteRefusal(state: RunFailureState, slug: ErrorSlug | RunRefusalSlug | undefined, message: string): void {
 	if (state.refusal === undefined && slug !== undefined && isRunRefusalSlug(slug)) state.refusal = { slug, message };
 }
 
@@ -93,7 +95,7 @@ function noteRefusal(state: RunFailureState, slug: ErrorSlug | undefined, messag
  * Write a run diagnostic to stderr. `slug` is the C17 slug its producer gave it; written before run output starts,
  * a refusal slug becomes the exit-2 cause.
  */
-export function writeRunDiagnostic(text: string, slug?: ErrorSlug): void {
+export function writeRunDiagnostic(text: string, slug?: ErrorSlug | RunRefusalSlug): void {
 	// A diagnostic can quote a failure's message, and it reaches stderr and a turn_end frame's error alike (#446).
 	const shown = redactUrlCredentials(text);
 	const state = runFailureState.getStore();
@@ -123,11 +125,8 @@ export function writeRunRefusal(text: string, slug: RunRefusalSlug): void {
  * The cause of an exit-2 refusal before any work: the slug its producer gave it, or `not_started` for a refusal
  * with none narrower (`usage`, or no slug at all).
  */
-function startRefusalCause(refusal: { readonly slug?: ErrorSlug; readonly message: string } | undefined): {
-	code: RunCauseCode;
-	message?: string;
-} {
-	if (refusal?.slug === undefined || !isRunRefusalSlug(refusal.slug)) return { code: "not_started" };
+function startRefusalCause(refusal: RunRefusal | undefined): { code: RunCauseCode; message?: string } {
+	if (refusal === undefined) return { code: "not_started" };
 	return { code: refusal.slug, message: refusal.message };
 }
 
@@ -488,6 +487,8 @@ interface RunResultV2Request {
 	exitCode?: true;
 	/** `--full-usage`: each usage scope as the read model folded it, in place of the compact form (R2-F21). */
 	fullUsage?: true;
+	/** `--idempotency-key` (#106): keeps the envelope before it is written, or answers from the earlier run. */
+	keyed?: KeyedRun;
 }
 
 /** What the v1 frames told the v2 writer; the run itself still speaks v1 underneath. */
@@ -897,8 +898,12 @@ export async function withRunResultV2(request: RunResultV2Request, run: () => Pr
 			? []
 			: [{ code: "output_write_failed", path: outputTarget }];
 	};
-	const buildEnvelope = (code: number) =>
-		envelopeLines(code, writeOutputTarget(completionExitCode(code, request.exitCode === true)));
+	const buildEnvelope = (code: number): { lines: string; exitCode: number } => {
+		if (request.keyed?.repeated !== undefined) return request.keyed.repeated;
+		const out = envelopeLines(code, writeOutputTarget(completionExitCode(code, request.exitCode === true)));
+		request.keyed?.store(out.lines);
+		return out;
+	};
 	// A coordinated shutdown calls process.exit, which cannot await a flush or reach finish(): a successful run that
 	// ends that way still writes `-o` here. `--exit-code` decides success on this path too, and the process exits
 	// with the envelope's code whenever that differs (an unfinished completion, or a failed write).

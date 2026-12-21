@@ -2,7 +2,7 @@
 	"$schema": "https://json-schema.org/draft/2020-12/schema",
 	"$id": "urn:pancode:schema:run-result:3",
 	"title": "pancode run result (schema v3)",
-	"description": "The one document `run --output-format json` prints, and the last line (`run_end`) of `run --output-format stream-json`. Source of truth: RunResultEnvelopeV2 in src/cli/modes/run-json-schema-v2.ts.",
+	"description": "The one document `run --output-format json` prints, and the last line (`run_end`) of `run --output-format stream-json`. A repeated `--idempotency-key` start prints the first run's document, or a `run_status` line (`pancode help run --topics`) while that run has none. Source of truth: RunResultEnvelopeV2 in src/cli/modes/run-json-schema-v2.ts.",
 	"type": "object",
 	"required": [
 		"type",
@@ -232,6 +232,7 @@
 				"not_configured",
 				"schema_unsupported",
 				"session_live",
+				"idempotency_conflict",
 				"io",
 				"not_started",
 				"unscripted",
