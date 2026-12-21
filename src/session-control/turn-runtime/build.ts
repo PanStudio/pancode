@@ -206,6 +206,8 @@ function buildAgentRuntime(rt: TurnRuntimeScope, inputs: AgentBuildInputs): Agen
 		// Row 384 backstop: a provider that accepts the id and serves another model is refused at its first response.
 		refuseServedModelMismatch: () => modelRouteGuarded(localRuntime.runtimeResolution.runtime),
 		transcriptStreamFn: createTranscriptStream(scope, calls, watchdog),
+		// Every request goes out through engineMainStreamSimple, whose guards see the admitted input count.
+		delegateGuardsStream: true,
 		initialState: {
 			systemPrompt: fallbackIdentityPrompt(),
 			model,

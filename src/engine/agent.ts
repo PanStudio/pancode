@@ -73,11 +73,12 @@ export type EngineAgentOptions = Omit<AgentOptions, "streamFn"> & {
 	/** Native Pi transcript hook for production request adapters. */
 	transcriptStreamFn?: StreamFn;
 	/**
-	 * The delegate rewrites the transcript and sends through the engine registry, whose guard bounds tool arguments
-	 * against the request it actually sends. An agent-level guard would price the transcript before that rewrite: a
-	 * worker past its window before eviction got a 32-byte ceiling and lost its next tool call (cf1h-D3).
+	 * The delegate sends through the engine registry, whose own stages project prose and bound tool arguments against
+	 * the request it actually sends. A second guard here would price the transcript without the delegate's rewrite or
+	 * its measured input count: a worker past its window before eviction, and a main turn whose chars/4 estimate
+	 * overshot the provider's count, got a 32-byte ceiling and lost the next tool call (cf1h-D3).
 	 */
-	delegateGuardsToolArguments?: boolean;
+	delegateGuardsStream?: boolean;
 	/** Called immediately before each native stream delegate invocation. */
 	onStreamInvocation?: () => void;
 	/** One fail-closed decision per assistant batch, before any valid sibling's per-call guard. */
@@ -241,7 +242,7 @@ export function createEngineAgent(options: EngineAgentOptions = {}): EngineAgent
 	const {
 		streamFn,
 		transcriptStreamFn = engineStreamSimple,
-		delegateGuardsToolArguments = false,
+		delegateGuardsStream = false,
 		onStreamInvocation,
 		beforeToolBatch,
 		beforeStreamRequest,
@@ -260,19 +261,19 @@ export function createEngineAgent(options: EngineAgentOptions = {}): EngineAgent
 			pancodeProviderCompaction: () => providerCompactionPolicies.get(agent)?.() === true,
 			...(authResolvedByHost ? { pancodeAuthResolved: true } : {}),
 		} as typeof streamOptions;
-		// The engine registry's own stream functions already run prose and tool-argument guards in their relay; any custom
-		// streamFn or transcriptStreamFn needs them here unless the delegate already guards tool arguments.
-		const customDelegate =
-			streamFn !== undefined ||
-			(transcriptStreamFn !== engineStreamSimple && transcriptStreamFn !== engineMainStreamSimple);
+		// The engine registry's own stream functions already run the prose and tool-argument stages in their relay.
+		const unguarded =
+			!delegateGuardsStream &&
+			(streamFn !== undefined ||
+				(transcriptStreamFn !== engineStreamSimple && transcriptStreamFn !== engineMainStreamSimple));
 		const delegate = (guarded: typeof streamOptions) =>
 			streamFn ? streamFn(model, resolvedRequestContext(context), guarded) : transcriptStreamFn(model, context, guarded);
 		const open = () =>
 			relayStream(model, streamOptions, delegate, [
 				refuseServedModelMismatch?.(model) === true && servedModelMismatchStage(model.id),
 				unattachedStage(resolvedRequestContext(context).tools),
-				customDelegate && proseStage(model),
-				customDelegate && !delegateGuardsToolArguments && toolArgumentStage(model, context),
+				unguarded && proseStage(model),
+				unguarded && toolArgumentStage(model, context),
 			]);
 		const marker = normalizeContext(context)
 			.messages.map(providerCheckpointFromMessage)
