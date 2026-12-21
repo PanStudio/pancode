@@ -135,7 +135,7 @@
    voice, not an uppercase pill: the glyph's shape and the word carry the meaning, the tone only
    colours them. It also carries a detail, which can be a whole sentence or a path, so it wraps
    instead of deciding how wide the page is. */
-:is(.conversation, .projects) .status-mark {
+.conversation .status-mark {
 	flex-wrap: wrap;
 	align-items: baseline;
 	padding: 0;
@@ -150,12 +150,12 @@
 	min-width: 0;
 }
 /* A mark in the top bar is a short state, not a sentence: it keeps its width and the title truncates. */
-:is(.conversation, .projects) .wb-bar > .status-mark {
+.conversation .wb-bar > .status-mark {
 	flex: none;
 	white-space: nowrap;
 	overflow-wrap: normal;
 }
-:is(.conversation, .projects) .status-mark__glyph {
+.conversation .status-mark__glyph {
 	font-family: var(--font-mono);
 }
 /* The page-wide disclosure margin spaces settings forms; in the record every disclosure is a line and
@@ -680,40 +680,6 @@
 	font-size: var(--text-meta);
 	color: var(--ink-muted);
 	overflow-wrap: anywhere;
-}
-
-/* Health facts rendered at the point in the conversation they happened. */
-.turn-health,
-.session-health__rows {
-	list-style: none;
-	margin: 0;
-	padding: 0;
-	display: grid;
-	gap: var(--space-2);
-	font-size: var(--text-meta);
-}
-.turn-health li {
-	border-left: 2px solid var(--line-strong);
-	padding-left: var(--space-3);
-}
-
-/* Session chrome: the standing context warning and the provider strip. */
-.context-banner {
-	border: 1px solid var(--status-warn-line);
-	background: var(--status-warn-tint);
-	color: var(--status-warn-fg);
-	border-radius: var(--radius-md);
-	padding: var(--space-3) var(--space-4);
-	margin-block: var(--space-4);
-	font-size: var(--text-meta);
-}
-.session-health {
-	display: flex;
-	flex-wrap: wrap;
-	gap: var(--space-3);
-	align-items: baseline;
-	font-size: var(--text-meta);
-	color: var(--ink-muted);
 }
 
 .chat-empty {

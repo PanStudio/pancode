@@ -1,16 +1,5 @@
 /* SPDX-License-Identifier: LicenseRef-PanCode-1.0 */
 /* SPDX-FileCopyrightText: 2026 Anthony Kougkas */
-/* Scroll region and jump affordance for a transcript that follows its latest output. */
-
-.conversation__scroll {
-	flex: 1 1 0;
-	min-height: 0;
-	overflow: auto;
-	overscroll-behavior: contain;
-	scrollbar-gutter: stable;
-	contain: layout paint;
-}
-
 /* A region the reader has scrolled away from gives up a strip at its foot, and the jump control
    sits in that strip, so it never covers a line of the transcript. The region keeps its scroll
    offset as it shortens, so the text the reader is on does not move. */

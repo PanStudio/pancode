@@ -419,9 +419,6 @@
 	border-top: 1px solid var(--line);
 	font-size: var(--text-meta);
 }
-.fleet-runs--notices .fleet-run {
-	grid-template-columns: 10rem minmax(0, 1fr) auto;
-}
 .fleet-run__glyph {
 	font-family: var(--font-mono);
 	color: var(--ink-muted);
@@ -442,8 +439,7 @@
 }
 
 @media (max-width: 760px) {
-	.fleet-run,
-	.fleet-runs--notices .fleet-run {
+	.fleet-run {
 		grid-template-columns: minmax(0, 1fr);
 		gap: var(--space-1);
 	}

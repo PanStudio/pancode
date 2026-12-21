@@ -185,9 +185,6 @@
 	color: var(--ink-muted);
 	line-height: 1.5;
 }
-.settings-page__note {
-	color: var(--ink-muted);
-}
 .settings-page__links {
 	display: grid;
 	gap: var(--space-3);

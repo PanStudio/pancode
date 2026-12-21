@@ -33,11 +33,6 @@
 	font-size: var(--text-instrument);
 	color: var(--ink-muted);
 }
-.usage-introduction {
-	font-size: var(--text-reading);
-	margin: var(--space-5) 0 var(--space-5);
-	color: var(--ink-muted);
-}
 .usage-totals {
 	display: grid;
 	grid-template-columns: repeat(4, minmax(0, 1fr));
@@ -114,14 +109,6 @@
 }
 .usage-chart-footnote {
 	margin: var(--space-4) 0 0;
-}
-.usage-source-fact {
-	border-top: 1px solid var(--line);
-	margin-top: var(--space-4);
-	padding-top: var(--space-3);
-}
-.usage-source-fact h4 {
-	font-size: var(--text-instrument);
 }
 .usage-cache-evidence {
 	margin-block: var(--space-5);

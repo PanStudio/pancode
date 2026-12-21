@@ -339,19 +339,13 @@
 	margin-top: var(--space-1);
 }
 
-.machines-reason,
-.machines-confirm {
+.machines-reason {
 	background: var(--surface-sunken);
 	border-left: 2px solid var(--secondary);
 	padding: var(--space-4);
 	font-size: var(--text-instrument);
 	line-height: 1.65;
 	overflow-wrap: anywhere;
-}
-
-.machines-confirm h3 {
-	font: 24px var(--font-editorial);
-	margin: 0 0 var(--space-3);
 }
 
 .machines-actions {

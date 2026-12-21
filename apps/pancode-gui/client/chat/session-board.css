@@ -281,11 +281,6 @@
 	font-family: var(--font-mono);
 	font-variant-numeric: tabular-nums;
 }
-.drill__absent {
-	font-family: var(--font-ui);
-	font-style: italic;
-	color: var(--ink-muted);
-}
 
 .drill__rows {
 	display: grid;

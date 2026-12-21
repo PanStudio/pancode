@@ -7,7 +7,6 @@
 	--scrim: color-mix(in srgb, var(--pancode-black) var(--color-scrim), transparent);
 	--scrim-pane: color-mix(in srgb, var(--paper) 28%, transparent);
 	--pane-surface: var(--surface);
-	--glint: var(--ink);
 	--line-float: var(--line-strong);
 	--accent-line: color-mix(in srgb, var(--accent) 38%, var(--line));
 	--accent-glow: var(--accent-soft);
@@ -53,17 +52,11 @@
 	--leading-body: 1.55;
 	--leading-reading: 1.65;
 	--tracking-instrument: 0.1em;
-	--motion-instant: var(--motion-fast);
-	--motion-slow: var(--motion-base);
-	--ease-turn: cubic-bezier(0.65, 0, 0.35, 1);
 	--icon-stroke: 1.4px;
 	--icon-sm: 16px;
 	--icon-md: 20px;
 	--icon-lg: 24px;
 	--masthead-height: 58px;
-	--rail-width: 204px;
-	--rail-collapsed-width: 68px;
-	--reading-measure: 72ch;
 	--conversation-max: 1000px;
 
 	color-scheme: light;

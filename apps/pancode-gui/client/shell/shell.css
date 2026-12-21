@@ -306,17 +306,6 @@
 	display: flex;
 	gap: var(--space-1);
 }
-.wb-side__filter {
-	padding: 0 var(--space-1) var(--space-2);
-}
-.wb-side__filter input {
-	height: 30px;
-	padding: 0 var(--space-3);
-	font-size: var(--text-meta);
-	border: 1px solid var(--line);
-	border-radius: var(--radius-sm);
-	background: var(--wb-faint);
-}
 .wb-side__sections {
 	display: grid;
 	gap: var(--space-1);
@@ -504,18 +493,6 @@
 }
 .wb-task__menu {
 	flex: none;
-}
-.wb-dot {
-	width: 7px;
-	height: 7px;
-	border-radius: 50%;
-}
-.wb-dot--approval {
-	background: var(--action-line);
-	box-shadow: 0 0 0 3px color-mix(in srgb, var(--action-line) 24%, transparent);
-}
-.wb-dot--failed {
-	background: var(--status-fail-line);
 }
 .wb-more,
 .wb-link {
