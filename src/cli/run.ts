@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { readFileSync, realpathSync } from "node:fs";
+import { realpathSync } from "node:fs";
 import path from "node:path";
 import { performance } from "node:perf_hooks";
 import { canonicalJson } from "../core/canonical-json.js";
@@ -658,13 +658,22 @@ async function executeRunCommand(
 							skillPaths,
 							noSkills,
 							outputSchema,
-							answers: parsed.answersFile === undefined ? undefined : readFileSync(parsed.answersFile, "utf8"),
+							answers: answers?.text,
+							answersFile: undefined,
 							apiKey: undefined,
 							taskFile: undefined,
 							idempotencyKey: undefined,
 							idempotencyTtlSeconds: undefined,
 						});
-						if (!keyed.claim(request)) {
+						let claimed: boolean;
+						try {
+							claimed = keyed.claim(request);
+						} catch (error) {
+							const reason = error instanceof Error ? error.message : String(error);
+							writeRunDiagnostic(`pancode run: --idempotency-key: ${reason}\n`, "io");
+							return 2;
+						}
+						if (!claimed) {
 							writeRunDiagnostic(
 								"pancode run: --idempotency-key already names a different request; repeat that request exactly (task, flags and directory) or use a new key\n",
 								"idempotency_conflict",

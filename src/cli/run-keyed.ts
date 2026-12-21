@@ -4,9 +4,10 @@
  * `run --idempotency-key` (#106): one run per key. A start claims its key on disk before any model call, and a later
  * start with that key is answered from the claim, never by a second run.
  *
- * `keyed-runs/` under the state root holds two owner-only files per key, named by the key's digest: `<id>.json` is the
- * claim and `<id>.run-end.json` the run_end line as the run wrote it. A claim's mtime is when its process last said it was
- * alive. The handle is `<id>.<random>`. A key reads status only, so no status document and no conflict names the handle.
+ * `keyed-runs/` under the state root holds two owner-only files per key. `<id>.json`, named by the key's digest, is the
+ * claim, and `<id>.<digest of the handle>.run-end.json` the run_end line as the run wrote it, so a result never answers
+ * for another run under the same key. A claim's mtime is when its process last said it was alive. The handle is
+ * `<id>.<random>`. A key reads status only, so no status document and no conflict names the handle.
  */
 import { createHash, randomBytes } from "node:crypto";
 import { linkSync, readdirSync, readFileSync, rmSync, statSync, utimesSync } from "node:fs";
@@ -51,7 +52,8 @@ const digest = (text: string): string => createHash("sha256").update(text).diges
 const keyId = (key: string): string => digest(key).slice(0, 32);
 const storeDir = (): string => join(pancodeStatePath(), "keyed-runs");
 const claimPath = (id: string): string => join(storeDir(), `${id}.json`);
-const resultPath = (id: string): string => join(storeDir(), `${id}.run-end.json`);
+const resultName = (handle: string): string => `${handle.slice(0, 32)}.${digest(handle).slice(0, 32)}.run-end.json`;
+const resultPath = (handle: string): string => join(storeDir(), resultName(handle));
 
 function readIfPresent(file: string): string | null {
 	try {
@@ -62,9 +64,25 @@ function readIfPresent(file: string): string | null {
 	}
 }
 
+/** The claim on a key, or null when there is no file. A file that holds no claim throws: the key may have been used. */
 function readClaim(id: string): Claim | null {
 	const text = readIfPresent(claimPath(id));
-	return text === null ? null : (JSON.parse(text) as Claim);
+	if (text === null) return null;
+	let claim: Partial<Claim> | null = null;
+	try {
+		claim = JSON.parse(text) as Partial<Claim> | null;
+	} catch {
+		// Reported below with the file's name.
+	}
+	if (
+		typeof claim?.handle !== "string" ||
+		typeof claim.request !== "string" ||
+		typeof claim.owner?.host !== "string" ||
+		typeof claim.acceptedAt !== "string" ||
+		!Number.isFinite(claim.ttlMs)
+	)
+		throw new Error(`${claimPath(id)} is damaged; use a new key, or delete that file if its run may start again`);
+	return claim as Claim;
 }
 
 const statusLine = (fields: object): string =>
@@ -78,7 +96,7 @@ function readRecord(id: string): KeyedRunRecord | null {
 	if (claim === null) return null;
 	// Probed before the result is read: a process that is already gone stored its result first, so none means it died.
 	const owner = ownerState(claim.owner);
-	const line = readIfPresent(resultPath(id));
+	const line = readIfPresent(resultPath(claim.handle));
 	const end = line === null ? null : (JSON.parse(line) as RunResultEnvelopeV2);
 	const state = end !== null ? "finished" : owner === "alive" ? "running" : owner === "gone" ? "died" : "unreachable";
 	const lastAliveMs = statSync(claimPath(id), { throwIfNoEntry: false })?.mtimeMs ?? 0;
@@ -99,10 +117,26 @@ function readRecord(id: string): KeyedRunRecord | null {
 	return { claim, status, ending };
 }
 
-/** The result goes first: a claim left alone still blocks its key, but a result left alone would answer for the next run. */
-function forget(id: string): void {
-	rmSync(resultPath(id), { force: true });
-	rmSync(claimPath(id), { force: true });
+/** Delete claims past their retention, then the results and unfinished result writes that no claim left names. */
+function sweep(dir: string): void {
+	const names = readdirSync(dir);
+	const kept = new Map<string, string>();
+	for (const name of names) {
+		const id = /^([0-9a-f]{32})\.json$/u.exec(name)?.[1];
+		if (id === undefined) continue;
+		try {
+			const record = readRecord(id);
+			if (record === null) rmSync(claimPath(id), { force: true });
+			else kept.set(id, resultName(record.claim.handle));
+		} catch {
+			// A damaged record must not stop other keys, and all its files stay: nothing says which run they belong to.
+			kept.set(id, id);
+		}
+	}
+	for (const name of names) {
+		const id = /^\.?([0-9a-f]{32})\.[0-9a-f]{32}\.run-end\.json/u.exec(name)?.[1];
+		if (id !== undefined && !name.includes(kept.get(id) ?? "no claim")) rmSync(join(dir, name), { force: true });
+	}
 }
 
 /** `--status` and `--result`: print what is recorded and create nothing. */
@@ -176,16 +210,14 @@ export class KeyedRun {
 		makeDirectorySync(dir, 0o700);
 		// Exclusive creation alone cannot reuse a forgotten key: two starts could each remove the other's new claim.
 		return withStateFileLockSync(join(dir, "claims"), () => {
-			for (const name of readdirSync(dir)) {
-				const id = /^([0-9a-f]{32})\.json$/u.exec(name)?.[1];
-				if (id !== undefined && id !== this.#id && readRecord(id) === null) forget(id);
-			}
 			const earlier = readRecord(this.#id);
+			if (earlier === null) rmSync(claimPath(this.#id), { force: true });
+			sweep(dir);
 			if (earlier !== null) return earlier;
-			forget(this.#id);
 			const staged = join(dir, "claim.staged");
 			safeResourceWrite(staged, JSON.stringify(claim), { mode: 0o600 });
-			// A link never replaces a claim, so even a lock taken from its holder cannot start the run twice.
+			// A link refuses to replace a claim. If a stalled holder's lock was taken, that narrows the window for a second run
+			// but does not close it.
 			linkSync(staged, claimPath(this.#id));
 			rmSync(staged);
 			fsyncDirectory(dir);
@@ -200,7 +232,7 @@ export class KeyedRun {
 		this.#owed = undefined;
 		try {
 			// An uninstall, or another host that saw no sign of life, dropped the claim; the key may be reused by now.
-			if (readClaim(this.#id)?.handle === handle) safeResourceWrite(resultPath(this.#id), line, { mode: 0o600 });
+			if (readClaim(this.#id)?.handle === handle) safeResourceWrite(resultPath(handle), line, { mode: 0o600 });
 		} catch (error) {
 			process.stderr.write(
 				`pancode run: the keyed result could not be stored: ${error instanceof Error ? error.message : String(error)}\n`,

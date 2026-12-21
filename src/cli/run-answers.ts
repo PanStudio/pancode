@@ -206,7 +206,7 @@ function createScriptedAnswers(file: string, rules: ReadonlyArray<AnswerRule>): 
 }
 
 /** Read and validate an answers file before boot; a bad file is a usage error naming the offending entry. */
-export function loadScriptedAnswers(file: string): ScriptedAnswers | { error: string } {
+export function loadScriptedAnswers(file: string): (ScriptedAnswers & { readonly text: string }) | { error: string } {
 	const resolved = path.resolve(file);
 	let text: string;
 	try {
@@ -217,7 +217,7 @@ export function loadScriptedAnswers(file: string): ScriptedAnswers | { error: st
 		};
 	}
 	try {
-		return createScriptedAnswers(resolved, parseRunAnswersFile(text));
+		return { ...createScriptedAnswers(resolved, parseRunAnswersFile(text)), text };
 	} catch (error) {
 		if (error instanceof RunAnswersFileError) return { error: `--answers ${resolved}: ${error.message}` };
 		throw error;

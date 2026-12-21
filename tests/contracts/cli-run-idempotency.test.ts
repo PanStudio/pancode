@@ -3,14 +3,17 @@
 /** `run --idempotency-key` through the built CLI, against a provider that counts what it is asked (#106). */
 import { deepStrictEqual, match, ok, strictEqual } from "node:assert/strict";
 import { type ChildProcess, spawn } from "node:child_process";
+import { createHash } from "node:crypto";
 import { once } from "node:events";
-import { existsSync, mkdirSync, readdirSync, realpathSync, statSync, writeFileSync } from "node:fs";
+import { mkdirSync, readdirSync, readFileSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
 import { join } from "node:path";
 import { after, before, describe, test } from "node:test";
+import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { isAnswerDelivered } from "@pancode/sdk/run-result";
+import { processIsZombie } from "../../src/core/process-identity.js";
 import { runCli } from "../harness/headless-run.js";
 import { closeServer, readRequestBody } from "../harness/openai-compat-fixture.js";
 import { makeScratchHome } from "../harness/scratch-env.js";
@@ -18,6 +21,7 @@ import { makeScratchHome } from "../harness/scratch-env.js";
 const CLI = fileURLToPath(new URL("../../dist/cli/index.js", import.meta.url));
 const home = makeScratchHome("pancode-run-keyed-", { writeSettings: false });
 const workspace = join(home.dir, "repo");
+const store = join(realpathSync(home.dir), "state", "keyed-runs");
 const env = { ...process.env, ...home.env, NODE_ENV: "test", NO_COLOR: "1", PANCODE_TEST_OPENAI_KEY: "fixture-key" };
 
 /** Every completion asked for, as the task word its prompt carries, and the gates that hold a task's answers. */
@@ -69,9 +73,10 @@ const start = (key: string, task: string, ...flags: string[]) =>
 	runCli(args(key, task, ...flags), { env, cwd: workspace });
 const lookup = (flag: string, value: string) => runCli(["run", flag, value], { env, cwd: workspace });
 
-/** A start whose pipes the test closes itself. */
-function launch(key: string, task: string): ChildProcess {
-	return spawn(process.execPath, [CLI, ...args(key, task)], {
+/** A start whose pipes the test closes itself; `parent` is a command line that runs it instead of this process. */
+function launch(key: string, task: string, parent: string[] = []): ChildProcess {
+	const [command = "", ...rest] = [...parent, process.execPath, CLI, ...args(key, task)];
+	return spawn(command, rest, {
 		cwd: workspace,
 		env,
 		stdio: ["ignore", "pipe", "pipe"],
@@ -198,16 +203,22 @@ describe("run --idempotency-key", { concurrency: 7 }, () => {
 		strictEqual((await lookup("--result", "key:pair")).code, 2);
 	});
 
-	test("a stopped run and one whose process died are reported and never run again", async () => {
+	test("a stopped run and one whose process died are reported and never run again", async (t) => {
 		hold("task-stopped");
 		hold("task-died");
 		const stopped = launch("stopped", "task-stopped");
-		const died = launch("died", "task-died");
+		// Where /proc can tell, the dead run stays a zombie: its parent becomes a sleep that never reaps it.
+		const unreaped = process.platform === "linux";
+		const died = launch("died", "task-died", unreaped ? ["sh", "-c", '"$@" & exec sleep 300', "sh"] : []);
+		t.after(() => died.kill("SIGKILL"));
 		const diedHandle = await acceptedHandle(died);
 		await Promise.all([untilAsked("task-stopped"), untilAsked("task-died")]);
 		stopped.kill("SIGTERM");
-		died.kill("SIGKILL");
-		await Promise.all([once(stopped, "exit"), once(died, "exit")]);
+		const claim = readFileSync(join(store, `${diedHandle.slice(0, 32)}.json`), "utf8");
+		const { pid } = (JSON.parse(claim) as { owner: { pid: number } }).owner;
+		process.kill(pid, "SIGKILL");
+		if (unreaped) while (!processIsZombie(pid)) await sleep(20);
+		await Promise.all([once(stopped, "exit"), unreaped ? undefined : once(died, "exit")]);
 
 		const stoppedAgain = await start("stopped", "task-stopped");
 		strictEqual(stoppedAgain.code, 143, stoppedAgain.stderr);
@@ -256,9 +267,20 @@ describe("run --idempotency-key", { concurrency: 7 }, () => {
 		strictEqual(text.code, 2);
 		match(text.stderr, /--output-format json/u);
 
-		strictEqual((await start("modes", "task-modes")).code, 0);
-		const store = join(realpathSync(home.dir), "state", "keyed-runs");
-		ok(existsSync(store));
+		mkdirSync(store, { recursive: true, mode: 0o700 });
+		const damaged = ['{"handle":', "null"].map((text, index) => {
+			const file = join(store, `${createHash("sha256").update(`damaged-${index}`).digest("hex").slice(0, 32)}.json`);
+			writeFileSync(file, text, { mode: 0o600 });
+			return { key: `damaged-${index}`, file, text };
+		});
+		strictEqual((await start("modes", "task-modes")).code, 0, "another key's damaged claim stops nothing");
+		for (const { key, file, text } of damaged) {
+			const refused = await start(key, "task-damaged");
+			strictEqual(refused.code, 2, refused.stderr);
+			ok(refused.stderr.includes(file), refused.stderr);
+			strictEqual(readFileSync(file, "utf8"), text);
+		}
+		strictEqual(count("task-damaged"), 0);
 		strictEqual(statSync(store).mode & 0o777, 0o700);
 		for (const name of readdirSync(store)) {
 			// Another case may be storing or claiming at this moment, so a listed temporary file can be gone.

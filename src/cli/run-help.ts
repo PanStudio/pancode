@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { parseRunCliArgs } from "./args.js";
+import { handleRunStdoutErrors } from "./output-guard.js";
 import { answerRunLookup } from "./run-keyed.js";
 
 export const RUN_USAGE =
@@ -222,7 +223,10 @@ kept, and once accepted a refusal is kept too: use a new key to try again.
 A keyed run is kept for --idempotency-ttl after it ends or dies; a running one is
 never dropped, and an unreachable one is kept for at least 5 minutes after its
 last sign of life. After that --status and --result no longer find it, the next
-keyed start deletes its files, and its key starts a new run.
+keyed start deletes its files, and its key starts a new run. A host suspended for
+longer than a short --idempotency-ttl can lose its claim to a start on another
+host. On macOS and Windows a dead run whose process id was reused can read as
+running.
 
 The key reads only the status. The result needs the random handle, so a key may
 be logged and a handle should not be. Keys belong to one state directory, whose
@@ -276,8 +280,9 @@ tool event in the stream.
  */
 export function answerRunHelp(args: ReadonlyArray<string>): number | null {
 	const { help, lookup } = parseRunCliArgs(args);
+	if (lookup === undefined && !help) return null;
+	handleRunStdoutErrors((code) => process.exit(code));
 	if (lookup !== undefined) return answerRunLookup(lookup);
-	if (!help) return null;
 	process.stdout.write(RUN_HELP);
 	return 0;
 }
