@@ -54,9 +54,7 @@ main#main:focus-visible {
 		outline-offset: 2px;
 	}
 	.status-mark__glyph,
-	.connection-dot,
-	.trace-bar,
-	.trace-tool-span {
+	.trace-bar {
 		forced-color-adjust: none;
 	}
 }

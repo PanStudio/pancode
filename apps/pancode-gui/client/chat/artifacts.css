@@ -136,8 +136,7 @@
 	color: var(--muted);
 	font-size: var(--text-caption);
 }
-.project-trust__file,
-.pane-workspace-path {
+.project-trust__file {
 	overflow-wrap: anywhere;
 	font-family: var(--font-mono);
 	font-size: var(--text-caption);
@@ -232,11 +231,6 @@
 	flex-shrink: 0;
 	color: inherit;
 	text-underline-offset: 3px;
-}
-@media (max-width: 560px) {
-	.wb-chip__tokens:not(:only-child) {
-		display: none;
-	}
 }
 
 .artifacts__content img {

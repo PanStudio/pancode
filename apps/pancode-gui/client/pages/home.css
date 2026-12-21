@@ -99,7 +99,6 @@
 .newtask__composer,
 .newtask__starters,
 .newtask__error,
-.newtask__hint,
 .newtask__discard {
 	grid-column: 1 / -1;
 }
@@ -183,12 +182,6 @@
 }
 .newtask__discard {
 	justify-self: end;
-	color: var(--ink-muted);
-	font-size: var(--text-meta);
-}
-.newtask__hint {
-	margin: 0;
-	text-align: center;
 	color: var(--ink-muted);
 	font-size: var(--text-meta);
 }

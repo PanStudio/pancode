@@ -91,11 +91,6 @@
 	display: block;
 	margin-top: var(--space-2);
 }
-.inspection-log {
-	max-height: 560px;
-	overflow-y: auto;
-	overscroll-behavior: contain;
-}
 .trace-timing-missing {
 	font-size: var(--text-exact);
 	color: var(--ink-muted);
@@ -137,9 +132,6 @@
 	padding-left: var(--space-4);
 	margin-block: var(--space-4);
 }
-.evidence-trust-axes dt {
-	font-size: var(--text-meta);
-}
 .run-inspection [id] {
 	scroll-margin-top: calc(var(--masthead-height) + var(--space-4));
 }
@@ -155,23 +147,8 @@
 	.run-inspection .trace-lane > button {
 		min-height: 44px;
 	}
-	.inspection-log {
-		max-height: 440px;
-	}
 	.inspection-jumps {
 		gap: var(--space-2) var(--space-4);
-	}
-}
-
-.inspection-phase {
-	display: grid;
-	grid-template-columns: repeat(2, minmax(0, 1fr));
-	gap: var(--space-5);
-}
-@media (max-width: 850px) {
-	.inspection-phase {
-		grid-template-columns: minmax(0, 1fr);
-		gap: 0;
 	}
 }
 

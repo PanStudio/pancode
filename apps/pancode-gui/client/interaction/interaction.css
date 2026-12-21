@@ -80,39 +80,6 @@
 	display: inline;
 	padding: 0;
 }
-
-.drawer-layer {
-	position: fixed;
-	inset: 0;
-	z-index: var(--layer-modal);
-	display: flex;
-}
-.drawer-layer--end {
-	justify-content: flex-end;
-}
-.drawer-scrim {
-	position: absolute;
-	inset: 0;
-	background: var(--scrim);
-}
-.drawer {
-	position: relative;
-	display: grid;
-	grid-template-rows: auto minmax(0, 1fr);
-	width: min(360px, 88vw);
-	background: var(--overlay);
-	color: var(--ink);
-	border-inline: 1px solid var(--line-float);
-	box-shadow: var(--shadow-float);
-}
-
-.filter__query label {
-	color: var(--muted);
-	font-family: var(--font-mono);
-	font-size: var(--text-caption);
-	letter-spacing: 0.06em;
-	text-transform: uppercase;
-}
 /* The wrapper owns the focus ring so a composite field reads as one control. */
 .filter__field {
 	display: flex;
@@ -220,101 +187,6 @@
 }
 .palette__empty {
 	color: var(--muted);
-}
-
-.filter {
-	display: grid;
-	gap: var(--space-3);
-	padding: var(--space-4) 0;
-}
-.filter__query {
-	display: grid;
-	gap: var(--space-2);
-	max-width: 420px;
-}
-.filter__group {
-	display: flex;
-	flex-wrap: wrap;
-	align-items: center;
-	gap: var(--space-2) var(--space-3);
-}
-.filter__group-label {
-	color: var(--muted);
-	font-family: var(--font-mono);
-	font-size: var(--text-caption);
-	letter-spacing: 0.06em;
-	text-transform: uppercase;
-}
-.filter__chips {
-	display: flex;
-	flex-wrap: wrap;
-	gap: var(--space-2);
-}
-.filter__chip {
-	display: inline-flex;
-	align-items: center;
-	gap: var(--space-2);
-	min-height: 26px;
-	padding: var(--space-1) var(--space-2) var(--space-1) var(--space-2);
-	border: 1px solid var(--line);
-	border-radius: var(--radius-sm);
-	background: transparent;
-	color: var(--muted);
-	font-size: var(--text-instrument);
-	line-height: 1.2;
-	transition:
-		border-color var(--motion-fast) var(--ease-standard),
-		color var(--motion-fast) var(--ease-standard),
-		background var(--motion-fast) var(--ease-standard);
-}
-/* The pressed state is carried by the filled dot and the border, not by colour alone. */
-.filter__chip::before {
-	content: "";
-	width: 6px;
-	height: 6px;
-	border: 1px solid currentcolor;
-	border-radius: 50%;
-	flex: 0 0 auto;
-}
-.filter__chip[aria-pressed="true"] {
-	border-color: var(--accent);
-	background: var(--accent-soft);
-	color: var(--ink);
-}
-.filter__chip[aria-pressed="true"]::before {
-	background: var(--accent);
-	border-color: var(--accent);
-}
-.filter__chip small {
-	color: var(--muted);
-	font-family: var(--font-mono);
-	font-size: var(--text-caption);
-}
-.filter__chip[aria-pressed="true"] small {
-	color: var(--accent);
-}
-.filter__summary {
-	display: flex;
-	flex-wrap: wrap;
-	align-items: center;
-	justify-content: space-between;
-	gap: var(--space-2) var(--space-4);
-	padding-top: var(--space-2);
-	border-top: 1px solid var(--line);
-}
-.filter__summary p {
-	margin: 0;
-	color: var(--muted);
-	font-size: var(--text-instrument);
-}
-.filter__clear {
-	border: 0;
-	background: transparent;
-	color: var(--accent);
-	min-height: 26px;
-	padding: 0;
-	text-decoration: underline;
-	text-underline-offset: 3px;
 }
 
 /* The stack floats over the work instead of taking a row of the app layout: a row cost the workbench
@@ -522,7 +394,6 @@
 }
 
 @media (forced-colors: active) {
-	.filter__chip::before,
 	.notice__glyph,
 	.palette__option[data-active="true"] {
 		forced-color-adjust: none;

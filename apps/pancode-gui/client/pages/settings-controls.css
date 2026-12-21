@@ -14,8 +14,7 @@
 	background: var(--status-warn-tint);
 	color: var(--status-warn-fg);
 }
-.setting-group > h3,
-.setting-group > .setting-group__title {
+.setting-group > h3 {
 	font-family: var(--font-mono);
 	font-size: var(--text-instrument);
 	font-weight: 500;
@@ -124,14 +123,6 @@
 		grid-template-columns: minmax(0, 1fr);
 		gap: var(--space-3);
 	}
-}
-.inline-path {
-	display: inline;
-	padding: 0;
-	background: none;
-	font-family: var(--font-mono);
-	font-size: var(--text-meta);
-	overflow-wrap: anywhere;
 }
 .settings-write-scope {
 	padding: var(--space-4) var(--space-4) var(--space-3);

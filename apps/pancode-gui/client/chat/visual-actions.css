@@ -62,19 +62,6 @@
 		grid-template-columns: minmax(0, 1fr);
 	}
 }
-.visual-actions__more {
-	display: flex;
-	align-items: center;
-	justify-content: space-between;
-	width: 100%;
-	padding: var(--space-2) 0;
-	border: 0;
-	background: transparent;
-	color: inherit;
-	font: inherit;
-	letter-spacing: inherit;
-	text-transform: inherit;
-}
 .visual-actions__row {
 	display: flex;
 	align-items: center;

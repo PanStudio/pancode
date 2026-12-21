@@ -536,10 +536,6 @@
 	font-family: var(--font-mono);
 	text-align: center;
 }
-/* The approval dot sits in the same 14px cell as the mark, so every title starts on one edge. */
-.pane-agents li > .wb-dot {
-	margin-inline: var(--space-1);
-}
 .pane-agents li:has(a:hover) {
 	background: var(--wb-hover);
 }
@@ -571,20 +567,6 @@
 	background: var(--wb-faint);
 	font: var(--text-exact) / 1.5 var(--font-mono);
 	color: var(--ink);
-}
-.pane-hint--commands {
-	display: flex;
-	align-items: baseline;
-	gap: var(--space-2);
-	margin-top: var(--space-4);
-	font-size: var(--text-instrument);
-}
-.pane-hint--commands > .icon {
-	flex: none;
-	align-self: center;
-	width: var(--icon-sm);
-	height: var(--icon-sm);
-	color: var(--accent);
 }
 .pane-evidence {
 	display: grid;

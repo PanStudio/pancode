@@ -28,13 +28,12 @@ function assertWithinState(root: string, path: string): void {
 		throw new AppProblem("validation", "Session storage escapes its state directory.");
 }
 
+/** Below a directory already known to be inside, only a symlink can lead out, so nothing else is resolved. */
 function inspectTree(root: string, path: string, depth: number): void {
-	assertWithinState(root, path);
-	if (depth <= 0) return;
 	for (const child of readdirSync(path, { withFileTypes: true })) {
 		const target = join(path, child.name);
-		if (child.isDirectory()) inspectTree(root, target, depth - 1);
-		else assertWithinState(root, target);
+		if (child.isSymbolicLink()) assertWithinState(root, target);
+		else if (child.isDirectory() && depth > 1) inspectTree(root, target, depth - 1);
 	}
 }
 
@@ -43,7 +42,9 @@ export function preflightLedger() {
 	const state = pancodeStateDir(),
 		directory = join(state, "sessions");
 	if (!existsSync(directory)) return false;
-	inspectTree(realpathSync(state), directory, 3);
+	const root = realpathSync(state);
+	assertWithinState(root, directory);
+	inspectTree(root, directory, 3);
 	return true;
 }
 
@@ -56,6 +57,7 @@ function preflightWorkspaceLedger(cwd: string): boolean {
 	assertWithinState(root, sessions);
 	const bucket = join(sessions, cwdHash(cwd));
 	if (!existsSync(bucket)) return false;
+	assertWithinState(root, bucket);
 	inspectTree(root, bucket, 2);
 	return true;
 }
@@ -72,6 +74,7 @@ function preflightSessionLedger(cwd: string, id: string): string | null {
 	assertWithinState(root, bucket);
 	const sessionDir = join(bucket, id);
 	if (!existsSync(sessionDir)) return null;
+	assertWithinState(root, sessionDir);
 	inspectTree(root, sessionDir, 1);
 	return sessionDir;
 }

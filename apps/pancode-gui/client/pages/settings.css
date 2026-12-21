@@ -110,11 +110,6 @@
 .config-entries .trace-panel {
 	margin: 0;
 }
-.config-fact {
-	display: flex;
-	flex-wrap: wrap;
-	gap: 1rem;
-}
 .config-category {
 	margin-top: 2.5rem;
 }
@@ -332,11 +327,6 @@
 	padding: var(--space-5);
 	background: var(--well);
 	border-left: 2px solid var(--accent);
-}
-.routing-guide__title {
-	font-family: var(--font-editorial);
-	font-size: var(--text-h2);
-	font-weight: 700;
 }
 .routing-guide p {
 	margin-bottom: 0;

@@ -322,8 +322,7 @@
 	border-top: 1px solid var(--line);
 	padding-top: var(--space-4);
 }
-.mission__notice,
-.mission-card__error {
+.mission__notice {
 	color: var(--status-warn-fg);
 	font-size: var(--text-meta);
 }

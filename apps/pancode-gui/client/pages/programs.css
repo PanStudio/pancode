@@ -1,8 +1,5 @@
 /* SPDX-License-Identifier: LicenseRef-PanCode-1.0 */
 /* SPDX-FileCopyrightText: 2026 Anthony Kougkas */
-.toolchain-scope {
-	border-bottom: 1px solid var(--line);
-}
 .tool .tool-identity,
 .tool .tool-resolution {
 	min-width: 0;
