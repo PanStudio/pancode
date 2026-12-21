@@ -31,7 +31,7 @@ import { holdInlineMath, mathFenceAfter } from "./inline-math.js";
 
 const plainLexer = new Marked();
 
-// A replica of pi-tui 1.9.0's block LaTeX tokenizer (`tokenizeBlockLatex` in dist/components/markdown.js), which Pi
+// A replica of pi-tui 1.11.0's block LaTeX tokenizer (`tokenizeBlockLatex` in dist/components/markdown.js), which Pi
 // does not export. Only its block extent matters here, and it must move with the pi-tui pin.
 const TABLE_DELIMITER_ROW_REGEX = /^ {0,3}\|?[ \t]*:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)*\|?[ \t]*$/;
 function containsTableStart(source: string): boolean {
@@ -68,7 +68,8 @@ const latexLexer = new Marked().use({
 			name: "latexBlock",
 			level: "block",
 			start(source: string) {
-				const match = /(?:^|\n) {0,3}(?:\$\$|\\\[)/.exec(source);
+				const blankLine = /\n[ \t]*\n/.exec(source);
+				const match = /(?:^|\n) {0,3}(?:\$\$|\\\[)/.exec(blankLine ? source.slice(0, blankLine.index) : source);
 				return match ? match.index + (match[0].startsWith("\n") ? 1 : 0) : undefined;
 			},
 			tokenizer: latexBlock,

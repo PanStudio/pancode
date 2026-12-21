@@ -1,5 +1,5 @@
 diff --git a/dist/alt-screen-search.d.ts b/dist/alt-screen-search.d.ts
-index 7bdab98c02b263c26ae44bf70b41772d2c4a26b7..3e9bf40e6048a126918842d1552ea8022fd8f2cf 100644
+index 7bdab98..3e9bf40 100644
 --- a/dist/alt-screen-search.d.ts
 +++ b/dist/alt-screen-search.d.ts
 @@ -39,6 +39,7 @@ export declare class AltScreenSearchComponent implements Component, Focusable {
@@ -11,7 +11,7 @@ index 7bdab98c02b263c26ae44bf70b41772d2c4a26b7..3e9bf40e6048a126918842d1552ea802
      invalidate(): void;
      render(width: number): string[];
 diff --git a/dist/alt-screen-search.js b/dist/alt-screen-search.js
-index 29318b3224bb8346991569caa0fc6277fda4117b..b11f8b3bb5cd369907c625170c89df71d2cff42e 100644
+index 29318b3..b11f8b3 100644
 --- a/dist/alt-screen-search.js
 +++ b/dist/alt-screen-search.js
 @@ -205,6 +205,10 @@ export class AltScreenSearchComponent {
@@ -26,7 +26,7 @@ index 29318b3224bb8346991569caa0fc6277fda4117b..b11f8b3bb5cd369907c625170c89df71
          const previous = this.input.getValue();
          this.input.handleInput(data);
 diff --git a/dist/components/alt-screen-flash.js b/dist/components/alt-screen-flash.js
-index 129d94a2223d6957b2eb79962f65b3adbdd4e9fc..05357b515c3b23a1e3f75953eeeee09fa5a95714 100644
+index 129d94a..05357b5 100644
 --- a/dist/components/alt-screen-flash.js
 +++ b/dist/components/alt-screen-flash.js
 @@ -9,7 +9,12 @@ export class AltScreenFlashContainer {
@@ -56,7 +56,7 @@ index 129d94a2223d6957b2eb79962f65b3adbdd4e9fc..05357b515c3b23a1e3f75953eeeee09f
      }
      dispose() {
 diff --git a/dist/components/editor.d.ts b/dist/components/editor.d.ts
-index 577a578..886c0c7 100644
+index 38529d2..6eefe0d 100644
 --- a/dist/components/editor.d.ts
 +++ b/dist/components/editor.d.ts
 @@ -25,6 +25,7 @@ export declare function wordWrapLine(line: string, maxWidth: number, preSegmente
@@ -67,18 +67,16 @@ index 577a578..886c0c7 100644
  }
  export interface EditorOptions {
      paddingX?: number;
-@@ -43,6 +44,10 @@ export declare class Editor implements Component, Focusable {
+@@ -44,6 +45,8 @@ export declare class Editor implements Component, Focusable {
      private renderedVisibleLineCount;
      private renderedAutocompleteHeight;
      private scrollOffset;
 +    private userScrolled;
 +    private selectionAnchor;
-+    private wrapCache;
-+    private pasteVersion;
      borderColor: (str: string) => string;
      private autocompleteProvider?;
      private autocompleteTriggerCharacters;
-@@ -98,8 +103,42 @@ export declare class Editor implements Component, Focusable {
+@@ -101,8 +104,41 @@ export declare class Editor implements Component, Focusable {
      invalidate(): void;
      protected renderTopBorder(width: number, hiddenLineCount: number): string;
      protected renderBottomBorder(width: number, hiddenLineCount: number): string;
@@ -114,29 +112,26 @@ index 577a578..886c0c7 100644
 +    getSelectedText(): string;
 +    private extendSelection;
 +    private deleteSelectionInternal;
-+    private getWrappedLines;
      render(width: number): string[];
      handleMouse(event: TuiMouseEvent): TuiMouseEventResult | undefined;
 +    applyEdit(operation: "undo" | "deleteCharBackward" | "deleteCharForward" | "deleteWordBackward" | "deleteWordForward" | "deleteToLineStart" | "deleteToLineEnd"): void;
      handleInput(data: string): void;
-     private layoutText;
-     getText(): string;
+     /** Layout lines for rows `start` to `end` of `layout`, with the cursor on row `cursorRow`. */
+     private layoutRows;
 diff --git a/dist/components/editor.js b/dist/components/editor.js
-index 536dfcc..371c02a 100644
+index 9e1b748..fc3c7f1 100644
 --- a/dist/components/editor.js
 +++ b/dist/components/editor.js
-@@ -219,6 +219,10 @@ export class Editor {
+@@ -223,6 +223,8 @@ export class Editor {
      renderedAutocompleteHeight = 0;
      // Vertical scrolling support
      scrollOffset = 0;
 +    userScrolled = false;
 +    selectionAnchor = null;
-+    wrapCache = [];
-+    pasteVersion = 0;
      // Border color (can be changed dynamically)
      borderColor;
      // Autocomplete support
-@@ -338,6 +342,8 @@ export class Editor {
+@@ -346,6 +348,8 @@ export class Editor {
      }
      navigateHistory(direction) {
          this.lastAction = null;
@@ -145,7 +140,7 @@ index 536dfcc..371c02a 100644
          if (this.history.length === 0)
              return;
          const newIndex = this.historyIndex - direction; // Up(-1) increases index, Down(1) decreases
-@@ -380,12 +386,14 @@ export class Editor {
+@@ -390,6 +394,8 @@ export class Editor {
          this.setCursorCol(cursorPlacement === "start" ? 0 : this.state.lines[this.state.cursorLine]?.length || 0);
          // Reset scroll - render() will adjust to show cursor
          this.scrollOffset = 0;
@@ -154,14 +149,7 @@ index 536dfcc..371c02a 100644
          if (this.onChange) {
              this.onChange(this.getText());
          }
-     }
-     invalidate() {
--        // No cached state to invalidate currently
-+        this.wrapCache.length = 0;
-     }
-     renderTopBorder(width, hiddenLineCount) {
-         const border = hiddenLineCount > 0 ? createScrollBorder("↑", hiddenLineCount, width) : "─".repeat(width);
-@@ -395,6 +403,138 @@ export class Editor {
+@@ -405,6 +411,97 @@ export class Editor {
          const border = hiddenLineCount > 0 ? createScrollBorder("↓", hiddenLineCount, width) : "─".repeat(width);
          return this.borderColor(border);
      }
@@ -174,7 +162,7 @@ index 536dfcc..371c02a 100644
 +    getViewportMetrics() {
 +        const terminalRows = this.tui.terminal.rows;
 +        const maxVisibleLines = Math.max(5, Math.floor(terminalRows * 0.3));
-+        const totalVisualLines = this.buildVisualLineMap(this.lastWidth).length;
++        const totalVisualLines = this.getVisualLayout(this.lastWidth).rows.length;
 +        return {
 +            scrollOffset: this.scrollOffset,
 +            maxVisibleLines,
@@ -256,53 +244,12 @@ index 536dfcc..371c02a 100644
 +        this.userScrolled = false;
 +        return true;
 +    }
-+    getWrappedLines(width) {
-+        let slotIndex = this.wrapCache.findIndex((s) => s.width === width && s.pasteVersion === this.pasteVersion);
-+        let slot;
-+        if (slotIndex >= 0) {
-+            slot = this.wrapCache[slotIndex];
-+            if (slotIndex === 1) {
-+                this.wrapCache[1] = this.wrapCache[0];
-+                this.wrapCache[0] = slot;
-+            }
-+        }
-+        else {
-+            slot = { width, pasteVersion: this.pasteVersion, lines: [], visualLines: null };
-+            this.wrapCache.unshift(slot);
-+            if (this.wrapCache.length > 2)
-+                this.wrapCache.pop();
-+        }
-+        let changed = slot.lines.length !== this.state.lines.length;
-+        slot.lines.length = this.state.lines.length;
-+        for (let i = 0; i < this.state.lines.length; i++) {
-+            const line = this.state.lines[i] || "";
-+            const cached = slot.lines[i];
-+            if (cached && cached.text === line)
-+                continue;
-+            changed = true;
-+            const lineVisWidth = visibleWidth(line);
-+            let chunks;
-+            if (line.length === 0) {
-+                chunks = [{ text: "", startIndex: 0, endIndex: 0 }];
-+            }
-+            else if (lineVisWidth <= width) {
-+                chunks = [{ text: line, startIndex: 0, endIndex: line.length }];
-+            }
-+            else {
-+                chunks = wordWrapLine(line, width, [...this.segment(line, "grapheme")]);
-+            }
-+            slot.lines[i] = { text: line, chunks };
-+        }
-+        if (changed)
-+            slot.visualLines = null;
-+        return slot;
-+    }
      render(width) {
          const maxPadding = Math.max(0, Math.floor((width - 1) / 2));
          const paddingX = Math.min(this.paddingX, maxPadding);
-@@ -414,11 +554,13 @@ export class Editor {
-         if (cursorLineIndex === -1)
-             cursorLineIndex = 0;
+@@ -422,11 +519,13 @@ export class Editor {
+         const maxVisibleLines = Math.max(5, Math.floor(terminalRows * 0.3));
+         const cursorLineIndex = this.findCurrentVisualLine(layout);
          // Adjust scroll offset to keep cursor visible
 -        if (cursorLineIndex < this.scrollOffset) {
 -            this.scrollOffset = cursorLineIndex;
@@ -318,8 +265,8 @@ index 536dfcc..371c02a 100644
 +            }
          }
          // Clamp scroll offset to valid range
-         const maxScrollOffset = Math.max(0, layoutLines.length - maxVisibleLines);
-@@ -436,10 +578,38 @@ export class Editor {
+         const maxScrollOffset = Math.max(0, rowCount - maxVisibleLines);
+@@ -444,10 +543,38 @@ export class Editor {
          // hardware cursor for IME candidate-window placement even while
          // autocomplete (e.g. slash-command menu) is visible.
          const emitCursorMarker = this.focused;
@@ -358,7 +305,7 @@ index 536dfcc..371c02a 100644
              // Add cursor if this line has it
              if (layoutLine.hasCursor && layoutLine.cursorPos !== undefined) {
                  const before = displayText.slice(0, layoutLine.cursorPos);
-@@ -453,13 +623,13 @@ export class Editor {
+@@ -461,13 +588,13 @@ export class Editor {
                      const firstGrapheme = afterGraphemes[0]?.segment || "";
                      const restAfter = after.slice(firstGrapheme.length);
                      const cursor = renderFakeCursor(firstGrapheme);
@@ -374,7 +321,7 @@ index 536dfcc..371c02a 100644
                      lineVisibleWidth = lineVisibleWidth + 1;
                      // If cursor overflows content width into the padding, flag it
                      if (lineVisibleWidth > contentWidth && paddingX > 0) {
-@@ -467,11 +637,21 @@ export class Editor {
+@@ -475,11 +602,21 @@ export class Editor {
                      }
                  }
              }
@@ -396,8 +343,8 @@ index 536dfcc..371c02a 100644
 +            }));
          }
          // Render bottom border (with scroll indicator if more content below)
-         const linesBelow = layoutLines.length - (this.scrollOffset + visibleLines.length);
-@@ -544,12 +724,27 @@ export class Editor {
+         const linesBelow = rowCount - (this.scrollOffset + visibleLines.length);
+@@ -552,12 +689,27 @@ export class Editor {
              targetIndex = lastGraphemeIndex;
          this.state.cursorLine = visualLine.logicalLine;
          this.setCursorCol(visualLine.startCol + targetIndex);
@@ -425,7 +372,7 @@ index 536dfcc..371c02a 100644
      handleInput(data) {
          const kb = getKeybindings();
          // Handle character jump mode (awaiting next character to jump to)
-@@ -628,6 +823,44 @@ export class Editor {
+@@ -636,6 +788,44 @@ export class Editor {
                  // "submit" or "none": fall through to submit
              }
          }
@@ -470,7 +417,7 @@ index 536dfcc..371c02a 100644
          // Tab - trigger completion
          if (kb.matches(data, "tui.input.tab") && !this.autocompleteState) {
              this.handleTabCompletion();
-@@ -727,6 +960,7 @@ export class Editor {
+@@ -735,6 +925,7 @@ export class Editor {
          }
          // Arrow key navigation (with history support)
          if (kb.matches(data, "tui.editor.cursorUp")) {
@@ -478,7 +425,7 @@ index 536dfcc..371c02a 100644
              if (this.isOnFirstVisualLine() &&
                  (this.isEditorEmpty() || this.historyIndex > -1 || this.state.cursorCol === 0)) {
                  this.navigateHistory(-1);
-@@ -741,6 +975,7 @@ export class Editor {
+@@ -749,6 +940,7 @@ export class Editor {
              return;
          }
          if (kb.matches(data, "tui.editor.cursorDown")) {
@@ -486,170 +433,49 @@ index 536dfcc..371c02a 100644
              if (this.historyIndex > -1 && this.isOnLastVisualLine()) {
                  this.navigateHistory(1);
              }
-@@ -802,76 +1037,97 @@ export class Editor {
-                 text: "",
-                 hasCursor: true,
-                 cursorPos: 0,
-+                logicalLine: 0,
-+                chunkIndex: 0,
-+                startIndex: 0,
-+                endIndex: 0,
-+                isContinuation: false,
-+                tight: false,
-             });
-             return layoutLines;
-         }
--        // Process each logical line
--        for (let i = 0; i < this.state.lines.length; i++) {
--            const line = this.state.lines[i] || "";
-+        const wrappedSlot = this.getWrappedLines(contentWidth);
-+        // Process each logical line using the incremental wrap cache
-+        for (let i = 0; i < wrappedSlot.lines.length; i++) {
-+            const entry = wrappedSlot.lines[i];
-+            const line = entry.text;
-+            const chunks = entry.chunks;
-             const isCurrentLine = i === this.state.cursorLine;
--            const lineVisibleWidth = visibleWidth(line);
--            if (lineVisibleWidth <= contentWidth) {
--                // Line fits in one layout line
--                if (isCurrentLine) {
--                    layoutLines.push({
--                        text: line,
-+            if (chunks.length === 1) {
-+                const chunk = chunks[0];
-+                layoutLines.push(isCurrentLine
-+                    ? {
-+                        text: chunk.text,
-                         hasCursor: true,
-                         cursorPos: this.state.cursorCol,
--                    });
--                }
--                else {
--                    layoutLines.push({
--                        text: line,
-+                        logicalLine: i,
-+                        chunkIndex: 0,
-+                        startIndex: chunk.startIndex,
-+                        endIndex: chunk.endIndex,
-+                        isContinuation: false,
-+                        tight: false,
-+                    }
-+                    : {
-+                        text: chunk.text,
-                         hasCursor: false,
-+                        logicalLine: i,
-+                        chunkIndex: 0,
-+                        startIndex: chunk.startIndex,
-+                        endIndex: chunk.endIndex,
-+                        isContinuation: false,
-+                        tight: false,
-                     });
--                }
-+                continue;
+@@ -807,13 +999,39 @@ export class Editor {
+         const layoutLines = [];
+         for (let index = start; index < Math.min(end, layout.rows.length); index++) {
+             const row = layout.rows[index];
++            const logicalLine = row.logicalLine;
++            const chunkIndex = index - (layout.firstRows[logicalLine] ?? index);
++            const isContinuation = chunkIndex > 0;
++            const logicalText = this.state.lines[logicalLine] || "";
++            const tight = isContinuation && (row.startCol === 0 || !isWhitespaceChar(logicalText[row.startCol - 1] || ""));
++            const startIndex = row.startCol;
++            const endIndex = row.startCol + row.length;
+             if (index !== cursorRow) {
+-                layoutLines.push({ text: row.text, hasCursor: false });
++                layoutLines.push({
++                    text: row.text,
++                    hasCursor: false,
++                    logicalLine,
++                    chunkIndex,
++                    startIndex,
++                    endIndex,
++                    isContinuation,
++                    tight,
++                });
+                 continue;
              }
--            else {
--                // Line needs wrapping - use word-aware wrapping
--                const chunks = wordWrapLine(line, contentWidth, [...this.segment(line, "grapheme")]);
--                for (let chunkIndex = 0; chunkIndex < chunks.length; chunkIndex++) {
--                    const chunk = chunks[chunkIndex];
--                    if (!chunk)
--                        continue;
--                    const cursorPos = this.state.cursorCol;
--                    const isLastChunk = chunkIndex === chunks.length - 1;
--                    // Determine if cursor is in this chunk
--                    // For word-wrapped chunks, we need to handle the case where
--                    // cursor might be in trimmed whitespace at end of chunk
--                    let hasCursorInChunk = false;
--                    let adjustedCursorPos = 0;
--                    if (isCurrentLine) {
--                        if (isLastChunk) {
--                            // Last chunk: cursor belongs here if >= startIndex
--                            hasCursorInChunk = cursorPos >= chunk.startIndex;
-+            for (let chunkIndex = 0; chunkIndex < chunks.length; chunkIndex++) {
-+                const chunk = chunks[chunkIndex];
-+                if (!chunk)
-+                    continue;
-+                const cursorPos = this.state.cursorCol;
-+                const isLastChunk = chunkIndex === chunks.length - 1;
-+                const isContinuation = chunkIndex > 0;
-+                const tight = isContinuation && (chunk.startIndex === 0 || !isWhitespaceChar(line[chunk.startIndex - 1] || ""));
-+                let hasCursorInChunk = false;
-+                let adjustedCursorPos = 0;
-+                if (isCurrentLine) {
-+                    if (isLastChunk) {
-+                        hasCursorInChunk = cursorPos >= chunk.startIndex;
-+                        adjustedCursorPos = cursorPos - chunk.startIndex;
-+                    }
-+                    else {
-+                        hasCursorInChunk = cursorPos >= chunk.startIndex && cursorPos < chunk.endIndex;
-+                        if (hasCursorInChunk) {
-                             adjustedCursorPos = cursorPos - chunk.startIndex;
--                        }
--                        else {
--                            // Non-last chunk: cursor belongs here if in range [startIndex, endIndex)
--                            // But we need to handle the visual position in the trimmed text
--                            hasCursorInChunk = cursorPos >= chunk.startIndex && cursorPos < chunk.endIndex;
--                            if (hasCursorInChunk) {
--                                adjustedCursorPos = cursorPos - chunk.startIndex;
--                                // Clamp to text length (in case cursor was in trimmed whitespace)
--                                if (adjustedCursorPos > chunk.text.length) {
--                                    adjustedCursorPos = chunk.text.length;
--                                }
-+                            if (adjustedCursorPos > chunk.text.length) {
-+                                adjustedCursorPos = chunk.text.length;
-                             }
-                         }
-                     }
--                    if (hasCursorInChunk) {
--                        layoutLines.push({
--                            text: chunk.text,
--                            hasCursor: true,
--                            cursorPos: adjustedCursorPos,
--                        });
--                    }
--                    else {
--                        layoutLines.push({
--                            text: chunk.text,
--                            hasCursor: false,
--                        });
--                    }
-+                }
-+                if (hasCursorInChunk) {
-+                    layoutLines.push({
-+                        text: chunk.text,
-+                        hasCursor: true,
-+                        cursorPos: adjustedCursorPos,
-+                        logicalLine: i,
-+                        chunkIndex,
-+                        startIndex: chunk.startIndex,
-+                        endIndex: chunk.endIndex,
-+                        isContinuation,
-+                        tight,
-+                    });
-+                }
-+                else {
-+                    layoutLines.push({
-+                        text: chunk.text,
-+                        hasCursor: false,
-+                        logicalLine: i,
-+                        chunkIndex,
-+                        startIndex: chunk.startIndex,
-+                        endIndex: chunk.endIndex,
-+                        isContinuation,
-+                        tight,
-+                    });
-                 }
-             }
+             // A cursor column outside the row (a provider may set one past the line end) is drawn at the row edge.
+             const cursorPos = Math.max(0, Math.min(this.state.cursorCol - row.startCol, row.text.length));
+-            layoutLines.push({ text: row.text, hasCursor: true, cursorPos });
++            layoutLines.push({
++                text: row.text,
++                hasCursor: true,
++                cursorPos,
++                logicalLine,
++                chunkIndex,
++                startIndex,
++                endIndex,
++                isContinuation,
++                tight,
++            });
          }
-@@ -912,6 +1168,7 @@ export class Editor {
-         }
-         this.pastes.clear();
-         this.pasteCounter = 0;
-+        this.pasteVersion++;
-         this.setTextInternal(normalized);
+         return layoutLines;
      }
-     /**
-@@ -926,6 +1183,10 @@ export class Editor {
+@@ -866,6 +1084,10 @@ export class Editor {
          this.pushUndoSnapshot();
          this.lastAction = null;
          this.exitHistoryBrowsing();
@@ -660,7 +486,7 @@ index 536dfcc..371c02a 100644
          this.insertTextAtCursorInternal(text);
      }
      /**
-@@ -944,6 +1205,7 @@ export class Editor {
+@@ -884,6 +1106,7 @@ export class Editor {
      insertTextAtCursorInternal(text) {
          if (!text)
              return;
@@ -668,7 +494,7 @@ index 536dfcc..371c02a 100644
          // Normalize line endings and tabs
          const normalized = this.normalizeText(text);
          const insertedLines = normalized.split("\n");
-@@ -979,17 +1241,22 @@ export class Editor {
+@@ -919,17 +1142,22 @@ export class Editor {
      // All the editor methods from before...
      insertCharacter(char, skipUndoCoalescing) {
          this.exitHistoryBrowsing();
@@ -692,7 +518,7 @@ index 536dfcc..371c02a 100644
          const line = this.state.lines[this.state.cursorLine] || "";
          const before = line.slice(0, this.state.cursorCol);
          const after = line.slice(this.state.cursorCol);
-@@ -1034,7 +1301,11 @@ export class Editor {
+@@ -972,7 +1200,11 @@ export class Editor {
          this.cancelAutocomplete();
          this.exitHistoryBrowsing();
          this.lastAction = null;
@@ -704,15 +530,7 @@ index 536dfcc..371c02a 100644
          // Some terminals (e.g. tmux popups with extended-keys-format=csi-u) re-encode
          // control bytes inside bracketed paste as CSI-u Ctrl+<letter> sequences
          // (ESC [ <codepoint> ; 5 u). Decode those back to their literal byte so the
-@@ -1073,6 +1344,7 @@ export class Editor {
-             this.pasteCounter++;
-             const pasteId = this.pasteCounter;
-             this.pastes.set(pasteId, filteredText);
-+            this.pasteVersion++;
-             // Insert marker like "[paste #1 +123 lines]" or "[paste #1 1234 chars]"
-             const marker = pastedLines.length > 10
-                 ? `[paste #${pasteId} +${pastedLines.length} lines]`
-@@ -1092,7 +1364,11 @@ export class Editor {
+@@ -1030,7 +1262,11 @@ export class Editor {
          this.cancelAutocomplete();
          this.exitHistoryBrowsing();
          this.lastAction = null;
@@ -724,11 +542,8 @@ index 536dfcc..371c02a 100644
          const currentLine = this.state.lines[this.state.cursorLine] || "";
          const before = currentLine.slice(0, this.state.cursorCol);
          const after = currentLine.slice(this.state.cursorCol);
-@@ -1124,8 +1400,11 @@ export class Editor {
-         this.state = { lines: [""], cursorLine: 0, cursorCol: 0 };
-         this.pastes.clear();
+@@ -1067,6 +1303,8 @@ export class Editor {
          this.pasteCounter = 0;
-+        this.pasteVersion++;
          this.exitHistoryBrowsing();
          this.scrollOffset = 0;
 +        this.userScrolled = false;
@@ -736,7 +551,7 @@ index 536dfcc..371c02a 100644
          this.undoStack.clear();
          this.lastAction = null;
          if (this.onChange)
-@@ -1136,6 +1415,18 @@ export class Editor {
+@@ -1077,6 +1315,18 @@ export class Editor {
      handleBackspace() {
          this.exitHistoryBrowsing();
          this.lastAction = null;
@@ -755,15 +570,7 @@ index 536dfcc..371c02a 100644
          if (this.state.cursorCol > 0) {
              this.pushUndoSnapshot();
              // Delete grapheme before cursor (handles emojis, combining characters, etc.)
-@@ -1151,6 +1442,7 @@ export class Editor {
-                 const targetId = Number(isPastedSegmented[1]);
-                 this.pastes.delete(targetId);
-                 this.pasteCounter--;
-+                this.pasteVersion++;
-                 // Shift registry entries down in ascending id order, independent
-                 // of marker order in the text ([paste #3] becomes [paste #2] when
-                 // [paste #1] is removed).
-@@ -1212,12 +1504,14 @@ export class Editor {
+@@ -1153,12 +1403,14 @@ export class Editor {
          this.state.cursorCol = col;
          this.preferredVisualCol = null;
          this.snappedFromCursorCol = null;
@@ -773,12 +580,12 @@ index 536dfcc..371c02a 100644
       * Move cursor to a target visual line, applying sticky column logic.
       * Shared by moveCursor() and pageScroll().
       */
-     moveToVisualLine(visualLines, currentVisualLine, targetVisualLine) {
+     moveToVisualLine(layout, currentVisualLine, targetVisualLine) {
 +        this.userScrolled = false;
+         const visualLines = layout.rows;
          const currentVL = visualLines[currentVisualLine];
          const targetVL = visualLines[targetVisualLine];
-         if (!(currentVL && targetVL))
-@@ -1329,17 +1623,23 @@ export class Editor {
+@@ -1271,17 +1523,23 @@ export class Editor {
          this.preferredVisualCol = null;
          return result;
      }
@@ -804,7 +611,7 @@ index 536dfcc..371c02a 100644
          const currentLine = this.state.lines[this.state.cursorLine] || "";
          if (this.state.cursorCol > 0) {
              this.pushUndoSnapshot();
-@@ -1368,6 +1668,8 @@ export class Editor {
+@@ -1310,6 +1568,8 @@ export class Editor {
      }
      deleteToEndOfLine() {
          this.exitHistoryBrowsing();
@@ -813,7 +620,7 @@ index 536dfcc..371c02a 100644
          const currentLine = this.state.lines[this.state.cursorLine] || "";
          if (this.state.cursorCol < currentLine.length) {
              this.pushUndoSnapshot();
-@@ -1393,6 +1695,8 @@ export class Editor {
+@@ -1335,6 +1595,8 @@ export class Editor {
      }
      deleteWordBackwards() {
          this.exitHistoryBrowsing();
@@ -822,7 +629,7 @@ index 536dfcc..371c02a 100644
          const currentLine = this.state.lines[this.state.cursorLine] || "";
          // If at start of line, behave like backspace at column 0 (merge with previous line)
          if (this.state.cursorCol === 0) {
-@@ -1429,6 +1733,8 @@ export class Editor {
+@@ -1371,6 +1633,8 @@ export class Editor {
      }
      deleteWordForward() {
          this.exitHistoryBrowsing();
@@ -831,7 +638,7 @@ index 536dfcc..371c02a 100644
          const currentLine = this.state.lines[this.state.cursorLine] || "";
          // If at end of line, merge with next line (delete the newline)
          if (this.state.cursorCol >= currentLine.length) {
-@@ -1463,6 +1769,18 @@ export class Editor {
+@@ -1405,6 +1669,18 @@ export class Editor {
      handleForwardDelete() {
          this.exitHistoryBrowsing();
          this.lastAction = null;
@@ -850,51 +657,9 @@ index 536dfcc..371c02a 100644
          const currentLine = this.state.lines[this.state.cursorLine] || "";
          if (this.state.cursorCol < currentLine.length) {
              this.pushUndoSnapshot();
-@@ -1511,29 +1829,21 @@ export class Editor {
-      * - length: length of this visual line segment
-      */
-     buildVisualLineMap(width) {
-+        const slot = this.getWrappedLines(width);
-+        if (slot.visualLines !== null)
-+            return slot.visualLines;
-         const visualLines = [];
--        for (let i = 0; i < this.state.lines.length; i++) {
--            const line = this.state.lines[i] || "";
--            const lineVisWidth = visibleWidth(line);
--            if (line.length === 0) {
--                // Empty line still takes one visual line
--                visualLines.push({ logicalLine: i, startCol: 0, length: 0 });
--            }
--            else if (lineVisWidth <= width) {
--                visualLines.push({ logicalLine: i, startCol: 0, length: line.length });
--            }
--            else {
--                // Line needs wrapping - use word-aware wrapping
--                const chunks = wordWrapLine(line, width, [...this.segment(line, "grapheme")]);
--                for (const chunk of chunks) {
--                    visualLines.push({
--                        logicalLine: i,
--                        startCol: chunk.startIndex,
--                        length: chunk.endIndex - chunk.startIndex,
--                    });
--                }
-+        for (let i = 0; i < slot.lines.length; i++) {
-+            const chunks = slot.lines[i].chunks;
-+            for (const chunk of chunks) {
-+                visualLines.push({
-+                    logicalLine: i,
-+                    startCol: chunk.startIndex,
-+                    length: chunk.endIndex - chunk.startIndex,
-+                });
-             }
-         }
-+        slot.visualLines = visualLines;
-         return visualLines;
-     }
-     /**
-@@ -1560,8 +1870,22 @@ export class Editor {
-     findCurrentVisualLine(visualLines) {
-         return this.findVisualLineAt(visualLines, this.state.cursorLine, this.state.cursorCol);
+@@ -1509,8 +1785,22 @@ export class Editor {
+     findCurrentVisualLine(layout) {
+         return this.findVisualLineAt(layout, this.state.cursorLine, this.state.cursorCol);
      }
 -    moveCursor(deltaLine, deltaCol) {
 +    moveCursor(deltaLine, deltaCol, keepSelection = false) {
@@ -913,10 +678,10 @@ index 536dfcc..371c02a 100644
 +                return;
 +            }
 +        }
-         const visualLines = this.buildVisualLineMap(this.lastWidth);
-         const currentVisualLine = this.findCurrentVisualLine(visualLines);
-         if (deltaLine !== 0) {
-@@ -1627,6 +1951,8 @@ export class Editor {
+         const layout = this.getVisualLayout(this.lastWidth);
+         const visualLines = layout.rows;
+         const currentVisualLine = this.findCurrentVisualLine(layout);
+@@ -1577,6 +1867,8 @@ export class Editor {
       */
      pageScroll(direction) {
          this.lastAction = null;
@@ -924,10 +689,10 @@ index 536dfcc..371c02a 100644
 +        this.selectionAnchor = null;
          const terminalRows = this.tui.terminal.rows;
          const pageSize = Math.max(5, Math.floor(terminalRows * 0.3));
-         const visualLines = this.buildVisualLineMap(this.lastWidth);
-@@ -1634,8 +1960,11 @@ export class Editor {
-         const targetVisualLine = Math.max(0, Math.min(visualLines.length - 1, currentVisualLine + direction * pageSize));
-         this.moveToVisualLine(visualLines, currentVisualLine, targetVisualLine);
+         const layout = this.getVisualLayout(this.lastWidth);
+@@ -1584,8 +1876,11 @@ export class Editor {
+         const targetVisualLine = Math.max(0, Math.min(layout.rows.length - 1, currentVisualLine + direction * pageSize));
+         this.moveToVisualLine(layout, currentVisualLine, targetVisualLine);
      }
 -    moveWordBackwards() {
 +    moveWordBackwards(keepSelection = false) {
@@ -938,7 +703,7 @@ index 536dfcc..371c02a 100644
          const currentLine = this.state.lines[this.state.cursorLine] || "";
          // If at start of line, move to end of previous line
          if (this.state.cursorCol === 0) {
-@@ -1657,6 +1986,8 @@ export class Editor {
+@@ -1607,6 +1902,8 @@ export class Editor {
      yank() {
          if (this.killRing.length === 0)
              return;
@@ -947,7 +712,7 @@ index 536dfcc..371c02a 100644
          this.pushUndoSnapshot();
          const text = this.killRing.peek();
          this.insertYankedText(text);
-@@ -1670,6 +2001,8 @@ export class Editor {
+@@ -1620,6 +1917,8 @@ export class Editor {
          // Only works if we just yanked and have more than one entry
          if (this.lastAction !== "yank" || this.killRing.length <= 1)
              return;
@@ -956,17 +721,16 @@ index 536dfcc..371c02a 100644
          this.pushUndoSnapshot();
          // Delete the previously yanked text (still at end of ring before rotation)
          this.deleteYankedText();
-@@ -1763,6 +2096,9 @@ export class Editor {
+@@ -1714,6 +2013,8 @@ export class Editor {
          Object.assign(this.state, snapshot.state);
          this.pastes = snapshot.pastes;
          this.pasteCounter = snapshot.pasteCounter;
-+        this.pasteVersion++;
 +        this.userScrolled = false;
 +        this.selectionAnchor = null;
          this.lastAction = null;
          this.preferredVisualCol = null;
          if (this.onChange) {
-@@ -1775,6 +2111,8 @@ export class Editor {
+@@ -1726,6 +2027,8 @@ export class Editor {
       */
      jumpToChar(char, direction) {
          this.lastAction = null;
@@ -975,7 +739,7 @@ index 536dfcc..371c02a 100644
          const isForward = direction === "forward";
          const lines = this.state.lines;
          const end = isForward ? lines.length : -1;
-@@ -1797,8 +2135,11 @@ export class Editor {
+@@ -1748,8 +2051,11 @@ export class Editor {
          }
          // No match found - cursor stays in place
      }
@@ -989,7 +753,7 @@ index 536dfcc..371c02a 100644
          // If at end of line, move to start of next line
          if (this.state.cursorCol >= currentLine.length) {
 diff --git a/dist/components/input.d.ts b/dist/components/input.d.ts
-index 8a75e5b767da13edfaef6e40e54a4fb5f284f64c..7cabccbb4a488777ff9b368c2cf9ac147b897b89 100644
+index 8a75e5b..7cabccb 100644
 --- a/dist/components/input.d.ts
 +++ b/dist/components/input.d.ts
 @@ -3,6 +3,8 @@ export interface InputOptions {
@@ -1010,7 +774,7 @@ index 8a75e5b767da13edfaef6e40e54a4fb5f284f64c..7cabccbb4a488777ff9b368c2cf9ac14
      handleMouse(event: TuiMouseEvent): TuiMouseEventResult | undefined;
      private insertCharacter;
 diff --git a/dist/components/input.js b/dist/components/input.js
-index 755a3c78b5ab638fe211de04f1eb5c8cfb172b6a..1ebad2d09d8fa2fd765367197fe0bbf64d5c6665 100644
+index 755a3c7..1ebad2d 100644
 --- a/dist/components/input.js
 +++ b/dist/components/input.js
 @@ -32,6 +32,8 @@ export class Input {
@@ -1050,7 +814,7 @@ index 755a3c78b5ab638fe211de04f1eb5c8cfb172b6a..1ebad2d09d8fa2fd765367197fe0bbf6
          // Handle bracketed paste mode
          // Start of paste: \x1b[200~
 diff --git a/dist/layout.js b/dist/layout.js
-index 8b8ffcf18dda28a1d94814dad40b10568196b450..0d96c329b9462ee08c6a9ef8845492539fcc88ce 100644
+index 8b8ffcf..0d96c32 100644
 --- a/dist/layout.js
 +++ b/dist/layout.js
 @@ -4,6 +4,26 @@ import { cropKittyImageLine, getKittyImageMetadata, getMaxKittyImageRows, isImag
@@ -1155,7 +919,7 @@ index 8b8ffcf18dda28a1d94814dad40b10568196b450..0d96c329b9462ee08c6a9ef884549253
                  screen[row] = compositeTuiLine(screen[row] ?? "", line, box.rect.x, box.rect.width, totalWidth);
              }
 diff --git a/dist/tui-alt-screen.d.ts b/dist/tui-alt-screen.d.ts
-index e1f117f6d6b731aa0f29ddeca084c34172484c3d..911ede5b0bbabadacfc8c5e4d786ce3667efd3df 100644
+index e1f117f..911ede5 100644
 --- a/dist/tui-alt-screen.d.ts
 +++ b/dist/tui-alt-screen.d.ts
 @@ -109,11 +109,13 @@ export declare class TuiAltScreen extends TuiBase implements ViewportTUI {
@@ -1216,7 +980,7 @@ index e1f117f6d6b731aa0f29ddeca084c34172484c3d..911ede5b0bbabadacfc8c5e4d786ce36
      private copyTextToClipboard;
      private applySearchTextHighlight;
 diff --git a/dist/tui-alt-screen.js b/dist/tui-alt-screen.js
-index 00161ec9766382c4abdfa85a080b2d76480d01bc..01e3d630720d1372fef81fad8fe9f7295d38904e 100644
+index 00161ec..01e3d63 100644
 --- a/dist/tui-alt-screen.js
 +++ b/dist/tui-alt-screen.js
 @@ -32,7 +32,8 @@ const COPY_ERROR_FLASH_DURATION_MS = 5000;
@@ -1470,238 +1234,177 @@ index 00161ec9766382c4abdfa85a080b2d76480d01bc..01e3d630720d1372fef81fad8fe9f729
                  buffer += `\x1b[${row + 1};1H\x1b[2K${preparedKittyScreen.lines[row] ?? ""}`;
              }
 diff --git a/dist/tui-main-screen.d.ts b/dist/tui-main-screen.d.ts
-index 6ab7f63586dfa034ec6c30a40d475909d2d950e2..17f8278d77842cd7926fe9514c47319bdc28c5fd 100644
+index fe341f7..0b67ccf 100644
 --- a/dist/tui-main-screen.d.ts
 +++ b/dist/tui-main-screen.d.ts
-@@ -21,6 +21,10 @@ export declare class TuiMainScreen extends TuiBase implements TUI {
+@@ -24,6 +24,8 @@ export declare class TuiMainScreen extends TuiBase implements TUI {
      private previousViewportTop;
      captureRenderState(): TuiMainScreenRenderState;
      restoreRenderState(state: TuiMainScreenRenderState): void;
-+    /** PanCode patch: rows taken from the previous frame without comparing them, during a frame. */
-+    protected keptLeadingRows: number;
 +    /** PanCode patch: leading rows of this frame's root rows that are the very strings of the previous frame's. */
-+    protected keptRenderedRows(lines: string[]): number;
++    protected keptRenderedRows(lines: readonly string[]): number;
      protected resetRenderState(): void;
      protected beforeTerminalStop(options: TuiStopOptions): void;
-     private collectKittyImageIds;
+     /**
 diff --git a/dist/tui-main-screen.js b/dist/tui-main-screen.js
-index 0040e19c95788ffe95ab1e369f6a364edac1a1e0..b93c383fc83d0cf23c9c9061f2949e8efe24247a 100644
+index 83b480a..82d14c9 100644
 --- a/dist/tui-main-screen.js
 +++ b/dist/tui-main-screen.js
-@@ -2,8 +2,9 @@ import * as fs from "node:fs";
- import * as os from "node:os";
- import * as path from "node:path";
- import { deleteKittyImage, isImageLine } from "./terminal-image.js";
--import { TuiBase } from "./tui.js";
--import { visibleWidth } from "./utils.js";
-+import { CURSOR_MARKER, TuiBase } from "./tui.js";
-+import { normalizeTerminalOutput, visibleWidth } from "./utils.js";
-+const SEGMENT_RESET = "\x1b[0m\x1b]8;;\x07";
- /** OSC 133 prompt markers at the start of a rendered line. Fullscreen uses them for prompt navigation. */
- const OSC133_ZONE_PREFIX = /^(?:\x1b\]133;[ABC](?:\x07|\x1b\\))+/;
- const KITTY_SEQUENCE_PREFIX = "\x1b_G";
-@@ -109,6 +110,92 @@ export class TuiMainScreen extends TuiBase {
+@@ -115,6 +115,22 @@ export class TuiMainScreen extends TuiBase {
      hardwareCursorRow = 0;
      maxLinesRendered = 0;
      previousViewportTop = 0;
-+    /**
-+     * PanCode patch: the previous frame's raw rows, their reset output and which of
-+     * them are image rows. A row whose raw string is unchanged reuses its reset
-+     * output by reference, so an unchanged scrollback prefix costs one comparison
-+     * per row instead of a normalization, a string build and three image scans.
-+     */
-+    lineResetMemo = { raw: [], out: [], image: new Uint8Array(0) };
-+    /** PanCode patch: image row indices of every reset output array this renderer produced. */
-+    lineImageRows = new WeakMap();
-+    /**
-+     * PanCode patch: the previous frame's rendered rows after the OSC 133 strip, rewritten in place from the first row
-+     * not kept, because a new array per frame over a tall transcript cost more than the rest of a keystroke frame.
-+     */
-+    zoneStrippedRows = [];
-+    /**
-+     * PanCode patch: how many leading rows this frame takes from the previous frame without comparing them. `doRender`
-+     * sets it before the rows are resolved and reset, and clears it after.
-+     */
-+    keptLeadingRows = 0;
-+    /** PanCode patch: true when any pre-overlay row of the previous frame held an image header. */
-+    hadPreOverlayImages = false;
-+    /** PanCode patch: true when the previous frame composited overlays. */
-+    hadOverlayLastFrame = false;
++    /** PanCode patch: two reusable frame line buffers so kept leading rows stay in place without per-frame copies. */
++    frameLinePool = [
++        { lines: [], validPrefix: 0 },
++        { lines: [], validPrefix: 0 },
++    ];
++    resetFrameLinePool() {
++        for (const slot of this.frameLinePool)
++            slot.validPrefix = 0;
++    }
 +    /**
 +     * PanCode patch: how many leading rows of `lines`, the root's rows for this frame, are the very strings of the root's
 +     * rows for the previous frame. Only a subclass that knows says more than 0; a wrong answer paints stale rows.
 +     */
-+    keptRenderedRows(lines) {
++    keptRenderedRows(_lines) {
 +        return 0;
-+    }
-+    applyLineResets(lines) {
-+        const memo = this.lineResetMemo;
-+        // The raw snapshot and the image flags are rewritten in place: a frame
-+        // over a tall transcript allocates nothing proportional to its height.
-+        const raw = memo.raw;
-+        const previousOut = memo.out;
-+        let image = memo.image;
-+        if (image.length < lines.length) {
-+            const grown = new Uint8Array(Math.max(lines.length, image.length * 2, 64));
-+            grown.set(image);
-+            image = grown;
-+        }
-+        const previousLength = raw.length;
-+        const imageRows = [];
-+        // PanCode patch: kept rows are the very strings the memo holds, so their output and image flags carry over.
-+        const kept = Math.min(this.keptLeadingRows, previousLength);
-+        for (let i = 0; i < kept; i++)
-+            lines[i] = previousOut[i];
-+        for (const row of this.lineImageRows.get(previousOut) ?? []) {
-+            if (row >= kept)
-+                break;
-+            imageRows.push(row);
-+        }
-+        for (let i = kept; i < lines.length; i++) {
-+            const line = lines[i];
-+            if (i < previousLength && line === raw[i]) {
-+                lines[i] = previousOut[i];
-+                if (image[i] === 1)
-+                    imageRows.push(i);
-+                continue;
-+            }
-+            raw[i] = line;
-+            if (isImageLine(line)) {
-+                image[i] = 1;
-+                imageRows.push(i);
-+                continue;
-+            }
-+            image[i] = 0;
-+            // PanCode patch: stock 1.5.2 `applyLineResets` drops stray cursor markers here, and this override replaces it.
-+            lines[i] = normalizeTerminalOutput(line.replaceAll(CURSOR_MARKER, "")) + SEGMENT_RESET;
-+        }
-+        raw.length = lines.length;
-+        this.lineResetMemo = { raw, out: lines, image };
-+        this.lineImageRows.set(lines, imageRows);
-+        return lines;
-+    }
-+    /** PanCode patch: the rows worth scanning for image headers; every row when the array is unknown. */
-+    imageRowsOf(lines) {
-+        const known = this.lineImageRows.get(lines);
-+        if (known !== undefined)
-+            return known;
-+        const rows = [];
-+        for (let i = 0; i < lines.length; i++)
-+            rows.push(i);
-+        return rows;
 +    }
      captureRenderState() {
          return {
              previousLines: [...this.previousLines],
-@@ -131,6 +218,10 @@ export class TuiMainScreen extends TuiBase {
-         this.previousViewportTop = state.previousViewportTop;
-     }
-     resetRenderState() {
-+        this.lineResetMemo = { raw: [], out: [], image: new Uint8Array(0) };
-+        this.zoneStrippedRows = [];
-+        this.hadPreOverlayImages = false;
-+        this.hadOverlayLastFrame = false;
-         this.previousLines = [];
+@@ -131,6 +147,7 @@ export class TuiMainScreen extends TuiBase {
+         this.previousRawLines = [];
+         this.previousPureRows = 0;
+         this.previousKittyRows = new Set();
++        this.resetFrameLinePool();
+         this.previousKittyImageIds = new Set();
+         this.previousWidth = state.previousWidth;
+         this.previousHeight = state.previousHeight;
+@@ -144,6 +161,7 @@ export class TuiMainScreen extends TuiBase {
+         this.previousRawLines = [];
+         this.previousPureRows = 0;
+         this.previousKittyRows = new Set();
++        this.resetFrameLinePool();
          this.previousWidth = -1;
          this.previousHeight = -1;
-@@ -153,8 +244,8 @@ export class TuiMainScreen extends TuiBase {
-     }
-     collectKittyImageIds(lines) {
-         const ids = new Set();
--        for (const line of lines) {
--            for (const id of extractKittyImageIds(line)) {
-+        for (const row of this.imageRowsOf(lines)) {
-+            for (const id of extractKittyImageIds(lines[row])) {
-                 ids.add(id);
-             }
-         }
-@@ -185,7 +276,7 @@ export class TuiMainScreen extends TuiBase {
-         let expandedFirstChanged = firstChanged;
-         let expandedLastChanged = lastChanged;
-         const expandForLines = (lines) => {
--            for (let i = 0; i < lines.length; i++) {
-+            for (const i of this.imageRowsOf(lines)) {
-                 if (extractKittyImageIds(lines[i]).length === 0)
-                     continue;
-                 const blockEnd = i + this.getKittyImageReservedRows(lines, i) - 1;
-@@ -230,14 +321,52 @@ export class TuiMainScreen extends TuiBase {
-         // Render all components to get new lines
-         // Resolve fake cursors before compositing so overlays and line slicing see plain SGR codes
-         // Drop OSC 133 markers: the terminal reads 133;A as a new shell prompt, which ends program status (OSC 7501)
--        let newLines = this.resolveFakeCursors(this.render(width).map((line) => line.replace(OSC133_ZONE_PREFIX, "")));
-+        // PanCode patch: only a row that starts with an OSC 133 marker can match the anchored pattern, and a regex call per row cost more than the rest of a frame over a tall transcript.
-+        // PanCode patch: rows the root vouches for are taken from the previous frame as they were stripped, resolved and
-+        // reset, and are not compared again. Only rows outside both frames' viewports qualify, at an unchanged size
-+        // and with no overlay, since the cursor marker, overlays and the viewport are a row's only other inputs.
-+        const rendered = this.render(width);
-+        const zoneStripped = this.zoneStrippedRows;
-+        const resetMemoOut = this.lineResetMemo.out;
-+        // Overlays only touch the bottom viewport (`rendered.length - height .. rendered.length - 1`) and
-+        // `hideImagesUnderOverlay` only touches image lines, so when the pre-overlay transcript holds no image
-+        // rows and fills at least one screen, offscreen leading rows stay kept across overlay frames.
-+        const overlayBlocksKept =
-+            (this.hasOverlayEntries || this.hadOverlayLastFrame) && (this.hadPreOverlayImages || rendered.length < height);
-+        const kept = widthChanged || heightChanged || this.previousWidth !== width || this.previousLines !== resetMemoOut || overlayBlocksKept
-+            ? 0
-+            : Math.max(0, Math.min(this.keptRenderedRows(rendered), zoneStripped.length - height, rendered.length - height));
-+        const stripped = zoneStripped;
-+        let hasPreOverlayImages = kept > 0 ? this.hadPreOverlayImages : false;
-+        for (let i = kept; i < rendered.length; i++) {
-+            const line = rendered[i];
-+            const clean = line.startsWith("\x1b]133;") ? line.replace(OSC133_ZONE_PREFIX, "") : line;
-+            stripped[i] = clean;
-+            if (!hasPreOverlayImages && isImageLine(clean))
-+                hasPreOverlayImages = true;
+         this.cursorRow = 0;
+@@ -176,13 +194,23 @@ export class TuiMainScreen extends TuiBase {
+      * The SEGMENT_RESET ending each text line is written with it, not stored: most lines then need
+      * no change and are kept as the components' own strings instead of a second copy.
+      */
+-    prepareFrame(width, height) {
++    prepareFrame(width, height, canKeep = false) {
+         const rawLines = this.render(width);
+         let pureRows = Math.max(0, rawLines.length - height);
+         const reuseEnd = Math.min(this.previousPureRows, pureRows);
+-        let lines = new Array(rawLines.length);
++        const vouched = this.keptRenderedRows(rawLines);
++        let kept = canKeep ? Math.max(0, Math.min(vouched, reuseEnd)) : 0;
++        const slot = this.frameLinePool[0].lines === this.previousLines ? this.frameLinePool[1] : this.frameLinePool[0];
++        let lines = slot.lines;
+         const kittyRows = new Set();
+-        for (let i = 0; i < rawLines.length; i++) {
++        for (const row of this.previousKittyRows) {
++            if (row < kept)
++                kittyRows.add(row);
 +        }
-+        stripped.length = rendered.length;
-+        this.hadPreOverlayImages = hasPreOverlayImages;
-+        this.keptLeadingRows = kept;
-+        let newLines = this.resolveFakeCursors(stripped);
-+        // The rest of the frame rewrites what `resolveFakeCursors` returns, so a memo it returned is the frame's now.
-+        if (newLines === stripped)
-+            this.zoneStrippedRows = [];
-         // Composite overlays into the rendered lines (before differential compare)
--        if (this.hasOverlayEntries) {
-+        const compositedOverlay = this.hasOverlayEntries;
-+        if (compositedOverlay) {
-             newLines = this.compositeOverlays(newLines, width, height);
-+            if (newLines.length !== rendered.length)
-+                this.keptLeadingRows = 0;
++        for (let i = slot.validPrefix; i < kept; i++)
++            lines[i] = this.previousLines[i];
++        slot.validPrefix = kept;
++        for (let i = kept; i < rawLines.length; i++) {
+             const raw = rawLines[i];
+             if (i < reuseEnd && raw === this.previousRawLines[i]) {
+                 lines[i] = this.previousLines[i];
+@@ -192,10 +220,13 @@ export class TuiMainScreen extends TuiBase {
+             }
+             // Resolve fake cursors before compositing so overlays and line slicing see plain SGR codes.
+             // Drop OSC 133 markers: the terminal reads 133;A as a new shell prompt, which ends program status (OSC 7501).
+-            lines[i] = this.resolveFakeCursor(raw.replace(OSC133_ZONE_PREFIX, ""));
++            // PanCode patch: only a row starting with an OSC 133 marker can match the anchored pattern.
++            const stripped = raw.startsWith("\x1b]133;") ? raw.replace(OSC133_ZONE_PREFIX, "") : raw;
++            lines[i] = this.resolveFakeCursor(stripped);
+             if (i < pureRows)
+                 lines[i] = this.prepareLine(lines[i], i, kittyRows);
          }
-+        this.hadOverlayLastFrame = compositedOverlay;
-         // Extract cursor position before applying line resets (marker must be found first)
-         const cursorPos = this.extractCursorPosition(newLines, height);
-+        const effectiveKept = this.keptLeadingRows;
-         newLines = this.applyLineResets(newLines);
-+        this.keptLeadingRows = 0;
-+        // PanCode patch: the kept rows equal the baseline's when the previous frame's reset output is the baseline.
-+        const diffFrom = effectiveKept > 0 && this.previousLines === resetMemoOut ? effectiveKept : 0;
++        lines.length = rawLines.length;
+         // Composite overlays into the rendered lines (before differential compare)
+         if (this.hasOverlayEntries) {
+             const composited = this.compositeOverlays(lines, width, height);
+@@ -207,13 +238,17 @@ export class TuiMainScreen extends TuiBase {
+                     break;
+                 }
+             }
++            if (composited.length !== rawLines.length)
++                kept = 0;
++            else if (kept > pureRows)
++                kept = pureRows;
+             lines = composited;
+         }
+         // Extract cursor position before preparing the lines, which drops the markers
+         const cursorPos = this.extractCursorPosition(lines, height);
+         for (let i = pureRows; i < lines.length; i++)
+             lines[i] = this.prepareLine(lines[i], i, kittyRows);
+-        return { rawLines, lines, pureRows, kittyRows, cursorPos };
++        return { rawLines, lines, pureRows, kittyRows, cursorPos, kept };
+     }
+     /** Prepare one line and note its row in `kittyRows` if it may hold a Kitty image. */
+     prepareLine(line, row, kittyRows) {
+@@ -225,14 +260,23 @@ export class TuiMainScreen extends TuiBase {
+     }
+     /** The hardware cursor setting changes how fake cursors resolve, so no row's last result stays valid. */
+     setShowHardwareCursor(enabled) {
+-        if (enabled !== this.getShowHardwareCursor())
++        if (enabled !== this.getShowHardwareCursor()) {
+             this.previousPureRows = 0;
++            this.resetFrameLinePool();
++        }
+         super.setShowHardwareCursor(enabled);
+     }
+     /** Keep a frame's lines as the terminal's content, for the next frame's diff and reuse. */
+     commitFrame(frame) {
+         this.previousLines = frame.lines;
+-        this.previousRawLines = frame.rawLines;
++        for (const slot of this.frameLinePool) {
++            slot.validPrefix = slot.lines === frame.lines ? frame.lines.length : Math.min(slot.validPrefix, frame.kept);
++        }
++        // PanCode patch: copy non-kept raw rows into our own snapshot rather than aliasing frame.rawLines,
++        // because a root component may reuse and mutate its output array in place across frames.
++        for (let i = frame.kept; i < frame.rawLines.length; i++)
++            this.previousRawLines[i] = frame.rawLines[i];
++        this.previousRawLines.length = frame.rawLines.length;
+         this.previousPureRows = frame.pureRows;
+         this.previousKittyRows = frame.kittyRows;
+         this.previousKittyImageIds = this.collectKittyImageIds(frame.lines, frame.kittyRows);
+@@ -313,7 +357,12 @@ export class TuiMainScreen extends TuiBase {
+             const targetScreenRow = targetRow - viewportTop;
+             return targetScreenRow - currentScreenRow;
+         };
+-        const frame = this.prepareFrame(width, height);
++        const canKeep = !widthChanged &&
++            !heightChanged &&
++            this.previousWidth === width &&
++            this.previousHeight === height &&
++            this.previousLines.length > 0;
++        const frame = this.prepareFrame(width, height, canKeep);
+         const { lines: newLines, cursorPos } = frame;
          // Helper to clear scrollback and viewport and render all new lines
          const fullRender = (clear) => {
-             this.fullRedrawCount += 1;
-@@ -325,7 +454,7 @@ export class TuiMainScreen extends TuiBase {
+@@ -403,7 +452,7 @@ export class TuiMainScreen extends TuiBase {
          let firstChanged = -1;
          let lastChanged = -1;
          const maxLines = Math.max(newLines.length, this.previousLines.length);
 -        for (let i = 0; i < maxLines; i++) {
-+        for (let i = diffFrom; i < maxLines; i++) {
-             const oldLine = i < this.previousLines.length ? this.previousLines[i] : "";
-             const newLine = i < newLines.length ? newLines[i] : "";
-             if (oldLine !== newLine) {
-@@ -351,6 +480,7 @@ export class TuiMainScreen extends TuiBase {
-         // No changes - but still need to update hardware cursor position if it moved
-         if (firstChanged === -1) {
-             this.positionHardwareCursor(cursorPos, newLines.length);
-+            if (newLines.length === this.previousLines.length) this.previousLines = newLines;
-             this.previousViewportTop = prevViewportTop;
-             this.previousHeight = height;
-             return;
++        for (let i = frame.kept; i < maxLines; i++) {
+             // A missing row differs from every line, also from an empty one, so added and removed rows count as changed.
+             const oldLine = i < this.previousLines.length ? this.previousLines[i] : undefined;
+             const newLine = i < newLines.length ? newLines[i] : undefined;
 diff --git a/dist/tui.js b/dist/tui.js
-index e36f266558d7310540dd03f67c567ea38cb1d14e..37c69f74d6075b20e12c5eed22f7d3c60537a0d0 100644
+index 955f1d2..8b09dc9 100644
 --- a/dist/tui.js
 +++ b/dist/tui.js
-@@ -180,7 +180,10 @@ export class Container {
- const SEGMENT_RESET = "\x1b[0m\x1b]8;;\x07";
+@@ -393,7 +393,10 @@ const containerRender = Container.prototype.render;
+ export const SEGMENT_RESET = "\x1b[0m\x1b]8;;\x07";
  /** Composite overlay content into a terminal line at a fixed column. */
  export function compositeTuiLine(baseLine, overlayLine, startCol, overlayWidth, totalWidth) {
 -    if (isImageLine(baseLine))
@@ -1712,7 +1415,7 @@ index e36f266558d7310540dd03f67c567ea38cb1d14e..37c69f74d6075b20e12c5eed22f7d3c6
          return baseLine;
      const afterStart = startCol + overlayWidth;
      const base = extractSegments(baseLine, startCol, afterStart, totalWidth - afterStart, true);
-@@ -205,8 +208,7 @@ export function compositeTuiLine(baseLine, overlayLine, startCol, overlayWidth,
+@@ -418,8 +421,7 @@ export function compositeTuiLine(baseLine, overlayLine, startCol, overlayWidth,
   * Drop image placements that intersect an overlay rectangle (`row` is viewport-relative).
   * Terminals draw images above text, so an overlay cannot paint over them. The renderers delete a
   * placement once its line changes and draw it again when the overlay no longer covers it.
@@ -1722,7 +1425,7 @@ index e36f266558d7310540dd03f67c567ea38cb1d14e..37c69f74d6075b20e12c5eed22f7d3c6
   */
  function hideImagesUnderOverlay(lines, overlay, viewportStart) {
      if (overlay.height === 0)
-@@ -273,6 +275,8 @@ export class TuiBase extends Container {
+@@ -495,6 +497,8 @@ export class TuiBase extends Container {
          return this.overlayStack.length > 0;
      }
      overlayFocusRestore = { status: "inactive" };
@@ -1731,7 +1434,7 @@ index e36f266558d7310540dd03f67c567ea38cb1d14e..37c69f74d6075b20e12c5eed22f7d3c6
      constructor(terminal, showHardwareCursor, logDirectory) {
          super();
          this.terminal = terminal;
-@@ -1122,15 +1126,35 @@ export class TuiBase extends Container {
+@@ -1372,15 +1376,35 @@ export class TuiBase extends Container {
          }
          const viewportStart = Math.max(0, workingHeight - termHeight);
          // Composite each overlay, back to front. Hiding images per overlay also hides images drawn by overlays below it.
@@ -1771,7 +1474,7 @@ index e36f266558d7310540dd03f67c567ea38cb1d14e..37c69f74d6075b20e12c5eed22f7d3c6
              }
          }
 diff --git a/dist/utils.js b/dist/utils.js
-index 20a0ec9b9a25b2f1a252503d3b8a85473c449ed4..c89feca384746a3f2b0961c4637ca2864379cec5 100644
+index 8e45a88..df64eb1 100644
 --- a/dist/utils.js
 +++ b/dist/utils.js
 @@ -39,6 +39,8 @@ const markCharRegex = /^\p{Mark}$/v;
@@ -1780,10 +1483,10 @@ index 20a0ec9b9a25b2f1a252503d3b8a85473c449ed4..c89feca384746a3f2b0961c4637ca286
  const rgiEmojiRegex = /^\p{RGI_Emoji}$/v;
 +const emojiPresentationRegex = /^\p{Emoji_Presentation}$/u;
 +const isSingleCodePoint = (segment) => segment.length === 1 || (segment.length === 2 && segment.codePointAt(0) > 0xffff);
- // Cache for non-ASCII strings
- const WIDTH_CACHE_SIZE = 512;
- const widthCache = new Map();
-@@ -234,8 +236,9 @@ function clusterWidth(segment) {
+ // Cache for non-ASCII strings. A long transcript has thousands of such lines; at 512 entries a frame that measured
+ // them evicted every entry before it came round again. The keys are the measured strings, mostly display lines.
+ const WIDTH_CACHE_SIZE = 4096;
+@@ -238,8 +240,9 @@ function clusterWidth(segment) {
      if (zeroWidthRegex.test(segment)) {
          return 0;
      }

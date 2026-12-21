@@ -164,7 +164,7 @@ function refusedEngineStream(model: Model<Api>, message: string): AssistantMessa
 
 /**
  * PanCode's identity on a request, and no `fetch` on Pi's Bedrock adapter. The AWS SDK sends through its own request
- * handler, so Pi 1.9.0 ends a Bedrock stream that carries a custom fetch (1.8.0 ignored it), and PanCode's call
+ * handler, so Pi 1.11.0 ends a Bedrock stream that carries a custom fetch (1.8.0 ignored it), and PanCode's call
  * tracking wraps fetch on every call. A runtime plugin's Bedrock model reaches that adapter through the compat bridge.
  */
 function dispatchOptions<T extends StreamOptions | SimpleStreamOptions>(model: Model<Api>, options: T | undefined): T {

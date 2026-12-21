@@ -1294,7 +1294,7 @@ When executing tasks headlessly using `pancode run`, interactive permission prom
 
 The published package, `@panstudio/pancode`, is also the package inside every
 bundle. Its model and terminal engine builds on `@earendil-works/pi-ai` and
-`@earendil-works/pi-tui` `1.9.0` ([Pi library boundary](../architecture/pi-boundary.md)).
+`@earendil-works/pi-tui` `1.11.0` ([Pi library boundary](../architecture/pi-boundary.md)).
 It also carries PanCode's own TypeScript source and code map so
 that it can answer questions about itself, but in compressed form:
 

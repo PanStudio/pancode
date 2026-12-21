@@ -2,7 +2,7 @@
 	"schemaVersion": 1,
 	"packages": {
 		"@earendil-works/pi-ai": {
-			"version": "1.9.0",
+			"version": "1.11.0",
 			"entryPoints": {
 				".": {
 					"declaration": "dist/index.d.ts",
@@ -11,7 +11,8 @@
 						"AnthropicAllowedFallbackModel": "1c1b702cef32be043d5145f67a3735b7d15544ac81b40d669bf5f0585732c99a",
 						"AnthropicEffort": "42b99c47eeef72f9c963ba763475a54f27b76a63b5c3b17ac577869a8a28c612",
 						"AnthropicMessagesCompat": "d09e4c1878fdc3f25ada1eb157d604cdb491f0a92c75264f65bf55e8e8015cfd",
-						"AnthropicOptions": "4cc2e61f1a9a60ccfe2d2ec81ec9d04ff9ed81d560e38de637879952819be96f",
+						"AnthropicMessagesSettings": "69fffc440e2884a9d5c9e2c6a7de310263ee00ffe1ec3998b09813d5c2abdce3",
+						"AnthropicOptions": "bffa379191affb1cfc189aefeb1745749a47f04ee5e92d818da6b6a54cac956a",
 						"AnthropicThinkingDisplay": "581c463fecaae369191e6db23268fa6001be89a320a3dbe69683ed6398376204",
 						"AnyModel": "b59c8d96a3becfac5589f27a7e142052fe105d5f66040250da4c8531534c7487",
 						"Api": "222af379c25b72fbf3c5618c52a6faa4001f1a2a284c5c3eeb119e7a566a7dd9",
@@ -29,9 +30,12 @@
 						"AuthContext": "cf710b4c1b7506835548c628b9adbe0cfd1585ca0d15f1300c8133ba1231c1d3",
 						"AuthEvent": "aa20aa8bb5eda8f7424765eb7767cdcce165a730001162583b80878c0164b8f0",
 						"AuthInfoLink": "ed8227fe1a0abc206a087c9ceb753f11d259b8913e655c86a4ee1defe8157056",
-						"AuthInteraction": "65cfe68195f69223fc2745687337ac70bc280476d14a1f2001475a6d376697e3",
+						"AuthInteraction": "1bc7730bb6d5025058d056d7a02437dad2c1956f376409492c6bfce09bc1eb2b",
 						"AuthOperationOptions": "243503433814cbedcfc680c5820d9e82f1bb9f473f5c9231272dbb4c7bcac7b7",
-						"AuthPrompt": "17bd2d8e05afe263126e079dbed17995ed0c241b77441a45c64dc817fd6eb343",
+						"AuthPrompt": "d1e72ad7d36dd6c911a48def4c14fe984e3a77c5e95bd15f6c2282be3b88d3b0",
+						"AuthRedirect": "da0606d87ed29f41e98069b2e3b98b72013b865e1bcfe0141d671406b71efeb8",
+						"AuthRedirectAccepts": "a8ad8c896d3a4a6dd6060518defe5c5940cf7e689327f47210708986e8ef181b",
+						"AuthRedirectRequest": "ee0be610cc71b11be65e2d0de46f874074395144b40ea701a98f96e44e25f7a2",
 						"AuthResult": "20fd083a6952e94ecbac9d6cf111a10a5e6175a880f3681da5e53457131453aa",
 						"AuthType": "4fa475c0fd309525b2234dc5ca87842ca444a378c885cc38647b12c3a518cbd1",
 						"AzureOpenAIResponsesOptions": "54fa89bb352053f10a925585cebf98dfe60d67ff478d4ada3fbf25fe5fe9c0a5",
@@ -67,7 +71,7 @@
 						"ClassifierStopReason": "2ab6549fa395c1ad54b04b40b3a925c7fa5796110938c6ceb29afe4d437d2d69",
 						"cleanupSessionResources": "e382eeb42c28bf8c37260af562a7ee71c9866a6b0916f968c2ed71dad165e8f2",
 						"ClientAttribution": "fbe23ddbb74b9f9f0d1c7e075b570d52b93b90053443d0dc8d8bf73b72a2c719",
-						"ClientIdentity": "fdb1abb08a34f9d23ccba9be621a3594bfecd5f191fdd7657232d16e73bc27f4",
+						"ClientIdentity": "6ed95de5cf2cf0a5df102fcea3e561cf9ab8305415ad9b08f133816254c42300",
 						"ClientIdentityTarget": "18f7d61fa41216f35e56c46a2c663065e9022604948fb7bb57550a1406a55c76",
 						"collapseSystemMessages": "64a1f0565d7fd351c1fb7ab11bda00f92f618dbc54fe53f2b684fbfa0bd1a565",
 						"ConstrainedSamplingConfig": "7050450883bd7c16f6d908a6bb08cc1c5d1ad9275757c7839af3739322dc32dd",
@@ -80,7 +84,7 @@
 						"createModels": "b53b9a7e7f7a3779adab1305eea3fca0f23cddabd55bb7c7cfa779cd10c85f90",
 						"CreateModelsOptions": "6fe8a8bfc56903146973eb794bf9ea5fb4d3df744a90bf8461aacf3ce4cca6a9",
 						"createProvider": "8b934cd8dd3070041acfe0b63493c345fdc70f3bd00843d74588199f6333c1a5",
-						"CreateProviderOptions": "bb2688719cc0f423235c2fb432d390baa5f33e3fb3e5c2c9c058ce8e3a4c0269",
+						"CreateProviderOptions": "3cb2f4cb8fca83d6541c7cb4eaeee594bff306bd5060b3d6d1480323f7cf58da",
 						"Credential": "493d947423a32d7af11110fd38322e284a9f776667b26e1a059caee9b600cd30",
 						"CredentialInfo": "550024e75862b23b3bb1a2e3f9b984e86ea0fd25ad2741003bd1472f5ab8ea8a",
 						"CredentialStore": "696de52daa620f33380f15fea6e8c769f4feb379d041969f0bdb3fbc38a67213",
@@ -169,6 +173,7 @@
 						"LazyStreamObserver": "9cadc47434c7f165b38dbd8979e05173da76b8b8c975d58b0e780e9ac339e3f7",
 						"LoginOptions": "3e9787f59ff672dc85ef9fb5ae4b1ad0b34c689ca4dae32bfdc7731b2d04b40c",
 						"mergeClientIdentity": "d347d812d61f58aa36f1bd09e300682f9a6db777d2b6da6122eb454d349976ef",
+						"mergeHeaders": "0e5388a3b55bc0b20d07236086215fb30ba6703ee0b9600fd376a9664f19b110",
 						"Message": "9577959798bc280417023b7c2177d86f1512632fdd5f4c8e13cc0000692724fc",
 						"MistralConversationsCompat": "528e14e6f82d59468ddbe4c18660481809b158e3787b20db6bfb50ce11e8de48",
 						"MistralOptions": "b7bc954fe3e145e7429b4fd71a9ac5e9c313cee3f8fb34adad62e9efaa80c88e",
@@ -197,7 +202,7 @@
 						"ModelsRequestTransforms": "d38841303cd1659cf1418bb678ad579b1fd5aafa4cba05dd9cc08d61830ebbdc",
 						"ModelsSimpleStreamOptions": "208f2c00b33c8b9865aceb34581a38a22b90fdf2f6818f849f87b71e39f7157e",
 						"ModelsStore": "c7ac38da5f50ff241c71c034c3223b70cf0c28cb828fc07ca64b46b8af1a91bc",
-						"ModelsStoreEntry": "d2c0ebc64140d7d543d897445d58362b57f07e536ef15981c0d2fd7cab246d4f",
+						"ModelsStoreEntry": "cf027ad9f9fd74111b651437ac87b06f82ba2046fa87ded62843b7827affe21e",
 						"ModelsStoreOperationOptions": "191ad792fabe2b5580fe92f43cfed4a883a9c0950b3eb86ca24af5fd90d80850",
 						"ModelThinkingLevel": "32ee3f01861073c638009e889cf64808844e1bb782513248943eee7cd56e074e",
 						"ModelType": "a3e5192ee2866ab015412eeb515d65138ee67931fd522ed9bc3275172522aaa0",
@@ -225,7 +230,7 @@
 						"parseJsonWithRepair": "3859ef41e7d411212d89bafefb5ad040ae63cf24c5396538b1245eb298d202d4",
 						"parseStreamingJson": "5cd6b04d1f39ef3630dd666b2c72da49cb9e547a98e320249fdc3161563fb038",
 						"parseToolCallArguments": "b6add41c8d4c8aa8cdfb6550a3ff50e72b7e182822aa7f9d9292c8d91bcbd90b",
-						"PI_AI_VERSION": "26854b282423250ffae7608ca3556be4f3a368571f5d660258ebe166f8054f8e",
+						"PI_AI_VERSION": "0b7f646e041aa936e01e5750d85939d34d1a824b2f80af0cc3a1343918ef94c7",
 						"PI_ATTRIBUTION": "97b684f2145f8abe3ca9c8776bd8d5c379ed91e7e1f2aa439c0b9187678c04ab",
 						"PiDecisionOptions": "7b7c9386cc0782dafc483adc5a30f1c98d895a9493be8cb559df40ae0a0da7b2",
 						"PiDecisionRequest": "7d2cdaa3910795573b79f15411ab4bc3b0e23d854c77669d676b5b509fcc324a",
@@ -236,7 +241,7 @@
 						"PiMessagesEvent": "7d20f13f4000438b681f14615bdf7923cbf73d101d77da4df129ddf35893d332",
 						"PiMessagesOptions": "a13078e7a6f4a4e804e950671ff8c393a1ec0cebea0ed575778a6e3087741ad4",
 						"PiMessagesRewriteImpact": "cb9a023a243623a013354e0409a61f64be950d09cd5a22f6fcdba7a0caafc50b",
-						"Provider": "394d4d579c319ef56b5f8dbf985a0ee9146f81ddfdfd42969bf63a70ab907af3",
+						"Provider": "bbcc269815b2d2e91936f53683c1033c4ca812e1f98e410d00291b78baf58e40",
 						"ProviderAuth": "af62d37d5e8323968192b109906d8cf0de8c86a6b9716ce86b33afbeb54393bb",
 						"ProviderAuthInteraction": "d5de54e831f0b2da4d32d7ab62639947edb5ea4ed9d51430c06cdf3e90783235",
 						"ProviderClassifier": "b8823729ca2a8aab50f77122960a5f79ff558249ee3f114d5917367a7533b562",
@@ -307,7 +312,7 @@
 				"./api/anthropic-messages.lazy": {
 					"declaration": "dist/api/anthropic-messages.lazy.d.ts",
 					"exports": {
-						"anthropicMessagesApi": "51765470700beda17681cd8a7003a9c83afbb8a6596fb7674efbd31fcd2180d4"
+						"anthropicMessagesApi": "ab8e373f6a1749578a385789218812b46063e0d2f0c9a22ce8b075ad26838827"
 					}
 				},
 				"./api/google-generative-ai.lazy": {
@@ -380,9 +385,10 @@
 						"ANTHROPIC_WORKSPACE_ID_ENV": "db0b0ffe33caeb2e5c4e6aee4de05becba83047701347b86ce941843d7d69797",
 						"AnthropicAllowedFallbackModel": "1c1b702cef32be043d5145f67a3735b7d15544ac81b40d669bf5f0585732c99a",
 						"AnthropicEffort": "42b99c47eeef72f9c963ba763475a54f27b76a63b5c3b17ac577869a8a28c612",
-						"anthropicMessagesApi": "51765470700beda17681cd8a7003a9c83afbb8a6596fb7674efbd31fcd2180d4",
+						"anthropicMessagesApi": "ab8e373f6a1749578a385789218812b46063e0d2f0c9a22ce8b075ad26838827",
 						"AnthropicMessagesCompat": "d09e4c1878fdc3f25ada1eb157d604cdb491f0a92c75264f65bf55e8e8015cfd",
-						"AnthropicOptions": "4cc2e61f1a9a60ccfe2d2ec81ec9d04ff9ed81d560e38de637879952819be96f",
+						"AnthropicMessagesSettings": "69fffc440e2884a9d5c9e2c6a7de310263ee00ffe1ec3998b09813d5c2abdce3",
+						"AnthropicOptions": "bffa379191affb1cfc189aefeb1745749a47f04ee5e92d818da6b6a54cac956a",
 						"AnthropicThinkingDisplay": "581c463fecaae369191e6db23268fa6001be89a320a3dbe69683ed6398376204",
 						"AnyModel": "b59c8d96a3becfac5589f27a7e142052fe105d5f66040250da4c8531534c7487",
 						"Api": "222af379c25b72fbf3c5618c52a6faa4001f1a2a284c5c3eeb119e7a566a7dd9",
@@ -403,9 +409,12 @@
 						"AuthContext": "cf710b4c1b7506835548c628b9adbe0cfd1585ca0d15f1300c8133ba1231c1d3",
 						"AuthEvent": "aa20aa8bb5eda8f7424765eb7767cdcce165a730001162583b80878c0164b8f0",
 						"AuthInfoLink": "ed8227fe1a0abc206a087c9ceb753f11d259b8913e655c86a4ee1defe8157056",
-						"AuthInteraction": "65cfe68195f69223fc2745687337ac70bc280476d14a1f2001475a6d376697e3",
+						"AuthInteraction": "1bc7730bb6d5025058d056d7a02437dad2c1956f376409492c6bfce09bc1eb2b",
 						"AuthOperationOptions": "243503433814cbedcfc680c5820d9e82f1bb9f473f5c9231272dbb4c7bcac7b7",
-						"AuthPrompt": "17bd2d8e05afe263126e079dbed17995ed0c241b77441a45c64dc817fd6eb343",
+						"AuthPrompt": "d1e72ad7d36dd6c911a48def4c14fe984e3a77c5e95bd15f6c2282be3b88d3b0",
+						"AuthRedirect": "da0606d87ed29f41e98069b2e3b98b72013b865e1bcfe0141d671406b71efeb8",
+						"AuthRedirectAccepts": "a8ad8c896d3a4a6dd6060518defe5c5940cf7e689327f47210708986e8ef181b",
+						"AuthRedirectRequest": "ee0be610cc71b11be65e2d0de46f874074395144b40ea701a98f96e44e25f7a2",
 						"AuthResult": "20fd083a6952e94ecbac9d6cf111a10a5e6175a880f3681da5e53457131453aa",
 						"AuthType": "4fa475c0fd309525b2234dc5ca87842ca444a378c885cc38647b12c3a518cbd1",
 						"azureOpenAIResponsesApi": "0290efe60d2a11a1af6b61b483fe1356898448a54187e1c0132f61af399b5ffc",
@@ -430,6 +439,8 @@
 						"clampThinkingLevel": "d372431902afa54b8578e8d58dbd5815ef55ea1db87877b41c8b07682062f949",
 						"ClassifierAnswer": "3ebedd07d948cdf012d57abda04d4bde6a93e68bafd1f1580a159b7f0ec13dfe",
 						"ClassifierApi": "52dbbb1e39cafca9fbef627038baf74da8c67dafd23c4e565e056ad995167880",
+						"ClassifierApiFunction": "f360a0423b261ad6d155e7bf87c6f4b67e372aabf3bfbace094c3dd343967a14",
+						"ClassifierApiProvider": "e3048711a9a567d5a8e3d7ee807a669cfdb075c89c7029d365331eeb218d467c",
 						"ClassifierBoolAnswer": "db10af370c2416ca6ee41e20065bd292671ed0c69f27ffec0abcb66903c371a4",
 						"ClassifierBoolQuestion": "96662b637b34c5304e93cfab672cd69e47f35d800e14df878267625ca705ee33",
 						"ClassifierChoiceAnswer": "ef0cbb732cba8f560fc88c19e1c4a4c815cd7aefa6c8af58768d6ecf00272d40",
@@ -445,7 +456,7 @@
 						"ClassifierStopReason": "2ab6549fa395c1ad54b04b40b3a925c7fa5796110938c6ceb29afe4d437d2d69",
 						"cleanupSessionResources": "e382eeb42c28bf8c37260af562a7ee71c9866a6b0916f968c2ed71dad165e8f2",
 						"ClientAttribution": "fbe23ddbb74b9f9f0d1c7e075b570d52b93b90053443d0dc8d8bf73b72a2c719",
-						"ClientIdentity": "fdb1abb08a34f9d23ccba9be621a3594bfecd5f191fdd7657232d16e73bc27f4",
+						"ClientIdentity": "6ed95de5cf2cf0a5df102fcea3e561cf9ab8305415ad9b08f133816254c42300",
 						"ClientIdentityTarget": "18f7d61fa41216f35e56c46a2c663065e9022604948fb7bb57550a1406a55c76",
 						"collapseSystemMessages": "64a1f0565d7fd351c1fb7ab11bda00f92f618dbc54fe53f2b684fbfa0bd1a565",
 						"complete": "bdb5f02542c591af7d904b2c9359fdc0abfc93c4658c50c2ff1c0118ef96fe87",
@@ -460,7 +471,7 @@
 						"createModels": "b53b9a7e7f7a3779adab1305eea3fca0f23cddabd55bb7c7cfa779cd10c85f90",
 						"CreateModelsOptions": "6fe8a8bfc56903146973eb794bf9ea5fb4d3df744a90bf8461aacf3ce4cca6a9",
 						"createProvider": "8b934cd8dd3070041acfe0b63493c345fdc70f3bd00843d74588199f6333c1a5",
-						"CreateProviderOptions": "bb2688719cc0f423235c2fb432d390baa5f33e3fb3e5c2c9c058ce8e3a4c0269",
+						"CreateProviderOptions": "3cb2f4cb8fca83d6541c7cb4eaeee594bff306bd5060b3d6d1480323f7cf58da",
 						"Credential": "493d947423a32d7af11110fd38322e284a9f776667b26e1a059caee9b600cd30",
 						"CredentialInfo": "550024e75862b23b3bb1a2e3f9b984e86ea0fd25ad2741003bd1472f5ab8ea8a",
 						"CredentialStore": "696de52daa620f33380f15fea6e8c769f4feb379d041969f0bdb3fbc38a67213",
@@ -499,6 +510,7 @@
 						"getAttributionHeaders": "abf2aa5b90a70d77506523f14fe4089ffaafc5d11540727f52c3f589c773e7e4",
 						"getCacheWarmingDelayMs": "b60f16ee6a924ddaa64ad20231265b53d8d781df07ef40ca91ee2e514b2865a9",
 						"getCacheWarmingRequestOptions": "6cdc467eadf060c04685f4f68ea811279a9c6c1dd6cad7fd8ec9a34901a6560c",
+						"getClassifierApiProvider": "8f3cc37e744da9519156ee53a151ec50d21e7a90b320e966320afc634ada883b",
 						"getClientVersion": "d543de0290a80c8548d7b1bdd92a9871c28c89352a306459d18b38bdc067501c",
 						"getCurrentSystemMessage": "4bf08d8e25ca8a920dda7c4243b4540c3a04aeb4e301dc55fc5ab5a7b0355b67",
 						"getCurrentSystemPrompt": "61e18fa7f0db962f266f0b03df0dbdd542ab6e0a0854928e0e5f114d2ea6cb91",
@@ -568,6 +580,7 @@
 						"LazyStreamObserver": "9cadc47434c7f165b38dbd8979e05173da76b8b8c975d58b0e780e9ac339e3f7",
 						"LoginOptions": "3e9787f59ff672dc85ef9fb5ae4b1ad0b34c689ca4dae32bfdc7731b2d04b40c",
 						"mergeClientIdentity": "d347d812d61f58aa36f1bd09e300682f9a6db777d2b6da6122eb454d349976ef",
+						"mergeHeaders": "0e5388a3b55bc0b20d07236086215fb30ba6703ee0b9600fd376a9664f19b110",
 						"Message": "9577959798bc280417023b7c2177d86f1512632fdd5f4c8e13cc0000692724fc",
 						"mistralConversationsApi": "143c2969707b349b1e5a138ff29df91a95f8334144f8bdc23181c813327f5bcd",
 						"MistralConversationsCompat": "528e14e6f82d59468ddbe4c18660481809b158e3787b20db6bfb50ce11e8de48",
@@ -597,7 +610,7 @@
 						"ModelsRequestTransforms": "d38841303cd1659cf1418bb678ad579b1fd5aafa4cba05dd9cc08d61830ebbdc",
 						"ModelsSimpleStreamOptions": "208f2c00b33c8b9865aceb34581a38a22b90fdf2f6818f849f87b71e39f7157e",
 						"ModelsStore": "c7ac38da5f50ff241c71c034c3223b70cf0c28cb828fc07ca64b46b8af1a91bc",
-						"ModelsStoreEntry": "d2c0ebc64140d7d543d897445d58362b57f07e536ef15981c0d2fd7cab246d4f",
+						"ModelsStoreEntry": "cf027ad9f9fd74111b651437ac87b06f82ba2046fa87ded62843b7827affe21e",
 						"ModelsStoreOperationOptions": "191ad792fabe2b5580fe92f43cfed4a883a9c0950b3eb86ca24af5fd90d80850",
 						"ModelThinkingLevel": "32ee3f01861073c638009e889cf64808844e1bb782513248943eee7cd56e074e",
 						"ModelType": "a3e5192ee2866ab015412eeb515d65138ee67931fd522ed9bc3275172522aaa0",
@@ -628,7 +641,7 @@
 						"parseJsonWithRepair": "3859ef41e7d411212d89bafefb5ad040ae63cf24c5396538b1245eb298d202d4",
 						"parseStreamingJson": "5cd6b04d1f39ef3630dd666b2c72da49cb9e547a98e320249fdc3161563fb038",
 						"parseToolCallArguments": "b6add41c8d4c8aa8cdfb6550a3ff50e72b7e182822aa7f9d9292c8d91bcbd90b",
-						"PI_AI_VERSION": "26854b282423250ffae7608ca3556be4f3a368571f5d660258ebe166f8054f8e",
+						"PI_AI_VERSION": "0b7f646e041aa936e01e5750d85939d34d1a824b2f80af0cc3a1343918ef94c7",
 						"PI_ATTRIBUTION": "97b684f2145f8abe3ca9c8776bd8d5c379ed91e7e1f2aa439c0b9187678c04ab",
 						"PiDecisionOptions": "7b7c9386cc0782dafc483adc5a30f1c98d895a9493be8cb559df40ae0a0da7b2",
 						"PiDecisionRequest": "7d2cdaa3910795573b79f15411ab4bc3b0e23d854c77669d676b5b509fcc324a",
@@ -640,7 +653,7 @@
 						"PiMessagesEvent": "7d20f13f4000438b681f14615bdf7923cbf73d101d77da4df129ddf35893d332",
 						"PiMessagesOptions": "a13078e7a6f4a4e804e950671ff8c393a1ec0cebea0ed575778a6e3087741ad4",
 						"PiMessagesRewriteImpact": "cb9a023a243623a013354e0409a61f64be950d09cd5a22f6fcdba7a0caafc50b",
-						"Provider": "394d4d579c319ef56b5f8dbf985a0ee9146f81ddfdfd42969bf63a70ab907af3",
+						"Provider": "bbcc269815b2d2e91936f53683c1033c4ca812e1f98e410d00291b78baf58e40",
 						"ProviderAuth": "af62d37d5e8323968192b109906d8cf0de8c86a6b9716ce86b33afbeb54393bb",
 						"ProviderAuthInteraction": "d5de54e831f0b2da4d32d7ab62639947edb5ea4ed9d51430c06cdf3e90783235",
 						"ProviderClassifier": "b8823729ca2a8aab50f77122960a5f79ff558249ee3f114d5917367a7533b562",
@@ -656,7 +669,9 @@
 						"RefreshModelsContext": "b20205577580b6b64375be5189689f79d20f8992ab0f98e8ee90cec92bfed0b5",
 						"registerApiProvider": "48d59673ba674b807aab0ca64523b5489faad0528ed0f67fb24eb92864166223",
 						"registerBuiltInApiProviders": "8f482c6276a5dfcc894a323e90583d9a0a712e98235b33d3d997a9f70d1736ab",
+						"registerBuiltInClassifierApiProviders": "a4f64995e19111793e80f72016fbba2f9df009dba7dbcb41f231461033a673e4",
 						"registerBuiltInImagesApiProviders": "559aa79d52454a3dad53493f4fa933c3b551820747ce345b9302ac0c9fdbddbd",
+						"registerClassifierApiProvider": "0c66967dc5467d2f8fc3f42c6d73bd998c5b3d35d4e11819bf635a9786b4c9a2",
 						"registerFauxProvider": "ff2032ed4587f4a146b687f7c6f23c113ff3d5176e2eceedd326c075b5549cff",
 						"RegisterFauxProviderOptions": "d81d0257b50d0af80082df2dec265be744388b253ca8eedc7ff87f06f9f73bc8",
 						"registerImagesApiProvider": "13dc2df935c36cceecfd504588e49e3af02efae3b6925820cbc8f48baf89e594",
@@ -744,11 +759,12 @@
 						"createModels": "b53b9a7e7f7a3779adab1305eea3fca0f23cddabd55bb7c7cfa779cd10c85f90",
 						"CreateModelsOptions": "6fe8a8bfc56903146973eb794bf9ea5fb4d3df744a90bf8461aacf3ce4cca6a9",
 						"createProvider": "8b934cd8dd3070041acfe0b63493c345fdc70f3bd00843d74588199f6333c1a5",
-						"CreateProviderOptions": "bb2688719cc0f423235c2fb432d390baa5f33e3fb3e5c2c9c058ce8e3a4c0269",
+						"CreateProviderOptions": "3cb2f4cb8fca83d6541c7cb4eaeee594bff306bd5060b3d6d1480323f7cf58da",
 						"getModelType": "7ffabb38ce78d51cebd84f69a599aa348c955c033fdbd07d20734bd98f134412",
 						"getSupportedThinkingLevels": "9e3b52df94e6165a64a7d0045d3ee3921019ff4b298f2ca9ca7eba42174a9a22",
 						"hasApi": "a2733404cc30557124aa53f150675e752c769fad8bde6616160228d00ddb2982",
 						"isModelType": "508e9a673f3c3352423b613c3e400ff50b04fa8814a9202e588df64a2983a610",
+						"mergeHeaders": "0e5388a3b55bc0b20d07236086215fb30ba6703ee0b9600fd376a9664f19b110",
 						"Models": "917f5887ec46c4da868738a99822a9a3fee1758c03d1b0391b6948b962efff34",
 						"ModelsApiStreamOptions": "9df4d3a7644e7419d5289128f13bd00604bcfd21a06c2b79fc3bba49d2259f0f",
 						"modelsAreEqual": "bcceaa4496398895549877b09012e86d1a2cf941dabc6684ed558336cdce15cf",
@@ -764,14 +780,14 @@
 						"ModelsRequestTransforms": "d38841303cd1659cf1418bb678ad579b1fd5aafa4cba05dd9cc08d61830ebbdc",
 						"ModelsSimpleStreamOptions": "208f2c00b33c8b9865aceb34581a38a22b90fdf2f6818f849f87b71e39f7157e",
 						"MutableModels": "702ee082384504718ff54dc9e25f6f98acda4117ae230bdf93179d8b00e491ac",
-						"Provider": "394d4d579c319ef56b5f8dbf985a0ee9146f81ddfdfd42969bf63a70ab907af3",
+						"Provider": "bbcc269815b2d2e91936f53683c1033c4ca812e1f98e410d00291b78baf58e40",
 						"RefreshModelsContext": "b20205577580b6b64375be5189689f79d20f8992ab0f98e8ee90cec92bfed0b5"
 					}
 				},
 				"./providers/anthropic": {
 					"declaration": "dist/providers/anthropic.d.ts",
 					"exports": {
-						"anthropicProvider": "13ea09d21dd18b460c8781886cb26e739a3729b9332219b521b4dd9d6fc6759c"
+						"anthropicProvider": "c5f1392f9a82046ca2d442671d36ba21bfafc3ef48d6738333a08f16df8e93c1"
 					}
 				},
 				"./providers/deepseek": {
@@ -841,7 +857,7 @@
 					"declaration": "dist/providers/openrouter.d.ts",
 					"exports": {
 						"openrouterProvider": "d19d93559a8287e27c47a4f0e3b63b2311a15f92a02c5baa4a0559de64e105e7",
-						"personalizeOpenRouterCatalog": "85fb59aa14d0d6d32cbd794a434f4c56daaebb99c68d3ef9390f703cfe8ae4c6"
+						"personalizeOpenRouterCatalog": "1d07baa9779ce2358fb05334e180d594972c274881398cf0db134c07d87c1561"
 					}
 				},
 				"./utils/estimate": {
@@ -865,13 +881,13 @@
 			}
 		},
 		"@earendil-works/pi-tui": {
-			"version": "1.9.0",
+			"version": "1.11.0",
 			"entryPoints": {
 				".": {
 					"declaration": "dist/index.d.ts",
 					"exports": {
 						"allocateImageId": "b9922f3a87920d5b7df7dcaf13b17bc8a911cfc33f91750501d06c763adeb503",
-						"AutocompleteItem": "82fab540ad6ea17a63775eb46e4741316ef33f4c3f4e06436dc75fe4da7bb416",
+						"AutocompleteItem": "c5aa539da9d29501840f10383e7f742aa497547404213d020e9f2498fdc882b3",
 						"AutocompleteProvider": "a0cc2b023fb41f798dc82be279825f114aa40ecb126e005af186b615b438f61e",
 						"AutocompleteSuggestions": "76efaaa6e973598addf4898a9e7b782dd6710c96d65a3b3cf65874feb7a2065e",
 						"backgroundAnsi": "74a2be31ab4bba0a8e1dae6b0fceb1b241e4ada20d500897483c4dc2f894933e",
@@ -888,7 +904,7 @@
 						"CombinedAutocompleteProvider": "268b4a4a69ed828dd766c4e6aefb013a9b79b8a2aeecf317633ce7adf933710f",
 						"Component": "e85568be9863aae58b2601935de328dfe5da188581d177dd804c1eac2aebda6c",
 						"compositeTuiLine": "43f2ae5910ec99c52e18597eefcb34cceb1b0812ed3a644510d801cfaba86cf9",
-						"Container": "eb1364fc431ebf94740ad99fb5bb04cfd9c8a0fa0a58dd53b9d6e3a7923e4898",
+						"Container": "3d97cbb8f6e13421c4a414dc88e5cae9eaef048a956685ae935589ac0af14bbe",
 						"CURSOR_MARKER": "4b8222ae24f4056e7095ecb36cdd4b85f204bb67d5b55ad7236bbcb5f2101ac5",
 						"decodeKittyPrintable": "6fec0f994d6212a4dfb4d09da28b84ce8100b93cbc81bc2015e88cc16f8e850e",
 						"decodePrintableKey": "65767f62aa960c21078fa2e0b6b4b3fe72fe14751b18aa28653dc88cd462d17a",
@@ -896,10 +912,10 @@
 						"deleteAllKittyImages": "d58dc7ab39348bbf80c7bcdc19d967e722cc9db744e09e7437fa320b414034a8",
 						"deleteKittyImage": "d4f70e1e33e919b88b2c91a8668811217758e8f0d0b340e5ebda802b465c854e",
 						"detectCapabilities": "39c9f9eb4ebf3a60d74d49aac64483859d2ce2452ccf77cff77acc8889548593",
-						"Editor": "11c0a8a0cc0edca252dc05ba5926c9da752304b80e21c87261ebcdc7e6308919",
+						"Editor": "19c2f03bdaa2e7c0e6d437eddc3fd1ff9448dfacf2260a1add9905a31b186c34",
 						"EditorComponent": "496bf1c2ccb1ffc01c1e9113071ce90452dc1a3797df23ac9c39c5a0159e371a",
 						"EditorOptions": "49018820036fa3ba4d1b645f66590a56963c081b7361b51acdcea6effdf4f520",
-						"EditorTheme": "df051254961cc9719766eee7bcb77884db983def7a433ff87fae147b210e2aaa",
+						"EditorTheme": "7c1786abdb3fe03d310c11d53a887b94a14367859879fc192f1b1ebf3e1da01d",
 						"encodeITerm2": "01057092d14aa6aaa368842b9628ba30e47388ff368687f625d5ed45f6fede45",
 						"encodeKitty": "31fa59520628149a05e8c4b4aaa92541bf70cb9e8812fcf1a40c227952b86534",
 						"Focusable": "9b4ac58e3279e450163cd95df9d1862bcbfc533e342501b22126e577979ab0a4",
@@ -953,9 +969,9 @@
 						"KeyId": "725884d65f4852ccf2e0279b076cbfa2edcf2658619cab0472a5ac2b82e90127",
 						"Loader": "c625acf06d8c41c894af0273eb0cedec2b8b990c7c02baef8e11efe51dfe8b6a",
 						"LoaderIndicatorOptions": "021adcfb5906d3d194a1a2c2d2ab2200bf1f0765a9fa54809e4b4e60b50847d2",
-						"Markdown": "895cd14e3a23b5f2edab9288562fe7b0697f6a036afbe0505b98b155729b5896",
+						"Markdown": "22a9fa08407b3514375d93106989d52bea703405aaa8490b99ec6f1d8acea4a0",
 						"MarkdownOptions": "02b117266a934d42aa5291911c0d42b09e1fd5f7ed07e2bdfd433b9c6156d157",
-						"MarkdownTheme": "b8ad2935f1f349d655c52d3b5466dd9b009685851337d430094a25c527d9163a",
+						"MarkdownTheme": "b1c21e198ae2ff47a988d8405b20a6fedb71cf9737c9ff92e51543f7c205ed7b",
 						"Marked": "a3b73edba4702c8b7dc60e6c20f414ceb5c93eef73cbb5d277d712068270c257",
 						"matchesKey": "9d8f9863dc76fe4ae9bd7553368062c7498729314a9745c93aed6f236e824c2d",
 						"mixColors": "762fc3831be11974ed9139f2039d005f3e9b5ea12bff22fdf2316727a8bf7d8d",
@@ -990,7 +1006,7 @@
 						"rgbColor": "79993b66a3eb113dfbd269a5c81d0dbd0c12ba6c5f6f27a3172e725a6a87bff3",
 						"RgbColor": "3a0ce9c35fff796c9c72aa9b2a2e283f998abeece0942c0a3ee16c9f18bb5ed6",
 						"RgbColorValue": "35bbf133298bcef600207670b1ff7b5945d8e8c616bce92a3be79a24e400df23",
-						"ScrollView": "96dd14b8de61d45afaf9b663a86f623b65fa9fb6f4c5e310869029c6de5de3cc",
+						"ScrollView": "f5ba425196df34675c58455e70a1f4b76904046c02a055dcf8bcb0e4da4e75ed",
 						"ScrollViewOptions": "83d47750af3a5820747002d549d537e65635ae7551b39f6a2e08c3d31adcd170",
 						"ScrollViewScrollbar": "dae837ee56b1be82e7d03b2fb1c3e54dd3b720eb33601c4c9780d90310e579c2",
 						"ScrollViewScrollToOptions": "745063fadbeaf792790ea7fcfd334d1e339f64a34c6470f8ad1944a83fadad27",
@@ -1011,7 +1027,7 @@
 						"SizeValue": "8d4424f8d67491a5b964ee851c49b2d81144c7a234df6550076963a98651d7eb",
 						"SlashCommand": "95aa4c6777b921031ae1e10a94722e48965bf5525faddfd85ee6f47133b78f25",
 						"sliceByColumn": "b6f1db873fcc08dda3d8a712b5ce2e6140eceb52c39cd10d54541041e275afc0",
-						"Spacer": "11f56fe9c256953b3417c9282efc59a2ac43f475a66c5f0093cebaefac486e25",
+						"Spacer": "9ff647fb34a01df16b7555a51d5549c94b287f043b42b3660303518834871c92",
 						"StackChild": "6f6429ef55596c231a4cb9d9d3c4550bd908c80398c86397a918d2e8559fb3d7",
 						"StackEntry": "6425e4f1177e63cc160ee6efae24a8d4bcf613d2488a01120d5001e8525ee3cf",
 						"StackEntryOptions": "b96bc9434419734c88d024e3e3710f69f600de8e55a76b264369a06dcc9edcdb",
@@ -1041,7 +1057,7 @@
 						"TuiAltScreenOptions": "6715783523d00c7ed08bdc77c2420e800440974ce71a78448b4bdaa90a7d6455",
 						"TuiInputListener": "efc182cee2cc5dd33fc13abd27a297fad6f7220e53663c18e467a330d6450d9a",
 						"TuiInputListenerResult": "0a0dc1ac87f31d852110d5682d827f04dba2b4e56c146fd4462d21ae975e5f9f",
-						"TuiMainScreen": "7c94ddc6c415a128b9fdf6bd6360915eb4dd03b391f68bf34c92e2aa1d8441e7",
+						"TuiMainScreen": "db6d6f91c8975ba3f87f0136e831d1bcdffb595f26c856195e53613b4b5d1e19",
 						"TuiMainScreenRenderState": "ec4a5729b71c88bd31ad53b8e1bb6886acb446660ba1769bc91ab8dfadcec2b1",
 						"TuiMode": "568125bdd3e63a04c2b42e3669a8076caf15c092ff3623a9424670728fa3bed4",
 						"TuiMouseButton": "f0534dbdd07ac984e3b8cd957228b3d43d8a3ec812ebec47f30360780b80e406",
@@ -1059,7 +1075,7 @@
 				"./dist/autocomplete.js": {
 					"declaration": "dist/autocomplete.d.ts",
 					"exports": {
-						"AutocompleteItem": "82fab540ad6ea17a63775eb46e4741316ef33f4c3f4e06436dc75fe4da7bb416",
+						"AutocompleteItem": "c5aa539da9d29501840f10383e7f742aa497547404213d020e9f2498fdc882b3",
 						"AutocompleteProvider": "a0cc2b023fb41f798dc82be279825f114aa40ecb126e005af186b615b438f61e",
 						"AutocompleteSuggestions": "76efaaa6e973598addf4898a9e7b782dd6710c96d65a3b3cf65874feb7a2065e",
 						"CombinedAutocompleteProvider": "268b4a4a69ed828dd766c4e6aefb013a9b79b8a2aeecf317633ce7adf933710f",
@@ -1104,9 +1120,9 @@
 				"./dist/components/editor.js": {
 					"declaration": "dist/components/editor.d.ts",
 					"exports": {
-						"Editor": "11c0a8a0cc0edca252dc05ba5926c9da752304b80e21c87261ebcdc7e6308919",
+						"Editor": "19c2f03bdaa2e7c0e6d437eddc3fd1ff9448dfacf2260a1add9905a31b186c34",
 						"EditorOptions": "49018820036fa3ba4d1b645f66590a56963c081b7361b51acdcea6effdf4f520",
-						"EditorTheme": "df051254961cc9719766eee7bcb77884db983def7a433ff87fae147b210e2aaa",
+						"EditorTheme": "7c1786abdb3fe03d310c11d53a887b94a14367859879fc192f1b1ebf3e1da01d",
 						"TextChunk": "ba452c5b956478ec2dcc9d3abfcc09ac71d1ffe69abb50353f8cedc3ba82af25",
 						"wordWrapLine": "9e6d425492ce406ff01c1ec73c98aaafd2a1dd5302074f9868453faf68bbd86a"
 					}
@@ -1138,9 +1154,9 @@
 					"declaration": "dist/components/markdown.d.ts",
 					"exports": {
 						"DefaultTextStyle": "e09b045a9b95237dd9f9d157480c2ba9c77c057ce1ce4ddb3259c5743bf70ffa",
-						"Markdown": "895cd14e3a23b5f2edab9288562fe7b0697f6a036afbe0505b98b155729b5896",
+						"Markdown": "22a9fa08407b3514375d93106989d52bea703405aaa8490b99ec6f1d8acea4a0",
 						"MarkdownOptions": "02b117266a934d42aa5291911c0d42b09e1fd5f7ed07e2bdfd433b9c6156d157",
-						"MarkdownTheme": "b8ad2935f1f349d655c52d3b5466dd9b009685851337d430094a25c527d9163a"
+						"MarkdownTheme": "b1c21e198ae2ff47a988d8405b20a6fedb71cf9737c9ff92e51543f7c205ed7b"
 					}
 				},
 				"./dist/components/mouse-region.js": {
@@ -1153,7 +1169,7 @@
 				"./dist/components/scroll-view.js": {
 					"declaration": "dist/components/scroll-view.d.ts",
 					"exports": {
-						"ScrollView": "96dd14b8de61d45afaf9b663a86f623b65fa9fb6f4c5e310869029c6de5de3cc",
+						"ScrollView": "f5ba425196df34675c58455e70a1f4b76904046c02a055dcf8bcb0e4da4e75ed",
 						"ScrollViewOptions": "83d47750af3a5820747002d549d537e65635ae7551b39f6a2e08c3d31adcd170",
 						"ScrollViewScrollbar": "dae837ee56b1be82e7d03b2fb1c3e54dd3b720eb33601c4c9780d90310e579c2",
 						"ScrollViewScrollToOptions": "745063fadbeaf792790ea7fcfd334d1e339f64a34c6470f8ad1944a83fadad27"
@@ -1303,23 +1319,25 @@
 				"./dist/tui-main-screen.js": {
 					"declaration": "dist/tui-main-screen.d.ts",
 					"exports": {
-						"TuiMainScreen": "7c94ddc6c415a128b9fdf6bd6360915eb4dd03b391f68bf34c92e2aa1d8441e7",
+						"TuiMainScreen": "db6d6f91c8975ba3f87f0136e831d1bcdffb595f26c856195e53613b4b5d1e19",
 						"TuiMainScreenRenderState": "ec4a5729b71c88bd31ad53b8e1bb6886acb446660ba1769bc91ab8dfadcec2b1"
 					}
 				},
 				"./dist/tui.js": {
 					"declaration": "dist/tui.d.ts",
 					"exports": {
-						"ChildLines": "c0d667054bce89fcb7d41ba4bb7f44aded24e89c5cc8f3db7467579557374f61",
+						"ChildLines": "3e2237805563a5778431618698b6b0556112c45149f11f4d950227f7385872d6",
+						"ChildLinesAnchor": "ed471fc3ded11c2dc8aab2ab80f06fa785d7bcce700574f437b67b72a096fcdc",
 						"Component": "e85568be9863aae58b2601935de328dfe5da188581d177dd804c1eac2aebda6c",
 						"compositeTuiLine": "43f2ae5910ec99c52e18597eefcb34cceb1b0812ed3a644510d801cfaba86cf9",
-						"Container": "eb1364fc431ebf94740ad99fb5bb04cfd9c8a0fa0a58dd53b9d6e3a7923e4898",
+						"Container": "3d97cbb8f6e13421c4a414dc88e5cae9eaef048a956685ae935589ac0af14bbe",
 						"CURSOR_MARKER": "4b8222ae24f4056e7095ecb36cdd4b85f204bb67d5b55ad7236bbcb5f2101ac5",
 						"dispatchMouseEvent": "1a9ccc7342780c9e217323164c4beb4c834bc1cd57a6daab9bbde6e9f9008b5e",
 						"dispatchMouseToChildLines": "80739778b2760935502072697f45647749c344183d57806a043a11b0bb9bc1af",
 						"FAKE_CURSOR_END": "0d0acc0e9d60663790cbebd33778adeba1a1d83bd577ab19d6f64d530013840f",
 						"FAKE_CURSOR_START": "7665862de52f61e959e072c9aeb797cd44871ad1866f3c31b81aa80e63e63ec9",
 						"Focusable": "9b4ac58e3279e450163cd95df9d1862bcbfc533e342501b22126e577979ab0a4",
+						"getRenderedChildLines": "dc38f71cf4a29e244ca6e534030257aede6748563ded4c7b6b7aeba7dc3b93fc",
 						"isFocusable": "7b3fba0214d127d6937f91f6fbc430308a0c133980298ba618e9b472e3ce5830",
 						"isViewportTUI": "43a8b75f00351a47c684f86e0c02b0abf3d39a417664ab561a6e6b834bd04f53",
 						"OverlayAnchor": "feb276f3efc6d7f832bbf9d2b57fb3262d90ed25dddfc4b88c10b04f946a394b",
@@ -1331,9 +1349,10 @@
 						"renderChildLines": "c4fe4c268fa2a3dba7adb5794c2dbf2838863b7866231cfa9e87b9e1e1bf3c13",
 						"renderFakeCursor": "a76c9e4e6132f588ff74e2ca669af14da5a6008d06c4d887e67a9d6974ea10f8",
 						"retargetMouseEvent": "763cce4416efb819a46b78513a49769c7bf6411fc0a6230b428a18d1e5a3f466",
+						"SEGMENT_RESET": "5a067f9867bfd94220d92f27b647eccd39e6b126732aca9567f707c3c77fa559",
 						"SizeValue": "8d4424f8d67491a5b964ee851c49b2d81144c7a234df6550076963a98651d7eb",
 						"TUI": "6ad575be3ec3bae4a8a0e7d42d298bc509c29ad40c979d404b228f9ec38113a9",
-						"TuiBase": "7549771a153b600a048d482904775097b12df993e23049af1836f3eeaed4bc90",
+						"TuiBase": "f9b48e42eacb2048aa1a1802c868680989a6e34c24a5628171ab6906a04e4e87",
 						"TuiInputListener": "efc182cee2cc5dd33fc13abd27a297fad6f7220e53663c18e467a330d6450d9a",
 						"TuiInputListenerResult": "0a0dc1ac87f31d852110d5682d827f04dba2b4e56c146fd4462d21ae975e5f9f",
 						"TuiMode": "568125bdd3e63a04c2b42e3669a8076caf15c092ff3623a9424670728fa3bed4",
