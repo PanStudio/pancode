@@ -3,10 +3,10 @@
 
 import { readFileSync, statSync } from "node:fs";
 import { join, posix, relative } from "node:path";
+import { resolveJsPackageManager as packageManager } from "../../core/js-toolchain.js";
 import { enumerateWorkspaceFiles } from "../../core/workspace-files.js";
 import { packageScripts } from "./bootstrap-project.js";
 import type { BootstrapGenerateInput } from "./bootstrap-types.js";
-import { packageManager } from "./package-manager.js";
 import { HANDBOOK_TARGETS, type PancodeMdSection } from "./pancode-md.js";
 import { forbidsCitation } from "./tree-facts.js";
 

@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { existsSync, readFileSync, statSync } from "node:fs";
 import { join } from "node:path";
-import { packageManager } from "./package-manager.js";
+import { resolveJsPackageManager as packageManager } from "../../core/js-toolchain.js";
 
 /**
  * One value the repository itself declares: the package manager its lockfile

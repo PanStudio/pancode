@@ -5,11 +5,11 @@ import { readFileSync, statSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { parse as parseToml } from "smol-toml";
 import { sha256Hex } from "../../core/hash.js";
+import { resolveJsPackageManager as packageManager } from "../../core/js-toolchain.js";
 import { shellQuote } from "../../core/shell-quote.js";
 import { asRecord } from "../../core/type-guards.js";
 import type { CodewikiFile } from "./codewiki/schema.js";
 import type { Fingerprint } from "./fingerprint.js";
-import { packageManager } from "./package-manager.js";
 import { cmakeProjectDeclaration, readmeSummary, readmeTitle } from "./project-metadata.js";
 
 const INPUT_LIMIT = 64 * 1024;
