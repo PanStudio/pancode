@@ -6,7 +6,7 @@ This document specifies the multi-process capacity leasing protocols, host
 scheduling models, cross-process transaction locks, and failure recovery
 mechanics in the current source tree.
 
-Source implementations: `src/domains/scheduling/`, [capacity-lease.ts](../../src/domains/dispatch/capacity-lease.ts), [admission.ts](../../src/domains/dispatch/admission.ts), [admission-queue.ts](../../src/domains/dispatch/admission-queue.ts), [reservation-store.ts](../../src/domains/dispatch/reservation-store.ts), and [endpoint-capacity.ts](../../src/domains/providers/endpoint-capacity.ts).
+Source implementations: `src/domains/scheduling/`, [capacity-lease.ts](../../src/domains/dispatch/capacity-lease.ts), [admission.ts](../../src/domains/dispatch/admission.ts), [admission-queue.ts](../../src/domains/dispatch/admission-queue.ts), [reservation-store.ts](../../src/domains/dispatch/reservation-store.ts), [route-smart-order.ts](../../src/domains/dispatch/route-smart-order.ts), [route-order.ts](../../src/domains/dispatch/route-order.ts), [route-policy.ts](../../src/domains/dispatch/route-policy.ts), [bundle-route.ts](../../src/domains/dispatch/bundle-route.ts), [retry-route-plan.ts](../../src/domains/dispatch/retry-route-plan.ts), [fleet-preflight.ts](../../src/domains/dispatch/fleet-preflight.ts), [route-facts.ts](../../src/domains/dispatch/route-facts.ts), and [endpoint-capacity.ts](../../src/domains/providers/endpoint-capacity.ts).
 
 ---
 
@@ -121,6 +121,14 @@ stream is active. This says nothing about four independent full context windows:
 with unified KV, requests can share a single pool. Slot admission does not reserve
 VRAM or prove that the aggregate prompts will fit or meet a latency target.
 
+### Prompt Cache Lanes & Cross-Process Occupancy Reads
+
+Alongside worker slots, `dispatch-admission.json` v2 coordinates deterministic prompt-cache lanes across processes sharing a state directory ([capacity-lease.ts](../../src/domains/dispatch/capacity-lease.ts)):
+
+- **Worker lanes (`lease.cacheLane`)**: `claimLeaseCacheLane` assigns each active worker lease the lowest non-negative lane index (`lowestFreeCacheLane`) not held for the same cache key by any live worker lease or active main-session record. The lane lives on the `CapacityLease` and is freed automatically when the lease is released or reaped.
+- **Main-session lanes (`cacheLanes`)**: `claimMainCacheLane` claims and renews a `MainCacheLaneRecord` carrying `key`, `lane`, `conversation`, `host`, `ownerPid`, `processBirthToken`, `acquiredAt`, and `expiresAt` (`MAIN_CACHE_LANE_TTL_MS`, one hour). `releaseMainCacheLanes` leaves a released lane hint for one hour (`MAIN_CACHE_LANE_HINT_MS`) so the same conversation prefers its prior lane when free, up to `MAX_MAIN_CACHE_LANES` (`1000`) records. Main-thread lane claims bound lock acquisition at `MAIN_CACHE_LANE_LOCK_TIMEOUT_MS` (`1000` ms) rather than the store-wide 20-second timeout so interactive turns fall back to process-local lanes instead of blocking on a stuck lock.
+- **Cross-process occupancy reads**: `endpointCapacityUsage` acquires the admission lock, reaps dead leases, and sums process-local foreground streams, held reservation waves, and live durable leases per canonical `endpointKey`. For retry chain walks, `readEndpointAdvisoryUsage` computes the same snapshot while subtracting at most one proven active lease matching `assignmentId` so a retrying assignment evaluating its own endpoint does not count itself as a competing worker. Advisory routing reads cap lock waits at `LIVE_OCCUPANCY_LOCK_TIMEOUT_MS` (`200` ms, [route-order.ts](../../src/domains/dispatch/route-order.ts)).
+
 ### Admission queue
 
 A singular dispatch acquires its lease through the capacity admission controller in [admission.ts](../../src/domains/dispatch/admission.ts), which places the request in a bounded queue ([admission-queue.ts](../../src/domains/dispatch/admission-queue.ts)).
@@ -176,6 +184,10 @@ A server genuinely started with one slot cannot run a council, and admitting one
 | `WORKER_MEMORY_ESTIMATE_BYTES`, `OS_MEMORY_RESERVE_BYTES` and `CGROUP_MEMORY_RESERVE_BYTES` | 1 GiB, 2 GiB and 512 MiB | Per-worker memory estimate, the reserve left for the OS, the orchestrator, and local inference servers, and the smaller reserve inside a cgroup limit. | [local-capacity.ts](../../src/domains/scheduling/local-capacity.ts) |
 | `HOST_SAMPLE_INTERVAL_MS` | `30000` ms | Minimum spacing between host samples for `auto`. | [local-capacity.ts](../../src/domains/scheduling/local-capacity.ts) |
 | `DEFAULT_ENDPOINT_SLOTS_TTL_MS` | `86400000` ms (24 h) | Staleness bound for a persisted slot count. Override with `PANCODE_ENDPOINT_SLOTS_TTL_MS`. | [endpoint-slots-store.ts](../../src/domains/providers/endpoint-slots-store.ts) |
+| `MAIN_CACHE_LANE_LOCK_TIMEOUT_MS` | `1000` ms | Lock acquisition cap for main-session prompt cache lane claims and releases. | [capacity-lease.ts](../../src/domains/dispatch/capacity-lease.ts) |
+| `LIVE_OCCUPANCY_LOCK_TIMEOUT_MS` | `200` ms | Advisory lock timeout when smart worker routing reads cross-process endpoint occupancy. | [route-order.ts](../../src/domains/dispatch/route-order.ts) |
+| `FLEET_PREFLIGHT_MAX_AGE_MS` | `86400000` ms (24 h) | Validity horizon for persisted per-host fleet preflight records. | [fleet-preflight.ts](../../src/domains/dispatch/fleet-preflight.ts) |
+| `MINIMUM_QUALITY_LABELED_OUTCOMES` | `6` outcomes | Minimum pass/fail quality labels required before measured ordering moves a target from its listed index. | [route-policy.ts](../../src/domains/dispatch/route-policy.ts) |
 
 ---
 
@@ -211,6 +223,18 @@ The fleet can be drained for maintenance without terminating running jobs:
 - **Staleness**: `lastSeenAt` records the last probe or worker heartbeat for display. An idle host is never taken offline for silence.
 - **Usage**: `activeWorkers` per host is derived from durable leases, never from a process-local counter. `maxWorkers` is the sized local limit, with the input that bound it (`configured`, `cpu`, `memory`, `cgroup`, or `cap`), or the SSH host's declared `maxWorkers`.
 
+### Host Preflight & Non-Swapping Residency Facts
+
+Remote SSH hosts gain dispatch eligibility through durable preflight records in `<stateDir>/fleet-preflight.json` (version `6`, written atomically with mode `0600` under `withStateFileLockSync` in [fleet-preflight.ts](../../src/domains/dispatch/fleet-preflight.ts)). `fleetPreflightVerdict` fails closed whenever no passing record exists for `(hostId, projectRoot)`, the connection hash or host address changed, the local PanCode version or build identity changed, or the record is older than `FLEET_PREFLIGHT_MAX_AGE_MS` (24 hours).
+
+During `runFleetHostPreflight`, PanCode probes configured connections from the remote host over SSH (`probeConnections`) using read-only listing requests so probing never triggers inference or cold model swaps. Each connection produces a `HostConnectionFact` ([route-facts.ts](../../src/domains/dispatch/route-facts.ts)) whose properties use explicit tri-state `FactState` values (`"true"`, `"false"`, or `"unknown"`): `reachable`, `authentication`, `modelAvailable`, `runtimeCompatible`, and `modelResident`. Unknown facts are never coerced toward true or false.
+
+Residency (`modelResident`) is checked without loading or evicting models:
+
+- **OpenAI-compatible listings (`/v1/models`)**: Reads the matched model's string `status` or `status.value` field when available (`"loaded"` or `"sleeping"` maps to `"true"`, `"unloaded"` maps to `"false"`, and any other string stays `"unknown"`). Only when no string `status` or `status.value` is available and the matched row reports `owned_by === "llama-swap"`, the probe falls back to `GET /running` and marks `"true"` when the model's entry has `state === "ready"`, `"false"` when absent from the running list, and `"unknown"` otherwise.
+- **Ollama listings (`/api/tags`)**: Queries `GET /api/ps` (normalizing implicit `:latest` tags) and records `"true"` when the requested wire model is currently resident and `"false"` when it is listed in `/api/tags` but absent from `/api/ps`.
+- **Other runtimes**: Runtimes without a supported read-only residency endpoint keep `modelResident: "unknown"`.
+
 ---
 
 ## 6. Session Cost Ceiling
@@ -230,3 +254,32 @@ The settings contract is in [safety-model.md](safety-model.md), and pricing prov
 1. **Corrupted State File**: If `dispatch-admission.json` contains invalid JSON or schema violations, the admission engine fails closed, refusing new work until repaired. The error names the file path and says that removing it resets local admission state.
 2. **Lock Timeouts**: If the cross-process lock cannot be acquired within the timeout window (20 seconds by default), dispatch fails closed rather than executing uncoordinated parallel operations.
 3. **Unreadable reservation records**: A reservation record that fails validation is rejected, not skipped, because skipping it would under-count capacity and admit past the cap.
+
+---
+
+## 8. Smart Worker Routing & Measured Ordering
+
+Worker routing layers two pure ordering passes over the operator's configured target list without inventing models or dropping listed targets: measured historical ordering (`orderTargets` in [route-order.ts](../../src/domains/dispatch/route-order.ts)) and live-fact routing (`reorderTargetsByLiveFacts` in [route-smart-order.ts](../../src/domains/dispatch/route-smart-order.ts)).
+
+### Measured Route Ordering
+
+When a route sets `order: "measured"`, `orderTargets` evaluates each listed target against settled run history ([route-policy.ts](../../src/domains/dispatch/route-policy.ts)):
+
+- **Exploration preservation**: Targets with fewer than `MINIMUM_QUALITY_LABELED_OUTCOMES` (`6`) pass/fail quality labels keep their original listed index so new or rarely used targets still run and accrue history.
+- **Floors and balanced ranking**: Targets with at least six quality-labeled outcomes fill the remaining positions. Targets clearing both `ROUTE_ORDER_FLOORS` (`qualityLowerBound >= 0.6` using the Wilson lower bound, and `reliability >= 0.6`) rank first by `scoreRoute` (weighting quality `0.6`, cost `0.2`, and timing `0.2`). Measured targets below either floor follow in listed order. Ties break stably by listed index.
+
+### Live-Fact Smart Worker Routing
+
+On top of the listed or measured chain, `reorderTargetsByLiveFacts` ([route-smart-order.ts](../../src/domains/dispatch/route-smart-order.ts)) inspects live facts per candidate (`LiveTargetFacts`) and promotes at most one eligible unconstrained alternative stably to index `0` when the head target has a proven live constraint:
+
+1. **Endpoint saturation**: `capacity.occupied >= capacity.limit` for a target's canonical endpoint, read across processes from `dispatch-admission.json` (`endpointCapacityUsage`, plus virtual placements from earlier tasks in the same parallel batch during wave previews in [bundle-route.ts](../../src/domains/dispatch/bundle-route.ts)).
+2. **Quota pressure or denial**: `quota.state` is `"warning"` or `"denied"`, resolved from credential-matched quota caches and fresh stream or response-header observations ([bundle-quota.ts](../../src/domains/dispatch/bundle-quota.ts)).
+3. **Call or session cost bounds**: The target carries a known price (`pricedBy !== "none"`) and its `estimateUsd` exceeds the call-level `routingIntent.maxCostUsd` (`costLimitUsd`) or, when the route is not `budgetExempt` (`budgetExemptRoute` in [bundle-support.ts](../../src/domains/dispatch/bundle-support.ts): absent pricing rates `rates === null` or all-zero rates), exceeds `remainingCostUsd` (or `remainingCostUsd === 0`).
+
+A candidate marked `ineligible` (barred by an approved envelope, cooling connection breaker, or requirement mismatch) or carrying any saturation, quota, or cost flag is skipped. When the head target was flagged for cost, a promoted alternative must also demonstrate positive cost fit (`hasPositiveCostFit`), respecting `requirePriced` when applicable.
+
+Live reordering never alters pinned requests (`pinned: true`) or single-target chains. For an unpinned single-target route, `reorderTargetsByLiveFacts` leaves the target unchanged and returns an advisory `singleModelHint` when the sole target is single-slot, full, or under quota pressure so dispatch hints advise collecting work instead of fanning out. `applyLiveRouteOrder` ([route-order.ts](../../src/domains/dispatch/route-order.ts)) merges a promoted target onto `RouteResolution` without mutating `order` and permutes measured reasons so each reason remains paired with its target, prefixed at index `0` with the live promotion clause. `createLiveRouteOrderer` applies the same cache-only live ordering for `pancode routes --why` without starting probes or network calls.
+
+### Automatic Failover Integration
+
+When an attempt fails with a retryable class under `automatic` failover, `nextChainTarget` ([retry-route-plan.ts](../../src/domains/dispatch/retry-route-plan.ts)) filters the agent's resolved chain by removing already-tried `(connection, model)` pairs, excluded route parts (`connection`, `model`), cooling connections, and targets failing envelope or minimum-window constraints (for context-overflow retries). When at least two eligible targets remain on an unpinned request, `liveRetryOrderFor` ([bundle-route.ts](../../src/domains/dispatch/bundle-route.ts)) runs `reorderTargetsByLiveFacts` over that eligible subsequence using `readEndpointAdvisoryUsage` (subtracting at most one proven active lease owned by the retrying assignment), fresh quota lookups, and remaining/call cost bounds so automatic failover avoids saturated, quota-warned, or over-budget backups when a clear eligible alternative is available.

@@ -292,9 +292,9 @@ than your user settings:
   watchdog's verifier runs.
 - It can lower telemetry capture, never raise it.
 - It cannot carry credentials, add scratch roots, pass variables into the
-  sandbox, open Unix sockets in it, change the unattended timeout, change the
-  judge's rules or switch it off, or set yolo's confinement or accept yolo for
-  you.
+  sandbox, open Unix sockets in it, change the unattended timeout, change
+  `safety.meteredCalls`, change the judge's rules or switch it off, or set
+  yolo's confinement or accept yolo for you.
   Its `routes` and `routeSets` may point `judge` or `side` only at connections
   your user settings declare (and cannot turn `judge` off).
 
@@ -303,6 +303,30 @@ add its own rules: commands that run without asking, and paths that stay
 hidden, read-only, unwritable or undeletable. Those path rules still hold at
 unconfined yolo. See
 [Project policy](../architecture/safety-model.md#project-policy).
+
+## Metered API calls
+
+`safety.meteredCalls` guards calls to metered pay-per-token connections before a request leaves the process or a worker spawns (`src/domains/scheduling/metered-approval.ts`, `src/domains/scheduling/budget.ts`). It is read from user settings only (project values are ignored) and takes effect immediately.
+
+| Value | Meaning |
+| --- | --- |
+| `ask` (default) | Prompt on foreground calls to a metered connection in an attached session unless a session grant already exists (`Allow for this session` stores a session grant for that connection; `Allow once` releases one waiter so later calls can prompt again). |
+| `allow` | Permit metered calls without prompting, including unattended and background runs. |
+| `deny` | Refuse every metered call immediately, even after an earlier approval in the same session. |
+
+A route counts as metered when its connection declares positive `connections[].pricing` rates, resolves to positive catalog prices, uses a runtime that reports per-call cost, or targets a non-seat `cloud` runtime. Explicit positive `connections[].pricing` rates override locality before any `local-native` exemption, so a local runtime with positive connection rates still counts as metered. Subscription seats (such as `copilot-sdk`, `anthropic-max`, `openai-codex`, `claude-code`, `claude-sdk`, `codex-cli`, or recurring-fee pools), `local-native` runtimes without explicit positive connection rates, `pricing: free` or all-zero declared rates, OpenRouter `:free` models without positive rates, and protocol proxies without declared rates or provider cost reporting are not treated as metered. Declare `connections[].pricing` on a proxy connection that fronts paid upstreams if you want the guard and session cost ceiling to cover it.
+
+Under `ask`, a foreground call to a metered connection without an existing session grant opens an operator-only approval card with three fixed choices:
+
+- **Allow once** releases only that one waiter for that single request (or one dispatched worker attempt, which may make several model calls) without storing a session grant, so other queued or later calls on the same connection can prompt again.
+- **Allow for this session** stores a session grant for that connection for the rest of the session and releases all matching waiters queued on it.
+- **Deny** (the default choice) refuses the waiting call cohort without permanently caching a denial for future explicit attempts.
+
+The card names the connection, runtime, model, caller, and pricing source, and prints the session's current priced spend against `safety.limits.sessionCostUsd` (`Session priced spend: <spend> of <ceiling> (safety.limits.sessionCostUsd).`). When session priced spend is above zero, it also includes a bounded breakdown of prior priced spend so you can see what has already been billed before approving more calls. Concurrent calls waiting on the same connection share one card, and cards for different connections appear one at a time.
+
+Session grants invalidate automatically whenever the session switches, parks, or ends, whenever `safety.meteredCalls` changes, or whenever the connection is removed or its runtime, endpoint, authentication, pricing, or funding binding changes. Grants are also re-verified after post-approval waits such as a cost-ceiling wait.
+
+Unattended surfaces cannot display an approval card. Headless `pancode run`, background tasks (such as proactive memory or background compaction without an existing session grant), standalone CLI extension commands, ACP clients without operator interviews, and unattended `yolo` runs deny `ask` with `approval unavailable` unless `safety.meteredCalls: allow` is set in user settings.
 
 ## Undo with /rewind
 

@@ -41,13 +41,13 @@ pancode systemone check typesafe --live
 pancode run --systemone typesafe "<task>"
 ```
 
-`routes.decide` takes one target or an ordered failover list (`connection[/model]` or `main`), or `off`. It never inherits `routes.side`.
+`routes.decide` takes one target or an ordered failover list (`connection[/model][:thinking]` or `main`), or `off`. It never inherits `routes.side`.
 
 | Route target | What answers | What it needs |
 | --- | --- | --- |
 | a connection on a `decide` runtime (`systemone`, or `inception` with `mercury-decide`) | Runs as `kind: systemone`. A `systemone` connection uses its configured URL, default model, `capabilities.contextWindow`, and matching `systemOne.engines` profile (or `generic` when none matches). | The connection in `connections` plus its credential if required. |
-| a chat connection (`connection[/model]`) | Runs as `kind: llm`, returning labels rather than probabilities. | The connection in `connections` plus its credential. |
-| `main` | The resolved `routes.main` target, read as labels (`kind: llm`). | A routed `routes.main`. |
+| a chat connection (`connection[/model][:thinking]`) | Runs as `kind: llm`, returning labels rather than probabilities. Any `:thinking` suffix on the target propagates into engine usability, the memoized engine digest, and the one-shot request ([factory.ts](../../src/domains/system-one/factory.ts)). | The connection in `connections` plus its credential. |
+| `main` | The resolved `routes.main` target, read as labels (`kind: llm`), carrying `main`'s thinking level when written explicitly. | A routed `routes.main`. |
 
 A list is a failover order:
 
@@ -58,7 +58,9 @@ routes:
 
 Routes are tried in order, each under its own timeout, and one engine answers one ask. `routes.decide: off` turns System One off. A route you did not name is never used, and a route that cannot run says why at `pancode systemone status` and sends nothing.
 
-A named `routes.decide` route does more than answer `consult`. It also drives the judge screen, so with a hosted engine web and MCP result text leaves the machine at judge time. Steering triage reads `routes.triage` instead (see [Steering triage](#steering-triage)). Choosing a `decide` route needs a restart because the choice decides whether `consult` registers at all. Editing what a declared engine in `systemOne.engines` means applies to the next question, and that engine is rebuilt only when its own configuration changes.
+A named `routes.decide` route does more than answer `consult`. It also drives the judge screen, so with a hosted engine web and MCP result text leaves the machine at judge time. Steering triage reads `routes.triage` instead (see [Steering triage](#steering-triage)). Choosing a `decide` route needs a restart because the choice decides whether `consult` registers at all. Editing what a declared engine in `systemOne.engines` means, or changing a target's `:thinking` suffix on `routes.decide` or `routes.triage`, applies to the next question because `thinkingLevel` is part of the engine's configuration digest and rebuilds only that engine when it changes (`src/domains/system-one/factory.ts`).
+
+When choosing small or fast chat models for `kind: llm` routes or default route plans, subscription model classification maps `gemini-helium` to the `small` tier (`src/domains/providers/model-role-map.ts`), and `src/core/model-tier.ts` recognizes `helium` as a reduced variant alongside `mini`, `nano`, `haiku`, `lite`, `small`, and `tiny` so hosted catalog models with large context windows stay `standard` rather than `frontier`.
 
 ## Off
 
@@ -167,7 +169,7 @@ PanCode ships a client for these wires, not an inference server or an accelerato
 
 ### `kind: llm`
 
-Any chat connection PanCode can call can act as an engine. One ask costs one schema-bound request at temperature 0, whatever the number of questions, and the model answers with labels or abstains. A response that names no model fails the call. Every request passes the same paid-request admission as the main session, counts toward the session's cost ceiling and token totals, and is recorded under `system-one`, which `/usage` and `pancode usage report` show as System One calls without counting them as turns. The ceiling is checked whatever the connection's pricing, so a request to an unpriced connection is also refused once the session's spend has reached it. Admission never waits for a ceiling raise, so a refused request ends that route and the ask moves on.
+Any chat connection PanCode can call can act as an engine. One ask costs one schema-bound request at temperature 0, whatever the number of questions, and the model answers with labels or abstains. When the resolved `routes.decide` or `routes.triage` target carries a `:thinking` suffix, System One forwards that `thinkingLevel` through target selection and the memoized engine digest to the one-shot call (`src/domains/system-one/selection.ts`, `src/domains/system-one/factory.ts`, `src/domains/system-one/engines/llm-wire.ts`). A response that names no model fails the call. Every request passes the same paid-request admission as the main session, counts toward the session's cost ceiling and token totals, and is recorded under `system-one`, which `/usage` and `pancode usage report` show as System One calls without counting them as turns. The ceiling is checked whatever the connection's pricing, so a request to an unpriced connection is also refused once the session's spend has reached it. Admission never waits for a ceiling raise, so a refused request ends that route and the ask moves on.
 
 On an `anthropic-max` connection an ask holds its reply through the Messages API's `output_config.format`, so the reply is always one small JSON list, and a filter reads up to its 256 items on any model that takes the field. An API-key `anthropic` connection takes the same path, and that route is untested. Only System One asks do this. `/handoff`, the safety judge and triage's side model keep their plain request on those connections.
 

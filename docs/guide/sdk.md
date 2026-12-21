@@ -24,7 +24,7 @@ The MCP servers in the hub's `hpc` and `science-data` plugins are built on `panc
 
 An extension package made with `pancode extensions init` needs no `npm install`: its tsconfig maps `pancode/sdk/extension` and `pancode/sdk/testing` to the installed PanCode's `dist/sdk/`, and `pancode extensions test` supplies `pancode/sdk/testing` when the tests run. See [Scaffold, validate and test](#scaffold-validate-and-test).
 
-Any other Node project, such as an MCP server, adds the package as a dependency under the name `pancode`, so the `pancode/sdk/<entry point>` imports resolve from `node_modules`. Node 24.7 or later is required.
+Any other Node project, such as an MCP server, adds the package as a dependency under the name `pancode`, so the `pancode/sdk/<entry point>` imports resolve from `node_modules`. Node.js `>=24.7.0 <26 || >=26.15.1` (Node 24.7 or later, excluding Node 26.0.0–26.15.0) is required.
 
 ```bash
 npm install --save-dev pancode@npm:@panstudio/pancode

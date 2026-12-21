@@ -5,11 +5,13 @@ root on a login node, connecting a model through a proxy or on a compute node,
 letting the agent use the scheduler, and sharing one home directory across
 nodes and users.
 
-PanCode needs Node.js 24.7 or newer. Cluster login nodes often offer Node 18
+PanCode needs Node.js `>=24.7.0 <26 || >=26.15.1` (Node 24.7 or newer,
+excluding Node 26.0.0 through 26.15.0). Cluster login nodes often offer Node 18
 or 20 through `module load nodejs`, sit behind a proxy, or have no internet at
 all. On Linux x64 with glibc 2.28 or newer the installer handles each of these
 without root. A login node with an older glibc, a musl C library or an ARM CPU
-gets no bundle: install Node.js 24.7 or newer there, for example conda-forge
+gets no bundle: install a supported Node.js release (`>=24.7.0 <26 || >=26.15.1`,
+excluding Node 26.0.0 through 26.15.0) there, for example conda-forge
 `nodejs`, and run `npm install -g @panstudio/pancode` with it.
 
 Source: installer selection and verification are in
@@ -76,7 +78,7 @@ for the host:
 | --- | --- |
 | Linux x64, glibc 2.28 or newer | `linux-x64` |
 | Apple Silicon macOS | `darwin-arm64` |
-| Any other system | None; the installer stops and names the npm route: Node.js 24.7 or newer (conda-forge `nodejs` runs on older glibc and on ARM), then `npm install -g @panstudio/pancode` |
+| Any other system | None; the installer stops and names the npm route: Node.js `>=24.7.0 <26 \|\| >=26.15.1` (excluding Node 26.0.0 through 26.15.0; conda-forge `nodejs` runs on older glibc and on ARM), then `npm install -g @panstudio/pancode` |
 
 `PANCODE_TARGET` forces a bundle when detection is wrong, for example
 `PANCODE_TARGET=linux-x64` on a node where neither `getconf` nor `ldd` reports
@@ -351,7 +353,8 @@ version, and the config, data, state and cache roots; `--keep-config` and
 
 ## Using a Node you already have
 
-If the site provides Node 24.7 or newer somewhere other than the default `PATH`,
+If the site provides a supported Node.js release (`>=24.7.0 <26 || >=26.15.1`,
+excluding Node 26.0.0 through 26.15.0) somewhere other than the default `PATH`,
 for example a module whose `node` you cannot put first, point PanCode at it:
 
 ```bash
@@ -361,8 +364,20 @@ pancode --version
 
 The package's `pancode` command checks the Node before loading anything else.
 When `PANCODE_NODE` is set and names a different binary, it reruns itself
-under that Node. Otherwise, on an older Node, it prints the installer command and
-these options, naming conda-forge `nodejs` when the host's glibc is older than 2.28.
+under that Node. Otherwise:
+
+- On Node.js older than 24.7.0, it refuses to start and prints the installer
+  command, Node upgrade options (including conda-forge `nodejs` when Linux glibc
+  is older than 2.28), and `PANCODE_NODE`.
+- On Node.js 26.0.0 through 26.15.0 (CVE-2026-143945), it refuses to start and
+  prints the fix guidance to upgrade to Node 26.15.1 or later or use Node 24,
+  run the standalone installer, or set `PANCODE_NODE` (this diagnostic does not
+  check glibc or mention conda-forge).
+
+On clusters whose glibc is older than 2.28, install a supported conda-forge
+Node build (`'nodejs>=24.7,<26'` or `'nodejs>=26.15.1'`) instead of relying on
+official Node 24+ binaries or the standalone installer's bundled Node, then
+install PanCode with that Node's `npm` or point `PANCODE_NODE` at it.
 
 ## Checking the login node
 

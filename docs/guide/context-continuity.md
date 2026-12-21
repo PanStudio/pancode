@@ -23,6 +23,26 @@ messages, move a deadline, or replace provider/telemetry timestamps. A resumed
 session receives a new turn-start clock reminder for the current local time;
 workers do not receive this main-session middleware reminder.
 
+## Per-machine Home map
+
+PanCode can maintain an optional, bounded map of folders on this machine so Panos can resolve folder names without scanning your home directory during a turn (`src/domains/context/home-map.ts`). It is off by default and configured under `context.homeMap` (all three keys apply on the next turn):
+
+| Key | Default | Meaning |
+| --- | --- | --- |
+| `context.homeMap.enabled` | `false` | Enables building and reading the persisted home map. When `false`, PanCode performs no home scan, reads no persisted file, and injects no prompt section. |
+| `context.homeMap.ignore` | `[]` | Folder names or paths excluded from the scan, persisted map, and prompt rendering. Entries matching current ignore patterns are also filtered out defensively on read. |
+| `context.homeMap.extraRoots` | `[]` | Additional directories (such as a data disk or mount) scanned alongside your canonical home directory, each with its own bounded depth, entry budget, and scan timeout. |
+
+When enabled, PanCode scans visible non-symlink directories up to a bounded depth, skipping hidden dot-prefixed folders and built-in ignored names (such as `node_modules`, `__pycache__`, `venv`, `target`, `dist`, `build`, `out`, `coverage`, `vendor`, cache/temp folders, and OS system folders). It refreshes incrementally by top-level area fingerprint and stores the result at `<stateDir>/home-map.json` (schema version `1`, file mode `0600`).
+
+For each discovered folder, the map records only bounded metadata:
+
+- Project markers such as `.git`, `PANCODE.md`, `package.json`, `pyproject.toml`, `Cargo.toml`, `go.mod`, and similar build manifests.
+- Sanitized Git remote `owner/repo` slugs read from regular Git config files (up to two remotes per repository; `file:` URLs and local filesystem paths are rejected).
+- The first-line heading or title from a README file when present.
+
+When enabled, the persisted map feeds three surfaces: a strictly capped `# Home map` orientation section in the prompt (marked as orientation data only; paths outside the workspace still obey normal permission and sandbox rules), start-screen project suggestions, and `/cwd` folder completions (combining persisted home-map entries, recent projects, and bounded filesystem directory completion without rescanning home on keystrokes).
+
 ## Choosing a reduction
 
 | Action | Use it for |
@@ -64,6 +84,14 @@ What the pause does and does not stop:
 Automatic compaction does not resend a summary request that already ended without gain. When an automatic summary would not reduce context, PanCode remembers that summarizer request, and a later automatic run whose request is byte-identical on the same route makes no call and settles `no change` with the reason `same history as the last summary without gain; no call made`. Forced runs and `PANCODE_FORCE_COMPACT=1` always call the summarizer. The remembered request clears on the same events that clear the pause.
 
 After each summary, automatic compaction waits until the request has grown by a summary rearm band, the larger of 8% of the trigger window and twice the summary's size in tokens, before it summarizes again, so a session does not pay for a new summary every few hundred tokens. Forced runs and overflow recovery ignore the band, and a route change clears it. A new process, such as each headless `pancode run` turn, and a session change read the band from the session's latest checkpoint, so it survives a restart.
+
+### Background compaction and suffix rebase
+
+When `context.compaction.auto` is `true` (except under native `openai-codex` checkpoints, and while automatic compaction is neither paused after repeated failures nor held by its summary rearm band), PanCode can prepare an automatic compaction summary asynchronously in the background before the hard threshold is reached (`src/session-control/turn-context/auto-compact.ts`, `src/domains/memory/compaction/flow.ts`, `src/domains/session/compaction/auto.ts`). Once context crosses the soft pre-compaction trigger (70% of the effective compaction threshold on windows of at least 32,768 tokens with at least 12,000 context tokens, while still below the hard threshold), PanCode snapshots the active entries and runs the summarizer with deferred commit (`deferCommit: true`) so the active turn stays responsive.
+
+- **Commit and promotion:** At the next clean boundary, a ready background summary commits without waiting for a fresh summarizer call. If the hard threshold arrives while a background summary is still running, PanCode promotes and awaits that in-flight run instead of starting a second summary.
+- **Suffix rebase:** Any turns appended after the snapshot stay intact and are rebased onto the checkpoint (`rebasedFirstKeptTurnId` keeps the original `firstKeptTurnId` or, when empty, advances to the first new message entry added since the snapshot, while anchoring the checkpoint after the newest message). If a new operator message arrived after the snapshot or is pending at commit time, stale `userContext` from the snapshot is omitted so the checkpoint does not replay an older prompt. Before writing, PanCode re-prices the checkpoint against the current active history and discards it if it would not shrink the context.
+- **Clean discard:** If the session switches, navigates, or branches, if prefix lineage diverges from the snapshot, if another compaction checkpoint landed in the meantime, if `routes.main` or `routes.compaction` changes, or if a manual `/compact`, custom instructions, handoff, or non-overflow forced pass runs, the in-flight or prepared background summary is aborted and discarded cleanly as `superseded` while preserving originating usage.
 
 ## Superseded tool results on uncached routes
 

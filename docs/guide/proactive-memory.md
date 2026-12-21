@@ -276,16 +276,26 @@ as a run that only edited files, settles as `abstained` with reason
 `lesson-extraction-skipped` observation. Its tool calls stay unreviewed, so
 history review can still file a provisional proposal from them later.
 
-With `context.memory.surfaces.history: on`, the guardian also reviews earlier
-sessions of the same repository for lessons while the session is idle. History
-review is off by default, and the guardian then parks once the live session's
-own work is done. An excerpt counts as reviewed only after what it
+### Idle Look back
+
+`context.memory.surfaces.history` (labelled **Look back** in `/settings`) defaults to `off`. Turning it on requires both `context.memory.enabled: true` and `context.memory.surfaces.history: on`. While the session is idle, the guardian reviews eligible earlier conversations of the same repository and proposes grounded lessons charged under `memory.history`; when Look back is off, the guardian parks once the live session's own work is done.
+
+Idle Look back is strictly opt-in for future closed conversations (`src/domains/session/lookback.ts`, `src/domains/memory/history-review.ts`):
+
+- Before opening any transcript, Look back reads only each session's `meta.json` (`readSessionLookbackMeta`). Ineligible sessions are skipped with zero transcript bytes read.
+- A session qualifies only when it has ended (`endedAt` set) and its `meta.json` records `lookback.eligibility: "opted-in"`, `lookback.confirmedAtClose: true`, `lookback.flowRestricted: false`, and an operator-started origin (`operator-tui` or `operator-acp`).
+- Older sessions created without `lookback` metadata, sessions without an operator turn confirmed at close, sessions with information-flow restrictions or a `pancode_memory_off` marker, headless `pancode run` sessions, and agent-launched sessions are all skipped without reading their transcripts.
+- Reopening or forking a session keeps it opted in only when both the prior session and the active surface remain operator-started, unrestricted, and opted in with Look back enabled. Turning Look back off, hitting an information-flow restriction, or recording `pancode_memory_off` permanently downgrades that session to ineligible.
+- `pancode memory consolidate` is a separate, explicit pass over the durable store and tidies records without making a model call whether Look back is `off` or `on`.
+
+An excerpt from an eligible session counts as reviewed only after what it
 taught is durable: filed in the store, or saved as pending candidates under
 `<stateDir>/memory/history-candidates/`, which a later guardian step files
 without a model call. When neither succeeds, the excerpt stays unreviewed and
 the review parks until the guardian's next wake. At most 64 candidate files
 are kept; past that, a failing store holds the review where it is. Source:
-`src/domains/memory/guardian.ts` and `src/domains/memory/lesson-feedback.ts`.
+`src/domains/memory/guardian.ts`, `src/domains/memory/history-review.ts`,
+`src/domains/memory/lesson-feedback.ts`, and `src/domains/session/lookback.ts`.
 
 ## When a repository lesson becomes approved
 
@@ -578,7 +588,7 @@ Each memory surface has one switch under `context.memory.surfaces`. A change app
 | `context.memory.surfaces.delivery` | `decision` | `off`, `section`, `decision`, `broadcast` | Which channels deliver lessons. See [Offer a lesson beside the action it concerns](#offer-a-lesson-beside-the-action-it-concerns). A running session's `# Memory` section keeps what it was compiled with. |
 | `context.memory.surfaces.correct` | `model` | `rules`, `model` | In-session correction after repeated failures. `rules` keeps the repeated-failure annotation and makes no model call. `model` adds a model step on two consecutive tool errors or a loop signal. |
 | `context.memory.surfaces.bank` | `model` | `rules`, `model` | Task-bank maintenance. `rules` writes procedural entries from failures and knowledge from your statements. `model` adds a model step every `context.memory.cadenceToolCalls` tools once a fold is near. |
-| `context.memory.surfaces.history` | `off` | `off`, `on` | Reviewing this repository's earlier sessions for lessons while the session is idle. Set `on` to turn it on. `pancode memory consolidate` is the separate model-free pass. |
+| `context.memory.surfaces.history` | `off` | `off`, `on` | Opt-in idle Look back (requires `context.memory.enabled: true`). Reads only future closed operator-started conversations opted in and confirmed at close via `meta.json`, skipping older, restricted, headless, and agent-launched sessions with zero transcript reads. `pancode memory consolidate` tidies the store without a model call either way. |
 | `context.memory.surfaces.observe` | `off` | `off`, `on` | Preparing observation notes for a predicted compaction. |
 
 ## Trigger semantics
