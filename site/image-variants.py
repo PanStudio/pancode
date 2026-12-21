@@ -20,8 +20,6 @@ INPUTS = {
     "assets/tui-verify.webp": [640, 960, 1280],
     "assets/tui-boot.webp": [640, 960, 1280],
     "assets/guides/panterm-home.webp": [640, 1024, 1600],
-    "assets/guides/panterm-home-menu.webp": [640, 1024, 1600],
-    "assets/guides/panterm-rail.webp": [640, 1024, 1600],
     "assets/guides/panterm-routes.webp": [640, 1024, 1600],
     "assets/guides/panterm-memory.webp": [640, 1024, 1600],
     "assets/guides/panterm-tabs-panes.webp": [640, 1024, 1600],

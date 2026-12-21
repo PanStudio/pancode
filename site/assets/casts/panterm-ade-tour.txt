@@ -1,45 +1,45 @@
 First-run onboarding tour in the PanCode window
-Recorded with PanCode 0.9.9. Each section is the terminal screen at that moment.
+Recorded with PanCode 0.9.13. Each section is the terminal screen at that moment.
 
 == panterm-tour
 
-home | threads | folders   │
-                           │ ┌─ The side rail (2/6) ──────────────────────────────────────┐
-Projects                   │ │ Left rail: HOME (projects, sessions, open folder),         │
-1 bookshelf-api            │ │ THREADS, and FOLDERS. Click or Alt+H; right-click rows.    │
-  ~/projects/bookshelf-api │ │                                                            │
-2 calibration-lab          │ │ [ ← Back ]  [ Next → ]                        [ Esc Skip ] │
-  ~/projects/calibration-l…│ └────────────────────────────────────────────────────────────┘
-3 lab-tools                │
-  ~/projects/lab-tools     │
-                           │
-Start                      │
-4 Open a folder…           │
-  pick a folder            │   ██████  ██    ██ ███   ██
-5 New project…             │   ██   ██ ████████ ████  ██
-  create a folder          │   ██████  ██    ██ ██ ██ ██
-6 Start here               │   ██      ██    ██ ██  ████       ◥▼◤ PanCode 0.9.9 · Systems software for coding agents
-  your home folder         │   ██       ██████  ██   ███         awareness  not indexed yet · /context init
-                           │                                     last here  no earlier session here
-                           │ ██████  ██████  ██████  ███████
-                           │██      ██    ██ ██   ██ ██          Run /tour or ask "Show me around PanCode"
-                           │██      ██    ██ ██   ██ █████
-                           │██      ██    ██ ██   ██ ██
-                           │ ██████  ██████  ██████  ███████
-                           │
-                           │
-                           │
-                           │
-                           │
-                           │
-                           │
-                           │
-                           │
-                           │
-                           │
-                           │
-                           │━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-                           │ Ask Panos…
-new                   menu │━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-───────────────────────────│ autonomy default · ~                                                            ctx 262k window │ local · qwen4-35b
-                         « │ ? keys · / commands                                 Try /run to dispatch parallel workers │ PanCode │ Alt+U harness
+
+
+
+
+
+
+
+
+
+
+
+
+   ██████  ██    ██ ███   ██
+   ██   ██ ████████ ████  ██
+   ██████  ██    ██ ██ ██ ██
+   ██      ██    ██ ██  ████       ◥▼◤ PanCode 0.9.13 · Systems software for coding agents
+   ██       ██████  ██   ███         awareness  not indexed yet · /context init
+                                     last here  no earlier session here
+ ██████  ██████  ██████  ███████
+██      ██    ██ ██   ██ ██          Run /tour or ask "Show me around PanCode"
+██      ██    ██ ██   ██ █████
+██      ██    ██ ██   ██ ██
+ ██████  ██████  ██████  ███████
+
+
+
+
+
+
+                                                       ┌─ Models and routes (2/4) ──────────────────────────────────┐
+                                                       │ The footer shows your active model and connection. Use     │
+                                                       │ /routes for roles, /model to switch, /config for settings. │
+                                                       │                                                            │
+                                                       │ [ ← Back ]  [ Next → ]                        [ Esc Skip ] │
+                                                       └────────────────────────────────────────────────────────────┘
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+ Ask Panos…
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+ autonomy default · ~                                                 ctx 262k window │ local · qwen4-35b · Hosted ▴ ≡
+ Chat · Workers · Tasks · Board · Views · Hub · Style · Panes · Shell · ?                                Alt+U details

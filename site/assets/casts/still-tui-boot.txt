@@ -1,88 +1,88 @@
 PanCode in the PanCode window: /routes and /memory overlays
-Recorded with PanCode 0.9.9. Each section is the terminal screen at that moment.
+Recorded with PanCode 0.9.13. Each section is the terminal screen at that moment.
 
 == panterm-routes
 
-home | threads | folders   │
-                           │
-                           │
-                           │
-                           │
-                           │
-                           │
-                           │
-                           │
-                           │
-                           │◥▼◤ PanCode 0.9.9
-                           │
-                           │
-                           │
-                           │
-                           │
-                           │
-                           │
-                           │
-                           │
-                           │
-                           │━ Routes ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-                           │  20 roles
-                           │  Role          Target             Source          State
-                           │  ╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
-                           │  ❯ main        local/qwen4-35b    user: main
-                           │    memory      local/gemma-4-26b  user: memory
-                           │    compaction  local/qwen4-35b    default: side
-                           │    judge       off                user: judge
-                           │    triage      local/gemma-4-26b  user: triage
-                           │    title       local/gemma-4-26b  user: title
-                           │    vision      (unrouted)                         unavailable
-                           │    decide      (unrouted)
-                           │    embed       (unrouted)
-                           │    comms       local/qwen4-35b    default: comms
-                           │  1–10 of 20 roles
-                           │
-new                   menu │  main -> local/qwen4-35b [user: main]
-───────────────────────────│━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ [Enter] edit · [c] clear · [w] why · [u] use set · [p] plan · [Esc] close ━
-                         « │ autonomy default · ~/…/calibration-lab · main                                   ctx 262k window │ local · qwen4-35b
+
+
+
+
+
+
+
+
+◥▼◤ PanCode 0.9.13
+
+
+
+
+
+
+
+
+━ Routes ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ [×] ━
+  21 roles
+  Role          Target             Data    Source          State
+  ╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+  ❯ main        local/qwen4-35b    Hosted  user: main
+    memory      local/gemma-4-26b  Hosted  user: memory
+    compaction  local/qwen4-35b    Hosted  default: side
+    judge       off                        user: judge
+    triage      local/gemma-4-26b  Hosted  user: triage
+    title       local/gemma-4-26b  Hosted  user: title
+    suggest     local/qwen4-35b    Hosted  default: side
+    vision      (unrouted)                                 unavailable
+    decide      (unrouted)
+    embed       (unrouted)
+    comms       local/qwen4-35b    Hosted  default: comms
+    verifier    local/qwen4-35b    Hosted  user: agents
+    coder       local/qwen3.8-27b  Hosted  user: coder
+    debugger    local/qwen4-35b    Hosted  user: agents
+  1–14 of 21 roles
+
+  main -> local/qwen4-35b [user: main] · Hosted
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ [Enter] edit · [c] clear · [w] why · [u] use set · [p] plan · [Esc] close ━
+ autonomy default · ~/…/calibration-lab · main                        ctx 262k window │ local · qwen4-35b · Hosted ▴ ≡
 
 == panterm-memory
 
-home | threads | folders   │
-                           │
-                           │
-                           │
-                           │
-                           │
-                           │
-                           │
-                           │
-                           │
-                           │
-                           │
-                           │
-                           │
-                           │
-                           │◥▼◤ PanCode 0.9.9
-                           │
-                           │
-                           │
-                           │
-                           │
-                           │
-                           │
-                           │
-                           │
-                           │
-                           │
-                           │
-                           │
-                           │
-                           │
-                           │━ Memory · inspection ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-                           │  lessons for this project · ✓ background on · 0 entries
-                           │  ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────
-                           │  ❯ Lessons 0 │   This task 0 │   Review 0 │   Forgotten 0 │   Diagnostics 4
-                           │  >   type to filter
-                           │    No saved lessons apply here yet. PanCode proposes lessons from what worked or failed in earlier tasks, and they
-new                   menu │    wait under Review until they are approved or kept. Opening this view changes nothing.
-───────────────────────────│━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ [←→] tab · 0 lessons · [Esc] close ━
-                         « │ autonomy default · ~/…/calibration-lab · main                                   ctx 262k window │ local · qwen4-35b
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+◥▼◤ PanCode 0.9.13
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+━ Memory · inspection ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ [×] ━
+  lessons for this project · ✓ background on · 0 entries
+  ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+  ❯ Lessons 0 │   This task 0 │   Review 0 │   Forgotten 0 │   Diagnostics 4
+  >   type to filter
+    No saved lessons apply here yet. PanCode proposes lessons from what worked or failed in earlier tasks, and they
+    wait under Review until they are approved or kept. Opening this view changes nothing.
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ [←→] tab · 0 lessons · [Esc] close ━
+ autonomy default · ~/…/calibration-lab · main                        ctx 262k window │ local · qwen4-35b · Hosted ▴ ≡

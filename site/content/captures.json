@@ -8,12 +8,12 @@
 			"width": 2040,
 			"height": 1260,
 			"label": "Home boot",
-			"alt": "PanCode 0.9.9 home boot in the PanCode window: Panos ready at home beside the expanded HOME, THREADS, and FOLDERS side rail populated with bookshelf-api, calibration-lab, and lab-tools, plus Open a folder, New project, and the Ask Panos composer with local qwen4-35b.",
-			"caption": "PanCode opens directly into Panos at home in the PanCode window, with the HOME, THREADS, and FOLDERS side rail expanded beside the composer.",
+			"alt": "PanCode 0.9.13 home boot in the PanCode window: Panos ready at home beside the collapsible native vertical left sidebar showing Workspace, Projects, and live tabs, with the top-bar breadcrumb and Ask Panos composer.",
+			"caption": "PanCode opens directly into Panos at home in the PanCode window beside the collapsible native vertical left sidebar.",
 			"interface": "PanCode window",
-			"version": "0.9.9",
-			"capturedAt": "2026-12-11",
-			"source": "PanCode 0.9.9-rc.1 (commit 42d5f96, displayed as 0.9.9) installed on PATH, captured in the Linux PanCode window under Xvfb by site/capture/run.mjs (scenario panterm-ade-home) in a fresh profile inside a bubblewrap sandbox (home /home/researcher, host lab), PanCode window 1360x840 at 1.5x scale, dark theme and reduced motion. Settings: interface: { mode: fullscreen }. No model. Window capture at the \"tui-boot\" step."
+			"version": "0.9.13",
+			"capturedAt": "2026-12-20",
+			"source": "PanCode 0.9.13 (commit 9af64d6) built from the repository, captured in the Linux PanCode window under Xvfb by site/capture/run.mjs (scenario panterm-ade-home) in a fresh profile inside a bubblewrap sandbox (home /home/researcher, host lab), PanCode window 1360x840 at 1.5x scale, dark theme and reduced motion. Settings: interface: { mode: fullscreen }. No model. Window capture at the \"tui-boot\" step."
 		},
 		"tui-verify": {
 			"image": "assets/tui-verify.webp",
@@ -125,12 +125,12 @@
 			"width": 2040,
 			"height": 1260,
 			"label": "Route",
-			"alt": "Guided setup in PanCode 0.9.9 in the PanCode window asking what you have: an API key, a subscription, a model server or gateway, or a setup file from your lab or team, with a note that one short test message is sent before anything is saved.",
+			"alt": "Guided setup in PanCode 0.9.13 in the PanCode window asking what you have: an API key, a subscription, a model server or gateway, or a setup file from your lab or team, with a note that one short test message is sent before anything is saved.",
 			"caption": "Guided setup in the PanCode window asks what you have: an API key, a subscription, a model server or gateway, or a setup file.",
 			"interface": "PanCode window",
-			"version": "0.9.9",
-			"capturedAt": "2026-12-11",
-			"source": "PanCode 0.9.9-rc.1 installed on PATH, captured in the Linux PanCode window under Xvfb by site/capture/run.mjs (scenario stills-configure-source) in a fresh profile inside a bubblewrap sandbox (home /home/researcher, host lab), PanCode window 1360x840 at 1.5x scale, dark theme and reduced motion. No model. Window capture at the \"tui-configure-source\" step."
+			"version": "0.9.13",
+			"capturedAt": "2026-12-20",
+			"source": "PanCode 0.9.13 (commit 9af64d6) built from the repository, captured in the Linux PanCode window under Xvfb by site/capture/run.mjs (scenario stills-configure-source) in a fresh profile inside a bubblewrap sandbox (home /home/researcher, host lab), PanCode window 1360x840 at 1.5x scale, dark theme and reduced motion. No model. Window capture at the \"tui-configure-source\" step."
 		},
 		"tui-interop": {
 			"image": "assets/guides/tui-interop.webp",
@@ -222,12 +222,12 @@
 			"width": 2880,
 			"height": 1920,
 			"label": "Setup",
-			"alt": "PanCode 0.9.9 desktop app on a fresh profile showing guided setup to configure a model connection.",
+			"alt": "PanCode 0.9.13 desktop app on a fresh profile showing guided setup to configure a model connection.",
 			"caption": "With no model connection, the desktop app opens on guided setup.",
 			"interface": "Desktop (alpha)",
-			"version": "0.9.9",
-			"capturedAt": "2026-12-11",
-			"source": "PanCode 0.9.9-rc.1 installed on PATH, recorded by site/capture/run.mjs (scenario gui-fresh): a private pancode gui --foreground --no-open server in a fresh profile inside a bubblewrap sandbox (home /home/researcher, host lab), Chrome at 1440x960, device scale 2, dark theme and reduced motion. No model. Screen at the \"gui-setup\" step."
+			"version": "0.9.13",
+			"capturedAt": "2026-12-20",
+			"source": "PanCode 0.9.13 (commit 9af64d6) built from the repository, recorded by site/capture/run.mjs (scenario gui-fresh): a private pancode gui --foreground --no-open server in a fresh profile inside a bubblewrap sandbox (home /home/researcher, host lab), Chrome at 1440x960, device scale 2, dark theme and reduced motion. No model. Screen at the \"gui-setup\" step."
 		},
 		"cli-playbook-graph": {
 			"image": "assets/guides/cli-playbook-graph.webp",
@@ -738,25 +738,12 @@
 			"width": 2040,
 			"height": 1260,
 			"label": "Home window",
-			"alt": "PanCode 0.9.9 home boot in the PanCode window: the tab strip at the top, the expanded HOME, THREADS, and FOLDERS rail listing bookshelf-api, calibration-lab, and lab-tools, and Panos ready at home in the main workspace.",
-			"caption": "PanCode boots into Panos at home in the PanCode window, with the HOME rail listing demo projects and folder actions.",
+			"alt": "PanCode 0.9.13 home boot in the PanCode window: the top bar with breadcrumb, the collapsible native vertical left sidebar listing Workspace, Projects, and live tabs, and Panos ready at home in the main workspace.",
+			"caption": "PanCode boots into Panos at home in the PanCode window beside the native vertical left sidebar.",
 			"interface": "PanCode window",
-			"version": "0.9.9",
-			"capturedAt": "2026-12-11",
-			"source": "PanCode 0.9.9-rc.1 (commit 42d5f96, displayed as 0.9.9) installed on PATH, captured in the Linux PanCode window under Xvfb by site/capture/run.mjs (scenario panterm-ade-home) in a fresh profile inside a bubblewrap sandbox (home /home/researcher, host lab), PanCode window 1360x840 at 1.5x scale, dark theme and reduced motion. Settings: interface: { mode: fullscreen }. No model. Window capture at the \"panterm-home\" step."
-		},
-		"panterm-rail": {
-			"image": "assets/guides/panterm-rail.webp",
-			"original": "assets/guides/panterm-rail.png",
-			"width": 2040,
-			"height": 1260,
-			"label": "Side rail",
-			"alt": "PanCode 0.9.9 in the PanCode window with the HOME, THREADS, and FOLDERS side rail switched to FOLDERS, browsing home project repositories with git branches beside the Panos session.",
-			"caption": "The side rail switches between HOME, THREADS, and FOLDERS without leaving the PanCode window.",
-			"interface": "PanCode window",
-			"version": "0.9.9",
-			"capturedAt": "2026-12-11",
-			"source": "PanCode 0.9.9-rc.1 (commit 42d5f96, displayed as 0.9.9) installed on PATH, captured in the Linux PanCode window under Xvfb by site/capture/run.mjs (scenario panterm-ade-home) in a fresh profile inside a bubblewrap sandbox (home /home/researcher, host lab), PanCode window 1360x840 at 1.5x scale, dark theme and reduced motion. Settings: interface: { mode: fullscreen }. No model. Window capture at the \"panterm-rail\" step."
+			"version": "0.9.13",
+			"capturedAt": "2026-12-20",
+			"source": "PanCode 0.9.13 (commit 9af64d6) built from the repository, captured in the Linux PanCode window under Xvfb by site/capture/run.mjs (scenario panterm-ade-home) in a fresh profile inside a bubblewrap sandbox (home /home/researcher, host lab), PanCode window 1360x840 at 1.5x scale, dark theme and reduced motion. Settings: interface: { mode: fullscreen }. No model. Window capture at the \"panterm-home\" step."
 		},
 		"panterm-routes": {
 			"image": "assets/guides/panterm-routes.webp",
@@ -764,12 +751,12 @@
 			"width": 2040,
 			"height": 1260,
 			"label": "/routes",
-			"alt": "PanCode 0.9.9 /routes overlay in the PanCode window showing the scoped role routes table: main routed to local/qwen4-35b, memory, triage, and title routed to local/gemma-4-26b, compaction and comms routed by default, and keys to edit, clear, explain, use a route set, or plan.",
+			"alt": "PanCode 0.9.13 /routes overlay in the PanCode window showing the scoped role routes table: main routed to local/qwen4-35b, memory, triage, and title routed to local/gemma-4-26b, compaction and comms routed by default, and keys to edit, clear, explain, use a route set, or plan.",
 			"caption": "/routes in the PanCode window shows every agent and background role mapped to its connection and model.",
 			"interface": "PanCode window",
-			"version": "0.9.9",
-			"capturedAt": "2026-12-11",
-			"source": "PanCode 0.9.9-rc.1 (commit 42d5f96, displayed as 0.9.9) installed on PATH, captured in the Linux PanCode window under Xvfb by site/capture/run.mjs (scenario still-tui-boot) in a fresh profile inside a bubblewrap sandbox (home /home/researcher, host lab), PanCode window 1360x840 at 1.5x scale, dark theme and reduced motion. Settings: interface: { mode: fullscreen, home: off }. No model. Window capture at the \"panterm-routes\" step."
+			"version": "0.9.13",
+			"capturedAt": "2026-12-20",
+			"source": "PanCode 0.9.13 (commit 9af64d6) built from the repository, captured in the Linux PanCode window under Xvfb by site/capture/run.mjs (scenario still-tui-boot) in a fresh profile inside a bubblewrap sandbox (home /home/researcher, host lab), PanCode window 1360x840 at 1.5x scale, dark theme and reduced motion. Settings: interface: { mode: fullscreen, home: off }. No model. Window capture at the \"panterm-routes\" step."
 		},
 		"panterm-memory": {
 			"image": "assets/guides/panterm-memory.webp",
@@ -777,12 +764,12 @@
 			"width": 2040,
 			"height": 1260,
 			"label": "/memory",
-			"alt": "PanCode 0.9.9 /memory panel in the PanCode window displaying project memory notes, observations, and controls to inspect or manage remembered workspace context.",
+			"alt": "PanCode 0.9.13 /memory panel in the PanCode window displaying project memory notes, observations, and controls to inspect or manage remembered workspace context.",
 			"caption": "/memory in the PanCode window inspects project notes and observations stored for the workspace.",
 			"interface": "PanCode window",
-			"version": "0.9.9",
-			"capturedAt": "2026-12-11",
-			"source": "PanCode 0.9.9-rc.1 (commit 42d5f96, displayed as 0.9.9) installed on PATH, captured in the Linux PanCode window under Xvfb by site/capture/run.mjs (scenario still-tui-boot) in a fresh profile inside a bubblewrap sandbox (home /home/researcher, host lab), PanCode window 1360x840 at 1.5x scale, dark theme and reduced motion. Settings: interface: { mode: fullscreen, home: off }. No model. Window capture at the \"panterm-memory\" step."
+			"version": "0.9.13",
+			"capturedAt": "2026-12-20",
+			"source": "PanCode 0.9.13 (commit 9af64d6) built from the repository, captured in the Linux PanCode window under Xvfb by site/capture/run.mjs (scenario still-tui-boot) in a fresh profile inside a bubblewrap sandbox (home /home/researcher, host lab), PanCode window 1360x840 at 1.5x scale, dark theme and reduced motion. Settings: interface: { mode: fullscreen, home: off }. No model. Window capture at the \"panterm-memory\" step."
 		},
 		"panterm-tabs-panes": {
 			"image": "assets/guides/panterm-tabs-panes.webp",
@@ -790,12 +777,12 @@
 			"width": 2040,
 			"height": 1260,
 			"label": "Tabs & panes",
-			"alt": "PanCode 0.9.9 in the PanCode window after opening a project tab from the HOME rail: the top tab strip holds the Home tab alongside the new project tab, with PanCode panes split side by side inside the active tab.",
-			"caption": "Selecting a project from the HOME rail opens a dedicated tab while the Home tab stays open beside it, with split panes ready.",
+			"alt": "PanCode 0.9.13 in the PanCode window with the calibration-lab project tab open alongside Home in the native vertical left sidebar, and PanCode panes split side by side inside the active tab.",
+			"caption": "Opening a project tab keeps Home beside it in the native sidebar, with panes split side by side inside the active tab.",
 			"interface": "PanCode window",
-			"version": "0.9.9",
-			"capturedAt": "2026-12-11",
-			"source": "PanCode 0.9.9-rc.1 (commit 42d5f96, displayed as 0.9.9) installed on PATH, captured in the Linux PanCode window under Xvfb by site/capture/run.mjs (scenario panterm-ade-home) in a fresh profile inside a bubblewrap sandbox (home /home/researcher, host lab), PanCode window 1360x840 at 1.5x scale, dark theme and reduced motion. Settings: interface: { mode: fullscreen }. No model. Window capture at the \"panterm-tabs-panes\" step."
+			"version": "0.9.13",
+			"capturedAt": "2026-12-20",
+			"source": "PanCode 0.9.13 (commit 9af64d6) built from the repository, captured in the Linux PanCode window under Xvfb by site/capture/run.mjs (scenario panterm-ade-home) in a fresh profile inside a bubblewrap sandbox (home /home/researcher, host lab), PanCode window 1360x840 at 1.5x scale, dark theme and reduced motion. Settings: interface: { mode: fullscreen }. No model. Window capture at the \"panterm-tabs-panes\" step."
 		},
 		"panterm-attach": {
 			"image": "assets/guides/panterm-attach.webp",
@@ -810,31 +797,18 @@
 			"capturedAt": "2026-12-11",
 			"source": "PanCode 0.9.9-rc.1 (commit 42d5f96, displayed as 0.9.9) installed on PATH, captured in the Linux PanCode window under Xvfb by site/capture/run.mjs (scenario panterm-attach) in a fresh profile inside a bubblewrap sandbox (home /home/researcher, host lab), PanCode window 1360x840 at 1.5x scale, dark theme and reduced motion. Settings: interface: { mode: fullscreen, home: off }. Chat: Qwen 4 35B on local AI (connection local, runtime litellm). Window capture at the \"panterm-attach\" step."
 		},
-		"panterm-home-menu": {
-			"image": "assets/guides/panterm-home-menu.webp",
-			"original": "assets/guides/panterm-home-menu.png",
-			"width": 2040,
-			"height": 1260,
-			"label": "HOME menu",
-			"alt": "PanCode 0.9.9 in the PanCode window with the HOME side rail row context menu open on a project entry, offering actions to open the project in a new tab or copy its path.",
-			"caption": "Right-clicking or pressing m on a HOME rail row opens its context menu to launch a project tab or copy its path.",
-			"interface": "PanCode window",
-			"version": "0.9.9",
-			"capturedAt": "2026-12-11",
-			"source": "PanCode 0.9.9-rc.1 (commit 42d5f96, displayed as 0.9.9) installed on PATH, captured in the Linux PanCode window under Xvfb by site/capture/run.mjs (scenario panterm-ade-home) in a fresh profile inside a bubblewrap sandbox (home /home/researcher, host lab), PanCode window 1360x840 at 1.5x scale, dark theme and reduced motion. Settings: interface: { mode: fullscreen }. No model. Window capture at the \"panterm-home-menu\" step."
-		},
 		"panterm-tour": {
 			"image": "assets/guides/panterm-tour.webp",
 			"original": "assets/guides/panterm-tour.png",
 			"width": 2040,
 			"height": 1260,
 			"label": "/tour",
-			"alt": "PanCode 0.9.9 in the PanCode window showing step 2 of the first-run /tour overlay titled The side rail (2/6), anchored beside the expanded HOME, THREADS, and FOLDERS rail with Back, Next, and Esc Skip controls.",
-			"caption": "The first-run /tour walkthrough (step 2 of 6) highlights the HOME, THREADS, and FOLDERS side rail in the PanCode window.",
+			"alt": "PanCode 0.9.13 in the PanCode window showing step 2 of 4 of the first-run /tour overlay titled Models and routes (2/4) beside the native vertical left sidebar, with Back, Next, and Esc Skip controls.",
+			"caption": "The first-run /tour walkthrough (step 2 of 4) introduces Models and routes beside the native vertical left sidebar in the PanCode window.",
 			"interface": "PanCode window",
-			"version": "0.9.9",
-			"capturedAt": "2026-12-11",
-			"source": "PanCode 0.9.9-rc.1 (commit 42d5f96, displayed as 0.9.9) installed on PATH, captured in the Linux PanCode window under Xvfb by site/capture/run.mjs (scenario panterm-ade-tour) in a fresh profile inside a bubblewrap sandbox (home /home/researcher, host lab), PanCode window 1360x840 at 1.5x scale, dark theme and reduced motion. Settings: interface: { mode: fullscreen }. No model. Window capture at the \"panterm-tour\" step."
+			"version": "0.9.13",
+			"capturedAt": "2026-12-20",
+			"source": "PanCode 0.9.13 (commit 9af64d6) built from the repository, captured in the Linux PanCode window under Xvfb by site/capture/run.mjs (scenario panterm-ade-tour) in a fresh profile inside a bubblewrap sandbox (home /home/researcher, host lab), PanCode window 1360x840 at 1.5x scale, dark theme and reduced motion. Settings: interface: { mode: fullscreen }. No model. Window capture at the \"panterm-tour\" step."
 		},
 		"cli-data-analytics-setup": {
 			"image": "assets/guides/cli-data-analytics-setup.webp",

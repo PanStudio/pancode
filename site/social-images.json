@@ -125,7 +125,7 @@
 			"path": "assets/social/tui-configure-source.png",
 			"width": 1200,
 			"height": 630,
-			"sha256": "38a01b2afd04e9ce00291fe432e011e3d1bab33087a0eecfbf51022597f3bd9a"
+			"sha256": "db4ab3125dc1bf9b458b3578b5b690485edeaf0a9a3b62956056cb6dfd2e5154"
 		},
 		"tui-context": {
 			"source": "assets/guides/tui-context.png",
