@@ -112,6 +112,7 @@ const STATE_TOKEN: Readonly<Record<RouteProbeState, PancodeToken>> = {
 
 const SCOPE_LABEL: Readonly<Record<WritableRouteScope, string>> = {
 	session: "This session",
+	team: "This team (the sessions it started, and their workers)",
 	thread: "This thread",
 	"project.local": "This project (.pancode/settings.local.yaml)",
 	project: "Shared project (.pancode/settings.yaml)",
@@ -516,7 +517,7 @@ class RoutesOverlayView implements Component {
 	}
 
 	private openClearMenu(row: RouteRow): void {
-		const writable: ReadonlyArray<WritableRouteScope> = ["session", "thread", "project.local", "user"];
+		const writable: ReadonlyArray<WritableRouteScope> = ["session", "team", "thread", "project.local", "user"];
 		const layers = routeLayersOf(this.deps.getSettings(), { includeDefault: false });
 		const present = writable.flatMap((scope) => {
 			const own = layers.find((l) => l.scope === scope)?.table.routes;
@@ -720,5 +721,7 @@ export function openRoutesOverlay(tui: TUI, deps: OpenRoutesOverlayDeps): Overla
 export function routeScopeToWritable(scope: RouteScope | "global" | "project"): WritableRouteScope {
 	if (scope === "global") return "user";
 	if (scope === "project") return "project.local";
-	return scope === "session" || scope === "thread" || scope === "project.local" || scope === "user" ? scope : "session";
+	return scope === "session" || scope === "team" || scope === "thread" || scope === "project.local" || scope === "user"
+		? scope
+		: "session";
 }

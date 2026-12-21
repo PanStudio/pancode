@@ -21,7 +21,7 @@ import {
 	writeUserRoutes,
 } from "../core/settings-layers.js";
 import { settingsChangeKind } from "../core/settings-schema.js";
-import { validateSettings } from "../core/settings-validate.js";
+import { liveRouteProblem, validateSettings } from "../core/settings-validate.js";
 import { isRecord } from "../core/type-guards.js";
 import type { DiffDocument } from "../core/views/diff-model.js";
 import { pancodeStateDir } from "../core/xdg.js";
@@ -173,19 +173,6 @@ function formatRouteVal(value: RouteEntryValue): string {
 	return typeof value === "string" ? value : JSON.stringify(value);
 }
 
-/** Why the effective settings cannot take these live routes: an unknown connection, route set or agent. */
-function liveRouteProblem(
-	settings: Readonly<PancodeSettings>,
-	entries: ReadonlyArray<{ key: string; value: RouteEntryValue | null }>,
-): string | null {
-	const routes = Object.fromEntries(entries.flatMap(({ key, value }) => (value === null ? [] : [[key, value]])));
-	if (Object.keys(routes).length === 0) return null;
-	const issue = validateSettings({ ...JSON.parse(JSON.stringify(settings)), routes }).issues.find(
-		(candidate) => candidate.path === "routes" || candidate.path.startsWith("routes."),
-	);
-	return issue === undefined ? null : `${issue.path}: ${issue.message}`;
-}
-
 function runLiveRoute(
 	action: unknown,
 	scope: "session" | "thread",
@@ -242,7 +229,10 @@ function runLiveRoute(
 	}
 	const label = paths.length === 1 ? (paths[0] as string) : `${paths.length} routes`;
 	try {
-		const problem = liveRouteProblem(readSaved(), entries);
+		const problem = liveRouteProblem(
+			readSaved(),
+			Object.fromEntries(entries.flatMap(({ key, value }) => (value === null ? [] : [[key, value]]))),
+		);
 		if (problem !== null) return { kind: "error", message: problem };
 	} catch (error) {
 		return { kind: "error", message: error instanceof Error ? error.message : String(error) };

@@ -26,19 +26,33 @@ import {
 	formatRouteEntry,
 	keepRouteLayers,
 	mainRoute,
-	overlayRouteLayer,
 	type RouteEntryValue,
 	type RouteTableRaw,
 	routeLayersOf,
 	routeOf,
 } from "./route-layers.js";
-import { formatRouteTarget, parseRouteTarget, type RouteTarget } from "./routes.js";
+import { formatRouteTarget, LIVE_MAIN_SCOPES, parseRouteTarget, type RouteTarget } from "./routes.js";
 import { isRecord } from "./type-guards.js";
 import type { ThinkingLevel } from "./views/thinking-levels.js";
+
+/** A lead's route table for the sessions it started. `rev` rises with every change, so an older copy never wins (#99). */
+export interface TeamRouteTable {
+	rev: number;
+	routes: RouteTableRaw;
+}
+
+/** The team tables around one session: the one it keeps for its own lanes, and the one its lead sent it. */
+export interface TeamRouting {
+	own?: TeamRouteTable;
+	received?: TeamRouteTable;
+}
 
 export interface SessionRoutingState {
 	/** Session-scoped route table (narrower than thread/project/user). */
 	routes: RouteTableRaw;
+	/** Keys of `routes` that still hold what the command line gave; a change made in the session takes the key out. */
+	launch?: Set<string>;
+	team?: TeamRouting;
 	/** Model-picker quick-switch cycle list for this session. */
 	scope: string[];
 }
@@ -63,20 +77,36 @@ export function seedSessionRouting(saved: Readonly<PancodeSettings>): SessionRou
 	}
 	return {
 		routes,
+		launch: new Set(Object.keys(routes)),
 		scope: [...saved.chat.modelPicker.cycleSet],
 	};
 }
 
 /**
  * Effective settings view: the shared snapshot with the session's route layer overlaid on top of its per-origin file
- * layers. Everything that resolves a route, and every UI surface that displays routing, reads through this view.
+ * layers, and its team tables between the two. A lead's own table moves its workers and never its `main`. Everything that resolves a route, and every UI surface that displays routing, reads through this view.
  */
 export function applySessionRouting(saved: Readonly<PancodeSettings>, routing: SessionRoutingState): PancodeSettings {
 	const view = structuredClone(saved) as PancodeSettings;
 	keepConnectionOrigins(saved.connections, view.connections);
-	const baseLayers = routeLayersOf(saved, { includeDefault: false });
-	const sessionLayer = buildRouteLayer("session", routing.routes, view.routeSets);
-	attachRouteLayers(view, overlayRouteLayer(baseLayers, sessionLayer));
+	const { own, received } = routing.team ?? {};
+	const sessionLayer = (launch: boolean) => {
+		const held = Object.entries(routing.routes).filter(
+			([key]) => (received !== undefined && routing.launch?.has(key) === true) === launch,
+		);
+		return buildRouteLayer("session", Object.fromEntries(held), view.routeSets);
+	};
+	const layers = routeLayersOf(saved, { includeDefault: false }).filter((layer) => layer.scope !== "session");
+	layers.push(sessionLayer(false));
+	if (own !== undefined) {
+		const layer = buildRouteLayer("team", own.routes, view.routeSets);
+		for (const table of [layer.table, layer.set?.table])
+			delete (table?.routes as Record<string, unknown> | undefined)?.main;
+		layers.push(layer);
+	}
+	if (received !== undefined)
+		layers.push(buildRouteLayer("team", received.routes, view.routeSets), { ...sessionLayer(true), launch: true });
+	attachRouteLayers(view, layers);
 	view.chat.modelPicker.cycleSet = [...routing.scope];
 	return view;
 }
@@ -84,6 +114,7 @@ export function applySessionRouting(saved: Readonly<PancodeSettings>, routing: S
 export function applyRoutingPatch(routing: SessionRoutingState, patch: RoutingPatch): void {
 	if (patch.routes !== undefined) {
 		for (const [key, value] of Object.entries(patch.routes)) {
+			routing.launch?.delete(key);
 			if (value === null) delete routing.routes[key];
 			else routing.routes[key] = value;
 		}
@@ -108,8 +139,7 @@ export function commitRoutingPatch(
 	try {
 		persist();
 	} catch (error) {
-		routing.routes = prior.routes;
-		routing.scope = prior.scope;
+		Object.assign(routing, prior);
 		onChange();
 		throw error;
 	}
@@ -361,7 +391,7 @@ export function createRoutingNoticeGate() {
 			let activeConn = effectiveMain?.connection ?? null;
 			if (activeConn === null) {
 				const skipped = routeOf(effective, "main").steps.find(
-					(e) => (e.scope === "session" || e.scope === "call") && e.target !== "main" && e.target !== "off",
+					(e) => LIVE_MAIN_SCOPES.has(e.scope) && e.target !== "main" && e.target !== "off",
 				);
 				activeConn = skipped ? (parseRouteTarget(skipped.target)?.connection ?? null) : null;
 			}

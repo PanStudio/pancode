@@ -43,8 +43,19 @@ export interface RouteTable {
 }
 
 /** Narrowest first. `default` is the table the defaults policy computes from the connections. */
-export const ROUTE_SCOPES = ["call", "session", "thread", "project.local", "project", "user", "default"] as const;
+export const ROUTE_SCOPES = [
+	"call",
+	"session",
+	"team",
+	"thread",
+	"project.local",
+	"project",
+	"user",
+	"default",
+] as const;
 export type RouteScope = (typeof ROUTE_SCOPES)[number];
+/** Scopes that choose the running session's `main`: an unusable one fails loudly and never falls through to a saved route. */
+export const LIVE_MAIN_SCOPES: ReadonlySet<RouteScope> = new Set(["call", "session", "team"]);
 
 const ROUTE_SET_NAME_PATTERN = /^[A-Za-z0-9][A-Za-z0-9._:/@+-]{0,199}$/u;
 
@@ -64,6 +75,8 @@ export interface RouteLayer {
 	table: RouteTable;
 	/** The route set this scope names with `use`. The scope's own entry for a key replaces the set's. */
 	set?: { name: string; table: RouteTable };
+	/** A lane's routes that its launch flags gave and nobody changed since; they rank below its lead's `team` (#99). */
+	launch?: true;
 }
 
 export const ROLE_WANTS = ["fast", "balanced", "deep"] as const;
@@ -386,7 +399,7 @@ export function resolveRoute(spec: RoleSpec, context: RouteContext): RouteResolu
 			if (skipped === null && target !== null) targets.push(target);
 		}
 		if (targets.length === 0) {
-			if (spec.group === "main" && (origin.scope === "session" || origin.scope === "call") && entry.to.length > 0) {
+			if (spec.group === "main" && LIVE_MAIN_SCOPES.has(origin.scope) && entry.to.length > 0) {
 				return resolved("unrouted");
 			}
 			continue;

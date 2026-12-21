@@ -349,7 +349,10 @@ export function ConnectionsPage({ client, view }: { client: Client; view: "conne
 															{row.hosts.length > 0 ? <small> [{row.hosts.join(", ")}]</small> : null}
 															{row.dataClass ? <small> · {dataClassWord(row.dataClass)}</small> : null}
 															<br />
-															<small>{row.originText || "unrouted"}</small>
+															<small>
+																{row.originText || "unrouted"}
+																{row.origin?.scope === "team" ? " · a lead's live table, above every saved scope" : ""}
+															</small>
 															{isWhyOpen && <pre className="routing-why">{row.explanation.join("\n")}</pre>}
 															{isEditing && editingRoute && (
 																<form

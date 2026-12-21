@@ -21,6 +21,7 @@ import {
 	mainRoute,
 	type RouteEntryValue,
 	registerRouteWriters,
+	routeWriteShadows,
 	setDefaultRouteLayer,
 	setRoute,
 } from "../core/route-layers.js";
@@ -38,6 +39,7 @@ import {
 	type SessionOverrides,
 	type SessionRoutingState,
 	setAtPath,
+	type TeamRouting,
 } from "../core/session-routing.js";
 import {
 	effectiveSettings,
@@ -46,6 +48,7 @@ import {
 	updateLayeredSettings,
 	updateProjectLocalSettings,
 } from "../core/settings-layers.js";
+import { liveRouteProblem } from "../core/settings-validate.js";
 import type { TelemetryHub } from "../core/telemetry/hub.js";
 import type { ConfigChangeSource } from "../core/telemetry/live-events.js";
 import { type HostSettingOrigin, hostInterfaceValues } from "../core/terminal-host.js";
@@ -150,6 +153,24 @@ function routesPatchEditsMain(
 		routes !== undefined &&
 		(Object.hasOwn(routes, "main") ||
 			(typeof routes.use === "string" && Object.hasOwn(routeSets[routes.use] ?? {}, "main")))
+	);
+}
+
+/** A resumed lane is back on the route it last ran. When that is its team's, it is no pin of the lane's own (#99). */
+function releaseResumedMain(
+	routing: SessionRoutingState,
+	saved: Readonly<PancodeSettings>,
+	kept: ReturnType<typeof mainRoute>,
+): void {
+	const { main: _resumed, ...routes } = routing.routes;
+	const main = mainRoute(applySessionRouting(saved, { ...routing, routes }));
+	if (main?.connection === kept?.connection && main?.model === kept?.model) routing.routes = routes;
+}
+
+/** Keys the lead's table names that a pin made in this session keeps for itself (#99). */
+function teamPins(routing: SessionRoutingState, settings: Readonly<PancodeSettings>): string[] {
+	return Object.keys(routing.team?.received?.routes ?? {}).filter(
+		(key) => routeWriteShadows(settings, "team", key).length > 0,
 	);
 }
 
@@ -397,7 +418,11 @@ export function createSessionSettingsView(deps: SessionSettingsViewDeps) {
 	const syncConversationOverrides = (resumedId: string | null = loadingSessionId): boolean => {
 		const incomingId = session?.current()?.id ?? null;
 		if (incomingId === overrideSessionId) return false;
-		if (overrideSessionId !== null) conversationOverrides.set(overrideSessionId, sessionOverrides);
+		if (overrideSessionId !== null) {
+			conversationOverrides.set(overrideSessionId, sessionOverrides);
+			// A team table belongs to one session; the next one's mail host brings its own (#99).
+			delete sessionRouting.team;
+		}
 		let incomingOverrides = incomingId === null ? undefined : conversationOverrides.get(incomingId);
 		if (incomingOverrides === undefined && incomingId !== null && incomingId !== resumedId) {
 			if (overrideSessionId === null) incomingOverrides = sessionOverrides;
@@ -415,6 +440,7 @@ export function createSessionSettingsView(deps: SessionSettingsViewDeps) {
 	let hadSession = session?.current() != null;
 	let preservedMainByDivergence = false;
 	let suppressMainPreservation = false;
+	let resumedMain = false;
 	const withoutMainPreservation = (fn: () => void): void => {
 		const prev = suppressMainPreservation;
 		suppressMainPreservation = true;
@@ -462,6 +488,7 @@ export function createSessionSettingsView(deps: SessionSettingsViewDeps) {
 	const dropPriorSessionRoutes = (): void => {
 		if (!hadSession) return;
 		sessionRouting.routes = structuredClone(bootRoutes);
+		sessionRouting.launch = new Set(Object.keys(bootRoutes));
 		preservedMainByDivergence = false;
 		bumpSessionState();
 	};
@@ -660,6 +687,23 @@ export function createSessionSettingsView(deps: SessionSettingsViewDeps) {
 		publishSessionSettingsChange(previous, source);
 		persistCurrentThinkingLevel();
 	};
+	/** Put a session's team tables in force, or say why the one its lead sent cannot be (#99). */
+	const takeTeamRoutes = (team: TeamRouting): { refusal: string } | { mainMoved: boolean } => {
+		const previous = getCurrentSettings();
+		const received = team.received?.routes;
+		const refusal = received === undefined ? null : liveRouteProblem(previous, received);
+		if (refusal !== null) return { refusal };
+		clearPreservedMain(received, previous.routeSets);
+		sessionRouting.team = team;
+		if (received !== undefined && resumedMain) {
+			releaseResumedMain(sessionRouting, config?.get() ?? effectiveSettings(), mainRoute(previous));
+			resumedMain = false;
+		}
+		bumpSessionState();
+		publishSessionSettingsChange(previous, "slash-command");
+		persistCurrentThinkingLevel();
+		return { mainMoved: JSON.stringify(mainRoute(previous)) !== JSON.stringify(mainRoute(getCurrentSettings())) };
+	};
 	const selectAtScope = (
 		choice: { connection: string; model: string; thinkingLevel?: ThinkingLevel | undefined },
 		scope: SettingsScope,
@@ -786,7 +830,10 @@ export function createSessionSettingsView(deps: SessionSettingsViewDeps) {
 				currentSettings: getCurrentSettings,
 				defaultThinkingLevel: () => mainRoute(effectiveSettings(config))?.thinkingLevel ?? "off",
 				applyPatch: (patch) => {
-					if (patch.routes && Object.hasOwn(patch.routes, "main")) preservedMainByDivergence = false;
+					if (patch.routes && Object.hasOwn(patch.routes, "main")) {
+						preservedMainByDivergence = false;
+						resumedMain = true;
+					}
 					applyRoutingPatch(sessionRouting, patch);
 					bumpSessionState();
 				},
@@ -810,8 +857,8 @@ export function createSessionSettingsView(deps: SessionSettingsViewDeps) {
 		// `sessionRouting.routes`, so reading `getCurrentSettings()` would persist the previous session's pin.
 		const settings = hadSession
 			? applySessionRouting(applyOverrides(config?.get() ?? effectiveSettings(), new Map(startupOverrides)), {
-					...sessionRouting,
 					routes: structuredClone(bootRoutes),
+					scope: sessionRouting.scope,
 				})
 			: getCurrentSettings();
 		const main = mainRoute(settings);
@@ -839,6 +886,8 @@ export function createSessionSettingsView(deps: SessionSettingsViewDeps) {
 		persistSavedMutation,
 		reloadSavedRoutes: reloadWithoutPreservation,
 		applyRoutingAtScope,
+		takeTeamRoutes,
+		teamPins: () => teamPins(sessionRouting, getCurrentSettings()),
 		selectAtScope,
 		clampAtScope,
 		readAcpSafeSettings,

@@ -60,7 +60,7 @@ export const AcpSafeSettings = Type.Object(
 );
 export type AcpSafeSettings = Static<typeof AcpSafeSettings>;
 
-export const ACP_ROUTE_SCOPES = ["session", "thread", "project.local", "user"] as const;
+export const ACP_ROUTE_SCOPES = ["session", "team", "thread", "project.local", "user"] as const;
 export const AcpRouteScopeSchema = literalUnion(ACP_ROUTE_SCOPES);
 export type AcpRouteScope = Static<typeof AcpRouteScopeSchema>;
 
