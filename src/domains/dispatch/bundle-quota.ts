@@ -10,12 +10,12 @@ import { credentialFingerprint, windowAtWarning } from "../quota/index.js";
 import { observedAnthropicQuota, observedCodexQuota, STREAM_QUOTA_TTL_MS } from "../quota/observed.js";
 import { buildQuotaProviders, quotaProviderIdForRuntime } from "../quota/registry.js";
 import { quotaSharedStatePath, readSharedQuotaState, type SharedQuotaState } from "../quota/shared-state.js";
-import type { QuotaProvider, UsageSnapshot, UsageWindow } from "../quota/types.js";
+import type { QuotaProvider, UsageSnapshot } from "../quota/types.js";
 import type { DispatchRuntime } from "./bundle-runtime.js";
 import { ROUTE_QUOTA_POLL_WAIT_MS } from "./bundle-support.js";
 import type { BudgetPoolView } from "./contract.js";
 import { budgetPoolView } from "./economics-view.js";
-import { freshQuotaDenial } from "./quota-denial.js";
+import { freshQuotaDenial, windowAppliesToModel } from "./quota-denial.js";
 import type { LiveQuotaFact } from "./route-smart-order.js";
 
 /**
@@ -41,19 +41,6 @@ function streamedRouteQuotaFor(
 	const scope = stored?.type === "oauth" ? codexAccountScope(stored.access) : null;
 	const snapshot = observedCodexQuota(connection.id, scope, nowMs)?.snapshot;
 	return snapshot ? { snapshot, source: "stream-event" } : null;
-}
-
-function windowAppliesToModel(window: UsageWindow, wireModelId: string): boolean {
-	const rawScope = window.scope?.trim();
-	if (rawScope === undefined || rawScope.length === 0) return true;
-	const model = wireModelId.trim().toLowerCase();
-	if (model.length === 0) return false;
-	const scope = rawScope.toLowerCase();
-	if (model === scope) return true;
-	const scopeTokens = scope.split(/[^a-z0-9]+/u).filter((token) => token.length > 0);
-	if (scopeTokens.length === 0) return false;
-	const modelTokens = new Set(model.split(/[^a-z0-9]+/u).filter((token) => token.length > 0));
-	return scopeTokens.every((token) => modelTokens.has(token));
 }
 
 function futureResetMs(resetsAt: string | null | undefined, nowMs: number): number | null {
