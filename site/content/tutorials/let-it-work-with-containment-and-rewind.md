@@ -82,6 +82,10 @@ Some decisions never go to the judge: `ask_user` questions, PanCode's own settin
 
 An approval card nobody answers within `safety.unattendedAfterMs` (5 minutes by default) is denied, never approved, and the turn continues. An unanswered question closes with no answer and no option picked, and `/decisions` shows what happened.
 
+Metered pay-per-token routes require consent under `safety.meteredCalls` (default `ask`, user settings only; project layers are ignored), even under `yolo`. Subscription seats are not metered, and local-native runtimes or declared free routes are exempt unless the connection declares positive pricing rates.
+
+In attended sessions, **Allow once** covers one request or worker attempt and prompts again next time, while **Allow for this session** approves that connection for the rest of the session. Headless runs deny metered calls unless set to `allow`. Inspect priced spend in `/usage`'s **Session** tab or `/usage session`.
+
 ## When to use yolo
 
 `yolo` is for long jobs you leave running: nothing waits for you. It is contained by default. The sandbox, snapshots, and safety judge work as at `default`, and a call that would have asked you is refused back to PanCode, so the job keeps going without it.
@@ -103,6 +107,7 @@ Unconfined yolo ignores `safety.sandbox`: its commands run unsandboxed even when
 | --- | --- | --- | --- |
 | Shell commands | In the OS sandbox when a backend exists | As at `default` | Unsandboxed as you |
 | Would-be approvals | Judge first, then you | Judge first, then refused back to PanCode | None |
+| Metered pay-per-token calls | At `ask`: **Allow once** (one request or worker attempt) or **Allow for this session** (that connection) | Same at `ask` when attended; headless or unattended denies unless `allow` | Same at `ask` when attended; headless or unattended denies unless `allow` |
 | Your questions | Wait, then resolve after the timeout | Answered at once | Answered at once |
 | Workers | Own sandbox, asks go to the judge | Dispatched as at `default` | Own sandbox, run the yolo way in their scope |
 | `/rewind` | Available | Available | Available |

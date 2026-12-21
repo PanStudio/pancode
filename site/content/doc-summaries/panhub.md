@@ -1,6 +1,8 @@
 ## Find a useful skill
 
-Open `/hub` or press **Alt+L**. Browse catalog offers by work domain, search with `/`, and press Enter on an installed copy to open its members or on an uninstalled catalog offer to view its hints. Packages come as skills, plugins or extensions; catalog offers with editorial lineage show a badge (`Native`, `Curated by PanStudio`, `Synthesized by PanStudio`, or `Community`), while local, modified or unverifiable installed copies do not inherit an offer's badge.
+Open `/hub` or press **Alt+L**. Browse catalog offers by work domain, search with `/`, and press Enter on an installed copy to open its members or on an uninstalled catalog offer to view its hints.
+
+Packages come as skills, plugins or extensions. Catalog offers with editorial lineage show a badge (`Native`, `Curated by PanStudio`, `Synthesized by PanStudio`, or `Community`), while local, modified or unverifiable installed copies do not inherit an offer's badge.
 
 `pancode hub update --all` updates eligible copies, `pancode hub package <directory>` turns a skill directory into a package, and `pancode hub validate <path>` checks what you author.
 
@@ -50,6 +52,12 @@ In the CLI, plain-text `--dry-run` prints the planned operation, reference and s
 
 Valid, compatible, approved project copies take precedence over matching user copies. A disabled approved project copy also suppresses the user copy, so a project can keep a resource unavailable. An unapproved project package set stays listed without loading, and an unrelated identity change does not deactivate previously approved, unchanged packages; see [plugins](/docs/guide/plugins.html).
 
+## Verify the remote index
+
+Signed remote catalog updates come from `integrations.hub.index` on `pancode hub refresh` and during periodic freshness checks. Client refresh enforces dual verification: both the Ed25519 signature (`index.envelope.json` with `signing.json`) and the detached ML-DSA-65 companion signature (`index.mldsa65.json`) must verify over the same statement bytes using root-signed key certificates.
+
+If either signature, certificate, sequence, or hash check fails, PanCode refuses the update and keeps the previously verified index. Run `pancode hub status` to inspect both root key sets, signing keys, certificate sequences, expiry, and any last refusal.
+
 ## Trust project packages
 
 A project copy comes from the repository, so its digest proves integrity, not your consent. Approve project skills and plugins per workspace (use `pancode config trust extensions` for project extensions):
@@ -69,6 +77,8 @@ After changing skills or plugins through another process, run:
 /reload hub
 ```
 
-Disabling a skill or plugin prevents subsequent discovery without stopping an in-flight tool or erasing instructions already read; disabling or removing a running extension can stop its process and leave hooks fail-closed until `/reload`. Disable deletes no files; `hub enable <ref>` restores the copy. Installs from another process need `/reload hub` (or `/reload` for extensions). `/skill off` clears an active skill's armed tool surface without erasing earlier context.
+Disabling a skill or plugin prevents subsequent discovery without stopping an in-flight tool or erasing instructions already read. Disabling or removing a running extension can stop its process and leave hooks fail-closed until `/reload`.
+
+Disable deletes no files; `hub enable <ref>` restores the copy. Installs from another process need `/reload hub`, or `/reload` for extensions. `/skill off` clears an active skill's armed tool surface without erasing earlier context.
 
 For bundles of related resources, see [plugins](/docs/guide/plugins.html). To review resources from other coding agents, see [interoperability](/docs/guide/interop.html).

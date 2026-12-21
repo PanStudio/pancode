@@ -6,7 +6,7 @@ This guide describes runtime api 2. The runtime runs inside bubblewrap on Linux 
 
 ::: needs
 - PanCode installed, on Linux or macOS for a confined runtime.
-- Node.js and a little TypeScript. The scaffold includes an entrypoint and a test.
+- Node.js (`>=24.7.0 <26 || >=26.15.1`; Node 26.0.0 through 26.15.0 are rejected) and a little TypeScript. The scaffold includes an entrypoint and a test.
 :::
 
 ::: steps Build, install and use the extension
@@ -16,7 +16,7 @@ This guide describes runtime api 2. The runtime runs inside bubblewrap on Linux 
 pancode extensions init lint-status --template status
 ```
 
-This creates the package under `.pancode/dev/extensions/lint-status/` and prints the next commands; `--dir` puts it elsewhere. The templates are `status`, `hook`, `panel`, `tool`, and `workspace`. Each gives you a manifest, a TypeScript entrypoint, and a test.
+This creates the package under `.pancode/dev/extensions/lint-status/` and prints the next commands; `--out` puts it elsewhere. The templates are `status`, `hook`, `panel`, `tool`, and `workspace`. Each gives you a manifest, a TypeScript entrypoint, and a test.
 
 ### Read the manifest
 

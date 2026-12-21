@@ -13,13 +13,15 @@ Already know the URL? Use `pancode configure --quick` for endpoint-first setup. 
 
 ## Use a local model server
 
-Start LM Studio, Ollama, llama.cpp, vLLM or SGLang with a model that can call tools, then run `pancode`. It finds a server on its default port, such as Ollama on 11434, and offers it. On another address, run `pancode configure` and choose **A model server or gateway**. `pancode connections --probe --tools --connection <id>` checks that the model really calls tools.
+Start LM Studio, Ollama, llama.cpp, vLLM or SGLang with a tool-calling model, then run `pancode`. It finds servers on their default ports, such as Ollama on 11434, and offers them. On another address, run `pancode configure` and choose **A model server or gateway**. Check tool calling with `pancode connections --probe --tools --connection <id>`.
 
 ## Routes and route sets
 
 `routes` in `settings.yaml` assigns each role (`main`, side roles such as `memory`, `compaction`, `judge` and `triage`, agent groups `agents.fast`, `agents.balanced`, `agents.deep` and individual agent ids) to `connection[/model][:thinking]`. Named tables under `routeSets` switch together with `routes.use`.
 
-Open `/routes` in a session to inspect or change routes, or `/routes use <set>` to switch sets for that session. From a shell, `pancode routes`, `pancode routes --why <role>`, `pancode routes set`, `pancode routes use` and `pancode routes plan` inspect and write across user, project and local scopes. See [Switch models with route sets](/tutorials/switch-models-with-route-sets.html).
+Open `/routes` in a session to inspect or change routes, or `/routes use <set>` to switch sets for that session. Press `u` in `/routes` to preview each `routeSets` entry's description and resolved key model assignments, warning when a session override shadows a route.
+
+From a shell, `pancode routes`, `pancode routes --why <role>`, `pancode routes set`, `pancode routes use` and `pancode routes plan` inspect and write across user, project and local scopes. See [Switch models with route sets](/tutorials/switch-models-with-route-sets.html).
 
 ## Settings
 
@@ -31,7 +33,7 @@ Run `pancode configure --settings`, open `/settings` in a session, or choose **S
 | Chat and display | Output detail, streaming, alerts, retries, keyboard, and updates |
 | Workers | Automatic routing, hosts, limits, run history, and loops |
 | Context and memory | Compaction, context cleanup, proactive memory, and semantic search |
-| Safety and limits | Autonomy, safety judge, worker approvals, sandbox, and spending limits |
+| Safety and limits | Autonomy, metered calls, safety judge, worker approvals, sandbox, and spending limits |
 | Workspace | New windows, Git, task copies, store, hub, external agents, and plugins |
 | Advanced | Maintenance, timing and size limits, experimental engines, telemetry, and raw collections |
 
@@ -57,6 +59,10 @@ Every connection names a runtime, which fixes how PanCode talks to the server. `
 | Any compatible endpoint | `openai-compat`, `anthropic-compat`, `litellm` |
 | Another agent's login | `claude-code`, `codex-cli`, `opencode-cli`, `pi-cli`, and others; workers only |
 
-A server that speaks the OpenAI or Anthropic API but has no runtime of its own usually works through `openai-compat` or `anthropic-compat`, or through a LiteLLM gateway. Local runtimes probe the server, report the loaded models, and price usage as free; the compatible runtimes make no local-server assumptions and are priced as free only when the connection declares it.
+A server that speaks the OpenAI or Anthropic API but has no runtime of its own usually works through `openai-compat` or `anthropic-compat`, or through a LiteLLM gateway.
 
-When none of these fits, a developer can add a runtime as a plugin: a JavaScript file in the `runtimes/` folder of PanCode's config directory, or an npm package listed under `integrations.providerPackages`, which takes effect after a restart. A broken plugin is reported on stderr and never stops startup. The [provider adapter cookbook](../architecture/provider-adapter-cookbook.md) describes the runtime descriptor a plugin exports.
+Local runtimes probe the server, report the loaded models, and price usage as free. The compatible runtimes make no local-server assumptions and are priced as free only when the connection declares it.
+
+When none of these fits, a developer can add a runtime as a plugin: a JavaScript file in the `runtimes/` folder of PanCode's config directory, or an npm package listed under `integrations.providerPackages`, which takes effect after a restart.
+
+A broken plugin is reported on stderr and never stops startup. The [provider adapter cookbook](../architecture/provider-adapter-cookbook.md) describes the runtime descriptor a plugin exports.

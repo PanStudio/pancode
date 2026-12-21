@@ -23,7 +23,21 @@ Find the resolved locations on your machine:
 pancode paths --json
 ```
 
-`safety.sandbox` (`auto`, `required`, `off`) controls the OS sandbox for dispatched native workers' commands and for your own session's shell commands at `default`. `safety.egress.main` (`proxied` by default) and `safety.egress.workers` (`off` by default) control shell network egress. Objects merge by key; arrays and scalars replace the lower layer. Credential-bearing keys in project settings are ignored. Project saves require trusted project settings.
+`safety.sandbox` (`auto`, `required`, `off`) controls the OS sandbox for dispatched native workers' commands and for your own session's shell commands at `default`. `safety.egress.main` (`proxied` by default) and `safety.egress.workers` (`off` by default) control shell network egress.
+
+Objects merge by key; arrays and scalars replace the lower layer. Credential-bearing keys in project settings are ignored, and project saves require trusted project settings.
+
+## Notable user and context keys
+
+| Key | Default | Scope and effect |
+| --- | --- | --- |
+| `window.restoreOnLaunch` | `false` | User layer only; reopens and resumes the previous PanCode window's saved tabs, sessions, and fleet host tabs on launch |
+| `safety.meteredCalls` | `ask` | User layer only (`ask`, `allow`, `deny`); prompts on metered calls even under `yolo` (**Allow once** covers one request or worker attempt and re-prompts next time; **Allow for this session** approves that connection for the session), and denies headless metered calls unless `allow` |
+| `context.homeMap.enabled` | `false` | Builds a bounded per-machine folder map under home and `context.homeMap.extraRoots` (skipping `context.homeMap.ignore`) for orientation, start-screen suggestions, and `/cwd` completion |
+| `context.memory.surfaces.history` | `off` | Set `on` to enable idle Look back across opted-in earlier sessions in this repository for grounded lessons |
+| `routeSets.<name>.description` | unset | Optional string shown in route set picker previews |
+
+User-layer-only keys (`window.restoreOnLaunch` and `safety.meteredCalls`) ignore project overrides so repository settings cannot reopen tabs or authorize paid API spend without your consent. Subscriptions are not metered, and local-native servers and declared free routes are not metered unless the connection declares positive pricing rates.
 
 Saved routes seed a new session. A settings write from another process does not redirect a conversation already running; use that session's model controls.
 

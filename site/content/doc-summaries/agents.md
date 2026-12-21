@@ -29,6 +29,14 @@ Helper agents such as Scout are dispatched by the main agent, and `pancode agent
 
 When the main agent dispatches without naming an agent, the job picks one: inspecting goes to `scout`, reviewing a diff to `reviewer`, running checks to `verifier`, diagnosing a failure to `debugger`, adding tests to `tester`, implementing to `coder`, and documentation to `documenter`.
 
+## Coordinate parallel agents
+
+Parallel `architect` dispatches resolve separate plan paths strictly under `.pancode/artifacts/` from `intent.expected_outputs` or `intent.write_roots`, preventing false writer conflicts across concurrent design plans.
+
+Workers and sessions in the same trusted Git workspace share findings, claims, releases, reviews, messages, previews, and submissions through workspace ledgers. Coordinator-only entries, claim ownership, blinded compete slots, and one-hop task control stay isolated.
+
+Urgent mail from a direct creator or the operator aborts foreground `bash` and `run_script` calls, returning partial output (`abortCause: "urgent-mail"`) without cancelling the turn. Sessions publish metadata-only `active-tool.json` snapshots so `agents list` and `agents status` report elapsed time, output bytes, silence age, and a progress check cue after 120 seconds of silence.
+
 ## Add your own
 
 Put a recipe at `.pancode/agents/<id>.md` for one project, or in the `agents` folder of your PanCode config directory for yourself. The file name is the agent's id, and when a user recipe and a project recipe share an id, the project one wins. Run `pancode agents validate` after an edit.
@@ -61,4 +69,6 @@ The body is the agent's instructions. Model and connection are chosen at dispatc
 
 ## What validation rejects
 
-`pancode agents validate` checks project and user recipes and skills, and the fleet bindings in `.pancode/settings.local.yaml`. It prints each problem as a `file: field: message` line and exits 1 when there is any. It rejects an unknown or missing key, an audience other than `custom`, a `budget` whose `readReserve` is not below `toolCalls`, a skill that does not resolve, and tools that break the `capabilityClass`, such as a `verification` agent that uses `bash`. A rejected recipe is not loaded.
+`pancode agents validate` checks project and user recipes and skills, and the fleet bindings in `.pancode/settings.local.yaml`. It prints each problem as a `file: field: message` line and exits 1 when there is any.
+
+Validation rejects an unknown or missing key, an audience other than `custom`, a `budget` whose `readReserve` is not below `toolCalls`, an unresolved skill, and tools that break `capabilityClass`, such as a `verification` agent that uses `bash`. A rejected recipe is not loaded.

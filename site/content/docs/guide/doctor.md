@@ -40,6 +40,7 @@ The first row, `chat`, says whether chat can run and what to run when it cannot.
 
 | Row | Usual cause | Fix |
 | --- | --- | --- |
+| `node version` | Unsupported or refused Node.js | Use Node.js 24.7.0 to <26, or 26.15.1+ (Node 26.0.0 to 26.15.0 is refused), or set `PANCODE_NODE` |
 | `settings.yaml` | Invalid keys, named in the row | Edit those keys |
 | `credentials` | `credentials.yaml` is missing or not `0600` | `pancode doctor --fix` |
 | `connection <id>` | Missing credential or no endpoint answer | Check the connection and sign-in |

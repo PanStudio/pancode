@@ -9,7 +9,7 @@
     "author": "Anthony Kougkas",
     "source": "drivers.md",
     "basis": "Read from source",
-    "versionScope": "0.9.9",
+    "versionScope": "0.9.13",
     "status": "Shipped.",
     "interfaces": ["Terminal"],
     "guides": ["guide/configuration-and-connections.md"]
@@ -24,7 +24,7 @@
     "author": "Anthony Kougkas",
     "source": "memory.md",
     "basis": "Read from source",
-    "versionScope": "0.9.9",
+    "versionScope": "0.9.13",
     "status": "Shipped; evaluation planned.",
     "interfaces": ["Terminal"],
     "guides": ["guide/context-continuity.md"]
@@ -39,7 +39,7 @@
     "author": "Anthony Kougkas",
     "source": "scheduling.md",
     "basis": "Read from source",
-    "versionScope": "0.9.9",
+    "versionScope": "0.9.13",
     "status": "Shipped; evaluation planned.",
     "interfaces": ["Terminal"],
     "guides": ["guide/fleet-dispatch.md", "guide/built-in-agents.md"]
@@ -54,7 +54,7 @@
     "author": "Anthony Kougkas",
     "source": "protection.md",
     "basis": "Read from source",
-    "versionScope": "0.9.9",
+    "versionScope": "0.9.13",
     "status": "Shipped.",
     "interfaces": ["Terminal"],
     "guides": ["guide/sandbox-and-safety.md", "guide/information-flow.md"]
@@ -69,7 +69,7 @@
     "author": "Anthony Kougkas",
     "source": "accounting.md",
     "basis": "Read from source",
-    "versionScope": "0.9.9",
+    "versionScope": "0.9.13",
     "status": "Shipped; evaluation planned.",
     "interfaces": ["Terminal"],
     "guides": ["guide/quality-policy.md", "guide/exit-codes-and-output.md"]
@@ -83,7 +83,7 @@
     "author": "Anthony Kougkas",
     "source": "system-one-decisions.md",
     "basis": "Small samples on earlier builds",
-    "versionScope": "0.9.9",
+    "versionScope": "0.9.13",
     "status": "Off by default.",
     "interfaces": ["Terminal"],
     "guides": ["guide/system-one.md"]
@@ -97,7 +97,7 @@
     "basis": "Read from source",
     "status": "Run records ship; evaluation planned.",
     "author": "Anthony Kougkas",
-    "versionScope": "0.9.9",
+    "versionScope": "0.9.13",
     "interfaces": ["Terminal"],
     "source": "sealed-run-records.md",
     "guides": ["guide/built-in-agents.md", "guide/fleet-dispatch.md"]
@@ -111,7 +111,7 @@
     "basis": "Read from source",
     "status": "Memory ships; effect unmeasured.",
     "author": "Anthony Kougkas",
-    "versionScope": "0.9.9",
+    "versionScope": "0.9.13",
     "interfaces": ["Terminal"],
     "source": "proactive-memory.md",
     "guides": ["guide/proactive-memory.md"]
@@ -125,7 +125,7 @@
     "basis": "Read from source",
     "status": "Compaction ships; fidelity unmeasured.",
     "author": "Anthony Kougkas",
-    "versionScope": "0.9.9",
+    "versionScope": "0.9.13",
     "interfaces": ["Terminal"],
     "source": "context-and-retrieval.md",
     "guides": ["guide/context-continuity.md", "guide/semantic-context.md"]
@@ -139,7 +139,7 @@
     "basis": "Read from source",
     "status": "Fleet controls ship; no published comparison.",
     "author": "Anthony Kougkas",
-    "versionScope": "0.9.9",
+    "versionScope": "0.9.13",
     "interfaces": ["Terminal"],
     "source": "fleets-and-local-models.md",
     "guides": ["guide/fleet-dispatch.md", "guide/configuration-and-connections.md", "guide/research-and-arena.md"]
@@ -153,7 +153,7 @@
     "basis": "Read from source",
     "status": "Checks and skills ship.",
     "author": "Anthony Kougkas",
-    "versionScope": "0.9.9",
+    "versionScope": "0.9.13",
     "interfaces": ["Terminal"],
     "source": "scientific-and-hpc-workflows.md",
     "guides": ["guide/hpc-clusters.md", "guide/quality-policy.md", "guide/tool-usage.md"]

@@ -9,6 +9,8 @@ echo "exit $?"
 
 Nobody is there to approve anything, so a request that would ask you is denied, and PanCode continues another way or reports what it could not do. Name the actions the job needs in the prompt, such as "commit the fix", because the safety judge decides from your words.
 
+Because `pancode run` is unattended, metered pay-per-token connections are denied under the default `safety.meteredCalls: ask` policy. Set `safety.meteredCalls: allow` in user settings when a script needs a metered API key, or route the run to a subscription, or to a local-native or declared free route without positive connection pricing rates.
+
 Stdin is read only when you pass `-`. `pancode run -` takes the task from stdin, and `pancode run "<task>" -` appends stdin after the task.
 
 ## Read the exit code

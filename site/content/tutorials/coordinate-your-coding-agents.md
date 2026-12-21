@@ -70,6 +70,22 @@ For supported headless dispatch, `--worktree` keeps a Git task branch for review
 
 A worktree is an organizational boundary. It does not confine a peer's filesystem or network access. Keep assignments narrow, inspect the branch and diff, and run the repository's checks before merging a result.
 
+## Smart worker routing and parallel planning
+
+When a worker route lists multiple targets, PanCode keeps your listed order (after measured history, if enabled) while the head target is unconstrained. If the head is full, near a fresh credential-matched quota limit, or over a cost bound, PanCode promotes at most one listed alternative using deterministic cross-process reservations.
+
+`pancode routes --why`, dispatch plan cards, and telemetry display those `Live` routing reasons without inventing unlisted models.
+
+When several `architect` workers plan in parallel, PanCode resolves distinct plan paths strictly under `.pancode/artifacts/` from each task's `intent.expected_outputs` or `intent.write_roots`. That prevents false writer conflicts on `.pancode/artifacts/PLAN.md` while still catching genuinely overlapping writes.
+
+## Shared workspace ledgers and urgent interrupts
+
+Sessions and workers in the same trusted workspace share findings, claims, releases, reviews, messages, previews, and submissions through workspace ledgers. Coord-only entries, claim ownership, blinded competition slots, and one-hop task control or urgent interrupts stay isolated.
+
+To stop a stalled command in a direct child session, explicit urgent agent mail from the direct creator or operator rail aborts foreground `bash` or `run_script` calls with partial output (`abortCause: "urgent-mail"`) without cancelling the turn.
+
+Live sessions publish metadata-only `active-tool.json` snapshots (tool name, start time, last-output time, byte count, and sibling count; never arguments or output text). `agents` `list` and `status` show elapsed time, output bytes, silence age, and a check-progress cue after 120 seconds of silence.
+
 ## Let candidates compete
 
 To compare proposed changes without running each attempt yourself, ask Panos for a competition. Two to four candidates take the same task, each in its own scratch worktree and each on a connection and model you can name. A read-only judge ranks the verified results.
@@ -80,7 +96,9 @@ Have two candidates compete on speeding up the parser. Score them with the bench
 
 The check must be declared in the project and print JSON that holds the metric. PanCode runs it on every verified candidate in a clean sandboxed checkout that keeps your check files, so no candidate can change its own scorer. The best score wins, and an exact tie goes to the judge.
 
-A candidate can also be a team of up to four members, each in its own worktree, when a score decides. A kept winner stays on a `pancode/compete/<group>/<n>` branch until you ask Panos to apply it or discard the group. An envelope gives the whole competition one deadline, token allowance and run count. The [workers guide](/docs/guide/fleet-dispatch.html) lists the limits.
+A candidate can also be a team of up to four members, each in its own worktree, when a score decides. A kept winner stays on a `pancode/compete/<group>/<n>` branch until you ask Panos to apply it or discard the group.
+
+An envelope gives the whole competition one deadline, token allowance and run count. The [workers guide](/docs/guide/fleet-dispatch.html) lists the limits.
 
 ## Review before combining
 

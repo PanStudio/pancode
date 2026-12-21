@@ -18,6 +18,8 @@ Attach protocol v2 adds `:ask` for side questions, `:brief` for status summaries
 
 Two separate sessions see each other's work only as changed files on disk. Give each one a different part of the tree, and read `git diff` before you commit what either produced.
 
+When multiple sessions run in the same trusted workspace, their workers can share findings, claims, reviews, and messages across the workspace coordination board. Worker control (such as assigning, steering, or closing another session's runs) and blinded contest slots stay isolated to each owning session.
+
 ## Keep your state yours
 
 Each person's sessions, transcripts and approvals live in their own PanCode home, never in the project. `pancode paths` shows where:
@@ -67,6 +69,8 @@ safety.limits.sessionCostUsd = 2  [project]
 ```
 
 The lower spending ceiling applies. `yolo` and the higher tool-call limit were dropped, because the user's own settings allow less. A project can tighten `yolo` to `default`, never the reverse, and the same rule covers the sandbox, snapshots, worker permissions and every safety and fleet limit.
+
+Some operator controls are user-layer only and never read from project files at all. `safety.meteredCalls` and `window.restoreOnLaunch` take effect only from your user `settings.yaml`, and any value set in `.pancode/settings.yaml` is ignored.
 
 ::: result What the approval covers
 The approval is yours, for this folder and these bytes. It is stored in your config directory, so a teammate approves the same file separately. If the file changes, PanCode ignores it again until each of you reviews the new bytes.

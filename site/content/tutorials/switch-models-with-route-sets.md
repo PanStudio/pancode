@@ -14,6 +14,7 @@ routes:
   use: copilot
 routeSets:
   copilot:
+    description: "GitHub Copilot seat across main, workers, and side roles"
     main: copilot/claude-opus-5.5:medium
     agents: copilot/claude-sonnet-5.5
     agents.fast: copilot/claude-haiku-5.5
@@ -35,6 +36,8 @@ PanCode resolves a role narrowest scope first: `call`, `session`, `thread`, `pro
 :::
 
 An agent entry can also use the map form `{ to, host, order }`. `host` names one or more fleet hosts, and `order: measured` lets recorded run history reorder the target list.
+
+When a worker route lists multiple targets, PanCode also orders alternatives using live endpoint load, fresh credential-matched quota warnings or denials, and known cost headroom, backed by deterministic cross-process capacity reservations. Run `pancode routes --why <agent>` to inspect the `Live` reasons behind the chosen order.
 
 When a side role names a model its server has not loaded, PanCode skips the unusable target and continues down its fallback list instead of blocking the main turn.
 
@@ -119,7 +122,9 @@ routes:
 
 ### Switch during a session
 
-`/routes` opens the routes table, showing each role's resolved target, scope and fallbacks. `/routes use local` switches this session to `local` without editing files, and works the same over ACP.
+`/routes` opens the routes table, showing each role's resolved target, scope, and fallbacks. Press `u` to preview each named `routeSets` entry with its optional `description` and resolved key model assignments before applying it.
+
+When an active session override already shadows keys in the previewed set, the picker flags the shadowed keys before you switch. `/routes use local` switches this session directly, including over ACP.
 
 ```text
 /routes

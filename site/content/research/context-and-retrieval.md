@@ -4,11 +4,11 @@ Which constraints, decisions, paths and test results survive a summary? When is 
 
 ## What is known so far
 
-Reduction starts at 80% of the effective window or the `context.compaction.maxTokens` ceiling (400,000 by default). `structural-v2` eviction runs before a checkpoint summary of goals, constraints, preferences, progress, decisions, next steps and critical context.
+In PanCode 0.9.13, reduction starts at `context.compaction.threshold` (0.8 by default) of the effective window or the `context.compaction.maxTokens` ceiling (400,000 by default). `structural-v2` eviction runs first, pricing head evictions from each route's cache multipliers ([cache-price.ts](https://github.com/PanStudio/pancode/blob/main/src/domains/context/working-set/policies/cache-price.ts)) before a checkpoint summary of goals, constraints, preferences, progress, decisions, next steps, and critical context.
 
-A nonshrinking summary is discarded, still billed, and not requested again automatically for identical input. Journals separate cached and fresh input. Neither size nor cost measures fidelity.
+With `context.compaction.auto` on (default `true`), soft pre-compaction can summarize a frozen prefix snapshot asynchronously in the background while foreground turns continue, rebasing the suffix onto the checkpoint at clean boundaries ([auto.ts](https://github.com/PanStudio/pancode/blob/main/src/domains/session/compaction/auto.ts), [auto-compact.ts](https://github.com/PanStudio/pancode/blob/main/src/session-control/turn-context/auto-compact.ts), [flow.ts](https://github.com/PanStudio/pancode/blob/main/src/domains/memory/compaction/flow.ts)). A nonshrinking summary is discarded, billed, and not re-requested automatically for identical input.
 
-Compaction defaults on. The separate semantic index is off by default; it keeps its index locally and sends embedding requests to the configured embedding connection (local or remote) for code maps, wiki pages, approved memory, evidence and registered folders. `--qualify` checks route and vector shape, not retrieval quality.
+Journals separate cached and fresh input, yet neither size nor cost measures fidelity. The semantic index defaults off, keeps its index locally, and embeds code maps, wiki pages, approved memory, evidence, and registered folders (`--qualify` checks route and vector shape, not quality). An opt-in Home map (`context.homeMap.enabled`, default `false`; [home-map.ts](https://github.com/PanStudio/pancode/blob/main/src/domains/context/home-map.ts)) adds bounded orientation and `/cwd` completions.
 
 ## Why it matters
 

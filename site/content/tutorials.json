@@ -9,7 +9,7 @@
     "source": "first-session.md",
     "cover": "cast-first-launch",
     "basis": "Recorded session",
-    "versionScope": "0.9.0",
+    "versionScope": "0.9.13",
     "guides": [
       "README.md",
       "guide/commands-and-modes.md"
@@ -26,7 +26,7 @@
     "source": "choose-model-for-your-project.md",
     "cover": "tui-configure-saved",
     "basis": "Documented workflow",
-    "versionScope": "0.9.0",
+    "versionScope": "0.9.13",
     "guides": [
       "guide/configuration-and-connections.md"
     ],
@@ -42,7 +42,7 @@
     "author": "Anthony Kougkas",
     "cover": "cli-local-runtimes",
     "basis": "Documented workflow",
-    "versionScope": "0.9.0",
+    "versionScope": "0.9.13",
     "interfaces": [
       "Terminal"
     ],
@@ -60,7 +60,7 @@
     "author": "Anthony Kougkas",
     "source": "desktop-and-terminal.md",
     "cover": "gui-task",
-    "versionScope": "0.9.0",
+    "versionScope": "0.9.13",
     "guides": [
       "guide/gui.md",
       "README.md"
@@ -77,7 +77,7 @@
     "source": "panels-files-and-the-board.md",
     "cover": "tui-worker-list",
     "basis": "Documented workflow",
-    "versionScope": "0.9.9",
+    "versionScope": "0.9.13",
     "interfaces": [
       "Terminal"
     ],
@@ -95,7 +95,7 @@
     "source": "check-a-change-against-your-repository.md",
     "cover": "tui-verify-result",
     "basis": "Documented workflow",
-    "versionScope": "0.9.0",
+    "versionScope": "0.9.13",
     "guides": [
       "guide/quality-policy.md",
       "guide/tool-usage.md"
@@ -112,7 +112,7 @@
     "source": "let-it-work-with-containment-and-rewind.md",
     "cover": "cast-let-it-work",
     "basis": "Recorded session",
-    "versionScope": "0.9.0",
+    "versionScope": "0.9.13",
     "guides": [
       "guide/tool-usage.md"
     ],
@@ -128,7 +128,7 @@
     "source": "switch-models-with-route-sets.md",
     "cover": "tui-settings-models",
     "basis": "Documented workflow",
-    "versionScope": "0.9.9",
+    "versionScope": "0.9.13",
     "interfaces": [
       "Terminal"
     ],
@@ -147,7 +147,7 @@
     "source": "keep-long-coding-tasks-on-track.md",
     "cover": "tui-context",
     "basis": "Documented workflow",
-    "versionScope": "0.9.0",
+    "versionScope": "0.9.13",
     "guides": [
       "guide/context-continuity.md"
     ]
@@ -162,7 +162,7 @@
     "source": "script-pancode-in-ci.md",
     "cover": "cast-headless-run",
     "basis": "Documented workflow",
-    "versionScope": "0.9.0",
+    "versionScope": "0.9.13",
     "guides": [
       "guide/exit-codes-and-output.md",
       "guide/commands-and-modes.md"
@@ -179,7 +179,7 @@
     "source": "run-it-unattended-within-limits.md",
     "cover": "cast-headless-run",
     "basis": "Recorded session",
-    "versionScope": "0.9.0",
+    "versionScope": "0.9.13",
     "guides": [
       "guide/commands-and-modes.md",
       "guide/tool-usage.md"
@@ -195,7 +195,7 @@
     "source": "see-what-a-session-cost-and-what-a-run-did.md",
     "cover": "tui-usage",
     "basis": "Documented workflow",
-    "versionScope": "0.9.0",
+    "versionScope": "0.9.13",
     "guides": [
       "guide/doctor.md"
     ]
@@ -210,7 +210,7 @@
     "source": "add-skills-and-plugins-deliberately.md",
     "cover": "tui-hub-installed",
     "basis": "Documented workflow",
-    "versionScope": "0.9.0",
+    "versionScope": "0.9.13",
     "guides": [
       "guide/panhub.md",
       "guide/plugins.md"
@@ -226,7 +226,7 @@
     "source": "write-an-extension-with-declared-capabilities.md",
     "cover": "cli-extension-validate",
     "basis": "Documented workflow",
-    "versionScope": "0.9.0",
+    "versionScope": "0.9.13",
     "guides": [
       "guide/harness-extensions.md",
       "guide/plugins.md"
@@ -242,7 +242,7 @@
     "source": "share-a-folder-with-a-teammate-or-a-second-terminal.md",
     "cover": "cli-project-tighten",
     "basis": "Documented workflow",
-    "versionScope": "0.9.9",
+    "versionScope": "0.9.13",
     "interfaces": [
       "Terminal"
     ],
@@ -261,7 +261,7 @@
     "source": "set-up-a-lab-from-one-setup-file.md",
     "cover": "cli-lab-import",
     "basis": "Documented workflow",
-    "versionScope": "0.9.0",
+    "versionScope": "0.9.13",
     "interfaces": [
       "Terminal"
     ],
@@ -280,7 +280,7 @@
     "source": "information-flow-rules.md",
     "cover": "cli-flow-trust",
     "basis": "Documented workflow",
-    "versionScope": "0.9.0",
+    "versionScope": "0.9.13",
     "status": "Advanced, opt-in",
     "interfaces": [
       "Terminal"
@@ -292,14 +292,14 @@
   {
     "slug": "report-a-problem-without-leaking-your-machine",
     "title": "Draft a redacted bug report",
-    "description": "Draft a bug report on your machine. Inspect the redacted text and any diagnostic bundle before choosing how to share them.",
+    "description": "Draft redacted bug reports on your machine. Review one draft or a batch and any diagnostic bundle before choosing how to send them.",
     "category": "Everyday software engineering",
     "time": "5 min",
     "author": "Anthony Kougkas",
     "source": "report-a-problem-without-leaking-your-machine.md",
     "cover": "cli-report-preview",
     "basis": "Documented workflow",
-    "versionScope": "0.9.0",
+    "versionScope": "0.9.13",
     "interfaces": [
       "Terminal"
     ],
@@ -318,7 +318,7 @@
     "source": "diffusion-models.md",
     "cover": "cli-diffusion-mercury",
     "basis": "Documented workflow, without a live Mercury run",
-    "versionScope": "0.9.0",
+    "versionScope": "0.9.13",
     "status": "Terminal display only",
     "interfaces": [
       "Terminal"
@@ -337,7 +337,7 @@
     "source": "temperature-calibration.md",
     "cover": "tui-view-result",
     "basis": "Recorded session",
-    "versionScope": "0.9.0",
+    "versionScope": "0.9.13",
     "guides": [
       "guide/quality-policy.md"
     ]
@@ -352,7 +352,7 @@
     "author": "Anthony Kougkas",
     "cover": "tui-experiment-contract",
     "basis": "Documented workflow",
-    "versionScope": "0.9.9",
+    "versionScope": "0.9.13",
     "interfaces": [
       "Terminal"
     ],
@@ -372,7 +372,7 @@
     "source": "coordinate-your-coding-agents.md",
     "cover": "tui-interop",
     "basis": "Documented workflow",
-    "versionScope": "0.9.9",
+    "versionScope": "0.9.13",
     "guides": [
       "guide/interop.md",
       "guide/fleet-dispatch.md"
@@ -389,7 +389,7 @@
     "source": "ask-several-agents-at-once.md",
     "cover": "tui-poll",
     "basis": "Documented workflow",
-    "versionScope": "0.9.0",
+    "versionScope": "0.9.13",
     "interfaces": [
       "Terminal"
     ],
@@ -408,7 +408,7 @@
     "source": "run-a-playbook-and-land-it.md",
     "cover": "cli-playbook-graph",
     "basis": "Documented workflow",
-    "versionScope": "0.9.0",
+    "versionScope": "0.9.13",
     "guides": [
       "guide/fleet-dispatch.md",
       "guide/built-in-agents.md"
@@ -424,7 +424,7 @@
     "source": "run-workers-on-another-machine.md",
     "cover": "tui-settings-fleet",
     "basis": "Documented workflow",
-    "versionScope": "0.9.9",
+    "versionScope": "0.9.13",
     "guides": [
       "guide/fleet-dispatch.md",
       "guide/hpc-clusters.md"
@@ -433,13 +433,13 @@
   {
     "slug": "run-work-overnight-on-a-remote-host",
     "title": "Run overnight work on a remote host",
-    "description": "Start a background worker on an SSH host and close your laptop. Collect what it finished in the same session and land its branch in the morning.",
+    "description": "Start a background worker on an SSH host and close your laptop. Recover its encrypted spool after a restart and land its branch in the morning.",
     "category": "The whole system",
     "time": "6 min",
     "author": "Anthony Kougkas",
     "source": "run-work-overnight-on-a-remote-host.md",
     "basis": "Recorded session",
-    "versionScope": "0.9.9",
+    "versionScope": "0.9.13",
     "interfaces": [
       "Terminal"
     ],
@@ -457,7 +457,7 @@
     "source": "semantic-context-and-recordings.md",
     "cover": "cli-recorded-run",
     "basis": "Documented workflow",
-    "versionScope": "0.9.0",
+    "versionScope": "0.9.13",
     "status": "Beta, off by default",
     "interfaces": [
       "Terminal"
@@ -476,7 +476,7 @@
     "source": "keep-results-in-the-project-store.md",
     "cover": "cli-store-stat",
     "basis": "Documented workflow",
-    "versionScope": "0.9.0",
+    "versionScope": "0.9.13",
     "interfaces": [
       "Terminal"
     ],
@@ -496,7 +496,7 @@
     "source": "run-a-research-campaign-and-a-blind-arena.md",
     "cover": "cli-arena",
     "basis": "Recorded session",
-    "versionScope": "0.9.0",
+    "versionScope": "0.9.13",
     "interfaces": [
       "Terminal"
     ],
@@ -515,7 +515,7 @@
     "source": "spreadsheet-to-chart-and-report.md",
     "cover": "cli-data-analytics-setup",
     "basis": "Recorded session",
-    "versionScope": "0.9.10",
+    "versionScope": "0.9.13",
     "interfaces": [
       "Terminal"
     ],

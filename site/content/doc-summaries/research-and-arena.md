@@ -60,7 +60,9 @@ Install the bundled `extension:research`, `extension:arena` or `extension:campai
 
 ## Compare models blind
 
-`pancode arena run` gives one prompt to 2 to 4 connection/model pairs, each in its own worktree. `arena show` hides which model produced which answer until you vote with `arena vote`. `arena standings` counts the votes and adds an Elo rating once a model has 5 votes. PanCode never grades a contender. The desktop app's Arena page runs the same commands.
+`pancode arena run` gives one prompt to 2 to 4 connection/model pairs, each in its own worktree. `arena show` hides which model produced which answer until you vote with `arena vote`.
+
+`arena standings` counts the votes and adds an Elo rating once a model has 5 votes. PanCode never grades a contender. The desktop app's Arena page runs the same commands.
 
 ```sh
 pancode arena run --check unit \
@@ -76,3 +78,5 @@ Before a vote, `show` hides each connection, model, cost, and duration, and `--r
 To run one seeded project against several models, `pancode campaign run --fixture <dir> --roster <roster.yaml> --answers <answers.yaml> --prompt <text> --out <dir>` runs it once per roster entry and reports how each run ended, its tokens, and its wall time.
 
 With `--autonomy yolo` both run contained yolo: the sandbox, the safety judge, and your autonomous caps stay on, and unconfined yolo is refused. `pancode research resume <id>` continues a stopped campaign from its journal with the same spec and budget.
+
+Unattended runs that call a metered pay-per-token API key require `safety.meteredCalls: allow` in user settings. Subscriptions are not metered, and local-native servers and declared free routes are not metered unless the connection declares positive pricing rates.

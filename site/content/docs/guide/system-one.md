@@ -9,19 +9,19 @@ Use System One to give the main agent a decision tool, `consult`. This experimen
 ## Name a route
 
 ```sh
-pancode systemone use jev
+pancode systemone use decider-gpu
 pancode systemone status
-pancode systemone check jev --live
+pancode systemone check decider-gpu --live
 pancode systemone off
 ```
 
-The choice takes effect on the next start. A list such as `jev,local-fast` is a failover order, and a route you did not name is never used. `run --systemone <route>` sets one headless run, and `/usage health` shows the status in a session.
+`pancode systemone use <target>` writes `routes.decide` (user scope by default, or `--scope project` for `.pancode/settings.local.yaml`), and the choice takes effect on the next start. A comma-separated list such as `decider-gpu,main` is a failover order, and an unnamed route is never used. `run --systemone <route>` sets one headless run, and `/usage health` shows status.
 
-| Route | What answers | What it needs |
+| Target in `routes.decide` | What answers | What it needs |
 | --- | --- | --- |
-| `jev` | A hosted engine | `TYPESAFE_API_KEY` |
-| `main` or a chat connection | A chat route, as labels | That route's credentials |
-| A declared engine | A decision server you run, with a named profile | An entry under `systemOne.engines`, selected by `routes.decide` |
+| Configured `systemone` connection (such as `decider-gpu`) | A decision server you run | A `systemone` connection, plus a `systemOne.engines` entry naming a capability profile (such as `strands-decider`) for probabilities and screening |
+| Configured `<connection>` or `<connection>/<model>` | That chat route, as labels | That connection's credentials and a default or named model |
+| `main` | Your active chat route, as labels | Your active chat route's credentials |
 
 ## The two consult forms
 
@@ -65,6 +65,8 @@ A failed ask returns nothing and the agent proceeds alone. Three timeouts in a r
 
 ## What to expect
 
-`consult` filters a list against one criterion or asks typed questions, and the agent decides what to do with the answer. Between a third and more than half of filter matches can be wrong on the query sets tried so far, and nothing yet shows that `consult` helps. A hosted route receives what these uses send, including web and MCP result text at judge time. Redaction is best effort, so use a route you run yourself when that matters. An [information flow](/docs/guide/information-flow.html) rule that excludes the engine's target ends that route as `flow-denied`, and nothing is sent.
+`consult` filters a list against one criterion or asks typed questions, and the agent decides what to do with the answer. Filter matches can often be wrong on the query sets tried so far, and nothing yet shows that `consult` helps.
+
+A hosted route receives what these uses send, including web and MCP result text at judge time. Redaction is best effort, so use a route you run yourself when that matters. An [information flow](/docs/guide/information-flow.html) rule that excludes the engine's target ends that route as `flow-denied`, and nothing is sent.
 
 Read [the research page](/research/system-one-decisions.html) for what has been measured and what is still open.

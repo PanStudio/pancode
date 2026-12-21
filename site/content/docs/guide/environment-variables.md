@@ -20,6 +20,7 @@ pancode paths --json
 | `PANCODE_STATE_DIR` | Override the state directory |
 | `PANCODE_CACHE_DIR` | Override the cache directory |
 | `PANCODE_BIN_DIR` | Choose where the installer puts the `pancode` launcher (default `~/.local/bin`) |
+| `PANCODE_NODE` | Point PanCode at a supported Node.js binary: Node.js 24.7.0 to <26, or 26.15.1+ (Node 26.0.0 to 26.15.0 is refused) |
 | `PANCODE_RELEASE_MIRROR` | Read releases and the channel files from a mirror, for the installer and the update check |
 
 Individual directory overrides take precedence over the shared root. Separate state is useful for an isolated evaluation or a dedicated automation environment.

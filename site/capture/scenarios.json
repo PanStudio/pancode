@@ -10,8 +10,8 @@
 	"scenarios": [
 		{
 			"id": "panterm-ade-home",
-			"title": "PanCode home boot in the PanCode window: HOME rail, row menu, threads and folders, and project tab",
-			"summary": "Launcher-window boot into Panos at home in the PanCode window with HOME | THREADS | FOLDERS expanded by default, HOME rail row menu, folders view, and a project tab opened from the rail",
+			"title": "PanCode home boot in the PanCode window: native vertical left sidebar, project tab, and split panes",
+			"summary": "Launcher-window boot into Panos at home in the PanCode window with the PanTerm 0.5.32-21 native vertical left sidebar, plus a calibration-lab project tab and split panes",
 			"panterm": true,
 			"stillsOnly": true,
 			"profile": "configured",
@@ -42,7 +42,7 @@
 			"settings": ["interface: { mode: fullscreen }"],
 			"steps": [
 				{
-					"wait": "calibration-lab[\\s\\S]*Ask Panos",
+					"wait": "Ask Panos",
 					"timeout": 30
 				},
 				{
@@ -55,81 +55,25 @@
 					"shot": "panterm-home"
 				},
 				{
-					"keys": ["Left"]
+					"panterm": {
+						"op": "open-tab",
+						"cwd": "/home/researcher/projects/calibration-lab",
+						"title": "calibration-lab"
+					}
 				},
 				{
-					"pause": 0.6
-				},
-				{
-					"keys": ["m"]
-				},
-				{
-					"wait": "Open in new tab",
-					"timeout": 15
-				},
-				{
-					"pause": 0.8
-				},
-				{
-					"shot": "panterm-home-menu"
-				},
-				{
-					"keys": ["Escape"]
-				},
-				{
-					"pause": 0.4
-				},
-				{
-					"keys": ["Tab"]
-				},
-				{
-					"pause": 0.5
-				},
-				{
-					"keys": ["Tab"]
-				},
-				{
-					"wait": "projects/",
-					"timeout": 15
-				},
-				{
-					"keys": ["Down", "Enter"]
-				},
-				{
-					"wait": "calibration-lab",
-					"timeout": 15
-				},
-				{
-					"pause": 0.8
-				},
-				{
-					"shot": "panterm-rail"
-				},
-				{
-					"keys": ["Tab"]
-				},
-				{
-					"wait": "1 bookshelf-api",
-					"timeout": 15
-				},
-				{
-					"pause": 0.5
-				},
-				{
-					"keys": ["Down", "Enter"]
-				},
-				{
-					"pause": 4.5
+					"pause": 2.5
 				},
 				{
 					"panterm": {
 						"op": "open-pane",
 						"direction": "right",
-						"ratio": 0.48
+						"ratio": 0.48,
+						"cwd": "/home/researcher/projects/calibration-lab"
 					}
 				},
 				{
-					"pause": 4
+					"pause": 3.5
 				},
 				{
 					"shot": "panterm-tabs-panes"
@@ -139,35 +83,25 @@
 				"tui-boot": {
 					"image": "assets/tui-boot.webp",
 					"label": "Home boot",
-					"alt": "PanCode 0.9.9 home boot in the PanCode window: Panos ready at home beside the expanded HOME, THREADS, and FOLDERS side rail populated with bookshelf-api, calibration-lab, and lab-tools, plus Open a folder, New project, and the Ask Panos composer with local qwen4-35b.",
-					"caption": "PanCode opens directly into Panos at home in the PanCode window, with the HOME, THREADS, and FOLDERS side rail expanded beside the composer."
+					"alt": "PanCode 0.9.13 home boot in the PanCode window: Panos ready at home beside the collapsible native vertical left sidebar showing Workspace, Projects, and live tabs, with the top-bar breadcrumb and Ask Panos composer.",
+					"caption": "PanCode opens directly into Panos at home in the PanCode window beside the collapsible native vertical left sidebar."
 				},
 				"panterm-home": {
 					"label": "Home window",
-					"alt": "PanCode 0.9.9 home boot in the PanCode window: the tab strip at the top, the expanded HOME, THREADS, and FOLDERS rail listing bookshelf-api, calibration-lab, and lab-tools, and Panos ready at home in the main workspace.",
-					"caption": "PanCode boots into Panos at home in the PanCode window, with the HOME rail listing demo projects and folder actions."
-				},
-				"panterm-home-menu": {
-					"label": "HOME menu",
-					"alt": "PanCode 0.9.9 in the PanCode window with the HOME side rail row context menu open on a project entry, offering actions to open the project in a new tab or copy its path.",
-					"caption": "Right-clicking or pressing m on a HOME rail row opens its context menu to launch a project tab or copy its path."
-				},
-				"panterm-rail": {
-					"label": "Side rail",
-					"alt": "PanCode 0.9.9 in the PanCode window with the HOME, THREADS, and FOLDERS side rail switched to FOLDERS, browsing home project repositories with git branches beside the Panos session.",
-					"caption": "The side rail switches between HOME, THREADS, and FOLDERS without leaving the PanCode window."
+					"alt": "PanCode 0.9.13 home boot in the PanCode window: the top bar with breadcrumb, the collapsible native vertical left sidebar listing Workspace, Projects, and live tabs, and Panos ready at home in the main workspace.",
+					"caption": "PanCode boots into Panos at home in the PanCode window beside the native vertical left sidebar."
 				},
 				"panterm-tabs-panes": {
 					"label": "Tabs & panes",
-					"alt": "PanCode 0.9.9 in the PanCode window after opening a project tab from the HOME rail: the top tab strip holds the Home tab alongside the new project tab, with PanCode panes split side by side inside the active tab.",
-					"caption": "Selecting a project from the HOME rail opens a dedicated tab while the Home tab stays open beside it, with split panes ready."
+					"alt": "PanCode 0.9.13 in the PanCode window with the calibration-lab project tab open alongside Home in the native vertical left sidebar, and PanCode panes split side by side inside the active tab.",
+					"caption": "Opening a project tab keeps Home beside it in the native sidebar, with panes split side by side inside the active tab."
 				}
 			}
 		},
 		{
 			"id": "panterm-ade-tour",
 			"title": "First-run onboarding tour in the PanCode window",
-			"summary": "PanCode first-run walkthrough (/tour) in the PanCode window on step 2 (The side rail) anchored beside the expanded HOME | THREADS | FOLDERS rail",
+			"summary": "PanCode 0.9.13 first-run four-step walkthrough (/tour) in the PanCode window on step 2 (Models and routes) beside the native vertical left sidebar",
 			"panterm": true,
 			"stillsOnly": true,
 			"showTour": true,
@@ -209,7 +143,7 @@
 					"keys": ["Right"]
 				},
 				{
-					"wait": "The side rail",
+					"wait": "Models and routes",
 					"timeout": 15
 				},
 				{
@@ -222,8 +156,8 @@
 			"shots": {
 				"panterm-tour": {
 					"label": "/tour",
-					"alt": "PanCode 0.9.9 in the PanCode window showing step 2 of the first-run /tour overlay titled The side rail (2/6), anchored beside the expanded HOME, THREADS, and FOLDERS rail with Back, Next, and Esc Skip controls.",
-					"caption": "The first-run /tour walkthrough (step 2 of 6) highlights the HOME, THREADS, and FOLDERS side rail in the PanCode window."
+					"alt": "PanCode 0.9.13 in the PanCode window showing step 2 of 4 of the first-run /tour overlay titled Models and routes (2/4) beside the native vertical left sidebar, with Back, Next, and Esc Skip controls.",
+					"caption": "The first-run /tour walkthrough (step 2 of 4) introduces Models and routes beside the native vertical left sidebar in the PanCode window."
 				}
 			}
 		},

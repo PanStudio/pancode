@@ -1,7 +1,7 @@
 Turn an Excel workbook into a reconciled chart and a short plain-English report without handing your numbers to guesswork. PanCode checks the spreadsheet directly with its built-in `data` tool, runs pinned Python scripts for the chart, and reconciles every total before writing the report.
 
 ::: note Version scope
-Written for PanCode 0.9.10 with `plugin:data-analytics` 0.2.3. Every command and prompt below ran in an isolated workspace with an invented two-sheet stationery workbook (`data/regional-orders.xlsx`) containing `orders` and `targets` sheets.
+Written for PanCode 0.9.13 with `plugin:data-analytics` 0.2.3. Every command and prompt below ran in an isolated workspace with an invented two-sheet stationery workbook (`data/regional-orders.xlsx`) containing `orders` and `targets` sheets.
 :::
 
 ::: needs
@@ -48,7 +48,9 @@ Place your workbook under `data/` (for example `data/regional-orders.xlsx`), the
 Start an analysis project in this folder while keeping data/regional-orders.xlsx intact (do not run uv sync yet). Then inspect both sheets of data/regional-orders.xlsx using the built-in data tool, check the grain of the orders sheet, and count fulfilled vs returned orders.
 :::
 
-PanCode loads the `analysis-project` skill, copies the pinned `pyproject.toml`, `uv.lock`, `.python-version`, `PANCODE.md` and `data/README.md` into the folder, creates `out/`, and leaves your workbook untouched. Using the built-in `data` tool (`inspect`, `stats` and `select`), it lists both sheets, confirms that each `order_id` is unique, flags optional blank cells in `notes`, and separates fulfilled orders from returned orders.
+PanCode loads the `analysis-project` skill, copies `pyproject.toml`, `uv.lock`, `.python-version`, `PANCODE.md` and `data/README.md`, creates `out/`, and leaves your workbook untouched.
+
+With the built-in `data` tool (`inspect`, `stats` and `select`), it lists both sheets, confirms unique `order_id` values, flags blank `notes` cells, and separates fulfilled orders from returned orders.
 
 ### Sync the pinned Python environment
 
@@ -81,7 +83,7 @@ With the totals matching, PanCode saves `out/revenue-vs-targets.png` with zero-b
 
 ## Review on the Board and export your prompts
 
-Inside an interactive session, press `Alt+4` or run `/board` to open the Board panel. The **Data** view shows the dataset fact recorded by `grain_report.py`, and the **Chart** view previews figures written under `out/`. In the desktop app (`pancode gui`), the same views appear in the task's Board drill-in.
+Inside an interactive session, press `Alt+4` or run `/board` to open the Board panel. The **Data** view shows the dataset fact recorded by `grain_report.py`, and the **Chart** view previews figures written under `out/`. In the web app (`pancode gui`), the same views appear in the task's Board drill-in.
 
 To attach a reproducible prompt trail to your report, export only your prompts (with timestamps and models, and no tool dumps):
 

@@ -83,6 +83,8 @@ Review the bundle before installing it, and add `--project` when it should belon
 
 Installation records a pin over the complete package tree, and drifted content is blocked from loading. Verifying a pin is not a way to approve arbitrary edits to an installed package; use the documented update and review workflow.
 
+Refreshing the remote catalog with `pancode hub refresh` (or `r` in `/hub`) verifies both an Ed25519 signature and a companion ML-DSA-65 post-quantum signature before updating the cached index. A failed verification keeps the previous index and exits non-zero. Run `pancode hub status` to inspect both signing keys and the last verification result.
+
 ## Keep discovery separate from loading
 
 A large PanHub collection should not mean every resource enters every model request. The coordinator starts with a smaller attached toolkit and discovers secondary capabilities when a task calls for them, and recipes load on demand.

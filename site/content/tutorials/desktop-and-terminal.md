@@ -9,23 +9,25 @@ cd /path/to/your/project
 pancode
 ```
 
-![PanCode 0.9.9 home boot in the PanCode window: Panos ready at home beside the expanded HOME, THREADS, and FOLDERS side rail populated with bookshelf-api, calibration-lab, and lab-tools, plus Open a folder, New project, and the Ask Panos composer with local qwen4-35b.](/assets/tui-boot.webp)
+![PanCode home boot in the PanCode window: Panos ready at home with demo projects bookshelf-api, calibration-lab, and lab-tools, plus Open a folder, New project, and the Ask Panos composer.](/assets/tui-boot.webp)
 
-The PanCode window ships on native Linux x64 (glibc 2.28 or newer), WSL x64, macOS (arm64 and x64) and native Windows x64 with its own bundled font, system light and dark themes, monitor refresh-rate tracking, tabs and split panes (Panos manages splits through the window control channel; on macOS, Split Right and Split Down in the Tab menu also split panes).
+The PanCode window ships on native Linux x64 (glibc 2.28 or newer), WSL x64, macOS (arm64 and x64), and native Windows x64 with its own bundled font, system light and dark themes, and monitor refresh-rate tracking. On Linux GNOME under Wayland, it draws an integrated title bar while SSD compositors keep native title bars.
 
-In a fullscreen PanCode window, the mouse-ready `HOME | THREADS | FOLDERS` side rail starts expanded (on `HOME` at home and `THREADS` in a project). Toggle it with `Alt+H` or focus it with `Left` on an empty composer (both are PanCode TUI bindings).
+On Windows, `install.ps1` offers `1) Linux (WSL 2, recommended)` or `2) Plain Windows` with the native Windows x64 PanCode window, and `-PlainWindows` skips the offer.
 
-When window tab control is active, projects and sessions open in new tabs (focusing open session tabs instead of duplicating), and Panos can open, focus and close agent tabs and panes.
+Inside the PanCode window, press `Ctrl+Shift+B` to toggle the native collapsible, drag-resizable vertical left sidebar. It lists Workspace and Projects with inline new-tab actions, conditional Islands cards, live tabs, a top-bar breadcrumb, and a waiting badge so the transcript keeps full terminal width.
 
-::: capture panterm-home panterm-home-menu panterm-rail panterm-tabs-panes
-The PanCode window in practice: home boot, the HOME row menu, the FOLDERS rail, and project tabs with split panes.
+Press `Alt+I` to focus, hide, move, rename, or close tabs and split panes in the PanCode window. Set `window.restoreOnLaunch: true` in user settings (ignored in project layers) to reopen and resume saved tabs, sessions, and fleet host tabs at launch. Outside the PanCode window, PanCode coordinates panes in `herdr`, `tmux`, and `zellij`.
+
+::: capture panterm-home panterm-tabs-panes
+The PanCode window in practice: home boot and project tabs with split panes.
 :::
 
 On Windows (including WSL using the Windows PanCode window), while the notification-area tray icon is active and a tab's session is still running, closing the window hides it to the tray instead of ending your session; choosing Quit PanCode from the tray ends the sessions. On Linux and macOS, closing the window ends its sessions.
 
-In every terminal, PanCode combines the conversation, tool calls, permissions, five TUI panels (`Alt+1` Chat, `Alt+2` Agents, `Alt+3` Tasks, `Alt+4` Board, `Alt+5` Views) and the first-run tour (four core steps, plus a side-rail step when the rail is shown and a tabs step when window tab control is active; replay with `/tour`).
+In every terminal, PanCode combines the conversation, tool calls, permissions, five TUI panels (`Alt+1` Chat, `Alt+2` Agents, `Alt+3` Tasks, `Alt+4` Board, `Alt+5` Views), and the four-step first-run tour (**Meet Panos**, **Models and routes**, **Approvals**, and **Where to go next**; replay with `/tour`).
 
-![PanCode 0.9.9 in the PanCode window on calibration-lab: Panos inspects temperature.mjs, fixes the kelvin <= 0 boundary check to kelvin < 0, and runs the declared test check with exit 0.](/assets/tui-verify.webp)
+![PanCode in the PanCode window on calibration-lab: Panos inspects temperature.mjs, fixes the kelvin <= 0 boundary check to kelvin < 0, and runs the declared test check with exit 0.](/assets/tui-verify.webp)
 
 Each tool call stays on its own line with its result, so you can see what ran before you read the answer. `/views` opens the recorded calls and their output.
 
@@ -33,6 +35,8 @@ Each tool call stays on its own line with its result, so you can see what ran be
 :::
 
 During a turn, **Enter** queues a message that PanCode reads at the next pause between tool calls, **Alt+S** sends it now, and **Escape** cancels the run.
+
+Messages sent while a turn is busy render immediately in a transient queued preview tail (`You · sending`, `You · queued · steer`, `later`, or `held`) without splitting the streaming reply. In fullscreen chat, `Ctrl+click` opens OSC 8 hyperlinks and `http://` or `https://` URLs.
 
 On a permission card, **Enter** allows the call. **Esc** denies it, which skips that call and leaves the run going. **Alt+X** stops the turn.
 
@@ -48,7 +52,9 @@ The command opens the local application with its access link, and a browser stay
 
 Pass `--listen <ip>` to serve the app on one private network address, such as a tailnet, and use the machine switcher to open another SSH host's PanCode from the same window.
 
-The rail on the left groups tasks by workspace. The Session column on the right shows the workspace's Git state, the model, context, usage, the plan, artifacts, changes, and run records as the task runs.
+The sidebar orders workspaces by recency in the workspace menu and prioritizes active or waiting session rows. The Session column shows Git state, model, context, usage, plan, artifacts, collapsible file diffs, and run records as a task runs, while interactive interviews route directly to the waiting session.
+
+Connection banners distinguish **Reconnecting** from **Not connected** while keeping the conversation and results you already loaded visible. **Reconnecting** means the event stream dropped and the app is retrying automatically. **Not connected** means authentication was rejected and retrying stopped; run `pancode gui` again or paste a fresh launch link.
 
 You can keep any number of tasks open in one window. Launching again brings that window forward under WSL, when the app is installed through Chrome or Edge, and on a Linux desktop with `wmctrl`, `xdotool` or sway when the background app is running. Otherwise it opens a new browser tab.
 

@@ -1,7 +1,7 @@
 Look at a file, follow a worker and read the session's results without leaving the conversation. Every panel in the terminal opens from the empty composer and reads the same keys.
 
 ::: note Version scope
-Written for PanCode 0.9.9. The panels run inside PanCode in any terminal, including tmux, Zellij, screen and VS Code's integrated terminal. The side rail appears only in a fullscreen PanCode window.
+Written for PanCode 0.9.13. The panels run inside PanCode in any terminal, including herdr, tmux, Zellij, screen, and VS Code's integrated terminal. The native vertical left sidebar (`Ctrl+Shift+B`) and `Alt+I` Panes & Tabs manager run in the PanCode window.
 :::
 
 ::: needs
@@ -17,15 +17,16 @@ Start PanCode in your project:
 pancode
 ```
 
-With nothing typed, the arrow keys open the panels around the composer:
+With nothing typed, arrow keys open panels around the composer, and window shortcuts open the sidebar and pane manager:
 
 ::: compare
-| Key on an empty composer | What opens |
+| Shortcut | What opens |
 | --- | --- |
-| Down | Agents: the session's workers, grouped by Needs input, Running and Completed |
-| Right | Tasks: the task board |
-| Left | Focus the side rail (expanding it if collapsed), in a fullscreen PanCode window |
-| Up | Your earlier messages |
+| Down (empty composer) | Agents: the session's workers, grouped by Needs input, Running and Completed |
+| Right (empty composer) | Tasks: the task board |
+| Up (empty composer) | Your earlier messages |
+| `Ctrl+Shift+B` | Native vertical left sidebar in the PanCode window |
+| `Alt+I` | Panes & Tabs manager in the PanCode window |
 :::
 
 Only the first press of a held arrow counts, so holding Down while walking back through history stops at the empty draft. With a draft, the arrows move the cursor as usual. **Alt+1** to **Alt+5** jump straight to Chat, Agents, Tasks, Board and Views, and `?` shows the key card.
@@ -44,20 +45,18 @@ Ask Panos for work that dispatches a worker, then press Down on the empty compos
 The panel's footer shows the actions the selected run offers. Press `Space` to open a steer field right under the run and reply without leaving the panel, `m` to prefill `@<runId>` in the composer, `r` to mark listed failures as read, and `x` twice to cancel a live worker. Left goes back to the list.
 :::
 
-## Use the side rail, context board and agent panes
+## Use the sidebar, pane manager, context board and mux leads
 
-Opening PanCode from your app menu starts Panos at home by default in the PanCode window, with its `HOME | THREADS | FOLDERS` side rail expanded (on `HOME` at home and `THREADS` in a project). Toggle it with `Alt+H` (`Ctrl+G` then `h`) or click its edge, and focus it with `Left` on an empty composer or **Focus left rail** in `Ctrl+G`.
+In the PanCode window, press `Ctrl+Shift+B` to toggle the native collapsible, drag-resizable vertical left sidebar. It organizes Workspace and Projects with inline new-tab actions, conditional Islands cards, live tabs, a top-bar breadcrumb, and a waiting badge outside the TUI so the transcript keeps full terminal width.
 
-Switch views with `Tab`, `Shift+Tab`, `h`, `t`, `f` or header clicks. All three views support mouse click, hover, wheel scrolling and right-click menus (`Open in new tab` when window tab control is active, `Open here`, `Copy path` in `HOME`), plus `1` to `9` quick-open in `HOME`.
+Press `Alt+I` (`Ctrl+G` then `i`) to open the Panes & Tabs manager in the PanCode window. Focus, hide, move, rename, or close tabs and split panes, or toggle the quick shell with `Alt+~`. Set `window.restoreOnLaunch: true` in user settings to automatically reopen and resume saved tabs, sessions, and fleet host tabs at launch.
 
-With window tab control active, selecting a project or session opens a new tab and focuses an already-open session tab instead of duplicating it.
+Outside the PanCode window, PanCode coordinates tabs and split panes through terminal multiplexers (`herdr`, `tmux`, and `zellij`), choosing the active host in precedence order: the PanCode window, `herdr`, `tmux`, then `zellij`. Panos manages agent panes through the `terminal` tool and coordinates child sessions with one-hop agent mail.
 
-Press `Alt+K` (a PanCode TUI binding) or run `/context board` to open the live context board beside the transcript in any sufficiently wide fullscreen terminal, showing cached versus prefilled tokens and cache breakpoints as calls land.
+Press `Alt+K` or run `/context board` to open the live context board beside the transcript in any sufficiently wide fullscreen terminal, showing cached versus prefilled tokens and cache breakpoints. Run `/tour` for the four-step guided tour (**Meet Panos**, **Models and routes**, **Approvals**, and **Where to go next**).
 
-In the PanCode window, Panos can also open, focus and close agent tabs and split panes, and resize a split pane's share, through its `terminal` tool, and coordinate child sessions with one-hop agent mail. Run `/tour` for the guided tour (four core steps, plus a side-rail step when the rail is shown and a tabs step when window tab control is active).
-
-::: capture panterm-home panterm-home-menu panterm-rail panterm-tour
-The HOME rail, its row context menu, the FOLDERS view, and step 2 of the six-step /tour overlay in the PanCode window.
+::: capture panterm-home panterm-tour
+Home boot and the four-step /tour overlay in the PanCode window.
 :::
 
 ## Look at a file without leaving the draft
@@ -83,9 +82,9 @@ Tab moves between views, and Enter opens a row one level down, such as one datas
 `/views` opens every artifact of the session as a full page: the transcript, evidence, finished runs with their sealed records, tool output and the same board views.
 
 ::: limits
-- The side rail needs a fullscreen PanCode window. Elsewhere Left on an empty composer does nothing.
+- The native sidebar (`Ctrl+Shift+B`), `Alt+I` Panes & Tabs manager, and `window.restoreOnLaunch` apply to the PanCode window. Elsewhere, `herdr`, `tmux`, and `zellij` provide multiplexer pane control.
 - Board images use Kitty graphics where the terminal supports them and half-block cells elsewhere. SVG figures and 16-colour terminals get a text caption.
-- In the PanCode window, click `+` in the tab bar to open a new tab (or open projects and sessions in new tabs from the `HOME` rail when window tab control is active); in other terminals, open several tabs or windows, one PanCode in each.
+- In the PanCode window, click `+` in the tab bar or use the sidebar's inline new-tab actions; in other terminals without a multiplexer, open separate tabs or windows.
 :::
 
 ::: next

@@ -30,9 +30,10 @@ pancode run --read-only --cwd /path/to/project "Explain this project's test setu
 | Command | What it opens or does |
 | --- | --- |
 | `/help` | Commands and effective keybindings |
-| `/tour` | Replay the step-by-step onboarding tour (interactive terminal only) |
+| `/tour` | Replay the four-step onboarding tour (`Meet Panos`, `Models and routes`, `Approvals`, `Where to go next`; interactive terminal only) |
 | `/model` | Model picker; apply to this session, thread, project, or user scope |
-| `/routes` | Open the routes table, or `/routes use <set>` to switch this session's route set |
+| `/routes` | Open the routes table (press `u` to preview `routeSets` descriptions, key models, and shadowed overrides), or `/routes use <set>` |
+| `/cwd` | Change working folder; completes folders from the opt-in Home map (`context.homeMap.enabled`) |
 | `/settings` | Settings, grouped by area |
 | `/config` | Connections in Settings; **Add a connection** runs setup inside the session |
 | `/hub` | PanHub: skills, prompts, agents, playbooks, plugins, and extensions |
@@ -51,7 +52,7 @@ pancode run --read-only --cwd /path/to/project "Explain this project's test setu
 | `/views` | Artifacts and recorded results |
 | `/trust` | Review the project's own PanCode configuration and decide whether to activate it |
 | `/poll <n> <question>` | Ask 2 to 5 independent agents the same question and see how they vote |
-| `/report` | Draft a report for the maintainers; nothing is sent until you review it |
+| `/report` | Draft one or more reports; `/report send <id...>`, `/report send --all`, or bare `/report send` opens batch review (`pancode report send --all` from the shell) |
 
 Familiar names work as aliases: `/clear` is `/new`, `/exit` is `/quit`, `/undo` is `/rewind`, `/cost` and `/status` open `/usage`, `/login` opens connections, and `/init` writes a project handbook. A mistyped command names the closest one and keeps your draft.
 
@@ -67,13 +68,17 @@ Alt+letter runs a PanCode action, and **Ctrl+G** then the same letter runs it in
 | Alt+Q | Open the queue to reorder, edit, or remove waiting messages; `a` puts them all back in the draft |
 | Alt+M | Open the model picker |
 | Alt+L | Open PanHub |
-| Alt+H | Expand or collapse the Home, Threads and Folders side rail in the PanCode window |
+| Ctrl+Shift+B | Toggle the native vertical left sidebar in the PanCode window |
+| Alt+I | Open the Panes & Tabs manager in the PanCode window |
+| Ctrl+click | Open OSC 8 hyperlinks and plain `http://`/`https://` URLs in fullscreen chat (rejoins wrapped URLs; refuses unsafe schemes) |
 | Alt+O | Cycle the output detail level |
 | Alt+1 to Alt+5 | Switch to the Chat, Agents, Tasks, Board, or Views panel; the open panel's own key returns to Chat |
 | Alt+U | Open or close the one-page dashboard |
 
 Ctrl+C closes an active overlay or cancels a running turn. When idle with no queued messages, two presses within 3 seconds exit; the first press keeps your draft.
 
-For a course correction, type it in the composer and press **Alt+S** (or **Ctrl+G s**). Work already completed remains in the session record. In the queue, `t` switches a message between the next pause and the end of the turn.
+Messages sent during a busy turn appear right away in a transient queued preview tail (`You · sending`, `You · queued · steer`, `You · queued · later`, `You · queued · held`) without splitting the active reply. In the queue (**Alt+Q**), `t` switches between the next pause and end of turn.
+
+For an immediate course correction, type it in the composer and press **Alt+S** (or **Ctrl+G s**). Work already completed remains in the session record.
 
 A clean exit prints a summary of the session and the `pancode --resume <id>` line that reopens it. Inside the app, `/resume` does the same.

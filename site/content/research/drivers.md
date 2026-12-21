@@ -1,21 +1,27 @@
 ## The design
 
-- The compiler orders sections by stability and hashes the installation-wide prefix. Anthropic uses a cache breakpoint, Codex an input item, and Responses a breakpoint part.
-- When cache reads drop, request fingerprints identify changes to model, system prompt, thinking or tool choice. Host records can explain compaction or expiry; some breaks stay unknown.
-- Where supported, forced tool rounds name one tool but keep the cached schema. Rejections are remembered per connection and model.
-- Keepalive replays the last request with a small output cap during a long tool call only if expected savings exceed its own cost by five cents.
-- Live probes outrank profiles for tools, vision and reasoning. Settings only lower reported capabilities; when no server window is reported, a connection override or qualifying cloud catalog estimate can supply a window before falling back to unknown.
-- Model-specific parsers repair misplaced tool calls. Thinking without an answer gets one lower-thinking retry. Diffusion renders refinement frames in the same agent loop; typed decisions use a separate opt-in model.
+Read from the PanCode 0.9.13 source tree.
+
+- The compiler orders sections by stability and hashes the installation-wide prefix. Main sessions and native worker runs both pin and split preamble prefixes on Anthropic, Codex, explicit-mode Responses, and Copilot SDK.
+- Anthropic request shaping canonicalizes non-whitespace user string messages into single text blocks when caching is enabled, keeping wire shape stable as the rolling cache breakpoint moves.
+- Prefix-cache physics telemetry extends beyond main turns to native workers, side calls, and extensions. Request fingerprints identify changes to model, system prompt, thinking, or tool choice; host records can explain compaction or expiry, while some breaks stay unknown.
+- Where supported, forced tool rounds name one tool while keeping the cached schema, and OpenAI completions rounds with `response_format` keep identical tools on the first attempt with `toolChoice: "none"`, falling back to stripped tools if rejected. Rejections are remembered per connection and model.
+- Subagent forks reuse the parent prefix on content-addressed prompt-cache APIs (`anthropic-messages`, `openai-completions`, `google-generative-ai`, `google-vertex`), while session-keyed Responses APIs and Copilot SDK stay excluded. Sibling forks order shared dynamic context ahead of per-worker assignments.
+- Short-TTL cached routes slice long foreground `bash` and `monitor` waits before cache expiry, moving `bash` to the background or returning non-error running snapshots. Keepalive replays the last request with a small output cap during a long tool call only if expected savings exceed its own cost by five cents.
+- Live probes outrank profiles for tools, vision, and reasoning. Settings only lower reported capabilities; when no server window is reported, a connection override or qualifying cloud catalog estimate can supply a window before falling back to unknown.
+- Model-specific parsers repair misplaced tool calls, and thinking without an answer gets one lower-thinking retry. Diffusion renders refinement frames in the same agent loop; typed decisions use a separate opt-in model.
 
 ## Source map
 
 ::: compare
 | Mechanism | Source | Default / control |
 | --- | --- | --- |
-| Prefix | [Compiler](https://github.com/PanStudio/pancode/blob/main/src/domains/prompts/compiler.ts), [diagnostics](https://github.com/PanStudio/pancode/blob/main/src/engine/provider-diagnostics.ts) | On; no switch |
-| Attribution | [Fingerprint](https://github.com/PanStudio/pancode/blob/main/src/engine/request-structure.ts), [telemetry](https://github.com/PanStudio/pancode/blob/main/src/core/cache-telemetry.ts) | On; instrumentation |
-| Tool rounds | [Payload](https://github.com/PanStudio/pancode/blob/main/src/engine/provider-payload.ts) | On; no switch |
-| Keepalive | [Driver](https://github.com/PanStudio/pancode/blob/main/src/engine/cache-keepalive.ts) | On; `chat.cacheKeepalive` |
+| Prefix & worker split | [Compiler](https://github.com/PanStudio/pancode/blob/main/src/domains/prompts/compiler.ts), [diagnostics](https://github.com/PanStudio/pancode/blob/main/src/engine/provider-diagnostics.ts), [worker stream](https://github.com/PanStudio/pancode/blob/main/src/engine/worker-run/stream.ts) | On; no switch |
+| Anthropic wire shape | [Anthropic stage](https://github.com/PanStudio/pancode/blob/main/src/engine/apis/anthropic-response.ts) | On when caching is enabled |
+| Cache telemetry parity | [Fingerprint](https://github.com/PanStudio/pancode/blob/main/src/engine/request-structure.ts), [telemetry](https://github.com/PanStudio/pancode/blob/main/src/core/cache-telemetry.ts), [physics](https://github.com/PanStudio/pancode/blob/main/src/domains/telemetry/cache-physics.ts), [call scope](https://github.com/PanStudio/pancode/blob/main/src/domains/telemetry/call-scope.ts), [read model](https://github.com/PanStudio/pancode/blob/main/src/domains/telemetry/read-model-cache.ts), [worker calls](https://github.com/PanStudio/pancode/blob/main/src/engine/worker-call-telemetry.ts) | On; instrumentation |
+| Tool rounds | [Payload](https://github.com/PanStudio/pancode/blob/main/src/engine/provider-payload.ts), [completions](https://github.com/PanStudio/pancode/blob/main/src/engine/apis/openai-completions.ts) | On; no switch |
+| Fork prefix reuse | [Contract](https://github.com/PanStudio/pancode/blob/main/src/domains/context/worker/contract.ts), [select](https://github.com/PanStudio/pancode/blob/main/src/domains/context/worker/select.ts), [seed](https://github.com/PanStudio/pancode/blob/main/src/lib/worker-wire/context-seed.ts), [spawn](https://github.com/PanStudio/pancode/blob/main/src/domains/dispatch/attempt-spawn.ts), [dynamic prompt](https://github.com/PanStudio/pancode/blob/main/src/domains/dispatch/worker-dynamic-prompt.ts) | On for `fork` on content-addressed APIs |
+| Wait slicing & keepalive | [Keepalive](https://github.com/PanStudio/pancode/blob/main/src/engine/cache-keepalive.ts), [tool options](https://github.com/PanStudio/pancode/blob/main/src/session-control/chat-loop/tool-options.ts), [background work](https://github.com/PanStudio/pancode/blob/main/src/tools/background-work.ts), [bash](https://github.com/PanStudio/pancode/blob/main/src/tools/bash.ts), [monitor](https://github.com/PanStudio/pancode/blob/main/src/tools/monitor.ts) | Slicing on for short TTL; keepalive `chat.cacheKeepalive` |
 | Prewarm | [Prewarm](https://github.com/PanStudio/pancode/blob/main/src/session-control/turn-prewarm.ts) | Off; `chat.prewarm` |
 | Capabilities | [Probe](https://github.com/PanStudio/pancode/blob/main/src/domains/providers/capabilities.ts) | On; connection `capabilities` |
 :::
@@ -26,7 +32,9 @@ Does request shaping reduce paid fresh input across model lineages, or does the 
 
 ## What is known so far
 
-Codex prefix-split and session-affinity behavior comes from one model measured on Nov 11 and Nov 20. Break thresholds are empirical. Prompt wording varies little by lineage; diffusion shares the same budgets and tools. These are not comparative results. Cache attribution helps distinguish a known input rewrite from one still unexplained.
+Codex prefix-split and session-affinity behavior comes from one model measured on Nov 11 and Nov 20. Break thresholds are empirical, and prompt wording varies little by lineage. Diffusion shares the same budgets and tools. These are not comparative results.
+
+Cache-preserving subagent forks skip session-keyed Responses APIs and Copilot SDK, and wait slicing applies only to short-TTL caches up to five minutes when `monitor` is permitted. Cache attribution across sessions, workers, and side calls separates known input rewrites from unexplained breaks.
 
 ## Use PanCode on it today
 

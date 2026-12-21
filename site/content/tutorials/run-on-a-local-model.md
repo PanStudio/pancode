@@ -50,7 +50,7 @@ A local chat route does not by itself make the whole session local.
 To enforce a boundary for named files, use [information-flow rules](/tutorials/information-flow-rules.html).
 
 ::: limits
-- Local inference costs no provider fee, though hardware and power still cost money. `pancode usage report` shows these calls as free.
+- Local inference costs no provider fee, though hardware and power still cost money. Local-native runtimes and declared free routes are exempt from `safety.meteredCalls` prompts unless the connection declares positive pricing rates; otherwise `pancode usage report` shows these calls as free.
 - Local servers vary in how they handle tool calls, cache, and long context. Expect to try more than one model.
 - Automatic discovery at startup checks default ports only, takes the first model listed, and uses a server it finds only after you say yes. Set a route with `pancode configure` to choose one.
 :::
