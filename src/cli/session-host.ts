@@ -14,6 +14,7 @@ import { existsSync, readdirSync, readFileSync, realpathSync, rmSync, statSync }
 import { homedir, hostname } from "node:os";
 import { join, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
+import { allowCopilotKeychain } from "../core/copilot-keychain.js";
 import { sha256Hex } from "../core/hash.js";
 import { readJsonFile } from "../core/json-file.js";
 import { resolvePackageRoot } from "../core/package-root.js";
@@ -298,7 +299,7 @@ function matchBoundLiveSession(input: {
 /**
  * What a person must do before a session can open in `cwd`, or null when it opens without a question (#98). The hosted
  * terminal asks these before its session registers and nobody is there to answer, so a start would only time out. A
- * saved route that lacks just its key still opens, and a detected route that needs no confirmation is adopted.
+ * saved route that lacks just its key still opens, and the terminal adopts a detected route that needs no confirmation.
  */
 async function startupNeeds(cwd: string): Promise<{ slug: ErrorSlug; message: string } | null> {
 	if (workspaceConcern(cwd, realpathSync(homedir())) !== null) {
@@ -319,8 +320,10 @@ async function startupNeeds(cwd: string): Promise<{ slug: ErrorSlug; message: st
 	if (homeIsReturning()) {
 		if (kind === "missing-credential") return null;
 		if (kind === "no-connection") {
-			const { adoptDetectedChatRoute } = await import("./detect-chat-routes.js");
-			if ((await adoptDetectedChatRoute(settings)) !== null) return null;
+			// The hosted terminal may read a Copilot login held only by the keychain, so this check must see it too.
+			allowCopilotKeychain();
+			const { findAdoptableChatRoute } = await import("./detect-chat-routes.js");
+			if ((await findAdoptableChatRoute(settings)) !== null) return null;
 		}
 	}
 	return {
