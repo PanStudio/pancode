@@ -66,7 +66,6 @@ interface RegistryEntry {
 interface CompatUniverse {
 	registerApiProvider(provider: EngineRegisteredApiProvider, sourceId?: string): void;
 	unregisterApiProviders(sourceId: string): void;
-	stream(model: Model<Api>, context: Context, options?: StreamOptions): AssistantMessageEventStream;
 	streamSimple(model: Model<Api>, context: Context, options?: SimpleStreamOptions): AssistantMessageEventStream;
 }
 
@@ -175,20 +174,6 @@ function dispatchOptions<T extends StreamOptions | SimpleStreamOptions>(model: M
 	return rest as T;
 }
 
-function dispatchEngineStream(
-	model: Model<Api>,
-	context: Context,
-	requested?: StreamOptions,
-): AssistantMessageEventStream {
-	refusePiCopilotProvider(model);
-	registerEngineBuiltins();
-	const budget = withResponsesOutputBudget(model, context, requested);
-	if (budget.refusal !== null) return refusedEngineStream(model, budget.refusal);
-	const options = dispatchOptions(model, budget.options);
-	if (compatUniverse) return compatUniverse.stream(model, context, options);
-	return resolved(model.api).stream(model, normalizeContext(context), withEnvApiKey(model, options));
-}
-
 function dispatchEngineStreamSimple(
 	model: Model<Api>,
 	context: Context,
@@ -203,16 +188,15 @@ function dispatchEngineStreamSimple(
 	return resolved(model.api).streamSimple(model, normalizeContext(context), withEnvApiKey(model, options));
 }
 
-function wrapEngineStream<TOptions extends StreamOptions & StreamIdleOption>(
+function wrapEngineStream(
 	model: Model<Api>,
 	context: Context,
-	options: TOptions | undefined,
-	dispatch: (model: Model<Api>, context: Context, sized: TOptions | undefined) => AssistantMessageEventStream,
-	scope?: ProviderCallScope,
-	research?: { readonly settle: (serialized: string | undefined) => void },
+	options: (SimpleStreamOptions & StreamIdleOption) | undefined,
+	scope: ProviderCallScope,
+	research: ReturnType<typeof researchCaptureFor>,
 	firstToken?: RelayStage,
 ): AssistantMessageEventStream {
-	return relayStream(model, options, (sized) => dispatch(model, context, sized), [
+	return relayStream(model, options, (sized) => dispatchEngineStreamSimple(model, context, sized), [
 		firstToken,
 		proseStage(model),
 		idleStage(model),
@@ -228,14 +212,6 @@ function wrapEngineStream<TOptions extends StreamOptions & StreamIdleOption>(
 		modelIdStage(model),
 		payloadBytesStage(model, research?.settle, scope === "main"),
 	]);
-}
-
-export function engineStream(
-	model: Model<Api>,
-	context: Context,
-	options?: StreamOptions & StreamIdleOption,
-): AssistantMessageEventStream {
-	return wrapEngineStream(model, context, options, dispatchEngineStream);
 }
 
 export function engineStreamSimple(
@@ -283,7 +259,7 @@ function scopedEngineStreamSimple(
 			}
 		: options;
 	const firstToken = call ? firstTokenStage(() => call.mark("firstToken"), call.delta) : undefined;
-	const stream = wrapEngineStream(model, context, withResponse, dispatchEngineStreamSimple, scope, research, firstToken);
+	const stream = wrapEngineStream(model, context, withResponse, scope, research, firstToken);
 	// Pi's provider owns the request from here under transport option B; TTFT is firstToken minus send.end.
 	call?.stage("send", "end");
 	return stream;
@@ -296,9 +272,6 @@ export async function completeEngineSimple(
 ): Promise<AssistantMessage> {
 	return engineStreamSimple(model, context, options).result();
 }
-
-/** Engine-owned fixture seam for decorating a faux transport before registration. */
-export { createFauxCore as createEngineFauxCore };
 
 export function registerEngineFauxProvider(options: RegisterFauxProviderOptions = {}): FauxProviderRegistration {
 	registerEngineBuiltins();

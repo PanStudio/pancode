@@ -340,8 +340,8 @@ export function startWorkerRun(input: WorkerRunInput, emit: WorkerEventEmit): Wo
 		beforeToolCall,
 		finishTurn,
 		prepareNextTurnWithContext: () => nextWorkerBoundaryTurn(input, phase, takeBoundaryReminders),
-		// Each round sends through engineStreamSimple, whose guard sees the evicted request.
-		delegateGuardsToolArguments: true,
+		// Each round sends through engineStreamSimple, whose guards see the evicted request.
+		delegateGuardsStream: true,
 		streamFn,
 		initialState,
 		getApiKey,

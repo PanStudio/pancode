@@ -174,7 +174,7 @@ export interface CoreToolBootstrapDeps {
 	agentLedger?: AgentLedgerPort;
 	/**
 	 * Register the ledger tool even without a port. A worker registry needs
-	 * this: `attestedToolSignature` signs the names a bare worker registry
+	 * this: `attestedToolNames` reports the names a bare worker registry
 	 * produces, and the orchestrator admits `ledger` for every batch member,
 	 * so a registry that dropped the tool for want of a port drifted the
 	 * signature and admission refused every batch worker. The session binds its ownership-scoped board selector in registerAllTools.
