@@ -5,6 +5,7 @@ import { configureGitCommitAttribution } from "../core/git-commit-attribution.js
 import { evaluateWikiLandingOffer } from "../domains/context/index.js";
 import { releaseKeptRemoteTaskWorktree } from "../domains/dispatch/fleet-change-return.js";
 import { unavailableHostChecks } from "../domains/dispatch/host-verification-note.js";
+import { recordRunLanding } from "../domains/dispatch/run-directory-records.js";
 import { keptTaskRun } from "../domains/dispatch/run-result-facts.js";
 import { openRunRegistry } from "../domains/dispatch/state.js";
 import { sanitizeCallTargetText } from "../lib/call-target/call-target.js";
@@ -152,6 +153,7 @@ export async function runFleetLand(args: ReadonlyArray<string>): Promise<number>
 			keep: flags.has("--keep"),
 			deferWikiOffer: true,
 		});
+		recordRunLanding(plan.runId, result.landing);
 		const destination = sanitizeCallTargetText(plan.destination);
 		notes.write(
 			`${result.landed !== null ? `Landed ${result.landed.slice(0, 9)} on ${destination}` : `Nothing new to land on ${destination}`}; ${sanitizeCallTargetText(result.detail)}.\n`,

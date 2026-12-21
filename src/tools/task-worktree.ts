@@ -22,6 +22,7 @@ import { makeDirectorySync } from "../core/make-directory.js";
 import { relativePathEscapes } from "../core/path-containment.js";
 import { ensureProjectIgnore } from "../core/project-ignore.js";
 import { TASK_WORKTREE_KIND } from "../core/task-worktree-claim.js";
+import type { LandingReceipt } from "../core/telemetry/run-schemas.js";
 import { currentProcessLease } from "./process-lease.js";
 import { workHeldBy } from "./task-worktree-claims.js";
 import {
@@ -135,7 +136,9 @@ export interface TaskWorktreeReceipt {
 	/** The task commit pinned at snapshot time; application merges this id, never the mutable branch name (F5). */
 	commit?: string;
 	apply: TaskWorktreeApply;
+	/** The work is on the destination; `landing.changed` says whether that changed anything (#105). */
 	applied: boolean;
+	landing?: LandingReceipt;
 	reason?: string;
 	/** Human-readable explanation of `reason` when the code alone does not carry it. */
 	detail?: string;
@@ -584,13 +587,15 @@ export async function applyTaskWorktree(input: {
 			detail: `${merged.reason}; its work is committed on the preserved branch ${worktree.branch}, and \`pancode fleet land ${worktree.branch}\` lands it once that is resolved`,
 		};
 	}
-	const landedCommit = git(worktree.root, ["rev-parse", "HEAD"]);
-	if ((receipt.changedPaths?.length ?? 0) === 0) {
+	const landing = merged.landing !== undefined ? { landing: merged.landing } : {};
+	const branchEmpty = (receipt.changedPaths?.length ?? 0) === 0;
+	if (branchEmpty || merged.landing?.changed === false) {
 		// Merging a branch at its base moves nothing, so the destination's own head is not this run's landing.
 		return {
 			...receipt,
 			applied: true,
-			detail: `nothing merged: the task branch holds no change beyond its base${receipt.detail !== undefined ? `; ${receipt.detail}` : ""}`,
+			...landing,
+			detail: `nothing merged: ${branchEmpty ? "the task branch holds no change beyond its base" : `${destinationBranch} already holds it`}${receipt.detail !== undefined ? `; ${receipt.detail}` : ""}`,
 		};
 	}
 	const ignoredNote =
@@ -600,7 +605,8 @@ export async function applyTaskWorktree(input: {
 	return {
 		...receipt,
 		applied: true,
-		detail: `merged ${landedCommit.slice(0, 7)} onto ${destinationBranch}${ignoredNote}${receipt.detail !== undefined ? `; ${receipt.detail}` : ""}`,
+		...landing,
+		detail: `merged ${(merged.landing?.after ?? git(worktree.root, ["rev-parse", "HEAD"])).slice(0, 7)} onto ${destinationBranch}${ignoredNote}${receipt.detail !== undefined ? `; ${receipt.detail}` : ""}`,
 	};
 }
 

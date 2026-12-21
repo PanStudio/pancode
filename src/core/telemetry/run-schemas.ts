@@ -694,6 +694,23 @@ export type SealedCheckReport = Static<typeof SealedCheckReportSchema>;
 /** The `run-result` object a run.settled names: what the run delivered, redacted when it is stored (#434). */
 /** A count with the first paths it covers, the bound a worktree receipt keeps its file lists to. */
 const boundedPathList = Type.Object({ count: Type.Integer({ minimum: 0 }), paths: Type.Array(Type.String()) }, closed);
+/**
+ * What one landing did to its destination, in full object ids (#105). `before === after` is a merge that moved nothing;
+ * `changed` compares the two trees, so a merge commit that added no content is no change either.
+ */
+export const LandingReceiptSchema = Type.Object(
+	{
+		version: Type.Literal(1),
+		source: Type.String(),
+		before: Type.String(),
+		after: Type.String(),
+		/** The tree the destination holds after the landing: what a check must have tested to certify it. */
+		tree: Type.String(),
+		changed: Type.Boolean(),
+	},
+	closed,
+);
+export type LandingReceipt = Static<typeof LandingReceiptSchema>;
 export const RunResultObjectSchema = Type.Object(
 	{
 		version: Type.Literal(1),
@@ -728,6 +745,8 @@ export const RunResultObjectSchema = Type.Object(
 					changedPaths: Type.Optional(Type.Array(Type.String())),
 					deletedPaths: Type.Optional(Type.Array(Type.String())),
 					commit: Type.Optional(Type.String()),
+					/** Absent when nothing was applied, and on runs settled before it was recorded. */
+					landing: Type.Optional(LandingReceiptSchema),
 					reason: Type.Optional(Type.String()),
 					detail: Type.Optional(Type.String()),
 					leftUncommitted: Type.Optional(boundedPathList),

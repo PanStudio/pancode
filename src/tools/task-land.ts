@@ -20,6 +20,7 @@ import { withoutRepositoryEnv } from "../core/internal-git.js";
 import { gitSpawnSync } from "../core/internal-git-run.js";
 import { makeDirectorySync } from "../core/make-directory.js";
 import { SAFE_TASK_RUN_ID } from "../core/task-worktree-claim.js";
+import type { LandingReceipt } from "../core/telemetry/run-schemas.js";
 import { dropHostTerminalEnv, TOOL_SESSION_SPAWN } from "../core/tool-env-controls.js";
 import { pancodeStateDir } from "../core/xdg.js";
 import {
@@ -54,7 +55,7 @@ import {
 } from "./task-worktree-preview.js";
 import { protectedPathsChangedBetween, protectedPathsChangedByWorktreeBranch } from "./worktree-branch-diff.js";
 import { COMMIT_IDENTITY, commitWorktreePath, hostCommitIdentity } from "./worktree-commit.js";
-import { gitOperationInProgress } from "./worktree-merge.js";
+import { gitOperationInProgress, landingReceipt } from "./worktree-merge.js";
 
 export type TaskLandMode = "merge" | "squash";
 
@@ -99,6 +100,8 @@ interface TaskLandResult {
 	landed: string | null;
 	cleaned: boolean;
 	detail: string;
+	/** Absent when Git could not read it back after the landing. */
+	landing?: LandingReceipt;
 	/** Verified destination capture immediately around a successful landing, when available. */
 	wikiLanding?: WikiLandingCapture | null;
 }
@@ -376,6 +379,7 @@ export async function executeTaskLand(
 	}
 	let landed: string | null = null;
 	let wikiLanding: WikiLandingCapture | null = null;
+	let destinationBefore: string | undefined;
 	if (!plan.alreadyLanded) {
 		let landing = source;
 		let expected: WikiLandingExpected = { kind: "ff-or-merge", target: source };
@@ -412,10 +416,15 @@ export async function executeTaskLand(
 				`Git refused to fast-forward ${plan.destination}: ${refusalText(fastForwarded.stderr)}; nothing changed on ${plan.destination}${source !== plan.tip ? `, and the worktree's work is committed on ${plan.branch}` : ""}`,
 			);
 		landed = landing;
+		destinationBefore = landingBefore?.before ?? plan.destinationHead;
 		wikiLanding = captureWikiLandingAfter(plan.root, landingBefore, expected);
 		if (!options.deferWikiOffer) scheduleWikiLandingOffer(wikiLanding);
 	}
-	const landingField = wikiLanding !== null ? { wikiLanding } : {};
+	const receipt = landingReceipt(plan.root, source, destinationBefore);
+	const landingField = {
+		...(receipt !== undefined ? { landing: receipt } : {}),
+		...(wikiLanding !== null ? { wikiLanding } : {}),
+	};
 	// Current plan.worktree is handled below with its leftOut/ignored drift checks; prune other already-merged runs.
 	for (const failure of await pruneMergedTaskWorktrees(plan.root, { excludeRunId: plan.runId })) {
 		writeDiagnostic(`[dispatch] task worktree pruning preserved ${failure.runId}: ${failure.message}\n`);
@@ -656,7 +665,7 @@ export async function landHeldTaskBranch(input: {
 	shown: LandCardPin;
 	protectedPaths: ReadonlyArray<string>;
 	agentId?: string;
-}): Promise<{ landed: string | null; destination: string }> {
+}): Promise<Pick<TaskLandResult, "landed" | "landing"> & { destination: string }> {
 	const drift = taskWorktreeChangedSincePreview(input.worktree, input.preview);
 	if (drift !== null) throw new Error(`task worktree ${input.worktree.runId} ${drift} since the card showed it`);
 	const plan = planTaskLand({
@@ -670,15 +679,11 @@ export async function landHeldTaskBranch(input: {
 	if (moved !== null) throw new Error(moved);
 	const refusal = hostLandRefusal(plan, input.protectedPaths);
 	if (refusal !== null) throw new Error(refusal);
-	return {
-		landed: (
-			await executeTaskLand(plan, {
-				keep: true,
-				...(input.agentId !== undefined ? { agentId: input.agentId } : {}),
-			})
-		).landed,
-		destination: plan.destination,
-	};
+	const result = await executeTaskLand(plan, {
+		keep: true,
+		...(input.agentId !== undefined ? { agentId: input.agentId } : {}),
+	});
+	return { ...result, destination: plan.destination };
 }
 
 interface LandableTask {

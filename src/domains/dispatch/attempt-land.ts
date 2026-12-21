@@ -291,6 +291,7 @@ export async function landAttemptWorktree(
 						...worktreeReceipt,
 						apply: "merge",
 						applied: true,
+						...(landed.landing !== undefined ? { landing: landed.landing } : {}),
 						detail: `${mergeSummary}; ${mergeWithheld ? `operator land accepted after the gate held it because ${heldReason}` : "operator approved on Land card"}`,
 					};
 				} catch (landError) {

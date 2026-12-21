@@ -515,6 +515,7 @@ export function settleFinishedRun(
 						...(receipt.worktree.changedPaths !== undefined ? { changedPaths: [...receipt.worktree.changedPaths] } : {}),
 						...(receipt.worktree.deletedPaths !== undefined ? { deletedPaths: [...receipt.worktree.deletedPaths] } : {}),
 						...(receipt.worktree.commit !== undefined ? { commit: receipt.worktree.commit } : {}),
+						...(receipt.worktree.landing !== undefined ? { landing: { ...receipt.worktree.landing } } : {}),
 						...(receipt.worktree.reason !== undefined ? { reason: receipt.worktree.reason } : {}),
 						...(receipt.worktree.detail !== undefined ? { detail: receipt.worktree.detail } : {}),
 						...(receipt.worktree.leftUncommitted !== undefined

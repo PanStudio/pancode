@@ -14,6 +14,8 @@
  *   grants/<requestId>.answer.json
  *                                an answer from another process, echoing the binding; the owner applies it through the
  *                                same path its own card uses, then removes it
+ *   landing.json                 the receipt of a landing made after the run sealed (`fleet land`, a kept branch's Land
+ *                                card, a compete winner), which the sealed record can no longer hold (#105)
  *
  * Every write goes through temp file, fsync and rename, so a reader never sees a torn record. The owner's own records
  * land off the emitter, latest value only (deferred-writes.ts); an answer from another process is written at once. A
@@ -25,6 +27,7 @@
 import { randomBytes } from "node:crypto";
 import { lstatSync, readdirSync, renameSync, rmSync } from "node:fs";
 import { join } from "node:path";
+import { Value } from "typebox/value";
 import { readJsonObjectFile } from "../../core/json-file.js";
 import { type OwnerIdentity, ownerIdentity } from "../../core/process-identity.js";
 import { safeResourceWrite } from "../../core/safe-resource-write.js";
@@ -33,10 +36,13 @@ import type {
 	PermissionRequestedPayload,
 	PermissionResolvedPayload,
 } from "../../core/telemetry/live-events.js";
+import { type LandingReceipt, LandingReceiptSchema } from "../../core/telemetry/run-schemas.js";
+import { pancodeStateDir } from "../../core/xdg.js";
 import { deferRecord } from "./deferred-writes.js";
 import { isSafeRunId } from "./run-id.js";
 
 const RUN_OWNER_FILE = "owner.json";
+const RUN_LANDING_FILE = "landing.json";
 export const RUN_GRANTS_DIR = "grants";
 const RECORD_VERSION = 1;
 
@@ -140,6 +146,27 @@ export function readRunOwnerRecord(stateDir: string, runId: string): RunOwnerRec
 		startedAt: typeof value.startedAt === "string" ? value.startedAt : "",
 		started: started as DispatchStartedPayload,
 	};
+}
+
+// ---------------------------------------------------------------------------
+// Landing record
+// ---------------------------------------------------------------------------
+
+/** Keep a landing made after the run sealed. Landing the same branch again changes nothing and never hides the one that did. */
+export function recordRunLanding(
+	runId: string,
+	landing: LandingReceipt | undefined,
+	stateDir: string = pancodeStateDir(),
+): void {
+	if (landing === undefined || !isSafeRunId(runId)) return;
+	if (!landing.changed && readRunLanding(stateDir, runId) !== null) return;
+	writeRecord(stateDir, runId, RUN_LANDING_FILE, landing, true);
+}
+
+export function readRunLanding(stateDir: string, runId: string): LandingReceipt | null {
+	if (!isSafeRunId(runId)) return null;
+	const value = readJsonObjectFile(join(runDirectory(stateDir, runId), RUN_LANDING_FILE));
+	return Value.Check(LandingReceiptSchema, value) ? value : null;
 }
 
 // ---------------------------------------------------------------------------
