@@ -571,6 +571,7 @@ export type ChatLoopCompositionState = TurnStateView<
 	| "submitOwner"
 	| "thinkingLengthRecoveryTurnId"
 	| "turnActive"
+	| "turnPreparation"
 	| "turnSharedWorkerNote",
 	| "activeUserTurnId"
 	| "boundaryStop"

@@ -5,6 +5,7 @@
  * `listRemote`, `watchRemote`, `registeredHosts`) and durable send/routing pipeline for one session's mail host.
  */
 import { randomUUID } from "node:crypto";
+import type { TeamRouting } from "../../core/session-routing.js";
 import { type LiveSessionView, ownerOnThisHost } from "../../lib/heartbeat/heartbeat.js";
 import {
 	addressedSession,
@@ -85,6 +86,7 @@ export type MailOpsPost = (
 ) => Promise<MailSendResult>;
 
 export interface MailOpsCore {
+	takeTeamRoutes(team: TeamRouting): string | null;
 	me: SessionAddress;
 	sessionId: string;
 	mailRoot: string;
@@ -118,7 +120,7 @@ export interface MailOpsCore {
 export function reachOp(kind: Envelope["kind"], body: Envelope["body"], sender: SessionAddress): ReachOp {
 	if (kind === "message" || kind === "reply") return kind;
 	if (kind === "withdraw") return "message";
-	if (kind === "task.assign") return "assign";
+	if (kind === "task.assign" || kind === "routes") return "assign";
 	return (body as Extract<Envelope, { kind: "task.status" }>["body"]).assigner === sender ? "assign" : "receipt";
 }
 
@@ -616,6 +618,22 @@ async function postMail(
 	};
 }
 
+/**
+ * What a direct child made of the current team table. The child's own live record answers once it took the table; until
+ * then only its host's refusal does. A child on a fleet host has no live record here.
+ */
+function teamRoutesOf(core: MailOpsCore, child: SessionAddress, record: LiveSessionView["record"] | undefined) {
+	const rev = core.state.team.own?.rev;
+	const remote = core.state.childVia.has(child);
+	if (rev === undefined || (record === undefined && !remote)) return undefined;
+	const live = record?.teamRoutes;
+	if (live?.rev === rev) return live.pinned === undefined ? live.state : `${live.state} (${live.pinned.join(", ")})`;
+	const sent = core.state.teamSent.get(child);
+	if (sent?.rev !== rev) return "pending";
+	if (sent.refusal !== undefined) return `refused: ${sent.refusal}`;
+	return remote ? "sent, adoption unknown" : "pending";
+}
+
 function buildListings(core: MailOpsCore): AgentListing[] {
 	const { me, mailRoot, state } = core;
 	const claimed = core.peekClaimedLaunches();
@@ -680,6 +698,7 @@ function buildListings(core: MailOpsCore): AgentListing[] {
 			!isKnownRemote && relation === "child" && view !== undefined && !view.stale && ownerOnThisHost(view) === "alive"
 				? readActiveToolSidecar(addressedSession(address), view.record, mailRoot)
 				: null;
+		const teamRoutes = relation === "child" ? teamRoutesOf(core, address, view?.record) : undefined;
 		const heartbeatState = view?.record.activity?.state;
 		const listingState: AgentListing["state"] =
 			view === undefined
@@ -713,6 +732,7 @@ function buildListings(core: MailOpsCore): AgentListing[] {
 			...(listingState !== undefined ? { state: listingState } : {}),
 			...(task !== undefined ? { task: { id: task.taskId, state: assignedState(task) } } : {}),
 			...(activeTool !== null ? { activeTool } : {}),
+			...(teamRoutes !== undefined ? { teamRoutes } : {}),
 		};
 	};
 
@@ -790,7 +810,52 @@ function resolveWatchChildTarget(
 	return { ok: true, address, hostId, pin, token };
 }
 
-export interface MailOpsResult {
+/** A lane is live before its mailbox is open, so a team table refused this early in its life is sent again. */
+const LANE_START_MS = 10_000;
+
+/** A lead's hold on its team table: change one key, and get the table to each direct child running without it (#99). */
+function createTeamRouteOps(core: MailOpsCore, post: MailOpsPost) {
+	const { me, sessionId, mailRoot, state } = core;
+	const sendTeamRoutes = (): void => {
+		const { own } = state.team;
+		if (own === undefined || state.children.size === 0) return;
+		const running = new Map(core.live().map((view) => [sessionAddress(view.record.id), view.record]));
+		for (const child of state.children.keys()) {
+			const via = state.childVia.get(child);
+			const sent = state.teamSent.get(child);
+			const lane = running.get(child);
+			if (via === undefined) {
+				if (lane === undefined || lane.teamRoutes?.rev === own.rev) continue;
+				const settledAfter = Date.parse(lane.startedAt) + (sent?.refusal === undefined ? 0 : LANE_START_MS);
+				if (sent?.rev === own.rev && sent.at >= settledAfter) continue;
+			} else if (sent?.rev === own.rev || mailRoute(addressedSession(child), sessionId, mailRoot, "lead") === null)
+				continue;
+			const mail = post(resolveProvenanceTarget(child, via), { to: child, kind: "routes", body: own });
+			void mail.catch(() => undefined);
+		}
+	};
+	const setTeamRoute: MailHost["setTeamRoute"] = (key, value) => {
+		const { [key]: _replaced, ...routes } = state.team.own?.routes ?? {};
+		if (value !== null) routes[key] = value;
+		const own = { rev: (state.team.own?.rev ?? 0) + 1, routes };
+		const createdAt = new Date().toISOString();
+		const mail = parseEnvelope({ v: 1, id: randomUUID(), from: me, to: me, kind: "routes", body: own, createdAt });
+		if (!mail.ok) throw new Error(mail.reason);
+		state.team.own = own;
+		core.takeTeamRoutes({ ...state.team });
+		const keep = core.serial(async () => {
+			// Keys changed together are one change: only the last table is kept and sent.
+			if (state.team.own !== own) return;
+			await core.record({ kind: "routes", ...own });
+			await (await core.writer()).flush();
+			sendTeamRoutes();
+		});
+		void keep.catch(() => undefined);
+	};
+	return { sendTeamRoutes, setTeamRoute };
+}
+
+export interface MailOpsResult extends ReturnType<typeof createTeamRouteOps> {
 	publicOps: AgentCommsOps;
 	operatorSend: MailHost["operatorSend"];
 	listRemote: MailHost["listRemote"];
@@ -1220,6 +1285,7 @@ export function createMailOps(core: MailOpsCore): MailOpsResult {
 	};
 
 	return {
+		...createTeamRouteOps(core, post),
 		publicOps,
 		operatorSend,
 		listRemote,

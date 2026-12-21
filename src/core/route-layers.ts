@@ -3,8 +3,8 @@
 /**
  * Layered route resolution and scoped route writes over a settings view.
  *
- * Each scope keeps its own `RouteLayer` (narrowest first: call, session, thread, project.local, project, user,
- * default) attached out-of-band to the settings view so a key-wise merge across files never breaks scope-first
+ * Each scope keeps its own `RouteLayer` (narrowest first: call, session, team, thread, project.local, project,
+ * user, default) attached out-of-band to the settings view so a key-wise merge across files never breaks scope-first
  * precedence. `routeOf` resolves any role through `resolveRoute`, `mainRoute` returns the first target of `main`, and
  * `setRoute` is the one write path across writable scopes.
  */
@@ -65,13 +65,15 @@ export interface RouteSettingsView {
 export type RouteUnusable = (target: RouteTarget, role: RoleSpec) => string | null;
 
 /** Scopes that `setRoute` can write to. */
-export type WritableRouteScope = "session" | "thread" | "project.local" | "project" | "user";
+export type WritableRouteScope = "session" | "team" | "thread" | "project.local" | "project" | "user";
 
 /** Input accepted by `setRoute`: a parsed `RouteEntry`, its raw YAML/API form, or `null` to clear the key. */
 export type RouteWriteValue = RouteEntry | RouteEntryValue | null;
 
 export interface RouteScopeWriters {
 	session?: (key: string, value: RouteEntryValue | null) => void;
+	/** The table a lead keeps for the sessions it started (#99). */
+	team?: (key: string, value: RouteEntryValue | null) => void;
 	thread?: (key: string, value: RouteEntryValue | null) => void;
 	"project.local"?: (key: string, value: RouteEntryValue | null, cwd: string) => void;
 	project?: (key: string, value: RouteEntryValue | null, cwd: string) => void;
@@ -88,6 +90,9 @@ const FORBIDDEN_ROUTE_KEYS: ReadonlySet<string> = new Set(["__proto__", "constru
 const SCOPE_RANK: Readonly<Record<RouteScope, number>> = Object.fromEntries(
 	ROUTE_SCOPES.map((scope, index) => [scope, index]),
 ) as Readonly<Record<RouteScope, number>>;
+/** A lane's launch flags are session routes, but its lead's team table outranks them (#99). */
+const layerRank = (layer: RouteLayer): number =>
+	layer.launch === true ? SCOPE_RANK.team + 0.5 : SCOPE_RANK[layer.scope];
 
 const attachedRouteLayers = new WeakMap<object, ReadonlyArray<RouteLayer>>();
 let defaultLayerTable: RouteTable = EMPTY_ROUTE_TABLE;
@@ -95,6 +100,7 @@ let defaultTaskRoutes: Readonly<Record<string, string>> = {};
 
 const writerStacks: { [K in WritableRouteScope]: Array<NonNullable<RouteScopeWriters[K]>> } = {
 	session: [],
+	team: [],
 	thread: [],
 	"project.local": [],
 	project: [],
@@ -150,7 +156,7 @@ export function buildRouteLayer(
 export function overlayRouteLayer(layers: ReadonlyArray<RouteLayer>, layer: RouteLayer): RouteLayer[] {
 	const next = layers.filter((existing) => existing.scope !== layer.scope);
 	if (!isEmptyTable(layer.table) || layer.set !== undefined) next.push(layer);
-	next.sort((a, b) => SCOPE_RANK[a.scope] - SCOPE_RANK[b.scope]);
+	next.sort((a, b) => layerRank(a) - layerRank(b));
 	return next;
 }
 
@@ -158,7 +164,7 @@ export function overlayRouteLayer(layers: ReadonlyArray<RouteLayer>, layer: Rout
 export function attachRouteLayers(settings: RouteSettingsView, layers: ReadonlyArray<RouteLayer>): void {
 	const sorted = [...layers]
 		.filter((layer) => !isEmptyTable(layer.table) || layer.set !== undefined)
-		.sort((a, b) => SCOPE_RANK[a.scope] - SCOPE_RANK[b.scope]);
+		.sort((a, b) => layerRank(a) - layerRank(b));
 	attachedRouteLayers.set(settings, sorted);
 	if (settings.routes !== undefined) attachedRouteLayers.set(settings.routes, sorted);
 }
@@ -196,8 +202,8 @@ export function setDefaultTaskRoutes(tasks: Readonly<Record<string, string>>): v
 }
 
 /**
- * Narrowest-first `RouteLayer` stack for a settings view (`call`, `session`, `thread`, `project.local`, `project`,
- * `user`, `default`). Falls back to building a single `user` layer from `settings.routes` and `settings.routeSets`
+ * Narrowest-first `RouteLayer` stack for a settings view (`call`, `session`, `team`, `thread`, `project.local`,
+ * `project`, `user`, `default`). Falls back to building a single `user` layer from `settings.routes` and `settings.routeSets`
  * when the view was constructed directly without `readLayeredSettings`.
  */
 export function routeLayersOf(settings: RouteSettingsView, options: { includeDefault?: boolean } = {}): RouteLayer[] {
@@ -336,6 +342,7 @@ export function registerRouteWriters(writers: Partial<RouteScopeWriters>): () =>
 		});
 	};
 	push("session", writers.session);
+	push("team", writers.team);
 	push("thread", writers.thread);
 	push("project.local", writers["project.local"]);
 	push("project", writers.project);
@@ -380,9 +387,9 @@ export function setRoute(
 	options: SetRouteOptions = {},
 ): void {
 	const value = validateRouteWriteEntry(key, entry);
-	if (scope === "session") {
-		const writer = activeWriter("session", options.writers);
-		if (writer === undefined) throw new Error("session route scope is only available inside a running session");
+	if (scope === "session" || scope === "team") {
+		const writer = activeWriter(scope, options.writers);
+		if (writer === undefined) throw new Error(`${scope} route scope is only available inside a running session`);
 		writer(key, value);
 		return;
 	}
@@ -437,7 +444,7 @@ export function routeWriteShadows(settings: RouteSettingsView, scope: WritableRo
 	const shadows = new Set<string>();
 	for (const routed of keys) {
 		for (const layer of layers) {
-			if (SCOPE_RANK[layer.scope] > SCOPE_RANK[scope]) break;
+			if (layerRank(layer) > SCOPE_RANK[scope]) break;
 			const own = layer.scope === scope;
 			if (own && !fromSet) break;
 			const winner = keysAbove(routed).find(

@@ -237,7 +237,10 @@ function listingLine(entry: AgentListing, depth: number, now: number): string {
 				: entry.relation;
 	const orphan = entry.orphaned === true ? "orphaned (creator ended; operator acts from rail)" : undefined;
 	const active = entry.activeTool === undefined ? undefined : formatActiveToolSummary(entry.activeTool, now);
-	const facts = [role, orphan, entry.state, entry.surface, entry.cwd, task, active].filter((fact) => fact !== undefined);
+	const routes = entry.teamRoutes === undefined ? undefined : `team routes ${entry.teamRoutes}`;
+	const facts = [role, orphan, entry.state, entry.surface, entry.cwd, task, routes, active].filter(
+		(fact) => fact !== undefined,
+	);
 	return `${"  ".repeat(depth)}- ${address}${name} ${facts.join(" ")}`;
 }
 

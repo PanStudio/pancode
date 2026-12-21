@@ -512,3 +512,12 @@ function readInboxes(
 	}
 	return inboxes;
 }
+
+/** Why a session's effective settings cannot take these live routes: an unknown connection, route set or agent. */
+export function liveRouteProblem(settings: object, routes: Readonly<Record<string, unknown>>): string | null {
+	if (Object.keys(routes).length === 0) return null;
+	const issue = validateSettings({ ...JSON.parse(JSON.stringify(settings)), routes }).issues.find(
+		(candidate) => candidate.path === "routes" || candidate.path.startsWith("routes."),
+	);
+	return issue === undefined ? null : `${issue.path}: ${issue.message}`;
+}

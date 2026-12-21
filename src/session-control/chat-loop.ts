@@ -87,6 +87,7 @@ import { createChatLoopSteering } from "./chat-loop/steering.js";
 import { createChatLoopSubmit } from "./chat-loop/submit.js";
 import { createChatLoopToolOptions, toolInvokeOptions } from "./chat-loop/tool-options.js";
 import type { HandoffRepairInput } from "./handoff-round.js";
+import type { TeamRouteSeat } from "./mail-delivery.js";
 import type { NoticeSource } from "./notice-source.js";
 import type { OperatorMemoryChip, OperatorMemoryCommands, OperatorMemoryStorePort } from "./operator-memory.js";
 import { type OutOfTurnRoute, runSideQuestion } from "./side-question.js";
@@ -733,6 +734,8 @@ export interface CreateChatLoopDeps {
 	turnOutcomeCollector?: TurnOutcomeCollector;
 	/** Facts the host seals on an ended turn beside the middleware's, such as the finish contract's on a declared partly_done. */
 	hostCompletionFacts?: () => ReadonlyArray<CompletionFact>;
+	/** Lets the session's mail host move its live routes for the lead that started it. */
+	teamRoutes?: TeamRouteSeat;
 	/** The registration capability the loop's own outcome collector needs; only its constructor holds it. */
 	middlewareRegistrar?: Pick<MiddlewareRegistrar, "registerHook">;
 	getTaskEstablished?: () => boolean;

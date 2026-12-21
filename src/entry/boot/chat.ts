@@ -123,6 +123,7 @@ interface BootChatInput {
 	extensions: ExtensionsContract | undefined;
 	flowLedger: ReturnType<typeof createFlowLedger>;
 	getCurrentSettings: SessionSettingsView["getCurrentSettings"];
+	teamRoutes: SessionSettingsView["teamRoutes"];
 	getReadySkillCount: () => number;
 	isSkillStillAvailable: (name: string) => boolean;
 	interactive: boolean;
@@ -180,15 +181,11 @@ function routeSourcesFor(settings: Readonly<PancodeSettings>): Record<string, st
 		side: scopeOf(SIDE_GROUP_SPEC),
 		agents: scopeOf("agents"),
 	};
-	const sessionLayer = routeLayersOf(settings, { includeDefault: false }).find((layer) => layer.scope === "session");
-	if (sessionLayer) {
-		if (sessionLayer.set !== undefined) sources.use = "session";
-		for (const key of Object.keys(sessionLayer.table.routes).sort()) {
-			if (!Object.hasOwn(sources, key)) sources[key] = "session";
-		}
-		for (const job of Object.keys(sessionLayer.table.tasks).sort()) {
-			sources[`task.${job}`] = "session";
-		}
+	for (const { scope, set, table } of routeLayersOf(settings, { includeDefault: false })) {
+		if (scope !== "session" && scope !== "team") continue;
+		if (set !== undefined) sources.use ??= scope;
+		for (const key of Object.keys(table.routes).sort()) sources[key] ??= scope;
+		for (const job of Object.keys(table.tasks).sort()) sources[`task.${job}`] ??= scope;
 	}
 	return sources;
 }
@@ -325,6 +322,7 @@ export function startBootChat(input: BootChatInput) {
 		turnControl,
 		turnOutcomeCollector,
 		hostCompletionFacts: () => cells.declaredCompletionFacts,
+		teamRoutes: input.teamRoutes,
 		...(dispatch ? { outcomeDispatch: dispatch } : {}),
 		getTaskEstablished: taskEstablished,
 		visionSidecar,

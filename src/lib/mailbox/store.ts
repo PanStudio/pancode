@@ -781,14 +781,20 @@ export function stageLaunch(record: LaunchRecord, root: string = mailboxRoot()):
 	safeResourceWrite(join(launchDir(root), `${record.token}.json`), `${JSON.stringify(record)}\n`, { mode: 0o600 });
 }
 
+/** A staged launch as its creator wrote it, left in place for the child's mail host to take. */
+export function readStagedLaunch(token: string, root: string = mailboxRoot()): LaunchRecord | null {
+	if (!LAUNCH_TOKEN.test(token)) return null;
+	return parseLaunchRecord(readBoundedJsonFile(join(launchDir(root), `${token}.json`), ENVELOPE_MAX_BYTES * 2));
+}
+
 /**
  * Atomically take a staged launch once (hard-link to `.taken` and unlink `.json`) WITHOUT writing `.child` yet,
  * so the child can record and flush its `creator` + `token` ledger line before publishing the claim.
  */
 export function takeLaunch(token: string, sessionId: string, root: string = mailboxRoot()): LaunchRecord | null {
-	if (!LAUNCH_TOKEN.test(token) || !isSafeMailboxId(sessionId)) return null;
+	if (!isSafeMailboxId(sessionId)) return null;
 	const record = join(launchDir(root), `${token}.json`);
-	const parsed = parseLaunchRecord(readBoundedJsonFile(record, ENVELOPE_MAX_BYTES * 2));
+	const parsed = readStagedLaunch(token, root);
 	if (parsed === null || parsed.token !== token || parsed.createdBy === `session:${sessionId}`) return null;
 	try {
 		linkSync(record, join(launchDir(root), `${token}.taken`));

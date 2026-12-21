@@ -71,8 +71,8 @@ import {
 	WATCH_MAX_LIST_CARDS,
 } from "./watch.js";
 
-/** Bumped to v2 for mutual challenge-response pair opening, discovery, and task watching. */
-export const RELAY_PROTOCOL = 2;
+/** Bumped to v3 for the `routes` mail and a launch record's team table, which a v2 end cannot parse (#99). */
+export const RELAY_PROTOCOL = 3;
 const RELAY_LINE_MAX_BYTES = 256 * 1024;
 /** How often an end pumps its outbox and pending launch claims. */
 export const RELAY_TICK_MS = 500;

@@ -9,6 +9,7 @@ import type { ConfigContract } from "../../domains/config/contract.js";
 import { takeContainedYoloNotice } from "../../domains/install/index.js";
 import type { ProvidersContract } from "../../domains/providers/index.js";
 import type { SessionContract } from "../../domains/session/contract.js";
+import { readStagedLaunch } from "../../lib/mailbox/store.js";
 import type { clampThinkingLevel, selectModel } from "../../session-control/index.js";
 import type { BootOptions } from "../boot-options.js";
 import { createSessionSettingsView } from "../session-settings-view.js";
@@ -124,6 +125,7 @@ export function buildBootSettings(input: BootSettingsInput) {
 		persistCurrentThinkingLevel,
 		settingOrigin,
 		persistSavedMutation,
+		reloadSavedRoutes,
 		selectAtScope,
 		clampAtScope,
 		readAcpSafeSettings,
@@ -136,6 +138,7 @@ export function buildBootSettings(input: BootSettingsInput) {
 		createRoutedSession,
 		routedSessionInput,
 		start: startSessionSettings,
+		teamRoutes,
 	} = createSessionSettingsView({
 		config,
 		providers,
@@ -147,7 +150,11 @@ export function buildBootSettings(input: BootSettingsInput) {
 		selectModel,
 		clampThinkingLevel,
 	});
+	// The launch record carries the lead's table, so even this lane's first turn runs on it (#99).
+	const launchRoutes = readStagedLaunch(process.env.PANCODE_MAIL_LAUNCH ?? "")?.routes;
+	if (launchRoutes !== undefined) teamRoutes.take({ received: launchRoutes });
 	return {
+		teamRoutes,
 		applySettingsBlob,
 		bumpSessionState,
 		clampAtScope,
@@ -159,6 +166,7 @@ export function buildBootSettings(input: BootSettingsInput) {
 		getCurrentSettings,
 		persistCurrentThinkingLevel,
 		persistSavedMutation,
+		reloadSavedRoutes,
 		readAcpSafeSettings,
 		restoreResumedRoute,
 		routingGestures,

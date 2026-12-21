@@ -174,7 +174,7 @@ export function settingsAwareness(
 			routeSets: structuredClone(settings.routeSets),
 			inventory,
 			note:
-				'Every role above is resolved narrowest scope first (call, session, thread, project.local, project, user, default), specific role before its group. Call context(scope="plan") for computed defaults and context(scope="review") for harness findings.',
+				'Every role above is resolved narrowest scope first (call, session, team, thread, project.local, project, user, default), specific role before its group. Call context(scope="plan") for computed defaults and context(scope="review") for harness findings.',
 		},
 		posture: describeSettingsPosture(settings),
 		limits: {

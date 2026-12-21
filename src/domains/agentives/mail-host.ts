@@ -15,6 +15,8 @@
  * workspace and hop boundaries (local only — never over cross-host relays).
  */
 import { randomUUID } from "node:crypto";
+import type { RouteEntryValue } from "../../core/route-layers.js";
+import type { TeamRouteTable, TeamRouting } from "../../core/session-routing.js";
 import { UNTRUSTED_CONTENT_BANNER } from "../../core/untrusted-content.js";
 import {
 	type LiveSessionView,
@@ -175,6 +177,10 @@ export interface MailHost extends AgentCommsOps {
 	): Promise<RemoteWatchResult>;
 	/** Sorted user-registered `fleet.hosts` ids from the user's `settings.yaml`. */
 	registeredHosts(): string[];
+	/** The route table this session keeps for the sessions it started, if it ever set one. */
+	teamRoutes(): TeamRouteTable | undefined;
+	/** Change one key of that table (null clears it), here at once and in every direct child through mail. */
+	setTeamRoute(key: string, value: RouteEntryValue | null): void;
 	close(): Promise<void>;
 }
 
@@ -184,6 +190,8 @@ interface MailHostOptions {
 	interruptTask?(task: string, notice: string): Promise<string>;
 	takeWaiting?(): MailDelivery[];
 	withdraw?(mailId: string): WithdrawOutcome;
+	/** Put this session's team tables in force; a string says why the one its creator sent cannot be. */
+	takeTeamRoutes?(team: TeamRouting): string | null;
 	fresh?: boolean;
 	wake?: { nudge?: boolean; watch?: boolean; pollMs?: number };
 	cwd?: string;
@@ -209,6 +217,7 @@ const RENDER_KIND: Record<Envelope["kind"], string> = {
 	"task.assign": "task",
 	"task.status": "task receipt",
 	withdraw: "withdrawal",
+	routes: "route table",
 };
 
 /** JSON keeps a field's own newlines and markup inside its line, so mail text cannot close the block. */
@@ -391,12 +400,14 @@ export async function prepareSessionLaunch(
 	}
 	const token = presetToken ?? newLaunchToken();
 	const staged = first === undefined ? undefined : { ...first, id: randomUUID(), createdAt: new Date().toISOString() };
+	const routes = host.teamRoutes();
 	const record: LaunchRecord = {
 		v: 1,
 		token,
 		createdBy,
 		createdAt: new Date().toISOString(),
 		...(staged === undefined ? {} : { first: staged }),
+		...(routes === undefined ? {} : { routes }),
 	};
 	if (staged !== undefined && !parseEnvelope({ ...staged, v: 1, from: createdBy, to: createdBy }).ok) {
 		throw new Error("the launch's first mail is not a valid envelope");
@@ -438,11 +449,13 @@ export async function prepareHostSessionLaunch(
 	if (staged !== undefined && !parseEnvelope({ ...staged, v: 1, from: createdBy, to: createdBy }).ok) {
 		throw new Error("the launch's first mail is not a valid envelope");
 	}
+	const routes = host.teamRoutes();
 	const metadataOnly: LaunchRecord = {
 		v: 1,
 		token,
 		createdBy,
 		createdAt: new Date().toISOString(),
+		...(routes === undefined ? {} : { routes }),
 	};
 	await host.noteLaunch({
 		kind: "launch",
@@ -552,6 +565,7 @@ async function admitClaimedEnvelope(
 		treeOf(): CreationTree;
 		record(rec: MailRecord): Promise<void>;
 		withdraw?: (mailId: string) => WithdrawOutcome;
+		takeRoutes(received: TeamRouteTable): string | null;
 	},
 ): Promise<AdmitDecision> {
 	const { me, sessionId, mailRoot, explicitCwd, state, peerLeases } = ctx;
@@ -668,6 +682,7 @@ async function admitClaimedEnvelope(
 		const { mailId } = envelope.body;
 		outcome = state.withdrawn.has(mailId) ? "withdrawn" : (ctx.withdraw?.(mailId) ?? "delivered");
 	}
+	if (refusal === null && envelope.kind === "routes") refusal = ctx.takeRoutes(envelope.body)?.slice(0, 400) ?? null;
 	await ctx.record({
 		kind: "in",
 		env: envelope,
@@ -1268,6 +1283,12 @@ async function openMailHostNow(options: MailHostOptions): Promise<MailHost> {
 	const launchWaiters = new Map<string, Set<(child: SessionAddress | null) => void>>();
 	const dispatchingFirstIds = new Set<string>();
 	const notifiedRefusals = new Set<string>();
+	const takeRoutes = (received: TeamRouteTable): string | null =>
+		received.rev < (state.team.received?.rev ?? 0)
+			? null
+			: (options.takeTeamRoutes?.({ ...state.team, received }) ?? null);
+	// A resumed session's ledger still holds its tables.
+	if (state.team.own !== undefined || state.team.received !== undefined) options.takeTeamRoutes?.({ ...state.team });
 	const cancelLaunchWaiters = (): void => {
 		for (const waiters of [...launchWaiters.values()]) for (const resolve of [...waiters]) resolve(null);
 	};
@@ -1372,7 +1393,8 @@ async function openMailHostNow(options: MailHostOptions): Promise<MailHost> {
 			if (meta?.kind === "task.assign" && meta.taskId !== undefined) {
 				refusedTask = { taskId: meta.taskId, to: meta.to };
 			}
-			if (emitLateNotice && !notifiedRefusals.has(envelopeId) && meta !== undefined) {
+			// The agents list shows a refused route table; it starts no turn here.
+			if (emitLateNotice && !notifiedRefusals.has(envelopeId) && meta !== undefined && meta.kind !== "routes") {
 				notifiedRefusals.add(envelopeId);
 				const resolvedHostId =
 					hostIdHint !== undefined && hostIdHint !== RETURN_ROUTE_HOST_ID ? hostIdHint : hostIdFor(envelopeId, meta.to);
@@ -1451,6 +1473,7 @@ async function openMailHostNow(options: MailHostOptions): Promise<MailHost> {
 				return;
 			}
 			case "withdraw":
+			case "routes":
 				return;
 		}
 	};
@@ -1485,6 +1508,7 @@ async function openMailHostNow(options: MailHostOptions): Promise<MailHost> {
 				peerLeases,
 				treeOf,
 				record,
+				takeRoutes,
 				...(options.withdraw !== undefined ? { withdraw: options.withdraw } : {}),
 			});
 			if (decision.needsFlush) await flushWriter();
@@ -1500,6 +1524,7 @@ async function openMailHostNow(options: MailHostOptions): Promise<MailHost> {
 			mailbox.release(claim.id);
 		}
 		await openGates();
+		ops.sendTeamRoutes();
 		drainControlRequests();
 	};
 	const wake = (): void => {
@@ -1507,6 +1532,7 @@ async function openMailHostNow(options: MailHostOptions): Promise<MailHost> {
 	};
 
 	const ops = createMailOps({
+		takeTeamRoutes: (team) => options.takeTeamRoutes?.(team) ?? null,
 		me,
 		sessionId: options.sessionId,
 		mailRoot,
@@ -1554,6 +1580,8 @@ async function openMailHostNow(options: MailHostOptions): Promise<MailHost> {
 		listRemote: ops.listRemote,
 		watchRemote: ops.watchRemote,
 		registeredHosts: ops.registeredHosts,
+		teamRoutes: () => state.team.own,
+		setTeamRoute: ops.setTeamRoute,
 		taskOpen(task) {
 			const held = state.held.get(task);
 			return held !== undefined && (held.state === "ready" || held.state === "claimed");
@@ -1697,6 +1725,7 @@ async function openMailHostNow(options: MailHostOptions): Promise<MailHost> {
 						peerLeases,
 						treeOf,
 						record,
+						takeRoutes,
 						...(options.withdraw !== undefined ? { withdraw: options.withdraw } : {}),
 					},
 				);
