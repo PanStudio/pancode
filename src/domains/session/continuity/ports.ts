@@ -33,7 +33,7 @@
  * Nothing here executes a recovery, and nothing widens `SessionContract`.
  */
 
-import { existsSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { canonicalJson } from "../../../core/canonical-json.js";
 
@@ -75,32 +75,21 @@ function pinnedLedgerPath(origin: ContinuityPortOrigin): string {
  * Prove what the ledger holds for exactly this record.
  *
  * Every outcome other than `matching` and `absent` is a refusal to conclude.
- * A missing ledger with a leftover temp beside it is the ambiguous case the
- * binding notes call out: the record may be in the temp, the temp may be stale,
- * and promoting it would be a write during an inspection. It answers
- * `unresolved` and leaves the files alone.
+ * A missing ledger is one of them, because the record may sit in a leftover
+ * temp beside it; the files are left alone.
  */
 function readContinuityRecordExact(origin: ContinuityPortOrigin, expected: ContinuityAppendable): ContinuityReadback {
 	const path = pinnedLedgerPath(origin);
-	if (!existsSync(path)) {
-		const temp = `${path}.tmp`;
-		if (existsSync(temp)) {
-			return { status: "unresolved", detail: "session ledger is missing and a temporary candidate exists beside it" };
-		}
-		return { status: "unresolved", detail: "session ledger does not exist" };
-	}
 	let raw: string;
 	try {
 		raw = readFileSync(path, "utf8");
-	} catch (error) {
-		return {
-			status: "unresolved",
-			detail: `session ledger could not be read: ${error instanceof Error ? error.message : String(error)}`,
-		};
+	} catch {
+		// Missing or unreadable: nothing here proves absence.
+		return { status: "unresolved" };
 	}
 	const wanted = canonicalJson(expected);
-	let found = 0;
-	let conflicting: string | null = null;
+	let found = false;
+	let conflicting = false;
 	let headers = 0;
 	for (const line of raw.split("\n")) {
 		if (line.trim().length === 0) continue;
@@ -111,7 +100,7 @@ function readContinuityRecordExact(origin: ContinuityPortOrigin, expected: Conti
 			// One unreadable line anywhere can be the record being looked for, so
 			// nothing after it can prove absence. §6: malformed data never proves
 			// absence, and a torn tail is not permission to write the id again.
-			return { status: "unresolved", detail: "session ledger contains a line that could not be parsed" };
+			return { status: "unresolved" };
 		}
 		if (isSessionHeader(parsed)) {
 			// The header is what makes this file the pinned session's ledger. A
@@ -121,16 +110,8 @@ function readContinuityRecordExact(origin: ContinuityPortOrigin, expected: Conti
 			// version this build does not read is the same refusal: another
 			// format can hold records this scan cannot see.
 			headers += 1;
-			if (headers > 1) return { status: "unresolved", detail: "session ledger carries more than one session header" };
-			if (parsed.id !== origin.sessionId) {
-				return {
-					status: "unresolved",
-					detail: `session ledger carries session header ${parsed.id}, not ${origin.sessionId}`,
-				};
-			}
-			if (parsed.version !== CURRENT_SESSION_FORMAT_VERSION) {
-				return { status: "unresolved", detail: `session ledger header declares format version ${parsed.version}` };
-			}
+			if (headers > 1 || parsed.id !== origin.sessionId || parsed.version !== CURRENT_SESSION_FORMAT_VERSION)
+				return { status: "unresolved" };
 			continue;
 		}
 		// Parsing is a weaker test than being a record. A JSON scalar, an array, or
@@ -138,29 +119,22 @@ function readContinuityRecordExact(origin: ContinuityPortOrigin, expected: Conti
 		// and skipping it would let exactly the kind of damage §6 is about turn
 		// into a clean `absent`. The admitted shapes are the session header and
 		// the entry union; anything else stops the scan.
-		if (!isSessionEntry(parsed)) {
-			return { status: "unresolved", detail: "session ledger contains a structured record this build cannot validate" };
-		}
+		if (!isSessionEntry(parsed)) return { status: "unresolved" };
 		const record = parsed as unknown as Record<string, unknown>;
 		if (record.turnId !== expected.turnId) continue;
 		// The scan does not stop at the first hit: a second copy under one id with
 		// different bytes is a conflict even when an earlier copy matched exactly.
-		if (canonicalJson(record) === wanted) {
-			found += 1;
-			continue;
-		}
-		conflicting = `stored record ${String(expected.turnId)} has this id and different payload`;
+		if (canonicalJson(record) === wanted) found = true;
+		else conflicting = true;
 	}
-	if (conflicting !== null) return { status: "conflicting", detail: conflicting };
+	if (conflicting) return { status: "conflicting" };
 	// Ownership has to be positively established before an answer of `absent`
 	// means anything. A ledger with no header at all is a truncated file this
 	// binding cannot attribute to the pinned session, so it is
 	// unresolved rather than proof that the record was never written. Nothing is
 	// repaired: no header is added and no file is rewritten.
-	if (headers === 0) {
-		return { status: "unresolved", detail: "session ledger carries no session header to attribute it to this session" };
-	}
-	return found > 0 ? { status: "matching" } : { status: "absent" };
+	if (headers === 0) return { status: "unresolved" };
+	return found ? { status: "matching" } : { status: "absent" };
 }
 
 /**
