@@ -380,6 +380,19 @@ function raw(value: unknown) {
 	return { truncated: true, snippet: boundedText(text, 32000) };
 }
 
+/** The turn's newest row for a tool call. The timeline is bounded, so a scan from its end costs less than an index. */
+export function findToolCall(
+	timeline: readonly TimelineItem[],
+	turnId: string,
+	toolCallId: unknown,
+): TimelineItem | undefined {
+	for (let i = timeline.length - 1; i >= 0; i--) {
+		const row = timeline[i];
+		if (row?.turnId === turnId && row.toolCallId === toolCallId) return row;
+	}
+	return undefined;
+}
+
 /** One `tool_call` or `tool_call_update` frame projected onto the row it updates (`previous`, when the turn has one). */
 export function projectToolCall(
 	update: Record<string, unknown>,

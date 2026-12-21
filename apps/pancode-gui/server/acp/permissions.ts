@@ -22,6 +22,7 @@ import {
 import { type AcpRequestPermissionResponse, ESCAPE_SCOPE_OPTION_PREFIX } from "../pancode/http-shims.js";
 import { AppProblem, checkSchema } from "../services/problem.js";
 import { record } from "./client.js";
+import { findToolCall } from "./tool-content.js";
 
 export type PermissionTimers = { escalateMs: number; budgetMs: number };
 const PERMISSION_TIMERS: PermissionTimers = { escalateMs: 45000, budgetMs: 600000 };
@@ -110,14 +111,7 @@ export class Permissions {
 		if (allowId.length > 128 || rejectId.length > 128) return decline("choice id too long");
 		// The agent authors both the tool frame and the ask, so the ask's own fields describe the call
 		// at least as well as the row does. An ask with no row, such as a report-bundle consent, is still shown.
-		let tool: TimelineItem | undefined;
-		for (let i = timeline.length - 1; i >= 0; i -= 1) {
-			const candidate = timeline[i];
-			if (candidate && candidate.turnId === turnId && candidate.toolCallId === call.toolCallId) {
-				tool = candidate;
-				break;
-			}
-		}
+		const tool = findToolCall(timeline, turnId, call.toolCallId);
 		const askedId = typeof call.toolCallId === "string" && call.toolCallId.length <= 128 ? call.toolCallId : undefined;
 		const askedTitle = typeof call.title === "string" && call.title.trim() ? boundedText(call.title, 512) : undefined;
 		const askedKind = typeof call.kind === "string" && call.kind && call.kind.length <= 64 ? call.kind : undefined;
