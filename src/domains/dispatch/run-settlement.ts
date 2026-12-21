@@ -372,6 +372,7 @@ export function settleFinishedRun(
 		facts: {
 			version: 1,
 			agentId: receipt.agentId,
+			...(receipt.agent !== undefined ? { agent: { ...receipt.agent } } : {}),
 			executionRole: receipt.executionRole,
 			requestOrigin: receipt.requestOrigin ?? null,
 			identity: identityOf(receipt),
@@ -596,6 +597,7 @@ export function settleUnfinishedRun(
 		facts: {
 			version: 1,
 			agentId: run.agentId,
+			...(run.agent !== undefined ? { agent: { ...run.agent } } : {}),
 			executionRole: run.executionRole,
 			requestOrigin: run.requestOrigin ?? null,
 			identity: identityOf(run),
@@ -643,7 +645,7 @@ export function settleUnfinishedRun(
 			worktree: null,
 			hostVerification: null,
 			contextProvenance: runContextProvenance(run),
-			hashes: [],
+			hashes: labelledRunHashes({ agent: run.agent }, run.agentId),
 		},
 		result: {
 			version: 1,
@@ -694,6 +696,7 @@ export function finishRunResult(
 		delivery?: RunDeliveryBinding;
 	},
 ): FinishedRunResult {
+	if (row.agent !== undefined) draft = { ...draft, agent: row.agent };
 	if (draft.routingIntent === undefined) throw new Error(`run ${draft.runId} has no routing intent`);
 	const delivery = validateDeliveryBinding(input.delivery, draft.runId);
 	const hashTarget = delivery !== undefined ? { ...draft, delivery: { rootDigest: delivery.rootDigest } } : draft;

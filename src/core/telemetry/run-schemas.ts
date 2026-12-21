@@ -213,6 +213,22 @@ export const RouteResolutionSummarySchema = Type.Object(
 export type RouteResolutionSummary = Static<typeof RouteResolutionSummarySchema>;
 
 /**
+ * The agent that did a run, beside the definition, session and attempt the run's record already names (#104). Written
+ * when the run is dispatched and never again, so a definition changed or deleted later leaves it as it was. A record
+ * without one was made before it was recorded, or resumes an agent whose own run has none.
+ */
+export const RunAgentSchema = Type.Object(
+	{
+		/** Opaque: the id of the run that started this agent, which a run reopening its session keeps. */
+		instanceId: ExistingId,
+		/** The revision of the definition the agent started from; null when it has no recipe file. */
+		revisionHash: nullable(Type.String({ pattern: "^[0-9a-f]{64}$" })),
+	},
+	closed,
+);
+export type RunAgent = Static<typeof RunAgentSchema>;
+
+/**
  * A finished run's one persisted record (#434). Version 1. What the run delivered (its output, failure text, worktree
  * and check commands) is content, kept in the run scope's `run-result` object that `result` names, so the seal covers
  * it and a share profile can drop it.
@@ -222,6 +238,7 @@ function runSettledSchema<const R extends readonly string[]>(roles: R) {
 		{
 			version: Type.Literal(1),
 			agentId: ExistingId,
+			agent: Type.Optional(RunAgentSchema),
 			executionRole: vocabulary(roles),
 			requestOrigin: nullable(vocabulary(DISPATCH_REQUEST_ORIGINS)),
 			identity: nullable(

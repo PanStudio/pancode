@@ -2,8 +2,10 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { existsSync, readdirSync, readFileSync, realpathSync, statSync } from "node:fs";
 import path from "node:path";
+import { canonicalJson } from "../../core/canonical-json.js";
 import { readSettings } from "../../core/config.js";
 import { writeDiagnostic, writeHeadlessDiagnostic } from "../../core/diagnostics.js";
+import { sha256Hex } from "../../core/hash.js";
 import { resolvePackageRoot } from "../../core/package-root.js";
 import { detectPancodeRepo } from "../../core/pancode-repo.js";
 import { relativePathEscapes } from "../../core/path-containment.js";
@@ -186,7 +188,7 @@ export function loadRecipesFromDir(
 			// Policy validation runs before a recipe enters any catalog, prompt, or
 			// dispatch lookup. The schema is intentionally not a permissive pre-pass.
 			assertAgentSpecPolicy(normalizeAgentSpec(recipe));
-			recipes.push(recipe);
+			recipes.push({ ...recipe, revisionHash: sha256Hex(canonicalJson({ frontmatter, body: rawBody })) });
 		} catch (error) {
 			if (source.source === "builtin") throw error;
 			const message = error instanceof Error ? error.message : String(error);

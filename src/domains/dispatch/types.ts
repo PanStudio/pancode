@@ -23,7 +23,7 @@ import type { WorkerSandboxReceipt } from "../../core/sandbox/worker-policy.js";
 import type { SkillActivation } from "../../core/skill-activation.js";
 import type { RunTerminalReason } from "../../core/telemetry/enums.js";
 import type { RunSpendSums } from "../../core/telemetry/pricing.js";
-import type { LandingReceipt } from "../../core/telemetry/run-schemas.js";
+import type { LandingReceipt, RunAgent } from "../../core/telemetry/run-schemas.js";
 import type {
 	CallStopReason,
 	DispatchRequestOrigin,
@@ -469,6 +469,7 @@ export interface RunEnvelope {
 	version: 1;
 	id: string;
 	agentId: string;
+	agent?: RunAgent;
 	/** Semantic role this attempt's route statistics belong to. */
 	executionRole: ExecutionRole;
 	agentAudience?: AgentAudience;
@@ -1051,6 +1052,8 @@ export interface RunResult {
 	cwd?: string;
 	runId: string;
 	agentId: string;
+	/** The ledger row's, which the finish copies here. */
+	agent?: RunAgent;
 	/** Semantic role this attempt's route statistics belong to. */
 	executionRole: ExecutionRole;
 	agentAudience?: AgentAudience;

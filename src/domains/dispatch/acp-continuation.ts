@@ -5,11 +5,12 @@
  * earlier run's ledger row and says how the next run opens its peer session, or why it may not.
  */
 
+import type { RunAgent } from "../../core/telemetry/run-schemas.js";
 import type { RunEnvelope } from "./types.js";
 
 /** How a continuing run opens its peer session: the earlier one reopened, or a fresh one when it cannot take a turn. */
 type AcpContinuation =
-	| { kind: "reopen"; fromRunId: string; acpSessionId: string }
+	| { kind: "reopen"; fromRunId: string; acpSessionId: string; agent: RunAgent | undefined }
 	| { kind: "fresh"; fromRunId: string; acpSessionId: string; reason: string };
 
 /**
@@ -47,5 +48,5 @@ export function resolveAcpContinuation(input: {
 			acpSessionId: session.sessionId,
 			reason: `the peer marked session '${session.sessionId}' unable to take another turn (${session.nonResumable.reason})`,
 		};
-	return { kind: "reopen", fromRunId: runId, acpSessionId: session.sessionId };
+	return { kind: "reopen", fromRunId: runId, acpSessionId: session.sessionId, agent: row.agent };
 }

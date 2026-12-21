@@ -12393,7 +12393,7 @@
 													"required": ["settled", "seal", "result"],
 													"properties": {
 														"settled": {
-															"$ref": "#/components/schemas/Union_6e2dbb6f"
+															"$ref": "#/components/schemas/Union_26826f91"
 														},
 														"seal": {
 															"$ref": "#/components/schemas/Union_4dc8870f"
@@ -30520,7 +30520,7 @@
 													"required": ["settled", "seal", "result"],
 													"properties": {
 														"settled": {
-															"$ref": "#/components/schemas/Union_6e2dbb6f"
+															"$ref": "#/components/schemas/Union_26826f91"
 														},
 														"seal": {
 															"$ref": "#/components/schemas/Union_4dc8870f"
@@ -33720,15 +33720,7 @@
 											"maxItems": 64
 										},
 										"contentHash": {
-											"anyOf": [
-												{
-													"type": "string",
-													"pattern": "^[0-9a-f]{64}$"
-												},
-												{
-													"type": "null"
-												}
-											]
+											"$ref": "#/components/schemas/Union_b2792866"
 										},
 										"verdict": {
 											"anyOf": [
@@ -38701,300 +38693,6 @@
 				},
 				"additionalProperties": false
 			},
-			"Object_agentId_answerBudgetBytes_apiCalls_b8d3445b": {
-				"type": "object",
-				"required": [
-					"version",
-					"agentId",
-					"executionRole",
-					"requestOrigin",
-					"identity",
-					"route",
-					"host",
-					"routeResolution",
-					"attempt",
-					"phaseTiming",
-					"routingIntent",
-					"startedAt",
-					"endedAt",
-					"outcome",
-					"outcomeCode",
-					"exitCode",
-					"outcomeDetail",
-					"failureMessage",
-					"terminalReason",
-					"callIds",
-					"processExitCode",
-					"boundKind",
-					"repairRounds",
-					"frameType",
-					"usage",
-					"totalTokens",
-					"apiCalls",
-					"pricing",
-					"economics",
-					"toolCalls",
-					"tools",
-					"skills",
-					"toolActivity",
-					"capabilityMismatch",
-					"budget",
-					"context",
-					"upstream",
-					"blockedAttempts",
-					"escalations",
-					"flowRestrictions",
-					"toolGovernance",
-					"verification",
-					"quality",
-					"validationGrounding",
-					"worktree",
-					"hostVerification",
-					"contextProvenance",
-					"hashes",
-					"result",
-					"at",
-					"digest"
-				],
-				"properties": {
-					"version": {
-						"type": "number",
-						"const": 1
-					},
-					"agentId": {
-						"type": "string",
-						"minLength": 1,
-						"maxLength": 512
-					},
-					"executionRole": {
-						"$ref": "#/components/schemas/Enum_c81979a1"
-					},
-					"requestOrigin": {
-						"$ref": "#/components/schemas/Union_d7ccdb8b"
-					},
-					"identity": {
-						"$ref": "#/components/schemas/Union_5cd84371"
-					},
-					"route": {
-						"$ref": "#/components/schemas/Object_connectionId_runtimeId_runtimeKind_8d6f0dc2"
-					},
-					"host": {
-						"$ref": "#/components/schemas/Union_7868fdd1"
-					},
-					"reroutes": {
-						"$ref": "#/components/schemas/Array_271ea871"
-					},
-					"routeResolution": {
-						"$ref": "#/components/schemas/Union_17d20b16"
-					},
-					"attempt": {
-						"type": "integer",
-						"minimum": 0,
-						"maximum": 9007199254740991
-					},
-					"phaseTiming": {
-						"$ref": "#/components/schemas/Object_queueWaitMs_totalEndToEndMs_02a09d83"
-					},
-					"routingIntent": {
-						"$ref": "#/components/schemas/Object_deadlineMs_maxCostUsd_requiredCapabilities_ec39c4b6"
-					},
-					"startedAt": {
-						"type": "string",
-						"pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z$"
-					},
-					"endedAt": {
-						"type": "string",
-						"pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z$"
-					},
-					"outcome": {
-						"$ref": "#/components/schemas/Enum_7c26d95b"
-					},
-					"outcomeCode": {
-						"$ref": "#/components/schemas/Union_ce243827"
-					},
-					"exitCode": {
-						"anyOf": [
-							{
-								"type": "integer"
-							},
-							{
-								"type": "null"
-							}
-						]
-					},
-					"outcomeDetail": {
-						"anyOf": [
-							{
-								"type": "string",
-								"maxLength": 1024
-							},
-							{
-								"type": "null"
-							}
-						]
-					},
-					"failureMessage": {
-						"anyOf": [
-							{
-								"type": "string",
-								"maxLength": 1024
-							},
-							{
-								"type": "null"
-							}
-						]
-					},
-					"terminalReason": {
-						"$ref": "#/components/schemas/Enum_8bfbcdd9"
-					},
-					"callIds": {
-						"$ref": "#/components/schemas/Union_90280c4e"
-					},
-					"processExitCode": {
-						"anyOf": [
-							{
-								"type": "integer"
-							},
-							{
-								"type": "null"
-							}
-						]
-					},
-					"boundKind": {
-						"$ref": "#/components/schemas/Union_f6453495"
-					},
-					"stepPipeline": {
-						"$ref": "#/components/schemas/Object_done_stepTool_stoppedBy_0b2ff353"
-					},
-					"repairRounds": {
-						"$ref": "#/components/schemas/Object_display_fact_ref_a5738f28"
-					},
-					"frameType": {
-						"anyOf": [
-							{
-								"type": "string",
-								"maxLength": 4096
-							},
-							{
-								"type": "null"
-							}
-						]
-					},
-					"usage": {
-						"$ref": "#/components/schemas/Object_cacheRead_cacheWrite_cacheWrite1h_b72cbf03"
-					},
-					"totalTokens": {
-						"$ref": "#/components/schemas/Union_4b61f76f"
-					},
-					"apiCalls": {
-						"$ref": "#/components/schemas/Union_4b61f76f"
-					},
-					"pricing": {
-						"$ref": "#/components/schemas/Object_freeRule_pricedBy_rateRef_4354ce63"
-					},
-					"economics": {
-						"$ref": "#/components/schemas/Object_additive_comparison_funding_fd391e96"
-					},
-					"toolCalls": {
-						"type": "integer",
-						"minimum": 0,
-						"maximum": 9007199254740991
-					},
-					"tools": {
-						"$ref": "#/components/schemas/Array_0e929bca"
-					},
-					"skills": {
-						"$ref": "#/components/schemas/Array_a62e240b"
-					},
-					"toolActivity": {
-						"$ref": "#/components/schemas/Union_8b6f6387"
-					},
-					"capabilityMismatch": {
-						"$ref": "#/components/schemas/Union_26e30db3"
-					},
-					"budget": {
-						"$ref": "#/components/schemas/Union_e315aa3b"
-					},
-					"context": {
-						"$ref": "#/components/schemas/Object_briefingBytes_project_worker_7fcee349"
-					},
-					"upstream": {
-						"$ref": "#/components/schemas/Object_gatewayRoutes_responseModelIds_efe23277"
-					},
-					"blockedAttempts": {
-						"$ref": "#/components/schemas/Array_cbd5fc6c"
-					},
-					"guardBlockedAttempts": {
-						"$ref": "#/components/schemas/Array_cbd5fc6c"
-					},
-					"permissionRequestedAttempts": {
-						"$ref": "#/components/schemas/Array_cbd5fc6c"
-					},
-					"escalations": {
-						"$ref": "#/components/schemas/Union_ae6654b9"
-					},
-					"flowRestrictions": {
-						"$ref": "#/components/schemas/Union_db2664c0"
-					},
-					"toolGovernance": {
-						"$ref": "#/components/schemas/Union_2f4b4e0c"
-					},
-					"verification": {
-						"$ref": "#/components/schemas/Object_basis_detail_state_8ef9228e"
-					},
-					"quality": {
-						"$ref": "#/components/schemas/Union_409ae0f7"
-					},
-					"validationGrounding": {
-						"$ref": "#/components/schemas/Union_5d10142d"
-					},
-					"unclassifiedAfterLastCheck": {
-						"$ref": "#/components/schemas/Object_commands_count_302a6639"
-					},
-					"routeWarnings": {
-						"$ref": "#/components/schemas/Array_5164076d"
-					},
-					"answerBudgetBytes": {
-						"type": "integer",
-						"minimum": 1,
-						"maximum": 1000000
-					},
-					"verdict": {
-						"$ref": "#/components/schemas/Object_assurance_obligation_rules_9cfd70de"
-					},
-					"envelope": {
-						"$ref": "#/components/schemas/Object_approval_digest_exec_006c41c8"
-					},
-					"worktree": {
-						"$ref": "#/components/schemas/Union_7acf3e39"
-					},
-					"hostVerification": {
-						"$ref": "#/components/schemas/Union_aa601d14"
-					},
-					"contextProvenance": {
-						"enum": ["recorded", "invalid", "not_applicable", "unknown"]
-					},
-					"deliveryId": {
-						"type": "string",
-						"pattern": "^[0-9a-f]{32}$"
-					},
-					"hashes": {
-						"$ref": "#/components/schemas/Array_34720e37"
-					},
-					"result": {
-						"$ref": "#/components/schemas/Object_canonicalization_function_id_9126948f"
-					},
-					"at": {
-						"type": "string",
-						"pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z$"
-					},
-					"digest": {
-						"type": "string",
-						"pattern": "^[0-9a-f]{64}$"
-					}
-				},
-				"additionalProperties": false
-			},
 			"Object_agentId_apiCalls_durationMs_9c2c98d9": {
 				"type": "object",
 				"required": ["runId", "agentId", "outcome", "reason", "durationMs"],
@@ -39336,6 +39034,303 @@
 					},
 					"truncated": {
 						"type": "boolean"
+					}
+				},
+				"additionalProperties": false
+			},
+			"Object_agent_agentId_answerBudgetBytes_a0fd6751": {
+				"type": "object",
+				"required": [
+					"version",
+					"agentId",
+					"executionRole",
+					"requestOrigin",
+					"identity",
+					"route",
+					"host",
+					"routeResolution",
+					"attempt",
+					"phaseTiming",
+					"routingIntent",
+					"startedAt",
+					"endedAt",
+					"outcome",
+					"outcomeCode",
+					"exitCode",
+					"outcomeDetail",
+					"failureMessage",
+					"terminalReason",
+					"callIds",
+					"processExitCode",
+					"boundKind",
+					"repairRounds",
+					"frameType",
+					"usage",
+					"totalTokens",
+					"apiCalls",
+					"pricing",
+					"economics",
+					"toolCalls",
+					"tools",
+					"skills",
+					"toolActivity",
+					"capabilityMismatch",
+					"budget",
+					"context",
+					"upstream",
+					"blockedAttempts",
+					"escalations",
+					"flowRestrictions",
+					"toolGovernance",
+					"verification",
+					"quality",
+					"validationGrounding",
+					"worktree",
+					"hostVerification",
+					"contextProvenance",
+					"hashes",
+					"result",
+					"at",
+					"digest"
+				],
+				"properties": {
+					"version": {
+						"type": "number",
+						"const": 1
+					},
+					"agentId": {
+						"type": "string",
+						"minLength": 1,
+						"maxLength": 512
+					},
+					"agent": {
+						"$ref": "#/components/schemas/Object_instanceId_revisionHash_5e3c3898"
+					},
+					"executionRole": {
+						"$ref": "#/components/schemas/Enum_c81979a1"
+					},
+					"requestOrigin": {
+						"$ref": "#/components/schemas/Union_d7ccdb8b"
+					},
+					"identity": {
+						"$ref": "#/components/schemas/Union_5cd84371"
+					},
+					"route": {
+						"$ref": "#/components/schemas/Object_connectionId_runtimeId_runtimeKind_8d6f0dc2"
+					},
+					"host": {
+						"$ref": "#/components/schemas/Union_7868fdd1"
+					},
+					"reroutes": {
+						"$ref": "#/components/schemas/Array_271ea871"
+					},
+					"routeResolution": {
+						"$ref": "#/components/schemas/Union_17d20b16"
+					},
+					"attempt": {
+						"type": "integer",
+						"minimum": 0,
+						"maximum": 9007199254740991
+					},
+					"phaseTiming": {
+						"$ref": "#/components/schemas/Object_queueWaitMs_totalEndToEndMs_02a09d83"
+					},
+					"routingIntent": {
+						"$ref": "#/components/schemas/Object_deadlineMs_maxCostUsd_requiredCapabilities_ec39c4b6"
+					},
+					"startedAt": {
+						"type": "string",
+						"pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z$"
+					},
+					"endedAt": {
+						"type": "string",
+						"pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z$"
+					},
+					"outcome": {
+						"$ref": "#/components/schemas/Enum_7c26d95b"
+					},
+					"outcomeCode": {
+						"$ref": "#/components/schemas/Union_ce243827"
+					},
+					"exitCode": {
+						"anyOf": [
+							{
+								"type": "integer"
+							},
+							{
+								"type": "null"
+							}
+						]
+					},
+					"outcomeDetail": {
+						"anyOf": [
+							{
+								"type": "string",
+								"maxLength": 1024
+							},
+							{
+								"type": "null"
+							}
+						]
+					},
+					"failureMessage": {
+						"anyOf": [
+							{
+								"type": "string",
+								"maxLength": 1024
+							},
+							{
+								"type": "null"
+							}
+						]
+					},
+					"terminalReason": {
+						"$ref": "#/components/schemas/Enum_8bfbcdd9"
+					},
+					"callIds": {
+						"$ref": "#/components/schemas/Union_90280c4e"
+					},
+					"processExitCode": {
+						"anyOf": [
+							{
+								"type": "integer"
+							},
+							{
+								"type": "null"
+							}
+						]
+					},
+					"boundKind": {
+						"$ref": "#/components/schemas/Union_f6453495"
+					},
+					"stepPipeline": {
+						"$ref": "#/components/schemas/Object_done_stepTool_stoppedBy_0b2ff353"
+					},
+					"repairRounds": {
+						"$ref": "#/components/schemas/Object_display_fact_ref_a5738f28"
+					},
+					"frameType": {
+						"anyOf": [
+							{
+								"type": "string",
+								"maxLength": 4096
+							},
+							{
+								"type": "null"
+							}
+						]
+					},
+					"usage": {
+						"$ref": "#/components/schemas/Object_cacheRead_cacheWrite_cacheWrite1h_b72cbf03"
+					},
+					"totalTokens": {
+						"$ref": "#/components/schemas/Union_4b61f76f"
+					},
+					"apiCalls": {
+						"$ref": "#/components/schemas/Union_4b61f76f"
+					},
+					"pricing": {
+						"$ref": "#/components/schemas/Object_freeRule_pricedBy_rateRef_4354ce63"
+					},
+					"economics": {
+						"$ref": "#/components/schemas/Object_additive_comparison_funding_fd391e96"
+					},
+					"toolCalls": {
+						"type": "integer",
+						"minimum": 0,
+						"maximum": 9007199254740991
+					},
+					"tools": {
+						"$ref": "#/components/schemas/Array_0e929bca"
+					},
+					"skills": {
+						"$ref": "#/components/schemas/Array_a62e240b"
+					},
+					"toolActivity": {
+						"$ref": "#/components/schemas/Union_8b6f6387"
+					},
+					"capabilityMismatch": {
+						"$ref": "#/components/schemas/Union_26e30db3"
+					},
+					"budget": {
+						"$ref": "#/components/schemas/Union_e315aa3b"
+					},
+					"context": {
+						"$ref": "#/components/schemas/Object_briefingBytes_project_worker_7fcee349"
+					},
+					"upstream": {
+						"$ref": "#/components/schemas/Object_gatewayRoutes_responseModelIds_efe23277"
+					},
+					"blockedAttempts": {
+						"$ref": "#/components/schemas/Array_cbd5fc6c"
+					},
+					"guardBlockedAttempts": {
+						"$ref": "#/components/schemas/Array_cbd5fc6c"
+					},
+					"permissionRequestedAttempts": {
+						"$ref": "#/components/schemas/Array_cbd5fc6c"
+					},
+					"escalations": {
+						"$ref": "#/components/schemas/Union_ae6654b9"
+					},
+					"flowRestrictions": {
+						"$ref": "#/components/schemas/Union_db2664c0"
+					},
+					"toolGovernance": {
+						"$ref": "#/components/schemas/Union_2f4b4e0c"
+					},
+					"verification": {
+						"$ref": "#/components/schemas/Object_basis_detail_state_8ef9228e"
+					},
+					"quality": {
+						"$ref": "#/components/schemas/Union_409ae0f7"
+					},
+					"validationGrounding": {
+						"$ref": "#/components/schemas/Union_5d10142d"
+					},
+					"unclassifiedAfterLastCheck": {
+						"$ref": "#/components/schemas/Object_commands_count_302a6639"
+					},
+					"routeWarnings": {
+						"$ref": "#/components/schemas/Array_5164076d"
+					},
+					"answerBudgetBytes": {
+						"type": "integer",
+						"minimum": 1,
+						"maximum": 1000000
+					},
+					"verdict": {
+						"$ref": "#/components/schemas/Object_assurance_obligation_rules_9cfd70de"
+					},
+					"envelope": {
+						"$ref": "#/components/schemas/Object_approval_digest_exec_006c41c8"
+					},
+					"worktree": {
+						"$ref": "#/components/schemas/Union_7acf3e39"
+					},
+					"hostVerification": {
+						"$ref": "#/components/schemas/Union_aa601d14"
+					},
+					"contextProvenance": {
+						"enum": ["recorded", "invalid", "not_applicable", "unknown"]
+					},
+					"deliveryId": {
+						"type": "string",
+						"pattern": "^[0-9a-f]{32}$"
+					},
+					"hashes": {
+						"$ref": "#/components/schemas/Array_34720e37"
+					},
+					"result": {
+						"$ref": "#/components/schemas/Object_canonicalization_function_id_9126948f"
+					},
+					"at": {
+						"type": "string",
+						"pattern": "^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}:\\d{2}\\.\\d{3}Z$"
+					},
+					"digest": {
+						"type": "string",
+						"pattern": "^[0-9a-f]{64}$"
 					}
 				},
 				"additionalProperties": false
@@ -46300,6 +46295,21 @@
 				},
 				"additionalProperties": false
 			},
+			"Object_instanceId_revisionHash_5e3c3898": {
+				"type": "object",
+				"required": ["instanceId", "revisionHash"],
+				"properties": {
+					"instanceId": {
+						"type": "string",
+						"minLength": 1,
+						"maxLength": 512
+					},
+					"revisionHash": {
+						"$ref": "#/components/schemas/Union_b2792866"
+					}
+				},
+				"additionalProperties": false
+			},
 			"Object_isOwner_label_linkId_8da58037": {
 				"type": "object",
 				"required": ["linkId", "label", "surface", "isOwner"],
@@ -48258,7 +48268,7 @@
 						"$ref": "#/components/schemas/Object_display_fact_ref_a5738f28"
 					},
 					"settled": {
-						"$ref": "#/components/schemas/Union_6e2dbb6f"
+						"$ref": "#/components/schemas/Union_26826f91"
 					},
 					"seal": {
 						"$ref": "#/components/schemas/Union_4dc8870f"
@@ -50462,6 +50472,16 @@
 					}
 				]
 			},
+			"Union_26826f91": {
+				"anyOf": [
+					{
+						"$ref": "#/components/schemas/Object_agent_agentId_answerBudgetBytes_a0fd6751"
+					},
+					{
+						"type": "null"
+					}
+				]
+			},
 			"Union_26e30db3": {
 				"anyOf": [
 					{
@@ -51383,16 +51403,6 @@
 					}
 				]
 			},
-			"Union_6e2dbb6f": {
-				"anyOf": [
-					{
-						"$ref": "#/components/schemas/Object_agentId_answerBudgetBytes_apiCalls_b8d3445b"
-					},
-					{
-						"type": "null"
-					}
-				]
-			},
 			"Union_6ef9eef0": {
 				"anyOf": [
 					{
@@ -52288,6 +52298,17 @@
 					{
 						"type": "string",
 						"const": "blocked"
+					}
+				]
+			},
+			"Union_b2792866": {
+				"anyOf": [
+					{
+						"type": "string",
+						"pattern": "^[0-9a-f]{64}$"
+					},
+					{
+						"type": "null"
 					}
 				]
 			},

@@ -432,6 +432,7 @@ function buildRecoveredSettlement(input: {
 		cwd: existingRow?.cwd ?? rt.seed.cwd,
 		runId: rt.runId,
 		agentId: existingRow?.agentId ?? rt.seed.agentId,
+		...(existingRow?.agent !== undefined ? { agent: existingRow.agent } : {}),
 		executionRole: existingRow?.executionRole ?? inferExecutionRole(rt.seed.role),
 		task: existingRow?.task ?? "",
 		connectionId: existingRow?.connectionId ?? rt.seed.connectionId,

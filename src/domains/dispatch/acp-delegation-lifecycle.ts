@@ -63,6 +63,8 @@ interface AcpDelegationLifecycleStage {
 	agentConfig: ReturnType<ConfigContract["get"]>["integrations"]["externalAgents"]["entries"][number];
 	cwd: string;
 	systemPrompt: string;
+	/** Null for a peer dispatched as itself, which has no recipe. */
+	recipeRevisionHash: string | null;
 	dynamicPromptMessages: ReadonlyArray<WorkerPromptMessage>;
 	compiledPromptHash: string | null;
 	staticCompositionHash: string | null;
@@ -360,6 +362,7 @@ export function resolveAcpDelegationLifecycle(
 		agentConfig: configured,
 		cwd,
 		systemPrompt,
+		recipeRevisionHash: roleRecipe?.revisionHash ?? null,
 		dynamicPromptMessages,
 		compiledPromptHash,
 		staticCompositionHash,

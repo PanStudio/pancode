@@ -196,6 +196,7 @@ export const SHARE_EVENT_PROJECTIONS: { readonly [N in ShareableEventName]: Payl
 			"result",
 		),
 		agentId: "name",
+		agent: { instanceId: "id", revisionHash: "id" },
 		callIds: "id",
 		deliveryId: "id",
 		frameType: "token",
