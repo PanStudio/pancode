@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { parseRunCliArgs } from "./args.js";
+import { handleRunStdoutErrors } from "./output-guard.js";
+import { answerRunLookup } from "./run-keyed.js";
 
 export const RUN_USAGE =
-	'usage: pancode run [--cwd <dir>] [--route <role=target>] [--routes <set>] [--model <wireId>] [--thinking <level>] [--autonomy <level>] [--systemone <engine|off>] [--read-only] [--record] [--output-format text|json|stream-json] [--output <path>] [--resume <id|prefix|name>|--continue] [--fork] [--name <text>] [--fail-on-noop] [--timeout <duration>] [--verify "<cmd>" [--verify-timeout <duration>]] [--fail-on-verify] [--exit-code] [--max-cost-usd <N>] [--max-requests <N>] [--max-tool-calls <N>] [--sandbox required] [--require-priced] [--answers <file.yaml>] [--agent <recipe-id> [--continue <runId>] [--review <runId|pancode/task/<runId>>]] [--] "<task>" [-]\n   or: pancode run [flags] -\n   or: pancode run --task-file <path|-> [--trust-task-file] [flags]\n';
+	'usage: pancode run [--cwd <dir>] [--route <role=target>] [--routes <set>] [--model <wireId>] [--thinking <level>] [--autonomy <level>] [--systemone <engine|off>] [--read-only] [--record] [--output-format text|json|stream-json] [--output <path>] [--resume <id|prefix|name>|--continue] [--fork] [--name <text>] [--fail-on-noop] [--timeout <duration>] [--verify "<cmd>" [--verify-timeout <duration>]] [--fail-on-verify] [--exit-code] [--max-cost-usd <N>] [--max-requests <N>] [--max-tool-calls <N>] [--sandbox required] [--require-priced] [--answers <file.yaml>] [--idempotency-key <key> [--idempotency-ttl <duration>]] [--agent <recipe-id> [--continue <runId>] [--review <runId|pancode/task/<runId>>]] [--] "<task>" [-]\n   or: pancode run [flags] -\n   or: pancode run --task-file <path|-> [--trust-task-file] [flags]\n   or: pancode run --status <key:<key>|handle:<handle>>\n   or: pancode run --result handle:<handle>\n';
 
 export const RUN_HELP = `pancode run [flags] [--] "<task>"
 
@@ -119,6 +121,16 @@ Flags:
                             conservative cost estimate is under N
   --answers <file.yaml>     answer the questions only the author may answer (extension interviews, operator_only
                             ask_user questions) from this file; an unanswered one ends the run with exit 5 (see below)
+  --idempotency-key <key>   start this request at most once: the key is claimed before any model call, and starting it
+                            again returns the first run instead of running again; a different request under the same key
+                            is exit 2 (idempotency_conflict). Needs --output-format json (see below)
+  --idempotency-ttl <dur>   how long a keyed run is kept after it ends (default 24h, at most 596h). After that the key
+                            is forgotten: starting with it again is a new run, paid for again
+  --status key:<key>|handle:<handle>
+                            print a keyed run's status and start nothing; exit 1 when no such run is kept
+  --result handle:<handle>  print a keyed run's run_end document and exit with its code; exit 75 while it still runs.
+                            Only the submitter is given the handle, but this does not protect the result against other
+                            programs running as the same user: they can read the stored files
   --agent <recipe-id>       dispatch a fleet agent instead of the main agent
   --runtime <id>            require a configured connection using this runtime
   --tool-profile <name>     restrict dispatched-agent tools: minimal-local|science-local|full-agent
@@ -130,7 +142,8 @@ Flags:
   --skill <path>            make one explicit skill available for this run, repeatable
   --no-skills               disable skill discovery while still honoring --skill
 
-Run 'pancode help run --topics' for --cwd, sessions, --verify, --answers, no-op, --timeout and exit codes.
+Run 'pancode help run --topics' for --cwd, sessions, --verify, --answers, --idempotency-key, no-op, --timeout and exit
+codes.
 `;
 
 /** The run topics `pancode help run --topics` prints (SPEC 6.15). */
@@ -190,6 +203,36 @@ header or id so the file can be extended. Permission asks stay denied. A file
 that cannot be read or fails validation is a usage error (exit 2) naming the
 file and the offending entry. Main agent only.
 
+--idempotency-key <key> makes a start safe to repeat. The accepted run writes
+one line to stderr before any model call:
+{"type":"run_accepted","schemaVersion":1,"handle":"...","repeated":false}. The
+same key with the same request (task, attachments, flags and directory) writes
+that line again with the same handle and "repeated":true, then answers as
+--result does: the first run's run_end line and exit code once it ended, else
+its status. An accepted run finishes and keeps its result even when its caller
+closes stdout or stderr. Limits, tools and retries apply as without a key.
+
+--status and --result print one {"type":"run_status"} line whose state is
+running, finished (with outcome and exitCode), died (the process ended without a
+result), unreachable (it was started on another host or container and has no
+result yet) or not_found. A run that was stopped, canceled or timed out is
+finished with that outcome. None of these runs again under its key while it is
+kept, and once accepted a refusal is kept too: use a new key to try again.
+--result exits 75 for running and unreachable, 1 for died and not_found.
+
+A keyed run is kept for --idempotency-ttl after it ends or dies; a running one is
+never dropped, and an unreachable one is kept for at least 5 minutes after its
+last sign of life. After that --status and --result no longer find it, the next
+keyed start deletes its files, and its key starts a new run. A host suspended for
+longer than a short --idempotency-ttl can lose its claim to a start on another
+host. On macOS and Windows a dead run whose process id was reused can read as
+running.
+
+The key reads only the status. The result needs the random handle, so a key may
+be logged and a handle should not be. Keys belong to one state directory, whose
+keyed-runs/ files are readable only by your account, and so by every program
+running as you.
+
 The main agent's terminal frame records safety refusals under
 safety.blockedAttempts, tool guard blocks under safety.guardBlockedAttempts,
 the asks the safety judge allowed under safety.judgeAllowedAttempts (each
@@ -231,11 +274,15 @@ tool event in the stream.
 `;
 
 /**
- * Answer `run --help` without loading the run command's module graph, so leaf help comes back about as fast as the
- * other leaves'. Returns null when the arguments ask for a run.
+ * Answer `run --help`, `--status` and `--result` without loading the run command's module graph, so leaf help comes back
+ * about as fast as the other leaves' and a lookup writes nothing, the compile cache included. Returns null when the
+ * arguments ask for a run.
  */
 export function answerRunHelp(args: ReadonlyArray<string>): number | null {
-	if (!parseRunCliArgs(args).help) return null;
+	const { help, lookup } = parseRunCliArgs(args);
+	if (lookup === undefined && !help) return null;
+	handleRunStdoutErrors((code) => process.exit(code));
+	if (lookup !== undefined) return answerRunLookup(lookup);
 	process.stdout.write(RUN_HELP);
 	return 0;
 }

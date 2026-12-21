@@ -262,7 +262,8 @@ function findInNamespace(pidNs: string, pid: number, birthToken: string | null):
 /**
  * Whether a recorded owner still runs: `alive`, `gone`, or `unknown` when it cannot be probed from here. Another host
  * is unknown. On this host a record from another boot is gone. A record from our own pid namespace, or one from a
- * host whose /proc names no namespace, takes the pid and birth-token probe. A record from another namespace (an
+ * host whose /proc names no namespace, takes the pid and birth-token probe, and one that exited but was never reaped
+ * is gone. A record from another namespace (an
  * Apptainer `--pid`/`--containall` container, or the host seen from inside one) is never judged by a local pid: its
  * pid is looked up inside that namespace when the namespace is visible here, and is unknown otherwise.
  */
@@ -274,6 +275,8 @@ export function ownerState(owner: OwnerIdentity): OwnerState {
 		const found = findInNamespace(owner.pidNs, owner.pid, owner.birthToken);
 		if (found.hostPid === null) return found.visible ? "gone" : "unknown";
 		pid = found.hostPid;
+	} else if (processIsZombie(pid)) {
+		return "gone";
 	}
 	if (!processAlive(pid)) return "gone";
 	if (owner.birthToken === null) return "alive";

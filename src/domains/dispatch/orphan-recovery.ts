@@ -128,7 +128,6 @@ function workerPidAlive(row: RunEnvelope, localHost: string, localPidNs: string 
 		if (state === "gone") return false;
 		if (state === "unknown") return true;
 		const samePidNs = !row.owner.pidNs || localPidNs === null || row.owner.pidNs === localPidNs;
-		if (samePidNs && processIsZombie(row.pid)) return false;
 		if (row.pidBirthToken == null && samePidNs) {
 			const startedAtMs = processStartedAtMs(row.pid);
 			const anchorMs = Date.parse(row.heartbeatAt ?? row.startedAt);
@@ -280,11 +279,9 @@ export function recoverAbandonedRuns(ledger: RunRegistry, options: RunRecoveryOp
 		if (row.owner !== undefined) {
 			const state = ownerState(row.owner);
 			if (state === "unknown") continue;
-			const samePidNs = !row.owner.pidNs || localPidNs === null || row.owner.pidNs === localPidNs;
-			const ownerAlive = state === "alive" && (!samePidNs || !processIsZombie(row.owner.pid));
 			// Spare rows owned by a live sibling orchestrator, and any row owned by this live process that has no worker pid yet.
 			// When this process tests recovery on its own row with a dead worker pid patched in, fall through to the worker pid check.
-			if (ownerAlive && (row.pid === null || !ownerIsThisProcess(row.owner))) continue;
+			if (state === "alive" && (row.pid === null || !ownerIsThisProcess(row.owner))) continue;
 		} else if (row.identity !== undefined && row.identity.host !== localHost) {
 			continue;
 		}

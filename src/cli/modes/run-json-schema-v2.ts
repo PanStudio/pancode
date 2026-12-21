@@ -32,7 +32,7 @@ export const RUN_RESULT_SCHEMA_VERSION = 3;
  * Every cause code, in precedence order. The first fact present sets the exit code; `causes[]` lists every fact,
  * winner first. `not_started` covers a request refused before any work (usage, configuration, admission), and
  * `run_failed` a failure no narrower code names. `flag_conflict`, `not_configured`, `session_live` (the resumed
- * session is open in another process) and `io` (a path the run needs cannot be opened) are the pre-work refusals with a
+ * session is open in another process), `idempotency_conflict` (the key belongs to a different request) and `io` (a path the run needs cannot be opened) are the pre-work refusals with a
  * narrower name of their own. `context_overflow` is a run the context window ended: the post-tool guard or overflow
  * recovery could not make the request fit. `exploration_stalled` is an unattended run the read-streak decision gate
  * ended: it kept reading after every note and two refused rounds.
@@ -55,6 +55,7 @@ const CAUSE_ORDER = [
 	"not_configured",
 	"schema_unsupported",
 	"session_live",
+	"idempotency_conflict",
 	"io",
 	"not_started",
 	"unscripted",
@@ -139,6 +140,7 @@ function exitCodeFor(cause: RunCause): number {
 		case "not_configured":
 		case "schema_unsupported":
 		case "session_live":
+		case "idempotency_conflict":
 		case "io":
 		case "not_started":
 			return EXIT_CODES.notStarted;
