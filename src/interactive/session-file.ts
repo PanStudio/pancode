@@ -315,7 +315,7 @@ export function createSessionFileRecorder(deps: {
 	cwd: string;
 	now?: () => Date;
 	warn?: (line: string) => void;
-	onLiveChange?: (sessionId: string | null, activity: LiveSessionActivity, sessionName: string | null) => void;
+	onLiveChange?: (activity: LiveSessionActivity, sessionName: string | null) => void;
 }): SessionFileRecorder {
 	let done = false;
 	let warned = false;
@@ -371,7 +371,7 @@ export function createSessionFileRecorder(deps: {
 		pendingInput: { queued: pendingInput.queued, queuedTurns: pendingInput.queuedTurns },
 	});
 	const notifyLive = (snapshot: ExitSummarySnapshot | null, effectiveSince: string): void => {
-		deps.onLiveChange?.(snapshot?.sessionId ?? null, buildActivity(effectiveSince), snapshot?.sessionName ?? null);
+		deps.onLiveChange?.(buildActivity(effectiveSince), snapshot?.sessionName ?? null);
 	};
 	const writeLive = (): void => {
 		const snapshot = readSnapshot();

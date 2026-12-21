@@ -2,8 +2,8 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 /** Which repository a read-only guardian may observe, and the grant file that says so (#103). */
 
-import { closeSync, fstatSync, openSync, readFileSync } from "node:fs";
-import { isAbsolute } from "node:path";
+import { closeSync, existsSync, fstatSync, openSync, readFileSync } from "node:fs";
+import { isAbsolute, join } from "node:path";
 import { canonicalProjectRoot, repositoryRoot } from "./project-root.js";
 import { isRecord } from "./type-guards.js";
 
@@ -23,6 +23,8 @@ export function grantedRepository(grantFile: string, cwd: string): string | null
 		const grant: unknown = JSON.parse(readOwnerOnlyFile(grantFile));
 		if (!isRecord(grant) || Object.keys(grant).length !== 1) return null;
 		if (typeof grant.repository !== "string" || !isAbsolute(grant.repository)) return null;
+		// `repositoryOf` climbs past a missing path, so a removed nested clone would resolve to the repository around it.
+		if (!existsSync(join(grant.repository, ".git"))) return null;
 		const repository = repositoryOf(cwd);
 		return repository === repositoryOf(grant.repository) ? repository : null;
 	} catch {

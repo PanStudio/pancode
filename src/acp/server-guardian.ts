@@ -6,6 +6,9 @@
  * Rows are computed from records PanCode already keeps, the live session records and the run ledger, so no session
  * publishes for it or pays for it. An update is the difference between two reads. Sequence numbers belong to the
  * connection: a client that reconnects takes a fresh snapshot and matches rows by id, state and `since`.
+ *
+ * Deleting a linked worktree outside the main checkout reports its rows as removed, since nothing left on disk names its
+ * repository. A run waiting on a permission answer reads `working`, since the ledger does not record the wait.
  */
 
 import { join } from "node:path";
@@ -13,11 +16,16 @@ import { isDeepStrictEqual } from "node:util";
 import { readPancodeVersionLabel } from "../core/build-info.js";
 import { grantedRepository, repositoryOf } from "../core/guardian-scope.js";
 import { sha256Hex } from "../core/hash.js";
-import { ownerState } from "../core/process-identity.js";
+import { type OwnerIdentity, ownerIdentity, ownerState, processIsZombie } from "../core/process-identity.js";
 import { pancodeStatePath } from "../core/xdg.js";
 import { type LedgerSnapshot, readLedgerSnapshot } from "../domains/dispatch/state.js";
 import type { RunEnvelope } from "../domains/dispatch/types.js";
-import { type LiveSessionRecord, listLiveSessions, ownerOnThisHost } from "../lib/heartbeat/heartbeat.js";
+import {
+	type LiveSessionRecord,
+	type LiveSessionView,
+	listLiveSessions,
+	ownerOnThisHost,
+} from "../lib/heartbeat/heartbeat.js";
 import type { AcpJsonRpcPeerTransport } from "./transport.js";
 
 const GUARDIAN_META_KEY = "pancode/guardian";
@@ -38,7 +46,7 @@ type GuardianState = "queued" | "working" | "waiting" | "stopped" | "cancelled" 
 interface GuardianRow {
 	/** `ses_` or `run_`, then a hash of the record's random id. */
 	id: string;
-	/** The session or run that started this one; it may be closed or outside the grant, and then has no row. */
+	/** The session or run that started this one, unless its own record lies outside the grant. A closed one has no row. */
 	parentId?: string;
 	/** Runs only: 0 for the first attempt. */
 	attempt?: number;
@@ -74,8 +82,19 @@ function runState(run: RunEnvelope, stale: boolean): Pick<GuardianRow, "state" |
 		return { state, since: endedAt };
 	}
 	if (!stale && status === "queued") return { state: "queued", since: startedAt };
-	if (!stale && status === "running") return { state: "working", since: startedAt };
+	if (!stale && status === "running") return { state: "working", since: run.timing?.workerSpawnedAt ?? startedAt };
 	return { state: "stale", since: run.heartbeatAt ?? startedAt };
+}
+
+/** An owner killed but not reaped yet still answers a pid probe; its pid means something only in our own namespace. */
+function sessionOwnerGone(view: LiveSessionView): boolean {
+	const state = ownerOnThisHost(view);
+	return state === "gone" || (state === "alive" && processIsZombie(view.record.pid));
+}
+
+function runOwnerGone(owner: OwnerIdentity): boolean {
+	const state = ownerState(owner);
+	return state === "gone" || (state === "alive" && owner.pidNs === ownerIdentity().pidNs && processIsZombie(owner.pid));
 }
 
 function readRows(repository: string, stateDir: string, ledger: LedgerSnapshot): Map<string, GuardianRow> {
@@ -85,13 +104,17 @@ function readRows(repository: string, stateDir: string, ledger: LedgerSnapshot):
 		return repositories.get(cwd) === repository;
 	};
 	const rows = new Map<string, GuardianRow>();
+	const outside = new Set<string>();
 	const staleSessions = new Set<string>();
 	for (const view of listLiveSessions(Date.now(), join(stateDir, "live")).sessions) {
 		const { record } = view;
-		const stale = view.stale || ownerOnThisHost(view) === "gone";
+		const stale = view.stale || sessionOwnerGone(view);
 		if (stale) staleSessions.add(record.id);
-		if (!inRepository(record.cwd)) continue;
 		const id = opaqueId("ses", record.id);
+		if (!inRepository(record.cwd)) {
+			outside.add(id);
+			continue;
+		}
 		const parent = record.createdBy?.slice("session:".length);
 		rows.set(id, {
 			id,
@@ -100,13 +123,16 @@ function readRows(repository: string, stateDir: string, ledger: LedgerSnapshot):
 		});
 	}
 	for (const run of ledger.runs) {
-		if (!inRepository(run.cwd)) continue;
 		const id = opaqueId("run", run.id);
+		if (!inRepository(run.cwd)) {
+			outside.add(id);
+			continue;
+		}
 		const parentRunId = run.lineage?.parentRunId ?? null;
 		const stale =
 			run.endedAt === null &&
 			((run.sessionId !== null && staleSessions.has(run.sessionId)) ||
-				(run.owner !== undefined && ownerState(run.owner) === "gone"));
+				(run.owner !== undefined && runOwnerGone(run.owner)));
 		rows.set(id, {
 			id,
 			...(parentRunId !== null
@@ -117,6 +143,9 @@ function readRows(repository: string, stateDir: string, ledger: LedgerSnapshot):
 			attempt: run.lineage?.attempt ?? 0,
 			...runState(run, stale),
 		});
+	}
+	for (const row of rows.values()) {
+		if (row.parentId !== undefined && outside.has(row.parentId)) delete row.parentId;
 	}
 	return rows;
 }
