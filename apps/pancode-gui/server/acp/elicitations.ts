@@ -18,16 +18,8 @@ const MAX_WAITING = 8;
 type Waiting = {
 	elicitationId: string;
 	prompt: ElicitationPrompt;
-	resolveOnce: (result: ElicitationResult) => void;
-	inflightDirect: number;
-	withdrawnByHost: boolean;
+	resolve: (result: ElicitationResult) => void;
 };
-
-export interface DirectElicitationAttempt {
-	readonly guiId: string;
-	readonly elicitationId: string;
-	readonly result: ElicitationResult;
-}
 
 export interface ElicitationOutcomeNotice {
 	readonly server: string;
@@ -67,46 +59,21 @@ export class Elicitations {
 			requestedAt: new Date().toISOString(),
 		} as ElicitationPrompt;
 		return new Promise((resolve) => {
-			let transportResolved = false;
-			const resolveOnce = (result: ElicitationResult) => {
-				if (transportResolved) return;
-				transportResolved = true;
-				resolve(result);
-			};
-			this.waiting.push({ elicitationId, prompt, resolveOnce, inflightDirect: 0, withdrawnByHost: false });
+			this.waiting.push({ elicitationId, prompt, resolve });
 			if (this.waiting.length === 1) this.changed(this.current());
 		});
 	}
 	/**
-	 * Validates an elicitation submission without consuming the pending prompt, tracking an in-flight
-	 * `_pancode/control/elicitation/answer` RPC so refusals keep the exact pending prompt ID open.
+	 * The host took this screen's `_pancode/control/elicitation/answer`: the prompt clears, its parked transport request
+	 * ends as cleanup rather than as a second answer, and the host's cancel notice names the outcome.
 	 */
-	beginDirectAnswer(id: string, submission: ElicitationSubmission): DirectElicitationAttempt {
-		const { entry, result } = this.prepareAnswer(id, submission);
-		entry.inflightDirect += 1;
-		return { guiId: id, elicitationId: entry.elicitationId, result };
+	answerAccepted(entry: Waiting) {
+		if (!this.waiting.includes(entry)) return;
+		this.awaitingOutcome.set(entry.elicitationId, entry);
+		this.settle(entry, { action: "cancel" });
 	}
-	/**
-	 * Coordinates completion of `_pancode/control/elicitation/answer` with host `_pancode/elicitation/cancel`:
-	 * - Accepted (`ok: true`): removes the exact prompt, closes the parked transport once as `cancel`
-	 *   transport cleanup (never issuing a second decision), and awaits host withdrawal outcome by `elicitationId`.
-	 * - Refused/failed (`ok: false`): leaves the pending prompt open in `this.waiting`.
-	 */
-	finishDirectAnswer(attempt: DirectElicitationAttempt, accepted: boolean) {
-		const entry = this.waiting.find((item) => item.prompt.id === attempt.guiId);
-		if (!entry) return;
-		entry.inflightDirect = Math.max(0, entry.inflightDirect - 1);
-		if (!accepted) return;
-		this.removeEntry(entry);
-		entry.resolveOnce({ action: "cancel" });
-		if (!entry.withdrawnByHost) {
-			this.awaitingOutcome.set(entry.elicitationId, entry);
-		}
-	}
-	private prepareAnswer(
-		id: string,
-		submission: ElicitationSubmission,
-	): { readonly entry: Waiting; readonly result: ElicitationResult } {
+	/** Checks a submission against the oldest prompt, leaving the prompt open. */
+	prepareAnswer(id: string, submission: ElicitationSubmission): { entry: Waiting; result: ElicitationResult } {
 		const head = this.waiting[0];
 		if (!head || head.prompt.id !== id) throw new AppProblem("conflict", "This MCP request is no longer waiting.");
 		if (!Value.Check(ElicitationSubmission, submission))
@@ -130,15 +97,8 @@ export class Elicitations {
 		const waiting = this.waiting;
 		this.waiting = [];
 		if (waiting.length > 0) this.changed(null);
-		for (const entry of waiting) {
-			entry.withdrawnByHost = true;
-			entry.resolveOnce({ action: "cancel" });
-		}
-		for (const [elicitationId, awaiting] of [...this.awaitingOutcome]) {
-			this.awaitingOutcome.delete(elicitationId);
-			awaiting.withdrawnByHost = true;
-			awaiting.resolveOnce({ action: "cancel" });
-		}
+		for (const entry of waiting) entry.resolve({ action: "cancel" });
+		this.awaitingOutcome.clear();
 	}
 	withdraw(sessionId: string, value: unknown): void {
 		const withdrawn = Value.Clean(ElicitationWithdrawal, structuredClone(value));
@@ -148,10 +108,9 @@ export class Elicitations {
 			this.awaitingOutcome.get(withdrawn.elicitationId);
 		if (!entry) return;
 		this.awaitingOutcome.delete(withdrawn.elicitationId);
-		entry.withdrawnByHost = true;
 		this.removeEntry(entry);
 		// Close the parked transport request once as transport cleanup; never emit a second decision.
-		entry.resolveOnce({ action: "cancel" });
+		entry.resolve({ action: "cancel" });
 		this.onOutcome({
 			server: entry.prompt.server,
 			settled: withdrawn.settled === true,
@@ -168,7 +127,6 @@ export class Elicitations {
 	}
 	private settle(entry: Waiting, result: ElicitationResult) {
 		this.removeEntry(entry);
-		entry.withdrawnByHost = true;
-		entry.resolveOnce(result);
+		entry.resolve(result);
 	}
 }

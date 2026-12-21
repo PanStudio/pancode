@@ -117,6 +117,7 @@ import { ACP_CONTEXT_STATUS_METHOD, DEFAULT_SETTINGS } from "../pancode/http-shi
 import { withLedgerDisplay } from "../services/context-display.js";
 import type { EventHub } from "../services/event-hub.js";
 import { AppProblem, projected } from "../services/problem.js";
+import type { BoundHostGrant } from "../services/session-control.js";
 import type { WorkspaceService } from "../services/workspaces.js";
 import type { AppFiles } from "../state/files.js";
 import type { Entry } from "./child-entry.js";
@@ -468,7 +469,7 @@ export class Supervisor {
 		text: string,
 		images: ReadonlyArray<TurnImage> = [],
 		files: ReadonlyArray<TurnFile> = [],
-		control?: { readonly linkId: string; readonly grantId: string },
+		control?: BoundHostGrant,
 	) {
 		const entry = this.entries.get(id);
 		if (!entry || entry.closing || this.snapshot(id).state !== "open")
@@ -534,22 +535,47 @@ export class Supervisor {
 		entry.activeAt = performance.now();
 		return entry;
 	}
-	private requireControl(
-		entry: Entry,
-		control: { readonly linkId: string; readonly grantId: string } | undefined,
-	): { readonly linkId: string; readonly grantId: string } | undefined {
-		if (!entry.client.capabilities.control) return control;
-		if (!control) {
+	private requireGrant(control: BoundHostGrant | undefined): BoundHostGrant {
+		if (!control)
 			throw new AppProblem("conflict", "A current host control grant is required for this action.", undefined, undefined, {
 				controlRefusal: true,
 			});
-		}
 		return control;
 	}
-	private controlMeta(
+	private requireControl(entry: Entry, control: BoundHostGrant | undefined): BoundHostGrant | undefined {
+		return entry.client.capabilities.control ? this.requireGrant(control) : control;
+	}
+	/** Puts one answer to the host, which decides it for every screen; throws unless the host took it. */
+	private async decideOnHost(
+		id: string,
 		entry: Entry,
-		control: { readonly linkId: string; readonly grantId: string } | undefined,
-	): Record<string, unknown> {
+		grant: BoundHostGrant,
+		method: string,
+		what: string,
+		answer: Record<string, unknown>,
+	) {
+		const raw = await entry.client.request<unknown>(method, {
+			sessionId: id,
+			linkId: grant.linkId,
+			grantId: grant.grantId,
+			...answer,
+		});
+		const settled = projected(
+			AcpControlDecisionResultSchema,
+			raw,
+			"upstream_acp",
+			`PanCode returned an invalid host ${what} decision result.`,
+		);
+		if (!settled.ok)
+			throw new AppProblem(
+				"conflict",
+				settled.reason,
+				undefined,
+				undefined,
+				settled.code === "stale-request" ? {} : { controlRefusal: true },
+			);
+	}
+	private controlMeta(entry: Entry, control: BoundHostGrant | undefined): Record<string, unknown> {
 		const required = this.requireControl(entry, control);
 		return required !== undefined ? { _meta: { [ACP_CONTROL_META_KEY]: required } } : {};
 	}
@@ -559,12 +585,7 @@ export class Supervisor {
 			throw new AppProblem("conflict", "This runtime does not expose operator interviews over ACP.");
 		return entry.interviews?.current() ?? null;
 	}
-	async answerInterview(
-		id: string,
-		roundId: string,
-		submission: InterviewSubmission,
-		control?: { readonly linkId: string; readonly grantId: string },
-	) {
+	async answerInterview(id: string, roundId: string, submission: InterviewSubmission, control?: BoundHostGrant) {
 		const entry = this.active(id);
 		if (!entry.client.capabilities.interviews || !entry.interviews)
 			throw new AppProblem("conflict", "This runtime does not expose operator interviews over ACP.");
@@ -573,49 +594,16 @@ export class Supervisor {
 			entry.interviews.answer(roundId, submission);
 			return {};
 		}
-		const required = this.requireControl(entry, control);
-		if (!required) {
-			throw new AppProblem(
-				"conflict",
-				"A current host control grant is required to answer interviews.",
-				undefined,
-				undefined,
-				{ controlRefusal: true },
-			);
-		}
-		const attempt = entry.interviews.beginDirectAnswer(roundId, submission);
-		let accepted = false;
-		try {
-			if (!attempt.interviewId) {
-				throw new AppProblem("conflict", "This interview round does not carry a host interview identifier.");
-			}
-			const raw = await entry.client.request<unknown>(controlCap.answerInterview, {
-				sessionId: id,
-				interviewId: attempt.interviewId,
-				linkId: required.linkId,
-				grantId: required.grantId,
-				...(attempt.result.cancelled ? { cancelled: true } : { answers: attempt.result.answers }),
-			});
-			const settled = projected(
-				AcpControlDecisionResultSchema,
-				raw,
-				"upstream_acp",
-				"PanCode returned an invalid host interview decision result.",
-			);
-			if (!settled.ok) {
-				throw new AppProblem(
-					"conflict",
-					settled.reason,
-					undefined,
-					undefined,
-					settled.code === "stale-request" ? {} : { controlRefusal: true },
-				);
-			}
-			accepted = true;
-			return {};
-		} finally {
-			entry.interviews.finishDirectAnswer(attempt, accepted);
-		}
+		const grant = this.requireGrant(control);
+		const { pending, result } = entry.interviews.prepareAnswer(roundId, submission);
+		if (!pending.round.interviewId)
+			throw new AppProblem("conflict", "This interview round does not carry a host interview identifier.");
+		await this.decideOnHost(id, entry, grant, controlCap.answerInterview, "interview", {
+			interviewId: pending.round.interviewId,
+			...(result.cancelled ? { cancelled: true } : { answers: result.answers }),
+		});
+		entry.interviews.answerAccepted(pending);
+		return {};
 	}
 	elicitation(id: string) {
 		const entry = this.active(id);
@@ -623,12 +611,7 @@ export class Supervisor {
 			throw new AppProblem("conflict", "This runtime does not put MCP elicitations to the GUI.");
 		return entry.elicitations?.current() ?? null;
 	}
-	async answerElicitation(
-		id: string,
-		promptId: string,
-		submission: ElicitationSubmission,
-		control?: { readonly linkId: string; readonly grantId: string },
-	) {
+	async answerElicitation(id: string, promptId: string, submission: ElicitationSubmission, control?: BoundHostGrant) {
 		const entry = this.active(id);
 		if (!entry.client.capabilities.elicitation || !entry.elicitations)
 			throw new AppProblem("conflict", "This runtime does not put MCP elicitations to the GUI.");
@@ -643,53 +626,16 @@ export class Supervisor {
 				"Host-adjudicated MCP elicitation decisions are not supported by this PanCode runtime.",
 			);
 		}
-		const required = this.requireControl(entry, control);
-		if (!required) {
-			throw new AppProblem(
-				"conflict",
-				"A current host control grant is required to decide MCP elicitations.",
-				undefined,
-				undefined,
-				{ controlRefusal: true },
-			);
-		}
-		const attempt = entry.elicitations.beginDirectAnswer(promptId, submission);
-		let accepted = false;
-		try {
-			const raw = await entry.client.request<unknown>(controlCap.answerElicitation, {
-				sessionId: id,
-				elicitationId: attempt.elicitationId,
-				linkId: required.linkId,
-				grantId: required.grantId,
-				response: attempt.result,
-			});
-			const settled = projected(
-				AcpControlDecisionResultSchema,
-				raw,
-				"upstream_acp",
-				"PanCode returned an invalid host elicitation decision result.",
-			);
-			if (!settled.ok) {
-				throw new AppProblem(
-					"conflict",
-					settled.reason,
-					undefined,
-					undefined,
-					settled.code === "stale-request" ? {} : { controlRefusal: true },
-				);
-			}
-			accepted = true;
-			return {};
-		} finally {
-			entry.elicitations.finishDirectAnswer(attempt, accepted);
-		}
+		const grant = this.requireGrant(control);
+		const { entry: waiting, result } = entry.elicitations.prepareAnswer(promptId, submission);
+		await this.decideOnHost(id, entry, grant, controlCap.answerElicitation, "elicitation", {
+			elicitationId: waiting.elicitationId,
+			response: result,
+		});
+		entry.elicitations.answerAccepted(waiting);
+		return {};
 	}
-	async decide(
-		id: string,
-		permissionId: string,
-		decision: PermissionDecision,
-		control?: { readonly linkId: string; readonly grantId: string },
-	) {
+	async decide(id: string, permissionId: string, decision: PermissionDecision, control?: BoundHostGrant) {
 		const entry = this.active(id);
 		const permissions = entry.permissions;
 		if (!permissions) throw new AppProblem("conflict", "This session has no approval waiting.");
@@ -698,51 +644,18 @@ export class Supervisor {
 			permissions.decide(permissionId, decision);
 			return {};
 		}
-		const required = this.requireControl(entry, control);
-		if (!required) {
-			throw new AppProblem(
-				"conflict",
-				"A current host control grant is required to decide approvals.",
-				undefined,
-				undefined,
-				{ controlRefusal: true },
-			);
-		}
-		const attempt = permissions.beginDirectDecision(permissionId, decision);
-		let accepted = false;
-		try {
-			if (!attempt.hostRequestId) {
-				throw new AppProblem("conflict", "This approval request does not carry a host request identifier.");
-			}
-			const raw = await entry.client.request<unknown>(controlCap.decidePermission, {
-				sessionId: id,
-				requestId: attempt.hostRequestId,
-				optionId: attempt.optionId,
-				linkId: required.linkId,
-				grantId: required.grantId,
-			});
-			const settled = projected(
-				AcpControlDecisionResultSchema,
-				raw,
-				"upstream_acp",
-				"PanCode returned an invalid host approval decision result.",
-			);
-			if (!settled.ok) {
-				throw new AppProblem(
-					"conflict",
-					settled.reason,
-					undefined,
-					undefined,
-					settled.code === "stale-request" ? {} : { controlRefusal: true },
-				);
-			}
-			accepted = true;
-			return {};
-		} finally {
-			permissions.finishDirectDecision(attempt, accepted);
-		}
+		const grant = this.requireGrant(control);
+		const { pending, optionId } = permissions.prepareDecision(permissionId, decision);
+		if (!pending.hostRequestId)
+			throw new AppProblem("conflict", "This approval request does not carry a host request identifier.");
+		await this.decideOnHost(id, entry, grant, controlCap.decidePermission, "approval", {
+			requestId: pending.hostRequestId,
+			optionId,
+		});
+		permissions.decisionAccepted(pending);
+		return {};
 	}
-	async cancel(id: string, turnId: string, control?: { readonly linkId: string; readonly grantId: string }) {
+	async cancel(id: string, turnId: string, control?: BoundHostGrant) {
 		const entry = this.active(id);
 		const required = this.requireControl(entry, control);
 		// Only the running turn can be stopped. Answering a stale id with success would tell the
@@ -766,7 +679,7 @@ export class Supervisor {
 		return {};
 	}
 	/** A stop the agent has not confirmed keeps the session: a busy agent answering late is normal. */
-	async cancelEntry(entry: Entry, control?: { readonly linkId: string; readonly grantId: string }) {
+	async cancelEntry(entry: Entry, control?: BoundHostGrant) {
 		try {
 			await entry.client.request(
 				ACP_SESSION_CANCEL_METHOD,
@@ -889,11 +802,7 @@ export class Supervisor {
 			throw new AppProblem("conflict", "This turn is waiting for a slot. It can take a message once it starts.");
 		return entry;
 	}
-	async steer(
-		id: string,
-		body: Static<typeof SteerRequest>,
-		control?: { readonly linkId: string; readonly grantId: string },
-	) {
+	async steer(id: string, body: Static<typeof SteerRequest>, control?: BoundHostGrant) {
 		const entry = this.steering(id);
 		const controlMeta = this.controlMeta(entry, control);
 		const previous = entry.queueEmpty;
@@ -920,7 +829,7 @@ export class Supervisor {
 		if (version === entry.queueVersion) entry.queueEmpty = result.steer.length + result.followUp.length === 0;
 		return result;
 	}
-	async clearQueue(id: string, control?: { readonly linkId: string; readonly grantId: string }) {
+	async clearQueue(id: string, control?: BoundHostGrant) {
 		const entry = this.steering(id);
 		const controlMeta = this.controlMeta(entry, control);
 		const version = ++entry.queueVersion;
@@ -934,11 +843,7 @@ export class Supervisor {
 		if (version === entry.queueVersion) entry.queueEmpty = true;
 		return result;
 	}
-	async editQueue(
-		id: string,
-		body: Static<typeof QueueEditRequest>,
-		control?: { readonly linkId: string; readonly grantId: string },
-	) {
+	async editQueue(id: string, body: Static<typeof QueueEditRequest>, control?: BoundHostGrant) {
 		const entry = this.steering(id);
 		const controlMeta = this.controlMeta(entry, control);
 		const queue = entry.client.capabilities.queue;
@@ -955,7 +860,7 @@ export class Supervisor {
 	 * a turn ends the child, so the line is recorded as a turn of its own: the frames land in it and
 	 * Stop cancels it like any other.
 	 */
-	shell(id: string, body: Static<typeof ShellRequest>, control?: { readonly linkId: string; readonly grantId: string }) {
+	shell(id: string, body: Static<typeof ShellRequest>, control?: BoundHostGrant) {
 		const entry = this.entries.get(id);
 		if (!entry || entry.closing || this.snapshot(id).state !== "open")
 			throw new AppProblem("conflict", "Session is not available for a shell line.");
@@ -1018,7 +923,7 @@ export class Supervisor {
 			});
 		return { turnId };
 	}
-	interrupt(id: string, reason?: string, control?: { readonly linkId: string; readonly grantId: string }) {
+	interrupt(id: string, reason?: string, control?: BoundHostGrant) {
 		const entry = this.steering(id);
 		const controlMeta = this.controlMeta(entry, control);
 		return this.projected(
@@ -1032,11 +937,7 @@ export class Supervisor {
 			InterruptResult,
 		);
 	}
-	steerDispatchRun(
-		id: string,
-		body: Static<typeof DispatchSteerRequest>,
-		control?: { readonly linkId: string; readonly grantId: string },
-	) {
+	steerDispatchRun(id: string, body: Static<typeof DispatchSteerRequest>, control?: BoundHostGrant) {
 		const entry = this.steering(id);
 		const controlMeta = this.controlMeta(entry, control);
 		if (!entry.client.capabilities.steering?.dispatch)
@@ -1404,11 +1305,7 @@ export class Supervisor {
 			),
 		};
 	}
-	async invokeCommand(
-		id: string,
-		body: Static<typeof CommandRequest>,
-		control?: { readonly linkId: string; readonly grantId: string },
-	) {
+	async invokeCommand(id: string, body: Static<typeof CommandRequest>, control?: BoundHostGrant) {
 		const entry = this.active(id);
 		const controlMeta = this.controlMeta(entry, control);
 		if (!entry.client.capabilities.commands)
