@@ -912,8 +912,9 @@ export async function withRunResultV2(request: RunResultV2Request, run: () => Pr
 		if (out.exitCode !== exitCode) process.exitCode = out.exitCode;
 		if (written || isStdoutDead()) return;
 		written = true;
-		const failed = writeStdoutAtExit(out.lines);
-		if (failed !== null) process.exitCode = failed;
+		// Queued stream frames a slow reader never took leave a half-written line, so the result starts on its own.
+		const failed = writeStdoutAtExit(process.stdout.writableLength > 0 ? `\n${out.lines}` : out.lines);
+		if (failed !== null && out.exitCode === 0) process.exitCode = failed;
 	};
 	const finish = async (code: number): Promise<number> => {
 		// `-o` is written only on success, and `--exit-code` decides success, so the mapping comes first.
