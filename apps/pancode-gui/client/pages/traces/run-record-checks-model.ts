@@ -181,6 +181,7 @@ const HOST_REASONS: Record<string, string> = {
 const NOT_RUN_REASONS: Record<string, string> = {
 	refused: "refused before launch",
 	unconfigured: "the check is not configured",
+	unavailable: "its toolchain is unavailable",
 	"spawn-failed": "its process could not start",
 	"nothing-changed": "nothing changed under it",
 	shutdown: "a shutdown stopped it before it finished",
@@ -249,19 +250,21 @@ function hostChecks(value: Sealed["hostVerification"]): CheckRow {
 			? ["success", "Passed", `Every declared check passed.${batch}${reuse}`]
 			: status === "rejected"
 				? ["fail", "Rejected", `A declared check rejected the result.${batch}`]
-				: status === "skipped"
-					? [
-							"neutral",
-							"Skipped",
-							(reason && HOST_REASONS[reason]) ?? `The declared checks did not run${reason ? ` (${reason})` : ""}.`,
-						]
-					: status === "not_implicated"
+				: status === "unavailable"
+					? ["warn", "Unavailable", `A declared check never ran because its toolchain is unavailable.${batch}`]
+					: status === "skipped"
 						? [
 								"neutral",
-								"Not charged",
-								`A declared check failed for the batch, and the failure was charged to another run.${batch}`,
+								"Skipped",
+								(reason && HOST_REASONS[reason]) ?? `The declared checks did not run${reason ? ` (${reason})` : ""}.`,
 							]
-						: ["unverified", status ?? "Not recorded", "This record carries a host check state this build does not know."];
+						: status === "not_implicated"
+							? [
+									"neutral",
+									"Not charged",
+									`A declared check failed for the batch, and the failure was charged to another run.${batch}`,
+								]
+							: ["unverified", status ?? "Not recorded", "This record carries a host check state this build does not know."];
 	return { key: "host", label: "Host checks", tone, word, meaning, source: HOST_SOURCE, items };
 }
 
