@@ -6,6 +6,7 @@ import { mkdirSync, readFileSync, realpathSync, symlinkSync, writeFileSync } fro
 import { delimiter, dirname, join, relative, resolve } from "node:path";
 import { afterEach, beforeEach, describe, it } from "node:test";
 import { projectDispatchedRunOutcome } from "../../src/cli/modes/headless-dispatched-runs.js";
+import { agentRunCompletion } from "../../src/cli/run-output.js";
 import { DEFAULT_SETTINGS } from "../../src/core/defaults.js";
 import { appendHostHandoffNotes } from "../../src/core/host-verification.js";
 import { sandboxAvailability } from "../../src/core/sandbox/availability.js";
@@ -14,6 +15,7 @@ import type { ObservedRunEffects, ResultContract } from "../../src/domains/agent
 import { stopSisterRepositoryRefreshes } from "../../src/domains/context/sister-repository.js";
 import type { DispatchContract } from "../../src/domains/dispatch/contract.js";
 import { compareHostVerificationBase, runHostVerification } from "../../src/domains/dispatch/host-verification.js";
+import { lintFormatScopeArgv } from "../../src/domains/dispatch/host-verification-scope.js";
 import { mergeWithheldDetail } from "../../src/domains/dispatch/merge-gate.js";
 import type { SpawnedWorker, SpawnedWorkerResult } from "../../src/domains/dispatch/worker-spawn.js";
 import { inspectRunEvidence } from "../../src/domains/evidence/run-evidence.js";
@@ -1238,6 +1240,10 @@ describe("host checks whose package manager is missing (#102)", () => {
 			strictEqual(landed.verification.state, "unverified");
 			strictEqual(landed.outcome, "succeeded", landed.outcomeDetail ?? "");
 			match(landed.outcomeDetail ?? "", WHY);
+			const completion = agentRunCompletion(landed);
+			strictEqual(completion.assessed, "partly_done");
+			deepStrictEqual(completion.facts, ["unavailable_check"]);
+			match(completion.unverified.join("\n"), WHY);
 			match(cards[0]?.question ?? "", WHY);
 			strictEqual(readFileSync(join(root, "input.txt"), "utf8"), "change 1\n");
 
@@ -1253,6 +1259,27 @@ describe("host checks whose package manager is missing (#102)", () => {
 		} finally {
 			await bundle.extension.stop?.();
 		}
+	});
+
+	it("rejects a check whose cwd is gone, which fails the spawn the way a missing manager does", async () => {
+		const { root } = pnpmProject();
+		const request = {
+			resolvedVerification: [pnpmTest(join(root, "gone"))],
+		} as unknown as Parameters<typeof runHostVerification>[0]["request"];
+		const verification = await runHostVerification({ runId: "gone", workerSuccessful: true, request });
+		strictEqual(verification?.status, "rejected", JSON.stringify(verification));
+	});
+
+	it("scopes a yarn or bun lint script to paths only when no script has the tool's name", () => {
+		const { root } = pnpmProject({ "package.json": '{"scripts":{"lint":"prettier --check ."}}' });
+		const scoped = (manager: string) => lintFormatScopeArgv({ argv: [manager, "run", "lint"], cwd: root });
+		deepStrictEqual(scoped("yarn"), ["yarn", "run", "prettier", "--check", "."]);
+		writeFileSync(
+			join(root, "package.json"),
+			'{"scripts":{"lint":"prettier --check .","prettier":"prettier --write ."}}',
+		);
+		deepStrictEqual([scoped("yarn"), scoped("bun")], [null, null]);
+		deepStrictEqual(scoped("pnpm"), ["pnpm", "exec", "prettier", "--check", "."]);
 	});
 
 	it("rejects for a check that ran and failed beside one that never ran, and says why its base replay could not", async (t) => {

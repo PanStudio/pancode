@@ -803,7 +803,7 @@ function classifyUnavailable(result: ToolResult, check: string, command: Readonl
 			"",
 		)
 		.replace(/^verify:\s*/u, "");
-	const unavailable = jsToolchainUnavailable(command, diagnostic);
+	const unavailable = jsToolchainUnavailable(command, diagnostic, result.details?.launched === true);
 	// Once a package manager starts, what its script prints is the check's own output, whatever it resembles.
 	const skipStartupHeuristic = jsPackageManagerOf(command) !== null && result.details?.launched === true;
 	const startup =

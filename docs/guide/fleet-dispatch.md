@@ -1560,7 +1560,10 @@ An unsuccessful worker records `hostVerification.status="skipped"` with
 its exit code, bounded output tail, and artifact path. A check whose process never
 started also records `notRun`: `refused` when a reproduce check's precondition refused
 it before launch, `unconfigured` when a sealed check carries no parameters, or
-`spawn-failed` when no process could be created. The sealed run-result object keeps that fact, so a check
+`spawn-failed` when no process could be created. A check whose npm, pnpm, yarn, bun
+or Node is missing or refuses to run records `notRun: "unavailable"` with the reason
+and remedy as its tail; the run then seals `hostVerification.status="unavailable"`
+and automatic landing is held. The sealed run-result object keeps that fact, so a check
 that never ran does not read as a plain failing exit. Each sealed check also
 keeps the tree head and fingerprint it judged and, for a judged check, a bounded
 report: the rule, tolerance, reference or baseline digest, payload digest, key
@@ -2397,7 +2400,7 @@ that the run's sealed scope verifies; evidence verification
 reports whether PanCode observed a check run through the `verify` tool (or marks the
 basis unknown/not applicable). A read-only Scout can therefore report `run_integrity=verified/seal` alongside
 `evidence_verification=not_applicable/read-only-agent`. Host verification is
-rendered independently as `host_verification=verified|rejected|skipped|not_implicated|not_requested`.
+rendered independently as `host_verification=verified|rejected|unavailable|skipped|not_implicated|not_requested`.
 A host-executed successful check projects onto canonical validation grounding as
 host-observed validator evidence. Briefing provenance and
 bounded `project_context` provenance are also rendered independently; neither

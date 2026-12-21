@@ -22,7 +22,7 @@ import { afterEach, beforeEach, describe, it, test } from "node:test";
 import type { AcpCommandHost } from "../../src/acp/commands.js";
 import { acpCommandControl } from "../../src/acp/commands.js";
 import { readSettings } from "../../src/core/config.js";
-import { resolveJsPackageManager, withNodeFallback } from "../../src/core/js-toolchain.js";
+import { jsToolchainUnavailable, resolveJsPackageManager, withNodeFallback } from "../../src/core/js-toolchain.js";
 import { SAFE_EXEC_DEFAULT_TIMEOUT_MS } from "../../src/core/safe-exec.js";
 import { sandboxAvailability } from "../../src/core/sandbox/availability.js";
 import { hostVerificationSandbox } from "../../src/core/sandbox/host-verification-sandbox.js";
@@ -1375,8 +1375,20 @@ describe("package-manager toolchain (#102)", () => {
 			);
 		}
 
+		// A main session's sandbox starts the check behind its egress launcher, which names itself in the shell's error.
+		match(
+			jsToolchainUnavailable(["pnpm", "run", "test"], "pancode-egress: 5: exec: pnpm: not found", true) ?? "",
+			/^pnpm was not found on PATH; install pnpm /u,
+		);
+
 		writeFileSync(join(root, "bin", "pnpm"), PNPM, { mode: 0o755 });
-		for (const script of ["echo 'bwrap: assertion failed'; exit 1", "exit 127", "echo ERR_PNPM_UNSUPPORTED; exit 1"]) {
+		for (const script of [
+			"echo 'bwrap: assertion failed'; exit 1",
+			"exit 127",
+			"echo ERR_PNPM_UNSUPPORTED; exit 1",
+			"echo spawn node ENOENT; exit 1",
+			"echo 'env: node: No such file or directory'; exit 127",
+		]) {
 			writeFileSync(join(root, "test.sh"), script);
 			const failed = await verifyTool.run({ check: "test" });
 			strictEqual(execution(failed), "failed", JSON.stringify(failed));

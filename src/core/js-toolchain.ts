@@ -85,24 +85,28 @@ export function withNodeFallback(env: NodeJS.ProcessEnv, execPath: string = proc
 	return { ...env, PATH: [...dirs, path.dirname(execPath)].join(path.delimiter) };
 }
 
-/** The first words of a failure to start a program: from the spawn itself, `env`, a sandbox launcher or the base replay. */
+/**
+ * The first words of a failure to start a program: from the spawn itself, a sandbox launcher or the base replay. `env`'s
+ * own is left out: {@link withNodeFallback} gives every manager a Node, so only a started script can print it.
+ */
 const LAUNCH_FAILURE =
-	/^(?:spawn |(?:\S*\/)?env: |bwrap: execvp |sandbox-exec: execvp\(\) of |(?:pancode-sandbox|base-check): (?:line )?\d+: (?:exec: )?|base preflight: )['‘"]?(?:\S*\/)?(npm|pnpm|yarn|bun|node)(?=['’":\s]).*/u;
+	/^(?:spawn |bwrap: execvp |sandbox-exec: execvp\(\) of |(?:pancode-[a-z]+|base-check): (?:line )?\d+: (?:exec: )?|base preflight: )['‘"]?(?:\S*\/)?(npm|pnpm|yarn|bun|node)(?=['’":\s]).*/u;
 
 /** pnpm's own refusal, before it starts a script; only its warnings can come first. */
-const PNPM_REFUSAL = /^(?:WARN\b.*\s+)*ERR_PNPM_UNSUPPORTED_ENGINE\b/u;
+const PNPM_REFUSAL = /^(?:WARN\b.*\n\s*)*ERR_PNPM_UNSUPPORTED_ENGINE\b/u;
 const PNPM_REFUSED_VERSION =
 	/Your (Node|pnpm) version is incompatible[\s\S]*?Expected version: (\P{Cc}{1,60})\r?\nGot: (\P{Cc}{1,40})/gu;
 
 /**
  * Why a failed npm, pnpm, yarn or bun command never started its script, and the remedy, as one clause. Null when it
- * started one, whose failure is then the check's own, and for any other command.
+ * started one, whose failure is then the check's own, and for any other command. `launched` says a process was created:
+ * a spawn error in its output is then a line its script printed.
  */
-export function jsToolchainUnavailable(argv: ReadonlyArray<string>, output: string): string | null {
+export function jsToolchainUnavailable(argv: ReadonlyArray<string>, output: string, launched: boolean): string | null {
 	const manager = jsPackageManagerOf(argv);
 	if (manager === null) return null;
 	const text = stripVTControlCharacters(output).trim();
-	const launch = LAUNCH_FAILURE.exec(text);
+	const launch = launched && text.startsWith("spawn ") ? null : LAUNCH_FAILURE.exec(text);
 	const missing = launch?.[1];
 	if (missing === "node" || missing === manager) {
 		const why = /EACCES|denied/iu.test(launch?.[0] ?? "") ? "is not executable" : "was not found on PATH";

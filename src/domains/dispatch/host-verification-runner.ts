@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+import { existsSync } from "node:fs";
 import { join, resolve } from "node:path";
 import { sha256Hex } from "../../core/hash.js";
 import { jsToolchainUnavailable, withNodeFallback } from "../../core/js-toolchain.js";
@@ -429,7 +430,11 @@ async function spawnResolvedCheck(
 		}
 	}
 	const { outcome, judgement } = chosen as NonNullable<typeof chosen>;
-	const unavailable = judgement.exitCode === 0 ? null : jsToolchainUnavailable(outcome.record.argv, outcome.rawOutput);
+	// A cwd that is gone fails the spawn with the manager's name too, and that is the check's failure.
+	const unavailable =
+		judgement.exitCode === 0 || !existsSync(resolvedCheck.cwd)
+			? null
+			: jsToolchainUnavailable(outcome.record.argv, outcome.rawOutput, outcome.launched);
 	if (unavailable !== null) {
 		return {
 			check: {

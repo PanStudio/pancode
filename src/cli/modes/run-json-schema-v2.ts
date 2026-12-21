@@ -426,7 +426,8 @@ export interface RunDispatchedRunV2 {
  * uncollected child run or an open task-board item is `partly_done`, and so is one whose last observation calls the
  * pool refused), and `state`, which is the assessment. A `run --agent` completion is read from the worker's sealed
  * receipt instead (CLI-P58): its sealed final answer is the declaration, and a `done` over a refused execute call that
- * left the run unverified is `partly_done` with fact `refused_check`.
+ * left the run unverified is `partly_done` with fact `refused_check`, as one is with fact `unavailable_check` when a
+ * host check's toolchain was missing.
  * Undeclared: `declared: false`, `claimed: null`, state `unknown`.
  */
 export interface RunCompletionV2 {
@@ -443,6 +444,7 @@ export interface RunCompletionV2 {
 		| "observation_budget"
 		| "missing_output"
 		| "refused_check"
+		| "unavailable_check"
 	>;
 	limitations: Array<{ what: string; why: string }>;
 	unverified: string[];

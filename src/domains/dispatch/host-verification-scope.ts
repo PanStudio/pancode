@@ -60,11 +60,22 @@ export function lintFormatScopeArgv(check: Pick<ResolvedCheck, "argv" | "cwd" | 
 	const [runner = "", verb, name, ...rest] = check.argv;
 	const manager = jsPackageManagerOf(check.argv);
 	if (manager === null || verb !== "run" || name === undefined || rest.length > 0) return null;
-	const segments = lintScriptSegments(check.cwd, name);
-	if (segments === null) return null;
-	// Yarn 1's `exec` drops the command's flags and paths; `run` reaches an installed binary in Yarn and Bun alike.
-	const exec = manager === "yarn" || manager === "bun" ? ["run"] : manager === "npm" ? ["exec", "--"] : ["exec"];
-	return [runner, ...exec, ...(segments[0] ?? [])];
+	const command = lintScriptSegments(check.cwd, name)?.[0];
+	if (command === undefined) return null;
+	// Yarn 1's `exec` drops the command's flags and paths; `run` reaches an installed binary in Yarn and Bun alike, unless
+	// a script has the tool's name, which could then write files.
+	const runs = manager === "yarn" || manager === "bun";
+	if (runs && packageScripts(check.cwd)[command[0] ?? ""] !== undefined) return null;
+	return [runner, ...(runs ? ["run"] : manager === "npm" ? ["exec", "--"] : ["exec"]), ...command];
+}
+
+function packageScripts(cwd: string): Record<string, unknown> {
+	try {
+		const manifest = JSON.parse(readFileSync(join(cwd, "package.json"), "utf8")) as { scripts?: Record<string, unknown> };
+		return manifest.scripts ?? {};
+	} catch {
+		return {};
+	}
 }
 
 /**
@@ -73,15 +84,7 @@ export function lintFormatScopeArgv(check: Pick<ResolvedCheck, "argv" | "cwd" | 
  * tsx scripts/ci/check-hygiene.ts` yields the Biome run and the hygiene check.
  */
 function lintScriptSegments(cwd: string, name: string): string[][] | null {
-	let script: unknown;
-	try {
-		const manifest = JSON.parse(readFileSync(join(cwd, "package.json"), "utf8")) as {
-			scripts?: Record<string, unknown>;
-		};
-		script = manifest.scripts?.[name];
-	} catch {
-		return null;
-	}
+	const script = packageScripts(cwd)[name];
 	if (typeof script !== "string") return null;
 	const parts = script.split("&&").map((part) => part.trim());
 	if (parts.some((part) => part === "" || SCRIPT_UNSAFE_RE.test(part))) return null;

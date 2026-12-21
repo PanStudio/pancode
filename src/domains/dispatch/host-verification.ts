@@ -280,7 +280,9 @@ export async function compareHostVerificationBase(input: {
 				...(input.signal !== undefined ? { signal: input.signal } : {}),
 			});
 			const unavailable =
-				outcome.exitCode === 0 ? null : jsToolchainUnavailable(declared.argv, `${outcome.stdout}${outcome.stderr}`);
+				outcome.exitCode === 0
+					? null
+					: jsToolchainUnavailable(declared.argv, `${outcome.stdout}${outcome.stderr}`, outcome.launched === true);
 			// The preflight, not the check's exit code, decides whether the check could start on the base.
 			const startFailed =
 				unavailable !== null
