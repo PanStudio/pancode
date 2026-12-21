@@ -52,6 +52,10 @@ export interface JobToolDeps {
 	untilStoppedDefault?: () => boolean;
 	registry: Pick<ToolRegistry, "invoke">;
 	owner(createSession?: boolean): JobOwner | null;
+	/** Specific ownership refusal reason when the host currently has no active job owner, or `null` when valid. */
+	currentOwnerRefusal?(): string | null;
+	/** Specific ownership refusal reason for a candidate owner, or `null` when valid. */
+	ownerRefusal?(owner: JobOwner): string | null;
 	constraints(): ToolInvokeOptions["turnConstraints"];
 	hostRefusal(): string | null;
 	admissionRefusal?(runner: JobRunner, owner: JobOwner, constraints: TurnConstraints | null): string | null;
@@ -74,7 +78,7 @@ type PreparedJob =
 	| { kind: "create"; input: JobCreateInput; owner: JobOwner }
 	| { kind: "control"; action: JobControlAction; id: string; now?: boolean; owner: JobOwner; job: JobRecord }
 	| { kind: "execution"; context: JobExecutionContext }
-	| { kind: "error"; message: string };
+	| { kind: "error"; message: string; ownerRefusal?: true };
 
 function jobToolResult(job: JobRecord): ToolResult {
 	const scope = `session ${job.owner.sessionId}; cwd=${job.owner.cwd}`;
@@ -138,8 +142,19 @@ export function createJobTool(deps: JobToolDeps): {
 			const refusal = action === "create" || action === "resume" ? deps.hostRefusal() : null;
 			if (refusal !== null) throw new Error(refusal);
 			const owner = deps.owner(action === "create");
-			if (owner === null)
-				throw new Error("job: open a conversation in an attended or ACP host before controlling session-owned jobs.");
+			if (owner === null) {
+				const reason = deps.currentOwnerRefusal?.()?.trim() || null;
+				prepared.set(args, {
+					kind: "error",
+					message: reason
+						? reason.startsWith("job: ")
+							? reason
+							: `job: ${reason}`
+						: "job: open a conversation in an attended or ACP host before controlling session-owned jobs.",
+					ownerRefusal: true,
+				});
+				return args;
+			}
 			if (action !== "create") {
 				for (const field of Object.keys(args))
 					if (field !== "action" && field !== "job_id" && !(action === "cancel" && field === "now"))
@@ -400,7 +415,12 @@ export function createJobTool(deps: JobToolDeps): {
 					kind: "error",
 					message: "job: admitted immutable arguments are required; invoke through the parent tool registry.",
 				};
-			if (artifact.kind === "error") return { kind: "error", message: artifact.message };
+			if (artifact.kind === "error")
+				return {
+					kind: "error",
+					message: artifact.message,
+					...(artifact.ownerRefusal ? { details: { ownerRefusal: true } } : {}),
+				};
 			try {
 				if (artifact.kind === "execution") {
 					const cwd = artifact.context.job.owner.cwd;
@@ -443,7 +463,11 @@ export function createJobTool(deps: JobToolDeps): {
 					};
 				}
 				const nowOwner = deps.owner();
+				const rawOwnerRefusal =
+					deps.ownerRefusal?.(artifact.owner) ?? (nowOwner === null ? (deps.currentOwnerRefusal?.() ?? null) : null);
+				const ownerRefusalDetail = rawOwnerRefusal !== null && rawOwnerRefusal.trim().length > 0 ? rawOwnerRefusal : null;
 				if (
+					rawOwnerRefusal !== null ||
 					nowOwner === null ||
 					nowOwner.sessionId !== artifact.owner.sessionId ||
 					nowOwner.cwd !== artifact.owner.cwd ||
@@ -451,7 +475,9 @@ export function createJobTool(deps: JobToolDeps): {
 					(options?.sessionId !== undefined && options.sessionId !== nowOwner.sessionId)
 				)
 					throw new Error(
-						"job: creator session/generation changed during admission; submit the command in the current conversation.",
+						ownerRefusalDetail !== null
+							? `job: creator session/generation changed during admission: ${ownerRefusalDetail}`
+							: "job: creator session/generation changed during admission; submit the command in the current conversation.",
 					);
 				if ((artifact.kind === "create" || artifact.action === "resume") && options?.signal?.aborted === true)
 					return { kind: "error", message: "job: cancelled before execution." };
@@ -490,6 +516,7 @@ export function createJobTool(deps: JobToolDeps): {
 					return {
 						kind: "error",
 						message: artifact?.kind === "error" ? artifact.message : "job: immutable preparation failed.",
+						...(artifact?.kind === "error" && artifact.ownerRefusal ? { details: { ownerRefusal: true } } : {}),
 					};
 				// Retiring existing owned work creates no new effect and must remain available after narrowing (#411).
 				if (artifact.kind === "control" && artifact.action !== "resume") return await spec.run(args, options);
@@ -499,7 +526,7 @@ export function createJobTool(deps: JobToolDeps): {
 				const constraints =
 					artifact.kind === "create" ? (artifact.input.constraints ?? null) : artifact.job.spec.constraints;
 				const refusal = deps.admissionRefusal?.(runner, artifact.owner, constraints);
-				if (refusal) return { kind: "error", message: `job: ${refusal}` };
+				if (refusal) return { kind: "error", message: refusal.startsWith("job: ") ? refusal : `job: ${refusal}` };
 				const currentConstraints = deps.constraints();
 				const verdict = await deps.registry.invoke(
 					{ tool: ToolNames.Job, args },
