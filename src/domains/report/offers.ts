@@ -123,12 +123,11 @@ export function readOfferLedger(stateDir: string): OfferLedger {
 	return readLedgerFile(offerLedgerPath(stateDir)) ?? emptyOfferLedger();
 }
 
-function updateLedger<T>(stateDir: string, change: (ledger: OfferLedger, existed: boolean) => T): T {
+function updateLedger<T>(stateDir: string, change: (ledger: OfferLedger) => T): T {
 	const path = offerLedgerPath(stateDir);
 	return withStateFileLockSync(path, () => {
-		const stored = readLedgerFile(path);
-		const ledger = stored ?? emptyOfferLedger();
-		const result = change(ledger, stored !== null);
+		const ledger = readLedgerFile(path) ?? emptyOfferLedger();
+		const result = change(ledger);
 		safeResourceWrite(path, `${JSON.stringify(ledger, null, 2)}\n`, { mode: 0o600 });
 		return result;
 	});
@@ -143,19 +142,21 @@ export function isFirstSession(): boolean {
 
 /**
  * Note an interactive session's start. Returns whether it is the install's first (no ledger yet) and when the
- * previous one started, which bounds the crash records the boot check reads.
+ * previous one started, which bounds the crash records the boot check reads. Only the first start is written here;
+ * the caller writes a later one with `persist` after the first frame, whose two fsyncs would otherwise delay it.
  */
 export function recordSessionStart(
 	stateDir: string,
 	now: Date,
-): { firstSession: boolean; previousStartAt: string | null } {
-	const start = updateLedger(stateDir, (ledger, existed) => {
-		const previousStartAt = ledger.lastStartAt;
-		ledger.lastStartAt = now.toISOString();
-		return { firstSession: !existed, previousStartAt };
-	});
-	processFirstSession = start.firstSession;
-	return start;
+): { firstSession: boolean; previousStartAt: string | null; persist: () => void } {
+	const stored = readLedgerFile(offerLedgerPath(stateDir));
+	const persist = (): void =>
+		updateLedger(stateDir, (ledger) => {
+			ledger.lastStartAt = now.toISOString();
+		});
+	if (stored === null) persist();
+	processFirstSession = stored === null;
+	return { firstSession: processFirstSession, previousStartAt: stored?.lastStartAt ?? null, persist };
 }
 
 /** An offer was shown: it spends the week's and the session's budget. */

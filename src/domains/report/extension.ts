@@ -52,6 +52,9 @@ export interface ReportOfferWatcher {
 /** How long a shown offer stays takeable: its notice stands 60 s, and `/report` typed soon after still inherits it. */
 const REPORT_OFFER_TAKE_MS = 2 * 60_000;
 
+/** Past the first hydrated frame, which the ledger's fsyncs would hold up. */
+const START_PERSIST_DELAY_MS = 1000;
+
 function mainAgentFact(context: TelemetryContext | undefined): boolean {
 	return context?.agent.role === "main";
 }
@@ -60,13 +63,28 @@ export function startReportOfferWatcher(deps: ReportOfferWatcherDeps): ReportOff
 	const now = deps.now ?? (() => new Date());
 	const hub = deps.hub ?? telemetryHub();
 	const processSession = `process-${process.pid}-${now().getTime()}`;
-	let start: { firstSession: boolean; previousStartAt: string | null };
+	let start: Pick<ReturnType<typeof recordSessionStart>, "firstSession" | "previousStartAt">;
+	let persistStart: (() => void) | undefined;
 	try {
-		start = recordSessionStart(deps.stateDir, now());
+		const recorded = recordSessionStart(deps.stateDir, now());
+		start = recorded;
+		if (!recorded.firstSession) persistStart = recorded.persist;
 	} catch {
 		// Without a ledger there is no budget to honor, so nothing is offered.
 		start = { firstSession: true, previousStartAt: null };
 	}
+	const flushStart = (): void => {
+		clearTimeout(startTimer);
+		const persist = persistStart;
+		persistStart = undefined;
+		try {
+			persist?.();
+		} catch {
+			// The older start stays; it only widens the crash records the next boot reads.
+		}
+	};
+	const startTimer = setTimeout(flushStart, START_PERSIST_DELAY_MS);
+	startTimer.unref?.();
 	let triggers = createOfferTriggers(deps.version);
 	let triggerSession = deps.sessionId();
 	/** Counters are per session: a switch to another session starts them again. */
@@ -181,6 +199,7 @@ export function startReportOfferWatcher(deps: ReportOfferWatcherDeps): ReportOff
 			}
 		},
 		dispose() {
+			flushStart();
 			stopTimer();
 			pending = null;
 			for (const stop of unsubscribe) stop();
