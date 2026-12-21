@@ -709,15 +709,15 @@ function loopbackListenerOwner(url: string): string | undefined {
 type ConfirmRoute = (question: string, defaultYes: boolean) => Promise<boolean>;
 
 /**
- * A returning user's first detected route with a model, taken as their chat route. Null when nothing is found
+ * A returning user's first detected route with a model, saving nothing. Null when nothing is found
  * or the operator declines a probed loopback listener. Without `confirm`, a loopback listener is never taken.
- * `preset` is the session's `--preset` choice, which overrides the saved `presets.use` for the memory exclusion only.
+ * `routeSet` is the session's `--preset` choice, which overrides the saved `presets.use` for the memory exclusion only.
  */
-export async function adoptDetectedChatRoute(
+export async function findAdoptableChatRoute(
 	settings: Readonly<PancodeSettings>,
 	confirm?: ConfirmRoute,
 	routeSet?: string,
-): Promise<AdoptedChatRoute | null> {
+): Promise<Pick<AdoptedChatRoute, "route" | "alsoFound"> | null> {
 	// The connection dedicated to background memory is not a chat choice anyone made;
 	// taking it without asking would put the visible turn on the memory endpoint.
 	const memoryId = explicitMemoryConnectionId(settings, routeSet);
@@ -751,7 +751,15 @@ export async function adoptDetectedChatRoute(
 	const alsoFound = isEnvKey(route)
 		? [...new Set(candidates.filter((c) => isEnvKey(c) && c.source !== route.source).map((c) => c.source))]
 		: [];
-	return { route, ...useDetectedChatRoute(settings, route), ...(alsoFound.length > 0 ? { alsoFound } : {}) };
+	return { route, ...(alsoFound.length > 0 ? { alsoFound } : {}) };
+}
+
+/** Take the route `findAdoptableChatRoute` finds as the user's chat route, and save it when none is saved. */
+export async function adoptDetectedChatRoute(
+	...args: Parameters<typeof findAdoptableChatRoute>
+): Promise<AdoptedChatRoute | null> {
+	const found = await findAdoptableChatRoute(...args);
+	return found && { ...found, ...useDetectedChatRoute(args[0], found.route) };
 }
 
 type HeadlessChatRoute =

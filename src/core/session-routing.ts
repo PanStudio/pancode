@@ -33,6 +33,7 @@ import {
 	routeOf,
 } from "./route-layers.js";
 import { formatRouteTarget, parseRouteTarget, type RouteTarget } from "./routes.js";
+import { isRecord } from "./type-guards.js";
 import type { ThinkingLevel } from "./views/thinking-levels.js";
 
 export interface SessionRoutingState {
@@ -239,8 +240,17 @@ export function settingPathSegments(path: string): string[] {
 	);
 }
 
+/** The object keys a dotted path names. A route key keeps its dots: `agents.fast` is one key of `routes` (#99). */
+export function settingPathKeys(path: string): string[] {
+	return path.startsWith("routes.") ? ["routes", path.slice("routes.".length)] : path.split(".");
+}
+
 /** Read a leaf from a settings blob by dotted or bracketed object path. Missing ⇒ undefined. */
 export function getAtPath(source: unknown, path: string): unknown {
+	if (path.startsWith("routes.") && isRecord(source) && isRecord(source.routes)) {
+		const key = path.slice("routes.".length);
+		if (Object.hasOwn(source.routes, key)) return source.routes[key];
+	}
 	let cursor: unknown = source;
 	for (const key of settingPathSegments(path)) {
 		if (cursor === null || typeof cursor !== "object") return undefined;
@@ -254,7 +264,7 @@ export function getAtPath(source: unknown, path: string): unknown {
  * dotted object path. Intermediate objects must already exist.
  */
 export function setAtPath(target: PancodeSettings, path: string, value: unknown): void {
-	const keys = path.split(".");
+	const keys = settingPathKeys(path);
 	const last = keys.pop();
 	if (last === undefined) return;
 	let cursor: Record<string, unknown> = target as unknown as Record<string, unknown>;

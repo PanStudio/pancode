@@ -11,7 +11,7 @@ import { pancodeProjectRoot } from "../core/project-root.js";
 import { type RouteEntryValue, setRoute } from "../core/route-layers.js";
 import { parseRouteTable } from "../core/routes.js";
 import { findBuiltinRuntimeBootMetadata } from "../core/runtimes/boot-manifest.js";
-import { getAtPath, isRoutingPath, setAtPath } from "../core/session-routing.js";
+import { getAtPath, isRoutingPath, setAtPath, settingPathKeys } from "../core/session-routing.js";
 import { applyControlValue, formatControlValue, routeKeyOf, settingControl } from "../core/settings-controls.js";
 import { parseSettingsText, readSettingsText } from "../core/settings-document.js";
 import {
@@ -370,6 +370,23 @@ function parsePreviewRequests(
 	return { requests, batch: true };
 }
 
+/**
+ * A project file adds to the inherited routes and cannot remove one, so a whole `routes` table is saved key by key and
+ * clears only the keys this file set itself (#99).
+ */
+function projectRouteRequests(request: RawChangeRequest, own: Readonly<PancodeSettings>["routes"]): RawChangeRequest[] {
+	const table: unknown = request.path === "routes" ? JSON.parse(request.value) : null;
+	if (!isRecord(table)) return [request];
+	const cleared = Object.keys(own).filter((key) => !Object.hasOwn(table, key));
+	return [
+		...cleared.map((key) => ({ path: `routes.${key}`, value: "" })),
+		...Object.entries(table).map(([key, value]) => ({
+			path: `routes.${key}`,
+			value: typeof value === "string" ? value : JSON.stringify(value),
+		})),
+	];
+}
+
 function runPreview(
 	scope: "project" | "user",
 	cwd: string,
@@ -389,7 +406,12 @@ function runPreview(
 		const saved = readScopeBase(scope, cwd, readSaved);
 		const candidate = structuredClone(saved) as PancodeSettings;
 		const builtChanges: ConfigurePancodeChange[] = [];
-		for (const request of parsed.requests) {
+		const requests =
+			scope === "project"
+				? parsed.requests.flatMap((request) => projectRouteRequests(request, saved.routes))
+				: parsed.requests;
+		// A batch can name a key twice, in the table and on its own; the later one wins.
+		for (const request of new Map(requests.map((entry) => [entry.path, entry])).values()) {
 			const built = buildChange(candidate, request.path, request.value);
 			if ("error" in built) return { kind: "error", message: built.error };
 			builtChanges.push(built.change);
@@ -441,7 +463,11 @@ function runPreview(
 		const basePreview = parsed.batch ? unifiedDiff : boundPreviewLines(summaryLines, 20, "more changed values");
 		const warningBlock =
 			transportWarnings.length > 0 ? boundPreviewLines(transportWarnings, 10, "more transport warnings") : "";
-		const preview = warningBlock ? `${basePreview}\n${warningBlock}` : basePreview;
+		const inheritedNote =
+			scope === "project" && parsed.requests.some(({ path }) => path === "routes")
+				? "A route left out of the table keeps its user or team value; a project file cannot remove it."
+				: "";
+		const preview = [basePreview, warningBlock, inheritedNote].filter(Boolean).join("\n");
 		const routing = paths.some(isFleetRoutingPath) ? ` ${ROUTING_PIN_HINT}` : "";
 		if (blocked !== null) {
 			state.pending = null;
@@ -624,13 +650,6 @@ function applyRollbackSnapshot(
 ): void {
 	// Restore controls before dropping connections so references to removed connections clear first.
 	for (const path of touchedControls) {
-		const routeKey = routeKeyOf(path);
-		if (routeKey !== null) {
-			if (entry.absentBefore.includes(path)) delete current.routes[routeKey];
-			else if (Object.hasOwn(entry.before, path))
-				current.routes[routeKey] = structuredClone(entry.before[path]) as PancodeSettings["routes"][string];
-			continue;
-		}
 		if (entry.absentBefore.includes(path)) setAtPath(current, path, undefined);
 		else if (Object.hasOwn(entry.before, path)) setAtPath(current, path, structuredClone(entry.before[path]));
 	}
@@ -1004,14 +1023,13 @@ function settingEffectMessage(paths: ReadonlyArray<string>): string {
 		: "The running session picks these changes up automatically after the settings watcher reads the save.";
 }
 
-function setNestedValue(target: Record<string, unknown>, path: string, value: unknown): void {
-	const parts = path.split(".");
+function setNestedValue(target: Record<string, unknown>, keys: ReadonlyArray<string>, value: unknown): void {
 	let cursor = target;
-	for (const key of parts.slice(0, -1)) {
+	for (const key of keys.slice(0, -1)) {
 		if (!isRecord(cursor[key])) cursor[key] = {};
 		cursor = cursor[key] as Record<string, unknown>;
 	}
-	cursor[parts.at(-1) as string] = structuredClone(value);
+	cursor[keys.at(-1) as string] = structuredClone(value);
 }
 
 function sanitizedConnectionDiffView(
@@ -1034,7 +1052,7 @@ function sanitizedConnectionDiffView(
 }
 
 function addChangedLeavesToDiffDocs(
-	path: string,
+	keys: ReadonlyArray<string>,
 	before: unknown,
 	after: unknown,
 	beforeDoc: Record<string, unknown>,
@@ -1045,12 +1063,12 @@ function addChangedLeavesToDiffDocs(
 		const oldMap = isRecord(before) ? before : {};
 		const newMap = isRecord(after) ? after : {};
 		for (const key of new Set([...Object.keys(oldMap), ...Object.keys(newMap)])) {
-			addChangedLeavesToDiffDocs(`${path}.${key}`, oldMap[key], newMap[key], beforeDoc, afterDoc);
+			addChangedLeavesToDiffDocs([...keys, key], oldMap[key], newMap[key], beforeDoc, afterDoc);
 		}
 		return;
 	}
-	if (before !== undefined) setNestedValue(beforeDoc, path, before);
-	if (after !== undefined) setNestedValue(afterDoc, path, after);
+	if (before !== undefined) setNestedValue(beforeDoc, keys, before);
+	if (after !== undefined) setNestedValue(afterDoc, keys, after);
 }
 
 function diffSettingsChanges(
@@ -1071,14 +1089,14 @@ function diffSettingsChanges(
 			if (settingsValuesEqual(prev, next)) continue;
 			lines.push(...changedSettingLines(`connections.${entry.id}`, prev, next));
 			if (prev !== undefined)
-				setNestedValue(beforeDoc, `connections.${entry.id}`, sanitizedConnectionDiffView(prev, next));
-			if (next !== undefined) setNestedValue(afterDoc, `connections.${entry.id}`, sanitizedConnectionDiffView(next, prev));
+				setNestedValue(beforeDoc, ["connections", entry.id], sanitizedConnectionDiffView(prev, next));
+			if (next !== undefined) setNestedValue(afterDoc, ["connections", entry.id], sanitizedConnectionDiffView(next, prev));
 		} else {
 			const prev = getAtPath(before, entry.path);
 			const next = getAtPath(after, entry.path);
 			if (settingsValuesEqual(prev, next)) continue;
 			lines.push(...changedSettingLines(entry.path, prev, next));
-			addChangedLeavesToDiffDocs(entry.path, prev, next, beforeDoc, afterDoc);
+			addChangedLeavesToDiffDocs(settingPathKeys(entry.path), prev, next, beforeDoc, afterDoc);
 		}
 	}
 	const render = (doc: Record<string, unknown>) =>

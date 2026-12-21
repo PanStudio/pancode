@@ -24,6 +24,7 @@ import {
 } from "./route-layers.js";
 import { formatRouteTarget, parseRouteTable } from "./routes.js";
 import { safeResourceWrite } from "./safe-resource-write.js";
+import { settingPathKeys } from "./session-routing.js";
 import { attachSettingsIssueLocations, parseSettingsText, readSettingsText } from "./settings-document.js";
 import {
 	formatSettingsFailure,
@@ -359,7 +360,7 @@ export function applySettingsDelta(saved: unknown, before: unknown, after: unkno
  * `config set` pins the value in its own scope. An absent leaf pins nothing.
  */
 export function pinSettingsLeaf(saved: unknown, settings: unknown, path: string): unknown {
-	const keys = path.split(".");
+	const keys = settingPathKeys(path);
 	let value: unknown = settings;
 	for (const key of keys) value = isRecord(value) ? value[key] : undefined;
 	if (value === undefined) return saved;

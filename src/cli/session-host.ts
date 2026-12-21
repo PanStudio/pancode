@@ -11,9 +11,10 @@
  */
 
 import { existsSync, readdirSync, readFileSync, realpathSync, rmSync, statSync } from "node:fs";
-import { hostname } from "node:os";
+import { homedir, hostname } from "node:os";
 import { join, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
+import { allowCopilotKeychain } from "../core/copilot-keychain.js";
 import { sha256Hex } from "../core/hash.js";
 import { readJsonFile } from "../core/json-file.js";
 import { resolvePackageRoot } from "../core/package-root.js";
@@ -21,8 +22,10 @@ import { processAlive, processBirthToken } from "../core/process-identity.js";
 import { runCommandVector } from "../core/safe-exec.js";
 import { assertSafeId } from "../core/safe-id.js";
 import { safeResourceWrite } from "../core/safe-resource-write.js";
+import { readStrictLayeredSettings } from "../core/settings-layers.js";
 import { clearAbandonedStateLock, withStateFileLock } from "../core/state-file-lock.js";
 import { asRecord } from "../core/type-guards.js";
+import { workspaceConcern } from "../core/workspace-concern.js";
 import { attachSocketReady } from "../domains/attach/socket.js";
 import { canonicalDirOrResolve, listSessionListing } from "../domains/session/history.js";
 import {
@@ -35,6 +38,7 @@ import {
 } from "../lib/heartbeat/heartbeat.js";
 import { liveSessionRefusal, sessionLiveOwner } from "../lib/heartbeat/live-owner.js";
 import { hasControlChars } from "../lib/herdr/remote-tab-host.js";
+import { classifyDefaultConnection, homeIsReturning } from "./default-connection.js";
 import type { ErrorSlug } from "./lib/slugs.js";
 
 const MAX_CWD_BYTES = 4096;
@@ -292,6 +296,42 @@ function matchBoundLiveSession(input: {
 	return null;
 }
 
+/**
+ * What a person must do before a session can open in `cwd`, or null when it opens without a question (#98). The hosted
+ * terminal asks these before its session registers and nobody is there to answer, so a start would only time out. A
+ * saved route that lacks just its key still opens, and the terminal adopts a detected route that needs no confirmation.
+ */
+async function startupNeeds(cwd: string): Promise<{ slug: ErrorSlug; message: string } | null> {
+	if (workspaceConcern(cwd, realpathSync(homedir())) !== null) {
+		return {
+			slug: "confirmation_required",
+			message: "PanCode opens a home or system folder only after you confirm it in a terminal.",
+		};
+	}
+	let settings: ReturnType<typeof readStrictLayeredSettings>["settings"];
+	try {
+		settings = readStrictLayeredSettings(cwd).settings;
+	} catch {
+		// The full validation report belongs in the terminal that can fix it.
+		return { slug: "not_configured", message: "PanCode cannot read its settings; run `pancode doctor` in a terminal." };
+	}
+	const { kind } = classifyDefaultConnection(settings);
+	if (kind === "usable") return null;
+	if (homeIsReturning()) {
+		if (kind === "missing-credential") return null;
+		if (kind === "no-connection") {
+			// The hosted terminal may read a Copilot login held only by the keychain, so this check must see it too.
+			allowCopilotKeychain();
+			const { findAdoptableChatRoute } = await import("./detect-chat-routes.js");
+			if ((await findAdoptableChatRoute(settings)) !== null) return null;
+		}
+	}
+	return {
+		slug: "not_configured",
+		message: "PanCode has no chat model ready for this folder; run `pancode` there in a terminal to set one up.",
+	};
+}
+
 async function performHostStart(input: {
 	canonicalCwd: string;
 	resumeId: string | null;
@@ -359,6 +399,9 @@ async function performHostStart(input: {
 			};
 		}
 	}
+
+	const needs = await startupNeeds(canonicalCwd);
+	if (needs !== null) return { ok: false, ...needs, exitCode: 1 };
 
 	const priorLiveIds = new Set(listLiveSessions().sessions.map((view) => view.record.id));
 	const launchStartedAt = Date.now();
