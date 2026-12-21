@@ -413,9 +413,10 @@ async function main(argv: string[]): Promise<number> {
 /**
  * Cache the boot-path module graphs' bytecode. Only the three long-lived
  * entrypoints that already write state enable it (interactive, `run`, `acp`);
- * read-only and dry-run commands such as `paths` and bare `doctor` document
- * that they create nothing, and enabling the cache creates its directory, so
- * a dispatch-wide enable would break that promise on every initialized home.
+ * read-only and dry-run commands such as `paths`, bare `doctor` and
+ * `acp --guardian` document that they create nothing, and enabling the cache
+ * creates its directory, so a dispatch-wide enable would break that promise on
+ * every initialized home.
  * A help invocation of a boot command is itself zero-side-effect, so the
  * guard runs before enablement, not after the module's own help check.
  */
@@ -438,7 +439,7 @@ const COMMAND_HANDLERS = new Map<string, CommandEntry>([
 		"acp",
 		{
 			run: async (subArgs, bootOptions) => {
-				await enableBootCompileCache(subArgs);
+				if (!subArgs.includes("--guardian")) await enableBootCompileCache(subArgs);
 				return (await import("./acp.js")).runAcpCommand(subArgs, bootOptions);
 			},
 			spec: () => import("./specs/acp.js"),

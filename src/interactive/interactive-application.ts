@@ -171,7 +171,9 @@ export async function createInteractiveApplication(host: InteractiveDeps): Promi
 		...(deps.sessionFile ? { path: deps.sessionFile } : {}),
 		snapshot: () => exitSummary.snapshot(),
 		cwd: process.cwd(),
-		onLiveChange: (sessionId, activity, sessionName) => {
+		onLiveChange: (activity, sessionName) => {
+			// The exit summary names no session until its first model turn ends; the live record needs it from the start (#103).
+			const sessionId = deps.session?.current()?.id ?? null;
 			if (sessionId !== null) updateSessionLiveActivity(sessionId, activity, sessionName);
 			const waiting = activity.waitingOn ? sessionId : null;
 			if (waiting !== waitingSessionId) {

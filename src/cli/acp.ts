@@ -37,6 +37,11 @@ Serve PanCode as an Agent Client Protocol v1 agent over stdio.
                            e.g. mcp_radius__*.
   --read-only              Hold every session to the read-only ceiling: no file
                            outside the PanCode home changes.
+  --guardian               Serve a read-only observer instead of an agent: the states of
+                           the sessions and runs in the --cwd repository, linked
+                           worktrees included. Takes --cwd and --grant-file only.
+  --grant-file PATH        The grant --guardian needs: {"repository": "<absolute path>"}
+                           in a file only you can open. Delete it to end that observer.
   auth login               Open interactive Quick Connect for terminal ACP authentication.
 
 ACP frontends spawn this command; it is not meant to be run by hand. In the
@@ -50,6 +55,8 @@ interface AcpFlags {
 	autonomyCeiling?: "default" | "yolo";
 	toolLimits?: SessionToolLimits;
 	readOnly?: true;
+	guardian?: true;
+	grantFile?: string;
 }
 
 /** Parsed flags, or the message explaining why the invocation is not usable. */
@@ -92,6 +99,16 @@ function parseAcpFlags(args: ReadonlyArray<string>): AcpFlags | string {
 			flags.readOnly = true;
 			continue;
 		}
+		if (arg === "--guardian") {
+			flags.guardian = true;
+			continue;
+		}
+		if (arg === "--grant-file") {
+			if (value === undefined) return "--grant-file needs a path";
+			flags.grantFile = path.resolve(value);
+			index += 1;
+			continue;
+		}
 		if (arg === "--allow-tools" || arg === "--delegate-tools" || arg === "--deny-tools") {
 			if (value === undefined) return `${arg} needs comma-separated capability names, or none`;
 			const names = parseToolLimitList(arg, value);
@@ -108,6 +125,14 @@ function parseAcpFlags(args: ReadonlyArray<string>): AcpFlags | string {
 		return `unknown pancode acp option: ${arg ?? ""}`;
 	}
 	return flags;
+}
+
+/** Why a `--guardian` or `--grant-file` invocation is not usable, or null. */
+function guardianFlagError(flags: AcpFlags, otherOptions: number): string | null {
+	const { guardian, grantFile, cwd: _cwd, ...others } = flags;
+	if (guardian === undefined) return grantFile === undefined ? null : "--grant-file applies only with --guardian";
+	if (grantFile === undefined) return "--guardian needs --grant-file PATH";
+	return Object.keys(others).length + otherOptions === 0 ? null : "--guardian takes only --cwd and --grant-file";
 }
 
 /**
@@ -144,14 +169,20 @@ export async function runAcpCommand(
 		process.stderr.write(HELP);
 		return 2;
 	}
+	const guardianError = guardianFlagError(flags, Object.keys(options).length + (terminalAuth ? 1 : 0));
+	if (guardianError !== null) {
+		printError(guardianError);
+		return 2;
+	}
 	if (terminalAuth && flags.attach !== undefined) {
 		printError("--attach requires an ACP session, not auth login");
 		return 2;
 	}
 	// An explicit root is entered here and pinned on the front. Without one, the
 	// open transport selects the root at the first workspace request before any
-	// project graph loads.
-	if (flags.cwd !== undefined) {
+	// project graph loads. The guardian does not enter its root: failing here would
+	// tell a missing repository from one it was not granted (#103).
+	if (flags.cwd !== undefined && !flags.guardian) {
 		try {
 			process.chdir(resolveAcpCwd(flags.cwd));
 		} catch {
@@ -174,6 +205,18 @@ export async function runAcpCommand(
 		});
 		process.stdin.pause();
 		try {
+			if (flags.grantFile !== undefined) {
+				const { loadGuardianAcpServer } = await import("../acp/server-handshake.js");
+				const { serveGuardianAcp } = await loadGuardianAcpServer();
+				const serving = serveGuardianAcp({ transport, cwd: flags.cwd ?? launchCwd, grantFile: flags.grantFile });
+				process.stdin.resume();
+				const granted = await serving;
+				// A client that keeps its end open would otherwise hold a refused process alive.
+				process.stdin.destroy();
+				if (granted) return 0;
+				printError("guardian access denied");
+				return 1;
+			}
 			const [{ serveDeferredAcp }, { ACP_DEFAULT_COMMANDS_CAPABILITY, createAcpHandshake }, { readPancodeVersionLabel }] =
 				await Promise.all([
 					import("../acp/deferred-boot.js"),

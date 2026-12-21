@@ -720,3 +720,8 @@ export function createAcpHandshake(features: AcpHandshakeFeatures): AcpHandshake
 		},
 	};
 }
+
+/** The read-only guardian server (#103), loaded only when `pancode acp --guardian` asks for it. */
+export function loadGuardianAcpServer(): Promise<typeof import("./server-guardian.js")> {
+	return import("./server-guardian.js");
+}
