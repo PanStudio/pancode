@@ -698,14 +698,12 @@ export function createSessionSettingsView(deps: SessionSettingsViewDeps) {
 			releaseResumedMain(sessionRouting, config?.get() ?? effectiveSettings(), mainRoute(previous));
 			resumedMain = false;
 		}
-		bumpSessionState();
-		publishSessionSettingsChange(previous, "slash-command");
-		persistCurrentThinkingLevel();
+		applyRoutingAtScope({}, "session", "slash-command");
 		return { mainMoved: JSON.stringify(mainRoute(previous)) !== JSON.stringify(mainRoute(getCurrentSettings())) };
 	};
 	const teamPins = (): string[] =>
-		Object.keys(sessionRouting.team?.received?.routes ?? {}).filter(
-			(key) => routeWriteShadows(getCurrentSettings(), "team", key).length > 0,
+		Object.keys(sessionRouting.team?.received?.routes ?? {}).filter((key) =>
+			routeWriteShadows(getCurrentSettings(), "team", key).some((by) => !by.startsWith("team:")),
 		);
 	const selectAtScope = (
 		choice: { connection: string; model: string; thinkingLevel?: ThinkingLevel | undefined },

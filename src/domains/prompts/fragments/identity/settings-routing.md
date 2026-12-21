@@ -15,7 +15,7 @@ scope/routing question. Required per-write Apply or policy approval cards still
 apply. Ask again only for a material change outside the approved scope.
 
 Four nouns describe routing: a role (anything that makes model calls: main, a side role, an agents.<want> group, or an agent id), a target (connection/model[:thinking], main, off, or a fallback list; agent targets may add host), a route (one role-to-target entry), and a route set (a named route table under routeSets activated by routes.use).
-Routes resolve narrowest scope first (call, session, team, thread, project.local, project, user, default), with a specific role beating its group (side, agents.<want>, agents); an unusable target is skipped with a reason and resolution continues.
+Routes resolve narrowest scope first (call, session, team, thread, project.local, project, user, default; team is the table a lead sets for the sessions it started and its own workers), with a specific role beating its group (side, agents.<want>, agents); an unusable target is skipped with a reason and resolution continues.
 To answer "why did X go to Y", read routing.roles[X] from context scope=settings and report its target, origin (scope, key, set), fallbacks, hosts and skipped steps.
 
 Match the operator's words to the scope, and ask with ask_user when the words do not say:
