@@ -1,0 +1,610 @@
+{
+	"schemaVersion": 3,
+	"fixtureVersion": 1,
+	"description": "Offline regression fixtures for schema v3 main-agent run_end envelopes and the answerDelivery consumer predicate.",
+	"cases": [
+		{
+			"id": "no_tools_plain_reply",
+			"description": "Plain reply under --allow-tools none --no-delegate --read-only delivers text with undeclared completion.",
+			"envelope": {
+				"type": "run_end",
+				"schemaVersion": 3,
+				"mode": "main",
+				"runId": "run_fixture_no_tools_plain_reply",
+				"sessionId": "sess_fixture_no_tools_plain_reply",
+				"pid": 42100,
+				"cwd": "/workspace/project",
+				"pancodeVersion": "0.9.13",
+				"startedAt": "2026-12-21T18:00:00.000Z",
+				"endedAt": "2026-12-21T18:00:01.250Z",
+				"durationMs": 1250,
+				"exitCode": 0,
+				"outcome": "succeeded",
+				"causes": [],
+				"completion": {
+					"declared": false,
+					"claimed": null,
+					"assessed": "unknown",
+					"state": "unknown",
+					"limitations": [],
+					"unverified": []
+				},
+				"answerDelivery": "delivered",
+				"result": {
+					"text": "The answer is 42.",
+					"artifacts": []
+				},
+				"route": {
+					"connection": "local",
+					"model": "qwen3-32b"
+				},
+				"tools": {
+					"calls": 0,
+					"refused": 0,
+					"writes": 0
+				},
+				"verify": {
+					"requested": 0,
+					"checks": []
+				},
+				"dispatch": {
+					"runs": [],
+					"live": [],
+					"undelivered": []
+				},
+				"timings": {
+					"sessionReadyMs": 120,
+					"firstRequestMs": 150,
+					"firstTokenMs": 320
+				}
+			},
+			"expected": {
+				"answerDelivered": true,
+				"completionState": "unknown",
+				"verified": false
+			}
+		},
+		{
+			"id": "declared_partial_exit_zero",
+			"description": "Declared partly_done reply without --exit-code exits 0 and delivers text while completion stays partly_done.",
+			"envelope": {
+				"type": "run_end",
+				"schemaVersion": 3,
+				"mode": "main",
+				"runId": "run_fixture_declared_partial_exit_zero",
+				"sessionId": "sess_fixture_declared_partial_exit_zero",
+				"pid": 42101,
+				"cwd": "/workspace/project",
+				"pancodeVersion": "0.9.13",
+				"startedAt": "2026-12-21T18:01:00.000Z",
+				"endedAt": "2026-12-21T18:01:02.400Z",
+				"durationMs": 2400,
+				"exitCode": 0,
+				"outcome": "succeeded",
+				"causes": [],
+				"completion": {
+					"declared": true,
+					"claimed": "partly_done",
+					"assessed": "partly_done",
+					"state": "partly_done",
+					"limitations": [
+						{
+							"what": "integration suite",
+							"why": "environment"
+						}
+					],
+					"unverified": ["integration suite"],
+					"remaining": ["Run integration suite against staging"]
+				},
+				"answerDelivery": "delivered",
+				"result": {
+					"text": "Implemented the parser change; integration suite could not run in this environment.",
+					"artifacts": []
+				},
+				"route": {
+					"connection": "local",
+					"model": "qwen3-32b"
+				},
+				"tools": {
+					"calls": 2,
+					"refused": 0,
+					"writes": 1
+				},
+				"verify": {
+					"requested": 0,
+					"checks": []
+				},
+				"dispatch": {
+					"runs": [],
+					"live": [],
+					"undelivered": []
+				},
+				"timings": {
+					"sessionReadyMs": 110,
+					"firstRequestMs": 140,
+					"firstTokenMs": 280
+				}
+			},
+			"expected": {
+				"answerDelivered": true,
+				"completionState": "partly_done",
+				"verified": false
+			}
+		},
+		{
+			"id": "declared_partial_exit_code_fail",
+			"description": "Declared partly_done under --exit-code maps to exit 1 failed (incomplete) with answerDelivery none.",
+			"envelope": {
+				"type": "run_end",
+				"schemaVersion": 3,
+				"mode": "main",
+				"runId": "run_fixture_declared_partial_exit_code_fail",
+				"sessionId": "sess_fixture_declared_partial_exit_code_fail",
+				"pid": 42102,
+				"cwd": "/workspace/project",
+				"pancodeVersion": "0.9.13",
+				"startedAt": "2026-12-21T18:02:00.000Z",
+				"endedAt": "2026-12-21T18:02:02.400Z",
+				"durationMs": 2400,
+				"exitCode": 1,
+				"outcome": "failed",
+				"outcomeDetail": "incomplete",
+				"causes": [
+					{
+						"code": "incomplete"
+					}
+				],
+				"completion": {
+					"declared": true,
+					"claimed": "partly_done",
+					"assessed": "partly_done",
+					"state": "partly_done",
+					"limitations": [
+						{
+							"what": "integration suite",
+							"why": "environment"
+						}
+					],
+					"unverified": ["integration suite"],
+					"remaining": ["Run integration suite against staging"]
+				},
+				"answerDelivery": "none",
+				"result": {
+					"text": "Implemented the parser change; integration suite could not run in this environment.",
+					"artifacts": []
+				},
+				"route": {
+					"connection": "local",
+					"model": "qwen3-32b"
+				},
+				"tools": {
+					"calls": 2,
+					"refused": 0,
+					"writes": 1
+				},
+				"verify": {
+					"requested": 0,
+					"checks": []
+				},
+				"dispatch": {
+					"runs": [],
+					"live": [],
+					"undelivered": []
+				},
+				"timings": {
+					"sessionReadyMs": 110,
+					"firstRequestMs": 140,
+					"firstTokenMs": 280
+				}
+			},
+			"expected": {
+				"answerDelivered": false,
+				"completionState": "partly_done",
+				"verified": false
+			}
+		},
+		{
+			"id": "empty_text",
+			"description": "Exit 1 no_answer with blank result.text emits answerDelivery none.",
+			"envelope": {
+				"type": "run_end",
+				"schemaVersion": 3,
+				"mode": "main",
+				"runId": "run_fixture_empty_text",
+				"sessionId": "sess_fixture_empty_text",
+				"pid": 42103,
+				"cwd": "/workspace/project",
+				"pancodeVersion": "0.9.13",
+				"startedAt": "2026-12-21T18:03:00.000Z",
+				"endedAt": "2026-12-21T18:03:00.900Z",
+				"durationMs": 900,
+				"exitCode": 1,
+				"outcome": "failed",
+				"outcomeDetail": "no_answer",
+				"causes": [
+					{
+						"code": "no_answer",
+						"message": "pancode run: the turn ended without an answer."
+					}
+				],
+				"completion": {
+					"declared": false,
+					"claimed": null,
+					"assessed": "unknown",
+					"state": "unknown",
+					"limitations": [],
+					"unverified": []
+				},
+				"answerDelivery": "none",
+				"result": {
+					"text": "",
+					"artifacts": []
+				},
+				"route": {
+					"connection": "local",
+					"model": "qwen3-32b"
+				},
+				"tools": {
+					"calls": 0,
+					"refused": 0,
+					"writes": 0
+				},
+				"verify": {
+					"requested": 0,
+					"checks": []
+				},
+				"dispatch": {
+					"runs": [],
+					"live": [],
+					"undelivered": []
+				},
+				"timings": {
+					"sessionReadyMs": 100,
+					"firstRequestMs": 130
+				}
+			},
+			"expected": {
+				"answerDelivered": false,
+				"completionState": "unknown",
+				"verified": false
+			}
+		},
+		{
+			"id": "truncated_output_limit",
+			"description": "stopReason=length partial prose exits 1 with cause output_limit and answerDelivery truncated.",
+			"envelope": {
+				"type": "run_end",
+				"schemaVersion": 3,
+				"mode": "main",
+				"runId": "run_fixture_truncated_output_limit",
+				"sessionId": "sess_fixture_truncated_output_limit",
+				"pid": 42104,
+				"cwd": "/workspace/project",
+				"pancodeVersion": "0.9.13",
+				"startedAt": "2026-12-21T18:04:00.000Z",
+				"endedAt": "2026-12-21T18:04:03.100Z",
+				"durationMs": 3100,
+				"exitCode": 1,
+				"outcome": "failed",
+				"outcomeDetail": "output_limit",
+				"causes": [
+					{
+						"code": "output_limit",
+						"message": "pancode run: output token limit reached (stopReason=length); generation incomplete."
+					}
+				],
+				"completion": {
+					"declared": false,
+					"claimed": null,
+					"assessed": "unknown",
+					"state": "unknown",
+					"limitations": [],
+					"unverified": []
+				},
+				"answerDelivery": "truncated",
+				"result": {
+					"text": "The first part of the analysis before generation hit the output token limit",
+					"artifacts": []
+				},
+				"route": {
+					"connection": "local",
+					"model": "qwen3-32b"
+				},
+				"tools": {
+					"calls": 0,
+					"refused": 0,
+					"writes": 0
+				},
+				"verify": {
+					"requested": 0,
+					"checks": []
+				},
+				"dispatch": {
+					"runs": [],
+					"live": [],
+					"undelivered": []
+				},
+				"timings": {
+					"sessionReadyMs": 105,
+					"firstRequestMs": 135,
+					"firstTokenMs": 260
+				}
+			},
+			"expected": {
+				"answerDelivered": false,
+				"completionState": "unknown",
+				"verified": false
+			}
+		},
+		{
+			"id": "timeout_deadline",
+			"description": "Wall-clock deadline exits 124 timed_out (deadline) with answerDelivery none.",
+			"envelope": {
+				"type": "run_end",
+				"schemaVersion": 3,
+				"mode": "main",
+				"runId": "run_fixture_timeout_deadline",
+				"sessionId": "sess_fixture_timeout_deadline",
+				"pid": 42105,
+				"cwd": "/workspace/project",
+				"pancodeVersion": "0.9.13",
+				"startedAt": "2026-12-21T18:05:00.000Z",
+				"endedAt": "2026-12-21T18:05:30.000Z",
+				"durationMs": 30000,
+				"exitCode": 124,
+				"outcome": "timed_out",
+				"outcomeDetail": "deadline",
+				"causes": [
+					{
+						"code": "deadline",
+						"message": "pancode run: timed out after 30s"
+					}
+				],
+				"completion": {
+					"declared": false,
+					"claimed": null,
+					"assessed": "unknown",
+					"state": "unknown",
+					"limitations": [],
+					"unverified": []
+				},
+				"answerDelivery": "none",
+				"result": {
+					"text": "",
+					"artifacts": []
+				},
+				"route": {
+					"connection": "local",
+					"model": "qwen3-32b"
+				},
+				"tools": {
+					"calls": 1,
+					"refused": 0,
+					"writes": 0
+				},
+				"verify": {
+					"requested": 0,
+					"checks": []
+				},
+				"dispatch": {
+					"runs": [],
+					"live": [],
+					"undelivered": []
+				},
+				"timings": {
+					"sessionReadyMs": 100,
+					"firstRequestMs": 130,
+					"firstTokenMs": 250
+				}
+			},
+			"expected": {
+				"answerDelivered": false,
+				"completionState": "unknown",
+				"verified": false
+			}
+		},
+		{
+			"id": "permission_refusal",
+			"description": "Permission refusal under --on-permission fail exits 3 failed (permission_required) with answerDelivery none.",
+			"envelope": {
+				"type": "run_end",
+				"schemaVersion": 3,
+				"mode": "main",
+				"runId": "run_fixture_permission_refusal",
+				"sessionId": "sess_fixture_permission_refusal",
+				"pid": 42106,
+				"cwd": "/workspace/project",
+				"pancodeVersion": "0.9.13",
+				"startedAt": "2026-12-21T18:06:00.000Z",
+				"endedAt": "2026-12-21T18:06:01.050Z",
+				"durationMs": 1050,
+				"exitCode": 3,
+				"outcome": "failed",
+				"outcomeDetail": "permission_required",
+				"causes": [
+					{
+						"code": "permission_required",
+						"message": "pancode run: --on-permission fail: bash needed approval that a headless run cannot give"
+					}
+				],
+				"completion": {
+					"declared": false,
+					"claimed": null,
+					"assessed": "unknown",
+					"state": "unknown",
+					"limitations": [],
+					"unverified": []
+				},
+				"answerDelivery": "none",
+				"result": {
+					"text": "",
+					"artifacts": []
+				},
+				"route": {
+					"connection": "local",
+					"model": "qwen3-32b"
+				},
+				"tools": {
+					"calls": 1,
+					"refused": 1,
+					"writes": 0
+				},
+				"verify": {
+					"requested": 0,
+					"checks": []
+				},
+				"dispatch": {
+					"runs": [],
+					"live": [],
+					"undelivered": []
+				},
+				"timings": {
+					"sessionReadyMs": 100,
+					"firstRequestMs": 140,
+					"firstTokenMs": 270
+				}
+			},
+			"expected": {
+				"answerDelivered": false,
+				"completionState": "unknown",
+				"verified": false
+			}
+		},
+		{
+			"id": "canceled_interrupted",
+			"description": "Interrupted run exits 130 canceled (interrupted) with answerDelivery none.",
+			"envelope": {
+				"type": "run_end",
+				"schemaVersion": 3,
+				"mode": "main",
+				"runId": "run_fixture_canceled_interrupted",
+				"sessionId": "sess_fixture_canceled_interrupted",
+				"pid": 42107,
+				"cwd": "/workspace/project",
+				"pancodeVersion": "0.9.13",
+				"startedAt": "2026-12-21T18:07:00.000Z",
+				"endedAt": "2026-12-21T18:07:00.800Z",
+				"durationMs": 800,
+				"exitCode": 130,
+				"outcome": "canceled",
+				"outcomeDetail": "interrupted",
+				"causes": [
+					{
+						"code": "interrupted",
+						"message": "pancode run: interrupted by SIGINT"
+					}
+				],
+				"completion": {
+					"declared": false,
+					"claimed": null,
+					"assessed": "unknown",
+					"state": "unknown",
+					"limitations": [],
+					"unverified": []
+				},
+				"answerDelivery": "none",
+				"result": {
+					"text": "",
+					"artifacts": []
+				},
+				"route": {
+					"connection": "local",
+					"model": "qwen3-32b"
+				},
+				"tools": {
+					"calls": 0,
+					"refused": 0,
+					"writes": 0
+				},
+				"verify": {
+					"requested": 0,
+					"checks": []
+				},
+				"dispatch": {
+					"runs": [],
+					"live": [],
+					"undelivered": []
+				},
+				"timings": {
+					"sessionReadyMs": 95,
+					"firstRequestMs": 120
+				}
+			},
+			"expected": {
+				"answerDelivered": false,
+				"completionState": "unknown",
+				"verified": false
+			}
+		},
+		{
+			"id": "verified_done",
+			"description": "Declared done with a passing acceptance verify check delivers text, completion done, and verified true.",
+			"envelope": {
+				"type": "run_end",
+				"schemaVersion": 3,
+				"mode": "main",
+				"runId": "run_fixture_verified_done",
+				"sessionId": "sess_fixture_verified_done",
+				"pid": 42108,
+				"cwd": "/workspace/project",
+				"pancodeVersion": "0.9.13",
+				"startedAt": "2026-12-21T18:08:00.000Z",
+				"endedAt": "2026-12-21T18:08:04.200Z",
+				"durationMs": 4200,
+				"exitCode": 0,
+				"outcome": "succeeded",
+				"causes": [],
+				"completion": {
+					"declared": true,
+					"claimed": "done",
+					"assessed": "done",
+					"state": "done",
+					"limitations": [],
+					"unverified": []
+				},
+				"answerDelivery": "delivered",
+				"result": {
+					"text": "Applied the change and verified pnpm test passed.",
+					"artifacts": []
+				},
+				"route": {
+					"connection": "local",
+					"model": "qwen3-32b"
+				},
+				"tools": {
+					"calls": 3,
+					"refused": 0,
+					"writes": 1
+				},
+				"verify": {
+					"requested": 1,
+					"checks": [
+						{
+							"id": "run-acceptance",
+							"command": "pnpm test",
+							"status": "passed",
+							"exitCode": 0,
+							"durationMs": 420,
+							"ranAfterLastEdit": true
+						}
+					]
+				},
+				"dispatch": {
+					"runs": [],
+					"live": [],
+					"undelivered": []
+				},
+				"timings": {
+					"sessionReadyMs": 115,
+					"firstRequestMs": 145,
+					"firstTokenMs": 290
+				}
+			},
+			"expected": {
+				"answerDelivered": true,
+				"completionState": "done",
+				"verified": true
+			}
+		}
+	]
+}

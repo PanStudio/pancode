@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { deepStrictEqual, match, ok, rejects, strictEqual } from "node:assert/strict";
+import { deepStrictEqual, match, ok, rejects, strictEqual, throws } from "node:assert/strict";
 import {
 	existsSync,
 	mkdirSync,
@@ -9,6 +9,7 @@ import {
 	readFileSync,
 	realpathSync,
 	rmSync,
+	symlinkSync,
 	unlinkSync,
 	writeFileSync,
 } from "node:fs";
@@ -71,11 +72,11 @@ import type { AgentEvent, AgentMessage } from "../../src/engine/types.js";
 import { createWorkerSafety } from "../../src/engine/worker-tools.js";
 import { createJobEventHub } from "../../src/entry/job-events.js";
 import { createJobHost } from "../../src/entry/job-host.js";
-import { createJobRuntime, type JobNoticeDelivery } from "../../src/entry/job-runtime.js";
+import { createJobRuntime, type JobNoticeDelivery, jobAuthorityRefusal } from "../../src/entry/job-runtime.js";
 import { createChatLoopSessionCommands } from "../../src/session-control/chat-loop/session-commands.js";
 import { stepPipelineEnd } from "../../src/session-control/chat-loop/submit-settle.js";
 import { type ChatLoop, type CreateChatLoopDeps, createChatLoop } from "../../src/session-control/chat-loop.js";
-import { loopTransitionNotices, reportLoopChanges } from "../../src/session-control/loop-command.js";
+import { loopTransitionNotices, reportLoopChanges, runLoopCommand } from "../../src/session-control/loop-command.js";
 import { bashTool } from "../../src/tools/bash.js";
 import { builtin } from "../../src/tools/builtin-tool-catalog.js";
 import { registerCoreTools } from "../../src/tools/core-bootstrap.js";
@@ -2327,5 +2328,658 @@ describe("job event warnings and cleanup pause notices", () => {
 		} finally {
 			reporting.dispose();
 		}
+	});
+});
+
+describe("job ownership lifecycle and refusal diagnostics (#101)", () => {
+	type HostSessionMeta = ReturnType<NonNullable<Parameters<typeof createJobHost>[0]["session"]>["current"]>;
+	let scratch: IsolatedPancodeEnv;
+	const closers: Array<{ close(): Promise<void> }> = [];
+
+	beforeEach(async () => {
+		scratch = await isolatePancodeEnv("pancode-job-ownership-101-");
+	});
+
+	afterEach(async () => {
+		while (closers.length > 0) await closers.pop()?.close();
+		scratch.restore();
+	});
+
+	function createHostFixture(options?: {
+		cwd?: string;
+		initialSession?: { id: string; cwd: string } | null;
+		onCreateSession?: () => { id: string; cwd: string } | null;
+		onBeforeTool?: () => void;
+	}) {
+		const hostCwd = options?.cwd ?? scratch.dir;
+		let activeSession: { id: string; cwd: string } | null =
+			options?.initialSession === undefined ? { id: "session-a", cwd: realpathSync(hostCwd) } : options.initialSession;
+		const bus = createTelemetryHub();
+		const store = memoryStore();
+		const notices: string[] = [];
+		const safety = createWorkerSafety({ cwd: realpathSync(hostCwd) });
+		const beforeHook: MiddlewareHookRegistration | undefined = options?.onBeforeTool
+			? {
+					id: "extension:test-101:before_tool:0",
+					description: "trigger mid-admission transition",
+					hooks: ["before_tool"],
+					awaited: true,
+					evaluate: () => [],
+					evaluateAsync: async () => {
+						options.onBeforeTool?.();
+						return [];
+					},
+				}
+			: undefined;
+		const registry = createRegistry({
+			safety,
+			autonomy: () => "default",
+			...(beforeHook ? { middleware: createMiddlewareBundle({ registrations: [beforeHook] }).contract } : {}),
+		});
+		const host = createJobHost({
+			registry,
+			bus,
+			session: {
+				current: () => activeSession as unknown as HostSessionMeta,
+				create: () => {
+					throw new Error("unexpected session.create");
+				},
+				readEntries: () => [],
+			},
+			cwd: hostCwd,
+			attended: true,
+			safety,
+			autonomy: () => "default",
+			createSession: () => {
+				if (options?.onCreateSession) activeSession = options.onCreateSession();
+			},
+			notice: (text) => notices.push(text),
+			store,
+		});
+		registry.register(builtin(host.tool, { path: "src/tools/job.ts", scope: "core" }));
+		closers.push(host);
+		return {
+			host,
+			bus,
+			store,
+			notices,
+			setSession(next: { id: string; cwd: string } | null) {
+				activeSession = next;
+			},
+		};
+	}
+
+	const createMain = (host: ReturnType<typeof createJobHost>, prompt: string, sessionId?: string) =>
+		host.operations.invoke(
+			{ action: "create", runner: "main", every_ms: 60_000, count: 1, prompt },
+			sessionId !== undefined ? { sessionId } : undefined,
+		);
+
+	const jobOf = (result: Awaited<ReturnType<ReturnType<typeof createJobHost>["operations"]["invoke"]>>): JobRecord => {
+		strictEqual(result.kind, "ok", result.kind === "error" ? result.message : "");
+		return present(result.details?.job as JobRecord | undefined);
+	};
+
+	const isCurrent = (host: ReturnType<typeof createJobHost>, candidate: JobOwner): boolean =>
+		present(host.operations.isCurrentOwner)(candidate);
+
+	it("allows creating a job for session B after parking A with or without session.created while keeping A retired", async () => {
+		for (const emitCreated of [true, false] as const) {
+			let beforeToolAction: (() => void) | null = null;
+			const fx = createHostFixture({
+				onBeforeTool: () => {
+					const action = beforeToolAction;
+					beforeToolAction = null;
+					action?.();
+				},
+			});
+			const observed: JobRecord[] = [];
+			const busChanged: JobRecord[] = [];
+			const unsubObserved = fx.host.operations.subscribe((job) => observed.push(job));
+			const unsubBus = fx.bus.subscribe("job.changed", ({ job }) => {
+				busChanged.push(job);
+			});
+			try {
+				const jobA = jobOf(await createMain(fx.host, "Poll A", "session-a"));
+				const ownerA = jobA.owner;
+				strictEqual(ownerA.sessionId, "session-a");
+				strictEqual(isCurrent(fx.host, ownerA), true);
+
+				fx.bus.emit("session.parked", { sessionId: "session-a", reason: "create_new", at: Date.now() });
+				await settle();
+				strictEqual(isCurrent(fx.host, ownerA), false);
+				deepStrictEqual(
+					fx.store.list(ownerA).map((job) => [job.id, job.state]),
+					[[jobA.id, "paused"]],
+				);
+
+				fx.setSession({ id: "session-b", cwd: scratch.dir });
+				if (emitCreated) fx.bus.emit("session.created", { sessionId: "session-b", cwdHash: "hash-b", at: Date.now() });
+
+				observed.length = 0;
+				busChanged.length = 0;
+				const jobB = jobOf(await createMain(fx.host, "Poll B", "session-b"));
+				const ownerB = jobB.owner;
+				strictEqual(ownerB.sessionId, "session-b");
+				ok(ownerB.generation !== ownerA.generation);
+				strictEqual(isCurrent(fx.host, ownerB), true);
+				strictEqual(isCurrent(fx.host, ownerA), false);
+
+				// Only B receives the new job across host operations, store, subscriber, and job.changed events.
+				deepStrictEqual(
+					fx.host.operations.list().map((job) => job.id),
+					[jobB.id],
+				);
+				strictEqual(fx.host.operations.status(jobB.id)?.owner.sessionId, "session-b");
+				deepStrictEqual(
+					fx.store.list(ownerB).map((job) => job.id),
+					[jobB.id],
+				);
+				deepStrictEqual(
+					fx.store.list(ownerA).map((job) => [job.id, job.state]),
+					[[jobA.id, "paused"]],
+				);
+				deepStrictEqual(
+					observed.map((job) => [job.id, job.owner.sessionId]),
+					[[jobB.id, "session-b"]],
+				);
+				ok(busChanged.length > 0 && busChanged.every((job) => job.owner.sessionId === "session-b"));
+
+				const staleSessionCall = await createMain(fx.host, "Stale A call", "session-a");
+				strictEqual(staleSessionCall.kind, "error");
+				match(staleSessionCall.message, /^job: command session does not match the current creator conversation\.$/u);
+				strictEqual(staleSessionCall.details?.ownerRefusal, true);
+
+				// Reattaching A issues a fresh generation while A's retired generation stays invalid.
+				fx.setSession({ id: "session-a", cwd: scratch.dir });
+				fx.bus.emit("session.reattached", { sessionId: "session-a", via: "resume", at: Date.now(), cwdHash: "hash-a" });
+				await settle();
+				strictEqual(isCurrent(fx.host, ownerA), false);
+				const jobA2 = jobOf(await createMain(fx.host, "Fresh A after reattach", "session-a"));
+				ok(jobA2.owner.generation !== ownerA.generation);
+				strictEqual(isCurrent(fx.host, ownerA), false);
+				strictEqual(isCurrent(fx.host, jobA2.owner), true);
+
+				// Mid-admission switch from A to B refuses A with the specific condition and recovery text.
+				beforeToolAction = () => {
+					fx.bus.emit("session.parked", { sessionId: "session-a", reason: "create_new", at: Date.now() });
+					fx.setSession({ id: "session-b", cwd: scratch.dir });
+					if (emitCreated) fx.bus.emit("session.created", { sessionId: "session-b", cwdHash: "hash-b", at: Date.now() });
+					fx.host.operations.list();
+				};
+				const switchedDuringAdmit = await createMain(fx.host, "Switched A->B mid-admission", "session-a");
+				strictEqual(switchedDuringAdmit.kind, "error");
+				match(
+					switchedDuringAdmit.message,
+					/^job: creator session\/generation changed during admission: conversation switched to another session; retry from the active conversation\.$/u,
+				);
+			} finally {
+				unsubObserved();
+				unsubBus();
+			}
+		}
+	});
+
+	it("reports specific refusal diagnostics for parked A, reattach/turn_switched retirement, removed/retargeted host workspace, and closed controller", async () => {
+		// 1. Parked A refusal diagnostics on both create and resume (attached and detached session metadata).
+		const parkedFx = createHostFixture();
+		const jobA = jobOf(await createMain(parkedFx.host, "Poll A", "session-a"));
+		parkedFx.bus.emit("session.parked", { sessionId: "session-a", reason: "create_new", at: Date.now() });
+		await settle();
+
+		const parkedCreate = await createMain(parkedFx.host, "Create while parked");
+		strictEqual(parkedCreate.kind, "error");
+		match(
+			parkedCreate.message,
+			/^job: this conversation is parked; resume\/reattach it or create the job from the active conversation\.$/u,
+		);
+		const parkedResume = await parkedFx.host.operations.invoke({ action: "resume", job_id: jobA.id });
+		strictEqual(parkedResume.kind, "error");
+		match(
+			parkedResume.message,
+			/^job: this conversation is parked; resume\/reattach it or create the job from the active conversation\.$/u,
+		);
+		strictEqual(parkedResume.details?.ownerRefusal, true);
+
+		parkedFx.setSession(null);
+		for (const call of [
+			createMain(parkedFx.host, "Detached parked create", "session-a"),
+			parkedFx.host.operations.invoke({ action: "resume", job_id: jobA.id }, { sessionId: "session-a" }),
+		]) {
+			const res = await call;
+			strictEqual(res.kind, "error");
+			match(res.message, /^job: this conversation is parked; resume\/reattach it or open an active conversation\.$/u);
+			strictEqual(res.details?.ownerRefusal, true);
+		}
+
+		// 2. session.reattached and session.turn_switched retire the previous ownership generation.
+		let beforeToolAction: (() => void) | null = null;
+		const genFx = createHostFixture({
+			initialSession: { id: "session-gen", cwd: scratch.dir },
+			onBeforeTool: () => {
+				const action = beforeToolAction;
+				beforeToolAction = null;
+				action?.();
+			},
+		});
+		const job1 = jobOf(await createMain(genFx.host, "Gen 1", "session-gen"));
+		const owner1 = job1.owner;
+		genFx.bus.emit("session.reattached", { sessionId: "session-gen", via: "resume", at: Date.now(), cwdHash: "hash-g" });
+		await settle();
+		strictEqual(isCurrent(genFx.host, owner1), false);
+		strictEqual(genFx.store.list(owner1).find((j) => j.id === job1.id)?.state, "paused");
+
+		beforeToolAction = () => {
+			genFx.bus.emit("session.reattached", {
+				sessionId: "session-gen",
+				via: "resume",
+				at: Date.now(),
+				cwdHash: "hash-g",
+			});
+		};
+		const reattachedMidAdmit = await createMain(genFx.host, "Reattached mid-admit", "session-gen");
+		strictEqual(reattachedMidAdmit.kind, "error");
+		match(
+			reattachedMidAdmit.message,
+			/^job: creator session\/generation changed during admission: conversation ownership generation was retired \(park, reattach, or branch switch\); retry from the current turn\.$/u,
+		);
+
+		const job2 = jobOf(await createMain(genFx.host, "Gen 2", "session-gen"));
+		const owner2 = job2.owner;
+		ok(owner2.generation !== owner1.generation);
+		genFx.bus.emit("session.turn_switched", { sessionId: "session-gen", turnId: "turn-2", at: Date.now() });
+		await settle();
+		strictEqual(isCurrent(genFx.host, owner2), false);
+		strictEqual(genFx.store.list(owner2).find((j) => j.id === job2.id)?.state, "paused");
+
+		beforeToolAction = () => {
+			genFx.bus.emit("session.turn_switched", { sessionId: "session-gen", turnId: "turn-3", at: Date.now() });
+		};
+		const turnSwitchedMidAdmit = await createMain(genFx.host, "Turn switched mid-admit", "session-gen");
+		strictEqual(turnSwitchedMidAdmit.kind, "error");
+		match(
+			turnSwitchedMidAdmit.message,
+			/^job: creator session\/generation changed during admission: conversation ownership generation was retired \(park, reattach, or branch switch\); retry from the current turn\.$/u,
+		);
+
+		// 3. Removed and retargeted host workspace (deps.cwd) while session.cwd still resolves to the old canonical dir.
+		const wsA = join(scratch.dir, "host-ws-a");
+		const wsB = join(scratch.dir, "host-ws-b");
+		const wsLink = join(scratch.dir, "host-ws-link");
+		mkdirSync(wsA);
+		mkdirSync(wsB);
+		symlinkSync(wsA, wsLink);
+		const wsFx = createHostFixture({
+			cwd: wsLink,
+			initialSession: { id: "session-ws", cwd: realpathSync(wsA) },
+		});
+		const jobWs = jobOf(await createMain(wsFx.host, "Workspace job", "session-ws"));
+		strictEqual(isCurrent(wsFx.host, jobWs.owner), true);
+
+		unlinkSync(wsLink);
+		strictEqual(isCurrent(wsFx.host, jobWs.owner), false);
+		deepStrictEqual(wsFx.host.operations.list(), []);
+		const removedHostCwd = await createMain(wsFx.host, "After deps.cwd removed");
+		strictEqual(removedHostCwd.kind, "error");
+		match(
+			removedHostCwd.message,
+			/^job: this host's workspace directory was removed or retargeted; reopen PanCode in the replacement workspace\.$/u,
+		);
+
+		symlinkSync(wsB, wsLink);
+		strictEqual(isCurrent(wsFx.host, jobWs.owner), false);
+		deepStrictEqual(wsFx.host.operations.list(), []);
+		const retargetedCreate = await createMain(wsFx.host, "After deps.cwd retargeted");
+		strictEqual(retargetedCreate.kind, "error");
+		match(
+			retargetedCreate.message,
+			/^job: this host's workspace directory was removed or retargeted; reopen PanCode in the replacement workspace\.$/u,
+		);
+		const retargetedResume = await wsFx.host.operations.invoke({ action: "resume", job_id: jobWs.id });
+		strictEqual(retargetedResume.kind, "error");
+		match(
+			retargetedResume.message,
+			/^job: this host's workspace directory was removed or retargeted; reopen PanCode in the replacement workspace\.$/u,
+		);
+		strictEqual(retargetedResume.details?.ownerRefusal, true);
+
+		// 4. Controller closed recovery text across create, control, recover, and close-during-admit.
+		const ctrlOwner: JobOwner = { sessionId: "closed-sess", cwd: scratch.dir, generation: "gen-closed" };
+		const ctrl = createJobController({
+			automatic: false,
+			now: () => 100_000,
+			store: memoryStore(),
+			ports: {
+				isCurrent: () => true,
+				admit: async () => ({ status: "ready" }),
+				run: async () => ({ outcome: "succeeded" }),
+				deliver: async () => ({ outcome: "succeeded" }),
+			},
+		});
+		const createdBeforeClose = await ctrl.create(
+			{ intervalMs: 1000, runner: { kind: "main", prompt: "Before close" } },
+			ctrlOwner,
+		);
+		await ctrl.close();
+		const closedError = { message: /^job: controller closed; reopen or resume an attended conversation\.$/u };
+		await rejects(
+			ctrl.create({ intervalMs: 1000, runner: { kind: "main", prompt: "After close" } }, ctrlOwner),
+			closedError,
+		);
+		await rejects(ctrl.control(createdBeforeClose.id, "cancel", ctrlOwner), closedError);
+		throws(() => ctrl.recover(ctrlOwner), closedError);
+
+		let resolveAdmit!: (value: { status: "ready" }) => void;
+		const midCloseCtrl = createJobController({
+			automatic: false,
+			now: () => 100_000,
+			store: memoryStore(),
+			ports: {
+				isCurrent: () => true,
+				admit: () =>
+					new Promise((resolve) => {
+						resolveAdmit = resolve;
+					}),
+				run: async () => ({ outcome: "succeeded" }),
+				deliver: async () => ({ outcome: "succeeded" }),
+			},
+		});
+		const pendingCreate = midCloseCtrl.create(
+			{ intervalMs: 1000, runner: { kind: "main", prompt: "Close mid-admit" } },
+			ctrlOwner,
+		);
+		const closing = midCloseCtrl.close();
+		resolveAdmit({ status: "ready" });
+		await rejects(pendingCreate, closedError);
+		await closing;
+	});
+
+	it("surfaces owner refusal on bare /loop cancel for mismatched workspace while keeping list() empty", async () => {
+		const hostWs = join(scratch.dir, "loop-host-ws");
+		const otherWs = join(scratch.dir, "loop-other-ws");
+		mkdirSync(hostWs);
+		mkdirSync(otherWs);
+		const fx = createHostFixture({
+			cwd: hostWs,
+			initialSession: { id: "mismatch-sess", cwd: otherWs },
+		});
+
+		deepStrictEqual(fx.host.operations.list(), []);
+		const notices: Array<{ level: string; text: string }> = [];
+		const loopHost = {
+			jobs: fx.host.operations,
+			notice: (level: string, text: string) => notices.push({ level, text }),
+			output: () => {},
+			now: () => 100_000,
+		};
+		await runLoopCommand({ kind: "control", action: "cancel", id: undefined }, loopHost);
+		deepStrictEqual(fx.host.operations.list(), []);
+		deepStrictEqual(notices, [
+			{
+				level: "error",
+				text:
+					"job: the current conversation cwd differs from this process's canonical workspace; open a host in that workspace.",
+			},
+		]);
+
+		// When ownership is valid and no loops exist, bare /loop cancel preserves the ordinary empty notice.
+		fx.setSession({ id: "match-sess", cwd: hostWs });
+		deepStrictEqual(fx.host.operations.list(), []);
+		notices.length = 0;
+		await runLoopCommand({ kind: "control", action: "cancel", id: undefined }, loopHost);
+		deepStrictEqual(notices, [{ level: "error", text: "No active loop to cancel. Run /loop to see the jobs" }]);
+	});
+
+	it("enforces fail-closed isCurrent and ownerRefusal consistency including mid-admission park race before persistence", async () => {
+		const testOwner: JobOwner = { sessionId: "fc-sess", cwd: scratch.dir, generation: "gen-fc" };
+		const safety = createWorkerSafety({ cwd: scratch.dir });
+		const refusalText = "this conversation is parked; resume/reattach it or create the job from the active conversation.";
+
+		// 1. createJobRuntime and jobAuthorityRefusal fail closed in both disagreement directions.
+		const rtRefused = createJobRuntime({
+			chat: () => null,
+			isCurrent: () => true,
+			ownerRefusal: () => refusalText,
+			constraints: () => undefined,
+			safety,
+			autonomy: () => "default",
+			hostRefusal: () => null,
+			trustRefusal: () => null,
+			permissionPending: () => false,
+			runCommand: async () => ({ outcome: "succeeded" }),
+			notice: () => {},
+		});
+		strictEqual(rtRefused.isCurrent(testOwner), false);
+		strictEqual(
+			jobAuthorityRefusal(
+				{
+					isCurrent: () => true,
+					ownerRefusal: () => refusalText,
+					constraints: () => undefined,
+					safety,
+					autonomy: () => "default",
+					hostRefusal: () => null,
+					trustRefusal: () => null,
+				},
+				testOwner,
+				{ kind: "main", prompt: "Check" },
+				null,
+			),
+			refusalText,
+		);
+
+		const rtNotCurrent = createJobRuntime({
+			chat: () => null,
+			isCurrent: () => false,
+			ownerRefusal: () => null,
+			constraints: () => undefined,
+			safety,
+			autonomy: () => "default",
+			hostRefusal: () => null,
+			trustRefusal: () => null,
+			permissionPending: () => false,
+			runCommand: async () => ({ outcome: "succeeded" }),
+			notice: () => {},
+		});
+		strictEqual(rtNotCurrent.isCurrent(testOwner), false);
+		strictEqual(
+			jobAuthorityRefusal(
+				{
+					isCurrent: () => false,
+					ownerRefusal: () => "   ",
+					constraints: () => undefined,
+					safety,
+					autonomy: () => "default",
+					hostRefusal: () => null,
+					trustRefusal: () => null,
+				},
+				testOwner,
+				{ kind: "main", prompt: "Check" },
+				null,
+			),
+			"The creator session, cwd or generation is no longer current.",
+		);
+
+		// 2. createJobController fails closed on create and tick for both disagreement directions.
+		let currentFlag = true;
+		let refusalDetail: string | null = refusalText;
+		const backing = memoryStore();
+		let storeWrites = 0;
+		const countedStore: JobStore = {
+			list: (o) => backing.list(o),
+			write(record, expectedRevision) {
+				storeWrites++;
+				backing.write(record, expectedRevision);
+			},
+		};
+		const ctrl = createJobController({
+			automatic: false,
+			now: () => 100_000,
+			store: countedStore,
+			ports: {
+				isCurrent: () => currentFlag,
+				ownerRefusal: () => refusalDetail,
+				admit: async () => ({ status: "ready" }),
+				run: async () => ({ outcome: "succeeded" }),
+				deliver: async () => ({ outcome: "succeeded" }),
+			},
+		});
+		closers.push(ctrl);
+
+		await rejects(
+			ctrl.create({ intervalMs: 1000, runner: { kind: "main", prompt: "Refused despite isCurrent" } }, testOwner),
+			{
+				message:
+					/^job: owner is not current: this conversation is parked; resume\/reattach it or create the job from the active conversation\.$/u,
+			},
+		);
+		strictEqual(storeWrites, 0);
+
+		currentFlag = false;
+		refusalDetail = "   ";
+		await rejects(
+			ctrl.create(
+				{ intervalMs: 1000, runner: { kind: "main", prompt: "False isCurrent despite blank refusal" } },
+				testOwner,
+			),
+			{ message: /^job: owner is not current$/u },
+		);
+		strictEqual(storeWrites, 0);
+
+		currentFlag = true;
+		refusalDetail = null;
+		const jobA = await ctrl.create({ intervalMs: 1000, runner: { kind: "main", prompt: "Active A" } }, testOwner);
+		refusalDetail = refusalText;
+		ctrl.tick();
+		await settle();
+		const pausedA = present(ctrl.get(jobA.id, testOwner));
+		strictEqual(pausedA.state, "paused");
+		strictEqual(pausedA.pendingReason, `owning session is no longer current: ${refusalText}`);
+
+		refusalDetail = null;
+		const jobB = await ctrl.create({ intervalMs: 1000, runner: { kind: "main", prompt: "Active B" } }, testOwner);
+		currentFlag = false;
+		refusalDetail = null;
+		ctrl.tick();
+		await settle();
+		const pausedB = present(ctrl.get(jobB.id, testOwner));
+		strictEqual(pausedB.state, "paused");
+		strictEqual(pausedB.pendingReason, "owning session is no longer current");
+
+		// 3. createJobTool fails closed when ownerRefusal is non-null even if owner() still matches.
+		const toolCtrl = createJobController({
+			automatic: false,
+			now: () => 100_000,
+			store: memoryStore(),
+			ports: {
+				isCurrent: () => true,
+				admit: async () => ({ status: "ready" }),
+				run: async () => ({ outcome: "succeeded" }),
+				deliver: async () => ({ outcome: "succeeded" }),
+			},
+		});
+		closers.push(toolCtrl);
+		const toolReg = createRegistry({ safety, autonomy: () => "default" });
+		const failClosedTool = createJobTool({
+			controller: toolCtrl,
+			registry: toolReg,
+			owner: () => testOwner,
+			ownerRefusal: () => refusalText,
+			constraints: () => undefined,
+			hostRefusal: () => null,
+		});
+		toolReg.register(builtin(failClosedTool.spec, { path: "src/tools/job.ts", scope: "core" }));
+		const toolRes = await failClosedTool.invoke({
+			action: "create",
+			runner: "main",
+			every_ms: 60_000,
+			count: 1,
+			prompt: "Tool fail-closed",
+		});
+		strictEqual(toolRes.kind, "error");
+		match(
+			toolRes.message,
+			/^job: creator session\/generation changed during admission: this conversation is parked; resume\/reattach it or create the job from the active conversation\.$/u,
+		);
+		deepStrictEqual(toolCtrl.list(testOwner), []);
+
+		// 4. Mid-admission park race right before persistence on both create and resume.
+		let parked = false;
+		let ownerChecks = 0;
+		let raceWrites = 0;
+		const raceBacking = memoryStore();
+		const raceStore: JobStore = {
+			list: (o) => raceBacking.list(o),
+			write(record, expectedRevision) {
+				raceWrites++;
+				raceBacking.write(record, expectedRevision);
+			},
+		};
+		let resolveAdmit!: (value: { status: "ready" }) => void;
+		const raceCtrl = createJobController({
+			automatic: false,
+			now: () => 100_000,
+			store: raceStore,
+			ports: {
+				isCurrent: () => {
+					ownerChecks++;
+					return !parked;
+				},
+				ownerRefusal: () => (parked ? refusalText : null),
+				admit: () =>
+					new Promise((resolve) => {
+						resolveAdmit = resolve;
+					}),
+				run: async () => ({ outcome: "succeeded" }),
+				deliver: async () => ({ outcome: "succeeded" }),
+			},
+		});
+		closers.push(raceCtrl);
+
+		const creating = raceCtrl.create(
+			{ intervalMs: 1000, runner: { kind: "main", prompt: "Mid-admission create race" } },
+			testOwner,
+		);
+		strictEqual(ownerChecks, 1);
+		resolveAdmit({ status: "ready" });
+		queueMicrotask(() => {
+			parked = true;
+		});
+		await rejects(creating, {
+			message:
+				/^job: owner changed during admission: this conversation is parked; resume\/reattach it or create the job from the active conversation\.$/u,
+		});
+		strictEqual(ownerChecks, 3);
+		strictEqual(raceWrites, 0);
+		deepStrictEqual(raceBacking.list(testOwner), []);
+		deepStrictEqual(raceCtrl.list(testOwner), []);
+
+		parked = false;
+		ownerChecks = 0;
+		const createOk = raceCtrl.create(
+			{ intervalMs: 1000, runner: { kind: "main", prompt: "Mid-admission resume race" } },
+			testOwner,
+		);
+		resolveAdmit({ status: "ready" });
+		const liveJob = await createOk;
+		const pausedJob = await raceCtrl.control(liveJob.id, "pause", testOwner);
+		const writesBeforeResume = raceWrites;
+		ownerChecks = 0;
+
+		const resuming = raceCtrl.control(pausedJob.id, "resume", testOwner);
+		strictEqual(ownerChecks, 1);
+		resolveAdmit({ status: "ready" });
+		queueMicrotask(() => {
+			parked = true;
+		});
+		await rejects(resuming, {
+			message:
+				/^job: owner changed during admission: this conversation is parked; resume\/reattach it or create the job from the active conversation\.$/u,
+		});
+		strictEqual(ownerChecks, 3);
+		strictEqual(raceWrites, writesBeforeResume);
+		const unchanged = present(raceCtrl.get(pausedJob.id, testOwner));
+		strictEqual(unchanged.state, "paused");
+		strictEqual(unchanged.revision, pausedJob.revision);
 	});
 });

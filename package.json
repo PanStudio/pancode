@@ -1,6 +1,6 @@
 {
 	"name": "@panstudio/pancode",
-	"version": "0.9.13",
+	"version": "0.9.14-dev",
 	"description": "Terminal coding agent for local and cloud models. Switch models mid-session, delegate work to other coding agents, and verify changes with your project's tests.",
 	"keywords": [
 		"coding-agent",
@@ -35,6 +35,7 @@
 	},
 	"exports": {
 		"./package.json": "./package.json",
+		"./schemas/run-end-fixtures.json": "./schemas/run-end-fixtures.json",
 		"./sdk/extension": {
 			"types": "./dist/sdk/extension.d.ts",
 			"import": "./dist/sdk/extension.js"
@@ -42,6 +43,10 @@
 		"./sdk/pack": {
 			"types": "./dist/sdk/pack.d.ts",
 			"import": "./dist/sdk/pack.js"
+		},
+		"./sdk/run-result": {
+			"types": "./dist/sdk/run-result.d.ts",
+			"import": "./dist/sdk/run-result.js"
 		},
 		"./sdk/testing": {
 			"types": "./dist/sdk/testing.d.ts",
