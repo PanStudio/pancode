@@ -17,7 +17,7 @@ import { EXIT_CODES } from "../core/exit-codes.js";
 import { pancodeProjectRoot } from "../core/project-root.js";
 import { safeResourceWrite } from "../core/safe-resource-write.js";
 import { redactedUpstreamProxy } from "../core/sandbox/egress/policy.js";
-import { getAtPath } from "../core/session-routing.js";
+import { getAtPath, settingPathKeys } from "../core/session-routing.js";
 import {
 	applyControlValue,
 	REDACTED_PROXY_PATH,
@@ -137,7 +137,7 @@ function readUserDocument(): { file: string; document: Record<string, unknown> }
 
 /** Delete one leaf and any parent map it leaves empty. */
 function deleteLeaf(document: Record<string, unknown>, path: string): boolean {
-	const keys = path.split(".");
+	const keys = settingPathKeys(path);
 	const parents: Array<Record<string, unknown>> = [document];
 	for (const key of keys.slice(0, -1)) {
 		const next = (parents.at(-1) as Record<string, unknown>)[key];
