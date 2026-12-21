@@ -9,7 +9,7 @@ import { readPancodeVersion } from "../core/package-root.js";
 import { safeResourceWrite } from "../core/safe-resource-write.js";
 import { compromisedSuccess } from "../domains/dispatch/gate-verdict.js";
 import type { RunCallUsage } from "../domains/dispatch/run-call-usage.js";
-import type { RunResult } from "../domains/dispatch/types.js";
+import type { RunResult, RunResultOutput } from "../domains/dispatch/types.js";
 import { CITATION_CHECK_PREFIX } from "../domains/safety/citation-check-prefix.js";
 import { redactUrlCredentials } from "../lib/secrets/redaction.js";
 import type { ErrorSlug } from "./lib/slugs.js";
@@ -28,6 +28,7 @@ import {
 	compactScopeUsage,
 	createToolCallIdMinter,
 	RUN_RESULT_SCHEMA_VERSION,
+	type RunAnswerDelivery,
 	type RunBudgetRefusalV2,
 	type RunCauseCode,
 	type RunCompletionV2,
@@ -261,10 +262,12 @@ interface MainRunNoteV2 {
 	sessionCeilingUsd?: number;
 	/** The answer text mode prints, from the headless main agent's own turn entries (CLI-P43). */
 	answer?: () => string;
+	/** Whether the settled main run's terminal text answer is final or partial (output token limit). */
+	answerState?: RunResultOutput["state"];
 	/** The main agent's own tool calls, refused calls and written paths once its turn settled. */
 	tools?: { calls: number; refused: number; writes: number };
-	/** A `run --agent` run's route from its receipt; a main run's comes from its session frame. */
-	route?: { connection: string; model: string };
+	/** The final resolved route (`connection`, `model`), preferred over the session header fallback when present. */
+	route?: { connection?: string; model?: string };
 	/** Scripted answers from `--answers`: matched answers in order, followed by any unused rules (`unused: true`). */
 	scriptedAnswers?: RecordedScriptedAnswer[];
 }
@@ -449,6 +452,7 @@ export function noteMainRunV2(
 	if (v2Started === null) return;
 	if (note.route !== undefined) mainRunNote.route = { ...note.route };
 	if (note.answer !== undefined) mainRunNote.answer = note.answer;
+	if (note.answerState !== undefined) mainRunNote.answerState = note.answerState;
 	if (note.tools !== undefined) mainRunNote.tools = { ...note.tools };
 	if (note.scriptedAnswers !== undefined) mainRunNote.scriptedAnswers = [...note.scriptedAnswers];
 	if (note.unpricedRoutes !== undefined) mainRunNote.unpricedRoutes = [...note.unpricedRoutes];
@@ -744,6 +748,23 @@ function exitFacts(code: number, seen: SeenFrames, state: RunFailureState, reque
 }
 
 /**
+ * Terminal text answer delivery for a main-agent `run_end` envelope, independent of `completion` and `verify`:
+ * `"delivered"` only on exit 0 + succeeded + final + nonblank wire text; `"truncated"` when the output token limit
+ * stopped generation (`answerState === "partial"`) with nonblank wire text; `"none"` in every other case.
+ */
+function mainAnswerDelivery(
+	exitCode: number,
+	outcome: RunResultEnvelopeV2["outcome"],
+	answerState: RunResultOutput["state"] | undefined,
+	text: string,
+): RunAnswerDelivery {
+	if (text.trim().length === 0) return "none";
+	if (answerState === "partial" && outcome === "failed") return "truncated";
+	if (exitCode === 0 && outcome === "succeeded" && answerState === "final") return "delivered";
+	return "none";
+}
+
+/**
  * `run --output-format json|stream-json`: the run speaks v1 underneath; its frames cross a projector that keeps the
  * stream-json event frames, rewrites the session header to schema v2 and withholds v1's closing frames, and the run
  * ends with one v2 envelope whose exit code comes from `resolveRunExit`. `json` writes only the envelope.
@@ -753,19 +774,6 @@ export async function withRunResultV2(request: RunResultV2Request, run: () => Pr
 	const started = performance.now();
 	const startedAt = new Date().toISOString();
 	const seen: SeenFrames = { answerEntries: [], live: [], undelivered: [] };
-	v2Started = performance.now();
-	v2StreamJson = request.format === "stream-json";
-	toolCallIds = v2StreamJson ? createToolCallIdMinter() : null;
-	heldSteer = [];
-	mainRunNote = {};
-	supersededRuns = [];
-	dispatchedRuns = [];
-	structuredNote = undefined;
-	runPlan = undefined;
-	runCompletion = undefined;
-	agentCompletion = undefined;
-	agentAnswer = undefined;
-	localAnswer = undefined;
 	let written = false;
 	let outputTarget: string | undefined;
 	const envelopeLines = (code: number, extra: RunExitFact[] = []): { lines: string; exitCode: number } => {
@@ -777,8 +785,23 @@ export async function withRunResultV2(request: RunResultV2Request, run: () => Pr
 		const keepStructured =
 			resolution.exitCode === 0 || (resolution.causes.length === 1 && resolution.causes[0]?.code === "incomplete");
 		const session = seen.session;
-		const runId = session?.runId ?? mainRunNote.runId ?? seen.receipt?.runId;
+		const runId = mainRunNote.runId ?? session?.runId ?? seen.receipt?.runId;
 		const usage = mainRunNote.usage;
+		const outcome: RunResultEnvelopeV2["outcome"] = previewed ? "previewed" : resolution.outcome;
+		const text = settledAnswer(seen);
+		const answerDelivery =
+			request.mode === "main"
+				? mainAnswerDelivery(resolution.exitCode, outcome, mainRunNote.answerState, text)
+				: undefined;
+		const route =
+			mainRunNote.route !== undefined
+				? { ...mainRunNote.route }
+				: session?.connection !== undefined || session?.model !== undefined
+					? {
+							...(session.connection !== undefined ? { connection: session.connection } : {}),
+							...(session.model !== undefined ? { model: session.model } : {}),
+						}
+					: undefined;
 		const timings = {
 			...(mainRunNote.sessionReadyMs !== undefined ? { sessionReadyMs: mainRunNote.sessionReadyMs } : {}),
 			...(seen.firstRequestMs !== undefined ? { firstRequestMs: seen.firstRequestMs } : {}),
@@ -802,7 +825,7 @@ export async function withRunResultV2(request: RunResultV2Request, run: () => Pr
 			endedAt: new Date().toISOString(),
 			durationMs: Math.max(0, Math.round(performance.now() - started)),
 			exitCode: resolution.exitCode,
-			outcome: previewed ? "previewed" : resolution.outcome,
+			outcome,
 			...(resolution.causes[0] !== undefined ? { outcomeDetail: resolution.causes[0].code } : {}),
 			causes: resolution.causes,
 			...(seen.notRetried !== undefined ? { notRetried: seen.notRetried } : {}),
@@ -811,22 +834,14 @@ export async function withRunResultV2(request: RunResultV2Request, run: () => Pr
 				: agentCompletion !== undefined
 					? { completion: agentCompletion }
 					: {}),
+			...(answerDelivery !== undefined ? { answerDelivery } : {}),
 			result: {
-				text: settledAnswer(seen),
+				text,
 				artifacts: [],
 				...(structuredNote?.structured !== undefined && keepStructured ? { structured: structuredNote.structured } : {}),
 				...(structuredNote !== undefined ? { enforcedBy: structuredNote.enforcedBy } : {}),
 			},
-			...(session?.connection !== undefined || session?.model !== undefined
-				? {
-						route: {
-							...(session.connection !== undefined ? { connection: session.connection } : {}),
-							...(session.model !== undefined ? { model: session.model } : {}),
-						},
-					}
-				: mainRunNote.route !== undefined
-					? { route: { ...mainRunNote.route } }
-					: {}),
+			...(route !== undefined ? { route } : {}),
 			...(usage !== undefined ? { usage: request.fullUsage === true ? usage : compactRunUsage(usage) } : {}),
 			...(mainRunNote.tools !== undefined ? { tools: mainRunNote.tools } : {}),
 			...(seen.runEnd?.safety !== undefined
@@ -905,14 +920,27 @@ export async function withRunResultV2(request: RunResultV2Request, run: () => Pr
 		return out.exitCode;
 	};
 	return runFailureState.run(state, async () => {
-		if (request.outputLastMessage !== undefined) {
-			const resolved = resolveRunPath(request.outputLastMessage, request.cwd);
-			if (!prepareOutputTarget(resolved)) return finish(2);
-			outputTarget = resolved;
-		}
-		setFrameProjector((frame) => projectV1Frame(frame, seen, request.format));
-		process.once("exit", onExit);
 		try {
+			v2Started = started;
+			v2StreamJson = request.format === "stream-json";
+			toolCallIds = v2StreamJson ? createToolCallIdMinter() : null;
+			heldSteer = [];
+			mainRunNote = {};
+			supersededRuns = [];
+			dispatchedRuns = [];
+			structuredNote = undefined;
+			runPlan = undefined;
+			runCompletion = undefined;
+			agentCompletion = undefined;
+			agentAnswer = undefined;
+			localAnswer = undefined;
+			if (request.outputLastMessage !== undefined) {
+				const resolved = resolveRunPath(request.outputLastMessage, request.cwd);
+				if (!prepareOutputTarget(resolved)) return await finish(2);
+				outputTarget = resolved;
+			}
+			setFrameProjector((frame) => projectV1Frame(frame, seen, request.format));
+			process.once("exit", onExit);
 			return await finish(await run());
 		} catch (error) {
 			state.diagnostic = redactUrlCredentials(error instanceof Error ? error.message : String(error));
@@ -921,8 +949,19 @@ export async function withRunResultV2(request: RunResultV2Request, run: () => Pr
 		} finally {
 			process.off("exit", onExit);
 			setFrameProjector(null);
+			v2Started = null;
 			v2StreamJson = false;
 			toolCallIds = null;
+			heldSteer = null;
+			mainRunNote = {};
+			supersededRuns = [];
+			dispatchedRuns = [];
+			structuredNote = undefined;
+			runPlan = undefined;
+			runCompletion = undefined;
+			agentCompletion = undefined;
+			agentAnswer = undefined;
+			localAnswer = undefined;
 		}
 	});
 }

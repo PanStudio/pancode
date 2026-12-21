@@ -4,7 +4,12 @@ import type { AgentMessage } from "../../engine/types.js";
 import type { ChatLoop } from "../../session-control/chat-loop.js";
 import type { RecordedScriptedAnswer } from "../run-answers.js";
 import { noteMainRunV2 } from "../run-failure.js";
-import { type HeadlessTerminalOutcome, headlessSafetySummary, SEGMENT_USAGE_WAIT_MS } from "./headless-run-record.js";
+import {
+	type HeadlessStoredAnswer,
+	type HeadlessTerminalOutcome,
+	headlessSafetySummary,
+	SEGMENT_USAGE_WAIT_MS,
+} from "./headless-run-record.js";
 import type { HeadlessMainAgentOptions, HeadlessMainAgentRunStats } from "./headless-run-types.js";
 import { toolTotals, writtenPaths } from "./headless-run-verdict.js";
 import { writeFrame } from "./jsonl.js";
@@ -19,7 +24,7 @@ interface HeadlessJsonStream {
 	writeMainFrame(frame: QueuedHeadlessFrame): void;
 	writeJsonHeader(allowFallback: boolean, allowPending?: boolean): void;
 	writeVerifyFrame(checks: RunJsonVerifyResult[] | null): void;
-	writeRunEnd(terminal: HeadlessTerminalOutcome): void;
+	writeRunEnd(terminal: HeadlessTerminalOutcome, answerState?: HeadlessStoredAnswer["state"]): void;
 	flushFrames(): Promise<void>;
 }
 
@@ -133,15 +138,25 @@ export function createHeadlessJsonStream(params: {
 
 	// A full stream's last line says whether the run succeeded, which the model's own turn_end cannot (S-51).
 	let runEndWritten = false;
-	const writeRunEnd = (terminal: HeadlessTerminalOutcome): void => {
+	const writeRunEnd = (terminal: HeadlessTerminalOutcome, answerState?: HeadlessStoredAnswer["state"]): void => {
 		if (mode !== "json" || runEndWritten) return;
 		runEndWritten = true;
 		// The v2 envelope's `tools` (CLI audit 8): the main agent's own calls, the ones refused, and the paths it wrote.
 		const totals = toolTotals(runStats.toolStats);
 		const scriptedAnswers = scriptedAnswersList();
+		const snapshot = chat.lastRunSnapshot?.();
+		const route =
+			snapshot && (snapshot.connectionId || snapshot.wireModelId)
+				? {
+						...(snapshot.connectionId ? { connection: snapshot.connectionId } : {}),
+						...(snapshot.wireModelId ? { model: snapshot.wireModelId } : {}),
+					}
+				: undefined;
 		noteMainRunV2({
 			tools: { calls: totals.calls, refused: totals.blocked, writes: writtenPaths(runStats) },
 			...(scriptedAnswers.length > 0 ? { scriptedAnswers } : {}),
+			...(route !== undefined ? { route } : {}),
+			...(answerState !== undefined ? { answerState } : {}),
 		});
 		writeJsonHeader(true, true);
 		queueFrame({ type: "run_end", ...runVerdict(terminal, new Date().toISOString()) });

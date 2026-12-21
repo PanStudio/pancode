@@ -78,6 +78,11 @@
 				"remaining": { "type": "array", "items": { "type": "string" } }
 			}
 		},
+		"answerDelivery": {
+			"description": "Terminal text answer delivery for a main run, separate from completion (declared through finish) and verify (from checks). A plain reply with tools disabled emits delivered while completion stays undeclared (state unknown). truncated means the output token limit stopped generation with nonblank result.text; none covers blank text, refusals, cancellations, timeouts, previewed/displayed runs, schema mismatches, and other failures without a delivered final answer.",
+			"type": "string",
+			"enum": ["delivered", "truncated", "none"]
+		},
 		"result": {
 			"type": "object",
 			"required": ["text", "artifacts"],

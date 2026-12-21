@@ -465,6 +465,7 @@ export function resolveHeadlessTerminalVerdict(params: {
 		terminal = failed(permissionStop, "permission_required", PERMISSION_REQUIRED_EXIT_CODE);
 		stderrMessage = permissionStop;
 		answerMessage = null;
+		answerState = "final";
 	}
 	const unscripted = scripted !== undefined && !termination.isShuttingDown() ? scripted.unscripted() : null;
 	if (scripted !== undefined && unscripted !== null) {
@@ -473,6 +474,7 @@ export function resolveHeadlessTerminalVerdict(params: {
 		// The stop's own notice already told the operator, so the closing line does not say it again.
 		stderrMessage = unscriptedStop?.told === true && unscriptedStop.text === failureMessage ? null : failureMessage;
 		answerMessage = null;
+		answerState = "final";
 	}
 	const preVerifyCompletion = chat.lastTurnCompletion?.() ?? sealCompletion(result.completion, []);
 	const sealedCompletion =

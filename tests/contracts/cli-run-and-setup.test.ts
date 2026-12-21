@@ -18,17 +18,21 @@ import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
 import path, { join } from "node:path";
 import { describe, it, test } from "node:test";
+import { fileURLToPath } from "node:url";
 import type { Interview, InterviewAnswer } from "@pancode/sdk/extension";
+import { isAnswerDelivered } from "@pancode/sdk/run-result";
 import { currentState, readBlobHistory } from "@pancode/store";
+import { Value } from "typebox/value";
 import { readSetupStatus } from "../../apps/pancode-gui/server/pancode/adapters/setup-status.js";
 import { firstMissing } from "../../src/cli/default-connection.js";
 import { chatReadinessFinding } from "../../src/cli/doctor.js";
 import { assistantError } from "../../src/cli/modes/headless-run-events.js";
 import { runHeadlessMainAgent } from "../../src/cli/modes/print.js";
+import type { RunResultEnvelopeV2 } from "../../src/cli/modes/run-json-schema-v2.js";
 import { admissionRefusedFrame, borrowHeadlessRoute } from "../../src/cli/run.js";
 import type { ScriptedAnswers } from "../../src/cli/run-answers.js";
 import { loadScriptedAnswers, UNSCRIPTED_EXIT_CODE, unscriptedRunMessage } from "../../src/cli/run-answers.js";
-import { withRunResultV2 } from "../../src/cli/run-failure.js";
+import { runResultV2Active, withRunResultV2 } from "../../src/cli/run-failure.js";
 import { nextStepLines } from "../../src/cli/setup-next.js";
 import { readSettings, settingsPath, updateSettings } from "../../src/core/config.js";
 import { SETTINGS_SCAFFOLD_YAML } from "../../src/core/defaults.js";
@@ -1225,4 +1229,253 @@ test("routes plan --apply preserves an explicit routes.main off", async (t) => {
 	const applied: string[] = JSON.parse(result.stdout).applied;
 	ok(!applied.includes("main"), result.stdout);
 	strictEqual(readSettings().routes.main, "off");
+});
+
+const REPO_ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "../..");
+
+interface RunEndFixtureCase {
+	id: string;
+	description: string;
+	envelope: RunResultEnvelopeV2;
+	expected: {
+		answerDelivered: boolean;
+		completionState: "done" | "partly_done" | "not_done" | "unknown";
+		verified: boolean;
+	};
+}
+
+interface RunEndFixturesDocument {
+	schemaVersion: number;
+	fixtureVersion: number;
+	description: string;
+	cases: RunEndFixtureCase[];
+}
+
+function loadRunResultSchema(): Record<string, unknown> {
+	return JSON.parse(readFileSync(join(REPO_ROOT, "schemas", "run-result.json"), "utf8")) as Record<string, unknown>;
+}
+
+function assertMatchesRunResultSchema(schema: Record<string, unknown>, envelope: unknown, label: string): void {
+	const errors = [...Value.Errors(schema, envelope)].map((error) => `${error.instancePath || "/"}: ${error.message}`);
+	strictEqual(errors.length, 0, `${label} failed schemas/run-result.json validation:\n${errors.join("\n")}`);
+	strictEqual(Value.Check(schema, envelope), true, `${label} failed Value.Check against schemas/run-result.json`);
+}
+
+function isEnvelopeVerified(envelope: RunResultEnvelopeV2): boolean {
+	return (
+		envelope.verify.requested > 0 &&
+		envelope.verify.checks.length === envelope.verify.requested &&
+		envelope.verify.checks.every((check) => check.status === "passed")
+	);
+}
+
+test("run-end-fixtures validate against schemas/run-result.json and verify answerDelivery, completion, and verify separation", () => {
+	const schema = loadRunResultSchema();
+	const fixtures = JSON.parse(
+		readFileSync(join(REPO_ROOT, "schemas", "run-end-fixtures.json"), "utf8"),
+	) as RunEndFixturesDocument;
+
+	strictEqual(fixtures.schemaVersion, 3);
+	strictEqual(fixtures.fixtureVersion, 1);
+	deepStrictEqual(
+		fixtures.cases.map((entry) => entry.id),
+		[
+			"no_tools_plain_reply",
+			"declared_partial_exit_zero",
+			"declared_partial_exit_code_fail",
+			"empty_text",
+			"truncated_output_limit",
+			"timeout_deadline",
+			"permission_refusal",
+			"canceled_interrupted",
+			"verified_done",
+		],
+	);
+
+	const byId = new Map<string, RunEndFixtureCase>();
+	for (const fixture of fixtures.cases) {
+		byId.set(fixture.id, fixture);
+		assertMatchesRunResultSchema(schema, fixture.envelope, fixture.id);
+		strictEqual(isAnswerDelivered(fixture.envelope), fixture.expected.answerDelivered, fixture.id);
+		strictEqual(fixture.envelope.completion?.state, fixture.expected.completionState, fixture.id);
+		strictEqual(isEnvelopeVerified(fixture.envelope), fixture.expected.verified, fixture.id);
+	}
+
+	const noTools = byId.get("no_tools_plain_reply");
+	ok(noTools !== undefined);
+	strictEqual(noTools.envelope.answerDelivery, "delivered");
+	deepStrictEqual(noTools.envelope.completion, {
+		declared: false,
+		claimed: null,
+		assessed: "unknown",
+		state: "unknown",
+		limitations: [],
+		unverified: [],
+	});
+	deepStrictEqual(noTools.envelope.tools, { calls: 0, refused: 0, writes: 0 });
+	ok(typeof noTools.envelope.runId === "string" && noTools.envelope.runId.length > 0);
+	ok(noTools.envelope.route?.connection !== undefined && noTools.envelope.route.model !== undefined);
+	ok(noTools.envelope.result.text.trim().length > 0);
+
+	// Guard the validator itself against vacuous checks on answerDelivery and verifyCheck shape.
+	strictEqual(Value.Check(schema, { ...noTools.envelope, answerDelivery: "invalid" }), false);
+	strictEqual(
+		Value.Check(schema, {
+			...noTools.envelope,
+			verify: { requested: 1, checks: [{ id: "run-acceptance", command: "pnpm test", passed: true }] },
+		}),
+		false,
+	);
+
+	// Missing answerDelivery must return false even when every other delivery condition passes.
+	const { answerDelivery: _omitted, ...withoutAnswerDelivery } = noTools.envelope;
+	strictEqual(isAnswerDelivered(withoutAnswerDelivery), false);
+	strictEqual(isAnswerDelivered(null), false);
+	strictEqual(isAnswerDelivered({ ...noTools.envelope, result: { text: "   ", artifacts: [] } }), false);
+	strictEqual(isAnswerDelivered({ ...noTools.envelope, mode: "agent" }), false);
+});
+
+test("withRunResultV2 emits answerDelivery delivered, undeclared completion, runId, and route for a real no-tools plain reply", async (t) => {
+	const { chatHarness, startCaptureServer } = await import("../harness/context-capture.js");
+	const { createLifecycleHome, runInHome } = await import("../harness/lifecycle-home.js");
+	const home = createLifecycleHome("headless-no-tools-answer-delivery-", { populate: false });
+	t.after(home.cleanup);
+	const server = await startCaptureServer(() => ({ text: "Plain no-tools reply." }));
+	t.after(() => server.close());
+
+	strictEqual(runResultV2Active(), false);
+	const { code, stdout } = await runInHome(home, async () => {
+		const { loop, close } = chatHarness({ server });
+		try {
+			return await withRunResultV2({ format: "json", mode: "main", verify: [] }, () =>
+				runHeadlessMainAgent(loop, {
+					prompt: "Answer directly with no tools.",
+					mode: "json",
+					constraints: { allowedTools: [], delegation: "forbidden", readOnly: true },
+					shutdown: { onDrain() {}, getExitCode: () => 0, isShuttingDown: () => false },
+				}),
+			);
+		} finally {
+			await close();
+		}
+	});
+
+	strictEqual(code, 0);
+	strictEqual(runResultV2Active(), false);
+	const envelope = JSON.parse(stdout) as RunResultEnvelopeV2;
+	assertMatchesRunResultSchema(loadRunResultSchema(), envelope, "real no-tools plain reply");
+	strictEqual(envelope.type, "run_end");
+	strictEqual(envelope.schemaVersion, 3);
+	strictEqual(envelope.mode, "main");
+	strictEqual(envelope.exitCode, 0);
+	strictEqual(envelope.outcome, "succeeded");
+	strictEqual(envelope.answerDelivery, "delivered");
+	strictEqual(isAnswerDelivered(envelope), true);
+	deepStrictEqual(envelope.completion, {
+		declared: false,
+		claimed: null,
+		assessed: "unknown",
+		state: "unknown",
+		limitations: [],
+		unverified: [],
+	});
+	ok(typeof envelope.runId === "string" && envelope.runId.length > 0);
+	deepStrictEqual(envelope.route, { connection: "capture-a", model: "capture-model" });
+	deepStrictEqual(envelope.tools, { calls: 0, refused: 0, writes: 0 });
+	strictEqual(envelope.result.text, "Plain no-tools reply.");
+	strictEqual(isEnvelopeVerified(envelope), false);
+});
+
+test("withRunResultV2 emits answerDelivery truncated for output-limit partial text", async (t) => {
+	const { createLifecycleHome, runInHome } = await import("../harness/lifecycle-home.js");
+	const home = createLifecycleHome("headless-truncated-answer-delivery-", { populate: false });
+	t.after(home.cleanup);
+	const partialMessage = {
+		role: "assistant",
+		stopReason: "length",
+		content: [{ type: "text", text: "Partial prose cut off by the output limit" }],
+		usage: { input: 10, output: 64, cacheRead: 0, cacheWrite: 0, totalTokens: 74, cost: { total: 0 } },
+	};
+	let handler: (event: unknown) => void = () => {};
+	const stub: Record<string, unknown> = {
+		onEvent: (next: (event: unknown) => void) => {
+			handler = next;
+			return () => {};
+		},
+		getSessionId: () => "sess_truncated",
+		submit: async () => {
+			handler({ type: "agent_start" });
+			handler({ type: "message_end", message: partialMessage });
+			handler({ type: "agent_end", messages: [partialMessage] });
+		},
+		whenSettled: async () => {},
+		lastRunSnapshot: () => ({ connectionId: "local", wireModelId: "qwen3-32b" }),
+		isStreaming: () => false,
+	};
+	const chat = new Proxy(stub, { get: (target, key) => (key in target ? target[key as string] : undefined) });
+
+	strictEqual(runResultV2Active(), false);
+	const { code: exitCode, stdout } = await runInHome(home, () =>
+		withRunResultV2({ format: "json", mode: "main", verify: [] }, () =>
+			runHeadlessMainAgent(
+				chat as never,
+				{
+					prompt: "Write a long report.",
+					mode: "json",
+					shutdown: { onDrain() {}, getExitCode: () => 0, isShuttingDown: () => false },
+				} as never,
+			),
+		),
+	);
+
+	strictEqual(exitCode, 1);
+	strictEqual(runResultV2Active(), false);
+	const lines = stdout.trim().split("\n").filter(Boolean);
+	ok(lines.length > 0, `expected run_end JSON on stdout, got: ${JSON.stringify(stdout)}`);
+	const envelope = JSON.parse(lines[lines.length - 1] ?? "") as RunResultEnvelopeV2;
+	assertMatchesRunResultSchema(loadRunResultSchema(), envelope, "truncated output-limit partial text");
+	strictEqual(envelope.type, "run_end");
+	strictEqual(envelope.exitCode, 1);
+	strictEqual(envelope.outcome, "failed");
+	strictEqual(envelope.answerDelivery, "truncated");
+	strictEqual(envelope.result.text, "Partial prose cut off by the output limit");
+	strictEqual(isAnswerDelivered(envelope), false);
+	deepStrictEqual(envelope.route, { connection: "local", model: "qwen3-32b" });
+});
+
+test("withRunResultV2 resets runResultV2Active after early -o preflight failure and emits answerDelivery none", async (t) => {
+	const { captureAsyncStdout } = await import("../harness/lifecycle-home.js");
+	const dir = mkdtempSync(join(tmpdir(), "pancode-v2-output-preflight-"));
+	t.after(() => rmSync(dir, { recursive: true, force: true }));
+
+	strictEqual(runResultV2Active(), false);
+	let ran = false;
+	const { value: exitCode, stdout } = await captureAsyncStdout(() =>
+		withRunResultV2(
+			{
+				format: "json",
+				mode: "main",
+				verify: [],
+				cwd: dir,
+				outputLastMessage: join(dir, "missing-parent", "last-message.txt"),
+			},
+			async () => {
+				ran = true;
+				return 0;
+			},
+		),
+	);
+
+	strictEqual(ran, false);
+	strictEqual(exitCode, 2);
+	strictEqual(runResultV2Active(), false);
+	const lines = stdout.trim().split("\n").filter(Boolean);
+	ok(lines.length > 0, `expected run_end JSON on stdout, got: ${JSON.stringify(stdout)}`);
+	const envelope = JSON.parse(lines[lines.length - 1] ?? "") as RunResultEnvelopeV2;
+	assertMatchesRunResultSchema(loadRunResultSchema(), envelope, "early -o preflight failure");
+	strictEqual(envelope.type, "run_end");
+	strictEqual(envelope.exitCode, 2);
+	strictEqual(envelope.outcome, "failed");
+	strictEqual(envelope.answerDelivery, "none");
+	strictEqual(isAnswerDelivered(envelope), false);
 });
