@@ -5,7 +5,7 @@ import { updateSettings } from "../../core/config.js";
 import type { FleetHostSettings } from "../../core/defaults.js";
 import { agentsRoute } from "../../core/route-layers.js";
 import { effectiveSettings } from "../../core/settings-layers.js";
-import { pancodeStateDir } from "../../core/xdg.js";
+import { pancodeStatePath } from "../../core/xdg.js";
 import { connectionRequiresAuth, openAuthStorage, resolveAuthConnection } from "../providers/auth/index.js";
 import { getRuntimeRegistry } from "../providers/registry.js";
 import { registerBuiltinRuntimes } from "../providers/runtimes/builtins.js";
@@ -26,6 +26,10 @@ export type FleetHostReadiness = "not checked" | "ready for this project" | "nee
 export interface FleetHostInspection {
 	host: FleetHostSettings;
 	readiness: FleetHostReadiness;
+	/** Whether the recorded check admits this host for this project; null when it is missing, old or about another build. */
+	eligible: boolean | null;
+	/** When the host was classified offline after the last check that reached it, else null. */
+	offlineAt: string | null;
 	reason: string | null;
 	checkedAt: string | null;
 	ageMs: number | null;
@@ -44,7 +48,7 @@ function laterIso(a: string | null, b: string | null): string | null {
 
 function readHostStateEvents(): ReadonlyArray<FleetHostStateRecord> {
 	try {
-		return loadLocalFleetHostStateRecords(pancodeStateDir());
+		return loadLocalFleetHostStateRecords(pancodeStatePath());
 	} catch {
 		// Unreadable or absent process telemetry journals degrade cleanly to preflight-only readiness.
 		return [];
@@ -79,7 +83,8 @@ export function inspectFleetHosts(
 			latestState = entry;
 			if (entry.data.state === "online") latestOnlineAt = entry.t;
 		}
-		const checkedMs = record?.ok ? Date.parse(record.checkedAt) : Number.NEGATIVE_INFINITY;
+		// A later check that reached the host ends an offline spell, even when it failed for another reason (#107).
+		const checkedMs = record?.checks.reachable ? Date.parse(record.checkedAt) : Number.NEGATIVE_INFINITY;
 		const offlineState =
 			latestState !== null && latestState.data.state === "offline" && Date.parse(latestState.t) > checkedMs
 				? latestState
@@ -105,6 +110,8 @@ export function inspectFleetHosts(
 			activeWorkers,
 			lastSeenAt: laterIso(record?.ok ? record.checkedAt : null, latestOnlineAt),
 			readiness,
+			eligible: verdict.current ? verdict.ok : null,
+			offlineAt: offlineState?.t ?? null,
 		};
 	});
 }

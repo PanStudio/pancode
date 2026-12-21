@@ -10,12 +10,12 @@ import { credentialFingerprint, windowAtWarning } from "../quota/index.js";
 import { observedAnthropicQuota, observedCodexQuota, STREAM_QUOTA_TTL_MS } from "../quota/observed.js";
 import { buildQuotaProviders, quotaProviderIdForRuntime } from "../quota/registry.js";
 import { quotaSharedStatePath, readSharedQuotaState, type SharedQuotaState } from "../quota/shared-state.js";
-import type { QuotaProvider, UsageSnapshot, UsageWindow } from "../quota/types.js";
+import type { QuotaProvider, UsageSnapshot } from "../quota/types.js";
 import type { DispatchRuntime } from "./bundle-runtime.js";
 import { ROUTE_QUOTA_POLL_WAIT_MS } from "./bundle-support.js";
 import type { BudgetPoolView } from "./contract.js";
 import { budgetPoolView } from "./economics-view.js";
-import { freshQuotaDenial } from "./quota-denial.js";
+import { freshQuotaDenial, windowAppliesToModel } from "./quota-denial.js";
 import type { LiveQuotaFact } from "./route-smart-order.js";
 
 /**
@@ -23,7 +23,7 @@ import type { LiveQuotaFact } from "./route-smart-order.js";
  * now: a Codex stream event for the request's ChatGPT account, Anthropic headers for the OAuth profile (#423).
  */
 function streamedRouteQuotaFor(
-	providers: Pick<ProvidersContract, "auth">,
+	providers: LiveQuotaLookupOptions["providers"],
 	connection: ConnectionDescriptor,
 	runtime: RuntimeDescriptor,
 	nowMs: number,
@@ -41,19 +41,6 @@ function streamedRouteQuotaFor(
 	const scope = stored?.type === "oauth" ? codexAccountScope(stored.access) : null;
 	const snapshot = observedCodexQuota(connection.id, scope, nowMs)?.snapshot;
 	return snapshot ? { snapshot, source: "stream-event" } : null;
-}
-
-function windowAppliesToModel(window: UsageWindow, wireModelId: string): boolean {
-	const rawScope = window.scope?.trim();
-	if (rawScope === undefined || rawScope.length === 0) return true;
-	const model = wireModelId.trim().toLowerCase();
-	if (model.length === 0) return false;
-	const scope = rawScope.toLowerCase();
-	if (model === scope) return true;
-	const scopeTokens = scope.split(/[^a-z0-9]+/u).filter((token) => token.length > 0);
-	if (scopeTokens.length === 0) return false;
-	const modelTokens = new Set(model.split(/[^a-z0-9]+/u).filter((token) => token.length > 0));
-	return scopeTokens.every((token) => modelTokens.has(token));
 }
 
 function futureResetMs(resetsAt: string | null | undefined, nowMs: number): number | null {
@@ -164,20 +151,20 @@ function evaluateQuotaSnapshot(
 }
 
 export interface LiveQuotaLookupOptions {
-	providers: Pick<ProvidersContract, "auth">;
+	providers: { auth: Pick<ProvidersContract["auth"], "statusForConnection" | "getStored"> };
 	nowMs: number;
 	quotaProviders?: () => ReadonlyArray<QuotaProvider>;
 	sharedStatePath?: string;
 }
 
 /**
- * Per-decision read-only synchronous quota fact lookup shared by dispatch ordering, route hints, and CLI `--why`.
- * Never initiates network calls, polls, refreshes, CLI runs, or SDK discovery; strictly requires matching credential
- * scope, freshness, and a strictly future window or denial reset.
+ * The last usage poll any process shared for the login a route spends now, or null when it is past its freshness bound
+ * or was made with another credential. Reads the shared cache file and local credentials only: never the network, a
+ * CLI, or SDK discovery.
  */
-export function createLiveQuotaLookup(
+export function createSharedPollReader(
 	options: LiveQuotaLookupOptions,
-): (connection: ConnectionDescriptor, runtime: RuntimeDescriptor, wireModelId: string) => LiveQuotaFact | null {
+): (connection: ConnectionDescriptor, runtime: RuntimeDescriptor) => UsageSnapshot | null {
 	const { providers, nowMs } = options;
 	const sharedPath = options.sharedStatePath ?? quotaSharedStatePath();
 	let sharedState: SharedQuotaState | undefined;
@@ -241,35 +228,43 @@ export function createLiveQuotaLookup(
 		return normalized;
 	};
 
+	return (connection, runtime) => {
+		const providerId = quotaProviderIdForRuntime(runtime.id);
+		if (providerId === null) return null;
+		try {
+			if (resolveAuthConnection(connection, runtime).providerId !== resolveRuntimeAuthConnection(runtime).providerId)
+				return null;
+			const provider = getAdapters().find((candidate) => candidate.id === providerId);
+			const entry = getSharedState().entries.get(providerId);
+			if (provider === undefined || entry === undefined || entry.snapshot.providerId !== providerId) return null;
+			const ageMs = nowMs - entry.storedAtMs;
+			if (!(ageMs >= 0 && ageMs < DEFAULT_QUOTA_CACHE_TTL_MS) || !entry.scope) return null;
+			return entry.scope === localScopeFor(provider, providerId, connection, runtime) ? entry.snapshot : null;
+		} catch {
+			// An unreadable credential matches no reading.
+			return null;
+		}
+	};
+}
+
+/**
+ * Per-decision read-only synchronous quota fact lookup shared by dispatch ordering, route hints, and CLI `--why`.
+ * Never initiates network calls, polls, refreshes, CLI runs, or SDK discovery; strictly requires matching credential
+ * scope, freshness, and a strictly future window or denial reset.
+ */
+export function createLiveQuotaLookup(
+	options: LiveQuotaLookupOptions,
+): (connection: ConnectionDescriptor, runtime: RuntimeDescriptor, wireModelId: string) => LiveQuotaFact | null {
+	const { providers, nowMs } = options;
+	const sharedPoll = createSharedPollReader(options);
+
 	return (connection, runtime, wireModelId) => {
 		let pollObs: EvaluatedQuotaObservation | null = null;
-		const providerId = quotaProviderIdForRuntime(runtime.id);
-		if (providerId !== null) {
-			try {
-				if (resolveAuthConnection(connection, runtime).providerId === resolveRuntimeAuthConnection(runtime).providerId) {
-					const provider = getAdapters().find((candidate) => candidate.id === providerId);
-					if (provider !== undefined) {
-						const entry = getSharedState().entries.get(providerId);
-						const entryAge = entry === undefined ? Number.NaN : nowMs - entry.storedAtMs;
-						if (
-							entry !== undefined &&
-							entry.snapshot.providerId === providerId &&
-							Number.isFinite(entryAge) &&
-							entryAge >= 0 &&
-							entryAge < DEFAULT_QUOTA_CACHE_TTL_MS &&
-							typeof entry.scope === "string" &&
-							entry.scope.length > 0
-						) {
-							const currentScope = localScopeFor(provider, providerId, connection, runtime);
-							if (currentScope !== null && entry.scope === currentScope) {
-								pollObs = evaluateQuotaSnapshot(entry.snapshot, nowMs, DEFAULT_QUOTA_CACHE_TTL_MS, wireModelId, "poll");
-							}
-						}
-					}
-				}
-			} catch {
-				pollObs = null;
-			}
+		try {
+			const poll = sharedPoll(connection, runtime);
+			if (poll !== null) pollObs = evaluateQuotaSnapshot(poll, nowMs, DEFAULT_QUOTA_CACHE_TTL_MS, wireModelId, "poll");
+		} catch {
+			pollObs = null;
 		}
 
 		let streamObs: EvaluatedQuotaObservation | null = null;

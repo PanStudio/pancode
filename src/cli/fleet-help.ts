@@ -16,6 +16,8 @@ Author and check playbooks with pancode playbook.
 Subcommands:
   ${subUsage("fleet hosts")}
                                 manage SSH worker hosts and project verification
+  ${subUsage("fleet capacity")}
+                                say from cached observations whether a workload would fit; starts nothing
   ${subUsage("fleet land")}        list, preview or land task branches finished runs kept
   ${subUsage("fleet transfer")} copy a file or directory between this machine and a host, or host to
                                 host directly with rsync over SSH (<host>:<path>; a bare path is local)
@@ -93,7 +95,7 @@ Notes:
 
 /**
  * Leaves whose `--help` answers with their own usage instead of the group help. The other leaves either own their help
- * in their module (view, events, hosts, land, transfer) or still answer with the group help.
+ * in their module (view, events, hosts, capacity, land, transfer) or still answer with the group help.
  */
 const FLEET_LEAF_HELP: Readonly<Record<string, string>> = {
 	admission: `pancode ${leafUsage(fleetLeaves, "fleet admission")}
