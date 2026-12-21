@@ -4,7 +4,12 @@ import { randomBytes } from "node:crypto";
 import { existsSync, readFileSync } from "node:fs";
 import { hostname } from "node:os";
 import { join } from "node:path";
-import { BIRTH_TOKEN_SOURCE_AVAILABLE, processAlive, processBirthToken } from "../../core/process-identity.js";
+import {
+	BIRTH_TOKEN_SOURCE_AVAILABLE,
+	processAlive,
+	processBirthToken,
+	processIdentityAlive,
+} from "../../core/process-identity.js";
 import { safeResourceWrite, safeResourceWriteAsync } from "../../core/safe-resource-write.js";
 import {
 	FILE_LOCK_ACQUIRE_TIMEOUT_MS,
@@ -1240,7 +1245,14 @@ export function observeCapacityUse(nowMs: number): {
 		: { version: 2, draining: null, leases: [], reservations: [] };
 	reclaim(file, nowMs, defaultProbe);
 	const leased = leaseUsage(file.leases);
-	const held = heldReservationUsage(file.reservations);
+	// The startup sweep's rule: a dead owner's plan holds nothing, and another host's holds until its expiry.
+	const held = heldReservationUsage(
+		file.reservations.filter((record) => {
+			if (!validReservationRecord(record)) return true;
+			const { host, ownerPid: pid, processBirthToken: birthToken = null, expiresAt } = record;
+			return processIdentityAlive({ host, pid, birthToken }) ?? !leaseLapsed(expiresAt, nowMs, true);
+		}),
+	);
 	const sum = (left: Readonly<Record<string, number>>, right: Readonly<Record<string, number>>) => {
 		const total = { ...left };
 		for (const [key, count] of Object.entries(right)) total[key] = (total[key] ?? 0) + count;

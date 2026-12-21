@@ -22,7 +22,7 @@ export interface DataClassFact {
 }
 
 /** Ollama forwards `-cloud` and `:cloud` models to remote servers even on a loopback daemon (#50). */
-function isOllamaCloudModel(model: string | null): boolean {
+export function isOllamaCloudModel(model: string | null): boolean {
 	if (model === null) return false;
 	const normalized = model.trim().toLowerCase();
 	return normalized.endsWith("-cloud") || normalized.endsWith(":cloud");

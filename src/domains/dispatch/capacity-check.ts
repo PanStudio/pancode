@@ -12,12 +12,12 @@ import { formatElapsed } from "../../core/format-time.js";
 import { type QuotaReading, quotaDenial } from "../quota/index.js";
 import { windowAppliesToModel } from "./quota-denial.js";
 
-export type CapacityVerdict = "fits" | "blocked" | "unknown";
+type CapacityVerdict = "fits" | "blocked" | "unknown";
 
 /** Host and route observations count for a day, the bound a recorded fleet check already has. */
 const OBSERVATION_MAX_AGE_MS = 24 * 60 * 60_000;
 
-export const CAPACITY_NOTICE =
+const CAPACITY_NOTICE =
 	"Preview from cached observations. It grants no authority and reserves nothing; dispatch admission decides again when work starts.";
 
 /** What a host is asked for, in the order an answer lists them. */
@@ -61,17 +61,26 @@ export interface RouteObservation {
 	model: string | null;
 	/** Why the route cannot serve as configured; null when nothing in the settings or credentials stops it. */
 	refusal: string | null;
-	/** The newest time the connection was seen to answer. */
-	answeredAt: string | null;
+	/** Why nobody can tell whether it could serve, such as credentials that could not be read; else null. */
+	doubt: string | null;
+	/** When the connection was seen to answer, and the models each sighting proves. */
+	answered: ReadonlyArray<{ at: string; models: ReadonlyArray<string> }>;
+	/**
+	 * For a loopback address, which is another server on every host: whether each remote host's own check found this
+	 * model served there, null when that check says nothing. Empty for an address every host shares.
+	 */
+	elsewhere: ReadonlyMap<string, { at: string; serves: boolean } | null>;
 	/** The login or account whose allowance the route spends; `own-server` spends none, null when nothing reports one. */
 	allowance: { pool: string } | "own-server" | null;
-	/** Null when PanCode sets no request limit there. `assumed` marks a limit no probe or setting stated. */
-	endpoint: (SlotUse & { key: string; assumed: boolean }) | null;
+	/** Null when PanCode sets no request limit there. An `assumed` limit is one no probe or setting stated. */
+	endpoint: (SlotUse & { key: string; basis: "stated" | "measured" | "assumed" }) | null;
 }
 
 export interface CapacityObservations {
 	nowMs: number;
 	project: string;
+	/** Why the settings could not be read, which hides the other hosts, the slot limits and the routes; else null. */
+	unsettled: string | null;
 	/** The path whose volume the workload writes to. */
 	target: string;
 	need: WorkloadNeed;
@@ -92,7 +101,7 @@ interface Answer {
 	reason: string;
 }
 
-export interface CapacityCheck extends Answer {
+interface CapacityCheck extends Answer {
 	requirement: "project" | "reachable" | "workers" | HostResource | "route" | "allowance" | "concurrency" | "inference";
 }
 
@@ -111,7 +120,7 @@ const fits = (reason: string): Answer => ({ status: "fits", reason });
 const blocked = (reason: string): Answer => ({ status: "blocked", reason });
 const unknown = (reason: string): Answer => ({ status: "unknown", reason });
 
-function worst(checks: ReadonlyArray<Answer>): CapacityVerdict {
+function worst(checks: ReadonlyArray<Pick<Answer, "status">>): CapacityVerdict {
 	return checks.reduce<CapacityVerdict>((held, { status }) => (RANK[status] > RANK[held] ? status : held), "fits");
 }
 
@@ -172,7 +181,7 @@ function hostAnswer(host: HostObservation, input: CapacityObservations) {
 		seen === null
 			? unknown(stale)
 			: (seen.value ? fits : blocked)(`${seen.value ? "answered" : "did not answer"} at ${seen.at}`);
-	const checks: CapacityCheck[] = [
+	const measured: CapacityCheck[] = [
 		{ requirement: "project", ...project },
 		{ requirement: "reachable", ...reachable },
 		{ requirement: "workers", ...workersAnswer(need.workers, host.slots, admission) },
@@ -181,8 +190,14 @@ function hostAnswer(host: HostObservation, input: CapacityObservations) {
 		const wanted = need.resources[resource];
 		if (wanted === undefined) continue;
 		const answer = current ? resourceAnswer(resource, wanted, host.resources[resource]) : unknown(stale);
-		checks.push({ requirement: resource, ...answer });
+		measured.push({ requirement: resource, ...answer });
 	}
+	const { unsettled } = input;
+	const checks = measured.map((check) =>
+		unsettled !== null && (check.status === "blocked" || check.requirement === "workers")
+			? { ...check, ...unknown(unsettled) }
+			: check,
+	);
 	return {
 		id: host.id,
 		placeable: input.placement.includes(host.id),
@@ -193,6 +208,30 @@ function hostAnswer(host: HostObservation, input: CapacityObservations) {
 		resources: host.resources,
 		checks,
 	};
+}
+
+/** The sign-in a route spends, as far as this machine can tell. */
+export interface QuotaLogin {
+	/** The quota provider of its runtime. */
+	provider: string | null;
+	connections: ReadonlyArray<string>;
+	/** When PanCode last wrote the stored sign-in; null when it stores none. */
+	storedAt: string | null;
+	/** The account digest of the stored sign-in, and the account its last poll named; null when unknown. */
+	account: string | null;
+	pseudonym: string | null;
+}
+
+/** Whether a journaled reading is about this login. Whatever cannot be tied to it proves nothing about its allowance. */
+export function readingIsOfLogin(reading: QuotaReading, login: QuotaLogin): boolean {
+	if (reading.provider !== login.provider) return false;
+	// A sign-in written after the reading may be another account's.
+	if (login.storedAt !== null && !(Date.parse(reading.observedAt) >= Date.parse(login.storedAt))) return false;
+	if (login.account !== null && reading.account !== undefined && reading.account !== login.account) return false;
+	if (login.pseudonym !== null && reading.accountPseudonym !== undefined)
+		return reading.accountPseudonym === login.pseudonym;
+	// Only a call made with a stored sign-in journals its connection; every other reading puts the provider's id there.
+	return login.storedAt !== null && reading.source !== "poll" && login.connections.includes(reading.connectionId);
 }
 
 /** What one pool's reading says for one model, or for the pool as a whole when no model is given. */
@@ -232,10 +271,15 @@ function allowanceAnswer(reading: QuotaReading | undefined, nowMs: number, model
 	if (!fresh || reading.status !== "ok")
 		return {
 			...unknown(
-				fresh
+				reading.status !== "ok"
 					? `the last quota read answered ${reading.status}`
 					: `the last quota reading, from ${reading.observedAt}, is stale`,
 			),
+			...facts,
+		};
+	if (reading.limitReached === true && reading.access === "unknown")
+		return {
+			...unknown("the provider says this account reached its limit, and not whether credits cover more"),
 			...facts,
 		};
 	if (unlimited && reading.access !== "denied")
@@ -257,8 +301,30 @@ function concurrencyAnswer(endpoint: RouteObservation["endpoint"]): Answer {
 	if (endpoint === null) return fits("PanCode sets no limit on requests at once here");
 	const free = freeSlots(endpoint);
 	if (free === null) return unknown("the inference slots in use could not be read");
-	if (endpoint.assumed) return unknown("nobody has measured how many requests this server takes at once");
+	if (endpoint.basis === "assumed") return unknown("nobody has measured how many requests this server takes at once");
 	return (free > 0 ? fits : blocked)(`${free} of ${endpoint.limit} inference slots free`);
+}
+
+/** The route as one host reaches it: at a loopback address, only that host's own check speaks for the server there. */
+function routeFrom(route: RouteObservation, hostId: string, nowMs: number): RouteObservation {
+	const found = route.elsewhere.get(hostId);
+	if (found === undefined) return route;
+	const current = found !== null && withinDay(ageOf(found.at, nowMs)) ? found : null;
+	const { model, endpoint } = route;
+	return {
+		...route,
+		refusal:
+			route.refusal ??
+			(current?.serves === false
+				? `its address is loopback, and host ${hostId} did not find ${model} there at ${current.at}`
+				: null),
+		doubt:
+			route.doubt ??
+			(current === null ? `its address is loopback, and host ${hostId} has no fresh check of ${model} there` : null),
+		answered: current === null || model === null ? [] : [{ at: current.at, models: [model] }],
+		// The slots measured here are this machine's server's; only a limit the operator stated holds on every host.
+		endpoint: endpoint === null || endpoint.basis === "stated" ? endpoint : { ...endpoint, basis: "assumed" },
+	};
 }
 
 function routeAnswer(route: RouteObservation, { nowMs, readings }: CapacityObservations) {
@@ -274,13 +340,19 @@ function routeAnswer(route: RouteObservation, { nowMs, readings }: CapacityObser
 					denial: null,
 					resetsAt: null,
 				};
-	const answered = withinDay(ageOf(route.answeredAt, nowMs));
+	const answeredAt = route.answered
+		.filter(({ at, models }) => models.includes(route.model ?? "") && withinDay(ageOf(at, nowMs)))
+		.map(({ at }) => at)
+		.sort()
+		.at(-1);
 	const usable =
 		route.refusal !== null
 			? blocked(route.refusal)
-			: answered
-				? fits(`configured, and last seen to answer at ${route.answeredAt}`)
-				: unknown("this connection has not been seen to answer in the last day");
+			: route.doubt !== null
+				? unknown(route.doubt)
+				: answeredAt !== undefined
+					? fits(`configured, and last seen to serve this model at ${answeredAt}`)
+					: unknown("this connection has not been seen to serve this model in the last day");
 	const checks: CapacityCheck[] = [
 		{ requirement: "route", ...usable },
 		{ requirement: "allowance", status: spend.status, reason: spend.reason },
@@ -320,7 +392,7 @@ function inferenceSources(routes: ReadonlyArray<RouteRow>): RouteRow[][] {
 
 /** Unbounded where no limit applies, and where the limit or its use is unknown, since nothing there rules a request out. */
 function openRequests({ concurrency }: RouteRow): number {
-	return concurrency === null || concurrency.assumed || concurrency.free === null
+	return concurrency === null || concurrency.basis === "assumed" || concurrency.free === null
 		? Number.POSITIVE_INFINITY
 		: concurrency.free;
 }
@@ -344,23 +416,31 @@ function inferenceAnswer(need: number, routes: ReadonlyArray<RouteRow>, unrouted
 }
 
 /**
- * The snapshot. A workload runs on one host, so the host part of `requirements` is one host's answers: the best
- * placeable one, never the disk of one host beside the GPU of another.
+ * The snapshot. A workload runs on one host, so `requirements` is one host's answers and the routes as that host
+ * reaches them: the best placeable one, never the disk of one host beside the GPU of another.
  */
 export function evaluateCapacity(input: CapacityObservations) {
 	const hosts = input.hosts.map((host) => hostAnswer(host, input));
-	const routes = input.routes.map((route) => routeAnswer(route, input));
-	const best = input.placement
-		.flatMap((id) => hosts.find((host) => host.id === id) ?? [])
-		.reduce<(typeof hosts)[number] | null>(
-			(held, host) => (held === null || RANK[host.status] < RANK[held.status] ? host : held),
-			null,
-		);
-	const inference = inferenceAnswer(input.need.workers, routes, input.unrouted);
+	const inferenceFrom = (hostId: string) => {
+		const routes = input.routes.map((route) => routeAnswer(routeFrom(route, hostId, input.nowMs), input));
+		return { ...inferenceAnswer(input.need.workers, routes, input.unrouted), routes };
+	};
+	const placed = input.placement.flatMap((id) => {
+		const host = hosts.find((candidate) => candidate.id === id);
+		return host === undefined ? [] : [{ host, inference: inferenceFrom(id) }];
+	});
+	const rank = ({ host, inference }: (typeof placed)[number]) => RANK[worst([host, inference])];
+	const best = placed.reduce<(typeof placed)[number] | null>(
+		(held, next) => (held === null || rank(next) < rank(held) ? next : held),
+		null,
+	);
+	const { routes, ...inference } = best?.inference ?? inferenceFrom("local");
+	const unplaced =
+		input.unsettled === null ? blocked("no host is configured for this workload") : unknown(input.unsettled);
 	const requirements: Array<CapacityCheck & { host: string | null }> = [
 		...(best === null
-			? [{ requirement: "project" as const, ...blocked("no host is configured for this workload"), host: null }]
-			: best.checks.map((check) => ({ ...check, host: best.id }))),
+			? [{ requirement: "project" as const, ...unplaced, host: null }]
+			: best.host.checks.map((check) => ({ ...check, host: best.host.id }))),
 		{ requirement: "inference", ...inference, host: null },
 	];
 	const pools = [...new Set(routes.flatMap((route) => route.pool ?? []))].map((id) => {

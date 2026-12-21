@@ -11,10 +11,14 @@
 import { statfsSync } from "node:fs";
 import { cpus, loadavg, totalmem } from "node:os";
 import { dirname, resolve } from "node:path";
+import { codexAccountScope } from "../core/codex-account.js";
+import type { PancodeSettings } from "../core/config.js";
+import { isOllamaCloudModel } from "../core/data-class.js";
 import { EXIT_CODES } from "../core/exit-codes.js";
+import { isLoopbackUrl } from "../core/project-connection-urls.js";
 import { agentsRoute, mainRoute, targetWithDefaultModel } from "../core/route-layers.js";
 import { parseRouteTarget, type RouteTarget } from "../core/routes.js";
-import { effectiveSettings } from "../core/settings-layers.js";
+import { readLayeredSettings } from "../core/settings-layers.js";
 import { pancodeStatePath } from "../core/xdg.js";
 import { createSharedPollReader } from "../domains/dispatch/bundle-quota.js";
 import {
@@ -25,11 +29,14 @@ import {
 	HOST_RESOURCES,
 	type HostObservation,
 	type HostResource,
+	type QuotaLogin,
 	type RouteObservation,
+	readingIsOfLogin,
 	type WorkloadNeed,
 } from "../domains/dispatch/capacity-check.js";
 import { capacityDrainRefusal, observeCapacityUse } from "../domains/dispatch/capacity-lease.js";
 import { inspectFleetHosts } from "../domains/dispatch/fleet-hosts.js";
+import { fleetConnectionHash } from "../domains/dispatch/fleet-preflight.js";
 import {
 	connectionRequiresAuth,
 	openAuthStorage,
@@ -37,19 +44,16 @@ import {
 	resolveRuntimeAuthConnection,
 } from "../domains/providers/auth/index.js";
 import { readConnectionCheck } from "../domains/providers/connection-check-record.js";
+import { readConnectionModelSnapshot } from "../domains/providers/connection-model-cache.js";
 import { isConnectionEligibleRuntime } from "../domains/providers/eligibility.js";
-import {
-	endpointCapacityFor,
-	modelEndpointKey,
-	resolveEndpointCapacities,
-} from "../domains/providers/endpoint-capacity.js";
+import { endpointCapacityFor, resolveEndpointCapacities } from "../domains/providers/endpoint-capacity.js";
 import { readDiscoveredEndpointSlots } from "../domains/providers/endpoint-slots-store.js";
 import type { ConnectionDescriptor, RuntimeDescriptor } from "../domains/providers/index.js";
 import { getRuntimeRegistry } from "../domains/providers/registry.js";
 import { registerBuiltinRuntimes } from "../domains/providers/runtimes/builtins.js";
 import { DEFAULT_QUOTA_CACHE_TTL_MS } from "../domains/quota/cache.js";
 import type { QuotaReading } from "../domains/quota/index.js";
-import { quotaReadingFromSnapshot } from "../domains/quota/reading.js";
+import { quotaReadingFromSnapshot, readingAccount } from "../domains/quota/reading.js";
 import { quotaProviderIdForRuntime } from "../domains/quota/registry.js";
 import {
 	createLocalCapacitySampler,
@@ -57,6 +61,7 @@ import {
 	resolveGlobalConcurrency,
 } from "../domains/scheduling/local-capacity.js";
 import { loadHostQuotaRecordsAsync } from "../domains/telemetry/telemetry-source.js";
+import { endpointIdentityHash } from "../lib/worker-wire/protocol.js";
 import { formatColumns } from "./argv.js";
 import { parseCommandFlags } from "./lib/flags.js";
 import { leafUsage } from "./lib/help.js";
@@ -125,13 +130,32 @@ function observeLocalHost(
 	};
 }
 
+/**
+ * Every remote host, with its recorded check only while that is about the address the settings name now. An unreachable
+ * host's own reason quotes ssh, which can name the login and address, so this one is fixed.
+ */
+function inspectRemoteHosts(projectRoot: string) {
+	return inspectFleetHosts(projectRoot, {}).map(({ host, record: last, eligible, reason, offlineAt }) => {
+		const record = last?.connectionHash === fleetConnectionHash(host) ? last : null;
+		const why =
+			last !== null && record === null
+				? "this host's last check was of another address, worker entry or PanCode version"
+				: offlineAt !== null || record?.checks.reachable === false
+					? "this host could not be reached"
+					: null;
+		const again = `; run 'pancode fleet hosts test ${host.id} --record'`;
+		return { host, record, eligible, offlineAt, reason: why === null ? reason : `${why}${again}` };
+	});
+}
+type RemoteHost = ReturnType<typeof inspectRemoteHosts>[number];
+
 /** A recorded check counts what a host has, never what is free, so a remote host's headroom stays unmeasured. */
 function observeRemoteHosts(
-	projectRoot: string,
+	remotes: ReadonlyArray<RemoteHost>,
 	used: Readonly<Record<string, number>> | undefined,
 ): HostObservation[] {
 	const total = (value: number | null | undefined): Headroom => ({ total: value ?? null, free: null });
-	return inspectFleetHosts(projectRoot, {}).map(({ host, record, eligible, reason, offlineAt }) => ({
+	return remotes.map(({ host, record, eligible, reason, offlineAt }) => ({
 		id: host.id,
 		observedAt: record?.checkedAt ?? null,
 		project: { eligible, reason },
@@ -163,10 +187,33 @@ function quotaLogin(connection: ConnectionDescriptor, runtime: RuntimeDescriptor
 	return credential === resolveRuntimeAuthConnection(runtime).providerId ? provider : `${provider}:${credential}`;
 }
 
+/** What each remote host's own check found at a loopback address, where the server is that host's and not this one's. */
+function loopbackChecks(
+	remotes: ReadonlyArray<RemoteHost>,
+	connection: ConnectionDescriptor,
+	runtime: RuntimeDescriptor | null,
+	model: string | null,
+): RouteObservation["elsewhere"] {
+	const { url } = connection;
+	const loopback = url === undefined ? runtime?.tier === "local-native" : isLoopbackUrl(url);
+	return new Map(
+		(loopback ? remotes : []).map(({ host, record }) => {
+			const fact = record?.connections.find(
+				(entry) => entry.connectionId === connection.id && entry.endpointIdentityHash === endpointIdentityHash(url),
+			);
+			const serves =
+				fact?.reachable === "false" ? "false" : fact?.wireModelId === model ? fact?.modelAvailable : "unknown";
+			const said = fact !== undefined && (serves === "true" || serves === "false");
+			return [host.id, said ? { at: fact.probedAt, serves: serves === "true" } : null];
+		}),
+	);
+}
+
 /** The routes this workload would use, with the newest quota reading of each account they spend. */
 async function observeRoutes(
-	settings: ReturnType<typeof effectiveSettings>,
+	settings: PancodeSettings,
 	asked: RouteTarget | null,
+	remotes: ReadonlyArray<RemoteHost>,
 	used: Readonly<Record<string, number>> | undefined,
 	nowMs: number,
 ): Promise<Pick<CapacityObservations, "routes" | "unrouted" | "readings">> {
@@ -179,9 +226,11 @@ async function observeRoutes(
 		providers: { auth: { statusForConnection: status, getStored: (id) => store.get(id) ?? null } },
 		nowMs,
 	});
-	const streamed = (await loadHostQuotaRecordsAsync(pancodeStatePath(), nowMs - DEFAULT_QUOTA_CACHE_TTL_MS)).flatMap(
-		(record) => (record.k === "quota.read" ? [record.data] : []),
+	// A journal that cannot be read leaves the allowance to the shared poll, or unknown.
+	const journaled = await loadHostQuotaRecordsAsync(pancodeStatePath(), nowMs - DEFAULT_QUOTA_CACHE_TTL_MS).catch(
+		() => [],
 	);
+	const streamed = journaled.flatMap((record) => (record.k === "quota.read" ? [record.data] : []));
 
 	const agents = agentsRoute(settings).resolution;
 	// Agents with no route of their own are checked on main's; an agents route that is off sends nothing anywhere.
@@ -196,24 +245,24 @@ async function observeRoutes(
 
 	const readings = new Map<string, QuotaReading>();
 	const pools = new Map<string, string>();
-	for (const login of new Set(rows.flatMap((row) => row.login ?? []))) {
-		const aliases = rows.filter((row) => row.login === login);
-		const poll = aliases.reduce<QuotaReading | null>((held, { connection, runtime }) => {
-			const snapshot = held === null && connection !== null && runtime !== null ? polled(connection, runtime) : null;
-			return snapshot?.fetchedAt == null
-				? held
+	for (const { login, connection, runtime } of rows) {
+		if (login === null || connection === null || runtime === null || pools.has(login)) continue;
+		const snapshot = polled(connection, runtime);
+		const poll =
+			snapshot?.fetchedAt == null
+				? null
 				: quotaReadingFromSnapshot(snapshot, snapshot.fetchedAt, DEFAULT_QUOTA_CACHE_TTL_MS);
-		}, null);
-		const account = poll?.accountPseudonym;
+		const auth = status(connection, runtime);
+		const stored = auth.source === "stored-oauth" ? store.get(auth.providerId) : undefined;
+		const spent: QuotaLogin = {
+			provider: quotaProviderIdForRuntime(runtime.id),
+			connections: rows.filter((row) => row.login === login).map((row) => row.id),
+			storedAt: stored?.updatedAt ?? null,
+			account: stored?.type === "oauth" ? (readingAccount(codexAccountScope(stored.access)).account ?? null) : null,
+			pseudonym: poll?.accountPseudonym ?? null,
+		};
 		const reading = newest(
-			[
-				poll,
-				...streamed.filter(
-					(entry) =>
-						aliases.some((row) => row.id === entry.connectionId) ||
-						(account !== undefined && entry.accountPseudonym === account),
-				),
-			],
+			[poll, ...streamed.filter((entry) => readingIsOfLogin(entry, spent))],
 			(entry) => entry.observedAt,
 		);
 		// Two logins of one account carry one pseudonym, which the reading already holds; deriving it here could write a key.
@@ -235,7 +284,9 @@ async function observeRoutes(
 				connection: id,
 				model,
 				refusal: `connection ${id} is not configured`,
-				answeredAt: null,
+				doubt: null,
+				answered: [],
+				elsewhere: new Map(),
 				allowance: null,
 				endpoint: null,
 			};
@@ -244,28 +295,30 @@ async function observeRoutes(
 		const pool = login === null ? undefined : pools.get(login);
 		const auth =
 			runtime !== null && connectionRequiresAuth(connection, runtime) ? status(connection, runtime) : undefined;
+		// An unreadable store reads as no credential at all, which is not the same answer.
+		const unread = auth?.available === false && auth.refused !== true && store.damageReason() !== null;
 		const refusal =
 			runtime !== null && !isConnectionEligibleRuntime(runtime)
 				? `runtime ${connection.runtime} serves no dispatched worker`
 				: model === null
 					? `connection ${id} has no default model and the route names none`
-					: auth?.available === false
+					: auth?.available === false && !unread
 						? `connection ${id} has no usable credential${auth.detail === null ? "" : `: ${auth.detail}`}`
 						: null;
-		const seen = [modelEndpointKey(connection, model), modelEndpointKey(connection, null)].flatMap((key) => {
-			const prior = key === null ? undefined : priors[key];
-			return prior?.runtimeId === connection.runtime ? [prior.observedAt] : [];
-		});
-		const reading = pool === undefined ? undefined : readings.get(pool);
+		const check = readConnectionCheck(connection, { nowMs });
+		const listing = readConnectionModelSnapshot(connection, { nowMs });
+		const ownServer = runtime?.tier === "local-native" && !(connection.runtime === "ollama" && isOllamaCloudModel(model));
 		return {
 			connection: id,
 			model,
 			refusal,
-			answeredAt: newest(
-				[readConnectionCheck(connection, { nowMs })?.answeredAt, ...seen, reading?.observedAt],
-				(time) => time,
-			),
-			allowance: pool !== undefined ? { pool } : runtime?.tier === "local-native" ? "own-server" : null,
+			doubt: unread ? "the stored credentials could not be read; 'pancode doctor' says why" : null,
+			answered: [
+				...(check === null ? [] : [{ at: check.answeredAt, models: [check.model] }]),
+				...(listing === null ? [] : [{ at: listing.observedAt, models: listing.models }]),
+			],
+			elsewhere: loopbackChecks(remotes, connection, runtime, model),
+			allowance: pool !== undefined ? { pool } : ownServer ? "own-server" : null,
 			endpoint:
 				limit === null
 					? null
@@ -273,7 +326,7 @@ async function observeRoutes(
 							key: limit.key,
 							limit: limit.limit,
 							used: used === undefined ? null : (used[limit.key] ?? 0),
-							assumed: limit.source === "local-native-default",
+							basis: limit.source === "override" ? "stated" : limit.source === "local-native-default" ? "assumed" : "measured",
 						},
 		};
 	});
@@ -296,7 +349,11 @@ interface CapacityQuestion {
 async function readCapacity(question: CapacityQuestion): Promise<CapacitySnapshot | null> {
 	const { project, target, need } = question;
 	const nowMs = Date.now();
-	const settings = effectiveSettings(undefined, project);
+	const { settings, issues } = readLayeredSettings(project);
+	// A session refuses to start on any fault of the user's own file; another file that cannot be read at all hides as much.
+	const unsettled = issues.some(({ origin, kind, notice }) => !notice && (origin === "user" || kind !== undefined))
+		? "the settings could not be read; 'pancode doctor' says why"
+		: null;
 	const concurrency = settings.fleet.concurrency;
 	let use: ReturnType<typeof observeCapacityUse> | null = null;
 	try {
@@ -307,15 +364,17 @@ async function readCapacity(question: CapacityQuestion): Promise<CapacitySnapsho
 	const facts = observeHostCapacityFacts();
 	const local = createLocalCapacitySampler({ observe: () => facts, activeLocalWorkers: () => use?.runningHere ?? 0 });
 	const slots = { limit: local.resolve(concurrency).limit, used: use === null ? null : (use.hosts.local ?? 0) };
+	const remotes = inspectRemoteHosts(project);
 	const hosts = [
 		observeLocalHost(facts, slots, target, new Date(nowMs).toISOString()),
-		...observeRemoteHosts(project, use?.hosts),
+		...observeRemoteHosts(remotes, use?.hosts),
 	];
-	if (question.host !== null && !hosts.some((host) => host.id === question.host)) return null;
+	if (question.host !== null && unsettled === null && !hosts.some((host) => host.id === question.host)) return null;
 	const routed = agentsRoute(settings).hosts;
 	return evaluateCapacity({
 		nowMs,
 		project,
+		unsettled,
 		target,
 		need,
 		placement: question.host !== null ? [question.host] : routed.length > 0 ? routed : hosts.map((host) => host.id),
@@ -325,7 +384,9 @@ async function readCapacity(question: CapacityQuestion): Promise<CapacitySnapsho
 			draining: use?.drain ? capacityDrainRefusal("admission", use.drain) : null,
 		},
 		hosts,
-		...(await observeRoutes(settings, question.route, use?.endpoints, nowMs)),
+		...(unsettled === null
+			? await observeRoutes(settings, question.route, remotes, use?.endpoints, nowMs)
+			: { routes: [], unrouted: unsettled, readings: new Map() }),
 	});
 }
 
@@ -412,14 +473,15 @@ export async function runFleetCapacity(args: ReadonlyArray<string>): Promise<num
 	}
 	const route = flags.route === undefined ? null : parseRouteTarget(flags.route);
 	if (flags.route !== undefined && route === null) return usage("--route takes <connection>/<model>");
-	const project = process.cwd();
-	const snapshot = await readCapacity({
-		project,
-		target: resolve(project, flags.path ?? "."),
-		need,
-		host: flags.host ?? null,
-		route,
-	});
+	let snapshot: CapacitySnapshot | null;
+	try {
+		const project = process.cwd();
+		const target = resolve(project, flags.path ?? ".");
+		snapshot = await readCapacity({ project, target, need, host: flags.host ?? null, route });
+	} catch (error) {
+		writeCliFailure({ path: PATH, slug: "io", message: error instanceof Error ? error.message : String(error), json });
+		return EXIT_CODES.failed;
+	}
 	if (snapshot === null) return usage(`unknown fleet host '${flags.host}'; use 'pancode fleet hosts list'`);
 	if (json) writeJson(process.stdout, snapshot);
 	else process.stdout.write(printSnapshot(snapshot));
