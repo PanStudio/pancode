@@ -51,7 +51,7 @@ import {
 import { isSubset, READONLY_SCOPE, WORKSPACE_SCOPE } from "../domains/safety/scope.js";
 import { probeWorkspace } from "../domains/session/workspace/index.js";
 import { DEFAULT_AUTONOMY_LEVEL } from "../lib/autonomy/autonomy.js";
-import { type AgentLedgerPort, toolSignatureOf } from "../lib/worker-wire/protocol.js";
+import type { AgentLedgerPort } from "../lib/worker-wire/protocol.js";
 import { envelopeSurfaceNames, wireParameterSchema } from "../tools/agent-tools.js";
 import { assertRegisteredBuiltinTools, registerCoreTools } from "../tools/core-bootstrap.js";
 import type { McpCapabilitySource } from "../tools/gateway/index.js";
@@ -287,7 +287,7 @@ export function createWorkerToolRegistry(
 		...(flow !== undefined ? { flow } : {}),
 		...(absorbAwaitedEffects !== undefined ? { absorbAwaitedEffects } : {}),
 	});
-	// The ledger tool registers unconditionally. attestedToolSignature signs the
+	// The ledger tool registers unconditionally. attestedToolNames reports the
 	// names a bare registry produces, so a conditional registration would drift
 	// the signature and fail admission; only the injected port varies, and a run
 	// without one answers that it has no coordination ledger. The explicit flag
@@ -369,15 +369,10 @@ interface AttestedToolIdentityInput {
 }
 
 /**
- * The effective tool signature a worker announces before model execution. The
- * orchestrator compares it against the surface the plan approved, so a worker
- * whose registry resolved a different tool set is refused rather than run.
+ * The tool names a worker signs and announces before model execution, in the order the projection produced them. The
+ * orchestrator compares the signature against the surface the plan approved, so a worker whose registry resolved a
+ * different tool set is refused rather than run.
  */
-export function attestedToolSignature(input: AttestedToolIdentityInput): string {
-	return toolSignatureOf(attestedToolNames(input));
-}
-
-/** The names `attestedToolSignature` signs, in the order the projection produced them. */
 export function attestedToolNames(input: AttestedToolIdentityInput): string[] {
 	if (!input.toolsSupported || input.allowedTools.length === 0) {
 		return input.helperResult === true && input.toolsSupported ? [INTERNAL_HELPER_RESULT_TOOL] : [];

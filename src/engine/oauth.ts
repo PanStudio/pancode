@@ -33,7 +33,6 @@ export type { OAuthLoginCallbacks, OAuthSelectPrompt };
 export interface EngineOAuthProvider {
 	id: string;
 	name: string;
-	usesCallbackServer: boolean;
 	login(callbacks: OAuthLoginCallbacks): Promise<OAuthCredentials>;
 	refreshToken(credentials: OAuthCredentials, signal: AbortSignal): Promise<OAuthCredentials>;
 	getApiKey(credentials: OAuthCredentials): Promise<string>;
@@ -99,7 +98,6 @@ type PiLogin = (interaction: ProviderAuthInteraction) => Promise<OAuthCredential
 function fromOAuthAuth(
 	id: string,
 	auth: OAuthAuth | undefined,
-	usesCallbackServer: boolean,
 	signIn: (interaction: ProviderAuthInteraction, login: PiLogin) => Promise<OAuthCredentials> = (interaction, login) =>
 		login(interaction),
 ): EngineOAuthProvider {
@@ -107,7 +105,6 @@ function fromOAuthAuth(
 	return {
 		id,
 		name: auth.name,
-		usesCallbackServer,
 		async login(callbacks) {
 			// Without agentName pi introduces itself, so OpenAI's authorize URL carried originator=pi.
 			return signIn(interactionFromLoginCallbacks(callbacks), (interaction) =>
@@ -131,8 +128,8 @@ let providers: Map<string, EngineOAuthProvider> | null = null;
 
 function builtinProviders(): EngineOAuthProvider[] {
 	return [
-		fromOAuthAuth("anthropic-max", anthropicProvider().auth.oauth, true, withPancodeAnthropicBrowserLogin),
-		fromOAuthAuth("openai-codex", openaiCodexProvider().auth.oauth, true, withCodexCallbackHandoff),
+		fromOAuthAuth("anthropic-max", anthropicProvider().auth.oauth, withPancodeAnthropicBrowserLogin),
+		fromOAuthAuth("openai-codex", openaiCodexProvider().auth.oauth, withCodexCallbackHandoff),
 		// Pi's github-copilot flow is not registered: it signs in with VS Code's OAuth client id and sends
 		// VS Code's editor headers. Copilot is reached only through the official SDK (`copilot-sdk` runtime).
 	];

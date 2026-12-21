@@ -12,7 +12,9 @@ export function pickSamplingProfile(
 	thinkingActive: boolean,
 ): SamplingProfile | undefined {
 	const sampling = quirks?.sampling;
-	return mergeSamplingOverride(thinkingActive ? (sampling?.thinking ?? sampling?.instruct) : sampling?.instruct);
+	const profile = thinkingActive ? (sampling?.thinking ?? sampling?.instruct) : sampling?.instruct;
+	const override = runSamplingOverrides();
+	return override ? { ...(profile ?? {}), ...override } : profile;
 }
 
 /** Pi passes these keys through; native Ollama uses the same sampler names as llama.cpp. */
@@ -31,21 +33,18 @@ export function samplingParamsFromProfile(profile: SamplingProfile, runtimeId: s
 
 /**
  * Compute only the sampling overrides that differ from the route's actual served
- * defaults (or come from explicit role/run overrides). Avoids overwriting served
+ * defaults (or come from the run override). Avoids overwriting served
  * defaults on every request when a route already serves its recommended sampler.
  */
 export function samplingOverridesOverDefaults(input: {
 	target: SamplingProfile | undefined;
 	baseline?: SamplingProfile | undefined;
 	servedDefaults: RouteSamplingSpec | undefined;
-	roleOverride?: SamplingProfile | undefined;
 	controlRuntime: string;
-	explicitRunOverride?: SamplingProfile | undefined;
 }): { temperature?: number; samplingParams: Record<string, number> } {
-	const runOverride = input.explicitRunOverride ?? runSamplingOverrides();
+	const runOverride = runSamplingOverrides();
 	const effective: SamplingProfile = {
 		...(input.target ?? {}),
-		...(input.roleOverride ?? {}),
 		...(runOverride ?? {}),
 	};
 	const defaults = input.servedDefaults ?? input.baseline;
@@ -55,12 +54,11 @@ export function samplingOverridesOverDefaults(input: {
 	for (const key of keys) {
 		const value = effective[key];
 		if (value === undefined) continue;
-		const isExplicitOverride = input.roleOverride?.[key] !== undefined || runOverride?.[key] !== undefined;
-		if (isExplicitOverride) {
+		if (runOverride?.[key] !== undefined) {
 			diff[key] = value;
 			continue;
 		}
-		// Never overwrite served defaults when no explicit role override or
+		// Never overwrite served defaults when no run override or
 		// known served-default/mode delta applies.
 		if (!hasExplicitModeDelta) continue;
 		if (defaults !== undefined && defaults[key] === value) continue;
@@ -98,12 +96,4 @@ function runSamplingOverrides(env: NodeJS.ProcessEnv = process.env): SamplingPro
 		if (value !== undefined) out[key] = value;
 	}
 	return Object.keys(out).length > 0 ? out : undefined;
-}
-
-function mergeSamplingOverride(
-	profile: SamplingProfile | undefined,
-	override: SamplingProfile | undefined = runSamplingOverrides(),
-): SamplingProfile | undefined {
-	if (!override) return profile;
-	return { ...(profile ?? {}), ...override };
 }

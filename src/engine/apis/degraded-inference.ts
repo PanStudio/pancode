@@ -37,6 +37,8 @@ import type { ResidentModelInfo } from "./resident-models.js";
 const DEGRADED_GRACE_MS = 30_000;
 /** Sustained output tokens per second below which inference is reported as degraded. */
 const DEGRADED_FLOOR_TOKENS_PER_SECOND = 2;
+/** How often the watchdog checks the rate. */
+const DEGRADED_POLL_MS = 5_000;
 
 const emitDegradedNotice = declareRuntimeNoticeProducer("degraded-inference", ["degraded"]);
 
@@ -51,21 +53,7 @@ interface DegradedInferenceReport {
 	reasoningSource: WatchdogTokenSource | "none";
 }
 
-interface DegradedInferenceTiming {
-	graceMs?: number;
-	floorTokensPerSecond?: number;
-	/** Sampling interval; the watchdog checks the rate this often. */
-	pollMs?: number;
-	/**
-	 * Monotonic clock for the turn's span, defaulting to `performance.now`. A
-	 * stepped wall clock would fake a collapse on a forward step and hide one on
-	 * a backward step.
-	 */
-	monotonicNow?: () => number;
-	setTimer?: (fn: () => void, ms: number) => { cancel: () => void };
-}
-
-interface DegradedInferenceOptions extends DegradedInferenceTiming {
+interface DegradedInferenceOptions {
 	/** Called at most once, when the observed rate stays under the floor past the grace period. */
 	onDegraded: (report: DegradedInferenceReport) => void;
 }
@@ -87,12 +75,6 @@ interface WatchdogAccounting {
 
 interface DegradedInferenceWatchdog {
 	stop: () => void;
-}
-
-function defaultTimer(fn: () => void, ms: number): { cancel: () => void } {
-	const handle = setInterval(fn, ms);
-	handle.unref?.();
-	return { cancel: () => clearInterval(handle) };
 }
 
 function finiteNonNegative(value: number | undefined): number {
@@ -280,23 +262,20 @@ function startDegradedInferenceWatchdog(
 	accounting: WatchdogAccounting,
 	options: DegradedInferenceOptions,
 ): DegradedInferenceWatchdog {
-	const monotonicNow = options.monotonicNow ?? (() => performance.now());
-	const graceMs = options.graceMs ?? DEGRADED_GRACE_MS;
-	const floor = options.floorTokensPerSecond ?? DEGRADED_FLOOR_TOKENS_PER_SECOND;
-	const pollMs = options.pollMs ?? 5_000;
-	const startedAt = monotonicNow();
+	// Monotonic: a stepped wall clock would fake a collapse on a forward step and hide one on a backward step.
+	const startedAt = performance.now();
 	let reported = false;
 	let stopped = false;
 
 	const check = (): void => {
 		if (reported || stopped) return;
-		const elapsedMs = rawDurationMs(startedAt, monotonicNow());
-		if (elapsedMs < graceMs) return;
+		const elapsedMs = rawDurationMs(startedAt, performance.now());
+		if (elapsedMs < DEGRADED_GRACE_MS) return;
 		const snapshot = accounting.snapshot();
 		const tokensPerSecond = snapshot.tokens / (elapsedMs / 1000);
-		if (tokensPerSecond >= floor) return;
+		if (tokensPerSecond >= DEGRADED_FLOOR_TOKENS_PER_SECOND) return;
 		reported = true;
-		timer.cancel();
+		clearInterval(timer);
 		try {
 			options.onDegraded({
 				elapsedMs,
@@ -311,13 +290,14 @@ function startDegradedInferenceWatchdog(
 		}
 	};
 
-	const timer = (options.setTimer ?? defaultTimer)(check, pollMs);
+	const timer = setInterval(check, DEGRADED_POLL_MS);
+	timer.unref?.();
 
 	return {
 		stop: () => {
 			if (stopped) return;
 			stopped = true;
-			timer.cancel();
+			clearInterval(timer);
 		},
 	};
 }
@@ -329,7 +309,6 @@ export interface WatchDegradedInferenceOptions {
 	signal?: AbortSignal;
 	/** Lists what is resident on the connection when the notice fires. */
 	listResident?: () => Promise<ResidentModelInfo[]>;
-	timing?: DegradedInferenceTiming;
 }
 
 type DegradedInferenceStream = AssistantMessageEventStream & {
@@ -443,7 +422,7 @@ export function createDegradedInferenceStream(options: WatchDegradedInferenceOpt
 	};
 	stream.push = (event: AssistantMessageEvent): void => {
 		if (event.type === "start" && watchdog === null && !stopped && !aborted()) {
-			watchdog = startDegradedInferenceWatchdog(accounting, { ...options.timing, onDegraded });
+			watchdog = startDegradedInferenceWatchdog(accounting, { onDegraded });
 			runningWatchdogs.add(watchdog);
 		}
 		if (!stopped && !aborted()) {

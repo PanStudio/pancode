@@ -26,14 +26,11 @@ export {
 	isKeyRelease,
 	isKeyRepeat,
 	matchesKey,
-	sliceByColumn,
 	TuiAltScreen,
 	truncateToWidth,
 	visibleWidth,
 	wrapTextWithAnsi,
 } from "@earendil-works/pi-tui";
-export { Image } from "@earendil-works/pi-tui/dist/components/image.js";
-export { getCapabilities } from "@earendil-works/pi-tui/dist/terminal-image.js";
 
 /**
  * Terminal for non-interactive alt-screen viewers (the fleet run viewers) that never report OSC 7501 program

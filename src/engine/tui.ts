@@ -100,9 +100,7 @@ export { fuzzyFilter, fuzzyMatch } from "@earendil-works/pi-tui/dist/fuzzy.js";
 export {
 	getKeybindings,
 	getSelectPageIndex,
-	KeybindingsManager,
 	setKeybindings,
-	TUI_KEYBINDINGS,
 } from "@earendil-works/pi-tui/dist/keybindings.js";
 export { decodePrintableKey, isKeyRelease, isKeyRepeat, matchesKey } from "@earendil-works/pi-tui/dist/keys.js";
 export { ProcessTerminal } from "@earendil-works/pi-tui/dist/terminal.js";
