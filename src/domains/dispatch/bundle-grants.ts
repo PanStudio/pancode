@@ -41,8 +41,7 @@ import {
 	type RefusedCheckCardInput,
 } from "./merge-card.js";
 import { dispatchOwnership } from "./ownership.js";
-import { runResultReader } from "./run-result-facts.js";
-import type { RunEnvelope } from "./types.js";
+import { keptTaskRun, type RunResultRead } from "./run-result-facts.js";
 import { createWorkerApprovalWindows } from "./worker-approval-window.js";
 
 type DiscardOutcome = DispatchLandOutcome<"discarded" | "partial" | "kept" | "refused">;
@@ -158,7 +157,7 @@ async function runDiscardKeptTasks(
 
 function authoringRecipeId(
 	agents: DispatchRuntime["core"]["agents"],
-	record: ReturnType<ReturnType<typeof runResultReader>>["record"],
+	record: RunResultRead["record"],
 	landing: Pick<TaskLandPlan, "commits" | "uncommitted" | "tip">,
 ): string | undefined {
 	const settled = record?.settled;
@@ -176,12 +175,6 @@ function authoringRecipeId(
 	return recipe !== null && recipe.capabilityClass !== "verification" && recipe.capabilityClass !== "read-only"
 		? recipe.id
 		: undefined;
-}
-
-/** The run that last worked in the task worktree `runId` names: a retry reuses the worktree of the attempt it follows. */
-function lastAttemptOf(runs: ReadonlyArray<Pick<RunEnvelope, "id" | "lineage">>, runId: string): string {
-	const retry = runs.find((run) => run.lineage?.parentRunId === runId && run.lineage.attempt > 0);
-	return retry === undefined ? runId : lastAttemptOf(runs, retry.id);
 }
 
 export function createGrantDesk(rt: DispatchRuntime) {
@@ -285,10 +278,9 @@ export function createGrantDesk(rt: DispatchRuntime) {
 			return refused(error instanceof Error ? error.message : String(error));
 		}
 		const shown = landCardPin(plan);
-		const runRecord = runResultReader()(lastAttemptOf(rt.runs.ledger?.list() ?? [], plan.runId)).record;
-		const runResult = runRecord?.result;
-		const unrunPackageChecks = runResult?.state === "resolved" ? runResult.value.refusedPackageChecks : undefined;
-		const hostChecks = runResult?.state === "resolved" ? runResult.value.hostVerification?.checks : undefined;
+		const { runRecord, runResult } = keptTaskRun(rt.runs.ledger?.list() ?? [], plan.runId);
+		const unrunPackageChecks = runResult?.refusedPackageChecks;
+		const hostChecks = runResult?.hostVerification?.checks;
 		let card: MergeCardOutcome;
 		try {
 			card = await mergeCardQueue(() =>

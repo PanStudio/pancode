@@ -4,6 +4,9 @@ import { readSettings } from "../core/config.js";
 import { configureGitCommitAttribution } from "../core/git-commit-attribution.js";
 import { evaluateWikiLandingOffer } from "../domains/context/index.js";
 import { releaseKeptRemoteTaskWorktree } from "../domains/dispatch/fleet-change-return.js";
+import { unavailableHostChecks } from "../domains/dispatch/host-verification-note.js";
+import { keptTaskRun } from "../domains/dispatch/run-result-facts.js";
+import { openRunRegistry } from "../domains/dispatch/state.js";
 import { sanitizeCallTargetText } from "../lib/call-target/call-target.js";
 import { cleanupCompeteGroup } from "../tools/compete-worktrees.js";
 import {
@@ -131,6 +134,9 @@ export async function runFleetLand(args: ReadonlyArray<string>): Promise<number>
 		}
 		// With --json, stdout holds only the plan so a caller can parse it.
 		const notes = flags.has("--json") ? process.stderr : process.stdout;
+		const { runResult } = keptTaskRun(openRunRegistry().list(), plan.runId);
+		for (const clause of unavailableHostChecks(runResult?.hostVerification?.checks))
+			notes.write(`Not verified: ${sanitizeCallTargetText(clause)}.\n`);
 		if (!flags.has("--yes")) {
 			notes.write(
 				`Land it: pancode fleet land ${plan.runId} --yes --plan ${plan.planId}${mode === "squash" ? " --squash" : ""}\n`,

@@ -27,6 +27,7 @@ import { readRunRecord } from "../telemetry/run-record.js";
 import { reviewFindingsWords } from "./failure-headline.js";
 import { hostCheckNotRunNote } from "./host-verification-note.js";
 import { readRunFeed } from "./run-feed.js";
+import type { RunEnvelope } from "./types.js";
 import { cloneValidationGrounding } from "./validation-grounding.js";
 import { landedMergeText } from "./workspace-mutation.js";
 
@@ -424,6 +425,18 @@ export function runResultReader(stateDir = pancodeStateDir()): (runId: string) =
 			return { record, facts: null };
 		}
 	};
+}
+
+/** The run that last worked in the task worktree `runId` names: a retry reuses the worktree of the attempt it follows. */
+function lastAttemptOf(runs: ReadonlyArray<Pick<RunEnvelope, "id" | "lineage">>, runId: string): string {
+	const retry = runs.find((run) => run.lineage?.parentRunId === runId && run.lineage.attempt > 0);
+	return retry === undefined ? runId : lastAttemptOf(runs, retry.id);
+}
+
+/** The record and sealed result behind the kept task branch `runId` names, as the Land card and `fleet land` read them. */
+export function keptTaskRun(runs: ReadonlyArray<Pick<RunEnvelope, "id" | "lineage">>, runId: string) {
+	const runRecord = runResultReader()(lastAttemptOf(runs, runId)).record;
+	return { runRecord, runResult: runRecord?.result?.state === "resolved" ? runRecord.result.value : undefined };
 }
 
 /**
