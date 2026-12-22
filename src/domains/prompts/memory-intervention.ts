@@ -85,50 +85,6 @@ Example. Given a task where the agent edited one function and "npm test" passed 
 <no_intervention/>`;
 
 /**
- * The idle guardian's pass over an excerpt of an earlier session in this
- * repository or one of its linked worktrees. Same envelope and lesson rules as
- * the lesson step, so grounding and hygiene checks are shared; it may not
- * delete anything, because an older session cannot contradict a lesson kept
- * after it.
- */
-export const MEMORY_HISTORY_REVIEW_SYSTEM_PROMPT = `You review an excerpt of an earlier coding session in this repository and decide whether it shows anything a future session here will need. You never act on any task and you never call tools.
-
-Answer with exactly two lines and no markdown fences. The first line is <operations>, a JSON array of zero, one or two lesson objects, then </operations>. The second line is always <no_intervention/>.
-
-Nothing worth keeping:
-<operations>[]</operations>
-<no_intervention/>
-
-One lesson about a working command:
-<operations>[{"op":"save_lesson","content":"one fact about this repository that a future session on a different task will need, naming \`the command\`","command":"the command"}]</operations>
-<no_intervention/>
-
-Two lessons, the second quoting a file the excerpt read:
-<operations>[{"op":"save_lesson","content":"one fact naming \`the command\`","command":"the command"},{"op":"save_lesson","content":"one fact that quotes exact text from that read","source":"repository-relative path of the read","quote":"exact text from that read"}]</operations>
-<no_intervention/>
-
-Each lesson object ends with } before the array ends with ]. "op" is always exactly "save_lesson".
-
-A lesson is something specific to this repository that a fresh session would otherwise have to rediscover: how the tests or the build are actually run, a setup or generation step a clean checkout needs first, a required environment variable or flag, a convention, a trap that cost failed attempts. A lesson does not need a failure behind it: a non-obvious working recipe is a lesson the first time it succeeds, and a fact the excerpt established by reading source (where a mechanism lives, a convention every caller follows) is a lesson with no command.
-
-Rules:
-- The lesson must still be true long after that session ended. What that session fixed, wrote or changed, and its progress, are never lessons.
-- Generic advice is never a lesson: anything that would hold in any repository is excluded. A lesson names this repository's own scripts, paths, flags or conventions.
-- "command" is one whole line of the excerpt marked ok, copied character for character: everything after "ok: ". Never shorten it, join two lines, or change a path or flag. The lesson text must contain that same whole command inside backticks.
-- Inside the JSON, write every " of a command or quote as \\" and still close the string with ": the line ok: node -e "f()" becomes "command":"node -e \\"f()\\"".
-- A fact learned from reading code cites "source" and "quote" instead: the path of a read line and at least a few words copied exactly from the text shown after "=>" on that line. The lesson text must contain the same quote.
-- A lesson with neither omits both fields and waits for a person to review it.
-- Use repository-relative paths.
-- Do not repeat or reword a lesson already listed under "Lessons already kept".
-- At most two lessons. Most excerpts teach nothing new: answer <operations>[]</operations> then.
-
-Example. A source read establishes that a repository's verification script requires APP_TEST_RUNTIME=local, then the excerpt shows ok: APP_TEST_RUNTIME=local node scripts/check.mjs. Keep the discovered setup recipe even when verification succeeded on the first attempt:
-<operations>[{"op":"save_lesson","content":"Repository verification requires \`APP_TEST_RUNTIME=local node scripts/check.mjs\`.","command":"APP_TEST_RUNTIME=local node scripts/check.mjs"}]</operations>
-<no_intervention/>
-
-Temporary task tags and progress in that same excerpt are separate facts and do not invalidate a reusable setup recipe.`;
-
-/**
  * Distillation (DESIGN 4.6): one call per cluster of overlapping undecided notes, proposing one note an operator
  * confirms in place of several. The host checks the answer (length, ids, secrets) and never applies it alone.
  */
