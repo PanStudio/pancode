@@ -218,7 +218,9 @@ function isStaleMeasureName(name: string): boolean {
 }
 
 /** Remove stale `measure-*` scratch checkouts and prunable registrations left behind by dead processes on this host. */
-async function sweepStaleMeasureCheckouts(canonicalRoot: string, parent: string): Promise<void> {
+export async function sweepStaleMeasureCheckouts(root: string): Promise<void> {
+	const canonicalRoot = realpathSync(root);
+	const parent = diskWorktreeParent(canonicalRoot);
 	let entries: string[];
 	try {
 		entries = readdirSync(parent);
@@ -270,7 +272,7 @@ export async function withCleanCommitCheckout<T>(
 	const canonicalRoot = realpathSync(options.root);
 	const parent = diskWorktreeParent(canonicalRoot);
 	makeDirectorySync(parent, 0o700);
-	await sweepStaleMeasureCheckouts(canonicalRoot, parent);
+	await sweepStaleMeasureCheckouts(canonicalRoot);
 	const checkoutPath = join(
 		parent,
 		`measure-h${HOST_TAG}-p${process.pid}-${Date.now().toString(36)}-${randomBytes(4).toString("hex")}`,
@@ -421,15 +423,17 @@ type CommitMeasurement = { ok: true; values: number[]; receipt: string } | { ok:
  * Measure every commit once per trial, in turn, each time in a fresh checkout: load that drifts during the comparison
  * falls on all of them, and nothing one trial wrote speeds up the next. The first commit rotates, so none always runs
  * first. A commit that fails a trial is out. Without the first one listed, the base, there is no comparison: a trial it
- * fails is run once more, and a second failure ends them all.
+ * fails is run once more, and a second failure ends them all. With `retryAll`, for commits that were all measured before,
+ * every one has that second try.
  */
 export async function measureCommitsInTurn(
 	options: Omit<Parameters<typeof measureCommitInCleanCheckout>[0], "commit"> & {
 		commits: ReadonlyArray<string>;
 		trials: number;
+		retryAll?: boolean;
 	},
 ): Promise<CommitMeasurement[]> {
-	const { commits, trials, ...measure } = options;
+	const { commits, trials, retryAll = false, ...measure } = options;
 	const taken = commits.map(() => ({
 		values: [] as number[],
 		receipts: [] as string[],
@@ -448,7 +452,7 @@ export async function measureCommitsInTurn(
 			if (measured === undefined || measured.failure !== null) continue;
 			const commit = commits[position] as string;
 			const first = await measureOnce(commit);
-			const outcome = first.ok || commit !== commits[0] ? first : await measureOnce(commit);
+			const outcome = first.ok || (commit !== commits[0] && !retryAll) ? first : await measureOnce(commit);
 			if (outcome.ok) {
 				measured.values.push(outcome.value);
 				measured.receipts.push(outcome.receipt);
