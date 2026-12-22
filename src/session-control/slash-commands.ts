@@ -12,6 +12,7 @@ import type {
 	SlashCommandContext,
 	SlashCommandKind,
 } from "./slash-command-types.js";
+import { CONTEST_SLASH_COMMANDS } from "./slash-handlers/contest.js";
 import { COMPACT_POSITIONALS, CONTEXT_SLASH_COMMANDS } from "./slash-handlers/context.js";
 import { FLEET_SLASH_COMMANDS } from "./slash-handlers/fleet.js";
 import { HARNESS_SLASH_COMMANDS } from "./slash-handlers/harness.js";
@@ -20,7 +21,7 @@ import { MODEL_SLASH_COMMANDS } from "./slash-handlers/model.js";
 import { SESSION_SLASH_COMMANDS } from "./slash-handlers/session.js";
 import { fromArgsOrUsage, usageError } from "./slash-handlers/usage-error.js";
 import { WORK_SLASH_COMMANDS } from "./slash-handlers/work.js";
-import { matchFromSpec, type ParsedArgs, usageLine } from "./slash-spec.js";
+import { matchFromSpec, matchFromSpecArgv, type ParsedArgs, usageLine } from "./slash-spec.js";
 
 /**
  * Ported from pi-coding-agent's BUILTIN_SLASH_COMMANDS registry. Each entry owns
@@ -263,6 +264,7 @@ const SURFACE_SLASH_COMMANDS: ReadonlyArray<BuiltinSlashCommand> = [
 const CANONICAL_SLASH_COMMANDS: ReadonlyArray<BuiltinSlashCommand> = [
 	...HARNESS_SLASH_COMMANDS,
 	...WORK_SLASH_COMMANDS,
+	...CONTEST_SLASH_COMMANDS,
 	...CONTEXT_SLASH_COMMANDS,
 	...FLEET_SLASH_COMMANDS,
 	...MEMORY_SLASH_COMMANDS,
@@ -433,4 +435,10 @@ export function parseSlashCommand(input: string): SlashCommand {
 			return { kind: "unknown-command", token, text: trimmed };
 	}
 	return { kind: "unknown", text: trimmed };
+}
+
+/** A command's words from a shell, already split: `pancode arena` reads them with the grammar of `/arena`. */
+export function parseSlashArgv(name: string, argv: ReadonlyArray<string>): SlashCommand {
+	const entry = BUILTIN_SLASH_COMMANDS.find((candidate) => candidate.name === name);
+	return (entry && matchFromSpecArgv(entry, argv)) ?? { kind: "unknown-command", token: name, text: argv.join(" ") };
 }

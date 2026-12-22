@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 // Split from slash-commands.ts, which adapts pi-coding-agent's BUILTIN_SLASH_COMMANDS registry.
 import type { ExtensionOutputV2 } from "@pancode/sdk/extension";
+import type { ContestRequest } from "../cli/contest.js";
 import type { PancodeSettings } from "../core/config.js";
 import type { SettingsAreaId } from "../core/settings-areas.js";
 import type { TelemetryHub } from "../core/telemetry/hub.js";
@@ -166,6 +167,8 @@ type SlashCommandVariant =
 	| ReportCommandVariant
 	/** `source` is the line the operator typed, echoed above the run's transcript block. */
 	| { kind: "run"; agentId: string; task: string; options: RunCommandOptions; source: string }
+	/** `/arena` and `/climb`: start, resume, vote on, read or cancel a contest. */
+	| { kind: "contest"; request: ContestRequest; source: string }
 	| { kind: "btw"; question: string }
 	| { kind: "draft"; request: string; count: number }
 	| { kind: "preview"; text?: string }
