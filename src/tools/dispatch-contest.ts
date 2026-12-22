@@ -244,7 +244,8 @@ function moveBranch(
 	try {
 		git(settings.root, ["branch", "--force", branch, commit]);
 	} catch (error) {
-		report(`${branch} did not move to round ${round}'s result ${commit}: ${gitFailureReason(error, "git refused")}`);
+		const refusal = gitFailureReason(error, "git refused");
+		report(`warning: ${branch} did not move to round ${round}'s result ${commit}: ${refusal}`);
 	}
 }
 
@@ -460,7 +461,7 @@ export async function voteContest(input: {
 		const vote = chosen !== undefined ? { member: chosen.member, commit: chosen.commit } : tie;
 		await append(ledger, { act: "vote", round, ...vote }, collective.id);
 		moveBranch(contest, round, chosen?.commit, (refused) => {
-			throw new Error(`the vote counts, but ${refused}`);
+			throw new Error(`the vote counts, but ${refused.slice("warning: ".length)}`);
 		});
 		pinSubmissions(contest, played, false);
 	});

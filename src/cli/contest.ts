@@ -254,6 +254,16 @@ export function stateLine({ id, state, detail, rounds }: ContestFacts, words: st
 	}
 }
 
+/** Where a round's result is and what to merge for it: its branch, or the kept commit while the branch lacks it. */
+function resultLine(root: string, { branch, commit }: RoundFacts, gain = ""): string {
+	try {
+		git(root, ["merge-base", "--is-ancestor", `${commit}`, `refs/heads/${branch}`]);
+	} catch {
+		return `commit ${commit}${gain}, which branch ${branch} does not hold; take it with: git merge ${commit}`;
+	}
+	return `branch ${branch}${gain}; take it with: git merge ${branch}`;
+}
+
 /** One contest for a person: how it stands, each round, and where the result is. */
 export function contestText(view: ContestView, words: string): string {
 	const facts = contestFacts(view);
@@ -272,12 +282,13 @@ export function contestText(view: ContestView, words: string): string {
 		lines.push(...candidateLines(round, view));
 		if (round.state === "vote")
 			lines.push(`    vote with: ${words} vote ${id} --round ${round.round} ${candidateChoices(round)}`);
-		if (round.branch !== undefined) lines.push(`    branch: ${round.branch}; take it with: git merge ${round.branch}`);
+		if (round.branch !== undefined) lines.push(`    ${resultLine(view.settings.root, round)}`);
 	}
 	if (spentUsd > 0) lines.push(`  spent: ${renderUsdSpend(spentUsd, undefined)}`);
-	if (facts.branch !== undefined) {
+	const result = form === "climb" ? rounds.filter((round) => round.commit !== undefined).at(-1) : undefined;
+	if (result !== undefined) {
 		const gain = facts.gain === undefined ? "" : `, ${formatGain(facts.gain)} against the start`;
-		lines.push(`  result: branch ${facts.branch}${gain}; take it with: git merge ${facts.branch}`);
+		lines.push(`  result: ${resultLine(view.settings.root, result, gain)}`);
 	} else if (form === "climb" && facts.state === "finished") lines.push("  result: no change was good enough to keep");
 	return lines.join("\n");
 }
