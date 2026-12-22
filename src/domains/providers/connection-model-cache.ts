@@ -17,7 +17,7 @@ import { type CatalogRow, parseCatalogRow } from "../../core/catalog-row.js";
 import { sha256Hex } from "../../core/hash.js";
 import { safeResourceWrite } from "../../core/safe-resource-write.js";
 import { pancodeCacheDir, pancodeCachePath } from "../../core/xdg.js";
-import { setConnectionCatalogRows } from "./connection-catalog-rows.js";
+import { setConnectionCatalogAliases, setConnectionCatalogRows } from "./connection-catalog-rows.js";
 import { type CapabilityFlags, THINKING_LEVELS, type ThinkingLevel } from "./types/capability-flags.js";
 import {
 	type ConnectionDescriptor,
@@ -28,12 +28,12 @@ import type { ProbeResult, RuntimeDescriptor } from "./types/runtime-descriptor.
 
 // Default freshness of discovered models; unchanged snapshots are checked at half this age.
 export const CONNECTION_MODEL_CACHE_TTL_MS = 24 * 60 * 60 * 1_000;
-const CONNECTION_MODEL_CACHE_VERSION = 1;
+const CONNECTION_MODEL_CACHE_VERSION = 2;
 const CONNECTION_MODEL_CACHE_MAX_MODELS = 4_096;
 const CONNECTION_MODEL_CACHE_MAX_MODEL_ID_CHARS = 1_024;
 
 export interface ConnectionModelSnapshot {
-	version: 1;
+	version: 2;
 	connectionId: string;
 	runtimeId: string;
 	url: string | null;
@@ -54,6 +54,8 @@ export interface ConnectionModelSnapshot {
 	modelContextWindows?: CopilotModelContextWindows;
 	/** The connection's own price and limits per model (OpenRouter `/models/user`), over the public catalog row. */
 	modelRates?: Record<string, CatalogRow>;
+	/** Alias -> concrete catalog model id mappings advertised by the listing. */
+	modelAliases?: Record<string, string>;
 	observedAt: string;
 }
 
@@ -93,6 +95,7 @@ interface ConnectionModelCacheOptions {
 	modelEndpoints?: Readonly<Record<string, string>>;
 	modelContextWindows?: Readonly<CopilotModelContextWindows>;
 	modelRates?: Readonly<Record<string, CatalogRow>>;
+	modelAliases?: Readonly<Record<string, string>>;
 }
 
 function connectionCacheKey(connectionId: string): string {
@@ -223,6 +226,27 @@ function normalizedRates(models: ReadonlyArray<string>, rates: unknown): Record<
 	return Object.keys(out).length > 0 ? out : undefined;
 }
 
+function normalizedAliases(models: ReadonlyArray<string>, aliases: unknown): Record<string, string> | undefined {
+	if (typeof aliases !== "object" || aliases === null || Array.isArray(aliases)) return undefined;
+	const source = aliases as Record<string, unknown>;
+	const out: Record<string, string> = {};
+	for (const id of models) {
+		const target = source[id];
+		if (typeof target !== "string") continue;
+		const trimmed = target.trim();
+		if (
+			trimmed.length === 0 ||
+			trimmed.length > CONNECTION_MODEL_CACHE_MAX_MODEL_ID_CHARS ||
+			/[\r\n\0]/u.test(trimmed) ||
+			trimmed === id
+		) {
+			continue;
+		}
+		out[id] = trimmed;
+	}
+	return Object.keys(out).length > 0 ? out : undefined;
+}
+
 /** Kept only when every model has an entry, possibly empty: a partial record cannot vouch for any tier. */
 function normalizedContextWindows(
 	models: ReadonlyArray<string>,
@@ -274,6 +298,8 @@ function parseSnapshot(value: unknown): ConnectionModelSnapshot | null {
 	if (modelContextWindows !== undefined) snapshot.modelContextWindows = modelContextWindows;
 	const modelRates = normalizedRates(models, row.modelRates);
 	if (modelRates !== undefined) snapshot.modelRates = modelRates;
+	const modelAliases = normalizedAliases(models, row.modelAliases);
+	if (modelAliases !== undefined) snapshot.modelAliases = modelAliases;
 	return snapshot;
 }
 
@@ -311,6 +337,7 @@ export function readConnectionModelSnapshot(
 ): ConnectionModelSnapshot | null {
 	const snapshot = readSnapshotFile(connection, options);
 	setConnectionCatalogRows(connection, snapshot?.modelRates);
+	setConnectionCatalogAliases(connection, snapshot?.modelAliases);
 	return snapshot;
 }
 
@@ -359,6 +386,7 @@ export function recordConnectionModelSnapshot(
 		| "modelEndpoints"
 		| "modelContextWindows"
 		| "modelRates"
+		| "modelAliases"
 	> = {},
 ): boolean {
 	if (connection.id.length === 0 || connection.runtime.length === 0) return false;
@@ -382,8 +410,11 @@ export function recordConnectionModelSnapshot(
 	if (modelContextWindows !== undefined) snapshot.modelContextWindows = modelContextWindows;
 	const modelRates = normalizedRates(snapshot.models, options.modelRates);
 	if (modelRates !== undefined) snapshot.modelRates = modelRates;
+	const modelAliases = normalizedAliases(snapshot.models, options.modelAliases);
+	if (modelAliases !== undefined) snapshot.modelAliases = modelAliases;
 	// This process prices from what was just listed, whether or not the file write below succeeds.
 	setConnectionCatalogRows(connection, snapshot.modelRates);
+	setConnectionCatalogAliases(connection, snapshot.modelAliases);
 	try {
 		// Every successful probe confirms the same list. Rewriting it costs a synchronous fsync on the probe path,
 		// so a snapshot that already says the same and is not yet half way to expiry stands as written.
@@ -439,6 +470,7 @@ export function recordProbedModelSnapshot(
 		...(probe.modelEndpoints ? { modelEndpoints: probe.modelEndpoints } : {}),
 		...(probe.modelContextWindows ? { modelContextWindows: probe.modelContextWindows } : {}),
 		...(probe.modelRates ? { modelRates: probe.modelRates } : {}),
+		...(probe.modelAliases ? { modelAliases: probe.modelAliases } : {}),
 	});
 }
 

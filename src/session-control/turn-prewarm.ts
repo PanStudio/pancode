@@ -347,7 +347,7 @@ export function createTurnPrewarm(deps: TurnPrewarmDeps): TurnPrewarm {
 			try {
 				const wake = await round({
 					...deps.callJournal?.(runtime, origin),
-					model: runtime.agent.state.model,
+					model: { ...runtime.agent.state.model },
 					state: { systemPrompt: "", messages: [], tools: [], thinkingLevel: "off" },
 					...(auth.apiKey ? { apiKey: auth.apiKey } : {}),
 					signal: controller.signal,
@@ -394,9 +394,10 @@ export function createTurnPrewarm(deps: TurnPrewarmDeps): TurnPrewarm {
 		// server slot observations above also include unrelated active traffic.
 		if (deployment.endpoint && (endpointCapacityUsage()[deployment.endpoint] ?? 0) > 0)
 			return { ran: false, reason: "dispatch-active" };
+		const model = { ...runtime.agent.state.model };
 		const prefix = sha256Hex(
 			JSON.stringify({
-				model: runtime.agent.state.model,
+				model,
 				system: runtime.agent.state.systemPrompt,
 				messages: runtime.agent.state.messages,
 				tools: runtime.agent.state.tools,
@@ -421,7 +422,7 @@ export function createTurnPrewarm(deps: TurnPrewarmDeps): TurnPrewarm {
 		try {
 			result = await round({
 				...deps.callJournal?.(runtime, origin),
-				model: runtime.agent.state.model,
+				model,
 				agent: runtime.agent,
 				state: {
 					systemPrompt: runtime.agent.state.systemPrompt,
@@ -431,8 +432,7 @@ export function createTurnPrewarm(deps: TurnPrewarmDeps): TurnPrewarm {
 				},
 				...(prepared.apiKey !== undefined ? { apiKey: prepared.apiKey } : {}),
 				signal: controller.signal,
-				maxInputTokens:
-					connection.cache?.warm?.maxInputTokens ?? defaultWarmInputTokens(runtime.agent.state.model.contextWindow),
+				maxInputTokens: connection.cache?.warm?.maxInputTokens ?? defaultWarmInputTokens(model.contextWindow),
 				canSend,
 			});
 		} finally {

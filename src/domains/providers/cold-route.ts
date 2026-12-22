@@ -226,7 +226,7 @@ function sideRouteUnusable(providers: SideRouteProviders | undefined, settings: 
 			} else if (connection.capabilities?.tools === false) {
 				toolsSupported = false;
 			} else if (runtime !== null) {
-				const catalogModel = wireModel !== null ? getCatalogModelForRuntime(runtime.id, wireModel) : undefined;
+				const catalogModel = wireModel !== null ? getCatalogModelForRuntime(runtime.id, wireModel, connection) : undefined;
 				const base = capabilitiesFromCatalogModel(runtime.defaultCapabilities, catalogModel, runtime.id);
 				toolsSupported = mergeCapabilities(base, null, null, connection.capabilities ?? null).tools;
 			} else {
@@ -264,7 +264,7 @@ function sideRouteUnusable(providers: SideRouteProviders | undefined, settings: 
 				(probed && sameModelStatus && status.capabilities?.vision === true);
 			if (!explicitVision) {
 				const catalogModel =
-					runtime !== null && wireModel !== null ? getCatalogModelForRuntime(runtime.id, wireModel) : undefined;
+					runtime !== null && wireModel !== null ? getCatalogModelForRuntime(runtime.id, wireModel, connection) : undefined;
 				const vision = probed && sameModelStatus && status.capabilities?.vision === false ? false : undefined;
 				if (
 					!acceptsImageInput({

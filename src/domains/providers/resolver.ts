@@ -74,9 +74,11 @@ function collectCandidates(providers: ProvidersContract): CandidateRef[] {
 			if (seen.has(key)) continue;
 			seen.add(key);
 			// Pi catalogs without a release date retain their existing order (#416).
-			const catalog = getCatalogModelForRuntime(status.runtime?.id ?? status.connection.runtime, model) as
-				| { releaseDate?: string; release_date?: string }
-				| undefined;
+			const catalog = getCatalogModelForRuntime(
+				status.runtime?.id ?? status.connection.runtime,
+				model,
+				status.connection,
+			) as { releaseDate?: string; release_date?: string } | undefined;
 			out.push({
 				connection: status.connection.id,
 				model,

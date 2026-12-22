@@ -2,11 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import type { Api, Model } from "../../../../engine/types.js";
 
-import {
-	capabilitiesFromCatalogModel,
-	getCatalogModelForRuntime,
-	synthesizeCatalogBackedModel,
-} from "../../catalog.js";
+import { synthesizeCatalogBackedModel } from "../../catalog.js";
 import { probeJson } from "../../probe/http.js";
 import type { CapabilityFlags } from "../../types/capability-flags.js";
 import type { ConnectionDescriptor } from "../../types/connection-descriptor.js";
@@ -46,7 +42,6 @@ async function listAnthropicMaxModels(
 	const models: string[] = [];
 	const modelLabels: Record<string, string> = {};
 	const modelCreatedAt: Record<string, string> = {};
-	const modelCapabilities: Record<string, Partial<CapabilityFlags>> = {};
 	const cursors = new Set<string>();
 	let after: string | undefined;
 	for (let page = 0; page < 100; page += 1) {
@@ -85,14 +80,10 @@ async function listAnthropicMaxModels(
 			if (typeof row.created_at === "string" && Number.isFinite(Date.parse(row.created_at))) {
 				modelCreatedAt[row.id] = row.created_at;
 			}
-			modelCapabilities[row.id] = capabilitiesFromCatalogModel(
-				defaultCapabilities,
-				getCatalogModelForRuntime("anthropic-max", row.id),
-			);
 		}
 		if (!result.data.has_more) {
 			return models.length > 0
-				? { ok: true, models, modelLabels, modelCreatedAt, modelCapabilities }
+				? { ok: true, models, modelLabels, modelCreatedAt }
 				: { ok: false, error: "Anthropic listed no models" };
 		}
 		const cursor = result.data.last_id;

@@ -105,7 +105,14 @@ async function keyCatalog(
 	apiKey: string,
 	ids: ReadonlyArray<string>,
 ): Promise<KeyCatalog> {
-	const listed = ids.map((id) => getCatalogModelForRuntime("openrouter", id) ?? listedChatModel(connection, id));
+	// `personalizeOpenRouterModels` falls back to seed limits when `/models/user` omits them,
+	// so zeroing seed limits ensures `modelCapabilities` and `modelRates` record only limits the
+	// server actually reported (while `withConnectionRow` and catalog resolvers still apply the
+	// bundled catalog base layer).
+	const listed = ids.map((id) => {
+		const catalog = getCatalogModelForRuntime("openrouter", id);
+		return catalog ? { ...catalog, contextWindow: 0, maxTokens: 0 } : listedChatModel(connection, id);
+	});
 	const timeout = AbortSignal.timeout(ctx.httpTimeoutMs);
 	let personalized: ReadonlyArray<Model<Api>>;
 	try {

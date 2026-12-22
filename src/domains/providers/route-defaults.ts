@@ -39,6 +39,7 @@ import { pancodeStateDir, pancodeStatePath } from "../../core/xdg.js";
 import { connectionRequiresAuth, openAuthStorage, resolveAuthConnection } from "./auth/index.js";
 import { hintCapabilities, mergeCapabilities } from "./capabilities.js";
 import { capabilitiesFromCatalogModel, getCatalogModelForRuntime, resolveEffectivePricing } from "./catalog.js";
+import { resolveConnectionCatalogModelId } from "./connection-catalog-rows.js";
 import { readConnectionModelSnapshot } from "./connection-model-cache.js";
 import type { ConnectionStatus } from "./contract.js";
 import {
@@ -823,7 +824,7 @@ function buildRouteInventory(options: PlanRoutesOptions): RouteInventory {
 		// Rejoin cached per-model metadata only when the active source is `cache`, and residency only when `probe` (#66).
 		const cacheSnap = selected.source === "cache" ? snap : null;
 		const buildInventoryModel = (modelId: string): RouteInventoryModel => {
-			const catalogModel = rt ? getCatalogModelForRuntime(rt.id, modelId) : undefined;
+			const catalogModel = rt ? getCatalogModelForRuntime(rt.id, modelId, conn) : undefined;
 			const baseCaps = rt ? capabilitiesFromCatalogModel(rt.defaultCapabilities, catalogModel, rt.id) : null;
 			const kbHit = rt && options.knowledgeBase ? options.knowledgeBase.lookup(modelId, rt.id) : null;
 			const probeCaps =
@@ -858,13 +859,14 @@ function buildRouteInventory(options: PlanRoutesOptions): RouteInventory {
 				ctrl === "llamacpp" ||
 				modelState !== undefined ||
 				(rt?.id === "litellm" && endpoint !== null && endpoint !== baseEp && isLocalOrPrivateEndpoint(endpoint));
+			const catalogModelId = resolveConnectionCatalogModelId(conn, modelId);
 			return {
 				id: modelId,
 				tier:
 					options.settings.models?.[modelId]?.tier ??
-					classifyModelId(modelId)?.tier ??
+					classifyModelId(catalogModelId)?.tier ??
 					defaultModelTier({
-						modelId,
+						modelId: catalogModelId,
 						contextWindow: caps?.contextWindow ?? 0,
 						...(rt?.tier !== undefined ? { runtimeTier: rt.tier } : {}),
 						inCatalog: catalogModel !== undefined,

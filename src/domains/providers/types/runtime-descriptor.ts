@@ -131,6 +131,8 @@ export interface ProbeResult {
 	 * Recorded in the model snapshot, they rank above the public catalog row for pricing and model synthesis.
 	 */
 	modelRates?: Record<string, CatalogRow>;
+	/** Alias -> concrete catalog model id mappings advertised by the listing. */
+	modelAliases?: Record<string, string>;
 	/** Wire model id those discovered capabilities describe, when known. */
 	capabilityModelId?: string;
 	/**

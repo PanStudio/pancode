@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import type { Api, Model } from "../../engine/types.js";
 import { getCatalogModelForRuntime } from "./catalog.js";
+import { type ConnectionIdentity, resolveConnectionCatalogModelId } from "./connection-catalog-rows.js";
 import type { ConnectionStatus, ProvidersContract } from "./contract.js";
 import { resolveModelCapabilities } from "./model-capabilities.js";
 import { inferLocalModelFamily, isHarmonyModelId } from "./model-family.js";
@@ -123,6 +124,7 @@ export interface ResolvedModelRuntimeCapabilities {
 
 interface ResolveRuntimeCapabilitiesInput {
 	connectionId?: string | null;
+	connection?: ConnectionIdentity;
 	runtimeId: string;
 	apiFamily?: RuntimeApiFamily | string | null;
 	modelId: string;
@@ -527,7 +529,7 @@ function resolveThinkingCapability(
 	const mechanism = resolveMechanism(input, quirks, hints);
 	const baseLevels = availableThinkingLevels(input.capabilities, {
 		runtimeId: input.runtimeId,
-		modelId: input.modelId,
+		modelId: resolveConnectionCatalogModelId(input.connection, input.modelId),
 	});
 	const liveLevels = input.capabilities.reasoningLevels;
 	// Options the server enumerates are the levels this deployment has. The profile's levels
@@ -710,9 +712,7 @@ function resolveRequestCapability(
 	return request;
 }
 
-export function resolveModelRuntimeCapabilities(
-	input: ResolveRuntimeCapabilitiesInput,
-): ResolvedModelRuntimeCapabilities {
+function resolveModelRuntimeCapabilities(input: ResolveRuntimeCapabilitiesInput): ResolvedModelRuntimeCapabilities {
 	const effectiveCapabilities: CapabilityFlags =
 		input.probeEvidence?.reasoningObserved === true && !input.capabilities.reasoning
 			? { ...input.capabilities, reasoning: true }
@@ -895,12 +895,13 @@ function resolveModelRuntimeCapabilitiesForStatus(
 	const probeEvidence = cachedRouteProbeEvidence(status.connection, runtimeId, modelId, capabilities);
 	return resolveModelRuntimeCapabilities({
 		connectionId: status.connection.id,
+		connection: status.connection,
 		runtimeId,
 		apiFamily: status.runtime?.apiFamily ?? null,
 		modelId,
 		capabilities,
 		kbHit,
-		...thinkingHintsForCatalogModel(runtimeId, modelId),
+		...thinkingHintsForCatalogModel(runtimeId, modelId, status.connection),
 		...(probeEvidence ? { probeEvidence } : {}),
 		...(options?.configuredThinkingLevel ? { configuredThinkingLevel: options.configuredThinkingLevel } : {}),
 	});
@@ -959,12 +960,17 @@ function thinkingHintsForModel(
 	return out;
 }
 
+function isSynthesizedModel(model: unknown): model is Model<Api> {
+	return model !== null && typeof model === "object" && typeof (model as Record<string, unknown>).api === "string";
+}
+
 function thinkingHintsForCatalogModel(
 	runtimeId: string | null | undefined,
 	modelId: string,
+	connection?: ConnectionIdentity,
 ): Pick<ResolveRuntimeCapabilitiesInput, "adaptiveThinking" | "thinkingLevelMap"> {
 	if (!runtimeId || modelId.length === 0) return {};
-	return thinkingHintsForModel(getCatalogModelForRuntime(runtimeId, modelId));
+	return thinkingHintsForModel(getCatalogModelForRuntime(runtimeId, modelId, connection));
 }
 
 function thinkingFormatFromModelApi(api: Api): CapabilityFlags["thinkingFormat"] | undefined {
@@ -1047,17 +1053,35 @@ export function resolveConnectionRuntimeCapabilities(
 	capabilities: CapabilityFlags,
 	knowledgeBase: KnowledgeBase | null,
 	configuredThinkingLevel?: ThinkingLevel,
+	options?: { model?: unknown; fallbackQuirks?: LocalModelQuirks; fallbackFamily?: string },
 ): ResolvedModelRuntimeCapabilities {
 	const kbHit = knowledgeBase?.lookup(wireModelId, runtime.id) ?? null;
+	const resolvedKbHit: KnowledgeBaseHit | null =
+		kbHit ??
+		(options?.fallbackFamily
+			? {
+					matchKind: "family",
+					entry: {
+						family: options.fallbackFamily,
+						matchPatterns: [options.fallbackFamily],
+						capabilities: {},
+					},
+				}
+			: null);
 	const probeEvidence = cachedRouteProbeEvidence(connection, runtime.id, wireModelId, capabilities);
+	const thinkingHints = isSynthesizedModel(options?.model)
+		? thinkingHintsForModel(options.model)
+		: thinkingHintsForCatalogModel(runtime.id, wireModelId, connection);
 	return resolveModelRuntimeCapabilities({
 		connectionId: connection.id,
+		connection,
 		runtimeId: runtime.id,
 		apiFamily: runtime.apiFamily,
 		modelId: wireModelId,
 		capabilities,
-		kbHit,
-		...thinkingHintsForCatalogModel(runtime.id, wireModelId),
+		kbHit: resolvedKbHit,
+		...(kbHit === null && options?.fallbackQuirks ? { quirks: options.fallbackQuirks } : {}),
+		...thinkingHints,
 		...(probeEvidence ? { probeEvidence } : {}),
 		...(configuredThinkingLevel ? { configuredThinkingLevel } : {}),
 	});

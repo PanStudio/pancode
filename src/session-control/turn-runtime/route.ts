@@ -10,12 +10,10 @@
 import { type ModelRouteRefusal, modelRouteGuarded } from "../../core/response-model-id.js";
 import { mainRoute } from "../../core/route-layers.js";
 import {
-	applyModelCapabilityPatch,
 	type ConnectionStatus,
 	modelOfferForStatus,
 	modelResidencyForStatus,
 	type ProvidersContract,
-	refineRuntimeConnectionWithModelHints,
 	resolveRuntimeConnection,
 	runtimeListsModelsLive,
 	runtimeResolutionWarningsBesideThinkingNotice,
@@ -28,6 +26,20 @@ import { TurnAdmissionError } from "./errors.js";
 import type { TurnRuntimeBaseScope } from "./scope.js";
 import type { TurnRuntime } from "./types.js";
 import { coldModelNotice } from "./wait.js";
+
+/**
+ * Update a live agent's model object in place from a fresh synthesis so the
+ * object identity checked by the usage anchor survives while stale fields
+ * and removed route controls are cleared.
+ */
+export function syncEngineModelInPlace(target: EngineModel, fresh: EngineModel): void {
+	const targetRecord = target as unknown as Record<string, unknown>;
+	const freshRecord = fresh as unknown as Record<string, unknown>;
+	for (const key of Object.keys(targetRecord)) {
+		if (!(key in freshRecord)) delete targetRecord[key];
+	}
+	Object.assign(targetRecord, freshRecord);
+}
 
 export function createRouteControl(rt: TurnRuntimeBaseScope) {
 	const { deps, state, context, persistence } = rt;
@@ -243,13 +255,18 @@ export function createRouteControl(rt: TurnRuntimeBaseScope) {
 						requireOutputBudget: true,
 					});
 					if (!refreshed.ok) return;
-					const liveModel = state.runtime.agent.state.model;
-					const runtimeResolution = liveModel
-						? refineRuntimeConnectionWithModelHints(refreshed.connection, liveModel, deps.providers.knowledgeBase)
-						: refreshed.connection;
-					if (liveModel) applyModelCapabilityPatch(liveModel, runtimeResolution.capabilities);
-					state.runtime.agent.state.thinkingLevel = runtimeResolution.effectiveThinkingLevel;
-					state.runtime.runtimeResolution = runtimeResolution;
+					if (state.runtime.agent.state.model) {
+						const { model: nextModel, runtimeResolution } = synthesizeConnectionModel(
+							refreshed.connection,
+							deps.providers.knowledgeBase,
+						);
+						syncEngineModelInPlace(state.runtime.agent.state.model, nextModel);
+						state.runtime.agent.state.thinkingLevel = runtimeResolution.effectiveThinkingLevel;
+						state.runtime.runtimeResolution = runtimeResolution;
+					} else {
+						state.runtime.agent.state.thinkingLevel = refreshed.connection.effectiveThinkingLevel;
+						state.runtime.runtimeResolution = refreshed.connection;
+					}
 				}
 			})
 			.catch(() => {

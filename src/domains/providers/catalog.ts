@@ -6,7 +6,11 @@ import type { FreeRule, PricedBy } from "../../core/telemetry/schemas.js";
 import { createEngineAi, getEngineSupportedThinkingLevels } from "../../engine/ai.js";
 import type { Api, KnownProvider, Model, Usage } from "../../engine/types.js";
 import { hintCapabilities, mergeCapabilities } from "./capabilities.js";
-import { connectionCatalogRow } from "./connection-catalog-rows.js";
+import {
+	type ConnectionIdentity,
+	connectionCatalogRow,
+	resolveConnectionCatalogModelId,
+} from "./connection-catalog-rows.js";
 import { acceptsImageInput } from "./image-input.js";
 import { referenceTierBoundaries } from "./reference-tariff.js";
 import type { CapabilityFlags, ThinkingLevel } from "./types/capability-flags.js";
@@ -191,7 +195,7 @@ export function resolveEffectivePricing(
 	if (runtime.tier === "local-native") return { rates: { ...FREE_RATES }, pricedBy: "free", freeRule: "local-native" };
 	// The connection's own listing (OpenRouter `/models/user` for its key) outranks both catalogs.
 	const ownRow = connectionCatalogRow(connection, wireModelId);
-	const catalogModel = ownRow ? undefined : getCatalogModelForRuntime(runtime.id, wireModelId);
+	const catalogModel = ownRow ? undefined : getCatalogModelForRuntime(runtime.id, wireModelId, connection);
 	const cost = ownRow?.cost ?? catalogModel?.cost;
 	if (!cost) return { rates: null, pricedBy: "none" };
 	// An all-zero catalog row is an unpriced placeholder, not a published $0 price (bt-32),
@@ -215,13 +219,18 @@ function withConnectionRow(model: Model<Api> | undefined, row: CatalogRow | unde
 	};
 }
 
-export function getCatalogModelForRuntime(runtimeId: string, wireModelId: string): Model<Api> | undefined {
-	const pancodeRow = PANCODE_CATALOG_ROWS.get(`${runtimeId}/${wireModelId}`);
+export function getCatalogModelForRuntime(
+	runtimeId: string,
+	wireModelId: string,
+	connection?: ConnectionIdentity,
+): Model<Api> | undefined {
+	const resolvedId = resolveConnectionCatalogModelId(connection, wireModelId);
+	const pancodeRow = PANCODE_CATALOG_ROWS.get(`${runtimeId}/${resolvedId}`);
 	if (pancodeRow) return structuredClone(pancodeRow.model);
 	const provider = catalogProviderForRuntime(runtimeId);
 	if (!provider) return undefined;
 	try {
-		return engineAi.getModel(provider, wireModelId);
+		return engineAi.getModel(provider, resolvedId);
 	} catch {
 		return undefined;
 	}
@@ -246,8 +255,9 @@ export function capabilitiesFromCatalogModel(
 export function catalogThinkingLevelsForRuntime(
 	runtimeId: string,
 	wireModelId: string,
+	connection?: ConnectionIdentity,
 ): ReadonlyArray<ThinkingLevel> | undefined {
-	const model = getCatalogModelForRuntime(runtimeId, wireModelId);
+	const model = getCatalogModelForRuntime(runtimeId, wireModelId, connection);
 	return model ? (getEngineSupportedThinkingLevels(model) as ThinkingLevel[]) : undefined;
 }
 
@@ -286,7 +296,10 @@ interface CatalogBackedSynthesisInput {
 
 export function synthesizeCatalogBackedModel(input: CatalogBackedSynthesisInput): Model<Api> {
 	const ownRow = connectionCatalogRow(input.connection, input.wireModelId);
-	const builtin = withConnectionRow(getCatalogModelForRuntime(input.runtimeId, input.wireModelId), ownRow);
+	const builtin = withConnectionRow(
+		getCatalogModelForRuntime(input.runtimeId, input.wireModelId, input.connection),
+		ownRow,
+	);
 	const catalogCaps = { ...capabilitiesFromCatalogModel(input.defaultCapabilities, builtin, input.runtimeId) };
 	// A model the key may use that the bundled catalog does not know yet still takes the key's limits.
 	if (!builtin && ownRow?.contextWindow !== undefined) catalogCaps.contextWindow = ownRow.contextWindow;
