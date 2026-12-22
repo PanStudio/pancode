@@ -237,7 +237,7 @@ export function stateLine({ id, state, detail, rounds }: ContestFacts, words: st
 		case "finished":
 			return rounds.some((round) => round.state === "vote") ? "finished, and waits for your vote" : "finished";
 		case "noisy-measure":
-			return `stopped before round 1, because the number moves on its own: ${detail}. Make the check steadier or ask for a larger --min-gain`;
+			return `stopped before round 1, because the number moves on its own: ${detail}. Make the check steadier or start again with that --min-gain`;
 		case "interrupted":
 			return `interrupted; go on with: ${resume}`;
 		case "canceled":
