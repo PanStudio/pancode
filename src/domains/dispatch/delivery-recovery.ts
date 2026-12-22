@@ -109,10 +109,10 @@ const ATTACH_EXIT_CONFLICT = 3;
 const ATTACH_EXIT_SPOOL_GONE = 76;
 const ATTACH_EXIT_EXPIRED = 78;
 
-const DEFAULT_MAX_ATTACH_ATTEMPTS = 4;
-const DEFAULT_RETRY_INITIAL_DELAY_MS = 1_000;
-const DEFAULT_RETRY_MAX_DELAY_MS = 30_000;
-const DEFAULT_STARTUP_GRACE_ATTEMPTS = 2;
+const MAX_ATTACH_ATTEMPTS = 4;
+const RETRY_INITIAL_DELAY_MS = 1_000;
+const RETRY_MAX_DELAY_MS = 30_000;
+const STARTUP_GRACE_ATTEMPTS = 2;
 const DEFAULT_ATTACH_STALL_TIMEOUT_MS = 20_000;
 const STDERR_TAIL_MAX_CHARS = 4_096;
 
@@ -136,20 +136,6 @@ export interface DialAttachSessionResult {
 	stderrTail?: string;
 }
 
-export interface SettleRecoveredDeliveryInput {
-	stateDir: string;
-	runId: string;
-	delivery: HomeDeliveryRecord;
-	seed: HomeRecoverySeed;
-	meta: FinalSpoolMeta;
-	rootDigest: string;
-	workManifest: WorkManifest | null;
-	reconstructed: ReconstructedStage;
-	workApplyPhase: "none" | "applied" | "held";
-	workApplyReason?: string;
-	ledger: RunRegistry;
-}
-
 export interface DeliveryRecoveryDeps {
 	stateDir?: string;
 	hosts?: ReadonlyArray<SshHostEndpoint>;
@@ -158,20 +144,10 @@ export interface DeliveryRecoveryDeps {
 	io?: Partial<HomeDeliveryIo>;
 	fault?: DeliveryFaultHook;
 	runGit?: DeliveryGitRunner;
-	dialAttach?: (input: DialAttachSessionInput) => Promise<DialAttachSessionResult>;
 	sendReceipt?: (
 		host: SshHostEndpoint,
 		frame: Extract<AttachHandshakeRequest, { type: "receipt" }>,
 	) => Promise<ReceiptConfirmedResponse | unknown>;
-	queryStatus?: (
-		host: SshHostEndpoint,
-		frame: Extract<AttachHandshakeRequest, { type: "status" }>,
-	) => Promise<DeliveryStatusResponse>;
-	settleRecovered?: (input: SettleRecoveredDeliveryInput) => Promise<RunSettlement>;
-	maxAttachAttempts?: number;
-	retryInitialDelayMs?: number;
-	retryMaxDelayMs?: number;
-	startupGraceAttempts?: number;
 }
 
 export type RecoverOneDeliveryStatus =
@@ -848,32 +824,17 @@ async function completeFromFinalMeta(
 		}
 	}
 
-	const settlement =
-		rt.deps.settleRecovered !== undefined
-			? await rt.deps.settleRecovered({
-					stateDir: rt.stateDir,
-					runId: rt.runId,
-					delivery: verifiedDelivery,
-					seed: rt.seed,
-					meta: verified.meta,
-					rootDigest: verified.rootDigest,
-					workManifest: verified.workManifest,
-					reconstructed: verified.reconstructed,
-					workApplyPhase,
-					...(workApplyReason !== undefined ? { workApplyReason } : {}),
-					ledger: rt.ledger,
-				})
-			: buildRecoveredSettlement({
-					rt,
-					delivery: verifiedDelivery,
-					meta: verified.meta,
-					rootDigest: verified.rootDigest,
-					workManifest: verified.workManifest,
-					workSidecar,
-					reconstructed: verified.reconstructed,
-					workApplyPhase,
-					...(workApplyReason !== undefined ? { workApplyReason } : {}),
-				});
+	const settlement = buildRecoveredSettlement({
+		rt,
+		delivery: verifiedDelivery,
+		meta: verified.meta,
+		rootDigest: verified.rootDigest,
+		workManifest: verified.workManifest,
+		workSidecar,
+		reconstructed: verified.reconstructed,
+		workApplyPhase,
+		...(workApplyReason !== undefined ? { workApplyReason } : {}),
+	});
 
 	const telemetryDir = telemetryRunDirectory(rt.stateDir, rt.runId);
 	try {
@@ -920,7 +881,7 @@ async function completeFromFinalMeta(
 }
 
 /** Default pinned SSH `--attach` dialer for crash/restart recovery without synthesizing a full WorkerSpec. */
-async function defaultDialPinnedSshAttach(input: DialAttachSessionInput): Promise<DialAttachSessionResult> {
+async function dialPinnedSshAttach(input: DialAttachSessionInput): Promise<DialAttachSessionResult> {
 	const entry = input.host.pancodeEntry?.trim() || "pancode worker";
 	const args = buildSshArgs(input.host, `exec ${entry} --attach`);
 	const child = spawn(input.sshBinary, args, {
@@ -1094,20 +1055,10 @@ async function recoverByPinnedAttach(
 		opts: rt.deliveryOpts,
 	};
 
-	const maxAttempts = Math.max(1, rt.deps.maxAttachAttempts ?? DEFAULT_MAX_ATTACH_ATTEMPTS);
-	const initialDelayMs = Math.max(0, rt.deps.retryInitialDelayMs ?? DEFAULT_RETRY_INITIAL_DELAY_MS);
-	const maxDelayMs = Math.max(initialDelayMs, rt.deps.retryMaxDelayMs ?? DEFAULT_RETRY_MAX_DELAY_MS);
-	const startupGraceAttempts = Math.max(0, rt.deps.startupGraceAttempts ?? DEFAULT_STARTUP_GRACE_ATTEMPTS);
-	const dialAttachFn = rt.deps.dialAttach ?? defaultDialPinnedSshAttach;
-	const queryStatusFn =
-		rt.deps.queryStatus ??
-		((host: SshHostEndpoint, frame: Extract<AttachHandshakeRequest, { type: "status" }>) =>
-			querySshDeliveryStatus(host, frame, rt.sshBinary));
+	let delayMs = RETRY_INITIAL_DELAY_MS;
 
-	let delayMs = initialDelayMs;
-
-	for (let attempt = 0; attempt < maxAttempts; attempt += 1) {
-		if (attempt > 0 && delayMs > 0) {
+	for (let attempt = 0; attempt < MAX_ATTACH_ATTEMPTS; attempt += 1) {
+		if (attempt > 0) {
 			await sleep(delayMs);
 		}
 		if (!verifyDeliveryClaim(rt.claim)) {
@@ -1143,7 +1094,7 @@ async function recoverByPinnedAttach(
 		let observedFinalMeta: FinalSpoolMeta | null = null;
 		let stageConflict: string | null = null;
 
-		const attachRes = await dialAttachFn({
+		const attachRes = await dialPinnedSshAttach({
 			host: rt.pinnedHost,
 			sshBinary: rt.sshBinary,
 			runId: rt.runId,
@@ -1234,12 +1185,11 @@ async function recoverByPinnedAttach(
 		if (attachRes.exitCode === ATTACH_EXIT_REFUSED || attachRes.exitCode === ATTACH_EXIT_SPOOL_GONE) {
 			let remoteStatus: DeliveryStatusResponse | null = null;
 			try {
-				remoteStatus = await queryStatusFn(rt.pinnedHost, {
-					type: "status",
-					runId: rt.runId,
-					deliveryId: delivery.deliveryId,
-					token: rt.token,
-				});
+				remoteStatus = await querySshDeliveryStatus(
+					rt.pinnedHost,
+					{ type: "status", runId: rt.runId, deliveryId: delivery.deliveryId, token: rt.token },
+					rt.sshBinary,
+				);
 			} catch {
 				remoteStatus = null;
 			}
@@ -1269,8 +1219,8 @@ async function recoverByPinnedAttach(
 					reason: "remote delivery is quarantined due to conflict",
 				};
 			}
-			if (delivery.phase === "admitting" && before.totalStagedBytes === 0 && attempt < startupGraceAttempts) {
-				delayMs = Math.min(maxDelayMs, Math.max(1, delayMs * 2));
+			if (delivery.phase === "admitting" && before.totalStagedBytes === 0 && attempt < STARTUP_GRACE_ATTEMPTS) {
+				delayMs = Math.min(RETRY_MAX_DELAY_MS, delayMs * 2);
 				continue;
 			}
 			safeUpdateDelivery(rt, (current) => {
@@ -1288,7 +1238,7 @@ async function recoverByPinnedAttach(
 
 		const after = reconstructContiguousCursors(rt.stateDir, rt.runId, delivery.deliveryId, rt.keys);
 		const madeProgress = after.totalStagedBytes > before.totalStagedBytes;
-		delayMs = madeProgress ? initialDelayMs : Math.min(maxDelayMs, Math.max(1, delayMs * 2));
+		delayMs = madeProgress ? RETRY_INITIAL_DELAY_MS : Math.min(RETRY_MAX_DELAY_MS, delayMs * 2);
 		delivery =
 			safeUpdateDelivery(rt, (current) => {
 				const next: HomeDeliveryRecord = {
