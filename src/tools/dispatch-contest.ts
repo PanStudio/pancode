@@ -1,0 +1,392 @@
+// SPDX-License-Identifier: LicenseRef-PanCode-1.0
+// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+/**
+ * Contests: compete rounds in a row over one task. An arena starts every round from the same commit, and the judge, a
+ * score or the operator's blind vote picks. A climb starts every round from the last winner and keeps a change only when
+ * the measured number really improves.
+ *
+ * A contest never touches the operator's checkout. Its results are branches, `pancode/arena/<id>/<round>` and
+ * `pancode/climb/<id>`, and its record is one agent ledger: a collective per round, as compete writes it, and the
+ * contest's own entries beside them (`readContest`).
+ */
+import { randomInt } from "node:crypto";
+import { canonicalJson } from "../core/canonical-json.js";
+import { sha256Hex } from "../core/hash.js";
+import { readLayeredSettings } from "../core/settings-layers.js";
+import { factKnownValue } from "../core/telemetry/known.js";
+import type { ContestSettings, ContestStop, ContestView } from "../domains/agentives/index.js";
+import { closeCollective, hostLedger, readContest, releaseHostLedger } from "../domains/agentives/index.js";
+import { AdmissionCanceledError } from "../domains/dispatch/admission-error.js";
+import type { DispatchRequest, DispatchSelectRule } from "../domains/dispatch/contract.js";
+import { gateDeciderAgentId, withRunRole } from "../domains/dispatch/execution-role.js";
+import { type BodyOf, CONTEST_TASK_MAX_BYTES } from "../lib/worker-wire/agentives.js";
+import {
+	cleanupCompeteGroup,
+	isGitRepository,
+	loadCompeteGroup,
+	markCompeteGroupCleanupReady,
+	settleRecoveredCompeteDecision,
+} from "./compete-worktrees.js";
+import { competeSelectFromArgs } from "./dispatch-admission/settings.js";
+import { resolveDispatchIntent } from "./dispatch-admission.js";
+import { newGateGroupId, type RegisteredDispatchToolDeps } from "./dispatch-call.js";
+import { competeErrorMessage, runCompete } from "./dispatch-compete.js";
+import { dispatchRoleFacts } from "./dispatch-gate-runs.js";
+import { currentProcessLease, ownerIsAlive } from "./process-lease.js";
+import { measureCommitsInTurn } from "./verify/measure-commit.js";
+import { formatGain, gainMoves, PAIRED_TRIALS, type PairedGain, pairedGain } from "./verify/paired-grade.js";
+import { git } from "./worktree-git.js";
+
+type ContestLimits = Pick<ContestSettings, "deadlineAt" | "costCapUsd">;
+
+interface ContestRun {
+	deps: RegisteredDispatchToolDeps;
+	signal?: AbortSignal | undefined;
+	/** One line for the operator as it happens: a warning, a finished round, why the contest stopped. */
+	report: (line: string) => void;
+}
+
+export interface ContestInput extends ContestRun {
+	/** Any directory of the repository the contest runs in. */
+	cwd: string;
+	/** Defaults to a new one. */
+	id?: string;
+	/** `start` defaults to the checkout's HEAD. */
+	settings: Omit<ContestSettings, "root" | "start" | "owner" | "checks"> & { start?: string };
+}
+
+type ContestEntry = BodyOf<"contest"> extends infer Body ? (Body extends unknown ? Omit<Body, "kind"> : never) : never;
+
+const contestOwner = (): ContestSettings["owner"] => {
+	const { host, pid, birthToken } = currentProcessLease();
+	return { host, pid, birth: birthToken };
+};
+
+/** Append one contest entry on `collective`, durable before the contest goes on. */
+async function note(contest: Pick<ContestView, "id" | "settings">, collective: string, entry: ContestEntry) {
+	const ledger = await hostLedger(contest.id, undefined, contest.settings.root);
+	ledger.record({ collective, body: { kind: "contest", ...entry } as BodyOf<"contest"> });
+	await ledger.flush();
+}
+
+/** The coder's request with its gates sealed, and the score rule, as the project's catalog declares them now. */
+function resolveContest(
+	deps: RegisteredDispatchToolDeps,
+	settings: Omit<ContestSettings, "start" | "owner" | "checks">,
+) {
+	const { root, gates, score, writes } = settings;
+	const resolved = resolveDispatchIntent(
+		deps,
+		{ verification: gates.map((check) => ({ check })), ...(writes.length > 0 ? { write_roots: writes } : {}) },
+		{ sessionWorkspace: root, cwd: root },
+	);
+	if (!resolved.ok) throw new Error(resolved.message);
+	const selected = competeSelectFromArgs(score === undefined ? {} : { select: score }, root);
+	if (!selected.ok) throw new Error(selected.message);
+	const base: DispatchRequest = withRunRole(
+		{
+			agentId: settings.agent,
+			task: settings.task,
+			cwd: root,
+			intent: resolved.intent,
+			rootRequestOrigin: "user",
+			...(gates.length > 0 ? { resolvedVerification: resolved.resolvedVerification } : {}),
+		},
+		dispatchRoleFacts(deps),
+	);
+	const checks = sha256Hex(
+		canonicalJson({ gates: resolved.resolvedVerification, score: selected.select?.resolved ?? null }),
+	);
+	return { base, select: selected.select, checks };
+}
+
+/** A cap bounds only what has a price, so every route the contest may pay for must have one. */
+function refuseUnpricedRoutes(
+	deps: RegisteredDispatchToolDeps,
+	settings: ContestSettings,
+	base: DispatchRequest,
+): void {
+	if (settings.costCapUsd === undefined) return;
+	const judged = settings.form === "arena" && settings.pick !== "vote";
+	const requests = [
+		...settings.routes.map((route) => ({ ...base, route })),
+		...(judged
+			? [
+					{
+						...base,
+						agentId: gateDeciderAgentId(undefined),
+						...(settings.judge !== undefined ? { route: settings.judge } : {}),
+					},
+				]
+			: []),
+	];
+	for (const request of requests) {
+		const planned = deps.dispatch.preview?.(request);
+		if (planned?.costUpperBoundKnown === true) continue;
+		const route = planned === undefined ? String(request.route) : `${planned.connectionId}/${planned.wireModelId}`;
+		throw new Error(
+			`a cost cap cannot bound ${route}: its price is unknown. Declare \`pricing\` on its connection, or run without a cap`,
+		);
+	}
+}
+
+/** Start a contest and run it to its end; every way it can end is in the returned view's `stop`. */
+export async function runContest(input: ContestInput): Promise<ContestView> {
+	const { deps, cwd, report } = input;
+	if (!isGitRepository(cwd)) throw new Error(`a contest needs a git repository; ${cwd} is not in one`);
+	const root = git(cwd, ["rev-parse", "--show-toplevel"]);
+	const { start, ...chosen } = input.settings;
+	const taskBytes = Buffer.byteLength(JSON.stringify(chosen.task)) - 2;
+	if (taskBytes > CONTEST_TASK_MAX_BYTES) {
+		throw new Error(
+			`a contest's task may take at most ${CONTEST_TASK_MAX_BYTES} bytes and this one takes ${taskBytes}; put the details in a file of the repository and name it in the task`,
+		);
+	}
+	if (chosen.form === "climb" && chosen.pick !== "score") throw new Error("a climb picks by score");
+	if (chosen.pick === "score" && chosen.score === undefined)
+		throw new Error(`${chosen.form} by score needs a check, a metric and a direction`);
+	const { base, select, checks } = resolveContest(deps, { ...chosen, root });
+	const settings: ContestSettings = {
+		...chosen,
+		root,
+		start: git(root, ["rev-parse", "--verify", `${start ?? "HEAD"}^{commit}`]),
+		checks,
+		owner: contestOwner(),
+	};
+	refuseUnpricedRoutes(deps, settings, base);
+	const contest: ContestView = {
+		id: input.id ?? newGateGroupId(settings.form),
+		settings,
+		rounds: [],
+		collectives: [],
+	};
+	if (readContest(contest.id) !== null) throw new Error(`contest ${contest.id} already exists`);
+	await note(contest, "c1", { act: "open", ...settings });
+	if (settings.form === "climb" && settings.gates.length === 0) {
+		report("warning: this climb has no gate, so a change that breaks the code is kept when its number improves");
+	}
+	return runRounds(input, contest, base, select);
+}
+
+/**
+ * Go on with a contest that stopped early or whose process died: the interrupted round runs again from its start.
+ * `limits` replaces the deadline and the cost cap it ran under.
+ */
+export async function resumeContest(input: ContestRun & { id: string; limits?: ContestLimits }): Promise<ContestView> {
+	const { deps, id } = input;
+	const contest = readContest(id);
+	if (contest === null) throw new Error(`there is no contest ${id}`);
+	const { owner } = contest.settings;
+	if (contest.stop?.reason === "finished" || contest.stop?.reason === "noisy-measure")
+		throw new Error(`contest ${id} is over; start a new one`);
+	if (contest.stop === undefined && ownerIsAlive({ ...owner, birthToken: owner.birth }))
+		throw new Error(`contest ${id} is still running in process ${owner.pid} on ${owner.host}`);
+	const settings: ContestSettings = { ...contest.settings, ...input.limits, owner: contestOwner() };
+	const { base, select, checks } = resolveContest(deps, settings);
+	if (checks !== settings.checks)
+		throw new Error(`the checks contest ${id} started with changed since; start a new one from its last commit`);
+	refuseUnpricedRoutes(deps, settings, base);
+	const { deadlineAt, costCapUsd } = settings;
+	const last = contest.collectives.at(-1);
+	await note({ id, settings }, last?.id ?? "c1", {
+		act: "resume",
+		owner: settings.owner,
+		...(deadlineAt !== undefined ? { deadlineAt } : {}),
+		...(costCapUsd !== undefined ? { costCapUsd } : {}),
+	});
+	if (last !== undefined && last.close === undefined) {
+		const group = competeGroupOf(last);
+		const ownership = loadCompeteGroup(settings.root, group);
+		// Boot recovery may already have settled the judge's answer; the round runs again either way.
+		if (ownership?.state === "winner-preserved") await cleanupCompeteGroup(markCompeteGroupCleanupReady(ownership));
+		else await settleRecoveredCompeteDecision(settings.root, group, null);
+		await closeCollective(id, last.id, true);
+	}
+	const { stop: _stop, ...open } = contest;
+	return runRounds(input, { ...open, settings }, base, select);
+}
+
+/** The compete group of a round, as `runCompete` names it in the collective's origin. */
+function competeGroupOf(collective: ContestView["collectives"][number]): string {
+	return collective.policy.origin.slice("compete:".length);
+}
+
+function shuffled<T>(items: ReadonlyArray<T>): T[] {
+	const left = [...items];
+	return items.map(() => left.splice(randomInt(left.length), 1)[0] as T);
+}
+
+/** Run what is left of `contest`, then record and return how it ended. */
+async function runRounds(
+	run: ContestRun,
+	contest: ContestView,
+	base: DispatchRequest,
+	select: DispatchSelectRule | undefined,
+): Promise<ContestView> {
+	const { deps, signal, report } = run;
+	const { id, settings } = contest;
+	const { root, start, deadlineAt, costCapUsd } = settings;
+	const climb = settings.form === "climb";
+	const groups = new Set(contest.collectives.map(competeGroupOf));
+	const spentBefore = contest.rounds.at(-1)?.spentUsd ?? 0;
+	// Every attempt of every round counts, a retried or canceled one and the judge's included.
+	const spentUsd = (): number =>
+		deps.dispatch
+			.listRuns(undefined, (each) => each.gate !== undefined && groups.has(each.gate.group))
+			.reduce((sum, each) => sum + factKnownValue(each.spendSums.usd), 0);
+	const spent = (): number => Math.max(spentBefore, spentUsd());
+	const capReached = (): boolean => costCapUsd !== undefined && spent() >= costCapUsd;
+	const interrupted = (): ContestStop["reason"] | null =>
+		signal?.aborted === true ? "canceled" : deadlineAt !== undefined && Date.now() >= deadlineAt ? "deadline" : null;
+	const compare = async (commit: string): Promise<PairedGain> => {
+		if (select === undefined) throw new Error("a climb needs a score");
+		const bounds = [
+			...(signal !== undefined ? [signal] : []),
+			...(deadlineAt !== undefined ? [AbortSignal.timeout(Math.max(0, deadlineAt - Date.now()))] : []),
+		];
+		const [from, to] = await measureCommitsInTurn({
+			root,
+			commits: [start, commit],
+			trials: PAIRED_TRIALS,
+			check: select.resolved,
+			metric: select.metric,
+			baseline: start,
+			settings: readLayeredSettings(root).settings,
+			signal: AbortSignal.any(bounds),
+		});
+		if (from?.ok !== true) throw new Error(`the first commit could not be measured: ${from?.reason ?? "no result"}`);
+		if (to?.ok !== true) throw new Error(`the result could not be measured: ${to?.reason ?? "no result"}`);
+		return pairedGain(select.direction, from.values, to.values);
+	};
+
+	let result = climb
+		? (contest.rounds.filter((round) => round.kept !== undefined).at(-1)?.kept?.commit ?? start)
+		: start;
+	const climbFrom = (): string => (climb ? result : start);
+	const playRound = async (round: number): Promise<boolean> => {
+		const group = newGateGroupId("compete");
+		groups.add(group);
+		const admission = new AbortController();
+		const closeAdmission = (): void => {
+			if (capReached()) admission.abort(new AdmissionCanceledError("the contest reached its cost cap"));
+		};
+		const outcome = await runCompete({
+			deps,
+			base,
+			compete: {
+				candidates: settings.routes.length,
+				// Numbered after the shuffle, so candidate 1 is A and no number says who built it.
+				candidateRoutes: shuffled(settings.routes).map((route) => ({ route })),
+				...(select !== undefined && settings.pick === "score" ? { select } : {}),
+				...(settings.judge !== undefined ? { judge: { route: settings.judge } } : {}),
+			},
+			autonomy: deps.getAutonomy?.() ?? "default",
+			signal,
+			...(deadlineAt !== undefined ? { deadlineAt, timeoutMs: Math.max(0, deadlineAt - Date.now()) } : {}),
+			contest: {
+				id,
+				group,
+				start: climbFrom(),
+				tooling: start,
+				pick: climb ? "improve" : settings.pick,
+				admission: admission.signal,
+				onSettled: closeAdmission,
+			},
+		});
+		if (outcome.stopped === true) return false;
+		const { kept, winner } = outcome;
+		if (kept !== undefined) {
+			git(root, ["branch", "--force", climb ? `pancode/climb/${id}` : `pancode/arena/${id}/${round}`, kept.commit]);
+			if (climb) result = kept.commit;
+		}
+		const detail =
+			kept !== undefined
+				? `kept candidate ${winner?.index}${kept.gain !== undefined ? ` ${formatGain(kept.gain)}` : ""}`
+				: (outcome.needsDecision ?? "awaits the operator's vote");
+		const collective = readContest(id)?.collectives.at(-1)?.id ?? "c1";
+		await note(contest, collective, {
+			act: "round",
+			round,
+			...(kept !== undefined && winner !== null ? { kept: { member: `m${winner.index}`, ...kept } } : {}),
+			detail: detail.slice(0, 400),
+			spentUsd: spent(),
+		});
+		report(`round ${round} of ${settings.rounds}: ${detail}`);
+		return true;
+	};
+
+	let stop: Omit<ContestStop, "spentUsd">;
+	try {
+		stop = { reason: "finished" };
+		let next = contest.rounds.length + 1;
+		if (climb && next === 1) {
+			// A number that moves on its own would reward noise in every round.
+			const still = await compare(start);
+			if (gainMoves(still)) {
+				stop = { reason: "noisy-measure", detail: `the first commit against itself measured ${formatGain(still)}` };
+				next = Number.POSITIVE_INFINITY;
+			}
+		}
+		for (; next <= settings.rounds; next += 1) {
+			const reason = interrupted() ?? (capReached() ? "cost-cap" : null);
+			if (reason !== null || !(await playRound(next))) {
+				stop = { reason: reason ?? interrupted() ?? "failed" };
+				break;
+			}
+		}
+		if (result !== start && (stop.reason === "finished" || stop.reason === "cost-cap")) {
+			stop = { ...stop, gain: await compare(result) };
+		}
+	} catch (error) {
+		stop = { reason: interrupted() ?? "failed", detail: competeErrorMessage(error).slice(0, 400) };
+	}
+	const collective = readContest(id)?.collectives.at(-1)?.id ?? "c1";
+	await note(contest, collective, { act: "stop", ...stop, spentUsd: spent() });
+	await releaseHostLedger(id);
+	report(
+		[
+			`contest ${id} stopped: ${stop.reason}`,
+			...(stop.detail !== undefined ? [stop.detail] : []),
+			...(stop.gain !== undefined ? [`measured against its first commit: ${formatGain(stop.gain)}`] : []),
+		].join("; "),
+	);
+	const ended = readContest(id);
+	if (ended === null) throw new Error(`contest ${id} left no record`);
+	return ended;
+}
+
+/**
+ * Record the operator's blind vote on an arena round and put the chosen commit on the round's branch. `candidate` is the
+ * number the coder ran under, 1 for A; null means none of them. One vote per round.
+ */
+export async function voteContest(input: {
+	id: string;
+	round: number;
+	candidate: number | null;
+}): Promise<ContestView> {
+	const { id, round, candidate } = input;
+	const contest = readContest(id);
+	if (contest === null) throw new Error(`there is no contest ${id}`);
+	const { settings } = contest;
+	const { owner } = settings;
+	// Two processes writing one ledger would fence the one that runs the contest.
+	if (contest.stop === undefined && owner.pid !== process.pid && ownerIsAlive({ ...owner, birthToken: owner.birth }))
+		throw new Error(`contest ${id} is still running in process ${owner.pid} on ${owner.host}; vote there`);
+	const played = contest.rounds.find((each) => each.round === round);
+	if (settings.pick !== "vote" || played?.collective === undefined)
+		throw new Error(`contest ${id} has no round ${round} to vote on`);
+	if (played.vote !== undefined) throw new Error(`round ${round} of contest ${id} already has its vote`);
+	if (candidate === null) {
+		await note(contest, played.collective.id, { act: "vote", round });
+	} else {
+		const member = `m${candidate}`;
+		const submission = played.collective.board.submissions.find((each) => each.member === member);
+		if (submission === undefined) throw new Error(`candidate ${candidate} of round ${round} has no change to keep`);
+		if (submission.check?.status === "failed")
+			throw new Error(`candidate ${candidate} of round ${round} failed ${submission.check.id} and cannot win`);
+		git(settings.root, ["branch", "--force", `pancode/arena/${id}/${round}`, submission.commit]);
+		await note(contest, played.collective.id, { act: "vote", round, member, commit: submission.commit });
+	}
+	await releaseHostLedger(id);
+	return readContest(id) ?? contest;
+}
