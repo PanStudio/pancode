@@ -273,6 +273,11 @@ export interface MainSandboxPolicy {
 	 */
 	lateWritableRoots?: ReadonlyArray<string>;
 	/**
+	 * A physical directory only this launch uses, also writable late: it is the command's /tmp and holds its
+	 * XDG_CACHE_HOME, so nothing an earlier launch cached is there. Package managers and Go keep the sandbox cache.
+	 */
+	ownScratch?: string;
+	/**
 	 * Extra read-only roots admitted under `listed` homeReads so a confined
 	 * integration can execute its own vendored files without widening writes or
 	 * exposing the rest of `$HOME`.
@@ -832,8 +837,14 @@ function sandboxWritable(
 }
 
 /** The writable paths bound after the read-only ones: the sandbox cache, then a confined integration's own roots. */
-function lateWritablePaths(policy: Pick<MainSandboxPolicy, "sandboxCache" | "lateWritableRoots">): string[] {
-	return [...(policy.sandboxCache !== undefined ? [policy.sandboxCache] : []), ...(policy.lateWritableRoots ?? [])];
+function lateWritablePaths(
+	policy: Pick<MainSandboxPolicy, "sandboxCache" | "lateWritableRoots" | "ownScratch">,
+): string[] {
+	return [
+		...(policy.sandboxCache !== undefined ? [policy.sandboxCache] : []),
+		...(policy.lateWritableRoots ?? []),
+		...(policy.ownScratch !== undefined ? [policy.ownScratch] : []),
+	];
 }
 
 function envHas(env: NodeJS.ProcessEnv, name: string): boolean {
@@ -1166,6 +1177,7 @@ export function documentReaderSandboxProblem(availability: SandboxAvailability =
 
 function mainSandboxTmpBind(policy: MainSandboxPolicy, env: NodeJS.ProcessEnv = process.env): string | undefined {
 	if (policy.readOnly === true) return undefined;
+	if (policy.ownScratch !== undefined) return policy.ownScratch;
 	const raw = env.TMPDIR?.trim();
 	if (!raw || !path.isAbsolute(raw)) return undefined;
 	const physical = physicalSandboxPath(raw);
@@ -1219,7 +1231,17 @@ export function mainSandboxInvocationSpec(
 					...(tmpBind !== undefined ? { tmpBind } : {}),
 					...(lateWritablePaths(policy).length > 0 ? { gitWritablePaths: lateWritablePaths(policy) } : {}),
 					...(policy.sandboxCache !== undefined
-						? { setEnv: mainSandboxCacheEnv(policy.sandboxCache, npmUserConfig, env, policy, corepackHome) }
+						? {
+								setEnv: {
+									...mainSandboxCacheEnv(policy.sandboxCache, npmUserConfig, env, policy, corepackHome),
+									...(policy.ownScratch !== undefined
+										? {
+												XDG_CACHE_HOME: path.join(policy.ownScratch, "cache"),
+												GOCACHE: path.join(policy.sandboxCache, "go-build"),
+											}
+										: {}),
+								},
+							}
 						: {}),
 				}),
 	};

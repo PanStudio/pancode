@@ -16,7 +16,8 @@ import path from "node:path";
  * running a program: no core.fsmonitor command (status, diff and ls-files
  * would run it to refresh the index), no signature check through
  * log.showSignature, and no optional index write, which would fire the
- * post-index-change hook. `diff`, `log` and `show` also get `--no-ext-diff`,
+ * post-index-change hook. They also read every object as it was recorded,
+ * never the one a replace ref names in its place. `diff`, `log` and `show` also get `--no-ext-diff`,
  * `--no-textconv` and `--submodule=short`, so diff.external, diff.<driver>.command
  * and textconv drivers never run, in the repository or a submodule, and `status` and the `diff` family get
  * `--ignore-submodules=dirty`, so no status runs inside a submodule's
@@ -47,6 +48,7 @@ import path from "node:path";
 /** Global options every internal git call but `git config` carries. */
 export const INTERNAL_GIT_BASE_OPTIONS: ReadonlyArray<string> = Object.freeze([
 	"--no-optional-locks",
+	"--no-replace-objects",
 	"-c",
 	"core.fsmonitor=false",
 	"-c",

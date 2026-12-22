@@ -341,7 +341,10 @@ async function runRounds(
 			// A number that moves on its own would reward noise in every round.
 			const still = await compare(start);
 			if (gainMoves(still, settings.minGain)) {
-				stop = { reason: "noisy-measure", detail: `the first commit against itself measured ${formatGain(still)}` };
+				stop = {
+					reason: "noisy-measure",
+					detail: `the first commit against itself measured ${formatGain(still)}, too unsteady to show the smallest gain: make the check steadier or raise that gain`,
+				};
 				next = Number.POSITIVE_INFINITY;
 			}
 		}
