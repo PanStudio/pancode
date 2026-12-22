@@ -44,8 +44,17 @@ const httpModules = new Map([
 	["src/core/bounded-file.ts", new Set(["readBoundedFile"])],
 	// The exact loaded build, so a remote host's GUI is driven by this client only when both builds agree.
 	["src/core/build-info.ts", new Set(["runningBuildId"])],
-	// The server and its ops worker mark themselves, so the trust rule tells an agent's start from the operator's.
-	["src/core/agent-environment.ts", new Set(["markPancodeAgentProcess", "relaunchPancodeProcessEnv"])],
+	// The server and its ops worker tell an agent's start from the operator's, by the terminal's own rule.
+	[
+		"src/core/agent-environment.ts",
+		new Set([
+			"AI_AGENT_NAME",
+			"asOperator",
+			"markPancodeAgentProcess",
+			"relaunchPancodeProcessEnv",
+			"startedUnderPancodeAgent",
+		]),
+	],
 	["src/acp/transport.ts", new Set(["createStdioTransport", "AcpJsonRpcTransport"])],
 	["src/acp/errors.ts", new Set(["AcpTimeoutError", "AcpProtocolError"])],
 	...acpWireTypes.map((path) => [path, new Set(["*"])] as const),

@@ -8,6 +8,7 @@ import type { HostAttachment } from "../../contracts/hosts.js";
 import type { HostAttachmentsApi, HostRoute } from "../http/routes-hosts.js";
 import { attachPipe } from "../launcher/attach-pipe.js";
 import { type LaunchIdentity, type RemoteServerMeta, remoteServerMeta } from "../local-server.js";
+import { AI_AGENT_NAME, startedUnderPancodeAgent } from "../pancode/http-shims.js";
 import { startSshCommand, startSshForward, stopPancodeCommand } from "../process-policy.js";
 import {
 	type BuildIdentity,
@@ -354,9 +355,11 @@ export class HostAttachments implements HostAttachmentsApi {
 		const live = entry.live;
 		if (!live || typeof live.identity !== "string") return;
 		const env = this.deps.env ?? process.env;
+		const serve = remoteGuiCommand(live.endpoint.pancodeEntry, this.deps.idleMs ?? REMOTE_GUI_IDLE_MS, true);
+		// The remote server judges its own start, so it is told when an agent started this one.
 		const command = startSshCommand(
 			live.endpoint,
-			remoteGuiCommand(live.endpoint.pancodeEntry, this.deps.idleMs ?? REMOTE_GUI_IDLE_MS, true),
+			startedUnderPancodeAgent() ? `AI_AGENT=${AI_AGENT_NAME} ${serve}` : serve,
 			env,
 		);
 		live.command = command;

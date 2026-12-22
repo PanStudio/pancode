@@ -7,16 +7,13 @@ import { hubActionsAdapter } from "../pancode/adapters/hub-actions.js";
 import { programDownloader, programsAdapter } from "../pancode/adapters/programs.js";
 import { runtimeInfo } from "../pancode/adapters/runtime.js";
 import { recoverSession } from "../pancode/adapters/sessions.js";
-import { markPancodeAgentProcess } from "../pancode/http-shims.js";
+import { asOperator } from "../pancode/http-shims.js";
 import { AppProblem } from "../services/problem.js";
 import type { WorkerSettings } from "./protocol.js";
 import { serveWorker } from "./serve.js";
 
 const settings = workerData as WorkerSettings;
 declare const __PANCODE_GUI_BUNDLED__: boolean;
-// This thread starts with the value the web app inherited, so the trust rule tells his click from an agent's; what it
-// spawns still carries the marker.
-markPancodeAgentProcess();
 const download = restrictNetwork();
 const fixture =
 	(typeof __PANCODE_GUI_BUNDLED__ === "undefined" || !__PANCODE_GUI_BUNDLED__) && settings.fixture
@@ -40,7 +37,9 @@ serveWorker(async (call, progress) => {
 	}
 	if (call.method === "routing.write") {
 		const { writeRouting } = await import("../pancode/adapters/routing.js");
-		return writeRouting(call.params.cwd ?? null, call.params.request);
+		const { cwd = null, request } = call.params;
+		const write = () => writeRouting(cwd, request);
+		return settings.operator === true ? asOperator(write) : write();
 	}
 	if (call.method === "settings.write") {
 		const { writeSettingControl } = await import("../pancode/adapters/settings-controls.js");

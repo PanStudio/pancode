@@ -27,6 +27,7 @@ import {
 	resolvePancodeDirs,
 	runningBuildId,
 	StateFileLockTimeoutError,
+	startedUnderPancodeAgent,
 	withStateFileLock,
 	xdgBaseDir,
 } from "../pancode/http-shims.js";
@@ -1385,6 +1386,10 @@ export async function background(args: string[], launch: LaunchPaths, platform: 
 		throw new Error("--handover applies to background install only.");
 	if (command !== "open" && values["new-window"] !== undefined)
 		throw new Error("--new-window applies to background open only.");
+	if (startedUnderPancodeAgent() && (command === "open" || values.open === true))
+		throw new Error(
+			"A PanCode agent started this command, so it gets no sign-in to the background app. Open it yourself.",
+		);
 	const capability = backgroundCapability(platform);
 	if (!capability.available) {
 		// An unsupported host is a capability report, not a failure: status, stop and uninstall have nothing

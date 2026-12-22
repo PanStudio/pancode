@@ -13,6 +13,7 @@ import {
 	jobOriginWords,
 	jobPinsAt,
 	levelWords,
+	namedUnder,
 } from "../../core/route-jobs.js";
 import {
 	attachRouteLayers,
@@ -21,6 +22,7 @@ import {
 	routeLayersOf,
 	routeOf,
 	setRoute,
+	setRoutes,
 	type WritableRouteScope,
 } from "../../core/route-layers.js";
 import {
@@ -702,7 +704,8 @@ class RoutesOverlayView implements Component {
 					accepted: false,
 					apply: () => {
 						try {
-							setRoute(level, e.role, e.value);
+							const named = namedUnder(this.deps.getSettings(), this.table.rows, e.role, level);
+							setRoutes(level, { ...named, [e.role]: e.value });
 							if (level !== "session") setRoute("session", e.role, null);
 							item.accepted = true;
 							this.reload(e.role);

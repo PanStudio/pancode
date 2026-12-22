@@ -321,7 +321,7 @@ export interface RouteResolution {
 	steps: ReadonlyArray<RouteStep>;
 }
 
-function* entriesFor(keys: ReadonlyArray<string>, layers: ReadonlyArray<RouteLayer>) {
+export function* entriesFor(keys: ReadonlyArray<string>, layers: ReadonlyArray<RouteLayer>) {
 	for (const layer of layers) {
 		for (const key of keys) {
 			const own = Object.hasOwn(layer.table.routes, key) ? layer.table.routes[key] : undefined;

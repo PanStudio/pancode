@@ -34,8 +34,22 @@ export function startedUnderPancodeAgent(env: NodeJS.ProcessEnv = process.env): 
 }
 
 /**
+ * Run one synchronous write as the operator's own. The web app's write thread carries PanCode's marker for what it
+ * spawns, so a click in an app the operator started would otherwise pass for an agent's.
+ */
+export function asOperator<T>(write: () => T): T {
+	const kept = inherited;
+	inherited = { value: undefined };
+	try {
+		return write();
+	} finally {
+		inherited = kept;
+	}
+}
+
+/**
  * Environment for relaunching this same PanCode process (/restart, /trust restart, upgrade), or for starting the web
- * app's server and the thread that takes its writes, which mark themselves:
+ * app's server from a session, which marks itself:
  * restores `AI_AGENT` to the value this process inherited (or deletes it when it was unset)
  * so the new image does not read our own `markPancodeAgentProcess()` marker as an agent parent.
  */

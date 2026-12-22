@@ -29,6 +29,7 @@ import {
 	resolvePancodeDirs,
 	runningBuildId,
 	startDailyUpdates,
+	startedUnderPancodeAgent,
 	terminalBackground,
 } from "./pancode/http-shims.js";
 import { autoOpenBrowser, focusAppWindow, isSshSession, openApp, startPrivateGui } from "./process-policy.js";
@@ -286,8 +287,12 @@ export async function main(args = process.argv.slice(2)) {
 		const background = await import("./launcher/background.js");
 		const directory = await background.defaultBackgroundDir();
 		const version = getVersionInfo().pancode;
-		const reused =
-			values.reuse === "required"
+		const reused = startedUnderPancodeAgent()
+			? {
+					kind: "unavailable" as const,
+					reason: "A PanCode agent started this command, so it gets no sign-in to the background app.",
+				}
+			: values.reuse === "required"
 				? await background
 						.tryStartBackground(directory, resolvePackageRoot(), undefined, undefined, launch())
 						.then((url) => (url ? { kind: "open" as const, url, running: null } : { kind: "absent" as const }))
@@ -321,7 +326,9 @@ export async function main(args = process.argv.slice(2)) {
 		// The flag's promise is that no second server starts. With no background app there is nothing to reuse.
 		if (values.reuse === "required")
 			throw new Error(
-				"--reuse-background found no background app for this installation. Install one with pancode gui background install, or run pancode gui without the flag.",
+				reused.kind === "unavailable"
+					? reused.reason
+					: "--reuse-background found no background app for this installation. Install one with pancode gui background install, or run pancode gui without the flag.",
 			);
 		if (reused.kind === "unavailable")
 			console.error(`[pancode:gui] ${reused.reason} Starting a private server for this terminal instead.`);
@@ -365,7 +372,7 @@ export async function main(args = process.argv.slice(2)) {
 				),
 			}
 		: process.env;
-	const settings = { fixture: values.fixture, installDelayMs: 900 };
+	const settings = { fixture: values.fixture, installDelayMs: 900, operator: !startedUnderPancodeAgent() };
 	if (!scratch) {
 		registerRunningBuild("gui");
 		// The startup version is cached before an in-place upgrade can overwrite package.json.
@@ -375,7 +382,7 @@ export async function main(args = process.argv.slice(2)) {
 	}
 	const compiledDirectory = bundled ? new URL("./", import.meta.url) : undefined;
 	const reads = new WorkerHost("reads", settings, env, compiledDirectory),
-		ops = new WorkerHost("ops", settings, relaunchPancodeProcessEnv(env), compiledDirectory);
+		ops = new WorkerHost("ops", settings, env, compiledDirectory);
 	const hub = new EventHub(),
 		operations = new OperationRegistry(hub);
 	const stateRoot = scratch ? join(scratch, "state") : resolvePancodeDirs().state;

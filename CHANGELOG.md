@@ -15,7 +15,7 @@
 
 **Changed, look here first**
 
-- `/routes` looks different. It calls a route set a Setup, and names one as in use only when it decides at least one job. A save for this folder or everywhere now also ends this session's own pins for those jobs.
+- `/routes` looks different. It calls a route set a Setup, and names one as in use only when it decides at least one job. `/model` and `/routes` no longer save for this thread, and `p` in `/routes` saves at the level you chose instead of always everywhere.
 - The `arena`, `campaign` and `research` extensions are gone, and with them `pancode campaign`, `pancode research`, `/campaign`, `/research` and the Arena and Research pages of the web app. An installed copy no longer loads. Remove it with `pancode hub remove extension:<name>`.
 - `/arena` and `pancode arena` are new commands under the old name, and `/climb` takes the place of `/research`. Elo ratings, suites, notes on a vote, scope globs and campaign rosters are gone. Old arena matches and research campaigns stay in `.pancode/data/`, and the new commands do not read them.
 - A check that runs in a task worktree can only read the git directory it shares with your checkout, so a check that runs `git fetch` fails.
@@ -78,6 +78,7 @@ These gaps were in 0.9.13 and are closed here.
 - A check on a sub-agent's change in its own worktree could move your branches or drop your stash, even with the sandbox on.
 - A check in a repository inside a temp folder could change files in your checkout.
 - A model that ran `pancode --cache-dir <dir> config set` was not recognized as changing your settings.
+- A `pancode gui` command that a model ran outside the sandbox could get a sign-in to the web app you have running.
 
 ## 0.9.13 - 2026-12-20
 

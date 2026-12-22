@@ -284,12 +284,12 @@ To give a model to one job or several:
 In `/model`, `s` opens the same card with Main chat ticked.
 
 - A save for this folder or everywhere also ends this session's own pins for those jobs, so the choice takes effect at once. The card says how many pins end.
-- A model for a group replaces the pins its members have at that level. A member you turned off stays off, and hosts you chose for a job stay as they are. Space opens a group, so you can also change one member.
+- A model for a group replaces the pins its members have at that level. A member you turned off stays off unless the whole group is off, and hosts you chose for a job stay as they are. Space opens a group, so you can also change one member.
 - When a narrower level still decides a job, the line under the list names the job and the model it stays on.
-- `c` clears a job's pins at a level you pick. `w` says why a job runs where it does. `p` shows what PanCode would pick, and saves what you accept at the chosen level.
+- `c` clears a job's pins at a level you pick. `w` says why a job runs where it does. `p` shows what PanCode would pick, and saves what you accept at the chosen level. A pick for a group leaves the jobs you named yourself alone.
 - The top line names the [Setup](#named-route-sets-routesets) only when it decides at least one job. `careful, changed here` means something else decides some of the jobs. `custom` means a Setup is chosen but decides none.
 
-The web app has the same list under **Settings → Models → Who does what**. That page belongs to no conversation, so it saves for **This folder** or **Everywhere**. As in the terminal, a save for this folder is refused while its project settings are not trusted, and when an agent started PanCode. To change the model of one conversation, use the model control beside Send.
+The web app has the same list under **Settings → Models → Who does what**. That page belongs to no conversation, so it saves for **This folder** or **Everywhere**. As in the terminal, a save for this folder is refused while its project settings are not trusted. It is also refused in a web app that an agent started. To change the model of one conversation, use the model control beside Send.
 
 ### Route commands
 

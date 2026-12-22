@@ -16,6 +16,7 @@ import {
 	resolvePackageRoot,
 	resolvePancodeDirs,
 	runningBuildId,
+	startedUnderPancodeAgent,
 	withStateFileLock,
 } from "../pancode/http-shims.js";
 import { sameInstallation } from "./background.js";
@@ -130,8 +131,12 @@ export function forgetForeground(token: string) {
 
 export class AmbiguousGuiError extends Error {}
 
-/** Discovery never starts a service or selects the last writer. Ambiguity and failed proof are not absence. */
+/**
+ * Discovery never starts a service or selects the last writer. Ambiguity and failed proof are not absence. A command an
+ * agent started finds none: joining a running app would sign the agent in as the operator.
+ */
 export async function discoverApp(forUse: "network-link" | "ssh") {
+	if (startedUnderPancodeAgent()) return null;
 	const roots = resolvePancodeDirs();
 	let selected: AppRecord | null = null;
 	for (const app of await records(await registryFile())) {

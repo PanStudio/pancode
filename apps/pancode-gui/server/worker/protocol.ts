@@ -23,6 +23,8 @@ import type { AcpRoutesSetParams } from "../../contracts/wire.js";
 
 export type WorkerKind = "reads" | "ops";
 export type WorkerSettings = {
+	/** The operator started this web app, so a routes write from its signed-in page counts as theirs. */
+	operator?: boolean;
 	fixture?: boolean;
 	fixtureGraphDelayMs?: number;
 	backgroundYieldMs?: number;

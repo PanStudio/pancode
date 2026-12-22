@@ -8,6 +8,7 @@
  */
 
 import {
+	formatRouteEntry,
 	type RouteEntryValue,
 	type RouteSettingsView,
 	type RouteTableRaw,
@@ -29,6 +30,7 @@ import {
 } from "./route-rows.js";
 import {
 	agentRole,
+	entriesFor,
 	formatRouteTarget,
 	MAIN_ROLE,
 	parseRouteTarget,
@@ -37,7 +39,7 @@ import {
 	type RoleVerb,
 	type RouteEntry,
 	type RouteScope,
-	resolveRoute,
+	routeKeys,
 	SIDE_ROLES,
 } from "./routes.js";
 import { countNoun } from "./views/count-words.js";
@@ -120,11 +122,14 @@ export interface JobTable {
 	readonly summary: ReadonlyArray<string>;
 }
 
+const roleOf = (id: string, wants: RoleSpec["wants"]): RoleSpec =>
+	SIDE_ROLES.find((spec) => spec.id === id) ?? agentRole(id, wants);
+
 /** The roles a job stands for when a model is checked against it. */
 export function jobRoles(job: JobRow): RoleSpec[] {
 	if (job.id === "small") return job.members.flatMap(jobRoles);
 	if (job.id === "main") return [MAIN_ROLE];
-	return [SIDE_ROLES.find((spec) => spec.id === job.id) ?? agentRole(job.id, job.row.wants)];
+	return [roleOf(job.id, job.row.wants)];
 }
 
 /** What most members run on. The group's own row speaks when no other target is more common. */
@@ -277,18 +282,47 @@ export function jobPinsAt(settings: RouteSettingsView, job: JobRow, scope: Route
 export const replacesWords = (pins: number, scope: RouteScope): string | null =>
 	pins > 0 ? `Replaces ${countNoun(pins, "pin")} ${levelWords(scope)}.` : null;
 
+/** The entry a level wider than `level` holds for a role by its own name, which a group's key at `level` would beat. */
+function namedWider(settings: RouteSettingsView, role: RoleSpec, level: JobLevel): RouteEntry | undefined {
+	const layers = routeLayersOf(settings, { includeDefault: false }).filter(
+		({ scope }) => ROUTE_SCOPES.indexOf(scope) >= ROUTE_SCOPES.indexOf(level),
+	);
+	for (const { entry, origin } of entriesFor(routeKeys(role), layers))
+		if (entry.off || entry.to.length > 0) return origin.key === role.id && origin.scope !== level ? entry : undefined;
+	return undefined;
+}
+
+/**
+ * What to write beside a suggested route for the group `key`, so that it fills in only for the jobs nobody named: each
+ * job a wider level names, with the entry it has there.
+ */
+export function namedUnder(
+	settings: RouteSettingsView,
+	rows: ReadonlyArray<RouteRow>,
+	key: string,
+	level: JobLevel,
+): RouteTableRaw {
+	return Object.fromEntries(
+		rows.flatMap(({ role: id, wants }) => {
+			const role = roleOf(id, wants);
+			const entry = id !== key && routeKeys(role).includes(key) ? namedWider(settings, role, level) : undefined;
+			return entry === undefined ? [] : [[id, formatRouteEntry(entry)] as const];
+		}),
+	);
+}
+
+type OffRow = { readonly status: string; readonly origin: { readonly key: string } | null } | undefined;
+const offByName = (id: string, row: OffRow): boolean => row?.status === "off" && row.origin?.key === id;
+
 /**
  * Members turned off under their own name. A model for their group leaves them off, unless the job is picked by itself
  * or the whole group is off, which is then what the pick turns on.
  */
 export function membersLeftOff<Job extends { readonly id: string }>(
 	jobs: ReadonlyArray<{ readonly id: string; readonly members: ReadonlyArray<Job> }>,
-	rowOf: (job: Job) => { readonly status: string; readonly origin: { readonly key: string } | null } | undefined,
+	rowOf: (job: Job) => OffRow,
 ): Job[] {
-	const off = (job: Job): boolean => {
-		const row = rowOf(job);
-		return row?.status === "off" && row.origin?.key === job.id;
-	};
+	const off = (job: Job): boolean => offByName(job.id, rowOf(job));
 	return jobs.flatMap(({ members }) =>
 		members.every(off) ? [] : members.filter((member) => off(member) && !jobs.some(({ id }) => id === member.id)),
 	);
@@ -324,24 +358,19 @@ export function planJobSave(
 		const entry = own(scope, key);
 		return entry !== undefined && (entry.off || entry.to.length > 0) ? entry : undefined;
 	};
-	const withoutModel = ({ hosts }: RouteEntry): RouteEntryValue | null =>
-		hosts.length > 0 ? { host: [...hosts] } : null;
-	const withModel = (key: string): RouteEntryValue => {
-		const hosts = own(level, key)?.hosts ?? [];
-		return hosts.length > 0 && target !== "off" ? { to: target, host: [...hosts] } : target;
+	/** The Setup's entry for a job at the level, which its own pin there hides. */
+	const inSetup = (key: string): RouteEntry | undefined => {
+		const setup = layers.find((layer) => layer.scope === level)?.set?.table.routes;
+		return setup !== undefined && Object.hasOwn(setup, key) ? setup[key] : undefined;
 	};
-	const setNames = (key: string): boolean =>
-		layers.some(
-			(layer) => layer.scope === level && layer.set !== undefined && Object.hasOwn(layer.set.table.routes, key),
-		);
-	const reach = layers.filter(({ scope }) => ROUTE_SCOPES.indexOf(scope) >= ROUTE_SCOPES.indexOf(level));
-	/** Whether a level wider than this one turns the job off by name, which the group's key here would beat. */
-	const offWider = (member: JobRow): boolean =>
-		jobRoles(member).some((role) => {
-			const { status, steps } = resolveRoute(role, { layers: reach, unusable: () => null });
-			const last = steps.at(-1);
-			return status === "off" && last?.key === member.id && last.scope !== level;
-		});
+	const hostValue = (hosts: ReadonlyArray<string>): string | string[] =>
+		hosts.length === 1 ? (hosts[0] as string) : [...hosts];
+	const withoutModel = ({ hosts }: RouteEntry): RouteEntryValue | null =>
+		hosts.length > 0 ? { host: hostValue(hosts) } : null;
+	const withModel = (key: string): RouteEntryValue => {
+		const hosts = (own(level, key) ?? inSetup(key))?.hosts ?? [];
+		return hosts.length > 0 && target !== "off" ? { to: target, host: hostValue(hosts) } : target;
+	};
 	const leftOff = new Set(membersLeftOff(jobs, ({ row }) => row).map(({ id }) => id));
 	const routes: RouteTableRaw = {};
 	const touched = new Set<string>();
@@ -350,12 +379,14 @@ export function planJobSave(
 		for (const member of job.members) {
 			if (job.id !== "small") covered.add(member.id);
 			if (leftOff.has(member.id)) {
-				if (job.id !== "small" && offWider(member)) routes[member.id] = "off";
+				// The group's key at this level would beat an off that a wider level holds.
+				if (job.id !== "small" && namedWider(settings, roleOf(member.id, member.row.wants), level)?.off)
+					routes[member.id] = "off";
 				continue;
 			}
 			touched.add(member.id);
 			const pinned = pin(level, member.id);
-			if (job.id === "small" || setNames(member.id)) routes[member.id] = withModel(member.id);
+			if (job.id === "small" || inSetup(member.id) !== undefined) routes[member.id] = withModel(member.id);
 			else if (pinned !== undefined) routes[member.id] = withoutModel(pinned);
 		}
 	}
@@ -478,7 +509,7 @@ function jobsById(table: JobTable, ids: ReadonlyArray<string>): JobRow[] {
 
 const jobNames = (jobs: ReadonlyArray<JobRow>): string => jobs.map((job) => job.label).join(", ");
 
-/** What a save wrote: "Memory, Compaction: litellm/x for this folder", "replaced 2 pins", "still off: architect". */
+/** What a save wrote: "Memory, Compaction: litellm/x for this folder", "replaced 2 pins", "still off: architect", "turned on: oracle". */
 export function jobSavedWords(
 	jobs: ReadonlyArray<JobRow>,
 	entry: string,
@@ -486,10 +517,17 @@ export function jobSavedWords(
 	replaced: number,
 ): string[] {
 	const leftOff = membersLeftOff(jobs, ({ row }) => row);
+	const turnedOn = jobs.flatMap(({ members }) =>
+		members.filter(
+			(member) =>
+				offByName(member.id, member.row) && !leftOff.includes(member) && !jobs.some(({ id }) => id === member.id),
+		),
+	);
 	return [
 		`${jobNames(jobs)}: ${entry} ${levelWords(scope)}`,
 		...(replaced > 0 ? [`replaced ${countNoun(replaced, "pin")}`] : []),
 		...(leftOff.length > 0 ? [`still off: ${jobNames(leftOff)}`] : []),
+		...(turnedOn.length > 0 ? [`turned on: ${jobNames(turnedOn)}`] : []),
 	];
 }
 
