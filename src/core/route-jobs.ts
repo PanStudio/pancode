@@ -415,7 +415,7 @@ export function writeRoutes(
 	request: JobsWrite | { readonly role: string; readonly entry: RouteWriteValue; readonly scope: WritableRouteScope },
 	options: SetRouteOptions = {},
 ): JobSaveOutcome | null {
-	if ("jobs" in request) return saveJobs(read, request, (scope, routes) => setRoutes(scope, routes, options));
+	if ("jobs" in request) return saveJobs(read, request, options);
 	setRoute(request.scope, request.role, request.entry, options);
 	if (request.scope !== "session") {
 		try {
@@ -431,7 +431,7 @@ export function writeRoutes(
  * Give `jobs` a model at one level, or with null drop their pins there, in one write, and say what landed. The table is
  * read again after the write, so the outcome names the jobs that did not move.
  */
-export function saveJobs(read: ReadJobs, request: JobsWrite, write: typeof setRoutes = setRoutes): JobSaveOutcome {
+function saveJobs(read: ReadJobs, request: JobsWrite, options: SetRouteOptions): JobSaveOutcome {
 	const { scope, entry } = request;
 	const before = read();
 	const jobs = jobsById(before.table, request.jobs);
@@ -439,12 +439,12 @@ export function saveJobs(read: ReadJobs, request: JobsWrite, write: typeof setRo
 	if (entry === null) {
 		const pinned = [...new Set(jobs.flatMap((job) => jobPinsAt(before.settings, job, scope)))];
 		if (pinned.length === 0) throw new Error(`nothing pins ${names} ${levelWords(scope)}`);
-		write(scope, Object.fromEntries(pinned.map((key) => [key, null])));
+		setRoutes(scope, Object.fromEntries(pinned.map((key) => [key, null])), options);
 		return { text: `${names}: cleared ${pinned.join(", ")} ${levelWords(scope)}`, shadowed: false };
 	}
 	const plan = planJobSave(before.settings, jobs, entry, scope);
-	write(scope, plan.routes);
-	if (Object.keys(plan.sessionClears).length > 0) write("session", plan.sessionClears);
+	setRoutes(scope, plan.routes, options);
+	if (Object.keys(plan.sessionClears).length > 0) setRoutes("session", plan.sessionClears, options);
 	const pins = plan.replaced > 0 ? ` · replaced ${plan.replaced} pin${plan.replaced === 1 ? "" : "s"}` : "";
 	const saved = `${names}: ${entry} ${levelWords(scope)}${pins}`;
 	const after = read().table;

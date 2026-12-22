@@ -10,6 +10,7 @@ import { buildJobSnapshot, buildJobTable, writeRoutes } from "../../../../../src
 import { setDefaultRouteLayer } from "../../../../../src/core/route-layers.js";
 import { routeConnectionLookup } from "../../../../../src/core/route-rows.js";
 import { readLayeredSettings } from "../../../../../src/core/settings-layers.js";
+import { assertOperatorTrustWriter } from "../../../../../src/core/workspace-trust.js";
 import {
 	discoverAgentRecipes,
 	externalDelegationSpec,
@@ -59,6 +60,8 @@ export function writeRouting(cwd: string | null, request: AcpRoutesSetParams): A
 		throw new AppProblem("validation", "No project is open here, so a choice saves for everywhere only. Open one first.");
 	let saved: ReturnType<typeof writeRoutes>;
 	try {
+		// Asked before the writer takes its lock, which makes the folder's `.pancode` directory.
+		if (request.scope === "project.local") assertOperatorTrustWriter();
 		saved = writeRoutes(
 			() => {
 				const { settings, options } = routingSource(cwd);
