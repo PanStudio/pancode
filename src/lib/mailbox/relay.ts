@@ -1031,12 +1031,12 @@ export function runMailRelayHost(
 			if (done) return;
 			const frame = parseRelayFrame(line);
 			if (frame === null) {
-				fail("not a valid mail relay v2 frame");
+				fail(`not a valid mail relay v${RELAY_PROTOCOL} frame`);
 				return;
 			}
 			if (leadId === null || leadAddr === null || leadNonce === null) {
 				if (frame.t !== "hello" || frame.lead === undefined || frame.leadNonce === undefined) {
-					fail("a mail relay v2 session starts with hello carrying lead and leadNonce");
+					fail(`a mail relay v${RELAY_PROTOCOL} session starts with hello carrying lead and leadNonce`);
 					return;
 				}
 				send({ t: "hello", proto: RELAY_PROTOCOL, host: hostname(), challenge });
