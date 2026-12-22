@@ -673,8 +673,9 @@ async function main(): Promise<number> {
 	try {
 		// The worker's bash commands carry its own level as the ceiling for any pancode they start.
 		setToolEnvAutonomy(() => spec.envelope.approval.autonomy);
-		// The user's login shell runs only to give a command its environment, so a run with no shell skips it.
-		if (spec.envelope.exec.shell !== "none") void startLoginEnvCapture();
+		// The user's login shell runs only to give a command its environment, so a run that starts none skips it. A check
+		// needs it before the command does: verify asks about an unconfined check until the capture settled.
+		if (exec.shell !== "none" || exec.checks !== "none") void startLoginEnvCapture();
 		// Slim streaming events before NDJSON serialization: pi's message_update
 		// carries the full cumulative message twice (top-level + assistantMessageEvent
 		// .partial), which reserializes quadratically on stdout. No worker-stdout
