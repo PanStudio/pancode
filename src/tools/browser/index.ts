@@ -5,12 +5,7 @@ import { resolveSafeCwd } from "../../core/safe-exec.js";
 import { ToolNames } from "../../core/tool-names.js";
 import { DISPLAY_IMAGES_MAX_CHARS, MAX_DISPLAY_IMAGES, type ToolResultImage } from "../../core/tool-result-images.js";
 import { UNTRUSTED_CONTENT_BANNER } from "../../core/untrusted-content.js";
-import {
-	BrowserComponentUnavailableError,
-	browserComponentInstallable,
-	installBrowserComponent,
-	resolveBrowserComponent,
-} from "../../domains/install/browser-component.js";
+import { installBrowserComponent, resolveBrowserComponent } from "../../domains/install/browser-component.js";
 import { acceptsImageInput } from "../../domains/providers/image-input.js";
 import type { ImageContent } from "../../engine/types.js";
 import type { BuiltinToolSurface } from "../builtin-tool-catalog.js";
@@ -351,8 +346,6 @@ export function createBrowserTool(deps: BrowserToolDeps): BrowserTool {
 			const notes: string[] = [];
 			let component = resolveBrowserComponent();
 			if (component === null) {
-				if (!browserComponentInstallable())
-					return { kind: "error", message: new BrowserComponentUnavailableError().message };
 				try {
 					options?.onUpdate?.({ kind: "ok", output: "browser: installing the browser component (first use)" });
 					component = await installBrowserComponent({

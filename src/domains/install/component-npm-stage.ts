@@ -8,7 +8,7 @@ import type { runCommandVector as RunCommandVector, SafeCommandResult } from "..
 import { withStateFileLock } from "../../core/state-file-lock.js";
 import { pancodeDataDir } from "../../core/xdg.js";
 import { findExecutableOnPath } from "../../lib/programs/resolve.js";
-import { componentNpmEnv, componentSearchDirs, usesOperatorComponents } from "./components.js";
+import { componentInstallDir, componentNpmEnv } from "./components.js";
 import { inspectInstallation } from "./install-method.js";
 
 /** The package's resolved entry under a private install prefix, or null when the prefix lacks it. */
@@ -18,12 +18,10 @@ export function resolvePackageInPrefix(prefix: string, packageName: string): str
 	return createRequire(join(prefix, "package.json")).resolve(packageName);
 }
 
-/** Per-user component (this process's, then the operator's), then a package-local or development install. */
+/** Per-user component, then a package-local or development install. */
 export function resolveNpmComponentEntry(componentId: string, version: string, packageName: string): string | null {
-	for (const prefix of componentSearchDirs(componentId, version)) {
-		const component = resolvePackageInPrefix(prefix, packageName);
-		if (component) return component;
-	}
+	const component = resolvePackageInPrefix(componentInstallDir(componentId, version), packageName);
+	if (component) return component;
 	const require = createRequire(join(inspectInstallation().root, "package.json"));
 	try {
 		return require.resolve(packageName);
@@ -50,7 +48,7 @@ export async function ensureNpmComponent(input: EnsureNpmComponentInput): Promis
 	input.options.signal?.throwIfAborted();
 	if (input.resolveEntry()) return;
 	const confirm = input.options.confirm;
-	if (!confirm || input.blocked?.() || usesOperatorComponents()) throw input.unavailableError();
+	if (!confirm || input.blocked?.()) throw input.unavailableError();
 	const target = input.target();
 	let attempt = input.attempts.get(target);
 	if (!attempt) {

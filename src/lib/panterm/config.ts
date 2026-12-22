@@ -42,7 +42,7 @@ import {
 } from "../../core/theme-token-hex.js";
 import { stringifyTomlDocument } from "../../core/toml.js";
 import { resolvePancodeDirs, xdgBaseDir } from "../../core/xdg.js";
-import { OPERATOR_PROGRAMS_ENV, programsRoot, statOrNull } from "../programs/paths.js";
+import { programsRoot, statOrNull } from "../programs/paths.js";
 
 /** The program PanTerm starts in each window or tab, and its arguments. */
 export interface PantermShell {
@@ -550,7 +550,7 @@ export function resolvePantermLocation(options?: {
 }): PantermLocation | null {
 	const platform = options?.platform ?? process.platform;
 	const env = options?.env ?? process.env;
-	const fromOverride = findInProgramsDir(env[OPERATOR_PROGRAMS_ENV], platform);
+	const fromOverride = findInProgramsDir(env.PANCODE_PROGRAMS_DIR, platform);
 	if (fromOverride !== null) return { path: fromOverride, source: "programs-dir" };
 	const fromDataTools = findInProgramsDir(dataToolsDir(platform, env), platform);
 	if (fromDataTools !== null) return { path: fromDataTools, source: "vendored" };

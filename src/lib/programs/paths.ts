@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { type Stats, statSync } from "node:fs";
-import { isAbsolute, join } from "node:path";
+import { join } from "node:path";
 import { pancodeDataDir, resolvePancodeDirs } from "../../core/xdg.js";
 
 /**
@@ -24,30 +24,6 @@ export function programsRoot(): string {
 /** `<data>/tools/<id>/<version>`, without creating it. */
 export function programVersionDir(id: string, version: string): string {
 	return join(programsRoot(), id, version);
-}
-
-/**
- * The operator's toolchain root, set by the extension runs service for a run started with its own home. A vendored
- * tool is an installation artifact, not session data, so a run whose own data root starts empty resolves the
- * operator's vendored tools from here, read-only: nothing installs into it.
- */
-export const OPERATOR_PROGRAMS_ENV = "PANCODE_PROGRAMS_DIR";
-
-function borrowedToolchainRoot(): string | null {
-	const dir = process.env[OPERATOR_PROGRAMS_ENV];
-	return dir && isAbsolute(dir) ? dir : null;
-}
-
-/** The toolchain root the operator's `pancode programs install` fills. */
-export function operatorProgramsRoot(): string {
-	return borrowedToolchainRoot() ?? programsRoot();
-}
-
-/** Every toolchain root to search, this process's own `<data>/tools` before the operator's read-only root. */
-export function programRoots(): string[] {
-	const own = programsRoot();
-	const borrowed = borrowedToolchainRoot();
-	return borrowed === null || borrowed === own ? [own] : [own, borrowed];
 }
 
 /** `<data>/tools`, creating the data root the way every other writer does. */

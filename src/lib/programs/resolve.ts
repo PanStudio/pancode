@@ -3,7 +3,7 @@
 import { accessSync, constants, lstatSync, type Stats } from "node:fs";
 import { join } from "node:path";
 import { readPantermVersion } from "../../core/package-root.js";
-import { programRoots, programVersionDir, statOrNull } from "./paths.js";
+import { programsRoot, programVersionDir, statOrNull } from "./paths.js";
 import { currentProgramPlatform, findPinnedProgram, findPinnedProgramByBinary, PINNED_PROGRAMS } from "./registry.js";
 import { installedProgramVersions, verifyVendoredEntryBinary } from "./remove.js";
 import type { PinnedProgram, ProgramPathCandidate, ProgramResolution, ProgramStatus } from "./types.js";
@@ -141,19 +141,16 @@ export function resolveProgramBinary(name: string): ProgramResolution {
 		if (bare === "panterm") {
 			const version = readPantermVersion();
 			const file = process.platform === "win32" ? "panterm.exe" : "panterm";
-			for (const root of programRoots()) {
-				const candidate = join(root, "panterm", version, file);
-				const stat = statOrNull(candidate);
-				if (isExecutableFile(candidate, stat, process.platform)) {
-					return {
-						source: "vendored",
-						binaryPath: candidate,
-						version,
-						entry: null,
-						pathCandidate: null,
-						vendoredPath: candidate,
-					};
-				}
+			const candidate = join(programVersionDir("panterm", version), file);
+			if (isExecutableFile(candidate, statOrNull(candidate), process.platform)) {
+				return {
+					source: "vendored",
+					binaryPath: candidate,
+					version,
+					entry: null,
+					pathCandidate: null,
+					vendoredPath: candidate,
+				};
 			}
 		} else {
 			const found = findExecutableOnPath(name);
@@ -183,17 +180,9 @@ export function resolveProgramBinary(name: string): ProgramResolution {
 	return resolveEntryBinary(entry, binary);
 }
 
-/**
- * The first receipt- and digest-verified vendored copy of `binary` at this pin, this process's own
- * before the operator's; null when none passes containment, receipt, execute-bit, and sha256 checks.
- */
+/** The vendored copy of `binary` at this pin; null unless it passes containment, receipt, execute-bit and sha256 checks. */
 function findVendoredBinary(entry: PinnedProgram, binary: string): string | null {
-	const platform = currentProgramPlatform();
-	for (const root of programRoots()) {
-		const verified = verifyVendoredEntryBinary(root, entry, binary, platform);
-		if (verified !== null) return verified;
-	}
-	return null;
+	return verifyVendoredEntryBinary(programsRoot(), entry, binary, currentProgramPlatform());
 }
 
 /** The ladder for a known registry row and one of its binaries. */
