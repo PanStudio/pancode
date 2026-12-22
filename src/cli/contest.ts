@@ -200,10 +200,10 @@ export function contestText(view: ContestView, words: string): string {
 	const facts = contestFacts(view);
 	const { id, form, score, gates, rounds, spentUsd } = facts;
 	const lines = [
-		`${form} ${id}: ${stateLine(facts, words)}`,
+		`${id}: ${stateLine(facts, words)}`,
 		`  task: ${facts.task}`,
 		...(score !== undefined
-			? [`  goes by ${score.metric} from ${score.check}, ${score.direction === "min" ? "lower" : "higher"} is better`]
+			? [`  number: ${score.metric} from ${score.check}, ${score.direction === "min" ? "lower" : "higher"} is better`]
 			: []),
 		...(gates.length > 0 ? [`  gates: ${gates.join(", ")}`] : []),
 	];
@@ -213,14 +213,13 @@ export function contestText(view: ContestView, words: string): string {
 		lines.push(...candidateLines(round, view));
 		if (round.state === "vote")
 			lines.push(`    vote with: ${words} vote ${id} --round ${round.round} ${candidateChoices(round)}`);
-		if (round.branch !== undefined)
-			lines.push(`    it is on branch ${round.branch}; take it with: git merge ${round.branch}`);
+		if (round.branch !== undefined) lines.push(`    branch: ${round.branch}; take it with: git merge ${round.branch}`);
 	}
-	if (spentUsd > 0) lines.push(`  spent ${renderUsdSpend(spentUsd, undefined)}`);
+	if (spentUsd > 0) lines.push(`  spent: ${renderUsdSpend(spentUsd, undefined)}`);
 	if (facts.branch !== undefined) {
 		const gain = facts.gain === undefined ? "" : `, ${formatGain(facts.gain)} against the start`;
-		lines.push(`  the result is on branch ${facts.branch}${gain}; take it with: git merge ${facts.branch}`);
-	} else if (form === "climb" && facts.state === "finished") lines.push("  no change was good enough to keep");
+		lines.push(`  result: branch ${facts.branch}${gain}; take it with: git merge ${facts.branch}`);
+	} else if (form === "climb" && facts.state === "finished") lines.push("  result: no change was good enough to keep");
 	return lines.join("\n");
 }
 
@@ -286,20 +285,20 @@ export async function answerContest(
 	if (request.act === "vote") {
 		const waiting = view.rounds.map((round) => roundFacts(view, round)).find((round) => round.state === "vote");
 		const round = request.round ?? waiting?.round;
-		if (round === undefined) throw new Error(`no round of ${form} ${view.id} waits for a vote`);
+		if (round === undefined) throw new Error(`no round of ${view.id} waits for a vote`);
 		const voted = await voteContest({ id: view.id, round, candidate: request.candidate, tie: request.tie });
 		return { text: contestText(voted, words), document: contestFacts(voted) };
 	}
 	if (request.act === "show") return { text: contestText(view, words), document: contestFacts(view) };
-	if (contestFacts(view).state !== "running") throw new Error(`${form} ${view.id} is not running`);
+	if (contestFacts(view).state !== "running") throw new Error(`${view.id} is not running`);
 	const stop = running.get(view.id);
 	const { pid, host } = view.settings.owner;
 	if (stop === undefined)
 		throw new Error(
-			`${form} ${view.id} runs in process ${pid} on ${host}; press Ctrl+C there, or use /${form} cancel in its session`,
+			`${view.id} runs in process ${pid} on ${host}; press Ctrl+C there, or use /${form} cancel in its session`,
 		);
 	stop.abort();
-	return { text: `stopping ${form} ${view.id}`, document: { id: view.id, stopping: true } };
+	return { text: `stopping ${view.id}`, document: { id: view.id, stopping: true } };
 }
 
 /** Run or resume a contest to its end. `stop` cancels it cleanly, and `on` hears one line at each step. */
@@ -332,26 +331,26 @@ export async function playContest(
 			else if (view?.stop === undefined && view?.rounds.length === told) {
 				const verb = request.act === "resume" ? "goes on" : "started";
 				const next = `round ${told + 1} of ${view.settings.rounds} is running`;
-				on({ type: "progress", text: `${form} ${id} ${verb}; ${next}` });
+				on({ type: "progress", text: `${id} ${verb}; ${next}` });
 			}
 			for (const round of view?.rounds.slice(told) ?? []) {
 				const text = roundLine(roundFacts(view as ContestView, round), form);
-				on({ type: "progress", text: `${form} ${id} round ${round.round} of ${view?.settings.rounds}: ${text}` });
+				on({ type: "progress", text: `${id} round ${round.round} of ${view?.settings.rounds}: ${text}` });
 			}
 			told = view?.rounds.length ?? told;
 		},
 	};
-	if (running.has(id)) throw new Error(`${form} ${id} is running here already`);
+	if (running.has(id)) throw new Error(`${id} is running here already`);
 	running.set(id, stop);
 	try {
 		if (request.act === "resume") {
 			const { settings, stop: ended, rounds } = findContest(form, id, words);
 			if (maxTimeMs === undefined && settings.deadlineAt !== undefined && settings.deadlineAt <= Date.now())
-				throw new Error(`${form} ${id} has no time left; give it more with --max-time 30m`);
+				throw new Error(`${id} has no time left; give it more with --max-time 30m`);
 			const spent = ended?.spentUsd ?? rounds.at(-1)?.spentUsd ?? 0;
 			if (maxCostUsd === undefined && settings.costCapUsd !== undefined && spent >= settings.costCapUsd)
 				throw new Error(
-					`${form} ${id} spent its ${renderUsdLimit(settings.costCapUsd)}; raise the cap with --max-cost-usd <amount>`,
+					`${id} spent its ${renderUsdLimit(settings.costCapUsd)}; raise the cap with --max-cost-usd <amount>`,
 				);
 			return await resumeContest({ ...common, id, limits });
 		}

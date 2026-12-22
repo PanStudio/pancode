@@ -214,7 +214,7 @@ async function playInSession(
 			if (!open) return;
 			const view = await played.catch(() => null);
 			if (view?.stop?.reason === "canceled")
-				writeShutdownNotice(`${request.form} ${view.id} stopped; go on with: pancode ${request.form} resume ${view.id}`);
+				writeShutdownNotice(`${view.id} stopped; go on with: pancode ${request.form} resume ${view.id}`);
 		},
 		{ timeoutMs: (ctx.dispatch.drainAllowanceMs?.() ?? 0) + STOP_ALLOWANCE_MS },
 	);
