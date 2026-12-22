@@ -356,7 +356,7 @@ To configure a different model for workers, use `/routes` in the TUI or `pancode
 | `fleet.permissions.escalation.timeoutMs` | `120000` | next dispatch |
 | `fleet.permissions.escalation.fallback` | `deny` | next dispatch |
 | `fleet.concurrency` | `auto` | restart |
-| `fleet.staggerSharedPrefix` | `true` | next dispatch; held workers start after the leader streams (at most 15 s); batch handles return at once; a held worker's run row records the dispatching session's pid until its own process starts, so another session's recovery does not settle it; it publishes `run.enqueued` at admission and `run.started` once its process is live, and joins its batch's agent board then; members of a batch with an agent board share a prefix, since the board rides after it |
+| `fleet.staggerSharedPrefix` | `true` | next dispatch; held workers start after the leader streams (at most 15 s); batch handles return at once; a held worker's run row records the dispatching session's pid until the worker gets its task, so another session's recovery does not settle it; it publishes `run.enqueued` at admission and `run.started` once its process is live, and joins its batch's agent board then; members of a batch with an agent board share a prefix, since the board rides after it |
 | `fleet.keepPeerInstructionFiles` | `[]` | next dispatch; runtime ids of delegated harnesses that read their own instruction files beside the compiled rules |
 | `fleet.retry.maxRetries` | `2` | next dispatch |
 | `fleet.retry.routeCooldownMs` | `15000` | next dispatch |
@@ -682,8 +682,6 @@ A session plans against the serving window resolved on each turn by [`runtime-re
 | `configured window` | `connection-override` | `connections[].capabilities.contextWindow`, a window sent with every request such as `ollama.numCtx`, or `--max-context-tokens` on interactive `pancode` or `pancode run`. A setting can lower a live limit but never raise it. |
 | `catalog estimate window` | `catalog` | A cloud route whose runtime has no window endpoint. The window is the model maximum from its profile or `pi-ai`'s catalog, labeled an estimate. |
 | `context window unknown` | `unknown` | No live report or setting answered. |
-
-Older session snapshots can carry `descriptor-default`, which `/context` shows as `assumed`.
 
 Only a cloud route without a window endpoint plans a session against an estimate. Local servers, protocol endpoints such as `openai-compat` and `litellm`, and `openai-codex` before its backend answers have no fallback number. When no probe, loaded state or setting reports their window, it is unknown: `/context` shows `context window unknown` beside the estimated token count, the window-based compaction threshold has nothing to measure, and PanCode shows once per connection and model `This model's context window is unknown, so PanCode compacts at its token budget instead. pancode configure can set the window.` Automatic compaction still fires when the request reaches `context.compaction.maxTokens`. Run `pancode connections --probe`, load the model, or set `connections[].capabilities.contextWindow` to the deployment's limit.
 

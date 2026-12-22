@@ -125,8 +125,7 @@ link ([thread-header.ts](../../src/interactive/thread-header.ts),
 [goal-actions.ts](../../src/interactive/goal-actions.ts),
 [web-open.ts](../../src/interactive/web-open.ts)). Per-thread routes and
 autonomy layer above `.pancode/settings.local.yaml`, and attached folders join
-the sandbox writable roots for that thread's sessions and local workers. A
-folderless goal starts in an owner-only scratch directory.
+the sandbox writable roots for that thread's sessions and local workers.
 
 ### First-run tour
 

@@ -62,7 +62,7 @@ Markdown.
 
 ## The four roots
 
-`pancode paths [--json]` prints `config`, `data`, `state` and `cache` and creates nothing
+`pancode paths [--json]` prints `config`, `data`, `state` and `cache` and creates none of them
 (`src/cli/paths.ts`). Each root resolves in this order: the root's own variable
 (`PANCODE_CONFIG_DIR`, `PANCODE_DATA_DIR`, `PANCODE_STATE_DIR`,
 `PANCODE_CACHE_DIR`), then `PANCODE_HOME/<role>`, then the platform default.
@@ -166,11 +166,6 @@ lives in `PANCODE_VERIFICATION_SLOT_DIR` when that is an absolute path, else in
 OS temp dir, so one host-verification check or base replay runs at a time per machine,
 across PanCode homes. The directory must be the user's own with mode `0700`; otherwise
 checks run without the slot (`src/domains/dispatch/verification-slot.ts`).
-
-A goal thread with no folder runs in `pancode-scratch/<id>/` beside the state root, not under it
-(`$XDG_STATE_HOME/pancode-scratch` on Linux), because PanCode's own roots are read-only to every
-session. Both levels are owner-only and the folder is created when the thread first starts a session
-there ([thread-store.ts](../../src/domains/session/thread-store.ts)).
 
 The clean-exit session summary is built from an in-memory snapshot and is not
 persisted. Route history is a fold over `run.settled` records in the run journals

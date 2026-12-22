@@ -40,8 +40,8 @@ Warming and actual requests compare their effective prompt and ordered schema id
 `Context window: N` is the window PanCode budgets this turn against. It is a
 resolved figure, not proof of backend capacity: `contextWindowSource`
 ([runtime-resolution.ts](../../src/domains/providers/runtime-resolution.ts)) records which layer answered, and
-the answer may be `loaded`, `probe`, `connection-override`, `catalog`, `model-hint`,
-`descriptor-default`, or `unknown`. Only the first two rest on anything observed.
+the answer may be `loaded`, `probe`, `connection-override`, `catalog`, or
+`unknown`. Only the first two rest on anything observed.
 
 The resolver combines requested, configured, observed, and saved limits rather
 than treating them as interchangeable. See [the context engine](context-engine.md) for the precedence and
