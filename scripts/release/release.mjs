@@ -172,8 +172,12 @@ async function finished(runId, name, environment) {
 			if (job.conclusion === "success") return say(`${name}: done`);
 			throw new Error(`${name} ended ${job.conclusion}: ${job.html_url}`);
 		}
+		// Once this job runs, a request for the same environment comes from the job after it. `--prepare` must not grant
+		// that one: after `npm` it is `publish`, which makes the release public.
 		const asked =
-			environment && api(`actions/runs/${runId}/pending_deployments`).find((e) => e.environment.name === environment);
+			environment &&
+			job?.status !== "in_progress" &&
+			api(`actions/runs/${runId}/pending_deployments`).find((e) => e.environment.name === environment);
 		if (asked) {
 			const body = [
 				"-F",
