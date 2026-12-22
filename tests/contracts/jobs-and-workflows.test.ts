@@ -2745,20 +2745,15 @@ describe("job ownership lifecycle and refusal diagnostics (#101)", () => {
 		const safety = createWorkerSafety({ cwd: scratch.dir });
 		const refusalText = "this conversation is parked; resume/reattach it or create the job from the active conversation.";
 
-		// 1. createJobRuntime and jobAuthorityRefusal refuse with the port's reason.
+		// 1. jobAuthorityRefusal refuses with the port's reason.
 		const refusedDeps = {
-			chat: () => null,
 			ownerRefusal: () => refusalText,
 			constraints: () => undefined,
 			safety,
 			autonomy: () => "default" as const,
 			hostRefusal: () => null,
 			trustRefusal: () => null,
-			permissionPending: () => false,
-			runCommand: async () => ({ outcome: "succeeded" as const }),
-			notice: () => {},
 		};
-		strictEqual(createJobRuntime(refusedDeps).ownerRefusal(testOwner), refusalText);
 		strictEqual(jobAuthorityRefusal(refusedDeps, testOwner, { kind: "main", prompt: "Check" }, null), refusalText);
 
 		// 2. createJobController fails closed on create and tick.

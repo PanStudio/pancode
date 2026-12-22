@@ -4,7 +4,6 @@ import { randomUUID } from "node:crypto";
 import { jobExecutionTimeoutMs, jobHasUnresolvedCleanup, jobIsComplete, sameJobOwner } from "../job-model.js";
 import type { JobExecutionContext, JobRunResult } from "../job-types.js";
 import { executionTimeoutReason } from "./continuation.js";
-import { ownerFailure } from "./recover.js";
 import {
 	copy,
 	deadlineAdmits,
@@ -96,12 +95,10 @@ function launch(rt: LaunchRuntime, id: string, kind: LiveExecution["kind"]): voi
 					commit(latest, (draft) => dropDelivery(draft, "deadline"));
 					return;
 				}
-				const ownerIssue = ownerFailure(options.ports, latest.owner);
+				const refusal = options.ports.ownerRefusal(latest.owner);
 				result = {
 					outcome: "deferred",
-					summary: ownerIssue?.detail
-						? `scope unavailable after admission: ${ownerIssue.detail}`
-						: "scope unavailable after admission",
+					summary: refusal !== null ? `scope unavailable after admission: ${refusal}` : "scope unavailable after admission",
 				};
 				return;
 			}
@@ -185,14 +182,9 @@ export function tick(rt: LaunchRuntime & Pick<JobRuntime, "closed" | "pumping" |
 				}
 				if (job.persistenceError !== null) continue;
 				if (job.state === "active" || job.delivery?.state === "pending") {
-					const ownerIssue = ownerFailure(options.ports, job.owner);
-					if (ownerIssue !== null) {
-						pauseForNavigation(
-							id,
-							ownerIssue.detail
-								? `owning session is no longer current: ${ownerIssue.detail}`
-								: "owning session is no longer current",
-						);
+					const refusal = options.ports.ownerRefusal(job.owner);
+					if (refusal !== null) {
+						pauseForNavigation(id, `owning session is no longer current: ${refusal}`);
 						continue;
 					}
 				}
