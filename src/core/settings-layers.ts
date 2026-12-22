@@ -2276,16 +2276,15 @@ function mutateRawRoutesBatch(
 	return next;
 }
 
+const validatedEntries = (routes: RouteTableRaw) =>
+	Object.entries(routes).map(([key, value]) => ({ key, value: validateRouteWriteEntry(key, value) }));
+
 /**
  * Atomically validate and commit a batch of user-scope route entries under one settings file lock. `routeSets`, when
  * given, replaces the file's own sets.
  */
-export function writeUserRoutes(
-	entries: ReadonlyArray<{ key: string; value: RouteEntryValue | null }>,
-	cwd: string | null,
-	routeSets?: RouteSetsRaw,
-): void {
-	const normalized = entries.map(({ key, value }) => ({ key, value: validateRouteWriteEntry(key, value) }));
+export function writeUserRoutes(routes: RouteTableRaw, cwd: string | null, routeSets?: RouteSetsRaw): void {
+	const normalized = validatedEntries(routes);
 	const touchedPaths = new Set(normalized.map(({ key }) => `routes.${key}`));
 	updateSavedSettingsDocument((saved) => {
 		const userBlob = isRecord(saved) ? saved : {};
@@ -2303,12 +2302,8 @@ export function writeUserRoutes(
 }
 
 /** `writeUserRoutes` for the project-local file. */
-export function writeProjectLocalRoutes(
-	entries: ReadonlyArray<{ key: string; value: RouteEntryValue | null }>,
-	cwd: string,
-	routeSets?: RouteSetsRaw,
-): void {
-	const normalized = entries.map(({ key, value }) => ({ key, value: validateRouteWriteEntry(key, value) }));
+export function writeProjectLocalRoutes(routes: RouteTableRaw, cwd: string, routeSets?: RouteSetsRaw): void {
+	const normalized = validatedEntries(routes);
 	withProjectLocalSettingsLock(cwd, ({ localFile, readLocalBlob, commitLocal }) => {
 		const saved = mutateRawRoutesBatch(readLocalBlob(), normalized, routeSets);
 		const userIssues: SettingsLayerIssue[] = [];
@@ -2341,9 +2336,4 @@ export function writeProjectLocalRoutes(
 	});
 }
 
-const routeEntries = (routes: RouteTableRaw) => Object.entries(routes).map(([key, value]) => ({ key, value }));
-
-registerRouteWriters({
-	user: (routes, cwd) => writeUserRoutes(routeEntries(routes), cwd),
-	"project.local": (routes, cwd) => writeProjectLocalRoutes(routeEntries(routes), cwd),
-});
+registerRouteWriters({ user: writeUserRoutes, "project.local": writeProjectLocalRoutes });

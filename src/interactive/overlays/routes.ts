@@ -48,6 +48,7 @@ import {
 	type RouteTable,
 } from "../../core/routes.js";
 import { dataClassWord } from "../../core/views/data-class-words.js";
+import type { NotificationLevel } from "../../core/views/notice-words.js";
 import {
 	type RouteSetPreview,
 	type RouteSetPreviewAssignment,
@@ -93,7 +94,7 @@ interface RouteSources {
 }
 
 export interface RoutesNotice {
-	readonly level: "info" | "success" | "warning" | "error";
+	readonly level: NotificationLevel;
 	readonly text: string;
 }
 
@@ -177,15 +178,6 @@ const TROUBLE: Partial<Record<RouteProbeState, string>> = {
 	unavailable: "unavailable",
 };
 
-const SCOPE_LABEL: Readonly<Record<WritableRouteScope, string>> = {
-	session: "This session",
-	team: "This team (the sessions it started, and their workers)",
-	thread: "This thread",
-	"project.local": "This folder (.pancode/settings.local.yaml)",
-	project: "This folder, shared (.pancode/settings.yaml)",
-	user: "Everywhere (user settings.yaml)",
-};
-
 const APPLY_HINTS: ReadonlyArray<HintEntry> = [
 	{ key: "Enter", verb: "apply", critical: true },
 	{ key: "Esc", verb: "back", critical: true },
@@ -215,6 +207,7 @@ const HINTS: Readonly<Record<"table" | "why" | "clear" | "use" | "plan", Readonl
 	use: APPLY_HINTS,
 };
 
+const plural = (count: number, noun: string): string => `${count} ${noun}${count === 1 ? "" : "s"}`;
 const errMsg = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 const plainLine = (text: string): string =>
 	stripTerminalSequences(text)
@@ -503,7 +496,7 @@ class RoutesOverlayView implements Component {
 		const count = row.fallbacks.length;
 		const suffix = [
 			...(row.target.thinkingLevel ? [row.target.thinkingLevel] : []),
-			...(count > 0 ? [`+${count} backup${count === 1 ? "" : "s"}`] : []),
+			...(count > 0 ? [`+${plural(count, "backup")}`] : []),
 		]
 			.map((text) => ` ${GLYPH.sep} ${text}`)
 			.join("");
@@ -552,7 +545,6 @@ class RoutesOverlayView implements Component {
 
 	private renderJobs(theme: PancodeTheme, width: number): string[] {
 		const { table } = this;
-		const plural = (count: number, noun: string): string => `${count} ${noun}${count === 1 ? "" : "s"}`;
 		const setup = setupInUse(this.deps.getSettings(), table.rows);
 		const common = commonPinLevel(table.rows);
 		const marked = table.jobs.some((job) => jobPinWords(job, common) !== null);
@@ -653,13 +645,13 @@ class RoutesOverlayView implements Component {
 			if (first === undefined) return [];
 			return [
 				{
-					label: SCOPE_LABEL[scope],
-					detail: pinned.length === 1 ? `${pinned[0]}: ${formatRouteEntryText(first)}` : `${pinned.length} pins`,
+					label: levelWords(scope),
+					detail: pinned.length === 1 ? `${pinned[0]}: ${formatRouteEntryText(first)}` : plural(pinned.length, "pin"),
 					apply: () => {
 						try {
 							setRoutes(scope, Object.fromEntries(pinned.map((key) => [key, null])));
 							this.reload(job.id);
-							this.say("success", `${job.label}: cleared ${pinned.join(", ")} (${SCOPE_LABEL[scope]})`);
+							this.say("success", `${job.label}: cleared ${pinned.join(", ")} ${levelWords(scope)}`);
 							return true;
 						} catch (error) {
 							this.say("error", `could not clear ${job.label}: ${errMsg(error)}`);
@@ -671,7 +663,7 @@ class RoutesOverlayView implements Component {
 		});
 		this.openSubMenu({
 			kind: "clear",
-			heading: `Clear ${job.label} for`,
+			heading: `Clear ${job.label}`,
 			emptyMsg: `Nothing pins ${job.label} itself: ${jobOriginWords(job.row)}${job.row.origin ? ` (${job.row.origin.key})` : ""}.`,
 			unit: "levels",
 			items,
@@ -790,14 +782,13 @@ class RoutesOverlayView implements Component {
 				this.requestRender();
 			} else if (isConfirm) {
 				const item = menu.items[this.subIndex];
-				if (item?.apply() && menu.kind === "plan") this.say("success", `${item.label} (${SCOPE_LABEL[this.level]})`);
+				if (item?.apply() && menu.kind === "plan") this.say("success", `${item.label} ${levelWords(this.level)}`);
 				if (menu.kind !== "plan") this.subMenu = null;
 				this.requestRender();
 			} else if (menu.kind === "plan" && data === "a") {
 				const count = menu.items.filter((item) => !item.accepted && item.apply()).length;
 				this.reload();
-				if (count > 0)
-					this.say("success", `took ${count} suggestion${count === 1 ? "" : "s"} (${SCOPE_LABEL[this.level]})`);
+				if (count > 0) this.say("success", `took ${plural(count, "suggestion")} ${levelWords(this.level)}`);
 				this.requestRender();
 			}
 			return;

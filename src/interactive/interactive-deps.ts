@@ -5,6 +5,7 @@
 import type { PancodeSettings } from "../core/config.js";
 import type { FlowRestrictionSet } from "../core/flow-restrictions.js";
 import type { RestartTarget } from "../core/restart-handoff.js";
+import type { JobLevel } from "../core/route-jobs.js";
 import type { RouteTableRaw } from "../core/route-layers.js";
 import type { SettingsOrigin } from "../core/settings-layers.js";
 import type { TelemetryHub } from "../core/telemetry/hub.js";
@@ -48,6 +49,7 @@ import type { AskUserHandler } from "../tools/ask-user.js";
 import type { BackgroundWork } from "../tools/background-work.js";
 import type { JobOperations } from "../tools/job-types.js";
 import type { ToolRegistry } from "../tools/registry/contract.js";
+import type { ModelPick } from "./overlays/model-scope.js";
 import type { OpenTasksOverlayOptions } from "./tasks-overlay.js";
 import type { BootInteractivity, TerminalLease } from "./terminal-lease.js";
 
@@ -210,8 +212,9 @@ export interface InteractiveDeps {
 	 * chose. "session" routes this session only and never touches settings.yaml.
 	 */
 	onSelectModel?: (
-		ref: { connection: string; model: string; thinkingLevel?: ThinkingLevel; routes?: RouteTableRaw },
-		scope: "session" | "project" | "global",
+		/** `routes` are the other jobs the same pick is for, written in one go with it. */
+		ref: ModelPick & { routes?: RouteTableRaw },
+		level: JobLevel,
 	) => void;
 	/** Write handler the /settings overlay uses to persist cycled values. */
 	writeSettings?: (next: PancodeSettings, previous?: PancodeSettings) => void;

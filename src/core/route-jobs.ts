@@ -44,8 +44,6 @@ interface JobSpec {
 	readonly section: JobSection;
 	/** Agents of this latency class are the group's members. */
 	readonly agents?: RoleSpec["wants"];
-	/** Side roles that are the group's members; no route key covers exactly these, so a save names each. */
-	readonly roles?: ReadonlyArray<string>;
 }
 
 const JOB_SPECS: ReadonlyArray<JobSpec> = [
@@ -58,14 +56,10 @@ const JOB_SPECS: ReadonlyArray<JobSpec> = [
 	{ id: "judge", label: "Safety judge", section: "background" },
 	{ id: "vision", label: "Image reading", section: "background" },
 	{ id: "embed", label: "Search by meaning", section: "background" },
-	{
-		id: "small",
-		label: "Small jobs",
-		section: "background",
-		roles: ["triage", "title", "suggest", "decide", "comms"],
-	},
+	{ id: "small", label: "Small jobs", section: "background" },
 ];
 
+/** The members of Small jobs. No route key covers exactly these, so a save names each. */
 const SMALL_JOB_LABELS: Readonly<Record<string, string>> = {
 	triage: "Message triage",
 	title: "Session titles",
@@ -123,7 +117,7 @@ export function buildJobTable(settings: RouteSettingsView, options: BuildRouteRo
 		differ: 0,
 	});
 	const jobs = JOB_SPECS.flatMap((spec): JobRow[] => {
-		if (spec.agents === undefined && spec.roles === undefined) {
+		if (spec.agents === undefined && spec.id !== "small") {
 			const row = rows.find((item) => item.role === spec.id);
 			return row === undefined ? [] : [leaf(row, spec.label, spec.section)];
 		}
@@ -131,7 +125,7 @@ export function buildJobTable(settings: RouteSettingsView, options: BuildRouteRo
 			.filter((row) =>
 				spec.agents !== undefined
 					? row.group === "agents" && row.wants === spec.agents && row.role !== spec.id
-					: spec.roles?.includes(row.role) === true,
+					: Object.hasOwn(SMALL_JOB_LABELS, row.role),
 			)
 			.map((row) => leaf(row, SMALL_JOB_LABELS[row.role] ?? row.role, spec.section));
 		const own = spec.agents === undefined ? null : buildRouteRow(settings, agentRole(spec.id, spec.agents), options);

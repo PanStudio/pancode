@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import type { PancodeSettings } from "../core/config.js";
-import type { ThinkingLevel } from "../core/defaults.js";
 import { formatCount } from "../core/format-time.js";
 import { GLYPH } from "../core/glyphs.js";
 import { type JobLevel, type JobRow, jobRoles, jobSaveShadow, levelWords, planJobSave } from "../core/route-jobs.js";
@@ -24,9 +23,10 @@ import type { TUI } from "../engine/tui.js";
 import type { RouteMoveFit, RouteMoveResult, RouteMoveWait } from "../session-control/chat-loop.js";
 import type { FooterDashboardPanel } from "./footer/dashboard.js";
 import { routeAppliedNoticeKey } from "./footer/notifications.js";
+import type { InteractiveDeps } from "./interactive-deps.js";
 import type { OverlayTransitions } from "./overlay-transitions.js";
 import { formatModelPick, type ModelPick, openJobCard } from "./overlays/model-scope.js";
-import { openModelOverlay } from "./overlays/model-selector.js";
+import { type OpenModelOverlayDeps, openModelOverlay } from "./overlays/model-selector.js";
 import { modelResidencySentence, modelResidencyWord } from "./overlays/model-selector-model.js";
 import { currentJobTable, currentRoutePlan, openRoutesOverlay, type RoutesNotice } from "./overlays/routes.js";
 import { openSettingsOverlay, type SettingsSectionId } from "./overlays/settings.js";
@@ -52,10 +52,7 @@ interface OverlayModelSelectorsDeps {
 	) => unknown;
 	/** Settings shows which layer set each value when the host can say. */
 	settingOrigin?: (path: string) => SettingValueOrigin;
-	onSelectModel?: (
-		ref: { connection: string; model: string; thinkingLevel?: ThinkingLevel; routes?: RouteTableRaw },
-		scope: "session" | "project" | "global",
-	) => void;
+	onSelectModel?: InteractiveDeps["onSelectModel"];
 	/** Loaded user-visible agents for the `/routes` overlay table. */
 	getRouteAgents?: () => ReadonlyArray<RouteInventoryAgent>;
 	/** A pick made during a turn takes effect on the next one, which the confirmation has to say. */
@@ -140,6 +137,8 @@ function moveOutcomeClause(result: RouteMoveResult): string {
 		: ` ${GLYPH.sep} from the next turn`;
 }
 
+const countPins = (count: number): string => `${count} pin${count === 1 ? "" : "s"}`;
+
 export function createOverlayModelSelectors(deps: OverlayModelSelectorsDeps): OverlayModelSelectors {
 	const openModel = deps.openModelOverlay ?? openModelOverlay;
 	const openCard = deps.openJobCard ?? openJobCard;
@@ -202,20 +201,9 @@ export function createOverlayModelSelectors(deps: OverlayModelSelectorsDeps): Ov
 		at: JobLevel,
 		more?: { routes: RouteTableRaw; saved: string | null; shadow: () => string | null },
 	): string | null => {
-		const scope = at === "session" ? "session" : at === "user" ? "global" : "project";
 		const swap = formatModelPick(ref);
-		const routes = more?.routes ?? {};
 		try {
-			const { connection, model, thinkingLevel } = ref;
-			deps.onSelectModel?.(
-				{
-					connection,
-					model,
-					...(thinkingLevel !== undefined ? { thinkingLevel } : {}),
-					...(Object.keys(routes).length > 0 ? { routes } : {}),
-				},
-				scope,
-			);
+			deps.onSelectModel?.({ ...ref, routes: more?.routes ?? {} }, at);
 		} catch (error) {
 			return `model unchanged: ${swap} was not applied: ${failure(error)}`;
 		}
@@ -268,7 +256,7 @@ export function createOverlayModelSelectors(deps: OverlayModelSelectorsDeps): Ov
 		});
 		const plan = planJobSave(getSettings(), jobs, target, at);
 		const names = jobs.flatMap((job) => (job.id === "main" ? [] : [job.label])).join(", ");
-		const pins = plan.replaced > 0 ? ` ${GLYPH.sep} replaced ${plan.replaced} pin${plan.replaced === 1 ? "" : "s"}` : "";
+		const pins = plan.replaced > 0 ? ` ${GLYPH.sep} replaced ${countPins(plan.replaced)}` : "";
 		const saved = names === "" ? null : `${names}: ${target} ${levelWords(at)}${pins}`;
 		const shadow = (): string | null => jobSaveShadow(currentJobTable(routeSources(getSettings)), jobs, ref);
 		if (jobs.some((job) => job.id === "main")) {
@@ -289,41 +277,65 @@ export function createOverlayModelSelectors(deps: OverlayModelSelectorsDeps): Ov
 	/** A pick for the main chat this session, as Enter in the picker and a typed `/model` make it. */
 	const applyPick = (ref: ModelPick): void => {
 		const refused = applyMain(ref, "session");
-		if (refused === null) return;
-		deps.notify("error", refused);
-		deps.refreshFooter();
+		if (refused !== null) report("error", refused);
+	};
+
+	/**
+	 * Show the model list. A pick closes it and goes on; leaving it any other way refreshes the catalogs once, for the
+	 * next open.
+	 */
+	const openPicker = (
+		options: Omit<OpenModelOverlayDeps, "settings" | "providers" | "onClose">,
+		onLeave?: () => void,
+	): void => {
+		const { getSettings } = deps;
+		if (deps.transitions.state !== "closed" || !getSettings) return;
+		deps.transitions.state = "model";
+		let refresh = true;
+		const refreshOnce = (): void => {
+			if (refresh) refreshProvidersInBackground();
+			refresh = false;
+		};
+		const picked =
+			(next: OpenModelOverlayDeps["onSelect"]): OpenModelOverlayDeps["onSelect"] =>
+			(ref) => {
+				refresh = false;
+				deps.closeOverlay();
+				next(ref);
+			};
+		const handle = openModel(deps.tui, {
+			...options,
+			settings: getSettings(),
+			getSettings,
+			providers: deps.providers,
+			onSelect: picked(options.onSelect),
+			...(options.onSave ? { onSave: picked(options.onSave) } : {}),
+			onClose: () => {
+				deps.closeOverlay();
+				refreshOnce();
+				onLeave?.();
+			},
+		});
+		deps.transitions.handle = {
+			...handle,
+			hide(): void {
+				handle.hide();
+				refreshOnce();
+			},
+		};
+		deps.tui.requestRender();
 	};
 
 	const openModelOverlayState = (initialSelection?: string): void => {
-		if (deps.transitions.state !== "closed") return;
-		const settings = deps.getSettings?.();
-		if (!settings) return;
-		deps.transitions.state = "model";
 		// Sized once per open, as the card did: the detail renders every frame and the history does not grow under the picker.
 		const history = deps.historyTokens?.();
 		const switchCosts = new Map<string, string | null>();
-		let refreshed = false;
-		let skipCloseRefresh = false;
-		const refreshOnceOnClose = (): void => {
-			if (refreshed || skipCloseRefresh) return;
-			refreshed = true;
-			refreshProvidersInBackground();
-		};
-		const handle = openModel(deps.tui, {
-			settings,
-			...(deps.getSettings ? { getSettings: deps.getSettings } : {}),
+		openPicker({
 			...(deps.routeMoveWait ? { turnEffect: () => modelListTurnEffect(deps.routeMoveWait?.() ?? "idle") } : {}),
-			providers: deps.providers,
 			...(initialSelection ? { initialSelection } : {}),
 			// Enter uses the pick for this session; `s` opens the card that gives it more jobs or keeps it for longer.
-			onSelect: (ref) => {
-				skipCloseRefresh = true;
-				deps.closeOverlay();
-				applyPick(ref);
-			},
+			onSelect: applyPick,
 			onSave: (ref) => {
-				skipCloseRefresh = true;
-				deps.closeOverlay();
 				level = "session";
 				openJobCardState(ref, "main", () => openModelOverlayState(`${ref.connection}/${ref.model}`));
 			},
@@ -348,19 +360,7 @@ export function createOverlayModelSelectors(deps: OverlayModelSelectorsDeps): Ov
 				warmCache();
 				deps.refreshFooter();
 			},
-			onClose: () => {
-				deps.closeOverlay();
-				refreshOnceOnClose();
-			},
 		});
-		deps.transitions.handle = {
-			...handle,
-			hide(): void {
-				handle.hide();
-				refreshOnceOnClose();
-			},
-		};
-		deps.tui.requestRender();
 	};
 
 	const openJobCardState = (ref: ModelPick, ticked: string, onBack: () => void, onDone?: () => void): void => {
@@ -405,12 +405,11 @@ export function createOverlayModelSelectors(deps: OverlayModelSelectorsDeps): Ov
 			refusal: (job) => refusals.get(job.id) ?? null,
 			facts: (chosen, at) => {
 				const save = planJobSave(getSettings(), chosen, "main", at);
-				const count = (pins: number): string => `${pins} pin${pins === 1 ? "" : "s"}`;
 				const ended = Object.keys(save.sessionClears).length;
 				const isMain = chosen.some((job) => job.id === "main");
 				return [
-					save.replaced > 0 ? `Replaces ${count(save.replaced)} ${levelWords(at)}.` : null,
-					ended > 0 ? `Ends ${count(ended)} for this session.` : null,
+					save.replaced > 0 ? `Replaces ${countPins(save.replaced)} ${levelWords(at)}.` : null,
+					ended > 0 ? `Ends ${countPins(ended)} for this session.` : null,
 					isMain && deps.routeMoveWait ? routeTurnEffect(deps.routeMoveWait(), fit, ref.model) : null,
 					residency,
 					isMain ? switchCost : null,
@@ -432,54 +431,29 @@ export function createOverlayModelSelectors(deps: OverlayModelSelectorsDeps): Ov
 	};
 
 	const openModelPickerForJob = (job: JobRow, initialSelection?: string): void => {
-		const getSettings = deps.getSettings;
-		if (deps.transitions.state !== "closed" || !getSettings) return;
-		const settings = getSettings();
-		deps.transitions.state = "model";
+		const { getSettings } = deps;
+		if (!getSettings) return;
 		const { target } = job.row;
-		const currentRef = initialSelection ?? (target?.model ? `${target.connection}/${target.model}` : undefined);
-		let refreshed = false;
-		let skipCloseRefresh = false;
-		const refreshOnceOnClose = (): void => {
-			if (refreshed || skipCloseRefresh) return;
-			refreshed = true;
-			refreshProvidersInBackground();
-		};
-		const handle = openModel(deps.tui, {
-			settings,
-			...(deps.getSettings ? { getSettings: deps.getSettings } : {}),
-			providers: deps.providers,
-			title: `Model for ${job.label}`,
-			activeTarget: target,
-			requireTools: false,
-			allowAllRuntimes: job.id !== "main",
-			fit: () => modelFitFor(currentRoutePlan(routeSources(getSettings)), jobRoles(job), getSettings()),
-			noModel: noModelWords(jobRoles(job)),
-			...(currentRef ? { initialSelection: currentRef } : {}),
-			onSelect: (ref) => {
-				skipCloseRefresh = true;
-				deps.closeOverlay();
-				openJobCardState(
-					ref,
-					job.id,
-					() => openModelPickerForJob(job, `${ref.connection}/${ref.model}`),
-					() => openRoutesList(job.id, outcome),
-				);
+		const current = initialSelection ?? (target?.model ? `${target.connection}/${target.model}` : undefined);
+		openPicker(
+			{
+				title: `Model for ${job.label}`,
+				activeTarget: target,
+				requireTools: false,
+				allowAllRuntimes: job.id !== "main",
+				fit: () => modelFitFor(currentRoutePlan(routeSources(getSettings)), jobRoles(job), getSettings()),
+				noModel: noModelWords(jobRoles(job)),
+				...(current ? { initialSelection: current } : {}),
+				onSelect: (ref) =>
+					openJobCardState(
+						ref,
+						job.id,
+						() => openModelPickerForJob(job, `${ref.connection}/${ref.model}`),
+						() => openRoutesList(job.id, outcome),
+					),
 			},
-			onClose: () => {
-				deps.closeOverlay();
-				refreshOnceOnClose();
-				openRoutesList(job.id);
-			},
-		});
-		deps.transitions.handle = {
-			...handle,
-			hide(): void {
-				handle.hide();
-				refreshOnceOnClose();
-			},
-		};
-		deps.tui.requestRender();
+			() => openRoutesList(job.id),
+		);
 	};
 
 	const openRoutesList = (initialRole?: string, notice?: RoutesNotice | null): void => {
@@ -497,10 +471,7 @@ export function createOverlayModelSelectors(deps: OverlayModelSelectorsDeps): Ov
 				deps.closeOverlay();
 				openModelPickerForJob(job);
 			},
-			onChanged: (level, text) => {
-				deps.notify(level, text);
-				deps.refreshFooter();
-			},
+			onChanged: report,
 			onClose: deps.closeOverlay,
 		});
 		deps.tui.requestRender();

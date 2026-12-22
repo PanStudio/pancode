@@ -3,7 +3,7 @@
 
 import type { PancodeSettings } from "../core/config.js";
 import type { FrameClock } from "../core/frame-clock.js";
-import { mainRoute, type RouteTableRaw } from "../core/route-layers.js";
+import { mainRoute } from "../core/route-layers.js";
 import type { PendingSkillRequest } from "../core/skill-activation.js";
 import type { TelemetryHub } from "../core/telemetry/hub.js";
 import type { ConfigChangeSource } from "../core/telemetry/live-events.js";
@@ -137,10 +137,7 @@ export interface InteractiveSlashRuntimeDeps {
 		scope: "session" | "project" | "global",
 		source?: ConfigChangeSource,
 	) => void;
-	onSelectModel?: (
-		ref: { connection: string; model: string; thinkingLevel?: ThinkingLevel; routes?: RouteTableRaw },
-		scope: "session" | "project" | "global",
-	) => void;
+	onSelectModel?: (ref: ModelPick, level: "session") => void;
 	onSetThinkingLevel?: (
 		level: ThinkingLevel,
 		scope?: "session" | "project" | "global",

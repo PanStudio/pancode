@@ -110,7 +110,7 @@ export function modelResidencyWord(status: ConnectionStatus, modelId: string): M
 	}
 }
 
-/** The residency as one plain sentence, for the selected row's detail and the scope dialog. */
+/** The residency as one plain sentence, for the selected row's detail and the job card. */
 export function modelResidencySentence(
 	word: ModelResidencyWord | null,
 	model: string,

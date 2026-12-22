@@ -159,7 +159,7 @@ function saveOwnRoutes(
 		path === "routes" ? [...new Set([...Object.keys(before.routes), ...Object.keys(routes)])] : (routeKeyOf(path) ?? []),
 	);
 	(scope === "project" ? writeProjectLocalRoutes : writeUserRoutes)(
-		keys.map((key) => ({ key, value: routes[key] ?? null })),
+		Object.fromEntries(keys.map((key) => [key, routes[key] ?? null])),
 		cwd,
 		paths.includes("routeSets") ? next.routeSets : undefined,
 	);

@@ -513,11 +513,8 @@ export interface TableColumn {
 	max?: number;
 	/** Columns with a lower priority are dropped first. The highest-priority column is never dropped. */
 	priority?: number;
-	/**
-	 * This column gives way first, down to `min`: `true` wraps its text, `"cut"` ends it on an ellipsis and gives up
-	 * the other columns before it goes under `min`. At most one column should.
-	 */
-	wrap?: boolean | "cut";
+	/** This column gives way first, down to `min`, before any column is dropped. At most one column should. */
+	flex?: boolean;
 	tone?: Tone;
 }
 
@@ -544,10 +541,10 @@ type TableLive = { index: number; column: TableColumn; width: number; natural: n
 
 /**
  * The columns that survive at `width` and their widths. Natural widths are
- * measured from the content; when they do not fit, the wrapping column gives
- * way down to its minimum, then the lowest-priority columns are dropped whole
- * (never the one holding the top priority alone) and the wrapping column
- * takes back the room a drop frees, then whatever remains is clipped.
+ * measured from the content; when they do not fit, the flex column gives way
+ * down to its minimum, then the lowest-priority columns are dropped whole
+ * (never the one holding the top priority alone) and the flex column takes
+ * back the room a drop frees, then whatever remains is clipped.
  */
 function resolveTableLayout(spec: TableSpec, width: number): { live: TableLive[]; dropped: TableColumn[] } {
 	const safe = Math.max(1, Math.floor(width));
@@ -577,23 +574,14 @@ function resolveTableLayout(spec: TableSpec, width: number): { live: TableLive[]
 		dropped.push(lowest.column);
 		return true;
 	};
-	const shrinkWrapping = (): boolean => {
-		const wrapping = live.find((item) => item.column.wrap);
-		if (wrapping === undefined) return false;
-		const floor = Math.max(4, wrapping.column.min ?? 8);
-		if (wrapping.width <= floor) return false;
-		wrapping.width = Math.max(floor, wrapping.width - (total() - safe));
-		return true;
+	const flex = live.find((item) => item.column.flex);
+	const fitFlex = (): void => {
+		if (flex === undefined) return;
+		const room = safe - (total() - flex.width);
+		flex.width = Math.min(flex.natural, Math.max(flex.column.min ?? 4, room));
 	};
-	const regrowWrapping = (): void => {
-		const wrapping = live.find((item) => item.column.wrap);
-		if (wrapping === undefined) return;
-		const others = total() - wrapping.width;
-		const least = wrapping.column.wrap === "cut" ? Math.min(wrapping.natural, wrapping.column.min ?? 1) : 1;
-		wrapping.width = Math.max(least, Math.min(wrapping.natural, safe - others));
-	};
-	while (total() > safe && shrinkWrapping()) {}
-	while (total() > safe && dropLowest()) regrowWrapping();
+	fitFlex();
+	while (total() > safe && dropLowest()) fitFlex();
 	if (total() > safe) {
 		// Clip the widest non-wrapping columns first, down to their minimum.
 		let excess = total() - safe;
@@ -613,14 +601,13 @@ function resolveTableLayout(spec: TableSpec, width: number): { live: TableLive[]
 }
 
 /**
- * Whether every column of `spec` fits `width` whole: none dropped, and no
- * column that does not wrap narrower than its content. A surface that may not
- * lose a column asks this first and lays its rows out another way when the
- * answer is no.
+ * Whether every column of `spec` fits `width` whole: none dropped, and none
+ * narrower than its content. A surface that may not lose a column asks this
+ * first and lays its rows out another way when the answer is no.
  */
 export function tableColumnsFit(spec: TableSpec, width: number): boolean {
 	const { live, dropped } = resolveTableLayout(spec, width);
-	return dropped.length === 0 && live.every((item) => item.column.wrap === true || item.width >= item.natural);
+	return dropped.length === 0 && live.every((item) => item.width >= item.natural);
 }
 
 /**
@@ -639,41 +626,26 @@ export function tableRows(theme: PancodeTheme, spec: TableSpec, width: number): 
 		if (header) return theme.style("groupHeading", text, { bold: true });
 		return theme.fg(toneRole(cell.tone ?? column.tone ?? "neutral"), text);
 	};
-	const layoutRow = (cells: ReadonlyArray<string | TableCell>, header: boolean): string[] => {
-		const columnsRows = live.map((item) => {
-			const cell = cellOf(cells[item.index]);
-			// A wrapping cell folds plain text at separators before it is painted,
-			// so a model id breaks at a dash rather than wherever the row ends.
-			const rows =
-				item.column.wrap === true && !header
-					? cell.text.includes("\u001b")
-						? wrap(cell.text, item.width)
-						: foldPlain(cell.text, item.width).map((row) => paintCell(row, cell, item.column, false))
-					: [clip(paintCell(cell.text, cell, item.column, header), item.width)];
-			return rows.map((row) => {
-				const pad = Math.max(0, item.width - visibleWidth(row));
-				return item.column.align === "right" ? `${" ".repeat(pad)}${row}` : `${row}${" ".repeat(pad)}`;
-			});
+	const layoutRow = (cells: ReadonlyArray<string | TableCell>, header: boolean): string => {
+		const parts = live.map(({ index, column, width: room }) => {
+			const cell = cellOf(cells[index]);
+			const text = clip(paintCell(cell.text, cell, column, header), room);
+			const pad = " ".repeat(Math.max(0, room - visibleWidth(text)));
+			return column.align === "right" ? `${pad}${text}` : `${text}${pad}`;
 		});
-		const height = Math.max(1, ...columnsRows.map((rows) => rows.length));
-		const lines: string[] = [];
-		for (let at = 0; at < height; at += 1) {
-			const parts = columnsRows.map((rows, column) => rows[at] ?? " ".repeat(live[column]?.width ?? 0));
-			lines.push(parts.join(" ".repeat(gap)).trimEnd());
-		}
-		return lines;
+		return parts.join(" ".repeat(gap)).trimEnd();
 	};
 	const lines: string[] = [];
 	if (spec.header) {
 		lines.push(
-			...layoutRow(
+			layoutRow(
 				spec.columns.map((column) => column.label),
 				true,
 			),
 		);
 		lines.push(theme.fg("divider", GLYPH.innerDivider.repeat(Math.min(safe, total))));
 	}
-	for (const row of spec.rows) lines.push(...layoutRow(row, false));
+	for (const row of spec.rows) lines.push(layoutRow(row, false));
 	if (dropped.length > 0) {
 		const names = dropped.map((column) => column.label).join(", ");
 		lines.push(...wrap(theme.fg("annotation", `${GLYPH.ellipsis} ${names} not shown at this width`), safe));

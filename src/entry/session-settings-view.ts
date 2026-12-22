@@ -17,6 +17,7 @@ import type { AcpSafeSettingsPatch } from "../acp/types-settings.js";
 import type { PancodeSettings, SettingsMutator } from "../core/config.js";
 import { configureGitCommitAttribution } from "../core/git-commit-attribution.js";
 import { configureGuardrails, guardrailValuesFromSettings } from "../core/guardrails.js";
+import type { JobLevel } from "../core/route-jobs.js";
 import {
 	mainRoute,
 	type RouteEntryValue,
@@ -168,12 +169,12 @@ interface MainChoice {
 	routes?: RouteTableRaw | undefined;
 }
 
-/** Put a pick on main at a scope, after checking that its connection can run the main chat. */
+/** Put a pick on main at a level, after checking that its connection can run the main chat. */
 function selectMain(
 	deps: Pick<SessionSettingsViewDeps, "providers" | "selectModel">,
 	current: Readonly<PancodeSettings>,
 	choice: MainChoice,
-	scope: SettingsScope,
+	level: JobLevel,
 ): void {
 	const { connection, model } = choice;
 	const thinkingLevel = choice.thinkingLevel ?? mainRoute(current)?.thinkingLevel ?? "low";
@@ -182,13 +183,9 @@ function selectMain(
 		{ connection, model, thinkingLevel },
 		(selected) => {
 			const routes = { ...choice.routes, main: formatRouteTarget(selected) };
-			if (scope === "session") {
-				setRoutes("session", routes);
-				return;
-			}
-			setRoutes(scope === "global" ? "user" : "project.local", routes);
+			setRoutes(level, routes);
 			// A wider save ends this session's own pins for the same keys, so the choice is in effect.
-			setRoutes("session", Object.fromEntries(Object.keys(routes).map((key) => [key, null])));
+			if (level !== "session") setRoutes("session", Object.fromEntries(Object.keys(routes).map((key) => [key, null])));
 		},
 		current.chat.modelPicker.recentLimit,
 	);
@@ -636,10 +633,7 @@ export function createSessionSettingsView(deps: SessionSettingsViewDeps) {
 	 */
 	const writeSavedRoutes = (write: typeof writeProjectLocalRoutes, routes: RouteTableRaw): void =>
 		withExplicitMainSave(routesPatchEditsMain(routes, getCurrentSettings().routeSets), () => {
-			write(
-				Object.entries(routes).map(([key, value]) => ({ key, value })),
-				process.cwd(),
-			);
+			write(routes, process.cwd());
 			config?.reload?.();
 			bumpSessionState();
 		});
@@ -754,8 +748,8 @@ export function createSessionSettingsView(deps: SessionSettingsViewDeps) {
 		Object.keys(sessionRouting.team?.received?.routes ?? {}).filter((key) =>
 			routeWriteShadows(getCurrentSettings(), "team", key).some((by) => !by.startsWith("team:")),
 		);
-	const selectAtScope = (choice: MainChoice, scope: SettingsScope): void =>
-		selectMain(deps, getCurrentSettings(), choice, scope);
+	const selectAtScope = (choice: MainChoice, level: JobLevel): void =>
+		selectMain(deps, getCurrentSettings(), choice, level);
 	const clampAtScope = (
 		patch: { connection?: string; model?: string; thinkingLevel?: ThinkingLevel },
 		scope: SettingsScope,

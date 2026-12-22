@@ -310,7 +310,7 @@ function jobTableLines(
 				{ label: "connection", min: CONNECTION_COL_WIDTH_WIDE, max: CONNECTION_COL_WIDTH_MAX, priority: 3 },
 				{ label: "ctx", align: "right", min: CONTEXT_COL_WIDTH, max: CONTEXT_COL_WIDTH, priority: 2 },
 				{ label: "data", min: DATA_COL_WIDTH_NARROW, max: DATA_COL_WIDTH_MAX, priority: 1 },
-				{ label: "for this job", min: 16, priority: 4, wrap: "cut" },
+				{ label: "for this job", min: 16, priority: 4, flex: true },
 			],
 			rows: rows.map((row, index) => {
 				const selected = index === selectedIndex;
