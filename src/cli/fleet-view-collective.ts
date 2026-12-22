@@ -12,7 +12,12 @@
 import { readdirSync } from "node:fs";
 import { GLYPH } from "../core/glyphs.js";
 import { pancodeStateDir } from "../core/xdg.js";
-import { agentivesRoot, formatVerdictScores, formatVerdictWinner } from "../domains/agentives/index.js";
+import {
+	agentivesRoot,
+	BLIND_RUNS_NOTE,
+	formatVerdictScores,
+	formatVerdictWinner,
+} from "../domains/agentives/index.js";
 import { wrapTextWithAnsi } from "../engine/tui-primitives.js";
 import { followViewOwner, type ViewOwner } from "../lib/panterm/view-owner.js";
 import type {
@@ -205,6 +210,7 @@ function renderOneCollective(collective: ScopedCollectiveView, columns: number):
 		);
 	}
 
+	if (collective.blind) lines.push(truncatePlain(`blind     ${BLIND_RUNS_NOTE}`, columns));
 	if (collective.tasks.length > 0) {
 		lines.push(`tasks (${collective.tasks.length}):`);
 		for (const task of collective.tasks) {
@@ -287,7 +293,7 @@ function renderOneCollective(collective: ScopedCollectiveView, columns: number):
 			lines.push(
 				...wrapViewerValue(
 					`  ${sub.id} `,
-					`${kind}${sub.member} run=${sub.run} commit=${sub.commit.slice(0, 12)}${ret}${chk}`,
+					`${kind}${sub.member}${sub.run === undefined ? "" : ` run=${sub.run}`} commit=${sub.commit.slice(0, 12)}${ret}${chk}`,
 					columns,
 				),
 			);
@@ -457,11 +463,13 @@ function renderCollectivesView(
 	if (options.recentEntries !== undefined && options.recentEntries.length > 0) {
 		lines.push(rule);
 		lines.push("recent ledger lines:");
+		const blind = new Set(filtered.collectives.filter((each) => each.blind).map((each) => each.id));
 		for (const entry of options.recentEntries.slice(-6)) {
+			const author = blind.has(entry.collective) ? entry.author.principal : formatAuthor(entry.author);
 			const restricted = entry.restricted === true ? " [restricted]" : "";
 			lines.push(
 				truncatePlain(
-					`  ${entry.id} seq=${entry.seq} ${entry.collective} ${entry.body.kind} by=${formatAuthor(entry.author)}${restricted}`,
+					`  ${entry.id} seq=${entry.seq} ${entry.collective} ${entry.body.kind} by=${author}${restricted}`,
 					columns,
 				),
 			);

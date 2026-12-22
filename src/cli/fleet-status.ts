@@ -244,31 +244,34 @@ function workerGone(row: RunEnvelope): boolean {
  * journal folded by the read model, then the admission gate. Only the light reader opens a run journal; the session
  * domain's loader would load the telemetry domain module and the dispatch extension behind it.
  */
-async function ledgerSnapshot(all: boolean, nowMs: number): Promise<StatusSnapshot> {
+async function ledgerSnapshot(all: boolean, nowMs: number, stderr: StatusWriter): Promise<StatusSnapshot> {
 	const [
 		{ fleetInspectionScope },
 		{ openRunRegistry },
 		{ readRunCallsJournalSource },
 		{ runTelemetry },
 		{ fleetTotals },
+		{ BLIND_RUNS_NOTE, blindRuns },
 	] = await Promise.all([
 		import("./fleet-project-scope.js"),
 		import("../domains/dispatch/state.js"),
 		import("../domains/telemetry/run-journal-read.js"),
 		import("../domains/telemetry/read-model-runs.js"),
 		import("../domains/telemetry/read-model-usage.js"),
+		import("../domains/agentives/index.js"),
 	]);
 	const scope = fleetInspectionScope(all);
 	const stateDir = pancodeStateDir();
 	const now = new Date(nowMs);
-	const records = openRunRegistry()
-		.list()
-		.filter(scope.seesRun)
-		.map((row) => ({
-			row,
-			orphaned: workerGone(row),
-			telemetry: runTelemetry(row.id, readRunCallsJournalSource(stateDir, row.id), { now }),
-		}));
+	const rows = openRunRegistry().list().filter(scope.seesRun);
+	const blind = blindRuns(() => rows);
+	const told = rows.filter((row) => !blind.has(row.id));
+	if (told.length < rows.length) stderr.write(`pancode fleet: ${BLIND_RUNS_NOTE}\n`);
+	const records = told.map((row) => ({
+		row,
+		orphaned: workerGone(row),
+		telemetry: runTelemetry(row.id, readRunCallsJournalSource(stateDir, row.id), { now }),
+	}));
 	const { capacityDrain } = await import("../domains/dispatch/capacity-lease.js");
 	return {
 		generatedAt: now.toISOString(),
@@ -404,7 +407,7 @@ export async function runFleetStatus(
 	}
 	const nowMs = Date.now();
 	const all = flags.includes("--all");
-	const snapshot = ledgerHasNoRows() ? await emptySnapshot(all, nowMs) : await ledgerSnapshot(all, nowMs);
+	const snapshot = ledgerHasNoRows() ? await emptySnapshot(all, nowMs) : await ledgerSnapshot(all, nowMs, stderr);
 	if (flags.includes("--json")) {
 		stdout.write(`${JSON.stringify(snapshot, null, 2)}\n`);
 		return 0;

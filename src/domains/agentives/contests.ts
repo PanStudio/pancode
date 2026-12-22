@@ -6,7 +6,9 @@
  * blinding (judges and reviewers never receive a ledger binding or candidate entries), and records D15 isolation
  * honestly (`unenforced` whenever the OS sandbox is off or unproved, never "sealed").
  */
+import { hostname } from "node:os";
 import { sha256Hex } from "../../core/hash.js";
+import { processAlive } from "../../core/process-identity.js";
 import type { BodyOf, LedgerAuthor } from "../../lib/worker-wire/agentives.js";
 import { LEDGER_VERDICT_MAX_SCORES } from "../../lib/worker-wire/agentives.js";
 import { type CollectiveView, foldLedger } from "./fold.js";
@@ -532,6 +534,8 @@ export interface ContestView {
 	rounds: ContestRoundView[];
 	/** Every round that opened, in order, an interrupted one's included. */
 	collectives: CollectiveView[];
+	/** Each seat's runs as they joined, which the collective of a blind round leaves out; absent before any was read. */
+	runs?: { collective: string; member: string; run: string }[];
 	/** Absent while the contest runs, and after its owner died. */
 	stop?: ContestStop;
 }
@@ -540,12 +544,15 @@ export interface ContestView {
 export function readContest(id: string): ContestView | null {
 	const { entries } = readLedgerSource(id);
 	const collectives = foldLedger(entries).collectives;
+	const runs = entries.flatMap(({ collective, body }) =>
+		body.kind === "member.join" ? { collective, member: body.member, run: body.run } : [],
+	);
 	let view: ContestView | null = null;
 	for (const { body, collective } of entries) {
 		if (body.kind !== "contest") continue;
 		if (body.act === "open") {
 			const { kind: _kind, act: _act, ...settings } = body;
-			view ??= { id, settings, rounds: [], collectives };
+			view ??= { id, settings, rounds: [], collectives, runs };
 		} else if (view === null) return null;
 		else if (body.act === "resume") {
 			const { kind: _kind, act: _act, ...changed } = body;
@@ -586,6 +593,40 @@ export function readContests(...forms: ContestSettings["form"][]): ContestView[]
 export function awaitsVote({ settings }: ContestView, { collective, vote }: ContestRoundView): boolean {
 	const submissions = collective?.board.submissions ?? [];
 	return settings.pick === "vote" && vote === undefined && submissions.some((each) => each.check?.status !== "failed");
+}
+
+/** What a view says for the runs {@link blindRuns} makes it leave out. */
+export const BLIND_RUNS_NOTE = "an arena's coders are left out until your vote; pancode arena list shows the round";
+
+/**
+ * The rounds whose coders nobody may tell apart yet: those that wait for the operator's vote and the one being played.
+ * Its owner died with an interrupted round, which never gets a vote, so that one is blind only as long as another waits.
+ */
+export function blindRounds(view: ContestView): CollectiveView[] {
+	const { owner } = view.settings;
+	const blind = view.collectives.filter((each) => each.blind);
+	const held =
+		blind.length > 0 &&
+		(view.rounds.some((round) => awaitsVote(view, round)) || owner.host !== hostname() || processAlive(owner.pid));
+	return held ? blind : [];
+}
+
+/**
+ * The runs of every blind round, and the dispatch groups they ran in: the operator votes without knowing who built
+ * what, so no read may name one with its model, time or cost. `history` is the dispatch ledger's rows, read only when a
+ * round is blind: a run is among them before its round's ledger names it, and may leave them while it waits.
+ */
+export function blindRuns(
+	history: () => Iterable<{ readonly id: string; readonly gate?: { readonly group: string } | null | undefined }>,
+): ReadonlySet<string> {
+	const names = new Set<string>();
+	for (const view of readContests("arena"))
+		for (const { id, policy } of blindRounds(view)) {
+			names.add(policy.origin.slice(policy.origin.indexOf(":") + 1));
+			for (const { collective, run } of view.runs ?? []) if (collective === id) names.add(run);
+		}
+	if (names.size > 0) for (const { id, gate } of history()) if (gate && names.has(gate.group)) names.add(id);
+	return names;
 }
 
 interface CouncilBoardOptions {

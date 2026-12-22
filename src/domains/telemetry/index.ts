@@ -66,4 +66,4 @@ export {
 	runTelemetryDirectoryExists,
 	runTelemetryWrittenMs,
 } from "./telemetry-source.js";
-export { explainRepoRef, isRepoRef, usageReportWindow } from "./usage-window.js";
+export { explainRepoRef, isRepoRef, usageReportWindow, withoutRuns } from "./usage-window.js";

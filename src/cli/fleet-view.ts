@@ -36,6 +36,7 @@
 import { GLYPH } from "../core/glyphs.js";
 import { runSurfaceState, type SurfaceState } from "../core/views/surface-state.js";
 import { pancodeStateDir } from "../core/xdg.js";
+import { BLIND_RUNS_NOTE, blindRuns } from "../domains/agentives/index.js";
 import type { LedgerSnapshot } from "../domains/dispatch/state.js";
 import { readLedgerSnapshot } from "../domains/dispatch/state.js";
 import type { RunEnvelope } from "../domains/dispatch/types.js";
@@ -353,6 +354,7 @@ export async function runFleetView(args: ReadonlyArray<string>): Promise<number>
 			: fail(`run id '${parsed.runId}' is ambiguous: ${resolved.candidates.slice(0, 8).join(", ")}`);
 	}
 	const runId = resolved.runId;
+	if (blindRuns(() => readLedgerSnapshot(null).runs).has(runId)) return fail(`run '${runId}': ${BLIND_RUNS_NOTE}`);
 	const snapshot = loadRunViewModel(runId, { scope });
 	if (snapshot === null) return fail(`unknown run '${runId}'; run 'pancode fleet status' to list runs`);
 	if (parsed.json) {

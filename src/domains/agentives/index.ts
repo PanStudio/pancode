@@ -13,6 +13,9 @@ export type {
 } from "./contests.js";
 export {
 	awaitsVote,
+	BLIND_RUNS_NOTE,
+	blindRounds,
+	blindRuns,
 	contestIsolationOf,
 	formatVerdictScores,
 	formatVerdictWinner,

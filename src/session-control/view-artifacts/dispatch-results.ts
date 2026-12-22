@@ -4,11 +4,12 @@ import { join } from "node:path";
 import type { RunTelemetryV1 } from "../../core/telemetry/dto.js";
 import { renderCompactCount, renderPricing } from "../../core/telemetry/render.js";
 import { isRecord } from "../../core/type-guards.js";
+import { BLIND_RUNS_NOTE } from "../../domains/agentives/index.js";
 import type { SessionEntry } from "../../domains/session/entries.js";
 import { readRunRecordAsync, telemetryJournalPath, telemetryRunDirectory } from "../../domains/telemetry/index.js";
 import { sanitizeCallTargetText } from "../../lib/call-target/call-target.js";
 import type { ArtifactProvider, ArtifactProviderDeps, ViewArtifact } from "../view-artifacts.js";
-import { listRunEnvelopes } from "./run-ledger.js";
+import { blindRunsOf, listRunEnvelopes } from "./run-ledger.js";
 import { formatLocalTime, renderRunChanges, runTitle, settledRunView } from "./run-records.js";
 import {
 	maybeSizeBytes,
@@ -55,7 +56,7 @@ export class DispatchArtifactProvider implements ArtifactProvider {
 		const runs = listRunEnvelopes(this.deps);
 		const entries = sessionEntries(this.deps);
 		const ledgerPath = join(this.deps.stateDir, "runs.json");
-		return runs.map((env) => {
+		const listed = runs.map((env): ViewArtifact => {
 			const journalPath = telemetryJournalPath(telemetryRunDirectory(this.deps.stateDir, env.id));
 			const path = maybeSizeBytes(journalPath) !== undefined ? journalPath : ledgerPath;
 			return {
@@ -114,5 +115,14 @@ export class DispatchArtifactProvider implements ArtifactProvider {
 				},
 			};
 		});
+		if (blindRunsOf(this.deps).size > 0)
+			listed.push({
+				id: "arena-coders",
+				category: this.category,
+				title: BLIND_RUNS_NOTE,
+				timestamp: Date.now(),
+				load: async () => ({ lines: [BLIND_RUNS_NOTE], format: "text" }),
+			});
+		return listed;
 	}
 }
