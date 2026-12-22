@@ -153,8 +153,9 @@ jobs:
   publish:
     name: publish
     needs: [build, npm]
-    # npm refusing the package does not hold back GitHub, the installers and `pancode upgrade`.
-    if: ${{ needs.build.result == 'success' && !cancelled() }}
+    # npm refusing the package does not hold back GitHub, the installers and `pancode upgrade`. A release prepared
+    # ahead ends there instead, so the next attempt can restart it.
+    if: ${{ needs.build.result == 'success' && !cancelled() && (inputs.npm == 'publish' || needs.npm.result == 'success') }}
     environment: release
     runs-on: ubuntu-latest
     timeout-minutes: 10

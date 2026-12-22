@@ -134,32 +134,26 @@ function retireEarlierRuns({ version, branch, commit }) {
 	}
 }
 
-/** The run `existing` finds, its failed jobs restarted, or the one `dispatch` starts. */
-async function runOnce(existing, dispatch) {
+/** The release run of this commit: the one already there, or a new dispatch. A second build would have other bytes. */
+async function releaseRun({ version, branch, commit }, npm, found) {
+	const existing = () => releaseRuns(branch).find((entry) => entry.head_sha === commit);
 	let current = existing();
 	if (["failure", "cancelled"].includes(current?.conclusion)) {
 		say(`restarting the failed jobs of ${current.html_url}`);
 		read("gh", "run", "rerun", String(current.id), "--failed", "--repo", REPOSITORY);
 		await pause(10);
 	}
-	if (!current) await dispatch();
-	while (!current) {
-		await pause(3);
-		current = existing();
-	}
-	return current;
-}
-
-/** The release run of this commit: the one already there, or a new dispatch. A second build would have other bytes. */
-async function releaseRun({ version, branch, commit }, npm, found) {
-	const existing = () => releaseRuns(branch).find((entry) => entry.head_sha === commit);
-	const current = await runOnce(existing, async () => {
+	if (!current) {
 		await run("git", ["push", "origin", `${commit}:refs/heads/${branch}`]);
 		const macReady = found["darwin-arm64"]?.version === readPantermLockVersion();
 		const mac = !version.endsWith(".0") ? "none" : macReady ? "install" : "build";
 		const inputs = ["-f", `npm=${npm}`, "-f", `mac=${mac}`];
 		read("gh", "workflow", "run", "ci.yml", "--repo", REPOSITORY, "--ref", branch, ...inputs);
-	});
+		while (!current) {
+			await pause(3);
+			current = existing();
+		}
+	}
 	say(`GitHub builds ${version}: ${current.html_url}`);
 	return current.id;
 }
@@ -172,11 +166,10 @@ async function finished(runId, name, environment) {
 			if (job.conclusion === "success") return say(`${name}: done`);
 			throw new Error(`${name} ended ${job.conclusion}: ${job.html_url}`);
 		}
-		// Once this job runs, a request for the same environment comes from the job after it. `--prepare` must not grant
-		// that one: after `npm` it is `publish`, which makes the release public.
+		// Only while this job itself waits: a later request for the same environment is the next job's, and after `npm`
+		// that is `publish`, which `--prepare` must leave alone.
 		const asked =
-			environment &&
-			job?.status !== "in_progress" &&
+			job?.status === "waiting" &&
 			api(`actions/runs/${runId}/pending_deployments`).find((e) => e.environment.name === environment);
 		if (asked) {
 			const body = [
@@ -194,14 +187,16 @@ async function finished(runId, name, environment) {
 	}
 }
 
-/** Signs the hub index of the released commit, changed or not: its signature is valid for 30 days. */
+/**
+ * Signs the hub index of the released commit, changed or not: its signature is valid for 30 days. A failed run is not
+ * restarted: it would sign with its old sequence number, which clients refuse once they have seen a later one.
+ */
 async function hubIndex(commit) {
-	const runs = `actions/workflows/hub-index.yml/runs?event=workflow_dispatch&head_sha=${commit}`;
-	const current = await runOnce(
-		() => api(runs).workflow_runs[0],
-		() => read("gh", "workflow", "run", "hub-index.yml", "--repo", REPOSITORY, "--ref", "main"),
-	);
-	await finished(current.id, "sign and publish hub index", "hub-signing");
+	const runs = api(`actions/workflows/hub-index.yml/runs?event=workflow_dispatch&head_sha=${commit}`).workflow_runs;
+	const kept = runs.find((entry) => entry.status !== "completed" || entry.conclusion === "success");
+	// `gh` prints the address of the run it started.
+	const start = () => read("gh", "workflow", "run", "hub-index.yml", "--repo", REPOSITORY, "--ref", "main");
+	await finished(kept?.id ?? start().split("/").pop(), "sign and publish hub index", "hub-signing");
 }
 
 async function main() {

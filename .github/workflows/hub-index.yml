@@ -19,7 +19,7 @@ permissions:
 # would hold the release's own run back.
 concurrency:
   group: hub-index
-  cancel-in-progress: ${{ github.event_name == 'workflow_dispatch' }}
+  cancel-in-progress: ${{ github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' }}
 
 jobs:
   check:
@@ -75,20 +75,14 @@ jobs:
           fi
           echo "refused: no published gh-pages:hub-index/index.yaml found; set repository variable HUB_INDEX_BOOTSTRAP=true only for confirmed initial publication" >&2
           exit 1
-      - name: Decide whether to sign
+      - name: Decide whether the weekly run signs
         id: due
-        if: github.event_name == 'workflow_dispatch' || steps.baseline.outputs.mode == 'baseline'
-        env:
-          EVENT: ${{ github.event_name }}
+        if: github.event_name == 'schedule' && steps.baseline.outputs.mode == 'baseline'
         run: |
           set -euo pipefail
-          due=true
-          if [ "$EVENT" = schedule ]; then
-            expires=$(git cat-file blob refs/remotes/origin/gh-pages:hub-index/index.envelope.json | jq -er '.payload | @base64d | fromjson | .expires')
-            echo "the published index expires $expires"
-            if [ "$(date -d "$expires" +%s)" -gt "$(date -d '14 days' +%s)" ]; then due=false; fi
-          fi
-          echo "due=$due" >> "$GITHUB_OUTPUT"
+          expires=$(git cat-file blob refs/remotes/origin/gh-pages:hub-index/index.envelope.json | jq -er '.payload | @base64d | fromjson | .expires')
+          echo "the published index expires $expires"
+          if [ "$(date -d "$expires" +%s)" -lt "$(date -d '14 days' +%s)" ]; then echo "due=true" >> "$GITHUB_OUTPUT"; fi
       # Before any secret is exposed: enforce current publisher enrollment, connected verification of any new or
       # changed remote declarations, baseline immutability, tombstone retention, and exact pin/catalog rules.
       - name: Check the index
@@ -110,7 +104,7 @@ jobs:
 
   publish:
     name: sign and publish hub index
-    if: needs.check.outputs.due == 'true'
+    if: github.event_name == 'workflow_dispatch' || needs.check.outputs.due == 'true'
     needs: check
     runs-on: ubuntu-latest
     timeout-minutes: 10
