@@ -584,10 +584,10 @@ function catalogEntryGithubSource(entry: HubPackEntry): { repo: string; subdir: 
 /**
  * Plain notice when a catalog-installed copy's row has left the discovered hub index.
  * Returns undefined for non-catalog installs, operator `--from` indexes, empty/unreadable
- * catalogs, or copies whose catalog row is still present.
+ * catalogs, or copies whose catalog row is still present. It says the copy keeps loading only when `state` shows that.
  */
 export function delistedHubCopyNotice(
-	copy: Pick<HubCopy, "ref" | "kind" | "name" | "scope">,
+	copy: Pick<HubCopy, "ref" | "kind" | "name" | "scope"> & Partial<Pick<HubCopy, "state">>,
 	record: Pick<PluginInstallRecord, "origin"> | undefined,
 	catalogEntries: Iterable<HubPackEntry>,
 ): string | undefined {
@@ -611,7 +611,8 @@ export function delistedHubCopyNotice(
 			return source !== undefined && source.repo === targetRepo && source.subdir === targetSubdir;
 		});
 	}
-	const base = `${copy.ref} is no longer in the hub index, so it gets no updates; the installed copy keeps loading. Remove it with pancode hub remove ${copy.ref} --${copy.scope}`;
+	const keepsLoading = copy.state === "loadable" ? "; the installed copy keeps loading" : "";
+	const base = `${copy.ref} is no longer in the hub index, so it gets no updates${keepsLoading}. Remove it with pancode hub remove ${copy.ref} --${copy.scope}`;
 	if (replacement) {
 		const replacementRef: HubRequirementRef = `${replacement.kind}:${replacement.name}`;
 		return `${base}; the same source now ships ${replacementRef}: pancode hub install ${replacementRef} --${copy.scope}`;
