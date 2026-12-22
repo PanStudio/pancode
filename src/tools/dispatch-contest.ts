@@ -36,7 +36,7 @@ import { newGateGroupId, type RegisteredDispatchToolDeps } from "./dispatch-call
 import { competeErrorMessage, runCompete } from "./dispatch-compete.js";
 import { dispatchRoleFacts } from "./dispatch-gate-runs.js";
 import { currentProcessLease, ownerIsAlive } from "./process-lease.js";
-import { measureCommitsInTurn } from "./verify/measure-commit.js";
+import { measureCommitsInTurn, sweepStaleMeasureCheckouts } from "./verify/measure-commit.js";
 import { formatGain, gainMoves, PAIRED_TRIALS, type PairedGain, pairedGain } from "./verify/paired-grade.js";
 import { git, gitFailureReason } from "./worktree-git.js";
 
@@ -259,6 +259,17 @@ function moveBranch(
 	}
 }
 
+/**
+ * What holds the commits of a round that waits for its vote: the recovery refs compete leaves expire after two weeks, and
+ * the vote may come later.
+ */
+function pinSubmissions({ id, settings }: ContestView, played: ContestView["rounds"][number], pinned: boolean): void {
+	for (const { member, commit } of played.collective?.board.submissions ?? []) {
+		const ref = `refs/pancode/arena/${id}/${played.round}/${member}`;
+		git(settings.root, pinned ? ["update-ref", ref, commit] : ["update-ref", "-d", ref]);
+	}
+}
+
 /** The compete group of a round, as `runCompete` names it in the collective's origin. */
 function competeGroupOf(collective: ContestView["collectives"][number]): string {
 	return collective.policy.origin.slice("compete:".length);
@@ -300,6 +311,7 @@ async function runRounds(
 		const [from, to] = await measureCommitsInTurn({
 			root,
 			commits: [start, commit],
+			retryAll: true,
 			trials: settings.trials ?? PAIRED_TRIALS,
 			check: select.resolved,
 			metric: select.metric,
@@ -316,6 +328,7 @@ async function runRounds(
 	const note = async (entry: ContestEntry): Promise<void> =>
 		append(await hostLedger(id, undefined, root), entry, `c${Math.max(1, groups.size)}`);
 
+	await sweepStaleMeasureCheckouts(root);
 	// A climb goes on from its last winner; an arena leaves this at the start, where every round of it begins.
 	let result =
 		(climb ? contest.rounds.filter((round) => round.kept !== undefined).at(-1)?.kept?.commit : undefined) ?? start;
@@ -368,6 +381,10 @@ async function runRounds(
 		});
 		report(`round ${round} of ${settings.rounds}: ${detail}`);
 		moveBranch(contest, round, kept?.commit, report);
+		if (settings.pick === "vote") {
+			const played = readContest(id)?.rounds.at(-1);
+			if (played !== undefined) pinSubmissions(contest, played, true);
+		}
 		if (climb && kept !== undefined) result = kept.commit;
 		return true;
 	};
@@ -394,11 +411,17 @@ async function runRounds(
 				break;
 			}
 		}
-		if (result !== start && (stop.reason === "finished" || stop.reason === "cost-cap")) {
-			stop = { ...stop, gain: await compare(result) };
-		}
 	} catch (error) {
 		stop = { reason: interrupted() ?? "failed", detail: competeErrorMessage(error).slice(0, 400) };
+	}
+	if (result !== start && stop.reason !== "failed") {
+		// The result stands whether or not its gain can still be measured.
+		const gain = interrupted() ?? (await compare(result).catch(competeErrorMessage));
+		const cut = interrupted();
+		stop =
+			typeof gain !== "string"
+				? { ...stop, gain }
+				: { reason: cut ?? stop.reason, detail: `its final gain was not measured: ${cut ?? gain}`.slice(0, 400) };
 	}
 	await note({ act: "stop", ...stop, spentUsd: spent() });
 	report(
@@ -431,19 +454,17 @@ export async function voteContest(input: {
 			throw new Error(`contest ${id} has no round ${round} to vote on`);
 		if (played.vote !== undefined) throw new Error(`round ${round} of contest ${id} already has its vote`);
 		const { collective } = played;
-		if (candidate === null) {
-			await append(ledger, { act: "vote", round, ...(input.tie === true ? { tie: true } : {}) }, collective.id);
-			return;
-		}
-		const member = `m${candidate}`;
-		const submission = collective.board.submissions.find((each) => each.member === member);
-		if (submission === undefined) throw new Error(`candidate ${candidate} of round ${round} has no change to keep`);
-		if (submission.check?.status === "failed")
-			throw new Error(`candidate ${candidate} of round ${round} failed ${submission.check.id} and cannot win`);
-		const { commit } = submission;
-		await append(ledger, { act: "vote", round, member, commit }, collective.id);
-		moveBranch(contest, round, commit, (refused) => {
+		const chosen = collective.board.submissions.find((each) => each.member === `m${candidate}`);
+		if (candidate !== null && chosen === undefined)
+			throw new Error(`candidate ${candidate} of round ${round} has no change to keep`);
+		if (chosen?.check?.status === "failed")
+			throw new Error(`candidate ${candidate} of round ${round} failed ${chosen.check.id} and cannot win`);
+		const tie = input.tie === true ? { tie: true as const } : {};
+		const vote = chosen !== undefined ? { member: chosen.member, commit: chosen.commit } : tie;
+		await append(ledger, { act: "vote", round, ...vote }, collective.id);
+		moveBranch(contest, round, chosen?.commit, (refused) => {
 			throw new Error(`the vote counts, but ${refused}`);
 		});
+		pinSubmissions(contest, played, false);
 	});
 }
