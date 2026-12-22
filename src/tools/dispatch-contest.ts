@@ -209,24 +209,28 @@ export async function resumeContest(input: ContestRun & { id: string; limits?: C
 		const { base, select, checks } = resolveContest(input, settings);
 		if (checks !== settings.checks)
 			throw new Error(`the checks contest ${id} started with changed since; start a new one from its last commit`);
-		const { root, owner } = settings;
-		await append(ledger, { act: "resume", owner, ...input.limits });
+		await append(ledger, { act: "resume", owner: settings.owner, ...input.limits });
 		input.report(`contest ${id} resumed`);
-		const last = contest.collectives.at(-1);
-		if (last !== undefined && last.close === undefined) {
-			const group = competeGroupOf(last);
-			const ownership = loadCompeteGroup(root, group);
-			// Boot recovery may already have settled the judge's answer; the round runs again either way.
-			if (ownership?.state === "winner-preserved") await cleanupCompeteGroup(markCompeteGroupCleanupReady(ownership));
-			else await settleRecoveredCompeteDecision(root, group, null);
-			await closeCollective(id, last.id, true);
-		}
-		// The process may have ended after it recorded a result and before it moved the branch.
-		const results = contest.rounds.filter((each) => each.kept !== undefined || each.vote !== undefined);
-		for (const { round, kept, vote } of settings.form === "climb" ? results.slice(-1) : results)
-			moveBranch(contest, round, vote?.commit ?? kept?.commit, input.report);
 		await runRounds(input, { ...contest, settings }, base, select);
 	});
+}
+
+/** Clear what an owner that died left of its last round, and move the branch it may not have moved after a result. */
+async function settleInterrupted(contest: ContestView, report: ContestRun["report"]): Promise<void> {
+	const { id, settings, rounds } = contest;
+	const last = contest.collectives.at(-1);
+	if (last !== undefined && last.close === undefined) {
+		// Closed first, so a leftover that cannot be removed fails this resume and not the ones after it.
+		await closeCollective(id, last.id, true);
+		const group = competeGroupOf(last);
+		const ownership = loadCompeteGroup(settings.root, group);
+		// Boot recovery may already have settled the judge's answer; the round runs again either way.
+		if (ownership?.state === "winner-preserved") await cleanupCompeteGroup(markCompeteGroupCleanupReady(ownership));
+		else await settleRecoveredCompeteDecision(settings.root, group, null);
+	}
+	const results = rounds.filter((each) => each.kept !== undefined || each.vote !== undefined);
+	for (const { round, kept, vote } of settings.form === "climb" ? results.slice(-1) : results)
+		moveBranch(contest, round, vote?.commit ?? kept?.commit, report);
 }
 
 /**
@@ -318,7 +322,6 @@ async function runRounds(
 	const note = async (entry: ContestEntry): Promise<void> =>
 		append(await hostLedger(id, undefined, root), entry, `c${Math.max(1, groups.size)}`);
 
-	await sweepStaleMeasureCheckouts(root);
 	// A climb goes on from its last winner; an arena leaves this at the start, where every round of it begins.
 	let result =
 		(climb ? contest.rounds.filter((round) => round.kept !== undefined).at(-1)?.kept?.commit : undefined) ?? start;
@@ -387,6 +390,8 @@ async function runRounds(
 	let stop: Omit<ContestStop, "spentUsd">;
 	try {
 		stop = { reason: "finished" };
+		await settleInterrupted(contest, report);
+		await sweepStaleMeasureCheckouts(root);
 		let next = contest.rounds.length + 1;
 		if (climb && next === 1) {
 			// A number that moves on its own would reward noise in every round.
