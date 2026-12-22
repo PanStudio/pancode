@@ -38,7 +38,7 @@ export interface EditorSelectionBridge {
 	scrollOffset: number;
 	userScrolled: boolean;
 	lastAction: string | null;
-	buildVisualLineMap(width: number): VisualLineEntry[];
+	getVisualLayout(width: number): { rows: readonly VisualLineEntry[] };
 	setCursorCol(col: number): void;
 	exitHistoryBrowsing(): void;
 	segment(
@@ -147,7 +147,7 @@ function mapPointToEditorPos(
 	const paddingX = Math.min(paddingXRaw, maxPadding);
 	const contentWidth = Math.max(1, event.width - 2 * paddingX);
 	const layoutWidth = Math.max(1, contentWidth - (paddingX > 0 ? 0 : 1));
-	const visualLines = bridge.buildVisualLineMap(layoutWidth);
+	const visualLines = bridge.getVisualLayout(layoutWidth).rows;
 	if (visualLines.length === 0) return { line: 0, col: 0 };
 	const rowInBody = Math.max(0, Math.min(Math.max(1, visibleLineCount) - 1, event.y - 1));
 	const visualIndex = Math.max(0, Math.min(visualLines.length - 1, bridge.scrollOffset + rowInBody));

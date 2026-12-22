@@ -121,68 +121,6 @@ class WidthChangeCoalescer {
 	}
 }
 
-/**
- * The one array each regular-screen frame owns, without one allocation per frame.
- *
- * pi-tui's fake-cursor pass maps every row and searches it for a marker, and the render memo then keeps the mapped
- * array as the next frame's baseline. At 24,000 rows that pass was 60% of a keystroke frame, and those arrays, one
- * per frame and each past V8's large-object threshold, were what brought the 5 to 10 ms scavenges that made the p99.
- * A row resolves to the same text until its raw string changes, so only changed rows are searched, and frames reuse
- * a small pool of arrays.
- */
-class RegularFrameRows {
-	private readonly raw: string[] = [];
-	private readonly resolved: string[] = [];
-	private showHardwareCursor: boolean | undefined;
-	/**
-	 * Three because a frame must not write into either array the renderer reads while rendering it: the diff baseline
-	 * and the memo's last output. They differ after a frame that changed nothing, which keeps the older baseline.
-	 */
-	private readonly pool = Array.from({ length: 3 }, () => ({ rows: [] as string[], validPrefix: 0 }));
-	/** The last array the reset memo kept. */
-	memoOutput: readonly string[] | undefined;
-
-	invalidate(): void {
-		for (const slot of this.pool) slot.validPrefix = 0;
-	}
-
-	next(
-		lines: readonly string[],
-		showHardwareCursor: boolean,
-		baseline: readonly string[] | undefined,
-		resolve: (line: string) => string,
-		kept: number,
-	): string[] {
-		if (showHardwareCursor !== this.showHardwareCursor) {
-			this.showHardwareCursor = showHardwareCursor;
-			this.raw.length = 0;
-		}
-		const raw = this.raw;
-		const resolved = this.resolved;
-		// Without a baseline to steer around, a fresh array is the only safe one.
-		const slot = baseline && this.pool.find(({ rows }) => rows !== baseline && rows !== this.memoOutput);
-		const rows = slot?.rows ?? [];
-		const from = Math.min(kept, raw.length);
-		// Only this offscreen region is safe to leave normalized: nothing reads it before pi-tui copies the reset
-		// memo's prefix over it. The renderer reports zero kept rows on resize or while any overlay is mounted.
-		for (const slot of this.pool) slot.validPrefix = Math.min(slot.validPrefix, from);
-		for (let index = slot?.validPrefix ?? 0; index < from; index++) rows[index] = resolved[index] as string;
-		for (let index = from; index < lines.length; index++) {
-			const line = lines[index] as string;
-			if (line !== raw[index]) {
-				raw[index] = line;
-				resolved[index] = resolve(line);
-			}
-			rows[index] = resolved[index] as string;
-		}
-		rows.length = lines.length;
-		raw.length = lines.length;
-		resolved.length = lines.length;
-		if (slot !== undefined) slot.validPrefix = from;
-		return rows;
-	}
-}
-
 export class InstrumentedTuiMainScreen extends ApplicationInputTuiMainScreen {
 	constructor(
 		terminal: Terminal,
@@ -225,18 +163,16 @@ export class InstrumentedTuiMainScreen extends ApplicationInputTuiMainScreen {
 
 	protected override resetRenderState(): void {
 		super.resetRenderState();
-		this.frameRows.memoOutput = undefined;
 		this.invalidateFrameRows();
 	}
 
 	private invalidateFrameRows(): void {
-		this.frameRows.invalidate();
 		this.keptRoot = undefined;
 	}
 
 	/**
-	 * A lone root needs no stacking, and `resolveFakeCursors` below already copies what the renderer will rewrite.
-	 * Skipping `Container.render` (`renderChildLines`) is also a correctness coupling with `RegularRoot`
+	 * A lone root needs no stacking, and pi-tui's `commitFrame` copies non-kept raw rows without aliasing the root's
+	 * array. Skipping `Container.render` (`renderChildLines`) is also a correctness coupling with `RegularRoot`
 	 * (`src/interactive/layout.ts`), which reuses and mutates its `out` array across frames (#428): calling
 	 * `renderChildLines` would hit `sameLines(a === b)` and skip updates. Production mounts one root host for the
 	 * screen's life (the shell's `mount()` and `DirectRootHost`); never add a second child.
@@ -246,33 +182,15 @@ export class InstrumentedTuiMainScreen extends ApplicationInputTuiMainScreen {
 		return only === undefined ? super.render(width) : only.render(width);
 	}
 
-	protected override resolveFakeCursors(lines: string[]): string[] {
-		// The same pass runs over each overlay's rows later in the frame; those are neither this frame's rows nor cached.
-		if (!this.awaitingFrameRows) return super.resolveFakeCursors(lines);
-		this.awaitingFrameRows = false;
-		// pi-tui keeps the baseline private; the fallback in `next` stays safe if a Pi upgrade renames it.
-		const baseline = (this as unknown as { previousLines?: readonly string[] }).previousLines;
-		return this.frameRows.next(
-			lines,
-			this.getShowHardwareCursor(),
-			baseline,
-			(line) => super.resolveFakeCursors([line])[0] ?? line,
-			this.keptLeadingRows,
-		);
-	}
-
 	/**
 	 * A root that counts its renders and the leading rows each one left unchanged vouches for this frame's rows,
 	 * when its last render before this frame's was the previous frame's (#428).
 	 */
-	protected override keptRenderedRows(_lines: string[]): number {
+	protected override keptRenderedRows(_lines: readonly string[]): number {
 		const only = this.children.length === 1 ? (this.children[0] as Partial<KeptRowsRoot>) : undefined;
 		const renders = only?.renderCount;
 		const kept =
-			typeof renders === "number" &&
-			only === this.keptRoot &&
-			renders === this.keptRootRenders + 1 &&
-			this.awaitingFrameRows
+			typeof renders === "number" && only === this.keptRoot && renders === this.keptRootRenders + 1
 				? (only?.keptRowCount ?? 0)
 				: 0;
 		this.keptRoot = only;
@@ -287,43 +205,81 @@ export class InstrumentedTuiMainScreen extends ApplicationInputTuiMainScreen {
 		if (this.widthChanges.defer(columns)) return;
 		this.widthChanges.painted(columns);
 		this.frameClock.runExternalFrame(() => {
-			const showHardwareCursor = this.getShowHardwareCursor();
-			if (showHardwareCursor !== this.paintedHardwareCursor) this.invalidateFrameRows();
-			this.paintedHardwareCursor = showHardwareCursor;
-			this.awaitingFrameRows = true;
 			const redraws = this.fullRedraws;
 			const observed = this.renderObserver.isEnabled?.() !== false;
 			const frame = observed
 				? this.renderObserver.beginFrame({ mode: this.mode, columns, rows: this.terminal.rows })
 				: undefined;
+			const previousFrame = this.currentFrame;
+			const previousAfterCursor = this.afterCursor;
+			const previousNormalizationActive = this.normalizationActive;
+			const previousNormalizationToken = this.normalizationToken;
 			this.currentFrame = frame;
+			this.afterCursor = false;
+			this.normalizationActive = false;
+			this.normalizationToken = undefined;
 			try {
 				super.doRender();
 			} catch (error) {
 				this.invalidateFrameRows();
 				throw error;
 			} finally {
-				if (redraws !== this.fullRedraws) this.invalidateFrameRows();
-				this.currentFrame = undefined;
-				if (observed) this.renderObserver.endFrame(frame);
+				try {
+					this.finishNormalization();
+				} finally {
+					if (redraws !== this.fullRedraws) this.invalidateFrameRows();
+					this.currentFrame = previousFrame;
+					this.afterCursor = previousAfterCursor;
+					this.normalizationActive = previousNormalizationActive;
+					this.normalizationToken = previousNormalizationToken;
+					if (observed) this.renderObserver.endFrame(frame);
+				}
 			}
 		});
 	}
 
 	protected override compositeOverlays(lines: string[], termWidth: number, termHeight: number): string[] {
+		this.finishNormalization();
 		return this.measure("overlay", () => super.compositeOverlays(lines, termWidth, termHeight));
 	}
 
-	protected override applyLineResets(lines: string[]): string[] {
-		return this.measure("normalization", () => {
-			const output = super.applyLineResets(lines);
-			this.frameRows.memoOutput = output;
-			return output;
-		});
+	// Loop 1 of `TuiMainScreen.prepareFrame` normalizes every changed pure row before overlays and cursor extraction.
+	// Wrapping each row in `measure()` would take two clock reads and a closure per row across a full redraw, so Loop 1
+	// shares one normalization span that closes before `compositeOverlays` or `extractCursorPosition`. Loop 2 normalizes
+	// only the bottom viewport after cursor extraction and times each row directly without allocating a closure.
+	protected override prepareTextLine(line: string): string {
+		const frame = this.currentFrame;
+		if (frame === undefined) return super.prepareTextLine(line);
+		if (!this.afterCursor) {
+			if (!this.normalizationActive) {
+				this.normalizationToken = this.renderObserver.beginPhase(frame, "normalization");
+				this.normalizationActive = true;
+			}
+			return super.prepareTextLine(line);
+		}
+		const phaseToken = this.renderObserver.beginPhase(frame, "normalization");
+		try {
+			return super.prepareTextLine(line);
+		} finally {
+			this.renderObserver.endPhase(frame, "normalization", phaseToken);
+		}
 	}
 
 	protected override extractCursorPosition(lines: string[], height: number): { row: number; col: number } | null {
-		return this.measure("cursor", () => super.extractCursorPosition(lines, height));
+		this.finishNormalization();
+		try {
+			return this.measure("cursor", () => super.extractCursorPosition(lines, height));
+		} finally {
+			this.afterCursor = true;
+		}
+	}
+
+	private finishNormalization(): void {
+		if (!this.normalizationActive) return;
+		this.normalizationActive = false;
+		const token = this.normalizationToken;
+		this.normalizationToken = undefined;
+		if (this.currentFrame !== undefined) this.renderObserver.endPhase(this.currentFrame, "normalization", token);
 	}
 
 	private measure<T>(phase: TuiRenderPhase, operation: () => T): T {
@@ -339,11 +295,11 @@ export class InstrumentedTuiMainScreen extends ApplicationInputTuiMainScreen {
 	}
 
 	private currentFrame: unknown | undefined;
+	private normalizationActive = false;
+	private normalizationToken: unknown;
+	private afterCursor = false;
 	private readonly deferredAdmission: DeferredRenderAdmission;
 	private readonly widthChanges: WidthChangeCoalescer;
-	private readonly frameRows = new RegularFrameRows();
-	private awaitingFrameRows = false;
-	private paintedHardwareCursor: boolean | undefined;
 	private keptRoot: unknown;
 	private keptRootRenders = -1;
 	private directRender = false;
@@ -458,21 +414,21 @@ export class InstrumentedTuiAltScreen extends ApplicationInputTuiAltScreen {
 		if (this.paintedColumns !== undefined && columns !== this.paintedColumns) this.resetTextSelection();
 		this.paintedColumns = columns;
 		this.frameClock.runExternalFrame(() => {
-			if (this.renderObserver.isEnabled?.() === false) {
-				super.doRender();
-				return;
-			}
-			const frame = this.renderObserver.beginFrame({
-				mode: this.mode,
-				columns: this.terminal.columns,
-				rows: this.terminal.rows,
-			});
+			const observed = this.renderObserver.isEnabled?.() !== false;
+			const frame = observed
+				? this.renderObserver.beginFrame({
+						mode: this.mode,
+						columns: this.terminal.columns,
+						rows: this.terminal.rows,
+					})
+				: undefined;
+			const previousFrame = this.currentFrame;
 			this.currentFrame = frame;
 			try {
 				super.doRender();
 			} finally {
-				this.currentFrame = undefined;
-				this.renderObserver.endFrame(frame);
+				this.currentFrame = previousFrame;
+				if (observed) this.renderObserver.endFrame(frame);
 			}
 		});
 	}
