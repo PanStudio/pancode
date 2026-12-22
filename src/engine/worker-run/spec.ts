@@ -7,6 +7,7 @@
  * safety state and the run's synthesized model.
  */
 
+import { DEFAULT_SETTINGS } from "../../core/defaults.js";
 import { configureGuardrails, guardrailValuesFromSettings } from "../../core/guardrails.js";
 import { routeOutputBound } from "../../core/output-bound.js";
 import { workerSandboxConfinesWrites, workerSandboxReadableRoots } from "../../core/sandbox/worker-process.js";
@@ -175,8 +176,8 @@ export function prepareNativeWorker(input: WorkerRunInput) {
 					maxTokens: Math.min(
 						synthesized.maxTokens,
 						routeOutputBound(
-							{ contextWindow: input.modelCapabilities.contextWindow, maxTokens: 0 },
-							workerSettings.chat.maxOutputTokens,
+							{ contextWindow: input.modelCapabilities.contextWindow ?? 0, maxTokens: 0 },
+							workerSettings.chat.maxOutputTokens ?? DEFAULT_SETTINGS.chat.maxOutputTokens,
 						),
 					),
 				}
