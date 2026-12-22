@@ -65,6 +65,7 @@ export function createNativeAttempt(rt: DispatchRuntime) {
 				const foldingAttempt = Object.assign(spawnedAttempt, createAttemptFold(rt, spawnedAttempt));
 				return Object.assign(foldingAttempt, await openAttemptRun(rt, foldingAttempt));
 			} catch (error) {
+				attempt.prelaunched?.discard();
 				// The seat has no run that will seal; its attempt ends here.
 				failAttemptSeat(attempt.ledgerSeat, error, preparation?.signal?.aborted);
 				throw error;

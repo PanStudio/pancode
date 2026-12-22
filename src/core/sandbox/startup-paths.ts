@@ -99,9 +99,10 @@ export interface StartupPathProtection {
 	/** Startup paths that exist with content or as non-directories, bound read-only; under seatbelt absent ones too. */
 	readOnlyPaths: string[];
 	/**
-	 * Bubblewrap only: each absent startup path (or existing empty directory) as an empty read-only tmpfs. Its mount
-	 * point is an empty directory, which git does not list, so a command's `git add -A` stages nothing;
-	 * {@link holdStartupMountPoints} removes only paths it owns under the holder lock.
+	 * Bubblewrap only: each absent startup path (or existing empty directory) as an empty tmpfs, read-only except for an
+	 * absent path in a `discardRoots` root. Its mount point is an empty directory, which git does not list, so a
+	 * command's `git add -A` stages nothing; {@link holdStartupMountPoints} removes only paths it owns under the holder
+	 * lock.
 	 */
 	masks: SandboxMaskedPath[];
 	/** Bubblewrap only: every masked startup path whose ownership is decided under the lock in holdStartupMountPoints. */
@@ -137,11 +138,14 @@ function isEmptyDirectory(entry: string): boolean {
 
 /**
  * Impure: the startup paths in each writable directory root, present or absent. A root that is not a directory
- * yet is skipped: bubblewrap leaves it unwritable, and a mount point under it could not be created.
+ * yet is skipped: bubblewrap leaves it unwritable, and a mount point under it could not be created. An absent path in
+ * one of `discardRoots` keeps its tmpfs, so a write there still never reaches the host, but not the read-only remount
+ * that would refuse the write: each remount costs a launch about half a millisecond.
  */
 export function startupPathProtection(
 	roots: ReadonlyArray<string>,
 	backend: SandboxBackend,
+	discardRoots: ReadonlySet<string> = new Set(),
 	home: string = homedir(),
 ): StartupPathProtection {
 	let realHome: string;
@@ -163,9 +167,16 @@ export function startupPathProtection(
 				readOnlyPaths.push(entry);
 				continue;
 			}
-			if (!present(entry) || isEmptyDirectory(entry)) {
+			const absent = !present(entry);
+			if (absent || isEmptyDirectory(entry)) {
+				const discard = absent && discardRoots.has(root);
 				// Ownership (PanCode-created vs operator's empty dir) is decided under the lock in holdStartupMountPoints.
-				masks.push({ path: entry, kind: "directory", readOnly: true, createIfAbsent: true });
+				masks.push({
+					path: entry,
+					kind: "directory",
+					createIfAbsent: true,
+					...(discard ? {} : { readOnly: true as const }),
+				});
 				mountPoints.push(entry);
 			} else {
 				readOnlyPaths.push(entry);

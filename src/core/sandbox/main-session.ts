@@ -1551,8 +1551,24 @@ function resolveMainSandboxMaskBundle(
 	const ownReadOnly = [npmUserConfig, corepackHome].filter((entry): entry is string => entry !== undefined);
 	const homeReads = mainHomeReadPlan(policy, physicalPolicy, cwd, availability.backend, ownReadOnly);
 	if (homeReads instanceof Error) return { refused: `sandbox: ${homeReads.message}` };
-	// Editor and agent startup files in the workspace and scratch roots stay read-only, present or not. A read-only
-	// run writes only its own fresh scratch directory, which no editor opens.
+	// Editor and agent startup files in the workspace and scratch roots never change on the host, present or not. A
+	// read-only run writes only its own fresh scratch directory, which no editor opens. A write to an absent one in a
+	// temp root is discarded instead of refused, unless that root shares a tree with a project or is the home directory.
+	const projects = [
+		policy.secretRoots.workspace,
+		...(policy.secretRoots.sourceCheckout !== undefined ? [policy.secretRoots.sourceCheckout] : []),
+		...threadRoots,
+	].map(physicalSandboxPath);
+	const physicalHome = physicalSandboxPath(homedir());
+	const discardRoots = new Set(
+		["/tmp", "/var/tmp", tmpdir()]
+			.map(physicalSandboxPath)
+			.filter(
+				(root) =>
+					!isSameOrDescendant(physicalHome, root) &&
+					!projects.some((project) => isSameOrDescendant(project, root) || isSameOrDescendant(root, project)),
+			),
+	);
 	const startup =
 		policy.readOnly === true
 			? { readOnlyPaths: [], masks: [], mountPoints: [] }
@@ -1564,6 +1580,7 @@ function resolveMainSandboxMaskBundle(
 						),
 					].map(physicalSandboxPath),
 					availability.backend,
+					discardRoots,
 				);
 	const homeCacheMask =
 		policy.privateHomeCache === true && availability.backend === "bwrap"

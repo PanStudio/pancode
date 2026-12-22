@@ -239,6 +239,7 @@ export async function spawnAttemptWorker(rt: DispatchRuntime, attempt: PreparedA
 			...(agentLedgerId !== null ? { onLedgerPropose } : {}),
 			...(grantAttempt !== undefined ? { onGrantRequest } : {}),
 			...(attempt.spec.extensionHooks !== undefined ? { onHookRequest } : {}),
+			...(attempt.prelaunched !== undefined ? { prelaunched: attempt.prelaunched } : {}),
 			...(attempt.modelRoute !== null
 				? { isolation: workerIsolationSpawn(attempt.modelRoute, attempt.spec, lifecycle.connection) }
 				: {}),

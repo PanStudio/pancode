@@ -31,7 +31,7 @@ import { createRunCallUsage } from "./run-call-usage.js";
 import { assertMainGrantRoutable } from "./runtime-enforceability.js";
 import { workerApprovalCeilingMs } from "./worker-approval-window.js";
 import { adoptWorkerModelLoad } from "./worker-model-loads.js";
-import type { WorkerSpec } from "./worker-spawn.js";
+import { prelaunchNativeWorker, spawnNativeWorker, type WorkerSpec } from "./worker-spawn.js";
 import { buildDispatchWorkerSpec, hookExtensionIds } from "./worker-spec.js";
 
 export async function prepareAttemptWorker(rt: DispatchRuntime, attempt: AdmittedAttempt) {
@@ -92,6 +92,13 @@ export async function prepareAttemptWorker(rt: DispatchRuntime, attempt: Admitte
 		if (isolation === "process") {
 			assertWorkerIsolationAdmitted(isolation, { connection: lifecycle.connection, localPlacement });
 			modelRoute = await openWorkerModelRoute(rt.core.providers, lifecycle.connection, preparation?.signal);
+		} else if (
+			(placement?.spawn ?? rt.core.spawnWorker) === spawnNativeWorker &&
+			![...(preparation?.prefixGroups?.values() ?? [])].some((group) => !group.isReleased())
+		) {
+			// The run holds its capacity lease, so its process may start and load its modules while the spec is built. One
+			// that may wait for a shared prompt prefix starts when that wait ends, or it would sit loaded through it.
+			attempt.prelaunched = prelaunchNativeWorker(lifecycle.cwd);
 		}
 		const routeBinding = modelRoute?.binding;
 		const ledgerMember = attempt.ledgerSeat?.member;
@@ -336,7 +343,8 @@ export async function prepareAttemptWorker(rt: DispatchRuntime, attempt: Admitte
 	// Every run in the current checkout keeps its measured delta on the receipt, so a tool runtime's worker whose
 	// write record is incomplete still counts its edits there and in the exit summary (bt-11). The test-removal
 	// check and slate acceptance below keep reading it for a subprocess runtime only.
-	// Taken off the event loop and awaited before the worker spawns; runs spawned against this cwd meanwhile share it.
+	// Taken off the event loop and awaited before the worker gets its spec; runs spawned against this cwd meanwhile
+	// share it.
 	const checkoutBaselineTaken = req.taskWorktree === undefined ? takeCheckoutBaseline(lifecycle.cwd) : null;
 	const checkoutBaseline: CheckoutSnapshot | null = null;
 

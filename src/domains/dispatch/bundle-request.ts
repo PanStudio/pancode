@@ -8,6 +8,7 @@ import { currentThreadLayer } from "../../core/settings-layers.js";
 import { snapshotTurnConstraints } from "../../core/turn-constraints.js";
 import {
 	type CheckoutRootLookup,
+	checkoutRootLookup,
 	cleanupAccountedTaskWorktree,
 	createAsyncCheckoutRootLookup,
 	createTaskWorktree,
@@ -144,8 +145,18 @@ export function createDispatchRequests(rt: DispatchRuntime) {
 		// Restart recovery settles before any run is admitted, so no stale
 		// worktree or abandoned lease is reused (boot-recovery.ts).
 		await rt.recovery.awaitStartupRecovery();
-		// Every stage of this admission, the attempt's included, reads the checkout once (async pre-warm, 265c).
-		let checkoutRoot = await createAsyncCheckoutRootLookup([req.cwd ?? process.cwd()]);
+		// Every stage of this admission, the attempt's included, reads the checkout once (async pre-warm, 265c). A run
+		// that writes nothing takes no writer lease and no worktree, so no stage of its admission asks. A workspace-edit
+		// agent joins the writer set even when it runs read-only, so its admission does.
+		const requestedRecipe = agents.get(req.agentId);
+		const capabilityClass = requestedRecipe === null ? null : normalizeAgentSpec(requestedRecipe).capabilityClass;
+		const writesNothing =
+			req.worktree !== true &&
+			capabilityClass !== "workspace-edit" &&
+			requestedWriteNone({ readOnly: req.readOnly, capabilityClass, hoareContract: false });
+		let checkoutRoot = writesNothing
+			? checkoutRootLookup()
+			: await createAsyncCheckoutRootLookup([req.cwd ?? process.cwd()]);
 		// A retry re-enters here with the request it was first admitted under, so
 		// only a request that has never been stamped takes the current session.
 		const sessionOrigin = options?.getSessionOrigin?.();

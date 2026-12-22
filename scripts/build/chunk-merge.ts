@@ -47,7 +47,7 @@ import { type OutputChunk, rollup } from "rollup";
 const SESSION_STAGES: ReadonlyArray<readonly [name: string, roots: ReadonlyArray<string>]> = [
 	["entry", ["src/cli/index.ts"]],
 	// What the bare command loads before it decides where the session runs.
-	["launch", ["src/core/compile-cache.ts", "src/cli/pancode.ts", "src/cli/workspace-check.ts"]],
+	["launch", ["src/cli/pancode.ts", "src/cli/workspace-check.ts"]],
 	// The rest of what runs before the first frame.
 	["shell", ["src/cli/project-trust-card.ts", "src/core/terminal-background.ts", "src/interactive/terminal-lease.ts"]],
 	// The preloader stands alone: sharing a file with the stage it is about to load would link that whole stage
@@ -97,23 +97,11 @@ const EXACT_PATHS: ReadonlyArray<
 	readonly [name: string, roots: ReadonlyArray<string>, follow?: ReadonlyArray<string>]
 > = [
 	["stage0", ["src/interactive/terminal-lease.ts"]],
-	[
-		"headless",
-		[
-			"src/cli/index.ts",
-			"src/cli/run-help.ts",
-			"src/core/compile-cache.ts",
-			"src/cli/run.ts",
-			"src/entry/orchestrator.ts",
-		],
-	],
+	["headless", ["src/cli/index.ts", "src/cli/run-help.ts", "src/cli/run.ts", "src/entry/orchestrator.ts"]],
 	["worker", ["src/worker/entry.ts"]],
 	// A headless run up to its last pre-boot refusal; run.ts imports pancode.ts, and so the orchestrator, only after it.
 	// version.ts rides along so the split this path makes never adds a file to `--version`.
-	[
-		"headlessPreboot",
-		["src/cli/index.ts", "src/cli/run-help.ts", "src/core/compile-cache.ts", "src/cli/run.ts", "src/cli/version.ts"],
-	],
+	["headlessPreboot", ["src/cli/index.ts", "src/cli/run-help.ts", "src/cli/run.ts", "src/cli/version.ts"]],
 	["runHelp", ["src/cli/index.ts", "src/cli/run-help.ts"]],
 	["help", ["src/cli/index.ts", "src/cli/help-command.ts"]],
 	["fleetHelp", ["src/cli/index.ts", "src/cli/fleet-help.ts"]],

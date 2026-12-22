@@ -43,7 +43,6 @@ process.env.AI_AGENT = AI_AGENT_NAME;
 // inherit the unfiltered environment and write into PanCode's cache.
 deleteInjectedCompileCacheFrom(process.env);
 
-import { verifySharedStoreGrant } from "../core/store-shared-grant.js";
 import {
 	setModelLoadReportSink,
 	setProtectedModelsProvider,
@@ -88,7 +87,7 @@ import {
 	emitControlFrame,
 	writeDetachTerminalMarker,
 } from "./control-lane.js";
-import { openWorkerDetachSpool, type WorkerDetachSpool } from "./detach-spool.js";
+import type { WorkerDetachSpool } from "./detach-spool.js";
 import { projectWorkerEventForStdout } from "./event-projection.js";
 import { startWorkerHeartbeat } from "./heartbeat.js";
 import { createWorkerAgentLedgerPort } from "./ledger-mirror.js";
@@ -420,9 +419,18 @@ async function main(): Promise<number> {
 	configureWorkerResourceLimits(spec.limits.resources);
 	// The dispatching session's own workers may write its dev extension folders; another session's may not.
 	if (spec.devRootOwner !== undefined) adoptDevRootOwner(spec.devRootOwner);
+	const { exec, write } = spec.envelope;
+	// Nothing PanCode's own loop starts for a run without write roots, commands or MCP servers can commit, so that run
+	// needs no commit identity. An external runtime runs its own tools, so it always gets one.
+	const canCommit =
+		spec.runtime.kind !== "http" ||
+		write.mode !== "none" ||
+		exec.shell !== "none" ||
+		exec.checks !== "none" ||
+		spec.permit.ceiling.mcp !== undefined;
 	const attribution = withManagedGitCommitAttributionEnvironment(process.env, {
 		cwd: process.cwd(),
-		enabled: attributionEnabled,
+		enabled: attributionEnabled && canCommit,
 	});
 	for (const key of Object.keys(process.env)) {
 		if (!(key in attribution.env)) Reflect.deleteProperty(process.env, key);
@@ -492,6 +500,7 @@ async function main(): Promise<number> {
 	let sharedStoreDirs: string[] = [];
 	if (spec.storeGrant?.shared !== undefined) {
 		try {
+			const { verifySharedStoreGrant } = await import("../core/store-shared-grant.js");
 			sharedStoreDirs = await verifySharedStoreGrant(process.cwd(), spec.storeGrant.shared);
 		} catch (err) {
 			writeWorkerDiagnostic(err instanceof Error ? err.message : String(err));
@@ -589,6 +598,8 @@ async function main(): Promise<number> {
 		peerData,
 		requestHook,
 	});
+	// Loaded before the announce, so nothing waits between admission and the run.
+	const openDetachSpool = spec.detach === undefined ? null : (await import("./detach-spool.js")).openWorkerDetachSpool;
 	// Attest after the runtime is rehydrated and the run input is fully
 	// resolved, so the announced identity describes the run that is about to
 	// start, and strictly before startWorkerRun reaches a model.
@@ -611,9 +622,9 @@ async function main(): Promise<number> {
 		stopHeartbeat();
 		return 2;
 	}
-	if (spec.detach !== undefined) {
+	if (spec.detach !== undefined && openDetachSpool !== null) {
 		try {
-			detachSpool = openWorkerDetachSpool({
+			detachSpool = openDetachSpool({
 				runId: spec.detach.runId,
 				deliveryId: spec.detach.deliveryId,
 				attempt: admissionAttempt,
@@ -662,7 +673,9 @@ async function main(): Promise<number> {
 	try {
 		// The worker's bash commands carry its own level as the ceiling for any pancode they start.
 		setToolEnvAutonomy(() => spec.envelope.approval.autonomy);
-		void startLoginEnvCapture();
+		// The user's login shell runs only to give a command its environment, so a run that starts none skips it. A check
+		// needs it before the command does: verify asks about an unconfined check until the capture settled.
+		if (exec.shell !== "none" || exec.checks !== "none") void startLoginEnvCapture();
 		// Slim streaming events before NDJSON serialization: pi's message_update
 		// carries the full cumulative message twice (top-level + assistantMessageEvent
 		// .partial), which reserializes quadratically on stdout. No worker-stdout

@@ -140,7 +140,8 @@ function telemetryView(elapsed: (runId: string) => string): never {
 		seeding: false,
 		runs: () => [],
 		run: (runId: string) => ({
-			row: { tokens: { display: "1.2k" } },
+			row: { tokens: { fact: { kind: "measured", value: 1200 }, display: "1.2k" } },
+			tokens: { cacheRead: { fact: { kind: "measured", value: 0 }, display: "0" } },
 			activity: { elapsed: { display: elapsed(runId) }, toolCalls: { display: "3" }, contextTokens: null },
 		}),
 	} as never;

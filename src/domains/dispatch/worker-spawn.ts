@@ -275,6 +275,16 @@ export interface SpawnOptions extends WorkerProcessOptions {
 	 * provider through `serveModelRoute` and everything else through the host's proxy under the run's child grants.
 	 */
 	isolation?: WorkerIsolationOptions;
+	/** The process {@link prelaunchNativeWorker} started for this run; one that no longer lives is replaced here. */
+	prelaunched?: PrelaunchedWorker;
+}
+
+/** A worker process that is loading its modules and waits on stdin for the spec of the run it was launched for. */
+export interface PrelaunchedWorker {
+	/** The live child, handed over once; null when it died or was discarded. */
+	take(): ChildProcess | null;
+	/** Kill it unless it was taken. */
+	discard(): void;
 }
 
 export interface WorkerIsolationOptions {
@@ -468,9 +478,11 @@ export function spawnWorkerProcess(
 	args: ReadonlyArray<string>,
 	spec: WorkerSpec,
 	opts?: WorkerProcessOptions,
+	prelaunched?: PrelaunchedWorker,
 ): SpawnedWorker {
 	const initialLine = serializeInitialStdinFrame(spec, opts?.attachHandshake, opts?.onScopedRulesDropped);
-	return attachWorkerChannel(launchWorkerChild(command, args, opts), command, args, spec, initialLine, opts);
+	const child = prelaunched?.take() ?? launchWorkerChild(command, args, opts);
+	return attachWorkerChannel(child, command, args, spec, initialLine, opts);
 }
 
 /**
@@ -1091,15 +1103,47 @@ function attachWorkerChannel(
 	};
 }
 
+/**
+ * Launch the worker process of an admitted run before its spec is built, so its module graph loads while the parent
+ * prepares. Without a spec it has no task and calls no model, and it exits once its stdin closes, so a parent that dies
+ * leaves none behind.
+ */
+export function prelaunchNativeWorker(cwd: string): PrelaunchedWorker {
+	const args = [join(resolvePackageRoot(), "dist/worker/entry.js")];
+	// A launch that fails, thrown or emitted, is replaced at the spawn, which reports the failure if it repeats.
+	const ignoreLaunchError = (): void => undefined;
+	let child: ChildProcess | null = null;
+	try {
+		child = launchWorkerChild(process.execPath, args, { cwd, env: withCompileCacheEnvironment(process.env) });
+		child.on("error", ignoreLaunchError);
+	} catch {
+		// Thrown here it would skip the release of the run's capacity lease.
+	}
+	const discard = (): void => {
+		child?.kill("SIGKILL");
+		child = null;
+	};
+	return {
+		take() {
+			const taken = child;
+			child = null;
+			if (taken?.pid === undefined || taken.exitCode !== null || taken.signalCode !== null) return null;
+			taken.off("error", ignoreLaunchError);
+			return taken;
+		},
+		discard,
+	};
+}
+
 export function spawnNativeWorker(spec: WorkerSpec, opts?: SpawnOptions): SpawnedWorker {
 	const workerEntry = opts?.workerEntryPath ?? join(resolvePackageRoot(), "dist/worker/entry.js");
 	// Forward the whole option set. Enumerating it here is what silently dropped
 	// every callback a caller passed, so the only field this function decides is
 	// the entry path it consumed and the env default.
-	const { workerEntryPath: _entryPath, isolation, ...processOptions } = opts ?? {};
+	const { workerEntryPath: _entryPath, isolation, prelaunched, ...processOptions } = opts ?? {};
 	const env = withCompileCacheEnvironment(opts?.env ?? process.env);
 	if (isolation === undefined)
-		return spawnWorkerProcess(process.execPath, [workerEntry], spec, { ...processOptions, env });
+		return spawnWorkerProcess(process.execPath, [workerEntry], spec, { ...processOptions, env }, prelaunched);
 	const cwd = opts?.cwd ?? process.cwd();
 	const compileCache = env.NODE_COMPILE_CACHE;
 	const launch = planIsolatedWorkerLaunch({

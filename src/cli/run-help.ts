@@ -275,8 +275,7 @@ tool event in the stream.
 
 /**
  * Answer `run --help`, `--status` and `--result` without loading the run command's module graph, so leaf help comes back
- * about as fast as the other leaves' and a lookup writes nothing, the compile cache included. Returns null when the
- * arguments ask for a run.
+ * about as fast as the other leaves' and a lookup writes no run state. Returns null when the arguments ask for a run.
  */
 export function answerRunHelp(args: ReadonlyArray<string>): number | null {
 	const { help, lookup } = parseRunCliArgs(args);
