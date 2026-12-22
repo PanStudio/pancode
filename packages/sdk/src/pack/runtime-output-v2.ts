@@ -182,24 +182,12 @@ export function parseExtensionOutputV2(
 	// A command answers only the operator, so it may carry more than an answer a model could read.
 	const command = origin === "command";
 	bounded(value, "runtime output", command ? RUNTIME_V2_LIMITS.commandOutputBytes : RUNTIME_V2_LIMITS.outputBytes);
-	const raw = record(value, "runtime output", [
-		"text",
-		...AMBIENT_KEYS,
-		"workspace",
-		"interview",
-		"prompt",
-		"exitCode",
-		"stderr",
-	]);
+	const raw = record(value, "runtime output", ["text", ...AMBIENT_KEYS, "workspace", "interview", "prompt"]);
 	const operator = command || origin === "action";
 	const output: ExtensionOutputV2 = {
 		text: text(raw.text, "text", command ? RUNTIME_V2_LIMITS.commandTextChars : 32768, true),
 		...ambient(raw, declaration),
 	};
-	if (raw.stderr !== undefined) {
-		if (!command) throw new Error("only a command may write stderr");
-		output.stderr = text(raw.stderr, "stderr", RUNTIME_V2_LIMITS.commandStderrChars, true);
-	}
 	if (raw.workspace !== undefined) {
 		if (!operator) throw new Error("only a command or an action may enter or leave a workspace");
 		const workspace = record(raw.workspace, "workspace", ["enter", "leave"]);
@@ -224,13 +212,6 @@ export function parseExtensionOutputV2(
 	if (raw.interview !== undefined) {
 		if (!operator) throw new Error("only a command, an action or a tool may start an interview");
 		output.interview = interview(raw.interview, declaration);
-	}
-	if (raw.exitCode !== undefined) {
-		if (origin !== "command") throw new Error("only a command may set an exit code");
-		const code = raw.exitCode;
-		if (typeof code !== "number" || !Number.isInteger(code) || code < 0 || code > 125)
-			throw new Error("exitCode must be a whole number from 0 to 125");
-		output.exitCode = code;
 	}
 	return output;
 }

@@ -114,7 +114,6 @@ Project and hub:
   pancode programs|interop     pinned programs, external coding agents
   pancode semantic             search
   pancode report|usage         reports to the maintainers, cross-session usage facts
-  pancode <verb> [--json]      a verb an installed extension declares; built-in names always win
 
 Interactive options:
   --persist  Keep the full terminal running after disconnect (Linux with herdr). Return with pancode session reattach <id>.
@@ -407,7 +406,7 @@ async function main(argv: string[]): Promise<number> {
 		});
 	}
 
-	return dispatch(subcommand, subArgs, bootOptions, bootFlags);
+	return dispatch(subcommand, subArgs, bootOptions);
 }
 
 /**
@@ -814,12 +813,7 @@ function isCommandToken(token: string): boolean {
  * Route a subcommand to its registered handler, importing only that command's
  * module. Unknown names fail before loading any command graph.
  */
-async function dispatch(
-	subcommand: string,
-	subArgs: string[],
-	bootOptions: CliBootOptions,
-	bootFlags: ReadonlyArray<string>,
-): Promise<number> {
+async function dispatch(subcommand: string, subArgs: string[], bootOptions: CliBootOptions): Promise<number> {
 	const entry = COMMAND_HANDLERS.get(subcommand);
 	if (entry) {
 		installHumanStdoutHandler(subcommand, subArgs);
@@ -834,16 +828,6 @@ async function dispatch(
 	}
 	// Task text where a command belongs (`pancode "fix the bug"`) is the common bare-text mistake.
 	const bareText = /\s/.test(subcommand.trim());
-	// Built-in names always win; an installed extension's verb answers only a name nothing else claims.
-	if (!bareText && /^[a-z][a-z0-9-]*$/u.test(subcommand)) {
-		installHumanStdoutHandler(subcommand, subArgs);
-		const code = await (await import("./extensions.js")).runPackVerb(
-			subcommand,
-			subArgs,
-			formatUnhonoredBootFlag(subcommand, bootFlags),
-		);
-		if (code !== null) return code;
-	}
 	printError(
 		bareText
 			? `unknown subcommand: ${subcommand}; for one headless task use pancode run "<task>"`

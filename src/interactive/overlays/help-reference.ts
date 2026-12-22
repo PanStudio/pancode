@@ -126,44 +126,42 @@ export function openHelpOverlay(
 	// skin change repaints the chip instead of showing the colors of the skin
 	// the help was built under.
 	const extensionItems = (): ListOverlayItem[] =>
-		displaySafe(extensionCommands.filter((row) => !(row.alias !== undefined && !row.available))).map(
-			(row): ListOverlayItem => {
-				// The row is one line; the pane's Does fact keeps the description's lines.
-				const summary = sanitizeCallTargetText(row.description);
-				picks.set(`extension:${row.invocation}`, `/${row.invocation}`);
-				const facts = (width: number, withDescription: boolean): string[] => {
-					const theme = pancodeTheme();
-					const rows: Fact[] = [
-						...(withDescription ? [{ label: "Does", value: row.description }] : []),
-						{ label: "Owner", value: `${row.extensionId} (${row.scope} scope), operator generation ${row.generation}` },
-						{
-							label: "Status",
-							value: row.available
-								? statusChip(theme, "ok", "ready; runs installed operator code and its results stay local to you")
-								: statusChip(theme, "warning", row.reason ?? "runtime unavailable"),
-						},
-					];
-					return factRows(theme, rows, width, FACT_OPTIONS);
-				};
-				return {
-					id: `extension:${row.invocation}`,
-					label: `/${row.invocation}  ${summary}`,
-					cells: { lead: `/${row.invocation}`, text: described() ? summary : "" },
-					group: "Operator extensions",
-					get meta() {
-						return row.available
-							? statusChip(pancodeTheme(), "ok", "ready")
-							: statusChip(pancodeTheme(), "warning", "unavailable");
+		displaySafe(extensionCommands).map((row): ListOverlayItem => {
+			// The row is one line; the pane's Does fact keeps the description's lines.
+			const summary = sanitizeCallTargetText(row.description);
+			picks.set(`extension:${row.invocation}`, `/${row.invocation}`);
+			const facts = (width: number, withDescription: boolean): string[] => {
+				const theme = pancodeTheme();
+				const rows: Fact[] = [
+					...(withDescription ? [{ label: "Does", value: row.description }] : []),
+					{ label: "Owner", value: `${row.extensionId} (${row.scope} scope), operator generation ${row.generation}` },
+					{
+						label: "Status",
+						value: row.available
+							? statusChip(theme, "ok", "ready; runs installed operator code and its results stay local to you")
+							: statusChip(theme, "warning", row.reason ?? "runtime unavailable"),
 					},
-					// The row states the summary from standard up, so the facts under the list leave it out.
-					facts: (width) => facts(width, !described()),
-					...detailWithHead((width) => ({
-						head: [titleRow(pancodeTheme(), `/${row.invocation}`, width, { meta: "operator extension" })],
-						rest: facts(width, true),
-					})),
-				};
-			},
-		);
+				];
+				return factRows(theme, rows, width, FACT_OPTIONS);
+			};
+			return {
+				id: `extension:${row.invocation}`,
+				label: `/${row.invocation}  ${summary}`,
+				cells: { lead: `/${row.invocation}`, text: described() ? summary : "" },
+				group: "Operator extensions",
+				get meta() {
+					return row.available
+						? statusChip(pancodeTheme(), "ok", "ready")
+						: statusChip(pancodeTheme(), "warning", "unavailable");
+				},
+				// The row states the summary from standard up, so the facts under the list leave it out.
+				facts: (width) => facts(width, !described()),
+				...detailWithHead((width) => ({
+					head: [titleRow(pancodeTheme(), `/${row.invocation}`, width, { meta: "operator extension" })],
+					rest: facts(width, true),
+				})),
+			};
+		});
 
 	// A plugin's prompts are commands the palette offers, so help finds them too
 	// (WTF-P F11). A name an extension command took over is listed once, as that command.

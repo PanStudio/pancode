@@ -13,15 +13,12 @@ import type {
 	ExtensionBinaryDownload,
 	ExtensionBinaryPlatform,
 	ExtensionCapabilityEnvelope,
-	ExtensionCliPathDeclaration,
-	ExtensionCliVerbDeclaration,
 	ExtensionCommandDeclarationV2,
 	ExtensionConfigField,
 	ExtensionHookDeclaration,
 	ExtensionKeyDeclaration,
 	ExtensionModelServiceDeclaration,
 	ExtensionPermissionsDeclaration,
-	ExtensionRunsServiceDeclaration,
 	ExtensionRuntimeDeclarationV2,
 	ExtensionRuntimeToolDeclaration,
 	ExtensionSlot,
@@ -58,8 +55,6 @@ export const RUNTIME_V2_LIMITS = {
 	outputBytes: 256 * 1024,
 	/** Text a command answers the operator with; a tool, hook or observation keeps 32768 chars under `outputBytes`. */
 	commandTextChars: 1024 * 1024,
-	/** A command's `stderr` diagnostics. */
-	commandStderrChars: 64 * 1024,
 	/** A command's whole answer, which only the operator reads. */
 	commandOutputBytes: 1280 * 1024,
 	messageBytes: 320 * 1024,
@@ -90,14 +85,6 @@ export const RUNTIME_V2_LIMITS = {
 	blobGetBytes: 192 * 1024,
 	blobListLimit: 500,
 	blobNoteChars: 1000,
-	/** A `long` command's deadline: it drives headless runs that may take a working day. */
-	longCommandMsMax: 86_400_000,
-	runsConcurrentMax: 8,
-	runTimeoutSecondsMax: 86_400,
-	runCostUsdMax: 1000,
-	cliVerbs: 4,
-	/** Path flags one verb may declare. */
-	cliPaths: 8,
 	/** Pinned programs one package may run outside the sandbox. */
 	binaries: 2,
 	binaryEnvKeys: 8,
@@ -227,34 +214,18 @@ function duration(value: unknown, path: string): number {
 
 function parseCommands(value: unknown, policy: ManifestKeyPolicy): ExtensionCommandDeclarationV2[] {
 	const names = new Set<string>();
-	const aliases = new Set<string>();
 	return list(value, "runtime.commands", RUNTIME_V2_LIMITS.commands).map((item, index) => {
 		const path = `runtime.commands[${index}]`;
-		const raw = record(item, path, ["name", "description", "timeoutMs", "replaces", "long", "alias"], policy);
+		const raw = record(item, path, ["name", "description", "timeoutMs", "replaces"], policy);
 		const name = named(raw.name, `${path}.name`, COMMAND_NAME, 40);
 		if (names.has(name)) fail(`${path}.name`, `repeats '${name}'`);
 		names.add(name);
-		const long = flag(raw.long, `${path}.long`, false);
 		const command: ExtensionCommandDeclarationV2 = {
 			name,
 			description: text(raw.description, `${path}.description`, 240),
-			timeoutMs: milliseconds(
-				raw.timeoutMs,
-				`${path}.timeoutMs`,
-				RUNTIME_LIMITS.commandMs,
-				100,
-				long ? RUNTIME_V2_LIMITS.longCommandMsMax : 300000,
-			),
+			timeoutMs: milliseconds(raw.timeoutMs, `${path}.timeoutMs`, RUNTIME_LIMITS.commandMs, 100, 300000),
 		};
 		if (raw.replaces !== undefined) command.replaces = choice(raw.replaces, `${path}.replaces`, ["prompt"]);
-		if (long) command.long = true;
-		if (raw.alias !== undefined) {
-			if (command.replaces !== undefined) fail(`${path}.alias`, "cannot be set on a command that takes over a prompt");
-			const alias = named(raw.alias, `${path}.alias`, COMMAND_NAME, 40);
-			if (aliases.has(alias)) fail(`${path}.alias`, `repeats '${alias}'`);
-			aliases.add(alias);
-			command.alias = alias;
-		}
 		return command;
 	});
 }
@@ -606,70 +577,6 @@ function parseStoreService(value: unknown, policy: ManifestKeyPolicy): Extension
 	return { read, write };
 }
 
-function parseRunsService(value: unknown, policy: ManifestKeyPolicy): ExtensionRunsServiceDeclaration | undefined {
-	if (value === undefined) return undefined;
-	const path = "runtime.services.runs";
-	const raw = record(value, path, ["maxConcurrent", "autonomy", "maxCostUsd", "maxTimeoutSeconds", "commands"], policy);
-	const autonomy = choices(raw.autonomy ?? ["default"], `${path}.autonomy`, ["default", "yolo"] as const);
-	if (!autonomy.includes("default")) autonomy.unshift("default");
-	let maxCostUsd: number | null = null;
-	if (raw.maxCostUsd !== undefined && raw.maxCostUsd !== null) {
-		const cost = raw.maxCostUsd;
-		if (typeof cost !== "number" || !Number.isFinite(cost) || cost <= 0 || cost > RUNTIME_V2_LIMITS.runCostUsdMax)
-			fail(`${path}.maxCostUsd`, `must be a number above 0 and at most ${RUNTIME_V2_LIMITS.runCostUsdMax}`);
-		maxCostUsd = cost;
-	}
-	return {
-		maxConcurrent: tokens(raw.maxConcurrent ?? 1, `${path}.maxConcurrent`, RUNTIME_V2_LIMITS.runsConcurrentMax),
-		autonomy,
-		maxCostUsd,
-		maxTimeoutSeconds: tokens(raw.maxTimeoutSeconds, `${path}.maxTimeoutSeconds`, RUNTIME_V2_LIMITS.runTimeoutSecondsMax),
-		...(flag(raw.commands, `${path}.commands`, false) ? { commands: true as const } : {}),
-	};
-}
-
-function parseCliVerbs(
-	value: unknown,
-	commands: readonly ExtensionCommandDeclarationV2[],
-	policy: ManifestKeyPolicy,
-): ExtensionCliVerbDeclaration[] {
-	const verbs = new Set<string>();
-	return list(value, "runtime.cli", RUNTIME_V2_LIMITS.cliVerbs).map((item, index) => {
-		const path = `runtime.cli[${index}]`;
-		const raw = record(item, path, ["verb", "command", "summary", "paths"], policy);
-		const verb = named(raw.verb, `${path}.verb`, /^[a-z][a-z0-9-]*$/, 32);
-		if (verbs.has(verb)) fail(`${path}.verb`, `repeats '${verb}'`);
-		verbs.add(verb);
-		const command = named(raw.command, `${path}.command`, /^[a-z][a-z0-9_-]*$/, 40);
-		if (!commands.some((entry) => entry.name === command && entry.replaces === undefined))
-			fail(`${path}.command`, `names no command '${command}' of this package`);
-		const paths = parseCliPaths(raw.paths, `${path}.paths`, policy);
-		return {
-			verb,
-			command,
-			summary: text(raw.summary, `${path}.summary`, 120),
-			...(paths.length > 0 ? { paths } : {}),
-		};
-	});
-}
-
-/** The flags `--cwd`, `--json` and `--help` keep their meaning for every verb, so none names a granted path. */
-const RESERVED_PATH_FLAGS = new Set(["--cwd", "--json", "--help"]);
-
-function parseCliPaths(value: unknown, path: string, policy: ManifestKeyPolicy): ExtensionCliPathDeclaration[] {
-	if (value === undefined) return [];
-	const flags = new Set<string>();
-	return list(value, path, RUNTIME_V2_LIMITS.cliPaths).map((item, index) => {
-		const at = `${path}[${index}]`;
-		const raw = record(item, at, ["flag", "access"], policy);
-		const flag = named(raw.flag, `${at}.flag`, /^--[a-z][a-z0-9-]*$/, 34);
-		if (RESERVED_PATH_FLAGS.has(flag)) fail(`${at}.flag`, `${flag} cannot name a path grant`);
-		if (flags.has(flag)) fail(`${at}.flag`, `repeats '${flag}'`);
-		flags.add(flag);
-		return { flag, access: choice(raw.access, `${at}.access`, ["read", "write"] as const) };
-	});
-}
-
 export function parseExtensionRuntimeV2(
 	value: unknown,
 	policy: ManifestKeyPolicy = new ManifestKeyPolicy(),
@@ -693,7 +600,6 @@ export function parseExtensionRuntimeV2(
 			"state",
 			"services",
 			"config",
-			"cli",
 			"binaries",
 			"keys",
 		],
@@ -707,21 +613,10 @@ export function parseExtensionRuntimeV2(
 		containedPath(glob, `runtime.watch[${index}]`),
 	);
 	if (new Set(watch).size !== watch.length) fail("runtime.watch", "lists a glob twice");
-	const state = record(raw.state ?? {}, "runtime.state", ["session", "store", "project"], policy);
-	const services = record(
-		raw.services ?? {},
-		"runtime.services",
-		["embedding", "model", "store", "runs", "worktrees", "verify", "claims"],
-		policy,
-	);
+	const state = record(raw.state ?? {}, "runtime.state", ["session", "store"], policy);
+	const services = record(raw.services ?? {}, "runtime.services", ["embedding", "model", "store"], policy);
 	const model = parseModelService(services.model, policy);
 	const store = parseStoreService(services.store, policy);
-	const runs = parseRunsService(services.runs, policy);
-	const worktrees = flag(services.worktrees, "runtime.services.worktrees", false);
-	const verify = flag(services.verify, "runtime.services.verify", false);
-	const claims = flag(services.claims, "runtime.services.claims", false);
-	const commands = parseCommands(raw.commands, policy);
-	const cli = parseCliVerbs(raw.cli, commands, policy);
 	const tools = parseTools(raw.tools, policy);
 	const promote = parsePromote(raw.promote, tools);
 	const binaries = parseBinaries(raw.binaries, policy);
@@ -729,7 +624,7 @@ export function parseExtensionRuntimeV2(
 	const declaration: ExtensionRuntimeDeclarationV2 = {
 		api: 2,
 		entrypoint,
-		commands,
+		commands: parseCommands(raw.commands, policy),
 		...parseEvents(raw.events, policy),
 		watch,
 		hooks: parseHooks(raw.hooks, policy),
@@ -742,19 +637,13 @@ export function parseExtensionRuntimeV2(
 		state: {
 			session: flag(state.session, "runtime.state.session", false),
 			store: flag(state.store, "runtime.state.store", false),
-			project: flag(state.project, "runtime.state.project", false),
 		},
 		services: {
 			embedding: flag(services.embedding, "runtime.services.embedding", false),
 			...(model !== undefined ? { model } : {}),
 			...(store !== undefined ? { store } : {}),
-			...(runs !== undefined ? { runs } : {}),
-			...(worktrees ? { worktrees } : {}),
-			...(verify ? { verify } : {}),
-			...(claims ? { claims } : {}),
 		},
 		config: parseConfig(raw.config, policy),
-		...(cli.length > 0 ? { cli } : {}),
 		...(binaries.length > 0 ? { binaries } : {}),
 		...(keys.length > 0 ? { keys } : {}),
 	};
@@ -767,10 +656,6 @@ export function parseExtensionRuntimeV2(
 	);
 	if (usesWorkspaceEvents && declaration.workspaces.length === 0)
 		fail("runtime.events", "names a workspace event but the package declares no workspace");
-	for (const [index, command] of commands.entries())
-		if (command.long && runs === undefined)
-			fail(`runtime.commands[${index}].long`, "needs runtime.services.runs: a long command drives headless runs");
-	if (claims && !verify) fail("runtime.services.claims", "needs runtime.services.verify: a claim comes from a check");
 	const writesBeyondStore = declaration.permissions.fs.write.some((root) => root !== "store");
 	for (const [index, tool] of declaration.tools.entries()) {
 		if (tool.actionClass === "read" && (declaration.permissions.exec || writesBeyondStore || binaries.length > 0))
@@ -803,21 +688,11 @@ export function capabilityEnvelope(
 				.filter((command) => command.replaces === "prompt")
 				.map((command) => `${plugin}:${command.name}`)
 		: [];
-	const aliases = declaration.commands.flatMap((command) => (command.alias === undefined ? [] : [command.alias]));
 	const binaries = declaration.binaries ?? [];
 	return {
 		commands: declaration.commands.map((command) => command.name),
 		...(takesOver.length > 0 ? { takesOver } : {}),
-		...(declaration.state.session || declaration.state.store || declaration.state.project
-			? {
-					state: {
-						session: declaration.state.session,
-						store: declaration.state.store,
-						// Only when declared, so an envelope approved before project state existed keeps its digest.
-						...(declaration.state.project ? { project: true } : {}),
-					},
-				}
-			: {}),
+		...(declaration.state.session || declaration.state.store ? { state: declaration.state } : {}),
 		...(hasService(declaration.services) ? { services: declaration.services } : {}),
 		events: declaration.events,
 		...(declaration.tickMs !== undefined ? { tickMs: declaration.tickMs } : {}),
@@ -834,19 +709,6 @@ export function capabilityEnvelope(
 		})),
 		access: declaration.access,
 		permissions: declaration.permissions,
-		...(declaration.commands.some((command) => command.long)
-			? { long: declaration.commands.filter((command) => command.long).map((command) => command.name) }
-			: {}),
-		...(declaration.cli !== undefined
-			? {
-					cli: declaration.cli.map(({ verb, command, paths }) => ({
-						verb,
-						command,
-						...(paths !== undefined ? { paths } : {}),
-					})),
-				}
-			: {}),
-		...(aliases.length > 0 ? { aliases } : {}),
 		...(binaries.length > 0
 			? {
 					binaries: binaries.map((binary) => ({
@@ -873,34 +735,7 @@ export function capabilityEnvelope(
 }
 
 function hasService(services: ExtensionRuntimeDeclarationV2["services"]): boolean {
-	return (
-		services !== undefined &&
-		(services.embedding ||
-			services.model !== undefined ||
-			services.store !== undefined ||
-			services.runs !== undefined ||
-			services.worktrees === true ||
-			services.verify === true ||
-			services.claims === true)
-	);
-}
-
-/** What the run service lets a package do, for the consent card. */
-export function runsCeilingText(runs: ExtensionRunsServiceDeclaration): string {
-	return [
-		`${runs.maxConcurrent} at a time`,
-		`up to ${runs.maxTimeoutSeconds}s each`,
-		runs.maxCostUsd === null ? "no spend ceiling" : `at most $${runs.maxCostUsd} each`,
-		...(runs.autonomy.includes("yolo") ? ["yolo autonomy when contained"] : []),
-		...(runs.commands === true ? ["installed extensions' commands"] : []),
-	].join(", ");
-}
-
-/** A verb's path flags, for the consent card and its growth: `pancode <verb> --<flag> (read|write)`. */
-export function cliPathGrantTexts(cli: ReadonlyArray<Pick<ExtensionCliVerbDeclaration, "verb" | "paths">>): string[] {
-	return cli.flatMap((entry) =>
-		(entry.paths ?? []).map((grant) => `pancode ${entry.verb} ${grant.flag} (${grant.access})`),
-	);
+	return services !== undefined && (services.embedding || services.model !== undefined || services.store !== undefined);
 }
 
 /** Order-insensitive form: reordering a manifest list never changes the digest. */
@@ -1009,14 +844,8 @@ export function envelopeGrowth(approved: ExtensionCapabilityEnvelope, next: Exte
 	push("new commands", added(approved.commands, next.commands));
 	push("takes over prompts", added(approved.takesOver ?? [], next.takesOver ?? []));
 	push(
-		"claims bare commands",
-		added(approved.aliases ?? [], next.aliases ?? []).map((name) => `/${name}`),
-	);
-	push(
 		"keeps host state",
-		(["session", "store", "project"] as const).filter(
-			(kind) => next.state?.[kind] === true && approved.state?.[kind] !== true,
-		),
+		(["session", "store"] as const).filter((kind) => next.state?.[kind] === true && approved.state?.[kind] !== true),
 	);
 	if (next.services?.embedding && !approved.services?.embedding)
 		growth.push("may request embeddings from the configured model");
@@ -1041,35 +870,6 @@ export function envelopeGrowth(approved: ExtensionCapabilityEnvelope, next: Exte
 		push("reads store tags", added(readable, store.read));
 		push("writes store tags", added(approvedStore?.write ?? [], store.write));
 	}
-	const runs = next.services?.runs;
-	const approvedRuns = approved.services?.runs;
-	if (runs && !approvedRuns) growth.push(`may start headless PanCode runs (${runsCeilingText(runs)})`);
-	else if (runs && approvedRuns) {
-		const wider =
-			runs.maxConcurrent > approvedRuns.maxConcurrent ||
-			runs.maxTimeoutSeconds > approvedRuns.maxTimeoutSeconds ||
-			(approvedRuns.maxCostUsd !== null && (runs.maxCostUsd === null || runs.maxCostUsd > approvedRuns.maxCostUsd)) ||
-			added(approvedRuns.autonomy, runs.autonomy).length > 0 ||
-			(runs.commands === true && approvedRuns.commands !== true);
-		if (wider) growth.push(`wider headless runs (${runsCeilingText(runs)}; approved ${runsCeilingText(approvedRuns)})`);
-	}
-	if (next.services?.worktrees && !approved.services?.worktrees)
-		growth.push("may create git worktrees and branches under refs/heads/pancode/ of the workspace's repository");
-	if (next.services?.verify && !approved.services?.verify) growth.push("may run the project's declared checks");
-	if (next.services?.claims && !approved.services?.claims)
-		growth.push("may record hypotheses and claims for the project");
-	push("long-running commands", added(approved.long ?? [], next.long ?? []));
-	push(
-		"top-level verbs",
-		added(
-			(approved.cli ?? []).map((entry) => `${entry.verb} -> ${entry.command}`),
-			(next.cli ?? []).map((entry) => `${entry.verb} -> ${entry.command}`),
-		),
-	);
-	push(
-		"paths named on the command line",
-		added(cliPathGrantTexts(approved.cli ?? []), cliPathGrantTexts(next.cli ?? [])),
-	);
 	for (const binary of next.binaries ?? []) {
 		const prior = approved.binaries?.find((entry) => entry.name === binary.name);
 		if (!prior) {

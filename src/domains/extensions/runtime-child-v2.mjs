@@ -17,8 +17,6 @@ const interviews = new Map();
 const disposers = [];
 /** Host requests in flight, by id. A v2 runtime may hold several at once. */
 const requests = new Map();
-/** Requests the operator interrupted: their handlers see `ctx.signal` abort and still answer. */
-const interrupted = new Set();
 /** This runtime's own calls to host-held state and store, by id. */
 const calls = new Map();
 let identity;
@@ -57,9 +55,6 @@ function keyValue(scope, declared) {
 let state;
 let store;
 let storeDir;
-let projectDir;
-/** The paths the operator named on a `pancode <verb>` command line; commands only. */
-let paths;
 /** Request caps the host sent with `init`; the host checks every request again. */
 let limits = {};
 
@@ -140,102 +135,6 @@ function blobs(parentRequestId) {
 		put: (tag, blob, sourcePath, opts = {}) =>
 			run({ op: "put", tag, blob, sourcePath, ...(opts.note !== undefined ? { note: opts.note } : {}) }),
 	});
-}
-
-/** The run, worktree, verify and claims services: the host validates every argument, so these only shape the call. */
-function service(kind, parentRequestId) {
-	return (op, payload = {}) => call(kind, { request: { ...payload, op }, parentRequestId });
-}
-function runs(parentRequestId) {
-	const run = service("runs", parentRequestId);
-	return Object.freeze({
-		start: (request) => run("start", { run: request }),
-		frames: (id, opts = {}) => run("frames", { id, ...opts }),
-		wait: (id) => run("wait", { id }),
-		cancel: (id) => run("cancel", { id }),
-		refusal: (opts = {}) => run("refusal", opts),
-		digest: (id) => run("digest", { id }),
-		...(declaration.services.runs.commands === true
-			? { command: (request) => run("command", { command: request }) }
-			: {}),
-	});
-}
-function worktrees(parentRequestId) {
-	const run = service("worktrees", parentRequestId);
-	return Object.freeze({
-		create: (opts = {}) => run("create", opts),
-		list: () => run("list"),
-		remove: (id) => run("remove", { id }),
-		git: (place, args) => run("git", { place, args }),
-		checkout: (id, commit) => run("checkout", { id, commit }),
-		clean: (id, opts = {}) => run("clean", { id, ...opts }),
-		copy: (id, paths) => run("copy", { id, paths }),
-		commit: (id, message, opts = {}) => run("commit", { id, message, ...opts }),
-		refs: Object.freeze({
-			get: (name) => run("refs.get", { name }),
-			create: (name, commit) => run("refs.create", { name, commit }),
-			swap: (name, to, from, message) => run("refs.swap", { name, to, from, message }),
-			delete: (name, expectedCommit) => run("refs.delete", { name, expectedCommit }),
-		}),
-	});
-}
-function verify(parentRequestId) {
-	const run = service("verify", parentRequestId);
-	return Object.freeze({
-		list: (place) => run("list", place === undefined ? {} : { place }),
-		resolve: (id, place) => run("resolve", { id, ...(place === undefined ? {} : { place }) }),
-		check: (id, place) => run("check", { id, ...(place === undefined ? {} : { place }) }),
-		measure: (id, metric, place) => run("measure", { id, metric, ...(place === undefined ? {} : { place }) }),
-	});
-}
-function claims(parentRequestId) {
-	const run = service("claims", parentRequestId);
-	return Object.freeze({
-		hypotheses: (name, slate) => run("hypotheses", { name, slate }),
-		begin: (id, checks) => run("begin", { run: id, checks }),
-		finish: (id, outcomes, opts = {}) => run("finish", { run: id, outcomes, ...opts }),
-		read: (opts = {}) => run("read", opts),
-	});
-}
-/** A request's progress line still waiting on the rate limit, sent before the request answers. */
-const progressFlushes = new Map();
-/** One line at a time, at most four a second: the latest line wins, so a busy loop never floods the IPC. */
-function progress(requestId) {
-	let last = Number.NEGATIVE_INFINITY;
-	let pending;
-	let timer;
-	const flush = () => {
-		timer = undefined;
-		last = performance.now();
-		if (requests.has(requestId)) send({ kind: "progress", id: requestId, text: pending });
-	};
-	progressFlushes.set(requestId, () => {
-		if (timer === undefined) return;
-		clearTimeout(timer);
-		flush();
-	});
-	return (text) => {
-		pending = String(text).replace(/\s+/gu, " ").slice(0, 200);
-		if (timer !== undefined) return;
-		const wait = 250 - (performance.now() - last);
-		if (wait <= 0) flush();
-		else timer = setTimeout(flush, wait);
-	};
-}
-function operatorServices(message) {
-	if (message.kind !== "command" && message.kind !== "action") return {};
-	const services = declaration.services ?? {};
-	const long =
-		message.kind === "command" && declaration.commands.some((entry) => entry.name === message.name && entry.long);
-	return {
-		...(message.kind === "command" && paths !== undefined ? { paths } : {}),
-		yaml: (text) => call("yaml", { value: text, parentRequestId: message.id }),
-		...(services.runs ? { runs: runs(message.id) } : {}),
-		...(services.worktrees ? { worktrees: worktrees(message.id) } : {}),
-		...(services.verify ? { verify: verify(message.id) } : {}),
-		...(services.claims ? { claims: claims(message.id) } : {}),
-		...(long ? { progress: progress(message.id) } : {}),
-	};
 }
 
 function binaries(parentRequestId) {
@@ -320,8 +219,6 @@ async function initialize(message) {
 	});
 	limits = Object.freeze({ ...message.limits });
 	if (typeof message.storeDir === "string") storeDir = message.storeDir;
-	if (typeof message.projectDir === "string") projectDir = message.projectDir;
-	if (Array.isArray(message.paths)) paths = Object.freeze(message.paths.map((grant) => Object.freeze({ ...grant })));
 	state = keyValue("state", declaration.state.session === true);
 	store = keyValue("store", declaration.state.store === true);
 	const registration = createRuntimeRegistration(
@@ -391,32 +288,20 @@ async function serve(message) {
 			: {}),
 		...(declaration.services?.store ? { blobs: blobs(message.id) } : {}),
 		...(storeDir !== undefined ? { storeDir } : {}),
-		...(projectDir !== undefined ? { projectDir } : {}),
-		...(message.kind === "command" && Array.isArray(message.argv) ? { argv: Object.freeze([...message.argv]) } : {}),
 		...(declaration.binaries?.length ? { binaries: binaries(message.id) } : {}),
 		...(declaration.services?.pane ? { pane: pane(message.id) } : {}),
-		...operatorServices(message),
 	});
-	// An interrupted request still owes its answer; a cancelled one does not.
-	const answers = () => !disposing && (!controller.signal.aborted || interrupted.has(message.id));
+	const answers = () => !disposing && !controller.signal.aborted;
 	const input =
 		message.kind === "command" ? message.args : message.kind === "tool" ? message.input : Object.freeze(message.event);
 	try {
 		const output = await handler(input, context);
 		// A cancelled request has no authority; its late answer is dropped here and again by the host.
-		if (answers()) {
-			progressFlushes.get(message.id)?.();
-			send({ kind: "result", id: message.id, output: output ?? null });
-		}
+		if (answers()) send({ kind: "result", id: message.id, output: output ?? null });
 	} catch (error) {
-		if (answers()) {
-			progressFlushes.get(message.id)?.();
-			send({ kind: "error", id: message.id, error: errorText(error) });
-		}
+		if (answers()) send({ kind: "error", id: message.id, error: errorText(error) });
 	} finally {
-		progressFlushes.delete(message.id);
 		requests.delete(message.id);
-		interrupted.delete(message.id);
 	}
 }
 
@@ -438,13 +323,7 @@ process.on("message", async (message) => {
 				await dispose(message.reason);
 				return;
 			case "cancel":
-				interrupted.delete(message.id);
 				requests.get(message.id)?.abort();
-				return;
-			case "interrupt":
-				if (!requests.has(message.id)) return;
-				interrupted.add(message.id);
-				requests.get(message.id).abort();
 				return;
 			case "snapshot":
 				snapshot = Object.freeze(message.snapshot);

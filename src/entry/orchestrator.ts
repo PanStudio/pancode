@@ -83,7 +83,6 @@ import {
 } from "../session-control/model-session-replay.js";
 import {
 	BUILTIN_SLASH_COMMANDS,
-	BUILTIN_SLASH_NAMES,
 	formatExtensionReloadNotice,
 	parseSlashCommand,
 } from "../session-control/slash-commands.js";
@@ -366,7 +365,6 @@ export async function bootOrchestrator(options: BootOptions = {}): Promise<BootR
 		bindAcpHandoff,
 		buildBanner,
 		BUILTIN_SLASH_COMMANDS,
-		BUILTIN_SLASH_NAMES,
 		callReadWidth,
 		callRepeatsAsRead,
 		clampThinkingLevel,

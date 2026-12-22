@@ -43,11 +43,6 @@ export function resolveExtensionLine(
 	// A loaded prompt of the same name keeps it; expansion answers that line.
 	const lower = token.toLowerCase();
 	if (prompts.some((ref) => ref.name.toLowerCase() === lower)) return null;
-	const alias = rows.find((candidate) => candidate.alias !== undefined && candidate.invocation === token);
-	if (alias)
-		return alias.available
-			? { kind: "run", token, args, extensionId: alias.extensionId, takeover: false }
-			: { kind: "refuse", settling: alias.transient === true, message: alias.reason ?? `/${token} is not available` };
 	if (!isExtensionCommandToken(token)) return null;
 	const row = rows.find((candidate) => candidate.invocation === token);
 	if (!row?.available)

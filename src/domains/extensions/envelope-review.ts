@@ -8,14 +8,7 @@
  */
 
 import type { ExtensionCapabilityEnvelope } from "@pancode/sdk/pack";
-import {
-	capabilityEnvelope,
-	cliPathGrantTexts,
-	envelopeDigest,
-	envelopeGrowth,
-	hookPowers,
-	runsCeilingText,
-} from "@pancode/sdk/pack";
+import { capabilityEnvelope, envelopeDigest, envelopeGrowth, hookPowers } from "@pancode/sdk/pack";
 import { loadManifestFromRoot } from "./discovery.js";
 import { extensionInvocation } from "./operator-commands.js";
 
@@ -43,7 +36,7 @@ export function envelopeLines(envelope: ExtensionCapabilityEnvelope, extensionId
 		...(envelope.takesOver ? [`Takes over prompts: ${list(envelope.takesOver.map((name) => `/${name}`))}`] : []),
 		...(envelope.state
 			? [
-					`Kept by the host: ${list([...(envelope.state.session ? ["session state"] : []), ...(envelope.state.store ? ["cross-session store"] : []), ...(envelope.state.project ? [`project data in .pancode/data/${extensionId ?? "<id>"}/`] : [])])}`,
+					`Kept by the host: ${list([...(envelope.state.session ? ["session state"] : []), ...(envelope.state.store ? ["cross-session store"] : [])])}`,
 				]
 			: []),
 		...(envelope.services?.embedding ? ["Host services: embedding requests to the configured model"] : []),
@@ -56,23 +49,6 @@ export function envelopeLines(envelope: ExtensionCapabilityEnvelope, extensionId
 			? [
 					`Store tags: reads ${list([...envelope.services.store.read, ...envelope.services.store.write])}; writes ${list(envelope.services.store.write)}; never in fleet worker hooks`,
 				]
-			: []),
-		...(envelope.services?.runs
-			? [`Headless runs from its commands: ${runsCeilingText(envelope.services.runs)}; ended with the command`]
-			: []),
-		...(envelope.services?.worktrees
-			? ["Git worktrees: may create worktrees and branches under refs/heads/pancode/ in this repository"]
-			: []),
-		...(envelope.services?.verify ? ["Verification: may run this project's configured checks"] : []),
-		...(envelope.services?.claims
-			? ["Claims: may record hypotheses and verified claims in the project's claims ledger"]
-			: []),
-		...(envelope.long?.length ? [`Long-running commands (up to 24 hours): ${list(envelope.long)}`] : []),
-		...(envelope.cli?.length
-			? [`Top-level verbs: ${list(envelope.cli.map((verb) => `pancode ${verb.verb} (${verb.command})`))}`]
-			: []),
-		...(envelope.cli !== undefined && cliPathGrantTexts(envelope.cli).length > 0
-			? [`Paths you name on the command line, opened for that invocation: ${list(cliPathGrantTexts(envelope.cli))}`]
 			: []),
 		`Events: ${list([...envelope.events, ...(envelope.tickMs !== undefined ? [`tick ${envelope.tickMs / 1000}s`] : [])])}`,
 		`Hooks: ${list(hooks)}`,
@@ -91,7 +67,6 @@ export function envelopeLines(envelope: ExtensionCapabilityEnvelope, extensionId
 				.join("; ")}`,
 		);
 	if (envelope.watch.length > 0) lines.push(`Watches: ${envelope.watch.join(", ")}`);
-	if (envelope.aliases) lines.push(`Claims: ${list(envelope.aliases.map((name) => `/${name}`))}`);
 	if (envelope.keys)
 		lines.push(`Keys: ${list(envelope.keys.map((binding) => `${formatAltKey(binding.key)} runs ${binding.label}`))}`);
 	for (const binary of envelope.binaries ?? [])

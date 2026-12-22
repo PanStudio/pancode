@@ -41,9 +41,6 @@ export type OperatorExtensionsOptions = Pick<
 	| "stateDir"
 	| "surface"
 	| "pruneOrphanedSessionState"
-	| "work"
-	| "grants"
-	| "builtinCommandNames"
 > & {
 	embed?: (request: ExtensionEmbeddingRequest, signal: AbortSignal, workspace: string) => Promise<EmbeddingResponse>;
 	/** See `OperatorRuntimeV2Options.services`. */
@@ -141,10 +138,8 @@ export class OperatorExtensions {
 		args: string,
 		promptNames: ReadonlyArray<string | PromptRef> = [],
 		signal?: AbortSignal,
-		progress?: (text: string) => void,
-		options: { argv?: ReadonlyArray<string>; interrupt?: AbortSignal } = {},
 	): Promise<ExtensionOutputV2> {
-		return this.v2.invoke(invocation, args, promptNames, signal, progress, options);
+		return this.v2.invoke(invocation, args, promptNames, signal);
 	}
 	observeV2(observation: ExtensionObservationV2): void {
 		this.v2.observe(observation);

@@ -9,13 +9,6 @@
  * handler can be tested by calling it.
  */
 
-import type {
-	ExtensionClaims,
-	ExtensionPathGrant,
-	ExtensionRuns,
-	ExtensionVerify,
-	ExtensionWorktrees,
-} from "./services-v2.js";
 import type { View, ViewTone } from "./view.js";
 import type { EmbeddingInput, EmbeddingResponse, EmbeddingTask, FactSum, ModelRunInfo, TurnOrigin } from "./wire.js";
 
@@ -442,13 +435,6 @@ export interface ExtensionOutputV2 {
 	workspace?: { enter: string } | { leave: true };
 	interview?: Interview;
 	prompt?: { fill: string } | { submit: string };
-	/** A command's exit status, 0-125, used as the process exit code when the command runs as a `pancode <verb>`. */
-	exitCode?: number;
-	/**
-	 * A command's diagnostics, at most 64 KiB: written to standard error when the command runs as a `pancode <verb>`
-	 * or `pancode extensions run`, and not shown in a session.
-	 */
-	stderr?: string;
 }
 
 export interface ExtensionHookResult {
@@ -584,45 +570,10 @@ export interface ExtensionContextV2 {
 	/** Absolute path of the files directory `permissions.fs.write: [store]` opens; absent without it. */
 	readonly storeDir?: string;
 	/**
-	 * Absolute path of this extension's directory in the project, `<repository root>/.pancode/data/<id>/` (the
-	 * workspace's own `.pancode/data/<id>/` outside a repository), present when `runtime.state.project` is declared.
-	 * Read-only in a read-only session, where it may not exist yet.
-	 */
-	readonly projectDir?: string;
-	/**
-	 * The command's arguments as the shell split them, present when it runs as a `pancode <verb>` or
-	 * `pancode extensions run`. The handler's `args` string joins them with spaces.
-	 */
-	readonly argv?: ReadonlyArray<string>;
-	/**
 	 * Present when runtime.binaries is declared, in a host that runs them. Runs only from a command, an action or a
 	 * tool call, never in a read-only turn; elsewhere a call throws the reason.
 	 */
 	readonly binaries?: ExtensionBinaries;
-	/**
-	 * Present in a command run as `pancode <verb>` whose `runtime.cli[].paths` named flags the operator gave: the paths
-	 * this command may read, and write, outside its declared roots. A session invocation never has any.
-	 */
-	readonly paths?: ReadonlyArray<ExtensionPathGrant>;
-	/**
-	 * Present in a command or an action: parse YAML text in the host, at most 64 KiB, into plain data. A bad document
-	 * rejects with the parser's message.
-	 */
-	readonly yaml?: (text: string) => Promise<unknown>;
-	/** Present in a command or an action when runtime.services.runs is declared and approved. */
-	readonly runs?: ExtensionRuns;
-	/** Present in a command or an action when runtime.services.worktrees is declared and approved. */
-	readonly worktrees?: ExtensionWorktrees;
-	/** Present in a command or an action when runtime.services.verify is declared and approved. */
-	readonly verify?: ExtensionVerify;
-	/** Present in a command or an action when runtime.services.claims is declared and approved. */
-	readonly claims?: ExtensionClaims;
-	/**
-	 * Present in a `long` command: one line of what it is doing, shown in place of the previous line (on stderr under
-	 * `pancode <verb>`). At most 200 characters; lines closer together than a quarter second are coalesced, and the
-	 * last line arrives before the command's answer.
-	 */
-	readonly progress?: (text: string) => void;
 }
 
 type MaybePromise<T> = T | Promise<T>;
