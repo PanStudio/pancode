@@ -144,8 +144,10 @@ interface Capture {
 	/** Local-only retraction (session pin or bank entry) or durable journal decision id. */
 	retraction?:
 		| { kind: "note"; note: OperatorSessionNote }
-		| { kind: "bank"; entry: TaskMemoryEntry; purged: boolean }
-		| { kind: "decision"; decisionId: string; purged: boolean };
+		| { kind: "bank"; entry: TaskMemoryEntry }
+		| { kind: "decision"; decisionId: string };
+	/** Forgotten with `--purge`, which no undo brings back. */
+	purged?: boolean;
 	undone: boolean;
 }
 
@@ -661,6 +663,7 @@ export function createOperatorMemory(deps: OperatorMemoryDeps): OperatorMemory {
 			text: candidate.text,
 			kind: candidate.kind === "record" ? (candidate.record.provenance?.statedKind ?? "fact") : "fact",
 			explicitScope: true,
+			purged: purge,
 			undone: false,
 		};
 		try {
@@ -675,7 +678,7 @@ export function createOperatorMemory(deps: OperatorMemoryDeps): OperatorMemory {
 						text: `Task bank entry ${candidate.entry.id} is no longer present; nothing was forgotten.`,
 					};
 				}
-				capture.retraction = { kind: "bank", entry, purged: purge };
+				capture.retraction = { kind: "bank", entry };
 			} else {
 				const revision = memoryRevision(candidate.record);
 				const outcome = await forgetMemory(store.dataDir(), {
@@ -699,7 +702,7 @@ export function createOperatorMemory(deps: OperatorMemoryDeps): OperatorMemory {
 				unpin(candidate.record.id, candidate.record.lesson);
 				const decisionId = outcome.decisionId ?? capture.id;
 				capture.id = decisionId;
-				capture.retraction = { kind: "decision", decisionId, purged: purge };
+				capture.retraction = { kind: "decision", decisionId };
 			}
 		} catch (error) {
 			return failed(error, "Forget failed");
@@ -774,6 +777,8 @@ export function createOperatorMemory(deps: OperatorMemoryDeps): OperatorMemory {
 		if (capture.retraction?.kind === "decision") {
 			return undoDurableDecision(store, capture.retraction.decisionId);
 		}
+		const refused = (what: string): OperatorMemoryReport => ({ level: "warning", text: `Undo unavailable: ${what}.` });
+		if (capture.purged) return refused(`"${clip(capture.text)}" was purged`);
 		try {
 			if (capture.placement !== undefined) {
 				await unplace(store, capture.placement, "operator undid remember");
@@ -786,11 +791,8 @@ export function createOperatorMemory(deps: OperatorMemoryDeps): OperatorMemory {
 					kind: capture.retraction.note.kind,
 				});
 			} else if (capture.retraction?.kind === "bank") {
-				const { entry, purged } = capture.retraction;
-				if (purged || !store.restoreBankEntry(entry)) {
-					const why = purged ? "was purged" : "was replaced or cleared since";
-					return { level: "warning", text: `Undo unavailable: task bank entry ${entry.id} ${why}.` };
-				}
+				const { entry } = capture.retraction;
+				if (!store.restoreBankEntry(entry)) return refused(`task bank entry ${entry.id} was replaced or cleared since`);
 			}
 		} catch (error) {
 			return { level: "error", text: `Undo failed: ${error instanceof Error ? error.message : String(error)}` };
