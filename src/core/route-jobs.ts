@@ -223,24 +223,24 @@ export function planJobSave(
 	};
 }
 
-/** The jobs of a finished save that a narrower level still decides, as one clause, or null when all of them moved. */
+/** The jobs of a finished save that another entry still decides, as one clause, or null when all of them moved. */
 export function jobSaveShadow(
 	table: JobTable,
 	saved: ReadonlyArray<JobRow>,
 	target: { readonly connection: string; readonly model: string },
 ): string | null {
-	const ids = new Set(saved.flatMap((job) => (job.members.length > 0 ? job.members : [job]).map((item) => item.id)));
-	const losing = table.rows.filter(
-		(row) =>
-			ids.has(row.role) &&
-			row.origin !== null &&
-			(row.target?.connection !== target.connection || row.target?.model !== target.model),
-	);
-	const first = losing[0];
+	const losing = (row: RouteRow): boolean =>
+		row.origin !== null && (row.target?.connection !== target.connection || row.target?.model !== target.model);
+	const now = new Map(table.rows.map((row) => [row.role, row]));
+	const labels: string[] = [];
+	let first: RouteRow | undefined;
+	for (const job of saved) {
+		const leaves = job.members.length > 0 ? job.members : [job];
+		const lost = leaves.filter((leaf) => losing(now.get(leaf.id) ?? leaf.row));
+		first ??= lost[0] && (now.get(lost[0].id) ?? lost[0].row);
+		labels.push(...(lost.length === leaves.length ? [job.label] : lost.map((leaf) => leaf.label)));
+	}
 	if (first === undefined) return null;
-	const labels = losing.map(
-		(row) => table.jobs.find((job) => job.id === row.role)?.label ?? SMALL_JOB_LABELS[row.role] ?? row.role,
-	);
 	const who = labels.length > 3 ? `${labels.slice(0, 3).join(", ")} and ${labels.length - 3} more` : labels.join(", ");
-	return `${who} still ${labels.length === 1 ? "uses" : "use"} ${first.targetText}, ${jobOriginWords(first)}`;
+	return `${who} still on ${first.targetText}, ${jobOriginWords(first)}`;
 }

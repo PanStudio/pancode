@@ -30,8 +30,8 @@ export function formatModelPick(ref: ModelPick): string {
 /** "Applies to: This session | This folder | Everywhere", with the chosen level marked; Tab moves it. */
 export function appliesToLine(theme: PancodeTheme, level: JobLevel, width: number): string {
 	const levels = JOB_LEVELS.map(({ scope, label }) =>
-		scope === level ? theme.style("selectedOption", `[${label}]`, { bold: true }) : theme.fg("annotation", ` ${label} `),
-	).join(theme.fg("border", "|"));
+		scope === level ? theme.style("selectedOption", `[${label}]`, { bold: true }) : theme.fg("annotation", label),
+	).join(theme.fg("border", " | "));
 	return truncateToWidth(`${theme.fg("body", "Applies to:")} ${levels}`, width, GLYPH.ellipsis);
 }
 

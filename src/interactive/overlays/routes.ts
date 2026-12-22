@@ -90,12 +90,19 @@ interface RouteSources {
 	getRouteBreakers?: (() => ReadonlyArray<RouteBreakerView>) | undefined;
 }
 
+export interface RoutesNotice {
+	readonly level: "info" | "success" | "warning" | "error";
+	readonly text: string;
+}
+
 export interface OpenRoutesOverlayDeps extends RouteSources {
 	level: JobLevel;
 	onLevel: (level: JobLevel) => void;
 	onPickModel: (job: JobRow) => void;
-	onChanged: (level: "info" | "success" | "warning" | "error", text: string) => void;
+	onChanged: (level: RoutesNotice["level"], text: string) => void;
 	onClose: () => void;
+	/** What the write that led back here did. */
+	notice?: RoutesNotice;
 	/** The job or member to select on open. */
 	initialRole?: string;
 }
@@ -182,14 +189,15 @@ const APPLY_HINTS: ReadonlyArray<HintEntry> = [
 	{ key: "Esc", verb: "back", critical: true },
 ];
 const HINTS: Readonly<Record<"table" | "why" | "clear" | "use" | "plan", ReadonlyArray<HintEntry>>> = {
+	// A narrow rail drops its first extras first, so the two that only inform lead.
 	table: [
+		{ key: "p", verb: "suggest" },
+		{ key: "w", verb: "why" },
 		{ key: "Enter", verb: "choose model", short: "choose", critical: true },
-		{ key: "Tab", verb: "applies to", critical: true },
+		{ key: "Tab", verb: "applies to", short: "level", critical: true },
 		{ key: "Space", verb: "open group", short: "open" },
 		{ key: "c", verb: "clear" },
 		{ key: "u", verb: "Setups" },
-		{ key: "w", verb: "why" },
-		{ key: "p", verb: "suggest" },
 		{ key: "Esc", verb: "close", critical: true },
 	],
 	why: [
@@ -379,6 +387,8 @@ function previewLines(theme: PancodeTheme, width: number, height: number, previe
 class RoutesOverlayView implements Component {
 	private table: JobTable = { jobs: [], rows: [], covered: 0, off: 0, unrouted: 0, models: 0 };
 	private level: JobLevel;
+	/** What the last write did. The list covers the notice bar, so it says it here too. */
+	private notice: RoutesNotice | null;
 	private readonly open = new Set<string>();
 	private selectedIndex = 0;
 	private subIndex = 0;
@@ -393,6 +403,7 @@ class RoutesOverlayView implements Component {
 		private readonly requestRender: () => void,
 	) {
 		this.level = deps.level;
+		this.notice = deps.notice ?? null;
 		this.reload(deps.initialRole);
 	}
 
@@ -408,6 +419,11 @@ class RoutesOverlayView implements Component {
 		const items = this.items();
 		const index = items.findIndex((job) => job.id === preferredRole);
 		this.selectedIndex = Math.max(0, Math.min(index >= 0 ? index : this.selectedIndex, items.length - 1));
+	}
+
+	private say(level: RoutesNotice["level"], text: string): void {
+		this.notice = { level, text };
+		this.deps.onChanged(level, text);
 	}
 
 	/** The jobs on screen: every group, and the members of the ones opened in place. */
@@ -494,18 +510,24 @@ class RoutesOverlayView implements Component {
 		return `${theme.style("activeModelIdentity", name, { bold: selected })}${theme.fg("annotation", suffix)}`;
 	}
 
-	private notesCell(theme: PancodeTheme, job: JobRow): string {
+	private notesCell(theme: PancodeTheme, job: JobRow, width: number): string {
 		const pins = jobPinWords(job);
 		const trouble = job.row.state === null ? undefined : TROUBLE[job.row.state];
-		const names = job.members.slice(0, 3).map((member) => member.label);
-		return [
+		const sep = theme.fg("annotation", ` ${GLYPH.sep} `);
+		const facts = [
 			...(pins !== null ? [theme.fg("accent", pins)] : []),
 			...(job.differ > 0 ? [theme.fg("warning", `${job.differ} differ`)] : []),
 			...(trouble !== undefined ? [theme.fg("warning", trouble)] : []),
-			...(names.length > 0 && !this.open.has(job.id)
-				? [theme.fg("annotation", names.join(", ") + (job.members.length > names.length ? GLYPH.ellipsis : ""))]
-				: []),
-		].join(theme.fg("annotation", ` ${GLYPH.sep} `));
+		].join(sep);
+		if (job.members.length === 0 || this.open.has(job.id)) return facts;
+		const names = job.members.slice(0, 3).map((member) => member.label);
+		const room = width - (facts === "" ? 0 : visibleWidth(facts) + 3);
+		const text = names.join(", ") + (job.members.length > names.length ? GLYPH.ellipsis : "");
+		// Names cut to a letter say nothing, so they go whole when the facts leave no room for one.
+		if (room < visibleWidth(names[0] ?? "") + 1) return facts;
+		return [...(facts === "" ? [] : [facts]), theme.fg("annotation", truncateToWidth(text, room, GLYPH.ellipsis))].join(
+			sep,
+		);
 	}
 
 	private detailLines(theme: PancodeTheme, job: JobRow, width: number): string[] {
@@ -562,13 +584,24 @@ class RoutesOverlayView implements Component {
 				: theme.fg(member ? "annotation" : "body", labelOf(job));
 			lines.push(
 				truncateToWidth(
-					`${padAnsi(`${cursor}${theme.fg("annotation", fold)}${name}`, labelWidth, GLYPH.ellipsis)}${padAnsi(this.modelCell(theme, job.row, modelWidth - 2, selected), modelWidth, GLYPH.ellipsis)}${this.notesCell(theme, job)}`,
+					`${padAnsi(`${cursor}${theme.fg("annotation", fold)}${name}`, labelWidth, GLYPH.ellipsis)}${padAnsi(this.modelCell(theme, job.row, modelWidth - 2, selected), modelWidth, GLYPH.ellipsis)}${this.notesCell(theme, job, width - labelWidth - modelWidth)}`,
 					width,
 					GLYPH.ellipsis,
 				),
 			);
 		}
-		const detail = current === null ? [] : this.detailLines(theme, current, width);
+		const { notice } = this;
+		const tone = notice?.level === "error" || notice?.level === "warning" ? notice.level : "success";
+		const about = current === null ? [] : this.detailLines(theme, current, width);
+		const said = notice === null ? [] : wrapTextWithAnsi(theme.fg(tone, plainLine(notice.text)), width).slice(0, 3);
+		// On a short dock the outcome takes the detail's place until the next key, and shortens before it hides a job.
+		const spare = this.bodyRows - 2 - lines.length;
+		const detail =
+			notice === null || spare >= said.length + about.length
+				? [...said, ...about]
+				: spare >= said.length
+					? said
+					: [truncateToWidth(theme.fg(tone, plainLine(notice.text)), width, GLYPH.ellipsis)];
 		const room = Math.max(3, this.bodyRows - 2 - detail.length);
 		const fits = lines.length <= room;
 		const win = windowRows(lines, fits ? 0 : selectedLine - Math.floor(room / 2), fits ? room : room - 1);
@@ -576,7 +609,7 @@ class RoutesOverlayView implements Component {
 			truncateToWidth(theme.fg("annotation", summary), width, GLYPH.ellipsis),
 			appliesToLine(theme, this.level, width),
 			...win.window,
-			...(win.position !== null ? [positionRow(theme, { ...win.position, unit: "lines" }, width)] : []),
+			...(win.position !== null ? [positionRow(theme, { ...win.position, unit: "rows" }, width)] : []),
 			...detail,
 		];
 	}
@@ -621,10 +654,10 @@ class RoutesOverlayView implements Component {
 						try {
 							setRoutes(scope, Object.fromEntries(pinned.map((key) => [key, null])));
 							this.reload(job.id);
-							this.deps.onChanged("success", `${job.label}: cleared ${pinned.join(", ")} (${SCOPE_LABEL[scope]})`);
+							this.say("success", `${job.label}: cleared ${pinned.join(", ")} (${SCOPE_LABEL[scope]})`);
 							return true;
 						} catch (error) {
-							this.deps.onChanged("error", `could not clear ${job.label}: ${errMsg(error)}`);
+							this.say("error", `could not clear ${job.label}: ${errMsg(error)}`);
 							return false;
 						}
 					},
@@ -634,7 +667,7 @@ class RoutesOverlayView implements Component {
 		this.openSubMenu({
 			kind: "clear",
 			heading: `Clear ${job.label} for`,
-			emptyMsg: "No level pins this job. A Setup or PanCode's own choice decides it.",
+			emptyMsg: `Nothing pins ${job.label} itself: ${jobOriginWords(job.row)}${job.row.origin ? ` (${job.row.origin.key})` : ""}.`,
 			unit: "levels",
 			items,
 		});
@@ -659,7 +692,7 @@ class RoutesOverlayView implements Component {
 						this.reload();
 						const now = setupInUse(this.deps.getSettings(), this.table.rows);
 						const wins = preview.isClear || now?.name === preview.name;
-						this.deps.onChanged(
+						this.say(
 							wins ? "success" : "warning",
 							preview.isClear
 								? `no Setup for ${where}`
@@ -667,7 +700,7 @@ class RoutesOverlayView implements Component {
 						);
 						return true;
 					} catch (error) {
-						this.deps.onChanged("error", `Setup not changed: ${errMsg(error)}`);
+						this.say("error", `Setup not changed: ${errMsg(error)}`);
 						return false;
 					}
 				},
@@ -710,7 +743,7 @@ class RoutesOverlayView implements Component {
 							this.reload(e.role);
 							return true;
 						} catch (error) {
-							this.deps.onChanged("error", `could not save ${e.role}: ${errMsg(error)}`);
+							this.say("error", `could not save ${e.role}: ${errMsg(error)}`);
 							return false;
 						}
 					},
@@ -752,20 +785,20 @@ class RoutesOverlayView implements Component {
 				this.requestRender();
 			} else if (isConfirm) {
 				const item = menu.items[this.subIndex];
-				if (item?.apply() && menu.kind === "plan")
-					this.deps.onChanged("success", `${item.label} (${SCOPE_LABEL[this.level]})`);
+				if (item?.apply() && menu.kind === "plan") this.say("success", `${item.label} (${SCOPE_LABEL[this.level]})`);
 				if (menu.kind !== "plan") this.subMenu = null;
 				this.requestRender();
 			} else if (menu.kind === "plan" && data === "a") {
 				const count = menu.items.filter((item) => !item.accepted && item.apply()).length;
 				this.reload();
 				if (count > 0)
-					this.deps.onChanged("success", `took ${count} suggestion${count === 1 ? "" : "s"} (${SCOPE_LABEL[this.level]})`);
+					this.say("success", `took ${count} suggestion${count === 1 ? "" : "s"} (${SCOPE_LABEL[this.level]})`);
 				this.requestRender();
 			}
 			return;
 		}
 
+		this.notice = null;
 		if (isCancel || data === "q") {
 			this.deps.onClose();
 			return;
