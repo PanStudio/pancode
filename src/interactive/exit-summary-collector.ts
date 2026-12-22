@@ -726,7 +726,7 @@ export function createExitSummaryCollector(deps: CollectorDeps) {
 		deps.bus.subscribe("run.started", (run) => {
 			hasModelTurn = true;
 			// A council's sealed report is no worker: it runs no model and carries a member's route.
-			if (run.agentId === COUNCIL_SEALED_REPORT_AGENT_ID) return;
+			if (run.agentId === COUNCIL_SEALED_REPORT_AGENT_ID || run.gate?.blind === true) return;
 			// A failover's next attempt is the same worker: it replaces the attempt before it rather than counting again.
 			// The steps of one plan start under the plan's root at attempt 0, and a loop repair enters at its cycle number
 			// after a step that succeeded, so a run at an attempt no higher than the assignment's, or after an attempt that

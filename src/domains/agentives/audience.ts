@@ -90,7 +90,7 @@ interface AudienceInput {
 /** The audience the host stamps on a new entry. */
 export function assignAudience(input: AudienceInput): LedgerAudience {
 	const { policy, round, author, body } = input;
-	if (body.kind === "graph.propose" || body.kind === "collective.detach") return "coord";
+	if (body.kind === "graph.propose" || body.kind === "collective.detach" || body.kind === "contest") return "coord";
 	if (policy === "all" || COLLECTIVE_KINDS.has(body.kind)) return "all";
 	if (body.kind === "stop" && subjectOf(body) === null) return "all";
 	if (body.kind === "verdict" || body.kind === "decision") return "coord";

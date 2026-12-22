@@ -35,6 +35,10 @@ import { processAlive } from "../../core/process-identity.js";
 import { hostVerificationSandbox } from "../../core/sandbox/host-verification-sandbox.js";
 import type { MainSandboxPolicy } from "../../core/sandbox/main-session.js";
 import { TEST_FILE_NAME } from "../../core/test-paths.js";
+import type { ResolvedVerificationCheck } from "../../domains/dispatch/contract.js";
+import { runHostVerification } from "../../domains/dispatch/host-verification.js";
+import type { RunHostVerification } from "../../domains/dispatch/types.js";
+import { candidateVerification } from "../compete-worktrees.js";
 import { toPosixPath } from "../path-utils.js";
 import { shareWorktreeDependencies } from "../task-worktree-dependencies.js";
 import { protectedPathsChangedBetween } from "../worktree-branch-diff.js";
@@ -57,7 +61,7 @@ const SCORER_CONFIG_PATTERNS: ReadonlyArray<RegExp> = [
 	/^rakefile(?:\.rb)?$/iu,
 ];
 
-/** Above Node's 1 MiB execFile default so a large `--name-status` diff does not ENOBUFS and fail closed on an honest candidate. */
+/** Above Node's 1 MiB execFile default so a large `--name-only` diff does not ENOBUFS and fail closed on an honest candidate. */
 const OVERLAY_DIFF_MAX_BYTES = 256 * 1024 * 1024;
 
 /** True when `rel` is test code, inside a test/fixture directory, under/named with a dot segment, or a standard build/test config. */
@@ -82,9 +86,9 @@ async function toolingOverlayForCommit(
 	canonicalRoot: string,
 	baseline: string,
 	commit: string,
-): Promise<{ ok: true; restorePaths: string[]; removeFiles: string[] } | { ok: false; reason: string }> {
+): Promise<{ ok: true; paths: string[] } | { ok: false; reason: string }> {
 	try {
-		const out = await gitAsync(canonicalRoot, ["diff", "--name-status", "--no-renames", "-z", baseline, commit], {
+		const out = await gitAsync(canonicalRoot, ["diff", "--name-only", "--no-renames", "-z", baseline, commit], {
 			maxBuffer: OVERLAY_DIFF_MAX_BYTES,
 		});
 		const pkgRootCache = new Map<string, boolean>();
@@ -106,16 +110,10 @@ async function toolingOverlayForCommit(
 			pkgRootCache.set(dir, result);
 			return result;
 		};
-		const restorePaths: string[] = [];
-		const removeFiles: string[] = [];
-		const tokens = out.split("\0");
-		for (let i = 0; i + 1 < tokens.length; i += 2) {
-			const status = tokens[i] ?? "";
-			const rel = tokens[i + 1] ?? "";
-			if (status.length === 0 || rel.length === 0 || !(await isScorerToolingPath(rel, isPackageRoot))) continue;
-			(status === "A" ? removeFiles : restorePaths).push(rel);
-		}
-		return { ok: true, restorePaths, removeFiles };
+		const paths: string[] = [];
+		for (const rel of out.split("\0"))
+			if (rel.length > 0 && (await isScorerToolingPath(rel, isPackageRoot))) paths.push(rel);
+		return { ok: true, paths };
 	} catch (error) {
 		const detail = error instanceof Error ? error.message : String(error);
 		return { ok: false, reason: `could not inspect candidate diff: ${detail}` };
@@ -137,6 +135,9 @@ function pathsPresentInCommit(
 	}
 }
 
+/** The fields of a check that name repository paths. */
+type CheckPaths = Parameters<typeof pathsNamedByCheck>[0];
+
 /**
  * Every repository path named by `check` (argv entries, numeric reference/inputs, perf baseline, reproduce pins,
  * browser steps) that exists in either `baseline` or `commit`. `check.cwd` is checked for existence in `commit`
@@ -144,7 +145,7 @@ function pathsPresentInCommit(
  */
 function resolveCheckOwnPaths(
 	canonicalRoot: string,
-	check: DeclaredCheck,
+	check: CheckPaths,
 	baseline: string,
 	commit: string,
 ): { ok: true; allAbsPaths: string[]; baselinePaths: string[] } | { ok: false; reason: string } {
@@ -247,8 +248,8 @@ async function sweepStaleMeasureCheckouts(canonicalRoot: string, parent: string)
 }
 
 /**
- * Check out `commit` detached into a scratch worktree under `diskWorktreeParent`, restore baseline tooling paths
- * (and strip candidate-added tooling files), share project dependencies, build `hostVerificationSandbox(settings, ...)`,
+ * Check out `commit`, its tooling paths as in the baseline, detached into a scratch worktree under
+ * `diskWorktreeParent`, share project dependencies, build `hostVerificationSandbox(settings, ...)`,
  * run `fn`, and always remove the checkout afterward.
  */
 export async function withCleanCommitCheckout<T>(
@@ -257,8 +258,8 @@ export async function withCleanCommitCheckout<T>(
 		commit: string;
 		settings: Readonly<Pick<PancodeSettings, "safety" | "connections">>;
 		baseline?: string;
-		restorePaths?: ReadonlyArray<string>;
-		removeFiles?: ReadonlyArray<string>;
+		/** Paths that take their state in `baseline`: its content, or gone when it has none. */
+		baselinePaths?: ReadonlyArray<string>;
 	},
 	fn: (checkout: { path: string; shellSandbox?: MainSandboxPolicy; env?: Record<string, string> }) => Promise<T>,
 ): Promise<T> {
@@ -275,29 +276,28 @@ export async function withCleanCommitCheckout<T>(
 		throw new Error("measurement checkout path escapes worktree root");
 	}
 	try {
-		await gitAsync(canonicalRoot, ["worktree", "add", "--detach", checkoutPath, options.commit]);
-		if (options.baseline !== undefined) {
-			const toRestore = [...new Set(options.restorePaths ?? [])];
-			if (toRestore.length > 0) {
-				const pathspecPath = `${checkoutPath}.pathspec`;
-				try {
-					await writeFile(pathspecPath, `${toRestore.join("\0")}\0`, { encoding: "utf8", mode: 0o600 });
-					await gitAsync(checkoutPath, [
-						"--literal-pathspecs",
-						"checkout",
-						options.baseline,
-						`--pathspec-from-file=${pathspecPath}`,
-						"--pathspec-file-nul",
-					]);
-				} finally {
-					await rm(pathspecPath, { force: true });
-				}
-			}
-			for (const rel of options.removeFiles ?? []) {
-				const target = join(checkoutPath, rel);
-				if (isCanonicalWorktreePathInside(checkoutPath, target)) await rm(target, { recursive: true, force: true });
+		// The index takes the baseline's tooling before any file is written: a `.gitattributes` of the commit would
+		// otherwise decide how git writes the very files it is measured on, such as a data file left as its LFS pointer.
+		await gitAsync(canonicalRoot, ["worktree", "add", "--no-checkout", "--detach", checkoutPath, options.commit]);
+		await gitAsync(checkoutPath, ["read-tree", options.commit]);
+		const fromBaseline = [...new Set(options.baselinePaths ?? [])];
+		if (options.baseline !== undefined && fromBaseline.length > 0) {
+			const pathspecPath = `${checkoutPath}.pathspec`;
+			try {
+				await writeFile(pathspecPath, `${fromBaseline.join("\0")}\0`, { encoding: "utf8", mode: 0o600 });
+				await gitAsync(checkoutPath, [
+					"--literal-pathspecs",
+					"reset",
+					"--quiet",
+					`--pathspec-from-file=${pathspecPath}`,
+					"--pathspec-file-nul",
+					options.baseline,
+				]);
+			} finally {
+				await rm(pathspecPath, { force: true });
 			}
 		}
+		await gitAsync(checkoutPath, ["checkout-index", "--all", "--index"]);
 		const sharedDeps = await shareWorktreeDependencies({ root: canonicalRoot, path: checkoutPath });
 		const baseSandbox = hostVerificationSandbox(options.settings, { path: checkoutPath, root: canonicalRoot });
 		const shellSandbox: MainSandboxPolicy | undefined =
@@ -320,6 +320,31 @@ export async function withCleanCommitCheckout<T>(
 }
 
 /**
+ * The paths a clean checkout of `commit` takes from `baseline` before `checks` run in it: the checks' own files and any
+ * test or configuration file the commit changed. Refuses a commit that changes a file a check names.
+ */
+async function checkOverlay(
+	canonicalRoot: string,
+	checks: ReadonlyArray<CheckPaths>,
+	baseline: string,
+	commit: string,
+): Promise<{ ok: true; paths: string[] } | { ok: false; reason: string }> {
+	const named: string[] = [];
+	for (const check of checks) {
+		const ownPaths = resolveCheckOwnPaths(canonicalRoot, check, baseline, commit);
+		if (!ownPaths.ok) return ownPaths;
+		const touched = protectedPathsChangedBetween(canonicalRoot, baseline, commit, ownPaths.allAbsPaths);
+		if (touched.length > 0) {
+			const names = touched.map((path) => toPosixPath(relative(canonicalRoot, path)));
+			return { ok: false, reason: `commit modifies check path(s): ${names.join(", ")}` };
+		}
+		named.push(...ownPaths.baselinePaths);
+	}
+	const overlay = await toolingOverlayForCommit(canonicalRoot, baseline, commit);
+	return overlay.ok ? { ok: true, paths: [...named, ...overlay.paths] } : overlay;
+}
+
+/**
  * Measure `commit` in a clean, detached scratch checkout under `hostVerificationSandbox(settings, ...)`,
  * ruling out any commit whose diff from `baseline` modifies the check's own named files and restoring any
  * candidate-changed test/config/dotfile tooling paths from `baseline` (or deleting candidate-added ones).
@@ -338,24 +363,10 @@ export async function measureCommitInCleanCheckout(options: {
 	if (metricError !== null) return { ok: false, ran: false, reason: metricError };
 	if (signal?.aborted) return { ok: false, ran: false, reason: "aborted" };
 	const canonicalRoot = realpathSync(root);
-	const ownPaths = resolveCheckOwnPaths(canonicalRoot, check, baseline, commit);
-	if (!ownPaths.ok) return { ok: false, ran: false, reason: ownPaths.reason };
-	const touched = protectedPathsChangedBetween(canonicalRoot, baseline, commit, ownPaths.allAbsPaths);
-	if (touched.length > 0) {
-		const names = touched.map((path) => toPosixPath(relative(canonicalRoot, path)));
-		return { ok: false, ran: false, reason: `commit modifies check path(s): ${names.join(", ")}` };
-	}
-	const overlay = await toolingOverlayForCommit(canonicalRoot, baseline, commit);
+	const overlay = await checkOverlay(canonicalRoot, [check], baseline, commit);
 	if (!overlay.ok) return { ok: false, ran: false, reason: overlay.reason };
 	return await withCleanCommitCheckout(
-		{
-			root: canonicalRoot,
-			commit,
-			settings,
-			baseline,
-			restorePaths: [...ownPaths.baselinePaths, ...overlay.restorePaths],
-			removeFiles: overlay.removeFiles,
-		},
+		{ root: canonicalRoot, commit, settings, baseline, baselinePaths: overlay.paths },
 		async (checkout) => {
 			const execCommand = remapCheckCommand(canonicalRoot, checkout.path, check.command);
 			return await measureDeclaredCheck({
@@ -367,6 +378,87 @@ export async function measureCommitInCleanCheckout(options: {
 				...(signal !== undefined ? { signal } : {}),
 				...(checkout.shellSandbox !== undefined ? { shellSandbox: checkout.shellSandbox } : {}),
 				...(checkout.env !== undefined ? { env: checkout.env } : {}),
+			});
+		},
+	);
+}
+
+type CommitMeasurement = { ok: true; values: number[]; receipt: string } | { ok: false; reason: string };
+
+/**
+ * Measure every commit once per trial, in turn, each time in a fresh checkout: load that drifts during the comparison
+ * falls on all of them, and nothing one trial wrote speeds up the next. The first commit rotates, so none always runs
+ * first. A commit that fails a trial is out; when the first one listed, the base, fails, the comparison ends.
+ */
+export async function measureCommitsInTurn(
+	options: Omit<Parameters<typeof measureCommitInCleanCheckout>[0], "commit"> & {
+		commits: ReadonlyArray<string>;
+		trials: number;
+	},
+): Promise<CommitMeasurement[]> {
+	const { commits, trials, ...measure } = options;
+	const taken = commits.map(() => ({
+		values: [] as number[],
+		receipts: [] as string[],
+		failure: null as string | null,
+	}));
+	for (let trial = 0; trial < trials; trial += 1) {
+		for (let turn = 0; turn < commits.length; turn += 1) {
+			const position = (trial + turn) % commits.length;
+			const measured = taken[position];
+			if (measured === undefined || measured.failure !== null) continue;
+			const outcome = await measureCommitInCleanCheckout({ ...measure, commit: commits[position] as string });
+			if (outcome.ok) {
+				measured.values.push(outcome.value);
+				measured.receipts.push(outcome.receipt);
+			} else if (position === 0) return commits.map(() => ({ ok: false, reason: outcome.reason }));
+			else measured.failure = outcome.reason;
+		}
+	}
+	return taken.map(({ values, receipts, failure }) =>
+		failure !== null ? { ok: false, reason: failure } : { ok: true, values, receipt: sha256Hex(receipts.join("\n")) },
+	);
+}
+
+/**
+ * Judge `commit` by `checks`, sealed in the checkout at `root`, in a clean checkout holding the check, test and
+ * configuration files of `baseline`: what is judged is the commit, never the tree its author worked in.
+ */
+export async function verifyCommitInCleanCheckout(options: {
+	root: string;
+	commit: string;
+	baseline: string;
+	checks: ReadonlyArray<ResolvedVerificationCheck>;
+	settings: Readonly<Pick<PancodeSettings, "safety" | "connections">>;
+	runId: string;
+	signal?: AbortSignal;
+}): Promise<RunHostVerification | undefined> {
+	const { commit, baseline, checks, settings, runId, signal } = options;
+	const root = realpathSync(options.root);
+	const overlay = await checkOverlay(
+		root,
+		checks.map((check) => ({
+			command: [...check.argv],
+			cwd: toPosixPath(relative(root, check.cwd)) || ".",
+			...(check.numeric !== undefined ? { numeric: check.numeric } : {}),
+			...(check.perf?.baseline !== undefined ? { perf: { baseline: check.perf.baseline } } : {}),
+			...(check.reproduce !== undefined ? { reproduce: check.reproduce.spec } : {}),
+		})),
+		baseline,
+		commit,
+	);
+	if (!overlay.ok) return { status: "rejected", reason: overlay.reason, checks: [] };
+	return await withCleanCommitCheckout(
+		{ root, commit, settings, baseline, baselinePaths: overlay.paths },
+		async (checkout) => {
+			const moved = candidateVerification(root, { path: checkout.path }, checks);
+			return await runHostVerification({
+				runId,
+				request: { ...moved, candidateWorktree: { root, path: checkout.path, base: baseline } },
+				workerSuccessful: true,
+				...(signal !== undefined ? { signal } : {}),
+				...(checkout.shellSandbox !== undefined ? { shellSandbox: checkout.shellSandbox } : {}),
+				...(checkout.env !== undefined ? { env: { ...process.env, ...checkout.env } } : {}),
 			});
 		},
 	);

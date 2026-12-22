@@ -9,10 +9,10 @@
 import { sha256Hex } from "../../core/hash.js";
 import type { BodyOf, LedgerAuthor } from "../../lib/worker-wire/agentives.js";
 import { LEDGER_VERDICT_MAX_SCORES } from "../../lib/worker-wire/agentives.js";
-import type { CollectiveView } from "./fold.js";
+import { type CollectiveView, foldLedger } from "./fold.js";
 import { closeCollective, openPeerCollective, type PeerCollective } from "./host.js";
 import type { AgentLedger, HostEntryDraft } from "./ledger.js";
-import { hostLedger, releaseHostLedger } from "./writer-registry.js";
+import { hostLedger, readLedgerSource, releaseHostLedger } from "./writer-registry.js";
 
 export type ContestIsolation = "enforced" | "unenforced";
 type AttemptOutcome = BodyOf<"attempt.end">["outcome"];
@@ -511,6 +511,58 @@ export async function openContestBoard(options: ContestBoardOptions): Promise<Co
 			}
 		},
 	};
+}
+
+export type ContestSettings = Omit<Extract<BodyOf<"contest">, { act: "open" }>, "kind" | "act">;
+export type ContestStop = Omit<Extract<BodyOf<"contest">, { act: "stop" }>, "kind" | "act">;
+type ContestVote = Omit<Extract<BodyOf<"contest">, { act: "vote" }>, "kind" | "act" | "round">;
+
+export interface ContestRoundView extends Omit<Extract<BodyOf<"contest">, { act: "round" }>, "kind" | "act"> {
+	/** The round's candidates: who they were, what they submitted and how the gates judged it. */
+	collective: CollectiveView | undefined;
+	vote?: ContestVote;
+}
+
+export interface ContestView {
+	id: string;
+	/** As opened, with the owner and limits of the last resume. */
+	settings: ContestSettings;
+	/** Finished rounds in order; an interrupted one is absent and is repeated by a resume. */
+	rounds: ContestRoundView[];
+	/** Every round that opened, in order, an interrupted one's included. */
+	collectives: CollectiveView[];
+	/** Absent while the contest runs, and after its owner died. */
+	stop?: ContestStop;
+}
+
+/** One contest as its ledger records it, or null when the ledger holds no contest. */
+export function readContest(id: string): ContestView | null {
+	const { entries } = readLedgerSource(id);
+	const collectives = foldLedger(entries).collectives;
+	let view: ContestView | null = null;
+	for (const { body, collective } of entries) {
+		if (body.kind !== "contest") continue;
+		if (body.act === "open") {
+			const { kind: _kind, act: _act, ...settings } = body;
+			view ??= { id, settings, rounds: [], collectives };
+		} else if (view === null) return null;
+		else if (body.act === "resume") {
+			const { kind: _kind, act: _act, ...changed } = body;
+			view.settings = { ...view.settings, ...changed };
+			delete view.stop;
+		} else if (body.act === "round") {
+			const { kind: _kind, act: _act, ...round } = body;
+			view.rounds.push({ ...round, collective: collectives.find((each) => each.id === collective) });
+		} else if (body.act === "vote") {
+			const { kind: _kind, act: _act, round, ...vote } = body;
+			const voted = view.rounds.find((each) => each.round === round);
+			if (voted !== undefined) voted.vote = vote;
+		} else {
+			const { kind: _kind, act: _act, ...stop } = body;
+			view.stop = stop;
+		}
+	}
+	return view;
 }
 
 interface CouncilBoardOptions {

@@ -138,12 +138,14 @@ export function enqueueHeldTelemetry(record: PendingTelemetry, ctx: TelemetryCon
 	return enqueueInto(sink, { ...record, ctx: owner } as PendingTelemetry);
 }
 
-/** A process context reaches only this process's own journal; any other owner resolves through its registered sink. */
+/**
+ * This process's own context reaches its lazy owner; any other context resolves through its registered sink, a dead
+ * process's too while recovery holds its journal open.
+ */
 function sinkFor(ctx: TelemetryContext): TelemetrySink | undefined {
-	if ("processId" in ctx) {
-		const owner = processOwner;
-		return owner && "processId" in owner.context && owner.context.processId === ctx.processId ? owner.sink : undefined;
-	}
+	const own = processOwner;
+	if (own && "processId" in ctx && "processId" in own.context && own.context.processId === ctx.processId)
+		return own.sink;
 	return sinks.get(telemetryOwner(ctx));
 }
 

@@ -173,7 +173,11 @@ export function fleetBoardFields(
 		budget: lifecycle.budgetEnvelope,
 		...(endpoint !== null ? { endpoint: { key: endpoint.key, label: endpoint.label, limit: endpoint.limit } } : {}),
 		...(placement !== undefined && placement !== null ? { host: placement.host.id } : {}),
-		...(req.gate !== undefined ? { gate: { role: req.gate.role, cycle: req.gate.cycle } } : {}),
+		...(req.gate !== undefined
+			? {
+					gate: { role: req.gate.role, cycle: req.gate.cycle, ...(req.gate.blind === true ? { blind: true as const } : {}) },
+				}
+			: {}),
 		...(req.council !== undefined ? { council: req.council } : {}),
 		...(req.reroutes !== undefined && req.reroutes.length > 0 ? { rerouteCount: req.reroutes.length } : {}),
 		...(lifecycle.connection.modelCapabilities !== undefined &&

@@ -19,9 +19,9 @@ export function leftUncommittedField(paths: ReadonlyArray<string>): Pick<TaskWor
 	return report === undefined ? {} : { leftUncommitted: report };
 }
 
-export function worktreeBranchDiffStat(root: string, branch: string): string {
+export function worktreeBranchDiffStat(root: string, branch: string, base = "HEAD"): string {
 	try {
-		return git(root, ["diff", "--shortstat", `HEAD...${branch}`]) || "no changes";
+		return git(root, ["diff", "--shortstat", `${base}...${branch}`]) || "no changes";
 	} catch {
 		return "diff unavailable";
 	}
@@ -35,10 +35,10 @@ const UNTRACKED_FILE_READ_BYTES = 256 * 1024;
 /** Bytes of untracked file bodies one packet diff inlines in all, about its share of the packet's diff budget. */
 const UNTRACKED_INLINE_BUDGET_BYTES = 24_000;
 
-/** A candidate branch's change against HEAD, as the judge's evidence packet carries it (M10); null when git cannot say. */
-export function worktreeBranchDiff(root: string, branch: string): MeasuredDiff | null {
+/** A candidate branch's change against `base`, as the judge's evidence packet carries it (M10); null when git cannot say. */
+export function worktreeBranchDiff(root: string, branch: string, base = "HEAD"): MeasuredDiff | null {
 	try {
-		const range = `HEAD...${branch}`;
+		const range = `${base}...${branch}`;
 		const changedPaths = gitBytes(root, ["diff", "--name-only", "-z", "--no-renames", range], {
 			maxBuffer: PACKET_DIFF_READ_BYTES,
 		})
@@ -220,8 +220,9 @@ export function protectedPathsChangedByWorktreeBranch(
 	root: string,
 	branch: string,
 	protectedPaths: ReadonlyArray<string>,
+	base = "HEAD",
 ): string[] {
-	return protectedPathsChangedByDiff(root, [`HEAD...${branch}`], protectedPaths);
+	return protectedPathsChangedByDiff(root, [`${base}...${branch}`], protectedPaths);
 }
 
 /** The protected paths a landing from commit `from` to tree or commit `to` changes, for a check on what actually lands. */
