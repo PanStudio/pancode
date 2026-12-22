@@ -43,6 +43,7 @@ import {
 	resolveModelCapabilities,
 	resolveRuntimeConnection,
 	runtimeResolutionWarnings,
+	synthesizeConnectionModel,
 	type ThinkingLevel,
 } from "../providers/index.js";
 import { runtimeNotRegistered } from "../providers/runtime-not-registered.js";
@@ -367,7 +368,16 @@ function evaluateNativeTarget(
 			firstRuntimeResolutionError(resolved.diagnostics) ?? resolved.diagnostics.map((entry) => entry.message).join("; ");
 		return { ok: false, reason: detail };
 	}
-	const modelCapabilities = resolved.connection.capabilities;
+	let runtimeResolution = resolved.connection;
+	if (
+		runtimeResolution.runtime.tier === "cloud" &&
+		typeof runtimeResolution.runtime.probeServingWindows !== "function" &&
+		typeof runtimeResolution.runtime.synthesizeModel === "function" &&
+		(runtimeResolution.capabilities.contextWindow === 0 || runtimeResolution.capabilities.maxTokens === 0)
+	) {
+		runtimeResolution = synthesizeConnectionModel(runtimeResolution, providers.knowledgeBase).runtimeResolution;
+	}
+	const modelCapabilities = runtimeResolution.capabilities;
 	const capabilityFailure = requiredCapabilityFailureDetail(connectionId, modelCapabilities, req.requiredCapabilities);
 	if (capabilityFailure !== null) {
 		return { ok: false, reason: capabilityFailure };
@@ -378,13 +388,13 @@ function evaluateNativeTarget(
 			connection,
 			runtime,
 			wireModelId,
-			thinkingLevel: resolved.connection.effectiveThinkingLevel,
+			thinkingLevel: runtimeResolution.effectiveThinkingLevel,
 			capabilities: capabilityInfoForConnection(providers, connection.id),
 			modelCapabilities,
 			toolsCapabilityExplicit: explicitToolCapability(providers, connection, wireModelId, status),
-			runtimeResolution: resolved.connection,
+			runtimeResolution,
 			effectivePricing: resolveEffectivePricing(connection, runtime, wireModelId),
-			resolutionWarnings: runtimeResolutionWarnings(resolved.diagnostics),
+			resolutionWarnings: runtimeResolutionWarnings(runtimeResolution.diagnostics),
 		},
 	};
 }

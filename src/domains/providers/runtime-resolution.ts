@@ -625,10 +625,10 @@ function resolvedModelTier(
 		"connectionId" | "connection" | "runtimeId" | "wireModelId" | "contextWindowDetails" | "runtimeTier"
 	>,
 ): ModelTier {
-	const key = `${resolved.connectionId}\u0000${resolved.runtimeId}\u0000${resolved.wireModelId}`;
+	const catalogModelId = resolveConnectionCatalogModelId(resolved.connection, resolved.wireModelId);
+	const key = `${resolved.connectionId}\u0000${resolved.runtimeId}\u0000${resolved.wireModelId}\u0000${catalogModelId}`;
 	const settled = settledModelTiers.get(key);
 	if (settled !== undefined) return settled;
-	const catalogModelId = resolveConnectionCatalogModelId(resolved.connection, resolved.wireModelId);
 	const tier =
 		providers.modelTierOverride?.(resolved.wireModelId) ??
 		defaultModelTier({
@@ -724,13 +724,13 @@ export function refineRuntimeConnectionWithModelHints(
 	const modelHintMaxOutputTokens = cloudHintAllowed
 		? positiveWindow(nonNegativeFiniteNumber(hintRecord?.maxTokens))
 		: undefined;
-	const windowHintDiffers =
+	const windowHintFillsUnknown =
+		connection.contextWindowDetails.modelMaximum.value === null &&
 		modelHintContextWindow !== undefined &&
-		modelHintContextWindow > 0 &&
-		modelHintContextWindow !== connection.contextWindowDetails.modelMaximum.value;
+		modelHintContextWindow > 0;
 	const maxOutputHintFillsUnknown =
 		connection.maxOutputTokensField.value === null && modelHintMaxOutputTokens !== undefined;
-	if (Object.keys(patch).length === 0 && !windowHintDiffers && !maxOutputHintFillsUnknown) return connection;
+	if (Object.keys(patch).length === 0 && !windowHintFillsUnknown && !maxOutputHintFillsUnknown) return connection;
 	const capabilities: CapabilityFlags = { ...connection.capabilities, ...patch };
 	const maxOutputTokensField: ResolvedNumericField = maxOutputHintFillsUnknown
 		? { value: modelHintMaxOutputTokens, source: "model-hint", kind: "model-maximum", observedAt: null }
@@ -917,15 +917,15 @@ export function resolveContextWindowDetails(
 	if (reportedMaximum !== undefined) {
 		modelDeclared = reportedMaximum;
 		modelDeclaredSource = "probe";
-	} else if (hintWindow !== undefined) {
-		modelDeclared = hintWindow;
-		modelDeclaredSource = "model-hint";
 	} else if (kbWindow !== undefined) {
 		modelDeclared = kbWindow;
 		modelDeclaredSource = "catalog";
 	} else if (catalogWindow !== undefined) {
 		modelDeclared = catalogWindow;
 		modelDeclaredSource = "catalog";
+	} else if (hintWindow !== undefined) {
+		modelDeclared = hintWindow;
+		modelDeclaredSource = "model-hint";
 	}
 
 	const declaredContextWindow = modelDeclared ?? 0;

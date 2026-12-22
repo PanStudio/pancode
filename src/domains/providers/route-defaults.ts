@@ -39,6 +39,7 @@ import { pancodeStateDir, pancodeStatePath } from "../../core/xdg.js";
 import { connectionRequiresAuth, openAuthStorage, resolveAuthConnection } from "./auth/index.js";
 import { hintCapabilities, mergeCapabilities } from "./capabilities.js";
 import { capabilitiesFromCatalogModel, getCatalogModelForRuntime, resolveEffectivePricing } from "./catalog.js";
+import { resolveConnectionCatalogModelId } from "./connection-catalog-rows.js";
 import { readConnectionModelSnapshot } from "./connection-model-cache.js";
 import type { ConnectionStatus } from "./contract.js";
 import {
@@ -858,13 +859,14 @@ function buildRouteInventory(options: PlanRoutesOptions): RouteInventory {
 				ctrl === "llamacpp" ||
 				modelState !== undefined ||
 				(rt?.id === "litellm" && endpoint !== null && endpoint !== baseEp && isLocalOrPrivateEndpoint(endpoint));
+			const catalogModelId = resolveConnectionCatalogModelId(conn, modelId);
 			return {
 				id: modelId,
 				tier:
 					options.settings.models?.[modelId]?.tier ??
-					classifyModelId(modelId)?.tier ??
+					classifyModelId(catalogModelId)?.tier ??
 					defaultModelTier({
-						modelId,
+						modelId: catalogModelId,
 						contextWindow: caps?.contextWindow ?? 0,
 						...(rt?.tier !== undefined ? { runtimeTier: rt.tier } : {}),
 						inCatalog: catalogModel !== undefined,

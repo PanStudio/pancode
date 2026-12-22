@@ -8,7 +8,6 @@
 
 import { performance } from "node:perf_hooks";
 import { modelRouteGuarded } from "../../core/response-model-id.js";
-import { applyModelCapabilityPatch, refineRuntimeConnectionWithModelHints } from "../../domains/providers/index.js";
 import { setGlobalDefaultMaxOutputTokens } from "../../engine/apis/index.js";
 import { createRequestStructures } from "../../engine/request-structure.js";
 import type { AgentMessage, EngineModel } from "../../engine/types.js";
@@ -59,17 +58,12 @@ export function ensureRuntime(rt: TurnRuntimeScope, options?: { silent?: boolean
 	) {
 		// Same connection+runtime+model. Settings may still have moved
 		// thinkingLevel since the last call (the user invoked /thinking
-		// or Shift+Tab); reconcile the clamped level so the next prompt
-		// dispatches under the current intent without forcing a rebuild.
+		// or Shift+Tab), or fresh probe/catalog metadata may have updated
+		// capabilities; re-synthesize a fresh model without forcing an agent rebuild.
 		rt.ensureReasoningProbe(connection);
-		const runtimeResolution = refineRuntimeConnectionWithModelHints(
-			connection.runtimeResolution,
-			state.runtime.agent.state.model,
-			deps.providers.knowledgeBase,
-		);
-		// The wire adapter reads the existing model, including route controls
-		// that fresh metadata may have changed or removed for this same alias.
-		applyModelCapabilityPatch(state.runtime.agent.state.model, runtimeResolution.capabilities);
+		const nextModel = rt.synthesizeModel(connection);
+		state.runtime.agent.state.model = nextModel;
+		const runtimeResolution = connection.runtimeResolution;
 		const desiredLevel = runtimeResolution.effectiveThinkingLevel;
 		if (state.runtime.agent.state.thinkingLevel !== desiredLevel) {
 			state.runtime.agent.state.thinkingLevel = desiredLevel;

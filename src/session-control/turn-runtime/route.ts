@@ -10,12 +10,10 @@
 import { type ModelRouteRefusal, modelRouteGuarded } from "../../core/response-model-id.js";
 import { mainRoute } from "../../core/route-layers.js";
 import {
-	applyModelCapabilityPatch,
 	type ConnectionStatus,
 	modelOfferForStatus,
 	modelResidencyForStatus,
 	type ProvidersContract,
-	refineRuntimeConnectionWithModelHints,
 	resolveRuntimeConnection,
 	runtimeListsModelsLive,
 	runtimeResolutionWarningsBesideThinkingNotice,
@@ -243,13 +241,18 @@ export function createRouteControl(rt: TurnRuntimeBaseScope) {
 						requireOutputBudget: true,
 					});
 					if (!refreshed.ok) return;
-					const liveModel = state.runtime.agent.state.model;
-					const runtimeResolution = liveModel
-						? refineRuntimeConnectionWithModelHints(refreshed.connection, liveModel, deps.providers.knowledgeBase)
-						: refreshed.connection;
-					if (liveModel) applyModelCapabilityPatch(liveModel, runtimeResolution.capabilities);
-					state.runtime.agent.state.thinkingLevel = runtimeResolution.effectiveThinkingLevel;
-					state.runtime.runtimeResolution = runtimeResolution;
+					if (state.runtime.agent.state.model) {
+						const { model: nextModel, runtimeResolution } = synthesizeConnectionModel(
+							refreshed.connection,
+							deps.providers.knowledgeBase,
+						);
+						state.runtime.agent.state.model = nextModel;
+						state.runtime.agent.state.thinkingLevel = runtimeResolution.effectiveThinkingLevel;
+						state.runtime.runtimeResolution = runtimeResolution;
+					} else {
+						state.runtime.agent.state.thinkingLevel = refreshed.connection.effectiveThinkingLevel;
+						state.runtime.runtimeResolution = refreshed.connection;
+					}
 				}
 			})
 			.catch(() => {

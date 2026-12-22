@@ -142,7 +142,6 @@ export async function prepareAttemptWorker(rt: DispatchRuntime, attempt: Admitte
 					...(judgeRouted ? { judgeResponder: judgeReachable } : {}),
 					mainAutonomy: operatorAdmissionAutonomy(attempt.specAutonomySettings),
 					...(options?.workerHooks ? { extensionHooks: options.workerHooks.declarations() } : {}),
-					...(rt.core.providers.knowledgeBase ? { knowledgeBase: rt.core.providers.knowledgeBase } : {}),
 				},
 				config ?? undefined,
 			);

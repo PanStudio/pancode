@@ -29,6 +29,7 @@ async function probeClaudeSdkModels(
 			models: [...snapshot.models],
 			modelsSource: "cache",
 			...(snapshot.modelLabels ? { modelLabels: snapshot.modelLabels } : {}),
+			...(snapshot.modelAliases ? { modelAliases: snapshot.modelAliases } : {}),
 		};
 	}
 	try {
@@ -58,10 +59,18 @@ async function probeClaudeSdkModels(
 			return { ok: false, failureKind: "catalog-unavailable", error: "Claude SDK listed no models" };
 		}
 		ctx.signal?.throwIfAborted();
-		setConnectionCatalogAliases(connection, aliases);
 		// #416: doctor and direct listing callers also need to seed the shared TTL cache.
-		recordConnectionModelSnapshot(connection, models, { modelLabels });
-		return { ok: true, models, modelLabels };
+		const modelAliases = Object.keys(aliases).length > 0 ? aliases : undefined;
+		recordConnectionModelSnapshot(connection, models, {
+			modelLabels,
+			...(modelAliases ? { modelAliases } : {}),
+		});
+		return {
+			ok: true,
+			models,
+			modelLabels,
+			...(modelAliases ? { modelAliases } : {}),
+		};
 	} catch (err) {
 		return {
 			ok: false,
