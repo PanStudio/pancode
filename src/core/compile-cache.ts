@@ -38,8 +38,8 @@ export function enablePancodeCompileCache(): string | null {
 			settled = enableCompileCache().directory ?? null;
 			return settled;
 		}
-		// Enabling creates the directory, and `paths` and bare `doctor` must write nothing to a home PanCode never set
-		// up. An existing cache root proves the install was set up.
+		// Enabling creates the directory, and no command that only reads may write to a home PanCode never set up. An
+		// existing cache root proves the install was set up.
 		const root = resolvePancodeDirs().cache;
 		if (!existsSync(root)) {
 			settled = null;

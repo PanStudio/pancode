@@ -6,7 +6,6 @@ import type { ExtensionCliPathDeclaration } from "@pancode/sdk/pack";
 import { startedUnderPancodeAgent } from "../core/agent-environment.js";
 import { type LoadResult, loadDomains } from "../core/domain-loader.js";
 import { pancodeWorkspaceRoot } from "../core/project-root.js";
-import { readLayeredSettings } from "../core/settings-layers.js";
 import { pancodeConfigDir } from "../core/xdg.js";
 import {
 	assignExtensionModel,
@@ -18,7 +17,6 @@ import {
 	readExtensionInstallRecord,
 } from "../domains/extensions/index.js";
 import { extensionInvocation } from "../domains/extensions/operator-commands.js";
-import { OperatorExtensions } from "../domains/extensions/operator-extensions.js";
 import type { ResolvedPathGrant } from "../domains/extensions/path-grants.js";
 import {
 	createWriteRoots,
@@ -27,11 +25,8 @@ import {
 	resolvePathGrants,
 } from "../domains/extensions/path-grants.js";
 import type { ExtensionWorkOptions } from "../domains/extensions/services/work.js";
-import { bundledPackBehindNotice } from "../domains/hub/index.js";
 import { bundledPluginCatalog } from "../domains/plugins/catalog.js";
-import { readServedPlugins } from "../domains/plugins/index.js";
 import type { ProvidersContract } from "../domains/providers/contract.js";
-import { assignExtensionServiceModel, createExtensionHostServices } from "../tools/extension-host-services.js";
 import { printError, printOk } from "./argv.js";
 import { leaves as extensionLeaves } from "./specs/extensions.js";
 import { installStopSignals } from "./stop-signals.js";
@@ -386,6 +381,20 @@ async function runHeadlessCommand(
 	options: { workspace: string; wrap: boolean; verb?: string; grants?: ReadonlyArray<ResolvedPathGrant> },
 ): Promise<number> {
 	const { workspace, verb, grants } = options;
+	// Loaded here, not with the module: every mistyped command resolves its name through this file first.
+	const [
+		{ readLayeredSettings },
+		{ OperatorExtensions },
+		{ bundledPackBehindNotice },
+		{ readServedPlugins },
+		{ createExtensionHostServices },
+	] = await Promise.all([
+		import("../core/settings-layers.js"),
+		import("../domains/extensions/operator-extensions.js"),
+		import("../domains/hub/index.js"),
+		import("../domains/plugins/index.js"),
+		import("../tools/extension-host-services.js"),
+	]);
 	const services = cliServiceDomains();
 	// Inside the main-session sandbox `.pancode/` is mounted read-only; start the runtime read-only so
 	// read verbs (e.g. `pancode arena show/list/standings`) read `.pancode/data/<id>/` without trying to
@@ -555,6 +564,7 @@ async function servicesCommand(parsed: Parsed): Promise<number> {
 		}
 		const domains = cliServiceDomains();
 		try {
+			const { assignExtensionServiceModel } = await import("../tools/extension-host-services.js");
 			const result = assignExtensionServiceModel(
 				await domains.providers(),
 				{

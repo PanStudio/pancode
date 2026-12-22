@@ -62,13 +62,14 @@ redirectNestedAgentScratchDirs();
 // Before anything spawns: no child may sign a terminal resume record for this tab.
 dropInheritedTerminalHandles();
 
-// Only argument parsing and boot tracing load statically. Every subcommand is
+// Only argument parsing, boot tracing and the compile cache switch load statically. Every subcommand is
 // imported dynamically through the command registry (see `dispatch`), so a bare `pancode`
 // (interactive) or `pancode --version` pays for its own module graph and nothing
 // else — this is the highest-value cut of the cold module-load tax. Code
 // splitting (scripts/build/tsup.config.ts) keeps each command's transitive heavy externals in
 // its own chunk.
 import { traceBoot } from "../core/boot-trace.js";
+import { enablePancodeCompileCache } from "../core/compile-cache.js";
 import { incompleteInstallationAdvice } from "../core/incomplete-installation.js";
 import { installProxyFromEnv } from "../core/proxy-env.js";
 import { extractGlobalFlags, parseFlags, printError } from "./argv.js";
@@ -392,7 +393,7 @@ async function main(argv: string[]): Promise<number> {
 		return 2;
 	}
 	if (!subcommand) {
-		await enableBootCompileCache();
+		enableCompileCache();
 		const { runPancodeCommand } = await import("./pancode.js");
 		return runPancodeCommand({
 			...bootOptions,
@@ -411,20 +412,17 @@ async function main(argv: string[]): Promise<number> {
 }
 
 /**
- * Cache the boot-path module graphs' bytecode. Only the three long-lived
- * entrypoints that already write state enable it (interactive, `run`, `acp`);
- * read-only and dry-run commands such as `paths`, bare `doctor` and
- * `acp --guardian` document that they create nothing, and enabling the cache
- * creates its directory, so a dispatch-wide enable would break that promise on
- * every initialized home.
- * A help invocation of a boot command is itself zero-side-effect, so the
- * guard runs before enablement, not after the module's own help check.
+ * Cache the bytecode of the module graph a command is about to load. Every command does, `paths` and bare `doctor`
+ * included, and compile-cache.ts writes nothing to a home PanCode never set up. A help call and `acp --guardian`
+ * write nothing anywhere, so they load uncached.
  */
-async function enableBootCompileCache(subArgs: ReadonlyArray<string> = []): Promise<void> {
+function enableCompileCache(command?: string, subArgs: ReadonlyArray<string> = []): void {
 	const end = subArgs.indexOf("--");
 	const options = end === -1 ? subArgs : subArgs.slice(0, end);
-	if (options.includes("--help") || options.includes("-h")) return;
-	const { enablePancodeCompileCache } = await import("../core/compile-cache.js");
+	if (command === "help" || options.includes("--help") || options.includes("-h")) return;
+	// `fleet help` and `fleet hosts help` answer help too; for `run` the word is the task.
+	if (command !== "run" && options.includes("help")) return;
+	if (command === "acp" && subArgs.includes("--guardian")) return;
 	enablePancodeCompileCache();
 }
 
@@ -438,10 +436,7 @@ const COMMAND_HANDLERS = new Map<string, CommandEntry>([
 	[
 		"acp",
 		{
-			run: async (subArgs, bootOptions) => {
-				if (!subArgs.includes("--guardian")) await enableBootCompileCache(subArgs);
-				return (await import("./acp.js")).runAcpCommand(subArgs, bootOptions);
-			},
+			run: async (subArgs, bootOptions) => (await import("./acp.js")).runAcpCommand(subArgs, bootOptions),
 			spec: () => import("./specs/acp.js"),
 		},
 	],
@@ -670,7 +665,6 @@ const COMMAND_HANDLERS = new Map<string, CommandEntry>([
 						return 2;
 					}
 				}
-				await enableBootCompileCache(subArgs);
 				return (await import("./run.js")).runPancodeRun(subArgs, bootOptions);
 			},
 			spec: () => import("./specs/run.js"),
@@ -763,15 +757,13 @@ const COMMAND_HANDLERS = new Map<string, CommandEntry>([
 				// NDJSON on stdout). The entry module runs main() on import and owns
 				// process exit; this settles only on a pre-run import failure.
 				// This is how SSH placement launches a worker on the remote install,
-				// where no local spawn boundary injected NODE_COMPILE_CACHE, so the
-				// worker graph enables the remote cache itself before it loads. The
-				// enable is in-process only: no environment variable is set, so the
-				// worker's own children inherit nothing. Nothing on this path
-				// injected the provenance pair either, so any marker present is
-				// foreign; strip it (and only it) so the entry's consume can never
-				// match and delete an operator's own NODE_COMPILE_CACHE.
+				// where no local spawn boundary injected NODE_COMPILE_CACHE; `dispatch`
+				// enabled the remote cache in-process, so the worker's own children
+				// inherit nothing. Nothing on this path injected the provenance pair
+				// either, so any marker present is foreign; strip it (and only it) so
+				// the entry's consume can never match and delete an operator's own
+				// NODE_COMPILE_CACHE.
 				Reflect.deleteProperty(process.env, "PANCODE_INJECTED_COMPILE_CACHE");
-				await enableBootCompileCache();
 				await import("../worker/entry.js");
 				return 0;
 			},
@@ -824,6 +816,7 @@ async function dispatch(
 	if (entry) {
 		installHumanStdoutHandler(subcommand, subArgs);
 		try {
+			enableCompileCache(subcommand, subArgs);
 			return await entry.run(subArgs, bootOptions);
 		} catch (err) {
 			const advice = incompleteInstallationAdvice(err);
@@ -837,6 +830,7 @@ async function dispatch(
 	// Built-in names always win; an installed extension's verb answers only a name nothing else claims.
 	if (!bareText && /^[a-z][a-z0-9-]*$/u.test(subcommand)) {
 		installHumanStdoutHandler(subcommand, subArgs);
+		enableCompileCache(subcommand, subArgs);
 		const code = await (await import("./extensions.js")).runPackVerb(
 			subcommand,
 			subArgs,

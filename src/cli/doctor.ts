@@ -824,6 +824,10 @@ async function collectFindings(options: DoctorCollectOptions): Promise<DoctorFin
 		if (settingsRow >= 0) findings.splice(settingsRow + 1, 0, ...unknownKeyFindings);
 		else findings.push(...unknownKeyFindings);
 	}
+	// Compilers, MPI, build systems, the scheduler and poppler. Each probe resolves PATH and runs a bounded version query
+	// in a scratch directory, so it creates nothing and runs on an untouched home too. They run beside the checks below.
+	const pdfCheck = pdfAttachmentFinding();
+	const hpcToolchain = hpcToolchainFindings({ workspaceRoot });
 	const userSettings = untouched ? null : readUserSettings();
 	const safety = userSettings?.safety ?? DEFAULT_SETTINGS.safety;
 	const hostFacts = observeHostCapacityFacts();
@@ -875,12 +879,8 @@ async function collectFindings(options: DoctorCollectOptions): Promise<DoctorFin
 	// Resolution reads PATH and the vendor root and creates nothing, but on an
 	// untouched home there is no vendor root to look at and the answer would be
 	// "none" for every row regardless, so the sweep stays with the others.
-	// The PDF row reads PATH only, so it runs on an untouched home too.
-	const toolChecks = [...(untouched ? [] : programFindings()), await pdfAttachmentFinding()];
-	// Compilers, MPI, build systems, and the scheduler. Each probe resolves PATH
-	// and runs a bounded `--version` in a scratch directory, so it creates
-	// nothing and runs on an untouched home too.
-	const hpcChecks = await hpcToolchainFindings({ workspaceRoot });
+	const toolChecks = [...(untouched ? [] : programFindings()), await pdfCheck];
+	const hpcChecks = await hpcToolchain;
 	// The store roots and their free space, and tags placed on a root no longer
 	// configured. It reads statfs and placement.json and creates nothing, so it
 	// runs on an untouched home too.
