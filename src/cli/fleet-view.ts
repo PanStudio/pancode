@@ -41,14 +41,11 @@ import { readLedgerSnapshot } from "../domains/dispatch/state.js";
 import type { RunEnvelope } from "../domains/dispatch/types.js";
 import {
 	focusPantermTab,
-	isPantermControlAvailable,
-	listPantermWindow,
 	PANTERM_CLOSE_AFTER_RUN_FLAG,
 	PANTERM_LANE_FLAG,
-	PANTERM_PANE_ENV,
 	PANTERM_PARENT_TAB_FLAG,
-	PANTERM_TAB_ENV,
 } from "../lib/panterm/control.js";
+import { createLaneAutoClose, type LaneMode, laneSelected, resolveLaneMode } from "../lib/panterm/lane-view.js";
 import { createTabMarkPump, type TabMarkPump } from "../lib/panterm/tab-mark-pump.js";
 import { pantermTabTitle } from "../lib/panterm/thread-tabs.js";
 import { followViewOwner, type ViewOwner, viewOwner } from "../lib/panterm/view-owner.js";
@@ -106,22 +103,12 @@ one of those run ids back to see that step.
 
 /** Journal poll cadence, matching WAIT_POLL_MS in src/tools/monitor.ts. */
 const POLL_MS = 250;
-/** How long a lane tab stays after its run ended, and how often it then looks whether the person has left it. */
-const LANE_AUTO_CLOSE_GRACE_MS = 5_000;
-
 /** Raw-mode Ctrl-C arrives as a byte, not as SIGINT, so the follow loop matches it. */
 const QUIT_CTRL_C = String.fromCharCode(3);
 const QUIT_ESCAPE = String.fromCharCode(27);
 
 /** The run's state in the shared set (#65): working, waiting on an approval, done, or failed. */
 type LaneStatus = Exclude<SurfaceState, "idle">;
-
-interface PantermLaneFollowMode {
-	readonly selfId: string;
-	readonly parentTabId: string | null;
-	/** Panos opened this tab, so it closes itself after the run (#68); one the person opened stays. */
-	readonly closeAfterRun: boolean;
-}
 
 // ---------------------------------------------------------------------------
 // Command
@@ -383,24 +370,8 @@ export async function runFleetView(args: ReadonlyArray<string>): Promise<number>
 		process.stdout.write(`${renderRunView(snapshot, terminalWidth()).join("\n")}\n`);
 		return 0;
 	}
-	const laneMode = resolvePantermLaneFollowMode(parsed, process.env);
+	const laneMode = resolveLaneMode(parsed, process.env);
 	return followRun(runId, scope, laneMode, owner);
-}
-
-function resolvePantermLaneFollowMode(
-	parsed: Pick<ParsedViewArgs, "pantermLane" | "parentTabId" | "closeAfterRun">,
-	env: NodeJS.ProcessEnv,
-): PantermLaneFollowMode | null {
-	if (!parsed.pantermLane) return null;
-	if (!isPantermControlAvailable(env)) return null;
-	const selfId = env[PANTERM_PANE_ENV]?.trim() || env[PANTERM_TAB_ENV]?.trim();
-	if (!selfId) return null;
-	const parentTabId = parsed.parentTabId?.trim() ?? "";
-	return {
-		selfId,
-		parentTabId: parentTabId.length > 0 ? parentTabId : null,
-		closeAfterRun: parsed.closeAfterRun,
-	};
 }
 
 function isCleanSuccess(model: RunViewModel): boolean {
@@ -422,17 +393,7 @@ function laneStatusOf(model: RunViewModel | null): LaneStatus {
 	return state === "idle" ? "working" : state;
 }
 
-async function laneSelected(id: string, activePane = true): Promise<boolean | null> {
-	const listed = await listPantermWindow();
-	if (!listed.ok) return null;
-	const self = listed.surfaces.find((surface) => surface.id === id);
-	if (!self) return null;
-	return (
-		!self.hidden && (!activePane || self.focused) && listed.surfaces.some((tab) => tab.id === self.tabId && tab.focused)
-	);
-}
-
-function laneFooterHint(status: LaneStatus, lane: PantermLaneFollowMode): string {
+function laneFooterHint(status: LaneStatus, lane: LaneMode): string {
 	const panos = lane.parentTabId !== null ? `p to focus Panos ${GLYPH.sep} ` : "";
 	const closes = lane.closeAfterRun ? `this tab closes when you leave it ${GLYPH.sep} ` : "";
 	switch (status) {
@@ -455,7 +416,7 @@ function laneFooterHint(status: LaneStatus, lane: PantermLaneFollowMode): string
 async function followRun(
 	runId: string,
 	scope: ReturnType<typeof fleetInspectionScope>,
-	laneMode: PantermLaneFollowMode | null,
+	laneMode: LaneMode | null,
 	owner: ViewOwner | undefined,
 ): Promise<number> {
 	const { PassiveProcessTerminal, TuiAltScreen } = await import("../engine/tui-primitives.js");
@@ -498,7 +459,6 @@ async function followRun(
 
 	return await new Promise<number>((resolve) => {
 		let settled = false;
-		let autoCloseTimer: ReturnType<typeof setTimeout> | null = null;
 		let lastEmittedTitle: string | null = null;
 		let wasAwaitingApproval = false;
 		const tabMarkPump: TabMarkPump | null =
@@ -523,30 +483,7 @@ async function followRun(
 		/** Ended, or gone from the ledger: either way nothing more will show here. */
 		const runEnded = (): boolean => model === null || model.terminal;
 
-		const cancelAutoClose = (): void => {
-			if (autoCloseTimer !== null) clearTimeout(autoCloseTimer);
-			autoCloseTimer = null;
-		};
-
-		// #68: the tab closes once the run has ended, clean or not, and the person is not looking at it. A tab being
-		// viewed is asked again each grace period, so it closes after the person leaves it, not never.
-		const scheduleAutoClose = (): void => {
-			if (laneMode?.closeAfterRun !== true || autoCloseTimer !== null || settled) return;
-			autoCloseTimer = setTimeout(() => {
-				autoCloseTimer = null;
-				void laneSelected(laneMode.selfId, false)
-					.then((selected) => {
-						if (settled || !runEnded()) return;
-						if (selected === false) finish();
-						else scheduleAutoClose();
-					})
-					.catch(() => {
-						// The window did not answer; ask again after the next grace period.
-						scheduleAutoClose();
-					});
-			}, LANE_AUTO_CLOSE_GRACE_MS);
-			autoCloseTimer.unref?.();
-		};
+		const autoClose = createLaneAutoClose(laneMode, runEnded, () => finish());
 
 		const syncLaneState = (): void => {
 			if (laneMode === null) return;
@@ -561,8 +498,8 @@ async function followRun(
 			} else if (nextStatus !== "waiting") {
 				wasAwaitingApproval = false;
 			}
-			if (runEnded()) scheduleAutoClose();
-			else cancelAutoClose();
+			if (runEnded()) autoClose.schedule();
+			else autoClose.cancel();
 		};
 
 		const timer = setInterval(() => {
@@ -577,7 +514,7 @@ async function followRun(
 			settled = true;
 			clearInterval(timer);
 			stopOwner();
-			cancelAutoClose();
+			autoClose.stop();
 			tabMarkPump?.stop();
 			removeInput();
 			tui.stop();
