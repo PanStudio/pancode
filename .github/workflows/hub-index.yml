@@ -1,23 +1,25 @@
 name: hub index
 
-# Signs and publishes the hub index under /hub-index/ on gh-pages after a change to hub/ lands on main.
+# Signs and publishes the hub index of main under /hub-index/ on gh-pages. A signature is valid for 30 days, so
+# every release starts this (scripts/release/release.mjs), whether or not hub/ changed. The weekly run signs, and asks
+# the owner for approval, only when the published index has less than 14 days left.
 # `check` installs dependencies and runs hub:check with no secrets; `publish` runs in the protected
 # hub-signing environment (owner required reviewer, main branch policy) with no dependency install,
 # signing and verifying with bare Node before minting the pancode-agent App token to push gh-pages.
 # The checked-out tree is data: this workflow runs hub:check and scripts/hub/hub-sign.mjs, never a script from hub/.
 on:
-  push:
-    branches: [main]
-    # Markdown under hub/ changes no signed bytes, so editing it signs nothing.
-    paths: ['hub/**', '!hub/**/*.md']
+  workflow_dispatch:
+  schedule:
+    - cron: '23 9 * * 1'
 
 permissions:
   contents: read
 
-# One queue for publications to /hub-index/ on gh-pages.
+# One publication to /hub-index/ at a time. A release ends a weekly run that still waits for its approval, which
+# would hold the release's own run back.
 concurrency:
   group: hub-index
-  cancel-in-progress: false
+  cancel-in-progress: ${{ github.event_name == 'workflow_dispatch' }}
 
 jobs:
   check:
@@ -25,12 +27,13 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     # Off until the repository variable HUB_SIGNING is 'on' and the hub-signing environment is configured.
-    if: vars.HUB_SIGNING == 'on'
+    if: vars.HUB_SIGNING == 'on' && github.ref == 'refs/heads/main'
     # No environment and no secrets: installs dependencies only to check that hub/index.yaml matches its packs.
     permissions:
       contents: read
     outputs:
       index_sha256: ${{ steps.digest.outputs.sha256 }}
+      due: ${{ steps.due.outputs.due }}
     steps:
       - name: Use runner scratch for temporary files
         run: echo "TMPDIR=$RUNNER_TEMP" >> "$GITHUB_ENV"
@@ -72,6 +75,20 @@ jobs:
           fi
           echo "refused: no published gh-pages:hub-index/index.yaml found; set repository variable HUB_INDEX_BOOTSTRAP=true only for confirmed initial publication" >&2
           exit 1
+      - name: Decide whether to sign
+        id: due
+        if: github.event_name == 'workflow_dispatch' || steps.baseline.outputs.mode == 'baseline'
+        env:
+          EVENT: ${{ github.event_name }}
+        run: |
+          set -euo pipefail
+          due=true
+          if [ "$EVENT" = schedule ]; then
+            expires=$(git cat-file blob refs/remotes/origin/gh-pages:hub-index/index.envelope.json | jq -er '.payload | @base64d | fromjson | .expires')
+            echo "the published index expires $expires"
+            if [ "$(date -d "$expires" +%s)" -gt "$(date -d '14 days' +%s)" ]; then due=false; fi
+          fi
+          echo "due=$due" >> "$GITHUB_OUTPUT"
       # Before any secret is exposed: enforce current publisher enrollment, connected verification of any new or
       # changed remote declarations, baseline immutability, tombstone retention, and exact pin/catalog rules.
       - name: Check the index
@@ -93,7 +110,7 @@ jobs:
 
   publish:
     name: sign and publish hub index
-    if: vars.HUB_SIGNING == 'on'
+    if: needs.check.outputs.due == 'true'
     needs: check
     runs-on: ubuntu-latest
     timeout-minutes: 10

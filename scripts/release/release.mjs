@@ -134,26 +134,32 @@ function retireEarlierRuns({ version, branch, commit }) {
 	}
 }
 
-/** The release run of this commit: the one already there, or a new dispatch. A second build would have other bytes. */
-async function releaseRun({ version, branch, commit }, npm, found) {
-	const existing = () => releaseRuns(branch).find((entry) => entry.head_sha === commit);
+/** The run `existing` finds, its failed jobs restarted, or the one `dispatch` starts. */
+async function runOnce(existing, dispatch) {
 	let current = existing();
 	if (["failure", "cancelled"].includes(current?.conclusion)) {
 		say(`restarting the failed jobs of ${current.html_url}`);
 		read("gh", "run", "rerun", String(current.id), "--failed", "--repo", REPOSITORY);
 		await pause(10);
 	}
-	if (!current) {
+	if (!current) await dispatch();
+	while (!current) {
+		await pause(3);
+		current = existing();
+	}
+	return current;
+}
+
+/** The release run of this commit: the one already there, or a new dispatch. A second build would have other bytes. */
+async function releaseRun({ version, branch, commit }, npm, found) {
+	const existing = () => releaseRuns(branch).find((entry) => entry.head_sha === commit);
+	const current = await runOnce(existing, async () => {
 		await run("git", ["push", "origin", `${commit}:refs/heads/${branch}`]);
 		const macReady = found["darwin-arm64"]?.version === readPantermLockVersion();
 		const mac = !version.endsWith(".0") ? "none" : macReady ? "install" : "build";
 		const inputs = ["-f", `npm=${npm}`, "-f", `mac=${mac}`];
 		read("gh", "workflow", "run", "ci.yml", "--repo", REPOSITORY, "--ref", branch, ...inputs);
-		while (!current) {
-			await pause(3);
-			current = existing();
-		}
-	}
+	});
 	say(`GitHub builds ${version}: ${current.html_url}`);
 	return current.id;
 }
@@ -184,19 +190,13 @@ async function finished(runId, name, environment) {
 	}
 }
 
-/** The signed hub index, which GitHub publishes when main moves over a change under hub/. */
-async function hubIndex(commit, changed) {
-	let current;
-	for (let tries = changed ? 20 : 1; !current && tries > 0; tries -= 1) {
-		await pause(3);
-		current = api(`actions/workflows/hub-index.yml/runs?head_sha=${commit}`).workflow_runs[0];
-	}
-	if (!current && !changed) return;
-	if (!current) throw new Error("main moved over a change under hub/ and no hub index run started");
-	if (["failure", "cancelled"].includes(current.conclusion)) {
-		read("gh", "run", "rerun", String(current.id), "--failed", "--repo", REPOSITORY);
-		await pause(10);
-	}
+/** Signs the hub index of the released commit, changed or not: its signature is valid for 30 days. */
+async function hubIndex(commit) {
+	const runs = `actions/workflows/hub-index.yml/runs?event=workflow_dispatch&head_sha=${commit}`;
+	const current = await runOnce(
+		() => api(runs).workflow_runs[0],
+		() => read("gh", "workflow", "run", "hub-index.yml", "--repo", REPOSITORY, "--ref", "main"),
+	);
 	await finished(current.id, "sign and publish hub index", "hub-signing");
 }
 
@@ -208,8 +208,6 @@ async function main() {
 	const release = preflight();
 	const { name, version, commit } = release;
 	say(`${values.prepare ? "preparing" : "releasing"} ${version} at ${commit.slice(0, 12)}`);
-	const hubChanged =
-		read("git", "diff", "--name-only", "origin/main", commit, "--", "hub", ":(exclude,glob)hub/**/*.md") !== "";
 	const found = publishedWindows(release.windowVersion);
 	retireEarlierRuns(release);
 	const runId = await releaseRun(release, values.prepare ? "stage" : "publish", found);
@@ -231,7 +229,7 @@ async function main() {
 
 	await finished(runId, "publish", "release");
 	say(`LIVE on GitHub: https://github.com/${REPOSITORY}/releases/tag/v${version}`);
-	await hubIndex(commit, hubChanged);
+	await hubIndex(commit);
 	if (refused) throw refused;
 	const url = `https://registry.npmjs.org/${name}/${version}`;
 	say(`waiting for npm to serve ${version}. If it was prepared ahead, confirm it on npmjs.com (Staged Packages)`);
