@@ -26,6 +26,7 @@ import {
 	timeline,
 	usageReportWindow,
 	whyStopped,
+	withoutRuns,
 } from "../../../../../src/domains/telemetry/index.js";
 import { Id } from "../../../contracts/common.js";
 import type { TelemetryRequest } from "../../../contracts/telemetry.js";
@@ -99,7 +100,8 @@ export async function readTelemetry(input: TelemetryRequest): Promise<unknown> {
 	}
 	if (!Value.Check(Id, input.sessionId)) throw new AppProblem("validation", "Invalid session identifier.");
 	if (!preflightLedger() && !input.knownSession) throw notFound();
-	return resolveSession(state, input.sessionId, input.knownSession === true, (source) => {
+	return resolveSession(state, input.sessionId, input.knownSession === true, (whole) => {
+		const source = withoutRuns(whole, blindNames());
 		switch (input.kind) {
 			case "session-metrics":
 				return sessionOperatorMetrics(source);

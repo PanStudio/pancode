@@ -97,7 +97,7 @@ import { jsonDocument, writeCliFailure, writeJson } from "./lib/json-out.js";
 import { type RunCause, resolveRunExit, signalForExitCode } from "./modes/run-json-schema-v2.js";
 import { playbookPreflightDiagnostic, resolvedFleetAgentAuthority } from "./playbook-preflight.js";
 import { parsePlaybookVars } from "./playbook-vars.js";
-import { missingRouteConnectionError } from "./route-validators.js";
+import { missingRouteConnectionError, unknownRouteRoleError } from "./route-validators.js";
 import { leaves as fleetLeaves } from "./specs/fleet.js";
 
 /** A checkout whose writer set stayed busy past the run's deadline is not a usage error, so it exits 1 like the other refusals. */
@@ -456,6 +456,11 @@ async function runFleetTracked(
 	};
 	if (!dispatch || !agents || !safety) {
 		return exitWith(fail("required domains unavailable (dispatch/agents/safety)"));
+	}
+	if (options.routes !== undefined) {
+		const external = fleetSettings.integrations.externalAgents.entries.map(({ id }) => id);
+		const roleError = unknownRouteRoleError(options.routes, new Set(external));
+		if (roleError !== null) return exitWith(fail(roleError));
 	}
 	const roleFacts = agentRoleFactsResolver((id) => agents.getSpec(id));
 	// The effective cap is the lower of --max-cost-usd and the playbook's own budgetUsd (6.6).

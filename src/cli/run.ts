@@ -902,12 +902,6 @@ async function runDispatch(
 	let effectiveSettings: Readonly<PancodeSettings> | undefined;
 	const host = await bootDispatchHost({
 		command: "run",
-		callRoutes: {
-			...(parsed.routes !== undefined ? { routes: parsed.routes } : {}),
-			...(parsed.routeSet !== undefined ? { routeSet: parsed.routeSet } : {}),
-			...(parsed.model !== undefined ? { model: parsed.model } : {}),
-			...(parsed.thinking !== undefined ? { thinking: parsed.thinking } : {}),
-		},
 		ensureState: true,
 		noContextFiles: options.noContextFiles === true,
 		promptsNoContextFiles: options.noContextFiles === true,
@@ -930,8 +924,12 @@ async function runDispatch(
 		await host.stop({ exitCode: code });
 		return code;
 	};
-	// A clone that keeps the route layers, the flags' among them.
-	const resolvedSettings = applyCallRoutes(baseSettings, undefined);
+	const resolvedSettings = applyCallRoutes(baseSettings, {
+		...(parsed.routes !== undefined ? { routes: parsed.routes } : {}),
+		...(parsed.routeSet !== undefined ? { routeSet: parsed.routeSet } : {}),
+		...(parsed.model !== undefined ? { model: parsed.model } : {}),
+		...(parsed.thinking !== undefined ? { thinking: parsed.thinking } : {}),
+	});
 	// D1: headless takes yolo only from --autonomy on the command line, and the
 	// parser rejects --autonomy with --agent, so this path never takes it. Pin
 	// the clone to default so a settings-file yolo cannot reach it either.

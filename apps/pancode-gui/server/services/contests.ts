@@ -68,7 +68,8 @@ export class ContestService {
 			contests: lists
 				.flatMap((raw) => projected(FactsList, raw, "unavailable", "PanCode returned an invalid contest list.").contests)
 				.sort((a, b) => (made(a) < made(b) ? 1 : -1))
-				.map(({ spentUsd: _spent, costCapUsd: _cap, deadlineAt: _deadline, ...each }) => ({
+				// Why a contest stopped may name a model; `show` tells it once no round waits for a vote.
+				.map(({ detail: _detail, spentUsd: _spent, costCapUsd: _cap, deadlineAt: _deadline, ...each }) => ({
 					...each,
 					rounds: each.rounds.length,
 					waiting: each.rounds.filter(({ state }) => state === "vote").length,
@@ -138,7 +139,7 @@ export class ContestService {
 	async vote(workspaceId: string, id: string, vote: ContestVote): Promise<Contest> {
 		const { path } = await this.workspaces.get(workspaceId);
 		const voted = await this.ask({ kind: "contest.vote", id, ...vote }, path);
-		this.facts.delete(id);
+		this.facts.delete(`${path} ${id}`);
 		const facts = projected(ContestFacts, voted, "operation_failed", "PanCode returned an invalid contest.");
 		return this.show(workspaceId, id, facts);
 	}
@@ -165,10 +166,9 @@ export class ContestService {
 					const facts = projected(ContestFacts, ended, "operation_failed", "PanCode returned an invalid contest.");
 					return { id: facts.id, message: `${facts.id} ended: ${facts.state}` };
 				} finally {
-					if (id !== undefined) {
-						this.own.delete(id);
-						this.facts.delete(id);
-					}
+					// A start or resume that was refused names a contest another operation runs.
+					if (id !== undefined && this.own.get(id) === operationId) this.own.delete(id);
+					if (id !== undefined) this.facts.delete(`${path} ${id}`);
 				}
 			},
 		});
@@ -176,12 +176,12 @@ export class ContestService {
 	}
 
 	private async read(path: string, id: string, version?: string): Promise<ContestFacts> {
-		const known = this.facts.get(id);
+		const known = this.facts.get(`${path} ${id}`);
 		if (known !== undefined && (version ?? known.version) === known.version && Date.now() - known.at < FACTS_MS)
 			return known.value;
 		const raw = await this.ask({ kind: "contest.show", form: formOf(id), id }, path);
 		const value = projected(ContestFacts, raw, "unavailable", "PanCode returned an invalid contest.");
-		if (version !== undefined) this.facts.set(id, { version, at: Date.now(), value });
+		if (version !== undefined) this.facts.set(`${path} ${id}`, { version, at: Date.now(), value });
 		return value;
 	}
 

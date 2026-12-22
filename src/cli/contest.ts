@@ -44,6 +44,7 @@ const listed = (items: ReadonlyArray<string>, last: "and" | "or" = "and"): strin
 function findContest(form: ContestForm, id: string, words: string): ContestView {
 	const view = listHostLedgerIds().includes(id) ? readContest(id) : null;
 	if (view?.settings.form !== form) throw new Error(`there is no ${form} ${id}; ${words} list shows them`);
+	if (view.settings.root !== contestRoot()) throw new Error(`${id} belongs to ${view.settings.root}; ask for it there`);
 	return view;
 }
 
