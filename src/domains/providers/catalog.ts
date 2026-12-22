@@ -76,6 +76,13 @@ const CATALOG_PROVIDER_BY_RUNTIME_ID = new Map<string, KnownProvider>([
 	["openrouter", "openrouter"],
 ]);
 
+/**
+ * Claude Code opens these two at 200K unless the id carries `[1m]`, whatever Anthropic's API serves:
+ * https://code.claude.com/docs/en/model-config#extended-context, read 2026-12-22.
+ */
+const CLAUDE_CODE_RUNTIMES: ReadonlySet<string> = new Set(["claude-code", "claude-sdk"]);
+const CLAUDE_CODE_200K_MODELS: ReadonlySet<string> = new Set(["claude-opus-4-6", "claude-sonnet-4-6"]);
+
 export function catalogProviderForRuntime(runtimeId: string): KnownProvider | undefined {
 	return CATALOG_PROVIDER_BY_RUNTIME_ID.get(runtimeId);
 }
@@ -230,7 +237,10 @@ export function getCatalogModelForRuntime(
 	const provider = catalogProviderForRuntime(runtimeId);
 	if (!provider) return undefined;
 	try {
-		return engineAi.getModel(provider, resolvedId);
+		const model = engineAi.getModel(provider, resolvedId);
+		const heldAt200K =
+			CLAUDE_CODE_RUNTIMES.has(runtimeId) && CLAUDE_CODE_200K_MODELS.has(resolvedId) && !wireModelId.endsWith("[1m]");
+		return model && heldAt200K ? { ...model, contextWindow: 200_000 } : model;
 	} catch {
 		return undefined;
 	}
