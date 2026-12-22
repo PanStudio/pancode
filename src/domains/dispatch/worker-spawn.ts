@@ -286,8 +286,8 @@ export interface SpawnOptions extends WorkerProcessOptions {
 
 /** A worker process that is loading its modules and waits on stdin for the spec of the run it was launched for. */
 export interface PrelaunchedWorker {
-	/** The live child, handed over once; null when it died, was discarded, or was launched for another directory. */
-	take(cwd: string): ChildProcess | null;
+	/** The live child, handed over once; null when it died or was discarded. */
+	take(): ChildProcess | null;
 	/** Kill it unless it was taken. */
 	discard(): void;
 }
@@ -486,7 +486,7 @@ export function spawnWorkerProcess(
 	prelaunched?: PrelaunchedWorker,
 ): SpawnedWorker {
 	const initialLine = serializeInitialStdinFrame(spec, opts?.attachHandshake, opts?.onScopedRulesDropped);
-	const child = prelaunched?.take(opts?.cwd ?? process.cwd()) ?? launchWorkerChild(command, args, opts);
+	const child = prelaunched?.take() ?? launchWorkerChild(command, args, opts);
 	return attachWorkerChannel(child, command, args, spec, initialLine, opts);
 }
 
@@ -1129,13 +1129,10 @@ export function prelaunchNativeWorker(cwd: string): PrelaunchedWorker {
 		child = null;
 	};
 	return {
-		take(runCwd) {
-			if (child?.pid === undefined || child.exitCode !== null || child.signalCode !== null || runCwd !== cwd) {
-				discard();
-				return null;
-			}
+		take() {
 			const taken = child;
 			child = null;
+			if (taken?.pid === undefined || taken.exitCode !== null || taken.signalCode !== null) return null;
 			taken.off("error", ignoreLaunchError);
 			return taken;
 		},

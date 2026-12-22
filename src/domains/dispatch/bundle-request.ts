@@ -146,15 +146,14 @@ export function createDispatchRequests(rt: DispatchRuntime) {
 		// worktree or abandoned lease is reused (boot-recovery.ts).
 		await rt.recovery.awaitStartupRecovery();
 		// Every stage of this admission, the attempt's included, reads the checkout once (async pre-warm, 265c). A run
-		// that writes nothing takes no writer lease and no worktree, so no stage of its admission asks.
+		// that writes nothing takes no writer lease and no worktree, so no stage of its admission asks. A workspace-edit
+		// agent joins the writer set even when it runs read-only, so its admission does.
 		const requestedRecipe = agents.get(req.agentId);
+		const capabilityClass = requestedRecipe === null ? null : normalizeAgentSpec(requestedRecipe).capabilityClass;
 		const writesNothing =
 			req.worktree !== true &&
-			requestedWriteNone({
-				readOnly: req.readOnly,
-				capabilityClass: requestedRecipe === null ? null : normalizeAgentSpec(requestedRecipe).capabilityClass,
-				hoareContract: false,
-			});
+			capabilityClass !== "workspace-edit" &&
+			requestedWriteNone({ readOnly: req.readOnly, capabilityClass, hoareContract: false });
 		let checkoutRoot = writesNothing
 			? checkoutRootLookup()
 			: await createAsyncCheckoutRootLookup([req.cwd ?? process.cwd()]);
