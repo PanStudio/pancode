@@ -150,6 +150,7 @@ function* durableWorkerRunRows(
 		// as the row does, so a restarted board keeps the retry without listing internal helpers.
 		const origin = run.rootRequestOrigin ?? run.requestOrigin;
 		if (run.council === undefined && (origin === "internal" || run.agentAudience === "internal")) continue;
+		if (run.gate?.blind === true) continue;
 		if (!ownership.inProject(run.cwd)) continue;
 		const status = SETTLED_STATUS[run.status];
 		if (status === undefined) continue;

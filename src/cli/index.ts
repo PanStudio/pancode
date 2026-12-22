@@ -83,6 +83,8 @@ Systems software for coding agents.
 Usage:
   pancode [options]            start interactive repository chat (options below)
   pancode run [flags] <task>   run one headless main-agent turn
+  pancode arena <task>         give 2 to 4 models one task, vote blind and keep the best on a branch
+  pancode climb <task>         improve one measured number round by round, keeping only real gains
   pancode acp                  serve PanCode as an ACP v1 agent over stdio
   pancode help [<command>] [--json]  one command's help, or the command manifest as JSON
   pancode schema <name>        print one published JSON schema
@@ -667,6 +669,20 @@ const COMMAND_HANDLERS = new Map<string, CommandEntry>([
 				return (await import("./run.js")).runPancodeRun(subArgs, bootOptions);
 			},
 			spec: () => import("./specs/run.js"),
+		},
+	],
+	[
+		"arena",
+		{
+			run: async (subArgs) => (await import("./contest.js")).runContestCommand("arena", subArgs),
+			spec: () => import("./specs/arena.js"),
+		},
+	],
+	[
+		"climb",
+		{
+			run: async (subArgs) => (await import("./contest.js")).runContestCommand("climb", subArgs),
+			spec: () => import("./specs/climb.js"),
 		},
 	],
 	[

@@ -129,6 +129,76 @@ const ATTEMPT_OUTCOMES = [...RUN_OUTCOMES, "abandoned"] as const;
 const GRANT_STATES = ["pending", "authorized", "denied", "expired", "revoked", "completed", "failed"] as const;
 const VERDICT_OUTCOMES = ["passed", "failed", "exhausted", "winner", "no-winner"] as const;
 
+/** Characters of task text a contest's settings entry holds; the host refuses a longer task by its encoded bytes. */
+export const CONTEST_TASK_MAX_BYTES = 6000;
+const CONTEST_STOPS = ["finished", "canceled", "deadline", "cost-cap", "noisy-measure", "failed"] as const;
+
+/** The process that runs a contest; `birth` tells it from a later process with the same pid. */
+const ContestOwner = Type.Object(
+	{ host: Text(256), pid: Count(1), birth: Type.Union([Text(200), Type.Null()]) },
+	Strict,
+);
+const ContestLimits = {
+	deadlineAt: Type.Optional(Count(1)),
+	costCapUsd: Type.Optional(Type.Number({ exclusiveMinimum: 0 })),
+};
+/** A measured improvement as a fraction of the base, positive is better, with its 95% bootstrap interval. */
+const Gain = Type.Object({ median: Type.Number(), low: Type.Number(), high: Type.Number() }, Strict);
+const contestBody = <A extends string, P extends Record<string, TSchema>>(act: A, properties: P) =>
+	Body("contest", { act: Type.Literal(act), ...properties });
+
+/**
+ * One contest's own facts, beside the collectives its rounds open: its settings, who runs it, what each round kept, the
+ * operator's vote and why it stopped. Coordinator-only, because the settings name every coder's route.
+ */
+const ContestBody = Type.Union([
+	contestBody("open", {
+		form: Type.Enum(["arena", "climb"] as const),
+		task: Text(CONTEST_TASK_MAX_BYTES),
+		agent: Text(200),
+		root: Text(1000),
+		routes: Type.Array(Text(400), { minItems: 1, maxItems: 4 }),
+		pick: Type.Enum(["judge", "score", "vote"] as const),
+		judge: Type.Optional(Text(400)),
+		gates: Type.Array(Text(256), { maxItems: 8 }),
+		score: Type.Optional(
+			Type.Object({ check: Text(256), metric: Text(200), direction: Type.Enum(["min", "max"] as const) }, Strict),
+		),
+		/** Measured pairs per comparison of a climb, and the smallest median gain it keeps, as a fraction. */
+		trials: Type.Optional(Count(1)),
+		minGain: Type.Optional(Type.Number({ exclusiveMinimum: 0 })),
+		/** Digest of the gates and the score as the catalog declared them, so a resume never runs other ones. */
+		checks: Digest,
+		writes: Paths,
+		rounds: Count(1),
+		start: GitHash,
+		owner: ContestOwner,
+		...ContestLimits,
+	}),
+	contestBody("resume", { owner: ContestOwner, ...ContestLimits }),
+	/** A finished round. `kept` is the commit it added to the results; absent when it kept none or awaits a vote. */
+	contestBody("round", {
+		round: Count(1),
+		kept: Type.Optional(Type.Object({ member: SeatId, commit: GitHash, gain: Type.Optional(Gain) }, Strict)),
+		detail: Text(400),
+		spentUsd: Type.Number({ minimum: 0 }),
+	}),
+	/** The operator's blind vote on a round; no `member` means a tie when `tie` says so, and none of them otherwise. */
+	contestBody("vote", {
+		round: Count(1),
+		member: Type.Optional(SeatId),
+		commit: Type.Optional(GitHash),
+		tie: Type.Optional(Type.Literal(true)),
+	}),
+	contestBody("stop", {
+		reason: Type.Enum(CONTEST_STOPS),
+		detail: Type.Optional(Text(400)),
+		spentUsd: Type.Number({ minimum: 0 }),
+		/** A climb's result measured against its first commit. */
+		gain: Type.Optional(Gain),
+	}),
+]);
+
 /** Appended by the host only; each records what its named authority decided (spec 2.3). */
 const HOST_BODIES = {
 	"collective.open": Body("collective.open", {
@@ -338,6 +408,7 @@ const HOST_BODIES = {
 		),
 		builtOn: Type.Optional(Type.Array(EntryId, { minItems: 1, maxItems: 8 })),
 	}),
+	contest: ContestBody,
 };
 
 type BodiesOf<M extends Record<string, TSchema>> = { [K in keyof M]: Static<M[K]> }[keyof M];

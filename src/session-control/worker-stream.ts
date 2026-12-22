@@ -351,7 +351,7 @@ export function createWorkerStream(options: WorkerStreamOptions = {}): WorkerStr
 
 	return {
 		started(payload): WorkerStreamChange | null {
-			if (isContextOperationRun(payload, options.agentTraits)) return null;
+			if (isContextOperationRun(payload, options.agentTraits) || payload.gate?.blind === true) return null;
 			const runId = nonEmptyString(payload.runId);
 			const sharedId = nonEmptyString(payload.assignmentId) ?? runId;
 			if (runId === undefined || sharedId === undefined) return null;

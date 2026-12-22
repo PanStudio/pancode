@@ -183,6 +183,8 @@ type Handler<K extends LedgerKind> = (acc: CollectiveAcc, entry: LedgerEntry & {
 
 const HANDLERS: { [K in LedgerKind]: Handler<K> } = {
 	"collective.open": () => undefined,
+	/** Read by `readContest`, over the ledger's collectives rather than inside one. */
+	contest: () => undefined,
 	"graph.revise": reviseGraph,
 	"task.assign": assignTask,
 	"task.skip": (acc, entry) => {

@@ -384,18 +384,18 @@ async function runCompeteMode(input: {
 		};
 	}
 	try {
-		const outcome = await runCompete(
+		const outcome = await runCompete({
 			deps,
-			requests[0],
+			base: requests[0],
 			compete,
 			autonomy,
 			timeoutMs,
 			signal,
 			gateTelemetry,
 			sessionId,
-			snapshot.envelope,
+			envelope: snapshot.envelope,
 			deadlineAt,
-		);
+		});
 		return competeResult(deps, outcome, autonomy, input.maxOutputBytes, input.resultForm);
 	} catch (err) {
 		return { kind: "error", message: dispatchErrorMessage(err) };
