@@ -38,10 +38,13 @@ export function stateWords(state: Contest["state"], waiting: number): Words {
 	return { tone, label, live: state === "running" };
 }
 /** Why the contest is not going on, and what to do about it. */
-export function stateNote({ state, detail, operationId }: Contest): string | null {
+export function stateNote({ form, state, detail, operationId, rounds }: Contest): string | null {
 	const why = detail === undefined ? "" : ` ${detail}`;
-	if (state === "running")
-		return operationId === undefined ? "Another PanCode process runs this contest; stop it there." : null;
+	if (state === "running" && operationId === undefined) return "Another PanCode process runs this; stop it there.";
+	if (state === "running" && rounds.length === 0)
+		return form === "climb"
+			? "Measuring the first commit against itself, to know how much the number moves on its own."
+			: "Starting the coders.";
 	if (state === "interrupted") return "Its process ended early. Resume repeats the round it was in.";
 	if (state === "deadline") return "Give it more time to go on.";
 	if (state === "cost-cap") return "Raise the cost limit to go on.";
@@ -61,7 +64,6 @@ export function listLine(contest: ContestSummary): string {
 const percent = (value: number): string => `${value >= 0 ? "+" : ""}${(value * 100).toFixed(1)}%`;
 export const gainWords = ({ median, low, high }: ContestGain): string =>
 	`${percent(median)} (95% ${percent(low)} to ${percent(high)})`;
-export const dollars = (amount: number): string => `$${amount.toFixed(amount > 0 && amount < 0.1 ? 4 : 2)}`;
 
 export function roundWords(round: ContestRound, form: ContestForm): Words {
 	switch (round.state) {

@@ -16,6 +16,7 @@ import {
 	type ContestWork,
 } from "../../contracts/contests.js";
 import type { CliCommand } from "../cli-commands.js";
+import { renderUsdLimit, renderUsdSpend } from "../pancode/http-shims.js";
 import { gitDiff } from "../process-policy.js";
 import type { WorkerHost } from "../worker/host.js";
 import type { CliRunner } from "./cli-runner.js";
@@ -35,7 +36,7 @@ const formOf = (id: string) => id.slice(0, id.indexOf("-")) as ContestForm;
  */
 export class ContestService {
 	/** The contests this server runs, with the operation and the limits of each. */
-	private readonly own = new Map<string, Pick<Contest, "operationId" | "deadlineAt" | "costCapUsd">>();
+	private readonly own = new Map<string, Pick<Contest, "operationId" | "deadlineAt" | "costLimit">>();
 	private readonly facts = new Map<string, { seq: number; at: number; value: ContestFacts }>();
 	private readonly sizes = new Map<string, ContestCoder["size"]>();
 	private readonly asked = new Map<string, Promise<unknown>>();
@@ -76,7 +77,7 @@ export class ContestService {
 			contests: lists
 				.flatMap(({ contests }) => contests)
 				.sort((a, b) => (made(a) < made(b) ? 1 : -1))
-				.map((each) => ({
+				.map(({ spentUsd: _spent, ...each }) => ({
 					...each,
 					rounds: each.rounds.length,
 					waiting: each.rounds.filter(({ state }) => state === "vote").length,
@@ -107,10 +108,16 @@ export class ContestService {
 		const next = live.rounds[rounds.length];
 		if (facts.state === "running" && next !== undefined)
 			rounds.push({ round: rounds.length + 1, state: "running", coders: next.coders });
-		const { detail, ...rest } = facts;
+		const { detail, spentUsd, ...rest } = facts;
 		// Why a contest failed may name a model, and a round of it may still wait for a vote.
 		const open = facts.rounds.some(({ state }) => state === "vote");
-		return { ...rest, ...(detail !== undefined && !open ? { detail } : {}), rounds, ...this.own.get(facts.id) };
+		return {
+			...rest,
+			...(detail !== undefined && !open ? { detail } : {}),
+			rounds,
+			...(spentUsd > 0 ? { spent: renderUsdSpend(spentUsd, undefined) } : {}),
+			...this.own.get(facts.id),
+		};
 	}
 
 	async work(workspaceId: string, id: string, round: number, coder: string): Promise<ContestWork> {
@@ -170,7 +177,7 @@ export class ContestService {
 				let id: string | undefined;
 				const limits = {
 					...(maxMinutes !== undefined ? { deadlineAt: new Date(Date.now() + maxMinutes * 60_000).toISOString() } : {}),
-					...(maxCostUsd !== undefined ? { costCapUsd: maxCostUsd } : {}),
+					...(maxCostUsd !== undefined ? { costLimit: renderUsdLimit(maxCostUsd) } : {}),
 				};
 				try {
 					const ended = await this.runner.run(command, path, signal, (line) => {

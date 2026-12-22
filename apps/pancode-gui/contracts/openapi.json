@@ -8479,18 +8479,7 @@
 											"type": "array",
 											"items": {
 												"type": "object",
-												"required": [
-													"id",
-													"form",
-													"state",
-													"task",
-													"pick",
-													"gates",
-													"roundsPlanned",
-													"spentUsd",
-													"rounds",
-													"waiting"
-												],
+												"required": ["id", "form", "state", "task", "pick", "gates", "roundsPlanned", "rounds", "waiting"],
 												"properties": {
 													"id": {
 														"type": "string",
@@ -8529,10 +8518,6 @@
 													},
 													"gain": {
 														"$ref": "#/components/schemas/Object_high_low_median_46b57504"
-													},
-													"spentUsd": {
-														"type": "number",
-														"minimum": 0
 													},
 													"rounds": {
 														"type": "integer",
@@ -8861,7 +8846,7 @@
 							"application/json": {
 								"schema": {
 									"type": "object",
-									"required": ["id", "form", "state", "task", "pick", "gates", "roundsPlanned", "spentUsd", "rounds"],
+									"required": ["id", "form", "state", "task", "pick", "gates", "roundsPlanned", "rounds"],
 									"properties": {
 										"id": {
 											"type": "string",
@@ -8900,10 +8885,6 @@
 										},
 										"gain": {
 											"$ref": "#/components/schemas/Object_high_low_median_46b57504"
-										},
-										"spentUsd": {
-											"type": "number",
-											"minimum": 0
 										},
 										"rounds": {
 											"type": "array",
@@ -8990,8 +8971,11 @@
 										"deadlineAt": {
 											"type": "string"
 										},
-										"costCapUsd": {
-											"type": "number"
+										"costLimit": {
+											"type": "string"
+										},
+										"spent": {
+											"type": "string"
 										}
 									},
 									"additionalProperties": false
@@ -9323,7 +9307,7 @@
 							"application/json": {
 								"schema": {
 									"type": "object",
-									"required": ["id", "form", "state", "task", "pick", "gates", "roundsPlanned", "spentUsd", "rounds"],
+									"required": ["id", "form", "state", "task", "pick", "gates", "roundsPlanned", "rounds"],
 									"properties": {
 										"id": {
 											"type": "string",
@@ -9362,10 +9346,6 @@
 										},
 										"gain": {
 											"$ref": "#/components/schemas/Object_high_low_median_46b57504"
-										},
-										"spentUsd": {
-											"type": "number",
-											"minimum": 0
 										},
 										"rounds": {
 											"type": "array",
@@ -9452,8 +9432,11 @@
 										"deadlineAt": {
 											"type": "string"
 										},
-										"costCapUsd": {
-											"type": "number"
+										"costLimit": {
+											"type": "string"
+										},
+										"spent": {
+											"type": "string"
 										}
 									},
 									"additionalProperties": false

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { type ReactNode, useEffect, useState } from "react";
+import { type ComponentProps, type ReactNode, useEffect, useState } from "react";
 import { useSearchParams } from "react-router";
 import type { Contest, ContestForm, ContestRound, ContestStart, ContestVote } from "../../contracts/contests.js";
 import { routes } from "../../contracts/runtime-routes.js";
@@ -20,7 +20,6 @@ import {
 	coderFacts,
 	coderWords,
 	type Draft,
-	dollars,
 	gainWords,
 	limitsOf,
 	listLine,
@@ -39,14 +38,18 @@ import "./contests.css";
 
 const inline = { errorSurface: "inline" } as const;
 type Scope = { client: Client; workspace: string };
+const at = <P extends object, B extends object>(id: string, params = {} as P, body = {} as B) => ({
+	params: { id, ...params },
+	query: {},
+	body,
+});
 
 function useContests({ client, workspace }: Scope) {
 	return useQuery({
 		meta: inline,
 		queryKey: ["contests", workspace, "list"],
 		enabled: workspace !== "",
-		queryFn: ({ signal }) =>
-			client.call(routes.contestList, { params: { id: workspace }, query: {}, body: {} }, undefined, signal),
+		queryFn: ({ signal }) => client.call(routes.contestList, at(workspace), undefined, signal),
 		refetchInterval: ({ state }) => (state.data?.contests.some((each) => each.state === "running") ? 10_000 : false),
 	});
 }
@@ -141,8 +144,7 @@ function Standings({ client, workspace }: Scope) {
 	const standings = useQuery({
 		meta: inline,
 		queryKey: ["contests", workspace, "standings"],
-		queryFn: ({ signal }) =>
-			client.call(routes.contestStandings, { params: { id: workspace }, query: {}, body: {} }, undefined, signal),
+		queryFn: ({ signal }) => client.call(routes.contestStandings, at(workspace), undefined, signal),
 	});
 	const coders = standings.data?.coders ?? [];
 	return (
@@ -198,8 +200,7 @@ function ContestPanel({ client, workspace, id }: Scope & { id: string }) {
 	const query = useQuery({
 		meta: inline,
 		queryKey: key,
-		queryFn: ({ signal }) =>
-			client.call(routes.contest, { params: { id: workspace, contest: id }, query: {}, body: {} }, undefined, signal),
+		queryFn: ({ signal }) => client.call(routes.contest, at(workspace, { contest: id }), undefined, signal),
 		refetchInterval: ({ state }) => (state.data?.state === "running" ? 2000 : false),
 	});
 	const contest = query.data;
@@ -223,17 +224,20 @@ function ContestPanel({ client, workspace, id }: Scope & { id: string }) {
 			/>
 		);
 	if (contest === undefined) return <p role="status">Reading the contest…</p>;
-	const { form, rounds, score, gates, deadlineAt, costCapUsd, spentUsd, operationId } = contest;
+	const { form, rounds, score, gates, deadlineAt, costLimit, spent, operationId } = contest;
 	const kept = rounds.filter((each) => each.state === "kept");
 	const note = stateNote(contest);
+	// A resumed contest runs as a new operation, which an earlier cancel says nothing about.
+	const canceling = cancel.variables === operationId && !cancel.isError;
 	const waiting = rounds.filter((each) => each.state === "vote").length;
-	const spent = costCapUsd === undefined ? dollars(spentUsd) : `${dollars(spentUsd)} of ${dollars(costCapUsd)}`;
 	const facts: [string, ReactNode][] = [
 		["Round", `${Math.max(1, rounds.length)} of ${contest.roundsPlanned}`],
 		...(deadlineAt !== undefined
 			? [["Time left", formatDuration(Math.max(0, Date.parse(deadlineAt) - Date.now()))] as [string, string]]
 			: []),
-		["Spent", spent],
+		...(spent !== undefined || costLimit !== undefined
+			? [["Spent", [spent ?? "nothing yet", costLimit].filter(Boolean).join(" of ")] as [string, string]]
+			: []),
 		[
 			"Picked by",
 			score !== undefined
@@ -252,8 +256,8 @@ function ContestPanel({ client, workspace, id }: Scope & { id: string }) {
 				<div className="contest__state">
 					<StatusMark {...stateWords(contest.state, waiting)} />
 					{operationId !== undefined ? (
-						<button type="button" disabled={cancel.isPending || cancel.isSuccess} onClick={() => cancel.mutate(operationId)}>
-							{cancel.isPending || cancel.isSuccess ? "Canceling…" : `Cancel ${form}`}
+						<button type="button" disabled={canceling} onClick={() => cancel.mutate(operationId)}>
+							{canceling ? "Canceling…" : `Cancel ${form}`}
 						</button>
 					) : null}
 				</div>
@@ -403,7 +407,7 @@ function Work({ client, workspace, id, round, coder }: Scope & { id: string; rou
 		queryFn: ({ signal }) =>
 			client.call(
 				routes.contestWork,
-				{ params: { id: workspace, contest: id, round: String(round), coder: coder as "A" }, query: {}, body: {} },
+				at(workspace, { contest: id, round: String(round), coder: coder as "A" }),
 				undefined,
 				signal,
 			),
@@ -443,11 +447,7 @@ function Vote({
 	const vote = useMutation({
 		meta: inline,
 		mutationFn: (body: ContestVote) =>
-			client.call(
-				routes.contestVote,
-				{ params: { id: workspace, contest: contest.id }, query: {}, body },
-				crypto.randomUUID(),
-			),
+			client.call(routes.contestVote, at(workspace, { contest: contest.id }, body), crypto.randomUUID()),
 		onSuccess: voted,
 	});
 	if (contest.state === "running")
@@ -490,16 +490,8 @@ function usePlay({ client, workspace }: Scope, started: (id: string) => void) {
 		meta: inline,
 		mutationFn: ({ request, id }: { request: ContestStart; id?: never } | { request: object; id: string }) =>
 			id === undefined
-				? client.call(
-						routes.contestStart,
-						{ params: { id: workspace }, query: {}, body: request as ContestStart },
-						crypto.randomUUID(),
-					)
-				: client.call(
-						routes.contestResume,
-						{ params: { id: workspace, contest: id }, query: {}, body: request },
-						crypto.randomUUID(),
-					),
+				? client.call(routes.contestStart, at(workspace, {}, request as ContestStart), crypto.randomUUID())
+				: client.call(routes.contestResume, at(workspace, { contest: id }, request), crypto.randomUUID()),
 	});
 	const operation = useOperation(client, play.data?.operationId ?? null).data;
 	// The operation's one line of progress is the contest's id.
@@ -514,33 +506,50 @@ function usePlay({ client, workspace }: Scope, started: (id: string) => void) {
 	return { mutate: play.mutate, refused, starting };
 }
 
-function Limits({
-	draft,
-	change,
+function Field({
+	label,
+	set,
+	...input
+}: { label: string; set: (value: string) => void } & Pick<
+	ComponentProps<"input">,
+	"value" | "placeholder" | "inputMode"
+>) {
+	return (
+		<label>
+			{label}
+			<input {...input} onChange={(event) => set(event.target.value.trim())} />
+		</label>
+	);
+}
+
+function Choice<T extends string>({
+	label,
+	value,
+	set,
+	children,
 }: {
-	draft: { minutes: string; dollars: string };
-	change: (next: { minutes?: string; dollars?: string }) => void;
+	label: string;
+	value: T;
+	set: (value: T) => void;
+	children: ReactNode;
 }) {
 	return (
+		<label>
+			{label}
+			<select value={value} onChange={(event) => set(event.target.value as T)}>
+				{children}
+			</select>
+		</label>
+	);
+}
+
+type LimitDraft = Pick<Draft, "minutes" | "dollars">;
+function Limits({ draft, change }: { draft: LimitDraft; change: (next: Partial<LimitDraft>) => void }) {
+	const field = { placeholder: "none", inputMode: "decimal" } as const;
+	return (
 		<>
-			<label>
-				Time limit in minutes
-				<input
-					inputMode="numeric"
-					placeholder="none"
-					value={draft.minutes}
-					onChange={(event) => change({ minutes: event.target.value.trim() })}
-				/>
-			</label>
-			<label>
-				Cost limit in dollars
-				<input
-					inputMode="decimal"
-					placeholder="none"
-					value={draft.dollars}
-					onChange={(event) => change({ dollars: event.target.value.trim() })}
-				/>
-			</label>
+			<Field {...field} label="Time limit in minutes" value={draft.minutes} set={(minutes) => change({ minutes })} />
+			<Field {...field} label="Cost limit in dollars" value={draft.dollars} set={(dollars) => change({ dollars })} />
 		</>
 	);
 }
@@ -582,13 +591,12 @@ function NewContest({
 	const verifiers = useQuery({
 		meta: inline,
 		queryKey: ["hub-verifiers", workspace],
-		queryFn: () => client.call(routes.hubVerifiers, { params: { id: workspace }, query: {}, body: {} }),
+		queryFn: () => client.call(routes.hubVerifiers, at(workspace)),
 	});
 	const checks = verifiers.data?.checks ?? [];
 	const { mutate, refused, starting } = usePlay({ client, workspace }, started);
 	const outcome = startRequest(draft);
 	const places = draft.coders.length;
-	const needsCheck = draft.pick === "check";
 	return (
 		<form
 			className="contest-form"
@@ -612,27 +620,22 @@ function NewContest({
 					/>
 				</label>
 				{draft.coders.map((coder, place) => (
-					// biome-ignore lint/suspicious/noArrayIndexKey: a place in the form, not a record.
-					<label key={place}>
-						Coder {place + 1}
-						<select
-							value={coder}
-							onChange={(event) =>
-								change({ coders: draft.coders.map((each, index) => (index === place ? event.target.value : each)) })
-							}
-						>
-							<option value="">{form === "climb" && place === 0 ? "This project's coder model" : "Choose a model"}</option>
-							{connections.data?.connections.map(({ id, models }) => (
-								<optgroup key={id} label={id}>
-									{models.map((model) => (
-										<option key={model} value={`${id}/${model}`}>
-											{id}/{model}
-										</option>
-									))}
-								</optgroup>
-							))}
-						</select>
-					</label>
+					<Choice
+						// biome-ignore lint/suspicious/noArrayIndexKey: a place in the form, not a record.
+						key={place}
+						label={`Coder ${place + 1}`}
+						value={coder}
+						set={(route) => change({ coders: draft.coders.map((each, index) => (index === place ? route : each)) })}
+					>
+						<option value="">{form === "climb" && place === 0 ? "This project's coder model" : "Choose a model"}</option>
+						{connections.data?.connections.map(({ id, models }) => (
+							<optgroup key={id} label={id}>
+								{models.map((model) => (
+									<option key={model}>{`${id}/${model}`}</option>
+								))}
+							</optgroup>
+						))}
+					</Choice>
 				))}
 				<div className="contest-form__wide contest-form__places">
 					<button type="button" disabled={places >= 4} onClick={() => change({ coders: [...draft.coders, ""] })}>
@@ -648,50 +651,33 @@ function NewContest({
 				</div>
 				{connections.error ? <p role="alert">Models could not be read: {connections.error.message}</p> : null}
 				{form === "arena" ? (
-					<label>
-						Who picks the winner
-						<select value={draft.pick} onChange={(event) => change({ pick: event.target.value as Draft["pick"] })}>
-							<option value="vote">You, by a blind vote</option>
-							<option value="judge">A judge model</option>
-							<option value="check">A check that prints a number</option>
-						</select>
-					</label>
+					<Choice label="Who picks the winner" value={draft.pick} set={(pick) => change({ pick })}>
+						<option value="vote">You, by a blind vote</option>
+						<option value="judge">A judge model</option>
+						<option value="check">A check that prints a number</option>
+					</Choice>
 				) : null}
-				{needsCheck ? (
+				{draft.pick === "check" ? (
 					<>
-						<label>
-							Check
-							<select value={draft.check} onChange={(event) => change({ check: event.target.value })}>
-								<option value="">Choose a check</option>
-								{checks.map(({ id }) => (
-									<option key={id}>{id}</option>
-								))}
-							</select>
-						</label>
-						<label>
-							Metric, the key of its number
-							<input value={draft.metric} placeholder="ms" onChange={(event) => change({ metric: event.target.value })} />
-						</label>
-						<label>
-							Better is
-							<select
-								value={draft.direction}
-								onChange={(event) => change({ direction: event.target.value as Draft["direction"] })}
-							>
-								<option value="min">lower</option>
-								<option value="max">higher</option>
-							</select>
-						</label>
+						<Choice label="Check" value={draft.check} set={(check) => change({ check })}>
+							<option value="">Choose a check</option>
+							{checks.map(({ id }) => (
+								<option key={id}>{id}</option>
+							))}
+						</Choice>
+						<Field
+							label="Metric, the key of its number"
+							placeholder="ms"
+							value={draft.metric}
+							set={(metric) => change({ metric })}
+						/>
+						<Choice label="Better is" value={draft.direction} set={(direction) => change({ direction })}>
+							<option value="min">lower</option>
+							<option value="max">higher</option>
+						</Choice>
 					</>
 				) : null}
-				<label>
-					Rounds
-					<input
-						inputMode="numeric"
-						value={draft.rounds}
-						onChange={(event) => change({ rounds: event.target.value.trim() })}
-					/>
-				</label>
+				<Field label="Rounds" inputMode="numeric" value={draft.rounds} set={(rounds) => change({ rounds })} />
 				<Limits draft={draft} change={change} />
 				{checks.length > 0 ? (
 					<fieldset className="contest-form__wide contest-form__gates">

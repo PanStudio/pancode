@@ -40,7 +40,6 @@ const head = {
 	roundsPlanned: Type.Integer({ minimum: 1 }),
 	branch: Type.Optional(text),
 	gain: Type.Optional(ContestGain),
-	spentUsd: Type.Number({ minimum: 0 }),
 };
 /** `route` is absent until the operator has voted on the round. */
 const coder = {
@@ -61,6 +60,7 @@ const ENDED = ["vote", "kept", "tie", "none"] as const;
 export const ContestFacts = Type.Object(
 	{
 		...head,
+		spentUsd: Type.Number({ minimum: 0 }),
 		rounds: Type.Array(
 			Type.Object(
 				{
@@ -114,9 +114,11 @@ export const Contest = Type.Object(
 		rounds: Type.Array(ContestRound),
 		/** What this server is running for the contest; canceling it stops the contest. */
 		operationId: Type.Optional(Id),
-		/** The limits of a contest this server runs. */
+		/** The limits of a contest this server runs; money comes as it is shown. */
 		deadlineAt: Type.Optional(text),
-		costCapUsd: Type.Optional(Type.Number()),
+		costLimit: Type.Optional(text),
+		/** Absent while nothing with a price has run. */
+		spent: Type.Optional(text),
 	},
 	closed,
 );
