@@ -36,13 +36,6 @@ export interface AnthropicMaxCredentials {
 	hasRefreshToken: boolean;
 }
 
-interface AnthropicMaxQuotaOptions {
-	readCredentials?: () => Promise<AnthropicMaxCredentials | null>;
-	fetch?: typeof globalThis.fetch;
-	timeoutMs?: number;
-	now?: () => Date;
-}
-
 /** Shape a stored auth credential into the fields a usage read needs. */
 function parseStoredAnthropicCredential(raw: unknown): AnthropicMaxCredentials | null {
 	if (!isRecord(raw) || raw.type !== "oauth") return null;
@@ -71,28 +64,25 @@ async function readStoredCredential(): Promise<AnthropicMaxCredentials | null> {
 }
 
 /** Build the read-only `anthropic-max` quota adapter. */
-export function createAnthropicMaxQuotaProvider(options: AnthropicMaxQuotaOptions = {}): QuotaProvider {
-	const readCredentials = options.readCredentials ?? readStoredCredential;
-	const doFetch = options.fetch ?? globalThis.fetch;
-	const timeoutMs = options.timeoutMs ?? DEFAULT_QUOTA_TIMEOUT_MS;
-	const now = options.now ?? (() => new Date());
+export function createAnthropicMaxQuotaProvider(): QuotaProvider {
+	const doFetch = globalThis.fetch;
 
-	const snapshot = snapshotFactory(ANTHROPIC_MAX_QUOTA_PROVIDER_ID, DISPLAY_NAME, now);
+	const snapshot = snapshotFactory(ANTHROPIC_MAX_QUOTA_PROVIDER_ID, DISPLAY_NAME, () => new Date());
 
 	return {
 		id: ANTHROPIC_MAX_QUOTA_PROVIDER_ID,
 		displayName: DISPLAY_NAME,
 		endpoint: ANTHROPIC_USAGE_URL,
-		...tokenCredentialMethods(ANTHROPIC_MAX_QUOTA_PROVIDER_ID, readCredentials),
+		...tokenCredentialMethods(ANTHROPIC_MAX_QUOTA_PROVIDER_ID, readStoredCredential),
 
 		async fetch(): Promise<UsageSnapshot> {
-			const streamed = anthropicStreamSnapshot(now().getTime());
+			const streamed = anthropicStreamSnapshot(Date.now());
 			if (streamed !== null) return streamed;
-			const credentials = await readCredentials();
+			const credentials = await readStoredCredential();
 			if (credentials === null) {
 				return snapshot("no_credentials", "PanCode holds no Anthropic OAuth credential");
 			}
-			if (credentials.expiresAtMs !== null && credentials.expiresAtMs <= now().getTime()) {
+			if (credentials.expiresAtMs !== null && credentials.expiresAtMs <= Date.now()) {
 				return snapshot(
 					"expired",
 					credentials.hasRefreshToken
@@ -101,7 +91,10 @@ export function createAnthropicMaxQuotaProvider(options: AnthropicMaxQuotaOption
 				);
 			}
 
-			const usage = await fetchAnthropicUsage(credentials.accessToken, { fetch: doFetch, timeoutMs });
+			const usage = await fetchAnthropicUsage(credentials.accessToken, {
+				fetch: doFetch,
+				timeoutMs: DEFAULT_QUOTA_TIMEOUT_MS,
+			});
 			if (usage.status !== "ok") {
 				return snapshot(usage.status, usage.message ?? "Run pancode auth login anthropic-max again", {
 					retryAfterSeconds: usage.retryAfterSeconds,
