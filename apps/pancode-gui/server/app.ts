@@ -99,8 +99,7 @@ export function createApp(options: {
 	/** The report dialog (R-24); absent, its routes are not served. */
 	problemReports?: ProblemReportsService;
 	evidence: EvidenceService;
-	/** Arena and climb; absent, their routes are not served. */
-	contests?: ContestService;
+	contests: ContestService;
 	sessions: SessionService;
 	/** The ids this host has served. Process-wide: a loopback listener serves one operator. */
 	artifacts?: ArtifactWindow;
@@ -220,7 +219,7 @@ export function createApp(options: {
 	reviewRoutes(app, hub, options.review);
 	reportRoutes(app, hub, options.reports, options.problemReports);
 	evidenceRoutes(app, hub, options.evidence, artifacts);
-	if (options.contests) contestRoutes(app, hub, options.contests);
+	contestRoutes(app, hub, options.contests);
 	sessionRoutes(app, hub, options.sessions, new Commands(), controls, options.snapshotHold, (client, end) =>
 		clients.stream(client, end),
 	);

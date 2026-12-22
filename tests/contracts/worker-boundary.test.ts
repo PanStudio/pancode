@@ -1209,7 +1209,7 @@ describe("worker channel facts", () => {
 						`    const specDigest = createHash("sha256").update("pancode.workerSpec:" + canonical(JSON.parse(line))).digest("hex");`,
 						`    const att = { ...${JSON.stringify(baseAtt)}, specDigest };`,
 						`    process.stderr.write(${JSON.stringify(CONTROL_FRAME_PREFIX)} + JSON.stringify({ kind: "announce", attestation: att }) + "\\n");`,
-						`    setTimeout(() => process.stderr.write("Broken pipe\\n", () => process.exit(255)), 60);`,
+						`    setTimeout(() => process.stderr.write("Broken pipe\\n", () => process.exit(255)), 600);`,
 						`  });`,
 						`}`,
 					].join("\n"),

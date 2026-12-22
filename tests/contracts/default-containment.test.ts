@@ -344,11 +344,17 @@ test("a browser attach asks once per CDP endpoint per session, whatever spelling
 });
 
 test("a browser page reaches loopback and granted hosts only: every redirect hop is checked and only http(s) loads", async (t) => {
-	// A real Chromium: the operator's installed component, read-only, named by PANCODE_OPERATOR_COMPONENTS_DIR.
-	if (resolveBrowserComponent() === null) {
-		t.skip("no browser component: set PANCODE_OPERATOR_COMPONENTS_DIR to an installed components directory");
+	const component = process.env.PANCODE_TEST_BROWSER_COMPONENT;
+	if (!component) {
+		t.skip(
+			"no browser: set PANCODE_TEST_BROWSER_COMPONENT to an installed component, <data dir>/components/browser/<version>",
+		);
 		return;
 	}
+	const installed = componentInstallDir("browser", PLAYWRIGHT_CORE_VERSION);
+	mkdirSync(dirname(installed), { recursive: true });
+	symlinkSync(component, installed);
+	ok(resolveBrowserComponent() !== null, `no Chromium ${PLAYWRIGHT_CORE_VERSION} in ${component}`);
 	// A host that is not loopback but answers here, so an unchecked redirect hop would load it.
 	const outward =
 		Object.values(networkInterfaces())

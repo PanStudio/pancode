@@ -15,6 +15,7 @@ import { launcherProof } from "../../server/launch-proof.js";
 import { getVersionInfo, runningBuildId } from "../../server/pancode/http-shims.js";
 import { CliRunner } from "../../server/services/cli-runner.js";
 import { ConnectionsService } from "../../server/services/connections-cli.js";
+import { ContestService } from "../../server/services/contests.js";
 import { EventHub } from "../../server/services/event-hub.js";
 import { EvidenceService } from "../../server/services/evidence.js";
 import { FleetService } from "../../server/services/fleet.js";
@@ -148,6 +149,7 @@ async function boot(
 		review: new ProjectReviewService(cli, workspaces),
 		reports: new ReportsService(cli, workspaces),
 		problemReports: new ProblemReportsService(ops, workspaces),
+		contests: new ContestService(reads, cli, workspaces, operations),
 		evidence: new EvidenceService(reads, cli, workspaces, operations),
 		connections: new ConnectionsService(cli, workspaces, settingsService, operations, supervisor),
 		sessions,
