@@ -301,6 +301,18 @@ function buildForgetUndoHint(capture: Capture, headless: boolean): string {
 	return headless ? "" : "undo: /forget undo";
 }
 
+/** Whether the store still holds the record as `record` was written; scope and approval can change without the wording. */
+function recordStands(store: OperatorMemoryStorePort, record: MemoryRecord): boolean {
+	return readMemoryStoreSnapshot(store.dataDir()).records.some(
+		(r) =>
+			r.id === record.id &&
+			r.approval?.at === record.approval?.at &&
+			r.scope === record.scope &&
+			r.key === record.key &&
+			memoryRevision(r) === memoryRevision(record),
+	);
+}
+
 /** Forget a capture whose undo was refused for good, so the next bare undo reaches the one before it. */
 function dropCapture(captures: Capture[], capture: Capture): void {
 	captures.splice(captures.indexOf(capture), 1);
@@ -387,18 +399,7 @@ async function unplaceDurableRecord(
 			mode: "drop",
 			by,
 			reason,
-			expect: { [placement.record.id]: memoryRevision(placement.record) },
-			// Scope and approval can change without changing the wording revision.
-			writeOptions: {
-				isCurrent: () =>
-					readMemoryStoreSnapshot(store.dataDir()).records.some(
-						(r) =>
-							r.id === placement.record.id &&
-							r.approval?.at === placement.record.approval?.at &&
-							r.scope === placement.record.scope &&
-							r.key === placement.record.key,
-					),
-			},
+			writeOptions: { isCurrent: () => recordStands(store, placement.record) },
 		});
 		if (!outcome.dropped.length) throw new Error(formatRefusalList(outcome) || "Statement no longer present.");
 		return;
@@ -794,7 +795,10 @@ export function createOperatorMemory(deps: OperatorMemoryDeps): OperatorMemory {
 		if (capture.retraction?.kind === "purged") return refused(`${capture.text} was purged`);
 		try {
 			if (capture.placement !== undefined) {
-				await unplace(store, capture.placement, "operator undid remember");
+				const { placement } = capture;
+				if (placement.scope !== "session" && !recordStands(store, placement.record))
+					return refused(`${placement.record.id} was changed or removed since`);
+				await unplace(store, placement, "operator undid remember");
 			} else if (capture.retraction?.kind === "note") {
 				appendNote({
 					version: 1,
