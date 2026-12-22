@@ -301,7 +301,7 @@ export const CONTEXT_STEP: Step = {
 		const result = await wizard.text({
 			heading: ["", chalk.bold("Context window in tokens")],
 			initial: answers.contextWindow === undefined ? "" : String(answers.contextWindow),
-			hint: "optional override; blank uses detected capabilities or the runtime default",
+			hint: "optional override; blank uses what the server or the model catalog reports",
 			validate: (value) =>
 				value === "" || (Number.isSafeInteger(Number(value)) && Number(value) > 0)
 					? null
@@ -314,7 +314,7 @@ export const CONTEXT_STEP: Step = {
 		});
 		if (result.kind !== "value") return result.kind;
 		answers.contextWindow = result.value ? Number(result.value) : undefined;
-		wizard.answer("Context", result.value || "detected / runtime default");
+		wizard.answer("Context", result.value || "detected");
 		return "next";
 	},
 };

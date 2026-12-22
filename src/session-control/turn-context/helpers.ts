@@ -35,7 +35,6 @@ const CONTEXT_WINDOW_SOURCES: ReadonlySet<string> = new Set<ContextWindowSource>
 	"probe",
 	"loaded",
 	"connection-override",
-	"model-hint",
 	"descriptor-default",
 	"unknown",
 ]);

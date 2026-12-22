@@ -146,7 +146,6 @@ export {
 	type RuntimeCapabilityDecision,
 	type RuntimeConnectionSnapshot,
 	type RuntimeResolutionDiagnostic,
-	refineRuntimeConnectionWithModelHints,
 	resolveRuntimeConnection,
 	runtimeConnectionSnapshot,
 	runtimeResolutionWarnings,

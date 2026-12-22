@@ -43,12 +43,13 @@ export function resolveTurnOutputReserve(
 ): number {
 	// A runtime resolution always carries capability decisions in production. The
 	// optional read is for a partially built runtime: an absent cap is the
-	// resolver's own "no advertised limit" case, which falls back to the
-	// configured budget and then the product floor, rather than a crash on a path
-	// that now runs during ordinary accounting.
+	// resolver's own "no advertised limit" case, which falls back to the cap the
+	// model's requests carry (`requestCapabilities`), then the configured budget and
+	// the product floor, rather than a crash on a path that now runs during ordinary
+	// accounting.
 	return requestOutputReserve(
 		agentRuntime.agent.state.model,
-		agentRuntime.runtimeResolution.capabilityDecisions?.maxTokens,
+		agentRuntime.runtimeResolution.capabilityDecisions?.maxTokens || agentRuntime.agent.state.model?.maxTokens,
 		agentRuntime.runtimeResolution.contextWindowDetails.effectiveContextWindow,
 		inputTokens,
 		overrideMaxOutputTokens,

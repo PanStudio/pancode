@@ -40,7 +40,6 @@ import {
 	type ResolvedRuntimeConnection,
 	type RuntimeApiFamily,
 	type RuntimeDescriptor,
-	resolveModelCapabilities,
 	resolveRuntimeConnection,
 	runtimeResolutionWarnings,
 	type ThinkingLevel,
@@ -142,26 +141,6 @@ export interface ResolvedConnection {
 
 function capabilityInfoForConnection(providers: ProvidersContract, connectionId: string): CapabilityFlags | null {
 	return providers.list().find((entry) => entry.connection.id === connectionId)?.capabilities ?? null;
-}
-
-function capabilityInfoForStatusModel(
-	providers: ProvidersContract,
-	status: ConnectionStatus,
-	wireModelId: string | null | undefined,
-): CapabilityFlags | null {
-	const modelId = wireModelId ?? status.connection.defaultModel ?? null;
-	const detectedReasoning = modelId ? providers.getDetectedReasoning(status.connection.id, modelId) : null;
-	return resolveModelCapabilities(status, modelId, providers.knowledgeBase, { detectedReasoning });
-}
-
-export function capabilityInfoForModel(
-	providers: ProvidersContract,
-	connectionId: string,
-	wireModelId: string | null | undefined,
-): CapabilityFlags | null {
-	const status = providers.list().find((entry) => entry.connection.id === connectionId);
-	if (!status) return null;
-	return capabilityInfoForStatusModel(providers, status, wireModelId);
 }
 
 /**

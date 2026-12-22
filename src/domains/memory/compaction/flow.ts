@@ -23,7 +23,6 @@ import type { AgentMessage, EngineModel } from "../../../engine/types.js";
 import type { EffectivePricing } from "../../providers/catalog.js";
 import type { ProvidersContract, ResolvedRuntimeConnection, RuntimeTier } from "../../providers/index.js";
 import {
-	applyModelCapabilityPatch,
 	connectionRequiresAuth,
 	endpointCapacitiesForStatuses,
 	endpointCapacityFor,
@@ -32,13 +31,13 @@ import {
 	modelLoadAllowanceMs,
 	prepareBackgroundModelMetadata,
 	type ResolvedSideTarget,
-	refineRuntimeConnectionWithModelHints,
 	registerForegroundStream,
 	resolveEffectivePricing,
 	resolveRuntimeConnection,
 	resolveSideCallAuth,
 	resolveSideRoute,
 	routerEndpointKey,
+	synthesizeConnectionModel,
 	walkSideRouteChain,
 } from "../../providers/index.js";
 import type { SchedulingContract } from "../../scheduling/contract.js";
@@ -182,20 +181,15 @@ async function resolveCompactionTarget(
 		);
 	}
 	const route = resolved.connection;
-	let model: EngineModel;
+	let synthesized: ReturnType<typeof synthesizeConnectionModel>;
 	try {
-		model = route.runtime.synthesizeModel(
-			route.connection,
-			route.wireModelId,
-			providers.knowledgeBase?.lookup(route.wireModelId, route.runtime.id) ?? null,
-		);
+		synthesized = synthesizeConnectionModel(route, providers.knowledgeBase);
 	} catch {
 		throw markRouteRefusal(
 			new Error("the compaction route could not be prepared; check the selected connection/model configuration"),
 		);
 	}
-	const refined = refineRuntimeConnectionWithModelHints(route, model, providers.knowledgeBase);
-	applyModelCapabilityPatch(model, refined.capabilities);
+	const { model, runtimeResolution: refined } = synthesized;
 	const sideAuth = await resolveSideCallAuth(
 		providers.auth,
 		route.connection,

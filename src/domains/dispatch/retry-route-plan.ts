@@ -8,11 +8,10 @@
 
 import { combineRouteReason, formatRouteTarget, type RouteTarget } from "../../core/routes.js";
 import type { AgentsContract } from "../agents/contract.js";
-import type { ProvidersContract, ThinkingLevel } from "../providers/index.js";
+import { type ProvidersContract, resolveRuntimeConnection, type ThinkingLevel } from "../providers/index.js";
 import type { ActiveRun } from "./bundle-types.js";
 import type { ConnectionBreaker } from "./connection-breaker.js";
 import {
-	capabilityInfoForModel,
 	type LiveRouteCandidate,
 	type LiveRouteContext,
 	type MeasuredRouteContext,
@@ -458,7 +457,8 @@ export function planObligationRetry(
 /**
  * A context overflow is a verdict on the prompt against one window, so it
  * earns one retry, and only onto a target in the chain (or approved envelope)
- * whose window is strictly larger.
+ * whose window is strictly larger. `failedWindow` is the window the run itself
+ * resolved, zero when it was unknown.
  */
 export function planOverflowRetry(
 	{
@@ -482,6 +482,7 @@ export function planOverflowRetry(
 		| "liveRetry"
 	>,
 	run: ActiveRun,
+	failedWindow: number,
 	currentRetryReason: string | null,
 	maxRetries: number,
 ): { route: PlannedRetryRoute; reason: string } | { settlementDetail: string } {
@@ -495,7 +496,6 @@ export function planOverflowRetry(
 	if (maxRetries <= 0 || memberRetryAttempt(run) >= maxRetries) {
 		return { settlementDetail: "context overflow not retried because the retry budget is spent" };
 	}
-	const failedWindow = capabilityInfoForModel(providers, run.connectionId, run.wireModelId)?.contextWindow ?? 0;
 	const failedRoute = `${run.connectionId}/${run.wireModelId}`;
 	if (failedWindow <= 0) {
 		return {
@@ -508,8 +508,12 @@ export function planOverflowRetry(
 		for (const candidate of envelope) {
 			if (candidate.agentId !== run.agentId) continue;
 			if (candidate.connection === run.connectionId && candidate.model === run.wireModelId) continue;
-			const caps = capabilityInfoForModel(providers, candidate.connection, candidate.model);
-			const window = caps?.contextWindow ?? 0;
+			const resolved = resolveRuntimeConnection(providers, {
+				connectionId: candidate.connection,
+				wireModelId: candidate.model,
+				use: "dispatch",
+			});
+			const window = resolved.ok ? resolved.connection.capabilities.contextWindow : 0;
 			if (window <= failedWindow) continue;
 			const runtimeId = providers.getConnection(candidate.connection)?.runtime ?? "";
 			if (connectionCooldownReason(candidate.connection, runtimeId, candidate.model) !== null) continue;

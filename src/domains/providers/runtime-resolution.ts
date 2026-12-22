@@ -7,12 +7,13 @@ import { connectionRequiresAuth } from "./auth/index.js";
 import { ignoredCapabilityRaises } from "./capabilities.js";
 import type { EffectivePricing } from "./catalog.js";
 import { getCatalogModelForRuntime, resolveEffectivePricing } from "./catalog.js";
-import { resolveConnectionCatalogModelId } from "./connection-catalog-rows.js";
+import { connectionCatalogRow, resolveConnectionCatalogModelId } from "./connection-catalog-rows.js";
 import type { ConnectionStatus, ProvidersContract } from "./contract.js";
 import { isConnectionEligibleRuntime, isOrchestratorEligibleRuntime } from "./eligibility.js";
 import {
 	applyModelCapabilityPatch,
 	probeCapabilitiesForModel,
+	requestCapabilities,
 	resolveModelCapabilities,
 } from "./model-capabilities.js";
 import {
@@ -52,7 +53,6 @@ export type ContextWindowSource =
 	| "probe"
 	| "loaded"
 	| "connection-override"
-	| "model-hint"
 	| "descriptor-default"
 	| "unknown";
 
@@ -372,10 +372,6 @@ function appendChatTemplateKwargsDiagnostics(
 	);
 }
 
-function nonNegativeFiniteNumber(value: unknown): number | undefined {
-	return typeof value === "number" && Number.isFinite(value) && value >= 0 ? value : undefined;
-}
-
 interface ModelCapabilitiesResolution {
 	capabilities: CapabilityFlags;
 	reasoningAuthoritative: boolean;
@@ -522,7 +518,6 @@ export function resolveRuntimeConnection(
 		providers.knowledgeBase,
 		probedContextWindow,
 		loadedContextWindow,
-		undefined,
 		contextSlotsForModel(status, wireModelId),
 		modelProbe?.contextWindow !== undefined ? (status.health?.lastCheckAt ?? null) : null,
 		observedLoadedContextWindow !== null ? (status.health?.lastCheckAt ?? null) : null,
@@ -664,37 +659,11 @@ function toolsVerificationFor(status: ConnectionStatus, wireModelId: string): To
 	return out;
 }
 
-function modelHintPatch(connection: ResolvedRuntimeConnection, model: unknown): Partial<CapabilityFlags> {
-	if (!model || typeof model !== "object") return {};
-	const record = model as Record<string, unknown>;
-	const patch: Partial<CapabilityFlags> = {};
-	if (
-		!connection.modelReasoningAuthoritative &&
-		typeof record.reasoning === "boolean" &&
-		record.reasoning !== connection.capabilities.reasoning
-	) {
-		patch.reasoning = record.reasoning;
-	}
-	// No vision patch: a synthesized model's input list comes from the runtime defaults, catalog and
-	// knowledge base without the live probe, so it can only discard what the resolution already knows.
-	return patch;
-}
-
-function withoutStaleRuntimeDiagnostics(
-	diagnostics: ReadonlyArray<RuntimeResolutionDiagnostic>,
-	decisions: RuntimeCapabilityDecision,
-): RuntimeResolutionDiagnostic[] {
-	return diagnostics.filter((entry) => {
-		if (entry.code.startsWith("thinking-")) return false;
-		if (entry.code === CHAT_TEMPLATE_KWARGS_UNDELIVERABLE) return false;
-		if (entry.code === "context-window-unverified" && decisions.contextWindow > 0) return false;
-		if (entry.code === "output-budget-unknown" && decisions.maxTokens > 0) return false;
-		if (entry.code === "tools-unsupported" && decisions.tools) return false;
-		return true;
-	});
-}
-
-/** The model a runtime builds for this route, and the resolution its hints refine: one synthesis for a live agent and a preview. */
+/**
+ * The model a runtime builds for this route, and the resolution its requests run under: one synthesis for the live
+ * agent, a preview and every side call. The synthesized model restates the runtime's defaults wherever nothing better
+ * is known, so its window and output limit never enter the resolution: a limit the resolution calls unknown stays so.
+ */
 export function synthesizeConnectionModel(
 	connection: ResolvedRuntimeConnection,
 	knowledgeBase?: KnowledgeBase | null,
@@ -704,78 +673,41 @@ export function synthesizeConnectionModel(
 } {
 	const kbHit = knowledgeBase?.lookup(connection.wireModelId, connection.runtime.id) ?? null;
 	const model = connection.runtime.synthesizeModel(connection.connection, connection.wireModelId, kbHit);
-	const runtimeResolution = refineRuntimeConnectionWithModelHints(connection, model, knowledgeBase);
-	applyModelCapabilityPatch(model, runtimeResolution.capabilities);
+	// The synthesized reasoning flag stands unless live data already settled it.
+	const capabilities: CapabilityFlags = connection.modelReasoningAuthoritative
+		? connection.capabilities
+		: { ...connection.capabilities, reasoning: model.reasoning };
+	const requested = requestCapabilities(connection.runtime, capabilities, model.maxTokens);
+	const runtimeResolution = withRequestControls(connection, capabilities, requested, model, knowledgeBase ?? null);
+	applyModelCapabilityPatch(model, requested);
 	return { model, runtimeResolution };
 }
 
-export function refineRuntimeConnectionWithModelHints(
+/** The resolution with its thinking controls sized to what the request carries: a token budget fits under its cap. */
+function withRequestControls(
 	connection: ResolvedRuntimeConnection,
+	capabilities: CapabilityFlags,
+	requested: CapabilityFlags,
 	model: unknown,
-	knowledgeBase?: KnowledgeBase | null,
+	knowledgeBase: KnowledgeBase | null,
 ): ResolvedRuntimeConnection {
-	const patch = modelHintPatch(connection, model);
-	const hintRecord = model && typeof model === "object" ? (model as Record<string, unknown>) : undefined;
-	// Pi's cloud catalog is a labeled model maximum. A synthesized local model
-	// repeats runtime defaults and cannot establish a serving window.
-	const cloudHintAllowed =
-		connection.runtime.tier === "cloud" && typeof connection.runtime.probeServingWindows !== "function";
-	const hasConfiguredContextWindow = positiveWindow(connection.connection.capabilities?.contextWindow) !== undefined;
-	const modelHintContextWindow =
-		cloudHintAllowed && !hasConfiguredContextWindow ? nonNegativeFiniteNumber(hintRecord?.contextWindow) : undefined;
-	const modelHintMaxOutputTokens = cloudHintAllowed
-		? positiveWindow(nonNegativeFiniteNumber(hintRecord?.maxTokens))
-		: undefined;
-	const windowHintFillsUnknown =
-		connection.contextWindowDetails.modelMaximum.value === null &&
-		modelHintContextWindow !== undefined &&
-		modelHintContextWindow > 0;
-	const maxOutputHintFillsUnknown =
-		connection.maxOutputTokensField.value === null && modelHintMaxOutputTokens !== undefined;
-	if (Object.keys(patch).length === 0 && !windowHintFillsUnknown && !maxOutputHintFillsUnknown) return connection;
-	const capabilities: CapabilityFlags = { ...connection.capabilities, ...patch };
-	const maxOutputTokensField: ResolvedNumericField = maxOutputHintFillsUnknown
-		? { value: modelHintMaxOutputTokens, source: "model-hint", kind: "model-maximum", observedAt: null }
-		: connection.maxOutputTokensField;
-	capabilities.maxTokens = maxOutputTokensField.value ?? 0;
-	const contextWindowDetails = resolveContextWindowDetails(
-		connection.connection,
-		connection.runtime,
-		connection.wireModelId,
-		knowledgeBase ?? null,
-		connection.contextWindowDetails.probedContextWindow,
-		// A synthesized model hint carries the model's declared window, never the
-		// one the backend has open. Re-resolving without the loaded number would
-		// hand the planner the declared window back on the first refinement.
-		connection.contextWindowDetails.loadedContextWindow,
-		modelHintContextWindow,
-		connection.contextWindowDetails.contextWindowSlots,
-		connection.contextWindowDetails.servingLimit.observedAt,
-		connection.contextWindowDetails.contextWindowSource === "loaded"
-			? connection.contextWindowDetails.servingLimit.observedAt
-			: null,
-		connection.contextWindowDetails.modelMaximum.source === "probe"
-			? connection.contextWindowDetails.modelMaximum.value
-			: null,
-		connection.contextWindowDetails.modelMaximum.observedAt,
-	);
-	capabilities.contextWindow = contextWindowDetails.effectiveContextWindow;
-
+	if (capabilities.reasoning === connection.capabilities.reasoning && requested === capabilities) return connection;
 	const modelRuntime = resolveConnectionRuntimeCapabilities(
 		connection.connection,
 		connection.runtime,
 		connection.wireModelId,
-		capabilities,
-		knowledgeBase ?? null,
+		requested,
+		knowledgeBase,
 		connection.requestedThinkingLevel,
 		{
-			...(model !== undefined ? { model } : {}),
+			model,
 			...(connection.modelRuntime.quirks ? { fallbackQuirks: connection.modelRuntime.quirks } : {}),
 			...(connection.modelRuntime.family ? { fallbackFamily: connection.modelRuntime.family } : {}),
 		},
 	);
-	const decisions = capabilityDecisions(connection.runtime, capabilities);
-	const diagnostics = withoutStaleRuntimeDiagnostics(connection.diagnostics, decisions);
+	const diagnostics = connection.diagnostics.filter(
+		(entry) => !entry.code.startsWith("thinking-") && entry.code !== CHAT_TEMPLATE_KWARGS_UNDELIVERABLE,
+	);
 	appendThinkingDiagnostics(
 		diagnostics,
 		modelRuntime,
@@ -786,12 +718,10 @@ export function refineRuntimeConnectionWithModelHints(
 	return {
 		...connection,
 		capabilities,
-		capabilityDecisions: decisions,
+		capabilityDecisions: capabilityDecisions(connection.runtime, capabilities),
 		modelRuntime,
 		effectiveThinkingLevel: modelRuntime.thinking.effectiveLevel,
 		diagnostics,
-		contextWindowDetails,
-		maxOutputTokensField,
 	};
 }
 
@@ -875,6 +805,7 @@ function resolveMaxOutputTokensField(
 	const configured = positiveWindow(connection.capabilities?.maxTokens);
 	const modelMaximum =
 		positiveWindow(knowledgeBase?.lookup(modelId, runtime.id)?.entry.modelMaxOutput) ??
+		positiveWindow(connectionCatalogRow(connection, modelId)?.maxTokens) ??
 		positiveWindow(getCatalogModelForRuntime(runtime.id, modelId, connection)?.maxTokens);
 	if (live !== undefined) {
 		return configured !== undefined && configured < live
@@ -891,31 +822,31 @@ function resolveMaxOutputTokensField(
 }
 
 /** Keep a declared model maximum apart from the window this route serves. */
-export function resolveContextWindowDetails(
+function resolveContextWindowDetails(
 	connection: ConnectionDescriptor,
 	runtime: RuntimeDescriptor,
 	wireModelId: string,
 	knowledgeBase: KnowledgeBase | null,
 	probedContextWindow: number | null,
-	loadedContextWindow: number | null = null,
-	modelHintContextWindow?: number,
-	probedContextSlots: ContextWindowSlots | null = null,
-	probeObservedAt: string | null = null,
-	loadedObservedAt: string | null = null,
-	reportedModelMaximum: number | null = null,
-	modelMaximumObservedAt: string | null = null,
+	loadedContextWindow: number | null,
+	probedContextSlots: ContextWindowSlots | null,
+	probeObservedAt: string | null,
+	loadedObservedAt: string | null,
+	reportedModelMaximum: number | null,
+	modelMaximumObservedAt: string | null,
 ): ContextWindowDetails {
-	const catalogModel = getCatalogModelForRuntime(runtime.id, wireModelId, connection);
 	const kbHit = knowledgeBase?.lookup(wireModelId, runtime.id) ?? null;
 
 	// Model-specific knowledge, most live first. A profile's ceiling and Pi's catalog
 	// row are declared maxima, so neither becomes the window this route serves.
 	let modelDeclared: number | undefined;
 	let modelDeclaredSource: ContextWindowDetails["contextWindowSource"] = "unknown";
-	const hintWindow = positiveWindow(modelHintContextWindow);
 	const reportedMaximum = positiveWindow(reportedModelMaximum);
 	const kbWindow = positiveWindow(kbHit?.entry.modelMaxContext);
-	const catalogWindow = positiveWindow(catalogModel?.contextWindow);
+	// The connection's own listing row outranks Pi's, as in synthesis and pricing.
+	const catalogWindow =
+		positiveWindow(connectionCatalogRow(connection, wireModelId)?.contextWindow) ??
+		positiveWindow(getCatalogModelForRuntime(runtime.id, wireModelId, connection)?.contextWindow);
 	if (reportedMaximum !== undefined) {
 		modelDeclared = reportedMaximum;
 		modelDeclaredSource = "probe";
@@ -925,9 +856,6 @@ export function resolveContextWindowDetails(
 	} else if (catalogWindow !== undefined) {
 		modelDeclared = catalogWindow;
 		modelDeclaredSource = "catalog";
-	} else if (hintWindow !== undefined) {
-		modelDeclared = hintWindow;
-		modelDeclaredSource = "model-hint";
 	}
 
 	const declaredContextWindow = modelDeclared ?? 0;

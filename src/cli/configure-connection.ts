@@ -431,7 +431,7 @@ export function contextWindowUndiscovered(descriptor: ConnectionDescriptor, prob
 export function warnUndiscoveredContextWindow(descriptor: ConnectionDescriptor, probe: ProbeResult | null): void {
 	if (!contextWindowUndiscovered(descriptor, probe)) return;
 	process.stdout.write(
-		"  warning: the connection reported no context window; PanCode will use the runtime default as a guess. Set one with --context-window.\n",
+		"  warning: the connection reported no context window, so PanCode compacts at its token budget instead. Set one with --context-window.\n",
 	);
 }
 
