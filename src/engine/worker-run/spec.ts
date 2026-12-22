@@ -8,6 +8,7 @@
  */
 
 import { configureGuardrails, guardrailValuesFromSettings } from "../../core/guardrails.js";
+import { routeOutputBound } from "../../core/output-bound.js";
 import { workerSandboxConfinesWrites, workerSandboxReadableRoots } from "../../core/sandbox/worker-process.js";
 import { readLayeredSettings } from "../../core/settings-layers.js";
 import { agentSkillToolPolicy } from "../../core/skill-activation.js";
@@ -169,7 +170,16 @@ export function prepareNativeWorker(input: WorkerRunInput) {
 		typeof input.runtime.probeServingWindows !== "function" &&
 		input.modelCapabilities.maxTokens === 0 &&
 		synthesized.maxTokens > 0
-			? { ...input.modelCapabilities, maxTokens: synthesized.maxTokens }
+			? {
+					...input.modelCapabilities,
+					maxTokens: Math.min(
+						synthesized.maxTokens,
+						routeOutputBound(
+							{ contextWindow: input.modelCapabilities.contextWindow, maxTokens: 0 },
+							workerSettings.chat.maxOutputTokens,
+						),
+					),
+				}
 			: input.modelCapabilities;
 	const model = applyModelCapabilityPatch(fauxModel ?? synthesized, patch);
 

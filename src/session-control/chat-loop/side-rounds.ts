@@ -80,7 +80,7 @@ export function createChatLoopSideRounds(
 							runtime: prepared.runtime.runtimeResolution.runtime,
 						}),
 						admitFlow: () => deps.admitFlow?.(prepared.runtime) ?? null,
-						model: prepared.runtime.agent.state.model,
+						model: { ...prepared.runtime.agent.state.model },
 						// Read-only: the round appends its own message to this copy, so
 						// the live agent's history is untouched.
 						messages,
@@ -209,7 +209,7 @@ export function createChatLoopSideRounds(
 											runtime: prepared.runtime.runtimeResolution.runtime,
 										}),
 										admitFlow: () => deps.admitFlow?.(prepared.runtime) ?? null,
-										model: prepared.runtime.agent.state.model,
+										model: { ...prepared.runtime.agent.state.model },
 										// One snapshot for every candidate, read-only as the side question's is.
 										messages,
 										systemPrompt: sampling.systemPrompt,
@@ -270,7 +270,7 @@ export function createChatLoopSideRounds(
 							runtime: prepared.runtime.runtimeResolution.runtime,
 						}),
 						admitFlow: () => deps.admitFlow?.(prepared.runtime) ?? null,
-						model: prepared.runtime.agent.state.model,
+						model: { ...prepared.runtime.agent.state.model },
 						// Read-only, exactly as the side-question round treats it.
 						messages: prepared.runtime.agent.state.messages,
 						goal: text,
