@@ -176,6 +176,7 @@ export interface FoldPlannerView {
 		readonly compactionAuto: boolean;
 		readonly compactionThreshold: number | null;
 		readonly compactionCeilingTokens?: number | null;
+		readonly compactionTrigger?: number | null;
 	};
 }
 
@@ -195,12 +196,14 @@ export function foldProjection(
 	const { view } = budget;
 	if (view.historical || view.inputTokens === null) return null;
 	const ledger = planner.contextLedger();
-	// Without a known window the fold fires just under the compaction token ceiling (`compactionBudget`).
+	// Without a known window the fold fires under the compaction token ceiling, by the reserve its trigger counts.
 	const window = view.effectiveWindow ?? ledger.compactionCeilingTokens ?? 0;
 	const pressure = window > 0 ? view.inputTokens / window : 0;
-	const trigger = view.effectiveWindow === null ? 1 : ledger.compactionThreshold;
-	// A trigger of 0 (threshold 0 turns automatic compaction off, and a clamp can reach it) is no fold either.
-	if (!ledger.compactionAuto || !(window > 0) || trigger === null || !(trigger > 0))
+	const unknown = view.effectiveWindow === null;
+	const trigger = unknown ? (ledger.compactionTrigger ?? 1) : ledger.compactionThreshold;
+	// On a known window a trigger of 0 (threshold 0 turns automatic compaction off, and a clamp can reach it) is no fold
+	// either. On an unknown one it is a reserve larger than the ceiling, and the fold fires at any size.
+	if (!ledger.compactionAuto || !(window > 0) || trigger === null || !(unknown || trigger > 0))
 		return { path: "none", pressure, trigger: trigger ?? 1 };
 	if (compaction.provider === "native" && !compaction.slotted && view.runtimeId === "openai-codex")
 		return { path: "native", pressure, trigger };

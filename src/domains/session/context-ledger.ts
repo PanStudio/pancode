@@ -203,6 +203,8 @@ export interface ContextLedger {
 	measured: boolean;
 	compactionThreshold: number | null;
 	compactionCeilingTokens?: number | null;
+	/** The share of the window, or of `compactionCeilingTokens` while that is unknown, at which the automatic fold fires. */
+	compactionTrigger?: number | null;
 	compactionAuto: boolean;
 	/** Preload class label for the project category detail line; null when unknown. */
 	projectPreload: string | null;
@@ -450,6 +452,7 @@ export function buildContextLedger(input: BuildContextLedgerInput): ContextLedge
 		measured: input.measured === true && liveTotal > 0,
 		compactionThreshold: effectiveThreshold,
 		compactionCeilingTokens: input.compactionCeilingTokens ?? null,
+		compactionTrigger: threshold ?? null,
 		compactionAuto: input.compactionAuto === true,
 		projectPreload: input.projectPreload ?? null,
 		projectHandbookFiles: input.projectHandbookFiles ?? null,

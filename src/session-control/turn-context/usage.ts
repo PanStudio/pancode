@@ -8,7 +8,7 @@ import type { BudgetInspection } from "../../domains/context/budget/inspection.j
 import type { LiveBudgetView } from "../../domains/context/budget/live-view.js";
 import { compactionBudget, getCatalogModelForRuntime } from "../../domains/providers/catalog.js";
 import { isOrchestratorEligibleRuntime } from "../../domains/providers/index.js";
-import { DEFAULT_COMPACTION_THRESHOLD, effectiveCompactionThreshold } from "../../domains/session/compaction/auto.js";
+import { DEFAULT_COMPACTION_THRESHOLD } from "../../domains/session/compaction/auto.js";
 import {
 	type ContextSnapshot,
 	contextUsageSnapshot,
@@ -149,7 +149,7 @@ export function createTurnContextUsage(shared: TurnContextAfterMemory) {
 					? view.effectiveWindow
 					: window.contextWindow;
 			const resolvedWindow = { ...window, contextWindow: effectiveWindow };
-			const compactionThreshold = effectiveWindow > 0 ? (settings.context.compaction?.threshold ?? null) : null;
+			const compactionThreshold = settings.context.compaction?.threshold ?? null;
 			const compactionAuto = settings.context.compaction?.auto !== false;
 			const route = routed
 				? shared.routeCompaction(routed, settings)
@@ -176,11 +176,7 @@ export function createTurnContextUsage(shared: TurnContextAfterMemory) {
 				compactionThreshold === null
 					? null
 					: route
-						? effectiveCompactionThreshold(
-								economic.threshold,
-								economic.triggerWindow,
-								route.triggerReserve(economic.threshold * economic.triggerWindow),
-							)
+						? route.triggerFraction(economic.threshold * economic.triggerWindow)
 						: economic.threshold;
 			const main = mainRoute(settings);
 			const provider = routed?.connectionId ?? main?.connection ?? null;
