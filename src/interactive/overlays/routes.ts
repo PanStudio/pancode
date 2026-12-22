@@ -550,10 +550,10 @@ class RoutesOverlayView implements Component {
 		const marked = table.jobs.some((job) => jobPinWords(job, common) !== null);
 		const summary = [
 			`${plural(table.covered, "job")} covered`,
+			...(common !== null ? [`${marked ? "mostly" : "all"} pinned ${levelWords(common)}`] : []),
 			`${plural(table.models, "model")} used`,
 			`${table.off} off`,
 			...(table.unrouted > 0 ? [`${table.unrouted} without a model`] : []),
-			...(common !== null ? [`${marked ? "mostly" : "all"} pinned ${levelWords(common)}`] : []),
 			...(setup !== null ? [`Setup: ${setupWords(setup)}`] : []),
 		].join(` ${GLYPH.sep} `);
 		const items = this.items();
