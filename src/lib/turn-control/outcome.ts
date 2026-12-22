@@ -131,7 +131,7 @@ export function dispatchKeysFromArgs(
 	});
 }
 
-export function conversationShape(finalAssistantText: string): { endedWithQuestion: boolean; offeredOptions: boolean } {
+function conversationShape(finalAssistantText: string): { endedWithQuestion: boolean; offeredOptions: boolean } {
 	return {
 		endedWithQuestion: finalAssistantText.trim().endsWith("?"),
 		offeredOptions: finalAssistantText.split(/\r?\n/).filter((line) => /^(?:- |\* |\d+[.)])/.test(line)).length >= 2,
@@ -146,7 +146,7 @@ export function conversationShape(finalAssistantText: string): { endedWithQuesti
  * tool call, so the first test can never see it; an interview the operator
  * answered is progress and resets the streak like any other tool turn.
  */
-export function nextClarificationStreak(
+function nextClarificationStreak(
 	previous: number,
 	turn: { toolCalls: number; asks: boolean; interviewDismissed?: boolean },
 ): number {

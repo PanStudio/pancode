@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
-export { foreignAgentDirs, INTEROP_AGENT_KINDS, interopAgentKind } from "../../core/interop-agents.js";
+export { INTEROP_AGENT_KINDS, interopAgentKind } from "../../core/interop-agents.js";
 export type { InteropAdoptionPlan } from "./adopt.js";
 export {
 	ADOPTION_KINDS,

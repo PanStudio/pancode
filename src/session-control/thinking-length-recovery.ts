@@ -10,12 +10,6 @@ import {
 import type { ResolvedThinkingCapability } from "../domains/providers/model-runtime-capabilities.js";
 import { type AgentMessage, zeroUsage } from "../engine/types.js";
 
-export {
-	classifyReasoningOutcome,
-	type ReasoningOutcomeClassification,
-	type ReasoningOutcomeKind,
-} from "../core/reasoning-outcome.js";
-
 /**
  * A local reasoning model can spend its whole output cap thinking and stop on
  * `length` with no answer (or only an incomplete stub fragment) and no tool

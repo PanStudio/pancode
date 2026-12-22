@@ -2,7 +2,6 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 /** Every decision point. Adding one is a module here, one export below and one `ask` at a place that already waits. */
 
-export type { ConsultValue } from "./consult.js";
 export {
 	CONSULT_FILTER_MAX_CHARS,
 	CONSULT_MAX_FILE_CHARS,

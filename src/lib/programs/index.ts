@@ -5,7 +5,7 @@ export {
 	installPinnedProgram,
 	installProgram,
 } from "./install.js";
-export { programsRoot, programVersionDir } from "./paths.js";
+export { programsRoot } from "./paths.js";
 export {
 	currentProgramPlatform,
 	findPinnedProgram,

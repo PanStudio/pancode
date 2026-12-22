@@ -1,13 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-export {
-	budgetRemainingText,
-	describeBudgetBlock,
-	isMeteredCall,
-	type MeteredCallRoute,
-	readBudgetBlock,
-	SESSION_COST_CEILING_SETTING,
-} from "./budget.js";
+export { budgetRemainingText, describeBudgetBlock, readBudgetBlock, SESSION_COST_CEILING_SETTING } from "./budget.js";
 export { createJobController } from "./job-controller.js";
 export {
 	JOB_CONDITION_LIMIT,
@@ -27,7 +20,6 @@ export type * from "./job-types.js";
 export {
 	assertStandaloneMeteredCallPolicy,
 	MeteredConnectionApprovalError,
-	type MeteredDenialReason,
 	type MeteredRuntimeSummary,
 	type MeteredTarget,
 	resolveMeteredRouteFacts,

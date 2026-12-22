@@ -47,7 +47,7 @@ export function severityForPct(usedPct: number): QuotaSeverity {
 }
 
 /** A provider's own severity word when it sent a recognized one, else the floors. */
-export function windowSeverity(window: UsageWindow): QuotaSeverity {
+function windowSeverity(window: UsageWindow): QuotaSeverity {
 	const reported = window.severity?.toLowerCase();
 	if (reported !== undefined && Object.hasOwn(SEVERITY_RANK, reported)) return reported as QuotaSeverity;
 	return severityForPct(window.usedPct);

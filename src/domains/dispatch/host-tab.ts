@@ -64,7 +64,7 @@ function tmuxWord(value: string): string {
  * quoted once for the host's login shell; `program` stays one argument, which tmux hands to its default shell. The
  * `;` is its own quoted word so tmux, not the login shell, reads it and turns the session's status line off.
  */
-export function hostTabArgv(
+function hostTabArgv(
 	endpoint: SshHostEndpoint,
 	tab: {
 		readonly name: string;

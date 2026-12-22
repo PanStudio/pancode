@@ -72,7 +72,7 @@ export function sameLookbackMeta(a: SessionLookbackMeta | undefined, b: SessionL
  * that opted in to idle Look back. Missing `lookback` metadata (older sessions) is
  * always ineligible.
  */
-export function isSessionMetaLookbackEligible(meta: unknown): boolean {
+function isSessionMetaLookbackEligible(meta: unknown): boolean {
 	if (!isRecord(meta)) return false;
 	if (typeof meta.endedAt !== "string" || meta.endedAt.trim().length === 0) return false;
 	const lookback = meta.lookback;

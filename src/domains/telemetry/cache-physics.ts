@@ -219,7 +219,7 @@ export interface CacheBaselineKey {
 	wireModelId: string;
 }
 
-export function cacheBaselineKey(parts: CacheBaselineKey): string {
+function cacheBaselineKey(parts: CacheBaselineKey): string {
 	return JSON.stringify([parts.connectionId, parts.runtimeId, parts.tier, parts.api, parts.baseUrl, parts.wireModelId]);
 }
 
@@ -539,14 +539,4 @@ export function getScopedCacheBaselineTracker(scopeId: string): CacheBaselineTra
 	const created = createCacheBaselineTracker();
 	scopedTrackers.set(scopeId, created);
 	return created;
-}
-
-export function clearScopedCacheBaselineTrackers(prefix?: string): void {
-	if (prefix === undefined) {
-		scopedTrackers.clear();
-		return;
-	}
-	for (const key of scopedTrackers.keys()) {
-		if (key.startsWith(prefix)) scopedTrackers.delete(key);
-	}
 }

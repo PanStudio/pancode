@@ -27,11 +27,7 @@ export {
 	reportInvalidInstallRecordsAsRows,
 } from "./install-store.js";
 export { extensionBaseDir, listExtensionEntries, readState as readExtensionInstallState } from "./listing.js";
-export {
-	createExtensionRuntimeHookBridge,
-	type ExtensionRuntimeHookBridge,
-	type ExtensionRuntimeHookExecutor,
-} from "./runtime-hook-bridge.js";
+export { createExtensionRuntimeHookBridge, type ExtensionRuntimeHookBridge } from "./runtime-hook-bridge.js";
 export type { PackBinaryFailure } from "./services/binaries.js";
 export { EXTENSION_SNAPSHOT_DIAGNOSTIC_MESSAGE_CAP } from "./snapshot.js";
 export {

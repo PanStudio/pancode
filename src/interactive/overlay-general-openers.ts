@@ -48,7 +48,7 @@ import { abbreviateModelId } from "./theme/labels.js";
 import { openUsageOverlay } from "./usage-overlay.js";
 import { openViewOverlay } from "./view/view-overlay.js";
 
-export type { OverlayGeneralOpeners, OverlayGeneralOpenersDeps } from "./overlay-general-openers/types.js";
+export type { OverlayGeneralOpeners } from "./overlay-general-openers/types.js";
 
 /** Close the in-chat board and open its floating twin, when the window can take one. */
 function popOutVia(board: { canOpen(): boolean; open(): void } | null, closeOverlay: () => void): () => void {

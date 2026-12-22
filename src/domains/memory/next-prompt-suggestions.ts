@@ -218,7 +218,7 @@ function stripReasoningAndFences(raw: string): string {
  * Parse and sanitize a raw model completion into `{ recommended, bold, safe, stop }`.
  * Returns null when JSON is missing/malformed or any of the four lines fails sanitization.
  */
-export function parseNextPromptSuggestions(raw: string): NextPromptSuggestions | null {
+function parseNextPromptSuggestions(raw: string): NextPromptSuggestions | null {
 	if (typeof raw !== "string" || raw.trim().length === 0) return null;
 	const cleaned = stripReasoningAndFences(raw);
 	const match = /\{[^{}]*\}/u.exec(cleaned);
@@ -335,7 +335,7 @@ function isSameModelAsMain(
  * Evaluate whether role `suggest` has a ready, non-main, positively proven `"small"` model.
  * Performs zero network I/O and emits zero notices.
  */
-export function evaluateSuggestionRouteEligibility(
+function evaluateSuggestionRouteEligibility(
 	providers: ProvidersContract,
 	settings: Readonly<PancodeSettings>,
 ): SuggestionRouteEligibility {
@@ -506,7 +506,7 @@ function buildSuggestionUserPrompt(input: NextPromptSuggestionInput): string | n
  * and live flow admission at both dispatch and delivery, and strict cancellation.
  * Never retries, never walks fallback chains, and never persists prompt or suggestion text.
  */
-export async function generateNextPromptSuggestions(
+async function generateNextPromptSuggestions(
 	options: NextPromptSuggestionServiceOptions,
 	input: NextPromptSuggestionInput,
 	signal?: AbortSignal,

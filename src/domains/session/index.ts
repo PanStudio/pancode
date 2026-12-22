@@ -56,15 +56,7 @@ export {
 	continuityProjectionTokens,
 	resolveContinuityProjection,
 } from "./continuity/projection.js";
-export type {
-	SessionContract,
-	SessionEntryInput,
-	SessionListing,
-	SessionLookbackMeta,
-	SessionLookbackOrigin,
-	SessionMeta,
-	UnreadableSession,
-} from "./contract.js";
+export type { SessionContract, SessionEntryInput, SessionListing, SessionMeta, UnreadableSession } from "./contract.js";
 export type {
 	MessageEntry,
 	SessionEntry,
@@ -76,8 +68,6 @@ export type {
 export {
 	type CompactionUsage,
 	hostSkillReceiptDigest,
-	isSessionEntry,
-	isSessionHeader,
 	latestSkillContextState,
 	OPERATOR_NOTE_ENTRY,
 	type PreservedUserContext,
@@ -96,7 +86,7 @@ export {
 	operatorMessageText,
 } from "./history.js";
 export { sessionActivityAt } from "./home-entries.js";
-export { isSessionMetaLookbackEligible, readSessionLookbackMeta } from "./lookback.js";
+export { readSessionLookbackMeta } from "./lookback.js";
 export { observationCheckpoint, observationSourceUnits } from "./memory-source.js";
 export { projectMessage } from "./message-projection.js";
 export { protectedArtifactEntriesForCurrentSession } from "./protected-artifact-recording.js";
@@ -106,23 +96,9 @@ export { collectRecentProjects } from "./recent-projects.js";
 export { firstTokenStallLimitMs } from "./retry.js";
 export type { TaskBoardSnapshot } from "./task-board.js";
 export { foldTaskBoard, taskBoardCounts } from "./task-board.js";
-export type {
-	Disposition,
-	Evidence,
-	MemberRef,
-	Signals,
-	Thread,
-	ThreadConfig,
-	ThreadEdit,
-	ThreadLinks,
-	ThreadResources,
-	ThreadRow,
-	ThreadRun,
-	ThreadState,
-} from "./thread-contract.js";
+export type { Evidence, MemberRef, Thread, ThreadLinks } from "./thread-contract.js";
 export { projectThread } from "./thread-projection.js";
 export {
-	attachToMemberGoal,
 	editMemberGoal,
 	effectiveThreadId,
 	listGoalMembers,

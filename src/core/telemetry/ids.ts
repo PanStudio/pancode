@@ -22,5 +22,3 @@ export const newAttemptId = (): AttemptId => `att_${uuidV7()}` as AttemptId;
 export const newRecordId = (): RecordId => `rec_${uuidV7()}` as RecordId;
 /** Minted once per process; names the process journal (#434). */
 export const newProcessId = (): string => `prc_${uuidV7()}`;
-
-export { UUID_V7_PATTERN } from "./id-schemas.js";

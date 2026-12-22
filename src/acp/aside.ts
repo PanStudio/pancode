@@ -5,7 +5,7 @@ import { DRAFT_LABELS } from "../core/views/draft-words.js";
 import { redactFinalUrlCredentials, redactUrlCredentials } from "../lib/secrets/redaction.js";
 import type { AcpAsideAnswer, AcpDraftOutcome } from "./types-views.js";
 
-export { ACP_ASIDE_ASK_METHOD, ACP_ASIDE_CANCEL_METHOD, ACP_ASIDE_DRAFT_METHOD, ACP_ASIDE_META_KEY } from "./types.js";
+export { ACP_ASIDE_ASK_METHOD, ACP_ASIDE_CANCEL_METHOD, ACP_ASIDE_DRAFT_METHOD } from "./types.js";
 /**
  * `_pancode/aside/*`: the terminal's `/btw` and `/draft` for an ACP client.
  *

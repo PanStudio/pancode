@@ -15,7 +15,6 @@ import {
 import { inertQuotedMatch } from "./literal-exemption.js";
 import { segmentShellScript } from "./shell-segments.js";
 
-export type { GitArgv } from "./git-command-normalization.js";
 export { readGitArgv } from "./git-command-normalization.js";
 
 /**

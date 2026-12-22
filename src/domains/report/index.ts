@@ -15,7 +15,7 @@ export {
 } from "./bundle.js";
 export { canaryScan } from "./canary.js";
 export type { ReportCommandRunner } from "./command.js";
-export { type RelatedVerdict, titleTokens } from "./dedup.js";
+export type { RelatedVerdict } from "./dedup.js";
 export {
 	normalizeReportTitle,
 	REPORT_ID,
