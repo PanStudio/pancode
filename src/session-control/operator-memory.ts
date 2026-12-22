@@ -43,6 +43,7 @@ import {
 	type TaskMemoryEntry,
 	undoForget as undoForgetDecision,
 } from "../domains/memory/index.js";
+import { statementDigest } from "../domains/memory/operator-statement.js";
 import { memoryRevision } from "../domains/memory/promotion.js";
 import { readMemoryStoreSnapshot } from "../domains/memory/store.js";
 import type { TaskMemoryModelClient } from "../domains/memory/task-memory-policy.js";
@@ -482,8 +483,8 @@ export function createOperatorMemory(deps: OperatorMemoryDeps): OperatorMemory {
 		return { scope: "session", noteId, replaced };
 	};
 
-	const unpin = (noteId: string, text?: string): void =>
-		appendNote({ version: 1, action: "unpin", id: noteId, ...(text !== undefined ? { text } : {}) });
+	const unpin = (id: string, text?: string): void =>
+		appendNote({ version: 1, action: "unpin", id, ...(text ? { digest: statementDigest(text) } : {}) });
 
 	const place = async (
 		store: OperatorMemoryStorePort,
@@ -706,6 +707,7 @@ export function createOperatorMemory(deps: OperatorMemoryDeps): OperatorMemory {
 					};
 				}
 				// Compaction reads unpin entries in the session ledger to drop forgotten statements from its trailer.
+				// The entry names the statement by digest, so a session that never held the text does not gain it.
 				unpin(candidate.record.id, candidate.record.lesson);
 				const decisionId = outcome.decisionId ?? capture.id;
 				capture.id = decisionId;

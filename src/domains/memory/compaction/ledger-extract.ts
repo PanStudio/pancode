@@ -26,7 +26,11 @@ import {
 	summaryRoomTokens,
 } from "../../session/index.js";
 import { forgetTextKey, readMemoryTombstones } from "../forget.js";
-import { detectOperatorMemoryIntent, normalizeOperatorStatement } from "../operator-statement.js";
+import {
+	containsDigestedStatement,
+	detectOperatorMemoryIntent,
+	normalizeOperatorStatement,
+} from "../operator-statement.js";
 import type { CompactInput } from "./types.js";
 
 /**
@@ -164,6 +168,7 @@ export function extractOperatorNotes(
 	// A withdrawal after the cut also retires a note copied into an earlier summary.
 	const pinned = standingOperatorNotes(ledger);
 	const withdrawn = new Set<string>();
+	const digests = new Set<string>();
 	for (const entry of ledger) {
 		if (entry.kind !== "custom" || entry.customType !== OPERATOR_NOTE_ENTRY) continue;
 		const data = asRecord(entry.data);
@@ -171,6 +176,7 @@ export function extractOperatorNotes(
 			const text = normalizeOperatorStatement(data.text);
 			if (text) withdrawn.add(text);
 		}
+		if (typeof data?.digest === "string") digests.add(data.digest);
 	}
 	const notes = new Set<string>();
 	const add = (note: string): void => {
@@ -203,7 +209,11 @@ export function extractOperatorNotes(
 		const tombstones = readMemoryTombstones(pancodeDataDir());
 		for (const note of notes) {
 			const normalized = normalizeOperatorStatement(note);
-			if ([...withdrawn].some((text) => normalized.includes(text))) notes.delete(note);
+			if (
+				[...withdrawn].some((text) => normalized.includes(text)) ||
+				[...digests].some((digest) => containsDigestedStatement(normalized, digest))
+			)
+				notes.delete(note);
 			if (!tombstones.size) continue;
 			const intent = detectOperatorMemoryIntent(note);
 			if (
