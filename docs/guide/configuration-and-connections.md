@@ -68,7 +68,7 @@ When setup still needs something, PanCode says it the same way everywhere (start
 
 `pancode configure --quick` retains the URL-first shortcut. It identifies compatible local runtimes where possible, requires live model discovery, and is intended for users who already know the endpoint.
 
-For saved defaults use `pancode configure --settings`. Each area shows its complete setting catalog in one grouped menu; uncommon controls are not hidden behind a second page. To assign models to `main`, side roles (`memory`, `compaction`, `judge`, `triage`, `title`, `vision`, `decide`, `embed`, `comms`) or agents, use `/routes` or `pancode routes set` ([Routes](#routes)). Turn `context.memory.enabled` off to stop proactive memory's background model calls. Jump to an area with `pancode configure --section models|chat|workers|context|safety|workspace|advanced`; no other name opens one. Runtime IDs available in the installed build come from `pancode configure --list`.
+For saved defaults use `pancode configure --settings`. Each area shows its complete setting catalog in one grouped menu; uncommon controls are not hidden behind a second page. To assign models to `main`, side roles (`memory`, `compaction`, `judge`, `triage`, `title`, `suggest`, `vision`, `decide`, `embed`, `comms`) or agents, use `/routes` or `pancode routes set` ([Routes](#routes)). Turn `context.memory.enabled` off to stop proactive memory's background model calls. Jump to an area with `pancode configure --section models|chat|workers|context|safety|workspace|advanced`; no other name opens one. Runtime IDs available in the installed build come from `pancode configure --list`.
 
 ## Setup files
 
@@ -197,6 +197,7 @@ Every role belongs to one of three groups: `main`, `side` or `agents`.
 | `judge` | The safety judge (waited on; implicit fallback to `main`) | `judge`, `side` |
 | `triage` | Steering triage (`decide` or `chat`) | `triage`, `side` |
 | `title` | Automatic session naming | `title`, `side` |
+| `suggest` | Next-prompt suggestions | `suggest`, `side` |
 | `vision` | The `vision` sidecar tool for a text-only chat route (requires image input) | `vision`, `side` |
 | `comms` | Interactive attach v2 `talk` / `steer` comms manager (tools enabled) | `comms`, `side` |
 | `decide` | System One decisions (`decide` or `chat`); never inherits `side` | `decide` |
@@ -226,7 +227,7 @@ Special rules:
 - **Smart worker routing:** For multi-target, unpinned worker route chains (with no extra setting), PanCode automatically evaluates live endpoint occupancy, subscription quota warning or denial state, and applicable call or remaining session cost ceilings on top of the listed or `measured` order (`src/domains/dispatch/route-smart-order.ts`, `src/domains/dispatch/route-order.ts`). When the first target hits a proven live constraint, PanCode stably promotes at most one eligible, unconstrained alternative from your chain without inventing unlisted targets or dropping any entry. Cross-process capacity leases and plan reservations are coordinated deterministically through `<stateDir>/dispatch-admission.json` (`src/domains/dispatch/capacity-lease.ts`), and runtime failover continues down the remaining chain if a selected target fails. For single-target unpinned chains, PanCode emits an advisory hint when the endpoint is full, single-slot, or near quota. Run `pancode routes --why <role>` to inspect live smart-routing reasons alongside measured history, winning scope, hosts, and fallbacks.
 - Targets resolving to the same connection and model slot are deduplicated in the chain.
 - Unusable targets (missing connection, unsupported verb, unavailable connection) are skipped with a recorded reason, and resolution continues to the next entry or wider scope so a shared project file can route on different machines.
-- Only `judge` and `compaction` (the two side roles the main turn waits on) get an implicit fallback appended to `main` when `main` is usable and not already in the chain; that implicit fallback clears `main`'s thinking level so the side role keeps its own. Other side roles (`memory`, `triage`, `title`, `vision`, `comms`, `decide`, `embed`) walk their declared chain on classified route or cold-model failures and stop loudly when no target remains rather than silently taking `main`'s slot.
+- Only `judge` and `compaction` (the two side roles the main turn waits on) get an implicit fallback appended to `main` when `main` is usable and not already in the chain; that implicit fallback clears `main`'s thinking level so the side role keeps its own. Other side roles (`memory`, `triage`, `title`, `suggest`, `vision`, `comms`, `decide`, `embed`) walk their declared chain on classified route or cold-model failures and stop loudly when no target remains rather than silently taking `main`'s slot.
 - To route an agent to a configured external ACP agent, target `acp:<peerId>` (or target an Antigravity connection id directly for workspace-edit and read-only recipes; see [Antigravity as a connection](interop.md#antigravity-as-a-connection)).
 
 ### Routes for a team
@@ -244,7 +245,7 @@ A session that started others, such as a lead with its lanes, can set one route 
 
 `routeSets.<name>` holds a route table with the same keys as `routes`, except that a set can include an optional `description` string and cannot contain `use`. The names `__proto__`, `constructor` and `prototype` are reserved.
 
-In `/routes`, press `u` to open the route set picker and move through defined sets to preview their resolved models before pressing Enter (`src/core/views/route-set-preview.ts`, `src/interactive/overlays/routes.ts`). The preview shows each set's explicit `description` (or an automatic summary derived from its overridden roles and connections when `description` is omitted or blank), its target models with inherited models dimmed, any additional keys the set assigns (`Also sets: ...`), and a warning (`Session overrides shadow: <keys>`) whenever individual session overrides take precedence over keys in the highlighted set. Clearing the session set reverts to the saved route set or project and user routes while keeping individual session overrides intact. `/routes use` completions show the same description or summary along with the set's main target hint.
+`/routes` calls a route set a **Setup**. Press `u` there to see your Setups. The preview shows each one's `description` (or a summary PanCode writes when there is none), the models it gives to the main roles with inherited ones dimmed, the other keys it sets (`Also sets: ...`), and a line (`Your own pins stay for: <keys>`) when your own pins at that level win over it. Enter uses the Setup at the level marked in **Applies to**. When that level already has a Setup, **No Setup** at the top of the list drops it and keeps your own pins. `/routes use` completions show the same description and the Setup's main target.
 
 Activate a set at any scope:
 
@@ -255,7 +256,42 @@ Activate a set at any scope:
 
 One-off overrides pass `--route <role=target>` (repeatable) on `pancode` or `pancode run`. Call-scope `--route` and `--routes` flags overlay saved settings without editing any file.
 
-### Managing routes from the CLI and `/routes`
+### Who does what (`/routes`)
+
+`/routes` lists every job PanCode gives to a model, in plain names, with the model that does it now.
+
+| Job | What it is for | Route key |
+| --- | --- | --- |
+| Main chat | Your conversation with Panos | `main` |
+| Quick helpers | Agents for short work, such as `verifier` | `agents.fast` |
+| Builders | Agents that write, test and review code, such as `coder` and `reviewer` | `agents.balanced` |
+| Deep thinkers | Agents for hard questions, such as `architect` | `agents.deep` |
+| Memory | Keeps what is worth remembering and brings it back | `memory` |
+| Compaction | Shortens a long conversation so it fits the model | `compaction` |
+| Safety judge | Checks a risky action before it runs | `judge` |
+| Image reading | Describes images when the chat model cannot see them | `vision` |
+| Search by meaning | Builds the index for semantic search | `embed` |
+| Small jobs | Message triage, session titles, next-prompt ideas, quick decisions, voice and phone | `triage`, `title`, `suggest`, `decide`, `comms` |
+
+No job is called guardian. The model that guards your safety is the Safety judge, and its route key is `judge`.
+
+To give a model to one job or several:
+
+1. Press Tab to choose where it applies: **This session**, **This folder** (`.pancode/settings.local.yaml`) or **Everywhere** (your user `settings.yaml`).
+2. Select a job and press Enter. The model list puts the best fit for that job first and says why.
+3. Choose a model. The next card shows every job. Tick the ones this model is for with Space, and press Enter to save them all in one write. A job the model cannot do says why and cannot be ticked.
+
+In `/model`, `s` opens the same card with Main chat ticked.
+
+- A save for this folder or everywhere also ends this session's own pins for those jobs, so the choice takes effect at once. The card says how many pins end.
+- A model for a group replaces the pins its members have at that level. Space opens a group, so you can also change one member.
+- When a narrower level still decides a job, the line under the list names the job and the model it stays on.
+- `c` clears a job's pins at a level you pick. `w` says why a job runs where it does. `p` shows what PanCode would pick, and saves what you accept at the chosen level.
+- The top line names the [Setup](#named-route-sets-routesets) only when it decides at least one job. `careful, changed here` means something else decides some of the jobs. `custom` means a Setup is chosen but decides none.
+
+The web app has the same list under **Settings → Models → Who does what**. That page belongs to no conversation. To change the model of one conversation, use the model control beside Send.
+
+### Route commands
 
 | Command | Effect |
 | --- | --- |
@@ -265,7 +301,7 @@ One-off overrides pass `--route <role=target>` (repeatable) on `pancode` or `pan
 | `pancode routes clear <role> [--scope user\|project\|local] [--json]` | Clear `<role>` at that scope so wider scopes or computed defaults apply. |
 | `pancode routes use <set> [--scope user\|project\|local] [--json]` | Set `routes.use` to a defined route set at that scope. |
 | `pancode routes plan [--apply] [--scope user\|project\|local] [--json]` | Compute the default route table from configured connections, with reasons, metered proposals and unrouted roles. `--apply` writes `main` (only when `main` is unrouted) and the planned entries to the chosen scope. |
-| `/routes` (TUI) | Open the interactive routes overlay (`Enter` edit, `c` clear at scope, `w` why, `u` switch session route set, `p` inspect and apply computed plan to user settings). On ACP, prints the route sets and resolved standard roles. |
+| `/routes` (TUI) | Open [Who does what](#who-does-what-routes): see and change the model of every job. On ACP, prints the route sets and resolved standard roles. |
 | `/routes use <set>` (TUI and ACP) | Switch the active session to a defined route set without editing saved files. |
 
 `pancode doctor` checks every resolved role as a `route <role>` row (with `explainRoute` details) and emits a `route swap` warning when active routes target two different models on the same single-model local server. Unrouted `decide`, `embed` and `vision` stay informational; other unrouted roles and skipped explicit targets warn.

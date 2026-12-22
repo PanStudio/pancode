@@ -4,6 +4,7 @@
 
 ### What's new
 
+- **Who does what.** `/routes` now answers one question: which model does which job. It lists your main chat, your coding agents, memory, compaction, the safety judge and the rest in plain names. Pick a model, tick every job it is for, and save them all at once. In the terminal the choice holds for this session, this folder or everywhere. The web app has the same list under Settings, Models, Who does what.
 - **Let models compete for a change.** `/arena` or `pancode arena` gives 2 to 4 models one task, each in its own copy of the project. You see the changes as A, B, C and D, vote, and then learn who built which. A judge or a check can pick instead. Gates rule out a change that breaks something, the winner is on a branch, and `standings` ranks the models by the rounds they won in your repository. A bare `/arena` opens a screen in the terminal, and the web app has a page, Arena & Climb.
 - **Climb a number.** `/climb` or `pancode climb` improves one number that a check prints, round by round from the last winner. A change stays only when the gain holds up over repeated measurements and every gate passes. It shares the screen and the page of the arena. Both commands take rounds, a time limit and a cost limit, can be cancelled and resumed, and never touch your checkout.
 - **One route table for a whole team.** In a session that started others, ask Panos to change a route with the `team` scope. Each session it started moves at its next turn, unless you changed that route there yourself. The workers of your own session move too, and its chat model stays. `agents` with `action: "list"` shows which sessions took the change.
@@ -14,6 +15,7 @@
 
 **Changed, look here first**
 
+- `/routes` looks different. It calls a route set a Setup, and names one as in use only when it decides at least one job. A save for this folder or everywhere now also ends this session's own pins for those jobs.
 - The `arena`, `campaign` and `research` extensions are gone, and with them `pancode campaign`, `pancode research`, `/campaign`, `/research` and the Arena and Research pages of the web app. An installed copy no longer loads. Remove it with `pancode hub remove extension:<name>`.
 - `/arena` and `pancode arena` are new commands under the old name, and `/climb` takes the place of `/research`. Elo ratings, suites, notes on a vote, scope globs and campaign rosters are gone. Old arena matches and research campaigns stay in `.pancode/data/`, and the new commands do not read them.
 - A check that runs in a task worktree can only read the git directory it shares with your checkout, so a check that runs `git fetch` fails.
@@ -24,6 +26,9 @@
 
 ### Models and routes
 
+- The web app's routing page can save. It used to refuse every change.
+- When you pick a model for a job, the list puts the best fit first and says why. A model that cannot do a job says so and cannot be chosen for it.
+- `s` in `/model` opens the same card as `/routes`, so one pick can cover more jobs than the main chat.
 - A window you set for a connection is no longer capped by a default that PanCode took for a report from the server.
 - Model aliases such as `opus` keep their window and tier when a model listing expires.
 - `pancode models` prints the limits a run would use.
