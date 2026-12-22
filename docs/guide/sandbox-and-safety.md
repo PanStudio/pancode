@@ -94,15 +94,16 @@ never change from inside it, present or absent: `.vscode`, `.idea`,
 `.envrc`, `.mcp.json`, `.gitmodules`, `.gitconfig` and `.ripgreprc`, and the
 shell startup files such as `.bashrc` and `.profile` when your home directory
 is a writable root. They are read-only, except that in `/tmp`, `/var/tmp` and
-`TMPDIR` a command may write one that does not exist yet and PanCode throws the
-write away. A temp folder that holds your home directory, or shares a tree with
-the workspace or a goal's folder, gets no exception. Because `~/.npmrc` is masked, npm and pnpm get a stand-in
-user config through `NPM_CONFIG_USERCONFIG` unless you set
-`npm_config_userconfig` yourself. A shell command that edits one needs `unsandboxed: true`,
-`unsandboxed_reason` and your approval; a typed `write`, `edit` or `artifact`
-call targeting the same paths goes straight to the operator approval card
-(never silent, never the safety judge), and headless runs and dispatched
-workers deny it.
+`TMPDIR` a name that does not exist yet is an empty private folder: what a
+command writes inside it is thrown away. A temp folder that holds your home
+directory, or shares a tree with the workspace or a goal's folder, gets no
+exception. A shell command that edits one of these files needs
+`unsandboxed: true`, `unsandboxed_reason` and your approval; a typed `write`,
+`edit` or `artifact` call targeting the same paths goes straight to the
+operator approval card (never silent, never the safety judge), and headless
+runs and dispatched workers deny it. Because `~/.npmrc` is masked, npm and pnpm
+get a stand-in user config through `NPM_CONFIG_USERCONFIG` unless you set
+`npm_config_userconfig` yourself.
 
 Under bubblewrap a seccomp baseline also refuses `ptrace`, reading or writing
 another process's memory, `io_uring`, vsock sockets and new namespaces. Where
