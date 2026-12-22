@@ -1,6 +1,6 @@
 name: minimal
 description: Lean single-session settings with delegation side-subsystems off while keeping PanCode safety defaults.
-pancodeVersion: 0.9.13
+pancodeVersion: 0.9.14
 settings:
   chat:
     modelPicker:
