@@ -41,5 +41,12 @@ overrides:
   marked: "18.4.0"
   # GHSA-mrhx-c7xc-m3w5 (high): the zod the Anthropic, OpenAI and MCP SDKs resolve.
   "zod@<4.6.6": "4.6.6"
+# pnpm holds a package back for a day after it is published. Pi SDK 1.11.0 came out on 2026-12-21 at 22:20 UTC and 0.9.14
+# ships it, so these exact versions are let through. Remove this block after the 0.9.14 release.
+minimumReleaseAgeExclude:
+  - "@earendil-works/pi-ai@1.11.0"
+  - "@earendil-works/pi-schema@1.11.0"
+  - "@earendil-works/pi-telemetry@1.11.0"
+  - "@earendil-works/pi-tui@1.11.0"
 patchedDependencies:
   '@earendil-works/pi-tui@1.11.0': patches/@earendil-works__pi-tui@1.11.0.patch
