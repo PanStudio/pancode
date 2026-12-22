@@ -30,6 +30,7 @@
 - `config set`, `config get` and `config unset` read a dotted route key such as `routes.agents.fast` as one key.
 - `configure_pancode` saves the route change its preview shows, dotted keys and whole tables included, and compares it with the file it is saved to. Rolling back a project change leaves your user settings alone.
 - `context(scope="plan")` shows the session's current main route after you switch models.
+- `pancode fleet run --route <role=target>` sets the routes of one playbook run, as `pancode run --route` does. A step's own `route` still wins.
 
 ### Command line
 

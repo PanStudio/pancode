@@ -31,6 +31,9 @@ Subcommands:
        [--timeout <duration>]    stop the fleet when the deadline passes and exit 124 (bare number: seconds)
        [--max-cost-usd <usd>]    stop the fleet once settled steps spend this much and exit 4; the cap
                                 is the lower of this and the playbook's budgetUsd
+       [--route <role=target>]   repeatable: use this route for this run instead of the saved one, for
+                                agents, main and helper roles alike; a step's own route wins. --resume
+                                does not remember it, so repeat it for the steps that still run
        [--detach]               start the fleet in the background and return once its root is recorded;
                                 json prints one fleet_accepted line
   ${subUsage("fleet status")}       show running, retrying, and total dispatch state, and the run ids

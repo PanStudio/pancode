@@ -105,6 +105,7 @@ export function createConfigBundle(
 		const userFile = settingsReadPath();
 		const originLabel = (notice: SnapshotRouteNotice): string => {
 			const origin = notice.origin ?? (sources ? settingsSourceFor(sources, notice.path) : "user");
+			if (origin === "call") return "--route";
 			return origin === "user" || origin === "built-in" ? userFile : origin;
 		};
 		const detail = notices.map((n) => `${originLabel(n)}: ${n.path}: ${n.message}`).join("; ");
