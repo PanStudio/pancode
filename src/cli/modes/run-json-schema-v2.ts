@@ -497,11 +497,7 @@ export interface RunResultEnvelopeV2 {
 	 * the same object read from its sealed receipt (CLI-P58); `--exit-code` does not read that one.
 	 */
 	completion?: RunCompletionV2;
-	/**
-	 * Terminal text answer delivery for a main run, separate from `completion` (from `finish`) and `verify` (from
-	 * checks): a plain reply with tools disabled emits `answerDelivery: "delivered"` while `completion` stays
-	 * `{ declared: false, claimed: null, assessed: "unknown", state: "unknown", limitations: [], unverified: [] }`.
-	 */
+	/** Main runs only. */
 	answerDelivery?: RunAnswerDelivery;
 	/** `structured` and `enforcedBy` appear only with `--output-schema` (SPEC 6.6); `structured` only on exit 0. */
 	result: {
