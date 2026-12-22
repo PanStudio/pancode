@@ -7,9 +7,7 @@
  * safety state and the run's synthesized model.
  */
 
-import { DEFAULT_SETTINGS } from "../../core/defaults.js";
 import { configureGuardrails, guardrailValuesFromSettings } from "../../core/guardrails.js";
-import { routeOutputBound } from "../../core/output-bound.js";
 import { workerSandboxConfinesWrites, workerSandboxReadableRoots } from "../../core/sandbox/worker-process.js";
 import { readLayeredSettings } from "../../core/settings-layers.js";
 import { agentSkillToolPolicy } from "../../core/skill-activation.js";
@@ -17,7 +15,11 @@ import { ToolNames } from "../../core/tool-names.js";
 import { parseWorkerResultContract } from "../../domains/agents/result-contract.js";
 import { internalHelperResultSchema } from "../../domains/agents/result-contract-schema.js";
 import type { WorkerContextParentPrefix } from "../../domains/context/worker/contract.js";
-import { applyModelCapabilityPatch, pinConnectionCatalogRow } from "../../domains/providers/index.js";
+import {
+	applyModelCapabilityPatch,
+	pinConnectionCatalogRow,
+	requestCapabilities,
+} from "../../domains/providers/index.js";
 import { createProfileKnowledgeBase } from "../../domains/providers/profile-knowledge.js";
 import type { KnowledgeBase } from "../../domains/providers/types/knowledge-base.js";
 import { setValidationWrappers } from "../../domains/safety/check-prefix.js";
@@ -165,24 +167,10 @@ export function prepareNativeWorker(input: WorkerRunInput) {
 	// Before the model is built and before any call is priced: both read this row, as main did.
 	pinConnectionCatalogRow(input.connection, input.wireModelId, input.catalogRow);
 	const synthesized = input.runtime.synthesizeModel(input.connection, input.wireModelId, kbHit);
-	const patch =
-		input.modelCapabilities &&
-		input.runtime.tier === "cloud" &&
-		typeof input.runtime.probeServingWindows !== "function" &&
-		input.modelCapabilities.maxTokens === 0 &&
-		synthesized.maxTokens > 0
-			? {
-					...input.modelCapabilities,
-					maxTokens: Math.min(
-						synthesized.maxTokens,
-						routeOutputBound(
-							{ contextWindow: input.modelCapabilities.contextWindow ?? 0, maxTokens: 0 },
-							workerSettings.chat.maxOutputTokens ?? DEFAULT_SETTINGS.chat.maxOutputTokens,
-						),
-					),
-				}
-			: input.modelCapabilities;
-	const model = applyModelCapabilityPatch(fauxModel ?? synthesized, patch);
+	const model = applyModelCapabilityPatch(
+		fauxModel ?? synthesized,
+		input.modelCapabilities && requestCapabilities(input.runtime, input.modelCapabilities, synthesized.maxTokens),
+	);
 
 	// Per-run safety contract: one loop-detector state per worker subprocess.
 	// The loop guard rides on the registry's middleware contract as a

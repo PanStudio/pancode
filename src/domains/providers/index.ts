@@ -75,6 +75,7 @@ export {
 export {
 	applyModelCapabilityPatch,
 	probeCapabilitiesForModel,
+	requestCapabilities,
 	resolveModelCapabilities,
 } from "./model-capabilities.js";
 export {

@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+import { routeOutputBound } from "../../core/output-bound.js";
+import { configuredMaxOutputTokens } from "../../engine/ai.js";
 import { hintCapabilities, mergeCapabilities } from "./capabilities.js";
 import { capabilitiesFromCatalogModel, getCatalogModelForRuntime } from "./catalog.js";
 import type { ConnectionStatus } from "./contract.js";
@@ -92,6 +94,26 @@ export function applyModelCapabilityPatch<T extends ModelCapabilityPatchTarget>(
 		model.pancode = probed ? { ...route, probed } : route;
 	}
 	return model;
+}
+
+/**
+ * The capabilities a synthesized model's requests are built with: the resolved ones, plus an output cap where a hosted
+ * route has none. `max_tokens` is mandatory there, so an unknown limit asks for the runtime's own default
+ * (`synthesizedMaxTokens`), lowered to chat.maxOutputTokens and the window. The one rule for main, side calls and
+ * workers; the resolution keeps the limit unknown.
+ */
+export function requestCapabilities<T extends Partial<CapabilityFlags>>(
+	runtime: Pick<RuntimeDescriptor, "tier" | "probeServingWindows">,
+	capabilities: T,
+	synthesizedMaxTokens: number,
+): T {
+	if (runtime.tier !== "cloud" || typeof runtime.probeServingWindows === "function") return capabilities;
+	if (capabilities.maxTokens !== 0 || !(synthesizedMaxTokens > 0)) return capabilities;
+	const bound = routeOutputBound(
+		{ contextWindow: capabilities.contextWindow ?? 0, maxTokens: 0 },
+		configuredMaxOutputTokens() ?? 0,
+	);
+	return { ...capabilities, maxTokens: Math.min(synthesizedMaxTokens, bound) };
 }
 
 interface ResolveModelCapabilitiesOptions {
