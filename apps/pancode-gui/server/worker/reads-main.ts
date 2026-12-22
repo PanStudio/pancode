@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { workerData } from "node:worker_threads";
 import { restrictNetwork } from "../network-policy.js";
+import { readContest, withoutBlindRuns } from "../pancode/adapters/contests.js";
 import { closeHosts, readCandidates, readHostEndpoints, readHosts } from "../pancode/adapters/hosts.js";
 import { programsAdapter } from "../pancode/adapters/programs.js";
 import { runtimeInfo } from "../pancode/adapters/runtime.js";
@@ -41,16 +42,17 @@ serveWorker(async (call) => {
 	}
 	if (call.method === "evidence.read") {
 		const { readEvidence } = await import("../pancode/adapters/evidence.js");
-		return readEvidence(call.params);
+		return withoutBlindRuns(call.params, await readEvidence(call.params));
 	}
 	if (call.method === "fleet.read") {
 		const { readFleet } = await import("../pancode/adapters/fleet.js");
-		return readFleet(call.params);
+		return withoutBlindRuns(call.params, readFleet(call.params));
 	}
 	if (call.method === "collectives.read") {
 		const { readCollectives } = await import("../pancode/adapters/collectives.js");
-		return readCollectives(call.params);
+		return withoutBlindRuns(call.params, readCollectives(call.params));
 	}
+	if (call.method === "contest.read") return readContest(call.params);
 	if (call.method === "routing.read") {
 		const { readRouting } = await import("../pancode/adapters/routing.js");
 		return readRouting(call.params.cwd ?? null);
@@ -89,10 +91,10 @@ serveWorker(async (call) => {
 		if (call.method === "board.image") return board.readBoardImage(call.params, call.params.query);
 		if (call.method === "board.dataset") return board.previewBoardDataset(call.params, call.params.word);
 	}
-	if (call.method === "traces.read") return traces.read(call.params);
+	if (call.method === "traces.read") return withoutBlindRuns(call.params, traces.read(call.params));
 	if (call.method === "telemetry.read") {
 		const { readTelemetry } = await import("../pancode/adapters/telemetry.js");
-		return readTelemetry(call.params);
+		return withoutBlindRuns(call.params, await readTelemetry(call.params));
 	}
 	if (call.method !== "programs.list")
 		throw new AppProblem("unsupported", "Method is not available in the reads worker.");

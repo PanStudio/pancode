@@ -133,6 +133,30 @@ export async function runPancodeCommand(command: CliCommand, cwd: string, env: N
 }
 
 /** One fixed interactive configure child; prompt replies travel on stdin, never argv. */
+/**
+ * What `commit` changes against `base`, as a patch or a count, up to 1 MiB; null when git cannot say, because a commit
+ * nothing kept is gone. No program the repository's configuration names runs.
+ */
+export async function gitDiff(
+	cwd: string,
+	base: string,
+	commit: string,
+	form: "patch" | "shortstat",
+): Promise<{ text: string; truncated: boolean } | null> {
+	const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !name.startsWith("GIT_")));
+	const args = ["diff", "--no-ext-diff", "--no-textconv", "--no-color", `--${form}`, base, commit, "--"];
+	const child = spawn("git", args, { cwd, env, stdio: ["ignore", "pipe", "ignore"], timeout: 30_000 });
+	const chunks: Buffer[] = [];
+	let bytes = 0;
+	child.stdout.on("data", (chunk: Buffer) => {
+		if (bytes < DIFF_BYTES) chunks.push(chunk.subarray(0, DIFF_BYTES - bytes));
+		bytes += chunk.length;
+	});
+	const code = await new Promise((settle) => child.on("error", () => settle(null)).on("close", settle));
+	return code === 0 ? { text: Buffer.concat(chunks).toString("utf8"), truncated: bytes > DIFF_BYTES } : null;
+}
+const DIFF_BYTES = 1024 * 1024;
+
 export async function startConfigureChild(env: NodeJS.ProcessEnv = process.env) {
 	const executable = await resolvePancodeCommand(env);
 	const child = spawn(executable.file, [...executable.prefix, "configure", "--gui-host"], {

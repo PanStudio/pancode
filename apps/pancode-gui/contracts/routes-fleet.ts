@@ -3,6 +3,17 @@
 import { Type } from "typebox";
 import { FleetCollectivesResponse } from "./collectives.js";
 import { Id } from "./common.js";
+import {
+	Contest,
+	ContestLimits,
+	ContestList,
+	ContestStandings,
+	ContestStart,
+	ContestVote,
+	ContestWork,
+	contestParams,
+	contestWorkParams,
+} from "./contests.js";
 import { EvidenceDetail, EvidencePage } from "./evidence.js";
 import {
 	Councils,
@@ -18,7 +29,7 @@ import { Accepted } from "./operations.js";
 import { defineRoute, get, operationParams, post } from "./route-schema.js";
 import { routes as runtimeRoutes } from "./runtime-routes.js";
 
-/** Run evidence and the fleet's runs, dispatches, councils and gates. */
+/** Contests, run evidence and the fleet's runs, dispatches, councils and gates. */
 export const fleetRoutes = {
 	evidenceList: defineRoute({
 		...get,
@@ -40,6 +51,59 @@ export const fleetRoutes = {
 		response: Accepted,
 		summary: "Recheck record integrity against its run through PanCode",
 		...runtimeRoutes.runRecordVerify,
+	}),
+	contestList: defineRoute({
+		...get,
+		params: operationParams,
+		response: ContestList,
+		summary: "This repository's arenas and climbs, newest first",
+		...runtimeRoutes.contestList,
+	}),
+	contestStandings: defineRoute({
+		...get,
+		params: operationParams,
+		response: ContestStandings,
+		summary: "The coders of this repository's arenas by the rounds they won",
+		...runtimeRoutes.contestStandings,
+	}),
+	contest: defineRoute({
+		...get,
+		params: contestParams,
+		response: Contest,
+		summary: "One arena or climb with its rounds; a round names its coders' models only after its vote",
+		...runtimeRoutes.contest,
+	}),
+	contestWork: defineRoute({
+		...get,
+		params: contestWorkParams,
+		response: ContestWork,
+		summary: "What one coder of a finished round answered and changed",
+		...runtimeRoutes.contestWork,
+	}),
+	contestStart: defineRoute({
+		...post,
+		params: operationParams,
+		body: ContestStart,
+		response: Accepted,
+		summary: "Start an arena or a climb as an operation that lasts until it ends; canceling the operation stops it",
+		...runtimeRoutes.contestStart,
+	}),
+	contestResume: defineRoute({
+		...post,
+		params: contestParams,
+		body: ContestLimits,
+		response: Accepted,
+		summary: "Go on with a contest that stopped early, as contestStart runs it",
+		...runtimeRoutes.contestResume,
+	}),
+	contestVote: defineRoute({
+		...post,
+		params: contestParams,
+		body: ContestVote,
+		response: Contest,
+		status: 200,
+		summary: "Vote on an arena round before knowing who built what",
+		...runtimeRoutes.contestVote,
 	}),
 	fleetRoots: defineRoute({
 		...get,

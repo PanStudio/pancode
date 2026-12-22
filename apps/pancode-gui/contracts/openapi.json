@@ -8446,6 +8446,1048 @@
 				}
 			}
 		},
+		"/api/workspaces/{id}/contests": {
+			"get": {
+				"operationId": "contestList",
+				"summary": "This repository's arenas and climbs, newest first",
+				"security": [
+					{
+						"bearer": []
+					}
+				],
+				"parameters": [
+					{
+						"name": "id",
+						"in": "path",
+						"required": true,
+						"schema": {
+							"type": "string",
+							"pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"
+						}
+					}
+				],
+				"responses": {
+					"200": {
+						"description": "Success",
+						"content": {
+							"application/json": {
+								"schema": {
+									"type": "object",
+									"required": ["contests"],
+									"properties": {
+										"contests": {
+											"type": "array",
+											"items": {
+												"type": "object",
+												"required": [
+													"id",
+													"form",
+													"state",
+													"task",
+													"pick",
+													"gates",
+													"roundsPlanned",
+													"spentUsd",
+													"rounds",
+													"waiting"
+												],
+												"properties": {
+													"id": {
+														"type": "string",
+														"pattern": "^(arena|climb)-[a-z0-9]{1,24}-[0-9a-f]{1,24}$"
+													},
+													"form": {
+														"enum": ["arena", "climb"]
+													},
+													"state": {
+														"$ref": "#/components/schemas/Enum_60425e4c"
+													},
+													"detail": {
+														"type": "string"
+													},
+													"task": {
+														"type": "string"
+													},
+													"pick": {
+														"enum": ["vote", "judge", "score"]
+													},
+													"score": {
+														"$ref": "#/components/schemas/Object_check_direction_metric_3376289a"
+													},
+													"gates": {
+														"type": "array",
+														"items": {
+															"type": "string"
+														}
+													},
+													"roundsPlanned": {
+														"type": "integer",
+														"minimum": 1
+													},
+													"branch": {
+														"type": "string"
+													},
+													"gain": {
+														"$ref": "#/components/schemas/Object_high_low_median_46b57504"
+													},
+													"spentUsd": {
+														"type": "number",
+														"minimum": 0
+													},
+													"rounds": {
+														"type": "integer",
+														"minimum": 0
+													},
+													"waiting": {
+														"type": "integer",
+														"minimum": 0
+													}
+												},
+												"additionalProperties": false
+											}
+										}
+									},
+									"additionalProperties": false
+								}
+							}
+						},
+						"headers": {
+							"X-Pancode-Epoch": {
+								"schema": {
+									"type": "string"
+								},
+								"description": "Server epoch"
+							},
+							"X-Pancode-Seq": {
+								"schema": {
+									"type": "integer"
+								},
+								"description": "Sequence before assembling the snapshot"
+							}
+						}
+					},
+					"default": {
+						"description": "Problem",
+						"content": {
+							"application/problem+json": {
+								"schema": {
+									"$ref": "#/components/schemas/Problem"
+								}
+							}
+						}
+					}
+				}
+			},
+			"post": {
+				"operationId": "contestStart",
+				"summary": "Start an arena or a climb as an operation that lasts until it ends; canceling the operation stops it",
+				"security": [
+					{
+						"bearer": []
+					}
+				],
+				"parameters": [
+					{
+						"name": "id",
+						"in": "path",
+						"required": true,
+						"schema": {
+							"type": "string",
+							"pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"
+						}
+					},
+					{
+						"name": "Idempotency-Key",
+						"in": "header",
+						"required": true,
+						"schema": {
+							"type": "string",
+							"minLength": 1,
+							"maxLength": 128
+						}
+					},
+					{
+						"name": "X-Pancode-Epoch",
+						"in": "header",
+						"required": false,
+						"schema": {
+							"type": "string"
+						},
+						"description": "Expected server epoch. A mismatch refuses the command before admission; refresh server state before retrying."
+					}
+				],
+				"requestBody": {
+					"required": true,
+					"content": {
+						"application/json": {
+							"schema": {
+								"type": "object",
+								"required": ["form", "task", "coders", "rounds", "pick", "gates"],
+								"properties": {
+									"maxMinutes": {
+										"type": "integer",
+										"minimum": 1,
+										"maximum": 10080
+									},
+									"maxCostUsd": {
+										"type": "number",
+										"exclusiveMinimum": 0,
+										"maximum": 100000
+									},
+									"form": {
+										"enum": ["arena", "climb"]
+									},
+									"task": {
+										"type": "string",
+										"minLength": 1,
+										"maxLength": 6000,
+										"pattern": "\\S"
+									},
+									"coders": {
+										"type": "array",
+										"items": {
+											"type": "string",
+											"minLength": 3,
+											"maxLength": 400,
+											"pattern": "^[^\\s/-][^\\s/]*/\\S+$"
+										},
+										"maxItems": 4
+									},
+									"rounds": {
+										"type": "integer",
+										"minimum": 1,
+										"maximum": 100
+									},
+									"pick": {
+										"enum": ["vote", "judge", "check"]
+									},
+									"score": {
+										"type": "object",
+										"required": ["check", "metric", "direction"],
+										"properties": {
+											"check": {
+												"type": "string",
+												"minLength": 1,
+												"maxLength": 200,
+												"pattern": "^[^\\s-]\\S*$"
+											},
+											"metric": {
+												"type": "string",
+												"minLength": 1,
+												"maxLength": 200,
+												"pattern": "^[^\\s-]\\S*$"
+											},
+											"direction": {
+												"enum": ["min", "max"]
+											}
+										},
+										"additionalProperties": false
+									},
+									"gates": {
+										"type": "array",
+										"items": {
+											"type": "string",
+											"minLength": 1,
+											"maxLength": 200,
+											"pattern": "^[^\\s-]\\S*$"
+										},
+										"maxItems": 8
+									}
+								},
+								"additionalProperties": false
+							}
+						}
+					}
+				},
+				"responses": {
+					"202": {
+						"description": "Accepted",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/Object_operationId_ef738208"
+								}
+							}
+						},
+						"headers": {
+							"X-Pancode-Epoch": {
+								"schema": {
+									"type": "string"
+								},
+								"description": "Server epoch"
+							},
+							"X-Pancode-Seq": {
+								"schema": {
+									"type": "integer"
+								},
+								"description": "Sequence before assembling the snapshot"
+							}
+						}
+					},
+					"default": {
+						"description": "Problem",
+						"content": {
+							"application/problem+json": {
+								"schema": {
+									"$ref": "#/components/schemas/Problem"
+								}
+							}
+						}
+					}
+				}
+			}
+		},
+		"/api/workspaces/{id}/contests/standings": {
+			"get": {
+				"operationId": "contestStandings",
+				"summary": "The coders of this repository's arenas by the rounds they won",
+				"security": [
+					{
+						"bearer": []
+					}
+				],
+				"parameters": [
+					{
+						"name": "id",
+						"in": "path",
+						"required": true,
+						"schema": {
+							"type": "string",
+							"pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"
+						}
+					}
+				],
+				"responses": {
+					"200": {
+						"description": "Success",
+						"content": {
+							"application/json": {
+								"schema": {
+									"type": "object",
+									"required": ["coders", "waiting"],
+									"properties": {
+										"coders": {
+											"type": "array",
+											"items": {
+												"type": "object",
+												"required": ["coder", "won", "tied", "rounds"],
+												"properties": {
+													"coder": {
+														"type": "string"
+													},
+													"won": {
+														"type": "integer"
+													},
+													"tied": {
+														"type": "integer"
+													},
+													"rounds": {
+														"type": "integer"
+													}
+												},
+												"additionalProperties": false
+											}
+										},
+										"waiting": {
+											"type": "integer",
+											"minimum": 0
+										}
+									},
+									"additionalProperties": false
+								}
+							}
+						},
+						"headers": {
+							"X-Pancode-Epoch": {
+								"schema": {
+									"type": "string"
+								},
+								"description": "Server epoch"
+							},
+							"X-Pancode-Seq": {
+								"schema": {
+									"type": "integer"
+								},
+								"description": "Sequence before assembling the snapshot"
+							}
+						}
+					},
+					"default": {
+						"description": "Problem",
+						"content": {
+							"application/problem+json": {
+								"schema": {
+									"$ref": "#/components/schemas/Problem"
+								}
+							}
+						}
+					}
+				}
+			}
+		},
+		"/api/workspaces/{id}/contests/{contest}": {
+			"get": {
+				"operationId": "contest",
+				"summary": "One arena or climb with its rounds; a round names its coders' models only after its vote",
+				"security": [
+					{
+						"bearer": []
+					}
+				],
+				"parameters": [
+					{
+						"name": "id",
+						"in": "path",
+						"required": true,
+						"schema": {
+							"type": "string",
+							"pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"
+						}
+					},
+					{
+						"name": "contest",
+						"in": "path",
+						"required": true,
+						"schema": {
+							"type": "string",
+							"pattern": "^(arena|climb)-[a-z0-9]{1,24}-[0-9a-f]{1,24}$"
+						}
+					}
+				],
+				"responses": {
+					"200": {
+						"description": "Success",
+						"content": {
+							"application/json": {
+								"schema": {
+									"type": "object",
+									"required": ["id", "form", "state", "task", "pick", "gates", "roundsPlanned", "spentUsd", "rounds"],
+									"properties": {
+										"id": {
+											"type": "string",
+											"pattern": "^(arena|climb)-[a-z0-9]{1,24}-[0-9a-f]{1,24}$"
+										},
+										"form": {
+											"enum": ["arena", "climb"]
+										},
+										"state": {
+											"$ref": "#/components/schemas/Enum_60425e4c"
+										},
+										"detail": {
+											"type": "string"
+										},
+										"task": {
+											"type": "string"
+										},
+										"pick": {
+											"enum": ["vote", "judge", "score"]
+										},
+										"score": {
+											"$ref": "#/components/schemas/Object_check_direction_metric_3376289a"
+										},
+										"gates": {
+											"type": "array",
+											"items": {
+												"type": "string"
+											}
+										},
+										"roundsPlanned": {
+											"type": "integer",
+											"minimum": 1
+										},
+										"branch": {
+											"type": "string"
+										},
+										"gain": {
+											"$ref": "#/components/schemas/Object_high_low_median_46b57504"
+										},
+										"spentUsd": {
+											"type": "number",
+											"minimum": 0
+										},
+										"rounds": {
+											"type": "array",
+											"items": {
+												"type": "object",
+												"required": ["round", "state", "coders"],
+												"properties": {
+													"round": {
+														"type": "integer",
+														"minimum": 1,
+														"maximum": 100
+													},
+													"state": {
+														"enum": ["vote", "kept", "tie", "none", "running"]
+													},
+													"coders": {
+														"type": "array",
+														"items": {
+															"type": "object",
+															"required": ["name", "state"],
+															"properties": {
+																"name": {
+																	"enum": ["A", "B", "C", "D"]
+																},
+																"route": {
+																	"type": "string"
+																},
+																"failed": {
+																	"type": "string"
+																},
+																"score": {
+																	"type": "number"
+																},
+																"state": {
+																	"enum": ["waiting", "running", "succeeded", "failed", "canceled"]
+																},
+																"startedAt": {
+																	"type": "string"
+																},
+																"endedAt": {
+																	"type": "string"
+																},
+																"size": {
+																	"type": "object",
+																	"required": ["files", "added", "removed"],
+																	"properties": {
+																		"files": {
+																			"type": "integer"
+																		},
+																		"added": {
+																			"type": "integer"
+																		},
+																		"removed": {
+																			"type": "integer"
+																		}
+																	},
+																	"additionalProperties": false
+																}
+															},
+															"additionalProperties": false
+														},
+														"maxItems": 4
+													},
+													"winner": {
+														"enum": ["A", "B", "C", "D"]
+													},
+													"branch": {
+														"type": "string"
+													},
+													"gain": {
+														"$ref": "#/components/schemas/Object_high_low_median_46b57504"
+													},
+													"why": {
+														"type": "string"
+													}
+												},
+												"additionalProperties": false
+											}
+										},
+										"operationId": {
+											"type": "string",
+											"pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"
+										},
+										"deadlineAt": {
+											"type": "string"
+										},
+										"costCapUsd": {
+											"type": "number"
+										}
+									},
+									"additionalProperties": false
+								}
+							}
+						},
+						"headers": {
+							"X-Pancode-Epoch": {
+								"schema": {
+									"type": "string"
+								},
+								"description": "Server epoch"
+							},
+							"X-Pancode-Seq": {
+								"schema": {
+									"type": "integer"
+								},
+								"description": "Sequence before assembling the snapshot"
+							}
+						}
+					},
+					"default": {
+						"description": "Problem",
+						"content": {
+							"application/problem+json": {
+								"schema": {
+									"$ref": "#/components/schemas/Problem"
+								}
+							}
+						}
+					}
+				}
+			}
+		},
+		"/api/workspaces/{id}/contests/{contest}/rounds/{round}/coders/{coder}": {
+			"get": {
+				"operationId": "contestWork",
+				"summary": "What one coder of a finished round answered and changed",
+				"security": [
+					{
+						"bearer": []
+					}
+				],
+				"parameters": [
+					{
+						"name": "id",
+						"in": "path",
+						"required": true,
+						"schema": {
+							"type": "string",
+							"pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"
+						}
+					},
+					{
+						"name": "contest",
+						"in": "path",
+						"required": true,
+						"schema": {
+							"type": "string",
+							"pattern": "^(arena|climb)-[a-z0-9]{1,24}-[0-9a-f]{1,24}$"
+						}
+					},
+					{
+						"name": "round",
+						"in": "path",
+						"required": true,
+						"schema": {
+							"type": "string",
+							"pattern": "^[1-9][0-9]{0,2}$"
+						}
+					},
+					{
+						"name": "coder",
+						"in": "path",
+						"required": true,
+						"schema": {
+							"enum": ["A", "B", "C", "D"]
+						}
+					}
+				],
+				"responses": {
+					"200": {
+						"description": "Success",
+						"content": {
+							"application/json": {
+								"schema": {
+									"type": "object",
+									"required": ["answer", "diff", "truncated"],
+									"properties": {
+										"answer": {
+											"anyOf": [
+												{
+													"type": "string"
+												},
+												{
+													"type": "null"
+												}
+											]
+										},
+										"diff": {
+											"anyOf": [
+												{
+													"type": "string"
+												},
+												{
+													"type": "null"
+												}
+											]
+										},
+										"truncated": {
+											"type": "boolean"
+										}
+									},
+									"additionalProperties": false
+								}
+							}
+						},
+						"headers": {
+							"X-Pancode-Epoch": {
+								"schema": {
+									"type": "string"
+								},
+								"description": "Server epoch"
+							},
+							"X-Pancode-Seq": {
+								"schema": {
+									"type": "integer"
+								},
+								"description": "Sequence before assembling the snapshot"
+							}
+						}
+					},
+					"default": {
+						"description": "Problem",
+						"content": {
+							"application/problem+json": {
+								"schema": {
+									"$ref": "#/components/schemas/Problem"
+								}
+							}
+						}
+					}
+				}
+			}
+		},
+		"/api/workspaces/{id}/contests/{contest}/resume": {
+			"post": {
+				"operationId": "contestResume",
+				"summary": "Go on with a contest that stopped early, as contestStart runs it",
+				"security": [
+					{
+						"bearer": []
+					}
+				],
+				"parameters": [
+					{
+						"name": "id",
+						"in": "path",
+						"required": true,
+						"schema": {
+							"type": "string",
+							"pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"
+						}
+					},
+					{
+						"name": "contest",
+						"in": "path",
+						"required": true,
+						"schema": {
+							"type": "string",
+							"pattern": "^(arena|climb)-[a-z0-9]{1,24}-[0-9a-f]{1,24}$"
+						}
+					},
+					{
+						"name": "Idempotency-Key",
+						"in": "header",
+						"required": true,
+						"schema": {
+							"type": "string",
+							"minLength": 1,
+							"maxLength": 128
+						}
+					},
+					{
+						"name": "X-Pancode-Epoch",
+						"in": "header",
+						"required": false,
+						"schema": {
+							"type": "string"
+						},
+						"description": "Expected server epoch. A mismatch refuses the command before admission; refresh server state before retrying."
+					}
+				],
+				"requestBody": {
+					"required": true,
+					"content": {
+						"application/json": {
+							"schema": {
+								"type": "object",
+								"properties": {
+									"maxMinutes": {
+										"type": "integer",
+										"minimum": 1,
+										"maximum": 10080
+									},
+									"maxCostUsd": {
+										"type": "number",
+										"exclusiveMinimum": 0,
+										"maximum": 100000
+									}
+								},
+								"additionalProperties": false
+							}
+						}
+					}
+				},
+				"responses": {
+					"202": {
+						"description": "Accepted",
+						"content": {
+							"application/json": {
+								"schema": {
+									"$ref": "#/components/schemas/Object_operationId_ef738208"
+								}
+							}
+						},
+						"headers": {
+							"X-Pancode-Epoch": {
+								"schema": {
+									"type": "string"
+								},
+								"description": "Server epoch"
+							},
+							"X-Pancode-Seq": {
+								"schema": {
+									"type": "integer"
+								},
+								"description": "Sequence before assembling the snapshot"
+							}
+						}
+					},
+					"default": {
+						"description": "Problem",
+						"content": {
+							"application/problem+json": {
+								"schema": {
+									"$ref": "#/components/schemas/Problem"
+								}
+							}
+						}
+					}
+				}
+			}
+		},
+		"/api/workspaces/{id}/contests/{contest}/vote": {
+			"post": {
+				"operationId": "contestVote",
+				"summary": "Vote on an arena round before knowing who built what",
+				"security": [
+					{
+						"bearer": []
+					}
+				],
+				"parameters": [
+					{
+						"name": "id",
+						"in": "path",
+						"required": true,
+						"schema": {
+							"type": "string",
+							"pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"
+						}
+					},
+					{
+						"name": "contest",
+						"in": "path",
+						"required": true,
+						"schema": {
+							"type": "string",
+							"pattern": "^(arena|climb)-[a-z0-9]{1,24}-[0-9a-f]{1,24}$"
+						}
+					},
+					{
+						"name": "Idempotency-Key",
+						"in": "header",
+						"required": true,
+						"schema": {
+							"type": "string",
+							"minLength": 1,
+							"maxLength": 128
+						}
+					},
+					{
+						"name": "X-Pancode-Epoch",
+						"in": "header",
+						"required": false,
+						"schema": {
+							"type": "string"
+						},
+						"description": "Expected server epoch. A mismatch refuses the command before admission; refresh server state before retrying."
+					}
+				],
+				"requestBody": {
+					"required": true,
+					"content": {
+						"application/json": {
+							"schema": {
+								"type": "object",
+								"required": ["round", "choice"],
+								"properties": {
+									"round": {
+										"type": "integer",
+										"minimum": 1,
+										"maximum": 100
+									},
+									"choice": {
+										"enum": ["A", "B", "C", "D", "tie", "none"]
+									}
+								},
+								"additionalProperties": false
+							}
+						}
+					}
+				},
+				"responses": {
+					"200": {
+						"description": "Success",
+						"content": {
+							"application/json": {
+								"schema": {
+									"type": "object",
+									"required": ["id", "form", "state", "task", "pick", "gates", "roundsPlanned", "spentUsd", "rounds"],
+									"properties": {
+										"id": {
+											"type": "string",
+											"pattern": "^(arena|climb)-[a-z0-9]{1,24}-[0-9a-f]{1,24}$"
+										},
+										"form": {
+											"enum": ["arena", "climb"]
+										},
+										"state": {
+											"$ref": "#/components/schemas/Enum_60425e4c"
+										},
+										"detail": {
+											"type": "string"
+										},
+										"task": {
+											"type": "string"
+										},
+										"pick": {
+											"enum": ["vote", "judge", "score"]
+										},
+										"score": {
+											"$ref": "#/components/schemas/Object_check_direction_metric_3376289a"
+										},
+										"gates": {
+											"type": "array",
+											"items": {
+												"type": "string"
+											}
+										},
+										"roundsPlanned": {
+											"type": "integer",
+											"minimum": 1
+										},
+										"branch": {
+											"type": "string"
+										},
+										"gain": {
+											"$ref": "#/components/schemas/Object_high_low_median_46b57504"
+										},
+										"spentUsd": {
+											"type": "number",
+											"minimum": 0
+										},
+										"rounds": {
+											"type": "array",
+											"items": {
+												"type": "object",
+												"required": ["round", "state", "coders"],
+												"properties": {
+													"round": {
+														"type": "integer",
+														"minimum": 1,
+														"maximum": 100
+													},
+													"state": {
+														"enum": ["vote", "kept", "tie", "none", "running"]
+													},
+													"coders": {
+														"type": "array",
+														"items": {
+															"type": "object",
+															"required": ["name", "state"],
+															"properties": {
+																"name": {
+																	"enum": ["A", "B", "C", "D"]
+																},
+																"route": {
+																	"type": "string"
+																},
+																"failed": {
+																	"type": "string"
+																},
+																"score": {
+																	"type": "number"
+																},
+																"state": {
+																	"enum": ["waiting", "running", "succeeded", "failed", "canceled"]
+																},
+																"startedAt": {
+																	"type": "string"
+																},
+																"endedAt": {
+																	"type": "string"
+																},
+																"size": {
+																	"type": "object",
+																	"required": ["files", "added", "removed"],
+																	"properties": {
+																		"files": {
+																			"type": "integer"
+																		},
+																		"added": {
+																			"type": "integer"
+																		},
+																		"removed": {
+																			"type": "integer"
+																		}
+																	},
+																	"additionalProperties": false
+																}
+															},
+															"additionalProperties": false
+														},
+														"maxItems": 4
+													},
+													"winner": {
+														"enum": ["A", "B", "C", "D"]
+													},
+													"branch": {
+														"type": "string"
+													},
+													"gain": {
+														"$ref": "#/components/schemas/Object_high_low_median_46b57504"
+													},
+													"why": {
+														"type": "string"
+													}
+												},
+												"additionalProperties": false
+											}
+										},
+										"operationId": {
+											"type": "string",
+											"pattern": "^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$"
+										},
+										"deadlineAt": {
+											"type": "string"
+										},
+										"costCapUsd": {
+											"type": "number"
+										}
+									},
+									"additionalProperties": false
+								}
+							}
+						},
+						"headers": {
+							"X-Pancode-Epoch": {
+								"schema": {
+									"type": "string"
+								},
+								"description": "Server epoch"
+							},
+							"X-Pancode-Seq": {
+								"schema": {
+									"type": "integer"
+								},
+								"description": "Sequence before assembling the snapshot"
+							}
+						}
+					},
+					"default": {
+						"description": "Problem",
+						"content": {
+							"application/problem+json": {
+								"schema": {
+									"$ref": "#/components/schemas/Problem"
+								}
+							}
+						}
+					}
+				}
+			}
+		},
 		"/api/fleet/runs": {
 			"get": {
 				"operationId": "fleetRoots",
@@ -32785,6 +33827,9 @@
 			"Enum_5f1647f2": {
 				"enum": ["never_sent", "sent_unsettled", "settled_no_usage", "settled"]
 			},
+			"Enum_60425e4c": {
+				"enum": ["running", "interrupted", "finished", "canceled", "deadline", "cost-cap", "noisy-measure", "failed"]
+			},
 			"Enum_684094fe": {
 				"enum": [
 					"working_set_evict",
@@ -40438,6 +41483,22 @@
 				},
 				"additionalProperties": false
 			},
+			"Object_check_direction_metric_3376289a": {
+				"type": "object",
+				"required": ["check", "metric", "direction"],
+				"properties": {
+					"check": {
+						"type": "string"
+					},
+					"metric": {
+						"type": "string"
+					},
+					"direction": {
+						"enum": ["min", "max"]
+					}
+				},
+				"additionalProperties": false
+			},
 			"Object_check_durationMs_evidenceRunId_fb86644a": {
 				"type": "object",
 				"required": ["check", "exitCode", "durationMs", "memo", "outputTail", "evidenceRunId"],
@@ -43195,6 +44256,22 @@
 					},
 					"mask": {
 						"type": "boolean"
+					}
+				},
+				"additionalProperties": false
+			},
+			"Object_high_low_median_46b57504": {
+				"type": "object",
+				"required": ["median", "low", "high"],
+				"properties": {
+					"median": {
+						"type": "number"
+					},
+					"low": {
+						"type": "number"
+					},
+					"high": {
+						"type": "number"
 					}
 				},
 				"additionalProperties": false

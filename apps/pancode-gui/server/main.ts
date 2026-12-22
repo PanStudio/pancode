@@ -34,6 +34,7 @@ import { type RelaunchSteps, relaunchWindow } from "./relaunch-model.js";
 import { CliRunner } from "./services/cli-runner.js";
 import { ClientRegistry, tailnetDevicesFile } from "./services/clients.js";
 import { ConnectionsService } from "./services/connections-cli.js";
+import { ContestService } from "./services/contests.js";
 import { EventHub } from "./services/event-hub.js";
 import { EvidenceService } from "./services/evidence.js";
 import { FleetService } from "./services/fleet.js";
@@ -450,6 +451,7 @@ export async function main(args = process.argv.slice(2)) {
 		reports: new ReportsService(cli, workspaces),
 		problemReports: new ProblemReportsService(ops, workspaces),
 		evidence: new EvidenceService(reads, cli, workspaces, operations),
+		contests: new ContestService(reads, cli, workspaces, operations),
 		connections: new ConnectionsService(cli, workspaces, settingsService, operations, supervisor),
 		sessions,
 		idle: isIdle,

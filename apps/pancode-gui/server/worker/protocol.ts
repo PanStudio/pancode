@@ -4,6 +4,7 @@ import type { Static } from "typebox";
 import type { BoardImageQuery } from "../../contracts/board-views.js";
 import type { CollectivesReadRequest } from "../../contracts/collectives.js";
 import type { Problem } from "../../contracts/common.js";
+import type { ContestRequest } from "../../contracts/contests.js";
 import type { EvidenceRequest } from "../../contracts/evidence.js";
 import type { FleetRequest } from "../../contracts/fleet.js";
 import type { Host, HostCandidates, HostMutation } from "../../contracts/hosts.js";
@@ -57,6 +58,7 @@ export interface Methods {
 	"evidence.read": { params: EvidenceRequest; result: unknown };
 	"fleet.read": { params: FleetRequest; result: unknown };
 	"collectives.read": { params: CollectivesReadRequest; result: unknown };
+	"contest.read": { params: ContestRequest; result: unknown };
 	"sessions.transcript": { params: { cwd: string; id: string }; result: unknown };
 	"settings.read": { params: { cwd?: string }; result: unknown };
 	"routing.read": { params: { cwd?: string }; result: unknown };
