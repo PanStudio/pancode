@@ -1,8 +1,8 @@
 {
 	"source": {
 		"path": "hub/index.yaml",
-		"sha256": "1d9c1fe75ec15353b891424b741c0d886b842787015eeff90d99f43470d81dfa",
-		"rows": 51,
+		"sha256": "af8f4e9d9411b3bfae77669f82d773891ba0cfac5df3af194989f6dd94697767",
+		"rows": 48,
 		"revoked": 0
 	},
 	"domains": [
@@ -55,35 +55,6 @@
 		"extension"
 	],
 	"rows": [
-		{
-			"ref": "extension:arena",
-			"kind": "extension",
-			"name": "arena",
-			"publisher": "pancode",
-			"version": "0.1.4",
-			"description": "Run one prompt on 2 to 4 connection/models side by side, compare their work blind, vote, and keep standings.",
-			"domain": "developer-tools",
-			"lineage": {
-				"kind": "native"
-			},
-			"tier": "core",
-			"licence": "LicenseRef-PanCode-1.0",
-			"source": {
-				"path": "hub/packs/extensions/arena"
-			},
-			"provides": [
-				{
-					"kind": "extension",
-					"name": "arena"
-				}
-			],
-			"verbs": [
-				"arena"
-			],
-			"envelopeDigest": "7e656e63c5f05e76e019d4a108aead6e5de6e8cf5ccd7aa1a25141b63738fc04",
-			"sha256": "026ccbd9207af24b6bc1ae4ca253836838cb2f6916ab7c544323a0da646ba80c",
-			"install": "pancode hub install extension:arena"
-		},
 		{
 			"ref": "skill:ast-grep",
 			"kind": "skill",
@@ -139,35 +110,6 @@
 			],
 			"sha256": "ffa0a06f87dffb1a8d9353fbe0feca13af4fd42e10ea29b9660c7d72f85e3c2a",
 			"install": "pancode hub install skill:branch-closeout"
-		},
-		{
-			"ref": "extension:campaign",
-			"kind": "extension",
-			"name": "campaign",
-			"publisher": "pancode",
-			"version": "0.1.11",
-			"description": "Run one seeded project across a roster of models and report how each run ended, its gates, refusals and tokens.",
-			"domain": "developer-tools",
-			"lineage": {
-				"kind": "native"
-			},
-			"tier": "core",
-			"licence": "LicenseRef-PanCode-1.0",
-			"source": {
-				"path": "hub/packs/extensions/campaign"
-			},
-			"provides": [
-				{
-					"kind": "extension",
-					"name": "campaign"
-				}
-			],
-			"verbs": [
-				"campaign"
-			],
-			"envelopeDigest": "827cbbda78d92d54088426155b695ff126f9b2907d5945e2cad79fa05594879e",
-			"sha256": "b36f03c60290fc4ea57efec832cccdfaf7ba05c7d9a961c3b4a708069130dc68",
-			"install": "pancode hub install extension:campaign"
 		},
 		{
 			"ref": "skill:code-review",
@@ -466,35 +408,6 @@
 			],
 			"sha256": "34d96387ecbc652112bad209a37986c4c650f449c7b724618c97593eae446b84",
 			"install": "pancode hub install skill:prototype"
-		},
-		{
-			"ref": "extension:research",
-			"kind": "extension",
-			"name": "research",
-			"publisher": "pancode",
-			"version": "0.1.11",
-			"description": "Hill-climb one metric of a project check with agent runs, measured and kept only on a clear improvement.",
-			"domain": "developer-tools",
-			"lineage": {
-				"kind": "native"
-			},
-			"tier": "core",
-			"licence": "LicenseRef-PanCode-1.0",
-			"source": {
-				"path": "hub/packs/extensions/research"
-			},
-			"provides": [
-				{
-					"kind": "extension",
-					"name": "research"
-				}
-			],
-			"verbs": [
-				"research"
-			],
-			"envelopeDigest": "fa961ebce45f2f7d84fbea580ec531dc2e4153c537d5e5adb8786c238f97ab3f",
-			"sha256": "3e747dac50316560f9de2b4cfc0876ac2e7ce807558b1368e1561ef0b6315276",
-			"install": "pancode hub install extension:research"
 		},
 		{
 			"ref": "skill:resolve-merge-conflicts",

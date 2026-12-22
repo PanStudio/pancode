@@ -30,25 +30,6 @@ entries:
     provides:
       - kind: skill
         name: architecture
-  - kind: extension
-    publisher: pancode
-    name: arena
-    description: Run one prompt on 2 to 4 connection/models side by side, compare
-      their work blind, vote, and keep standings.
-    category: developer-tools
-    lineage: &a1
-      kind: native
-    version: 0.1.4
-    sourceUrl: packs/extensions/arena
-    sha256: 026ccbd9207af24b6bc1ae4ca253836838cb2f6916ab7c544323a0da646ba80c
-    license: LicenseRef-PanCode-1.0
-    tier: core
-    envelopeDigest: 7e656e63c5f05e76e019d4a108aead6e5de6e8cf5ccd7aa1a25141b63738fc04
-    verbs:
-      - arena
-    provides:
-      - kind: extension
-        name: arena
   - kind: skill
     publisher: pancode
     name: arxiv-literature
@@ -62,7 +43,8 @@ entries:
       Not for drafting a narrative report or slide deck from findings; use
       report-writing.
     category: papers-and-writing
-    lineage: *a1
+    lineage: &a1
+      kind: native
     audit: pass
     triggers:
       - search arXiv
@@ -163,24 +145,6 @@ entries:
     provides:
       - kind: skill
         name: branch-closeout
-  - kind: extension
-    publisher: pancode
-    name: campaign
-    description: Run one seeded project across a roster of models and report how
-      each run ended, its gates, refusals and tokens.
-    category: developer-tools
-    lineage: *a1
-    version: 0.1.11
-    sourceUrl: packs/extensions/campaign
-    sha256: b36f03c60290fc4ea57efec832cccdfaf7ba05c7d9a961c3b4a708069130dc68
-    license: LicenseRef-PanCode-1.0
-    tier: core
-    envelopeDigest: 827cbbda78d92d54088426155b695ff126f9b2907d5945e2cad79fa05594879e
-    verbs:
-      - campaign
-    provides:
-      - kind: extension
-        name: campaign
   - kind: skill
     publisher: pancode
     name: code-review
@@ -1291,24 +1255,6 @@ entries:
     provides:
       - kind: skill
         name: report-writing
-  - kind: extension
-    publisher: pancode
-    name: research
-    description: Hill-climb one metric of a project check with agent runs, measured
-      and kept only on a clear improvement.
-    category: developer-tools
-    lineage: *a1
-    version: 0.1.11
-    sourceUrl: packs/extensions/research
-    sha256: 3e747dac50316560f9de2b4cfc0876ac2e7ce807558b1368e1561ef0b6315276
-    license: LicenseRef-PanCode-1.0
-    tier: core
-    envelopeDigest: fa961ebce45f2f7d84fbea580ec531dc2e4153c537d5e5adb8786c238f97ab3f
-    verbs:
-      - research
-    provides:
-      - kind: extension
-        name: research
   - kind: skill
     publisher: pancode
     name: resolve-merge-conflicts
