@@ -44,12 +44,12 @@ Rules:
 - Never include file paths with home directories, secrets, quotes, markdown, or trailing punctuation.
 - Keep "title" under 48 characters and "state" under 20 characters (omit "state" if nothing specific).`;
 
-function toGraphemes(text: string): string[] {
+export function toGraphemes(text: string): string[] {
 	return Array.from(GRAPHEME_SEGMENTER.segment(text), ({ segment }) => segment);
 }
 
 /** Cap a string by grapheme clusters AND Unicode code points so neither ever exceeds `maxChars`. */
-function takeWithinCap(graphemes: readonly string[], maxChars: number): string {
+export function takeWithinCap(graphemes: readonly string[], maxChars: number): string {
 	let out = "";
 	let codePoints = 0;
 	let count = 0;

@@ -42,6 +42,7 @@ import {
 	prepareBackgroundMemoryModel,
 	prepareBackgroundMemoryRoute,
 } from "./background-route.js";
+import { takeWithinCap, toGraphemes } from "./semantic-title.js";
 import {
 	TaskMemoryBudgetSkipError,
 	TaskMemoryEndpointBusyError,
@@ -158,7 +159,6 @@ const OPAQUE_ALIAS_IDS: ReadonlySet<string> = new Set([
 	"primary",
 	"secondary",
 ]);
-const GRAPHEME_SEGMENTER = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 
 // Explicit ANSI CSI / OSC / single-ESC stripper layered with `sanitizeCallTargetText`.
 // biome-ignore lint/suspicious/noControlCharactersInRegex: intentional terminal escape sequence sanitization
@@ -171,24 +171,6 @@ Rules:
 - Each value must be one plain line under 120 characters, actionable, and written as the operator's next message.
 - Never start any suggestion with "/" (no slash commands).
 - Never include markdown fences, quotes, bullet prefixes, secrets, or terminal escape codes.`;
-
-function toGraphemes(text: string): string[] {
-	return Array.from(GRAPHEME_SEGMENTER.segment(text), ({ segment }) => segment);
-}
-
-function takeWithinCap(graphemes: readonly string[], maxChars: number): string {
-	let out = "";
-	let codePoints = 0;
-	let count = 0;
-	for (const grapheme of graphemes) {
-		const cp = [...grapheme].length;
-		if (count + 1 > maxChars || codePoints + cp > maxChars) break;
-		out += grapheme;
-		count += 1;
-		codePoints += cp;
-	}
-	return out;
-}
 
 function cleanInputField(raw: string, maxChars: number): string {
 	const cleaned = redactForMemoryRoute(sanitizeCallTargetText(raw.replace(ANSI_ESCAPE_RE, " ")))
