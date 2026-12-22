@@ -427,7 +427,7 @@ export async function runResetCommand(argv: ReadonlyArray<string>): Promise<numb
 			});
 			continue;
 		}
-		const failure = removePath(entry.label, entry.path, false);
+		const failure = removePath(entry.label, entry.path);
 		if (failure) failures.push(failure);
 		else if (existed) {
 			presenter.completedStep(`Cleared ${entry.label}`);

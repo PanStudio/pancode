@@ -753,13 +753,13 @@ function removeDataRoot(
 		reason: redactEmbeddedTerminalText(failure.reason, dataDir),
 	});
 	if (platform !== "win32") {
-		const failure = removePath("data", dataDir, false);
+		const failure = removePath("data", dataDir);
 		return { failures: failure ? [sanitizeFailure(failure)] : [], deferred: null };
 	}
 
 	const ownedVersionDirs = vendoredWindowsPantermVersionDirs(toolsDir, pantermToolsDir);
 	if (ownedVersionDirs.length === 0) {
-		const failure = removePath("data", dataDir, false);
+		const failure = removePath("data", dataDir);
 		return { failures: failure ? [sanitizeFailure(failure)] : [], deferred: null };
 	}
 
@@ -800,7 +800,7 @@ function removeDataRoot(
 
 	if (lockedVersionDirs.length === 0) {
 		if (failures.length > 0) return { failures, deferred: null };
-		const failure = removePath("data", dataDir, false);
+		const failure = removePath("data", dataDir);
 		return {
 			failures: failure ? [sanitizeFailure(failure)] : [],
 			deferred: null,
@@ -811,7 +811,7 @@ function removeDataRoot(
 	try {
 		for (const name of readdirSync(pantermToolsDir)) {
 			if (lockedNames.has(name.toLowerCase())) continue;
-			const failure = removePath("data", join(pantermToolsDir, name), false);
+			const failure = removePath("data", join(pantermToolsDir, name));
 			if (failure) failures.push(sanitizeFailure(failure));
 		}
 	} catch (ptError) {
@@ -824,7 +824,7 @@ function removeDataRoot(
 	try {
 		for (const name of readdirSync(toolsDir)) {
 			if (name.toLowerCase() === "panterm") continue;
-			const failure = removePath("data", join(toolsDir, name), false);
+			const failure = removePath("data", join(toolsDir, name));
 			if (failure) failures.push(sanitizeFailure(failure));
 		}
 	} catch (toolsError) {
@@ -838,7 +838,7 @@ function removeDataRoot(
 		for (const name of readdirSync(dataDir)) {
 			const lower = name.toLowerCase();
 			if (lower === "tools" || lower === ".pancode-root") continue;
-			const failure = removePath("data", join(dataDir, name), false);
+			const failure = removePath("data", join(dataDir, name));
 			if (failure) failures.push(sanitizeFailure(failure));
 		}
 	} catch (dirError) {
@@ -1493,7 +1493,7 @@ async function uninstallInactive(
 			}
 			const targets = INSTALLER_OWNED_ENTRIES.map((name) => join(record.root, name));
 			targets.push(...(launchers.get(record.root) ?? []));
-			const failed = targets.flatMap((target) => removePath("inactive install", target, false) ?? []);
+			const failed = targets.flatMap((target) => removePath("inactive install", target) ?? []);
 			failures.push(...failed);
 			if (failed.length === 0) presenter.completedStep(`Removed ${shortenPath(record.root)}`);
 		} finally {
@@ -1979,7 +1979,7 @@ export async function runUninstallCommand(
 		}
 
 		if (cacheSize.exists && !refused.cache) {
-			const failure = removePath("cache", dirs.cache, false);
+			const failure = removePath("cache", dirs.cache);
 			if (failure) failures.push(failure);
 			else presenter.completedStep("Removed Cache");
 		}
@@ -2014,7 +2014,7 @@ export async function runUninstallCommand(
 		}
 
 		if (!args.keepConfig && configSize.exists && !refused.config) {
-			const failure = removePath("config", dirs.config, false);
+			const failure = removePath("config", dirs.config);
 			if (failure) failures.push(failure);
 			else presenter.completedStep("Removed Config");
 		}
@@ -2025,7 +2025,7 @@ export async function runUninstallCommand(
 						.filter((name) => name !== "gui")
 						.map((name) => join(dirs.state, name))
 				: [dirs.state];
-			const failed = targets.flatMap((path) => removePath("state", path, false) ?? []);
+			const failed = targets.flatMap((path) => removePath("state", path) ?? []);
 			failures.push(...failed);
 			if (!failed.length) presenter.completedStep(keepGuiState ? "Removed State, except gui" : "Removed State");
 		}
@@ -2050,7 +2050,7 @@ export async function runUninstallCommand(
 			presenter.completedStep("Launcher will be removed when this command exits");
 			launcherRemoved = true;
 		} else if (!args.keepBinary && launcher.kind === "remove") {
-			const failed = [linkPath, ...launcherFiles].flatMap((file) => removePath("launcher", file, false) ?? []);
+			const failed = [linkPath, ...launcherFiles].flatMap((file) => removePath("launcher", file) ?? []);
 			failures.push(...failed);
 			if (failed.length === 0) {
 				presenter.completedStep("Removed launcher");
@@ -2140,7 +2140,7 @@ export async function runUninstallCommand(
 			// Only what install.sh creates is removed, then the root if it is left
 			// empty: --install-dir may have named a directory that holds other files.
 			const failed = INSTALLER_OWNED_ENTRIES.flatMap(
-				(name) => removePath("runtime", join(installerRecord.root, name), false) ?? [],
+				(name) => removePath("runtime", join(installerRecord.root, name)) ?? [],
 			);
 			failures.push(...failed);
 			if (failed.length === 0) {
@@ -2156,7 +2156,7 @@ export async function runUninstallCommand(
 
 		if (inactiveInstall && !args.keepBinary) {
 			const failed = INSTALLER_OWNED_ENTRIES.flatMap(
-				(name) => removePath("inactive install", join(inactiveInstall.root, name), false) ?? [],
+				(name) => removePath("inactive install", join(inactiveInstall.root, name)) ?? [],
 			);
 			failures.push(...failed);
 			if (failed.length === 0) presenter.completedStep("Removed the inactive install");
