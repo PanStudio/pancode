@@ -301,7 +301,7 @@ export interface AcpRoutesControl {
 	get(): AcpRoutesGetResult;
 	set(params: AcpRoutesSetParams, source: AcpClientSurface): AcpRoutesGetResult;
 	/** The models and how each suits every job; the ids are those of the job list. */
-	models(): JobPickerRows & { jobIds: ReadonlyArray<string> };
+	models(): JobPickerRows;
 }
 
 export interface PancodeAcpServerOptions {

@@ -426,10 +426,7 @@ export const modelsResultMeta = (options: PancodeAcpServerOptions, session: AcpS
  * Whole rows in order, cut at the JSON-RPC line budget as `_pancode/connections/list` is (#61). With `suited`, each
  * different fit crosses once: a job rates every model, and most ratings say the same few things.
  */
-export function modelsListResult(
-	sourceRows: ReadonlyArray<PickerRow>,
-	suited?: JobPickerRows & { readonly jobIds: ReadonlyArray<string> },
-): AcpModelsListResult {
+export function modelsListResult(sourceRows: ReadonlyArray<PickerRow>, suited?: JobPickerRows): AcpModelsListResult {
 	const jobIds = suited?.jobIds ?? [];
 	const rows: AcpPickerRow[] = [];
 	const fits: NonNullable<AcpModelsListResult["fits"]> = [];

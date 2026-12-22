@@ -500,6 +500,7 @@ export function warmPickerRows(input: () => PickerRowsInput): void {
 export interface JobPickerRows {
 	/** Every configured model, whatever runs it; which jobs it can do is for `fitOf` to say. */
 	readonly rows: PickerRow[];
+	readonly jobIds: ReadonlyArray<string>;
 	readonly fitOf: (jobId: string, ref: Pick<PickerRow, "connection" | "model">) => ModelFit;
 }
 
@@ -523,6 +524,7 @@ export function pickerRowsForJobs(
 	const fits = new Map(jobs.map((job) => [job.id, modelFitFor(plan, jobRoles(job), settings)]));
 	return {
 		rows,
+		jobIds: jobs.map((job) => job.id),
 		fitOf: (jobId, { connection, model }) => {
 			const own = (jobId === "main" ? forMain : every).get(`${connection}/${model}`);
 			if (own === undefined && jobId === "main") return cannotDoJob(`connection ${connection} cannot run the main chat`);

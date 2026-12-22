@@ -32,7 +32,7 @@ import {
 	safeSettingsProjection,
 	sessionThinking,
 } from "./server-models.js";
-import type { PancodeAcpServerOptions } from "./server-options.js";
+import type { AcpRoutesControl, PancodeAcpServerOptions } from "./server-options.js";
 import type { AcpServerScope } from "./server-scope.js";
 import type { AcpServerSession } from "./server-tool-updates.js";
 import { trustResultMeta } from "./trust-notice.js";
@@ -368,13 +368,12 @@ export function createAcpServerConfig(scope: AcpServerScope) {
 	});
 
 	/** Write routes and, when the write can move the main chat, report the bound session's new route. */
-	const applyRoutes = (request: AcpRoutesSetParams, movesMain: boolean): AcpRoutesGetResult => {
-		if (options.routes === undefined) {
-			throw new AcpRequestError(-32601, "method not found", { code: "method_not_found" });
-		}
+	const applyRoutes = (routes: AcpRoutesControl, request: AcpRoutesSetParams): AcpRoutesGetResult => {
 		try {
-			const updated = options.routes.set(request, scope.handshake.clientSurface);
+			const updated = routes.set(request, scope.handshake.clientSurface);
 			const session = scope.boundSessionId === null ? undefined : scope.sessions.get(scope.boundSessionId);
+			const movesMain =
+				"jobs" in request ? request.jobs.includes("main") : request.role === "main" || request.role === "use";
 			if (session && movesMain) {
 				const mainRow = updated.rows.find((row) => row.role === "main");
 				session.connection = mainRow?.target?.connection ?? null;
@@ -400,7 +399,7 @@ export function createAcpServerConfig(scope: AcpServerScope) {
 			if (!Value.Check(AcpRoutesSetParams, request)) {
 				throw new AcpRequestError(-32602, "invalid jobs, entry or scope", { code: "invalid_params" });
 			}
-			return applyRoutes(request, "jobs" in request && request.jobs.includes("main"));
+			return applyRoutes(options.routes, request);
 		}
 		const role = requireBoundedClientString(request.role, "role", 128);
 		const targetScope = request.scope;
@@ -438,10 +437,11 @@ export function createAcpServerConfig(scope: AcpServerScope) {
 		if (!entryOk) {
 			throw new AcpRequestError(-32602, "invalid route entry", { code: "invalid_params" });
 		}
-		return applyRoutes(
-			{ role, entry: entry as AcpRouteEntryValue, scope: targetScope as AcpRouteScope },
-			role === "main" || role === "use",
-		);
+		return applyRoutes(options.routes, {
+			role,
+			entry: entry as AcpRouteEntryValue,
+			scope: targetScope as AcpRouteScope,
+		});
 	});
 
 	options.transport.onRequest(ACP_CONNECTIONS_LIST_METHOD, (params): AcpConnectionList => {

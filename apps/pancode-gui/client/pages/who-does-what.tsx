@@ -14,9 +14,8 @@ import { initialModelListState, type ModelListPick, pickSelectedModel } from "..
 import { PanelEmpty } from "../design/panel.js";
 import { emptyState } from "../design/panel-model.js";
 import {
+	type AnyJob,
 	changedJobs,
-	type Job,
-	type JobMember,
 	jobChoices,
 	jobRefusal,
 	jobRow,
@@ -27,41 +26,10 @@ import {
 	pageLevels,
 	pickTarget,
 	pinnedKeys,
-	setupPayload,
 } from "./routing-model.js";
 import "./settings-controls.css";
 
 type SaveRoute = UseMutationResult<AcpRoutesGetResult, Error, AcpRoutesSetParams>;
-
-function AppliesTo({
-	levels,
-	level,
-	hasWorkspace,
-	onLevel,
-}: {
-	levels: ReadonlyArray<Level>;
-	level: PageLevel;
-	hasWorkspace: boolean;
-	onLevel: (level: PageLevel) => void;
-}) {
-	return (
-		<fieldset className="settings-tabs who-applies">
-			<legend className="sr-only">Applies to</legend>
-			<span aria-hidden="true">Applies to:</span>
-			{levels.map(({ scope, label }) => (
-				<button
-					key={scope}
-					type="button"
-					aria-pressed={level === scope}
-					disabled={scope === "project.local" && !hasWorkspace}
-					onClick={() => onLevel(scope)}
-				>
-					{label}
-				</button>
-			))}
-		</fieldset>
-	);
-}
 
 /** Pick a model for a job, then tick every job it is for. Nothing is written before the last button. */
 function JobPick({
@@ -73,7 +41,7 @@ function JobPick({
 	onClose,
 }: {
 	routing: Routing;
-	job: Job | JobMember;
+	job: AnyJob;
 	level: Level;
 	save: SaveRoute;
 	appliesTo: React.ReactNode;
@@ -245,9 +213,25 @@ export function WhoDoesWhat({
 		returnTo.current = picking;
 		setPicking(null);
 	};
-	const appliesTo = <AppliesTo levels={levels} level={scope} hasWorkspace={hasWorkspace} onLevel={setScope} />;
+	const appliesTo = (
+		<fieldset className="settings-tabs who-applies">
+			<legend className="sr-only">Applies to</legend>
+			<span aria-hidden="true">Applies to:</span>
+			{levels.map((item) => (
+				<button
+					key={item.scope}
+					type="button"
+					aria-pressed={scope === item.scope}
+					disabled={item.scope === "project.local" && !hasWorkspace}
+					onClick={() => setScope(item.scope)}
+				>
+					{item.label}
+				</button>
+			))}
+		</fieldset>
+	);
 	const saved = save.data?.saved;
-	const line = (job: Job | JobMember, member: boolean) => {
+	const line = (job: AnyJob, member: boolean) => {
 		const row = jobRow(routing, job);
 		const isOpen = open.has(job.id);
 		const isPicking = picking === job.id;
@@ -351,7 +335,7 @@ export function WhoDoesWhat({
 						<select
 							value={level.setup ?? ""}
 							disabled={save.isPending}
-							onChange={(event) => save.mutate(setupPayload(event.target.value, scope))}
+							onChange={(event) => save.mutate({ role: "use", entry: event.target.value || null, scope })}
 						>
 							<option value="">No Setup</option>
 							{routing.routeSets.map((name) => (

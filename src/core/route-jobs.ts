@@ -20,7 +20,6 @@ import {
 	buildRouteRows,
 	buildRouteTableSnapshot,
 	type RouteRow,
-	type RouteTableSnapshot,
 	setupInUse,
 	setupWords,
 } from "./route-rows.js";
@@ -37,13 +36,12 @@ import {
 } from "./routes.js";
 import { countNoun } from "./views/count-words.js";
 
-export type JobSection = "talk" | "agents" | "background";
-
-export const JOB_SECTIONS: ReadonlyArray<{ readonly id: JobSection; readonly label: string }> = [
+export const JOB_SECTIONS = [
 	{ id: "talk", label: "You talk to" },
 	{ id: "agents", label: "Your agents" },
 	{ id: "background", label: "Behind the scenes" },
-];
+] as const;
+type JobSection = (typeof JOB_SECTIONS)[number]["id"];
 
 /** Where a choice on the screen lands. The other writable levels stay reachable through clear. */
 export const JOB_LEVELS = [
@@ -273,7 +271,7 @@ export function jobPinsAt(settings: RouteSettingsView, job: JobRow, scope: Route
 export const replacesWords = (pins: number, scope: RouteScope): string | null =>
 	pins > 0 ? `Replaces ${countNoun(pins, "pin")} ${levelWords(scope)}.` : null;
 
-export interface JobSavePlan {
+interface JobSavePlan {
 	/** One patch for the chosen level, written whole or not at all. */
 	readonly routes: RouteTableRaw;
 	/** The session's own pins the save takes over from, empty when the session is the level. */
@@ -356,7 +354,7 @@ export function jobSaveShadow(
 }
 
 /** A job as it crosses to another process: its words are already said, and `rows` holds what its `role` resolved to. */
-export interface JobView {
+interface JobView {
 	readonly id: string;
 	readonly label: string;
 	/** The entry of `rows` the job shows. */
@@ -371,14 +369,7 @@ export interface JobView {
 	readonly members: JobView[];
 }
 
-export interface JobSnapshot extends RouteTableSnapshot {
-	readonly summary: string;
-	readonly sections: Array<{ label: string; jobs: JobView[] }>;
-	/** Where a choice can land, with the Setup each level names. */
-	readonly levels: Array<{ scope: JobLevel; label: string; words: string; setup: string | null }>;
-}
-
-export function buildJobSnapshot(settings: RouteSettingsView, options: BuildRouteRowsOptions = {}): JobSnapshot {
+export function buildJobSnapshot(settings: RouteSettingsView, options: BuildRouteRowsOptions = {}) {
 	const table = buildJobTable(settings, options);
 	const layers = routeLayersOf(settings, { includeDefault: false });
 	const view = (job: JobRow): JobView => {
@@ -445,21 +436,15 @@ export function clearJobs(settings: RouteSettingsView, jobs: ReadonlyArray<JobRo
 	return `${jobNames(jobs)}: cleared ${pinned.join(", ")} ${levelWords(scope)}`;
 }
 
-export interface JobSaveOutcome {
-	/** What landed, for a surface to join with its own separator. */
-	readonly facts: ReadonlyArray<string>;
-	/** Some jobs still run on something else, because a narrower level decides them; the first fact says which. */
-	readonly shadowed: boolean;
-}
-
 /**
- * Give `jobs` a model at one level, or with null drop their pins there, in one write, and say what landed. The table is
- * read again after the write, so the outcome names the jobs that did not move.
+ * Give `jobs` a model at one level, or with null drop their pins there, in one write, and say what landed in facts a
+ * surface joins with its own separator. The table is read again after the write: `shadowed` means a narrower level still
+ * decides some jobs, and the first fact says which.
  */
 export function saveJobs(
 	read: () => { readonly settings: RouteSettingsView; readonly table: JobTable },
 	request: { readonly jobs: ReadonlyArray<string>; readonly entry: string | null; readonly scope: JobLevel },
-): JobSaveOutcome {
+): { readonly facts: ReadonlyArray<string>; readonly shadowed: boolean } {
 	const { scope, entry } = request;
 	const { settings, table } = read();
 	const jobs = jobsById(table, request.jobs);
@@ -473,7 +458,6 @@ export function saveJobs(
 		target !== null && target.model !== null
 			? jobSaveShadow(read().table, jobs, { connection: target.connection, model: target.model })
 			: null;
-	return shadow === null
-		? { facts: saved, shadowed: false }
-		: { facts: [shadow, `saved ${saved[0]}`, ...saved.slice(1)], shadowed: true };
+	const facts = shadow === null ? saved : [shadow, `saved ${saved[0]}`, ...saved.slice(1)];
+	return { facts, shadowed: shadow !== null };
 }

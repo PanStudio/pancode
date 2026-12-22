@@ -5,12 +5,11 @@
 import { cannotDoJob } from "../../../../src/core/route-jobs.js";
 import type { PickerRow } from "../../../../src/core/views/model-picker.js";
 import type { Routing } from "../../contracts/connections-cli.js";
-import type { AcpRouteRow, AcpRoutesSetParams } from "../../contracts/wire.js";
+import type { AcpRouteRow } from "../../contracts/wire.js";
 import type { ModelListPick, ModelListState } from "../chat/model-list-model.js";
 
-export type Job = Routing["sections"][number]["jobs"][number];
-export type JobMember = Job["members"][number];
-type AnyJob = Job | JobMember;
+type Job = Routing["sections"][number]["jobs"][number];
+export type AnyJob = Job | Job["members"][number];
 /** The page belongs to no session, so it offers the two levels a file keeps. */
 export type PageLevel = "project.local" | "user";
 export type Level = Routing["levels"][number] & { scope: PageLevel };
@@ -18,14 +17,12 @@ export type Level = Routing["levels"][number] & { scope: PageLevel };
 export const pageLevels = (routing: Routing): Level[] =>
 	routing.levels.filter((level): level is Level => level.scope !== "session");
 
-const allJobs = (routing: Routing): Job[] => routing.sections.flatMap((section) => section.jobs);
-
 export const jobRow = (routing: Routing, job: AnyJob): AcpRouteRow | undefined =>
 	job.row ?? routing.rows.find((row) => row.role === job.role);
 
 /** The jobs a pick can be for: the opened member first, then every job and group. */
 export function jobChoices(routing: Routing, opened: string): AnyJob[] {
-	const jobs = allJobs(routing);
+	const jobs = routing.sections.flatMap((section) => section.jobs);
 	const member = jobs.flatMap((job): AnyJob[] => job.members).find((job) => job.id === opened);
 	return member === undefined ? jobs : [member, ...jobs];
 }
@@ -94,8 +91,4 @@ export function changedJobs(opening: Routing, current: Routing, ids: ReadonlySet
 		if (face(opening, id) === face(current, id)) return [];
 		return [jobChoices(opening, id).find((item) => item.id === id)?.label ?? id];
 	});
-}
-
-export function setupPayload(name: string, scope: PageLevel): AcpRoutesSetParams {
-	return { role: "use", entry: name === "" ? null : name, scope };
 }

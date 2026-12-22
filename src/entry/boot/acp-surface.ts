@@ -93,10 +93,7 @@ function createAcpRoutesControl(input: {
 		models: () => {
 			const { settings, agents, table } = jobTable();
 			const jobs = table.jobs.flatMap((job) => [job, ...job.members]);
-			return {
-				...pickerRowsForJobs({ settings, providers: input.providers, agents }, jobs),
-				jobIds: jobs.map((job) => job.id),
-			};
+			return pickerRowsForJobs({ settings, providers: input.providers, agents }, jobs);
 		},
 		set: (params: AcpRoutesSetParams) => {
 			if ("jobs" in params) {

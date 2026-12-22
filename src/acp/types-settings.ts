@@ -159,13 +159,12 @@ const jobViewFields = {
 		closed,
 	),
 };
-export const AcpRouteJobMemberSchema = Type.Object({ ...jobViewFields, members: Type.Array(Type.Never()) }, closed);
+const AcpRouteJobMemberSchema = Type.Object({ ...jobViewFields, members: Type.Array(Type.Never()) }, closed);
 /** One job, or a group of jobs with its members, in the words of `src/core/route-jobs.ts`. */
-export const AcpRouteJobSchema = Type.Object(
+const AcpRouteJobSchema = Type.Object(
 	{ ...jobViewFields, members: Type.Array(AcpRouteJobMemberSchema, { maxItems: 256 }) },
 	closed,
 );
-export type AcpRouteJob = Static<typeof AcpRouteJobSchema>;
 
 export const AcpRoutesGetResult = Type.Object(
 	{
@@ -317,7 +316,7 @@ export const AcpPickerRowSchema = Type.Object(
 );
 export type AcpPickerRow = Static<typeof AcpPickerRowSchema>;
 
-/** Request params of `_pancode/models/list` (#61): none, matching `_pancode/connections/list`. */
+/** Request params of `_pancode/models/list` (#61). */
 export const AcpModelsListParams = Type.Object(
 	{
 		/** List every model whatever runs it, with how it suits each job of `_pancode/routes/get`. */
