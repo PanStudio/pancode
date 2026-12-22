@@ -79,7 +79,7 @@ import {
 	verifyDeliveryClaim,
 	wrapHomeToken,
 } from "./delivery-state.js";
-import { projectDeliveryStatus, syncDeliveryStatusSnapshot } from "./delivery-status.js";
+import { syncDeliveryStatusSnapshot } from "./delivery-status.js";
 import type { RemoteOrphanTarget } from "./orphan-recovery.js";
 import type { RunLimits } from "./run-limits.js";
 import type { RunHostIdentity } from "./types.js";
@@ -811,68 +811,6 @@ function buildDeliveryHandle(input: {
 					? { otherActiveJobsOnHost: receiptOpts.otherActiveJobsOnHost }
 					: {}),
 				...(ctx.deliveryOpts !== undefined ? { opts: ctx.deliveryOpts } : {}),
-			});
-		},
-		async getStatus(statusOpts) {
-			let record = readHomeDeliveryRecord(ctx.stateDir, ctx.runId);
-			if (record === null) return null;
-			let remainingFresh = false;
-			if (statusOpts?.refreshRemote === true) {
-				try {
-					const remote = await querySshDeliveryStatus(
-						host,
-						{ type: "status", runId: ctx.runId, deliveryId: ctx.deliveryId, token: ctx.token },
-						sshBinary,
-					);
-					const nowMs = Math.max(0, Math.floor(ctx.deliveryOpts?.clock?.wallNowMs() ?? Date.now()));
-					remainingFresh = remote.remainingMs !== null;
-					record = updateHomeDeliveryRecord(
-						ctx.stateDir,
-						ctx.runId,
-						(current) => {
-							const phase =
-								remote.state === "expired" && current.phase !== "confirmed"
-									? ("expired" as const)
-									: remote.state === "conflict" && current.phase !== "confirmed"
-										? ("conflict" as const)
-										: current.phase;
-							const next: HomeDeliveryRecord = {
-								...current,
-								phase,
-								status: {
-									...current.status,
-									kind:
-										remote.state === "finished" &&
-										current.phase !== "verified" &&
-										current.phase !== "settled" &&
-										current.phase !== "sealed" &&
-										current.phase !== "confirmed"
-											? "worker-only"
-											: current.status.kind,
-									expectedBytes: remote.bytes ?? current.status.expectedBytes,
-									remainingMs: remote.remainingMs,
-									remainingObservedAtMs: nowMs,
-								},
-							};
-							const { snapshot } = syncDeliveryStatusSnapshot(next, {
-								remainingFresh,
-								...(statusOpts.otherActiveJobsOnHost !== undefined
-									? { otherActiveJobsOnHost: statusOpts.otherActiveJobsOnHost }
-									: {}),
-							});
-							return { ...next, status: snapshot };
-						},
-						ctx.deliveryOpts,
-					);
-				} catch {
-					remainingFresh = false;
-				}
-			}
-			return projectDeliveryStatus(record, {
-				remainingFresh,
-				...(statusOpts?.otherActiveJobsOnHost !== undefined
-					? { otherActiveJobsOnHost: statusOpts.otherActiveJobsOnHost }
-					: {}),
 			});
 		},
 		releaseClaim: releaseClaimOnce,

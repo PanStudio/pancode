@@ -25,8 +25,6 @@ const DISK_CHARGES_CAVEAT =
 
 export interface DeliveryStatusProjectionOptions {
 	otherActiveJobsOnHost?: ReadonlyArray<string> | null;
-	/** True when `delivery.status.remainingMs` came from a fresh authenticated remote check. */
-	remainingFresh?: boolean;
 	/** Next reconnect backoff delay in ms when currently reconnecting. */
 	nextRetryMs?: number | null;
 }
@@ -101,16 +99,8 @@ function computeSafeToStop(delivery: HomeDeliveryRecord): boolean {
 	return true;
 }
 
-function formatRemainingLabel(
-	remainingMs: number | null,
-	remainingObservedAtMs: number | null,
-	fresh: boolean,
-): string {
-	if (remainingMs === null) return "remaining time unknown";
-	const formatted = formatDurationShort(remainingMs);
-	if (fresh) return `${formatted} left`;
-	if (remainingObservedAtMs !== null) return `last known ${formatted} left`;
-	return `last known ${formatted} left`;
+function formatRemainingLabel(remainingMs: number | null): string {
+	return remainingMs === null ? "remaining time unknown" : `last known ${formatDurationShort(remainingMs)} left`;
 }
 
 function defaultReasonAndNextStep(
@@ -230,8 +220,7 @@ export function projectDeliveryStatus(
 	const safeToStop = computeSafeToStop(delivery);
 	const kind = deriveStatusKind(delivery);
 	const remainingMs = delivery.status.remainingMs;
-	const remainingFresh = opts?.remainingFresh === true;
-	const remainingLabel = formatRemainingLabel(remainingMs, delivery.status.remainingObservedAtMs, remainingFresh);
+	const remainingLabel = formatRemainingLabel(remainingMs);
 	const nextRetryMs = opts?.nextRetryMs ?? null;
 	const { reason, nextStep } = defaultReasonAndNextStep(delivery, kind, safeToStop, nextRetryMs);
 
@@ -304,8 +293,6 @@ export function syncDeliveryStatusSnapshot(
 		reasonCode?: string | null;
 		receivedBytes?: number;
 		expectedBytes?: number | null;
-		remainingMs?: number | null;
-		remainingObservedAtMs?: number | null;
 		checks?: HomeDeliveryChecksState;
 		nextStepOverride?: string;
 	},
@@ -317,8 +304,6 @@ export function syncDeliveryStatusSnapshot(
 			...(opts?.reasonCode !== undefined ? { reasonCode: opts.reasonCode } : {}),
 			...(opts?.receivedBytes !== undefined ? { receivedBytes: opts.receivedBytes } : {}),
 			...(opts?.expectedBytes !== undefined ? { expectedBytes: opts.expectedBytes } : {}),
-			...(opts?.remainingMs !== undefined ? { remainingMs: opts.remainingMs } : {}),
-			...(opts?.remainingObservedAtMs !== undefined ? { remainingObservedAtMs: opts.remainingObservedAtMs } : {}),
 			...(opts?.checks !== undefined ? { checks: opts.checks } : {}),
 			...(opts?.nextStepOverride !== undefined ? { nextStep: opts.nextStepOverride } : {}),
 		},
