@@ -30,6 +30,8 @@ export function checkHostDraft(
 ): string | HostStamp {
 	if (draft.body.kind === "collective.open")
 		return view === undefined ? {} : `collective ${draft.collective} already exists`;
+	// A contest outlives its rounds: its settings come before the first collective, a vote after the last one closed.
+	if (draft.body.kind === "contest") return {};
 	if (view === undefined) return missing(draft.collective);
 	if (view.close !== undefined && !AFTER_CLOSE.has(draft.body.kind)) return `collective ${view.id} is closed`;
 	const cited = draft.refs?.[0] === undefined ? undefined : lookup(draft.refs[0]);

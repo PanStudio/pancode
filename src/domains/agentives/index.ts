@@ -3,7 +3,14 @@
 export { checkGraphEdit, writesWiden } from "./admission.js";
 export type { LedgerReader } from "./audience.js";
 export { answeredKey, boardContributions, LEDGER_BOARD_MAX_CHARS, renderLedgerBoard } from "./board.js";
-export type { ContestBoard, ContestIsolation, CouncilBoard } from "./contests.js";
+export type {
+	ContestBoard,
+	ContestIsolation,
+	ContestSettings,
+	ContestStop,
+	ContestView,
+	CouncilBoard,
+} from "./contests.js";
 export {
 	contestIsolationOf,
 	formatVerdictScores,
@@ -13,6 +20,7 @@ export {
 	openContestBoard,
 	openCouncilBoard,
 	openReviewBoard,
+	readContest,
 } from "./contests.js";
 export { createPeerDelivery } from "./delivery.js";
 export { collectCollective, detachCollective, SESSIONLESS_COLLECTOR, tellCollectiveOwner } from "./detached.js";
