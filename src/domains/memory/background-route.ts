@@ -713,8 +713,13 @@ export function prepareBackgroundMemoryRoute(
 							systemPrompt: request.systemPrompt,
 							messages: [{ role: "user", content: [{ type: "text", text: request.userPrompt }], timestamp: Date.now() }],
 						});
-						if (!(model.contextWindow > 0) || inputTokens + request.maxTokens + 64 > model.contextWindow)
-							throw new TaskMemoryBudgetSkipError("time_budget");
+						// A hosted model no catalog lists has an unknown window, not a small one, and its provider holds the limit.
+						// An unreported local window may be small, so that call still waits for the server's report.
+						const fits =
+							model.contextWindow > 0
+								? inputTokens + request.maxTokens + 64 <= model.contextWindow
+								: refined.runtimeTier === "cloud";
+						if (!fits) throw new TaskMemoryBudgetSkipError("time_budget");
 					}
 					const sideAuth = await resolveSideCallAuth(
 						providers.auth,
