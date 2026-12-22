@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { resolve } from "node:path";
+import { startedUnderPancodeAgent } from "../core/agent-environment.js";
+import { isDirectoryReadOnly } from "../core/agent-scratch-dirs.js";
 import { type LoadResult, loadDomains } from "../core/domain-loader.js";
 import { readLayeredSettings } from "../core/settings-layers.js";
 import {
@@ -194,8 +196,12 @@ async function runOperatorCommand(parsed: Parsed): Promise<number> {
 async function runHeadlessCommand(id: string, command: string, args: string[], json: boolean): Promise<number> {
 	const workspace = process.cwd();
 	const services = cliServiceDomains();
+	// A parent PanCode's sandbox can mount the project read-only, where a declared write root cannot be created: the
+	// runtime starts read-only, so a command that only reads still answers (#110).
+	const projectReadOnly = startedUnderPancodeAgent() && isDirectoryReadOnly(workspace);
 	const runtime = new OperatorExtensions({
 		list: (root) => listInstalledExtensions(readServedPlugins, root, { all: true }),
+		readOnly: () => projectReadOnly,
 		services: createExtensionHostServices({
 			providers: services.providers,
 			getSettings: () => readLayeredSettings(workspace).settings,
