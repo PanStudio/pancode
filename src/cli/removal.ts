@@ -31,8 +31,7 @@ export interface RemovalFailure {
 
 /**
  * Delete one path, returning the failure rather than throwing it. An absent
- * path and a dry run are both no-ops, which keeps `--dry-run` free of any
- * filesystem write while still walking the same list the real run walks.
+ * path is a no-op.
  *
  * Presence is asked with `lstat` and a symlink is removed with `unlink`,
  * because both of the obvious calls answer about the link's target instead of
@@ -42,8 +41,7 @@ export interface RemovalFailure {
  * is exactly that shape, so `pancode uninstall` printed `remove`,
  * exited 0, and left a broken `pancode` on PATH.
  */
-export function removePath(label: string, path: string, dryRun: boolean): RemovalFailure | null {
-	if (dryRun) return null;
+export function removePath(label: string, path: string): RemovalFailure | null {
 	let stat: ReturnType<typeof lstatSync>;
 	try {
 		stat = lstatSync(path);

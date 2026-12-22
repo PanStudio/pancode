@@ -27,11 +27,7 @@ export {
 export { renderCodewikiDigest } from "./codewiki/digest.js";
 export { lazyCodeSkeleton } from "./codewiki/lazy-skeleton.js";
 export { renderEffectivePromptContext } from "./compiled-handbook.js";
-export type {
-	ContextContract,
-	ContextState,
-	ProjectPromptContext,
-} from "./contract.js";
+export type { ContextState, ProjectPromptContext } from "./contract.js";
 export {
 	computeFingerprint,
 	isStale,
@@ -64,7 +60,6 @@ export {
 	type ProjectRulesLoad,
 	selectActiveRules,
 } from "./project-rules.js";
-export { renderPromptContext } from "./prompt-context.js";
 export { runContextRefresh } from "./refresh.js";
 export { type CompiledScopedRules, compileScopedRules, formatScopedRulePointer } from "./scoped-rule-reminder.js";
 export {

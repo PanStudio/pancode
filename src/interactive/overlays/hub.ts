@@ -14,7 +14,6 @@ import type {
 	HubCopyInspection,
 	HubDomain,
 	HubInventory,
-	HubInventoryOptions,
 	HubLineageKind,
 	HubOperation,
 } from "../../domains/hub/index.js";
@@ -69,14 +68,11 @@ export interface HubOverlayDeps {
 	cwd?: string;
 	openFleetRun?: (name: string) => void;
 	openImport?: () => void;
-	readInventory?: (options: HubInventoryOptions) => HubInventory;
-	inspectCopy?: (ref: string, options: { cwd?: string; scope?: PluginScope }) => HubCopyInspection;
 	openReview?: typeof openHubReviewOverlay;
 	openImportReview?: typeof openHubImportOverlay;
 	openList?: typeof openListOverlay;
 	planImport?: typeof planHubImport;
 	applyImport?: typeof applyHubImport;
-	scheduleInitial?: (run: () => void) => void;
 }
 
 function subjectEnabled(
@@ -146,8 +142,6 @@ function findFocusRow(set: HubRowSet, focus: string, scope: PluginScope): string
 
 export function openHubOverlay(tui: TUI, deps: HubOverlayDeps): OverlayHandle {
 	const cwd = deps.cwd ?? process.cwd();
-	const read = deps.readInventory ?? readHubInventory;
-	const inspect = deps.inspectCopy ?? inspectHubCopy;
 
 	const view: HubView = {
 		mode: deps.initialMode ?? "browse",
@@ -164,7 +158,7 @@ export function openHubOverlay(tui: TUI, deps: HubOverlayDeps): OverlayHandle {
 	const inventory = (): HubInventory => {
 		if (inventoryCache) return inventoryCache;
 		try {
-			inventoryCache = read({ cwd });
+			inventoryCache = readHubInventory({ cwd });
 			failure = undefined;
 		} catch (error) {
 			failure = `The hub read failed: ${error instanceof Error ? error.message : String(error)}`;
@@ -198,7 +192,7 @@ export function openHubOverlay(tui: TUI, deps: HubOverlayDeps): OverlayHandle {
 		if (inspectionCache && inspectionCache.ref === member.ref && inspectionCache.scope === member.scope)
 			return inspectionCache.inspection;
 		try {
-			const result = inspect(member.ref, { cwd, ...(member.scope ? { scope: member.scope } : {}) });
+			const result = inspectHubCopy(member.ref, { cwd, ...(member.scope ? { scope: member.scope } : {}) });
 			inspectionCache = { ref: member.ref, ...(member.scope ? { scope: member.scope } : {}), inspection: result };
 			return result;
 		} catch (error) {
@@ -531,7 +525,7 @@ export function openHubOverlay(tui: TUI, deps: HubOverlayDeps): OverlayHandle {
 		handle.selectById(targetId);
 		if (deps.intent) modals.manage(deps.intent, { id: targetId, label: "" });
 	};
-	(deps.scheduleInitial ?? queueMicrotask)(start);
+	queueMicrotask(start);
 
 	return {
 		...handle,

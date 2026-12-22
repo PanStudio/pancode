@@ -42,6 +42,7 @@ import {
 	prepareBackgroundMemoryModel,
 	prepareBackgroundMemoryRoute,
 } from "./background-route.js";
+import { takeWithinCap, toGraphemes } from "./semantic-title.js";
 import {
 	TaskMemoryBudgetSkipError,
 	TaskMemoryEndpointBusyError,
@@ -158,7 +159,6 @@ const OPAQUE_ALIAS_IDS: ReadonlySet<string> = new Set([
 	"primary",
 	"secondary",
 ]);
-const GRAPHEME_SEGMENTER = new Intl.Segmenter(undefined, { granularity: "grapheme" });
 
 // Explicit ANSI CSI / OSC / single-ESC stripper layered with `sanitizeCallTargetText`.
 // biome-ignore lint/suspicious/noControlCharactersInRegex: intentional terminal escape sequence sanitization
@@ -171,24 +171,6 @@ Rules:
 - Each value must be one plain line under 120 characters, actionable, and written as the operator's next message.
 - Never start any suggestion with "/" (no slash commands).
 - Never include markdown fences, quotes, bullet prefixes, secrets, or terminal escape codes.`;
-
-function toGraphemes(text: string): string[] {
-	return Array.from(GRAPHEME_SEGMENTER.segment(text), ({ segment }) => segment);
-}
-
-function takeWithinCap(graphemes: readonly string[], maxChars: number): string {
-	let out = "";
-	let codePoints = 0;
-	let count = 0;
-	for (const grapheme of graphemes) {
-		const cp = [...grapheme].length;
-		if (count + 1 > maxChars || codePoints + cp > maxChars) break;
-		out += grapheme;
-		count += 1;
-		codePoints += cp;
-	}
-	return out;
-}
 
 function cleanInputField(raw: string, maxChars: number): string {
 	const cleaned = redactForMemoryRoute(sanitizeCallTargetText(raw.replace(ANSI_ESCAPE_RE, " ")))
@@ -236,7 +218,7 @@ function stripReasoningAndFences(raw: string): string {
  * Parse and sanitize a raw model completion into `{ recommended, bold, safe, stop }`.
  * Returns null when JSON is missing/malformed or any of the four lines fails sanitization.
  */
-export function parseNextPromptSuggestions(raw: string): NextPromptSuggestions | null {
+function parseNextPromptSuggestions(raw: string): NextPromptSuggestions | null {
 	if (typeof raw !== "string" || raw.trim().length === 0) return null;
 	const cleaned = stripReasoningAndFences(raw);
 	const match = /\{[^{}]*\}/u.exec(cleaned);
@@ -353,7 +335,7 @@ function isSameModelAsMain(
  * Evaluate whether role `suggest` has a ready, non-main, positively proven `"small"` model.
  * Performs zero network I/O and emits zero notices.
  */
-export function evaluateSuggestionRouteEligibility(
+function evaluateSuggestionRouteEligibility(
 	providers: ProvidersContract,
 	settings: Readonly<PancodeSettings>,
 ): SuggestionRouteEligibility {
@@ -524,7 +506,7 @@ function buildSuggestionUserPrompt(input: NextPromptSuggestionInput): string | n
  * and live flow admission at both dispatch and delivery, and strict cancellation.
  * Never retries, never walks fallback chains, and never persists prompt or suggestion text.
  */
-export async function generateNextPromptSuggestions(
+async function generateNextPromptSuggestions(
 	options: NextPromptSuggestionServiceOptions,
 	input: NextPromptSuggestionInput,
 	signal?: AbortSignal,

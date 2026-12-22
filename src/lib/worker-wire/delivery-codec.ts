@@ -687,17 +687,22 @@ const DOMAIN_STATUS = "pancode/ssh-delivery/v1/status:";
 const DOMAIN_RECEIPT_CONFIRM = "pancode/ssh-delivery/v1/receipt-confirm:";
 const DOMAIN_TOMBSTONE = "pancode/ssh-delivery/v1/receipt-tombstone:";
 
+function verifyMac(metaMacKey: Buffer, domain: string, signed: { mac: string }): boolean {
+	try {
+		const { mac, ...withoutMac } = signed;
+		return constantTimeHexEqual(mac, hmacHex(metaMacKey, domain, withoutMac));
+	} catch {
+		// A key or body that cannot be MACed verifies nothing.
+		return false;
+	}
+}
+
 export function computeMetaMac(metaMacKey: Buffer, metaWithoutMac: Omit<FinalSpoolMeta, "mac">): string {
 	return hmacHex(metaMacKey, DOMAIN_FINAL_META, metaWithoutMac);
 }
 
 export function verifyMetaMac(metaMacKey: Buffer, meta: FinalSpoolMeta): boolean {
-	try {
-		const { mac, ...withoutMac } = meta;
-		return constantTimeHexEqual(mac, computeMetaMac(metaMacKey, withoutMac));
-	} catch {
-		return false;
-	}
+	return verifyMac(metaMacKey, DOMAIN_FINAL_META, meta);
 }
 
 export function computeRunningMetaMac(metaMacKey: Buffer, metaWithoutMac: Omit<RunningSpoolMeta, "mac">): string {
@@ -705,12 +710,7 @@ export function computeRunningMetaMac(metaMacKey: Buffer, metaWithoutMac: Omit<R
 }
 
 export function verifyRunningMetaMac(metaMacKey: Buffer, meta: RunningSpoolMeta): boolean {
-	try {
-		const { mac, ...withoutMac } = meta;
-		return constantTimeHexEqual(mac, computeRunningMetaMac(metaMacKey, withoutMac));
-	} catch {
-		return false;
-	}
+	return verifyMac(metaMacKey, DOMAIN_RUNNING_META, meta);
 }
 
 export function computeStatusMac(metaMacKey: Buffer, statusWithoutMac: Omit<DeliveryStatusResponse, "mac">): string {
@@ -718,12 +718,7 @@ export function computeStatusMac(metaMacKey: Buffer, statusWithoutMac: Omit<Deli
 }
 
 export function verifyStatusMac(metaMacKey: Buffer, status: DeliveryStatusResponse): boolean {
-	try {
-		const { mac, ...withoutMac } = status;
-		return constantTimeHexEqual(mac, computeStatusMac(metaMacKey, withoutMac));
-	} catch {
-		return false;
-	}
+	return verifyMac(metaMacKey, DOMAIN_STATUS, status);
 }
 
 export function computeReceiptConfirmMac(
@@ -734,12 +729,7 @@ export function computeReceiptConfirmMac(
 }
 
 export function verifyReceiptConfirmMac(metaMacKey: Buffer, confirm: ReceiptConfirmedResponse): boolean {
-	try {
-		const { mac, ...withoutMac } = confirm;
-		return constantTimeHexEqual(mac, computeReceiptConfirmMac(metaMacKey, withoutMac));
-	} catch {
-		return false;
-	}
+	return verifyMac(metaMacKey, DOMAIN_RECEIPT_CONFIRM, confirm);
 }
 
 export function computeTombstoneMac(metaMacKey: Buffer, tombstoneWithoutMac: Omit<ReceiptTombstone, "mac">): string {
@@ -747,12 +737,7 @@ export function computeTombstoneMac(metaMacKey: Buffer, tombstoneWithoutMac: Omi
 }
 
 export function verifyTombstoneMac(metaMacKey: Buffer, tombstone: ReceiptTombstone): boolean {
-	try {
-		const { mac, ...withoutMac } = tombstone;
-		return constantTimeHexEqual(mac, computeTombstoneMac(metaMacKey, withoutMac));
-	} catch {
-		return false;
-	}
+	return verifyMac(metaMacKey, DOMAIN_TOMBSTONE, tombstone);
 }
 
 function parseFileSpan(value: unknown, source: string): FileSpan {

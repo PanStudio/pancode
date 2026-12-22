@@ -88,7 +88,6 @@ import {
 	envelopeLimitsFor,
 } from "./dispatch-types.js";
 import type { ToolResult, ToolResultDetails } from "./tool-spec.js";
-import type { measureDeclaredCheck } from "./verify/measure.js";
 import { measureCommitInCleanCheckout } from "./verify/measure-commit.js";
 import { runResultPath } from "./worker-evidence.js";
 import {
@@ -212,7 +211,6 @@ async function scoreCompeteCandidates(
 		outsideRoots: ReadonlyMap<string, string[]>;
 		commits: ReadonlyMap<string, string>;
 	},
-	measureOverride: typeof measureDeclaredCheck | undefined,
 	signal: AbortSignal,
 	isStopped: () => boolean,
 ) {
@@ -261,18 +259,15 @@ async function scoreCompeteCandidates(
 		settings ??= readLayeredSettings(gate.root).settings;
 		let measured: Awaited<ReturnType<typeof measureCommitInCleanCheckout>>;
 		try {
-			measured =
-				measureOverride !== undefined
-					? await measureOverride({ cwd: worktree.path, check: resolved, metric, commit, signal })
-					: await measureCommitInCleanCheckout({
-							root: gate.root,
-							commit,
-							check: resolved,
-							metric,
-							baseline: gate.baseline,
-							settings,
-							signal,
-						});
+			measured = await measureCommitInCleanCheckout({
+				root: gate.root,
+				commit,
+				check: resolved,
+				metric,
+				baseline: gate.baseline,
+				settings,
+				signal,
+			});
 		} catch (error) {
 			if (isStopped()) return null;
 			out(`measure failed: ${competeErrorMessage(error)}`);
@@ -493,7 +488,6 @@ async function releaseCompeteWorktrees(
 	ownership: CompeteGroupOwnership,
 	winnerAtFinalization: CompeteOutcome["winner"],
 	worktrees: ReadonlyArray<CandidateWorktree>,
-	deps: RegisteredDispatchToolDeps,
 	finalizationErrors: unknown[],
 ): Promise<void> {
 	if (winnerAtFinalization !== null && !winnerAtFinalization.applied) {
@@ -519,8 +513,7 @@ async function releaseCompeteWorktrees(
 			finalizationErrors.push(err);
 		}
 		try {
-			const cleanupGroup = deps.competeWorktrees?.cleanupGroup ?? cleanupCompeteGroup;
-			await cleanupGroup(ownership);
+			await cleanupCompeteGroup(ownership);
 		} catch (err) {
 			finalizationErrors.push(err);
 		}
@@ -901,13 +894,12 @@ export async function runCompete(
 			ownership = claimCompeteGroup(requestedRoot, group);
 			const root = ownership.root;
 			const baseline = git(root, ["rev-parse", "--verify", "HEAD^{commit}"]);
-			const createCandidate = deps.competeWorktrees?.createCandidate ?? createCandidateWorktree;
 			const members: ReadonlyArray<number | undefined> =
 				teamSize > 1 ? Array.from({ length: teamSize }, (_, i) => i + 1) : [undefined];
 			for (let index = 1; index <= compete.candidates; index += 1) {
 				for (const member of members) {
 					throwIfStopped();
-					worktrees.push(await createCandidate(ownership, index, baseline, member));
+					worktrees.push(createCandidateWorktree(ownership, index, baseline, member));
 				}
 			}
 			throwIfStopped();
@@ -976,7 +968,6 @@ export async function runCompete(
 							worktrees,
 							candidateRuns,
 							{ root, baseline, protectedPaths, outsideRoots: outsideRootsByCandidate, commits: commitsByCandidate },
-							deps.competeWorktrees?.measureCandidate,
 							stopController.signal,
 							() => stop !== null,
 						)
@@ -1050,8 +1041,7 @@ export async function runCompete(
 					(winnerRun.receipt.executionRole === "builder" || winnerRun.receipt.executionRole === "recovery")
 						? winnerRun.receipt.agentId
 						: undefined;
-				const mergeWinner = deps.competeWorktrees?.mergeWinner ?? mergeWinnerBranch;
-				const merge = winnerAgentId === undefined ? mergeWinner(root, branch) : mergeWinner(root, branch, winnerAgentId);
+				const merge = mergeWinnerBranch(root, branch, winnerAgentId);
 				if (!merge.ok)
 					return finishOutcome(
 						winner,
@@ -1217,7 +1207,7 @@ export async function runCompete(
 	// only while an operator decision is pending (supervised pick or a
 	// failed merge). Every removed candidate is archived under a durable recovery ref. The durable state transition happens after the worker
 	// barrier and before deletion, defining the safe restart boundary.
-	if (ownership !== null) await releaseCompeteWorktrees(ownership, currentWinner(), worktrees, deps, finalizationErrors);
+	if (ownership !== null) await releaseCompeteWorktrees(ownership, currentWinner(), worktrees, finalizationErrors);
 	await board?.close(boardCloseOutcome, group).catch((err) => {
 		finalizationErrors.push(err);
 	});
@@ -1248,8 +1238,7 @@ export async function runApplyWinner(
 		| { outcome: "yolo-applied" }
 		| null,
 	gateTelemetry: TelemetryContext | undefined,
-	mergeWinner: typeof mergeWinnerBranch = mergeWinnerBranch,
-	protectedPaths: ReadonlyArray<string> = [],
+	protectedPaths: ReadonlyArray<string>,
 ): Promise<ToolResult> {
 	if (authority === null) {
 		return {
@@ -1353,7 +1342,7 @@ export async function runApplyWinner(
 			};
 		}
 	}
-	const merge = mergeWinner(root, branch);
+	const merge = mergeWinnerBranch(root, branch);
 	if (!merge.ok) {
 		return {
 			kind: "error",

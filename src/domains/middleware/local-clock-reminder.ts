@@ -22,8 +22,7 @@ const DATE_GROUNDING_RULE = "Any date you write, in an id, a record or prose, co
  * instead of the compiled system prompt avoids midnight cache invalidations
  * while still grounding every turn (WTF-P 0.8.3 A4).
  */
-export function createLocalClockReminderRegistration(deps: { now?: () => number } = {}): MiddlewareHookRegistration {
-	const now = deps.now ?? Date.now;
+export function createLocalClockReminderRegistration(): MiddlewareHookRegistration {
 	let announcedDate: string | null = null;
 	return {
 		id: LOCAL_CLOCK_REMINDER_REGISTRATION_ID,
@@ -31,7 +30,7 @@ export function createLocalClockReminderRegistration(deps: { now?: () => number 
 		hooks: ["turn_start", "after_tool"],
 		evidence: "clock:operator-local",
 		evaluate(input): ReadonlyArray<MiddlewareEffect> {
-			const clock = clockText(now());
+			const clock = clockText(Date.now());
 			if (input.hook === "turn_start") {
 				announcedDate = clock.date;
 				return [

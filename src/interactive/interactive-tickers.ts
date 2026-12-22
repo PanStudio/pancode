@@ -7,10 +7,6 @@ import { isHelperRun } from "../session-control/worker-stream.js";
 import type { ContextActivitySnapshot } from "./context-activity.js";
 import type { DispatchBoardRow } from "./dispatch-row-model.js";
 
-interface InteractiveTickerHandle {
-	unref?(): void;
-}
-
 interface InteractiveDispatchStore {
 	activeRows(): ReadonlyArray<DispatchBoardRow>;
 	/** Active workers and running plans, when the store tracks plans. */
@@ -35,8 +31,6 @@ export interface InteractiveTickersDeps {
 	pollDispatchFeed?: () => boolean;
 	/** True while the Agents panel is showing a live-feed takeover so feed polling runs at 250ms cadence. */
 	isDispatchTakeoverActive?: () => boolean;
-	scheduleInterval?: (callback: () => void, intervalMs: number) => InteractiveTickerHandle;
-	clearScheduledInterval?: (handle: InteractiveTickerHandle) => void;
 }
 
 export interface InteractiveTickers {
@@ -51,13 +45,9 @@ export interface InteractiveTickers {
 }
 
 export function createInteractiveTickers(deps: InteractiveTickersDeps): InteractiveTickers {
-	const scheduleInterval = deps.scheduleInterval ?? ((callback, intervalMs) => setInterval(callback, intervalMs));
-	const clearScheduledInterval =
-		deps.clearScheduledInterval ??
-		((handle: InteractiveTickerHandle) => clearInterval(handle as ReturnType<typeof setInterval>));
-	let dispatchBoardTicker: InteractiveTickerHandle | null = null;
-	let dispatchFeedTicker: InteractiveTickerHandle | null = null;
-	let contextIslandTicker: InteractiveTickerHandle | null = null;
+	let dispatchBoardTicker: ReturnType<typeof setInterval> | null = null;
+	let dispatchFeedTicker: ReturnType<typeof setInterval> | null = null;
+	let contextIslandTicker: ReturnType<typeof setInterval> | null = null;
 	let contextIslandVisible = false;
 	let disposed = false;
 
@@ -82,14 +72,14 @@ export function createInteractiveTickers(deps: InteractiveTickersDeps): Interact
 
 	const stopDispatchFeedTicker = (): void => {
 		if (!dispatchFeedTicker) return;
-		clearScheduledInterval(dispatchFeedTicker);
+		clearInterval(dispatchFeedTicker);
 		dispatchFeedTicker = null;
 	};
 
 	const ensureDispatchFeedTicker = (): void => {
 		if (dispatchFeedTicker !== null || disposed || deps.pollDispatchFeed === undefined) return;
 		if (deps.getOverlayState() !== "dispatch-board" || deps.isDispatchTakeoverActive?.() !== true) return;
-		dispatchFeedTicker = scheduleInterval(() => {
+		dispatchFeedTicker = setInterval(() => {
 			if (deps.getOverlayState() !== "dispatch-board" || deps.isDispatchTakeoverActive?.() !== true) {
 				stopDispatchFeedTicker();
 				return;
@@ -110,7 +100,7 @@ export function createInteractiveTickers(deps: InteractiveTickersDeps): Interact
 	const stopDispatchBoardTicker = (): void => {
 		stopDispatchFeedTicker();
 		if (!dispatchBoardTicker) return;
-		clearScheduledInterval(dispatchBoardTicker);
+		clearInterval(dispatchBoardTicker);
 		dispatchBoardTicker = null;
 	};
 
@@ -118,7 +108,7 @@ export function createInteractiveTickers(deps: InteractiveTickersDeps): Interact
 		stopDispatchBoardTicker();
 		// The board renders statelessly; update its elapsed times and peer states once a second,
 		// and run a 250ms feed.jsonl poller while full-panel takeover is active.
-		dispatchBoardTicker = scheduleInterval(() => {
+		dispatchBoardTicker = setInterval(() => {
 			// Opening the board starts this ticker again, so a closed board needs none.
 			if (deps.getOverlayState() !== "dispatch-board") {
 				stopDispatchBoardTicker();
@@ -139,13 +129,13 @@ export function createInteractiveTickers(deps: InteractiveTickersDeps): Interact
 
 	const stopContextIslandTicker = (): void => {
 		if (!contextIslandTicker) return;
-		clearScheduledInterval(contextIslandTicker);
+		clearInterval(contextIslandTicker);
 		contextIslandTicker = null;
 	};
 
 	const startContextIslandTicker = (): void => {
 		stopContextIslandTicker();
-		contextIslandTicker = scheduleInterval(() => {
+		contextIslandTicker = setInterval(() => {
 			deps.dispatchBoardStore.reconcile();
 			const taskNeedsRender = renderTaskIsland();
 			const fleetActive = (deps.dispatchBoardStore.liveRows?.() ?? deps.dispatchBoardStore.activeRows()).length > 0;

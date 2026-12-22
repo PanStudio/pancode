@@ -232,22 +232,11 @@ export class SuggestionController {
 	 * Performs zero model calls and returns null when no suggestion is currently visible.
 	 */
 	rotateNext(): SuggestionGhostView | null {
-		return this.rotateBy(1);
-	}
-
-	/**
-	 * Move inline rotation to the previous follow-up path (`recommended` -> `stop` -> `safe` -> `bold` -> `recommended`).
-	 * Performs zero model calls and returns null when no suggestion is currently visible.
-	 */
-	rotatePrev(): SuggestionGhostView | null {
-		return this.rotateBy(-1);
-	}
-
-	/** Return a copy of all four visible follow-up paths, or null. */
-	getVisiblePaths(): NextPromptSuggestions | null {
 		const ready = this.currentVisibleReady();
 		if (ready === null) return null;
-		return { ...ready.suggestions };
+		this.activeIndex = (this.activeIndex + 1) % SUGGESTION_ROTATION_ORDER.length;
+		this.host.requestRender();
+		return this.buildGhostView(ready);
 	}
 
 	/**
@@ -335,15 +324,6 @@ export class SuggestionController {
 		};
 		this.activeIndex = 0;
 		this.host.requestRender();
-	}
-
-	private rotateBy(step: 1 | -1): SuggestionGhostView | null {
-		const ready = this.currentVisibleReady();
-		if (ready === null) return null;
-		const total = SUGGESTION_ROTATION_ORDER.length;
-		this.activeIndex = (this.activeIndex + step + total) % total;
-		this.host.requestRender();
-		return this.buildGhostView(ready);
 	}
 
 	private buildGhostView(ready: ReadySuggestions): SuggestionGhostView {

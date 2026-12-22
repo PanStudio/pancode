@@ -48,7 +48,6 @@ export interface UserTasksStore {
 	snapshot(): ReadonlyArray<UserTask>;
 	get(id: string): UserTask | null;
 	add(title: string, note?: string, acceptance?: UserTaskAcceptance): UserTask;
-	setAcceptance(id: string, acceptance: UserTaskAcceptance): UserTask;
 	hand(id: string, sessionId?: string): UserTask;
 	edit(id: string, patch: UserTaskEdit): UserTask;
 	reorder(id: string, placement: UserTaskPlacement): ReadonlyArray<UserTask>;
@@ -608,18 +607,6 @@ export function createUserTasksStore(deps: UserTasksStoreDeps): UserTasksStore {
 			if (normalizedTitle.length === 0) throw new UserTasksStoreError("validation", "operator task title cannot be empty");
 			const normalizedNote = note?.trim();
 			return locked(() => addUnlocked(normalizedTitle, normalizedNote, normalizedAcceptance), "creates");
-		},
-		setAcceptance(id: string, acceptance: UserTaskAcceptance): UserTask {
-			const normalized = normalizeAcceptance(acceptance);
-			return locked(() => {
-				const file = load();
-				const task = file.tasks.find((item) => item.id === id);
-				if (!task) throw new UserTasksStoreError("not_found", `operator task ${id} was not found`);
-				task.acceptance = normalized;
-				task.updatedAt = now();
-				save(file);
-				return copyTask(task);
-			}, notFound(id));
 		},
 		hand(id: string, sessionId?: string): UserTask {
 			// A picked task can be handed on: the hand drops the old board link, and the session that picked it is then

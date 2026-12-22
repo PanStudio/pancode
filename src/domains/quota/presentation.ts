@@ -20,7 +20,7 @@ import { primaryWindow } from "./severity.js";
 import type { UsageSnapshot, UsageWindow } from "./types.js";
 
 export type { QuotaSeverity } from "./severity.js";
-export { primaryWindow, severityForPct, windowSeverity } from "./severity.js";
+export { severityForPct } from "./severity.js";
 
 /** Whole percent, so a footer never jitters on a fractional change. */
 function formatPct(usedPct: number): string {

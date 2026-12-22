@@ -114,17 +114,6 @@ function pinnedTailLines(
 	return lines.filter((_line, index) => keep.has(index));
 }
 
-/** Rows grouped into the logical lines they wrap: a continuation row joins the line above it. */
-export function groupWrappedRows(rows: readonly string[], continues: (row: string) => boolean): string[][] {
-	const lines: string[][] = [];
-	for (const row of rows) {
-		const last = lines.at(-1);
-		if (last && continues(row)) last.push(row);
-		else lines.push([row]);
-	}
-	return lines;
-}
-
 /** Leave room for the composer and action identity in a short terminal. */
 export function previewBudget(limit: number, terminalRows = 40): number {
 	return Math.min(limit, Math.max(2, Math.floor((terminalRows - 8) / 2)));

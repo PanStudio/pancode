@@ -53,9 +53,7 @@ import { pancodeCachePath, pancodeDataPath } from "./xdg.js";
 
 export {
 	decodeTagSegment,
-	encodeTagSegment,
 	isRecordsTag,
-	recordsTag,
 	STORE_DEFAULT_ROOT_NAME,
 	validateBlobName,
 	validateTagName,

@@ -23,8 +23,7 @@ export type ThreadLinks = {
  * Folders the thread works in: absolute, canonical, unique. `folders[0]` is home (its sessions' cwd and the source of
  * project `.pancode/` settings); every other folder is attached by the operator and is a writable root for the
  * goal's sessions and local workers.
- * An empty list is a thread with no folder, which runs in its own scratch directory. A goal saved without
- * `resources` is homed in its founding session's folder.
+ * An empty list is a thread with no folder. A goal saved without `resources` is homed in its founding session's folder.
  */
 export type ThreadResources = { folders: string[] };
 
@@ -107,7 +106,7 @@ export type ThreadRow = {
 	steps: { done: number; total: number } | null;
 };
 
-// A (`thread-store.ts`): store and lifecycle. Edit and move revalidate under the catalog lock; a member this process
+// A (`thread-store.ts`): store and lifecycle. Edits revalidate under the catalog lock; a member this process
 // owns is written through its live session state, a member another process owns is refused.
 export type EffectiveThreadId = (member: SessionMeta) => string;
 export type ThreadForMember = (member: SessionMeta) => Thread;
@@ -115,8 +114,6 @@ export type ListGoalMembers = () => readonly SessionMeta[];
 /** Materialize the member's goal header (revision 0 becomes 1) and return its id, for an explicit pointer. */
 export type AttachToMemberGoal = (member: SessionMeta) => string;
 export type EditMemberGoal = (expected: MemberRef, edit: ThreadEdit) => Thread;
-/** `to` names any member of the destination goal. */
-export type MoveGoalMember = (expected: MemberRef, to: MemberRef, confirmEmptySource: boolean) => void;
 
 // B (`thread-evidence.ts`, `thread-projection.ts`): returned rows carry only the members the caller supplies.
 export type ReadThreadEvidence = (

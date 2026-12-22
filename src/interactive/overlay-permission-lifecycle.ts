@@ -20,10 +20,7 @@ import {
 import { createWorkerEscalations } from "./overlay-permission-lifecycle/worker-escalations.js";
 import type { PermissionAdvisoryReader } from "./permission-overlay.js";
 
-export type {
-	OverlayPermissionLifecycle,
-	OverlayPermissionLifecycleDeps,
-} from "./overlay-permission-lifecycle/scope.js";
+export type { OverlayPermissionLifecycle } from "./overlay-permission-lifecycle/scope.js";
 
 /**
  * The inspector for a main-agent ask, or undefined when there is nothing local

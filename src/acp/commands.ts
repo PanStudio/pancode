@@ -12,7 +12,7 @@ import type {
 	AcpTypedCommand,
 } from "./types-views.js";
 
-export type { AcpCommandArgsSpec, AcpCommandCatalog, AcpCommandDescriptor } from "./types-views.js";
+export type { AcpCommandCatalog } from "./types-views.js";
 
 /**
  * The operator command catalog, projected onto ACP.

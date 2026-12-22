@@ -748,11 +748,7 @@ function exitFacts(code: number, seen: SeenFrames, state: RunFailureState, reque
 	}
 }
 
-/**
- * Terminal text answer delivery for a main-agent `run_end` envelope, independent of `completion` and `verify`:
- * `"delivered"` only on exit 0 + succeeded + final + nonblank wire text; `"truncated"` when the output token limit
- * stopped generation (`answerState === "partial"`) with nonblank wire text; `"none"` in every other case.
- */
+/** Decides the `answerDelivery` rule `RunAnswerDelivery` states. */
 function mainAnswerDelivery(
 	exitCode: number,
 	outcome: RunResultEnvelopeV2["outcome"],
@@ -932,15 +928,9 @@ export async function withRunResultV2(request: RunResultV2Request, run: () => Pr
 			v2StreamJson = request.format === "stream-json";
 			toolCallIds = v2StreamJson ? createToolCallIdMinter() : null;
 			heldSteer = [];
-			mainRunNote = {};
-			supersededRuns = [];
-			dispatchedRuns = [];
+			// These two are noted outside a v2 run too, so the last run's note may still be here.
 			structuredNote = undefined;
-			runPlan = undefined;
 			runCompletion = undefined;
-			agentCompletion = undefined;
-			agentAnswer = undefined;
-			localAnswer = undefined;
 			if (request.outputLastMessage !== undefined) {
 				const resolved = resolveRunPath(request.outputLastMessage, request.cwd);
 				if (!prepareOutputTarget(resolved)) return await finish(2);

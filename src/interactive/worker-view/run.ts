@@ -40,13 +40,8 @@ import { loadRunCallsTelemetrySource } from "../../domains/telemetry/telemetry-s
 import { Input, matchesKey, TuiAltScreen } from "../../engine/tui.js";
 import { PassiveProcessTerminal } from "../../engine/tui-primitives.js";
 import { hostOwnerState } from "../../lib/heartbeat/heartbeat.js";
-import {
-	focusPantermTab,
-	isPantermControlAvailable,
-	listPantermWindow,
-	PANTERM_PANE_ENV,
-	PANTERM_TAB_ENV,
-} from "../../lib/panterm/control.js";
+import { focusPantermTab } from "../../lib/panterm/control.js";
+import { createLaneAutoClose, laneSelected, resolveLaneMode } from "../../lib/panterm/lane-view.js";
 import { createTabMarkPump, type TabMarkPump } from "../../lib/panterm/tab-mark-pump.js";
 import { pantermTabTitle } from "../../lib/panterm/thread-tabs.js";
 import { followViewOwner, type ViewOwner } from "../../lib/panterm/view-owner.js";
@@ -66,7 +61,6 @@ const POST_TERMINAL_POLL_MS = 2_000;
 const POST_TERMINAL_MAX_MS = 30_000;
 const LEDGER_LAG_ATTEMPTS = 20;
 const LEDGER_LAG_DELAY_MS = 100;
-const LANE_AUTO_CLOSE_GRACE_MS = 5_000;
 const TRANSIENT_NOTE_MS = 4_000;
 const DEFAULT_ROWS = 24;
 
@@ -81,12 +75,6 @@ export interface WorkerViewArgs {
 	readonly closeAfterRun: boolean;
 	readonly parentTabId: string | null;
 	readonly owner: ViewOwner | undefined;
-}
-
-interface LaneMode {
-	readonly selfId: string;
-	readonly parentTabId: string | null;
-	readonly closeAfterRun: boolean;
 }
 
 interface LoadedWorkerSnapshot {
@@ -124,29 +112,6 @@ function resolveVisibleRunId(
 		.map((run) => run.id);
 	if (candidates.length === 1 && candidates[0] !== undefined) return { runId: candidates[0] };
 	return { candidates };
-}
-
-function resolveLaneMode(args: WorkerViewArgs, env: NodeJS.ProcessEnv): LaneMode | null {
-	if (!args.pantermLane) return null;
-	if (!isPantermControlAvailable(env)) return null;
-	const selfId = env[PANTERM_PANE_ENV]?.trim() || env[PANTERM_TAB_ENV]?.trim();
-	if (!selfId) return null;
-	const parentTabId = args.parentTabId?.trim() ?? "";
-	return {
-		selfId,
-		parentTabId: parentTabId.length > 0 ? parentTabId : null,
-		closeAfterRun: args.closeAfterRun,
-	};
-}
-
-async function laneSelected(id: string, activePane = true): Promise<boolean | null> {
-	const listed = await listPantermWindow();
-	if (!listed.ok) return null;
-	const self = listed.surfaces.find((surface) => surface.id === id);
-	if (!self) return null;
-	return (
-		!self.hidden && (!activePane || self.focused) && listed.surfaces.some((tab) => tab.id === self.tabId && tab.focused)
-	);
 }
 
 function readEvidence(
@@ -638,7 +603,6 @@ export async function runWorkerView(args: WorkerViewArgs, controlToken: string |
 	return await new Promise<number>((resolve) => {
 		let settled = false;
 		let pollTimer: ReturnType<typeof setTimeout> | null = null;
-		let autoCloseTimer: ReturnType<typeof setTimeout> | null = null;
 		let terminalSinceMs: number | null = null;
 		let lastEmittedTitle: string | null = null;
 		let wasAwaitingApproval = false;
@@ -747,27 +711,7 @@ export async function runWorkerView(args: WorkerViewArgs, controlToken: string |
 			});
 		};
 
-		const cancelAutoClose = (): void => {
-			if (autoCloseTimer !== null) clearTimeout(autoCloseTimer);
-			autoCloseTimer = null;
-		};
-
-		const scheduleAutoClose = (): void => {
-			if (laneMode?.closeAfterRun !== true || autoCloseTimer !== null || settled) return;
-			autoCloseTimer = setTimeout(() => {
-				autoCloseTimer = null;
-				void laneSelected(laneMode.selfId, false)
-					.then((selected) => {
-						if (settled || !runEnded()) return;
-						if (selected === false) finish();
-						else scheduleAutoClose();
-					})
-					.catch(() => {
-						scheduleAutoClose();
-					});
-			}, LANE_AUTO_CLOSE_GRACE_MS);
-			autoCloseTimer.unref?.();
-		};
+		const autoClose = createLaneAutoClose(laneMode, runEnded, () => finish());
 
 		const syncLaneState = (): void => {
 			const nextStatus: WorkerViewSurfaceState = awaitingStart ? "working" : (snapshot?.state.header.state ?? "failed");
@@ -790,8 +734,8 @@ export async function runWorkerView(args: WorkerViewArgs, controlToken: string |
 			} else if (nextStatus !== "waiting") {
 				wasAwaitingApproval = false;
 			}
-			if (runEnded()) scheduleAutoClose();
-			else cancelAutoClose();
+			if (runEnded()) autoClose.schedule();
+			else autoClose.cancel();
 		};
 
 		const scheduleNextPoll = (): void => {
@@ -832,7 +776,7 @@ export async function runWorkerView(args: WorkerViewArgs, controlToken: string |
 			}
 
 			if (followPositiveRetries(rows)) {
-				cancelAutoClose();
+				autoClose.cancel();
 				terminalSinceMs = null;
 			}
 
@@ -849,7 +793,7 @@ export async function runWorkerView(args: WorkerViewArgs, controlToken: string |
 			if (transientTimer !== null) clearTimeout(transientTimer);
 			transientTimer = null;
 			stopOwner();
-			cancelAutoClose();
+			autoClose.stop();
 			tabMarkPump?.stop();
 			removeInput();
 			tui.stop();

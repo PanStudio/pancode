@@ -18,7 +18,7 @@ export { createPeerDelivery } from "./delivery.js";
 export { collectCollective, detachCollective, SESSIONLESS_COLLECTOR, tellCollectiveOwner } from "./detached.js";
 export type { DirectiveRecorder } from "./directives.js";
 export { createDirectiveRecorder } from "./directives.js";
-export type { AttemptView, CollectiveStatus, CollectiveView, GraphProposalView, TaskState } from "./fold.js";
+export type { AttemptView, CollectiveStatus, CollectiveView, GraphProposalView } from "./fold.js";
 export { foldLedger, pendingGrants } from "./fold.js";
 export type { RefuseProposalResult } from "./graph-edits.js";
 export { pendingGraphProposals, refuseGraphProposal, reviseCollectiveGraph } from "./graph-edits.js";
@@ -52,14 +52,12 @@ export {
 export type {
 	ActiveToolSnapshot,
 	AgentListing,
-	LaunchFirst,
 	MailSendResult,
 	MailTaskView,
 	MailWithdrawResult,
 	RemoteListResult,
 	RemoteSessionCard,
 	RemoteWatchResult,
-	SessionLaunch,
 	SessionView,
 	TaskView,
 } from "./mail-ops.js";

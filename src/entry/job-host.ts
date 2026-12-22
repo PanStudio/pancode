@@ -101,25 +101,20 @@ export function createJobHost(deps: JobHostDeps): JobHost {
 				: !deps.session
 					? "job: this host has no persistent conversation session; use an attended terminal or ACP conversation."
 					: null;
-	const hostWorkspaceRefusal = (): string | null => {
+	const workspaceRefusal = (metaCwd: string): string | null => {
+		try {
+			if (realpathSync(metaCwd) !== cwd)
+				return "the current conversation cwd differs from this process's canonical workspace; open a host in that workspace.";
+		} catch {
+			// A conversation whose directory is gone owns no jobs here, as isCurrent rules (C199, #411).
+			return "the current conversation's directory no longer exists; fork it here to own jobs in this workspace.";
+		}
 		try {
 			if (realpathSync(deps.cwd) === cwd) return null;
 		} catch {
 			/* A removed/replaced workspace cannot retain admission (#411). */
 		}
 		return "this host's workspace directory was removed or retargeted; reopen PanCode in the replacement workspace.";
-	};
-	const sessionWorkspaceRefusal = (metaCwd: string): string | null => {
-		let canonical: string;
-		try {
-			canonical = realpathSync(metaCwd);
-		} catch {
-			// A conversation whose directory is gone owns no jobs here, as isCurrent rules (C199, #411).
-			return "the current conversation's directory no longer exists; fork it here to own jobs in this workspace.";
-		}
-		if (canonical !== cwd)
-			return "the current conversation cwd differs from this process's canonical workspace; open a host in that workspace.";
-		return null;
 	};
 	const currentOwnerRefusal = (): string | null => {
 		if (closed) return "this conversation host is closing; open a new attended conversation.";
@@ -132,9 +127,7 @@ export function createJobHost(deps: JobHostDeps): JobHost {
 		}
 		if (parkedSession === meta.id)
 			return "this conversation is parked; resume/reattach it or create the job from the active conversation.";
-		const sessionRefusal = sessionWorkspaceRefusal(meta.cwd);
-		if (sessionRefusal !== null) return sessionRefusal;
-		return hostWorkspaceRefusal();
+		return workspaceRefusal(meta.cwd);
 	};
 	const ownerRefusal = (candidate: JobOwner): string | null => {
 		if (closed) return "this conversation host is closing; open a new attended conversation.";
@@ -151,9 +144,7 @@ export function createJobHost(deps: JobHostDeps): JobHost {
 		const meta = deps.session?.current();
 		if (!meta || meta.id !== candidate.sessionId)
 			return "live session does not match the job owner; switch to or start the active conversation.";
-		const sessionRefusal = sessionWorkspaceRefusal(meta.cwd);
-		if (sessionRefusal !== null) return sessionRefusal;
-		return hostWorkspaceRefusal();
+		return workspaceRefusal(meta.cwd);
 	};
 	const isCurrent = (candidate: JobOwner): boolean => ownerRefusal(candidate) === null;
 	const retireCurrent = (reason: string): void => {
@@ -349,18 +340,11 @@ export function createJobHost(deps: JobHostDeps): JobHost {
 				if (options?.sessionId !== undefined) {
 					const activeId = deps.session?.current()?.id;
 					if (activeId !== options.sessionId) {
-						if (closed || (activeId === undefined && parkedSession === options.sessionId)) {
-							const reason = currentOwnerRefusal();
-							if (reason !== null)
-								return {
-									kind: "error",
-									message: reason.startsWith("job: ") ? reason : `job: ${reason}`,
-									details: { ownerRefusal: true },
-								};
-						}
+						const reason =
+							closed || (activeId === undefined && parkedSession === options.sessionId) ? currentOwnerRefusal() : null;
 						return {
 							kind: "error",
-							message: "job: command session does not match the current creator conversation.",
+							message: `job: ${reason ?? "command session does not match the current creator conversation."}`,
 							details: { ownerRefusal: true },
 						};
 					}

@@ -7,12 +7,7 @@ export { agentRoleFactsResolver } from "./execution-role.js";
 export { describeFleetResumeDiff, planFleetResume } from "./fleet-resume.js";
 export { type FleetRootSeal, inspectFleetRootSeal } from "./fleet-root-seal.js";
 export { executeFleetRun } from "./fleet-run.js";
-export type {
-	FleetRunPreview,
-	FleetRunPreviewInput,
-	FleetRunPreviewResult,
-	FleetRunPreviewStep,
-} from "./fleet-run-preview.js";
+export type { FleetRunPreview, FleetRunPreviewResult, FleetRunPreviewStep } from "./fleet-run-preview.js";
 export { compileFleetRunPreview, fleetRouteResolver } from "./fleet-run-preview.js";
 export type { ExecuteFleetRunInput, FleetRunOutcome } from "./fleet-run-types.js";
 export type { FleetKeptWorktree } from "./fleet-task-worktree.js";
@@ -24,13 +19,12 @@ export {
 	prepareFleetToolInstall,
 } from "./fleet-tool-install.js";
 export type { HostTab } from "./host-tab.js";
-export { hostTabArgv, planHostTab, probeHostTab } from "./host-tab.js";
-export { DISPATCH_INTENT_PATH_LIST_CAP, declaredScopeIntent } from "./intent.js";
+export { planHostTab, probeHostTab } from "./host-tab.js";
+export { DISPATCH_INTENT_PATH_LIST_CAP } from "./intent.js";
 export type { RecordingReference } from "./recording.js";
 export { readRunRecording } from "./recording.js";
 export { createLiveRouteOrderer, createMeasuredRouteOrderer } from "./route-order.js";
 export { runUsageFromCallRecords } from "./run-call-usage.js";
-export type { RunFeedOutputEntry, WorkerCommandOutputPreview } from "./run-event-journal.js";
 export type {
 	FleetRunContext,
 	RunFold,
@@ -64,11 +58,7 @@ export {
 } from "./run-result-facts.js";
 export { type FleetStepVerdict, fleetStepOfRun, readFleetRun } from "./state.js";
 export { buildSshArgs } from "./transport.js";
-export type {
-	WorkerControlReceipt,
-	WorkerControlReceiptStatus,
-	WorkerControlRequest,
-} from "./worker-control-mailbox.js";
+export type { WorkerControlReceipt } from "./worker-control-mailbox.js";
 export {
 	readAndRemoveWorkerControlReceipt,
 	unlinkOrphanedWorkerControlRequest,

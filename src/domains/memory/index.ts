@@ -25,16 +25,10 @@ export { lessonSubject } from "./lesson-evidence.js";
 export { createTaskMemoryTelemetrySink, type TaskMemoryTelemetryDecision } from "./memory-events.js";
 export {
 	createNextPromptSuggestionService,
-	evaluateSuggestionRouteEligibility,
-	generateNextPromptSuggestions,
 	type NextPromptSuggestionInput,
 	type NextPromptSuggestionOutcome,
 	type NextPromptSuggestionService,
-	type NextPromptSuggestionServiceOptions,
-	type NextPromptSuggestionSkipReason,
 	type NextPromptSuggestions,
-	parseNextPromptSuggestions,
-	type SuggestionRouteEligibility,
 	sanitizeSuggestionText,
 } from "./next-prompt-suggestions.js";
 export {
@@ -51,7 +45,6 @@ export {
 	classifyOperatorStatement,
 	type DurableOperatorScope,
 	detectOperatorMemoryIntent,
-	type ForgetCandidate,
 	OPERATOR_SECRET_REFUSAL,
 	OPERATOR_STATEMENT_MAX_CHARS,
 	type OperatorMemoryIntent,
@@ -87,19 +80,8 @@ export {
 	getScratchpadEntry,
 	listScratchpadEntries,
 	retireScratchpadEntry,
-	type ScratchpadClearInput,
 	type ScratchpadClearResult,
 	type ScratchpadEntry,
-	type ScratchpadEvictedEntry,
-	type ScratchpadGetResult,
-	type ScratchpadListResult,
-	type ScratchpadOptions,
-	type ScratchpadRepositoryIdentity,
-	type ScratchpadRetireResult,
-	type ScratchpadSelector,
-	type ScratchpadSetInput,
-	type ScratchpadSetResult,
-	type ScratchpadStoreFile,
 	setScratchpadEntry,
 } from "./scratchpad.js";
 export {
@@ -119,7 +101,7 @@ export {
 	memoryStorePath,
 	repairMemoryStore,
 } from "./store.js";
-export { TaskMemoryBank, type TaskMemoryEntry, type TaskMemorySnapshot } from "./task-bank.js";
+export type { TaskMemoryEntry, TaskMemorySnapshot } from "./task-bank.js";
 export {
 	parseTaskMemoryHandoffSnapshot,
 	type ReviewedTaskMemoryHandoffSnapshot,

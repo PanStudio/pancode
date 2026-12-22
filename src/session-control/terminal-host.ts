@@ -1,15 +1,14 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 /**
- * The terminal host port: what the `terminal` tool, and the rail's folderless-thread start, ask of the terminal a
- * session draws into. Only an attended TUI drawing straight into PanTerm reaches PanTerm, through the binding
+ * The terminal host port: what the `terminal` tool asks of the terminal a session draws into. Only an attended TUI drawing straight into PanTerm reaches PanTerm, through the binding
  * (`terminal-binding.ts`) it loads on its first op. A headless run and an ACP session answer every op `unavailable`
  * without loading anything; workers never get the tool. Tools never read `PANTERM_*` themselves; this port does.
  *
  * Launch. `open` runs PanCode (a peer Panos, a worker or fleet view, an attached session) or an operator-approved
  * command in a new tab or a split, tagged for this session (`src/tools/terminal-registry.ts`). A Panos launch stages the
  * cross-session mail launch first, so the child learns its creator and receives its task as mail, never as typed
- * keys. `launchPancode` is the same launch for a caller that names things itself, such as the rail.
+ * keys.
  *
  * Read-only views follow their opener's lifecycle. Commands and peer sessions live independently.
  */
@@ -52,7 +51,6 @@ import { pantermTabTitle } from "../lib/panterm/thread-tabs.js";
 import { viewOwnerArg } from "../lib/panterm/view-owner.js";
 import {
 	DEFAULT_FLOAT_RECT,
-	freeTerminalName,
 	TERMINAL_TASK_MAX,
 	TERMINAL_VIEW_KINDS,
 	type TerminalEntry,
@@ -218,17 +216,6 @@ interface TerminalOpened {
 	readonly hostSession?: "new" | "reattached";
 }
 
-export interface PancodeLaunchRequest {
-	readonly cwd: string;
-	readonly title?: string;
-	readonly task?: string;
-	readonly args?: ReadonlyArray<string>;
-	readonly where?: TerminalPlacement;
-	/** The listed name of the surface to split beside; absent splits this PanCode's own pane. */
-	readonly near?: string;
-	readonly name?: string;
-}
-
 export interface TerminalHost {
 	/** Why no op can run here when the surface alone decides it (headless run, ACP); null when PanTerm must say. */
 	readonly surfaceUnavailable: string | null;
@@ -243,8 +230,6 @@ export interface TerminalHost {
 	layout(): Promise<TerminalResult<{ panes: ReadonlyArray<PantermPaneRect> }>>;
 	open(plan: TerminalOpenPlan, signal?: AbortSignal): Promise<TerminalResult<TerminalOpened>>;
 	move(entry: TerminalEntry, placement: PantermPlacement): Promise<TerminalResult<TerminalMutationResult>>;
-	/** Open a PanCode session in a tab or split: the one launch path the terminal tool and the rail share. */
-	launchPancode(request: PancodeLaunchRequest, signal?: AbortSignal): Promise<TerminalResult<TerminalOpened>>;
 	close(entry: TerminalEntry): Promise<TerminalResult<TerminalMutationResult>>;
 	/** Close every surface this session owns; each failure is reported, none stops the rest. */
 	closeOwned(): Promise<TerminalResult<{ closed: string[]; failed: Array<{ name: string; error: string }> }>>;
@@ -1222,28 +1207,6 @@ export function createTerminalHost(options: TerminalHostOptions): TerminalHost {
 		surfaceUnavailable,
 		snapshot,
 		open,
-		async launchPancode(request, signal) {
-			const listed = await snapshot();
-			if (!listed.ok) return listed;
-			const near = request.near === undefined ? undefined : listed.snapshot.find(request.near);
-			if (request.near !== undefined && near === undefined)
-				return failure("refused", `no surface is named '${request.near}'`);
-			const name = request.name ?? freeTerminalName(listed.snapshot, "panos");
-			if (listed.snapshot.find(name) !== undefined) return failure("refused", `'${name}' already names a surface`);
-			return await open(
-				{
-					name,
-					kind: "panos",
-					where: request.where ?? "tab",
-					cwd: request.cwd,
-					...(near !== undefined ? { nearId: near.paneId ?? near.id } : {}),
-					...(request.title !== undefined ? { title: request.title } : {}),
-					...(request.task !== undefined ? { task: request.task } : {}),
-					...(request.args !== undefined ? { args: request.args } : {}),
-				},
-				signal,
-			);
-		},
 		close,
 		async closeOwned() {
 			const bound = await bind();

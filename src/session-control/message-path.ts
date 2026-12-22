@@ -146,9 +146,6 @@ export function createMessagePath(deps: MessagePathDeps): MessagePath {
 				case "injected":
 					awaitCarriage(message);
 					return;
-				case "edited":
-					// The step schema has no edit step, and no text is recorded.
-					return;
 				case "removed":
 					write(message, { step: "removed", reason: event.reason });
 					// A send-now or a resubmit goes on as a prompt under the same id, in the same session.

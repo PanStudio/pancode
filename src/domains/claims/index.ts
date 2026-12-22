@@ -41,4 +41,3 @@ export type {
 	HypothesisRecord,
 	HypothesisStatus,
 } from "./types.js";
-export { HYPOTHESIS_SLATE_SCHEMA } from "./types.js";

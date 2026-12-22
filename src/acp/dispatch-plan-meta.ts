@@ -5,7 +5,6 @@ import { dispatchPlanHeadline } from "../core/views/approval-words.js";
 import type { AcpDispatchPlanMeta } from "./types-tools.js";
 
 export { ACP_DISPATCH_PLAN_META_KEY } from "./types.js";
-export type { AcpDispatchPlanMeta } from "./types-tools.js";
 
 /**
  * The dispatch plan admission rendered, projected onto a permission ask under

@@ -146,21 +146,6 @@ function isVerifiedPinInstall(
 	return true;
 }
 
-/**
- * Whether `id` currently has a complete, PanCode-owned, runnable install of its pinned version on disk
- * whose receipt, archive digest, platform, execute permissions, and binary/runtime sha256 digests all
- * verify without following symlinks.
- */
-export function isVerifiedProgramPin(id: string, options: { root?: string; platform?: ProgramPlatform } = {}): boolean {
-	const entry = findPinnedProgram(id);
-	const platform = options.platform ?? currentProgramPlatform();
-	if (entry === null || platform === null) return false;
-	const download = entry.downloads[platform];
-	if (download === undefined) return false;
-	const rootOpt = options.root !== undefined ? { root: options.root } : {};
-	return isVerifiedPinInstall(rootOpt, entry, platform, download, { probeRunnable: true });
-}
-
 /** Install by registry id. */
 export async function installProgram(id: string, options: ProgramInstallOptions = {}): Promise<ProgramInstallResult> {
 	const entry = findPinnedProgram(id);

@@ -18,16 +18,11 @@ const NONE: ReadonlyArray<MiddlewareEffect> = [];
  * build was replaced on disk, tells the model that what it edited is not what
  * runs. Other workspaces never see it: there a rebuild is not the model's.
  */
-export function createStaleBuildReminderRegistration(
-	deps: { isStale?: () => boolean; runsFromWorkspace?: (cwd: string) => boolean; getCwd?: () => string } = {},
-): MiddlewareHookRegistration {
-	const isStale = deps.isStale ?? (() => runningBuildIsStale().stale);
-	const runsFromWorkspace =
-		deps.runsFromWorkspace ??
-		((cwd: string) => {
-			const repo = detectPancodeRepo(cwd).repoRoot;
-			return repo !== null && resolve(repo) === resolve(runningPackageRoot());
-		});
+export function createStaleBuildReminderRegistration(): MiddlewareHookRegistration {
+	const runsFromWorkspace = (): boolean => {
+		const repo = detectPancodeRepo(process.cwd()).repoRoot;
+		return repo !== null && resolve(repo) === resolve(runningPackageRoot());
+	};
 	let spent = false;
 	return {
 		id: STALE_BUILD_REMINDER_REGISTRATION_ID,
@@ -35,7 +30,7 @@ export function createStaleBuildReminderRegistration(
 		hooks: ["turn_start"],
 		evidence: "build:replaced@self-repository",
 		evaluate(): ReadonlyArray<MiddlewareEffect> {
-			if (spent || !isStale() || !runsFromWorkspace((deps.getCwd ?? process.cwd)())) return NONE;
+			if (spent || !runningBuildIsStale().stale || !runsFromWorkspace()) return NONE;
 			spent = true;
 			return [{ kind: "inject_reminder", severity: "warn", message: STALE_BUILD_REMINDER }];
 		},

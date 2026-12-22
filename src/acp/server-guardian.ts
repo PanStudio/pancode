@@ -16,7 +16,7 @@ import { isDeepStrictEqual } from "node:util";
 import { readPancodeVersionLabel } from "../core/build-info.js";
 import { grantedRepository, repositoryOf } from "../core/guardian-scope.js";
 import { sha256Hex } from "../core/hash.js";
-import { type OwnerIdentity, ownerIdentity, ownerState, processIsZombie } from "../core/process-identity.js";
+import { ownerState, processIsZombie } from "../core/process-identity.js";
 import { pancodeStatePath } from "../core/xdg.js";
 import { type LedgerSnapshot, readLedgerSnapshot } from "../domains/dispatch/state.js";
 import type { RunEnvelope } from "../domains/dispatch/types.js";
@@ -92,11 +92,6 @@ function sessionOwnerGone(view: LiveSessionView): boolean {
 	return state === "gone" || (state === "alive" && processIsZombie(view.record.pid));
 }
 
-function runOwnerGone(owner: OwnerIdentity): boolean {
-	const state = ownerState(owner);
-	return state === "gone" || (state === "alive" && owner.pidNs === ownerIdentity().pidNs && processIsZombie(owner.pid));
-}
-
 function readRows(repository: string, stateDir: string, ledger: LedgerSnapshot): Map<string, GuardianRow> {
 	const repositories = new Map<string, string | null>();
 	const inRepository = (cwd: string): boolean => {
@@ -132,7 +127,7 @@ function readRows(repository: string, stateDir: string, ledger: LedgerSnapshot):
 		const stale =
 			run.endedAt === null &&
 			((run.sessionId !== null && staleSessions.has(run.sessionId)) ||
-				(run.owner !== undefined && runOwnerGone(run.owner)));
+				(run.owner !== undefined && ownerState(run.owner) === "gone"));
 		rows.set(id, {
 			id,
 			...(parentRunId !== null

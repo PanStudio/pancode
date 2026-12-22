@@ -65,10 +65,6 @@ import type { WelcomeDashboardComponent } from "./welcome-dashboard.js";
 import { createWelcomeDashboard } from "./welcome-dashboard.js";
 import type { WorkspaceFacts } from "./workspace-facts.js";
 
-export interface PresentationTickerHandle {
-	unref?(): void;
-}
-
 type DispatchBoardStore = ReturnType<typeof createDispatchBoardStore>;
 type ContextActivityStore = ReturnType<typeof createContextActivityStore>;
 
@@ -182,8 +178,6 @@ export interface InteractivePresentationDeps {
 	commitFrame?: (reason?: string) => Promise<unknown>;
 	hasObservedBackpressure?: () => boolean;
 	onPacingChange?: (active: boolean) => void;
-	scheduleInterval?: (callback: () => void, intervalMs: number) => PresentationTickerHandle;
-	clearScheduledInterval?: (handle: PresentationTickerHandle) => void;
 	now?: () => number;
 	factories?: Partial<InteractivePresentationFactories>;
 }

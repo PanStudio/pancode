@@ -50,18 +50,12 @@ export interface InteractiveShellTui {
 	renderNow?(force?: boolean): void;
 }
 
-interface InteractiveShellInterval {
-	unref?(): void;
-}
-
 interface InteractiveShellDeps<
 	TTerminal extends Terminal = Terminal,
 	TTui extends InteractiveShellTui = InteractiveShellTui,
 > {
 	createTerminal: () => TTerminal;
 	createTui: (terminal: TTerminal) => TTui;
-	scheduleInterval?: (callback: () => void, intervalMs: number) => InteractiveShellInterval;
-	clearScheduledInterval?: (handle: InteractiveShellInterval) => void;
 	prepareRoot?: (root: Component) => void;
 	onStop?: () => void | Promise<void>;
 }
@@ -103,14 +97,9 @@ function createInteractiveShell<TTerminal extends Terminal, TTui extends Interac
 ): InteractiveShell<TTerminal, TTui> {
 	const terminal = deps.createTerminal();
 	const tui = deps.createTui(terminal);
-	const scheduleInterval =
-		deps.scheduleInterval ??
-		((callback: () => void, intervalMs: number): InteractiveShellInterval => setInterval(callback, intervalMs));
-	const clearScheduledInterval =
-		deps.clearScheduledInterval ?? ((handle: InteractiveShellInterval): void => clearInterval(handle as NodeJS.Timeout));
 
 	let mounted = false;
-	let keepAlive: InteractiveShellInterval | null = null;
+	let keepAlive: ReturnType<typeof setInterval> | null = null;
 	let resolveRun: ((code: number) => void) | null = null;
 	let run: Promise<number> | null = null;
 	let completedCode: number | null = null;
@@ -137,12 +126,12 @@ function createInteractiveShell<TTerminal extends Terminal, TTui extends Interac
 			});
 			// Piped or /dev/null stdin can close while the interactive process is
 			// still draining. This timer deliberately stays referenced.
-			keepAlive = scheduleInterval(() => {}, KEEP_ALIVE_INTERVAL_MS);
+			keepAlive = setInterval(() => {}, KEEP_ALIVE_INTERVAL_MS);
 			return run;
 		},
 		releaseAnchor(): void {
 			if (!keepAlive) return;
-			clearScheduledInterval(keepAlive);
+			clearInterval(keepAlive);
 			keepAlive = null;
 		},
 		stop(): void {

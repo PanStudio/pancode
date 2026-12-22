@@ -4,14 +4,7 @@
 import { boundedText } from "./server-bounds.js";
 import type { AcpExtensionReloadOutcome, AcpInstalledExtension } from "./types-views.js";
 
-export {
-	ACP_EXTENSIONS_LIST_METHOD,
-	ACP_EXTENSIONS_META_KEY,
-	ACP_EXTENSIONS_RELOAD_METHOD,
-	ACP_HUB_META_KEY,
-	ACP_HUB_RELOAD_METHOD,
-} from "./types.js";
-export type { AcpExtensionReloadOutcome, AcpInstalledExtension } from "./types-views.js";
+export { ACP_EXTENSIONS_LIST_METHOD, ACP_EXTENSIONS_RELOAD_METHOD, ACP_HUB_RELOAD_METHOD } from "./types.js";
 
 /**
  * `_pancode/extensions/list`, `_pancode/extensions/reload` and

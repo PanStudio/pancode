@@ -330,9 +330,6 @@ export function renderDispatchTakeoverView(input: RenderDispatchTakeoverInput): 
 
 export interface DispatchTakeoverControllerOptions {
 	stateDir?: string;
-	foldCache?: RunFoldCache;
-	findSuccessor?: (runId: string) => string | null;
-	readFleetContext?: (rootId: string) => FleetRunContext | null;
 }
 
 export interface DispatchTakeoverSnapshot {
@@ -359,7 +356,7 @@ export interface DispatchTakeoverController {
 export function createDispatchTakeoverController(
 	options: DispatchTakeoverControllerOptions = {},
 ): DispatchTakeoverController {
-	let cache: RunFoldCache | null = options.foldCache ?? null;
+	let cache: RunFoldCache | null = null;
 	let current: DispatchTakeoverState | null = null;
 	let cachedFleet: FleetRunContext | null = null;
 	let lastVersion = "";
@@ -370,20 +367,18 @@ export function createDispatchTakeoverController(
 	};
 
 	const findSuccessor = (runId: string): string | null => {
-		if (options.findSuccessor !== undefined) return options.findSuccessor(runId);
 		return options.stateDir !== undefined ? successorRunFromLedger(runId, options.stateDir) : null;
 	};
 
 	const loadFleetContext = (row: DispatchBoardRow | null): FleetRunContext | null => {
 		if (row === null || row.assignmentScope !== "fleet" || row.assignmentId === undefined) return null;
-		if (options.readFleetContext !== undefined) return options.readFleetContext(row.assignmentId);
 		return options.stateDir !== undefined ? readFleetRunContext(row.assignmentId, options.stateDir) : null;
 	};
 
 	const fleetVersion = (fleet: FleetRunContext | null): string =>
 		fleet === null ? "" : `${fleet.rootId}:${fleet.settledSteps}/${fleet.plannedSteps}:${fleet.running ? 1 : 0}`;
 
-	const feedWired = options.stateDir !== undefined || options.foldCache !== undefined;
+	const feedWired = options.stateDir !== undefined;
 
 	return {
 		active: () => current !== null,

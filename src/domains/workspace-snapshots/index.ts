@@ -6,9 +6,7 @@ export type {
 	RewindOutcome,
 	RewindPlan,
 	SnapshotDifferences,
-	WorkspaceSnapshotOutcome,
 	WorkspaceSnapshotRecord,
-	WorkspaceSnapshotRequest,
 	WorkspaceSnapshots,
 } from "./store.js";
 export {

@@ -6,7 +6,7 @@
  * loading, and explicit trust.
  */
 
-export { mcpToolActionClass, mcpToolConfirmationRule, mcpToolOwner } from "./action-classes.js";
+export { mcpToolActionClass, mcpToolOwner } from "./action-classes.js";
 export {
 	createMcpClient,
 	DEFAULT_KILL_GRACE_MS,
@@ -18,7 +18,6 @@ export {
 	type McpToolListing,
 } from "./client.js";
 export {
-	loadMcpServerConfig,
 	MCP_CONFIG_CAPS,
 	MCP_CONFIG_VERSION,
 	type McpConfigLoadResult,
@@ -26,7 +25,6 @@ export {
 	type McpServerEntryScript,
 	type McpToolPathArguments,
 	mcpConfigPaths,
-	mcpServerDigest,
 	mcpServerFileArguments,
 	parseMcpConfigText,
 	pluginServerRevocation,

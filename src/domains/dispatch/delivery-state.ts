@@ -19,15 +19,10 @@ import {
 	closeSync,
 	existsSync,
 	constants as fsConstants,
-	fsyncSync,
 	lstatSync,
-	mkdirSync,
 	openSync,
 	readdirSync,
 	readFileSync,
-	renameSync,
-	unlinkSync,
-	writeSync,
 } from "node:fs";
 import { basename, dirname, join, resolve } from "node:path";
 import { type OwnerIdentity, ownerIdentity, ownerState, processIdentityAlive } from "../../core/process-identity.js";
@@ -42,6 +37,7 @@ import {
 	SHA256_HEX_RE,
 	validateEd25519PublicKeyBase64,
 } from "../../lib/worker-wire/delivery-codec.js";
+import { type DeliveryIo, resolveDeliveryIo } from "../../lib/worker-wire/delivery-io.js";
 import { validateWorkReturnPolicy, type WorkReturnPolicy } from "../../lib/worker-wire/delivery-work.js";
 import { DETACH_RUN_ID_RE } from "../../lib/worker-wire/spec-contract.js";
 import type { RunLimits } from "./run-limits.js";
@@ -93,16 +89,7 @@ export type HomeDeliveryChecksState = (typeof HOME_DELIVERY_CHECKS_STATES)[numbe
 const HOME_DELIVERY_RECEIPT_STATES = ["none", "pending", "confirmed"] as const;
 export type HomeDeliveryReceiptState = (typeof HOME_DELIVERY_RECEIPT_STATES)[number];
 
-export interface HomeDeliveryIo {
-	openSync(path: string, flags: number, mode?: number): number;
-	writeSync(fd: number, buffer: Uint8Array, offset: number, length: number): number;
-	fsyncFileSync(fd: number): void;
-	closeSync(fd: number): void;
-	renameSync(oldPath: string, newPath: string): void;
-	fsyncDirSync(dirPath: string): void;
-	unlinkSync(path: string): void;
-	mkdirSync(dirPath: string, mode: number): void;
-}
+export type HomeDeliveryIo = DeliveryIo;
 
 export type DeliveryFaultHook = (point: string, context?: Record<string, unknown>) => void;
 
@@ -318,30 +305,7 @@ interface EncryptedHomeSidecarEnvelope {
 const activeInProcessClaims = new Map<string, string>();
 let homeTempCounter = 0;
 
-export function resolveHomeDeliveryIo(overrides?: Partial<HomeDeliveryIo>): HomeDeliveryIo {
-	return {
-		openSync: overrides?.openSync ?? ((target, flags, mode) => openSync(target, flags, mode)),
-		writeSync: overrides?.writeSync ?? ((fd, buffer, offset, length) => writeSync(fd, buffer, offset, length)),
-		fsyncFileSync: overrides?.fsyncFileSync ?? ((fd) => fsyncSync(fd)),
-		closeSync: overrides?.closeSync ?? ((fd) => closeSync(fd)),
-		renameSync: overrides?.renameSync ?? ((oldPath, newPath) => renameSync(oldPath, newPath)),
-		fsyncDirSync:
-			overrides?.fsyncDirSync ??
-			((dirPath) => {
-				const fd = openSync(dirPath, fsConstants.O_RDONLY | O_NOFOLLOW);
-				try {
-					fsyncSync(fd);
-				} catch (error) {
-					const code = (error as NodeJS.ErrnoException).code;
-					if (code !== "EINVAL" && code !== "EROFS") throw error;
-				} finally {
-					closeSync(fd);
-				}
-			}),
-		unlinkSync: overrides?.unlinkSync ?? ((target) => unlinkSync(target)),
-		mkdirSync: overrides?.mkdirSync ?? ((dirPath, mode) => mkdirSync(dirPath, { mode })),
-	};
-}
+export const resolveHomeDeliveryIo = resolveDeliveryIo;
 
 export function homeDeliveryPaths(stateDir: string, runId: string): HomeDeliveryPaths {
 	if (!DETACH_RUN_ID_RE.test(runId)) {

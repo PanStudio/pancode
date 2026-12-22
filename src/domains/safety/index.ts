@@ -10,7 +10,7 @@ export {
 export { extractCommandPathWalks } from "./command-path-walks.js";
 export type { SafetyContract, SafetyDecision } from "./contract.js";
 export { executedFiles } from "./finish-executed-files.js";
-export type { GitArgvVerdict, GitCommandClass, GitCommandVerdict, GitEffects } from "./git-policy.js";
+export type { GitEffects } from "./git-policy.js";
 export { classifyBashGit } from "./git-policy.js";
 export type { FlowDestination, FlowRestrictionSet, InformationFlowPolicy } from "./information-flow.js";
 export {

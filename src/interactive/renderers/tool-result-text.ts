@@ -16,7 +16,6 @@ import { cardRows } from "../card.js";
 import { GLYPH } from "../theme/index.js";
 import { shellCommandInk, toolOutputInk } from "./code-ink.js";
 import { renderDiffViewModel } from "./diff.js";
-import { groupWrappedRows } from "./preview.js";
 import { tryRenderJson, tryRenderXml } from "./structured.js";
 import {
 	BODY_INDENT_VISIBLE_WIDTH,
@@ -407,7 +406,13 @@ const DIFF_CONTINUATION_ROW = new RegExp(`^[\\s${GLYPH.rail}]*(?:<-|->|[-+ ~])\\
 
 /** A diff's rows as file lines: a wrapped line's continuation rows belong to the line above them. */
 export function diffLines(rows: readonly string[]): string[][] {
-	return groupWrappedRows(rows, (row) => DIFF_CONTINUATION_ROW.test(stripTerminalSequences(row)));
+	const lines: string[][] = [];
+	for (const row of rows) {
+		const last = lines.at(-1);
+		if (last && DIFF_CONTINUATION_ROW.test(stripTerminalSequences(row))) last.push(row);
+		else lines.push([row]);
+	}
+	return lines;
 }
 
 export interface RenderMutationDiffOptions {

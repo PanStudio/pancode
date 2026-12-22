@@ -25,9 +25,7 @@ export interface FramedEntryInput {
 	triage?: SteeringTriageTagInput;
 }
 
-type FramedTombstoneInput =
-	| { shortId: number; enqueuedAt: number; status: "withdrawn" }
-	| { shortId: number; enqueuedAt: number; status: "replaced"; replacedByShortId: number };
+type FramedTombstoneInput = { shortId: number; enqueuedAt: number; status: "withdrawn" };
 
 /** One delivered member as transcript and replay render it: typed words only, never inlined bodies or withdrawn text. */
 export interface QueuedMemberView {
@@ -87,14 +85,11 @@ function entryBlock(entry: FramedEntryInput, now: number): string {
 }
 
 function tombstoneLine(tombstone: FramedTombstoneInput, now: number): string {
-	const age = formatQueueAge(now - tombstone.enqueuedAt);
-	const what =
-		tombstone.status === "withdrawn" ? "withdrawn by operator" : `replaced by #${tombstone.replacedByShortId}`;
-	return `#${tombstone.shortId} (+${age} \u00b7 ${what})`;
+	return `#${tombstone.shortId} (+${formatQueueAge(now - tombstone.enqueuedAt)} \u00b7 withdrawn by operator)`;
 }
 
 /**
- * One framed user message for a run of operator entries, in delivery order, with withdrawn and replaced entries
+ * One framed user message for a run of operator entries, in delivery order, with withdrawn entries
  * standing as tombstone lines at their `#n` position. The caller guarantees at least one active entry.
  */
 export function renderOperatorFrame(
@@ -102,9 +97,8 @@ export function renderOperatorFrame(
 	tombstones: ReadonlyArray<FramedTombstoneInput>,
 	now: number,
 ): string {
-	const withdrawn = tombstones.filter((tombstone) => tombstone.status === "withdrawn").length;
-	const replaced = tombstones.length - withdrawn;
-	const header = `[Operator messages queued while you worked: ${entries.length} active${withdrawn > 0 ? `, ${withdrawn} withdrawn` : ""}${replaced > 0 ? `, ${replaced} replaced` : ""}, in delivery order; later entries override earlier ones where they conflict]`;
+	const withdrawn = tombstones.length;
+	const header = `[Operator messages queued while you worked: ${entries.length} active${withdrawn > 0 ? `, ${withdrawn} withdrawn` : ""}, in delivery order; later entries override earlier ones where they conflict]`;
 	const pending = [...tombstones].sort((a, b) => a.shortId - b.shortId);
 	const blocks: string[] = [header];
 	for (const entry of entries) {

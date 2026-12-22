@@ -94,7 +94,6 @@ import {
 import type { WorkerSpec } from "../../lib/worker-wire/spec-contract.js";
 import type { DeliverSignedHomeReceiptResult } from "./delivery-receipt.js";
 import type { DeliveryClaimHandle, HomeDeliveryHostSnapshot, HomeDeliveryProjectSnapshot } from "./delivery-state.js";
-import type { DeliveryStatusProjection } from "./delivery-status.js";
 import type { HeartbeatStamp } from "./heartbeat.js";
 import type { RunLimits } from "./run-limits.js";
 import { createAttestationGate } from "./worker-channel/attestation.js";
@@ -203,10 +202,6 @@ export interface SpawnedWorkerDeliveryHandle {
 	sendSignedReceipt(opts?: {
 		otherActiveJobsOnHost?: ReadonlyArray<string> | null;
 	}): Promise<DeliverSignedHomeReceiptResult>;
-	getStatus(opts?: {
-		otherActiveJobsOnHost?: ReadonlyArray<string> | null;
-		refreshRemote?: boolean;
-	}): Promise<DeliveryStatusProjection | null>;
 	releaseClaim(): void;
 }
 

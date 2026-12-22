@@ -7,7 +7,7 @@ import type { TurnConstraints } from "../../core/turn-constraints.js";
 import type { NotificationLevel } from "../../core/views/notice-words.js";
 import type { AgentsContract } from "../../domains/agents/contract.js";
 import type { FleetRunLauncher } from "../../domains/dispatch/fleet-run-launcher.js";
-import type { DispatchContract, executeFleetRun, FleetRunPreviewInput } from "../../domains/dispatch/index.js";
+import type { DispatchContract } from "../../domains/dispatch/index.js";
 import type { ProvidersContract } from "../../domains/providers/index.js";
 import type { BudgetPreflight } from "../../domains/scheduling/contract.js";
 import type { ContextLedger } from "../../domains/session/context-ledger.js";
@@ -29,9 +29,6 @@ import type {
 	UsageTab,
 } from "../../session-control/slash-command-types.js";
 import type { ArtifactProviderDeps } from "../../session-control/view-artifacts.js";
-import type { openArenaOverlay } from "../arena/arena-overlay.js";
-import type { openCampaignOverlay } from "../campaign/campaign-overlay.js";
-import type { openCollectivesOverlay } from "../collectives-overlay.js";
 import type { CommandNotice } from "../command-fallbacks.js";
 import type { OpenContextOverlayOptions, openContextOverlay } from "../context-overlay.js";
 import type { createDispatchBoardView } from "../dispatch-board.js";
@@ -42,15 +39,7 @@ import type { showPancodeOverlayFrame } from "../overlay-frame.js";
 import type { OverlayTransitions } from "../overlay-transitions.js";
 import type { openContextResetOverlay } from "../overlays/context-reset.js";
 import type { openDecisionsOverlay } from "../overlays/decisions.js";
-import type { openDraftOverlay } from "../overlays/draft.js";
-import type { openFleetRunApprovalOverlay } from "../overlays/fleet-run-approval.js";
-import type { openPromptPreviewOverlay } from "../overlays/prompt-preview.js";
-import type { openPromptTemplateOverlay } from "../overlays/prompt-template.js";
-import type { openQueueNavigatorOverlay } from "../overlays/queue-navigator.js";
-import type { openSideQuestionOverlay } from "../overlays/side-question.js";
 import type { ThinkingLevelChoice } from "../overlays/thinking-level.js";
-import type { openPanesManagerOverlay } from "../panterm-panes-overlay.js";
-import type { openResearchOverlay } from "../research/research-overlay.js";
 import type { openTasksOverlay } from "../tasks-overlay.js";
 import type { openUsageOverlay } from "../usage-overlay.js";
 import type { openViewOverlay } from "../view/view-overlay.js";
@@ -116,14 +105,6 @@ export interface OverlayGeneralOpenersDeps {
 	openDecisionsOverlay?: typeof openDecisionsOverlay;
 	openMemoryOverlay?: typeof openMemoryOverlay;
 	openViewOverlay?: typeof openViewOverlay;
-	openSideQuestionOverlay?: typeof openSideQuestionOverlay;
-	openFleetRunApprovalOverlay?: typeof openFleetRunApprovalOverlay;
-	openQueueNavigatorOverlay?: typeof openQueueNavigatorOverlay;
-	openPanesManagerOverlay?: typeof openPanesManagerOverlay;
-	openCollectivesOverlay?: typeof openCollectivesOverlay;
-	openArenaOverlay?: typeof openArenaOverlay;
-	openCampaignOverlay?: typeof openCampaignOverlay;
-	openResearchOverlay?: typeof openResearchOverlay;
 	providers?: ProvidersContract;
 	/**
 	 * The steering queue the navigator works on, and the editor-side actions
@@ -165,10 +146,6 @@ export interface OverlayGeneralOpenersDeps {
 	fleetPlans?: FleetPlanRuns;
 	/** The session's fleet launcher, which the main agent's playbook runs share; absent builds one for this surface. */
 	fleetRuns?: FleetRunLauncher;
-	/** The runner a launcher built here uses; overridable so a test can observe one call. */
-	runFleet?: typeof executeFleetRun;
-	/** Contract and command-registry loader; overridable so a test projects a fixture. */
-	loadFleetSources?: FleetRunPreviewInput["load"];
 	/**
 	 * Run one `/btw` round. Absent on a host with no chat loop, in which case
 	 * `/btw` reports that instead of opening an empty overlay.
@@ -192,9 +169,6 @@ export interface OverlayGeneralOpenersDeps {
 			onRoute?: (route: OutOfTurnRoute) => void;
 		},
 	) => Promise<DraftOutcome>;
-	openDraftOverlay?: typeof openDraftOverlay;
-	openPromptPreviewOverlay?: typeof openPromptPreviewOverlay;
-	openPromptTemplateOverlay?: typeof openPromptTemplateOverlay;
 	/** The composer `/draft`, `/preview`, and `/template` read or write. Absent, use/insert is disabled. */
 	composer?: {
 		getText(): string;

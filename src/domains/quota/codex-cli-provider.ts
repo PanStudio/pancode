@@ -31,16 +31,6 @@ export const CODEX_CLI_QUOTA_PROVIDER_ID = "codex-cli";
 
 const DISPLAY_NAME = "Codex CLI";
 
-interface CodexCliQuotaOptions {
-	/** Override the credential file location; defaults to `$CODEX_HOME/auth.json` or `~/.codex/auth.json`. */
-	credentialsPath?: string;
-	/** Replace credential reading entirely, which is how tests supply a token. */
-	readCredentials?: () => Promise<CodexAccountToken | null>;
-	fetch?: typeof globalThis.fetch;
-	timeoutMs?: number;
-	now?: () => Date;
-}
-
 /** Extract the access token and account id from a parsed credential document. */
 function parseCodexCliCredentials(raw: unknown): CodexAccountToken | null {
 	if (!isRecord(raw)) return null;
@@ -56,31 +46,23 @@ function parseCodexCliCredentials(raw: unknown): CodexAccountToken | null {
 }
 
 /** Build the read-only `codex-cli` quota adapter. */
-export function createCodexCliQuotaProvider(options: CodexCliQuotaOptions = {}): QuotaProvider {
-	const credentialsPath = options.credentialsPath ?? interopCredentialsPath("CODEX_HOME", ".codex", "auth.json");
-	const readCredentials =
-		options.readCredentials ??
-		(() =>
-			credentialsPath === null ? Promise.resolve(null) : readJsonCredentials(credentialsPath, parseCodexCliCredentials));
-	const doFetch = options.fetch ?? globalThis.fetch;
-	const timeoutMs = options.timeoutMs ?? DEFAULT_QUOTA_TIMEOUT_MS;
-	const now = options.now ?? (() => new Date());
+export function createCodexCliQuotaProvider(): QuotaProvider {
+	const credentialsPath = interopCredentialsPath("CODEX_HOME", ".codex", "auth.json");
+	const readCredentials = () =>
+		credentialsPath === null ? Promise.resolve(null) : readJsonCredentials(credentialsPath, parseCodexCliCredentials);
+	const doFetch = globalThis.fetch;
 
-	const snapshot = snapshotFactory(CODEX_CLI_QUOTA_PROVIDER_ID, DISPLAY_NAME, now);
+	const snapshot = snapshotFactory(CODEX_CLI_QUOTA_PROVIDER_ID, DISPLAY_NAME, () => new Date());
 
 	return {
 		id: CODEX_CLI_QUOTA_PROVIDER_ID,
 		displayName: DISPLAY_NAME,
 		...tokenCredentialMethods(CODEX_CLI_QUOTA_PROVIDER_ID, readCredentials),
-		...(options.readCredentials === undefined
-			? {
-					localCredentialScope(): string | null {
-						if (credentialsPath === null) return null;
-						const credentials = readJsonCredentialsSync(credentialsPath, parseCodexCliCredentials);
-						return credentials === null ? null : credentialFingerprint(CODEX_CLI_QUOTA_PROVIDER_ID, credentials.accessToken);
-					},
-				}
-			: {}),
+		localCredentialScope(): string | null {
+			if (credentialsPath === null) return null;
+			const credentials = readJsonCredentialsSync(credentialsPath, parseCodexCliCredentials);
+			return credentials === null ? null : credentialFingerprint(CODEX_CLI_QUOTA_PROVIDER_ID, credentials.accessToken);
+		},
 
 		async fetch(): Promise<UsageSnapshot> {
 			const credentials = await readCredentials();
@@ -89,7 +71,7 @@ export function createCodexCliQuotaProvider(options: CodexCliQuotaOptions = {}):
 			}
 			const usage = await fetchCodexUsage(credentials, {
 				fetch: doFetch,
-				timeoutMs,
+				timeoutMs: DEFAULT_QUOTA_TIMEOUT_MS,
 				identity: { "User-Agent": "codex-cli" },
 			});
 			if (usage.status !== "ok") {

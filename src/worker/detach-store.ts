@@ -20,16 +20,11 @@ import {
 	closeSync,
 	existsSync,
 	constants as fsConstants,
-	fsyncSync,
 	lstatSync,
-	mkdirSync,
 	openSync,
 	readFileSync,
-	renameSync,
 	rmSync,
-	unlinkSync,
 	utimesSync,
-	writeSync,
 } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -63,6 +58,7 @@ import {
 	type ReceiptTombstone,
 	type RunningSpoolMeta,
 } from "../lib/worker-wire/delivery-codec.js";
+import { type DeliveryIo, resolveDeliveryIo } from "../lib/worker-wire/delivery-io.js";
 import type { WorkSummary } from "../lib/worker-wire/delivery-work.js";
 import { DETACH_RUN_ID_RE } from "../lib/worker-wire/spec-contract.js";
 import { observeProcessStartId, type SpoolClock, sampleSpoolClock, systemSpoolClock } from "./detach-expiry.js";
@@ -71,16 +67,8 @@ const O_NOFOLLOW = fsConstants.O_NOFOLLOW ?? 0;
 const LOCK_ACQUIRE_TIMEOUT_MS = 5_000;
 const LOCK_POLL_MS = 10;
 
-export interface SpoolStoreIo {
-	openSync(path: string, flags: number, mode?: number): number;
-	writeSync(fd: number, buffer: Uint8Array, offset: number, length: number): number;
-	fsyncFileSync(fd: number): void;
-	closeSync(fd: number): void;
-	renameSync(oldPath: string, newPath: string): void;
-	fsyncDirSync(dirPath: string): void;
-	unlinkSync(path: string): void;
+export interface SpoolStoreIo extends DeliveryIo {
 	rmDirSync(dirPath: string): void;
-	mkdirSync(dirPath: string, mode: number): void;
 }
 
 export type SpoolFaultHook = (point: string, context?: Record<string, unknown>) => void;
@@ -113,27 +101,8 @@ export interface RemoteSpoolPaths {
 
 export function resolveSpoolIo(overrides?: Partial<SpoolStoreIo>): SpoolStoreIo {
 	return {
-		openSync: overrides?.openSync ?? ((target, flags, mode) => openSync(target, flags, mode)),
-		writeSync: overrides?.writeSync ?? ((fd, buffer, offset, length) => writeSync(fd, buffer, offset, length)),
-		fsyncFileSync: overrides?.fsyncFileSync ?? ((fd) => fsyncSync(fd)),
-		closeSync: overrides?.closeSync ?? ((fd) => closeSync(fd)),
-		renameSync: overrides?.renameSync ?? ((oldPath, newPath) => renameSync(oldPath, newPath)),
-		fsyncDirSync:
-			overrides?.fsyncDirSync ??
-			((dirPath) => {
-				const fd = openSync(dirPath, fsConstants.O_RDONLY | O_NOFOLLOW);
-				try {
-					fsyncSync(fd);
-				} catch (error) {
-					const code = (error as NodeJS.ErrnoException).code;
-					if (code !== "EINVAL" && code !== "EROFS") throw error;
-				} finally {
-					closeSync(fd);
-				}
-			}),
-		unlinkSync: overrides?.unlinkSync ?? ((target) => unlinkSync(target)),
+		...resolveDeliveryIo(overrides),
 		rmDirSync: overrides?.rmDirSync ?? ((dirPath) => rmSync(dirPath, { recursive: true, force: true })),
-		mkdirSync: overrides?.mkdirSync ?? ((dirPath, mode) => mkdirSync(dirPath, { mode })),
 	};
 }
 
