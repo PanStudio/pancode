@@ -67,7 +67,7 @@ interface OverlayModelSelectorsDeps {
 	settingOrigin?: (path: string) => SettingValueOrigin;
 	onSelectModel?: InteractiveDeps["onSelectModel"];
 	/** Loaded user-visible agents for the `/routes` overlay table. */
-	getRouteAgents?: () => ReadonlyArray<RouteInventoryAgent>;
+	getRouteAgents?: (settings: Readonly<PancodeSettings>) => ReadonlyArray<RouteInventoryAgent>;
 	/** A pick made during a turn takes effect on the next one, which the confirmation has to say. */
 	isTurnInFlight?: () => boolean;
 	/** What the next request would resend of this session, null or zero when it has no history yet. */
@@ -205,7 +205,7 @@ export function createOverlayModelSelectors(deps: OverlayModelSelectorsDeps): Ov
 	const planSources = (getSettings: () => Readonly<PancodeSettings>) => ({
 		settings: getSettings(),
 		providers: deps.providers,
-		agents: deps.getRouteAgents?.() ?? [],
+		agents: deps.getRouteAgents?.(getSettings()) ?? [],
 	});
 
 	/**

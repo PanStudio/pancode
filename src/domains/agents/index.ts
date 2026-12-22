@@ -52,4 +52,5 @@ export {
 	isReadOnlyShadow,
 	isUserVisibleAgent,
 	normalizeAgentSpec,
+	routedAgents,
 } from "./spec.js";

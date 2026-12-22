@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
 import { sha256Hex } from "../../core/hash.js";
+import { type RouteSettingsView, routeLayersOf } from "../../core/route-layers.js";
 import {
 	type BuiltinToolName,
 	isBuiltinToolName,
@@ -354,6 +355,19 @@ export function externalDelegationSpec(agent: {
 
 export function isUserVisibleAgent(spec: AgentSpec): boolean {
 	return spec.audience === "base" || spec.audience === "custom";
+}
+
+/**
+ * The agents a route table lists, each with the class it routes by. A hidden agent is listed only while a route names
+ * it. Without its class it would pass for a balanced agent and lose its pin to a model meant for the Builders.
+ */
+export function routedAgents(specs: ReadonlyArray<AgentSpec>, settings: RouteSettingsView) {
+	const tables = routeLayersOf(settings, { includeDefault: false }).flatMap(({ table, set }) =>
+		set === undefined ? [table] : [table, set.table],
+	);
+	return specs
+		.filter((spec) => isUserVisibleAgent(spec) || tables.some(({ routes }) => Object.hasOwn(routes, spec.id)))
+		.map((spec) => ({ id: spec.id, wants: spec.latencyClass, capabilityClass: spec.capabilityClass }));
 }
 
 /**

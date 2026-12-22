@@ -85,7 +85,7 @@ import { appliesToLine, nextJobLevel } from "./model-scope.js";
 interface RouteSources {
 	getSettings: () => Readonly<PancodeSettings>;
 	providers: ProvidersContract;
-	agents?: (() => ReadonlyArray<RouteInventoryAgent>) | undefined;
+	agents?: ((settings: Readonly<PancodeSettings>) => ReadonlyArray<RouteInventoryAgent>) | undefined;
 	getRouteBreakers?: (() => ReadonlyArray<RouteBreakerView>) | undefined;
 }
 
@@ -107,10 +107,11 @@ export interface OpenRoutesOverlayDeps extends RouteSources {
 }
 
 function rowOptionsFor(deps: RouteSources): RowOptions {
-	const agents = deps.agents?.();
+	const settings = deps.getSettings();
+	const agents = deps.agents?.(settings);
 	return routeTableOptions(
 		{
-			settings: deps.getSettings(),
+			settings,
 			statuses: deps.providers.list(),
 			knowledgeBase: deps.providers.knowledgeBase,
 			...(agents !== undefined ? { agents } : {}),
@@ -525,7 +526,7 @@ class RoutesOverlayView implements Component {
 		const current = this.selectedJob();
 		const labelOf = (job: JobRow): string =>
 			job.members.length > 0 ? `${job.label} (${job.members.length})` : job.label;
-		const labelWidth = Math.min(28, Math.max(...items.map((job) => visibleWidth(labelOf(job)))) + 6);
+		const labelWidth = Math.min(28, Math.max(...items.map((job) => visibleWidth(labelOf(job)))) + 8);
 		const modelWidth = Math.floor((width - labelWidth) * (width >= 100 ? 0.45 : 0.5));
 		const lines: string[] = [];
 		let selectedLine = 0;
@@ -672,7 +673,11 @@ class RoutesOverlayView implements Component {
 		const { level } = this;
 		const where = levelWords(level);
 		const settings = this.deps.getSettings();
-		const plan = currentRoutePlan({ settings, providers: this.deps.providers, agents: this.deps.agents?.() ?? [] });
+		const plan = currentRoutePlan({
+			settings,
+			providers: this.deps.providers,
+			agents: this.deps.agents?.(settings) ?? [],
+		});
 		const entries: Array<{ role: string; text: string; value: Parameters<typeof setRoute>[2]; reason: string }> = [
 			// A routed or explicitly disabled main is the operator's own; saving an inferred target would drop fallbacks or overwrite `off`.
 			...(plan.main && routeOf(settings, "main").status === "unrouted"

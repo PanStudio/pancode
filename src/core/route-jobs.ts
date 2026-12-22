@@ -394,7 +394,11 @@ export function jobSaveShadow(
 	const leftOff = membersLeftOff(saved, ({ row }) => row);
 	for (const job of saved) {
 		const leaves = job.members.length > 0 ? job.members.filter((member) => !leftOff.includes(member)) : [job];
-		const lost = leaves.map((leaf) => ({ leaf, row: now.get(leaf.id) ?? leaf.row })).filter(({ row }) => losing(row));
+		// A hidden agent leaves the table with its last pin, and then runs with its group.
+		const lost = leaves.flatMap((leaf) => {
+			const row = now.get(leaf.id);
+			return row !== undefined && losing(row) ? [{ leaf, row }] : [];
+		});
 		const wordsOf = (row: RouteRow): string =>
 			`${row.target === null ? row.targetText : `on ${formatRouteTarget({ ...row.target, thinkingLevel: null })}`}, ${jobOriginWords(row)}`;
 		const whole = lost.length === leaves.length && new Set(lost.map(({ row }) => wordsOf(row))).size === 1;

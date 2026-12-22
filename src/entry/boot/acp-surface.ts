@@ -13,7 +13,7 @@ import { DEFAULT_DELEGATION_PERMISSION_TIMEOUT_MS } from "../../core/settings-sc
 import type { PluginsReloadedPayload } from "../../core/telemetry/live-events.js";
 import { pancodeDataDir, pancodeStateDir } from "../../core/xdg.js";
 import { heldLedger, onHostLedgerAppend } from "../../domains/agentives/index.js";
-import { isUserVisibleAgent } from "../../domains/agents/spec.js";
+import { routedAgents } from "../../domains/agents/spec.js";
 import { ATTACH_CEILING } from "../../domains/attach/protocol.js";
 import { createMeasuredRouteOrderer, DispatchEngineUnavailableError } from "../../domains/dispatch/index.js";
 import { expandSubmitText } from "../../domains/hub/submit-expansion.js";
@@ -67,9 +67,7 @@ function createAcpRoutesControl(input: {
 	};
 	const source = () => {
 		const settings = input.getCurrentSettings();
-		const agents = (input.agents?.listSpecs() ?? [])
-			.filter(isUserVisibleAgent)
-			.map((spec) => ({ id: spec.id, wants: spec.latencyClass, capabilityClass: spec.capabilityClass }));
+		const agents = routedAgents(input.agents?.listSpecs() ?? [], settings);
 		const options = {
 			...routeTableOptions(
 				{ settings, statuses: input.providers.list(), agents, knowledgeBase: input.providers.knowledgeBase },

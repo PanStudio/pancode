@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { readPackagedChangelog, type WhatsNewSection, whatsNewSections } from "../core/changelog.js";
 import { readPancodeVersion } from "../core/package-root.js";
-import { isUserVisibleAgent } from "../domains/agents/spec.js";
+import { routedAgents } from "../domains/agents/spec.js";
 import { dispatchSlashCommand } from "../session-control/slash-dispatch.js";
 import type { OverlayAskUserLifecycle } from "./overlay-ask-user-lifecycle.js";
 import { createOverlayAuthLifecycle } from "./overlay-auth-lifecycle.js";
@@ -385,13 +385,6 @@ function queueNavigatorDeps(deps: Pick<OverlayLifecycleRuntimeDeps, "queueNaviga
 	};
 }
 
-function routeAgentsFor(agents: OverlayLifecycleRuntimeDeps["app"]["agents"]) {
-	return () =>
-		(agents?.listSpecs() ?? [])
-			.filter(isUserVisibleAgent)
-			.map((spec) => ({ id: spec.id, wants: spec.latencyClass, capabilityClass: spec.capabilityClass }));
-}
-
 function permissionCardsPort(
 	overlayPermission: OverlayPermissionLifecycle | null,
 	refreshUi: () => void,
@@ -766,7 +759,7 @@ export function createOverlayLifecycle(deps: OverlayLifecycleRuntimeDeps): Overl
 			: {}),
 		...(deps.app.getFleetHosts ? { getFleetHosts: deps.app.getFleetHosts } : {}),
 		...(deps.app.getRouteBreakers ? { getRouteBreakers: deps.app.getRouteBreakers } : {}),
-		...(deps.app.agents ? { getRouteAgents: routeAgentsFor(deps.app.agents) } : {}),
+		getRouteAgents: (settings) => routedAgents(deps.app.agents?.listSpecs() ?? [], settings),
 		connectConnection: (connectionId, options) => overlayAuth.openConnectFlow(connectionId, options),
 		...(deps.app.interop ? { getInteropProposals: interopProposalsFor(deps.app.interop) } : {}),
 		...(deps.openModelOverlay ? { openModelOverlay: deps.openModelOverlay } : {}),

@@ -47,7 +47,7 @@ import {
 import { renderYamlPreservingLayout } from "../core/yaml-preserve.js";
 import { discoverAgentRecipes } from "../domains/agents/index.js";
 import { createAgentsDomainModule } from "../domains/agents/module.js";
-import { isUserVisibleAgent } from "../domains/agents/spec.js";
+import { routedAgents } from "../domains/agents/spec.js";
 import { ConfigDomainModule } from "../domains/config/module.js";
 import { createLiveRouteOrderer, createMeasuredRouteOrderer } from "../domains/dispatch/index.js";
 import { createExtensionsDomainModule } from "../domains/extensions/module.js";
@@ -217,11 +217,11 @@ async function withRouteEnv(
 				// Best-effort live catalog refresh: fall back to static/cached statuses when a probe times out or fails.
 			}
 		}
-		const visible = loaded.getContract("agents")?.listSpecs().filter(isUserVisibleAgent) ?? [];
+		const { settings } = readStrictLayeredSettings(cwd);
 		const statuses = providers?.list() ?? [];
 		return run({
-			settings: readStrictLayeredSettings(cwd).settings,
-			agents: visible.map((s) => ({ id: s.id, wants: s.latencyClass, capabilityClass: s.capabilityClass })),
+			settings,
+			agents: routedAgents(loaded.getContract("agents")?.listSpecs() ?? [], settings),
 			statuses,
 			...(providers !== undefined ? { providers } : {}),
 			...(providers?.knowledgeBase !== undefined ? { knowledgeBase: providers.knowledgeBase } : {}),

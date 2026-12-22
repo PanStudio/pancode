@@ -14,8 +14,8 @@ import { assertOperatorTrustWriter } from "../../../../../src/core/workspace-tru
 import {
 	discoverAgentRecipes,
 	externalDelegationSpec,
-	isUserVisibleAgent,
 	normalizeAgentSpec,
+	routedAgents,
 } from "../../../../../src/domains/agents/index.js";
 import { createMeasuredRouteOrderer } from "../../../../../src/domains/dispatch/index.js";
 import { loadSkills } from "../../../../../src/domains/hub/skills/loader.js";
@@ -29,12 +29,9 @@ function routingSource(cwd: string | null) {
 	const { settings } = readLayeredSettings(cwd);
 	const registry = getRuntimeRegistry();
 	if (registry.list().length === 0) registerBuiltinRuntimes(registry);
-	const agents = [
-		...discoverAgentRecipes(loadSkills, cwd ?? process.cwd()).map(normalizeAgentSpec),
-		...(settings.integrations.externalAgents?.entries ?? []).map(externalDelegationSpec),
-	]
-		.filter(isUserVisibleAgent)
-		.map((spec) => ({ id: spec.id, wants: spec.latencyClass, capabilityClass: spec.capabilityClass }));
+	const recipes = discoverAgentRecipes(loadSkills, cwd ?? process.cwd()).map(normalizeAgentSpec);
+	const external = (settings.integrations.externalAgents?.entries ?? []).map(externalDelegationSpec);
+	const agents = routedAgents([...recipes, ...external], settings);
 	// Cleared first so the plan's own main never comes from the previous read's defaults.
 	setDefaultRouteLayer(null);
 	setDefaultRouteLayer(planRoutes({ settings, agents }).table);
