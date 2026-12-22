@@ -6,7 +6,7 @@
  */
 import type { PancodeSettings } from "../core/config.js";
 import { sandboxIsolation } from "../core/sandbox/availability.js";
-import type { ContestSettings } from "../domains/agentives/index.js";
+import { type ContestSettings, readContests } from "../domains/agentives/index.js";
 import type { PlayRequest } from "./contest.js";
 import { answerContest, contestFacts, contestText, playContest } from "./contest.js";
 import { helpRequested } from "./lib/help.js";
@@ -101,7 +101,8 @@ export async function runContestCommand(form: ContestForm, argv: ReadonlyArray<s
 		return 0;
 	} catch (error) {
 		const message = error instanceof Error ? error.message : String(error);
-		writeCliFailure({ path: [form], slug: "not_found", message, json: request.json });
+		const missing = "id" in request && !readContests(form).some(({ id }) => id === request.id);
+		writeCliFailure({ path: [form], slug: missing ? "not_found" : "admission_refused", message, json: request.json });
 		return 1;
 	}
 }
