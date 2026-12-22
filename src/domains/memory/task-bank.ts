@@ -81,6 +81,8 @@ export class TaskMemoryBank {
 	readonly #now: () => Date;
 	readonly #knowledge = new Map<string, TaskMemoryEntry>();
 	readonly #procedural = new Map<string, TaskMemoryEntry>();
+	/** Ids whose last change was `deleteEntry`, the only ones `restoreEntry` puts back. */
+	readonly #restorable = new Set<string>();
 	#status: TaskMemoryEntry | null = null;
 	#nextId = 1;
 
@@ -115,12 +117,36 @@ export class TaskMemoryBank {
 		return this.#save("procedural", content, options.id);
 	}
 
-	deleteEntry(id: string): boolean {
-		if (this.#status?.id === id) {
-			this.#status = null;
+	/** Remove an entry and return it, as `restoreEntry` takes it. */
+	deleteEntry(id: string): TaskMemoryEntry | undefined {
+		const entry = this.#status?.id === id ? this.#status : (this.#knowledge.get(id) ?? this.#procedural.get(id));
+		if (entry === undefined) {
+			this.#restorable.delete(id);
+			return undefined;
+		}
+		if (entry === this.#status) this.#status = null;
+		this.#knowledge.delete(id);
+		this.#procedural.delete(id);
+		this.#restorable.add(id);
+		return entry;
+	}
+
+	/**
+	 * Put back an entry `deleteEntry` returned. False when the bank has moved on: it was reset, a newer status took the
+	 * slot, the cap evicts the entry, or its id was saved or deleted again, as a failure that recurred or was resolved
+	 * does (#276).
+	 */
+	restoreEntry(entry: TaskMemoryEntry): boolean {
+		if (!this.#restorable.delete(entry.id)) return false;
+		if (entry.kind === "status") {
+			if (this.#status !== null) return false;
+			this.#status = entry;
 			return true;
 		}
-		return this.#knowledge.delete(id) || this.#procedural.delete(id);
+		const entries = this.#mapFor(entry.kind);
+		entries.set(entry.id, entry);
+		this.#evictOldest(entry.kind);
+		return entries.has(entry.id);
 	}
 
 	/** Reset execution state when the composition root switches sessions. */
@@ -128,6 +154,7 @@ export class TaskMemoryBank {
 		this.#status = null;
 		this.#knowledge.clear();
 		this.#procedural.clear();
+		this.#restorable.clear();
 		this.#nextId = 1;
 	}
 
@@ -241,7 +268,10 @@ export class TaskMemoryBank {
 			saved = this.#newEntry(kind, normalized, timestamp);
 		} else {
 			const existing = entries.get(id);
-			if (existing === undefined) throw new Error(`task memory entry not found: ${id}`);
+			if (existing === undefined) {
+				this.#restorable.delete(id);
+				throw new Error(`task memory entry not found: ${id}`);
+			}
 			saved = { ...existing, content: normalized, lastTouchedAt: timestamp };
 		}
 		if (durable) saved.durable = true;
@@ -251,7 +281,7 @@ export class TaskMemoryBank {
 		if (durable && evidenceSource !== undefined) saved.evidenceSource = { ...evidenceSource };
 		else Reflect.deleteProperty(saved, "evidenceSource");
 		entries.set(saved.id, saved);
-		this.#evictOldest(entries, kind === "knowledge" ? this.#knowledgeCap : this.#proceduralCap);
+		this.#evictOldest(kind);
 		return cloneEntry(saved);
 	}
 
@@ -266,7 +296,9 @@ export class TaskMemoryBank {
 		return kind === "knowledge" ? this.#knowledge : this.#procedural;
 	}
 
-	#evictOldest(entries: Map<string, TaskMemoryEntry>, cap: number): void {
+	#evictOldest(kind: TaskMemoryRenderableClass): void {
+		const entries = this.#mapFor(kind);
+		const cap = kind === "knowledge" ? this.#knowledgeCap : this.#proceduralCap;
 		while (entries.size > cap) {
 			const oldest = [...entries.values()].sort(compareForEviction)[0];
 			if (oldest === undefined) return;

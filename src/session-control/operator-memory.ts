@@ -60,11 +60,11 @@ export interface OperatorMemoryStorePort {
 	/** Route for role `title` (`routes.title`), or null when off, unrouted, or busy. */
 	titleModelClient?(): TaskMemoryModelClient | null;
 	/** Current session task-bank entries eligible for typed / `/forget` matching. */
-	bankEntries?(): ReadonlyArray<TaskMemoryEntry>;
-	/** Remove one entry from the current session task bank; returns true when removed. */
-	deleteBankEntry?(id: string): boolean;
-	/** Restore a deleted task-bank entry on undo. */
-	restoreBankEntry?(entry: TaskMemoryEntry): void;
+	bankEntries(): ReadonlyArray<TaskMemoryEntry>;
+	/** Remove one entry from the current session task bank and return it as it was then. */
+	deleteBankEntry(id: string): TaskMemoryEntry | undefined;
+	/** Put a removed entry back on undo; false when the bank has moved on since. */
+	restoreBankEntry(entry: TaskMemoryEntry): boolean;
 }
 
 /** The chip a surface shows for one capture: TUI as a transcript line, ACP as `_meta["pancode/memory"]`. */
@@ -144,7 +144,7 @@ interface Capture {
 	/** Local-only retraction (session pin or bank entry) or durable journal decision id. */
 	retraction?:
 		| { kind: "note"; note: OperatorSessionNote }
-		| { kind: "bank"; entry: TaskMemoryEntry }
+		| { kind: "bank"; entry: TaskMemoryEntry; purged: boolean }
 		| { kind: "decision"; decisionId: string; purged: boolean };
 	undone: boolean;
 }
@@ -210,7 +210,7 @@ function collectForgetCandidates(
 	for (const note of sessionNotes) {
 		candidates.push({ kind: "pin", id: note.id, label: "session pin", text: note.text, note });
 	}
-	for (const entry of store.bankEntries?.() ?? []) {
+	for (const entry of store.bankEntries()) {
 		candidates.push({ kind: "bank", id: entry.id, label: `task bank (${entry.kind})`, text: entry.content, entry });
 	}
 	for (const record of readMemoryStoreSnapshot(store.dataDir()).records) {
@@ -668,13 +668,14 @@ export function createOperatorMemory(deps: OperatorMemoryDeps): OperatorMemory {
 				unpin(candidate.note.id, candidate.note.text);
 				capture.retraction = { kind: "note", note: candidate.note };
 			} else if (candidate.kind === "bank") {
-				if (!(store.deleteBankEntry?.(candidate.entry.id) ?? false)) {
+				const entry = store.deleteBankEntry(candidate.entry.id);
+				if (entry === undefined) {
 					return {
 						level: "info",
 						text: `Task bank entry ${candidate.entry.id} is no longer present; nothing was forgotten.`,
 					};
 				}
-				capture.retraction = { kind: "bank", entry: candidate.entry };
+				capture.retraction = { kind: "bank", entry, purged: purge };
 			} else {
 				const revision = memoryRevision(candidate.record);
 				const outcome = await forgetMemory(store.dataDir(), {
@@ -785,13 +786,11 @@ export function createOperatorMemory(deps: OperatorMemoryDeps): OperatorMemory {
 					kind: capture.retraction.note.kind,
 				});
 			} else if (capture.retraction?.kind === "bank") {
-				if (store.restoreBankEntry === undefined) {
-					return {
-						level: "warning",
-						text: `Undo unavailable: task bank entry ${capture.retraction.entry.id} cannot be restored.`,
-					};
+				const { entry, purged } = capture.retraction;
+				if (purged || !store.restoreBankEntry(entry)) {
+					const why = purged ? "was purged" : "was replaced or cleared since";
+					return { level: "warning", text: `Undo unavailable: task bank entry ${entry.id} ${why}.` };
 				}
-				store.restoreBankEntry(capture.retraction.entry);
 			}
 		} catch (error) {
 			return { level: "error", text: `Undo failed: ${error instanceof Error ? error.message : String(error)}` };
