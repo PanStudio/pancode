@@ -20,7 +20,7 @@ import type { PermissionOverlayBodyHandle } from "./permission-overlay.js";
 export * from "./overlay-key-routing.js";
 
 import type { OverlayState } from "./overlay-key-routing.js";
-import type { PendingModelScope } from "./overlays/model-scope.js";
+import type { ModelPick } from "./overlays/job-card.js";
 import type { SettingsSectionId } from "./overlays/settings.js";
 import type { SettingsCenterRowId } from "./overlays/settings-center-model.js";
 import { createPermissionSettleWindow } from "./permission-settle.js";
@@ -60,7 +60,6 @@ type OverlayLifecycleApplicationDeps = Pick<
 	| "onNewSession"
 	| "onResumeSession"
 	| "onSelectModel"
-	| "onSetThinkingLevel"
 	| "providers"
 	| "readSessionEntries"
 	| "registerAskUserHandler"
@@ -157,7 +156,7 @@ interface OverlayLifecycleRuntimeDeps {
 	openAuthDialog?: typeof import("./overlays/auth-dialog.js").openAuthDialog;
 	openAskUserOverlay?: typeof import("./overlays/ask-user.js").openAskUserOverlay;
 	openModelOverlay?: typeof import("./overlays/model-selector.js").openModelOverlay;
-	openModelScopeOverlay?: typeof import("./overlays/model-scope.js").openModelScopeOverlay;
+	openJobCard?: typeof import("./overlays/job-card.js").openJobCard;
 	openSettingsOverlay?: typeof import("./overlays/settings.js").openSettingsOverlay;
 	openSessionOverlay?: typeof import("./overlays/session-selector.js").openSessionOverlay;
 	openTreeOverlay?: typeof import("./overlays/tree-selector.js").openTreeOverlay;
@@ -226,7 +225,7 @@ export interface OverlayLifecycleController {
 	): void;
 	openModelOverlayState(): void;
 	/** `/model <pattern>` lands here: applied for this session, as Enter in the picker does. */
-	applyModelSessionState(ref: PendingModelScope): void;
+	applyModelSessionState(ref: ModelPick): void;
 	openRoutesOverlayState(initialRole?: string): void;
 	openSettingsOverlayState(section?: SettingsSectionId, rowId?: SettingsCenterRowId): void;
 	openResumeOverlayState(target?: string): void;
@@ -765,14 +764,13 @@ export function createOverlayLifecycle(deps: OverlayLifecycleRuntimeDeps): Overl
 		...(deps.app.chat.moveWaitingRequest
 			? { moveWaitingRequest: () => deps.app.chat.moveWaitingRequest?.() ?? { kind: "idle" } }
 			: {}),
-		...(deps.app.onSetThinkingLevel ? { onSetThinkingLevel: deps.app.onSetThinkingLevel } : {}),
 		...(deps.app.getFleetHosts ? { getFleetHosts: deps.app.getFleetHosts } : {}),
 		...(deps.app.getRouteBreakers ? { getRouteBreakers: deps.app.getRouteBreakers } : {}),
 		...(deps.app.agents ? { getRouteAgents: routeAgentsFor(deps.app.agents) } : {}),
 		connectConnection: (connectionId, options) => overlayAuth.openConnectFlow(connectionId, options),
 		...(deps.app.interop ? { getInteropProposals: interopProposalsFor(deps.app.interop) } : {}),
 		...(deps.openModelOverlay ? { openModelOverlay: deps.openModelOverlay } : {}),
-		...(deps.openModelScopeOverlay ? { openModelScopeOverlay: deps.openModelScopeOverlay } : {}),
+		...(deps.openJobCard ? { openJobCard: deps.openJobCard } : {}),
 		...(deps.openSettingsOverlay ? { openSettingsOverlay: deps.openSettingsOverlay } : {}),
 		checkSetup: () => {
 			dispatchSlashCommand({ kind: "doctor", deep: false }, deps.getSlashContext());

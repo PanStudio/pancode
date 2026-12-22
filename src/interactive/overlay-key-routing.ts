@@ -31,7 +31,7 @@ export type OverlayState =
 	| "board"
 	| "view"
 	| "model"
-	| "model-scope"
+	| "job-card"
 	| "routes"
 	| "settings"
 	| "resume"
@@ -413,7 +413,7 @@ const OVERLAY_KEY_ROUTE: Record<OverlayState, OverlayKeyRoute> = {
 	board: "focus-owner",
 	view: "focus-owner",
 	model: "focus-owner",
-	"model-scope": "focus-owner",
+	"job-card": "focus-owner",
 	routes: "focus-owner",
 	settings: "focus-owner",
 	resume: "focus-owner",

@@ -3,7 +3,7 @@
 
 import type { PancodeSettings } from "../core/config.js";
 import type { FrameClock } from "../core/frame-clock.js";
-import { mainRoute } from "../core/route-layers.js";
+import { mainRoute, type RouteTableRaw } from "../core/route-layers.js";
 import type { PendingSkillRequest } from "../core/skill-activation.js";
 import type { TelemetryHub } from "../core/telemetry/hub.js";
 import type { ConfigChangeSource } from "../core/telemetry/live-events.js";
@@ -46,7 +46,7 @@ import type { AskUserHandler } from "../tools/ask-user.js";
 import type { JobOperations } from "../tools/job-types.js";
 import type { ChatPanel } from "./chat-panel.js";
 import { appendNotice } from "./command-output.js";
-import type { PendingModelScope } from "./overlays/model-scope.js";
+import type { ModelPick } from "./overlays/job-card.js";
 import type { ThinkingLevelChoice } from "./overlays/thinking-level.js";
 import type { SubmitPhase } from "./render-trace.js";
 import { createSlashContext } from "./slash-runtime/context.js";
@@ -138,9 +138,8 @@ export interface InteractiveSlashRuntimeDeps {
 		source?: ConfigChangeSource,
 	) => void;
 	onSelectModel?: (
-		ref: { connection: string; model: string },
+		ref: { connection: string; model: string; thinkingLevel?: ThinkingLevel; routes?: RouteTableRaw },
 		scope: "session" | "project" | "global",
-		source?: ConfigChangeSource,
 	) => void;
 	onSetThinkingLevel?: (
 		level: ThinkingLevel,
@@ -238,7 +237,7 @@ export interface InteractiveSlashRuntimeDeps {
 	openModel: () => void;
 	openRoutes?: () => void;
 	/** Apply a resolved `/model <pattern>` swap for this session the way Enter in the picker does, notice included. */
-	applyModelSession?: (ref: PendingModelScope) => void;
+	applyModelSession?: (ref: ModelPick) => void;
 	openSettings: (area?: SettingsAreaId) => void;
 	openFleetRuns?: () => void;
 	openCollectives?: () => void;

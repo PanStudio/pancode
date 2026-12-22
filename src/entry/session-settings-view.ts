@@ -20,10 +20,11 @@ import { configureGuardrails, guardrailValuesFromSettings } from "../core/guardr
 import {
 	mainRoute,
 	type RouteEntryValue,
+	type RouteTableRaw,
 	registerRouteWriters,
 	routeWriteShadows,
 	setDefaultRouteLayer,
-	setRoute,
+	setRoutes,
 } from "../core/route-layers.js";
 import { formatRouteTarget } from "../core/routes.js";
 import {
@@ -47,6 +48,8 @@ import {
 	settingsSourceFor,
 	updateLayeredSettings,
 	updateProjectLocalSettings,
+	writeProjectLocalRoutes,
+	writeUserRoutes,
 } from "../core/settings-layers.js";
 import { liveRouteProblem } from "../core/settings-validate.js";
 import type { TelemetryHub } from "../core/telemetry/hub.js";
@@ -593,13 +596,19 @@ export function createSessionSettingsView(deps: SessionSettingsViewDeps) {
 		else updateProjectLocalSettings(process.cwd(), mutator);
 		bumpSessionState();
 	};
-	const writeSavedRoute = (
-		persist: (mutator: SettingsMutator, source: ConfigChangeSource) => void,
-		routes: Record<string, RouteEntryValue | null>,
-	): void =>
-		withExplicitMainSave(routesPatchEditsMain(routes, getCurrentSettings().routeSets), () =>
-			persist((saved) => applyRoutesPatchToSaved(saved, { routes }), "slash-command"),
-		);
+	/**
+	 * Save routes into one settings file as they are named. The merged-view save (`config.update`) refuses a key the
+	 * folder also sets; a route save lands anyway, and the caller says which narrower level still decides.
+	 */
+	const writeSavedRoutes = (write: typeof writeProjectLocalRoutes, routes: RouteTableRaw): void =>
+		withExplicitMainSave(routesPatchEditsMain(routes, getCurrentSettings().routeSets), () => {
+			write(
+				Object.entries(routes).map(([key, value]) => ({ key, value })),
+				process.cwd(),
+			);
+			config?.reload?.();
+			bumpSessionState();
+		});
 	const publishSessionSettingsChange = (previous: PancodeSettings, source: ConfigChangeSource): void => {
 		const sessionId = session?.current()?.id;
 		if (!sessionId) return;
@@ -625,8 +634,8 @@ export function createSessionSettingsView(deps: SessionSettingsViewDeps) {
 				if (host === undefined) throw new Error("team routes need a running session with agent mail");
 				host.setTeamRoute(key, value);
 			},
-			user: (routes) => writeSavedRoute(persistSavedMutation, routes),
-			"project.local": (routes) => writeSavedRoute(persistProjectMutation, routes),
+			user: (routes) => writeSavedRoutes(writeUserRoutes, routes),
+			"project.local": (routes) => writeSavedRoutes(writeProjectLocalRoutes, routes),
 		});
 		onDrain(() => {
 			unregisterRouteWriters();
@@ -712,9 +721,14 @@ export function createSessionSettingsView(deps: SessionSettingsViewDeps) {
 			routeWriteShadows(getCurrentSettings(), "team", key).some((by) => !by.startsWith("team:")),
 		);
 	const selectAtScope = (
-		choice: { connection: string; model: string; thinkingLevel?: ThinkingLevel | undefined },
+		choice: {
+			connection: string;
+			model: string;
+			thinkingLevel?: ThinkingLevel | undefined;
+			/** Other jobs the same pick is for, written with main in one go. */
+			routes?: RouteTableRaw | undefined;
+		},
 		scope: SettingsScope,
-		source: ConfigChangeSource,
 	): void => {
 		const current = getCurrentSettings();
 		const activeMain = mainRoute(current);
@@ -732,9 +746,12 @@ export function createSessionSettingsView(deps: SessionSettingsViewDeps) {
 					thinkingLevel: selected.thinkingLevel,
 				});
 				if (scope === "session") {
-					setRoute("session", "main", target);
+					setRoutes("session", { ...choice.routes, main: target });
 				} else {
-					applyRoutingAtScope({ routes: { main: target } }, scope, source);
+					const routes = { ...choice.routes, main: target };
+					setRoutes(scope === "global" ? "user" : "project.local", routes);
+					// A wider save ends this session's own pins for the same keys, so the choice is in effect.
+					setRoutes("session", Object.fromEntries(Object.keys(routes).map((key) => [key, null])));
 				}
 			},
 			current.chat.modelPicker.recentLimit,

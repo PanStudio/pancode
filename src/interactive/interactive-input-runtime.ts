@@ -1229,7 +1229,7 @@ function overlayScopeLabel(state: OverlayState): string {
 		board: "Board",
 		view: "View",
 		model: "Model",
-		"model-scope": "Model cycle set",
+		"job-card": "Use a model for",
 		routes: "Routes",
 		settings: "Settings",
 		resume: "Resume",

@@ -6,7 +6,7 @@ import { mainRoute } from "../../core/route-layers.js";
 import type { RouteTarget } from "../../core/routes.js";
 import { filterPickerRows } from "../../core/views/model-picker.js";
 import type { ThinkingLevel } from "../../core/views/thinking-levels.js";
-import type { ProvidersContract, RuntimeResolutionDiagnostic } from "../../domains/providers/index.js";
+import type { ModelFit, ProvidersContract, RuntimeResolutionDiagnostic } from "../../domains/providers/index.js";
 import { AGENT_ROLE_TOOLS_REQUIRED_REASON, supportsAgentRoleTools } from "../../domains/providers/index.js";
 import type { Component, OverlayHandle, TUI } from "../../engine/tui.js";
 import { getKeybindings, Input, matchesKey, wrapTextWithAnsi } from "../../engine/tui.js";
@@ -47,7 +47,7 @@ export interface OpenModelOverlayDeps {
 	providers: ProvidersContract;
 	/** Enter: use the row for this session. */
 	onSelect: (ref: ModelSelection) => void;
-	/** `s`: save the row as a default, through the scope card. */
+	/** `s`: use the row for more jobs or keep it for longer, through the job card. */
 	onSave?: (ref: ModelSelection) => void;
 	/** What switching to the row costs this session's prompt cache, shown in its detail because Enter does not stop at the card. */
 	switchCost?: (ref: ModelSelection) => string | null;
@@ -65,6 +65,22 @@ export interface OpenModelOverlayDeps {
 	requireTools?: boolean;
 	/** Include non-orchestrator runtimes (for agents and specialized side roles). */
 	allowAllRuntimes?: boolean;
+	/** The picker chooses a model for one job: every model shows, the ones that suit it first, each with why. */
+	fit?: () => (ref: RouteTarget) => ModelFit;
+}
+
+/** Order the rows by how well they suit the job and carry each one's reason; those that cannot do it come last. */
+function rowsForJob(result: ModelItemsResult, fitOf: (ref: RouteTarget) => ModelFit): ModelItemsResult {
+	const rated = result.rows.map((row) => {
+		if (row.model.length === 0) return { row: { ...row, fit: row.refusal ?? "" }, rank: Number.POSITIVE_INFINITY };
+		const { refusal, reason, rank } = fitOf({ connection: row.connection, model: row.model, thinkingLevel: null });
+		const why = refusal ?? (row.selectable ? null : (row.refusal ?? "cannot do this job"));
+		if (why === null) return { row: { ...row, fit: reason }, rank };
+		return { row: { ...row, fit: why, selectable: false, refusal: why }, rank: Number.POSITIVE_INFINITY };
+	});
+	// Infinity minus Infinity is NaN, which a sort treats as equal only through this comparison.
+	rated.sort((a, b) => (a.rank === b.rank ? 0 : a.rank < b.rank ? -1 : 1));
+	return { ...result, rows: rated.map(({ row }) => row) };
 }
 
 const plural = (count: number, one: string, many: string): string => `${count} ${count === 1 ? one : many}`;
@@ -167,7 +183,7 @@ function renderModelOverlayLines(input: {
 	const selectedIndex = Math.max(0, Math.min(input.selectedIndex, Math.max(0, matches.length - 1)));
 	const selected = matches[selectedIndex]?.row ?? null;
 	const active = input.summary.activeRef || "not configured";
-	const viewLabel = input.showAll ? "all" : "focus";
+	const viewLabel = input.showAll ? (input.rows[0]?.fit === undefined ? "all" : "best fit first") : "focus";
 	const mode = searching ? `${viewLabel} ${GLYPH.sep} "${query}"` : viewLabel;
 	const detailDepth = tierPolicy().pickerDetail;
 	const lines = [summaryLine(input.summary, mode, selectableFiltered, active, width)];
@@ -273,7 +289,7 @@ export class ModelOverlayView implements Component, RowBudgetedBody {
 		this.selectedIndex = 0;
 		return true;
 	}
-	private showAll = false;
+	private showAll: boolean;
 	private rows: ModelRow[];
 	private summary: ModelOverlaySummary;
 	private refreshing: ModelRefreshScope | null = null;
@@ -305,8 +321,10 @@ export class ModelOverlayView implements Component, RowBudgetedBody {
 		private readonly turnEffect?: () => string | null,
 		private readonly extras: Pick<OpenModelOverlayDeps, "onSave" | "switchCost"> & {
 			activeThinkingLevel?: ThinkingLevel | null;
+			forJob?: boolean;
 		} = {},
 	) {
+		this.showAll = extras.forJob === true;
 		this.rows = [...rows];
 		this.summary = summary;
 	}
@@ -581,7 +599,9 @@ export class ModelOverlayView implements Component, RowBudgetedBody {
 
 	/** While a query is typed, s, r, R and * type into it, and Esc clears it instead of closing. */
 	railHint(innerWidth: number): string {
-		const use: HintEntry = { key: "Enter", verb: "use this session", short: "use" };
+		const use: HintEntry = this.extras.forJob
+			? { key: "Enter", verb: "choose" }
+			: { key: "Enter", verb: "use this session", short: "use" };
 		const thinking: HintEntry[] =
 			(this.selectedRow()?.thinkingLevels.length ?? 0) > 1 ? [{ key: GLYPH.leftRight, verb: "thinking" }] : [];
 		// A narrow rail keeps its last extras, so r and R lead here to be the first to go.
@@ -593,7 +613,7 @@ export class ModelOverlayView implements Component, RowBudgetedBody {
 					FILTER_HINT,
 					use,
 					...thinking,
-					...(this.extras.onSave ? [{ key: "s", verb: "save as default", short: "save" }] : []),
+					...(this.extras.onSave ? [{ key: "s", verb: "use for more", short: "more" }] : []),
 					{ key: "Tab", verb: "focus/all" },
 					{ key: "*", verb: "fav" },
 				])(innerWidth);
@@ -704,14 +724,16 @@ export class ModelOverlayView implements Component, RowBudgetedBody {
 
 export function openModelOverlay(tui: TUI, deps: OpenModelOverlayDeps): OverlayHandle {
 	const currentSettings = (): Readonly<PancodeSettings> => deps.getSettings?.() ?? deps.settings;
-	const build = (): ModelItemsResult =>
-		buildModelItems({
+	const build = (): ModelItemsResult => {
+		const items = buildModelItems({
 			settings: currentSettings(),
 			providers: deps.providers,
 			...(deps.activeTarget !== undefined ? { activeTarget: deps.activeTarget } : {}),
 			...(deps.requireTools !== undefined ? { requireTools: deps.requireTools } : {}),
 			...(deps.allowAllRuntimes !== undefined ? { allowAllRuntimes: deps.allowAllRuntimes } : {}),
 		});
+		return deps.fit === undefined ? items : rowsForJob(items, deps.fit());
+	};
 	// Rows come once from the provider picker cache at open; nothing probes or reorders while the picker is open (#61).
 	const initial = build();
 	const activeMain = deps.activeTarget !== undefined ? deps.activeTarget : mainRoute(currentSettings());
@@ -740,6 +762,7 @@ export function openModelOverlay(tui: TUI, deps: OpenModelOverlayDeps): OverlayH
 			...(deps.onSave ? { onSave: deps.onSave } : {}),
 			...(deps.switchCost ? { switchCost: deps.switchCost } : {}),
 			...(activeThinkingLevel !== null ? { activeThinkingLevel } : {}),
+			...(deps.fit ? { forJob: true } : {}),
 		},
 	);
 	if (deps.initialSelection) view.setSelectedValue(deps.initialSelection);

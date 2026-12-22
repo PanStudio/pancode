@@ -5,6 +5,7 @@
 import type { PancodeSettings } from "../core/config.js";
 import type { FlowRestrictionSet } from "../core/flow-restrictions.js";
 import type { RestartTarget } from "../core/restart-handoff.js";
+import type { RouteTableRaw } from "../core/route-layers.js";
 import type { SettingsOrigin } from "../core/settings-layers.js";
 import type { TelemetryHub } from "../core/telemetry/hub.js";
 import type { ConfigChangeSource } from "../core/telemetry/live-events.js";
@@ -209,9 +210,8 @@ export interface InteractiveDeps {
 	 * chose. "session" routes this session only and never touches settings.yaml.
 	 */
 	onSelectModel?: (
-		ref: { connection: string; model: string },
+		ref: { connection: string; model: string; thinkingLevel?: ThinkingLevel; routes?: RouteTableRaw },
 		scope: "session" | "project" | "global",
-		source?: ConfigChangeSource,
 	) => void;
 	/** Write handler the /settings overlay uses to persist cycled values. */
 	writeSettings?: (next: PancodeSettings, previous?: PancodeSettings) => void;

@@ -65,6 +65,8 @@ export interface ModelRow extends PickerRow {
 	defaultModel?: boolean;
 	recent?: boolean;
 	focusPinned?: boolean;
+	/** Why the model suits the job the picker was opened for, or why it cannot do it. */
+	fit?: string;
 }
 
 export interface ModelOverlaySummary {

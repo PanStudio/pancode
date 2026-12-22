@@ -165,8 +165,9 @@ export function jobPinWords(job: JobRow): string | null {
 export function jobOriginWords(row: Pick<RouteRow, "origin">): string {
 	if (row.origin === null) return "no level names a model";
 	const { scope, set } = row.origin;
-	if (set !== undefined) return `from Setup ${set}, chosen for ${SCOPE_WORDS[scope]}`;
-	return scope === "default" ? SCOPE_WORDS.default : `set for ${SCOPE_WORDS[scope]}`;
+	if (scope === "default") return SCOPE_WORDS.default;
+	const where = scope === "user" ? SCOPE_WORDS.user : `for ${SCOPE_WORDS[scope]}`;
+	return set !== undefined ? `from Setup ${set}, chosen ${where}` : `set ${where}`;
 }
 
 export interface JobSavePlan {
@@ -223,10 +224,17 @@ export function planJobSave(
 }
 
 /** The jobs of a finished save that a narrower level still decides, as one clause, or null when all of them moved. */
-export function jobSaveShadow(table: JobTable, saved: ReadonlyArray<JobRow>, target: string): string | null {
+export function jobSaveShadow(
+	table: JobTable,
+	saved: ReadonlyArray<JobRow>,
+	target: { readonly connection: string; readonly model: string },
+): string | null {
 	const ids = new Set(saved.flatMap((job) => (job.members.length > 0 ? job.members : [job]).map((item) => item.id)));
 	const losing = table.rows.filter(
-		(row) => ids.has(row.role) && row.targetText !== target && row.origin !== null && row.origin.scope !== "default",
+		(row) =>
+			ids.has(row.role) &&
+			row.origin !== null &&
+			(row.target?.connection !== target.connection || row.target?.model !== target.model),
 	);
 	const first = losing[0];
 	if (first === undefined) return null;

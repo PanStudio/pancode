@@ -973,6 +973,9 @@ export function modelFitFor(
 			refusal: null,
 			reason: [
 				...(chosen ? ["PanCode's pick"] : []),
+				...(plan.main?.connection === target.connection && plan.main.model === model.id && role.group !== "main"
+					? ["same as Main chat"]
+					: []),
 				special ?? `${TIER_WORDS[model.tier]}, ${size}`,
 				...(model.residency === "loaded" ? ["loaded now"] : []),
 			].join(", "),

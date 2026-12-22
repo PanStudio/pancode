@@ -519,7 +519,7 @@ export async function runAcpSurface(
 				const connection = patch.connection ?? currentMain?.connection ?? null;
 				const model = patch.model ?? currentMain?.model ?? null;
 				if (connection && model && (patch.connection !== undefined || patch.model !== undefined)) {
-					selectAtScope({ connection, model, thinkingLevel: patch.thinkingLevel }, "session", source);
+					selectAtScope({ connection, model, thinkingLevel: patch.thinkingLevel }, "session");
 					// ACP acknowledges choices before a turn; resume must see them even without inference (Y4 finding 4).
 					const meta = session?.current();
 					if (session && meta) {

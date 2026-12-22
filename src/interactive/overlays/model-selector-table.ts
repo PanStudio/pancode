@@ -287,6 +287,47 @@ function capabilityBadges(caps: ModelRow["caps"]): string {
 	return badges.length > 0 ? badges : "-";
 }
 
+/** The table for one job: the model, why it suits the job or cannot do it, then where it runs as the width allows. */
+function jobTableLines(
+	rows: ReadonlyArray<ModelRow>,
+	selectedIndex: number,
+	width: number,
+	words: ReadonlyArray<string>,
+): string[] {
+	const theme = pancodeTheme();
+	const modelWidth = Math.min(
+		Math.max(MODEL_MIN_WIDTH, ...rows.map((row) => visibleWidth(modelLabelParts(row).plain))),
+		Math.max(MODEL_MIN_WIDTH, Math.floor(width * 0.45) - SELECTED_PREFIX_WIDTH),
+	);
+	const modelColumn = SELECTED_PREFIX_WIDTH + modelWidth;
+	return tableRows(
+		theme,
+		{
+			header: true,
+			gap: MODEL_TABLE_GAP,
+			columns: [
+				{ label: `${" ".repeat(SELECTED_PREFIX_WIDTH)}model`, min: modelColumn, max: modelColumn, priority: 5 },
+				{ label: "for this job", min: 24, priority: 4 },
+				{ label: "connection", min: CONNECTION_COL_WIDTH_WIDE, max: CONNECTION_COL_WIDTH_MAX, priority: 3 },
+				{ label: "ctx", align: "right", min: CONTEXT_COL_WIDTH, max: CONTEXT_COL_WIDTH, priority: 2 },
+				{ label: "data", min: DATA_COL_WIDTH_NARROW, max: DATA_COL_WIDTH_MAX, priority: 1 },
+			],
+			rows: rows.map((row, index) => {
+				const selected = index === selectedIndex;
+				const pointer = selected ? theme.style("selectedOption", GLYPH.cursor, { bg: "selectionBackground" }) : " ";
+				return [
+					`${pointer} ${activeMark(row)} ${formatModelCell(row, modelWidth, selected, theme, words)}`,
+					theme.fg(row.selectable ? "body" : "warning", row.fit ?? ""),
+					theme.fg("modelIdentity", row.connection),
+					contextCell(row),
+					theme.fg("annotation", row.bucket),
+				];
+			}),
+		},
+		width,
+	);
+}
+
 /**
  * The model table: cursor and mark lead the model id in one cell, so the id starts on the same column as its header;
  * ctx, price, caps, data class, connection and runtime follow as the width allows (#61). The id keeps its tail when it
@@ -301,6 +342,7 @@ export function modelTableLines(
 	const theme = pancodeTheme();
 	const rows = entries.map((entry) => entry.row);
 	const words = queryWordsOf(query);
+	if (rows.some((row) => row.fit !== undefined)) return jobTableLines(rows, selectedIndex, width, words);
 	const longest = (values: ReadonlyArray<string>, header: string): number =>
 		Math.max(header.length, ...values.map((value) => visibleWidth(value)));
 	const layout = modelLayout(width, {
