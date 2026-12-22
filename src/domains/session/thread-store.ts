@@ -8,7 +8,7 @@
  */
 import { realpathSync, statSync } from "node:fs";
 import { homedir } from "node:os";
-import { dirname, isAbsolute, join, normalize, relative, sep } from "node:path";
+import { isAbsolute, join, normalize, relative, sep } from "node:path";
 import { makeDirectorySync } from "../../core/make-directory.js";
 import { isSameOrDescendant } from "../../core/path-containment.js";
 import { isSafeId } from "../../core/safe-id.js";
@@ -18,12 +18,11 @@ import { readStateFileSync } from "../../core/state-boundary.js";
 import { withStateFileLockSync } from "../../core/state-file-lock.js";
 import { type ThreadConfig, threadConfigIssue } from "../../core/thread-config.js";
 import { pancodeStateDir, pancodeStatePath, resolvePancodeDirs } from "../../core/xdg.js";
-import { findSessionDir, readSessionMeta, SESSION_FILE_MODE } from "../../engine/session.js";
-import { sessionLiveOwner } from "../../lib/heartbeat/live-owner.js";
+import { readSessionMeta, SESSION_FILE_MODE } from "../../engine/session.js";
 import { scratchRootProblem } from "../../lib/scratch-roots/scratch-roots.js";
 import type { SessionMeta } from "./contract.js";
 import { listSessionListing, listSessionWorkspaces } from "./history.js";
-import { ownedSessionState, persistSessionMeta } from "./manager.js";
+import { ownedSessionState } from "./manager.js";
 import type {
 	AttachToMemberGoal,
 	Disposition,
@@ -31,7 +30,6 @@ import type {
 	EffectiveThreadId,
 	ListGoalMembers,
 	MemberRef,
-	MoveGoalMember,
 	Thread,
 	ThreadEdit,
 	ThreadForMember,
@@ -181,15 +179,6 @@ export const threadForMember: ThreadForMember = (member) => {
 	);
 };
 
-/**
- * Where a thread with no folder runs: `$XDG_STATE_HOME/pancode-scratch/<id>`, beside PanCode's state root and never
- * inside it, since PanCode's own trees are read-only to every session and the floor refuses writes there.
- */
-function threadScratchDir(id: string): string {
-	if (!isThreadId(id)) throw new Error(`Invalid goal id: ${String(id)}`);
-	return join(dirname(pancodeStatePath()), "pancode-scratch", id);
-}
-
 /** The thread's folders, home first; a goal without recorded folders is homed in its founding session's folder. */
 export function threadFolders(thread: Thread): string[] {
 	if (thread.resources !== undefined) return [...thread.resources.folders];
@@ -199,20 +188,6 @@ export function threadFolders(thread: Thread): string[] {
 		// The founding session is gone, so the goal has no folder until one is attached.
 		return [];
 	}
-}
-
-/**
- * The folder a new session of this thread starts in: home, or for a thread with no folder its scratch directory,
- * created owner-only on first use. The PanTerm tab a goal opens in starts here (lane T3).
- */
-export function threadHome(thread: Thread): string {
-	const home = threadFolders(thread)[0];
-	if (home !== undefined) return home;
-	const dir = threadScratchDir(thread.id);
-	// Owner-only at both levels: the parent is PanCode's, and a goal's scratch work is the operator's alone.
-	makeDirectorySync(dirname(dir), 0o700);
-	makeDirectorySync(dir, 0o700);
-	return dir;
 }
 
 /**
@@ -413,42 +388,4 @@ export const editMemberGoal: EditMemberGoal = (expected, edit) =>
 		const { thread } = observed(expected);
 		const next = applyEdit(thread, edit, expected.threadId === `t_${expected.sessionId}`);
 		return next === null ? thread : save(next);
-	});
-
-/**
- * Catalog lock, then the moved session's meta lock (the lock resume claims ownership under). The session moves
- * alone: its runs follow their owner, its forks keep their own pointers. A session another process holds is refused;
- * one this process holds is written through its live state so its next checkpoint carries the move.
- */
-export const moveGoalMember: MoveGoalMember = (expected, to, confirmEmptySource) =>
-	withCatalogLock(() => {
-		const metaPath = join(findSessionDir(expected.sessionId), "meta.json");
-		withStateFileLockSync(metaPath, () => {
-			const { member } = observed(expected);
-			const { member: anchor, thread: target } = observed(to);
-			if (to.threadId === expected.threadId) return;
-			const owned = ownedSessionState(member.id);
-			if (owned?.writer.fenced) throw new Error("This session was released to another process; reopen it first");
-			if (!owned) {
-				const owner = sessionLiveOwner(member);
-				if (owner) throw new Error(`Session ${member.id} is open in process ${owner.pid}; close it there first`);
-			}
-			if (target.disposition === "archived") throw new Error("Restore the destination goal first");
-			if (
-				!confirmEmptySource &&
-				!listGoalMembers().some((m) => m.id !== member.id && effectiveThreadId(m) === expected.threadId)
-			) {
-				throw new Error("This is the goal's last session; confirm that the goal leaves navigation");
-			}
-			// The destination header is durable before the pointer that names it.
-			const destination = materialize(anchor).id;
-			if (owned) {
-				owned.meta.threadId = destination;
-				persistSessionMeta(owned);
-			} else {
-				safeResourceWrite(metaPath, JSON.stringify({ ...member, threadId: destination }, null, 2), {
-					mode: SESSION_FILE_MODE,
-				});
-			}
-		});
 	});

@@ -126,10 +126,8 @@ export {
 	editMemberGoal,
 	effectiveThreadId,
 	listGoalMembers,
-	moveGoalMember,
 	threadFolders,
 	threadForMember,
-	threadHome,
 	threadRootProblem,
 } from "./thread-store.js";
 export { renderTranscriptMarkdown } from "./transcript-export.js";
