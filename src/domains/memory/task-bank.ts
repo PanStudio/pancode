@@ -81,8 +81,11 @@ export class TaskMemoryBank {
 	readonly #now: () => Date;
 	readonly #knowledge = new Map<string, TaskMemoryEntry>();
 	readonly #procedural = new Map<string, TaskMemoryEntry>();
-	/** Ids whose last change was `deleteEntry`, the only ones `restoreEntry` puts back. */
-	readonly #restorable = new Set<string>();
+	/**
+	 * Ids whose last change was `deleteEntry`, the only ones `restoreEntry` puts back, with the `createdAt` that tells
+	 * the entry from one a reset gave the same id.
+	 */
+	readonly #restorable = new Map<string, string>();
 	#status: TaskMemoryEntry | null = null;
 	#nextId = 1;
 
@@ -127,7 +130,7 @@ export class TaskMemoryBank {
 		if (entry === this.#status) this.#status = null;
 		this.#knowledge.delete(id);
 		this.#procedural.delete(id);
-		this.#restorable.add(id);
+		this.#restorable.set(id, entry.createdAt);
 		return entry;
 	}
 
@@ -137,7 +140,8 @@ export class TaskMemoryBank {
 	 * does (#276).
 	 */
 	restoreEntry(entry: TaskMemoryEntry): boolean {
-		if (!this.#restorable.delete(entry.id)) return false;
+		if (this.#restorable.get(entry.id) !== entry.createdAt) return false;
+		this.#restorable.delete(entry.id);
 		if (entry.kind === "status") {
 			if (this.#status !== null) return false;
 			this.#status = entry;
