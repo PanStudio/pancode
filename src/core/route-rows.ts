@@ -189,11 +189,33 @@ function collectRouteRoles(settings: RouteSettingsView, agents?: ReadonlyArray<R
 	return all;
 }
 
-export function activeRouteSet(settings: RouteSettingsView): string | null {
-	return (
-		routeLayersOf(settings).find((layer) => layer.set !== undefined)?.set?.name ??
-		(typeof settings.routes?.use === "string" ? settings.routes.use : null)
-	);
+/** The Setup (a named route set) in use, by what it decides rather than by who names it. */
+export interface SetupInUse {
+	/** Null when a level names a Setup that decides no row. */
+	readonly name: string | null;
+	/** True when another level or a pin decides some rows instead. */
+	readonly changed: boolean;
+}
+
+/**
+ * A Setup is in use only when it decides at least one row; the narrowest one that does is named. Rows the computed
+ * defaults fill are no change to it, since nobody chose them.
+ */
+export function setupInUse(settings: RouteSettingsView, rows: ReadonlyArray<RouteRow>): SetupInUse | null {
+	const layers = routeLayersOf(settings).filter((layer) => layer.set !== undefined);
+	if (layers.length === 0) return null;
+	const name =
+		layers.find((layer) => rows.some((row) => row.origin?.scope === layer.scope && row.origin.set === layer.set?.name))
+			?.set?.name ?? null;
+	return {
+		name,
+		changed: rows.some((row) => row.origin !== null && row.origin.scope !== "default" && row.origin.set !== name),
+	};
+}
+
+export function setupWords(setup: SetupInUse): string {
+	if (setup.name === null) return "custom";
+	return setup.changed ? `${setup.name}, changed here` : setup.name;
 }
 
 export function findRoleSpec(role: string, agents?: ReadonlyArray<RouteAgentDescriptor>): RoleSpec {
@@ -469,13 +491,14 @@ export function buildRouteTableSnapshot(
 	settings: RouteSettingsView,
 	options: BuildRouteRowsOptions = {},
 ): RouteTableSnapshot {
+	const rows = buildRouteRows(settings, options);
 	return {
-		activeSet: activeRouteSet(settings),
+		activeSet: setupInUse(settings, rows)?.name ?? null,
 		routeSets: Object.keys(settings.routeSets ?? {}),
 		hasSessionRoute: hasSessionOnlyRoute(settings, {
 			...(options.agents !== undefined ? { agents: options.agents } : {}),
 			...(options.unusable !== undefined ? { unusable: options.unusable } : {}),
 		}),
-		rows: buildRouteRows(settings, options),
+		rows,
 	};
 }

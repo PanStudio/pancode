@@ -70,14 +70,18 @@ export type WritableRouteScope = "session" | "team" | "thread" | "project.local"
 /** Input accepted by `setRoute`: a parsed `RouteEntry`, its raw YAML/API form, or `null` to clear the key. */
 export type RouteWriteValue = RouteEntry | RouteEntryValue | null;
 
+/** Live tables take one key at a time; a settings file takes a whole patch, so it lands in one write or none. */
+type LiveRouteWriter = (key: string, value: RouteEntryValue | null) => void;
+type FileRouteWriter<Cwd = string> = (routes: RouteTableRaw, cwd: Cwd) => void;
+
 export interface RouteScopeWriters {
-	session?: (key: string, value: RouteEntryValue | null) => void;
+	session?: LiveRouteWriter;
 	/** The table a lead keeps for the sessions it started (#99). */
-	team?: (key: string, value: RouteEntryValue | null) => void;
-	thread?: (key: string, value: RouteEntryValue | null) => void;
-	"project.local"?: (key: string, value: RouteEntryValue | null, cwd: string) => void;
-	project?: (key: string, value: RouteEntryValue | null, cwd: string) => void;
-	user?: (key: string, value: RouteEntryValue | null, cwd: string | null) => void;
+	team?: LiveRouteWriter;
+	thread?: LiveRouteWriter;
+	"project.local"?: FileRouteWriter;
+	project?: FileRouteWriter;
+	user?: FileRouteWriter<string | null>;
 }
 
 export interface SetRouteOptions {
@@ -376,39 +380,42 @@ export function validateRouteWriteEntry(key: string, entry: RouteWriteValue): Ro
 	return normalizeWriteValue(key, entry);
 }
 
-/**
- * Write or clear (`null`) one route key (`main`, a side role, an agent/group, `use`, or `task.<job>`) at `scope`.
- * Validates every non-null value through `parseRouteTable` before delegating to the scope's writer.
- */
+/** Write or clear (`null`) one route key (`main`, a side role, an agent/group, `use`, or `task.<job>`) at `scope`. */
 export function setRoute(
 	scope: WritableRouteScope,
 	key: string,
 	entry: RouteWriteValue,
 	options: SetRouteOptions = {},
 ): void {
-	const value = validateRouteWriteEntry(key, entry);
-	if (scope === "session" || scope === "team") {
+	setRoutes(scope, { [key]: entry }, options);
+}
+
+/**
+ * Write several route keys at one scope. Every value is validated through `parseRouteTable` before anything is written,
+ * and a settings file takes them in one write, so either all of them land or none does.
+ */
+export function setRoutes(
+	scope: WritableRouteScope,
+	entries: Readonly<Record<string, RouteWriteValue>>,
+	options: SetRouteOptions = {},
+): void {
+	const routes = Object.fromEntries(
+		Object.entries(entries).map(([key, entry]) => [key, validateRouteWriteEntry(key, entry)]),
+	);
+	if (scope === "session" || scope === "team" || scope === "thread") {
 		const writer = activeWriter(scope, options.writers);
-		if (writer === undefined) throw new Error(`${scope} route scope is only available inside a running session`);
-		writer(key, value);
+		if (writer === undefined)
+			throw new Error(
+				scope === "thread"
+					? "thread route scope requires an active goal thread"
+					: `${scope} route scope is only available inside a running session`,
+			);
+		for (const [key, value] of Object.entries(routes)) writer(key, value);
 		return;
 	}
-	if (scope === "thread") {
-		const writer = activeWriter("thread", options.writers);
-		if (writer === undefined) throw new Error("thread route scope requires an active goal thread");
-		writer(key, value);
-		return;
-	}
-	if (scope === "user") {
-		const writer = activeWriter("user", options.writers);
-		if (writer === undefined) throw new Error("no user route writer is registered");
-		writer(key, value, options.cwd ?? process.cwd());
-		return;
-	}
-	const cwd = options.cwd ?? process.cwd();
 	const writer = activeWriter(scope, options.writers);
 	if (writer === undefined) throw new Error(`no ${scope} route writer is registered`);
-	writer(key, value, cwd);
+	writer(routes, options.cwd ?? process.cwd());
 }
 
 function tableNames(table: RouteTable, key: string): boolean {

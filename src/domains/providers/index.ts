@@ -121,6 +121,8 @@ export {
 } from "./resolver.js";
 export {
 	findSingleModelSwapWarnings,
+	type ModelFit,
+	modelFitFor,
 	planRoutes,
 	type RouteInventory,
 	type RouteInventoryAgent,

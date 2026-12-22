@@ -55,6 +55,7 @@ import {
 	keepRouteLayers,
 	type RouteEntryValue,
 	type RouteSetsRaw,
+	type RouteTableRaw,
 	registerRouteWriters,
 	validateRouteWriteEntry,
 } from "./route-layers.js";
@@ -2340,7 +2341,9 @@ export function writeProjectLocalRoutes(
 	});
 }
 
+const routeEntries = (routes: RouteTableRaw) => Object.entries(routes).map(([key, value]) => ({ key, value }));
+
 registerRouteWriters({
-	user: (key, value, cwd) => writeUserRoutes([{ key, value }], cwd),
-	"project.local": (key, value, cwd) => writeProjectLocalRoutes([{ key, value }], cwd),
+	user: (routes, cwd) => writeUserRoutes(routeEntries(routes), cwd),
+	"project.local": (routes, cwd) => writeProjectLocalRoutes(routeEntries(routes), cwd),
 });

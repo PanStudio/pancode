@@ -21,6 +21,7 @@ import {
 	type RouteUnusable,
 	type SetRouteOptions,
 	setRoute,
+	withJudgeTrust,
 } from "../../core/route-layers.js";
 import { canonicalizeRouteModelId, type RouteProbeSnapshot, routeProbeSnapshot } from "../../core/route-rows.js";
 import {
@@ -32,6 +33,7 @@ import {
 	type RouteEntry,
 	type RouteTable,
 	type RouteTarget,
+	routeKeys,
 } from "../../core/routes.js";
 import { acpFleetDefaultRefusal } from "../../core/runtime-vocabulary.js";
 import { safeResourceWrite } from "../../core/safe-resource-write.js";
@@ -923,6 +925,62 @@ export function planRoutes(options: PlanRoutesOptions): RoutePlan {
 	const declined = readDeclines(options.stateDir ?? pancodeStatePath());
 	const pendingProposals = result.proposals.filter((p) => !Object.hasOwn(declined, declineKey(p.role, p.target)));
 	return { ...result, main: resolvedMain, inventory, pendingProposals };
+}
+
+/** Whether a model can do a job, and how well it suits it, in a few words. */
+export interface ModelFit {
+	/** Why it cannot, or null when it can. */
+	readonly refusal: string | null;
+	readonly reason: string;
+	/** Lower suits the job better. */
+	readonly rank: number;
+}
+
+const TIER_WORDS: Readonly<Record<ModelTier, string>> = {
+	small: "small model",
+	standard: "mid-size model",
+	frontier: "top-class model",
+};
+
+/**
+ * How each model suits the roles of one job, from the inventory and the picks `plan` already holds. A job of several
+ * roles takes a model only when all of them can run on it.
+ */
+export function modelFitFor(
+	plan: RoutePlan,
+	roles: ReadonlyArray<RoleSpec>,
+	settings: Pick<RouteSettingsView, "connections">,
+): (target: RouteTarget) => ModelFit {
+	const unusable = withJudgeTrust(settings.connections, routeUnusableForInventory(plan.inventory));
+	const byId = new Map(plan.inventory.connections.map((conn) => [conn.id, conn]));
+	const role = roles[0];
+	const pickKey = role && routeKeys(role).find((key) => plan.table.routes[key] !== undefined);
+	const pick = pickKey === undefined ? undefined : plan.table.routes[pickKey]?.to[0];
+	return (target) => {
+		for (const spec of roles) {
+			const refusal = unusable(target, spec);
+			if (refusal !== null) return { refusal, reason: refusal, rank: Number.POSITIVE_INFINITY };
+		}
+		const conn = byId.get(target.connection);
+		const model = conn === undefined ? null : lookupExplicitInventoryModel(conn, target.model);
+		if (role === undefined || model === null) return { refusal: null, reason: "", rank: 99 };
+		const step = TIER_INDEX[model.tier] - TIER_INDEX[ROLE_WANT_TO_MODEL_TIER[role.wants]];
+		const special = role.images ? "reads images" : role.verbs.includes("embed") ? "makes embeddings" : null;
+		const size = step === 0 ? "right size" : step > 0 ? "larger than it needs" : "smaller than it wants";
+		const chosen =
+			typeof pick === "object" && pick.connection === target.connection && (pick.model ?? model.id) === model.id;
+		return {
+			refusal: null,
+			reason: [
+				...(chosen ? ["PanCode's pick"] : []),
+				special ?? `${TIER_WORDS[model.tier]}, ${size}`,
+				...(model.residency === "loaded" ? ["loaded now"] : []),
+			].join(", "),
+			rank: chosen
+				? 0
+				: 1 + (special === null ? tierDistance(role.wants, model.tier) * 2 : 0) + (model.residency === "loaded" ? 0 : 1),
+		};
+	};
 }
 
 /**

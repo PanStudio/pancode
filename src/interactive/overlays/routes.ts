@@ -13,7 +13,6 @@ import {
 	type WritableRouteScope,
 } from "../../core/route-layers.js";
 import {
-	activeRouteSet,
 	buildRouteRow,
 	buildRouteRows,
 	findRoleSpec,
@@ -25,6 +24,7 @@ import {
 	type RouteProbeState,
 	type RouteRow,
 	routeConnectionLookup,
+	setupInUse,
 } from "../../core/route-rows.js";
 import {
 	agentRole,
@@ -163,12 +163,15 @@ const SIDE_GROUP: RoleSpec = {
 
 type RowOptions = ReturnType<typeof routeTableOptions>;
 
-function routeSetPreviews(settings: Readonly<PancodeSettings>, options: RowOptions): RouteSetPreview[] {
+function routeSetPreviews(
+	settings: Readonly<PancodeSettings>,
+	options: RowOptions,
+	active: string | null,
+): RouteSetPreview[] {
 	const layers = routeLayersOf(settings);
 	const session = layers.find((layer) => layer.scope === "session");
 	const wider = layers.filter((layer) => layer.scope !== "session" && layer.scope !== "call");
 	const saved = wider.find((layer) => layer.set)?.set?.name;
-	const active = activeRouteSet(settings);
 	const agent = (id: string, fallback: RoleWant) =>
 		agentRole(id, options.agents?.find((item) => item.id === id)?.wants ?? fallback);
 	const roles: ReadonlyArray<{ spec: RoleSpec; optional: boolean }> = [
@@ -423,7 +426,7 @@ class RoutesOverlayView implements Component {
 
 	private renderTable(theme: PancodeTheme, width: number): string[] {
 		const settings = this.deps.getSettings();
-		const activeSet = activeRouteSet(settings);
+		const activeSet = setupInUse(settings, this.rows)?.name;
 		const summary = [
 			chip(theme, `${this.rows.length} roles`, "muted"),
 			...(activeSet ? [chip(theme, `set: ${activeSet}`, "accent")] : []),
@@ -551,7 +554,11 @@ class RoutesOverlayView implements Component {
 	}
 
 	private openUseMenu(): void {
-		const previews = routeSetPreviews(this.deps.getSettings(), this.rowOptions);
+		const previews = routeSetPreviews(
+			this.deps.getSettings(),
+			this.rowOptions,
+			setupInUse(this.deps.getSettings(), this.rows)?.name ?? null,
+		);
 		this.openSubMenu({
 			kind: "use",
 			heading: "Session route set",

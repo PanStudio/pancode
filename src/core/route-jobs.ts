@@ -1,0 +1,238 @@
+// SPDX-License-Identifier: LicenseRef-PanCode-1.0
+// SPDX-FileCopyrightText: 2026 Anthony Kougkas
+/**
+ * Who does what: the jobs PanCode gives to a model, in plain names and in the groups a person thinks in.
+ *
+ * Every surface that shows routes by job reads its names, its grouping and the plan of a save from here. The route keys
+ * and the resolver stay in `routes.ts`; this module only arranges what `route-rows.ts` resolved.
+ */
+
+import { type RouteSettingsView, type RouteTableRaw, routeLayersOf } from "./route-layers.js";
+import { type BuildRouteRowsOptions, buildRouteRow, buildRouteRows, type RouteRow } from "./route-rows.js";
+import { agentRole, MAIN_ROLE, type RoleSpec, type RouteScope, SIDE_ROLES } from "./routes.js";
+
+export type JobSection = "talk" | "agents" | "background";
+
+export const JOB_SECTIONS: ReadonlyArray<{ readonly id: JobSection; readonly label: string }> = [
+	{ id: "talk", label: "You talk to" },
+	{ id: "agents", label: "Your agents" },
+	{ id: "background", label: "Behind the scenes" },
+];
+
+/** Where a choice on the screen lands. The other writable levels stay reachable through clear. */
+export const JOB_LEVELS = [
+	{ scope: "session", label: "This session" },
+	{ scope: "project.local", label: "This folder" },
+	{ scope: "user", label: "Everywhere" },
+] as const;
+export type JobLevel = (typeof JOB_LEVELS)[number]["scope"];
+
+const SCOPE_WORDS: Readonly<Record<RouteScope, string>> = {
+	call: "the launch command",
+	session: "this session",
+	team: "this team",
+	thread: "this thread",
+	"project.local": "this folder",
+	project: "this folder's shared settings",
+	user: "everywhere",
+	default: "PanCode's own choice",
+};
+
+interface JobSpec {
+	readonly id: string;
+	readonly label: string;
+	readonly section: JobSection;
+	/** Agents of this latency class are the group's members. */
+	readonly agents?: RoleSpec["wants"];
+	/** Side roles that are the group's members; no route key covers exactly these, so a save names each. */
+	readonly roles?: ReadonlyArray<string>;
+}
+
+const JOB_SPECS: ReadonlyArray<JobSpec> = [
+	{ id: "main", label: "Main chat", section: "talk" },
+	{ id: "agents.fast", label: "Quick helpers", section: "agents", agents: "fast" },
+	{ id: "agents.balanced", label: "Builders", section: "agents", agents: "balanced" },
+	{ id: "agents.deep", label: "Deep thinkers", section: "agents", agents: "deep" },
+	{ id: "memory", label: "Memory", section: "background" },
+	{ id: "compaction", label: "Compaction", section: "background" },
+	{ id: "judge", label: "Safety judge", section: "background" },
+	{ id: "vision", label: "Image reading", section: "background" },
+	{ id: "embed", label: "Search by meaning", section: "background" },
+	{
+		id: "small",
+		label: "Small jobs",
+		section: "background",
+		roles: ["triage", "title", "suggest", "decide", "comms"],
+	},
+];
+
+const SMALL_JOB_LABELS: Readonly<Record<string, string>> = {
+	triage: "Message triage",
+	title: "Session titles",
+	suggest: "Next-prompt ideas",
+	decide: "Quick decisions",
+	comms: "Voice and phone",
+};
+
+/** One line of the screen: a job, or a group of jobs with its members. */
+export interface JobRow {
+	/** The route key the job answers to; `small` is a group without one. */
+	readonly id: string;
+	readonly label: string;
+	readonly section: JobSection;
+	/** What decides the job. For a group, what most of its members run on. */
+	readonly row: RouteRow;
+	readonly members: ReadonlyArray<JobRow>;
+	/** Members that run on another model than the group shows. */
+	readonly differ: number;
+}
+
+export interface JobTable {
+	readonly jobs: ReadonlyArray<JobRow>;
+	readonly covered: number;
+	readonly off: number;
+	readonly unrouted: number;
+	readonly models: number;
+	readonly rows: ReadonlyArray<RouteRow>;
+}
+
+/** The roles a job stands for when a model is checked against it. */
+export function jobRoles(job: JobRow): RoleSpec[] {
+	if (job.id === "small") return job.members.flatMap(jobRoles);
+	if (job.id === "main") return [MAIN_ROLE];
+	return [SIDE_ROLES.find((spec) => spec.id === job.id) ?? agentRole(job.id, job.row.wants)];
+}
+
+/** What most members run on. The group's own row speaks when no other target is more common. */
+function commonRow(own: RouteRow | null, members: ReadonlyArray<JobRow>): RouteRow {
+	const counts = new Map<string, number>();
+	for (const { row } of members) counts.set(row.targetText, (counts.get(row.targetText) ?? 0) + 1);
+	const most = Math.max(0, ...counts.values());
+	if (own !== null && (counts.get(own.targetText) ?? 0) === most) return own;
+	return members.find(({ row }) => counts.get(row.targetText) === most)?.row ?? (own as RouteRow);
+}
+
+export function buildJobTable(settings: RouteSettingsView, options: BuildRouteRowsOptions = {}): JobTable {
+	const rows = buildRouteRows(settings, options);
+	const leaf = (row: RouteRow, label: string, section: JobSection): JobRow => ({
+		id: row.role,
+		label,
+		section,
+		row,
+		members: [],
+		differ: 0,
+	});
+	const jobs = JOB_SPECS.flatMap((spec): JobRow[] => {
+		if (spec.agents === undefined && spec.roles === undefined) {
+			const row = rows.find((item) => item.role === spec.id);
+			return row === undefined ? [] : [leaf(row, spec.label, spec.section)];
+		}
+		const members = rows
+			.filter((row) =>
+				spec.agents !== undefined
+					? row.group === "agents" && row.wants === spec.agents && row.role !== spec.id
+					: spec.roles?.includes(row.role) === true,
+			)
+			.map((row) => leaf(row, SMALL_JOB_LABELS[row.role] ?? row.role, spec.section));
+		const own = spec.agents === undefined ? null : buildRouteRow(settings, agentRole(spec.id, spec.agents), options);
+		const row = commonRow(own, members);
+		const differ = members.filter((member) => member.row.targetText !== row.targetText).length;
+		return [{ id: spec.id, label: spec.label, section: spec.section, row, members, differ }];
+	});
+	const routed = rows.filter((row) => row.status === "routed" && row.target !== null);
+	return {
+		jobs,
+		rows,
+		covered: routed.length,
+		off: rows.filter((row) => row.status === "off").length,
+		unrouted: rows.filter((row) => row.status === "unrouted").length,
+		models: new Set(routed.map((row) => `${row.target?.connection}/${row.target?.model}`)).size,
+	};
+}
+
+/** "pinned for this session", or how many of a group are; null when neither the session nor the folder pins it. */
+export function jobPinWords(job: JobRow): string | null {
+	const rows = job.members.length > 0 ? job.members.map((member) => member.row) : [job.row];
+	const parts = (["session", "project.local"] as const).flatMap((scope) => {
+		const count = rows.filter((row) => row.origin?.scope === scope && row.origin.set === undefined).length;
+		if (count === 0) return [];
+		return [`${count === rows.length ? "" : `${count} `}pinned for ${SCOPE_WORDS[scope]}`];
+	});
+	return parts.length > 0 ? parts.join(", ") : null;
+}
+
+/** Where a row's model comes from, in words. */
+export function jobOriginWords(row: Pick<RouteRow, "origin">): string {
+	if (row.origin === null) return "no level names a model";
+	const { scope, set } = row.origin;
+	if (set !== undefined) return `from Setup ${set}, chosen for ${SCOPE_WORDS[scope]}`;
+	return scope === "default" ? SCOPE_WORDS.default : `set for ${SCOPE_WORDS[scope]}`;
+}
+
+export interface JobSavePlan {
+	/** One patch for the chosen level, written whole or not at all. */
+	readonly routes: RouteTableRaw;
+	/** The session's own pins the save takes over from, empty when the session is the level. */
+	readonly sessionClears: RouteTableRaw;
+	/** Pins already at the level that the save replaces. */
+	readonly replaced: number;
+}
+
+/**
+ * What a save of `target` for `jobs` writes at `level`. A group writes its key and drops its members' own pins there.
+ * A member the level's Setup names is written instead of dropped, because inside one level the Setup's own entry for a
+ * member beats the group key and the group would not move. A save for the folder or everywhere also ends this session's
+ * pins for the same jobs, as every other wider save does, so the choice is in effect.
+ */
+export function planJobSave(
+	settings: RouteSettingsView,
+	jobs: ReadonlyArray<JobRow>,
+	target: string,
+	level: JobLevel,
+): JobSavePlan {
+	const layers = routeLayersOf(settings, { includeDefault: false });
+	const own = (scope: RouteScope, key: string): boolean =>
+		layers.some((layer) => layer.scope === scope && Object.hasOwn(layer.table.routes, key));
+	const setNames = (key: string): boolean =>
+		layers.some(
+			(layer) => layer.scope === level && layer.set !== undefined && Object.hasOwn(layer.set.table.routes, key),
+		);
+	const routes: RouteTableRaw = {};
+	const touched = new Set<string>();
+	const covered = new Set<string>();
+	for (const job of jobs) {
+		for (const member of job.members) {
+			touched.add(member.id);
+			if (job.id !== "small") covered.add(member.id);
+			if (job.id === "small" || setNames(member.id)) routes[member.id] = target;
+			else if (own(level, member.id)) routes[member.id] = null;
+		}
+	}
+	for (const { id } of jobs) {
+		if (id === "small" || covered.has(id)) continue;
+		touched.add(id);
+		routes[id] = target;
+	}
+	const keys = [...touched];
+	return {
+		routes,
+		sessionClears:
+			level === "session" ? {} : Object.fromEntries(keys.filter((key) => own("session", key)).map((key) => [key, null])),
+		replaced: keys.filter((key) => own(level, key)).length,
+	};
+}
+
+/** The jobs of a finished save that a narrower level still decides, as one clause, or null when all of them moved. */
+export function jobSaveShadow(table: JobTable, saved: ReadonlyArray<JobRow>, target: string): string | null {
+	const ids = new Set(saved.flatMap((job) => (job.members.length > 0 ? job.members : [job]).map((item) => item.id)));
+	const losing = table.rows.filter(
+		(row) => ids.has(row.role) && row.targetText !== target && row.origin !== null && row.origin.scope !== "default",
+	);
+	const first = losing[0];
+	if (first === undefined) return null;
+	const labels = losing.map(
+		(row) => table.jobs.find((job) => job.id === row.role)?.label ?? SMALL_JOB_LABELS[row.role] ?? row.role,
+	);
+	const who = labels.length > 3 ? `${labels.slice(0, 3).join(", ")} and ${labels.length - 3} more` : labels.join(", ");
+	return `${who} still ${labels.length === 1 ? "uses" : "use"} ${first.targetText}, ${jobOriginWords(first)}`;
+}

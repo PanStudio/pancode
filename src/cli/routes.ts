@@ -27,6 +27,9 @@ import {
 	planWithInferredMain,
 	type RouteRow,
 	routeConnectionLookup,
+	type SetupInUse,
+	setupInUse,
+	setupWords,
 } from "../core/route-rows.js";
 import { formatRouteTarget, parseRouteTable, ROLE_WANTS, SIDE_ROLES } from "../core/routes.js";
 import { safeResourceWrite } from "../core/safe-resource-write.js";
@@ -171,7 +174,10 @@ function writeProjectRoute(key: string, value: RouteEntryValue | null, cwd: stri
 }
 
 const writeRouteAtScope = (scope: WritableRouteScope, key: string, value: RouteEntryValue | null, cwd: string): void =>
-	setRoute(scope, key, value, { cwd, ...(scope === "project" ? { writers: { project: writeProjectRoute } } : {}) });
+	setRoute(scope, key, value, {
+		cwd,
+		...(scope === "project" ? { writers: { project: () => writeProjectRoute(key, value, cwd) } } : {}),
+	});
 
 const ROUTES_LIVE_PROBE_TIMEOUT_MS = 3_000;
 
@@ -229,7 +235,7 @@ async function withRouteEnv(
 
 function formatTable(
 	rows: ReadonlyArray<RouteRow>,
-	activeSet: string | null,
+	setup: SetupInUse | null,
 	isTty = process.stdout.isTTY === true,
 ): string {
 	const dataText = (r: RouteRow): string => (r.dataClass !== undefined ? dataClassWord(r.dataClass) : "");
@@ -264,7 +270,7 @@ function formatTable(
 		? `${column("ROLE", roleW - 2)}  ${column("TARGET", targetW - 2)}  ${column("DATA", dataW - 2)}  ${column("SOURCE", originW - 2)}  STATE`
 		: `${column("ROLE", roleW - 2)}  ${column("TARGET", targetW - 2)}  ${column("SOURCE", originW - 2)}  STATE`;
 	return `${[
-		...(activeSet !== null ? [`Active route set: ${activeSet}`] : []),
+		...(setup !== null ? [`Setup: ${setupWords(setup)}`] : []),
 		header,
 		...rows.map((r) =>
 			(showData
@@ -579,7 +585,7 @@ export async function runRoutesCommand(args: ReadonlyArray<string>, cwd = proces
 			}
 			const snapshot = buildRouteTableSnapshot(env.settings, options);
 			if (json) writeJson(process.stdout, jsonDocument(snapshot));
-			else process.stdout.write(formatTable(snapshot.rows, snapshot.activeSet));
+			else process.stdout.write(formatTable(snapshot.rows, setupInUse(env.settings, snapshot.rows)));
 			return EXIT_CODES.success;
 		},
 		{ live: whyRole === undefined },

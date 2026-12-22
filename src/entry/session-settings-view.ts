@@ -595,11 +595,10 @@ export function createSessionSettingsView(deps: SessionSettingsViewDeps) {
 	};
 	const writeSavedRoute = (
 		persist: (mutator: SettingsMutator, source: ConfigChangeSource) => void,
-		key: string,
-		value: RouteEntryValue | null,
+		routes: Record<string, RouteEntryValue | null>,
 	): void =>
-		withExplicitMainSave(routesPatchEditsMain({ [key]: value }, getCurrentSettings().routeSets), () =>
-			persist((saved) => applyRoutesPatchToSaved(saved, { routes: { [key]: value } }), "slash-command"),
+		withExplicitMainSave(routesPatchEditsMain(routes, getCurrentSettings().routeSets), () =>
+			persist((saved) => applyRoutesPatchToSaved(saved, { routes }), "slash-command"),
 		);
 	const publishSessionSettingsChange = (previous: PancodeSettings, source: ConfigChangeSource): void => {
 		const sessionId = session?.current()?.id;
@@ -626,8 +625,8 @@ export function createSessionSettingsView(deps: SessionSettingsViewDeps) {
 				if (host === undefined) throw new Error("team routes need a running session with agent mail");
 				host.setTeamRoute(key, value);
 			},
-			user: (key, value) => writeSavedRoute(persistSavedMutation, key, value),
-			"project.local": (key, value) => writeSavedRoute(persistProjectMutation, key, value),
+			user: (routes) => writeSavedRoute(persistSavedMutation, routes),
+			"project.local": (routes) => writeSavedRoute(persistProjectMutation, routes),
 		});
 		onDrain(() => {
 			unregisterRouteWriters();
