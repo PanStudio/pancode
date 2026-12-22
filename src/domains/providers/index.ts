@@ -105,7 +105,6 @@ export {
 	type AppliedThinking,
 	type ResolvedThinkingCapability,
 	resolveModelRuntimeCapabilitiesForModel,
-	resolveModelRuntimeCapabilitiesForProviders,
 	thinkingEffectNote,
 	thinkingLevelDisplayWord,
 } from "./model-runtime-capabilities.js";
@@ -146,6 +145,8 @@ export {
 	type RuntimeCapabilityDecision,
 	type RuntimeConnectionSnapshot,
 	type RuntimeResolutionDiagnostic,
+	resolveModelRuntimeCapabilitiesForProviders,
+	resolveRouteLimits,
 	resolveRuntimeConnection,
 	runtimeConnectionSnapshot,
 	runtimeResolutionWarnings,

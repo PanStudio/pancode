@@ -3,8 +3,8 @@
 import { rememberRecentModel } from "../core/recent-models.js";
 import type { ProvidersContract } from "../domains/providers/contract.js";
 import { isOrchestratorEligibleRuntime } from "../domains/providers/eligibility.js";
-import { resolveModelRuntimeCapabilitiesForProviders } from "../domains/providers/model-runtime-capabilities.js";
 import { runtimeNotRegistered } from "../domains/providers/runtime-not-registered.js";
+import { resolveModelRuntimeCapabilitiesForProviders } from "../domains/providers/runtime-resolution.js";
 import type { ThinkingLevel } from "../domains/providers/types/capability-flags.js";
 
 export function clampThinkingLevel(

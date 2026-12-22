@@ -431,6 +431,90 @@ function modelCapabilitiesFor(
 	};
 }
 
+/**
+ * The window and output limit resolution gives this route, 0 where nothing reports one. No runtime default stands in,
+ * so these are also the limits the reasoning-probe cache is keyed on: `doctor --deep` writes and every reader looks
+ * under the same ones.
+ */
+export function resolveRouteLimits(
+	connection: ConnectionDescriptor,
+	status: Pick<
+		ConnectionStatus,
+		"connection" | "probeCapabilities" | "probeModelCapabilities" | "probeModelId" | "discoveredModelStates"
+	> & { health?: ConnectionStatus["health"] },
+	runtime: RuntimeDescriptor,
+	wireModelId: string,
+	knowledgeBase: KnowledgeBase | null,
+): {
+	contextWindowDetails: ContextWindowDetails;
+	maxOutputTokensField: ResolvedNumericField;
+	limits: Pick<CapabilityFlags, "contextWindow" | "maxTokens">;
+} {
+	const modelProbe = probeCapabilitiesForModel(status, wireModelId);
+	const observedAt = status.health?.lastCheckAt ?? null;
+	// Discovery's per-model loaded window, which the probe capabilities cannot
+	// carry: `probeCapabilitiesForModel` answers for the connection's default model
+	// and reports a window without saying whether it is the one being served.
+	const loadedContextWindow = loadedContextWindowForModel(status, wireModelId);
+	const contextWindowDetails = resolveContextWindowDetails(
+		connection,
+		runtime,
+		wireModelId,
+		knowledgeBase,
+		modelProbe?.contextWindow ?? null,
+		loadedContextWindow,
+		contextSlotsForModel(status, wireModelId),
+		modelProbe?.contextWindow !== undefined ? observedAt : null,
+		loadedContextWindow !== null ? observedAt : null,
+		status.discoveredModelStates?.[wireModelId]?.modelMaxContextLength ?? null,
+		observedAt,
+	);
+	const maxOutputTokensField = resolveMaxOutputTokensField(
+		connection,
+		runtime,
+		wireModelId,
+		knowledgeBase,
+		modelProbe?.maxTokens,
+		observedAt,
+	);
+	return {
+		contextWindowDetails,
+		maxOutputTokensField,
+		limits: {
+			contextWindow: contextWindowDetails.effectiveContextWindow,
+			maxTokens: maxOutputTokensField.value ?? 0,
+		},
+	};
+}
+
+/** The thinking and request controls a surface shows for a configured route, without resolving the route itself. */
+export function resolveModelRuntimeCapabilitiesForProviders(
+	providers: ProvidersContract,
+	connectionId: string | null | undefined,
+	wireModelId: string | null | undefined,
+	configuredThinkingLevel?: ThinkingLevel,
+): ResolvedModelRuntimeCapabilities | null {
+	const id = connectionId?.trim();
+	const status = id ? providers.list().find((entry) => entry.connection.id === id) : undefined;
+	if (!id || !status) return null;
+	const { connection, runtime } = status;
+	const modelId = wireModelId?.trim() || connection.defaultModel?.trim() || "";
+	const detectedReasoning =
+		modelId && typeof providers.getDetectedReasoning === "function" ? providers.getDetectedReasoning(id, modelId) : null;
+	const capabilities = resolveModelCapabilities(status, modelId, providers.knowledgeBase, { detectedReasoning });
+	return resolveConnectionRuntimeCapabilities(
+		connection,
+		runtime ?? { id: connection.runtime, apiFamily: null },
+		modelId,
+		capabilities,
+		providers.knowledgeBase,
+		configuredThinkingLevel,
+		runtime
+			? { probeLimits: resolveRouteLimits(connection, status, runtime, modelId, providers.knowledgeBase).limits }
+			: {},
+	);
+}
+
 export function resolveRuntimeConnection(
 	providers: ProvidersContract,
 	input: ResolveRuntimeConnectionInput,
@@ -503,37 +587,15 @@ export function resolveRuntimeConnection(
 
 	const requestedThinkingLevel = input.requestedThinkingLevel ?? "off";
 	const capabilityResolution = modelCapabilitiesFor(providers, status, wireModelId);
-	const capabilities: CapabilityFlags = { ...capabilityResolution.capabilities };
 	const modelProbe = probeCapabilitiesForModel(status, wireModelId);
-	const probedContextWindow = modelProbe?.contextWindow ?? null;
-	// Discovery's per-model loaded window, which the probe capabilities cannot
-	// carry: `probeCapabilitiesForModel` answers for the connection's default model
-	// and reports a window without saying whether it is the one being served.
-	const observedLoadedContextWindow = loadedContextWindowForModel(status, wireModelId);
-	const loadedContextWindow = observedLoadedContextWindow;
-	const contextWindowDetails = resolveContextWindowDetails(
+	const { contextWindowDetails, maxOutputTokensField, limits } = resolveRouteLimits(
 		connection,
+		status,
 		runtime,
 		wireModelId,
 		providers.knowledgeBase,
-		probedContextWindow,
-		loadedContextWindow,
-		contextSlotsForModel(status, wireModelId),
-		modelProbe?.contextWindow !== undefined ? (status.health?.lastCheckAt ?? null) : null,
-		observedLoadedContextWindow !== null ? (status.health?.lastCheckAt ?? null) : null,
-		status.discoveredModelStates?.[wireModelId]?.modelMaxContextLength ?? null,
-		status.health?.lastCheckAt ?? null,
 	);
-	capabilities.contextWindow = contextWindowDetails.effectiveContextWindow;
-	const maxOutputTokensField = resolveMaxOutputTokensField(
-		connection,
-		runtime,
-		wireModelId,
-		providers.knowledgeBase,
-		modelProbe?.maxTokens,
-		status.health?.lastCheckAt ?? null,
-	);
-	capabilities.maxTokens = maxOutputTokensField.value ?? 0;
+	const capabilities: CapabilityFlags = { ...capabilityResolution.capabilities, ...limits };
 	if (contextWindowDetails.provenanceNotice) {
 		// Keep the unknown state visible during execution: the server will be
 		// the first authority to reject a request that exceeds its limit.
@@ -701,6 +763,7 @@ function withRequestControls(
 		connection.requestedThinkingLevel,
 		{
 			model,
+			probeLimits: connection.capabilities,
 			...(connection.modelRuntime.quirks ? { fallbackQuirks: connection.modelRuntime.quirks } : {}),
 			...(connection.modelRuntime.family ? { fallbackFamily: connection.modelRuntime.family } : {}),
 		},
