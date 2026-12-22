@@ -38,7 +38,7 @@ import { dispatchRoleFacts } from "./dispatch-gate-runs.js";
 import { currentProcessLease, ownerIsAlive } from "./process-lease.js";
 import { measureCommitsInTurn } from "./verify/measure-commit.js";
 import { formatGain, gainMoves, PAIRED_TRIALS, type PairedGain, pairedGain } from "./verify/paired-grade.js";
-import { git } from "./worktree-git.js";
+import { git, gitFailureReason } from "./worktree-git.js";
 
 type ContestLimits = Pick<ContestSettings, "deadlineAt" | "costCapUsd">;
 
@@ -232,8 +232,31 @@ export async function resumeContest(input: ContestRun & { id: string; limits?: C
 			else await settleRecoveredCompeteDecision(root, group, null);
 			await closeCollective(id, last.id, true);
 		}
+		// The process may have ended after it recorded a result and before it moved the branch.
+		const results = contest.rounds.filter((each) => each.kept !== undefined || each.vote !== undefined);
+		for (const { round, kept, vote } of settings.form === "climb" ? results.slice(-1) : results)
+			moveBranch(contest, round, vote?.commit ?? kept?.commit, input.report);
 		await runRounds(input, { ...contest, settings }, base, select);
 	});
+}
+
+/**
+ * Put what a round's record or its vote keeps on the round's branch, which a climb's rounds share. Git refuses while a
+ * worktree has that branch checked out; the result is on record by then, so `report` hears it and the contest goes on.
+ */
+function moveBranch(
+	{ id, settings }: Pick<ContestView, "id" | "settings">,
+	round: number,
+	commit: string | undefined,
+	report: ContestRun["report"],
+): void {
+	if (commit === undefined) return;
+	const branch = settings.form === "climb" ? `pancode/climb/${id}` : `pancode/arena/${id}/${round}`;
+	try {
+		git(settings.root, ["branch", "--force", branch, commit]);
+	} catch (error) {
+		report(`${branch} did not move to round ${round}'s result ${commit}: ${gitFailureReason(error, "git refused")}`);
+	}
 }
 
 /** The compete group of a round, as `runCompete` names it in the collective's origin. */
@@ -332,10 +355,6 @@ async function runRounds(
 		});
 		if (outcome.stopped === true) return false;
 		const { kept, winner } = outcome;
-		if (kept !== undefined) {
-			git(root, ["branch", "--force", climb ? `pancode/climb/${id}` : `pancode/arena/${id}/${round}`, kept.commit]);
-			if (climb) result = kept.commit;
-		}
 		const detail =
 			kept !== undefined
 				? `kept candidate ${winner?.index}${kept.gain !== undefined ? ` ${formatGain(kept.gain)}` : ""}`
@@ -348,6 +367,8 @@ async function runRounds(
 			spentUsd: spent(),
 		});
 		report(`round ${round} of ${settings.rounds}: ${detail}`);
+		moveBranch(contest, round, kept?.commit, report);
+		if (climb && kept !== undefined) result = kept.commit;
 		return true;
 	};
 
@@ -402,7 +423,7 @@ export async function voteContest(input: {
 	const { id, round, candidate } = input;
 	return holdContest(id, undefined, async (ledger, contest) => {
 		if (contest === null) throw new Error(`there is no contest ${id}`);
-		const { root, pick, owner } = contest.settings;
+		const { pick, owner } = contest.settings;
 		// Two processes writing one ledger would fence the one that runs the contest.
 		if (owner.pid !== process.pid) refuseWhileRunning(contest, "; vote there");
 		const played = contest.rounds.find((each) => each.round === round);
@@ -421,6 +442,8 @@ export async function voteContest(input: {
 			throw new Error(`candidate ${candidate} of round ${round} failed ${submission.check.id} and cannot win`);
 		const { commit } = submission;
 		await append(ledger, { act: "vote", round, member, commit }, collective.id);
-		git(root, ["branch", "--force", `pancode/arena/${id}/${round}`, commit]);
+		moveBranch(contest, round, commit, (refused) => {
+			throw new Error(`the vote counts, but ${refused}`);
+		});
 	});
 }
