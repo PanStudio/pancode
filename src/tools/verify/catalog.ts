@@ -708,7 +708,11 @@ export function packageDeclaredCheck(
  * check's cwd and as written), the reference and baseline files, and a reproduce check's pinned inputs. When
  * `canonicalRoot` is provided, absolute paths inside it are normalized to repository-relative paths too.
  */
-export function pathsNamedByCheck(check: DeclaredCheck, canonicalRoot?: string): string[] {
+export function pathsNamedByCheck(
+	check: Pick<DeclaredCheck, "command" | "cwd"> &
+		Partial<Pick<DeclaredCheck, "numeric" | "perf" | "reproduce" | "browser">>,
+	canonicalRoot?: string,
+): string[] {
 	const base = check.cwd === "." ? "" : check.cwd;
 	const named = new Set<string>();
 	const add = (raw: string): void => {

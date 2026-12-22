@@ -576,7 +576,7 @@ function ignoredInCheckout(root: string, paths: ReadonlyArray<string>): Set<stri
  */
 export function candidateVerification(
 	root: string,
-	worktree: CandidateWorktree,
+	worktree: Pick<CandidateWorktree, "path">,
 	checks: ReadonlyArray<ResolvedVerificationCheck>,
 ): Required<Pick<DispatchRequest, "resolvedVerification" | "candidateWorktree">> {
 	const underRoot = (path: string): boolean => !relativePathEscapes(relative(root, path));
