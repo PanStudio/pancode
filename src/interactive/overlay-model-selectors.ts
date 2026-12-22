@@ -14,6 +14,7 @@ import type { InteropProposal } from "../domains/interop/index.js";
 import type { ProvidersContract, RouteInventoryAgent } from "../domains/providers/index.js";
 import {
 	modelFitFor,
+	noModelWords,
 	pickerEntries,
 	resolveModelRuntimeCapabilitiesForProviders,
 	warmPickerRows,
@@ -453,6 +454,7 @@ export function createOverlayModelSelectors(deps: OverlayModelSelectorsDeps): Ov
 			requireTools: false,
 			allowAllRuntimes: job.id !== "main",
 			fit: () => modelFitFor(currentRoutePlan(routeSources(getSettings)), jobRoles(job), getSettings()),
+			noModel: noModelWords(jobRoles(job)),
 			...(currentRef ? { initialSelection: currentRef } : {}),
 			onSelect: (ref) => {
 				skipCloseRefresh = true;

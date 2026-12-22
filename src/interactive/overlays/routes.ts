@@ -5,6 +5,7 @@
 import type { PancodeSettings } from "../../core/config.js";
 import {
 	buildJobTable,
+	commonPinLevel,
 	JOB_SECTIONS,
 	type JobLevel,
 	type JobRow,
@@ -12,6 +13,7 @@ import {
 	jobOriginWords,
 	jobPinWords,
 	levelWords,
+	type PinLevel,
 } from "../../core/route-jobs.js";
 import {
 	attachRouteLayers,
@@ -510,13 +512,13 @@ class RoutesOverlayView implements Component {
 		return `${theme.style("activeModelIdentity", name, { bold: selected })}${theme.fg("annotation", suffix)}`;
 	}
 
-	private notesCell(theme: PancodeTheme, job: JobRow, width: number): string {
-		const pins = jobPinWords(job);
+	private notesCell(theme: PancodeTheme, job: JobRow, width: number, common: PinLevel | null): string {
+		const pins = jobPinWords(job, common);
 		const trouble = job.row.state === null ? undefined : TROUBLE[job.row.state];
 		const sep = theme.fg("annotation", ` ${GLYPH.sep} `);
 		const facts = [
 			...(pins !== null ? [theme.fg("accent", pins)] : []),
-			...(job.differ > 0 ? [theme.fg("warning", `${job.differ} differ`)] : []),
+			...(job.differ > 0 ? [theme.fg("warning", `${job.differ} differ${job.differ === 1 ? "s" : ""}`)] : []),
 			...(trouble !== undefined ? [theme.fg("warning", trouble)] : []),
 		].join(sep);
 		if (job.members.length === 0 || this.open.has(job.id)) return facts;
@@ -552,11 +554,14 @@ class RoutesOverlayView implements Component {
 		const { table } = this;
 		const plural = (count: number, noun: string): string => `${count} ${noun}${count === 1 ? "" : "s"}`;
 		const setup = setupInUse(this.deps.getSettings(), table.rows);
+		const common = commonPinLevel(table.rows);
+		const marked = table.jobs.some((job) => jobPinWords(job, common) !== null);
 		const summary = [
 			`${plural(table.covered, "job")} covered`,
 			`${plural(table.models, "model")} used`,
 			`${table.off} off`,
 			...(table.unrouted > 0 ? [`${table.unrouted} without a model`] : []),
+			...(common !== null ? [`${marked ? "mostly" : "all"} pinned ${levelWords(common)}`] : []),
 			...(setup !== null ? [`Setup: ${setupWords(setup)}`] : []),
 		].join(` ${GLYPH.sep} `);
 		const items = this.items();
@@ -584,7 +589,7 @@ class RoutesOverlayView implements Component {
 				: theme.fg(member ? "annotation" : "body", labelOf(job));
 			lines.push(
 				truncateToWidth(
-					`${padAnsi(`${cursor}${theme.fg("annotation", fold)}${name}`, labelWidth, GLYPH.ellipsis)}${padAnsi(this.modelCell(theme, job.row, modelWidth - 2, selected), modelWidth, GLYPH.ellipsis)}${this.notesCell(theme, job, width - labelWidth - modelWidth)}`,
+					`${padAnsi(`${cursor}${theme.fg("annotation", fold)}${name}`, labelWidth, GLYPH.ellipsis)}${padAnsi(this.modelCell(theme, job.row, modelWidth - 2, selected), modelWidth, GLYPH.ellipsis)}${this.notesCell(theme, job, width - labelWidth - modelWidth, common)}`,
 					width,
 					GLYPH.ellipsis,
 				),

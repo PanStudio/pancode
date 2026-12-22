@@ -123,6 +123,7 @@ export {
 	findSingleModelSwapWarnings,
 	type ModelFit,
 	modelFitFor,
+	noModelWords,
 	planRoutes,
 	type RouteInventory,
 	type RouteInventoryAgent,

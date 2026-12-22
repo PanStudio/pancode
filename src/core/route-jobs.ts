@@ -146,7 +146,7 @@ export function buildJobTable(settings: RouteSettingsView, options: BuildRouteRo
 		covered: routed.length,
 		off: rows.filter((row) => row.status === "off").length,
 		unrouted: rows.filter((row) => row.status === "unrouted").length,
-		models: new Set(routed.map((row) => `${row.target?.connection}/${row.target?.model}`)).size,
+		models: new Set(routed.map((row) => row.target?.model ?? row.target?.connection)).size,
 	};
 }
 
@@ -154,16 +154,42 @@ export function buildJobTable(settings: RouteSettingsView, options: BuildRouteRo
 export const levelWords = (scope: RouteScope): string =>
 	scope === "user" ? SCOPE_WORDS.user : `for ${SCOPE_WORDS[scope]}`;
 
-/** "pinned for this session", or how many of a group are; null when neither the session nor the folder pins it. */
-export function jobPinWords(job: JobRow): string | null {
+const PIN_LEVELS = ["session", "project.local"] as const;
+export type PinLevel = (typeof PIN_LEVELS)[number];
+
+const pinLevelOf = ({ origin }: RouteRow): PinLevel | null =>
+	PIN_LEVELS.find((scope) => origin?.scope === scope && origin.set === undefined) ?? null;
+
+/** The level that pins most jobs, which a list says once instead of on every row; null when no level does. */
+export function commonPinLevel(rows: ReadonlyArray<RouteRow>): PinLevel | null {
+	const decided = rows.filter((row) => row.origin !== null);
+	return (
+		PIN_LEVELS.find((level) => decided.filter((row) => pinLevelOf(row) === level).length * 2 > decided.length) ?? null
+	);
+}
+
+/**
+ * "pinned for this session", or how many of a group are; null when neither the session nor the folder pins it. With a
+ * `common` level, the jobs pinned there go unsaid and the others say where their model comes from.
+ */
+export function jobPinWords(job: JobRow, common: PinLevel | null = null): string | null {
 	const rows = job.members.length > 0 ? job.members.map((member) => member.row) : [job.row];
-	const parts = (["session", "project.local"] as const).flatMap((scope) => {
-		const count = rows.filter((row) => row.origin?.scope === scope && row.origin.set === undefined).length;
-		if (count === 0) return [];
-		return [`${count === rows.length ? "" : `${count} `}pinned ${levelWords(scope)}`];
-	});
+	const counts = new Map<string, number>();
+	for (const level of [...PIN_LEVELS, null]) {
+		if (level === common) continue;
+		for (const row of rows) {
+			if (row.origin === null || pinLevelOf(row) !== level) continue;
+			const words = level === null ? jobOriginWords(row) : `pinned ${levelWords(level)}`;
+			counts.set(words, (counts.get(words) ?? 0) + 1);
+		}
+	}
+	const parts = [...counts].map(([words, count]) => (count === rows.length ? words : `${count} ${words}`));
 	return parts.length > 0 ? parts.join(", ") : null;
 }
+
+/** A refusal without the connection or model it opens on, for a line that already names both. */
+export const shortRefusal = (refusal: string): string =>
+	refusal.replace(/^(?:connection|model) \S+ (?:\([^)]*\) )?/u, "");
 
 /** Where a row's model comes from, in words. */
 export function jobOriginWords(row: Pick<RouteRow, "origin">): string {

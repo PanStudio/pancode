@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import type { PancodeSettings } from "../../core/config.js";
 import { tierPolicy, tierRevision } from "../../core/presentation-tier.js";
+import { shortRefusal } from "../../core/route-jobs.js";
 import { mainRoute } from "../../core/route-layers.js";
 import type { RouteTarget } from "../../core/routes.js";
 import { filterPickerRows } from "../../core/views/model-picker.js";
@@ -67,6 +68,8 @@ export interface OpenModelOverlayDeps {
 	allowAllRuntimes?: boolean;
 	/** The picker chooses a model for one job: every model shows, the ones that suit it first, each with why. */
 	fit?: () => (ref: RouteTarget) => ModelFit;
+	/** What to say when no model can do that job. */
+	noModel?: string;
 }
 
 /** Order the rows by how well they suit the job and carry each one's reason; those that cannot do it come last. */
@@ -76,7 +79,7 @@ function rowsForJob(result: ModelItemsResult, fitOf: (ref: RouteTarget) => Model
 		const { refusal, reason, rank } = fitOf({ connection: row.connection, model: row.model, thinkingLevel: null });
 		const why = refusal ?? (row.selectable ? null : (row.refusal ?? "cannot do this job"));
 		if (why === null) return { row: { ...row, fit: reason }, rank };
-		return { row: { ...row, fit: why, selectable: false, refusal: why }, rank: Number.POSITIVE_INFINITY };
+		return { row: { ...row, fit: shortRefusal(why), selectable: false, refusal: why }, rank: Number.POSITIVE_INFINITY };
 	});
 	// Infinity minus Infinity is NaN, which a sort treats as equal only through this comparison.
 	rated.sort((a, b) => (a.rank === b.rank ? 0 : a.rank < b.rank ? -1 : 1));
@@ -154,6 +157,7 @@ function renderModelOverlayLines(input: {
 	refreshing?: ModelRefreshScope | null;
 	refreshError?: RuntimeResolutionDiagnostic | null;
 	selectionError?: string | null;
+	noModel?: string | undefined;
 	switchCost?: (ref: ModelSelection) => string | null;
 	selectedThinkingLevel?: ThinkingLevel;
 	thinkingChosen?: boolean;
@@ -187,6 +191,10 @@ function renderModelOverlayLines(input: {
 	const mode = searching ? `${viewLabel} ${GLYPH.sep} "${query}"` : viewLabel;
 	const detailDepth = tierPolicy().pickerDetail;
 	const lines = [summaryLine(input.summary, mode, selectableFiltered, active, width)];
+	if (input.noModel !== undefined && !input.rows.some((row) => row.selectable)) {
+		const down = input.rows.some((row) => !row.available) ? " One that is unavailable now may do it." : "";
+		lines.push(...wrapTextWithAnsi(theme.fg("warning", `${input.noModel}${down}`), width));
+	}
 	if (input.summary.newerModelNotice) {
 		lines.push(...wrapTextWithAnsi(theme.fg("annotation", input.summary.newerModelNotice), width).slice(0, 1));
 	}
@@ -319,12 +327,11 @@ export class ModelOverlayView implements Component, RowBudgetedBody {
 		private readonly onClose: () => void,
 		private readonly refreshActions: ModelRefreshActions = {},
 		private readonly turnEffect?: () => string | null,
-		private readonly extras: Pick<OpenModelOverlayDeps, "onSave" | "switchCost"> & {
+		private readonly extras: Pick<OpenModelOverlayDeps, "onSave" | "switchCost" | "noModel"> & {
 			activeThinkingLevel?: ThinkingLevel | null;
-			forJob?: boolean;
 		} = {},
 	) {
-		this.showAll = extras.forJob === true;
+		this.showAll = extras.noModel !== undefined;
 		this.rows = [...rows];
 		this.summary = summary;
 	}
@@ -586,6 +593,7 @@ export class ModelOverlayView implements Component, RowBudgetedBody {
 			refreshing: this.refreshing,
 			refreshError: this.refreshError,
 			selectionError: this.selectionError,
+			noModel: this.extras.noModel,
 			preFiltered: { allCount, matches, hidden, selectableFiltered },
 			...(selectedThinkingLevel !== undefined ? { selectedThinkingLevel } : {}),
 			...(thinkingChosen ? { thinkingChosen: true } : {}),
@@ -599,7 +607,7 @@ export class ModelOverlayView implements Component, RowBudgetedBody {
 
 	/** While a query is typed, s, r, R and * type into it, and Esc clears it instead of closing. */
 	railHint(innerWidth: number): string {
-		const use: HintEntry = this.extras.forJob
+		const use: HintEntry = this.extras.noModel
 			? { key: "Enter", verb: "choose" }
 			: { key: "Enter", verb: "use this session", short: "use" };
 		const thinking: HintEntry[] =
@@ -762,7 +770,7 @@ export function openModelOverlay(tui: TUI, deps: OpenModelOverlayDeps): OverlayH
 			...(deps.onSave ? { onSave: deps.onSave } : {}),
 			...(deps.switchCost ? { switchCost: deps.switchCost } : {}),
 			...(activeThinkingLevel !== null ? { activeThinkingLevel } : {}),
-			...(deps.fit ? { forJob: true } : {}),
+			...(deps.noModel !== undefined ? { noModel: deps.noModel } : {}),
 		},
 	);
 	if (deps.initialSelection) view.setSelectedValue(deps.initialSelection);

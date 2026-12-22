@@ -6,7 +6,7 @@
  */
 
 import type { ThinkingLevel } from "../../core/defaults.js";
-import { JOB_LEVELS, type JobLevel, type JobRow } from "../../core/route-jobs.js";
+import { JOB_LEVELS, type JobLevel, type JobRow, shortRefusal } from "../../core/route-jobs.js";
 import type { Component, OverlayHandle, TUI } from "../../engine/tui.js";
 import { getKeybindings, matchesKey, truncateToWidth, visibleWidth, wrapTextWithAnsi } from "../../engine/tui.js";
 import { localKey } from "../keyboard-owner.js";
@@ -101,13 +101,14 @@ class JobCardView implements Component {
 			appliesToLine(theme, this.level, room),
 			...win.window.map((job, offset) => {
 				const selected = win.start + offset === this.index;
-				const able = this.deps.refusal(job) === null;
+				const refusal = this.deps.refusal(job);
+				const able = refusal === null;
 				const box = this.ticks.has(job.id) ? theme.fg("success", "[x]") : theme.fg("annotation", able ? "[ ]" : " - ");
 				const name = selected
 					? theme.style("accent", job.label, { bold: true })
 					: theme.fg(able ? "body" : "annotation", job.label);
 				const cursor = selected ? theme.fg("accent", `${GLYPH.cursor} `) : "  ";
-				const now = theme.fg("annotation", able ? `now ${job.row.targetText}` : "cannot do it");
+				const now = theme.fg("annotation", able ? `now ${job.row.targetText}` : shortRefusal(refusal));
 				return truncateToWidth(`${padAnsi(`${cursor}${box} ${name}`, labelWidth)} ${now}`, room, GLYPH.ellipsis);
 			}),
 			...(notes.length > 0 ? ["", ...notes] : []),

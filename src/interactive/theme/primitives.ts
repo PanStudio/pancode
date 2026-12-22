@@ -513,8 +513,11 @@ export interface TableColumn {
 	max?: number;
 	/** Columns with a lower priority are dropped first. The highest-priority column is never dropped. */
 	priority?: number;
-	/** This column wraps instead of clipping. At most one column should. */
-	wrap?: boolean;
+	/**
+	 * This column gives way first, down to `min`: `true` wraps its text, `"cut"` ends it on an ellipsis and gives up
+	 * the other columns before it goes under `min`. At most one column should.
+	 */
+	wrap?: boolean | "cut";
 	tone?: Tone;
 }
 
@@ -575,7 +578,7 @@ function resolveTableLayout(spec: TableSpec, width: number): { live: TableLive[]
 		return true;
 	};
 	const shrinkWrapping = (): boolean => {
-		const wrapping = live.find((item) => item.column.wrap === true);
+		const wrapping = live.find((item) => item.column.wrap);
 		if (wrapping === undefined) return false;
 		const floor = Math.max(4, wrapping.column.min ?? 8);
 		if (wrapping.width <= floor) return false;
@@ -583,10 +586,11 @@ function resolveTableLayout(spec: TableSpec, width: number): { live: TableLive[]
 		return true;
 	};
 	const regrowWrapping = (): void => {
-		const wrapping = live.find((item) => item.column.wrap === true);
+		const wrapping = live.find((item) => item.column.wrap);
 		if (wrapping === undefined) return;
 		const others = total() - wrapping.width;
-		wrapping.width = Math.max(1, Math.min(wrapping.natural, safe - others));
+		const least = wrapping.column.wrap === "cut" ? Math.min(wrapping.natural, wrapping.column.min ?? 1) : 1;
+		wrapping.width = Math.max(least, Math.min(wrapping.natural, safe - others));
 	};
 	while (total() > safe && shrinkWrapping()) {}
 	while (total() > safe && dropLowest()) regrowWrapping();

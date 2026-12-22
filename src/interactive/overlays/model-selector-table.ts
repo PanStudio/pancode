@@ -287,7 +287,7 @@ function capabilityBadges(caps: ModelRow["caps"]): string {
 	return badges.length > 0 ? badges : "-";
 }
 
-/** The table for one job: the model, why it suits the job or cannot do it, then where it runs as the width allows. */
+/** The table for one job: the model, where it runs as the width allows, then why it suits the job or cannot do it. */
 function jobTableLines(
 	rows: ReadonlyArray<ModelRow>,
 	selectedIndex: number,
@@ -307,20 +307,20 @@ function jobTableLines(
 			gap: MODEL_TABLE_GAP,
 			columns: [
 				{ label: `${" ".repeat(SELECTED_PREFIX_WIDTH)}model`, min: modelColumn, max: modelColumn, priority: 5 },
-				{ label: "for this job", min: 24, priority: 4 },
 				{ label: "connection", min: CONNECTION_COL_WIDTH_WIDE, max: CONNECTION_COL_WIDTH_MAX, priority: 3 },
 				{ label: "ctx", align: "right", min: CONTEXT_COL_WIDTH, max: CONTEXT_COL_WIDTH, priority: 2 },
 				{ label: "data", min: DATA_COL_WIDTH_NARROW, max: DATA_COL_WIDTH_MAX, priority: 1 },
+				{ label: "for this job", min: 16, priority: 4, wrap: "cut" },
 			],
 			rows: rows.map((row, index) => {
 				const selected = index === selectedIndex;
 				const pointer = selected ? theme.style("selectedOption", GLYPH.cursor, { bg: "selectionBackground" }) : " ";
 				return [
 					`${pointer} ${activeMark(row)} ${formatModelCell(row, modelWidth, selected, theme, words)}`,
-					theme.fg(row.selectable ? "body" : "warning", row.fit ?? ""),
 					theme.fg("modelIdentity", row.connection),
 					contextCell(row),
 					theme.fg("annotation", row.bucket),
+					theme.fg(row.selectable ? "body" : "warning", row.fit ?? ""),
 				];
 			}),
 		},

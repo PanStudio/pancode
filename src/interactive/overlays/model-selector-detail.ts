@@ -165,6 +165,9 @@ export function formatModelDetail(
 	const theme = pancodeTheme();
 	const status = selectionStatusRows(row, width);
 	const withFacts = detail !== "status";
+	// The table cuts a long reason, so the selected row says it whole.
+	const reason = row.fit ? (row.refusal ?? row.fit) : "";
+	const fitLines = reason ? wrapTextWithAnsi(theme.fg(row.selectable ? "annotation" : "warning", reason), width) : [];
 	const residency = modelResidencySentence(row.residency ?? null, row.model, row.connection);
 	// Residency reads as its own line in its own tone, above the facts that give way first.
 	const residencyLines =
@@ -261,10 +264,23 @@ export function formatModelDetail(
 		factLines.length === 0 ? 0 : 1,
 		Math.min(
 			factLines.length,
-			maxRows - status.length - next.length - residencyLines.length - costLines.length - diagnostics.length,
+			maxRows -
+				status.length -
+				fitLines.length -
+				next.length -
+				residencyLines.length -
+				costLines.length -
+				diagnostics.length,
 		),
 	);
-	const body = [...next, ...residencyLines, ...costLines, ...capWrapped(factLines, factBudget, width), ...diagnostics];
+	const body = [
+		...fitLines,
+		...next,
+		...residencyLines,
+		...costLines,
+		...capWrapped(factLines, factBudget, width),
+		...diagnostics,
+	];
 	// The status row carries the route whole and is never cut; what follows it gives way to the room and says so.
 	const room = maxRows - status.length;
 	return room <= 0 ? status : [...status, ...capWrapped(body, room, width)];

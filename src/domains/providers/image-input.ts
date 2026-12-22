@@ -21,7 +21,7 @@ export function supportsVisionSidecarRuntime(runtimeId: string): boolean {
 
 /** Shared refusal explaining why an incompatible connection cannot serve the `vision` role. */
 export function visionSidecarRuntimeRefusal(connectionId: string, runtimeId: string): string {
-	return `connection ${connectionId} (${runtimeId}) cannot take images: the vision sidecar needs an OpenAI-compatible connection`;
+	return `connection ${connectionId} (${runtimeId}) cannot read images here: that needs an OpenAI-compatible connection`;
 }
 
 /** One conservative image-input decision for routed capabilities and model transport metadata. */

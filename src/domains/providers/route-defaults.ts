@@ -625,6 +625,13 @@ export function findSingleModelSwapWarnings(
 	return warnings;
 }
 
+const VERB_WORDS: Readonly<Record<RoleVerb, string>> = {
+	chat: "chat",
+	decide: "typed decisions",
+	embed: "embeddings",
+};
+const verbWords = (role: RoleSpec): string => role.verbs.map((verb) => VERB_WORDS[verb]).join(" or ");
+
 /** `RouteUnusable` predicate backed by a `RouteInventory`. */
 export function routeUnusableForInventory(inventory: RouteInventory): RouteUnusable {
 	const byId = new Map(inventory.connections.map((c) => [c.id, c]));
@@ -634,14 +641,14 @@ export function routeUnusableForInventory(inventory: RouteInventory): RouteUnusa
 		if (!conn) return `connection ${target.connection} is not configured`;
 		if (!conn.available) return `connection ${target.connection} is unavailable`;
 		if (role.verbs.length > 0 && !role.verbs.some((v) => conn.verbs.includes(v))) {
-			return `connection ${target.connection} (${conn.runtimeId}) does not implement ${role.verbs.join(" or ")}`;
+			return `connection ${target.connection} (${conn.runtimeId}) does not support ${verbWords(role)}`;
 		}
 		if (role.group === "side" && role.verbs.every((v) => v === "chat") && !conn.chatEligible) {
-			return `connection ${target.connection} cannot serve side role ${role.id}`;
+			return `connection ${target.connection} (${conn.runtimeId}) runs coding agents only, not single model calls`;
 		}
 		if (role.group === "agents" && !conn.agentEligible) {
 			if (conn.subscriptionVendor == null || !servesFleetWorkersOnly(conn.subscriptionVendor)) {
-				return `connection ${target.connection} cannot serve agent ${role.id}`;
+				return `connection ${target.connection} (${conn.runtimeId}) cannot run agents`;
 			}
 			// Never the fleet default, yet it runs the recipes dispatch admits on it by name; a role with no listed
 			// recipe is left to admission (#42).
@@ -658,7 +665,7 @@ export function routeUnusableForInventory(inventory: RouteInventory): RouteUnusa
 		const model = lookupExplicitInventoryModel(conn, target.model);
 		if (model) {
 			if (role.verbs.length > 0 && !role.verbs.some((v) => model.verbs.includes(v))) {
-				return `model ${model.id} does not support ${role.verbs.join(" or ")}`;
+				return `model ${model.id} does not support ${verbWords(role)}`;
 			}
 			if (role.tools && !model.tools) return `model ${model.id} does not support tools`;
 			if (role.images && !model.images) return `model ${model.id} does not support image input`;
@@ -941,6 +948,16 @@ const TIER_WORDS: Readonly<Record<ModelTier, string>> = {
 	standard: "mid-size model",
 	frontier: "top-class model",
 };
+
+/** Said over a list where no model can do the job: what is missing, and the kind of connection that has it. */
+export function noModelWords(roles: ReadonlyArray<RoleSpec>): string {
+	if (roles.some((role) => role.images))
+		return "No model here reads images. In /settings, add an OpenAI-compatible connection, such as LM Studio or vLLM, whose model does.";
+	if (roles.some((role) => role.verbs.includes("embed")))
+		return "No model here makes embeddings. In /settings, add a llama.cpp (embeddings) connection.";
+	const tools = roles.some((role) => role.tools) ? " that calls tools" : "";
+	return `No model here can do this job. In /settings, add a connection with a chat model${tools}.`;
+}
 
 /**
  * How each model suits the roles of one job, from the inventory and the picks `plan` already holds. A job of several
