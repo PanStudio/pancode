@@ -85,9 +85,9 @@ export function ModelsSettings({ client }: { client: Client }) {
 							</li>
 							<li>
 								<Link to={settingsDestination("/settings/routing", workspaceId)}>
-									Routing <span aria-hidden="true">→</span>
+									Who does what <span aria-hidden="true">→</span>
 								</Link>
-								<small>Which model each profile and agent uses.</small>
+								<small>Which model does which job.</small>
 							</li>
 						</>
 					)}

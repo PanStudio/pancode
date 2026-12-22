@@ -443,7 +443,7 @@ function runWriteSubcommand(sub: "set" | "clear" | "use", args: ReadonlyArray<st
 		key = "use";
 		value = name;
 		payload = { use: name, scope: displayScope(scope) };
-		summary = `Active route set: ${name} (${displayScope(scope)}).`;
+		summary = `Setup: ${name} (${displayScope(scope)}).`;
 	}
 
 	try {

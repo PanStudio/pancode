@@ -215,11 +215,11 @@ export function createOverlayModelSelectors(deps: OverlayModelSelectorsDeps): Ov
 	const applyMain = (
 		ref: ModelPick,
 		at: JobLevel,
-		more?: { routes: RouteTableRaw; saved: string[]; shadow: () => string | null },
+		more?: { routes: RouteTableRaw; session: RouteTableRaw; saved: string[]; shadow: () => string | null },
 	): string | null => {
 		const swap = formatModelPick(ref);
 		try {
-			deps.onSelectModel?.({ ...ref, routes: more?.routes ?? {} }, at);
+			deps.onSelectModel?.({ ...ref, routes: more?.routes ?? {}, session: more?.session ?? {} }, at);
 		} catch (error) {
 			return `model unchanged: ${swap} was not applied: ${failure(error)}`;
 		}
@@ -273,10 +273,9 @@ export function createOverlayModelSelectors(deps: OverlayModelSelectorsDeps): Ov
 		const table = (): JobTable => currentJobTable(routeSources(getSettings));
 		const others = jobs.filter((job) => job.id !== "main");
 		if (others.length < jobs.length) {
-			const plan = planJobSave(getSettings(), jobs, target, at);
-			const { main: _main, ...routes } = { ...plan.sessionClears, ...plan.routes };
-			const saved = others.length > 0 ? jobSavedWords(others, target, at, plan.replaced) : [];
-			return applyMain(ref, at, { routes, saved, shadow: () => jobSaveShadow(table(), jobs, ref) });
+			const { routes, session, replaced } = planJobSave(getSettings(), jobs, target, at);
+			const saved = others.length > 0 ? jobSavedWords(others, target, at, replaced) : [];
+			return applyMain(ref, at, { routes, session, saved, shadow: () => jobSaveShadow(table(), jobs, ref) });
 		}
 		try {
 			const { facts, shadowed } = saveJobs(() => ({ settings: getSettings(), table: table() }), {
@@ -407,7 +406,7 @@ export function createOverlayModelSelectors(deps: OverlayModelSelectorsDeps): Ov
 			fits: new Map(jobs.map((job) => [job.id, fitOf(job.id, ref)])),
 			facts: (chosen, at) => {
 				const save = planJobSave(getSettings(), chosen, "main", at);
-				const ended = Object.keys(save.sessionClears).length;
+				const ended = Object.keys(save.session).length;
 				const isMain = chosen.some((job) => job.id === "main");
 				return [
 					replacesWords(save.replaced, at),

@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 /** Pure decisions of the "Who does what" page. Names, groups and pin words arrive said, from `src/core/route-jobs.ts`. */
 
-import { cannotDoJob } from "../../../../src/core/route-jobs.js";
+import { cannotDoJob, membersLeftOff } from "../../../../src/core/route-jobs.js";
 import type { PickerRow } from "../../../../src/core/views/model-picker.js";
 import type { Routing } from "../../contracts/connections-cli.js";
 import type { AcpRouteRow } from "../../contracts/wire.js";
@@ -73,10 +73,16 @@ export function namedPick(pick: ModelListPick, state: ModelListState): ModelList
 export const pickTarget = (pick: ModelListPick): string =>
 	`${pick.connection}/${pick.model}${pick.thinkingLevel ? `:${pick.thinkingLevel}` : ""}`;
 
-/** Route keys pinned at the level by the jobs or their members; a save for these jobs replaces every one. */
+/** Route keys pinned at the level by the jobs or their members; clearing the jobs drops every one. */
 export const pinnedKeys = (jobs: ReadonlyArray<AnyJob>, scope: PageLevel): string[] => [
 	...new Set(jobs.flatMap((job) => job.pinned[scope] ?? [])),
 ];
+
+/** The pins a save for the jobs replaces: all of them but those of members it leaves off. */
+export function replacedKeys(routing: Routing, jobs: ReadonlyArray<AnyJob>, scope: PageLevel): string[] {
+	const leftOff = membersLeftOff<AnyJob>(jobs, (job) => jobRow(routing, job)).map(({ id }) => id);
+	return pinnedKeys(jobs, scope).filter((key) => !leftOff.includes(key));
+}
 
 /** The chosen jobs that resolve or are pinned otherwise than when the picker opened, by name. */
 export function changedJobs(opening: Routing, current: Routing, ids: ReadonlySet<string>): string[] {

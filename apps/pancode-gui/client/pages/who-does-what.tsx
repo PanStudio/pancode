@@ -26,6 +26,7 @@ import {
 	pageLevels,
 	pickTarget,
 	pinnedKeys,
+	replacedKeys,
 } from "./routing-model.js";
 import "./settings-controls.css";
 
@@ -66,7 +67,7 @@ function JobPick({
 	const back = () => (pick === null ? onClose() : setPick(null));
 	const jobs = jobChoices(routing, job.id);
 	const chosen = jobs.filter((item) => ticks.has(item.id));
-	const replaces = replacesWords(pinnedKeys(chosen, level.scope).length, level.scope);
+	const replaces = replacesWords(replacedKeys(routing, chosen, level.scope).length, level.scope);
 	const changed = changedJobs(opening, routing, ticks).join(", ");
 	const conflictActive = conflict !== null && changed !== "";
 	return (

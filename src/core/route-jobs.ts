@@ -8,6 +8,7 @@
  */
 
 import {
+	type RouteEntryValue,
 	type RouteSettingsView,
 	type RouteTableRaw,
 	type RouteWriteValue,
@@ -31,10 +32,12 @@ import {
 	formatRouteTarget,
 	MAIN_ROLE,
 	parseRouteTarget,
+	ROUTE_SCOPES,
 	type RoleSpec,
 	type RoleVerb,
 	type RouteEntry,
 	type RouteScope,
+	resolveRoute,
 	SIDE_ROLES,
 } from "./routes.js";
 import { countNoun } from "./views/count-words.js";
@@ -274,11 +277,28 @@ export function jobPinsAt(settings: RouteSettingsView, job: JobRow, scope: Route
 export const replacesWords = (pins: number, scope: RouteScope): string | null =>
 	pins > 0 ? `Replaces ${countNoun(pins, "pin")} ${levelWords(scope)}.` : null;
 
+/**
+ * Members turned off under their own name. A model for their group leaves them off, unless the job is picked by itself
+ * or the whole group is off, which is then what the pick turns on.
+ */
+export function membersLeftOff<Job extends { readonly id: string }>(
+	jobs: ReadonlyArray<{ readonly id: string; readonly members: ReadonlyArray<Job> }>,
+	rowOf: (job: Job) => { readonly status: string; readonly origin: { readonly key: string } | null } | undefined,
+): Job[] {
+	const off = (job: Job): boolean => {
+		const row = rowOf(job);
+		return row?.status === "off" && row.origin?.key === job.id;
+	};
+	return jobs.flatMap(({ members }) =>
+		members.every(off) ? [] : members.filter((member) => off(member) && !jobs.some(({ id }) => id === member.id)),
+	);
+}
+
 interface JobSavePlan {
 	/** One patch for the chosen level, written whole or not at all. */
 	readonly routes: RouteTableRaw;
-	/** The session's own pins the save takes over from, empty when the session is the level. */
-	readonly sessionClears: RouteTableRaw;
+	/** What the save does to the session's own pins for the same jobs, empty when the session is the level. */
+	readonly session: RouteTableRaw;
 	/** Pins already at the level that the save replaces. */
 	readonly replaced: number;
 }
@@ -287,7 +307,8 @@ interface JobSavePlan {
  * What a save of `target` for `jobs` writes at `level`. A group writes its key and drops its members' own pins there.
  * A member the level's Setup names is written instead of dropped, because inside one level the Setup's own entry for a
  * member beats the group key and the group would not move. A save for the folder or everywhere also ends this session's
- * pins for the same jobs, as every other wider save does, so the choice is in effect.
+ * pins for the same jobs, as every other wider save does, so the choice is in effect. Only the model changes: a job's
+ * hosts stay, and a member that is off stays off.
  */
 export function planJobSave(
 	settings: RouteSettingsView,
@@ -296,34 +317,66 @@ export function planJobSave(
 	level: JobLevel,
 ): JobSavePlan {
 	const layers = routeLayersOf(settings, { includeDefault: false });
-	const own = (scope: RouteScope, key: string): boolean =>
-		layers.some((layer) => layer.scope === scope && Object.hasOwn(layer.table.routes, key));
+	const own = (scope: RouteScope, key: string): RouteEntry | undefined =>
+		layers.find((layer) => layer.scope === scope && Object.hasOwn(layer.table.routes, key))?.table.routes[key];
+	/** The job's own pin of a model, or of off; an entry that only places it on hosts is none. */
+	const pin = (scope: RouteScope, key: string): RouteEntry | undefined => {
+		const entry = own(scope, key);
+		return entry !== undefined && (entry.off || entry.to.length > 0) ? entry : undefined;
+	};
+	const withoutModel = ({ hosts }: RouteEntry): RouteEntryValue | null =>
+		hosts.length > 0 ? { host: [...hosts] } : null;
+	const withModel = (key: string): RouteEntryValue => {
+		const hosts = own(level, key)?.hosts ?? [];
+		return hosts.length > 0 && target !== "off" ? { to: target, host: [...hosts] } : target;
+	};
 	const setNames = (key: string): boolean =>
 		layers.some(
 			(layer) => layer.scope === level && layer.set !== undefined && Object.hasOwn(layer.set.table.routes, key),
 		);
+	const reach = layers.filter(({ scope }) => ROUTE_SCOPES.indexOf(scope) >= ROUTE_SCOPES.indexOf(level));
+	/** Whether a level wider than this one turns the job off by name, which the group's key here would beat. */
+	const offWider = (member: JobRow): boolean =>
+		jobRoles(member).some((role) => {
+			const { status, steps } = resolveRoute(role, { layers: reach, unusable: () => null });
+			const last = steps.at(-1);
+			return status === "off" && last?.key === member.id && last.scope !== level;
+		});
+	const leftOff = new Set(membersLeftOff(jobs, ({ row }) => row).map(({ id }) => id));
 	const routes: RouteTableRaw = {};
 	const touched = new Set<string>();
 	const covered = new Set<string>();
 	for (const job of jobs) {
 		for (const member of job.members) {
-			touched.add(member.id);
 			if (job.id !== "small") covered.add(member.id);
-			if (job.id === "small" || setNames(member.id)) routes[member.id] = target;
-			else if (own(level, member.id)) routes[member.id] = null;
+			if (leftOff.has(member.id)) {
+				if (job.id !== "small" && offWider(member)) routes[member.id] = "off";
+				continue;
+			}
+			touched.add(member.id);
+			const pinned = pin(level, member.id);
+			if (job.id === "small" || setNames(member.id)) routes[member.id] = withModel(member.id);
+			else if (pinned !== undefined) routes[member.id] = withoutModel(pinned);
 		}
 	}
 	for (const { id } of jobs) {
 		if (id === "small" || covered.has(id)) continue;
 		touched.add(id);
-		routes[id] = target;
+		routes[id] = withModel(id);
 	}
 	const keys = [...touched];
 	return {
 		routes,
-		sessionClears:
-			level === "session" ? {} : Object.fromEntries(keys.filter((key) => own("session", key)).map((key) => [key, null])),
-		replaced: keys.filter((key) => own(level, key)).length,
+		session:
+			level === "session"
+				? {}
+				: Object.fromEntries(
+						keys.flatMap((key) => {
+							const pinned = pin("session", key);
+							return pinned === undefined ? [] : [[key, withoutModel(pinned)] as const];
+						}),
+					),
+		replaced: keys.filter((key) => pin(level, key) !== undefined).length,
 	};
 }
 
@@ -338,11 +391,12 @@ export function jobSaveShadow(
 	const now = new Map(table.rows.map((row) => [row.role, row]));
 	// Jobs left on different models are named apart, so no job is said to run on another one's model.
 	const left = new Map<string, string[]>();
+	const leftOff = membersLeftOff(saved, ({ row }) => row);
 	for (const job of saved) {
-		const leaves = job.members.length > 0 ? job.members : [job];
+		const leaves = job.members.length > 0 ? job.members.filter((member) => !leftOff.includes(member)) : [job];
 		const lost = leaves.map((leaf) => ({ leaf, row: now.get(leaf.id) ?? leaf.row })).filter(({ row }) => losing(row));
 		const wordsOf = (row: RouteRow): string =>
-			`${row.target === null ? row.targetText : formatRouteTarget({ ...row.target, thinkingLevel: null })}, ${jobOriginWords(row)}`;
+			`${row.target === null ? row.targetText : `on ${formatRouteTarget({ ...row.target, thinkingLevel: null })}`}, ${jobOriginWords(row)}`;
 		const whole = lost.length === leaves.length && new Set(lost.map(({ row }) => wordsOf(row))).size === 1;
 		for (const { leaf, row } of whole ? lost.slice(0, 1) : lost)
 			left.set(wordsOf(row), [...(left.get(wordsOf(row)) ?? []), whole ? job.label : leaf.label]);
@@ -351,7 +405,7 @@ export function jobSaveShadow(
 	return [...left]
 		.map(([words, labels]) => {
 			const more = labels.length > 3 ? ` and ${labels.length - 3} more` : "";
-			return `${labels.slice(0, 3).join(", ")}${more} still on ${words}`;
+			return `${labels.slice(0, 3).join(", ")}${more} still ${words}`;
 		})
 		.join("; ");
 }
@@ -420,16 +474,20 @@ function jobsById(table: JobTable, ids: ReadonlyArray<string>): JobRow[] {
 
 const jobNames = (jobs: ReadonlyArray<JobRow>): string => jobs.map((job) => job.label).join(", ");
 
-/** What a save wrote: "Memory, Compaction: litellm/x for this folder", "replaced 2 pins". */
-export const jobSavedWords = (
+/** What a save wrote: "Memory, Compaction: litellm/x for this folder", "replaced 2 pins", "still off: architect". */
+export function jobSavedWords(
 	jobs: ReadonlyArray<JobRow>,
 	entry: string,
 	scope: RouteScope,
 	replaced: number,
-): string[] => [
-	`${jobNames(jobs)}: ${entry} ${levelWords(scope)}`,
-	...(replaced > 0 ? [`replaced ${countNoun(replaced, "pin")}`] : []),
-];
+): string[] {
+	const leftOff = membersLeftOff(jobs, ({ row }) => row);
+	return [
+		`${jobNames(jobs)}: ${entry} ${levelWords(scope)}`,
+		...(replaced > 0 ? [`replaced ${countNoun(replaced, "pin")}`] : []),
+		...(leftOff.length > 0 ? [`still off: ${jobNames(leftOff)}`] : []),
+	];
+}
 
 /** Drop the pins of `jobs` at one level in one write, and say which. */
 export function clearJobs(
@@ -490,7 +548,7 @@ export function saveJobs(
 	if (entry === null) return { facts: [clearJobs(settings, jobs, scope, options)], shadowed: false };
 	const plan = planJobSave(settings, jobs, entry, scope);
 	setRoutes(scope, plan.routes, options);
-	if (Object.keys(plan.sessionClears).length > 0) setRoutes("session", plan.sessionClears, options);
+	if (Object.keys(plan.session).length > 0) setRoutes("session", plan.session, options);
 	const saved = jobSavedWords(jobs, entry, scope, plan.replaced);
 	const target = parseRouteTarget(entry);
 	const shadow =

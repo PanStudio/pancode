@@ -212,8 +212,8 @@ export interface InteractiveDeps {
 	 * chose. "session" routes this session only and never touches settings.yaml.
 	 */
 	onSelectModel?: (
-		/** `routes` are the other jobs the same pick is for, written in one go with it. */
-		ref: ModelPick & { routes?: RouteTableRaw },
+		/** `routes` are the other jobs the same pick is for, written in one go with it; `session` is what ends with them. */
+		ref: ModelPick & { routes?: RouteTableRaw; session?: RouteTableRaw },
 		level: JobLevel,
 	) => void;
 	/** Write handler the /settings overlay uses to persist cycled values. */

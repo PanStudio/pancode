@@ -165,8 +165,9 @@ interface MainChoice {
 	connection: string;
 	model: string;
 	thinkingLevel?: ThinkingLevel | undefined;
-	/** Other jobs the same pick is for, written with main in one go. */
+	/** Other jobs the same pick is for, written with main in one go, and what a wider save does to the session's pins. */
 	routes?: RouteTableRaw | undefined;
+	session?: RouteTableRaw | undefined;
 }
 
 /** Put a pick on main at a level, after checking that its connection can run the main chat. */
@@ -182,10 +183,9 @@ function selectMain(
 		deps.providers,
 		{ connection, model, thinkingLevel },
 		(selected) => {
-			const routes = { ...choice.routes, main: formatRouteTarget(selected) };
-			setRoutes(level, routes);
-			// A wider save ends this session's own pins for the same keys, so the choice is in effect.
-			if (level !== "session") setRoutes("session", Object.fromEntries(Object.keys(routes).map((key) => [key, null])));
+			setRoutes(level, { ...choice.routes, main: formatRouteTarget(selected) });
+			// A wider save ends this session's own pins for the same jobs, so the choice is in effect.
+			if (level !== "session") setRoutes("session", { ...choice.session, main: null });
 		},
 		current.chat.modelPicker.recentLimit,
 	);
