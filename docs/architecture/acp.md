@@ -156,7 +156,7 @@ Anything not listed returns `-32601` `method_not_found`. Methods answer after `i
 | `_pancode/settings/get_safe` | client to server | Reads the closed credential-free settings projection. |
 | `_pancode/settings/patch_safe` | client to server | Atomically validates, persists, and applies a flat patch over `safety.autonomy`. Refused during a prompt. Routing edits go through `_pancode/routes/set`. |
 | `_pancode/routes/get` | client to server | Reads the resolved scoped route table, active route set, available route sets, and whether the session has a session-scoped route. |
-| `_pancode/routes/set` | client to server | Writes or clears one route key (`role`, `entry`, `scope` in `session`, `thread`, `project.local`, `user`) and returns the updated route table. |
+| `_pancode/routes/set` | client to server | Writes or clears one route key (`role`, `entry`, `scope` in `session`, `team`, `thread`, `project.local`, `user`) and returns the updated route table. |
 | `_pancode/connections/list` | client to server | Lists bounded, credential-free connection and model summaries without network traffic. |
 | `_pancode/connections/probe` | client to server | Probes one configured connection and returns a closed health result. |
 | `_pancode/session/steer` | client to server | Queues guidance on the running turn. |

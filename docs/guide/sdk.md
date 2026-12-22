@@ -8,7 +8,7 @@ The entry points are [extension/index.ts](../../packages/sdk/src/extension/index
 
 ## Entry points
 
-The extension API lives in the private workspace package `@pancode/sdk`, licensed Apache-2.0. PanCode bundles it at build time into `dist/sdk/` and never publishes it on its own. The `@panstudio/pancode` package exports it as five subpaths, each with JavaScript and type declarations:
+The extension API lives in the private workspace package `@pancode/sdk`, licensed Apache-2.0. PanCode bundles it at build time into `dist/sdk/` and never publishes it on its own. The `@panstudio/pancode` package exports it as six subpaths, each with JavaScript and type declarations:
 
 | Import | Holds |
 | --- | --- |
@@ -17,6 +17,7 @@ The extension API lives in the private workspace package `@pancode/sdk`, license
 | `pancode/sdk/testing` | A test host that runs a runtime in process, under the same rules. |
 | `pancode/sdk/tool` | `defineTool`, `defineServer` and `policyManifest`, for MCP tools with a declared policy. |
 | `pancode/sdk/mcp-server` | `serveStdio`, which serves a defined server over MCP stdio with no runtime dependencies. |
+| `pancode/sdk/run-result` | `isAnswerDelivered`, which tells whether a `pancode run` result document delivered its answer. Example documents are in `pancode/schemas/run-end-fixtures.json`. |
 
 The MCP servers in the hub's `hpc` and `science-data` plugins are built on `pancode/sdk/tool` and `pancode/sdk/mcp-server`.
 

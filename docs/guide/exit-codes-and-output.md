@@ -110,6 +110,7 @@ Every `pancode run --output-format stream-json` stream ends with one `run_end` r
 | Field | Content |
 | --- | --- |
 | `mode`, `agentId` | `main`, or `agent` with the dispatched recipe id under `--agent`. |
+| `answerDelivery` | Main runs only. `delivered` when the final text answer is whole, `truncated` when the output limit cut it, else `none`. It says nothing about completion or checks: a plain reply can be `delivered` while `completion` is `unknown`. `isAnswerDelivered` from `pancode/sdk/run-result` tests a whole envelope. |
 | `runId`, `sessionId`, `parentSessionId` | The run, its session, and the session a `--fork` run branched from. |
 | `pid`, `cwd`, `pancodeVersion`, `startedAt`, `endedAt`, `durationMs` | The process and its clock. |
 | `result` | `text` is the answer as text mode prints it, and `artifacts` lists written artifacts. With `--output-schema`, `structured` is the validated object (on exit `0`, or when `incomplete` is the only cause) and `enforcedBy` is `host` or `host+provider`. |

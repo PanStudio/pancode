@@ -148,7 +148,7 @@ Settings use one strict version-2 schema. Unknown keys and invalid values stop s
 
 ## Live routing vs saved defaults
 
-Every model call resolves its route through one layered route table (`routes` and `routeSets`), walked narrowest scope first: `call` (`--route`, `--routes`, `--model`, `--thinking`), `session` (`/model`, `/thinking`, `/routes use <set>`), `thread`, `project.local` (`.pancode/settings.local.yaml`), `project` (`.pancode/settings.yaml`), `user` (`settings.yaml`), and `default` (computed from the configured connections).
+Every model call resolves its route through one layered route table (`routes` and `routeSets`), walked narrowest scope first: `call` (`--route`, `--routes`, `--model`, `--thinking`), `session` (`/model`, `/thinking`, `/routes use <set>`), `team` (the table a session sets for the sessions it started), `thread`, `project.local` (`.pancode/settings.local.yaml`), `project` (`.pancode/settings.yaml`), `user` (`settings.yaml`), and `default` (computed from the configured connections).
 
 The active interactive session owns its current session-scope pins, and session pins end when their session closes. `/model`, `/thinking`, `/routes` and `/settings` can change a route for this session, or save to `project.local`, `project` or `user` scope where offered. Project saves to `.pancode/settings.local.yaml` require existing project settings to be trusted; PanCode approves the exact bytes it writes. A write from another process updates saved defaults but does not redirect a running session. PanCode saves a setting by editing the YAML document in place, so a save changes only the keys that changed. Comments, blank lines, quoting (a quoted `'on'` stays quoted), flow style and list indentation elsewhere in the file are kept.
 
@@ -156,7 +156,7 @@ Other settings apply at the boundary shown in the inventory, stated in [`src/cor
 
 ## Routes
 
-`routes` maps each role or role group to an ordered chain of targets, and `routeSets` defines named route tables you can switch between in one step ([`routes.ts`](../../src/core/routes.ts), [`route-layers.ts`](../../src/core/route-layers.ts)). The same table shape applies at every scope (`call`, `session`, `thread`, `project.local`, `project`, `user`, `default`), so one resolver (`resolveRoute`) answers every call and explains why that target was chosen.
+`routes` maps each role or role group to an ordered chain of targets, and `routeSets` defines named route tables you can switch between in one step ([`routes.ts`](../../src/core/routes.ts), [`route-layers.ts`](../../src/core/route-layers.ts)). The same table shape applies at every scope (`call`, `session`, `team`, `thread`, `project.local`, `project`, `user`, `default`), so one resolver (`resolveRoute`) answers every call and explains why that target was chosen.
 
 ```yaml
 routes:
@@ -207,7 +207,7 @@ Every role belongs to one of three groups: `main`, `side` or `agents`.
 | `agents` | Fallback group for all agent roles | matched after `<agentId>` and `agents.<latencyClass>` |
 | `task.<job>` | Names the agent id a built-in job dispatches (for example `task.<job>: <agentId>`) | narrowest scope's `task.<job>` |
 
-Inside each scope, a direct key in `routes` beats the same key in that scope's active `use` route set. Across scopes, the resolver checks `call`, `session`, `thread`, `project.local`, `project`, `user` and `default` in that order, checking the role's keys from most specific to least specific within each scope. `embed` and `decide` answer only to their own keys because `side` names a chat model, which cannot embed and would turn typed decision calls into chat completions.
+Inside each scope, a direct key in `routes` beats the same key in that scope's active `use` route set. Across scopes, the resolver checks `call`, `session`, `team`, `thread`, `project.local`, `project`, `user` and `default` in that order, checking the role's keys from most specific to least specific within each scope. `embed` and `decide` answer only to their own keys because `side` names a chat model, which cannot embed and would turn typed decision calls into chat completions.
 
 ### Route entry syntax, chains and fallbacks
 
@@ -228,6 +228,17 @@ Special rules:
 - Unusable targets (missing connection, unsupported verb, unavailable connection) are skipped with a recorded reason, and resolution continues to the next entry or wider scope so a shared project file can route on different machines.
 - Only `judge` and `compaction` (the two side roles the main turn waits on) get an implicit fallback appended to `main` when `main` is usable and not already in the chain; that implicit fallback clears `main`'s thinking level so the side role keeps its own. Other side roles (`memory`, `triage`, `title`, `vision`, `comms`, `decide`, `embed`) walk their declared chain on classified route or cold-model failures and stop loudly when no target remains rather than silently taking `main`'s slot.
 - To route an agent to a configured external ACP agent, target `acp:<peerId>` (or target an Antigravity connection id directly for workspace-edit and read-only recipes; see [Antigravity as a connection](interop.md#antigravity-as-a-connection)).
+
+### Routes for a team
+
+A session that started others, such as a lead with its lanes, can set one route table for all of them. Ask Panos to change a route with `configure_pancode` and `scope: "team"`; every change needs your approval card.
+
+- In a session the lead started, the table moves every role, `main` included, at its next turn. A turn already running finishes on its old route.
+- In the lead itself the table moves its own workers and side roles, never its `main`.
+- A route you change inside one of those sessions wins over the table. One set by a launch flag does not.
+- A session started later has the table from its first turn. Sessions that a lane starts itself do not get it.
+
+`agents` with `action: "list"` shows how each session stands: pending, in flight, adopted, pinned or refused. For a session on a fleet host it says `sent, adoption unknown`.
 
 ### Named route sets (`routeSets`)
 

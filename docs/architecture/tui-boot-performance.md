@@ -37,7 +37,7 @@ The YAML the package ships is parsed once at build time: prompt fragment frontma
 
 ### Compile cache
 
-The interactive session, `pancode run` and `pancode acp` enable Node's module compile cache under PanCode's cache directory once it exists ([compile-cache.ts](../../src/core/compile-cache.ts)). Read-only commands such as `paths` and bare `doctor` never enable it, so they write nothing to a home that has not been set up. A dispatched native worker resolves its whole static graph before its first statement, so the parent hands it the same cache directory through `NODE_COMPILE_CACHE` in the worker's environment, enabling the cache first when no boot entrypoint did, as a direct `fleet run` does ([worker-spawn.ts](../../src/domains/dispatch/worker-spawn.ts)). The worker removes the variable from its own environment once Node has read it, so the cache serves only PanCode's entry graph and never the operator's own Node processes. `NODE_DISABLE_COMPILE_CACHE` turns it off.
+Every command enables Node's module compile cache under PanCode's cache directory once PanCode has been set up there ([compile-cache.ts](../../src/core/compile-cache.ts)). In a home that has not been set up, no command writes the cache. Help calls and `acp --guardian` never use it. A dispatched native worker resolves its whole static graph before its first statement, so the parent hands it the same cache directory through `NODE_COMPILE_CACHE` in the worker's environment ([worker-spawn.ts](../../src/domains/dispatch/worker-spawn.ts)). The worker removes the variable from its own environment once Node has read it, so the cache serves only PanCode's entry graph and never the operator's own Node processes. `NODE_DISABLE_COMPILE_CACHE` turns it off.
 
 ## Presentation modes
 

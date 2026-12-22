@@ -175,7 +175,7 @@ A session-only route, such as a model chosen with `/model` or a route set chosen
 Routes: main session, side user, agents project.
 ```
 
-The three group routes are `main`, `side` and `agents`, plus any session-scope overrides (such as `use`, a specific role key, or `task.<job>`). Each source is the winning scope (`call`, `session`, `thread`, `project.local`, `project`, `user`, `default`), `off`, or `unrouted`. Headless runs carry no route line. Source: `src/core/route-layers.ts` and `src/entry/boot/chat.ts`.
+The three group routes are `main`, `side` and `agents`, plus any session-scope overrides (such as `use`, a specific role key, or `task.<job>`). Each source is the winning scope (`call`, `session`, `team`, `thread`, `project.local`, `project`, `user`, `default`), `off`, or `unrouted`. Headless runs carry no route line. Source: `src/core/route-layers.ts` and `src/entry/boot/chat.ts`.
 
 ## What the receipt means
 

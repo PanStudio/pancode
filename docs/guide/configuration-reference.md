@@ -24,7 +24,7 @@ The table lists every leaf in `DEFAULT_SETTINGS` in schema order, with its compi
 | next turn | The next request, dispatch, or explicit open observes the value. Work already running keeps the value it started with. |
 | restart required | Process setup must be rebuilt, so the value applies to a new PanCode session. A path the classifier does not list falls here. |
 
-Routing resolves per role across seven scopes, narrowest first (`call`, `session`, `thread`, `project.local`, `project`, `user`, `default`), through `routes` and `routeSets`. Session pins (`/model`, `/thinking`, `/routes use <set>`) belong to the running session and end when it closes; a write from another process updates saved defaults without redirecting a running session. See [live routing vs saved defaults](configuration-and-connections.md#live-routing-vs-saved-defaults) and [Routes](configuration-and-connections.md#routes).
+Routing resolves per role across eight scopes, narrowest first (`call`, `session`, `team`, `thread`, `project.local`, `project`, `user`, `default`), through `routes` and `routeSets`. Session pins (`/model`, `/thinking`, `/routes use <set>`) belong to the running session and end when it closes; a write from another process updates saved defaults without redirecting a running session. See [live routing vs saved defaults](configuration-and-connections.md#live-routing-vs-saved-defaults) and [Routes](configuration-and-connections.md#routes).
 
 ### Chat settings
 

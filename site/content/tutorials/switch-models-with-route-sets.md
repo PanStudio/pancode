@@ -21,7 +21,7 @@ routeSets:
     side: copilot/claude-haiku-5.5
 ```
 
-PanCode resolves a role narrowest scope first: `call`, `session`, `thread`, `project.local`, `project`, `user`, then `default`. Inside a scope, an explicit key overrides `routes.use`, and a specific role beats its group (`side`, `agents.<want>`, or `agents`).
+PanCode resolves a role narrowest scope first: `call`, `session`, `team`, `thread`, `project.local`, `project`, `user`, then `default`. Inside a scope, an explicit key overrides `routes.use`, and a specific role beats its group (`side`, `agents.<want>`, or `agents`).
 
 ::: compare
 | Key | What uses it | When left unset |

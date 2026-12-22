@@ -188,7 +188,7 @@ Worker models and placement resolve through the same layered `routes` and
 and a `latencyClass` (`fast`, `balanced` or `deep`).
 
 For a dispatched agent, [`resolveDispatchConnection`](../../src/domains/dispatch/connection-resolution.ts)
-walks the scopes narrowest first (`call`, `session`, `thread`, `project.local`,
+walks the scopes narrowest first (`call`, `session`, `team`, `thread`, `project.local`,
 `project`, `user`, `default`), checking keys most specific first inside each
 scope:
 
@@ -253,9 +253,9 @@ untrusted or changed surface is ignored with a notice. Use `/routes` in the TUI
 or `pancode routes set|clear|use|plan --apply --scope user|project|local` from
 the CLI; rosters are edited as a raw collection (Settings → Advanced → Raw
 collections) or in `settings.yaml`. `configure_pancode` accepts `routes`,
-`routes.*`, `routeSets` and `fleet.rosters` across `session`, `thread`,
-`project` and `user` scopes, asking the operator on an approval card at every
-autonomy level for persistent saves, `thread` routes, and `session` `main`,
+`routes.*`, `routeSets` and `fleet.rosters` across `session`, `team`,
+`thread`, `project` and `user` scopes, asking the operator on an approval card at
+every autonomy level for persistent saves, `team` and `thread` routes, and `session` `main`,
 `side`, `judge` or `use` routes; headless and read-only runs only preview them
 ([routing-settings.ts](../../src/domains/safety/routing-settings.ts)).
 

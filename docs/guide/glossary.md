@@ -102,7 +102,7 @@ The words you meet first, each in a sentence or two, with the guide that explain
 - **Owning Type**: `FleetHostSnapshot` in [cluster.ts](../../src/domains/scheduling/cluster.ts).
 
 ### 14. Route
-- **Definition**: The ordered target chain, optional fleet host placement and optional ordering (`listed` or `measured`) resolved for one role (`main`, a side role, or an agent) across seven scopes narrowest first (`call`, `session`, `thread`, `project.local`, `project`, `user`, `default`), together with every step taken and skipped.
+- **Definition**: The ordered target chain, optional fleet host placement and optional ordering (`listed` or `measured`) resolved for one role (`main`, a side role, or an agent) across eight scopes narrowest first (`call`, `session`, `team`, `thread`, `project.local`, `project`, `user`, `default`), together with every step taken and skipped.
 - **Owning Type**: `RouteEntry`, `RouteResolution` and `resolveRoute` in [routes.ts](../../src/core/routes.ts); layered lookup in [route-layers.ts](../../src/core/route-layers.ts).
 
 ### 15. Posture (Autonomy Level)
@@ -298,7 +298,7 @@ The words you meet first, each in a sentence or two, with the guide that explain
 - **Owning Type**: `DetectedChatRoute` in [detect-chat-routes.ts](../../src/cli/detect-chat-routes.ts); the verdict is `DefaultConnectionVerdict` in [default-connection.ts](../../src/cli/default-connection.ts).
 
 ### 63. Route Provenance
-- **Definition**: Where each resolved route comes from (`scope`, `key`, and optional route `set`): the Runtime block reports `main`, `side`, `agents` and any session-scope overrides by winning scope (`call`, `session`, `thread`, `project.local`, `project`, `user`, `default`), `off` or `unrouted`. It is recomputed from live route layers on every read, so a compaction summary that dropped a session-only route cannot decide what PanCode says about it.
+- **Definition**: Where each resolved route comes from (`scope`, `key`, and optional route `set`): the Runtime block reports `main`, `side`, `agents` and any session-scope overrides by winning scope (`call`, `session`, `team`, `thread`, `project.local`, `project`, `user`, `default`), `off` or `unrouted`. It is recomputed from live route layers on every read, so a compaction summary that dropped a session-only route cannot decide what PanCode says about it.
 - **Owning Type**: `RouteOrigin` and `RouteResolution` in [routes.ts](../../src/core/routes.ts); layered stack in [route-layers.ts](../../src/core/route-layers.ts).
 
 ### 64. Settled
