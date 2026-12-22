@@ -5,13 +5,13 @@
 import type { PancodeSettings } from "../../core/config.js";
 import {
 	buildJobTable,
-	JOB_LEVELS,
 	JOB_SECTIONS,
 	type JobLevel,
 	type JobRow,
 	type JobTable,
 	jobOriginWords,
 	jobPinWords,
+	levelWords,
 } from "../../core/route-jobs.js";
 import {
 	attachRouteLayers,
@@ -81,7 +81,7 @@ import {
 } from "../overlay-frame.js";
 import type { PancodeTheme } from "../theme/index.js";
 import { chip, emptyState, GLYPH, padAnsi, pancodeTheme, positionRow, sectionRule } from "../theme/index.js";
-import { appliesToLine, nextJobLevel } from "./job-card.js";
+import { appliesToLine, nextJobLevel } from "./model-scope.js";
 
 interface RouteSources {
 	getSettings: () => Readonly<PancodeSettings>;
@@ -675,12 +675,12 @@ class RoutesOverlayView implements Component {
 
 	private openUseMenu(): void {
 		const { level } = this;
-		const where = JOB_LEVELS.find(({ scope }) => scope === level)?.label.toLowerCase();
+		const where = levelWords(level);
 		const active = setupInUse(this.deps.getSettings(), this.table.rows)?.name ?? null;
 		const previews = routeSetPreviews(this.deps.getSettings(), this.rowOptions, active, level);
 		this.openSubMenu({
 			kind: "use",
-			heading: `Setup for ${where}`,
+			heading: `Setup ${where}`,
 			emptyMsg: "No Setups yet. They are the routeSets in settings.yaml.",
 			unit: "Setups",
 			items: previews.map((preview) => ({
@@ -695,8 +695,8 @@ class RoutesOverlayView implements Component {
 						this.say(
 							wins ? "success" : "warning",
 							preview.isClear
-								? `no Setup for ${where}`
-								: `Setup ${plainLine(preview.name)} for ${where}${wins ? (now?.changed ? ", with your own pins on top" : "") : ", but narrower choices still decide every job"}`,
+								? `no Setup ${where}`
+								: `Setup ${plainLine(preview.name)} ${where}${wins ? (now?.changed ? ", with your own pins on top" : "") : ", but narrower choices still decide every job"}`,
 						);
 						return true;
 					} catch (error) {
@@ -710,7 +710,7 @@ class RoutesOverlayView implements Component {
 
 	private openPlanMenu(): void {
 		const { level } = this;
-		const where = JOB_LEVELS.find(({ scope }) => scope === level)?.label.toLowerCase();
+		const where = levelWords(level);
 		const settings = this.deps.getSettings();
 		const plan = currentRoutePlan(this.deps);
 		const entries: Array<{ role: string; text: string; value: Parameters<typeof setRoute>[2]; reason: string }> = [
@@ -727,7 +727,7 @@ class RoutesOverlayView implements Component {
 		];
 		this.openSubMenu({
 			kind: "plan",
-			heading: `What PanCode would pick, for ${where}`,
+			heading: `What PanCode would pick, ${where}`,
 			emptyMsg: "No route recommendations available for current connections.",
 			unit: "entries",
 			items: entries.map((e) => {

@@ -46,7 +46,7 @@ import type { AskUserHandler } from "../tools/ask-user.js";
 import type { JobOperations } from "../tools/job-types.js";
 import type { ChatPanel } from "./chat-panel.js";
 import { appendNotice } from "./command-output.js";
-import type { ModelPick } from "./overlays/job-card.js";
+import type { ModelPick } from "./overlays/model-scope.js";
 import type { ThinkingLevelChoice } from "./overlays/thinking-level.js";
 import type { SubmitPhase } from "./render-trace.js";
 import { createSlashContext } from "./slash-runtime/context.js";

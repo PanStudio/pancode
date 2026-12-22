@@ -4,7 +4,7 @@ import type { PancodeSettings } from "../core/config.js";
 import type { ThinkingLevel } from "../core/defaults.js";
 import { formatCount } from "../core/format-time.js";
 import { GLYPH } from "../core/glyphs.js";
-import { type JobLevel, type JobRow, jobRoles, jobSaveShadow, planJobSave } from "../core/route-jobs.js";
+import { type JobLevel, type JobRow, jobRoles, jobSaveShadow, levelWords, planJobSave } from "../core/route-jobs.js";
 import { mainRoute, type RouteTableRaw, setRoutes } from "../core/route-layers.js";
 import { formatRouteTarget } from "../core/routes.js";
 import type { TelemetryHub } from "../core/telemetry/hub.js";
@@ -24,7 +24,7 @@ import type { RouteMoveFit, RouteMoveResult, RouteMoveWait } from "../session-co
 import type { FooterDashboardPanel } from "./footer/dashboard.js";
 import { routeAppliedNoticeKey } from "./footer/notifications.js";
 import type { OverlayTransitions } from "./overlay-transitions.js";
-import { formatModelPick, type ModelPick, openJobCard } from "./overlays/job-card.js";
+import { formatModelPick, type ModelPick, openJobCard } from "./overlays/model-scope.js";
 import { openModelOverlay } from "./overlays/model-selector.js";
 import { modelResidencySentence, modelResidencyWord } from "./overlays/model-selector-model.js";
 import { currentJobTable, currentRoutePlan, openRoutesOverlay, type RoutesNotice } from "./overlays/routes.js";
@@ -177,8 +177,6 @@ export function createOverlayModelSelectors(deps: OverlayModelSelectorsDeps): Ov
 
 	/** The level a choice on `/routes` or its card lands at; each opening starts on this session. */
 	let level: JobLevel = "session";
-	const levelWords = (at: JobLevel): string =>
-		at === "session" ? "for this session" : at === "user" ? "everywhere" : "for this folder";
 	/** What the last write did, for the notice bar and for the list, which covers the bar while it is open. */
 	let outcome: RoutesNotice | null = null;
 	const report = (level: RoutesNotice["level"], text: string, key?: string): void => {

@@ -9,7 +9,7 @@
 
 import { type RouteSettingsView, type RouteTableRaw, routeLayersOf } from "./route-layers.js";
 import { type BuildRouteRowsOptions, buildRouteRow, buildRouteRows, type RouteRow } from "./route-rows.js";
-import { agentRole, MAIN_ROLE, type RoleSpec, type RouteScope, SIDE_ROLES } from "./routes.js";
+import { agentRole, formatRouteTarget, MAIN_ROLE, type RoleSpec, type RouteScope, SIDE_ROLES } from "./routes.js";
 
 export type JobSection = "talk" | "agents" | "background";
 
@@ -150,13 +150,17 @@ export function buildJobTable(settings: RouteSettingsView, options: BuildRouteRo
 	};
 }
 
+/** "for this session", "for this folder" or "everywhere". */
+export const levelWords = (scope: RouteScope): string =>
+	scope === "user" ? SCOPE_WORDS.user : `for ${SCOPE_WORDS[scope]}`;
+
 /** "pinned for this session", or how many of a group are; null when neither the session nor the folder pins it. */
 export function jobPinWords(job: JobRow): string | null {
 	const rows = job.members.length > 0 ? job.members.map((member) => member.row) : [job.row];
 	const parts = (["session", "project.local"] as const).flatMap((scope) => {
 		const count = rows.filter((row) => row.origin?.scope === scope && row.origin.set === undefined).length;
 		if (count === 0) return [];
-		return [`${count === rows.length ? "" : `${count} `}pinned for ${SCOPE_WORDS[scope]}`];
+		return [`${count === rows.length ? "" : `${count} `}pinned ${levelWords(scope)}`];
 	});
 	return parts.length > 0 ? parts.join(", ") : null;
 }
@@ -166,7 +170,7 @@ export function jobOriginWords(row: Pick<RouteRow, "origin">): string {
 	if (row.origin === null) return "no level names a model";
 	const { scope, set } = row.origin;
 	if (scope === "default") return SCOPE_WORDS.default;
-	const where = scope === "user" ? SCOPE_WORDS.user : `for ${SCOPE_WORDS[scope]}`;
+	const where = levelWords(scope);
 	return set !== undefined ? `from Setup ${set}, chosen ${where}` : `set ${where}`;
 }
 
@@ -232,15 +236,22 @@ export function jobSaveShadow(
 	const losing = (row: RouteRow): boolean =>
 		row.origin !== null && (row.target?.connection !== target.connection || row.target?.model !== target.model);
 	const now = new Map(table.rows.map((row) => [row.role, row]));
-	const labels: string[] = [];
-	let first: RouteRow | undefined;
+	// Jobs left on different models are named apart, so no job is said to run on another one's model.
+	const left = new Map<string, string[]>();
 	for (const job of saved) {
 		const leaves = job.members.length > 0 ? job.members : [job];
-		const lost = leaves.filter((leaf) => losing(now.get(leaf.id) ?? leaf.row));
-		first ??= lost[0] && (now.get(lost[0].id) ?? lost[0].row);
-		labels.push(...(lost.length === leaves.length ? [job.label] : lost.map((leaf) => leaf.label)));
+		const lost = leaves.map((leaf) => ({ leaf, row: now.get(leaf.id) ?? leaf.row })).filter(({ row }) => losing(row));
+		const wordsOf = (row: RouteRow): string =>
+			`${row.target === null ? row.targetText : formatRouteTarget({ ...row.target, thinkingLevel: null })}, ${jobOriginWords(row)}`;
+		const whole = lost.length === leaves.length && new Set(lost.map(({ row }) => wordsOf(row))).size === 1;
+		for (const { leaf, row } of whole ? lost.slice(0, 1) : lost)
+			left.set(wordsOf(row), [...(left.get(wordsOf(row)) ?? []), whole ? job.label : leaf.label]);
 	}
-	if (first === undefined) return null;
-	const who = labels.length > 3 ? `${labels.slice(0, 3).join(", ")} and ${labels.length - 3} more` : labels.join(", ");
-	return `${who} still on ${first.targetText}, ${jobOriginWords(first)}`;
+	if (left.size === 0) return null;
+	return [...left]
+		.map(([words, labels]) => {
+			const more = labels.length > 3 ? ` and ${labels.length - 3} more` : "";
+			return `${labels.slice(0, 3).join(", ")}${more} still on ${words}`;
+		})
+		.join("; ");
 }

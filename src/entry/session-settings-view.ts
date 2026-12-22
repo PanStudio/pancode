@@ -160,6 +160,40 @@ function routesPatchEditsMain(
 	);
 }
 
+interface MainChoice {
+	connection: string;
+	model: string;
+	thinkingLevel?: ThinkingLevel | undefined;
+	/** Other jobs the same pick is for, written with main in one go. */
+	routes?: RouteTableRaw | undefined;
+}
+
+/** Put a pick on main at a scope, after checking that its connection can run the main chat. */
+function selectMain(
+	deps: Pick<SessionSettingsViewDeps, "providers" | "selectModel">,
+	current: Readonly<PancodeSettings>,
+	choice: MainChoice,
+	scope: SettingsScope,
+): void {
+	const { connection, model } = choice;
+	const thinkingLevel = choice.thinkingLevel ?? mainRoute(current)?.thinkingLevel ?? "low";
+	deps.selectModel(
+		deps.providers,
+		{ connection, model, thinkingLevel },
+		(selected) => {
+			const routes = { ...choice.routes, main: formatRouteTarget(selected) };
+			if (scope === "session") {
+				setRoutes("session", routes);
+				return;
+			}
+			setRoutes(scope === "global" ? "user" : "project.local", routes);
+			// A wider save ends this session's own pins for the same keys, so the choice is in effect.
+			setRoutes("session", Object.fromEntries(Object.keys(routes).map((key) => [key, null])));
+		},
+		current.chat.modelPicker.recentLimit,
+	);
+}
+
 /** A resumed lane is back on the route it last ran. When that is its team's, it is no pin of the lane's own (#99). */
 function releaseResumedMain(
 	deps: SessionSettingsViewDeps,
@@ -720,43 +754,8 @@ export function createSessionSettingsView(deps: SessionSettingsViewDeps) {
 		Object.keys(sessionRouting.team?.received?.routes ?? {}).filter((key) =>
 			routeWriteShadows(getCurrentSettings(), "team", key).some((by) => !by.startsWith("team:")),
 		);
-	const selectAtScope = (
-		choice: {
-			connection: string;
-			model: string;
-			thinkingLevel?: ThinkingLevel | undefined;
-			/** Other jobs the same pick is for, written with main in one go. */
-			routes?: RouteTableRaw | undefined;
-		},
-		scope: SettingsScope,
-	): void => {
-		const current = getCurrentSettings();
-		const activeMain = mainRoute(current);
-		deps.selectModel(
-			providers,
-			{
-				connection: choice.connection,
-				model: choice.model,
-				thinkingLevel: choice.thinkingLevel ?? activeMain?.thinkingLevel ?? "low",
-			},
-			(selected) => {
-				const target = formatRouteTarget({
-					connection: selected.connection,
-					model: selected.model,
-					thinkingLevel: selected.thinkingLevel,
-				});
-				if (scope === "session") {
-					setRoutes("session", { ...choice.routes, main: target });
-				} else {
-					const routes = { ...choice.routes, main: target };
-					setRoutes(scope === "global" ? "user" : "project.local", routes);
-					// A wider save ends this session's own pins for the same keys, so the choice is in effect.
-					setRoutes("session", Object.fromEntries(Object.keys(routes).map((key) => [key, null])));
-				}
-			},
-			current.chat.modelPicker.recentLimit,
-		);
-	};
+	const selectAtScope = (choice: MainChoice, scope: SettingsScope): void =>
+		selectMain(deps, getCurrentSettings(), choice, scope);
 	const clampAtScope = (
 		patch: { connection?: string; model?: string; thinkingLevel?: ThinkingLevel },
 		scope: SettingsScope,

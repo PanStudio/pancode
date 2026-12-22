@@ -20,7 +20,7 @@ import type { PermissionOverlayBodyHandle } from "./permission-overlay.js";
 export * from "./overlay-key-routing.js";
 
 import type { OverlayState } from "./overlay-key-routing.js";
-import type { ModelPick } from "./overlays/job-card.js";
+import type { ModelPick } from "./overlays/model-scope.js";
 import type { SettingsSectionId } from "./overlays/settings.js";
 import type { SettingsCenterRowId } from "./overlays/settings-center-model.js";
 import { createPermissionSettleWindow } from "./permission-settle.js";
@@ -156,7 +156,7 @@ interface OverlayLifecycleRuntimeDeps {
 	openAuthDialog?: typeof import("./overlays/auth-dialog.js").openAuthDialog;
 	openAskUserOverlay?: typeof import("./overlays/ask-user.js").openAskUserOverlay;
 	openModelOverlay?: typeof import("./overlays/model-selector.js").openModelOverlay;
-	openJobCard?: typeof import("./overlays/job-card.js").openJobCard;
+	openJobCard?: typeof import("./overlays/model-scope.js").openJobCard;
 	openSettingsOverlay?: typeof import("./overlays/settings.js").openSettingsOverlay;
 	openSessionOverlay?: typeof import("./overlays/session-selector.js").openSessionOverlay;
 	openTreeOverlay?: typeof import("./overlays/tree-selector.js").openTreeOverlay;
