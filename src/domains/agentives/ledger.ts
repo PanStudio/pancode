@@ -91,6 +91,10 @@ export class AgentLedger {
 		return this.store.state;
 	}
 
+	get appended(): boolean {
+		return this.store.appended;
+	}
+
 	get damage(): string | null {
 		return this.store.damage;
 	}

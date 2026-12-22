@@ -235,14 +235,18 @@ export function workspaceSharedEntries(
 	return shared;
 }
 
-/** Flush and drop this process's writer once nothing it holds is still open. */
+/**
+ * Flush and drop this process's writer once nothing it holds is still open. One that never appended holds nothing: an
+ * open collective is then another process's, and keeping the writer would show this process old facts.
+ */
 export async function releaseHostLedger(id: string, root?: string): Promise<void> {
 	const key = registryKey(id, root);
 	const ledger = live.get(key);
 	if (ledger === undefined) return;
 	// A caller already resumed with this writer records its collective within the current tick; wait that out.
 	await new Promise<void>((resolve) => setImmediate(resolve));
-	if (live.get(key) !== ledger || (ledger.state === "open" && holdsOpenCollective(ledger))) return;
+	const holds = ledger.state === "open" && ledger.appended && holdsOpenCollective(ledger);
+	if (live.get(key) !== ledger || holds) return;
 	const fenced = ledger.state === "fenced";
 	live.delete(key);
 	opened.delete(key);

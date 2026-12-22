@@ -157,6 +157,11 @@ export class LedgerStore implements LedgerSource {
 		return this.current;
 	}
 
+	/** Whether this writer appended: until then it owns nothing, and another process may be the one that writes. */
+	get appended(): boolean {
+		return this.segment > 0;
+	}
+
 	get workspace(): string | undefined {
 		return this.workspaceKey;
 	}
