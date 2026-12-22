@@ -83,7 +83,7 @@ Remote native workers use SSH and need the same PanCode version and the project 
 
 A host receives work only after `pancode fleet hosts test <id> --record` passes for this project; the record lasts one day. Adding a host moves nothing by itself: unpinned work stays local.
 
-Cross-host agent mail pins outbound hosts strictly from user `fleet.hosts` settings, refusing unregistered or project-only hosts. Relay protocol v2 runs over SSH with mutual HMAC-SHA256 challenge-response and workspace fingerprints. Relays carry agent mail only and always reject operator mail.
+Cross-host agent mail pins outbound hosts strictly from user `fleet.hosts` settings, refusing unregistered or project-only hosts. The relay runs over SSH with mutual HMAC-SHA256 challenge-response and workspace fingerprints. Relays carry agent mail only and always reject operator mail.
 
 On fleet hosts, direct creator-to-child launch pairs support task control, status watching, and urgent foreground command interrupts from the direct creator. Remote same-workspace peers allow `message`, `reply`, and `withdraw` only, with no task control or command interrupts. Use `agents list` with `to="@<hostId>"` and `agents status` with `to="session:<id>@<hostId>"` to inspect and watch remote tasks.
 

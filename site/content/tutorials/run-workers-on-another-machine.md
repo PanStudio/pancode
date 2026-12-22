@@ -131,7 +131,7 @@ Only after verifying the sealed local telemetry on disk does PanCode send an Ed2
 
 ## Agent mail and task watching across hosts
 
-You can also coordinate sessions on registered hosts over the SSH mail relay (protocol v2). Outbound hosts are pinned strictly from user `fleet.hosts` settings; unregistered or project-only hosts are refused, and relay sessions verify mutual HMAC-SHA256 challenge-response handshakes and workspace fingerprints.
+You can also coordinate sessions on registered hosts over the SSH mail relay. Both machines need PanCode 0.9.14 or later. Outbound hosts are pinned strictly from user `fleet.hosts` settings; unregistered or project-only hosts are refused, and relay sessions verify mutual HMAC-SHA256 challenge-response handshakes and workspace fingerprints.
 
 Panos lists allowed sessions on a host with `agents` `list` (`to="@<hostId>"`) and watches a direct child's tasks and active tool progress with `agents` `status` (`to="session:<id>@<hostId>"`). Launch-authenticated direct children on fleet hosts support one-hop task control and urgent creator-to-child command interrupts.
 
