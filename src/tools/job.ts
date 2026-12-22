@@ -54,8 +54,8 @@ export interface JobToolDeps {
 	owner(createSession?: boolean): JobOwner | null;
 	/** Specific ownership refusal reason when the host currently has no active job owner, or `null` when valid. */
 	currentOwnerRefusal?(): string | null;
-	/** Specific ownership refusal reason for a candidate owner, or `null` when valid. */
-	ownerRefusal?(owner: JobOwner): string | null;
+	/** Why `owner` may not hold jobs on this host now, or `null` while it is current. */
+	ownerRefusal(owner: JobOwner): string | null;
 	constraints(): ToolInvokeOptions["turnConstraints"];
 	hostRefusal(): string | null;
 	admissionRefusal?(runner: JobRunner, owner: JobOwner, constraints: TurnConstraints | null): string | null;
@@ -460,20 +460,13 @@ export function createJobTool(deps: JobToolDeps): {
 						details: { jobRunResult: result, ...(record !== undefined ? { sandbox: record } : {}) },
 					};
 				}
-				const nowOwner = deps.owner();
-				const ownerRefusal = deps.ownerRefusal?.(artifact.owner) ?? null;
-				if (
-					ownerRefusal !== null ||
-					nowOwner === null ||
-					nowOwner.sessionId !== artifact.owner.sessionId ||
-					nowOwner.cwd !== artifact.owner.cwd ||
-					nowOwner.generation !== artifact.owner.generation ||
-					(options?.sessionId !== undefined && options.sessionId !== nowOwner.sessionId)
-				)
+				// Reading the owner adopts a conversation that replaced the creator during admission, so the refusal names it.
+				deps.owner();
+				const refusal = deps.ownerRefusal(artifact.owner);
+				if (refusal !== null) throw new Error(`job: creator session/generation changed during admission: ${refusal}`);
+				if (options?.sessionId !== undefined && options.sessionId !== artifact.owner.sessionId)
 					throw new Error(
-						ownerRefusal !== null
-							? `job: creator session/generation changed during admission: ${ownerRefusal}`
-							: "job: creator session/generation changed during admission; submit the command in the current conversation.",
+						"job: creator session/generation changed during admission; submit the command in the current conversation.",
 					);
 				if ((artifact.kind === "create" || artifact.action === "resume") && options?.signal?.aborted === true)
 					return { kind: "error", message: "job: cancelled before execution." };

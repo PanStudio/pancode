@@ -106,7 +106,7 @@ export function createJobHost(deps: JobHostDeps): JobHost {
 			if (realpathSync(metaCwd) !== cwd)
 				return "the current conversation cwd differs from this process's canonical workspace; open a host in that workspace.";
 		} catch {
-			// A conversation whose directory is gone owns no jobs here, as isCurrent rules (C199, #411).
+			// A conversation whose directory is gone owns no jobs here (C199, #411).
 			return "the current conversation's directory no longer exists; fork it here to own jobs in this workspace.";
 		}
 		try {
@@ -146,7 +146,6 @@ export function createJobHost(deps: JobHostDeps): JobHost {
 			return "live session does not match the job owner; switch to or start the active conversation.";
 		return workspaceRefusal(meta.cwd);
 	};
-	const isCurrent = (candidate: JobOwner): boolean => ownerRefusal(candidate) === null;
 	const retireCurrent = (reason: string): void => {
 		const owner = current;
 		current = null;
@@ -205,7 +204,7 @@ export function createJobHost(deps: JobHostDeps): JobHost {
 	};
 	const mcpEvents = (): McpCapabilitySource | null => deps.mcpEvents?.() ?? null;
 	const canDeliverNotice = (jobOwner: JobOwner): boolean =>
-		!closed && isCurrent(jobOwner) && noticeSink?.canDeliver(jobOwner) === true;
+		ownerRefusal(jobOwner) === null && noticeSink?.canDeliver(jobOwner) === true;
 	const deliverNotice = async (notice: JobNoticeDelivery, signal?: AbortSignal): Promise<JobNoticeHandoffResult> => {
 		const refusal = ownerRefusal(notice.owner);
 		if (refusal !== null) {
@@ -226,7 +225,6 @@ export function createJobHost(deps: JobHostDeps): JobHost {
 	});
 	const runtimeDeps = {
 		chat: () => chat,
-		isCurrent,
 		ownerRefusal,
 		constraints: () => chat?.jobConstraints?.() ?? chat?.currentTurnConstraints?.(),
 		safety: deps.safety,
@@ -271,7 +269,7 @@ export function createJobHost(deps: JobHostDeps): JobHost {
 		store: deps.store ?? createJobStore(),
 		onChange(payload) {
 			// Only the process that owns an active event job holds its subscription.
-			events.reconcile(payload.job, payload.job.process.pid === process.pid && isCurrent(payload.job.owner));
+			events.reconcile(payload.job, payload.job.process.pid === process.pid && ownerRefusal(payload.job.owner) === null);
 			deps.bus.emit("job.changed", payload);
 			const meta = deps.session?.current();
 			if (meta?.id !== payload.job.owner.sessionId || payload.job.owner.cwd !== cwd) return;
@@ -369,7 +367,7 @@ export function createJobHost(deps: JobHostDeps): JobHost {
 			const turns = jobTurns(id);
 			return turns.length === 0 ? null : view.turns(turns, "usd").display;
 		},
-		isCurrentOwner: isCurrent,
+		isCurrentOwner: (candidate) => ownerRefusal(candidate) === null,
 		commandCleanupBlocked: () => unresolvedCommandCleanup || controller.commandCleanupBlocked?.() === true,
 		subscribe(listener) {
 			listeners.add(listener);
@@ -387,7 +385,7 @@ export function createJobHost(deps: JobHostDeps): JobHost {
 			detachChat =
 				attached.onSessionReset?.(() => {
 					// Shell completion refreshes this transcript too; canonical branch navigation emits its own bus edge (#411).
-					if (current !== null && !isCurrent(current)) retireCurrent("creator conversation changed");
+					if (current !== null && ownerRefusal(current) !== null) retireCurrent("creator conversation changed");
 				}) ?? (() => {});
 			owner();
 		},

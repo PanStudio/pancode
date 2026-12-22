@@ -14,17 +14,9 @@ import { copy, type JobRuntime } from "./runtime.js";
 
 export const CONTROLLER_CLOSED_MESSAGE = "job: controller closed; reopen or resume an attended conversation.";
 
-export function ownerFailure(
-	ports: Pick<JobRunnerPorts, "isCurrent" | "ownerRefusal">,
-	owner: JobOwner,
-): { detail: string | null } | null {
-	const current = ports.isCurrent(owner);
-	const rawDetail = ports.ownerRefusal?.(owner) ?? null;
-	if (!current || rawDetail !== null) {
-		const detail = rawDetail !== null && rawDetail.trim().length > 0 ? rawDetail : null;
-		return { detail };
-	}
-	return null;
+export function ownerFailure(ports: Pick<JobRunnerPorts, "ownerRefusal">, owner: JobOwner): { detail: string } | null {
+	const detail = ports.ownerRefusal(owner);
+	return detail === null ? null : { detail };
 }
 
 export function assertOwnerCurrent(
@@ -34,7 +26,7 @@ export function assertOwnerCurrent(
 ): void {
 	if (rt.closed) throw new Error(CONTROLLER_CLOSED_MESSAGE);
 	const failure = ownerFailure(rt.options.ports, owner);
-	if (failure !== null) throw new Error(failure.detail ? `${prefix}: ${failure.detail}` : prefix);
+	if (failure !== null) throw new Error(`${prefix}: ${failure.detail}`);
 }
 
 export function recover(
