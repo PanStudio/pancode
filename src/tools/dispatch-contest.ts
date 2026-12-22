@@ -248,8 +248,9 @@ async function settleInterrupted(contest: ContestView, report: ContestRun["repor
 }
 
 /**
- * Put what a round's record or its vote keeps on the round's branch, which a climb's rounds share. Git refuses while a
- * worktree has that branch checked out; the result is on record by then, so `report` hears it and the contest goes on.
+ * Put what a round's record or its vote keeps on the round's branch, which a climb's rounds share. Commits the operator
+ * added stay: an arena's branch is only created, and a climb's moves only from a commit the contest recorded. Git also
+ * refuses while a worktree has the branch checked out; the result is on record by then, so `report` hears why it stays.
  */
 function moveBranch(
 	{ id, settings }: Pick<ContestView, "id" | "settings">,
@@ -258,13 +259,22 @@ function moveBranch(
 	report: ContestRun["report"],
 ): void {
 	if (commit === undefined) return;
-	const branch = settings.form === "climb" ? `pancode/climb/${id}` : `pancode/arena/${id}/${round}`;
+	const climb = settings.form === "climb";
+	const branch = climb ? `pancode/climb/${id}` : `pancode/arena/${id}/${round}`;
+	const tip = (...where: string[]): string =>
+		git(settings.root, ["for-each-ref", "--format=%(objectname)", ...where, `refs/heads/${branch}`]);
+	let refusal = "it has commits this contest did not make";
 	try {
-		git(settings.root, ["branch", "--force", branch, commit]);
+		if (tip(`--contains=${commit}`) !== "") return;
+		const old = tip();
+		if (old === "" || (climb && readContest(id)?.rounds.some(({ kept }) => kept?.commit === old))) {
+			git(settings.root, ["branch", "--force", branch, commit]);
+			return;
+		}
 	} catch (error) {
-		const refusal = gitFailureReason(error, "git refused");
-		report(`warning: ${branch} did not move to round ${round}'s result ${commit}: ${refusal}`);
+		refusal = gitFailureReason(error, "git refused");
 	}
+	report(`warning: ${branch} did not move to round ${round}'s result ${commit}: ${refusal}`);
 }
 
 /**
