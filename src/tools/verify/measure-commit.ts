@@ -420,7 +420,8 @@ type CommitMeasurement = { ok: true; values: number[]; receipt: string } | { ok:
 /**
  * Measure every commit once per trial, in turn, each time in a fresh checkout: load that drifts during the comparison
  * falls on all of them, and nothing one trial wrote speeds up the next. The first commit rotates, so none always runs
- * first. A commit that fails a trial is out; when the first one listed, the base, fails, the comparison ends.
+ * first. A commit that fails a trial is out. Without the first one listed, the base, there is no comparison: a trial it
+ * fails is run once more, and a second failure ends them all.
  */
 export async function measureCommitsInTurn(
 	options: Omit<Parameters<typeof measureCommitInCleanCheckout>[0], "commit"> & {
@@ -434,12 +435,20 @@ export async function measureCommitsInTurn(
 		receipts: [] as string[],
 		failure: null as string | null,
 	}));
+	const measureOnce = (commit: string): Promise<MeasureDeclaredCheckOutcome> =>
+		measureCommitInCleanCheckout({ ...measure, commit }).catch((error: unknown) => ({
+			ok: false,
+			ran: false,
+			reason: error instanceof Error ? error.message : String(error),
+		}));
 	for (let trial = 0; trial < trials; trial += 1) {
 		for (let turn = 0; turn < commits.length; turn += 1) {
 			const position = (trial + turn) % commits.length;
 			const measured = taken[position];
 			if (measured === undefined || measured.failure !== null) continue;
-			const outcome = await measureCommitInCleanCheckout({ ...measure, commit: commits[position] as string });
+			const commit = commits[position] as string;
+			const first = await measureOnce(commit);
+			const outcome = first.ok || commit !== commits[0] ? first : await measureOnce(commit);
 			if (outcome.ok) {
 				measured.values.push(outcome.value);
 				measured.receipts.push(outcome.receipt);
