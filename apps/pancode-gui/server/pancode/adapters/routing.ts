@@ -6,8 +6,9 @@
  * facts, the same plan the CLI's table reads. Visible agent ids and their recipe latency classes are read directly
  * from recipe files so class-routed agents match dispatch even offline.
  */
+import { buildJobSnapshot } from "../../../../../src/core/route-jobs.js";
 import { setDefaultRouteLayer } from "../../../../../src/core/route-layers.js";
-import { buildRouteTableSnapshot, routeConnectionLookup } from "../../../../../src/core/route-rows.js";
+import { routeConnectionLookup } from "../../../../../src/core/route-rows.js";
 import { readLayeredSettings } from "../../../../../src/core/settings-layers.js";
 import {
 	discoverAgentRecipes,
@@ -32,7 +33,7 @@ export function readRouting(cwd: string | null): AcpRoutesGetResult {
 	// Cleared first so the plan's own main never comes from the previous read's defaults.
 	setDefaultRouteLayer(null);
 	setDefaultRouteLayer(planRoutes({ settings, agents }).table);
-	return buildRouteTableSnapshot(settings, {
+	return buildJobSnapshot(settings, {
 		...routeTableOptions({ settings, agents }),
 		connectionFor: routeConnectionLookup(settings.connections, (id) => registry.get(id)?.tier),
 		orderMeasured: createMeasuredRouteOrderer(),

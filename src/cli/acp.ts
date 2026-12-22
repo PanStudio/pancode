@@ -228,6 +228,7 @@ export async function runAcpCommand(
 				session: true,
 				loadSession: true,
 				settings: true,
+				routes: true,
 				providers: true,
 				commandsCapability: ACP_DEFAULT_COMMANDS_CAPABILITY,
 				steer: true,

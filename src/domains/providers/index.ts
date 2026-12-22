@@ -109,7 +109,14 @@ export {
 	thinkingLevelDisplayWord,
 } from "./model-runtime-capabilities.js";
 export type { PickerEntry, PickerRowsInput } from "./picker-rows.js";
-export { buildPickerEntries, pickerEntries, pickerRows, warmPickerRows } from "./picker-rows.js";
+export {
+	buildPickerEntries,
+	type JobPickerRows,
+	pickerEntries,
+	pickerRows,
+	pickerRowsForJobs,
+	warmPickerRows,
+} from "./picker-rows.js";
 export type { PassiveLocalCandidate } from "./probe/passive-local.js";
 export { readPassiveLocalModels } from "./probe/passive-local.js";
 export { probeOpenAICompatReasoningControl } from "./probe/reasoning.js";

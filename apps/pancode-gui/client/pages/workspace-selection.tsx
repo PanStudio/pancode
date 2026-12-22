@@ -36,9 +36,9 @@ export function WorkspacePicker({
 	selection: ReturnType<typeof useWorkspaceSelection>;
 	/**
 	 * `installation` pages read installation-wide without a project; one only adds its resources. `records` pages
-	 * fold every project's records without one, and narrow to the chosen project.
+	 * fold every project's records without one, and narrow to the chosen project. `routes` names where each save goes itself.
 	 */
-	purpose?: "settings" | "inspection" | "installation" | "records";
+	purpose?: "settings" | "routes" | "inspection" | "installation" | "records";
 }) {
 	const { workspaces, id, select } = selection;
 	const shell = useShell();
@@ -55,7 +55,7 @@ export function WorkspacePicker({
 	if (!workspaces.data.length)
 		return (
 			<p>
-				{purpose === "settings"
+				{purpose === "settings" || purpose === "routes"
 					? "These are your user settings. "
 					: purpose === "installation"
 						? "This is the installation-wide inventory. "
@@ -70,7 +70,7 @@ export function WorkspacePicker({
 					<Link to="/">Open a project</Link>
 				)}{" "}
 				to{" "}
-				{purpose === "settings"
+				{purpose === "settings" || purpose === "routes"
 					? "see the project settings that apply there too"
 					: purpose === "installation"
 						? "include that project's own resources"
@@ -87,9 +87,11 @@ export function WorkspacePicker({
 				<small>
 					{purpose === "settings"
 						? "Resolve values and overrides for this folder; saves go to your user settings"
-						: purpose === "installation"
-							? "Include this project's own resources"
-							: "Choose the project to inspect"}
+						: purpose === "routes"
+							? "Resolve values and overrides for this folder"
+							: purpose === "installation"
+								? "Include this project's own resources"
+								: "Choose the project to inspect"}
 				</small>
 			</span>
 			<select value={id} onChange={(event) => select(event.target.value)}>

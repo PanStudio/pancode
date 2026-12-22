@@ -136,8 +136,58 @@ export const AcpRouteRowSchema = Type.Object(
 );
 export type AcpRouteRow = Static<typeof AcpRouteRowSchema>;
 
+const jobText = Type.String({ maxLength: 512 });
+const AcpJobLevelSchema = Type.Union([Type.Literal("session"), Type.Literal("project.local"), Type.Literal("user")]);
+const routeKeys = Type.Array(Type.String({ maxLength: 128 }), { maxItems: 256 });
+const jobViewFields = {
+	id: Type.String({ maxLength: 128 }),
+	label: jobText,
+	/** The entry of `rows` the job shows. */
+	role: Type.String({ maxLength: 128 }),
+	/** A group's own resolution, which no entry of `rows` is. */
+	row: Type.Optional(AcpRouteRowSchema),
+	pins: Type.Union([jobText, Type.Null()]),
+	origin: jobText,
+	differ: Type.Union([jobText, Type.Null()]),
+	/** Route keys pinned at each level a choice can land at, a group's members included. */
+	pinned: Type.Object(
+		{
+			session: Type.Optional(routeKeys),
+			"project.local": Type.Optional(routeKeys),
+			user: Type.Optional(routeKeys),
+		},
+		closed,
+	),
+};
+export const AcpRouteJobMemberSchema = Type.Object({ ...jobViewFields, members: Type.Array(Type.Never()) }, closed);
+/** One job, or a group of jobs with its members, in the words of `src/core/route-jobs.ts`. */
+export const AcpRouteJobSchema = Type.Object(
+	{ ...jobViewFields, members: Type.Array(AcpRouteJobMemberSchema, { maxItems: 256 }) },
+	closed,
+);
+export type AcpRouteJob = Static<typeof AcpRouteJobSchema>;
+
 export const AcpRoutesGetResult = Type.Object(
 	{
+		summary: jobText,
+		sections: Type.Array(Type.Object({ label: jobText, jobs: Type.Array(AcpRouteJobSchema, { maxItems: 32 }) }, closed), {
+			maxItems: 8,
+		}),
+		/** Where a choice can land, with the Setup each level names. */
+		levels: Type.Array(
+			Type.Object(
+				{
+					scope: AcpJobLevelSchema,
+					label: jobText,
+					words: jobText,
+					setup: Type.Union([Type.String({ maxLength: 128 }), Type.Null()]),
+				},
+				closed,
+			),
+			{ maxItems: 3 },
+		),
+		/** What a write for `jobs` did; absent on a read. */
+		saved: Type.Optional(Type.Object({ text: Type.String({ maxLength: 4096 }), shadowed: Type.Boolean() }, closed)),
 		activeSet: Type.Union([Type.String({ maxLength: 128 }), Type.Null()]),
 		routeSets: Type.Array(Type.String({ maxLength: 128 }), { maxItems: 64 }),
 		hasSessionRoute: Type.Boolean(),
@@ -147,14 +197,19 @@ export const AcpRoutesGetResult = Type.Object(
 );
 export type AcpRoutesGetResult = Static<typeof AcpRoutesGetResult>;
 
-export const AcpRoutesSetParams = Type.Object(
-	{
-		role: Type.String({ minLength: 1, maxLength: 128, pattern: noControls }),
-		entry: AcpRouteEntryValueSchema,
-		scope: AcpRouteScopeSchema,
-	},
-	closed,
-);
+const routeKey = Type.String({ minLength: 1, maxLength: 128, pattern: noControls });
+export const AcpRoutesSetParams = Type.Union([
+	Type.Object({ role: routeKey, entry: AcpRouteEntryValueSchema, scope: AcpRouteScopeSchema }, closed),
+	/** One model for several jobs or groups, or null to drop their pins at the level: all of it in one write or none. */
+	Type.Object(
+		{
+			jobs: Type.Array(routeKey, { minItems: 1, maxItems: 256 }),
+			entry: Type.Union([routeString, Type.Null()]),
+			scope: AcpJobLevelSchema,
+		},
+		closed,
+	),
+]);
 export type AcpRoutesSetParams = Static<typeof AcpRoutesSetParams>;
 
 /** One configured connection in `_pancode/connections/list`. */
@@ -263,7 +318,13 @@ export const AcpPickerRowSchema = Type.Object(
 export type AcpPickerRow = Static<typeof AcpPickerRowSchema>;
 
 /** Request params of `_pancode/models/list` (#61): none, matching `_pancode/connections/list`. */
-export const AcpModelsListParams = Type.Object({}, closed);
+export const AcpModelsListParams = Type.Object(
+	{
+		/** List every model whatever runs it, with how it suits each job of `_pancode/routes/get`. */
+		jobs: Type.Optional(Type.Literal(true)),
+	},
+	closed,
+);
 export type AcpModelsListParams = Static<typeof AcpModelsListParams>;
 
 /** Result of `_pancode/models/list` (#61): ordered picker rows cut at the JSON-RPC line budget. */
@@ -271,6 +332,19 @@ export const AcpModelsListResult = Type.Object(
 	{
 		rows: Type.Array(AcpPickerRowSchema, { maxItems: ACP_MAX_MODEL_PICKER_ROWS }),
 		truncated: Type.Boolean(),
+		/** Only with `jobs`: each different fit once. `rank` is lower for a better fit and null for a model that cannot do it. */
+		fits: Type.Optional(
+			Type.Array(
+				Type.Object({ reason: Type.String({ maxLength: 512 }), rank: Type.Union([Type.Number(), Type.Null()]) }, closed),
+			),
+		),
+		/** Only with `jobs`: per job id, the entry of `fits` for each of `rows`. */
+		jobFits: Type.Optional(
+			Type.Record(
+				Type.String({ maxLength: 128 }),
+				Type.Array(Type.Integer({ minimum: 0 }), { maxItems: ACP_MAX_MODEL_PICKER_ROWS }),
+			),
+		),
 	},
 	closed,
 );

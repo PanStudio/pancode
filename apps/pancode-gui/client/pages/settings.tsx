@@ -374,7 +374,7 @@ export function ConfigurationTabs({
 			{[
 				{ key: "settings", label: "Model settings", path: "/settings/models" },
 				{ key: "connections", label: "Connections", path: "/settings/connections" },
-				{ key: "routing", label: "Fleet routes", path: "/settings/routing" },
+				{ key: "routing", label: "Who does what", path: "/settings/routing" },
 				{ key: "effective", label: "Effective settings", path: "/settings/effective" },
 				{ key: "why", label: "Sources and timing", path: "/settings/why" },
 			].map((tab) => (

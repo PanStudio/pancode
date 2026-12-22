@@ -41,6 +41,7 @@ export function ModelList({
 	state,
 	activeThinking,
 	disabled,
+	forJob,
 	onChange,
 	onApply,
 }: {
@@ -49,6 +50,8 @@ export function ModelList({
 	state: ModelListState;
 	activeThinking?: ThinkingLevel;
 	disabled: boolean;
+	/** The list picks a model for one job: why each row suits it, and no thinking level until one is chosen. */
+	forJob?: { reasons: ReadonlyMap<string, string> };
 	onChange: (next: ModelListState) => void;
 	onApply: (pick: ModelListPick) => void;
 }) {
@@ -149,6 +152,8 @@ export function ModelList({
 						const capsText = pickerCapsText(row.caps);
 						const thinking = chosenThinkingLevel(row, state, activeThinking);
 						const thinkingIndex = thinking !== undefined ? row.thinkingLevels.indexOf(thinking) : -1;
+						const unset = forJob !== undefined && state.thinkingByValue[row.value] === undefined;
+						const reason = row.selectable ? forJob?.reasons.get(row.value) : undefined;
 						const canStepThinking = selected && !disabled && row.thinkingLevels.length > 1;
 						return (
 							// The filter input holds focus and owns keyboard navigation; each row is an activedescendant option.
@@ -203,7 +208,7 @@ export function ModelList({
 												</button>
 											) : null}
 											<span>
-												thinking <strong>{thinking}</strong>
+												thinking <strong>{unset ? "default" : thinking}</strong>
 											</span>
 											{canStepThinking ? (
 												<button
@@ -225,6 +230,7 @@ export function ModelList({
 									) : null}
 								</div>
 								<div className="model-list__meta">
+									{reason ? <span className="model-list__reason">{reason}</span> : null}
 									<span>{pickerPriceText(row)}</span>
 									{contextText ? <span>{contextText}</span> : null}
 									{capsText ? (
@@ -255,7 +261,7 @@ export function ModelList({
 					</>
 				) : null}{" "}
 				· <kbd>←</kbd>
-				<kbd>→</kbd> thinking · <kbd>Enter</kbd> apply
+				<kbd>→</kbd> thinking · <kbd>Enter</kbd> {forJob ? "choose" : "apply"}
 			</p>
 		</div>
 	);
