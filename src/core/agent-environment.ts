@@ -34,7 +34,8 @@ export function startedUnderPancodeAgent(env: NodeJS.ProcessEnv = process.env): 
 }
 
 /**
- * Environment for relaunching this same PanCode process (/restart, /trust restart, upgrade):
+ * Environment for relaunching this same PanCode process (/restart, /trust restart, upgrade), or for starting the web
+ * app's server and the thread that takes its writes, which mark themselves:
  * restores `AI_AGENT` to the value this process inherited (or deletes it when it was unset)
  * so the new image does not read our own `markPancodeAgentProcess()` marker as an agent parent.
  */

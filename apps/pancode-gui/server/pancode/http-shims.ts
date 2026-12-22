@@ -16,6 +16,7 @@ export type * from "../../../../src/acp/types-session.js";
 export type * from "../../../../src/acp/types-settings.js";
 export type * from "../../../../src/acp/types-tools.js";
 export type * from "../../../../src/acp/types-views.js";
+export { markPancodeAgentProcess, relaunchPancodeProcessEnv } from "../../../../src/core/agent-environment.js";
 export { readBoundedFile } from "../../../../src/core/bounded-file.js";
 export { runningBuildId } from "../../../../src/core/build-info.js";
 export { readPackagedChangelog, whatsNewSections } from "../../../../src/core/changelog.js";

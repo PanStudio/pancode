@@ -3,8 +3,8 @@
 
 import type { AcpRoutesSetParams } from "../../acp/types-settings.js";
 import { readPancodeVersionLabel } from "../../core/build-info.js";
-import { buildJobSnapshot, buildJobTable, saveJobs } from "../../core/route-jobs.js";
-import { mainRoute, setRoute } from "../../core/route-layers.js";
+import { buildJobSnapshot, buildJobTable, writeRoutes } from "../../core/route-jobs.js";
+import { mainRoute } from "../../core/route-layers.js";
 import { routeConnectionLookup } from "../../core/route-rows.js";
 import { sandboxAvailability } from "../../core/sandbox/availability.js";
 import { mainShellContained } from "../../core/sandbox/main-session.js";
@@ -99,19 +99,8 @@ function createAcpRoutesControl(input: {
 			};
 		},
 		set: (params: AcpRoutesSetParams) => {
-			if ("jobs" in params) {
-				const saved = saveJobs(jobTable, params);
-				return { ...snapshot(), saved };
-			}
-			setRoute(params.scope, params.role, params.entry);
-			if (params.scope !== "session") {
-				try {
-					setRoute("session", params.role, null);
-				} catch {
-					// Session scope writer may be absent outside a running session.
-				}
-			}
-			return snapshot();
+			const saved = writeRoutes(jobTable, params);
+			return { ...snapshot(), ...(saved !== null ? { saved } : {}) };
 		},
 	};
 }

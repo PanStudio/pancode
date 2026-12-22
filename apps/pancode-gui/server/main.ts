@@ -19,10 +19,12 @@ import { restrictNetwork } from "./network-policy.js";
 import { listenAddress, serverOptions } from "./options.js";
 import {
 	getVersionInfo,
+	markPancodeAgentProcess,
 	ownerState,
 	qrMatrix,
 	qrTextRows,
 	registerRunningBuild,
+	relaunchPancodeProcessEnv,
 	resolvePackageRoot,
 	resolvePancodeDirs,
 	runningBuildId,
@@ -157,7 +159,7 @@ export async function resolveGuiSessionLink(
 	}
 	const token = randomBytes(32).toString("base64url");
 	const child = startPrivateGui(fileURLToPath(import.meta.url), path, token, {
-		...process.env,
+		...relaunchPancodeProcessEnv(),
 		PANCODE_PACKAGE_ROOT: resolvePackageRoot(),
 	});
 	const { port } = await readyPort(child, 20_000, "Local web server", "Web server").catch((error: unknown) => {
@@ -217,6 +219,8 @@ export async function main(args = process.argv.slice(2)) {
 		return;
 	}
 	const values = serverOptions(args);
+	// A session's /web starts this file without the command that marks the process, so it marks itself.
+	if (values.tokenStdin) markPancodeAgentProcess();
 	const open = !isSshSession(process.env) && (values.open === "always" || (values.open === "auto" && autoOpenBrowser()));
 	// True when the launcher focused the window it owns instead of opening the link.
 	const openLink = (href: string, reuse = false) =>
@@ -371,7 +375,7 @@ export async function main(args = process.argv.slice(2)) {
 	}
 	const compiledDirectory = bundled ? new URL("./", import.meta.url) : undefined;
 	const reads = new WorkerHost("reads", settings, env, compiledDirectory),
-		ops = new WorkerHost("ops", settings, env, compiledDirectory);
+		ops = new WorkerHost("ops", settings, relaunchPancodeProcessEnv(env), compiledDirectory);
 	const hub = new EventHub(),
 		operations = new OperationRegistry(hub);
 	const stateRoot = scratch ? join(scratch, "state") : resolvePancodeDirs().state;

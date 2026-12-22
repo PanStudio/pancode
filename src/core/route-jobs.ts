@@ -7,7 +7,16 @@
  * and the resolver stay in `routes.ts`; this module only arranges what `route-rows.ts` resolved.
  */
 
-import { type RouteSettingsView, type RouteTableRaw, routeLayersOf, setRoutes } from "./route-layers.js";
+import {
+	type RouteSettingsView,
+	type RouteTableRaw,
+	type RouteWriteValue,
+	routeLayersOf,
+	type SetRouteOptions,
+	setRoute,
+	setRoutes,
+	type WritableRouteScope,
+} from "./route-layers.js";
 import {
 	type BuildRouteRowsOptions,
 	buildRouteRow,
@@ -390,15 +399,39 @@ export interface JobSaveOutcome {
 	readonly shadowed: boolean;
 }
 
+type ReadJobs = () => { readonly settings: RouteSettingsView; readonly table: JobTable };
+interface JobsWrite {
+	readonly jobs: ReadonlyArray<string>;
+	readonly entry: string | null;
+	readonly scope: JobLevel;
+}
+
+/**
+ * What a client's routes write does, over ACP and in the web server: one model for several jobs, or one route key,
+ * where a write outside the session also drops the session's pin of it. Null when there is no job outcome to say.
+ */
+export function writeRoutes(
+	read: ReadJobs,
+	request: JobsWrite | { readonly role: string; readonly entry: RouteWriteValue; readonly scope: WritableRouteScope },
+	options: SetRouteOptions = {},
+): JobSaveOutcome | null {
+	if ("jobs" in request) return saveJobs(read, request, (scope, routes) => setRoutes(scope, routes, options));
+	setRoute(request.scope, request.role, request.entry, options);
+	if (request.scope !== "session") {
+		try {
+			setRoute("session", request.role, null);
+		} catch {
+			// Outside a running session there is no session writer and no session pin.
+		}
+	}
+	return null;
+}
+
 /**
  * Give `jobs` a model at one level, or with null drop their pins there, in one write, and say what landed. The table is
  * read again after the write, so the outcome names the jobs that did not move.
  */
-export function saveJobs(
-	read: () => { readonly settings: RouteSettingsView; readonly table: JobTable },
-	request: { readonly jobs: ReadonlyArray<string>; readonly entry: string | null; readonly scope: JobLevel },
-	write: typeof setRoutes = setRoutes,
-): JobSaveOutcome {
+export function saveJobs(read: ReadJobs, request: JobsWrite, write: typeof setRoutes = setRoutes): JobSaveOutcome {
 	const { scope, entry } = request;
 	const before = read();
 	const jobs = jobsById(before.table, request.jobs);

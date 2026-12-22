@@ -3,6 +3,7 @@
 import { Value } from "typebox/value";
 import { ConfigGraph, SettingsReport } from "../../contracts/settings.js";
 import { SettingsControls, type SettingWrite, SettingWritten } from "../../contracts/settings-controls.js";
+import { AcpRoutesGetResult, type AcpRoutesSetParams } from "../../contracts/wire.js";
 import type { WorkerHost } from "../worker/host.js";
 import { AppProblem } from "./problem.js";
 import type { WorkspaceService } from "./workspaces.js";
@@ -58,10 +59,13 @@ export class SettingsService {
 	private async scope(workspaceId?: string): Promise<{ cwd?: string }> {
 		return workspaceId === undefined ? {} : { cwd: (await this.workspaces.get(workspaceId)).path };
 	}
+	private get writer(): WorkerHost {
+		if (!this.ops) throw new AppProblem("unsupported", "This server was started without a settings writer.");
+		return this.ops;
+	}
 	/** Writes are serial in the ops lane and land in the user layer only. */
 	async write(workspaceId: string | undefined, write: SettingWrite) {
-		if (!this.ops) throw new AppProblem("unsupported", "This server was started without a settings writer.");
-		const result = await this.ops.call("settings.write", { ...(await this.scope(workspaceId)), write });
+		const result = await this.writer.call("settings.write", { ...(await this.scope(workspaceId)), write });
 		if (!Value.Check(SettingWritten, result))
 			throw new AppProblem("unavailable", "Settings write returned an invalid projection.");
 		// The next turn after a 200 must already see the new limit, so the supervisor is updated first.
@@ -77,6 +81,14 @@ export class SettingsService {
 	/** The preset routing view; no workspace reads the user layer alone. */
 	async routing(workspaceId: string | null) {
 		return this.reads.call("routing.read", workspaceId === null ? {} : await this.scope(workspaceId));
+	}
+	/** Writes routes for everywhere or for the workspace's folder, in the same serial lane as `write`. */
+	async writeRouting(workspaceId: string | null, request: AcpRoutesSetParams): Promise<AcpRoutesGetResult> {
+		const scope = await this.scope(workspaceId ?? undefined);
+		const table = await this.writer.call("routing.write", { ...scope, request });
+		if (!Value.Check(AcpRoutesGetResult, table))
+			throw new AppProblem("unavailable", "The routes write returned an invalid table.");
+		return table;
 	}
 	/** `null` reads the graph where no project layer applies. */
 	async graph(workspaceId: string | null) {

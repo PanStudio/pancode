@@ -34,7 +34,7 @@ export const settingsRoutes = {
 		params: operationParams,
 		body: RouteSetRequest,
 		response: RoutesTable,
-		summary: "Give one or several jobs a model, clear their pins, or write one route key, through ACP",
+		summary: "Give one or several jobs a model, clear their pins, or write one route key",
 		...runtimeRoutes.setRoute,
 	}),
 	connectionsProbe: defineRoute({
@@ -83,7 +83,7 @@ export const settingsRoutes = {
 		params: Empty,
 		body: RouteSetRequest,
 		response: RoutesTable,
-		summary: "Set or clear one role route at user scope through ACP",
+		summary: "The same write with no workspace open, for everywhere",
 		...runtimeRoutes.userSetRoute,
 	}),
 	userConnectionsProbe: defineRoute({
