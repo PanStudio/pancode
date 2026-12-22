@@ -6,17 +6,14 @@
  *
  * Until the operator has voted on a round, nothing here says who built what: its coders are A, B, C and D.
  */
-import { parseRouteTarget } from "../core/routes.js";
 import { renderUsdLimit, renderUsdSpend } from "../core/telemetry/render.js";
 import type { TurnConstraints } from "../core/turn-constraints.js";
 import type { ContestSettings, ContestView } from "../domains/agentives/index.js";
 import { awaitsVote, listHostLedgerIds, readContest, readContests } from "../domains/agentives/index.js";
-import { withRunRole } from "../domains/dispatch/execution-role.js";
 import type { RunEnvelope } from "../domains/dispatch/types.js";
 import { isGitRepository } from "../tools/compete-worktrees.js";
 import { newGateGroupId, type RegisteredDispatchToolDeps } from "../tools/dispatch-call.js";
 import { resumeContest, runContest, voteContest } from "../tools/dispatch-contest.js";
-import { dispatchRoleFacts } from "../tools/dispatch-gate-runs.js";
 import { ownerIsAlive } from "../tools/process-lease.js";
 import { formatGain } from "../tools/verify/paired-grade.js";
 import { git } from "../tools/worktree-git.js";
@@ -431,25 +428,7 @@ export async function playContest(
 				);
 			return await resumeContest({ ...common, id, limits });
 		}
-		const { settings } = request;
-		const cwd = process.cwd();
-		// Without --coder a climb goes to the model a coder runs on here. A named one must be the one that runs.
-		const routes = (settings.routes.length > 0 ? settings.routes : [undefined]).map((route) => {
-			const planned = deps.dispatch.preview?.(
-				withRunRole(
-					{ agentId: settings.agent, task: settings.task, cwd, ...(route !== undefined ? { route } : {}) },
-					dispatchRoleFacts(deps),
-				),
-			);
-			const target = planned === undefined ? undefined : `${planned.connectionId}/${planned.wireModelId}`;
-			if (route !== undefined && planned?.connectionId !== parseRouteTarget(route)?.connection)
-				throw new Error(
-					`--coder ${route} cannot run here${target === undefined ? "" : `, ${target} would take its place`}; pancode models lists what can`,
-				);
-			if (target === undefined) throw new Error("name who writes the changes with --coder <connection>/<model>");
-			return route ?? target;
-		});
-		return await runContest({ ...common, cwd, id, settings: { ...settings, routes, ...limits } });
+		return await runContest({ ...common, cwd: process.cwd(), id, settings: { ...request.settings, ...limits } });
 	} finally {
 		running.delete(id);
 	}

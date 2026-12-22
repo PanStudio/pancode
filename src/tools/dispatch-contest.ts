@@ -12,6 +12,7 @@
 import { randomInt } from "node:crypto";
 import { canonicalJson } from "../core/canonical-json.js";
 import { sha256Hex } from "../core/hash.js";
+import { parseRouteTarget } from "../core/routes.js";
 import { readLayeredSettings } from "../core/settings-layers.js";
 import { telemetryContext } from "../core/telemetry/context.js";
 import { factKnownValue } from "../core/telemetry/known.js";
@@ -57,7 +58,7 @@ export interface ContestInput extends ContestRun {
 	cwd: string;
 	/** Defaults to a new one. */
 	id?: string;
-	/** `start` defaults to the checkout's HEAD. */
+	/** `start` defaults to the checkout's HEAD, and no `routes` means the one model the agent runs on here. */
 	settings: Omit<ContestSettings, "root" | "start" | "owner" | "checks"> & { start?: string };
 }
 
@@ -129,33 +130,44 @@ function resolveContest({ deps, turnConstraints }: ContestRun, settings: Contest
 	const checks = sha256Hex(
 		canonicalJson({ gates: resolved.resolvedVerification, score: selected.select?.resolved ?? null }),
 	);
-	refuseUnpricedRoutes(deps, settings, base);
-	return { base, select: selected.select, checks };
+	const plan = (request: DispatchRequest, route: string | undefined): string =>
+		plannedRoute(
+			deps,
+			{ ...request, ...(route !== undefined ? { route } : {}) },
+			route,
+			settings.costCapUsd !== undefined,
+		);
+	const routes = (settings.routes.length > 0 ? settings.routes : [undefined]).map((route) => plan(base, route));
+	if (settings.form === "arena" && settings.pick !== "vote") {
+		const judge = { agentId: gateDeciderAgentId(undefined), executionRole: "judge", readOnly: true, cwd: root } as const;
+		// A judge only reads; the coders' task would have it refused as an agent that cannot write.
+		plan({ ...judge, task: "Judge the candidates." }, settings.judge);
+	}
+	return { base, select: selected.select, checks, routes };
 }
 
-/** A cap bounds only what has a price, so every route the contest may pay for must have one. */
-function refuseUnpricedRoutes(deps: ContestRun["deps"], settings: ContestChoices, base: DispatchRequest): void {
-	if (settings.costCapUsd === undefined) return;
-	const requests: DispatchRequest[] = settings.routes.map((route) => ({ ...base, route }));
-	if (settings.form === "arena" && settings.pick !== "vote") {
-		requests.push({
-			agentId: gateDeciderAgentId(undefined),
-			executionRole: "judge",
-			// A judge only reads; the coders' task would have it refused as an agent that cannot write.
-			task: "Judge the candidates.",
-			readOnly: true,
-			cwd: settings.root,
-			...(settings.judge !== undefined ? { route: settings.judge } : {}),
-		});
-	}
-	for (const request of requests) {
-		const planned = deps.dispatch.preview?.(request);
-		if (planned?.costUpperBoundKnown === true) continue;
-		const route = planned === undefined ? String(request.route) : `${planned.connectionId}/${planned.wireModelId}`;
+/**
+ * The route a request runs on: the one it names, or without one the agent's own. Refused when another connection would
+ * take the place of the named one, and under a cost cap when it has no price, since a cap bounds only what has one.
+ */
+function plannedRoute(
+	deps: ContestRun["deps"],
+	request: DispatchRequest,
+	route: string | undefined,
+	capped: boolean,
+): string {
+	const planned = deps.dispatch.preview?.(request);
+	const target = planned === undefined ? undefined : `${planned.connectionId}/${planned.wireModelId}`;
+	if (route !== undefined && planned?.connectionId !== parseRouteTarget(route)?.connection)
 		throw new Error(
-			`a cost cap cannot bound ${route}: its price is unknown. Declare \`pricing\` on its connection, or run without a cap`,
+			`${route} cannot run here${target === undefined ? "" : `, ${target} would take its place`}; pancode models lists what can`,
 		);
-	}
+	if (target === undefined) throw new Error("name who writes the changes with --coder <connection>/<model>");
+	if (capped && planned?.costUpperBoundKnown !== true)
+		throw new Error(
+			`a cost cap cannot bound ${target}: its price is unknown. Declare \`pricing\` on its connection, or run without a cap`,
+		);
+	return route ?? target;
 }
 
 /** Start a contest and run it to its end; every way it can end is in the returned view's `stop`. */
@@ -173,9 +185,10 @@ export async function runContest(input: ContestInput): Promise<ContestView> {
 	if (chosen.form === "climb" && chosen.pick !== "score") throw new Error("a climb picks by score");
 	if (chosen.pick === "score" && chosen.score === undefined)
 		throw new Error(`${chosen.form} by score needs a check, a metric and a direction`);
-	const { base, select, checks } = resolveContest(input, { ...chosen, root });
+	const { base, select, checks, routes } = resolveContest(input, { ...chosen, root });
 	const settings: ContestSettings = {
 		...chosen,
+		routes,
 		root,
 		start: git(root, ["rev-parse", "--verify", `${start ?? "HEAD"}^{commit}`]),
 		checks,
