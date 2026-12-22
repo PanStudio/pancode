@@ -264,14 +264,7 @@ async function runApplyWinnerSnapshot(
 		apply_winner: { branch: snapshot.branch, cwd: snapshot.cwd },
 		[RESOLVED_DISPATCH_PLAN_ARGUMENT]: trustedWinnerPlan,
 	}).hash;
-	return runApplyWinner(
-		snapshot,
-		planHash,
-		authority,
-		gateTelemetry,
-		deps.competeWorktrees?.mergeWinner,
-		protectedPaths,
-	);
+	return runApplyWinner(snapshot, planHash, authority, gateTelemetry, protectedPaths);
 }
 
 function withApprovalHeaderLines(result: ToolResult, lines: ReadonlyArray<string>): ToolResult {

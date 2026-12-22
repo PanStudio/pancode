@@ -10,19 +10,12 @@ import type { DecisionLedgerEntry } from "../domains/session/entries.js";
 import type { AutonomyLevel } from "../lib/autonomy/autonomy.js";
 import type { BodyOf } from "../lib/worker-wire/agentives.js";
 import type { BackgroundWork } from "./background-work.js";
-import type {
-	CandidateWorktree,
-	CompeteGroupOwnership,
-	cleanupCompeteGroup,
-	mergeWinnerBranch,
-} from "./compete-worktrees.js";
 import type { DispatchRejectedTask } from "./dispatch-arguments.js";
 import type { DispatchPlanView, ResolvedDispatchPlanArtifact } from "./dispatch-plan.js";
 import type { DispatchPlaybookPort, PlaybookExecutionSnapshot } from "./dispatch-playbook.js";
 import type { DispatchRunEventRegistry } from "./dispatch-run-events.js";
 import type { DispatchSchemaComposition } from "./dispatch-schema.js";
 import type { ToolRegistry } from "./registry/contract.js";
-import type { measureDeclaredCheck } from "./verify/measure.js";
 
 export type DispatchMode = "parallel" | "sequential" | "pipeline" | "compete" | "council";
 
@@ -204,18 +197,6 @@ export interface DispatchToolDeps {
 	runEvents?: DispatchRunEventRegistry;
 	/** Holds the background controls for the main session; absent in workers (#58). */
 	backgroundWork?: BackgroundWork;
-	/** Optional compete storage overrides for alternate backends and deterministic fault tests. */
-	competeWorktrees?: {
-		createCandidate?: (
-			ownership: CompeteGroupOwnership,
-			index: number,
-			baseline: string,
-			member?: number,
-		) => CandidateWorktree | Promise<CandidateWorktree>;
-		cleanupGroup?: (...args: Parameters<typeof cleanupCompeteGroup>) => void | Promise<void>;
-		mergeWinner?: typeof mergeWinnerBranch;
-		measureCandidate?: typeof measureDeclaredCheck;
-	};
 	getAgentCatalog?: () => string;
 	getAgentSpecs: () => ReadonlyArray<AgentSpec>;
 	getAgentRoleFacts?: AgentRoleFactsResolver;
