@@ -12,7 +12,13 @@ import type { DomainBundle, DomainContext, DomainExtension } from "../../core/do
 import { configureGitCommitAttribution } from "../../core/git-commit-attribution.js";
 import { configureGuardrails, guardrailValuesFromSettings } from "../../core/guardrails.js";
 import { keepConnectionOrigins } from "../../core/project-connection-urls.js";
-import { attachRouteLayers, keepRouteLayers, routeLayersOf } from "../../core/route-layers.js";
+import {
+	applyCallRoutes,
+	attachRouteLayers,
+	type CallRouteFlags,
+	keepRouteLayers,
+	routeLayersOf,
+} from "../../core/route-layers.js";
 import { pinRunSettings } from "../../core/run-overrides.js";
 import { formatSettingsLayerWarning } from "../../core/settings-layer-diagnostics.js";
 import {
@@ -52,6 +58,8 @@ export interface ConfigBundleOptions {
 	initialProjectWarning?: string | null;
 	/** Emit `initialProjectWarning` on start when the caller did not already print it. */
 	emitInitialProjectWarning?: boolean;
+	/** The routes this command's flags name. They hold for every snapshot, a reload's and a save's too, and are never saved. */
+	callRoutes?: CallRouteFlags;
 }
 
 export function createConfigBundle(
@@ -73,8 +81,8 @@ export function createConfigBundle(
 		for (const connection of sessionConnections.values()) {
 			if (!settings.connections.some((saved) => saved.id === connection.id)) settings.connections.push(connection);
 		}
-		// `run --sandbox required` holds for the run's snapshot across reloads and saves.
-		return pinRunSettings(settings);
+		// `run --sandbox required` and the command's route flags hold for the run's snapshot across reloads and saves.
+		return pinRunSettings(options.callRoutes === undefined ? settings : applyCallRoutes(settings, options.callRoutes));
 	}
 	let sourcesFor: { snapshot: PancodeSettings; sources: Record<string, SettingsOrigin> } | null = null;
 	/**

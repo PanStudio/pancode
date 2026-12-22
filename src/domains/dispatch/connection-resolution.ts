@@ -8,7 +8,6 @@
 
 import {
 	buildRouteLayer,
-	overlayRouteLayer,
 	type RouteEntryValue,
 	type RouteSettingsView,
 	routeLayersOf,
@@ -265,7 +264,10 @@ function callRouteLayerForRequest(
 	return buildRouteLayer("call", { [req.agentId]: entry }, routeSets);
 }
 
-/** Narrowest-first layers for a dispatch request: call layer (if any) overlaid on top of settings layers. */
+/**
+ * Narrowest-first layers for a dispatch request: its own call layer goes in front of the settings layers. The command's
+ * `--route` layer among them stays, so a request that names only a host keeps the routes the caller chose.
+ */
 export function dispatchRouteLayers(
 	req: Pick<DispatchRequest, "agentId" | "route" | "connection" | "model" | "thinkingLevel" | "host" | "hosts">,
 	settings: RouteSettingsView | undefined,
@@ -273,7 +275,7 @@ export function dispatchRouteLayers(
 ): RouteLayer[] {
 	const base = settings ? routeLayersOf(settings) : [];
 	const callLayer = callRouteLayerForRequest(req, settings?.routeSets, options);
-	return callLayer === null ? base : overlayRouteLayer(base, callLayer);
+	return callLayer === null ? base : [callLayer, ...base];
 }
 
 interface TargetEvaluation {
