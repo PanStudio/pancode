@@ -8,6 +8,7 @@ import { describe, it } from "node:test";
 import { contestText } from "../../src/cli/contest.js";
 import { withTelemetryContext } from "../../src/core/telemetry/context.js";
 import type { DispatchRequest } from "../../src/domains/dispatch/contract.js";
+import { validateJobSpec } from "../../src/domains/dispatch/validation.js";
 import type { RegisteredDispatchToolDeps } from "../../src/tools/dispatch-call.js";
 import { type ContestInput, resumeContest, runContest, voteContest } from "../../src/tools/dispatch-contest.js";
 import { createDispatchRunEventRegistry } from "../../src/tools/dispatch-run-events.js";
@@ -25,6 +26,7 @@ async function withContest(
 	costOf: (model: string, turn: number) => number,
 	body: (contest: {
 		deps: RegisteredDispatchToolDeps;
+		runs: ReadonlyArray<{ gate: DispatchRequest["gate"] }>;
 		git: (...args: string[]) => string;
 		root: string;
 		report: () => void;
@@ -92,6 +94,7 @@ async function withContest(
 			withTelemetryContext({ sessionId: "contest", agent: { role: "main", id: "contest" } }, () =>
 				body({
 					deps: { dispatch, getAgentSpecs: () => [], runEvents: createDispatchRunEventRegistry({ journal: null }) },
+					runs,
 					git,
 					root,
 					report: () => {},
@@ -150,7 +153,7 @@ describe("contest rounds", () => {
 	it("keeps an arena's coders unnamed until the vote, then says who was who", async () => {
 		await withContest(
 			(model) => (model === "m-a" ? 70 : 90),
-			async ({ deps, git, root, report }) => {
+			async ({ deps, runs, git, root, report }) => {
 				const blind = await runContest({
 					deps,
 					cwd: root,
@@ -160,6 +163,10 @@ describe("contest rounds", () => {
 				const ballot = contestText(blind, "pancode arena");
 				match(ballot, /waits for your vote on A and B/);
 				doesNotMatch(ballot, /m-a|m-b|lab/);
+				for (const { gate } of runs) {
+					const checked = validateJobSpec({ agentId: "coder", task: BASE.task, gate });
+					ok(checked.ok && checked.spec.gate?.blind === true, "the worker views leave a coder out only while it says blind");
+				}
 				strictEqual(git("branch", "--list", "pancode/arena/*"), "");
 
 				const voted = await voteContest({ id: blind.id, round: 1, candidate: 2 });
