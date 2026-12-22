@@ -211,12 +211,17 @@ export class InstrumentedTuiMainScreen extends ApplicationInputTuiMainScreen {
 				? this.renderObserver.beginFrame({ mode: this.mode, columns, rows: this.terminal.rows })
 				: undefined;
 			this.currentFrame = frame;
+			this.afterCursor = false;
+			this.normalizationActive = false;
+			this.normalizationToken = undefined;
 			try {
 				super.doRender();
 			} catch (error) {
 				this.invalidateFrameRows();
 				throw error;
 			} finally {
+				this.finishNormalization();
+				this.afterCursor = false;
 				if (redraws !== this.fullRedraws) this.invalidateFrameRows();
 				this.currentFrame = undefined;
 				if (observed) this.renderObserver.endFrame(frame);
@@ -225,15 +230,47 @@ export class InstrumentedTuiMainScreen extends ApplicationInputTuiMainScreen {
 	}
 
 	protected override compositeOverlays(lines: string[], termWidth: number, termHeight: number): string[] {
+		this.finishNormalization();
 		return this.measure("overlay", () => super.compositeOverlays(lines, termWidth, termHeight));
 	}
 
+	// Loop 1 of `TuiMainScreen.prepareFrame` normalizes every changed pure row before overlays and cursor extraction.
+	// Wrapping each row in `measure()` would take two clock reads and a closure per row across a full redraw, so Loop 1
+	// shares one normalization span that closes before `compositeOverlays` or `extractCursorPosition`. Loop 2 normalizes
+	// only the bottom viewport after cursor extraction and times each row directly without allocating a closure.
 	protected override prepareTextLine(line: string): string {
-		return this.measure("normalization", () => super.prepareTextLine(line));
+		const frame = this.currentFrame;
+		if (frame === undefined) return super.prepareTextLine(line);
+		if (!this.afterCursor) {
+			if (!this.normalizationActive) {
+				this.normalizationToken = this.renderObserver.beginPhase(frame, "normalization");
+				this.normalizationActive = true;
+			}
+			return super.prepareTextLine(line);
+		}
+		const phaseToken = this.renderObserver.beginPhase(frame, "normalization");
+		try {
+			return super.prepareTextLine(line);
+		} finally {
+			this.renderObserver.endPhase(frame, "normalization", phaseToken);
+		}
 	}
 
 	protected override extractCursorPosition(lines: string[], height: number): { row: number; col: number } | null {
-		return this.measure("cursor", () => super.extractCursorPosition(lines, height));
+		this.finishNormalization();
+		try {
+			return this.measure("cursor", () => super.extractCursorPosition(lines, height));
+		} finally {
+			this.afterCursor = true;
+		}
+	}
+
+	private finishNormalization(): void {
+		if (!this.normalizationActive) return;
+		this.normalizationActive = false;
+		const token = this.normalizationToken;
+		this.normalizationToken = undefined;
+		if (this.currentFrame !== undefined) this.renderObserver.endPhase(this.currentFrame, "normalization", token);
 	}
 
 	private measure<T>(phase: TuiRenderPhase, operation: () => T): T {
@@ -249,6 +286,9 @@ export class InstrumentedTuiMainScreen extends ApplicationInputTuiMainScreen {
 	}
 
 	private currentFrame: unknown | undefined;
+	private normalizationActive = false;
+	private normalizationToken: unknown;
+	private afterCursor = false;
 	private readonly deferredAdmission: DeferredRenderAdmission;
 	private readonly widthChanges: WidthChangeCoalescer;
 	private keptRoot: unknown;
