@@ -247,10 +247,12 @@ function roundMeta({ state, candidates }: RoundFacts): string | undefined {
 function stateNote(facts: ContestFacts): string | null {
 	const { form, state, rounds, playing } = facts;
 	if (state === "finished") return null;
-	if (state === "running")
-		return form === "climb" && rounds.length === 0 && playing === undefined
-			? "First the start is measured against itself, to see how steady the number is."
-			: null;
+	if (state === "running") {
+		// The two measurements a climb makes outside its rounds take a while and show nothing else.
+		if (form === "arena" || playing !== undefined) return null;
+		if (rounds.length === 0) return "First the start is measured against itself, to see how steady the number is.";
+		return rounds.length === facts.roundsPlanned ? "Last, the result is measured against the start." : null;
+	}
 	if (state === "canceled" || state === "interrupted")
 		return `Stopped in round ${rounds.length + 1}; r plays that round again from its start.`;
 	return stateLine(facts, `/${form}`);

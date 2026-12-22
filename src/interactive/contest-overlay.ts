@@ -256,6 +256,7 @@ class ContestBody implements Component, RowBudgetedBody {
 				run: () => {
 					// The coders' rows are where the answer to "who was who" appears.
 					this.focus = "coders";
+					this.coder = `${round.round}${coder?.name ?? "A"}`;
 					const candidate = coder === undefined ? null : place + 1;
 					this.ask({ act: "vote", form, id, json: false, round: round.round, candidate, tie: key === "t" });
 				},
@@ -304,7 +305,8 @@ class ContestBody implements Component, RowBudgetedBody {
 			if (verb === "select" || verb === "in" || verb === "next") {
 				if (coders.length === 0) return;
 				this.focus = "coders";
-				const first = coders.find(({ round }) => round.state === "vote") ?? coders[0];
+				const waits = roundToVote(facts, undefined);
+				const first = coders.find(({ round }) => round === waits) ?? coders[0];
 				this.coder = first === undefined ? "" : coderKey(first);
 				return;
 			}
