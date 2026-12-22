@@ -2,23 +2,21 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 /*
- * Publishes what scripts/release/build.mjs wrote, in this order, and nothing else:
+ * Publishes what scripts/release/build.mjs wrote. The two release jobs of .github/workflows/ci.yml run it:
  *
- *   1. GitHub: the tag and a Latest release holding every asset
- *   2. main: fast-forwarded to the released commit
- *   3. gh-pages: the website and the channel file (`channel/latest`)
- *   4. npm: the tarball under `latest`
+ *   publish.mjs <dir> --npm publish|stage   the tarball to npm under `latest`. "stage" leaves it hidden until the
+ *                                           maintainer confirms it on npmjs.com
+ *   publish.mjs <dir>                       1. GitHub: the tag and a Latest release holding every asset
+ *                                           2. main: fast-forwarded to the released commit
+ *                                           3. gh-pages: the website and the channel file (`channel/latest`)
  *
- * Every publishable release (`x.y.z` and `x.y.z-rc.N`) publishes to all four places. The channel file moves
- * after the release holds its bundles, so no installer or update check is told about a version before its
- * bundle can be downloaded. npm comes last and nothing waits for it: it accepts a version in seconds and
- * serves it 13 to 16 minutes later (0.9.0, 0.9.1, 0.9.10), and installer downloads never come from npm.
- * Every step first reads what is already published: a rerun after a failure completes the open steps, and
- * bytes that differ from what an earlier run published stop it.
+ * npm goes first because it scans a version for 12 to 25 minutes before it serves it. The channel file moves after
+ * the release holds its bundles, so no installer or update check is told about a version it cannot download.
+ * Every step first reads what is already published: a rerun after a failure completes the open steps, and bytes
+ * that differ from what an earlier run published stop it.
  *
- * It runs in the `publish` job of .github/workflows/ci.yml after the owner approves the `release`
- * environment. `--registry` and `--remote` point it at a loopback registry and a local repository for a
- * rehearsal, which skips the GitHub release because only GitHub can hold one.
+ * `--remote <local repository>` rehearses the second form without its GitHub release, which only GitHub can hold;
+ * `--npm publish --dry-run` rehearses the first.
  */
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
@@ -94,28 +92,30 @@ export function readRelease(directory, commit, changelog = readFileSync(join(roo
 	return { ...release, sums };
 }
 
-function publishNpm(release, directory, registry) {
+function publishNpm(release, directory, mode, dryRun) {
 	const spec = `${release.name}@${release.version}`;
-	const served = captureUnless(/E404|404 Not Found/u, "npm", ["view", spec, "dist.integrity", "--registry", registry]);
+	const served = captureUnless(/E404|404 Not Found/u, "npm", ["view", spec, "dist.integrity", "--registry", REGISTRY]);
 	if (served === release.integrity) return console.log(`npm: ${spec} is already published with these bytes`);
 	if (served) throw new Error(`npm serves ${spec} with integrity ${served}, not the ${release.integrity} built here`);
-	const tarball = join(directory, "assets", release.tarball);
-	// A rerun inside npm's serving delay finds the version accepted and not yet listed.
-	const accepted = captureUnless(/EPUBLISHCONFLICT|cannot publish over|previously published/iu, "npm", [
-		"publish",
-		tarball,
+	const args = [
+		join(directory, "assets", release.tarball),
 		"--tag",
 		"latest",
 		"--access",
 		"public",
 		"--registry",
-		registry,
+		REGISTRY,
+	];
+	// A rerun while npm still scans finds the version accepted and not yet listed.
+	const accepted = captureUnless(/EPUBLISHCONFLICT|cannot publish over|previously (?:published|staged)/iu, "npm", [
+		...(mode === "stage" ? ["stage"] : []),
+		"publish",
+		...args,
+		...(dryRun ? ["--dry-run"] : []),
 	]);
-	console.log(
-		accepted === null
-			? `npm: ${spec} was accepted by an earlier run and is not served yet`
-			: `npm: accepted ${spec} under latest; npm serves it some minutes later`,
-	);
+	const done =
+		mode === "stage" ? "staged, waiting for the maintainer on npmjs.com" : "accepted, served once npm has scanned it";
+	console.log(`npm: ${spec} ${accepted === null ? "was handed over by an earlier run" : done}`);
 }
 
 function publishGitHubRelease(release, directory) {
@@ -217,37 +217,25 @@ function deployPages(release, directory, remote) {
 
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
 	const { values, positionals } = parseArgs({
-		options: { registry: { type: "string" }, remote: { type: "string" } },
+		options: { npm: { type: "string" }, "dry-run": { type: "boolean", default: false }, remote: { type: "string" } },
 		allowPositionals: true,
 	});
 	try {
-		if (!positionals[0])
-			throw new Error("usage: publish.mjs <release dir> [--registry <loopback url> --remote <local repository>]");
-		const rehearsal = values.registry !== undefined || values.remote !== undefined;
-		if (rehearsal) {
-			if (process.env.GITHUB_ACTIONS)
-				throw new Error("--registry and --remote rehearse locally; CI publishes to npm and GitHub");
-			if (!values.registry || !values.remote) throw new Error("a rehearsal names both --registry and --remote");
-			const host = new URL(values.registry).hostname;
-			if (!["127.0.0.1", "localhost"].includes(host))
-				throw new Error(`--registry must be a loopback registry, not ${host}`);
-			if (!existsSync(values.remote)) throw new Error(`--remote ${values.remote} is not a local repository`);
-		}
+		if (!positionals[0] || !["publish", "stage", undefined].includes(values.npm) || (values["dry-run"] && !values.npm))
+			throw new Error("usage: publish.mjs <release dir> [--npm publish|stage [--dry-run] | --remote <local repository>]");
+		if (values.remote && !existsSync(values.remote))
+			throw new Error(`--remote ${values.remote} is not a local repository`);
 		const directory = resolve(positionals[0]);
 		const release = readRelease(directory, process.env.GITHUB_SHA);
-		const remote = values.remote ? resolve(values.remote) : `https://github.com/${REPOSITORY}.git`;
-		console.log(
-			`Publishing ${release.name}@${release.version} (${release.channel}) from ${release.commit}${rehearsal ? " as a rehearsal" : ""}`,
-		);
-		if (rehearsal)
-			console.log(
-				`GitHub: skipped in a rehearsal (would publish release v${release.version} as Latest with ${release.assets.length} assets)`,
-			);
-		else publishGitHubRelease(release, directory);
-		promoteMain(release, remote);
-		deployPages(release, directory, remote);
-		publishNpm(release, directory, values.registry ?? REGISTRY);
-		console.log(`Published PanCode ${release.version}.`);
+		if (values.npm) publishNpm(release, directory, values.npm, values["dry-run"]);
+		else {
+			if (values.remote) console.log(`GitHub: skipped in a rehearsal (${release.assets.length} assets)`);
+			else publishGitHubRelease(release, directory);
+			const remote = values.remote ? resolve(values.remote) : `https://github.com/${REPOSITORY}.git`;
+			promoteMain(release, remote);
+			deployPages(release, directory, remote);
+			console.log(`Published PanCode ${release.version}.`);
+		}
 	} catch (error) {
 		console.error(`publish: ${error.message}`);
 		process.exitCode = 1;

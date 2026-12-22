@@ -1,397 +1,95 @@
 name: ci
-run-name: ${{ inputs.release && 'release' || 'ci' }} ${{ github.ref_name }} ${{ github.sha }}
+run-name: ${{ github.event_name == 'workflow_dispatch' && 'release' || 'ci' }} ${{ github.ref_name }} ${{ github.sha }}
 
-# Release-focused pipeline with change classification and PanTerm archive reuse.
-# - Site-only and docs-only pushes/PRs run only their own checks (never publishable).
-# - Full PRs run static gates, the npm build, and the packed npm tarball on Node 24.
-# - Full version-branch pushes add core and GUI tests against that tarball, PanTerm archives
-#   (rebuilt only when apps/panterm/** changed: macOS restores its archive from the cache keyed on
-#   that tree, Linux and Windows reuse the SHA-256-pinned archives of a green version-branch run),
-#   the platform bundles, and their install smokes.
-# - A release publishes only from a full green push run once approved (scripts/release/tested-run.mjs).
+# Two things and nothing else:
+# - A pull request or a version-branch push runs the gate, `pnpm run ci`. No release waits for it.
+# - A dispatch is a release, started by scripts/release/release.mjs (`pnpm run release`), which tests the same
+#   commit on the maintainer's machine meanwhile and approves the `release` environment only when that passed.
+# Only an x.y.0 release uses a Mac, because GitHub often has none free.
 on:
   push:
     branches: ['v[0-9][0-9][0-9]*']
   pull_request:
   workflow_dispatch:
     inputs:
-      release:
-        description: Publish the release its green push run built and tested for this commit, once the release environment is approved
-        type: boolean
-        default: false
+      mac:
+        description: Set by release.mjs for x.y.0. "install" tries the release on a Mac afterwards, "build" also builds the Mac window
+        type: choice
+        options: [none, install, build]
+        default: none
+      npm:
+        description: Set by release.mjs. "stage" leaves the version hidden on npm until the maintainer confirms it there
+        type: choice
+        options: [publish, stage]
+        default: publish
 
 permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.ref }}-${{ inputs.release && 'release' || github.event_name }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: ci-${{ github.ref }}-${{ github.event_name }}
+  cancel-in-progress: ${{ github.event_name != 'workflow_dispatch' }}
 
 jobs:
-  classify:
-    name: classify
-    if: ${{ !inputs.release }}
+  ci:
+    name: ci (24)
+    if: ${{ github.event_name != 'workflow_dispatch' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 5
-    outputs:
-      scope: ${{ steps.classify.outputs.scope }}
-      panterm_reuse: ${{ steps.classify.outputs.panterm_reuse }}
-      panterm_tree: ${{ steps.classify.outputs.panterm_tree }}
+    timeout-minutes: 25
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-          persist-credentials: false
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: 24
-      - name: Classify change scope and PanTerm reuse eligibility
-        id: classify
-        env:
-          BASE_SHA: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
-        run: node scripts/ci/panterm-reuse.mjs classify --base "$BASE_SHA"
-
-  check:
-    name: check
-    if: ${{ !inputs.release }}
-    needs: classify
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-      - name: Use runner scratch for temporary files
-        run: echo "TMPDIR=$RUNNER_TEMP" >> "$GITHUB_ENV"
+      - run: echo "TMPDIR=$RUNNER_TEMP" >> "$GITHUB_ENV"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           # Lint compares the site's docs snapshot with the commit it is pinned to, which a shallow clone lacks.
           fetch-depth: 0
           persist-credentials: false
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-        if: ${{ needs.classify.outputs.scope != 'site-only' }}
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: 24
-          cache: ${{ needs.classify.outputs.scope != 'site-only' && 'pnpm' || '' }}
-      - name: Install dependencies for full or docs checks
-        if: ${{ needs.classify.outputs.scope != 'site-only' }}
-        run: pnpm install --frozen-lockfile
-      - name: Site-only checks
-        if: ${{ needs.classify.outputs.scope == 'site-only' }}
-        run: |
-          python3 site/sync-docs.py --check
-          node site/deployment-check.mjs
-          node site/policy.mjs
-          node site/build.mjs --out "$RUNNER_TEMP/site-out" --revision "$GITHUB_SHA"
-          python3 site/check.py "$RUNNER_TEMP/site-out"
-      - name: Docs-only checks
-        if: ${{ needs.classify.outputs.scope == 'docs-only' }}
-        run: node --import tsx scripts/ci/check-hygiene.ts --docs-only
-      - name: Typecheck, lint, GUI check and hub check
-        if: ${{ needs.classify.outputs.scope == 'full' }}
-        run: node scripts/ci/ci.mjs check
-
-  build-npm:
-    name: build npm
-    if: ${{ !inputs.release && needs.classify.outputs.scope == 'full' }}
-    needs: classify
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    steps:
-      - name: Use runner scratch for temporary files
-        run: echo "TMPDIR=$RUNNER_TEMP" >> "$GITHUB_ENV"
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - name: Build the npm tarball and verify its manifest
-        run: node scripts/release/build.mjs --out "$RUNNER_TEMP/npm-tarball" --npm-only
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: npm-tarball
-          path: ${{ runner.temp }}/npm-tarball
-          if-no-files-found: error
-          compression-level: 0
-          retention-days: 14
-
-  ci:
-    name: ci (${{ matrix.node }})
-    # A skipped required check counts as passed, so this runs even when upstream jobs fail and reports that failure.
-    if: ${{ always() && !inputs.release }}
-    needs: [classify, check, build-npm]
-    runs-on: ubuntu-latest
-    timeout-minutes: 15
-    strategy:
-      fail-fast: false
-      matrix:
-        node: [24]
-    steps:
-      - name: Require upstream checks and npm build
-        env:
-          NODE_MAJOR: ${{ matrix.node }}
-          SCOPE: ${{ needs.classify.outputs.scope }}
-          CLASSIFY_RESULT: ${{ needs.classify.result }}
-          CHECK_RESULT: ${{ needs.check.result }}
-          BUILD_RESULT: ${{ needs.build-npm.result }}
-        run: |
-          if [ "$CLASSIFY_RESULT" != "success" ]; then
-            echo "ci ($NODE_MAJOR) failed: classify=$CLASSIFY_RESULT" >&2
-            exit 1
-          fi
-          if [ "$SCOPE" != "full" ]; then
-            if [ "$CHECK_RESULT" != "success" ]; then
-              echo "ci ($NODE_MAJOR) failed: check=$CHECK_RESULT (scope=$SCOPE)" >&2
-              exit 1
-            fi
-            echo "ci ($NODE_MAJOR): $SCOPE change verified by check; skipping tarball smoke"
-            exit 0
-          fi
-          if [ "$CHECK_RESULT" != "success" ] || [ "$BUILD_RESULT" != "success" ]; then
-            echo "ci ($NODE_MAJOR) failed: check=$CHECK_RESULT build-npm=$BUILD_RESULT" >&2
-            exit 1
-          fi
-      - name: Use runner scratch for temporary files
-        if: ${{ needs.classify.outputs.scope == 'full' }}
-        run: echo "TMPDIR=$RUNNER_TEMP" >> "$GITHUB_ENV"
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        if: ${{ needs.classify.outputs.scope == 'full' }}
-        with:
-          persist-credentials: false
-      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-        if: ${{ needs.classify.outputs.scope == 'full' }}
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        if: ${{ needs.classify.outputs.scope == 'full' }}
-        with:
-          node-version: ${{ matrix.node }}
-          cache: pnpm
-      - if: ${{ needs.classify.outputs.scope == 'full' }}
-        run: pnpm install --frozen-lockfile
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        if: ${{ needs.classify.outputs.scope == 'full' }}
-        with:
-          name: npm-tarball
-          path: ${{ runner.temp }}/npm-tarball
-      # ripgrep and fd come from archives pinned by SHA-256 in scripts/ci/ci-tools.mjs, never from apt.
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        if: ${{ needs.classify.outputs.scope == 'full' }}
-        with:
-          path: ${{ runner.temp }}/pancode-search-tools
-          key: search-tools-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/ci/ci-tools.mjs') }}
-      - name: Verify package smoke and packed npm install on Node ${{ matrix.node }}
-        if: ${{ needs.classify.outputs.scope == 'full' }}
-        run: node scripts/ci/ci.mjs test "$RUNNER_TEMP/npm-tarball" --tier package --packed-install
-
-  test:
-    name: test
-    if: ${{ !inputs.release && github.event_name != 'pull_request' && needs.classify.outputs.scope == 'full' }}
-    needs: [classify, build-npm]
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    steps:
-      - name: Use runner scratch for temporary files
-        run: echo "TMPDIR=$RUNNER_TEMP" >> "$GITHUB_ENV"
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: 24
-          cache: pnpm
-      - run: pnpm install --frozen-lockfile
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: npm-tarball
-          path: ${{ runner.temp }}/npm-tarball
-      # ripgrep and fd come from archives pinned by SHA-256 in scripts/ci/ci-tools.mjs, never from apt.
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ${{ runner.temp }}/pancode-search-tools
-          key: search-tools-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/ci/ci-tools.mjs') }}
-      # The state-file-lock pid-namespace contracts skip unless `unshare -Urpf` works; Ubuntu 24.04 blocks it through
-      # AppArmor. Each key is set only where the kernel has it, and the probe fails this step instead of a silent skip.
+      # The state-file-lock pid-namespace contracts skip unless `unshare -Urpf` works, and Ubuntu 24.04 blocks it.
       - name: Allow unprivileged user namespaces
         run: |
-          for setting in kernel.unprivileged_userns_clone=1 kernel.apparmor_restrict_unprivileged_userns=0; do
-            key="${setting%%=*}"
-            if test -e "/proc/sys/${key//.//}"; then sudo sysctl -w "$setting"; fi
-          done
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
           unshare -Urpf --kill-child --mount-proc true
-      # A release publishes only from a push run whose core and GUI tiers passed against the tarball it ships.
-      - name: Run the core and GUI tiers against the built tarball
-        run: node scripts/ci/ci.mjs test "$RUNNER_TEMP/npm-tarball" --tier core,gui
+      - run: node scripts/ci/ci.mjs
+      - name: Rebuild the committed native binaries and compare them with their pins
+        run: |
+          node scripts/build/build-egress-setup.mjs --check
+          node scripts/build/build-windows-launcher.mjs --check
 
-  panterm-macos:
-    name: panterm (macos)
-    if: ${{ !inputs.release && github.event_name != 'pull_request' && needs.classify.outputs.scope == 'full' }}
-    needs: classify
+  mac-window:
+    name: mac window
+    if: ${{ inputs.mac == 'build' }}
     runs-on: macos-15
     timeout-minutes: 90
     steps:
-      - name: Use runner scratch for temporary files
-        run: echo "TMPDIR=$RUNNER_TEMP" >> "$GITHUB_ENV"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      # Both caches are keyed on the tree hash of apps/panterm, which holds everything that goes into the archive.
-      # An unchanged window restores its finished archive and builds nothing.
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        id: archive
-        with:
-          path: ${{ runner.temp }}/panterm-macos
-          key: panterm-macos-archive-${{ needs.classify.outputs.panterm_tree }}
-      # A changed window restores the toolchain and the Rust packages its nearest earlier build compiled, so
-      # cargo recompiles only what changed.
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        if: ${{ steps.archive.outputs.cache-hit != 'true' }}
-        with:
-          path: |
-            ${{ runner.temp }}/panterm-work/dl
-            ${{ runner.temp }}/panterm-work/tools
-            ${{ runner.temp }}/panterm-work/cargo-home/registry
-            ${{ runner.temp }}/panterm-work/cargo-home/git
-            ${{ runner.temp }}/panterm-work/target
-          key: panterm-macos-build-${{ needs.classify.outputs.panterm_tree }}
-          restore-keys: |
-            panterm-macos-build-
-      - name: Build, codesign and smoke-test the macOS PanTerm.app archive
-        if: ${{ steps.archive.outputs.cache-hit != 'true' }}
-        run: |
-          apps/panterm/macos/build.sh \
-            --target aarch64-apple-darwin \
-            --work-dir "$RUNNER_TEMP/panterm-work" \
-            --out-dir "$RUNNER_TEMP/panterm-macos"
-          matches=("$RUNNER_TEMP/panterm-macos"/panterm-*-darwin-arm64.tar.gz)
-          if [ "${#matches[@]}" -ne 1 ] || [ ! -f "${matches[0]}" ] || [ ! -f "${matches[0]}.sha256" ]; then
-            echo "expected exactly one PanTerm archive and .sha256 sidecar for darwin-arm64" >&2
-            ls -la "$RUNNER_TEMP/panterm-macos" >&2 || true
-            exit 1
-          fi
+      - run: apps/panterm/macos/build.sh --target aarch64-apple-darwin --work-dir "$RUNNER_TEMP/work" --out-dir "$RUNNER_TEMP/window"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
-          name: panterm-macos
-          path: |
-            ${{ runner.temp }}/panterm-macos/panterm-*-darwin-arm64.tar.gz
-            ${{ runner.temp }}/panterm-macos/panterm-*-darwin-arm64.tar.gz.sha256
+          name: mac-window
+          path: ${{ runner.temp }}/window/panterm-*-darwin-arm64.tar.gz*
           if-no-files-found: error
           compression-level: 0
-          retention-days: 14
 
-  panterm-linux-win:
-    name: panterm (linux, windows)
-    if: ${{ !inputs.release && github.event_name != 'pull_request' && needs.classify.outputs.scope == 'full' }}
-    needs: classify
+  # Everything a release publishes, from this commit. This job installs dependencies, so it holds no secret.
+  build:
+    name: build
+    needs: mac-window
+    if: ${{ github.event_name == 'workflow_dispatch' && !failure() && !cancelled() }}
     runs-on: ubuntu-latest
-    timeout-minutes: 60
-    permissions:
-      contents: read
-      actions: read
+    timeout-minutes: 30
     steps:
-      - name: Use runner scratch for temporary files
-        run: echo "TMPDIR=$RUNNER_TEMP" >> "$GITHUB_ENV"
+      - run: echo "TMPDIR=$RUNNER_TEMP" >> "$GITHUB_ENV"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        if: ${{ needs.classify.outputs.panterm_reuse == 'true' }}
-        with:
-          node-version: 24
-      - name: Reuse SHA-256-pinned Linux and Windows PanTerm archives from version-branch run
-        if: ${{ needs.classify.outputs.panterm_reuse == 'true' }}
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: node scripts/ci/panterm-reuse.mjs fetch --out "$RUNNER_TEMP/panterm-linux-win"
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        if: ${{ needs.classify.outputs.panterm_reuse == 'true' }}
-        with:
-          path: ${{ runner.temp }}/panterm-fonts
-          key: panterm-fonts-${{ hashFiles('apps/panterm/upstream.lock') }}
-      - name: Check src/ glyphs against pinned PanTerm embedded fonts
-        if: ${{ needs.classify.outputs.panterm_reuse == 'true' }}
-        run: node scripts/ci/panterm-reuse.mjs check-glyphs --cache-dir "$RUNNER_TEMP/panterm-fonts"
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        if: ${{ needs.classify.outputs.panterm_reuse != 'true' }}
-        with:
-          path: |
-            ${{ runner.temp }}/panterm-work/dl
-            ${{ runner.temp }}/panterm-work/tools
-            ${{ runner.temp }}/panterm-work/xwin-cache
-            ${{ runner.temp }}/panterm-work/zig-cache
-            ${{ runner.temp }}/panterm-work/cargo-home/registry
-            ${{ runner.temp }}/panterm-work/cargo-home/git
-          key: panterm-linux-win-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('apps/panterm/**') }}
-          restore-keys: |
-            panterm-linux-win-${{ runner.os }}-${{ runner.arch }}-
-      # Toolchains, Rust, Zig, LLVM, glslang, xwin channel/manifest/payload/splat, ConPTY and fonts stay pinned by
-      # SHA-256 in apps/panterm/upstream.lock; only Linux C header packages come from the runner image when absent.
-      - name: Ensure Linux PanTerm C development headers
-        if: ${{ needs.classify.outputs.panterm_reuse != 'true' }}
-        run: |
-          if ! pkg-config --exists fontconfig freetype2 xkbcommon x11 wayland-client; then
-            sudo apt-get update
-            sudo apt-get install -y --no-install-recommends \
-              pkg-config libfontconfig1-dev libfreetype-dev libxkbcommon-dev libx11-dev libwayland-dev
-          fi
-      - name: Build and pack Linux x64 and Windows x64 PanTerm archives
-        if: ${{ needs.classify.outputs.panterm_reuse != 'true' }}
-        run: |
-          apps/panterm/build.sh \
-            --target x86_64-unknown-linux-gnu \
-            --work-dir "$RUNNER_TEMP/panterm-work" \
-            --out-dir "$RUNNER_TEMP/panterm-out"
-          # Reclaim ~3.3 GiB of Linux target artifacts (while keeping target/release host
-          # proc-macros and cached toolchains) before Windows downloads and builds.
-          rm -rf "$RUNNER_TEMP/panterm-work/target/x86_64-unknown-linux-gnu"
-          # Operator-approved: accepts the Microsoft Visual Studio CRT and Windows SDK license via
-          # --accept-ms-crt-sdk-license. The VS channel URL moves, and build.sh checks its SHA-256 against
-          # apps/panterm/upstream.lock before cargo-xwin fetches anything, so a channel update fails closed.
-          apps/panterm/build.sh \
-            --target x86_64-pc-windows-msvc \
-            --work-dir "$RUNNER_TEMP/panterm-work" \
-            --out-dir "$RUNNER_TEMP/panterm-out" \
-            --accept-ms-crt-sdk-license
-          python3 -S apps/panterm/scripts/pack-archive.py \
-            --target x86_64-unknown-linux-gnu \
-            --input-dir "$RUNNER_TEMP/panterm-out/panterm-x86_64-unknown-linux-gnu" \
-            --target x86_64-pc-windows-msvc \
-            --input-dir "$RUNNER_TEMP/panterm-out/panterm-x86_64-pc-windows-msvc" \
-            --out-dir "$RUNNER_TEMP/panterm-linux-win"
-          for suffix in linux-x64.tar.gz win-x64.zip; do
-            matches=("$RUNNER_TEMP/panterm-linux-win"/panterm-*-"$suffix")
-            if [ "${#matches[@]}" -ne 1 ] || [ ! -f "${matches[0]}" ] || [ ! -f "${matches[0]}.sha256" ]; then
-              echo "expected exactly one PanTerm archive and .sha256 sidecar for $suffix" >&2
-              ls -la "$RUNNER_TEMP/panterm-linux-win" >&2 || true
-              exit 1
-            fi
-          done
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: panterm-linux-win
-          path: |
-            ${{ runner.temp }}/panterm-linux-win/panterm-*-linux-x64.tar.gz
-            ${{ runner.temp }}/panterm-linux-win/panterm-*-linux-x64.tar.gz.sha256
-            ${{ runner.temp }}/panterm-linux-win/panterm-*-win-x64.zip
-            ${{ runner.temp }}/panterm-linux-win/panterm-*-win-x64.zip.sha256
-          if-no-files-found: error
-          compression-level: 0
-          retention-days: 14
-
-  build:
-    name: build
-    if: ${{ !inputs.release && github.event_name != 'pull_request' && needs.classify.outputs.scope == 'full' }}
-    needs: [classify, build-npm, panterm-macos, panterm-linux-win]
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    steps:
-      - name: Use runner scratch for temporary files
-        run: echo "TMPDIR=$RUNNER_TEMP" >> "$GITHUB_ENV"
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
       - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
@@ -399,34 +97,17 @@ jobs:
           cache: pnpm
       - run: pnpm install --frozen-lockfile
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: ${{ inputs.mac == 'build' }}
         with:
-          name: npm-tarball
-          path: ${{ runner.temp }}/npm-tarball
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: panterm-macos
-          path: ${{ runner.temp }}/panterm-macos
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: panterm-linux-win
-          path: ${{ runner.temp }}/panterm-linux-win
-      # The committed native binaries rebuild byte for byte with the pinned zig. Its archive is pinned by SHA-256 in
-      # scripts/build/pinned-zig.mjs and checked on every use.
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ${{ runner.temp }}/pancode-zig-cache
-          key: zig-${{ hashFiles('scripts/build/pinned-zig.mjs') }}
-      - name: Rebuild the native binaries and compare them with their pins
-        run: |
-          node scripts/build/build-egress-setup.mjs --check
-          node scripts/build/build-windows-launcher.mjs --check
-      # The Node archives are pinned by SHA-256 in scripts/release/node-runtime.json and checked on every use.
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ${{ runner.temp }}/pancode-node-cache
-          key: node-runtime-${{ hashFiles('scripts/release/node-runtime.json') }}
-      - name: Build every bundle, the installers and the website from the built tarball
-        run: node scripts/release/build.mjs --out "$RUNNER_TEMP/release" --from-npm "$RUNNER_TEMP/npm-tarball" --targets all --panterm-dir "$RUNNER_TEMP/panterm-macos" --panterm-dir "$RUNNER_TEMP/panterm-linux-win"
+          name: mac-window
+          path: ${{ runner.temp }}/mac-window
+      - name: Build the package, every bundle, the installers and the website
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PANCODE_PANTERM_DIR: ${{ inputs.mac == 'build' && format('{0}/mac-window', runner.temp) || '' }}
+        run: node scripts/release/build.mjs --out "$RUNNER_TEMP/release" --targets all --fetch-windows
+      # npm keeps a version forever, so the package has to install and start before it is handed over.
+      - run: node scripts/ci/check-packed-install.mjs --tarball "$RUNNER_TEMP"/release/assets/panstudio-pancode-*.tgz --prefix "$RUNNER_TEMP/prefix"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release
@@ -435,109 +116,52 @@ jobs:
           # The bundles are gzip already, and the website carries .nojekyll.
           compression-level: 0
           include-hidden-files: true
-          retention-days: 14
 
-  install:
-    name: install (${{ matrix.target }})
-    if: ${{ !inputs.release && github.event_name != 'pull_request' && needs.classify.outputs.scope == 'full' }}
-    needs: [classify, build]
-    runs-on: ${{ matrix.runner }}
-    timeout-minutes: 15
-    defaults:
-      run:
-        shell: bash
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - { target: linux-x64, runner: ubuntu-latest }
-          - { target: darwin-arm64, runner: macos-15 }
-          - { target: win-x64, runner: windows-latest }
-    steps:
-      - name: Use runner scratch for temporary files
-        if: ${{ runner.os != 'Windows' }}
-        run: echo "TMPDIR=$RUNNER_TEMP" >> "$GITHUB_ENV"
-      - name: Preserve committed bytes on Windows
-        if: ${{ runner.os == 'Windows' }}
-        run: git config --global core.autocrlf false
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        with:
-          name: release
-          path: ${{ runner.temp }}/release
-      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
-        with:
-          node-version: 24
-      # Install, run, upgrade, roll back and uninstall this target's bundle in a throwaway home.
-      - name: Take the bundle through its life
-        env:
-          RELEASE: ${{ runner.temp }}/release
-        run: node scripts/release/smoke.mjs "$RELEASE/assets"
-
-  # A release dispatch starts here: the files to publish are the ones the push run of this commit built and
-  # tested. No such run, or one that did not pass, stops the release before it asks for approval.
-  tested-run:
-    name: tested run
-    if: ${{ github.event_name == 'workflow_dispatch' && inputs.release }}
+  # npm scans every version for 12 to 25 minutes before it serves it, so this goes first. A release prepared ahead
+  # is staged instead: npm scans it hidden, and the maintainer confirms it on npmjs.com. No npm token exists: npm
+  # accepts this job through trusted publishing (ci.yml, environment `release`).
+  npm:
+    name: npm
+    needs: build
+    if: ${{ github.event_name == 'workflow_dispatch' && !failure() && !cancelled() }}
+    environment: release
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
       contents: read
-      actions: read
-    outputs:
-      run-id: ${{ steps.find.outputs.run-id }}
-      artifact-id: ${{ steps.find.outputs.artifact-id }}
-      sums: ${{ steps.check.outputs.sums }}
+      id-token: write
     steps:
-      - name: Use runner scratch for temporary files
-        run: echo "TMPDIR=$RUNNER_TEMP" >> "$GITHUB_ENV"
+      - run: echo "TMPDIR=$RUNNER_TEMP" >> "$GITHUB_ENV"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: 24
-      - name: Find the push run that built and tested this commit
-        id: find
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: node scripts/release/tested-run.mjs find
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          artifact-ids: ${{ steps.find.outputs.artifact-id }}
-          merge-multiple: true
+          name: release
           path: ${{ runner.temp }}/release
-          run-id: ${{ steps.find.outputs.run-id }}
-          github-token: ${{ github.token }}
-      - name: Check the release against its SHA256SUMS and this commit
-        id: check
+      # A pinned npm, so trusted publishing behaves the same on every runner image.
+      - run: npm install --global npm@11.21.2
+      - run: node scripts/release/publish.mjs "$RUNNER_TEMP/release" --npm "$MODE"
         env:
-          RELEASE: ${{ runner.temp }}/release
-        run: node scripts/release/tested-run.mjs check "$RELEASE"
+          MODE: ${{ inputs.npm }}
 
   publish:
     name: publish
-    if: ${{ github.event_name == 'workflow_dispatch' && inputs.release }}
-    needs: tested-run
-    # The owner's approval of this environment is the release decision; nothing above it can publish.
+    needs: [build, npm]
+    # npm refusing the package does not hold back GitHub, the installers and `pancode upgrade`.
+    if: ${{ needs.build.result == 'success' && !cancelled() }}
     environment: release
     runs-on: ubuntu-latest
-    timeout-minutes: 45
-    concurrency:
-      group: publish
-      cancel-in-progress: false
+    timeout-minutes: 10
     permissions:
       contents: read
-      # Reads the release artifact of the push run the tested-run job found.
-      actions: read
-      # npm trusted publishing and the attestations below both sign with this run's OIDC identity.
       id-token: write
       attestations: write
     steps:
-      - name: Use runner scratch for temporary files
-        run: echo "TMPDIR=$RUNNER_TEMP" >> "$GITHUB_ENV"
+      - run: echo "TMPDIR=$RUNNER_TEMP" >> "$GITHUB_ENV"
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
@@ -547,22 +171,19 @@ jobs:
           node-version: 24
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
-          artifact-ids: ${{ needs.tested-run.outputs.artifact-id }}
-          merge-multiple: true
+          name: release
           path: ${{ runner.temp }}/release
-          run-id: ${{ needs.tested-run.outputs.run-id }}
-          github-token: ${{ github.token }}
-      - name: Check these are the files the tested-run job checked
-        env:
-          RELEASE: ${{ runner.temp }}/release
-          SUMS: ${{ needs.tested-run.outputs.sums }}
-        run: node scripts/release/tested-run.mjs check "$RELEASE" --sums "$SUMS"
-      # Build provenance for every release asset, verifiable with `gh attestation verify <file> --repo PanStudio/pancode`.
+      # `gh attestation verify <file> --repo PanStudio/pancode`. The window archives are not built in this run, so
+      # it signs only the checksum list that names them.
       - uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
-          subject-path: ${{ runner.temp }}/release/assets/*
-      # The rulesets let only the pancode-agent App create v* tags and fast-forward main, and its gh-pages
-      # push triggers the Pages build; GITHUB_TOKEN can do none of the three.
+          subject-path: |
+            ${{ runner.temp }}/release/assets/pancode-*
+            ${{ runner.temp }}/release/assets/panstudio-*
+            ${{ runner.temp }}/release/assets/install.*
+            ${{ runner.temp }}/release/assets/SHA256SUMS
+      # Only the pancode-agent App may create v* tags and fast-forward main, and its gh-pages push starts the Pages
+      # build; GITHUB_TOKEN can do none of the three.
       - uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
         id: app
         with:
@@ -572,16 +193,45 @@ jobs:
           repositories: pancode
           permission-contents: write
           permission-workflows: write
-      # A pinned npm, so trusted publishing behaves the same on every runner image.
-      - name: Use npm 11.21.2
-        run: npm install --global npm@11.21.2
-      # npm authenticates this job through trusted publishing; no npm token exists anywhere.
-      - name: Publish to npm, GitHub, main and the website
+      - name: Publish to GitHub, main and the website
         env:
           GH_TOKEN: ${{ steps.app.outputs.token }}
-          RELEASE: ${{ runner.temp }}/release
         run: |
           export GIT_CONFIG_COUNT=1
           export GIT_CONFIG_KEY_0=http.https://github.com/.extraheader
           export GIT_CONFIG_VALUE_0="AUTHORIZATION: basic $(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)"
-          node scripts/release/publish.mjs "$RELEASE"
+          node scripts/release/publish.mjs "$RUNNER_TEMP/release"
+
+  # After the release, so a slow or missing machine never holds one back.
+  install:
+    name: install (${{ matrix.runner }})
+    needs: publish
+    if: ${{ !cancelled() && needs.publish.result == 'success' }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 15
+    defaults:
+      run:
+        shell: bash
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: ${{ fromJSON(inputs.mac == 'none' && '["ubuntu-latest","windows-latest"]' || '["ubuntu-latest","windows-latest","macos-15"]') }}
+    steps:
+      - if: ${{ runner.os != 'Windows' }}
+        run: echo "TMPDIR=$RUNNER_TEMP" >> "$GITHUB_ENV"
+      - if: ${{ runner.os == 'Windows' }}
+        run: git config --global core.autocrlf false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: release
+          path: ${{ runner.temp }}/release
+      # Install, run, upgrade, roll back and uninstall this machine's bundle in a throwaway home.
+      - run: node scripts/release/smoke.mjs "$RELEASE/assets"
+        env:
+          RELEASE: ${{ runner.temp }}/release

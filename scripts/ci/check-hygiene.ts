@@ -41,7 +41,6 @@ import {
 	checkThirdPartyNotices,
 	checkTrackedIgnored,
 } from "../hygiene/repo-and-ci.js";
-import { checkCiWorkflow } from "./check-ci-workflow.js";
 
 const RIO_KEY_ALIASES: Readonly<Record<string, string>> = {
 	back: "backspace",
@@ -98,7 +97,6 @@ const allChecks: ReadonlyArray<[string, () => void | Promise<void>]> = [
 	["documentation-links", checkDocumentationLinks],
 	["case-portable-paths", checkCasePortablePaths],
 	["export-hygiene", checkExportHygiene],
-	["ci-scripts", checkCiWorkflow],
 	["settings-inventory", checkSettingsInventory],
 	["environment-variable-inventory", checkEnvironmentVariableInventory],
 	["state-root-inventory", checkStateRootInventory],

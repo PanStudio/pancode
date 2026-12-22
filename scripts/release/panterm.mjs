@@ -14,7 +14,7 @@
  * PanTerm version across all targets, and copies the verified bytes into the
  * release's assets/ directory without modifying source files.
  */
-import { spawnSync } from "node:child_process";
+import { execFileSync, spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
 	existsSync,
@@ -66,6 +66,53 @@ export function parsePantermArchiveName(filename) {
 	if (!version || version.includes("..")) return null;
 	const target = suffix.endsWith(".tar.gz") ? suffix.slice(0, -".tar.gz".length) : suffix.slice(0, -".zip".length);
 	return { filename, version, target };
+}
+
+const gh = (...args) => execFileSync("gh", [...args, "--repo", "PanStudio/pancode"], { encoding: "utf8" });
+
+/** The release of its own that holds the Linux and Windows archives of a window version no PanCode release has shipped yet. */
+export const windowTag = (version) => `window-${version}`;
+
+/**
+ * Where each window archive of `version` is published, as target -> { tag, file }. An unchanged window comes from the
+ * latest PanCode release and a changed one from its window release. A Mac takes the newest archive there is, because
+ * only x.y.0 builds one.
+ */
+export function publishedWindows(version = readPantermLockVersion()) {
+	const releases = JSON.parse(gh("release", "list", "--limit", "20", "--json", "tagName,isLatest,isDraft"));
+	const tags = [windowTag(version), releases.find((entry) => entry.isLatest)?.tagName];
+	const found = {};
+	for (const tag of tags.filter((name) => releases.some((entry) => entry.tagName === name && !entry.isDraft)))
+		for (const { name } of JSON.parse(gh("release", "view", tag, "--json", "assets")).assets) {
+			const parsed = parsePantermArchiveName(name);
+			if (parsed && (parsed.version === version || parsed.target === "darwin-arm64"))
+				found[parsed.target] ??= { tag, file: name, version: parsed.version };
+		}
+	return found;
+}
+
+/**
+ * Downloads the published archives of this window into `out`, one directory per release beside its SHA256SUMS, and
+ * returns the directories. release.mjs builds a changed window while the release builds, so this waits for it.
+ */
+export async function fetchPublishedWindows(out, skip = []) {
+	const deadline = Date.now() + 20 * 60_000;
+	let found = publishedWindows();
+	while (!found["linux-x64"] || !found["win-x64"]) {
+		if (Date.now() > deadline)
+			throw new Error(`no release holds window ${readPantermLockVersion()} for Linux and Windows`);
+		await new Promise((done) => setTimeout(done, 10_000));
+		found = publishedWindows();
+	}
+	const wanted = Object.entries(found).filter(([target]) => !skip.includes(target));
+	const dirs = [...new Set(wanted.map(([, { tag }]) => tag))].map((tag) => {
+		const files = wanted.filter(([, entry]) => entry.tag === tag).map(([, { file }]) => file);
+		const dir = join(out, tag);
+		gh("release", "download", tag, "--dir", dir, ...[...files, "SHA256SUMS"].flatMap((name) => ["--pattern", name]));
+		console.log(`window archives from ${tag}: ${files.join(", ")}`);
+		return dir;
+	});
+	return dirs;
 }
 
 /** Combine repeatable CLI --panterm-dir flags with PANCODE_PANTERM_DIR (delimiter-separated). */
@@ -469,7 +516,9 @@ export function ingestPantermAssets({
 	}
 	if (found.size === 0) return null;
 
-	const versions = new Set([...found.values()].map((item) => item.version));
+	// A Mac may get the window of an earlier release: only x.y.0 builds a new one.
+	const versions = new Set([...found.values()].filter((i) => i.target !== "darwin-arm64").map((i) => i.version));
+	if (versions.size === 0) versions.add(found.get("darwin-arm64").version);
 	if (versions.size > 1) {
 		const detail = [...found.values()].map((item) => `${item.target}=${item.version}`).join(", ");
 		throw new Error(`PanTerm release archives disagree on version: ${detail}`);

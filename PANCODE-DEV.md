@@ -103,9 +103,9 @@ Rule ids are checked by `tests/boundaries/check-boundaries.ts`, which `pnpm run 
 - Work on a branch cut from the current version branch (`v` plus the digits of the `package.json` version, `v099` for 0.9.9); `main` moves only when a release ships.
 - Conventional commits; a tracked-issue fix ends with `fixes #N`, one issue per commit. Never hand-write attribution trailers or set the author: PanCode's commit hook appends its own trailers and authors worker and headless commits.
 - All worktrees share one `.git/config`, stash and object store: never `git stash`, never move a branch by relative ref, never amend a commit you did not just make, and unset `GIT_DIR`, `GIT_WORK_TREE`, `GIT_INDEX_FILE`, `GIT_COMMON_DIR` and `GIT_PREFIX` for any command a git-driven runner such as `git bisect run` executes.
-- Publication is the maintainer's release flow in `scripts/release/README.md`: only the `publish` job of the CI workflow publishes, after the maintainer approves it.
+- Publication is the maintainer's release flow in `scripts/release/README.md`: `pnpm run release` cuts it, only with the maintainer's go-ahead, and only the `npm` and `publish` jobs of the CI workflow publish.
 - A branch that exists is work that has not landed. A landed branch is deleted with its worktree, and after a release the version branch before the one just released is deleted on GitHub and locally (`scripts/release/README.md`); its tag keeps the commits.
-- `.github/workflows/ci.yml` is the one pipeline, and `ci (24)` is its required CI check name. No `continue-on-error`, no `--ignore-scripts`, no Dependabot or other PR-opening bot; every job's `GITHUB_TOKEN` is `contents: read`, only the `publish` jobs of `ci.yml` and `hub-index.yml` write, and action pins move by hand.
+- `.github/workflows/ci.yml` is the one pipeline, and `ci (24)` is its required CI check name. No `continue-on-error`, no `--ignore-scripts`, no Dependabot or other PR-opening bot; every job's `GITHUB_TOKEN` is `contents: read`, only the `npm` and `publish` jobs of `ci.yml` and the `publish` job of `hub-index.yml` publish, and action pins move by hand.
 - Run the full gate with a short `TMPDIR`: Unix sockets fail past 107 characters. Linux CI is no evidence for macOS or Windows behavior, so name the platform limits of what you checked.
 
 ## Review and landing

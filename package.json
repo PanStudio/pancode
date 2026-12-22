@@ -136,6 +136,7 @@
 		"check:packed-install": "node scripts/ci/check-packed-install.mjs",
 		"check:gui": "node scripts/ci/pnpm.mjs --dir apps/pancode-gui run typecheck && node scripts/ci/pnpm.mjs --dir apps/pancode-gui run lint && node scripts/ci/pnpm.mjs --dir apps/pancode-gui run bundle:check",
 		"ci": "node scripts/ci/ci.mjs",
+		"release": "node scripts/release/release.mjs",
 		"release:build": "node scripts/release/build.mjs",
 		"release:smoke": "node scripts/release/smoke.mjs",
 		"install:local": "bash scripts/maint/install-local.sh",

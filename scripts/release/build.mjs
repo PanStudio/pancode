@@ -9,11 +9,10 @@
  *   <out>/site/     the website for this commit
  *   <out>/release.json, release-notes.md and metafile-esm.json
  *
- * CI runs it on every push and tests what it wrote; a release publishes those same files. Locally,
- * `pnpm run release:build` writes one bundle for this machine.
+ * The release's `build` job runs it for every target, and a release publishes those files. The gate runs it for
+ * this machine and tests what it wrote.
  */
 import { execFileSync } from "node:child_process";
-import { createHash } from "node:crypto";
 import {
 	existsSync,
 	mkdirSync,
@@ -32,7 +31,13 @@ import { egressSetupPinProblems, egressSetupPins } from "../build/build-egress-s
 import { sha256File } from "../build/pinned-zig.mjs";
 import { pnpmArgv } from "../ci/pnpm.mjs";
 import { buildBundles, hostTarget, runtime, TARGETS } from "./bundle.mjs";
-import { ingestPantermAssets, readPantermLockVersion, resolvePantermDirs } from "./panterm.mjs";
+import {
+	fetchPublishedWindows,
+	ingestPantermAssets,
+	parsePantermArchiveName,
+	readPantermLockVersion,
+	resolvePantermDirs,
+} from "./panterm.mjs";
 
 const root = fileURLToPath(new URL("../..", import.meta.url));
 const INSTALLERS = ["install.sh", "install.ps1", "install.cmd"];
@@ -138,50 +143,13 @@ function packAndCheckNpm({ out, assets }) {
 	return { tarball: report.filename, integrity: report.integrity };
 }
 
-/** Build only the clean dist/, packed npm tarball, check-release verification and metafile for downstream CI. */
-function buildNpmPackage({ out }) {
-	const { commit, dirty, pkg } = readReleaseContext();
-	const assets = join(out, "assets");
-	rmSync(out, { recursive: true, force: true });
-	mkdirSync(assets, { recursive: true });
-	const { tarball, integrity } = packAndCheckNpm({ out, assets });
-	const record = {
-		schema: 1,
-		name: pkg.name,
-		version: pkg.version,
-		commit,
-		dirty,
-		tarball,
-		integrity,
-	};
-	writeFileSync(join(out, "npm-package.json"), `${JSON.stringify(record, null, "\t")}\n`);
-	return record;
-}
-
-export async function buildRelease({ out, targets, site, fromNpm, pantermDirs }) {
+export async function buildRelease({ out, targets, site, fetchWindows, pantermDirs }) {
 	const { commit, dirty, pkg } = readReleaseContext();
 	const assets = join(out, "assets");
 	rmSync(out, { recursive: true, force: true });
 	mkdirSync(assets, { recursive: true });
 
-	let tarballName;
-	let integrity;
-	if (fromNpm) {
-		const npmRecord = JSON.parse(readFileSync(join(fromNpm, "npm-package.json"), "utf8"));
-		if (npmRecord.commit !== commit) throw new Error(`npm-package.json is from ${npmRecord.commit}, not HEAD ${commit}`);
-		if (npmRecord.version !== pkg.version)
-			throw new Error(`npm-package.json version is ${npmRecord.version}, not ${pkg.version}`);
-		tarballName = npmRecord.tarball;
-		integrity = npmRecord.integrity;
-		const bytes = readFileSync(join(fromNpm, "assets", tarballName));
-		const actualIntegrity = `sha512-${createHash("sha512").update(bytes).digest("base64")}`;
-		if (actualIntegrity !== integrity)
-			throw new Error(`tarball ${tarballName} integrity ${actualIntegrity} does not match ${integrity}`);
-		writeFileSync(join(assets, tarballName), bytes);
-		writeFileSync(join(out, "metafile-esm.json"), readFileSync(join(fromNpm, "metafile-esm.json")));
-	} else {
-		({ tarball: tarballName, integrity } = packAndCheckNpm({ out, assets }));
-	}
+	const { tarball: tarballName, integrity } = packAndCheckNpm({ out, assets });
 	const tarball = join(assets, tarballName);
 
 	for (const name of INSTALLERS)
@@ -197,17 +165,24 @@ export async function buildRelease({ out, targets, site, fromNpm, pantermDirs })
 		cache: join(tmpdir(), "pancode-node-cache"),
 		mtime,
 	});
-	const resolvedPantermDirs = resolvePantermDirs({ cliDirs: pantermDirs ?? [] });
+	const windowDirs = resolvePantermDirs({ cliDirs: pantermDirs ?? [] });
+	const windowScratch = mkdtempSync(join(tmpdir(), "pancode-windows-"));
 	let panterm = null;
-	if (resolvedPantermDirs.length > 0 || process.env.CI) {
-		panterm = ingestPantermAssets({
-			pantermDirs: resolvedPantermDirs,
-			bundleTargets: targets,
-			assetsDir: assets,
-			expectedVersion: readPantermLockVersion(),
-		});
-	} else {
-		console.log("Skipping PanTerm asset ingestion: no --panterm-dir or PANCODE_PANTERM_DIR provided outside CI.");
+	try {
+		if (fetchWindows) {
+			const given = windowDirs.flatMap((dir) => readdirSync(dir)).map((name) => parsePantermArchiveName(name)?.target);
+			windowDirs.push(...(await fetchPublishedWindows(windowScratch, given)));
+		}
+		if (windowDirs.length > 0)
+			panterm = ingestPantermAssets({
+				pantermDirs: windowDirs,
+				bundleTargets: targets,
+				assetsDir: assets,
+				expectedVersion: readPantermLockVersion(),
+			});
+		else console.log("No window archives: pass --fetch-windows, --panterm-dir or PANCODE_PANTERM_DIR to include them.");
+	} finally {
+		rmSync(windowScratch, { recursive: true, force: true });
 	}
 
 	const names = [tarballName, ...bundles, ...(panterm ? panterm.files : []), ...INSTALLERS].sort();
@@ -249,34 +224,26 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
 			out: { type: "string" },
 			targets: { type: "string", default: "host" },
 			"no-site": { type: "boolean", default: false },
-			"npm-only": { type: "boolean", default: false },
-			"from-npm": { type: "string" },
+			"fetch-windows": { type: "boolean", default: false },
 			"panterm-dir": { type: "string", multiple: true },
 		},
 	});
-	if (!values.out || (values["npm-only"] && values["from-npm"])) {
+	if (!values.out) {
 		console.error(
-			"usage: build.mjs --out <dir> [--npm-only | --from-npm <dir>] [--targets host|all|<target>,<target>] [--panterm-dir <dir>]... [--no-site]",
+			"usage: build.mjs --out <dir> [--targets host|all|<target>,<target>] [--fetch-windows] [--panterm-dir <dir>]... [--no-site]",
 		);
 		process.exit(2);
 	}
-	if (values["npm-only"]) {
-		const record = buildNpmPackage({ out: resolve(values.out) });
-		console.log(
-			`Built npm package ${record.name}@${record.version} from ${record.commit.slice(0, 12)}${record.dirty ? " (uncommitted changes)" : ""}: ${record.tarball} in ${join(resolve(values.out), "assets")}`,
-		);
-	} else {
-		const targets =
-			values.targets === "all" ? TARGETS : values.targets === "host" ? [hostTarget()] : values.targets.split(",");
-		const release = await buildRelease({
-			out: resolve(values.out),
-			targets,
-			site: !values["no-site"],
-			fromNpm: values["from-npm"] ? resolve(values["from-npm"]) : undefined,
-			pantermDirs: values["panterm-dir"],
-		});
-		console.log(
-			`Built ${release.name}@${release.version} from ${release.commit.slice(0, 12)}${release.dirty ? " (uncommitted changes)" : ""}: ${release.assets.length} assets in ${join(resolve(values.out), "assets")}`,
-		);
-	}
+	const targets =
+		values.targets === "all" ? TARGETS : values.targets === "host" ? [hostTarget()] : values.targets.split(",");
+	const release = await buildRelease({
+		out: resolve(values.out),
+		targets,
+		site: !values["no-site"],
+		fetchWindows: values["fetch-windows"],
+		pantermDirs: values["panterm-dir"],
+	});
+	console.log(
+		`Built ${release.name}@${release.version} from ${release.commit.slice(0, 12)}${release.dirty ? " (uncommitted changes)" : ""}: ${release.assets.length} assets in ${join(resolve(values.out), "assets")}`,
+	);
 }

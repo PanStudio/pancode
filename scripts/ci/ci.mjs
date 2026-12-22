@@ -12,7 +12,7 @@
  * tarball, so what passes here is what gets published.
  */
 import { execFileSync, spawn } from "node:child_process";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -46,10 +46,7 @@ async function check() {
 }
 
 async function test(directory, { tier, shard, packedInstall, withSmoke } = {}) {
-	const manifestPath = existsSync(join(directory, "release.json"))
-		? join(directory, "release.json")
-		: join(directory, "npm-package.json");
-	const release = JSON.parse(readFileSync(manifestPath, "utf8"));
+	const release = JSON.parse(readFileSync(join(directory, "release.json"), "utf8"));
 	const tarball = join(directory, "assets", release.tarball);
 	rmSync(join(root, "dist"), { recursive: true, force: true });
 	execFileSync("tar", ["-xzf", tarball, "--strip-components=1", "-C", root, "package/dist"]);
@@ -123,6 +120,15 @@ async function test(directory, { tier, shard, packedInstall, withSmoke } = {}) {
 	);
 }
 
+/** Records the commit, so release.mjs does not test it again. */
+function recordPass(commit) {
+	const gitDir = execFileSync("git", ["rev-parse", "--path-format=absolute", "--git-common-dir"], {
+		cwd: root,
+		encoding: "utf8",
+	});
+	writeFileSync(join(gitDir.trim(), "pancode-gate-passed"), `${commit}\n`);
+}
+
 async function all() {
 	const started = Date.now();
 	const out = mkdtempSync(join(tmpdir(), "pancode-ci-"));
@@ -136,6 +142,7 @@ async function all() {
 		const checkFailure = await checking;
 		if (checkFailure) throw checkFailure;
 		await test(out, { withSmoke: true });
+		if (!release.dirty) recordPass(release.commit);
 		console.log(
 			`PASSED ${release.commit.slice(0, 12)}${release.dirty ? " with uncommitted changes" : ""} on Node ${process.version} (${hostTarget()}) in ${Math.round((Date.now() - started) / 1000)} s`,
 		);

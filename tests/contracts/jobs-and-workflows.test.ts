@@ -2049,17 +2049,7 @@ describe("workflow policy", () => {
 		}
 		if (writers.length > 0)
 			problems.push(`contents: write is granted to ${writers.sort().join(", ")}; no job may hold it`);
-		const ciJob = workflows["ci.yml"]?.jobs?.ci as
-			| { name?: unknown; needs?: unknown; strategy?: { matrix?: { node?: unknown } } }
-			| undefined;
-		const ciNeeds = Array.isArray(ciJob?.needs) ? ciJob.needs : ciJob?.needs ? [ciJob.needs] : [];
-		const ciNodes = ciJob?.strategy?.matrix?.node;
-		const hasCiChecks =
-			ciJob?.name === `ci (\${{ matrix.node }})` &&
-			Array.isArray(ciNodes) &&
-			ciNodes.length === 1 &&
-			ciNodes[0] === 24 &&
-			ciNeeds.includes("build-npm");
+		const hasCiChecks = (workflows["ci.yml"]?.jobs?.ci as { name?: unknown } | undefined)?.name === "ci (24)";
 		if (!hasCiChecks) problems.push("ci.yml has no ci (24) job");
 		return problems;
 	}
@@ -2079,7 +2069,7 @@ describe("workflow policy", () => {
 			],
 			[
 				"job continue-on-error",
-				(w) => Object.assign(job(w, "ci.yml", "check"), { "continue-on-error": true }),
+				(w) => Object.assign(job(w, "ci.yml", "npm"), { "continue-on-error": true }),
 				/continue-on-error/u,
 			],
 			[
@@ -2097,11 +2087,7 @@ describe("workflow policy", () => {
 				(w) => Object.assign(w["ci.yml"] as Workflow, { permissions: { contents: "write" } }),
 				/every job/u,
 			],
-			[
-				"renamed ci matrix job",
-				(w) => Object.assign(job(w, "ci.yml", "ci"), { name: `ci (node \${{ matrix.node }})` }),
-				/no ci \(24\) job/u,
-			],
+			["renamed ci job", (w) => Object.assign(job(w, "ci.yml", "ci"), { name: "ci" }), /no ci \(24\) job/u],
 			[
 				"ignore-scripts",
 				(w) => job(w, "ci.yml", "ci").steps.push({ run: "pnpm install --ignore-scripts" }),

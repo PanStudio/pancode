@@ -57,7 +57,7 @@ use system `/tmp` or commit run output under `scripts/`.
 - `build/build-preparsed-yaml.ts`: writes `dist/assets/preparsed-yaml.json` so startup skips parsing package-owned YAML.
 - `build/build-windows-launcher.mjs`: builds and checks the native Windows launchers under `assets/windows-launcher/`.
 - `build/build-egress-setup.mjs`: builds and checks the native Linux egress setup helpers under `assets/egress-setup/`; `scripts/release/build.mjs` stops on a binary that misses its pin, CI's build job rebuilds them with `--check`, and `release/check-release.mjs` requires them executable in the tarball.
-- `build/pinned-zig.mjs`: the zig release both native builds use, pinned by SHA-256 per build host; the archive is kept in `$TMPDIR/pancode-zig-cache` (cached by CI) and checked on every use.
+- `build/pinned-zig.mjs`: the zig release both native builds use, pinned by SHA-256 per build host; the archive is kept in `$TMPDIR/pancode-zig-cache` and checked on every use.
 - `build/package-files.ts`: decides whether a repository path ships, from the `package.json` `files` list.
 - `build/packed-license.mjs`: checks the packed LICENSE and NOTICE against the committed files.
 - `build/third-party-notices.mjs`: writes or checks `THIRD-PARTY-NOTICES.md` for every third-party package the build copies into `dist/`; lint runs the check.
@@ -73,9 +73,9 @@ use system `/tmp` or commit run output under `scripts/`.
   - `hygiene/docs-and-inventories.ts`: documentation links, settings/env/state-root inventories, README install block, prompts and preconditions.
   - `hygiene/hub-spec.ts`: validates every hub `SKILL.md` and `plugin.json` against the Agent Skills and Agent Plugins specifications.
   - `hygiene/packaging.ts`: `package.json` allowlist vs `release-manifest.json` and `resolvePackageRoot()` call sites.
-  - `hygiene/repo-and-ci.ts`: CI workflow invariants, hub pin, third-party notices, license headers, runtime registration, site docs snapshot, gitignored references, tracked-ignored paths.
+  - `hygiene/repo-and-ci.ts`: hub pin, third-party notices, license headers, runtime registration, site docs snapshot, gitignored references, tracked-ignored paths.
 - `ci/check-lane.mjs` (+ `.d.mts`): `pnpm run check:lane`.
-- `ci/ci.mjs`: `pnpm run ci`, and the `check` and `test` steps `.github/workflows/ci.yml` runs.
+- `ci/ci.mjs`: `pnpm run ci`, here and in `.github/workflows/ci.yml`.
 - `ci/ci-tests.mjs`: the root, GUI, package, coverage, local, and full test selections and their runner.
 - `ci/ci-tools.mjs`: fetches the pinned ripgrep and fd release archives the test tiers use, locally and in CI.
 - `ci/gate-env.mjs` (+ `.d.mts`): pins one time zone and locale for every gate process.
@@ -124,23 +124,19 @@ Shipped installers (root):
 
 `release/` (release; see [release/README.md](release/README.md)):
 
+- `release/release.mjs`: `pnpm run release`. Tests, pushes, builds on GitHub, approves and publishes the release of `HEAD`.
 - `release/build.mjs`: `pnpm run release:build`. Builds the npm tarball, the bundles, the installers, `SHA256SUMS` and the website into one directory.
 - `release/bundle.mjs`: assembles one bundle per target from the pinned Node.js, the npm tarball and the lockfile's production dependencies.
-- `release/panterm.mjs`: validates and ingests local `--panterm-dir` PanTerm archives into the release's `assets/` directory and `SHA256SUMS`.
+- `release/panterm.mjs`: finds, downloads and validates the published PanTerm archives, and puts them into the release's `assets/` directory and `SHA256SUMS`.
 - `release/node-runtime.json`, `release/pin-node.mjs`: the Node.js release every bundle carries, with the SHA-256 of its archive per target, and the script that writes that file after checking the Node.js release signature.
 - `release/smoke.mjs`: `pnpm run release:smoke`.
-- `release/publish.mjs`: the `publish` job's step: the GitHub release, `main`, the website and the channel files, then npm.
-- `release/tested-run.mjs`: the `tested run` and `publish` jobs' check: finds the green push run of the commit being released and checks its `release` artifact against `SHA256SUMS` and the commit.
+- `release/publish.mjs`: the `npm` and `publish` jobs' step: npm, and the GitHub release, `main`, the website and the channel file.
 - `release/release-version-policy.mjs` (+ `.d.mts`): which package versions and changelog headings a checkout or release accepts.
 - `release/check-release.mjs`: audits the built `dist/` and the packed tarball's contents.
 - `release/release-manifest.json`: runtime files the installed package must contain.
 - `release/release-audit.mjs` (+ `.d.mts`): audits the exact bundled dependency versions for advisories.
 
-CI builds the npm tarball once in `build-npm` and assembles the platform bundles,
-PanTerm archives and website in `build` (consuming `panterm (macos)` and
-`panterm (linux, windows)`). The required check `ci (24)` runs
-the package tier and the packed npm install of that tarball on every pull request
-and push. Version-branch pushes add `test` (the core and GUI tiers on Node 24
-against the tarball), the PanTerm build jobs, `build` and the `install` jobs,
-which test the bundles on each platform; a release publishes the same files from
-the `publish` job.
+The required check `ci (24)` runs `pnpm run ci` on every pull request and version
+branch push. A release is a dispatch of the same workflow by `pnpm run release`:
+`build` makes every file from the commit, `npm` and `publish` publish them, and
+`install` tries them on Linux and Windows afterwards.
