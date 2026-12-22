@@ -4,7 +4,6 @@ export type { ProgramFetcher, ProgramInstallResult } from "./install.js";
 export {
 	installPinnedProgram,
 	installProgram,
-	isVerifiedProgramPin,
 } from "./install.js";
 export { programsRoot, programVersionDir } from "./paths.js";
 export {
