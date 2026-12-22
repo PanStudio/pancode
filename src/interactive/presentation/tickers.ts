@@ -6,7 +6,6 @@
 import { performance } from "node:perf_hooks";
 import { mainRoute } from "../../core/route-layers.js";
 import { dockTop } from "../dock.js";
-import type { PresentationTickerHandle } from "../interactive-presentation.js";
 import { continuousMotionAllowed, continuousStepMs, motionClockFor } from "../motion.js";
 import { loopRailTickerKey } from "../renderers/loop-rail.js";
 import { createSilenceTranscriptRow } from "../silence-row.js";
@@ -45,10 +44,6 @@ export function createPresentationTickers(
 	} = scope.panelsStage;
 	const { backgroundCalls, unsubscribeStatusFacts } = scope.factsStage;
 	const { unsubscribeProfile, unsubscribeProjection, unsubscribeTelemetry } = scope.footerStage;
-	const scheduleInterval = deps.scheduleInterval ?? ((callback, intervalMs) => setInterval(callback, intervalMs));
-	const clearScheduledInterval =
-		deps.clearScheduledInterval ??
-		((handle: PresentationTickerHandle): void => clearInterval(handle as ReturnType<typeof setInterval>));
 	// Counters need only second resolution. The composer rail's spinner steps faster while the model, a tool or the
 	// harness is working; a wait on the operator holds a still mark, so it needs no frames at all.
 	const awaitingOperator = (): boolean =>
@@ -126,9 +121,9 @@ export function createPresentationTickers(
 			!continuousMotionAllowed() || shouldShimmer() || contextActivityStore.active() ? false : isDispatchRunning(),
 		);
 		if (nextInterval !== tickerInterval) {
-			clearScheduledInterval(footerTicker);
+			clearInterval(footerTicker);
 			tickerInterval = nextInterval;
-			footerTicker = scheduleInterval(tickPresentation, tickerInterval);
+			footerTicker = setInterval(tickPresentation, tickerInterval);
 			footerTicker.unref?.();
 		}
 		let needsRender = tickerInterval === ACTIVITY_STEP_MS;
@@ -152,7 +147,7 @@ export function createPresentationTickers(
 		}
 		if (needsRender) requestRender();
 	};
-	let footerTicker = scheduleInterval(tickPresentation, tickerInterval);
+	let footerTicker = setInterval(tickPresentation, tickerInterval);
 	footerTicker.unref?.();
 
 	let beforeStatusDisposed = false;
@@ -163,7 +158,7 @@ export function createPresentationTickers(
 		shimmerActive = false;
 		unsubscribeShimmerStatus();
 		motionClock.stop("status-shimmer");
-		clearScheduledInterval(footerTicker);
+		clearInterval(footerTicker);
 	};
 	const disposeBeforeStatus = (): void => {
 		if (beforeStatusDisposed) return;
