@@ -5,15 +5,14 @@
 import type { PancodeSettings } from "../../core/config.js";
 import {
 	buildJobTable,
-	commonPinLevel,
+	clearJobs,
 	JOB_SECTIONS,
 	type JobLevel,
 	type JobRow,
 	type JobTable,
 	jobOriginWords,
-	jobPinWords,
+	jobPinsAt,
 	levelWords,
-	type PinLevel,
 } from "../../core/route-jobs.js";
 import {
 	attachRouteLayers,
@@ -22,19 +21,16 @@ import {
 	routeLayersOf,
 	routeOf,
 	setRoute,
-	setRoutes,
 	type WritableRouteScope,
 } from "../../core/route-layers.js";
 import {
 	buildRouteRow,
 	findRoleSpec,
 	formatRouteEntryText,
-	planWithInferredMain,
 	type RouteProbeState,
 	type RouteRow,
 	routeConnectionLookup,
 	setupInUse,
-	setupWords,
 } from "../../core/route-rows.js";
 import {
 	agentRole,
@@ -47,6 +43,7 @@ import {
 	type RouteLayer,
 	type RouteTable,
 } from "../../core/routes.js";
+import { countNoun } from "../../core/views/count-words.js";
 import { dataClassWord } from "../../core/views/data-class-words.js";
 import type { NotificationLevel } from "../../core/views/notice-words.js";
 import {
@@ -57,10 +54,9 @@ import {
 import type { RouteBreakerView } from "../../domains/dispatch/contract.js";
 import { createMeasuredRouteOrderer } from "../../domains/dispatch/index.js";
 import {
+	currentRoutePlan,
 	type ProvidersContract,
-	planRoutes,
 	type RouteInventoryAgent,
-	type RoutePlan,
 	routeTableOptions,
 } from "../../domains/providers/index.js";
 import { getRuntimeRegistry } from "../../domains/providers/registry.js";
@@ -136,24 +132,6 @@ export function currentJobTable(deps: RouteSources, options: RowOptions = rowOpt
 	});
 }
 
-/** What PanCode would pick here, with the inventory it picks from. */
-export function currentRoutePlan(deps: RouteSources): RoutePlan {
-	const settings = deps.getSettings();
-	const registry = getRuntimeRegistry();
-	const statuses = deps.providers.list();
-	const agents = deps.agents?.() ?? [];
-	return planWithInferredMain(settings, (main) =>
-		planRoutes({
-			settings,
-			main,
-			statuses,
-			runtimeFor: (id) => deps.providers.getRuntime(id) ?? registry.get(id),
-			...(agents.length > 0 ? { agents } : {}),
-			knowledgeBase: deps.providers.knowledgeBase,
-		}),
-	);
-}
-
 interface SubMenuItem {
 	readonly label: string;
 	readonly detail?: string;
@@ -207,7 +185,6 @@ const HINTS: Readonly<Record<"table" | "why" | "clear" | "use" | "plan", Readonl
 	use: APPLY_HINTS,
 };
 
-const plural = (count: number, noun: string): string => `${count} ${noun}${count === 1 ? "" : "s"}`;
 const errMsg = (error: unknown): string => (error instanceof Error ? error.message : String(error));
 const plainLine = (text: string): string =>
 	stripTerminalSequences(text)
@@ -380,7 +357,7 @@ function previewLines(theme: PancodeTheme, width: number, height: number, previe
 }
 
 class RoutesOverlayView implements Component {
-	private table: JobTable = { jobs: [], rows: [], covered: 0, off: 0, unrouted: 0, models: 0 };
+	private table: JobTable = { jobs: [], rows: [], summary: [] };
 	private level: JobLevel;
 	/** What the last write did. The list covers the notice bar, so it says it here too. */
 	private notice: RoutesNotice | null;
@@ -496,7 +473,7 @@ class RoutesOverlayView implements Component {
 		const count = row.fallbacks.length;
 		const suffix = [
 			...(row.target.thinkingLevel ? [row.target.thinkingLevel] : []),
-			...(count > 0 ? [`+${plural(count, "backup")}`] : []),
+			...(count > 0 ? [`+${countNoun(count, "backup")}`] : []),
 		]
 			.map((text) => ` ${GLYPH.sep} ${text}`)
 			.join("");
@@ -505,13 +482,12 @@ class RoutesOverlayView implements Component {
 		return `${theme.style("activeModelIdentity", name, { bold: selected })}${theme.fg("annotation", suffix)}`;
 	}
 
-	private notesCell(theme: PancodeTheme, job: JobRow, width: number, common: PinLevel | null): string {
-		const pins = jobPinWords(job, common);
+	private notesCell(theme: PancodeTheme, job: JobRow, width: number): string {
 		const trouble = job.row.state === null ? undefined : TROUBLE[job.row.state];
 		const sep = theme.fg("annotation", ` ${GLYPH.sep} `);
 		const facts = [
-			...(pins !== null ? [theme.fg("accent", pins)] : []),
-			...(job.differ > 0 ? [theme.fg("warning", `${job.differ} differ${job.differ === 1 ? "s" : ""}`)] : []),
+			...(job.pins !== null ? [theme.fg("accent", job.pins)] : []),
+			...(job.differ !== null ? [theme.fg("warning", job.differ)] : []),
 			...(trouble !== undefined ? [theme.fg("warning", trouble)] : []),
 		].join(sep);
 		if (job.members.length === 0 || this.open.has(job.id)) return facts;
@@ -545,17 +521,6 @@ class RoutesOverlayView implements Component {
 
 	private renderJobs(theme: PancodeTheme, width: number): string[] {
 		const { table } = this;
-		const setup = setupInUse(this.deps.getSettings(), table.rows);
-		const common = commonPinLevel(table.rows);
-		const marked = table.jobs.some((job) => jobPinWords(job, common) !== null);
-		const summary = [
-			`${plural(table.covered, "job")} covered`,
-			...(common !== null ? [`${marked ? "mostly" : "all"} pinned ${levelWords(common)}`] : []),
-			`${plural(table.models, "model")} used`,
-			`${table.off} off`,
-			...(table.unrouted > 0 ? [`${table.unrouted} without a model`] : []),
-			...(setup !== null ? [`Setup: ${setupWords(setup)}`] : []),
-		].join(` ${GLYPH.sep} `);
 		const items = this.items();
 		const current = this.selectedJob();
 		const labelOf = (job: JobRow): string =>
@@ -581,7 +546,7 @@ class RoutesOverlayView implements Component {
 				: theme.fg(member ? "annotation" : "body", labelOf(job));
 			lines.push(
 				truncateToWidth(
-					`${padAnsi(`${cursor}${theme.fg("annotation", fold)}${name}`, labelWidth, GLYPH.ellipsis)}${padAnsi(this.modelCell(theme, job.row, modelWidth - 2, selected), modelWidth, GLYPH.ellipsis)}${this.notesCell(theme, job, width - labelWidth - modelWidth, common)}`,
+					`${padAnsi(`${cursor}${theme.fg("annotation", fold)}${name}`, labelWidth, GLYPH.ellipsis)}${padAnsi(this.modelCell(theme, job.row, modelWidth - 2, selected), modelWidth, GLYPH.ellipsis)}${this.notesCell(theme, job, width - labelWidth - modelWidth)}`,
 					width,
 					GLYPH.ellipsis,
 				),
@@ -603,7 +568,7 @@ class RoutesOverlayView implements Component {
 		const fits = lines.length <= room;
 		const win = windowRows(lines, fits ? 0 : selectedLine - Math.floor(room / 2), fits ? room : room - 1);
 		return [
-			truncateToWidth(theme.fg("annotation", summary), width, GLYPH.ellipsis),
+			truncateToWidth(theme.fg("annotation", table.summary.join(` ${GLYPH.sep} `)), width, GLYPH.ellipsis),
 			appliesToLine(theme, this.level, width),
 			...win.window,
 			...(win.position !== null ? [positionRow(theme, { ...win.position, unit: "rows" }, width)] : []),
@@ -636,22 +601,20 @@ class RoutesOverlayView implements Component {
 	/** Drop a job's pins at one level: its own key and, for a group, its members'. */
 	private openClearMenu(job: JobRow): void {
 		const writable: ReadonlyArray<WritableRouteScope> = ["session", "team", "thread", "project.local", "user"];
-		const layers = routeLayersOf(this.deps.getSettings(), { includeDefault: false }).filter((l) => l.received !== true);
-		const keys = [...(job.id === "small" ? [] : [job.id]), ...job.members.map((member) => member.id)];
+		const settings = this.deps.getSettings();
 		const items = writable.flatMap((scope): SubMenuItem[] => {
-			const own = layers.find((l) => l.scope === scope)?.table.routes ?? {};
-			const pinned = keys.filter((key) => Object.hasOwn(own, key));
-			const first = own[pinned[0] ?? ""];
+			const pins = jobPinsAt(settings, job, scope);
+			const [first] = pins;
 			if (first === undefined) return [];
 			return [
 				{
 					label: levelWords(scope),
-					detail: pinned.length === 1 ? `${pinned[0]}: ${formatRouteEntryText(first)}` : plural(pinned.length, "pin"),
+					detail: pins.length === 1 ? `${first[0]}: ${formatRouteEntryText(first[1])}` : countNoun(pins.length, "pin"),
 					apply: () => {
 						try {
-							setRoutes(scope, Object.fromEntries(pinned.map((key) => [key, null])));
+							const cleared = clearJobs(settings, [job], scope);
 							this.reload(job.id);
-							this.say("success", `${job.label}: cleared ${pinned.join(", ")} ${levelWords(scope)}`);
+							this.say("success", cleared);
 							return true;
 						} catch (error) {
 							this.say("error", `could not clear ${job.label}: ${errMsg(error)}`);
@@ -709,7 +672,7 @@ class RoutesOverlayView implements Component {
 		const { level } = this;
 		const where = levelWords(level);
 		const settings = this.deps.getSettings();
-		const plan = currentRoutePlan(this.deps);
+		const plan = currentRoutePlan({ settings, providers: this.deps.providers, agents: this.deps.agents?.() ?? [] });
 		const entries: Array<{ role: string; text: string; value: Parameters<typeof setRoute>[2]; reason: string }> = [
 			// A routed or explicitly disabled main is the operator's own; saving an inferred target would drop fallbacks or overwrite `off`.
 			...(plan.main && routeOf(settings, "main").status === "unrouted"
@@ -788,7 +751,7 @@ class RoutesOverlayView implements Component {
 			} else if (menu.kind === "plan" && data === "a") {
 				const count = menu.items.filter((item) => !item.accepted && item.apply()).length;
 				this.reload();
-				if (count > 0) this.say("success", `took ${plural(count, "suggestion")} ${levelWords(this.level)}`);
+				if (count > 0) this.say("success", `took ${countNoun(count, "suggestion")} ${levelWords(this.level)}`);
 				this.requestRender();
 			}
 			return;

@@ -473,12 +473,8 @@ test("onboarding prints planRoutes without writing computed defaults, asks once 
 	});
 	const beforeSettings = readFileSync(join(resolvePancodeDirs().config, "settings.yaml"), "utf8");
 	const stateDir = pancodeStateDir();
-	const written: Array<{ key: string; value: unknown }> = [];
-	const writers = {
-		user: (key: string, value: unknown) => {
-			written.push({ key, value });
-		},
-	};
+	const written: unknown[] = [];
+	const writers = { user: (routes: unknown) => void written.push(routes) };
 	const answers: Answers = {
 		mode: "first",
 		offered: [],
@@ -503,9 +499,7 @@ test("onboarding prints planRoutes without writing computed defaults, asks once 
 	assert.match(printed, /agents\.balanced -> claude-max\/claude-sonnet-5-5/u);
 	assert.equal(readFileSync(join(resolvePancodeDirs().config, "settings.yaml"), "utf8"), beforeSettings);
 	assert.equal(firstRun.prompts.length, 3);
-	assert.equal(written.length, 1);
-	assert.equal(written[0]?.key, "debugger");
-	assert.equal(written[0]?.value, "openai-api/gpt-5.6-terra");
+	assert.deepEqual(written, [{ debugger: "openai-api/gpt-5.6-terra" }]);
 
 	const declinesPath = join(stateDir, "route-proposal-declines.json");
 	assert.equal(existsSync(declinesPath), true);

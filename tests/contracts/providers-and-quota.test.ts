@@ -106,7 +106,6 @@ import { buildFooterDashboard } from "../../src/interactive/footer/dashboard.js"
 import type { OverlayKeyDeps, OverlayState } from "../../src/interactive/overlay-key-routing.js";
 import { routeOverlayKey } from "../../src/interactive/overlay-key-routing.js";
 import { createOverlayModelSelectors } from "../../src/interactive/overlay-model-selectors.js";
-import type { OpenModelScopeOverlayDeps } from "../../src/interactive/overlays/model-scope.js";
 import { ModelOverlayView } from "../../src/interactive/overlays/model-selector.js";
 import type { ModelRow } from "../../src/interactive/overlays/model-selector-model.js";
 import { presentProviderError, providerErrorEvidence } from "../../src/interactive/renderers/provider-error.js";
@@ -1025,7 +1024,7 @@ describe("provider transport", () => {
 		const settings = structuredClone(DEFAULT_SETTINGS) as PancodeSettings;
 		settings.routes.main = "old-target/old-model";
 		const transitions: { state: OverlayState; handle: OverlayHandle | null } = { state: "closed", handle: null };
-		const captured: { modelView?: ModelOverlayView; scopeDeps?: OpenModelScopeOverlayDeps } = {};
+		const captured: { modelView?: ModelOverlayView } = {};
 		const selectors = createOverlayModelSelectors({
 			tui: { requestRender: () => undefined } as TUI,
 			transitions,
@@ -1055,18 +1054,11 @@ describe("provider transport", () => {
 				);
 				return inertOverlayHandle(() => captured.modelView?.dispose());
 			},
-			openModelScopeOverlay: (_tui, deps) => {
-				captured.scopeDeps = deps;
-				return inertOverlayHandle();
-			},
 		});
 		selectors.openModelOverlayState();
 		strictEqual(transitions.state, "model");
 		captured.modelView?.handleInput("\r");
-		deepStrictEqual(
-			[transitions.state, captured.scopeDeps, settings.routes.main],
-			["closed", undefined, "next-target/next-model"],
-		);
+		deepStrictEqual([transitions.state, settings.routes.main], ["closed", "next-target/next-model"]);
 
 		const view = new ModelOverlayView(
 			[{ ...pickerRow(), source: "catalog", sourceNote: "provider catalog, not verified live: HTTP 503" }],

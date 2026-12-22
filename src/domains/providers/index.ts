@@ -127,8 +127,8 @@ export {
 	resolveModelReference,
 } from "./resolver.js";
 export {
+	currentRoutePlan,
 	findSingleModelSwapWarnings,
-	type ModelFit,
 	modelFitFor,
 	noModelWords,
 	planRoutes,

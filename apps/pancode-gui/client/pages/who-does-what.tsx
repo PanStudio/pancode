@@ -4,6 +4,8 @@
 
 import type { UseMutationResult } from "@tanstack/react-query";
 import { useEffect, useRef, useState } from "react";
+import { replacesWords } from "../../../../src/core/route-jobs.js";
+import { countNoun } from "../../../../src/core/views/count-words.js";
 import { dataClassWord } from "../../../../src/core/views/data-class-words.js";
 import type { Routing } from "../../contracts/connections-cli.js";
 import type { AcpRoutesGetResult, AcpRoutesSetParams } from "../../contracts/wire.js";
@@ -96,7 +98,7 @@ function JobPick({
 	const back = () => (pick === null ? onClose() : setPick(null));
 	const jobs = jobChoices(routing, job.id);
 	const chosen = jobs.filter((item) => ticks.has(item.id));
-	const replaced = pinnedKeys(chosen, level.scope).length;
+	const replaces = replacesWords(pinnedKeys(chosen, level.scope).length, level.scope);
 	const changed = changedJobs(opening, routing, ticks).join(", ");
 	const conflictActive = conflict !== null && changed !== "";
 	return (
@@ -184,11 +186,7 @@ function JobPick({
 						})}
 					</fieldset>
 					{appliesTo}
-					{replaced > 0 && (
-						<p className="panel-note">
-							Replaces {replaced} pin{replaced === 1 ? "" : "s"} {level.words}.
-						</p>
-					)}
+					{replaces !== null && <p className="panel-note">{replaces}</p>}
 					{save.error && (
 						<p className="settings-refresh" role="alert">
 							Nothing was saved: {save.error.message}
@@ -257,7 +255,7 @@ export function WhoDoesWhat({
 		const pinned = pinnedKeys([job], scope);
 		const names = job.members.slice(0, 3).map((item) => item.label);
 		const facts = [
-			job.pins ?? job.origin,
+			job.pins,
 			job.differ,
 			row?.state,
 			row?.dataClass ? dataClassWord(row.dataClass) : null,
@@ -292,12 +290,12 @@ export function WhoDoesWhat({
 				</dt>
 				<dd>
 					<code className="setting-key">{row?.targetText}</code>
-					{backups > 0 && ` · +${backups} backup${backups === 1 ? "" : "s"}`}
+					{backups > 0 && ` · +${countNoun(backups, "backup")}`}
 					<small>{facts.filter(Boolean).join(" · ")}</small>
 					{why === job.id && (
 						<pre className="routing-why">
 							{[
-								`route key: ${job.role}`,
+								`route key: ${job.role}, ${job.origin}`,
 								...(row?.explanation ?? []),
 								...(row?.fallbacks ?? []).map((text) => `backup: ${text}`),
 							].join("\n")}
@@ -327,7 +325,7 @@ export function WhoDoesWhat({
 								disabled={save.isPending}
 								onClick={() => save.mutate({ jobs: [job.id], entry: null, scope })}
 							>
-								{pinned.length === 1 ? "Clear" : `Clear ${pinned.length} pins`}
+								{pinned.length === 1 ? "Clear" : `Clear ${countNoun(pinned.length, "pin")}`}
 							</button>
 						)}
 						<button type="button" aria-expanded={why === job.id} onClick={() => setWhy(why === job.id ? null : job.id)}>

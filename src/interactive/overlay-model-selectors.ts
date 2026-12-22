@@ -3,18 +3,31 @@
 import type { PancodeSettings } from "../core/config.js";
 import { formatCount } from "../core/format-time.js";
 import { GLYPH } from "../core/glyphs.js";
-import { type JobLevel, type JobRow, jobRoles, jobSaveShadow, levelWords, planJobSave } from "../core/route-jobs.js";
-import { mainRoute, type RouteTableRaw, setRoutes } from "../core/route-layers.js";
+import {
+	type JobLevel,
+	type JobRow,
+	type JobTable,
+	jobRoles,
+	jobSavedWords,
+	jobSaveShadow,
+	levelWords,
+	planJobSave,
+	replacesWords,
+	saveJobs,
+} from "../core/route-jobs.js";
+import { mainRoute, type RouteTableRaw } from "../core/route-layers.js";
 import { formatRouteTarget } from "../core/routes.js";
 import type { TelemetryHub } from "../core/telemetry/hub.js";
+import { countNoun } from "../core/views/count-words.js";
 import type { NotificationLevel } from "../core/views/notice-words.js";
 import type { RouteBreakerView } from "../domains/dispatch/contract.js";
 import type { InteropProposal } from "../domains/interop/index.js";
 import type { ProvidersContract, RouteInventoryAgent } from "../domains/providers/index.js";
 import {
+	currentRoutePlan,
 	modelFitFor,
 	noModelWords,
-	pickerEntries,
+	pickerRowsForJobs,
 	resolveModelRuntimeCapabilitiesForProviders,
 	warmPickerRows,
 } from "../domains/providers/index.js";
@@ -28,7 +41,7 @@ import type { OverlayTransitions } from "./overlay-transitions.js";
 import { formatModelPick, type ModelPick, openJobCard } from "./overlays/model-scope.js";
 import { type OpenModelOverlayDeps, openModelOverlay } from "./overlays/model-selector.js";
 import { modelResidencySentence, modelResidencyWord } from "./overlays/model-selector-model.js";
-import { currentJobTable, currentRoutePlan, openRoutesOverlay, type RoutesNotice } from "./overlays/routes.js";
+import { currentJobTable, openRoutesOverlay, type RoutesNotice } from "./overlays/routes.js";
 import { openSettingsOverlay, type SettingsSectionId } from "./overlays/settings.js";
 import type { SettingsCenterRowId } from "./overlays/settings-center-model.js";
 import type { SettingValueOrigin } from "./overlays/settings-presentation.js";
@@ -137,8 +150,6 @@ function moveOutcomeClause(result: RouteMoveResult): string {
 		: ` ${GLYPH.sep} from the next turn`;
 }
 
-const countPins = (count: number): string => `${count} pin${count === 1 ? "" : "s"}`;
-
 export function createOverlayModelSelectors(deps: OverlayModelSelectorsDeps): OverlayModelSelectors {
 	const openModel = deps.openModelOverlay ?? openModelOverlay;
 	const openCard = deps.openJobCard ?? openJobCard;
@@ -191,6 +202,11 @@ export function createOverlayModelSelectors(deps: OverlayModelSelectorsDeps): Ov
 		agents: deps.getRouteAgents,
 		getRouteBreakers: deps.getRouteBreakers,
 	});
+	const planSources = (getSettings: () => Readonly<PancodeSettings>) => ({
+		settings: getSettings(),
+		providers: deps.providers,
+		agents: deps.getRouteAgents?.() ?? [],
+	});
 
 	/**
 	 * Apply a pick to the main chat, with the other ticked jobs' routes in the same write, and say what landed. The return
@@ -199,7 +215,7 @@ export function createOverlayModelSelectors(deps: OverlayModelSelectorsDeps): Ov
 	const applyMain = (
 		ref: ModelPick,
 		at: JobLevel,
-		more?: { routes: RouteTableRaw; saved: string | null; shadow: () => string | null },
+		more?: { routes: RouteTableRaw; saved: string[]; shadow: () => string | null },
 	): string | null => {
 		const swap = formatModelPick(ref);
 		try {
@@ -233,7 +249,7 @@ export function createOverlayModelSelectors(deps: OverlayModelSelectorsDeps): Ov
 		const facts = [
 			shadow,
 			applied,
-			more?.saved,
+			...(more?.saved ?? []),
 			down ? "this route is down, so turns fail until it answers; /model switches" : null,
 			note !== null && thinking ? `thinking ${thinking.display} (${note})` : null,
 		];
@@ -254,24 +270,25 @@ export function createOverlayModelSelectors(deps: OverlayModelSelectorsDeps): Ov
 			model: ref.model,
 			thinkingLevel: ref.thinkingLevel ?? null,
 		});
-		const plan = planJobSave(getSettings(), jobs, target, at);
-		const names = jobs.flatMap((job) => (job.id === "main" ? [] : [job.label])).join(", ");
-		const pins = plan.replaced > 0 ? ` ${GLYPH.sep} replaced ${countPins(plan.replaced)}` : "";
-		const saved = names === "" ? null : `${names}: ${target} ${levelWords(at)}${pins}`;
-		const shadow = (): string | null => jobSaveShadow(currentJobTable(routeSources(getSettings)), jobs, ref);
-		if (jobs.some((job) => job.id === "main")) {
+		const table = (): JobTable => currentJobTable(routeSources(getSettings));
+		const others = jobs.filter((job) => job.id !== "main");
+		if (others.length < jobs.length) {
+			const plan = planJobSave(getSettings(), jobs, target, at);
 			const { main: _main, ...routes } = { ...plan.sessionClears, ...plan.routes };
-			return applyMain(ref, at, { routes, saved, shadow });
+			const saved = others.length > 0 ? jobSavedWords(others, target, at, plan.replaced) : [];
+			return applyMain(ref, at, { routes, saved, shadow: () => jobSaveShadow(table(), jobs, ref) });
 		}
 		try {
-			setRoutes(at, plan.routes);
-			if (Object.keys(plan.sessionClears).length > 0) setRoutes("session", plan.sessionClears);
+			const { facts, shadowed } = saveJobs(() => ({ settings: getSettings(), table: table() }), {
+				jobs: jobs.map((job) => job.id),
+				entry: target,
+				scope: at,
+			});
+			report(shadowed ? "warning" : "success", facts.join(` ${GLYPH.sep} `));
+			return null;
 		} catch (error) {
 			return `nothing was saved: ${failure(error)}`;
 		}
-		const still = shadow();
-		report(still === null ? "success" : "warning", still === null ? `${saved}` : `${still} ${GLYPH.sep} saved ${saved}`);
-		return null;
 	};
 
 	/** A pick for the main chat this session, as Enter in the picker and a typed `/model` make it. */
@@ -375,25 +392,10 @@ export function createOverlayModelSelectors(deps: OverlayModelSelectorsDeps): Ov
 		const residency = status
 			? modelResidencySentence(modelResidencyWord(status, ref.model), ref.model, ref.connection)
 			: null;
-		const settings = getSettings();
-		const sources = routeSources(getSettings);
-		const table = currentJobTable(sources);
+		const table = currentJobTable(routeSources(getSettings));
 		const member = table.jobs.flatMap((job) => job.members).find((job) => job.id === ticked);
 		const jobs = member ? [member, ...table.jobs] : table.jobs;
-		const plan = currentRoutePlan(sources);
-		const mainRow = pickerEntries({ settings, providers: deps.providers }).find(
-			({ row }) => row.connection === ref.connection && row.model === ref.model,
-		)?.row;
-		const refusals = new Map(
-			jobs.map((job) => [
-				job.id,
-				job.id === "main"
-					? mainRow === undefined
-						? `connection ${ref.connection} cannot run the main chat`
-						: (mainRow.refusal ?? null)
-					: modelFitFor(plan, jobRoles(job), settings)({ ...route, thinkingLevel: null }).refusal,
-			]),
-		);
+		const { fitOf } = pickerRowsForJobs(planSources(getSettings), jobs);
 		deps.transitions.handle = openCard(deps.tui, {
 			ref,
 			jobs,
@@ -402,14 +404,14 @@ export function createOverlayModelSelectors(deps: OverlayModelSelectorsDeps): Ov
 			onLevel: (next) => {
 				level = next;
 			},
-			refusal: (job) => refusals.get(job.id) ?? null,
+			fits: new Map(jobs.map((job) => [job.id, fitOf(job.id, ref)])),
 			facts: (chosen, at) => {
 				const save = planJobSave(getSettings(), chosen, "main", at);
 				const ended = Object.keys(save.sessionClears).length;
 				const isMain = chosen.some((job) => job.id === "main");
 				return [
-					save.replaced > 0 ? `Replaces ${countPins(save.replaced)} ${levelWords(at)}.` : null,
-					ended > 0 ? `Ends ${countPins(ended)} for this session.` : null,
+					replacesWords(save.replaced, at),
+					ended > 0 ? `Ends ${countNoun(ended, "pin")} for this session.` : null,
 					isMain && deps.routeMoveWait ? routeTurnEffect(deps.routeMoveWait(), fit, ref.model) : null,
 					residency,
 					isMain ? switchCost : null,
@@ -441,7 +443,7 @@ export function createOverlayModelSelectors(deps: OverlayModelSelectorsDeps): Ov
 				activeTarget: target,
 				requireTools: false,
 				allowAllRuntimes: job.id !== "main",
-				fit: () => modelFitFor(currentRoutePlan(routeSources(getSettings)), jobRoles(job), getSettings()),
+				fit: () => modelFitFor(currentRoutePlan(planSources(getSettings)), jobRoles(job), getSettings()),
 				noModel: noModelWords(jobRoles(job)),
 				...(current ? { initialSelection: current } : {}),
 				onSelect: (ref) =>

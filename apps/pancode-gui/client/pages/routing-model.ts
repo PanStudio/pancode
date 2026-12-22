@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 /** Pure decisions of the "Who does what" page. Names, groups and pin words arrive said, from `src/core/route-jobs.ts`. */
 
+import { cannotDoJob } from "../../../../src/core/route-jobs.js";
 import type { PickerRow } from "../../../../src/core/views/model-picker.js";
 import type { Routing } from "../../contracts/connections-cli.js";
 import type { AcpRouteRow, AcpRoutesSetParams } from "../../contracts/wire.js";
@@ -31,7 +32,7 @@ export function jobChoices(routing: Routing, opened: string): AnyJob[] {
 
 function jobFit(routing: Routing, job: string, index: number) {
 	const picker = routing.picker;
-	return picker?.fits?.[picker.jobFits?.[job]?.[index] ?? -1];
+	return picker?.fits?.[picker.jobFits?.[job]?.[index] ?? -1] ?? { ...cannotDoJob(), rank: null };
 }
 
 /** Every model for one job, the ones that suit it first, with why; those that cannot do it come last and refuse. */
@@ -39,19 +40,18 @@ export function modelsForJob(routing: Routing, job: AnyJob): { rows: PickerRow[]
 	const target = jobRow(routing, job)?.target;
 	const current = target ? `${target.connection}/${target.model}` : null;
 	const rated = (routing.picker?.rows ?? []).map((row, index) => {
-		const fit = jobFit(routing, job.id, index);
-		const able = fit !== undefined && fit.rank !== null;
+		const { rank, reason } = jobFit(routing, job.id, index);
 		const { refusal: _refusal, ...rest } = row;
 		return {
-			rank: able ? fit.rank : null,
-			reason: fit?.reason ?? "",
+			rank,
+			reason,
 			// One list, already in the order that matters, so there is no short view to open.
 			row: {
 				...rest,
 				short: true,
 				mark: row.value === current ? ("active" as const) : row.mark,
-				selectable: able,
-				...(able ? {} : { refusal: fit?.reason || "cannot do this job" }),
+				selectable: rank !== null,
+				...(rank === null ? { refusal: reason } : {}),
 			} satisfies PickerRow,
 		};
 	});
@@ -62,8 +62,8 @@ export function modelsForJob(routing: Routing, job: AnyJob): { rows: PickerRow[]
 /** Why a model cannot do a job, or null when it can. */
 export function jobRefusal(routing: Routing, job: string, pick: ModelListPick): string | null {
 	const index = routing.picker?.rows.findIndex((row) => row.value === `${pick.connection}/${pick.model}`) ?? -1;
-	const fit = jobFit(routing, job, index);
-	return fit === undefined || fit.rank === null ? fit?.reason || "cannot do this job" : null;
+	const { rank, reason } = jobFit(routing, job, index);
+	return rank === null ? reason : null;
 }
 
 /** The pick with a thinking level only when the operator chose one; the list shows a default the save must not pin. */

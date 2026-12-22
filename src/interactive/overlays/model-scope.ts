@@ -6,7 +6,7 @@
  */
 
 import type { ThinkingLevel } from "../../core/defaults.js";
-import { JOB_LEVELS, type JobLevel, type JobRow, shortRefusal } from "../../core/route-jobs.js";
+import { JOB_LEVELS, type JobLevel, type JobRow, type ModelFit } from "../../core/route-jobs.js";
 import type { Component, OverlayHandle, TUI } from "../../engine/tui.js";
 import { getKeybindings, matchesKey, truncateToWidth, visibleWidth, wrapTextWithAnsi } from "../../engine/tui.js";
 import { localKey } from "../keyboard-owner.js";
@@ -47,8 +47,8 @@ export interface OpenJobCardDeps {
 	ticked: string;
 	level: JobLevel;
 	onLevel: (level: JobLevel) => void;
-	/** Why the model cannot do a job, or null when it can. */
-	refusal: (job: JobRow) => string | null;
+	/** Whether the model can do each job, by job id. */
+	fits: ReadonlyMap<string, ModelFit>;
 	/** Facts true of these ticks at this level: pins replaced, the wait to load, what the switch costs. */
 	facts: (jobs: ReadonlyArray<JobRow>, level: JobLevel) => string[];
 	/** Writes all of them. A string is why nothing was written. */
@@ -78,6 +78,10 @@ class JobCardView implements Component {
 
 	invalidate(): void {}
 
+	private fit(job: JobRow): ModelFit | undefined {
+		return this.deps.fits.get(job.id);
+	}
+
 	private chosen(): JobRow[] {
 		return this.deps.jobs.filter((job) => this.ticks.has(job.id));
 	}
@@ -86,7 +90,7 @@ class JobCardView implements Component {
 		const theme = pancodeTheme();
 		const room = Math.max(20, width);
 		const focused = this.deps.jobs[this.index];
-		const refusal = focused ? this.deps.refusal(focused) : null;
+		const refusal = focused ? this.fit(focused)?.refusal : null;
 		const notes = [
 			...(refusal ? wrapTextWithAnsi(theme.fg("warning", `Not for ${focused?.label}: ${refusal}`), room) : []),
 			...this.deps
@@ -101,14 +105,14 @@ class JobCardView implements Component {
 			appliesToLine(theme, this.level, room),
 			...win.window.map((job, offset) => {
 				const selected = win.start + offset === this.index;
-				const refusal = this.deps.refusal(job);
-				const able = refusal === null;
+				const fit = this.fit(job);
+				const able = !fit?.refusal;
 				const box = this.ticks.has(job.id) ? theme.fg("success", "[x]") : theme.fg("annotation", able ? "[ ]" : " - ");
 				const name = selected
 					? theme.style("accent", job.label, { bold: true })
 					: theme.fg(able ? "body" : "annotation", job.label);
 				const cursor = selected ? theme.fg("accent", `${GLYPH.cursor} `) : "  ";
-				const now = theme.fg("annotation", able ? `now ${job.row.targetText}` : shortRefusal(refusal));
+				const now = theme.fg("annotation", able ? `now ${job.row.targetText}` : fit.reason);
 				return truncateToWidth(`${padAnsi(`${cursor}${box} ${name}`, labelWidth)} ${now}`, room, GLYPH.ellipsis);
 			}),
 			...(notes.length > 0 ? ["", ...notes] : []),
@@ -132,7 +136,7 @@ class JobCardView implements Component {
 			this.deps.onLevel(this.level);
 		} else if (data === " " && job) {
 			if (this.ticks.has(job.id)) this.ticks.delete(job.id);
-			else if (this.deps.refusal(job) === null) this.ticks.add(job.id);
+			else if (!this.fit(job)?.refusal) this.ticks.add(job.id);
 		} else if (kb.matches(data, "tui.select.confirm") || matchesKey(data, "enter") || data === "\n") {
 			const jobs = this.chosen();
 			this.error = jobs.length === 0 ? "Tick at least one job with Space." : this.deps.onApply(jobs, this.level);

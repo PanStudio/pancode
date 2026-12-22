@@ -11,9 +11,8 @@ import { dataClassOf } from "../../core/data-class.js";
 import type { FundingDefinitions } from "../../core/funding-config.js";
 import { isSubscriptionFundedRoute, resolveFundingBinding } from "../../core/funding-config.js";
 import { listRecentModels } from "../../core/recent-models.js";
-import { type JobRow, jobRoles } from "../../core/route-jobs.js";
+import { cannotDoJob, type JobRow, jobRoles, type ModelFit } from "../../core/route-jobs.js";
 import { mainRoute } from "../../core/route-layers.js";
-import { planWithInferredMain } from "../../core/route-rows.js";
 import type { RouteTarget } from "../../core/routes.js";
 import { renderRatesPerMillion } from "../../core/telemetry/render.js";
 import type { PickerFunding, PickerMark, PickerRow } from "../../core/views/model-picker.js";
@@ -26,7 +25,7 @@ import { connectionFundingEvidence } from "./funding-evidence.js";
 import type { ProviderModelSource } from "./model-discovery.js";
 import { chatModelCandidatesForStatus, modelListNoteForStatus } from "./model-discovery.js";
 import { thinkingEffectNote } from "./model-runtime-capabilities.js";
-import { type ModelFit, modelFitFor, planRoutes, type RouteInventoryAgent } from "./route-defaults.js";
+import { currentRoutePlan, modelFitFor } from "./route-defaults.js";
 import type { RuntimeCapabilityDecision, RuntimeResolutionDiagnostic } from "./runtime-resolution.js";
 import { resolveRuntimeConnection } from "./runtime-resolution.js";
 import type { CapabilityFlags, ThinkingLevel } from "./types/capability-flags.js";
@@ -501,38 +500,34 @@ export function warmPickerRows(input: () => PickerRowsInput): void {
 export interface JobPickerRows {
 	/** Every configured model, whatever runs it; which jobs it can do is for `fitOf` to say. */
 	readonly rows: PickerRow[];
-	readonly fitOf: (jobId: string, row: PickerRow) => ModelFit;
+	readonly fitOf: (jobId: string, ref: Pick<PickerRow, "connection" | "model">) => ModelFit;
 }
 
-/** The models and how each suits every job, for a surface that picks a model for a job from another process. */
+/** The models and how each suits every job, the main chat's own limits included. */
 export function pickerRowsForJobs(
-	input: Pick<PickerRowsInput, "settings" | "providers"> & { agents: ReadonlyArray<RouteInventoryAgent> },
+	input: Parameters<typeof currentRoutePlan>[0],
 	jobs: ReadonlyArray<JobRow>,
 ): JobPickerRows {
-	const { settings, providers, agents } = input;
-	const plan = planWithInferredMain(settings, (main) =>
-		planRoutes({
-			settings,
-			main,
-			statuses: providers.list(),
-			runtimeFor: (id) => providers.getRuntime(id),
-			...(agents.length > 0 ? { agents } : {}),
-			knowledgeBase: providers.knowledgeBase,
-		}),
-	);
-	const mainRows = new Map(pickerRows({ settings, providers }).map((row) => [row.value, row]));
+	const { settings, providers } = input;
+	const plan = currentRoutePlan(input);
+	const rows = buildPickerEntries({
+		settings,
+		providers,
+		activeTarget: null,
+		requireTools: false,
+		allowAllRuntimes: true,
+	}).flatMap(({ row }) => (row.model === "" ? [] : [row]));
+	const byValue = (list: ReadonlyArray<PickerRow>) => new Map(list.map((row) => [row.value, row]));
+	const every = byValue(rows);
+	const forMain = byValue(pickerRows({ settings, providers }));
 	const fits = new Map(jobs.map((job) => [job.id, modelFitFor(plan, jobRoles(job), settings)]));
-	const refused = (refusal: string): ModelFit => ({ refusal, reason: refusal, rank: Number.POSITIVE_INFINITY });
 	return {
-		rows: buildPickerEntries({ settings, providers, activeTarget: null, requireTools: false, allowAllRuntimes: true })
-			.map((entry) => entry.row)
-			.filter((row) => row.model !== ""),
-		fitOf: (jobId, row) => {
-			const own = jobId === "main" ? mainRows.get(row.value) : row;
-			if (own === undefined) return refused(`connection ${row.connection} cannot run the main chat`);
-			const fit = fits.get(jobId)?.({ connection: row.connection, model: row.model, thinkingLevel: null });
-			if (fit === undefined) return refused("cannot do this job");
-			return fit.refusal !== null || own.selectable ? fit : refused(own.refusal ?? "cannot do this job");
+		rows,
+		fitOf: (jobId, { connection, model }) => {
+			const own = (jobId === "main" ? forMain : every).get(`${connection}/${model}`);
+			if (own === undefined && jobId === "main") return cannotDoJob(`connection ${connection} cannot run the main chat`);
+			const fit = fits.get(jobId)?.({ connection, model, thinkingLevel: null }) ?? cannotDoJob();
+			return fit.refusal !== null || own?.selectable !== false ? fit : cannotDoJob(own.refusal);
 		},
 	};
 }

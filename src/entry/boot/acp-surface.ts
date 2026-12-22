@@ -100,8 +100,8 @@ function createAcpRoutesControl(input: {
 		},
 		set: (params: AcpRoutesSetParams) => {
 			if ("jobs" in params) {
-				const saved = saveJobs(jobTable, params);
-				return { ...snapshot(), saved };
+				const { facts, shadowed } = saveJobs(jobTable, params);
+				return { ...snapshot(), saved: { text: facts.join(" · "), shadowed } };
 			}
 			setRoute(params.scope, params.role, params.entry);
 			if (params.scope !== "session") {

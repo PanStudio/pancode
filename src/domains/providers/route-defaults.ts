@@ -7,6 +7,7 @@
 
 import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
+import type { PancodeSettings } from "../../core/config.js";
 import { type DataClass, dataClassOf, isSessionModel } from "../../core/data-class.js";
 import {
 	type FundingDefinitions,
@@ -15,6 +16,7 @@ import {
 	resolveFundingBinding,
 } from "../../core/funding-config.js";
 import { defaultModelTier, type ModelTier } from "../../core/model-tier.js";
+import { cannotDoJob, lacksVerbWords, type ModelFit } from "../../core/route-jobs.js";
 import {
 	mainRoute,
 	type RouteSettingsView,
@@ -23,7 +25,12 @@ import {
 	setRoute,
 	withJudgeTrust,
 } from "../../core/route-layers.js";
-import { canonicalizeRouteModelId, type RouteProbeSnapshot, routeProbeSnapshot } from "../../core/route-rows.js";
+import {
+	canonicalizeRouteModelId,
+	planWithInferredMain,
+	type RouteProbeSnapshot,
+	routeProbeSnapshot,
+} from "../../core/route-rows.js";
 import {
 	formatRouteTarget,
 	RESERVED_ROUTE_NAMES,
@@ -43,7 +50,7 @@ import { hintCapabilities, mergeCapabilities } from "./capabilities.js";
 import { capabilitiesFromCatalogModel, getCatalogModelForRuntime, resolveEffectivePricing } from "./catalog.js";
 import { resolveConnectionCatalogModelId } from "./connection-catalog-rows.js";
 import { readConnectionModelSnapshot } from "./connection-model-cache.js";
-import type { ConnectionStatus } from "./contract.js";
+import type { ConnectionStatus, ProvidersContract } from "./contract.js";
 import {
 	acpAgentServesRecipeClass,
 	isFleetDefaultEligibleRuntime,
@@ -625,13 +632,6 @@ export function findSingleModelSwapWarnings(
 	return warnings;
 }
 
-const VERB_WORDS: Readonly<Record<RoleVerb, string>> = {
-	chat: "chat",
-	decide: "typed decisions",
-	embed: "embeddings",
-};
-const verbWords = (role: RoleSpec): string => role.verbs.map((verb) => VERB_WORDS[verb]).join(" or ");
-
 /** `RouteUnusable` predicate backed by a `RouteInventory`. */
 export function routeUnusableForInventory(inventory: RouteInventory): RouteUnusable {
 	const byId = new Map(inventory.connections.map((c) => [c.id, c]));
@@ -641,7 +641,7 @@ export function routeUnusableForInventory(inventory: RouteInventory): RouteUnusa
 		if (!conn) return `connection ${target.connection} is not configured`;
 		if (!conn.available) return `connection ${target.connection} is unavailable`;
 		if (role.verbs.length > 0 && !role.verbs.some((v) => conn.verbs.includes(v))) {
-			return `connection ${target.connection} (${conn.runtimeId}) does not support ${verbWords(role)}`;
+			return `connection ${target.connection} (${conn.runtimeId}) ${lacksVerbWords(role)}`;
 		}
 		if (role.group === "side" && role.verbs.every((v) => v === "chat") && !conn.chatEligible) {
 			return `connection ${target.connection} (${conn.runtimeId}) runs coding agents only, not single model calls`;
@@ -665,7 +665,7 @@ export function routeUnusableForInventory(inventory: RouteInventory): RouteUnusa
 		const model = lookupExplicitInventoryModel(conn, target.model);
 		if (model) {
 			if (role.verbs.length > 0 && !role.verbs.some((v) => model.verbs.includes(v))) {
-				return `model ${model.id} does not support ${verbWords(role)}`;
+				return `model ${model.id} ${lacksVerbWords(role)}`;
 			}
 			if (role.tools && !model.tools) return `model ${model.id} does not support tools`;
 			if (role.images && !model.images) return `model ${model.id} does not support image input`;
@@ -934,13 +934,24 @@ export function planRoutes(options: PlanRoutesOptions): RoutePlan {
 	return { ...result, main: resolvedMain, inventory, pendingProposals };
 }
 
-/** Whether a model can do a job, and how well it suits it, in a few words. */
-export interface ModelFit {
-	/** Why it cannot, or null when it can. */
-	readonly refusal: string | null;
-	readonly reason: string;
-	/** Lower suits the job better. */
-	readonly rank: number;
+/** What PanCode would pick for a running process, with the inventory it picks from. */
+export function currentRoutePlan(input: {
+	readonly settings: Readonly<PancodeSettings>;
+	readonly providers: ProvidersContract;
+	readonly agents: ReadonlyArray<RouteInventoryAgent>;
+}): RoutePlan {
+	const { settings, providers, agents } = input;
+	const registry = getRuntimeRegistry();
+	return planWithInferredMain(settings, (main) =>
+		planRoutes({
+			settings,
+			main,
+			statuses: providers.list(),
+			runtimeFor: (id) => providers.getRuntime(id) ?? registry.get(id),
+			...(agents.length > 0 ? { agents } : {}),
+			knowledgeBase: providers.knowledgeBase,
+		}),
+	);
 }
 
 const TIER_WORDS: Readonly<Record<ModelTier, string>> = {
@@ -976,7 +987,7 @@ export function modelFitFor(
 	return (target) => {
 		for (const spec of roles) {
 			const refusal = unusable(target, spec);
-			if (refusal !== null) return { refusal, reason: refusal, rank: Number.POSITIVE_INFINITY };
+			if (refusal !== null) return cannotDoJob(refusal);
 		}
 		const conn = byId.get(target.connection);
 		const model = conn === undefined ? null : lookupExplicitInventoryModel(conn, target.model);

@@ -17,6 +17,7 @@
  */
 import { isColdRouteFailure, isRouteFailure, markColdRouteFailure } from "../../core/call-failure.js";
 import type { ModelTier } from "../../core/model-tier.js";
+import { lacksVerbWords } from "../../core/route-jobs.js";
 import {
 	type RouteSettingsView,
 	type RouteUnusable,
@@ -212,7 +213,7 @@ function sideRouteUnusable(providers: SideRouteProviders | undefined, settings: 
 		const bootMeta = findBuiltinRuntimeBootMetadata(connection.runtime);
 		if (runtime === null && bootMeta === null) return `runtime ${connection.runtime} is not registered`;
 		if (role.verbs.length > 0 && !role.verbs.some((verb) => runtimeImplementsVerb(runtime, bootMeta, connection, verb))) {
-			return `connection ${target.connection} (${connection.runtime}) does not implement ${role.verbs.join(" or ")}`;
+			return `connection ${target.connection} (${connection.runtime}) ${lacksVerbWords(role)}`;
 		}
 		if (role.tools) {
 			const wireModel = target.model ?? connection.defaultModel ?? null;

@@ -24,6 +24,8 @@ const acpWireTypes = [
 // The presentation both surfaces draw: pure, browser-safe modules the client imports directly, so the GUI and the
 // terminal word a view from one source. The closure test below holds the tree free of Node builtins.
 const sharedViews = "src/core/views";
+// Who does what: the page and the terminal say the jobs in one set of words, so the browser reaches this module too.
+const sharedJobs = "src/core/route-jobs.ts";
 const httpModules = new Map([
 	// The server records its loaded build and reads activation so live status can report a pending upgrade.
 	// The context ledger's and fleet frames' counts, and every limit, are worded by the canonical renderer on the
@@ -142,6 +144,7 @@ const adapters = new Set([
 	"src/core/settings-layers.ts",
 	// The keyboard projection the GUI's shortcuts read from the operator's user layer.
 	"src/core/views/keyboard-actions.ts",
+	sharedJobs,
 	"src/core/route-layers.ts",
 	"src/core/route-rows.ts",
 	"src/core/routes.ts",
@@ -310,7 +313,9 @@ function violations(file: string, source: string): string[] {
 				if (!adapters.has(rootTarget)) errors.push(`adapter allowlist: ${rootTarget}`);
 			} else if (name.startsWith("tests/harness/") || name.startsWith("tests/fixtures/")) {
 				if (!testModules.has(rootTarget)) errors.push(`test seam allowlist: ${rootTarget}`);
-			} else if (!(/^(?:client|contracts)\//.test(name) && rootTarget.startsWith(`${sharedViews}/`)))
+			} else if (
+				!(/^(?:client|contracts)\//.test(name) && (rootTarget.startsWith(`${sharedViews}/`) || rootTarget === sharedJobs))
+			)
 				errors.push(`root import outside pancode seam: ${rootTarget}`);
 		}
 		if (
@@ -384,7 +389,12 @@ test("the browser contract and the shared views reach no Node builtin through th
 			if (specifier.startsWith(".")) visit(resolve(dirname(file), specifier).replace(/\.js$/, ".ts"));
 		});
 	};
-	for (const file of [...files(resolve(app, "contracts")), ...files(resolve(root, sharedViews))]) visit(file);
+	for (const file of [
+		...files(resolve(app, "contracts")),
+		...files(resolve(root, sharedViews)),
+		resolve(root, sharedJobs),
+	])
+		visit(file);
 	assert.deepEqual(reached, []);
 });
 

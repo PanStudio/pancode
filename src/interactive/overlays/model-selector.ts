@@ -2,12 +2,12 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import type { PancodeSettings } from "../../core/config.js";
 import { tierPolicy, tierRevision } from "../../core/presentation-tier.js";
-import { shortRefusal } from "../../core/route-jobs.js";
+import { cannotDoJob, type ModelFit } from "../../core/route-jobs.js";
 import { mainRoute } from "../../core/route-layers.js";
 import type { RouteTarget } from "../../core/routes.js";
 import { filterPickerRows } from "../../core/views/model-picker.js";
 import type { ThinkingLevel } from "../../core/views/thinking-levels.js";
-import type { ModelFit, ProvidersContract, RuntimeResolutionDiagnostic } from "../../domains/providers/index.js";
+import type { ProvidersContract, RuntimeResolutionDiagnostic } from "../../domains/providers/index.js";
 import { AGENT_ROLE_TOOLS_REQUIRED_REASON, supportsAgentRoleTools } from "../../domains/providers/index.js";
 import type { Component, OverlayHandle, TUI } from "../../engine/tui.js";
 import { getKeybindings, Input, matchesKey, wrapTextWithAnsi } from "../../engine/tui.js";
@@ -76,10 +76,9 @@ export interface OpenModelOverlayDeps {
 function rowsForJob(result: ModelItemsResult, fitOf: (ref: RouteTarget) => ModelFit): ModelItemsResult {
 	const rated = result.rows.map((row) => {
 		if (row.model.length === 0) return { row: { ...row, fit: row.refusal ?? "" }, rank: Number.POSITIVE_INFINITY };
-		const { refusal, reason, rank } = fitOf({ connection: row.connection, model: row.model, thinkingLevel: null });
-		const why = refusal ?? (row.selectable ? null : (row.refusal ?? "cannot do this job"));
-		if (why === null) return { row: { ...row, fit: reason }, rank };
-		return { row: { ...row, fit: shortRefusal(why), selectable: false, refusal: why }, rank: Number.POSITIVE_INFINITY };
+		const suits = fitOf({ connection: row.connection, model: row.model, thinkingLevel: null });
+		const { refusal, reason, rank } = suits.refusal === null && !row.selectable ? cannotDoJob(row.refusal) : suits;
+		return { row: { ...row, fit: reason, ...(refusal !== null ? { selectable: false, refusal } : {}) }, rank };
 	});
 	// Infinity minus Infinity is NaN, which a sort treats as equal only through this comparison.
 	rated.sort((a, b) => (a.rank === b.rank ? 0 : a.rank < b.rank ? -1 : 1));
