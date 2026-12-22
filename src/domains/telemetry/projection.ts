@@ -26,6 +26,7 @@ import type { EventPayload } from "../../core/telemetry/events.js";
 import type { TelemetryHub } from "../../core/telemetry/hub.js";
 import type { DispatchRunIdentity, ForeignRunObservedPayload } from "../../core/telemetry/live-events.js";
 import { unobservedRunUsageFacts } from "../../core/telemetry/pricing.js";
+import { HOST_VERIFICATION_STATUSES } from "../../core/telemetry/run-vocabulary.js";
 import { type RunUsageFacts, RunUsageFactsSchema } from "../../core/telemetry/schemas.js";
 import {
 	type RunLifecycle,
@@ -414,15 +415,8 @@ export function createTelemetryProjection(bus: TelemetryHub, deps: ProjectionRea
 	}
 
 	function applyTerminalDetail(summary: RunEntry, payload: Record<string, unknown>): void {
-		const host = payload.hostVerification;
-		if (
-			host === "verified" ||
-			host === "rejected" ||
-			host === "unavailable" ||
-			host === "skipped" ||
-			host === "not_implicated"
-		)
-			summary.hostVerification = host;
+		const host = HOST_VERIFICATION_STATUSES.find((status) => status === payload.hostVerification);
+		if (host !== undefined) summary.hostVerification = host;
 		if (payload.reason !== "retry_denied") summary.runRecordId = summary.runId;
 		delete summary.retry;
 		settleFromRunResult(summary);
