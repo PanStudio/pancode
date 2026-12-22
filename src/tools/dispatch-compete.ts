@@ -1365,11 +1365,11 @@ export async function runCompete(input: CompeteInput): Promise<CompeteOutcome> {
 					),
 				),
 			);
-			const admissionFailures = [...rejectedReasons(admissionResults), ...(ownedRuns.length === 0 ? refusals : [])];
+			const admissionFailure = (reasons: ReadonlyArray<unknown>): string =>
+				`compete candidate admission failed: ${reasons.map(competeErrorMessage).join("; ")}`;
+			const admissionFailures = rejectedReasons(admissionResults);
 			if (admissionFailures.length > 0) {
-				const admissionMessage = `compete candidate admission failed: ${admissionFailures
-					.map(competeErrorMessage)
-					.join("; ")}`;
+				const admissionMessage = admissionFailure(admissionFailures);
 				requestStop({ message: admissionMessage });
 				// All admission promises have now settled, including late accepts. Wait
 				// for every accepted run before finalization removes any path.
@@ -1386,6 +1386,9 @@ export async function runCompete(input: CompeteInput): Promise<CompeteOutcome> {
 			const { candidateRuns } = round;
 			round.runs.push(...candidateRuns);
 			recordCandidateBoardSettlement(board, worktrees, candidateRuns);
+			// With nothing built and a coder that never started, this is an outage: the contest stops and plays the round again.
+			if (refusals.length > 0 && candidateRuns.every((run) => isPipelineStepFailure(run.receipt)))
+				throw new Error(admissionFailure(refusals));
 			const observedIsolation = contestIsolationOf(candidateRuns.map((run) => ({ sandbox: run.receipt.safety?.sandbox })));
 			round.isolation = deps.getSandboxIsolation
 				? configuredIsolation === "enforced" && observedIsolation === "enforced"
