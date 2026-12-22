@@ -334,9 +334,13 @@ export async function runSubmittedTurn(
 						: effectiveWindow > 0
 							? effectiveWindow
 							: model.contextWindow;
-				const remainingContext = canEstablishPriorCap
-					? knownRemainingContextTokens(sizingModel, retryContext, pinnedRetryOptions, boundWindow)
-					: 0;
+				// A hosted model's unknown window is no bound; a local server's unreported one may already be full.
+				const unboundedWindow = !(boundWindow > 0) && agentRuntime.runtimeResolution.runtimeTier === "cloud";
+				const remainingContext = !canEstablishPriorCap
+					? 0
+					: unboundedWindow
+						? effectiveModelMaxTokens
+						: knownRemainingContextTokens(sizingModel, retryContext, pinnedRetryOptions, boundWindow);
 				const lowerOptions = recoveryLowerThinkingOptions(agentRuntime);
 				let plan = planReasoningExhaustionRecovery({
 					currentLevel: priorLevel,
@@ -364,7 +368,7 @@ export async function runSubmittedTurn(
 						outputBudgetShortfall(model, anchoredRetryContext, finalOptions) ??
 						outputBudgetShortfall(sizingModel, anchoredRetryContext, finalOptions);
 					const fitsAdmission =
-						boundWindow > 0 &&
+						unboundedWindow ||
 						requestFits(pinnedRetryInput, resolveFitOutputReserve(agentRuntime, pinnedRetryInput, wireCap), boundWindow);
 					if (wireCap > actualSentCap && shortfall === null && fitsAdmission) {
 						plan = { ...plan, nextCap: wireCap };

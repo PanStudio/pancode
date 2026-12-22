@@ -387,9 +387,12 @@ export function buildContextLedger(input: BuildContextLedgerInput): ContextLedge
 		liveTotal,
 	);
 
-	const effectiveThreshold =
-		typeof input.compactionThreshold === "number" && input.compactionThreshold > 0 && input.compactionThreshold < 1
-			? input.compactionThreshold
+	const threshold = input.compactionThreshold;
+	// A share of an unknown window is no trigger: compaction then goes by `compactionCeilingTokens`.
+	const effectiveThreshold = !(window > 0)
+		? null
+		: typeof threshold === "number" && threshold > 0 && threshold < 1
+			? threshold
 			: input.compactionAuto
 				? DEFAULT_COMPACTION_THRESHOLD
 				: null;

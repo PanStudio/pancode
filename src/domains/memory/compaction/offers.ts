@@ -243,11 +243,11 @@ export function createFoldOffers(
 		const proposed = build(offer.text);
 		const proposedTokens = priceUserText(proposed);
 		const window = input.model.contextWindow;
+		// An unknown window refuses nothing: the longer raw text would go out on the same route.
 		const fits =
-			Number.isFinite(window) &&
-			window > 0 &&
-			proposedTokens <= summaryHardInputLimit(window, maxTokens) &&
-			proposedTokens + summaryOutputReserveRoom(window, maxTokens, summaryRoom) + 64 <= window;
+			!(window > 0) ||
+			(proposedTokens <= summaryHardInputLimit(window, maxTokens) &&
+				proposedTokens + summaryOutputReserveRoom(window, maxTokens, summaryRoom) + 64 <= window);
 		if (!fits) return declined("no-fit", { proposed: proposedTokens, window: input.model.contextWindow });
 		const use = { originalInputTokens: priceUserText(raw), substitutedInputTokens: proposedTokens };
 		if (use.substitutedInputTokens >= use.originalInputTokens)
