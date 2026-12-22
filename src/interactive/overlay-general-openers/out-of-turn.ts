@@ -12,10 +12,6 @@ import type { OverlayGeneralOpeners, OverlayGeneralOpenersDeps } from "./types.j
 export function createOutOfTurnOpeners(
 	deps: Pick<
 		OverlayGeneralOpenersDeps,
-		| "openSideQuestionOverlay"
-		| "openDraftOverlay"
-		| "openPromptPreviewOverlay"
-		| "openPromptTemplateOverlay"
 		| "transitions"
 		| "askSideQuestion"
 		| "draftCandidates"
@@ -28,8 +24,6 @@ export function createOutOfTurnOpeners(
 		| "requestRender"
 	>,
 ): Pick<OverlayGeneralOpeners, "openSideQuestion" | "openDraft" | "openPromptPreview" | "openPromptTemplate"> {
-	const openSideQuestionOverlayFactory = deps.openSideQuestionOverlay ?? openSideQuestionOverlay;
-
 	/**
 	 * `/btw <question>`: one model round beside the session, rendered in an
 	 * overlay and nowhere else. Esc aborts a round that is still streaming and
@@ -46,7 +40,7 @@ export function createOutOfTurnOpeners(
 		}
 		const controller = new AbortController();
 		deps.transitions.state = "side-question";
-		const session = openSideQuestionOverlayFactory(deps.tui, {
+		const session = openSideQuestionOverlay(deps.tui, {
 			question,
 			onClose: () => controller.abort(),
 			// Live as the rail reads it: a streaming turn, or a worker the board has not settled.
@@ -93,7 +87,7 @@ export function createOutOfTurnOpeners(
 		const composer = deps.composer;
 		const controller = new AbortController();
 		deps.transitions.state = "draft";
-		const session = (deps.openDraftOverlay ?? openDraftOverlay)(deps.tui, {
+		const session = openDraftOverlay(deps.tui, {
 			request,
 			count,
 			rows: process.stdout.rows ?? 40,
@@ -146,7 +140,7 @@ export function createOutOfTurnOpeners(
 		if (deps.transitions.state !== "closed") return;
 		const sourceText = text ?? deps.composer?.getExpandedText?.() ?? deps.composer?.getText() ?? "";
 		deps.transitions.state = "prompt-preview";
-		deps.transitions.handle = (deps.openPromptPreviewOverlay ?? openPromptPreviewOverlay)(deps.tui, {
+		deps.transitions.handle = openPromptPreviewOverlay(deps.tui, {
 			text: sourceText,
 			rows: process.stdout.rows ?? 40,
 			onClose: () => deps.closeOverlay(),
@@ -163,7 +157,7 @@ export function createOutOfTurnOpeners(
 	const openPromptTemplate = (preset?: string): void => {
 		if (deps.transitions.state !== "closed") return;
 		deps.transitions.state = "prompt-template";
-		deps.transitions.handle = (deps.openPromptTemplateOverlay ?? openPromptTemplateOverlay)(deps.tui, {
+		deps.transitions.handle = openPromptTemplateOverlay(deps.tui, {
 			...(preset !== undefined ? { preset } : {}),
 			rows: process.stdout.rows ?? 40,
 			onCancel: () => deps.closeOverlay(),

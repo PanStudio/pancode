@@ -28,7 +28,6 @@ function compileOverlayFleetPreview(
 		getAgentSpec: (agentId) => agents.getSpec(agentId),
 		roleFacts,
 		...(budget ? { budget } : {}),
-		...(deps.loadFleetSources ? { load: deps.loadFleetSources } : {}),
 		...(resume !== undefined ? { resume } : {}),
 		resolveRoute: fleetRouteResolver(deps.dispatch.preview, roleFacts, undefined, deps.standingTurnConstraints?.()),
 	});
@@ -86,7 +85,6 @@ export function createFleetRunStarter(deps: OverlayGeneralOpenersDeps): {
 					...(deps.getSettings ? { getSettings: deps.getSettings } : {}),
 					...(deps.getDecisionBoard ? { getDecisionBoard: deps.getDecisionBoard } : {}),
 					sessionId: () => deps.getSessionMeta()?.id ?? null,
-					...(deps.runFleet ? { run: deps.runFleet } : {}),
 				})
 			: null);
 	const stopWatch = fleetRuns?.watch(fleetRunBoardSurface(deps));
@@ -136,7 +134,7 @@ export function createFleetRunStarter(deps: OverlayGeneralOpenersDeps): {
 		const taskRefusal = result.ok ? playbookTaskRefusal(result.preview.playbook, options.task) : null;
 
 		deps.transitions.state = "fleet-run-approval";
-		deps.transitions.handle = (deps.openFleetRunApprovalOverlay ?? openFleetRunApprovalOverlay)(deps.tui, {
+		deps.transitions.handle = openFleetRunApprovalOverlay(deps.tui, {
 			subject: !result.ok
 				? { ok: false, name, diagnostics: result.diagnostics }
 				: taskRefusal !== null

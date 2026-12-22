@@ -350,12 +350,11 @@ export function createOverlayGeneralOpeners(deps: OverlayGeneralOpenersDeps): Ov
 
 	// Collectives sit beside Fleet Runs: `c` there swaps the frame for this one, `f` here swaps it back, and one of the
 	// two is open at a time, so Esc keeps the shared rule.
-	const openCollectivesFactory = deps.openCollectivesOverlay ?? openCollectivesOverlay;
 	const openCollectives = (): void => {
 		if (deps.transitions.state === "dispatch-board") deps.closeOverlay();
 		if (deps.transitions.state !== "closed") return;
 		deps.transitions.state = "collectives";
-		deps.transitions.handle = openCollectivesFactory(deps.tui, {
+		deps.transitions.handle = openCollectivesOverlay(deps.tui, {
 			stateDir: deps.stateDir,
 			sessionId: deps.getSessionId?.() ?? null,
 			bus: deps.bus,
@@ -368,7 +367,6 @@ export function createOverlayGeneralOpeners(deps: OverlayGeneralOpenersDeps): Ov
 		});
 		deps.requestRender();
 	};
-	const openArenaFactory = deps.openArenaOverlay ?? openArenaOverlay;
 	let arenaRunner: ArenaRunner | null = null;
 	const openArena = (request?: ArenaOpenRequest): void => {
 		if (deps.transitions.state !== "closed") return;
@@ -382,7 +380,7 @@ export function createOverlayGeneralOpeners(deps: OverlayGeneralOpenersDeps): Ov
 			...(deps.standingTurnConstraints !== undefined ? { standingTurnConstraints: deps.standingTurnConstraints } : {}),
 		});
 		deps.transitions.state = "arena";
-		deps.transitions.handle = openArenaFactory(deps.tui, {
+		deps.transitions.handle = openArenaOverlay(deps.tui, {
 			runner: arenaRunner,
 			providers,
 			workspace,
@@ -392,7 +390,6 @@ export function createOverlayGeneralOpeners(deps: OverlayGeneralOpenersDeps): Ov
 		});
 		deps.requestRender();
 	};
-	const openCampaignFactory = deps.openCampaignOverlay ?? openCampaignOverlay;
 	let campaignRunner: CampaignRunner | null = null;
 	const openCampaign = (request?: CampaignOpenRequest): void => {
 		if (deps.transitions.state !== "closed") return;
@@ -406,7 +403,7 @@ export function createOverlayGeneralOpeners(deps: OverlayGeneralOpenersDeps): Ov
 			...(deps.standingTurnConstraints !== undefined ? { standingTurnConstraints: deps.standingTurnConstraints } : {}),
 		});
 		deps.transitions.state = "campaign";
-		deps.transitions.handle = openCampaignFactory(deps.tui, {
+		deps.transitions.handle = openCampaignOverlay(deps.tui, {
 			runner: campaignRunner,
 			providers,
 			workspace,
@@ -416,7 +413,6 @@ export function createOverlayGeneralOpeners(deps: OverlayGeneralOpenersDeps): Ov
 		});
 		deps.requestRender();
 	};
-	const openResearchFactory = deps.openResearchOverlay ?? openResearchOverlay;
 	let researchRunner: ResearchRunner | null = null;
 	const openResearch = (request?: ResearchOpenRequest): void => {
 		if (deps.transitions.state !== "closed") return;
@@ -425,7 +421,7 @@ export function createOverlayGeneralOpeners(deps: OverlayGeneralOpenersDeps): Ov
 			...(deps.standingTurnConstraints !== undefined ? { standingTurnConstraints: deps.standingTurnConstraints } : {}),
 		});
 		deps.transitions.state = "research";
-		deps.transitions.handle = openResearchFactory(deps.tui, {
+		deps.transitions.handle = openResearchOverlay(deps.tui, {
 			runner: researchRunner,
 			workspace,
 			...(request !== undefined ? { initialRequest: request } : {}),
@@ -459,7 +455,6 @@ export function createOverlayGeneralOpeners(deps: OverlayGeneralOpenersDeps): Ov
 			dispatchBoardEscapeEntry(deps.dispatchBoard),
 		)(innerWidth);
 
-	const openQueueNavigatorFactory = deps.openQueueNavigatorOverlay ?? openQueueNavigatorOverlay;
 	const openQueueNavigator = (): void => {
 		if (deps.transitions.state !== "closed") return;
 		const queue = deps.queueNavigator;
@@ -472,7 +467,7 @@ export function createOverlayGeneralOpeners(deps: OverlayGeneralOpenersDeps): Ov
 			return;
 		}
 		deps.transitions.state = "queue-navigator";
-		deps.transitions.handle = openQueueNavigatorFactory(deps.tui, {
+		deps.transitions.handle = openQueueNavigatorOverlay(deps.tui, {
 			entries: () => queue.chat.queueEntries(),
 			isHeld: () => !queue.chat.isStreaming() && queue.chat.turnPreparation().phase === "idle",
 			isRunning: () => queue.chat.isStreaming(),
@@ -490,7 +485,6 @@ export function createOverlayGeneralOpeners(deps: OverlayGeneralOpenersDeps): Ov
 		deps.requestRender();
 	};
 
-	const openPanesManagerFactory = deps.openPanesManagerOverlay ?? openPanesManagerOverlay;
 	const openPanesManager: OverlayGeneralOpeners["openPanesManager"] = (options) => {
 		if (deps.transitions.state === "panes-manager") {
 			deps.closeOverlay();
@@ -502,7 +496,7 @@ export function createOverlayGeneralOpeners(deps: OverlayGeneralOpenersDeps): Ov
 			return;
 		}
 		deps.transitions.state = "panes-manager";
-		deps.transitions.handle = openPanesManagerFactory(deps.tui, {
+		deps.transitions.handle = openPanesManagerOverlay(deps.tui, {
 			onClose: deps.closeOverlay,
 			requestRender: deps.requestRender,
 			showOverlayFrame: showOverlayFrameFactory,
