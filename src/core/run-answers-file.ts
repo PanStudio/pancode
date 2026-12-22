@@ -1,8 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 /**
- * The `pancode run --answers` file format, parsed from text: `src/cli/run-answers.ts` loads one for a run, and the
- * runs service checks one an extension passes (`runs.refusal({ answers })`) with the same rules and wording.
+ * The `pancode run --answers` file format, parsed from text; `src/cli/run-answers.ts` loads one for a run.
  */
 import { parse as parseYaml } from "yaml";
 
@@ -93,15 +92,4 @@ export function parseRunAnswersFile(text: string): AnswerRule[] {
 	// An empty list scripts nothing: every author question goes unscripted, so a run over a fixture that asks none needs no dummy rule.
 	if (!Array.isArray(top.answers)) fail("answers", "expected a list");
 	return top.answers.map((entry, index) => parseEntry(entry, index));
-}
-
-/** Why `text` is not a valid answers file, without the file name a caller adds; null when it is one. */
-export function runAnswersRefusal(text: string): string | null {
-	try {
-		parseRunAnswersFile(text);
-		return null;
-	} catch (error) {
-		if (error instanceof RunAnswersFileError) return error.message;
-		throw error;
-	}
 }

@@ -296,7 +296,7 @@ export async function prepareWorktreeRootAsync(input: ResolveWorktreeRootInput):
  * parent must be a real directory owned by this user; each one created here
  * is mode 0700. Returns why the parent cannot be trusted, or null.
  */
-export function prepareWorktreeParent(resolved: ResolvedWorktreeRoot): string | null {
+function prepareWorktreeParent(resolved: ResolvedWorktreeRoot): string | null {
 	if (resolved.kind === "disk" || resolved.base === undefined) return null;
 	const rel = relative(resolved.base, resolved.parent);
 	if (rel.length === 0 || relativePathEscapes(rel)) return `${resolved.parent} is not under ${resolved.base}`;

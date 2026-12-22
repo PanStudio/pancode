@@ -15,7 +15,6 @@ export {
 	memoryCitedClaimIds,
 	recordAcceptedWorkerSlates,
 	recordAgentLedgerDispute,
-	recordClaims,
 	recordHostVerificationClaims,
 	snapshotAcceptedWorkerSlates,
 } from "./record.js";

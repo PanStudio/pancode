@@ -19,13 +19,13 @@ import { pancodeStateDir, pancodeStatePath, stateRootRemoved } from "./xdg.js";
 
 /**
  * Names the autonomy a `pancode` started from a tool command may take at most, so a delegated run never gets more
- * autonomy than the session that started it. `run` and an extension's run service refuse `--autonomy yolo` under it.
+ * autonomy than the session that started it. `run` refuses `--autonomy yolo` under it.
  */
 export const AUTONOMY_CEILING_ENV = "PANCODE_AUTONOMY_CEILING";
 
 /** How many extension-started `pancode run` invocations deep this process sits; `ctx.runs.start` stops at 2. */
 export const EXTENSION_RUN_DEPTH_ENV = "PANCODE_EXTENSION_RUN_DEPTH";
-export const MAX_EXTENSION_RUN_DEPTH = 2;
+const MAX_EXTENSION_RUN_DEPTH = 2;
 
 // Non-interactive bash sources BASH_ENV before the script admission read, and
 // an inherited CDPATH sends a relative cd somewhere the command does not name,
@@ -215,7 +215,7 @@ function stricterCeiling(live: string | undefined, given: string | undefined): s
 }
 
 /** Parses `PANCODE_EXTENSION_RUN_DEPTH`: empty is 0, non-negative decimal integer is its count, anything else is invalid. */
-export function parseExtensionRunDepth(raw: string | undefined): number | "invalid" {
+function parseExtensionRunDepth(raw: string | undefined): number | "invalid" {
 	if (raw === undefined) return 0;
 	const trimmed = raw.trim();
 	if (trimmed.length === 0) return 0;

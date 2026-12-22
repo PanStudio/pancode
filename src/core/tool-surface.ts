@@ -309,7 +309,7 @@ export function effectiveToolCall(toolName: string, args: unknown, details?: unk
 const EXTENSION_TOOL_PREFIX = "extension_";
 
 /** A tool result owned by or targeting an extension tool, direct or through the gateway. */
-export function isExtensionToolResult(input: {
+function isExtensionToolResult(input: {
 	toolName?: unknown;
 	owner?: unknown;
 	details?: Record<string, unknown> | null;
@@ -323,8 +323,7 @@ export function isExtensionToolResult(input: {
 /**
  * Whether a settled tool error (`isError: true` / `outcome: "error"`) is a refusal rather than an execution failure:
  * refused `finish` calls (`tools_open`, sibling/missing-output gates) and extension tool errors outside
- * an interview (e.g. a gate or write guard rejecting a call). Shared by headless run accounting (`tools.refused`)
- * and session run digests (`refusals.toolRefusals`) so both classify identical calls identically.
+ * an interview (e.g. a gate or write guard rejecting a call), counted by headless run accounting (`tools.refused`).
  */
 export function isRefusedToolError(input: {
 	toolName?: unknown;

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 /** Claude's selected account/profile must survive the generic tool environment filter. */
-export const CLAUDE_AUTH_ENV = [
+const CLAUDE_AUTH_ENV = [
 	"CLAUDE_CONFIG_DIR",
 	"CLAUDE_CODE_OAUTH_TOKEN",
 	"CLAUDE_CODE_EXECUTABLE",
