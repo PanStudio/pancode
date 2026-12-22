@@ -610,9 +610,11 @@ export function resolveRuntimeConnection(
 }
 
 /**
- * Tiers this process already settled, by connection, runtime and model. A model's
- * tier must not move under a running session: a later probe that reports a
- * different window would otherwise switch a template's variant mid-session.
+ * Tiers this process already settled, by connection, runtime, model and the
+ * catalog model the id names. A later probe that reports a different window must
+ * not move a tier, or it would switch a template's variant mid-session. An alias
+ * (`opus` on claude-sdk) settles again only when a listing first says which model
+ * it names, or names another one; an expired listing keeps the last answer.
  * A model switch resolves a different key, and a restart starts empty.
  */
 const settledModelTiers = new Map<string, ModelTier>();

@@ -190,8 +190,12 @@ function runtimeKnownModelsFor(runtimeId: string): ReadonlyArray<string> {
 	return listKnownModelsForRuntime(runtimeId);
 }
 
-function catalogContextWindowFor(runtime: RuntimeDescriptor, modelId: string): number | null {
-	const catalogModel = getCatalogModelForRuntime(runtime.id, modelId);
+function catalogContextWindowFor(
+	runtime: RuntimeDescriptor,
+	connection: ConnectionDescriptor,
+	modelId: string,
+): number | null {
+	const catalogModel = getCatalogModelForRuntime(runtime.id, modelId, connection);
 	if (typeof catalogModel?.contextWindow === "number" && catalogModel.contextWindow > 0) {
 		return catalogModel.contextWindow;
 	}
@@ -254,12 +258,13 @@ export function modelChoiceRefusal(
 
 export function validateContextWindowOverride(
 	runtime: RuntimeDescriptor,
+	connection: ConnectionDescriptor,
 	modelId: string | undefined,
 	contextWindow: number | undefined,
 	force: boolean,
 ): boolean {
 	if (contextWindow === undefined || !modelId) return true;
-	const catalogMax = catalogContextWindowFor(runtime, modelId);
+	const catalogMax = catalogContextWindowFor(runtime, connection, modelId);
 	if (catalogMax === null || contextWindow <= catalogMax) return true;
 	const message = `--context-window ${contextWindow} exceeds catalog max ${catalogMax} for model '${modelId}'`;
 	if (!force) {

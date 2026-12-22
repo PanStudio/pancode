@@ -4,7 +4,6 @@ import { listClaudeSdkModels } from "../../../../engine/ai.js";
 import type { Api, Model } from "../../../../engine/types.js";
 
 import { getCatalogModelForRuntime } from "../../catalog.js";
-import { setConnectionCatalogAliases } from "../../connection-catalog-rows.js";
 import { readConnectionModelSnapshot, recordConnectionModelSnapshot } from "../../connection-model-cache.js";
 import type { ConnectionDescriptor } from "../../types/connection-descriptor.js";
 import type { KnowledgeBaseHit } from "../../types/knowledge-base.js";
@@ -36,15 +35,11 @@ async function probeClaudeSdkModels(
 		const rows = await listModels(connection, ctx);
 		const models: string[] = [];
 		const modelLabels: Record<string, string> = {};
-		const aliases: Record<string, string> = {};
+		const modelAliases: Record<string, string> = {};
 		// #416: concrete ids use family or catalog names even when only "default" resolves to them.
 		const familyLabels = new Map(rows.filter((row) => row.id !== "default").map((row) => [row.catalogId, row.label]));
 		for (const row of rows) {
-			const rowId = row.id.trim();
-			const catalogId = row.catalogId.trim();
-			if (rowId.length > 0 && catalogId.length > 0 && rowId !== catalogId) {
-				aliases[rowId] = catalogId;
-			}
+			modelAliases[row.id] = row.catalogId;
 			for (const id of new Set([row.id, row.catalogId])) {
 				if (!id.trim() || models.includes(id)) continue;
 				models.push(id);
@@ -55,22 +50,12 @@ async function probeClaudeSdkModels(
 			}
 		}
 		if (models.length === 0) {
-			setConnectionCatalogAliases(connection, undefined);
 			return { ok: false, failureKind: "catalog-unavailable", error: "Claude SDK listed no models" };
 		}
 		ctx.signal?.throwIfAborted();
 		// #416: doctor and direct listing callers also need to seed the shared TTL cache.
-		const modelAliases = Object.keys(aliases).length > 0 ? aliases : undefined;
-		recordConnectionModelSnapshot(connection, models, {
-			modelLabels,
-			...(modelAliases ? { modelAliases } : {}),
-		});
-		return {
-			ok: true,
-			models,
-			modelLabels,
-			...(modelAliases ? { modelAliases } : {}),
-		};
+		recordConnectionModelSnapshot(connection, models, { modelLabels, modelAliases });
+		return { ok: true, models, modelLabels, modelAliases };
 	} catch (err) {
 		return {
 			ok: false,

@@ -285,7 +285,7 @@ export async function runNonInteractive(runtime: RuntimeDescriptor, args: Parsed
 		process.stderr.write(`warning: model '${model}' was checked against the ${fallback}\n`);
 	}
 	if (!validateResolvedModel(runtime, seed, model, args.force, inventory)) return 2;
-	if (!validateContextWindowOverride(runtime, model, args.contextWindow, args.force)) return 2;
+	if (!validateContextWindowOverride(runtime, seed, model, args.contextWindow, args.force)) return 2;
 	const descriptor = buildConnection(model || undefined);
 	try {
 		assertOrchestratorReplacementEligible(settings, descriptor);
@@ -753,7 +753,7 @@ export async function runConnectionSetupInteractive(
 			reasoningChoice = await askYesNo(rl, "Does this model support reasoning / thinking?", reasoningDefault);
 		}
 	}
-	if (!validateContextWindowOverride(runtime, model, contextWindowChoice, defaults.force)) return 2;
+	if (!validateContextWindowOverride(runtime, tentative, model, contextWindowChoice, defaults.force)) return 2;
 
 	const modelRouterDefault = defaults.modelRouter || existing?.modelRouter === true;
 	const modelRouterAnswer = modelRouterDefault ? true : await askYesNo(rl, "Mark as model router?", false);

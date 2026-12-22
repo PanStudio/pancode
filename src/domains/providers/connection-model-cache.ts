@@ -330,14 +330,18 @@ function projectToReaderTier(
 /**
  * Read a fresh snapshot only when it still describes this connection identity. Every read also sets the connection's
  * catalog rows to what the snapshot says, so an expired, missing or re-pointed snapshot stops pricing its models.
+ * Aliases outlive expiry: which model `opus` names does not lapse with the listing, and forgetting it would move the
+ * model's window and tier mid-session. Only a listing replaces them, and a re-pointed connection never reads them.
  */
 export function readConnectionModelSnapshot(
 	connection: Pick<ConnectionDescriptor, "id" | "runtime" | "url"> & Partial<Pick<ConnectionDescriptor, "contextTier">>,
 	options: ConnectionModelCacheOptions = {},
 ): ConnectionModelSnapshot | null {
-	const snapshot = readSnapshotFile(connection, options);
+	const stored = readSnapshotFile(connection, { ...options, ttlMs: Number.POSITIVE_INFINITY });
+	if (stored !== null) setConnectionCatalogAliases(connection, stored.modelAliases);
+	const fresh = freshConnectionModelObservedMs(stored?.observedAt, options.nowMs, options.ttlMs) !== null;
+	const snapshot = fresh ? stored : null;
 	setConnectionCatalogRows(connection, snapshot?.modelRates);
-	setConnectionCatalogAliases(connection, snapshot?.modelAliases);
 	return snapshot;
 }
 
