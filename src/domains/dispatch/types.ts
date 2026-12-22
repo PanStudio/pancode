@@ -251,6 +251,8 @@ export interface RunGateProvenance {
 	group: string;
 	/** 1-based review cycle, or candidate ordinal for compete candidates. */
 	cycle: number;
+	/** The operator votes on this run without knowing its route, so no session surface may name the run. */
+	blind?: true;
 	/** Runs this run reviews, revises from, or judges; absent on the first builder. */
 	subjects?: RunGateSubjectRef[];
 	/** Reviewer verdict that caused this run; only on revise builders. */

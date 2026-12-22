@@ -281,6 +281,8 @@ export function createTelemetryProjection(bus: TelemetryHub, deps: ProjectionRea
 	// Settlement order is independent of enqueue order: an old active run
 	// becomes the newest history entry when it finally settles.
 	const terminalHistory = new Set<string>();
+	// Runs the operator still votes on: a row would tell which route built which candidate.
+	const blindRuns = new Set<string>();
 	const fleetPhases = new Map<string, NonNullable<TelemetryRunSummary["phase"]>>();
 	let runReaders: TelemetryRunReaders = deps;
 
@@ -442,6 +444,7 @@ export function createTelemetryProjection(bus: TelemetryHub, deps: ProjectionRea
 			}
 		}
 		for (const [runId, retry] of retrying) {
+			if (blindRuns.has(runId)) continue;
 			const existing = runs.get(runId);
 			if (existing && existing.status !== "failed" && existing.status !== "dead") continue;
 			const entry = existing ?? emptyRun(runId, now);
@@ -504,7 +507,7 @@ export function createTelemetryProjection(bus: TelemetryHub, deps: ProjectionRea
 	function onStarted(raw: unknown, context?: TelemetryContext): void {
 		const payload = (raw ?? {}) as Record<string, unknown>;
 		const runId = asRunId(payload.runId);
-		if (!runId) return;
+		if (!runId || blindRuns.has(runId)) return;
 		const now = Date.now();
 		const summary = runs.get(runId) ?? emptyRun(runId, now);
 		// A late start never brings an ended run back.
@@ -623,7 +626,7 @@ export function createTelemetryProjection(bus: TelemetryHub, deps: ProjectionRea
 	function onTerminal(kind: "run.completed" | "run.failed", raw: unknown, context?: TelemetryContext): void {
 		const payload = (raw ?? {}) as Record<string, unknown>;
 		const runId = asRunId(payload.runId);
-		if (!runId) return;
+		if (!runId || blindRuns.has(runId)) return;
 		const now = Date.now();
 		const summary = runs.get(runId) ?? emptyRun(runId, now);
 		applyIdentity(summary, payload as Partial<DispatchRunIdentity>, context);
@@ -675,6 +678,10 @@ export function createTelemetryProjection(bus: TelemetryHub, deps: ProjectionRea
 			const payload = (raw ?? {}) as Record<string, unknown>;
 			const runId = asRunId(payload.runId);
 			if (!runId) return;
+			if ((payload.gate as DispatchRunIdentity["gate"])?.blind === true) {
+				blindRuns.add(runId);
+				return;
+			}
 			const now = Date.now();
 			const summary = runs.get(runId) ?? emptyRun(runId, now);
 			if (!runLifecycleLive(summary.lifecycle)) return;

@@ -164,6 +164,9 @@ const ContestBody = Type.Union([
 		score: Type.Optional(
 			Type.Object({ check: Text(256), metric: Text(200), direction: Type.Enum(["min", "max"] as const) }, Strict),
 		),
+		/** Measured pairs per comparison of a climb, and the smallest median gain it keeps, as a fraction. */
+		trials: Type.Optional(Count(1)),
+		minGain: Type.Optional(Type.Number({ exclusiveMinimum: 0 })),
 		/** Digest of the gates and the score as the catalog declared them, so a resume never runs other ones. */
 		checks: Digest,
 		writes: Paths,
@@ -180,8 +183,13 @@ const ContestBody = Type.Union([
 		detail: Text(400),
 		spentUsd: Type.Number({ minimum: 0 }),
 	}),
-	/** The operator's blind vote on a round; no `member` means none of them. */
-	contestBody("vote", { round: Count(1), member: Type.Optional(SeatId), commit: Type.Optional(GitHash) }),
+	/** The operator's blind vote on a round; no `member` means a tie when `tie` says so, and none of them otherwise. */
+	contestBody("vote", {
+		round: Count(1),
+		member: Type.Optional(SeatId),
+		commit: Type.Optional(GitHash),
+		tie: Type.Optional(Type.Literal(true)),
+	}),
 	contestBody("stop", {
 		reason: Type.Enum(CONTEST_STOPS),
 		detail: Type.Optional(Text(400)),

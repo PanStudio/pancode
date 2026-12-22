@@ -266,7 +266,7 @@ async function scoreCompeteCandidates(
 			? await measureCommitsInTurn({
 					...measure,
 					commits: [baseline, ...eligible.map((record) => record.commit)],
-					trials: PAIRED_TRIALS,
+					trials: contest?.trials ?? PAIRED_TRIALS,
 				})
 			: null;
 		if (isStopped()) return null;
@@ -300,7 +300,7 @@ async function scoreCompeteCandidates(
 	// Coders are numbered at random, so between equal gains the first is a fair draw.
 	const best = improve
 		? scored
-				.filter(({ gain }) => gain !== undefined && gainImproves(gain))
+				.filter(({ gain }) => gain !== undefined && gainImproves(gain, contest?.minGain))
 				.sort((left, right) => (right.gain?.median ?? 0) - (left.gain?.median ?? 0))
 				.slice(0, 1)
 		: scored.filter(({ score }) => score.value === bestValue);
@@ -452,6 +452,9 @@ export interface ContestRound {
 	tooling: string;
 	/** `improve` is a score that must beat `start` in paired trials; `vote` ends the round unjudged. */
 	pick: "judge" | "score" | "improve" | "vote";
+	/** What `improve` asks of a gain, when it is not the usual. */
+	trials?: number | undefined;
+	minGain?: number | undefined;
 	/** Fires once no new coder may start; one already running finishes. */
 	admission: AbortSignal;
 	onSettled: () => void;
@@ -615,6 +618,7 @@ function buildCompeteCandidateRequests(input: {
 						role: "candidate",
 						group,
 						cycle: worktree.index,
+						...(contest?.pick === "vote" ? { blind: true as const } : {}),
 						...(worktree.provenance ? { worktree: worktree.provenance } : {}),
 					},
 					competeStance: competeStanceFor(group, worktree.index),
@@ -651,6 +655,7 @@ function buildCompeteJudgeRequest(input: {
 		agentId: gateDeciderAgentId(compete.judge?.agent),
 		...(base.budget === undefined ? {} : { budget: base.budget }),
 		...(base.record === undefined ? {} : { record: base.record }),
+		...(base.turnConstraints === undefined ? {} : { turnConstraints: base.turnConstraints }),
 		executionRole: "judge",
 		task: renderCompeteJudgeTask(
 			base.task,

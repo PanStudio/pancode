@@ -5,7 +5,7 @@
  * a pair taken under the same machine load and the grade is over the gain of each pair, never over two pooled sets.
  */
 
-/** Trials per commit in one comparison. */
+/** Trials per commit in one comparison, unless the contest asks for another number. */
 export const PAIRED_TRIALS = 5;
 /** Smallest median gain, as a fraction of the base, that counts as an improvement. */
 const MIN_GAIN = 0.05;
@@ -46,7 +46,7 @@ export function pairedGain(
 	candidate: ReadonlyArray<number>,
 ): PairedGain {
 	const gains = base.map((value, trial) => pairGain(direction, value, candidate[trial] as number));
-	// Five pairs have 3,125 resamples, few enough to take every one: the interval is exact and needs no random seed.
+	// Few pairs have few resamples (3,125 for five), so every one is taken: the interval is exact and needs no random seed.
 	const size = gains.length;
 	const medians = Array.from({ length: size ** size }, (_, resample) =>
 		median(gains.map((_gain, place) => gains[Math.floor(resample / size ** place) % size] as number)),
@@ -55,13 +55,13 @@ export function pairedGain(
 }
 
 /** Better by the minimum gain, with an interval that excludes zero. */
-export function gainImproves(gain: PairedGain): boolean {
-	return gain.median >= MIN_GAIN && gain.low > 0;
+export function gainImproves(gain: PairedGain, minGain = MIN_GAIN): boolean {
+	return gain.median >= minGain && gain.low > 0;
 }
 
 /** The same bar on either side: what a commit measured against itself must not clear. */
-export function gainMoves(gain: PairedGain): boolean {
-	return Math.abs(gain.median) >= MIN_GAIN && (gain.low > 0 || gain.high < 0);
+export function gainMoves(gain: PairedGain, minGain = MIN_GAIN): boolean {
+	return Math.abs(gain.median) >= minGain && (gain.low > 0 || gain.high < 0);
 }
 
 export function formatGain({ median: middle, low, high }: PairedGain): string {

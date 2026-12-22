@@ -16,6 +16,7 @@ import { readLayeredSettings } from "../core/settings-layers.js";
 import { telemetryContext } from "../core/telemetry/context.js";
 import { factKnownValue } from "../core/telemetry/known.js";
 import { processTelemetryContext } from "../core/telemetry/producer.js";
+import type { TurnConstraints } from "../core/turn-constraints.js";
 import type { ContestSettings, ContestStop, ContestView } from "../domains/agentives/index.js";
 import { closeCollective, hostLedger, readContest, releaseHostLedger } from "../domains/agentives/index.js";
 import { AdmissionCanceledError } from "../domains/dispatch/admission-error.js";
@@ -44,6 +45,8 @@ type ContestLimits = Pick<ContestSettings, "deadlineAt" | "costCapUsd">;
 interface ContestRun {
 	deps: RegisteredDispatchToolDeps;
 	signal?: AbortSignal | undefined;
+	/** The session's standing tool limits, which every coder and the judge run under. */
+	turnConstraints?: TurnConstraints | undefined;
 	/** One line for the operator as it happens: a warning, a finished round, why the contest stopped. */
 	report: (line: string) => void;
 }
@@ -77,7 +80,7 @@ async function note(
 
 /** The coder's request with its gates sealed, and the score rule, as the project's catalog declares them now. */
 function resolveContest(
-	deps: RegisteredDispatchToolDeps,
+	{ deps, turnConstraints }: ContestRun,
 	settings: Omit<ContestSettings, "start" | "owner" | "checks">,
 ) {
 	const { root, gates, score, writes } = settings;
@@ -96,6 +99,7 @@ function resolveContest(
 			cwd: root,
 			intent: resolved.intent,
 			rootRequestOrigin: "user",
+			...(turnConstraints !== undefined ? { turnConstraints } : {}),
 			...(gates.length > 0 ? { resolvedVerification: resolved.resolvedVerification } : {}),
 		},
 		dispatchRoleFacts(deps),
@@ -150,7 +154,7 @@ export async function runContest(input: ContestInput): Promise<ContestView> {
 	if (chosen.form === "climb" && chosen.pick !== "score") throw new Error("a climb picks by score");
 	if (chosen.pick === "score" && chosen.score === undefined)
 		throw new Error(`${chosen.form} by score needs a check, a metric and a direction`);
-	const { base, select, checks } = resolveContest(deps, { ...chosen, root });
+	const { base, select, checks } = resolveContest(input, { ...chosen, root });
 	const settings: ContestSettings = {
 		...chosen,
 		root,
@@ -167,6 +171,7 @@ export async function runContest(input: ContestInput): Promise<ContestView> {
 	};
 	if (readContest(contest.id) !== null) throw new Error(`contest ${contest.id} already exists`);
 	await note(contest, { act: "open", ...settings });
+	report(`contest ${contest.id} started`);
 	if (settings.form === "climb" && settings.gates.length === 0) {
 		report("warning: this climb has no gate, so a change that breaks the code is kept when its number improves");
 	}
@@ -189,7 +194,7 @@ export async function resumeContest(input: ContestRun & { id: string; limits?: C
 	if (contest.stop === undefined && ownerIsAlive({ ...owner, birthToken: owner.birth }))
 		throw new Error(`contest ${id} is still running in process ${owner.pid} on ${owner.host}`);
 	const settings: ContestSettings = { ...contest.settings, ...input.limits, owner: contestOwner() };
-	const { base, select, checks } = resolveContest(deps, settings);
+	const { base, select, checks } = resolveContest(input, settings);
 	if (checks !== settings.checks)
 		throw new Error(`the checks contest ${id} started with changed since; start a new one from its last commit`);
 	refuseUnpricedRoutes(deps, settings, base);
@@ -203,6 +208,7 @@ export async function resumeContest(input: ContestRun & { id: string; limits?: C
 			...(costCapUsd !== undefined ? { costCapUsd } : {}),
 		},
 	);
+	input.report(`contest ${id} resumed`);
 	const last = contest.collectives.at(-1);
 	if (last !== undefined && last.close === undefined) {
 		const group = competeGroupOf(last);
@@ -257,7 +263,7 @@ async function runRounds(
 		const [from, to] = await measureCommitsInTurn({
 			root,
 			commits: [start, commit],
-			trials: PAIRED_TRIALS,
+			trials: settings.trials ?? PAIRED_TRIALS,
 			check: select.resolved,
 			metric: select.metric,
 			baseline: start,
@@ -300,6 +306,8 @@ async function runRounds(
 				start: result,
 				tooling: start,
 				pick: climb ? "improve" : settings.pick,
+				trials: settings.trials,
+				minGain: settings.minGain,
 				admission: admission.signal,
 				onSettled: closeAdmission,
 			},
@@ -332,7 +340,7 @@ async function runRounds(
 		if (climb && next === 1) {
 			// A number that moves on its own would reward noise in every round.
 			const still = await compare(start);
-			if (gainMoves(still)) {
+			if (gainMoves(still, settings.minGain)) {
 				stop = { reason: "noisy-measure", detail: `the first commit against itself measured ${formatGain(still)}` };
 				next = Number.POSITIVE_INFINITY;
 			}
@@ -366,12 +374,13 @@ async function runRounds(
 
 /**
  * Record the operator's blind vote on an arena round and put the chosen commit on the round's branch. `candidate` is the
- * number the coder ran under, 1 for A; null means none of them. One vote per round.
+ * number the coder ran under, 1 for A; null means none of them, or that they tie. One vote per round.
  */
 export async function voteContest(input: {
 	id: string;
 	round: number;
 	candidate: number | null;
+	tie?: boolean;
 }): Promise<ContestView> {
 	const { id, round, candidate } = input;
 	const contest = readContest(id);
@@ -386,7 +395,7 @@ export async function voteContest(input: {
 		throw new Error(`contest ${id} has no round ${round} to vote on`);
 	if (played.vote !== undefined) throw new Error(`round ${round} of contest ${id} already has its vote`);
 	if (candidate === null) {
-		await note(contest, { act: "vote", round }, played.collective.id);
+		await note(contest, { act: "vote", round, ...(input.tie === true ? { tie: true } : {}) }, played.collective.id);
 	} else {
 		const member = `m${candidate}`;
 		const submission = played.collective.board.submissions.find((each) => each.member === member);
