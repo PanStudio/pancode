@@ -6,8 +6,10 @@
  */
 import type { ContestRequest } from "../../cli/contest.js";
 import { didYouMean } from "../../cli/lib/did-you-mean.js";
+import { readSettings } from "../../core/config.js";
 import { parseDuration } from "../../core/duration.js";
 import { parseRouteTarget } from "../../core/routes.js";
+import { sandboxIsolation } from "../../core/sandbox/availability.js";
 import { getTerminationCoordinator, writeShutdownNotice } from "../../core/termination.js";
 import type { BuiltinSlashCommand, SlashCommand, SlashCommandContext } from "../slash-command-types.js";
 import type { CommandArgsSpec, CommandFlagSpec, ParsedArgs } from "../slash-spec.js";
@@ -197,6 +199,7 @@ async function playInSession(
 			getAgentSpecs: () => ctx.listAgents?.() ?? [],
 			...(ctx.getAgentRoleFacts !== undefined ? { getAgentRoleFacts: ctx.getAgentRoleFacts } : {}),
 			...(ctx.getAutonomy !== undefined ? { getAutonomy: ctx.getAutonomy } : {}),
+			getSandboxIsolation: () => sandboxIsolation(readSettings().safety.sandbox),
 		},
 		...standingLimits(ctx),
 		stop,

@@ -92,7 +92,7 @@ export interface GraphProposalView extends Posted {
 	resolvedBy?: string;
 	reason?: string;
 }
-export type SubmissionView = SubmissionRecord & { at: string; task?: string };
+export type SubmissionView = Omit<SubmissionRecord, "run"> & { run?: string; at: string; task?: string };
 
 interface VerdictView extends Omit<BodyOf<"verdict">, "kind"> {
 	id: string;
@@ -124,6 +124,8 @@ interface DetachedCollectiveView {
 
 export interface CollectiveView {
 	id: string;
+	/** A contest round nobody may tell the coders of yet: its joins and every run are left out until the vote. */
+	blind?: true;
 	status: CollectiveStatus;
 	policy: Omit<CollectiveOpenBody, "kind">;
 	opened: string;
@@ -457,12 +459,12 @@ function openCollective(entry: LedgerEntry & { body: CollectiveOpenBody }): Coll
 /** Folds entries one at a time; `state()` derives the task, member and claim states from what it holds. */
 export class LedgerFold {
 	private readonly collectives = new Map<string, CollectiveAcc>();
-	/** The collectives of a contest the operator votes on that may say who sat in them; null in any other ledger. */
-	private named: Set<string> | null = null;
+	/** The rounds of a contest the operator votes on: those that may say who sat in them, and those that wait. */
+	private vote: { told: Set<string>; waiting: Set<string>; stopped: boolean } | null = null;
 
 	add(entry: LedgerEntry): void {
 		if (entry.body.kind === "contest") {
-			this.nameSeats(entry.collective, entry.body);
+			this.followVote(entry.collective, entry.body);
 			return;
 		}
 		if (entry.body.kind === "collective.open") {
@@ -477,20 +479,30 @@ export class LedgerFold {
 	}
 
 	/** A blind vote is on what each seat built, so its joins show once the vote is in, or the round left none to cast. */
-	private nameSeats(collective: string, body: BodyOf<"contest">): void {
-		if (body.act === "open" && body.pick === "vote") this.named = new Set();
+	private followVote(collective: string, body: BodyOf<"contest">): void {
+		if (body.act === "open" && body.pick === "vote") this.vote = { told: new Set(), waiting: new Set(), stopped: false };
+		if (this.vote === null) return;
+		const { told, waiting } = this.vote;
+		this.vote.stopped = body.act === "stop" || (body.act === "vote" && this.vote.stopped);
+		if (body.act !== "round" && body.act !== "vote") return;
 		const submissions = this.collectives.get(collective)?.view.board.submissions ?? [];
-		if (body.act === "vote" || (body.act === "round" && submissions.every((each) => each.check?.status === "failed")))
-			this.named?.add(collective);
+		const waits = body.act === "round" && submissions.some((each) => each.check?.status !== "failed");
+		(waits ? waiting : told).add(collective);
+		if (!waits) waiting.delete(collective);
 	}
 
-	/** What readers get: every collective, without the joins of a round that still waits for its vote. */
+	/** An interrupted round never gets a vote, so it is blind only as long as the contest runs or another one waits. */
+	private isBlind(collective: string): boolean {
+		if (this.vote === null || this.vote.told.has(collective)) return false;
+		return !this.vote.stopped || this.vote.waiting.size > 0;
+	}
+
+	/** What readers get: every collective, without what names the coders of a blind round. */
 	state(): AgentivesState {
 		return {
 			collectives: [...this.collectives.values()].map((acc) => {
 				const view = structuredClone(deriveCollective(acc));
-				if (this.named?.has(view.id) === false) for (const member of view.members) delete member.join;
-				return view;
+				return this.isBlind(view.id) ? withoutCoders(view) : view;
 			}),
 		};
 	}
@@ -504,6 +516,19 @@ export class LedgerFold {
 	has(id: string): boolean {
 		return this.collectives.has(id);
 	}
+}
+
+/** Every run and join of `view` goes, and what an attempt's end quotes of its coder. */
+function withoutCoders(view: CollectiveView): CollectiveView {
+	const { claims, findings, reviews, messages, proposals, submissions } = view.board;
+	for (const { author } of [claims, findings, reviews, messages, proposals].flat()) delete author.run;
+	for (const named of [...view.attempts, ...submissions]) delete named.run;
+	for (const member of view.members) delete member.join;
+	for (const attempt of view.attempts) {
+		delete attempt.alias;
+		if (attempt.end !== undefined) attempt.end = { entry: attempt.end.entry, outcome: attempt.end.outcome };
+	}
+	return { ...view, blind: true };
 }
 
 /**

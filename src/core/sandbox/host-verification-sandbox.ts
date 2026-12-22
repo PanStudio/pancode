@@ -17,9 +17,9 @@ import { readTaskWorktreeGitLayout } from "./worktree-git.js";
  * runs them where the main session's own bash would: the main-session
  * sandbox rooted at the run's workspace. A task worktree's checks also get
  * the secret masks of the checkout it was cut from, whose untracked secret
- * files the worktree's own scan never sees, and only read the git directory
- * the two share: PanCode judges the run's work by what that directory holds,
- * and its branches and stash are the operator's. `off` runs them bare, as does `auto`
+ * files the worktree's own scan never sees, and only read that checkout, wherever
+ * it lies, and the git directory the two share: PanCode judges the run's work by
+ * what that directory holds, and its files, branches and stash are the operator's. `off` runs them bare, as does `auto`
  * on a host with no backend, where the worker itself ran unsandboxed; under
  * `required` a missing backend refuses each check rather than running it bare.
  */
@@ -48,16 +48,20 @@ export function hostVerificationSandbox(
 		}),
 		privateHomeCache: true,
 	};
-	const shared = source === undefined ? undefined : readTaskWorktreeGitLayout(root)?.commonDir;
-	if (shared === undefined) return policy;
-	const outside = (entry: string): boolean => !isSameOrDescendant(entry, shared);
+	if (source === undefined) return policy;
+	const shared = readTaskWorktreeGitLayout(root)?.commonDir;
+	const readOnly = shared === undefined ? [source] : [source, shared];
+	const kept = (entry: string): boolean =>
+		isSameOrDescendant(entry, root) || !readOnly.some((path) => isSameOrDescendant(entry, path));
 	return {
 		...policy,
-		writableRoots: policy.writableRoots.filter(outside),
-		readOnlyPaths: [...policy.readOnlyPaths, shared],
+		writableRoots: policy.writableRoots.filter(kept),
+		readOnlyPaths: [...policy.readOnlyPaths, ...readOnly],
+		// The worktree can lie inside the checkout it was cut from, and a scratch root can hold both.
+		lateWritableRoots: [...(policy.lateWritableRoots ?? []), root],
 		// Nothing can create these in a read-only directory, and bubblewrap cannot mount over what is absent there.
-		absentGitHooks: policy.absentGitHooks.filter(outside),
-		absentGitFiles: policy.absentGitFiles.filter(outside),
+		absentGitHooks: policy.absentGitHooks.filter(kept),
+		absentGitFiles: policy.absentGitFiles.filter(kept),
 		removableGitWorktrees: [],
 	};
 }

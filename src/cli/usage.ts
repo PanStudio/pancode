@@ -5,6 +5,8 @@ import { validateSettingsFile } from "../core/config.js";
 import { cwdHash } from "../core/cwd-hash.js";
 import { COST_NOT_MEASURED } from "../core/telemetry/render.js";
 import { pancodeStateDir } from "../core/xdg.js";
+import { BLIND_RUNS_NOTE, blindRuns } from "../domains/agentives/index.js";
+import { openRunRegistry } from "../domains/dispatch/state.js";
 import { usageReportWindow } from "../domains/telemetry/usage-window.js";
 import { printError } from "./argv.js";
 import { parseCommandFlags } from "./lib/flags.js";
@@ -78,6 +80,8 @@ export async function runUsageCommand(argv: ReadonlyArray<string>): Promise<numb
 		return 2;
 	}
 	const path = parsed.repo === undefined ? null : resolve(parsed.repo);
+	const blind = blindRuns(() => openRunRegistry().list());
+	if (blind.size > 0) process.stderr.write(`pancode usage: ${BLIND_RUNS_NOTE}\n`);
 	const {
 		from,
 		to: now,
@@ -89,6 +93,7 @@ export async function runUsageCommand(argv: ReadonlyArray<string>): Promise<numb
 		parsed.days,
 		Date.now(),
 		validateSettingsFile().settings.funding,
+		blind,
 	);
 	for (const note of diagnostics.notes) process.stderr.write(`pancode usage: ${note}\n`);
 	if (parsed.json) {

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
+import { blindRuns } from "../../domains/agentives/index.js";
 import type { DispatchOwnership } from "../../domains/dispatch/ownership.js";
 import { dispatchOwnership, sessionAncestorIds } from "../../domains/dispatch/ownership.js";
 import { readLedgerSnapshot } from "../../domains/dispatch/state.js";
@@ -45,9 +46,14 @@ function allRunEnvelopes(deps: ArtifactProviderDeps): RunEnvelope[] {
 	return [...fromMemory, ...fromDisk];
 }
 
+/** The coders of an arena the operator still votes on, which no category lists. */
+export const blindRunsOf = (deps: ArtifactProviderDeps) => blindRuns(() => allRunEnvelopes(deps));
+
 export function listRunEnvelopes(deps: ArtifactProviderDeps): RunEnvelope[] {
 	const ownership = viewOwnership(deps);
-	return allRunEnvelopes(deps).filter((env) => ownership.seesRun(env));
+	const runs = allRunEnvelopes(deps);
+	const blind = blindRuns(() => runs);
+	return runs.filter((env) => ownership.seesRun(env) && !blind.has(env.id));
 }
 
 /**
@@ -55,7 +61,7 @@ export function listRunEnvelopes(deps: ArtifactProviderDeps): RunEnvelope[] {
  * visible by the session its journal names or the workspace its sealed assessment records, as a ledger row would be.
  */
 export async function retainedRunEvidence(deps: ArtifactProviderDeps): Promise<RunEvidence[]> {
-	const known = new Set(allRunEnvelopes(deps).map((env) => env.id));
+	const known = new Set([...allRunEnvelopes(deps).map((env) => env.id), ...blindRunsOf(deps)]);
 	const ownership = viewOwnership(deps);
 	let runs: RunEvidence[];
 	try {

@@ -8,7 +8,7 @@ import type { ExplanationV1 } from "../../core/telemetry/dto.js";
 import type { ParsedFactRef } from "../../core/telemetry/dto-refs.js";
 import { isRecord } from "../../core/type-guards.js";
 import { explain } from "./read-model.js";
-import { parseRepoOwner, type RepoSource, repoOwner } from "./read-model-sources.js";
+import { parseRepoOwner, type RepoSource, repoOwner, type SessionSource } from "./read-model-sources.js";
 import { usageReport } from "./read-model-usage.js";
 import { loadRepoTelemetrySources } from "./telemetry-source.js";
 
@@ -89,15 +89,30 @@ export async function usageReportWindow(
 	days: number,
 	now: number,
 	pools?: Readonly<FundingDefinitions>,
-	untold?: ReadonlySet<string>,
+	untold: ReadonlySet<string> = new Set(),
 ) {
 	const from = now - days * 24 * 60 * 60 * 1000;
 	const diagnostics = emptyUsageDiagnostics();
 	const { repo } = await usageWindow(stateDir, projectHash, days, now, diagnostics);
-	const told = <T extends Pick<RepoSource, "runs">>(source: T): T =>
-		untold?.size ? { ...source, runs: new Map([...source.runs].filter(([id]) => !untold.has(id))) } : source;
-	const report = usageReport({ ...told(repo), sessions: repo.sessions.map(told) }, from, now, pools);
+	const report = usageReport(withoutRuns(repo, untold), from, now, pools);
 	return { from, to: now, report, diagnostics };
+}
+
+/** A session or window without some of its runs, nor the references to them, which would read as unreadable runs. */
+export function withoutRuns<T extends SessionSource | RepoSource>(source: T, left: ReadonlySet<string>): T {
+	if (left.size === 0) return source;
+	const runs = new Map([...source.runs].filter(([id]) => !left.has(id)));
+	if ("sessions" in source) return { ...source, runs, sessions: source.sessions.map((each) => withoutRuns(each, left)) };
+	const records = source.journal.records.filter(
+		(record) => (record.k !== "run.linked" && record.k !== "call.linked") || !left.has(record.data.runId),
+	);
+	const parent = source.parent?.source && { ...source.parent, source: withoutRuns(source.parent.source, left) };
+	return {
+		...source,
+		runs,
+		journal: { ...source.journal, records },
+		...(parent ? { parent } : {}),
+	};
 }
 
 /** The run ledger's cwd per run, while the ring keeps its row. */

@@ -27,7 +27,9 @@ import {
 } from "../core/telemetry/render.js";
 import { creditCost, economyTotalKnown, usageUnmeasured } from "../core/views/usage-words.js";
 import { pancodeStateDir } from "../core/xdg.js";
+import { BLIND_RUNS_NOTE, blindRuns } from "../domains/agentives/index.js";
 import { fleetRootStepRunIds } from "../domains/dispatch/fleet-root-seal.js";
+import { openRunRegistry } from "../domains/dispatch/state.js";
 import { explain } from "../domains/telemetry/read-model.js";
 import { cacheReport } from "../domains/telemetry/read-model-cache.js";
 import {
@@ -39,7 +41,7 @@ import {
 } from "../domains/telemetry/read-model-cost.js";
 import { callsReport, runCallsReport, sessionTelemetry } from "../domains/telemetry/read-model-reports.js";
 import { runTelemetry } from "../domains/telemetry/read-model-runs.js";
-import type { SessionSource } from "../domains/telemetry/read-model-sources.js";
+import type { RepoSource, SessionSource } from "../domains/telemetry/read-model-sources.js";
 import { timeline } from "../domains/telemetry/read-model-timeline.js";
 import { whyStopped } from "../domains/telemetry/read-model-why-stopped.js";
 import type { SealVerdict } from "../domains/telemetry/seal.js";
@@ -50,7 +52,7 @@ import {
 	loadRunTelemetrySource,
 	loadSessionTelemetrySource,
 } from "../domains/telemetry/telemetry-source.js";
-import { explainRepoRef, isRepoRef, usageWindow } from "../domains/telemetry/usage-window.js";
+import { explainRepoRef, isRepoRef, usageWindow, withoutRuns } from "../domains/telemetry/usage-window.js";
 import { formatColumns, printError } from "./argv.js";
 import { parseCommandFlags } from "./lib/flags.js";
 import { leafUsage } from "./lib/help.js";
@@ -591,6 +593,16 @@ export async function runTelemetryReadCommand(argv: ReadonlyArray<string>): Prom
 	// A window report lists the operator's declared pools' fees once per period; one run or session carries none, and
 	// an imported install's scopes were never funded by them.
 	const pools = imported === undefined ? { pools: validateSettingsFile().settings.funding } : {};
+	const blind = imported === undefined ? blindRuns(() => openRunRegistry().list()) : new Set<string>();
+	const told = <T extends SessionSource | RepoSource>(source: T): T => {
+		if (blind.size > 0) process.stderr.write(`pancode telemetry: ${BLIND_RUNS_NOTE}\n`);
+		return withoutRuns(source, blind);
+	};
+	const refuseBlind = (id: string): number => {
+		printError(`run ${id}: ${BLIND_RUNS_NOTE}`);
+		return 1;
+	};
+	if (runId !== undefined && blind.has(runId)) return refuseBlind(runId);
 	try {
 		if (args.command === "explain") {
 			const ref = target === undefined ? null : parseFactRef(target);
@@ -611,6 +623,8 @@ export async function runTelemetryReadCommand(argv: ReadonlyArray<string>): Prom
 				printError(`nothing in the journals resolves ${target}`);
 				return 1;
 			}
+			const coder = [ref.owner, ...(explained.from.runIds ?? [])].find((id) => blind.has(id));
+			if (coder !== undefined) return refuseBlind(coder);
 			return emit(explained, args.json, printExplanation);
 		}
 		if (
@@ -675,9 +689,8 @@ export async function runTelemetryReadCommand(argv: ReadonlyArray<string>): Prom
 			const repoArg = args.values.get("repo");
 			const repoPath = repoArg === undefined ? undefined : resolve(repoArg);
 			const now = Date.now();
-			const { repo } = await usageWindow(stateDir, repoPath === undefined ? null : cwdHash(repoPath), days, now);
-			// The same window `usage report` folds, so its fees and economy match this report's.
 			const window = { from: now - days * 24 * 60 * 60 * 1000, to: now };
+			const repo = told((await usageWindow(stateDir, repoPath === undefined ? null : cwdHash(repoPath), days, now)).repo);
 			const dto = repoCostReport(repo, { repo: repoPath ?? "all", days }, by, { ...pools, window });
 			return emitCost(dto, { kind: "repo", source: repo }, args.json, { ...pools, window });
 		}
@@ -695,11 +708,12 @@ export async function runTelemetryReadCommand(argv: ReadonlyArray<string>): Prom
 			printError("calls needs a session, or --run <run-id>");
 			return 2;
 		}
-		const session = loadSession(stateDir, target);
-		if (!session) {
+		const recorded = loadSession(stateDir, target);
+		if (!recorded) {
 			printError(`no session ${target} in ${stateDir}`);
 			return 1;
 		}
+		const session = told(recorded);
 		switch (args.command) {
 			case "inspect":
 				return emit(sessionTelemetry(session), args.json, (dto) =>

@@ -22,6 +22,8 @@ import {
 	usageStillRunning,
 	usageUnmeasured,
 } from "../core/views/usage-words.js";
+import { BLIND_RUNS_NOTE, blindRuns } from "../domains/agentives/index.js";
+import { openRunRegistry } from "../domains/dispatch/state.js";
 import type { VerifiedOutcomeCount } from "../domains/evidence/verified-outcomes.js";
 import { createQuotaSummaryFeed } from "../domains/quota/summary-feed.js";
 import type { RecallTelemetry, SessionEntry } from "../domains/session/index.js";
@@ -587,12 +589,13 @@ function sessionLines(rows: readonly FactRow[], evidence: readonly FactRow[], co
 	];
 }
 
-function pricedSpendLines(view: TelemetryView | null, contentWidth: number): string[] {
+function pricedSpendLines(view: TelemetryView | null, contentWidth: number, blind: boolean): string[] {
 	const theme = pancodeTheme();
 	const header = sectionRule(theme, contentWidth, "Priced spend", { meta: "toward safety.limits.sessionCostUsd" });
 	if (!view?.pricedSpendRows) {
 		return ["", header, theme.fg("annotation", "Spend detail unavailable")];
 	}
+	if (blind) return ["", header, theme.fg("annotation", BLIND_RUNS_NOTE)];
 	const lines = describePricedSpend(view);
 	if (lines.length === 0) {
 		return ["", header, theme.fg("annotation", "No priced calls recorded")];
@@ -649,9 +652,13 @@ function modelLines(
 	contentWidth: number,
 	sections: UsageSections,
 	economies: readonly EconomyGroup[],
+	blind: boolean,
 ): string[] {
 	const theme = pancodeTheme();
-	const groups = view.cost("model").groups;
+	// Before an arena's vote a model a worker ran on is left out whole: its figures would say which coder it was.
+	const groups = view
+		.cost("model")
+		.groups.filter((group) => !blind || group.audience === null || !contributed(group.audience.worker.calls));
 	if (groups.length === 0) return [theme.fg("menuDescription", "no model calls recorded for this session")];
 	const premiumByModel = summarizePremiumRequests(view).byModel;
 	const lines: string[] = [];
@@ -855,25 +862,35 @@ function renderActivity(
 	return lines;
 }
 
+interface RecordedRuns {
+	runs: ReadonlyArray<RecordedWorkerRun>;
+	/** An arena's coders ran in this session and are left out until the vote. */
+	blind: boolean;
+}
+
 /**
  * The runs a session's telemetry references, newest first, read once per view. `view.run` reads and verifies the run's
  * scope files synchronously, so a settled run, whose rendered facts no later record changes, is read only once.
  */
-function recordedRunReader(): (view: TelemetryView | null) => ReadonlyArray<RecordedWorkerRun> {
+function recordedRunReader(): (view: TelemetryView | null) => RecordedRuns {
 	const settled = new Map<string, RunTelemetryV1>();
-	let latest: { view: TelemetryView; runs: RecordedWorkerRun[] } | null = null;
+	let latest: (RecordedRuns & { view: TelemetryView }) | null = null;
 	return (view) => {
-		if (!view) return [];
-		if (latest?.view === view) return latest.runs;
-		const rows = [...view.runs()].sort((a, b) => (b.lastAt ?? "").localeCompare(a.lastAt ?? ""));
+		if (!view) return { runs: [], blind: false };
+		if (latest?.view === view) return latest;
+		const names = blindRuns(() => openRunRegistry().list());
+		const all = view.runs();
+		const rows = all
+			.filter((row) => !names.has(row.runId))
+			.sort((a, b) => (b.lastAt ?? "").localeCompare(a.lastAt ?? ""));
 		const runs = rows.flatMap((row) => {
 			const run = settled.get(row.runId) ?? view.run(row.runId);
 			if (!run) return [];
 			if (run.settled) settled.set(row.runId, run);
 			return [{ run, enqueued: run.settled ? null : view.runEnqueued(row.runId) }];
 		});
-		latest = { view, runs };
-		return runs;
+		latest = { view, runs, blind: rows.length < all.length };
+		return latest;
 	};
 }
 
@@ -1062,6 +1079,7 @@ class UsageOverlayBody implements Component, RowBudgetedBody, GrowableBody {
 		const showTabs = this.height >= 2;
 		const showPositionSlot = this.height >= 3;
 		const tabs = showTabs ? [this.renderTabRow(theme, contentWidth)] : [];
+		const recorded = this.recordedRuns(this.tab >= 2 && this.tab <= 4 ? data.view : null);
 		let body: string[];
 		if (this.tab === 0)
 			body = renderActivity(
@@ -1117,7 +1135,7 @@ class UsageOverlayBody implements Component, RowBudgetedBody, GrowableBody {
 							contentWidth,
 						)
 					: [theme.fg("annotation", data.missing)]),
-				...pricedSpendLines(data.view, contentWidth),
+				...pricedSpendLines(data.view, contentWidth, recorded.blind),
 				...(data.view && !nonZero(data.view.cost("role").total.calls)
 					? [theme.fg("annotation", "no calls recorded for this session")]
 					: []),
@@ -1144,18 +1162,12 @@ class UsageOverlayBody implements Component, RowBudgetedBody, GrowableBody {
 						]
 					: []),
 				...(data.view
-					? modelLines(data.view, contentWidth, sections, data.economy?.projection.groups.model ?? [])
+					? modelLines(data.view, contentWidth, sections, data.economy?.projection.groups.model ?? [], recorded.blind)
 					: [theme.fg("annotation", data.missing)]),
 			];
 		} else if (this.tab === 5) body = this.getHealthLines(contentWidth, sections);
-		else
-			body = renderWorkerUsage(
-				dispatchRows ?? [],
-				this.recordedRuns(data.view),
-				quota,
-				contentWidth,
-				this.runCredits(data.view),
-			);
+		else body = renderWorkerUsage(dispatchRows ?? [], recorded.runs, quota, contentWidth, this.runCredits(data.view));
+		if ((this.tab === 3 || this.tab === 4) && recorded.blind) body.push("", theme.fg("annotation", BLIND_RUNS_NOTE));
 		const lines = body.flatMap((line) => wrapTextWithAnsi(line, contentWidth));
 		this.lineCount = lines.length;
 		// Reserve one row for tabs (height >= 2) and one for a possible `n–m / N` position row (height >= 3).

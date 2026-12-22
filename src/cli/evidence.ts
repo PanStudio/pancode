@@ -3,6 +3,7 @@
 import { stampLocal } from "../core/format-time.js";
 import { InvalidIdError } from "../core/safe-id.js";
 import { pancodeStateDir } from "../core/xdg.js";
+import { BLIND_RUNS_NOTE, blindRuns } from "../domains/agentives/index.js";
 import {
 	type FleetRootSeal,
 	type FleetStepVerdict,
@@ -10,6 +11,7 @@ import {
 	inspectFleetRootSeal,
 } from "../domains/dispatch/index.js";
 import { readRunOwnerRecord } from "../domains/dispatch/run-directory-records.js";
+import { openRunRegistry } from "../domains/dispatch/state.js";
 import type { RunEvidence } from "../domains/evidence/index.js";
 import {
 	formatTrustAxes,
@@ -101,7 +103,12 @@ export async function runEvidenceCommand(args: ReadonlyArray<string>): Promise<n
 	}
 	const stateDir = pancodeStateDir();
 	try {
+		const blind = blindRuns(() => openRunRegistry().list());
 		if (parsed.command === "inspect" && parsed.runId !== undefined) {
+			if (blind.has(parsed.runId)) {
+				printError(`run ${parsed.runId}: ${BLIND_RUNS_NOTE}`);
+				return 1;
+			}
 			if (parsed.json) return runEvidenceDetail(parsed.runId, { exitCode: parsed.exitCode });
 			const root = inspectFleetRootSeal(parsed.runId);
 			if (root !== null) {
@@ -122,7 +129,9 @@ export async function runEvidenceCommand(args: ReadonlyArray<string>): Promise<n
 		}
 		// A root's scope holds its code steps' records, not a settled run; it is listed as the root it is.
 		const roots: FleetRootSeal[] = [];
+		if (blind.size > 0) process.stderr.write(`pancode evidence: ${BLIND_RUNS_NOTE}\n`);
 		const runs = await listRunEvidence(stateDir, (runId) => {
+			if (blind.has(runId)) return true;
 			const root = inspectFleetRootSeal(runId);
 			if (root !== null) roots.push(root);
 			return root !== null;
