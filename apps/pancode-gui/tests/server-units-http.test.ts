@@ -20,7 +20,7 @@ import { CliCanceled, CliRunner } from "../server/services/cli-runner.js";
 import { PREVIEW_MAX_BYTES, readFilePreview, withheldPath } from "../server/services/file-preview.js";
 import { AppProblem } from "../server/services/problem.js";
 import { SetupService } from "../server/services/setup.js";
-import { harness, json, terminal } from "./harness/app.js";
+import { harness, json } from "./harness/app.js";
 import { scratchHome } from "./harness/scratch-home.js";
 
 describe("acp-tolerance", () => {
