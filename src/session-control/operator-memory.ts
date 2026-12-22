@@ -16,6 +16,7 @@ import { randomBytes } from "node:crypto";
 import { basename } from "node:path";
 import { timeoutAbortReason } from "../core/timeout-reason.js";
 import type { NotificationLevel } from "../core/views/notice-words.js";
+import { purgeTextFromDecisions } from "../domains/memory/forget.js";
 import {
 	applicableTo,
 	canonicalMemoryRepositoryIdentity,
@@ -43,7 +44,7 @@ import {
 	type TaskMemoryEntry,
 	undoForget as undoForgetDecision,
 } from "../domains/memory/index.js";
-import { statementDigest } from "../domains/memory/operator-statement.js";
+import { normalizeOperatorStatement, statementDigest } from "../domains/memory/operator-statement.js";
 import { memoryRevision } from "../domains/memory/promotion.js";
 import { readMemoryStoreSnapshot } from "../domains/memory/store.js";
 import type { TaskMemoryModelClient } from "../domains/memory/task-memory-policy.js";
@@ -149,7 +150,7 @@ interface Capture {
 	retraction?:
 		| { kind: "note"; note: OperatorSessionNote }
 		| { kind: "bank"; entry: TaskMemoryEntry }
-		| { kind: "decision"; decisionId: string }
+		| { kind: "decision"; decisionId: string; recordId: string }
 		| { kind: "purged" };
 	undone: boolean;
 }
@@ -301,6 +302,14 @@ function buildForgetUndoHint(capture: Capture, headless: boolean): string {
 	return headless ? "" : "undo: /forget undo";
 }
 
+/** The pin, task-bank entry or record a capture placed or took back. */
+function captureTargetId({ placement, retraction }: Capture): string | undefined {
+	if (placement !== undefined) return placement.scope === "session" ? placement.noteId : placement.record.id;
+	if (retraction?.kind === "note") return retraction.note.id;
+	if (retraction?.kind === "bank") return retraction.entry.id;
+	return retraction?.kind === "decision" ? retraction.recordId : undefined;
+}
+
 /** Whether the store still holds the record as `record` was written; scope and approval can change without the wording. */
 function recordStands(store: OperatorMemoryStorePort, record: MemoryRecord): boolean {
 	return readMemoryStoreSnapshot(store.dataDir()).records.some(
@@ -316,6 +325,15 @@ function recordStands(store: OperatorMemoryStorePort, record: MemoryRecord): boo
 /** Forget a capture whose undo was refused for good, so the next bare undo reaches the one before it. */
 function dropCapture(captures: Capture[], capture: Capture): void {
 	captures.splice(captures.indexOf(capture), 1);
+}
+
+/** Drop every capture an undo could bring a purged pin, entry or record back from: the same one, or the same words. */
+function dropPurgedCaptures(captures: Capture[], purged: ForgetCandidate): void {
+	const words = normalizeOperatorStatement(purged.text);
+	const kept = captures.filter(
+		(capture) => captureTargetId(capture) !== purged.id && normalizeOperatorStatement(capture.text) !== words,
+	);
+	captures.splice(0, captures.length, ...kept);
 }
 
 async function runUndoDurableDecision(
@@ -477,10 +495,12 @@ export function createOperatorMemory(deps: OperatorMemoryDeps): OperatorMemory {
 		return foldOperatorNotes([...recorded, ...pending]);
 	};
 
+	const appendPin = (note: OperatorSessionNote): void => appendNote({ version: 1, action: "pin", ...note });
+
 	const pin = (text: string, kind: OperatorStatedKind): Extract<Placement, { scope: "session" }> => {
 		const replaced = notes().find((note) => note.text.trim().toLowerCase() === text.trim().toLowerCase()) ?? null;
 		const noteId = replaced?.id ?? `note-${randomBytes(6).toString("hex")}`;
-		appendNote({ version: 1, action: "pin", id: noteId, text, kind });
+		appendPin({ id: noteId, text, kind });
 		return { scope: "session", noteId, replaced };
 	};
 
@@ -500,14 +520,7 @@ export function createOperatorMemory(deps: OperatorMemoryDeps): OperatorMemory {
 	const unplace = async (store: OperatorMemoryStorePort, placement: Placement, reason: string): Promise<void> => {
 		if (placement.scope === "session") {
 			if (placement.replaced === null) unpin(placement.noteId);
-			else
-				appendNote({
-					version: 1,
-					action: "pin",
-					id: placement.noteId,
-					text: placement.replaced.text,
-					kind: placement.replaced.kind,
-				});
+			else appendPin(placement.replaced);
 			return;
 		}
 		await unplaceDurableRecord(store, placement, sessionId(), decisionBy(), reason);
@@ -676,6 +689,7 @@ export function createOperatorMemory(deps: OperatorMemoryDeps): OperatorMemory {
 			undone: false,
 		};
 		try {
+			if (purge && candidate.kind !== "record") await purgeTextFromDecisions(store.dataDir(), candidate.text);
 			if (candidate.kind === "pin") {
 				unpin(candidate.note.id, candidate.note.text);
 				capture.retraction = { kind: "note", note: candidate.note };
@@ -712,12 +726,18 @@ export function createOperatorMemory(deps: OperatorMemoryDeps): OperatorMemory {
 				unpin(candidate.record.id, candidate.record.lesson);
 				const decisionId = outcome.decisionId ?? capture.id;
 				capture.id = decisionId;
-				capture.retraction = { kind: "decision", decisionId };
+				capture.retraction = { kind: "decision", decisionId, recordId: candidate.record.id };
 			}
 		} catch (error) {
 			return failed(error, "Forget failed");
 		}
 		lastCandidates = [];
+		if (purge) {
+			dropPurgedCaptures(captures, candidate);
+			// Pins taken before the session exists would still be written to it, one already forgotten included.
+			const words = normalizeOperatorStatement(candidate.text);
+			pending = pending.filter((data) => normalizeOperatorStatement(data.text ?? "") !== words);
+		}
 		const kept: Capture = purge ? { ...capture, text: candidate.id, retraction: { kind: "purged" } } : capture;
 		keep(kept);
 		const undoHint = buildForgetUndoHint(kept, headless);
@@ -800,13 +820,7 @@ export function createOperatorMemory(deps: OperatorMemoryDeps): OperatorMemory {
 					return refused(`${placement.record.id} was changed or removed since`);
 				await unplace(store, placement, "operator undid remember");
 			} else if (capture.retraction?.kind === "note") {
-				appendNote({
-					version: 1,
-					action: "pin",
-					id: capture.retraction.note.id,
-					text: capture.retraction.note.text,
-					kind: capture.retraction.note.kind,
-				});
+				appendPin(capture.retraction.note);
 			} else if (capture.retraction?.kind === "bank") {
 				const { entry } = capture.retraction;
 				if (!store.restoreBankEntry(entry))
