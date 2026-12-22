@@ -202,8 +202,6 @@ export interface TaskBoardStore {
 	 * when the session id changed or invalidate() has marked the cache dirty.
 	 */
 	cachedSnapshot(): TaskBoardSnapshot | null;
-	/** Durable board generations on the active session path, newest first. */
-	historySnapshot(): ReadonlyArray<SessionTaskHistoryBoard>;
 	/**
 	 * Apply one mutation, persist the resulting snapshot, and return it. An operator's edit is also queued for
 	 * {@link takeOperatorEdits}, so the model learns the board moved under it.
@@ -706,14 +704,6 @@ export function createTaskBoardStore(deps: TaskBoardStoreDeps = {}): TaskBoardSt
 		cachedSnapshot(): TaskBoardSnapshot | null {
 			const sessionId = deps.getSessionId?.() ?? null;
 			return !dirty && cachedSessionId === sessionId ? board : null;
-		},
-		historySnapshot(): ReadonlyArray<SessionTaskHistoryBoard> {
-			syncToSession();
-			try {
-				return deps.readEntries ? foldSessionTaskHistory(deps.readEntries()) : [];
-			} catch {
-				return [];
-			}
 		},
 		apply(mutation: TaskBoardMutation, by?: "operator"): TaskBoardMutationResult {
 			syncToSession();
