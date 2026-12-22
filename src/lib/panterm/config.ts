@@ -12,7 +12,7 @@
  * generated `themes/pancode-dark.toml` and `themes/pancode-light.toml` files built from `src/core/theme-token-hex.ts`.
  */
 
-import { lstatSync, readFileSync } from "node:fs";
+import { lstatSync, readdirSync, readFileSync } from "node:fs";
 import { isAbsolute, join } from "node:path";
 import {
 	type ContrastMode,
@@ -465,22 +465,42 @@ function isExecutableCandidate(filePath: string, platform: NodeJS.Platform): boo
 	return platform === "win32" ? info.size > 0 : (info.mode & 0o111) !== 0;
 }
 
+function findMacBundle(versionDir: string): string | null {
+	try {
+		const dirInfo = lstatSync(versionDir);
+		if (!dirInfo.isDirectory() || dirInfo.isSymbolicLink()) return null;
+		const receiptInfo = lstatSync(join(versionDir, "pancode-install.json"));
+		if (!receiptInfo.isFile() || receiptInfo.isSymbolicLink()) return null;
+	} catch {
+		return null;
+	}
+	const candidate = join(versionDir, "bundle.noindex", "PanTerm.app", "Contents", "MacOS", "panterm");
+	return isExecutableCandidate(candidate, "darwin") ? candidate : null;
+}
+
+/** The newest installed Mac window: only x.y.0 releases build one, so other releases ship an earlier version. */
+function newestMacBundle(dir: string): string | null {
+	let versions: string[];
+	try {
+		versions = readdirSync(dir);
+	} catch {
+		return null;
+	}
+	versions.sort((a, b) => b.localeCompare(a, "en", { numeric: true }));
+	for (const version of versions) {
+		const found = findMacBundle(join(dir, version));
+		if (found !== null) return found;
+	}
+	return null;
+}
+
 function findInProgramsDir(rootDir: string | undefined, platform: NodeJS.Platform): string | null {
 	const root = rootDir?.trim();
 	if (!root || (!isAbsolute(root) && !/^[A-Za-z]:[\\/]/u.test(root))) return null;
 	const versionDir = join(root, "panterm", readPantermVersion());
 	if (platform === "darwin") {
 		if (!isAbsolute(root)) return null;
-		try {
-			const dirInfo = lstatSync(versionDir);
-			if (!dirInfo.isDirectory() || dirInfo.isSymbolicLink()) return null;
-			const receiptInfo = lstatSync(join(versionDir, "pancode-install.json"));
-			if (!receiptInfo.isFile() || receiptInfo.isSymbolicLink()) return null;
-		} catch {
-			return null;
-		}
-		const candidate = join(versionDir, "bundle.noindex", "PanTerm.app", "Contents", "MacOS", "panterm");
-		return isExecutableCandidate(candidate, "darwin") ? candidate : null;
+		return findMacBundle(versionDir) ?? newestMacBundle(join(root, "panterm"));
 	}
 	const candidate = join(versionDir, platform === "win32" ? "panterm.exe" : "panterm");
 	return isExecutableCandidate(candidate, platform) ? candidate : null;
@@ -541,7 +561,8 @@ function dataToolsDir(platform: NodeJS.Platform, env: NodeJS.ProcessEnv): string
  * 3. Install-location contract (`%LOCALAPPDATA%\PanCode\PanTerm\panterm.exe`) with a matching `pancode-install.json`.
  *
  * On Linux, checks `PANCODE_PROGRAMS_DIR` and `<data>/tools/panterm/<version>/panterm`.
- * On macOS, checks `PANCODE_PROGRAMS_DIR` and `<data>/tools/panterm/<version>/bundle.noindex/PanTerm.app/...` with a receipt.
+ * On macOS, checks `PANCODE_PROGRAMS_DIR` and `<data>/tools/panterm/<version>/bundle.noindex/PanTerm.app/...` with a receipt,
+ * then the newest other version there.
  */
 export function resolvePantermLocation(options?: {
 	platform?: NodeJS.Platform;
