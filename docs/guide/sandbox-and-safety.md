@@ -89,11 +89,14 @@ and PanCode's own config, data, state and cache directories. The command
 runs in its own process namespace and cannot signal your other programs.
 
 Startup files that an editor, an agent or git later runs outside the sandbox
-stay read-only in every writable root, present or absent: `.vscode`, `.idea`,
+never change from inside it, present or absent: `.vscode`, `.idea`,
 `.cursor`, `.zed`, `.devcontainer`, `.husky`, `.claude`, `.codex`, `.gemini`,
 `.envrc`, `.mcp.json`, `.gitmodules`, `.gitconfig` and `.ripgreprc`, and the
 shell startup files such as `.bashrc` and `.profile` when your home directory
-is a writable root. Because `~/.npmrc` is masked, npm and pnpm get a stand-in
+is a writable root. They are read-only, except that in `/tmp`, `/var/tmp` and
+`TMPDIR` a command may write one that does not exist yet and PanCode throws the
+write away. A temp folder that holds your home directory, or shares a tree with
+the workspace or a goal's folder, gets no exception. Because `~/.npmrc` is masked, npm and pnpm get a stand-in
 user config through `NPM_CONFIG_USERCONFIG` unless you set
 `npm_config_userconfig` yourself. A shell command that edits one needs `unsandboxed: true`,
 `unsandboxed_reason` and your approval; a typed `write`, `edit` or `artifact`
