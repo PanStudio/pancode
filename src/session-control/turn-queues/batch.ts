@@ -2,8 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 /**
  * Helpers that turn queued entries into deliveries: contiguous operator runs become one framed batch, a peer
- * entry stays its own unframed message. The queue closure owns all state; only {@link rewriteEntry} mutates an entry
- * it is handed, and the tombstone shelf owns its own list.
+ * entry stays its own unframed message. The queue closure owns all state; the tombstone shelf owns its own list.
  */
 
 import type { FramedEntryInput, QueuedMemberView } from "../../core/views/steering-format.js";
@@ -17,13 +16,11 @@ import type {
 	QueuedChatMessage,
 	QueuedMessageKind,
 	QueuedTurnDelivery,
-	QueueEditResult,
-	QueueEntryExpansion,
 	QueueTombstone,
 } from "../turn-queues.js";
 
 /**
- * Withdrawn and edited entries waiting to stand in the next frame, sorted by `#n`. Every marker is kept: they carry no
+ * Withdrawn entries waiting to stand in the next frame, sorted by `#n`. Every marker is kept: they carry no
  * text and clear when a run settles or the session resets.
  */
 export function createTombstoneShelf(): {
@@ -42,47 +39,6 @@ export function createTombstoneShelf(): {
 			shelf.length = 0;
 		},
 	};
-}
-
-/** Why an edit of this entry is refused, or null when it may be rewritten. */
-export function editRefusal(
-	entry: QueuedChatMessage | undefined,
-	nextText: string,
-	expansion: QueueEntryExpansion | undefined,
-): Extract<QueueEditResult, { ok: false }>["reason"] | null {
-	if (!entry) return "not-found";
-	if (entry.origin !== undefined) return "peer";
-	if (entry.constraints !== undefined) return "constrained";
-	if ((expansion?.text ?? nextText).trim().length === 0) return "empty";
-	if (expansion !== undefined) return null;
-	// Without a re-expansion neither an expanded entry nor a new `@file` reference can be rewritten faithfully.
-	const expanded = entry.display !== undefined || (entry.referencedPaths?.length ?? 0) > 0;
-	return expanded || /(?:^|\s)@[^\s]/u.test(nextText) ? "expanded-entry" : null;
-}
-
-/**
- * Rewrite an entry's words in place: the old display, inlined paths, labels and triage verdict go, the expansion's
- * come. An expansion that inlined paths without a display shows the typed `nextText`, never the inlined bodies. Its
- * id, position, `enqueuedAt` and object identity stay, so the closure's weak maps still know it.
- */
-export function rewriteEntry(
-	entry: OwnedQueuedMessage,
-	text: string,
-	nextText: string,
-	expansion: QueueEntryExpansion | undefined,
-): void {
-	entry.text = text;
-	delete entry.display;
-	delete entry.referencedPaths;
-	delete entry.triage;
-	delete entry.labels;
-	if (expansion?.display) entry.display = expansion.display;
-	const paths = expansion?.referencedPaths ?? [];
-	if (paths.length > 0) {
-		entry.referencedPaths = [...paths];
-		if (expansion?.display === undefined) entry.display = { text: nextText };
-	}
-	entry.revision += 1;
 }
 
 /** An operator-withdrawn entry as its removal is recorded: the words it held never leave the queue. */

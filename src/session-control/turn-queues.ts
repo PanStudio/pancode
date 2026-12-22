@@ -9,7 +9,7 @@
  * (after a tool batch, before the next model call), the end of
  * `prepareNextTurn` (so a message typed during compaction rides the loop's second
  * poll). Each contiguous run of operator entries due at a slot goes over as one
- * framed user message (`#n (+age · slot)` per entry, withdrawn and edited entries
+ * framed user message (`#n (+age · slot)` per entry, withdrawn entries
  * as tombstone lines); a peer's entry goes alone and unframed. A fresh prompt that
  * carries queued entries (the stranded fallback, Alt+S on an empty draft) carries
  * them as one framed batch of its own. The transcript renders a delivery when the
@@ -34,11 +34,9 @@ import {
 	deliveryOf,
 	deliveryRuns,
 	dominantKind,
-	editRefusal,
 	isOperatorEntry,
 	leadingOperatorSegment,
 	peerBatch,
-	rewriteEntry,
 	singleResubmitOptions,
 	soloBatch,
 	strandedNotice,
@@ -126,7 +124,7 @@ export interface QueuedChatMessage {
 	shortId?: number;
 	/** The slot it entered the queue with; immutable. Always set on an entry the queue owns. */
 	originalKind?: QueuedMessageKind;
-	/** Starts at 1; +1 on editEntry, setEntryKind, pinEntry. Always set on an entry the queue owns. */
+	/** Starts at 1; +1 on setEntryKind. Always set on an entry the queue owns. */
 	revision?: number;
 	triage?: StoredTriageVerdict;
 }
@@ -138,10 +136,8 @@ export type OwnedQueuedMessage = QueuedChatMessage & {
 	revision: number;
 };
 
-/** A withdrawn or edited entry, standing in the next frame by its `#n`; it never carries the entry's words. */
-export type QueueTombstone =
-	| { shortId: number; enqueuedAt: number; status: "withdrawn" }
-	| { shortId: number; enqueuedAt: number; status: "replaced"; replacedByShortId: number };
+/** A withdrawn entry, standing in the next frame by its `#n`; it never carries the entry's words. */
+export type QueueTombstone = { shortId: number; enqueuedAt: number; status: "withdrawn" };
 
 /** One message handed to the engine: a frame over a contiguous operator run, or one unframed peer entry. */
 export interface InFlightBatch {
@@ -165,17 +161,6 @@ export type OperatorBatch = InFlightBatch & { peer: false };
 
 /** A framed batch taken off the queue for a fresh prompt, stamped with the session it was queued in. */
 export type PromptBatch = OperatorBatch & { originSessionId: string | null };
-
-/** A re-expanded edit: the model text and what the editor showed. */
-export interface QueueEntryExpansion {
-	text: string;
-	display?: { text: string; note?: string };
-	referencedPaths?: ReadonlyArray<string>;
-}
-
-export type QueueEditResult =
-	| { ok: true; entry: QueuedChatMessage }
-	| { ok: false; reason: "not-found" | "peer" | "constrained" | "expanded-entry" | "empty" };
 
 /** What the transcript draws for one delivery. */
 export interface QueuedTurnDelivery {
@@ -209,8 +194,6 @@ export type QueueEvent =
 	| { type: "delivered"; entry: QueuedChatMessage; point: QueueDeliveryPoint; waitedMs: number }
 	| { type: "removed"; entry: QueuedChatMessage; reason: QueueRemovalReason; waitedMs: number }
 	| { type: "relabeled"; entry: QueuedChatMessage; by: "operator" | "producer" }
-	/** The operator rewrote it in place; it took a new `#n` and the old one stands as a tombstone. */
-	| { type: "edited"; entry: QueuedChatMessage; replacedShortId: number }
 	| { type: "held"; entry: QueuedChatMessage; why: QueueHoldReason }
 	| { type: "released"; entry: QueuedChatMessage }
 	/** Handed to the engine and never injected: it is back in PanCode's queue. */
@@ -411,15 +394,6 @@ interface TurnQueues {
 	setEntryKind(id: string, kind: QueuedMessageKind): boolean;
 	/** A producer's advisory labels, and a new kind unless the operator pinned the entry. */
 	relabel(id: string, labels: Readonly<Record<string, string>>, kind?: QueuedMessageKind): boolean;
-	/**
-	 * Rewrite a queued operator entry in place. It keeps its durable id and position and takes a new `#n`; the old
-	 * one stands as a `replaced` tombstone in the next frame. An entry whose text was expanded (a display or inlined
-	 * paths) needs the re-expansion. Labelling newly referenced paths for information flow is the caller's job, as at
-	 * enqueue.
-	 */
-	editEntry(id: string, nextText: string, expansion?: QueueEntryExpansion): QueueEditResult;
-	/** The operator's pin against producers, without changing the slot; false for a machine or template entry. */
-	pinEntry(id: string, pinned: boolean): boolean;
 	/**
 	 * Drain PanCode's queue, the in-flight list and both engine queues. Returns the
 	 * operator's entries for the caller to restore; machine-origin entries are
@@ -944,7 +918,7 @@ export function createTurnQueues(deps: TurnQueuesDeps): TurnQueues {
 	let shortIdSeq = 0;
 	let queueGeneration = 0;
 	let batchSeq = 0;
-	// Withdrawn and edited entries waiting to stand in the next frame, sorted by `#n`.
+	// Withdrawn entries waiting to stand in the next frame, sorted by `#n`.
 	const tombstones = createTombstoneShelf();
 	// Batches handed to the engine and not yet injected; `inFlight` holds their members flat.
 	const handed = createHandedBatches();
@@ -1167,31 +1141,6 @@ export function createTurnQueues(deps: TurnQueuesDeps): TurnQueues {
 			report({ type: "relabeled", entry: { ...entry }, by: "producer" });
 			if (entry.kind === "steer" && previousKind !== "steer") mail.wakeNow();
 			else mail.syncGrace();
-			return true;
-		},
-		editEntry(id, nextText, expansion) {
-			const entry = queue[find(id)];
-			const refused = editRefusal(entry, nextText, expansion);
-			if (refused !== null || !entry) return { ok: false, reason: refused ?? "not-found" };
-			const oldShortId = entry.shortId;
-			entry.shortId = ++shortIdSeq;
-			tombstones.restore([
-				{ shortId: oldShortId, enqueuedAt: entry.enqueuedAt, status: "replaced", replacedByShortId: entry.shortId },
-			]);
-			rewriteEntry(entry, expansion?.text ?? nextText, nextText, expansion);
-			publishChange();
-			report({ type: "edited", entry: { ...entry }, replacedShortId: oldShortId });
-			notifySteerArrival(entry);
-			return { ok: true, entry: { ...entry } };
-		},
-		pinEntry(id, pinned) {
-			const entry = queue[find(id)];
-			if (!entry || fromMachine(entry) || entry.constraints !== undefined) return false;
-			entry.pinned = pinned;
-			entry.revision += 1;
-			publishChange();
-			report({ type: "relabeled", entry: { ...entry }, by: "operator" });
-			if (pinned && entry.kind === "steer") mail.wakeNow();
 			return true;
 		},
 		clearQueuedMirror(): QueuedChatMessage[] {
