@@ -210,6 +210,10 @@ export class InstrumentedTuiMainScreen extends ApplicationInputTuiMainScreen {
 			const frame = observed
 				? this.renderObserver.beginFrame({ mode: this.mode, columns, rows: this.terminal.rows })
 				: undefined;
+			const previousFrame = this.currentFrame;
+			const previousAfterCursor = this.afterCursor;
+			const previousNormalizationActive = this.normalizationActive;
+			const previousNormalizationToken = this.normalizationToken;
 			this.currentFrame = frame;
 			this.afterCursor = false;
 			this.normalizationActive = false;
@@ -220,11 +224,16 @@ export class InstrumentedTuiMainScreen extends ApplicationInputTuiMainScreen {
 				this.invalidateFrameRows();
 				throw error;
 			} finally {
-				this.finishNormalization();
-				this.afterCursor = false;
-				if (redraws !== this.fullRedraws) this.invalidateFrameRows();
-				this.currentFrame = undefined;
-				if (observed) this.renderObserver.endFrame(frame);
+				try {
+					this.finishNormalization();
+				} finally {
+					if (redraws !== this.fullRedraws) this.invalidateFrameRows();
+					this.currentFrame = previousFrame;
+					this.afterCursor = previousAfterCursor;
+					this.normalizationActive = previousNormalizationActive;
+					this.normalizationToken = previousNormalizationToken;
+					if (observed) this.renderObserver.endFrame(frame);
+				}
 			}
 		});
 	}
@@ -405,21 +414,21 @@ export class InstrumentedTuiAltScreen extends ApplicationInputTuiAltScreen {
 		if (this.paintedColumns !== undefined && columns !== this.paintedColumns) this.resetTextSelection();
 		this.paintedColumns = columns;
 		this.frameClock.runExternalFrame(() => {
-			if (this.renderObserver.isEnabled?.() === false) {
-				super.doRender();
-				return;
-			}
-			const frame = this.renderObserver.beginFrame({
-				mode: this.mode,
-				columns: this.terminal.columns,
-				rows: this.terminal.rows,
-			});
+			const observed = this.renderObserver.isEnabled?.() !== false;
+			const frame = observed
+				? this.renderObserver.beginFrame({
+						mode: this.mode,
+						columns: this.terminal.columns,
+						rows: this.terminal.rows,
+					})
+				: undefined;
+			const previousFrame = this.currentFrame;
 			this.currentFrame = frame;
 			try {
 				super.doRender();
 			} finally {
-				this.currentFrame = undefined;
-				this.renderObserver.endFrame(frame);
+				this.currentFrame = previousFrame;
+				if (observed) this.renderObserver.endFrame(frame);
 			}
 		});
 	}
