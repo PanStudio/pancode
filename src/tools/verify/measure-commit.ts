@@ -411,17 +411,12 @@ export async function measureCommitsInTurn(
 			if (outcome.ok) {
 				measured.values.push(outcome.value);
 				measured.receipts.push(outcome.receipt);
-			} else measured.failure = outcome.reason;
-			if (taken[0]?.failure != null) break;
+			} else if (position === 0) return commits.map(() => ({ ok: false, reason: outcome.reason }));
+			else measured.failure = outcome.reason;
 		}
-		if (taken[0]?.failure != null) break;
 	}
 	return taken.map(({ values, receipts, failure }) =>
-		failure !== null
-			? { ok: false, reason: failure }
-			: values.length < trials
-				? { ok: false, reason: "the base could not be measured" }
-				: { ok: true, values, receipt: sha256Hex(receipts.join("\n")) },
+		failure !== null ? { ok: false, reason: failure } : { ok: true, values, receipt: sha256Hex(receipts.join("\n")) },
 	);
 }
 
