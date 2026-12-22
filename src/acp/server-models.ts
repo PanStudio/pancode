@@ -14,6 +14,7 @@ import { THINKING_LEVELS, type ThinkingLevel } from "../core/views/thinking-leve
 import { missingRuntimeComponent } from "../domains/install/components.js";
 import type { ProvidersContract } from "../domains/providers/contract.js";
 import { isOrchestratorEligibleRuntime } from "../domains/providers/eligibility.js";
+import type { JobPickerRows } from "../domains/providers/index.js";
 import { modelIdsForStatus } from "../domains/providers/model-discovery.js";
 import { resolveRuntimeConnection } from "../domains/providers/runtime-resolution.js";
 import { DEFAULT_AUTONOMY_LEVEL, isAutonomyLevel, type YoloConfinement } from "../lib/autonomy/autonomy.js";
@@ -27,12 +28,13 @@ import {
 	ACP_CONNECTION_MODEL_LIMIT,
 	ACP_MAX_CONNECTION_ID_BYTES,
 	ACP_MAX_MODEL_ID_BYTES,
+	ACP_MAX_MODEL_PICKER_ROWS,
 	ACP_MODELS_META_KEY,
 	ACP_NOTICE_META_KEY,
 	ACP_THINKING_LEVELS_META_KEY,
 	ACP_TRUNCATED_META_KEY,
 } from "./types.js";
-import type { AcpConnection, AcpPickerRow, AcpSafeSettings } from "./types-settings.js";
+import type { AcpConnection, AcpModelsListResult, AcpPickerRow, AcpSafeSettings } from "./types-settings.js";
 import { ACP_SAFE_SETTINGS_KEYS } from "./types-settings.js";
 import { utf8Bytes } from "./wire-text.js";
 
@@ -205,7 +207,7 @@ export function safeConnectionProjection(
 }
 
 /** Bound one shared `PickerRow` to the `_pancode/models/list` wire schema (#61). */
-export function safePickerRowProjection(row: PickerRow): AcpPickerRow | null {
+function safePickerRowProjection(row: PickerRow): AcpPickerRow | null {
 	const connection = safeStoredIdentifier(row.connection, ACP_MAX_CONNECTION_ID_BYTES);
 	if (connection === null) return null;
 	const model = row.model === "" ? "" : safeStoredIdentifier(row.model, ACP_MAX_MODEL_ID_BYTES);
@@ -419,3 +421,46 @@ export const modelsResultMeta = (options: PancodeAcpServerOptions, session: AcpS
 					})),
 				},
 			};
+
+/**
+ * Whole rows in order, cut at the JSON-RPC line budget as `_pancode/connections/list` is (#61). With `suited`, each
+ * different fit crosses once: a job rates every model, and most ratings say the same few things.
+ */
+export function modelsListResult(
+	sourceRows: ReadonlyArray<PickerRow>,
+	suited?: JobPickerRows & { readonly jobIds: ReadonlyArray<string> },
+): AcpModelsListResult {
+	const jobIds = suited?.jobIds ?? [];
+	const rows: AcpPickerRow[] = [];
+	const fits: NonNullable<AcpModelsListResult["fits"]> = [];
+	const fitIndex = new Map<string, number>();
+	const jobFits: Record<string, number[]> = Object.fromEntries(jobIds.map((id) => [id, []]));
+	const result = (truncated: boolean): AcpModelsListResult => ({
+		rows,
+		truncated,
+		...(suited !== undefined ? { fits, jobFits } : {}),
+	});
+	let budgetBytes = ACP_EMPTY_MODELS_LIST_BYTES;
+	for (const row of sourceRows) {
+		const projected = safePickerRowProjection(row);
+		if (projected === null) continue;
+		if (rows.length >= ACP_MAX_MODEL_PICKER_ROWS) return result(true);
+		const rated = jobIds.map((id) => {
+			const { reason = "", rank = Number.NaN } = suited?.fitOf(id, row) ?? {};
+			const fit = { reason: reason.slice(0, 512), rank: Number.isFinite(rank) ? rank : null };
+			return { id, fit, text: JSON.stringify(fit) };
+		});
+		const fresh = new Set(rated.map(({ text }) => text).filter((text) => !fitIndex.has(text)));
+		// Five bytes hold one index of up to four digits and its comma.
+		const rowBytes = utf8Bytes(`${JSON.stringify(projected)}${[...fresh].join(",")},`) + rated.length * 5;
+		if (budgetBytes + rowBytes > ACP_MAX_CONNECTION_LIST_RESULT_BYTES) return result(true);
+		budgetBytes += rowBytes;
+		rows.push(projected);
+		for (const { id, fit, text } of rated) {
+			const index = fitIndex.get(text) ?? fits.push(fit) - 1;
+			fitIndex.set(text, index);
+			jobFits[id]?.push(index);
+		}
+	}
+	return result(false);
+}

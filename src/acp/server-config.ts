@@ -17,7 +17,6 @@ import { requireBoundedClientString, safeStoredIdentifier } from "./server-bound
 import { assertParamKeys } from "./server-guards.js";
 import type { AcpSafeConnectionProjection } from "./server-models.js";
 import {
-	ACP_EMPTY_MODELS_LIST_BYTES,
 	ACP_EMPTY_TRUNCATED_CONNECTION_LIST_BYTES,
 	ACP_MAX_CONNECTION_LIST_RESULT_BYTES,
 	ACP_THINKING_LEVEL_SET,
@@ -26,9 +25,9 @@ import {
 	listedLive,
 	modelNotDeclared,
 	modelSelectionErrorText,
+	modelsListResult,
 	probeMissingComponent,
 	safeConnectionProjection,
-	safePickerRowProjection,
 	safeProbeReason,
 	safeSettingsProjection,
 	sessionThinking,
@@ -43,7 +42,6 @@ import {
 	ACP_MAX_CONNECTION_ID_BYTES,
 	ACP_MAX_CONNECTIONS,
 	ACP_MAX_MODEL_ID_BYTES,
-	ACP_MAX_MODEL_PICKER_ROWS,
 	ACP_MODELS_LIST_METHOD,
 	ACP_ROUTES_GET_METHOD,
 	ACP_ROUTES_SET_METHOD,
@@ -58,7 +56,6 @@ import type {
 	AcpConnectionList,
 	AcpConnectionProbe,
 	AcpModelsListResult,
-	AcpPickerRow,
 	AcpRouteEntryValue,
 	AcpRouteScope,
 	AcpRoutesGetResult,
@@ -527,47 +524,11 @@ export function createAcpServerConfig(scope: AcpServerScope) {
 				providers: options.providers,
 				...(activeTarget !== undefined ? { activeTarget } : {}),
 			});
-		// Each different fit crosses once: a job says it for every model, and most say the same few things.
-		const fits: NonNullable<AcpModelsListResult["fits"]> = [];
-		const fitIndex = new Map<string, number>();
-		const jobFits: Record<string, number[]> = Object.fromEntries((suited?.jobIds ?? []).map((id) => [id, []]));
-		const rows: AcpPickerRow[] = [];
-		let truncated = false;
-		// Budget whole rows incrementally against the JSON-RPC line ceiling, matching `_pancode/connections/list` (#61).
-		let budgetBytes = ACP_EMPTY_MODELS_LIST_BYTES;
-		for (const row of sourceRows) {
-			const projected = safePickerRowProjection(row);
-			if (projected === null) continue;
-			if (rows.length >= ACP_MAX_MODEL_PICKER_ROWS) {
-				truncated = true;
-				break;
-			}
-			const rated = Object.keys(jobFits).map((id) => {
-				const fit = suited?.fitOf(id, row);
-				const rank = fit === undefined || !Number.isFinite(fit.rank) ? null : fit.rank;
-				return { id, fit: { reason: (fit?.reason ?? "").slice(0, 512), rank } };
-			});
-			const fresh = new Set(rated.map(({ fit }) => JSON.stringify(fit)).filter((text) => !fitIndex.has(text)));
-			// Five bytes hold one index of up to four digits and its comma.
-			const rowBytes = utf8Bytes(`${JSON.stringify(projected)}${[...fresh].join(",")}`) + rated.length * 5;
-			const separatorBytes = rows.length > 0 ? 1 : 0;
-			if (budgetBytes + separatorBytes + rowBytes > ACP_MAX_CONNECTION_LIST_RESULT_BYTES) {
-				truncated = true;
-				break;
-			}
-			rows.push(projected);
-			for (const { id, fit } of rated) {
-				const text = JSON.stringify(fit);
-				const index = fitIndex.get(text) ?? fits.push(fit) - 1;
-				fitIndex.set(text, index);
-				jobFits[id]?.push(index);
-			}
-			budgetBytes += separatorBytes + rowBytes;
-		}
+		const result = modelsListResult(sourceRows, suited);
 		if (session !== undefined && projection(session) !== notified.get(session)) {
 			notifyConfigOptions(session);
 		}
-		return { rows, truncated, ...(suited !== undefined ? { fits, jobFits } : {}) };
+		return result;
 	});
 
 	options.transport.onRequest(ACP_CONNECTIONS_PROBE_METHOD, async (params): Promise<AcpConnectionProbe> => {

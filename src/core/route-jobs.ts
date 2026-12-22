@@ -192,7 +192,7 @@ export function jobOriginWords(row: Pick<RouteRow, "origin">): string {
 }
 
 /** "24 jobs covered · 3 models used · 1 off · Setup: local": the line above the list. */
-export function jobSummaryWords(settings: RouteSettingsView, table: JobTable): string {
+function jobSummaryWords(settings: RouteSettingsView, table: JobTable): string {
 	const plural = (count: number, noun: string): string => `${count} ${noun}${count === 1 ? "" : "s"}`;
 	const setup = setupInUse(settings, table.rows);
 	return [
@@ -205,7 +205,7 @@ export function jobSummaryWords(settings: RouteSettingsView, table: JobTable): s
 }
 
 /** The route keys of a job, a group's members included, that `scope` pins itself. A Setup's entries are not pins. */
-export function jobPinsAt(settings: RouteSettingsView, job: JobRow, scope: RouteScope): string[] {
+function jobPinsAt(settings: RouteSettingsView, job: JobRow, scope: RouteScope): string[] {
 	const own = routeLayersOf(settings, { includeDefault: false }).find(
 		(layer) => layer.scope === scope && layer.received !== true,
 	);
