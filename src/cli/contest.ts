@@ -75,11 +75,17 @@ export function contestsHere(root: string, form?: ContestForm): ContestView[] {
 }
 const madeAt = (id: string): number => Number.parseInt(id.split("-")[1] ?? "", 36);
 
-/** The runs of one round's coders as dispatch has them now: the ledger names a coder only once its round settles. */
+/** The runs of one round's coders, by its compete group, as dispatch has them now: the ledger names a coder only once its round settles. */
 export type RunsOf = (group: string) => ReadonlyArray<RunEnvelope>;
 
-/** How long a coder worked, its retries included, how that stands and the run its answer is in. */
-function workFacts(runs: ReadonlyArray<RunEnvelope>): {
+/**
+ * How a coder's work stands, how long it took, its retries included, and the run its answer is in. A `blind` coder that
+ * is done has no time: who saw the last round's votes would know the slow model by it.
+ */
+function workFacts(
+	runs: ReadonlyArray<RunEnvelope>,
+	blind: boolean,
+): {
 	run?: string;
 	work?: "queued" | "working" | "finished" | "failed";
 	ms?: number;
@@ -90,7 +96,7 @@ function workFacts(runs: ReadonlyArray<RunEnvelope>): {
 	const state = { queued: "queued", running: "working", completed: "finished" } as const;
 	const work = last.status in state ? state[last.status as keyof typeof state] : ("failed" as const);
 	const ms = Math.max(0, (last.endedAt === null ? Date.now() : Date.parse(last.endedAt)) - Date.parse(first.startedAt));
-	return { run: last.id, work, ...(work !== "queued" ? { ms } : {}) };
+	return { run: last.id, work, ...(work === "working" || (work !== "queued" && !blind) ? { ms } : {}) };
 }
 
 /** What one round may say, which before its vote leaves out every route. A `live` round is still being played. */
@@ -106,9 +112,8 @@ function roundFacts(
 		settings.pick === "vote" &&
 		vote === undefined &&
 		(live || submissions.some((each) => each.check?.status !== "failed"));
-	const runs = [...(collective === undefined ? [] : (runsOf?.(collective.policy.origin.replace("compete:", "")) ?? []))]
-		.filter((run) => run.gate?.role === "candidate")
-		.sort((a, b) => a.startedAt.localeCompare(b.startedAt));
+	const group = collective?.policy.origin.replace("compete:", "") ?? "";
+	const runs = [...(runsOf?.(group) ?? [])].sort((a, b) => a.startedAt.localeCompare(b.startedAt));
 	const candidates = settings.routes.map((_route, index) => {
 		const member = `m${index + 1}`;
 		const own = runs.filter((run) => run.gate?.cycle === index + 1);
@@ -121,7 +126,7 @@ function roundFacts(
 		return {
 			name: letterOf(member),
 			...(!waiting && route !== undefined ? { route: `${route.connection}/${route.model}` } : {}),
-			...workFacts(own),
+			...workFacts(own, waiting),
 			...(submission !== undefined ? { base: submission.base, commit: submission.commit } : {}),
 			...(submission?.check?.status === "failed" ? { failed: submission.check.id } : {}),
 			...(score !== undefined ? { score: score.value } : {}),
@@ -213,8 +218,16 @@ const changes = new Map<string, string>();
 export function changeOf(root: string, { base, commit }: { base?: string; commit?: string }): string | null {
 	if (base === undefined || commit === undefined) return null;
 	const pair = `${base} ${commit}`;
-	const change = changes.get(pair) ?? git(root, ["diff", "--shortstat", base, commit]);
-	changes.set(pair, change);
+	let change = changes.get(pair);
+	if (change === undefined) {
+		try {
+			change = git(root, ["diff", "--shortstat", base, commit]);
+		} catch {
+			// Someone pruned the refs that kept it, and a listing still has to list the contest.
+			change = "its commit is gone";
+		}
+		changes.set(pair, change);
+	}
 	return change || null;
 }
 

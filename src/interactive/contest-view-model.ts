@@ -6,7 +6,7 @@
  */
 import type { ContestFacts, RoundFacts, standingsOf } from "../cli/contest.js";
 import { roundLine, stateLine } from "../cli/contest.js";
-import { formatCountdown, formatElapsed } from "../core/format-time.js";
+import { formatCountdown, formatElapsed, formatWaitClock } from "../core/format-time.js";
 import { renderUsdLimit, renderUsdSpend } from "../core/telemetry/render.js";
 import { formatGain } from "../tools/verify/paired-grade.js";
 import { cutRowWithEllipsis, type HintEntry } from "./overlay-frame.js";
@@ -17,11 +17,13 @@ import {
 	factRows,
 	GLYPH,
 	type PancodeTheme,
+	releaseSpaces,
 	type StatusKind,
 	sectionRule,
 	selectionRow,
 	statusChip,
 	type TableCell,
+	type TableColumn,
 	tableRows,
 	titleRow,
 	wrapPaths,
@@ -31,8 +33,14 @@ type Coder = RoundFacts["candidates"][number];
 type Standings = ReturnType<typeof standingsOf>;
 /** One coder of one round: what the cursor of the right side stands on. */
 export type CoderRow = { round: RoundFacts; coder: Coder };
+/** `cursor` is -1 while the list has the keys. */
+type DetailView = { cursor: number; changeOf: (coder: Coder) => string | null; width: number };
 
 const TASK_ROWS = 3;
+/** The column names and the line under them. */
+const TABLE_HEAD = 2;
+/** Keeps one step of the kept line on one row. */
+const HELD_SPACE = "\u00a0";
 
 const STATE: Record<ContestFacts["state"], [StatusKind, string]> = {
 	running: ["running", "running"],
@@ -50,7 +58,7 @@ const waitingRound = (facts: ContestFacts): RoundFacts | undefined =>
 	facts.rounds.find((each) => each.state === "vote");
 
 /** Every round of a contest, the one being played first. */
-export function roundsShown(facts: ContestFacts): RoundFacts[] {
+function roundsShown(facts: ContestFacts): RoundFacts[] {
 	return [...(facts.playing !== undefined ? [facts.playing] : []), ...[...facts.rounds].reverse()];
 }
 
@@ -70,7 +78,8 @@ export function roundToVote(facts: ContestFacts, at: CoderRow | undefined): Roun
 export function contestRowLines(
 	theme: PancodeTheme,
 	facts: ContestFacts,
-	options: { focused: boolean; width: number },
+	/** `mark` keeps the chosen row told apart while the coders have the keys. */
+	options: { focused: boolean; mark?: string; width: number },
 ): string[] {
 	const [kind, label] = waitingRound(facts) !== undefined ? (["pending", "your vote"] as const) : STATE[facts.state];
 	const meta = `${statusChip(theme, kind, label)}${theme.fg("annotation", ` ${GLYPH.sep} ${facts.form}`)}`;
@@ -123,7 +132,7 @@ function coderState({ round, coder }: CoderRow): TableCell {
 		return {
 			queued: { text: "queued", tone: "muted" as const },
 			working: { text: "working", tone: "accent" as const },
-			finished: { text: "done, waits", tone: "neutral" as const },
+			finished: { text: "done", tone: "success" as const },
 			failed: { text: "did not finish", tone: "error" as const },
 		}[coder.work ?? "working"];
 	if (coder.failed === "candidate") return { text: "did not finish", tone: "error" };
@@ -143,7 +152,7 @@ function changeText(change: string | null): string {
 	return `${files} ${files === "1" ? "file" : "files"} +${added ?? 0} ${GLYPH.minus}${removed ?? 0}`;
 }
 
-function gateText(coder: Coder): TableCell {
+function gateCell(coder: Coder): TableCell {
 	if (coder.failed !== undefined && coder.failed !== "candidate")
 		return { text: `${GLYPH.error} ${coder.failed}`, tone: "error" };
 	if (coder.commit === undefined || coder.failed !== undefined) return { text: "" };
@@ -151,80 +160,51 @@ function gateText(coder: Coder): TableCell {
 }
 
 /** The coders of every round as one table, so a column stands in one place all the way down. */
-function coderTable(
-	theme: PancodeTheme,
-	facts: ContestFacts,
-	view: { cursor: number; changeOf: (coder: Coder) => string | null; width: number },
-): string[] {
+function coderTable(theme: PancodeTheme, facts: ContestFacts, view: DetailView): string[] {
 	const rows = coderRows(facts);
-	const some = (has: (row: CoderRow) => boolean): boolean => rows.some(has);
-	const columns: Array<[boolean, { label: string; align?: "right"; priority: number }, (row: CoderRow) => TableCell]> = [
-		[true, { label: "  ", priority: 9 }, (row) => ({ text: `  ${row.coder.name}` })],
+	const time = ({ ms, work }: Coder): string =>
+		ms === undefined ? "" : (work === "working" ? formatWaitClock : formatElapsed)(ms);
+	const columns: Array<[TableColumn, (row: CoderRow) => TableCell]> = [
+		[{ label: "", priority: 9 }, ({ coder }) => ({ text: `  ${coder.name}` })],
+		[{ label: "coder", priority: 8 }, ({ coder }) => ({ text: coder.route ?? "" })],
+		// As wide as its longest word, so the columns hold still while a coder goes on.
+		[{ label: "state".padEnd(14), priority: 7 }, coderState],
+		[{ label: "time", align: "right", priority: 3 }, ({ coder }) => ({ text: time(coder), tone: "muted" })],
+		[{ label: "change", priority: 4 }, ({ coder }) => ({ text: changeText(view.changeOf(coder)) })],
 		[
-			some(({ coder }) => coder.route !== undefined),
-			{ label: "coder", priority: 8 },
-			({ coder }) => (coder.route === undefined ? { text: "hidden", tone: "muted" } : { text: coder.route }),
-		],
-		[true, { label: "state", priority: 7 }, coderState],
-		[
-			some(({ coder }) => coder.ms !== undefined),
-			{ label: "time", align: "right", priority: 3 },
-			({ coder }) => ({ text: coder.ms === undefined ? "" : formatElapsed(coder.ms), tone: "muted" }),
-		],
-		[
-			some(({ coder }) => coder.commit !== undefined),
-			{ label: "change", priority: 4 },
-			({ coder }) => ({ text: changeText(view.changeOf(coder)) }),
-		],
-		[
-			facts.score !== undefined && some(({ coder }) => coder.score !== undefined),
 			{ label: facts.score?.metric ?? "", align: "right", priority: 6 },
 			({ coder }) => ({ text: coder.score === undefined ? "" : String(Number(coder.score.toPrecision(6))) }),
 		],
-		[
-			facts.gates.length > 0 && some(({ coder }) => coder.commit !== undefined),
-			{ label: "gates", priority: 5 },
-			({ coder }) => gateText(coder),
-		],
+		[{ label: "gates", priority: 5 }, ({ coder }) => (facts.gates.length > 0 ? gateCell(coder) : { text: "" })],
 	];
-	const kept = columns.filter(([shown]) => shown);
+	const told = columns.filter(([, cell]) => rows.some((row) => cell(row).text !== ""));
 	const lines = tableRows(
 		theme,
-		{
-			header: true,
-			columns: kept.map(([, column]) => column),
-			rows: rows.map((row) => kept.map(([, , cell]) => cell(row))),
-		},
+		{ header: true, columns: told.map(([column]) => column), rows: rows.map((row) => told.map(([, cell]) => cell(row))) },
 		view.width,
 	);
+	const name = rows[view.cursor]?.coder.name;
+	const chosen = { bold: true, bg: "selectionBackground" } as const;
 	return lines.map((line, at) =>
-		at === view.cursor + 2
-			? line.replace(
-					`  ${rows[view.cursor]?.coder.name}`,
-					theme.style("selectedOption", `${GLYPH.cursor} ${rows[view.cursor]?.coder.name}`, {
-						bold: true,
-						bg: "selectionBackground",
-					}),
-				)
+		at === view.cursor + TABLE_HEAD && name !== undefined
+			? line.replace(`  ${name}`, theme.style("selectedOption", `${GLYPH.cursor} ${name}`, chosen))
 			: line,
 	);
 }
 
 /** What is left of the limits a contest runs under, and what it spent. */
-function limitsText({ deadlineAt, costCapUsd, spentUsd, state }: ContestFacts): string {
-	const spent = renderUsdSpend(spentUsd, undefined);
+function limitsText({ deadlineAt, costCapUsd, spentUsd, state, playing }: ContestFacts): string {
+	const cap = costCapUsd === undefined ? "" : ` of ${renderUsdLimit(costCapUsd)}`;
 	return [
 		...(deadlineAt !== undefined && state === "running" ? [`${formatCountdown(deadlineAt - Date.now())} left`] : []),
-		...(costCapUsd !== undefined ? [`${spent} of ${renderUsdLimit(costCapUsd)} spent`] : [`${spent} spent`]),
+		// What the round in progress costs is known once it ends.
+		`${renderUsdSpend(spentUsd, undefined)}${cap} spent${playing === undefined ? "" : " before this round"}`,
 		...(deadlineAt === undefined && costCapUsd === undefined && state === "running" ? ["no limit set"] : []),
 	].join(` ${GLYPH.sep} `);
 }
 
 function takeLines(theme: PancodeTheme, branch: string, width: number): string[] {
-	return [
-		...factRows(theme, [{ label: "branch", value: branch }], width),
-		...commandBlock(theme, `git merge ${branch}`, width, { tone: "success" }),
-	];
+	return commandBlock(theme, `git merge ${branch}`, width, { tone: "success" });
 }
 
 /** A climb's result: each change it kept, the gain over the first commit, and how to take it. */
@@ -235,63 +215,80 @@ function climbLines(theme: PancodeTheme, facts: ContestFacts, width: number): st
 		const gain = round.gain?.median ?? 0;
 		const score = round.candidates.find((each) => each.name === round.winner)?.score;
 		const number = score === undefined ? "" : ` ${facts.score?.metric} ${Number(score.toPrecision(6))}`;
-		return `round ${round.round}${number} ${gain >= 0 ? "+" : ""}${(gain * 100).toFixed(1)}%`;
+		return `round ${round.round}:${number} ${gain >= 0 ? "+" : ""}${(gain * 100).toFixed(1)}%`.replaceAll(
+			" ",
+			HELD_SPACE,
+		);
 	});
 	const rows: Fact[] = [
 		{ label: "kept", value: ["start", ...steps].join(` ${GLYPH.next} `) },
 		...(facts.gain !== undefined
 			? [{ label: "total", value: `${formatGain(facts.gain)} against the start`, tone: "success" as const }]
 			: []),
+		{ label: "branch", value: facts.branch },
 	];
 	return [
 		sectionRule(theme, width, "Result"),
-		...factRows(theme, rows, width),
+		...factRows(theme, rows, width).map(releaseSpaces),
 		...takeLines(theme, facts.branch, width),
 		"",
 	];
+}
+
+/** What an open round waits for. */
+function roundMeta({ state, candidates }: RoundFacts): string | undefined {
+	if (state === "vote") return "waits for your vote";
+	if (state !== "running") return undefined;
+	const done = candidates.every(({ work }) => work === "finished" || work === "failed");
+	return done ? "checking what they built" : "coders at work";
+}
+
+/** What a reader must know of a contest's state beyond its name, or null. */
+function stateNote(facts: ContestFacts): string | null {
+	const { form, state, rounds, playing } = facts;
+	if (state === "finished") return null;
+	if (state === "running")
+		return form === "climb" && rounds.length === 0 && playing === undefined
+			? "First the start is measured against itself, to see how steady the number is."
+			: null;
+	if (state === "canceled" || state === "interrupted")
+		return `Stopped in round ${rounds.length + 1}; r plays that round again from its start.`;
+	return stateLine(facts, `/${form}`);
 }
 
 /** The chosen contest in full, and the row its cursor stands on. */
 export function contestDetail(
 	theme: PancodeTheme,
 	facts: ContestFacts,
-	/** `cursor` is -1 while the list has the keys. */
-	view: { cursor: number; changeOf: (coder: Coder) => string | null; width: number },
+	view: DetailView,
 ): { lines: string[]; cursorRow: number } {
 	const { width } = view;
-	const { score, gates, form, state } = facts;
-	const task = wrapPaths(flat(facts.task), width);
-	const last = task[TASK_ROWS - 1];
+	const { score, gates, form, playing, roundsPlanned } = facts;
+	const best = score?.direction === "min" ? "lowest" : "highest";
 	const pick = {
 		vote: "your vote, before you know who built what",
 		judge: "a judge model",
-		score:
-			score === undefined
-				? ""
-				: `the ${score.direction === "min" ? "lowest" : "highest"} ${score.metric} from ${score.check}`,
+		score: `the ${best} ${score?.metric} from ${score?.check}`,
 	}[facts.pick];
-	const done = facts.rounds.length;
-	const measures = state === "running" && form === "climb" && done === 0 && facts.playing === undefined;
-	const rows: Fact[] = [
-		{
-			label: "rounds",
-			value: `${facts.playing !== undefined ? `${facts.playing.round} of ${facts.roundsPlanned} is running` : `${done} of ${facts.roundsPlanned} played`}`,
-		},
-		{ label: form === "climb" ? "number" : "decided by", value: pick },
-		...(gates.length > 0 ? [{ label: "gates", value: gates.join(", ") }] : []),
-		{ label: "budget", value: limitsText(facts) },
-	];
-	const stopped = !["running", "finished", "canceled", "interrupted"].includes(state);
+	const played = playing === undefined ? `${facts.rounds.length} of ${roundsPlanned} played` : undefined;
+	const task = wrapPaths(flat(facts.task), width);
+	const cut = task.length > TASK_ROWS ? [cutRowWithEllipsis(task[TASK_ROWS - 1] ?? "", width)] : [];
+	const note = stateNote(facts);
 	const lines = [
 		titleRow(theme, form === "arena" ? "Arena" : "Climb", width, { meta: facts.id }),
-		...(task.length > TASK_ROWS && last !== undefined
-			? [...task.slice(0, TASK_ROWS - 1), cutRowWithEllipsis(last, width)]
-			: task),
-		...factRows(theme, rows, width),
-		...(stopped ? wrapPaths(theme.fg("warning", stateLine(facts, `/${form}`)), width) : []),
-		...(measures
-			? wrapPaths(theme.fg("annotation", "Measures the first commit against itself before round 1."), width)
-			: []),
+		...task.slice(0, TASK_ROWS - cut.length),
+		...cut,
+		...factRows(
+			theme,
+			[
+				{ label: "rounds", value: played ?? `${playing?.round} of ${roundsPlanned} is running` },
+				{ label: "decided by", value: pick },
+				...(gates.length > 0 ? [{ label: "gates", value: gates.join(", ") }] : []),
+				{ label: "budget", value: limitsText(facts) },
+			],
+			width,
+		),
+		...(note === null ? [] : wrapPaths(theme.fg("warning", note), width)),
 		"",
 		...climbLines(theme, facts, width),
 	];
@@ -299,22 +296,23 @@ export function contestDetail(
 	let cursorRow = 0;
 	let at = 0;
 	const rounds = roundsShown(facts);
-	if (rounds.length > 0) lines.push(...table.slice(0, 2));
+	if (rounds.length > 0) lines.push(...table.slice(0, TABLE_HEAD));
 	for (const round of rounds) {
-		const waits = round.state === "vote";
-		lines.push(sectionRule(theme, width, `Round ${round.round}`, waits ? { meta: "waits for your vote" } : {}));
+		const meta = roundMeta(round);
+		lines.push(sectionRule(theme, width, `Round ${round.round}`, meta === undefined ? {} : { meta }));
 		for (const _coder of round.candidates) {
 			if (at === view.cursor) cursorRow = lines.length;
-			lines.push(table[2 + at] ?? "");
+			lines.push(table[TABLE_HEAD + at] ?? "");
 			at += 1;
 		}
-		if (waits || round.state === "running") continue;
+		if (meta !== undefined) continue;
 		const tone = round.state === "kept" ? "success" : "annotation";
 		lines.push(...wrapPaths(theme.fg(tone, roundLine(round, form)), Math.max(1, width - 2)).map((row) => `  ${row}`));
-		if (form === "arena" && round.branch !== undefined) lines.push(...takeLines(theme, round.branch, width));
+		if (form === "arena" && round.branch !== undefined)
+			lines.push(...takeLines(theme, round.branch, width - 2).map((row) => `  ${row}`));
 	}
 	// The table's own last line names the columns a narrow width dropped.
-	lines.push(...table.slice(2 + at));
+	lines.push(...table.slice(TABLE_HEAD + at));
 	return { lines, cursorRow };
 }
 

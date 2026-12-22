@@ -83,7 +83,6 @@ const coderKey = ({ round, coder }: CoderRow): string => `${round.round}${coder.
 class ContestBody implements Component, RowBudgetedBody {
 	private contests: ContestFacts[] = [];
 	private standings: ReturnType<typeof standingsOf> = { coders: [], waiting: 0 };
-	private seen = "";
 	private selected: string | null = null;
 	private focus: "list" | "coders" | "answer" = "list";
 	/** Round and letter: a round that starts puts its coders above the others, so a place in the list would slip. */
@@ -99,7 +98,6 @@ class ContestBody implements Component, RowBudgetedBody {
 		private readonly root: string,
 	) {
 		this.refresh();
-		this.selected = this.contests.find((each) => each.form === deps.form)?.id ?? this.contests[0]?.id ?? null;
 	}
 
 	close(): void {
@@ -114,16 +112,14 @@ class ContestBody implements Component, RowBudgetedBody {
 		if (this.closed) return;
 		try {
 			const views = contestsHere(this.root);
-			const runsOf = (group: string) => this.deps.dispatch.listRuns(undefined, (run) => run.gate?.group === group);
+			const runs = this.deps.dispatch.listRuns(undefined, (run) => run.gate?.role === "candidate");
+			const runsOf = (group: string) => runs.filter((run) => run.gate?.group === group);
 			this.contests = displaySafe(views.map((view) => contestFacts(view, runsOf)));
 			this.standings = displaySafe(standingsOf(views));
+			this.selected ??= (this.contests.find((each) => each.form === this.deps.form) ?? this.contests[0])?.id ?? null;
 		} catch (error) {
 			this.note = `The contests could not be read: ${errorText(error)}`;
 		}
-		const now = JSON.stringify([this.contests, this.standings, this.note]);
-		// A deadline counts down on its own; everything else is redrawn when it changed.
-		if (now === this.seen && !this.contests.some((each) => each.state === "running")) return;
-		this.seen = now;
 		this.deps.requestRender();
 	}
 
@@ -150,8 +146,7 @@ class ContestBody implements Component, RowBudgetedBody {
 				...(this.note === null ? [] : wrapTextWithAnsi(theme.fg("error", this.note), width)),
 			];
 		const said = this.armed?.ask ?? this.note;
-		const foot =
-			said === null ? [] : ["", ...wrapTextWithAnsi(theme.fg(this.armed === null ? "error" : "attention", said), width)];
+		const foot = said === null ? [] : ["", ...wrapTextWithAnsi(theme.fg("attention", said), width)];
 		const height = Math.max(3, (this.rows || 40) - foot.length);
 		if (this.focus === "answer" && this.answer !== null) {
 			this.answer.setBodyRows(height);
@@ -163,7 +158,11 @@ class ContestBody implements Component, RowBudgetedBody {
 		if (detailWidth >= DETAIL_MIN_WIDTH) {
 			const standings = standingsLines(theme, this.standings, listWidth);
 			const room = Math.max(3, height - standings.length - 1);
-			const left = [...fitRows(this.list(listWidth, room), listWidth, height - standings.length), ...standings];
+			const left = fitRows(
+				[...fitRows(this.list(listWidth, room), listWidth, height - standings.length), ...standings],
+				listWidth,
+				height,
+			);
 			const right = this.detail(facts, detailWidth, height, []);
 			return [
 				...Array.from(
@@ -190,9 +189,13 @@ class ContestBody implements Component, RowBudgetedBody {
 		const cut = contests.length > room;
 		const [start, end] = centeredWindow(contests.length, at, cut ? room - 1 : room);
 		return [
-			...contests
-				.slice(start, end)
-				.flatMap((each, row) => contestRowLines(theme, each, { focused: start + row === at, width })),
+			...contests.slice(start, end).flatMap((each, row) =>
+				contestRowLines(theme, each, {
+					focused: start + row === at && this.focus === "list",
+					...(start + row === at ? { mark: theme.fg("selectedOption", GLYPH.laneCurrent) } : {}),
+					width,
+				}),
+			),
 			...(cut ? [positionRow(theme, { start: start + 1, end, total: contests.length, unit: "contests" }, width)] : []),
 		];
 	}
@@ -213,7 +216,7 @@ class ContestBody implements Component, RowBudgetedBody {
 	}
 
 	footerHint(innerWidth: number): string {
-		const esc = this.armed !== null ? "back" : this.focus === "list" ? "close" : "back";
+		const esc = this.armed === null && this.focus === "list" ? "close" : "back";
 		return buildResponsiveHint(contestHints(this.facts(), { focus: this.focus, at: this.at() }), esc)(innerWidth);
 	}
 
@@ -239,35 +242,34 @@ class ContestBody implements Component, RowBudgetedBody {
 		if (facts === undefined) return false;
 		const { form, id } = facts;
 		const round = roundToVote(facts, this.at());
-		const letter = /^[a-d]$/u.test(key) ? key.toUpperCase() : null;
-		if (round !== undefined && (letter !== null || key === "t" || key === "n")) {
-			const coder = round.candidates.find((each) => each.name === letter);
-			if (letter !== null && coder?.commit === undefined) this.note = `${letter} left no change to vote for.`;
-			else if (coder?.failed !== undefined) this.note = `${letter} failed ${coder.failed}, so it cannot win.`;
-			else {
-				const vote = letter ?? (key === "t" ? "a tie" : "none of them");
-				this.armed = {
-					key,
-					ask: `Press ${key} again to vote ${vote} in round ${round.round}. A vote is final, and then you see who was who.`,
-					run: () =>
-						this.ask({
-							act: "vote",
-							form,
-							id,
-							json: false,
-							round: round.round,
-							candidate: letter === null ? null : letter.charCodeAt(0) - 64,
-							tie: key === "t",
-						}),
-				};
+		const place = round?.candidates.findIndex((each) => each.name === key.toUpperCase()) ?? -1;
+		if (round !== undefined && (place >= 0 || key === "t" || key === "n")) {
+			const coder = round.candidates[place];
+			if (coder !== undefined && (coder.commit === undefined || coder.failed !== undefined)) {
+				this.note = `${coder.name} cannot win, so it takes no vote.`;
+				return true;
 			}
+			const vote = coder?.name ?? (key === "t" ? "a tie" : "none of them");
+			this.armed = {
+				key,
+				ask: `Press ${key} again to vote ${vote} in round ${round.round}. A vote is final, and then you see who was who.`,
+				run: () => {
+					// The coders' rows are where the answer to "who was who" appears.
+					this.focus = "coders";
+					const candidate = coder === undefined ? null : place + 1;
+					this.ask({ act: "vote", form, id, json: false, round: round.round, candidate, tie: key === "t" });
+				},
+			};
 			return true;
 		}
 		if (key === "x" && facts.state === "running") {
 			this.armed = {
 				key,
 				ask: `Press x again to cancel this ${form}. The round in progress is lost; r goes on from the last finished one.`,
-				run: () => this.ask({ act: "cancel", form, id, json: false }),
+				run: () => {
+					this.note = "Canceled; its coders are being stopped.";
+					this.ask({ act: "cancel", form, id, json: false });
+				},
 			};
 			return true;
 		}
@@ -317,36 +319,28 @@ class ContestBody implements Component, RowBudgetedBody {
 		const row = coders[bounded(this.cursor(facts), coders.length)];
 		if (row === undefined) return;
 		this.coder = coderKey(row);
-		if (this.focus === "answer" || verb === "select" || verb === "in") this.open(facts, row);
+		if (this.focus === "answer" || verb === "select" || verb === "in") this.open(row);
 	}
 
 	/** Open one coder's own words and its diff. Before the vote both are all there is to judge it by. */
-	private open(facts: ContestFacts, row: CoderRow): void {
+	private open({ round, coder }: CoderRow): void {
 		this.focus = "answer";
-		const { round, coder } = row;
-		let words: readonly string[] = [
-			round.state === "running" ? "Its answer shows here once it is done." : "It left no answer.",
-		];
-		const diff = this.diff(coder);
+		const plays = round.state === "running";
+		let words: readonly string[] = [plays ? "Its answer shows here once it is done." : "It left no answer."];
+		const diff = plays ? "Its diff shows here once every coder is done." : this.diff(coder);
 		const body = new ScrollingBody((width) => {
 			const theme = pancodeTheme();
-			const who = `${facts.form === "arena" || facts.rounds.length > 0 ? `Round ${round.round} ${GLYPH.sep} ` : ""}${coder.name}`;
 			return [
-				sectionRule(theme, width, who, coder.route === undefined ? {} : { meta: coder.route }),
+				sectionRule(theme, width, `Round ${round.round} ${GLYPH.sep} ${coder.name}`, { meta: coder.route ?? "" }),
 				...words.map((line) => theme.fg("body", line)),
 				"",
-				sectionRule(theme, width, "Diff", { meta: diff === null ? "" : "against the commit the round started from" }),
-				...(diff === null
-					? [
-							theme.fg(
-								"annotation",
-								round.state === "running" ? "Its diff shows here once every coder is done." : "It changed nothing.",
-							),
-						]
-					: diff.flatMap((file) => [
+				sectionRule(theme, width, "Diff", { meta: "against the commit the round started from" }),
+				...(typeof diff === "string"
+					? [theme.fg("annotation", diff)]
+					: diff.flatMap(({ path, text }) => [
 							"",
-							theme.style("heading", file.path, { bold: true }),
-							...renderMutationDiffBlock(file.text, width, true, { maxRows: DIFF_MAX_ROWS }),
+							theme.style("heading", path, { bold: true }),
+							...renderMutationDiffBlock(text, width, true, { maxRows: DIFF_MAX_ROWS }),
 						])),
 			];
 		}, this.deps.requestRender);
@@ -354,8 +348,7 @@ class ContestBody implements Component, RowBudgetedBody {
 		if (coder.run === undefined) return;
 		void answerLines(this.deps.stateDir, coder.run)
 			.then((lines) => {
-				if (lines === null) return;
-				words = lines;
+				words = lines ?? words;
 				body.touch();
 				this.deps.requestRender();
 			})
@@ -364,16 +357,18 @@ class ContestBody implements Component, RowBudgetedBody {
 			});
 	}
 
-	private diff({ base, commit }: CoderRow["coder"]): Array<{ path: string; text: string }> | null {
-		if (base === undefined || commit === undefined) return null;
-		const patch = displaySafe(redactSecretString(git(this.root, ["diff", "--no-color", base, commit])).split("\n"));
-		return patch
-			.join("\n")
-			.split(/^(?=diff --git )/mu)
-			.flatMap((file) => {
-				const path = /^\+\+\+ b\/(.+)$/mu.exec(file)?.[1] ?? /^diff --git a\/(.+) b\//u.exec(file)?.[1];
-				return path === undefined ? [] : [{ path, text: file.slice(Math.max(0, file.search(/^@@/mu))) }];
-			});
+	/** A coder's diff by file, or the sentence that stands in for it. */
+	private diff({ base, commit }: CoderRow["coder"]): Array<{ path: string; text: string }> | string {
+		if (base === undefined || commit === undefined) return "It changed nothing.";
+		try {
+			const patch = redactSecretString(git(this.root, ["diff", "--no-color", base, commit]));
+			return patch.split(/^(?=diff --git )/mu).map((file) => ({
+				path: displaySafe(/^\+\+\+ b\/(.+)$/mu.exec(file)?.[1] ?? /^diff --git a\/(.+) b\//u.exec(file)?.[1] ?? ""),
+				text: displaySafe(file.slice(Math.max(0, file.search(/^@@/mu))).split("\n")).join("\n"),
+			}));
+		} catch (error) {
+			return `The diff could not be read: ${errorText(error)}`;
+		}
 	}
 
 	invalidate(): void {

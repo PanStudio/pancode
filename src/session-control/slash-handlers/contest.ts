@@ -253,8 +253,9 @@ function contestCommand(
 		handle(command, ctx) {
 			if (command.kind !== "contest") return;
 			const { request } = command;
-			if (command.source === `/${form}` && ctx.openContests !== undefined) {
-				ctx.openContests(form, (resumed) => playInSession(resumed, ctx));
+			// One handler serves both commands, so the form is the request's.
+			if (command.source === `/${request.form}` && ctx.openContests !== undefined) {
+				ctx.openContests(request.form, (resumed) => playInSession(resumed, ctx));
 				return;
 			}
 			void (async () => {

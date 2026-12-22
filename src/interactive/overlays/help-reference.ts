@@ -380,6 +380,19 @@ export function openHelpOverlay(
 			],
 		},
 		{
+			id: "topic-contests",
+			label: "arenas & climbs  Watch, judge, vote, cancel and resume contests between coders",
+			cells: topicCells("arenas & climbs", "Watch, judge, vote, cancel and resume contests between coders"),
+			group: "Topics",
+			detail: () => [
+				"# Arenas and climbs",
+				"A bare `/arena` or `/climb` opens one screen with every contest of this repository, newest first, and the arena standings. `/arena list` and `/climb list` print the same facts.",
+				"**Enter or Right**: goes from the list to the chosen contest's coders, then to one coder's answer and diff, where Tab and Shift+Tab move between coders. Esc, Left or Backspace goes one step back.",
+				"**Vote**: `a` to `d` picks a coder, `t` calls a tie and `n` picks none of them. The same key again casts the vote. It is final, and only then does the screen say who built what.",
+				"**Cancel and resume**: press `x` twice to cancel a running contest, and `r` to go on with one that stopped early. A contest runs beside the chat, so closing the screen never stops it.",
+			],
+		},
+		{
 			id: "topic-steering-modes",
 			label: "steering modes  Interrupt, next slot, or end of turn: when a message lands mid-run",
 			cells: topicCells("steering modes", "Interrupt, next slot, or end of turn: when a message lands mid-run"),
