@@ -189,9 +189,13 @@ export async function isolatePancodeEnv(prefix = "pancode-scratch-"): Promise<Is
 			for (const [key, value] of Object.entries(envBackup)) {
 				if (value !== undefined) process.env[key] = value;
 			}
-			rmSync(dir, { recursive: true, force: true });
 			resetXdgCache();
-			release();
+			// The next test waits on this lock, so a folder that cannot be removed fails this test alone.
+			try {
+				rmSync(dir, { recursive: true, force: true });
+			} finally {
+				release();
+			}
 		},
 	};
 }

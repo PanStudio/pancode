@@ -385,7 +385,6 @@ function confinePancodeRootEnv(env: NodeJS.ProcessEnv, runRoot: string): string[
 		"PANCODE_INSTALL_DIR",
 		"PANCODE_CLAUDE_SDK_DIR",
 		"PANCODE_SKILL_CATALOG_DIR",
-		"PANCODE_OPERATOR_COMPONENTS_DIR",
 	]) {
 		Reflect.deleteProperty(env, key);
 	}

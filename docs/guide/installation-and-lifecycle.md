@@ -983,8 +983,7 @@ When the chat route needs an SDK component the new version installs separately,
 the first interactive launch after the version changes tries to install it once
 instead of stopping. That automatic restore does not run for `--bundle` installs
 or when `PANCODE_AUTO_UPDATE=0` disables background updates, and skips components
-managed externally through `PANCODE_OPERATOR_COMPONENTS_DIR` or
-`PANCODE_CLAUDE_SDK_DIR`.
+managed externally through `PANCODE_CLAUDE_SDK_DIR`.
 
 #### Background updates
 
