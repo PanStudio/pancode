@@ -12,6 +12,7 @@ import {
 	modelListNoteForStatus,
 	readPassiveLocalModels,
 	resolveModelCapabilities,
+	resolveRouteLimits,
 	resolveRuntimeConnection,
 } from "../domains/providers/index.js";
 import { ProvidersDomainModule } from "../domains/providers/module.js";
@@ -179,10 +180,18 @@ function collectRows(entries: ReadonlyArray<ConnectionStatus>, providers: Provid
 	return rows;
 }
 
-function resolveRowCapabilities(status: ConnectionStatus, modelId: string | null, providers: ProvidersContract) {
-	return resolveModelCapabilities(status, modelId, providers.knowledgeBase, {
-		detectedReasoning: modelId ? providers.getDetectedReasoning(status.connection.id, modelId) : null,
+/** What a run on this model resolves: a limit nothing reports is unknown here too, never the runtime's default. */
+function resolveRowCapabilities(
+	status: ConnectionStatus,
+	modelId: string | null,
+	providers: ProvidersContract,
+): CapabilityFlags {
+	const { connection, runtime } = status;
+	const caps = resolveModelCapabilities(status, modelId, providers.knowledgeBase, {
+		detectedReasoning: modelId ? providers.getDetectedReasoning(connection.id, modelId) : null,
 	});
+	if (!runtime) return caps;
+	return { ...caps, ...resolveRouteLimits(connection, status, runtime, modelId ?? "", providers.knowledgeBase).limits };
 }
 
 /**
@@ -205,9 +214,7 @@ function routeThinkingLevels(
 	return undefined;
 }
 
-function formatCapabilities(
-	c: ReturnType<typeof resolveRowCapabilities>,
-): Pick<ModelRow, "caps" | "contextWindow" | "maxTokens" | "reasoning"> {
+function formatCapabilities(c: CapabilityFlags): Pick<ModelRow, "caps" | "contextWindow" | "maxTokens" | "reasoning"> {
 	return {
 		caps: capabilityBadges(c),
 		contextWindow: c.contextWindow,

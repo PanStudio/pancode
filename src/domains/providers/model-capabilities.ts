@@ -99,8 +99,8 @@ export function applyModelCapabilityPatch<T extends ModelCapabilityPatchTarget>(
 /**
  * The capabilities a synthesized model's requests are built with: the resolved ones, plus an output cap where a hosted
  * route has none. `max_tokens` is mandatory there, so an unknown limit asks for the runtime's own default
- * (`synthesizedMaxTokens`), lowered to chat.maxOutputTokens and the window. The one rule for main, side calls and
- * workers; the resolution keeps the limit unknown.
+ * (`synthesizedMaxTokens`), lowered to chat.maxOutputTokens, or to `PANCODE_MIN_MAX_OUTPUT_TOKENS` (32,768) while that
+ * is unset, and to the window. The one rule for main, side calls and workers; the resolution keeps the limit unknown.
  */
 export function requestCapabilities<T extends Partial<CapabilityFlags>>(
 	runtime: Pick<RuntimeDescriptor, "tier" | "probeServingWindows">,

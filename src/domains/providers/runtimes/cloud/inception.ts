@@ -49,8 +49,8 @@ const defaultCapabilities: CapabilityFlags = {
 	embeddings: false,
 	rerank: false,
 	fim: true,
-	// /v1/models, 2026-10-20: Mercury 3 has a catalog row; legacy models retain this fallback
-	// until the live probe supplies their individual serving limits.
+	// /v1/models, 2026-10-20: Mercury 3 has a catalog row. A legacy model's limits come from the live probe; until it
+	// answers its window is unknown, and maxTokens is only the most a request asks for.
 	contextWindow: 260000,
 	maxTokens: 65536,
 };
