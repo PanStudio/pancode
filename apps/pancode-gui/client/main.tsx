@@ -287,20 +287,6 @@ const pages: RouteObject[] = [
 				},
 			},
 			{
-				path: "/arena",
-				lazy: async () => {
-					const { ArenaPage } = await import("./pages/arena.js");
-					return { element: <ArenaPage client={client} /> };
-				},
-			},
-			{
-				path: "/research",
-				lazy: async () => {
-					const { ResearchPage } = await import("./pages/research.js");
-					return { element: <ResearchPage client={client} /> };
-				},
-			},
-			{
 				path: "/hosts",
 				lazy: async () => {
 					const { HostsPage } = await import("./pages/hosts.js");

@@ -16,8 +16,6 @@ type NavPath =
 	| "/settings"
 	| "/fleet"
 	| "/evidence"
-	| "/arena"
-	| "/research"
 	| "/hub"
 	| "/system";
 
@@ -76,16 +74,6 @@ export const VIEW_GUIDE: Readonly<Record<NavPath, { title: string; meaning: stri
 	"/evidence": {
 		title: "Evidence",
 		meaning: "Sealed work records and checks that verify they have not changed.",
-	},
-	"/arena": {
-		title: "Arena",
-		meaning:
-			"Run one prompt on two to four models side by side with their names hidden, vote for the better result, and see the standings.",
-	},
-	"/research": {
-		title: "Research",
-		meaning:
-			"Run a research hill climb: PanCode's agent changes an isolated worktree, each change is measured against the best so far, and only changes that beat noise are kept.",
 	},
 	"/hub": {
 		title: "Hub",

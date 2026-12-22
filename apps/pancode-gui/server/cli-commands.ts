@@ -2,11 +2,9 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { type Static, Type } from "typebox";
 import { Value } from "typebox/value";
-import { ArenaChoice, ArenaMatchId, ArenaNote, ArenaStartRequest } from "../contracts/arena.js";
 import { Id, Sha256 } from "../contracts/common.js";
 import { HostAdd, HostId } from "../contracts/hosts.js";
 import { USAGE_WINDOW_DAYS } from "../contracts/reports.js";
-import { ResearchCampaignId, ResearchStartRequest } from "../contracts/research.js";
 import { MemoryDecision, MemoryId, TrustSurface } from "../contracts/review.js";
 import { AppProblem } from "./services/problem.js";
 
@@ -25,24 +23,6 @@ export const CliCommand = Type.Union([
 	Type.Object({ kind: Type.Literal("connections.remove"), id: Id }, closed),
 	Type.Object({ kind: Type.Literal("connections.signout"), id: Id }, closed),
 	Type.Object({ kind: Type.Literal("routing.models") }, closed),
-	Type.Object({ kind: Type.Literal("arena.list") }, closed),
-	Type.Object({ kind: Type.Literal("arena.standings"), suite: Type.Optional(Id) }, closed),
-	Type.Object({ kind: Type.Literal("arena.show"), matchId: ArenaMatchId }, closed),
-	Type.Object(
-		{
-			kind: Type.Literal("arena.vote"),
-			matchId: ArenaMatchId,
-			choice: ArenaChoice,
-			note: Type.Optional(ArenaNote),
-			replace: Type.Boolean(),
-		},
-		closed,
-	),
-	Type.Object({ kind: Type.Literal("arena.run"), request: ArenaStartRequest }, closed),
-	Type.Object({ kind: Type.Literal("research.list") }, closed),
-	Type.Object({ kind: Type.Literal("research.status"), id: ResearchCampaignId }, closed),
-	Type.Object({ kind: Type.Literal("research.report"), id: ResearchCampaignId }, closed),
-	Type.Object({ kind: Type.Literal("research.start"), request: ResearchStartRequest }, closed),
 	Type.Object({ kind: Type.Literal("trust.preview"), surface: TrustSurface }, closed),
 	Type.Object({ kind: Type.Literal("trust.approve"), surface: TrustSurface, hash: Sha256 }, closed),
 	Type.Object({ kind: Type.Literal("memory.list") }, closed),
@@ -112,80 +92,6 @@ export function commandPlan(input: unknown, cwd?: string): { argv: string[]; out
 			return { argv: ["auth", "logout", input.id], output: "exit" };
 		case "routing.models":
 			return { argv: ["models", "--json", "--offline"], output: "json" };
-		case "arena.list":
-			return { argv: ["arena", "list", "--json"], output: "json" };
-		case "arena.standings":
-			return { argv: ["arena", "standings", "--json", ...(input.suite ? ["--suite", input.suite] : [])], output: "json" };
-		case "arena.show":
-			return { argv: ["arena", "show", input.matchId, "--json"], output: "json" };
-		case "arena.vote":
-			return {
-				argv: [
-					"arena",
-					"vote",
-					input.matchId,
-					input.choice,
-					"--json",
-					...(input.note ? ["--note", input.note] : []),
-					...(input.replace ? ["--replace"] : []),
-				],
-				output: "json",
-			};
-		case "arena.run": {
-			const request = input.request;
-			// The prompt follows "--", so text that starts with a dash can never read as an option.
-			return {
-				argv: [
-					"arena",
-					"run",
-					"--json",
-					"--timeout",
-					String(request.timeoutSeconds),
-					...request.contenders.flatMap((contender) => ["--contender", `${contender.connection}/${contender.model}`]),
-					...(request.suite ? ["--suite", request.suite] : []),
-					...(request.check ? ["--check", request.check] : []),
-					"--",
-					request.prompt,
-				],
-				output: "json",
-			};
-		}
-		case "research.list":
-			return { argv: ["research", "list", "--json"], output: "json" };
-		case "research.status":
-			return { argv: ["research", "status", input.id, "--json"], output: "json" };
-		case "research.report":
-			return { argv: ["research", "report", input.id, "--json"], output: "json" };
-		case "research.start": {
-			const request = input.request;
-			// Every value follows its own option; the contract keeps scope globs and the goal from starting with a dash.
-			return {
-				argv: [
-					"research",
-					"start",
-					"--json",
-					"--check",
-					request.check,
-					"--metric",
-					request.metric,
-					"--direction",
-					request.direction,
-					"--max-iterations",
-					String(request.maxIterations),
-					...(request.minImprovement !== undefined ? ["--min-improvement", String(request.minImprovement)] : []),
-					...(request.trials !== undefined ? ["--trials", String(request.trials)] : []),
-					...request.gates.flatMap((gate) => ["--gate", gate]),
-					...request.scope.flatMap((glob) => ["--scope", glob]),
-					...(request.maxWallMinutes !== undefined ? ["--max-wall-minutes", String(request.maxWallMinutes)] : []),
-					...(request.maxCostUsd !== undefined ? ["--max-cost-usd", String(request.maxCostUsd)] : []),
-					...(request.allowUnpriced ? ["--allow-unpriced"] : []),
-					...(request.goal ? ["--goal", request.goal] : []),
-					...(request.connection ? ["--connection", request.connection] : []),
-					...(request.model ? ["--model", request.model] : []),
-				],
-				output: "json",
-			};
-		}
 		case "trust.preview":
 			return { argv: ["config", "trust", input.surface, "--json"], output: "json" };
 		// Approval names the digest of the preview the operator saw; the CLI refuses it if the bytes moved since.

@@ -4,37 +4,6 @@ import { type CliCommand, commandPlan } from "../cli-commands.js";
 import { runPancodeCommand, stopPancodeCommand } from "../process-policy.js";
 import { AppProblem } from "./problem.js";
 
-/** Structured classifier for `pancode arena|research --json` exit 2 when its pack is absent, disabled, or failed to load. */
-export function packProblem(pack: "arena" | "research", stderr: string): AppProblem | null {
-	const line = stderr.trim().split("\n")[0]?.trim();
-	if (!line?.startsWith("{")) return null;
-	let parsed: unknown;
-	try {
-		parsed = JSON.parse(line);
-	} catch {
-		return null;
-	}
-	if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null;
-	const error = (parsed as { error?: unknown }).error;
-	if (!error || typeof error !== "object" || Array.isArray(error)) return null;
-	const { code, pack: errorPack, status } = error as { code?: unknown; pack?: unknown; status?: unknown };
-	if (code !== "pack-absent" || errorPack !== pack) return null;
-	const named = `The ${pack} extension (extension:${pack})`;
-	if (status === "not-installed")
-		return new AppProblem(
-			"unsupported",
-			`${named} is not installed. Run pancode hub install extension:${pack} to install it.`,
-		);
-	if (status === "disabled")
-		return new AppProblem("unsupported", `${named} is disabled. Run pancode hub enable extension:${pack} to enable it.`);
-	if (status === "load-failed")
-		return new AppProblem(
-			"unsupported",
-			`${named} is installed but did not load. Run pancode hub list --kind extension to see why.`,
-		);
-	return null;
-}
-
 export class CliCanceled extends Error {}
 export class CliRunner {
 	private jobs = new Map<AbortController, Promise<unknown>>();
@@ -78,8 +47,6 @@ export class CliRunner {
 			let stdoutBytes = 0,
 				stderrBytes = 0;
 			const chunks: Buffer[] = [];
-			// Retained only for closed-set classification (never echoed raw to callers).
-			let stderrHead = "";
 			let kill: NodeJS.Timeout | undefined;
 			const stop = (error: Error) => {
 				failure ??= error;
@@ -104,7 +71,6 @@ export class CliRunner {
 			});
 			child.stderr.on("data", (chunk: Buffer) => {
 				stderrBytes += chunk.length;
-				if (stderrHead.length < 4096) stderrHead += chunk.toString("utf8").slice(0, 4096 - stderrHead.length);
 				if (stderrBytes > 256 * 1024)
 					stop(new AppProblem("operation_failed", "The pancode command printed more than 256 KiB of errors."));
 			});
@@ -119,18 +85,8 @@ export class CliRunner {
 					reject(failure);
 					return;
 				}
-				// A completed fleet preflight exits 1 for negative evidence and still emits its JSON record; so does a
-				// research report whose recomputed grades disagree with the journal.
-				const recordOnOne = command.kind === "hosts.check" || command.kind === "research.report";
-				if (code !== 0 && !(recordOnOne && code === 1)) {
-					const verb = command.kind.split(".")[0];
-					if (code === 2 && (verb === "arena" || verb === "research")) {
-						const pack = packProblem(verb, stderrHead);
-						if (pack) {
-							reject(pack);
-							return;
-						}
-					}
+				// A completed fleet preflight exits 1 for negative evidence and still emits its JSON record.
+				if (code !== 0 && !(command.kind === "hosts.check" && code === 1)) {
 					reject(
 						new AppProblem(
 							"operation_failed",

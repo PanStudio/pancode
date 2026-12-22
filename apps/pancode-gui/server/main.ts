@@ -31,7 +31,6 @@ import {
 } from "./pancode/http-shims.js";
 import { autoOpenBrowser, focusAppWindow, isSshSession, openApp, startPrivateGui } from "./process-policy.js";
 import { type RelaunchSteps, relaunchWindow } from "./relaunch-model.js";
-import { ArenaService } from "./services/arena.js";
 import { CliRunner } from "./services/cli-runner.js";
 import { ClientRegistry, tailnetDevicesFile } from "./services/clients.js";
 import { ConnectionsService } from "./services/connections-cli.js";
@@ -48,7 +47,6 @@ import { ProblemReportsService } from "./services/problem-reports.js";
 import { ProgramsService } from "./services/programs.js";
 import { ProjectReviewService } from "./services/project-review.js";
 import { ReportsService } from "./services/reports.js";
-import { ResearchService } from "./services/research.js";
 import { SessionService } from "./services/sessions.js";
 import { SettingsService } from "./services/settings.js";
 import { SetupService } from "./services/setup.js";
@@ -390,8 +388,6 @@ export async function main(args = process.argv.slice(2)) {
 	}
 	const cli = new CliRunner(env);
 	const sessions = new SessionService(supervisor, workspaces, reads, cli);
-	const arena = new ArenaService(cli, workspaces, operations, env);
-	const research = new ResearchService(cli, workspaces, operations, env);
 	// The user's turn limit, read at startup and after the app writes it; until the first read the default holds.
 	// A read that fails because the server is already stopping is not news to the user (it followed a --tailnet
 	// refusal with a worker-queue error), so only a read failing while the server runs is reported.
@@ -453,8 +449,6 @@ export async function main(args = process.argv.slice(2)) {
 		review: new ProjectReviewService(cli, workspaces),
 		reports: new ReportsService(cli, workspaces),
 		problemReports: new ProblemReportsService(ops, workspaces),
-		arena,
-		research,
 		evidence: new EvidenceService(reads, cli, workspaces, operations),
 		connections: new ConnectionsService(cli, workspaces, settingsService, operations, supervisor),
 		sessions,
@@ -692,8 +686,6 @@ export async function main(args = process.argv.slice(2)) {
 		await Promise.all([
 			tailnetManager?.stop() ?? Promise.resolve(),
 			supervisor.shutdown(),
-			arena.close(),
-			research.close(),
 			cli.close(),
 			setup.close(),
 			attachments.stopAll(),
@@ -743,7 +735,7 @@ export async function main(args = process.argv.slice(2)) {
 	listen();
 	process.once("SIGINT", onSignal);
 	process.once("SIGTERM", onSignal);
-	// A closed terminal must not orphan detached children such as research campaigns.
+	// A closed terminal must not orphan detached children.
 	process.once("SIGHUP", onSignal);
 	// The background app moves itself to a newer installed PanCode once it is idle, on every upgrade path.
 	if (persistent && values.persistent && !scratch && process.env.NODE_ENV !== "test") {
