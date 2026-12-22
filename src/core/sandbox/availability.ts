@@ -575,3 +575,8 @@ export function sandboxUsable(mode: SandboxMode, availability: SandboxAvailabili
 	if (!availability.available || availability.backend === null) return false;
 	return mode !== "required" || availability.degraded === undefined;
 }
+
+/** Whether launches under `mode` are sandboxed on this host, as a contest, council or review records it. */
+export function sandboxIsolation(mode: SandboxMode): "enforced" | "unenforced" {
+	return mode !== "off" && sandboxUsable(mode, sandboxAvailability()) ? "enforced" : "unenforced";
+}

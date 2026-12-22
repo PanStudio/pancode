@@ -5,6 +5,7 @@
  * `contest.ts`, because a session loads that file and must not reach the host this one boots.
  */
 import type { PancodeSettings } from "../core/config.js";
+import { sandboxIsolation } from "../core/sandbox/availability.js";
 import type { ContestSettings } from "../domains/agentives/index.js";
 import type { PlayRequest } from "./contest.js";
 import { answerContest, contestFacts, contestText, playContest } from "./contest.js";
@@ -52,6 +53,7 @@ async function playInShell(request: PlayRequest): Promise<number> {
 				runEvents: createDispatchRunEventRegistry({ journal: null }),
 				getAgentSpecs: () => agents.listSpecs(),
 				getAutonomy: () => "default",
+				getSandboxIsolation: () => sandboxIsolation(host.settings.safety.sandbox),
 			},
 			stop,
 			words: `pancode ${form}`,

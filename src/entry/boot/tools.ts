@@ -9,7 +9,7 @@ import { readPancodeVersion } from "../../core/package-root.js";
 import type { CatalogRanker } from "../../core/precomputed-rank.js";
 import { protectedResidencyModels } from "../../core/residency-protection.js";
 import { mainRoute } from "../../core/route-layers.js";
-import { sandboxAvailability, sandboxUsable } from "../../core/sandbox/availability.js";
+import { sandboxIsolation } from "../../core/sandbox/availability.js";
 import { mainSandboxEnvPolicy } from "../../core/sandbox/env-scrub.js";
 import { effectiveSettings } from "../../core/settings-layers.js";
 import { sessionTelemetryContext } from "../../core/telemetry/context.js";
@@ -435,10 +435,7 @@ export function registerBootTools(input: BootToolsInput) {
 		// level admission runs at, so the main agent's grants to workers agree
 		// with the approval surface (contained yolo reads as default there).
 		getAutonomy: resolveEffectiveAutonomy,
-		getSandboxIsolation: () => {
-			const mode = config?.get().safety.sandbox ?? "auto";
-			return mode !== "off" && sandboxUsable(mode, sandboxAvailability()) ? "enforced" : "unenforced";
-		},
+		getSandboxIsolation: () => sandboxIsolation(config?.get().safety.sandbox ?? "auto"),
 		getAdmissionAutonomy: resolveAdmissionAutonomy,
 		// Pass on every surface so headless and ACP get agent-started background commands too; an unfired key control is a
 		// no-op (#58).
