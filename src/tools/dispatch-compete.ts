@@ -1038,7 +1038,9 @@ async function pickCompeteWinner(
 		return finishOutcome(null, detail);
 	};
 	if (candidateRuns.every((run) => isPipelineStepFailure(run.receipt)))
-		return noWinner("every candidate builder failed; nothing to judge");
+		return noWinner(
+			contest === undefined ? "every candidate builder failed; nothing to judge" : "no coder finished a change",
+		);
 	if (contest?.pick === "vote") {
 		const unjudged = finishOutcome(null);
 		round.boardOutcome = "succeeded";
@@ -1395,6 +1397,8 @@ export async function runCompete(input: CompeteInput): Promise<CompeteOutcome> {
 					? "enforced"
 					: "unenforced"
 				: observedIsolation;
+			// A coder's own time limit is the contest's: one that ran into it was cut off with the round, it did not fail.
+			if (contest !== undefined && deadlineAt !== undefined && Date.now() >= deadlineAt) requestStop(timeoutStop);
 			const stoppedCandidates = stoppedOutcome(round);
 			if (stoppedCandidates !== null) return stoppedCandidates;
 			const captured = await captureCompeteCandidates({

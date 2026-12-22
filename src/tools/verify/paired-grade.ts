@@ -99,6 +99,12 @@ export function gainMoves(gain: PairedGain, minGain = MIN_GAIN): boolean {
 	return moves || gain.high - gain.low > 2 * minGain;
 }
 
+/** The smallest gain, in whole percent, that {@link gainMoves} would have found this measurement steady enough for. */
+export function steadyGainPercent({ median, low, high }: PairedGain): number {
+	const beyondMedian = low > 0 || high < 0 ? Math.floor(Math.abs(median) * 100) + 1 : 1;
+	return Math.max(beyondMedian, Math.ceil((high - low) * 50));
+}
+
 export function formatGain({ median: middle, low, high }: PairedGain): string {
 	const percent = (value: number): string => `${value >= 0 ? "+" : ""}${(value * 100).toFixed(1)}%`;
 	return `${percent(middle)} (95% ${percent(low)} to ${percent(high)})`;

@@ -39,7 +39,14 @@ import { competeErrorMessage, runCompete } from "./dispatch-compete.js";
 import { dispatchRoleFacts } from "./dispatch-gate-runs.js";
 import { currentProcessLease, ownerIsAlive } from "./process-lease.js";
 import { measureCommitsInTurn, sweepStaleMeasureCheckouts } from "./verify/measure-commit.js";
-import { formatGain, gainMoves, PAIRED_TRIALS, type PairedGain, pairedGain } from "./verify/paired-grade.js";
+import {
+	formatGain,
+	gainMoves,
+	PAIRED_TRIALS,
+	type PairedGain,
+	pairedGain,
+	steadyGainPercent,
+} from "./verify/paired-grade.js";
 import { git, gitFailureReason } from "./worktree-git.js";
 
 type ContestLimits = Pick<ContestSettings, "deadlineAt" | "costCapUsd">;
@@ -421,11 +428,9 @@ async function runRounds(
 			// A number that moves on its own would reward noise in every round.
 			const still = await compare(start);
 			if (gainMoves(still, settings.minGain)) {
-				let steady = 1;
-				while (gainMoves(still, steady / 100)) steady += 1;
 				stop = {
 					reason: "noisy-measure",
-					detail: `the first commit against itself measured ${formatGain(still)}, steady enough only for --min-gain ${steady}%`,
+					detail: `the first commit against itself measured ${formatGain(still)}, steady enough only for --min-gain ${steadyGainPercent(still)}%`,
 				};
 				next = Number.POSITIVE_INFINITY;
 			}

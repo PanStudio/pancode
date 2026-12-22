@@ -219,7 +219,7 @@ function candidateLines(facts: RoundFacts, view: ContestView): string[] {
 			...(each.failed !== undefined
 				? [`${each.failed === "candidate" ? "did not finish" : `failed the check ${each.failed}`}, so it cannot win`]
 				: []),
-			...(facts.state === "vote" && each.commit !== undefined && each.base !== undefined
+			...(view.settings.form === "arena" && each.commit !== undefined && each.base !== undefined
 				? [`git diff ${each.base.slice(0, 12)} ${each.commit.slice(0, 12)}`]
 				: []),
 		];
@@ -242,7 +242,7 @@ export function stateLine({ id, state, detail, rounds }: ContestFacts, words: st
 		case "canceled":
 			return `canceled; go on with: ${resume}`;
 		case "deadline":
-			return `out of time; go on with: ${resume} --max-time 30m`;
+			return `out of time${detail === undefined ? "" : `: ${detail}`}; go on with: ${resume} --max-time 30m`;
 		case "cost-cap":
 			return `reached its cost cap; go on with: ${resume} --max-cost-usd <a higher amount>`;
 		case "failed":
@@ -404,7 +404,8 @@ export async function playContest(
 			const view = readContest(id);
 			if (view?.stop === undefined && view?.rounds.length === told) {
 				const verb = request.act === "resume" ? "goes on" : "started";
-				const next = `round ${told + 1} of ${view.settings.rounds} is running`;
+				const next =
+					told < view.settings.rounds ? `round ${told + 1} of ${view.settings.rounds} is running` : "the result is measured";
 				on({ type: "progress", text: `${id} ${verb}; ${next}` });
 			}
 			for (const round of view?.rounds.slice(told) ?? []) {
