@@ -1,59 +1,45 @@
-# Research campaigns and the arena
+# Arena and climb
 
-PanCode has two ways to compare work by evidence instead of by impression:
+Give one task to several models, or to one model several times, and keep the best result on a branch. Both commands work
+in rounds. In a round, 1 to 4 coders get the same task, each in its own copy of the project, and a winner is picked.
 
-- **`pancode research`** improves one measured number in your project, such as wall time, an error or a score. It
-  runs PanCode's own agent again and again and keeps a change only when the measurement shows a real improvement and every
-  correctness check still passes. It is the bundled first-party `extension:research` pack (`pancode hub install extension:research`); its
-  [README](../../hub/packs/extensions/research/README.md) is its reference.
-- **`pancode arena`** gives one prompt to 2 to 4 connection/model pairs side by side. You see their answers and diffs
-  without knowing which model produced which, vote, and get standings from your votes. It is the bundled first-party
-  `extension:arena` pack (`pancode hub install extension:arena`); its [README](../../hub/packs/extensions/arena/README.md) is its guide.
+- **Arena** (`/arena`, `pancode arena`) has 2 to 4 coders. Every round starts from the same commit. You pick the winner
+  without knowing who built what, or a judge or a check picks.
+- **Climb** (`/climb`, `pancode climb`) improves one number. Every round starts from the last winner. A change stays only
+  when the number really improves and every gate passes.
 
-Research works headless with `--json`. It builds on the project verifier catalog, `.pancode/verifiers.yaml`
-(see [Project quality policies](quality-policy.md)), and runs every agent as a normal `pancode run` in a Git worktree,
-so the same safety policy, cost accounting and run evidence apply, and your checkout is never edited. Every flag is
-listed in [Commands and modes](commands-and-modes.md); this page explains how to use them and how they decide.
+Neither touches your checkout. In a session both run beside the chat. The words after the command are the same in a
+session and in a shell, and `pancode arena --help` and `pancode climb --help` list them all.
 
-## Quick start
-
-To improve a number, declare a check that prints it as JSON in
-`.pancode/verifiers.yaml` ([below](#declare-the-objective-and-the-gates)),
-commit it, then run
-`pancode research start --check <id> --metric <key> --direction min --max-iterations 3`.
-A kept change lands on the branch `pancode/research/<id>`, never on yours.
+<!-- LATER: the terminal screen for /arena and /climb goes here. -->
+<!-- LATER: the web app page for /arena and /climb goes here. -->
 
 ## When to use which
 
 | You want to | Use |
 | --- | --- |
-| Make code faster, or move any numeric metric, without breaking an answer | `research start` |
-| Know whether a gain is real or measurement noise | `research start` (its A/A check and bootstrap interval), then `research report` |
-| Pick a model or connection for a kind of task in your own repository | `arena run`, then `arena vote` and `arena standings` |
-| See how two models approach the same bug before trusting either | `arena run --check <id>` |
+| Make something faster, smaller or more accurate, and a command can measure it | `climb` |
+| Compare models on your own code before you choose one | `arena`, then `arena standings` |
+| Get a second or third attempt at a change you judge by reading | `arena` |
+| Take the best number out of several attempts, once | `arena --pick check` |
 
-Neither judges quality with a model. Research decides from your checks and the measurements. The arena records your
-vote and never grades a contender.
+## Before you start
 
-## Research: a verified hill climb
-
-### Declare the objective and the gates
-
-The objective is one key of the JSON a check prints. Correctness is a separate check that must pass on every candidate.
-Commit `.pancode/verifiers.yaml` so that each research worktree contains it:
+Every round starts from a commit, so commit your work first. A **check** is a command that `.pancode/verifiers.yaml`
+declares. A **gate** is a check that every change must pass to win. Commit that file and the files it names too:
 
 ```yaml
 version: 2
 checks:
   - id: bench
-    description: Wall time of stats.py on 3000 values (min is better)
+    description: Time of summary() on a fixed input
     kind: command
     command: [python3, bench.py]   # prints {"wall_ms": 12.3}
     cwd: .
     timeoutMs: 60000
     tags: [benchmark]
   - id: correct
-    description: stats.py answers match the reference on a holdout input
+    description: summary() still gives the reference answers
     kind: numeric-compare
     command: [python3, check.py]
     reference: tests/reference/stats.json
@@ -63,192 +49,93 @@ checks:
     tags: [correctness]
 ```
 
-A `perf-budget` check works as an objective too: its `wall_ms` falls back to the measured duration. A `reproduce` check
-cannot be an objective, but it can be a gate.
+A check that measures prints one JSON object, and `--metric` names the key to read. All fields are in
+[Project verifier catalog](tool-usage.md#project-verifier-catalog).
 
-A sweep check (one with `runs: <directory>`, see [Project verifier catalog](tool-usage.md#project-verifier-catalog)) takes one run at a
-time, as `verify` does. `--check <sweep>/<run>` optimizes the metric of that run, and `--gate <sweep>/<run>` gates on
-it; the run directory is appended to the check's command and is protected like every other file the check names. A
-bare sweep id is refused as the objective, with the runs it holds listed, and as a `--gate` it gates on every run
-directory present when the campaign opens, each recorded as its own `<sweep>/<run>` gate. Each worktree starts from
-`HEAD`, so a run directory that is not committed, or has uncommitted changes, is refused when the campaign opens.
+`pancode models` lists the names `--coder` takes. A shell cannot show the approval card for a model you pay for by the
+token, so set `safety.meteredCalls: allow` first ([Metered API calls](sandbox-and-safety.md#metered-api-calls)).
 
-Install what the checks need in the project before the campaign starts, not through the agent. Each candidate is
-measured and gated as its commit plus the environment its worktree had before the agent ran, such as installed
-dependencies or build output a checkout step leaves. PanCode creates the worktree with no repository hook, so a
-`post-checkout` hook does not run there; a smudge filter does. The worktrees sit under `.pancode/worktrees/` inside
-the project, so a `node_modules` there resolves from them. That environment is read-only to the agent: a file added,
-removed or changed inside it rejects the candidate unmeasured as `protected` ("changed the pre-agent environment").
-Anything else the agent leaves untracked or ignored, a fresh install or a check's output included, is removed before
-measuring, and the checks recreate their own output.
-
-### Run a campaign
+## Example: an arena
 
 ```bash
-pancode research start --check bench --metric wall_ms --direction min \
-  --max-iterations 5 --gate correct --scope stats.py --max-wall-minutes 30 \
-  --goal "make stats.py faster without changing any answer"
+pancode arena "Make summary() in stats.py easier to read without changing any answer" \
+  --coder openai/gpt-5.5 --coder anthropic/claude-opus-5-6 --gate correct
 ```
 
-`--max-iterations` is required. Add `--max-cost-usd` for a spend cap and `--connection` with `--model` to choose the agent's
-model; name both or neither. The campaign prints one line per step and ends with a summary:
-
-```text
-A/A: inconclusive (too few trials to judge the noise; raise --trials); inconclusive, median delta <delta>, 95% CI [<low>, <high>]
-  it-0001  ratcheted; improved, median delta <delta>, 95% CI [<low>, <high>]; gates correct pass; cost unknown
-  it-0002  not-improved; unchanged, median delta <delta>, 95% CI [<low>, <high>]; gates correct pass; cost unknown
-stopped: max-iterations: ran 2 of 2 iterations
-```
-
-The improved code is on the branch `pancode/research/<id>`. Review it and merge it yourself:
+When the round ends, PanCode shows the changes as A and B, each with its size and a `git diff` command that prints it.
+Read them, then vote with a letter, `tie` or `none`:
 
 ```bash
-git log --oneline pancode/research/<id>
-git diff HEAD pancode/research/<id>
+pancode arena vote <id> A
 ```
 
-### How a change is judged
+Now it says who built which, and the winner is on a branch. `pancode arena standings` ranks the coders by the rounds they
+won in this repository. With `--rounds`, a session takes your vote on a round while the next one runs. An arena started
+from a shell takes votes once all its rounds are done.
 
-1. **A/A check.** Before the first iteration, the base is measured against itself with the same number of trials. If
-   that already looks like a change, the measurement is too noisy to trust, and the campaign stops unless you pass
-   `--allow-noisy`. The A/A line reads `quiet` only when the two medians stay inside `--min-improvement`. A larger
-   move whose interval still spans zero reads `inconclusive (too few trials to judge the noise; raise --trials)`, and
-   the campaign goes on.
-2. **Agent run.** Each iteration runs `pancode run` at the campaign's `--autonomy` (`default` unless you choose
-   `yolo`), with dispatch off, in a fresh worktree at the current best commit, and with a `--timeout` of the wall time left. The agent is told the objective, the
-   gates, the scope and what earlier iterations tried.
-3. **Rules before measuring.** The change is archived without measuring when it:
-   - is a no-op;
-   - repeats an earlier tree;
-   - touches a protected path (the verifier catalog, every file the checks name including the executable, and the
-     symlinks on the way to them);
-   - changes a file outside `--scope`. Scope globs match dot segments too, so `**` covers `.github/` and `**/*.yml`
-     covers `.github/workflows/ci.yml`.
-4. **Measurement.** Base and candidate run in interleaved pairs (`--trials`, default 5). The change counts as improved
-   only when two conditions hold:
-   - the median moves by at least `--min-improvement` (default 5%) in the right direction;
-   - a seeded bootstrap 95% interval (2,000 resamples) excludes zero.
-5. **Gates.** Every `--gate` check, and a `numeric-compare` objective itself, must pass in the candidate's worktree.
-   The objective and every gate, on the base and on the candidate, run as the `verify` tool runs them, under the host
-   verification sandbox rooted at their worktree: credentials and secret files are hidden and writes stay in the worktree,
-   the scratch roots and package caches. `safety.sandbox: off` runs them bare, as does `auto` on a host with no backend;
-   `required` without a backend refuses them.
-6. **Ratchet.** A kept change moves `pancode/research/<id>` by compare-and-swap. If that fails because the ref moved, the
-   change is archived as `ratchet-lost`. Your checked-out branch is never touched.
+`--pick judge` lets a model choose. It is not told who built what, and it runs on the route of your `verifier` agent.
+`--pick check` takes the best number: it measures each change once, and a judge settles a tie. It does not ask whether the
+winner beats the code you started from. A climb does.
 
-### Budgets and stopping
-
-- `--max-iterations`, `--max-wall-minutes` and `--max-cost-usd` are hard stops. The wall deadline also cuts off the
-  agent run in flight; a measurement or gate already running finishes within its check's `timeoutMs`, and nothing
-  graded after the deadline is kept. One start or resume runs at most 23 hours 55 minutes, then stops so `resume` can
-  continue it.
-- Spend is summed from each run's cost. **Unknown spend is never counted as zero.** With `--max-cost-usd` and without
-  `--allow-unpriced`, one unpriced run stops the campaign as `budget-unenforceable`. Local and gateway models without a
-  price are unpriced.
-- Ctrl-C, SIGTERM and SIGHUP stop the agent run, journal the stop and remove the worktrees. The exit codes are 130, 143
-  and 129.
-
-### Unattended campaigns with contained yolo
-
-`--autonomy yolo` runs each agent as [contained yolo](../architecture/safety-model.md#contained-and-unconfined) inside
-its iteration worktree. The OS sandbox, the safety judge and your autonomous caps (`safety.limits.autonomous*`) stay on.
-A call that would need you is refused back to the agent instead of waiting, so a campaign never stalls on a prompt
-nobody is there to answer. Each refused call is kept in the journal as an open decision, and `research status` and
-`research report` list them under "open decisions left for you". A run that its caps or the judge paused is archived as
-`agent-failed`. The campaign records its autonomy in `campaign.json`.
-
-Research refuses `--autonomy yolo` with exit 2, before anything opens, when your settings choose unconfined yolo
-(`safety.yoloConfinement: unconfined`) and as root outside a container, the same as `pancode run`.
-
-### Read and check a campaign
+## Example: a climb
 
 ```bash
-pancode research list
-pancode research status            # the latest campaign
-pancode research report <id>       # regrade every verdict from the raw samples
+pancode climb "Make summary() in stats.py faster without changing any answer" \
+  --check bench --metric wall_ms --direction min --rounds 5 --gate correct --max-time 30m
 ```
 
-`research report` regrades the A/A check and every measured iteration from the stored samples with the recorded seed. It
-exits 1 when any grade disagrees with the journal, so a campaign can be audited after the fact. In a session,
-`/research` opens the same campaigns and timelines in a panel.
+Without `--coder`, the model your `coder` agent uses makes every attempt. With several, they compete in each round. A
+round that keeps nothing is normal: the next one starts from the same commit.
 
-### Resume a stopped campaign
+## How a climb judges a change
 
-```bash
-pancode research resume <id>
-```
+1. **The base is measured against itself first.** If that already looks like a change, the number moves on its own and
+   the climb stops before round 1. Make the check steadier, or ask for a larger `--min-gain`.
+2. **The base and the changes are measured in turn,** several times, each time in a fresh copy. A busy machine then slows
+   all of them, not one.
+3. **The gain must be large enough and hold up.** The middle gain must reach `--min-gain`, 5% unless you say otherwise.
+   The spread of the gains must also rule out no gain at all.
+4. **Every gate must pass** on the committed change, in a clean copy. If several changes qualify, the largest gain wins.
+<!-- LATER: "A winner is measured a second time before it is kept." goes here once the code does it. -->
 
-`research resume` picks a campaign up where its journal ends: one you stopped, one the wall budget or an error ended, or
-one whose process died. The spec and budget stay the same, and the iterations, spend and wall time already used count
-against it. The A/A check is not run again; the objective runs once on the best commit and every gate runs there too, so
-the output the checks create is known before the next iteration commits. An iteration no run finished is archived as
-`interrupted`, and the journal gets a `resumed` event. Resume is refused while another process runs the campaign
-(`.pancode/data/research/<id>/run.lock`), when its A/A check called a change, when its budget is already spent, and when
-something other than the campaign moved `pancode/research/<id>`.
+At the end the result is measured against the commit you started from, and that gain is the one to quote.
 
-Research also writes to the [claims ledger](../architecture/evidence-and-memory.md#claims-ledger):
-- Judged gates (`numeric-compare`, `reproduce`) append claims.
-- Each measured iteration records the agent's hypothesis and prediction.
-- The research verdict itself (supported, refuted or inconclusive) comes from the grade and is kept in the journal.
+In both commands, a change to a file that a check names cannot win. Tests and their configuration are taken from the
+commit you started from, so a coder cannot loosen them.
 
-## Arena
+## Limits on time and money, cancel, resume
 
-`pancode arena run`, `show`, `vote`, `list` and `standings` come from the bundled `extension:arena` pack. Install it with
-`pancode hub install extension:arena` and remove it with `pancode hub remove extension:arena`. Its
-[README](../../hub/packs/extensions/arena/README.md) covers running a match, voting blind, standings, storage under
-`.pancode/data/arena/`, limits and exit codes.
-
-## In the GUI
-
-The Research page browses a project's campaigns with their iteration timeline, regrades one, and starts or stops a
-campaign, one per project at a time. See [Graphical application](gui.md#research-page).
-
-## Model campaigns
-
-`pancode campaign run` answers a third question: how does one seeded project, driven the same way, go on each of
-several models? It is unrelated to the research campaigns above. It comes from the bundled `extension:campaign` pack.
-Install it with `pancode hub install extension:campaign` and remove it with `pancode hub remove extension:campaign`.
-Its [README](../../hub/packs/extensions/campaign/README.md) covers the roster and answers files, how each entry runs in
-its own copy and home, the report, storage under the `--out` directory, limits and exit codes.
-
-## Where things are stored
-
-| What | Where |
+| You want to | Do this |
 | --- | --- |
-| Research campaigns | `.pancode/data/research/<id>/` at the top of the repository: `campaign.json` (the frozen spec, checks with their digest, seed and PanCode version), `journal.jsonl`, `samples/`, `slate.json` and, while a run holds it, `run.lock` |
-| Research worktrees | Under `.pancode/worktrees/ext-research/`, removed after grading unless `--keep` |
-| Research results | The branch `pancode/research/<id>` |
+| Stop at a time | `--max-time 30m`. Coders that are still running are stopped. |
+| Stop at an amount spent | `--max-cost-usd 5`. No new coder starts after it. A model without a known price is refused. |
+| Cancel | `/arena cancel <id>` or `/climb cancel <id>` in the session, Ctrl+C in a shell. Leaving the session cancels too. |
+| Go on | `resume <id>`. The round that was cut off runs again from its start. |
+| Look back | `list`, or `show <id>` |
 
-The full list is in [Artifact placement](../architecture/artifact-placement.md).
+On `resume`, `--max-time` gives that much time from now. `--max-cost-usd` is the new total, with what was already spent
+counted in. Resume is refused when a check changed since the start, and when the arena or climb is finished.
 
-## Limits
+The exit codes are in [Exit codes and machine output](exit-codes-and-output.md).
 
-- Research optimizes one metric of one check, or of one run of a sweep, at a time and runs one candidate per
-  iteration. It does not run candidates in parallel. `research resume` keeps the campaign's budget; it cannot raise it.
-- `--autonomy yolo` is contained yolo only. Research never runs unconfined yolo. Each agent run is launched with `PANCODE_YOLO_CONFINEMENT=contained`, so it stays contained even if your settings turn unconfined while the campaign runs. The pin also reaches every `pancode` such a run starts from bash, and setting it to another value does not widen it.
-- Started from the bash of a session below yolo (`PANCODE_AUTONOMY_CEILING` is set), `--autonomy yolo` is refused with exit 2: a delegated run never gets more autonomy than its dispatcher.
-- The runs an extension starts, arena contenders and model campaign entries among them, do not inherit your whole
-  environment. Each gets the safe command variables (`PATH`, `HOME`, `USER`,
-  `LANG`, `TMPDIR`, the XDG base dirs), PanCode's own `PANCODE_*`, `LC_*`, `TERM`, `SHELL`, `TZ`, `NODE_OPTIONS`, proxy
-  and CA variables, git author and committer names and emails, and the names in `safety.sandboxPassEnv`. From the credentials it
-  gets only its own connection's: the connection's `auth.apiKeyEnvVar`, its runtime's default key variable, and that runtime's
-  own variables (`CLAUDE_CONFIG_DIR` and the Anthropic selectors for `claude-code`, also every `ANTHROPIC_*` and
-  `CLAUDE_CODE_*` for `claude-sdk`; `CODEX_HOME` for `codex-cli`; `OPENCODE_CONFIG*` and the keys its config names for
-  `opencode-cli`; `PI_CODING_AGENT_DIR` for `pi-cli`; `COPILOT_*`, `GH_HOST`, `GH_CONFIG_DIR` and the D-Bus address for
-  `copilot-sdk`; the Google key, project and credentials file for `google`). It loses
-  everything else: other connections' keys, `GITHUB_TOKEN`/`GH_TOKEN`, `SSH_AUTH_SOCK`, cloud logins its runtime does not
-  read, `HERDR_*`, `DISPLAY`, `EDITOR`, and toolchain variables such as `VIRTUAL_ENV`. Add a name it needs to
-  `safety.sandboxPassEnv`.
-- A research measurement is only as good as its check. Run `research report` and look at the A/A line before you trust
-  a gain.
+## Where the result is
 
-## Exit codes
+A climb leaves one branch, `pancode/climb/<id>`. An arena leaves one for each round with a winner,
+`pancode/arena/<id>/<round>`. `show <id>` prints the branch and the command that takes it:
 
-| Command | 0 | 1 | 2 | Signals |
-| --- | --- | --- | --- | --- |
-| `research start`, `research resume` | A budget cap ended the campaign | An error, a noisy A/A check, unenforceable spend, the 23 hour 55 minute stop, or a refused resume | Usage, unconfined yolo, or the pack not installed | 130 SIGINT, 143 SIGTERM, 129 SIGHUP |
-| `research report` | Every regrade agrees with the journal | A regrade disagrees, or the campaign is missing | Usage | |
-| `research status`, `research list` | Done | The campaign is missing | Usage | |
+```bash
+git merge pancode/climb/<id>
+```
 
-Implementation: the `extension:research` pack's [runtime](../../hub/packs/extensions/research/runtime/extension.ts),
-with its command line in [cli.ts](../../hub/packs/extensions/research/runtime/cli.ts).
+Read the change first with `git diff HEAD...pancode/climb/<id>`.
+
+## What it cannot do for you
+
+- **Code that prints its own number can win.** The measured code runs inside your check, so it can print a better number
+  than it earned. Use a gate you trust, and read the change before you merge it. A climb without a gate keeps a change
+  that breaks the code when its number improves, and warns you at the start.
+- **A cost limit can be passed a little.** Coders that are running when it is reached finish, and so does the judge.
+- **With the sandbox off, nothing holds measured code back.** With `safety.sandbox: off`, or on a machine without a
+  sandbox, checks run changed code with your own rights. See [Sandbox and safety](sandbox-and-safety.md).
+- **One round is one opinion.** Standings say something only after many rounds.
+- **One number at a time.** A climb does not see what the number leaves out, so put that in a gate.

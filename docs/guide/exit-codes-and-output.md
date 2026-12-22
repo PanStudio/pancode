@@ -44,6 +44,8 @@ A run that left its evidence obligation unmet is the one exception to "no automa
 | `telemetry share` | `0` archive written or previewed, `1` nothing to share or failure, `2` usage, `--send` (disabled in this build), or non-TTY without scope ([telemetry-share.ts](../../src/cli/telemetry-share.ts)). |
 | `telemetry import` | `0` placed or identical already present, `1` failed verify / unreadable / differing scope, `2` usage ([telemetry-share.ts](../../src/cli/telemetry-share.ts)). |
 | `telemetry consent`, `prune` | `0` success, `1` failure, `2` usage ([telemetry.ts](../../src/cli/telemetry.ts)). |
+| `arena`, `climb`, and their `resume` | `0` every round ran, also when nothing was kept, `1` it failed or the number was too noisy to start, `2` usage or refused before it started, `4` the cost limit, `124` the time limit, `129`/`130`/`143` signal ([contest.ts](../../src/cli/contest.ts)). |
+| `arena vote\|show\|list\|standings`, `climb show\|list` | `0` done, `1` refused or not found, `2` usage ([contest.ts](../../src/cli/contest.ts)). |
 | `fleet wait` | The root's own exit code once it seals, `1` when its owner died unsealed, `2` usage, `75` when `--timeout` expires with the fleet still live ([fleet-wait.ts](../../src/cli/fleet-wait.ts)). |
 | `fleet cancel` | `0` sealed now or already, `1` the cancel failed or nothing matched, `2` usage, `75` accepted but still settling ([fleet-cancel.ts](../../src/cli/fleet-cancel.ts)). |
 | `fleet verify --exit-code` | `0` verified, `1` failed or unavailable, `75` pending ([fleet-verify.ts](../../src/cli/fleet-verify.ts)). |
@@ -193,6 +195,7 @@ Dispatched workers obey `fleet.permissions.mode` (`judge` default, `deny`, `main
 | `schema <name>` | none | The JSON Schema (draft 2020-12) for `run-result`, `run-events`, `task`, `help` or `fleet-result` ([schema.ts](../../src/cli/schema.ts)). |
 | `config get\|set\|unset` | `--json` | `{ version, path, scope, value, source, file }` for `get`, `{ version, path, scope, value, file }` for `set`, `{ version, path, scope, removed, file }` for `unset`. |
 | `run --agent` | `--output-format json\|stream-json` | NDJSON worker stream (`stream-json`) ending with the `run_end` envelope, or that envelope alone (`json`). |
+| `arena`, `climb`, and their `show`, `vote` and `resume` | `--json` | One contest: `{ version, id, form, state, detail?, task, pick, score?, gates, start, roundsPlanned, rounds, branch?, gain?, spentUsd }`, with `exitCode` when it ran rounds. A round that waits for your vote names no model. `list` prints `{ version, contests }` and `arena standings` prints `{ version, coders, waiting }`. |
 | `doctor` | `--json` | `{ ok, fix, deep, findings: [{ ok, name, level, detail }] }`. |
 | `upgrade`, `reset`, `uninstall` | `--json` | `{ command, title, method?, status ("success"\|"skipped"\|"dry-run"\|"error"), items, steps, warnings, errors, advice, summary? }` ([install-presenter.ts](../../src/cli/install-presenter.ts)). |
 | `session list` | `--json` | `{ stateDir, staleAfterMs, sessions: [{ ..., attachAvailable, ageMs, skewMs, state }], malformed, clockOffsetMs }` ([session.ts](../../src/cli/session.ts)). |

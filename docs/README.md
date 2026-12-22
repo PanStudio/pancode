@@ -130,6 +130,7 @@ in your browser.
 | Source labels, approved destinations, worker admission, and refusal recovery | [Information Flow](guide/information-flow.md) |
 | What System One sends, where it can only tighten, and what it cannot tell you | [System One](guide/system-one.md) |
 | Required checks by changed path, fresh verification snapshots, and completion findings | [Project Quality Policies](guide/quality-policy.md) |
+| One task for several models with a blind vote, or one number improved round by round | [Arena and Climb](guide/research-and-arena.md) |
 | The `/views` artifact viewer | [Observability](architecture/observability.md#views) |
 | Run evidence assessments, findings, reviewed memory, forget and undo, decisions journal, and idle upkeep | [Evidence and Memory](architecture/evidence-and-memory.md) |
 | Telemetry events, per-scope journals, capture modes and consent, objects, seals and bundles, verify, share and import, retention, and the read model | [Telemetry](architecture/telemetry.md) |
