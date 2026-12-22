@@ -216,10 +216,18 @@ export function buildBwrapInvocation(
 		const aliased = aliasUnderTmp(entry);
 		if (aliased !== null) args.push("--ro-bind-try", entry, aliased);
 	}
-	for (const entry of uniquePaths(spec.gitWritablePaths)) {
+	const lateWritable = uniquePaths(spec.gitWritablePaths);
+	for (const entry of lateWritable) {
 		args.push("--bind-try", entry, entry);
 		const aliased = aliasUnderTmp(entry);
 		if (aliased !== null) args.push("--bind-try", entry, aliased);
+	}
+	// What is read-only inside a late writable directory, such as a scratch checkout's `.git` file, stays read-only.
+	for (const entry of innerReadOnly) {
+		if (!lateWritable.some((root) => isStrictDescendant(entry, root))) continue;
+		args.push("--ro-bind-try", entry, entry);
+		const aliased = aliasUnderTmp(entry);
+		if (aliased !== null) args.push("--ro-bind-try", entry, aliased);
 	}
 	const vanishableSpans: string[] = [];
 	const pushMask = (mask: SandboxMaskedPath, targetPath: string): void => {

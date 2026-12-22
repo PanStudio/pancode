@@ -307,6 +307,8 @@ export async function withCleanCommitCheckout<T>(
 						...baseSandbox,
 						readOnlyPaths: [...new Set([...baseSandbox.readOnlyPaths, ...sharedDeps.readOnlyRoots])],
 						extraReadableRoots: [...new Set([...(baseSandbox.extraReadableRoots ?? []), ...sharedDeps.readOnlyRoots])],
+						// The checkout lies inside the project, which is read-only from here on.
+						lateWritableRoots: [...(baseSandbox.lateWritableRoots ?? []), checkoutPath],
 					};
 		const env = sharedDeps.sharedVenv ? { UV_OFFLINE: "1", UV_NO_SYNC: "1" } : undefined;
 		return await fn({
