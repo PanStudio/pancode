@@ -38,6 +38,8 @@ export class ContestService {
 	private readonly own = new Map<string, Pick<Contest, "operationId" | "deadlineAt" | "costCapUsd">>();
 	private readonly facts = new Map<string, { seq: number; at: number; value: ContestFacts }>();
 	private readonly sizes = new Map<string, ContestCoder["size"]>();
+	private readonly asked = new Map<string, Promise<unknown>>();
+	private lanes: [Promise<unknown>, Promise<unknown>] = [Promise.resolve(), Promise.resolve()];
 	constructor(
 		private readonly reads: WorkerHost,
 		private readonly runner: CliRunner,
@@ -45,13 +47,25 @@ export class ContestService {
 		private readonly operations: OperationRegistry,
 	) {}
 
+	/** Pages that ask the same at once share the answer, and two commands run at a time, so other pages find a free place. */
+	private ask(command: CliCommand, path: string): Promise<unknown> {
+		const key = JSON.stringify([path, command]);
+		const known = this.asked.get(key);
+		if (known !== undefined) return known;
+		const [next, other] = this.lanes;
+		const answer = next.then(() => this.runner.run(command, path)).finally(() => this.asked.delete(key));
+		this.lanes = [other, answer.catch(() => undefined)];
+		this.asked.set(key, answer);
+		return answer;
+	}
+
 	async list(workspaceId: string): Promise<{ contests: ContestSummary[] }> {
 		const { path } = await this.workspaces.get(workspaceId);
 		const lists = await Promise.all(
 			(["arena", "climb"] as const).map(async (form) =>
 				projected(
 					FactsList,
-					await this.runner.run({ kind: "contest.list", form }, path),
+					await this.ask({ kind: "contest.list", form }, path),
 					"unavailable",
 					`PanCode returned an invalid ${form} list.`,
 				),
@@ -72,8 +86,15 @@ export class ContestService {
 
 	async show(workspaceId: string, id: string): Promise<Contest> {
 		const { path } = await this.workspaces.get(workspaceId);
-		const live = (await this.reads.call("contest.read", { kind: "rounds", id })) as ContestLive;
-		const facts = await this.read(path, id, live.seq);
+		const live = await this.live(id);
+		return this.contest(path, live, await this.read(path, id, live.seq));
+	}
+
+	private async live(id: string): Promise<ContestLive> {
+		return (await this.reads.call("contest.read", { kind: "rounds", id })) as ContestLive;
+	}
+
+	private async contest(path: string, live: ContestLive, facts: ContestFacts): Promise<Contest> {
 		const rounds: Contest["rounds"] = [];
 		for (const [index, { candidates, ...round }] of facts.rounds.entries()) {
 			const seen = live.rounds[index]?.coders ?? [];
@@ -89,7 +110,7 @@ export class ContestService {
 		const { detail, ...rest } = facts;
 		// Why a contest failed may name a model, and a round of it may still wait for a vote.
 		const open = facts.rounds.some(({ state }) => state === "vote");
-		return { ...rest, ...(detail !== undefined && !open ? { detail } : {}), rounds, ...this.own.get(id) };
+		return { ...rest, ...(detail !== undefined && !open ? { detail } : {}), rounds, ...this.own.get(facts.id) };
 	}
 
 	async work(workspaceId: string, id: string, round: number, coder: string): Promise<ContestWork> {
@@ -112,15 +133,16 @@ export class ContestService {
 
 	async standings(workspaceId: string): Promise<ContestStandings> {
 		const { path } = await this.workspaces.get(workspaceId);
-		const raw = await this.runner.run({ kind: "contest.standings" }, path);
+		const raw = await this.ask({ kind: "contest.standings" }, path);
 		return projected(ContestStandings, raw, "unavailable", "PanCode returned invalid standings.");
 	}
 
 	async vote(workspaceId: string, id: string, vote: ContestVote): Promise<Contest> {
 		const { path } = await this.workspaces.get(workspaceId);
-		await this.runner.run({ kind: "contest.vote", id, ...vote }, path);
+		const voted = await this.ask({ kind: "contest.vote", id, ...vote }, path);
 		this.facts.delete(id);
-		return this.show(workspaceId, id);
+		const facts = projected(ContestFacts, voted, "operation_failed", "PanCode returned an invalid contest.");
+		return this.contest(path, await this.live(id), facts);
 	}
 
 	start(workspaceId: string, request: ContestStart, key: string): Promise<string> {
@@ -174,7 +196,7 @@ export class ContestService {
 	private async read(path: string, id: string, seq?: number): Promise<ContestFacts> {
 		const known = this.facts.get(id);
 		if (known !== undefined && (seq ?? known.seq) === known.seq && Date.now() - known.at < FACTS_MS) return known.value;
-		const raw = await this.runner.run({ kind: "contest.show", form: formOf(id), id }, path);
+		const raw = await this.ask({ kind: "contest.show", form: formOf(id), id }, path);
 		const value = projected(ContestFacts, raw, "unavailable", "PanCode returned an invalid contest.");
 		if (seq !== undefined) this.facts.set(id, { seq, at: Date.now(), value });
 		return value;

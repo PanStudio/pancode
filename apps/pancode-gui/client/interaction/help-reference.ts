@@ -16,6 +16,7 @@ type NavPath =
 	| "/settings"
 	| "/fleet"
 	| "/evidence"
+	| "/contests"
 	| "/hub"
 	| "/system";
 
@@ -74,6 +75,11 @@ export const VIEW_GUIDE: Readonly<Record<NavPath, { title: string; meaning: stri
 	"/evidence": {
 		title: "Evidence",
 		meaning: "Sealed work records and checks that verify they have not changed.",
+	},
+	"/contests": {
+		title: "Arena & Climb",
+		meaning:
+			"Give several models one task and vote blind on the results, or improve a measured number round by round and keep only real gains.",
 	},
 	"/hub": {
 		title: "Hub",
