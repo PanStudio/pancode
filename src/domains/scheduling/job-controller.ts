@@ -5,13 +5,7 @@ import { JobClockExpired } from "../../core/job-types.js";
 import { processBirthToken } from "../../core/process-identity.js";
 import { queueContinuation } from "./job-controller/continuation.js";
 import { tick } from "./job-controller/launch.js";
-import {
-	assertOwnerCurrent,
-	authorization,
-	CONTROLLER_CLOSED_MESSAGE,
-	ownerFailure,
-	recover,
-} from "./job-controller/recover.js";
+import { assertOwnerCurrent, authorization, CONTROLLER_CLOSED_MESSAGE, recover } from "./job-controller/recover.js";
 import {
 	copy,
 	deadlineAdmits,
@@ -233,7 +227,7 @@ export function createJobController(options: JobControllerOptions): JobControlle
 			spanNow() < execution.timeoutAt &&
 			job.persistenceError === null &&
 			job.generation === execution.generation &&
-			ownerFailure(options.ports, job.owner) === null &&
+			options.ports.ownerRefusal(job.owner) === null &&
 			deadlineAdmits(job, execution.kind, now()) &&
 			(execution.kind === "delivery"
 				? job.state !== "paused" && job.delivery?.state === "pending"

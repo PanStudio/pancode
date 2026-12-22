@@ -42,9 +42,7 @@ export interface JobNoticeDelivery {
 
 interface JobRuntimeDeps {
 	chat(): ChatLoop | null;
-	isCurrent(owner: JobOwner): boolean;
-	/** Specific ownership refusal reason when `owner` is no longer current, or `null` when valid. */
-	ownerRefusal?(owner: JobOwner): string | null;
+	ownerRefusal: JobRunnerPorts["ownerRefusal"];
 	constraints(): TurnConstraints | undefined;
 	safety: SafetyContract;
 	autonomy(): AutonomyLevel;
@@ -119,7 +117,6 @@ function jobTurnConstraints(
 export function jobAuthorityRefusal(
 	deps: Pick<
 		JobRuntimeDeps,
-		| "isCurrent"
 		| "ownerRefusal"
 		| "constraints"
 		| "safety"
@@ -134,15 +131,8 @@ export function jobAuthorityRefusal(
 	stored: TurnConstraints | null,
 	options?: { allowPendingJudge?: boolean },
 ): string | null {
-	const refusal = deps.hostRefusal() ?? deps.trustRefusal();
+	const refusal = deps.hostRefusal() ?? deps.trustRefusal() ?? deps.ownerRefusal(owner);
 	if (refusal !== null) return refusal;
-	const ownerCurrent = deps.isCurrent(owner);
-	const ownerIssue = deps.ownerRefusal?.(owner) ?? null;
-	if (!ownerCurrent || ownerIssue !== null) {
-		return ownerIssue !== null && ownerIssue.trim().length > 0
-			? ownerIssue
-			: "The creator session, cwd or generation is no longer current.";
-	}
 	const currentConstraints = deps.constraints();
 	const constraints = jobTurnConstraints(stored, currentConstraints);
 	if (runner.kind === "command" && !turnAllowsTool(constraints, ToolNames.Bash))
@@ -197,8 +187,6 @@ export function jobAuthorityRefusal(
 export function createJobRuntime(deps: JobRuntimeDeps): JobRunnerPorts {
 	let commandSlots = 0;
 	let unresolvedCommandCleanup = false;
-	const isOwnerCurrent = (owner: JobOwner): boolean =>
-		deps.isCurrent(owner) && (deps.ownerRefusal?.(owner) ?? null) === null;
 	const check = (context: JobAdmissionContext, starting = false): JobAdmission => {
 		const { job, phase, signal } = context;
 		const command = job.spec.runner.kind === "command" && phase !== "delivery";
@@ -286,7 +274,7 @@ export function createJobRuntime(deps: JobRuntimeDeps): JobRunnerPorts {
 						notice: `job ${context.job.id}: ${context.job.delivery?.reason ?? "its turn was interrupted"}. ${continuationAction} because autonomy is yolo${continuationCount === "" ? "" : ` (${continuationCount})`}; no new run is starting.`,
 					}
 				: {}),
-			isAdmissionCurrent: () => isOwnerCurrent(context.job.owner) && !context.signal.aborted,
+			isAdmissionCurrent: () => deps.ownerRefusal(context.job.owner) === null && !context.signal.aborted,
 			onStarting: () =>
 				check({ job: context.job, phase, signal: context.signal }, true).status === "ready" && context.start(),
 		});
@@ -310,8 +298,7 @@ export function createJobRuntime(deps: JobRuntimeDeps): JobRunnerPorts {
 		};
 	};
 	return {
-		isCurrent: isOwnerCurrent,
-		...(deps.ownerRefusal !== undefined ? { ownerRefusal: deps.ownerRefusal } : {}),
+		ownerRefusal: deps.ownerRefusal,
 		async admit(context) {
 			const admission = check(context);
 			const runner = context.job.spec.runner;
@@ -355,7 +342,7 @@ export function createJobRuntime(deps: JobRuntimeDeps): JobRunnerPorts {
 					unresolvedCommandCleanup = true;
 					deps.onUnresolvedCommandCleanup?.();
 					const warning = `job ${context.job.id}: subprocess cleanup is unresolved; process termination is not confirmed. Further command job launches are blocked in this host.`;
-					if (isOwnerCurrent(context.job.owner)) {
+					if (deps.ownerRefusal(context.job.owner) === null) {
 						try {
 							if (deps.deliverNotice !== undefined) {
 								// Deliver through the owner-bound surface sink only; never route a refused or failed

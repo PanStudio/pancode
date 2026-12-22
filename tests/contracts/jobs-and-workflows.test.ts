@@ -522,7 +522,10 @@ describe("job ownership, scheduling and execution settlement", () => {
 			...(monotonicNow ? { monotonicNow } : {}),
 			store,
 			ports: {
-				isCurrent: (r) => r.sessionId === owner.sessionId && r.cwd === owner.cwd && r.generation === owner.generation,
+				ownerRefusal: (r) =>
+					r.sessionId === owner.sessionId && r.cwd === owner.cwd && r.generation === owner.generation
+						? null
+						: "another conversation owns this job",
 				admit: async () => ({ status: "ready" }),
 				run: async (ctx) => {
 					strictEqual(ctx.start(), true);
@@ -585,14 +588,21 @@ describe("job ownership, scheduling and execution settlement", () => {
 		registry: ReturnType<typeof createRegistry>,
 		constraints: JobToolDeps["constraints"] = () => undefined,
 	) => {
-		const tool = createJobTool({ controller: ctrl, registry, owner: () => owner, constraints, hostRefusal: () => null });
+		const tool = createJobTool({
+			controller: ctrl,
+			registry,
+			owner: () => owner,
+			ownerRefusal: () => null,
+			constraints,
+			hostRefusal: () => null,
+		});
 		registry.register(builtin(tool.spec, { path: "src/tools/job.ts", scope: "core" }));
 		return tool;
 	};
 	const runtimeFixture = (overrides: Partial<Parameters<typeof createJobRuntime>[0]>) =>
 		createJobRuntime({
 			chat: () => null,
-			isCurrent: () => true,
+			ownerRefusal: () => null,
 			constraints: () => undefined,
 			safety: overrides.safety ?? createWorkerSafety({ cwd: scratch.dir }),
 			autonomy: () => "default",
@@ -2650,7 +2660,7 @@ describe("job ownership lifecycle and refusal diagnostics (#101)", () => {
 			now: () => 100_000,
 			store: memoryStore(),
 			ports: {
-				isCurrent: () => true,
+				ownerRefusal: () => null,
 				admit: async () => ({ status: "ready" }),
 				run: async () => ({ outcome: "succeeded" }),
 				deliver: async () => ({ outcome: "succeeded" }),
@@ -2675,7 +2685,7 @@ describe("job ownership lifecycle and refusal diagnostics (#101)", () => {
 			now: () => 100_000,
 			store: memoryStore(),
 			ports: {
-				isCurrent: () => true,
+				ownerRefusal: () => null,
 				admit: () =>
 					new Promise((resolve) => {
 						resolveAdmit = resolve;
@@ -2730,78 +2740,23 @@ describe("job ownership lifecycle and refusal diagnostics (#101)", () => {
 		deepStrictEqual(notices, [{ level: "error", text: "No active loop to cancel. Run /loop to see the jobs" }]);
 	});
 
-	it("enforces fail-closed isCurrent and ownerRefusal consistency including mid-admission park race before persistence", async () => {
+	it("refuses an owner ownerRefusal names, including a mid-admission park race before persistence", async () => {
 		const testOwner: JobOwner = { sessionId: "fc-sess", cwd: scratch.dir, generation: "gen-fc" };
 		const safety = createWorkerSafety({ cwd: scratch.dir });
 		const refusalText = "this conversation is parked; resume/reattach it or create the job from the active conversation.";
 
-		// 1. createJobRuntime and jobAuthorityRefusal fail closed in both disagreement directions.
-		const rtRefused = createJobRuntime({
-			chat: () => null,
-			isCurrent: () => true,
+		// 1. jobAuthorityRefusal refuses with the port's reason.
+		const refusedDeps = {
 			ownerRefusal: () => refusalText,
 			constraints: () => undefined,
 			safety,
-			autonomy: () => "default",
+			autonomy: () => "default" as const,
 			hostRefusal: () => null,
 			trustRefusal: () => null,
-			permissionPending: () => false,
-			runCommand: async () => ({ outcome: "succeeded" }),
-			notice: () => {},
-		});
-		strictEqual(rtRefused.isCurrent(testOwner), false);
-		strictEqual(
-			jobAuthorityRefusal(
-				{
-					isCurrent: () => true,
-					ownerRefusal: () => refusalText,
-					constraints: () => undefined,
-					safety,
-					autonomy: () => "default",
-					hostRefusal: () => null,
-					trustRefusal: () => null,
-				},
-				testOwner,
-				{ kind: "main", prompt: "Check" },
-				null,
-			),
-			refusalText,
-		);
+		};
+		strictEqual(jobAuthorityRefusal(refusedDeps, testOwner, { kind: "main", prompt: "Check" }, null), refusalText);
 
-		const rtNotCurrent = createJobRuntime({
-			chat: () => null,
-			isCurrent: () => false,
-			ownerRefusal: () => null,
-			constraints: () => undefined,
-			safety,
-			autonomy: () => "default",
-			hostRefusal: () => null,
-			trustRefusal: () => null,
-			permissionPending: () => false,
-			runCommand: async () => ({ outcome: "succeeded" }),
-			notice: () => {},
-		});
-		strictEqual(rtNotCurrent.isCurrent(testOwner), false);
-		strictEqual(
-			jobAuthorityRefusal(
-				{
-					isCurrent: () => false,
-					ownerRefusal: () => "   ",
-					constraints: () => undefined,
-					safety,
-					autonomy: () => "default",
-					hostRefusal: () => null,
-					trustRefusal: () => null,
-				},
-				testOwner,
-				{ kind: "main", prompt: "Check" },
-				null,
-			),
-			"The creator session, cwd or generation is no longer current.",
-		);
-
-		// 2. createJobController fails closed on create and tick for both disagreement directions.
-		let currentFlag = true;
+		// 2. createJobController fails closed on create and tick.
 		let refusalDetail: string | null = refusalText;
 		const backing = memoryStore();
 		let storeWrites = 0;
@@ -2817,7 +2772,6 @@ describe("job ownership lifecycle and refusal diagnostics (#101)", () => {
 			now: () => 100_000,
 			store: countedStore,
 			ports: {
-				isCurrent: () => currentFlag,
 				ownerRefusal: () => refusalDetail,
 				admit: async () => ({ status: "ready" }),
 				run: async () => ({ outcome: "succeeded" }),
@@ -2826,27 +2780,12 @@ describe("job ownership lifecycle and refusal diagnostics (#101)", () => {
 		});
 		closers.push(ctrl);
 
-		await rejects(
-			ctrl.create({ intervalMs: 1000, runner: { kind: "main", prompt: "Refused despite isCurrent" } }, testOwner),
-			{
-				message:
-					/^job: owner is not current: this conversation is parked; resume\/reattach it or create the job from the active conversation\.$/u,
-			},
-		);
+		await rejects(ctrl.create({ intervalMs: 1000, runner: { kind: "main", prompt: "Refused owner" } }, testOwner), {
+			message:
+				/^job: owner is not current: this conversation is parked; resume\/reattach it or create the job from the active conversation\.$/u,
+		});
 		strictEqual(storeWrites, 0);
 
-		currentFlag = false;
-		refusalDetail = "   ";
-		await rejects(
-			ctrl.create(
-				{ intervalMs: 1000, runner: { kind: "main", prompt: "False isCurrent despite blank refusal" } },
-				testOwner,
-			),
-			{ message: /^job: owner is not current$/u },
-		);
-		strictEqual(storeWrites, 0);
-
-		currentFlag = true;
 		refusalDetail = null;
 		const jobA = await ctrl.create({ intervalMs: 1000, runner: { kind: "main", prompt: "Active A" } }, testOwner);
 		refusalDetail = refusalText;
@@ -2856,54 +2795,7 @@ describe("job ownership lifecycle and refusal diagnostics (#101)", () => {
 		strictEqual(pausedA.state, "paused");
 		strictEqual(pausedA.pendingReason, `owning session is no longer current: ${refusalText}`);
 
-		refusalDetail = null;
-		const jobB = await ctrl.create({ intervalMs: 1000, runner: { kind: "main", prompt: "Active B" } }, testOwner);
-		currentFlag = false;
-		refusalDetail = null;
-		ctrl.tick();
-		await settle();
-		const pausedB = present(ctrl.get(jobB.id, testOwner));
-		strictEqual(pausedB.state, "paused");
-		strictEqual(pausedB.pendingReason, "owning session is no longer current");
-
-		// 3. createJobTool fails closed when ownerRefusal is non-null even if owner() still matches.
-		const toolCtrl = createJobController({
-			automatic: false,
-			now: () => 100_000,
-			store: memoryStore(),
-			ports: {
-				isCurrent: () => true,
-				admit: async () => ({ status: "ready" }),
-				run: async () => ({ outcome: "succeeded" }),
-				deliver: async () => ({ outcome: "succeeded" }),
-			},
-		});
-		closers.push(toolCtrl);
-		const toolReg = createRegistry({ safety, autonomy: () => "default" });
-		const failClosedTool = createJobTool({
-			controller: toolCtrl,
-			registry: toolReg,
-			owner: () => testOwner,
-			ownerRefusal: () => refusalText,
-			constraints: () => undefined,
-			hostRefusal: () => null,
-		});
-		toolReg.register(builtin(failClosedTool.spec, { path: "src/tools/job.ts", scope: "core" }));
-		const toolRes = await failClosedTool.invoke({
-			action: "create",
-			runner: "main",
-			every_ms: 60_000,
-			count: 1,
-			prompt: "Tool fail-closed",
-		});
-		strictEqual(toolRes.kind, "error");
-		match(
-			toolRes.message,
-			/^job: creator session\/generation changed during admission: this conversation is parked; resume\/reattach it or create the job from the active conversation\.$/u,
-		);
-		deepStrictEqual(toolCtrl.list(testOwner), []);
-
-		// 4. Mid-admission park race right before persistence on both create and resume.
+		// 3. Mid-admission park race right before persistence on both create and resume.
 		let parked = false;
 		let ownerChecks = 0;
 		let raceWrites = 0;
@@ -2921,11 +2813,10 @@ describe("job ownership lifecycle and refusal diagnostics (#101)", () => {
 			now: () => 100_000,
 			store: raceStore,
 			ports: {
-				isCurrent: () => {
+				ownerRefusal: () => {
 					ownerChecks++;
-					return !parked;
+					return parked ? refusalText : null;
 				},
-				ownerRefusal: () => (parked ? refusalText : null),
 				admit: () =>
 					new Promise((resolve) => {
 						resolveAdmit = resolve;

@@ -1711,7 +1711,7 @@ describe("true yolo", () => {
 		writeFileSync(executable, "#!/bin/sh\n", { mode: 0o755 });
 		const hash = createHash("sha256").update(readFileSync(executable)).digest("hex");
 		const deps = {
-			isCurrent: () => true,
+			ownerRefusal: () => null,
 			constraints: () => undefined,
 			safety: job.safety,
 			autonomy: () => "yolo" as const,

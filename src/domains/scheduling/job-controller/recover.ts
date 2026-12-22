@@ -9,23 +9,10 @@ import {
 	normalizeJobOwner,
 	sameJobOwner,
 } from "../job-model.js";
-import type { JobOwner, JobRecord, JobRunnerPorts } from "../job-types.js";
+import type { JobOwner, JobRecord } from "../job-types.js";
 import { copy, type JobRuntime } from "./runtime.js";
 
 export const CONTROLLER_CLOSED_MESSAGE = "job: controller closed; reopen or resume an attended conversation.";
-
-export function ownerFailure(
-	ports: Pick<JobRunnerPorts, "isCurrent" | "ownerRefusal">,
-	owner: JobOwner,
-): { detail: string | null } | null {
-	const current = ports.isCurrent(owner);
-	const rawDetail = ports.ownerRefusal?.(owner) ?? null;
-	if (!current || rawDetail !== null) {
-		const detail = rawDetail !== null && rawDetail.trim().length > 0 ? rawDetail : null;
-		return { detail };
-	}
-	return null;
-}
 
 export function assertOwnerCurrent(
 	rt: Pick<JobRuntime, "closed" | "options">,
@@ -33,8 +20,8 @@ export function assertOwnerCurrent(
 	prefix: "job: owner is not current" | "job: owner changed during admission",
 ): void {
 	if (rt.closed) throw new Error(CONTROLLER_CLOSED_MESSAGE);
-	const failure = ownerFailure(rt.options.ports, owner);
-	if (failure !== null) throw new Error(failure.detail ? `${prefix}: ${failure.detail}` : prefix);
+	const refusal = rt.options.ports.ownerRefusal(owner);
+	if (refusal !== null) throw new Error(`${prefix}: ${refusal}`);
 }
 
 export function recover(
