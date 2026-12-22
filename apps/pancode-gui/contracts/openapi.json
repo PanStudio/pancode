@@ -12558,7 +12558,7 @@
 			},
 			"post": {
 				"operationId": "setRoute",
-				"summary": "Give one or several jobs a model, clear their pins, or write one route key, through ACP",
+				"summary": "Give one or several jobs a model, clear their pins, or write one route key",
 				"security": [
 					{
 						"bearer": []
@@ -13397,7 +13397,7 @@
 			},
 			"post": {
 				"operationId": "userSetRoute",
-				"summary": "Set or clear one role route at user scope through ACP",
+				"summary": "The same write with no workspace open, for everywhere",
 				"security": [
 					{
 						"bearer": []
