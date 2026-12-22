@@ -12,6 +12,7 @@ export type {
 	CouncilBoard,
 } from "./contests.js";
 export {
+	awaitsVote,
 	contestIsolationOf,
 	formatVerdictScores,
 	formatVerdictWinner,
@@ -21,6 +22,7 @@ export {
 	openCouncilBoard,
 	openReviewBoard,
 	readContest,
+	readContests,
 } from "./contests.js";
 export { createPeerDelivery } from "./delivery.js";
 export { collectCollective, detachCollective, SESSIONLESS_COLLECTOR, tellCollectiveOwner } from "./detached.js";

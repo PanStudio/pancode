@@ -349,6 +349,7 @@ const SETTINGS_SEGMENTS = new Set([
 	"traces",
 	"fleet",
 	"evidence",
+	"contests",
 	"docs",
 	"hosts",
 	"skills",
@@ -383,7 +384,8 @@ export type SettingsIcon =
 	| "system"
 	| "shield"
 	| "layers"
-	| "sessions";
+	| "sessions"
+	| "contests";
 
 export interface AppDestination {
 	readonly id: string;
@@ -532,6 +534,15 @@ export const SETTINGS_SECTIONS: readonly SettingsSection[] = [
 		group: "activity",
 		owns: ["/evidence"],
 		keywords: ["records", "trust", "reports", "findings", "provenance", "checks"],
+	},
+	{
+		id: "contests",
+		label: "Arena & Climb",
+		path: "/contests",
+		icon: "contests",
+		group: "activity",
+		owns: ["/contests"],
+		keywords: ["arena", "climb", "contest", "compare", "models", "vote", "blind", "metric", "benchmark", "optimize"],
 	},
 	{
 		id: "system",

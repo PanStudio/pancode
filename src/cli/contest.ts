@@ -10,7 +10,7 @@ import { parseRouteTarget } from "../core/routes.js";
 import { renderUsdLimit, renderUsdSpend } from "../core/telemetry/render.js";
 import type { TurnConstraints } from "../core/turn-constraints.js";
 import type { ContestSettings, ContestView } from "../domains/agentives/index.js";
-import { ledgerDir, ledgerFilesVersion, listHostLedgerIds, readContest } from "../domains/agentives/index.js";
+import { awaitsVote, listHostLedgerIds, readContest, readContests } from "../domains/agentives/index.js";
 import { withRunRole } from "../domains/dispatch/execution-role.js";
 import type { RunEnvelope } from "../domains/dispatch/types.js";
 import { isGitRepository } from "../tools/compete-worktrees.js";
@@ -55,23 +55,11 @@ export function contestRoot(): string {
 	return git(process.cwd(), ["rev-parse", "--show-toplevel"]);
 }
 
-/** Contests as last read, by the version of their files: a screen asks every second and nearly every one is over. */
-const reads = new Map<string, { version: string; view: ContestView | null }>();
-
 /** This repository's contests, newest first: an id starts with its form and the time it was made. */
 export function contestsHere(root: string, form?: ContestForm): ContestView[] {
-	return listHostLedgerIds()
-		.filter((id) => (form === undefined ? /^(?:arena|climb)-/u.test(id) : id.startsWith(`${form}-`)))
-		.sort((a, b) => madeAt(b) - madeAt(a) || b.localeCompare(a))
-		.flatMap((id) => {
-			if (running.has(id)) return readContest(id) ?? [];
-			const version = ledgerFilesVersion(ledgerDir(id));
-			const last = reads.get(id);
-			const read = last?.version === version ? last : { version, view: readContest(id) };
-			reads.set(id, read);
-			return read.view ?? [];
-		})
-		.filter((view) => view.settings.root === root);
+	return readContests(...(form === undefined ? (["arena", "climb"] as const) : [form]))
+		.filter((view) => view.settings.root === root)
+		.sort((a, b) => madeAt(b.id) - madeAt(a.id) || b.id.localeCompare(a.id));
 }
 const madeAt = (id: string): number => Number.parseInt(id.split("-")[1] ?? "", 36);
 
@@ -100,18 +88,11 @@ function workFacts(
 }
 
 /** What one round may say, which before its vote leaves out every route. A `live` round is still being played. */
-function roundFacts(
-	{ id, settings }: ContestView,
-	round: ContestView["rounds"][number],
-	runsOf?: RunsOf,
-	live = false,
-) {
+function roundFacts(view: ContestView, round: ContestView["rounds"][number], runsOf?: RunsOf, live = false) {
+	const { id, settings } = view;
 	const { collective, vote, kept } = round;
 	const submissions = collective?.board.submissions ?? [];
-	const waiting =
-		settings.pick === "vote" &&
-		vote === undefined &&
-		(live || submissions.some((each) => each.check?.status !== "failed"));
+	const waiting = live ? settings.pick === "vote" : awaitsVote(view, round);
 	const group = collective?.policy.origin.replace("compete:", "") ?? "";
 	const runs = [...(runsOf?.(group) ?? [])].sort((a, b) => a.startedAt.localeCompare(b.startedAt));
 	const candidates = settings.routes.map((_route, index) => {

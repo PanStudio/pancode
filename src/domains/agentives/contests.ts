@@ -12,7 +12,8 @@ import { LEDGER_VERDICT_MAX_SCORES } from "../../lib/worker-wire/agentives.js";
 import { type CollectiveView, foldLedger } from "./fold.js";
 import { closeCollective, openPeerCollective, type PeerCollective } from "./host.js";
 import type { AgentLedger, HostEntryDraft } from "./ledger.js";
-import { hostLedger, readLedgerSource, releaseHostLedger } from "./writer-registry.js";
+import { ledgerDir, ledgerFilesVersion } from "./segment.js";
+import { heldLedger, hostLedger, listHostLedgerIds, readLedgerSource, releaseHostLedger } from "./writer-registry.js";
 
 export type ContestIsolation = "enforced" | "unenforced";
 type AttemptOutcome = BodyOf<"attempt.end">["outcome"];
@@ -563,6 +564,28 @@ export function readContest(id: string): ContestView | null {
 		}
 	}
 	return view;
+}
+
+/** Contests as last read, by the version of their files: a screen asks again and again, and nearly every one is over. */
+const contestReads = new Map<string, { version: string; view: ContestView | null }>();
+
+/** Every contest of these forms this process can see; one it writes itself is read from the writer. */
+export function readContests(...forms: ContestSettings["form"][]): ContestView[] {
+	return listHostLedgerIds().flatMap((id) => {
+		if (!forms.some((form) => id.startsWith(`${form}-`))) return [];
+		if (heldLedger(id) !== undefined) return readContest(id) ?? [];
+		const version = ledgerFilesVersion(ledgerDir(id));
+		const last = contestReads.get(id);
+		const read = last?.version === version ? last : { version, view: readContest(id) };
+		contestReads.set(id, read);
+		return read.view ?? [];
+	});
+}
+
+/** Whether the operator still votes on a round; one that left no change to win has no vote to wait for. */
+export function awaitsVote({ settings }: ContestView, { collective, vote }: ContestRoundView): boolean {
+	const submissions = collective?.board.submissions ?? [];
+	return settings.pick === "vote" && vote === undefined && submissions.some((each) => each.check?.status !== "failed");
 }
 
 interface CouncilBoardOptions {

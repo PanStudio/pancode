@@ -1,0 +1,285 @@
+/* SPDX-License-Identifier: LicenseRef-PanCode-1.0 */
+/* SPDX-FileCopyrightText: 2026 Anthony Kougkas */
+.contests {
+	max-width: 1680px;
+	margin-inline: auto;
+}
+.contests__scope {
+	margin-block: var(--space-4);
+}
+.contests__layout {
+	display: grid;
+	grid-template-columns: minmax(220px, 300px) minmax(0, 1fr);
+	gap: var(--space-5);
+	align-items: start;
+}
+.contests__main:only-child {
+	grid-column: 1 / -1;
+}
+.contests__side,
+.contests__main {
+	display: grid;
+	gap: var(--space-5);
+	min-width: 0;
+}
+.contests ul,
+.contests ol {
+	list-style: none;
+	margin: 0;
+	padding: 0;
+}
+.contests [role="alert"] {
+	margin: 0;
+	color: var(--status-fail-fg);
+	font-size: var(--text-meta);
+}
+.contests__list {
+	display: grid;
+	gap: var(--space-2);
+}
+.contests__list button {
+	display: grid;
+	gap: var(--space-1);
+	justify-items: start;
+	width: 100%;
+	text-align: start;
+	border-color: var(--line);
+}
+.contests__list button[aria-current="true"] {
+	border-color: var(--accent-line);
+	background: var(--surface-sunken);
+}
+.contests__task {
+	max-width: 100%;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+.contests small,
+.contest-facts dt {
+	font-size: var(--text-caption);
+	color: var(--ink-muted);
+}
+.contests__standings h2 {
+	font-size: var(--text-body);
+}
+.contests__standings table {
+	width: 100%;
+	border-collapse: collapse;
+	font-size: var(--text-instrument);
+}
+.contests__standings :is(th, td) {
+	padding: var(--space-1) var(--space-2) var(--space-1) 0;
+	border-bottom: 1px solid var(--line);
+	text-align: end;
+	font-weight: 400;
+}
+.contests__standings th:first-child {
+	text-align: start;
+	overflow-wrap: anywhere;
+}
+.contests__standings thead th {
+	color: var(--ink-muted);
+}
+
+.contest {
+	display: grid;
+	gap: var(--space-5);
+}
+.contest h2 {
+	font-size: var(--text-h3);
+	white-space: pre-wrap;
+	overflow-wrap: anywhere;
+}
+.contest__state {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: var(--space-4);
+	margin-block: var(--space-3);
+}
+.contest-facts {
+	display: flex;
+	flex-wrap: wrap;
+	align-content: start;
+	gap: var(--space-2) var(--space-5);
+	margin: var(--space-3) 0 0;
+	font-size: var(--text-instrument);
+}
+.contest-facts dd {
+	margin: 0;
+	overflow-wrap: anywhere;
+}
+.contest-result,
+.contest-take {
+	display: grid;
+	gap: var(--space-3);
+}
+.contest-result ol {
+	display: flex;
+	flex-wrap: wrap;
+	row-gap: var(--space-3);
+}
+.contest-result li {
+	display: grid;
+	align-content: end;
+	padding-inline-end: var(--space-5);
+	padding-block-end: var(--space-2);
+	border-bottom: 2px solid var(--accent);
+}
+.contest-result li:first-child {
+	border-color: var(--line-strong);
+}
+.contest-take p {
+	margin: 0;
+}
+.contest-take > div {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: var(--space-3);
+}
+.contest-take code {
+	padding: var(--space-2) var(--space-3);
+	border-radius: var(--radius-sm);
+	background: var(--well);
+	font-size: var(--text-instrument);
+	overflow-wrap: anywhere;
+}
+.contest-round {
+	margin: 0;
+	padding-top: var(--space-3);
+	border-top: 1px solid var(--line);
+	color: var(--ink);
+}
+.contest-round > summary h3 {
+	display: inline;
+	margin-inline-end: var(--space-3);
+	font-size: var(--text-body);
+}
+.contest-round__who {
+	margin-inline-start: var(--space-3);
+	color: var(--ink-muted);
+	overflow-wrap: anywhere;
+}
+.contest-round > :not(summary) {
+	margin-top: var(--space-4);
+}
+.contest-coders,
+.contest-works {
+	display: grid;
+	grid-template-columns: repeat(auto-fit, minmax(min(100%, var(--coder-min, 12rem)), 1fr));
+	gap: var(--space-3);
+}
+/* Four stand two by two where they cannot stand in one row. */
+.contest-coders:has(li:nth-child(4)) {
+	--coder-min: 15rem;
+}
+.contest-works {
+	grid-template-columns: repeat(auto-fit, minmax(min(100%, 20rem), 1fr));
+}
+.contest-coders li {
+	display: grid;
+	grid-template-rows: auto auto 1fr auto;
+	gap: var(--space-2);
+	justify-items: start;
+	padding: var(--space-3) var(--space-4);
+	border: 1px solid var(--line);
+	border-radius: var(--radius-md);
+}
+.contest-coders li[data-winner="true"] {
+	border-color: var(--accent);
+}
+.contest-coders h4 {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: baseline;
+	gap: var(--space-2);
+	margin: 0;
+	overflow-wrap: anywhere;
+}
+.contest-coders__name {
+	font-size: var(--text-h2);
+}
+.contest-coders code {
+	font-size: var(--text-instrument);
+	font-weight: 400;
+}
+.contest-works > section {
+	min-width: 0;
+	padding: var(--space-3) var(--space-4);
+	border-radius: var(--radius-md);
+	background: var(--surface-sunken);
+}
+.contest-works h4 {
+	margin: 0 0 var(--space-2);
+}
+.contest-vote fieldset {
+	display: flex;
+	flex-wrap: wrap;
+	align-items: center;
+	gap: var(--space-3) var(--space-4);
+	margin: 0;
+	padding: var(--space-4);
+	border: 1px solid var(--line-strong);
+	border-radius: var(--radius-md);
+}
+.contest-vote legend,
+.contest-form legend {
+	padding-inline: var(--space-2);
+	font-size: var(--text-meta);
+}
+.contests :is(input[type="radio"], input[type="checkbox"]) {
+	width: auto;
+	margin: 0 var(--space-2) 0 0;
+}
+
+.contest-form h2 {
+	font-size: var(--text-h3);
+}
+.contest-form > fieldset,
+.contest-form--row {
+	display: grid;
+	grid-template-columns: repeat(auto-fill, minmax(min(100%, 14rem), 1fr));
+	align-items: end;
+	gap: var(--space-4);
+	margin: var(--space-4) 0 0;
+	padding: 0;
+	border: 0;
+}
+.contest-form label:not(.contest-form__gates label) {
+	display: grid;
+	gap: var(--space-1);
+	font-size: var(--text-meta);
+}
+.contest-form__wide {
+	grid-column: 1 / -1;
+}
+.contest-form__places,
+.contest-form__gates {
+	display: flex;
+	flex-wrap: wrap;
+	gap: var(--space-3) var(--space-4);
+}
+.contest-form__gates {
+	margin: 0;
+	padding: var(--space-3);
+	border: 1px solid var(--line);
+	border-radius: var(--radius-sm);
+}
+@media (max-width: 900px) {
+	.contests__layout {
+		grid-template-columns: minmax(0, 1fr);
+	}
+	/* The chosen contest follows its list; the standings come last. */
+	.contests__side {
+		display: contents;
+	}
+	.contests__standings {
+		order: 1;
+	}
+	.contests__list {
+		max-height: 15rem;
+		overflow: auto;
+	}
+}

@@ -31,6 +31,7 @@ import { Id } from "../../../contracts/common.js";
 import type { TelemetryRequest } from "../../../contracts/telemetry.js";
 import { parseFactRef } from "../../../contracts/wire.js";
 import { AppProblem } from "../../services/problem.js";
+import { blindNames } from "./contests.js";
 import { preflightLedger } from "./sessions.js";
 import { parseRunListCursor } from "./storage.js";
 
@@ -49,6 +50,7 @@ export async function readTelemetry(input: TelemetryRequest): Promise<unknown> {
 			30,
 			Date.now(),
 			validateSettingsFile().settings.funding,
+			blindNames(),
 		);
 		if (diagnostics.notes.length) throw new AppProblem("unavailable", diagnostics.notes.join("; "));
 		return {

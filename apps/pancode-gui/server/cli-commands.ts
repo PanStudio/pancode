@@ -3,6 +3,7 @@
 import { type Static, Type } from "typebox";
 import { Value } from "typebox/value";
 import { Id, Sha256 } from "../contracts/common.js";
+import { ContestForm, ContestId, ContestLimits, ContestStart, ContestVote } from "../contracts/contests.js";
 import { HostAdd, HostId } from "../contracts/hosts.js";
 import { USAGE_WINDOW_DAYS } from "../contracts/reports.js";
 import { MemoryDecision, MemoryId, TrustSurface } from "../contracts/review.js";
@@ -19,6 +20,12 @@ export const CliCommand = Type.Union([
 	Type.Object({ kind: Type.Literal("hub.verifiers") }, closed),
 	Type.Object({ kind: Type.Literal("usage.report"), installation: Type.Optional(Type.Literal(true)) }, closed),
 	Type.Object({ kind: Type.Literal("run.verify"), id: Id }, closed),
+	Type.Object({ kind: Type.Literal("contest.list"), form: ContestForm }, closed),
+	Type.Object({ kind: Type.Literal("contest.show"), form: ContestForm, id: ContestId }, closed),
+	Type.Object({ kind: Type.Literal("contest.standings") }, closed),
+	Type.Object({ kind: Type.Literal("contest.vote"), id: ContestId, ...ContestVote.properties }, closed),
+	Type.Object({ kind: Type.Literal("contest.start"), request: ContestStart }, closed),
+	Type.Object({ kind: Type.Literal("contest.resume"), id: ContestId, limits: ContestLimits }, closed),
 	Type.Object({ kind: Type.Literal("connections.use"), id: Id }, closed),
 	Type.Object({ kind: Type.Literal("connections.remove"), id: Id }, closed),
 	Type.Object({ kind: Type.Literal("connections.signout"), id: Id }, closed),
@@ -38,6 +45,10 @@ export const CliCommand = Type.Union([
 	Type.Object({ kind: Type.Literal("session.list"), includeSaved: Type.Optional(Type.Boolean()) }, closed),
 ]);
 export type CliCommand = Static<typeof CliCommand>;
+const limitFlags = ({ maxMinutes, maxCostUsd }: ContestLimits) => [
+	...(maxMinutes !== undefined ? ["--max-time", `${maxMinutes}m`] : []),
+	...(maxCostUsd !== undefined ? ["--max-cost-usd", String(maxCostUsd)] : []),
+];
 /** The only admitted CLI argv. There is no generic command or extra-arguments escape hatch. */
 export function commandPlan(input: unknown, cwd?: string): { argv: string[]; output: "json" | "exit" } {
 	if (!Value.Check(CliCommand, input))
@@ -84,6 +95,45 @@ export function commandPlan(input: unknown, cwd?: string): { argv: string[]; out
 			};
 		case "run.verify":
 			return { argv: ["fleet", "verify", input.id, "--json"], output: "json" };
+		case "contest.list":
+			return { argv: [input.form, "list", "--json"], output: "json" };
+		case "contest.show":
+			return { argv: [input.form, "show", input.id, "--json"], output: "json" };
+		case "contest.standings":
+			return { argv: ["arena", "standings", "--json"], output: "json" };
+		case "contest.vote":
+			return { argv: ["arena", "vote", input.id, input.choice, "--round", String(input.round), "--json"], output: "json" };
+		case "contest.start": {
+			const { form, task, coders, rounds, pick, score, gates } = input.request;
+			return {
+				argv: [
+					form,
+					...coders.flatMap((route) => ["--coder", route]),
+					"--rounds",
+					String(rounds),
+					...(form === "arena" ? ["--pick", pick] : []),
+					...(score ? ["--check", score.check, "--metric", score.metric, "--direction", score.direction] : []),
+					...gates.flatMap((gate) => ["--gate", gate]),
+					...limitFlags(input.request),
+					"--json",
+					// What follows is the task, whatever it starts with.
+					"--",
+					task,
+				],
+				output: "json",
+			};
+		}
+		case "contest.resume":
+			return {
+				argv: [
+					input.id.startsWith("arena-") ? "arena" : "climb",
+					"resume",
+					input.id,
+					...limitFlags(input.limits),
+					"--json",
+				],
+				output: "json",
+			};
 		case "connections.use":
 			return { argv: ["connections", "use", input.id], output: "exit" };
 		case "connections.remove":

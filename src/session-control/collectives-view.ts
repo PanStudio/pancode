@@ -37,7 +37,8 @@ import {
 } from "../domains/agentives/index.js";
 import { readCallJournalSync } from "../domains/telemetry/call-journal.js";
 
-export type { CollectiveStatus, LedgerViewEntry } from "../domains/agentives/index.js";
+export type { CollectiveStatus, ContestView, LedgerViewEntry } from "../domains/agentives/index.js";
+export { awaitsVote, ledgerDir, ledgerFilesVersion, readContest, readContests } from "../domains/agentives/index.js";
 
 /** Default coalescing interval for live view notifications: 10 Hz, matching `telemetry-live.ts`. */
 export const COLLECTIVES_VIEW_COALESCE_MS = 100;

@@ -80,7 +80,8 @@ export async function usageWindow(
 
 /**
  * `usage report`'s figure: the window of `days` ending at `now`, folded with the operator's declared pools, and what
- * the read could not use. The CLI prints it and the GUI serves it, so both show one number.
+ * the read could not use. The CLI prints it and the GUI serves it, so both show one number. `untold` are the runs of an
+ * arena the operator still votes on: a figure by model would say who they were.
  */
 export async function usageReportWindow(
 	stateDir: string,
@@ -88,11 +89,15 @@ export async function usageReportWindow(
 	days: number,
 	now: number,
 	pools?: Readonly<FundingDefinitions>,
+	untold?: ReadonlySet<string>,
 ) {
 	const from = now - days * 24 * 60 * 60 * 1000;
 	const diagnostics = emptyUsageDiagnostics();
 	const { repo } = await usageWindow(stateDir, projectHash, days, now, diagnostics);
-	return { from, to: now, report: usageReport(repo, from, now, pools), diagnostics };
+	const told = <T extends Pick<RepoSource, "runs">>(source: T): T =>
+		untold?.size ? { ...source, runs: new Map([...source.runs].filter(([id]) => !untold.has(id))) } : source;
+	const report = usageReport({ ...told(repo), sessions: repo.sessions.map(told) }, from, now, pools);
+	return { from, to: now, report, diagnostics };
 }
 
 /** The run ledger's cwd per run, while the ring keeps its row. */

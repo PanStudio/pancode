@@ -87,6 +87,8 @@ const paths = {
 		"M3 18V6a2 2 0 0 1 2-2h4l2.5 3H18a2 2 0 0 1 2 2v1M3 18l2.3-6.6A2 2 0 0 1 7.2 10h13.4a1 1 0 0 1 .95 1.32l-2.1 7.3A2 2 0 0 1 17.5 20H5a2 2 0 0 1-2-2Z",
 	skills:
 		"M12 3l1.8 5.2L19 10l-5.2 1.8L12 17l-1.8-5.2L5 10l5.2-1.8ZM19 15l.7 1.8 1.8.7-1.8.7L19 20l-.7-1.8-1.8-.7 1.8-.7Z",
+	/** Two columns, side by side, one a step above the other. */
+	contests: `${box(3, 9, 7, 11) + box(14, 4, 7, 16)}M5.5 14h2M16.5 9h2`,
 	models: `${box(5, 5, 14, 14) + box(9, 9, 6, 6, 1)}M9 2v3M15 2v3M9 19v3M15 19v3M2 9h3M2 15h3M19 9h3M19 15h3`,
 	sliders: SLIDERS,
 	usage: "M5 20v-9M12 20V4M19 20v-6",

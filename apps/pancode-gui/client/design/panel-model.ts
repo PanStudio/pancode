@@ -105,6 +105,12 @@ export const PANELS = {
 		boundary:
 			"Opening this page reads files on this machine and runs nothing. Detect again runs one bounded command per installed agent, its --version, inside a scratch home. Neither starts an agent's work or reads its sessions or history. Answering an offer records the same decision the terminal review does; accepting adds a delegation entry to your saved settings, and nothing else is wired.",
 	},
+	contests: {
+		eyebrow: eyebrow("Coders against each other", "this project", "runs models"),
+		title: "Arena & Climb",
+		boundary:
+			"Starting, voting, canceling and resuming run the same pancode arena and pancode climb commands you would type in this project, and those send the task and the code to the models you choose. Every coder works in its own copy, so your checkout is never touched; a result is a branch until you merge it. Fleet, Traces and Evidence leave out the coders of an arena you vote on.",
+	},
 	fleet: {
 		eyebrow: eyebrow("Fleet and dispatch history", "installation-wide", READ_ONLY),
 		title: "Fleet",

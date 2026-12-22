@@ -29,6 +29,7 @@ export const PAGE_PATHS = [
 	"/fleet/:id",
 	"/fleet/dispatches/:id",
 	"/evidence",
+	"/contests",
 	"/evidence/:id",
 	"/usage",
 	"/metrics",

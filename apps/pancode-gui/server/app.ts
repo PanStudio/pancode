@@ -12,6 +12,7 @@ import { auth, requestClient, type TailnetAccess } from "./http/auth.js";
 import { problemResponse } from "./http/problem.js";
 import { authRoutes } from "./http/routes-auth.js";
 import { connectionsRoutes } from "./http/routes-connections.js";
+import { contestRoutes } from "./http/routes-contests.js";
 import { controlGuard, controlRoutes } from "./http/routes-control.js";
 import { evidenceRoutes } from "./http/routes-evidence.js";
 import { fleetRoutes } from "./http/routes-fleet.js";
@@ -41,6 +42,7 @@ import { ArtifactWindow } from "./services/artifact-window.js";
 import { ClientRegistry } from "./services/clients.js";
 import { Commands } from "./services/commands.js";
 import type { ConnectionsService } from "./services/connections-cli.js";
+import type { ContestService } from "./services/contests.js";
 import type { EventHub } from "./services/event-hub.js";
 import type { EvidenceService } from "./services/evidence.js";
 import type { FleetService } from "./services/fleet.js";
@@ -97,6 +99,8 @@ export function createApp(options: {
 	/** The report dialog (R-24); absent, its routes are not served. */
 	problemReports?: ProblemReportsService;
 	evidence: EvidenceService;
+	/** Arena and climb; absent, their routes are not served. */
+	contests?: ContestService;
 	sessions: SessionService;
 	/** The ids this host has served. Process-wide: a loopback listener serves one operator. */
 	artifacts?: ArtifactWindow;
@@ -216,6 +220,7 @@ export function createApp(options: {
 	reviewRoutes(app, hub, options.review);
 	reportRoutes(app, hub, options.reports, options.problemReports);
 	evidenceRoutes(app, hub, options.evidence, artifacts);
+	if (options.contests) contestRoutes(app, hub, options.contests);
 	sessionRoutes(app, hub, options.sessions, new Commands(), controls, options.snapshotHold, (client, end) =>
 		clients.stream(client, end),
 	);
