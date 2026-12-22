@@ -19,7 +19,7 @@ import { dirname, isAbsolute, join, resolve } from "node:path";
 import { parse as parseYaml, stringify as stringifyYaml } from "yaml";
 import { gitExecFileSync } from "../../../src/core/internal-git-run.js";
 import { validateSettings } from "../../../src/core/settings-validate.js";
-import { AUTONOMY_CEILING_ENV, EXTENSION_RUN_DEPTH_ENV } from "../../../src/core/tool-env-controls.js";
+import { AUTONOMY_CEILING_ENV } from "../../../src/core/tool-env-controls.js";
 import { BUILTIN_RUNTIMES } from "../../../src/domains/providers/runtimes/builtins.js";
 import { YOLO_CONFINEMENT_PIN_ENV } from "../../../src/lib/autonomy/autonomy.js";
 import type { BenchMode } from "./types.js";
@@ -422,7 +422,6 @@ export function createBenchHome(options: BenchHomeOptions): BenchHome {
 	// Strip inherited PanCode control/ceiling variables so child sessions obey only the benchmark settings.
 	delete env[AUTONOMY_CEILING_ENV];
 	delete env[YOLO_CONFINEMENT_PIN_ENV];
-	delete env[EXTENSION_RUN_DEPTH_ENV];
 	delete env.PANCODE_BOARD_FACTS;
 	delete env.PANCODE_INTERACTIVE;
 

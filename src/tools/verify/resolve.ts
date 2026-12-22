@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { type Dirent, readdirSync, realpathSync, statSync } from "node:fs";
+import { realpathSync, statSync } from "node:fs";
 import path from "node:path";
 import { resolveSafeCwd } from "../../core/safe-exec.js";
 import { isVerificationScriptName, VERIFICATION_SCRIPT_FAMILY_HINT } from "../../core/verification-scripts.js";
@@ -314,21 +314,6 @@ function resolveSweepRun(workspaceRoot: string, check: DeclaredCheck, run: strin
 	}
 	const argument = path.posix.relative(check.cwd === "." ? "" : check.cwd, declaredRun) || ".";
 	return { ok: true, check: { ...check, command: [...check.command, argument] }, run: declaredRun };
-}
-
-/** The runs a sweep check can judge: the directory names under its `runs` that `<id>/<run>` accepts, sorted. */
-export function sweepRunNames(workspaceRoot: string, check: DeclaredCheck): string[] {
-	if (check.runs === undefined) return [];
-	let entries: Dirent[];
-	try {
-		entries = readdirSync(resolveSafeCwd(check.runs, declaredCheckRoot(workspaceRoot, check)), { withFileTypes: true });
-	} catch {
-		return [];
-	}
-	return entries
-		.filter((entry) => entry.isDirectory() && RUN_NAME_PATTERN.test(entry.name) && entry.name.length <= 128)
-		.map((entry) => entry.name)
-		.sort();
 }
 
 /** The script a bare package-manager run names (`npm test`, `yarn run lint`), or null. `bun test` is bun's own runner. */
