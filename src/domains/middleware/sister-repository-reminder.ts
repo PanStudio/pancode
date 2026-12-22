@@ -21,10 +21,7 @@ const NONE: ReadonlyArray<MiddlewareEffect> = [];
  * and the reminder lands in the next request without recompiling the system
  * prompt.
  */
-export function createSisterRepositoryReminderRegistration(
-	deps: { getCwd?: () => string } = {},
-): MiddlewareHookRegistration {
-	const getCwd = deps.getCwd ?? (() => process.cwd());
+export function createSisterRepositoryReminderRegistration(): MiddlewareHookRegistration {
 	const delivered = new Map<string, string>();
 	return {
 		id: SISTER_REPOSITORY_REMINDER_REGISTRATION_ID,
@@ -35,7 +32,7 @@ export function createSisterRepositoryReminderRegistration(
 		evaluate(input): ReadonlyArray<MiddlewareEffect> {
 			const path = input.toolArgs?.path;
 			if (typeof path !== "string" || path.length === 0) return NONE;
-			const cwd = getCwd();
+			const cwd = process.cwd();
 			const root = sisterRepositoryRoot(isAbsolute(path) ? path : resolve(cwd, path), cwd);
 			if (root === null) return NONE;
 			const rules = sisterRepositoryRules(root)?.rules ?? null;
