@@ -2,6 +2,64 @@
 
 ## Unreleased
 
+### What's new
+
+<!-- SLICE 2: /arena and /climb go here -->
+- **One route table for a whole team.** In a session that started others, ask Panos to change a route with the `team` scope. Each session it started moves at its next turn, unless you changed that route there yourself. The workers of your own session move too, and its chat model stays. `agents` with `action: "list"` shows which sessions took the change.
+- **Will it fit?** `pancode fleet capacity` says whether a workload fits your machines and models: workers, disk, memory, CPUs, GPUs and the model route. It answers `fits`, `blocked` or `unknown`, each with a reason, from what PanCode already recorded. It starts nothing.
+- **Never pay twice for one request.** `pancode run --idempotency-key <key> --output-format json` starts a request once. Repeating the request returns the first run, or its status while it is still going. `--status` and `--result` read a run without starting one.
+- **Follow work without touching it.** `pancode acp --guardian --grant-file <path>` lets another program watch the states of the sessions and runs in one repository. It sends no task text and has no controls. Delete the grant file to end it.
+- **What a task led to.** `pancode evidence inspect <runId> --json` joins every attempt at a task with its checks, its review and what landed. It also names the agent and the version of its definition that did each run.
+
+**Changed, look here first**
+
+- The `arena`, `campaign` and `research` extensions are gone, and with them `pancode arena`, `pancode campaign`, `pancode research`, their slash commands and the Arena and Research pages of the web app. An installed copy no longer loads. Remove it with `pancode hub remove extension:<name>`.
+- Extensions can no longer add a `pancode <verb>`, answer a bare `/name`, or start runs, worktrees and checks. A package whose manifest still declares `cli`, `state.project`, a command's `alias` or `long`, or the `runs`, `worktrees`, `verify` or `claims` service is refused as invalid.
+- A hosted model that no catalog lists now has an unknown context window. PanCode used to assume 200,000 tokens. The chat no longer compacts at a share of the window; it compacts at `context.compaction.maxTokens` (400,000 by default), or once when the provider refuses a request as too long. Set the real window with `pancode configure` or `connections[].capabilities.contextWindow`.
+- On Claude Code, Opus 4.6 and Sonnet 4.6 are planned at the 200,000 tokens Claude Code gives them. Add `[1m]` to the model id for the 1M window.
+- Agent mail between two machines needs 0.9.14 on both. A machine still on 0.9.13 is refused, with a message that names both mail protocol versions.
+
+### Models and routes
+
+- A window you set for a connection is no longer capped by a default that PanCode took for a report from the server.
+- Model aliases such as `opus` keep their window and tier when a model listing expires.
+- `pancode models` prints the limits a run would use.
+- `config set`, `config get` and `config unset` read a dotted route key such as `routes.agents.fast` as one key.
+- `configure_pancode` saves the route change its preview shows, dotted keys and whole tables included, and compares it with the file it is saved to. Rolling back a project change leaves your user settings alone.
+- `context(scope="plan")` shows the session's current main route after you switch models.
+
+### Command line
+
+- `pancode session start` no longer waits until it times out when setup, a detected route or a folder needs your answer. It returns one sentence that says what is needed, and changes no settings.
+- `pancode run --output-format json` writes its whole result to a pipe. A long result used to be cut short while the run still exited 0. A failed run keeps its exit code when the reader goes away.
+- The `run_end` result has a new field, `answerDelivery`: `delivered`, `truncated` or `none`. It tells a delivered answer apart from a declared completion or a passed check. `pancode/sdk/run-result` exports a test for it, and `schemas/run-end-fixtures.json` holds examples.
+
+### Workers and checks
+
+- A check whose `npm`, `pnpm`, `yarn`, `bun` or Node is missing now reads as unavailable, with the program, the reason and the remedy. It used to read as a failed check. The automatic merge is held, and `pancode fleet land` names the checks that never ran.
+- The approval card shows the script that a `pnpm`, `yarn` or `bun` command runs, as it does for `npm`.
+- A new conversation can create jobs again after another one was parked on the same host. A refusal says which condition failed and what to do.
+- A fleet host stops reading as offline once a later check reaches it.
+- `pancode fleet land` and Land cards record what a landing changed, including when it changed nothing.
+
+### Memory
+
+- `/forget undo` brings back a forgotten task note. An entry it cannot bring back no longer blocks the ones before it.
+- A purge is final for every later undo, and `/forget` no longer writes the forgotten text into the session file.
+- Memory returns after a compaction or handoff when the model's window is unknown.
+
+### Speed
+
+- Every command starts from cached code once PanCode is set up.
+- A local worker starts to load while PanCode prepares its task.
+- The terminal loads less before its first frame, and sandboxed commands start with less setup.
+- Updating the project index reads only the files that changed.
+- Long replies in the web app and from Copilot take less work per update.
+
+### Sandbox
+
+- On Linux, a sandboxed command that writes into a new `.vscode`, `.claude` or similar folder inside a temp folder is no longer refused. What it writes there is thrown away.
+
 ## 0.9.13 - 2026-12-20
 
 ### What's new
