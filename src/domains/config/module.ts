@@ -8,9 +8,9 @@ export const ConfigDomainModule: DomainModule<"config"> = {
 	createExtension: (context) => createConfigBundle(context),
 };
 
-/** Bind the one strict startup snapshot without changing other command paths. */
+/** Bind the one strict startup snapshot, or one command's options, without changing other command paths. */
 export function createConfigDomainModule(
-	initialSettings: Readonly<import("../../core/config.js").PancodeSettings>,
+	initialSettings: Readonly<import("../../core/config.js").PancodeSettings> | undefined,
 	options: ConfigBundleOptions = {},
 ): DomainModule<"config"> {
 	return {

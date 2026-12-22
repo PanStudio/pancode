@@ -28,6 +28,7 @@ import { EXIT_CODES } from "../core/exit-codes.js";
 import { enterAutonomousCommitScope } from "../core/git-commit-attribution.js";
 import { sha256Hex } from "../core/hash.js";
 import { makeDirectorySync } from "../core/make-directory.js";
+import { parseRouteFlag } from "../core/route-layers.js";
 import type { FactSum } from "../core/telemetry/fact.js";
 import { factKnownValue, usdAmountOrFact } from "../core/telemetry/known.js";
 import { sumFactSums } from "../core/telemetry/pricing.js";
@@ -96,6 +97,7 @@ import { jsonDocument, writeCliFailure, writeJson } from "./lib/json-out.js";
 import { type RunCause, resolveRunExit, signalForExitCode } from "./modes/run-json-schema-v2.js";
 import { playbookPreflightDiagnostic, resolvedFleetAgentAuthority } from "./playbook-preflight.js";
 import { parsePlaybookVars } from "./playbook-vars.js";
+import { missingRouteConnectionError } from "./route-validators.js";
 import { leaves as fleetLeaves } from "./specs/fleet.js";
 
 /** A checkout whose writer set stayed busy past the run's deadline is not a usage error, so it exits 1 like the other refusals. */
@@ -184,6 +186,8 @@ interface FleetRunOptions {
 	cwd?: string;
 	timeoutMs?: number;
 	maxCostUsd?: number;
+	/** `--route role=target`, repeatable: this run's routes over the saved ones; a step's own `route` still wins. */
+	routes?: Record<string, string>;
 	/** `--detach`: start the root in a background process and return once its root record exists. */
 	detach: boolean;
 	/** Hidden `--detached-root <id>`: the background process `--detach` started runs the root its parent named. */
@@ -202,8 +206,10 @@ function parseFleetRunArgs(args: ReadonlyArray<string>): FleetRunOptions | { err
 	let detach = false;
 	let name: string | undefined;
 	let task: string | undefined;
+	let routes: Record<string, string> | undefined;
 	const values = new Map<string, string>();
 	const VALUE_OPTIONS = new Set([
+		"--route",
 		"--resume",
 		"--output-format",
 		"--cwd",
@@ -225,9 +231,15 @@ function parseFleetRunArgs(args: ReadonlyArray<string>): FleetRunOptions | { err
 			if (value === undefined || (equals === -1 && value.startsWith("-")) || value.length === 0) {
 				return { error: flag === "--resume" ? "--resume requires a run id" : `${flag} requires a value` };
 			}
+			if (equals === -1) index += 1;
+			if (flag === "--route") {
+				const spec = parseRouteFlag(value);
+				if (typeof spec === "string") return { error: `--route: ${spec}` };
+				routes = { ...routes, [spec.role]: spec.target };
+				continue;
+			}
 			if (values.has(flag)) return { error: `${flag} given more than once` };
 			values.set(flag, value);
-			if (equals === -1) index += 1;
 		} else if (arg.startsWith("-")) return { error: `unknown fleet run option: ${arg}` };
 		else if (name === undefined) name = arg;
 		else if (task === undefined) task = arg;
@@ -251,6 +263,7 @@ function parseFleetRunArgs(args: ReadonlyArray<string>): FleetRunOptions | { err
 		formatGiven: format !== undefined,
 		detach,
 		...(task !== undefined ? { task } : {}),
+		...(routes !== undefined ? { routes } : {}),
 		...(detachedRootId !== undefined ? { detachedRootId } : {}),
 	};
 	const resumeId = values.get("--resume");
@@ -418,12 +431,15 @@ async function runFleetTracked(
 		}
 		return fail(err instanceof Error ? err.message : String(err));
 	}
+	const routeError = options.routes === undefined ? null : missingRouteConnectionError(options.routes);
+	if (routeError !== null) return fail(routeError);
 
 	// A fleet step is dispatched by executeFleetRun, which drains the handle
 	// itself and never builds a dispatch event registry, so the domain is the
 	// only thing that can write each step's durable transcript.
 	const host = await bootDispatchHost({
 		command: "fleet",
+		...(options.routes !== undefined ? { callRoutes: { routes: options.routes } } : {}),
 		ensureState: true,
 		journalRunEvents: true,
 		workerSteering: false,

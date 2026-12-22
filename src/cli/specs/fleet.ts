@@ -132,7 +132,7 @@ export const leaves = [
 		summary: "preflight and execute a playbook",
 		hidden: false,
 		usage:
-			"fleet run <playbook> [task] [--var k=v ...] [--resume <runId>] [--output-format text|json|stream-json] [--cwd <dir>] [--timeout <duration>] [--max-cost-usd <usd>] [--detach]",
+			"fleet run <playbook> [task] [--var k=v ...] [--resume <runId>] [--output-format text|json|stream-json] [--cwd <dir>] [--timeout <duration>] [--max-cost-usd <usd>] [--route <role=target> ...] [--detach]",
 		effects: ["read", "write-local", "network", "model"],
 		outputs: [
 			{ format: "text" },

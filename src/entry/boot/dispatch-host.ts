@@ -4,9 +4,10 @@
 import { createCliWorkerHooks } from "../../cli/worker-extension-hooks.js";
 import type { PancodeSettings } from "../../core/config.js";
 import { type LoadResult, loadDomains } from "../../core/domain-loader.js";
+import type { CallRouteFlags } from "../../core/route-layers.js";
 import { effectiveSettings } from "../../core/settings-layers.js";
 import { createAgentsDomainModule } from "../../domains/agents/module.js";
-import { ConfigDomainModule } from "../../domains/config/module.js";
+import { createConfigDomainModule } from "../../domains/config/module.js";
 import type { ContextBundleOptions } from "../../domains/context/extension.js";
 import { createContextDomainModule } from "../../domains/context/module.js";
 import type { DispatchContract } from "../../domains/dispatch/contract.js";
@@ -42,6 +43,8 @@ import { retentionPruners } from "../retention-pruners.js";
 export interface BootDispatchHostOptions {
 	/** Command name for worker extension hook diagnostics (e.g. "run", "fleet", "context wiki"). */
 	command: string;
+	/** The command's route flags. Every domain reads them from the config snapshot, so none falls back to a saved route. */
+	callRoutes?: CallRouteFlags;
 	/** Ensure PanCode state directories exist before loading domains (default: false). */
 	ensureState?: boolean;
 	/** Context domain: skip loading project context files (default: false). */
@@ -116,7 +119,7 @@ export async function bootDispatchHost(options: BootDispatchHostOptions): Promis
 	};
 
 	loaded = await loadDomains([
-		ConfigDomainModule,
+		createConfigDomainModule(undefined, options.callRoutes !== undefined ? { callRoutes: options.callRoutes } : {}),
 		SafetyDomainModule,
 		createExtensionsDomainModule({ servedPlugins: readServedPlugins }),
 		PluginsDomainModule,
