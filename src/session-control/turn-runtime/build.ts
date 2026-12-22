@@ -20,6 +20,7 @@ import { createCallTelemetry } from "./calls.js";
 import { createContinuation } from "./continuation.js";
 import { TurnAdmissionError } from "./errors.js";
 import { createAgentEventHandler } from "./events.js";
+import { syncEngineModelInPlace } from "./route.js";
 import type { AgentBuildScope, TurnRuntimeScope } from "./scope.js";
 import { createTranscriptStream } from "./stream.js";
 import { createToolGates } from "./tool-gates.js";
@@ -62,7 +63,11 @@ export function ensureRuntime(rt: TurnRuntimeScope, options?: { silent?: boolean
 		// capabilities; re-synthesize a fresh model without forcing an agent rebuild.
 		rt.ensureReasoningProbe(connection);
 		const nextModel = rt.synthesizeModel(connection);
-		state.runtime.agent.state.model = nextModel;
+		if (state.runtime.agent.state.model) {
+			syncEngineModelInPlace(state.runtime.agent.state.model, nextModel);
+		} else {
+			state.runtime.agent.state.model = nextModel;
+		}
 		const runtimeResolution = connection.runtimeResolution;
 		const desiredLevel = runtimeResolution.effectiveThinkingLevel;
 		if (state.runtime.agent.state.thinkingLevel !== desiredLevel) {
