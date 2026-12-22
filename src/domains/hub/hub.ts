@@ -48,7 +48,7 @@ import {
 	readPluginInstallRecord,
 } from "../plugins/index.js";
 import { hubEnvelopeDigest, hubMcpDigest } from "./hub-digests.js";
-import { classifyHubOrigin, delistedHubCopyNotice, hubQueryMatches } from "./hub-inventory.js";
+import { classifyHubOrigin, delistedHubCopyNotice, hubCopyState, hubQueryMatches } from "./hub-inventory.js";
 import {
 	extensionHubCopy,
 	hubPackBaseDir,
@@ -767,7 +767,7 @@ export function planHubUpdate(
 		: undefined;
 	if (catalogOrigin && !catalog) {
 		const delisted = delistedHubCopyNotice(
-			{ ref: `${kind}:${plugin.id}`, kind, name: plugin.id, scope: plugin.scope },
+			{ ref: `${kind}:${plugin.id}`, kind, name: plugin.id, scope: plugin.scope, state: hubCopyState(plugin) },
 			record,
 			discovery.entries,
 		);

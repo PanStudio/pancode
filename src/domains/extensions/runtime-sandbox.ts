@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-import { existsSync, lstatSync, mkdirSync, statSync } from "node:fs";
+import { existsSync, lstatSync, mkdirSync, rmdirSync } from "node:fs";
 import path from "node:path";
 import type { ExtensionRuntimeDeclarationV2 } from "@pancode/sdk/pack";
 import { canonicalizeExistingPath } from "../../core/path-canonical.js";
@@ -24,8 +24,6 @@ import {
 import { taskWorktreeClaimParent } from "../../core/task-worktree-claim.js";
 import { workspaceTrustDirectory } from "../../core/workspace-trust.js";
 import { pancodeConfigDir } from "../../core/xdg.js";
-import { isExtensionId } from "./discovery.js";
-import { type ResolvedPathGrant, releaseCreatedRoots } from "./path-grants.js";
 
 /**
  * The declaration a runtime starts with in a read-only session, which leaves
@@ -69,12 +67,6 @@ interface ExtensionLaunchRoots {
 	packageCopy: string;
 	storeDir: string;
 	bootstrap: string;
-	/** The project directory of a runtime that declares `runtime.state.project`, and whether this session may write it. */
-	project?: { dir: string; writable: boolean };
-	/** The worktree parent of a runtime that declares `services.worktrees`, which it may read. */
-	worktrees?: string;
-	/** Paths the operator named on this verb's command line: write roots bound writable, existing read paths readable. */
-	grants?: ReadonlyArray<ResolvedPathGrant>;
 }
 
 interface ExtensionLaunch {
@@ -137,6 +129,17 @@ export function validateDeclaredWriteRoots(
 	return { existing, absent };
 }
 
+/** Remove the write roots `prepareDeclaredWriteRoots` made that are still empty, deepest first; content is never removed. */
+export function releaseCreatedRoots(created: ReadonlyArray<string>): void {
+	for (const directory of [...created].reverse()) {
+		try {
+			rmdirSync(directory);
+		} catch {
+			/* Not empty, already gone, or replaced: leave it. */
+		}
+	}
+}
+
 /**
  * Create the declared write roots that do not exist yet, so the OS sandbox binds
  * exactly each declared directory and never a parent. This runs after
@@ -145,35 +148,24 @@ export function validateDeclaredWriteRoots(
  * never exists through a link, and a link cannot be swapped in underneath it.
  * On any failure, removes any directories created during this call before rethrowing.
  */
-function withCreatedRollback<T>(run: (created: string[]) => T): T {
+export function prepareDeclaredWriteRoots(declaration: ExtensionRuntimeDeclarationV2, workspace: string): string[] {
+	assertDeclaredWriteRoots(declaration, workspace);
+	const home = canonicalizeExistingPath(workspace);
 	const created: string[] = [];
 	try {
-		return run(created);
+		for (const entry of declaration.permissions.fs.write) {
+			if (entry === "store") continue;
+			createPlainDirectories(home, entry.split("/"), `declared write root ${entry}`, created);
+		}
+		return created;
 	} catch (error) {
 		releaseCreatedRoots(created);
 		throw error;
 	}
 }
 
-export function prepareDeclaredWriteRoots(declaration: ExtensionRuntimeDeclarationV2, workspace: string): string[] {
-	assertDeclaredWriteRoots(declaration, workspace);
-	const home = canonicalizeExistingPath(workspace);
-	return withCreatedRollback((created) => {
-		for (const entry of declaration.permissions.fs.write) {
-			if (entry === "store") continue;
-			plainDirectoriesInto(home, entry.split("/"), `declared write root ${entry}`, created);
-		}
-		return created;
-	});
-}
-
 /** Create `segments` below `base` one component at a time, recording created paths in `created` for rollback. */
-function plainDirectoriesInto(
-	base: string,
-	segments: ReadonlyArray<string>,
-	label: string,
-	created: string[],
-): string[] {
+function createPlainDirectories(base: string, segments: ReadonlyArray<string>, label: string, created: string[]): void {
 	let current = base;
 	for (const segment of segments) {
 		if (segment === ".") continue;
@@ -188,55 +180,6 @@ function plainDirectoriesInto(
 		if (!lstatSync(current).isDirectory())
 			throw new Error(`${label} passes through ${current}, which is not a plain directory`);
 	}
-	return created;
-}
-
-/** Create `segments` below `base` one component at a time, refusing a component that is not a plain directory. */
-function plainDirectories(base: string, segments: ReadonlyArray<string>, label: string): string[] {
-	return withCreatedRollback((created) => plainDirectoriesInto(base, segments, label, created));
-}
-
-/**
- * The project directory `runtime.state.project` grants: `<repository root>/.pancode/data/<id>/`, or the workspace's
- * own `.pancode/data/<id>/` outside a repository. The default `.pancode/.gitignore` already keeps `data/` untracked.
- */
-export function extensionProjectDir(workspace: string, extensionId: string): { root: string; dir: string } {
-	if (!isExtensionId(extensionId)) throw new Error(`invalid extension id '${extensionId}' for project directory`);
-	const home = canonicalizeExistingPath(workspace);
-	const root = repositoryRoot(home) ?? home;
-	const dataRoot = path.join(root, ".pancode", "data");
-	const dir = path.join(dataRoot, extensionId);
-	if (path.dirname(dir) !== dataRoot || path.basename(dir) !== extensionId)
-		throw new Error(`project directory for '${extensionId}' escapes .pancode/data/`);
-	return { root, dir };
-}
-
-/**
- * The worktree parent a runtime that declares `services.worktrees` may read: `<repository root>/.pancode/worktrees/
- * ext-<id>/`, where the worktrees service makes its worktrees, or undefined outside a repository.
- */
-export function extensionWorktreeParent(
-	workspace: string,
-	extensionId: string,
-): { root: string; dir: string } | undefined {
-	if (!isExtensionId(extensionId)) throw new Error(`invalid extension id '${extensionId}' for worktree directory`);
-	const root = repositoryRoot(canonicalizeExistingPath(workspace));
-	if (root === null) return undefined;
-	return { root, dir: path.join(taskWorktreeClaimParent(root), `ext-${extensionId}`) };
-}
-
-/** Create the worktree parent before launch, since Node grants reads only below a directory that exists then. */
-export function prepareWorktreeParent(parent: { root: string; dir: string }): string[] {
-	return plainDirectories(parent.root, path.relative(parent.root, parent.dir).split(path.sep), "the worktree directory");
-}
-
-/** Create the project directory before launch so the sandbox binds exactly it; the components it created. */
-export function prepareProjectDir(project: { root: string; dir: string }): string[] {
-	return plainDirectories(
-		project.root,
-		path.relative(project.root, project.dir).split(path.sep),
-		"the project directory",
-	);
 }
 
 /**
@@ -259,22 +202,6 @@ function assertPlainDir(root: string, dir: string, label: string): void {
 }
 
 /**
- * Verify that any existing components of `project.dir` below `project.root` are plain directories, without creating
- * missing ones. Used in read-only sessions so a symlink along `.pancode/data/<id>` is still refused.
- */
-export function assertPlainProjectDir(project: { root: string; dir: string }): void {
-	assertPlainDir(project.root, project.dir, "the project directory");
-}
-
-/**
- * Verify that any existing components of `parent.dir` below `parent.root` are plain directories, without creating
- * missing ones. Used in read-only sessions so a symlink along `.pancode/worktrees/ext-<id>` is still refused.
- */
-export function assertPlainWorktreeParent(parent: { root: string; dir: string }): void {
-	assertPlainDir(parent.root, parent.dir, "the worktree directory");
-}
-
-/**
  * Hide PanCode's settings.yaml, which can hold connection auth headers, and every copy beside it. The whole config directory is
  * masked: a settings save renames a new file over settings.yaml, which would drop a mask mounted on the old file, and a
  * backup written after launch would never have had one. The child reads nothing there, so only a config directory that
@@ -287,60 +214,19 @@ function settingsMasks(roots: ExtensionLaunchRoots, writable: Iterable<string>):
 	return [{ path: config, kind: "directory" }];
 }
 
-/**
- * Hide other extensions' `.pancode/data/<other>/` directories behind an empty tmpfs over `.pancode/data/`, revealing
- * only this runtime's own `project` directory when it exists. Keeps an extension with workspace read or exec access
- * from reading another extension's project data.
- */
-function projectDataMask(
-	workspace: string,
-	project: { dir: string; writable: boolean } | undefined,
-): SandboxMaskedPath[] {
-	const dataDir = path.join(repositoryRoot(workspace) ?? workspace, ".pancode", "data");
-	try {
-		if (!lstatSync(dataDir).isDirectory()) return [];
-	} catch {
-		return [];
-	}
-	const reveal: Array<{ source: string; target: string; writable?: boolean }> = [];
-	if (project !== undefined) {
-		try {
-			if (lstatSync(project.dir).isDirectory())
-				reveal.push({
-					source: project.dir,
-					target: project.dir,
-					...(project.writable ? { writable: true } : {}),
-				});
-		} catch {
-			// In a read-only session the directory may not exist yet: keep the data root masked with nothing revealed.
-		}
-	}
-	return [{ path: dataDir, kind: "directory", ...(reveal.length > 0 ? { reveal } : {}) }];
-}
-
-/**
- * Hide `.pancode/worktrees/` (task worktrees and other extensions' `ext-<other>/` directories) behind an empty tmpfs,
- * revealing only this runtime's own `ext-<id>/` directory read-only when it declares `services.worktrees` and the
- * directory exists.
- */
-function worktreesMask(workspace: string, worktrees: string | undefined): SandboxMaskedPath[] {
+/** Hide `.pancode/data/`, where project data lives, and `.pancode/worktrees/`, where task worktrees live, behind empty tmpfs mounts. */
+function projectMasks(workspace: string): SandboxMaskedPath[] {
 	const root = repositoryRoot(workspace);
-	if (root === null) return [];
-	const worktreesDir = taskWorktreeClaimParent(root);
-	try {
-		if (!lstatSync(worktreesDir).isDirectory()) return [];
-	} catch {
-		return [];
-	}
-	const reveal: Array<{ source: string; target: string }> = [];
-	if (worktrees !== undefined) {
+	const directories = [path.join(root ?? workspace, ".pancode", "data")];
+	if (root !== null) directories.push(taskWorktreeClaimParent(root));
+	return directories.flatMap((directory): SandboxMaskedPath[] => {
 		try {
-			if (lstatSync(worktrees).isDirectory()) reveal.push({ source: worktrees, target: worktrees });
+			return lstatSync(directory).isDirectory() ? [{ path: directory, kind: "directory" }] : [];
 		} catch {
-			// In a read-only session the directory may not exist yet: keep the worktrees root masked with nothing revealed.
+			// Nothing there to hide.
+			return [];
 		}
-	}
-	return [{ path: worktreesDir, kind: "directory", ...(reveal.length > 0 ? { reveal } : {}) }];
+	});
 }
 
 /**
@@ -352,16 +238,11 @@ function workspaceSecretMasks(
 	declaration: ExtensionRuntimeDeclarationV2,
 	workspace: string,
 	base: ReadonlyArray<SandboxMaskedPath>,
-	grants: ReadonlyArray<ResolvedPathGrant>,
 ): SandboxMaskedPath[] {
 	const workspaceRoots = [workspace];
 	for (const entry of declaration.permissions.fs.read)
 		if (entry !== "workspace" && entry !== "home")
 			workspaceRoots.push(path.isAbsolute(entry) ? entry : path.join(workspace, entry));
-	// A granted file is the operator's explicit choice; a granted directory is scanned as the workspace is.
-	for (const grant of grants)
-		if (statSync(grant.canonical, { throwIfNoEntry: false })?.isDirectory() === true)
-			workspaceRoots.push(grant.canonical);
 	return discoverSecretMasks({ workspaceRoots }, base).masks;
 }
 
@@ -422,19 +303,10 @@ function planLaunch(input: {
 		const full = path.join(workspace, entry);
 		if (existsSync(full)) writable.add(full);
 	}
-	const grants = roots.grants ?? [];
-	for (const grant of grants) if (grant.access === "write") writable.add(grant.canonical);
 	let invocation: ReturnType<typeof composeWorkerSandboxInvocation>;
 	try {
 		// An extension never reads PanCode's settings, which can hold connection auth headers, so they are masked always.
-		// `.pancode/data/` and `.pancode/worktrees/` are masked to hide sibling extensions' data and worktrees,
-		// revealing only this extension's own directories when declared.
-		const base = [
-			...workerSandboxMasks(),
-			...settingsMasks(roots, writable),
-			...projectDataMask(workspace, roots.project),
-			...worktreesMask(workspace, roots.worktrees),
-		];
+		const base = [...workerSandboxMasks(), ...settingsMasks(roots, writable), ...projectMasks(workspace)];
 		invocation = composeWorkerSandboxInvocation(
 			{
 				version: WORKER_SANDBOX_SPEC_VERSION,
@@ -443,23 +315,15 @@ function planLaunch(input: {
 				// Re-bound read-only after the writable roots, so a root that is a parent of the
 				// project cannot rewrite Git metadata, installed resources, state or policy.
 				readOnlyPaths: [path.join(workspace, ".git"), ...managedPaths(workspace)],
-				// The project directory sits under a managed `.pancode/`, so it is bound writable after those.
-				gitWritablePaths: roots.project?.writable ? [roots.project.dir] : [],
-				readableRoots: [
-					workspace,
-					path.dirname(roots.packageCopy),
-					path.dirname(roots.bootstrap),
-					...(roots.project !== undefined ? [roots.project.dir] : []),
-					...(roots.worktrees !== undefined ? [roots.worktrees] : []),
-					...grants.filter((grant) => grant.access === "read" && grant.exists).map((grant) => grant.canonical),
-				],
+				gitWritablePaths: [],
+				readableRoots: [workspace, path.dirname(roots.packageCopy), path.dirname(roots.bootstrap)],
 				network: net,
 				...(input.unixSockets !== undefined && input.unixSockets !== "block" ? { unixSockets: input.unixSockets } : {}),
 			},
 			{ argv },
 			workspace,
 			availability,
-			[...base, ...workspaceSecretMasks(declaration, workspace, base, grants)],
+			[...base, ...workspaceSecretMasks(declaration, workspace, base)],
 		);
 	} catch (error) {
 		return {

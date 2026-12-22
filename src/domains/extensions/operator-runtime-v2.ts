@@ -32,18 +32,15 @@ import {
 	extensionInvocation,
 	type PromptRef,
 	promptRefName,
-	resolveExtensionAliases,
 	resolveExtensionCommands,
 } from "./operator-commands.js";
 import { extensionOwnerLabel } from "./owner-label.js";
-import type { ResolvedPathGrant } from "./path-grants.js";
 import { ExtensionRequestTimeout, ExtensionRuntimeProcessV2, type RuntimeProcessState } from "./runtime-process-v2.js";
 import type { ExtensionSandboxReport } from "./runtime-sandbox.js";
 import { createExtensionKeyValueHost } from "./runtime-state.js";
 import { type ExtensionGlobWatch, watchExtensionGlobs } from "./runtime-watch.js";
 import { type PackBinaryCaller, packLaunch, runPackBinary } from "./services/binary-runs.js";
 import type { ExtensionKeyClaims } from "./services/keys.js";
-import { createExtensionWork, type ExtensionWorkOptions } from "./services/work.js";
 import { pruneOrphanedExtensionSessionState } from "./session-state.js";
 import { validateSkin } from "./skin-schema.js";
 import { type ActiveExtensionWorkspace, ExtensionSurfaceModel } from "./surface-model.js";
@@ -108,11 +105,6 @@ export interface OperatorRuntimeV2Options {
 	/** The consent-gated host services; its `embed` wins over the option above. */
 	services?: ExtensionServiceHost;
 	/**
-	 * Every built-in slash name and alias. A package's bare alias is offered
-	 * only in a host that passes these, so it can never shadow a built-in.
-	 */
-	builtinCommandNames?: () => ReadonlySet<string>;
-	/**
 	 * The operator's `safety.sandboxUnixSockets`, read as each runtime starts so
 	 * a change reaches the next one. Absent blocks them.
 	 */
@@ -155,10 +147,6 @@ export interface OperatorRuntimeV2Options {
 	 * gone rather than failing.
 	 */
 	admits?: (extensionId: string) => boolean;
-	/** How the run and verify services start PanCode; this process's own entry and environment by default. */
-	work?: ExtensionWorkOptions;
-	/** The paths the operator named on a `pancode <verb>` line, for the `onlyId` runtime that verb runs alone. */
-	grants?: ReadonlyArray<ResolvedPathGrant>;
 }
 
 /** Observations a slow runtime may fall behind by before the oldest is dropped. */
@@ -506,17 +494,6 @@ export class OperatorExtensionRuntimeV2 {
 				context.workspace,
 				paths.storeDir,
 			);
-		const grants = this.options.onlyId === entry.id ? this.options.grants : undefined;
-		const work = createExtensionWork(
-			{
-				extensionId: entry.id,
-				workspace: context.workspace,
-				sessionId: context.sessionId,
-				declaration: entry.runtimeV2,
-				readOnly: binding.readOnly,
-			},
-			{ ...this.options.work, ...(grants !== undefined ? { grants } : {}) },
-		);
 		created.process = new ExtensionRuntimeProcessV2(entry, {
 			snapshot: { ...context, generation, activeWorkspace, plugin: servedPlugin(entry) },
 			options: Object.fromEntries(entry.runtimeV2.config.map((field) => [field.key, field.default])),
@@ -525,8 +502,6 @@ export class OperatorExtensionRuntimeV2 {
 			...(embed ? { embed: (request, signal) => embed(request, signal, context.workspace) } : {}),
 			...(complete ? { complete: (request, signal) => complete(binding, request, signal) } : {}),
 			...(blobs ? { blobs: (request, signal) => blobs(binding, request, signal) } : {}),
-			...(work ? { work: work.host, disposeWork: () => work.dispose() } : {}),
-			...(grants !== undefined ? { grants } : {}),
 			...(binaries.length > 0
 				? {
 						binaries: (request, signal, parent) =>
@@ -976,7 +951,6 @@ export class OperatorExtensionRuntimeV2 {
 	}
 
 	commands(promptNames: ReadonlyArray<string | PromptRef> = []): ExtensionCommandRow[] {
-		const builtins = this.options.builtinCommandNames?.();
 		const rows = this.inventory
 			.filter((entry) => entry.effective && entry.runtimeV2)
 			.flatMap((entry) =>
@@ -1009,7 +983,6 @@ export class OperatorExtensionRuntimeV2 {
 						description: command.description,
 						generation: this.generation,
 						available,
-						...(command.long ? { long: true as const } : {}),
 						...(reason ? { reason } : {}),
 						...(!available && settling && failure === undefined && !muted && entry.loadable
 							? { transient: true as const }
@@ -1023,10 +996,6 @@ export class OperatorExtensionRuntimeV2 {
 						alias === undefined
 							? undefined
 							: promptNames.find((ref) => promptRefName(ref).toLowerCase() === alias.toLowerCase());
-					const bare =
-						command.alias !== undefined && builtins
-							? [{ ...row, invocation: command.alias, alias: { command: command.name } }]
-							: [];
 					return alias &&
 						command.replaces === "prompt" &&
 						entry.pluginPrompts?.includes(alias) &&
@@ -1034,11 +1003,10 @@ export class OperatorExtensionRuntimeV2 {
 						winner.source !== undefined &&
 						winner.source === entry.pluginSource
 						? [row, { ...row, invocation: alias, replaces: "prompt" as const }]
-						: [row, ...bare];
+						: [row];
 				}),
 			);
-		const resolved = resolveExtensionCommands(rows, promptNames);
-		return builtins ? resolveExtensionAliases(resolved, builtins, promptNames) : resolved;
+		return resolveExtensionCommands(rows, promptNames);
 	}
 
 	/** One row per installed package, so a command-tool package reports when its tools need a new session. */
@@ -1120,11 +1088,6 @@ export class OperatorExtensionRuntimeV2 {
 		}
 	}
 
-	/**
-	 * `progress` hears a `long` command's lines; without it they replace the extension's status line when it
-	 * declares one. `argv` reaches the handler as `ctx.argv`; `interrupt` aborts its `ctx.signal` and still awaits
-	 * the answer, where `signal` abandons it.
-	 */
 	private notifyBehindBundled(entry: Pick<InstalledExtension, "id" | "version" | "scope">): void {
 		const behind = this.options.behindBundledNotice?.({
 			kind: "extension",
@@ -1141,8 +1104,6 @@ export class OperatorExtensionRuntimeV2 {
 		args: string,
 		promptNames: ReadonlyArray<string | PromptRef> = [],
 		signal?: AbortSignal,
-		progress?: (text: string) => void,
-		options: { argv?: ReadonlyArray<string>; interrupt?: AbortSignal } = {},
 	): Promise<ExtensionOutputV2> {
 		this.reconcile();
 		// The first command after a turn that created the session is what starts
@@ -1151,11 +1112,7 @@ export class OperatorExtensionRuntimeV2 {
 		while (this.reloading && this.reloadTask && !this.closed) await this.reloadTask;
 		if (this.closed) throw new Error("extension runtimes have shut down");
 		if (!this.options.isIdle()) throw new Error("PanCode is busy; run it again once the current turn finishes");
-		if (
-			Buffer.byteLength(args) > RUNTIME_LIMITS.argumentBytes ||
-			(options.argv !== undefined && Buffer.byteLength(JSON.stringify(options.argv)) > RUNTIME_LIMITS.argumentBytes)
-		)
-			throw new Error("extension arguments exceed 16 KiB");
+		if (Buffer.byteLength(args) > RUNTIME_LIMITS.argumentBytes) throw new Error("extension arguments exceed 16 KiB");
 		const row = this.commands(promptNames).find((candidate) => candidate.invocation === invocation);
 		if (!row?.available) throw new Error(row?.reason ?? `/${invocation} is not an available extension command`);
 		this.refuseFenced(row.extensionId);
@@ -1164,13 +1121,13 @@ export class OperatorExtensionRuntimeV2 {
 		);
 		if (!entry) throw new Error("extension command unavailable");
 		this.notifyBehindBundled(entry);
-		const name = row.alias?.command ?? invocation.slice(invocation.lastIndexOf(":") + 1);
+		const name = invocation.slice(invocation.lastIndexOf(":") + 1);
 		const details = { invocation, plugin: entry.plugin ?? null, takeover: row.replaces === "prompt" };
 		this.activity(entry, "command", "started", details);
 		try {
 			const output = await this.operator(
 				entry,
-				(process, abort) => process.command(name, args, abort, progress ?? this.statusProgress(process), options),
+				(process, abort) => process.command(name, args, abort),
 				(process, output) => this.apply(process, output, "command"),
 				signal,
 				true,
@@ -1181,13 +1138,6 @@ export class OperatorExtensionRuntimeV2 {
 			this.activity(entry, "command", "error", { ...details, reason: message(error) });
 			throw error;
 		}
-	}
-
-	private statusProgress(process: ExtensionRuntimeProcessV2): ((text: string) => void) | undefined {
-		if (!process.declaration.ui.includes("status")) return undefined;
-		return (text) => {
-			if (this.current(process)) this.apply(process, { status: { text } }, "observation");
-		};
 	}
 
 	/** A press on something this extension drew, or one of its global keys (which may start a deferred runtime). */

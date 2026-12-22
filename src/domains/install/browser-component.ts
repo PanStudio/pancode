@@ -3,7 +3,7 @@
 import { existsSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import { resolvePackageInPrefix, stageNpmComponent } from "./component-npm-stage.js";
-import { componentInstallDir, componentSearchDirs, usesOperatorComponents } from "./components.js";
+import { componentInstallDir } from "./components.js";
 
 /**
  * The browser tool's managed component: `playwright-core`, pinned exactly, and the Chromium headless shell its
@@ -54,28 +54,9 @@ function resolveInPrefix(prefix: string): BrowserComponent | null {
 	return { prefix, playwrightEntry, browsersPath, ...(channel !== undefined ? { channel } : {}) };
 }
 
-/** This process's component, then the operator's; null when neither is provisioned. */
+/** The installed component; null when it is not provisioned. */
 export function resolveBrowserComponent(): BrowserComponent | null {
-	for (const prefix of componentSearchDirs(COMPONENT_ID, PLAYWRIGHT_CORE_VERSION)) {
-		const component = resolveInPrefix(prefix);
-		if (component) return component;
-	}
-	return null;
-}
-
-/** False where this process may only read the operator's components (a run started with its own home). */
-export function browserComponentInstallable(): boolean {
-	return !usesOperatorComponents();
-}
-
-export class BrowserComponentUnavailableError extends Error {
-	readonly code = "BROWSER_COMPONENT_UNAVAILABLE";
-	constructor(detail?: string) {
-		super(
-			`The browser tool needs ${PLAYWRIGHT_CORE_PACKAGE}@${PLAYWRIGHT_CORE_VERSION} and a headless Chromium shell${detail ? ` (${detail})` : ""}. Run: ${BROWSER_INSTALL_COMMAND}. It installs a separate component under PanCode's data directory and does not change PanCode's installation.`,
-		);
-		this.name = "BrowserComponentUnavailableError";
-	}
+	return resolveInPrefix(componentInstallDir(COMPONENT_ID, PLAYWRIGHT_CORE_VERSION));
 }
 
 interface BrowserInstallOptions {
@@ -86,8 +67,6 @@ interface BrowserInstallOptions {
 /** Explicit provisioning. A versioned prefix keeps an upgrade separate from running sessions. */
 export async function installBrowserComponent(options: BrowserInstallOptions = {}): Promise<BrowserComponent> {
 	options.signal?.throwIfAborted();
-	if (!browserComponentInstallable())
-		throw new BrowserComponentUnavailableError("this process reads the operator's components");
 	const targetDir = componentInstallDir(COMPONENT_ID, PLAYWRIGHT_CORE_VERSION);
 	try {
 		const existing = resolveInPrefix(targetDir);

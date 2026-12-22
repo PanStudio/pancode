@@ -810,19 +810,15 @@ describe("panterm installer provisioning and resolution", () => {
 
 		const shipped = readPantermVersion();
 
-		// Operator PANCODE_PROGRAMS_DIR fallback when own data dir has no PanTerm.
+		// findPanterm falls back to PANCODE_PROGRAMS_DIR when the own data dir has no PanTerm.
 		const opBin = join(opToolsDir, "panterm", shipped, binName);
 		mkdirSync(dirname(opBin), { recursive: true });
 		writeFileSync(opBin, "#!/bin/sh\n");
 		chmodSync(opBin, 0o755);
 		process.env.PANCODE_PROGRAMS_DIR = opToolsDir;
-		const fromOp = resolveProgramBinary("panterm");
-		strictEqual(fromOp.source, "vendored");
-		strictEqual(fromOp.binaryPath, opBin);
-		strictEqual(fromOp.version, shipped);
 		strictEqual(findPanterm(), opBin);
 
-		// Own <data>/tools/panterm/<shipped> beats operator root; other versions and dot dirs are ignored.
+		// resolveProgramBinary reads only <data>/tools/panterm/<shipped>; other versions and dot dirs are ignored.
 		const wrongVer = join(dataDir, "tools", "panterm", "0.5.32-1", binName);
 		const ownShipped = join(dataDir, "tools", "panterm", shipped, binName);
 		const dotStaging = join(dataDir, "tools", "panterm", ".0.5.99-1.incomplete-1", binName);

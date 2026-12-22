@@ -1233,8 +1233,7 @@ const hubFactsLine = (row, { pairedInDomain = false, providesGroups = hubProvide
 		parts.push(pairedInDomain ? `Serves ${row.paired}` : `Optional extension for ${row.paired}`);
 	}
 	if (row.requires?.length) parts.push(`Requires ${row.requires.join(", ")}`);
-	if (row.verbs?.length) parts.push(`CLI: ${row.verbs.map((verb) => `pancode ${verb}`).join(", ")}`);
-	else if (row.kind === "extension") parts.push("Runs code; requires capability review");
+	if (row.kind === "extension") parts.push("Runs code; requires capability review");
 	if (row.envelopeDigest) parts.push(`Envelope ${row.envelopeDigest.slice(0, 12)}`);
 	if (row.mcpDigest)
 		parts.push(`${row.tier === "core" ? "Pinned MCP" : "Explicit MCP trust"} ${row.mcpDigest.slice(0, 12)}`);
@@ -1267,7 +1266,6 @@ const hubRow = (row, pairRole) => {
 		row.lineage.adaptation ?? "",
 		row.lineage.contribution ?? "",
 		row.paired ?? "",
-		...(row.verbs ?? []),
 		...(row.provides?.map((item) => item.name) ?? []),
 		row.description,
 	].join(" ");
@@ -1278,9 +1276,6 @@ const hubRow = (row, pairRole) => {
 		]),
 		...(row.paired ? [[row.kind === "plugin" ? "Optional extension" : "Serves plugin", hubRefLink(row.paired)]] : []),
 		...(row.requires?.length ? [["Requires", row.requires.map(hubRefLink).join(", ")]] : []),
-		...(row.verbs?.length
-			? [["CLI verbs", row.verbs.map((verb) => `<code>pancode ${escapeHtml(verb)}</code>`).join(", ")]]
-			: []),
 		...(row.lineage.kind === "curated"
 			? [
 					["Upstream", escapeHtml(row.lineage.upstream)],

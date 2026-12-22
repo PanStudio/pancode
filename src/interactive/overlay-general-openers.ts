@@ -10,21 +10,13 @@ import { filterEntriesToActivePath } from "../domains/session/tree/active-path.j
 import type { GitChanges } from "../domains/session/workspace/git-probe.js";
 import { probeGitChangesAsync } from "../domains/session/workspace/git-probe.js";
 import { formatUserTaskHandoff } from "../domains/user-tasks/handoff.js";
-import type { ArenaOpenRequest } from "../lib/arena/types.js";
-import type { CampaignOpenRequest } from "../lib/campaign/types.js";
 import { isPantermControlAvailable } from "../lib/panterm/control.js";
-import type { ResearchOpenRequest } from "../lib/research/types.js";
-import { type ArenaRunner, createArenaRunner } from "../session-control/arena-runner.js";
 import { boardArtifactProvider, boardViewSources } from "../session-control/board-views.js";
-import { type CampaignRunner, createCampaignRunner } from "../session-control/campaign-runner.js";
 import { createCollectivesViewService, resolveSessionCollectivesScope } from "../session-control/collectives-view.js";
-import { createResearchRunner, type ResearchRunner } from "../session-control/research-runner.js";
 import type { UsageTab } from "../session-control/slash-command-types.js";
 import { createDefaultArtifactProviders } from "../session-control/view-artifacts/default-providers.js";
-import { openArenaOverlay } from "./arena/arena-overlay.js";
 import { createBoardPanelController } from "./board-panel.js";
 import { renderBoardDocument } from "./board-render.js";
-import { openCampaignOverlay } from "./campaign/campaign-overlay.js";
 import { COLLECTIVES_POLL_MS, openCollectivesOverlay } from "./collectives-overlay.js";
 import { openContextOverlay } from "./context-overlay.js";
 import { dispatchBoardEscapeEntry, dispatchBoardHintEntries } from "./dispatch-board.js";
@@ -41,7 +33,6 @@ import { formatDecisionCorrectionTurn, openDecisionsOverlay } from "./overlays/d
 import { openQueueNavigatorOverlay } from "./overlays/queue-navigator.js";
 import { openThinkingLevelOverlay } from "./overlays/thinking-level.js";
 import { openPanesManagerOverlay } from "./panterm-panes-overlay.js";
-import { openResearchOverlay } from "./research/research-overlay.js";
 import { agentsBoardFloat, taskBoardFloat } from "./task-board-float.js";
 import { openTasksOverlay } from "./tasks-overlay.js";
 import { abbreviateModelId } from "./theme/labels.js";
@@ -367,69 +358,6 @@ export function createOverlayGeneralOpeners(deps: OverlayGeneralOpenersDeps): Ov
 		});
 		deps.requestRender();
 	};
-	let arenaRunner: ArenaRunner | null = null;
-	const openArena = (request?: ArenaOpenRequest): void => {
-		if (deps.transitions.state !== "closed") return;
-		const providers = deps.providers;
-		if (!providers) {
-			deps.notify("warning", "arena: provider registry is unavailable in this session", "arena:unavailable");
-			return;
-		}
-		const workspace = deps.getSessionMeta()?.cwd ?? process.cwd();
-		arenaRunner ??= createArenaRunner(workspace, {
-			...(deps.standingTurnConstraints !== undefined ? { standingTurnConstraints: deps.standingTurnConstraints } : {}),
-		});
-		deps.transitions.state = "arena";
-		deps.transitions.handle = openArenaOverlay(deps.tui, {
-			runner: arenaRunner,
-			providers,
-			workspace,
-			...(request !== undefined ? { initialRequest: request } : {}),
-			notify: deps.notify,
-			onClose: deps.closeOverlay,
-		});
-		deps.requestRender();
-	};
-	let campaignRunner: CampaignRunner | null = null;
-	const openCampaign = (request?: CampaignOpenRequest): void => {
-		if (deps.transitions.state !== "closed") return;
-		const providers = deps.providers;
-		if (!providers) {
-			deps.notify("warning", "campaign: provider registry is unavailable in this session", "campaign:unavailable");
-			return;
-		}
-		const workspace = deps.getSessionMeta()?.cwd ?? process.cwd();
-		campaignRunner ??= createCampaignRunner(workspace, {
-			...(deps.standingTurnConstraints !== undefined ? { standingTurnConstraints: deps.standingTurnConstraints } : {}),
-		});
-		deps.transitions.state = "campaign";
-		deps.transitions.handle = openCampaignOverlay(deps.tui, {
-			runner: campaignRunner,
-			providers,
-			workspace,
-			...(request !== undefined ? { initialRequest: request } : {}),
-			notify: deps.notify,
-			onClose: deps.closeOverlay,
-		});
-		deps.requestRender();
-	};
-	let researchRunner: ResearchRunner | null = null;
-	const openResearch = (request?: ResearchOpenRequest): void => {
-		if (deps.transitions.state !== "closed") return;
-		const workspace = deps.getSessionMeta()?.cwd ?? process.cwd();
-		researchRunner ??= createResearchRunner(workspace, {
-			...(deps.standingTurnConstraints !== undefined ? { standingTurnConstraints: deps.standingTurnConstraints } : {}),
-		});
-		deps.transitions.state = "research";
-		deps.transitions.handle = openResearchOverlay(deps.tui, {
-			runner: researchRunner,
-			workspace,
-			...(request !== undefined ? { initialRequest: request } : {}),
-			notify: deps.notify,
-			onClose: deps.closeOverlay,
-		});
-		deps.requestRender();
-	};
 	// `c` is offered once the session has a collective to show. One seen stays, so while there is none the ledger is
 	// read at most once a poll, not on every board frame.
 	let collectivesSeen: { sessionId: string; at: number; found: boolean } | null = null;
@@ -519,9 +447,6 @@ export function createOverlayGeneralOpeners(deps: OverlayGeneralOpenersDeps): Ov
 		openView,
 		toggleDispatchBoard,
 		openCollectives,
-		openArena,
-		openCampaign,
-		openResearch,
 		openQueueNavigator,
 		openPanesManager,
 		openSideQuestion,
@@ -534,12 +459,6 @@ export function createOverlayGeneralOpeners(deps: OverlayGeneralOpenersDeps): Ov
 			agents?.dispose();
 			boardPanel.dispose();
 			disposeFleetRun();
-			void arenaRunner?.dispose();
-			arenaRunner = null;
-			void campaignRunner?.dispose();
-			campaignRunner = null;
-			researchRunner?.dispose();
-			researchRunner = null;
 		},
 	};
 }

@@ -2,7 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { type ChildProcess, spawn } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { cpSync, mkdtempSync, realpathSync, rmSync, statSync } from "node:fs";
+import { cpSync, mkdtempSync, realpathSync, rmSync } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import type {
@@ -38,7 +38,6 @@ import { parse as parseYaml } from "yaml";
 import { makeDirectorySync } from "../../core/make-directory.js";
 import { readPancodeVersion, resolvePackageRoot } from "../../core/package-root.js";
 import { isSameOrDescendant } from "../../core/path-containment.js";
-import { ensureProjectIgnore } from "../../core/project-ignore.js";
 import { buildSafeToolEnv } from "../../core/safe-exec.js";
 import type { SandboxMode, UnixSocketMode } from "../../core/sandbox/types.js";
 import { isTimeoutError, timeoutAbortReason } from "../../core/timeout-reason.js";
@@ -47,24 +46,16 @@ import { isBuiltinToolName } from "../../core/tool-names.js";
 import type { EmbeddingResponse } from "../providers/embedding/types.js";
 import { parseExtensionManifest } from "./discovery.js";
 import { extensionContentDigestWithCapture } from "./integrity.js";
-import { type ResolvedPathGrant, releaseCreatedRoots } from "./path-grants.js";
 import {
-	assertPlainProjectDir,
-	assertPlainWorktreeParent,
 	type ExtensionSandboxReport,
-	extensionProjectDir,
-	extensionWorktreeParent,
 	planExtensionLaunch,
 	prepareDeclaredWriteRoots,
-	prepareProjectDir,
-	prepareWorktreeParent,
 	readOnlyRuntimeDeclaration,
+	releaseCreatedRoots,
 	validateDeclaredWriteRoots,
 } from "./runtime-sandbox.js";
 import { type PackBinaryRunRequest, parsePackBinaryRun } from "./services/binaries.js";
 import type { PackBinaryRunResult } from "./services/binary-runs.js";
-import type { ExtensionWorkHost, ExtensionWorkKind } from "./services/host.js";
-import { createExtensionRequestScope, type OwnedExtensionRequestScope } from "./services/scope.js";
 import type { LoadableExtension } from "./types.js";
 
 /** A snapshot as a session host builds it; the runtime process adds the host's version. */
@@ -87,13 +78,6 @@ interface RuntimeProcessV2Options {
 	 */
 	blobs?: (request: ExtensionBlobRequest, signal: AbortSignal) => Promise<unknown>;
 	/**
-	 * The run, worktree, verify and claims services the operator approved, reached from a command or an action only.
-	 * Each call ends with the request that made it.
-	 */
-	work?: ExtensionWorkHost;
-	/** Ends remaining work-service runs and removes transient worktrees when this process exits or disposes. */
-	disposeWork?: () => Promise<void>;
-	/**
 	 * Runs a declared binary; the request is already checked against the declaration. `parent` is the kind of request
 	 * the call belongs to, which the host checks on every call.
 	 */
@@ -109,8 +93,6 @@ interface RuntimeProcessV2Options {
 	readOnly?: boolean;
 	/** Create absent declared workspace write roots before binding (only set on demand for a write call). */
 	prepareWriteRoots?: boolean;
-	/** The paths the operator named for a `pancode <verb>`'s declared path flags; write roots already exist. */
-	grants?: ReadonlyArray<ResolvedPathGrant>;
 }
 
 interface RuntimeRoots {
@@ -119,11 +101,6 @@ interface RuntimeRoots {
 	workspace: string;
 	storeDir: string;
 	home: string;
-	/** The `runtime.state.project` directory, and whether this session may write it. */
-	project?: { dir: string; writable: boolean };
-	/** The worktree parent of a runtime that declares `services.worktrees`, which it may read. */
-	worktrees?: string;
-	grants?: ReadonlyArray<ResolvedPathGrant>;
 }
 
 /** A request the runtime did not answer in time. The runtime stays up; the caller decides what a miss costs. */
@@ -159,21 +136,6 @@ function runtimePermissionArgs(
 	const write = new Set<string>(storeFiles ? [directory(roots.storeDir)] : []);
 	for (const entry of boundRoots) {
 		write.add(directory(path.join(roots.workspace, entry)));
-	}
-	if (roots.worktrees !== undefined) read.add(directory(roots.worktrees));
-	if (roots.project !== undefined) {
-		read.add(directory(roots.project.dir));
-		if (roots.project.writable) write.add(directory(roots.project.dir));
-	}
-	for (const grant of roots.grants ?? []) {
-		// A read grant of a file opens that file only; an absent one is opened as named, so reading it fails as missing.
-		const isDirectory =
-			grant.access === "write" ||
-			(grant.exists && statSync(grant.canonical, { throwIfNoEntry: false })?.isDirectory() === true);
-		for (const root of new Set([grant.path, grant.canonical])) {
-			read.add(isDirectory ? directory(root) : root);
-			if (grant.access === "write") write.add(directory(root));
-		}
 	}
 	return [
 		"--permission",
@@ -222,10 +184,6 @@ const SERVICE_CALLS = {
 	complete: RUNTIME_V2_LIMITS.completionConcurrency,
 	blobs: 4,
 	binaries: 2,
-	runs: 8,
-	worktrees: 4,
-	verify: 4,
-	claims: 4,
 } as const;
 type ServiceKind = keyof typeof SERVICE_CALLS;
 const SERVICE_LABELS: Record<ServiceKind, string> = {
@@ -233,25 +191,14 @@ const SERVICE_LABELS: Record<ServiceKind, string> = {
 	complete: "model",
 	blobs: "store",
 	binaries: "binary",
-	runs: "runs",
-	worktrees: "worktrees",
-	verify: "verify",
-	claims: "claims",
 };
-/** Services whose work outlives one call, so only something the operator did may reach them. */
-const WORK_KINDS: ReadonlySet<string> = new Set<ExtensionWorkKind>(["runs", "worktrees", "verify", "claims"]);
 
 interface Pending {
 	kind: string;
-	/** A `long` command's progress lines. */
-	progress?: (text: string) => void;
 	resolve(value: unknown): void;
 	reject(error: Error): void;
 	cleanup(): void;
 }
-
-/** The most YAML text one `ctx.yaml` call parses; documents a command reads are small configuration files. */
-const YAML_TEXT_BYTES = 64 * 1024;
 
 const REPLY_FIELDS: Record<string, readonly string[]> = {
 	ready: ["commands", "events", "hooks", "tools", "actions", "interviews", "rss"],
@@ -260,26 +207,11 @@ const REPLY_FIELDS: Record<string, readonly string[]> = {
 	error: ["id", "error"],
 	fatal: ["error"],
 	call: ["id", "op", "key", "value", "ifVersion", "request", "parentRequestId"],
-	progress: ["id", "text"],
 	unhandled: ["error"],
 };
 
 function sameNames(value: unknown, expected: readonly string[]): boolean {
 	return Array.isArray(value) && JSON.stringify([...value].sort()) === JSON.stringify([...expected].sort());
-}
-
-/** A service call that has not answered when its request ends still frees the child's call slot. */
-function abortable<T>(work: Promise<T>, signal: AbortSignal, label: string): Promise<T> {
-	const ended = (): Error => new Error(`${label} request cancelled or timed out`);
-	if (signal.aborted) {
-		work.catch(() => undefined);
-		return Promise.reject(ended());
-	}
-	return new Promise<T>((resolve, reject) => {
-		const abort = (): void => reject(ended());
-		signal.addEventListener("abort", abort, { once: true });
-		work.then(resolve, reject).finally(() => signal.removeEventListener("abort", abort));
-	});
 }
 
 /** One api 2 runtime: a process, a private package copy and the requests in flight. No live host object crosses. */
@@ -303,11 +235,6 @@ export class ExtensionRuntimeProcessV2 {
 	private pending = new Map<string, Pending>();
 	private readonly idleWaiters = new Set<() => void>();
 	private serviceCalls = new Map<string, { controller: AbortController; parentRequestId: string; kind: ServiceKind }>();
-	/** What each command or action owns in the work services: runs and transient worktrees end with it. */
-	private scopes = new Map<string, OwnedExtensionRequestScope>();
-	/** In-flight scope cleanups so `dispose()` waits for runs and transient worktrees to settle. */
-	private endingScopes = new Set<Promise<void>>();
-	private workDisposed: Promise<void> | undefined;
 	/** Where a store put may take its source from: the roots this runtime may read. */
 	private sourceRoots: string[] = [];
 	private sourceBase = "";
@@ -322,10 +249,6 @@ export class ExtensionRuntimeProcessV2 {
 	private createdRoots: string[] = [];
 	private readonly boundWriteRoots: ReadonlySet<string>;
 	private readonly readOnlySession: boolean;
-	private project: { root: string; dir: string; writable: boolean } | undefined;
-	private createdProject: string[] = [];
-	private worktrees: string | undefined;
-	private createdWorktrees: string[] = [];
 	private messageWindow = performance.now();
 	private messages = 0;
 	private unhandled = new Set<string>();
@@ -350,28 +273,6 @@ export class ExtensionRuntimeProcessV2 {
 				this.createdRoots = prepareDeclaredWriteRoots(confined, options.snapshot.workspace);
 			}
 			boundRoots = new Set(validateDeclaredWriteRoots(confined, options.snapshot.workspace).existing);
-			if (this.declaration.state.project) {
-				this.project = { ...extensionProjectDir(options.snapshot.workspace, extension.id), writable: !options.readOnly };
-				if (this.project.writable) {
-					this.createdProject = prepareProjectDir(this.project);
-					// Data the runtime keeps in the project stays out of Git, as every other `.pancode/` state does.
-					ensureProjectIgnore(this.project.root);
-				} else {
-					assertPlainProjectDir(this.project);
-				}
-			}
-			if (this.declaration.services?.worktrees === true) {
-				const parent = extensionWorktreeParent(options.snapshot.workspace, extension.id);
-				if (parent !== undefined) {
-					this.worktrees = parent.dir;
-					if (!options.readOnly) {
-						this.createdWorktrees = prepareWorktreeParent(parent);
-						ensureProjectIgnore(parent.root);
-					} else {
-						assertPlainWorktreeParent(parent);
-					}
-				}
-			}
 			cpSync(extension.provenance.canonicalRoot, copy, { recursive: true, dereference: false, verbatimSymlinks: true });
 			const manifestName = path.basename(extension.manifestPath);
 			const verified = extensionContentDigestWithCapture(copy, { capture: [manifestName] });
@@ -401,8 +302,6 @@ export class ExtensionRuntimeProcessV2 {
 		} catch (error) {
 			rmSync(temporary, { recursive: true, force: true });
 			releaseCreatedRoots(this.createdRoots);
-			releaseCreatedRoots(this.createdProject);
-			releaseCreatedRoots(this.createdWorktrees);
 			throw error;
 		}
 		this.staged = new Promise((resolve, reject) => {
@@ -421,9 +320,6 @@ export class ExtensionRuntimeProcessV2 {
 					packageCopy: copy,
 					storeDir: options.storeDir,
 					bootstrap,
-					...(this.project !== undefined ? { project: { dir: this.project.dir, writable: this.project.writable } } : {}),
-					...(this.worktrees !== undefined ? { worktrees: this.worktrees } : {}),
-					...(options.grants !== undefined ? { grants: options.grants } : {}),
 				},
 				argv: [
 					process.execPath,
@@ -435,9 +331,6 @@ export class ExtensionRuntimeProcessV2 {
 							workspace: options.snapshot.workspace,
 							storeDir: options.storeDir,
 							home: os.homedir(),
-							...(this.project !== undefined ? { project: { dir: this.project.dir, writable: this.project.writable } } : {}),
-							...(this.worktrees !== undefined ? { worktrees: this.worktrees } : {}),
-							...(options.grants !== undefined ? { grants: options.grants } : {}),
 						},
 						boundRoots,
 					),
@@ -449,8 +342,6 @@ export class ExtensionRuntimeProcessV2 {
 		} catch (error) {
 			rmSync(temporary, { recursive: true, force: true });
 			releaseCreatedRoots(this.createdRoots);
-			releaseCreatedRoots(this.createdProject);
-			releaseCreatedRoots(this.createdWorktrees);
 			throw error;
 		}
 		this.boundWriteRoots = boundRoots;
@@ -474,14 +365,12 @@ export class ExtensionRuntimeProcessV2 {
 				this.kill("SIGKILL"); // Also settle non-detached descendants after a cooperative parent exits.
 				if (this.state !== "disposed") this.fail("runtime process exited");
 				this.cleanCopy();
-				void this.disposeWork();
 				resolve();
 			});
 			this.child.once("error", (error) => {
 				this.fail(`runtime process error: ${error.message}`);
 				if (!this.child.pid) {
 					this.cleanCopy();
-					void this.disposeWork();
 					resolve();
 				}
 			});
@@ -501,10 +390,6 @@ export class ExtensionRuntimeProcessV2 {
 			snapshot: { ...options.snapshot, pancodeVersion: readPancodeVersion() },
 			options: options.options ?? Object.fromEntries(this.declaration.config.map((field) => [field.key, field.default])),
 			...(this.declaration.permissions.fs.write.includes("store") ? { storeDir: options.storeDir } : {}),
-			...(this.project !== undefined ? { projectDir: this.project.dir } : {}),
-			...(options.grants !== undefined && options.grants.length > 0
-				? { paths: options.grants.map(({ flag, access, path: granted }) => ({ flag, access, path: granted })) }
-				: {}),
 			limits: {
 				completionMessages: RUNTIME_V2_LIMITS.completionMessages,
 				completionRequestChars: RUNTIME_V2_LIMITS.completionRequestChars,
@@ -551,10 +436,6 @@ export class ExtensionRuntimeProcessV2 {
 	private cleanCopy(): void {
 		releaseCreatedRoots(this.createdRoots);
 		this.createdRoots = [];
-		releaseCreatedRoots(this.createdProject);
-		this.createdProject = [];
-		releaseCreatedRoots(this.createdWorktrees);
-		this.createdWorktrees = [];
 		try {
 			rmSync(this.copyRoot, { recursive: true, force: true });
 		} catch (error) {
@@ -598,20 +479,8 @@ export class ExtensionRuntimeProcessV2 {
 		this.notifyState();
 		this.kill("SIGKILL");
 	}
-	private endScope(scope: OwnedExtensionRequestScope): Promise<void> {
-		const task = scope.end().catch(() => undefined);
-		this.endingScopes.add(task);
-		void task.finally(() => this.endingScopes.delete(task));
-		return task;
-	}
-	private disposeWork(): Promise<void> {
-		this.workDisposed ??= (this.options.disposeWork?.() ?? Promise.resolve()).catch(() => undefined);
-		return this.workDisposed;
-	}
 	private rejectAll(error: Error): void {
 		for (const call of this.serviceCalls.values()) call.controller.abort();
-		for (const scope of this.scopes.values()) void this.endScope(scope);
-		this.scopes.clear();
 		const pending = [...this.pending.values()];
 		this.pending.clear();
 		this.notifyIdleIfEmpty();
@@ -620,7 +489,7 @@ export class ExtensionRuntimeProcessV2 {
 			entry.reject(error);
 		}
 	}
-	private settle(id: unknown): { pending: Pending; cleanup?: Promise<void> } | undefined {
+	private settle(id: unknown): Pending | undefined {
 		if (typeof id !== "string") return undefined;
 		const pending = this.pending.get(id);
 		if (!pending) return undefined;
@@ -629,12 +498,7 @@ export class ExtensionRuntimeProcessV2 {
 		pending.cleanup();
 		// A service call outliving its request must still answer, or the child's call slot never frees.
 		for (const call of this.serviceCalls.values()) if (call.parentRequestId === id) call.controller.abort();
-		const scope = this.scopes.get(id);
-		if (scope) {
-			this.scopes.delete(id);
-			return { pending, cleanup: this.endScope(scope) };
-		}
-		return { pending };
+		return pending;
 	}
 	/**
 	 * One call to a consent-gated host service. It needs a live parent request and ends with it, and the
@@ -653,27 +517,8 @@ export class ExtensionRuntimeProcessV2 {
 			throw new Error(`${label} service is busy`);
 		const services = this.declaration.services;
 		let run: (signal: AbortSignal) => Promise<unknown>;
-		let timeoutMs: number | null = 30_000;
-		if (WORK_KINDS.has(kind)) {
-			const parentRequestId = m.parentRequestId;
-			const parent = this.pending.get(parentRequestId);
-			if (parent?.kind !== "command" && parent?.kind !== "action")
-				throw new Error(`${label} is reachable only from a command or an action`);
-			const serve = this.options.work?.[kind as ExtensionWorkKind];
-			if (services?.[kind as ExtensionWorkKind] === undefined || !serve)
-				throw new Error(`${label} service is not declared or available`);
-			const request = m.request;
-			if (!request || typeof request !== "object" || Array.isArray(request)) throw new Error(`invalid ${label} request`);
-			let scope = this.scopes.get(parentRequestId);
-			if (!scope) {
-				scope = createExtensionRequestScope();
-				this.scopes.set(parentRequestId, scope);
-			}
-			const owned = scope;
-			// A wait or a check takes as long as it takes; the command's own deadline bounds it.
-			timeoutMs = null;
-			run = () => serve(request as Record<string, unknown>, owned);
-		} else if (kind === "embed") {
+		let timeoutMs = 30_000;
+		if (kind === "embed") {
 			const embed = this.options.embed;
 			if (!services?.embedding || !embed) throw new Error("embedding service is not declared or available");
 			const request = m.request;
@@ -718,13 +563,9 @@ export class ExtensionRuntimeProcessV2 {
 		}
 		const controller = new AbortController();
 		this.serviceCalls.set(m.id, { controller, parentRequestId: m.parentRequestId, kind });
-		const timer =
-			timeoutMs === null
-				? undefined
-				: setTimeout(() => controller.abort(timeoutAbortReason(`${label} service call`, timeoutMs)), timeoutMs);
+		const timer = setTimeout(() => controller.abort(timeoutAbortReason(`${label} service call`, timeoutMs)), timeoutMs);
 		try {
-			const work = run(controller.signal);
-			const value = await (WORK_KINDS.has(kind) ? abortable(work, controller.signal, label) : work);
+			const value = await run(controller.signal);
 			if (controller.signal.aborted) {
 				throw isTimeoutError(controller.signal.reason) ? controller.signal.reason : new Error(`${label} request cancelled`);
 			}
@@ -740,16 +581,6 @@ export class ExtensionRuntimeProcessV2 {
 		try {
 			if (typeof m.op === "string" && Object.hasOwn(SERVICE_CALLS, m.op)) {
 				await this.serveService(m.op as ServiceKind, m, reply);
-				return;
-			}
-			if (m.op === "yaml") {
-				const parent = typeof m.parentRequestId === "string" ? this.pending.get(m.parentRequestId)?.kind : undefined;
-				if (parent !== "command" && parent !== "action") throw new Error("yaml call has no active command or action");
-				if (typeof m.value !== "string") throw new Error("yaml takes text");
-				if (Buffer.byteLength(m.value) > YAML_TEXT_BYTES)
-					throw new Error(`yaml text exceeds ${YAML_TEXT_BYTES / 1024} KiB`);
-				// Plain data only: the reply crosses IPC as JSON, which also drops any anchor aliasing.
-				reply({ value: parseYaml(m.value) ?? null });
 				return;
 			}
 			const [scope, verb] = String(m.op).split(".");
@@ -859,26 +690,15 @@ export class ExtensionRuntimeProcessV2 {
 				}
 				return;
 			}
-			if (m.kind === "progress") {
-				if (typeof m.text !== "string" || m.text.length > 200) throw new Error("invalid runtime progress line");
-				// A line for a request that already ended, or one that reports none, is dropped like a late reply.
-				if (typeof m.id === "string") this.pending.get(m.id)?.progress?.(extensionPlainText(m.text));
-				return;
-			}
 			if (m.kind !== "result" && m.kind !== "error") throw new Error("unexpected runtime IPC message");
 			// A reply without its outstanding request has no authority: it was cancelled or timed out.
 			const settled = this.settle(m.id);
 			if (!settled) return;
-			const finish = (): void => {
-				if (m.kind === "error")
-					settled.pending.reject(
-						new Error(extensionPlainText(typeof m.error === "string" ? m.error : "handler failed").slice(0, 512)),
-					);
-				else settled.pending.resolve(m.output);
-			};
-			// Wait for the request's transient worktrees and runs to end before handing the result to the caller.
-			if (settled.cleanup) void settled.cleanup.then(finish);
-			else finish();
+			if (m.kind === "error")
+				settled.reject(
+					new Error(extensionPlainText(typeof m.error === "string" ? m.error : "handler failed").slice(0, 512)),
+				);
+			else settled.resolve(m.output);
 		} catch (error) {
 			this.fail(error instanceof Error ? error.message : String(error));
 		}
@@ -903,8 +723,6 @@ export class ExtensionRuntimeProcessV2 {
 		timeoutMs: number,
 		parse: (output: unknown) => T,
 		signal?: AbortSignal,
-		progress?: (text: string) => void,
-		interrupt?: AbortSignal,
 	): Promise<T> {
 		if (this.state !== "ready") return Promise.reject(new Error(this.failure ?? "runtime not ready"));
 		if (this.pending.size >= RUNTIME_V2_LIMITS.concurrentRequests) return Promise.reject(new Error("runtime is busy"));
@@ -912,21 +730,14 @@ export class ExtensionRuntimeProcessV2 {
 		return new Promise<T>((resolve, reject) => {
 			const id = randomUUID();
 			const abandon = (error: Error): void => {
-				const settled = this.settle(id);
-				if (!settled) return;
+				if (!this.settle(id)) return;
 				this.send({ kind: "cancel", id });
-				if (settled.cleanup) void settled.cleanup.then(() => reject(error));
-				else reject(error);
+				reject(error);
 			};
 			const cancel = (): void => abandon(new Error(`extension ${message.kind} cancelled`));
-			// An interrupt aborts the handler's `ctx.signal` and waits for the answer it still owes.
-			const stop = (): void => {
-				if (this.pending.has(id)) this.send({ kind: "interrupt", id });
-			};
 			const timer = setTimeout(() => abandon(new ExtensionRequestTimeout(message.kind)), timeoutMs);
 			this.pending.set(id, {
 				kind: message.kind,
-				...(progress !== undefined ? { progress } : {}),
 				resolve: (output) => {
 					// A handler that answers outside its contract fails that answer, not the runtime.
 					// The parse error echoes keys and kinds the extension chose, so it is cleaned like the child's own errors.
@@ -940,39 +751,19 @@ export class ExtensionRuntimeProcessV2 {
 				cleanup: () => {
 					clearTimeout(timer);
 					signal?.removeEventListener("abort", cancel);
-					interrupt?.removeEventListener("abort", stop);
 				},
 			});
 			signal?.addEventListener("abort", cancel, { once: true });
 			this.send({ ...message, id });
-			if (interrupt?.aborted) stop();
-			else interrupt?.addEventListener("abort", stop, { once: true });
 		});
 	}
 	private output(origin: OutputOrigin): (value: unknown) => ExtensionOutputV2 {
 		return (value) => parseExtensionOutputV2(value, this.declaration, origin);
 	}
-	/**
-	 * `progress` hears a `long` command's `ctx.progress` lines; any other command reports none. `argv` reaches the
-	 * handler as `ctx.argv`; `interrupt` aborts its `ctx.signal` while the answer is still awaited.
-	 */
-	command(
-		name: string,
-		args: string,
-		signal?: AbortSignal,
-		progress?: (text: string) => void,
-		options: { argv?: ReadonlyArray<string>; interrupt?: AbortSignal } = {},
-	): Promise<ExtensionOutputV2> {
+	command(name: string, args: string, signal?: AbortSignal): Promise<ExtensionOutputV2> {
 		const declared = this.declaration.commands.find((command) => command.name === name);
 		if (!declared) return Promise.reject(new Error(`runtime declares no command '${name}'`));
-		return this.request(
-			{ kind: "command", name, args, ...(options.argv !== undefined ? { argv: [...options.argv] } : {}) },
-			declared.timeoutMs,
-			this.output("command"),
-			signal,
-			declared.long ? progress : undefined,
-			options.interrupt,
-		);
+		return this.request({ kind: "command", name, args }, declared.timeoutMs, this.output("command"), signal);
 	}
 	observe(event: ExtensionObservationV2): Promise<ExtensionOutputV2 | undefined> {
 		return this.request({ kind: "observe", event }, RUNTIME_V2_LIMITS.observationMs, (value) =>
@@ -1033,8 +824,6 @@ export class ExtensionRuntimeProcessV2 {
 			const timer = setTimeout(() => this.kill("SIGKILL"), RUNTIME_LIMITS.disposeMs);
 			await this.exited;
 			clearTimeout(timer);
-			await Promise.allSettled([...this.endingScopes]);
-			await this.disposeWork();
 		})();
 		return this.stopPromise;
 	}

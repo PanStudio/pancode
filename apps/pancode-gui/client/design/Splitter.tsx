@@ -5,7 +5,7 @@ import { readPref, writePref } from "../interaction/prefs.js";
 import { clampWidth, storedWidthValue } from "./splitter-model.js";
 import "./splitter.css";
 
-export interface SplitterSpec {
+interface SplitterSpec {
 	/** localStorage key for this browser's chosen width. */
 	readonly storageKey: string;
 	/** The CSS custom property the layout reads, written on the host element. */

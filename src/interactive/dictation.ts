@@ -13,7 +13,7 @@ import type * as TranscribeCpp from "transcribe-cpp";
 import { GLYPH } from "../core/glyphs.js";
 import { loadPinnedAsset } from "../core/pinned-asset.js";
 import { stageNpmComponent } from "../domains/install/component-npm-stage.js";
-import { componentInstallDir, componentSearchDirs, usesOperatorComponents } from "../domains/install/components.js";
+import { componentInstallDir } from "../domains/install/components.js";
 import { inspectInstallation } from "../domains/install/install-method.js";
 import { findExecutableOnPath } from "../lib/programs/resolve.js";
 import type { VoicePhase } from "./footer/widgets.js";
@@ -107,7 +107,7 @@ async function installSpeechEngine(): Promise<string> {
 
 // Package exports only an `import` condition, so require.resolve cannot locate it; the pinned version fixes the path.
 const engineEntry = (): string | null =>
-	[...componentSearchDirs(ENGINE.pkg, ENGINE.version), inspectInstallation().root]
+	[componentInstallDir(ENGINE.pkg, ENGINE.version), inspectInstallation().root]
 		.map((prefix) => join(prefix, ENGINE.entry))
 		.find(existsSync) ?? null;
 
@@ -212,9 +212,7 @@ export function formatVoiceStatus(
 		? `${ENGINE.pkg}@${ENGINE.version} (${unsupported})`
 		: engineInstalled
 			? `${ENGINE.pkg}@${ENGINE.version} (installed, untested)`
-			: usesOperatorComponents()
-				? `${ENGINE.pkg}@${ENGINE.version} (not installed; unavailable in operator-components mode)`
-				: `${ENGINE.pkg}@${ENGINE.version} (not installed; prompts before download)`;
+			: `${ENGINE.pkg}@${ENGINE.version} (not installed; prompts before download)`;
 	const modelText = formatVoiceModelStatus(readVoiceModelSelection());
 	return [
 		`State: ${phase}`,
@@ -311,7 +309,6 @@ export function createDictation(host: DictationHost): Dictation {
 				if (entry === null) {
 					// Refuse missing, unreadable, or tampered local files before prompting or installing the engine.
 					if (!(await verifyLocalOrThrow())) return null;
-					if (usesOperatorComponents()) throw new Error("Dictation's speech engine is not installed for this run.");
 					if (
 						!(await host.confirm(
 							`Dictation needs the transcribe.cpp speech engine (${ENGINE.pkg}@${ENGINE.version}, about 70 MB), downloaded once. Install now?`,
@@ -379,8 +376,6 @@ export function createDictation(host: DictationHost): Dictation {
 				}
 			}
 			if (stale()) return null;
-			if (needEngine && usesOperatorComponents())
-				throw new Error("Dictation's speech engine is not installed for this run.");
 			if (needEngine || modelState !== "valid") {
 				const parts = [
 					...(needEngine ? [`the transcribe.cpp speech engine (${ENGINE.pkg}@${ENGINE.version}, about 70 MB)`] : []),

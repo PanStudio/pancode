@@ -67,11 +67,7 @@ import type { createToolProseRegistration } from "../../interactive/tool-prose-r
 import type { AutonomyLevel } from "../../lib/autonomy/autonomy.js";
 import type { ChatLoop, createChatLoop, createTurnControlRunner } from "../../session-control/chat-loop.js";
 import type { clampThinkingLevel, replayCurrentSession, selectModel } from "../../session-control/index.js";
-import type {
-	BUILTIN_SLASH_COMMANDS,
-	BUILTIN_SLASH_NAMES,
-	formatExtensionReloadNotice,
-} from "../../session-control/slash-commands.js";
+import type { BUILTIN_SLASH_COMMANDS, formatExtensionReloadNotice } from "../../session-control/slash-commands.js";
 import type { createTurnOutcomeCollector } from "../../session-control/turn-outcome-collector.js";
 import type { runWatchdogReview } from "../../session-control/watchdog-run.js";
 import type { AskUserHandler } from "../../tools/ask-user.js";
@@ -106,7 +102,6 @@ export interface BootPipelineSeams {
 	bindAcpHandoff: (deps: HandoffServiceDeps) => AcpHandoffControl;
 	buildBanner: () => string;
 	BUILTIN_SLASH_COMMANDS: typeof BUILTIN_SLASH_COMMANDS;
-	BUILTIN_SLASH_NAMES: typeof BUILTIN_SLASH_NAMES;
 	callReadWidth: typeof callReadWidth;
 	callRepeatsAsRead: typeof callRepeatsAsRead;
 	clampThinkingLevel: typeof clampThinkingLevel;
@@ -903,7 +898,6 @@ async function runBootRuntime(
 		backgroundWork: registry.backgroundWork,
 		beforeTurnRecorded: memory.beforeTurnRecorded,
 		bootStderr,
-		BUILTIN_SLASH_NAMES: seams.BUILTIN_SLASH_NAMES,
 		bus,
 		config,
 		contextDomain: sessionStart.contextDomain,

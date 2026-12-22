@@ -34,7 +34,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { SuiteContext, TestContext } from "node:test";
-import { AUTONOMY_CEILING_ENV, EXTENSION_RUN_DEPTH_ENV } from "../../src/core/tool-env-controls.js";
+import { AUTONOMY_CEILING_ENV } from "../../src/core/tool-env-controls.js";
 import { resetXdgCache } from "../../src/core/xdg.js";
 import { YOLO_CONFINEMENT_PIN_ENV } from "../../src/lib/autonomy/autonomy.js";
 
@@ -42,7 +42,7 @@ import { YOLO_CONFINEMENT_PIN_ENV } from "../../src/lib/autonomy/autonomy.js";
  * The keys a PanCode session writes into its tool commands' environment. A test
  * run from that session's bash inherits them, so a scratch env drops them.
  */
-const GENERATED_TOOL_ENV_KEYS = [AUTONOMY_CEILING_ENV, YOLO_CONFINEMENT_PIN_ENV, EXTENSION_RUN_DEPTH_ENV] as const;
+const GENERATED_TOOL_ENV_KEYS = [AUTONOMY_CEILING_ENV, YOLO_CONFINEMENT_PIN_ENV] as const;
 
 /** Removes the generated tool env keys from `env` in place. */
 export function dropGeneratedToolEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {

@@ -4,7 +4,7 @@
 // Handbook benchmark: measures a handbook by what it does for the agents that read it.
 //
 //   score   static scorer: recall of a reference handbook's rules, invalid citations, duplicate pairs,
-//           stale checker ids, size; prints JSON with one `score` key for `pancode research --metric score`.
+//           stale checker ids, size; prints JSON with one `score` key.
 //   replay  task source from history: landed commits become tasks (message without file names) run at the
 //           commit's parent, keyed by the commit's own file set.
 //   run     live A/B: every arm (a handbook file, or `none`) runs every task for N rounds in its own clone

@@ -10,7 +10,7 @@ const GROUPS = [
 	{
 		label: "Research activity",
 		detail: "Work, results and recorded evidence",
-		sections: ["fleet", "traces", "evidence", "research", "arena", "usage", "metrics"],
+		sections: ["fleet", "traces", "evidence", "usage", "metrics"],
 	},
 	{
 		label: "Settings",

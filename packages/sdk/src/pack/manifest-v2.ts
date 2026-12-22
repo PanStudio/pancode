@@ -20,16 +20,6 @@ export interface ExtensionCommandDeclarationV2 {
 	timeoutMs: number;
 	/** Bundle only: this command owns `/<plugin>:<name>` in place of the package's prompt of that name. */
 	replaces?: "prompt";
-	/**
-	 * A command that drives headless runs: its `timeoutMs` may reach 24 hours, it may report `ctx.progress`, and the
-	 * operator's next command does not wait for it. Only in a package that declares `runtime.services.runs`.
-	 */
-	long?: true;
-	/**
-	 * A bare `/<alias>` the operator may type for this command. The host refuses it while a built-in
-	 * command, a loaded prompt or another extension holds the name.
-	 */
-	alias?: string;
 }
 
 export interface ExtensionHookDeclaration {
@@ -154,39 +144,15 @@ export interface ExtensionRuntimeDeclarationV2 {
 	workspaces: ExtensionWorkspaceDeclaration[];
 	access: ExtensionContentAccess[];
 	permissions: ExtensionPermissionsDeclaration;
-	/**
-	 * Host-kept state: `session` and `store` key/value tables, and `project`, a directory in the project the runtime
-	 * reads and writes as `ctx.projectDir` (`<repository root>/.pancode/data/<id>/`).
-	 */
-	state: { session: boolean; store: boolean; project: boolean };
+	/** Host-kept `session` and `store` key/value tables. */
+	state: { session: boolean; store: boolean };
 	/** Host services reachable over the extension IPC only after operator consent. */
 	services?: ExtensionServicesDeclaration;
 	config: ExtensionConfigField[];
-	/** Top-level `pancode <verb>` names for commands; absent when none, which keeps existing declarations stable. */
-	cli?: ExtensionCliVerbDeclaration[];
 	/** Pinned external programs; absent when none, which keeps existing declarations stable. */
 	binaries?: ExtensionBinaryDeclaration[];
 	/** Global keys; absent when none. */
 	keys?: ExtensionKeyDeclaration[];
-}
-
-/** `pancode <verb> [args]` runs `command` headlessly with the raw arguments. A built-in verb always wins. */
-export interface ExtensionCliVerbDeclaration {
-	verb: string;
-	command: string;
-	summary: string;
-	/**
-	 * Flags whose value names a path the operator grants this one invocation: the verb runner resolves each against
-	 * the workspace and opens it to the runtime, read or write, beside its declared roots (`ctx.paths`). Absent when
-	 * none, which keeps existing declarations stable.
-	 */
-	paths?: ExtensionCliPathDeclaration[];
-}
-
-/** `--<name> <path>` on the verb's command line: a file or directory to read, or a directory to write. */
-export interface ExtensionCliPathDeclaration {
-	flag: string;
-	access: "read" | "write";
 }
 
 /**
@@ -206,32 +172,10 @@ export interface ExtensionStoreServiceDeclaration {
 	write: string[];
 }
 
-/** The most the package's headless PanCode runs may take, each checked again on every start. */
-export interface ExtensionRunsServiceDeclaration {
-	/** Runs in flight at once, 1-8. */
-	maxConcurrent: number;
-	/** Autonomy a run may ask for; `default` is always allowed, `yolo` runs only inside contained confinement. */
-	autonomy: Array<"default" | "yolo">;
-	/** The spend ceiling of one run, also its default; null when runs carry none. */
-	maxCostUsd: number | null;
-	/** The longest timeout one run may ask for, at most 86400. */
-	maxTimeoutSeconds: number;
-	/** `runs.command` may run other installed extensions' commands headless; absent when not declared. */
-	commands?: true;
-}
-
 export interface ExtensionServicesDeclaration {
 	embedding: boolean;
 	model?: ExtensionModelServiceDeclaration;
 	store?: ExtensionStoreServiceDeclaration;
-	/** Headless `pancode run` processes, reached from commands and actions only. */
-	runs?: ExtensionRunsServiceDeclaration;
-	/** Git worktrees of the workspace's repository, held under `.pancode/worktrees/ext-<id>/`. */
-	worktrees?: boolean;
-	/** The project's declared checks, run under the host verification sandbox. */
-	verify?: boolean;
-	/** The project's claims ledger: hypotheses and the claims PanCode judged from `verify` results. */
-	claims?: boolean;
 }
 
 /**
@@ -248,22 +192,15 @@ export type ExtensionCapabilityEnvelope = Pick<
 	takesOver?: string[];
 	/**
 	 * Host-held state the package keeps: per-session values and the cross-session
-	 * store, and a project directory. Absent when it keeps none, and `project` absent unless declared, which keeps
-	 * those digests stable.
+	 * store. Absent when it keeps none, which keeps those digests stable.
 	 */
-	state?: { session: boolean; store: boolean; project?: true };
+	state?: { session: boolean; store: boolean };
 	/** Absent when the package declares no service, which keeps those digests stable. */
 	services?: ExtensionServicesDeclaration;
 	tools: Array<Pick<ExtensionRuntimeToolDeclaration, "name" | "actionClass">>;
 	/** Tools attached to every request; absent when none, which keeps existing digests stable. */
 	promote?: string[];
 	workspaces: Array<Pick<ExtensionWorkspaceDeclaration, "id" | "regions" | "board" | "keys">>;
-	/** Commands that may run for up to 24 hours; absent when none. */
-	long?: string[];
-	/** Top-level verbs the package claims; absent when none. */
-	cli?: Array<Pick<ExtensionCliVerbDeclaration, "verb" | "command" | "paths">>;
-	/** Bare command names the package claims; absent when none. */
-	aliases?: string[];
 	/** Pinned programs by name, version and per-platform hash/member; absent when none. */
 	binaries?: Array<
 		Pick<ExtensionBinaryDeclaration, "name" | "version" | "env"> & {

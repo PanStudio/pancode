@@ -8,7 +8,7 @@ import {
 	resolvePackageInPrefix,
 	stageNpmComponent,
 } from "./component-npm-stage.js";
-import { componentInstallDir, operatorComponentDir, runtimeComponentInstallCommand } from "./components.js";
+import { componentInstallDir, runtimeComponentInstallCommand } from "./components.js";
 
 export const CLAUDE_AGENT_SDK_PACKAGE = "@anthropic-ai/claude-agent-sdk";
 export const CLAUDE_AGENT_SDK_VERSION = "0.3.337";
@@ -34,8 +34,7 @@ function claudeSdkComponentDir(): string {
 }
 
 /**
- * Explicit prepared prefix, current per-user component (this process's, then the operator's), then a
- * package-local or development install.
+ * Explicit prepared prefix, current per-user component, then a package-local or development install.
  */
 export function resolveClaudeAgentSdkEntry(): string | null {
 	const prepared = preparedPrefix();
@@ -53,7 +52,7 @@ export class ClaudeAgentSdkUnavailableError extends Error {
 		super(
 			prepared
 				? `No ${CLAUDE_AGENT_SDK_PACKAGE} in prepared prefix ${prepared}. Ask its administrator to provision node_modules/${CLAUDE_AGENT_SDK_PACKAGE}, or unset PANCODE_CLAUDE_SDK_DIR and run: ${CLAUDE_AGENT_SDK_INSTALL_COMMAND}`
-				: `The Claude SDK runtime needs ${CLAUDE_AGENT_SDK_PACKAGE}@${CLAUDE_AGENT_SDK_VERSION}. Run: ${CLAUDE_AGENT_SDK_INSTALL_COMMAND}. This installs a separate component at ${operatorComponentDir(COMPONENT_ID, CLAUDE_AGENT_SDK_VERSION)}; it does not change PanCode's installation.`,
+				: `The Claude SDK runtime needs ${CLAUDE_AGENT_SDK_PACKAGE}@${CLAUDE_AGENT_SDK_VERSION}. Run: ${CLAUDE_AGENT_SDK_INSTALL_COMMAND}. This installs a separate component at ${claudeSdkComponentDir()}; it does not change PanCode's installation.`,
 		);
 		this.name = "ClaudeAgentSdkUnavailableError";
 	}

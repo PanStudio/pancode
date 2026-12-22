@@ -7,7 +7,7 @@ import {
 	resolvePackageInPrefix,
 	stageNpmComponent,
 } from "./component-npm-stage.js";
-import { componentInstallDir, operatorComponentDir, runtimeComponentInstallCommand } from "./components.js";
+import { componentInstallDir, runtimeComponentInstallCommand } from "./components.js";
 
 /**
  * The official GitHub Copilot SDK. Its per-platform optional dependency carries the Copilot runtime
@@ -29,7 +29,7 @@ function copilotSdkComponentDir(): string {
 	return componentInstallDir(COMPONENT_ID, COPILOT_SDK_VERSION);
 }
 
-/** The per-user component (this process's, then the operator's), then a package-local or development install. */
+/** The per-user component, then a package-local or development install. */
 export function resolveCopilotSdkEntry(): string | null {
 	return resolveNpmComponentEntry(COMPONENT_ID, COPILOT_SDK_VERSION, COPILOT_SDK_PACKAGE);
 }
@@ -40,7 +40,7 @@ export class CopilotSdkUnavailableError extends Error {
 
 	constructor() {
 		super(
-			`The copilot-sdk runtime needs ${COPILOT_SDK_PACKAGE}@${COPILOT_SDK_VERSION}. Run: ${COPILOT_SDK_INSTALL_COMMAND}. This installs a separate component at ${operatorComponentDir(COMPONENT_ID, COPILOT_SDK_VERSION)}; it does not change PanCode's installation.`,
+			`The copilot-sdk runtime needs ${COPILOT_SDK_PACKAGE}@${COPILOT_SDK_VERSION}. Run: ${COPILOT_SDK_INSTALL_COMMAND}. This installs a separate component at ${copilotSdkComponentDir()}; it does not change PanCode's installation.`,
 		);
 		this.name = "CopilotSdkUnavailableError";
 	}

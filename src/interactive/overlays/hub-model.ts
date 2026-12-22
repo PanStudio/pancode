@@ -659,9 +659,6 @@ function packageDetail(
 					...(record.sha256
 						? [{ label: "Recorded digest", value: record.sha256.slice(0, 12), tone: "muted" as const }]
 						: []),
-					...(record.verbs?.length
-						? [{ label: "CLI verbs", value: record.verbs.map((verb) => `pancode ${safe(verb)}`).join(", ") }]
-						: []),
 					copies,
 					contentsFact,
 					{ label: "Selected scope", value: view.scope },

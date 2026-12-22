@@ -55,18 +55,11 @@ const DEFAULT_YOLO_CONFINEMENT: YoloConfinement = "contained";
 
 /**
  * Pins a run, and every pancode its commands start, to contained yolo.
- * An extension's run service promises contained yolo, so each
- * child it launches at yolo carries it rather than reading the operator's settings, which could
- * turn unconfined mid-campaign. The pin only narrows: any value at all,
- * `unconfined` included, reads as `contained`, so a nested run cannot widen
- * it by overwriting the value. Only removing the variable escapes it.
+ * The pin only narrows: any value at all, `unconfined` included, reads as
+ * `contained`, so a nested run cannot widen it by overwriting the value.
+ * Only removing the variable escapes it.
  */
 export const YOLO_CONFINEMENT_PIN_ENV = "PANCODE_YOLO_CONFINEMENT";
-
-/** The child environment for a run launched at yolo that must stay contained. */
-export function withContainedYoloPin<Env extends Record<string, string | undefined>>(env: Env): Env {
-	return { ...env, [YOLO_CONFINEMENT_PIN_ENV]: "contained" };
-}
 
 /** True when this process carries the contained pin, whatever value it was given. */
 export function yoloConfinementPinned(env: NodeJS.ProcessEnv = process.env): boolean {

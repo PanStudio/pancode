@@ -114,7 +114,6 @@ export const HubInventory = Type.Object(
 					publisher: Type.Optional(Type.String()),
 					license: Type.Optional(Type.String()),
 					plugin: Type.Optional(Type.String()),
-					verbs: Type.Optional(strings),
 					version: Type.Optional(Type.String()),
 					sha256: Type.Optional(Type.String()),
 					sourceUrl: Type.String(),

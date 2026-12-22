@@ -57,7 +57,6 @@ import type { AutonomyLevel } from "../../lib/autonomy/autonomy.js";
 import type { createChatLoop } from "../../session-control/chat-loop.js";
 import type { replayCurrentSession } from "../../session-control/index.js";
 import type { RunIo } from "../../session-control/slash-command-types.js";
-import type { BUILTIN_SLASH_NAMES } from "../../session-control/slash-commands.js";
 import type { TurnControlRunner } from "../../session-control/turn-control-runner.js";
 import type { TurnOutcomeCollector } from "../../session-control/turn-outcome-collector.js";
 import type { AskUserHandler } from "../../tools/ask-user.js";
@@ -99,7 +98,6 @@ interface BootChatInput {
 	backgroundWork: BackgroundWork;
 	beforeTurnRecorded: (target: SessionContract) => void;
 	bootStderr: (text: string) => void;
-	BUILTIN_SLASH_NAMES: typeof BUILTIN_SLASH_NAMES;
 	bus: TelemetryHub;
 	config: ConfigContract | undefined;
 	contextDomain: ContextContract | undefined;
@@ -258,7 +256,6 @@ export function startBootChat(input: BootChatInput) {
 		backgroundWork,
 		beforeTurnRecorded,
 		bootStderr,
-		BUILTIN_SLASH_NAMES,
 		bus,
 		config,
 		contextDomain,
@@ -720,7 +717,6 @@ export function startBootChat(input: BootChatInput) {
 			},
 			sandboxUnixSockets: () => getCurrentSettings().safety.sandboxUnixSockets,
 			readOnly: () => options.headless?.constraints?.readOnly === true,
-			builtinCommandNames: () => BUILTIN_SLASH_NAMES,
 			notify: (line) => process.stderr.write(`pancode: ${line}\n`),
 			...(ask ? { ask } : {}),
 		});

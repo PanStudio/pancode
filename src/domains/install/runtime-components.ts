@@ -4,12 +4,7 @@ import { readSettings } from "../../core/config.js";
 import { mainRoute, type RouteSettingsView } from "../../core/route-layers.js";
 import type { ConnectionDescriptor } from "../providers/types/connection-descriptor.js";
 import { installClaudeAgentSdk, resolveClaudeAgentSdkEntry } from "./claude-sdk-install.js";
-import {
-	type RuntimeComponentId,
-	runtimeComponentForRuntime,
-	runtimeComponentInstallCommand,
-	usesOperatorComponents,
-} from "./components.js";
+import { type RuntimeComponentId, runtimeComponentForRuntime, runtimeComponentInstallCommand } from "./components.js";
 import { installCopilotSdk, resolveCopilotSdkEntry } from "./copilot-sdk-install.js";
 
 type RuntimeComponentSettings = Readonly<
@@ -49,7 +44,6 @@ interface RuntimeComponentRestoreOptions {
 	settings?: RuntimeComponentSettings;
 	inspect?: (id: RuntimeComponentId) => RuntimeComponentInspection;
 	install?: (id: RuntimeComponentId) => Promise<string>;
-	usesOperator?: () => boolean;
 }
 
 interface RuntimeComponentRestoreSummary {
@@ -146,7 +140,6 @@ export async function restoreConfiguredRuntimeComponents(
 	}
 	const inspect = options.inspect ?? inspectRuntimeComponent;
 	const install = options.install ?? installRuntimeComponent;
-	const borrowed = options.usesOperator ?? usesOperatorComponents;
 	const missing = missingRuntimeComponents(settings, inspect);
 	if (missing.length === 0) return { restored: [], missing: [] };
 	if (options.offline) {
@@ -167,19 +160,13 @@ export async function restoreConfiguredRuntimeComponents(
 		if (options.dryRun) {
 			if (inspection.state === "broken") {
 				out.warn(`Component ${id} (needed by ${who}) is broken: ${inspection.error}. Reinstall with: ${command}`);
-			} else if (borrowed() || inspection.preparedPrefix !== undefined) {
+			} else if (inspection.preparedPrefix !== undefined) {
 				out.warn(
-					`Component ${id} (needed by ${who}) is not installed${inspection.preparedPrefix ? ` in PANCODE_CLAUDE_SDK_DIR (${inspection.preparedPrefix})` : ""}. Run: ${command}`,
+					`Component ${id} (needed by ${who}) is not installed in PANCODE_CLAUDE_SDK_DIR (${inspection.preparedPrefix}). Run: ${command}`,
 				);
 			} else {
 				out.note(`Would restore missing component ${id} (needed by ${who}): ${command}`);
 			}
-			stillMissing.push(entry);
-			continue;
-		}
-		if (borrowed()) {
-			out.warn(`Component ${id} (needed by ${who}) is not installed. Run: ${command}`);
-			out.commandAdvice(`Install ${id} with:`, command);
 			stillMissing.push(entry);
 			continue;
 		}

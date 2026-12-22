@@ -135,8 +135,6 @@ export interface HubPackEntry {
 	requires?: HubRequirementRef[];
 	/** Extension rows only: the one plugin this extension serves, so a plugin and its extension pair without reading package trees. */
 	plugin?: string;
-	/** Extension rows only: the `pancode <verb>` names it declares, so a verb typed before an install names its pack. */
-	verbs?: string[];
 	/** Primary browse domain for all installable kinds. */
 	category?: HubDomain;
 	/** Editorial provenance badge and credits; honoured only for bundled and signed official indexes. */

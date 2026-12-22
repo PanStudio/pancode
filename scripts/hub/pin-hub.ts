@@ -512,10 +512,7 @@ const BUNDLED_CATALOG_ASSIGNMENTS: Readonly<Record<HubRequirementRef, { category
 		lineage: synthesized("Synthesized cross-model Agent Skills authoring and validation workflow tailored for PanCode."),
 	},
 	"plugin:ts-simplify": { category: "developer-tools", lineage: NATIVE },
-	"extension:arena": { category: "developer-tools", lineage: NATIVE },
-	"extension:campaign": { category: "developer-tools", lineage: NATIVE },
 	"extension:local-status": { category: "developer-tools", lineage: NATIVE },
-	"extension:research": { category: "developer-tools", lineage: NATIVE },
 
 	// Planning, teamwork and learning (12)
 	"skill:architecture": {

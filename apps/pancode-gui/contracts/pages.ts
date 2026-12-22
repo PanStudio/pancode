@@ -30,8 +30,6 @@ export const PAGE_PATHS = [
 	"/fleet/dispatches/:id",
 	"/evidence",
 	"/evidence/:id",
-	"/arena",
-	"/research",
 	"/usage",
 	"/metrics",
 	"/hub",

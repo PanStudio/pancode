@@ -38,7 +38,6 @@ export const LAYER_EXEMPTIONS: {
 		["src/domains/evidence -> src/domains/session", 5],
 		["src/domains/evidence -> src/domains/telemetry", 6],
 		["src/domains/extensions -> src/domains/install", 1],
-		["src/domains/extensions -> src/domains/safety", 1],
 		["src/domains/mcp -> src/domains/providers", 3],
 		["src/domains/interop -> src/domains/extensions", 1],
 		["src/domains/interop -> src/domains/plugins", 1],

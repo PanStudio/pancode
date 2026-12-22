@@ -10,7 +10,6 @@ import { isPagePath } from "../contracts/pages.js";
 import { routes } from "../contracts/routes.js";
 import { auth, requestClient, type TailnetAccess } from "./http/auth.js";
 import { problemResponse } from "./http/problem.js";
-import { arenaRoutes } from "./http/routes-arena.js";
 import { authRoutes } from "./http/routes-auth.js";
 import { connectionsRoutes } from "./http/routes-connections.js";
 import { controlGuard, controlRoutes } from "./http/routes-control.js";
@@ -20,7 +19,6 @@ import type { HostAttachmentsApi } from "./http/routes-hosts.js";
 import { hostsRoutes } from "./http/routes-hosts.js";
 import { hubRoutes } from "./http/routes-hub.js";
 import { reportRoutes } from "./http/routes-reports.js";
-import { researchRoutes } from "./http/routes-research.js";
 import { reviewRoutes } from "./http/routes-review.js";
 import { sessionRoutes } from "./http/routes-sessions.js";
 import { settingsRoutes } from "./http/routes-settings.js";
@@ -39,7 +37,6 @@ import {
 	runningBuildId,
 	whatsNewSections,
 } from "./pancode/http-shims.js";
-import type { ArenaService } from "./services/arena.js";
 import { ArtifactWindow } from "./services/artifact-window.js";
 import { ClientRegistry } from "./services/clients.js";
 import { Commands } from "./services/commands.js";
@@ -55,7 +52,6 @@ import type { ProblemReportsService } from "./services/problem-reports.js";
 import type { ProgramsService } from "./services/programs.js";
 import type { ProjectReviewService } from "./services/project-review.js";
 import type { ReportsService } from "./services/reports.js";
-import type { ResearchService } from "./services/research.js";
 import { SessionControls } from "./services/session-control.js";
 import type { SessionService } from "./services/sessions.js";
 import type { SettingsService } from "./services/settings.js";
@@ -100,8 +96,6 @@ export function createApp(options: {
 	reports: ReportsService;
 	/** The report dialog (R-24); absent, its routes are not served. */
 	problemReports?: ProblemReportsService;
-	arena: ArenaService;
-	research: ResearchService;
 	evidence: EvidenceService;
 	sessions: SessionService;
 	/** The ids this host has served. Process-wide: a loopback listener serves one operator. */
@@ -221,8 +215,6 @@ export function createApp(options: {
 	hubRoutes(app, hub, options.hubService, options.sessions.supervisor);
 	reviewRoutes(app, hub, options.review);
 	reportRoutes(app, hub, options.reports, options.problemReports);
-	arenaRoutes(app, hub, options.arena);
-	researchRoutes(app, hub, options.research);
 	evidenceRoutes(app, hub, options.evidence, artifacts);
 	sessionRoutes(app, hub, options.sessions, new Commands(), controls, options.snapshotHold, (client, end) =>
 		clients.stream(client, end),

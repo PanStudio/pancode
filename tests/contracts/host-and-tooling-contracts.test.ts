@@ -636,7 +636,6 @@ describe("runtime-component-boot", () => {
 				dryInstalled.push(id);
 				return "/unused";
 			},
-			usesOperator: () => false,
 		});
 		assert.deepEqual(dryInstalled, []);
 		assert.deepEqual(dry.restored, []);
@@ -656,7 +655,6 @@ describe("runtime-component-boot", () => {
 				installed.push(id);
 				return `/components/${id}`;
 			},
-			usesOperator: () => false,
 		});
 		assert.deepEqual(installed, ["copilot-sdk", "claude-sdk"]);
 		assert.deepEqual(restored.restored, ["copilot-sdk", "claude-sdk"]);
@@ -671,7 +669,6 @@ describe("runtime-component-boot", () => {
 			install: async () => {
 				throw new Error("offline");
 			},
-			usesOperator: () => false,
 		});
 		assert.deepEqual(failed.restored, []);
 		assert.deepEqual(
@@ -693,7 +690,6 @@ describe("runtime-component-boot", () => {
 			install: async () => {
 				throw new Error("must not install into prepared prefix");
 			},
-			usesOperator: () => false,
 		});
 		assert.deepEqual(prepared.restored, []);
 		assert.ok(events.some((line) => line.includes("PANCODE_CLAUDE_SDK_DIR (/opt/sdk)")));
@@ -830,7 +826,6 @@ describe("runtime-component-boot", () => {
 							install: async () => {
 								throw new Error("network down");
 							},
-							usesOperator: () => false,
 						}),
 				}),
 			));
