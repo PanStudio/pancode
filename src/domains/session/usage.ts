@@ -6,28 +6,6 @@
  * measured.
  */
 
-import type { ResponseModelIdObservation } from "../../core/response-model-id.js";
-import type { EventPayload } from "../../core/telemetry/events.js";
-import type { CallTotals } from "../telemetry/folds.js";
-
-/** One attempt projected from the journal; every quantity is a fact sum (#434). */
-export interface LedgerUsageCall {
-	callId?: string;
-	attemptId?: string;
-	/** The attempt's fold. */
-	facts?: CallTotals;
-	usageFacts?: CallTotals["usage"];
-	callOutcome?: "success" | "error" | "aborted";
-	compactionOutcome?: EventPayload<"compaction.settled">["outcome"] | "unknown";
-	providerId: string;
-	/** Model id the accounting row uses, or `unknown` when an observed response omitted it. */
-	attributedModelId: string;
-	/** The id the session asked for (the configured model, or the message's own `model`). */
-	requestedModelId: string;
-	/** Direct presence observation, with the pre-#193 difference-only shape labeled separately. */
-	responseModelIdObservation: ResponseModelIdObservation;
-}
-
 /** The connection and model a session ran under before any modelChange row. */
 export interface SessionUsageDefaults {
 	/** The state root whose telemetry journal holds `sessionId`'s calls; without it nothing is measured. */
