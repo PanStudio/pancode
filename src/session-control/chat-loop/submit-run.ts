@@ -287,24 +287,6 @@ export async function runSubmittedTurn(
 					...baseContext,
 					messages: retryMessagesWithReminder,
 				};
-				const effectiveWindow =
-					agentRuntime.runtimeResolution.contextWindowDetails.effectiveContextWindow > 0
-						? agentRuntime.runtimeResolution.contextWindowDetails.effectiveContextWindow
-						: model.contextWindow;
-				const capabilityMaxTokens = agentRuntime.runtimeResolution.capabilityDecisions?.maxTokens;
-				const effectiveModelMaxTokens =
-					typeof capabilityMaxTokens === "number" && Number.isFinite(capabilityMaxTokens) && capabilityMaxTokens > 0
-						? model.maxTokens > 0
-							? Math.min(model.maxTokens, capabilityMaxTokens)
-							: capabilityMaxTokens
-						: model.maxTokens;
-				const sizingModel = {
-					...model,
-					...(effectiveWindow > 0 && effectiveWindow !== model.contextWindow ? { contextWindow: effectiveWindow } : {}),
-					...(effectiveModelMaxTokens > 0 && effectiveModelMaxTokens !== model.maxTokens
-						? { maxTokens: effectiveModelMaxTokens }
-						: {}),
-				};
 				const pinnedBaseInput = anchoredBase ?? estimateInputTokensFromContext(baseContext);
 				const pinnedRetryInput = anchoredRetry ?? estimateInputTokensFromContext(retryContext);
 				const pinnedBaseOptions = anchoredBase !== null ? { pancodeInputTokens: anchoredBase } : undefined;
@@ -321,33 +303,25 @@ export async function runSubmittedTurn(
 					model.provider === "openai" &&
 					model.baseUrl === "https://api.openai.com/v1" &&
 					(lastAuth?.source === "stored-oauth" || lastAuth?.apiKey === undefined || !lastAuth.apiKey.startsWith("sk-"));
-				const canEstablishPriorCap = establishesMainTurnWireCap(sizingModel) && !chatGptOAuthOmitsCap;
+				const canEstablishPriorCap = establishesMainTurnWireCap(model) && !chatGptOAuthOmitsCap;
 				const actualSentCap = canEstablishPriorCap
-					? Math.max(
-							resolvedWireMaxTokens(model, anchoredBaseContext, pinnedBaseOptions),
-							resolvedWireMaxTokens(sizingModel, anchoredBaseContext, pinnedBaseOptions),
-						)
+					? resolvedWireMaxTokens(model, anchoredBaseContext, pinnedBaseOptions)
 					: null;
-				const boundWindow =
-					model.contextWindow > 0 && effectiveWindow > 0
-						? Math.min(model.contextWindow, effectiveWindow)
-						: effectiveWindow > 0
-							? effectiveWindow
-							: model.contextWindow;
+				// The model carries the route's resolved window and output limit (`synthesizeConnectionModel`).
 				// A hosted model's unknown window is no bound; a local server's unreported one may already be full.
-				const unboundedWindow = !(boundWindow > 0) && agentRuntime.runtimeResolution.runtimeTier === "cloud";
+				const unboundedWindow = !(model.contextWindow > 0) && agentRuntime.runtimeResolution.runtimeTier === "cloud";
 				const remainingContext = !canEstablishPriorCap
 					? 0
 					: unboundedWindow
-						? effectiveModelMaxTokens
-						: knownRemainingContextTokens(sizingModel, retryContext, pinnedRetryOptions, boundWindow);
+						? model.maxTokens
+						: knownRemainingContextTokens(model, retryContext, pinnedRetryOptions);
 				const lowerOptions = recoveryLowerThinkingOptions(agentRuntime);
 				let plan = planReasoningExhaustionRecovery({
 					currentLevel: priorLevel,
 					thinking: agentRuntime.runtimeResolution.modelRuntime.thinking,
 					...lowerOptions,
 					currentCap: actualSentCap,
-					modelMaxTokens: effectiveModelMaxTokens,
+					modelMaxTokens: model.maxTokens,
 					remainingContextTokens: remainingContext,
 					priorRetries,
 				});
@@ -356,20 +330,19 @@ export async function runSubmittedTurn(
 						...(pinnedRetryOptions ?? {}),
 						pancodeMaxOutputTokens: plan.nextCap,
 					};
-					const wireCap = Math.min(
-						resolvedWireMaxTokens(model, anchoredRetryContext, candidateOptions),
-						resolvedWireMaxTokens(sizingModel, anchoredRetryContext, candidateOptions),
-					);
+					const wireCap = resolvedWireMaxTokens(model, anchoredRetryContext, candidateOptions);
 					const finalOptions = {
 						...(pinnedRetryOptions ?? {}),
 						pancodeMaxOutputTokens: wireCap,
 					};
-					const shortfall =
-						outputBudgetShortfall(model, anchoredRetryContext, finalOptions) ??
-						outputBudgetShortfall(sizingModel, anchoredRetryContext, finalOptions);
+					const shortfall = outputBudgetShortfall(model, anchoredRetryContext, finalOptions);
 					const fitsAdmission =
 						unboundedWindow ||
-						requestFits(pinnedRetryInput, resolveFitOutputReserve(agentRuntime, pinnedRetryInput, wireCap), boundWindow);
+						requestFits(
+							pinnedRetryInput,
+							resolveFitOutputReserve(agentRuntime, pinnedRetryInput, wireCap),
+							model.contextWindow,
+						);
 					if (wireCap > actualSentCap && shortfall === null && fitsAdmission) {
 						plan = { ...plan, nextCap: wireCap };
 					} else {
