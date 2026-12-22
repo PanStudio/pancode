@@ -1216,6 +1216,7 @@ function overlayScopeLabel(state: OverlayState): string {
 		"permission-confirm": "Permission",
 		"dispatch-board": "Workers",
 		collectives: "Collectives",
+		contests: "Arenas and climbs",
 		auth: "Authentication",
 		usage: "Usage",
 		"context-view": "Context",

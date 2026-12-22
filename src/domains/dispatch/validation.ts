@@ -850,6 +850,7 @@ function cloneGate(gate: RunGateProvenance): RunGateProvenance {
 		role: gate.role,
 		group: gate.group,
 		cycle: gate.cycle,
+		...(gate.blind === true ? { blind: true as const } : {}),
 		...(gate.subjects !== undefined ? { subjects: gate.subjects.map((subject) => ({ ...subject })) } : {}),
 		...(gate.verdict !== undefined ? { verdict: gate.verdict } : {}),
 		...(gate.worktree !== undefined ? { worktree: { ...gate.worktree } } : {}),

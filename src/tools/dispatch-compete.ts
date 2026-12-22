@@ -253,29 +253,33 @@ async function scoreCompeteCandidates(
 	});
 	const eligible = records.filter((record) => record.eligible);
 	const scored: Array<{ record: (typeof records)[number]; score: RunGateSubjectScore; gain?: PairedGain }> = [];
-	if (eligible.length > 0) {
-		const measure = {
-			root,
-			check: resolved,
-			metric,
-			baseline: contest?.tooling ?? baseline,
-			settings: readLayeredSettings(root).settings,
-			signal,
-		};
-		const inTurn = improve
-			? await measureCommitsInTurn({
-					...measure,
-					commits: [baseline, ...eligible.map((record) => record.commit)],
-					trials: contest?.trials ?? PAIRED_TRIALS,
-				})
-			: null;
+	const measure = {
+		root,
+		check: resolved,
+		metric,
+		baseline: contest?.tooling ?? baseline,
+		settings: readLayeredSettings(root).settings,
+		signal,
+	};
+	/** The round's start and `commits`, measured in turn; null when the round was stopped meanwhile. */
+	const againstStart = async (commits: ReadonlyArray<string>) => {
+		const [base, ...measured] = await measureCommitsInTurn({
+			...measure,
+			commits: [baseline, ...commits],
+			trials: contest?.trials ?? PAIRED_TRIALS,
+		});
 		if (isStopped()) return null;
-		const base = inTurn?.[0];
-		if (base?.ok === false) throw new Error(`the round's start commit could not be measured: ${base.reason}`);
+		if (base?.ok !== true)
+			throw new Error(`the round's start commit could not be measured: ${base?.reason ?? "no result"}`);
+		return { base: base.values, measured };
+	};
+	if (eligible.length > 0) {
+		const inTurn = improve ? await againstStart(eligible.map((record) => record.commit)) : undefined;
+		if (inTurn === null) return null;
 		for (const [index, record] of eligible.entries()) {
 			if (isStopped()) return null;
 			const measured =
-				inTurn?.[index + 1] ??
+				inTurn?.measured[index] ??
 				(await measureCommitInCleanCheckout({ ...measure, commit: record.commit }).then(
 					(once) => (once.ok ? { ok: true as const, values: [once.value], receipt: once.receipt } : once),
 					(error: unknown) => ({ ok: false as const, reason: competeErrorMessage(error) }),
@@ -292,18 +296,32 @@ async function scoreCompeteCandidates(
 			scored.push({
 				record,
 				score,
-				...(base !== undefined ? { gain: pairedGain(direction, base.values, measured.values) } : {}),
+				...(inTurn !== undefined ? { gain: pairedGain(direction, inTurn.base, measured.values) } : {}),
 			});
 		}
 	}
 	const bestValue = scored.length === 0 ? null : Math[direction](...scored.map(({ score }) => score.value));
 	// Coders are numbered at random, so between equal gains the first is a fair draw.
-	const best = improve
+	let best = improve
 		? scored
 				.filter(({ gain }) => gain !== undefined && gainImproves(gain, contest?.minGain))
 				.sort((left, right) => (right.gain?.median ?? 0) - (left.gain?.median ?? 0))
 				.slice(0, 1)
 		: scored.filter(({ score }) => score.value === bestValue);
+	const lead = improve ? best[0] : undefined;
+	if (lead !== undefined) {
+		// The largest of several noisy gains owes part of itself to luck: a second, fresh comparison decides.
+		const second = await againstStart([lead.record.commit]);
+		if (second === null) return null;
+		const again = second.measured[0];
+		const gain = again?.ok === true ? pairedGain(direction, second.base, again.values) : undefined;
+		if (gain !== undefined && gainImproves(gain, contest?.minGain)) lead.gain = gain;
+		else {
+			best = [];
+			const found = gain !== undefined ? formatGain(gain) : again?.ok === false ? again.reason : "no result";
+			lead.record.entry.reason = `not confirmed when measured again: ${found}`;
+		}
+	}
 	for (const { record } of best) record.entry[best.length === 1 ? "winner" : "tied"] = true;
 	const funnel = { produced: candidateRuns.length, verified: scored.length, tied: best.length > 1 ? best.length : 0 };
 	return {
@@ -326,7 +344,8 @@ function formatGains(scoreEval: NonNullable<Awaited<ReturnType<typeof scoreCompe
 	return scoreEval.scoreboard.entries
 		.map((entry, position) => {
 			const gain = scoreEval.gains.get(position);
-			return `candidate ${entry.candidate} ${gain === undefined ? `out: ${entry.reason ?? "ineligible"}` : formatGain(gain)}`;
+			const { candidate, reason } = entry;
+			return `candidate ${candidate} ${gain === undefined ? `out: ${reason ?? "ineligible"}` : `${formatGain(gain)}${reason !== undefined ? `, ${reason}` : ""}`}`;
 		})
 		.join("; ");
 }
@@ -457,6 +476,8 @@ export interface ContestRound {
 	minGain?: number | undefined;
 	/** Fires once no new coder may start; one already running finishes. */
 	admission: AbortSignal;
+	/** A coder that could not start, such as one whose connection is cooling down; the round goes on with the others. */
+	onRefused: (candidate: string, reason: string) => void;
 	onSettled: () => void;
 }
 
@@ -1232,7 +1253,8 @@ export async function runCompete(input: CompeteInput): Promise<CompeteOutcome> {
 	const throwIfStopped = (): void => {
 		if (round.stop !== null) throw new Error(round.stop.message);
 	};
-	/** Null when the contest closed admission before this coder left the queue. */
+	const refusals: unknown[] = [];
+	/** Null when a contest goes on without this coder: it closed admission first, or the coder could not start. */
 	const admitOwnedRun = async (request: DispatchRequest, label: string): Promise<OwnedCompeteRun | null> => {
 		// The judge of a round already paid for still runs past the cost cap; only new coders do not.
 		const coderAdmission = request.gate?.role === "candidate" ? contest?.admission : undefined;
@@ -1279,7 +1301,13 @@ export async function runCompete(input: CompeteInput): Promise<CompeteOutcome> {
 			if (round.stop !== null) abortOwnedRun(owned);
 			return owned;
 		} catch (err) {
-			if (coderAdmission?.aborted === true && round.stop === null && isAdmissionCancellation(err)) return null;
+			if (contest !== undefined && coderAdmission !== undefined && round.stop === null) {
+				if (!coderAdmission.aborted || !isAdmissionCancellation(err)) {
+					refusals.push(err);
+					contest.onRefused(label, competeErrorMessage(err));
+				}
+				return null;
+			}
 			requestStop({ message: `${label} admission failed: ${competeErrorMessage(err)}` });
 			throw err;
 		}
@@ -1337,11 +1365,11 @@ export async function runCompete(input: CompeteInput): Promise<CompeteOutcome> {
 					),
 				),
 			);
+			const admissionFailure = (reasons: ReadonlyArray<unknown>): string =>
+				`compete candidate admission failed: ${reasons.map(competeErrorMessage).join("; ")}`;
 			const admissionFailures = rejectedReasons(admissionResults);
 			if (admissionFailures.length > 0) {
-				const admissionMessage = `compete candidate admission failed: ${admissionFailures
-					.map(competeErrorMessage)
-					.join("; ")}`;
+				const admissionMessage = admissionFailure(admissionFailures);
 				requestStop({ message: admissionMessage });
 				// All admission promises have now settled, including late accepts. Wait
 				// for every accepted run before finalization removes any path.
@@ -1358,6 +1386,9 @@ export async function runCompete(input: CompeteInput): Promise<CompeteOutcome> {
 			const { candidateRuns } = round;
 			round.runs.push(...candidateRuns);
 			recordCandidateBoardSettlement(board, worktrees, candidateRuns);
+			// With nothing built and a coder that never started, this is an outage: the contest stops and plays the round again.
+			if (refusals.length > 0 && candidateRuns.every((run) => isPipelineStepFailure(run.receipt)))
+				throw new Error(admissionFailure(refusals));
 			const observedIsolation = contestIsolationOf(candidateRuns.map((run) => ({ sandbox: run.receipt.safety?.sandbox })));
 			round.isolation = deps.getSandboxIsolation
 				? configuredIsolation === "enforced" && observedIsolation === "enforced"

@@ -22,6 +22,7 @@ import type {
 	BoardSlashOutcome,
 	ContextClearCommandOptions,
 	FleetRunStartOptions,
+	SlashCommandContext,
 	UsageTab,
 } from "../../session-control/slash-command-types.js";
 import type { ArtifactProviderDeps } from "../../session-control/view-artifacts.js";
@@ -195,6 +196,8 @@ export interface OverlayGeneralOpeners {
 	toggleDispatchBoard(): void;
 	/** `/fleet collectives`, or `c` on Fleet Runs: the session's collectives beside Fleet Runs, read only. */
 	openCollectives(): void;
+	/** A bare `/arena` or `/climb`: this repository's contests on one screen. `play` goes on with a stopped one. */
+	openContests: NonNullable<SlashCommandContext["openContests"]>;
 	/** The steering queue as a list the operator can reorder, relabel, edit, remove or send now. */
 	openQueueNavigator(): void;
 	/** Manage tabs and panes in the local PanCode window (`Alt+I` / `Ctrl+G i`). */

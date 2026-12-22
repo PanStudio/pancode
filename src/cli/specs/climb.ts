@@ -45,7 +45,7 @@ A change stays only when the number beats the one before it in repeated runs. Th
                   the check to run, the key of the number it prints, and which way is better
   --coder         a model that tries each round, up to 4 at once; the default is your coder's model
   --gate          a check every change must pass to stay; checks are declared in .pancode/verifiers.yaml
-  --trials        runs of each version in a comparison, 3 to 7 (default 5)
+  --trials        runs of each version in a comparison, 3 to 7 (default 7)
   --min-gain      the smallest gain worth keeping (default 5%)
   --max-time, --max-cost-usd
                   stop the climb at a time (exit 124) or an amount spent (exit 4); resume goes on

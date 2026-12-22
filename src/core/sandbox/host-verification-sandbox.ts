@@ -3,11 +3,13 @@
 
 import { effectiveScratchRoots } from "../../lib/scratch-roots/scratch-roots.js";
 import type { PancodeSettings } from "../config.js";
+import { isSameOrDescendant } from "../path-containment.js";
 import { sandboxAvailability } from "./availability.js";
 import { sandboxEnvPolicy } from "./env-scrub.js";
 import { homeReadList } from "./home-read-roots.js";
 import { type MainSandboxPolicy, mainSandboxPolicy, mainShellContained } from "./main-session.js";
 import type { SandboxMode } from "./types.js";
+import { readTaskWorktreeGitLayout } from "./worktree-git.js";
 
 /**
  * The sandbox host verification runs a run's declared checks in. A worker
@@ -15,7 +17,9 @@ import type { SandboxMode } from "./types.js";
  * runs them where the main session's own bash would: the main-session
  * sandbox rooted at the run's workspace. A task worktree's checks also get
  * the secret masks of the checkout it was cut from, whose untracked secret
- * files the worktree's own scan never sees. `off` runs them bare, as does `auto`
+ * files the worktree's own scan never sees, and only read the git directory
+ * the two share: PanCode judges the run's work by what that directory holds,
+ * and its branches and stash are the operator's. `off` runs them bare, as does `auto`
  * on a host with no backend, where the worker itself ran unsandboxed; under
  * `required` a missing backend refuses each check rather than running it bare.
  */
@@ -29,7 +33,7 @@ export function hostVerificationSandbox(
 	const root = typeof workspace === "string" ? workspace : workspace.path;
 	const source = typeof workspace === "string" || workspace.root === workspace.path ? undefined : workspace.root;
 	const homeReads = settings !== undefined ? homeReadList(settings.safety.homeReads, "main") : undefined;
-	return {
+	const policy = {
 		...mainSandboxPolicy({
 			workspace: root,
 			scratchRoots: effectiveScratchRoots(settings?.safety.scratchRoots ?? [], root),
@@ -43,5 +47,17 @@ export function hostVerificationSandbox(
 			...(homeReads !== undefined ? { homeReads } : {}),
 		}),
 		privateHomeCache: true,
+	};
+	const shared = source === undefined ? undefined : readTaskWorktreeGitLayout(root)?.commonDir;
+	if (shared === undefined) return policy;
+	const outside = (entry: string): boolean => !isSameOrDescendant(entry, shared);
+	return {
+		...policy,
+		writableRoots: policy.writableRoots.filter(outside),
+		readOnlyPaths: [...policy.readOnlyPaths, shared],
+		// Nothing can create these in a read-only directory, and bubblewrap cannot mount over what is absent there.
+		absentGitHooks: policy.absentGitHooks.filter(outside),
+		absentGitFiles: policy.absentGitFiles.filter(outside),
+		removableGitWorktrees: [],
 	};
 }
