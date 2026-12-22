@@ -68,13 +68,10 @@ interface CompletionSourceRequest {
 const COMPLETION_SLOT_ENTRIES = {
 	"run:pos:agent": "agents",
 	"run:flag:--route": "connections",
-	"research/start:flag:--connection": "connections",
-	"research/start:flag:--model": "models",
 	"council:flag:--roster": "rosters",
 	"skill:pos:name": "skills",
 	"fleet/share:pos:run-id": "shareable-runs",
 	"fleet/run:pos:playbook": "playbooks",
-	"campaign/run:flag:--routes": "presets",
 	"tasks/hand:pos:id": "tasks",
 	"tasks/edit:pos:id": "tasks",
 	"tasks/reorder:pos:id": "tasks",

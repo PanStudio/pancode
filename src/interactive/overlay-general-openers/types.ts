@@ -8,7 +8,6 @@ import type { NotificationLevel } from "../../core/views/notice-words.js";
 import type { AgentsContract } from "../../domains/agents/contract.js";
 import type { FleetRunLauncher } from "../../domains/dispatch/fleet-run-launcher.js";
 import type { DispatchContract } from "../../domains/dispatch/index.js";
-import type { ProvidersContract } from "../../domains/providers/index.js";
 import type { BudgetPreflight } from "../../domains/scheduling/contract.js";
 import type { ContextLedger } from "../../domains/session/context-ledger.js";
 import type { SessionMeta } from "../../domains/session/index.js";
@@ -17,9 +16,6 @@ import type { TelemetryContract } from "../../domains/telemetry/index.js";
 import type { UserTasksStore } from "../../domains/user-tasks/store.js";
 import type { UserTasksInboxWatcher } from "../../domains/user-tasks/watch.js";
 import type { ApplicationInputTui } from "../../engine/tui.js";
-import type { ArenaOpenRequest } from "../../lib/arena/types.js";
-import type { CampaignOpenRequest } from "../../lib/campaign/types.js";
-import type { ResearchOpenRequest } from "../../lib/research/types.js";
 import type { ChatLoop, DraftOutcome, QueuedChatMessage } from "../../session-control/chat-loop.js";
 import type { OutOfTurnRoute } from "../../session-control/side-question.js";
 import type {
@@ -105,7 +101,6 @@ export interface OverlayGeneralOpenersDeps {
 	openDecisionsOverlay?: typeof openDecisionsOverlay;
 	openMemoryOverlay?: typeof openMemoryOverlay;
 	openViewOverlay?: typeof openViewOverlay;
-	providers?: ProvidersContract;
 	/**
 	 * The steering queue the navigator works on, and the editor-side actions
 	 * only the application can perform. Absent, the navigator is unavailable.
@@ -200,12 +195,6 @@ export interface OverlayGeneralOpeners {
 	toggleDispatchBoard(): void;
 	/** `/fleet collectives`, or `c` on Fleet Runs: the session's collectives beside Fleet Runs, read only. */
 	openCollectives(): void;
-	/** `/arena`: live side-by-side blind model comparison, vote, reveal and standings. */
-	openArena(request?: ArenaOpenRequest): void;
-	/** `/campaign`: roster comparison matrix, side-by-side deltas, gates/context/grader inspector. */
-	openCampaign(request?: CampaignOpenRequest): void;
-	/** `/research`: hill-climb trajectory chart, iteration timeline, bootstrap audit, and launcher. */
-	openResearch(request?: ResearchOpenRequest): void;
 	/** The steering queue as a list the operator can reorder, relabel, edit, remove or send now. */
 	openQueueNavigator(): void;
 	/** Manage tabs and panes in the local PanCode window (`Alt+I` / `Ctrl+G i`). */

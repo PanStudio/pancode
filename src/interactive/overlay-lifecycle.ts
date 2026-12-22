@@ -248,9 +248,6 @@ export interface OverlayLifecycleController {
 	openProjectTrustState: import("./overlay-resource-openers.js").OverlayResourceOpeners["openProjectTrustState"];
 	toggleDispatchBoardOverlay(): void;
 	openCollectivesOverlayState(): void;
-	openArenaOverlayState(request?: import("../lib/arena/types.js").ArenaOpenRequest): void;
-	openCampaignOverlayState(request?: import("../lib/campaign/types.js").CampaignOpenRequest): void;
-	openResearchOverlayState(request?: import("../lib/research/types.js").ResearchOpenRequest): void;
 	openQueueNavigatorState(): void;
 	openPanesManagerOverlayState(options?: { readonly onToggleShell?: () => void }): void;
 	/** The card's primary answer; on a standing grant it opens the review instead of answering. */
@@ -892,7 +889,6 @@ export function createOverlayLifecycle(deps: OverlayLifecycleRuntimeDeps): Overl
 		...(deps.setFleetRunPhase ? { setFleetRunPhase: deps.setFleetRunPhase } : {}),
 		...(deps.fleetPlans ? { fleetPlans: deps.fleetPlans } : {}),
 		...(deps.app.fleetRuns ? { fleetRuns: deps.app.fleetRuns } : {}),
-		providers: deps.app.providers,
 	});
 
 	const withReportHost = createLazyReportHost(deps, overlayTransitions);
@@ -946,9 +942,6 @@ export function createOverlayLifecycle(deps: OverlayLifecycleRuntimeDeps): Overl
 		openProjectTrustState: overlayResourceOpeners.openProjectTrustState,
 		toggleDispatchBoardOverlay: overlayGeneralOpeners.toggleDispatchBoard,
 		openCollectivesOverlayState: overlayGeneralOpeners.openCollectives,
-		openArenaOverlayState: overlayGeneralOpeners.openArena,
-		openCampaignOverlayState: overlayGeneralOpeners.openCampaign,
-		openResearchOverlayState: overlayGeneralOpeners.openResearch,
 		openQueueNavigatorState: overlayGeneralOpeners.openQueueNavigator,
 		openPanesManagerOverlayState: overlayGeneralOpeners.openPanesManager,
 		// The router and the leader menu's session-allow item hold Enter and the session grant while the card settles and
