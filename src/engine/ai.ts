@@ -64,6 +64,7 @@ export { providerCheckpointCompatibility } from "./apis/openai-compaction.js";
 export {
 	budgetsResponsesOutput,
 	configuredMaxOutputTokens,
+	establishesMainTurnWireCap,
 	outputClampMargin,
 	reasoningRoomTokens,
 } from "./apis/output-budget.js";

@@ -732,7 +732,7 @@ export function synthesizeConnectionModel(
 	const capabilities: CapabilityFlags = connection.modelReasoningAuthoritative
 		? connection.capabilities
 		: { ...connection.capabilities, reasoning: model.reasoning };
-	const requested = requestCapabilities(connection.runtime, capabilities, model.maxTokens);
+	const requested = requestCapabilities(connection.runtime, capabilities, model);
 	applyModelCapabilityPatch(model, requested);
 	if (capabilities.reasoning === connection.capabilities.reasoning && requested === capabilities)
 		return { model, runtimeResolution: connection };
