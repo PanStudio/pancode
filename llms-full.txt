@@ -10,9 +10,9 @@ PanCode is a product of PanStudio. It needs no account and no root, and sends no
 - Install on native Windows in PowerShell: `irm https://pancode.dev/install.ps1 | iex`
 - Install with npm (Node.js 24.7 or newer): `npm install -g @panstudio/pancode`
 - Connect a model in a project: `pancode configure`; open PanCode from your app menu for the PanCode window, run `pancode` in any terminal, run `/web` inside a session to open that session in your browser (or print its address where no browser can open), or run `pancode gui --open` for the web workspace.
-- Current release: v0.9.13. Source: https://github.com/PanStudio/pancode. License: PanCode License 1.0.
+- Current release: v0.9.14. Source: https://github.com/PanStudio/pancode. License: PanCode License 1.0.
 
-This file holds the public PanCode guides (documentation for v0.9.13), the PanHub catalog, tutorials, and research pages as Markdown. Each section names the page it comes from.
+This file holds the public PanCode guides (documentation for v0.9.14), the PanHub catalog, tutorials, and research pages as Markdown. Each section names the page it comes from.
 
 ---
 
@@ -315,7 +315,7 @@ Local runtimes probe the server, report the loaded models, and price usage as fr
 
 When none of these fits, a developer can add a runtime as a plugin: a JavaScript file in the `runtimes/` folder of PanCode's config directory, or an npm package listed under `integrations.providerPackages`, which takes effect after a restart.
 
-A broken plugin is reported on stderr and never stops startup. The [provider adapter cookbook](https://github.com/PanStudio/pancode/blob/1357c4cdcb8d34201fcc31e7c240bcc29a2db392/docs/architecture/provider-adapter-cookbook.md) describes the runtime descriptor a plugin exports.
+A broken plugin is reported on stderr and never stops startup. The [provider adapter cookbook](https://github.com/PanStudio/pancode/blob/bcdf23d2066bcb6cf0b292d6cad573d7df57681a/docs/architecture/provider-adapter-cookbook.md) describes the runtime descriptor a plugin exports.
 
 ---
 
@@ -521,7 +521,7 @@ When the cap cut content that was already collected, the notice also names a rea
 
 Run `pancode --allow-tools read,grep,find,ls` to limit the main agent to those tools, and `--delegate-tools` to limit its workers. Both take a comma-separated list or `none`. A prompt, skill or worker recipe can narrow these limits but never widen them. `/views` shows what the tools produced, a cut result in full included.
 
-The full guide lists every tool and its limits. Developers can read [how the prompt and tool surface are assembled](https://github.com/PanStudio/pancode/blob/1357c4cdcb8d34201fcc31e7c240bcc29a2db392/docs/architecture/prompt-envelope-and-tools.md).
+The full guide lists every tool and its limits. Developers can read [how the prompt and tool surface are assembled](https://github.com/PanStudio/pancode/blob/bcdf23d2066bcb6cf0b292d6cad573d7df57681a/docs/architecture/prompt-envelope-and-tools.md).
 
 ---
 
@@ -1111,7 +1111,7 @@ Remote native workers use SSH and need the same PanCode version and the project 
 
 A host receives work only after `pancode fleet hosts test <id> --record` passes for this project; the record lasts one day. Adding a host moves nothing by itself: unpinned work stays local.
 
-Cross-host agent mail pins outbound hosts strictly from user `fleet.hosts` settings, refusing unregistered or project-only hosts. Relay protocol v2 runs over SSH with mutual HMAC-SHA256 challenge-response and workspace fingerprints. Relays carry agent mail only and always reject operator mail.
+Cross-host agent mail pins outbound hosts strictly from user `fleet.hosts` settings, refusing unregistered or project-only hosts. The relay runs over SSH with mutual HMAC-SHA256 challenge-response and workspace fingerprints. Relays carry agent mail only and always reject operator mail.
 
 On fleet hosts, direct creator-to-child launch pairs support task control, status watching, and urgent foreground command interrupts from the direct creator. Remote same-workspace peers allow `message`, `reply`, and `withdraw` only, with no task control or command interrupts. Use `agents list` with `to="@<hostId>"` and `agents status` with `to="session:<id>@<hostId>"` to inspect and watch remote tasks.
 
@@ -1135,7 +1135,7 @@ Some failures retry automatically and some never do:
 
 A remote host that fails its channel twice in a row is marked offline. Its in-flight runs settle as `stalled` and retry without that host, and each reroute is recorded on the run.
 
-Read the stop reason in **Workers** or with `pancode fleet status` before retrying by hand. The [dispatch mechanics reference](https://github.com/PanStudio/pancode/blob/1357c4cdcb8d34201fcc31e7c240bcc29a2db392/docs/architecture/worker-dispatch-mechanics.md) gives the full failure taxonomy and exit codes.
+Read the stop reason in **Workers** or with `pancode fleet status` before retrying by hand. The [dispatch mechanics reference](https://github.com/PanStudio/pancode/blob/bcdf23d2066bcb6cf0b292d6cad573d7df57681a/docs/architecture/worker-dispatch-mechanics.md) gives the full failure taxonomy and exit codes.
 
 ---
 
@@ -1406,11 +1406,11 @@ These launch options are the operator's limits; a client can narrow them but nev
 
 `pancode acp auth login` opens the interactive Quick Connect setup, so an editor's terminal sign-in step can create a connection. Stdout carries only protocol messages; diagnostics go to stderr.
 
-The [ACP protocol reference](https://github.com/PanStudio/pancode/blob/1357c4cdcb8d34201fcc31e7c240bcc29a2db392/docs/architecture/acp.md) covers capabilities, authentication, permissions, and telemetry in detail. Consult the full guide for peer-specific setup and for installing PanCode's portable skills and plugins in other agents.
+The [ACP protocol reference](https://github.com/PanStudio/pancode/blob/bcdf23d2066bcb6cf0b292d6cad573d7df57681a/docs/architecture/acp.md) covers capabilities, authentication, permissions, and telemetry in detail. Consult the full guide for peer-specific setup and for installing PanCode's portable skills and plugins in other agents.
 
 ## Pi libraries and the optional CLI
 
-PanCode runs its own agent loop. It uses `@earendil-works/pi-ai` for provider adapters and `@earendil-works/pi-tui` for terminal rendering. Both versions are pinned; npm installs include the patched `pi-tui`. See the [library boundary](https://github.com/PanStudio/pancode/blob/1357c4cdcb8d34201fcc31e7c240bcc29a2db392/docs/architecture/pi-boundary.md) for upgrade checks.
+PanCode runs its own agent loop. It uses `@earendil-works/pi-ai` for provider adapters and `@earendil-works/pi-tui` for terminal rendering. Both versions are pinned; npm installs include the patched `pi-tui`. See the [library boundary](https://github.com/PanStudio/pancode/blob/bcdf23d2066bcb6cf0b292d6cad573d7df57681a/docs/architecture/pi-boundary.md) for upgrade checks.
 
 To use the separate `pi` CLI as a worker, install it, sign in and configure a `pi-cli` connection. For writes, set `trustedUnmediated: true` on that user connection: the peer runs its own tools.
 
@@ -1572,7 +1572,7 @@ Every `pancode` command uses the same exit codes, so a script can tell why a run
 | `141` | The reader of a `pancode run` stdout closed, as in `pancode run ... \| head -1`. |
 | `129`, `130`, `143` | Stopped by SIGHUP, SIGINT, or SIGTERM. |
 
-A few commands, such as `fleet events`, `telemetry verify`, `research start`, and `arena run`, give small codes their own meaning; the full guide lists them. In a headless `pancode run`, the answer or JSON stream goes to stdout, while progress and diagnostics go to stderr. [Automate with pancode run](https://pancode.dev/docs/guide/exit-codes-and-output.html) has the details.
+A few commands, such as `fleet events` and `telemetry verify`, give small codes their own meaning; the full guide lists them. In a headless `pancode run`, the answer or JSON stream goes to stdout, while progress and diagnostics go to stderr. [Automate with pancode run](https://pancode.dev/docs/guide/exit-codes-and-output.html) has the details.
 
 ---
 
@@ -1618,28 +1618,37 @@ Try [the calibration example](https://pancode.dev/tutorials/temperature-calibrat
 
 ---
 
-Source: https://pancode.dev/docs/guide/research-and-arena.html
+Source: https://pancode.dev/docs/guide/arena-and-climb.html
 
-# Climb a metric, compare models
+# Arena and climb
 
-Improve a measured number with verified research campaigns, and compare models blind in the arena.
+Give several models one task and vote blind, or improve one measured number and keep only real gains.
 
-## Improve a number, and keep only real gains
+Both commands work in rounds. In a round, coders get the same task, each in its own copy of the project, and a winner is picked. Your checkout is never touched, and the result is a branch.
 
-Choose a metric such as benchmark wall time. A check in `.pancode/verifiers.yaml` prints it as a JSON field. `pancode research start` tries changes against that field while separate checks guard correctness.
+| You want to | Use |
+| --- | --- |
+| Improve something a command can measure | `climb` |
+| Compare models on your own code, or get several attempts to choose from | `arena` |
+
+In a session, `/arena` and `/climb` take the same words as the shell commands and run beside the chat.
+
+## Declare the checks
+
+A check is a command in `.pancode/verifiers.yaml`. A gate is a check that every change must pass to win. Commit the file and everything it names, because every round starts from a commit.
 
 ```yaml
 version: 2
 checks:
   - id: bench
-    description: Wall time of stats.py on 3000 values (min is better)
+    description: Time of summary() on a fixed input
     kind: command
     command: [python3, bench.py]   # prints {"wall_ms": 12.3}
     cwd: .
     timeoutMs: 60000
     tags: [benchmark]
   - id: correct
-    description: stats.py answers match the reference on a holdout input
+    description: summary() still gives the reference answers
     kind: numeric-compare
     command: [python3, check.py]
     reference: tests/reference/stats.json
@@ -1649,63 +1658,46 @@ checks:
     tags: [correctness]
 ```
 
-Commit this file so every research worktree contains it.
-
-```bash
-pancode research start --check bench --metric wall_ms --direction min \
-  --max-iterations 5 --gate correct --scope stats.py --max-wall-minutes 30
-```
-
-Each attempt runs in its own Git worktree. Before the first attempt, an A/A check of the base against itself refuses a noisy measurement unless `--allow-noisy`. A change is kept only when it clears both measurement tests and every gate passes:
-
-- **Measurement:** across interleaved trials, the median improves by at least 5% and a seeded bootstrap interval excludes zero.
-- **Gates:** every gate check passes in the change's worktree.
-
-Kept changes go to the branch `pancode/research/<id>`; your own branch is never touched. Unknown spend never counts as zero. `pancode research report <id>` regrades every verdict from the stored samples.
-
-## Budgets and stopping
-
-| Flag | Effect |
-| --- | --- |
-| `--max-iterations <N>` | Required hard stop on iterations |
-| `--max-wall-minutes <M>` | Deadline that also ends the step in flight |
-| `--max-cost-usd <X>` | Spend cap; an unpriced run stops the campaign unless you pass `--allow-unpriced` |
-| `--min-improvement <frac>` | Relative gain to clear; default 0.05 |
-| `--trials <N>` | Interleaved base and candidate pairs; default 5 |
-
-## Where results go
-
-Install the bundled `extension:research`, `extension:arena` or `extension:campaign` pack from PanHub to run these commands and use `/research`, `/arena` or `/campaign` in the terminal. Campaigns live in `.pancode/data/research/<id>/` and arena matches in `.pancode/data/arena/<match-id>/`. Check progress with `pancode research status` or `research list`.
-
-| Exit code | `research start` |
-| --- | --- |
-| 0 | A budget cap ended the campaign |
-| 1 | An error, a noisy A/A check, or unenforceable spend |
-| 2 | Usage error |
-| 130, 143, 129 | Stopped by Ctrl-C, SIGTERM, or SIGHUP |
-
 ## Compare models blind
 
-`pancode arena run` gives one prompt to 2 to 4 connection/model pairs, each in its own worktree. `arena show` hides which model produced which answer until you vote with `arena vote`.
-
-`arena standings` counts the votes and adds an Elo rating once a model has 5 votes. PanCode never grades a contender. The desktop app's Arena page runs the same commands.
-
 ```sh
-pancode arena run --check unit \
-  --contender copilot/claude-haiku-5.5 --contender ollama/qwen3-coder \
-  -- "Fix the bug in calc.py so test_calc.py passes."
-pancode arena show <match-id>
-pancode arena vote <match-id> A --note "smaller diff"
-pancode arena show <match-id> --reveal
+pancode arena "Make summary() in stats.py easier to read without changing any answer" \
+  --coder openai/gpt-5.5 --coder anthropic/claude-opus-5-6 --gate correct
+pancode arena vote <id> A
+pancode arena standings
 ```
 
-Before a vote, `show` hides each connection, model, cost, and duration, and `--reveal` is refused. Vote with a label, `tie`, or `both-bad`; `--replace` changes your vote.
+You see the changes as A and B, with a command that prints each diff. Who built which shows only after your vote. `tie` and `none` are votes too. `--pick judge` lets a model choose, and `--pick check` takes the best number.
 
-To run one seeded project against several models, `pancode campaign run --fixture <dir> --roster <roster.yaml> --answers <answers.yaml> --prompt <text> --out <dir>` runs it once per roster entry and reports how each run ended, its tokens, and its wall time.
+A shell cannot show the approval card for a model you pay for by the token. Set `safety.meteredCalls: allow` in your user settings first.
 
-With `--autonomy yolo` both run contained yolo: the sandbox, the safety judge, and your autonomous caps stay on, and unconfined yolo is refused. `pancode research resume <id>` continues a stopped campaign from its journal with the same spec and budget.
+## Improve a number, and keep only real gains
 
-Unattended runs that call a metered pay-per-token API key require `safety.meteredCalls: allow` in user settings. Subscriptions are not metered, and local-native servers and declared free routes are not metered unless the connection declares positive pricing rates.
+```sh
+pancode climb "Make summary() in stats.py faster without changing any answer" \
+  --check bench --metric wall_ms --direction min --rounds 5 --gate correct --max-time 30m
+```
+
+- **Noise:** the base is measured against itself first. If the number moves on its own, the climb stops before it starts.
+- **Measurement:** the base and the changes are measured in turn, so a busy machine slows all of them.
+- **Gain:** a change stays only when its gain reaches `--min-gain`, holds up over the repeats, and every gate passes.
+
+## Limits, cancel and resume
+
+`--max-time` stops at a time and `--max-cost-usd` at an amount spent. Ctrl+C cancels in a shell, and `/arena cancel <id>` or `/climb cancel <id>` in a session. `resume <id>` goes on, and the round that was cut off runs again.
+
+A cost limit can be passed a little, because coders that are running finish.
+
+## Take the result
+
+```sh
+git diff HEAD...pancode/climb/<id>
+git merge pancode/climb/<id>
+```
+
+An arena leaves one branch for each round with a winner, `pancode/arena/<id>/<round>`.
+
+Read the change before you merge it. The measured code runs inside your check, so it can print a better number than it earned. Use a gate you trust, and keep the sandbox on.
 
 ---
 
@@ -2105,8 +2097,6 @@ Look up a word from the terminal, then follow its guide to use it. The full refe
 | Check (verifier) | A command in `.pancode/verifiers.yaml` that decides whether work is right, such as a test suite or a benchmark. |
 | Peer | Another coding agent, such as Claude Code, Codex or OpenCode, that PanCode hands a task to. See [Coding agent interoperability](https://pancode.dev/docs/guide/interop.html). |
 | Store | A place outside your working tree for result files and datasets, shared by every checkout of the project. See [Store](https://pancode.dev/docs/guide/panstore.html). |
-| Research campaign | A loop where the agent tries one change at a time and keeps it only when a measured number improves and every check still passes. See [Research and arena](https://pancode.dev/docs/guide/research-and-arena.html). |
-| Arena match | The same task given to several models, each result run through the same check, so you can compare them and vote blind. |
 | Sweep | A set of run directories for one experiment, each checked on its own. See [project checks](https://pancode.dev/docs/guide/tool-usage.html#verify-using-your-projects-checks). |
 
 ## Packages
@@ -2276,16 +2266,14 @@ Source: https://pancode.dev/hub.html
 
 > Browse skills, plugins and extensions by domain, check their origin and contents, preview what they install, and copy the exact command.
 
-The 51 installable packages listed in the index bundled with PanCode v0.9.13, from `hub/index.yaml` (sha256 1d9c1fe75ec15353b891424b741c0d886b842787015eeff90d99f43470d81dfa). A skill, plugin or extension installs with the command on its row, for your user; add `--project` to install it into the current project. A listing at any tier is not an endorsement.
+The 48 installable packages listed in the index bundled with PanCode v0.9.14, from `hub/index.yaml` (sha256 fb60e05acfa4103f553e77f028632928c7d13ba44feab8978e4668876e831fb8). A skill, plugin or extension installs with the command on its row, for your user; add `--project` to install it into the current project. A listing at any tier is not an endorsement.
 
 ## Developer tools
 
-- `extension:arena` v0.1.4, Native, core, pancode, LicenseRef-PanCode-1.0: Run one prompt on 2 to 4 connection/models side by side, compare their work blind, vote, and keep standings. (CLI: pancode arena · Envelope 7e656e63c5f0) Install: `pancode hub install extension:arena`
 - `skill:ast-grep` v0.4.2, Synthesized by PanStudio, core, pancode, LicenseRef-PanCode-1.0: Structural code search with ast-grep rules: finds code by shape when grep on text is too noisy, and never rewrites it. Not for plain string or filename lookups; use grep or find. (Credited: ast-grep/agent-skill @ eeaf83b410 (MIT)) Install: `pancode hub install skill:ast-grep`
 - `skill:branch-closeout` v0.2.1, Synthesized by PanStudio, core, pancode, LicenseRef-PanCode-1.0: Proves merged work on the canonical base, inspects and removes associated worktrees through Git, deletes local branches safely, and audits surviving repository refs. Not for creating worktrees; use worktree-create. Not for integrating branches; use team-lead. Install: `pancode hub install skill:branch-closeout`
-- `extension:campaign` v0.1.11, Native, core, pancode, LicenseRef-PanCode-1.0: Run one seeded project across a roster of models and report how each run ended, its gates, refusals and tokens. (CLI: pancode campaign · Envelope 827cbbda78d9) Install: `pancode hub install extension:campaign`
 - `skill:code-review` v0.1.0, Synthesized by PanStudio, core, pancode, LicenseRef-PanCode-1.0: Reviews a change (the working tree, a branch, a commit range or a PR) against its acceptance criteria, the project's documented standards and plain correctness, and reports only findings that cite code and evidence, with a pass or fail verdict. Read-only. Not for fixing what it finds; use fix-issue. Not for weighing a design before code exists; use design-council. Install: `pancode hub install skill:code-review`
-- `skill:extension-authoring` v0.1.14, Native, core, pancode, LicenseRef-PanCode-1.0: Builds, tests, and debugs PanCode api 2 extensions with declared capabilities and host-rendered views. Not for instruction-only skills; use skill-authoring. Install: `pancode hub install skill:extension-authoring`
+- `skill:extension-authoring` v0.1.15, Native, core, pancode, LicenseRef-PanCode-1.0: Builds, tests, and debugs PanCode api 2 extensions with declared capabilities and host-rendered views. Not for instruction-only skills; use skill-authoring. Install: `pancode hub install skill:extension-authoring`
 - `skill:file-ticket` v0.4.1, Curated by PanStudio, core, pancode, LicenseRef-PanCode-1.0: Turns something noticed mid-session into a tracker issue: captures evidence, dedups against existing issues, composes a labeled issue with acceptance criteria, confirms, and creates it via gh. Not for batch ticket creation from a PRD; use backlog. Not for diagnosing an existing issue; use fix-issue. (Adapted from mattpocock/skills (MIT)) Install: `pancode hub install skill:file-ticket`
 - `skill:find-skills` v0.4.3, Curated by PanStudio, core, pancode, LicenseRef-PanCode-1.0: Finds published skills and prepares their hub installation for the operator when the user asks whether a capability exists as a skill. Not for authoring a new skill; use skill-authoring. (Adapted from vercel-labs/skills (skills/find-skills) (MIT)) Install: `pancode hub install skill:find-skills`
 - `skill:fix-issue` v0.5.1, Synthesized by PanStudio, core, pancode, LicenseRef-PanCode-1.0: Resolves a tracker issue end to end: fetches it, diagnoses only when the issue does not name the code, reproduces it, fixes it and proves the fix against the acceptance criteria, ending with one local commit on a topic branch. Not for filing; use file-ticket. Not for pushing or PRs; use ship. Install: `pancode hub install skill:fix-issue`
@@ -2295,7 +2283,6 @@ The 51 installable packages listed in the index bundled with PanCode v0.9.13, fr
 - `skill:pancode-dev` v0.8.4, Native, core, pancode, LicenseRef-PanCode-1.0: Change PanCode in its own checkout, from finding the owning seam to handing a reviewable commit back to the lead. For proving the change, use pancode-test. Install: `pancode hub install skill:pancode-dev`
 - `skill:pancode-test` v0.6.4, Native, core, pancode, LicenseRef-PanCode-1.0: Prove a change to PanCode itself at the boundary a user or caller observes, using an isolated candidate or the smallest existing check. For implementing the change, use pancode-dev. Install: `pancode hub install skill:pancode-test`
 - `skill:prototype` v0.4.7, Curated by PanStudio, core, pancode, LicenseRef-PanCode-1.0: Answers a design question with throwaway code: a clearly marked, runnable, no-persistence prototype whose verdict is kept and whose code is discarded. Not for production implementation. (Adapted from mattpocock/skills (skills/engineering/prototype) (MIT)) Install: `pancode hub install skill:prototype`
-- `extension:research` v0.1.11, Native, core, pancode, LicenseRef-PanCode-1.0: Hill-climb one metric of a project check with agent runs, measured and kept only on a clear improvement. (CLI: pancode research · Envelope fa961ebce45f) Install: `pancode hub install extension:research`
 - `skill:resolve-merge-conflicts` v0.5.1, Synthesized by PanStudio, core, pancode, LicenseRef-PanCode-1.0: Resolves a merge, rebase, or cherry-pick stopped on conflicts by reconstructing both sides' intent, validating with the project's own checks, and completing the operation. Not for integrating many branches; use team-lead. Install: `pancode hub install skill:resolve-merge-conflicts`
 - `skill:ship` v0.6.2, Native, core, pancode, LicenseRef-PanCode-1.0: Ships finished work: writes one reviewed atomic commit, keeps maintainer branches local, or pushes a contributor branch to their fork and opens a PR only on explicit intent. Not for producing the change; use fix-issue. Install: `pancode hub install skill:ship`
 - `skill:skill-authoring` v0.5.0, Synthesized by PanStudio, core, pancode, LicenseRef-PanCode-1.0: Writes, reviews or prunes a SKILL.md, or captures a workflow that just ran in this session as a new skill, judging whether its description, body and length earn their cost and keeping it portable across agents. Not for building a PanCode extension; use extension-authoring. Install: `pancode hub install skill:skill-authoring`
@@ -3162,7 +3149,6 @@ The actual check, its result, and any missing evidence. A sealed run record is a
 
 - [Coordinate the coding agents you already use](https://pancode.dev/tutorials/coordinate-your-coding-agents.html)
 - [A numerical change, checked with PanCode](https://pancode.dev/tutorials/temperature-calibration.html)
-- [Run a research campaign and a blind arena](https://pancode.dev/tutorials/run-a-research-campaign-and-a-blind-arena.html)
 - [Quality policy guide](https://pancode.dev/docs/guide/quality-policy.html)
 - [Install PanCode](https://pancode.dev/#start)
 - [How accounting works](https://pancode.dev/research/accounting.html)
@@ -3421,7 +3407,7 @@ routeSets:
     side: copilot/claude-haiku-5.5
 ```
 
-PanCode resolves a role narrowest scope first: `call`, `session`, `thread`, `project.local`, `project`, `user`, then `default`. Inside a scope, an explicit key overrides `routes.use`, and a specific role beats its group (`side`, `agents.<want>`, or `agents`).
+PanCode resolves a role narrowest scope first: `call`, `session`, `team`, `thread`, `project.local`, `project`, `user`, then `default`. Inside a scope, an explicit key overrides `routes.use`, and a specific role beats its group (`side`, `agents.<want>`, or `agents`).
 
 | Key | What uses it | When left unset |
 | --- | --- | --- |
@@ -3699,7 +3685,6 @@ Stored memory is not fine-tuning of the underlying model. Its value depends on s
 
 **Next steps**
 
-- [Run a research campaign and a blind arena](https://pancode.dev/tutorials/run-a-research-campaign-and-a-blind-arena.html)
 - [Continuity guide](https://pancode.dev/docs/guide/context-continuity.html)
 - [PanHub](https://pancode.dev/docs/guide/panhub.html)
 - [How memory works](https://pancode.dev/research/memory.html)
@@ -4676,7 +4661,7 @@ Native workers check each model request. Coding agents that make their own model
 **Next steps**
 
 - [Tools and permissions](https://pancode.dev/docs/guide/tool-usage.html)
-- [Information flow guide in the repository](https://github.com/PanStudio/pancode/blob/1357c4cdcb8d34201fcc31e7c240bcc29a2db392/docs/guide/information-flow.md)
+- [Information flow guide in the repository](https://github.com/PanStudio/pancode/blob/bcdf23d2066bcb6cf0b292d6cad573d7df57681a/docs/guide/information-flow.md)
 - [Choose a model for your project](https://pancode.dev/tutorials/choose-model-for-your-project.html)
 - [How protection works](https://pancode.dev/research/protection.html)
 
@@ -4959,7 +4944,7 @@ Source: https://pancode.dev/tutorials/pre-register-a-benchmark.html
 
 # Pre-register a benchmark before measuring
 
-> Set tolerances, environment pins and verdict rules in .pancode/validation.yaml before measuring, then optimize under those gates.
+> Set tolerances, environment pins and verdict rules in .pancode/validation.yaml before measuring, then turn them into checks.
 
 Written for PanCode v0.9.13.
 
@@ -4967,24 +4952,13 @@ Before the first measurement, write down what would count as a win, a loss or no
 
 **Version scope**
 
-This guide describes the version-1 `.pancode/validation.yaml` contract and `extension:research`. The contract states requirements and executes nothing; matching checks in `.pancode/verifiers.yaml` run them.
+This guide describes the version-1 `.pancode/validation.yaml` contract. The contract states requirements and executes nothing; matching checks in `.pancode/verifiers.yaml` run them.
 
 ## Before you start
 
 - A repository with the code to measure and input data you can checksum.
 - A chat route, in the terminal or a headless run.
 - An environment you can pin: compiler, flags, package versions, and node class.
-
-## Install the research extension
-
-If you plan to run automated optimization iterations under the contract, preview and install `extension:research`:
-
-```sh
-pancode hub install extension:research --project --dry-run
-pancode hub install extension:research --project
-```
-
-Read the dry run first. It shows the destination, tree digest and capability envelope before writing anything.
 
 ## Draft a pre-registration contract
 
@@ -5015,21 +4989,9 @@ Capture a baseline under the pinned environment, then change one independent var
 
 A verdict of confirmed, refuted, or inconclusive against the numbers you committed, with any deviation logged next to the result. Rejected approaches go in a dead-ends ledger. A refuted result plus a ledger entry is a successful experiment.
 
-## Let a research campaign search under the contract
+## Turn the thresholds into checks
 
-The contract's validators are prose until the project declares matching checks. Write them as checks in `.pancode/verifiers.yaml`, here a `bench` check whose command prints `{"step_ms": ...}` and an `accuracy` check of kind `numeric-compare` with the registered tolerance, and commit the file.
-
-A `research` campaign can then search for improvements without moving the goalposts:
-
-```sh
-pancode research start --check bench --metric step_ms --direction min \
-  --gate accuracy --max-iterations 5 --scope "src/solver/**" \
-  --goal "reduce step time without changing any answer beyond the registered tolerance"
-```
-
-It first measures the base against itself and stops if that alone looks like a change, unless you pass `--allow-noisy`.
-
-A candidate is kept only when the median improves by at least 5% (the default) with a 95% interval that excludes zero, and when every `--gate` check passes. A candidate that edits the check file or any file a check names is discarded unmeasured, so the thresholds you committed stay the ones that judge it.
+The contract's validators are prose until the project declares matching checks. Write them as checks in `.pancode/verifiers.yaml`, such as an `accuracy` check of kind `numeric-compare` with the registered tolerance, and commit the file before you measure.
 
 **Boundaries**
 
@@ -5041,9 +5003,8 @@ A candidate is kept only when the median improves by at least 5% (the default) w
 **Next steps**
 
 - [Run workers on another machine with hosts](https://pancode.dev/tutorials/run-workers-on-another-machine.html)
-- [Run a research campaign and a blind arena](https://pancode.dev/tutorials/run-a-research-campaign-and-a-blind-arena.html)
 - [Check a change against your repository](https://pancode.dev/tutorials/check-a-change-against-your-repository.html)
-- [Research campaigns and arena](https://pancode.dev/docs/guide/research-and-arena.html)
+- [Quality policy guide](https://pancode.dev/docs/guide/quality-policy.html)
 - [What would make a scientist trust an agent's change?](https://pancode.dev/research/scientific-and-hpc-workflows.html)
 
 ---
@@ -5576,7 +5537,7 @@ Only after verifying the sealed local telemetry on disk does PanCode send an Ed2
 
 ## Agent mail and task watching across hosts
 
-You can also coordinate sessions on registered hosts over the SSH mail relay (protocol v2). Outbound hosts are pinned strictly from user `fleet.hosts` settings; unregistered or project-only hosts are refused, and relay sessions verify mutual HMAC-SHA256 challenge-response handshakes and workspace fingerprints.
+You can also coordinate sessions on registered hosts over the SSH mail relay. Both machines need PanCode 0.9.14 or later. Outbound hosts are pinned strictly from user `fleet.hosts` settings; unregistered or project-only hosts are refused, and relay sessions verify mutual HMAC-SHA256 challenge-response handshakes and workspace fingerprints.
 
 Panos lists allowed sessions on a host with `agents` `list` (`to="@<hostId>"`) and watches a direct child's tasks and active tool progress with `agents` `status` (`to="session:<id>@<hostId>"`). Launch-authenticated direct children on fleet hosts support one-hop task control and urgent creator-to-child command interrupts.
 
@@ -5979,182 +5940,6 @@ When the agent would replace a blob or remove one, it asks you first and names t
 
 ---
 
-Source: https://pancode.dev/tutorials/run-a-research-campaign-and-a-blind-arena.html
-
-# Run a metric campaign and blind model arena
-
-> Keep a measured improvement only when the correctness checks pass. Compare model answers in a separate blind vote before you reveal their names.
-
-Written for PanCode v0.9.13.
-
-For a speed-up, pick a metric and the correctness checks that must pass, then install `extension:research` and run `pancode research` or `/research`.
-
-To compare model answers blind instead, install `extension:arena` and run `pancode arena` or `/arena` (or `extension:campaign` for `/campaign` roster comparisons), then vote before revealing authors.
-
-## Before you start
-
-- PanCode installed, with a connected model.
-- The bundled extensions for the commands you plan to run: `pancode hub install extension:research`, `pancode hub install extension:arena`, and optionally `pancode hub install extension:campaign`.
-- A Git repository with a check that prints a number as JSON, and a second check that proves the answers are still right.
-- Whatever the checks need installed before you start. The agent cannot install it during the campaign.
-
-## Declare what to measure and what must not break
-
-The project here has a `summary()` function that returns a mean, a median and a variance. It is correct and slow. `bench.py` times it on 3000 values and prints `{"wall_ms": ...}`. `check.py` prints the answers for a holdout input, and `tests/reference/stats.json` holds the expected values.
-
-```yaml title=.pancode/verifiers.yaml
-version: 2
-checks:
-  - id: bench
-    description: Wall time of summary() on 3000 values (min is better)
-    tags: [perf]
-    kind: command
-    command: [python3, bench.py]
-    cwd: .
-    timeoutMs: 60000
-  - id: correct
-    description: summary() answers match the reference on a holdout input
-    tags: [correctness]
-    kind: numeric-compare
-    command: [python3, check.py]
-    reference: tests/reference/stats.json
-    tolerance: { relative: 1.0e-9 }
-    cwd: .
-    timeoutMs: 60000
-```
-
-Every check needs `id`, `description`, `command`, `cwd`, `timeoutMs` and `tags`; an empty `tags: []` is allowed. Commit the catalog and every file the checks run or name. Each campaign worktree starts from `HEAD`, so an uncommitted `bench.py` or reference file is not there.
-
-Keep build output such as `__pycache__/` out of Git: a tracked `.pyc` rewritten by a check run counts as a change outside `--scope`, and the iteration is archived without being measured.
-
-The tolerance is your definition of the same answer. Here, a relative difference up to one part in a billion still passes.
-
-## Run a short campaign
-
-Install `extension:research` first (`pancode hub install extension:research`), then start the campaign:
-
-```sh
-pancode research start --check bench --metric wall_ms --direction min \
-  --max-iterations 2 --gate correct --scope stats.py --max-wall-minutes 25 \
-  --goal "make stats.py faster without changing any answer"
-```
-
-`--scope` limits which files the agent may change, and an iteration that changes anything outside it is archived without being measured. The checks and every file they name are protected the same way, so the agent cannot speed up the benchmark by editing it.
-
-**What the session printed, with measured values replaced by placeholders**
-
-```text
-campaign r20261114-233756-1d28 (stopped: max-iterations)
-objective: min wall_ms from check bench; min improvement +5.00%, 5 pairs
-gates: correct; scope: stats.py
-protected: .pancode/verifiers.yaml, bench.py, check.py, tests/reference/stats.json
-agent: autonomy default
-branch: pancode/research/r20261114-233756-1d28 at f94cd0f0c1dc (base f68a37ce7951, 2 ratchets)
-budget: 2/2 iterations, 25 min wall; spend ~$<amount> est
-A/A: quiet; unchanged, median delta <delta>, 95% CI [<low>, <high>]
-  it-0001  ratcheted; improved, median delta <delta>, 95% CI [<low>, <high>]; gates correct pass; cost ~$<amount> est
-  it-0002  ratcheted; improved, median delta <delta>, 95% CI [<low>, <high>]; gates correct pass; cost ~$<amount> est
-stopped: max-iterations: ran 2 of 2 iterations
-```
-
-## Read the result line by line
-
-Start with the A/A line. Before any change, PanCode timed the unchanged code against itself in five interleaved pairs. The median moved less than the 5% threshold, and the 95% interval spanned zero, so noise stayed below the bar.
-
-If the base against itself already looked like a change, the campaign would have stopped there unless you passed `--allow-noisy`.
-
-Each iteration counts as improved only when the median moves at least 5% the right way and the bootstrap interval excludes zero. Both iterations cleared that bar, the second measured against the first iteration's commit, and both passed the `correct` gate.
-
-The spend on the budget line ends in `est` because it is an estimate, marked as one. The `anthropic-max` route is a subscription, so PanCode priced its tokens from its catalog instead of a bill.
-
-On a route with no price at all, such as a gateway connection without `connections[].pricing`, the line reads `spend not measured`, because PanCode does not count unknown spend as zero. With `--max-cost-usd` on such a route, the campaign stops as `budget-unenforceable` unless you also pass `--allow-unpriced`.
-
-## Audit it and take the change
-
-```sh
-pancode research report r20261114-233756-1d28
-git diff HEAD pancode/research/r20261114-233756-1d28
-```
-
-`report` regrades the A/A check and every iteration from the stored samples with the recorded seed. In the recorded session each line ended `agrees with the journal`, and the command exited 0. It exits 1 when a grade disagrees.
-
-The result lives on the branch `pancode/research/<id>`, and your checkout is never touched. Here the branch replaced an insertion sort with `sorted()` and stopped `variance` from recomputing the mean for every element. Review the diff and merge it yourself.
-
-## Compare answers blind
-
-Install `extension:arena` first (`pancode hub install extension:arena`), then run a blind match:
-
-```sh
-pancode arena run --suite speed --check correct \
-  --contender anthropic-max/claude-haiku-5-5 --contender openai-codex/gpt-6-luna \
-  -- "Make summary() in stats.py faster without changing any answer. Keep the change minimal."
-```
-
-Each `<connection>/<model>` gets its own worktree from `HEAD`. PanCode runs the named check on each return. Name the same model twice for an A/A match: that shows how two runs of one model can differ. The terminal image in Guide details shows such a match, not this Python comparison.
-
-To name your own contenders, `pancode connections` lists each connection id with its model, a local server's connection included.
-
-| | Contender A | Contender B |
-| --- | --- | --- |
-| Change | `variance` reuses the mean it already computed | The same edit, line for line |
-| Diff | `+1 -5` | `+1 -5` |
-| `correct` check | Pass, every answer bit-identical | Pass, every answer bit-identical |
-| Its own timing claim | `correct` and `bench` checks passed | Speed not measured, said so |
-
-Both contenders made the same edit and both left the quadratic insertion sort alone, citing the minimal-change instruction. What separated them was how they reported: one claimed a passing benchmark, the other said plainly that it had not timed anything.
-
-## Vote, then reveal
-
-```sh
-pancode arena show 20261114-233756-7102
-pancode arena vote 20261114-233756-7102 tie --note "same one-line fix, both exact; B said up front it did not time it"
-pancode arena show 20261114-233756-7102 --reveal
-pancode arena standings --suite speed
-```
-
-Before a vote, `show` lists A and B in a seeded random order and hides the connection, model, duration, tokens and cost. `--reveal` before a vote is refused. PanCode never grades a contender; the vote is yours, and so is the note.
-
-**What the session printed**
-
-```text
-recorded tie for match 20261114-233756-7102; arena show 20261114-233756-7102 reveals who is who
-```
-
-The reveal named the contenders, here with the duration, token count and cost replaced by placeholders:
-
-```text
-   A = openai-codex/gpt-6-luna  <duration>  tokens <count>  cost ~$<amount> est  session 31viz4dfrb0k
-   B = anthropic-max/claude-haiku-5-5  <duration>  tokens <count>  cost ~$<amount> est  session 36ja80a9wg03
-```
-
-`standings` then printed:
-
-```text
-CONNECTION/MODEL                VOTES  WINS  LOSSES  TIES  BOTH-BAD  ELO
-anthropic-max/claude-haiku-5-5  1      0     0       1     0         n/a (<5 votes)
-openai-codex/gpt-6-luna         1      0     0       1     0         n/a (<5 votes)
-
-1 voted of 1 matches in suite speed. These are your recorded votes; PanCode does not judge.
-```
-
-That is the inconclusive result, reported as it is. Two models gave the same code, and one tie says nothing about either. A rating appears once a model has 5 votes, and one vote is one person's judgment on one prompt. A match that pits a model against itself is never counted in standings.
-
-**Boundaries**
-
-- A campaign is only as good as its checks. A benchmark that measures the wrong thing will be optimized anyway.
-- The `correct` gate checks one holdout input. Iteration answers that pass it can still differ elsewhere.
-- Research runs one candidate per iteration and optimizes one number at a time.
-- A single vote is an anecdote. Standings mean something only after many matches with different contenders.
-
-**Next steps**
-
-- [Run workers on another machine with hosts](https://pancode.dev/tutorials/run-workers-on-another-machine.html)
-- [Research campaigns and the arena](https://pancode.dev/docs/guide/research-and-arena.html)
-- [Check a change against your repository](https://pancode.dev/tutorials/check-a-change-against-your-repository.html)
-- [Pre-register a benchmark](https://pancode.dev/tutorials/pre-register-a-benchmark.html)
-
----
-
 Source: https://pancode.dev/tutorials/spreadsheet-to-chart-and-report.html
 
 # From a spreadsheet to a chart and a short report
@@ -6332,7 +6117,7 @@ Inspect cached, fresh and output token totals per turn, with `--by-source` estim
 
 ## Build on it
 
-Use the driver source map above to prototype new provider adapters, cache policies, or telemetry hooks on PanCode, or share ideas in a [GitHub issue](https://github.com/PanStudio/pancode/issues). See [Contributing](https://github.com/PanStudio/pancode/blob/1357c4cdcb8d34201fcc31e7c240bcc29a2db392/CONTRIBUTING.md).
+Use the driver source map above to prototype new provider adapters, cache policies, or telemetry hooks on PanCode, or share ideas in a [GitHub issue](https://github.com/PanStudio/pancode/issues). See [Contributing](https://github.com/PanStudio/pancode/blob/bcdf23d2066bcb6cf0b292d6cad573d7df57681a/CONTRIBUTING.md).
 
 ---
 
@@ -6400,7 +6185,7 @@ We plan to compare two working-set eviction rules on multi-turn tasks long enoug
 
 ## Build on it
 
-Use the working-set and compaction modules as a skeleton to implement custom eviction policies or summary formats, or join the discussion in a [GitHub issue](https://github.com/PanStudio/pancode/issues). See [Contributing](https://github.com/PanStudio/pancode/blob/1357c4cdcb8d34201fcc31e7c240bcc29a2db392/CONTRIBUTING.md).
+Use the working-set and compaction modules as a skeleton to implement custom eviction policies or summary formats, or join the discussion in a [GitHub issue](https://github.com/PanStudio/pancode/issues). See [Contributing](https://github.com/PanStudio/pancode/blob/bcdf23d2066bcb6cf0b292d6cad573d7df57681a/CONTRIBUTING.md).
 
 ---
 
@@ -6422,7 +6207,7 @@ Read from the PanCode 0.9.13 source tree.
 - The host runs declared checks and replays eligible failed command checks on an isolated task or candidate base when bubblewrap is available (other failures stay `not_compared`). A failure that reproduces on the base does not implicate the worker.
 - Failures can rule out a model, connection, host, or runtime. Retry once on another model when a return misses its obligation, or on a larger window after overflow. Never retry a possible write.
 - Shared-prefix calls wait up to 15 seconds for the first token. Councils run two to five read-only seats for at most three rounds, then vote or use a judge.
-- Sessions in the same trusted workspace share non-isolated worker ledger findings while isolating control and blinded compete slots. Cross-host agent mail and task watching use SSH relay protocol v2 with user-settings host pinning and mutual HMAC-SHA256 workspace proofs; urgent mail from the operator or direct creator interrupts foreground `bash` or `run_script` calls, while active child tool sidecars publish metadata only.
+- Sessions in the same trusted workspace share non-isolated worker ledger findings while isolating control and blinded compete slots. Cross-host agent mail and task watching use an SSH relay with user-settings host pinning and mutual HMAC-SHA256 workspace proofs; urgent mail from the operator or direct creator interrupts foreground `bash` or `run_script` calls, while active child tool sidecars publish metadata only.
 - Single-host SSH recovery v1 encrypts detached worker spools with HKDF-SHA256 and AES-256-GCM under a monotonic 8-hour expiry, signs Ed25519 deletion receipts only after local sealed-journal verification on disk, and derives `safeToStop` from verified durable state.
 
 ## Source map
@@ -6474,7 +6259,7 @@ We intend to compare a single agent, a builder with one check-and-repair pass, a
 
 ## Build on it
 
-Use the dispatch envelope, obligation grading, and review-packet modules to prototype new routing policies, multi-agent topologies, or custom judges on PanCode, or discuss the planned study in [GitHub Issues](https://github.com/PanStudio/pancode/issues). See [Contributing](https://github.com/PanStudio/pancode/blob/1357c4cdcb8d34201fcc31e7c240bcc29a2db392/CONTRIBUTING.md).
+Use the dispatch envelope, obligation grading, and review-packet modules to prototype new routing policies, multi-agent topologies, or custom judges on PanCode, or discuss the planned study in [GitHub Issues](https://github.com/PanStudio/pancode/issues). See [Contributing](https://github.com/PanStudio/pancode/blob/bcdf23d2066bcb6cf0b292d6cad573d7df57681a/CONTRIBUTING.md).
 
 ---
 
@@ -6534,7 +6319,7 @@ Check sandbox availability, or compare prompts with the judge off. `/rewind` pre
 
 ## Build on it
 
-Use the admission, sandbox, and information-flow modules as a base for custom safety rules, policy verifiers, or containment backends, or share ideas and edge cases in a [GitHub issue](https://github.com/PanStudio/pancode/issues). See [Contributing](https://github.com/PanStudio/pancode/blob/1357c4cdcb8d34201fcc31e7c240bcc29a2db392/CONTRIBUTING.md).
+Use the admission, sandbox, and information-flow modules as a base for custom safety rules, policy verifiers, or containment backends, or share ideas and edge cases in a [GitHub issue](https://github.com/PanStudio/pancode/issues). See [Contributing](https://github.com/PanStudio/pancode/blob/bcdf23d2066bcb6cf0b292d6cad573d7df57681a/CONTRIBUTING.md).
 
 ---
 
@@ -6601,7 +6386,7 @@ We plan to run controlled task suites covering late breaking edits, missing chec
 
 ## Build on it
 
-Use PanCode's check classifiers, completion contracts, and sealed run journals as building blocks for your own verification pipelines or evaluation harnesses, or discuss the planned study in a [GitHub issue](https://github.com/PanStudio/pancode/issues). See [Contributing](https://github.com/PanStudio/pancode/blob/1357c4cdcb8d34201fcc31e7c240bcc29a2db392/CONTRIBUTING.md).
+Use PanCode's check classifiers, completion contracts, and sealed run journals as building blocks for your own verification pipelines or evaluation harnesses, or discuss the planned study in a [GitHub issue](https://github.com/PanStudio/pancode/issues). See [Contributing](https://github.com/PanStudio/pancode/blob/bcdf23d2066bcb6cf0b292d6cad573d7df57681a/CONTRIBUTING.md).
 
 ---
 
@@ -6664,7 +6449,7 @@ Hosted engines receive file digests and heads, snippets of results, web and MCP 
 
 ## Build on it
 
-Bring your own `POST /v1/systemone` engine or share results through [GitHub Issues](https://github.com/PanStudio/pancode/issues). See [Contributing](https://github.com/PanStudio/pancode/blob/1357c4cdcb8d34201fcc31e7c240bcc29a2db392/CONTRIBUTING.md). Leave out private material.
+Bring your own `POST /v1/systemone` engine or share results through [GitHub Issues](https://github.com/PanStudio/pancode/issues). See [Contributing](https://github.com/PanStudio/pancode/blob/bcdf23d2066bcb6cf0b292d6cad573d7df57681a/CONTRIBUTING.md). Leave out private material.
 
 **Next steps**
 
@@ -6735,7 +6520,7 @@ We plan to run repeated clean-checkout trials on fixed testable tasks with build
 
 ## Build on it
 
-Use `pancode telemetry share` and the sealed journal format as a common artifact layer for your own evaluation scripts or analysis tools, and share feedback in a [GitHub issue](https://github.com/PanStudio/pancode/issues). Read [Contributing](https://github.com/PanStudio/pancode/blob/1357c4cdcb8d34201fcc31e7c240bcc29a2db392/CONTRIBUTING.md). Never attach someone else's content without agreement.
+Use `pancode telemetry share` and the sealed journal format as a common artifact layer for your own evaluation scripts or analysis tools, and share feedback in a [GitHub issue](https://github.com/PanStudio/pancode/issues). Read [Contributing](https://github.com/PanStudio/pancode/blob/bcdf23d2066bcb6cf0b292d6cad573d7df57681a/CONTRIBUTING.md). Never attach someone else's content without agreement.
 
 **Next steps**
 
@@ -6785,7 +6570,7 @@ pancode telemetry consent --project <dir>
 
 ## Build on it
 
-Build custom memory extractors, approval gates, or retrieval hooks on PanCode's memory store, or share ideas in [GitHub Issues](https://github.com/PanStudio/pancode/issues). See [Contributing](https://github.com/PanStudio/pancode/blob/1357c4cdcb8d34201fcc31e7c240bcc29a2db392/CONTRIBUTING.md).
+Build custom memory extractors, approval gates, or retrieval hooks on PanCode's memory store, or share ideas in [GitHub Issues](https://github.com/PanStudio/pancode/issues). See [Contributing](https://github.com/PanStudio/pancode/blob/bcdf23d2066bcb6cf0b292d6cad573d7df57681a/CONTRIBUTING.md).
 
 **Next steps**
 
@@ -6840,7 +6625,7 @@ pancode semantic search "Which run produced the delayed oscillation?" --limit 5
 
 ## Build on it
 
-Use PanCode's compaction hooks, `/context board`, and semantic index as a foundation for custom summarization or retrieval experiments, or share ideas in a [GitHub issue](https://github.com/PanStudio/pancode/issues). See [Contributing](https://github.com/PanStudio/pancode/blob/1357c4cdcb8d34201fcc31e7c240bcc29a2db392/CONTRIBUTING.md).
+Use PanCode's compaction hooks, `/context board`, and semantic index as a foundation for custom summarization or retrieval experiments, or share ideas in a [GitHub issue](https://github.com/PanStudio/pancode/issues). See [Contributing](https://github.com/PanStudio/pancode/blob/bcdf23d2066bcb6cf0b292d6cad573d7df57681a/CONTRIBUTING.md).
 
 **Next steps**
 
@@ -6866,11 +6651,11 @@ When do compete and council beat one agent on acceptance, time and cost? Which t
 
 In PanCode 0.9.13, compete runs two to four candidates in scratch worktrees with a read-only judge, and a review gate adds a read-only reviewer with bounded revision. Read-only councils have two to five named members with their own model, connection, and thinking level; `/poll` is a one-round vote for two to five participants.
 
-`arena run --check <id>` judges each worktree using the project's check file and named uncommitted inputs. Sealed records give route, usage, cost, and assessment, not a counterfactual. Parallel architect runs write plans under `.pancode/artifacts/` with writer-set checks ([writer-set.ts](https://github.com/PanStudio/pancode/blob/main/src/domains/dispatch/writer-set.ts), [worker-tools.ts](https://github.com/PanStudio/pancode/blob/main/src/engine/worker-tools.ts)).
+Sealed records give route, usage, cost, and assessment, not a counterfactual. Parallel architect runs write plans under `.pancode/artifacts/` with writer-set checks ([writer-set.ts](https://github.com/PanStudio/pancode/blob/main/src/domains/dispatch/writer-set.ts), [worker-tools.ts](https://github.com/PanStudio/pancode/blob/main/src/engine/worker-tools.ts)).
 
 Smart worker routing orders multi-target routes after measured history by live occupancy, credential-matched quota state, and known cost headroom under deterministic cross-process reservations ([route-smart-order.ts](https://github.com/PanStudio/pancode/blob/main/src/domains/dispatch/route-smart-order.ts), [reservation-store.ts](https://github.com/PanStudio/pancode/blob/main/src/domains/dispatch/reservation-store.ts), [capacity-lease.ts](https://github.com/PanStudio/pancode/blob/main/src/domains/dispatch/capacity-lease.ts)). Fleet preflight checks non-swapping local `modelResident` state without loading models ([fleet-preflight.ts](https://github.com/PanStudio/pancode/blob/main/src/domains/dispatch/fleet-preflight.ts)).
 
-Sessions in one trusted workspace share non-isolated worker ledger findings while isolating control and blinded compete slots ([audience.ts](https://github.com/PanStudio/pancode/blob/main/src/domains/agentives/audience.ts), [workspace.ts](https://github.com/PanStudio/pancode/blob/main/src/domains/agentives/workspace.ts)). Cross-host mail and task watching use SSH relay protocol v2 with user-settings host pinning, mutual HMAC-SHA256 proofs, and metadata-only active tool sidecars ([relay.ts](https://github.com/PanStudio/pancode/blob/main/src/lib/mailbox/relay.ts), [mail-relay.ts](https://github.com/PanStudio/pancode/blob/main/src/domains/agentives/mail-relay.ts)).
+Sessions in one trusted workspace share non-isolated worker ledger findings while isolating control and blinded compete slots ([audience.ts](https://github.com/PanStudio/pancode/blob/main/src/domains/agentives/audience.ts), [workspace.ts](https://github.com/PanStudio/pancode/blob/main/src/domains/agentives/workspace.ts)). Cross-host mail and task watching use an SSH relay with user-settings host pinning, mutual HMAC-SHA256 proofs, and metadata-only active tool sidecars ([relay.ts](https://github.com/PanStudio/pancode/blob/main/src/lib/mailbox/relay.ts), [mail-relay.ts](https://github.com/PanStudio/pancode/blob/main/src/domains/agentives/mail-relay.ts)).
 
 On fleet hosts, launch-authenticated direct children allow one-hop task control and urgent creator-to-child command interrupts ([agents.ts](https://github.com/PanStudio/pancode/blob/main/src/tools/agents.ts), [mail-host.ts](https://github.com/PanStudio/pancode/blob/main/src/domains/agentives/mail-host.ts)). Remote same-workspace peers allow `message`, `reply`, and `withdraw` of their own unread messages or replies only, refusing non-child task control and peer interrupts, while relays block operator rail mail ([mail-host-ops.ts](https://github.com/PanStudio/pancode/blob/main/src/domains/agentives/mail-host-ops.ts), [relay.ts](https://github.com/PanStudio/pancode/blob/main/src/lib/mailbox/relay.ts)).
 
@@ -6895,12 +6680,11 @@ Compare checked tasks across one agent, compete, and council. Map failures in to
 
 ## Build on it
 
-Use PanCode's dispatch, arena, and fleet layers as a skeleton for multi-agent scheduling or local-model orchestration research, and share ideas in [GitHub Issues](https://github.com/PanStudio/pancode/issues). See [Contributing](https://github.com/PanStudio/pancode/blob/1357c4cdcb8d34201fcc31e7c240bcc29a2db392/CONTRIBUTING.md).
+Use PanCode's dispatch and fleet layers as a skeleton for multi-agent scheduling or local-model orchestration research, and share ideas in [GitHub Issues](https://github.com/PanStudio/pancode/issues). See [Contributing](https://github.com/PanStudio/pancode/blob/bcdf23d2066bcb6cf0b292d6cad573d7df57681a/CONTRIBUTING.md).
 
 **Next steps**
 
 - [Connect a local model](https://pancode.dev/tutorials/run-on-a-local-model.html)
-- [Run an arena](https://pancode.dev/tutorials/run-a-research-campaign-and-a-blind-arena.html)
 - [Fleet guide](https://pancode.dev/docs/guide/fleet-dispatch.html)
 - [Diffusion models](https://pancode.dev/tutorials/diffusion-models.html)
 
@@ -6926,7 +6710,7 @@ PanCode installs without root on a login node: the Linux x64 bundle brings its o
 
 The project store tags results outside the tree, hashes blobs up to 64 MiB on `put` (larger blobs are hashed explicitly with `store verify --hash-large`), and records provenance once. A `run_script` result names its script and inputs. There is no version history; the store was exercised only on Linux.
 
-Campaigns can optimize one sweep point or gate candidates on every point. `research resume` continues a stopped or expired campaign within the original budget. Headless runs and workers seal their records; integrity is not scientific validity.
+Headless runs and workers seal their records; integrity is not scientific validity.
 
 The [recorded temperature example](https://pancode.dev/tutorials/temperature-calibration.html) shows a small checked change, not expert acceptance or results on real solvers.
 
@@ -6947,12 +6731,11 @@ Compare evidence with and without independent reference checks. Track stage cost
 
 ## Build on it
 
-Build domain-specific verification skills, tolerance checkers, or PanStore provenance workflows on top of PanCode, and share methods or proposals in a [GitHub issue](https://github.com/PanStudio/pancode/issues). See [Contributing](https://github.com/PanStudio/pancode/blob/1357c4cdcb8d34201fcc31e7c240bcc29a2db392/CONTRIBUTING.md). Do not publish material you cannot share.
+Build domain-specific verification skills, tolerance checkers, or PanStore provenance workflows on top of PanCode, and share methods or proposals in a [GitHub issue](https://github.com/PanStudio/pancode/issues). See [Contributing](https://github.com/PanStudio/pancode/blob/bcdf23d2066bcb6cf0b292d6cad573d7df57681a/CONTRIBUTING.md). Do not publish material you cannot share.
 
 **Next steps**
 
 - [Pre-register a check](https://pancode.dev/tutorials/pre-register-a-benchmark.html)
-- [Run a campaign and arena](https://pancode.dev/tutorials/run-a-research-campaign-and-a-blind-arena.html)
 - [Keep results in the project store](https://pancode.dev/tutorials/keep-results-in-the-project-store.html)
 - [Install on a cluster](https://pancode.dev/docs/guide/hpc-clusters.html)
 - [What a seal proves](https://pancode.dev/research/sealed-run-records.html)

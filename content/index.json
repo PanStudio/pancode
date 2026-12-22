@@ -323,17 +323,18 @@
     "url": "/docs/guide/quality-policy.html"
   },
   {
-    "path": "guide/research-and-arena.md",
-    "title": "Climb a metric, compare models",
+    "path": "guide/arena-and-climb.md",
+    "title": "Arena and climb",
     "group": "Everyday use",
-    "excerpt": "Improve a measured number with verified research campaigns, and compare models blind in the arena.",
+    "excerpt": "Give several models one task and vote blind, or improve one measured number and keep only real gains.",
     "headings": [
+      "Declare the checks",
+      "Compare models blind",
       "Improve a number, and keep only real gains",
-      "Budgets and stopping",
-      "Where results go",
-      "Compare models blind"
+      "Limits, cancel and resume",
+      "Take the result"
     ],
-    "url": "/docs/guide/research-and-arena.html"
+    "url": "/docs/guide/arena-and-climb.html"
   },
   {
     "path": "guide/exit-codes-and-output.md",
