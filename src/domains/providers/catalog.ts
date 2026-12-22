@@ -237,9 +237,11 @@ export function getCatalogModelForRuntime(
 	const provider = catalogProviderForRuntime(runtimeId);
 	if (!provider) return undefined;
 	try {
-		const model = engineAi.getModel(provider, resolvedId);
-		const heldAt200K =
-			CLAUDE_CODE_RUNTIMES.has(runtimeId) && CLAUDE_CODE_200K_MODELS.has(resolvedId) && !wireModelId.endsWith("[1m]");
+		if (!CLAUDE_CODE_RUNTIMES.has(runtimeId)) return engineAi.getModel(provider, resolvedId);
+		// The tag may be on the id asked for or on the one its alias names; Pi lists only the plain id.
+		const baseId = resolvedId.replace(/\[1m\]$/u, "");
+		const model = engineAi.getModel(provider, baseId);
+		const heldAt200K = CLAUDE_CODE_200K_MODELS.has(baseId) && baseId === resolvedId && !wireModelId.endsWith("[1m]");
 		return model && heldAt200K ? { ...model, contextWindow: 200_000 } : model;
 	} catch {
 		return undefined;
