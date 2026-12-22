@@ -214,17 +214,19 @@ function settingsMasks(roots: ExtensionLaunchRoots, writable: Iterable<string>):
 	return [{ path: config, kind: "directory" }];
 }
 
-/** Hide `.pancode/worktrees/`, where task worktrees live, behind an empty tmpfs. */
-function worktreesMask(workspace: string): SandboxMaskedPath[] {
+/** Hide `.pancode/data/`, where project data lives, and `.pancode/worktrees/`, where task worktrees live, behind empty tmpfs mounts. */
+function projectMasks(workspace: string): SandboxMaskedPath[] {
 	const root = repositoryRoot(workspace);
-	if (root === null) return [];
-	const worktreesDir = taskWorktreeClaimParent(root);
-	try {
-		if (!lstatSync(worktreesDir).isDirectory()) return [];
-	} catch {
-		return [];
-	}
-	return [{ path: worktreesDir, kind: "directory" }];
+	const directories = [path.join(root ?? workspace, ".pancode", "data")];
+	if (root !== null) directories.push(taskWorktreeClaimParent(root));
+	return directories.flatMap((directory): SandboxMaskedPath[] => {
+		try {
+			return lstatSync(directory).isDirectory() ? [{ path: directory, kind: "directory" }] : [];
+		} catch {
+			// Nothing there to hide.
+			return [];
+		}
+	});
 }
 
 /**
@@ -304,7 +306,7 @@ function planLaunch(input: {
 	let invocation: ReturnType<typeof composeWorkerSandboxInvocation>;
 	try {
 		// An extension never reads PanCode's settings, which can hold connection auth headers, so they are masked always.
-		const base = [...workerSandboxMasks(), ...settingsMasks(roots, writable), ...worktreesMask(workspace)];
+		const base = [...workerSandboxMasks(), ...settingsMasks(roots, writable), ...projectMasks(workspace)];
 		invocation = composeWorkerSandboxInvocation(
 			{
 				version: WORKER_SANDBOX_SPEC_VERSION,
