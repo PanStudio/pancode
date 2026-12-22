@@ -20,6 +20,7 @@ import {
 	coderFacts,
 	coderWords,
 	type Draft,
+	type Facts,
 	gainWords,
 	limitsOf,
 	listLine,
@@ -44,28 +45,25 @@ const at = <P extends object, B extends object>(id: string, params = {} as P, bo
 	body,
 });
 
-function useContests({ client, workspace }: Scope) {
-	return useQuery({
+export function ContestsPage({ client }: { client: Client }) {
+	const picked = useWorkspaceSelection(client);
+	const [search, setSearch] = useSearchParams();
+	const [composing, setComposing] = useState<ContestForm | null>(null);
+	// Another project has other contests, so the chosen one goes with the old project.
+	const select = (next: string) => {
+		setComposing(null);
+		setSearch({ workspace: next });
+	};
+	const selection = { ...picked, select };
+	const workspace = selection.id ?? "";
+	const scope = { client, workspace };
+	const list = useQuery({
 		meta: inline,
 		queryKey: ["contests", workspace, "list"],
 		enabled: workspace !== "",
 		queryFn: ({ signal }) => client.call(routes.contestList, at(workspace), undefined, signal),
 		refetchInterval: ({ state }) => (state.data?.contests.some((each) => each.state === "running") ? 10_000 : false),
 	});
-}
-
-export function ContestsPage({ client }: { client: Client }) {
-	const picked = useWorkspaceSelection(client);
-	const [search, setSearch] = useSearchParams();
-	const [composing, setComposing] = useState<ContestForm | null>(null);
-	// Another project has other contests, so the chosen one goes with the old project.
-	const select = (workspace: string) => {
-		setComposing(null);
-		setSearch({ workspace });
-	};
-	const selection = { ...picked, select };
-	const scope = { client, workspace: selection.id ?? "" };
-	const list = useContests(scope);
 	const contests = list.data?.contests ?? [];
 	const asked = search.get("contest");
 	// One just started is not in the list yet; one of another project never is.
@@ -242,14 +240,10 @@ function ContestPanel({ client, workspace, id }: Scope & { id: string }) {
 	// A resumed contest runs as a new operation, which an earlier cancel says nothing about.
 	const canceling = cancel.variables === operationId && !cancel.isError;
 	const waiting = rounds.filter((each) => each.state === "vote").length;
-	const facts: [string, ReactNode][] = [
+	const facts: Facts = [
 		["Round", `${Math.max(1, rounds.length)} of ${contest.roundsPlanned}`],
-		...(deadlineAt !== undefined
-			? [["Time left", formatDuration(Math.max(0, Date.parse(deadlineAt) - Date.now()))] as [string, string]]
-			: []),
-		...(spent !== undefined || costLimit !== undefined
-			? [["Spent", [spent ?? "nothing yet", costLimit].filter(Boolean).join(" of ")] as [string, string]]
-			: []),
+		["Time left", deadlineAt !== undefined && formatDuration(Math.max(0, deadlineAt - Date.now()))],
+		["Spent", costLimit === undefined ? spent : `${spent ?? "nothing yet"} of ${costLimit}`],
 		[
 			"Picked by",
 			score !== undefined
@@ -258,7 +252,7 @@ function ContestPanel({ client, workspace, id }: Scope & { id: string }) {
 					? "your blind vote"
 					: "a judge model",
 		],
-		...(gates.length > 0 ? [["Gates", gates.join(", ")] as [string, string]] : []),
+		["Gates", gates.join(", ")],
 	];
 	return (
 		<article className="contest" aria-labelledby="contest-title">
@@ -299,15 +293,17 @@ function ContestPanel({ client, workspace, id }: Scope & { id: string }) {
 	);
 }
 
-function FactList({ facts }: { facts: [string, ReactNode][] }) {
+function FactList({ facts }: { facts: Facts }) {
 	return (
 		<dl className="contest-facts">
-			{facts.map(([label, value]) => (
-				<div key={label}>
-					<dt>{label}</dt>
-					<dd>{value}</dd>
-				</div>
-			))}
+			{facts.map(([label, value]) =>
+				value ? (
+					<div key={label}>
+						<dt>{label}</dt>
+						<dd>{value}</dd>
+					</div>
+				) : null,
+			)}
 		</dl>
 	);
 }

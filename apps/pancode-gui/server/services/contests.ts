@@ -7,10 +7,8 @@ import {
 	type ContestCoder,
 	ContestFacts,
 	type ContestForm,
-	type ContestLimits,
 	type ContestLive,
 	ContestStandings,
-	type ContestStart,
 	type ContestSummary,
 	type ContestVote,
 	type ContestWork,
@@ -35,9 +33,9 @@ const formOf = (id: string) => id.slice(0, id.indexOf("-")) as ContestForm;
  * operation; canceling it is Ctrl+C. Before a vote the commands leave out who built what, and this adds nothing back.
  */
 export class ContestService {
-	/** The contests this server runs, with the operation and the limits of each. */
-	private readonly own = new Map<string, Pick<Contest, "operationId" | "deadlineAt" | "costLimit">>();
-	private readonly facts = new Map<string, { seq: number; at: number; value: ContestFacts }>();
+	/** The operation of each contest this server runs. */
+	private readonly own = new Map<string, string>();
+	private readonly facts = new Map<string, { version: string; at: number; value: ContestFacts }>();
 	private readonly sizes = new Map<string, ContestCoder["size"]>();
 	private readonly asked = new Map<string, Promise<unknown>>();
 	private lanes: [Promise<unknown>, Promise<unknown>] = [Promise.resolve(), Promise.resolve()];
@@ -63,21 +61,14 @@ export class ContestService {
 	async list(workspaceId: string): Promise<{ contests: ContestSummary[] }> {
 		const { path } = await this.workspaces.get(workspaceId);
 		const lists = await Promise.all(
-			(["arena", "climb"] as const).map(async (form) =>
-				projected(
-					FactsList,
-					await this.ask({ kind: "contest.list", form }, path),
-					"unavailable",
-					`PanCode returned an invalid ${form} list.`,
-				),
-			),
+			(["arena", "climb"] as const).map((form) => this.ask({ kind: "contest.list", form }, path)),
 		);
 		const made = ({ id }: ContestFacts) => id.slice(id.indexOf("-") + 1);
 		return {
 			contests: lists
-				.flatMap(({ contests }) => contests)
+				.flatMap((raw) => projected(FactsList, raw, "unavailable", "PanCode returned an invalid contest list.").contests)
 				.sort((a, b) => (made(a) < made(b) ? 1 : -1))
-				.map(({ spentUsd: _spent, ...each }) => ({
+				.map(({ spentUsd: _spent, costCapUsd: _cap, deadlineAt: _deadline, ...each }) => ({
 					...each,
 					rounds: each.rounds.length,
 					waiting: each.rounds.filter(({ state }) => state === "vote").length,
@@ -85,25 +76,17 @@ export class ContestService {
 		};
 	}
 
-	async show(workspaceId: string, id: string): Promise<Contest> {
+	async show(workspaceId: string, id: string, voted?: ContestFacts): Promise<Contest> {
 		const { path } = await this.workspaces.get(workspaceId);
-		const live = await this.live(id);
-		return this.contest(path, live, await this.read(path, id, live.seq));
-	}
-
-	private async live(id: string): Promise<ContestLive> {
-		return (await this.reads.call("contest.read", { kind: "rounds", id })) as ContestLive;
-	}
-
-	private async contest(path: string, live: ContestLive, facts: ContestFacts): Promise<Contest> {
+		const live = (await this.reads.call("contest.read", { kind: "rounds", id })) as ContestLive;
+		const facts = voted ?? (await this.read(path, id, live.version));
 		const rounds: Contest["rounds"] = [];
 		for (const [index, { candidates, ...round }] of facts.rounds.entries()) {
-			const seen = live.rounds[index]?.coders ?? [];
 			const coders = candidates.map(async ({ base, commit, ...coder }): Promise<ContestCoder> => {
 				const size = base === undefined || commit === undefined ? undefined : await this.size(path, base, commit);
 				return {
 					state: "failed",
-					...seen.find(({ name }) => name === coder.name),
+					...live.rounds[index]?.find(({ name }) => name === coder.name),
 					...coder,
 					changed: commit !== undefined,
 					...(size && { size }),
@@ -113,8 +96,9 @@ export class ContestService {
 		}
 		const next = live.rounds[rounds.length];
 		if (facts.state === "running" && next !== undefined)
-			rounds.push({ round: rounds.length + 1, state: "running", coders: next.coders });
-		const { detail, spentUsd, ...rest } = facts;
+			rounds.push({ round: rounds.length + 1, state: "running", coders: next });
+		const { detail, spentUsd, costCapUsd, deadlineAt, ...rest } = facts;
+		const operationId = this.own.get(facts.id);
 		// Why a contest failed may name a model, and a round of it may still wait for a vote.
 		const open = facts.rounds.some(({ state }) => state === "vote");
 		return {
@@ -122,7 +106,9 @@ export class ContestService {
 			...(detail !== undefined && !open ? { detail } : {}),
 			rounds,
 			...(spentUsd > 0 ? { spent: renderUsdSpend(spentUsd, undefined) } : {}),
-			...this.own.get(facts.id),
+			...(costCapUsd !== undefined ? { costLimit: renderUsdLimit(costCapUsd) } : {}),
+			...(deadlineAt !== undefined && facts.state === "running" ? { deadlineAt } : {}),
+			...(operationId !== undefined ? { operationId } : {}),
 		};
 	}
 
@@ -132,16 +118,15 @@ export class ContestService {
 		const candidate = played?.candidates.find(({ name }) => name === coder);
 		if (played === undefined || candidate === undefined)
 			throw new AppProblem("not_found", `${id} has no finished round ${round} with a coder ${coder}.`);
-		const { answer, names } = (await this.reads.call("contest.read", {
-			kind: "answer",
-			id,
-			round,
-			coder,
-		})) as ContestAnswer;
+		const asked = { kind: "answer", id, round, coder } as const;
+		const { answer, names } = (await this.reads.call("contest.read", asked)) as ContestAnswer;
 		const { base, commit } = candidate;
 		const patch = base === undefined || commit === undefined ? null : await gitDiff(path, base, commit, "patch");
-		const shown = (text: string | null) => (text !== null && played.state === "vote" ? withoutNames(text, names) : text);
-		return { answer: shown(answer), diff: shown(patch?.text ?? null), truncated: patch?.truncated ?? false };
+		return {
+			answer: withoutNames(answer, names),
+			diff: withoutNames(patch?.text ?? null, names),
+			truncated: patch?.truncated ?? false,
+		};
 	}
 
 	async standings(workspaceId: string): Promise<ContestStandings> {
@@ -155,23 +140,11 @@ export class ContestService {
 		const voted = await this.ask({ kind: "contest.vote", id, ...vote }, path);
 		this.facts.delete(id);
 		const facts = projected(ContestFacts, voted, "operation_failed", "PanCode returned an invalid contest.");
-		return this.contest(path, await this.live(id), facts);
+		return this.show(workspaceId, id, facts);
 	}
 
-	start(workspaceId: string, request: ContestStart, key: string): Promise<string> {
-		return this.play(workspaceId, { kind: "contest.start", request }, request, key);
-	}
-
-	resume(workspaceId: string, id: string, limits: ContestLimits, key: string): Promise<string> {
-		return this.play(workspaceId, { kind: "contest.resume", id, limits }, limits, key);
-	}
-
-	private async play(
-		workspaceId: string,
-		command: CliCommand,
-		{ maxMinutes, maxCostUsd }: ContestLimits,
-		key: string,
-	): Promise<string> {
+	/** Start or resume a contest, and follow it to its end as an operation. */
+	async play(workspaceId: string, command: CliCommand, key: string): Promise<{ operationId: string }> {
 		const { path } = await this.workspaces.get(workspaceId);
 		const operationId = this.operations.create({
 			kind: "contest",
@@ -181,15 +154,11 @@ export class ContestService {
 			cancellable: true,
 			run: async (progress, signal) => {
 				let id: string | undefined;
-				const limits = {
-					...(maxMinutes !== undefined ? { deadlineAt: new Date(Date.now() + maxMinutes * 60_000).toISOString() } : {}),
-					...(maxCostUsd !== undefined ? { costLimit: renderUsdLimit(maxCostUsd) } : {}),
-				};
 				try {
 					const ended = await this.runner.run(command, path, signal, (line) => {
 						id ??= CONTEST_ID.exec(line)?.[0];
 						if (id === undefined || this.own.has(id)) return;
-						this.own.set(id, { operationId, ...limits });
+						this.own.set(id, operationId);
 						// The page follows the contest by its id; its lines may name a model.
 						progress(id);
 					});
@@ -203,15 +172,16 @@ export class ContestService {
 				}
 			},
 		});
-		return operationId;
+		return { operationId };
 	}
 
-	private async read(path: string, id: string, seq?: number): Promise<ContestFacts> {
+	private async read(path: string, id: string, version?: string): Promise<ContestFacts> {
 		const known = this.facts.get(id);
-		if (known !== undefined && (seq ?? known.seq) === known.seq && Date.now() - known.at < FACTS_MS) return known.value;
+		if (known !== undefined && (version ?? known.version) === known.version && Date.now() - known.at < FACTS_MS)
+			return known.value;
 		const raw = await this.ask({ kind: "contest.show", form: formOf(id), id }, path);
 		const value = projected(ContestFacts, raw, "unavailable", "PanCode returned an invalid contest.");
-		if (seq !== undefined) this.facts.set(id, { seq, at: Date.now(), value });
+		if (version !== undefined) this.facts.set(id, { version, at: Date.now(), value });
 		return value;
 	}
 
@@ -228,10 +198,10 @@ export class ContestService {
 	}
 }
 
-/** A coder may sign its work; every name of the round goes, so what is left out tells nothing either. */
-function withoutNames(text: string, names: readonly string[]): string {
+/** A coder may sign its work; every name of the contest goes, so what is left out tells nothing either. */
+function withoutNames(text: string | null, names: readonly string[]): string | null {
 	const longest = [...new Set(names)].sort((a, b) => b.length - a.length);
-	if (longest.length === 0) return text;
+	if (text === null || longest.length === 0) return text;
 	const spelled = longest.map((name) => name.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&")).join("|");
 	return text.replace(new RegExp(`(?<![\\w-])(?:${spelled})(?![\\w-])`, "giu"), "[a coder's name]");
 }

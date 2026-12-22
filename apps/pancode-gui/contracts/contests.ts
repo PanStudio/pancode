@@ -61,6 +61,8 @@ export const ContestFacts = Type.Object(
 	{
 		...head,
 		spentUsd: Type.Number({ minimum: 0 }),
+		costCapUsd: Type.Optional(Type.Number()),
+		deadlineAt: Type.Optional(Type.Number()),
 		rounds: Type.Array(
 			Type.Object(
 				{
@@ -90,6 +92,7 @@ export const ContestCoder = Type.Object(
 	{
 		...coder,
 		state: Type.Enum(["waiting", "running", "succeeded", "failed", "canceled"] as const),
+		/** Until the vote on its round a coder has a time only while it works, or its speed would tell who it is. */
 		startedAt: Type.Optional(text),
 		endedAt: Type.Optional(text),
 		/** Whether it handed in a commit, which is what can win. */
@@ -116,8 +119,9 @@ export const Contest = Type.Object(
 		rounds: Type.Array(ContestRound),
 		/** What this server is running for the contest; canceling it stops the contest. */
 		operationId: Type.Optional(Id),
-		/** The limits of a contest this server runs; money comes as it is shown. */
-		deadlineAt: Type.Optional(text),
+		/** When a running contest must stop, in epoch milliseconds. */
+		deadlineAt: Type.Optional(Type.Number()),
+		/** Money comes as it is shown. */
 		costLimit: Type.Optional(text),
 		/** Absent while nothing with a price has run. */
 		spent: Type.Optional(text),
@@ -183,7 +187,7 @@ export const contestWorkParams = Type.Object(
 export type ContestRequest =
 	| { kind: "rounds"; id: string }
 	| { kind: "answer"; id: string; round: number; coder: string };
-/** The rounds that opened, in order, without the interrupted ones a resume repeats; `open` marks the one in progress. */
-export type ContestLive = { seq: number; rounds: { open: boolean; coders: ContestCoder[] }[] };
-/** `names` are the round's models as text may spell them, for the server to take out before the vote. */
+/** The coders of each round that opened, in order, without the interrupted ones a resume repeats. */
+export type ContestLive = { version: string; rounds: ContestCoder[][] };
+/** `names` are the models as text may spell them, for the server to take out; there are none once the vote is in. */
 export type ContestAnswer = { answer: string | null; names: string[] };

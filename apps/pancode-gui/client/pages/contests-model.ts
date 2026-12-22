@@ -68,7 +68,7 @@ export const gainWords = ({ median, low, high }: ContestGain): string =>
 export function roundWords(round: ContestRound, form: ContestForm): Words {
 	switch (round.state) {
 		case "running":
-			return round.coders.every(({ endedAt }) => endedAt !== undefined)
+			return round.coders.every(({ state }) => state !== "waiting" && state !== "running")
 				? { tone: "running", label: form === "climb" ? "Measuring the changes" : "Checking the changes", live: true }
 				: { tone: "running", label: "Coders at work", live: true };
 		case "vote":
@@ -92,22 +92,25 @@ const CODER: Record<ContestCoder["state"], Words> = {
 export const coderWords = ({ state, failed }: ContestCoder): Words =>
 	failed === undefined ? CODER[state] : { tone: "fail", label: "Cannot win" };
 
-/** The coder's facts as label and value; one that is not known yet is left out. */
-export function coderFacts(coder: ContestCoder, round: ContestRound, contest: Contest): [string, string][] {
+/** Facts as label and value; the page leaves out one that has no value yet. */
+export type Facts = [string, string | false | undefined][];
+export function coderFacts(coder: ContestCoder, round: ContestRound, { score: rule, gates }: Contest): Facts {
 	const { startedAt, endedAt, changed, size, score, failed } = coder;
 	const ended = round.state !== "running";
-	const facts: [string, string][] = [];
-	if (startedAt !== undefined)
-		facts.push(["Time", formatDuration((endedAt ? Date.parse(endedAt) : Date.now()) - Date.parse(startedAt))]);
-	if (size !== undefined && size.files > 0)
-		facts.push(["Diff", `+${size.added} −${size.removed} in ${countNoun(size.files, "file")}`]);
-	else if (ended && (changed === false || size !== undefined)) facts.push(["Diff", "no change"]);
-	if (score !== undefined) facts.push([contest.score?.metric ?? "Score", number(score)]);
-	if (round.winner === coder.name && round.gain !== undefined) facts.push(["Gain", gainWords(round.gain)]);
-	if (failed !== undefined) facts.push(["Gates", `failed ${failed}`]);
-	else if (ended && changed === true && contest.gates.length > 0)
-		facts.push(["Gates", `passed ${contest.gates.join(", ")}`]);
-	return facts;
+	const passed = ended && changed === true && gates.length > 0 && `passed ${gates.join(", ")}`;
+	return [
+		["Time", startedAt && formatDuration((endedAt ? Date.parse(endedAt) : Date.now()) - Date.parse(startedAt))],
+		[
+			"Diff",
+			size !== undefined && size.files > 0
+				? `+${size.added} −${size.removed} in ${countNoun(size.files, "file")}`
+				: ended && (changed === false || size !== undefined) && "no change",
+		],
+		[rule?.metric ?? "Score", score !== undefined && number(score)],
+		["Gain", round.winner === coder.name && round.gain !== undefined && gainWords(round.gain)],
+		// The engine calls it "candidate" when it was the coder that failed and no gate.
+		["Gates", failed === undefined ? passed : failed !== "candidate" && `failed ${failed}`],
+	];
 }
 export const number = (value: number): string => String(Number(value.toPrecision(4)));
 export const canWin = ({ changed, failed }: ContestCoder): boolean => changed === true && failed === undefined;

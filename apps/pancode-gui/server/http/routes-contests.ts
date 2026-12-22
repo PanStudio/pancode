@@ -13,11 +13,11 @@ export function contestRoutes(app: Hono, hub: EventHub, contests: ContestService
 	register(app, hub, routes.contestWork, ({ params }) =>
 		contests.work(params.id, params.contest, Number(params.round), params.coder),
 	);
-	register(app, hub, routes.contestStart, async ({ params, body }, context) => ({
-		operationId: await contests.start(params.id, body, idempotencyKey(context)),
-	}));
-	register(app, hub, routes.contestResume, async ({ params, body }, context) => ({
-		operationId: await contests.resume(params.id, params.contest, body, idempotencyKey(context)),
-	}));
+	register(app, hub, routes.contestStart, ({ params, body }, context) =>
+		contests.play(params.id, { kind: "contest.start", request: body }, idempotencyKey(context)),
+	);
+	register(app, hub, routes.contestResume, ({ params, body }, context) =>
+		contests.play(params.id, { kind: "contest.resume", id: params.contest, limits: body }, idempotencyKey(context)),
+	);
 	register(app, hub, routes.contestVote, ({ params, body }) => contests.vote(params.id, params.contest, body));
 }
