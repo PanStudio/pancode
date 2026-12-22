@@ -192,7 +192,7 @@
 	},
 	{
 		"path": "guide/arena-and-climb.md",
-		"source": "docs/guide/research-and-arena.md",
+		"source": "docs/guide/arena-and-climb.md",
 		"title": "Arena and climb",
 		"group": "Everyday use",
 		"excerpt": "Give several models one task and vote blind, or improve one measured number and keep only real gains.",
