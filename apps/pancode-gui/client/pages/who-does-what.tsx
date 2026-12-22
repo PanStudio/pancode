@@ -157,7 +157,7 @@ function JobPick({
 					)}
 					<fieldset className="who-ticks">
 						<legend>
-							Use <code>{pickTarget(pick)}</code> for
+							Use <code className="setting-key">{pickTarget(pick)}</code> for
 						</legend>
 						{jobs.map((item) => {
 							const refusal = jobRefusal(routing, item.id, pick);
@@ -291,7 +291,7 @@ export function WhoDoesWhat({
 					)}
 				</dt>
 				<dd>
-					<code>{row?.targetText}</code>
+					<code className="setting-key">{row?.targetText}</code>
 					{backups > 0 && ` · +${backups} backup${backups === 1 ? "" : "s"}`}
 					<small>{facts.filter(Boolean).join(" · ")}</small>
 					{why === job.id && (

@@ -343,8 +343,20 @@
 	border: 0;
 	min-width: 0;
 }
-.who-list > div {
-	grid-template-columns: minmax(0, 0.8fr) minmax(0, 1.2fr) auto;
+/* A narrow list keeps the one column every settings list falls back to. */
+@container settings-list (min-width: 34.01rem) {
+	.who-list > div {
+		grid-template-columns: minmax(0, 0.7fr) minmax(0, 1fr) 15rem;
+	}
+	.who-list .who-group {
+		min-height: 0;
+	}
+	.who-list .action-row {
+		text-align: end;
+	}
+	.who-editor .action-row {
+		text-align: start;
+	}
 }
 .who-member dt {
 	padding-inline-start: var(--space-5);
@@ -357,12 +369,12 @@
 	text-align: start;
 }
 .who-group::before {
-	content: "+ ";
+	content: "+ " / "";
 	color: var(--ink-faint);
 	font-family: var(--font-mono);
 }
 .who-group[aria-expanded="true"]::before {
-	content: "− ";
+	content: "− " / "";
 }
 .who-editor {
 	grid-column: 1 / -1;
@@ -380,6 +392,13 @@
 	align-items: center;
 	gap: var(--space-3);
 	min-height: 44px;
+}
+.who-ticks legend code {
+	display: inline;
+}
+.who-ticks input {
+	flex: none;
+	width: auto;
 }
 .config-category > summary {
 	display: flex;

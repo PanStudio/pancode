@@ -100,7 +100,7 @@ export function ConnectionsPage({ client, view }: { client: Client; view: "conne
 	return (
 		<section className="settings-connections">
 			<PanelHeading panel={view === "connections" ? PANELS.connections : PANELS.routing} level={1} />
-			<WorkspacePicker selection={selection} purpose="settings" />
+			<WorkspacePicker selection={selection} purpose={view === "routing" ? "routes" : "settings"} />
 			<ConfigurationTabs id={id} active={view} />
 			<RequestRecovery tracking={tracking} />
 			{view === "connections" ? (
@@ -241,7 +241,6 @@ export function ConnectionsPage({ client, view }: { client: Client; view: "conne
 				</>
 			) : (
 				<>
-					<p>Model inventory is read offline. Live reachability is not implied by a cached model or routing profile.</p>
 					{routing.isPending && resolved && <p>Reading routing inventory…</p>}
 					{routing.error && (
 						<div className="settings-refresh" role="alert">
@@ -274,6 +273,7 @@ export function ConnectionsPage({ client, view }: { client: Client; view: "conne
 							</section>
 							<section hidden={routingView !== "models"}>
 								<h2>Models · {routing.data.models.length}</h2>
+								<p>Model inventory is read offline. Live reachability is not implied by a cached model.</p>
 								<p>Capability marks: C chat, T tools, R reasoning, V vision, E embeddings, K rerank, F fill in the middle.</p>
 								{!routing.data.models.length && <PanelEmpty>{emptyState.emptyStore("cached model")}</PanelEmpty>}
 								<dl className="settings-list">
