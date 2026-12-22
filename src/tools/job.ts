@@ -143,14 +143,12 @@ export function createJobTool(deps: JobToolDeps): {
 			if (refusal !== null) throw new Error(refusal);
 			const owner = deps.owner(action === "create");
 			if (owner === null) {
-				const reason = deps.currentOwnerRefusal?.()?.trim() || null;
+				const reason =
+					deps.currentOwnerRefusal?.() ??
+					"open a conversation in an attended or ACP host before controlling session-owned jobs.";
 				prepared.set(args, {
 					kind: "error",
-					message: reason
-						? reason.startsWith("job: ")
-							? reason
-							: `job: ${reason}`
-						: "job: open a conversation in an attended or ACP host before controlling session-owned jobs.",
+					message: `job: ${reason}`,
 					ownerRefusal: true,
 				});
 				return args;
@@ -463,11 +461,9 @@ export function createJobTool(deps: JobToolDeps): {
 					};
 				}
 				const nowOwner = deps.owner();
-				const rawOwnerRefusal =
-					deps.ownerRefusal?.(artifact.owner) ?? (nowOwner === null ? (deps.currentOwnerRefusal?.() ?? null) : null);
-				const ownerRefusalDetail = rawOwnerRefusal !== null && rawOwnerRefusal.trim().length > 0 ? rawOwnerRefusal : null;
+				const ownerRefusal = deps.ownerRefusal?.(artifact.owner) ?? null;
 				if (
-					rawOwnerRefusal !== null ||
+					ownerRefusal !== null ||
 					nowOwner === null ||
 					nowOwner.sessionId !== artifact.owner.sessionId ||
 					nowOwner.cwd !== artifact.owner.cwd ||
@@ -475,8 +471,8 @@ export function createJobTool(deps: JobToolDeps): {
 					(options?.sessionId !== undefined && options.sessionId !== nowOwner.sessionId)
 				)
 					throw new Error(
-						ownerRefusalDetail !== null
-							? `job: creator session/generation changed during admission: ${ownerRefusalDetail}`
+						ownerRefusal !== null
+							? `job: creator session/generation changed during admission: ${ownerRefusal}`
 							: "job: creator session/generation changed during admission; submit the command in the current conversation.",
 					);
 				if ((artifact.kind === "create" || artifact.action === "resume") && options?.signal?.aborted === true)
