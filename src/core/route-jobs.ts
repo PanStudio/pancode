@@ -282,6 +282,12 @@ export function jobPinsAt(settings: RouteSettingsView, job: JobRow, scope: Route
 export const replacesWords = (pins: number, scope: RouteScope): string | null =>
 	pins > 0 ? `Replaces ${countNoun(pins, "pin")} ${levelWords(scope)}.` : null;
 
+/** Where one level's entry for a key places its job: the entry is the level's own, else its Setup's. */
+function hostsAt(settings: RouteSettingsView, level: JobLevel, key: string): ReadonlyArray<string> {
+	const layers = routeLayersOf(settings, { includeDefault: false }).filter(({ scope }) => scope === level);
+	return [...entriesFor([key], layers)][0]?.entry.hosts ?? [];
+}
+
 /** The entry a level wider than `level` holds for a role by its own name, which a group's key at `level` would beat. */
 function namedWider(settings: RouteSettingsView, role: RoleSpec, level: JobLevel): RouteEntry | undefined {
 	const layers = routeLayersOf(settings, { includeDefault: false }).filter(
@@ -294,7 +300,7 @@ function namedWider(settings: RouteSettingsView, role: RoleSpec, level: JobLevel
 
 /**
  * What to write beside a suggested route for the group `key`, so that it fills in only for the jobs nobody named: each
- * job a wider level names, with the entry it has there.
+ * job a wider level names, with the entry it has there and the hosts it has here.
  */
 export function namedUnder(
 	settings: RouteSettingsView,
@@ -306,7 +312,9 @@ export function namedUnder(
 		rows.flatMap(({ role: id, wants }) => {
 			const role = roleOf(id, wants);
 			const entry = id !== key && routeKeys(role).includes(key) ? namedWider(settings, role, level) : undefined;
-			return entry === undefined ? [] : [[id, formatRouteEntry(entry)] as const];
+			return entry === undefined
+				? []
+				: [[id, formatRouteEntry({ ...entry, hosts: hostsAt(settings, level, id) })] as const];
 		}),
 	);
 }
@@ -368,7 +376,7 @@ export function planJobSave(
 	const withoutModel = ({ hosts }: RouteEntry): RouteEntryValue | null =>
 		hosts.length > 0 ? { host: hostValue(hosts) } : null;
 	const withModel = (key: string): RouteEntryValue => {
-		const hosts = (own(level, key) ?? inSetup(key))?.hosts ?? [];
+		const hosts = hostsAt(settings, level, key);
 		return hosts.length > 0 && target !== "off" ? { to: target, host: hostValue(hosts) } : target;
 	};
 	const leftOff = new Set(membersLeftOff(jobs, ({ row }) => row).map(({ id }) => id));
@@ -520,7 +528,10 @@ export function jobSavedWords(
 	const turnedOn = jobs.flatMap(({ members }) =>
 		members.filter(
 			(member) =>
-				offByName(member.id, member.row) && !leftOff.includes(member) && !jobs.some(({ id }) => id === member.id),
+				entry !== "off" &&
+				offByName(member.id, member.row) &&
+				!leftOff.includes(member) &&
+				!jobs.some(({ id }) => id === member.id),
 		),
 	);
 	return [

@@ -496,7 +496,8 @@ export async function main(args = process.argv.slice(2)) {
 	// One listener for the whole sequence: a failed attempt leaves its own callback registered.
 	server.once("listening", () => void announce().catch(() => fail("could not publish GUI listener")));
 	const publishListener = async (port: number, listen: string | null, tailnet: boolean) => {
-		if (values.tokenStdin || scratch || closing) return;
+		// An app an agent started is not listed: the operator's next /web must find only their own.
+		if (values.tokenStdin || scratch || closing || startedUnderPancodeAgent()) return;
 		const { recordForeground, forgetForeground } = await import("./launcher/foreground.js");
 		if (closing) return;
 		await recordForeground(port, listen, token, tailnet);
