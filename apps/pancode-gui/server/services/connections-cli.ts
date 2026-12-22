@@ -6,11 +6,13 @@ import {
 	ACP_CONNECTION_MODEL_LIMIT,
 	ACP_CONNECTIONS_LIST_METHOD,
 	ACP_CONNECTIONS_PROBE_METHOD,
+	ACP_MODELS_LIST_METHOD,
 	ACP_ROUTES_GET_METHOD,
 	ACP_ROUTES_SET_METHOD,
 	ACP_TRUNCATED_META_KEY,
 	AcpConnectionList,
 	AcpConnectionProbe,
+	AcpModelsListResult,
 	AcpRoutesGetResult,
 	type AcpRoutesSetParams,
 } from "../../contracts/wire.js";
@@ -180,7 +182,7 @@ export class ConnectionsService {
 	}
 	async routing(workspaceId: string | null, signal?: AbortSignal): Promise<Routing> {
 		const cwd = await this.workspaces.cwd(workspaceId);
-		const readTable = async (): Promise<AcpRoutesGetResult> => {
+		const readTable = async (): Promise<AcpRoutesGetResult & Pick<Routing, "picker">> => {
 			try {
 				return await this.control(
 					workspaceId,
@@ -189,7 +191,10 @@ export class ConnectionsService {
 						const raw = Value.Clean(AcpRoutesGetResult, await client.request(ACP_ROUTES_GET_METHOD, {}));
 						if (!Value.Check(AcpRoutesGetResult, raw))
 							throw new AppProblem("upstream_acp", "PanCode returned an invalid routes table.");
-						return raw;
+						const picker = Value.Clean(AcpModelsListResult, await client.request(ACP_MODELS_LIST_METHOD, { jobs: true }));
+						if (!Value.Check(AcpModelsListResult, picker))
+							throw new AppProblem("upstream_acp", "PanCode returned an invalid model list.");
+						return { ...raw, picker };
 					},
 					signal,
 				);
@@ -198,12 +203,13 @@ export class ConnectionsService {
 				const offline = Value.Clean(AcpRoutesGetResult, await this.settings.routing(workspaceId));
 				if (!Value.Check(AcpRoutesGetResult, offline))
 					throw new AppProblem("operation_failed", "PanCode returned an invalid routing projection.");
-				return offline;
+				return { ...offline, picker: null };
 			}
 		};
 		const [rawModels, table] = await Promise.all([this.runner.run({ kind: "routing.models" }, cwd, signal), readTable()]);
 		const models = items(rawModels);
 		const result: Routing = {
+			...table,
 			models: models.slice(0, 2000).map((value) => {
 				const row = object(value);
 				return {
@@ -216,10 +222,6 @@ export class ConnectionsService {
 					state: optionalText(row.state),
 				};
 			}),
-			activeSet: table.activeSet,
-			routeSets: table.routeSets,
-			hasSessionRoute: table.hasSessionRoute,
-			rows: table.rows,
 			truncated: models.length > 2000,
 		};
 		if (!Value.Check(Routing, result))

@@ -34,7 +34,7 @@ export const settingsRoutes = {
 		params: operationParams,
 		body: RouteSetRequest,
 		response: RoutesTable,
-		summary: "Set or clear one role route through ACP",
+		summary: "Give one or several jobs a model, clear their pins, or write one route key, through ACP",
 		...runtimeRoutes.setRoute,
 	}),
 	connectionsProbe: defineRoute({

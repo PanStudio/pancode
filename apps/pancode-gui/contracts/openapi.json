@@ -12400,8 +12400,62 @@
 							"application/json": {
 								"schema": {
 									"type": "object",
-									"required": ["models", "activeSet", "routeSets", "hasSessionRoute", "rows", "truncated"],
+									"required": [
+										"summary",
+										"sections",
+										"levels",
+										"activeSet",
+										"routeSets",
+										"hasSessionRoute",
+										"rows",
+										"picker",
+										"models",
+										"truncated"
+									],
 									"properties": {
+										"summary": {
+											"type": "string",
+											"maxLength": 512
+										},
+										"sections": {
+											"$ref": "#/components/schemas/Array_47302a8f"
+										},
+										"levels": {
+											"$ref": "#/components/schemas/Array_a992be71"
+										},
+										"saved": {
+											"$ref": "#/components/schemas/Object_shadowed_text_c2a489bb"
+										},
+										"activeSet": {
+											"anyOf": [
+												{
+													"type": "string",
+													"maxLength": 128
+												},
+												{
+													"type": "null"
+												}
+											]
+										},
+										"routeSets": {
+											"$ref": "#/components/schemas/Array_9e08fca4"
+										},
+										"hasSessionRoute": {
+											"type": "boolean"
+										},
+										"rows": {
+											"$ref": "#/components/schemas/Array_11f5122e"
+										},
+										"picker": {
+											"anyOf": [
+												{
+													"$ref": "#/components/schemas/Object_fits_jobFits_rows_54834162"
+												},
+												{
+													"type": "null"
+												}
+											]
+										},
 										"models": {
 											"type": "array",
 											"items": {
@@ -12467,26 +12521,6 @@
 											},
 											"maxItems": 2000
 										},
-										"activeSet": {
-											"anyOf": [
-												{
-													"type": "string",
-													"maxLength": 128
-												},
-												{
-													"type": "null"
-												}
-											]
-										},
-										"routeSets": {
-											"$ref": "#/components/schemas/Array_9e08fca4"
-										},
-										"hasSessionRoute": {
-											"type": "boolean"
-										},
-										"rows": {
-											"$ref": "#/components/schemas/Array_11f5122e"
-										},
 										"truncated": {
 											"type": "boolean"
 										}
@@ -12524,7 +12558,7 @@
 			},
 			"post": {
 				"operationId": "setRoute",
-				"summary": "Set or clear one role route through ACP",
+				"summary": "Give one or several jobs a model, clear their pins, or write one route key, through ACP",
 				"security": [
 					{
 						"bearer": []
@@ -12565,72 +12599,110 @@
 					"content": {
 						"application/json": {
 							"schema": {
-								"type": "object",
-								"required": ["role", "entry", "scope"],
-								"properties": {
-									"role": {
-										"type": "string",
-										"minLength": 1,
-										"maxLength": 128,
-										"pattern": "^[^\\u0000-\\u001f\\u007f]+$"
-									},
-									"entry": {
-										"anyOf": [
-											{
+								"anyOf": [
+									{
+										"type": "object",
+										"required": ["role", "entry", "scope"],
+										"properties": {
+											"role": {
 												"type": "string",
 												"minLength": 1,
-												"maxLength": 512,
+												"maxLength": 128,
 												"pattern": "^[^\\u0000-\\u001f\\u007f]+$"
 											},
-											{
-												"$ref": "#/components/schemas/Array_b16fb7e5"
-											},
-											{
-												"type": "object",
-												"properties": {
-													"to": {
-														"$ref": "#/components/schemas/Union_fe4b0cb3"
+											"entry": {
+												"anyOf": [
+													{
+														"type": "string",
+														"minLength": 1,
+														"maxLength": 512,
+														"pattern": "^[^\\u0000-\\u001f\\u007f]+$"
 													},
-													"host": {
-														"$ref": "#/components/schemas/Union_fe4b0cb3"
+													{
+														"$ref": "#/components/schemas/Array_b16fb7e5"
 													},
-													"order": {
-														"$ref": "#/components/schemas/Union_4054e1e9"
+													{
+														"type": "object",
+														"properties": {
+															"to": {
+																"$ref": "#/components/schemas/Union_fe4b0cb3"
+															},
+															"host": {
+																"$ref": "#/components/schemas/Union_fe4b0cb3"
+															},
+															"order": {
+																"$ref": "#/components/schemas/Union_4054e1e9"
+															}
+														},
+														"additionalProperties": false
+													},
+													{
+														"type": "null"
 													}
-												},
-												"additionalProperties": false
+												]
 											},
-											{
-												"type": "null"
+											"scope": {
+												"anyOf": [
+													{
+														"type": "string",
+														"const": "session"
+													},
+													{
+														"type": "string",
+														"const": "team"
+													},
+													{
+														"type": "string",
+														"const": "thread"
+													},
+													{
+														"type": "string",
+														"const": "project.local"
+													},
+													{
+														"type": "string",
+														"const": "user"
+													}
+												]
 											}
-										]
+										},
+										"additionalProperties": false
 									},
-									"scope": {
-										"anyOf": [
-											{
-												"type": "string",
-												"const": "session"
+									{
+										"type": "object",
+										"required": ["jobs", "entry", "scope"],
+										"properties": {
+											"jobs": {
+												"type": "array",
+												"items": {
+													"type": "string",
+													"minLength": 1,
+													"maxLength": 128,
+													"pattern": "^[^\\u0000-\\u001f\\u007f]+$"
+												},
+												"minItems": 1,
+												"maxItems": 256
 											},
-											{
-												"type": "string",
-												"const": "team"
+											"entry": {
+												"anyOf": [
+													{
+														"type": "string",
+														"minLength": 1,
+														"maxLength": 512,
+														"pattern": "^[^\\u0000-\\u001f\\u007f]+$"
+													},
+													{
+														"type": "null"
+													}
+												]
 											},
-											{
-												"type": "string",
-												"const": "thread"
-											},
-											{
-												"type": "string",
-												"const": "project.local"
-											},
-											{
-												"type": "string",
-												"const": "user"
+											"scope": {
+												"$ref": "#/components/schemas/Union_3bcb0145"
 											}
-										]
+										},
+										"additionalProperties": false
 									}
-								},
-								"additionalProperties": false
+								]
 							}
 						}
 					}
@@ -12642,8 +12714,21 @@
 							"application/json": {
 								"schema": {
 									"type": "object",
-									"required": ["activeSet", "routeSets", "hasSessionRoute", "rows"],
+									"required": ["summary", "sections", "levels", "activeSet", "routeSets", "hasSessionRoute", "rows"],
 									"properties": {
+										"summary": {
+											"type": "string",
+											"maxLength": 512
+										},
+										"sections": {
+											"$ref": "#/components/schemas/Array_47302a8f"
+										},
+										"levels": {
+											"$ref": "#/components/schemas/Array_a992be71"
+										},
+										"saved": {
+											"$ref": "#/components/schemas/Object_shadowed_text_c2a489bb"
+										},
 										"activeSet": {
 											"anyOf": [
 												{
@@ -13154,8 +13239,62 @@
 							"application/json": {
 								"schema": {
 									"type": "object",
-									"required": ["models", "activeSet", "routeSets", "hasSessionRoute", "rows", "truncated"],
+									"required": [
+										"summary",
+										"sections",
+										"levels",
+										"activeSet",
+										"routeSets",
+										"hasSessionRoute",
+										"rows",
+										"picker",
+										"models",
+										"truncated"
+									],
 									"properties": {
+										"summary": {
+											"type": "string",
+											"maxLength": 512
+										},
+										"sections": {
+											"$ref": "#/components/schemas/Array_47302a8f"
+										},
+										"levels": {
+											"$ref": "#/components/schemas/Array_a992be71"
+										},
+										"saved": {
+											"$ref": "#/components/schemas/Object_shadowed_text_c2a489bb"
+										},
+										"activeSet": {
+											"anyOf": [
+												{
+													"type": "string",
+													"maxLength": 128
+												},
+												{
+													"type": "null"
+												}
+											]
+										},
+										"routeSets": {
+											"$ref": "#/components/schemas/Array_9e08fca4"
+										},
+										"hasSessionRoute": {
+											"type": "boolean"
+										},
+										"rows": {
+											"$ref": "#/components/schemas/Array_11f5122e"
+										},
+										"picker": {
+											"anyOf": [
+												{
+													"$ref": "#/components/schemas/Object_fits_jobFits_rows_54834162"
+												},
+												{
+													"type": "null"
+												}
+											]
+										},
 										"models": {
 											"type": "array",
 											"items": {
@@ -13220,26 +13359,6 @@
 												"additionalProperties": false
 											},
 											"maxItems": 2000
-										},
-										"activeSet": {
-											"anyOf": [
-												{
-													"type": "string",
-													"maxLength": 128
-												},
-												{
-													"type": "null"
-												}
-											]
-										},
-										"routeSets": {
-											"$ref": "#/components/schemas/Array_9e08fca4"
-										},
-										"hasSessionRoute": {
-											"type": "boolean"
-										},
-										"rows": {
-											"$ref": "#/components/schemas/Array_11f5122e"
 										},
 										"truncated": {
 											"type": "boolean"
@@ -13310,72 +13429,110 @@
 					"content": {
 						"application/json": {
 							"schema": {
-								"type": "object",
-								"required": ["role", "entry", "scope"],
-								"properties": {
-									"role": {
-										"type": "string",
-										"minLength": 1,
-										"maxLength": 128,
-										"pattern": "^[^\\u0000-\\u001f\\u007f]+$"
-									},
-									"entry": {
-										"anyOf": [
-											{
+								"anyOf": [
+									{
+										"type": "object",
+										"required": ["role", "entry", "scope"],
+										"properties": {
+											"role": {
 												"type": "string",
 												"minLength": 1,
-												"maxLength": 512,
+												"maxLength": 128,
 												"pattern": "^[^\\u0000-\\u001f\\u007f]+$"
 											},
-											{
-												"$ref": "#/components/schemas/Array_b16fb7e5"
-											},
-											{
-												"type": "object",
-												"properties": {
-													"to": {
-														"$ref": "#/components/schemas/Union_fe4b0cb3"
+											"entry": {
+												"anyOf": [
+													{
+														"type": "string",
+														"minLength": 1,
+														"maxLength": 512,
+														"pattern": "^[^\\u0000-\\u001f\\u007f]+$"
 													},
-													"host": {
-														"$ref": "#/components/schemas/Union_fe4b0cb3"
+													{
+														"$ref": "#/components/schemas/Array_b16fb7e5"
 													},
-													"order": {
-														"$ref": "#/components/schemas/Union_4054e1e9"
+													{
+														"type": "object",
+														"properties": {
+															"to": {
+																"$ref": "#/components/schemas/Union_fe4b0cb3"
+															},
+															"host": {
+																"$ref": "#/components/schemas/Union_fe4b0cb3"
+															},
+															"order": {
+																"$ref": "#/components/schemas/Union_4054e1e9"
+															}
+														},
+														"additionalProperties": false
+													},
+													{
+														"type": "null"
 													}
-												},
-												"additionalProperties": false
+												]
 											},
-											{
-												"type": "null"
+											"scope": {
+												"anyOf": [
+													{
+														"type": "string",
+														"const": "session"
+													},
+													{
+														"type": "string",
+														"const": "team"
+													},
+													{
+														"type": "string",
+														"const": "thread"
+													},
+													{
+														"type": "string",
+														"const": "project.local"
+													},
+													{
+														"type": "string",
+														"const": "user"
+													}
+												]
 											}
-										]
+										},
+										"additionalProperties": false
 									},
-									"scope": {
-										"anyOf": [
-											{
-												"type": "string",
-												"const": "session"
+									{
+										"type": "object",
+										"required": ["jobs", "entry", "scope"],
+										"properties": {
+											"jobs": {
+												"type": "array",
+												"items": {
+													"type": "string",
+													"minLength": 1,
+													"maxLength": 128,
+													"pattern": "^[^\\u0000-\\u001f\\u007f]+$"
+												},
+												"minItems": 1,
+												"maxItems": 256
 											},
-											{
-												"type": "string",
-												"const": "team"
+											"entry": {
+												"anyOf": [
+													{
+														"type": "string",
+														"minLength": 1,
+														"maxLength": 512,
+														"pattern": "^[^\\u0000-\\u001f\\u007f]+$"
+													},
+													{
+														"type": "null"
+													}
+												]
 											},
-											{
-												"type": "string",
-												"const": "thread"
-											},
-											{
-												"type": "string",
-												"const": "project.local"
-											},
-											{
-												"type": "string",
-												"const": "user"
+											"scope": {
+												"$ref": "#/components/schemas/Union_3bcb0145"
 											}
-										]
+										},
+										"additionalProperties": false
 									}
-								},
-								"additionalProperties": false
+								]
 							}
 						}
 					}
@@ -13387,8 +13544,21 @@
 							"application/json": {
 								"schema": {
 									"type": "object",
-									"required": ["activeSet", "routeSets", "hasSessionRoute", "rows"],
+									"required": ["summary", "sections", "levels", "activeSet", "routeSets", "hasSessionRoute", "rows"],
 									"properties": {
+										"summary": {
+											"type": "string",
+											"maxLength": 512
+										},
+										"sections": {
+											"$ref": "#/components/schemas/Array_47302a8f"
+										},
+										"levels": {
+											"$ref": "#/components/schemas/Array_a992be71"
+										},
+										"saved": {
+											"$ref": "#/components/schemas/Object_shadowed_text_c2a489bb"
+										},
 										"activeSet": {
 											"anyOf": [
 												{
@@ -24480,168 +24650,7 @@
 						"content": {
 							"application/json": {
 								"schema": {
-									"type": "object",
-									"required": ["rows", "truncated"],
-									"properties": {
-										"rows": {
-											"type": "array",
-											"items": {
-												"type": "object",
-												"required": [
-													"value",
-													"connection",
-													"model",
-													"runtime",
-													"mark",
-													"rank",
-													"short",
-													"connectionActive",
-													"price",
-													"funding",
-													"dataClass",
-													"contextWindow",
-													"caps",
-													"thinkingLevels",
-													"selectable"
-												],
-												"properties": {
-													"value": {
-														"type": "string",
-														"minLength": 1,
-														"maxLength": 385
-													},
-													"connection": {
-														"type": "string",
-														"minLength": 1,
-														"maxLength": 128
-													},
-													"model": {
-														"type": "string",
-														"maxLength": 256
-													},
-													"label": {
-														"type": "string",
-														"maxLength": 256
-													},
-													"runtime": {
-														"type": "string",
-														"maxLength": 128
-													},
-													"mark": {
-														"anyOf": [
-															{
-																"anyOf": [
-																	{
-																		"type": "string",
-																		"const": "active"
-																	},
-																	{
-																		"type": "string",
-																		"const": "favorite"
-																	},
-																	{
-																		"type": "string",
-																		"const": "recent"
-																	},
-																	{
-																		"type": "string",
-																		"const": "default"
-																	}
-																]
-															},
-															{
-																"type": "null"
-															}
-														]
-													},
-													"rank": {
-														"type": "integer",
-														"minimum": 0
-													},
-													"short": {
-														"type": "boolean"
-													},
-													"connectionActive": {
-														"type": "boolean"
-													},
-													"price": {
-														"type": "string",
-														"maxLength": 128
-													},
-													"funding": {
-														"anyOf": [
-															{
-																"type": "string",
-																"const": "subscription"
-															},
-															{
-																"type": "string",
-																"const": "rates"
-															},
-															{
-																"type": "string",
-																"const": "no charge"
-															},
-															{
-																"type": "string",
-																"const": "unpriced"
-															}
-														]
-													},
-													"dataClass": {
-														"$ref": "#/components/schemas/Object_class_source_730d5da9"
-													},
-													"contextWindow": {
-														"anyOf": [
-															{
-																"type": "number",
-																"exclusiveMinimum": 0
-															},
-															{
-																"type": "null"
-															}
-														]
-													},
-													"caps": {
-														"type": "object",
-														"required": ["tools", "images", "reasoning"],
-														"properties": {
-															"tools": {
-																"type": "boolean"
-															},
-															"images": {
-																"type": "boolean"
-															},
-															"reasoning": {
-																"type": "boolean"
-															}
-														},
-														"additionalProperties": false
-													},
-													"thinkingLevels": {
-														"type": "array",
-														"items": {
-															"$ref": "#/components/schemas/Union_018af501"
-														},
-														"maxItems": 7
-													},
-													"selectable": {
-														"type": "boolean"
-													},
-													"refusal": {
-														"type": "string",
-														"maxLength": 256
-													}
-												},
-												"additionalProperties": false
-											},
-											"maxItems": 4096
-										},
-										"truncated": {
-											"type": "boolean"
-										}
-									},
-									"additionalProperties": false
+									"$ref": "#/components/schemas/Object_fits_jobFits_rows_54834162"
 								}
 							}
 						},
@@ -32501,6 +32510,12 @@
 				},
 				"maxItems": 256
 			},
+			"Array_0efaf86a": {
+				"type": "array",
+				"items": {
+					"$ref": "#/components/schemas/Object_rank_reason_4943761f"
+				}
+			},
 			"Array_0f3c9b0a": {
 				"type": "array",
 				"items": {
@@ -32515,6 +32530,14 @@
 					"$ref": "#/components/schemas/Object_dataClass_explanation_fallbacks_93da9c20"
 				},
 				"maxItems": 256
+			},
+			"Array_135a0bcd": {
+				"type": "array",
+				"items": {
+					"type": "integer",
+					"minimum": 0
+				},
+				"maxItems": 4096
 			},
 			"Array_16af9092": {
 				"type": "array",
@@ -32613,6 +32636,20 @@
 				},
 				"maxItems": 16
 			},
+			"Array_41b0dfcb": {
+				"type": "array",
+				"items": {
+					"$ref": "#/components/schemas/Union_018af501"
+				},
+				"maxItems": 7
+			},
+			"Array_47302a8f": {
+				"type": "array",
+				"items": {
+					"$ref": "#/components/schemas/Object_jobs_label_0a7be13a"
+				},
+				"maxItems": 8
+			},
 			"Array_479fdf57": {
 				"type": "array",
 				"items": {
@@ -32651,6 +32688,14 @@
 					"$ref": "#/components/schemas/Object_absolute_key_passed_b124f622"
 				},
 				"maxItems": 64
+			},
+			"Array_4e7c301b": {
+				"type": "array",
+				"items": {
+					"type": "string",
+					"maxLength": 128
+				},
+				"maxItems": 256
 			},
 			"Array_500125b9": {
 				"type": "array",
@@ -32871,6 +32916,13 @@
 				},
 				"maxItems": 9
 			},
+			"Array_9329d183": {
+				"type": "array",
+				"items": {
+					"$ref": "#/components/schemas/Object_differ_id_label_cbea86bd"
+				},
+				"maxItems": 32
+			},
 			"Array_972d2468": {
 				"type": "array",
 				"items": {
@@ -32953,6 +33005,20 @@
 					"$ref": "#/components/schemas/Object_apiEquivalent_contributions_display_b258a5a1"
 				}
 			},
+			"Array_a7af0aaa": {
+				"type": "array",
+				"items": {
+					"$ref": "#/components/schemas/Object_caps_connection_connectionActive_65707a48"
+				},
+				"maxItems": 4096
+			},
+			"Array_a992be71": {
+				"type": "array",
+				"items": {
+					"$ref": "#/components/schemas/Object_label_scope_setup_a16944bf"
+				},
+				"maxItems": 3
+			},
 			"Array_ac23550c": {
 				"type": "array",
 				"items": {
@@ -33009,6 +33075,13 @@
 					"$ref": "#/components/schemas/Object_command_overflowCount_reason_d3ac217d"
 				},
 				"maxItems": 8
+			},
+			"Array_c44039fe": {
+				"type": "array",
+				"items": {
+					"$ref": "#/components/schemas/Object_differ_id_label_ae70b464"
+				},
+				"maxItems": 256
 			},
 			"Array_c4986126": {
 				"type": "array",
@@ -41321,6 +41394,90 @@
 				},
 				"additionalProperties": false
 			},
+			"Object_caps_connection_connectionActive_65707a48": {
+				"type": "object",
+				"required": [
+					"value",
+					"connection",
+					"model",
+					"runtime",
+					"mark",
+					"rank",
+					"short",
+					"connectionActive",
+					"price",
+					"funding",
+					"dataClass",
+					"contextWindow",
+					"caps",
+					"thinkingLevels",
+					"selectable"
+				],
+				"properties": {
+					"value": {
+						"type": "string",
+						"minLength": 1,
+						"maxLength": 385
+					},
+					"connection": {
+						"type": "string",
+						"minLength": 1,
+						"maxLength": 128
+					},
+					"model": {
+						"type": "string",
+						"maxLength": 256
+					},
+					"label": {
+						"type": "string",
+						"maxLength": 256
+					},
+					"runtime": {
+						"type": "string",
+						"maxLength": 128
+					},
+					"mark": {
+						"$ref": "#/components/schemas/Union_03dbe9b4"
+					},
+					"rank": {
+						"type": "integer",
+						"minimum": 0
+					},
+					"short": {
+						"type": "boolean"
+					},
+					"connectionActive": {
+						"type": "boolean"
+					},
+					"price": {
+						"type": "string",
+						"maxLength": 128
+					},
+					"funding": {
+						"$ref": "#/components/schemas/Union_cb8c70fb"
+					},
+					"dataClass": {
+						"$ref": "#/components/schemas/Object_class_source_730d5da9"
+					},
+					"contextWindow": {
+						"$ref": "#/components/schemas/Union_4f58323a"
+					},
+					"caps": {
+						"$ref": "#/components/schemas/Object_images_reasoning_tools_b3fa1f3d"
+					},
+					"thinkingLevels": {
+						"$ref": "#/components/schemas/Array_41b0dfcb"
+					},
+					"selectable": {
+						"type": "boolean"
+					},
+					"refusal": {
+						"type": "string",
+						"maxLength": 256
+					}
+				},
+				"additionalProperties": false
+			},
 			"Object_cash_fees_groups_8bcebca4": {
 				"type": "object",
 				"required": ["version", "total", "fees", "cash", "groups", "references", "sources"],
@@ -43350,6 +43507,117 @@
 				},
 				"additionalProperties": false
 			},
+			"Object_differ_id_label_ae70b464": {
+				"type": "object",
+				"required": ["id", "label", "role", "pins", "origin", "differ", "pinned", "members"],
+				"properties": {
+					"id": {
+						"type": "string",
+						"maxLength": 128
+					},
+					"label": {
+						"type": "string",
+						"maxLength": 512
+					},
+					"role": {
+						"type": "string",
+						"maxLength": 128
+					},
+					"row": {
+						"$ref": "#/components/schemas/Object_dataClass_explanation_fallbacks_93da9c20"
+					},
+					"pins": {
+						"anyOf": [
+							{
+								"type": "string",
+								"maxLength": 512
+							},
+							{
+								"type": "null"
+							}
+						]
+					},
+					"origin": {
+						"type": "string",
+						"maxLength": 512
+					},
+					"differ": {
+						"anyOf": [
+							{
+								"type": "string",
+								"maxLength": 512
+							},
+							{
+								"type": "null"
+							}
+						]
+					},
+					"pinned": {
+						"$ref": "#/components/schemas/Object_project.local_session_user_cd738801"
+					},
+					"members": {
+						"type": "array",
+						"items": {
+							"not": {}
+						}
+					}
+				},
+				"additionalProperties": false
+			},
+			"Object_differ_id_label_cbea86bd": {
+				"type": "object",
+				"required": ["id", "label", "role", "pins", "origin", "differ", "pinned", "members"],
+				"properties": {
+					"id": {
+						"type": "string",
+						"maxLength": 128
+					},
+					"label": {
+						"type": "string",
+						"maxLength": 512
+					},
+					"role": {
+						"type": "string",
+						"maxLength": 128
+					},
+					"row": {
+						"$ref": "#/components/schemas/Object_dataClass_explanation_fallbacks_93da9c20"
+					},
+					"pins": {
+						"anyOf": [
+							{
+								"type": "string",
+								"maxLength": 512
+							},
+							{
+								"type": "null"
+							}
+						]
+					},
+					"origin": {
+						"type": "string",
+						"maxLength": 512
+					},
+					"differ": {
+						"anyOf": [
+							{
+								"type": "string",
+								"maxLength": 512
+							},
+							{
+								"type": "null"
+							}
+						]
+					},
+					"pinned": {
+						"$ref": "#/components/schemas/Object_project.local_session_user_cd738801"
+					},
+					"members": {
+						"$ref": "#/components/schemas/Array_c44039fe"
+					}
+				},
+				"additionalProperties": false
+			},
 			"Object_digest_id_kind_ad8ebc71": {
 				"type": "object",
 				"required": ["kind", "id"],
@@ -43561,6 +43829,14 @@
 					}
 				},
 				"additionalProperties": false
+			},
+			"Object_eb079cfd": {
+				"type": "object",
+				"patternProperties": {
+					"^.*$": {
+						"$ref": "#/components/schemas/Array_135a0bcd"
+					}
+				}
 			},
 			"Object_effectiveAt_kind_payer_a5864e8a": {
 				"type": "object",
@@ -44126,6 +44402,25 @@
 				},
 				"additionalProperties": false
 			},
+			"Object_fits_jobFits_rows_54834162": {
+				"type": "object",
+				"required": ["rows", "truncated"],
+				"properties": {
+					"rows": {
+						"$ref": "#/components/schemas/Array_a7af0aaa"
+					},
+					"truncated": {
+						"type": "boolean"
+					},
+					"fits": {
+						"$ref": "#/components/schemas/Array_0efaf86a"
+					},
+					"jobFits": {
+						"$ref": "#/components/schemas/Object_eb079cfd"
+					}
+				},
+				"additionalProperties": false
+			},
 			"Object_fleetRootId_runIds_1379b9c8": {
 				"type": "object",
 				"required": ["fleetRootId", "runIds"],
@@ -44457,6 +44752,22 @@
 				},
 				"additionalProperties": false
 			},
+			"Object_images_reasoning_tools_b3fa1f3d": {
+				"type": "object",
+				"required": ["tools", "images", "reasoning"],
+				"properties": {
+					"tools": {
+						"type": "boolean"
+					},
+					"images": {
+						"type": "boolean"
+					},
+					"reasoning": {
+						"type": "boolean"
+					}
+				},
+				"additionalProperties": false
+			},
 			"Object_incomplete_neverSent_sentUnsettled_e6467844": {
 				"type": "object",
 				"required": ["neverSent", "sentUnsettled", "settledNoUsage", "settled", "incomplete"],
@@ -44592,6 +44903,20 @@
 					},
 					"item": {
 						"$ref": "#/components/schemas/Object_at_fact_id_3a52a5ff"
+					}
+				},
+				"additionalProperties": false
+			},
+			"Object_jobs_label_0a7be13a": {
+				"type": "object",
+				"required": ["label", "jobs"],
+				"properties": {
+					"label": {
+						"type": "string",
+						"maxLength": 512
+					},
+					"jobs": {
+						"$ref": "#/components/schemas/Array_9329d183"
 					}
 				},
 				"additionalProperties": false
@@ -45203,6 +45528,35 @@
 					},
 					"state": {
 						"$ref": "#/components/schemas/Union_e0fbba61"
+					}
+				},
+				"additionalProperties": false
+			},
+			"Object_label_scope_setup_a16944bf": {
+				"type": "object",
+				"required": ["scope", "label", "words", "setup"],
+				"properties": {
+					"scope": {
+						"$ref": "#/components/schemas/Union_3bcb0145"
+					},
+					"label": {
+						"type": "string",
+						"maxLength": 512
+					},
+					"words": {
+						"type": "string",
+						"maxLength": 512
+					},
+					"setup": {
+						"anyOf": [
+							{
+								"type": "string",
+								"maxLength": 128
+							},
+							{
+								"type": "null"
+							}
+						]
 					}
 				},
 				"additionalProperties": false
@@ -45905,6 +46259,21 @@
 				},
 				"additionalProperties": false
 			},
+			"Object_project.local_session_user_cd738801": {
+				"type": "object",
+				"properties": {
+					"session": {
+						"$ref": "#/components/schemas/Array_4e7c301b"
+					},
+					"project.local": {
+						"$ref": "#/components/schemas/Array_4e7c301b"
+					},
+					"user": {
+						"$ref": "#/components/schemas/Array_4e7c301b"
+					}
+				},
+				"additionalProperties": false
+			},
 			"Object_projection_status_5eb51980": {
 				"type": "object",
 				"required": ["status", "projection"],
@@ -45966,6 +46335,27 @@
 							{
 								"type": "number",
 								"minimum": 0
+							},
+							{
+								"type": "null"
+							}
+						]
+					}
+				},
+				"additionalProperties": false
+			},
+			"Object_rank_reason_4943761f": {
+				"type": "object",
+				"required": ["reason", "rank"],
+				"properties": {
+					"reason": {
+						"type": "string",
+						"maxLength": 512
+					},
+					"rank": {
+						"anyOf": [
+							{
+								"type": "number"
 							},
 							{
 								"type": "null"
@@ -46133,6 +46523,20 @@
 					},
 					"worker": {
 						"$ref": "#/components/schemas/Object_calls_tokens_usd_7c59b36c"
+					}
+				},
+				"additionalProperties": false
+			},
+			"Object_shadowed_text_c2a489bb": {
+				"type": "object",
+				"required": ["text", "shadowed"],
+				"properties": {
+					"text": {
+						"type": "string",
+						"maxLength": 4096
+					},
+					"shadowed": {
+						"type": "boolean"
 					}
 				},
 				"additionalProperties": false
@@ -48205,6 +48609,16 @@
 					}
 				]
 			},
+			"Union_03dbe9b4": {
+				"anyOf": [
+					{
+						"$ref": "#/components/schemas/Union_7730c466"
+					},
+					{
+						"type": "null"
+					}
+				]
+			},
 			"Union_0448f918": {
 				"anyOf": [
 					{
@@ -48862,6 +49276,22 @@
 					}
 				]
 			},
+			"Union_3bcb0145": {
+				"anyOf": [
+					{
+						"type": "string",
+						"const": "session"
+					},
+					{
+						"type": "string",
+						"const": "project.local"
+					},
+					{
+						"type": "string",
+						"const": "user"
+					}
+				]
+			},
 			"Union_3c066253": {
 				"anyOf": [
 					{
@@ -49208,6 +49638,17 @@
 				"anyOf": [
 					{
 						"$ref": "#/components/schemas/Object_cachedTokens_predictedMs_predictedTokens_ce0fb0a3"
+					},
+					{
+						"type": "null"
+					}
+				]
+			},
+			"Union_4f58323a": {
+				"anyOf": [
+					{
+						"type": "number",
+						"exclusiveMinimum": 0
 					},
 					{
 						"type": "null"
@@ -49622,6 +50063,26 @@
 					},
 					{
 						"$ref": "#/components/schemas/Object_exitCode_id_kind_9f278733"
+					}
+				]
+			},
+			"Union_7730c466": {
+				"anyOf": [
+					{
+						"type": "string",
+						"const": "active"
+					},
+					{
+						"type": "string",
+						"const": "favorite"
+					},
+					{
+						"type": "string",
+						"const": "recent"
+					},
+					{
+						"type": "string",
+						"const": "default"
 					}
 				]
 			},
@@ -50693,6 +51154,26 @@
 					{
 						"type": "string",
 						"const": "command"
+					}
+				]
+			},
+			"Union_cb8c70fb": {
+				"anyOf": [
+					{
+						"type": "string",
+						"const": "subscription"
+					},
+					{
+						"type": "string",
+						"const": "rates"
+					},
+					{
+						"type": "string",
+						"const": "no charge"
+					},
+					{
+						"type": "string",
+						"const": "unpriced"
 					}
 				]
 			},

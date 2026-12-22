@@ -159,18 +159,18 @@ const jobViewFields = {
 		closed,
 	),
 };
-export const AcpJobMemberSchema = Type.Object({ ...jobViewFields, members: Type.Array(Type.Never()) }, closed);
+export const AcpRouteJobMemberSchema = Type.Object({ ...jobViewFields, members: Type.Array(Type.Never()) }, closed);
 /** One job, or a group of jobs with its members, in the words of `src/core/route-jobs.ts`. */
-export const AcpJobSchema = Type.Object(
-	{ ...jobViewFields, members: Type.Array(AcpJobMemberSchema, { maxItems: 256 }) },
+export const AcpRouteJobSchema = Type.Object(
+	{ ...jobViewFields, members: Type.Array(AcpRouteJobMemberSchema, { maxItems: 256 }) },
 	closed,
 );
-export type AcpJob = Static<typeof AcpJobSchema>;
+export type AcpRouteJob = Static<typeof AcpRouteJobSchema>;
 
 export const AcpRoutesGetResult = Type.Object(
 	{
 		summary: jobText,
-		sections: Type.Array(Type.Object({ label: jobText, jobs: Type.Array(AcpJobSchema, { maxItems: 32 }) }, closed), {
+		sections: Type.Array(Type.Object({ label: jobText, jobs: Type.Array(AcpRouteJobSchema, { maxItems: 32 }) }, closed), {
 			maxItems: 8,
 		}),
 		/** Where a choice can land, with the Setup each level names. */

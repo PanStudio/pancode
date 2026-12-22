@@ -58,8 +58,8 @@ export const PANELS = {
 			"Resolution is read from this machine: tools prefer a compatible copy on PATH, then the vendored pin. Removing a vendored copy leaves any PATH installation in place.",
 	},
 	routing: {
-		eyebrow: eyebrow("Models", "worker routing", "read offline"),
-		title: "Fleet routes",
+		eyebrow: eyebrow("Models", "jobs and routes", "read offline"),
+		title: "Who does what",
 		boundary:
 			"This inventory is read from cached configuration on this machine. No endpoint is contacted, so a listed model is a recorded capability and not a live reachability claim.",
 	},

@@ -1,129 +1,101 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
-/** Pure decision logic for the GUI's editable routes table. */
+/** Pure decisions of the "Who does what" page. Names, groups and pin words arrive said, from `src/core/route-jobs.ts`. */
 
-import type { AcpRouteEntryValue, AcpRouteRow, AcpRouteScope, AcpRoutesSetParams } from "../../contracts/wire.js";
+import type { PickerRow } from "../../../../src/core/views/model-picker.js";
+import type { Routing } from "../../contracts/connections-cli.js";
+import type { AcpRouteRow, AcpRoutesSetParams } from "../../contracts/wire.js";
+import type { ModelListPick, ModelListState } from "../chat/model-list-model.js";
 
-export type EditableRouteScope = Extract<AcpRouteScope, "user" | "project.local">;
+export type Job = Routing["sections"][number]["jobs"][number];
+export type JobMember = Job["members"][number];
+type AnyJob = Job | JobMember;
+/** The page belongs to no session, so it offers the two levels a file keeps. */
+export type PageLevel = "project.local" | "user";
+export type Level = Routing["levels"][number] & { scope: PageLevel };
 
-export interface RouteEditDraft {
-	readonly role: string;
-	/** Comma-separated targets (`connection/model[:thinking]`, `main`, or `off`). Empty clears the entry. */
-	readonly targetsText: string;
-	/** Comma-separated fleet host ids (optional). */
-	readonly hostsText: string;
-	readonly order: "listed" | "measured";
-	readonly scope: EditableRouteScope;
+export const pageLevels = (routing: Routing): Level[] =>
+	routing.levels.filter((level): level is Level => level.scope !== "session");
+
+const allJobs = (routing: Routing): Job[] => routing.sections.flatMap((section) => section.jobs);
+
+export const jobRow = (routing: Routing, job: AnyJob): AcpRouteRow | undefined =>
+	job.row ?? routing.rows.find((row) => row.role === job.role);
+
+/** The jobs a pick can be for: the opened member first, then every job and group. */
+export function jobChoices(routing: Routing, opened: string): AnyJob[] {
+	const jobs = allJobs(routing);
+	const member = jobs.flatMap((job): AnyJob[] => job.members).find((job) => job.id === opened);
+	return member === undefined ? jobs : [member, ...jobs];
 }
 
-export function initialRouteDraft(row: AcpRouteRow, hasWorkspace: boolean): RouteEditDraft {
-	const targets =
-		row.status === "off" ? "off" : row.status === "routed" ? [row.targetText, ...row.fallbacks].join(", ") : "";
-	const defaultScope: EditableRouteScope =
-		hasWorkspace && row.origin?.scope === "project.local" ? "project.local" : "user";
-	return {
-		role: row.role,
-		targetsText: targets,
-		hostsText: row.hosts.join(", "),
-		order: row.order,
-		scope: defaultScope,
+function jobFit(routing: Routing, job: string, index: number) {
+	const picker = routing.picker;
+	return picker?.fits?.[picker.jobFits?.[job]?.[index] ?? -1];
+}
+
+/** Every model for one job, the ones that suit it first, with why; those that cannot do it come last and refuse. */
+export function modelsForJob(routing: Routing, job: AnyJob): { rows: PickerRow[]; reasons: Map<string, string> } {
+	const target = jobRow(routing, job)?.target;
+	const current = target ? `${target.connection}/${target.model}` : null;
+	const rated = (routing.picker?.rows ?? []).map((row, index) => {
+		const fit = jobFit(routing, job.id, index);
+		const able = fit !== undefined && fit.rank !== null;
+		const { refusal: _refusal, ...rest } = row;
+		return {
+			rank: able ? fit.rank : null,
+			reason: fit?.reason ?? "",
+			// One list, already in the order that matters, so there is no short view to open.
+			row: {
+				...rest,
+				short: true,
+				mark: row.value === current ? ("active" as const) : row.mark,
+				selectable: able,
+				...(able ? {} : { refusal: fit?.reason || "cannot do this job" }),
+			} satisfies PickerRow,
+		};
+	});
+	rated.sort((a, b) => (a.rank ?? Number.MAX_VALUE) - (b.rank ?? Number.MAX_VALUE));
+	return { rows: rated.map(({ row }) => row), reasons: new Map(rated.map(({ row, reason }) => [row.value, reason])) };
+}
+
+/** Why a model cannot do a job, or null when it can. */
+export function jobRefusal(routing: Routing, job: string, pick: ModelListPick): string | null {
+	const index = routing.picker?.rows.findIndex((row) => row.value === `${pick.connection}/${pick.model}`) ?? -1;
+	const fit = jobFit(routing, job, index);
+	return fit === undefined || fit.rank === null ? fit?.reason || "cannot do this job" : null;
+}
+
+/** The pick with a thinking level only when the operator chose one; the list shows a default the save must not pin. */
+export function namedPick(pick: ModelListPick, state: ModelListState): ModelListPick {
+	const thinkingLevel = state.thinkingByValue[`${pick.connection}/${pick.model}`];
+	const { connection, model } = pick;
+	return { connection, model, ...(thinkingLevel !== undefined ? { thinkingLevel } : {}) };
+}
+
+export const pickTarget = (pick: ModelListPick): string =>
+	`${pick.connection}/${pick.model}${pick.thinkingLevel ? `:${pick.thinkingLevel}` : ""}`;
+
+/** Route keys pinned at the level by the jobs or their members; a save for these jobs replaces every one. */
+export const pinnedKeys = (jobs: ReadonlyArray<AnyJob>, scope: PageLevel): string[] => [
+	...new Set(jobs.flatMap((job) => job.pinned[scope] ?? [])),
+];
+
+/** The chosen jobs that resolve or are pinned otherwise than when the picker opened, by name. */
+export function changedJobs(opening: Routing, current: Routing, ids: ReadonlySet<string>): string[] {
+	const face = (routing: Routing, id: string): string => {
+		const job = jobChoices(routing, id).find((item) => item.id === id);
+		if (job === undefined) return "";
+		const members = job.members.map((member) => jobRow(routing, member)?.targetText);
+		const row = jobRow(routing, job);
+		return JSON.stringify([row?.targetText, row?.fallbacks, job.pinned, members]);
 	};
+	return [...ids].flatMap((id) => {
+		if (face(opening, id) === face(current, id)) return [];
+		return [jobChoices(opening, id).find((item) => item.id === id)?.label ?? id];
+	});
 }
 
-export function routeDraftsEqual(a: RouteEditDraft, b: RouteEditDraft): boolean {
-	return a.targetsText === b.targetsText && a.hostsText === b.hostsText && a.order === b.order && a.scope === b.scope;
-}
-
-/** False for an untouched draft: it holds the resolved route, and saving it would pin a default at the draft's scope. */
-export function routeDraftChanged(draft: RouteEditDraft, row: AcpRouteRow, hasWorkspace: boolean): boolean {
-	return !routeDraftsEqual(draft, initialRouteDraft(row, hasWorkspace));
-}
-
-export type RouteEditSubmitAction =
-	| { readonly kind: "close" }
-	| { readonly kind: "conflict"; readonly latest: RouteEditDraft }
-	| { readonly kind: "save"; readonly payload: AcpRoutesSetParams };
-
-/**
- * Decide how saving an open route editor behaves when the live row may have refreshed since opening.
- * An untouched draft closes without writing, so a stale opening draft never overwrites a newer row.
- * An edited draft whose underlying row changed raises a conflict until the operator reloads or confirms overwrite.
- */
-export function resolveRouteDraftSubmit(
-	draft: RouteEditDraft,
-	opening: RouteEditDraft,
-	currentRow: AcpRouteRow,
-	hasWorkspace: boolean,
-	acknowledgedLatest: RouteEditDraft | null = null,
-): RouteEditSubmitAction {
-	if (routeDraftsEqual(draft, opening)) return { kind: "close" };
-	const latest = initialRouteDraft(currentRow, hasWorkspace);
-	if (
-		!routeDraftsEqual(opening, latest) &&
-		(acknowledgedLatest === null || !routeDraftsEqual(acknowledgedLatest, latest))
-	) {
-		return { kind: "conflict", latest };
-	}
-	return { kind: "save", payload: routeSetPayload(draft) };
-}
-
-export function buildRouteEntryFromDraft(draft: RouteEditDraft): AcpRouteEntryValue {
-	const targets = draft.targetsText
-		.split(",")
-		.map((item) => item.trim())
-		.filter(Boolean);
-	const hosts = draft.hostsText
-		.split(",")
-		.map((item) => item.trim())
-		.filter(Boolean);
-	if (targets.length === 0 && hosts.length === 0) return null;
-	if (targets.length === 1 && targets[0] === "off" && hosts.length === 0) return "off";
-	if (hosts.length === 0 && draft.order === "listed") {
-		return targets.length === 1 ? (targets[0] as string) : targets;
-	}
-	return {
-		...(targets.length === 1 ? { to: targets[0] as string } : targets.length > 1 ? { to: targets } : {}),
-		...(hosts.length === 1 ? { host: hosts[0] as string } : hosts.length > 1 ? { host: hosts } : {}),
-		...(draft.order === "measured" ? { order: "measured" as const } : {}),
-	};
-}
-
-export function routeSetPayload(draft: RouteEditDraft): AcpRoutesSetParams {
-	return {
-		role: draft.role,
-		entry: buildRouteEntryFromDraft(draft),
-		scope: draft.scope,
-	};
-}
-
-export function routeClearPayload(role: string, scope: EditableRouteScope): AcpRoutesSetParams {
-	return { role, entry: null, scope };
-}
-
-export function routeUseSetPayload(name: string | null, scope: EditableRouteScope): AcpRoutesSetParams {
-	return { role: "use", entry: name && name.trim().length > 0 ? name.trim() : null, scope };
-}
-
-export function routeGroupLabel(group: AcpRouteRow["group"]): string {
-	switch (group) {
-		case "main":
-			return "Main";
-		case "side":
-			return "Side roles";
-		case "agents":
-			return "Agents";
-	}
-}
-
-export function groupRouteRows(
-	rows: ReadonlyArray<AcpRouteRow>,
-): Array<{ group: AcpRouteRow["group"]; label: string; rows: AcpRouteRow[] }> {
-	const groups: Array<AcpRouteRow["group"]> = ["main", "side", "agents"];
-	return groups
-		.map((group) => ({
-			group,
-			label: routeGroupLabel(group),
-			rows: rows.filter((row) => row.group === group),
-		}))
-		.filter((section) => section.rows.length > 0);
+export function setupPayload(name: string, scope: PageLevel): AcpRoutesSetParams {
+	return { role: "use", entry: name === "" ? null : name, scope };
 }

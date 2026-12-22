@@ -2,7 +2,6 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
-import { dataClassWord } from "../../../../src/core/views/data-class-words.js";
 import { routes } from "../../contracts/runtime-routes.js";
 import type { AcpRoutesSetParams } from "../../contracts/wire.js";
 import { type Client, emptyInput } from "../api/client.js";
@@ -21,17 +20,8 @@ import {
 	connectionOperationView,
 } from "./connections-model.js";
 import { capabilityLabels } from "./model-picker-model.js";
-import {
-	type EditableRouteScope,
-	groupRouteRows,
-	initialRouteDraft,
-	type RouteEditDraft,
-	resolveRouteDraftSubmit,
-	routeClearPayload,
-	routeDraftsEqual,
-	routeUseSetPayload,
-} from "./routing-model.js";
 import { ConfigurationTabs } from "./settings.js";
+import { WhoDoesWhat } from "./who-does-what.js";
 import { useWorkspaceSelection, WorkspacePicker } from "./workspace-selection.js";
 
 type ConnectionAction = "probe" | "use" | "signout" | "remove";
@@ -46,12 +36,6 @@ const CONNECTION_ACTION_ROUTES = {
 export function ConnectionsPage({ client, view }: { client: Client; view: "connections" | "routing" }) {
 	const queries = useQueryClient();
 	const [routingView, setRoutingView] = useState("routes");
-	const [editingRoute, setEditingRoute] = useState<{
-		draft: RouteEditDraft;
-		opening: RouteEditDraft;
-		conflictLatest: RouteEditDraft | null;
-	} | null>(null);
-	const [expandedWhy, setExpandedWhy] = useState<string | null>(null);
 	const routingBar = useRevealCurrent<HTMLElement>(routingView);
 	const selection = useWorkspaceSelection(client),
 		{ id } = selection;
@@ -75,8 +59,7 @@ export function ConnectionsPage({ client, view }: { client: Client; view: "conne
 			id
 				? client.call(routes.setRoute, { ...emptyInput, params: { id }, body })
 				: client.call(routes.userSetRoute, { ...emptyInput, body }),
-		onSuccess: (updated) => {
-			setEditingRoute(null);
+		onSuccess: ({ saved: _saved, ...updated }) => {
 			queries.setQueryData(["routing", id], (prev: typeof routing.data) => (prev ? { ...prev, ...updated } : prev));
 			for (const key of ["routing", "settings-report", "config-graph", "settings-controls"])
 				void queries.invalidateQueries({ queryKey: [key] });
@@ -270,42 +253,9 @@ export function ConnectionsPage({ client, view }: { client: Client; view: "conne
 					)}
 					{routing.data && (
 						<>
-							<div className="routing-guide">
-								<strong>Role → target &amp; scope</strong>
-								<p>
-									Active route set: <code>{routing.data.activeSet ?? "none"}</code>
-									{routing.data.hasSessionRoute ? " · session overrides active" : ""}. Edit any role below to save to user or
-									project-local settings through ACP.
-								</p>
-								{routing.data.routeSets.length > 0 && (
-									<label>
-										Route set{" "}
-										<select
-											value={routing.data.activeSet ?? ""}
-											disabled={saveRoute.isPending}
-											onChange={(event) => {
-												const next = event.target.value;
-												saveRoute.mutate(routeUseSetPayload(next || null, id ? "project.local" : "user"));
-											}}
-										>
-											<option value="">None</option>
-											{routing.data.routeSets.map((name) => (
-												<option key={name} value={name}>
-													{name}
-												</option>
-											))}
-										</select>
-									</label>
-								)}
-							</div>
-							{saveRoute.error && (
-								<div className="settings-refresh" role="alert">
-									<span>{saveRoute.error.message}</span>
-								</div>
-							)}
 							<nav ref={routingBar} className="settings-tabs" aria-label="Routing inventory">
 								{[
-									{ id: "routes", label: "Routes", count: routing.data.rows.length },
+									{ id: "routes", label: "Jobs", count: routing.data.rows.length },
 									{ id: "models", label: "Cached models", count: routing.data.models.length },
 								].map((tab) => (
 									<button
@@ -320,171 +270,7 @@ export function ConnectionsPage({ client, view }: { client: Client; view: "conne
 							</nav>
 							{routing.data.truncated && <PanelEmpty>{emptyState.bounded("rows", "Later")}</PanelEmpty>}
 							<section hidden={routingView !== "routes"}>
-								{!routing.data.rows.length && <PanelEmpty>{emptyState.emptyStore("route")}</PanelEmpty>}
-								{groupRouteRows(routing.data.rows).map((section) => (
-									<div key={section.group}>
-										<h2>
-											{section.label} · {section.rows.length}
-										</h2>
-										<dl className="settings-list">
-											{section.rows.map((row) => {
-												const isEditing = editingRoute?.draft.role === row.role;
-												const isWhyOpen = expandedWhy === row.role;
-												const latestDraft = isEditing ? initialRouteDraft(row, Boolean(id)) : null;
-												const conflictActive =
-													isEditing &&
-													editingRoute !== null &&
-													editingRoute.conflictLatest !== null &&
-													latestDraft !== null &&
-													!routeDraftsEqual(editingRoute.opening, latestDraft);
-												return (
-													<div key={row.role}>
-														<dt>
-															{row.role}
-															{row.state ? <small> · {row.state}</small> : null}
-														</dt>
-														<dd>
-															<code>{row.targetText}</code>
-															{row.fallbacks.length > 0 ? <small> (+{row.fallbacks.length})</small> : null}
-															{row.hosts.length > 0 ? <small> [{row.hosts.join(", ")}]</small> : null}
-															{row.dataClass ? <small> · {dataClassWord(row.dataClass)}</small> : null}
-															<br />
-															<small>
-																{row.originText || "unrouted"}
-																{row.origin?.scope === "team" ? " · a lead's live table, above every saved scope" : ""}
-															</small>
-															{isWhyOpen && <pre className="routing-why">{row.explanation.join("\n")}</pre>}
-															{isEditing && editingRoute && (
-																<form
-																	className="routing-edit-form"
-																	onSubmit={(event) => {
-																		event.preventDefault();
-																		const decision = resolveRouteDraftSubmit(
-																			editingRoute.draft,
-																			editingRoute.opening,
-																			row,
-																			Boolean(id),
-																			editingRoute.conflictLatest,
-																		);
-																		if (decision.kind === "close") setEditingRoute(null);
-																		else if (decision.kind === "conflict")
-																			setEditingRoute({ ...editingRoute, conflictLatest: decision.latest });
-																		else saveRoute.mutate(decision.payload);
-																	}}
-																>
-																	{conflictActive && latestDraft && (
-																		<div className="settings-refresh" role="alert">
-																			<span>
-																				This route changed while you were editing it. Reload the latest values, or save again to overwrite
-																				it.
-																			</span>
-																			<button
-																				type="button"
-																				onClick={() =>
-																					setEditingRoute({
-																						draft: latestDraft,
-																						opening: latestDraft,
-																						conflictLatest: null,
-																					})
-																				}
-																			>
-																				Reload latest
-																			</button>
-																		</div>
-																	)}
-																	<label>
-																		Target(s){" "}
-																		<input
-																			type="text"
-																			value={editingRoute.draft.targetsText}
-																			placeholder="connection/model[:thinking], main, or off"
-																			onChange={(event) =>
-																				setEditingRoute({
-																					...editingRoute,
-																					draft: { ...editingRoute.draft, targetsText: event.target.value },
-																				})
-																			}
-																		/>
-																	</label>
-																	{row.group === "agents" && (
-																		<label>
-																			Hosts{" "}
-																			<input
-																				type="text"
-																				value={editingRoute.draft.hostsText}
-																				placeholder="optional comma-separated host ids"
-																				onChange={(event) =>
-																					setEditingRoute({
-																						...editingRoute,
-																						draft: { ...editingRoute.draft, hostsText: event.target.value },
-																					})
-																				}
-																			/>
-																		</label>
-																	)}
-																	<label>
-																		Scope{" "}
-																		<select
-																			value={editingRoute.draft.scope}
-																			onChange={(event) =>
-																				setEditingRoute({
-																					...editingRoute,
-																					draft: {
-																						...editingRoute.draft,
-																						scope: event.target.value as EditableRouteScope,
-																					},
-																				})
-																			}
-																		>
-																			<option value="user">All projects (user settings.yaml)</option>
-																			{id ? <option value="project.local">This project (.pancode/settings.local.yaml)</option> : null}
-																		</select>
-																	</label>
-																	<div className="action-row">
-																		<button type="submit" disabled={saveRoute.isPending}>
-																			{saveRoute.isPending ? "Saving…" : conflictActive ? "Save anyway" : "Save"}
-																		</button>
-																		<button
-																			type="button"
-																			disabled={saveRoute.isPending}
-																			onClick={() => saveRoute.mutate(routeClearPayload(row.role, editingRoute.draft.scope))}
-																		>
-																			Clear
-																		</button>
-																		<button type="button" onClick={() => setEditingRoute(null)}>
-																			Cancel
-																		</button>
-																	</div>
-																</form>
-															)}
-														</dd>
-														<dd>
-															<div className="action-row">
-																<button
-																	type="button"
-																	disabled={saveRoute.isPending}
-																	onClick={() => {
-																		if (isEditing) {
-																			setEditingRoute(null);
-																		} else {
-																			const opening = initialRouteDraft(row, Boolean(id));
-																			setEditingRoute({ draft: opening, opening, conflictLatest: null });
-																		}
-																	}}
-																>
-																	{isEditing ? "Close" : "Edit"}
-																</button>
-																<button type="button" onClick={() => setExpandedWhy(isWhyOpen ? null : row.role)}>
-																	{isWhyOpen ? "Hide why" : "Why"}
-																</button>
-															</div>
-														</dd>
-													</div>
-												);
-											})}
-										</dl>
-									</div>
-								))}
+								<WhoDoesWhat key={id ?? "user"} routing={routing.data} hasWorkspace={Boolean(id)} save={saveRoute} />
 							</section>
 							<section hidden={routingView !== "models"}>
 								<h2>Models · {routing.data.models.length}</h2>

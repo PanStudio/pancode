@@ -333,6 +333,54 @@
 	color: var(--ink-muted);
 	font-size: var(--text-meta);
 }
+.routing-guide label {
+	display: block;
+	margin-top: var(--space-3);
+}
+.who-applies {
+	align-items: center;
+	padding: 0;
+	border: 0;
+	min-width: 0;
+}
+.who-list > div {
+	grid-template-columns: minmax(0, 0.8fr) minmax(0, 1.2fr) auto;
+}
+.who-member dt {
+	padding-inline-start: var(--space-5);
+}
+.who-group {
+	padding: 0;
+	border: 0;
+	background: none;
+	font: inherit;
+	text-align: start;
+}
+.who-group::before {
+	content: "+ ";
+	color: var(--ink-faint);
+	font-family: var(--font-mono);
+}
+.who-group[aria-expanded="true"]::before {
+	content: "− ";
+}
+.who-editor {
+	grid-column: 1 / -1;
+}
+.who-ticks {
+	display: grid;
+	gap: var(--space-1);
+	margin: 0;
+	padding: 0;
+	border: 0;
+	min-width: 0;
+}
+.who-ticks label {
+	display: flex;
+	align-items: center;
+	gap: var(--space-3);
+	min-height: 44px;
+}
 .config-category > summary {
 	display: flex;
 	align-items: baseline;

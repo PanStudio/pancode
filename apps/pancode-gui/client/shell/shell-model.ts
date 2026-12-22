@@ -602,7 +602,7 @@ const EXTRA_DESTINATIONS: readonly AppDestination[] = [
 	},
 	{
 		id: "routing",
-		label: "Fleet routes",
+		label: "Who does what",
 		path: "/settings/routing",
 		keywords: ["routing", "profiles", "bindings", "offline"],
 	},

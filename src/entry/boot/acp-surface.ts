@@ -15,7 +15,7 @@ import { pancodeDataDir, pancodeStateDir } from "../../core/xdg.js";
 import { heldLedger, onHostLedgerAppend } from "../../domains/agentives/index.js";
 import { isUserVisibleAgent } from "../../domains/agents/spec.js";
 import { ATTACH_CEILING } from "../../domains/attach/protocol.js";
-import { createMeasuredRouteOrderer } from "../../domains/dispatch/index.js";
+import { createMeasuredRouteOrderer, DispatchEngineUnavailableError } from "../../domains/dispatch/index.js";
 import { expandSubmitText } from "../../domains/hub/submit-expansion.js";
 import { pickerRowsForJobs, routeTableOptions } from "../../domains/providers/index.js";
 import type { SessionEntry } from "../../domains/session/entries.js";
@@ -56,6 +56,15 @@ function createAcpRoutesControl(input: {
 	providers: BootSurfaceInput["providers"];
 	dispatch: BootSurfaceInput["dispatch"];
 }) {
+	/** Asked before the dispatch engine has loaded, no route is cooling: nothing has run on one yet. */
+	const breakers = () => {
+		try {
+			return input.dispatch?.routeBreakers?.();
+		} catch (error) {
+			if (error instanceof DispatchEngineUnavailableError) return undefined;
+			throw error;
+		}
+	};
 	const source = () => {
 		const settings = input.getCurrentSettings();
 		const agents = (input.agents?.listSpecs() ?? [])
@@ -64,7 +73,7 @@ function createAcpRoutesControl(input: {
 		const options = {
 			...routeTableOptions(
 				{ settings, statuses: input.providers.list(), agents, knowledgeBase: input.providers.knowledgeBase },
-				input.dispatch?.routeBreakers?.(),
+				breakers(),
 			),
 			connectionFor: routeConnectionLookup(settings.connections, (id) => input.providers.getRuntime(id)?.tier),
 			orderMeasured: createMeasuredRouteOrderer(),

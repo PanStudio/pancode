@@ -5,7 +5,7 @@ import { Id } from "./common.js";
 import { SettingsReport } from "./settings.js";
 import {
 	AcpDataClassFactSchema,
-	AcpRouteRowSchema,
+	AcpModelsListResult,
 	AcpRoutesGetResult,
 	AcpRoutesSetParams,
 	AcpConnectionProbe as ConnectionProbe,
@@ -58,6 +58,9 @@ export const ConnectionOperationResult = Type.Object(
 );
 export const Routing = Type.Object(
 	{
+		...AcpRoutesGetResult.properties,
+		/** The models a job can take, with how each suits every job; null when no PanCode process could list them. */
+		picker: Type.Union([AcpModelsListResult, Type.Null()]),
 		models: Type.Array(
 			Type.Object(
 				{
@@ -73,10 +76,6 @@ export const Routing = Type.Object(
 			),
 			{ maxItems: 2000 },
 		),
-		activeSet: Type.Union([Type.String({ maxLength: 128 }), Type.Null()]),
-		routeSets: Type.Array(Type.String({ maxLength: 128 }), { maxItems: 64 }),
-		hasSessionRoute: Type.Boolean(),
-		rows: Type.Array(AcpRouteRowSchema, { maxItems: 256 }),
 		truncated: Type.Boolean(),
 	},
 	closed,
