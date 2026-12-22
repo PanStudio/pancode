@@ -252,7 +252,7 @@ Installed packages whose catalog row disappeared still appear in `hub list`. Del
 
 ### Rows
 
-An index is JSON or YAML, either an `entries` object or a list. Every row needs `kind`, `name`, `description`, `version` (Semantic Version), a source and `sha256` (64 lowercase hex characters). Optional fields are `requires`, `category`, `lineage`, `audit`, `triggers`, `provides` (up to 256 body-free `{kind, name, description}` hints, used for discovery only), and for an extension `plugin: <name>`, the plugin it serves, and `verbs`, top-level CLI verbs it declares.
+An index is JSON or YAML, either an `entries` object or a list. Every row needs `kind`, `name`, `description`, `version` (Semantic Version), a source and `sha256` (64 lowercase hex characters). Optional fields are `requires`, `category`, `lineage`, `audit`, `triggers`, `provides` (up to 256 body-free `{kind, name, description}` hints, used for discovery only), and for an extension `plugin: <name>`, the plugin it serves.
 
 The source is one of:
 
