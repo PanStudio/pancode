@@ -7,6 +7,8 @@
  * Until the operator has voted on a round, nothing here says who built what: its coders are A, B, C and D.
  */
 import type { PancodeSettings } from "../core/config.js";
+import { parseRouteTarget } from "../core/routes.js";
+import { renderUsdLimit, renderUsdSpend } from "../core/telemetry/render.js";
 import type { TurnConstraints } from "../core/turn-constraints.js";
 import type { ContestSettings, ContestView } from "../domains/agentives/index.js";
 import { listHostLedgerIds, readContest } from "../domains/agentives/index.js";
@@ -41,6 +43,7 @@ type PlayRequest = Extract<ContestRequest, { act: "start" | "resume" }>;
 const running = new Map<string, AbortController>();
 
 const letterOf = (member: string): string => String.fromCharCode(64 + Number(member.slice(1)));
+const split = (flag: string): string[] => [flag.slice(0, flag.indexOf("=")), flag.slice(flag.indexOf("=") + 1)];
 const plural = (count: number, noun: string): string => `${count} ${noun}${count === 1 ? "" : "s"}`;
 const listed = (items: ReadonlyArray<string>, last: "and" | "or" = "and"): string =>
 	items.length < 2 ? items.join("") : `${items.slice(0, -1).join(", ")} ${last} ${items.at(-1)}`;
@@ -84,19 +87,25 @@ function roundFacts({ id, settings }: ContestView, round: ContestView["rounds"][
 	const winner = vote?.member ?? kept?.member;
 	const commit = vote?.commit ?? kept?.commit;
 	const routeOf = (name: string): string => candidates.find((each) => each.name === name)?.route ?? name;
+	// The engine numbers the candidates; a person reads who they were.
+	const why =
+		settings.pick === "vote"
+			? "no coder left a change that can win"
+			: round.detail.replace(/\bcandidate (\d)\b/gu, (_match, n: string) => routeOf(letterOf(`m${n}`)));
+	const best = settings.score?.direction === "min" ? "lowest" : "highest";
+	const by = { vote: "your vote", judge: "the judge's pick", score: `on the ${best} ${settings.score?.metric}` }[
+		settings.pick
+	];
 	return {
 		round: round.round,
 		state: waiting ? "vote" : winner !== undefined ? "kept" : vote?.tie === true ? "tie" : "none",
 		candidates,
-		...(winner !== undefined ? { winner: letterOf(winner) } : {}),
+		...(winner !== undefined ? { winner: letterOf(winner), by } : {}),
 		...(commit !== undefined
 			? { commit, branch: settings.form === "climb" ? `pancode/climb/${id}` : `pancode/arena/${id}/${round.round}` }
 			: {}),
 		...(kept?.gain !== undefined ? { gain: kept.gain } : {}),
-		// The engine numbers the candidates; a person reads who they were.
-		...(!waiting && winner === undefined && vote === undefined
-			? { why: round.detail.replace(/\bcandidate (\d)\b/gu, (_match, n: string) => routeOf(letterOf(`m${n}`))) }
-			: {}),
+		...(!waiting && winner === undefined && vote === undefined ? { why } : {}),
 	};
 }
 type RoundFacts = ReturnType<typeof roundFacts>;
@@ -132,7 +141,9 @@ function roundLine(facts: RoundFacts, form: ContestForm): string {
 	const who = candidates.find((each) => each.name === winner);
 	if (state === "kept") {
 		const gain = facts.gain === undefined ? "" : `, ${formatGain(facts.gain)}`;
-		return form === "climb" ? `kept the change by ${who?.route}${gain}` : `${winner} won, built by ${who?.route}`;
+		return form === "climb"
+			? `kept the change by ${who?.route}${gain}`
+			: `${winner} won ${facts.by}, built by ${who?.route}`;
 	}
 	return state === "tie"
 		? "a tie, so nothing was kept"
@@ -149,8 +160,10 @@ function candidateLines(facts: RoundFacts, view: ContestView): string[] {
 		const notes = [
 			...(each.route !== undefined ? [each.route] : []),
 			change,
-			...(each.score !== undefined ? [`${view.settings.score?.metric} ${each.score}`] : []),
-			...(each.failed !== undefined ? [`failed ${each.failed}, so it cannot win`] : []),
+			...(each.score !== undefined ? [`${view.settings.score?.metric} ${Number(each.score.toPrecision(6))}`] : []),
+			...(each.failed !== undefined
+				? [`${each.failed === "candidate" ? "did not finish" : `failed the check ${each.failed}`}, so it cannot win`]
+				: []),
 			...(facts.state === "vote" && each.commit !== undefined && each.base !== undefined
 				? [`git diff ${each.base.slice(0, 12)} ${each.commit.slice(0, 12)}`]
 				: []),
@@ -160,13 +173,13 @@ function candidateLines(facts: RoundFacts, view: ContestView): string[] {
 }
 
 /** Why a contest is over or how to go on with it. */
-function stateLine({ id, state, detail }: ReturnType<typeof contestFacts>, words: string): string {
+function stateLine({ id, state, detail, rounds }: ReturnType<typeof contestFacts>, words: string): string {
 	const resume = `${words} resume ${id}`;
 	switch (state) {
 		case "running":
 			return "running";
 		case "finished":
-			return "finished";
+			return rounds.some((round) => round.state === "vote") ? "finished, and waits for your vote" : "finished";
 		case "noisy-measure":
 			return `stopped before round 1, because the number moves on its own: ${detail}. Make the check steadier or ask for a larger --min-gain`;
 		case "interrupted":
@@ -203,7 +216,7 @@ export function contestText(view: ContestView, words: string): string {
 		if (round.branch !== undefined)
 			lines.push(`    it is on branch ${round.branch}; take it with: git merge ${round.branch}`);
 	}
-	if (spentUsd > 0) lines.push(`  spent $${spentUsd.toFixed(spentUsd < 0.1 ? 4 : 2)}`);
+	if (spentUsd > 0) lines.push(`  spent ${renderUsdSpend(spentUsd, undefined)}`);
 	if (facts.branch !== undefined) {
 		const gain = facts.gain === undefined ? "" : `, ${formatGain(facts.gain)} against the start`;
 		lines.push(`  the result is on branch ${facts.branch}${gain}; take it with: git merge ${facts.branch}`);
@@ -337,20 +350,29 @@ export async function playContest(
 				throw new Error(`${form} ${id} has no time left; give it more with --max-time 30m`);
 			const spent = ended?.spentUsd ?? rounds.at(-1)?.spentUsd ?? 0;
 			if (maxCostUsd === undefined && settings.costCapUsd !== undefined && spent >= settings.costCapUsd)
-				throw new Error(`${form} ${id} spent its $${settings.costCapUsd}; raise the cap with --max-cost-usd <amount>`);
+				throw new Error(
+					`${form} ${id} spent its ${renderUsdLimit(settings.costCapUsd)}; raise the cap with --max-cost-usd <amount>`,
+				);
 			return await resumeContest({ ...common, id, limits });
 		}
 		const { settings } = request;
 		const cwd = process.cwd();
-		const routes = [...settings.routes];
-		if (routes.length === 0) {
-			// A climb without --coder goes to the model a coder runs on here.
+		// Without --coder a climb goes to the model a coder runs on here. A named one must be the one that runs.
+		const routes = (settings.routes.length > 0 ? settings.routes : [undefined]).map((route) => {
 			const planned = deps.dispatch.preview?.(
-				withRunRole({ agentId: settings.agent, task: settings.task, cwd }, dispatchRoleFacts(deps)),
+				withRunRole(
+					{ agentId: settings.agent, task: settings.task, cwd, ...(route !== undefined ? { route } : {}) },
+					dispatchRoleFacts(deps),
+				),
 			);
-			if (planned === undefined) throw new Error("name who writes the changes with --coder <connection>/<model>");
-			routes.push(`${planned.connectionId}/${planned.wireModelId}`);
-		}
+			const target = planned === undefined ? undefined : `${planned.connectionId}/${planned.wireModelId}`;
+			if (route !== undefined && planned?.connectionId !== parseRouteTarget(route)?.connection)
+				throw new Error(
+					`--coder ${route} cannot run here${target === undefined ? "" : `, ${target} would take its place`}; pancode models lists what can`,
+				);
+			if (target === undefined) throw new Error("name who writes the changes with --coder <connection>/<model>");
+			return route ?? target;
+		});
 		return await runContest({ ...common, cwd, id, settings: { ...settings, routes, ...limits } });
 	} finally {
 		running.delete(id);
@@ -422,7 +444,10 @@ export async function runContestCommand(form: ContestForm, argv: ReadonlyArray<s
 		return 0;
 	}
 	const { parseSlashArgv } = await import("../session-control/slash-commands.js");
-	const command = parseSlashArgv(form, argv);
+	const end = argv.indexOf("--");
+	// The session's grammar takes a flag's value as the next word; a shell also takes `--flag=value`.
+	const words = argv.flatMap((arg, at) => ((end < 0 || at < end) && /^--[a-z-]+=/u.test(arg) ? split(arg) : [arg]));
+	const command = parseSlashArgv(form, words);
 	if (command.kind !== "contest") {
 		const message = command.kind === "usage-error" ? (command.reason ?? "unknown words") : "unknown words";
 		writeCliFailure({ path: [form], slug: "usage", message, json: argv.includes("--json") });
