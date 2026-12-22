@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 /**
- * The terminal host port: what the `terminal` tool asks of the terminal a session draws into. Only an attended TUI drawing straight into PanTerm reaches PanTerm, through the binding
- * (`terminal-binding.ts`) it loads on its first op. A headless run and an ACP session answer every op `unavailable`
- * without loading anything; workers never get the tool. Tools never read `PANTERM_*` themselves; this port does.
+ * The terminal host port: what the `terminal` tool asks of the terminal a session draws into. Only an attended TUI
+ * drawing straight into PanTerm reaches PanTerm, through the binding (`terminal-binding.ts`) it loads on its first op.
+ * A headless run and an ACP session answer every op `unavailable` without loading anything; workers never get the tool.
+ * Tools never read `PANTERM_*` themselves; this port does.
  *
  * Launch. `open` runs PanCode (a peer Panos, a worker or fleet view, an attached session) or an operator-approved
  * command in a new tab or a split, tagged for this session (`src/tools/terminal-registry.ts`). A Panos launch stages the
