@@ -109,7 +109,7 @@ python3 -S apps/panterm/scripts/pack-archive.py \
 
 ## Build verification
 
-CI builds and verifies all four PanTerm release archives on version-branch pushes (`panterm (linux, windows)` via `apps/panterm/build.sh` and `scripts/pack-archive.py`, and `panterm (macos)` via `apps/panterm/macos/build.sh`):
+`pnpm run release` builds a changed Linux and Windows window on the maintainer's machine (`apps/panterm/build.sh` and `scripts/pack-archive.py`), and the `mac window` job of an x.y.0 release builds the Mac one (`apps/panterm/macos/build.sh`):
 
 | Target | Archive | Automated checks |
 | --- | --- | --- |

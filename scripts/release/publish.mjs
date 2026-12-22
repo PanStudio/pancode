@@ -92,11 +92,18 @@ export function readRelease(directory, commit, changelog = readFileSync(join(roo
 	return { ...release, sums };
 }
 
-function publishNpm(release, directory, mode, dryRun) {
+/** Whether npm serves this release. Other bytes under its version stop the release. */
+function servedByNpm(release) {
 	const spec = `${release.name}@${release.version}`;
 	const served = captureUnless(/E404|404 Not Found/u, "npm", ["view", spec, "dist.integrity", "--registry", REGISTRY]);
-	if (served === release.integrity) return console.log(`npm: ${spec} is already published with these bytes`);
-	if (served) throw new Error(`npm serves ${spec} with integrity ${served}, not the ${release.integrity} built here`);
+	if (served && served !== release.integrity)
+		throw new Error(`npm serves ${spec} with integrity ${served}, not the ${release.integrity} built here`);
+	return Boolean(served);
+}
+
+function publishNpm(release, directory, mode, dryRun) {
+	const spec = `${release.name}@${release.version}`;
+	if (servedByNpm(release)) return console.log(`npm: ${spec} is already published with these bytes`);
 	const args = [
 		join(directory, "assets", release.tarball),
 		"--tag",
@@ -162,7 +169,9 @@ function publishGitHubRelease(release, directory) {
 		...release.assets.map((name) => join(directory, "assets", name)),
 	);
 	// Publishing the draft creates the tag at the target commit and, with release immutability on, seals the assets.
-	gh("release", "edit", tag, "--repo", REPOSITORY, "--draft=false", "--latest");
+	// A draft an earlier run left names that run's commit and notes.
+	const own = ["--target", release.commit, "--notes-file", join(directory, "release-notes.md")];
+	gh("release", "edit", tag, "--repo", REPOSITORY, ...own, "--draft=false", "--latest");
 	const tagged = JSON.parse(gh("api", `repos/${REPOSITORY}/git/ref/tags/${tag}`)).object.sha;
 	if (tagged !== release.commit)
 		throw new Error(`tag ${tag} is at ${tagged}, not the released commit ${release.commit}`);
@@ -229,6 +238,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
 		const release = readRelease(directory, process.env.GITHUB_SHA);
 		if (values.npm) publishNpm(release, directory, values.npm, values["dry-run"]);
 		else {
+			servedByNpm(release);
 			if (values.remote) console.log(`GitHub: skipped in a rehearsal (${release.assets.length} assets)`);
 			else publishGitHubRelease(release, directory);
 			const remote = values.remote ? resolve(values.remote) : `https://github.com/${REPOSITORY}.git`;

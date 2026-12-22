@@ -37,6 +37,7 @@ const say = (text) => {
 function run(command, args) {
 	return new Promise((done, fail) => {
 		const child = spawn(command, args, { cwd: root, stdio: "inherit" });
+		process.once("exit", () => child.kill());
 		child.once("error", fail);
 		child.once("close", (code) => (code === 0 ? done() : fail(new Error(`${command} ${args.join(" ")} exited ${code}`))));
 	});
@@ -61,7 +62,9 @@ function preflight() {
 	if (tagged && tagged !== commit) problems.push(`v${version} is already released from ${tagged}`);
 	// A window that changed under the same version would ship the old one.
 	const windowVersion = readPantermLockVersion();
-	const last = read("gh", "release", "view", "--repo", REPOSITORY, "--json", "tagName", "--jq", ".tagName");
+	const last =
+		read("git", "tag", "--list", windowTag(windowVersion)) ||
+		read("gh", "release", "view", "--repo", REPOSITORY, "--json", "tagName", "--jq", ".tagName");
 	const paths = ["apps/panterm", ":!apps/panterm/README.md"];
 	const lockAt = (ref) => /^version = "([^"]+)"/mu.exec(read("git", "show", `${ref}:apps/panterm/upstream.lock`))?.[1];
 	if (!tagged && lockAt(last) === windowVersion && read("git", "diff", "--name-only", last, commit, "--", ...paths))
@@ -114,24 +117,36 @@ async function publishChangedWindow({ windowVersion, commit }, found) {
 	say(`window ${windowVersion} is published for the build`);
 }
 
-/** The release run of this commit: the one already there, or a new dispatch. */
+/** Every release run of the branch, newest first. */
+const releaseRuns = (branch) =>
+	api(`actions/workflows/ci.yml/runs?event=workflow_dispatch&branch=${branch}&per_page=30`).workflow_runs;
+const jobsOf = (runId) => api(`actions/runs/${runId}/jobs?per_page=50`).jobs;
+
+/** Ends the runs of earlier commits: one that waits for approval would hold this one back, one that reached npm stops it. */
+function retireEarlierRuns({ version, branch, commit }) {
+	for (const earlier of releaseRuns(branch).filter((entry) => entry.head_sha !== commit)) {
+		if (JSON.parse(read("git", "show", `${earlier.head_sha}:package.json`)).version !== version) continue;
+		if (jobsOf(earlier.id).some((job) => job.name === "npm" && job.conclusion === "success"))
+			throw new Error(
+				`npm already has ${version} from ${earlier.head_sha.slice(0, 12)}. Raise the version, or reject it on npmjs.com if it is only staged and then delete ${earlier.html_url}`,
+			);
+		if (earlier.status !== "completed") read("gh", "run", "cancel", String(earlier.id), "--repo", REPOSITORY);
+	}
+}
+
+/** The release run of this commit: the one already there, or a new dispatch. A second build would have other bytes. */
 async function releaseRun({ version, branch, commit }, npm, found) {
-	const existing = () =>
-		api(`actions/workflows/ci.yml/runs?event=workflow_dispatch&head_sha=${commit}`).workflow_runs.find(
-			(entry) => entry.conclusion !== "cancelled",
-		);
+	const existing = () => releaseRuns(branch).find((entry) => entry.head_sha === commit);
 	let current = existing();
-	if (current?.conclusion === "failure") {
+	if (["failure", "cancelled"].includes(current?.conclusion)) {
 		say(`restarting the failed jobs of ${current.html_url}`);
 		read("gh", "run", "rerun", String(current.id), "--failed", "--repo", REPOSITORY);
+		await pause(10);
 	}
 	if (!current) {
 		await run("git", ["push", "origin", `${commit}:refs/heads/${branch}`]);
-		const mac = !version.endsWith(".0")
-			? "none"
-			: found["darwin-arm64"]?.version === readPantermLockVersion()
-				? "install"
-				: "build";
+		const macReady = found["darwin-arm64"]?.version === readPantermLockVersion();
+		const mac = !version.endsWith(".0") ? "none" : macReady ? "install" : "build";
 		const inputs = ["-f", `npm=${npm}`, "-f", `mac=${mac}`];
 		read("gh", "workflow", "run", "ci.yml", "--repo", REPOSITORY, "--ref", branch, ...inputs);
 		while (!current) {
@@ -146,7 +161,7 @@ async function releaseRun({ version, branch, commit }, npm, found) {
 /** Waits for a job, approving `environment` when the run asks for it. Throws when the job fails. */
 async function finished(runId, name, environment) {
 	for (;;) {
-		const job = api(`actions/runs/${runId}/jobs?per_page=50`).jobs.find((entry) => entry.name === name);
+		const job = jobsOf(runId).find((entry) => entry.name === name);
 		if (job?.status === "completed") {
 			if (job.conclusion === "success") return say(`${name}: done`);
 			throw new Error(`${name} ended ${job.conclusion}: ${job.html_url}`);
@@ -178,6 +193,10 @@ async function hubIndex(commit, changed) {
 	}
 	if (!current && !changed) return;
 	if (!current) throw new Error("main moved over a change under hub/ and no hub index run started");
+	if (["failure", "cancelled"].includes(current.conclusion)) {
+		read("gh", "run", "rerun", String(current.id), "--failed", "--repo", REPOSITORY);
+		await pause(10);
+	}
 	await finished(current.id, "sign and publish hub index", "hub-signing");
 }
 
@@ -189,8 +208,10 @@ async function main() {
 	const release = preflight();
 	const { name, version, commit } = release;
 	say(`${values.prepare ? "preparing" : "releasing"} ${version} at ${commit.slice(0, 12)}`);
-	const hubChanged = read("git", "diff", "--name-only", "origin/main", commit, "--", "hub", ":!hub/**/*.md") !== "";
+	const hubChanged =
+		read("git", "diff", "--name-only", "origin/main", commit, "--", "hub", ":(exclude,glob)hub/**/*.md") !== "";
 	const found = publishedWindows(release.windowVersion);
+	retireEarlierRuns(release);
 	const runId = await releaseRun(release, values.prepare ? "stage" : "publish", found);
 
 	const passed = join(read("git", "rev-parse", "--path-format=absolute", "--git-common-dir"), "pancode-gate-passed");
@@ -216,9 +237,7 @@ async function main() {
 	say(`waiting for npm to serve ${version}. If it was prepared ahead, confirm it on npmjs.com (Staged Packages)`);
 	while (!(await fetch(url, { headers: { "cache-control": "no-cache" } }).catch(() => null))?.ok) await pause(10);
 	say(`LIVE on npm: ${name}@${version}`);
-	for (const job of api(`actions/runs/${runId}/jobs?per_page=50`).jobs.filter((entry) =>
-		entry.name.startsWith("install ("),
-	))
+	for (const job of jobsOf(runId).filter((entry) => entry.name.startsWith("install (")))
 		say(`${job.name}: ${job.conclusion ?? job.status}`);
 }
 
@@ -226,5 +245,6 @@ try {
 	await main();
 } catch (error) {
 	say(`stopped: ${error instanceof Error ? error.message : String(error)}`);
-	process.exitCode = 1;
+	// The gate, a window build and the polling run beside each other: the first failure ends them all.
+	process.exit(1);
 }

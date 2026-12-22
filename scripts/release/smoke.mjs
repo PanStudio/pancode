@@ -9,7 +9,8 @@
  *   next version -> `pancode upgrade --rollback` -> `pancode uninstall`
  *
  * The next version is this bundle with its version raised, so the upgrade runs the installed product's own
- * update path end to end. CI runs this on every target, on every push.
+ * update path end to end. The gate runs this on its own machine, and a
+ * release runs it on Linux and Windows once it is out.
  *
  *   node scripts/release/smoke.mjs <assets dir>
  */

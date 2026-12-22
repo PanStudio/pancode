@@ -36,7 +36,7 @@ use system `/tmp` or commit run output under `scripts/`.
 | `pnpm run acp:schema` / `acp:schema:write` / `acp:schema:bump` | Check that the generated ACP wire-shape module matches the pinned upstream schemas, regenerate it from the pin, or move the pin to the newest upstream tags and regenerate. |
 | `pnpm run site:dev` | Build and serve the website at `http://localhost:4321/`, regenerating the public guides from current files and rebuilding on change; it rewrites `site/content/` when a guide changed. See `site/README.md`. |
 | `pnpm run install:local -- --dry-run` | Preview installing this checkout. A real run can build, replace the launcher and run local repair. |
-| `pnpm run ci` | The whole gate on this machine's Node, with the time zone, locale and pinned `rg` and `fd` that CI uses: the checks (`typecheck:compare`, `lint` with the hub pins, `check:gui`) beside a release build, the core, GUI and package test tiers against the built tarball, the npm install check, then the install smoke of this machine's bundle. `node scripts/ci/ci.mjs check` and `node scripts/ci/ci.mjs test <release dir>` run one part. |
+| `pnpm run ci` | The whole gate on this machine's Node, with the time zone, locale and pinned `rg` and `fd` that CI uses: the checks (`typecheck:compare`, `lint` with the hub pins, `check:gui`, the window's glyphs) beside a release build, the core, GUI and package test tiers against the built tarball, the npm install check, then the install smoke of this machine's bundle. |
 | `pnpm run release:build -- --out <dir>` | Build the release directory: the npm tarball, the bundle for this machine (`--targets all` builds every platform), the installers, `SHA256SUMS` and the website. |
 | `pnpm run release:smoke -- <dir>/assets` | Install this machine's bundle in a throwaway home with the release's installer, then run it, upgrade it, roll it back and uninstall it. |
 | `pnpm run eval:onboarding` | Run the onboarding prompts against a live model in isolated homes and score each run. Calls the model. |
@@ -76,6 +76,7 @@ use system `/tmp` or commit run output under `scripts/`.
   - `hygiene/repo-and-ci.ts`: hub pin, third-party notices, license headers, runtime registration, site docs snapshot, gitignored references, tracked-ignored paths.
 - `ci/check-lane.mjs` (+ `.d.mts`): `pnpm run check:lane`.
 - `ci/ci.mjs`: `pnpm run ci`, here and in `.github/workflows/ci.yml`.
+- `ci/check-window-glyphs.mjs`: holds the characters `src/` prints against the fonts the PanCode window embeds.
 - `ci/ci-tests.mjs`: the root, GUI, package, coverage, local, and full test selections and their runner.
 - `ci/ci-tools.mjs`: fetches the pinned ripgrep and fd release archives the test tiers use, locally and in CI.
 - `ci/gate-env.mjs` (+ `.d.mts`): pins one time zone and locale for every gate process.

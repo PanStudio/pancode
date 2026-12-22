@@ -36,8 +36,7 @@ function testFilesIn(dir) {
 		.map((name) => `${dir}/${name}`);
 }
 
-// Measured slowest files, scheduled first (LPT) so heavy files never land at the tail of a worker queue
-// and round-robin sharding balances evenly.
+// Measured slowest files, scheduled first (LPT) so heavy files never land at the tail of a worker queue.
 const SLOW_FIRST = [
 	"tests/smoke/installed-package.test.ts",
 	"tests/contracts/read-only-user-files.test.ts",
@@ -106,17 +105,10 @@ export const fullTests = orderTestFiles(["tests/contracts", "tests/extended", "t
 
 const tierFiles = { core: coreTests, gui: guiTests, package: packageTests, full: fullTests };
 
-/** Select all files for `tier`, or one round-robin shard (`"1/2"`, `"2/2"`, ...) over the LPT-ordered list. */
-export function selectTestFiles(tier, shard) {
+function selectTestFiles(tier) {
 	const files = tierFiles[tier];
 	if (!files) throw new Error(`Unknown test tier: ${tier}`);
-	if (!shard) return files;
-	const match = /^(\d+)\/(\d+)$/u.exec(shard);
-	const index = Number(match?.[1]);
-	const total = Number(match?.[2]);
-	if (!match || total < 1 || index < 1 || index > total)
-		throw new Error(`Invalid shard "${shard}": expected <index>/<total> with 1 <= index <= total`);
-	return files.filter((_, position) => position % total === index - 1);
+	return files;
 }
 
 // Local workstations scale up cleanly with consolidated suites; small hosted CI runners (<=4 vCPU) stay at 2.
@@ -128,10 +120,10 @@ const guiConcurrency =
 	Number.isInteger(envConcurrency) && envConcurrency > 0 ? envConcurrency : cpus >= 16 ? 8 : cpus >= 8 ? 4 : 2;
 
 /** `skipped`, when given, receives the tier's skipped-test count: skips are how a missing tool or sandbox hides. */
-export async function runTests(tier, { skipped, shard } = {}) {
+export async function runTests(tier, { skipped } = {}) {
 	const gui = tier === "gui";
 	const cwd = gui ? join(root, "apps/pancode-gui") : root;
-	const files = selectTestFiles(tier, shard);
+	const files = selectTestFiles(tier);
 	// Headless-run contracts spawn the built CLI and dispatched workers start dist/worker/entry.js, so a checkout that
 	// was never built fails them; qualification extracts dist/ from the candidate before it gets here. The code-map
 	// contracts do not need it: tree-sitter.ts falls back to the grammar devDependencies.
@@ -322,22 +314,14 @@ export async function runLocalSuite() {
 if (process.argv[1] === fileURLToPath(import.meta.url)) {
 	try {
 		const args = process.argv.slice(2);
-		const shardFlag = args.indexOf("--shard");
-		let shard;
-		if (shardFlag >= 0) {
-			shard = args[shardFlag + 1];
-			if (!shard || shard.startsWith("-")) throw new Error("--shard requires a value (e.g. --shard 1/2)");
-		}
-		const positional = shardFlag >= 0 ? args.filter((_, index) => index !== shardFlag && index !== shardFlag + 1) : args;
-		if (positional[0] === "coverage") {
-			await runCoverage(positional[1] ?? "core");
-		} else if (positional[0] === "local") {
+		if (args[0] === "coverage") {
+			await runCoverage(args[1] ?? "core");
+		} else if (args[0] === "local") {
 			await runLocalSuite();
-		} else if (positional[0] === "list") {
-			if (positional[1]) {
-				for (const file of selectTestFiles(positional[1], shard)) console.log(file);
+		} else if (args[0] === "list") {
+			if (args[1]) {
+				for (const file of selectTestFiles(args[1])) console.log(file);
 			} else {
-				if (shard !== undefined) throw new Error("--shard requires a tier (e.g. list core --shard 1/2)");
 				// guiTests is every top-level GUI test file, so the GUI tier has no full-only files to list.
 				for (const [tier, selected, candidates] of [
 					["core", coreTests, fullTests],
@@ -349,8 +333,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
 				}
 			}
 		} else {
-			if (shard !== undefined && !positional[0]) throw new Error("--shard requires a tier");
-			await runTests(positional[0], { shard });
+			await runTests(args[0]);
 		}
 	} catch (error) {
 		console.error(`ci-tests: ${error.message}`);

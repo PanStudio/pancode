@@ -4,24 +4,23 @@
 /*
  * The gate, with one definition for a developer's machine and for CI (.github/workflows/ci.yml):
  *
- *   pnpm run ci                           check, build, test and install this checkout on this machine's Node
- *   node scripts/ci/ci.mjs check             typecheck, lint, GUI check, hub check
- *   node scripts/ci/ci.mjs test <release>    the test tiers and the npm install check against a built release
+ *   pnpm run ci    check, build, test and install this checkout on this machine's Node
  *
- * A release is the directory scripts/release/build.mjs writes. The tests run against the dist/ inside its npm
- * tarball, so what passes here is what gets published.
+ * It builds what scripts/release/build.mjs builds for a release, and the tests run against the dist/ inside that
+ * npm tarball. release.mjs adds --wait-for-window, because it builds a changed window at the same time.
  */
 import { execFileSync, spawn } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { buildRelease } from "../release/build.mjs";
 import { hostTarget } from "../release/bundle.mjs";
 import { publishedWindows } from "../release/panterm.mjs";
 import { checkPackedInstall } from "./check-packed-install.mjs";
-import { runTests, selectTestFiles } from "./ci-tests.mjs";
+import { checkWindowGlyphs } from "./check-window-glyphs.mjs";
+import { runTests } from "./ci-tests.mjs";
 import { ensureSearchTools, withSearchTools } from "./ci-tools.mjs";
 import { pinGateEnv } from "./gate-env.mjs";
 import { pnpmArgv } from "./pnpm.mjs";
@@ -42,11 +41,13 @@ function pnpmScript(script) {
 
 /** The checks read src/, tests/, apps/ and hub/ and never dist/, so they run beside each other and beside a build. */
 async function check() {
-	const failed = (await Promise.allSettled(CHECKS.map(pnpmScript))).filter((outcome) => outcome.status === "rejected");
+	const failed = (await Promise.allSettled([...CHECKS.map(pnpmScript), checkWindowGlyphs()])).filter(
+		(outcome) => outcome.status === "rejected",
+	);
 	if (failed.length) throw new Error(failed.map((outcome) => outcome.reason.message).join("\n"));
 }
 
-async function test(directory, { tier, shard, packedInstall, withSmoke } = {}) {
+async function test(directory, { withSmoke }) {
 	const release = JSON.parse(readFileSync(join(directory, "release.json"), "utf8"));
 	const tarball = join(directory, "assets", release.tarball);
 	rmSync(join(root, "dist"), { recursive: true, force: true });
@@ -56,13 +57,7 @@ async function test(directory, { tier, shard, packedInstall, withSmoke } = {}) {
 	// The same rg and fd on every machine: a missing one skips the search contracts without failing.
 	const tools = await ensureSearchTools(join(tmpdir(), "pancode-search-tools"));
 	process.env.PATH = withSearchTools(process.env, tools).PATH;
-	const tiers = tier
-		? tier
-				.split(",")
-				.map((entry) => entry.trim())
-				.filter(Boolean)
-		: ["core", "gui", "package"];
-	const runPackedInstall = tier ? packedInstall === true : true;
+	const tiers = ["core", "gui", "package"];
 	const skipped = {};
 	const compileCache = process.env.NODE_COMPILE_CACHE
 		? null
@@ -74,7 +69,7 @@ async function test(directory, { tier, shard, packedInstall, withSmoke } = {}) {
 		await Promise.all(
 			tiers.map(async (entry) => {
 				try {
-					counts[entry] = await runTests(entry, { skipped, ...(shard ? { shard } : {}) });
+					counts[entry] = await runTests(entry, { skipped });
 				} catch (error) {
 					failures.push(error instanceof Error ? error.message : String(error));
 				}
@@ -82,7 +77,6 @@ async function test(directory, { tier, shard, packedInstall, withSmoke } = {}) {
 		);
 	};
 	const runInstall = async () => {
-		if (!runPackedInstall) return;
 		const scratch = mkdtempSync(join(tmpdir(), "pancode-ci-install-"));
 		try {
 			const report = await checkPackedInstall({ tarball, prefix: join(scratch, "prefix") });
@@ -170,44 +164,8 @@ async function all({ waitForWindow }) {
 // Checks, tests and the install smoke all run under one zone and locale, here and in CI.
 pinGateEnv();
 try {
-	const { values, positionals } = parseArgs({
-		args: process.argv.slice(2),
-		allowPositionals: true,
-		options: {
-			tier: { type: "string" },
-			shard: { type: "string" },
-			"packed-install": { type: "boolean", default: false },
-			"wait-for-window": { type: "boolean", default: false },
-		},
-	});
-	const [mode, directory] = positionals;
-	if (values.shard !== undefined) {
-		if (values.shard.length === 0 || values.shard.startsWith("-"))
-			throw new Error("--shard requires a value (e.g. --shard 1/2)");
-		if (!values.tier) throw new Error("--shard requires --tier <tier>");
-	}
-	if (mode === undefined) await all({ waitForWindow: values["wait-for-window"] });
-	else if (mode === "check") await check();
-	else if (mode === "list") {
-		const tiers = values.tier
-			? values.tier
-					.split(",")
-					.map((entry) => entry.trim())
-					.filter(Boolean)
-			: ["core", "gui", "package"];
-		for (const tier of tiers) {
-			for (const file of selectTestFiles(tier, values.shard)) console.log(`${tier}:${file}`);
-		}
-	} else if (mode === "test" && directory)
-		await test(resolve(directory), {
-			tier: values.tier,
-			shard: values.shard,
-			packedInstall: values["packed-install"],
-		});
-	else
-		throw new Error(
-			"usage: ci.mjs [--wait-for-window | check | list [--tier <t>] [--shard i/n] | test <dir> [--tier <t>] [--shard i/n] [--packed-install]]",
-		);
+	const { values } = parseArgs({ options: { "wait-for-window": { type: "boolean", default: false } } });
+	await all({ waitForWindow: values["wait-for-window"] });
 } catch (error) {
 	console.error(`ci: ${error.message.split("\n")[0]}`);
 	process.exitCode = 1;
