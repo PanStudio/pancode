@@ -197,7 +197,8 @@ function candidateGateFailure(
 	start?: string,
 ): string | null {
 	if (isPipelineStepFailure(run.receipt)) return "builder failed";
-	if (outsideRoots.length > 0 && (scoreMode || run.receipt.hostVerification !== undefined)) {
+	// A contest's gates ran on the commit, which holds nothing outside the roots; compete's ran in the candidate's tree.
+	if (outsideRoots.length > 0 && (scoreMode || (start === undefined && run.receipt.hostVerification !== undefined))) {
 		const outside = formatOutsideRootsSummary(outsideRoots);
 		return scoreMode
 			? `changes outside write roots (${outside})`
