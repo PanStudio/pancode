@@ -345,7 +345,7 @@
   {
     "slug": "pre-register-a-benchmark",
     "title": "Pre-register a benchmark before measuring",
-    "description": "Set tolerances, environment pins and verdict rules in .pancode/validation.yaml before measuring, then optimize under those gates.",
+    "description": "Set tolerances, environment pins and verdict rules in .pancode/validation.yaml before measuring, then turn them into checks.",
     "category": "Everyday software engineering",
     "time": "5 min",
     "source": "pre-register-a-benchmark.md",
@@ -357,9 +357,7 @@
       "Terminal"
     ],
     "guides": [
-      "guide/quality-policy.md",
-      "guide/panhub.md",
-      "guide/research-and-arena.md"
+      "guide/quality-policy.md"
     ]
   },
   {

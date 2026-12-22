@@ -6,7 +6,7 @@ When do compete and council beat one agent on acceptance, time and cost? Which t
 
 In PanCode 0.9.13, compete runs two to four candidates in scratch worktrees with a read-only judge, and a review gate adds a read-only reviewer with bounded revision. Read-only councils have two to five named members with their own model, connection, and thinking level; `/poll` is a one-round vote for two to five participants.
 
-`arena run --check <id>` judges each worktree using the project's check file and named uncommitted inputs. Sealed records give route, usage, cost, and assessment, not a counterfactual. Parallel architect runs write plans under `.pancode/artifacts/` with writer-set checks ([writer-set.ts](https://github.com/PanStudio/pancode/blob/main/src/domains/dispatch/writer-set.ts), [worker-tools.ts](https://github.com/PanStudio/pancode/blob/main/src/engine/worker-tools.ts)).
+Sealed records give route, usage, cost, and assessment, not a counterfactual. Parallel architect runs write plans under `.pancode/artifacts/` with writer-set checks ([writer-set.ts](https://github.com/PanStudio/pancode/blob/main/src/domains/dispatch/writer-set.ts), [worker-tools.ts](https://github.com/PanStudio/pancode/blob/main/src/engine/worker-tools.ts)).
 
 Smart worker routing orders multi-target routes after measured history by live occupancy, credential-matched quota state, and known cost headroom under deterministic cross-process reservations ([route-smart-order.ts](https://github.com/PanStudio/pancode/blob/main/src/domains/dispatch/route-smart-order.ts), [reservation-store.ts](https://github.com/PanStudio/pancode/blob/main/src/domains/dispatch/reservation-store.ts), [capacity-lease.ts](https://github.com/PanStudio/pancode/blob/main/src/domains/dispatch/capacity-lease.ts)). Fleet preflight checks non-swapping local `modelResident` state without loading models ([fleet-preflight.ts](https://github.com/PanStudio/pancode/blob/main/src/domains/dispatch/fleet-preflight.ts)).
 
@@ -35,11 +35,10 @@ Compare checked tasks across one agent, compete, and council. Map failures in to
 
 ## Build on it
 
-Use PanCode's dispatch, arena, and fleet layers as a skeleton for multi-agent scheduling or local-model orchestration research, and share ideas in [GitHub Issues](https://github.com/PanStudio/pancode/issues). See [Contributing](../../../CONTRIBUTING.md).
+Use PanCode's dispatch and fleet layers as a skeleton for multi-agent scheduling or local-model orchestration research, and share ideas in [GitHub Issues](https://github.com/PanStudio/pancode/issues). See [Contributing](../../../CONTRIBUTING.md).
 
 ::: next
 - [Connect a local model](/tutorials/run-on-a-local-model.html)
-- [Run an arena](/tutorials/run-a-research-campaign-and-a-blind-arena.html)
 - [Fleet guide](/docs/guide/fleet-dispatch.html)
 - [Diffusion models](/tutorials/diffusion-models.html)
 :::

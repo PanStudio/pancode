@@ -41,8 +41,6 @@ Look up a word from the terminal, then follow its guide to use it. The full refe
 | Check (verifier) | A command in `.pancode/verifiers.yaml` that decides whether work is right, such as a test suite or a benchmark. |
 | Peer | Another coding agent, such as Claude Code, Codex or OpenCode, that PanCode hands a task to. See [Coding agent interoperability](/docs/guide/interop.html). |
 | Store | A place outside your working tree for result files and datasets, shared by every checkout of the project. See [Store](/docs/guide/panstore.html). |
-| Research campaign | A loop where the agent tries one change at a time and keeps it only when a measured number improves and every check still passes. See [Research and arena](/docs/guide/research-and-arena.html). |
-| Arena match | The same task given to several models, each result run through the same check, so you can compare them and vote blind. |
 | Sweep | A set of run directories for one experiment, each checked on its own. See [project checks](/docs/guide/tool-usage.html#verify-using-your-projects-checks). |
 
 ## Packages

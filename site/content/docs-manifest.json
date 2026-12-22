@@ -132,7 +132,7 @@
     {
       "path": "guide/troubleshooting.md",
       "source": "docs/guide/troubleshooting.md",
-      "sha256": "27ffb1f60d7b44e057dcaba6b0a6cbb9adba7dcba15635c99d7492d515f5ffdd",
+      "sha256": "5f59ea1d34d7c0af1810bc72525ecc9c55661baa3ac36e3d560c15c890856ecd",
       "sourceSha256": "6738a2de26b1fb294da955652089e17baa84e1b7ae5ea44a1a816422718b7631"
     },
     {
@@ -180,7 +180,7 @@
     {
       "path": "guide/glossary.md",
       "source": "docs/guide/glossary.md",
-      "sha256": "2bc095c8075f8e26f917c8029d5a7ff13f7b8e2fea2dc4685e3dba3b77967671",
+      "sha256": "942c36b2a47ea2ce16fd2b198fe97d18a740ae45c3c6275e0626dcc7bc0b1628",
       "sourceSha256": "e42380ee576852e6a8e20403f8fbf46cf4a8034ff16dfe26a20d5a8aa51d8d13"
     },
     {

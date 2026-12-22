@@ -1,7 +1,7 @@
 Before the first measurement, write down what would count as a win, a loss or no difference. A version-1 `.pancode/validation.yaml` contract turns your thresholds and tolerances into a file you can commit.
 
 ::: note Version scope
-This guide describes the version-1 `.pancode/validation.yaml` contract and `extension:research`. The contract states requirements and executes nothing; matching checks in `.pancode/verifiers.yaml` run them.
+This guide describes the version-1 `.pancode/validation.yaml` contract. The contract states requirements and executes nothing; matching checks in `.pancode/verifiers.yaml` run them.
 :::
 
 ::: needs
@@ -9,17 +9,6 @@ This guide describes the version-1 `.pancode/validation.yaml` contract and `exte
 - A chat route, in the terminal or a headless run.
 - An environment you can pin: compiler, flags, package versions, and node class.
 :::
-
-## Install the research extension
-
-If you plan to run automated optimization iterations under the contract, preview and install `extension:research`:
-
-```sh
-pancode hub install extension:research --project --dry-run
-pancode hub install extension:research --project
-```
-
-Read the dry run first. It shows the destination, tree digest and capability envelope before writing anything.
 
 ## Draft a pre-registration contract
 
@@ -50,21 +39,9 @@ Capture a baseline under the pinned environment, then change one independent var
 A verdict of confirmed, refuted, or inconclusive against the numbers you committed, with any deviation logged next to the result. Rejected approaches go in a dead-ends ledger. A refuted result plus a ledger entry is a successful experiment.
 :::
 
-## Let a research campaign search under the contract
+## Turn the thresholds into checks
 
-The contract's validators are prose until the project declares matching checks. Write them as checks in `.pancode/verifiers.yaml`, here a `bench` check whose command prints `{"step_ms": ...}` and an `accuracy` check of kind `numeric-compare` with the registered tolerance, and commit the file.
-
-A `research` campaign can then search for improvements without moving the goalposts:
-
-```sh
-pancode research start --check bench --metric step_ms --direction min \
-  --gate accuracy --max-iterations 5 --scope "src/solver/**" \
-  --goal "reduce step time without changing any answer beyond the registered tolerance"
-```
-
-It first measures the base against itself and stops if that alone looks like a change, unless you pass `--allow-noisy`.
-
-A candidate is kept only when the median improves by at least 5% (the default) with a 95% interval that excludes zero, and when every `--gate` check passes. A candidate that edits the check file or any file a check names is discarded unmeasured, so the thresholds you committed stay the ones that judge it.
+The contract's validators are prose until the project declares matching checks. Write them as checks in `.pancode/verifiers.yaml`, such as an `accuracy` check of kind `numeric-compare` with the registered tolerance, and commit the file before you measure.
 
 ::: limits
 - Watch for a threshold or tolerance edited after results appeared; `git log` on `.pancode/validation.yaml` shows when thresholds changed.
@@ -75,8 +52,7 @@ A candidate is kept only when the median improves by at least 5% (the default) w
 
 ::: next
 - [Run workers on another machine with hosts](/tutorials/run-workers-on-another-machine.html)
-- [Run a research campaign and a blind arena](/tutorials/run-a-research-campaign-and-a-blind-arena.html)
 - [Check a change against your repository](/tutorials/check-a-change-against-your-repository.html)
-- [Research campaigns and arena](/docs/guide/research-and-arena.html)
+- [Quality policy guide](/docs/guide/quality-policy.html)
 - [What would make a scientist trust an agent's change?](/research/scientific-and-hpc-workflows.html)
 :::

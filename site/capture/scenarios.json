@@ -2038,8 +2038,8 @@
 		},
 		{
 			"id": "stills-covers-runs",
-			"summary": "live local AI from the shell: a recorded read-only run and its evidence, then a blind arena match",
-			"title": "Recorded run and arena",
+			"summary": "live local AI from the shell: a recorded read-only run and its evidence",
+			"title": "Recorded run",
 			"live": true,
 			"stillsOnly": true,
 			"profile": "configured",
@@ -2094,67 +2094,6 @@
 					"rows": [1, 17]
 				},
 				{
-					"keys": ["C-l"]
-				},
-				{
-					"pause": 0.3
-				},
-				{
-					"type": "pancode hub install extension:arena --user > /dev/null 2>&1; echo install exit $?",
-					"delay": 15
-				},
-				{
-					"pause": 0.3,
-					"keys": ["Enter"]
-				},
-				{
-					"wait": "install exit 0[\\s\\S]*\\$\\s*$",
-					"timeout": 120,
-					"pause": 0.5
-				},
-				{
-					"keys": ["C-l"]
-				},
-				{
-					"pause": 0.3
-				},
-				{
-					"type": "pancode arena run --contender local/qwen4-35b --contender local/qwen3.8-27b -- \"Make the Kelvin conversion in temperature.mjs clearer without changing any answer. Keep the change minimal.\" > /dev/null 2>&1; echo arena exit $?",
-					"delay": 15
-				},
-				{
-					"pause": 0.3,
-					"keys": ["Enter"]
-				},
-				{
-					"wait": "arena exit \\d+[\\s\\S]*\\$\\s*$",
-					"timeout": 600,
-					"pause": 1
-				},
-				{
-					"keys": ["C-l"]
-				},
-				{
-					"pause": 0.3
-				},
-				{
-					"type": "M=$(pancode arena list | awk 'NR==2{print $1}'); pancode arena show $M | head -n 45",
-					"delay": 15
-				},
-				{
-					"pause": 0.3,
-					"keys": ["Enter"]
-				},
-				{
-					"wait": "\\$\\s*$",
-					"timeout": 60,
-					"pause": 1
-				},
-				{
-					"shot": "cli-arena",
-					"rows": [1, 49]
-				},
-				{
 					"type": "exit"
 				},
 				{
@@ -2166,11 +2105,6 @@
 					"label": "Recorded run",
 					"alt": "Terminal output from PanCode 0.9.9 showing a recorded read-only pancode run --agent coder --record and pancode evidence list with the sealed run record.",
 					"caption": "A worker run recorded with --record, and its evidence. The semantic index needs a local embedding model and is not shown."
-				},
-				"cli-arena": {
-					"label": "Blind arena",
-					"alt": "Terminal output from PanCode 0.9.9 showing a blind arena match via pancode arena show with contenders labelled A and B and their diffs before voting.",
-					"caption": "A blind arena match on local AI: two answers labelled A and B, with their diffs, before anyone votes."
 				}
 			},
 			"settings": ["safety: { sandboxUnconfinedLocalWorkers: true }"]
