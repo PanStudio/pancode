@@ -124,6 +124,119 @@ function operatorTurnText(deps: DispatchToolDeps): string {
 	return "";
 }
 
+/**
+ * Resolve a call's intent against the checks its workspace declares, sealing each named check as host verification will
+ * run it. Shared with contests, whose gates are the same checks.
+ */
+export function resolveDispatchIntent(
+	deps: DispatchToolDeps,
+	rawIntent: unknown,
+	where: { sessionWorkspace: string; cwd: string | undefined; externalReadRoot?: string | undefined },
+): ReturnType<NonNullable<Parameters<typeof dispatchRequestsFromArgs>[1]["resolveIntent"]>> {
+	const { sessionWorkspace, cwd, externalReadRoot } = where;
+	// One root for discovery and for every sealed path, read once, so the
+	// check the host later runs is the check the catalog declared there (F6).
+	const workspaceRoot = externalReadRoot ?? sessionWorkspace;
+	// External Scouts cannot verify; do not inspect their project catalog before consent (#433).
+	const discovery =
+		externalReadRoot === undefined ? runnableChecksAtRoot(workspaceRoot, cwd) : { ok: true as const, checks: [] };
+	if (!discovery.ok) return { ok: false, message: `verification_catalog_invalid: ${discovery.reason}` };
+	// The ids verify runs, derived toolchain checks included, so a worker verifies as the main agent does (bt-7).
+	const declared = discovery.checks;
+	const byId = new Map(declared.map((check) => [check.id, check]));
+	// A family word verify runs through its one derived owner seals that owner (FL-12).
+	const aliases = "familyAliases" in discovery ? discovery.familyAliases : undefined;
+	for (const [word, check] of aliases ?? []) byId.set(word, check);
+	const normalized = normalizeDispatchIntent(rawIntent, byId);
+	if (!normalized.ok)
+		return { ok: false, reason: normalized.reason, message: `${normalized.reason}: ${normalized.message}` };
+	// A sweep check judges one named run; host verification seals a fixed argv and has no run to append.
+	const perRun = normalized.intent.verification.find((entry) => byId.get(entry.check)?.runs !== undefined);
+	if (perRun !== undefined) {
+		return {
+			ok: false,
+			message: `verification_check_per_run: '${perRun.check}' judges one sweep run per call; run it on the main thread as verify(check="${perRun.check}/<run>").`,
+		};
+	}
+	// For a browser check, host verification would run its sealed argv, which is the dev server, not the check.
+	// Workers get browser checks at S7; until then the main thread's verify and a fleet loop's code check run it.
+	const browserCheck = normalized.intent.verification.find((entry) => byId.get(entry.check)?.kind === "browser");
+	if (browserCheck !== undefined) {
+		return {
+			ok: false,
+			message: `verification_check_browser: '${browserCheck.check}' is a browser check: host verification would run its sealed argv, which is the dev server, not the check, so a worker cannot verify with it (workers get browser checks at S7). Run it on the main thread as verify(check="${browserCheck.check}"), or in a fleet loop as a commands.yaml code check running 'pancode verifiers dry-run ${browserCheck.check}'.`,
+		};
+	}
+	announceDotWriteRoot(deps, rawIntent);
+	return {
+		ok: true,
+		intent: normalized.intent,
+		resolvedVerification: normalized.intent.verification.map((entry) => {
+			const check = byId.get(entry.check);
+			if (check === undefined) throw new Error(`resolved verification check '${entry.check}' disappeared`);
+			const checkRoot =
+				check.source.kind === "project-catalog" ? pancodeProjectRoot(workspaceRoot, "verifiers.yaml") : workspaceRoot;
+			return {
+				check: entry.check,
+				argv: [...check.command],
+				cwd: resolve(checkRoot, check.cwd),
+				timeoutMs: entry.timeoutMs,
+				// A judged check seals its kind, absolute file paths and the digest of
+				// each reference or baseline here. Host verification reads the file
+				// again at run time and fails the check when it no longer matches
+				// the digest, so a run that rewrites its own reference cannot pass.
+				...(check.kind !== "command" ? { kind: check.kind } : {}),
+				...(check.numeric !== undefined
+					? {
+							numeric: {
+								reference: resolve(checkRoot, check.numeric.reference),
+								tolerance: { ...check.numeric.tolerance },
+								referenceSha256: judgedFileSha256(readJudgedFile(resolve(checkRoot, check.numeric.reference))),
+								...(check.numeric.inputs !== undefined
+									? { inputs: check.numeric.inputs.map((input) => resolve(checkRoot, input)) }
+									: {}),
+								...(check.numeric.provenance !== undefined
+									? { provenance: check.numeric.provenance.map((probe) => [...probe]) }
+									: {}),
+								...(check.numeric.seed !== undefined ? { seed: { ...check.numeric.seed } } : {}),
+								...(check.numeric.repeat !== undefined ? { repeat: check.numeric.repeat } : {}),
+							},
+						}
+					: {}),
+				...(check.perf !== undefined
+					? {
+							perf: {
+								...(check.perf.budget !== undefined ? { budget: structuredClone(check.perf.budget) } : {}),
+								...(check.perf.baseline !== undefined
+									? {
+											baseline: resolve(checkRoot, check.perf.baseline),
+											baselineSha256: judgedFileSha256(readJudgedFile(resolve(checkRoot, check.perf.baseline))),
+										}
+									: {}),
+								...(check.perf.tolerance !== undefined ? { tolerance: { ...check.perf.tolerance } } : {}),
+							},
+						}
+					: {}),
+				...(check.reproduce !== undefined
+					? {
+							reproduce:
+								check.reproduce.compare.mode === "reference"
+									? {
+											spec: { ...structuredClone(check.reproduce), compare: { ...check.reproduce.compare } },
+											declaredCwd: check.cwd,
+											referenceSha256: judgedFileSha256(readJudgedFile(resolve(checkRoot, check.reproduce.compare.reference))),
+										}
+									: {
+											spec: { ...structuredClone(check.reproduce), compare: { ...check.reproduce.compare } },
+											declaredCwd: check.cwd,
+										},
+						}
+					: {}),
+			};
+		}),
+	};
+}
+
 export function createDispatchAdmissionController(deps: DispatchToolDeps): DispatchAdmissionController {
 	const state: DispatchAdmissionState = {
 		preparedAdmissionArgs: new WeakSet<Record<string, unknown>>(),
@@ -177,109 +290,8 @@ export function createDispatchAdmissionController(deps: DispatchToolDeps): Dispa
 				approvedAuthorities: ["read-only", "verification", "artifact-write", "workspace-edit"],
 				authorityBasis: deps.getAutonomy?.() === "yolo" ? "yolo-policy" : "operator-plan-approval",
 			},
-			resolveIntent(rawIntent, cwd, externalReadRoot) {
-				// One root for discovery and for every sealed path, read once, so the
-				// check the host later runs is the check the catalog declared there (F6).
-				const workspaceRoot = externalReadRoot ?? sessionWorkspace;
-				// External Scouts cannot verify; do not inspect their project catalog before consent (#433).
-				const discovery =
-					externalReadRoot === undefined ? runnableChecksAtRoot(workspaceRoot, cwd) : { ok: true as const, checks: [] };
-				if (!discovery.ok) return { ok: false, message: `verification_catalog_invalid: ${discovery.reason}` };
-				// The ids verify runs, derived toolchain checks included, so a worker verifies as the main agent does (bt-7).
-				const declared = discovery.checks;
-				const byId = new Map(declared.map((check) => [check.id, check]));
-				// A family word verify runs through its one derived owner seals that owner (FL-12).
-				const aliases = "familyAliases" in discovery ? discovery.familyAliases : undefined;
-				for (const [word, check] of aliases ?? []) byId.set(word, check);
-				const normalized = normalizeDispatchIntent(rawIntent, byId);
-				if (!normalized.ok)
-					return { ok: false, reason: normalized.reason, message: `${normalized.reason}: ${normalized.message}` };
-				// A sweep check judges one named run; host verification seals a fixed argv and has no run to append.
-				const perRun = normalized.intent.verification.find((entry) => byId.get(entry.check)?.runs !== undefined);
-				if (perRun !== undefined) {
-					return {
-						ok: false,
-						message: `verification_check_per_run: '${perRun.check}' judges one sweep run per call; run it on the main thread as verify(check="${perRun.check}/<run>").`,
-					};
-				}
-				// For a browser check, host verification would run its sealed argv, which is the dev server, not the check.
-				// Workers get browser checks at S7; until then the main thread's verify and a fleet loop's code check run it.
-				const browserCheck = normalized.intent.verification.find((entry) => byId.get(entry.check)?.kind === "browser");
-				if (browserCheck !== undefined) {
-					return {
-						ok: false,
-						message: `verification_check_browser: '${browserCheck.check}' is a browser check: host verification would run its sealed argv, which is the dev server, not the check, so a worker cannot verify with it (workers get browser checks at S7). Run it on the main thread as verify(check="${browserCheck.check}"), or in a fleet loop as a commands.yaml code check running 'pancode verifiers dry-run ${browserCheck.check}'.`,
-					};
-				}
-				announceDotWriteRoot(deps, rawIntent);
-				return {
-					ok: true,
-					intent: normalized.intent,
-					resolvedVerification: normalized.intent.verification.map((entry) => {
-						const check = byId.get(entry.check);
-						if (check === undefined) throw new Error(`resolved verification check '${entry.check}' disappeared`);
-						const checkRoot =
-							check.source.kind === "project-catalog" ? pancodeProjectRoot(workspaceRoot, "verifiers.yaml") : workspaceRoot;
-						return {
-							check: entry.check,
-							argv: [...check.command],
-							cwd: resolve(checkRoot, check.cwd),
-							timeoutMs: entry.timeoutMs,
-							// A judged check seals its kind, absolute file paths and the digest of
-							// each reference or baseline here. Host verification reads the file
-							// again at run time and fails the check when it no longer matches
-							// the digest, so a run that rewrites its own reference cannot pass.
-							...(check.kind !== "command" ? { kind: check.kind } : {}),
-							...(check.numeric !== undefined
-								? {
-										numeric: {
-											reference: resolve(checkRoot, check.numeric.reference),
-											tolerance: { ...check.numeric.tolerance },
-											referenceSha256: judgedFileSha256(readJudgedFile(resolve(checkRoot, check.numeric.reference))),
-											...(check.numeric.inputs !== undefined
-												? { inputs: check.numeric.inputs.map((input) => resolve(checkRoot, input)) }
-												: {}),
-											...(check.numeric.provenance !== undefined
-												? { provenance: check.numeric.provenance.map((probe) => [...probe]) }
-												: {}),
-											...(check.numeric.seed !== undefined ? { seed: { ...check.numeric.seed } } : {}),
-											...(check.numeric.repeat !== undefined ? { repeat: check.numeric.repeat } : {}),
-										},
-									}
-								: {}),
-							...(check.perf !== undefined
-								? {
-										perf: {
-											...(check.perf.budget !== undefined ? { budget: structuredClone(check.perf.budget) } : {}),
-											...(check.perf.baseline !== undefined
-												? {
-														baseline: resolve(checkRoot, check.perf.baseline),
-														baselineSha256: judgedFileSha256(readJudgedFile(resolve(checkRoot, check.perf.baseline))),
-													}
-												: {}),
-											...(check.perf.tolerance !== undefined ? { tolerance: { ...check.perf.tolerance } } : {}),
-										},
-									}
-								: {}),
-							...(check.reproduce !== undefined
-								? {
-										reproduce:
-											check.reproduce.compare.mode === "reference"
-												? {
-														spec: { ...structuredClone(check.reproduce), compare: { ...check.reproduce.compare } },
-														declaredCwd: check.cwd,
-														referenceSha256: judgedFileSha256(readJudgedFile(resolve(checkRoot, check.reproduce.compare.reference))),
-													}
-												: {
-														spec: { ...structuredClone(check.reproduce), compare: { ...check.reproduce.compare } },
-														declaredCwd: check.cwd,
-													},
-									}
-								: {}),
-						};
-					}),
-				};
-			},
+			resolveIntent: (rawIntent, cwd, externalReadRoot) =>
+				resolveDispatchIntent(deps, rawIntent, { sessionWorkspace, cwd, externalReadRoot }),
 		});
 	};
 	const trustExecution = (args: Record<string, unknown>, snapshot: DispatchExecutionSnapshot) => {
