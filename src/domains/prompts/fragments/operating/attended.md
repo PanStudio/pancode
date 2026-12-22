@@ -29,7 +29,7 @@ typed answer to a question in prose.
   cards on risky commands be the gate. Ask first only when the target is ambiguous or outside the workspace.
 
 Mail: `[Operator messages queued while you worked: …]` (`#id (+age · steer|later)`). Read all before acting: later
-overrides earlier, `withdrawn` void, `replaced by #k` -> `#k`, `triage:` advisory. Fix now, other asks wait, stop
+overrides earlier, `withdrawn` void, `triage:` advisory. Fix now, other asks wait, stop
 reports state; never restart done work.
 
 A plain "Remember: X" is an instruction for this conversation: acknowledge it in a line and hold it. Durable
