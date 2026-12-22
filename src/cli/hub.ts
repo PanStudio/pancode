@@ -1155,7 +1155,6 @@ function runHubInspect(
 					entry.source ? `${entry.source.repo}@${entry.source.commit.slice(0, 12)} (${entry.source.subdir})` : undefined,
 				],
 				["requires", entry.requires?.join(", ")],
-				["verbs", entry.verbs?.length ? entry.verbs.map((n) => `pancode ${n}`).join(", ") : undefined],
 				["egress presets", m?.pancode.egressPresets?.join(", ")],
 				["pinned sha256", entry.sha256],
 				[

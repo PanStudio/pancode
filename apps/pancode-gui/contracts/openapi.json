@@ -3248,12 +3248,6 @@
 													"plugin": {
 														"type": "string"
 													},
-													"verbs": {
-														"type": "array",
-														"items": {
-															"type": "string"
-														}
-													},
 													"version": {
 														"type": "string"
 													},
@@ -4956,12 +4950,6 @@
 													},
 													"plugin": {
 														"type": "string"
-													},
-													"verbs": {
-														"type": "array",
-														"items": {
-															"type": "string"
-														}
 													},
 													"version": {
 														"type": "string"

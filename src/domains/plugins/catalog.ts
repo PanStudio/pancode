@@ -548,7 +548,6 @@ const STRICT_ROW_FIELDS: ReadonlySet<string> = new Set([
 	"default",
 	"requires",
 	"plugin",
-	"verbs",
 	"provides",
 ]);
 const REQUIREMENT_REF_PATTERN = /^(?:skill|plugin|extension):[a-z0-9][a-z0-9.-]*$/u;
@@ -842,19 +841,6 @@ export function validateHubCatalog(
 		}
 		const serves =
 			item.kind === "extension" && typeof item.plugin === "string" && isPluginId(item.plugin) ? item.plugin : undefined;
-		if (
-			strict &&
-			item.verbs !== undefined &&
-			(item.kind !== "extension" ||
-				!Array.isArray(item.verbs) ||
-				item.verbs.some((verb) => typeof verb !== "string" || !/^[a-z][a-z0-9-]*$/u.test(verb)))
-		) {
-			diagnostics.push(`The hub index verbs invalid for ${item.kind}:${item.name}`);
-		}
-		const verbs =
-			item.kind === "extension" && Array.isArray(item.verbs)
-				? item.verbs.filter((verb): verb is string => typeof verb === "string" && /^[a-z][a-z0-9-]*$/u.test(verb))
-				: [];
 		const publisher =
 			typeof item.publisher === "string"
 				? item.publisher
@@ -891,7 +877,6 @@ export function validateHubCatalog(
 					: {}),
 				...(Array.isArray(item.requires) ? { requires: item.requires as HubRequirementRef[] } : {}),
 				...(serves ? { plugin: serves } : {}),
-				...(verbs.length > 0 ? { verbs } : {}),
 				...(provides ? { provides } : {}),
 				index: path.resolve(file),
 			},

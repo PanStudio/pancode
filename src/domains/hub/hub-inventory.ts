@@ -122,8 +122,6 @@ export interface HubPackRecord {
 	license?: string;
 	/** Extension rows only: the plugin name this extension serves. */
 	plugin?: string;
-	/** Extension rows only: top-level CLI verbs declared by the extension. */
-	verbs?: string[];
 	version?: string;
 	sha256?: string;
 	sourceUrl: string;
@@ -1171,7 +1169,6 @@ function readHubInventoryInPass(options: HubInventoryOptions): HubInventory {
 				...(entry.publisher ? { publisher: entry.publisher } : {}),
 				...(entry.license ? { license: entry.license } : {}),
 				...(entry.plugin ? { plugin: entry.plugin } : {}),
-				...(entry.verbs?.length ? { verbs: entry.verbs } : {}),
 				...(entry.version ? { version: entry.version } : {}),
 				...(entry.sha256 ? { sha256: entry.sha256 } : {}),
 				sourceUrl: entry.sourceUrl,

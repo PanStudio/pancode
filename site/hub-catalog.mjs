@@ -142,7 +142,6 @@ export async function deriveCatalog(indexFile = defaultIndex) {
 				...(paired ? { paired } : {}),
 				...(row.requires?.length ? { requires: row.requires } : {}),
 				...(provides ? { provides } : {}),
-				...(row.verbs?.length ? { verbs: row.verbs } : {}),
 				...(row.envelopeDigest ? { envelopeDigest: row.envelopeDigest } : {}),
 				...(row.mcpDigest ? { mcpDigest: row.mcpDigest } : {}),
 				sha256: row.sha256,

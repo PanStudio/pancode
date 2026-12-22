@@ -144,7 +144,6 @@ export function packageDetailFacts(pkg: HubPack, index: CompanionIndex): Package
 		...(pkg.license ? [{ label: "License", value: pkg.license }] : []),
 		{ label: "Byte origin", value: originLabel(pkg.origin) },
 		{ label: "Source", value: pkg.sourceUrl, code: true },
-		...(pkg.verbs?.length ? [{ label: "CLI verbs", value: pkg.verbs.map((name) => `pancode ${name}`).join(", ") }] : []),
 		...hubCompanionNotes(pkg, index).map((pair) => ({ label: "Companion", value: pair.note })),
 		{ label: "Requires", value: pkg.requires?.length ? pkg.requires.join(", ") : "None" },
 		{
@@ -289,7 +288,6 @@ function packSearchText(pkg: HubPack): string {
 		pkg.publisher ?? "",
 		pkg.tier ?? "",
 		pkg.plugin ?? "",
-		...(pkg.verbs ?? []),
 		...hubLineageSearchTerms(pkg.lineage),
 		pkg.sourceUrl,
 		originLabel(pkg.origin),
