@@ -142,7 +142,7 @@
     "versionScope": "0.9.13",
     "interfaces": ["Terminal"],
     "source": "fleets-and-local-models.md",
-    "guides": ["guide/fleet-dispatch.md", "guide/configuration-and-connections.md", "guide/research-and-arena.md"]
+    "guides": ["guide/fleet-dispatch.md", "guide/configuration-and-connections.md", "guide/arena-and-climb.md"]
   },
   {
     "slug": "scientific-and-hpc-workflows",

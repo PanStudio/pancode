@@ -360,17 +360,19 @@
     ]
   },
   {
-    "path": "guide/research-and-arena.md",
+    "path": "guide/arena-and-climb.md",
     "source": "docs/guide/research-and-arena.md",
-    "title": "Climb a metric, compare models",
+    "title": "Arena and climb",
     "group": "Everyday use",
-    "excerpt": "Improve a measured number with verified research campaigns, and compare models blind in the arena.",
-    "summary": "research-and-arena.md",
+    "excerpt": "Give several models one task and vote blind, or improve one measured number and keep only real gains.",
+    "description": "Compare models on your own code with /arena and a blind vote, or improve one measured number round by round with /climb and keep only real gains.",
+    "summary": "arena-and-climb.md",
     "headings": [
+      "Declare the checks",
+      "Compare models blind",
       "Improve a number, and keep only real gains",
-      "Budgets and stopping",
-      "Where results go",
-      "Compare models blind"
+      "Limits, cancel and resume",
+      "Take the result"
     ]
   },
   {

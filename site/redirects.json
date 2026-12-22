@@ -48,5 +48,7 @@
 	"/docs/guide/slurm.html": "/docs/guide/hpc-clusters.html",
 	"/tutorials/submit-a-slurm-job.html": "/docs/guide/hpc-clusters.html",
 	"/tutorials/work-from-a-laptop-with-remote-workers.html": "/tutorials/run-workers-on-another-machine.html",
+	"/docs/guide/research-and-arena.html": "/docs/guide/arena-and-climb.html",
+	"/tutorials/run-a-research-campaign-and-a-blind-arena.html": "/docs/guide/arena-and-climb.html",
 	"/docs/guide/configuration-and-targets.html": "/docs/guide/configuration-and-connections.html"
 }

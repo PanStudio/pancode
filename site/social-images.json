@@ -22,13 +22,6 @@
 			"height": 630,
 			"sha256": "0339a1a9788297d3868efcaad562d6b59aa1871404e0468f07909dc530b1364b"
 		},
-		"cli-arena": {
-			"source": "assets/guides/cli-arena.png",
-			"path": "assets/social/cli-arena.png",
-			"width": 1200,
-			"height": 630,
-			"sha256": "6c5f627efb6d922adea2c0dd324c34d0c494a51584ac2a131c4814ee544957c1"
-		},
 		"cli-data-analytics-setup": {
 			"source": "assets/guides/cli-data-analytics-setup.png",
 			"path": "assets/social/cli-data-analytics-setup.png",

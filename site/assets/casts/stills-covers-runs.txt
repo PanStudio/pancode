@@ -1,4 +1,4 @@
-Recorded run and arena
+Recorded run
 Recorded with PanCode 0.9.9-rc.1. Each section is the terminal screen at that moment.
 
 == cli-recorded-run
@@ -16,48 +16,4 @@ Recording manifest (relative to PanCode state): runs/mnuvncbzf6bl/recording.json
 run           started   role   outcome    state     task                                      tags
 mnuvncbzf6bl  21:52:21  coder  succeeded  assessed  Say which file holds the Kelvin convers…  no-validation
 1 run
-~/projects/calibration-lab $
-
-== cli-arena
-
-   final:
-    Done on all three clauses; one pre-existing defect surfaced that I deliberately did not touch because fixing it would change an answer.
-
-    **Actions:** added two comment lines above `CELSIUS_KELVIN_OFFSET` in temperature.mjs explaining why the offset is 273.15 (0 °C ≡ 273.15 K, so K = C ± 273.15), which documents both Kelvin functions at once; ran the declared `test` check before and after; confirmed via git diff that nothing executable changed.
-
-    **Results:**
-    - *Clearer*: comment-only clarification now states what the constant means instead of leaving a bare magic number behind both conversions.
-    - *No answer changes*: diff is 2 inserted comment lines, zero code edits (git diff above); test profile identical before and after — same 6 pass / 1 fail on HEAD vs post-edit.
-    - *Minimal*: one file touched, two lines added.
-
-    **Left open:** the failing "absolute zero" test predates my change: `kelvinToCelsius` guards with `kelvin <= 0` (temperature.mjs line 24) and throws for exactly 0 K, while calibration.test.mjs expects `-273.15`. The message even says "below absolute zero" for a value equal to it. Fixing means either loosening the guard or changing what counts as valid input — both change answers, so I left it for your call: relax `<=` to `<`, drop that assertion from the test, and correct the wording of the error while you're at it if 0 K stays rejected.
-   diff (real contender A diff; full diff via `pancode arena show 20261211-035239-3a7e --json`):
-    diff --git a/temperature.mjs b/temperature.mjs
-    index 57b48fa..1016fb6 100644
-    --- a/temperature.mjs
-    +++ b/temperature.mjs
-    @@ -1,3 +1,5 @@
-    +// Offset between the Celsius and Kelvin scales: water freezes at 0 °C, which is 273.15 K.
-    +// So a reading in one scale equals the other plus or minus this offset (K = C + 273.15).
-     const CELSIUS_KELVIN_OFFSET = 273.15;
-     const ABSOLUTE_ZERO_C = -273.15;
-     const ABSOLUTE_ZERO_F = -459.67;
-
-── B ── done  exit 0  turns 7  tools 8 (1 errors)  writes 1  blocks 0  diff 1 file(s) +2 -1
-   final:
-    Done, with one caveat worth naming: the test suite was failing before I touched anything, and the failure is the unclear line itself.
-
-    The Kelvin conversion in `kelvinToCelsius` (temperature.mjs:22) guarded with `kelvin <= 0` while the error message says "below absolute zero (0 K)". At exactly 0 K that guard threw a RangeError, but the test "absolute zero: 0 K = -273.15°C" expects `kelvinToCelsius(0)` to return -273.15, and `celsiusToKelvin` accepts its own absolute-zero input (`celsius < ABSOLUTE_ZERO_C`, strict). So the `<` was the odd one out: the clearest reading of the code is that 0 K is valid and only negative Kelvin is rejected, which is also how the Kelvin scale is defined.
-
-    I changed `kelvin <= 0` to `kelvin < 0` and added a one-line comment saying why 0 K passes. That's the whole diff. All 7 tests pass now (`verify check=test`); before the change, 6 of 7 passed and the absolute-zero test failed with that RangeError.
-
-    One honest note on "without changing any answer": strictly, the boundary case did change, from throwing to returning -273.15. Every input the tests treat as valid keeps its exact answer. If instead you consider the old throw behavior intended, then the tests, the error text and the comment would all need updating rather than the code, and I'd want your call first.
-   diff (real contender B diff; full diff via `pancode arena show 20261211-035239-3a7e --json`):
-    diff --git a/temperature.mjs b/temperature.mjs
-    index 57b48fa..cb7f556 100644
-    --- a/temperature.mjs
-    +++ b/temperature.mjs
-    @@ -18,7 +18,8 @@ export function celsiusToKelvin(celsius) {
-
-     export function kelvinToCelsius(kelvin) {
 ~/projects/calibration-lab $

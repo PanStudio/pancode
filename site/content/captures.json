@@ -609,19 +609,6 @@
 			"capturedAt": "2026-12-11",
 			"source": "PanCode 0.9.9-rc.1 installed on PATH, recorded by site/capture/run.mjs (scenario stills-covers-runs) in a fresh profile: home /home/researcher, host lab, 120x60 terminal, asciinema v2, idle capped at 1s. Environment: PANCODE_REDUCE_MOTION=1. Settings: safety: { sandboxUnconfinedLocalWorkers: true }. Chat: Qwen 4 35B on local AI (connection local, runtime litellm). Still at the \"cli-recorded-run\" marker, rows 1-17, rendered by the site's player at 2x."
 		},
-		"cli-arena": {
-			"image": "assets/guides/cli-arena.webp",
-			"original": "assets/guides/cli-arena.png",
-			"width": 2268,
-			"height": 2024,
-			"label": "Blind arena",
-			"alt": "Terminal output from PanCode 0.9.9 showing a blind arena match via pancode arena show with contenders labelled A and B and their diffs before voting.",
-			"caption": "A blind arena match on local AI: two answers labelled A and B, with their diffs, before anyone votes.",
-			"interface": "Terminal",
-			"version": "0.9.9",
-			"capturedAt": "2026-12-11",
-			"source": "PanCode 0.9.9-rc.1 installed on PATH, recorded by site/capture/run.mjs (scenario stills-covers-runs) in a fresh profile: home /home/researcher, host lab, 120x60 terminal, asciinema v2, idle capped at 1s. Environment: PANCODE_REDUCE_MOTION=1. Settings: safety: { sandboxUnconfinedLocalWorkers: true }. Chat: Qwen 4 35B on local AI (connection local, runtime litellm). Still at the \"cli-arena\" marker, rows 1-49, rendered by the site's player at 2x."
-		},
 		"cli-hub-list-plugin": {
 			"image": "assets/guides/cli-hub-list-plugin.webp",
 			"original": "assets/guides/cli-hub-list-plugin.png",
