@@ -392,9 +392,9 @@ entries:
       - add an extension hook
       - create an extension workspace
       - debug extension reload
-    version: 0.1.14
+    version: 0.1.15
     sourceUrl: packs/skills/meta/extension-authoring
-    sha256: ec5d1f104383a89b2dbda2636a4ae2cf7607228f18a1cf9ad5532a9ba66ff7bc
+    sha256: 98a77eb55d6e16e35fa99a6523b9e330dda01963e094878ab3f28dbffc18d532
     license: LicenseRef-PanCode-1.0
     tier: core
     provides:

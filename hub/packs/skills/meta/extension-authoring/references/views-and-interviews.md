@@ -102,5 +102,4 @@ help); `choice` names option labels, not values. A scripted step arrives with
 entry); a live answer has no `scripted`, so decide whether a scripted answer
 counts as the author's. A question the file does not script cancels the step
 with reason `unscripted` and ends the run. A parked tool result also carries
-`scripted` by step, and its details record the checkpoint ids asked, which
-`pancode campaign run` counts as gates reached.
+`scripted` by step, and its details record the checkpoint ids asked.

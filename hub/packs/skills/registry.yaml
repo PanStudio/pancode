@@ -73,7 +73,7 @@ skills:
   # ── meta ──
   - name: extension-authoring
     path: meta/extension-authoring
-    version: 0.1.14
+    version: 0.1.15
     sha256: 98428e0f008e67b74bfb7217779983b2514c732f4b4104907d21db467f5ca109
   - name: find-skills
     path: meta/find-skills
