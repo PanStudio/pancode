@@ -8,34 +8,11 @@ import { pluginSnapshotFor, withPluginDiscoveryPass } from "../plugins/index.js"
 import type { AgentsContract } from "./contract.js";
 import type { AgentRecipe } from "./recipe.js";
 import { discoverAgentRecipes, type SkillCatalogLoader } from "./registry.js";
-import { type AgentSpec, normalizeAgentSpec } from "./spec.js";
+import { type AgentSpec, externalDelegationSpec, normalizeAgentSpec } from "./spec.js";
 
 export interface AgentsBundleOptions {
 	/** Skill catalog reader from the resources domain, which loads after agents. */
 	loadSkills: SkillCatalogLoader;
-}
-
-function externalDelegationSpec(agent: { id: string; command: string; args?: ReadonlyArray<string> }): AgentSpec {
-	return {
-		version: 1,
-		id: agent.id,
-		name: agent.id,
-		description: `External ACP delegation agent: ${agent.command} ${(agent.args ?? []).join(" ")}`,
-		source: "custom",
-		filepath: "settings.yaml",
-		tools: [],
-		toolRequirements: { required: [], optional: [] },
-		category: "explore",
-		capabilityClass: "orchestration",
-		latencyClass: "deep",
-		projectContextTier: "none",
-		audience: "custom",
-		tags: ["delegation", "acp"],
-		skills: [],
-		resultContract: { kind: "external-delegation" },
-		budget: { toolCalls: 1, synthesis: false },
-		body: "External ACP delegation.",
-	};
 }
 
 export function createAgentsBundle(

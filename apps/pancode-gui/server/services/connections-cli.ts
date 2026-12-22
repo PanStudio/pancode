@@ -8,13 +8,11 @@ import {
 	ACP_CONNECTIONS_PROBE_METHOD,
 	ACP_MODELS_LIST_METHOD,
 	ACP_ROUTES_GET_METHOD,
-	ACP_ROUTES_SET_METHOD,
 	ACP_TRUNCATED_META_KEY,
 	AcpConnectionList,
 	AcpConnectionProbe,
 	AcpModelsListResult,
 	AcpRoutesGetResult,
-	type AcpRoutesSetParams,
 } from "../../contracts/wire.js";
 import type { AcpClient } from "../acp/client.js";
 import { missingComponentRemedy } from "../acp/error-model.js";
@@ -227,23 +225,5 @@ export class ConnectionsService {
 		if (!Value.Check(Routing, result))
 			throw new AppProblem("operation_failed", "PanCode returned an invalid routing projection.");
 		return result;
-	}
-	async setRoute(
-		workspaceId: string | null,
-		body: AcpRoutesSetParams,
-		signal?: AbortSignal,
-	): Promise<AcpRoutesGetResult> {
-		return this.control(
-			workspaceId,
-			async (client) => {
-				if (!client.capabilities.routes?.set)
-					throw new AppProblem("unsupported", "This PanCode build does not support editing routes over ACP.");
-				const raw = Value.Clean(AcpRoutesGetResult, await client.request(ACP_ROUTES_SET_METHOD, body));
-				if (!Value.Check(AcpRoutesGetResult, raw))
-					throw new AppProblem("upstream_acp", "PanCode returned an invalid routes table.");
-				return raw;
-			},
-			signal,
-		);
 	}
 }

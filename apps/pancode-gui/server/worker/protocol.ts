@@ -19,6 +19,7 @@ import type { Program } from "../../contracts/programs.js";
 import type { SettingWrite } from "../../contracts/settings-controls.js";
 import type { TelemetryRequest } from "../../contracts/telemetry.js";
 import type { TraceRequest } from "../../contracts/traces.js";
+import type { AcpRoutesSetParams } from "../../contracts/wire.js";
 
 export type WorkerKind = "reads" | "ops";
 export type WorkerSettings = {
@@ -62,6 +63,7 @@ export interface Methods {
 	"sessions.transcript": { params: { cwd: string; id: string }; result: unknown };
 	"settings.read": { params: { cwd?: string }; result: unknown };
 	"routing.read": { params: { cwd?: string }; result: unknown };
+	"routing.write": { params: { cwd?: string; request: AcpRoutesSetParams }; result: unknown };
 	"settings.controls": { params: { cwd?: string }; result: unknown };
 	"settings.write": { params: { cwd?: string; write: SettingWrite }; result: unknown };
 	"config.graph": { params: { cwd: string }; result: unknown };

@@ -324,6 +324,34 @@ export function agentSpecFingerprint(spec: AgentSpec): string {
 	return sha256Hex(payload);
 }
 
+/** An external ACP agent the settings name, as the fleet lists it beside the recipes. */
+export function externalDelegationSpec(agent: {
+	id: string;
+	command: string;
+	args?: ReadonlyArray<string>;
+}): AgentSpec {
+	return {
+		version: 1,
+		id: agent.id,
+		name: agent.id,
+		description: `External ACP delegation agent: ${agent.command} ${(agent.args ?? []).join(" ")}`,
+		source: "custom",
+		filepath: "settings.yaml",
+		tools: [],
+		toolRequirements: { required: [], optional: [] },
+		category: "explore",
+		capabilityClass: "orchestration",
+		latencyClass: "deep",
+		projectContextTier: "none",
+		audience: "custom",
+		tags: ["delegation", "acp"],
+		skills: [],
+		resultContract: { kind: "external-delegation" },
+		budget: { toolCalls: 1, synthesis: false },
+		body: "External ACP delegation.",
+	};
+}
+
 export function isUserVisibleAgent(spec: AgentSpec): boolean {
 	return spec.audience === "base" || spec.audience === "custom";
 }

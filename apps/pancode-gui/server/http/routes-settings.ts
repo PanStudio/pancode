@@ -10,6 +10,8 @@ export function settingsRoutes(app: Hono, hub: EventHub, settings: SettingsServi
 	register(app, hub, routes.settingsReport, ({ query }) => settings.settings(query.workspace));
 	register(app, hub, routes.settingsControls, ({ query }) => settings.controls(query.workspace));
 	register(app, hub, routes.writeSetting, ({ query, body }) => settings.write(query.workspace, body));
+	register(app, hub, routes.setRoute, ({ params, body }) => settings.writeRouting(params.id, body));
+	register(app, hub, routes.userSetRoute, ({ body }) => settings.writeRouting(null, body));
 	register(app, hub, routes.configGraph, ({ params }) => settings.graph(params.id));
 	register(app, hub, routes.userConfigGraph, () => settings.graph(null));
 }

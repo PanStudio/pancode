@@ -44,6 +44,8 @@ const httpModules = new Map([
 	["src/core/bounded-file.ts", new Set(["readBoundedFile"])],
 	// The exact loaded build, so a remote host's GUI is driven by this client only when both builds agree.
 	["src/core/build-info.ts", new Set(["runningBuildId"])],
+	// The server and its ops worker mark themselves, so the trust rule tells an agent's start from the operator's.
+	["src/core/agent-environment.ts", new Set(["markPancodeAgentProcess", "relaunchPancodeProcessEnv"])],
 	["src/acp/transport.ts", new Set(["createStdioTransport", "AcpJsonRpcTransport"])],
 	["src/acp/errors.ts", new Set(["AcpTimeoutError", "AcpProtocolError"])],
 	...acpWireTypes.map((path) => [path, new Set(["*"])] as const),
@@ -146,6 +148,8 @@ const adapters = new Set([
 	"src/core/views/keyboard-actions.ts",
 	sharedJobs,
 	"src/core/route-layers.ts",
+	// A folder save asks the terminal's own trust rule before it touches the folder.
+	"src/core/workspace-trust.ts",
 	"src/core/route-rows.ts",
 	"src/core/routes.ts",
 	"src/domains/agents/index.ts",

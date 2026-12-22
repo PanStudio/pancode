@@ -10,7 +10,10 @@
 import {
 	type RouteSettingsView,
 	type RouteTableRaw,
+	type RouteWriteValue,
 	routeLayersOf,
+	type SetRouteOptions,
+	setRoute,
 	setRoutes,
 	type WritableRouteScope,
 } from "./route-layers.js";
@@ -429,11 +432,47 @@ export const jobSavedWords = (
 ];
 
 /** Drop the pins of `jobs` at one level in one write, and say which. */
-export function clearJobs(settings: RouteSettingsView, jobs: ReadonlyArray<JobRow>, scope: WritableRouteScope): string {
+export function clearJobs(
+	settings: RouteSettingsView,
+	jobs: ReadonlyArray<JobRow>,
+	scope: WritableRouteScope,
+	options: SetRouteOptions = {},
+): string {
 	const pinned = [...new Set(jobs.flatMap((job) => jobPinsAt(settings, job, scope).map(([key]) => key)))];
 	if (pinned.length === 0) throw new Error(`nothing pins ${jobNames(jobs)} ${levelWords(scope)}`);
-	setRoutes(scope, Object.fromEntries(pinned.map((key) => [key, null])));
+	setRoutes(scope, Object.fromEntries(pinned.map((key) => [key, null])), options);
 	return `${jobNames(jobs)}: cleared ${pinned.join(", ")} ${levelWords(scope)}`;
+}
+
+type ReadJobs = () => { readonly settings: RouteSettingsView; readonly table: JobTable };
+interface JobsWrite {
+	readonly jobs: ReadonlyArray<string>;
+	readonly entry: string | null;
+	readonly scope: JobLevel;
+}
+
+/**
+ * What a client's routes write does, over ACP and in the web server: one model for several jobs, or one route key,
+ * where a write outside the session also drops the session's pin of it. Null when there is no job outcome to say.
+ */
+export function writeRoutes(
+	read: ReadJobs,
+	request: JobsWrite | { readonly role: string; readonly entry: RouteWriteValue; readonly scope: WritableRouteScope },
+	options: SetRouteOptions = {},
+): { readonly text: string; readonly shadowed: boolean } | null {
+	if ("jobs" in request) {
+		const { facts, shadowed } = saveJobs(read, request, options);
+		return { text: facts.join(" · "), shadowed };
+	}
+	setRoute(request.scope, request.role, request.entry, options);
+	if (request.scope !== "session") {
+		try {
+			setRoute("session", request.role, null);
+		} catch {
+			// Outside a running session there is no session writer and no session pin.
+		}
+	}
+	return null;
 }
 
 /**
@@ -442,16 +481,16 @@ export function clearJobs(settings: RouteSettingsView, jobs: ReadonlyArray<JobRo
  * decides some jobs, and the first fact says which.
  */
 export function saveJobs(
-	read: () => { readonly settings: RouteSettingsView; readonly table: JobTable },
-	request: { readonly jobs: ReadonlyArray<string>; readonly entry: string | null; readonly scope: JobLevel },
+	read: ReadJobs,
+	{ jobs: ids, entry, scope }: JobsWrite,
+	options: SetRouteOptions = {},
 ): { readonly facts: ReadonlyArray<string>; readonly shadowed: boolean } {
-	const { scope, entry } = request;
 	const { settings, table } = read();
-	const jobs = jobsById(table, request.jobs);
-	if (entry === null) return { facts: [clearJobs(settings, jobs, scope)], shadowed: false };
+	const jobs = jobsById(table, ids);
+	if (entry === null) return { facts: [clearJobs(settings, jobs, scope, options)], shadowed: false };
 	const plan = planJobSave(settings, jobs, entry, scope);
-	setRoutes(scope, plan.routes);
-	if (Object.keys(plan.sessionClears).length > 0) setRoutes("session", plan.sessionClears);
+	setRoutes(scope, plan.routes, options);
+	if (Object.keys(plan.sessionClears).length > 0) setRoutes("session", plan.sessionClears, options);
 	const saved = jobSavedWords(jobs, entry, scope, plan.replaced);
 	const target = parseRouteTarget(entry);
 	const shadow =
