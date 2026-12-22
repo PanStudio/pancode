@@ -415,7 +415,10 @@ async function runRounds(
 		stop =
 			typeof gain !== "string"
 				? { ...stop, gain }
-				: { reason: cut ?? stop.reason, detail: `its final gain was not measured: ${cut ?? gain}`.slice(0, 400) };
+				: {
+						reason: cut ?? stop.reason,
+						detail: `its final gain was not measured: ${cut !== null ? "the contest ended first" : gain}`.slice(0, 400),
+					};
 	}
 	await note({ act: "stop", ...stop, spentUsd: spent() });
 	report(
