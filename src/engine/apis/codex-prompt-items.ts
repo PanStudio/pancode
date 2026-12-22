@@ -13,9 +13,10 @@ const namespaced = (tools: unknown[]): Payload[] => [{ type: "namespace", name: 
  *
  * Pi 1.11.0 already sends the system prompt as the first developer input item and, on models with `additional_tools`,
  * the initial tools as an item at the head of the input, both without a namespace. The Responses API never carries
- * top-level `tools` across `previous_response_id`, so the models Pi still gives top-level tools (gpt-5.4, gpt-5.5)
- * get them moved into a leading item as well: Pi's WebSocket continuation diffs the full body against the last one
- * and sends only the input past the stored prefix, so a leading item reaches the server once per connection.
+ * top-level `tools` across `previous_response_id`, so a model Pi still gives top-level tools (an id outside its
+ * catalog, which declares `supportsAdditionalTools` on every Codex model it lists) gets them moved into a leading item
+ * as well: Pi's WebSocket continuation diffs the full body against the last one and sends only the input past the
+ * stored prefix, so a leading item reaches the server once per connection.
  *
  * Measured on gpt-6-luna, 2026-10-30 (#423): the backend reuses its cache at item granularity and pays a changed
  * leading item in full from its first byte, which is why the session prompt stays frozen and posture, memory and

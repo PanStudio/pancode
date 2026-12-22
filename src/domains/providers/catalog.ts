@@ -265,9 +265,8 @@ export function capabilitiesFromCatalogModel(
 export function catalogThinkingLevelsForRuntime(
 	runtimeId: string,
 	wireModelId: string,
-	connection?: ConnectionIdentity,
 ): ReadonlyArray<ThinkingLevel> | undefined {
-	const model = getCatalogModelForRuntime(runtimeId, wireModelId, connection);
+	const model = getCatalogModelForRuntime(runtimeId, wireModelId);
 	return model ? (getEngineSupportedThinkingLevels(model) as ThinkingLevel[]) : undefined;
 }
 
