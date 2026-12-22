@@ -718,7 +718,7 @@ export function prepareBackgroundMemoryRoute(
 						const fits =
 							model.contextWindow > 0
 								? inputTokens + request.maxTokens + 64 <= model.contextWindow
-								: refined.runtimeTier === "cloud";
+								: refined.runtimeTier === "cloud" || refined.runtimeTier === "subscription";
 						if (!fits) throw new TaskMemoryBudgetSkipError("time_budget");
 					}
 					const sideAuth = await resolveSideCallAuth(
