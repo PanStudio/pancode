@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 /** The ACP server's session configuration: modes, trust, config options, models, safe settings, and connections. */
 
+import { Value } from "typebox/value";
 import { readLayeredSettings } from "../core/settings-layers.js";
 import { isRecord } from "../core/type-guards.js";
 import type { ThinkingLevel } from "../core/views/thinking-levels.js";
@@ -60,9 +61,10 @@ import type {
 	AcpPickerRow,
 	AcpRouteEntryValue,
 	AcpRouteScope,
+	AcpRoutesGetResult,
 	AcpSafeSettingsPatch,
 } from "./types-settings.js";
-import { ACP_ROUTE_SCOPES, ACP_SAFE_SETTINGS_KEYS } from "./types-settings.js";
+import { ACP_ROUTE_SCOPES, ACP_SAFE_SETTINGS_KEYS, AcpRoutesSetParams } from "./types-settings.js";
 import { utf8Bytes } from "./wire-text.js";
 
 function refuseYolo(options: PancodeAcpServerOptions, level: AutonomyLevel): void {
@@ -368,11 +370,40 @@ export function createAcpServerConfig(scope: AcpServerScope) {
 		return options.routes.get();
 	});
 
-	options.transport.onRequest(ACP_ROUTES_SET_METHOD, (params) => {
-		scope.guards.requireInitialized();
-		const request = assertParamKeys(params, new Set(["role", "entry", "scope"]));
+	/** Write routes and, when the write can move the main chat, report the bound session's new route. */
+	const applyRoutes = (request: AcpRoutesSetParams, movesMain: boolean): AcpRoutesGetResult => {
 		if (options.routes === undefined) {
 			throw new AcpRequestError(-32601, "method not found", { code: "method_not_found" });
+		}
+		try {
+			const updated = options.routes.set(request, scope.handshake.clientSurface);
+			const session = scope.boundSessionId === null ? undefined : scope.sessions.get(scope.boundSessionId);
+			if (session && movesMain) {
+				const mainRow = updated.rows.find((row) => row.role === "main");
+				session.connection = mainRow?.target?.connection ?? null;
+				session.model = mainRow?.target?.model ?? null;
+				session.thinkingLevel = mainRow?.target?.thinkingLevel ?? "off";
+				notifyConfigOptions(session);
+			}
+			return updated;
+		} catch (error) {
+			throw new AcpRequestError(-32602, error instanceof Error ? error.message : String(error), {
+				code: "invalid_params",
+			});
+		}
+	};
+
+	options.transport.onRequest(ACP_ROUTES_SET_METHOD, (params) => {
+		scope.guards.requireInitialized();
+		const request = assertParamKeys(params, new Set(["role", "jobs", "entry", "scope"]));
+		if (options.routes === undefined) {
+			throw new AcpRequestError(-32601, "method not found", { code: "method_not_found" });
+		}
+		if (request.jobs !== undefined) {
+			if (!Value.Check(AcpRoutesSetParams, request)) {
+				throw new AcpRequestError(-32602, "invalid jobs, entry or scope", { code: "invalid_params" });
+			}
+			return applyRoutes(request, "jobs" in request && request.jobs.includes("main"));
 		}
 		const role = requireBoundedClientString(request.role, "role", 128);
 		const targetScope = request.scope;
@@ -410,25 +441,10 @@ export function createAcpServerConfig(scope: AcpServerScope) {
 		if (!entryOk) {
 			throw new AcpRequestError(-32602, "invalid route entry", { code: "invalid_params" });
 		}
-		try {
-			const updated = options.routes.set(
-				{ role, entry: entry as AcpRouteEntryValue, scope: targetScope as AcpRouteScope },
-				scope.handshake.clientSurface,
-			);
-			const session = scope.boundSessionId === null ? undefined : scope.sessions.get(scope.boundSessionId);
-			if (session && (role === "main" || role === "use")) {
-				const mainRow = updated.rows.find((row) => row.role === "main");
-				session.connection = mainRow?.target?.connection ?? null;
-				session.model = mainRow?.target?.model ?? null;
-				session.thinkingLevel = mainRow?.target?.thinkingLevel ?? "off";
-				notifyConfigOptions(session);
-			}
-			return updated;
-		} catch (error) {
-			throw new AcpRequestError(-32602, error instanceof Error ? error.message : String(error), {
-				code: "invalid_params",
-			});
-		}
+		return applyRoutes(
+			{ role, entry: entry as AcpRouteEntryValue, scope: targetScope as AcpRouteScope },
+			role === "main" || role === "use",
+		);
 	});
 
 	options.transport.onRequest(ACP_CONNECTIONS_LIST_METHOD, (params): AcpConnectionList => {
@@ -490,7 +506,7 @@ export function createAcpServerConfig(scope: AcpServerScope) {
 
 	options.transport.onRequest(ACP_MODELS_LIST_METHOD, (params): AcpModelsListResult => {
 		scope.guards.requireInitialized();
-		assertParamKeys(params, new Set());
+		const forJobs = assertParamKeys(params, new Set(["jobs"])).jobs === true;
 		if (options.providers === undefined) {
 			throw new AcpRequestError(-32601, "method not found", { code: "method_not_found" });
 		}
@@ -503,12 +519,18 @@ export function createAcpServerConfig(scope: AcpServerScope) {
 						thinkingLevel: session.thinkingLevel,
 					}
 				: undefined;
-		const settings = readLayeredSettings(scope.canonicalCwd).settings;
-		const sourceRows = pickerRows({
-			settings,
-			providers: options.providers,
-			...(activeTarget !== undefined ? { activeTarget } : {}),
-		});
+		const suited = forJobs ? options.routes?.models() : undefined;
+		const sourceRows =
+			suited?.rows ??
+			pickerRows({
+				settings: readLayeredSettings(scope.canonicalCwd).settings,
+				providers: options.providers,
+				...(activeTarget !== undefined ? { activeTarget } : {}),
+			});
+		// Each different fit crosses once: a job says it for every model, and most say the same few things.
+		const fits: NonNullable<AcpModelsListResult["fits"]> = [];
+		const fitIndex = new Map<string, number>();
+		const jobFits: Record<string, number[]> = Object.fromEntries((suited?.jobIds ?? []).map((id) => [id, []]));
 		const rows: AcpPickerRow[] = [];
 		let truncated = false;
 		// Budget whole rows incrementally against the JSON-RPC line ceiling, matching `_pancode/connections/list` (#61).
@@ -520,19 +542,32 @@ export function createAcpServerConfig(scope: AcpServerScope) {
 				truncated = true;
 				break;
 			}
-			const rowBytes = utf8Bytes(JSON.stringify(projected));
+			const rated = Object.keys(jobFits).map((id) => {
+				const fit = suited?.fitOf(id, row);
+				const rank = fit === undefined || !Number.isFinite(fit.rank) ? null : fit.rank;
+				return { id, fit: { reason: (fit?.reason ?? "").slice(0, 512), rank } };
+			});
+			const fresh = new Set(rated.map(({ fit }) => JSON.stringify(fit)).filter((text) => !fitIndex.has(text)));
+			// Five bytes hold one index of up to four digits and its comma.
+			const rowBytes = utf8Bytes(`${JSON.stringify(projected)}${[...fresh].join(",")}`) + rated.length * 5;
 			const separatorBytes = rows.length > 0 ? 1 : 0;
 			if (budgetBytes + separatorBytes + rowBytes > ACP_MAX_CONNECTION_LIST_RESULT_BYTES) {
 				truncated = true;
 				break;
 			}
 			rows.push(projected);
+			for (const { id, fit } of rated) {
+				const text = JSON.stringify(fit);
+				const index = fitIndex.get(text) ?? fits.push(fit) - 1;
+				fitIndex.set(text, index);
+				jobFits[id]?.push(index);
+			}
 			budgetBytes += separatorBytes + rowBytes;
 		}
 		if (session !== undefined && projection(session) !== notified.get(session)) {
 			notifyConfigOptions(session);
 		}
-		return { rows, truncated };
+		return { rows, truncated, ...(suited !== undefined ? { fits, jobFits } : {}) };
 	});
 
 	options.transport.onRequest(ACP_CONNECTIONS_PROBE_METHOD, async (params): Promise<AcpConnectionProbe> => {

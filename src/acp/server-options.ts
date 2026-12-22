@@ -16,6 +16,7 @@ import type { AttachRole } from "../domains/attach/protocol.js";
 import type { StartupHint } from "../domains/context/contract.js";
 import type { McpElicitationHost } from "../domains/mcp/index.js";
 import type { ProvidersContract } from "../domains/providers/contract.js";
+import type { JobPickerRows } from "../domains/providers/index.js";
 import type { AutonomyStatus } from "../domains/safety/autonomy-window.js";
 import type { ContextLedger } from "../domains/session/context-ledger.js";
 import type { SessionContract } from "../domains/session/contract.js";
@@ -45,7 +46,7 @@ import type { AcpCollectivesProvider } from "./server-collectives.js";
 import type { AcpJsonRpcPeerTransport } from "./transport.js";
 import type { AcpInitializeResponse } from "./types.js";
 import type { AcpCommandsCapability } from "./types-capabilities.js";
-import type { AcpRouteEntryValue, AcpRouteScope, AcpRoutesGetResult, AcpSafeSettingsPatch } from "./types-settings.js";
+import type { AcpRoutesGetResult, AcpRoutesSetParams, AcpSafeSettingsPatch } from "./types-settings.js";
 
 export type AcpServerEvent = unknown;
 export type AcpEventRecord = Record<string, unknown> & { type?: unknown };
@@ -298,10 +299,9 @@ interface AcpSettingsControl {
 
 export interface AcpRoutesControl {
 	get(): AcpRoutesGetResult;
-	set(
-		params: { role: string; entry: AcpRouteEntryValue; scope: AcpRouteScope },
-		source: AcpClientSurface,
-	): AcpRoutesGetResult;
+	set(params: AcpRoutesSetParams, source: AcpClientSurface): AcpRoutesGetResult;
+	/** The models and how each suits every job; the ids are those of the job list. */
+	models(): JobPickerRows & { jobIds: ReadonlyArray<string> };
 }
 
 export interface PancodeAcpServerOptions {

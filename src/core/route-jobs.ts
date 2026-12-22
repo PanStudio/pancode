@@ -7,9 +7,26 @@
  * and the resolver stay in `routes.ts`; this module only arranges what `route-rows.ts` resolved.
  */
 
-import { type RouteSettingsView, type RouteTableRaw, routeLayersOf } from "./route-layers.js";
-import { type BuildRouteRowsOptions, buildRouteRow, buildRouteRows, type RouteRow } from "./route-rows.js";
-import { agentRole, formatRouteTarget, MAIN_ROLE, type RoleSpec, type RouteScope, SIDE_ROLES } from "./routes.js";
+import { type RouteSettingsView, type RouteTableRaw, routeLayersOf, setRoutes } from "./route-layers.js";
+import {
+	type BuildRouteRowsOptions,
+	buildRouteRow,
+	buildRouteRows,
+	buildRouteTableSnapshot,
+	type RouteRow,
+	type RouteTableSnapshot,
+	setupInUse,
+	setupWords,
+} from "./route-rows.js";
+import {
+	agentRole,
+	formatRouteTarget,
+	MAIN_ROLE,
+	parseRouteTarget,
+	type RoleSpec,
+	type RouteScope,
+	SIDE_ROLES,
+} from "./routes.js";
 
 export type JobSection = "talk" | "agents" | "background";
 
@@ -174,6 +191,28 @@ export function jobOriginWords(row: Pick<RouteRow, "origin">): string {
 	return set !== undefined ? `from Setup ${set}, chosen ${where}` : `set ${where}`;
 }
 
+/** "24 jobs covered · 3 models used · 1 off · Setup: local": the line above the list. */
+export function jobSummaryWords(settings: RouteSettingsView, table: JobTable): string {
+	const plural = (count: number, noun: string): string => `${count} ${noun}${count === 1 ? "" : "s"}`;
+	const setup = setupInUse(settings, table.rows);
+	return [
+		`${plural(table.covered, "job")} covered`,
+		`${plural(table.models, "model")} used`,
+		`${table.off} off`,
+		...(table.unrouted > 0 ? [`${table.unrouted} without a model`] : []),
+		...(setup !== null ? [`Setup: ${setupWords(setup)}`] : []),
+	].join(" · ");
+}
+
+/** The route keys of a job, a group's members included, that `scope` pins itself. A Setup's entries are not pins. */
+export function jobPinsAt(settings: RouteSettingsView, job: JobRow, scope: RouteScope): string[] {
+	const own = routeLayersOf(settings, { includeDefault: false }).find(
+		(layer) => layer.scope === scope && layer.received !== true,
+	);
+	const keys = [...(job.id === "small" ? [] : [job.id]), ...job.members.map((member) => member.id)];
+	return keys.filter((key) => own !== undefined && Object.hasOwn(own.table.routes, key));
+}
+
 export interface JobSavePlan {
 	/** One patch for the chosen level, written whole or not at all. */
 	readonly routes: RouteTableRaw;
@@ -254,4 +293,112 @@ export function jobSaveShadow(
 			return `${labels.slice(0, 3).join(", ")}${more} still on ${words}`;
 		})
 		.join("; ");
+}
+
+/** A job as it crosses to another process: its words are already said, and `rows` holds what its `role` resolved to. */
+export interface JobView {
+	readonly id: string;
+	readonly label: string;
+	/** The entry of `rows` the job shows. */
+	readonly role: string;
+	/** A group's own resolution, which no entry of `rows` is. */
+	readonly row?: RouteRow;
+	readonly pins: string | null;
+	readonly origin: string;
+	readonly differ: string | null;
+	/** Route keys pinned at each level the list can write to. */
+	readonly pinned: Readonly<Partial<Record<JobLevel, string[]>>>;
+	readonly members: JobView[];
+}
+
+export interface JobSnapshot extends RouteTableSnapshot {
+	readonly summary: string;
+	readonly sections: Array<{ label: string; jobs: JobView[] }>;
+	/** Where a choice can land, with the Setup each level names. */
+	readonly levels: Array<{ scope: JobLevel; label: string; words: string; setup: string | null }>;
+}
+
+export function buildJobSnapshot(settings: RouteSettingsView, options: BuildRouteRowsOptions = {}): JobSnapshot {
+	const table = buildJobTable(settings, options);
+	const layers = routeLayersOf(settings, { includeDefault: false });
+	const view = (job: JobRow): JobView => {
+		const pinned = JOB_LEVELS.flatMap(({ scope }) => {
+			const keys = jobPinsAt(settings, job, scope);
+			return keys.length > 0 ? [[scope, keys] as const] : [];
+		});
+		return {
+			id: job.id,
+			label: job.label,
+			role: job.row.role,
+			...(table.rows.some((row) => row.role === job.row.role) ? {} : { row: job.row }),
+			pins: jobPinWords(job),
+			origin: jobOriginWords(job.row),
+			differ: job.differ > 0 ? `${job.differ} differ` : null,
+			pinned: Object.fromEntries(pinned),
+			members: job.members.map(view),
+		};
+	};
+	return {
+		...buildRouteTableSnapshot(settings, options),
+		summary: jobSummaryWords(settings, table),
+		sections: JOB_SECTIONS.map(({ id, label }) => ({
+			label,
+			jobs: table.jobs.filter((job) => job.section === id).map(view),
+		})),
+		levels: JOB_LEVELS.map(({ scope, label }) => ({
+			scope,
+			label,
+			words: levelWords(scope),
+			setup: layers.find((layer) => layer.scope === scope)?.set?.name ?? null,
+		})),
+	};
+}
+
+/** Every job and group member the ids name, or a throw that names the first unknown one. */
+function jobsById(table: JobTable, ids: ReadonlyArray<string>): JobRow[] {
+	const all = table.jobs.flatMap((job) => [job, ...job.members]);
+	return ids.map((id) => {
+		const job = all.find((item) => item.id === id);
+		if (job === undefined) throw new Error(`no job is called ${id}`);
+		return job;
+	});
+}
+
+export interface JobSaveOutcome {
+	readonly text: string;
+	/** Some jobs still run on something else, because a narrower level decides them. */
+	readonly shadowed: boolean;
+}
+
+/**
+ * Give `jobs` a model at one level, or with null drop their pins there, in one write, and say what landed. The table is
+ * read again after the write, so the outcome names the jobs that did not move.
+ */
+export function saveJobs(
+	read: () => { readonly settings: RouteSettingsView; readonly table: JobTable },
+	request: { readonly jobs: ReadonlyArray<string>; readonly entry: string | null; readonly scope: JobLevel },
+	write: typeof setRoutes = setRoutes,
+): JobSaveOutcome {
+	const { scope, entry } = request;
+	const before = read();
+	const jobs = jobsById(before.table, request.jobs);
+	const names = jobs.map((job) => job.label).join(", ");
+	if (entry === null) {
+		const pinned = [...new Set(jobs.flatMap((job) => jobPinsAt(before.settings, job, scope)))];
+		if (pinned.length === 0) throw new Error(`nothing pins ${names} ${levelWords(scope)}`);
+		write(scope, Object.fromEntries(pinned.map((key) => [key, null])));
+		return { text: `${names}: cleared ${pinned.join(", ")} ${levelWords(scope)}`, shadowed: false };
+	}
+	const plan = planJobSave(before.settings, jobs, entry, scope);
+	write(scope, plan.routes);
+	if (Object.keys(plan.sessionClears).length > 0) write("session", plan.sessionClears);
+	const pins = plan.replaced > 0 ? ` · replaced ${plan.replaced} pin${plan.replaced === 1 ? "" : "s"}` : "";
+	const saved = `${names}: ${entry} ${levelWords(scope)}${pins}`;
+	const after = read().table;
+	const target = parseRouteTarget(entry);
+	const shadow =
+		target !== null && target.model !== null
+			? jobSaveShadow(after, jobs, { connection: target.connection, model: target.model })
+			: null;
+	return shadow === null ? { text: saved, shadowed: false } : { text: `${shadow} · saved ${saved}`, shadowed: true };
 }

@@ -1,9 +1,11 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 
+import type { AcpRoutesSetParams } from "../../acp/types-settings.js";
 import { readPancodeVersionLabel } from "../../core/build-info.js";
+import { buildJobSnapshot, buildJobTable, saveJobs } from "../../core/route-jobs.js";
 import { mainRoute, setRoute } from "../../core/route-layers.js";
-import { buildRouteTableSnapshot, routeConnectionLookup } from "../../core/route-rows.js";
+import { routeConnectionLookup } from "../../core/route-rows.js";
 import { sandboxAvailability } from "../../core/sandbox/availability.js";
 import { mainShellContained } from "../../core/sandbox/main-session.js";
 import { createRoutingNoticeGate } from "../../core/session-routing.js";
@@ -15,7 +17,7 @@ import { isUserVisibleAgent } from "../../domains/agents/spec.js";
 import { ATTACH_CEILING } from "../../domains/attach/protocol.js";
 import { createMeasuredRouteOrderer } from "../../domains/dispatch/index.js";
 import { expandSubmitText } from "../../domains/hub/submit-expansion.js";
-import { routeTableOptions } from "../../domains/providers/index.js";
+import { pickerRowsForJobs, routeTableOptions } from "../../domains/providers/index.js";
 import type { SessionEntry } from "../../domains/session/entries.js";
 import { resumedSessionRoute } from "../../domains/session/resumed-route.js";
 import { probeWorkspaceAsync, WORKSPACE_PROBE_REUSE_MS } from "../../domains/session/workspace/index.js";
@@ -54,35 +56,48 @@ function createAcpRoutesControl(input: {
 	providers: BootSurfaceInput["providers"];
 	dispatch: BootSurfaceInput["dispatch"];
 }) {
-	const snapshot = () => {
+	const source = () => {
 		const settings = input.getCurrentSettings();
 		const agents = (input.agents?.listSpecs() ?? [])
 			.filter(isUserVisibleAgent)
 			.map((spec) => ({ id: spec.id, wants: spec.latencyClass, capabilityClass: spec.capabilityClass }));
-		return buildRouteTableSnapshot(settings, {
+		const options = {
 			...routeTableOptions(
 				{ settings, statuses: input.providers.list(), agents, knowledgeBase: input.providers.knowledgeBase },
 				input.dispatch?.routeBreakers?.(),
 			),
 			connectionFor: routeConnectionLookup(settings.connections, (id) => input.providers.getRuntime(id)?.tier),
 			orderMeasured: createMeasuredRouteOrderer(),
-		});
+		};
+		return { settings, agents, options };
+	};
+	const snapshot = () => {
+		const { settings, options } = source();
+		return buildJobSnapshot(settings, options);
+	};
+	const jobTable = () => {
+		const { settings, agents, options } = source();
+		return { settings, agents, table: buildJobTable(settings, options) };
 	};
 	return {
 		get: snapshot,
-		set: ({
-			role,
-			entry,
-			scope: targetScope,
-		}: {
-			role: string;
-			entry: Parameters<typeof setRoute>[2];
-			scope: Parameters<typeof setRoute>[0];
-		}) => {
-			setRoute(targetScope, role, entry);
-			if (targetScope !== "session") {
+		models: () => {
+			const { settings, agents, table } = jobTable();
+			const jobs = table.jobs.flatMap((job) => [job, ...job.members]);
+			return {
+				...pickerRowsForJobs({ settings, providers: input.providers, agents }, jobs),
+				jobIds: jobs.map((job) => job.id),
+			};
+		},
+		set: (params: AcpRoutesSetParams) => {
+			if ("jobs" in params) {
+				const saved = saveJobs(jobTable, params);
+				return { ...snapshot(), saved };
+			}
+			setRoute(params.scope, params.role, params.entry);
+			if (params.scope !== "session") {
 				try {
-					setRoute("session", role, null);
+					setRoute("session", params.role, null);
 				} catch {
 					// Session scope writer may be absent outside a running session.
 				}
