@@ -170,7 +170,7 @@ export function contestFacts(view: ContestView, runsOf?: RunsOf) {
 		...(playing ? { playing: roundFacts(view, next, runsOf, true) } : {}),
 		...(branch !== undefined ? { branch } : {}),
 		...(stop?.gain !== undefined ? { gain: stop.gain } : {}),
-		spentUsd: stop?.spentUsd ?? view.rounds.at(-1)?.spentUsd ?? 0,
+		spentUsd: view.spentUsd,
 		...(costCapUsd !== undefined ? { costCapUsd } : {}),
 		...(deadlineAt !== undefined ? { deadlineAt } : {}),
 	};
@@ -422,11 +422,10 @@ export async function playContest(
 	running.set(id, stop);
 	try {
 		if (request.act === "resume") {
-			const { settings, stop: ended, rounds } = findContest(form, id, words);
+			const { settings, spentUsd } = findContest(form, id, words);
 			if (maxTimeMs === undefined && settings.deadlineAt !== undefined && settings.deadlineAt <= Date.now())
 				throw new Error(`${id} has no time left; give it more with --max-time 30m`);
-			const spent = ended?.spentUsd ?? rounds.at(-1)?.spentUsd ?? 0;
-			if (maxCostUsd === undefined && settings.costCapUsd !== undefined && spent >= settings.costCapUsd)
+			if (maxCostUsd === undefined && settings.costCapUsd !== undefined && spentUsd >= settings.costCapUsd)
 				throw new Error(
 					`${id} spent its ${renderUsdLimit(settings.costCapUsd)}; raise the cap with --max-cost-usd <amount>`,
 				);

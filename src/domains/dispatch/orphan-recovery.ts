@@ -69,6 +69,8 @@ interface RunRecoveryOptions {
 	journalUnsealed?: (runId: string) => boolean;
 	/** Run IDs owned by durable v1 SSH delivery recovery (`runs/<runId>/delivery.json`); never abandoned or reaped (#41). */
 	reservedRunIds?: ReadonlySet<string>;
+	/** Which open rows to look at; all of them without it. */
+	where?: (run: Readonly<RunEnvelope>) => boolean;
 }
 
 const NON_TERMINAL_STATUSES: ReadonlySet<string> = new Set(["queued", "running", "stale", "dead"]);
@@ -268,7 +270,7 @@ export function recoverAbandonedRuns(ledger: RunRegistry, options: RunRecoveryOp
 	const localHost = hostname();
 	const localPidNs = ownerIdentity().pidNs;
 	// Only open rows can be abandoned; selecting them first spares cloning every finished row in the ring.
-	for (const row of ledger.list({ where: isOpenRunRow })) {
+	for (const row of ledger.list({ where: (run) => isOpenRunRow(run) && options.where?.(run) !== false })) {
 		if (reservedRunIds?.has(row.id) === true) continue;
 		// Transport-scoped liveness: the recorded pid is always a process on
 		// the orchestrator host that created the row (for ssh runs it is the

@@ -532,6 +532,8 @@ export interface ContestView {
 	rounds: ContestRoundView[];
 	/** Every round that opened, in order, an interrupted one's included. */
 	collectives: CollectiveView[];
+	/** What it had cost at its last recorded round or stop. */
+	spentUsd: number;
 	/** Absent while the contest runs, and after its owner died. */
 	stop?: ContestStop;
 }
@@ -545,7 +547,7 @@ export function readContest(id: string): ContestView | null {
 		if (body.kind !== "contest") continue;
 		if (body.act === "open") {
 			const { kind: _kind, act: _act, ...settings } = body;
-			view ??= { id, settings, rounds: [], collectives };
+			view ??= { id, settings, rounds: [], collectives, spentUsd: 0 };
 		} else if (view === null) return null;
 		else if (body.act === "resume") {
 			const { kind: _kind, act: _act, ...changed } = body;
@@ -553,6 +555,7 @@ export function readContest(id: string): ContestView | null {
 			delete view.stop;
 		} else if (body.act === "round") {
 			const { kind: _kind, act: _act, ...round } = body;
+			view.spentUsd = round.spentUsd;
 			view.rounds.push({ ...round, collective: collectives.find((each) => each.id === collective) });
 		} else if (body.act === "vote") {
 			const { kind: _kind, act: _act, round, ...vote } = body;
@@ -560,6 +563,7 @@ export function readContest(id: string): ContestView | null {
 			if (voted !== undefined) voted.vote = vote;
 		} else {
 			const { kind: _kind, act: _act, ...stop } = body;
+			view.spentUsd = stop.spentUsd;
 			view.stop = stop;
 		}
 	}

@@ -67,6 +67,7 @@ export function createDispatchContractSurface(rt: DispatchRuntime) {
 	// Every member is built, so the deferred contract (deferred-contract.ts) can answer each one from this surface.
 	const contract: Required<DispatchContract> = {
 		awaitStartupRecovery: rt.recovery.awaitStartupRecovery,
+		settleDeadRuns: rt.recovery.settleDeadRuns,
 		agentTraits: (agentId) => agents.getSpec(agentId)?.traits ?? [],
 		warmRouteHistory: rt.host.warmRouteHistory,
 		drainAllowanceMs: dispatchDrainAllowanceMs,

@@ -22,6 +22,7 @@ import { closeCollective, hostLedger, readContest, releaseHostLedger } from "../
 import { AdmissionCanceledError } from "../domains/dispatch/admission-error.js";
 import type { DispatchRequest, DispatchSelectRule } from "../domains/dispatch/contract.js";
 import { gateDeciderAgentId, withRunRole } from "../domains/dispatch/execution-role.js";
+import type { RunEnvelope } from "../domains/dispatch/types.js";
 import { type BodyOf, CONTEST_TASK_MAX_BYTES } from "../lib/worker-wire/agentives.js";
 import {
 	cleanupCompeteGroup,
@@ -188,7 +189,7 @@ export async function runContest(input: ContestInput): Promise<ContestView> {
 		if (settings.form === "climb" && settings.gates.length === 0) {
 			report("warning: this climb has no gate, so a change that breaks the code is kept when its number improves");
 		}
-		await runRounds(input, { id, settings, rounds: [], collectives: [] }, base, select);
+		await runRounds(input, { id, settings, rounds: [], collectives: [], spentUsd: 0 }, base, select);
 	});
 }
 
@@ -286,13 +287,14 @@ async function runRounds(
 	const { root, start, deadlineAt, costCapUsd } = settings;
 	const climb = settings.form === "climb";
 	const groups = new Set(contest.collectives.map(competeGroupOf));
-	const spentBefore = contest.rounds.at(-1)?.spentUsd ?? 0;
 	// Every attempt of every round counts, a retried or canceled one and the judge's included.
-	const spentUsd = (): number =>
-		deps.dispatch
-			.listRuns(undefined, (each) => each.gate !== undefined && groups.has(each.gate.group))
-			.reduce((sum, each) => sum + factKnownValue(each.spendSums.usd), 0);
-	const spent = (): number => Math.max(spentBefore, spentUsd());
+	const own = (run: Readonly<RunEnvelope>): boolean => run.gate !== undefined && groups.has(run.gate.group);
+	// The run ledger keeps only so many runs, so what the contest recorded stands beside what they still add up to.
+	const spent = (): number =>
+		Math.max(
+			contest.spentUsd,
+			deps.dispatch.listRuns(undefined, own).reduce((sum, each) => sum + factKnownValue(each.spendSums.usd), 0),
+		);
 	const capReached = (): boolean => costCapUsd !== undefined && spent() >= costCapUsd;
 	const interrupted = (): ContestStop["reason"] | null =>
 		signal?.aborted === true ? "canceled" : deadlineAt !== undefined && Date.now() >= deadlineAt ? "deadline" : null;
@@ -390,6 +392,8 @@ async function runRounds(
 	let stop: Omit<ContestStop, "spentUsd">;
 	try {
 		stop = { reason: "finished" };
+		// A session older than the owner's death still lists its runs as running, and their spend as unknown.
+		if (contest.collectives.at(-1)?.close === undefined) await deps.dispatch.settleDeadRuns?.(own);
 		await settleInterrupted(contest, report);
 		await sweepStaleMeasureCheckouts(root);
 		let next = contest.rounds.length + 1;

@@ -42,7 +42,7 @@ export class DispatchEngineUnavailableError extends Error {
  * answers only where a caller reads it while a session binds (session/new, session/load and session/resume, measured
  * for P6-1): drainAllowanceMs (boot/domains.ts drain and persist hooks), warmRouteHistory (boot/pipeline.ts, queued
  * until the load), budgetEconomics (boot/tools.ts reads its presence; a call waits for the load) and
- * awaitStartupRecovery and publishesProgress, which the boot state and the engine answer alike. Every other
+ * awaitStartupRecovery, settleDeadRuns and publishesProgress, which the boot state and the engine answer alike. Every other
  * asynchronous member waits for the load, and every other synchronous one throws DispatchEngineUnavailableError.
  */
 export function createDeferredDispatchContract(
@@ -61,6 +61,7 @@ export function createDeferredDispatchContract(
 		publishesProgress: true,
 		agentTraits: (agentId) => now("agentTraits").agentTraits(agentId),
 		awaitStartupRecovery: boot.recovery.awaitStartupRecovery,
+		settleDeadRuns: boot.recovery.settleDeadRuns,
 		ownsProgressBus: (bus) => now("ownsProgressBus").ownsProgressBus(bus),
 		preview: (req) => now("preview").preview(req),
 		beginPreviewWave: (topology, batchSize) => now("beginPreviewWave").beginPreviewWave(topology, batchSize),

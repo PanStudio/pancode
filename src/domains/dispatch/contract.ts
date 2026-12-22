@@ -611,6 +611,8 @@ export interface DispatchContract {
 	 * needed.
 	 */
 	awaitStartupRecovery?(): Promise<void>;
+	/** Close the runs `where` picks whose process died since startup, each at what its journal says it spent. */
+	settleDeadRuns?(where: (run: Readonly<RunEnvelope>) => boolean): Promise<void>;
 	/** Whether `bus` is the same bus already owned by the domain progress pump. */
 	ownsProgressBus?(bus: TelemetryHub | undefined): boolean;
 	/**

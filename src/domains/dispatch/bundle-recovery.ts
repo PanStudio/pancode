@@ -19,6 +19,7 @@ import { findLocalOrphans, reapLocalOrphan, recoverAbandonedRuns } from "./orpha
 import { sealTerminalRunJournal, settleOrphanedRunJournal } from "./run-telemetry.js";
 import type { RunRegistry } from "./state.js";
 import { reapRemoteOrphan } from "./transport.js";
+import type { RunEnvelope } from "./types.js";
 
 interface StartupRecoveryDeps {
 	readonly options: DispatchBundleOptions | undefined;
@@ -30,12 +31,47 @@ export function createStartupRecovery(deps: StartupRecoveryDeps) {
 	// The ledger scan, after restart worktree recovery (start()).
 	let startupRecovery: Promise<void> = Promise.resolve();
 	let startupRecovered = false;
+	let ledger: RunRegistry | undefined;
 
 	/** Starts a boot recovery not yet started and settles once restart recovery has finished. */
 	async function awaitStartupRecovery(): Promise<void> {
 		if (startupRecovered) return;
 		void options?.bootRecovery?.start();
 		await startupRecovery;
+	}
+
+	/** Stop the local workers that outlived their dead orchestrator, so their rows can close. */
+	async function reapLocalOrphans(orphans: ReturnType<typeof findLocalOrphans>): Promise<void> {
+		await Promise.all(
+			orphans.map((orphan) =>
+				reapLocalOrphan(orphan).catch((error) => reportDispatchDiagnostic(`reap local orphan ${orphan.runId}`, error)),
+			),
+		);
+	}
+
+	/** Each abandoned run's record lands before its terminal row does, as a live run's does. */
+	async function journalAbandoned({ unsettled }: ReturnType<typeof recoverAbandonedRuns>): Promise<void> {
+		await Promise.all(
+			unsettled.map(({ runId, settlement }) =>
+				trackDurableWrite(settleOrphanedRunJournal(telemetryRunDirectory(pancodeStateDir(), runId), settlement)).catch(
+					(error) => reportDispatchDiagnostic(`settle the journal of run ${runId}`, error),
+				),
+			),
+		);
+	}
+
+	/**
+	 * What the boot scan does for a run whose process died before this one booted, for those of `where` whose process died
+	 * since. It never reloads the ledger, which would drop what this session has not persisted yet.
+	 */
+	async function settleDeadRuns(where: (run: Readonly<RunEnvelope>) => boolean): Promise<void> {
+		await awaitStartupRecovery();
+		if (ledger === undefined) return;
+		await reapLocalOrphans(findLocalOrphans(ledger).filter(({ row }) => where(row)));
+		const reservedRunIds = discoverRecoverableDeliveryRunIds();
+		const recovery = recoverAbandonedRuns(ledger, { where, reservedRunIds });
+		await journalAbandoned(recovery);
+		if (recovery.abandoned > 0 || recovery.sealed > 0) await ledger.persist();
 	}
 
 	async function recoverStartupRuns(runLedger: RunRegistry): Promise<void> {
@@ -53,14 +89,7 @@ export function createStartupRecovery(deps: StartupRecoveryDeps) {
 		// worker that outlived its dead parent orchestrator before scanning rows,
 		// so its row settles from its journal or closes as stalled on this boot.
 		try {
-			const localOrphans = findLocalOrphans(runLedger);
-			if (localOrphans.length > 0) {
-				await Promise.all(
-					localOrphans.map((orphan) =>
-						reapLocalOrphan(orphan).catch((error) => reportDispatchDiagnostic(`reap local orphan ${orphan.runId}`, error)),
-					),
-				);
-			}
+			await reapLocalOrphans(findLocalOrphans(runLedger));
 			const stateDir = pancodeStateDir();
 			// Discover all durable v1 SSH deliveries BEFORE legacy abandonment so recoverable
 			// runs are reserved and never closed as stalled or handed to `reapRemoteOrphan` (#41).
@@ -121,14 +150,7 @@ export function createStartupRecovery(deps: StartupRecoveryDeps) {
 				};
 				void trackDurableWrite(Promise.all(Array.from({ length: Math.min(4, queue.length) }, runNext)));
 			}
-			// Each abandoned run's record lands before its terminal row does, as a live run's does.
-			await Promise.all(
-				recovery.unsettled.map(({ runId, settlement }) =>
-					trackDurableWrite(settleOrphanedRunJournal(telemetryRunDirectory(pancodeStateDir(), runId), settlement)).catch(
-						(error) => reportDispatchDiagnostic(`settle the journal of run ${runId}`, error),
-					),
-				),
-			);
+			await journalAbandoned(recovery);
 			// A terminal row persisted before its journal's seal landed gets that seal now, and one whose run.settled never
 			// landed gets the correcting record the row states before it (#434).
 			const sealing = recovery.unsealed.map(({ runId, settlement }) =>
@@ -198,6 +220,7 @@ export function createStartupRecovery(deps: StartupRecoveryDeps) {
 
 	/** Boot starts its worktree recovery after the first frame; the scan follows it, so abandoned rows observe the workers it terminated. */
 	function beginStartupRecovery(runLedger: RunRegistry): Promise<void> {
+		ledger = runLedger;
 		const bootRecovery = options?.bootRecovery;
 		startupRecovery = bootRecovery
 			? bootRecovery.settled.then(() => recoverStartupRuns(runLedger))
@@ -210,6 +233,7 @@ export function createStartupRecovery(deps: StartupRecoveryDeps) {
 
 	return {
 		awaitStartupRecovery,
+		settleDeadRuns,
 		beginStartupRecovery,
 		get startupRecovery() {
 			return startupRecovery;
