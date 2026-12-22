@@ -83,6 +83,7 @@ function validateWorktreeRequests(
 	mode: DispatchMode,
 	specs: ReturnType<DispatchToolDeps["getAgentSpecs"]>,
 ): string | null {
+	if (!requests.some((request) => request.worktree === true)) return null;
 	const parentCheckout = gitCheckoutRoot(process.cwd());
 	for (const request of requests) {
 		if (request.worktree !== true) continue;

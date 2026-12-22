@@ -4,7 +4,6 @@ import { Type } from "typebox";
 import { assertSafeId } from "../core/safe-id.js";
 import { ToolNames } from "../core/tool-names.js";
 import { pancodeStateDir } from "../core/xdg.js";
-import { dispatchOwnerOf, dispatchOwnership } from "../domains/dispatch/ownership.js";
 import type { RunEvidence } from "../domains/evidence/types.js";
 import { StringEnum } from "../engine/ai.js";
 import type { BuiltinToolSurface } from "./builtin-tool-catalog.js";
@@ -40,8 +39,11 @@ async function visibleRuns(sessionId: string | undefined): Promise<{
 	known(runId: string): boolean;
 	cwd(runId: string): string | null;
 }> {
+	const [{ dispatchOwnerOf, dispatchOwnership }, { openRunRegistry }] = await Promise.all([
+		import("../domains/dispatch/ownership.js"),
+		import("../domains/dispatch/state.js"),
+	]);
 	const ownership = dispatchOwnership(dispatchOwnerOf({}, sessionId));
-	const { openRunRegistry } = await import("../domains/dispatch/state.js");
 	const rows = new Map(
 		openRunRegistry()
 			.list()

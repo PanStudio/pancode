@@ -127,14 +127,15 @@ async function observeCheckout(cwd: string, reference: CheckoutSnapshot | null):
 	let head: string | undefined;
 	let status: Buffer;
 	try {
-		const top = await gitExecFileAsync(["-C", cwd, ...ROOT_ARGS, "--revs-only", "HEAD"], {
-			timeout: 10_000,
-			encoding: "buffer",
-		});
+		// Porcelain v1 names paths from the root wherever it runs, so status need not wait for the root.
+		const [top, state] = await Promise.all([
+			gitExecFileAsync(["-C", cwd, ...ROOT_ARGS, "--revs-only", "HEAD"], { timeout: 10_000, encoding: "buffer" }),
+			gitExecFileAsync(["-C", cwd, ...STATUS_ARGS], { ...STATUS_OPTIONS, encoding: "buffer" }),
+		]);
 		const lines = top.stdout.toString("utf8").trimEnd().split("\n");
 		if (lines.length === 2 && /^(?:[a-f0-9]{40}|[a-f0-9]{64})$/u.test(lines[1] ?? "")) head = lines.pop();
 		root = await realpath(lines.join("\n"));
-		status = (await gitExecFileAsync(["-C", root, ...STATUS_ARGS], { ...STATUS_OPTIONS, encoding: "buffer" })).stdout;
+		status = state.stdout;
 	} catch {
 		return null;
 	}

@@ -119,7 +119,8 @@ export function writeModeInput(input: {
 		worktree: req.taskWorktree !== undefined || req.worktree === true,
 		confinesWrites: placementSandboxFacts(input.connection.runtime.kind, input.settings, input.placement, hoare, network)
 			.confinesWrites,
-		gitCheckout: (input.checkoutRoot ?? gitCheckoutRoot)(resolvePath(req.cwd ?? process.cwd())) !== null,
+		// Only a run that writes can be placed in a worktree, so only it asks git.
+		gitCheckout: !writeNone && (input.checkoutRoot ?? gitCheckoutRoot)(resolvePath(req.cwd ?? process.cwd())) !== null,
 		scopeEnforcement: runtimeEnforcement(input.connection.runtime).scopeEnforcement,
 	};
 }
@@ -181,7 +182,7 @@ export function resolveDispatchEnvelopeStage(input: {
 		roots: writeNone ? [] : pathScope.writeBoundaries,
 		worktree: req.taskWorktree !== undefined || req.worktree === true,
 		confinesWrites,
-		gitCheckout: (input.checkoutRoot ?? gitCheckoutRoot)(resolvePath(req.cwd ?? process.cwd())) !== null,
+		gitCheckout: !writeNone && (input.checkoutRoot ?? gitCheckoutRoot)(resolvePath(req.cwd ?? process.cwd())) !== null,
 		scopeEnforcement: runtimeEnforcement(connection.runtime).scopeEnforcement,
 	};
 	const mode = resolveWriteMode(facts);

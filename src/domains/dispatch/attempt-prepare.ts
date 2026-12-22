@@ -336,7 +336,8 @@ export async function prepareAttemptWorker(rt: DispatchRuntime, attempt: Admitte
 	// Every run in the current checkout keeps its measured delta on the receipt, so a tool runtime's worker whose
 	// write record is incomplete still counts its edits there and in the exit summary (bt-11). The test-removal
 	// check and slate acceptance below keep reading it for a subprocess runtime only.
-	// Taken off the event loop and awaited before the worker spawns; runs spawned against this cwd meanwhile share it.
+	// Taken off the event loop and awaited before the worker gets its spec; runs spawned against this cwd meanwhile
+	// share it.
 	const checkoutBaselineTaken = req.taskWorktree === undefined ? takeCheckoutBaseline(lifecycle.cwd) : null;
 	const checkoutBaseline: CheckoutSnapshot | null = null;
 

@@ -46,7 +46,7 @@ import type {
 	RunResultContractFact,
 	RunResultDraft,
 } from "./types.js";
-import type { SpawnedWorker, WorkerSpec } from "./worker-spawn.js";
+import type { PrelaunchedWorker, SpawnedWorker, WorkerSpec } from "./worker-spawn.js";
 
 /**
  * One native dispatch attempt, built phase by phase in admitDispatchAttempt
@@ -82,6 +82,8 @@ export interface NativeAttemptState {
 	host: RunHostIdentity;
 	checkoutBaseline: CheckoutSnapshot | null;
 	worker: SpawnedWorker;
+	/** The worker process launched ahead of its spec, for a local run; taken at the spawn or killed. */
+	prelaunched?: PrelaunchedWorker;
 	heldFollower: boolean;
 	onFollowerStarted: ((started: SpawnedWorker) => void) | null;
 	followerWorker: SpawnedWorker | null;

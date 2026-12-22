@@ -3,7 +3,7 @@
 import { Type } from "typebox";
 import type { FlowRestrictionSet } from "../core/flow-restrictions.js";
 import { ToolNames } from "../core/tool-names.js";
-import { LEDGER_BOARD_MAX_CHARS, renderLedgerBoard } from "../domains/agentives/index.js";
+import { LEDGER_BOARD_MAX_CHARS, renderLedgerBoard } from "../domains/agentives/board.js";
 import { mergeFlowRestrictions } from "../domains/safety/information-flow.js";
 import { StringEnum } from "../engine/ai.js";
 import type { LedgerEntry, LedgerProposal, LedgerWireEntry, ProposedBody } from "../lib/worker-wire/agentives.js";

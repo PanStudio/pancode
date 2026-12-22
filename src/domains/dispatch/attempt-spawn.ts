@@ -239,6 +239,7 @@ export async function spawnAttemptWorker(rt: DispatchRuntime, attempt: PreparedA
 			...(agentLedgerId !== null ? { onLedgerPropose } : {}),
 			...(grantAttempt !== undefined ? { onGrantRequest } : {}),
 			...(attempt.spec.extensionHooks !== undefined ? { onHookRequest } : {}),
+			...(attempt.prelaunched !== undefined ? { prelaunched: attempt.prelaunched } : {}),
 			...(attempt.modelRoute !== null
 				? { isolation: workerIsolationSpawn(attempt.modelRoute, attempt.spec, lifecycle.connection) }
 				: {}),
@@ -397,6 +398,8 @@ export async function spawnAttemptWorker(rt: DispatchRuntime, attempt: PreparedA
 			const releaseFollowerHold = (): void => {
 				turnSignal?.removeEventListener("abort", onTurnAbort);
 				takeLane()?.release();
+				// A follower stopped before its leader answered never took its process.
+				attempt.prelaunched?.discard();
 			};
 			void worker.promise.then(releaseFollowerHold, releaseFollowerHold);
 		} else {

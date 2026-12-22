@@ -18,6 +18,7 @@ import type { ProbeClaim } from "./bundle-types.js";
 import type { DispatchAdmissionObserver, DispatchPreparationOptions, DispatchRequest } from "./contract.js";
 import type { BatchVerificationGate } from "./host-verification.js";
 import type { RunResult } from "./types.js";
+import { prelaunchNativeWorker, spawnNativeWorker } from "./worker-spawn.js";
 
 export function createNativeAttempt(rt: DispatchRuntime) {
 	async function admitDispatchAttempt(
@@ -60,11 +61,20 @@ export function createNativeAttempt(rt: DispatchRuntime) {
 					throw asDispatchAdmissionError(error, preparation?.signal?.aborted === true);
 				}
 				const admittedAttempt = Object.assign(openedAttempt, admittedRoute);
+				// The run holds its capacity lease, so its process may start; a local one loads its modules meanwhile.
+				if (
+					rt.core.spawnWorker === spawnNativeWorker &&
+					admittedAttempt.placed.kind === "local" &&
+					admittedAttempt.placement?.spawn === undefined &&
+					admittedAttempt.lifecycle.settings?.safety.workerIsolation !== "process"
+				)
+					attempt.prelaunched = prelaunchNativeWorker(admittedAttempt.lifecycle.cwd);
 				const preparedAttempt = Object.assign(admittedAttempt, await prepareAttemptWorker(rt, admittedAttempt));
 				const spawnedAttempt = Object.assign(preparedAttempt, await spawnAttemptWorker(rt, preparedAttempt));
 				const foldingAttempt = Object.assign(spawnedAttempt, createAttemptFold(rt, spawnedAttempt));
 				return Object.assign(foldingAttempt, await openAttemptRun(rt, foldingAttempt));
 			} catch (error) {
+				attempt.prelaunched?.discard();
 				// The seat has no run that will seal; its attempt ends here.
 				failAttemptSeat(attempt.ledgerSeat, error, preparation?.signal?.aborted);
 				throw error;
