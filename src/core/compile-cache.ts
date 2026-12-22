@@ -9,7 +9,7 @@
  * NODE_COMPILE_CACHE, which the worker entry deletes from its own env so no descendant writes into PanCode's cache.
  */
 
-import { existsSync } from "node:fs";
+import { readdirSync } from "node:fs";
 import { enableCompileCache, flushCompileCache } from "node:module";
 import { join } from "node:path";
 import { resolvePancodeDirs } from "./xdg.js";
@@ -38,10 +38,10 @@ export function enablePancodeCompileCache(): string | null {
 			settled = enableCompileCache().directory ?? null;
 			return settled;
 		}
-		// Enabling creates the directory, and no command that only reads may write to a home PanCode never set up. An
-		// existing cache root proves the install was set up.
+		// Enabling creates the directory, and no command that only reads may write to a home PanCode never set up. Setup
+		// marks its cache root; an empty one, such as a container mount, is no setup, and a missing one throws to null.
 		const root = resolvePancodeDirs().cache;
-		if (!existsSync(root)) {
+		if (readdirSync(root).length === 0) {
 			settled = null;
 			return settled;
 		}

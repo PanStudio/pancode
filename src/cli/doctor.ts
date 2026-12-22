@@ -824,10 +824,6 @@ async function collectFindings(options: DoctorCollectOptions): Promise<DoctorFin
 		if (settingsRow >= 0) findings.splice(settingsRow + 1, 0, ...unknownKeyFindings);
 		else findings.push(...unknownKeyFindings);
 	}
-	// Compilers, MPI, build systems, the scheduler and poppler. Each probe resolves PATH and runs a bounded version query
-	// in a scratch directory, so it creates nothing and runs on an untouched home too. They run beside the checks below.
-	const pdfCheck = pdfAttachmentFinding();
-	const hpcToolchain = hpcToolchainFindings({ workspaceRoot });
 	const userSettings = untouched ? null : readUserSettings();
 	const safety = userSettings?.safety ?? DEFAULT_SETTINGS.safety;
 	const hostFacts = observeHostCapacityFacts();
@@ -852,7 +848,14 @@ async function collectFindings(options: DoctorCollectOptions): Promise<DoctorFin
 				...(installRoot === null ? [] : [installRoot]),
 				await sandboxCacheFinding({ fix }),
 			];
-	const runtimeChecks = await runDoctorRuntimeChecks();
+	// Compilers, MPI, build systems, the scheduler and poppler. Each probe resolves PATH and runs a bounded version query
+	// in a scratch directory, so it creates nothing and runs on an untouched home too. They start after the storage
+	// checks, which measure folders without yielding and would run the probes' timers out.
+	const [runtimeChecks, pdfCheck, hpcChecks] = await Promise.all([
+		runDoctorRuntimeChecks(),
+		pdfAttachmentFinding(),
+		hpcToolchainFindings({ workspaceRoot }),
+	]);
 	// Every model pointer is checked against what its connection advertises, so a
 	// placeholder id saved by configure is reported here and not on the first turn.
 	// A copilot-sdk connection's login lives in the official runtime, so only that runtime can say which one it sees.
@@ -879,8 +882,7 @@ async function collectFindings(options: DoctorCollectOptions): Promise<DoctorFin
 	// Resolution reads PATH and the vendor root and creates nothing, but on an
 	// untouched home there is no vendor root to look at and the answer would be
 	// "none" for every row regardless, so the sweep stays with the others.
-	const toolChecks = [...(untouched ? [] : programFindings()), await pdfCheck];
-	const hpcChecks = await hpcToolchain;
+	const toolChecks = [...(untouched ? [] : programFindings()), pdfCheck];
 	// The store roots and their free space, and tags placed on a root no longer
 	// configured. It reads statfs and placement.json and creates nothing, so it
 	// runs on an untouched home too.
