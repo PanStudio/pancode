@@ -280,7 +280,7 @@ function ContestPanel({ client, workspace, id }: Scope & { id: string }) {
 					workspace={workspace}
 					contest={contest}
 					round={round}
-					open={round.round === rounds.length || round.state === "vote"}
+					open={form === "arena" || round.round === rounds.length}
 					voted={(next) => {
 						queries.setQueryData(key, next);
 						void queries.invalidateQueries({ queryKey: ["contests", workspace, "list"] });
