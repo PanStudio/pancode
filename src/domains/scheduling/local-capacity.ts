@@ -159,19 +159,6 @@ export function describeHostCapacity(facts: HostCapacityFacts, capacity: LocalCa
 	return `${facts.cpus} usable CPUs, ${gibibytes(facts.availableMemoryBytes)} GiB available memory${cgroup}; ${capacity.limit} local workers (${bound}). GPU/VRAM and model fit are not checked.`;
 }
 
-/** The host reads behind `observeHostCapacityFacts`; tests replace them. */
-interface HostCapacityProbe {
-	cpus?: () => number;
-	freeMemory?: () => number;
-	totalMemory?: () => number;
-	constrainedMemory?: () => number;
-	availableMemory?: () => number;
-	/** This process's cgroup v2 directory, or null when it cannot be read. */
-	cgroupDir?: () => string | null;
-	/** The cgroup v2 mount; quotas are read from `cgroupDir` up to and including it. */
-	cgroupRoot?: string;
-}
-
 const CGROUP_ROOT = "/sys/fs/cgroup";
 
 function ownCgroupDir(): string | null {
@@ -218,11 +205,11 @@ function cgroupWorkingSetHeadroom(dir: string, limitBytes: number): number | nul
 
 /**
  * CPUs a cgroup v2 quota grants: the tightest `cpu.max` quota/period from `dir`
- * up to `root`, rounded up as the Go and Java runtimes do, since a quota of 1.5
+ * up to the cgroup mount, rounded up as the Go and Java runtimes do, since a quota of 1.5
  * CPUs still runs two workers at three-quarter speed. Null when no cgroup on the
  * way sets a quota (`max`). The affinity mask still applies on top.
  */
-function cgroupCpuQuota(dir: string, root: string): number | null {
+function cgroupCpuQuota(dir: string): number | null {
 	let quota: number | null = null;
 	for (let current = dir; ; current = dirname(current)) {
 		const fields = readCgroupFile(current, "cpu.max")?.trim().split(/\s+/u);
@@ -230,31 +217,30 @@ function cgroupCpuQuota(dir: string, root: string): number | null {
 		const period = Number(fields?.[1]);
 		if (Number.isFinite(max) && max > 0 && Number.isFinite(period) && period > 0)
 			quota = Math.min(quota ?? Number.POSITIVE_INFINITY, Math.max(1, Math.ceil(max / period)));
-		const rest = relative(root, current);
+		const rest = relative(CGROUP_ROOT, current);
 		if (rest === "" || relativePathEscapes(rest) || current === dirname(current)) break;
 	}
 	return quota;
 }
 
 /** Read this process's host facts. Tests inject facts instead of calling this. */
-export function observeHostCapacityFacts(probe: HostCapacityProbe = {}): HostCapacityFacts {
-	const total = (probe.totalMemory ?? totalmem)();
+export function observeHostCapacityFacts(): HostCapacityFacts {
+	const total = totalmem();
 	// constrainedMemory() reports an unbounded sentinel (or 0) when no cgroup
 	// limit applies; only a limit below physical memory constrains anything.
-	const constrained = (probe.constrainedMemory ?? (() => process.constrainedMemory()))();
+	const constrained = process.constrainedMemory();
 	const limited = Number.isFinite(constrained) && constrained > 0 && constrained < total;
 	let cgroupAvailableBytes: number | null = null;
-	const dir = (probe.cgroupDir ?? ownCgroupDir)();
+	const dir = ownCgroupDir();
 	if (limited) {
 		cgroupAvailableBytes =
-			(dir === null ? null : cgroupWorkingSetHeadroom(dir, constrained)) ??
-			(probe.availableMemory ?? (() => process.availableMemory()))();
+			(dir === null ? null : cgroupWorkingSetHeadroom(dir, constrained)) ?? process.availableMemory();
 	}
-	const affinity = (probe.cpus ?? availableParallelism)();
-	const quota = dir === null ? null : cgroupCpuQuota(dir, probe.cgroupRoot ?? CGROUP_ROOT);
+	const affinity = availableParallelism();
+	const quota = dir === null ? null : cgroupCpuQuota(dir);
 	return {
 		cpus: quota === null ? affinity : Math.min(affinity, quota),
-		availableMemoryBytes: (probe.freeMemory ?? freemem)(),
+		availableMemoryBytes: freemem(),
 		cgroupAvailableBytes,
 	};
 }
