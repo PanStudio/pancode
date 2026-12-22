@@ -39,9 +39,6 @@ The words you meet first, each in a sentence or two, with the guide that explain
 | Compaction | Shortening a long conversation into a summary so it fits the model's context window. See [Context continuity](context-continuity.md). |
 | Store | The project store: a place outside your working tree for result files and datasets, shared by every checkout of the project. See [the store](panstore.md). |
 | Extension API | The contract for authoring extensions, plugins, tools and MCP servers, shipped in the `@panstudio/pancode` package as `pancode/sdk/<subpath>`. Unstable until PanCode defines it. See [Extension API (unstable)](sdk.md). |
-| Research campaign | A loop where workers try changes that improve one measured number while every check still passes. See [Research and arena](research-and-arena.md). |
-| Model campaign | One seeded project run across a roster of models with `pancode campaign run`, each in a fresh copy, to compare how far each gets. |
-| Arena match | The same task given to several models and graded by the same check, so you can compare the results and vote blind. |
 | Sweep | A set of run directories for one experiment, each checked on its own. See [Project verifier catalog](tool-usage.md#project-verifier-catalog). |
 | Doctor | `pancode doctor`, a read-only check of your install, connections and sandbox. See [Doctor](doctor.md). |
 
@@ -365,22 +362,10 @@ The words you meet first, each in a sentence or two, with the guide that explain
 - **Definition**: A set of run directories for one experiment, checked run by run with a verify catalog check that declares `runs`: `verify(check="<check>/<run>")` appends the run directory to the check's command and refuses a bare call or a run outside that directory. See [Project verifier catalog](tool-usage.md#project-verifier-catalog).
 - **Owning Type**: The `runs` field of a verify catalog check in [catalog.ts](../../src/tools/verify/catalog.ts).
 
-### 81. Research campaign
-- **Definition**: A budgeted hill climb started by `pancode research start` on one metric of one verifier check. It comes from the [research pack](../../hub/packs/extensions/research/README.md). Each iteration runs PanCode's agent in a fresh worktree. The change is kept on the branch `pancode/research/<id>` only when interleaved trials and a seeded bootstrap interval show an improvement over the current best and every gate check passes. The campaign's spec, journal and raw samples are stored under `.pancode/data/research/<id>/`, and `research report` regrades them. See [Research and Arena](research-and-arena.md#research-a-verified-hill-climb).
-- **Owning Type**: `ResearchCampaign` in the research pack's [types.ts](../../hub/packs/extensions/research/runtime/types.ts).
-
-### 82. Arena match
-- **Definition**: One prompt run by `pancode arena run` on 2 to 4 connection/model contenders, each in its own worktree. They are shown under blind labels in a seeded order until you vote. Standings are built from those votes and never from a model's judgment. It comes from the [arena pack](../../hub/packs/extensions/arena/README.md).
-- **Owning Type**: `ArenaMatch` in the arena pack's [types.ts](../../hub/packs/extensions/arena/runtime/types.ts).
-
-### 83. Model tier
+### 81. Model tier
 - **Definition**: How much scaffolding a model needs: `small` (explicit steps, short context), `standard`, or `frontier` (terse intent, room to plan). Unless `models.<id>.tier` sets it, the tier is guessed in order: a known window under 32,768 tokens is `small`; a parameter count in the model id under 20B is `small` and 20B or more `standard`; a cloud or subscription catalog model with a window of at least 128,000 tokens is `frontier`, unless its id names a reduced variant such as `mini` or `haiku`; everything else is `standard`. Hooks and api 2 extension hooks receive it on the running `model`, and prompt templates pick per-tier `variants` and gate `turnPolicy` with it. The system prompt never reads it, so a tier change never breaks a cached prefix.
 - **Owning Type**: `ModelTier` and `defaultModelTier` in [model-tier.ts](../../src/core/model-tier.ts).
 
-### 84. Model campaign
-- **Definition**: One seeded project run by `pancode campaign run` across a roster of models, one entry at a time. Each entry gets a fresh copy of the fixture and its own empty data, state and cache directories, runs headless with the same `--answers` file, and reports its status, extension gates reached, refusals, loop-guard blocks, tokens and wall time. It comes from the [campaign pack](../../hub/packs/extensions/campaign/README.md). Not to be confused with a research campaign, which hill-climbs one metric.
-- **Owning Type**: `runCampaign` in the campaign pack's [runner.ts](../../hub/packs/extensions/campaign/runtime/runner.ts).
-
-### 85. Answers file
+### 82. Answers file
 - **Definition**: The YAML file `pancode run --answers <file>` reads to answer, ahead of time, the questions only the author may answer in a headless run: extension interview steps and `operator_only` `ask_user` questions. Each entry matches one question by checkpoint `id`, `header` or a `match` regular expression and gives a `choice`, a `note`, or both. A matched answer is recorded as scripted; an author question no entry matches ends the run with exit `5`. See [Exit codes](exit-codes-and-output.md#exit-code-contract).
 - **Owning Type**: `ScriptedAnswers` and `loadScriptedAnswers` in [run-answers.ts](../../src/cli/run-answers.ts).

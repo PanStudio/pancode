@@ -297,7 +297,7 @@ The server binds `127.0.0.1`, and one more address of the machine only when `--l
 ### What the server does not expose
 
 - It never listens on a non-loopback address unless `--listen` names one, and never on all interfaces.
-- It runs no generic command. The CLI children it starts come from a closed table in `apps/pancode-gui/server/cli-commands.ts`: `fleet hosts` list, add, remove and test, `agents --json`, `verifiers inspect --json`, `usage report --repo <workspace> --days 30 --json`, `fleet verify <id> --json`, `connections use` and `connections remove`, `auth logout <connection>`, `models --json --offline`, `arena` list, standings, show, vote and run, `research` list, status, report and start, `config trust <surface>` preview and approve, `memory list --json` and `memory approve|reject <id>`, and `session terminate <id> --reason "taken over in PanCode on the desktop" --json` when another window takes over a session. Every argument is checked against the command's contract. The only free text is an arena prompt, passed after `--`, an arena vote's `--note` and a research `--goal`, and children are spawned without a shell.
+- It runs no generic command. The CLI children it starts come from a closed table in `apps/pancode-gui/server/cli-commands.ts`: `fleet hosts` list, add, remove and test, `agents --json`, `verifiers inspect --json`, `usage report --repo <workspace> --days 30 --json`, `fleet verify <id> --json`, `connections use` and `connections remove`, `auth logout <connection>`, `models --json --offline`, `config trust <surface>` preview and approve, `memory list --json` and `memory approve|reject <id>`, and `session terminate <id> --reason "taken over in PanCode on the desktop" --json` when another window takes over a session. Every argument is checked against the command's contract, and children are spawned without a shell.
 - Each server isolate disables ambient `fetch`; only the pinned toolchain downloader, the background release update check (`startDailyUpdates`: first lookup one minute after start, then daily, triggering a native install when background updates are enabled; disabled by `PANCODE_UPDATE_CHECK=0`, `NO_UPDATE_NOTIFIER` or `CI`), and the `ssh` channels opened from the machine switcher (see [Switching machines](#switching-machines)) initiate outbound connections from the server itself.
 - It serves no file outside the built client directory, resolved through `realpath`.
 - It does not serve documentation. The Help dialog links to the public site and names the installed `docs/` directory, and PanCode retrieves those pages with `pancode_docs`.
@@ -329,7 +329,7 @@ The ACP child reports its capabilities in `initialize`, and the client enables a
 
 ## Shell layout
 
-The shell has two modes. Work mode shows tasks (conversations) grouped by workspace, with Home, the workspace task lists, Search and Explore. Settings mode holds everything a person inspects or configures: the settings pages, Hub, Programs, System, Hosts, Usage, Metrics & telemetry, Traces, Fleet, Evidence, Research and Arena. Both use one resizable left rail and a main area. Work mode adds a right sidebar. At 1440 pixels of width and wider the right sidebar docks beside the work and resizes by dragging its edge. Narrower, it opens over the task as a slide-over. At 760 pixels or narrower the left rail becomes a drawer. The left rail resizes by dragging its edge and collapses with `Ctrl/Cmd+\`.
+The shell has two modes. Work mode shows tasks (conversations) grouped by workspace, with Home, the workspace task lists, Search and Explore. Settings mode holds everything a person inspects or configures: the settings pages, Hub, Programs, System, Hosts, Usage, Metrics & telemetry, Traces, Fleet and Evidence. Both use one resizable left rail and a main area. Work mode adds a right sidebar. At 1440 pixels of width and wider the right sidebar docks beside the work and resizes by dragging its edge. Narrower, it opens over the task as a slide-over. At 760 pixels or narrower the left rail becomes a drawer. The left rail resizes by dragging its edge and collapses with `Ctrl/Cmd+\`.
 
 ### Left rail
 
@@ -363,7 +363,7 @@ A `Back to work` link at the top returns to the last page outside Settings mode,
 | --- | --- |
 | Settings | General, Models, Safety and limits, Context and memory, Advanced |
 | Capabilities | Hub, Programs, System, Hosts |
-| Activity | Usage, Metrics & telemetry, Traces, Fleet, Evidence, Research, Arena, Sessions |
+| Activity | Usage, Metrics & telemetry, Traces, Fleet, Evidence, Sessions |
 
 `Help and shortcuts` at the end of the panel opens the keyboard and vocabulary reference.
 
@@ -569,7 +569,7 @@ A line whose first word is not a catalog command or a prompt template is checked
 | `/help` | Open the help dialog. |
 | `/settings`, `/config`, `/login` | Open Settings, or its saved connections page (`/settings/connections`) for `/login`. |
 | `/tree`, `/fork` | Open Branches. |
-| `/resume`, `/hub`, `/research` | Open Sessions, the hub or Research. |
+| `/resume`, `/hub` | Open Sessions or the hub. |
 | `/rename <name>` | Rename the task. Without a name it says how. |
 | `/rewind`, `/undo` | Open Restore workspace files. |
 | `/btw <question>`, `/draft <request>` | Answer the side question or draft the request in a panel, when the task announced the matching capability. A bare `/btw` or `/draft` is the Session row of the slash palette. |
@@ -652,35 +652,6 @@ The dialog works through `GET /api/workspaces/:id/reports`, `POST /api/workspace
 | Traces, Fleet, Evidence | Run history, newest write first (`/api/traces/runs`), with each run's numbers, timeline and cost from the telemetry read model (`/api/telemetry/runs/:runId`, `/timeline`, `/cost`); saved fleet executions, collectives, dispatched workers and the `Run journals` list, which pages through `/api/telemetry/runs`; and each run's evidence with its findings and provenance, read from its sealed run scope. A compromised run's verdict line is the sentence the TUI worker card prints, naming the check that decided it, plus `The record seal is intact.` when the seal verified. A run's checks list one row per sealed fact (verification, typed checks, host checks, contract conformance and quality, response schema, and `Claimed checks`), only under a seal that verifies. `Claimed checks` reads `<n> of <m> claims grounded`; it fails when the run executed no command that could have produced a claimed pass, and warns `These checks passed before a later edit to <paths> and need a rerun.` when a claimed check passed before a later edit (`apps/pancode-gui/client/pages/traces/run-record-checks-model.ts`). |
 
 Settings pages write only the user layer, through the same validated writer as `/settings`. With no workspace open the pages read and edit the user layer alone, since no project layer applies. Pages that read one project's records or resolve its settings name it in a `Project context` picker, and a link to a project that is no longer open says so and asks for another. The desktop app hides terminal-only controls (`interface.smoothStreaming`, `interface.mode`, `interface.frameRate`, `interface.fullscreenScrollbar`, `interface.terminalProgress`, `interface.keybindings`, `interface.fontFamily`, `interface.fontSize`, and `interface.nextPromptSuggestions`), shows desktop-notification settings read-only, and asks for confirmation before settings that expose project resource roots, delete run journals or load plugin packages. Structured collections without a guided editor are read-only and point to `/settings` in a terminal. Review settings (`safety.review.*`) apply to terminal sessions only, because ACP runs never fire the review.
-
-## Arena page
-
-The Arena page (`/arena`) runs [`pancode arena`](../../hub/packs/extensions/arena/README.md) for the project chosen in `Project context`, so it needs the `extension:arena` pack (`pancode hub install extension:arena`). The server runs the CLI as a child process, so a match from the GUI and one from a terminal are the same record under `.pancode/data/arena/`. It is a Settings mode page listed in the rail under Activity, and the command palette lists it as `Arena`.
-
-- **New match** takes a prompt and 2 to 4 contenders. Each contender is a connection picked from the configured connections plus a model id. It also takes an optional suite and check, and each contender's timeout (600 seconds by default). The form uses the pack's 1000 USD per-contender default cap; use `arena run --max-cost-usd` in a terminal for a lower one. While the match runs, the form shows its progress and a `Cancel match` button. A cancelled match keeps its partial record in the list.
-- **The match list** shows every match with its contender count, status, suite and vote, or `awaiting your vote`.
-- **A match** shows one column per blind label with the answer, the diff, the counts and the check result. Before a vote, the same identifying details are hidden and redacted as in `arena show`. The vote panel offers `A is better` (and so on for each label), `Tie` and `All bad`, with an optional note. After the vote, the names are revealed. `Change vote` replaces it, and the journal keeps the earlier one.
-- **Standings** count wins, losses, ties and both-bad votes per connection/model. They show an Elo rating once a contender has 5 votes.
-
-## Research page
-
-The Research page (`/research`) runs `pancode research` for one project, chosen in its `Project context` picker. It is a Settings mode page listed in the rail under Activity, and the command palette lists it as `Research`. See [Research: a verified hill climb](research-and-arena.md#research-a-verified-hill-climb) for what a campaign does.
-
-The campaign list shows the project's campaigns newest first, from `research list`, with each one's objective, state or stop reason and how many iterations were kept. Selecting one opens it from `research status <id>`:
-
-- What the campaign froze when it opened: the objective, the budget and spend, the gates, the scope, the protected paths, the research branch with its best commit, and the agent's connection and model.
-- The A/A line: whether the base measured against itself was quiet or noisy, with its grade.
-- A best-so-far chart. It starts at the A/A base median and steps only at a ratchet, so the line moves only toward the objective.
-- The iteration timeline. Each iteration shows its outcome (ratcheted, or archived with the reason), its grade, its gates, its commit, its hypothesis verdict, its cost and the files it changed.
-- Regrade, which runs `research report <id>` and shows each recomputed grade and whether it agrees with the journal. A disagreement is a result shown on the page, not an error.
-
-Amounts are rendered by the server with the same renderer as the terminal, and an unknown cost reads as unknown, never as zero.
-
-New campaign opens a form for `research start`. The check is picked from the project's verifier catalog and the connection from its connections. The form also takes the metric, the direction, the minimum improvement, the trial pairs, the gates, the scope globs (one per line, so a brace glob such as `src/**/*.{ts,tsx}` keeps its commas), the iteration, wall and cost caps, `--allow-unpriced`, a goal, and a model. The agent runs at the default autonomy. The page never offers yolo, `--keep` or `--allow-noisy`, and the server refuses a goal or scope that starts with a dash.
-
-A started campaign runs as an operation that the page follows live. Its progress lines fill a run log, and the page selects the campaign once its first line names it. A workspace runs one campaign at a time, because concurrent benchmarks distort each other's measurements: while one runs, New campaign is disabled and the server refuses another start with 409. The campaign list names the running operation, so the page picks the run log and Stop campaign up again after it was left, reloaded or opened in another window. Stop campaign cancels the operation: the server sends SIGTERM, the CLI archives the iteration in flight as interrupted, journals the stop and removes its worktrees, and SIGKILL follows only if that takes longer than 15 seconds. A campaign without a wall cap is stopped the same way after 12 hours, and one with a cap 5 minutes past it if the CLI has not stopped by then. Shutting the GUI down stops every running campaign this way. The open campaign view refreshes every 3 seconds while the campaign runs.
-
-The page reads and writes through four routes: `GET /api/workspaces/:id/research/campaigns`, `GET /api/workspaces/:id/research/campaigns/:campaignId`, `GET /api/workspaces/:id/research/campaigns/:campaignId/report`, and `POST /api/workspaces/:id/research/campaigns`, which returns `202` with an operation id.
 
 ## Permissions and approvals
 

@@ -530,7 +530,7 @@ Only the two judged check kinds record claims: `reproduce` and `numeric-compare`
 
 Capture runs in the main session only. A main-thread `verify` result is recorded by the `observer.claims-capture` middleware, and host verification of a worker run records a claim when the run declares a gate. A worker's own `verify` call never writes the log, and `run --agent` records none. Tool output and answer prose never create a claim.
 
-Capture happens only in a checkout the project vouches for. In a forged checkout, `verify` capture and its `check-start`, host-verification claims, hypothesis slates, research iteration claims, agent-ledger disputes and `claims import` all record nothing. Reading, delivery, export and compaction are not gated.
+Capture happens only in a checkout the project vouches for. In a forged checkout, `verify` capture and its `check-start`, host-verification claims, hypothesis slates, agent-ledger disputes and `claims import` all record nothing. Reading, delivery, export and compaction are not gated.
 
 ### Edges and statuses
 

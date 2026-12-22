@@ -52,13 +52,10 @@ A run that left its evidence obligation unmet is the one exception to "no automa
 | `schema` | `0` printed, `1` no schema of that name, `2` usage ([schema.ts](../../src/cli/schema.ts)). |
 | `session list` | `0` success, `2` usage ([session.ts](../../src/cli/session.ts)). |
 | `session terminate` | `0` requested/signaled/released, `1` unknown live session, `2` usage or refused `--force` ([session.ts](../../src/cli/session.ts)). |
-| `research start\|resume\|report` | `0` completed or budget cap (`max-iterations`, `max-wall-minutes`, `max-cost-usd`), `1` error / noisy A/A / unenforceable spend / `report` regrade mismatch, `2` usage, `129`/`130`/`143` signal ([research-and-arena.md](research-and-arena.md#exit-codes)). |
 | `report` | `0` sent/opened/written/previewed, `1` send error or refused bundle, `2` usage or non-TTY without `--yes`, `3` likely duplicate or newer release found (draft saved; [troubleshooting.md](troubleshooting.md#report-a-problem-to-the-maintainers)). |
 | `store` | `0` success (and `store remove`/`remove-tag` dry-run without `--yes`), `1` operational error or `store verify` mismatch, `2` usage ([the store](panstore.md)). |
-| `campaign run` | `0` every entry was run, whatever each entry's status (with `--exit-code`, `0` only when every entry completed and `1` otherwise), `1` the campaign itself failed, `2` usage (including an invalid roster or answers file, a missing fixture, or an `--out` that holds files or lies inside the fixture) or the campaign pack not installed, the signal's code when stopped ([campaign pack](../../hub/packs/extensions/campaign/README.md#exit-codes)). |
 | `telemetry tokens` | `0` report printed, `1` unknown or unreadable session, `2` usage ([telemetry-tokens.ts](../../src/cli/telemetry-tokens.ts)). |
 | `context working-set` | `0` summary printed, or `--verify` found no mismatch (attempts read `verified`, `not-verifiable`, or `external`), `1` `--verify` found an attempt whose request differs from its receipt, or the session could not be read, `2` usage ([context-working-set.ts](../../src/cli/context-working-set.ts)). |
-| `arena run\|show\|vote` | `0` success, `1` match failed / unknown match / `show --reveal` before vote / duplicate `vote` without `--replace`, `2` usage or the arena pack not installed, `129`/`130`/`143` signal ([arena pack](../../hub/packs/extensions/arena/README.md#exit-codes)). |
 
 ## `--help` and flag positioning
 
@@ -110,10 +107,10 @@ Every `pancode run --output-format stream-json` stream ends with one `run_end` r
 | Field | Content |
 | --- | --- |
 | `mode`, `agentId` | `main`, or `agent` with the dispatched recipe id under `--agent`. |
-| `answerDelivery` | Main runs only. `delivered` when the final text answer is whole, `truncated` when the output limit cut it, else `none`. It says nothing about completion or checks: a plain reply can be `delivered` while `completion` is `unknown`. `isAnswerDelivered` from `pancode/sdk/run-result` tests a whole envelope. |
 | `runId`, `sessionId`, `parentSessionId` | The run, its session, and the session a `--fork` run branched from. |
 | `pid`, `cwd`, `pancodeVersion`, `startedAt`, `endedAt`, `durationMs` | The process and its clock. |
 | `result` | `text` is the answer as text mode prints it, and `artifacts` lists written artifacts. With `--output-schema`, `structured` is the validated object (on exit `0`, or when `incomplete` is the only cause) and `enforcedBy` is `host` or `host+provider`. |
+| `answerDelivery` | Main runs only. `delivered` when the final text answer is whole, `truncated` when the output limit cut it, else `none`. It says nothing about completion or checks: a plain reply can be `delivered` while `completion` is `unknown`. `isAnswerDelivered` from `pancode/sdk/run-result` tests a whole envelope. |
 | `route` | The `connection` and `model` that answered. |
 | `usage` | `main` (the run's own turn and compaction calls), `side` (side agents such as the safety judge and memory), `children` (dispatched workers) and, beside `side` or `children`, `total`; with neither, `main` is the whole run. Each scope is compact: `facts`, one fact per quantity (tokens, calls, cost), and `economy`, the display of each economy line (extra, provider charge, seat credits, energy, API equivalent), with `coverageUnknown` or `freeRuleMixed` when set. `--full-usage` writes each scope as the read model folded it instead: the call ids, every quantity's sum and `economics`, the economy projection of the same calls (extra user cost, API equivalent, seat credits, energy and the reference rows they were priced from), without period fees, which belong to a pool's period rather than a run. `dispatch.runs[].usage` follows the same choice. |
 | `tools`, `safety` | `calls`, `refused` and `writes`; admission `decisions` and `blockedAttempts`, plus `judgeAllowedAttempts` when the safety judge allowed an ask. |
@@ -208,7 +205,6 @@ Dispatched workers obey `fleet.permissions.mode` (`judge` default, `deny`, `main
 | `fleet verify` | `--json` | `{ version, verifiedAt, runId, state ("pending"\|"verified"\|"failed"\|"unavailable"), reason, axes }`. |
 | `agents` / `models` / `connections` | `--json` | JSON arrays (`agents`, `models`) or `{ connections: [...] }` (`connections`). A `models` row lists the thinking levels its route offers as `thinkingLevels`. A `connections` entry with an expired stored OAuth credential adds `authExpired: true` and `authDiagnostic`, and reports `health.status: "unknown"` instead of `"healthy"`. |
 | `telemetry tokens` | `--json` | The per-turn token report verbatim: input tokens, cached and fresh, and output tokens per turn, with the per-source split; totals are provider-measured, the split is estimated ([telemetry-tokens.ts](../../src/cli/telemetry-tokens.ts)). |
-| `campaign run` | `--json` | The whole campaign as one object, with each roster entry's status (`completed`, `unscripted`, `timed-out`, `failed`, `canceled`, `error`), extension gates reached, refusals, loop-guard blocks, tokens and wall time; each entry also writes `<NN-label>/entry.json` under `--out` ([campaign pack](../../hub/packs/extensions/campaign/README.md#the-report)). |
 | `playbook validate` / `graph` | `--json` | Validation (`valid`, `playbook`, `checks`+`planHash` or `diagnostics`) or compiled graph (`playbook`, `planHash`, `waves`, `loops`). |
 | `telemetry inspect\|calls\|cost\|cache\|timeline\|why-stopped\|explain` | `--json` | The read model's data, the same payload the terminal, ACP editors and the desktop app show. |
 | `telemetry verify` / `doctor` | `--json` | Directory `{ path, status ("verified"\|"unsealed"\|"failed"), ... }` or archive `{ path, archive: true, status, failure, manifest, scopes }`; doctor `{ mode, consent, latestSession, seals, failures }`. |

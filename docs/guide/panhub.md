@@ -135,7 +135,7 @@ A plugin or skill manifest may request built-in network egress presets (`npm`, `
 
 ### Bundled packages
 
-Clean installs do not auto-install specialist packages: [`hub/defaults.yaml`](../../hub/defaults.yaml) is empty (`defaults: []`). Specialist extensions (`extension:arena`, `extension:research`, `extension:campaign`) and domain plugins (`plugin:data-analytics`, `plugin:hpc`, `plugin:literature`, `plugin:life-science`, `plugin:science-data`, `plugin:ts-simplify`) remain bundled in the package catalog and install offline on request through `/hub` or `pancode hub install <kind>:<name>`. In attended sessions with `pancode_hub` reachable, Panos sees uninstalled bundled packages in `# Catalogs` and proposes installing one only when a task clearly benefits, never installing on its own.
+Clean installs do not auto-install specialist packages: [`hub/defaults.yaml`](../../hub/defaults.yaml) is empty (`defaults: []`). The domain plugins (`plugin:data-analytics`, `plugin:hpc`, `plugin:literature`, `plugin:life-science`, `plugin:science-data`, `plugin:ts-simplify`) remain bundled in the package catalog and install offline on request through `/hub` or `pancode hub install <kind>:<name>`. In attended sessions with `pancode_hub` reachable, Panos sees uninstalled bundled packages in `# Catalogs` and proposes installing one only when a task clearly benefits, never installing on its own.
 
 A foreign package (from `hub import` or `interop adopt`) cannot be updated or force-replaced: remove it and review a new adoption. Its skills and prompts load only while `integrations.hub.trustProjectImports` is true; see [interoperability](interop.md).
 
