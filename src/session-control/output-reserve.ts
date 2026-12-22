@@ -9,8 +9,8 @@
  * output budget, the model's advertised cap, and the remaining-context clamp
  * the `openai-completions` and `ollama-native` transports already perform on
  * the wire, bounded below by a usable response floor plus that clamp's margin.
- * The capability-resolved cap is the input, because that is what the
- * runtime resolution decided this connection may actually be asked for.
+ * The model's own cap is the input: synthesis patched it with the resolved
+ * limit, or with what a request asks for where that limit is unknown.
  *
  * This is a preflight reservation, not a guarantee of the final wire ceiling:
  * `remainingContextMaxTokens` re-derives the ceiling at request time against
@@ -41,15 +41,10 @@ export function resolveTurnOutputReserve(
 	inputTokens: number,
 	overrideMaxOutputTokens?: number | null,
 ): number {
-	// A runtime resolution always carries capability decisions in production. The
-	// optional read is for a partially built runtime: an absent cap is the
-	// resolver's own "no advertised limit" case, which falls back to the cap the
-	// model's requests carry (`requestCapabilities`), then the configured budget and
-	// the product floor, rather than a crash on a path that now runs during ordinary
-	// accounting.
+	const { model } = agentRuntime.agent.state;
 	return requestOutputReserve(
-		agentRuntime.agent.state.model,
-		agentRuntime.runtimeResolution.capabilityDecisions?.maxTokens || agentRuntime.agent.state.model?.maxTokens,
+		model,
+		model?.maxTokens,
 		agentRuntime.runtimeResolution.contextWindowDetails.effectiveContextWindow,
 		inputTokens,
 		overrideMaxOutputTokens,

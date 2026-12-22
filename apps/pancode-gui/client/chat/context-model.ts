@@ -12,7 +12,6 @@ const SOURCE_WORDS: Readonly<Record<string, string>> = {
 	probe: "measured by a probe",
 	catalog: "from the model catalog",
 	"connection-override": "set on this connection",
-	"descriptor-default": "the runtime's default",
 	unknown: "of unknown origin",
 };
 

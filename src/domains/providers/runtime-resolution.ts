@@ -46,15 +46,8 @@ import type {
  * The layer that answered `effectiveContextWindow`, most authoritative first.
  * `loaded` is the window a backend reports having this model open at; `probe` is
  * a route or model limit the connection reported without resident instance state.
- * `descriptor-default` remains for historical snapshots.
  */
-export type ContextWindowSource =
-	| "catalog"
-	| "probe"
-	| "loaded"
-	| "connection-override"
-	| "descriptor-default"
-	| "unknown";
+export type ContextWindowSource = "catalog" | "probe" | "loaded" | "connection-override" | "unknown";
 
 type ResolvedFieldKind = "serving-limit" | "model-maximum" | "default" | "request-choice" | "unknown";
 
@@ -740,26 +733,16 @@ export function synthesizeConnectionModel(
 		? connection.capabilities
 		: { ...connection.capabilities, reasoning: model.reasoning };
 	const requested = requestCapabilities(connection.runtime, capabilities, model.maxTokens);
-	const runtimeResolution = withRequestControls(connection, capabilities, requested, model, knowledgeBase ?? null);
 	applyModelCapabilityPatch(model, requested);
-	return { model, runtimeResolution };
-}
-
-/** The resolution with its thinking controls sized to what the request carries: a token budget fits under its cap. */
-function withRequestControls(
-	connection: ResolvedRuntimeConnection,
-	capabilities: CapabilityFlags,
-	requested: CapabilityFlags,
-	model: unknown,
-	knowledgeBase: KnowledgeBase | null,
-): ResolvedRuntimeConnection {
-	if (capabilities.reasoning === connection.capabilities.reasoning && requested === capabilities) return connection;
+	if (capabilities.reasoning === connection.capabilities.reasoning && requested === capabilities)
+		return { model, runtimeResolution: connection };
+	// The thinking controls are sized to what the request carries: a token budget fits under its cap.
 	const modelRuntime = resolveConnectionRuntimeCapabilities(
 		connection.connection,
 		connection.runtime,
 		connection.wireModelId,
 		requested,
-		knowledgeBase,
+		knowledgeBase ?? null,
 		connection.requestedThinkingLevel,
 		{
 			model,
@@ -779,12 +762,15 @@ function withRequestControls(
 	);
 	appendChatTemplateKwargsDiagnostics(diagnostics, modelRuntime);
 	return {
-		...connection,
-		capabilities,
-		capabilityDecisions: capabilityDecisions(connection.runtime, capabilities),
-		modelRuntime,
-		effectiveThinkingLevel: modelRuntime.thinking.effectiveLevel,
-		diagnostics,
+		model,
+		runtimeResolution: {
+			...connection,
+			capabilities,
+			capabilityDecisions: capabilityDecisions(connection.runtime, capabilities),
+			modelRuntime,
+			effectiveThinkingLevel: modelRuntime.thinking.effectiveLevel,
+			diagnostics,
+		},
 	};
 }
 

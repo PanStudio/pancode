@@ -58,7 +58,6 @@ function contextWindowProvenanceLabel(source: ContextLedger["contextWindowSource
 			return "configured";
 		case "catalog":
 			return "catalog estimate";
-		case "descriptor-default":
 		case "unknown":
 			return "assumed";
 		default:
