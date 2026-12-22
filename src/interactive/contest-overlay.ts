@@ -9,7 +9,6 @@ import {
 	answerContest,
 	type ContestFacts,
 	type ContestRequest,
-	changeOf,
 	contestFacts,
 	contestRoot,
 	contestsHere,
@@ -23,7 +22,7 @@ import type { Component, OverlayHandle, TUI } from "../engine/tui.js";
 import { isKeyRelease, matchesKey, wrapTextWithAnsi } from "../engine/tui.js";
 import { redactSecretString } from "../lib/secrets/redaction.js";
 import { settledRunView } from "../session-control/view-artifacts/run-records.js";
-import { git } from "../tools/worktree-git.js";
+import { git, gitAsync } from "../tools/worktree-git.js";
 import {
 	type CoderRow,
 	coderRows,
@@ -79,6 +78,7 @@ interface Armed {
 }
 
 const coderKey = ({ round, coder }: CoderRow): string => `${round.round}${coder.name}`;
+const commitsOf = ({ base, commit }: CoderRow["coder"]): string => `${base} ${commit}`;
 
 class ContestBody implements Component, RowBudgetedBody {
 	private contests: ContestFacts[] = [];
@@ -92,6 +92,9 @@ class ContestBody implements Component, RowBudgetedBody {
 	private note: string | null = null;
 	private rows = 0;
 	private closed = false;
+	/** What the coders between two commits changed, as git counts it; commits never change, so git counts once. */
+	private readonly changes = new Map<string, string>();
+	private counting = false;
 
 	constructor(
 		private readonly deps: ContestOverlayDeps,
@@ -108,6 +111,29 @@ class ContestBody implements Component, RowBudgetedBody {
 		this.rows = Math.max(0, Math.floor(rows));
 	}
 
+	/** Counts what each coder in sight changed, one git at a time, so that neither a frame nor a key waits for one. */
+	private async count(): Promise<void> {
+		if (this.counting) return;
+		this.counting = true;
+		for (let next = this.uncounted(); next !== undefined && !this.closed; next = this.uncounted()) {
+			const { base = "", commit = "" } = next;
+			// Someone pruned the refs that kept it; its row stays, without a count.
+			const change = await gitAsync(this.root, ["diff", "--shortstat", base, commit]).catch(() => "");
+			this.changes.set(commitsOf(next), change);
+			this.deps.requestRender();
+		}
+		this.counting = false;
+	}
+
+	/** The first coder whose row can be on screen and whose change nothing has counted yet. */
+	private uncounted(): CoderRow["coder"] | undefined {
+		const facts = this.facts();
+		if (facts === undefined) return undefined;
+		const rows = coderRows(facts);
+		const inSight = rows.slice(...centeredWindow(rows.length, Math.max(0, this.cursor(facts)), this.rows || 40));
+		return inSight.find(({ coder }) => coder.commit !== undefined && !this.changes.has(commitsOf(coder)))?.coder;
+	}
+
 	refresh(): void {
 		if (this.closed) return;
 		try {
@@ -120,6 +146,7 @@ class ContestBody implements Component, RowBudgetedBody {
 		} catch (error) {
 			this.note = `The contests could not be read: ${errorText(error)}`;
 		}
+		void this.count();
 		this.deps.requestRender();
 	}
 
@@ -203,7 +230,7 @@ class ContestBody implements Component, RowBudgetedBody {
 	private detail(facts: ContestFacts, width: number, room: number, after: ReadonlyArray<string>): string[] {
 		const { lines, cursorRow } = contestDetail(pancodeTheme(), facts, {
 			cursor: this.cursor(facts),
-			changeOf: (coder) => changeOf(this.root, coder),
+			changeOf: (coder) => this.changes.get(commitsOf(coder)) ?? null,
 			width,
 		});
 		const all = after.length === 0 ? lines : [...lines, "", ...after];
@@ -233,6 +260,7 @@ class ContestBody implements Component, RowBudgetedBody {
 				if (matchesKey(data, "escape")) this.deps.onClose();
 			} else this.focus = this.focus === "answer" ? "coders" : "list";
 		} else if (!this.act(key)) this.move(data);
+		void this.count();
 		this.deps.requestRender();
 	}
 

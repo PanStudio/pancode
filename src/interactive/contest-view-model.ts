@@ -170,7 +170,13 @@ function coderTable(theme: PancodeTheme, facts: ContestFacts, view: DetailView):
 		// As wide as its longest word, so the columns hold still while a coder goes on.
 		[{ label: "state".padEnd(14), priority: 7 }, coderState],
 		[{ label: "time", align: "right", priority: 3 }, ({ coder }) => ({ text: time(coder), tone: "muted" })],
-		[{ label: "change", priority: 4 }, ({ coder }) => ({ text: changeText(view.changeOf(coder)) })],
+		[
+			{ label: "change", priority: 4 },
+			({ coder }) => ({
+				// The column keeps its place while git counts.
+				text: changeText(view.changeOf(coder)) || (coder.commit === undefined ? "" : " "),
+			}),
+		],
 		[
 			{ label: facts.score?.metric ?? "", align: "right", priority: 6 },
 			({ coder }) => ({ text: coder.score === undefined ? "" : String(Number(coder.score.toPrecision(6))) }),
