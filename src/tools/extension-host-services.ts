@@ -29,12 +29,11 @@ import type {
 } from "../domains/extensions/types.js";
 import { resolveEffectivePricing } from "../domains/providers/catalog.js";
 import {
-	applyModelCapabilityPatch,
 	modelEndpointKey,
 	type ProvidersContract,
 	type ResolvedRuntimeConnection,
-	refineRuntimeConnectionWithModelHints,
 	resolveRuntimeConnection,
+	synthesizeConnectionModel,
 } from "../domains/providers/index.js";
 import { LOCAL_API_KEY_FALLBACK, resolveSideCallAuth } from "../domains/providers/side-call-auth.js";
 import type { SchedulingContract } from "../domains/scheduling/contract.js";
@@ -430,10 +429,7 @@ export function createExtensionHostServices(deps: ExtensionHostServicesDeps): Ex
 				throw refuse(
 					`${assigned.connection}/${assigned.model} now resolves to ${endpoint} (${route.wireModelId}), not the ${assigned.endpoint} the operator approved`,
 				);
-			const kbHit = loaded.knowledgeBase?.lookup(route.wireModelId, route.runtime.id) ?? null;
-			const model = route.runtime.synthesizeModel(route.connection, route.wireModelId, kbHit);
-			const refined = refineRuntimeConnectionWithModelHints(route, model, loaded.knowledgeBase);
-			applyModelCapabilityPatch(model, refined.capabilities);
+			const { model, runtimeResolution: refined } = synthesizeConnectionModel(route, loaded.knowledgeBase);
 			// Enforce metered consent on the assigned route inside reservation cleanup before auth/inference (#90).
 			// Hosts without a scheduler apply the same predicate and explicit user policy with no prompter.
 			const pricing = resolveEffectivePricing(refined.connection, refined.runtime, refined.wireModelId);
@@ -478,10 +474,7 @@ export function createExtensionHostServices(deps: ExtensionHostServicesDeps): Ex
 					userPrompt: "",
 					messages: request.messages,
 					...(temperature !== undefined ? { temperature } : {}),
-					maxTokens:
-						refined.capabilityDecisions.maxTokens > 0
-							? Math.min(maxOutputTokens, refined.capabilityDecisions.maxTokens)
-							: maxOutputTokens,
+					maxTokens: model.maxTokens > 0 ? Math.min(maxOutputTokens, model.maxTokens) : maxOutputTokens,
 					thinkingLevel: refined.effectiveThinkingLevel,
 					signal,
 					timeoutMs: COMPLETION_TIMEOUT_MS,

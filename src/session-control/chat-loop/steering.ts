@@ -9,14 +9,13 @@ import { timeoutAbortReason } from "../../core/timeout-reason.js";
 import type { EffectivePricing } from "../../domains/providers/catalog.js";
 import { resolveEffectivePricing } from "../../domains/providers/catalog.js";
 import {
-	applyModelCapabilityPatch,
 	assertSideTargetAvailable,
 	modelEndpointKey,
 	modelLoadAllowanceMs,
 	type ResolvedSideTarget,
-	refineRuntimeConnectionWithModelHints,
 	resolveRuntimeConnection,
 	resolveSideRoute,
+	synthesizeConnectionModel,
 	walkSideRouteChain,
 } from "../../domains/providers/index.js";
 import { resolveSideCallAuth } from "../../domains/providers/side-call-auth.js";
@@ -115,8 +114,6 @@ export async function prepareSideTarget(
 		throw markColdRouteFailure(new Error(`${role} target '${connectionId}/${wireModelId}' cannot resolve`));
 	}
 	const route = resolved.connection;
-	const kbHit = providers.knowledgeBase?.lookup(route.wireModelId, route.runtime.id) ?? null;
-	const model = route.runtime.synthesizeModel(route.connection, route.wireModelId, kbHit);
 	const sideAuth = await resolveSideCallAuth(
 		providers.auth,
 		route.connection,
@@ -125,14 +122,10 @@ export async function prepareSideTarget(
 		signal,
 	);
 	const levelled = resolve(forcedThinkingLevel ?? entry.target.thinkingLevel ?? "off");
-	const refined = refineRuntimeConnectionWithModelHints(
+	const { model, runtimeResolution } = synthesizeConnectionModel(
 		levelled.ok ? levelled.connection : route,
-		model,
 		providers.knowledgeBase,
 	);
-	// Patch live probe capabilities (such as thinkingControlRuntime and allowedOpenAIParams) onto the synthesized model
-	// so side calls translate forced thinking levels identically to the main loop.
-	applyModelCapabilityPatch(model, refined.capabilities);
 	const pricing = resolveEffectivePricing(route.connection, route.runtime, route.wireModelId);
 	return {
 		model,
@@ -146,7 +139,7 @@ export async function prepareSideTarget(
 		rates: pricing.rates,
 		apiKey: sideAuth.apiKey,
 		...sideAuth,
-		thinkingLevel: levelled.ok ? refined.effectiveThinkingLevel : "off",
+		thinkingLevel: levelled.ok ? runtimeResolution.effectiveThinkingLevel : "off",
 		routeOrigin: entry.origin,
 	};
 }

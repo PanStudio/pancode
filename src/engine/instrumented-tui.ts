@@ -144,13 +144,16 @@ export class InstrumentedTuiMainScreen extends ApplicationInputTuiMainScreen {
 	}
 
 	override renderNow(force = false): void {
+		if (this.drawing) {
+			this.requestRender(force);
+			return;
+		}
 		this.widthChanges.bypass = true;
-		const previous = this.directRender;
 		this.directRender = true;
 		try {
 			super.renderNow(force);
 		} finally {
-			this.directRender = previous;
+			this.directRender = false;
 		}
 	}
 
@@ -210,14 +213,9 @@ export class InstrumentedTuiMainScreen extends ApplicationInputTuiMainScreen {
 			const frame = observed
 				? this.renderObserver.beginFrame({ mode: this.mode, columns, rows: this.terminal.rows })
 				: undefined;
-			const previousFrame = this.currentFrame;
-			const previousAfterCursor = this.afterCursor;
-			const previousNormalizationActive = this.normalizationActive;
-			const previousNormalizationToken = this.normalizationToken;
 			this.currentFrame = frame;
 			this.afterCursor = false;
-			this.normalizationActive = false;
-			this.normalizationToken = undefined;
+			this.drawing = true;
 			try {
 				super.doRender();
 			} catch (error) {
@@ -228,10 +226,8 @@ export class InstrumentedTuiMainScreen extends ApplicationInputTuiMainScreen {
 					this.finishNormalization();
 				} finally {
 					if (redraws !== this.fullRedraws) this.invalidateFrameRows();
-					this.currentFrame = previousFrame;
-					this.afterCursor = previousAfterCursor;
-					this.normalizationActive = previousNormalizationActive;
-					this.normalizationToken = previousNormalizationToken;
+					this.drawing = false;
+					this.currentFrame = undefined;
 					if (observed) this.renderObserver.endFrame(frame);
 				}
 			}
@@ -303,6 +299,8 @@ export class InstrumentedTuiMainScreen extends ApplicationInputTuiMainScreen {
 	private keptRoot: unknown;
 	private keptRootRenders = -1;
 	private directRender = false;
+	/** A frame is being drawn. Its line buffers are shared, so `renderNow` from inside it asks for the next frame. */
+	private drawing = false;
 }
 
 /**
@@ -379,13 +377,16 @@ export class InstrumentedTuiAltScreen extends ApplicationInputTuiAltScreen {
 	}
 
 	override renderNow(force = false): void {
+		if (this.drawing) {
+			this.requestRender(force);
+			return;
+		}
 		this.widthChanges.bypass = true;
-		const previous = this.directRender;
 		this.directRender = true;
 		try {
 			super.renderNow(force);
 		} finally {
-			this.directRender = previous;
+			this.directRender = false;
 		}
 	}
 
@@ -422,12 +423,13 @@ export class InstrumentedTuiAltScreen extends ApplicationInputTuiAltScreen {
 						rows: this.terminal.rows,
 					})
 				: undefined;
-			const previousFrame = this.currentFrame;
 			this.currentFrame = frame;
+			this.drawing = true;
 			try {
 				super.doRender();
 			} finally {
-				this.currentFrame = previousFrame;
+				this.drawing = false;
+				this.currentFrame = undefined;
 				if (observed) this.renderObserver.endFrame(frame);
 			}
 		});
@@ -472,4 +474,6 @@ export class InstrumentedTuiAltScreen extends ApplicationInputTuiAltScreen {
 	private readonly deferredAdmission: DeferredRenderAdmission;
 	private readonly widthChanges: WidthChangeCoalescer;
 	private directRender = false;
+	/** A frame is being drawn and commits its screen last, so `renderNow` from inside it asks for the next frame. */
+	private drawing = false;
 }

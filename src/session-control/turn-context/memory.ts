@@ -101,9 +101,10 @@ export function createTurnContextMemory(shared: TurnContextAfterCompaction) {
 					? { kind: "summary" as const, text: latest.summary }
 					: null;
 		const view = refreshLiveBudget(pendingText);
+		// An unknown window sets no limit here; the memory setting still caps the text.
 		const available = Math.max(
 			0,
-			(view.effectiveWindow ?? 0) - (view.outputReserveTokens ?? 0) - (view.inputTokens ?? 0) - 64,
+			(view.effectiveWindow ?? Infinity) - (view.outputReserveTokens ?? 0) - (view.inputTokens ?? 0) - 64,
 		);
 		const offer = bridge.prepareRestoration(currentState, available);
 		if (!offer) return false;
@@ -155,7 +156,10 @@ export function createTurnContextMemory(shared: TurnContextAfterCompaction) {
 		else {
 			pushed = { role: "user", content, timestamp: Date.now() };
 			const cost = estimateAgentMessageTokens(pushed);
-			if (!requestFits((view.inputTokens ?? Infinity) + cost, view.outputReserveTokens, view.effectiveWindow))
+			if (
+				view.effectiveWindow !== null &&
+				!requestFits((view.inputTokens ?? Infinity) + cost, view.outputReserveTokens, view.effectiveWindow)
+			)
 				return false;
 			const options = { restoration, ...(beforeTurnId !== undefined ? { before: beforeTurnId } : {}) };
 			if (inserts) install = inserts.insert(runtime, "memory-restoration", [pushed], options);

@@ -55,7 +55,7 @@ import { memorySelectionFacts } from "./prompt-cache.js";
 import { memorySectionBlocks } from "./prompt-section.js";
 import { readDemotedMemoryIds } from "./recall-use.js";
 import { memoryStorePath, readMemoryStoreSnapshot } from "./store.js";
-import { TaskMemoryBank } from "./task-bank.js";
+import { TaskMemoryBank, type TaskMemoryEntry } from "./task-bank.js";
 import type { TaskMemoryModelClient } from "./task-memory-policy.js";
 import {
 	TaskMemoryBudgetSkipError,
@@ -340,6 +340,7 @@ export class MemoryRuntime implements MemoryObservationCommands {
 			return [...(snap.status === null ? [] : [snap.status]), ...snap.knowledge, ...snap.procedural];
 		},
 		deleteBankEntry: (id: string) => this.bank.deleteEntry(id),
+		restoreBankEntry: (entry: TaskMemoryEntry) => this.bank.restoreEntry(entry),
 	};
 
 	/**

@@ -43,7 +43,7 @@ function formatTokens(n: number): string {
 
 /**
  * One word for where the window came from. `loaded` is the window the backend
- * has this model open at, `declared` is what a catalog or the model's own
+ * has this model open at, `catalog estimate` is what a catalog or the model's own
  * metadata claims it could support, and the two differ often enough on
  * self-hosted connections that reading a percentage without knowing which one it is
  * measured against tells the operator nothing.
@@ -58,11 +58,6 @@ function contextWindowProvenanceLabel(source: ContextLedger["contextWindowSource
 			return "configured";
 		case "catalog":
 			return "catalog estimate";
-		case "model-hint":
-			return "declared";
-		case "descriptor-default":
-		case "unknown":
-			return "assumed";
 		default:
 			return null;
 	}

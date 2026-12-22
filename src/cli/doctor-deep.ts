@@ -10,6 +10,7 @@ import {
 	LOCAL_API_KEY_FALLBACK,
 	probeCapabilitiesForModel,
 	probeOpenAICompatReasoningControl,
+	resolveRouteLimits,
 	resolveSideCallAuth,
 } from "../domains/providers/index.js";
 import { SCRATCH_DISPOSABLE_REASON_CODE, SNAPSHOT_RECOVERABLE_REASON_CODE } from "../domains/safety/containment.js";
@@ -99,8 +100,7 @@ export async function deepReasoningProbeFindings(
 				modelId,
 				runtimeId: runtime.id,
 				controlRuntime,
-				contextWindow: modelCaps?.contextWindow ?? status.capabilities.contextWindow,
-				maxTokens: modelCaps?.maxTokens ?? status.capabilities.maxTokens,
+				...resolveRouteLimits(status.connection, status, runtime, modelId, providers.knowledgeBase).limits,
 				timeoutMs,
 				...(auth.apiKey ? { apiKey: auth.apiKey } : {}),
 				...(status.connection.auth?.headers ? { headers: status.connection.auth.headers } : {}),

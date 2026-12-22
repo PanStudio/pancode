@@ -163,7 +163,7 @@ type FoldPath = "live" | "portable" | "native" | "none";
 /** The fold planner's projection: the path, and pressure against the trigger in the same units (shares of the window). */
 interface FoldProjection {
 	readonly path: FoldPath;
-	/** The next request's input as a share of the route's window. */
+	/** The next request's input as a share of the route's window, or of the compaction ceiling while that is unknown. */
 	readonly pressure: number;
 	/** The share at which the automatic fold fires, counting its reserve. */
 	readonly trigger: number;
@@ -172,7 +172,12 @@ interface FoldProjection {
 /** What the chat loop publishes that the projection reads: its live budget and its context ledger. */
 export interface FoldPlannerView {
 	inspectLiveBudget(): BudgetInspection;
-	contextLedger(): { readonly compactionAuto: boolean; readonly compactionThreshold: number | null };
+	contextLedger(): {
+		readonly compactionAuto: boolean;
+		readonly compactionThreshold: number | null;
+		readonly compactionCeilingTokens?: number | null;
+		readonly compactionTrigger?: number | null;
+	};
 }
 
 /**
@@ -190,12 +195,15 @@ export function foldProjection(
 	if (budget.status !== "available") return null;
 	const { view } = budget;
 	if (view.historical || view.inputTokens === null) return null;
-	const window = view.effectiveWindow ?? 0;
-	const pressure = window > 0 ? view.inputTokens / window : 0;
 	const ledger = planner.contextLedger();
-	const trigger = ledger.compactionThreshold;
-	// A trigger of 0 (threshold 0 turns automatic compaction off, and a clamp can reach it) is no fold either.
-	if (!ledger.compactionAuto || !(window > 0) || trigger === null || !(trigger > 0))
+	// Without a known window the fold fires under the compaction token ceiling, by the reserve its trigger counts.
+	const window = view.effectiveWindow ?? ledger.compactionCeilingTokens ?? 0;
+	const pressure = window > 0 ? view.inputTokens / window : 0;
+	const unknown = view.effectiveWindow === null;
+	const trigger = unknown ? (ledger.compactionTrigger ?? 1) : ledger.compactionThreshold;
+	// On a known window a trigger of 0 (threshold 0 turns automatic compaction off, and a clamp can reach it) is no fold
+	// either. On an unknown one it is a reserve larger than the ceiling, and the fold fires at any size.
+	if (!ledger.compactionAuto || !(window > 0) || trigger === null || !(unknown || trigger > 0))
 		return { path: "none", pressure, trigger: trigger ?? 1 };
 	if (compaction.provider === "native" && !compaction.slotted && view.runtimeId === "openai-codex")
 		return { path: "native", pressure, trigger };

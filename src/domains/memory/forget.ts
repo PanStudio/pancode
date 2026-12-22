@@ -418,7 +418,7 @@ export async function undoForget(
 							: target.purged === true
 								? "decision was purged and cannot be undone"
 								: !target.items.some((item) => item.before !== undefined)
-									? "no before images retained; undo window expired"
+									? "no before images retained; the undo window expired or the text was purged"
 									: null;
 			if (why !== null || target === undefined) {
 				return refusedOutcome([{ id: decisionId, why: why ?? "decision not found" }], { restored: [] });
@@ -540,7 +540,8 @@ export async function runMemoryHygiene(
 				if (isMemoryRecordExpired(record, now)) expired.push(record);
 				else if (isDroppableAutomaticNote(record)) droppedNotes.push(record);
 			}
-			const trimmedDecisions = trimExpiredDecisionBeforeImagesUnlocked(dataDir, now);
+			const cutoffMs = now.getTime() - MEMORY_BEFORE_RETENTION_DAYS * DAY_MS;
+			const trimmedDecisions = eraseBeforeImagesUnlocked(dataDir, (_item, atMs) => atMs <= cutoffMs);
 			const result: MemoryHygieneOutcome = {
 				expired: expired.map((record) => record.id),
 				droppedNotes: droppedNotes.map((record) => record.id),
@@ -847,7 +848,14 @@ function commitDecision(
 	const id = newDecisionId();
 	return {
 		records,
-		beforeWrite: () => appendMemoryDecisionUnlocked(dataDir, { ...draft, id }),
+		beforeWrite: () => {
+			// An earlier decision that dropped or changed the same record or words would bring a purged one back.
+			if (draft.purged === true)
+				eraseBeforeImagesUnlocked(dataDir, (item) =>
+					draft.items.some((purged) => purged.id === item.id || textKeyOf(purged) === textKeyOf(item)),
+				);
+			appendMemoryDecisionUnlocked(dataDir, { ...draft, id });
+		},
 		result: { decisionId: id, ...result },
 	};
 }
@@ -909,7 +917,7 @@ function isDroppableAutomaticNote(record: MemoryRecord): boolean {
 	);
 }
 
-function isDecisionItemRecord(item: unknown): item is Record<string, unknown> & { id: string; key: string } {
+function isDecisionItemRecord(item: unknown): item is RawDecisionItem {
 	return isRecord(item) && typeof item.id === "string" && typeof item.key === "string";
 }
 
@@ -929,7 +937,21 @@ function splitBufferLines(raw: Buffer): Buffer[] {
 	return lines;
 }
 
-function trimExpiredDecisionBeforeImagesUnlocked(dataDir: string, now: Date): number {
+type RawDecisionItem = Record<string, unknown> & { id: string; key: string };
+
+const textKeyOf = (item: Pick<MemoryDecisionItem, "key"> & { textKey?: unknown }): unknown => item.textKey ?? item.key;
+
+/** Erase every `before` image that holds `text`, so no undo brings back a purged pin or task-bank entry as a record. */
+export async function purgeTextFromDecisions(dataDir: string, text: string): Promise<void> {
+	if (decisionsStatStamp(dataDir) === "missing") return;
+	const key = forgetTextKey(text);
+	await mutateMemoryRecords(dataDir, () => ({
+		result: eraseBeforeImagesUnlocked(dataDir, (item) => textKeyOf(item) === key),
+	}));
+}
+
+/** Rewrite the journal without the `before` images `erases` picks; returns how many decisions lost one. */
+function eraseBeforeImagesUnlocked(dataDir: string, erases: (item: RawDecisionItem, atMs: number) => boolean): number {
 	const path = resolve(memoryDecisionsPath(dataDir));
 	let raw: Buffer;
 	try {
@@ -941,7 +963,6 @@ function trimExpiredDecisionBeforeImagesUnlocked(dataDir: string, now: Date): nu
 	if (raw.length === 0) return 0;
 	const hasTrailingNewline = raw[raw.length - 1] === 0x0a;
 	const rawLines = splitBufferLines(raw);
-	const cutoffMs = now.getTime() - MEMORY_BEFORE_RETENTION_DAYS * DAY_MS;
 	let trimmed = 0;
 	const nextChunks: Buffer[] = [];
 	const newline = Buffer.from("\n");
@@ -949,17 +970,14 @@ function trimExpiredDecisionBeforeImagesUnlocked(dataDir: string, now: Date): nu
 		const isLast = index === rawLines.length - 1;
 		const parsed = parseRawDecisionRecord(lineBytes.toString("utf8"));
 		const atMs = parsed === null ? Number.NaN : Date.parse(parsed.at);
-		if (
-			parsed === null ||
-			!Number.isFinite(atMs) ||
-			atMs > cutoffMs ||
-			!parsed.items.some((item) => isDecisionItemRecord(item) && item.before !== undefined)
-		) {
+		const erased = (item: unknown): item is RawDecisionItem =>
+			isDecisionItemRecord(item) && item.before !== undefined && erases(item, atMs);
+		if (parsed === null || !parsed.items.some(erased)) {
 			nextChunks.push(lineBytes);
 		} else {
 			trimmed += 1;
 			const nextItems = parsed.items.map((item) => {
-				if (!isDecisionItemRecord(item) || item.before === undefined) return item;
+				if (!erased(item)) return item;
 				const { before: _dropped, ...rest } = item;
 				return rest;
 			});

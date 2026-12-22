@@ -69,7 +69,7 @@ export function connectionCatalogRow(connection: ConnectionIdentity, wireModelId
 	return row === undefined ? undefined : structuredClone(row);
 }
 
-/** Replace a connection's alias -> concrete catalog model id map; empty/undefined clears it. */
+/** Replace a connection's alias -> concrete catalog model id map, normalized by the snapshot; none clears it. */
 export function setConnectionCatalogAliases(
 	connection: ConnectionIdentity,
 	aliases: Readonly<Record<string, string>> | undefined,
@@ -78,20 +78,10 @@ export function setConnectionCatalogAliases(
 		aliasesByConnection.delete(connection.id);
 		return;
 	}
-	const next = new Map<string, string>();
-	for (const [alias, target] of Object.entries(aliases)) {
-		const a = alias.trim();
-		const t = target.trim();
-		if (a.length > 0 && t.length > 0 && a !== t) next.set(a, t);
-	}
-	if (next.size === 0) {
-		aliasesByConnection.delete(connection.id);
-		return;
-	}
 	aliasesByConnection.set(connection.id, {
 		runtime: connection.runtime,
 		url: connection.url ?? null,
-		aliases: next,
+		aliases: new Map(Object.entries(aliases)),
 	});
 }
 

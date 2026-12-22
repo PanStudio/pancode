@@ -75,6 +75,7 @@ export {
 export {
 	applyModelCapabilityPatch,
 	probeCapabilitiesForModel,
+	requestCapabilities,
 	resolveModelCapabilities,
 } from "./model-capabilities.js";
 export {
@@ -104,7 +105,6 @@ export {
 	type AppliedThinking,
 	type ResolvedThinkingCapability,
 	resolveModelRuntimeCapabilitiesForModel,
-	resolveModelRuntimeCapabilitiesForProviders,
 	thinkingEffectNote,
 	thinkingLevelDisplayWord,
 } from "./model-runtime-capabilities.js";
@@ -145,7 +145,8 @@ export {
 	type RuntimeCapabilityDecision,
 	type RuntimeConnectionSnapshot,
 	type RuntimeResolutionDiagnostic,
-	refineRuntimeConnectionWithModelHints,
+	resolveModelRuntimeCapabilitiesForProviders,
+	resolveRouteLimits,
 	resolveRuntimeConnection,
 	runtimeConnectionSnapshot,
 	runtimeResolutionWarnings,

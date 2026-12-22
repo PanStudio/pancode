@@ -108,6 +108,8 @@ export interface OperatorNoteEntryData {
 	/** Present on `pin`. */
 	text?: string;
 	kind?: string;
+	/** On `unpin`, the withdrawn statement as `statementDigest` names it: a forgotten text is never written here. */
+	digest?: string;
 }
 
 /** The pins standing after folding every `operatorNote` entry in order. */

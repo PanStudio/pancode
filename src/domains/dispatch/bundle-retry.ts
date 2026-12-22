@@ -231,6 +231,7 @@ export function createRetryMachine(rt: DispatchRuntime) {
 					liveRetry: rt.route.liveRetryOrderFor,
 				},
 				run,
+				receipt.runtimeResolution?.capabilities.contextWindow ?? 0,
 				currentRetryReason,
 				maxRetries,
 			);

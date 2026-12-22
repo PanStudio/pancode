@@ -3,8 +3,6 @@
 import type { Api, Model } from "../../engine/types.js";
 import { getCatalogModelForRuntime } from "./catalog.js";
 import { type ConnectionIdentity, resolveConnectionCatalogModelId } from "./connection-catalog-rows.js";
-import type { ConnectionStatus, ProvidersContract } from "./contract.js";
-import { resolveModelCapabilities } from "./model-capabilities.js";
 import { inferLocalModelFamily, isHarmonyModelId } from "./model-family.js";
 import {
 	probeEvidenceFromCachedRecord,
@@ -42,7 +40,7 @@ import {
 	type ThinkingQuirks,
 } from "./types/local-model-quirks.js";
 import type { RoutedModel } from "./types/model-route.js";
-import type { RuntimeApiFamily, RuntimeDescriptor } from "./types/runtime-descriptor.js";
+import type { RuntimeApiFamily } from "./types/runtime-descriptor.js";
 
 export type AppliedThinkingNoticeKind = "applied" | "ignored-on-off" | "always-on" | "unsupported";
 export type ThinkingBudgetEnforcement = "enforced" | "informational" | "none";
@@ -875,38 +873,6 @@ function cachedRouteProbeEvidence(
 	);
 }
 
-function resolveModelRuntimeCapabilitiesForStatus(
-	status: Pick<
-		ConnectionStatus,
-		"connection" | "runtime" | "capabilities" | "probeCapabilities" | "probeModelCapabilities" | "probeModelId"
-	>,
-	wireModelId: string | null | undefined,
-	knowledgeBase: KnowledgeBase | null,
-	options?: { detectedReasoning?: boolean | null; configuredThinkingLevel?: ThinkingLevel },
-): ResolvedModelRuntimeCapabilities {
-	const modelId = wireModelId?.trim() || status.connection.defaultModel?.trim() || "";
-	const kbHit = modelId
-		? (knowledgeBase?.lookup(modelId, status.runtime?.id ?? status.connection.runtime) ?? null)
-		: null;
-	const capabilities = resolveModelCapabilities(status, modelId, knowledgeBase, {
-		detectedReasoning: options?.detectedReasoning ?? null,
-	});
-	const runtimeId = status.runtime?.id ?? status.connection.runtime;
-	const probeEvidence = cachedRouteProbeEvidence(status.connection, runtimeId, modelId, capabilities);
-	return resolveModelRuntimeCapabilities({
-		connectionId: status.connection.id,
-		connection: status.connection,
-		runtimeId,
-		apiFamily: status.runtime?.apiFamily ?? null,
-		modelId,
-		capabilities,
-		kbHit,
-		...thinkingHintsForCatalogModel(runtimeId, modelId, status.connection),
-		...(probeEvidence ? { probeEvidence } : {}),
-		...(options?.configuredThinkingLevel ? { configuredThinkingLevel: options.configuredThinkingLevel } : {}),
-	});
-}
-
 /** Why the level that runs differs from the level asked for, in words; null when they match. */
 export function thinkingEffectNote(thinking: {
 	mechanism: string;
@@ -928,25 +894,6 @@ export function thinkingEffectNote(thinking: {
 	return thinking.mechanism === "none"
 		? "no thinking control"
 		: `${thinking.configuredLevel} runs as ${thinking.display}`;
-}
-
-export function resolveModelRuntimeCapabilitiesForProviders(
-	providers: ProvidersContract,
-	connectionId: string | null | undefined,
-	wireModelId: string | null | undefined,
-	configuredThinkingLevel?: ThinkingLevel,
-): ResolvedModelRuntimeCapabilities | null {
-	const id = connectionId?.trim();
-	if (!id) return null;
-	const status = providers.list().find((entry) => entry.connection.id === id);
-	if (!status) return null;
-	const modelId = wireModelId?.trim() || status.connection.defaultModel?.trim() || "";
-	const detectedReasoning =
-		modelId && typeof providers.getDetectedReasoning === "function" ? providers.getDetectedReasoning(id, modelId) : null;
-	return resolveModelRuntimeCapabilitiesForStatus(status, modelId, providers.knowledgeBase, {
-		detectedReasoning,
-		...(configuredThinkingLevel ? { configuredThinkingLevel } : {}),
-	});
 }
 
 function thinkingHintsForModel(
@@ -1048,12 +995,18 @@ export function resolveModelRuntimeCapabilitiesForModel<TApi extends Api>(
 
 export function resolveConnectionRuntimeCapabilities(
 	connection: ConnectionDescriptor,
-	runtime: RuntimeDescriptor,
+	runtime: { id: string; apiFamily: RuntimeApiFamily | null },
 	wireModelId: string,
 	capabilities: CapabilityFlags,
 	knowledgeBase: KnowledgeBase | null,
 	configuredThinkingLevel?: ThinkingLevel,
-	options?: { model?: unknown; fallbackQuirks?: LocalModelQuirks; fallbackFamily?: string },
+	options?: {
+		model?: unknown;
+		fallbackQuirks?: LocalModelQuirks;
+		fallbackFamily?: string;
+		/** The route's resolved limits, where `capabilities` carries a request default instead; probe evidence is keyed on them. */
+		probeLimits?: Pick<CapabilityFlags, "contextWindow" | "maxTokens">;
+	},
 ): ResolvedModelRuntimeCapabilities {
 	const kbHit = knowledgeBase?.lookup(wireModelId, runtime.id) ?? null;
 	const resolvedKbHit: KnowledgeBaseHit | null =
@@ -1068,7 +1021,10 @@ export function resolveConnectionRuntimeCapabilities(
 					},
 				}
 			: null);
-	const probeEvidence = cachedRouteProbeEvidence(connection, runtime.id, wireModelId, capabilities);
+	const probeEvidence = cachedRouteProbeEvidence(connection, runtime.id, wireModelId, {
+		...capabilities,
+		...options?.probeLimits,
+	});
 	const thinkingHints = isSynthesizedModel(options?.model)
 		? thinkingHintsForModel(options.model)
 		: thinkingHintsForCatalogModel(runtime.id, wireModelId, connection);

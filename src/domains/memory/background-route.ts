@@ -37,7 +37,6 @@ import { resolveEffectivePricing } from "../providers/catalog.js";
 import { assertSideTargetAvailable } from "../providers/cold-route.js";
 import type { ConnectionDescriptor, ProvidersContract, ResolvedRuntimeConnection } from "../providers/index.js";
 import {
-	applyModelCapabilityPatch,
 	backgroundMemoryAdmissionLimit,
 	backgroundSlotKey,
 	backgroundStreamUsage,
@@ -51,11 +50,11 @@ import {
 	modelStreamUsage,
 	type ResolvedSideTarget,
 	recordEndpointThroughput,
-	refineRuntimeConnectionWithModelHints,
 	refuseStoppedSlot,
 	resolveEndpointCapacities,
 	resolveRuntimeConnection,
 	resolveSideRoute,
+	synthesizeConnectionModel,
 	THINKING_LEVELS,
 	walkSideRouteChain,
 } from "../providers/index.js";
@@ -478,14 +477,7 @@ export function prepareBackgroundMemoryModel(
 		const detail = firstRuntimeResolutionError(resolved.diagnostics) ?? "background connection resolution failed";
 		throw markRouteRefusal(new Error(detail));
 	}
-	const kbHit = providers.knowledgeBase?.lookup(resolved.connection.wireModelId, resolved.connection.runtime.id) ?? null;
-	const model = resolved.connection.runtime.synthesizeModel(
-		resolved.connection.connection,
-		resolved.connection.wireModelId,
-		kbHit,
-	);
-	const refined = refineRuntimeConnectionWithModelHints(resolved.connection, model, providers.knowledgeBase);
-	applyModelCapabilityPatch(model, refined.capabilities);
+	const { model, runtimeResolution: refined } = synthesizeConnectionModel(resolved.connection, providers.knowledgeBase);
 	return { model, refined };
 }
 
@@ -604,7 +596,7 @@ export function prepareBackgroundMemoryRoute(
 			memoryInterventionModelMaxTokens({
 				configuredMaxTokens,
 				thinkingMechanism: refined.modelRuntime.thinking.mechanism,
-				modelMaxTokens: refined.capabilityDecisions.maxTokens,
+				modelMaxTokens: initial.model.maxTokens,
 			}),
 		client: {
 			// The route this client is bound to. The middleware reads it for the
@@ -721,8 +713,13 @@ export function prepareBackgroundMemoryRoute(
 							systemPrompt: request.systemPrompt,
 							messages: [{ role: "user", content: [{ type: "text", text: request.userPrompt }], timestamp: Date.now() }],
 						});
-						if (!(model.contextWindow > 0) || inputTokens + request.maxTokens + 64 > model.contextWindow)
-							throw new TaskMemoryBudgetSkipError("time_budget");
+						// A hosted model no catalog lists has an unknown window, not a small one, and its provider holds the limit.
+						// An unreported local window may be small, so that call still waits for the server's report.
+						const fits =
+							model.contextWindow > 0
+								? inputTokens + request.maxTokens + 64 <= model.contextWindow
+								: refined.runtimeTier === "cloud" || refined.runtimeTier === "subscription";
+						if (!fits) throw new TaskMemoryBudgetSkipError("time_budget");
 					}
 					const sideAuth = await resolveSideCallAuth(
 						providers.auth,
@@ -811,10 +808,7 @@ export function prepareBackgroundMemoryRoute(
 								model,
 								systemPrompt: request.systemPrompt,
 								userPrompt: request.userPrompt,
-								maxTokens:
-									refined.capabilityDecisions.maxTokens > 0
-										? Math.min(request.maxTokens, refined.capabilityDecisions.maxTokens)
-										: request.maxTokens,
+								maxTokens: model.maxTokens > 0 ? Math.min(request.maxTokens, model.maxTokens) : request.maxTokens,
 								// The memory slot's `:thinking` suffix, never the operator's chat level. Off
 								// (the default) asks for the least reasoning the model allows: none where
 								// it can turn thinking off, else its lowest level, sent explicitly so the

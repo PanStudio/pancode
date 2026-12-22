@@ -203,6 +203,8 @@ export interface ContextLedger {
 	measured: boolean;
 	compactionThreshold: number | null;
 	compactionCeilingTokens?: number | null;
+	/** The share of the window, or of `compactionCeilingTokens` while that is unknown, at which the automatic fold fires. */
+	compactionTrigger?: number | null;
 	compactionAuto: boolean;
 	/** Preload class label for the project category detail line; null when unknown. */
 	projectPreload: string | null;
@@ -387,9 +389,12 @@ export function buildContextLedger(input: BuildContextLedgerInput): ContextLedge
 		liveTotal,
 	);
 
-	const effectiveThreshold =
-		typeof input.compactionThreshold === "number" && input.compactionThreshold > 0 && input.compactionThreshold < 1
-			? input.compactionThreshold
+	const threshold = input.compactionThreshold;
+	// A share of an unknown window is no trigger: compaction then goes by `compactionCeilingTokens`.
+	const effectiveThreshold = !(window > 0)
+		? null
+		: typeof threshold === "number" && threshold > 0 && threshold < 1
+			? threshold
 			: input.compactionAuto
 				? DEFAULT_COMPACTION_THRESHOLD
 				: null;
@@ -447,6 +452,7 @@ export function buildContextLedger(input: BuildContextLedgerInput): ContextLedge
 		measured: input.measured === true && liveTotal > 0,
 		compactionThreshold: effectiveThreshold,
 		compactionCeilingTokens: input.compactionCeilingTokens ?? null,
+		compactionTrigger: threshold ?? null,
 		compactionAuto: input.compactionAuto === true,
 		projectPreload: input.projectPreload ?? null,
 		projectHandbookFiles: input.projectHandbookFiles ?? null,

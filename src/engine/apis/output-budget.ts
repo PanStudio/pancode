@@ -525,12 +525,8 @@ export function knownRemainingContextTokens(
 	model: Pick<Model<Api>, "contextWindow" | "maxTokens"> & { api?: string; pancode?: ModelRoute },
 	context: Context,
 	options: PinnedInputTokens | undefined,
-	effectiveWindow?: number,
 ): number {
-	const window =
-		typeof effectiveWindow === "number" && Number.isFinite(effectiveWindow) && effectiveWindow > 0
-			? effectiveWindow
-			: model.contextWindow;
+	const window = model.contextWindow;
 	if (!(window > 0) || !Number.isFinite(window)) return 0;
 	const inputTokens = requestInputTokens(context, options);
 	const margin = outputClampMargin(model.api);

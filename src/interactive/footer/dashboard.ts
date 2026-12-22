@@ -420,6 +420,10 @@ function renderContextBoardRows(state: FooterDashboardRenderState, width: number
 		summaryParts.push(
 			`${theme.fg("fieldName", "used")} ${theme.fg("metricValue", `${formatCompactTokens(used)}/${formatCompactTokens(windowTokens)}`)}${pct !== null ? theme.fg("annotation", ` (${Math.round(pct)}%)`) : ""}`,
 		);
+	} else if (used !== null && used > 0) {
+		summaryParts.push(
+			`${theme.fg("fieldName", "used")} ${theme.fg("metricValue", formatCompactTokens(used))}${theme.fg("annotation", " (context window unknown)")}`,
+		);
 	} else {
 		summaryParts.push(theme.fg("annotation", "Context usage pending"));
 	}

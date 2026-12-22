@@ -26,13 +26,15 @@ import {
 	type ProviderSupportEntry,
 	readConnectionModelSnapshot,
 	recordProbedModelSnapshot,
+	resolveRouteLimits,
 	resolveRuntimeAuthConnection,
 	runtimeListsModelsLive,
 	selectConnectionModelInventory,
 	unverifiedModelListNote,
 } from "../domains/providers/index.js";
 import { probeCapabilitiesForModel } from "../domains/providers/model-capabilities.js";
-import { loadedContextWindowForModel, offeredAsChatModel, uniqueModels } from "../domains/providers/model-discovery.js";
+import { offeredAsChatModel, uniqueModels } from "../domains/providers/model-discovery.js";
+import { createProfileKnowledgeBase } from "../domains/providers/profile-knowledge.js";
 import { getRuntimeRegistry } from "../domains/providers/registry.js";
 import { runtimeNotRegistered } from "../domains/providers/runtime-not-registered.js";
 import type { CapabilityFlags } from "../domains/providers/types/capability-flags.js";
@@ -190,17 +192,6 @@ function runtimeKnownModelsFor(runtimeId: string): ReadonlyArray<string> {
 	return listKnownModelsForRuntime(runtimeId);
 }
 
-function catalogContextWindowFor(runtime: RuntimeDescriptor, modelId: string): number | null {
-	const catalogModel = getCatalogModelForRuntime(runtime.id, modelId);
-	if (typeof catalogModel?.contextWindow === "number" && catalogModel.contextWindow > 0) {
-		return catalogModel.contextWindow;
-	}
-	if (runtimeKnownModelsFor(runtime.id).includes(modelId) && runtime.defaultCapabilities.contextWindow > 0) {
-		return runtime.defaultCapabilities.contextWindow;
-	}
-	return null;
-}
-
 /**
  * Check the resolved model against the catalog where there is one and against
  * the connection's own list where there is not. A runtime with no catalog used to
@@ -254,13 +245,14 @@ export function modelChoiceRefusal(
 
 export function validateContextWindowOverride(
 	runtime: RuntimeDescriptor,
+	connection: ConnectionDescriptor,
 	modelId: string | undefined,
 	contextWindow: number | undefined,
 	force: boolean,
 ): boolean {
 	if (contextWindow === undefined || !modelId) return true;
-	const catalogMax = catalogContextWindowFor(runtime, modelId);
-	if (catalogMax === null || contextWindow <= catalogMax) return true;
+	const catalogMax = getCatalogModelForRuntime(runtime.id, modelId, connection)?.contextWindow ?? 0;
+	if (!(catalogMax > 0) || contextWindow <= catalogMax) return true;
 	const message = `--context-window ${contextWindow} exceeds catalog max ${catalogMax} for model '${modelId}'`;
 	if (!force) {
 		process.stderr.write(`error: ${message}. Use --force to override.\n`);
@@ -378,55 +370,31 @@ export function assertOrchestratorReplacementEligible(
 }
 
 /**
- * Whether a connection that was probed successfully still has no context window to
- * work from, in which case it will run against the runtime descriptor's
- * placeholder. Callers say so at the moment the connection is written, because the
- * alternative is a plausible-looking number the operator never chose and the
- * server never claimed.
+ * Whether main will run a connection that probed successfully with its window
+ * unknown, as resolution will read it. Callers say so when the connection is
+ * written, while the operator can still set the number. A runtime main cannot
+ * use never compacts in PanCode, so nothing is said about it.
  */
 export function contextWindowUndiscovered(descriptor: ConnectionDescriptor, probe: ProbeResult | null): boolean {
-	if (!probe?.ok) return false;
-	if (typeof descriptor.capabilities?.contextWindow === "number" && descriptor.capabilities.contextWindow > 0) {
-		return false;
-	}
-	if (
-		descriptor.defaultModel &&
-		loadedContextWindowForModel({ discoveredModelStates: probe.modelStates ?? null }, descriptor.defaultModel) !== null
-	) {
-		return false;
-	}
-	const discovered = probeCapabilitiesForModel(
-		{
-			connection: descriptor,
-			probeCapabilities: probe.discoveredCapabilities ?? null,
-			probeModelCapabilities: probe.modelCapabilities ?? null,
-			probeModelId: probe.capabilityModelId ?? null,
-		},
-		descriptor.defaultModel,
+	const runtime = getRuntimeRegistry().get(descriptor.runtime);
+	if (!probe?.ok || !runtime || !isOrchestratorEligibleRuntime(runtime)) return false;
+	const status = {
+		connection: descriptor,
+		probeCapabilities: probe.discoveredCapabilities ?? null,
+		probeModelCapabilities: probe.modelCapabilities ?? null,
+		probeModelId: probe.capabilityModelId ?? null,
+		discoveredModelStates: probe.modelStates ?? null,
+	};
+	const modelId = descriptor.defaultModel ?? "";
+	return (
+		resolveRouteLimits(descriptor, status, runtime, modelId, createProfileKnowledgeBase()).limits.contextWindow === 0
 	);
-	if (typeof discovered?.contextWindow === "number" && discovered.contextWindow > 0) {
-		return false;
-	}
-	if (descriptor.defaultModel) {
-		const runtime = getRuntimeRegistry().get(descriptor.runtime);
-		if (
-			runtime !== null &&
-			(runtime.tier === "cloud" || runtime.tier === "subscription") &&
-			typeof runtime.probeServingWindows !== "function"
-		) {
-			const catalogWindow = getCatalogModelForRuntime(runtime.id, descriptor.defaultModel, descriptor)?.contextWindow;
-			if (typeof catalogWindow === "number" && Number.isFinite(catalogWindow) && catalogWindow > 0) {
-				return false;
-			}
-		}
-	}
-	return true;
 }
 
 export function warnUndiscoveredContextWindow(descriptor: ConnectionDescriptor, probe: ProbeResult | null): void {
 	if (!contextWindowUndiscovered(descriptor, probe)) return;
 	process.stdout.write(
-		"  warning: the connection reported no context window; PanCode will use the runtime default as a guess. Set one with --context-window.\n",
+		"  warning: the connection reported no context window, so PanCode compacts at its token budget instead. Set one with --context-window.\n",
 	);
 }
 

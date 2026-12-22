@@ -514,8 +514,8 @@ async function finish(wizard: Wizard, answers: Answers): Promise<number> {
 	if (contextWindowUndiscovered(descriptor, answers.probe ?? null)) {
 		presenter.warn(
 			wizard.host
-				? `${connectionId} reported no context window, so PanCode will use the runtime default as a guess. Set the real one in Settings → Connections: select ${connectionId} and choose Edit.`
-				: `${connectionId} reported no context window, so PanCode will use the runtime default as a guess. Set the real one with \`pancode configure --id ${connectionId} --runtime ${runtime.id} --context-window <N>\`.`,
+				? `${connectionId} reported no context window, so PanCode compacts at its token budget instead. Set the real one in Settings → Connections: select ${connectionId} and choose Edit.`
+				: `${connectionId} reported no context window, so PanCode compacts at its token budget instead. Set the real one with \`pancode configure --id ${connectionId} --runtime ${runtime.id} --context-window <N>\`.`,
 		);
 	}
 

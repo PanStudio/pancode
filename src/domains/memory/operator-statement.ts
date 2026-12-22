@@ -9,6 +9,7 @@
  * model text here.
  */
 import { randomBytes } from "node:crypto";
+import { sha256Hex } from "../../core/hash.js";
 import { redactForMemoryRoute } from "../../lib/secrets/memory-route.js";
 import { appendMemoryDecisionUnlocked, forgetTextKey } from "./forget.js";
 import { canonicalMemoryRepositoryIdentity, cloneMemoryRecord } from "./operations.js";
@@ -203,6 +204,22 @@ export function normalizeOperatorStatement(text: string): string {
 		.replace(/\s+/gu, " ")
 		.replace(/[\s.!;,]+$/u, "")
 		.trim();
+}
+
+/** Names a withdrawn statement without holding its text: the length and hash of its normalized words. */
+export function statementDigest(text: string): string {
+	const normalized = normalizeOperatorStatement(text);
+	return `${normalized.length}:${sha256Hex(normalized)}`;
+}
+
+/** Whether `text` contains the statement `digest` names, compared at every span of the statement's length. */
+export function containsDigestedStatement(text: string, digest: string): boolean {
+	const normalized = normalizeOperatorStatement(text);
+	const length = Number.parseInt(digest, 10);
+	if (!(length > 0)) return false;
+	for (let at = 0; at + length <= normalized.length; at += 1)
+		if (`${length}:${sha256Hex(normalized.slice(at, at + length))}` === digest) return true;
+	return false;
 }
 
 const STOP_TERMS = new Set(["the", "and", "that", "this", "with", "for", "use", "you", "are", "was", "our", "its"]);

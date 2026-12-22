@@ -255,18 +255,10 @@ export function createRouteControl(rt: TurnRuntimeBaseScope) {
 						requireOutputBudget: true,
 					});
 					if (!refreshed.ok) return;
-					if (state.runtime.agent.state.model) {
-						const { model: nextModel, runtimeResolution } = synthesizeConnectionModel(
-							refreshed.connection,
-							deps.providers.knowledgeBase,
-						);
-						syncEngineModelInPlace(state.runtime.agent.state.model, nextModel);
-						state.runtime.agent.state.thinkingLevel = runtimeResolution.effectiveThinkingLevel;
-						state.runtime.runtimeResolution = runtimeResolution;
-					} else {
-						state.runtime.agent.state.thinkingLevel = refreshed.connection.effectiveThinkingLevel;
-						state.runtime.runtimeResolution = refreshed.connection;
-					}
+					const { model, runtimeResolution } = synthesizeConnectionModel(refreshed.connection, deps.providers.knowledgeBase);
+					syncEngineModelInPlace(state.runtime.agent.state.model, model);
+					state.runtime.agent.state.thinkingLevel = runtimeResolution.effectiveThinkingLevel;
+					state.runtime.runtimeResolution = runtimeResolution;
 				}
 			})
 			.catch(() => {
