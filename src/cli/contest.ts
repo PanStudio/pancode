@@ -399,10 +399,10 @@ export async function playContest(
 		deps,
 		signal: stop.signal,
 		...(run.turnConstraints !== undefined ? { turnConstraints: run.turnConstraints } : {}),
-		report: (line: string): void => {
+		warn: (text: string): void => on({ type: "warning", text }),
+		changed: (): void => {
 			const view = readContest(id);
-			if (line.startsWith("warning: ")) on({ type: "warning", text: line.slice("warning: ".length) });
-			else if (view?.stop === undefined && view?.rounds.length === told) {
+			if (view?.stop === undefined && view?.rounds.length === told) {
 				const verb = request.act === "resume" ? "goes on" : "started";
 				const next = `round ${told + 1} of ${view.settings.rounds} is running`;
 				on({ type: "progress", text: `${id} ${verb}; ${next}` });

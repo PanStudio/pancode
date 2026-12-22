@@ -29,7 +29,7 @@ async function withContest(
 		runs: ReadonlyArray<{ gate: DispatchRequest["gate"] }>;
 		git: (...args: string[]) => string;
 		root: string;
-		report: () => void;
+		quiet: { warn: () => void; changed: () => void };
 	}) => Promise<void>,
 ): Promise<void> {
 	const home = makeScratchHome("pancode-contest-");
@@ -97,7 +97,7 @@ async function withContest(
 					runs,
 					git,
 					root,
-					report: () => {},
+					quiet: { warn: () => {}, changed: () => {} },
 				}),
 			),
 		);
@@ -114,11 +114,11 @@ describe("contest rounds", () => {
 		const costs = [80, 10, 60];
 		await withContest(
 			(_model, turn) => costs[turn - 1] as number,
-			async ({ deps, git, root, report }) => {
+			async ({ deps, git, root, quiet }) => {
 				const capped = await runContest({
 					deps,
 					cwd: root,
-					report,
+					...quiet,
 					settings: {
 						...BASE,
 						form: "climb",
@@ -138,7 +138,7 @@ describe("contest rounds", () => {
 				match(second?.detail ?? "", /did not pass/);
 				match(contestText(capped, "pancode climb"), /reached its cost cap; go on with: pancode climb resume/);
 
-				const done = await resumeContest({ deps, report, id: capped.id, limits: { costCapUsd: 10 } });
+				const done = await resumeContest({ deps, ...quiet, id: capped.id, limits: { costCapUsd: 10 } });
 				strictEqual(done.stop?.reason, "finished", done.stop?.detail);
 				strictEqual(done.rounds.length, 3);
 				const bases = done.rounds.map((round) => round.collective?.board.submissions[0]?.base);
@@ -153,11 +153,11 @@ describe("contest rounds", () => {
 	it("keeps an arena's coders unnamed until the vote, then says who was who", async () => {
 		await withContest(
 			(model) => (model === "m-a" ? 70 : 90),
-			async ({ deps, runs, git, root, report }) => {
+			async ({ deps, runs, git, root, quiet }) => {
 				const blind = await runContest({
 					deps,
 					cwd: root,
-					report,
+					...quiet,
 					settings: { ...BASE, form: "arena", routes: ["lab/m-a", "lab/m-b"], pick: "vote", gates: [], rounds: 1 },
 				});
 				const ballot = contestText(blind, "pancode arena");

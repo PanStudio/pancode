@@ -49,8 +49,10 @@ interface ContestRun {
 	signal?: AbortSignal | undefined;
 	/** The session's standing tool limits, which every coder and the judge run under. */
 	turnConstraints?: TurnConstraints | undefined;
-	/** One line for the operator as it happens: a warning, a finished round, why the contest stopped. */
-	report: (line: string) => void;
+	/** Hears what the operator must know and the contest's record does not say. */
+	warn: (text: string) => void;
+	/** Called after each entry of that record: opened or resumed, a finished round, the stop. */
+	changed: () => void;
 }
 
 export interface ContestInput extends ContestRun {
@@ -167,7 +169,7 @@ function plannedRoute(
 
 /** Start a contest and run it to its end; every way it can end is in the returned view's `stop`. */
 export async function runContest(input: ContestInput): Promise<ContestView> {
-	const { cwd, report } = input;
+	const { cwd } = input;
 	if (!isGitRepository(cwd)) throw new Error(`a contest needs a git repository; ${cwd} is not in one`);
 	const root = git(cwd, ["rev-parse", "--show-toplevel"]);
 	const { start, ...chosen } = input.settings;
@@ -193,9 +195,9 @@ export async function runContest(input: ContestInput): Promise<ContestView> {
 	return holdContest(id, root, async (ledger, found) => {
 		if (found !== null) throw new Error(`contest ${id} already exists`);
 		await append(ledger, { act: "open", ...settings });
-		report(`contest ${id} started`);
+		input.changed();
 		if (settings.form === "climb" && settings.gates.length === 0) {
-			report("warning: this climb has no gate, so a change that breaks the code is kept when its number improves");
+			input.warn("this climb has no gate, so a change that breaks the code is kept when its number improves");
 		}
 		await runRounds(input, { id, settings, rounds: [], collectives: [], spentUsd: 0 }, base, select);
 	});
@@ -219,13 +221,13 @@ export async function resumeContest(input: ContestRun & { id: string; limits?: C
 		if (checks !== settings.checks)
 			throw new Error(`the checks contest ${id} started with changed since; start a new one from its last commit`);
 		await append(ledger, { act: "resume", owner: settings.owner, ...input.limits });
-		input.report(`contest ${id} resumed`);
+		input.changed();
 		await runRounds(input, { ...contest, settings }, base, select);
 	});
 }
 
 /** Clear what an owner that died left of its last round, and move the branch it may not have moved after a result. */
-async function settleInterrupted(contest: ContestView, report: ContestRun["report"]): Promise<void> {
+async function settleInterrupted(contest: ContestView, warn: ContestRun["warn"]): Promise<void> {
 	const { id, settings, rounds } = contest;
 	const last = contest.collectives.at(-1);
 	if (last !== undefined && last.close === undefined) {
@@ -239,19 +241,19 @@ async function settleInterrupted(contest: ContestView, report: ContestRun["repor
 	}
 	const results = rounds.filter((each) => each.kept !== undefined || each.vote !== undefined);
 	for (const { round, kept, vote } of settings.form === "climb" ? results.slice(-1) : results)
-		moveBranch(contest, round, vote?.commit ?? kept?.commit, report);
+		moveBranch(contest, round, vote?.commit ?? kept?.commit, warn);
 }
 
 /**
  * Put what a round's record or its vote keeps on the round's branch, which a climb's rounds share. Commits the operator
  * added stay: an arena's branch is only created, and a climb's moves only from a commit the contest recorded. Git also
- * refuses while a worktree has the branch checked out; the result is on record by then, so `report` hears why it stays.
+ * refuses while a worktree has the branch checked out; the result is on record by then, so `warn` hears why it stays.
  */
 function moveBranch(
 	{ id, settings }: Pick<ContestView, "id" | "settings">,
 	round: number,
 	commit: string | undefined,
-	report: ContestRun["report"],
+	warn: ContestRun["warn"],
 ): void {
 	if (commit === undefined) return;
 	const climb = settings.form === "climb";
@@ -269,7 +271,7 @@ function moveBranch(
 	} catch (error) {
 		refusal = gitFailureReason(error, "git refused");
 	}
-	report(`warning: ${branch} did not move to round ${round}'s result ${commit}: ${refusal}`);
+	warn(`${branch} did not move to round ${round}'s result ${commit}: ${refusal}`);
 }
 
 /**
@@ -300,7 +302,7 @@ async function runRounds(
 	base: DispatchRequest,
 	select: DispatchSelectRule | undefined,
 ): Promise<void> {
-	const { deps, signal, report } = run;
+	const { deps, signal, warn, changed } = run;
 	const { id, settings } = contest;
 	const { root, start, deadlineAt, costCapUsd } = settings;
 	const climb = settings.form === "climb";
@@ -397,8 +399,8 @@ async function runRounds(
 			detail: detail.slice(0, 400),
 			spentUsd: spent(),
 		});
-		report(`round ${round} of ${settings.rounds}: ${detail}`);
-		moveBranch(contest, round, kept?.commit, report);
+		changed();
+		moveBranch(contest, round, kept?.commit, warn);
 		if (settings.pick === "vote") {
 			const played = readContest(id)?.rounds.at(-1);
 			if (played !== undefined) pinSubmissions(contest, played, true);
@@ -412,7 +414,7 @@ async function runRounds(
 		stop = { reason: "finished" };
 		// A session older than the owner's death still lists its runs as running, and their spend as unknown.
 		if (contest.collectives.at(-1)?.close === undefined) await deps.dispatch.settleDeadRuns?.(own);
-		await settleInterrupted(contest, report);
+		await settleInterrupted(contest, warn);
 		await sweepStaleMeasureCheckouts(root);
 		let next = contest.rounds.length + 1;
 		if (climb && next === 1) {
@@ -451,13 +453,7 @@ async function runRounds(
 					};
 	}
 	await note({ act: "stop", ...stop, spentUsd: spent() });
-	report(
-		[
-			`contest ${id} stopped: ${stop.reason}`,
-			...(stop.detail !== undefined ? [stop.detail] : []),
-			...(stop.gain !== undefined ? [`measured against its first commit: ${formatGain(stop.gain)}`] : []),
-		].join("; "),
-	);
+	changed();
 }
 
 /**
@@ -490,7 +486,7 @@ export async function voteContest(input: {
 		const vote = chosen !== undefined ? { member: chosen.member, commit: chosen.commit } : tie;
 		await append(ledger, { act: "vote", round, ...vote }, collective.id);
 		moveBranch(contest, round, chosen?.commit, (refused) => {
-			throw new Error(`the vote counts, but ${refused.slice("warning: ".length)}`);
+			throw new Error(`the vote counts, but ${refused}`);
 		});
 		pinSubmissions(contest, played, false);
 	});
