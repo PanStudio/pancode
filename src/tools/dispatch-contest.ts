@@ -271,7 +271,8 @@ async function runRounds(
 	};
 
 	// A climb goes on from its last winner; an arena leaves this at the start, where every round of it begins.
-	let result = (climb ? contest.rounds.filter((round) => round.kept !== undefined).at(-1)?.kept?.commit : undefined) ?? start;
+	let result =
+		(climb ? contest.rounds.filter((round) => round.kept !== undefined).at(-1)?.kept?.commit : undefined) ?? start;
 	const playRound = async (round: number): Promise<boolean> => {
 		const group = newGateGroupId("compete");
 		groups.add(group);
