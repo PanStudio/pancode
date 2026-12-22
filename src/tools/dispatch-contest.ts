@@ -100,11 +100,10 @@ function refuseWhileRunning({ id, stop, settings: { owner } }: ContestView, hint
 		throw new Error(`contest ${id} is still running in process ${owner.pid} on ${owner.host}${hint}`);
 }
 
+type ContestChoices = Omit<ContestSettings, "start" | "owner" | "checks">;
+
 /** The coder's request with its gates sealed, and the score rule, as the project's catalog declares them now. */
-function resolveContest(
-	{ deps, turnConstraints }: ContestRun,
-	settings: Omit<ContestSettings, "start" | "owner" | "checks">,
-) {
+function resolveContest({ deps, turnConstraints }: ContestRun, settings: ContestChoices) {
 	const { root, gates, score, writes } = settings;
 	const resolved = resolveDispatchIntent(
 		deps,
@@ -129,15 +128,12 @@ function resolveContest(
 	const checks = sha256Hex(
 		canonicalJson({ gates: resolved.resolvedVerification, score: selected.select?.resolved ?? null }),
 	);
+	refuseUnpricedRoutes(deps, settings, base);
 	return { base, select: selected.select, checks };
 }
 
 /** A cap bounds only what has a price, so every route the contest may pay for must have one. */
-function refuseUnpricedRoutes(
-	deps: RegisteredDispatchToolDeps,
-	settings: ContestSettings,
-	base: DispatchRequest,
-): void {
+function refuseUnpricedRoutes(deps: ContestRun["deps"], settings: ContestChoices, base: DispatchRequest): void {
 	if (settings.costCapUsd === undefined) return;
 	const requests: DispatchRequest[] = settings.routes.map((route) => ({ ...base, route }));
 	if (settings.form === "arena" && settings.pick !== "vote") {
@@ -163,7 +159,7 @@ function refuseUnpricedRoutes(
 
 /** Start a contest and run it to its end; every way it can end is in the returned view's `stop`. */
 export async function runContest(input: ContestInput): Promise<ContestView> {
-	const { deps, cwd, report } = input;
+	const { cwd, report } = input;
 	if (!isGitRepository(cwd)) throw new Error(`a contest needs a git repository; ${cwd} is not in one`);
 	const root = git(cwd, ["rev-parse", "--show-toplevel"]);
 	const { start, ...chosen } = input.settings;
@@ -184,7 +180,6 @@ export async function runContest(input: ContestInput): Promise<ContestView> {
 		checks,
 		owner: contestOwner(),
 	};
-	refuseUnpricedRoutes(deps, settings, base);
 	const id = input.id ?? newGateGroupId(settings.form);
 	return holdContest(id, root, async (ledger, found) => {
 		if (found !== null) throw new Error(`contest ${id} already exists`);
@@ -214,14 +209,8 @@ export async function resumeContest(input: ContestRun & { id: string; limits?: C
 		const { base, select, checks } = resolveContest(input, settings);
 		if (checks !== settings.checks)
 			throw new Error(`the checks contest ${id} started with changed since; start a new one from its last commit`);
-		refuseUnpricedRoutes(deps, settings, base);
-		const { root, owner, deadlineAt, costCapUsd } = settings;
-		await append(ledger, {
-			act: "resume",
-			owner,
-			...(deadlineAt !== undefined ? { deadlineAt } : {}),
-			...(costCapUsd !== undefined ? { costCapUsd } : {}),
-		});
+		const { root, owner } = settings;
+		await append(ledger, { act: "resume", owner, ...input.limits });
 		input.report(`contest ${id} resumed`);
 		const last = contest.collectives.at(-1);
 		if (last !== undefined && last.close === undefined) {
