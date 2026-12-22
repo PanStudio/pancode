@@ -116,7 +116,9 @@ function capabilitiesFor(
 	kb: KnowledgeBase,
 ): MergedCapabilities {
 	const kbHit = connection.defaultModel ? kb.lookup(connection.defaultModel, desc.id) : null;
-	const catalogModel = connection.defaultModel ? getCatalogModelForRuntime(desc.id, connection.defaultModel) : undefined;
+	const catalogModel = connection.defaultModel
+		? getCatalogModelForRuntime(desc.id, connection.defaultModel, connection)
+		: undefined;
 	const base = capabilitiesFromCatalogModel(desc.defaultCapabilities, catalogModel);
 	const probeCaps = probeCapabilitiesForModel({ connection, ...probe }, connection.defaultModel);
 	const userOverride = connection.capabilities ?? null;

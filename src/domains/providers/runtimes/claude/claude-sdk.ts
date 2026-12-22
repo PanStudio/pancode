@@ -4,6 +4,7 @@ import { listClaudeSdkModels } from "../../../../engine/ai.js";
 import type { Api, Model } from "../../../../engine/types.js";
 
 import { getCatalogModelForRuntime } from "../../catalog.js";
+import { setConnectionCatalogAliases } from "../../connection-catalog-rows.js";
 import { readConnectionModelSnapshot, recordConnectionModelSnapshot } from "../../connection-model-cache.js";
 import type { ConnectionDescriptor } from "../../types/connection-descriptor.js";
 import type { KnowledgeBaseHit } from "../../types/knowledge-base.js";
@@ -21,7 +22,7 @@ async function probeClaudeSdkModels(
 	listModels = listClaudeSdkModels,
 ): Promise<ProbeResult> {
 	ctx.signal?.throwIfAborted();
-	const snapshot = readConnectionModelSnapshot(connection);
+	const snapshot = ctx.fresh ? null : readConnectionModelSnapshot(connection);
 	if (snapshot && snapshot.models.length > 0) {
 		return {
 			ok: true,
@@ -34,9 +35,15 @@ async function probeClaudeSdkModels(
 		const rows = await listModels(connection, ctx);
 		const models: string[] = [];
 		const modelLabels: Record<string, string> = {};
+		const aliases: Record<string, string> = {};
 		// #416: concrete ids use family or catalog names even when only "default" resolves to them.
 		const familyLabels = new Map(rows.filter((row) => row.id !== "default").map((row) => [row.catalogId, row.label]));
 		for (const row of rows) {
+			const rowId = row.id.trim();
+			const catalogId = row.catalogId.trim();
+			if (rowId.length > 0 && catalogId.length > 0 && rowId !== catalogId) {
+				aliases[rowId] = catalogId;
+			}
 			for (const id of new Set([row.id, row.catalogId])) {
 				if (!id.trim() || models.includes(id)) continue;
 				models.push(id);
@@ -47,9 +54,11 @@ async function probeClaudeSdkModels(
 			}
 		}
 		if (models.length === 0) {
+			setConnectionCatalogAliases(connection, undefined);
 			return { ok: false, failureKind: "catalog-unavailable", error: "Claude SDK listed no models" };
 		}
 		ctx.signal?.throwIfAborted();
+		setConnectionCatalogAliases(connection, aliases);
 		// #416: doctor and direct listing callers also need to seed the shared TTL cache.
 		recordConnectionModelSnapshot(connection, models, { modelLabels });
 		return { ok: true, models, modelLabels };

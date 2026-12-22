@@ -823,7 +823,7 @@ function buildRouteInventory(options: PlanRoutesOptions): RouteInventory {
 		// Rejoin cached per-model metadata only when the active source is `cache`, and residency only when `probe` (#66).
 		const cacheSnap = selected.source === "cache" ? snap : null;
 		const buildInventoryModel = (modelId: string): RouteInventoryModel => {
-			const catalogModel = rt ? getCatalogModelForRuntime(rt.id, modelId) : undefined;
+			const catalogModel = rt ? getCatalogModelForRuntime(rt.id, modelId, conn) : undefined;
 			const baseCaps = rt ? capabilitiesFromCatalogModel(rt.defaultCapabilities, catalogModel, rt.id) : null;
 			const kbHit = rt && options.knowledgeBase ? options.knowledgeBase.lookup(modelId, rt.id) : null;
 			const probeCaps =

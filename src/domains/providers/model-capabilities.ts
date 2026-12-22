@@ -191,7 +191,7 @@ export function resolveModelCapabilities(
 	}
 	const baseCapabilities = capabilitiesFromCatalogModel(
 		status.runtime.defaultCapabilities ?? EMPTY_CAPABILITIES,
-		modelId ? getCatalogModelForRuntime(status.runtime.id, modelId) : undefined,
+		modelId ? getCatalogModelForRuntime(status.runtime.id, modelId, status.connection) : undefined,
 	);
 	const merged = mergeCapabilities(baseCapabilities, hintCapabilities(kbHit?.entry), probe, override);
 	return applyImageTransportResolution(

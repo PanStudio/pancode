@@ -56,7 +56,12 @@ import type { normalizeAgentSpec } from "../agents/spec.js";
 import type { ConfigContract } from "../config/contract.js";
 import { computeSettingsFingerprint } from "../config/index.js";
 import type { MiddlewareContract } from "../middleware/contract.js";
-import { connectionCatalogRow, type RuntimeDescriptor, runtimeConnectionSnapshot } from "../providers/index.js";
+import {
+	connectionCatalogRow,
+	type RuntimeDescriptor,
+	runtimeConnectionSnapshot,
+	synthesizeConnectionModel,
+} from "../providers/index.js";
 import {
 	compileWorkerFlowPolicy,
 	type FlowRestrictionSet,
@@ -140,6 +145,8 @@ interface DispatchWorkerSpecInput {
 	extensionHooks?: ReadonlyArray<WorkerExtensionHook>;
 	/** Omitted audience-matched scoped rules and handbook units for JIT worker delivery. */
 	scopedRules?: ReadonlyArray<WorkerScopedRule>;
+	/** Optional provider knowledge base used when synthesizing an unprobed cloud worker model. */
+	knowledgeBase?: Parameters<typeof synthesizeConnectionModel>[1];
 }
 
 export function workerToolCallHardCap(settings: EffectiveSettings): number {
@@ -605,12 +612,23 @@ export function buildDispatchWorkerSpec(input: DispatchWorkerSpecInput, config?:
 	// from the merged capability decision made an unanswered tool question
 	// resolve differently in the two processes, and the announcement was then
 	// refused for tool surface drift.
-	const resolutionSnapshot = runtimeConnectionSnapshot(input.connection.runtimeResolution);
+	let effectiveResolution = input.connection.runtimeResolution;
+	let effectiveModelCapabilities = input.connection.modelCapabilities;
+	if (
+		effectiveResolution.runtime.tier === "cloud" &&
+		typeof effectiveResolution.runtime.probeServingWindows !== "function" &&
+		typeof effectiveResolution.runtime.synthesizeModel === "function" &&
+		(effectiveResolution.capabilities.contextWindow === 0 || effectiveResolution.capabilities.maxTokens === 0)
+	) {
+		effectiveResolution = synthesizeConnectionModel(effectiveResolution, input.knowledgeBase ?? null).runtimeResolution;
+		effectiveModelCapabilities = effectiveResolution.capabilities;
+	}
+	const resolutionSnapshot = runtimeConnectionSnapshot(effectiveResolution);
 	spec.runtimeResolution = {
 		...resolutionSnapshot,
 		capabilities: { ...resolutionSnapshot.capabilities, tools: connectionToolCapability(input.connection) },
 	};
-	if (input.connection.modelCapabilities) spec.modelCapabilities = input.connection.modelCapabilities;
+	if (effectiveModelCapabilities) spec.modelCapabilities = effectiveModelCapabilities;
 	// The worker prices and builds its model from the row main priced this route at; a remote host has no cache.
 	const catalogRow = connectionCatalogRow(input.connection.connection, input.connection.wireModelId);
 	if (catalogRow) spec.catalogRow = catalogRow;

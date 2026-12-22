@@ -12,7 +12,7 @@
 import type { CatalogRow } from "../../core/catalog-row.js";
 import type { ConnectionDescriptor } from "./types/connection-descriptor.js";
 
-type ConnectionIdentity = Pick<ConnectionDescriptor, "id" | "runtime" | "url">;
+export type ConnectionIdentity = Pick<ConnectionDescriptor, "id" | "runtime" | "url">;
 
 interface ConnectionCatalogRows {
 	runtime: string;
@@ -21,7 +21,14 @@ interface ConnectionCatalogRows {
 	pinned: boolean;
 }
 
+interface ConnectionCatalogAliases {
+	runtime: string;
+	url: string | null;
+	aliases: ReadonlyMap<string, string>;
+}
+
 const rowsByConnection = new Map<string, ConnectionCatalogRows>();
+const aliasesByConnection = new Map<string, ConnectionCatalogAliases>();
 
 /** Replace a connection's rows with what its snapshot now says; none clears them. A pinned worker row stands. */
 export function setConnectionCatalogRows(
@@ -60,4 +67,40 @@ export function connectionCatalogRow(connection: ConnectionIdentity, wireModelId
 	if (!entry || entry.runtime !== connection.runtime || entry.url !== (connection.url ?? null)) return undefined;
 	const row = entry.rows.get(wireModelId);
 	return row === undefined ? undefined : structuredClone(row);
+}
+
+/** Replace a connection's alias -> concrete catalog model id map; empty/undefined clears it. */
+export function setConnectionCatalogAliases(
+	connection: ConnectionIdentity,
+	aliases: Readonly<Record<string, string>> | undefined,
+): void {
+	if (aliases === undefined) {
+		aliasesByConnection.delete(connection.id);
+		return;
+	}
+	const next = new Map<string, string>();
+	for (const [alias, target] of Object.entries(aliases)) {
+		const a = alias.trim();
+		const t = target.trim();
+		if (a.length > 0 && t.length > 0 && a !== t) next.set(a, t);
+	}
+	if (next.size === 0) {
+		aliasesByConnection.delete(connection.id);
+		return;
+	}
+	aliasesByConnection.set(connection.id, {
+		runtime: connection.runtime,
+		url: connection.url ?? null,
+		aliases: next,
+	});
+}
+
+export function resolveConnectionCatalogModelId(
+	connection: ConnectionIdentity | undefined,
+	wireModelId: string,
+): string {
+	if (!connection) return wireModelId;
+	const entry = aliasesByConnection.get(connection.id);
+	if (!entry || entry.runtime !== connection.runtime || entry.url !== (connection.url ?? null)) return wireModelId;
+	return entry.aliases.get(wireModelId) ?? wireModelId;
 }

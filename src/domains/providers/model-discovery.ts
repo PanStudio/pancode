@@ -301,7 +301,7 @@ export function modelCandidatesForStatus(status: ConnectionStatus): ProviderMode
 		const state = isLive ? status.discoveredModelStates?.[entry.id] : undefined;
 		const label =
 			(useDiscoveredMetadata ? status.discoveredModelLabels?.[entry.id] : undefined) ??
-			(status.runtime ? getCatalogModelForRuntime(status.runtime.id, entry.id)?.name : undefined);
+			(status.runtime ? getCatalogModelForRuntime(status.runtime.id, entry.id, status.connection)?.name : undefined);
 		const createdAt = useDiscoveredMetadata ? status.discoveredModelCreatedAt?.[entry.id] : undefined;
 		out.push({
 			id: entry.id,

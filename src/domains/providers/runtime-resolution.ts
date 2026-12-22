@@ -6,7 +6,8 @@ import { pricingBasisFields } from "../../core/telemetry/pricing.js";
 import { connectionRequiresAuth } from "./auth/index.js";
 import { ignoredCapabilityRaises } from "./capabilities.js";
 import type { EffectivePricing } from "./catalog.js";
-import { catalogProviderForRuntime, getCatalogModelForRuntime, resolveEffectivePricing } from "./catalog.js";
+import { getCatalogModelForRuntime, resolveEffectivePricing } from "./catalog.js";
+import { resolveConnectionCatalogModelId } from "./connection-catalog-rows.js";
 import type { ConnectionStatus, ProvidersContract } from "./contract.js";
 import { isConnectionEligibleRuntime, isOrchestratorEligibleRuntime } from "./eligibility.js";
 import {
@@ -25,7 +26,6 @@ import {
 	type ResolvedModelRuntimeCapabilities,
 	reasoningClassForMechanism,
 	resolveConnectionRuntimeCapabilities,
-	resolveModelRuntimeCapabilities,
 } from "./model-runtime-capabilities.js";
 import { runtimeNotRegistered } from "./runtime-not-registered.js";
 import type { CapabilityFlags, ThinkingLevel } from "./types/capability-flags.js";
@@ -622,19 +622,20 @@ function resolvedModelTier(
 	providers: ProvidersContract,
 	resolved: Pick<
 		ResolvedRuntimeConnection,
-		"connectionId" | "runtimeId" | "wireModelId" | "contextWindowDetails" | "runtimeTier"
+		"connectionId" | "connection" | "runtimeId" | "wireModelId" | "contextWindowDetails" | "runtimeTier"
 	>,
 ): ModelTier {
 	const key = `${resolved.connectionId}\u0000${resolved.runtimeId}\u0000${resolved.wireModelId}`;
 	const settled = settledModelTiers.get(key);
 	if (settled !== undefined) return settled;
+	const catalogModelId = resolveConnectionCatalogModelId(resolved.connection, resolved.wireModelId);
 	const tier =
 		providers.modelTierOverride?.(resolved.wireModelId) ??
 		defaultModelTier({
-			modelId: resolved.wireModelId,
+			modelId: catalogModelId,
 			contextWindow: resolved.contextWindowDetails.effectiveContextWindow,
 			...(resolved.runtimeTier !== undefined ? { runtimeTier: resolved.runtimeTier } : {}),
-			inCatalog: getCatalogModelForRuntime(resolved.runtimeId, resolved.wireModelId) !== undefined,
+			inCatalog: getCatalogModelForRuntime(resolved.runtimeId, resolved.wireModelId, resolved.connection) !== undefined,
 		});
 	settledModelTiers.set(key, tier);
 	return tier;
@@ -665,8 +666,13 @@ function modelHintPatch(connection: ResolvedRuntimeConnection, model: unknown): 
 	if (!model || typeof model !== "object") return {};
 	const record = model as Record<string, unknown>;
 	const patch: Partial<CapabilityFlags> = {};
-	if (!connection.modelReasoningAuthoritative && typeof record.reasoning === "boolean")
+	if (
+		!connection.modelReasoningAuthoritative &&
+		typeof record.reasoning === "boolean" &&
+		record.reasoning !== connection.capabilities.reasoning
+	) {
 		patch.reasoning = record.reasoning;
+	}
 	// No vision patch: a synthesized model's input list comes from the runtime defaults, catalog and
 	// knowledge base without the live probe, so it can only discard what the resolution already knows.
 	return patch;
@@ -679,6 +685,7 @@ function withoutStaleRuntimeDiagnostics(
 	return diagnostics.filter((entry) => {
 		if (entry.code.startsWith("thinking-")) return false;
 		if (entry.code === CHAT_TEMPLATE_KWARGS_UNDELIVERABLE) return false;
+		if (entry.code === "context-window-unverified" && decisions.contextWindow > 0) return false;
 		if (entry.code === "output-budget-unknown" && decisions.maxTokens > 0) return false;
 		if (entry.code === "tools-unsupported" && decisions.tools) return false;
 		return true;
@@ -709,10 +716,14 @@ export function refineRuntimeConnectionWithModelHints(
 	const hintRecord = model && typeof model === "object" ? (model as Record<string, unknown>) : undefined;
 	// Pi's cloud catalog is a labeled model maximum. A synthesized local model
 	// repeats runtime defaults and cannot establish a serving window.
+	const cloudHintAllowed =
+		connection.runtime.tier === "cloud" && typeof connection.runtime.probeServingWindows !== "function";
+	const hasConfiguredContextWindow = positiveWindow(connection.connection.capabilities?.contextWindow) !== undefined;
 	const modelHintContextWindow =
-		connection.runtime.tier === "cloud" ? nonNegativeFiniteNumber(hintRecord?.contextWindow) : undefined;
-	const modelHintMaxOutputTokens =
-		connection.runtime.tier === "cloud" ? positiveWindow(nonNegativeFiniteNumber(hintRecord?.maxTokens)) : undefined;
+		cloudHintAllowed && !hasConfiguredContextWindow ? nonNegativeFiniteNumber(hintRecord?.contextWindow) : undefined;
+	const modelHintMaxOutputTokens = cloudHintAllowed
+		? positiveWindow(nonNegativeFiniteNumber(hintRecord?.maxTokens))
+		: undefined;
 	const windowHintDiffers =
 		modelHintContextWindow !== undefined &&
 		modelHintContextWindow > 0 &&
@@ -748,15 +759,19 @@ export function refineRuntimeConnectionWithModelHints(
 	);
 	capabilities.contextWindow = contextWindowDetails.effectiveContextWindow;
 
-	const modelRuntime = resolveModelRuntimeCapabilities({
-		connectionId: connection.connectionId,
-		runtimeId: connection.runtimeId,
-		apiFamily: connection.apiFamily,
-		modelId: connection.wireModelId,
+	const modelRuntime = resolveConnectionRuntimeCapabilities(
+		connection.connection,
+		connection.runtime,
+		connection.wireModelId,
 		capabilities,
-		...(connection.modelRuntime.quirks ? { quirks: connection.modelRuntime.quirks } : {}),
-		configuredThinkingLevel: connection.requestedThinkingLevel,
-	});
+		knowledgeBase ?? null,
+		connection.requestedThinkingLevel,
+		{
+			...(model !== undefined ? { model } : {}),
+			...(connection.modelRuntime.quirks ? { fallbackQuirks: connection.modelRuntime.quirks } : {}),
+			...(connection.modelRuntime.family ? { fallbackFamily: connection.modelRuntime.family } : {}),
+		},
+	);
 	const decisions = capabilityDecisions(connection.runtime, capabilities);
 	const diagnostics = withoutStaleRuntimeDiagnostics(connection.diagnostics, decisions);
 	appendThinkingDiagnostics(
@@ -858,7 +873,7 @@ function resolveMaxOutputTokensField(
 	const configured = positiveWindow(connection.capabilities?.maxTokens);
 	const modelMaximum =
 		positiveWindow(knowledgeBase?.lookup(modelId, runtime.id)?.entry.modelMaxOutput) ??
-		positiveWindow(getCatalogModelForRuntime(runtime.id, modelId)?.maxTokens);
+		positiveWindow(getCatalogModelForRuntime(runtime.id, modelId, connection)?.maxTokens);
 	if (live !== undefined) {
 		return configured !== undefined && configured < live
 			? { value: configured, source: "connection-override", kind: "request-choice", observedAt: null }
@@ -888,7 +903,7 @@ export function resolveContextWindowDetails(
 	reportedModelMaximum: number | null = null,
 	modelMaximumObservedAt: string | null = null,
 ): ContextWindowDetails {
-	const catalogModel = getCatalogModelForRuntime(runtime.id, wireModelId);
+	const catalogModel = getCatalogModelForRuntime(runtime.id, wireModelId, connection);
 	const kbHit = knowledgeBase?.lookup(wireModelId, runtime.id) ?? null;
 
 	// Model-specific knowledge, most live first. A profile's ceiling and Pi's catalog
@@ -957,15 +972,24 @@ export function resolveContextWindowDetails(
 		source = "probe";
 		kind = "serving-limit";
 	} else if (
-		(runtime.tier === "cloud" ||
-			(runtime.tier === "subscription" && catalogProviderForRuntime(runtime.id) !== undefined)) &&
+		runtime.tier === "cloud" &&
 		typeof runtime.probeServingWindows !== "function" &&
 		modelDeclared !== undefined
 	) {
-		// A hosted or catalog-backed subscription provider with no window endpoint keeps working
-		// through Pi's catalog row, labeled an estimate so it is never read as a server report.
-		// A provider that does have a window read stays unknown until it answers, and a local route never gets here.
+		// A hosted provider with no window endpoint keeps working through Pi's catalog
+		// row, labeled an estimate so it is never read as a server report. A provider
+		// that does have a window read stays unknown until it answers, and a local route never gets here.
 		effective = modelDeclared;
+		source = "catalog";
+		kind = "default";
+	} else if (
+		runtime.tier === "subscription" &&
+		typeof runtime.probeServingWindows !== "function" &&
+		catalogWindow !== undefined
+	) {
+		// A subscription runtime with no window endpoint uses only a real catalog row
+		// for that model, never a profile maximum or runtime default.
+		effective = reportedMaximum !== undefined ? Math.min(catalogWindow, reportedMaximum) : catalogWindow;
 		source = "catalog";
 		kind = "default";
 	}

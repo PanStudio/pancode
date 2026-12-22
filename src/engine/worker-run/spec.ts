@@ -163,7 +163,19 @@ export function prepareNativeWorker(input: WorkerRunInput) {
 	// Before the model is built and before any call is priced: both read this row, as main did.
 	pinConnectionCatalogRow(input.connection, input.wireModelId, input.catalogRow);
 	const synthesized = input.runtime.synthesizeModel(input.connection, input.wireModelId, kbHit);
-	const model = applyModelCapabilityPatch(fauxModel ?? synthesized, input.modelCapabilities);
+	const patch =
+		input.modelCapabilities && input.runtime.tier === "cloud" && typeof input.runtime.probeServingWindows !== "function"
+			? {
+					...input.modelCapabilities,
+					...(input.modelCapabilities.contextWindow === 0 && synthesized.contextWindow > 0
+						? { contextWindow: synthesized.contextWindow }
+						: {}),
+					...(input.modelCapabilities.maxTokens === 0 && synthesized.maxTokens > 0
+						? { maxTokens: synthesized.maxTokens }
+						: {}),
+				}
+			: input.modelCapabilities;
+	const model = applyModelCapabilityPatch(fauxModel ?? synthesized, patch);
 
 	// Per-run safety contract: one loop-detector state per worker subprocess.
 	// The loop guard rides on the registry's middleware contract as a

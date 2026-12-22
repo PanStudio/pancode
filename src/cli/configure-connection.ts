@@ -404,7 +404,23 @@ export function contextWindowUndiscovered(descriptor: ConnectionDescriptor, prob
 		},
 		descriptor.defaultModel,
 	);
-	return !(typeof discovered?.contextWindow === "number" && discovered.contextWindow > 0);
+	if (typeof discovered?.contextWindow === "number" && discovered.contextWindow > 0) {
+		return false;
+	}
+	if (descriptor.defaultModel) {
+		const runtime = getRuntimeRegistry().get(descriptor.runtime);
+		if (
+			runtime !== null &&
+			(runtime.tier === "cloud" || runtime.tier === "subscription") &&
+			typeof runtime.probeServingWindows !== "function"
+		) {
+			const catalogWindow = getCatalogModelForRuntime(runtime.id, descriptor.defaultModel, descriptor)?.contextWindow;
+			if (typeof catalogWindow === "number" && Number.isFinite(catalogWindow) && catalogWindow > 0) {
+				return false;
+			}
+		}
+	}
+	return true;
 }
 
 export function warnUndiscoveredContextWindow(descriptor: ConnectionDescriptor, probe: ProbeResult | null): void {
