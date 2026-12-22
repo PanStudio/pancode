@@ -434,7 +434,6 @@ export async function verifyCommitInCleanCheckout(options: {
 	signal?: AbortSignal;
 }): Promise<RunHostVerification | undefined> {
 	const { commit, baseline, checks, settings, runId, signal } = options;
-	if (checks.length === 0) return undefined;
 	const root = realpathSync(options.root);
 	const overlay = await checkOverlay(
 		root,
