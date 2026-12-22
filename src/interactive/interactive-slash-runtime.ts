@@ -242,6 +242,7 @@ export interface InteractiveSlashRuntimeDeps {
 	openSettings: (area?: SettingsAreaId) => void;
 	openFleetRuns?: () => void;
 	openCollectives?: () => void;
+	openContests?: SlashCommandContext["openContests"];
 	openResume: (target?: string) => void;
 	startNewSession: () => void;
 	openTree: () => void;

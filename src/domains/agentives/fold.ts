@@ -183,7 +183,7 @@ type Handler<K extends LedgerKind> = (acc: CollectiveAcc, entry: LedgerEntry & {
 
 const HANDLERS: { [K in LedgerKind]: Handler<K> } = {
 	"collective.open": () => undefined,
-	/** Read by `readContest`, over the ledger's collectives rather than inside one. */
+	/** `LedgerFold` and `readContest` read it, over the ledger's collectives rather than inside one. */
 	contest: () => undefined,
 	"graph.revise": reviseGraph,
 	"task.assign": assignTask,
@@ -457,8 +457,14 @@ function openCollective(entry: LedgerEntry & { body: CollectiveOpenBody }): Coll
 /** Folds entries one at a time; `state()` derives the task, member and claim states from what it holds. */
 export class LedgerFold {
 	private readonly collectives = new Map<string, CollectiveAcc>();
+	/** The collectives of a contest the operator votes on that may say who sat in them; null in any other ledger. */
+	private named: Set<string> | null = null;
 
 	add(entry: LedgerEntry): void {
+		if (entry.body.kind === "contest") {
+			this.nameSeats(entry.collective, entry.body);
+			return;
+		}
 		if (entry.body.kind === "collective.open") {
 			if (!this.collectives.has(entry.collective)) {
 				this.collectives.set(entry.collective, openCollective(entry as LedgerEntry & { body: CollectiveOpenBody }));
@@ -470,8 +476,23 @@ export class LedgerFold {
 		(HANDLERS[entry.body.kind] as Handler<LedgerKind>)(acc, entry);
 	}
 
+	/** A blind vote is on what each seat built, so its joins show once the vote is in, or the round left none to cast. */
+	private nameSeats(collective: string, body: BodyOf<"contest">): void {
+		if (body.act === "open" && body.pick === "vote") this.named = new Set();
+		const submissions = this.collectives.get(collective)?.view.board.submissions ?? [];
+		if (body.act === "vote" || (body.act === "round" && submissions.every((each) => each.check?.status === "failed")))
+			this.named?.add(collective);
+	}
+
+	/** What readers get: every collective, without the joins of a round that still waits for its vote. */
 	state(): AgentivesState {
-		return { collectives: [...this.collectives.values()].map((acc) => structuredClone(deriveCollective(acc))) };
+		return {
+			collectives: [...this.collectives.values()].map((acc) => {
+				const view = structuredClone(deriveCollective(acc));
+				if (this.named?.has(view.id) === false) for (const member of view.members) delete member.join;
+				return view;
+			}),
+		};
 	}
 
 	/** The fold's live accumulator for one collective, for admission checks; never handed to a reader. */

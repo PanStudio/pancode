@@ -174,7 +174,15 @@ export function buildSeatbeltProfile(spec: SandboxInvocationSpec): { profile: st
 			});
 		}
 	}
-	if (gitWritable > 0) lines.push(`(allow file-write* ${paramRule("GIT_WRITABLE_PATH", gitWritable)})`);
+	if (gitWritable > 0) {
+		lines.push(`(allow file-write* ${paramRule("GIT_WRITABLE_PATH", gitWritable)})`);
+		const inside = (spec.readOnlyPaths ?? []).flatMap((entry, index) =>
+			(spec.gitWritablePaths ?? []).some((root) => isStrictDescendant(entry, root))
+				? [`(subpath (param "READ_ONLY_PATH_${index}"))`]
+				: [],
+		);
+		if (inside.length > 0) lines.push(`(deny file-write* ${inside.join(" ")})`);
+	}
 	// UNVERIFIED: a read restriction denies the hidden trees, then re-allows what shows back and lets path lookup
 	// stat the directories on the way to it. The masks below still win over both.
 	if (hidden > 0) {

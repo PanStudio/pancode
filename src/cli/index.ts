@@ -674,14 +674,14 @@ const COMMAND_HANDLERS = new Map<string, CommandEntry>([
 	[
 		"arena",
 		{
-			run: async (subArgs) => (await import("./contest.js")).runContestCommand("arena", subArgs),
+			run: async (subArgs) => (await import("./contest-command.js")).runContestCommand("arena", subArgs),
 			spec: () => import("./specs/arena.js"),
 		},
 	],
 	[
 		"climb",
 		{
-			run: async (subArgs) => (await import("./contest.js")).runContestCommand("climb", subArgs),
+			run: async (subArgs) => (await import("./contest-command.js")).runContestCommand("climb", subArgs),
 			spec: () => import("./specs/climb.js"),
 		},
 	],

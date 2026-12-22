@@ -20,7 +20,7 @@ import { INNER_SHELL_MAX_DEPTH, inlineShellScript, segmentShellScript } from "./
 export const SETTINGS_AUTHORITY_RULE_ID = "settings-authority";
 
 export const SETTINGS_AUTHORITY_REASON =
-	"PanCode's settings, credentials and trust change only through the operator: propose a settings change with configure_pancode, which shows the operator the exact diff, and ask the operator to run credential commands such as `pancode auth login` themselves. A command for a scratch home inside the workspace or a scratch root runs when it is one plain command (no pipe, chain, heredoc or substitution) prefixed with literal absolute `PANCODE_CONFIG_DIR`, `PANCODE_DATA_DIR` and `PANCODE_STATE_DIR` paths";
+	"PanCode's settings, credentials and trust, the operator's tasks and an arena's votes change only through the operator: propose a settings change with configure_pancode, which shows the operator the exact diff, and ask the operator to run credential commands such as `pancode auth login` themselves. A command for a scratch home inside the workspace or a scratch root runs when it is one plain command (no pipe, chain, heredoc or substitution) prefixed with literal absolute `PANCODE_CONFIG_DIR`, `PANCODE_DATA_DIR` and `PANCODE_STATE_DIR` paths";
 
 const LAUNCHER_PATH = /(?:^|\/)pancode[^/]*\/(?:.*\/)?(?:dist\/cli\/index\.js|src\/cli\/index\.ts|bin\/pancode\.cjs)$/u;
 const PACKAGE_SPEC = /^pancode(?:@\S*)?$/u;
@@ -89,6 +89,10 @@ export const PANCODE_ROOT_VALUE_FLAGS: ReadonlySet<string> = new Set([
 	"--thinking",
 	"--route",
 	"--routes",
+	"--config-dir",
+	"--data-dir",
+	"--state-dir",
+	"--cache-dir",
 ]);
 
 function stripLeadingGlobalFlags(args: ReadonlyArray<string>): ReadonlyArray<string> {
@@ -250,6 +254,9 @@ function settingsMutationScope(args: ReadonlyArray<string>): "none" | "home" | "
 			return sub !== undefined && ["add", "edit", "reorder", "hand", "block", "unblock", "done", "remove"].includes(sub)
 				? "project"
 				: "none";
+		case "arena":
+			// The vote is the operator's own blind judgment, and it says who was who; a model may list, show and read standings.
+			return subArgs.includes("vote") ? "project" : "none";
 		case "doctor":
 			return subArgs.includes("--fix") ? "project" : "none";
 		case "programs":

@@ -17,7 +17,7 @@ import { telemetryContext } from "../core/telemetry/context.js";
 import { factKnownValue } from "../core/telemetry/known.js";
 import { processTelemetryContext } from "../core/telemetry/producer.js";
 import type { TurnConstraints } from "../core/turn-constraints.js";
-import type { ContestSettings, ContestStop, ContestView } from "../domains/agentives/index.js";
+import type { AgentLedger, ContestSettings, ContestStop, ContestView } from "../domains/agentives/index.js";
 import { closeCollective, hostLedger, readContest, releaseHostLedger } from "../domains/agentives/index.js";
 import { AdmissionCanceledError } from "../domains/dispatch/admission-error.js";
 import type { DispatchRequest, DispatchSelectRule } from "../domains/dispatch/contract.js";
@@ -36,9 +36,9 @@ import { newGateGroupId, type RegisteredDispatchToolDeps } from "./dispatch-call
 import { competeErrorMessage, runCompete } from "./dispatch-compete.js";
 import { dispatchRoleFacts } from "./dispatch-gate-runs.js";
 import { currentProcessLease, ownerIsAlive } from "./process-lease.js";
-import { measureCommitsInTurn } from "./verify/measure-commit.js";
+import { measureCommitsInTurn, sweepStaleMeasureCheckouts } from "./verify/measure-commit.js";
 import { formatGain, gainMoves, PAIRED_TRIALS, type PairedGain, pairedGain } from "./verify/paired-grade.js";
-import { git } from "./worktree-git.js";
+import { git, gitFailureReason } from "./worktree-git.js";
 
 type ContestLimits = Pick<ContestSettings, "deadlineAt" | "costCapUsd">;
 
@@ -67,22 +67,43 @@ const contestOwner = (): ContestSettings["owner"] => {
 	return { host, pid, birth: birthToken };
 };
 
-/** Append one contest entry, on the contest's last round unless told otherwise, durable before the contest goes on. */
-async function note(
-	contest: Pick<ContestView, "id" | "settings">,
-	entry: ContestEntry,
-	collective = readContest(contest.id)?.collectives.at(-1)?.id ?? "c1",
-): Promise<void> {
-	const ledger = await hostLedger(contest.id, undefined, contest.settings.root);
+/** Append one contest entry, durable before the contest goes on. */
+async function append(ledger: AgentLedger, entry: ContestEntry, collective = "c1"): Promise<void> {
 	ledger.record({ collective, body: { kind: "contest", ...entry } as BodyOf<"contest"> });
 	await ledger.flush();
 }
 
+/**
+ * Hold a contest's writer while `use` checks the contest and appends what the checks allow, with nothing awaited in
+ * between: of two callers in this process the second then sees the first one's entry, and of two processes the ledger
+ * refuses the one that appends second. Until its entry is durable, `use` changes nothing outside the ledger.
+ */
+async function holdContest(
+	id: string,
+	root: string | undefined,
+	use: (ledger: AgentLedger, found: ContestView | null) => Promise<void>,
+): Promise<ContestView> {
+	const ledger = await hostLedger(id, undefined, root);
+	try {
+		await use(ledger, readContest(id));
+	} finally {
+		await releaseHostLedger(id);
+	}
+	const view = readContest(id);
+	if (view === null) throw new Error(`contest ${id} left no record`);
+	return view;
+}
+
+/** Refuse what only the process running a contest may do. */
+function refuseWhileRunning({ id, stop, settings: { owner } }: ContestView, hint = ""): void {
+	if (stop === undefined && ownerIsAlive({ ...owner, birthToken: owner.birth }))
+		throw new Error(`contest ${id} is still running in process ${owner.pid} on ${owner.host}${hint}`);
+}
+
+type ContestChoices = Omit<ContestSettings, "start" | "owner" | "checks">;
+
 /** The coder's request with its gates sealed, and the score rule, as the project's catalog declares them now. */
-function resolveContest(
-	{ deps, turnConstraints }: ContestRun,
-	settings: Omit<ContestSettings, "start" | "owner" | "checks">,
-) {
+function resolveContest({ deps, turnConstraints }: ContestRun, settings: ContestChoices) {
 	const { root, gates, score, writes } = settings;
 	const resolved = resolveDispatchIntent(
 		deps,
@@ -107,15 +128,12 @@ function resolveContest(
 	const checks = sha256Hex(
 		canonicalJson({ gates: resolved.resolvedVerification, score: selected.select?.resolved ?? null }),
 	);
+	refuseUnpricedRoutes(deps, settings, base);
 	return { base, select: selected.select, checks };
 }
 
 /** A cap bounds only what has a price, so every route the contest may pay for must have one. */
-function refuseUnpricedRoutes(
-	deps: RegisteredDispatchToolDeps,
-	settings: ContestSettings,
-	base: DispatchRequest,
-): void {
+function refuseUnpricedRoutes(deps: ContestRun["deps"], settings: ContestChoices, base: DispatchRequest): void {
 	if (settings.costCapUsd === undefined) return;
 	const requests: DispatchRequest[] = settings.routes.map((route) => ({ ...base, route }));
 	if (settings.form === "arena" && settings.pick !== "vote") {
@@ -141,7 +159,7 @@ function refuseUnpricedRoutes(
 
 /** Start a contest and run it to its end; every way it can end is in the returned view's `stop`. */
 export async function runContest(input: ContestInput): Promise<ContestView> {
-	const { deps, cwd, report } = input;
+	const { cwd, report } = input;
 	if (!isGitRepository(cwd)) throw new Error(`a contest needs a git repository; ${cwd} is not in one`);
 	const root = git(cwd, ["rev-parse", "--show-toplevel"]);
 	const { start, ...chosen } = input.settings;
@@ -162,20 +180,16 @@ export async function runContest(input: ContestInput): Promise<ContestView> {
 		checks,
 		owner: contestOwner(),
 	};
-	refuseUnpricedRoutes(deps, settings, base);
-	const contest: ContestView = {
-		id: input.id ?? newGateGroupId(settings.form),
-		settings,
-		rounds: [],
-		collectives: [],
-	};
-	if (readContest(contest.id) !== null) throw new Error(`contest ${contest.id} already exists`);
-	await note(contest, { act: "open", ...settings });
-	report(`contest ${contest.id} started`);
-	if (settings.form === "climb" && settings.gates.length === 0) {
-		report("warning: this climb has no gate, so a change that breaks the code is kept when its number improves");
-	}
-	return runRounds(input, contest, base, select);
+	const id = input.id ?? newGateGroupId(settings.form);
+	return holdContest(id, root, async (ledger, found) => {
+		if (found !== null) throw new Error(`contest ${id} already exists`);
+		await append(ledger, { act: "open", ...settings });
+		report(`contest ${id} started`);
+		if (settings.form === "climb" && settings.gates.length === 0) {
+			report("warning: this climb has no gate, so a change that breaks the code is kept when its number improves");
+		}
+		await runRounds(input, { id, settings, rounds: [], collectives: [] }, base, select);
+	});
 }
 
 /**
@@ -186,40 +200,63 @@ export async function resumeContest(input: ContestRun & { id: string; limits?: C
 	const { deps, id } = input;
 	// The interrupted round is settled below, and must not be while the boot still recovers the same group.
 	await deps.dispatch.awaitStartupRecovery?.();
-	const contest = readContest(id);
-	if (contest === null) throw new Error(`there is no contest ${id}`);
-	const { owner } = contest.settings;
-	if (contest.stop?.reason === "finished" || contest.stop?.reason === "noisy-measure")
-		throw new Error(`contest ${id} is over; start a new one`);
-	if (contest.stop === undefined && ownerIsAlive({ ...owner, birthToken: owner.birth }))
-		throw new Error(`contest ${id} is still running in process ${owner.pid} on ${owner.host}`);
-	const settings: ContestSettings = { ...contest.settings, ...input.limits, owner: contestOwner() };
-	const { base, select, checks } = resolveContest(input, settings);
-	if (checks !== settings.checks)
-		throw new Error(`the checks contest ${id} started with changed since; start a new one from its last commit`);
-	refuseUnpricedRoutes(deps, settings, base);
-	const { deadlineAt, costCapUsd } = settings;
-	await note(
-		{ id, settings },
-		{
-			act: "resume",
-			owner: settings.owner,
-			...(deadlineAt !== undefined ? { deadlineAt } : {}),
-			...(costCapUsd !== undefined ? { costCapUsd } : {}),
-		},
-	);
-	input.report(`contest ${id} resumed`);
-	const last = contest.collectives.at(-1);
-	if (last !== undefined && last.close === undefined) {
-		const group = competeGroupOf(last);
-		const ownership = loadCompeteGroup(settings.root, group);
-		// Boot recovery may already have settled the judge's answer; the round runs again either way.
-		if (ownership?.state === "winner-preserved") await cleanupCompeteGroup(markCompeteGroupCleanupReady(ownership));
-		else await settleRecoveredCompeteDecision(settings.root, group, null);
-		await closeCollective(id, last.id, true);
+	return holdContest(id, undefined, async (ledger, contest) => {
+		if (contest === null) throw new Error(`there is no contest ${id}`);
+		if (contest.stop?.reason === "finished" || contest.stop?.reason === "noisy-measure")
+			throw new Error(`contest ${id} is over; start a new one`);
+		refuseWhileRunning(contest);
+		const settings: ContestSettings = { ...contest.settings, ...input.limits, owner: contestOwner() };
+		const { base, select, checks } = resolveContest(input, settings);
+		if (checks !== settings.checks)
+			throw new Error(`the checks contest ${id} started with changed since; start a new one from its last commit`);
+		const { root, owner } = settings;
+		await append(ledger, { act: "resume", owner, ...input.limits });
+		input.report(`contest ${id} resumed`);
+		const last = contest.collectives.at(-1);
+		if (last !== undefined && last.close === undefined) {
+			const group = competeGroupOf(last);
+			const ownership = loadCompeteGroup(root, group);
+			// Boot recovery may already have settled the judge's answer; the round runs again either way.
+			if (ownership?.state === "winner-preserved") await cleanupCompeteGroup(markCompeteGroupCleanupReady(ownership));
+			else await settleRecoveredCompeteDecision(root, group, null);
+			await closeCollective(id, last.id, true);
+		}
+		// The process may have ended after it recorded a result and before it moved the branch.
+		const results = contest.rounds.filter((each) => each.kept !== undefined || each.vote !== undefined);
+		for (const { round, kept, vote } of settings.form === "climb" ? results.slice(-1) : results)
+			moveBranch(contest, round, vote?.commit ?? kept?.commit, input.report);
+		await runRounds(input, { ...contest, settings }, base, select);
+	});
+}
+
+/**
+ * Put what a round's record or its vote keeps on the round's branch, which a climb's rounds share. Git refuses while a
+ * worktree has that branch checked out; the result is on record by then, so `report` hears it and the contest goes on.
+ */
+function moveBranch(
+	{ id, settings }: Pick<ContestView, "id" | "settings">,
+	round: number,
+	commit: string | undefined,
+	report: ContestRun["report"],
+): void {
+	if (commit === undefined) return;
+	const branch = settings.form === "climb" ? `pancode/climb/${id}` : `pancode/arena/${id}/${round}`;
+	try {
+		git(settings.root, ["branch", "--force", branch, commit]);
+	} catch (error) {
+		report(`${branch} did not move to round ${round}'s result ${commit}: ${gitFailureReason(error, "git refused")}`);
 	}
-	const { stop: _stop, ...open } = contest;
-	return runRounds(input, { ...open, settings }, base, select);
+}
+
+/**
+ * What holds the commits of a round that waits for its vote: the recovery refs compete leaves expire after two weeks, and
+ * the vote may come later.
+ */
+function pinSubmissions({ id, settings }: ContestView, played: ContestView["rounds"][number], pinned: boolean): void {
+	for (const { member, commit } of played.collective?.board.submissions ?? []) {
+		const ref = `refs/pancode/arena/${id}/${played.round}/${member}`;
+		git(settings.root, pinned ? ["update-ref", ref, commit] : ["update-ref", "-d", ref]);
+	}
 }
 
 /** The compete group of a round, as `runCompete` names it in the collective's origin. */
@@ -232,13 +269,13 @@ function shuffled<T>(items: ReadonlyArray<T>): T[] {
 	return items.map(() => left.splice(randomInt(left.length), 1)[0] as T);
 }
 
-/** Run what is left of `contest`, then record and return how it ended. */
+/** Run what is left of `contest`, then record how it ended. */
 async function runRounds(
 	run: ContestRun,
 	contest: ContestView,
 	base: DispatchRequest,
 	select: DispatchSelectRule | undefined,
-): Promise<ContestView> {
+): Promise<void> {
 	const { deps, signal, report } = run;
 	const { id, settings } = contest;
 	const { root, start, deadlineAt, costCapUsd } = settings;
@@ -263,6 +300,7 @@ async function runRounds(
 		const [from, to] = await measureCommitsInTurn({
 			root,
 			commits: [start, commit],
+			retryAll: true,
 			trials: settings.trials ?? PAIRED_TRIALS,
 			check: select.resolved,
 			metric: select.metric,
@@ -275,6 +313,11 @@ async function runRounds(
 		return pairedGain(select.direction, from.values, to.values);
 	};
 
+	/** Each group opened one collective, so their count numbers the one of the last round. */
+	const note = async (entry: ContestEntry): Promise<void> =>
+		append(await hostLedger(id, undefined, root), entry, `c${Math.max(1, groups.size)}`);
+
+	await sweepStaleMeasureCheckouts(root);
 	// A climb goes on from its last winner; an arena leaves this at the start, where every round of it begins.
 	let result =
 		(climb ? contest.rounds.filter((round) => round.kept !== undefined).at(-1)?.kept?.commit : undefined) ?? start;
@@ -285,6 +328,7 @@ async function runRounds(
 		const closeAdmission = (): void => {
 			if (capReached()) admission.abort(new AdmissionCanceledError("the contest reached its cost cap"));
 		};
+		const refused: string[] = [];
 		const outcome = await runCompete({
 			deps,
 			base,
@@ -310,19 +354,19 @@ async function runRounds(
 				minGain: settings.minGain,
 				admission: admission.signal,
 				onSettled: closeAdmission,
+				// The reason may name the connection, which a voter must not read beside a candidate.
+				onRefused: (candidate, reason) =>
+					refused.push(`${candidate} did not start${settings.pick === "vote" ? "" : `: ${reason}`}`),
 			},
 		});
 		if (outcome.stopped === true) return false;
 		const { kept, winner } = outcome;
-		if (kept !== undefined) {
-			git(root, ["branch", "--force", climb ? `pancode/climb/${id}` : `pancode/arena/${id}/${round}`, kept.commit]);
-			if (climb) result = kept.commit;
-		}
-		const detail =
+		const picked =
 			kept !== undefined
 				? `kept candidate ${winner?.index}${kept.gain !== undefined ? ` ${formatGain(kept.gain)}` : ""}`
 				: (outcome.needsDecision ?? "awaits the operator's vote");
-		await note(contest, {
+		const detail = [picked, ...refused].join("; ");
+		await note({
 			act: "round",
 			round,
 			...(kept !== undefined && winner !== null ? { kept: { member: `m${winner.index}`, ...kept } } : {}),
@@ -330,6 +374,12 @@ async function runRounds(
 			spentUsd: spent(),
 		});
 		report(`round ${round} of ${settings.rounds}: ${detail}`);
+		moveBranch(contest, round, kept?.commit, report);
+		if (settings.pick === "vote") {
+			const played = readContest(id)?.rounds.at(-1);
+			if (played !== undefined) pinSubmissions(contest, played, true);
+		}
+		if (climb && kept !== undefined) result = kept.commit;
 		return true;
 	};
 
@@ -341,7 +391,10 @@ async function runRounds(
 			// A number that moves on its own would reward noise in every round.
 			const still = await compare(start);
 			if (gainMoves(still, settings.minGain)) {
-				stop = { reason: "noisy-measure", detail: `the first commit against itself measured ${formatGain(still)}` };
+				stop = {
+					reason: "noisy-measure",
+					detail: `the first commit against itself measured ${formatGain(still)}, too unsteady to show the smallest gain: make the check steadier or raise that gain`,
+				};
 				next = Number.POSITIVE_INFINITY;
 			}
 		}
@@ -352,14 +405,22 @@ async function runRounds(
 				break;
 			}
 		}
-		if (result !== start && (stop.reason === "finished" || stop.reason === "cost-cap")) {
-			stop = { ...stop, gain: await compare(result) };
-		}
 	} catch (error) {
 		stop = { reason: interrupted() ?? "failed", detail: competeErrorMessage(error).slice(0, 400) };
 	}
-	await note(contest, { act: "stop", ...stop, spentUsd: spent() });
-	await releaseHostLedger(id);
+	if (result !== start && stop.reason !== "failed") {
+		// The result stands whether or not its gain can still be measured.
+		const gain = interrupted() ?? (await compare(result).catch(competeErrorMessage));
+		const cut = interrupted();
+		stop =
+			typeof gain !== "string"
+				? { ...stop, gain }
+				: {
+						reason: cut ?? stop.reason,
+						detail: `its final gain was not measured: ${cut !== null ? "the contest ended first" : gain}`.slice(0, 400),
+					};
+	}
+	await note({ act: "stop", ...stop, spentUsd: spent() });
 	report(
 		[
 			`contest ${id} stopped: ${stop.reason}`,
@@ -367,9 +428,6 @@ async function runRounds(
 			...(stop.gain !== undefined ? [`measured against its first commit: ${formatGain(stop.gain)}`] : []),
 		].join("; "),
 	);
-	const ended = readContest(id);
-	if (ended === null) throw new Error(`contest ${id} left no record`);
-	return ended;
 }
 
 /**
@@ -383,28 +441,27 @@ export async function voteContest(input: {
 	tie?: boolean;
 }): Promise<ContestView> {
 	const { id, round, candidate } = input;
-	const contest = readContest(id);
-	if (contest === null) throw new Error(`there is no contest ${id}`);
-	const { settings } = contest;
-	const { owner } = settings;
-	// Two processes writing one ledger would fence the one that runs the contest.
-	if (contest.stop === undefined && owner.pid !== process.pid && ownerIsAlive({ ...owner, birthToken: owner.birth }))
-		throw new Error(`contest ${id} is still running in process ${owner.pid} on ${owner.host}; vote there`);
-	const played = contest.rounds.find((each) => each.round === round);
-	if (settings.pick !== "vote" || played?.collective === undefined)
-		throw new Error(`contest ${id} has no round ${round} to vote on`);
-	if (played.vote !== undefined) throw new Error(`round ${round} of contest ${id} already has its vote`);
-	if (candidate === null) {
-		await note(contest, { act: "vote", round, ...(input.tie === true ? { tie: true } : {}) }, played.collective.id);
-	} else {
-		const member = `m${candidate}`;
-		const submission = played.collective.board.submissions.find((each) => each.member === member);
-		if (submission === undefined) throw new Error(`candidate ${candidate} of round ${round} has no change to keep`);
-		if (submission.check?.status === "failed")
-			throw new Error(`candidate ${candidate} of round ${round} failed ${submission.check.id} and cannot win`);
-		git(settings.root, ["branch", "--force", `pancode/arena/${id}/${round}`, submission.commit]);
-		await note(contest, { act: "vote", round, member, commit: submission.commit }, played.collective.id);
-	}
-	await releaseHostLedger(id);
-	return readContest(id) ?? contest;
+	return holdContest(id, undefined, async (ledger, contest) => {
+		if (contest === null) throw new Error(`there is no contest ${id}`);
+		const { pick, owner } = contest.settings;
+		// Two processes writing one ledger would fence the one that runs the contest.
+		if (owner.pid !== process.pid) refuseWhileRunning(contest, "; vote there");
+		const played = contest.rounds.find((each) => each.round === round);
+		if (pick !== "vote" || played?.collective === undefined)
+			throw new Error(`contest ${id} has no round ${round} to vote on`);
+		if (played.vote !== undefined) throw new Error(`round ${round} of contest ${id} already has its vote`);
+		const { collective } = played;
+		const chosen = collective.board.submissions.find((each) => each.member === `m${candidate}`);
+		if (candidate !== null && chosen === undefined)
+			throw new Error(`candidate ${candidate} of round ${round} has no change to keep`);
+		if (chosen?.check?.status === "failed")
+			throw new Error(`candidate ${candidate} of round ${round} failed ${chosen.check.id} and cannot win`);
+		const tie = input.tie === true ? { tie: true as const } : {};
+		const vote = chosen !== undefined ? { member: chosen.member, commit: chosen.commit } : tie;
+		await append(ledger, { act: "vote", round, ...vote }, collective.id);
+		moveBranch(contest, round, chosen?.commit, (refused) => {
+			throw new Error(`the vote counts, but ${refused}`);
+		});
+		pinSubmissions(contest, played, false);
+	});
 }

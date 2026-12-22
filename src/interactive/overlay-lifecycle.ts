@@ -248,6 +248,7 @@ export interface OverlayLifecycleController {
 	openProjectTrustState: import("./overlay-resource-openers.js").OverlayResourceOpeners["openProjectTrustState"];
 	toggleDispatchBoardOverlay(): void;
 	openCollectivesOverlayState(): void;
+	openContestsOverlayState: OverlayGeneralOpeners["openContests"];
 	openQueueNavigatorState(): void;
 	openPanesManagerOverlayState(options?: { readonly onToggleShell?: () => void }): void;
 	/** The card's primary answer; on a standing grant it opens the review instead of answering. */
@@ -942,6 +943,7 @@ export function createOverlayLifecycle(deps: OverlayLifecycleRuntimeDeps): Overl
 		openProjectTrustState: overlayResourceOpeners.openProjectTrustState,
 		toggleDispatchBoardOverlay: overlayGeneralOpeners.toggleDispatchBoard,
 		openCollectivesOverlayState: overlayGeneralOpeners.openCollectives,
+		openContestsOverlayState: overlayGeneralOpeners.openContests,
 		openQueueNavigatorState: overlayGeneralOpeners.openQueueNavigator,
 		openPanesManagerOverlayState: overlayGeneralOpeners.openPanesManager,
 		// The router and the leader menu's session-allow item hold Enter and the session grant while the card settles and
