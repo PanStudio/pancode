@@ -2,6 +2,7 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 import { join } from "node:path";
 import { openFileInEditor, resolveEditorCli } from "../core/editor-opener.js";
+import { errorText } from "../core/type-guards.js";
 import { foldWorkingSet } from "../domains/context/working-set/fold.js";
 import { foldRecallTelemetry } from "../domains/session/recall-telemetry.js";
 import { foldSessionArtifacts } from "../domains/session/session-artifacts.js";
@@ -358,6 +359,26 @@ export function createOverlayGeneralOpeners(deps: OverlayGeneralOpenersDeps): Ov
 		});
 		deps.requestRender();
 	};
+	const openContests: OverlayGeneralOpeners["openContests"] = (form, play) => {
+		// A session that never opens the screen never loads the contest engine for it.
+		void import("./contest-overlay.js")
+			.then(({ openContestOverlay }) => {
+				if (deps.transitions.state !== "closed") return;
+				const handle = openContestOverlay(deps.tui, {
+					form,
+					play,
+					stateDir: deps.stateDir,
+					dispatch: deps.dispatch,
+					notify: (text) => deps.notify("error", text),
+					onClose: deps.closeOverlay,
+					requestRender: deps.requestRender,
+				});
+				deps.transitions.state = "contests";
+				deps.transitions.handle = handle;
+				deps.requestRender();
+			})
+			.catch((error: unknown) => deps.notify("error", `${form}: ${errorText(error)}`));
+	};
 	// `c` is offered once the session has a collective to show. One seen stays, so while there is none the ledger is
 	// read at most once a poll, not on every board frame.
 	let collectivesSeen: { sessionId: string; at: number; found: boolean } | null = null;
@@ -447,6 +468,7 @@ export function createOverlayGeneralOpeners(deps: OverlayGeneralOpenersDeps): Ov
 		openView,
 		toggleDispatchBoard,
 		openCollectives,
+		openContests,
 		openQueueNavigator,
 		openPanesManager,
 		openSideQuestion,

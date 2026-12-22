@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 /**
- * What a contest says on every surface, and playing and answering one. `/arena` and `/climb` use it in a session, and
- * `contest-command.ts` in a shell.
+ * What a contest says on every surface, and playing and answering one. `/arena` and `/climb` use it in a session, their
+ * screen (`src/interactive/contest-overlay.ts`) included, and `contest-command.ts` in a shell.
  *
  * Until the operator has voted on a round, nothing here says who built what: its coders are A, B, C and D.
  */
@@ -10,8 +10,9 @@ import { parseRouteTarget } from "../core/routes.js";
 import { renderUsdLimit, renderUsdSpend } from "../core/telemetry/render.js";
 import type { TurnConstraints } from "../core/turn-constraints.js";
 import type { ContestSettings, ContestView } from "../domains/agentives/index.js";
-import { listHostLedgerIds, readContest } from "../domains/agentives/index.js";
+import { ledgerDir, ledgerFilesVersion, listHostLedgerIds, readContest } from "../domains/agentives/index.js";
 import { withRunRole } from "../domains/dispatch/execution-role.js";
+import type { RunEnvelope } from "../domains/dispatch/types.js";
 import { isGitRepository } from "../tools/compete-worktrees.js";
 import { newGateGroupId, type RegisteredDispatchToolDeps } from "../tools/dispatch-call.js";
 import { resumeContest, runContest, voteContest } from "../tools/dispatch-contest.js";
@@ -49,31 +50,78 @@ function findContest(form: ContestForm, id: string, words: string): ContestView 
 	return view;
 }
 
-/** This repository's contests of one form, newest first: an id starts with its form and the time it was made. */
-function contestsHere(form: ContestForm): ContestView[] {
+export function contestRoot(): string {
 	if (!isGitRepository(process.cwd())) throw new Error(`${process.cwd()} is not in a git repository`);
-	const root = git(process.cwd(), ["rev-parse", "--show-toplevel"]);
-	return listHostLedgerIds()
-		.filter((id) => id.startsWith(`${form}-`))
-		.reverse()
-		.flatMap((id) => readContest(id) ?? [])
-		.filter((view) => view.settings.root === root);
+	return git(process.cwd(), ["rev-parse", "--show-toplevel"]);
 }
 
-/** What one finished round may say, which before its vote leaves out every route. */
-function roundFacts({ id, settings }: ContestView, round: ContestView["rounds"][number]) {
+/** Contests as last read, by the version of their files: a screen asks every second and nearly every one is over. */
+const reads = new Map<string, { version: string; view: ContestView | null }>();
+
+/** This repository's contests, newest first: an id starts with its form and the time it was made. */
+export function contestsHere(root: string, form?: ContestForm): ContestView[] {
+	return listHostLedgerIds()
+		.filter((id) => (form === undefined ? /^(?:arena|climb)-/u.test(id) : id.startsWith(`${form}-`)))
+		.sort((a, b) => madeAt(b) - madeAt(a) || b.localeCompare(a))
+		.flatMap((id) => {
+			if (running.has(id)) return readContest(id) ?? [];
+			const version = ledgerFilesVersion(ledgerDir(id));
+			const last = reads.get(id);
+			const read = last?.version === version ? last : { version, view: readContest(id) };
+			reads.set(id, read);
+			return read.view ?? [];
+		})
+		.filter((view) => view.settings.root === root);
+}
+const madeAt = (id: string): number => Number.parseInt(id.split("-")[1] ?? "", 36);
+
+/** The runs of one round's coders as dispatch has them now: the ledger names a coder only once its round settles. */
+export type RunsOf = (group: string) => ReadonlyArray<RunEnvelope>;
+
+/** How long a coder worked, its retries included, how that stands and the run its answer is in. */
+function workFacts(runs: ReadonlyArray<RunEnvelope>): {
+	run?: string;
+	work?: "queued" | "working" | "finished" | "failed";
+	ms?: number;
+} {
+	const [first] = runs;
+	const last = runs.at(-1);
+	if (first === undefined || last === undefined) return {};
+	const state = { queued: "queued", running: "working", completed: "finished" } as const;
+	const work = last.status in state ? state[last.status as keyof typeof state] : ("failed" as const);
+	const ms = Math.max(0, (last.endedAt === null ? Date.now() : Date.parse(last.endedAt)) - Date.parse(first.startedAt));
+	return { run: last.id, work, ...(work !== "queued" ? { ms } : {}) };
+}
+
+/** What one round may say, which before its vote leaves out every route. A `live` round is still being played. */
+function roundFacts(
+	{ id, settings }: ContestView,
+	round: ContestView["rounds"][number],
+	runsOf?: RunsOf,
+	live = false,
+) {
 	const { collective, vote, kept } = round;
 	const submissions = collective?.board.submissions ?? [];
 	const waiting =
-		settings.pick === "vote" && vote === undefined && submissions.some((each) => each.check?.status !== "failed");
+		settings.pick === "vote" &&
+		vote === undefined &&
+		(live || submissions.some((each) => each.check?.status !== "failed"));
+	const runs = [...(collective === undefined ? [] : (runsOf?.(collective.policy.origin.replace("compete:", "")) ?? []))]
+		.filter((run) => run.gate?.role === "candidate")
+		.sort((a, b) => a.startedAt.localeCompare(b.startedAt));
 	const candidates = settings.routes.map((_route, index) => {
 		const member = `m${index + 1}`;
-		const route = collective?.members.find((each) => each.id === member)?.join?.route;
+		const own = runs.filter((run) => run.gate?.cycle === index + 1);
+		const run = own.at(-1);
+		const route =
+			collective?.members.find((each) => each.id === member)?.join?.route ??
+			(run !== undefined ? { connection: run.connectionId, model: run.wireModelId } : undefined);
 		const submission = submissions.find((each) => each.member === member);
 		const score = collective?.verdicts.at(-1)?.scores?.find((each) => each.member === member);
 		return {
 			name: letterOf(member),
 			...(!waiting && route !== undefined ? { route: `${route.connection}/${route.model}` } : {}),
+			...workFacts(own),
 			...(submission !== undefined ? { base: submission.base, commit: submission.commit } : {}),
 			...(submission?.check?.status === "failed" ? { failed: submission.check.id } : {}),
 			...(score !== undefined ? { score: score.value } : {}),
@@ -93,24 +141,34 @@ function roundFacts({ id, settings }: ContestView, round: ContestView["rounds"][
 	];
 	return {
 		round: round.round,
-		state: waiting ? "vote" : winner !== undefined ? "kept" : vote?.tie === true ? "tie" : "none",
+		state: live ? "running" : waiting ? "vote" : winner !== undefined ? "kept" : vote?.tie === true ? "tie" : "none",
 		candidates,
 		...(winner !== undefined ? { winner: letterOf(winner), by } : {}),
 		...(commit !== undefined
 			? { commit, branch: settings.form === "climb" ? `pancode/climb/${id}` : `pancode/arena/${id}/${round.round}` }
 			: {}),
 		...(kept?.gain !== undefined ? { gain: kept.gain } : {}),
-		...(!waiting && winner === undefined && vote === undefined ? { why } : {}),
+		...(!live && !waiting && winner === undefined && vote === undefined ? { why } : {}),
 	};
 }
-type RoundFacts = ReturnType<typeof roundFacts>;
+export type RoundFacts = ReturnType<typeof roundFacts>;
+export type ContestFacts = ReturnType<typeof contestFacts>;
 
-export function contestFacts(view: ContestView) {
+export function contestFacts(view: ContestView, runsOf?: RunsOf) {
 	const { id, settings, stop } = view;
-	const { form, task, pick, score, gates, owner } = settings;
-	const rounds = view.rounds.map((round) => roundFacts(view, round));
+	const { form, task, pick, score, gates, owner, deadlineAt, costCapUsd } = settings;
+	const rounds = view.rounds.map((round) => roundFacts(view, round, runsOf));
 	const branch = form === "climb" ? rounds.find((round) => round.branch !== undefined)?.branch : undefined;
 	const alive = running.has(id) || ownerIsAlive({ ...owner, birthToken: owner.birth });
+	const last = view.collectives.at(-1);
+	// A resumed contest's interrupted round is closed as canceled and plays again under a new collective.
+	const playing =
+		stop === undefined &&
+		alive &&
+		last !== undefined &&
+		last.close?.outcome !== "canceled" &&
+		view.rounds.every((round) => round.collective !== last);
+	const next = { round: rounds.length + 1, detail: "", spentUsd: 0, collective: last };
 	return {
 		id,
 		form,
@@ -123,15 +181,19 @@ export function contestFacts(view: ContestView) {
 		start: settings.start,
 		roundsPlanned: settings.rounds,
 		rounds,
+		...(playing ? { playing: roundFacts(view, next, runsOf, true) } : {}),
 		...(branch !== undefined ? { branch } : {}),
 		...(stop?.gain !== undefined ? { gain: stop.gain } : {}),
 		spentUsd: stop?.spentUsd ?? view.rounds.at(-1)?.spentUsd ?? 0,
+		...(costCapUsd !== undefined ? { costCapUsd } : {}),
+		...(deadlineAt !== undefined ? { deadlineAt } : {}),
 	};
 }
 
 /** How a round ended, on one line. */
-function roundLine(facts: RoundFacts, form: ContestForm): string {
+export function roundLine(facts: RoundFacts, form: ContestForm): string {
 	const { state, winner, candidates } = facts;
+	if (state === "running") return "running";
 	if (state === "vote") return `waits for your vote on ${listed(candidates.map((each) => each.name))}`;
 	const who = candidates.find((each) => each.name === winner);
 	if (state === "kept") {
@@ -145,13 +207,21 @@ function roundLine(facts: RoundFacts, form: ContestForm): string {
 		: `nothing was kept${facts.why === undefined ? "" : `: ${facts.why}`}`;
 }
 
+const changes = new Map<string, string>();
+
+/** What a coder changed, as git counts it, or null when it changed nothing. Commits never change, so git counts once. */
+export function changeOf(root: string, { base, commit }: { base?: string; commit?: string }): string | null {
+	if (base === undefined || commit === undefined) return null;
+	const pair = `${base} ${commit}`;
+	const change = changes.get(pair) ?? git(root, ["diff", "--shortstat", base, commit]);
+	changes.set(pair, change);
+	return change || null;
+}
+
 /** The candidates of an arena round: what a vote needs before it, and who was who after it. */
 function candidateLines(facts: RoundFacts, view: ContestView): string[] {
 	return facts.candidates.map((each) => {
-		const change =
-			each.commit === undefined || each.base === undefined
-				? "no change"
-				: git(view.settings.root, ["diff", "--shortstat", each.base, each.commit]) || "no change";
+		const change = changeOf(view.settings.root, each) ?? "no change";
 		const notes = [
 			...(each.route !== undefined ? [each.route] : []),
 			change,
@@ -168,7 +238,7 @@ function candidateLines(facts: RoundFacts, view: ContestView): string[] {
 }
 
 /** Why a contest is over or how to go on with it. */
-function stateLine({ id, state, detail, rounds }: ReturnType<typeof contestFacts>, words: string): string {
+export function stateLine({ id, state, detail, rounds }: ContestFacts, words: string): string {
 	const resume = `${words} resume ${id}`;
 	switch (state) {
 		case "running":
@@ -225,10 +295,11 @@ const candidateChoices = (round: RoundFacts): string =>
 		"none",
 	].join("|");
 
-function standings(words: string) {
+/** The coders of the arenas in `views` by the rounds they won, and how many rounds still wait for a vote. */
+export function standingsOf(views: ReadonlyArray<ContestView>) {
 	const rows = new Map<string, { coder: string; won: number; tied: number; rounds: number }>();
 	let waiting = 0;
-	for (const view of contestsHere("arena")) {
+	for (const view of views.filter((each) => each.settings.form === "arena")) {
 		for (const round of view.rounds.map((each) => roundFacts(view, each))) {
 			if (round.state === "vote") waiting += 1;
 			else
@@ -242,7 +313,14 @@ function standings(words: string) {
 				}
 		}
 	}
-	const coders = [...rows.values()].sort((a, b) => b.won / b.rounds - a.won / a.rounds || b.rounds - a.rounds);
+	return {
+		coders: [...rows.values()].sort((a, b) => b.won / b.rounds - a.won / a.rounds || b.rounds - a.rounds),
+		waiting,
+	};
+}
+
+function standings(words: string) {
+	const { coders, waiting } = standingsOf(contestsHere(contestRoot(), "arena"));
 	const width = Math.max(0, ...coders.map((each) => each.coder.length));
 	const text = [
 		...(coders.length === 0 ? ["no arena round here has a winner yet"] : []),
@@ -256,7 +334,7 @@ function standings(words: string) {
 }
 
 function contestList(form: ContestForm, words: string) {
-	const contests = contestsHere(form).map(contestFacts);
+	const contests = contestsHere(contestRoot(), form).map((view) => contestFacts(view));
 	const text = contests.map((each) => {
 		const votes = each.rounds.filter((round) => round.state === "vote").length;
 		const task = each.task.split("\n", 1)[0] ?? "";

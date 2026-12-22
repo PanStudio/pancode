@@ -16,6 +16,7 @@ export type PanelId = "chat" | "agents" | "tasks" | "board" | "views";
 const PANEL_OVERLAY_STATES: ReadonlySet<OverlayState> = new Set<OverlayState>([
 	"dispatch-board",
 	"collectives",
+	"contests",
 	"tasks",
 	"board",
 	"view",
@@ -73,7 +74,7 @@ export function createPanelRouter(deps: PanelRouterDeps): PanelRouter {
 			lastPanel = "chat";
 			return "chat";
 		}
-		if (state === "dispatch-board" || state === "collectives") {
+		if (state === "dispatch-board" || state === "collectives" || state === "contests") {
 			lastPanel = "agents";
 			return "agents";
 		}

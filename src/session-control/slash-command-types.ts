@@ -710,6 +710,11 @@ interface SessionCommandContext {
 	openSettings?: (area?: SettingsAreaId) => void;
 	openFleetRuns?: () => void;
 	openCollectives?: () => void;
+	/** The screen of this repository's arenas and climbs. `play` goes on with a stopped one and settles when it ends. */
+	openContests?: (
+		form: ContestRequest["form"],
+		play: (request: Extract<ContestRequest, { act: "start" | "resume" }>) => Promise<void>,
+	) => void;
 	/** Resume `target` (an id, unique id prefix or exact name) directly, or open the picker. */
 	openResume?: (target?: string) => void;
 	renameSession?: (name?: string) => void;

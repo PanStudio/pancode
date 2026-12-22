@@ -19,6 +19,7 @@ export type OverlayState =
 	| "permission-confirm"
 	| "dispatch-board"
 	| "collectives"
+	| "contests"
 	| "auth"
 	| "usage"
 	| "context-view"
@@ -402,6 +403,7 @@ const OVERLAY_KEY_ROUTE: Record<OverlayState, OverlayKeyRoute> = {
 	"whats-new": "read-only-scroll",
 	"side-question": "read-only-swallow",
 	collectives: "focus-owner",
+	contests: "focus-owner",
 	auth: "focus-owner",
 	"context-reset": "focus-owner",
 	"thinking-level": "focus-owner",

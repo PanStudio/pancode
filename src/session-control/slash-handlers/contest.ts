@@ -253,6 +253,10 @@ function contestCommand(
 		handle(command, ctx) {
 			if (command.kind !== "contest") return;
 			const { request } = command;
+			if (command.source === `/${form}` && ctx.openContests !== undefined) {
+				ctx.openContests(form, (resumed) => playInSession(resumed, ctx));
+				return;
+			}
 			void (async () => {
 				if (request.act === "start" || request.act === "resume") {
 					ctx.echoOperatorCommand?.(command.source);
