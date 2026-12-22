@@ -13,7 +13,9 @@ import { randomInt } from "node:crypto";
 import { canonicalJson } from "../core/canonical-json.js";
 import { sha256Hex } from "../core/hash.js";
 import { readLayeredSettings } from "../core/settings-layers.js";
+import { telemetryContext } from "../core/telemetry/context.js";
 import { factKnownValue } from "../core/telemetry/known.js";
+import { processTelemetryContext } from "../core/telemetry/producer.js";
 import type { ContestSettings, ContestStop, ContestView } from "../domains/agentives/index.js";
 import { closeCollective, hostLedger, readContest, releaseHostLedger } from "../domains/agentives/index.js";
 import { AdmissionCanceledError } from "../domains/dispatch/admission-error.js";
@@ -282,6 +284,8 @@ async function runRounds(
 			},
 			autonomy: deps.getAutonomy?.() ?? "default",
 			signal,
+			// A contest started outside a session's turn has no owner but this process.
+			gateTelemetry: telemetryContext() ?? processTelemetryContext(),
 			...(deadlineAt !== undefined ? { deadlineAt, timeoutMs: Math.max(0, deadlineAt - Date.now()) } : {}),
 			contest: {
 				id,
