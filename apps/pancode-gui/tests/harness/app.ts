@@ -13,7 +13,6 @@ import { createApp } from "../../server/app.js";
 import { parse } from "../../server/http/validate.js";
 import { launcherProof } from "../../server/launch-proof.js";
 import { getVersionInfo, runningBuildId } from "../../server/pancode/http-shims.js";
-import { ArenaService } from "../../server/services/arena.js";
 import { CliRunner } from "../../server/services/cli-runner.js";
 import { ConnectionsService } from "../../server/services/connections-cli.js";
 import { EventHub } from "../../server/services/event-hub.js";
@@ -27,7 +26,6 @@ import { ProblemReportsService } from "../../server/services/problem-reports.js"
 import { ProgramsService } from "../../server/services/programs.js";
 import { ProjectReviewService } from "../../server/services/project-review.js";
 import { ReportsService } from "../../server/services/reports.js";
-import { ResearchService } from "../../server/services/research.js";
 import { SessionService } from "../../server/services/sessions.js";
 import { SettingsService } from "../../server/services/settings.js";
 import { SetupService } from "../../server/services/setup.js";
@@ -133,7 +131,6 @@ async function boot(
 		hub,
 		env,
 	});
-	const research = new ResearchService(cli, workspaces, operations, cliEnv);
 	const app = createApp({
 		token: "test-token",
 		origin: options.origin ?? (() => "http://127.0.0.1:4317"),
@@ -151,8 +148,6 @@ async function boot(
 		review: new ProjectReviewService(cli, workspaces),
 		reports: new ReportsService(cli, workspaces),
 		problemReports: new ProblemReportsService(ops, workspaces),
-		arena: new ArenaService(cli, workspaces, operations, cliEnv),
-		research,
 		evidence: new EvidenceService(reads, cli, workspaces, operations),
 		connections: new ConnectionsService(cli, workspaces, settingsService, operations, supervisor),
 		sessions,
@@ -213,7 +208,7 @@ async function boot(
 	let closing: Promise<void> | undefined;
 	const close = () =>
 		(closing ??= (async () => {
-			await Promise.all([supervisor.shutdown(), research.close(), cli.close(), setup.close(), attachments.stopAll()]);
+			await Promise.all([supervisor.shutdown(), cli.close(), setup.close(), attachments.stopAll()]);
 			await Promise.all([reads.close(), ops.close()]);
 			await home.close();
 		})());
@@ -242,7 +237,6 @@ async function boot(
 		cli,
 		hub,
 		operations,
-		research,
 		app,
 		request,
 		post,
