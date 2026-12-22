@@ -928,15 +928,9 @@ export async function withRunResultV2(request: RunResultV2Request, run: () => Pr
 			v2StreamJson = request.format === "stream-json";
 			toolCallIds = v2StreamJson ? createToolCallIdMinter() : null;
 			heldSteer = [];
-			mainRunNote = {};
-			supersededRuns = [];
-			dispatchedRuns = [];
+			// These two are noted outside a v2 run too, so the last run's note may still be here.
 			structuredNote = undefined;
-			runPlan = undefined;
 			runCompletion = undefined;
-			agentCompletion = undefined;
-			agentAnswer = undefined;
-			localAnswer = undefined;
 			if (request.outputLastMessage !== undefined) {
 				const resolved = resolveRunPath(request.outputLastMessage, request.cwd);
 				if (!prepareOutputTarget(resolved)) return await finish(2);
