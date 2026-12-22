@@ -23,9 +23,9 @@
  *   `test*.py` (e.g. `src/testing.py`, `src/test_utils.py`).
  */
 import { randomBytes } from "node:crypto";
-import { readdirSync, realpathSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync } from "node:fs";
 import { rm, writeFile } from "node:fs/promises";
-import { hostname } from "node:os";
+import { homedir, hostname, tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, posix, relative, resolve } from "node:path";
 import type { PancodeSettings } from "../../core/config.js";
 import { sha256Hex } from "../../core/hash.js";
@@ -346,10 +346,29 @@ async function checkOverlay(
 	return overlay.ok ? { ok: true, paths: [...named, ...overlay.paths] } : overlay;
 }
 
+/** Where the package managers and Go keep their caches under the operator's cache home. */
+const SHARED_TOOL_CACHES = {
+	UV_CACHE_DIR: "uv",
+	PIP_CACHE_DIR: "pip",
+	COREPACK_HOME: "node/corepack",
+	PLAYWRIGHT_BROWSERS_PATH: "ms-playwright",
+	GOCACHE: "go-build",
+};
+
+/** The environment that gives a command `own` as its temp folder and cache home, and leaves tool caches where they are. */
+function ownScratchEnv(own: string): Record<string, string> {
+	const shared = process.env.XDG_CACHE_HOME || join(homedir(), ".cache");
+	const caches = Object.entries(SHARED_TOOL_CACHES)
+		.map(([name, dir]): [string, string] => [name, join(shared, dir)])
+		.filter(([, dir]) => existsSync(dir));
+	return { ...Object.fromEntries(caches), TMPDIR: own, TMP: own, TEMP: own, XDG_CACHE_HOME: join(own, "cache") };
+}
+
 /**
  * Measure `commit` in a clean, detached scratch checkout under `hostVerificationSandbox(settings, ...)`,
  * ruling out any commit whose diff from `baseline` modifies the check's own named files and restoring any
- * candidate-changed test/config/dotfile tooling paths from `baseline` (or deleting candidate-added ones).
+ * candidate-changed test/config/dotfile tooling paths from `baseline` (or deleting candidate-added ones). It gets a
+ * temp folder and cache home of its own, so what one measurement cached never makes the next one faster.
  */
 export async function measureCommitInCleanCheckout(options: {
 	root: string;
@@ -367,22 +386,29 @@ export async function measureCommitInCleanCheckout(options: {
 	const canonicalRoot = realpathSync(root);
 	const overlay = await checkOverlay(canonicalRoot, [check], baseline, commit);
 	if (!overlay.ok) return { ok: false, ran: false, reason: overlay.reason };
-	return await withCleanCommitCheckout(
-		{ root: canonicalRoot, commit, settings, baseline, baselinePaths: overlay.paths },
-		async (checkout) => {
-			const execCommand = remapCheckCommand(canonicalRoot, checkout.path, check.command);
-			return await measureDeclaredCheck({
-				cwd: checkout.path,
-				check,
-				...(execCommand !== undefined ? { execCommand } : {}),
-				metric,
-				commit,
-				...(signal !== undefined ? { signal } : {}),
-				...(checkout.shellSandbox !== undefined ? { shellSandbox: checkout.shellSandbox } : {}),
-				...(checkout.env !== undefined ? { env: checkout.env } : {}),
-			});
-		},
-	);
+	const own = realpathSync(mkdtempSync(join(tmpdir(), "pancode-measure-")));
+	mkdirSync(join(own, "cache"));
+	try {
+		return await withCleanCommitCheckout(
+			{ root: canonicalRoot, commit, settings, baseline, baselinePaths: overlay.paths },
+			async ({ path, shellSandbox, env }) => {
+				const execCommand = remapCheckCommand(canonicalRoot, path, check.command);
+				return await measureDeclaredCheck({
+					cwd: path,
+					check,
+					...(execCommand !== undefined ? { execCommand } : {}),
+					metric,
+					commit,
+					...(signal !== undefined ? { signal } : {}),
+					...(shellSandbox !== undefined ? { shellSandbox: { ...shellSandbox, ownScratch: own } } : {}),
+					env: { ...ownScratchEnv(own), ...env },
+				});
+			},
+		);
+	} finally {
+		// A directory the check left read-only cannot be removed, which must not cost the measurement.
+		await rm(own, { recursive: true, force: true }).catch(() => undefined);
+	}
 }
 
 type CommitMeasurement = { ok: true; values: number[]; receipt: string } | { ok: false; reason: string };
