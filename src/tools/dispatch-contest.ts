@@ -113,19 +113,18 @@ function refuseUnpricedRoutes(
 	base: DispatchRequest,
 ): void {
 	if (settings.costCapUsd === undefined) return;
-	const judged = settings.form === "arena" && settings.pick !== "vote";
-	const requests = [
-		...settings.routes.map((route) => ({ ...base, route })),
-		...(judged
-			? [
-					{
-						...base,
-						agentId: gateDeciderAgentId(undefined),
-						...(settings.judge !== undefined ? { route: settings.judge } : {}),
-					},
-				]
-			: []),
-	];
+	const requests: DispatchRequest[] = settings.routes.map((route) => ({ ...base, route }));
+	if (settings.form === "arena" && settings.pick !== "vote") {
+		requests.push({
+			agentId: gateDeciderAgentId(undefined),
+			executionRole: "judge",
+			// A judge only reads; the coders' task would have it refused as an agent that cannot write.
+			task: "Judge the candidates.",
+			readOnly: true,
+			cwd: settings.root,
+			...(settings.judge !== undefined ? { route: settings.judge } : {}),
+		});
+	}
 	for (const request of requests) {
 		const planned = deps.dispatch.preview?.(request);
 		if (planned?.costUpperBoundKnown === true) continue;
