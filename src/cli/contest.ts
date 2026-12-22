@@ -142,11 +142,10 @@ export function contestFacts(view: ContestView, runsOf?: RunsOf) {
 	const { form, task, pick, score, gates, owner, deadlineAt, costCapUsd } = settings;
 	const rounds = view.rounds.map((round) => roundFacts(view, round, runsOf));
 	const branch = form === "climb" ? rounds.find((round) => round.branch !== undefined)?.branch : undefined;
-	const alive = running.has(id) || ownerIsAlive({ ...owner, birthToken: owner.birth });
+	const alive = stop === undefined && (running.has(id) || ownerIsAlive(owner));
 	const last = view.collectives.at(-1);
 	// A resumed contest's interrupted round is closed as canceled and plays again under a new collective.
 	const playing =
-		stop === undefined &&
 		alive &&
 		last !== undefined &&
 		last.close?.outcome !== "canceled" &&

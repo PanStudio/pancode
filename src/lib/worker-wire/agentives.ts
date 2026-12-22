@@ -133,9 +133,9 @@ const VERDICT_OUTCOMES = ["passed", "failed", "exhausted", "winner", "no-winner"
 export const CONTEST_TASK_MAX_BYTES = 6000;
 const CONTEST_STOPS = ["finished", "canceled", "deadline", "cost-cap", "noisy-measure", "failed"] as const;
 
-/** The process that runs a contest; `birth` tells it from a later process with the same pid. */
+/** The process that runs a contest; `birthToken` tells it from a later process with the same pid. */
 const ContestOwner = Type.Object(
-	{ host: Text(256), pid: Count(1), birth: Type.Union([Text(200), Type.Null()]) },
+	{ host: Text(256), pid: Count(1), birthToken: Type.Union([Text(200), Type.Null()]) },
 	Strict,
 );
 const ContestLimits = {

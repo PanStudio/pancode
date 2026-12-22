@@ -64,11 +64,6 @@ export interface ContestInput extends ContestRun {
 
 type ContestEntry = BodyOf<"contest"> extends infer Body ? (Body extends unknown ? Omit<Body, "kind"> : never) : never;
 
-const contestOwner = (): ContestSettings["owner"] => {
-	const { host, pid, birthToken } = currentProcessLease();
-	return { host, pid, birth: birthToken };
-};
-
 /** Append one contest entry, durable before the contest goes on. */
 async function append(ledger: AgentLedger, entry: ContestEntry, collective = "c1"): Promise<void> {
 	ledger.record({ collective, body: { kind: "contest", ...entry } as BodyOf<"contest"> });
@@ -98,7 +93,7 @@ async function holdContest(
 
 /** Refuse what only the process running a contest may do. */
 function refuseWhileRunning({ id, stop, settings: { owner } }: ContestView, hint = ""): void {
-	if (stop === undefined && ownerIsAlive({ ...owner, birthToken: owner.birth }))
+	if (stop === undefined && ownerIsAlive(owner))
 		throw new Error(`contest ${id} is still running in process ${owner.pid} on ${owner.host}${hint}`);
 }
 
@@ -192,7 +187,7 @@ export async function runContest(input: ContestInput): Promise<ContestView> {
 		root,
 		start: git(root, ["rev-parse", "--verify", `${start ?? "HEAD"}^{commit}`]),
 		checks,
-		owner: contestOwner(),
+		owner: currentProcessLease(),
 	};
 	const id = input.id ?? newGateGroupId(settings.form);
 	return holdContest(id, root, async (ledger, found) => {
@@ -219,7 +214,7 @@ export async function resumeContest(input: ContestRun & { id: string; limits?: C
 		if (contest.stop?.reason === "finished" || contest.stop?.reason === "noisy-measure")
 			throw new Error(`contest ${id} is over; start a new one`);
 		refuseWhileRunning(contest);
-		const settings: ContestSettings = { ...contest.settings, ...input.limits, owner: contestOwner() };
+		const settings: ContestSettings = { ...contest.settings, ...input.limits, owner: currentProcessLease() };
 		const { base, select, checks } = resolveContest(input, settings);
 		if (checks !== settings.checks)
 			throw new Error(`the checks contest ${id} started with changed since; start a new one from its last commit`);
