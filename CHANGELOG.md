@@ -64,6 +64,16 @@
 
 - On Linux, a sandboxed command that writes into a new `.vscode`, `.claude` or similar folder inside a temp folder is no longer refused. What it writes there is thrown away.
 
+### Security
+
+These gaps were in 0.9.13 and are closed here.
+
+- An installed extension could place a program in the home folder of a run it started, and PanCode ran that program outside the sandbox.
+- An installed extension could replace its run folder with a link to a folder elsewhere on your machine.
+- A check on a sub-agent's change in its own worktree could move your branches or drop your stash, even with the sandbox on.
+- A check in a repository inside a temp folder could change files in your checkout.
+- A model that ran `pancode --cache-dir <dir> config set` was not recognized as changing your settings.
+
 ## 0.9.13 - 2026-12-20
 
 ### What's new
