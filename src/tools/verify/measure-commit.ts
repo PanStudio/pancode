@@ -64,11 +64,15 @@ const SCORER_CONFIG_PATTERNS: ReadonlyArray<RegExp> = [
 /** Above Node's 1 MiB execFile default so a large `--name-only` diff does not ENOBUFS and fail closed on an honest candidate. */
 const OVERLAY_DIFF_MAX_BYTES = 256 * 1024 * 1024;
 
-/** True when `rel` is test code, inside a test/fixture directory, under/named with a dot segment, or a standard build/test config. */
+/**
+ * True when `rel` is test code, inside a test/fixture directory, under/named with a dot segment or `node_modules` (a
+ * nested one shadows the installed packages, whether a directory or a link), or a standard build/test config.
+ */
 async function isScorerToolingPath(rel: string, isPackageRoot: (dir: string) => Promise<boolean>): Promise<boolean> {
 	if (TEST_FILE_NAME.test(rel)) return true;
 	const segments = rel.split("/");
 	if (segments.some((seg) => seg.startsWith(".") && seg !== "." && seg !== "..")) return true;
+	if (segments.some((seg) => seg.toLowerCase() === "node_modules")) return true;
 	const base = posix.basename(rel);
 	for (let i = 0; i < segments.length - 1; i += 1) {
 		const seg = (segments[i] ?? "").toLowerCase();
