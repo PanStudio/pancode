@@ -92,7 +92,9 @@ export const ContestCoder = Type.Object(
 		state: Type.Enum(["waiting", "running", "succeeded", "failed", "canceled"] as const),
 		startedAt: Type.Optional(text),
 		endedAt: Type.Optional(text),
-		/** Absent when the coder committed no change. */
+		/** Whether it handed in a commit, which is what can win. */
+		changed: Type.Optional(Type.Boolean()),
+		/** Absent when git cannot count the change. */
 		size: Type.Optional(Type.Object({ files: Type.Integer(), added: Type.Integer(), removed: Type.Integer() }, closed)),
 	},
 	closed,

@@ -101,7 +101,13 @@ export class ContestService {
 			const seen = live.rounds[index]?.coders ?? [];
 			const coders = candidates.map(async ({ base, commit, ...coder }): Promise<ContestCoder> => {
 				const size = base === undefined || commit === undefined ? undefined : await this.size(path, base, commit);
-				return { state: "failed", ...seen.find(({ name }) => name === coder.name), ...coder, ...(size && { size }) };
+				return {
+					state: "failed",
+					...seen.find(({ name }) => name === coder.name),
+					...coder,
+					changed: commit !== undefined,
+					...(size && { size }),
+				};
 			});
 			rounds.push({ ...round, coders: await Promise.all(coders) });
 		}
@@ -211,15 +217,14 @@ export class ContestService {
 
 	private async size(path: string, base: string, commit: string): Promise<ContestCoder["size"]> {
 		const key = `${base} ${commit}`;
-		if (!this.sizes.has(key)) {
-			const text = (await gitDiff(path, base, commit, "shortstat"))?.text ?? "";
-			const count = (noun: string) => Number(new RegExp(`(\\d+) ${noun}`, "u").exec(text)?.[1] ?? 0);
-			this.sizes.set(
-				key,
-				text === "" ? undefined : { files: count("file"), added: count("insertion"), removed: count("deletion") },
-			);
-		}
-		return this.sizes.get(key);
+		const known = this.sizes.get(key);
+		if (known !== undefined) return known;
+		const text = (await gitDiff(path, base, commit, "shortstat"))?.text;
+		if (text === undefined) return undefined;
+		const count = (noun: string) => Number(new RegExp(`(\\d+) ${noun}`, "u").exec(text)?.[1] ?? 0);
+		const size = { files: count("file"), added: count("insertion"), removed: count("deletion") };
+		this.sizes.set(key, size);
+		return size;
 	}
 }
 

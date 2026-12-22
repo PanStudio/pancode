@@ -8927,6 +8927,9 @@
 																"endedAt": {
 																	"type": "string"
 																},
+																"changed": {
+																	"type": "boolean"
+																},
 																"size": {
 																	"type": "object",
 																	"required": ["files", "added", "removed"],
@@ -9387,6 +9390,9 @@
 																},
 																"endedAt": {
 																	"type": "string"
+																},
+																"changed": {
+																	"type": "boolean"
 																},
 																"size": {
 																	"type": "object",

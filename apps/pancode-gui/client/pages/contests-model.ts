@@ -94,22 +94,23 @@ export const coderWords = ({ state, failed }: ContestCoder): Words =>
 
 /** The coder's facts as label and value; one that is not known yet is left out. */
 export function coderFacts(coder: ContestCoder, round: ContestRound, contest: Contest): [string, string][] {
-	const { startedAt, endedAt, size, score, failed } = coder;
+	const { startedAt, endedAt, changed, size, score, failed } = coder;
 	const ended = round.state !== "running";
 	const facts: [string, string][] = [];
 	if (startedAt !== undefined)
 		facts.push(["Time", formatDuration((endedAt ? Date.parse(endedAt) : Date.now()) - Date.parse(startedAt))]);
-	if (size !== undefined) facts.push(["Diff", `+${size.added} −${size.removed} in ${countNoun(size.files, "file")}`]);
-	else if (ended) facts.push(["Diff", "no change"]);
+	if (size !== undefined && size.files > 0)
+		facts.push(["Diff", `+${size.added} −${size.removed} in ${countNoun(size.files, "file")}`]);
+	else if (ended && (changed === false || size !== undefined)) facts.push(["Diff", "no change"]);
 	if (score !== undefined) facts.push([contest.score?.metric ?? "Score", number(score)]);
 	if (round.winner === coder.name && round.gain !== undefined) facts.push(["Gain", gainWords(round.gain)]);
 	if (failed !== undefined) facts.push(["Gates", `failed ${failed}`]);
-	else if (ended && size !== undefined && contest.gates.length > 0)
+	else if (ended && changed === true && contest.gates.length > 0)
 		facts.push(["Gates", `passed ${contest.gates.join(", ")}`]);
 	return facts;
 }
 export const number = (value: number): string => String(Number(value.toPrecision(4)));
-export const canWin = ({ size, failed }: ContestCoder): boolean => size !== undefined && failed === undefined;
+export const canWin = ({ changed, failed }: ContestCoder): boolean => changed === true && failed === undefined;
 
 /** The files of a git patch, each as a panel the chat's diff view shows. */
 export function patchPanels(patch: string): DiffPanel[] {

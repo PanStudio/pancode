@@ -13,6 +13,9 @@
 	gap: var(--space-5);
 	align-items: start;
 }
+.contests__main:only-child {
+	grid-column: 1 / -1;
+}
 .contests__side,
 .contests__main {
 	display: grid;

@@ -55,13 +55,22 @@ function useContests({ client, workspace }: Scope) {
 }
 
 export function ContestsPage({ client }: { client: Client }) {
-	const selection = useWorkspaceSelection(client);
-	const scope = { client, workspace: selection.id ?? "" };
+	const picked = useWorkspaceSelection(client);
 	const [search, setSearch] = useSearchParams();
 	const [composing, setComposing] = useState<ContestForm | null>(null);
+	// Another project has other contests, so the chosen one goes with the old project.
+	const select = (workspace: string) => {
+		setComposing(null);
+		setSearch({ workspace });
+	};
+	const selection = { ...picked, select };
+	const scope = { client, workspace: selection.id ?? "" };
 	const list = useContests(scope);
 	const contests = list.data?.contests ?? [];
-	const chosen = search.get("contest") ?? contests[0]?.id ?? null;
+	const asked = search.get("contest");
+	// One just started is not in the list yet; one of another project never is.
+	const known = list.isFetching || contests.some(({ id }) => id === asked);
+	const chosen = (known ? asked : null) ?? contests[0]?.id ?? null;
 	const choose = (id: string) => {
 		setComposing(null);
 		setSearch((current) => {
@@ -98,40 +107,43 @@ export function ContestsPage({ client }: { client: Client }) {
 				/>
 			) : (
 				<div className="contests__layout">
-					<div className="contests__side">
-						<nav aria-label="Contests">
-							{list.isPending ? <p role="status">Reading contests…</p> : null}
-							<ul className="contests__list">
-								{contests.map((each) => (
-									<li key={each.id}>
-										<button
-											type="button"
-											aria-current={composing === null && each.id === chosen}
-											title={each.task}
-											onClick={() => choose(each.id)}
-										>
-											<span className="contests__task">{each.task}</span>
-											<small>{listLine(each)}</small>
-											<StatusMark {...stateWords(each.state, each.waiting)} />
-										</button>
-									</li>
-								))}
-							</ul>
-						</nav>
-						{contests.some(({ form }) => form === "arena") ? <Standings {...scope} /> : null}
-					</div>
+					{contests.length > 0 ? (
+						<div className="contests__side">
+							<nav aria-label="Contests">
+								<ul className="contests__list">
+									{contests.map((each) => (
+										<li key={each.id}>
+											<button
+												type="button"
+												aria-current={composing === null && each.id === chosen}
+												title={each.task}
+												onClick={() => choose(each.id)}
+											>
+												<span className="contests__task">{each.task}</span>
+												<small>{listLine(each)}</small>
+												<StatusMark {...stateWords(each.state, each.waiting)} />
+											</button>
+										</li>
+									))}
+								</ul>
+							</nav>
+							{contests.some(({ form }) => form === "arena") ? <Standings {...scope} /> : null}
+						</div>
+					) : null}
 					<div className="contests__main">
 						{composing !== null ? (
 							<NewContest key={composing} {...scope} form={composing} close={() => setComposing(null)} started={choose} />
 						) : chosen !== null ? (
 							<ContestPanel key={chosen} {...scope} id={chosen} />
-						) : list.isSuccess ? (
+						) : list.isPending ? (
+							<p role="status">Reading contests…</p>
+						) : (
 							<div className="contests__empty">
 								<h2>No contest in this project yet</h2>
 								<p>{PURPOSE.arena}</p>
 								<p>{PURPOSE.climb}</p>
 							</div>
-						) : null}
+						)}
 					</div>
 				</div>
 			)}
@@ -368,7 +380,7 @@ function Round({
 							<button
 								type="button"
 								aria-expanded={opened.includes(coder.name)}
-								aria-label={`Answer and diff of ${coder.name}`}
+								aria-label={opened.includes(coder.name) ? `Close ${coder.name}` : `Answer and diff of ${coder.name}`}
 								onClick={() =>
 									setOpened((now) =>
 										now.includes(coder.name) ? now.filter((name) => name !== coder.name) : [...now, coder.name].sort(),
