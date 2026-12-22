@@ -55,6 +55,8 @@ jobs:
           sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
           unshare -Urpf --kill-child --mount-proc true
       - run: node scripts/ci/ci.mjs
+        env:
+          GH_TOKEN: ${{ github.token }}
       - name: Rebuild the committed native binaries and compare them with their pins
         run: |
           node scripts/build/build-egress-setup.mjs --check

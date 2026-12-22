@@ -19,6 +19,7 @@ import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { buildRelease } from "../release/build.mjs";
 import { hostTarget } from "../release/bundle.mjs";
+import { publishedWindows } from "../release/panterm.mjs";
 import { checkPackedInstall } from "./check-packed-install.mjs";
 import { runTests, selectTestFiles } from "./ci-tests.mjs";
 import { ensureSearchTools, withSearchTools } from "./ci-tools.mjs";
@@ -129,7 +130,18 @@ function recordPass(commit) {
 	writeFileSync(join(gitDir.trim(), "pancode-gate-passed"), `${commit}\n`);
 }
 
-async function all() {
+/** Whether a release already holds this commit's window for Linux and Windows. The installers refuse a release without it. */
+function windowPublished() {
+	try {
+		const found = publishedWindows();
+		return Boolean(found["linux-x64"] && found["win-x64"]);
+	} catch (error) {
+		console.log(`Published windows are unknown: ${error.message.split("\n")[0]}`);
+		return false;
+	}
+}
+
+async function all({ waitForWindow }) {
 	const started = Date.now();
 	const out = mkdtempSync(join(tmpdir(), "pancode-ci-"));
 	try {
@@ -138,11 +150,15 @@ async function all() {
 			() => null,
 			(error) => error,
 		);
-		const release = await buildRelease({ out, targets: [hostTarget()], site: true });
+		const installable = waitForWindow || windowPublished();
+		if (!installable) console.log("The install smoke is skipped: this commit's window is in no release yet.");
+		const release = await buildRelease({ out, targets: [hostTarget()], site: true, fetchWindows: installable });
+		// Only the window download needs it; the tests run without a token.
+		delete process.env.GH_TOKEN;
 		const checkFailure = await checking;
 		if (checkFailure) throw checkFailure;
-		await test(out, { withSmoke: true });
-		if (!release.dirty) recordPass(release.commit);
+		await test(out, { withSmoke: installable });
+		if (installable && !release.dirty) recordPass(release.commit);
 		console.log(
 			`PASSED ${release.commit.slice(0, 12)}${release.dirty ? " with uncommitted changes" : ""} on Node ${process.version} (${hostTarget()}) in ${Math.round((Date.now() - started) / 1000)} s`,
 		);
@@ -161,6 +177,7 @@ try {
 			tier: { type: "string" },
 			shard: { type: "string" },
 			"packed-install": { type: "boolean", default: false },
+			"wait-for-window": { type: "boolean", default: false },
 		},
 	});
 	const [mode, directory] = positionals;
@@ -169,7 +186,7 @@ try {
 			throw new Error("--shard requires a value (e.g. --shard 1/2)");
 		if (!values.tier) throw new Error("--shard requires --tier <tier>");
 	}
-	if (mode === undefined) await all();
+	if (mode === undefined) await all({ waitForWindow: values["wait-for-window"] });
 	else if (mode === "check") await check();
 	else if (mode === "list") {
 		const tiers = values.tier
@@ -189,7 +206,7 @@ try {
 		});
 	else
 		throw new Error(
-			"usage: ci.mjs [check | list [--tier <t>] [--shard i/n] | test <dir> [--tier <t>] [--shard i/n] [--packed-install]]",
+			"usage: ci.mjs [--wait-for-window | check | list [--tier <t>] [--shard i/n] | test <dir> [--tier <t>] [--shard i/n] [--packed-install]]",
 		);
 } catch (error) {
 	console.error(`ci: ${error.message.split("\n")[0]}`);

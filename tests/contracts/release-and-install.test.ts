@@ -1272,7 +1272,7 @@ if (action === "activate") {
 		);
 		writeFileSync(join(linuxWinDir, `${linName}.sha256`), `${linSha}  ${linName}\n`);
 
-		// Mixed PanTerm versions across targets are refused loudly.
+		// A Mac may get another version than Linux and Windows: only x.y.0 releases build its window.
 		const mismatchDir = join(scratch, "mac-v2");
 		mkdirSync(mismatchDir, { recursive: true });
 		execFileSync("tar", [
@@ -1282,16 +1282,14 @@ if (action === "activate") {
 			macStage,
 			"PanTerm.app",
 		]);
-		throws(
-			() =>
-				ingestPantermAssets({
-					pantermDirs: [linuxWinDir, mismatchDir],
-					bundleTargets: ["linux-x64", "darwin-arm64"],
-					assetsDir,
-					verifyBinary: false,
-				}),
-			/disagree on version/u,
-		);
+		const mixed = ingestPantermAssets({
+			pantermDirs: [linuxWinDir, mismatchDir],
+			bundleTargets: ["linux-x64", "darwin-arm64"],
+			assetsDir,
+			verifyBinary: false,
+		});
+		strictEqual(mixed?.version, shipped);
+		strictEqual(mixed?.assets["darwin-arm64"].file, "panterm-0.5.33-1-darwin-arm64.tar.gz");
 	});
 
 	it("install.ps1 embedded PanTerm installer extracts win-x64 zip, writes receipt, prunes older versions, and rejects traversal", () => {

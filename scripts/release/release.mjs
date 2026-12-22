@@ -197,7 +197,9 @@ async function main() {
 	const tested = existsSync(passed) && readFileSync(passed, "utf8").trim() === commit;
 	if (tested) say("the gate already passed on this commit here");
 	await Promise.all([
-		tested ? undefined : run(process.execPath, ["scripts/ci/ci.mjs"]).then(() => say("the gate passed here")),
+		tested
+			? undefined
+			: run(process.execPath, ["scripts/ci/ci.mjs", "--wait-for-window"]).then(() => say("the gate passed here")),
 		publishChangedWindow(release, found),
 		finished(runId, "build"),
 	]);

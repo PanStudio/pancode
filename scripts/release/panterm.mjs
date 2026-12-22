@@ -98,7 +98,7 @@ export function publishedWindows(version = readPantermLockVersion()) {
 export async function fetchPublishedWindows(out, skip = []) {
 	const deadline = Date.now() + 20 * 60_000;
 	let found = publishedWindows();
-	while (!found["linux-x64"] || !found["win-x64"]) {
+	while (["linux-x64", "win-x64"].some((target) => !found[target] && !skip.includes(target))) {
 		if (Date.now() > deadline)
 			throw new Error(`no release holds window ${readPantermLockVersion()} for Linux and Windows`);
 		await new Promise((done) => setTimeout(done, 10_000));
