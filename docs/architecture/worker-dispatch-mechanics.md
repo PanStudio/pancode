@@ -11,7 +11,7 @@ Source of truth:
 - Heartbeat loop: [src/worker/heartbeat.ts](../../src/worker/heartbeat.ts)
 - Spec contracts and exit codes: [src/lib/worker-wire/spec-contract.ts](../../src/lib/worker-wire/spec-contract.ts)
 - Single-host SSH recovery v1 codecs, home state, receipts, status, work landing, and boot-clock expiry: [src/lib/worker-wire/delivery-codec.ts](../../src/lib/worker-wire/delivery-codec.ts), [src/domains/dispatch/delivery-state.ts](../../src/domains/dispatch/delivery-state.ts), [src/domains/dispatch/delivery-receipt.ts](../../src/domains/dispatch/delivery-receipt.ts), [src/domains/dispatch/delivery-status.ts](../../src/domains/dispatch/delivery-status.ts), [src/domains/dispatch/delivery-return.ts](../../src/domains/dispatch/delivery-return.ts), and [src/worker/detach-expiry.ts](../../src/worker/detach-expiry.ts)
-- Cross-host agent mail and task watching relay v2: [src/lib/mailbox/registered.ts](../../src/lib/mailbox/registered.ts), [src/lib/mailbox/relay.ts](../../src/lib/mailbox/relay.ts), [src/lib/mailbox/control.ts](../../src/lib/mailbox/control.ts), [src/lib/mailbox/watch.ts](../../src/lib/mailbox/watch.ts), [src/lib/mailbox/store.ts](../../src/lib/mailbox/store.ts), and [src/domains/agentives/mail-reach.ts](../../src/domains/agentives/mail-reach.ts)
+- Cross-host agent mail and task watching relay: [src/lib/mailbox/registered.ts](../../src/lib/mailbox/registered.ts), [src/lib/mailbox/relay.ts](../../src/lib/mailbox/relay.ts), [src/lib/mailbox/control.ts](../../src/lib/mailbox/control.ts), [src/lib/mailbox/watch.ts](../../src/lib/mailbox/watch.ts), [src/lib/mailbox/store.ts](../../src/lib/mailbox/store.ts), and [src/domains/agentives/mail-reach.ts](../../src/domains/agentives/mail-reach.ts)
 - Smart worker routing, measured ordering, parallel architect plan selection, and writer sets: [src/domains/dispatch/route-smart-order.ts](../../src/domains/dispatch/route-smart-order.ts), [src/domains/dispatch/route-order.ts](../../src/domains/dispatch/route-order.ts), [src/domains/dispatch/bundle-route.ts](../../src/domains/dispatch/bundle-route.ts), [src/domains/dispatch/intent-compatibility.ts](../../src/domains/dispatch/intent-compatibility.ts), and [src/domains/dispatch/writer-set.ts](../../src/domains/dispatch/writer-set.ts)
 - Orchestrator-side spawn, attestation admission, and the bounded queue: [src/domains/dispatch/worker-spawn.ts](../../src/domains/dispatch/worker-spawn.ts), [src/domains/dispatch/worker-protocol.ts](../../src/domains/dispatch/worker-protocol.ts)
 - Dispatch orchestrator: [src/domains/dispatch/index.ts](../../src/domains/dispatch/index.ts)
@@ -629,9 +629,9 @@ Finalized remote spools carry a fixed retention horizon of `DELIVERY_TTL_MS` (8 
 
 ---
 
-## Cross-host agent mail and task watching relay v2
+## Cross-host agent mail and task watching relay
 
-Sessions exchange agent mail and direct-creator task watch streams with sessions on remote SSH hosts over an authenticated v2 relay ([registered.ts](../../src/lib/mailbox/registered.ts), [relay.ts](../../src/lib/mailbox/relay.ts), [control.ts](../../src/lib/mailbox/control.ts), [watch.ts](../../src/lib/mailbox/watch.ts), [store.ts](../../src/lib/mailbox/store.ts), [mail-reach.ts](../../src/domains/agentives/mail-reach.ts)).
+Sessions exchange agent mail and direct-creator task watch streams with sessions on remote SSH hosts over an authenticated relay ([registered.ts](../../src/lib/mailbox/registered.ts), [relay.ts](../../src/lib/mailbox/relay.ts), [control.ts](../../src/lib/mailbox/control.ts), [watch.ts](../../src/lib/mailbox/watch.ts), [store.ts](../../src/lib/mailbox/store.ts), [mail-reach.ts](../../src/domains/agentives/mail-reach.ts)).
 
 ### Registered-host pinning
 
