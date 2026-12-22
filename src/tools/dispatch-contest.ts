@@ -339,6 +339,7 @@ async function runRounds(
 		const closeAdmission = (): void => {
 			if (capReached()) admission.abort(new AdmissionCanceledError("the contest reached its cost cap"));
 		};
+		const refused: string[] = [];
 		const outcome = await runCompete({
 			deps,
 			base,
@@ -364,14 +365,18 @@ async function runRounds(
 				minGain: settings.minGain,
 				admission: admission.signal,
 				onSettled: closeAdmission,
+				// The reason may name the connection, which a voter must not read beside a candidate.
+				onRefused: (candidate, reason) =>
+					refused.push(`${candidate} did not start${settings.pick === "vote" ? "" : `: ${reason}`}`),
 			},
 		});
 		if (outcome.stopped === true) return false;
 		const { kept, winner } = outcome;
-		const detail =
+		const picked =
 			kept !== undefined
 				? `kept candidate ${winner?.index}${kept.gain !== undefined ? ` ${formatGain(kept.gain)}` : ""}`
 				: (outcome.needsDecision ?? "awaits the operator's vote");
+		const detail = [picked, ...refused].join("; ");
 		await note({
 			act: "round",
 			round,

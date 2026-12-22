@@ -476,6 +476,8 @@ export interface ContestRound {
 	minGain?: number | undefined;
 	/** Fires once no new coder may start; one already running finishes. */
 	admission: AbortSignal;
+	/** A coder that could not start, such as one whose connection is cooling down; the round goes on with the others. */
+	onRefused: (candidate: string, reason: string) => void;
 	onSettled: () => void;
 }
 
@@ -1251,7 +1253,8 @@ export async function runCompete(input: CompeteInput): Promise<CompeteOutcome> {
 	const throwIfStopped = (): void => {
 		if (round.stop !== null) throw new Error(round.stop.message);
 	};
-	/** Null when the contest closed admission before this coder left the queue. */
+	const refusals: unknown[] = [];
+	/** Null when a contest goes on without this coder: it closed admission first, or the coder could not start. */
 	const admitOwnedRun = async (request: DispatchRequest, label: string): Promise<OwnedCompeteRun | null> => {
 		// The judge of a round already paid for still runs past the cost cap; only new coders do not.
 		const coderAdmission = request.gate?.role === "candidate" ? contest?.admission : undefined;
@@ -1298,7 +1301,13 @@ export async function runCompete(input: CompeteInput): Promise<CompeteOutcome> {
 			if (round.stop !== null) abortOwnedRun(owned);
 			return owned;
 		} catch (err) {
-			if (coderAdmission?.aborted === true && round.stop === null && isAdmissionCancellation(err)) return null;
+			if (contest !== undefined && coderAdmission !== undefined && round.stop === null) {
+				if (!coderAdmission.aborted || !isAdmissionCancellation(err)) {
+					refusals.push(err);
+					contest.onRefused(label, competeErrorMessage(err));
+				}
+				return null;
+			}
 			requestStop({ message: `${label} admission failed: ${competeErrorMessage(err)}` });
 			throw err;
 		}
@@ -1356,7 +1365,7 @@ export async function runCompete(input: CompeteInput): Promise<CompeteOutcome> {
 					),
 				),
 			);
-			const admissionFailures = rejectedReasons(admissionResults);
+			const admissionFailures = [...rejectedReasons(admissionResults), ...(ownedRuns.length === 0 ? refusals : [])];
 			if (admissionFailures.length > 0) {
 				const admissionMessage = `compete candidate admission failed: ${admissionFailures
 					.map(competeErrorMessage)
