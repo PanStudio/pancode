@@ -3,16 +3,16 @@
 PanCode's extension API: the contract for authoring PanCode extensions, plugins, tools and MCP servers.
 The extension API is unstable: its entry points, types, validators and limits can change in any release until
 PanCode defines it.
-It ships inside the `@panstudio/pancode` npm package as `pancode/sdk/<subpath>`. This workspace package, `@pancode/sdk`, is
+It ships inside the `@panmorphic/pancode` npm package as `pancode/sdk/<subpath>`. This workspace package, `@pancode/sdk`, is
 private: PanCode bundles it at build time and never publishes it on its own.
 
 ## Install
 
-The extension API comes with the `@panstudio/pancode` npm package, which needs Node 24.7 or later, and its source is licensed
+The extension API comes with the `@panmorphic/pancode` npm package, which needs Node 24.7 or later, and its source is licensed
 Apache-2.0.
 
 ```bash
-npm install --save-dev pancode@npm:@panstudio/pancode   # in a project that imports pancode/sdk/*
+npm install --save-dev pancode@npm:@panmorphic/pancode   # in a project that imports pancode/sdk/*
 ```
 
 An extension package scaffolded with `pancode extensions init` needs no install: it resolves

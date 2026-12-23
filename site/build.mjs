@@ -615,7 +615,7 @@ function head(
 			applicationSubCategory: "Coding agent",
 			operatingSystem: "Linux, macOS, Windows",
 			...(product.publishedVersion ? { softwareVersion: product.publishedVersion } : {}),
-			downloadUrl: "https://www.npmjs.com/package/@panstudio/pancode",
+			downloadUrl: "https://www.npmjs.com/package/@panmorphic/pancode",
 			installUrl: `${url}#start`,
 			softwareHelp: { "@type": "CreativeWork", url: `${product.origin}/docs.html` },
 			license: `${repository}/blob/main/LICENSE`,
@@ -1780,7 +1780,7 @@ PanCode is a product of ${publisher.name}. It needs no account and no root, and 
 
 - Install on macOS, Linux, or WSL 2: \`curl -fsSL ${product.origin}/install.sh | sh\`
 - Install on native Windows in PowerShell: \`irm ${product.origin}/install.ps1 | iex\`
-- Install with npm (Node.js 24.7 or newer): \`npm install -g @panstudio/pancode\`
+- Install with npm (Node.js 24.7 or newer): \`npm install -g @panmorphic/pancode\`
 - Connect a model in a project: \`pancode configure\`; open PanCode from your app menu for the PanCode window, run \`pancode\` in any terminal, run \`/web\` inside a session to open that session in your browser (or print its address where no browser can open), or run \`pancode gui --open\` for the web workspace.
 - ${product.publishedVersion ? `Current release: v${product.version}${isReleaseCandidate ? " (release candidate)" : ""}.` : "Not released yet."} Source: ${repository}. License: PanCode License 1.0.`;
 const hubMarkdown = () =>
@@ -1826,7 +1826,7 @@ await writeFile(
 			llmsLink("Overview", "/", "capabilities, models, installation, and common questions"),
 			...listedPages.map((page) => llmsLink(page.title.replace(titleSuffix, ""), page.path, page.description)),
 			llmsLink("Source repository", repository, "code, issues, and the full upstream guides"),
-			llmsLink("npm package", "https://www.npmjs.com/package/@panstudio/pancode"),
+			llmsLink("npm package", "https://www.npmjs.com/package/@panmorphic/pancode"),
 			llmsLink("License", `${repository}/blob/main/LICENSE`, "PanCode License 1.0"),
 		].join("\n")}`,
 	].join("\n\n")}\n`,

@@ -12,7 +12,7 @@ all. On Linux x64 with glibc 2.28 or newer the installer handles each of these
 without root. A login node with an older glibc, a musl C library or an ARM CPU
 gets no bundle: install a supported Node.js release (`>=24.7.0 <26 || >=26.15.1`,
 excluding Node 26.0.0 through 26.15.0) there, for example conda-forge
-`nodejs`, and run `npm install -g @panstudio/pancode` with it.
+`nodejs`, and run `npm install -g @panmorphic/pancode` with it.
 
 Source: installer selection and verification are in
 [`scripts/install.sh`](../../scripts/install.sh); provider and proxy setup are in
@@ -78,7 +78,7 @@ for the host:
 | --- | --- |
 | Linux x64, glibc 2.28 or newer | `linux-x64` |
 | Apple Silicon macOS | `darwin-arm64` |
-| Any other system | None; the installer stops and names the npm route: Node.js `>=24.7.0 <26 \|\| >=26.15.1` (excluding Node 26.0.0 through 26.15.0; conda-forge `nodejs` runs on older glibc and on ARM), then `npm install -g @panstudio/pancode` |
+| Any other system | None; the installer stops and names the npm route: Node.js `>=24.7.0 <26 \|\| >=26.15.1` (excluding Node 26.0.0 through 26.15.0; conda-forge `nodejs` runs on older glibc and on ARM), then `npm install -g @panmorphic/pancode` |
 
 `PANCODE_TARGET` forces a bundle when detection is wrong, for example
 `PANCODE_TARGET=linux-x64` on a node where neither `getconf` nor `ldd` reports

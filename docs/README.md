@@ -18,7 +18,7 @@ docs/
 └── architecture/    Runtime architecture and contracts
 ```
 
-The same Markdown ships in the `@panstudio/pancode` package, so PanCode answers questions
+The same Markdown ships in the `@panmorphic/pancode` package, so PanCode answers questions
 about itself from these pages without a network request (see
 [Where PanCode finds these docs](#where-pancode-finds-these-docs-when-it-is-running-in-someone-elses-project)).
 The website publishes the guides listed in `site/public-docs.json`. When a page

@@ -8,7 +8,7 @@ One commit, built once, published to four places:
 
 | Where | What |
 | --- | --- |
-| npm | `@panstudio/pancode@<version>` under `latest`, for people who bring their own Node.js |
+| npm | `@panmorphic/pancode@<version>` under `latest`, for people who bring their own Node.js |
 | GitHub release `v<version>` | Marked Latest; one bundle for each of `linux-x64`, `darwin-arm64` and `win-x64` (`pancode-<version>-<target>.tar.gz`), PanTerm archives (`panterm-<panterm-version>-linux-x64.tar.gz`, `win-x64.zip`, `darwin-arm64.tar.gz`), the npm tarball, `install.sh`, `install.ps1`, `install.cmd` and `SHA256SUMS` over all of them |
 | `main` | Fast-forwarded to the released commit |
 | `gh-pages` | The website (including the hosted installers) and `channel/latest`, one line naming the released version |
@@ -60,7 +60,12 @@ Then delete what the release finished, so that a branch that still exists always
 
 ### The first release of a package name
 
-npm trusted publishing cannot create a package, so the first version of `@panstudio/pancode` was published by hand from the `release` artifact of the release run: `npm publish assets/panstudio-pancode-*.tgz --access public`. The `npm` job then finds that npm already serves those bytes and continues.
+npm trusted publishing cannot create a package, so the maintainer publishes the first version of a new name by hand, before anything else is public:
+
+1. `pnpm run release -- --prepare`. The gate and the build pass, then the `npm` job fails, because npm has no trusted publisher for the package yet.
+2. `gh run download <run id> --repo panmorphic/pancode --name release --dir <dir>`, then `npm publish <dir>/assets/panmorphic-pancode-<version>.tgz --access public`.
+3. When `npm view @panmorphic/pancode@<version>` answers, set up the trusted publisher with the command under "Owner configuration".
+4. `pnpm run release` from the same commit. It restarts the failed job, which finds the same bytes on npm, and publishes the rest.
 
 ## Rehearsing
 
@@ -96,10 +101,10 @@ Every release asset that the release run built, and `SHA256SUMS`, carries a GitH
 
 Configured once on `panmorphic/pancode`, a repository of the GitHub organization Panmorphic.
 
-**npm.** The scope `@panstudio` is the npm organization `panstudio`. After the first version exists:
+**npm.** The scope `@panmorphic` is the npm organization `panmorphic`. After the first version exists:
 
 ```bash
-npm trust github @panstudio/pancode --file ci.yml --repo panmorphic/pancode --env release --allow-publish --allow-stage-publish
+npm trust github @panmorphic/pancode --file ci.yml --repo panmorphic/pancode --env release --allow-publish --allow-stage-publish
 ```
 
 Then set the package to require two-factor authentication and disallow tokens. No workflow holds an npm token; the `npm` job authenticates with the run's OIDC identity, which npm accepts only from `ci.yml` in the `release` environment.

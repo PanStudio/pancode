@@ -12,13 +12,13 @@
     {
       "path": "README.md",
       "source": "README.md",
-      "sha256": "2ee5706f5b048003a6f94562953a23779483ba962cbdadde318f544a0e958fe2",
+      "sha256": "0cf5281f7664c46a5255744fc79be84735352f3a3336ff8eb8b94a23206ec0c3",
       "sourceSha256": "913a3918ffec011000a719a7ce8a62a173a3c953811d69eaa6c884d9c164db59"
     },
     {
       "path": "guide/hpc-clusters.md",
       "source": "docs/guide/hpc-clusters.md",
-      "sha256": "6b5314f451de29d37ececbceb5dfb16ae4002ee0d281a0ddf42ba9526e4f81f5",
+      "sha256": "ac394646e5c3602a0c7002f65ec2737d3fb1bafac6043533147d520f2e8fa2a5",
       "sourceSha256": "76210f9809b4a81236b6e8d03b968d6c56c9cfdce6c5f80e936d73aa89cca13e"
     },
     {
@@ -114,7 +114,7 @@
     {
       "path": "guide/sdk.md",
       "source": "docs/guide/sdk.md",
-      "sha256": "3d2883d3e7e0d640d5f74388c92a4db2cb87f02c8e4dbf0eebd6aaf743771207",
+      "sha256": "2ab7cc620e5b10963119fb38974827dacb7e274875ff5c6ee670150d41aed920",
       "sourceSha256": "8b5efc6c5aae617b007e71d0a87a8cb1251fcfc56d3fe183819b05fd082c1154"
     },
     {

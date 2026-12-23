@@ -38,7 +38,7 @@ The words you meet first, each in a sentence or two, with the guide that explain
 | Memory | Notes PanCode keeps while you work, such as your requirements and what failed, so it can remind the agent later. See [Proactive memory](proactive-memory.md). |
 | Compaction | Shortening a long conversation into a summary so it fits the model's context window. See [Context continuity](context-continuity.md). |
 | Store | The project store: a place outside your working tree for result files and datasets, shared by every checkout of the project. See [the store](panstore.md). |
-| Extension API | The contract for authoring extensions, plugins, tools and MCP servers, shipped in the `@panstudio/pancode` package as `pancode/sdk/<subpath>`. Unstable until PanCode defines it. See [Extension API (unstable)](sdk.md). |
+| Extension API | The contract for authoring extensions, plugins, tools and MCP servers, shipped in the `@panmorphic/pancode` package as `pancode/sdk/<subpath>`. Unstable until PanCode defines it. See [Extension API (unstable)](sdk.md). |
 | Arena | One task given to 2 to 4 models, each in its own copy of the project. You vote without knowing who built what, or a judge or a check picks. See [Arena and climb](arena-and-climb.md). |
 | Climb | Rounds that improve one measured number. A change stays only when the gain is real and every gate passes. See [Arena and climb](arena-and-climb.md#how-a-climb-judges-a-change). |
 | Gate | A check that a change must pass to be kept. |

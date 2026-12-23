@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- The GitHub organization and PanHub publisher id are now `panmorphic` (`https://github.com/panmorphic/pancode`). Old GitHub links redirect, the `@panstudio/pancode` npm package name is unchanged, and installed PanHub packs published under `panstudio` must be removed and installed again.
+- The GitHub organization, PanHub publisher id and npm scope are now `panmorphic` (`https://github.com/panmorphic/pancode`, npm package `@panmorphic/pancode`). Old GitHub links redirect. An install under `@panstudio/pancode` does not upgrade across to `@panmorphic/pancode` and must be removed and installed again, and installed PanHub packs published under `panstudio` must be removed and installed again.
 
 ## 0.9.14 - 2026-12-22
 

@@ -2,9 +2,9 @@
 // SPDX-License-Identifier: LicenseRef-PanCode-1.0
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 /**
- * pnpm run check:packed-install -- --tarball <panstudio-pancode-*.tgz> --prefix <dir>
+ * pnpm run check:packed-install -- --tarball <panmorphic-pancode-*.tgz> --prefix <dir>
  *
- * PanCode publishes one npm package, `@panstudio/pancode`. This proves its tarball (`npm pack`) is all an npm
+ * PanCode publishes one npm package, `@panmorphic/pancode`. This proves its tarball (`npm pack`) is all an npm
  * user needs: every `bin` and `exports` target is in the tarball, it installs alone into an empty prefix with an
  * empty npm cache of its own and no `@pancode/*` package beside it, and from inside that prefix `pancode --version`
  * and `pancode store --help` run and every `sdk/<subpath>` export imports; `pancode --version` must name the packed
@@ -28,7 +28,7 @@ const shell = process.platform === "win32";
 const root = fileURLToPath(new URL("../..", import.meta.url));
 
 /** The name PanCode is published under on npm. */
-const PACKAGE_NAME = "@panstudio/pancode";
+const PACKAGE_NAME = "@panmorphic/pancode";
 
 /** The regular files in a gzipped tarball, as a map of path to contents. Reads ustar and pax headers. */
 function readTarball(bytes) {
@@ -186,7 +186,7 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
 			args: process.argv.slice(2).filter((argument) => argument !== "--"),
 			options: { tarball: { type: "string" }, prefix: { type: "string" } },
 		});
-		if (!values.tarball || !values.prefix) throw new Error("usage: --tarball <panstudio-pancode-*.tgz> --prefix <dir>");
+		if (!values.tarball || !values.prefix) throw new Error("usage: --tarball <panmorphic-pancode-*.tgz> --prefix <dir>");
 		const { lines } = await checkPackedInstall({ tarball: resolve(values.tarball), prefix: resolve(values.prefix) });
 		for (const line of lines) console.log(`check-packed-install: ${line}`);
 		console.log("check-packed-install: ok");

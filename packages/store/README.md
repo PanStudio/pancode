@@ -4,12 +4,12 @@ The project store, usable as a library without the harness.
 It is part of PanCode, systems software for coding agents.
 This workspace package, `@pancode/store`, is private: PanCode bundles it at build time and never publishes it on its
 own, so the imports below work inside this checkout. Its commands run as `pancode store`, which ships with the
-`@panstudio/pancode` npm package.
+`@panmorphic/pancode` npm package.
 
 ## Install
 
 ```sh
-npm install -g @panstudio/pancode
+npm install -g @panmorphic/pancode
 pancode store tags
 ```
 

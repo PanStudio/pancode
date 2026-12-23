@@ -255,7 +255,7 @@ describe("release-plan", () => {
 					writeFileSync(
 						join(scratch, "release.json"),
 						JSON.stringify({
-							name: "@panstudio/pancode",
+							name: "@panmorphic/pancode",
 							version,
 							commit: "0".repeat(40),
 							dirty: false,
@@ -348,12 +348,12 @@ describe("contracts/launcher-guard", () => {
 
 	it("registers sessions for a global install of the scoped package and for nothing else", () => {
 		for (const [root, updatable] of [
-			["/home/u/.nvm/versions/node/v24.1.0/lib/node_modules/@panstudio/pancode", true],
-			["/home/u/.volta/tools/image/packages/pancode/lib/node_modules/@panstudio/pancode", true],
-			["/home/u/.bun/install/global/node_modules/@panstudio/pancode", true],
-			["/home/u/.local/share/pnpm/global/5/.pnpm/@panstudio+pancode@0.9.0/node_modules/@panstudio/pancode", true],
-			["/home/u/.npm/_npx/1a2b3c/node_modules/@panstudio/pancode", false],
-			["/home/u/project/node_modules/@panstudio/pancode", false],
+			["/home/u/.nvm/versions/node/v24.1.0/lib/node_modules/@panmorphic/pancode", true],
+			["/home/u/.volta/tools/image/packages/pancode/lib/node_modules/@panmorphic/pancode", true],
+			["/home/u/.bun/install/global/node_modules/@panmorphic/pancode", true],
+			["/home/u/.local/share/pnpm/global/5/.pnpm/@panmorphic+pancode@0.9.0/node_modules/@panmorphic/pancode", true],
+			["/home/u/.npm/_npx/1a2b3c/node_modules/@panmorphic/pancode", false],
+			["/home/u/project/node_modules/@panmorphic/pancode", false],
 			["/home/u/.local/share/pancode-install/versions/0.9.0/lib/node_modules/pancode", false],
 			["/home/u/src/pancode", false],
 		] as const) {
@@ -562,10 +562,10 @@ describe("stale-build-replaced", () => {
 		mkdirSync(join(oldPkg, "dist", "cli"), { recursive: true });
 		mkdirSync(join(oldPkg, "bin"), { recursive: true });
 		mkdirSync(join(newPkg, "dist", "cli"), { recursive: true });
-		writeFileSync(join(oldPkg, "package.json"), JSON.stringify({ name: "@panstudio/pancode", version: "0.9.8" }));
+		writeFileSync(join(oldPkg, "package.json"), JSON.stringify({ name: "@panmorphic/pancode", version: "0.9.8" }));
 		writeFileSync(join(oldPkg, "bin", "pancode.cjs"), "// launcher\n");
 		writeFileSync(oldEntry, "console.log('0.9.8');\n");
-		writeFileSync(join(newPkg, "package.json"), JSON.stringify({ name: "@panstudio/pancode", version: "0.9.9" }));
+		writeFileSync(join(newPkg, "package.json"), JSON.stringify({ name: "@panmorphic/pancode", version: "0.9.9" }));
 
 		// Non-native install keeps probeScript as argv[1] (not bin/pancode.cjs) and never triggers native switch notice.
 		const plainPkg = join(root, "plain-pkg");
@@ -573,7 +573,7 @@ describe("stale-build-replaced", () => {
 		const plainLauncher = join(plainPkg, "bin", "pancode.cjs");
 		mkdirSync(join(plainPkg, "dist", "cli"), { recursive: true });
 		mkdirSync(join(plainPkg, "bin"), { recursive: true });
-		writeFileSync(join(plainPkg, "package.json"), JSON.stringify({ name: "@panstudio/pancode", version: "9.9.9" }));
+		writeFileSync(join(plainPkg, "package.json"), JSON.stringify({ name: "@panmorphic/pancode", version: "9.9.9" }));
 		writeFileSync(plainEntry, "console.log('plain');\n");
 		writeFileSync(plainLauncher, "// launcher\n");
 		strictEqual(activatedNativeSwitch(plainPkg), null);
@@ -656,7 +656,7 @@ describe("stale-build-replaced", () => {
 			mkdirSync(join(thirdVer, "lib", "node_modules", "pancode"), { recursive: true });
 			writeFileSync(
 				join(thirdVer, "lib", "node_modules", "pancode", "package.json"),
-				JSON.stringify({ name: "@panstudio/pancode", version: "0.9.10" }),
+				JSON.stringify({ name: "@panmorphic/pancode", version: "0.9.10" }),
 			);
 			writeFileSync(
 				join(root, "install.json"),
@@ -852,7 +852,7 @@ describe("panterm installer provisioning and resolution", () => {
 			mkdirSync(join(pkgDir, "dist", "cli"), { recursive: true });
 			mkdirSync(join(pkgDir, "scripts"), { recursive: true });
 			symlinkSync(process.execPath, join(stage, "bin", "node"));
-			writeFileSync(join(pkgDir, "package.json"), JSON.stringify({ name: "@panstudio/pancode", version }));
+			writeFileSync(join(pkgDir, "package.json"), JSON.stringify({ name: "@panmorphic/pancode", version }));
 			writeFileSync(
 				join(pkgDir, "dist", "cli", "index.js"),
 				`const args = process.argv.slice(2);

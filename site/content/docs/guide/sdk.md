@@ -4,7 +4,7 @@ Scaffold, validate and test extensions, and write MCP tool servers.
 
 ## Choose an import
 
-Pin the PanCode version you test against: extension imports, types and limits can change in any release. The Apache-2.0 extension API ships inside `@panstudio/pancode` with five imports:
+Pin the PanCode version you test against: extension imports, types and limits can change in any release. The Apache-2.0 extension API ships inside `@panmorphic/pancode` with five imports:
 
 | Import | Holds |
 | --- | --- |
@@ -30,7 +30,7 @@ pancode extensions test .pancode/dev/extensions/lab-hello
 
 ## Write a tool server
 
-In a separate project, use Node.js `>=24.7.0 <26` or `>=26.15.1`. Install the package with `npm install --save-dev pancode@npm:@panstudio/pancode`, then import the server and tool helpers:
+In a separate project, use Node.js `>=24.7.0 <26` or `>=26.15.1`. Install the package with `npm install --save-dev pancode@npm:@panmorphic/pancode`, then import the server and tool helpers:
 
 ```js
 import { serveStdio } from "pancode/sdk/mcp-server";

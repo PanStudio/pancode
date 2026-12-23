@@ -68,7 +68,7 @@ function vulnerableAdvice(version, entry) {
 			fixed +
 			".",
 		"Upgrade Node to " + fixed + " or later, or use Node 24, and reinstall PanCode with that Node's npm:",
-		"  nvm install 24 && npm install -g @panstudio/pancode",
+		"  nvm install 24 && npm install -g @panmorphic/pancode",
 		"Or install PanCode with its own Node, no root needed:",
 		"  " + INSTALLER,
 		"Or point PanCode at a fixed Node binary:",
@@ -93,7 +93,7 @@ function tooOldAdvice(version) {
 		"Install PanCode with its own Node, no root needed:",
 		"  " + INSTALLER,
 		"Or upgrade Node to 24.7+ and reinstall PanCode with that Node's npm:",
-		"  nvm install 24 && npm install -g @panstudio/pancode",
+		"  nvm install 24 && npm install -g @panmorphic/pancode",
 		"  (or fnm install 24, or conda-forge 'nodejs>=24.7')",
 		"Or point PanCode at a Node 24.7+ binary you already have:",
 		"  export PANCODE_NODE=/path/to/node24-or-newer/bin/node",
@@ -182,7 +182,7 @@ function birthToken(fs, pid) {
 function updatableRoot(path, root) {
 	var parts = root.split(path.sep);
 	if (parts.indexOf("_npx") !== -1) return false;
-	// The package is scoped, so node_modules is two levels above its root: node_modules/@panstudio/pancode.
+	// The package is scoped, so node_modules is two levels above its root: node_modules/@panmorphic/pancode.
 	var modules = path.dirname(path.dirname(root));
 	if (path.basename(modules) !== "node_modules") return false;
 	var above = path.basename(path.dirname(modules));

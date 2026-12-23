@@ -115,7 +115,7 @@ jobs:
           PANCODE_PANTERM_DIR: ${{ inputs.mac == 'build' && format('{0}/mac-window', runner.temp) || '' }}
         run: node scripts/release/build.mjs --out "$RUNNER_TEMP/release" --targets all --fetch-windows
       # npm keeps a version forever, so the package has to install and start before it is handed over.
-      - run: node scripts/ci/check-packed-install.mjs --tarball "$RUNNER_TEMP"/release/assets/panstudio-pancode-*.tgz --prefix "$RUNNER_TEMP/prefix"
+      - run: node scripts/ci/check-packed-install.mjs --tarball "$RUNNER_TEMP"/release/assets/panmorphic-pancode-*.tgz --prefix "$RUNNER_TEMP/prefix"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: release
@@ -188,7 +188,7 @@ jobs:
         with:
           subject-path: |
             ${{ runner.temp }}/release/assets/pancode-*
-            ${{ runner.temp }}/release/assets/panstudio-*
+            ${{ runner.temp }}/release/assets/panmorphic-*
             ${{ runner.temp }}/release/assets/install.*
             ${{ runner.temp }}/release/assets/SHA256SUMS
       # Only the pancode-agent App may create v* tags and fast-forward main, and its gh-pages push starts the Pages

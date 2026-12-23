@@ -14,7 +14,7 @@ On Windows, run `irm https://pancode.dev/install.ps1 | iex` in PowerShell. On an
 ## Installation methods
 
 PanCode installs with `scripts/install.sh` (or `scripts/install.ps1` on Windows), which unpacks a bundle that carries its own Node.js; from the npm registry as
-`@panstudio/pancode` using npm, pnpm, or Bun; or from a source checkout using the
+`@panmorphic/pancode` using npm, pnpm, or Bun; or from a source checkout using the
 pinned pnpm workflow. The [README quick start](../../README.md#get-started) covers
 installing and first run. The package routes require Node.js
 `>=24.7.0 <26 || >=26.15.1`, that is Node 24.7 or later but no Node 26 before
@@ -136,7 +136,7 @@ a package registry when you install. A bundle is about 85 MB and unpacks to abou
 | `darwin-arm64` | Apple Silicon macOS; an x64 shell under Rosetta gets it too |
 | `win-x64` | Windows x64, installed by `install.ps1` |
 
-On any other system (Linux on ARM, an older glibc or musl, an Intel Mac, Windows on ARM) the installer stops and names the npm route: install Node.js `>=24.7.0 <26 || >=26.15.1` (Node 24.7 or newer, excluding Node 26.0.0–26.15.0) yourself, then `npm install -g @panstudio/pancode`.
+On any other system (Linux on ARM, an older glibc or musl, an Intel Mac, Windows on ARM) the installer stops and names the npm route: install Node.js `>=24.7.0 <26 || >=26.15.1` (Node 24.7 or newer, excluding Node 26.0.0–26.15.0) yourself, then `npm install -g @panmorphic/pancode`.
 
 Every bundle comes with the PanCode window: `linux-x64` on native Linux, `win-x64` on native Windows and for a `linux-x64` install under WSL, and `darwin-arm64` on macOS. On a headless native Linux SSH session (with neither `DISPLAY` nor `WAYLAND_DISPLAY` set), `install.sh` skips the PanCode window and its shell prompt hook unless you pass `--gui` (or `PANCODE_INSTALL_GUI=1`). An npm install runs PanCode in your own terminal.
 
@@ -163,13 +163,13 @@ exact `--version` skips the channel file.
 ### npm install-scripts warning
 
 npm versions that gate dependency install scripts behind `allowScripts` may print, on
-`npm install -g @panstudio/pancode`, that `@google/genai` (preinstall) and `protobufjs`
+`npm install -g @panmorphic/pancode`, that `@google/genai` (preinstall) and `protobufjs`
 (postinstall) have install scripts not yet covered by `allowScripts`. The installation is
 complete and works without them: the `@google/genai` preinstall is `echo 'preinstall: no-op'`,
 and the `protobufjs` postinstall only prints a warning when a package that depends on it
 pins a version range in a style it does not recommend. Neither builds, downloads or writes
 anything PanCode needs, so skipping them is safe. To silence the warning, allow them as
-npm suggests, once with `npm install -g --allow-scripts=@google/genai,protobufjs @panstudio/pancode`
+npm suggests, once with `npm install -g --allow-scripts=@google/genai,protobufjs @panmorphic/pancode`
 or for every global install with
 `npm config set allow-scripts=@google/genai,protobufjs --location=user`.
 
@@ -179,7 +179,7 @@ Every published release, including release candidates such as `0.9.1-rc.1`, ship
 on the `latest` channel (`channel/latest` and the npm `latest` dist-tag).
 Checkout versions ending in `-dev` remain unpublished and display as unreleased.
 To install a specific version instead of `latest`, pass `--version <version>`
-(`-Version <version>` in PowerShell), or install `@panstudio/pancode@<version>`
+(`-Version <version>` in PowerShell), or install `@panmorphic/pancode@<version>`
 with a package manager. A bare upgrade follows `latest`.
 
 A channel that resolves to a version older than the active one is refused before
@@ -215,7 +215,7 @@ installer, and every release carries its own `install.sh`, `install.ps1` and
 An explicit channel selection clears an installer's version pin.
 Installer installs retain the previous
 version for `pancode upgrade --rollback`; after a rollback, background updates skip only the version rolled back from.
-Global npm/Bun users reinstall `@panstudio/pancode@latest` with their package manager.
+Global npm/Bun users reinstall `@panmorphic/pancode@latest` with their package manager.
 
 ### The installer layout
 
@@ -715,7 +715,7 @@ path and source update steps. Fetch tags, choose the desired release, and run
 For npm global installs, `upgrade` derives the prefix from the running package,
 including custom prefixes, and runs post-install checks through the exact installed
 entry. Another launcher on `PATH` cannot take over those checks. It asks the npm
-registry for `@panstudio/pancode`, and an older dist-tag
+registry for `@panmorphic/pancode`, and an older dist-tag
 does not trigger a downgrade. npm replaces the package in place, so on a prefix the
 current user can write, `upgrade` first checks for other processes of the install.
 While any other session, update lease or `pancode` process of the same root is
@@ -847,10 +847,10 @@ channel's version. When the installed version is that one or newer, the run prin
 `Already on <version>. Nothing to do.` and exits 0. When the registry names a newer
 version, a real run prints the owning manager's command and exits 1 with
 `This installation needs a package-manager update; no package was replaced.` The
-commands are `pnpm add -g @panstudio/pancode@latest` and
-`bun add -g @panstudio/pancode@latest`. When the registry gives no version, a real run
-prints a check that changes nothing (`pnpm view @panstudio/pancode@latest version`, or
-`bun info @panstudio/pancode@latest version` for Bun), then the
+commands are `pnpm add -g @panmorphic/pancode@latest` and
+`bun add -g @panmorphic/pancode@latest`. When the registry gives no version, a real run
+prints a check that changes nothing (`pnpm view @panmorphic/pancode@latest version`, or
+`bun info @panmorphic/pancode@latest version` for Bun), then the
 command to run if that version is newer, and
 exits 1 with `PanCode could not tell whether a newer release is out; no package was replaced.`
 Homebrew and WinGet publish on their own schedule, so the registry is not asked: a
@@ -929,7 +929,7 @@ five-second delay. Version requests have a 2.5-second timeout and are cached for
 installer install reads the channel file the installer reads,
 `https://pancode.dev/channel/latest` or `<PANCODE_RELEASE_MIRROR>/channel/latest`
 when that variable names an `http` or `https` mirror.
-Every other install asks the npm registry for `@panstudio/pancode`: the registry named by
+Every other install asks the npm registry for `@panmorphic/pancode`: the registry named by
 `npm_config_registry` or `NPM_CONFIG_REGISTRY` when it is an
 `http` or `https` URL, so a mirror announces the version its own `npm install`
 fetches, and `registry.npmjs.org` otherwise. npm,
@@ -1133,7 +1133,7 @@ manifest records `pathAdded`, under the same shared-directory and failure guards
 is locked, the launcher and the installed versions are removed a few seconds after the command exits.
 
 For an npm global install on Linux or macOS, uninstall runs
-`npm uninstall -g --prefix <prefix> @panstudio/pancode` last; `--keep-package` or
+`npm uninstall -g --prefix <prefix> @panmorphic/pancode` last; `--keep-package` or
 `--keep-binary` keeps the package. 
 Every run ends with `Removed:` and `Kept, and why:` lists, which `--json` reports as `removed`
 and `kept`.
@@ -1290,7 +1290,7 @@ When executing tasks headlessly using `pancode run`, interactive permission prom
 
 ## 8. What the npm Package Ships
 
-The published package, `@panstudio/pancode`, is also the package inside every
+The published package, `@panmorphic/pancode`, is also the package inside every
 bundle. Its model and terminal engine builds on `@earendil-works/pi-ai` and
 `@earendil-works/pi-tui` `1.11.0` ([Pi library boundary](../architecture/pi-boundary.md)).
 It also carries PanCode's own TypeScript source and code map so

@@ -25,13 +25,13 @@ The licences are each package's `license` field: `Apache-2.0` for `@pancode/sdk`
 
 ## How they ship
 
-The three workspace packages are private: none is published to npm on its own. One npm package, `@panstudio/pancode`, carries them all, built from source into its `dist/`:
+The three workspace packages are private: none is published to npm on its own. One npm package, `@panmorphic/pancode`, carries them all, built from source into its `dist/`:
 
 - the command `pancode`;
 - the extension API subpaths `pancode/sdk/extension`, `pancode/sdk/pack`, `pancode/sdk/testing`, `pancode/sdk/tool` and `pancode/sdk/mcp-server`, with their declarations under `dist/sdk/`;
 - the first-party packs under `hub/`.
 
-So the installer, or `npm install -g @panstudio/pancode`, installs every component at one version. The guides are [the store](../guide/panstore.md), [the hub](../guide/panhub.md) and [Extension API (unstable)](../guide/sdk.md).
+So the installer, or `npm install -g @panmorphic/pancode`, installs every component at one version. The guides are [the store](../guide/panstore.md), [the hub](../guide/panhub.md) and [Extension API (unstable)](../guide/sdk.md).
 
 ## How they plug into the harness
 

@@ -67,7 +67,7 @@ installer's `PATH` instruction, then run
 With Node.js `>=24.7.0 <26 || >=26.15.1` (Node 24.7 or newer, excluding Node 26.0.0 through 26.15.0) already installed:
 
 ```bash
-npm install -g @panstudio/pancode
+npm install -g @panmorphic/pancode
 ```
 
 From source, build the v0.9.14 release:

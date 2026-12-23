@@ -31,7 +31,7 @@ Keep results out of Git with `pancode store put results run-042.h5`; every check
 
 ## Old glibc, proxies, and quotas
 
-If the login node has glibc older than 2.28, use a compatible Node.js build from conda-forge and install PanCode with `npm install -g @panstudio/pancode`. Forcing `PANCODE_TARGET=linux-x64` does not change the glibc requirement.
+If the login node has glibc older than 2.28, use a compatible Node.js build from conda-forge and install PanCode with `npm install -g @panmorphic/pancode`. Forcing `PANCODE_TARGET=linux-x64` does not change the glibc requirement.
 
 Export `https_proxy` before running the installer behind a proxy. The installer checks free space at the install root before unpacking, and the optional Claude Agent SDK is downloaded only with `--include-claude-sdk`. On a small home quota, move the install root:
 
@@ -49,6 +49,6 @@ With no route out, download the bundle for the cluster and `install.sh` from the
 
 A site that mirrors the releases sets `PANCODE_RELEASE_MIRROR` to the mirror's base URL, which can be a `file://` URL on a shared filesystem.
 
-If the site already provides Node.js 24.7.0 to <26, or 26.15.1+ (Node 26.0.0 to 26.15.0 is refused), you can install with its npm instead: `npm install -g @panstudio/pancode`. When an older `node` comes first on `PATH`, set `PANCODE_NODE` to the newer binary.
+If the site already provides Node.js 24.7.0 to <26, or 26.15.1+ (Node 26.0.0 to 26.15.0 is refused), you can install with its npm instead: `npm install -g @panmorphic/pancode`. When an older `node` comes first on `PATH`, set `PANCODE_NODE` to the newer binary.
 
 Pin an installer version with `--version`. Run `pancode upgrade --rollback` to return to the previous installed version.

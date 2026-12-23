@@ -8,7 +8,7 @@ import { fileURLToPath } from "node:url";
 declare const __PANCODE_PANTERM_VERSION__: string | undefined;
 
 /** The name PanCode is published under on npm. The command, and the package directory inside a bundle, are `pancode`. */
-export const PACKAGE_NAME = "@panstudio/pancode";
+export const PACKAGE_NAME = "@panmorphic/pancode";
 
 let cached: string | null = null;
 let cachedPancodeVersion: string | null = null;

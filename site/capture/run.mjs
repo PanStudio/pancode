@@ -9,14 +9,14 @@
 //   node site/capture/run.mjs --scratch <dir> --release <version> [--package <tarball>] [--publish]
 //
 // --release re-records every scenario from a release: it installs
-// @panstudio/pancode@<version> (or --package, a packed candidate of that version)
+// @panmorphic/pancode@<version> (or --package, a packed candidate of that version)
 // into <scratch>/npm-<version>, rewrites version literals in each alt and caption
 // to that version, runs quote-check.mjs at the end, and writes wall times per
 // capture to <scratch>/timings.json. It lists Terminal captures in
 // content/captures.json that no scenario re-records.
 //
 // --pancode names the build to record: a repository checkout with dist/ built, or a
-// prefix from `npm install -g --prefix <dir> @panstudio/pancode@latest` (or a packed
+// prefix from `npm install -g --prefix <dir> @panmorphic/pancode@latest` (or a packed
 // candidate), which doctor reports as an npm global install. --build-note says
 // where a build that is not a release came from.
 // A configured scenario uses the loopback proxy and the local models in
@@ -181,8 +181,8 @@ const installed =
 				? "installed with npm install -g,"
 				: "installed with npm into a local prefix,";
 const pancodeBin = {
-	"lib/node_modules/@panstudio/pancode": "/opt/pancode/bin",
-	"node_modules/@panstudio/pancode": "/opt/pancode/node_modules/.bin",
+	"lib/node_modules/@panmorphic/pancode": "/opt/pancode/bin",
+	"node_modules/@panmorphic/pancode": "/opt/pancode/node_modules/.bin",
 }[pancode.packageDir];
 const nodePrefix = dirname(dirname(process.execPath));
 const node = pancode.nodeBin ?? `/opt/node/${relative(nodePrefix, process.execPath)}`;
@@ -197,7 +197,7 @@ function installRelease(version, tarball) {
 	const begin = Date.now();
 	const prefix = releasePrefix(version);
 	rmSync(prefix, { recursive: true, force: true });
-	console.log(`release ${version}: installing ${tarball ? resolve(tarball) : `@panstudio/pancode@${version}`}`);
+	console.log(`release ${version}: installing ${tarball ? resolve(tarball) : `@panmorphic/pancode@${version}`}`);
 	execFileSync(
 		"npm",
 		[
@@ -207,7 +207,7 @@ function installRelease(version, tarball) {
 			prefix,
 			"--no-audit",
 			"--no-fund",
-			tarball ? resolve(tarball) : `@panstudio/pancode@${version}`,
+			tarball ? resolve(tarball) : `@panmorphic/pancode@${version}`,
 		],
 		{ stdio: ["ignore", "ignore", "inherit"] },
 	);
@@ -221,7 +221,7 @@ function resolveInstalledFromPath() {
 	const match = text.match(/['"]([^'"]+\/versions\/[^/'"]+)\/bin\/node['"]/);
 	if (match && existsSync(match[1])) {
 		const root = match[1];
-		for (const packageDir of ["lib/node_modules/pancode", "lib/node_modules/@panstudio/pancode", "."]) {
+		for (const packageDir of ["lib/node_modules/pancode", "lib/node_modules/@panmorphic/pancode", "."]) {
 			if (existsSync(join(root, packageDir, "dist/cli/index.js"))) {
 				return {
 					kind: "installed",
@@ -273,8 +273,8 @@ function resolvePancode(path) {
 	for (const packageDir of [
 		".",
 		"lib/node_modules/pancode",
-		"lib/node_modules/@panstudio/pancode",
-		"node_modules/@panstudio/pancode",
+		"lib/node_modules/@panmorphic/pancode",
+		"node_modules/@panmorphic/pancode",
 	]) {
 		if (existsSync(join(resolved, packageDir, "dist/cli/index.js"))) {
 			const hasBundledNode = existsSync(join(resolved, "bin/node"));
@@ -286,7 +286,7 @@ function resolvePancode(path) {
 			};
 		}
 	}
-	throw new Error(`${resolved} has no dist/cli/index.js: build it or install @panstudio/pancode under it.`);
+	throw new Error(`${resolved} has no dist/cli/index.js: build it or install @panmorphic/pancode under it.`);
 }
 
 const sleep = (ms) => new Promise((done) => setTimeout(done, ms));

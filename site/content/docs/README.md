@@ -66,13 +66,13 @@ PowerShell shows `PS C:\>` at the prompt; if `curl ... | sh` does not recognize 
 With your own **Node.js 24.7.0 to <26, or 26.15.1+** (Node 26.0.0 to 26.15.0 is refused) on `PATH`:
 
 ```sh
-npm install -g @panstudio/pancode
+npm install -g @panmorphic/pancode
 ```
 
 ### bun
 
 ```sh
-bun add -g @panstudio/pancode
+bun add -g @panmorphic/pancode
 ```
 
 bun installs the package, but `pancode` still runs on Node.js, so it needs **Node.js 24.7.0 to <26, or 26.15.1+** (Node 26.0.0 to 26.15.0 is refused) on `PATH` too.
@@ -119,8 +119,8 @@ Set `interface.autoUpdate: false` or `PANCODE_AUTO_UPDATE=0` to keep only the no
 | Installed with | Update | Remove the program |
 | --- | --- | --- |
 | Installer | `pancode upgrade`. The new version, with the Node.js it runs on, installs beside the current one and must start before the launcher switches to it. | `pancode uninstall` |
-| npm | `pancode upgrade` | `npm uninstall -g @panstudio/pancode` |
-| bun | `bun add -g @panstudio/pancode@latest`, then `pancode upgrade --post-install` | `bun remove -g @panstudio/pancode` |
+| npm | `pancode upgrade` | `npm uninstall -g @panmorphic/pancode` |
+| bun | `bun add -g @panmorphic/pancode@latest`, then `pancode upgrade --post-install` | `bun remove -g @panmorphic/pancode` |
 
 The installer keeps the previous version. `pancode upgrade --rollback` makes it current again. An install made with an exact `--version` stays pinned to that version until you run the installer with `--version latest`.
 

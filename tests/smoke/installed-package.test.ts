@@ -153,7 +153,7 @@ describe("smoke/installed package", { concurrency: false }, () => {
 				t.signal,
 			);
 
-			const packageRoot = join(prefix, "node_modules", "@panstudio", "pancode");
+			const packageRoot = join(prefix, "node_modules", "@panmorphic", "pancode");
 			const bin = join(packageRoot, "dist", "cli", "index.js");
 			// One package, one command: npm links the pancode bin from the tarball alone.
 			ok(existsSync(join(prefix, "node_modules", ".bin", "pancode")), "npm must link the pancode bin");

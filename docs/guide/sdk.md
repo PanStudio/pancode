@@ -1,6 +1,6 @@
 # Extension API (unstable)
 
-The extension API is the contract for authoring PanCode extensions, plugins, tools and MCP servers, imported as `pancode/sdk/<entry point>` from the `@panstudio/pancode` npm package.
+The extension API is the contract for authoring PanCode extensions, plugins, tools and MCP servers, imported as `pancode/sdk/<entry point>` from the `@panmorphic/pancode` npm package.
 
 The extension API is unstable. Its entry points, types, validators and limits can change in any release until PanCode defines it; pin the PanCode version an extension is tested against.
 
@@ -8,7 +8,7 @@ The entry points are [extension/index.ts](../../packages/sdk/src/extension/index
 
 ## Entry points
 
-The extension API lives in the private workspace package `@pancode/sdk`, licensed Apache-2.0. PanCode bundles it at build time into `dist/sdk/` and never publishes it on its own. The `@panstudio/pancode` package exports it as six subpaths, each with JavaScript and type declarations:
+The extension API lives in the private workspace package `@pancode/sdk`, licensed Apache-2.0. PanCode bundles it at build time into `dist/sdk/` and never publishes it on its own. The `@panmorphic/pancode` package exports it as six subpaths, each with JavaScript and type declarations:
 
 | Import | Holds |
 | --- | --- |
@@ -28,7 +28,7 @@ An extension package made with `pancode extensions init` needs no `npm install`:
 Any other Node project, such as an MCP server, adds the package as a dependency under the name `pancode`, so the `pancode/sdk/<entry point>` imports resolve from `node_modules`. Node.js `>=24.7.0 <26 || >=26.15.1` (Node 24.7 or later, excluding Node 26.0.0–26.15.0) is required.
 
 ```bash
-npm install --save-dev pancode@npm:@panstudio/pancode
+npm install --save-dev pancode@npm:@panmorphic/pancode
 ```
 
 ## Extension types

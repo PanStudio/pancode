@@ -61,7 +61,7 @@ function Install-Pancode {
 	# Windows PowerShell 5.1 defaults to TLS 1.0, which GitHub refuses.
 	[Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
 
-	$PackageName = "@panstudio/pancode"
+	$PackageName = "@panmorphic/pancode"
 	$LauncherMark = "# pancode-installer launcher"
 	$mirror = if ($env:PANCODE_RELEASE_MIRROR) { $env:PANCODE_RELEASE_MIRROR.TrimEnd("/") } else { "" }
 	$ReleaseBase = if ($mirror) { $mirror } else { "https://github.com/panmorphic/pancode/releases/download" }

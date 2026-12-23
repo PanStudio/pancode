@@ -11,7 +11,7 @@
 	"authors": ["Panmorphic <contact@pancode.dev>"],
 	"distribution": {
 		"npx": {
-			"package": "@panstudio/pancode@0.9.15-dev",
+			"package": "@panmorphic/pancode@0.9.15-dev",
 			"args": ["acp"]
 		}
 	}

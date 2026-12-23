@@ -97,7 +97,7 @@ function makeFakeBundle(dir: string, version: string, target: string): string {
 	mkdirSync(join(pkgDir, "dist/cli"), { recursive: true });
 	mkdirSync(join(pkgDir, "scripts"), { recursive: true });
 	writeFileSync(join(stage, "bin/node"), `#!/bin/sh\nexec "${process.execPath}" "$@"\n`, { mode: 0o755 });
-	writeFileSync(join(pkgDir, "package.json"), JSON.stringify({ name: "@panstudio/pancode", version }));
+	writeFileSync(join(pkgDir, "package.json"), JSON.stringify({ name: "@panmorphic/pancode", version }));
 	writeFileSync(
 		join(pkgDir, "dist/cli/index.js"),
 		[
