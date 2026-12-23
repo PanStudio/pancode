@@ -4,7 +4,7 @@ Suppose Panos runs the tests, then edits the parser. In PanCode 0.9.14, [run-eff
 
 ## Check the final files
 
-In a project that uses `npm test`, ask PanCode to [run the check](/tutorials/check-a-change-against-your-repository.html) after the turn:
+In a project you trust, ask PanCode to [run the check](/tutorials/check-a-change-against-your-repository.html) after the turn. The command you give `--verify` runs on the host, outside the sandbox.
 
 ```sh
 pancode run "Fix the failing parser test" \
@@ -12,7 +12,9 @@ pancode run "Fix the failing parser test" \
   --output-format json
 ```
 
-Compare `completion.claimed` with `completion.assessed`. Read `verify.checks` to see whether the command ran, passed, failed or timed out. `--fail-on-verify` makes failures and timeouts fail the job. `--exit-code` also catches `partly_done` and `not_done`.
+In `verify.checks`, `ranAfterLastEdit` tells you whether Panos itself ran the check after the last edit. Read `status` for the result of the separate host check.
+
+Compare `completion.claimed` with `completion.assessed`. `--fail-on-verify` makes failures and timeouts fail the job. `--exit-code` also catches `partly_done` and `not_done`.
 
 ## Planned evaluation
 

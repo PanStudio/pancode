@@ -30,7 +30,7 @@
       <tr>
         <th scope="row">Run a job in CI</th>
         <td data-label="With your current tool">Use <a href="https://developers.openai.com/codex/noninteractive/">Codex</a> with <code>codex exec</code> to run a task from a script and send the final message to standard output.</td>
-        <td data-label="With PanCode">Give <code>pancode run</code> a <a href="/docs/guide/exit-codes-and-output.html">check command</a> with <code class="nobr">--verify</code>. Add <code class="nobr">--fail-on-verify</code> to fail the job if the check fails or times out.</td>
+        <td data-label="With PanCode">Use <code>pancode run</code> with <code class="nobr">--verify</code> to <a href="/docs/guide/exit-codes-and-output.html">run a check on the host</a>. Add <code class="nobr">--fail-on-verify</code> to fail the job if the check fails or times out.</td>
       </tr>
       <tr>
         <th scope="row">Repeat a workflow</th>
@@ -53,7 +53,7 @@
       <p>Once Panos finishes, ask for a separate review:</p>
       <!-- command: /run reviewer Does the parser still handle an empty file? -->
       <p>Read both diffs and rerun the test yourself. If the review doesn't change which patch you'd accept, keeping your current setup may be simpler.</p>
-      <p>Before a team trial, check the <a href="https://github.com/PanStudio/pancode/blob/v0.9.14/LICENSE">PanCode License 1.0</a>. At a larger organization, one person may evaluate PanCode for up to 32 days.</p>
+      <p>Before a team trial, check the <a href="https://github.com/PanStudio/pancode/blob/v0.9.14/LICENSE">PanCode License 1.0</a>. You may evaluate PanCode on your organization's behalf for up to 32 consecutive days.</p>
     </div>
   </section>
 </main>

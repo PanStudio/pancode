@@ -2,7 +2,7 @@
 
 Ask which file defines a parser and a list of exports may be enough. Ask where the parser drops empty fields and you may need to read the function body.
 
-In [small trials on earlier builds](https://github.com/PanStudio/pancode/commits/main/site/content/research/system-one-decisions.md), file summaries helped more with purpose than behavior. The trials reused queries, and changing a few questions changed the ranking. They don't establish which model to use.
+In [small trials on earlier builds](https://github.com/PanStudio/pancode/blob/v0.9.14/site/content/research/system-one-decisions.md#what-is-measured-so-far), file summaries helped more with purpose than behavior. The trials reused queries, and changing a few questions changed the ranking. They don't establish which model to use.
 
 ## Try the same search with and without help
 

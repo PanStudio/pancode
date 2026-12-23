@@ -12,7 +12,7 @@ To try the reviewer without starting another build, ask it about a specific fail
 /run reviewer Does the parser still accept an empty file?
 ```
 
-Run `pancode evidence inspect <run-id>` with the reviewer's run ID. Check what it actually tested. A completed review can report a failed check.
+Run `pancode evidence inspect <run-id>` with the reviewer's run ID. Compare the verdict with the evidence it cites. The built-in reviewer has no shell, so run the regression test yourself.
 
 ## Planned evaluation
 
