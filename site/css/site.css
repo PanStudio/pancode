@@ -175,6 +175,7 @@ html[data-theme="light"] {
 		outline: 0;
 	}
 	[hidden] {
+		/* biome-ignore lint/complexity/noImportantStyles: hidden wins over any display a component sets. */
 		display: none !important;
 	}
 	.sr-only {
@@ -568,7 +569,9 @@ html[data-theme="light"] {
 		*,
 		::before,
 		::after {
+			/* biome-ignore lint/complexity/noImportantStyles: reduced motion wins over every component. */
 			animation: none !important;
+			/* biome-ignore lint/complexity/noImportantStyles: reduced motion wins over every component. */
 			transition: none !important;
 		}
 	}

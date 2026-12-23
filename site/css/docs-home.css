@@ -307,6 +307,7 @@ html[data-theme="light"] {
 			color: transparent;
 		}
 		& .order a:focus-visible {
+			/* biome-ignore lint/complexity/noImportantStyles: the scene writes this clip inline, and a focused link must show whole. */
 			clip-path: none !important;
 		}
 		& :is(.hero h1, .lead, .go, .step, .all) {
