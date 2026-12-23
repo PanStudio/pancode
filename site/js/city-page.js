@@ -8,34 +8,18 @@ const root = document.documentElement,
 const city$ = $("#city"),
 	stage = $(".stage"),
 	tour = $("#tour"),
-	end$ = $("#install");
+	end$ = $("#start");
 const clamp = (x, a = 0, b = 1) => Math.min(b, Math.max(a, x)),
 	smooth = (a, b, x) => {
 		const t = clamp((x - a) / (b - a));
 		return t * t * (3 - 2 * t);
 	};
 
-for (const b of document.querySelectorAll("[data-copy]"))
-	b.addEventListener("click", async () => {
-		const act = b.querySelector(".act");
-		try {
-			await navigator.clipboard.writeText(b.querySelector("code").textContent);
-			act.textContent = "Copied";
-		} catch {
-			getSelection().selectAllChildren(b.querySelector("code"));
-			act.textContent = "Selected";
-		}
-		setTimeout(() => {
-			act.textContent = "Copy";
-		}, 1800);
-	});
-
 const stops = [...document.querySelectorAll("[data-stop]")].map((el) => ({
 	el,
 	name: el.dataset.stop,
 	at: AT[el.dataset.stop] ?? 0,
 	dusk: el.classList.contains("dusk"),
-	seen: null,
 }));
 const SLATE = [0.082, 0.11, 0.122],
 	CREAM = [0.965, 0.945, 0.902],
@@ -44,11 +28,13 @@ let plan = { s: 70 },
 	keys = WIDE,
 	tall = false,
 	aspect = 1.6,
-	track = 1;
+	track = 1,
+	header = 0;
 function layout() {
 	const w = stage.clientWidth,
 		h = stage.clientHeight;
 	aspect = w / h;
+	header = parseFloat(getComputedStyle(stage).top);
 	tall = matchMedia("(max-width: 820px) and (max-aspect-ratio: 1)").matches;
 	keys = tall ? TALL : WIDE;
 	track = city$.offsetHeight - parseFloat(getComputedStyle(city$).paddingBottom) - h;
@@ -143,6 +129,7 @@ function frame(city, b, time, away = 0, ptr = [0, 0], bare = false) {
 	if (away > 0 && visitCam) cam = blend(cam, visitCam, away * away * (3 - 2 * away));
 	const size = 1 - smooth(-1.1, -0.65, m) * (1 - smooth(-0.35, 0, m)),
 		open = 1 - smooth(-2.5, -1.1, m) * (1 - away) * (1 - smooth(0.5, 1, m));
+	const fg = smooth(0.15, 0.45, dusk) > 0.5 ? "var(--pancode-cream2)" : "var(--pancode-slate1)";
 	const letters = {},
 		k = smooth(0.15, 0.45, dusk),
 		far = m > 0 ? 1 - smooth(-1.05, -0.65, b - AT.install) : 0;
@@ -156,20 +143,20 @@ function frame(city, b, time, away = 0, ptr = [0, 0], bare = false) {
 		if (going === s.name) {
 			text = Math.max(text, smooth(0.75, 1, away));
 			ink = Math.max(ink, smooth(0.35, 0.7, away));
-		} else if (away > 0.3) ink = s.name === "hero" ? 0 : ink * 0;
+		} else if (away > 0.3) ink = 0;
 		if (s.name !== "mark" && ink > 0.002)
 			letters[s.name] = [
-				...(s.dusk && !(tall && s.name === "checks" && !dark) ? CREAM : SLATE.map((c, i) => c + (CREAM[i] - c) * k)),
+				...(s.dusk && !(tall && s.name === "checks") ? CREAM : SLATE.map((c, i) => c + (CREAM[i] - c) * k)),
 				ink,
 			];
 		set(s.el, "opacity", text.toFixed(3));
 		set(s.el, "visibility", text > 0.01 ? "visible" : "hidden");
-		if (!s.dusk) set(s.el, "--ink", k > 0.5 ? "var(--cream)" : "var(--slate)");
+		if (!s.dusk) set(s.el, "--ink", fg);
 	}
 	city.roll();
 	city.draw(cam, light(tau, night, flat, dark), time, jobsAt(time, size, open, far), bare ? {} : letters, m > 0);
 	set(end$, "opacity", smooth(-0.6, -0.42, b - AT.install).toFixed(3));
-	set(root, "--fg", k > 0.5 ? "var(--cream)" : "var(--slate)");
+	set(city$, "--fg", fg);
 	set(tour, "opacity", smooth(0.7, 1, away).toFixed(3));
 }
 
@@ -204,11 +191,14 @@ async function start() {
 			shown = tall;
 			const t = tall ? "-t" : "",
 				rest = await city.show(screensFor(tall), [`ask${t}`, `steer${t}`]);
-			(window.requestIdleCallback ?? setTimeout)(() =>
+			// The tower's screens are in the first view; the rest wait until someone scrolls.
+			(window.requestIdleCallback ?? setTimeout)(() => rest([`switch${t}`, `routes${t}`, `arena${t}`]));
+			const all = () =>
 				rest().then(() => {
 					window.__all = true;
-				}),
-			);
+				});
+			if (scrollY > 0) all();
+			else addEventListener("scroll", all, { once: true, passive: true });
 		}
 		for (const s of stops) {
 			const h = s.el.querySelector("[data-paint]");
@@ -219,9 +209,7 @@ async function start() {
 	await fit(true);
 	addEventListener("resize", () => fit());
 	const progress = () => {
-		const y = -city$.getBoundingClientRect().top;
-		root.classList.toggle("past", y > track + 24);
-		return clamp(y / track) * LAST;
+		return clamp((header - city$.getBoundingClientRect().top) / track) * LAST;
 	};
 	for (const b of document.querySelectorAll("[data-go]")) b.addEventListener("click", () => go(b.dataset.go));
 	let after = null,

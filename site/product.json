@@ -15,6 +15,10 @@
 		"description": "Browse skills, plugins and extensions by domain, check their origin and contents, preview what they install, and copy the exact command."
 	},
 	"pages": {
+		"/": {
+			"title": "PanCode: a harness for coding agents, led by Panos",
+			"description": "Tell Panos what you need. It plans the work, gives each part to a coder, a tester or a reviewer on the models you choose, and keeps the session."
+		},
 		"/compare.html": {
 			"title": "PanCode with your coding agents: what the workspace adds",
 			"description": "Stand on Claude Code, Codex, Antigravity and your models. See what PanCode adds: its own window, scoped routes, declared checks, sandbox and goal threads.",

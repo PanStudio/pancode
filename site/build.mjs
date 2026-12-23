@@ -18,16 +18,11 @@ const { values } = parseArgs({
 		out: { type: "string" },
 		revision: { type: "string" },
 		review: { type: "boolean", default: false },
-		specimen: { type: "boolean", default: false },
 	},
 });
 // A review build adds the unregistered manuscripts in content/drafts. It must
 // name its own output so drafts can never enter the public directory.
 if (values.review && !values.out) throw new Error("A review build needs --out; drafts never enter site/public.");
-// The design specimen shows every component in the real CSS. It is built only on request, into its own
-// output, unlisted and unindexed, so it never reaches the published site.
-if (values.specimen && !values.out)
-	throw new Error("A specimen build needs --out; the specimen never enters site/public.");
 if (values.revision && !/^[a-f0-9]{40}$/.test(values.revision))
 	throw new Error("Site revision must be a full Git commit.");
 const out = resolve(values.out ?? join(root, "public"));
@@ -470,17 +465,6 @@ const plainText = (html) =>
 		.replace(/&(amp|lt|gt|quot|#39);/g, (_, name) => ({ amp: "&", lt: "<", gt: ">", quot: '"', "#39": "'" })[name])
 		.replace(/\s+/g, " ")
 		.trim();
-// The overview's question list is a real FAQ; its structured data is read from the same HTML.
-const faq = [
-	...(
-		expandSlots(await read("index.html"), "/").match(/<div class="faq-items">([\s\S]*?)<\/div>\s*<\/section>/)?.[1] ?? ""
-	).matchAll(/<details><summary>([\s\S]*?)<\/summary>([\s\S]*?)<\/details>/g),
-].map(([, question, answer]) => ({
-	"@type": "Question",
-	name: plainText(question),
-	acceptedAnswer: { "@type": "Answer", text: plainText(answer) },
-}));
-if (faq.length < 3) throw new Error("The overview FAQ was not found; structured FAQ data would be empty.");
 function head(
 	path,
 	title,
@@ -597,7 +581,6 @@ function head(
 				caption: captures[id].alt,
 			})),
 		});
-		graph["@graph"].push({ "@type": "FAQPage", "@id": `${url}#questions`, mainEntity: faq });
 	}
 	return `<meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
 <meta http-equiv="Content-Security-Policy" content="${cast ? castContentSecurityPolicy : contentSecurityPolicy}"><meta name="referrer" content="strict-origin-when-cross-origin">
@@ -607,7 +590,7 @@ ${path === "/404.html" ? "" : siteFaces.preload.map((name) => `<link rel="preloa
 <link rel="stylesheet" href="/css/site.css"><link rel="stylesheet" href="/css/art.css"><script>${themeScript}</script>${analyticsId ? `<script src="/js/analytics.js" data-ga4="${analyticsId}" defer></script>` : ""}${cast ? `<script src="/js/cast.js" data-player-src="/assets/player/asciinema-player.min.js" data-player-css="/assets/player/asciinema-player.css" data-cast-css="/css/cast.css" defer></script>` : ""}
 <meta property="og:locale" content="en_US"><meta property="og:site_name" content="${escapeHtml(product.name)}"><meta property="og:type" content="${type === "Article" || type === "TechArticle" ? "article" : "website"}"><meta property="og:url" content="${url}"><meta property="og:title" content="${escapeHtml(title)}"><meta property="og:description" content="${escapeHtml(description)}"><meta property="og:image" content="${imageUrl}"><meta property="og:image:type" content="image/png"><meta property="og:image:width" content="${image.width}"><meta property="og:image:height" content="${image.height}"><meta property="og:image:alt" content="${escapeHtml(imageAlt)}">${published && type !== "WebPage" ? `<meta property="article:published_time" content="${published}">` : ""}${lastmod && type !== "WebPage" ? `<meta property="article:modified_time" content="${lastmod}">` : ""}
 <meta name="twitter:card" content="summary_large_image"><meta name="twitter:title" content="${escapeHtml(title)}"><meta name="twitter:description" content="${escapeHtml(description)}"><meta name="twitter:image" content="${imageUrl}"><meta name="twitter:image:alt" content="${escapeHtml(imageAlt)}">
-<meta name="robots" content="${["/404.html", "/specimen.html"].includes(path) ? "noindex" : "index,follow,max-image-preview:large,max-snippet:-1"}"><script type="application/ld+json">${JSON.stringify(graph).replace(/</g, "\\u003c")}</script>`;
+<meta name="robots" content="${path === "/404.html" ? "noindex" : "index,follow,max-image-preview:large,max-snippet:-1"}"><script type="application/ld+json">${JSON.stringify(graph).replace(/</g, "\\u003c")}</script>`;
 }
 function shell(html, path, title, description, type, options) {
 	const active = path.startsWith("/docs/")
@@ -882,7 +865,7 @@ async function writePage(path, html, title, description, type, { sources = [], p
 	if (/<!--\s*(?:site-|doc-|tutorial-|source-|hub-|footer-|version|art:|thanks-|command:)/.test(result))
 		throw new Error(`Unresolved template slot in ${path}`);
 	await writeFile(file, result);
-	if (path !== "/404.html" && path !== "/specimen.html") urls.push({ path, lastmod });
+	if (path !== "/404.html") urls.push({ path, lastmod });
 }
 
 const marker = ".pancode-site-build";
@@ -947,6 +930,7 @@ for (const asset of JSON.parse(await read("animation-assets.json"))) {
 		await cp(join(root, path), join(out, path));
 	}
 }
+await cp(join(root, "assets/city"), join(out, "assets/city"), { recursive: true });
 await mkdir(join(out, "css"));
 // One render-blocking stylesheet: the generated tokens, the shared language, the blocks pages share. The layer
 // order declared at the top of site.css decides precedence, not this file order.
@@ -954,10 +938,7 @@ await writeFile(
 	join(out, "css/site.css"),
 	minifyCss(`${await read("css/brand.css")}\n${await read("css/site.css")}\n${await read("css/components.css")}`),
 );
-await writeFile(
-	join(out, "css/landing.css"),
-	minifyCss(`${await read("css/landing-blocks.css")}\n${await read("css/landing.css")}`),
-);
+await writeFile(join(out, "css/city.css"), minifyCss(await read("css/city.css")));
 await writeFile(join(out, "css/art.css"), minifyCss(await read("css/art.css")));
 await writeFile(join(out, "css/learn-hero.css"), minifyCss(await read("css/learn-hero.css")));
 await mkdir(join(out, "js"));
@@ -966,8 +947,10 @@ for (const name of [
 	"docs.js",
 	"redirect.js",
 	"hub.js",
-	"landing.js",
-	"hero.js",
+	"city-live.js",
+	"city.js",
+	"city-path.js",
+	"city-page.js",
 	"learn-hero.js",
 	...(analyticsId ? ["analytics.js"] : []),
 ])
@@ -1560,21 +1543,10 @@ for (const [path, meta] of Object.entries(pageMeta)) {
 	});
 	listedPages.push({ path, ...meta });
 }
-if (values.specimen) {
-	await writePage(
-		"/specimen.html",
-		await read("specimen.html"),
-		"Design language · PanCode",
-		"Every PanCode site component in the real CSS: colour, type, space, the stone, the channel and the ramp.",
-		"WebPage",
-	);
-	await writeFile(join(out, "css/specimen.css"), minifyCss(await read("css/specimen.css")));
-}
-// A top-level template that is neither a page nor one of the build's own templates was forgotten. The
-// specimen is built only with --specimen.
+// A top-level template that is neither a page nor one of the build's own templates was forgotten.
 for (const name of (await readdir(root)).filter((file) => file.endsWith(".html")))
 	if (
-		!["docs.html", "tutorial.html", "partials.html", "404.html", "index.html", "specimen.html"].includes(name) &&
+		!["docs.html", "tutorial.html", "partials.html", "404.html", "index.html"].includes(name) &&
 		!urls.some((url) => url.path === `/${name}`)
 	)
 		throw new Error(`site/${name} is not built; list /${name} in product.json pages.`);
@@ -1889,7 +1861,7 @@ const versioned = (url, base = "/") => {
 	const hash = assetHashes.get(new URL(url, `${product.origin}${base}`).pathname);
 	return hash ? `${url}?v=${hash}` : url;
 };
-await hashAssets(/\.(?:woff2|png|webp|jpe?g|svg|ico|mp4|cast)$/);
+await hashAssets(/\.(?:woff2|png|webp|jpe?g|svg|ico|mp4|webm|cast)$/);
 for (const file of outputFiles.filter((name) => name.endsWith(".css")))
 	await writeFile(
 		join(out, file),
@@ -1899,6 +1871,17 @@ for (const file of outputFiles.filter((name) => name.endsWith(".css")))
 		),
 	);
 await hashAssets(/\.(?:css|js)$/);
+// A module names the modules it imports, so their hashes are part of its own bytes.
+for (const file of outputFiles.filter((name) => /^js\/[a-z-]+\.js$/.test(name))) {
+	const text = await readFile(join(out, file), "utf8");
+	const linked = text.replace(
+		/(\sfrom ")(\.\/[a-z-]+\.js)"/g,
+		(_, from, url) => `${from}${versioned(url, `/${file}`)}"`,
+	);
+	if (linked === text) continue;
+	await writeFile(join(out, file), linked);
+	await hashAssets(new RegExp(`^${file}$`));
+}
 for (const file of outputFiles.filter((name) => name.endsWith(".html")))
 	await writeFile(
 		join(out, file),

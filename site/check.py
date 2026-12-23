@@ -264,7 +264,7 @@ for url in [*urls, origin + '/404.html']:
     for ref in assets:
         asset, _, version = ref.partition('?v=')
         file = root / asset.lstrip('/')
-        if file.suffix in ('.css', '.js', '.woff2', '.png', '.webp', '.jpg', '.jpeg', '.svg', '.ico', '.mp4', '.cast') and file.is_file() and version != hashlib.sha256(file.read_bytes()).hexdigest()[:10]:
+        if file.suffix in ('.css', '.js', '.woff2', '.png', '.webp', '.jpg', '.jpeg', '.svg', '.ico', '.mp4', '.webm', '.cast') and file.is_file() and version != hashlib.sha256(file.read_bytes()).hexdigest()[:10]:
             errors.append(f'{path}: {ref} does not carry the hash of the published file')
     first_card = re.search(r'<a class="tutorial-card"[^>]*><img [^>]*>', source)
     if first_card and ('loading="lazy"' in first_card.group(0) or 'fetchpriority="high"' not in first_card.group(0)):
@@ -378,9 +378,6 @@ if not (root / '.nojekyll').is_file():
 for installer in ('install.sh', 'install.ps1', 'install.cmd'):
     if f'/{installer}' in (root / 'sitemap.xml').read_text():
         errors.append(f'{installer} must not be listed in the sitemap')
-faq = next((node for node in json.loads(''.join(pages['/'].jsonld))['@graph'] if node.get('@type') == 'FAQPage'), None)
-if not faq or len(faq['mainEntity']) != (root / 'index.html').read_text().count('<details><summary>'):
-    errors.append('The overview FAQ structured data must list every question on the page')
 robots = (root / 'robots.txt').read_text()
 for agent in ('Googlebot', 'Bingbot', 'GPTBot', 'OAI-SearchBot', 'ClaudeBot', 'Google-Extended', 'PerplexityBot', 'CCBot', 'Applebot-Extended', '*'):
     if f'User-agent: {agent}\n' not in robots:

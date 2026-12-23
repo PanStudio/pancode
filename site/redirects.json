@@ -1,7 +1,7 @@
 {
 	"/start.html": "/#start",
-	"/capabilities.html": "/#what",
-	"/harness.html": "/#what",
+	"/capabilities.html": "/",
+	"/harness.html": "/",
 	"/vision.html": "/",
 	"/library.html": "/docs/guide/panhub.html",
 	"/share.html": "/",
@@ -29,7 +29,7 @@
 	"/docs/architecture/provider-adapter-cookbook.html": "/docs/guide/configuration-and-connections.html#servers-without-a-built-in-runtime",
 	"/docs/architecture/pi-boundary.html": "/docs/guide/interop.html#pi-libraries-and-the-optional-cli",
 	"/docs/architecture/acp.html": "/docs/guide/interop.html#connect-an-acp-frontend",
-	"/docs/architecture/architecture.html": "/#what",
+	"/docs/architecture/architecture.html": "/",
 	"/docs/architecture/tui-design.html": "/docs/guide/commands-and-modes.html",
 	"/docs/architecture/capacity-and-scheduling.html": "/docs/guide/fleet-dispatch.html",
 	"/docs/architecture/dispatch-architecture-rationale.html": "/docs/guide/fleet-dispatch.html",

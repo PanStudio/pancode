@@ -199,7 +199,7 @@ export const screensFor = (tall) =>
 				on(FRONT2, "steer", 3.2, 2.3, 5.9, T, "steer-t"),
 				on(TOWER_W, "switch", 17.35, 15.2, 5.9, T, "switch-t"),
 				on(TOWER_W, "routes", 3.95, 15.2, 5.9, T, "routes-t"),
-				on(TOWER_N, "checks", 9.12, 17.7, 5.9, T, "checks-t"),
+				on(TOWER_N, "checks", 9.12, 17.75, 5.9, T, "checks-t"),
 				on(TOWER_E, "arena", 16.45, 15.2, 5.9, T, "arena-t"),
 				on(WEST, "memory", 11.05, 2.3, 5.9, T, "memory-t"),
 				on(EAST, "climb", 17.55, 2.3, 5.9, T, "climb-t"),
@@ -328,7 +328,7 @@ void main(){if(uFlat>=1.){o=vec4(srgb(uZen),1);return;}vec3 d=vP-uEye;float L=le
  vec3 body=vec3(.50,.53,.48)*irr*vec3(.60,.96,.93);
  vec3 day=mix(body,refl,F);
  vec3 nite=uZen+refl*F*.9*(1.-uFlat);
- if(uMoon>0.)nite+=(body*vec3(.10,.17,.2)+uSunCol*pow(max(dot(rd,uSun),0.),60.)*pow(noise(p*vec2(2.6,3.4)+g*.6+t*.3),5.)*6.*far*s)*uMoon*(1.-uFlat);
+ if(uMoon>0.)nite+=(body*vec3(.10,.17,.2)+uSunCol*pow(max(dot(rd,uSun),0.),60.)*pow(noise(p*vec2(2.6,3.4)+g*.6+t*.3),5.)*3.5*far*s)*uMoon*(1.-uFlat);
  vec3 c=mix(day,nite,uNight);float f=1.-exp(-max(L-60.,0.)/420.);c=mix(c,sky(vec3(d.x,0,d.z)),f*(1.-uFlat));
  o=done(c);if(uFlat>0.)o.rgb=mix(o.rgb,srgb(uZen),uFlat);}`;
 const VS_SKY = `#version 300 es
@@ -624,10 +624,6 @@ export async function createCity(canvas, base = "./") {
 		]);
 		P.n = plane ? n : null;
 	};
-	const clearPaints = () => {
-		for (const P of paints.values()) gl.deleteTexture(P.t);
-		paints.clear();
-	};
 	const texture = async (src, mips) => {
 		const img = new Image();
 		img.src = base + src;
@@ -652,15 +648,18 @@ export async function createCity(canvas, base = "./") {
 	gl.bindTexture(gl.TEXTURE_2D, dark);
 	gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGB, 1, 1, 0, gl.RGB, gl.UNSIGNED_BYTE, new Uint8Array([14, 17, 19]));
 	let screens = [];
+	const loading = {};
+	const load = (n) => {
+		loading[n] ??= texture(`${n}.webp`, true).then((t) => {
+			tex[n] = t;
+		});
+		return loading[n];
+	};
 	const show = async (list, first) => {
 		screens = list;
-		const names = [...new Set(list.map((s) => s.tex))].filter((n) => !tex[n]),
-			get = async (n) => {
-				tex[n] = await texture(`${n}.webp`, true);
-			};
-		await Promise.all(names.filter((n) => first.includes(n)).map(get));
-		return async () => {
-			for (const n of names) if (!tex[n]) await get(n).catch(() => {});
+		await Promise.all(first.map(load));
+		return async (names = list.map((s) => s.tex)) => {
+			for (const n of names) await load(n).catch(() => {});
 		};
 	};
 	// The recording for a wall plays from its start each time the camera arrives, and costs nothing while it is away.
@@ -922,7 +921,7 @@ export async function createCity(canvas, base = "./") {
 		}
 		lettering(1);
 	}
-	return { gl, draw, resize, setPaint, clearPaints, show, play, roll };
+	return { gl, draw, resize, setPaint, show, play, roll };
 }
 
 // Light over the day. tau 0..1 walks the four baked suns, night fades the day out.
