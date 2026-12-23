@@ -9,7 +9,8 @@ const root = document.documentElement,
 if (matchMedia("(hover: hover)").matches) {
 	const canvas = document.createElement("canvas");
 	canvas.ariaHidden = "true";
-	let art,
+	let ready,
+		art,
 		drawCover,
 		box,
 		queued = false,
@@ -47,11 +48,11 @@ if (matchMedia("(hover: hover)").matches) {
 	};
 	const enter = async (next) => {
 		if (calm.matches) return;
-		if (!drawCover) {
-			const [a, c] = await Promise.all([import("./research-art.js"), import("./research-covers.js")]);
-			art ??= a.createEnamel(canvas, { alpha: false });
+		ready ??= Promise.all([import("./research-art.js"), import("./research-covers.js")]).then(async ([a, c]) => {
+			art = await a.createEnamel(canvas, { alpha: false });
 			({ drawCover } = c);
-		}
+		});
+		await ready;
 		if (!art || !next.matches(":hover, :has(+ .words :hover)")) return;
 		inside = true;
 		if (box !== next) {

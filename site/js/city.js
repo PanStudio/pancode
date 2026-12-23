@@ -2,6 +2,8 @@
 // SPDX-FileCopyrightText: 2026 Anthony Kougkas
 // The mark as a place. Its four facets are blocks, the channel between them is water.
 // Raw WebGL2, no library. Bounced light comes from light.webp, baked by tools/bake.c.
+import { context, programs } from "./gl.js";
+
 const D = Math.PI / 180;
 const SUNS = [
 	[222, 40],
@@ -454,39 +456,10 @@ export function view({ t, az, el, s, fov, sx = 0, sy = 0 }, aspect) {
 	return { eye, VP: mul(P, V) };
 }
 
-export async function createCity(canvas, base = "./") {
-	const gl = canvas.getContext("webgl2", { antialias: true, alpha: false, powerPreference: "high-performance" });
+// `first` names the screens the opening view needs, so they are on their way while the programs are built.
+export async function createCity(canvas, base, first) {
+	const gl = await context(canvas, { antialias: true, alpha: false, powerPreference: "high-performance" });
 	if (!gl) return null;
-	const programs = {};
-	const make = (name, vs, fs) => {
-		const p = gl.createProgram();
-		for (const [k, src] of [
-			[gl.VERTEX_SHADER, vs],
-			[gl.FRAGMENT_SHADER, fs],
-		]) {
-			const s = gl.createShader(k);
-			gl.shaderSource(s, src);
-			gl.compileShader(s);
-			if (!gl.getShaderParameter(s, gl.COMPILE_STATUS) && !gl.isContextLost())
-				throw new Error(`${name}: ${gl.getShaderInfoLog(s)}`);
-			gl.attachShader(p, s);
-		}
-		gl.linkProgram(p);
-		const u = {};
-		const n = gl.getProgramParameter(p, gl.ACTIVE_UNIFORMS);
-		for (let i = 0; i < n; i++) {
-			const a = gl.getActiveUniform(p, i).name.replace("[0]", "");
-			u[a] = gl.getUniformLocation(p, a);
-		}
-		programs[name] = { p, u };
-	};
-	make("block", VS_BLOCK, FS_BLOCK);
-	make("screen", VS_SCREEN, FS_SCREEN);
-	make("water", VS_WATER, FS_WATER);
-	make("sky", VS_SKY, FS_SKY);
-	make("text", VS_TEXT, FS_TEXT);
-	make("job", VS_JOB, FS_JOB);
-	make("glow", VS_GLOW, FS_GLOW);
 	const buffer = (data, layout) => {
 		const vao = gl.createVertexArray();
 		gl.bindVertexArray(vao);
@@ -633,36 +606,48 @@ export async function createCity(canvas, base = "./") {
 		P.n = plane ? n : null;
 	};
 	const texture = async (src, mips) => {
-		const img = new Image();
-		img.src = base + src;
-		await img.decode();
+		// Decoded away from the page; an image element would be decoded again, on the page's own thread, as it is handed to WebGL.
+		const img = await createImageBitmap(await (await fetch(base + src)).blob());
 		const t = gl.createTexture();
 		gl.bindTexture(gl.TEXTURE_2D, t);
 		gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGB, gl.RGB, gl.UNSIGNED_BYTE, img);
 		gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
 		gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
 		gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, mips ? gl.LINEAR_MIPMAP_LINEAR : gl.LINEAR);
+		img.close();
 		if (mips) {
 			gl.generateMipmap(gl.TEXTURE_2D);
 			if (aniso) gl.texParameterf(gl.TEXTURE_2D, aniso.TEXTURE_MAX_ANISOTROPY_EXT, 8);
 		}
 		return t;
 	};
-	const light = await texture("light.webp", false),
-		tex = {},
-		films = {};
-	// A wall is dark until its picture is here. `first` is what the opening view needs; the rest follows one at a time.
-	const dark = gl.createTexture();
-	gl.bindTexture(gl.TEXTURE_2D, dark);
-	gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGB, 1, 1, 0, gl.RGB, gl.UNSIGNED_BYTE, new Uint8Array([14, 17, 19]));
-	let screens = [];
-	const loading = {};
+	const tex = {},
+		films = {},
+		loading = {};
 	const load = (n) => {
 		loading[n] ??= texture(`${n}.webp`, true).then((t) => {
 			tex[n] = t;
 		});
 		return loading[n];
 	};
+	for (const n of first) load(n);
+	const [shaders, light] = await Promise.all([
+		programs(gl, {
+			block: [VS_BLOCK, FS_BLOCK],
+			screen: [VS_SCREEN, FS_SCREEN],
+			water: [VS_WATER, FS_WATER],
+			sky: [VS_SKY, FS_SKY],
+			text: [VS_TEXT, FS_TEXT],
+			job: [VS_JOB, FS_JOB],
+			glow: [VS_GLOW, FS_GLOW],
+		}),
+		texture("light.webp", false),
+	]);
+	// A wall is dark until its picture is here; what the opening view does not need follows one at a time.
+	const dark = gl.createTexture();
+	gl.bindTexture(gl.TEXTURE_2D, dark);
+	gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGB, 1, 1, 0, gl.RGB, gl.UNSIGNED_BYTE, new Uint8Array([14, 17, 19]));
+	let screens = [];
 	const show = async (list, first) => {
 		screens = list;
 		await Promise.all(first.map(load));
@@ -720,7 +705,7 @@ export async function createCity(canvas, base = "./") {
 		G4 = new Float32Array(GRADS.flatMap((g) => g.slice(0, 4)));
 	const C0 = new Float32Array(GRADS.flatMap((g) => hex(g[4]))),
 		C1 = new Float32Array(GRADS.flatMap((g) => hex(g[5])));
-	for (const { p, u } of Object.values(programs)) {
+	for (const { p, u } of Object.values(shaders)) {
 		gl.useProgram(p);
 		gl.uniform3fv(u.uPl ?? null, PL);
 		gl.uniform1i(u.uLight ?? null, 0);
@@ -766,7 +751,7 @@ export async function createCity(canvas, base = "./") {
 		const { eye, VP } = view(cam, W / Hh),
 			seen = new Set();
 		const use = (name, low = 0) => {
-			const { p, u } = programs[name];
+			const { p, u } = shaders[name];
 			gl.useProgram(p);
 			gl.uniform1f(u.uLow, low);
 			if (seen.has(name)) return u;
@@ -865,7 +850,7 @@ export async function createCity(canvas, base = "./") {
 			if (low) lettering(-1);
 		};
 		const lettering = (mirror) => {
-			const { p, u } = programs.text;
+			const { p, u } = shaders.text;
 			let first = true;
 			for (const [name, ink] of Object.entries(letters)) {
 				const P = paints.get(name);
@@ -923,7 +908,7 @@ export async function createCity(canvas, base = "./") {
 			gl.depthFunc(gl.LESS);
 		}
 		if (jobs) {
-			const { p, u: g } = programs.glow;
+			const { p, u: g } = shaders.glow;
 			gl.useProgram(p);
 			gl.uniformMatrix4fv(g.uVP, false, VP);
 			gl.uniform1f(g.uPower, 0.85 * env.night);

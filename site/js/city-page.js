@@ -160,13 +160,16 @@ function frame(city, b, time, away = 0, ptr = [0, 0], bare = false) {
 	set(tour, "opacity", smooth(0.7, 1, away).toFixed(3));
 }
 
+// The screens in the first view.
+const opening = () => ["ask", "steer"].map((name) => (tall ? `${name}-t` : name));
+
 async function start() {
 	layout();
 	await document.fonts.load('800 100px "Big Shoulders"');
 	let city = null;
 	if (root.classList.contains("live")) {
 		try {
-			city = await createCity($("#view"), "/assets/city/");
+			city = await createCity($("#view"), "/assets/city/", opening());
 		} catch (e) {
 			console.warn(e);
 		}
@@ -190,7 +193,7 @@ async function start() {
 		if (shown !== tall) {
 			shown = tall;
 			const t = tall ? "-t" : "",
-				rest = await city.show(screensFor(tall), [`ask${t}`, `steer${t}`]);
+				rest = await city.show(screensFor(tall), opening());
 			// The tower's screens are in the first view; the rest wait until someone scrolls.
 			(window.requestIdleCallback ?? setTimeout)(() => rest([`switch${t}`, `routes${t}`, `arena${t}`]));
 			const all = () =>

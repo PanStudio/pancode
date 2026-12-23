@@ -1002,6 +1002,7 @@ for (const name of [
 	"docs-home.js",
 	"docs-scene.js",
 	"city-live.js",
+	"gl.js",
 	"city.js",
 	"city-path.js",
 	"city-page.js",

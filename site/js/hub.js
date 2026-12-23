@@ -227,7 +227,7 @@ own.addEventListener("input", () => {
 
 if (root.classList.contains("live"))
 	try {
-		scene = stage(
+		scene = await stage(
 			cards.map(({ ref, area }) => ({ ref, area, kind: ref.split(":")[0], name: ref.split(":")[1] })),
 			(ref, box) => open(ref.replace(":", "-"), box),
 		);
@@ -235,5 +235,7 @@ if (root.classList.contains("live"))
 		console.error(error);
 	}
 if (!scene) root.classList.remove("live");
-if (input.value) apply();
+// What the reader did while the scene was being made.
+if (input.value || !clearing.hidden) apply();
+if (shown) scene?.rest(true);
 route();

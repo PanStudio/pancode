@@ -92,7 +92,7 @@ async function live() {
 	await Promise.race([document.fonts.load("500 46px Commissioner"), new Promise((r) => setTimeout(r, 1500))]);
 	const canvas = $("#view"),
 		links = $$(".order ol a"),
-		S = createScene(
+		S = await createScene(
 			canvas,
 			links.map((a) => a.lastChild.textContent),
 		);

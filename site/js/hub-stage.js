@@ -14,7 +14,7 @@ const out = (t) => 1 - (1 - clamp(t)) ** 3;
 const spring = (t) => (t <= 0 ? 0 : t >= 1 ? 1 : 1 - Math.exp(-6 * t) * Math.cos(9 * t));
 
 /** rows: [{ ref, kind, name, area }] in the catalog's order. go(ref, box) opens a package from where its block stands. Returns null without WebGL. */
-export function stage(rows, go) {
+export async function stage(rows, go) {
 	const canvas = document.querySelector("#hub-view");
 	const home = document.querySelector(".hub-stage");
 	const tag = document.querySelector(".hub-tag");
@@ -38,7 +38,7 @@ export function stage(rows, go) {
 			},
 		};
 	});
-	const S = createRelief(canvas, blocks);
+	const S = await createRelief(canvas, blocks);
 	if (!S) return null;
 	const boxes = Object.fromEntries(
 		Object.entries(cut).map(([id, { cells: own }]) => {
