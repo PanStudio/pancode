@@ -2,7 +2,7 @@
 /* SPDX-FileCopyrightText: 2026 Anthony Kougkas */
 /* The shared language: ground, type, rules, links, buttons, header, search, footer. Blocks inside a page are in
    components.css; a page's own layout is in a file of its own, in the layer `page`. */
-@layer base, blocks, page, landing, research-hero, identity;
+@layer base, blocks, page;
 
 :root {
 	--edge: clamp(20px, 3.2vw, 56px);
@@ -315,6 +315,26 @@ html[data-theme="light"] {
 	}
 	.mark {
 		width: 2.125rem;
+	}
+	.mark-left,
+	.mark-top {
+		fill: var(--pancode-green400);
+	}
+	.mark-right {
+		fill: var(--pancode-teal400);
+	}
+	.mark-point {
+		fill: var(--pancode-orange400);
+	}
+	html[data-theme="light"] .mark-left,
+	html[data-theme="light"] .mark-top {
+		fill: var(--pancode-green700);
+	}
+	html[data-theme="light"] .mark-right {
+		fill: var(--pancode-teal700);
+	}
+	html[data-theme="light"] .mark-point {
+		fill: var(--pancode-orange700);
 	}
 	.wordmark {
 		width: 6.75rem;
