@@ -554,8 +554,14 @@
 		.city .command-line {
 			width: 100%;
 		}
+		.city .command-line button {
+			min-width: 3.5rem;
+			padding-inline: 8px;
+		}
+		/* Sized so the longest part, the address with its pipe, stays on one line. */
 		.city .command-line code {
-			font-size: min(3.15vw, 14px);
+			padding-inline: 10px;
+			font-size: min(3.15vw, calc((100vw - 128px) / 21.3), 14px);
 			line-height: 1.4;
 			white-space: normal;
 		}

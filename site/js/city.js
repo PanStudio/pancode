@@ -266,7 +266,8 @@ vec3 panes(int b,float px){vec2 c=abs(vP.xz)-14.;if(min(c.x,c.y)<0.)return vec3(
  vec2 g=vec2(u/2.2,(vP.y-1.7)/2.35),i=floor(g),f=abs(fract(g)-.5)*vec2(2.2,2.35);if(i.y<0.||(i.y+1.)*2.35+1.7>H[b])return vec3(0);
  vec2 k=i+vec2(b*7,b*13)+(sign(vP.xz)+1.)*31.;float h=hash(k),on=step(.42,h)*(.55+.45*smoothstep(-.1,.1,sin(uT*.13*(.4+h)+h*40.)+.72));
  vec2 e=smoothstep(vec2(px*.7),-vec2(px*.7),f-vec2(.36,.62));
- return (e.x*e.y*(1.05-.5*smoothstep(-.6,.6,fract(g.y)-.5))+.07*exp(-dot(f,f)*1.1))*on*mix(LAMP,vec3(.95,.72,.42),hash(k+3.)*.7);}
+ vec2 a=1.-f*f/vec2(1.21,1.381); // the glow is gone before its cell ends
+ return (e.x*e.y*(1.05-.5*smoothstep(-.6,.6,fract(g.y)-.5))+.12*exp(-dot(f,f)*1.1)*a.x*a.y)*on*mix(LAMP,vec3(.95,.72,.42),hash(k+3.)*.7);}
 void main(){int b=int(vL.x+.5);vec4 g=uG[b];vec2 q=g.zw-g.xy;float t=clamp(dot(vP.xz+32.-g.xy,q)/dot(q,q),0.,1.);
  vec3 flat_=mix(uC0[b],uC1[b],t);if(uFlat>=1.){o=vec4(vL.z>1.5?flat_:srgb(uZen),1);return;}vec3 al=lin(flat_)*.80+.03;vec3 n=normalize(vN);bool roof=vL.z>1.5;
  vec2 st=roof?vP.xz:vec2(abs(n.x)>.7?vP.z:vP.x,vP.y);float px=length(fwidth(st));
