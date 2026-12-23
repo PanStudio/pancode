@@ -1518,7 +1518,7 @@ const hubShared = hubGroups.match(/ class="hub-pair"/g)?.length ?? 0;
 const hubSlots = {
 	"hub-count": String(hubCatalog.rows.length),
 	"hub-shared": hubShared
-		? ` In <code>/hub</code> an extension made for a plugin shares the plugin’s row, so it counts ${hubCatalog.rows.length - hubShared}.`
+		? ` In <code>/hub</code> an extension made for a plugin shares the plugin’s row, so the list counts ${hubCatalog.rows.length - hubShared}.`
 		: "",
 	"hub-mark": hubMark,
 	"hub-areas": hubDomainRows
@@ -1541,7 +1541,7 @@ const hubSlots = {
 	"hub-jobs": product.hub.jobs
 		.map(({ title, text, refs }) => {
 			const rows = refs.map(hubPick);
-			return `<li class="hub-job"><div><h3>${escapeHtml(title)}</h3><p>${hubCode(text)}</p></div><ol>${rows.map((row) => `<li><a href="#${hubId(row.ref)}">${hubFace(row)}<span>${escapeHtml(row.name)}</span></a></li>`).join("")}</ol><button type="button" class="copy btn-ghost" hidden data-copy="${escapeHtml(rows.map((row) => row.install).join("\n"))}">Copy ${rows.length} install commands</button></li>`;
+			return `<li class="hub-job"><div><h3>${escapeHtml(title)}</h3><p>${hubCode(text)}</p></div><ol>${rows.map((row) => `<li><a href="#${hubId(row.ref)}">${hubFace(row)}<span>${escapeHtml(row.kind === "extension" ? `${row.name} extension` : row.name)}</span></a></li>`).join("")}</ol><button type="button" class="copy btn-ghost" hidden data-copy="${escapeHtml(rows.map((row) => row.install).join("\n"))}">Copy ${rows.length} install commands</button></li>`;
 		})
 		.join(""),
 	"hub-facets": [

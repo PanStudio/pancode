@@ -590,7 +590,20 @@ html[data-theme="light"] {
 		}
 	}
 
-	/* The table of compare.html, which loads this file too. */
+	/* The parts of compare.html, which loads this file too. */
+	.compare-part {
+		display: grid;
+		grid-template-columns: 20% minmax(0, 1fr);
+		border-top: var(--rule);
+		padding-bottom: var(--space-5);
+	}
+	.compare-part h2 {
+		padding-top: var(--space-3);
+		padding-right: var(--space-4);
+	}
+	.compare-part .doc {
+		padding-block: var(--space-4) var(--space-7);
+	}
 	.compare-table {
 		margin-bottom: var(--space-7);
 		border-bottom: 0;
@@ -610,6 +623,7 @@ html[data-theme="light"] {
 		white-space: normal;
 	}
 	@media (max-width: 48rem) {
+		.compare-part,
 		.compare-table,
 		.compare-table :is(caption, tbody, tr, th, td) {
 			display: block;
