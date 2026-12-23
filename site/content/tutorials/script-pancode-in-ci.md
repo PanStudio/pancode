@@ -1,17 +1,11 @@
-Have `pancode run` write JSON to stdout, then let CI branch on its exit code. Give the job a timeout and a check to run after the edit.
-
-::: note Version scope
-The output contract is schema version 2, and `pancode schema run-result` prints its JSON Schema for the version you have installed.
-:::
-
 ::: needs
 - PanCode installed on the runner, with a model connection whose key comes from an environment variable.
 - A repository with a test command.
 - `jq`, to read the result.
 :::
 
-::: steps Build the job step by step
-### Preview the run without calling a model
+::: steps Build a job for a failing test
+### Preview the run
 
 `--dry-run` prints what the run would do and exits 0. It opens no session, calls no model, and runs no check.
 
@@ -22,9 +16,9 @@ pancode run --dry-run --output-format json \
   "Fix the failing parser test." | jq '.plan'
 ```
 
-The plan names the route, the tools the agent may use, the sandbox mode, the limits, and the checks. Put this in a pull request job to catch a bad flag before anything is spent. Check that `.plan.route.connection` is set.
+The plan names the route, the tools the agent may use, the sandbox mode, the limits, and the checks. Use the preview to catch a bad flag before spending anything. Check that `.plan.route.connection` is set.
 
-### Ask for one result document
+### Capture one JSON result
 
 `--output-format json` prints one `run_end` document on stdout when the run is over. Progress and notices go to stderr, so stdout is the document alone.
 
@@ -36,7 +30,7 @@ pancode run --output-format json \
 
 Use `--output-format stream-json` instead when another program should follow the run live. It prints one JSON event per line and ends with the same `run_end` document.
 
-### Bound the run
+### Limit time, calls and cost
 
 Each limit is a flag, and each one stops the run with its own cause code.
 
@@ -48,11 +42,11 @@ pancode run --output-format json \
   "Fix the failing parser test." > result.json
 ```
 
-`--max-requests` and `--max-tool-calls` cap the main agent's model requests and tool calls. `--max-cost-usd` caps priced spend, and `--require-priced` refuses the run when a route it could reach has no price. `--sandbox required` refuses to start on a runner with no OS sandbox.
+`--max-requests` and `--max-tool-calls` cap the main agent's model requests and tool calls. `--max-cost-usd` caps priced spend, and `--require-priced` refuses the run when a route it could reach has no price. Use a Linux or WSL 2 runner with working bubblewrap for `--sandbox required`. The run refuses to start without an OS sandbox.
 
 ### Make the job fail when the work is not finished
 
-By default a run that ends normally exits 0, whatever the agent says about its own work. Two flags turn an honest "not finished" into a failed job.
+A normal exit alone does not mean Panos fixed the test. Require the test to pass and reject work assessed as incomplete:
 
 ```sh
 pancode run --output-format json \
@@ -91,11 +85,12 @@ A mismatch gets one repair turn with no tools. If the answer still does not matc
 
 ### Read the result
 
-Branch on the exit code first, then read the fields you need.
+Check the exit code first. If you need the complete answer, check `answerDelivery` too: `delivered`, `truncated` or `none`. A complete answer and passing tests are separate conditions.
 
 ```sh
 jq -r '.outcome' result.json            # succeeded, failed, canceled, timed_out
 jq -r '.causes[].code' result.json      # why, most important first
+jq -r '.answerDelivery' result.json     # whether the full answer arrived
 jq -r '.result.text' result.json        # the answer
 jq '.verify.checks' result.json         # each --verify check and whether it passed
 jq '.usage.total' result.json           # tokens and cost
@@ -104,9 +99,19 @@ jq '.usage.total' result.json           # tokens and cost
 `causes` is empty on success. On a failure or a stop it lists every reason as a code, usually with a message. `-o answer.md` also writes the answer to a file when the run exits 0.
 :::
 
-::: result What you should see
-One JSON document on stdout, an exit code that matches its `exitCode` field, and a `causes` list that names the reason whenever that code is not 0.
+::: capture cast-headless-run
 :::
+
+## Retry a job without starting it twice
+
+Give the main run a unique `--idempotency-key <key>` with `--output-format json`. Retry the same request with the same key while PanCode still has its record. A different request with that key exits 2. To check progress without starting anything, use:
+
+```sh
+pancode run --status key:<key>
+pancode run --result handle:<handle>
+```
+
+Use the handle from the status response to read the result. Exit 75 means it is not ready. After the retention period (`--idempotency-ttl`, 24 hours by default), reusing the key can start a new run.
 
 ## Exit codes a job can branch on
 
@@ -118,14 +123,13 @@ One JSON document on stdout, an exit code that matches its `exitCode` field, and
 | `2` | A usage or setup error, before any model request | `empty_task`, `schema_unsupported`, `session_live` |
 | `3` | A request nobody could approve, with `--on-permission fail` | `permission_required` |
 | `4` | A limit stopped the run | `max_requests`, `max_tool_calls`, `max_cost_usd` |
+| `75` | A keyed run has no result yet | Check status again later |
 | `124` | `--timeout` expired | `deadline` |
 :::
 
-Retry on 124 or 4 only after you raise the limit, because the same run will stop at the same place. An exit of 2 is a mistake in the job itself, so fail fast and fix the command.
+## Put the job together
 
-## A GitHub Actions job
-
-This workflow installs PanCode, connects a model from a repository secret, previews the run, then runs it with limits. The job fails when the run does not finish the work.
+For GitHub Actions, replace `<model>` before running the workflow and store `ANTHROPIC_API_KEY` in repository secrets. Use a trusted checkout with `npm test` ready to run. The examples above show separate flag choices. This job combines them in one request.
 
 ```yaml
 name: agent-fix
@@ -139,6 +143,8 @@ jobs:
       ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
     steps:
       - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
 
       - name: Install PanCode
         run: |
@@ -160,39 +166,18 @@ jobs:
       - name: Run
         run: |
           pancode run --output-format json \
-            --max-requests 40 --max-cost-usd 2 --timeout 15m \
+            --max-requests 40 --max-cost-usd 2 --require-priced --timeout 15m \
             --verify "npm test" --fail-on-verify --exit-code \
             "Fix the failing parser test." > result.json
 
       - name: Report
-        if: always()
+        if: always() && hashFiles('result.json') != ''
         run: |
           jq -r '"outcome: \(.outcome)", "causes: \([.causes[].code] | join(", "))"' result.json
-          jq -r '.result.text' result.json >> "$GITHUB_STEP_SUMMARY"
+          jq -r '.answerDelivery' result.json     # whether the full answer arrived
+jq -r '.result.text' result.json >> "$GITHUB_STEP_SUMMARY"
 ```
 
-Replace `<model>` with a model id from `pancode models --connection ci`. The key stays in the secret: `--api-key-env` names the variable, and PanCode reads it when it calls the model. If the installer put the launcher somewhere else, `command -v pancode` after the install step shows where.
+`--api-key-env` names the environment variable, not the key. In a headless job, PanCode denies metered calls by default. Only enable `safety.meteredCalls` in the runner's user settings if it may spend on this API. Project settings cannot grant that permission.
 
-Because `pancode run` runs headless with no operator to answer prompts, metered pay-per-token routes such as an API key are denied by default. The `pancode config set safety.meteredCalls allow --scope user` command above enables metered calls in the runner's user `settings.yaml`; project settings cannot enable it.
-
-## Limits to know
-
-A headless run has no one to ask. Requests that would need approval are denied, and the turn goes on without them unless you pass `--on-permission fail`.
-
-Metered pay-per-token routes require `safety.meteredCalls: allow` in user settings for headless runs. In interactive sessions at the default `ask` policy, **Allow once** covers one request or worker attempt while **Allow for this session** approves that connection for the session; headless runs deny them.
-
-Subscription seats are not metered, and local-native runtimes or declared free routes are exempt unless the connection declares positive pricing rates.
-
-`--max-cost-usd` bounds priced routes only. On a route with no price, stderr says the cap cannot bound it, and `--require-priced` turns that into a refusal.
-
-Pass the task as an argument. `run` reads stdin only when you pass `-`, so a pipe into `run` without it is ignored.
-
-## Next
-
-[Run it unattended within limits](/tutorials/run-it-unattended-within-limits.html) covers read-only runs, yolo, and scheduled turns. The [exit codes and output guide](/docs/guide/exit-codes-and-output.html) lists every field and cause.
-
-::: next
-- [Run it unattended within limits](/tutorials/run-it-unattended-within-limits.html)
-- [Automate with pancode run](/docs/guide/exit-codes-and-output.html)
-- [How accounting works](/research/accounting.html)
-:::
+Use `--on-permission fail` to stop on a request nobody can approve. Otherwise Panos can continue without that call. Run `pancode schema run-result` for the full output schema.

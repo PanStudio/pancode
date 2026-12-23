@@ -1,16 +1,10 @@
-Start with `/usage` for the current session. To investigate a stopped worker, use its run ID to read the local journal and inspect its final result.
-
-::: note Version scope
-Costs are shown with their provenance: a measured figure, an estimate, and an unknown value stay separate. An unknown stays unknown rather than becoming zero.
-:::
-
 ::: needs
 - PanCode installed, and at least one finished session in a repository.
 - The session id, which the exit summary prints. `/resume` also lists them.
 :::
 
-::: steps Read the cost and the record
-### Read it in the session
+::: steps Trace a session
+### Compare usage with your limit
 
 ```text
 /usage
@@ -23,7 +17,10 @@ Costs are shown with their provenance: a measured figure, an estimate, and an un
 
 By default, PanCode refreshes a hosted provider's prompt cache while a turn waits on its own tools, such as an attached worker, so the cache does not expire mid-turn. Each refresh is itself a request to the provider. Set `chat.cacheKeepalive: false` to turn it off.
 
-### Read it from the shell
+::: capture tui-usage
+:::
+
+### Break down cost by model
 
 ```sh
 pancode telemetry inspect <session>
@@ -42,18 +39,22 @@ pancode telemetry timeline <session>
 pancode telemetry explain <ref>
 ```
 
-`explain` shows how a figure was derived. `--run <run-id>` points `inspect` and `cost` at one worker run instead of a session.
+`explain` shows how PanCode calculated a cost. An estimate is not a bill, and an unknown cost is not zero. `--run <run-id>` points `inspect` and `cost` at one worker run instead of a session.
 
-### Check a record
+### Check a worker record
 
 ```sh
 pancode telemetry verify <session>
 pancode telemetry verify --run <run-id>
 ```
 
-A sealed scope directory is self-contained, so you can copy it and verify it on another machine. `verify` checks journal segments, objects, and seals.
+`verify` checks whether the journal is internally consistent. It cannot tell you who wrote it or whether the change works. For the attempts, checks, review and eventual merge, use the worker's run ID:
 
-### Share it deliberately
+```sh
+pancode evidence inspect <runId> --json
+```
+
+### Preview an archive before sharing
 
 ```sh
 pancode telemetry share --session <id> --profile content-free --dry-run
@@ -64,10 +65,6 @@ Without `--send`, `share` writes an archive and uploads nothing. `content-free` 
 :::
 
 ::: capture cli-telemetry-session
-:::
-
-::: result What you should see
-Figures labelled by provenance, and a `verify` result that names any gap. A clean verify shows the journals are internally consistent. The chain is unsigned, so it does not show who wrote them, and it says nothing about whether the work was correct.
 :::
 
 ## Guard pay-per-token spend
@@ -81,16 +78,3 @@ Subscription seats are not metered, and local-native runtimes or declared free r
 `telemetry.mode` defaults to `standard`, which keeps accountability and operational records without prompt content. `research` mode, `telemetry.research.content: true`, and `pancode telemetry consent` for the workspace are all required before prompts and request bodies are kept. Consent is stored in your own state directory, keyed by the workspace's real path, so a file committed to a repository cannot grant it.
 
 `pancode telemetry prune` is a dry run unless you pass `--apply`.
-
-::: limits Boundaries
-- Figures depend on what the provider reports. Calls with unknown usage are counted separately.
-- Quota rows are what a provider account reports, shared across sessions, and are separate from session spend.
-- `pancode usage report` is experimental.
-:::
-
-::: next
-- [Keep a long coding task on track](/tutorials/keep-long-coding-tasks-on-track.html)
-- [Run it unattended within limits](/tutorials/run-it-unattended-within-limits.html)
-- [Check your installation](/docs/guide/doctor.html)
-- [How accounting works](/research/accounting.html)
-:::

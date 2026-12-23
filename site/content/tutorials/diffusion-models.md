@@ -1,16 +1,11 @@
-In terminal chat, Mercury revises a rough answer in passes rather than appending one token at a time. You can assign Mercury to a worker too; worker runs receive ordinary text, not the interactive refinement display.
-
-::: note Version scope
-The frame-by-frame display exists only in the terminal, and diffusion models are less tested on long agentic work than the models most people use.
-:::
-
 ::: needs
 - An Inception account and API key, exported as `INCEPTION_API_KEY`.
 - Permission to send this project's code to that provider.
 - PanCode in the terminal, if you want to watch the answer refine.
 :::
 
-## Connect Mercury
+::: steps Try a diffusion model in chat and on a worker
+### Add a diffusion connection
 
 Run guided setup:
 
@@ -30,27 +25,22 @@ pancode configure --id mercury --runtime inception --model mercury-3 --api-key-e
 
 The runtime lists `mercury-3`, its default, `mercury-2.5`, `mercury-2`, and `mercury-edit-2`. Setup checks the model you name against the provider's model list and refuses one that is not on it unless you pass `--force`. `mercury-decide` answers typed decisions for System One (`routes.decide`) only and cannot be a chat model.
 
-## What you see
+::: capture cli-diffusion-mercury
+:::
 
-In the terminal, each update from the model carries the whole answer so far. PanCode replaces the visible text on every frame instead of appending to it, and dims the part that is still changing. There is no progress gauge.
+### Try a short request
+
+Start `pancode`, select the connection in `/model` and ask Panos to explain one function. In the terminal, each update from the model carries the whole answer so far. PanCode replaces the visible text on every frame instead of appending to it, and dims the part that is still changing. There is no progress gauge.
 
 Tool calls, permission cards, `/views`, and run records work as they do with any chat model. Headless runs, workers, the web app, and editors connected over ACP receive an ordinary stream of text.
 
-## Where it fits
+### Assign the connection to a worker
 
-A quick whole-answer model suits short, bounded requests: a commit message, an explanation of one function, a first draft to compare. `/draft` uses the active chat model, so with Mercury active it returns several candidates quickly. You can also keep another model for conversation and route selected workers to the Mercury connection.
-
-Try it on a task you can check before trusting it with a long one. This page makes no speed or quality claim; measure both on your own repository.
+Open `/routes` and choose a worker job instead of **Main chat**. You can keep your current chat model while the worker uses the new connection. Check the result in `/views`.
+:::
 
 ::: limits
 - Mercury runs without a thinking level. For `mercury-2.5`, `mercury-2` and `mercury-edit-2`, PanCode pins the provider's fastest reasoning setting, because their default spends the output budget on hidden reasoning and can return an empty answer. `mercury-3` needs no pin.
 - A provider content-filter refusal is shown as a refusal and does not count as a failed connection, so filtered workers do not take the connection out of rotation.
 - Inception is a cloud provider. Input you send leaves your machine, and usage is billed by Inception.
-:::
-
-::: next
-- [Choose a model for your project](/tutorials/choose-model-for-your-project.html)
-- [Connection guide](/docs/guide/configuration-and-connections.html)
-- [Bring a fast decision model with System One](/research/system-one-decisions.html)
-- [How the drivers work](/research/drivers.html)
 :::

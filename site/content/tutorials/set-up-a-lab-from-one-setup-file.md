@@ -1,4 +1,4 @@
-Share one YAML file with the gateway address and model names. Each person reviews where their prompts will go before importing it. The file can name a credential source; it cannot contain a key or grant permissions.
+The setup file can name a credential source. It cannot contain a key or grant permissions.
 
 ::: needs
 - An OpenAI-compatible model gateway your members can reach, here `https://llm.lab.example.org/v1`.
@@ -6,7 +6,8 @@ Share one YAML file with the gateway address and model names. Each person review
 - An `https` address or a shared path where you can publish the file.
 :::
 
-## Write the setup file
+::: steps Prepare and test the team settings
+### Write the setup file
 
 ```yaml title=lab-pancode.yaml
 notes: "Lab gateway. Ask #research-computing for a key; export it as LAB_API_KEY."
@@ -23,50 +24,17 @@ fleet: { connection: lab, model: gpt-oss-120b }
 
 `connections` lists the model endpoints. `chat` and `fleet` choose which connection the main session and its workers use. `notes` is shown to the member before they confirm, so use it to say how to get a key.
 
-## Know what the file may carry
+### Know what the file may carry
 
-A setup file may hold only `connections`, `chat`, `fleet` and `notes`. A connection may hold only `id`, `runtime`, `url`, `defaultModel`, `wireModels`, `capabilities`, `pricing` and `auth`, and `auth` only names an environment variable (`apiKeyEnvVar`) or an OAuth profile. Anything else refuses the whole file. A literal key is the usual mistake:
+Use only `connections`, `chat`, `fleet` and `notes`. For authentication, name an environment variable in `apiKeyEnvVar` or an OAuth profile. A literal `auth.apiKey`, custom headers or safety settings cause PanCode to reject the entire file without changing anything.
 
-```yaml title=bad.yaml
-connections:
-  - id: lab2
-    runtime: openai-compat
-    url: https://x/v1
-    auth: { apiKey: sk-123 }
-```
-
-::: result What you should see
-`error: setup file refused; nothing changed:` followed by `connections[0].auth.apiKey is not allowed in a setup file`, and exit code 1.
-:::
-
-The same rule refuses request headers and safety settings, so a member never has to read a setup file for hidden permissions.
-
-## Try it on your own account first
+### Try it on your own account first
 
 ```sh
 pancode configure --import lab-pancode.yaml
 ```
 
-In a terminal, the command prints what the file will change and asks `Apply these changes? [y/N]`. Answer `n` and nothing changes. `--yes` applies without asking. With `--yes`, and no `LAB_API_KEY` exported yet, the import printed:
-
-::: result What you should see
-```text
-Setup file lab-pancode.yaml will:
-Lab gateway. Ask #research-computing for a key; export it as LAB_API_KEY.
-
-  add connection lab (openai-compat)
-    prompts go to https://llm.lab.example.org/v1
-    model gpt-oss-120b; key from $LAB_API_KEY
-  chat uses lab / gpt-oss-120b
-  fleet uses lab / gpt-oss-120b
-Imported 1 connection.
-  connection lab reads its key from $LAB_API_KEY, which is not set in this shell.
-```
-:::
-
-After `Imported`, each connection gets one line: `lab: ready`, or what is still missing, as here.
-
-A plain `http` address to anything other than this machine or a private network address adds a warning that prompts and keys cross the network unencrypted.
+In a terminal, the command prints what the file will change and asks `Apply these changes? [y/N]`. Answer `n` and nothing changes. `--yes` applies without asking. A plain `http` address to anything other than this machine or a private network address adds a warning that prompts and keys cross the network unencrypted.
 
 Importing saves the settings without sending a request to the model. Check the route yourself:
 
@@ -78,9 +46,13 @@ pancode connections --probe --connection lab
 
 The `chat` row of `doctor` should end in `endpoint reachable`, and the probe's `health` column should not read `down`.
 
-## Publish it
+::: capture cli-lab-import
+:::
 
-Put the file at an `https` address or a path members can read. A fetched file must be `https` all the way, a redirect to anything else is refused, and the file may be at most 64 KiB.
+### Publish it
+
+Put the file at an `https` address or a path members can read. Keep the file under 64 KiB. PanCode requires HTTPS for the download and every redirect.
+:::
 
 ## What a member sees
 
@@ -97,16 +69,3 @@ Importing the same file again prints `Setup file already imported; nothing chang
 ## Change the file later
 
 If you change the settings of a connection a member already has, their import is refused with `lab already saved with different settings; nothing changed.` and the command to rerun with `--replace`. Tell members when you change it. A new connection id imports without `--replace`.
-
-::: limits
-- Importing does not test the model. Members should run `pancode doctor` after setting their key.
-- The file cannot hand out keys. Each member still gets a key and exports it in their shell.
-- A member can change their route afterwards with `/model` or `pancode configure`; the file is not enforced.
-:::
-
-::: next
-- [Connect PanCode on an HPC login node](/docs/guide/hpc-clusters.html)
-- [Configuration and connections](/docs/guide/configuration-and-connections.html)
-- [Run on a local model](/tutorials/run-on-a-local-model.html)
-- [How the drivers work](/research/drivers.html)
-:::

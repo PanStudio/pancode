@@ -11,7 +11,7 @@
 | `pancode --resume` | Pick an earlier session to reopen; `--continue` opens the latest |
 | `pancode session history` | List saved sessions from the shell |
 | `pancode config get <path>` | Read one setting; `config set` and `config unset` change it |
-| `pancode gui --open` | Open the local desktop alpha |
+| `pancode gui --open` | Open the web workspace on this machine |
 
 For a single task without the interactive interface:
 
@@ -27,8 +27,10 @@ pancode run --read-only --cwd /path/to/project "Explain this project's test setu
 | --- | --- |
 | `/help` | Commands and effective keybindings |
 | `/tour` | Replay the four-step onboarding tour (`Meet Panos`, `Models and routes`, `Approvals`, `Where to go next`; interactive terminal only) |
-| `/model` | Model picker; apply to this session, thread, project, or user scope |
-| `/routes` | Open the routes table (press `u` to preview `routeSets` descriptions, key models, and shadowed overrides), or `/routes use <set>` |
+| `/model` | Choose a chat model. Press `s` to assign it to other jobs too |
+| `/routes` | Open **Who does what**. Use **Tab** for this session, this folder or everywhere. `/routes use <set>` changes the active Setup for this session |
+| `/arena` | Give several models the same task and compare their changes without seeing their names |
+| `/climb` | Improve a number your check prints, starting each round from the last winner |
 | `/cwd` | Change working folder; completes folders from the opt-in Home map (`context.homeMap.enabled`) |
 | `/settings` | Settings, grouped by area |
 | `/config` | Connections in Settings; **Add a connection** runs setup inside the session |
@@ -64,7 +66,7 @@ Alt+letter runs a PanCode action, and **Ctrl+G** then the same letter runs it in
 | Alt+Q | Open the queue to reorder, edit, or remove waiting messages; `a` puts them all back in the draft |
 | Alt+M | Open the model picker |
 | Alt+L | Open PanHub |
-| Ctrl+Shift+B | Toggle the native vertical left sidebar in the PanCode window |
+| Ctrl+Shift+B | Show or hide the sidebar in the PanCode window |
 | Alt+I | Open the Panes & Tabs manager in the PanCode window |
 | Ctrl+click | Open OSC 8 hyperlinks and plain `http://`/`https://` URLs in fullscreen chat (rejoins wrapped URLs; refuses unsafe schemes) |
 | Alt+O | Cycle the output detail level |
@@ -73,7 +75,7 @@ Alt+letter runs a PanCode action, and **Ctrl+G** then the same letter runs it in
 
 Ctrl+C closes an active overlay or cancels a running turn. When idle with no queued messages, two presses within 3 seconds exit; the first press keeps your draft.
 
-Messages sent during a busy turn appear right away in a transient queued preview tail (`You · sending`, `You · queued · steer`, `You · queued · later`, `You · queued · held`) without splitting the active reply. In the queue (**Alt+Q**), `t` switches between the next pause and end of turn.
+To change when a queued message arrives, open the queue with **Alt+Q**. Press `t` to switch between the next pause and the end of the turn.
 
 For an immediate course correction, type it in the composer and press **Alt+S** (or **Ctrl+G s**). Work already completed remains in the session record.
 

@@ -1,18 +1,12 @@
-Use `pancode run` for a task you want to leave running. Set a time limit and a spending ceiling before you start. For a question that needs no edits, add `--read-only`.
-
-::: note Version scope
-A headless run has no one to ask: it denies whatever the safety judge does not allow, and `ask_user` is not available.
-:::
-
 ::: needs
 - PanCode installed, with a connected model.
 - A Git repository, and a task you can state completely in one prompt.
 :::
 
-::: steps Hand it work and walk away
+::: steps Choose limits for the job
 ### Put your decisions in the prompt
 
-The judge reads only your prompt in a headless run, so name the actions the job needs:
+Name the actions you want the safety judge to allow. For example, authorize a local commit but not a push:
 
 ```sh
 pancode run --max-cost-usd 2 --timeout 30m \
@@ -25,7 +19,10 @@ pancode run --max-cost-usd 2 --timeout 30m \
 
 Headless runs deny metered pay-per-token calls by default because `safety.meteredCalls` defaults to `ask` and no interactive operator is present. Set `safety.meteredCalls: allow` in user `settings.yaml` (project settings are ignored) when unattended runs should use a metered API route.
 
-### Ask a question that cannot change anything
+::: capture cast-headless-run
+:::
+
+### Prevent workspace edits
 
 ```sh
 pancode run --read-only "Which modules have no tests? Report paths."
@@ -45,7 +42,7 @@ When you want only the result, `--output-format json` prints that `run_end` docu
 
 Continue later with `--continue` or `--resume <id>`. Add `--fork` to branch a new session and leave the original as it was.
 
-### Walk away from an open session
+### Check missed approvals
 
 In the terminal, an unanswered approval card is denied after `safety.unattendedAfterMs` (5 minutes by default) and the turn continues. An unanswered question closes with no answer and no option picked. Any key stops the countdown. When you return, `/decisions` shows what happened, and the exit summary counts it on an `Unattended` line.
 
@@ -61,7 +58,7 @@ A bare `/loop` lists the jobs, and `/loop pause`, `/loop resume` or `/loop cance
 :::
 
 ::: result What you should see
-A finished turn with its exit code, not a parked prompt. An exit of 4 means a limit such as the cost ceiling stopped it. `pancode telemetry why-stopped <session>` explains a stop afterward.
+Exit 4 means a limit such as the cost ceiling stopped it. `pancode telemetry why-stopped <session>` explains a stop afterward.
 :::
 
 ## Read how a run ended
@@ -70,24 +67,7 @@ Stderr names the session and prints an `observed:` line that counts tool calls, 
 
 When `--max-cost-usd` meets a route with no price, stderr says the cap cannot bound it; declare `connections[].pricing` to fix that.
 
-In a separate run, Claude Haiku 5.5 on the `anthropic-max` route fixed the parser by splitting each line at the first `=`. It ran the test check, committed on the branch and pushed nothing.
-
-That route carries a price estimate, so `--max-cost-usd` could bound it and stderr printed no unpriced-route notice. Stderr read:
-
-```text
-pancode run: session n5iuvnc76u7o
-pancode run: observed: 8 tool calls, 0 refused · 1 write · checks passed: npm run test, git status
-```
-
-On a route with no price, such as a gateway connection without `connections[].pricing`, the same command first prints `pancode run: --max-cost-usd does not bound unpriced routes: <connection>/<model>; declare connections[].pricing to bound them`.
-
-The `run_end` frame of the third step has this shape. `causes` is empty on success and lists every reason, most important first, when the run failed or was stopped:
-
-```json
-{"type":"run_end","schemaVersion":2,"mode":"main","sessionId":"<id>","exitCode":0,"outcome":"succeeded","causes":[],"result":{"text":"<answer>","artifacts":[]}}
-```
-
-The real frame carries more fields, such as usage, timings, and tool counts. `pancode schema run-result` prints the full JSON Schema.
+`pancode schema run-result` prints the complete schema. Use `answerDelivery` to check whether a main run delivered the full answer, even if `outcome` says `succeeded`.
 
 ::: compare
 | Exit | What it means |
@@ -111,15 +91,6 @@ The real frame carries more fields, such as usage, timings, and tool counts. `pa
 | A recurring check | `/loop` in an open session | Pause or stop it; needs the session to stay open |
 :::
 
-::: limits Boundaries
-- A contained command starts without credential variables and cannot open secret files. Explicit `unsandboxed: true` reruns are excluded from safety-judge review and require interactive operator approval or an operator-approved session scope, so headless runs deny them. At unconfined `yolo`, commands run unsandboxed regardless of `safety.sandbox`.
-- `yolo` does not carry over from `settings.yaml` to a headless run. It comes only from that run's own `--autonomy yolo`, and it exits 2 as root outside a detected container.
-- Metered pay-per-token routes are denied headless unless user settings set `safety.meteredCalls: allow`. Subscription seats are not metered, and local-native runtimes or declared free routes are exempt unless the connection declares positive pricing rates.
-:::
-
-::: next
-- [Let PanCode work without watching every call](/tutorials/let-it-work-with-containment-and-rewind.html)
-- [Report a problem without leaking your machine](/tutorials/report-a-problem-without-leaking-your-machine.html)
-- [Commands and shortcuts](/docs/guide/commands-and-modes.html)
-- [How protection works](/research/protection.html)
+::: note Headless permissions
+`pancode run` does not inherit `yolo` from user settings. It requires `--autonomy yolo` on that run and exits 2 as root outside a detected container. For a command that needs your approval, switch to an interactive session.
 :::

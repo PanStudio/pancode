@@ -83,14 +83,34 @@ const articles = collections.flatMap((collection) =>
 		folder: item.draft ? "content/drafts" : `content/${collection.id}`,
 	})),
 );
-// Each article names the guides it puts into practice; every guide page lists
-// those articles at its end, so a guide links back to its worked examples.
+// Follow the entry page's eight steps, then the remaining rows of its grouped catalogs.
+function readingOrder(items, group, key, featured) {
+	const groups = [...new Set(items.map((item) => item[group]))];
+	const catalog = groups.flatMap((name) => items.filter((item) => item[group] === name));
+	const order = new Set([...featured, ...catalog.map((item) => item[key])]);
+	return [...order].map((id) => items.find((item) => item[key] === id));
+}
+const guideOrder = readingOrder(
+	index,
+	"group",
+	"path",
+	steps.flatMap((step) => step.guides),
+);
+const tutorialOrder = readingOrder(
+	articles.filter((item) => item.collection.id === "tutorials" && !item.draft),
+	"category",
+	"slug",
+	steps.flatMap((step) => step.tutorials),
+);
 const related = new Map();
-for (const item of articles)
+for (const item of [...tutorialOrder, ...articles.filter((item) => item.collection.id === "research")]) {
+	const step = item.collection.id === "tutorials" && steps.find((step) => step.tutorials.includes(item.slug));
+	if (step) item.guides = [...new Set([...step.guides, ...item.guides])];
 	for (const path of item.guides ?? []) {
 		if (!index.some((doc) => doc.path === path)) throw new Error(`Article ${item.slug} names an unknown guide: ${path}`);
 		related.set(path, [...(related.get(path) ?? []), item]);
 	}
+}
 for (const [id, item] of Object.entries(captures)) {
 	for (const key of ["image", "original", "alt", "caption", "label", "interface", "version", "capturedAt", "source"])
 		if (!item[key]) throw new Error(`Capture ${id} is missing ${key}.`);
@@ -666,8 +686,7 @@ function directiveBody(lines, start) {
 	return inner;
 }
 // Guide directives: a line `::: name arguments` opens a block and `:::`
-// closes it. The body is Markdown. Directives compose the product's existing
-// vocabulary (eyebrows, copper step numbers, rules, captures) into a guide.
+// closes it. The body is Markdown and may include other directives.
 function directives(markdown, render) {
 	const lines = markdown.split("\n");
 	let html = "";
@@ -716,18 +735,12 @@ function guideDiagram(id) {
 	if (!item) throw new Error(`Unknown guide diagram: ${id}`);
 	const nodes = item.stages
 		.map(
-			(stage) =>
-				`<li class="guide-node">${stage.via ? `<p class="guide-via">${escapeHtml(stage.via)}</p>` : ""}${stage.place ? `<p class="eyebrow">${escapeHtml(stage.place)}</p>` : ""}<h3 class="guide-node-label">${escapeHtml(stage.label)}</h3>${stage.body ? `<p>${escapeHtml(stage.body)}</p>` : ""}</li>`,
+			(stage) => `<li class="guide-node"><strong>${escapeHtml(stage.label)}</strong><p>${escapeHtml(stage.body)}</p></li>`,
 		)
 		.join("");
 	return `<figure class="guide-diagram guide-diagram-${escapeHtml(item.type)}"><p class="eyebrow"><span class="chapter">${escapeHtml(item.title)}</span></p><ol class="guide-flow">${nodes}</ol><figcaption class="caption">${escapeHtml(item.caption)}</figcaption></figure>`;
 }
 function directive(name, args, inner, render) {
-	const plain = (text) =>
-		text
-			.replace(/[*_`>]/g, "")
-			.replace(/\s+/g, " ")
-			.trim();
 	switch (name) {
 		case "needs":
 			return `<section class="guide-needs">${render(`## ${args || "Before you start"}\n\n${inner}`)}</section>`;
@@ -738,8 +751,10 @@ function directive(name, args, inner, render) {
 			// A titled steps group opens its own section, so the contents list and its tracker reach the steps.
 			return `${args ? render(`## ${args}`) : ""}<ol class="guide-steps">${steps.map((step, index) => `<li class="guide-step"><span class="step-number" aria-hidden="true">${index + 1}</span><div>${step}</div></li>`).join("")}</ol>`;
 		}
-		case "prompt":
-			return `<figure class="guide-prompt"><figcaption class="eyebrow"><span class="chapter">${escapeHtml(args || "Ask PanCode")}</span></figcaption><blockquote>${render(inner)}</blockquote><button type="button" class="copy" data-copy="${escapeHtml(plain(inner))}" aria-label="Copy the request">Copy</button></figure>`;
+		case "prompt": {
+			const request = render(inner);
+			return `<figure class="guide-prompt"><figcaption class="eyebrow">${escapeHtml(args || "Ask Panos")}</figcaption><blockquote>${request}</blockquote><button type="button" class="copy" data-copy="${escapeHtml(plainText(request))}" aria-label="Copy the request" hidden>Copy</button></figure>`;
+		}
 		case "result":
 			return `<section class="guide-result"><p class="eyebrow"><span class="chapter">${escapeHtml(args || "What you should see")}</span></p>${render(inner)}</section>`;
 		case "limits":
@@ -768,7 +783,7 @@ function directive(name, args, inner, render) {
 					if (!id) throw new Error("Each tab in a tabs directive starts with a ### heading");
 					const text = label.replace(/<[^>]+>/g, "");
 					const windows = /^Windows\b|PowerShell|CMD/.test(text) ? ' data-tab-platform="windows"' : "";
-					return `<div class="tab-panel" id="tab-${id}" data-tab="${escapeHtml(text)}"${windows}>${panel.replace("<h3 ", '<h3 class="tab-label" ')}</div>`;
+					return `<div class="tab-panel" id="tab-${id}" data-tab="${escapeHtml(text)}"${windows}>${panel.replace("<h3 ", '<p class="tab-label" ').replace("</h3>", "</p>")}</div>`;
 				})
 				.join("")}</div>`;
 		}
@@ -831,7 +846,9 @@ function renderMarkdown(markdown, sourcePath, guide = false) {
 				language
 			] ??
 			"";
-		return `<pre${label ? ` data-label="${escapeHtml(label)}"` : ""}><code${language ? ` class="language-${escapeHtml(language)}"` : ""}>${escapeHtml(text)}</code></pre>\n`;
+		const command = ["sh", "bash", "bat", "powershell"].includes(language);
+		const caption = label ? `<p class="code-label">${escapeHtml(label)}</p>` : "";
+		return `<div class="code-block${command ? " shell-example" : ""}">${caption}<pre tabindex="0"><code${language ? ` class="language-${escapeHtml(language)}"` : ""}>${escapeHtml(text)}</code></pre></div>\n`;
 	};
 	let table = 0;
 	const render = (text) => marked.parse(text, { gfm: true, renderer });
@@ -959,6 +976,7 @@ await writeFile(
 	minifyCss(`${await read("css/landing-blocks.css")}\n${await read("css/landing.css")}`),
 );
 await writeFile(join(out, "css/art.css"), minifyCss(await read("css/art.css")));
+await writeFile(join(out, "css/article.css"), minifyCss(await read("css/article.css")));
 await writeFile(join(out, "css/docs-home.css"), minifyCss(await read("css/docs-home.css")));
 await mkdir(join(out, "js"));
 for (const name of [
@@ -1003,6 +1021,24 @@ await writePage(
 	{ sources: ["privacy.html", "product.json"] },
 );
 
+function articleContents(html) {
+	const links = [];
+	// Include the steps under their section, but not incidental subheadings or picture labels.
+	for (const [, number, id, title] of html.matchAll(
+		/(?:<h2|<span class="step-number" aria-hidden="true">(\d+)<\/span><div><h3) id="([^"]+)"[^>]*>(.*?)<\/h[23]>/gs,
+	)) {
+		const step = number ? `<span>${number}.</span> ` : "";
+		links.push(`<a href="#${id}"${number ? ' class="toc-step"' : ""}>${step}${escapeHtml(plainText(title))}</a>`);
+	}
+	const toc = links.join("\n");
+	return {
+		desktop: toc ? `<h2>On this page</h2>${toc}` : "",
+		mobile: toc ? `<details class="doc-toc-mobile"><summary>On this page</summary>${toc}</details>` : "",
+	};
+}
+function nextArticle(label, url, title) {
+	return `<nav class="article-next" aria-label="${label}"><span>${label}</span><a rel="next" href="${url}">${escapeHtml(title)}</a></nav>`;
+}
 const groups = [...new Set(index.map((item) => item.group))];
 let entry = await read("docs-home.html");
 const entrySlots = docsHome({
@@ -1024,23 +1060,23 @@ await writePage("/docs.html", entry, "", "", "WebPage", {
 	sources: ["docs-home.html", "content/steps.json", "content/index.json", "content/tutorials.json"],
 });
 const template = await read("docs.html");
-for (const item of index) {
+for (const [position, item] of guideOrder.entries()) {
 	const entry = manifest.files.find((file) => file.path === item.path);
 	const markdown = await read(`content/docs/${item.path}`);
 	if (createHash("sha256").update(markdown).digest("hex") !== entry?.sha256)
 		throw new Error(`Documentation hash mismatch: ${item.path}`);
-	const examples = (related.get(item.path) ?? []).filter((article) => !article.draft);
+	const examples = related.get(item.path) ?? [];
 	const kinds = [...new Set(examples.map((article) => article.collection.label.toLowerCase()))].join(" and ");
 	const relatedBlock = examples.length
 		? `\n\n## Related ${kinds}\n\n::: next Related ${kinds}\n${examples.map((article) => `- [${article.title}](${article.url})`).join("\n")}\n:::\n`
 		: "";
 	const rendered = renderMarkdown(markdown + relatedBlock, item.source, true);
-	const headings = [...rendered.matchAll(/<h2 id="([^"]+)"[^>]*>([\s\S]*?)<\/h2>/g)];
-	const toc = headings.map(([, id, text]) => `<a href="#${id}">${text.replace(/<[^>]+>/g, "")}</a>`).join("\n");
+	const toc = articleContents(rendered);
+	const next = guideOrder[position + 1];
 	const nav = groups
 		.map(
 			(group) =>
-				`<details class="doc-nav-group"${group === item.group || group === "Start" ? " open" : ""}><summary>${escapeHtml(group)}</summary>${index
+				`<details class="doc-nav-group"${group === item.group ? " open" : ""}><summary>${escapeHtml(group)}</summary>${index
 					.filter((doc) => doc.group === group)
 					.map(
 						(doc) =>
@@ -1051,16 +1087,17 @@ for (const item of index) {
 		.join("\n");
 	// The guide's own h1 and its first paragraph open the article; the mobile contents follow them.
 	const intro = rendered.match(/^\s*<h1\b[\s\S]*?<\/h1>\s*(?:<p>[\s\S]*?<\/p>)?/)?.[0] ?? "";
-	const tocMobile = toc ? `<details class="doc-toc-mobile"><summary>On this page</summary>${toc}</details>` : "";
 	const slots = {
 		"doc-nav": nav,
-		"doc-group": escapeHtml(item.group),
+		"doc-next": next
+			? nextArticle("Next guide", docUrl(next.path), next.title)
+			: nextArticle("Tutorials", "/docs.html#tutorials", "Choose a tutorial"),
 		"doc-intro": intro,
-		"doc-toc-mobile": tocMobile,
+		"doc-toc-mobile": toc.mobile,
 		"doc-body": rendered.slice(intro.length),
 		"doc-source": `${repository}/blob/${ref}/${item.source}`,
 		"doc-path": escapeHtml(item.path),
-		"doc-toc": toc ? `<h2>On this page</h2>${toc}` : "",
+		"doc-toc": toc.desktop,
 		"source-tree": `${repository}/tree/${ref}`,
 		"source-version": escapeHtml(source.version),
 		"source-ref": escapeHtml(source.ref),
@@ -1153,63 +1190,56 @@ for (const item of articles) {
 	const folder = item.folder;
 	const markdown = await read(`${folder}/${item.source}`);
 	const content = renderMarkdown(markdown, `site/${folder}/${item.source}`, true);
-	const headings = [...content.matchAll(/<h2 id="([^"]+)"[^>]*>([\s\S]*?)<\/h2>/g)];
-	const toc = headings.map(([, id, text]) => `<a href="#${id}">${text.replace(/<[^>]+>/g, "")}</a>`).join("\n");
+	const guides = guideOrder.filter((guide) => item.guides?.includes(guide.path));
+	const guideLinks = guides.map((guide) => `<li><a href="${docUrl(guide.path)}">${escapeHtml(guide.title)}</a></li>`);
+	const references = guideLinks.length
+		? `<h2 id="related-guides">Related guides</h2><nav class="guide-next" aria-label="Related guides"><ul>${guideLinks.join("")}</ul></nav>`
+		: "";
+	const toc = articleContents(content + references);
 	const facts = [
 		["Written for", `v${item.versionScope ?? product.version}`],
 		[
 			"Works in",
-			(item.interfaces ?? (item.collection.id === "research" ? ["Terminal"] : ["Terminal", "Desktop alpha"])).join(" · "),
+			(item.interfaces ?? (item.collection.id === "research" ? ["Terminal"] : ["Terminal", "Web"])).join(", "),
 		],
 		["Basis", item.basis ?? "Documented workflow"],
 	]
 		.map(([label, value]) => `<div><dt class="eyebrow">${label}</dt><dd>${escapeHtml(value)}</dd></div>`)
 		.join("")
 		.concat("<!-- updated-fact -->");
-	// The cover sits in the guide's end matter, so it loads lazily like any capture below the fold.
-	const cover = item.cover
-		? captureFigure(item.cover)
-				.replace('class="guide-capture"', 'class="guide-capture guide-cover"')
-				.replace(
-					' loading="lazy"',
-					' sizes="(max-width: 600px) calc(100vw - 40px), (max-width: 1100px) calc(100vw - 64px), min(1248px, calc(100vw - 96px))" loading="lazy"',
-				)
-		: item.image
-			? `<img class="cover" src="${escapeHtml(item.image)}" width="${item.width}" height="${item.height}" alt="${escapeHtml(item.alt)}" />`
+	// Registered covers illustrate the relevant step inline; older drafts may only have an image.
+	const cover =
+		!item.cover && item.image
+			? `<img class="cover" src="${escapeHtml(item.image)}" width="${item.width}" height="${item.height}" alt="${escapeHtml(item.alt)}" loading="lazy">`
 			: "";
-	// Where the tutorial stands in the order of the entry page, with the ones before and after it.
-	const order = steps.flatMap((step) => step.tutorials.map((slug) => ({ step, slug })));
-	const place = item.collection.id === "tutorials" ? order.findIndex(({ slug }) => slug === item.slug) : -1;
-	const beside = (label, at) => {
-		const target = articles.find((article) => article.collection === item.collection && article.slug === order[at]?.slug);
-		return target ? `<span>${label}: <a href="${target.url}">${escapeHtml(target.title)}</a></span>` : "";
-	};
+	const position = tutorialOrder.indexOf(item);
+	const step = position >= 0 && steps.find((step) => step.tutorials.includes(item.slug));
+	const prev = tutorialOrder[position - 1];
+	const next = tutorialOrder[position + 1];
 	const pathStrip =
-		place < 0
+		position < 0
 			? ""
-			: `<nav class="path-strip" aria-label="Tutorials in order"><a href="/docs.html#${order[place].step.id}">${escapeHtml(order[place].step.name)}</a> ${beside("Previous", place - 1)} ${beside("Next", place + 1)}</nav>`;
+			: `<nav class="path-strip" aria-label="Tutorials in order">${prev ? `<span>Previous: <a rel="prev" href="${prev.url}">${escapeHtml(prev.title)}</a></span>` : ""}${next ? `<span>Next: <a rel="next" href="${next.url}">${escapeHtml(next.title)}</a></span>` : '<a href="/docs.html#tutorials">All tutorials</a>'}</nav>`;
 	let html = tutorialTemplate
 		.replace("<!-- collection-url -->", item.collection.listing)
-		.replace("<!-- collection-label -->", item.collection.label.toLowerCase());
+		.replace("<!-- collection-label -->", item.collection.label);
 	const slots = {
 		"tutorial-description": escapeHtml(item.description),
+		"tutorial-guides": references,
 		"tutorial-path": pathStrip,
 		"tutorial-facts": facts,
 		"tutorial-cover": cover,
-		"tutorial-toc": toc ? `<h2>On this page</h2>${toc}` : "",
-		"tutorial-toc-mobile": toc ? `<details class="doc-toc-mobile"><summary>On this page</summary>${toc}</details>` : "",
+		"tutorial-toc": toc.desktop,
+		"tutorial-toc-mobile": toc.mobile,
 		"tutorial-status": item.draft
 			? `<p class="guide-review"><span class="status-dot"></span>Draft for review · not in the published catalog</p>`
 			: item.status
 				? `<p class="guide-review">${escapeHtml(item.status)}</p>`
 				: "",
 		"tutorial-title": escapeHtml(item.title),
-		"tutorial-category": escapeHtml(item.category),
-		"tutorial-time": escapeHtml(item.time),
-		"tutorial-image": escapeHtml(item.image),
-		"tutorial-alt": escapeHtml(item.alt),
-		"tutorial-width": item.width,
-		"tutorial-height": item.height,
+		"tutorial-category": step
+			? `<a href="/docs.html#${step.id}">${escapeHtml(step.name)}</a>`
+			: escapeHtml(item.category),
 		"tutorial-author": escapeHtml(item.author),
 		"tutorial-content": content,
 		"tutorial-video": item.video

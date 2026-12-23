@@ -4,7 +4,7 @@ Use the built-in `data` tool on CSV, TSV, `.xlsx` or Parquet without loading the
 
 Sums, means and standard deviations use exact decimal arithmetic, including Parquet `DECIMAL` columns. Missing-value sentinels (such as `NA`, `N/A`, `null`, `None`, `-` and `.xlsx` error cells) are counted apart from empty cells.
 
-Ambiguous day/month date columns are flagged in profiles and refused by `where` or `min`/`max` until `date_format` is given. See [Tools and permissions](/docs/guide/tool-usage.html) for every operator and format.
+If a profile flags dates that could start with either the day or the month, set `date_format` before you use `where`, `min` or `max`.
 
 ## Start a project with the data-analytics pack
 
@@ -15,7 +15,7 @@ pancode hub install plugin:data-analytics --project
 pancode
 ```
 
-`plugin:data-analytics` (0.2.3) ships nine skills (project setup and workspace check, grain checks, pandas summaries, Excel workflows, matplotlib and Plotly charts, AppTest-verified Streamlit dashboards, Tableau reconciliation, modelling and customer analytics), four agents (`data-analyst`, `dashboard-builder`, `dashboard-reviewer` and `data-quality`), and local DuckDB and Excel MCP servers via `uvx`.
+Run `pancode hub components --kind skill --source package` to see which skills are available. Use `analysis-project` for setup and `grain-check` to establish what each row represents.
 
 Ask PanCode to start an analysis project in the folder. The `analysis-project` skill copies a pinned `uv` project (`pyproject.toml`, `uv.lock`, `.python-version` for Python 3.12), a `PANCODE.md` handbook and an empty `data/` directory, running `uv sync` only when you approve.
 
@@ -25,7 +25,7 @@ Ask PanCode to start an analysis project in the folder. The `analysis-project` s
 
 The pack's skills and agents query tables with the `data` tool first, then use pandas, Plotly and Streamlit through `uv run` for joins, models, figures, notebooks and dashboards. To reply in another language while keeping code, file names and column names as written, set `chat.replyLanguage` in [Settings](/docs/guide/configuration-and-connections.html).
 
-## Follow outputs on the board
+## Review results on the Board
 
 Press `Alt+4` or run `/board` in any terminal to open the Board panel (or `/views board`, and the Board drill-in in [the desktop app](/docs/guide/gui.html)). Data lists touched datasets with their shape and grain, Chart shows figures, and Experiment compares model runs against baselines.
 

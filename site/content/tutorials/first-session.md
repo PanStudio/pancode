@@ -1,80 +1,61 @@
 ## 1. Install PanCode
 
-Run this in a Linux, macOS or WSL 2 terminal. The installer bundles Node.js, needs no root, and includes the PanCode window on native Linux x64 (glibc 2.28 or newer), macOS (arm64 and x64) and WSL x64.
-
-On Windows, run `irm https://pancode.dev/install.ps1 | iex` in PowerShell. The installer offers `1) Linux (WSL 2, recommended)` or `2) Plain Windows` with the native Windows x64 PanCode window, and `-PlainWindows` skips the offer. For npm or bun, install Node.js 24.7.0 to <26, or 26.15.1+ (refusing Node 26.0.0 to 26.15.0); see [Install PanCode](/docs.html).
+On Linux x64 with glibc 2.28 or newer, WSL 2 x64 or a Mac with Apple silicon, run:
 
 ```sh
 curl -fsSL https://pancode.dev/install.sh | sh
 ```
 
-## 2. Connect a model and check your routes
+On Windows x64, open PowerShell and choose WSL 2 or Plain Windows:
 
-Choose `1` at the installer's start prompt, or open PanCode from your app menu, Start Menu or `~/Applications/PanCode.app`, to open the PanCode window on Panos at home by default (falling back to your terminal when no window can open). Bare `pancode` in any terminal opens directly in that terminal:
+```powershell
+irm https://pancode.dev/install.ps1 | iex
+```
+
+For other systems, follow the [package manager instructions](/docs/install.html).
+
+## 2. Open your project
+
+Start in a repository whose tests you can run yourself. Replace the path with your checkout:
 
 ```sh
 cd /path/to/your/project
 pancode
 ```
 
-On first launch, choose a detected sign-in, API key or model server, or pick **Set up something else**. For an ordinary chat connection, setup sends a short test request and assigns `routes.main`. Choose a model that supports tool calling. Importing a [team setup file](/tutorials/set-up-a-lab-from-one-setup-file.html) saves the settings you confirm without that chat test.
+From the app menu, the PanCode window starts Panos in your home folder instead. Choose **Open a folder** to work in your checkout. Use `/tour` to replay the introduction.
 
-After setup, inspect your role assignments with `pancode routes` or `/routes`, or apply a computed plan across your configured connections with `pancode routes plan --apply`. After an import, check reachability with `pancode connections --probe --connection <id>`.
+## 3. Connect a model
+
+Pick an existing sign-in, an API key or a model server. Choose a model that can call tools. Guided setup sends a short test request. If you import a [team setup file](/tutorials/set-up-a-lab-from-one-setup-file.html) instead, check the destination before you save. Test it from a shell with `pancode connections --probe --connection <id>`.
 
 ::: capture tui-configure-saved
 :::
 
-Already connected? Skip setup. To add a server by URL, use **Connect by endpoint** in `pancode configure`. The [connection guide](/docs/guide/configuration-and-connections.html) lists the options. For a connection that stops answering, run:
+If you already have a connection, open `/routes` and check **Main chat**. That model will receive your request and the file contents Panos reads. If it does not answer, run `pancode doctor` in a shell.
 
-```sh
-pancode doctor
-```
-
-## 3. Open a workspace
-
-In the PanCode window, launching from your app menu opens Panos at home by default beside the collapsible, drag-resizable vertical left sidebar (toggle with `Ctrl+Shift+B`). The sidebar lists Workspace and Projects with inline new-tab actions, conditional Islands cards, live tabs, a top-bar breadcrumb, and a waiting badge.
-
-On Linux GNOME under Wayland, the PanCode window uses an integrated title bar, while other compositors keep native title bars. Set `window.restoreOnLaunch: true` in user settings to reopen and resume saved tabs, sessions, and fleet host tabs at launch. Outside the PanCode window, PanCode coordinates panes in `herdr`, `tmux`, and `zellij`.
-
-On your first run, PanCode opens a four-step guided tour (**Meet Panos**, **Models and routes**, **Approvals**, and **Where to go next**). Replay it any time in an interactive terminal with `/tour`.
-
-Starting bare `pancode` inside a project opens Panos there directly, while starting it in `~` shows the pre-boot Home list. Prefer a browser? The [workspace walkthrough](/tutorials/desktop-and-terminal.html) covers `/web` for the current session and `pancode gui --open` for the web workspace.
-
-::: capture panterm-home panterm-tour
-PanCode opens into Panos at home in the PanCode window and walks through the workspace on first run.
+::: capture cast-first-launch
 :::
 
 ## 4. Ask a focused question
 
-Try this request:
+::: prompt Ask Panos
+Explain how this repository builds and runs its tests. Point me to the files that define the test command. Do not change files yet.
+:::
 
-> Explain how this repository builds and runs its tests. Identify the main entry points and suggest one verification task. Do not change files yet.
+Compare the answer with your project. For example, in a JavaScript project, check the `scripts` entry in `package.json`. Finding `npm test` does not mean Panos has run it.
 
-In the calibration project, PanCode read `package.json`, `README.md` and the two JavaScript files to identify `npm test`. Look for the test command in your own repo. Naming a command is different from running it.
+## 5. Fix one failing test
 
-## 5. Make the next task specific
+For example, a temperature converter rejects zero kelvin even though it should reject only negative values. Replace the test name in this request with one that fails in your checkout:
 
-Now name one failure and the check that should pass:
-
-> The absolute-zero test fails. Find the cause, fix it, and run the test check.
+::: prompt Ask Panos
+The absolute-zero test fails. Find the cause, make the smallest fix and run the test check through verify. Show me the diff and the result.
+:::
 
 ::: capture cast-first-task
 :::
 
-The fix in `temperature.mjs` changed `kelvin <= 0` to `kelvin < 0`. Exactly zero kelvin is valid. The test check then exited with status `0`.
+For the converter, check that the condition changed from `kelvin <= 0` to `kelvin < 0`. You can also [run the boundary tests](/tutorials/temperature-calibration.html) in a separate example project.
 
-Use your project's real test name. Read the diff and the check output yourself before you commit the change.
-
-While PanCode works on a turn, messages you send appear immediately in a queued preview tail (`You · sending`, `You · queued · steer`, `later`, or `held`) without splitting the streaming reply. In fullscreen chat, `Ctrl+click` opens OSC 8 hyperlinks and `http://` or `https://` URLs.
-
-## Keep going
-
-Quit and run `pancode --continue` to return here, or pick a goal thread from history with `/resume`. In the PanCode window, use the sidebar (`Ctrl+Shift+B`) to switch between projects and live tabs.
-
-Inside a session, `/model` switches models, `/routes` shows routes, `Alt+1` to `Alt+5` switch panels, `Alt+I` manages tabs and panes, and `/help` lists commands. Ask [“Show me around PanCode”](/docs/guide/show-me-around.html).
-
-::: next
-- [Let PanCode work without watching every call](/tutorials/let-it-work-with-containment-and-rewind.html)
-- [A numerical change, checked with PanCode](/tutorials/temperature-calibration.html)
-- [Commands and modes](/docs/guide/commands-and-modes.html)
-:::
+Open `/views` and check which command ran, its exit status and the diff. If the last edit came after the test, ask Panos to run it again. Return to this session with `pancode --continue` or pick it from `/resume`.

@@ -1,6 +1,6 @@
-## What it is
+## Give Panos a decision tool
 
-Use System One to give the main agent a decision tool, `consult`. This experimental feature starts off. A configured route can also screen inputs for the safety judge and, if enabled, triage queued messages. It does not answer you, edit files or remove a confirmation.
+Use System One to give the main agent a decision tool, `consult`. This experimental feature is off by default. A configured route can also screen inputs for the safety judge and, if enabled, triage queued messages. It does not answer you, edit files or remove a confirmation.
 
 ## Name a route
 
@@ -8,7 +8,6 @@ Use System One to give the main agent a decision tool, `consult`. This experimen
 pancode systemone use decider-gpu
 pancode systemone status
 pancode systemone check decider-gpu --live
-pancode systemone off
 ```
 
 `pancode systemone use <target>` writes `routes.decide` (user scope by default, or `--scope project` for `.pancode/settings.local.yaml`), and the choice takes effect on the next start. A comma-separated list such as `decider-gpu,main` is a failover order, and an unnamed route is never used. `run --systemone <route>` sets one headless run, and `/usage health` shows status.
@@ -57,12 +56,10 @@ You run the server. Name a profile: a `generic` engine never screens.
 
 ## When it fails
 
-A failed ask returns nothing and the agent proceeds alone. Three timeouts in a row open a five-minute breaker; see `/usage health`.
+After three consecutive timeouts, PanCode pauses requests for five minutes. Check `/usage health` or disable the route with `pancode systemone off`.
 
 ## What to expect
 
-`consult` filters a list against one criterion or asks typed questions, and the agent decides what to do with the answer. Filter matches can often be wrong on the query sets tried so far, and nothing yet shows that `consult` helps.
+Check matches against the original files. `consult` offers a recommendation, not a verdict.
 
 A hosted route receives what these uses send, including web and MCP result text at judge time. Redaction is best effort, so use a route you run yourself when that matters. An [information flow](/docs/guide/information-flow.html) rule that excludes the engine's target ends that route as `flow-denied`, and nothing is sent.
-
-Read [the research page](/research/system-one-decisions.html) for what has been measured and what is still open.

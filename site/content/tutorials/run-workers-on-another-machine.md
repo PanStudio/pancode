@@ -1,9 +1,3 @@
-Keep the conversation on your laptop and send a worker's tools to another machine. Register that machine as a host and check it for this project before assigning a task.
-
-::: note Version scope
-Written for PanCode 0.9.13. Hosts use the SSH access you already have. They do not grant access to shared systems or replace a cluster's scheduler and data rules.
-:::
-
 ::: needs
 - Key-based, noninteractive SSH from this machine to the host, with the host key already in `known_hosts`.
 - Node.js 24.7.0 to <26, or 26.15.1+ (refusing Node 26.0.0 to 26.15.0) and npm on the host's noninteractive SSH `PATH`, or PanCode already installed there at your exact version.
@@ -11,16 +5,12 @@ Written for PanCode 0.9.13. Hosts use the SSH access you already have. They do n
 - A model route the worker can reach from the host.
 :::
 
-## What a host is
+## Choose where the tools run
 
-A host is a machine that can run PanCode workers: a laptop, a desktop, a cluster node, an allocation on a cloud VPS, or anything else that can run them. Your own machine is the implicit host `local`, which always exists. Every other host is an SSH entry in `fleet.hosts` that you add.
+PanCode calls your own machine `local`. A remote model alone leaves the tools here. To run the tools on a second machine, add it to `fleet.hosts`.
 
 ::: diagram remote-placement
 :::
-
-Where a worker runs and where its model runs are separate choices. A local worker calling a remote model endpoint runs its tools here.
-
-A worker placed on `build-box` runs its tools on `build-box`, so `localhost` in its connection URL means `build-box` itself. A worker there using a cloud model sends input from that host.
 
 ## Add and check a host
 
@@ -55,28 +45,12 @@ pancode doctor
 The list shows each host's readiness for this project and the age of its check. `doctor` adds a `fleet host build-box` row with the SSH address, the remote version and the project check. Rerun `pancode fleet hosts setup --all --yes` after you upgrade or rebuild PanCode, and after you land a change.
 :::
 
-To work step by step instead, `pancode fleet hosts add gpu-node --host gpu-node` registers a host without probing it. `pancode fleet hosts install gpu-node` previews the install and `--yes` runs it.
+To check an existing host without installing anything, run `pancode fleet hosts test build-box --record`. Without `--record`, PanCode shows the result but does not save it. Use `pancode fleet capacity` to check whether the recorded resources fit the workload.
 
-`pancode fleet hosts test gpu-node --record` records the check; a plain `test` only observes. `--max-workers` sets concurrent worker slots and starts at one.
+In `/settings workers`, choose **Add SSH host** or **Find my machines**. From a shell, `pancode fleet hosts discover` lists candidates. Discovery grants no SSH access. Removing a registration with `pancode fleet hosts remove build-box` leaves the remote files in place.
 
-In the terminal, `/settings workers` opens the Workers area. **Add SSH host** asks for a name and an SSH address, then offers **Set up this host** or a test.
-
-Each host row shows its check evidence and has **Set up this host**, **Test** and **Remove this host**. Set up lists the changes it would make on the host before you confirm them.
-
-Labels such as `--labels gpu,build` are your declarations. They do not prove the hardware or memory a host has. Removing a host with `pancode fleet hosts remove gpu-node` leaves its remote files in place.
-
-### Find my machines
-
-```sh
-pancode fleet hosts discover
-pancode fleet hosts setup gpu-node --host gpu-node.example-tailnet.ts.net
-```
-
-`pancode fleet hosts discover` (and **Find my machines** in `/settings workers`) lists your own computers from `tailscale status --json` and SSH config aliases, and marks the ones already registered.
-
-From Tailscale it filters out other users' peers, tagged or shared peers and phones, notes that Windows computers cannot run workers, and shows online or offline status without checking SSH readiness.
-
-It grants no SSH access. Prefer a checked LAN endpoint when both machines share a network; PanCode uses only the address you configure.
+::: capture tui-settings-fleet
+:::
 
 ## Prepare the project
 
@@ -125,21 +99,15 @@ A failed transfer or check keeps the host branch for recovery. `pancode fleet la
 
 Alt+2 opens Agents, which shows queued, running and finished work with the host each run used. From another terminal, `pancode fleet status` and `pancode fleet view <runId>` read the same durable records.
 
-Remote SSH runs buffer output in an AES-256-GCM encrypted spool on the host (keyed with HKDF-SHA256 per-lane keys) with an 8-hour monotonic expiry that fails closed on host reboot. If your local PanCode process restarts before a run finishes, startup recovery reconnects, replays the spool, and records write-ahead apply intents.
+If you lose the connection, reopen PanCode before the finished result expires. The host keeps it for up to eight hours. Rebooting the host prevents recovery. Wait for PanCode to verify the local record and report `safeToStop` for this job before releasing the machine.
 
-Only after verifying the sealed local telemetry on disk does PanCode send an Ed25519 post-seal deletion receipt. `safeToStop` is derived strictly from verified durable facts (confirmed deletion receipt and zero unaccounted work), never from an unverified flag.
+## Follow a child session on another host
 
-## Agent mail and task watching across hosts
-
-You can also coordinate sessions on registered hosts over the SSH mail relay. Both machines need PanCode 0.9.14 or later. Outbound hosts are pinned strictly from user `fleet.hosts` settings; unregistered or project-only hosts are refused, and relay sessions verify mutual HMAC-SHA256 challenge-response handshakes and workspace fingerprints.
-
-Panos lists allowed sessions on a host with `agents` `list` (`to="@<hostId>"`) and watches a direct child's tasks and active tool progress with `agents` `status` (`to="session:<id>@<hostId>"`). Launch-authenticated direct children on fleet hosts support one-hop task control and urgent creator-to-child command interrupts.
-
-Remote same-workspace peers allow `message`, `reply`, and `withdraw` of their own unread messages or replies only: non-child task control and peer command interrupts are rejected. Cross-host relays carry agent mail only and block operator rail mail.
+For agent mail, both machines need 0.9.14. Register the host in your user `fleet.hosts`, not just in project settings. Ask Panos to list sessions with the `agents` tool (`to="@<hostId>"`) or check a child (`to="session:<id>@<hostId>"`). Other sessions in the workspace can exchange messages but cannot interrupt that child.
 
 ## On a cluster
 
-A cluster node can be a host when your site allows it. Install PanCode there without root:
+A cluster node can be a host when your site allows it. On Linux x64 with glibc 2.28 or newer, install without root:
 
 ```sh
 curl -fsSL https://pancode.dev/install.sh | sh
@@ -147,22 +115,9 @@ curl -fsSL https://pancode.dev/install.sh | sh
 
 The installer refuses to run under sudo and carries its own Node.js. Keep the node's version equal to yours.
 
-If `pancode` is not on the node's noninteractive SSH `PATH`, pass the launcher's full path to `fleet hosts add` with `--entry '<path> worker'`. PanCode does not submit scheduler jobs; the [cluster guide](/docs/guide/hpc-clusters.html) covers scheduler work.
+If `pancode` is not on the node's noninteractive SSH `PATH`, pass the launcher's full path to `fleet hosts add` with `--entry '<path> worker'`. Registering a host does not reserve a compute node; the [cluster guide](/docs/guide/hpc-clusters.html) covers scheduler work.
 
-::: limits
-- SSH access, the exact PanCode build and the same absolute project path are prerequisites.
-- Dependencies and datasets need your own staging; there is no path mapping, and setup only clones or fast-forwards a Git checkout.
-- Edits from an independent checkout need an isolated task worktree and pass the usual verification and apply gates.
-- A host's worker slots limit concurrency. They are not a scheduler allocation, and a login node is not a compute node.
-- A host with no OS sandbox refuses native workers unless its `fleet.hosts` entry sets `allowUnsandboxed: true`.
-- A worker on a host opens that host's store, so store grants to a remote worker need `store.projectId` in the project's tracked `.pancode/settings.yaml`.
-- Site rules and schedulers still govern where work may run.
-:::
-
-::: next
-- [Fleet guide](/docs/guide/fleet-dispatch.html)
-- [Install on a cluster](/docs/guide/hpc-clusters.html)
-- [Run work overnight on a remote host](/tutorials/run-work-overnight-on-a-remote-host.html)
-- [Your first session with PanCode](/tutorials/first-session.html)
-- [How scheduling works](/research/scheduling.html)
+::: limits Host permissions
+- Without a working OS sandbox, a remote host refuses native workers unless you explicitly allow unsandboxed work. Check `pancode doctor --verbose` on Linux or WSL 2.
+- A remote worker opens the host's store. A write grant needs a trusted `store.projectId` in the tracked `.pancode/settings.yaml` and matching shared storage.
 :::

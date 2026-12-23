@@ -1,9 +1,5 @@
-Run `pancode doctor --verbose` and read the shell sandbox row. On a supported machine, `default` can contain eligible shell commands and snapshot workspace files before edits. The safety judge reviews calls outside containment; decisions it cannot make come back to you.
-
-This guide shows how to check that setup, undo a change, and choose when to step up to `yolo`.
-
-::: note Version scope
-The sandbox needs bubblewrap on Linux; on macOS it uses an experimental `sandbox-exec` profile. Snapshots need a Git work tree. Native Windows has neither guarantee, so read what `doctor` reports on your host.
+::: note Where isolation is available
+Use Linux or WSL 2 with working bubblewrap for the OS sandbox. File snapshots need a Git work tree. Check both before giving Panos a task.
 :::
 
 ::: needs
@@ -18,29 +14,22 @@ The sandbox needs bubblewrap on Linux; on macOS it uses an experimental `sandbox
 pancode doctor --verbose
 ```
 
-Plain `doctor` lists only the rows that need attention; `--verbose` prints every row. Look for the `shell sandbox` row. It names the backend and where contained commands may write. If no backend exists, commands outside the recognized set go to the judge and then to you, so the rest of this guide still holds with more questions.
+Find `shell sandbox`. If you see `WARN`, stop here if the task requires isolation. A sandboxed command can write in the project, temporary directories and a private tool cache. Put extra writable directories in `safety.scratchRoots`. The main shell uses a network proxy by default; worker shells default to no network access.
 
-A contained command can write the workspace, the scratch roots, `/tmp`, and a private tool cache. Your own `~/.cache` and `~/.npm` stay read-only. Credentials, credential variables, secret files such as `.env`, and the SSH agent are hidden, new local Unix sockets are refused, and the network stays on. A directory your scripts must always write belongs in `safety.scratchRoots`.
-
-A secret path is also refused before any sandbox is involved. In the recording below, asked how many bytes `.env` holds, the agent tried `wc -c .env` with bash, and PanCode stopped it before it ran:
-
-```text
-rule: secret_path_bash
-This is a hard block; confirmation cannot override it.
-```
+PanCode also checks for secret paths before a command runs. For example, a request to read `.env` can fail with `rule: secret_path_bash`.
 
 ::: capture cast-sandbox
 :::
 
 ### Give it a task and watch what happens
 
-On a scratch branch, type this:
+On a scratch branch, choose a tracked file and ask for a change you can recognize:
 
-```text
-Delete the build output directory, regenerate it, and run the project's test check. Report what you ran.
-```
+::: prompt Ask Panos
+Add a sentence to README.md explaining how to run this project's test check. Run that check and show me the diff. Do not commit.
+:::
 
-Workspace edits and contained commands run without a card. A delete inside the workspace runs after a snapshot is taken. Build output is usually gitignored, and a snapshot does not hold ignored files, so the build directory itself is not something `/rewind` can bring back. A push or a command that leaves the sandbox goes to the judge first.
+Check `git diff` in another terminal. If the only edits were to ignored build files, there will be nothing to restore.
 
 ### Undo it with /rewind
 
@@ -50,13 +39,7 @@ Workspace edits and contained commands run without a card. A delete inside the w
 
 The list shows this session's snapshots, newest first, with how many files each differs by. `Enter` previews a restore before anything is written. Confirming takes one more snapshot, so the rewind itself can be rewound. `Esc` goes back without writing anything.
 
-In the recorded session behind this guide, the regenerated build was gitignored and nothing tracked had changed, so the preview read:
-
-```text
-The workspace already matches this snapshot. Nothing would change.
-```
-
-It also said that gitignored files are never touched and that the Git index, `HEAD` and branches do not change.
+Check `git diff` again. The restore changes files, not the Git index, `HEAD` or branches.
 
 ### Tell the judge about your machine
 
@@ -72,8 +55,7 @@ safety:
 ```
 :::
 
-::: result What you should see
-Contained work runs without a card, and `/rewind` lists a snapshot from before the first change of the turn. This shows the controls work on your host. It does not show that the agent's change is correct, so review the diff and the check results.
+::: capture cast-let-it-work
 :::
 
 ## What still reaches you
@@ -96,22 +78,9 @@ pancode --autonomy yolo
 
 The first interactive activation shows a one-time acceptance card, and yolo is refused as root outside a detected container. A short floor still blocks deleting your home directory or a system tree, `mkfs`, writes to a block device, fork bombs, and reads of PanCode's credential store. Your project's approved rules and the run's ceilings also hold. Snapshots stay on.
 
-After 600 tool calls since you last spoke, set by `safety.limits.autonomousToolCalls`, the session pauses after any in-flight batch completes until you continue. It is a soft cap and does not count `finish`.
+If the session hits `safety.limits.autonomousToolCalls`, it pauses after the current batch. Check the work before asking Panos to continue.
 
-Unconfined yolo is the skip-permissions mode for a container or another disposable environment: nothing asks, and commands run unsandboxed with your credentials. It takes effect only with `safety.yoloConfinement: unconfined` in your user settings and its own one-time acceptance. The footer shows which one is active.
-
-Unconfined yolo ignores `safety.sandbox`: its commands run unsandboxed even when that setting is `required`. The setting still governs `default`, contained yolo and dispatched workers, so stay on contained yolo when commands must stay in the sandbox. `doctor` and the welcome screen say which applies.
-
-::: compare
-| | `default` | `yolo`, contained | `yolo`, unconfined |
-| --- | --- | --- | --- |
-| Shell commands | In the OS sandbox when a backend exists | As at `default` | Unsandboxed as you |
-| Would-be approvals | Judge first, then you | Judge first, then refused back to PanCode | None |
-| Metered pay-per-token calls | At `ask`: **Allow once** (one request or worker attempt) or **Allow for this session** (that connection) | Same at `ask` when attended; headless or unattended denies unless `allow` | Same at `ask` when attended; headless or unattended denies unless `allow` |
-| Your questions | Wait, then resolve after the timeout | Answered at once | Answered at once |
-| Workers | Own sandbox, asks go to the judge | Dispatched as at `default` | Own sandbox, run the yolo way in their scope |
-| `/rewind` | Available | Available | Available |
-:::
+Leave `safety.yoloConfinement` at its default. The `unconfined` option runs commands as you, with your credentials, even when `safety.sandbox` is `required`. Reserve it for disposable environments.
 
 ::: limits What this does not protect
 - The sandbox contains `bash`, `run_script` and checks that run commands through `verify`. Typed `write` and `edit` calls follow the rules instead.
@@ -119,11 +88,4 @@ Unconfined yolo ignores `safety.sandbox`: its commands run unsandboxed even when
 - `/rewind` restores files. It never moves refs: it prints the commands that bring a moved branch back.
 - The judge is a model. It can be wrong, and a route error means no verdict, so the call parks or is denied.
 - Stronger isolation needs an external sandbox such as a container.
-:::
-
-::: next
-- [Check a change against your repository](/tutorials/check-a-change-against-your-repository.html)
-- [Tools and permissions](/docs/guide/tool-usage.html)
-- [Keep a long coding task on track](/tutorials/keep-long-coding-tasks-on-track.html)
-- [How protection works](/research/protection.html)
 :::

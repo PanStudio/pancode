@@ -8,7 +8,7 @@ Press **Enter** on step 4 to ask Panos `Show me around PanCode`, or type it your
 Show me around PanCode
 ```
 
-"Give me a tour", "what can you do" and "help me set this up" work the same way. PanCode's guides and source ship with every install, and PanCode reads its own live settings, so it looks up each detail before it tells you.
+"Give me a tour", "what can you do" and "help me set this up" work the same way. PanCode's guides and source ship with every install, and PanCode reads its own live settings, so you can ask Panos to check a setting on this machine.
 
 ## What happens
 
@@ -31,4 +31,4 @@ Show me around PanCode
 | Packs | Skills, agents and plugins from PanHub | [Packs from PanHub](/docs/guide/panhub.html) |
 | When something is wrong | `/doctor`, `/usage` | [Check your installation](/docs/guide/doctor.html) |
 
-A word you do not know is in the [Glossary](/docs/guide/glossary.html).
+Look up unfamiliar terms in the [Glossary](/docs/guide/glossary.html).

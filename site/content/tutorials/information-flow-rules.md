@@ -1,7 +1,5 @@
-Name a source path and the connections allowed to receive its content. Once PanCode observes a matching read, later requests in that session must use an allowed destination. The rule pins a connection's runtime and endpoint, not an individual model ID.
-
-::: note Advanced, described for 0.9.13
-Information flow does nothing until a project declares source rules and you approve them. The policy format is new and may change. It tracks what a session has read; it is not an operating-system sandbox.
+::: note Scope
+Rules restrict where PanCode can send observed content. They do not decide which files a tool may read. A new rule you have not approved can block a transfer, never allow one.
 :::
 
 ::: needs
@@ -42,6 +40,9 @@ pancode config trust safety
 
 This prints the policy files, their digest, and the exact approval command. It changes nothing.
 
+::: capture cli-flow-trust
+:::
+
 ### Approve those exact bytes
 
 ```sh
@@ -50,8 +51,6 @@ pancode config trust safety --hash <reviewed-sha256>
 
 Approval belongs to this workspace and this content. Restart PanCode to load it.
 :::
-
-An edit you have not approved can only restrict more: a new, unapproved rule labels content and allows no destination.
 
 ## What happens in a session
 
@@ -69,11 +68,4 @@ Native workers check each model request. Coding agents that make their own model
 - A rule controls where content may go. Whether a file may be read at all is still decided by permissions.
 - At unconfined `yolo` (`safety.yoloConfinement: unconfined`), `web_fetch`, `web_read` and MCP tool calls are not refused on a label; default contained `yolo` still enforces labels, and model requests are always checked.
 - Writes carry no label. A file a restricted session writes can later be read and sent anywhere.
-:::
-
-::: next
-- [Tools and permissions](/docs/guide/tool-usage.html)
-- <a href="<!-- source-blob -->/docs/guide/information-flow.md">Information flow guide in the repository</a>
-- [Choose a model for your project](/tutorials/choose-model-for-your-project.html)
-- [How protection works](/research/protection.html)
 :::
