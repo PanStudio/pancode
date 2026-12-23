@@ -1,8 +1,32 @@
 # Changelog
 
-## Unreleased
+## 0.9.15 - 2026-12-23
 
-- The GitHub organization, PanHub publisher id and npm scope are now `panmorphic` (`https://github.com/panmorphic/pancode`, npm package `@panmorphic/pancode`). Old GitHub links redirect. An install under `@panstudio/pancode` does not upgrade across to `@panmorphic/pancode` and must be removed and installed again, and installed PanHub packs published under `panstudio` must be removed and installed again.
+### What's new
+
+- **PanCode moved to `@panmorphic/pancode`.** This is the first release under the new npm name, and `@panstudio/pancode` gets no more versions. Your settings, sessions and sign-ins stay where they are, but this one upgrade you have to do by hand:
+  - **Installed with npm:** `npm uninstall -g @panstudio/pancode`, then `npm install -g @panmorphic/pancode`. With pnpm or Bun, remove the old name and add the new one the same way.
+  - **Installed with the installer:** run it once more, `curl -fsSL https://pancode.dev/install.sh | sh`, or `irm https://pancode.dev/install.ps1 | iex` in PowerShell on Windows. `pancode upgrade` and the automatic update of 0.9.14 stop at the new package name. From 0.9.15 on they work again.
+- **Panmorphic is the new home.** PanCode, its GitHub repository and PanHub's own packages now belong to `panmorphic`: https://github.com/panmorphic/pancode. Old GitHub links redirect.
+- **PanClip joins PanHub.** `pancode hub install plugin:panclip` gives you and Panos one clipboard: save, tag and find snippets across sessions.
+- **New releases in PanHub.** PanTLDR 0.5.0 writes short briefs whose claims link back to their evidence. Zulip is at 0.9.0, KeepIndex at 1.4.1, PanCite at 0.5.1 and PanWrite at 1.4.2.
+- **A new website.** https://pancode.dev is rebuilt from the first page to the last, in light and dark: a new overview, one entry for guides and tutorials, a Research section, and a PanHub page that says what each package contains and may run.
+
+**Changed, look here first**
+
+- PanHub packages you installed from the publisher `panstudio` get no more updates. Remove each one and install it again, for example `pancode hub remove plugin:pancite`, then `pancode hub install plugin:pancite`.
+- PanCode 0.9.14 and older refuse the PanHub index that comes with this release. They keep the packages they have, and get no package updates and no new revocations until you move to 0.9.15.
+
+### Dependencies
+
+- es-toolkit is at 1.54.0 and Hono at 4.13.27. Both close published security alerts. PanCode does not use the affected Hono adapters, and reaches es-toolkit only through Mermaid.
+- The PanCode window is 0.5.32-22. Only the source address in its README changed. Macs keep 0.5.32-21.
+
+### Releases
+
+- Every release now signs the PanHub index again, and a weekly check asks for a new signature before the old one runs out, so a quiet month no longer lets it expire.
+- A prepared release can be retried when npm refuses it, and preparing one can no longer approve the step that makes it public.
+- The installers download from the `panmorphic` organization instead of relying on GitHub's redirect.
 
 ## 0.9.14 - 2026-12-22
 
