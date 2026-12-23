@@ -8,7 +8,7 @@
 - **Panmorphic is the new home.** PanCode, its GitHub repository and PanHub's own packages now belong to `panmorphic`: https://github.com/panmorphic/pancode. Old GitHub links redirect.
 - **PanClip joins PanHub.** `pancode hub install plugin:panclip` gives you and Panos one clipboard: save, tag and find snippets across sessions.
 - **New releases in PanHub.** PanTLDR 0.5.0 writes short briefs whose claims link back to their evidence. Zulip is at 0.9.0, KeepIndex at 1.4.1, PanCite at 0.5.1 and PanWrite at 1.4.2.
-- **A new website.** https://pancode.dev is rebuilt from the first page to the last, in light and dark: a new overview, one entry for guides and tutorials, a Research section, and a PanHub page that says what each package contains and may run.
+- **A new website.** https://pancode.dev is rebuilt from the first page to the last, in light and dark: a new overview, one entry for guides and tutorials, a Research section, and a PanHub page that says what each package contains and may run. If your system asks for less motion, the front page stays still.
 
 **Changed, look here first**
 
