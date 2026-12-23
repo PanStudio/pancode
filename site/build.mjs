@@ -292,8 +292,6 @@ const thanksList = (path) => {
 		.join("")}</ol>`;
 };
 // <!-- command: TEXT --> is one command on one line with its Copy button, as the overview's install line.
-const copyIcons =
-	'<svg class="copy-icon" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false"><rect x="5.5" y="5.5" width="8" height="8" rx="1.5"/><path d="M10.5 3.5v-.5a1.5 1.5 0 0 0-1.5-1.5H4A1.5 1.5 0 0 0 2.5 3v5A1.5 1.5 0 0 0 4 9.5h.5"/></svg><svg class="copied-icon" viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false"><path d="M3 8.5l3.25 3.25L13 5"/></svg>';
 // Slots any page template may use; the FAQ's structured data reads the same expanded text.
 const expandSlots = (html, path) =>
 	html
@@ -301,8 +299,7 @@ const expandSlots = (html, path) =>
 		.replace(/<!--\s*thanks-list\s*-->/g, () => thanksList(path));
 const commandLine = (text) => {
 	const command = text.trim();
-	const prompt = /^(?:irm|iwr)\s/.test(command) ? "PS&gt;" : "$";
-	return `<div class="installer-command"><code tabindex="0"><span class="installer-prompt" aria-hidden="true">${prompt}</span>${escapeHtml(command)}</code><button class="copy copy-icon-button" type="button" data-copy="${escapeHtml(command)}" data-copy-icon aria-label="Copy ${escapeHtml(command)}" title="Copy" hidden>${copyIcons}</button></div>`;
+	return `<div class="command-line"><code tabindex="0">${escapeHtml(command)}</code><button type="button" data-copy="${escapeHtml(command)}" aria-label="Copy ${escapeHtml(command)}" hidden>Copy</button></div>`;
 };
 const sourceMap = new Map([
 	...index.map((item) => [item.source, docUrl(item.path)]),
@@ -345,12 +342,7 @@ function inlineArt(html, path) {
 	});
 }
 const mast = partials.match(/<header class="mast">[\s\S]*?<\/header>/)[0];
-const footer = partials
-	.match(/<footer class="colophon[\s\S]*?<\/footer>/)[0]
-	.replace(
-		"<!-- footer-paths -->",
-		paths.map((path) => `<li><a href="/learn.html#${path.id}">${escapeHtml(path.label)}</a></li>`).join(""),
-	);
+const footer = partials.match(/<footer class="foot">[\s\S]*?<\/footer>/)[0];
 const urls = [];
 // Pages that embed a recording; only they get the player, its stylesheet, and its policy.
 const castPages = [];
@@ -627,8 +619,6 @@ function shell(html, path, title, description, type, options) {
 	let number = 0;
 	const result = inlineArt(
 		expandSlots(html, path)
-			// A command that scrolls sideways at narrow widths must take keyboard focus to be scrolled.
-			.replace(/(<div class="installer-command">\s*<code)(?![^>]*\stabindex=)/g, '$1 tabindex="0"')
 			.replace("<!-- site-header -->", consent + header)
 			.replace("<!-- site-footer -->", footer),
 		path,
@@ -648,19 +638,9 @@ function shell(html, path, title, description, type, options) {
 			(_, label, body) =>
 				`<div class="code-block">${label ? `<p class="code-label eyebrow">${label}</p>` : ""}<pre tabindex="0" aria-label="Code example ${++number}">${body}</pre></div>`,
 		)
-		.replace(
-			/<span aria-hidden="true">([↗→←↓])<\/span>/g,
-			(_, arrow) =>
-				`<span class="arrow arrow-${{ "↗": "diagonal", "→": "forward", "←": "back", "↓": "down" }[arrow]}" aria-hidden="true">${arrow}</span>`,
-		);
-	return responsiveImages(
-		result.replace(
-			/ ([↗→←↓])(?=<\/a>)/g,
-			(_, arrow) =>
-				` <span class="arrow arrow-${{ "↗": "diagonal", "→": "forward", "←": "back", "↓": "down" }[arrow]}" aria-hidden="true">${arrow}</span>`,
-		),
-		path,
-	);
+		// A link's words say where it goes; an arrow after them says nothing more.
+		.replace(/ ?(?:<span aria-hidden="true">[↗→←↓]<\/span>|[↗→←↓](?=<\/a>))/g, "");
+	return responsiveImages(result, path);
 }
 // The code fence open after `line`, given the fence open before it, so
 // directive syntax shown inside a code example stays literal.
@@ -709,13 +689,13 @@ function directives(markdown, render) {
 	flush();
 	return html;
 }
-function captureFigure(id, { frame = false, index = 0 } = {}) {
+function captureFigure(id, { frame = false } = {}) {
 	const item = captures[id];
 	if (!item) throw new Error(`Unknown capture: ${id}`);
 	const image = `<a class="capture-frame" href="/${item.original}"><img src="/${item.image}" width="${item.width}" height="${item.height}" alt="${escapeHtml(item.alt)}" loading="lazy" decoding="async"></a>`;
 	const source = `<span class="tag">${escapeHtml(item.interface)} · v${escapeHtml(item.version)}</span>`;
 	if (frame)
-		return `<li class="guide-frame" id="frame-${escapeHtml(id)}" data-label="${escapeHtml(item.label)}">${image}<p class="caption"><span class="step-number">${String(index + 1).padStart(2, "0")}</span> ${escapeHtml(item.caption)} ${source}</p></li>`;
+		return `<li class="guide-frame" id="frame-${escapeHtml(id)}" data-label="${escapeHtml(item.label)}">${image}<p class="caption">${escapeHtml(item.caption)} ${source}</p></li>`;
 	if (item.cast) {
 		// The still, the download, and the transcript work without scripts; js/cast.js
 		// adds a Play button that loads the player only when pressed.
@@ -753,7 +733,7 @@ function directive(name, args, inner, render) {
 				.split(/(?=<h3 )/)
 				.filter((part) => part.trim());
 			// A titled steps group opens its own section, so the contents list and its tracker reach the steps.
-			return `${args ? render(`## ${args}`) : ""}<ol class="guide-steps">${steps.map((step, index) => `<li class="guide-step"><span class="step-number" aria-hidden="true">${String(index + 1).padStart(2, "0")}</span><div>${step}</div></li>`).join("")}</ol>`;
+			return `${args ? render(`## ${args}`) : ""}<ol class="guide-steps">${steps.map((step, index) => `<li class="guide-step"><span class="step-number" aria-hidden="true">${index + 1}</span><div>${step}</div></li>`).join("")}</ol>`;
 		}
 		case "prompt":
 			return `<figure class="guide-prompt"><figcaption class="eyebrow"><span class="chapter">${escapeHtml(args || "Ask PanCode")}</span></figcaption><blockquote>${render(inner)}</blockquote><button type="button" class="copy" data-copy="${escapeHtml(plain(inner))}" aria-label="Copy the request">Copy</button></figure>`;
@@ -769,7 +749,7 @@ function directive(name, args, inner, render) {
 			const caption = inner.trim()
 				? `<figcaption class="caption">${render(inner).replace(/<\/?p>/g, "")}</figcaption>`
 				: "";
-			return `<figure class="guide-sequence" data-sequence><ol class="guide-frames">${ids.map((id, index) => captureFigure(id, { frame: true, index })).join("")}</ol>${caption}</figure>`;
+			return `<figure class="guide-sequence" data-sequence><ol class="guide-frames">${ids.map((id) => captureFigure(id, { frame: true })).join("")}</ol>${caption}</figure>`;
 		}
 		case "diagram":
 			return guideDiagram(args);
@@ -917,7 +897,8 @@ await mkdir(out, { recursive: true });
 await writeFile(join(out, marker), `${root}\n`);
 await mkdir(join(out, "assets/brand"), { recursive: true });
 await mkdir(join(out, "assets/fonts"), { recursive: true });
-for (const name of fontFiles({ type: siteFaces })) await cp(join(root, "assets/fonts", name), join(out, "assets/fonts", name));
+for (const name of fontFiles({ type: siteFaces }))
+	await cp(join(root, "assets/fonts", name), join(out, "assets/fonts", name));
 await mkdir(join(out, "assets/responsive"), { recursive: true });
 for (const path of [
 	...Object.values(imageVariants).flatMap((item) => item.variants.map((v) => v.path)),
@@ -967,16 +948,16 @@ for (const asset of JSON.parse(await read("animation-assets.json"))) {
 	}
 }
 await mkdir(join(out, "css"));
-// One render-blocking stylesheet: the generated tokens, the site styles, the shared page blocks, then the
-// design language that dresses them. The
-// layer order declared at the top of site.css decides precedence, not this file order.
+// One render-blocking stylesheet: the generated tokens, the shared language, the blocks pages share. The layer
+// order declared at the top of site.css decides precedence, not this file order.
 await writeFile(
 	join(out, "css/site.css"),
-	minifyCss(
-		`${await read("css/brand.css")}\n${await read("css/site.css")}\n${await read("css/components.css")}\n${await read("css/identity.css")}`,
-	),
+	minifyCss(`${await read("css/brand.css")}\n${await read("css/site.css")}\n${await read("css/components.css")}`),
 );
-await writeFile(join(out, "css/landing.css"), minifyCss(await read("css/landing.css")));
+await writeFile(
+	join(out, "css/landing.css"),
+	minifyCss(`${await read("css/landing-blocks.css")}\n${await read("css/landing.css")}`),
+);
 await writeFile(join(out, "css/art.css"), minifyCss(await read("css/art.css")));
 await writeFile(join(out, "css/learn-hero.css"), minifyCss(await read("css/learn-hero.css")));
 await mkdir(join(out, "js"));
@@ -1093,6 +1074,46 @@ const search = index.map(
 	}),
 );
 await writeFile(join(out, "content/index.json"), `${JSON.stringify(search, null, 2)}\n`);
+// What the header's search reads: every guide and tutorial with the words of its own text, so a search for
+// "slurm" or "tmux" finds the page that explains it.
+const commonWords = new Set(
+	"the and for you your with that this from are not can its when one use has have but will into only then than them they each which what more any all was does before after where how who out per also other same own such see".split(
+		" ",
+	),
+);
+const pageWords = (...texts) => {
+	const text = texts
+		.join(" ")
+		.toLowerCase()
+		.replace(/https?:\/\/\S+|\]\([^)]*\)|<[^>]*>/g, " ");
+	const words = (text.match(/[a-z0-9][a-z0-9.+-]{2,23}/g) ?? []).map((word) => word.replace(/[.+-]+$/, ""));
+	return [...new Set(words)]
+		.filter((word) => word.length > 2 && !commonWords.has(word) && !/^\d+$/.test(word))
+		.join(" ");
+};
+await writeFile(
+	join(out, "content/search.json"),
+	JSON.stringify([
+		...(await Promise.all(
+			index.map(async (item) => ({
+				url: docUrl(item.path),
+				title: item.title,
+				excerpt: item.excerpt,
+				words: pageWords(...item.headings, await read(`content/docs/${item.path}`)),
+			})),
+		)),
+		...(await Promise.all(
+			articles
+				.filter((item) => item.collection.id === "tutorials" && !item.draft)
+				.map(async (item) => ({
+					url: item.url,
+					title: item.title,
+					excerpt: item.description,
+					words: pageWords(await read(`${item.folder}/${item.source}`)),
+				})),
+		)),
+	]),
+);
 
 // The files behind what a reader sees in the article body, so lastmod moves
 // when its text, a caption or diagram it shows, or the version it was written
