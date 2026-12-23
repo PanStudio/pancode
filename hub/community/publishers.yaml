@@ -4,6 +4,7 @@ publishers:
       - ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIKQ4HAirGO6Of+m+zP7b+Gy3umLhLNgLvpZNcMG5N7xU
     repos:
       - https://github.com/panmorphic/pantldr
+      - https://github.com/panmorphic/panclip
       - https://github.com/panmorphic/keepindex
       - https://github.com/panmorphic/pancite
       - https://github.com/panmorphic/panwrite
