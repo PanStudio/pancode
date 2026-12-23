@@ -16,7 +16,7 @@ pancode doctor --verbose
 
 Find `shell sandbox`. If you see `WARN`, stop here if the task requires isolation. A sandboxed command can write in the project, temporary directories and a private tool cache. Put extra writable directories in `safety.scratchRoots`. The main shell uses a network proxy by default; worker shells default to no network access.
 
-PanCode also checks for secret paths before a command runs. For example, a request to read `.env` can fail with `rule: secret_path_bash`.
+PanCode also checks for secret paths before a command runs. A request to read `.env` can fail with `rule: secret_path_bash`. Keep secrets out of Git: the sandbox does not hide clean tracked files.
 
 ::: capture cast-sandbox
 :::

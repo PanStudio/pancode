@@ -61,7 +61,7 @@ If the extension does not appear in `/extensions`, check the validation output a
 A project's own extensions also need `pancode config trust extensions`. To try ideas without installing, a folder under `.pancode/dev/extensions/<id>/` is a dev extension for the terminal session, in a workspace whose project extensions you trust.
 
 ::: limits Boundaries
-- Without a sandbox backend, an extension runtime runs with your permissions.
+- Without the OS sandbox, a runtime still has the restrictions imposed by Node.js, but `net: false` does not block network access.
 - Dev extensions load in terminal sessions. The desktop PanHub page shows the terminal command for extension lifecycle actions.
 - Reinstalling changed content needs a fresh approval.
 :::
