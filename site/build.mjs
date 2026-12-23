@@ -7,6 +7,7 @@ import { cp, mkdir, readdir, readFile, rm, writeFile } from "node:fs/promises";
 import { dirname, join, posix, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
+import { docsHome } from "./docs-home.mjs";
 import { checkPolicy } from "./policy.mjs";
 import { fontFiles, siteType } from "./tokens.mjs";
 import * as markedModule from "./vendor/marked.min.js";
@@ -53,24 +54,21 @@ if (values.review)
 	for (const item of JSON.parse(await read("content/drafts/review-catalog.json")).articles)
 		tutorials.push({ ...item, draft: true });
 const research = JSON.parse(await read("content/research.json"));
-const paths = JSON.parse(await read("content/paths.json")).paths;
+// The order of the entry page: eight steps, each with its guides and its tutorials.
+const steps = JSON.parse(await read("content/steps.json")).steps;
 const hubCatalog = JSON.parse(await read("content/hub-catalog.json"));
 const collections = [
 	{
 		id: "tutorials",
 		label: "Tutorials",
-		listing: "/learn.html",
+		listing: "/docs.html#tutorials",
 		items: tutorials,
-		title: "Tutorials for local models, HPC, and agents · PanCode",
-		description:
-			"Practical PanCode tutorials: run on a local model, set up a lab model gateway, coordinate coding agents, script CI, and check a numerical change.",
 	},
 	{
 		id: "research",
 		label: "Research",
 		listing: "/research.html",
 		items: research,
-		...product.pages["/research.html"],
 	},
 ];
 const articles = collections.flatMap((collection) =>
@@ -89,17 +87,6 @@ for (const item of articles)
 		if (!index.some((doc) => doc.path === path)) throw new Error(`Article ${item.slug} names an unknown guide: ${path}`);
 		related.set(path, [...(related.get(path) ?? []), item]);
 	}
-// Learning paths order published tutorials for one kind of reader each.
-for (const path of paths) {
-	for (const key of ["id", "label", "title", "summary"])
-		if (!path[key]) throw new Error(`Learning path ${path.id ?? "?"} is missing ${key}.`);
-	if (!/^path-[a-z]+$/.test(path.id)) throw new Error(`Learning path id ${path.id} must look like path-name.`);
-	if (!(path.steps?.length >= 3 && path.steps.length <= 5))
-		throw new Error(`Learning path ${path.id} needs three to five steps.`);
-	for (const slug of path.steps)
-		if (!tutorials.some((item) => item.slug === slug && !item.draft))
-			throw new Error(`Learning path ${path.id} names an unpublished tutorial: ${slug}`);
-}
 for (const [id, item] of Object.entries(captures)) {
 	for (const key of ["image", "original", "alt", "caption", "label", "interface", "version", "capturedAt", "source"])
 		if (!item[key]) throw new Error(`Capture ${id} is missing ${key}.`);
@@ -226,7 +213,7 @@ for (const [path, target] of Object.entries(redirects)) {
 }
 const escapeHtml = (text) =>
 	String(text).replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
-const docUrl = (path) => (path === "README.md" ? "/docs.html" : `/docs/${path.replace(/\.md$/, ".html")}`);
+const docUrl = (path) => (path === "README.md" ? "/docs/install.html" : `/docs/${path.replace(/\.md$/, ".html")}`);
 const source = manifest.source;
 if (source.version !== product.version) throw new Error("Documentation and site source versions differ.");
 if (source.mode === "tree" ? source.commit !== undefined : !/^[a-f0-9]{40}$/.test(source.commit))
@@ -611,7 +598,7 @@ function shell(html, path, title, description, type, options) {
 	const active = path.startsWith("/docs/")
 		? "/docs.html"
 		: (articles.find((item) => item.url === path)?.collection.listing ?? path);
-	const header = mast.replace(/href="(\/|\/docs.html|\/learn.html|\/research.html|\/hub.html)"/g, (all, href) =>
+	const header = mast.replace(/href="(\/|\/docs.html(?:#tutorials)?|\/research.html|\/hub.html)"/g, (all, href) =>
 		href === active ? `${all} aria-current="page"` : all,
 	);
 	let number = 0;
@@ -877,7 +864,7 @@ async function writePage(path, html, title, description, type, { sources = [], p
 		cast,
 		...(preview ? { preview } : {}),
 	});
-	if (/<!--\s*(?:site-|doc-|tutorial-|source-|hub-|footer-|version|art:|thanks-|command:)/.test(result))
+	if (/<!--\s*(?:site-|docs?-|tutorial-|source-|hub-|footer-|version|art:|thanks-|command:)/.test(result))
 		throw new Error(`Unresolved template slot in ${path}`);
 	await writeFile(file, result);
 	if (path !== "/404.html" && path !== "/specimen.html") urls.push({ path, lastmod });
@@ -957,7 +944,7 @@ await writeFile(
 	minifyCss(`${await read("css/landing-blocks.css")}\n${await read("css/landing.css")}`),
 );
 await writeFile(join(out, "css/art.css"), minifyCss(await read("css/art.css")));
-await writeFile(join(out, "css/learn-hero.css"), minifyCss(await read("css/learn-hero.css")));
+await writeFile(join(out, "css/docs-home.css"), minifyCss(await read("css/docs-home.css")));
 await mkdir(join(out, "js"));
 for (const name of [
 	"site.js",
@@ -966,7 +953,8 @@ for (const name of [
 	"hub.js",
 	"landing.js",
 	"hero.js",
-	"learn-hero.js",
+	"docs-home.js",
+	"docs-scene.js",
 	...(analyticsId ? ["analytics.js"] : []),
 ])
 	await cp(join(root, "js", name), join(out, "js", name));
@@ -1001,6 +989,25 @@ await writePage(
 );
 
 const groups = [...new Set(index.map((item) => item.group))];
+let entry = await read("docs-home.html");
+const entrySlots = docsHome({
+	steps,
+	guides: index.map((item) => ({ ...item, url: docUrl(item.path), line: item.excerpt })),
+	tutorials: tutorials
+		.filter((item) => !item.draft)
+		.map((item) => ({ ...item, url: `/tutorials/${item.slug}.html`, line: item.description })),
+	commands: [
+		["Linux, and Macs with Apple silicon", "curl -fsSL https://pancode.dev/install.sh | sh"],
+		["Windows, in PowerShell", "irm https://pancode.dev/install.ps1 | iex"],
+	]
+		.map(([system, command]) => `<div class="get"><h3>${system}</h3>${commandLine(command)}</div>`)
+		.join(""),
+	escapeHtml,
+});
+for (const [name, value] of Object.entries(entrySlots)) entry = entry.replaceAll(`<!-- ${name} -->`, () => value);
+await writePage("/docs.html", entry, "", "", "WebPage", {
+	sources: ["docs-home.html", "content/steps.json", "content/index.json", "content/tutorials.json"],
+});
 const template = await read("docs.html");
 for (const item of index) {
 	const entry = manifest.files.find((file) => file.path === item.path);
@@ -1154,23 +1161,17 @@ for (const item of articles) {
 		: item.image
 			? `<img class="cover" src="${escapeHtml(item.image)}" width="${item.width}" height="${item.height}" alt="${escapeHtml(item.alt)}" />`
 			: "";
-	// One row per learning path this tutorial is a step of, from paths.json.
-	const pathRows =
-		item.collection.id === "tutorials"
-			? paths
-					.filter((path) => path.steps.includes(item.slug))
-					.map((path) => {
-						const step = path.steps.indexOf(item.slug);
-						const link = (slug, label) => {
-							const target = articles.find((article) => article.collection === item.collection && article.slug === slug);
-							return `<span>${label}: <a href="${target.url}">${escapeHtml(target.title)}</a></span>`;
-						};
-						return `<li><a class="path-strip-path" href="${item.collection.listing}#${path.id}">${escapeHtml(path.label)} · step ${step + 1} of ${path.steps.length}</a>${step > 0 ? link(path.steps[step - 1], "Previous") : ""}${step < path.steps.length - 1 ? link(path.steps[step + 1], "Next") : `<span>Last step, <a href="${item.collection.listing}#learning-paths">back to the paths</a></span>`}</li>`;
-					})
-			: [];
-	const pathStrip = pathRows.length
-		? `<nav class="path-strip" aria-label="Learning path"><ul>${pathRows.join("")}</ul></nav>`
-		: "";
+	// Where the tutorial stands in the order of the entry page, with the ones before and after it.
+	const order = steps.flatMap((step) => step.tutorials.map((slug) => ({ step, slug })));
+	const place = item.collection.id === "tutorials" ? order.findIndex(({ slug }) => slug === item.slug) : -1;
+	const beside = (label, at) => {
+		const target = articles.find((article) => article.collection === item.collection && article.slug === order[at]?.slug);
+		return target ? `<span>${label}: <a href="${target.url}">${escapeHtml(target.title)}</a></span>` : "";
+	};
+	const pathStrip =
+		place < 0
+			? ""
+			: `<nav class="path-strip" aria-label="Tutorials in order"><a href="/docs.html#${order[place].step.id}">${escapeHtml(order[place].step.name)}</a> ${beside("Previous", place - 1)} ${beside("Next", place + 1)}</nav>`;
 	let html = tutorialTemplate
 		.replace("<!-- collection-url -->", item.collection.listing)
 		.replace("<!-- collection-label -->", item.collection.label.toLowerCase());
@@ -1395,138 +1396,34 @@ await writePage("/hub.html", hubHtml, product.hub.title, product.hub.description
 	sources: ["content/hub-catalog.json", "hub.html", "product.json"],
 });
 
-for (const collection of collections) {
-	const listed = articles.filter((item) => item.collection === collection);
-	// A listing shows its featured guides as cards and every guide in its index.
-	// Featured cards stack below 768 px and pair up above it; the slot is the card image box at each width.
-	const cardSizes =
-		"(max-width: 600px) calc(100vw - 40px), (max-width: 767px) calc(100vw - 64px), (max-width: 1100px) calc(50vw - 48px), (max-width: 1344px) calc(50vw - 64px), 608px";
-	const cards = listed
-		.filter((item) => item.featured)
-		.map(
-			// The first card image is the listing's largest above-the-fold content.
-			(item, position) =>
-				`<a class="tutorial-card" href="${item.url}">${item.image ? `<img src="${escapeHtml(item.image)}" width="${item.width}" height="${item.height}" alt="${escapeHtml(item.alt)}" sizes="${cardSizes}"${position === 0 ? ' fetchpriority="high"' : ' loading="lazy"'} decoding="async">` : ""}<p class="eyebrow">${escapeHtml(item.category)} / ${escapeHtml(item.time)}</p><h2>${escapeHtml(item.title)}</h2><p>${escapeHtml(item.description)}</p>${item.status ? `<p class="caption"><span class="chapter">${escapeHtml(item.status)}</span></p>` : ""}<span class="text-link">Read the tutorial <span aria-hidden="true">↗</span></span></a>`,
-		)
-		.join("\n");
-	const learningPaths =
-		collection.id === "tutorials"
-			? `<div class="learning-paths" id="learning-paths">${paths
-					.map((path, number) => {
-						const steps = path.steps
-							.map((slug, step) => {
-								const item = articles.find((article) => article.collection === collection && article.slug === slug);
-								return `<li><span class="step-number">${String(step + 1).padStart(2, "0")}</span><a href="${item.url}">${escapeHtml(item.title)}</a><span class="caption">${escapeHtml(item.time)}</span></li>`;
-							})
-							.join("");
-						return `<section class="learning-path" id="${path.id}" aria-labelledby="${path.id}-title"><p class="eyebrow"><span class="chapter">Path ${number + 1} /</span> ${escapeHtml(path.label)}</p><h2 id="${path.id}-title">${escapeHtml(path.title)}</h2><p>${escapeHtml(path.summary)}</p><ol>${steps}</ol></section>`;
-					})
-					.join("\n")}</div>`
-			: "";
-	// An index lists guides in groups, one row each: a link, a description and the reading time.
-	// Groups without published guides yet may carry honest "Coming soon" rows without links.
-	const indexGroups = (groups, description) =>
-		groups
-			.map(
-				([name, items]) =>
-					`<div class="index-group"><h2>${escapeHtml(name)}</h2><ul class="index-rows">${items
-						.map((item) =>
-							item.comingSoon
-								? `<li class="index-coming"><span class="index-coming-title">${escapeHtml(item.title)}</span><span class="index-desc">${escapeHtml(item.description)}</span><span class="caption">Coming soon</span></li>`
-								: `<li><a href="${item.url}">${escapeHtml(item.title)}</a><span class="index-desc">${description(item)}</span><span class="caption">${escapeHtml(item.time)}</span></li>`,
-						)
-						.join("")}</ul></div>`,
-			)
-			.join("\n");
-	// The tutorial index follows a four-rung scaling ladder; a tutorial in any other category fails the build.
-	const tutorialCategories = [
-		"First coding tasks",
-		"Everyday software engineering",
-		"The whole system",
-		"Knowledge work",
-	];
-	const comingSoonByCategory = {
-		"Knowledge work": [
-			{
-				comingSoon: true,
-				title: "Inspect and check web pages with the browser tool",
-				description:
-					"Drive a hermetic headless browser session to inspect pages, read console and network errors, and verify web apps.",
-			},
-			{
-				comingSoon: true,
-				title: "Read PDFs, notebooks, and archives alongside code",
-				description:
-					"Extract paginated PDF text through poppler, read Jupyter notebooks, and inspect zip or tar archives directly with read.",
-			},
-			{
-				comingSoon: true,
-				title: "Analyze screenshots and diagrams with a vision route",
-				description:
-					"Send PNG, JPEG, GIF, or WebP files or recent image attachments to a separately configured vision model sidecar.",
-			},
-			{
-				comingSoon: true,
-				title: "Dictate prompts with local audio transcription",
-				description:
-					"Capture microphone audio with Ctrl+Space and transcribe locally into the composer for review before sending.",
-			},
-		],
-	};
-	if (collection.id === "tutorials")
-		for (const item of listed)
-			if (!tutorialCategories.includes(item.category))
-				throw new Error(`Tutorial ${item.slug} has category ${item.category}, which is not a tutorial index group.`);
-	const tutorialIndex =
-		collection.id === "tutorials"
-			? indexGroups(
-					tutorialCategories.map((category) => {
-						const items = listed.filter((item) => item.category === category);
-						return [category, items.length ? items : (comingSoonByCategory[category] ?? [])];
-					}),
-					(item) =>
-						`${escapeHtml(item.description)}${item.status ? ` <span class="chapter index-status">${escapeHtml(item.status)}</span>` : ""}`,
-				)
-			: "";
-	let researchQuestions = "";
-	if (collection.id === "research") {
-		await writeFile(join(out, "css/research.css"), minifyCss(await read("css/research.css")));
-		for (const [category, items] of Map.groupBy(listed, (item) => item.category)) {
-			const rows = items
-				.map((item) => {
-					if (!item.finding) throw new Error(`Research question ${item.slug} needs a finding or a limit.`);
-					return `<li><a href="${item.url}">${escapeHtml(item.title)}</a><p>${escapeHtml(item.finding)}</p></li>`;
-				})
-				.join("");
-			researchQuestions += `<section class="research-group"><h2>${escapeHtml(category)}</h2><ul class="links">${rows}</ul></section>\n`;
-		}
-	}
-	await writePage(
-		collection.listing,
-		(await read(collection.listing.slice(1)))
-			.replace("<!-- learning-paths -->", learningPaths)
-			.replace("<!-- tutorial-cards -->", cards)
-			.replace("<!-- tutorial-index -->", tutorialIndex)
-			.replace("<!-- research-questions -->", researchQuestions),
-		collection.title,
-		collection.description,
-		"WebPage",
-		{
-			sources: [
-				collection.listing.slice(1),
-				`content/${collection.id}.json`,
-				...(learningPaths ? ["content/paths.json"] : []),
-			],
-		},
-	);
+await writeFile(join(out, "css/research.css"), minifyCss(await read("css/research.css")));
+const researchArticles = articles.filter((item) => item.collection.id === "research");
+let researchQuestions = "";
+for (const [category, items] of Map.groupBy(researchArticles, (item) => item.category)) {
+	const rows = items
+		.map((item) => {
+			if (!item.finding) throw new Error(`Research question ${item.slug} needs a finding or a limit.`);
+			return `<li><a href="${item.url}">${escapeHtml(item.title)}</a><p>${escapeHtml(item.finding)}</p></li>`;
+		})
+		.join("");
+	researchQuestions += `<section class="research-group"><h2>${escapeHtml(category)}</h2><ul class="links">${rows}</ul></section>\n`;
 }
+const researchMeta = pageMeta["/research.html"];
+await writePage(
+	"/research.html",
+	(await read("research.html")).replace("<!-- research-questions -->", researchQuestions),
+	researchMeta.title,
+	researchMeta.description,
+	"WebPage",
+	{ sources: ["research.html", "content/research.json"] },
+);
 
 // Pages listed in product.json that nothing above wrote: a top-level template with the page's own name.
 const listedPages = [];
 for (const [path, meta] of Object.entries(pageMeta)) {
 	if (path === "/404.html" || urls.some((url) => url.path === path)) continue;
 	const name = path.slice(1);
-	if (!name || ["docs.html", "tutorial.html", "partials.html"].includes(name))
+	if (!name || ["docs-home.html", "docs.html", "tutorial.html", "partials.html"].includes(name))
 		throw new Error(`product.json pages ${path}: this template is not a page of its own.`);
 	await writePage(path, await read(name), meta.title, meta.description, "WebPage", {
 		sources: [name, "product.json"],
@@ -1547,7 +1444,15 @@ if (values.specimen) {
 // specimen is built only with --specimen.
 for (const name of (await readdir(root)).filter((file) => file.endsWith(".html")))
 	if (
-		!["docs.html", "tutorial.html", "partials.html", "404.html", "index.html", "specimen.html"].includes(name) &&
+		![
+			"docs-home.html",
+			"docs.html",
+			"tutorial.html",
+			"partials.html",
+			"404.html",
+			"index.html",
+			"specimen.html",
+		].includes(name) &&
 		!urls.some((url) => url.path === `/${name}`)
 	)
 		throw new Error(`site/${name} is not built; list /${name} in product.json pages.`);
@@ -1576,7 +1481,7 @@ Site: ${founder.url}
 GitHub: https://github.com/akougkas
 
 /* THANKS */
-The authors of the Pi agent framework, Schibsted Grotesk, Instrument Sans, IBM Plex Mono and marked.
+The authors of the Pi agent framework, Big Shoulders, Commissioner, IBM Plex Mono and marked.
 
 /* SITE */
 Publisher: ${publisher.name}
@@ -1871,6 +1776,13 @@ for (const file of outputFiles.filter((name) => name.endsWith(".css")))
 			(_, quote, url) => `url(${quote}${versioned(url, `/${file}`)}${quote})`,
 		),
 	);
+// The scene is a module another script imports, so its name is stamped there before that script is hashed.
+await hashAssets(/docs-scene\.js$/);
+const entryScript = join(out, "js/docs-home.js");
+await writeFile(
+	entryScript,
+	(await readFile(entryScript, "utf8")).replace("./docs-scene.js", versioned("./docs-scene.js", "/js/")),
+);
 await hashAssets(/\.(?:css|js)$/);
 for (const file of outputFiles.filter((name) => name.endsWith(".html")))
 	await writeFile(

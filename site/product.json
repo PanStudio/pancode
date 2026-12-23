@@ -20,11 +20,6 @@
 			"description": "Compare the commands you use for model choice, patch review and CI with PanCode 0.9.14. Try the same bug in both setups and check the final diff.",
 			"preview": "tui-interop"
 		},
-		"/learn.html": {
-			"title": "PanCode tutorials: from first coding tasks to the whole system",
-			"description": "Follow tutorials from a first checked fix to multi-agent fleets on remote hosts and spreadsheet-to-report analysis in Knowledge work.",
-			"preview": "cast-first-launch"
-		},
 		"/research.html": {
 			"title": "PanCode research: open questions about coding agents",
 			"description": "Test how PanCode handles prompt caching, memory, review, approvals and checks. Trace each decision to the code and compare runs on your own project.",

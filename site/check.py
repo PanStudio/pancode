@@ -327,7 +327,7 @@ for url in [*urls, origin + '/404.html']:
                 errors.append('Software application metadata differs from the published version')
     except (ValueError, TypeError, KeyError, StopIteration):
         errors.append(f'{path}: missing or invalid structured data')
-    if path.startswith('/docs') and ('data-doc=' not in source or 'Opening the page' in source):
+    if path.startswith('/docs/') and ('data-doc=' not in source or 'Opening the page' in source):
         errors.append(f'{path}: documentation is not rendered in the HTML')
 if len({p.title for p in pages.values()}) != len(pages):
     errors.append('Page titles are not unique')
@@ -409,7 +409,7 @@ def site_links(text, label):
     return found
 
 
-articles = [u for u in urls if urlsplit(u).path.startswith(('/docs', '/tutorials/', '/research/'))]
+articles = [u for u in urls if urlsplit(u).path.startswith(('/docs/', '/tutorials/', '/research/'))]
 llms = (root / 'llms.txt').read_text()
 if not llms.startswith('# PanCode\n\n> ') or '\n## ' not in llms:
     errors.append('llms.txt must open with an H1, a blockquote summary, and H2 link sections')
