@@ -485,7 +485,8 @@ for file in sorted(root.rglob('*')):
         errors.append(f'{name}: names PanSDK; the extension API has no product name')
     if re.search(r'\bfamil(?:y|ies)\b', text, re.I):
         errors.append(f'{name}: says "family"; PanCode is one platform')
-    if re.search(r'(?<![\w/.~-])panstore(?![\w/.-])', text):
+    # The search word list is lowercase throughout, PanStore's name included.
+    if name != 'content/search.json' and re.search(r'(?<![\w/.~-])panstore(?![\w/.-])', text):
         errors.append(f'{name}: names a panstore command; the store\'s command is pancode store')
 # The PanHub page lists exactly the rows hub-catalog.mjs derived from the
 # bundled index, and names that index's digest.
