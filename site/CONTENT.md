@@ -170,7 +170,7 @@ examples. Name a guide only when the article uses that feature; the build fails
 on a path that is not published.
 
 Tutorials sit on a four-rung scaling ladder, in the order `build.mjs` lists
-them: First coding tasks, Everyday software engineering, The whole system, and
+them: First coding tasks, Everyday software engineering, Other agents and machines, and
 Knowledge work. A tutorial that exercises one subsystem ends its `next` list
 with that subsystem's research page, and each subsystem page names its worked
 example.
