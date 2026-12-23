@@ -12,6 +12,7 @@ import { docsHome } from "./docs-home.mjs";
 import { FACETS } from "./js/docs-scene.js";
 import { cells, emblem, inset, OUTLINES, outlinePath, room } from "./js/hub-mark.js";
 import { checkPolicy } from "./policy.mjs";
+import { checkState, researchArticle, researchFront } from "./research-page.mjs";
 import { fontFiles, siteType } from "./tokens.mjs";
 import * as markedModule from "./vendor/marked.min.js";
 
@@ -173,6 +174,14 @@ const pageCards = Object.fromEntries(
 		},
 	]),
 );
+// Every research article has a share picture of its own, rendered by render-covers.mjs.
+for (const { slug, title } of research)
+	pageCards[`research/${slug}`] = {
+		path: `assets/research/${slug}-share.png`,
+		width: 1200,
+		height: 630,
+		alt: `PanCode research: ${title}`,
+	};
 // product.json "pages" maps a top-level URL to its title, description and optional share card (a scene
 // or a capture in social-images.json); an entry overrides what the build would otherwise write. A listed
 // page that no other part of this build writes is built from the template of the same name, so a new page is
@@ -892,7 +901,7 @@ async function writePage(path, html, title, description, type, { sources = [], p
 		cast,
 		...(preview ? { preview } : {}),
 	});
-	if (/<!--\s*(?:site-|docs?-|tutorial-|source-|hub-|footer-|version|art:|thanks-|command:)/.test(result))
+	if (/<!--\s*(?:site-|docs?-|tutorial-|source-|hub-|research-|footer-|version|art:|thanks-|command:)/.test(result))
 		throw new Error(`Unresolved template slot in ${path}`);
 	await writeFile(file, result);
 	if (path !== "/404.html" && path !== "/specimen.html") urls.push({ path, lastmod });
@@ -923,7 +932,7 @@ for (const path of [
 	await cp(join(root, path), join(out, path));
 for (const name of [
 	"temperature-calibration.zip",
-	...[...Object.keys(pageCards), "square"].flatMap((id) => [cardFile(id, "dark"), cardFile(id, "light")]),
+	...[...Object.keys(headlines), "square"].flatMap((id) => [cardFile(id, "dark"), cardFile(id, "light")]),
 ])
 	await cp(join(root, "assets", name), join(out, "assets", name));
 await mkdir(join(out, "assets/social"), { recursive: true });
@@ -958,6 +967,7 @@ for (const asset of JSON.parse(await read("animation-assets.json"))) {
 	}
 }
 await cp(join(root, "assets/city"), join(out, "assets/city"), { recursive: true });
+await cp(join(root, "assets/research"), join(out, "assets/research"), { recursive: true });
 await mkdir(join(out, "css"));
 // One render-blocking stylesheet: the generated tokens, the shared language, the blocks pages share. The layer
 // order declared at the top of site.css decides precedence, not this file order.
@@ -984,6 +994,10 @@ for (const name of [
 	"city.js",
 	"city-path.js",
 	"city-page.js",
+	"research-art.js",
+	"research-covers.js",
+	"research-home.js",
+	"research-live.js",
 	...(analyticsId ? ["analytics.js"] : []),
 ])
 	await cp(join(root, "js", name), join(out, "js", name));
@@ -1182,6 +1196,11 @@ function articleSources(item, markdown) {
 	];
 }
 const tutorialTemplate = await read("tutorial.html");
+const researchTemplate = await read("research-article.html");
+const researchArticles = articles.filter((item) => item.collection.id === "research");
+for (const item of researchArticles) {
+	checkState(item, await read(`${item.folder}/${item.source}`));
+}
 for (const item of articles) {
 	const folder = item.folder;
 	const markdown = await read(`${folder}/${item.source}`);
@@ -1221,7 +1240,8 @@ for (const item of articles) {
 		position < 0
 			? ""
 			: `<nav class="path-strip" aria-label="Tutorials in order">${prev ? `<span>Previous: <a rel="prev" href="${prev.url}">${escapeHtml(prev.title)}</a></span>` : ""}${next ? `<span>Next: <a rel="next" href="${next.url}">${escapeHtml(next.title)}</a></span>` : '<a href="/docs.html#tutorials">All tutorials</a>'}</nav>`;
-	let html = tutorialTemplate
+	const isResearch = item.collection.id === "research";
+	let html = (isResearch ? researchTemplate : tutorialTemplate)
 		.replace("<!-- collection-url -->", item.collection.listing)
 		.replace("<!-- collection-label -->", item.collection.label);
 	const slots = {
@@ -1247,10 +1267,14 @@ for (const item of articles) {
 			? `<iframe class="video" loading="lazy" src="https://www.youtube-nocookie.com/embed/${item.video}" title="${escapeHtml(item.title)} recording" allowfullscreen></iframe>`
 			: "",
 	};
+	if (isResearch) {
+		const first = firstPublished(articleSources(item, markdown));
+		Object.assign(slots, researchArticle(item, researchArticles, escapeHtml, { published: first && updatedOn(first) }));
+	}
 	for (const [name, value] of Object.entries(slots)) html = html.replaceAll(`<!-- ${name} -->`, () => value);
 	await writePage(item.url, html, pageTitle(item.title), item.description, "Article", {
 		sources: articleSources(item, markdown),
-		preview: item.cover,
+		preview: isResearch ? `research/${item.slug}` : item.cover,
 	});
 }
 
@@ -1546,33 +1570,20 @@ await writePage("/hub.html", hubHtml, product.hub.title, product.hub.description
 });
 
 await writeFile(join(out, "css/research.css"), minifyCss(await read("css/research.css")));
-const researchArticles = articles.filter((item) => item.collection.id === "research");
-let researchQuestions = "";
-for (const [category, items] of Map.groupBy(researchArticles, (item) => item.category)) {
-	const rows = items
-		.map((item) => {
-			if (!item.finding) throw new Error(`Research question ${item.slug} needs a finding or a limit.`);
-			return `<li><a href="${item.url}">${escapeHtml(item.title)}</a><p>${escapeHtml(item.finding)}</p></li>`;
-		})
-		.join("");
-	researchQuestions += `<section class="research-group"><h2>${escapeHtml(category)}</h2><ul class="links">${rows}</ul></section>\n`;
-}
+let researchHtml = await read("research.html");
+for (const [name, value] of Object.entries(researchFront(researchArticles, escapeHtml)))
+	researchHtml = researchHtml.replaceAll(`<!-- ${name} -->`, () => value);
 const researchMeta = pageMeta["/research.html"];
-await writePage(
-	"/research.html",
-	(await read("research.html")).replace("<!-- research-questions -->", researchQuestions),
-	researchMeta.title,
-	researchMeta.description,
-	"WebPage",
-	{ sources: ["research.html", "content/research.json"] },
-);
+await writePage("/research.html", researchHtml, researchMeta.title, researchMeta.description, "WebPage", {
+	sources: ["research.html", "content/research.json"],
+});
 
 // Pages listed in product.json that nothing above wrote: a top-level template with the page's own name.
 const listedPages = [];
 for (const [path, meta] of Object.entries(pageMeta)) {
 	if (path === "/404.html" || urls.some((url) => url.path === path)) continue;
 	const name = path.slice(1);
-	if (!name || ["docs-home.html", "docs.html", "tutorial.html", "partials.html"].includes(name))
+	if (!name || ["docs-home.html", "docs.html", "tutorial.html", "research-article.html", "partials.html"].includes(name))
 		throw new Error(`product.json pages ${path}: this template is not a page of its own.`);
 	await writePage(path, await read(name), meta.title, meta.description, "WebPage", {
 		sources: [name, "product.json"],
@@ -1614,6 +1625,7 @@ for (const name of (await readdir(root)).filter((file) => file.endsWith(".html")
 			"docs-home.html",
 			"docs.html",
 			"tutorial.html",
+			"research-article.html",
 			"partials.html",
 			"404.html",
 			"index.html",
@@ -1952,7 +1964,7 @@ await hashAssets(/\.(?:css|js)$/);
 for (const file of outputFiles.filter((name) => /^js\/[a-z-]+\.js$/.test(name))) {
 	const text = await readFile(join(out, file), "utf8");
 	const linked = text.replace(
-		/(\sfrom ")(\.\/[a-z-]+\.js)"/g,
+		/((?:\sfrom |\bimport\()")(\.\/[a-z-]+\.js)"/g,
 		(_, from, url) => `${from}${versioned(url, `/${file}`)}"`,
 	);
 	if (linked === text) continue;

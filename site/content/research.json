@@ -1,31 +1,27 @@
 [
   {
-    "slug": "drivers",
-    "category": "Drivers",
-    "title": "Does a prompt cache cut costs?",
-    "finding": "You may pay for refreshes during long waits.",
-    "description": "PanCode puts stable instructions first so a provider can reuse them. To check for savings, include the cost of keeping the cache warm.",
+    "slug": "accounting",
+    "category": "Accounting",
+    "title": "Did tests run after the last edit?",
+    "finding": "A recorded write can make an earlier pass stale.",
+    "description": "PanCode tracks writes after a check passes. If a script changes a file without PanCode noticing, the earlier result can look current.",
+    "state": "planned",
+    "study": {
+      "change": "Late edits, missing tests, numerical drift and impossible requests, at normal and high rigor",
+      "count": "Unsupported claims PanCode accepts, and valid claims it rejects"
+    },
     "time": "1 min",
     "author": "Anthony Kougkas",
-    "source": "drivers.md",
+    "source": "accounting.md",
     "basis": "Source code",
     "versionScope": "0.9.14",
-    "interfaces": ["Terminal"],
-    "guides": ["guide/configuration-and-connections.md"]
-  },
-  {
-    "slug": "memory",
-    "category": "Memory",
-    "title": "Which tool results should Panos keep?",
-    "finding": "Dropping an old result can break a cached prompt.",
-    "description": "PanCode looks for obsolete tool output before it drops older results. We don't know whether that costs less than choosing by age alone.",
-    "time": "1 min",
-    "author": "Anthony Kougkas",
-    "source": "memory.md",
-    "basis": "Source code",
-    "versionScope": "0.9.14",
-    "interfaces": ["Terminal"],
-    "guides": ["guide/context-continuity.md"]
+    "interfaces": [
+      "Terminal"
+    ],
+    "guides": [
+      "guide/quality-policy.md",
+      "guide/exit-codes-and-output.md"
+    ]
   },
   {
     "slug": "scheduling",
@@ -33,69 +29,23 @@
     "title": "When is a separate reviewer worth it?",
     "finding": "We haven't compared review with a coder's own retry yet.",
     "description": "A reviewer can send a patch back to the coder. We don't know when that catches more bugs than giving the coder another try.",
+    "state": "planned",
+    "study": {
+      "change": "A lone coder, a coder that checks and repairs its own patch, and a coder with a reviewer",
+      "count": "Time and tokens for each accepted patch"
+    },
     "time": "1 min",
     "author": "Anthony Kougkas",
     "source": "scheduling.md",
     "basis": "Source code",
     "versionScope": "0.9.14",
-    "interfaces": ["Terminal"],
-    "guides": ["guide/fleet-dispatch.md", "guide/built-in-agents.md"]
-  },
-  {
-    "slug": "protection",
-    "category": "Protection",
-    "title": "Which calls need your approval?",
-    "finding": "Only you can approve a rerun outside the sandbox.",
-    "description": "On Linux and WSL 2, PanCode can run tests in a sandbox without asking. For a push, the safety judge checks what you requested.",
-    "time": "1 min",
-    "author": "Anthony Kougkas",
-    "source": "protection.md",
-    "basis": "Source code",
-    "versionScope": "0.9.14",
-    "interfaces": ["Terminal"],
-    "guides": ["guide/sandbox-and-safety.md"]
-  },
-  {
-    "slug": "accounting",
-    "category": "Accounting",
-    "title": "Did tests run after the last edit?",
-    "finding": "A recorded write can make an earlier pass stale.",
-    "description": "PanCode tracks writes after a check passes. If a script changes a file without PanCode noticing, the earlier result can look current.",
-    "time": "1 min",
-    "author": "Anthony Kougkas",
-    "source": "accounting.md",
-    "basis": "Source code",
-    "versionScope": "0.9.14",
-    "interfaces": ["Terminal"],
-    "guides": ["guide/quality-policy.md", "guide/exit-codes-and-output.md"]
-  },
-  {
-    "slug": "system-one-decisions",
-    "category": "Drivers",
-    "title": "Can a small model pick the right files?",
-    "finding": "A file summary can miss behavior inside a function.",
-    "description": "Panos can ask a decision model to narrow a list of files. Earlier trials tell us little about whether that helps Panos fix a bug.",
-    "time": "1 min",
-    "author": "Anthony Kougkas",
-    "source": "system-one-decisions.md",
-    "basis": "Small samples on earlier builds",
-    "versionScope": "0.9.14",
-    "interfaces": ["Terminal"],
-    "guides": ["guide/system-one.md"]
-  },
-  {
-    "slug": "sealed-run-records",
-    "category": "Accounting",
-    "title": "What does a sealed run record prove?",
-    "finding": "A seal can reveal damage but cannot identify the author.",
-    "description": "You can check a PanCode run archive offline. A valid seal doesn't tell you who ran the task or whether a second run would agree.",
-    "time": "1 min",
-    "author": "Anthony Kougkas",
-    "source": "sealed-run-records.md",
-    "basis": "Source code",
-    "versionScope": "0.9.14",
-    "interfaces": ["Terminal"],
-    "guides": ["guide/fleet-dispatch.md"]
+    "interfaces": [
+      "Terminal"
+    ],
+    "guides": [
+      "guide/fleet-dispatch.md",
+      "guide/built-in-agents.md"
+    ]
   },
   {
     "slug": "proactive-memory",
@@ -103,27 +53,79 @@
     "title": "Can a lesson prevent a repeat mistake?",
     "finding": "PanCode records a successful retry, not what caused it.",
     "description": "PanCode records when a lesson reaches Panos and when later work supports it. Neither event tells you what Panos would have done without it.",
+    "state": "open",
     "time": "1 min",
     "author": "Anthony Kougkas",
     "source": "proactive-memory.md",
     "basis": "Source code",
     "versionScope": "0.9.14",
-    "interfaces": ["Terminal"],
-    "guides": ["guide/proactive-memory.md"]
+    "interfaces": [
+      "Terminal"
+    ],
+    "guides": [
+      "guide/proactive-memory.md"
+    ]
   },
   {
-    "slug": "context-and-retrieval",
-    "category": "Memory",
-    "title": "Which facts survive a summary?",
-    "finding": "PanCode saves file hashes separately from the prose.",
-    "description": "PanCode records file details alongside a context summary. Check separately whether Panos still follows a constraint you gave it early in the task.",
+    "slug": "protection",
+    "category": "Protection",
+    "title": "Which calls need your approval?",
+    "finding": "Only you can approve a rerun outside the sandbox.",
+    "description": "On Linux and WSL 2, PanCode can run tests in a sandbox without asking. For a push, the safety judge checks what you requested.",
+    "state": "works",
     "time": "1 min",
     "author": "Anthony Kougkas",
-    "source": "context-and-retrieval.md",
+    "source": "protection.md",
     "basis": "Source code",
     "versionScope": "0.9.14",
-    "interfaces": ["Terminal"],
-    "guides": ["guide/context-continuity.md", "guide/semantic-context.md"]
+    "interfaces": [
+      "Terminal"
+    ],
+    "guides": [
+      "guide/sandbox-and-safety.md"
+    ]
+  },
+  {
+    "slug": "sealed-run-records",
+    "category": "Accounting",
+    "title": "What does a sealed run record prove?",
+    "finding": "A seal can reveal damage but cannot identify the author.",
+    "description": "You can check a PanCode run archive offline. A valid seal doesn't tell you who ran the task or whether a second run would agree.",
+    "state": "planned",
+    "study": {
+      "change": "Nothing: the same task again and again, in clean checkouts",
+      "count": "Calls, tokens, cost, duration and test outcomes"
+    },
+    "time": "1 min",
+    "author": "Anthony Kougkas",
+    "source": "sealed-run-records.md",
+    "basis": "Source code",
+    "versionScope": "0.9.14",
+    "interfaces": [
+      "Terminal"
+    ],
+    "guides": [
+      "guide/fleet-dispatch.md"
+    ]
+  },
+  {
+    "slug": "drivers",
+    "category": "Drivers",
+    "title": "Does a prompt cache cut costs?",
+    "finding": "You may pay for refreshes during long waits.",
+    "description": "PanCode puts stable instructions first so a provider can reuse them. To check for savings, include the cost of keeping the cache warm.",
+    "state": "open",
+    "time": "1 min",
+    "author": "Anthony Kougkas",
+    "source": "drivers.md",
+    "basis": "Source code",
+    "versionScope": "0.9.14",
+    "interfaces": [
+      "Terminal"
+    ],
+    "guides": [
+      "guide/configuration-and-connections.md"
+    ]
   },
   {
     "slug": "fleets-and-local-models",
@@ -131,13 +133,42 @@
     "title": "When should local workers compete?",
     "finding": "We don't know when a team beats a lone coder.",
     "description": "PanCode can run competing patches on local models. A judge picks a patch, but only a separate trial can tell you how a lone coder would do.",
+    "state": "open",
     "time": "1 min",
     "author": "Anthony Kougkas",
     "source": "fleets-and-local-models.md",
     "basis": "Source code",
     "versionScope": "0.9.14",
-    "interfaces": ["Terminal"],
-    "guides": ["guide/fleet-dispatch.md", "guide/configuration-and-connections.md"]
+    "interfaces": [
+      "Terminal"
+    ],
+    "guides": [
+      "guide/fleet-dispatch.md",
+      "guide/configuration-and-connections.md"
+    ]
+  },
+  {
+    "slug": "memory",
+    "category": "Memory",
+    "title": "Which tool results should Panos keep?",
+    "finding": "Dropping an old result can break a cached prompt.",
+    "description": "PanCode looks for obsolete tool output before it drops older results. We don't know whether that costs less than choosing by age alone.",
+    "state": "planned",
+    "study": {
+      "change": "Which rule drops old results: structural-v2 or age-horizon",
+      "count": "Fresh input, cache rewrites, summary size, and whether the patches pass the same tests"
+    },
+    "time": "1 min",
+    "author": "Anthony Kougkas",
+    "source": "memory.md",
+    "basis": "Source code",
+    "versionScope": "0.9.14",
+    "interfaces": [
+      "Terminal"
+    ],
+    "guides": [
+      "guide/context-continuity.md"
+    ]
   },
   {
     "slug": "scientific-and-hpc-workflows",
@@ -145,12 +176,57 @@
     "title": "Can a check catch numerical drift?",
     "finding": "PanCode can flag a difference beyond your tolerance.",
     "description": "PanCode can compare solver output with a reference. A passing check says the values agree within your tolerance, not that the reference is right.",
+    "state": "works",
     "time": "1 min",
     "author": "Anthony Kougkas",
     "source": "scientific-and-hpc-workflows.md",
     "basis": "Documentation",
     "versionScope": "0.9.14",
-    "interfaces": ["Terminal"],
-    "guides": ["guide/hpc-clusters.md", "guide/quality-policy.md"]
+    "interfaces": [
+      "Terminal"
+    ],
+    "guides": [
+      "guide/hpc-clusters.md",
+      "guide/quality-policy.md"
+    ]
+  },
+  {
+    "slug": "context-and-retrieval",
+    "category": "Memory",
+    "title": "Which facts survive a summary?",
+    "finding": "PanCode saves file hashes separately from the prose.",
+    "description": "PanCode records file details alongside a context summary. Check separately whether Panos still follows a constraint you gave it early in the task.",
+    "state": "open",
+    "time": "1 min",
+    "author": "Anthony Kougkas",
+    "source": "context-and-retrieval.md",
+    "basis": "Source code",
+    "versionScope": "0.9.14",
+    "interfaces": [
+      "Terminal"
+    ],
+    "guides": [
+      "guide/context-continuity.md",
+      "guide/semantic-context.md"
+    ]
+  },
+  {
+    "slug": "system-one-decisions",
+    "category": "Drivers",
+    "title": "Can a small model pick the right files?",
+    "finding": "A file summary can miss behavior inside a function.",
+    "description": "Panos can ask a decision model to narrow a list of files. Earlier trials tell us little about whether that helps Panos fix a bug.",
+    "state": "open",
+    "time": "1 min",
+    "author": "Anthony Kougkas",
+    "source": "system-one-decisions.md",
+    "basis": "Small samples on earlier builds",
+    "versionScope": "0.9.14",
+    "interfaces": [
+      "Terminal"
+    ],
+    "guides": [
+      "guide/system-one.md"
+    ]
   }
 ]
