@@ -1,0 +1,131 @@
+Model and worker settings
+Recorded with PanCode 0.9.14. Each section is the terminal screen at that moment.
+
+== tui-settings-models
+
+
+◥▼◤ PanCode 0.9.14
+
+━ Settings ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ [×] ━
+    Sections           [←] │ ▶ Models ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 4 entries │ local
+    Everyday settings      │    Health     Connection  Latency                   │
+  › Models                 │ ╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌                   │ URL: http://127.0.0.1:46613 ·
+    Chat and display    *1 │ ❯  ● healthy  local        318 ms                   │ Default model: qwen4-35b
+    Workers                │   Add a connection         Open connection wizard   │
+    Context and memory     │   Maximum answer length    Model limit      default │ Last probe: 19:15:19
+    Safety and limits      │   More options                                      │
+    Workspace              │                                                     │
+    Advanced               │                                                     │
+                           │                                                     │
+                           │                                                     │
+                           │                                                     │
+                           │                                                     │
+                           │                                                     │ Enter: use, connect, probe, edit,
+                           │                                                     │ remove · nothing changes until an
+                           │                                                     │ action is confirmed
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+━━━━━━━━━━━━ [Enter] open · [←] to sections · [Tab] next section · [↑↓] select · [type] filter · [Esc] close settings ━
+ autonomy default · ~/…/calibration-lab · main                        ctx 262k window │ local · qwen4-35b · Hosted ▴ ≡
+
+== tui-settings-workers
+
+
+◥▼◤ PanCode 0.9.14
+
+━ Settings ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ [×] ━
+    Sections           [←] │ ▶ Workers ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 2 entries │ Workers at once
+    Everyday settings      │ ❯ Workers at once    Automatic              default │ Maximum number of workers running
+    Models                 │   More options                                      │ at the same time.
+    Chat and display    *1 │                                                     │ Automatic chooses a limit from
+  › Workers                │                                                     │ available CPU and memory, up to
+    Context and memory     │                                                     │ eight workers. Choose a number to
+    Safety and limits      │                                                     │ set a fixed limit.
+    Workspace              │                                                     │ Default  Automatic
+    Advanced               │                                                     │ From     default · not set in any
+                           │                                                     │          file
+                           │                                                     │ Means    pick a limit from CPU and
+                           │                                                     │          memory, up to 16
+                           │                                                     │
+                           │                                                     │
+                           │                                                     │ Saved to settings.yaml and applied
+                           │                                                     │ after a restart · * pins
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+━━━━━━━━━━ [Enter] open · [←] sections · [Tab] section · [↑↓] select · [*] pin · [type] filter · [Esc] close settings ━
+ autonomy default · ~/…/calibration-lab · main                        ctx 262k window │ local · qwen4-35b · Hosted ▴ ≡
+
+== tui-settings-fleet
+
+
+◥▼◤ PanCode 0.9.14
+
+━ Settings ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ [×] ━
+    Sections           [←] │ ▶ Workers ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ 13 entries │ Add SSH host
+    Everyday settings      │ Hosts ───────────────────────────────────────────── │
+    Models                 │   host local                    ● ready · 0/16 busy │ Add a remote worker host with
+    Chat and display    *1 │ ❯ Add SSH host                  Add SSH host        │ guided SSH setup and project
+  › Workers                │   Find my machines              Find my machines    │ verification.
+    Context and memory     │   Use PanCode from a phone      Use PanCode from a… │
+    Safety and limits      │   Workers at once               Automatic   default │
+    Workspace              │   Stagger shared-prefix wor…    On          default │
+    Advanced               │ Limits & retries ────────────────────────────────── │
+                           │   Fleet retries                 2           default │
+                           │   Tools per worker run          300         default │
+                           │   Worker run time               30 minutes  default │
+                           │ Run history ─────────────────────────────────────── │
+                           │   Past runs to keep             1,000       default │ opens guided setup · nothing
+                           │   Run event journal             On          default │ changes until an action is
+                           │ 1–11 of 13 entries                                  │ confirmed
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+━━━━━━━━━━━━ [Enter] open · [←] to sections · [Tab] next section · [↑↓] select · [type] filter · [Esc] close settings ━
+ autonomy default · ~/…/calibration-lab · main                        ctx 262k window │ local · qwen4-35b · Hosted ▴ ≡

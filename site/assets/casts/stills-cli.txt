@@ -1,5 +1,5 @@
 Terminal command-line stills
-Recorded with PanCode 0.9.9-rc.1. Each section is the terminal screen at that moment.
+Recorded with PanCode 0.9.14. Each section is the terminal screen at that moment.
 
 == cli-extension-validate
 
@@ -45,7 +45,7 @@ SHA-256: e1c73d4d0ee21b99cdc317ddf04705b1f5c949fae749e9e57c052f5fe9dd8bf5
 Registration check: passed
 Registration check executes the package's startup code in a private copy under its declared Node permissions, inside the OS sandbox when one is available (network blocked unless declared). Permissions are a seat belt, not a boundary against hostile code. No activation or handler invocation occurs.
 ~/projects/calibration-lab $ pancode extensions test .pancode/dev/extensions/lint-status
-✔ lint-status status behavior (15.634121ms)
+✔ lint-status status behavior (25.685664ms)
 ℹ tests 1
 ℹ suites 0
 ℹ pass 1
@@ -53,7 +53,7 @@ Registration check executes the package's startup code in a private copy under i
 ℹ cancelled 0
 ℹ skipped 0
 ℹ todo 0
-ℹ duration_ms 162.262231
+ℹ duration_ms 252.800796
 ~/projects/calibration-lab $
 
 == cli-playbook-graph
@@ -110,144 +110,61 @@ loop review +instructions
 ~/projects/calibration-lab $ pancode hub install skill:tdd --project --dry-run
 skill:tdd (project): pancode core LicenseRef-PanCode-1.0
 planned install skill:tdd (project)
-~/projects/calibration-lab $ pancode hub install skill:tdd --project --dry-run --json
+~/projects/calibration-lab $ pancode hub install skill:tdd --project --dry-run --json | jq '.plan.steps[0] | {destination, versions, source, dependencies}'
 {
-  "ok": true,
-  "plan": {
-    "version": 1,
-    "id": "78203817abfc4814",
-    "createdAt": "2026-12-11T03:51:32.856Z",
-    "cwd": "/home/researcher/projects/calibration-lab",
-    "request": {
-      "operation": "install",
-      "ref": "skill:tdd",
-      "cwd": "/home/researcher/projects/calibration-lab",
-      "scope": "project",
-      "force": false
-    },
-    "steps": [
-      {
-        "operation": "install",
-        "identity": {
-          "ref": "skill:tdd",
-          "kind": "skill",
-          "name": "tdd",
-          "scope": "project"
-        },
-        "destination": "/home/researcher/projects/calibration-lab/.pancode/plugins/tdd",
-        "versions": {
-          "to": "0.5.0"
-        },
-        "source": {
-          "sourceUrl": "/opt/pancode/lib/node_modules/pancode/hub/packs/skills/coding/tdd",
-          "sha256": "e7654a1c6bada556f6773db23e4dd3741293b197d2c60b4a1f6f7c6d202ec84d",
-          "staged": true,
-          "publisher": "pancode",
-          "tier": "core",
-          "license": "LicenseRef-PanCode-1.0"
-        },
-        "content": {
-          "valid": true,
-          "resources": [
-            {
-              "kind": "skill",
-              "name": "tdd",
-              "valid": true
-            }
-          ],
-          "diagnostics": []
-        },
-        "expected": [
-          {
-            "scope": "project",
-            "id": "tdd",
-            "recorded": false,
-            "tree": "absent",
-            "enabled": true
-          }
-        ],
-        "dependencies": {
-          "requires": [],
-          "missing": [],
-          "inactive": []
-        },
-        "dependents": {
-          "newlyBroken": [],
-          "preexisting": []
-        },
-        "effectiveAfter": {
-          "scope": "project",
-          "loadable": true,
-          "state": "loadable"
-        },
-        "fallbackNote": "this copy becomes the effective copy",
-        "recovery": "nothing to recover; the destination is empty"
-      }
-    ],
-    "reviews": [],
-    "applicable": true,
-    "diagnostics": []
+  "destination": "/home/researcher/projects/calibration-lab/.pancode/plugins/tdd",
+  "versions": {
+    "to": "0.5.2"
   },
-  "apply": {
-    "planId": "78203817abfc4814",
-    "dryRun": true,
-    "outcomes": [
-      {
-        "status": "unattempted",
-        "operation": "install",
-        "identity": {
-          "ref": "skill:tdd",
-          "kind": "skill",
-          "name": "tdd",
-          "scope": "project"
-        },
-        "diagnostics": []
-      }
-    ],
-    "committed": 0,
-    "failed": 0,
-    "unattempted": 1,
-    "refresh": {
-      "status": "not-applicable",
-      "reason": "dry run; nothing committed"
-    }
+  "source": {
+    "sourceUrl": "/opt/pancode/lib/node_modules/pancode/hub/packs/skills/coding/tdd",
+    "sha256": "48a1fff5a867f63815b84d00b23790031c24a6901e345a2a819129da1bdf2e57",
+    "staged": true,
+    "publisher": "pancode",
+    "tier": "core",
+    "license": "LicenseRef-PanCode-1.0"
   },
-  "confirmed": false,
-  "writes": [
-    {
-      "ref": "skill:tdd",
-      "path": "/home/researcher/projects/calibration-lab/.pancode/plugins/tdd",
-      "sha256": "e7654a1c6bada556f6773db23e4dd3741293b197d2c60b4a1f6f7c6d202ec84d",
-      "sourceUrl": "/opt/pancode/lib/node_modules/pancode/hub/packs/skills/coding/tdd"
-    }
-  ],
-  "results": [],
-  "id": "tdd",
-  "path": "/home/researcher/projects/calibration-lab/.pancode/plugins/tdd",
-  "sha256": "e7654a1c6bada556f6773db23e4dd3741293b197d2c60b4a1f6f7c6d202ec84d"
+  "dependencies": {
+    "requires": [],
+    "missing": [],
+    "inactive": []
+  }
 }
 ~/projects/calibration-lab $
 
 == cli-interop-inspect
 
 ~/projects/calibration-lab $ pancode interop inspect
-Claude Code: present; version 2.1.345; ACP not configured; adapter unknown; headless claude-code (binary installed, connection needed)
+Claude Code: present; version unknown; ACP not configured; adapter unknown; headless claude-code (binary installed, connection needed)
   acp: unavailable; ACP delegation agent is not configured. Next: Run pancode configure --interop
   headless: unavailable; No connection uses the claude-code runtime. Next: Configure a connection with runtime claude-code
   Inventory known: none found
-Codex: present; version 0.163.0; ACP not configured; adapter unknown; headless codex-cli (binary installed, connection needed)
+Codex: present; version unknown; ACP not configured; adapter unknown; headless codex-cli (binary installed, connection needed)
   acp: unavailable; ACP delegation agent is not configured. Next: Run pancode configure --interop
   headless: unavailable; No connection uses the codex-cli runtime. Next: Configure a connection with runtime codex-cli
   Inventory known: none found
-OpenCode: present; version 1.18.32; ACP not configured; adapter present; headless opencode-cli (binary installed, connection needed)
+OpenCode: present; version unknown; ACP not configured; adapter present; headless opencode-cli (binary installed, connection needed)
   acp: unavailable; ACP delegation agent is not configured. Next: Run pancode configure --interop
   headless: unavailable; No connection uses the opencode-cli runtime. Next: Configure a connection with runtime opencode-cli
   Inventory known: none found
-GitHub Copilot: present; version 1.0.123; ACP not configured; adapter present; headless unsupported
+Gemini: absent; version unknown; ACP unsupported; adapter unsupported; headless unsupported
+  Inventory known: none found
+GitHub Copilot: present; version unknown; ACP not configured; adapter present; headless unsupported
   acp: unavailable; ACP delegation agent is not configured. Next: Run pancode configure --interop
+  Inventory known: none found
+Cursor: absent; version unknown; ACP unsupported; adapter unsupported; headless unsupported
   Inventory known: none found
 Antigravity CLI: absent; version unknown; ACP not configured; adapter absent; headless unsupported
   acp: unavailable; agy CLI is missing. Next: Install Antigravity CLI
+  Inventory known: none found
+Pi CLI: absent; version unknown; ACP unsupported; adapter unsupported; headless pi-cli (install CLI, connection needed)
+  headless: unavailable; pi CLI is missing. Next: Install Pi CLI
+  Inventory known: none found
+Windsurf: absent; version unknown; ACP unsupported; adapter unsupported; headless unsupported
+  Inventory known: none found
+Cline: absent; version unknown; ACP unsupported; adapter unsupported; headless unsupported
+  Inventory known: none found
+Agent Skills: absent; version unknown; ACP unsupported; adapter unsupported; headless unsupported
   Inventory known: none found
 ~/projects/calibration-lab $
 
@@ -259,7 +176,7 @@ stored results:run-042.csv (42 B) from /home/researcher/projects/calibration-lab
 ref       results:run-042.csv
 path      /home/researcher/.cache/pancode/store/7e80b71a546b499d/results/run-042.csv
 bytes     42
-modified  2026-12-11 03:51:40Z
+modified  2026-12-23 01:15:20Z
 drift     none
 sha256    e04f3f7a5c4bc0bfc01b7b59ed571a18e0a0bdb0b4c958c96662fb4d71a556a5
 generated no producing run on record

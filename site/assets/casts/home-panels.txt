@@ -1,0 +1,54 @@
+Routes and local coding agents at reading size
+Recorded with PanCode 0.9.14. Each section is the terminal screen at that moment.
+
+== panterm-routes
+
+
+
+
+◥▼◤ PanCode 0.9.14
+
+
+
+
+━ Who does what ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ [×] ━
+  17 jobs covered · 3 models used · 1 off · 3 without a model
+  Applies to: [This session] | This folder | Everywhere
+  YOU TALK TO
+  ❯   Main chat            qwen4-35b
+  YOUR AGENTS
+    + Quick helpers (1)    qwen4-35b         verifier
+    + Builders (8)         qwen4-35b         2 differ · coder,…
+    + Deep thinkers (1)    qwen4-35b         architect
+  BEHIND THE SCENES
+      Memory               gemma-4-26b
+  1–8 of 13 rows
+  main · set everywhere · local/qwen4-35b · Hosted
+━━━━━━━ [Enter] choose · [Tab] level · [u] Setups · [Esc] close ━
+ main                       262k window · qwen4-35b · Hosted ▴ ≡
+
+== tui-interop
+
+
+◥▼◤ PanCode 0.9.14
+
+━ Local coding agents ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ [×] ━
+  Import to user · all kinds · Sources stay unchanged
+  >   type to filter
+  Proposed ────────────────────────────────────────────────────
+  ❯ Claude Code      npx -y @agentclientprotocol/claude-agent-…
+    Codex            npx -y @agentclientprotocol/codex-acp@2.1…
+    OpenCode         opencode acp --cwd .
+    GitHub Copilot   copilot --acp
+  Not installed ───────────────────────────────────────────────
+    Gemini           Not on PATH
+    Cursor           Not on PATH
+    Antigravity CLI  Not on PATH
+    ╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+    Claude Code  npx -y
+                 @agentclientprotocol/claude-agent-acp@0.86.0
+  1–7 of 10 rows · PgUp/PgDn page
+    ▌ - id: claude-code
+  [↑↓] select · [/] search · [s] scope · [c] kinds
+━━━━━━━━ [Tab] detail · [a] connect · [x] decline · [Esc] close ━
+ main                       262k window · qwen4-35b · Hosted ▴ ≡

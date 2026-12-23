@@ -1,5 +1,5 @@
 First-run onboarding tour in the PanCode window
-Recorded with PanCode 0.9.13. Each section is the terminal screen at that moment.
+Recorded with PanCode 0.9.14. Each section is the terminal screen at that moment.
 
 == panterm-tour
 
@@ -18,7 +18,7 @@ Recorded with PanCode 0.9.13. Each section is the terminal screen at that moment
    ██████  ██    ██ ███   ██
    ██   ██ ████████ ████  ██
    ██████  ██    ██ ██ ██ ██
-   ██      ██    ██ ██  ████       ◥▼◤ PanCode 0.9.13 · Systems software for coding agents
+   ██      ██    ██ ██  ████       ◥▼◤ PanCode 0.9.14 · Systems software for coding agents
    ██       ██████  ██   ███         awareness  not indexed yet · /context init
                                      last here  no earlier session here
  ██████  ██████  ██████  ███████

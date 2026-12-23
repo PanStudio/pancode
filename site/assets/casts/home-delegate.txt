@@ -1,36 +1,20 @@
-Compact Fleet Runs view in PanCode
-Recorded with PanCode 0.9.9-rc.1. Each section is the terminal screen at that moment.
+Steer a running coder
+Recorded with PanCode 0.9.14. Selected text transcribed from the landing captures.
 
 == tui-worker-list-home
 
-home | threads | folders   │○ Untitled goal                                                 ⚙ qwen4-35b · default
-                           │▣ ~/projects/calibration-lab (home)  + attach                             ◷ ccuw live
-○ Untitled goal            │
-  calibration-lab · idle   │━ Agents ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-                           │    state   agent         time  in  out  now · task
-                           │  ╌╌ Completed · 1 ╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
-                           │  ❯ ✓ done  council of 3  2.9s           You are one participant in an opinion pol…
-                           │  council of 3 · You are one participant in an opinion poll. Answer from… ─── 2.9s
-                           │  ❯ p1 · ✓ answered, not verified · 2.6s · 172 out · node:test: The package is alr…
-                           │    p2 · ✓ answered, not verified · 2.9s · 209 out · node:test: The package alread…
-                           │    p3 · ✓ answered, not verified · 2.9s · 198 out · node:test: The package alread…
-                           │    synthesis · ✓ answered, not verified · 0ms · vote: node:test 3–0
-                           │
-                           │
-                           │
-                           │
-                           │
-                           │
-                           │
-                           │
-                           │
-                           │
-                           │
-                           │
-                           │
-                           │
-                           │
-                           │
-new                   menu │
-───────────────────────────│━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ [↑↓] select · [Enter] detail · [Esc] close ━
-                         « │ calibration-lab · main                                  ctx 262k window │ qwen4-35b
+Implementing book search
+Agents
+Running 1
+running · coder
+waiting on the model
+[Space] steer · [x] cancel · [o] tab · [Esc] close
+
+== tui-worker-list
+
+Implementing book search
+Agents
+Running 1
+running · coder
+waiting on the model · last: read package.json
+Steer coder › ch the year too, so q=1818 finds Frankenstein.

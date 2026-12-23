@@ -1,86 +1,45 @@
-Poll and worker list
-Recorded with PanCode 0.9.9. Each section is the terminal screen at that moment.
+Review a poll before it runs
+Recorded with PanCode 0.9.14. Each section is the terminal screen at that moment.
 
 == tui-poll
 
-home | threads | folders   │○ Untitled goal                                                                                 ⚙ qwen4-35b · default
-                           │▣ ~/projects/calibration-lab (home)  + attach                                                      session #3jva live
-○ Untitled goal            │
-  calibration-lab · idle   │
-                           │
-                           │
-                           │
-                           │
-                           │
-                           │
-                           │
-                           │
-                           │
-                           │
-                           │
-                           │
-                           │
-                           │◥▼◤ PanCode 0.9.9
-                           │
-                           │▌ /poll --options node:test|vitest|jest --rationale 3 Which test runner should a small dependency-free ES module
-                           │▌ package like this one use?
-                           │
-                           │↳ council · round 1
-                           │  ✓ ◇ ↳ p2 · local · qwen4-35b   4.1s  node:test: node:test. The package is already built around it: package.json h…
-                           │  ✓ ◇ ↳ p3 · local · qwen4-35b   4.5s  node:test: node:test. The package is a zero-dependency ES module (`"type": "…
-                           │  ✓ ◇ ↳ p1 · local · qwen4-35b   4.8s  node:test: node:test. package.json declares "type": "module" with a zero-dep…
-                           │  ✓ ◇ council of 3                     vote: node:test 3–0 · run j7fq8mqeym3k
-                           │    │ vote: node:test 3–0
-                           │    │ members p1: /views dispatch:12b30m0qps9u · p2: /views dispatch:yzpdpthuh5p3 · p3: /views dispatch:3ke2qnxnbrry
-                           │
-                           │i poll · 2 entries
-                           │  │ poll       3 of 3 voted; majority: node:test
-                           │  │ node:test  ### 3 (100%)
-                           │
-                           │━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-                           │ Ask Panos…
-new                   menu │━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-───────────────────────────│ autonomy default · ~/…/calibration-lab · main                                   ctx 262k window │ local · qwen4-35b
-                         « │ ? keys · / commands · ↓ workers  → tasks  ← rail    Try /run to dispatch parallel workers │ PanCode │ Alt+U harness
+! Untitled goal                                                                                   ⚙ qwen4-35b · default
+▣ ~/projects/calibration-lab (home)  + attach                                                        session #2blf live
 
-== tui-worker-list
 
-home | threads | folders   │○ Untitled goal                                                                                 ⚙ qwen4-35b · default
-                           │▣ ~/projects/calibration-lab (home)  + attach                                                      session #3jva live
-○ Untitled goal            │
-  calibration-lab · idle   │━ Agents ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-                           │
-                           │  ┌─ Run list ────────────────────────────────────────────────────────────────────────────────────────── 1 entry ─┐
-                           │  │   state   agent         time  in  out  now · task                                                             │
-                           │  │ ╌╌ Completed · 1 ╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌ │
-                           │  │ ❯ ✓ done  council of 3  4.8s           You are one participant in an opinion poll. Answer from your own judg… │
-                           │  └───────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
-                           │
-                           │  ┌─ Selected run ────────────────────────────────────────────────────────────────────────────────────────────────┐
-                           │  │ council of 3 · You are one participant in an opinion poll. Answer from your own judgment, independ… ─── 4.8s  │
-                           │  │ ❯ p1                                 p2                                   p3                                  │
-                           │  │ local · qwen4-35b                    local · qwen4-35b                    local · qwen4-35b                   │
-                           │  │ ✓ answered, not verified · 4.8s · …  ✓ answered, not verified · 4.1s · …  ✓ answered, not verified · 4.5s · … │
-                           │  │ │ node:test: node:test.              │ node:test: node:test. The package  │ node:test: node:test. The package │
-                           │  │ │ package.json declares "type":      │ is already built around it:        │ is a zero-dependency ES module    │
-                           │  │ │ "module" with a zero-dependency    │ package.json has no dependencies   │ (`"type": "module"`, no           │
-                           │  │ │ scripts block and "test": "node    │ at all and its test script is      │ dependencies in package.json)     │
-                           │  │ │ … 21 more in /views dispatch:12b…  │ … 17 more in /views dispatch:yzp…  │ … 16 more in /views dispatch:3ke… │
-                           │  │ ╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌ │
-                           │  │ synthesis                                                                                                     │
-                           │  │ local · qwen4-35b                                                                                             │
-                           │  │ ✓ answered, not verified · 0ms                                                                                │
-                           │  │ │ vote: node:test 3–0                                                                                         │
-                           │  └───────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
-                           │
-                           │
-                           │
-                           │
-                           │
-                           │
-                           │
-                           │
-                           │
-new                   menu │
-───────────────────────────│━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ [↑↓] select · [Enter] detail · [Esc] close ━
-                         « │ autonomy default · ~/…/calibration-lab · main                                   ctx 262k window │ local · qwen4-35b
+
+
+
+
+
+
+
+
+
+
+
+◥▼◤ PanCode 0.9.14
+
+▌ /poll --options node:test|vitest|jest --rationale 3 Which test runner should a small dependency-free ES module
+▌ package like this one use?
+
+  ╭─────────────────────────────────────────────────────────────────────────────────────────────────────────────────╮
+  │ Panos wants to start 3 workers.                                                                   ◐ medium risk │
+  │                                                                                                                 │
+  │    Council of 3 (p1, p2, p3) answers: You are one participant in an opinion poll. Answer from your own          │
+  │      judgment, independently; do not search the workspace unless the question is about it.                      │
+  │      Question: Which test runner should a small dependency-free ES module package like this one use?            │
+  │      Choose e…                                                                                                  │
+  │                                                                                                                 │
+  │ scope   read-only · unpriced route · local · qwen4-35b                                                          │
+  │ route   all 3 seats resolve to the same model (local · qwen4-35b); scout -> local/qwen4-35b [call: scout];      │
+  │         workers follow fleet routing, not the session's /model (set it in /settings)                            │
+  │ limits  10m per response · 30m per run · estimate 18 calls, hard stop 300                                       │
+  │ 1 p1                                                                                                            │
+  │ 2 p2                                                                                                            │
+  │ 3 p3                                                                                                            │
+  │                                                                                                                 │
+  │  ↵ Allow   Esc deny   Alt+X end turn                                                                  Alt+V raw │
+  ╰━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━ Alt+T terms ─╯
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+ autonomy default · ~/…/calibration-lab · main                        ctx 262k window │ local · qwen4-35b · Hosted ▴ ≡

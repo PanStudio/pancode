@@ -1,12 +1,12 @@
 Install the data-analytics pack for a project
-Recorded with PanCode 0.9.10. Each section is the terminal screen at that moment.
+Recorded with PanCode 0.9.14. Each section is the terminal screen at that moment.
 
 == cli-data-analytics-setup
 
 ~/quarterly-report $ pancode hub install plugin:data-analytics --project
 plugin:data-analytics (project): pancode core LicenseRef-PanCode-1.0
 network egress: requests pypi (pypi.org:443, files.pythonhosted.org:443) (project scope never modifies user settings)
-ok: installed plugin:data-analytics (project) at /home/researcher/quarterly-report/.pancode/plugins/data-analytics (sha256 bbbba6cac9a0a488d0a7c99b4aa5c2e93aeaa840a359db99dff962d5545e6777)
+ok: installed plugin:data-analytics (project) at /home/researcher/quarterly-report/.pancode/plugins/data-analytics (sha256 3e83d20fec509f88e2a1282184bf75457d7c2c9af192646ee488d8e9cbaf2366)
 Project-scope packs never modify user settings; egress presets were not granted: pypi (pypi.org:443, files.pythonhosted.org:443). Add them to safety.egress.main.presets via Settings (Safety -> Sandbox), pancode configure --settings, or user settings.yaml if needed.
 A running session picks this up after /reload hub.
 ~/quarterly-report $ pancode hub components --kind skill --source package

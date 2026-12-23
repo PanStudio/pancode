@@ -1,45 +1,45 @@
 Attach lines in the PanCode window
-Recorded with PanCode 0.9.9. Each section is the terminal screen at that moment.
+Recorded with PanCode 0.9.14. Each section is the terminal screen at that moment.
 
 == panterm-attach
 
-home | threads | folders   │○ Analyzing temperature.mjs exports                                                             ⚙ qwen4-35b · default
-                           │▣ ~/projects/calibration-lab (home)  + attach                                                      session #c55p live
-○ Analyzing temperature.m… │
-  calibration-lab · idle   │
-                           │
-                           │
-                           │
-                           │
-                           │
-                           │
-                           │
-                           │
-                           │
-                           │
-                           │
-                           │◥▼◤ PanCode 0.9.9
-                           │
-                           │▌ In one sentence, what does temperature.mjs export? Do not edit files.
-                           │
-                           ││ Thinking · The user is asking what temperature.mjs is exporting. Let me check the file.
-                           │
-                           │▸ searched for `export` in temperature.mjs                                                               4 matches ✓
-                           │? declared done                                                                                                    ✓
-                           │
-                           ││ Thinking · I need to look into this further. Let me check the details.
-                           │
-                           │✦ It exports four conversion functions: celsiusToKelvin, kelvinToCelsius, celsiusToFahrenheit, and
-                           │  fahrenheitToCelsius (temperature.mjs:11-35).
-                           │
-                           │✓ Done · 1.8s · 3 calls · new in 2.2k · out 145 · cached 53.0k · 14:06
-                           │
-                           │! attach open, up to pair, at /home/researcher/.local/state/pancode/live/c55p06bk0x70.attach.sock. Join from another
-                           │  terminal on this host or over ssh: pancode session attach c55p06bk0x70 --role pair. /attach off closes it
-                           │
-                           │━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-                           │ Ask Panos…
-                           │━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
-new                   menu │ i No PANCODE.md detected. Run /context init to explore the repo and bootstrap context.             Ctrl+G X dismiss
-───────────────────────────│ autonomy default · calibration-lab · main   ctx ▍▒──── 7% │ think on (this model always thinks) │ local · qwen4-35b
-                         « │ ? keys · / commands · ↓ workers  → tasks  ← rail    Try /run to dispatch parallel workers │ PanCode │ Alt+U harness
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+◥▼◤ PanCode 0.9.14
+
+! attach open, up to pair, at /home/researcher/.local/state/pancode/live/w6ot5296jyo4.attach.sock. Join from another
+  terminal on this host or over ssh: pancode session attach w6ot5296jyo4 --role pair. /attach off closes it
+
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+ Ask Panos…
+━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
+ i No PANCODE.md detected. Run /context init to explore the repo and bootstrap context.         Ctrl+G X dismiss · [×]
+ autonomy default · ~/…/calibration-lab · main                        ctx 262k window │ local · qwen4-35b · Hosted ▴ ≡
+ Chat · Workers · Tasks · Board · Views · Hub · Style · Panes · Shell · ?                                Alt+U details

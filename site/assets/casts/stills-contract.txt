@@ -1,0 +1,19 @@
+Validation contract preflight
+Recorded with PanCode 0.9.14. Each section is the terminal screen at that moment.
+
+== tui-experiment-contract
+
+~/projects/calibration-lab $ cat .pancode/validation.yaml
+version: 1
+task: Compare the lookup table with the current Kelvin conversion
+runtime: { kind: local }
+artifacts:
+  - path: results.csv
+    numerical_tolerances:
+      absolute: 0.000001
+validators:
+  - npm test
+notes: Reject a speedup if any temperature exceeds the error tolerance.
+~/projects/calibration-lab $ pancode doctor --verbose | grep -i 'validation contract'
+OK   validation contract    valid: .pancode/validation.yaml (version 1, 1 artifact(s), 1 validator(s)); rigor default high
+~/projects/calibration-lab $
